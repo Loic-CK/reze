@@ -333,17 +333,22 @@ RunSuite_Reload()
 	new def_int = reze_cfg_get_int("selftest.nonexistent.int", 4242);
 	new Float:def_flt = reze_cfg_get_float("selftest.nonexistent.float", 3.25);
 	new bool:def_bool = reze_cfg_get_bool("selftest.nonexistent.bool", true);
-	new def_str[32];
+	new def_str[32], fzm_mode[32];
 	reze_cfg_get_string("selftest.nonexistent.str", def_str, charsmax(def_str), "fallback_ok");
+	reze_cfg_get_string("infection.first_zombie_spawn_mode", fzm_mode, charsmax(fzm_mode), "");
+	new bool:inf_clip = reze_cfg_get_bool("weapons.infinite_clip", false);
+	new hm_armor_cfg = reze_cfg_get_int("core.default_human_armor", -1);
 
-	if (has_core && def_int == 4242 && FloatNear(def_flt, 3.25) && def_bool && equal(def_str, "fallback_ok"))
+	if (has_core && def_int == 4242 && FloatNear(def_flt, 3.25) && def_bool && equal(def_str, "fallback_ok")
+		&& (equal(fzm_mode, "teleport_spawn") || equal(fzm_mode, "in_place_freeze"))
+		&& inf_clip && hm_armor_cfg == 0)
 	{
 		TestPass("config_json_lookups_and_defaults");
 	}
 	else
 	{
-		TestFail("config_json_lookups_and_defaults", "has_core=%d int=%d flt=%.2f bool=%d str=%s",
-			has_core, def_int, def_flt, def_bool, def_str);
+		TestFail("config_json_lookups_and_defaults", "has_core=%d int=%d flt=%.2f bool=%d str=%s fzm=%s clip=%d arm=%d",
+			has_core, def_int, def_flt, def_bool, def_str, fzm_mode, inf_clip, hm_armor_cfg);
 	}
 
 	// Verify reze_cfg_get_json deep copy + safe json_free
@@ -498,24 +503,25 @@ RunSuite_Core()
 				_:reze_get_player_team(victim), _:cs_team_zm, zm_hp, zm_grav, not_frozen, g_bSawInfectPost);
 		}
 
-		// 3. Humanize bot -> verify human flags, CS team, post forward
+		// 3. Humanize bot -> verify human flags, CS team, 0 armor, post forward
 		g_bSawHumanizePost = false;
 		g_iLastHumanizedId = 0;
 		new bool:hum_ok = reze_humanize_player(victim, REZE_HUMAN_API, true);
 		new TeamName:cs_team_hm = TeamName:get_member(victim, m_iTeam);
+		new Float:hm_armor = Float:get_entvar(victim, var_armorvalue);
 
 		if (hum_ok && reze_is_human(victim) && !reze_is_zombie(victim)
 			&& reze_get_player_team(victim) == REZE_TEAM_HUMAN
-			&& cs_team_hm == TEAM_CT
+			&& cs_team_hm == TEAM_CT && FloatNear(hm_armor, 0.0)
 			&& g_bSawHumanizePost && g_iLastHumanizedId == victim)
 		{
 			TestPass("core_humanize_cycle");
 		}
 		else
 		{
-			TestFail("core_humanize_cycle", "ok=%d hm=%d zm=%d team=%d csteam=%d post=%d",
+			TestFail("core_humanize_cycle", "ok=%d hm=%d zm=%d team=%d csteam=%d armor=%.1f post=%d",
 				hum_ok, reze_is_human(victim), reze_is_zombie(victim),
-				_:reze_get_player_team(victim), _:cs_team_hm, g_bSawHumanizePost);
+				_:reze_get_player_team(victim), _:cs_team_hm, hm_armor, g_bSawHumanizePost);
 		}
 
 		// 4. Role setter

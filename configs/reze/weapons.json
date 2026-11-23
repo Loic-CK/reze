@@ -1,4 +1,5 @@
 {
+  "infinite_clip": true,
   "infinite_bpammo": true,
   "auto_open_menu": true,
   "primary": [

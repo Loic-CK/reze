@@ -9,7 +9,7 @@
     "first_zombie_min": 1,
     "first_zombie_max": 5,
     "default_human_hp": 100.0,
-    "default_human_armor": 50,
+    "default_human_armor": 0,
     "default_zombie_hp": 20000.0,
     "default_first_zombie_hp": 20000.0,
     "countdown_sounds": true,
@@ -39,6 +39,14 @@
     "human_double_jump": true,
     "double_jump_velocity": 285.0,
     "double_jump_max_air": 1
+  },
+  "infection": {
+    "first_zombie_spawn_mode": "teleport_spawn",
+    "first_zombie_freeze_seconds": 3.0
+  },
+  "weapons": {
+    "infinite_clip": true,
+    "infinite_bpammo": true
   },
   "classes": {
     "model_batch_per_tick": 3,

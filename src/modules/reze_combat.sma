@@ -256,11 +256,14 @@ public reze_fw_player_spawn_post(id, RezeTeam:team)
 
 public reze_fw_infect_pre(victim, attacker, RezeInfectReason:reason)
 {
-	#pragma unused attacker
-
 	if (!reze_is_valid_player(victim))
 	{
 		return REZE_CONTINUE;
+	}
+
+	if (reason == REZE_INFECT_CLAW && reze_is_valid_player(attacker) && (get_entvar(attacker, var_flags) & FL_FROZEN))
+	{
+		return REZE_SUPERCEDE;
 	}
 
 	if ((reason == REZE_INFECT_CLAW || reason == REZE_INFECT_GRENADE) && g_flInfectGraceUntil[victim] > get_gametime())
@@ -384,6 +387,13 @@ public HC_TakeDamage_Pre(const victim, inflictor, attacker, Float:flDamage, bits
 	// Zombie -> Human melee / infection handling
 	if (attackerTeam == REZE_TEAM_ZOMBIE && victimTeam == REZE_TEAM_HUMAN)
 	{
+		// Frozen zombies (e.g. First-Zombie in_place_freeze or Frost Grenade) cannot damage or infect humans
+		if (get_entvar(attacker, var_flags) & FL_FROZEN)
+		{
+			SetHookChainReturn(ATYPE_INTEGER, 0);
+			return HC_SUPERCEDE;
+		}
+
 		new Float:flScaledDmg = ScaleCombatDamage(attacker, victim, flDamage);
 
 		// Nemesis / Boss kills humans instead of infecting when configured

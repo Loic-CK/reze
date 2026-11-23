@@ -28,6 +28,7 @@ new g_SecondaryList[MAX_SECONDARY_WEAPONS][WeaponPreset];
 new g_iSecondaryCount;
 
 // Config toggles
+new bool:g_bInfiniteClip = true;
 new bool:g_bInfiniteBpAmmo = true;
 new bool:g_bAutoOpenOnSpawn = true;
 new bool:g_bOneEquipPerRound = true;
@@ -35,6 +36,8 @@ new bool:g_bOneEquipPerRound = true;
 // Per-player loadout preferences
 new g_iSavedPrimary[MAX_PLAYERS + 1];
 new g_iSavedSecondary[MAX_PLAYERS + 1];
+new g_iPendingPrimary[MAX_PLAYERS + 1];
+new bool:g_bHasSavedLoadout[MAX_PLAYERS + 1];
 new bool:g_bAutoRebuy[MAX_PLAYERS + 1];
 new bool:g_bEquippedThisRound[MAX_PLAYERS + 1];
 
@@ -49,9 +52,17 @@ public plugin_init()
 	register_clcmd("say_team /guns", "Cmd_GunsMenu");
 	register_clcmd("reze_guns", "Cmd_GunsMenu");
 
+	// Infinite clip ammo (bottomless magazine) on active firearm fire via CurWeapon event
+	register_event("CurWeapon", "Ev_CurWeapon", "be", "1=1");
+
 	// Infinite backpack ammo via ReAPI reload hooks (zero polling/ammo loops!)
 	RegisterHookChain(RG_CBasePlayerWeapon_DefaultReload, "HC_WeaponReload_Post", .post = true);
 	RegisterHookChain(RG_CBasePlayerWeapon_DefaultShotgunReload, "HC_ShotgunReload_Post", .post = true);
+
+	for (new i = 1; i <= MAX_PLAYERS; i++)
+	{
+		ResetPlayerLoadoutState(i);
+	}
 }
 
 public plugin_cfg()
@@ -63,14 +74,20 @@ public plugin_cfg()
 
 public client_putinserver(id)
 {
-	g_iSavedPrimary[id] = 0;
-	g_iSavedSecondary[id] = 0;
-	g_bAutoRebuy[id] = false;
-	g_bEquippedThisRound[id] = false;
+	ResetPlayerLoadoutState(id);
 }
 
 public client_disconnected(id)
 {
+	ResetPlayerLoadoutState(id);
+}
+
+ResetPlayerLoadoutState(id)
+{
+	g_iSavedPrimary[id] = -1;
+	g_iSavedSecondary[id] = -1;
+	g_iPendingPrimary[id] = -1;
+	g_bHasSavedLoadout[id] = false;
 	g_bAutoRebuy[id] = false;
 	g_bEquippedThisRound[id] = false;
 }
@@ -82,6 +99,7 @@ LoadConfig()
 		return;
 	}
 
+	g_bInfiniteClip = reze_cfg_get_bool("weapons.infinite_clip", true);
 	g_bInfiniteBpAmmo = reze_cfg_get_bool("weapons.infinite_bpammo", true);
 	g_bAutoOpenOnSpawn = reze_cfg_get_bool("weapons.auto_open_menu", true);
 	g_bOneEquipPerRound = reze_cfg_get_bool("weapons.one_equip_per_round", true);
@@ -125,10 +143,10 @@ public reze_fw_player_spawn_post(id, RezeTeam:team)
 		return;
 	}
 
-	if (g_bAutoRebuy[id])
+	if (g_bAutoRebuy[id] && HasValidSavedLoadout(id))
 	{
-		new iPri = clamp(g_iSavedPrimary[id], 0, g_iPrimaryCount - 1);
-		new iSec = clamp(g_iSavedSecondary[id], 0, g_iSecondaryCount - 1);
+		new iPri = g_iSavedPrimary[id];
+		new iSec = g_iSavedSecondary[id];
 		EquipLoadout(id, iPri, iSec);
 		client_print_color(
 			id, print_team_blue,
@@ -159,8 +177,54 @@ public reze_fw_humanize_post(id, RezeHumanReason:reason)
 }
 
 // ============================================================================
-// Infinite Backpack Ammo (Pure ReAPI Reload Hooks — Zero Ammo Loops!)
+// Infinite Clip & Backpack Ammo (Event-Driven, Zero Polling/Loops!)
 // ============================================================================
+
+public Ev_CurWeapon(id)
+{
+	if (!g_bInfiniteClip && !g_bInfiniteBpAmmo)
+	{
+		return;
+	}
+
+	if (!reze_is_valid_player(id) || !is_user_alive(id) || !reze_is_human(id))
+	{
+		return;
+	}
+
+	new WeaponIdType:iWid = WeaponIdType:read_data(2);
+	if (!IsFirearmWeaponId(iWid))
+	{
+		return;
+	}
+
+	if (g_bInfiniteClip)
+	{
+		new iClip = read_data(3);
+		new iMaxClip = rg_get_weapon_info(iWid, WI_GUN_CLIP_SIZE);
+		if (iMaxClip > 0 && iClip < iMaxClip)
+		{
+			new iActiveEnt = get_member(id, m_pActiveItem);
+			if (!is_nullent(iActiveEnt) && WeaponIdType:get_member(iActiveEnt, m_iId) == iWid)
+			{
+				set_member(iActiveEnt, m_Weapon_iClip, iMaxClip);
+			}
+		}
+	}
+
+	if (g_bInfiniteBpAmmo)
+	{
+		new iMaxRounds = rg_get_weapon_info(iWid, WI_MAX_ROUNDS);
+		if (iMaxRounds <= 0)
+		{
+			iMaxRounds = 200;
+		}
+		if (rg_get_user_bpammo(id, iWid) < iMaxRounds)
+		{
+			rg_set_user_bpammo(id, iWid, iMaxRounds);
+		}
+	}
+}
 
 public HC_WeaponReload_Post(const ent, iClipSize, iAnim, Float:fDelay)
 {
@@ -195,7 +259,7 @@ RefillWeaponBpAmmo(const ent)
 	}
 
 	new WeaponIdType:iWid = WeaponIdType:get_member(ent, m_iId);
-	if (iWid <= WEAPON_NONE || iWid == WEAPON_KNIFE || iWid == WEAPON_HEGRENADE || iWid == WEAPON_FLASHBANG || iWid == WEAPON_SMOKEGRENADE || iWid == WEAPON_C4)
+	if (!IsFirearmWeaponId(iWid))
 	{
 		return;
 	}
@@ -207,6 +271,22 @@ RefillWeaponBpAmmo(const ent)
 	}
 
 	rg_set_user_bpammo(id, iWid, iMaxRounds);
+}
+
+bool:IsFirearmWeaponId(WeaponIdType:iWid)
+{
+	if (iWid <= WEAPON_NONE || iWid == WEAPON_KNIFE || iWid == WEAPON_HEGRENADE || iWid == WEAPON_FLASHBANG || iWid == WEAPON_SMOKEGRENADE || iWid == WEAPON_C4)
+	{
+		return false;
+	}
+	return true;
+}
+
+bool:HasValidSavedLoadout(id)
+{
+	return (g_bHasSavedLoadout[id]
+		&& 0 <= g_iSavedPrimary[id] < g_iPrimaryCount
+		&& 0 <= g_iSavedSecondary[id] < g_iSecondaryCount);
 }
 
 // ============================================================================
@@ -229,12 +309,19 @@ public Cmd_GunsMenu(id)
 	// Always allow toggling Auto-Rebuy even if already equipped this round
 	if (g_bOneEquipPerRound && g_bEquippedThisRound[id])
 	{
-		g_bAutoRebuy[id] = !g_bAutoRebuy[id];
-		client_print_color(
-			id, print_team_default,
-			"^4[ReZE]^1 You already equipped weapons this round. Auto-Rebuy toggled ^3%s^1 for next spawn.",
-			g_bAutoRebuy[id] ? "ON" : "OFF"
-		);
+		if (HasValidSavedLoadout(id))
+		{
+			g_bAutoRebuy[id] = !g_bAutoRebuy[id];
+			client_print_color(
+				id, print_team_default,
+				"^4[ReZE]^1 You already equipped weapons this round. Auto-Rebuy toggled ^3%s^1 for next spawn.",
+				g_bAutoRebuy[id] ? "ON" : "OFF"
+			);
+		}
+		else
+		{
+			client_print_color(id, print_team_default, "^4[ReZE]^1 You already equipped weapons this round.");
+		}
 		return PLUGIN_HANDLED;
 	}
 
@@ -247,17 +334,16 @@ OpenPrimaryMenu(id)
 	new hMenu = menu_create("\yReZE Weapon Loadout \w- Primary", "Menu_PrimaryHandler");
 
 	new szItem[64], szIdx[12];
-	new iSavedP = clamp(g_iSavedPrimary[id], 0, max(0, g_iPrimaryCount - 1));
-	new iSavedS = clamp(g_iSavedSecondary[id], 0, max(0, g_iSecondaryCount - 1));
-
-	if (g_iPrimaryCount > 0 && g_iSecondaryCount > 0)
+	if (HasValidSavedLoadout(id))
 	{
+		new iSavedP = g_iSavedPrimary[id];
+		new iSavedS = g_iSavedSecondary[id];
 		formatex(szItem, charsmax(szItem), "\yPrevious: %s + %s", g_PrimaryList[iSavedP][WP_NAME], g_SecondaryList[iSavedS][WP_NAME]);
 		menu_additem(hMenu, szItem, "prev");
-	}
 
-	formatex(szItem, charsmax(szItem), "Auto-Rebuy on Spawn: %s^n", g_bAutoRebuy[id] ? "\yON" : "\rOFF");
-	menu_additem(hMenu, szItem, "toggle_rebuy");
+		formatex(szItem, charsmax(szItem), "Auto-Rebuy on Spawn: %s^n", g_bAutoRebuy[id] ? "\yON" : "\rOFF");
+		menu_additem(hMenu, szItem, "toggle_rebuy");
+	}
 
 	for (new i = 0; i < g_iPrimaryCount; i++)
 	{
@@ -287,24 +373,32 @@ public Menu_PrimaryHandler(id, hMenu, item)
 
 	if (equal(szInfo, "toggle_rebuy"))
 	{
-		g_bAutoRebuy[id] = !g_bAutoRebuy[id];
-		client_print_color(id, print_team_default, "^4[ReZE]^1 Auto-Rebuy is now ^3%s^1.", g_bAutoRebuy[id] ? "ON" : "OFF");
+		if (HasValidSavedLoadout(id))
+		{
+			g_bAutoRebuy[id] = !g_bAutoRebuy[id];
+			client_print_color(id, print_team_default, "^4[ReZE]^1 Auto-Rebuy is now ^3%s^1.", g_bAutoRebuy[id] ? "ON" : "OFF");
+		}
 		OpenPrimaryMenu(id);
 		return PLUGIN_HANDLED;
 	}
 
 	if (equal(szInfo, "prev"))
 	{
-		new iPri = clamp(g_iSavedPrimary[id], 0, g_iPrimaryCount - 1);
-		new iSec = clamp(g_iSavedSecondary[id], 0, g_iSecondaryCount - 1);
-		EquipLoadout(id, iPri, iSec);
+		if (HasValidSavedLoadout(id))
+		{
+			EquipLoadout(id, g_iSavedPrimary[id], g_iSavedSecondary[id]);
+		}
+		else
+		{
+			OpenPrimaryMenu(id);
+		}
 		return PLUGIN_HANDLED;
 	}
 
 	new iChoice = str_to_num(szInfo);
 	if (0 <= iChoice < g_iPrimaryCount)
 	{
-		g_iSavedPrimary[id] = iChoice;
+		g_iPendingPrimary[id] = iChoice;
 		OpenSecondaryMenu(id);
 	}
 
@@ -343,10 +437,12 @@ public Menu_SecondaryHandler(id, hMenu, item)
 	}
 
 	new iSec = str_to_num(szInfo);
-	if (0 <= iSec < g_iSecondaryCount)
+	new iPri = g_iPendingPrimary[id];
+	if (0 <= iPri < g_iPrimaryCount && 0 <= iSec < g_iSecondaryCount)
 	{
+		g_iSavedPrimary[id] = iPri;
 		g_iSavedSecondary[id] = iSec;
-		new iPri = clamp(g_iSavedPrimary[id], 0, g_iPrimaryCount - 1);
+		g_bHasSavedLoadout[id] = true;
 		EquipLoadout(id, iPri, iSec);
 	}
 

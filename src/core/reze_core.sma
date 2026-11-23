@@ -11,6 +11,7 @@
 #define MAX_PERF_TOKENS 32
 #define MAX_PERF_LABEL  48
 #define MAX_SOUND_LEN   96
+#define MAX_MAP_SPAWNS  64
 
 #define REZE_BIT(%1)         (1 << ((%1) & 31))
 #define IS_BIT(%1,%2)        (((%1) & REZE_BIT(%2)) != 0)
@@ -48,6 +49,12 @@ enum _:PerfTokenData
 	Float:TOKEN_START_TIME
 };
 
+enum FirstZmSpawnMode
+{
+	FIRSTZM_SPAWN_TELEPORT = 0,
+	FIRSTZM_SPAWN_IN_PLACE_FREEZE
+};
+
 /* ============================================================================
  * Cached Configuration
  * ============================================================================ */
@@ -70,6 +77,8 @@ static bool:g_bDeadHumanRespawnAsZombie = true;
 static bool:g_bCountdownSounds = true;
 static bool:g_bAutoJoinTeam = true;
 static bool:g_bBlockTeamChange = true;
+static FirstZmSpawnMode:g_eFirstZmSpawnMode = FIRSTZM_SPAWN_TELEPORT;
+static Float:g_flFirstZmFreezeSeconds = 3.0;
 
 static g_pCvarAutoJoin = 0;
 static g_pCvarHumansJoinTeam = 0;
@@ -112,6 +121,12 @@ static Float:g_flRespawnAt[MAX_PLAYERS + 1];
 static g_iLastFirstZmRound[MAX_PLAYERS + 1];
 static bool:g_bPendingAutoJoin[MAX_PLAYERS + 1];
 static bool:g_bAutoJoining[MAX_PLAYERS + 1];
+static Float:g_flFirstZmFreezeUntil[MAX_PLAYERS + 1];
+
+static Float:g_vecMapSpawnOrigin[MAX_MAP_SPAWNS][3];
+static Float:g_vecMapSpawnAngles[MAX_MAP_SPAWNS][3];
+static g_iMapSpawnCount = 0;
+static g_iNextSpawnCursor = 0;
 
 /* ============================================================================
  * Round Mode Registry
@@ -268,6 +283,7 @@ public plugin_init()
 public plugin_cfg()
 {
 	ApplyTeamJoinCvars();
+	CacheMapSpawnPoints();
 }
 
 public plugin_end()
@@ -317,6 +333,7 @@ public client_putinserver(id)
 	g_iLastFirstZmRound[id] = 0;
 	g_bPendingAutoJoin[id] = false;
 	g_bAutoJoining[id] = false;
+	g_flFirstZmFreezeUntil[id] = 0.0;
 }
 
 public client_disconnected(id)
@@ -335,6 +352,7 @@ public client_disconnected(id)
 	g_iLastFirstZmRound[id] = 0;
 	g_bPendingAutoJoin[id] = false;
 	g_bAutoJoining[id] = false;
+	g_flFirstZmFreezeUntil[id] = 0.0;
 
 	RecalcPlayerCounts();
 
@@ -375,6 +393,8 @@ public RG_RestartRound_Post()
 	g_bRoundEnded = false;
 	g_bEndingByCore = false;
 	g_bCountdownFrozen = false;
+	g_iNextSpawnCursor = 0;
+	ClearAllFirstZmFreezes();
 	UnfreezeAllPlayers();
 	g_iCurrentMode = REZE_INVALID_ID;
 	g_iLastCountdownSec = -1;
@@ -632,6 +652,11 @@ public RG_PlayerKilled_Post(const victim, pevAttacker, iGib)
 	}
 
 	CLR_BIT(g_iAliveBits, victim);
+	if (g_flFirstZmFreezeUntil[victim] > 0.0)
+	{
+		g_flFirstZmFreezeUntil[victim] = 0.0;
+		UnfreezePlayer(victim);
+	}
 	RecalcPlayerCounts();
 
 	new Float:flNow = get_gametime();
@@ -685,9 +710,19 @@ public Task_CoreTick()
 	new Float:flNow = get_gametime();
 	new iTok10 = PerfBeginInternal("core.tick_10hz");
 
-	// Process queued respawns & fallback auto-joins (O(MaxClients) flat check)
+	// Process queued respawns, first-zombie unfreeze timers & fallback auto-joins
 	for (new id = 1; id <= MaxClients; id++)
 	{
+		if (g_flFirstZmFreezeUntil[id] > 0.0 && flNow >= g_flFirstZmFreezeUntil[id])
+		{
+			g_flFirstZmFreezeUntil[id] = 0.0;
+			UnfreezePlayer(id);
+			if (IS_BIT(g_iConnectedBits, id) && is_user_alive(id))
+			{
+				client_print_color(id, print_team_default, "%L %L", id, "REZE_PREFIX", id, "REZE_FIRST_ZOMBIE_UNFROZEN");
+			}
+		}
+
 		if (g_bPendingAutoJoin[id])
 		{
 			g_bPendingAutoJoin[id] = false;
@@ -1011,6 +1046,12 @@ static bool:InfectPlayerInternal(victim, attacker, RezeInfectReason:reason, bool
 		return false;
 	}
 
+	// Block infection from a First Zombie currently locked in in_place_freeze mode
+	if (reze_is_valid_player(attacker) && g_flFirstZmFreezeUntil[attacker] > get_gametime())
+	{
+		return false;
+	}
+
 	new iRet;
 	ExecuteForward(g_fwdInfectPre, iRet, victim, attacker, _:reason);
 	if (iRet >= REZE_SUPERCEDE)
@@ -1033,6 +1074,11 @@ static bool:InfectPlayerInternal(victim, attacker, RezeInfectReason:reason, bool
 	}
 
 	ApplyZombieEquipment(victim, reason == REZE_INFECT_FIRST_ZOMBIE);
+
+	if (reason == REZE_INFECT_FIRST_ZOMBIE)
+	{
+		ApplyFirstZombieSpawnMode(victim, silent);
+	}
 
 	// Credit attacker & send infection death notice
 	if (reze_is_valid_player(attacker) && IS_BIT(g_iConnectedBits, attacker) && attacker != victim)
@@ -1085,6 +1131,11 @@ static bool:HumanizePlayerInternal(id, RezeHumanReason:reason, bool:silent)
 	g_PlayerTeam[id] = REZE_TEAM_HUMAN;
 	g_PlayerRole[id] = REZE_ROLE_HUMAN;
 	g_flInfectTime[id] = 0.0;
+	if (g_flFirstZmFreezeUntil[id] > 0.0)
+	{
+		g_flFirstZmFreezeUntil[id] = 0.0;
+		UnfreezePlayer(id);
+	}
 
 	if (TeamName:get_member(id, m_iTeam) != TEAM_CT)
 	{
@@ -1152,6 +1203,7 @@ static bool:EndRoundInternal(RezeWinReason:reason, Float:delay)
 	g_bRoundEnded = true;
 	g_bEndingByCore = true;
 	g_flStateEndTime = 0.0;
+	ClearAllFirstZmFreezes();
 
 	SetGameState(REZE_STATE_ROUND_END);
 
@@ -1224,10 +1276,92 @@ static ApplyHumanDefaults(id)
 	{
 		rg_set_user_armor(id, g_iDefaultHumanArmor, ARMOR_VESTHELM);
 	}
+	else
+	{
+		rg_set_user_armor(id, 0, ARMOR_NONE);
+	}
 
 	if (!rg_has_item_by_name(id, "weapon_knife"))
 	{
 		rg_give_item(id, "weapon_knife");
+	}
+}
+
+static CacheMapSpawnPoints()
+{
+	g_iMapSpawnCount = 0;
+	g_iNextSpawnCursor = 0;
+
+	CollectSpawnsByClass("info_player_start");
+	CollectSpawnsByClass("info_player_deathmatch");
+
+	server_print("[ReZE Core] Cached %d map spawn point(s) for First-Zombie spawning.", g_iMapSpawnCount);
+}
+
+static CollectSpawnsByClass(const szClass[])
+{
+	new iEnt = -1;
+	while ((iEnt = rg_find_ent_by_class(iEnt, szClass)) > 0 && g_iMapSpawnCount < MAX_MAP_SPAWNS)
+	{
+		get_entvar(iEnt, var_origin, g_vecMapSpawnOrigin[g_iMapSpawnCount]);
+		get_entvar(iEnt, var_angles, g_vecMapSpawnAngles[g_iMapSpawnCount]);
+		g_iMapSpawnCount++;
+	}
+}
+
+static ApplyFirstZombieSpawnMode(id, bool:silent)
+{
+	if (g_eFirstZmSpawnMode == FIRSTZM_SPAWN_TELEPORT)
+	{
+		if (g_iMapSpawnCount > 0)
+		{
+			new iIdx = g_iNextSpawnCursor % g_iMapSpawnCount;
+			g_iNextSpawnCursor++;
+
+			new iFlags = get_entvar(id, var_flags);
+			if (iFlags & FL_DUCKING)
+			{
+				set_entvar(id, var_flags, iFlags & ~FL_DUCKING);
+			}
+
+			set_entvar(id, var_origin, g_vecMapSpawnOrigin[iIdx]);
+			set_entvar(id, var_angles, g_vecMapSpawnAngles[iIdx]);
+			set_entvar(id, var_fixangle, 1);
+			set_entvar(id, var_velocity, Float:{0.0, 0.0, 0.0});
+
+			if (!silent)
+			{
+				client_print_color(id, print_team_default, "%L %L", id, "REZE_PREFIX", id, "REZE_FIRST_ZOMBIE_TELEPORTED");
+			}
+		}
+	}
+	else if (g_eFirstZmSpawnMode == FIRSTZM_SPAWN_IN_PLACE_FREEZE)
+	{
+		if (g_flFirstZmFreezeSeconds > 0.0)
+		{
+			g_flFirstZmFreezeUntil[id] = get_gametime() + g_flFirstZmFreezeSeconds;
+			FreezePlayer(id);
+
+			if (!silent)
+			{
+				client_print_color(id, print_team_default, "%L %L",
+					id, "REZE_PREFIX",
+					id, "REZE_FIRST_ZOMBIE_FROZEN",
+					g_flFirstZmFreezeSeconds);
+			}
+		}
+	}
+}
+
+static ClearAllFirstZmFreezes()
+{
+	for (new id = 1; id <= MaxClients; id++)
+	{
+		if (g_flFirstZmFreezeUntil[id] > 0.0)
+		{
+			g_flFirstZmFreezeUntil[id] = 0.0;
+			UnfreezePlayer(id);
+		}
 	}
 }
 
@@ -1915,6 +2049,11 @@ static LoadConfig()
 	g_bCountdownSounds          = reze_cfg_get_bool("core.countdown_sounds", true);
 	g_bAutoJoinTeam             = reze_cfg_get_bool("core.auto_join_team", true);
 	g_bBlockTeamChange          = reze_cfg_get_bool("core.block_team_change", true);
+
+	new szSpawnMode[32];
+	reze_cfg_get_string("infection.first_zombie_spawn_mode", szSpawnMode, charsmax(szSpawnMode), "teleport_spawn");
+	g_eFirstZmSpawnMode = equali(szSpawnMode, "in_place_freeze") ? FIRSTZM_SPAWN_IN_PLACE_FREEZE : FIRSTZM_SPAWN_TELEPORT;
+	g_flFirstZmFreezeSeconds = floatmax(0.0, reze_cfg_get_float("infection.first_zombie_freeze_seconds", 3.0));
 
 	reze_cfg_get_string("core.sounds.infect",         g_szSoundInfect,    charsmax(g_szSoundInfect),    "fvox/biohazard_detected.wav");
 	reze_cfg_get_string("core.sounds.humanize",       g_szSoundHumanize,  charsmax(g_szSoundHumanize),  "items/kevlar.wav");

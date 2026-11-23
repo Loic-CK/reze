@@ -646,7 +646,7 @@ stock ParseSingleClassObject(const JSON:jObj, RezeTeam:defTeam, RezeRole:defRole
 	}
 
 	new Float:flDefHp = (team == REZE_TEAM_HUMAN) ? 100.0 : 20000.0;
-	new Float:flDefArmor = (team == REZE_TEAM_HUMAN) ? 50.0 : 0.0;
+	new Float:flDefArmor = 0.0;
 	new Float:flDefGrav = (team == REZE_TEAM_HUMAN) ? 1.0 : 0.62;
 	new Float:flHealth = JsonGetFloatAny(jObj, flDefHp, "health", "hp", "max_health");
 	new Float:flArmor  = JsonGetFloatAny(jObj, flDefArmor, "armor", "kevlar", "");
@@ -807,13 +807,13 @@ stock EnsureFallbackClasses()
 		RegisterClassInternal(
 			"hm_standard", "Survivor", "Balanced human escapee",
 			REZE_TEAM_HUMAN, REZE_ROLE_HUMAN,
-			100.0, 50.0, 250.0, 1.0, 1.0, 1.0,
+			100.0, 0.0, 250.0, 1.0, 1.0, 1.0,
 			"gign", "", "", 0
 		);
 		RegisterClassInternal(
-			"hm_scout", "Runner", "Higher mobility, lighter armor",
+			"hm_scout", "Runner", "Higher mobility escapee",
 			REZE_TEAM_HUMAN, REZE_ROLE_HUMAN,
-			90.0, 25.0, 265.0, 0.95, 1.0, 0.95,
+			90.0, 0.0, 265.0, 0.95, 1.0, 0.95,
 			"sas", "", "", 0
 		);
 	}
