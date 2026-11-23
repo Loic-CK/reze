@@ -216,7 +216,7 @@ def daemonize(pid_file: str, log_file: str):
 
 def main():
     parser = argparse.ArgumentParser(description="ReZE Local HTTP FastDL Sidecar")
-    parser.add_argument("--bind", default=os.environ.get("FASTDL_BIND", "127.0.0.1"), help="Bind address (default: 127.0.0.1)")
+    parser.add_argument("--bind", default=os.environ.get("FASTDL_BIND", "0.0.0.0"), help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=int(os.environ.get("FASTDL_PORT", "8080")), help="Listen port (default: 8080)")
     parser.add_argument("--cstrike-dir", default=resolve_default_cstrike_dir(), help="Path to hlds/cstrike directory")
     parser.add_argument("--daemon", action="store_true", help="Fork into background after binding socket")

@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FASTDL_PY="$ROOT_DIR/scripts/fastdl.py"
 
-FASTDL_BIND="${FASTDL_BIND:-127.0.0.1}"
+FASTDL_BIND="${FASTDL_BIND:-0.0.0.0}"
 FASTDL_PORT="${FASTDL_PORT:-8080}"
 FASTDL_PID_FILE="${FASTDL_PID_FILE:-/tmp/reze-fastdl.pid}"
 FASTDL_LOG="${FASTDL_LOG:-/tmp/reze-fastdl.log}"
