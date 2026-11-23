@@ -79,6 +79,7 @@ REQUIRE_PASS_COUNT 25
 EXPECT_PASS config_hot_reload_forward
 EXPECT_PASS core_scheduler_ticks
 EXPECT_PASS core_mode_registry
+EXPECT_PASS core_spawned_humans_zero_armor
 EXPECT_PASS core_infect_pre_veto
 EXPECT_PASS core_infect_cycle
 EXPECT_PASS core_humanize_cycle
@@ -97,6 +98,7 @@ EXPECT_PASS director_boss_bar_api
 EXPECT_PASS director_unstuck_api
 EXPECT_PASS director_semiclip_toggle
 EXPECT_PASS economy_credits_crud
+EXPECT_PASS economy_xp_and_level_progression
 EXPECT_PASS shop_buy_and_cooldown_enforced
 EXPECT_PASS shop_round_limit_enforced
 EXPECT \[REZE_TEST\] DONE: all

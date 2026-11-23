@@ -417,12 +417,12 @@ public HC_TakeDamage_Pre(const victim, inflictor, attacker, Float:flDamage, bits
 			return HC_SUPERCEDE;
 		}
 
-		// Armor-breaks-first shield mode
+		// Armor-breaks-first shield mode (only when victim genuinely has armor > 0; 0 armor = instant 1-slash infection)
 		if (g_bArmorProtects)
 		{
 			new ArmorType:armorType;
 			new iArmor = rg_get_user_armor(victim, armorType);
-			if (iArmor > 0)
+			if (iArmor > 0 && Float:get_entvar(victim, var_armorvalue) > 0.0)
 			{
 				new iDrain = (g_iArmorDrainFixed > 0)
 					? g_iArmorDrainFixed

@@ -990,6 +990,25 @@ stock ValidateAndPrecachePlayerModel(const model[], out[], maxlen)
 
 	precache_model(szPath);
 	TrieSetCell(g_tPrecachedModels, szPath, 1);
+
+	// Precache external texture model (<model>T.mdl / <model>t.mdl) if present on disk
+	new szPathT[REZE_MAX_PATH_LEN];
+	formatex(szPathT, charsmax(szPathT), "models/player/%s/%sT.mdl", model, model);
+	if (file_exists(szPathT, true) && !TrieKeyExists(g_tPrecachedModels, szPathT))
+	{
+		precache_model(szPathT);
+		TrieSetCell(g_tPrecachedModels, szPathT, 1);
+	}
+	else
+	{
+		formatex(szPathT, charsmax(szPathT), "models/player/%s/%st.mdl", model, model);
+		if (file_exists(szPathT, true) && !TrieKeyExists(g_tPrecachedModels, szPathT))
+		{
+			precache_model(szPathT);
+			TrieSetCell(g_tPrecachedModels, szPathT, 1);
+		}
+	}
+
 	copy(out, maxlen, model);
 }
 
@@ -1179,14 +1198,14 @@ stock bool:ApplyPlayerClass(id)
 		set_entvar(id, var_gravity, GetEffectiveStat(id, REZE_STAT_GRAVITY));
 		rg_reset_maxspeed(id);
 
-		// Enqueue player model through throttled batch queue (prevents SVC_BAD)
+		// Enqueue player model through throttled batch queue (prevents SVC_BAD; update_index=false avoids SET_MODEL spike)
 		if (eClass[Class_Model][0] != EOS)
 		{
-			EnqueueModelSet(id, eClass[Class_Model], true);
+			EnqueueModelSet(id, eClass[Class_Model], false);
 		}
 		else
 		{
-			EnqueueModelReset(id, true);
+			EnqueueModelReset(id, false);
 		}
 
 		// Update zombie claw models immediately if currently holding knife

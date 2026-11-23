@@ -77,6 +77,7 @@ static bool:g_bDeadHumanRespawnAsZombie = true;
 static bool:g_bCountdownSounds = true;
 static bool:g_bAutoJoinTeam = true;
 static bool:g_bBlockTeamChange = true;
+static bool:g_bDisableCsBuyzone = true;
 static FirstZmSpawnMode:g_eFirstZmSpawnMode = FIRSTZM_SPAWN_TELEPORT;
 static Float:g_flFirstZmFreezeSeconds = 3.0;
 
@@ -84,6 +85,7 @@ static g_pCvarAutoJoin = 0;
 static g_pCvarHumansJoinTeam = 0;
 static g_pCvarLimitTeams = 0;
 static g_pCvarAutoTeamBalance = 0;
+static g_pCvarBuyTime = 0;
 
 static g_szSoundInfect[MAX_SOUND_LEN] = "fvox/biohazard_detected.wav";
 static g_szSoundHumanize[MAX_SOUND_LEN] = "items/kevlar.wav";
@@ -263,19 +265,29 @@ public plugin_init()
 	RegisterHookChain(RG_CBasePlayer_Killed,             "RG_PlayerKilled_Post",       true);
 	RegisterHookChain(RG_CBasePlayer_ResetMaxSpeed,      "RG_ResetMaxSpeed_Post",      true);
 	RegisterHookChain(RG_CBasePlayerWeapon_DefaultDeploy,"RG_WeaponDefaultDeploy_Post",true);
+	RegisterHookChain(RG_CBasePlayer_HasRestrictItem,    "RG_HasRestrictItem_Pre",     false);
 	RegisterHookChain(RG_ShowVGUIMenu,                   "RG_ShowVGUIMenu_Pre",        false);
 	RegisterHookChain(RG_HandleMenu_ChooseTeam,          "RG_HandleMenu_ChooseTeam_Pre", false);
 
-	// Cache ReGameDLL cvar pointers for auto-join & team lock enforcement
+	// Cache ReGameDLL cvar pointers for auto-join, team lock & CS buyzone enforcement
 	g_pCvarAutoJoin        = get_cvar_pointer("mp_auto_join_team");
 	g_pCvarHumansJoinTeam  = get_cvar_pointer("humans_join_team");
 	g_pCvarLimitTeams      = get_cvar_pointer("mp_limitteams");
 	g_pCvarAutoTeamBalance = get_cvar_pointer("mp_autoteambalance");
+	g_pCvarBuyTime         = get_cvar_pointer("mp_buytime");
 
-	// Team-switch blocking client commands
+	// Team-switch & CS buyzone blocking client commands
 	register_clcmd("chooseteam", "ClCmd_ChooseTeam");
 	register_clcmd("jointeam",   "ClCmd_JoinTeam");
 	register_clcmd("joinclass",  "ClCmd_JoinClass");
+	register_clcmd("buy",        "ClCmd_BlockCsBuy");
+	register_clcmd("buyequip",   "ClCmd_BlockCsBuy");
+	register_clcmd("autobuy",    "ClCmd_BlockCsBuy");
+	register_clcmd("rebuy",      "ClCmd_BlockCsBuy");
+	register_clcmd("vest",       "ClCmd_BlockCsBuy");
+	register_clcmd("vesthelm",   "ClCmd_BlockCsBuy");
+	register_clcmd("cl_autobuy", "ClCmd_BlockCsBuy");
+	register_clcmd("cl_rebuy",   "ClCmd_BlockCsBuy");
 
 	// Profiler console command
 	register_concmd("reze_perf", "ConCmd_Perf", ADMIN_RCON, "[reset] - Display or reset ReZE micro-profiler telemetry");
@@ -1334,6 +1346,11 @@ static ApplyHumanDefaults(id)
 	set_entvar(id, var_health, g_flDefaultHumanHp);
 	set_entvar(id, var_max_health, g_flDefaultHumanHp);
 
+	if (g_bDisableCsBuyzone)
+	{
+		set_member(id, m_iAccount, 0);
+	}
+
 	if (g_iDefaultHumanArmor > 0)
 	{
 		rg_set_user_armor(id, g_iDefaultHumanArmor, ARMOR_VESTHELM);
@@ -2188,6 +2205,7 @@ static LoadConfig()
 	g_bCountdownSounds          = reze_cfg_get_bool("core.countdown_sounds", true);
 	g_bAutoJoinTeam             = reze_cfg_get_bool("core.auto_join_team", true);
 	g_bBlockTeamChange          = reze_cfg_get_bool("core.block_team_change", true);
+	g_bDisableCsBuyzone         = reze_cfg_get_bool("core.disable_cs_buyzone", true);
 
 	new szSpawnMode[32];
 	reze_cfg_get_string("infection.first_zombie_spawn_mode", szSpawnMode, charsmax(szSpawnMode), "teleport_spawn");
@@ -2215,17 +2233,46 @@ static ApplyTeamJoinCvars()
 		if (g_pCvarAutoJoin)        set_pcvar_num(g_pCvarAutoJoin, 0);
 		if (g_pCvarHumansJoinTeam)  set_pcvar_string(g_pCvarHumansJoinTeam, "any");
 	}
+
+	if (g_bDisableCsBuyzone && g_pCvarBuyTime)
+	{
+		set_pcvar_float(g_pCvarBuyTime, 0.0);
+	}
 }
 
 /* ============================================================================
- * Auto-Join & Team-Switch Lock Hooks / Commands
+ * Auto-Join, Team-Switch Lock & CS Buyzone Guard Hooks / Commands
  * ============================================================================ */
+
+public RG_HasRestrictItem_Pre(const id, ItemID:item, ItemRestType:type)
+{
+	#pragma unused id, item
+
+	if (g_bDisableCsBuyzone && type == ITEM_TYPE_BUYING)
+	{
+		SetHookChainReturn(ATYPE_BOOL, true);
+		return HC_SUPERCEDE;
+	}
+
+	return HC_CONTINUE;
+}
 
 public RG_ShowVGUIMenu_Pre(const id, VGUIMenu:menuType, const bitsSlots, szOldMenu[])
 {
 	#pragma unused bitsSlots, szOldMenu
 
-	if (!reze_is_valid_player(id) || is_user_bot(id) || g_bAutoJoining[id])
+	if (!reze_is_valid_player(id))
+	{
+		return HC_CONTINUE;
+	}
+
+	if (g_bDisableCsBuyzone && VGUI_Menu_Buy <= menuType <= VGUI_Menu_Buy_Item)
+	{
+		set_member(id, m_iMenu, Menu_OFF);
+		return HC_SUPERCEDE;
+	}
+
+	if (is_user_bot(id) || g_bAutoJoining[id])
 	{
 		return HC_CONTINUE;
 	}
@@ -2294,7 +2341,7 @@ public ClCmd_ChooseTeam(id)
 	{
 		if (g_bBlockTeamChange)
 		{
-			client_print_color(id, print_team_default, "%L %L", id, "REZE_PREFIX", id, "REZE_TEAM_CHANGE_BLOCKED");
+			amxclient_cmd(id, "reze_menu");
 			return PLUGIN_HANDLED;
 		}
 		return PLUGIN_CONTINUE;
@@ -2339,6 +2386,12 @@ public ClCmd_JoinClass(id)
 	}
 
 	return PLUGIN_CONTINUE;
+}
+
+public ClCmd_BlockCsBuy(id)
+{
+	#pragma unused id
+	return g_bDisableCsBuyzone ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
 }
 
 static SafePrecacheSound(const szSound[])

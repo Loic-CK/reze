@@ -1,5 +1,5 @@
 {
-  "infinite_clip": true,
+  "infinite_clip": false,
   "infinite_bpammo": true,
   "auto_open_menu": true,
   "primary": [

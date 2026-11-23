@@ -13,7 +13,7 @@
       "gravity": 1.0,
       "knockback_res": 1.0,
       "damage_mult": 1.0,
-      "model": "gign",
+      "model": "reze_hm_runner",
       "claw_vmodel": "",
       "claw_pmodel": "",
       "flags": ""
@@ -30,7 +30,7 @@
       "gravity": 1.0,
       "knockback_res": 0.90,
       "damage_mult": 1.12,
-      "model": "sas",
+      "model": "reze_hm_runner",
       "claw_vmodel": "",
       "claw_pmodel": "",
       "flags": ""
@@ -47,7 +47,7 @@
       "gravity": 0.85,
       "knockback_res": 1.0,
       "damage_mult": 0.95,
-      "model": "gsg9",
+      "model": "reze_hm_scout",
       "claw_vmodel": "",
       "claw_pmodel": "",
       "flags": ""
@@ -66,7 +66,7 @@
       "gravity": 0.62,
       "knockback_res": 1.0,
       "damage_mult": 1.0,
-      "model": "terror",
+      "model": "reze_zm_classic",
       "claw_vmodel": "",
       "claw_pmodel": "",
       "flags": ""
@@ -83,7 +83,7 @@
       "gravity": 0.58,
       "knockback_res": 1.15,
       "damage_mult": 1.0,
-      "model": "leet",
+      "model": "reze_zm_fast",
       "claw_vmodel": "",
       "claw_pmodel": "",
       "flags": ""
@@ -100,7 +100,7 @@
       "gravity": 0.68,
       "knockback_res": 0.65,
       "damage_mult": 1.15,
-      "model": "guerilla",
+      "model": "reze_zm_tank",
       "claw_vmodel": "",
       "claw_pmodel": "",
       "flags": ""
@@ -117,7 +117,7 @@
       "gravity": 0.60,
       "knockback_res": 0.80,
       "damage_mult": 1.10,
-      "model": "arctic",
+      "model": "reze_zm_mother",
       "claw_vmodel": "",
       "claw_pmodel": "",
       "flags": ""
@@ -134,7 +134,7 @@
       "gravity": 0.60,
       "knockback_res": 0.45,
       "damage_mult": 2.50,
-      "model": "urban",
+      "model": "reze_zm_nemesis",
       "claw_vmodel": "",
       "claw_pmodel": "",
       "flags": ""

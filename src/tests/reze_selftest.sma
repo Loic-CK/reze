@@ -48,6 +48,9 @@ new bool:g_bSawStageChanged;
 new bool:g_bSawBossSpawn;
 new bool:g_bSawLeaderChanged;
 new bool:g_bSawCreditsChanged;
+new bool:g_bSawLevelUp;
+new g_iLastLevelUpNew;
+new g_iLastLevelUpOld;
 new bool:g_bVetoNextShopBuy;
 new bool:g_bSawShopBuyPost;
 
@@ -281,6 +284,14 @@ public reze_fw_credits_changed(id, old_amount, new_amount, RezeCreditReason:reas
 	g_bSawCreditsChanged = true;
 }
 
+public reze_fw_econ_level_up(id, new_level, old_level)
+{
+	#pragma unused id
+	g_bSawLevelUp = true;
+	g_iLastLevelUpNew = new_level;
+	g_iLastLevelUpOld = old_level;
+}
+
 public reze_fw_shop_buy_pre(id, item_id, &cost)
 {
 	#pragma unused id, item_id, cost
@@ -336,19 +347,20 @@ RunSuite_Reload()
 	new def_str[32], fzm_mode[32];
 	reze_cfg_get_string("selftest.nonexistent.str", def_str, charsmax(def_str), "fallback_ok");
 	reze_cfg_get_string("infection.first_zombie_spawn_mode", fzm_mode, charsmax(fzm_mode), "");
-	new bool:inf_clip = reze_cfg_get_bool("weapons.infinite_clip", false);
+	new bool:inf_clip = reze_cfg_get_bool("weapons.infinite_clip", true);
+	new bool:inf_bpammo = reze_cfg_get_bool("weapons.infinite_bpammo", false);
 	new hm_armor_cfg = reze_cfg_get_int("core.default_human_armor", -1);
 
 	if (has_core && def_int == 4242 && FloatNear(def_flt, 3.25) && def_bool && equal(def_str, "fallback_ok")
 		&& (equal(fzm_mode, "teleport_spawn") || equal(fzm_mode, "in_place_freeze"))
-		&& inf_clip && hm_armor_cfg == 0)
+		&& !inf_clip && inf_bpammo && hm_armor_cfg == 0)
 	{
 		TestPass("config_json_lookups_and_defaults");
 	}
 	else
 	{
-		TestFail("config_json_lookups_and_defaults", "has_core=%d int=%d flt=%.2f bool=%d str=%s fzm=%s clip=%d arm=%d",
-			has_core, def_int, def_flt, def_bool, def_str, fzm_mode, inf_clip, hm_armor_cfg);
+		TestFail("config_json_lookups_and_defaults", "has_core=%d int=%d flt=%.2f bool=%d str=%s fzm=%s clip=%d bp=%d arm=%d",
+			has_core, def_int, def_flt, def_bool, def_str, fzm_mode, inf_clip, inf_bpammo, hm_armor_cfg);
 	}
 
 	// Verify reze_cfg_get_json deep copy + safe json_free
@@ -462,6 +474,27 @@ RunSuite_Core()
 	}
 	else
 	{
+		new bool:all_zero_armor = true;
+		new Float:bad_armor = 0.0;
+		for (new i = 0; i < hcount; i++)
+		{
+			new Float:a = Float:get_entvar(humans[i], var_armorvalue);
+			if (!FloatNear(a, 0.0))
+			{
+				all_zero_armor = false;
+				bad_armor = a;
+				break;
+			}
+		}
+		if (all_zero_armor)
+		{
+			TestPass("core_spawned_humans_zero_armor");
+		}
+		else
+		{
+			TestFail("core_spawned_humans_zero_armor", "spawned human had armor=%.1f (expected 0.0)", bad_armor);
+		}
+
 		new victim = humans[0];
 		new attacker = humans[1];
 
@@ -1139,6 +1172,30 @@ RunSuite_Economy()
 	{
 		TestFail("economy_credits_crud", "set=%d b1=%d b2=%d can=%d/%d t40=%d b3=%d t999=%d b4=%d fw=%d",
 			set_c_ok, bal1, bal2, can150, can151, take40, bal3, take999, bal4, g_bSawCreditsChanged);
+	}
+
+	// XP & Level Progression API + reze_fw_econ_level_up forward
+	new xp0 = reze_econ_get_xp(bot);
+	new lvl0 = reze_econ_get_level(bot);
+	new next_xp0 = reze_econ_get_next_level_xp(bot);
+	new xp_delta = (next_xp0 > xp0) ? ((next_xp0 - xp0) + 15) : 150;
+	g_bSawLevelUp = false;
+	g_iLastLevelUpNew = 0;
+	g_iLastLevelUpOld = 0;
+	new xp1 = reze_econ_add_xp(bot, xp_delta, "selftest");
+	new lvl1 = reze_econ_get_level(bot);
+	new next_xp1 = reze_econ_get_next_level_xp(bot);
+
+	if (lvl0 >= 1 && next_xp0 > xp0 && xp1 == (xp0 + xp_delta)
+		&& lvl1 > lvl0 && next_xp1 > next_xp0
+		&& g_bSawLevelUp && g_iLastLevelUpNew == lvl1 && g_iLastLevelUpOld == lvl0)
+	{
+		TestPass("economy_xp_and_level_progression");
+	}
+	else
+	{
+		TestFail("economy_xp_and_level_progression", "xp=%d->%d lvl=%d->%d next=%d->%d fw=%d(%d->%d)",
+			xp0, xp1, lvl0, lvl1, next_xp0, next_xp1, g_bSawLevelUp, g_iLastLevelUpOld, g_iLastLevelUpNew);
 	}
 
 	// Shop module tests

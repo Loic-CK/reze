@@ -15,6 +15,7 @@
     "countdown_sounds": true,
     "auto_join_team": true,
     "block_team_change": true,
+    "disable_cs_buyzone": true,
     "zombie_respawn": {
       "enabled": true,
       "delay": 3.0,
@@ -45,7 +46,7 @@
     "first_zombie_freeze_seconds": 3.0
   },
   "weapons": {
-    "infinite_clip": true,
+    "infinite_clip": false,
     "infinite_bpammo": true
   },
   "classes": {
@@ -131,7 +132,7 @@
     "escape_zones": []
   },
   "economy": {
-    "currency_name": "Credits",
+    "currency_name": "Ammo Points",
     "starting_credits": 20,
     "max_credits": 100000,
     "vault_name": "reze_economy",
@@ -144,6 +145,18 @@
       "escape": 15,
       "survive": 10,
       "trigger": 3
+    },
+    "xp": {
+      "damage_threshold": 250,
+      "damage_xp": 5,
+      "infect": 15,
+      "kill": 20,
+      "escape": 30,
+      "survive": 15,
+      "trigger": 10,
+      "boss_kill": 40,
+      "base_level_xp": 100,
+      "level_xp_step": 100
     }
   },
   "shop": {

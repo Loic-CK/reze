@@ -94,6 +94,8 @@ new g_iGlobalRoundBuys[MAX_SHOP_ITEMS];
 new bool:g_bShopEnabled = true;
 new bool:g_bAllowCountdown = true;
 new bool:g_bAllowActive = true;
+new g_iAdminFlag = ADMIN_SLAY;
+new g_cbMainMenu;
 
 // Forward handles
 new g_fwBuyPre;
@@ -139,7 +141,10 @@ public plugin_init()
 	g_fwBuyPre = CreateMultiForward("reze_fw_shop_buy_pre", ET_CONTINUE, FP_CELL, FP_CELL, FP_VAL_BYREF);
 	g_fwBuyPost = CreateMultiForward("reze_fw_shop_buy_post", ET_IGNORE, FP_CELL, FP_CELL, FP_CELL);
 
+	g_cbMainMenu = menu_makecallback("Menu_MainCallback");
+
 	// Console & menu commands
+	register_clcmd("reze_menu", "Cmd_MainMenu");
 	register_clcmd("reze_shop", "Cmd_Shop");
 	register_clcmd("reze_skills", "Cmd_Skills");
 	register_clcmd("reze_skill", "Cmd_SkillQuick");
@@ -206,6 +211,14 @@ LoadShopConfigAndOverrides()
 		g_bShopEnabled = reze_cfg_get_bool("shop.enabled", true);
 		g_bAllowCountdown = reze_cfg_get_bool("shop.allow_during_countdown", true);
 		g_bAllowActive = reze_cfg_get_bool("shop.allow_during_active", true);
+
+		new szFlag[16];
+		if (reze_cfg_has("admin.flag"))
+			reze_cfg_get_string("admin.flag", szFlag, charsmax(szFlag), "e");
+		else
+			reze_cfg_get_string("admin.flag_general", szFlag, charsmax(szFlag), "e");
+		new iParsedFlags = read_flags(szFlag);
+		g_iAdminFlag = (iParsedFlags != 0) ? iParsedFlags : ADMIN_SLAY;
 	}
 
 	TrieClear(g_tOverrides);
@@ -473,9 +486,15 @@ RebuildAliasIndex()
 
 /**
  * ============================================================================
- * Chat & Console Commands (`/shop`, `/ze`, `/skills`, `/skill`, `/buy <key>`)
+ * Chat & Console Commands (`reze_menu`, `/ze`, `/menu`, `/shop`, `/skills`, `/skill`, `/buy <key>`)
  * ============================================================================
  */
+public Cmd_MainMenu(id)
+{
+	OpenMainMenuInternal(id);
+	return PLUGIN_HANDLED;
+}
+
 public Cmd_Shop(id)
 {
 	OpenShopMenuInternal(id, REZE_SHOP_CAT_ALL);
@@ -513,8 +532,15 @@ public Cmd_Say(id)
 	trim(szArg);
 	strtolower(szArg);
 
-	// Main shop menus
-	if (equal(szCmd, "shop") || equal(szCmd, "ze") || equal(szCmd, "zshop") || equal(szCmd, "items"))
+	// Unified ReZE Main Menu (`/ze`, `/menu`, `/main`)
+	if (equal(szCmd, "ze") || equal(szCmd, "menu") || equal(szCmd, "main"))
+	{
+		OpenMainMenuInternal(id);
+		return PLUGIN_HANDLED;
+	}
+
+	// Extra Items Shop (`/shop`, `/zshop`, `/items`)
+	if (equal(szCmd, "shop") || equal(szCmd, "zshop") || equal(szCmd, "items"))
 	{
 		OpenShopMenuInternal(id, REZE_SHOP_CAT_ALL);
 		return PLUGIN_HANDLED;
@@ -629,6 +655,133 @@ ActivateQuickSkill(id)
 	{
 		OpenShopMenuInternal(id, REZE_SHOP_SKILL);
 	}
+}
+
+/**
+ * ============================================================================
+ * Unified ReZE Main Menu (`M` / `reze_menu` / `/ze` / `/menu`)
+ * ============================================================================
+ */
+bool:CanPlayerChooseGuns(id)
+{
+	if (!is_user_alive(id) || !reze_is_human(id))
+		return false;
+
+	if (callfunc_begin("RezeWeapons_CanChoose", "reze_addon_weapons.amxx") == 1)
+	{
+		callfunc_push_int(id);
+		return (callfunc_end() == 1);
+	}
+
+	return false;
+}
+
+bool:OpenMainMenuInternal(id)
+{
+	if (!reze_is_valid_player(id) || !is_user_connected(id) || is_user_bot(id))
+		return false;
+
+	new szCurrency[32] = "Ammo Points";
+	new iBalance = 0;
+	new iLevel = 1;
+	new iXp = 0;
+	new iNextXp = 100;
+
+	if (reze_has_module(REZE_LIB_ECONOMY))
+	{
+		reze_econ_get_currency_name(szCurrency, charsmax(szCurrency));
+		iBalance = reze_econ_get_credits(id);
+		iLevel = reze_econ_get_level(id);
+		iXp = reze_econ_get_xp(id);
+		iNextXp = reze_econ_get_next_level_xp(id);
+	}
+
+	new szTitle[160];
+	formatex(szTitle, charsmax(szTitle), "\yReZE Main Menu^n\wLevel \y%d \d(XP: %d/%d) \w| \y%d %s", iLevel, iXp, iNextXp, iBalance, szCurrency);
+
+	new hMenu = menu_create(szTitle, "Menu_MainHandler");
+
+	new szGunsItem[64];
+	if (!is_user_alive(id))
+	{
+		copy(szGunsItem, charsmax(szGunsItem), "Buy Guns \d(Dead)");
+	}
+	else if (!reze_is_human(id))
+	{
+		copy(szGunsItem, charsmax(szGunsItem), "Buy Guns \d(Humans Only)");
+	}
+	else if (CanPlayerChooseGuns(id))
+	{
+		copy(szGunsItem, charsmax(szGunsItem), "\wBuy Guns");
+	}
+	else
+	{
+		copy(szGunsItem, charsmax(szGunsItem), "Buy Guns \d(Already Chosen)");
+	}
+
+	menu_additem(hMenu, szGunsItem, "1", 0, g_cbMainMenu);
+	menu_additem(hMenu, "\wExtra Items", "2", 0, g_cbMainMenu);
+	menu_additem(hMenu, "\wActive Skills", "3", 0, g_cbMainMenu);
+	menu_additem(hMenu, "\wZombie Class", "4", 0, g_cbMainMenu);
+	menu_additem(hMenu, "\wHuman Class", "5", 0, g_cbMainMenu);
+	menu_additem(hMenu, "\wUnstuck", "6", 0, g_cbMainMenu);
+	menu_additem(hMenu, "\wHUD Settings", "7", 0, g_cbMainMenu);
+
+	if ((get_user_flags(id) & g_iAdminFlag) != 0)
+	{
+		menu_additem(hMenu, "\yAdmin Menu", "8", 0, g_cbMainMenu);
+	}
+
+	menu_setprop(hMenu, MPROP_EXIT, MEXIT_ALL);
+	menu_display(id, hMenu, 0);
+	return true;
+}
+
+public Menu_MainCallback(id, hMenu, iMenuItem)
+{
+	new szInfo[8], iAccess, iCallback;
+	menu_item_getinfo(hMenu, iMenuItem, iAccess, szInfo, charsmax(szInfo), "", 0, iCallback);
+
+	new iChoice = str_to_num(szInfo);
+	if (iChoice == 1)
+	{
+		return CanPlayerChooseGuns(id) ? ITEM_ENABLED : ITEM_DISABLED;
+	}
+
+	return ITEM_ENABLED;
+}
+
+public Menu_MainHandler(id, hMenu, iMenuItem)
+{
+	if (iMenuItem == MENU_EXIT || !is_user_connected(id))
+	{
+		menu_destroy(hMenu);
+		return PLUGIN_HANDLED;
+	}
+
+	new szInfo[8], iAccess, iCallback;
+	menu_item_getinfo(hMenu, iMenuItem, iAccess, szInfo, charsmax(szInfo), "", 0, iCallback);
+	menu_destroy(hMenu);
+
+	switch (str_to_num(szInfo))
+	{
+		case 1:
+		{
+			if (CanPlayerChooseGuns(id))
+			{
+				amxclient_cmd(id, "reze_guns");
+			}
+		}
+		case 2: OpenShopMenuInternal(id, REZE_SHOP_CAT_ALL);
+		case 3: OpenShopMenuInternal(id, REZE_SHOP_SKILL);
+		case 4: amxclient_cmd(id, "reze_zclass");
+		case 5: amxclient_cmd(id, "reze_hclass");
+		case 6: amxclient_cmd(id, "reze_unstuck");
+		case 7: amxclient_cmd(id, "reze_hudmenu");
+		case 8: amxclient_cmd(id, "reze_admin");
+	}
+
+	return PLUGIN_HANDLED;
 }
 
 /**

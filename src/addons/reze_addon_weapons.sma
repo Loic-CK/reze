@@ -28,7 +28,7 @@ new g_SecondaryList[MAX_SECONDARY_WEAPONS][WeaponPreset];
 new g_iSecondaryCount;
 
 // Config toggles
-new bool:g_bInfiniteClip = true;
+new bool:g_bInfiniteClip = false;
 new bool:g_bInfiniteBpAmmo = true;
 new bool:g_bAutoOpenOnSpawn = true;
 new bool:g_bOneEquipPerRound = true;
@@ -99,10 +99,27 @@ LoadConfig()
 		return;
 	}
 
-	g_bInfiniteClip = reze_cfg_get_bool("weapons.infinite_clip", true);
+	g_bInfiniteClip = reze_cfg_get_bool("weapons.infinite_clip", false);
 	g_bInfiniteBpAmmo = reze_cfg_get_bool("weapons.infinite_bpammo", true);
 	g_bAutoOpenOnSpawn = reze_cfg_get_bool("weapons.auto_open_menu", true);
 	g_bOneEquipPerRound = reze_cfg_get_bool("weapons.one_equip_per_round", true);
+}
+
+/**
+ * Cross-plugin query used by ReZE Main Menu ("Buy Guns" item callback).
+ * Returns 1 iff `id` is an alive Human who has not chosen guns yet this round.
+ */
+public RezeWeapons_CanChoose(id)
+{
+	if (!reze_is_valid_player(id) || !is_user_alive(id) || !reze_is_human(id))
+	{
+		return 0;
+	}
+	if (g_bOneEquipPerRound && g_bEquippedThisRound[id])
+	{
+		return 0;
+	}
+	return 1;
 }
 
 public reze_fw_config_reloaded(revision)
@@ -475,6 +492,23 @@ EquipLoadout(id, primaryIdx, secondaryIdx)
 			rg_set_user_bpammo(id, g_SecondaryList[secondaryIdx][WP_ID], g_SecondaryList[secondaryIdx][WP_BPAMMO]);
 		}
 	}
+
+	// Bind and grant Fire Nade (Napalm HE) + Freezing Nade (Frost Flashbang) after choosing guns
+	if (reze_has_module(REZE_LIB_COMBAT))
+	{
+		new iNapalm = reze_grenade_find("napalm");
+		if (iNapalm != REZE_INVALID_ID)
+		{
+			reze_grenade_set_player_type(id, REZE_GRENADE_HE, iNapalm);
+		}
+		new iFrost = reze_grenade_find("frost");
+		if (iFrost != REZE_INVALID_ID)
+		{
+			reze_grenade_set_player_type(id, REZE_GRENADE_FLASH, iFrost);
+		}
+	}
+	rg_give_item(id, "weapon_hegrenade", GT_REPLACE);
+	rg_give_item(id, "weapon_flashbang", GT_REPLACE);
 
 	g_bEquippedThisRound[id] = true;
 }

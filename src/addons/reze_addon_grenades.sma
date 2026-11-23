@@ -40,7 +40,7 @@ new g_iShopNapalmPack = REZE_INVALID_ID;
 new g_iShopFrostPack = REZE_INVALID_ID;
 
 // Cached config values
-new bool:g_bGiveOnSpawn = true;
+new bool:g_bGiveOnSpawn = false;
 new Float:g_flNapalmRadius = 240.0;
 new Float:g_flNapalmDuration = 5.0;
 new Float:g_flNapalmDps = 20.0;
@@ -114,7 +114,7 @@ LoadConfig()
 		return;
 	}
 
-	g_bGiveOnSpawn = reze_cfg_get_bool("grenades.give_on_spawn", true);
+	g_bGiveOnSpawn = reze_cfg_get_bool("grenades.give_on_spawn", false);
 
 	g_flNapalmRadius = reze_cfg_get_float("grenades.napalm.radius", 240.0);
 	g_flNapalmDuration = reze_cfg_get_float("grenades.napalm.duration", 5.0);
@@ -212,19 +212,25 @@ public reze_fw_player_spawn_post(id, RezeTeam:team)
 		return;
 	}
 
-	if (team == REZE_TEAM_HUMAN && g_bGiveOnSpawn)
+	if (team == REZE_TEAM_HUMAN)
 	{
-		if (g_iGrenadeNapalm != REZE_INVALID_ID)
+		BindHumanGrenadeSlots(id);
+
+		// By default, Fire & Freezing nades are granted right after choosing guns in reze_addon_weapons.
+		if (g_bGiveOnSpawn)
 		{
-			reze_grenade_give(id, g_iGrenadeNapalm, 1);
-		}
-		if (g_iGrenadeFrost != REZE_INVALID_ID)
-		{
-			reze_grenade_give(id, g_iGrenadeFrost, 1);
-		}
-		if (g_iGrenadeFlare != REZE_INVALID_ID)
-		{
-			reze_grenade_give(id, g_iGrenadeFlare, 1);
+			if (g_iGrenadeNapalm != REZE_INVALID_ID)
+			{
+				reze_grenade_give(id, g_iGrenadeNapalm, 1);
+			}
+			if (g_iGrenadeFrost != REZE_INVALID_ID)
+			{
+				reze_grenade_give(id, g_iGrenadeFrost, 1);
+			}
+			if (g_iGrenadeFlare != REZE_INVALID_ID)
+			{
+				reze_grenade_give(id, g_iGrenadeFlare, 1);
+			}
 		}
 	}
 }
@@ -239,6 +245,26 @@ public reze_fw_humanize_post(id, RezeHumanReason:reason)
 {
 	#pragma unused reason
 	ClearPlayerStatus(id, true);
+	if (g_bHasCombat && is_user_alive(id))
+	{
+		BindHumanGrenadeSlots(id);
+	}
+}
+
+BindHumanGrenadeSlots(id)
+{
+	if (g_iGrenadeNapalm != REZE_INVALID_ID)
+	{
+		reze_grenade_set_player_type(id, REZE_GRENADE_HE, g_iGrenadeNapalm);
+	}
+	if (g_iGrenadeFrost != REZE_INVALID_ID)
+	{
+		reze_grenade_set_player_type(id, REZE_GRENADE_FLASH, g_iGrenadeFrost);
+	}
+	if (g_iGrenadeFlare != REZE_INVALID_ID)
+	{
+		reze_grenade_set_player_type(id, REZE_GRENADE_SMOKE, g_iGrenadeFlare);
+	}
 }
 
 public HC_PlayerKilled_Post(const victim, pevAttacker, iGib)

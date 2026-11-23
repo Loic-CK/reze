@@ -9,6 +9,7 @@
 #define PLUGIN_AUTHOR   "ReZE Team"
 
 #define HUD_BAR_SEGMENTS    14
+#define HUD_XP_BAR_SEGMENTS 10
 #define HUD_THROTTLE_INFECT 1.5
 
 enum RezeHudStyle
@@ -40,7 +41,7 @@ new Float:g_flDefendTotal;
 new Float:g_flLastInfectBanner;
 new g_iLastWarmupDhudSec = -1;
 new bool:g_bShownWarmupRestarting;
-new g_szCurrency[REZE_MAX_KEY_LEN] = "Credits";
+new g_szCurrency[REZE_MAX_KEY_LEN] = "Ammo Points";
 
 // Module availability cache
 new bool:g_bHasClasses;
@@ -73,6 +74,8 @@ public plugin_init()
 
 	register_clcmd("say /hudmenu", "Cmd_HudMenu");
 	register_clcmd("say !hudmenu", "Cmd_HudMenu");
+	register_clcmd("say_team /hudmenu", "Cmd_HudMenu");
+	register_clcmd("reze_hudmenu", "Cmd_HudMenu");
 }
 
 public plugin_cfg()
@@ -118,9 +121,26 @@ LoadConfig()
 		reze_econ_get_currency_name(g_szCurrency, charsmax(g_szCurrency));
 		if (!g_szCurrency[0])
 		{
-			copy(g_szCurrency, charsmax(g_szCurrency), "Credits");
+			copy(g_szCurrency, charsmax(g_szCurrency), "Ammo Points");
 		}
 	}
+}
+
+public reze_fw_econ_level_up(id, new_level, old_level)
+{
+	#pragma unused old_level
+	if (!g_bHudEnabled || !g_bShowDhud)
+	{
+		return;
+	}
+
+	if (!reze_is_valid_player(id) || !is_user_connected(id) || is_user_bot(id))
+	{
+		return;
+	}
+
+	set_dhudmessage(255, 215, 40, -1.0, 0.28, 0, 0.0, 3.2, 0.08, 0.4);
+	show_dhudmessage(id, "LEVEL UP!^nYou reached Level %d!", new_level);
 }
 
 public reze_fw_config_reloaded(revision)
@@ -527,9 +547,11 @@ RenderAllHuds()
 
 	new id, iTarget, bool:bSpectating;
 	new szClass[REZE_MAX_NAME_LEN];
+	new szRoleTag[24];
 	new szTargetName[MAX_NAME_LENGTH];
-	new szHudText[256];
-	new iHp, iArmor, iCredits;
+	new szXpBar[HUD_XP_BAR_SEGMENTS + 1];
+	new szHudText[320];
+	new iHp, iArmor, iCredits, iLevel, iXp, iNextXp;
 	new r, g, b;
 
 	for (new i = 0; i < iCount; i++)
@@ -575,13 +597,21 @@ RenderAllHuds()
 			}
 			else
 			{
-				// Free spectator summary
-				set_hudmessage(190, 210, 230, 0.02, 0.84, 0, 0.0, flHoldTime, 0.0, 0.05);
+				// Free spectator summary (still displays player's own Level, XP & Ammo Points)
+				iCredits = g_bHasEconomy ? reze_econ_get_credits(id) : 0;
+				iLevel = g_bHasEconomy ? max(1, reze_econ_get_level(id)) : 1;
+				iXp = g_bHasEconomy ? reze_econ_get_xp(id) : 0;
+				iNextXp = g_bHasEconomy ? max(1, reze_econ_get_next_level_xp(id)) : 100;
+				BuildSegmentedBar(szXpBar, charsmax(szXpBar), HUD_XP_BAR_SEGMENTS, floatclamp(float(iXp) / float(iNextXp), 0.0, 1.0));
+
+				set_hudmessage(190, 210, 230, 0.02, 0.80, 0, 0.0, flHoldTime, 0.0, 0.05);
 				ShowSyncHudMsg(
 					id, g_iSyncStatus,
-					"ReZE | %s^nHumans: %d  |  Zombies: %d%s%s",
-					szModeName, iHumans, iZombies,
-					(iLeader > 0) ? "^nLeader: " : "",
+					"ReZE | %s^n%s: %d  |  Level %d  |  XP: %d/%d [%s]^nHumans: %d  |  Zombies: %d%s%s",
+					szModeName,
+					g_szCurrency, iCredits, iLevel, iXp, iNextXp, szXpBar,
+					iHumans, iZombies,
+					(iLeader > 0) ? "  |  Leader: " : "",
 					(iLeader > 0) ? szLeaderName : ""
 				);
 				continue;
@@ -589,9 +619,14 @@ RenderAllHuds()
 		}
 
 		ResolveClassName(iTarget, szClass, charsmax(szClass));
+		ResolveRoleBadge(iTarget, szRoleTag, charsmax(szRoleTag));
 		iHp = get_user_health(iTarget);
 		iArmor = get_user_armor(iTarget);
 		iCredits = g_bHasEconomy ? reze_econ_get_credits(iTarget) : 0;
+		iLevel = g_bHasEconomy ? max(1, reze_econ_get_level(iTarget)) : 1;
+		iXp = g_bHasEconomy ? reze_econ_get_xp(iTarget) : 0;
+		iNextXp = g_bHasEconomy ? max(1, reze_econ_get_next_level_xp(iTarget)) : 100;
+		BuildSegmentedBar(szXpBar, charsmax(szXpBar), HUD_XP_BAR_SEGMENTS, floatclamp(float(iXp) / float(iNextXp), 0.0, 1.0));
 
 		if (reze_is_zombie(iTarget))
 		{
@@ -613,18 +648,18 @@ RenderAllHuds()
 				get_user_name(iTarget, szTargetName, charsmax(szTargetName));
 				formatex(
 					szHudText, charsmax(szHudText),
-					"[SPEC: %s%s] %s | HP:%d AP:%d | %s:%d | H:%d Z:%d",
+					"[SPEC: %s%s] [%s] %s | HP:%d AP:%d | %s:%d | Lv.%d (%d/%d) | H:%d Z:%d",
 					szTargetName, (iTarget == iLeader) ? " [LEADER]" : "",
-					szClass, iHp, iArmor, g_szCurrency, iCredits, iHumans, iZombies
+					szRoleTag, szClass, iHp, iArmor, g_szCurrency, iCredits, iLevel, iXp, iNextXp, iHumans, iZombies
 				);
 			}
 			else
 			{
 				formatex(
 					szHudText, charsmax(szHudText),
-					"%s%s | HP:%d AP:%d | %s:%d | H:%d Z:%d | %s",
+					"%s[%s] %s | HP:%d AP:%d | %s:%d | Lv.%d (%d/%d) | H:%d Z:%d | %s",
 					(iTarget == iLeader) ? "[LEADER] " : "",
-					szClass, iHp, iArmor, g_szCurrency, iCredits, iHumans, iZombies, szModeName
+					szRoleTag, szClass, iHp, iArmor, g_szCurrency, iCredits, iLevel, iXp, iNextXp, iHumans, iZombies, szModeName
 				);
 			}
 
@@ -650,9 +685,10 @@ RenderAllHuds()
 
 			iLen += formatex(
 				szHudText[iLen], charsmax(szHudText) - iLen,
-				"Class: %s  |  HP: %d  |  AP: %d^n%s: %d  |  Humans: %d  vs  Zombies: %d^nMode: %s",
-				szClass, iHp, iArmor,
-				g_szCurrency, iCredits, iHumans, iZombies,
+				"[%s] %s  |  HP: %d  |  AP: %d^n%s: %d  |  Level %d  |  XP: %d/%d [%s]^nHumans: %d vs Zombies: %d  |  %s",
+				szRoleTag, szClass, iHp, iArmor,
+				g_szCurrency, iCredits, iLevel, iXp, iNextXp, szXpBar,
+				iHumans, iZombies,
 				szModeName
 			);
 
@@ -670,9 +706,22 @@ RenderAllHuds()
 				formatex(szHudText[iLen], charsmax(szHudText) - iLen, "^nLeader: %s", szLeaderName);
 			}
 
-			set_hudmessage(r, g, b, 0.02, 0.80, 0, 0.0, flHoldTime, 0.0, 0.05);
+			set_hudmessage(r, g, b, 0.02, 0.78, 0, 0.0, flHoldTime, 0.0, 0.05);
 			ShowSyncHudMsg(id, g_iSyncStatus, "%s", szHudText);
 		}
+	}
+}
+
+ResolveRoleBadge(id, output[], maxlen)
+{
+	switch (reze_get_player_role(id))
+	{
+		case REZE_ROLE_BOSS: copy(output, maxlen, "BOSS");
+		case REZE_ROLE_FIRST_ZOMBIE: copy(output, maxlen, "FIRST ZM");
+		case REZE_ROLE_ZOMBIE: copy(output, maxlen, "ZOMBIE");
+		case REZE_ROLE_HERO: copy(output, maxlen, "HERO");
+		case REZE_ROLE_HUMAN: copy(output, maxlen, "HUMAN");
+		default: copy(output, maxlen, reze_is_zombie(id) ? "ZOMBIE" : "HUMAN");
 	}
 }
 
@@ -713,7 +762,12 @@ GetGameStateLabel(RezeGameState:gameState, output[], maxlen)
 
 BuildProgressBar(output[], maxlen, Float:ratio)
 {
-	new iTotal = min(HUD_BAR_SEGMENTS, maxlen);
+	BuildSegmentedBar(output, maxlen, HUD_BAR_SEGMENTS, ratio);
+}
+
+BuildSegmentedBar(output[], maxlen, segments, Float:ratio)
+{
+	new iTotal = min(segments, maxlen);
 	new iFilled = clamp(floatround(ratio * float(iTotal)), 0, iTotal);
 	for (new i = 0; i < iTotal; i++)
 	{

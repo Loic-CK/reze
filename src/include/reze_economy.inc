@@ -61,15 +61,52 @@ native bool:reze_econ_save_player(id);
 native bool:reze_econ_save_all();
 
 /**
- * Copies the configured display name of the currency (e.g. "Credits") into `output`.
+ * Copies the configured display name of the currency (e.g. "Ammo Points" / "Credits") into `output`.
  */
 native reze_econ_get_currency_name(output[], maxlen);
 
 /**
  * ============================================================================
- * Economy & Storage Forwards
+ * XP & Level Progression API
  * ============================================================================
  */
+
+/**
+ * Returns the player's current cumulative XP.
+ */
+native reze_econ_get_xp(id);
+
+/**
+ * Returns the player's current progression level (>= 1).
+ */
+native reze_econ_get_level(id);
+
+/**
+ * Returns the cumulative XP threshold required to reach the player's next level.
+ */
+native reze_econ_get_next_level_xp(id);
+
+/**
+ * Adds (or subtracts if negative) XP to `id`, recalculating their level and
+ * firing reze_fw_econ_level_up() if one or more levels were gained.
+ *
+ * @param id            Player index
+ * @param amount        XP delta to add
+ * @param reason        Optional short reason label (e.g. "infect", "escape")
+ * @return              Player's updated cumulative XP
+ */
+native reze_econ_add_xp(id, amount, const reason[] = "");
+
+/**
+ * ============================================================================
+ * Economy, Progression & Storage Forwards
+ * ============================================================================
+ */
+
+/**
+ * Fired when a player gains one or more progression levels.
+ */
+forward reze_fw_econ_level_up(id, new_level, old_level);
 
 /**
  * Fired before credits are added/removed via reze_econ_add_credits().
