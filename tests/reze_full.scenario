@@ -2,7 +2,7 @@
 # Exercises all ReZE core modules, addons, live YaPB bots, hot-reload, profiler, and admin diagnostics.
 
 MAP de_dust2
-TIMEOUT 90
+TIMEOUT 100
 PERFLOG_MAX_MS 1.0
 LOAD_PLUGIN reze_selftest.amxx debug
 
@@ -32,7 +32,7 @@ SLEEP 1
 CMD yb add
 SLEEP 1
 CMD yb add
-WAIT_FOR \[REZE_TEST\] STATE: ACTIVE 35
+WAIT_FOR \[REZE_TEST\] STATE: ACTIVE 45
 SLEEP 1
 
 # Run admin diagnostics & hot-reload command
@@ -68,6 +68,10 @@ EXPECT ReZE HUD
 EXPECT ReZE Admin
 EXPECT ReZE Self-Test
 EXPECT_NOT bad load
+
+# Assertions: Classic Escape default & 20k HP zombie active
+EXPECT Round Mode[[:space:]]*:[[:space:]]*Classic Escape
+EXPECT \[ZM/A\].*HP:(1[89][0-9]{3}|20000)
 
 # Assertions: All key self-test suites passed
 REQUIRE_PASS_COUNT 25

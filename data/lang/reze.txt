@@ -3,6 +3,7 @@ REZE_PREFIX = ^4[ReZE]^1
 REZE_STATE_WAITING = Waiting for players...
 REZE_STATE_WARMUP = Warmup in progress (%d s)
 REZE_STATE_COUNTDOWN = Infection in %d second(s)! Run and hold!
+REZE_COUNTDOWN_RELEASE = GO! Run! Infection in %d seconds!
 REZE_STATE_ACTIVE = Escape is LIVE!
 REZE_STATE_ROUND_END = Round Over
 REZE_ROUND_START = Round #%d started! Prepare to escape!

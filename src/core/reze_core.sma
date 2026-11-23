@@ -54,15 +54,16 @@ enum _:PerfTokenData
 
 static g_iMinPlayers = 2;
 static Float:g_flWarmupSeconds = 10.0;
-static Float:g_flCountdownSeconds = 12.0;
+static Float:g_flCountdownSeconds = 15.0;
+static g_iFreezeUntilSeconds = 10;
 static Float:g_flRoundEndDelay = 5.0;
 static Float:g_flFirstZombieRatio = 0.20;
 static g_iFirstZombieMin = 1;
 static g_iFirstZombieMax = 5;
 static Float:g_flDefaultHumanHp = 100.0;
 static g_iDefaultHumanArmor = 0;
-static Float:g_flDefaultZombieHp = 2500.0;
-static Float:g_flDefaultFirstZombieHp = 4500.0;
+static Float:g_flDefaultZombieHp = 20000.0;
+static Float:g_flDefaultFirstZombieHp = 20000.0;
 static bool:g_bZombieRespawnEnabled = true;
 static Float:g_flZombieRespawnDelay = 3.0;
 static bool:g_bDeadHumanRespawnAsZombie = true;
@@ -93,10 +94,12 @@ static g_iLastCountdownSec = -1;
 static bool:g_bWarmupDone = false;
 static bool:g_bRoundEnded = false;
 static bool:g_bEndingByCore = false;
+static bool:g_bCountdownFrozen = false;
 static g_iTickCounter = 0;
 
 static g_iConnectedBits = 0;
 static g_iAliveBits = 0;
+static g_iFrozenByCoreBits = 0;
 static g_iAliveHumans = 0;
 static g_iAliveZombies = 0;
 static g_iActivePlayers = 0;
@@ -305,6 +308,7 @@ public client_putinserver(id)
 {
 	SET_BIT(g_iConnectedBits, id);
 	CLR_BIT(g_iAliveBits, id);
+	CLR_BIT(g_iFrozenByCoreBits, id);
 	g_PlayerTeam[id] = REZE_TEAM_NONE;
 	g_PlayerRole[id] = REZE_ROLE_NONE;
 	g_PendingRespawnTeam[id] = REZE_TEAM_NONE;
@@ -322,6 +326,7 @@ public client_disconnected(id)
 
 	CLR_BIT(g_iConnectedBits, id);
 	CLR_BIT(g_iAliveBits, id);
+	CLR_BIT(g_iFrozenByCoreBits, id);
 	g_PlayerTeam[id] = REZE_TEAM_NONE;
 	g_PlayerRole[id] = REZE_ROLE_NONE;
 	g_PendingRespawnTeam[id] = REZE_TEAM_NONE;
@@ -369,6 +374,8 @@ public RG_RestartRound_Post()
 
 	g_bRoundEnded = false;
 	g_bEndingByCore = false;
+	g_bCountdownFrozen = false;
+	UnfreezeAllPlayers();
 	g_iCurrentMode = REZE_INVALID_ID;
 	g_iLastCountdownSec = -1;
 	g_flRoundStartTime = get_gametime();
@@ -417,6 +424,12 @@ public RG_RestartRound_Post()
 		g_bWarmupDone = true;
 		g_flStateEndTime = g_flRoundStartTime + g_flCountdownSeconds;
 		SetGameState(REZE_STATE_COUNTDOWN);
+
+		if (g_iFreezeUntilSeconds > 0 && floatround(g_flCountdownSeconds, floatround_ceil) > g_iFreezeUntilSeconds)
+		{
+			g_bCountdownFrozen = true;
+			FreezeAllAlivePlayers();
+		}
 	}
 
 	new iRet;
@@ -594,6 +607,15 @@ public RG_PlayerSpawn_Post(const id)
 		ApplyHumanDefaults(id);
 	}
 
+	if (g_eGameState == REZE_STATE_COUNTDOWN && g_bCountdownFrozen)
+	{
+		FreezePlayer(id);
+	}
+	else if (IS_BIT(g_iFrozenByCoreBits, id))
+	{
+		UnfreezePlayer(id);
+	}
+
 	RecalcPlayerCounts();
 
 	new iRet;
@@ -759,6 +781,23 @@ static UpdateStateMachine1Hz(Float:flNow)
 			}
 
 			new iSecsLeft = floatround(g_flStateEndTime - flNow, floatround_ceil);
+			if (g_bCountdownFrozen)
+			{
+				if (iSecsLeft <= g_iFreezeUntilSeconds)
+				{
+					g_bCountdownFrozen = false;
+					UnfreezeAllPlayers();
+					client_print_color(0, print_team_default, "%L %L",
+						LANG_PLAYER, "REZE_PREFIX",
+						LANG_PLAYER, "REZE_COUNTDOWN_RELEASE",
+						max(0, iSecsLeft));
+				}
+				else
+				{
+					FreezeAllAlivePlayers();
+				}
+			}
+
 			if (iSecsLeft > 0)
 			{
 				if (iSecsLeft != g_iLastCountdownSec)
@@ -1223,8 +1262,73 @@ static SetGameState(RezeGameState:newState)
 	new RezeGameState:oldState = g_eGameState;
 	g_eGameState = newState;
 
+	if (oldState == REZE_STATE_COUNTDOWN && newState != REZE_STATE_COUNTDOWN && g_bCountdownFrozen)
+	{
+		g_bCountdownFrozen = false;
+		UnfreezeAllPlayers();
+	}
+
 	new iRet;
 	ExecuteForward(g_fwdStateChanged, iRet, _:oldState, _:newState);
+}
+
+static FreezePlayer(id)
+{
+	if (!reze_is_valid_player(id) || !is_user_alive(id))
+	{
+		return;
+	}
+
+	new iFlags = get_entvar(id, var_flags);
+	if (!(iFlags & FL_FROZEN))
+	{
+		set_entvar(id, var_flags, iFlags | FL_FROZEN);
+	}
+	set_entvar(id, var_velocity, Float:{0.0, 0.0, 0.0});
+	SET_BIT(g_iFrozenByCoreBits, id);
+}
+
+static UnfreezePlayer(id)
+{
+	if (!reze_is_valid_player(id))
+	{
+		return;
+	}
+
+	if (IS_BIT(g_iFrozenByCoreBits, id))
+	{
+		CLR_BIT(g_iFrozenByCoreBits, id);
+		if (is_user_connected(id))
+		{
+			new iFlags = get_entvar(id, var_flags);
+			if (iFlags & FL_FROZEN)
+			{
+				set_entvar(id, var_flags, iFlags & ~FL_FROZEN);
+			}
+		}
+	}
+}
+
+static FreezeAllAlivePlayers()
+{
+	for (new id = 1; id <= MaxClients; id++)
+	{
+		if (IS_BIT(g_iConnectedBits, id) && is_user_alive(id))
+		{
+			FreezePlayer(id);
+		}
+	}
+}
+
+static UnfreezeAllPlayers()
+{
+	for (new id = 1; id <= MaxClients; id++)
+	{
+		if (IS_BIT(g_iFrozenByCoreBits, id))
+		{
+			UnfreezePlayer(id);
+		}
+	}
 }
 
 static RecalcPlayerCounts()
@@ -1792,7 +1896,9 @@ static LoadConfig()
 
 	g_iMinPlayers              = max(1, reze_cfg_get_int("core.min_players", 2));
 	g_flWarmupSeconds          = floatmax(0.0, reze_cfg_get_float("core.warmup_seconds", 10.0));
-	g_flCountdownSeconds       = floatmax(1.0, reze_cfg_get_float("core.countdown_seconds", 12.0));
+	new Float:flCoreCountdown  = reze_cfg_get_float("core.countdown_seconds", 15.0);
+	g_flCountdownSeconds       = floatmax(1.0, reze_cfg_get_float("round.countdown_seconds", flCoreCountdown));
+	g_iFreezeUntilSeconds      = max(0, reze_cfg_get_int("round.freeze_until_seconds", reze_cfg_get_int("core.freeze_until_seconds", 10)));
 	g_flRoundEndDelay          = floatmax(1.0, reze_cfg_get_float("core.round_end_delay", 5.0));
 	g_flFirstZombieRatio       = floatclamp(reze_cfg_get_float("core.first_zombie_ratio", 0.20), 0.05, 0.80);
 	g_iFirstZombieMin          = max(1, reze_cfg_get_int("core.first_zombie_min", 1));
@@ -1800,8 +1906,8 @@ static LoadConfig()
 
 	g_flDefaultHumanHp         = floatmax(1.0, reze_cfg_get_float("core.default_human_hp", 100.0));
 	g_iDefaultHumanArmor       = max(0, reze_cfg_get_int("core.default_human_armor", 0));
-	g_flDefaultZombieHp        = floatmax(100.0, reze_cfg_get_float("core.default_zombie_hp", 2500.0));
-	g_flDefaultFirstZombieHp   = floatmax(100.0, reze_cfg_get_float("core.default_first_zombie_hp", 4500.0));
+	g_flDefaultZombieHp        = floatmax(100.0, reze_cfg_get_float("core.default_zombie_hp", 20000.0));
+	g_flDefaultFirstZombieHp   = floatmax(100.0, reze_cfg_get_float("core.default_first_zombie_hp", 20000.0));
 
 	g_bZombieRespawnEnabled     = reze_cfg_get_bool("core.zombie_respawn.enabled", true);
 	g_flZombieRespawnDelay      = floatmax(0.5, reze_cfg_get_float("core.zombie_respawn.delay", 3.0));

@@ -474,25 +474,28 @@ RunSuite_Core()
 				vetoed_res, reze_is_human(victim), reze_is_zombie(victim));
 		}
 
-		// 2. Infect bot -> verify zombie flags, CS team, HP, post forward
+		// 2. Infect bot -> verify zombie flags, CS team, 20k HP, high-jump gravity, post forward
 		g_bSawInfectPost = false;
 		g_iLastInfectedVictim = 0;
 		new bool:inf_ok = reze_infect_player(victim, attacker, REZE_INFECT_API, true);
 		new TeamName:cs_team_zm = TeamName:get_member(victim, m_iTeam);
 		new Float:zm_hp = Float:get_entvar(victim, var_health);
+		new Float:zm_grav = Float:get_entvar(victim, var_gravity);
+		new bool:not_frozen = ((get_entvar(victim, var_flags) & FL_FROZEN) == 0);
 
 		if (inf_ok && reze_is_zombie(victim) && !reze_is_human(victim)
 			&& reze_get_player_team(victim) == REZE_TEAM_ZOMBIE
-			&& cs_team_zm == TEAM_TERRORIST && zm_hp > 0.0
+			&& cs_team_zm == TEAM_TERRORIST && zm_hp >= 19000.0
+			&& zm_grav > 0.1 && zm_grav <= 0.75 && not_frozen
 			&& g_bSawInfectPost && g_iLastInfectedVictim == victim)
 		{
 			TestPass("core_infect_cycle");
 		}
 		else
 		{
-			TestFail("core_infect_cycle", "ok=%d zm=%d hm=%d team=%d csteam=%d hp=%.1f post=%d",
+			TestFail("core_infect_cycle", "ok=%d zm=%d hm=%d team=%d csteam=%d hp=%.1f grav=%.2f unfrz=%d post=%d",
 				inf_ok, reze_is_zombie(victim), reze_is_human(victim),
-				_:reze_get_player_team(victim), _:cs_team_zm, zm_hp, g_bSawInfectPost);
+				_:reze_get_player_team(victim), _:cs_team_zm, zm_hp, zm_grav, not_frozen, g_bSawInfectPost);
 		}
 
 		// 3. Humanize bot -> verify human flags, CS team, post forward

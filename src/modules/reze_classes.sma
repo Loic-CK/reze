@@ -90,6 +90,12 @@ new g_eModelQueue[MAX_PLAYERS + 1][ModelQueueSlot];
 new g_iModelQueueCursor = 1;
 new g_iModelBatchPerTick = DEFAULT_BATCH;
 
+// Human-only double-jump config & per-player air jump counter
+new bool:g_bHumanDoubleJump = true;
+new Float:g_flDoubleJumpVel = 285.0;
+new g_iDoubleJumpMaxAir = 1;
+new g_iAirJumps[MAX_PLAYERS + 1];
+
 // Menu context per player
 new RezeTeam:g_iMenuTeam[MAX_PLAYERS + 1];
 
@@ -182,6 +188,7 @@ public plugin_init()
 	RegisterHookChain(RG_CBasePlayerWeapon_DefaultDeploy, "HC_WeaponDefaultDeploy_Post", true);
 	RegisterHookChain(RG_CSGameRules_CanHavePlayerItem,   "HC_CanHavePlayerItem_Pre",    false);
 	RegisterHookChain(RG_CBasePlayer_HasRestrictItem,     "HC_HasRestrictItem_Pre",      false);
+	RegisterHookChain(RG_PM_Jump,                         "HC_PM_Jump_Pre",              false);
 
 	// Chat & console class menus
 	register_clcmd("say /class",       "Cmd_ClassMenu");
@@ -262,6 +269,7 @@ public reze_fw_round_start(round_num)
 
 	for (new i = 1; i <= MaxClients; i++)
 	{
+		g_iAirJumps[i] = 0;
 		if (is_user_connected(i))
 		{
 			ClearAllModifiersInternal(i, false);
@@ -276,6 +284,7 @@ public reze_fw_player_spawn_post(id, RezeTeam:team)
 		return;
 	}
 
+	g_iAirJumps[id] = 0;
 	new RezeRole:role = reze_get_player_role(id);
 	AssignAndApplyClassForRole(id, team, role);
 }
@@ -288,6 +297,8 @@ public reze_fw_infect_post(victim, attacker, RezeInfectReason:reason)
 	{
 		return;
 	}
+
+	g_iAirJumps[victim] = 0;
 
 	// Clear stale human buffs/debuffs before assigning zombie class
 	ClearAllModifiersInternal(victim, false);
@@ -305,6 +316,8 @@ public reze_fw_humanize_post(id, RezeHumanReason:reason)
 		return;
 	}
 
+	g_iAirJumps[id] = 0;
+
 	// Clear stale zombie buffs/debuffs before assigning human class
 	ClearAllModifiersInternal(id, false);
 
@@ -316,6 +329,7 @@ public reze_fw_tick_10hz(Float:gametime)
 {
 	DrainModelQueue();
 	ExpireTimedModifiers(gametime);
+	ResetLandedAirJumps();
 }
 
 /**
@@ -339,6 +353,7 @@ public HC_ResetMaxSpeed_Post(const id)
 	new Float:flSpeed = GetEffectiveStat(id, REZE_STAT_SPEED);
 	// GoldSrc treats maxspeed <= 0.0 as unbounded; clamp to 1.0 to freeze movement cleanly
 	set_entvar(id, var_maxspeed, (flSpeed > 0.0) ? flSpeed : 1.0);
+	set_entvar(id, var_gravity, GetEffectiveStat(id, REZE_STAT_GRAVITY));
 	return HC_CONTINUE;
 }
 
@@ -356,6 +371,9 @@ public HC_WeaponDefaultDeploy_Post(const this, szViewModel[], szWeaponModel[], i
 	{
 		return HC_CONTINUE;
 	}
+
+	// Re-enforce effective class/modifier gravity so weapon switches never reset var_gravity to 1.0
+	set_entvar(id, var_gravity, GetEffectiveStat(id, REZE_STAT_GRAVITY));
 
 	new WeaponIdType:wpnId = get_member(this, m_iId);
 	if (wpnId == WEAPON_KNIFE && reze_is_zombie(id))
@@ -406,6 +424,75 @@ public HC_HasRestrictItem_Pre(const id, ItemID:item, ItemRestType:type)
 	return HC_SUPERCEDE;
 }
 
+public HC_PM_Jump_Pre(const id)
+{
+	if (!g_bHumanDoubleJump || g_iDoubleJumpMaxAir <= 0 || !reze_is_valid_player(id))
+	{
+		return HC_CONTINUE;
+	}
+
+	// On ground: reset air-jump counter and let ReGameDLL handle normal jump
+	if (get_pmove(pm_onground) != -1)
+	{
+		g_iAirJumps[id] = 0;
+		return HC_CONTINUE;
+	}
+
+	// Strictly Humans ONLY — zombies never double-jump
+	if (!is_user_alive(id) || !reze_is_human(id))
+	{
+		return HC_CONTINUE;
+	}
+
+	if (get_pmove(pm_dead) || get_pmove(pm_movetype) != MOVETYPE_WALK || get_pmove(pm_waterlevel) >= 2)
+	{
+		return HC_CONTINUE;
+	}
+
+	if ((get_pmove(pm_flags) & FL_FROZEN) || (get_entvar(id, var_flags) & FL_FROZEN))
+	{
+		return HC_CONTINUE;
+	}
+
+	// Trigger only on a fresh +jump press in mid-air
+	new iOldButtons = get_pmove(pm_oldbuttons);
+	if (iOldButtons & IN_JUMP)
+	{
+		return HC_CONTINUE;
+	}
+
+	if (g_iAirJumps[id] >= g_iDoubleJumpMaxAir)
+	{
+		return HC_CONTINUE;
+	}
+
+	new Float:vecVel[3];
+	get_pmove(pm_velocity, vecVel);
+	vecVel[2] = g_flDoubleJumpVel;
+	set_pmove(pm_velocity, vecVel);
+	set_pmove(pm_flFallVelocity, 0.0);
+	set_pmove(pm_oldbuttons, iOldButtons | IN_JUMP);
+
+	g_iAirJumps[id]++;
+	return HC_SUPERCEDE;
+}
+
+stock ResetLandedAirJumps()
+{
+	for (new id = 1; id <= MaxClients; id++)
+	{
+		if (g_iAirJumps[id] <= 0)
+		{
+			continue;
+		}
+
+		if (!is_user_alive(id) || (get_entvar(id, var_flags) & FL_ONGROUND))
+		{
+			g_iAirJumps[id] = 0;
+		}
+	}
+}
+
 /**
  * ============================================================================
  * Storage, Config & JSON Class Loading
@@ -433,10 +520,16 @@ stock RefreshConfigSettings()
 	if (reze_has_module(REZE_LIB_CONFIG))
 	{
 		g_iModelBatchPerTick = clamp(reze_cfg_get_int("classes.model_batch_per_tick", DEFAULT_BATCH), 1, MAX_BATCH_CAP);
+		g_bHumanDoubleJump   = reze_cfg_get_bool("movement.human_double_jump", true);
+		g_flDoubleJumpVel    = floatclamp(reze_cfg_get_float("movement.double_jump_velocity", 285.0), 100.0, 800.0);
+		g_iDoubleJumpMaxAir  = clamp(reze_cfg_get_int("movement.double_jump_max_air", 1), 0, 10);
 	}
 	else
 	{
 		g_iModelBatchPerTick = DEFAULT_BATCH;
+		g_bHumanDoubleJump   = true;
+		g_flDoubleJumpVel    = 285.0;
+		g_iDoubleJumpMaxAir  = 1;
 	}
 }
 
@@ -552,12 +645,13 @@ stock ParseSingleClassObject(const JSON:jObj, RezeTeam:defTeam, RezeRole:defRole
 		role = (team == REZE_TEAM_HUMAN) ? REZE_ROLE_HUMAN : REZE_ROLE_ZOMBIE;
 	}
 
-	new Float:flDefHp = (team == REZE_TEAM_HUMAN) ? 100.0 : 2500.0;
+	new Float:flDefHp = (team == REZE_TEAM_HUMAN) ? 100.0 : 20000.0;
 	new Float:flDefArmor = (team == REZE_TEAM_HUMAN) ? 50.0 : 0.0;
+	new Float:flDefGrav = (team == REZE_TEAM_HUMAN) ? 1.0 : 0.62;
 	new Float:flHealth = JsonGetFloatAny(jObj, flDefHp, "health", "hp", "max_health");
 	new Float:flArmor  = JsonGetFloatAny(jObj, flDefArmor, "armor", "kevlar", "");
 	new Float:flSpeed  = JsonGetFloatAny(jObj, 250.0, "speed", "maxspeed", "");
-	new Float:flGrav   = JsonGetFloatAny(jObj, 1.0, "gravity", "grav", "");
+	new Float:flGrav   = JsonGetFloatAny(jObj, flDefGrav, "gravity", "grav", "");
 	new Float:flKbRes  = JsonGetFloatAny(jObj, 1.0, "knockback_res", "knockback_resist", "knockback");
 	new Float:flDmg    = JsonGetFloatAny(jObj, 1.0, "damage_mult", "damage", "damage_dealt");
 
@@ -727,21 +821,21 @@ stock EnsureFallbackClasses()
 	if (FindFirstClassForRole(REZE_TEAM_ZOMBIE, REZE_ROLE_ZOMBIE) == REZE_INVALID_ID)
 	{
 		RegisterClassInternal(
-			"zm_classic", "Classic Zombie", "Balanced speed and health",
+			"zm_classic", "Classic Zombie", "Balanced speed and high jump",
 			REZE_TEAM_ZOMBIE, REZE_ROLE_ZOMBIE,
-			2500.0, 0.0, 255.0, 0.95, 1.0, 1.0,
+			20000.0, 0.0, 255.0, 0.62, 1.0, 1.0,
 			"terror", "", "", 0
 		);
 		RegisterClassInternal(
-			"zm_fast", "Stalker Zombie", "Fast sprinter with higher knockback taken",
+			"zm_fast", "Stalker Zombie", "Fast sprinter with higher jump and knockback taken",
 			REZE_TEAM_ZOMBIE, REZE_ROLE_ZOMBIE,
-			1800.0, 0.0, 280.0, 0.88, 1.25, 0.9,
+			20000.0, 0.0, 280.0, 0.58, 1.25, 0.9,
 			"leet", "", "", 0
 		);
 		RegisterClassInternal(
-			"zm_tank", "Heavy Zombie", "High health and strong knockback resistance",
+			"zm_tank", "Heavy Zombie", "Strong knockback resistance and high vitality",
 			REZE_TEAM_ZOMBIE, REZE_ROLE_ZOMBIE,
-			4000.0, 0.0, 235.0, 1.05, 0.65, 1.15,
+			20000.0, 0.0, 235.0, 0.68, 0.65, 1.15,
 			"guerilla", "", "", 0
 		);
 	}
@@ -749,9 +843,9 @@ stock EnsureFallbackClasses()
 	if (FindFirstClassForRole(REZE_TEAM_ZOMBIE, REZE_ROLE_FIRST_ZOMBIE) == REZE_INVALID_ID)
 	{
 		RegisterClassInternal(
-			"zm_first", "Mother Zombie", "Origin infected with high vitality",
+			"zm_first", "Mother Zombie", "Origin infected with high vitality and jump",
 			REZE_TEAM_ZOMBIE, REZE_ROLE_FIRST_ZOMBIE,
-			5500.0, 0.0, 265.0, 0.92, 0.75, 1.1,
+			20000.0, 0.0, 265.0, 0.60, 0.75, 1.1,
 			"arctic", "", "", 0
 		);
 	}
@@ -761,7 +855,7 @@ stock EnsureFallbackClasses()
 		RegisterClassInternal(
 			"zm_boss", "Nemesis", "Unstoppable apex boss zombie",
 			REZE_TEAM_ZOMBIE, REZE_ROLE_BOSS,
-			15000.0, 0.0, 275.0, 0.85, 0.45, 2.0,
+			20000.0, 0.0, 275.0, 0.60, 0.45, 2.0,
 			"arctic", "", "", 0
 		);
 	}
@@ -1457,6 +1551,7 @@ stock ExpireTimedModifiers(Float:gametime)
 stock ResetPlayerState(id, bool:resetPrefs)
 {
 	g_iPlayerClass[id] = REZE_INVALID_ID;
+	g_iAirJumps[id] = 0;
 	if (resetPrefs)
 	{
 		g_iPlayerNextClass[id][REZE_TEAM_NONE]   = REZE_INVALID_ID;

@@ -19,6 +19,7 @@ new g_iModeNemesis = REZE_INVALID_ID;
 new g_iModeLowGrav = REZE_INVALID_ID;
 
 // Cached mode config
+new bool:g_bSpecialModesEnabled = false;
 new Float:g_flClassicRatio = 0.15;
 new g_iClassicMin = 1;
 new g_iClassicMax = 5;
@@ -49,11 +50,12 @@ public plugin_init()
 {
 	register_plugin(PLUGIN_NAME, REZE_VERSION_STR, PLUGIN_AUTHOR);
 
-	// Register 4 showcase Round Modes cleanly via the ReZE Core Mode Registry
+	// Register Classic Escape active by default; special modes start with weight 0
+	// until enabled via "modes.special_enabled": true in core.json.
 	g_iModeClassic = reze_register_mode("classic", "Classic Escape", 2, 100, true, true);
-	g_iModeMulti = reze_register_mode("multi", "Multi-Infection", 4, 35, true, true);
-	g_iModeNemesis = reze_register_mode("nemesis", "Nemesis Chase", 3, 20, false, true);
-	g_iModeLowGrav = reze_register_mode("lowgrav", "Low-Gravity Escape", 2, 25, true, true);
+	g_iModeMulti = reze_register_mode("multi", "Multi-Infection", 4, 0, true, true);
+	g_iModeNemesis = reze_register_mode("nemesis", "Nemesis Chase", 3, 0, false, true);
+	g_iModeLowGrav = reze_register_mode("lowgrav", "Low-Gravity Escape", 2, 0, true, true);
 
 	RegisterHookChain(RG_CBasePlayer_TakeDamage, "HC_PlayerTakeDamage_Pre", .post = false);
 	RegisterHookChain(RG_CBasePlayer_Killed, "HC_PlayerKilled_Post", .post = true);
@@ -85,8 +87,13 @@ LoadConfig()
 {
 	if (!g_bHasConfig)
 	{
+		g_bSpecialModesEnabled = false;
+		SyncSpecialModeWeights();
 		return;
 	}
+
+	g_bSpecialModesEnabled = reze_cfg_get_bool("modes.special_enabled", false);
+	SyncSpecialModeWeights();
 
 	g_flClassicRatio = reze_cfg_get_float("modes.classic.first_zombie_ratio", 0.15);
 	g_iClassicMin = max(1, reze_cfg_get_int("modes.classic.min_first", 1));
@@ -104,6 +111,15 @@ LoadConfig()
 
 	g_flLowGravScale = reze_cfg_get_float("modes.lowgrav.gravity_scale", 0.55);
 	g_flLowGravSpeedMul = reze_cfg_get_float("modes.lowgrav.speed_mul", 1.08);
+}
+
+SyncSpecialModeWeights()
+{
+	// Re-registering by key updates weights in-place inside reze_core.
+	// Weight 0 disables automatic/random selection while preserving manual admin testing & hot-reload toggling.
+	g_iModeMulti = reze_register_mode("multi", "Multi-Infection", 4, g_bSpecialModesEnabled ? 35 : 0, true, true);
+	g_iModeNemesis = reze_register_mode("nemesis", "Nemesis Chase", 3, g_bSpecialModesEnabled ? 20 : 0, false, true);
+	g_iModeLowGrav = reze_register_mode("lowgrav", "Low-Gravity Escape", 2, g_bSpecialModesEnabled ? 25 : 0, true, true);
 }
 
 public reze_fw_config_reloaded(revision)
