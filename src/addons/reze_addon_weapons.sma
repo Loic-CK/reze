@@ -148,6 +148,9 @@ public reze_fw_player_spawn_post(id, RezeTeam:team)
 		return;
 	}
 
+	// Clear any leftover grenades from the previous round until the player chooses guns
+	rg_remove_items_by_slot(id, GRENADE_SLOT, true);
+
 	if (g_iPrimaryCount <= 0 || g_iSecondaryCount <= 0)
 	{
 		return;
@@ -493,7 +496,10 @@ EquipLoadout(id, primaryIdx, secondaryIdx)
 		}
 	}
 
-	// Bind and grant Fire Nade (Napalm HE) + Freezing Nade (Frost Flashbang) after choosing guns
+	// Bind and grant EXACTLY 1 Fire Nade (Napalm HE) + EXACTLY 1 Freezing Nade (Frost Flashbang).
+	// Critical: use GT_APPEND (NOT GT_REPLACE!) because HE and Flashbang share GRENADE_SLOT (slot 4),
+	// so GT_REPLACE on weapon_flashbang would strip weapon_hegrenade!
+	rg_remove_items_by_slot(id, GRENADE_SLOT, true);
 	if (reze_has_module(REZE_LIB_COMBAT))
 	{
 		new iNapalm = reze_grenade_find("napalm");
@@ -507,8 +513,11 @@ EquipLoadout(id, primaryIdx, secondaryIdx)
 			reze_grenade_set_player_type(id, REZE_GRENADE_FLASH, iFrost);
 		}
 	}
-	rg_give_item(id, "weapon_hegrenade", GT_REPLACE);
-	rg_give_item(id, "weapon_flashbang", GT_REPLACE);
+	rg_give_item(id, "weapon_hegrenade", GT_APPEND);
+	rg_set_user_bpammo(id, WEAPON_HEGRENADE, 1);
+
+	rg_give_item(id, "weapon_flashbang", GT_APPEND);
+	rg_set_user_bpammo(id, WEAPON_FLASHBANG, 1);
 
 	g_bEquippedThisRound[id] = true;
 }

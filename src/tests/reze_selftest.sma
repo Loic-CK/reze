@@ -495,6 +495,48 @@ RunSuite_Core()
 			TestFail("core_spawned_humans_zero_armor", "spawned human had armor=%.1f (expected 0.0)", bad_armor);
 		}
 
+		// Verify equipped human bots have 1 Fire (HE) + 1 Frost (Flashbang), never 2 flashes or 0 HE
+		if (reze_has_module(REZE_LIB_COMBAT))
+		{
+			new napalm_id = reze_grenade_find("napalm");
+			new frost_id  = reze_grenade_find("frost");
+			new bool:found_exact_1_1 = false;
+			new bool:no_double_flash = true;
+			new sample_he = -1, sample_fl = -1, sample_he_t = -1, sample_fl_t = -1;
+
+			for (new i = 0; i < hcount; i++)
+			{
+				new hid = humans[i];
+				new he_cnt = rg_get_user_bpammo(hid, WEAPON_HEGRENADE);
+				new fl_cnt = rg_get_user_bpammo(hid, WEAPON_FLASHBANG);
+				new he_t   = reze_grenade_get_player_type(hid, REZE_GRENADE_HE);
+				new fl_t   = reze_grenade_get_player_type(hid, REZE_GRENADE_FLASH);
+				sample_he = he_cnt;
+				sample_fl = fl_cnt;
+				sample_he_t = he_t;
+				sample_fl_t = fl_t;
+
+				if (fl_cnt > 1 || he_cnt > 1)
+				{
+					no_double_flash = false;
+				}
+				if (he_cnt == 1 && fl_cnt == 1 && he_t == napalm_id && fl_t == frost_id)
+				{
+					found_exact_1_1 = true;
+				}
+			}
+
+			if (napalm_id != REZE_INVALID_ID && frost_id != REZE_INVALID_ID && found_exact_1_1 && no_double_flash)
+			{
+				TestPass("weapons_human_1_fire_1_frost_loadout");
+			}
+			else
+			{
+				TestFail("weapons_human_1_fire_1_frost_loadout", "he=%d(t=%d/%d) fl=%d(t=%d/%d) exact=%d no2=%d",
+					sample_he, sample_he_t, napalm_id, sample_fl, sample_fl_t, frost_id, found_exact_1_1, no_double_flash);
+			}
+		}
+
 		new victim = humans[0];
 		new attacker = humans[1];
 

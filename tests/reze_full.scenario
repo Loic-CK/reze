@@ -80,6 +80,7 @@ EXPECT_PASS config_hot_reload_forward
 EXPECT_PASS core_scheduler_ticks
 EXPECT_PASS core_mode_registry
 EXPECT_PASS core_spawned_humans_zero_armor
+EXPECT_PASS weapons_human_1_fire_1_frost_loadout
 EXPECT_PASS core_infect_pre_veto
 EXPECT_PASS core_infect_cycle
 EXPECT_PASS core_humanize_cycle

@@ -24,6 +24,10 @@ CMD amx_nextmap
 SLEEP 1
 CMD mp_auto_join_team
 CMD humans_join_team
+CMD sv_airaccelerate
+CMD sv_autobunnyhopping
+CMD sv_enablebunnyhopping
+CMD sv_maxspeed
 SLEEP 1
 CMD reze_entdump
 SLEEP 1
@@ -64,6 +68,10 @@ EXPECT_NOT bad load
 EXPECT amx_nextmap.*ze_jurassicpark4
 EXPECT "mp_auto_join_team" is "1"
 EXPECT "humans_join_team" is "CT"
+EXPECT "sv_airaccelerate" is "100"
+EXPECT "sv_autobunnyhopping" is "0"
+EXPECT "sv_enablebunnyhopping" is "1"
+EXPECT "sv_maxspeed" is "900"
 EXPECT prefix: ze
 
 # Map entity dump assertions (ze_jurassicpark4 has func_button, trigger_multiple, func_breakable)

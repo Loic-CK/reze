@@ -222,14 +222,12 @@ public reze_fw_player_spawn_post(id, RezeTeam:team)
 			if (g_iGrenadeNapalm != REZE_INVALID_ID)
 			{
 				reze_grenade_give(id, g_iGrenadeNapalm, 1);
+				rg_set_user_bpammo(id, WEAPON_HEGRENADE, 1);
 			}
 			if (g_iGrenadeFrost != REZE_INVALID_ID)
 			{
 				reze_grenade_give(id, g_iGrenadeFrost, 1);
-			}
-			if (g_iGrenadeFlare != REZE_INVALID_ID)
-			{
-				reze_grenade_give(id, g_iGrenadeFlare, 1);
+				rg_set_user_bpammo(id, WEAPON_FLASHBANG, 1);
 			}
 		}
 	}

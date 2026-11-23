@@ -233,7 +233,8 @@ public reze_fw_round_start(round_num)
 
 	for (new i = 1; i <= MAX_PLAYERS; i++)
 	{
-		ResetPlayerCombatState(i);
+		// Preserve custom grenade slot bindings applied during CBasePlayer::Spawn inside RestartRound
+		ResetPlayerCombatState(i, false);
 	}
 }
 
@@ -326,7 +327,11 @@ public reze_fw_humanize_post(id, RezeHumanReason:reason)
 	{
 		g_flDamageTo[i][id] = 0.0;
 	}
-	ClearPlayerGrenades(id);
+
+	if (reason != REZE_HUMAN_SPAWN)
+	{
+		ClearPlayerGrenades(id);
+	}
 }
 
 /**
@@ -979,7 +984,7 @@ stock EnsureStorageInitialized()
 	}
 }
 
-stock ResetPlayerCombatState(id)
+stock ResetPlayerCombatState(id, bool:clearGrenades = true)
 {
 	g_vecLastTraceDir[id][0] = 0.0;
 	g_vecLastTraceDir[id][1] = 0.0;
@@ -995,7 +1000,10 @@ stock ResetPlayerCombatState(id)
 		g_flDamageTo[id][j] = 0.0;
 	}
 
-	ClearPlayerGrenades(id);
+	if (clearGrenades)
+	{
+		ClearPlayerGrenades(id);
+	}
 }
 
 stock InitDefaultWeaponKB()

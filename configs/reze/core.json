@@ -39,7 +39,11 @@
   "movement": {
     "human_double_jump": true,
     "double_jump_velocity": 285.0,
-    "double_jump_max_air": 1
+    "double_jump_max_air": 1,
+    "air_accelerate": 100,
+    "fast_bhop": true,
+    "no_jump_slowdown": true,
+    "bhop_max_speed": 450.0
   },
   "infection": {
     "first_zombie_spawn_mode": "teleport_spawn",

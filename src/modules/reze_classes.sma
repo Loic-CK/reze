@@ -90,11 +90,23 @@ new g_eModelQueue[MAX_PLAYERS + 1][ModelQueueSlot];
 new g_iModelQueueCursor = 1;
 new g_iModelBatchPerTick = DEFAULT_BATCH;
 
-// Human-only double-jump config & per-player air jump counter
+// Human-only double-jump & manual fast-bhop config + per-player movement state
 new bool:g_bHumanDoubleJump = true;
 new Float:g_flDoubleJumpVel = 285.0;
 new g_iDoubleJumpMaxAir = 1;
 new g_iAirJumps[MAX_PLAYERS + 1];
+
+new g_iAirAccelerate = 100;
+new bool:g_bFastBhop = true;
+new bool:g_bNoJumpSlowdown = true;
+new Float:g_flBhopMaxSpeed = 450.0;
+new bool:g_bDidGroundJump[MAX_PLAYERS + 1];
+new Float:g_vecPreJumpVel[MAX_PLAYERS + 1][2];
+
+new g_pCvarAirAccelerate;
+new g_pCvarMaxSpeed;
+new g_pCvarAutoBhop;
+new g_pCvarEnableBhop;
 
 // Menu context per player
 new RezeTeam:g_iMenuTeam[MAX_PLAYERS + 1];
@@ -189,6 +201,13 @@ public plugin_init()
 	RegisterHookChain(RG_CSGameRules_CanHavePlayerItem,   "HC_CanHavePlayerItem_Pre",    false);
 	RegisterHookChain(RG_CBasePlayer_HasRestrictItem,     "HC_HasRestrictItem_Pre",      false);
 	RegisterHookChain(RG_PM_Jump,                         "HC_PM_Jump_Pre",              false);
+	RegisterHookChain(RG_PM_Jump,                         "HC_PM_Jump_Post",             true);
+
+	// Cache engine/ReGameDLL movement cvar pointers
+	g_pCvarAirAccelerate = get_cvar_pointer("sv_airaccelerate");
+	g_pCvarMaxSpeed      = get_cvar_pointer("sv_maxspeed");
+	g_pCvarAutoBhop      = get_cvar_pointer("sv_autobunnyhopping");
+	g_pCvarEnableBhop    = get_cvar_pointer("sv_enablebunnyhopping");
 
 	// Chat & console class menus
 	register_clcmd("say /class",       "Cmd_ClassMenu");
@@ -207,6 +226,11 @@ public plugin_init()
 		ResetPlayerState(i, true);
 	}
 
+	RefreshConfigSettings();
+}
+
+public plugin_cfg()
+{
 	RefreshConfigSettings();
 }
 
@@ -266,6 +290,8 @@ public reze_fw_config_reloaded(revision)
 public reze_fw_round_start(round_num)
 {
 	#pragma unused round_num
+
+	ApplyMovementCvars();
 
 	for (new i = 1; i <= MaxClients; i++)
 	{
@@ -327,6 +353,12 @@ public reze_fw_humanize_post(id, RezeHumanReason:reason)
 
 public reze_fw_tick_10hz(Float:gametime)
 {
+	// Re-apply movement cvars if server.cfg (mapchangecfgfile) executed after plugin_cfg()
+	if (g_pCvarMaxSpeed && get_pcvar_num(g_pCvarMaxSpeed) != 900)
+	{
+		ApplyMovementCvars();
+	}
+
 	DrainModelQueue();
 	ExpireTimedModifiers(gametime);
 	ResetLandedAirJumps();
@@ -426,36 +458,59 @@ public HC_HasRestrictItem_Pre(const id, ItemID:item, ItemRestType:type)
 
 public HC_PM_Jump_Pre(const id)
 {
-	if (!g_bHumanDoubleJump || g_iDoubleJumpMaxAir <= 0 || !reze_is_valid_player(id))
+	if (!reze_is_valid_player(id))
 	{
 		return HC_CONTINUE;
 	}
 
-	// On ground: reset air-jump counter and let ReGameDLL handle normal jump
+	g_bDidGroundJump[id] = false;
+
+	if (!is_user_alive(id) || get_pmove(pm_dead) || get_pmove(pm_movetype) != MOVETYPE_WALK || get_pmove(pm_waterlevel) >= 2)
+	{
+		return HC_CONTINUE;
+	}
+
+	// Respect Countdown Hold (15s->10s) and Frost/First-Zombie freeze
+	if ((get_pmove(pm_flags) & FL_FROZEN) || (get_entvar(id, var_flags) & FL_FROZEN) || Float:get_entvar(id, var_maxspeed) <= 2.0)
+	{
+		return HC_CONTINUE;
+	}
+
+	new iOldButtons = get_pmove(pm_oldbuttons);
+
+	// Ground jump: reset air-jump counter, clear stamina slowdown, and capture pre-jump horizontal momentum
 	if (get_pmove(pm_onground) != -1)
 	{
 		g_iAirJumps[id] = 0;
+
+		// Manual bhop only: only act on a fresh +jump press (holding jump does not auto-jump)
+		if (!(iOldButtons & IN_JUMP))
+		{
+			if (g_bNoJumpSlowdown)
+			{
+				set_pmove(pm_fuser2, 0.0);
+			}
+
+			if (g_bFastBhop || g_bNoJumpSlowdown)
+			{
+				new Float:vecPre[3];
+				get_pmove(pm_velocity, vecPre);
+				g_vecPreJumpVel[id][0] = vecPre[0];
+				g_vecPreJumpVel[id][1] = vecPre[1];
+				g_bDidGroundJump[id] = true;
+			}
+		}
+
 		return HC_CONTINUE;
 	}
 
-	// Strictly Humans ONLY — zombies never double-jump
-	if (!is_user_alive(id) || !reze_is_human(id))
-	{
-		return HC_CONTINUE;
-	}
-
-	if (get_pmove(pm_dead) || get_pmove(pm_movetype) != MOVETYPE_WALK || get_pmove(pm_waterlevel) >= 2)
-	{
-		return HC_CONTINUE;
-	}
-
-	if ((get_pmove(pm_flags) & FL_FROZEN) || (get_entvar(id, var_flags) & FL_FROZEN))
+	// Mid-air Double Jump: strictly Humans ONLY — zombies never double-jump
+	if (!g_bHumanDoubleJump || g_iDoubleJumpMaxAir <= 0 || !reze_is_human(id))
 	{
 		return HC_CONTINUE;
 	}
 
 	// Trigger only on a fresh +jump press in mid-air
-	new iOldButtons = get_pmove(pm_oldbuttons);
 	if (iOldButtons & IN_JUMP)
 	{
 		return HC_CONTINUE;
@@ -475,6 +530,63 @@ public HC_PM_Jump_Pre(const id)
 
 	g_iAirJumps[id]++;
 	return HC_SUPERCEDE;
+}
+
+public HC_PM_Jump_Post(const id)
+{
+	if (!reze_is_valid_player(id) || !g_bDidGroundJump[id])
+	{
+		return HC_CONTINUE;
+	}
+
+	g_bDidGroundJump[id] = false;
+
+	// Only adjust if the ground jump actually took off (pm_onground became -1)
+	if (get_pmove(pm_onground) != -1)
+	{
+		return HC_CONTINUE;
+	}
+
+	// Eliminate post-jump landing stamina penalty (PM_Jump writes fuser2 = 1315.789)
+	if (g_bNoJumpSlowdown)
+	{
+		set_pmove(pm_fuser2, 0.0);
+	}
+
+	if (g_bFastBhop)
+	{
+		new Float:vecVel[3];
+		get_pmove(pm_velocity, vecVel);
+
+		new Float:flPreX  = g_vecPreJumpVel[id][0];
+		new Float:flPreY  = g_vecPreJumpVel[id][1];
+		new Float:flPre2D = floatsqroot(flPreX * flPreX + flPreY * flPreY);
+		new Float:flCur2D = floatsqroot(vecVel[0] * vecVel[0] + vecVel[1] * vecVel[1]);
+
+		// Restore horizontal momentum if PM_PreventMegaBunnyJumping clamped it
+		if (flPre2D > flCur2D)
+		{
+			vecVel[0] = flPreX;
+			vecVel[1] = flPreY;
+			flCur2D   = flPre2D;
+		}
+
+		// Soft horizontal bhop speed cap (never clamping below player's effective running speed)
+		if (g_flBhopMaxSpeed > 0.0)
+		{
+			new Float:flCap = floatmax(g_flBhopMaxSpeed, GetEffectiveStat(id, REZE_STAT_SPEED));
+			if (flCur2D > flCap && flCur2D > 0.001)
+			{
+				new Float:flScale = flCap / flCur2D;
+				vecVel[0] *= flScale;
+				vecVel[1] *= flScale;
+			}
+		}
+
+		set_pmove(pm_velocity, vecVel);
+	}
+
+	return HC_CONTINUE;
 }
 
 stock ResetLandedAirJumps()
@@ -523,6 +635,10 @@ stock RefreshConfigSettings()
 		g_bHumanDoubleJump   = reze_cfg_get_bool("movement.human_double_jump", true);
 		g_flDoubleJumpVel    = floatclamp(reze_cfg_get_float("movement.double_jump_velocity", 285.0), 100.0, 800.0);
 		g_iDoubleJumpMaxAir  = clamp(reze_cfg_get_int("movement.double_jump_max_air", 1), 0, 10);
+		g_iAirAccelerate     = clamp(reze_cfg_get_int("movement.air_accelerate", 100), 10, 1000);
+		g_bFastBhop          = reze_cfg_get_bool("movement.fast_bhop", true);
+		g_bNoJumpSlowdown    = reze_cfg_get_bool("movement.no_jump_slowdown", true);
+		g_flBhopMaxSpeed     = floatmax(0.0, reze_cfg_get_float("movement.bhop_max_speed", 450.0));
 	}
 	else
 	{
@@ -530,6 +646,33 @@ stock RefreshConfigSettings()
 		g_bHumanDoubleJump   = true;
 		g_flDoubleJumpVel    = 285.0;
 		g_iDoubleJumpMaxAir  = 1;
+		g_iAirAccelerate     = 100;
+		g_bFastBhop          = true;
+		g_bNoJumpSlowdown    = true;
+		g_flBhopMaxSpeed     = 450.0;
+	}
+
+	ApplyMovementCvars();
+}
+
+stock ApplyMovementCvars()
+{
+	if (g_pCvarAirAccelerate)
+	{
+		set_pcvar_num(g_pCvarAirAccelerate, g_iAirAccelerate);
+	}
+	if (g_pCvarMaxSpeed)
+	{
+		set_pcvar_num(g_pCvarMaxSpeed, 900);
+	}
+	// Strictly manual bhop: never enable sv_autobunnyhopping
+	if (g_pCvarAutoBhop)
+	{
+		set_pcvar_num(g_pCvarAutoBhop, 0);
+	}
+	if (g_pCvarEnableBhop)
+	{
+		set_pcvar_num(g_pCvarEnableBhop, g_bFastBhop ? 1 : 0);
 	}
 }
 
