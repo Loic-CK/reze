@@ -1,0 +1,647 @@
+/**
+ * ReZE Native v2 — TypeScript SDK Definitions (`import * as reze from "reze"`)
+ *
+ * Matches the frozen C++20 contract in `native/src/engine_api.h`.
+ * Provides full VS Code IntelliSense & `tsc --noEmit` static verification
+ * for all QuickJS-ng ES2023 game scripts under `native/scripts/`.
+ */
+
+declare module "reze" {
+  // ==========================================================================
+  // Core Math, Colors & Enums
+  // ==========================================================================
+
+  export interface Vec3 {
+    x: number;
+    y: number;
+    z: number;
+  }
+
+  export interface ColorRgb {
+    r: number;
+    g: number;
+    b: number;
+  }
+
+  export const enum CsTeam {
+    Unassigned = 0,
+    Terrorist = 1,
+    CT = 2,
+    Spectator = 3,
+  }
+
+  export const enum ArmorType {
+    None = 0,
+    Kevlar = 1,
+    VestHelm = 2,
+  }
+
+  export const enum GiveType {
+    Append = 0,
+    Replace = 1,
+    DropAndReplace = 2,
+  }
+
+  export const enum WinStatus {
+    None = 0,
+    CTs = 1,
+    Terrorists = 2,
+    Draw = 3,
+  }
+
+  export const enum GrenadeSlot {
+    HE = 0,
+    Flash = 1,
+    Smoke = 2,
+  }
+
+  export type SemiclipMode = "off" | "humans" | "all";
+  export type HideMode = "off" | "teammates" | "distance";
+
+  export interface HudOptions {
+    r?: number;
+    g?: number;
+    b?: number;
+    x?: number;
+    y?: number;
+    effects?: number;
+    fxTime?: number;
+    holdTime?: number;
+    fadeIn?: number;
+    fadeOut?: number;
+    /** -1 = auto, 1..4 = fixed GoldSrc HUD channel */
+    channel?: number;
+  }
+
+  export interface DhudOptions {
+    r?: number;
+    g?: number;
+    b?: number;
+    x?: number;
+    y?: number;
+    effects?: number;
+    fxTime?: number;
+    holdTime?: number;
+    fadeIn?: number;
+    fadeOut?: number;
+  }
+
+  export interface ScreenFadeOptions {
+    duration?: number;
+    hold?: number;
+    flags?: number;
+    r?: number;
+    g?: number;
+    b?: number;
+    alpha?: number;
+  }
+
+  export interface MenuItemSpec {
+    id: string;
+    label: string;
+    enabled?: boolean;
+  }
+
+  export interface MenuSpec {
+    title: string;
+    items: MenuItemSpec[];
+    timeoutSec?: number;
+    exitOption?: boolean;
+  }
+
+  // ==========================================================================
+  // Event Payloads & Cancellable Hook Interface
+  // ==========================================================================
+
+  export interface CancellableEvent {
+    readonly cancelled: boolean;
+    cancel(): void;
+  }
+
+  export interface RoundStartEvent {
+    completeReset: boolean;
+  }
+
+  export interface RoundEndEvent extends CancellableEvent {
+    status: WinStatus;
+    scenarioEvent: number;
+    delay: number;
+  }
+
+  export interface PlayerConnectEvent extends CancellableEvent {
+    playerId: number;
+    name: string;
+    ip: string;
+  }
+
+  export interface PlayerDisconnectEvent {
+    playerId: number;
+    reason: string;
+  }
+
+  export interface PlayerKilledEvent {
+    victim: Player;
+    attacker: Player | null;
+    inflictor: number;
+    gibMode: number;
+    headshot: boolean;
+  }
+
+  export interface PlayerCanRespawnEvent extends CancellableEvent {
+    player: Player;
+    canRespawn: boolean;
+  }
+
+  export interface PlayerResetMaxSpeedEvent extends CancellableEvent {
+    player: Player;
+    maxSpeed: number;
+  }
+
+  export interface PlayerTraceAttackEvent extends CancellableEvent {
+    victim: Player;
+    attacker: Player | null;
+    damage: number;
+    dir: Vec3;
+    hitgroup: number;
+    damageBits: number;
+  }
+
+  export interface PlayerTakeDamageEvent extends CancellableEvent {
+    victim: Player;
+    inflictor: number;
+    attacker: Player | null;
+    damage: number;
+    damageBits: number;
+    hitgroup: number;
+  }
+
+  export interface PlayerTakeDamageImpulseEvent extends CancellableEvent {
+    victim: Player;
+    attacker: Player | null;
+    knockbackForce: number;
+    velModifier: number;
+  }
+
+  export interface PlayerJumpPreEvent extends CancellableEvent {
+    player: Player;
+    velocity: Vec3;
+    flags: number;
+    oldButtons: number;
+  }
+
+  export interface PlayerJumpPostEvent {
+    player: Player;
+    velocity: Vec3;
+    flags: number;
+  }
+
+  export interface WeaponDeployEvent extends CancellableEvent {
+    player: Player;
+    weaponEnt: number;
+    weaponId: number;
+    viewModel: string;
+    weaponModel: string;
+  }
+
+  export interface WeaponReloadEvent {
+    player: Player;
+    weaponEnt: number;
+    weaponId: number;
+  }
+
+  export interface GrenadeThrowEvent extends CancellableEvent {
+    player: Player;
+    grenadeEnt: number;
+    slot: GrenadeSlot;
+    fuseTime: number;
+  }
+
+  export interface GrenadeExplodeEvent extends CancellableEvent {
+    owner: Player | null;
+    grenadeEnt: number;
+    slot: GrenadeSlot;
+    origin: Vec3;
+  }
+
+  export interface ClientCommandEvent extends CancellableEvent {
+    player: Player;
+    command: string;
+    args: string;
+  }
+
+  export interface ShowVguiMenuEvent extends CancellableEvent {
+    player: Player;
+    menuId: number;
+  }
+
+  export interface ChooseTeamEvent extends CancellableEvent {
+    player: Player;
+    slot: number;
+  }
+
+  export interface HasRestrictItemEvent extends CancellableEvent {
+    player: Player;
+    itemId: number;
+    restType: number;
+    restricted: boolean;
+  }
+
+  export interface EntityUseEvent extends CancellableEvent {
+    entity: Entity;
+    caller: number;
+    activator: number;
+    useType: number;
+    value: number;
+  }
+
+  export interface EntityTouchEvent extends CancellableEvent {
+    entity: Entity;
+    other: number;
+  }
+
+  export interface BreakableDamageEvent extends CancellableEvent {
+    entity: Entity;
+    inflictor: number;
+    attacker: Player | null;
+    damage: number;
+    damageBits: number;
+  }
+
+  export interface BreakableKilledEvent {
+    entity: Entity;
+    attacker: Player | null;
+  }
+
+  export interface GameTextEvent {
+    entity: Entity;
+    activator: number;
+    targetname: string;
+    message: string;
+    holdTime: number;
+  }
+
+  export interface MenuResponseEvent {
+    player: Player;
+    menuId: number;
+    itemIndex: number;
+    itemId: string;
+  }
+
+  export interface EventMap {
+    map_start: (mapName: string) => void;
+    map_end: () => void;
+    tick_10hz: (gameTime: number) => void;
+    tick_1hz: (gameTime: number) => void;
+    before_reload: () => void;
+    after_reload: (reloadCount: number) => void;
+    round_start: (ev: RoundStartEvent) => void;
+    round_end: (ev: RoundEndEvent) => void;
+    check_win_conditions: (ev: CancellableEvent) => void;
+    player_connect: (ev: PlayerConnectEvent) => void;
+    player_putinserver: (player: Player) => void;
+    player_disconnect: (ev: PlayerDisconnectEvent) => void;
+    player_spawn: (player: Player) => void;
+    player_killed: (ev: PlayerKilledEvent) => void;
+    player_can_respawn: (ev: PlayerCanRespawnEvent) => void;
+    player_reset_maxspeed: (ev: PlayerResetMaxSpeedEvent) => void;
+    player_trace_attack: (ev: PlayerTraceAttackEvent) => void;
+    player_take_damage: (ev: PlayerTakeDamageEvent) => void;
+    player_take_damage_impulse: (ev: PlayerTakeDamageImpulseEvent) => void;
+    player_jump_pre: (ev: PlayerJumpPreEvent) => void;
+    player_jump_post: (ev: PlayerJumpPostEvent) => void;
+    weapon_deploy: (ev: WeaponDeployEvent) => void;
+    weapon_reload: (ev: WeaponReloadEvent) => void;
+    grenade_throw: (ev: GrenadeThrowEvent) => void;
+    grenade_explode: (ev: GrenadeExplodeEvent) => void;
+    client_command: (ev: ClientCommandEvent) => void;
+    show_vgui_menu: (ev: ShowVguiMenuEvent) => void;
+    choose_team: (ev: ChooseTeamEvent) => void;
+    has_restrict_item: (ev: HasRestrictItemEvent) => void;
+    entity_use: (ev: EntityUseEvent) => void;
+    entity_touch: (ev: EntityTouchEvent) => void;
+    entity_breakable_damage: (ev: BreakableDamageEvent) => void;
+    entity_breakable_killed: (ev: BreakableKilledEvent) => void;
+    game_text: (ev: GameTextEvent) => void;
+    menu_response: (ev: MenuResponseEvent) => void;
+  }
+
+  /** Subscribe to an engine event; returns an unsubscribe function. */
+  export function on<K extends keyof EventMap>(event: K, handler: EventMap[K]): () => void;
+
+  /** Register a server/RCON console command handled in JS. */
+  export function registerCommand(name: string, handler: (args: string[]) => void): void;
+
+  // ==========================================================================
+  // Player & Entity Handles
+  // ==========================================================================
+
+  export interface Player {
+    readonly id: number;
+    readonly connected: boolean;
+    readonly alive: boolean;
+    readonly bot: boolean;
+    readonly hltv: boolean;
+    readonly name: string;
+    readonly authId: string;
+    readonly ip: string;
+    readonly userId: number;
+
+    team: CsTeam;
+    health: number;
+    maxHealth: number;
+    armor: number;
+    readonly armorType: ArmorType;
+    frags: number;
+    deaths: number;
+    account: number;
+    origin: Vec3;
+    velocity: Vec3;
+    viewAngles: Vec3;
+    readonly viewOfs: Vec3;
+    flags: number;
+    readonly buttons: number;
+    readonly oldButtons: number;
+    maxSpeed: number;
+    gravity: number;
+    fov: number;
+    readonly activeWeaponId: number;
+    readonly activeWeaponEnt: number;
+
+    setTeam(team: CsTeam, sendTeamInfo?: boolean, checkWinConditions?: boolean): boolean;
+    setArmor(armor: number, type: ArmorType): void;
+    respawn(): boolean;
+    resetMaxSpeed(): void;
+    setModel(modelName: string, updateIndex?: boolean): boolean;
+    resetModel(updateIndex?: boolean): boolean;
+    setViewModel(vmodel: string): void;
+    setWeaponModel(pmodel: string): void;
+    setRendering(fx: number, color: ColorRgb, mode: number, amount: number): void;
+    setNightVision(hasNvg: boolean, enabled: boolean): void;
+
+    giveItem(classname: string, type?: GiveType): number;
+    removeAllItems(removeSuit?: boolean): boolean;
+    removeItem(classname: string): boolean;
+    removeSlot(slot: number, removeAmmo?: boolean): boolean;
+    dropItem(classname: string): number;
+    hasItem(classname: string): boolean;
+    getBpAmmo(weaponId: number): number;
+    setBpAmmo(weaponId: number, amount: number): void;
+
+    applyKnockback(deltaVel: Vec3, attackerId?: number, maxSpeed?: number, maxZ?: number): void;
+    unstuck(): boolean;
+    clientCommand(cmd: string): void;
+
+    chat(text: string): void;
+    centerText(text: string): void;
+    consolePrint(text: string): void;
+    hud(opts: HudOptions, text: string): void;
+    dhud(opts: DhudOptions, text: string): void;
+    barTime2(durationSec: number, startPercent?: number): void;
+    scenarioIcon(active: boolean, sprite: string, alpha?: number, flashRate?: number, flashDelay?: number): void;
+    screenFade(opts: ScreenFadeOptions): void;
+    statusText(line: number, text: string): void;
+    showMenu(spec: MenuSpec, onSelect?: (itemIndex: number, itemId: string) => void): number;
+    closeMenu(): void;
+  }
+
+  export interface Entity {
+    readonly id: number;
+    readonly valid: boolean;
+    readonly classname: string;
+    readonly targetname: string;
+    readonly target: string;
+    readonly message: string;
+
+    origin: Vec3;
+    velocity: Vec3;
+    readonly mins: Vec3;
+    readonly maxs: Vec3;
+    health: number;
+    maxHealth: number;
+    owner: number;
+    solid: number;
+    moveType: number;
+
+    setBounds(mins: Vec3, maxs: Vec3): void;
+    getIntUser(slot: 1 | 2 | 3 | 4): number;
+    setIntUser(slot: 1 | 2 | 3 | 4, value: number): void;
+    setNextThink(gameTime: number): void;
+    remove(): void;
+  }
+
+  export const players: {
+    all(): Player[];
+    alive(): Player[];
+    byId(id: number): Player | null;
+    count(): number;
+  };
+
+  export const entities: {
+    byId(ent: number): Entity | null;
+    create(classname: string): Entity | null;
+    createTriggerBox(mins: Vec3, maxs: Vec3, targetname?: string): Entity | null;
+    findByClass(classname: string): Entity[];
+    findInSphere(origin: Vec3, radius: number): Entity[];
+    isHullVacant(origin: Vec3, ducked?: boolean, ignoreEnt?: number): boolean;
+    getWeaponClip(weaponEnt: number): number;
+    setWeaponClip(weaponEnt: number, clip: number): void;
+    getWeaponMaxBpAmmo(weaponId: number): number;
+    getWeaponIdByName(classname: string): number;
+  };
+
+  // ==========================================================================
+  // Server, World, Messaging & Temp-Entity FX
+  // ==========================================================================
+
+  export const server: {
+    readonly version: string;
+    readonly mapName: string;
+    readonly cstrikeDir: string;
+    readonly scriptsDir: string;
+    readonly gameTime: number;
+    readonly realTime: number;
+    readonly maxPlayers: number;
+    readonly gameStarted: boolean;
+    readonly freezePeriod: boolean;
+    readonly roundElapsed: number;
+    readonly apiVersions: {
+      rehldsMajor: number;
+      rehldsMinor: number;
+      regameMajor: number;
+      regameMinor: number;
+    };
+    print(msg: string): void;
+    command(cmd: string): void;
+    log(msg: string): void;
+    error(msg: string): void;
+    getCvarFloat(name: string): number;
+    getCvarString(name: string): string;
+    setCvarFloat(name: string, value: number): void;
+    setCvarString(name: string, value: string): void;
+    endRound(status: WinStatus, scenarioEvent: number, delay: number, message?: string, sound?: string): boolean;
+    precacheModel(path: string): number;
+    precacheSound(path: string): number;
+    radiusDamage(origin: Vec3, inflictor: number, attacker: number, damage: number, radius: number, damageBits: number): void;
+    readFile(relPath: string): string | null;
+    writeFile(relPath: string, content: string): boolean;
+    fileExists(relPath: string): boolean;
+  };
+
+  export const hud: {
+    chat(target: number, text: string): void;
+    centerText(target: number, text: string): void;
+    hud(target: number, opts: HudOptions, text: string): void;
+    dhud(target: number, opts: DhudOptions, text: string): void;
+    barTime2(target: number, durationSec: number, startPercent?: number): void;
+    scenarioIcon(target: number, active: boolean, sprite: string, alpha?: number, flashRate?: number, flashDelay?: number): void;
+    screenFade(target: number, opts: ScreenFadeOptions): void;
+    statusText(target: number, line: number, text: string): void;
+    deathMessage(killer: number, victim: number, headshot: boolean, weaponName: string): void;
+  };
+
+  export const sound: {
+    emit(ent: number, recipient: number, channel: number, sample: string, vol?: number, attn?: number, flags?: number, pitch?: number): boolean;
+    sendAudio(recipient: number, sample: string, pitch?: number): void;
+  };
+
+  export const fx: {
+    beamCylinder(origin: Vec3, radius: number, spriteIndex: number, opts?: {
+      startFrame?: number;
+      frameRate?: number;
+      lifeTenths?: number;
+      width?: number;
+      noise?: number;
+      color?: ColorRgb;
+      brightness?: number;
+      speed?: number;
+    }): void;
+    beamFollow(ent: number, spriteIndex: number, lifeTenths: number, width: number, color: ColorRgb, brightness?: number): void;
+    beamPoints(start: Vec3, end: Vec3, spriteIndex: number, lifeTenths: number, width: number, color: ColorRgb, brightness?: number, noise?: number, speed?: number): void;
+    dlight(origin: Vec3, radius: number, color: ColorRgb, lifeTenths: number, decayRate?: number): void;
+    tempSprite(origin: Vec3, spriteIndex: number, scaleTenths?: number, brightness?: number): void;
+  };
+
+  // ==========================================================================
+  // Native C++ Superpowers: BSP Graph, Network /hide, Semiclip, Physics, UDP
+  // ==========================================================================
+
+  export interface BspTargetLink {
+    target: string;
+    delaySec: number;
+  }
+
+  export interface BspEntityInfo {
+    bspIndex: number;
+    classname: string;
+    targetname: string;
+    target: string;
+    message: string;
+    model: string;
+    spawnflags: number;
+    wait: number;
+    delay: number;
+    health: number;
+    origin: Vec3;
+    mins: Vec3;
+    maxs: Vec3;
+    centroid: Vec3;
+    hasBrushBounds: boolean;
+    outputs: BspTargetLink[];
+    props: Record<string, string>;
+  }
+
+  export interface BspObjectiveInfo {
+    bspIndex: number;
+    classname: string;
+    targetname: string;
+    label: string;
+    position: Vec3;
+    defendSeconds: number;
+    isEscape: boolean;
+    order: number;
+  }
+
+  export interface BspMapData {
+    mapName: string;
+    bspPath: string;
+    valid: boolean;
+    bspVersion: number;
+    parseTimeMs: number;
+    entities: BspEntityInfo[];
+    objectives: BspObjectiveInfo[];
+  }
+
+  export const bsp: {
+    getMapData(): BspMapData;
+    getEntities(classname?: string): BspEntityInfo[];
+    getObjectives(): BspObjectiveInfo[];
+  };
+
+  export const hide: {
+    setMode(playerId: number, mode: HideMode, radius?: number): void;
+    getMode(playerId: number): { mode: HideMode; radius: number };
+    setMask(hostId: number, mask: number): void;
+    getMask(hostId: number): number;
+    refresh(): void;
+  };
+
+  export const semiclip: {
+    setMode(mode: SemiclipMode): void;
+    getMode(): SemiclipMode;
+    /** logicalTeam: 0=none, 1=human, 2=zombie */
+    setPlayerTeam(playerId: number, logicalTeam: number): void;
+  };
+
+  export const physics: {
+    setFastBhop(enabled: boolean): void;
+    isFastBhop(): boolean;
+    setDoubleJump(enabled: boolean, boostZ?: number, allowedPlayerMask?: number): void;
+  };
+
+  export const telemetry: {
+    configure(enabled: boolean, host: string, port: number): void;
+    emit(topic: string, payload: Record<string, unknown>): boolean;
+  };
+
+  // ==========================================================================
+  // Timers, Persistent Hot-Reload State, KV Storage & Profiler
+  // ==========================================================================
+
+  export function setTimeout(fn: () => void, delayMs: number): number;
+  export function setInterval(fn: () => void, intervalMs: number): number;
+  export function clearTimer(timerId: number): void;
+
+  /** In-memory JSON state store preserved across `reze_scripts_reload`. */
+  export const state: {
+    get<T = unknown>(key: string): T | undefined;
+    set<T = unknown>(key: string, value: T): void;
+    del(key: string): boolean;
+    has(key: string): boolean;
+    clear(): void;
+  };
+
+  /** Disk-backed JSON key-value store (under `hlds/cstrike/addons/reze/data/`). */
+  export const storage: {
+    load<T = unknown>(namespace: string, key: string): T | null;
+    save<T = unknown>(namespace: string, key: string, value: T): boolean;
+    remove(namespace: string, key: string): boolean;
+  };
+
+  export const perf: {
+    nowMs(): number;
+    begin(label: string): number;
+    end(token: number): number;
+    snapshot(): Record<string, { calls: number; avgMs: number; maxMs: number }>;
+  };
+
+  export const vec: {
+    add(a: Vec3, b: Vec3): Vec3;
+    sub(a: Vec3, b: Vec3): Vec3;
+    scale(a: Vec3, s: number): Vec3;
+    dot(a: Vec3, b: Vec3): number;
+    length(a: Vec3): number;
+    length2D(a: Vec3): number;
+    distance(a: Vec3, b: Vec3): number;
+    normalize(a: Vec3): Vec3;
+  };
+}

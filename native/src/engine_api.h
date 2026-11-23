@@ -1,0 +1,526 @@
+#pragma once
+
+/**
+ * ReZE Native v2 — Frozen Internal C++20 Engine <-> Scripting VM Contract
+ *
+ * Design rules:
+ * - Zero HLSDK / Metamod / QuickJS headers included here so `reapi_bridge.cpp`,
+ *   `js_host.cpp`, `js_bindings.cpp`, and `bsp_parser.cpp` compile in parallel
+ *   with zero macro pollution (`min`/`max`/`byte`/`BOOL`/`Vector`) and zero
+ *   interface mismatch.
+ * - All player indices are 1-based CS 1.6 slots (`1 .. kMaxPlayers`), `0` means
+ *   world / broadcast / none unless documented otherwise.
+ */
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace reze {
+
+constexpr int kMaxPlayers = 32;
+constexpr int kInvalidEntity = -1;
+constexpr const char* kNativeVersion = "2.0.0";
+
+// ============================================================================
+// Core Math & Engine Enums
+// ============================================================================
+
+struct Vec3 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+
+    constexpr Vec3() = default;
+    constexpr Vec3(float x_, float y_, float z_) : x(x_), y(y_), z(z_) {}
+
+    constexpr Vec3 operator+(const Vec3& o) const { return {x + o.x, y + o.y, z + o.z}; }
+    constexpr Vec3 operator-(const Vec3& o) const { return {x - o.x, y - o.y, z - o.z}; }
+    constexpr Vec3 operator*(float s) const { return {x * s, y * s, z * s}; }
+
+    float dot(const Vec3& o) const { return x * o.x + y * o.y + z * o.z; }
+    float lengthSq() const { return x * x + y * y + z * z; }
+    float length() const { return std::sqrt(lengthSq()); }
+    float length2D() const { return std::sqrt(x * x + y * y); }
+    float distTo(const Vec3& o) const { return (*this - o).length(); }
+
+    Vec3 normalized() const {
+        const float len = length();
+        if (len <= 1e-6f) return {};
+        return {x / len, y / len, z / len};
+    }
+};
+
+enum class HookResult : int {
+    Continue = 0,
+    Handled = 1,
+    Supercede = 2
+};
+
+enum class CsTeam : int {
+    Unassigned = 0,
+    Terrorist = 1,
+    CT = 2,
+    Spectator = 3
+};
+
+enum class ArmorType : int {
+    None = 0,
+    Kevlar = 1,
+    VestHelm = 2
+};
+
+enum class GiveType : int {
+    Append = 0,
+    Replace = 1,
+    DropAndReplace = 2
+};
+
+enum class WinStatus : int {
+    None = 0,
+    CTs = 1,
+    Terrorists = 2,
+    Draw = 3
+};
+
+enum class GrenadeSlot : int {
+    HE = 0,
+    Flash = 1,
+    Smoke = 2
+};
+
+enum class SemiclipMode : int {
+    Off = 0,
+    HumansOnly = 1,
+    AllTeammates = 2
+};
+
+enum class HideMode : int {
+    Off = 0,
+    Teammates = 1,
+    Distance = 2
+};
+
+// ============================================================================
+// HUD, Visuals & Menu Parameter Structs
+// ============================================================================
+
+struct ColorRgb {
+    uint8_t r = 255;
+    uint8_t g = 255;
+    uint8_t b = 255;
+};
+
+struct HudParams {
+    uint8_t r = 255;
+    uint8_t g = 255;
+    uint8_t b = 255;
+    float x = -1.0f;
+    float y = 0.35f;
+    int effects = 0;
+    float fxTime = 0.0f;
+    float holdTime = 2.0f;
+    float fadeIn = 0.05f;
+    float fadeOut = 0.1f;
+    int channel = -1; // -1 = auto, 1..4 = fixed GoldSrc HUD channel
+};
+
+struct DhudParams {
+    uint8_t r = 255;
+    uint8_t g = 255;
+    uint8_t b = 255;
+    float x = -1.0f;
+    float y = 0.25f;
+    int effects = 0;
+    float fxTime = 0.0f;
+    float holdTime = 2.5f;
+    float fadeIn = 0.05f;
+    float fadeOut = 0.15f;
+};
+
+struct ScreenFadeParams {
+    float durationSec = 0.5f;
+    float holdSec = 0.2f;
+    int flags = 0; // FFADE_IN=0, FFADE_OUT=1, FFADE_MODULATE=2, FFADE_STAYOUT=4
+    uint8_t r = 0;
+    uint8_t g = 0;
+    uint8_t b = 0;
+    uint8_t alpha = 128;
+};
+
+struct MenuItemSpec {
+    std::string id;
+    std::string label;
+    bool enabled = true;
+};
+
+struct MenuSpec {
+    std::string title;
+    std::vector<MenuItemSpec> items;
+    int timeoutSec = 30;
+    bool exitOption = true;
+};
+
+// ============================================================================
+// GoldSrc BSP v30 Entity-Graph Structs (implemented by `bsp_parser.cpp`)
+// ============================================================================
+
+struct BspTargetLink {
+    std::string target;
+    float delaySec = 0.0f;
+};
+
+struct BspEntityInfo {
+    int bspIndex = -1;
+    std::string classname;
+    std::string targetname;
+    std::string target;
+    std::string message;
+    std::string model; // e.g. "*14" for brush models
+    int spawnflags = 0;
+    float wait = 0.0f;
+    float delay = 0.0f;
+    float health = 0.0f;
+    Vec3 origin{};
+    Vec3 mins{};
+    Vec3 maxs{};
+    Vec3 centroid{}; // Resolved world-space center (origin + brush bbox center)
+    bool hasBrushBounds = false;
+    std::vector<BspTargetLink> outputs;
+    std::unordered_map<std::string, std::string> props;
+};
+
+struct BspObjectiveInfo {
+    int bspIndex = -1;
+    std::string classname;
+    std::string targetname;
+    std::string label;
+    Vec3 position{};
+    float defendSeconds = 0.0f;
+    bool isEscape = false;
+    int order = 0;
+};
+
+struct BspMapData {
+    std::string mapName;
+    std::string bspPath;
+    bool valid = false;
+    int bspVersion = 0;
+    double parseTimeMs = 0.0;
+    std::vector<BspEntityInfo> entities;
+    std::vector<BspObjectiveInfo> objectives;
+};
+
+namespace bsp {
+
+/// Parses a GoldSrc BSP v30 file's LUMP_ENTITIES + LUMP_MODELS into a graph.
+BspMapData ParseFile(const std::string& bspPath, const std::string& mapName);
+
+/// Loads and caches the active map's BSP data (called on map start).
+const BspMapData& LoadForCurrentMap(const std::string& cstrikeDir, const std::string& mapName);
+
+/// Clears cached BSP data (called on map end / detach).
+void Clear();
+
+/// Returns the currently loaded map's parsed BSP graph.
+const BspMapData& GetCurrent();
+
+} // namespace bsp
+
+// ============================================================================
+// VM Host Lifecycle (implemented by `js_host.cpp`, called by `meta_entry.cpp`)
+// ============================================================================
+
+namespace vm {
+
+struct VmStats {
+    bool initialized = false;
+    uint32_t reloadCount = 0;
+    uint64_t eventsDispatched = 0;
+    uint64_t exceptionsCaught = 0;
+    uint64_t watchdogTrips = 0;
+    double lastReloadMs = 0.0;
+    double peakEventMs = 0.0;
+    size_t activeTimers = 0;
+    std::string scriptsDir;
+    std::string lastError;
+};
+
+bool Init(const std::string& scriptsDir);
+void Shutdown();
+
+/// Atomically loads candidate JSContext; rolls back seamlessly on any error.
+bool Reload(std::string* outError = nullptr);
+
+/// Pumps frame-driven JS timers and 10Hz / 1Hz ticks (called from SV_Frame).
+void PumpFrame(double gameTime);
+
+/// Runs QuickJS cycle collector safely during round end / map transitions.
+void RunIdleGC();
+
+/// Returns current VM diagnostics for `reze_native_status`.
+VmStats GetStats();
+
+} // namespace vm
+
+// ============================================================================
+// Engine -> Script Event Dispatch (implemented by `js_host.cpp`,
+// invoked by `reapi_bridge.cpp` / `meta_entry.cpp`)
+// ============================================================================
+
+namespace events {
+
+// Lifecycle & Scheduler
+void OnMapStart(const char* mapName);
+void OnMapEnd();
+void OnFrameTick10Hz(double gameTime);
+void OnFrameTick1Hz(double gameTime);
+
+// Round Rules
+void OnRoundStart(bool completeReset);
+HookResult OnRoundEnd(WinStatus status, int scenarioEvent, float delay);
+HookResult OnCheckWinConditions();
+
+// Player Lifecycle
+HookResult OnPlayerConnect(int playerId, const char* name, const char* ip);
+void OnPlayerPutInServer(int playerId);
+void OnPlayerDisconnect(int playerId, const char* reason);
+void OnPlayerSpawn(int playerId);
+void OnPlayerKilled(int victim, int attacker, int inflictor, int gibMode, bool headshot);
+HookResult OnPlayerCanRespawn(int playerId, bool& outCanRespawn);
+
+// Movement & Combat
+HookResult OnPlayerResetMaxSpeed(int playerId, float& ioMaxSpeed);
+HookResult OnPlayerTraceAttack(int victim, int attacker, float& ioDamage, Vec3& ioDir, int hitgroup, int damageBits);
+HookResult OnPlayerTakeDamage(int victim, int inflictor, int attacker, float& ioDamage, int damageBits, int hitgroup);
+HookResult OnPlayerTakeDamageImpulse(int victim, int attacker, float& ioKnockbackForce, float& ioVelModifier);
+HookResult OnPlayerJumpPre(int playerId, Vec3& ioVelocity, int flags, int oldButtons);
+void OnPlayerJumpPost(int playerId, const Vec3& velocity, int flags);
+
+// Weapons & Grenades
+HookResult OnWeaponDeploy(int playerId, int weaponEnt, int weaponId, std::string& ioViewModel, std::string& ioWeaponModel);
+void OnWeaponReload(int playerId, int weaponEnt, int weaponId);
+HookResult OnGrenadeThrow(int playerId, int grenadeEnt, GrenadeSlot slot, float& ioFuseTime);
+HookResult OnGrenadeExplode(int ownerId, int grenadeEnt, GrenadeSlot slot, const Vec3& origin);
+
+// Commands, Menus & Buy/Team Restrictions
+HookResult OnClientCommand(int playerId, const char* cmd, const char* args);
+HookResult OnShowVguiMenu(int playerId, int menuId);
+HookResult OnChooseTeam(int playerId, int slot);
+HookResult OnHasRestrictItem(int playerId, int itemId, int restType, bool& outRestricted);
+void OnMenuResponse(int playerId, int menuId, int itemIndex, const char* itemId);
+bool OnServerCommand(const char* cmd, const std::vector<std::string>& args);
+
+// Map Entities & Triggers
+HookResult OnEntityUse(int ent, int caller, int activator, int useType, float value);
+HookResult OnEntityTouch(int ent, int other);
+HookResult OnEntityBreakableDamage(int ent, int inflictor, int attacker, float& ioDamage, int damageBits);
+void OnEntityBreakableKilled(int ent, int attacker);
+void OnGameText(int ent, int activator, const char* targetname, const char* message, float holdTime);
+
+} // namespace events
+
+// ============================================================================
+// Script -> Engine Primitives (implemented by `reapi_bridge.cpp`,
+// invoked by `js_bindings.cpp` / `js_host.cpp`)
+// ============================================================================
+
+namespace engine {
+
+// --- Server, Time, Cvars & Diagnostics ---
+std::string GetMapName();
+std::string GetCstrikeDir();
+std::string GetNativeScriptsDir();
+double GetGameTime();
+double GetRealTime();
+int GetMaxPlayers();
+bool IsGameStarted();
+bool IsFreezePeriod();
+float GetRoundElapsed();
+void GetApiVersions(int& rehldsMajor, int& rehldsMinor, int& regameMajor, int& regameMinor);
+
+void ServerPrint(const char* msg);
+void ServerCommand(const char* cmd);
+void LogInfo(const char* msg);
+void LogError(const char* msg);
+
+float GetCvarFloat(const char* name);
+std::string GetCvarString(const char* name);
+void SetCvarFloat(const char* name, float value);
+void SetCvarString(const char* name, const char* value);
+void RegisterServerCommand(const char* cmdName);
+
+bool EndRound(WinStatus status, int scenarioEvent, float delay, const char* message = "", const char* sound = "");
+
+// --- Player Queries & Mutators ---
+bool IsPlayerValid(int id);
+bool IsPlayerConnected(int id);
+bool IsPlayerAlive(int id);
+bool IsPlayerBot(int id);
+bool IsPlayerHltv(int id);
+
+std::string GetPlayerName(int id);
+std::string GetPlayerAuthId(int id);
+std::string GetPlayerIp(int id);
+int GetPlayerUserId(int id);
+
+CsTeam GetPlayerTeam(int id);
+bool SetPlayerTeam(int id, CsTeam team, bool sendTeamInfo = true, bool checkWinConditions = false);
+bool RespawnPlayer(int id);
+
+float GetPlayerHealth(int id);
+void SetPlayerHealth(int id, float hp);
+float GetPlayerMaxHealth(int id);
+void SetPlayerMaxHealth(int id, float maxHp);
+
+int GetPlayerArmor(int id, ArmorType* outType = nullptr);
+void SetPlayerArmor(int id, int armor, ArmorType type);
+
+float GetPlayerFrags(int id);
+void SetPlayerFrags(int id, float frags);
+int GetPlayerDeaths(int id);
+void SetPlayerDeaths(int id, int deaths);
+
+int GetPlayerAccount(int id);
+void SetPlayerAccount(int id, int amount, bool trackChange = false);
+
+Vec3 GetPlayerOrigin(int id);
+void SetPlayerOrigin(int id, const Vec3& origin);
+Vec3 GetPlayerVelocity(int id);
+void SetPlayerVelocity(int id, const Vec3& velocity);
+Vec3 GetPlayerViewAngles(int id);
+void SetPlayerViewAngles(int id, const Vec3& angles);
+Vec3 GetPlayerViewOfs(int id);
+
+int GetPlayerFlags(int id);
+void SetPlayerFlags(int id, int flags);
+int GetPlayerButtons(int id);
+int GetPlayerOldButtons(int id);
+
+float GetPlayerMaxSpeed(int id);
+void SetPlayerMaxSpeed(int id, float maxSpeed);
+void ResetPlayerMaxSpeed(int id);
+float GetPlayerGravity(int id);
+void SetPlayerGravity(int id, float gravity);
+int GetPlayerFov(int id);
+void SetPlayerFov(int id, int fov);
+
+void SetPlayerRendering(int id, int renderFx, ColorRgb color, int renderMode, int renderAmt);
+void SetPlayerNightVision(int id, bool hasNvg, bool enabled);
+int GetPlayerActiveWeaponId(int id);
+int GetPlayerActiveWeaponEnt(int id);
+void ClientCommand(int id, const char* cmd);
+
+void ExecuteRadiusDamage(const Vec3& origin, int inflictor, int attacker, float damage, float radius, int damageBits);
+void ApplyPlayerKnockback(int victim, int attacker, const Vec3& deltaVel, float maxSpeed = 900.0f, float maxZ = 450.0f);
+
+// --- Weapons, Grenades & Ammo ---
+int GiveItem(int id, const char* classname, GiveType type = GiveType::Append);
+bool RemoveAllItems(int id, bool removeSuit = false);
+bool RemoveItemByName(int id, const char* classname);
+bool RemoveItemsBySlot(int id, int slot, bool removeAmmo = true);
+int DropItem(int id, const char* classname);
+bool HasItemByName(int id, const char* classname);
+int GetWeaponBpAmmo(int id, int weaponId);
+void SetWeaponBpAmmo(int id, int weaponId, int amount);
+int GetWeaponClip(int weaponEnt);
+void SetWeaponClip(int weaponEnt, int clip);
+int GetWeaponMaxBpAmmo(int weaponId);
+int GetWeaponIdByName(const char* classname);
+void SetPlayerViewModel(int id, const char* vmodel);
+void SetPlayerWeaponModel(int id, const char* pmodel);
+
+// --- Models, Sounds & Precaching ---
+int PrecacheModel(const char* path);
+int PrecacheSound(const char* path);
+bool SetPlayerModel(int id, const char* modelName, bool updateIndex = false);
+bool ResetPlayerModel(int id, bool updateIndex = false);
+bool EmitSound(int ent, int recipient, int channel, const char* sample, float vol = 1.0f, float attn = 0.8f, int flags = 0, int pitch = 100);
+void SendAudio(int recipient, const char* sample, int pitch = 100);
+
+// --- HUD, DHUD, Chat, Menus, BarTime2, Scenario, ScreenFade & TempEntities ---
+void SendChat(int target, const char* text);
+void SendCenterText(int target, const char* text);
+void SendConsolePrint(int target, const char* text);
+void SendHudMessage(int target, const HudParams& params, const char* text);
+void SendDhudMessage(int target, const DhudParams& params, const char* text);
+void SendBarTime2(int target, int durationSec, float startPercent = 0.0f);
+void SendScenarioIcon(int target, bool active, const char* sprite, int alpha = 255, int flashRate = 0, int flashDelay = 0);
+void SendScreenFade(int target, const ScreenFadeParams& params);
+void SendStatusText(int target, int line, const char* text);
+void SendDeathMessage(int killer, int victim, bool headshot, const char* weaponName);
+
+int ShowPlayerMenu(int target, const MenuSpec& spec);
+void ClosePlayerMenu(int target);
+
+void SendBeamCylinder(const Vec3& origin, float radius, int spriteIndex, int startFrame, int frameRate,
+                      int lifeTenths, int width, int noise, ColorRgb color, int brightness, int speed);
+void SendBeamFollow(int ent, int spriteIndex, int lifeTenths, int width, ColorRgb color, int brightness);
+void SendBeamPoints(const Vec3& start, const Vec3& end, int spriteIndex, int lifeTenths, int width,
+                    int noise, ColorRgb color, int brightness, int speed);
+void SendDLight(const Vec3& origin, uint8_t radius, ColorRgb color, uint8_t lifeTenths, uint8_t decayRate);
+void SendTempSprite(const Vec3& origin, int spriteIndex, uint8_t scaleTenths, uint8_t brightness);
+
+// --- Entities & Spatial / Unstuck ---
+bool IsValidEntity(int ent);
+std::string GetEntityClassname(int ent);
+std::string GetEntityTargetname(int ent);
+std::string GetEntityTarget(int ent);
+std::string GetEntityMessage(int ent);
+Vec3 GetEntityOrigin(int ent);
+void SetEntityOrigin(int ent, const Vec3& origin);
+Vec3 GetEntityVelocity(int ent);
+void SetEntityVelocity(int ent, const Vec3& velocity);
+Vec3 GetEntityMins(int ent);
+Vec3 GetEntityMaxs(int ent);
+void SetEntityBounds(int ent, const Vec3& mins, const Vec3& maxs);
+float GetEntityHealth(int ent);
+void SetEntityHealth(int ent, float hp);
+void SetEntityMaxHealth(int ent, float maxHp);
+int GetEntityOwner(int ent);
+void SetEntityOwner(int ent, int owner);
+int GetEntitySolid(int ent);
+void SetEntitySolid(int ent, int solid);
+int GetEntityMoveType(int ent);
+void SetEntityMoveType(int ent, int movetype);
+int GetEntityIntUser(int ent, int slot); // slot: 1..4 -> iuser1..4
+void SetEntityIntUser(int ent, int slot, int value);
+void SetEntityNextThink(int ent, float gameTime);
+
+int CreateEntity(const char* classname);
+int CreateTriggerBox(const Vec3& mins, const Vec3& maxs, const char* targetname);
+void RemoveEntity(int ent);
+std::vector<int> FindEntitiesByClass(const char* classname);
+std::vector<int> FindEntitiesInSphere(const Vec3& origin, float radius);
+
+bool IsHullVacant(const Vec3& origin, bool ducked, int ignoreEnt = 0);
+bool TryUnstuckPlayer(int playerId);
+
+// --- Native C++ O(1) Hot-Path Subsystems ---
+
+/// O(1) ReHLDS SV_AllowPhysent Semiclip
+void SetSemiclipMode(SemiclipMode mode);
+SemiclipMode GetSemiclipMode();
+void SetSemiclipTeam(int playerId, int logicalTeam); // 0=none, 1=human, 2=zombie
+
+/// O(1) Metamod pfnAddToFullPack Network `/hide` (bit i = hide player slot i)
+void SetPlayerHideMode(int playerId, HideMode mode, float radius = 0.0f);
+HideMode GetPlayerHideMode(int playerId, float* outRadius = nullptr);
+void SetPlayerHideMask(int hostId, uint32_t mask);
+uint32_t GetPlayerHideMask(int hostId);
+void RefreshHideMasks();
+
+/// Native C++ Movement / Physics Policies
+void SetFastBhopEnabled(bool enabled);
+bool IsFastBhopEnabled();
+void SetDoubleJumpPolicy(bool enabled, float boostZ = 275.0f, uint32_t allowedPlayerMask = 0xFFFFFFFFu);
+
+/// Non-Blocking Loopback UDP Telemetry (-> scripts/fastdl.py Live 2D Web Radar)
+void ConfigureTelemetry(bool enabled, const char* host, uint16_t port);
+bool SendTelemetryPacket(const char* payload, size_t len);
+
+} // namespace engine
+} // namespace reze

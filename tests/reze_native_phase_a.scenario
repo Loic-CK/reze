@@ -1,0 +1,73 @@
+# ReZE Native v2 (Phase A) Live Verification Scenario
+# Boots ze_jurassicpark4 on an isolated port with reze_mm_i386.so loaded via
+# Metamod-R's +localinfo mm_pluginsfile (production metamod/plugins.ini untouched),
+# coexisting cleanly alongside AMX Mod X 1.10 + ReAPI + YaPB.
+
+MAP ze_jurassicpark4
+TIMEOUT 60
+PERFLOG_MAX_MS 1.0
+LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+
+# Allow one-time cold disk precache from coexisting AMXX plugins; gameplay hot paths stay < 1.0ms.
+ALLOW_PERFLOG Function plugin_precache executed
+
+# Wait for server + Metamod + AMXX boot on ze_jurassicpark4
+WAIT_FOR Executing AMX Mod X Configuration File 25
+SLEEP 1
+
+# Verify Metamod-R loaded ReZE Native alongside AMXX and YaPB with zero bad loads
+CMD meta list
+SLEEP 1
+CMD amxx plugins
+SLEEP 1
+
+# Spawn 3 YaPB bots so reze.players and reze.hide run against live connected bots
+CMD yb add
+SLEEP 1
+CMD yb add
+SLEEP 1
+CMD yb add
+WAIT_FOR entered the game 20
+SLEEP 2
+
+# Inspect ReZE Native status and native BSP v30 entity-graph dump
+CMD reze_native_status
+SLEEP 1
+CMD reze_bsp_dump
+SLEEP 1
+
+# Run QuickJS-ng Phase A self-test suite (sync + async 150ms timer)
+CMD reze_native_selftest
+WAIT_FOR \[REZE_NATIVE_TEST\] PASS:.*async_timer 12
+SLEEP 1
+
+# Test live mid-session JS hot-reload and verify state/health afterward
+CMD reze_js_reload
+SLEEP 1
+CMD reze_native_status
+SLEEP 1
+CMD quit
+
+# Metamod isolation & coexistence assertions
+EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
+EXPECT ReZE Native[[:space:]]+RUN
+EXPECT AMX Mod X[[:space:]]+RUN
+EXPECT YaPB[[:space:]]+RUN
+EXPECT Mapchange to ze_jurassicpark4
+EXPECT_NOT bad load
+
+# Native BSP v30 parser assertions (ze_jurassicpark4 entities)
+EXPECT func_button
+EXPECT func_breakable
+
+# QuickJS-ng Phase A self-test assertions (all 9 cases from native/scripts/tests/native_selftest.js)
+REQUIRE_NATIVE_PASS_COUNT 9
+EXPECT_NATIVE_PASS es2023_and_vec
+EXPECT_NATIVE_PASS server_and_cvars
+EXPECT_NATIVE_PASS bsp_entity_graph
+EXPECT_NATIVE_PASS players_query
+EXPECT_NATIVE_PASS hide_toggle
+EXPECT_NATIVE_PASS semiclip_api
+EXPECT_NATIVE_PASS state_and_storage
+EXPECT_NATIVE_PASS perf_metrics
+EXPECT_NATIVE_PASS async_timer

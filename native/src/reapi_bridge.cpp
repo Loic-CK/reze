@@ -1,0 +1,2057 @@
+// ReZE Native v2 — ReGameDLL 5.30 Hook Hub, Engine Primitives, Physics & UDP Telemetry
+
+#include <algorithm>
+#include <arpa/inet.h>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <string>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <vector>
+
+// Pure C++20 contract first
+#include "engine_api.h"
+
+// ReGameDLL 5.30 + CSSDK + Metamod-R headers (isolated from ReHLDS headers)
+#ifndef REGAMEDLL_API
+#define REGAMEDLL_API
+#endif
+#ifndef USE_QSTRING
+#define USE_QSTRING
+#endif
+#ifndef _snprintf
+#define _snprintf snprintf
+#endif
+#ifndef _vsnprintf
+#define _vsnprintf vsnprintf
+#endif
+#ifndef VFUNC
+#define VFUNC
+#endif
+#include <extdll.h>
+#undef min
+#undef max
+using VectorRef = Vector&;
+using FloatRef = float&;
+class CBaseEntity;
+class CBasePlayerAmmo;
+#include <globals.h>
+#include <hltv.h>
+#include <usercmd.h>
+#include <pm_defs.h>
+#include <game_shared/GameEvent.h>
+#include <meta_api.h>
+#include <monsters.h>
+#include <regamedll_api.h>
+
+// Provide g_vecZero definition for inline helpers in ReGameDLL headers
+const Vector g_vecZero = Vector(0, 0, 0);
+
+// ============================================================================
+// Internal Bridge Prototypes (implemented in plugin.cpp)
+// ============================================================================
+
+namespace reze::internal {
+void GetRehldsApiVersion(int& major, int& minor);
+double RehldsGetRealTime();
+bool RehldsEmitSound(int ent, int recipient, int channel, const char* sample,
+                     float vol, float attn, int flags, int pitch);
+} // namespace reze::internal
+
+namespace {
+
+// ============================================================================
+// ReGameDLL API Handles & State
+// ============================================================================
+
+IReGameApi* g_ReGameApi = nullptr;
+const ReGameFuncs_t* g_ReGameFuncs = nullptr;
+IReGameHookchains* g_ReGameHookchains = nullptr;
+bool g_ReGameHooksRegistered = false;
+
+// Native C++ movement / physics policy state
+bool g_FastBhopEnabled = false;
+bool g_DoubleJumpEnabled = false;
+float g_DoubleJumpBoostZ = 275.0f;
+uint32_t g_DoubleJumpAllowedMask = 0xFFFFFFFFu;
+std::array<int, reze::kMaxPlayers + 1> g_AirJumpsUsed{};
+
+// Native GoldSrc menu state per player
+struct ActivePlayerMenu {
+    bool active = false;
+    int menuId = 0;
+    reze::MenuSpec spec;
+    int page = 0;
+    double expireTime = 0.0;
+};
+std::array<ActivePlayerMenu, reze::kMaxPlayers + 1> g_PlayerMenus{};
+int g_NextMenuId = 1;
+
+// Cached UserMessage IDs (refreshed on map start)
+struct UserMsgIds {
+    int sayText = 0;
+    int textMsg = 0;
+    int showMenu = 0;
+    int barTime2 = 0;
+    int scenario = 0;
+    int screenFade = 0;
+    int statusText = 0;
+    int deathMsg = 0;
+    int sendAudio = 0;
+    int teamInfo = 0;
+    int scoreInfo = 0;
+};
+UserMsgIds g_MsgIds{};
+
+// Non-blocking UDP telemetry socket
+int g_TelSock = -1;
+bool g_TelEnabled = false;
+sockaddr_in g_TelAddr{};
+
+// ============================================================================
+// Safe Entity / Player Access Helpers (YaPB pre-init safe!)
+// ============================================================================
+
+inline int MaxClientsSafe() {
+    return gpGlobals ? std::min(gpGlobals->maxClients, reze::kMaxPlayers) : reze::kMaxPlayers;
+}
+
+inline edict_t* EdictOf(int idx) {
+    if (idx < 0 || !g_engfuncs.pfnPEntityOfEntIndex) return nullptr;
+    edict_t* e = g_engfuncs.pfnPEntityOfEntIndex(idx);
+    if (!e || e->free) return nullptr;
+    return e;
+}
+
+inline int IndexOf(const edict_t* e) {
+    if (!e || !g_engfuncs.pfnIndexOfEdict) return -1;
+    return g_engfuncs.pfnIndexOfEdict(e);
+}
+
+inline int IndexOfEnt(CBaseEntity* pEnt) {
+    if (!pEnt || !pEnt->pev) return -1;
+    edict_t* e = pEnt->pev->pContainingEntity;
+    return IndexOf(e);
+}
+
+inline CBasePlayer* GetBasePlayerSafe(int id) {
+    if (id < 1 || id > MaxClientsSafe()) return nullptr;
+    edict_t* e = EdictOf(id);
+    if (!e || !e->pvPrivateData) return nullptr;
+    return reinterpret_cast<CBasePlayer*>(e->pvPrivateData);
+}
+
+inline CBaseEntity* GetBaseEntitySafe(int ent) {
+    edict_t* e = EdictOf(ent);
+    if (!e || !e->pvPrivateData) return nullptr;
+    return reinterpret_cast<CBaseEntity*>(e->pvPrivateData);
+}
+
+inline CHalfLifeMultiplay* GetGameRulesSafe() {
+    if (!g_ReGameApi) return nullptr;
+    return reinterpret_cast<CHalfLifeMultiplay*>(g_ReGameApi->GetGameRules());
+}
+
+inline reze::Vec3 ToVec3(const Vector& v) {
+    return {v.x, v.y, v.z};
+}
+
+inline reze::Vec3 ToVec3(const float v[3]) {
+    return {v[0], v[1], v[2]};
+}
+
+inline Vector FromVec3(const reze::Vec3& v) {
+    return Vector(v.x, v.y, v.z);
+}
+
+inline uint16_t PackU16(float value, float scale) {
+    int out = static_cast<int>(value * scale);
+    if (out < 0) out = 0;
+    if (out > 0xFFFF) out = 0xFFFF;
+    return static_cast<uint16_t>(out);
+}
+
+inline int16_t PackS16(float value, float scale) {
+    int out = static_cast<int>(value * scale);
+    if (out < -32768) out = -32768;
+    if (out > 32767) out = 32767;
+    return static_cast<int16_t>(out);
+}
+
+int ResolveUserMsg(const char* name) {
+    if (!gpMetaUtilFuncs || !gpMetaUtilFuncs->pfnGetUserMsgID) return 0;
+    int sz = 0;
+    return GET_USER_MSG_ID(PLID, name, &sz);
+}
+
+void RefreshUserMsgIds() {
+    g_MsgIds.sayText    = ResolveUserMsg("SayText");
+    g_MsgIds.textMsg    = ResolveUserMsg("TextMsg");
+    g_MsgIds.showMenu   = ResolveUserMsg("ShowMenu");
+    g_MsgIds.barTime2   = ResolveUserMsg("BarTime2");
+    g_MsgIds.scenario   = ResolveUserMsg("Scenario");
+    g_MsgIds.screenFade = ResolveUserMsg("ScreenFade");
+    g_MsgIds.statusText = ResolveUserMsg("StatusText");
+    g_MsgIds.deathMsg   = ResolveUserMsg("DeathMsg");
+    g_MsgIds.sendAudio  = ResolveUserMsg("SendAudio");
+    g_MsgIds.teamInfo   = ResolveUserMsg("TeamInfo");
+    g_MsgIds.scoreInfo  = ResolveUserMsg("ScoreInfo");
+}
+
+bool BeginMsgToTarget(int target, int msgId, bool reliable = true) {
+    if (msgId <= 0 || !g_engfuncs.pfnMessageBegin) return false;
+    if (target == 0) {
+        g_engfuncs.pfnMessageBegin(reliable ? MSG_ALL : MSG_BROADCAST, msgId, nullptr, nullptr);
+        return true;
+    }
+    edict_t* e = EdictOf(target);
+    if (!e || !e->pvPrivateData) return false;
+    g_engfuncs.pfnMessageBegin(reliable ? MSG_ONE : MSG_ONE_UNRELIABLE, msgId, nullptr, e);
+    return true;
+}
+
+void SendMenuPage(int target, ActivePlayerMenu& m) {
+    if (!g_MsgIds.showMenu) g_MsgIds.showMenu = ResolveUserMsg("ShowMenu");
+    if (!g_MsgIds.showMenu) return;
+
+    const size_t total = m.spec.items.size();
+    const size_t perPage = 7;
+    const size_t totalPages = (total == 0) ? 1 : ((total + perPage - 1) / perPage);
+    if (m.page < 0) m.page = 0;
+    if (static_cast<size_t>(m.page) >= totalPages) m.page = static_cast<int>(totalPages - 1);
+
+    const size_t startIdx = static_cast<size_t>(m.page) * perPage;
+    const size_t endIdx = std::min(startIdx + perPage, total);
+
+    std::string body = "\\y" + m.spec.title;
+    if (totalPages > 1) {
+        body += " (" + std::to_string(m.page + 1) + "/" + std::to_string(totalPages) + ")";
+    }
+    body += "\\w\n\n";
+
+    int keys = 0;
+    for (size_t i = startIdx; i < endIdx; ++i) {
+        const int slotNum = static_cast<int>(i - startIdx) + 1;
+        const auto& item = m.spec.items[i];
+        if (item.enabled) {
+            body += "\\r" + std::to_string(slotNum) + ". \\w" + item.label + "\n";
+            keys |= (1 << (slotNum - 1));
+        } else {
+            body += "\\d" + std::to_string(slotNum) + ". " + item.label + "\\w\n";
+        }
+    }
+
+    body += "\n";
+    if (m.page > 0) {
+        body += "\\r8. \\wBack\n";
+        keys |= (1 << 7);
+    }
+    if (static_cast<size_t>(m.page + 1) < totalPages) {
+        body += "\\r9. \\wNext\n";
+        keys |= (1 << 8);
+    }
+    if (m.spec.exitOption) {
+        body += "\\r0. \\wExit\n";
+        keys |= (1 << 9);
+    }
+
+    // GoldSrc ShowMenu chunks at ~175 bytes max per packet
+    constexpr size_t kChunk = 170;
+    size_t pos = 0;
+    while (pos < body.size()) {
+        const size_t len = std::min(kChunk, body.size() - pos);
+        const bool more = (pos + len < body.size());
+        std::string chunk = body.substr(pos, len);
+
+        if (!BeginMsgToTarget(target, g_MsgIds.showMenu, true)) break;
+        g_engfuncs.pfnWriteShort(keys);
+        g_engfuncs.pfnWriteChar(static_cast<int8_t>(m.spec.timeoutSec > 0 ? std::min(m.spec.timeoutSec, 127) : -1));
+        g_engfuncs.pfnWriteByte(more ? 1 : 0);
+        g_engfuncs.pfnWriteString(chunk.c_str());
+        g_engfuncs.pfnMessageEnd();
+        pos += len;
+    }
+}
+
+// ============================================================================
+// ReGameDLL 5.30 Hookchain Handlers
+// ============================================================================
+
+void Hook_CSGameRules_RestartRound(IReGameHook_CSGameRules_RestartRound* chain) {
+    bool completeReset = false;
+    if (auto* gr = GetGameRulesSafe()) {
+        completeReset = gr->m_bCompleteReset;
+    }
+    chain->callNext();
+    g_AirJumpsUsed.fill(0);
+    reze::events::OnRoundStart(completeReset);
+}
+
+void Hook_CSGameRules_CheckWinConditions(IReGameHook_CSGameRules_CheckWinConditions* chain) {
+    if (reze::events::OnCheckWinConditions() == reze::HookResult::Supercede) {
+        return;
+    }
+    chain->callNext();
+}
+
+BOOL Hook_CSGameRules_FPlayerCanRespawn(IReGameHook_CSGameRules_FPlayerCanRespawn* chain, CBasePlayer* pPlayer) {
+    const int id = IndexOfEnt(pPlayer);
+    if (id >= 1 && id <= MaxClientsSafe()) {
+        bool canRespawn = false;
+        if (reze::events::OnPlayerCanRespawn(id, canRespawn) == reze::HookResult::Supercede) {
+            return canRespawn ? TRUE : FALSE;
+        }
+    }
+    return chain->callNext(pPlayer);
+}
+
+bool Hook_RoundEnd(IReGameHook_RoundEnd* chain, int status, ScenarioEventEndRound event, float tmDelay) {
+    const auto winStatus = static_cast<reze::WinStatus>(status);
+    if (reze::events::OnRoundEnd(winStatus, static_cast<int>(event), tmDelay) == reze::HookResult::Supercede) {
+        return false;
+    }
+    const bool ret = chain->callNext(status, event, tmDelay);
+    reze::vm::RunIdleGC();
+    return ret;
+}
+
+void Hook_CBasePlayer_Spawn(IReGameHook_CBasePlayer_Spawn* chain, CBasePlayer* pPlayer) {
+    chain->callNext(pPlayer);
+    if (!pPlayer || !pPlayer->pev) return;
+    const int id = IndexOfEnt(pPlayer);
+    if (id >= 1 && id <= MaxClientsSafe() && pPlayer->pev->deadflag == DEAD_NO && pPlayer->pev->health > 0.0f) {
+        if (pPlayer->m_iTeam == CT || pPlayer->m_iTeam == TERRORIST) {
+            g_AirJumpsUsed[id] = 0;
+            reze::events::OnPlayerSpawn(id);
+        }
+    }
+}
+
+void Hook_CBasePlayer_Killed(IReGameHook_CBasePlayer_Killed* chain, CBasePlayer* pPlayer, entvars_t* pevAttacker, int iGib) {
+    chain->callNext(pPlayer, pevAttacker, iGib);
+    if (!pPlayer || !pPlayer->pev) return;
+    const int victim = IndexOfEnt(pPlayer);
+    const int attacker = (pevAttacker && pevAttacker->pContainingEntity) ? IndexOf(pevAttacker->pContainingEntity) : 0;
+    const bool headshot = (pPlayer->m_LastHitGroup == HITGROUP_HEAD);
+    if (victim >= 1 && victim <= MaxClientsSafe()) {
+        g_AirJumpsUsed[victim] = 0;
+        reze::events::OnPlayerKilled(victim, attacker, attacker, iGib, headshot);
+    }
+}
+
+void Hook_CBasePlayer_TraceAttack(IReGameHook_CBasePlayer_TraceAttack* chain, CBasePlayer* pPlayer,
+                                  entvars_t* pevAttacker, float flDamage, Vector& vecDir,
+                                  TraceResult* ptr, int bitsDamageType) {
+    const int victim = IndexOfEnt(pPlayer);
+    const int attacker = (pevAttacker && pevAttacker->pContainingEntity) ? IndexOf(pevAttacker->pContainingEntity) : 0;
+    const int hitgroup = ptr ? ptr->iHitgroup : 0;
+    if (victim >= 1 && victim <= MaxClientsSafe()) {
+        reze::Vec3 dir = ToVec3(vecDir);
+        const auto res = reze::events::OnPlayerTraceAttack(victim, attacker, flDamage, dir, hitgroup, bitsDamageType);
+        vecDir = FromVec3(dir);
+        if (res == reze::HookResult::Supercede) {
+            return;
+        }
+    }
+    chain->callNext(pPlayer, pevAttacker, flDamage, vecDir, ptr, bitsDamageType);
+}
+
+BOOL Hook_CBasePlayer_TakeDamage(IReGameHook_CBasePlayer_TakeDamage* chain, CBasePlayer* pPlayer,
+                                 entvars_t* pevInflictor, entvars_t* pevAttacker,
+                                 float& flDamage, int bitsDamageType) {
+    const int victim = IndexOfEnt(pPlayer);
+    const int inflictor = (pevInflictor && pevInflictor->pContainingEntity) ? IndexOf(pevInflictor->pContainingEntity) : 0;
+    const int attacker = (pevAttacker && pevAttacker->pContainingEntity) ? IndexOf(pevAttacker->pContainingEntity) : 0;
+    const int hitgroup = pPlayer ? pPlayer->m_LastHitGroup : 0;
+    if (victim >= 1 && victim <= MaxClientsSafe()) {
+        const auto res = reze::events::OnPlayerTakeDamage(victim, inflictor, attacker, flDamage, bitsDamageType, hitgroup);
+        if (res == reze::HookResult::Supercede) {
+            return FALSE;
+        }
+    }
+    return chain->callNext(pPlayer, pevInflictor, pevAttacker, flDamage, bitsDamageType);
+}
+
+void Hook_CBasePlayer_TakeDamageImpulse(IReGameHook_CBasePlayer_TakeDamageImpulse* chain,
+                                        CBasePlayer* pPlayer, CBasePlayer* pAttacker,
+                                        float flKnockbackForce, float flVelModifier) {
+    const int victim = IndexOfEnt(pPlayer);
+    const int attacker = IndexOfEnt(pAttacker);
+    if (victim >= 1 && victim <= MaxClientsSafe()) {
+        const auto res = reze::events::OnPlayerTakeDamageImpulse(victim, attacker, flKnockbackForce, flVelModifier);
+        if (res == reze::HookResult::Supercede) {
+            return;
+        }
+    }
+    chain->callNext(pPlayer, pAttacker, flKnockbackForce, flVelModifier);
+}
+
+void Hook_CBasePlayer_ResetMaxSpeed(IReGameHook_CBasePlayer_ResetMaxSpeed* chain, CBasePlayer* pPlayer) {
+    chain->callNext(pPlayer);
+    if (!pPlayer || !pPlayer->pev) return;
+    const int id = IndexOfEnt(pPlayer);
+    if (id >= 1 && id <= MaxClientsSafe()) {
+        float speed = pPlayer->pev->maxspeed;
+        const auto res = reze::events::OnPlayerResetMaxSpeed(id, speed);
+        if (res != reze::HookResult::Continue) {
+            pPlayer->pev->maxspeed = speed;
+        }
+    }
+}
+
+void Hook_ShowVGUIMenu(IReGameHook_ShowVGUIMenu* chain, CBasePlayer* pPlayer, int MenuType, int BitMask, char* szOldMenu) {
+    const int id = IndexOfEnt(pPlayer);
+    if (id >= 1 && id <= MaxClientsSafe()) {
+        if (reze::events::OnShowVguiMenu(id, MenuType) == reze::HookResult::Supercede) {
+            return;
+        }
+    }
+    chain->callNext(pPlayer, MenuType, BitMask, szOldMenu);
+}
+
+BOOL Hook_HandleMenu_ChooseTeam(IReGameHook_HandleMenu_ChooseTeam* chain, CBasePlayer* pPlayer, int slot) {
+    const int id = IndexOfEnt(pPlayer);
+    if (id >= 1 && id <= MaxClientsSafe()) {
+        if (reze::events::OnChooseTeam(id, slot) == reze::HookResult::Supercede) {
+            return FALSE;
+        }
+    }
+    return chain->callNext(pPlayer, slot);
+}
+
+bool Hook_CBasePlayer_HasRestrictItem(IReGameHook_CBasePlayer_HasRestrictItem* chain, CBasePlayer* pPlayer,
+                                      ItemID item, ItemRestType type) {
+    const int id = IndexOfEnt(pPlayer);
+    if (id >= 1 && id <= MaxClientsSafe()) {
+        bool restricted = false;
+        if (reze::events::OnHasRestrictItem(id, static_cast<int>(item), static_cast<int>(type), restricted) == reze::HookResult::Supercede) {
+            return restricted;
+        }
+    }
+    return chain->callNext(pPlayer, item, type);
+}
+
+void Hook_PM_Jump(IReGameHook_PM_Jump* chain) {
+    playermove_t* pm = g_ReGameApi ? g_ReGameApi->GetPlayerMove() : nullptr;
+    if (!pm) {
+        chain->callNext();
+        return;
+    }
+
+    const int id = pm->player_index + 1;
+    const bool validPlayer = (id >= 1 && id <= MaxClientsSafe());
+
+    // Native C++ fast-bhop & double-jump physics (zero JS overhead on hot path!)
+    const bool frozen = (pm->flags & FL_FROZEN) != 0 || pm->maxspeed <= 2.0f;
+    const bool freshPress = (pm->oldbuttons & IN_JUMP) == 0;
+    const bool onGround = (pm->onground != -1);
+
+    float preSpeedXY = 0.0f;
+    if (validPlayer && !frozen && !pm->dead && pm->movetype == MOVETYPE_WALK) {
+        if (onGround) {
+            g_AirJumpsUsed[id] = 0;
+            if (g_FastBhopEnabled && freshPress) {
+                pm->fuser2 = 0.0f;
+                preSpeedXY = std::sqrt(pm->velocity[0] * pm->velocity[0] + pm->velocity[1] * pm->velocity[1]);
+            }
+        } else if (g_DoubleJumpEnabled && freshPress && pm->waterlevel < 2 &&
+                   ((g_DoubleJumpAllowedMask & (1u << id)) != 0u) && g_AirJumpsUsed[id] < 1) {
+            pm->velocity[2] = g_DoubleJumpBoostZ;
+            pm->flFallVelocity = 0.0f;
+            pm->oldbuttons |= IN_JUMP;
+            ++g_AirJumpsUsed[id];
+        }
+    }
+
+    if (validPlayer) {
+        reze::Vec3 vel = ToVec3(pm->velocity);
+        const auto res = reze::events::OnPlayerJumpPre(id, vel, pm->flags, pm->oldbuttons);
+        pm->velocity[0] = vel.x;
+        pm->velocity[1] = vel.y;
+        pm->velocity[2] = vel.z;
+        if (res == reze::HookResult::Supercede) {
+            return;
+        }
+    }
+
+    chain->callNext();
+
+    if (validPlayer && g_FastBhopEnabled && onGround && pm->onground == -1 && !frozen) {
+        pm->fuser2 = 0.0f;
+        const float postXY = std::sqrt(pm->velocity[0] * pm->velocity[0] + pm->velocity[1] * pm->velocity[1]);
+        if (preSpeedXY > postXY && postXY > 1e-3f) {
+            const float target = std::min(preSpeedXY, 450.0f);
+            const float scale = target / postXY;
+            pm->velocity[0] *= scale;
+            pm->velocity[1] *= scale;
+        }
+    }
+
+    if (validPlayer) {
+        reze::events::OnPlayerJumpPost(id, ToVec3(pm->velocity), pm->flags);
+    }
+}
+
+BOOL Hook_CBasePlayerWeapon_DefaultDeploy(IReGameHook_CBasePlayerWeapon_DefaultDeploy* chain,
+                                          CBasePlayerWeapon* pWeapon, char* szViewModel,
+                                          char* szWeaponModel, int iAnim, char* szAnimExt, int skiplocal) {
+    if (pWeapon && pWeapon->m_pPlayer) {
+        const int id = IndexOfEnt(pWeapon->m_pPlayer);
+        const int weapEnt = IndexOfEnt(pWeapon);
+        std::string vm = szViewModel ? szViewModel : "";
+        std::string wm = szWeaponModel ? szWeaponModel : "";
+        const auto res = reze::events::OnWeaponDeploy(id, weapEnt, pWeapon->m_iId, vm, wm);
+        if (res == reze::HookResult::Supercede) {
+            return FALSE;
+        }
+        if (res == reze::HookResult::Handled) {
+            return chain->callNext(pWeapon, const_cast<char*>(vm.c_str()),
+                                   const_cast<char*>(wm.c_str()), iAnim, szAnimExt, skiplocal);
+        }
+    }
+    return chain->callNext(pWeapon, szViewModel, szWeaponModel, iAnim, szAnimExt, skiplocal);
+}
+
+int Hook_CBasePlayerWeapon_DefaultReload(IReGameHook_CBasePlayerWeapon_DefaultReload* chain,
+                                         CBasePlayerWeapon* pWeapon, int iClipSize, int iAnim, float fDelay) {
+    const int ret = chain->callNext(pWeapon, iClipSize, iAnim, fDelay);
+    if (ret && pWeapon && pWeapon->m_pPlayer) {
+        reze::events::OnWeaponReload(IndexOfEnt(pWeapon->m_pPlayer), IndexOfEnt(pWeapon), pWeapon->m_iId);
+    }
+    return ret;
+}
+
+CGrenade* Hook_ThrowHeGrenade(IReGameHook_ThrowHeGrenade* chain, entvars_t* pevOwner, Vector& vecStart,
+                              Vector& vecVelocity, float time, int iTeam, unsigned short usEvent) {
+    CGrenade* gren = chain->callNext(pevOwner, vecStart, vecVelocity, time, iTeam, usEvent);
+    if (gren && gren->pev) {
+        const int owner = (pevOwner && pevOwner->pContainingEntity) ? IndexOf(pevOwner->pContainingEntity) : 0;
+        float fuse = time;
+        const auto res = reze::events::OnGrenadeThrow(owner, IndexOfEnt(gren), reze::GrenadeSlot::HE, fuse);
+        if (res == reze::HookResult::Handled && gpGlobals && fuse >= 0.0f) {
+            gren->pev->dmgtime = gpGlobals->time + fuse;
+        }
+    }
+    return gren;
+}
+
+CGrenade* Hook_ThrowFlashbang(IReGameHook_ThrowFlashbang* chain, entvars_t* pevOwner, Vector& vecStart,
+                              Vector& vecVelocity, float time) {
+    CGrenade* gren = chain->callNext(pevOwner, vecStart, vecVelocity, time);
+    if (gren && gren->pev) {
+        const int owner = (pevOwner && pevOwner->pContainingEntity) ? IndexOf(pevOwner->pContainingEntity) : 0;
+        float fuse = time;
+        const auto res = reze::events::OnGrenadeThrow(owner, IndexOfEnt(gren), reze::GrenadeSlot::Flash, fuse);
+        if (res == reze::HookResult::Handled && gpGlobals && fuse >= 0.0f) {
+            gren->pev->dmgtime = gpGlobals->time + fuse;
+        }
+    }
+    return gren;
+}
+
+CGrenade* Hook_ThrowSmokeGrenade(IReGameHook_ThrowSmokeGrenade* chain, entvars_t* pevOwner, Vector& vecStart,
+                                 Vector& vecVelocity, float time, unsigned short usEvent) {
+    CGrenade* gren = chain->callNext(pevOwner, vecStart, vecVelocity, time, usEvent);
+    if (gren && gren->pev) {
+        const int owner = (pevOwner && pevOwner->pContainingEntity) ? IndexOf(pevOwner->pContainingEntity) : 0;
+        float fuse = time;
+        const auto res = reze::events::OnGrenadeThrow(owner, IndexOfEnt(gren), reze::GrenadeSlot::Smoke, fuse);
+        if (res == reze::HookResult::Handled && gpGlobals && fuse >= 0.0f) {
+            gren->pev->dmgtime = gpGlobals->time + fuse;
+        }
+    }
+    return gren;
+}
+
+void Hook_CGrenade_ExplodeHeGrenade(IReGameHook_CGrenade_ExplodeHeGrenade* chain, CGrenade* pGrenade,
+                                    TraceResult* pTrace, int bitsDamageType) {
+    if (pGrenade && pGrenade->pev) {
+        const int owner = pGrenade->pev->owner ? IndexOf(pGrenade->pev->owner) : 0;
+        if (reze::events::OnGrenadeExplode(owner, IndexOfEnt(pGrenade), reze::GrenadeSlot::HE,
+                                           ToVec3(pGrenade->pev->origin)) == reze::HookResult::Supercede) {
+            if (g_ReGameFuncs && g_ReGameFuncs->UTIL_Remove) g_ReGameFuncs->UTIL_Remove(pGrenade);
+            return;
+        }
+    }
+    chain->callNext(pGrenade, pTrace, bitsDamageType);
+}
+
+void Hook_CGrenade_ExplodeFlashbang(IReGameHook_CGrenade_ExplodeFlashbang* chain, CGrenade* pGrenade,
+                                    TraceResult* pTrace, int bitsDamageType) {
+    if (pGrenade && pGrenade->pev) {
+        const int owner = pGrenade->pev->owner ? IndexOf(pGrenade->pev->owner) : 0;
+        if (reze::events::OnGrenadeExplode(owner, IndexOfEnt(pGrenade), reze::GrenadeSlot::Flash,
+                                           ToVec3(pGrenade->pev->origin)) == reze::HookResult::Supercede) {
+            if (g_ReGameFuncs && g_ReGameFuncs->UTIL_Remove) g_ReGameFuncs->UTIL_Remove(pGrenade);
+            return;
+        }
+    }
+    chain->callNext(pGrenade, pTrace, bitsDamageType);
+}
+
+void Hook_CGrenade_ExplodeSmokeGrenade(IReGameHook_CGrenade_ExplodeSmokeGrenade* chain, CGrenade* pGrenade) {
+    if (pGrenade && pGrenade->pev) {
+        const int owner = pGrenade->pev->owner ? IndexOf(pGrenade->pev->owner) : 0;
+        if (reze::events::OnGrenadeExplode(owner, IndexOfEnt(pGrenade), reze::GrenadeSlot::Smoke,
+                                           ToVec3(pGrenade->pev->origin)) == reze::HookResult::Supercede) {
+            if (g_ReGameFuncs && g_ReGameFuncs->UTIL_Remove) g_ReGameFuncs->UTIL_Remove(pGrenade);
+            return;
+        }
+    }
+    chain->callNext(pGrenade);
+}
+
+void CloseTelemetrySocket() {
+    if (g_TelSock >= 0) {
+        ::close(g_TelSock);
+        g_TelSock = -1;
+    }
+    g_TelEnabled = false;
+}
+
+} // namespace
+
+// ============================================================================
+// Internal Lifecycle Bridge (called by plugin.cpp)
+// ============================================================================
+
+namespace reze::internal {
+
+bool InitReGameHooks(void* gameDllSymbol) {
+    void* hGameDll = nullptr;
+    Dl_info dlInfo{};
+    if (gameDllSymbol && dladdr(gameDllSymbol, &dlInfo) != 0 && dlInfo.dli_fname) {
+        hGameDll = dlopen(dlInfo.dli_fname, RTLD_NOW | RTLD_NOLOAD);
+    }
+    if (!hGameDll && gpMetaUtilFuncs && gpMetaUtilFuncs->pfnGetGameInfo) {
+        const char* dllPath = GET_GAME_INFO(PLID, GINFO_REALDLL_FULLPATH);
+        if (dllPath && dllPath[0]) {
+            hGameDll = dlopen(dllPath, RTLD_NOW | RTLD_NOLOAD);
+        }
+    }
+    if (!hGameDll) {
+        reze::engine::LogError("[ReZE Native] Failed to locate cs.so handle for ReGameDLL API.");
+        return false;
+    }
+
+    auto factory = reinterpret_cast<CreateInterfaceFn>(dlsym(hGameDll, CREATEINTERFACE_PROCNAME));
+    if (!factory) {
+        reze::engine::LogError("[ReZE Native] CreateInterface symbol not found in cs.so.");
+        return false;
+    }
+
+    int retCode = 0;
+    g_ReGameApi = reinterpret_cast<IReGameApi*>(factory(VRE_GAMEDLL_API_VERSION, &retCode));
+    if (!g_ReGameApi) {
+        reze::engine::LogError("[ReZE Native] ReGameDLL API interface not available.");
+        return false;
+    }
+
+    const int major = g_ReGameApi->GetMajorVersion();
+    const int minor = g_ReGameApi->GetMinorVersion();
+    if (major != REGAMEDLL_API_VERSION_MAJOR || minor < REGAMEDLL_API_VERSION_MINOR) {
+        char buf[192];
+        std::snprintf(buf, sizeof(buf),
+                      "[ReZE Native] ReGameDLL API mismatch: need %d.%d+, got %d.%d.",
+                      REGAMEDLL_API_VERSION_MAJOR, REGAMEDLL_API_VERSION_MINOR, major, minor);
+        reze::engine::LogError(buf);
+        g_ReGameApi = nullptr;
+        return false;
+    }
+
+    g_ReGameFuncs = g_ReGameApi->GetFuncs();
+    g_ReGameHookchains = g_ReGameApi->GetHookchains();
+
+    if (g_ReGameHookchains) {
+        g_ReGameHookchains->CSGameRules_RestartRound()->registerHook(&Hook_CSGameRules_RestartRound);
+        g_ReGameHookchains->CSGameRules_CheckWinConditions()->registerHook(&Hook_CSGameRules_CheckWinConditions);
+        g_ReGameHookchains->CSGameRules_FPlayerCanRespawn()->registerHook(&Hook_CSGameRules_FPlayerCanRespawn);
+        g_ReGameHookchains->RoundEnd()->registerHook(&Hook_RoundEnd);
+        g_ReGameHookchains->CBasePlayer_Spawn()->registerHook(&Hook_CBasePlayer_Spawn);
+        g_ReGameHookchains->CBasePlayer_Killed()->registerHook(&Hook_CBasePlayer_Killed);
+        g_ReGameHookchains->CBasePlayer_TraceAttack()->registerHook(&Hook_CBasePlayer_TraceAttack);
+        g_ReGameHookchains->CBasePlayer_TakeDamage()->registerHook(&Hook_CBasePlayer_TakeDamage);
+        g_ReGameHookchains->CBasePlayer_TakeDamageImpulse()->registerHook(&Hook_CBasePlayer_TakeDamageImpulse);
+        g_ReGameHookchains->CBasePlayer_ResetMaxSpeed()->registerHook(&Hook_CBasePlayer_ResetMaxSpeed);
+        g_ReGameHookchains->ShowVGUIMenu()->registerHook(&Hook_ShowVGUIMenu);
+        g_ReGameHookchains->HandleMenu_ChooseTeam()->registerHook(&Hook_HandleMenu_ChooseTeam);
+        g_ReGameHookchains->CBasePlayer_HasRestrictItem()->registerHook(&Hook_CBasePlayer_HasRestrictItem);
+        g_ReGameHookchains->PM_Jump()->registerHook(&Hook_PM_Jump);
+        g_ReGameHookchains->CBasePlayerWeapon_DefaultDeploy()->registerHook(&Hook_CBasePlayerWeapon_DefaultDeploy);
+        g_ReGameHookchains->CBasePlayerWeapon_DefaultReload()->registerHook(&Hook_CBasePlayerWeapon_DefaultReload);
+        g_ReGameHookchains->ThrowHeGrenade()->registerHook(&Hook_ThrowHeGrenade);
+        g_ReGameHookchains->ThrowFlashbang()->registerHook(&Hook_ThrowFlashbang);
+        g_ReGameHookchains->ThrowSmokeGrenade()->registerHook(&Hook_ThrowSmokeGrenade);
+        g_ReGameHookchains->CGrenade_ExplodeHeGrenade()->registerHook(&Hook_CGrenade_ExplodeHeGrenade);
+        g_ReGameHookchains->CGrenade_ExplodeFlashbang()->registerHook(&Hook_CGrenade_ExplodeFlashbang);
+        g_ReGameHookchains->CGrenade_ExplodeSmokeGrenade()->registerHook(&Hook_CGrenade_ExplodeSmokeGrenade);
+        g_ReGameHooksRegistered = true;
+    }
+
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "[ReZE Native] Acquired ReGameDLL API v%d.%d (22 hookchains active).", major, minor);
+    reze::engine::LogInfo(buf);
+    return true;
+}
+
+void ShutdownReGameHooks() {
+    CloseTelemetrySocket();
+
+    if (g_ReGameHooksRegistered && g_ReGameHookchains) {
+        g_ReGameHookchains->CSGameRules_RestartRound()->unregisterHook(&Hook_CSGameRules_RestartRound);
+        g_ReGameHookchains->CSGameRules_CheckWinConditions()->unregisterHook(&Hook_CSGameRules_CheckWinConditions);
+        g_ReGameHookchains->CSGameRules_FPlayerCanRespawn()->unregisterHook(&Hook_CSGameRules_FPlayerCanRespawn);
+        g_ReGameHookchains->RoundEnd()->unregisterHook(&Hook_RoundEnd);
+        g_ReGameHookchains->CBasePlayer_Spawn()->unregisterHook(&Hook_CBasePlayer_Spawn);
+        g_ReGameHookchains->CBasePlayer_Killed()->unregisterHook(&Hook_CBasePlayer_Killed);
+        g_ReGameHookchains->CBasePlayer_TraceAttack()->unregisterHook(&Hook_CBasePlayer_TraceAttack);
+        g_ReGameHookchains->CBasePlayer_TakeDamage()->unregisterHook(&Hook_CBasePlayer_TakeDamage);
+        g_ReGameHookchains->CBasePlayer_TakeDamageImpulse()->unregisterHook(&Hook_CBasePlayer_TakeDamageImpulse);
+        g_ReGameHookchains->CBasePlayer_ResetMaxSpeed()->unregisterHook(&Hook_CBasePlayer_ResetMaxSpeed);
+        g_ReGameHookchains->ShowVGUIMenu()->unregisterHook(&Hook_ShowVGUIMenu);
+        g_ReGameHookchains->HandleMenu_ChooseTeam()->unregisterHook(&Hook_HandleMenu_ChooseTeam);
+        g_ReGameHookchains->CBasePlayer_HasRestrictItem()->unregisterHook(&Hook_CBasePlayer_HasRestrictItem);
+        g_ReGameHookchains->PM_Jump()->unregisterHook(&Hook_PM_Jump);
+        g_ReGameHookchains->CBasePlayerWeapon_DefaultDeploy()->unregisterHook(&Hook_CBasePlayerWeapon_DefaultDeploy);
+        g_ReGameHookchains->CBasePlayerWeapon_DefaultReload()->unregisterHook(&Hook_CBasePlayerWeapon_DefaultReload);
+        g_ReGameHookchains->ThrowHeGrenade()->unregisterHook(&Hook_ThrowHeGrenade);
+        g_ReGameHookchains->ThrowFlashbang()->unregisterHook(&Hook_ThrowFlashbang);
+        g_ReGameHookchains->ThrowSmokeGrenade()->unregisterHook(&Hook_ThrowSmokeGrenade);
+        g_ReGameHookchains->CGrenade_ExplodeHeGrenade()->unregisterHook(&Hook_CGrenade_ExplodeHeGrenade);
+        g_ReGameHookchains->CGrenade_ExplodeFlashbang()->unregisterHook(&Hook_CGrenade_ExplodeFlashbang);
+        g_ReGameHookchains->CGrenade_ExplodeSmokeGrenade()->unregisterHook(&Hook_CGrenade_ExplodeSmokeGrenade);
+        g_ReGameHooksRegistered = false;
+    }
+
+    g_ReGameApi = nullptr;
+    g_ReGameFuncs = nullptr;
+    g_ReGameHookchains = nullptr;
+}
+
+void GetReGameApiVersion(int& major, int& minor) {
+    if (g_ReGameApi) {
+        major = g_ReGameApi->GetMajorVersion();
+        minor = g_ReGameApi->GetMinorVersion();
+    } else {
+        major = 0;
+        minor = 0;
+    }
+}
+
+void OnBridgeMapStart() {
+    RefreshUserMsgIds();
+    g_AirJumpsUsed.fill(0);
+    for (auto& m : g_PlayerMenus) {
+        m.active = false;
+    }
+}
+
+void OnBridgeMapEnd() {
+    g_AirJumpsUsed.fill(0);
+    for (auto& m : g_PlayerMenus) {
+        m.active = false;
+    }
+}
+
+void OnBridgePlayerDisconnect(int id) {
+    if (id >= 1 && id <= reze::kMaxPlayers) {
+        g_AirJumpsUsed[id] = 0;
+        g_PlayerMenus[id].active = false;
+    }
+}
+
+void OnBridgeTick10Hz(double gameTime) {
+    const int maxClients = MaxClientsSafe();
+    for (int id = 1; id <= maxClients; ++id) {
+        if (g_PlayerMenus[id].active && g_PlayerMenus[id].expireTime > 0.0 && gameTime >= g_PlayerMenus[id].expireTime) {
+            g_PlayerMenus[id].active = false;
+        }
+        if (g_AirJumpsUsed[id] > 0) {
+            edict_t* e = EdictOf(id);
+            if (e && (e->v.flags & FL_ONGROUND)) {
+                g_AirJumpsUsed[id] = 0;
+            }
+        }
+    }
+}
+
+bool HandlePlayerMenuChoice(int id, int slot) {
+    if (id < 1 || id > reze::kMaxPlayers) return false;
+    auto& m = g_PlayerMenus[id];
+    if (!m.active) return false;
+
+    const size_t total = m.spec.items.size();
+    const size_t perPage = 7;
+    const size_t totalPages = (total == 0) ? 1 : ((total + perPage - 1) / perPage);
+
+    if (slot == 10 || slot == 0) {
+        m.active = false;
+        reze::events::OnMenuResponse(id, m.menuId, -1, "");
+        return true;
+    }
+    if (slot == 8 && m.page > 0) {
+        --m.page;
+        SendMenuPage(id, m);
+        return true;
+    }
+    if (slot == 9 && static_cast<size_t>(m.page + 1) < totalPages) {
+        ++m.page;
+        SendMenuPage(id, m);
+        return true;
+    }
+    if (slot >= 1 && slot <= 7) {
+        const size_t idx = static_cast<size_t>(m.page) * perPage + static_cast<size_t>(slot - 1);
+        if (idx < total && m.spec.items[idx].enabled) {
+            const int menuId = m.menuId;
+            const std::string itemId = m.spec.items[idx].id;
+            m.active = false;
+            reze::events::OnMenuResponse(id, menuId, static_cast<int>(idx), itemId.c_str());
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace reze::internal
+
+// ============================================================================
+// Script -> Engine Primitives (`reze::engine::*`)
+// ============================================================================
+
+namespace reze::engine {
+
+// --- Server, Time, Cvars & Diagnostics ---
+
+std::string GetMapName() {
+    if (!gpGlobals || gpGlobals->mapname.IsNull()) return "";
+    const char* s = STRING(gpGlobals->mapname);
+    return s ? std::string(s) : std::string();
+}
+
+double GetGameTime() {
+    return gpGlobals ? static_cast<double>(gpGlobals->time) : 0.0;
+}
+
+double GetRealTime() {
+    return reze::internal::RehldsGetRealTime();
+}
+
+int GetMaxPlayers() {
+    return MaxClientsSafe();
+}
+
+bool IsGameStarted() {
+    auto* gr = GetGameRulesSafe();
+    return gr ? gr->IsGameStarted() : false;
+}
+
+bool IsFreezePeriod() {
+    auto* gr = GetGameRulesSafe();
+    return gr ? (gr->m_bFreezePeriod != FALSE) : false;
+}
+
+float GetRoundElapsed() {
+    auto* gr = GetGameRulesSafe();
+    if (!gr || !gpGlobals) return 0.0f;
+    const float elapsed = gpGlobals->time - gr->m_fRoundStartTime;
+    return (elapsed > 0.0f) ? elapsed : 0.0f;
+}
+
+void GetApiVersions(int& rehldsMajor, int& rehldsMinor, int& regameMajor, int& regameMinor) {
+    reze::internal::GetRehldsApiVersion(rehldsMajor, rehldsMinor);
+    reze::internal::GetReGameApiVersion(regameMajor, regameMinor);
+}
+
+void ServerPrint(const char* msg) {
+    if (msg && g_engfuncs.pfnServerPrint) {
+        g_engfuncs.pfnServerPrint(msg);
+    }
+}
+
+void ServerCommand(const char* cmd) {
+    if (cmd && g_engfuncs.pfnServerCommand) {
+        g_engfuncs.pfnServerCommand(cmd);
+    }
+}
+
+void LogInfo(const char* msg) {
+    if (!msg) return;
+    if (gpMetaUtilFuncs && gpMetaUtilFuncs->pfnLogMessage) {
+        LOG_MESSAGE(PLID, "%s", msg);
+    } else if (g_engfuncs.pfnServerPrint) {
+        g_engfuncs.pfnServerPrint(msg);
+        g_engfuncs.pfnServerPrint("\n");
+    }
+}
+
+void LogError(const char* msg) {
+    if (!msg) return;
+    if (gpMetaUtilFuncs && gpMetaUtilFuncs->pfnLogError) {
+        LOG_ERROR(PLID, "%s", msg);
+    } else if (g_engfuncs.pfnServerPrint) {
+        g_engfuncs.pfnServerPrint(msg);
+        g_engfuncs.pfnServerPrint("\n");
+    }
+}
+
+float GetCvarFloat(const char* name) {
+    if (!name || !g_engfuncs.pfnCVarGetFloat) return 0.0f;
+    return g_engfuncs.pfnCVarGetFloat(name);
+}
+
+std::string GetCvarString(const char* name) {
+    if (!name || !g_engfuncs.pfnCVarGetString) return "";
+    const char* s = g_engfuncs.pfnCVarGetString(name);
+    return s ? std::string(s) : std::string();
+}
+
+void SetCvarFloat(const char* name, float value) {
+    if (name && g_engfuncs.pfnCVarSetFloat) {
+        g_engfuncs.pfnCVarSetFloat(name, value);
+    }
+}
+
+void SetCvarString(const char* name, const char* value) {
+    if (name && value && g_engfuncs.pfnCVarSetString) {
+        g_engfuncs.pfnCVarSetString(name, value);
+    }
+}
+
+bool EndRound(WinStatus status, int scenarioEvent, float delay, const char* message, const char* sound) {
+    auto* gr = GetGameRulesSafe();
+    if (!gr) return false;
+
+    if (message && message[0]) {
+        SendCenterText(0, message);
+    }
+    if (sound && sound[0]) {
+        SendAudio(0, sound, 100);
+    }
+    (void)scenarioEvent;
+    gr->TerminateRound(delay, static_cast<int>(status));
+    return true;
+}
+
+// --- Player Queries & Mutators ---
+
+bool IsPlayerValid(int id) {
+    return id >= 1 && id <= MaxClientsSafe();
+}
+
+bool IsPlayerConnected(int id) {
+    if (!IsPlayerValid(id)) return false;
+    edict_t* e = EdictOf(id);
+    if (!e || !e->pvPrivateData) return false;
+    if (e->v.netname.IsNull()) return false;
+    const char* name = STRING(e->v.netname);
+    return name && name[0] != '\0';
+}
+
+bool IsPlayerAlive(int id) {
+    if (!IsPlayerConnected(id)) return false;
+    edict_t* e = EdictOf(id);
+    return e && e->v.deadflag == DEAD_NO && e->v.health > 0.0f;
+}
+
+bool IsPlayerBot(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    return e && ((e->v.flags & FL_FAKECLIENT) != 0);
+}
+
+bool IsPlayerHltv(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    return e && ((e->v.flags & FL_PROXY) != 0);
+}
+
+std::string GetPlayerName(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    if (!e || e->v.netname.IsNull()) return "";
+    const char* s = STRING(e->v.netname);
+    return s ? std::string(s) : std::string();
+}
+
+std::string GetPlayerAuthId(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    if (!e || !g_engfuncs.pfnGetPlayerAuthId) return "";
+    const char* s = g_engfuncs.pfnGetPlayerAuthId(e);
+    return s ? std::string(s) : std::string();
+}
+
+std::string GetPlayerIp(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    if (!e || !g_engfuncs.pfnGetInfoKeyBuffer || !g_engfuncs.pfnInfoKeyValue) return "";
+    char* info = g_engfuncs.pfnGetInfoKeyBuffer(e);
+    if (!info) return "";
+    const char* ip = g_engfuncs.pfnInfoKeyValue(info, const_cast<char*>("ip"));
+    return ip ? std::string(ip) : std::string();
+}
+
+int GetPlayerUserId(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    if (!e || !g_engfuncs.pfnGetPlayerUserId) return 0;
+    return g_engfuncs.pfnGetPlayerUserId(e);
+}
+
+CsTeam GetPlayerTeam(int id) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl) return CsTeam::Unassigned;
+    return static_cast<CsTeam>(pl->m_iTeam);
+}
+
+bool SetPlayerTeam(int id, CsTeam team, bool sendTeamInfo, bool checkWinConditions) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl) return false;
+    pl->m_iTeam = static_cast<TeamName>(team);
+    if (sendTeamInfo) {
+        if (!g_MsgIds.teamInfo) g_MsgIds.teamInfo = ResolveUserMsg("TeamInfo");
+        if (g_MsgIds.teamInfo) {
+            const char* teamStr = "UNASSIGNED";
+            switch (team) {
+                case CsTeam::Terrorist: teamStr = "TERRORIST"; break;
+                case CsTeam::CT:        teamStr = "CT"; break;
+                case CsTeam::Spectator: teamStr = "SPECTATOR"; break;
+                default:                teamStr = "UNASSIGNED"; break;
+            }
+            if (BeginMsgToTarget(0, g_MsgIds.teamInfo, true)) {
+                g_engfuncs.pfnWriteByte(id);
+                g_engfuncs.pfnWriteString(teamStr);
+                g_engfuncs.pfnMessageEnd();
+            }
+        }
+    }
+    if (checkWinConditions) {
+        if (auto* gr = GetGameRulesSafe()) {
+            gr->CheckWinConditions();
+        }
+    }
+    return true;
+}
+
+bool RespawnPlayer(int id) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl) return false;
+    pl->RoundRespawn();
+    return true;
+}
+
+float GetPlayerHealth(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    return e ? e->v.health : 0.0f;
+}
+
+void SetPlayerHealth(int id, float hp) {
+    if (edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr) {
+        e->v.health = hp;
+    }
+}
+
+float GetPlayerMaxHealth(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    return e ? e->v.max_health : 0.0f;
+}
+
+void SetPlayerMaxHealth(int id, float maxHp) {
+    if (edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr) {
+        e->v.max_health = maxHp;
+    }
+}
+
+int GetPlayerArmor(int id, ArmorType* outType) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->pev) {
+        if (outType) *outType = ArmorType::None;
+        return 0;
+    }
+    if (outType) *outType = static_cast<ArmorType>(pl->m_iKevlar);
+    return static_cast<int>(pl->pev->armorvalue);
+}
+
+void SetPlayerArmor(int id, int armor, ArmorType type) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->pev) return;
+    pl->pev->armorvalue = static_cast<float>(armor);
+    pl->m_iKevlar = static_cast<::ArmorType>(type);
+}
+
+float GetPlayerFrags(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    return e ? e->v.frags : 0.0f;
+}
+
+void SetPlayerFrags(int id, float frags) {
+    if (edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr) {
+        e->v.frags = frags;
+    }
+}
+
+int GetPlayerDeaths(int id) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    return pl ? pl->m_iDeaths : 0;
+}
+
+void SetPlayerDeaths(int id, int deaths) {
+    if (CBasePlayer* pl = GetBasePlayerSafe(id)) {
+        pl->m_iDeaths = deaths;
+    }
+}
+
+int GetPlayerAccount(int id) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    return pl ? pl->m_iAccount : 0;
+}
+
+void SetPlayerAccount(int id, int amount, bool trackChange) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl) return;
+    if (auto* cs = pl->CSPlayer()) {
+        cs->AddAccount(amount - pl->m_iAccount, RT_NONE, trackChange);
+    } else {
+        pl->m_iAccount = amount;
+    }
+}
+
+Vec3 GetPlayerOrigin(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    return e ? ToVec3(e->v.origin) : Vec3{};
+}
+
+void SetPlayerOrigin(int id, const Vec3& origin) {
+    if (edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr) {
+        e->v.origin = FromVec3(origin);
+        if (g_engfuncs.pfnSetOrigin) {
+            float pos[3] = {origin.x, origin.y, origin.z};
+            g_engfuncs.pfnSetOrigin(e, pos);
+        }
+    }
+}
+
+Vec3 GetPlayerVelocity(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    return e ? ToVec3(e->v.velocity) : Vec3{};
+}
+
+void SetPlayerVelocity(int id, const Vec3& velocity) {
+    if (edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr) {
+        e->v.velocity = FromVec3(velocity);
+    }
+}
+
+Vec3 GetPlayerViewAngles(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    return e ? ToVec3(e->v.v_angle) : Vec3{};
+}
+
+void SetPlayerViewAngles(int id, const Vec3& angles) {
+    if (edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr) {
+        e->v.angles = FromVec3(angles);
+        e->v.v_angle = FromVec3(angles);
+        e->v.fixangle = 1;
+    }
+}
+
+Vec3 GetPlayerViewOfs(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    return e ? ToVec3(e->v.view_ofs) : Vec3{};
+}
+
+int GetPlayerFlags(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    return e ? e->v.flags : 0;
+}
+
+void SetPlayerFlags(int id, int flags) {
+    if (edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr) {
+        e->v.flags = flags;
+    }
+}
+
+int GetPlayerButtons(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    return e ? e->v.button : 0;
+}
+
+int GetPlayerOldButtons(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    return e ? e->v.oldbuttons : 0;
+}
+
+float GetPlayerMaxSpeed(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    return e ? e->v.maxspeed : 0.0f;
+}
+
+void SetPlayerMaxSpeed(int id, float maxSpeed) {
+    if (edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr) {
+        e->v.maxspeed = maxSpeed;
+    }
+}
+
+void ResetPlayerMaxSpeed(int id) {
+    if (CBasePlayer* pl = GetBasePlayerSafe(id)) {
+        pl->ResetMaxSpeed();
+    }
+}
+
+float GetPlayerGravity(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    return e ? e->v.gravity : 1.0f;
+}
+
+void SetPlayerGravity(int id, float gravity) {
+    if (edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr) {
+        e->v.gravity = gravity;
+    }
+}
+
+int GetPlayerFov(int id) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    return pl ? pl->m_iFOV : 90;
+}
+
+void SetPlayerFov(int id, int fov) {
+    if (CBasePlayer* pl = GetBasePlayerSafe(id)) {
+        pl->m_iFOV = fov;
+        if (pl->pev) pl->pev->fov = static_cast<float>(fov);
+    }
+}
+
+void SetPlayerRendering(int id, int renderFx, ColorRgb color, int renderMode, int renderAmt) {
+    if (edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr) {
+        e->v.renderfx = renderFx;
+        e->v.rendercolor = Vector(color.r, color.g, color.b);
+        e->v.rendermode = renderMode;
+        e->v.renderamt = static_cast<float>(renderAmt);
+    }
+}
+
+void SetPlayerNightVision(int id, bool hasNvg, bool enabled) {
+    if (CBasePlayer* pl = GetBasePlayerSafe(id)) {
+        pl->m_bHasNightVision = hasNvg;
+        pl->m_bNightVisionOn = enabled;
+    }
+}
+
+int GetPlayerActiveWeaponId(int id) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->m_pActiveItem) return 0;
+    return pl->m_pActiveItem->m_iId;
+}
+
+int GetPlayerActiveWeaponEnt(int id) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->m_pActiveItem) return kInvalidEntity;
+    return IndexOfEnt(pl->m_pActiveItem);
+}
+
+void ClientCommand(int id, const char* cmd) {
+    if (!cmd || !g_engfuncs.pfnClientCommand) return;
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    if (e) {
+        g_engfuncs.pfnClientCommand(e, "%s\n", cmd);
+    }
+}
+
+void ExecuteRadiusDamage(const Vec3& origin, int inflictor, int attacker, float damage, float radius, int damageBits) {
+    if (!g_ReGameFuncs || !g_ReGameFuncs->RadiusDamage) return;
+    edict_t* eInf = (inflictor > 0) ? EdictOf(inflictor) : EdictOf(0);
+    edict_t* eAtk = (attacker > 0) ? EdictOf(attacker) : eInf;
+    if (!eInf || !eAtk) return;
+    g_ReGameFuncs->RadiusDamage(FromVec3(origin), &eInf->v, &eAtk->v, damage, radius, 0, damageBits);
+}
+
+void ApplyPlayerKnockback(int victim, int attacker, const Vec3& deltaVel, float maxSpeed, float maxZ) {
+    (void)attacker;
+    edict_t* e = IsPlayerValid(victim) ? EdictOf(victim) : nullptr;
+    if (!e) return;
+    Vec3 vel = ToVec3(e->v.velocity) + deltaVel;
+    if (maxZ > 0.0f && vel.z > maxZ) vel.z = maxZ;
+    const float len = vel.length();
+    if (maxSpeed > 0.0f && len > maxSpeed) {
+        vel = vel * (maxSpeed / len);
+    }
+    e->v.velocity = FromVec3(vel);
+}
+
+// --- Weapons, Grenades & Ammo ---
+
+int GiveItem(int id, const char* classname, GiveType type) {
+    if (!classname || !classname[0]) return kInvalidEntity;
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer()) return kInvalidEntity;
+
+    if (type == GiveType::Replace || type == GiveType::DropAndReplace) {
+        if (g_ReGameApi) {
+            if (auto* slot = g_ReGameApi->GetWeaponSlot(classname)) {
+                if (type == GiveType::DropAndReplace && slot->slot == PRIMARY_WEAPON_SLOT) {
+                    pl->CSPlayer()->DropPrimary();
+                } else if (type == GiveType::DropAndReplace && slot->slot == PISTOL_SLOT) {
+                    pl->CSPlayer()->DropSecondary();
+                } else {
+                    RemoveItemsBySlot(id, static_cast<int>(slot->slot), false);
+                }
+            }
+        }
+    }
+
+    CBaseEntity* ent = pl->CSPlayer()->GiveNamedItemEx(classname);
+    return ent ? IndexOfEnt(ent) : kInvalidEntity;
+}
+
+bool RemoveAllItems(int id, bool removeSuit) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer()) return false;
+    pl->CSPlayer()->RemoveAllItems(removeSuit);
+    return true;
+}
+
+bool RemoveItemByName(int id, const char* classname) {
+    if (!classname || !classname[0]) return false;
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer()) return false;
+    return pl->CSPlayer()->RemovePlayerItemEx(classname, true);
+}
+
+bool RemoveItemsBySlot(int id, int slot, bool removeAmmo) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer() || slot < 0 || slot >= MAX_ITEM_TYPES) return false;
+    CBasePlayerItem* cur = pl->m_rgpPlayerItems[slot];
+    while (cur) {
+        CBasePlayerItem* next = cur->m_pNext;
+        const char* cls = (cur->pev && !cur->pev->classname.IsNull()) ? STRING(cur->pev->classname) : nullptr;
+        if (cls && cls[0]) {
+            pl->CSPlayer()->RemovePlayerItemEx(cls, removeAmmo);
+        }
+        cur = next;
+    }
+    return true;
+}
+
+int DropItem(int id, const char* classname) {
+    if (!classname || !classname[0]) return kInvalidEntity;
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer()) return kInvalidEntity;
+    CBaseEntity* box = pl->CSPlayer()->DropPlayerItem(classname);
+    return box ? IndexOfEnt(box) : kInvalidEntity;
+}
+
+bool HasItemByName(int id, const char* classname) {
+    if (!classname || !classname[0]) return false;
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer()) return false;
+    return pl->CSPlayer()->HasNamedPlayerItem(classname);
+}
+
+int GetWeaponBpAmmo(int id, int weaponId) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !g_ReGameApi) return 0;
+    const auto* info = g_ReGameApi->GetWeaponInfo(weaponId);
+    if (!info || info->ammoType < 0 || info->ammoType >= MAX_AMMO_SLOTS) return 0;
+    return pl->m_rgAmmo[info->ammoType];
+}
+
+void SetWeaponBpAmmo(int id, int weaponId, int amount) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !g_ReGameApi) return;
+    const auto* info = g_ReGameApi->GetWeaponInfo(weaponId);
+    if (!info || info->ammoType < 0 || info->ammoType >= MAX_AMMO_SLOTS) return;
+    pl->m_rgAmmo[info->ammoType] = std::max(0, amount);
+}
+
+int GetWeaponClip(int weaponEnt) {
+    CBaseEntity* ent = GetBaseEntitySafe(weaponEnt);
+    if (!ent) return -1;
+    auto* wpn = static_cast<CBasePlayerWeapon*>(ent);
+    return wpn->m_iClip;
+}
+
+void SetWeaponClip(int weaponEnt, int clip) {
+    CBaseEntity* ent = GetBaseEntitySafe(weaponEnt);
+    if (!ent) return;
+    auto* wpn = static_cast<CBasePlayerWeapon*>(ent);
+    wpn->m_iClip = std::max(0, clip);
+}
+
+int GetWeaponMaxBpAmmo(int weaponId) {
+    if (!g_ReGameApi) return 0;
+    const auto* info = g_ReGameApi->GetWeaponInfo(weaponId);
+    return info ? info->maxRounds : 0;
+}
+
+int GetWeaponIdByName(const char* classname) {
+    if (!classname || !g_ReGameApi) return 0;
+    const auto* info = g_ReGameApi->GetWeaponInfo(classname);
+    return info ? info->id : 0;
+}
+
+void SetPlayerViewModel(int id, const char* vmodel) {
+    if (edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr) {
+        e->v.viewmodel = (vmodel && vmodel[0] && g_engfuncs.pfnAllocString)
+            ? static_cast<QString::qstring_t>(g_engfuncs.pfnAllocString(vmodel))
+            : iStringNull;
+    }
+}
+
+void SetPlayerWeaponModel(int id, const char* pmodel) {
+    if (edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr) {
+        e->v.weaponmodel = (pmodel && pmodel[0] && g_engfuncs.pfnAllocString)
+            ? static_cast<QString::qstring_t>(g_engfuncs.pfnAllocString(pmodel))
+            : iStringNull;
+    }
+}
+
+// --- Models, Sounds & Precaching ---
+
+int PrecacheModel(const char* path) {
+    if (!path || !path[0] || !g_engfuncs.pfnPrecacheModel) return 0;
+    return g_engfuncs.pfnPrecacheModel(const_cast<char*>(path));
+}
+
+int PrecacheSound(const char* path) {
+    if (!path || !path[0] || !g_engfuncs.pfnPrecacheSound) return 0;
+    return g_engfuncs.pfnPrecacheSound(const_cast<char*>(path));
+}
+
+bool SetPlayerModel(int id, const char* modelName, bool updateIndex) {
+    (void)updateIndex;
+    if (!modelName || !modelName[0]) return false;
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer()) return false;
+    pl->CSPlayer()->SetNewPlayerModel(modelName);
+    return true;
+}
+
+bool ResetPlayerModel(int id, bool updateIndex) {
+    (void)updateIndex;
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer()) return false;
+    pl->CSPlayer()->SetPlayerModel(pl->m_bHasC4);
+    return true;
+}
+
+bool EmitSound(int ent, int recipient, int channel, const char* sample, float vol, float attn, int flags, int pitch) {
+    return reze::internal::RehldsEmitSound(ent, recipient, channel, sample, vol, attn, flags, pitch);
+}
+
+void SendAudio(int recipient, const char* sample, int pitch) {
+    if (!sample || !sample[0]) return;
+    if (!g_MsgIds.sendAudio) g_MsgIds.sendAudio = ResolveUserMsg("SendAudio");
+    if (!BeginMsgToTarget(recipient, g_MsgIds.sendAudio, false)) return;
+    g_engfuncs.pfnWriteByte(0);
+    g_engfuncs.pfnWriteString(sample);
+    g_engfuncs.pfnWriteShort(pitch);
+    g_engfuncs.pfnMessageEnd();
+}
+
+// --- HUD, DHUD, Chat, Menus, BarTime2, Scenario, ScreenFade & TempEntities ---
+
+void SendChat(int target, const char* text) {
+    if (!text) return;
+    if (!g_MsgIds.sayText) g_MsgIds.sayText = ResolveUserMsg("SayText");
+    if (!g_MsgIds.sayText) return;
+
+    // GoldSrc SayText caps payload around 190 bytes
+    char buf[191];
+    std::snprintf(buf, sizeof(buf), "%s", text);
+
+    const int sender = (target > 0) ? target : 1;
+    if (!BeginMsgToTarget(target, g_MsgIds.sayText, true)) return;
+    g_engfuncs.pfnWriteByte(sender);
+    g_engfuncs.pfnWriteString(buf);
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendCenterText(int target, const char* text) {
+    if (!text) return;
+    if (!g_MsgIds.textMsg) g_MsgIds.textMsg = ResolveUserMsg("TextMsg");
+    if (!BeginMsgToTarget(target, g_MsgIds.textMsg, true)) return;
+    g_engfuncs.pfnWriteByte(4 /* HUD_PRINTCENTER */);
+    g_engfuncs.pfnWriteString(text);
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendConsolePrint(int target, const char* text) {
+    if (!text) return;
+    if (target == 0) {
+        ServerPrint(text);
+        return;
+    }
+    if (!g_MsgIds.textMsg) g_MsgIds.textMsg = ResolveUserMsg("TextMsg");
+    if (!BeginMsgToTarget(target, g_MsgIds.textMsg, true)) return;
+    g_engfuncs.pfnWriteByte(2 /* HUD_PRINTCONSOLE */);
+    g_engfuncs.pfnWriteString(text);
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendHudMessage(int target, const HudParams& p, const char* text) {
+    if (!text || !g_engfuncs.pfnMessageBegin) return;
+    if (target == 0) {
+        g_engfuncs.pfnMessageBegin(MSG_BROADCAST, SVC_TEMPENTITY, nullptr, nullptr);
+    } else {
+        edict_t* e = EdictOf(target);
+        if (!e || !e->pvPrivateData) return;
+        g_engfuncs.pfnMessageBegin(MSG_ONE_UNRELIABLE, SVC_TEMPENTITY, nullptr, e);
+    }
+
+    g_engfuncs.pfnWriteByte(TE_TEXTMESSAGE);
+    g_engfuncs.pfnWriteByte(p.channel < 0 ? 0 : (p.channel & 0xFF));
+    g_engfuncs.pfnWriteShort(PackS16(p.x, static_cast<float>(1 << 13)));
+    g_engfuncs.pfnWriteShort(PackS16(p.y, static_cast<float>(1 << 13)));
+    g_engfuncs.pfnWriteByte(p.effects);
+    g_engfuncs.pfnWriteByte(p.r);
+    g_engfuncs.pfnWriteByte(p.g);
+    g_engfuncs.pfnWriteByte(p.b);
+    g_engfuncs.pfnWriteByte(0);
+    g_engfuncs.pfnWriteByte(255);
+    g_engfuncs.pfnWriteByte(255);
+    g_engfuncs.pfnWriteByte(250);
+    g_engfuncs.pfnWriteByte(0);
+    g_engfuncs.pfnWriteShort(PackU16(p.fadeIn, 256.0f));
+    g_engfuncs.pfnWriteShort(PackU16(p.fadeOut, 256.0f));
+    g_engfuncs.pfnWriteShort(PackU16(p.holdTime, 256.0f));
+    if (p.effects == 2) {
+        g_engfuncs.pfnWriteShort(PackU16(p.fxTime, 256.0f));
+    }
+    g_engfuncs.pfnWriteString(text);
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendDhudMessage(int target, const DhudParams& p, const char* text) {
+    if (!text || !g_engfuncs.pfnMessageBegin) return;
+
+    char msg[128];
+    std::snprintf(msg, sizeof(msg), "%s", text);
+    const int len = static_cast<int>(std::strlen(msg));
+
+    if (target == 0) {
+        g_engfuncs.pfnMessageBegin(MSG_BROADCAST, SVC_DIRECTOR, nullptr, nullptr);
+    } else {
+        edict_t* e = EdictOf(target);
+        if (!e || !e->pvPrivateData) return;
+        g_engfuncs.pfnMessageBegin(MSG_ONE_UNRELIABLE, SVC_DIRECTOR, nullptr, e);
+    }
+
+    auto floatBits = [](float f) -> int32_t {
+        int32_t out = 0;
+        std::memcpy(&out, &f, sizeof(out));
+        return out;
+    };
+
+    const int32_t colorLong = (static_cast<int32_t>(p.r) << 16) |
+                              (static_cast<int32_t>(p.g) << 8) |
+                              static_cast<int32_t>(p.b);
+
+    g_engfuncs.pfnWriteByte(len + 31);
+    g_engfuncs.pfnWriteByte(DRC_CMD_MESSAGE);
+    g_engfuncs.pfnWriteByte(p.effects);
+    g_engfuncs.pfnWriteLong(colorLong);
+    g_engfuncs.pfnWriteLong(floatBits(p.x));
+    g_engfuncs.pfnWriteLong(floatBits(p.y));
+    g_engfuncs.pfnWriteLong(floatBits(p.fadeIn));
+    g_engfuncs.pfnWriteLong(floatBits(p.fadeOut));
+    g_engfuncs.pfnWriteLong(floatBits(p.holdTime));
+    g_engfuncs.pfnWriteLong(floatBits(p.fxTime));
+    g_engfuncs.pfnWriteString(msg);
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendBarTime2(int target, int durationSec, float startPercent) {
+    if (!g_MsgIds.barTime2) g_MsgIds.barTime2 = ResolveUserMsg("BarTime2");
+    if (!BeginMsgToTarget(target, g_MsgIds.barTime2, true)) return;
+    g_engfuncs.pfnWriteShort(std::max(0, durationSec));
+    g_engfuncs.pfnWriteShort(static_cast<int>(std::clamp(startPercent, 0.0f, 100.0f)));
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendScenarioIcon(int target, bool active, const char* sprite, int alpha, int flashRate, int flashDelay) {
+    if (!g_MsgIds.scenario) g_MsgIds.scenario = ResolveUserMsg("Scenario");
+    if (!BeginMsgToTarget(target, g_MsgIds.scenario, true)) return;
+    g_engfuncs.pfnWriteByte(active ? 1 : 0);
+    if (active) {
+        g_engfuncs.pfnWriteString(sprite ? sprite : "");
+        g_engfuncs.pfnWriteByte(std::clamp(alpha, 0, 255));
+        if (flashRate > 0) {
+            g_engfuncs.pfnWriteShort(flashRate);
+            g_engfuncs.pfnWriteShort(flashDelay);
+        }
+    }
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendScreenFade(int target, const ScreenFadeParams& p) {
+    if (!g_MsgIds.screenFade) g_MsgIds.screenFade = ResolveUserMsg("ScreenFade");
+    if (!BeginMsgToTarget(target, g_MsgIds.screenFade, false)) return;
+    g_engfuncs.pfnWriteShort(PackU16(p.durationSec, static_cast<float>(1 << 12)));
+    g_engfuncs.pfnWriteShort(PackU16(p.holdSec, static_cast<float>(1 << 12)));
+    g_engfuncs.pfnWriteShort(p.flags);
+    g_engfuncs.pfnWriteByte(p.r);
+    g_engfuncs.pfnWriteByte(p.g);
+    g_engfuncs.pfnWriteByte(p.b);
+    g_engfuncs.pfnWriteByte(p.alpha);
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendStatusText(int target, int line, const char* text) {
+    if (!text) return;
+    if (!g_MsgIds.statusText) g_MsgIds.statusText = ResolveUserMsg("StatusText");
+    if (!BeginMsgToTarget(target, g_MsgIds.statusText, false)) return;
+    g_engfuncs.pfnWriteByte(line);
+    g_engfuncs.pfnWriteString(text);
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendDeathMessage(int killer, int victim, bool headshot, const char* weaponName) {
+    if (!g_MsgIds.deathMsg) g_MsgIds.deathMsg = ResolveUserMsg("DeathMsg");
+    if (!BeginMsgToTarget(0, g_MsgIds.deathMsg, false)) return;
+    g_engfuncs.pfnWriteByte(killer);
+    g_engfuncs.pfnWriteByte(victim);
+    g_engfuncs.pfnWriteByte(headshot ? 1 : 0);
+    g_engfuncs.pfnWriteString(weaponName ? weaponName : "world");
+    g_engfuncs.pfnMessageEnd();
+}
+
+int ShowPlayerMenu(int target, const MenuSpec& spec) {
+    if (!IsPlayerConnected(target)) return 0;
+    auto& m = g_PlayerMenus[target];
+    m.active = true;
+    m.menuId = g_NextMenuId++;
+    m.spec = spec;
+    m.page = 0;
+    m.expireTime = (spec.timeoutSec > 0 && gpGlobals) ? (static_cast<double>(gpGlobals->time) + spec.timeoutSec) : 0.0;
+    SendMenuPage(target, m);
+    return m.menuId;
+}
+
+void ClosePlayerMenu(int target) {
+    if (!IsPlayerValid(target)) return;
+    g_PlayerMenus[target].active = false;
+    if (!g_MsgIds.showMenu) g_MsgIds.showMenu = ResolveUserMsg("ShowMenu");
+    if (BeginMsgToTarget(target, g_MsgIds.showMenu, true)) {
+        g_engfuncs.pfnWriteShort(0);
+        g_engfuncs.pfnWriteChar(0);
+        g_engfuncs.pfnWriteByte(0);
+        g_engfuncs.pfnWriteString("");
+        g_engfuncs.pfnMessageEnd();
+    }
+}
+
+void SendBeamCylinder(const Vec3& origin, float radius, int spriteIndex, int startFrame, int frameRate,
+                      int lifeTenths, int width, int noise, ColorRgb color, int brightness, int speed) {
+    if (!g_engfuncs.pfnMessageBegin) return;
+    float pos[3] = {origin.x, origin.y, origin.z};
+    g_engfuncs.pfnMessageBegin(MSG_PVS, SVC_TEMPENTITY, pos, nullptr);
+    g_engfuncs.pfnWriteByte(TE_BEAMCYLINDER);
+    g_engfuncs.pfnWriteCoord(origin.x);
+    g_engfuncs.pfnWriteCoord(origin.y);
+    g_engfuncs.pfnWriteCoord(origin.z);
+    g_engfuncs.pfnWriteCoord(origin.x);
+    g_engfuncs.pfnWriteCoord(origin.y);
+    g_engfuncs.pfnWriteCoord(origin.z + radius);
+    g_engfuncs.pfnWriteShort(spriteIndex);
+    g_engfuncs.pfnWriteByte(startFrame);
+    g_engfuncs.pfnWriteByte(frameRate);
+    g_engfuncs.pfnWriteByte(lifeTenths);
+    g_engfuncs.pfnWriteByte(width);
+    g_engfuncs.pfnWriteByte(noise);
+    g_engfuncs.pfnWriteByte(color.r);
+    g_engfuncs.pfnWriteByte(color.g);
+    g_engfuncs.pfnWriteByte(color.b);
+    g_engfuncs.pfnWriteByte(brightness);
+    g_engfuncs.pfnWriteByte(speed);
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendBeamFollow(int ent, int spriteIndex, int lifeTenths, int width, ColorRgb color, int brightness) {
+    if (!g_engfuncs.pfnMessageBegin) return;
+    g_engfuncs.pfnMessageBegin(MSG_BROADCAST, SVC_TEMPENTITY, nullptr, nullptr);
+    g_engfuncs.pfnWriteByte(TE_BEAMFOLLOW);
+    g_engfuncs.pfnWriteShort(ent);
+    g_engfuncs.pfnWriteShort(spriteIndex);
+    g_engfuncs.pfnWriteByte(lifeTenths);
+    g_engfuncs.pfnWriteByte(width);
+    g_engfuncs.pfnWriteByte(color.r);
+    g_engfuncs.pfnWriteByte(color.g);
+    g_engfuncs.pfnWriteByte(color.b);
+    g_engfuncs.pfnWriteByte(brightness);
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendBeamPoints(const Vec3& start, const Vec3& end, int spriteIndex, int lifeTenths, int width,
+                    int noise, ColorRgb color, int brightness, int speed) {
+    if (!g_engfuncs.pfnMessageBegin) return;
+    float pos[3] = {start.x, start.y, start.z};
+    g_engfuncs.pfnMessageBegin(MSG_PVS, SVC_TEMPENTITY, pos, nullptr);
+    g_engfuncs.pfnWriteByte(TE_BEAMPOINTS);
+    g_engfuncs.pfnWriteCoord(start.x);
+    g_engfuncs.pfnWriteCoord(start.y);
+    g_engfuncs.pfnWriteCoord(start.z);
+    g_engfuncs.pfnWriteCoord(end.x);
+    g_engfuncs.pfnWriteCoord(end.y);
+    g_engfuncs.pfnWriteCoord(end.z);
+    g_engfuncs.pfnWriteShort(spriteIndex);
+    g_engfuncs.pfnWriteByte(0);
+    g_engfuncs.pfnWriteByte(10);
+    g_engfuncs.pfnWriteByte(lifeTenths);
+    g_engfuncs.pfnWriteByte(width);
+    g_engfuncs.pfnWriteByte(noise);
+    g_engfuncs.pfnWriteByte(color.r);
+    g_engfuncs.pfnWriteByte(color.g);
+    g_engfuncs.pfnWriteByte(color.b);
+    g_engfuncs.pfnWriteByte(brightness);
+    g_engfuncs.pfnWriteByte(speed);
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendDLight(const Vec3& origin, uint8_t radius, ColorRgb color, uint8_t lifeTenths, uint8_t decayRate) {
+    if (!g_engfuncs.pfnMessageBegin) return;
+    float pos[3] = {origin.x, origin.y, origin.z};
+    g_engfuncs.pfnMessageBegin(MSG_PVS, SVC_TEMPENTITY, pos, nullptr);
+    g_engfuncs.pfnWriteByte(TE_DLIGHT);
+    g_engfuncs.pfnWriteCoord(origin.x);
+    g_engfuncs.pfnWriteCoord(origin.y);
+    g_engfuncs.pfnWriteCoord(origin.z);
+    g_engfuncs.pfnWriteByte(radius);
+    g_engfuncs.pfnWriteByte(color.r);
+    g_engfuncs.pfnWriteByte(color.g);
+    g_engfuncs.pfnWriteByte(color.b);
+    g_engfuncs.pfnWriteByte(lifeTenths);
+    g_engfuncs.pfnWriteByte(decayRate);
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendTempSprite(const Vec3& origin, int spriteIndex, uint8_t scaleTenths, uint8_t brightness) {
+    if (!g_engfuncs.pfnMessageBegin) return;
+    float pos[3] = {origin.x, origin.y, origin.z};
+    g_engfuncs.pfnMessageBegin(MSG_PVS, SVC_TEMPENTITY, pos, nullptr);
+    g_engfuncs.pfnWriteByte(TE_SPRITE);
+    g_engfuncs.pfnWriteCoord(origin.x);
+    g_engfuncs.pfnWriteCoord(origin.y);
+    g_engfuncs.pfnWriteCoord(origin.z);
+    g_engfuncs.pfnWriteShort(spriteIndex);
+    g_engfuncs.pfnWriteByte(scaleTenths);
+    g_engfuncs.pfnWriteByte(brightness);
+    g_engfuncs.pfnMessageEnd();
+}
+
+// --- Entities & Spatial / Unstuck ---
+
+bool IsValidEntity(int ent) {
+    return EdictOf(ent) != nullptr;
+}
+
+std::string GetEntityClassname(int ent) {
+    edict_t* e = EdictOf(ent);
+    if (!e || e->v.classname.IsNull()) return "";
+    const char* s = STRING(e->v.classname);
+    return s ? std::string(s) : std::string();
+}
+
+std::string GetEntityTargetname(int ent) {
+    edict_t* e = EdictOf(ent);
+    if (!e || e->v.targetname.IsNull()) return "";
+    const char* s = STRING(e->v.targetname);
+    return s ? std::string(s) : std::string();
+}
+
+std::string GetEntityTarget(int ent) {
+    edict_t* e = EdictOf(ent);
+    if (!e || e->v.target.IsNull()) return "";
+    const char* s = STRING(e->v.target);
+    return s ? std::string(s) : std::string();
+}
+
+std::string GetEntityMessage(int ent) {
+    edict_t* e = EdictOf(ent);
+    if (!e || e->v.message.IsNull()) return "";
+    const char* s = STRING(e->v.message);
+    return s ? std::string(s) : std::string();
+}
+
+Vec3 GetEntityOrigin(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? ToVec3(e->v.origin) : Vec3{};
+}
+
+void SetEntityOrigin(int ent, const Vec3& origin) {
+    if (edict_t* e = EdictOf(ent)) {
+        e->v.origin = FromVec3(origin);
+        if (g_engfuncs.pfnSetOrigin) {
+            float pos[3] = {origin.x, origin.y, origin.z};
+            g_engfuncs.pfnSetOrigin(e, pos);
+        }
+    }
+}
+
+Vec3 GetEntityVelocity(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? ToVec3(e->v.velocity) : Vec3{};
+}
+
+void SetEntityVelocity(int ent, const Vec3& velocity) {
+    if (edict_t* e = EdictOf(ent)) {
+        e->v.velocity = FromVec3(velocity);
+    }
+}
+
+Vec3 GetEntityMins(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? ToVec3(e->v.mins) : Vec3{};
+}
+
+Vec3 GetEntityMaxs(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? ToVec3(e->v.maxs) : Vec3{};
+}
+
+void SetEntityBounds(int ent, const Vec3& mins, const Vec3& maxs) {
+    if (edict_t* e = EdictOf(ent)) {
+        if (g_engfuncs.pfnSetSize) {
+            float lo[3] = {mins.x, mins.y, mins.z};
+            float hi[3] = {maxs.x, maxs.y, maxs.z};
+            g_engfuncs.pfnSetSize(e, lo, hi);
+        } else {
+            e->v.mins = FromVec3(mins);
+            e->v.maxs = FromVec3(maxs);
+        }
+    }
+}
+
+float GetEntityHealth(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? e->v.health : 0.0f;
+}
+
+void SetEntityHealth(int ent, float hp) {
+    if (edict_t* e = EdictOf(ent)) e->v.health = hp;
+}
+
+void SetEntityMaxHealth(int ent, float maxHp) {
+    if (edict_t* e = EdictOf(ent)) e->v.max_health = maxHp;
+}
+
+int GetEntityOwner(int ent) {
+    edict_t* e = EdictOf(ent);
+    return (e && e->v.owner) ? IndexOf(e->v.owner) : 0;
+}
+
+void SetEntityOwner(int ent, int owner) {
+    if (edict_t* e = EdictOf(ent)) {
+        e->v.owner = (owner > 0) ? EdictOf(owner) : nullptr;
+    }
+}
+
+int GetEntitySolid(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? e->v.solid : 0;
+}
+
+void SetEntitySolid(int ent, int solid) {
+    if (edict_t* e = EdictOf(ent)) e->v.solid = solid;
+}
+
+int GetEntityMoveType(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? e->v.movetype : 0;
+}
+
+void SetEntityMoveType(int ent, int movetype) {
+    if (edict_t* e = EdictOf(ent)) e->v.movetype = movetype;
+}
+
+int GetEntityIntUser(int ent, int slot) {
+    edict_t* e = EdictOf(ent);
+    if (!e) return 0;
+    switch (slot) {
+        case 1: return e->v.iuser1;
+        case 2: return e->v.iuser2;
+        case 3: return e->v.iuser3;
+        case 4: return e->v.iuser4;
+        default: return 0;
+    }
+}
+
+void SetEntityIntUser(int ent, int slot, int value) {
+    edict_t* e = EdictOf(ent);
+    if (!e) return;
+    switch (slot) {
+        case 1: e->v.iuser1 = value; break;
+        case 2: e->v.iuser2 = value; break;
+        case 3: e->v.iuser3 = value; break;
+        case 4: e->v.iuser4 = value; break;
+        default: break;
+    }
+}
+
+void SetEntityNextThink(int ent, float gameTime) {
+    if (edict_t* e = EdictOf(ent)) e->v.nextthink = gameTime;
+}
+
+int CreateEntity(const char* classname) {
+    if (!classname || !classname[0] || !g_engfuncs.pfnAllocString) return kInvalidEntity;
+    const string_t cls = g_engfuncs.pfnAllocString(classname);
+    edict_t* e = nullptr;
+    if (g_ReGameFuncs && g_ReGameFuncs->CREATE_NAMED_ENTITY2) {
+        e = g_ReGameFuncs->CREATE_NAMED_ENTITY2(cls);
+    } else if (g_engfuncs.pfnCreateNamedEntity) {
+        e = g_engfuncs.pfnCreateNamedEntity(cls);
+    }
+    return e ? IndexOf(e) : kInvalidEntity;
+}
+
+int CreateTriggerBox(const Vec3& mins, const Vec3& maxs, const char* targetname) {
+    const int ent = CreateEntity("info_target");
+    if (ent <= 0) return kInvalidEntity;
+    edict_t* e = EdictOf(ent);
+    if (!e) return kInvalidEntity;
+
+    if (targetname && targetname[0] && g_engfuncs.pfnAllocString) {
+        e->v.targetname = g_engfuncs.pfnAllocString(targetname);
+    }
+    const Vec3 center = (mins + maxs) * 0.5f;
+    const Vec3 half = (maxs - mins) * 0.5f;
+    const Vec3 relMin{-std::fabs(half.x), -std::fabs(half.y), -std::fabs(half.z)};
+    const Vec3 relMax{std::fabs(half.x), std::fabs(half.y), std::fabs(half.z)};
+
+    e->v.solid = SOLID_TRIGGER;
+    e->v.movetype = MOVETYPE_NONE;
+    SetEntityOrigin(ent, center);
+    SetEntityBounds(ent, relMin, relMax);
+    return ent;
+}
+
+void RemoveEntity(int ent) {
+    if (CBaseEntity* pEnt = GetBaseEntitySafe(ent)) {
+        if (g_ReGameFuncs && g_ReGameFuncs->UTIL_Remove) {
+            g_ReGameFuncs->UTIL_Remove(pEnt);
+            return;
+        }
+    }
+    if (edict_t* e = EdictOf(ent)) {
+        if (g_engfuncs.pfnRemoveEntity) {
+            g_engfuncs.pfnRemoveEntity(e);
+        }
+    }
+}
+
+std::vector<int> FindEntitiesByClass(const char* classname) {
+    std::vector<int> result;
+    if (!classname || !classname[0] || !g_engfuncs.pfnFindEntityByString) return result;
+    edict_t* cur = nullptr;
+    while (true) {
+        cur = g_engfuncs.pfnFindEntityByString(cur, "classname", classname);
+        if (!cur || cur->free) break;
+        const int idx = IndexOf(cur);
+        if (idx <= 0) break;
+        result.push_back(idx);
+    }
+    return result;
+}
+
+std::vector<int> FindEntitiesInSphere(const Vec3& origin, float radius) {
+    std::vector<int> result;
+    if (!g_engfuncs.pfnFindEntityInSphere) return result;
+    float pos[3] = {origin.x, origin.y, origin.z};
+    edict_t* cur = nullptr;
+    while (true) {
+        cur = g_engfuncs.pfnFindEntityInSphere(cur, pos, radius);
+        if (!cur || cur->free) break;
+        const int idx = IndexOf(cur);
+        if (idx <= 0) break;
+        result.push_back(idx);
+    }
+    return result;
+}
+
+bool IsHullVacant(const Vec3& origin, bool ducked, int ignoreEnt) {
+    if (!g_engfuncs.pfnTraceHull) return false;
+    TraceResult tr{};
+    float pos[3] = {origin.x, origin.y, origin.z};
+    edict_t* pIgnore = (ignoreEnt > 0) ? EdictOf(ignoreEnt) : nullptr;
+    g_engfuncs.pfnTraceHull(pos, pos, 0, ducked ? head_hull : human_hull, pIgnore, &tr);
+    return (!tr.fStartSolid && !tr.fAllSolid && tr.fInOpen);
+}
+
+bool TryUnstuckPlayer(int playerId) {
+    if (!IsPlayerAlive(playerId)) return false;
+    edict_t* e = EdictOf(playerId);
+    if (!e) return false;
+
+    const Vec3 base = ToVec3(e->v.origin);
+    const bool ducked = (e->v.flags & FL_DUCKING) != 0;
+    if (IsHullVacant(base, ducked, playerId)) {
+        return true;
+    }
+
+    static constexpr float kRadii[] = {32.0f, 64.0f, 96.0f};
+    static constexpr float kZOffsets[] = {0.0f, 36.0f, -36.0f, 72.0f};
+    for (float dz : kZOffsets) {
+        for (float r : kRadii) {
+            for (int deg = 0; deg < 360; deg += 45) {
+                const float rad = static_cast<float>(deg) * (3.14159265f / 180.0f);
+                const Vec3 cand{base.x + std::cos(rad) * r, base.y + std::sin(rad) * r, base.z + dz};
+                if (IsHullVacant(cand, ducked, playerId)) {
+                    SetPlayerOrigin(playerId, cand);
+                    SetPlayerVelocity(playerId, {});
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// --- Native C++ Movement / Physics Policies ---
+
+void SetFastBhopEnabled(bool enabled) {
+    g_FastBhopEnabled = enabled;
+}
+
+bool IsFastBhopEnabled() {
+    return g_FastBhopEnabled;
+}
+
+void SetDoubleJumpPolicy(bool enabled, float boostZ, uint32_t allowedPlayerMask) {
+    g_DoubleJumpEnabled = enabled;
+    g_DoubleJumpBoostZ = boostZ;
+    g_DoubleJumpAllowedMask = allowedPlayerMask;
+}
+
+// --- Non-Blocking Loopback UDP Telemetry ---
+
+void ConfigureTelemetry(bool enabled, const char* host, uint16_t port) {
+    CloseTelemetrySocket();
+    if (!enabled || !host || !host[0] || port == 0) return;
+
+    int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return;
+
+    const int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) {
+        ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    }
+
+    std::memset(&g_TelAddr, 0, sizeof(g_TelAddr));
+    g_TelAddr.sin_family = AF_INET;
+    g_TelAddr.sin_port = htons(port);
+    if (::inet_pton(AF_INET, host, &g_TelAddr.sin_addr) != 1) {
+        ::close(fd);
+        return;
+    }
+
+    g_TelSock = fd;
+    g_TelEnabled = true;
+}
+
+bool SendTelemetryPacket(const char* payload, size_t len) {
+    if (!g_TelEnabled || g_TelSock < 0 || !payload || len == 0) return false;
+    const ssize_t sent = ::sendto(g_TelSock, payload, len, MSG_DONTWAIT,
+                                  reinterpret_cast<const sockaddr*>(&g_TelAddr), sizeof(g_TelAddr));
+    return sent == static_cast<ssize_t>(len);
+}
+
+} // namespace reze::engine

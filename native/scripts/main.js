@@ -1,0 +1,317 @@
+/**
+ * ReZE Native v2 — Phase A Bootstrap Entrypoint (QuickJS-ng ES2023)
+ *
+ * Coexists cleanly alongside AMX Mod X plugins during Phase A:
+ *  - Zero command collisions (uses `reze_native_*`, `reze_bsp_dump`, `/hide`)
+ *  - Preserves persistent metadata in `reze.state` across atomic hot-reloads
+ *  - Exposes C++ BSP v30 Entity-Graph inspection & Network-Level `/hide`
+ */
+import * as reze from "reze";
+import { registerNativeSelfTest } from "./tests/native_selftest.js";
+
+const HIDE_NEARBY_RADIUS = 256;
+
+const DEFAULT_BSP_CLASSES = new Set([
+  "func_button",
+  "trigger_once",
+  "trigger_multiple",
+  "func_breakable",
+  "game_text",
+  "multi_manager",
+]);
+
+function fmtVec3(v) {
+  if (!v) return "(0, 0, 0)";
+  return `(${Math.round(v.x)}, ${Math.round(v.y)}, ${Math.round(v.z)})`;
+}
+
+function getBootState() {
+  let bootCount = reze.state.get("reze.bootCount");
+  let reloadCount = reze.state.get("reze.reloadCount");
+  if (typeof bootCount !== "number") {
+    bootCount = 1;
+    reloadCount = 0;
+  } else {
+    bootCount += 1;
+    reloadCount = (typeof reloadCount === "number" ? reloadCount : 0) + 1;
+  }
+  reze.state.set("reze.bootCount", bootCount);
+  reze.state.set("reze.reloadCount", reloadCount);
+  reze.state.set("reze.lastBootTime", reze.server.realTime);
+  return { bootCount, reloadCount };
+}
+
+function logStartupSummary(reason) {
+  const mapName = reze.server.mapName || "(none)";
+  const api = reze.server.apiVersions;
+  const bspData = reze.bsp.getMapData();
+  const bootCount = reze.state.get("reze.bootCount") ?? 1;
+  const reloadCount = reze.state.get("reze.reloadCount") ?? 0;
+
+  reze.server.print(
+    `[ReZE-JS] ========================================================\n` +
+      `[ReZE-JS] ReZE Native v2 (${reze.server.version}) — ${reason}\n` +
+      `[ReZE-JS] APIs: ReHLDS ${api.rehldsMajor}.${api.rehldsMinor} | ReGameDLL ${api.regameMajor}.${api.regameMinor}\n` +
+      `[ReZE-JS] Map: ${mapName} | Boots: ${bootCount} | Reloads: ${reloadCount}\n` +
+      `[ReZE-JS] BSP v${bspData.bspVersion}: valid=${bspData.valid}, ` +
+      `entities=${bspData.entities.length}, objectives=${bspData.objectives.length} ` +
+      `(${bspData.parseTimeMs.toFixed(2)} ms)\n` +
+      `[ReZE-JS] ========================================================`
+  );
+}
+
+// ============================================================================
+// Server Console Commands: `reze_native_status` & `reze_bsp_dump`
+// ============================================================================
+
+function handleNativeStatus() {
+  const api = reze.server.apiVersions;
+  const bspData = reze.bsp.getMapData();
+  const allPlayers = reze.players.all();
+  const alivePlayers = reze.players.alive();
+  const perfSnap = reze.perf.snapshot();
+
+  const bootCount = reze.state.get("reze.bootCount") ?? 1;
+  const reloadCount = reze.state.get("reze.reloadCount") ?? 0;
+  const semiMode = reze.semiclip.getMode();
+
+  let hiddenUsers = 0;
+  for (const p of allPlayers) {
+    const hm = reze.hide.getMode(p.id);
+    if (hm && hm.mode !== "off") {
+      hiddenUsers += 1;
+    }
+  }
+
+  reze.server.print("================ ReZE Native v2 Status ================");
+  reze.server.print(
+    `Engine       : ${reze.server.version} | ReHLDS ${api.rehldsMajor}.${api.rehldsMinor} | ReGameDLL ${api.regameMajor}.${api.regameMinor}`
+  );
+  reze.server.print(
+    `Map          : ${reze.server.mapName} | GameTime: ${reze.server.gameTime.toFixed(1)}s | MaxPlayers: ${reze.server.maxPlayers}`
+  );
+  reze.server.print(
+    `VM Lifecycle : Boots=${bootCount} | Reloads=${reloadCount} | Semiclip=${semiMode} | FastBhop=${reze.physics.isFastBhop()}`
+  );
+  reze.server.print(
+    `BSP Graph    : valid=${bspData.valid} (v${bspData.bspVersion}, ${bspData.parseTimeMs.toFixed(2)} ms) | Entities=${bspData.entities.length} | Objectives=${bspData.objectives.length}`
+  );
+  reze.server.print(
+    `Players      : Connected=${allPlayers.length} | Alive=${alivePlayers.length} | Active /hide=${hiddenUsers}`
+  );
+
+  const perfKeys = Object.keys(perfSnap);
+  if (perfKeys.length > 0) {
+    reze.server.print("---- Native Profiler Snapshot ----");
+    for (const key of perfKeys) {
+      const m = perfSnap[key];
+      reze.server.print(
+        `  ${key.padEnd(28)} calls=${String(m.calls).padEnd(6)} avg=${m.avgMs.toFixed(3)}ms  max=${m.maxMs.toFixed(3)}ms`
+      );
+    }
+  }
+
+  if (allPlayers.length > 0) {
+    reze.server.print(`---- Connected Players (${allPlayers.length}) ----`);
+    for (const p of allPlayers) {
+      const hm = reze.hide.getMode(p.id);
+      const hideStr =
+        hm.mode === "distance" ? `distance(${Math.round(hm.radius)}u)` : hm.mode;
+      reze.server.print(
+        `  #${String(p.id).padEnd(2)} ${p.name.padEnd(20)} team=${p.team} alive=${p.alive ? 1 : 0} bot=${p.bot ? 1 : 0} hp=${Math.round(p.health)} hide=${hideStr} pos=${fmtVec3(p.origin)}`
+      );
+    }
+  }
+
+  reze.server.print("=======================================================");
+}
+
+function handleBspDump(args) {
+  const filter = (args && args.length > 0 ? String(args[0]).trim().toLowerCase() : "");
+  const bspData = reze.bsp.getMapData();
+
+  if (!bspData || !bspData.valid) {
+    reze.server.print(
+      `[ReZE-BSP] No valid BSP data loaded for map '${reze.server.mapName}' (path='${bspData ? bspData.bspPath : ""}').`
+    );
+    return;
+  }
+
+  reze.server.print(
+    `=== ReZE BSP v${bspData.bspVersion} Entity Dump: ${bspData.mapName} (filter='${filter || "ZE defaults"}', parse=${bspData.parseTimeMs.toFixed(2)} ms) ===`
+  );
+
+  let matched = 0;
+  for (const ent of bspData.entities) {
+    const cls = (ent.classname || "").toLowerCase();
+    const tn = (ent.targetname || "").toLowerCase();
+    const tgt = (ent.target || "").toLowerCase();
+    const msg = (ent.message || "").toLowerCase();
+
+    if (filter) {
+      const match =
+        cls.includes(filter) ||
+        tn.includes(filter) ||
+        tgt.includes(filter) ||
+        msg.includes(filter);
+      if (!match) continue;
+    } else if (!DEFAULT_BSP_CLASSES.has(cls)) {
+      continue;
+    }
+
+    const pos = ent.hasBrushBounds ? ent.centroid : ent.origin;
+    let extra = "";
+    if (ent.message) {
+      extra += ` msg="${ent.message}"`;
+    }
+    if (ent.health > 0) {
+      extra += ` hp=${Math.round(ent.health)}`;
+    }
+    if (ent.outputs && ent.outputs.length > 0) {
+      const chains = ent.outputs
+        .slice(0, 6)
+        .map((o) => `${o.target}@${o.delaySec}s`)
+        .join(", ");
+      extra += ` outputs=[${chains}${ent.outputs.length > 6 ? ", ..." : ""}]`;
+    }
+
+    reze.server.print(
+      `  [${String(ent.bspIndex).padStart(3)}] ${ent.classname.padEnd(18)} tn=${(ent.targetname || "-").padEnd(20)} tgt=${(ent.target || "-").padEnd(18)} pos=${fmtVec3(pos)}${extra}`
+    );
+    matched += 1;
+  }
+
+  reze.server.print(`--- Matched Entities: ${matched} / ${bspData.entities.length} total ---`);
+
+  if (bspData.objectives && bspData.objectives.length > 0) {
+    reze.server.print(`--- Auto-Detected ZE Objectives (${bspData.objectives.length}) ---`);
+    for (const obj of bspData.objectives) {
+      const flags = [];
+      if (obj.defendSeconds > 0) flags.push(`defend=${obj.defendSeconds}s`);
+      if (obj.isEscape) flags.push("ESCAPE");
+      reze.server.print(
+        `  #${obj.order} [${obj.classname}] tn=${obj.targetname || "-"} label="${obj.label}" pos=${fmtVec3(obj.position)}${flags.length ? " (" + flags.join(", ") + ")" : ""}`
+      );
+    }
+  }
+}
+
+// ============================================================================
+// Client Network-Level `/hide` Command (`say /hide`, `reze_hide`)
+// ============================================================================
+
+function cyclePlayerHide(player, argStr) {
+  if (!player || !player.connected) return;
+
+  const arg = (argStr || "").trim().toLowerCase();
+  const cur = reze.hide.getMode(player.id);
+  let nextMode = "off";
+  let nextRadius = 0;
+
+  if (arg === "off" || arg === "0" || arg === "none") {
+    nextMode = "off";
+  } else if (arg === "all" || arg === "teammates" || arg === "on") {
+    nextMode = "teammates";
+  } else if (arg === "near" || arg === "nearby" || arg === "distance") {
+    nextMode = "distance";
+    nextRadius = HIDE_NEARBY_RADIUS;
+  } else if (arg && /^\d+$/.test(arg)) {
+    const r = Math.max(64, Math.min(2048, Number(arg)));
+    nextMode = "distance";
+    nextRadius = r;
+  } else {
+    // Default cycle: off -> nearby (256u) -> all teammates -> off
+    if (cur.mode === "off") {
+      nextMode = "distance";
+      nextRadius = HIDE_NEARBY_RADIUS;
+    } else if (cur.mode === "distance") {
+      nextMode = "teammates";
+      nextRadius = 0;
+    } else {
+      nextMode = "off";
+      nextRadius = 0;
+    }
+  }
+
+  reze.hide.setMode(player.id, nextMode, nextRadius);
+  reze.hide.refresh();
+
+  if (nextMode === "off") {
+    player.chat("^4[ReZE]^1 Teammate Hide: ^3OFF^1 (all teammates visible).");
+  } else if (nextMode === "distance") {
+    player.chat(
+      `^4[ReZE]^1 Teammate Hide: ^3NEARBY (${Math.round(nextRadius)}u)^1 — close teammates culled at network level!`
+    );
+  } else {
+    player.chat(
+      "^4[ReZE]^1 Teammate Hide: ^3ALL TEAMMATES^1 — maximum FPS boost active!"
+    );
+  }
+}
+
+function stripQuotes(s) {
+  const trimmed = (s || "").trim();
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+// ============================================================================
+// Bootstrap Wiring
+// ============================================================================
+
+const bootInfo = getBootState();
+
+reze.registerCommand("reze_native_status", handleNativeStatus);
+reze.registerCommand("reze_bsp_dump", handleBspDump);
+
+reze.on("client_command", (ev) => {
+  const cmd = (ev.command || "").toLowerCase();
+
+  if (cmd === "reze_hide") {
+    cyclePlayerHide(ev.player, ev.args || "");
+    ev.cancel();
+    return;
+  }
+
+  if (cmd === "say" || cmd === "say_team") {
+    const text = stripQuotes(ev.args || "");
+    const lower = text.toLowerCase();
+    if (
+      lower === "/hide" ||
+      lower === "!hide" ||
+      lower.startsWith("/hide ") ||
+      lower.startsWith("!hide ")
+    ) {
+      const rest = text.slice(5).trim();
+      cyclePlayerHide(ev.player, rest);
+      ev.cancel();
+    }
+  }
+});
+
+reze.on("player_disconnect", (ev) => {
+  reze.hide.setMode(ev.playerId, "off", 0);
+});
+
+reze.on("map_start", (mapName) => {
+  reze.state.set("reze.lastMap", mapName);
+  logStartupSummary(`Map Activated (${mapName})`);
+});
+
+reze.on("after_reload", (reloadCount) => {
+  reze.state.set("reze.reloadCount", reloadCount);
+  reze.server.print(
+    `[ReZE-JS] Atomic hot-reload #${reloadCount} complete (bootCount=${reze.state.get("reze.bootCount")}).`
+  );
+});
+
+// Register automated Phase A native self-test command (`reze_native_selftest`)
+registerNativeSelfTest();
+
+logStartupSummary(
+  bootInfo.reloadCount > 0
+    ? `Hot-Reload #${bootInfo.reloadCount}`
+    : "Initial Boot"
+);

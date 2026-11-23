@@ -9,7 +9,10 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 START_SH="$ROOT_DIR/start.sh"
 AMXX_LOGS_DIR="$ROOT_DIR/hlds/cstrike/addons/amxmodx/logs"
 AMXX_CONFIGS_DIR="$ROOT_DIR/hlds/cstrike/addons/amxmodx/configs"
+METAMOD_DIR="$ROOT_DIR/hlds/cstrike/addons/metamod"
 TEMP_PLUGINS_INI=""
+TEMP_METAMOD_INI=""
+TEMP_METAMOD_REL=""
 
 # Defaults (overridable via env, scenario directives, or CLI flags)
 PORT="${PORT:-27099}"
@@ -30,6 +33,7 @@ VERBOSE=0
 SCENARIO_FILE=""
 declare -a ADHOC_CMDS=()
 declare -a EXTRA_PLUGINS=()
+declare -a EXTRA_METAMOD=()
 
 usage() {
     cat <<'EOF'
@@ -43,6 +47,7 @@ Options:
   --log-dir <dir>      Copy captured stdout and AMXX log deltas into <dir>
   --keep-logs          Keep temporary working directory even when test passes
   --load-plugin <spec> Temporarily load an extra AMXX plugin via plugins-reze-test.ini
+  --load-metamod <so>  Temporarily load a Metamod plugin via +localinfo mm_pluginsfile
   --cmd <command>      Add an ad-hoc console command (repeatable, when no scenario file is given)
   -v, --verbose        Print commands as they are sent and extra diagnostics
   -h, --help           Show this help message
@@ -52,14 +57,18 @@ Scenario Directives:
   TIMEOUT <seconds>
   PERFLOG_MAX_MS <float>
   LOAD_PLUGIN <plugin.amxx [debug]>
+  LOAD_METAMOD <[linux] addons/.../plugin.so>
   WAIT_FOR <ere_regex> [timeout_sec]
   SLEEP <seconds>
   CMD <console command>
   EXPECT <ere_regex>
   EXPECT_NOT <ere_regex>
-  EXPECT_PASS <ere_regex>       Matches "[REZE_TEST] PASS:.*<regex>"
-  REQUIRE_PASS_COUNT <n>        Requires at least <n> "[REZE_TEST] PASS:" lines
-  ALLOW_PERFLOG <ere_regex>     Ignore matching perflog line(s)
+  EXPECT_PASS <ere_regex>         Matches "[REZE_TEST] PASS:.*<regex>"
+  REQUIRE_PASS_COUNT <n>          Requires at least <n> "[REZE_TEST] PASS:" lines
+  EXPECT_NATIVE_PASS <ere_regex>  Matches "[REZE_NATIVE_TEST] PASS:.*<regex>"
+  REQUIRE_NATIVE_PASS_COUNT <n>   Requires at least <n> "[REZE_NATIVE_TEST] PASS:" lines
+  ALLOW_PERFLOG <ere_regex>       Ignore matching perflog line(s)
+  ALLOW_JS_ERROR <ere_regex>      Ignore matching "[ReZE-JS ERROR]" line(s)
 EOF
 }
 
@@ -71,8 +80,9 @@ while [[ $# -gt 0 ]]; do
         --perf-ms)     CLI_PERF_MS="$2"; shift 2 ;;
         --log-dir)     LOG_DIR="$2"; shift 2 ;;
         --keep-logs)   KEEP_LOGS=1; shift ;;
-        --load-plugin) EXTRA_PLUGINS+=("$2"); shift 2 ;;
-        --cmd)         ADHOC_CMDS+=("$2"); shift 2 ;;
+        --load-plugin)  EXTRA_PLUGINS+=("$2"); shift 2 ;;
+        --load-metamod) EXTRA_METAMOD+=("$2"); shift 2 ;;
+        --cmd)          ADHOC_CMDS+=("$2"); shift 2 ;;
         -v|--verbose)  VERBOSE=1; shift ;;
         -h|--help)     usage; exit 0 ;;
         -*)            echo "ERROR: Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -108,8 +118,11 @@ declare -a ACTIONS=()
 declare -a EXPECTS=()
 declare -a EXPECT_NOTS=()
 declare -a EXPECT_PASSES=()
+declare -a EXPECT_NATIVE_PASSES=()
 declare -a ALLOW_PERFLOGS=()
+declare -a ALLOW_JS_ERRORS=()
 REQUIRE_PASS_COUNT=0
+REQUIRE_NATIVE_PASS_COUNT=0
 SCENARIO_HAS_QUIT=0
 
 if [[ -n "$SCENARIO_FILE" ]]; then
@@ -134,18 +147,22 @@ if [[ -n "$SCENARIO_FILE" ]]; then
             MAP)                SCENARIO_MAP="$arg" ;;
             TIMEOUT)            SCENARIO_TIMEOUT="$arg" ;;
             PERFLOG_MAX_MS)     SCENARIO_PERF_MS="$arg" ;;
-            LOAD_PLUGIN)        EXTRA_PLUGINS+=("$arg") ;;
+            LOAD_PLUGIN)               EXTRA_PLUGINS+=("$arg") ;;
+            LOAD_METAMOD)              EXTRA_METAMOD+=("$arg") ;;
             WAIT_FOR|SLEEP|CMD)
                 ACTIONS+=("${directive}"$'\t'"${arg}")
                 if [[ "$directive" == "CMD" && "$arg" == "quit" ]]; then
                     SCENARIO_HAS_QUIT=1
                 fi
                 ;;
-            EXPECT)             EXPECTS+=("$arg") ;;
-            EXPECT_NOT)         EXPECT_NOTS+=("$arg") ;;
-            EXPECT_PASS)        EXPECT_PASSES+=("$arg") ;;
-            REQUIRE_PASS_COUNT) REQUIRE_PASS_COUNT="$arg" ;;
-            ALLOW_PERFLOG)      ALLOW_PERFLOGS+=("$arg") ;;
+            EXPECT)                    EXPECTS+=("$arg") ;;
+            EXPECT_NOT)                EXPECT_NOTS+=("$arg") ;;
+            EXPECT_PASS)               EXPECT_PASSES+=("$arg") ;;
+            REQUIRE_PASS_COUNT)        REQUIRE_PASS_COUNT="$arg" ;;
+            EXPECT_NATIVE_PASS)        EXPECT_NATIVE_PASSES+=("$arg") ;;
+            REQUIRE_NATIVE_PASS_COUNT) REQUIRE_NATIVE_PASS_COUNT="$arg" ;;
+            ALLOW_PERFLOG)             ALLOW_PERFLOGS+=("$arg") ;;
+            ALLOW_JS_ERROR)            ALLOW_JS_ERRORS+=("$arg") ;;
             *)
                 echo "ERROR: Unknown directive '$directive' at $SCENARIO_FILE:$line_no" >&2
                 exit 2
@@ -206,6 +223,9 @@ cleanup() {
     if [[ -n "$TEMP_PLUGINS_INI" && -f "$TEMP_PLUGINS_INI" ]]; then
         rm -f "$TEMP_PLUGINS_INI"
     fi
+    if [[ -n "$TEMP_METAMOD_INI" && -f "$TEMP_METAMOD_INI" ]]; then
+        rm -f "$TEMP_METAMOD_INI"
+    fi
     if [[ -n "$LOG_DIR" ]]; then
         mkdir -p "$LOG_DIR"
         cp -f "$STDOUT_CLEAN" "$LOG_DIR/stdout.log" 2>/dev/null || cp -f "$STDOUT_RAW" "$LOG_DIR/stdout.log" 2>/dev/null || true
@@ -244,18 +264,45 @@ if (( ${#EXTRA_PLUGINS[@]} > 0 )); then
     echo "[harness] temporary plugins ini: $TEMP_PLUGINS_INI (${#EXTRA_PLUGINS[@]} plugin(s))"
 fi
 
+declare -a START_EXTRA_ARGS=()
+if (( ${#EXTRA_METAMOD[@]} > 0 )); then
+    TEMP_METAMOD_REL="addons/metamod/plugins-reze-test-$$.ini"
+    TEMP_METAMOD_INI="$ROOT_DIR/hlds/cstrike/$TEMP_METAMOD_REL"
+    {
+        echo "; Temporary Metamod plugins list managed by tests/run_server_test.sh (production plugins.ini untouched)"
+        if [[ -f "$METAMOD_DIR/plugins.ini" ]]; then
+            cat "$METAMOD_DIR/plugins.ini"
+            echo ""
+        fi
+        for mm_spec in "${EXTRA_METAMOD[@]}"; do
+            if [[ "$mm_spec" == linux\ * || "$mm_spec" == win32\ * ]]; then
+                mm_line="$mm_spec"
+                mm_path="${mm_spec#* }"
+            else
+                mm_line="linux $mm_spec"
+                mm_path="$mm_spec"
+            fi
+            if [[ ! -f "$METAMOD_DIR/plugins.ini" ]] || ! grep -Fq "$mm_path" "$METAMOD_DIR/plugins.ini"; then
+                echo "$mm_line"
+            fi
+        done
+    } > "$TEMP_METAMOD_INI"
+    START_EXTRA_ARGS+=(+localinfo mm_pluginsfile "$TEMP_METAMOD_REL")
+    echo "[harness] temporary metamod ini: $TEMP_METAMOD_REL (${#EXTRA_METAMOD[@]} extra plugin(s); production plugins.ini untouched)"
+fi
+
 START_EPOCH="$(date +%s)"
 DEADLINE=$((START_EPOCH + EFFECTIVE_TIMEOUT))
 
 # Start server in its own session/process group so cleanup can never orphan hlds_linux
 if command -v setsid >/dev/null 2>&1; then
-    setsid env PORT="$PORT" MAP="$EFFECTIVE_MAP" MAXPLAYERS="$MAXPLAYERS" TICRATE="$TICRATE" \
-        "$START_SH" < "$FIFO" > "$STDOUT_RAW" 2>&1 &
+    setsid env PORT="$PORT" MAP="$EFFECTIVE_MAP" MAXPLAYERS="$MAXPLAYERS" TICRATE="$TICRATE" FASTDL="${FASTDL:-0}" \
+        "$START_SH" "${START_EXTRA_ARGS[@]}" < "$FIFO" > "$STDOUT_RAW" 2>&1 &
     SERVER_PID=$!
     SERVER_PGID="$SERVER_PID"
 else
-    env PORT="$PORT" MAP="$EFFECTIVE_MAP" MAXPLAYERS="$MAXPLAYERS" TICRATE="$TICRATE" \
-        "$START_SH" < "$FIFO" > "$STDOUT_RAW" 2>&1 &
+    env PORT="$PORT" MAP="$EFFECTIVE_MAP" MAXPLAYERS="$MAXPLAYERS" TICRATE="$TICRATE" FASTDL="${FASTDL:-0}" \
+        "$START_SH" "${START_EXTRA_ARGS[@]}" < "$FIFO" > "$STDOUT_RAW" 2>&1 &
     SERVER_PID=$!
 fi
 
@@ -440,14 +487,15 @@ check_fail() {
 
 # 1. Clean boot & clean shutdown
 # Note: hlds_run's `quit 0` prints "Server Quit" and intentionally ends with `kill -2 $$` (exit 130).
+CRASH_REGEX='Server Failed|Segmentation fault|core dumped|Aborted \(core dumped\)|FATAL ERROR|Sys_Error|SZ_GetSpace|ED_Alloc: no free edicts|Assertion .* failed|double free|stack smashing detected|terminate called|\[META\] ERROR: dll: (Failed query|Not loading) plugin'
 if [[ $TIMED_OUT -ne 0 ]]; then
     check_fail "Server timed out (limit=${EFFECTIVE_TIMEOUT}s, elapsed=${ELAPSED}s)"
 elif [[ $WAIT_FAILURES -ne 0 ]]; then
     check_fail "$WAIT_FAILURES WAIT_FOR step(s) timed out"
 elif ! grep -q "Console initialized\." "$STDOUT_CLEAN"; then
     check_fail "Server failed to initialize console"
-elif grep -Eq 'Server Failed|Segmentation fault|FATAL ERROR|Sys_Error|SZ_GetSpace|ED_Alloc: no free edicts' "$STDOUT_CLEAN"; then
-    crash_line="$(grep -Em1 'Server Failed|Segmentation fault|FATAL ERROR|Sys_Error|SZ_GetSpace|ED_Alloc: no free edicts' "$STDOUT_CLEAN")"
+elif grep -Eq "$CRASH_REGEX" "$STDOUT_CLEAN"; then
+    crash_line="$(grep -Em1 "$CRASH_REGEX" "$STDOUT_CLEAN")"
     check_fail "Server crash/fatal error detected: $crash_line"
 elif [[ $SERVER_RC -eq 0 ]] || { [[ $SERVER_RC -eq 130 ]] && grep -q "Server Quit" "$STDOUT_CLEAN"; }; then
     check_pass "Server booted and shut down cleanly (rc=$SERVER_RC, elapsed=${ELAPSED}s)"
@@ -478,8 +526,8 @@ fi
 bad_load_matches="$(grep -iE 'bad load|bad file' "$STDOUT_CLEAN" || true)"
 # Also catch amxx plugins rows ending in error/stopped/unknown
 bad_plugin_rows="$(grep -E '^[[:space:]]*\[[[:space:]]*[0-9]+\][[:space:]]+[0-9]+[[:space:]].+[[:space:]](error|stopped|unknown)[[:space:]]*$' "$STDOUT_CLEAN" || true)"
-# Also catch metamod plugin rows with fail/badf status
-bad_meta_rows="$(grep -E '^[[:space:]]*\[[[:space:]]*[0-9]+\][[:space:]].+[[:space:]](fail|badf)[[:space:]]' "$STDOUT_CLEAN" || true)"
+# Also catch metamod plugin rows with fail/badf status (case-insensitive)
+bad_meta_rows="$(grep -iE '^[[:space:]]*\[[[:space:]]*[0-9]+\][[:space:]].+[[:space:]](fail|badf)[[:space:]]' "$STDOUT_CLEAN" || true)"
 
 if [[ -n "$bad_load_matches" || -n "$bad_plugin_rows" || -n "$bad_meta_rows" ]]; then
     check_fail "Failed plugin/module load detected"
@@ -561,6 +609,61 @@ for ep in "${EXPECT_PASSES[@]}"; do
         check_pass "EXPECT_PASS /$ep/"
     else
         check_fail "Missing EXPECT_PASS /[REZE_TEST] PASS:.*$ep/"
+    fi
+done
+
+# 5b. [REZE_NATIVE_TEST] & [ReZE-JS ERROR] markers
+native_fail_lines="$(grep -E '\[REZE_NATIVE_TEST\] FAIL:' "$STDOUT_CLEAN" 2>/dev/null || true)"
+native_pass_lines="$(grep -E '\[REZE_NATIVE_TEST\] PASS:' "$STDOUT_CLEAN" 2>/dev/null || true)"
+native_pass_count=0
+if [[ -n "$native_pass_lines" ]]; then
+    native_pass_count="$(printf '%s\n' "$native_pass_lines" | wc -l)"
+fi
+
+if [[ -n "$native_fail_lines" ]]; then
+    check_fail "[REZE_NATIVE_TEST] FAIL marker(s) reported"
+    printf '%s\n' "$native_fail_lines" >&2
+elif (( REQUIRE_NATIVE_PASS_COUNT > 0 || ${#EXPECT_NATIVE_PASSES[@]} > 0 || native_pass_count > 0 )); then
+    check_pass "Zero [REZE_NATIVE_TEST] FAIL markers (PASS count=$native_pass_count)"
+fi
+
+js_err_raw="$(grep -E '\[ReZE-JS ERROR\]' "$STDOUT_CLEAN" 2>/dev/null || true)"
+declare -a JS_ERR_VIOLATIONS=()
+if [[ -n "$js_err_raw" ]]; then
+    while IFS= read -r jline; do
+        [[ -z "$jline" ]] && continue
+        allowed=0
+        for aj in "${ALLOW_JS_ERRORS[@]}"; do
+            if printf '%s\n' "$jline" | grep -Eq -- "$aj"; then
+                allowed=1
+                break
+            fi
+        done
+        if [[ $allowed -eq 0 ]]; then
+            JS_ERR_VIOLATIONS+=("$jline")
+        fi
+    done <<< "$js_err_raw"
+fi
+if (( ${#JS_ERR_VIOLATIONS[@]} > 0 )); then
+    check_fail "${#JS_ERR_VIOLATIONS[@]} uncaught [ReZE-JS ERROR] exception(s)"
+    printf '  %s\n' "${JS_ERR_VIOLATIONS[@]}" >&2
+elif (( ${#EXTRA_METAMOD[@]} > 0 || REQUIRE_NATIVE_PASS_COUNT > 0 || ${#EXPECT_NATIVE_PASSES[@]} > 0 )); then
+    check_pass "Zero uncaught [ReZE-JS ERROR] exceptions"
+fi
+
+if (( REQUIRE_NATIVE_PASS_COUNT > 0 )); then
+    if (( native_pass_count >= REQUIRE_NATIVE_PASS_COUNT )); then
+        check_pass "REQUIRE_NATIVE_PASS_COUNT met ($native_pass_count >= $REQUIRE_NATIVE_PASS_COUNT)"
+    else
+        check_fail "REQUIRE_NATIVE_PASS_COUNT not met ($native_pass_count < $REQUIRE_NATIVE_PASS_COUNT)"
+    fi
+fi
+
+for ep in "${EXPECT_NATIVE_PASSES[@]}"; do
+    if printf '%s\n' "$native_pass_lines" | grep -Eq -- "\[REZE_NATIVE_TEST\] PASS:.*$ep"; then
+        check_pass "EXPECT_NATIVE_PASS /$ep/"
+    else
+        check_fail "Missing EXPECT_NATIVE_PASS /[REZE_NATIVE_TEST] PASS:.*$ep/"
     fi
 done
 

@@ -29,17 +29,21 @@ resolve_hlds_root() {
 
 HLDS_ROOT="$(resolve_hlds_root)"
 BUILD_PLUGINS_DIR="$ROOT_DIR/build/plugins"
+BUILD_NATIVE_SO="$ROOT_DIR/build/native/reze_mm_i386.so"
 AMXX_DIR="$HLDS_ROOT/hlds/cstrike/addons/amxmodx"
 DEPLOY_PLUGINS_DIR="$AMXX_DIR/plugins"
 DEPLOY_CONFIGS_DIR="$AMXX_DIR/configs"
 DEPLOY_REZE_CONFIGS_DIR="$DEPLOY_CONFIGS_DIR/reze"
 DEPLOY_LANG_DIR="$AMXX_DIR/data/lang"
+DEPLOY_REZE_NATIVE_DIR="$HLDS_ROOT/hlds/cstrike/addons/reze"
 
 SRC_CONFIGS_REZE="$ROOT_DIR/configs/reze"
 SRC_PLUGINS_INI="$ROOT_DIR/configs/plugins-reze.ini"
 SRC_LANG_DIR="$ROOT_DIR/data/lang"
+SRC_NATIVE_SCRIPTS="$ROOT_DIR/native/scripts"
 
 RUN_BUILD=0
+RUN_BUILD_NATIVE=0
 CLEAN=0
 DRY_RUN=0
 VERIFY=1
@@ -48,19 +52,23 @@ usage() {
     cat <<'EOF'
 Usage: scripts/deploy.sh [OPTIONS]
 
-Declaratively reconciles hlds/cstrike/addons/amxmodx/ from Git + build/:
+Declaratively reconciles hlds/cstrike/addons/{amxmodx,reze}/ from Git + build/:
   - Copies build/plugins/reze_*.amxx -> hlds/.../amxmodx/plugins/
   - Syncs configs/reze/              -> hlds/.../amxmodx/configs/reze/
   - Syncs configs/plugins-reze.ini   -> hlds/.../amxmodx/configs/plugins-reze.ini
     (AMXX 1.10 auto-loads plugins-*.ini; base plugins.ini is NEVER touched)
   - Syncs data/lang/reze*.txt        -> hlds/.../amxmodx/data/lang/
+  - Copies build/native/reze_mm_i386.so -> hlds/.../addons/reze/dlls/ (if built)
+  - Syncs native/scripts/            -> hlds/.../addons/reze/scripts/ (if present)
+    (metamod/plugins.ini is NEVER modified automatically)
 
 Options:
-  --build      Run scripts/build.sh before deploying
-  --clean      Remove stale deployed reze_* plugins, configs, and lang files
-  --dry-run    Show what would be deployed/removed without modifying hlds/
-  --no-verify  Skip verifying plugins listed in configs/plugins-reze.ini exist
-  -h, --help   Show this help message
+  --build         Run scripts/build.sh before deploying
+  --build-native  Run scripts/build-native.sh before deploying
+  --clean         Remove stale deployed reze_* plugins, configs, lang, and scripts
+  --dry-run       Show what would be deployed/removed without modifying hlds/
+  --no-verify     Skip verifying plugins listed in configs/plugins-reze.ini exist
+  -h, --help      Show this help message
 EOF
 }
 
@@ -68,6 +76,10 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --build)
             RUN_BUILD=1
+            shift
+            ;;
+        --build-native)
+            RUN_BUILD_NATIVE=1
             shift
             ;;
         --clean)
@@ -104,6 +116,14 @@ if [[ "$RUN_BUILD" -eq 1 ]]; then
         echo "[deploy][dry-run] Would run: $ROOT_DIR/scripts/build.sh"
     else
         "$ROOT_DIR/scripts/build.sh"
+    fi
+fi
+
+if [[ "$RUN_BUILD_NATIVE" -eq 1 ]]; then
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "[deploy][dry-run] Would run: $ROOT_DIR/scripts/build-native.sh"
+    else
+        "$ROOT_DIR/scripts/build-native.sh"
     fi
 fi
 
@@ -241,8 +261,45 @@ if [[ "$CLEAN" -eq 1 ]]; then
     done
 fi
 
+# ------------------------------------------------------------------------------
+# 5. Reconcile ReZE Native v2 (reze_mm_i386.so + native/scripts/)
+# ------------------------------------------------------------------------------
+NATIVE_SO_STATUS="not-built"
+NATIVE_SCRIPTS_SYNCED=0
+if [[ -f "$BUILD_NATIVE_SO" ]]; then
+    run_cmd mkdir -p "$DEPLOY_REZE_NATIVE_DIR/dlls"
+    run_cmd install -m 0755 "$BUILD_NATIVE_SO" "$DEPLOY_REZE_NATIVE_DIR/dlls/reze_mm_i386.so"
+    NATIVE_SO_STATUS="deployed"
+fi
+
+if [[ -d "$SRC_NATIVE_SCRIPTS" ]]; then
+    run_cmd mkdir -p "$DEPLOY_REZE_NATIVE_DIR/scripts"
+    NATIVE_RSYNC_OPTS=(-a --exclude=.gitkeep)
+    if [[ "$CLEAN" -eq 1 ]]; then
+        NATIVE_RSYNC_OPTS+=(--delete)
+    fi
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        NATIVE_RSYNC_OPTS+=(--dry-run --itemize-changes)
+    fi
+    if command -v rsync >/dev/null 2>&1; then
+        rsync "${NATIVE_RSYNC_OPTS[@]}" "$SRC_NATIVE_SCRIPTS/" "$DEPLOY_REZE_NATIVE_DIR/scripts/"
+    else
+        if [[ "$CLEAN" -eq 1 ]]; then
+            run_cmd rm -rf "$DEPLOY_REZE_NATIVE_DIR/scripts"
+            run_cmd mkdir -p "$DEPLOY_REZE_NATIVE_DIR/scripts"
+        fi
+        while IFS= read -r src_js; do
+            rel="${src_js#"$SRC_NATIVE_SCRIPTS/"}"
+            run_cmd mkdir -p "$DEPLOY_REZE_NATIVE_DIR/scripts/$(dirname "$rel")"
+            run_cmd install -m 0644 "$src_js" "$DEPLOY_REZE_NATIVE_DIR/scripts/$rel"
+        done < <(find "$SRC_NATIVE_SCRIPTS" -type f ! -name '.gitkeep' | LC_ALL=C sort)
+    fi
+    NATIVE_SCRIPTS_SYNCED="$(find "$SRC_NATIVE_SCRIPTS" -type f ! -name '.gitkeep' | wc -l | tr -d ' ')"
+fi
+
 echo "[deploy] Reconcile complete (dry-run=$DRY_RUN, clean=$CLEAN):"
 echo "  - Plugins : $PLUGINS_DEPLOYED deployed, $PLUGINS_REMOVED stale removed"
 echo "  - Configs : $CONFIGS_SYNCED file(s) synced to configs/reze/"
 echo "  - Manifest: plugins-reze.ini ($MANIFEST_STATUS; base plugins.ini untouched)"
 echo "  - Lang    : $LANG_DEPLOYED deployed, $LANG_REMOVED stale removed"
+echo "  - Native  : reze_mm_i386.so ($NATIVE_SO_STATUS), $NATIVE_SCRIPTS_SYNCED script file(s) -> addons/reze/"

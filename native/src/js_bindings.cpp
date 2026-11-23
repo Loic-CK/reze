@@ -1,0 +1,1966 @@
+#include "engine_api.h"
+#include "quickjs.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace reze::vm_internal {
+
+struct PerfEntry {
+    uint64_t calls = 0;
+    double totalMs = 0.0;
+    double maxMs = 0.0;
+};
+
+// Provided by js_host.cpp
+uint64_t AddEventListener(JSContext* ctx, const std::string& eventName, JSValue fn);
+bool RemoveEventListenerById(JSContext* ctx, const std::string& eventName, uint64_t listenerId);
+bool RemoveEventListenerByFn(JSContext* ctx, const std::string& eventName, JSValueConst fn);
+void RegisterJsCommand(JSContext* ctx, const std::string& cmdName, JSValue fn);
+uint32_t AddTimer(JSContext* ctx, JSValue fn, double delayMs, bool repeat);
+void CancelTimer(JSContext* ctx, uint32_t timerId);
+void RegisterMenuCallback(JSContext* ctx, int menuId, JSValue fn);
+
+std::string StateGetJson(const std::string& key, bool& outFound);
+void StateSetJson(const std::string& key, const std::string& jsonStr);
+bool StateDelete(const std::string& key);
+bool StateHas(const std::string& key);
+void StateClear();
+
+std::string StorageLoadJson(const std::string& ns, const std::string& key, bool& outFound);
+bool StorageSaveJson(const std::string& ns, const std::string& key, const std::string& jsonStr);
+bool StorageRemove(const std::string& ns, const std::string& key);
+
+double PerfNowMs();
+int PerfBegin(const std::string& label);
+double PerfEnd(int token);
+std::unordered_map<std::string, PerfEntry> PerfSnapshot();
+
+bool ResolveSafeRelativePath(const std::string& relPath, std::filesystem::path& outFull);
+
+// Forward declarations defined at the bottom of this file
+JSValue WrapPlayer(JSContext* ctx, int playerId);
+JSValue WrapEntity(JSContext* ctx, int entId);
+JSValue MakeVec3Object(JSContext* ctx, const Vec3& v);
+bool ReadVec3Object(JSContext* ctx, JSValueConst val, Vec3& out);
+
+namespace {
+
+JSClassID g_playerClassId = 0;
+JSClassID g_entityClassId = 0;
+
+void SetMethod(JSContext* ctx, JSValueConst obj, const char* name, JSCFunction* fn, int argc) {
+    JS_SetPropertyStr(ctx, obj, name, JS_NewCFunction(ctx, fn, name, argc));
+}
+
+void SetGetterSetter(JSContext* ctx, JSValueConst obj, const char* name,
+                     JSValue (*getter)(JSContext*, JSValueConst),
+                     JSValue (*setter)(JSContext*, JSValueConst, JSValueConst)) {
+    JSAtom atom = JS_NewAtom(ctx, name);
+    JSValue g = JS_UNDEFINED;
+    if (getter) {
+        JSCFunctionType ft{};
+        ft.getter = getter;
+        g = JS_NewCFunction2(ctx, ft.generic, name, 0, JS_CFUNC_getter, 0);
+    }
+    JSValue s = JS_UNDEFINED;
+    if (setter) {
+        JSCFunctionType ft{};
+        ft.setter = setter;
+        s = JS_NewCFunction2(ctx, ft.generic, name, 1, JS_CFUNC_setter, 0);
+    }
+    JS_DefinePropertyGetSet(ctx, obj, atom, g, s, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    JS_FreeAtom(ctx, atom);
+}
+
+std::string ToStdString(JSContext* ctx, JSValueConst val, const char* fallback = "") {
+    if (JS_IsUndefined(val) || JS_IsNull(val)) return fallback;
+    const char* s = JS_ToCString(ctx, val);
+    if (!s) return fallback;
+    std::string out(s);
+    JS_FreeCString(ctx, s);
+    return out;
+}
+
+int32_t ToInt32(JSContext* ctx, JSValueConst val, int32_t fallback = 0) {
+    if (JS_IsUndefined(val) || JS_IsNull(val)) return fallback;
+    int32_t out = fallback;
+    if (JS_ToInt32(ctx, &out, val) != 0) return fallback;
+    return out;
+}
+
+uint32_t ToUint32(JSContext* ctx, JSValueConst val, uint32_t fallback = 0) {
+    if (JS_IsUndefined(val) || JS_IsNull(val)) return fallback;
+    uint32_t out = fallback;
+    if (JS_ToUint32(ctx, &out, val) != 0) return fallback;
+    return out;
+}
+
+double ToDouble(JSContext* ctx, JSValueConst val, double fallback = 0.0) {
+    if (JS_IsUndefined(val) || JS_IsNull(val)) return fallback;
+    double out = fallback;
+    if (JS_ToFloat64(ctx, &out, val) != 0) return fallback;
+    return out;
+}
+
+bool ToBool(JSContext* ctx, JSValueConst val, bool fallback = false) {
+    if (JS_IsUndefined(val) || JS_IsNull(val)) return fallback;
+    return JS_ToBool(ctx, val) != 0;
+}
+
+double GetPropDouble(JSContext* ctx, JSValueConst obj, const char* key, double fallback) {
+    if (!JS_IsObject(obj)) return fallback;
+    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    const double out = ToDouble(ctx, v, fallback);
+    JS_FreeValue(ctx, v);
+    return out;
+}
+
+int32_t GetPropInt(JSContext* ctx, JSValueConst obj, const char* key, int32_t fallback) {
+    if (!JS_IsObject(obj)) return fallback;
+    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    const int32_t out = ToInt32(ctx, v, fallback);
+    JS_FreeValue(ctx, v);
+    return out;
+}
+
+bool GetPropBool(JSContext* ctx, JSValueConst obj, const char* key, bool fallback) {
+    if (!JS_IsObject(obj)) return fallback;
+    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    const bool out = ToBool(ctx, v, fallback);
+    JS_FreeValue(ctx, v);
+    return out;
+}
+
+uint8_t ClampByte(int32_t v) {
+    if (v < 0) return 0;
+    if (v > 255) return 255;
+    return static_cast<uint8_t>(v);
+}
+
+ColorRgb ReadColorRgb(JSContext* ctx, JSValueConst obj, ColorRgb fallback = {255, 255, 255}) {
+    if (!JS_IsObject(obj)) return fallback;
+    ColorRgb c = fallback;
+    c.r = ClampByte(GetPropInt(ctx, obj, "r", fallback.r));
+    c.g = ClampByte(GetPropInt(ctx, obj, "g", fallback.g));
+    c.b = ClampByte(GetPropInt(ctx, obj, "b", fallback.b));
+    return c;
+}
+
+HudParams ReadHudParams(JSContext* ctx, JSValueConst obj) {
+    HudParams p{};
+    if (!JS_IsObject(obj)) return p;
+    p.r = ClampByte(GetPropInt(ctx, obj, "r", p.r));
+    p.g = ClampByte(GetPropInt(ctx, obj, "g", p.g));
+    p.b = ClampByte(GetPropInt(ctx, obj, "b", p.b));
+    p.x = static_cast<float>(GetPropDouble(ctx, obj, "x", p.x));
+    p.y = static_cast<float>(GetPropDouble(ctx, obj, "y", p.y));
+    p.effects = GetPropInt(ctx, obj, "effects", p.effects);
+    p.fxTime = static_cast<float>(GetPropDouble(ctx, obj, "fxTime", p.fxTime));
+    p.holdTime = static_cast<float>(GetPropDouble(ctx, obj, "holdTime", p.holdTime));
+    p.fadeIn = static_cast<float>(GetPropDouble(ctx, obj, "fadeIn", p.fadeIn));
+    p.fadeOut = static_cast<float>(GetPropDouble(ctx, obj, "fadeOut", p.fadeOut));
+    p.channel = GetPropInt(ctx, obj, "channel", p.channel);
+    return p;
+}
+
+DhudParams ReadDhudParams(JSContext* ctx, JSValueConst obj) {
+    DhudParams p{};
+    if (!JS_IsObject(obj)) return p;
+    p.r = ClampByte(GetPropInt(ctx, obj, "r", p.r));
+    p.g = ClampByte(GetPropInt(ctx, obj, "g", p.g));
+    p.b = ClampByte(GetPropInt(ctx, obj, "b", p.b));
+    p.x = static_cast<float>(GetPropDouble(ctx, obj, "x", p.x));
+    p.y = static_cast<float>(GetPropDouble(ctx, obj, "y", p.y));
+    p.effects = GetPropInt(ctx, obj, "effects", p.effects);
+    p.fxTime = static_cast<float>(GetPropDouble(ctx, obj, "fxTime", p.fxTime));
+    p.holdTime = static_cast<float>(GetPropDouble(ctx, obj, "holdTime", p.holdTime));
+    p.fadeIn = static_cast<float>(GetPropDouble(ctx, obj, "fadeIn", p.fadeIn));
+    p.fadeOut = static_cast<float>(GetPropDouble(ctx, obj, "fadeOut", p.fadeOut));
+    return p;
+}
+
+ScreenFadeParams ReadScreenFadeParams(JSContext* ctx, JSValueConst obj) {
+    ScreenFadeParams p{};
+    if (!JS_IsObject(obj)) return p;
+    p.durationSec = static_cast<float>(GetPropDouble(ctx, obj, "duration", p.durationSec));
+    p.holdSec = static_cast<float>(GetPropDouble(ctx, obj, "hold", p.holdSec));
+    p.flags = GetPropInt(ctx, obj, "flags", p.flags);
+    p.r = ClampByte(GetPropInt(ctx, obj, "r", p.r));
+    p.g = ClampByte(GetPropInt(ctx, obj, "g", p.g));
+    p.b = ClampByte(GetPropInt(ctx, obj, "b", p.b));
+    p.alpha = ClampByte(GetPropInt(ctx, obj, "alpha", p.alpha));
+    return p;
+}
+
+std::string LowerStr(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) out.push_back(static_cast<char>(std::tolower(c)));
+    return out;
+}
+
+int GetPlayerId(JSValueConst thisVal) {
+    return static_cast<int>(reinterpret_cast<intptr_t>(JS_GetOpaque(thisVal, g_playerClassId)));
+}
+
+int GetEntityId(JSValueConst thisVal) {
+    return static_cast<int>(reinterpret_cast<intptr_t>(JS_GetOpaque(thisVal, g_entityClassId)));
+}
+
+// ============================================================================
+// Player Prototype Bindings
+// ============================================================================
+
+JSValue Player_getId(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, GetPlayerId(tv)); }
+JSValue Player_getConnected(JSContext* ctx, JSValueConst tv) { return JS_NewBool(ctx, engine::IsPlayerConnected(GetPlayerId(tv))); }
+JSValue Player_getAlive(JSContext* ctx, JSValueConst tv) { return JS_NewBool(ctx, engine::IsPlayerAlive(GetPlayerId(tv))); }
+JSValue Player_getBot(JSContext* ctx, JSValueConst tv) { return JS_NewBool(ctx, engine::IsPlayerBot(GetPlayerId(tv))); }
+JSValue Player_getHltv(JSContext* ctx, JSValueConst tv) { return JS_NewBool(ctx, engine::IsPlayerHltv(GetPlayerId(tv))); }
+JSValue Player_getName(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetPlayerName(GetPlayerId(tv)).c_str()); }
+JSValue Player_getAuthId(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetPlayerAuthId(GetPlayerId(tv)).c_str()); }
+JSValue Player_getIp(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetPlayerIp(GetPlayerId(tv)).c_str()); }
+JSValue Player_getUserId(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerUserId(GetPlayerId(tv))); }
+
+JSValue Player_getTeam(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, static_cast<int>(engine::GetPlayerTeam(GetPlayerId(tv)))); }
+JSValue Player_setTeamProp(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerTeam(GetPlayerId(tv), static_cast<CsTeam>(ToInt32(ctx, val, 0)));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getHealth(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerHealth(GetPlayerId(tv))); }
+JSValue Player_setHealth(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerHealth(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 100.0)));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getMaxHealth(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerMaxHealth(GetPlayerId(tv))); }
+JSValue Player_setMaxHealth(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerMaxHealth(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 100.0)));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getArmor(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerArmor(GetPlayerId(tv))); }
+JSValue Player_setArmorProp(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    const int amt = ToInt32(ctx, val, 0);
+    engine::SetPlayerArmor(GetPlayerId(tv), amt, amt > 0 ? ArmorType::Kevlar : ArmorType::None);
+    return JS_UNDEFINED;
+}
+JSValue Player_getArmorType(JSContext* ctx, JSValueConst tv) {
+    ArmorType t = ArmorType::None;
+    engine::GetPlayerArmor(GetPlayerId(tv), &t);
+    return JS_NewInt32(ctx, static_cast<int>(t));
+}
+
+JSValue Player_getFrags(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerFrags(GetPlayerId(tv))); }
+JSValue Player_setFrags(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerFrags(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 0.0)));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getDeaths(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerDeaths(GetPlayerId(tv))); }
+JSValue Player_setDeaths(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerDeaths(GetPlayerId(tv), ToInt32(ctx, val, 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getAccount(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerAccount(GetPlayerId(tv))); }
+JSValue Player_setAccount(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerAccount(GetPlayerId(tv), ToInt32(ctx, val, 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getOrigin(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetPlayerOrigin(GetPlayerId(tv))); }
+JSValue Player_setOrigin(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    Vec3 v{};
+    if (ReadVec3Object(ctx, val, v)) engine::SetPlayerOrigin(GetPlayerId(tv), v);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getVelocity(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetPlayerVelocity(GetPlayerId(tv))); }
+JSValue Player_setVelocity(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    Vec3 v{};
+    if (ReadVec3Object(ctx, val, v)) engine::SetPlayerVelocity(GetPlayerId(tv), v);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getViewAngles(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetPlayerViewAngles(GetPlayerId(tv))); }
+JSValue Player_setViewAngles(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    Vec3 v{};
+    if (ReadVec3Object(ctx, val, v)) engine::SetPlayerViewAngles(GetPlayerId(tv), v);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getViewOfs(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetPlayerViewOfs(GetPlayerId(tv))); }
+
+JSValue Player_getFlags(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerFlags(GetPlayerId(tv))); }
+JSValue Player_setFlags(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerFlags(GetPlayerId(tv), ToInt32(ctx, val, 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getButtons(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerButtons(GetPlayerId(tv))); }
+JSValue Player_getOldButtons(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerOldButtons(GetPlayerId(tv))); }
+
+JSValue Player_getMaxSpeed(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerMaxSpeed(GetPlayerId(tv))); }
+JSValue Player_setMaxSpeed(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerMaxSpeed(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 250.0)));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getGravity(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerGravity(GetPlayerId(tv))); }
+JSValue Player_setGravity(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerGravity(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 1.0)));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getFov(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerFov(GetPlayerId(tv))); }
+JSValue Player_setFov(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerFov(GetPlayerId(tv), ToInt32(ctx, val, 90));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getActiveWeaponId(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerActiveWeaponId(GetPlayerId(tv))); }
+JSValue Player_getActiveWeaponEnt(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerActiveWeaponEnt(GetPlayerId(tv))); }
+
+JSValue Player_setTeam(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const auto team = static_cast<CsTeam>(argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0);
+    const bool sendInfo = argc >= 2 ? ToBool(ctx, argv[1], true) : true;
+    const bool checkWin = argc >= 3 ? ToBool(ctx, argv[2], false) : false;
+    return JS_NewBool(ctx, engine::SetPlayerTeam(GetPlayerId(tv), team, sendInfo, checkWin));
+}
+
+JSValue Player_setArmor(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int armor = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const auto type = static_cast<ArmorType>(argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0);
+    engine::SetPlayerArmor(GetPlayerId(tv), armor, type);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_respawn(JSContext* ctx, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
+    return JS_NewBool(ctx, engine::RespawnPlayer(GetPlayerId(tv)));
+}
+
+JSValue Player_resetMaxSpeed(JSContext* /*ctx*/, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
+    engine::ResetPlayerMaxSpeed(GetPlayerId(tv));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_setModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string model = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    const bool upd = argc >= 2 ? ToBool(ctx, argv[1], false) : false;
+    return JS_NewBool(ctx, engine::SetPlayerModel(GetPlayerId(tv), model.c_str(), upd));
+}
+
+JSValue Player_resetModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const bool upd = argc >= 1 ? ToBool(ctx, argv[0], false) : false;
+    return JS_NewBool(ctx, engine::ResetPlayerModel(GetPlayerId(tv), upd));
+}
+
+JSValue Player_setViewModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string vm = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    engine::SetPlayerViewModel(GetPlayerId(tv), vm.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_setWeaponModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string pm = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    engine::SetPlayerWeaponModel(GetPlayerId(tv), pm.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_setRendering(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int fx = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const ColorRgb c = argc >= 2 ? ReadColorRgb(ctx, argv[1]) : ColorRgb{};
+    const int mode = argc >= 3 ? ToInt32(ctx, argv[2], 0) : 0;
+    const int amt = argc >= 4 ? ToInt32(ctx, argv[3], 255) : 255;
+    engine::SetPlayerRendering(GetPlayerId(tv), fx, c, mode, amt);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_setNightVision(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const bool hasNvg = argc >= 1 ? ToBool(ctx, argv[0], false) : false;
+    const bool enabled = argc >= 2 ? ToBool(ctx, argv[1], false) : false;
+    engine::SetPlayerNightVision(GetPlayerId(tv), hasNvg, enabled);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_giveItem(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string cls = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    const auto gt = static_cast<GiveType>(argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0);
+    return JS_NewInt32(ctx, engine::GiveItem(GetPlayerId(tv), cls.c_str(), gt));
+}
+
+JSValue Player_removeAllItems(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const bool removeSuit = argc >= 1 ? ToBool(ctx, argv[0], false) : false;
+    return JS_NewBool(ctx, engine::RemoveAllItems(GetPlayerId(tv), removeSuit));
+}
+
+JSValue Player_removeItem(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string cls = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    return JS_NewBool(ctx, engine::RemoveItemByName(GetPlayerId(tv), cls.c_str()));
+}
+
+JSValue Player_removeSlot(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int slot = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const bool removeAmmo = argc >= 2 ? ToBool(ctx, argv[1], true) : true;
+    return JS_NewBool(ctx, engine::RemoveItemsBySlot(GetPlayerId(tv), slot, removeAmmo));
+}
+
+JSValue Player_dropItem(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string cls = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    return JS_NewInt32(ctx, engine::DropItem(GetPlayerId(tv), cls.c_str()));
+}
+
+JSValue Player_hasItem(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string cls = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    return JS_NewBool(ctx, engine::HasItemByName(GetPlayerId(tv), cls.c_str()));
+}
+
+JSValue Player_getBpAmmo(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int wid = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    return JS_NewInt32(ctx, engine::GetWeaponBpAmmo(GetPlayerId(tv), wid));
+}
+
+JSValue Player_setBpAmmo(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int wid = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const int amt = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
+    engine::SetWeaponBpAmmo(GetPlayerId(tv), wid, amt);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_applyKnockback(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    Vec3 vel{};
+    if (argc >= 1) ReadVec3Object(ctx, argv[0], vel);
+    const int att = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
+    const float maxSpd = static_cast<float>(argc >= 3 ? ToDouble(ctx, argv[2], 900.0) : 900.0);
+    const float maxZ = static_cast<float>(argc >= 4 ? ToDouble(ctx, argv[3], 450.0) : 450.0);
+    engine::ApplyPlayerKnockback(GetPlayerId(tv), att, vel, maxSpd, maxZ);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_unstuck(JSContext* ctx, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
+    return JS_NewBool(ctx, engine::TryUnstuckPlayer(GetPlayerId(tv)));
+}
+
+JSValue Player_clientCommand(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string cmd = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    engine::ClientCommand(GetPlayerId(tv), cmd.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_chat(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    engine::SendChat(GetPlayerId(tv), msg.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_centerText(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    engine::SendCenterText(GetPlayerId(tv), msg.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_consolePrint(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    engine::SendConsolePrint(GetPlayerId(tv), msg.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_hud(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const HudParams p = argc >= 1 ? ReadHudParams(ctx, argv[0]) : HudParams{};
+    const std::string text = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
+    engine::SendHudMessage(GetPlayerId(tv), p, text.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_dhud(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const DhudParams p = argc >= 1 ? ReadDhudParams(ctx, argv[0]) : DhudParams{};
+    const std::string text = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
+    engine::SendDhudMessage(GetPlayerId(tv), p, text.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_barTime2(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int dur = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const float pct = static_cast<float>(argc >= 2 ? ToDouble(ctx, argv[1], 0.0) : 0.0);
+    engine::SendBarTime2(GetPlayerId(tv), dur, pct);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_scenarioIcon(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const bool active = argc >= 1 ? ToBool(ctx, argv[0], false) : false;
+    const std::string spr = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
+    const int alpha = argc >= 3 ? ToInt32(ctx, argv[2], 255) : 255;
+    const int rate = argc >= 4 ? ToInt32(ctx, argv[3], 0) : 0;
+    const int delay = argc >= 5 ? ToInt32(ctx, argv[4], 0) : 0;
+    engine::SendScenarioIcon(GetPlayerId(tv), active, spr.c_str(), alpha, rate, delay);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_screenFade(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const ScreenFadeParams p = argc >= 1 ? ReadScreenFadeParams(ctx, argv[0]) : ScreenFadeParams{};
+    engine::SendScreenFade(GetPlayerId(tv), p);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_statusText(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int line = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const std::string text = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
+    engine::SendStatusText(GetPlayerId(tv), line, text.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_showMenu(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_NewInt32(ctx, 0);
+
+    MenuSpec spec{};
+    JSValue titleVal = JS_GetPropertyStr(ctx, argv[0], "title");
+    spec.title = ToStdString(ctx, titleVal);
+    JS_FreeValue(ctx, titleVal);
+
+    spec.timeoutSec = GetPropInt(ctx, argv[0], "timeoutSec", 30);
+    spec.exitOption = GetPropBool(ctx, argv[0], "exitOption", true);
+
+    JSValue itemsVal = JS_GetPropertyStr(ctx, argv[0], "items");
+    if (JS_IsArray(itemsVal)) {
+        JSValue lenVal = JS_GetPropertyStr(ctx, itemsVal, "length");
+        const uint32_t count = ToUint32(ctx, lenVal, 0);
+        JS_FreeValue(ctx, lenVal);
+
+        for (uint32_t i = 0; i < count; ++i) {
+            JSValue itemObj = JS_GetPropertyUint32(ctx, itemsVal, i);
+            if (JS_IsObject(itemObj)) {
+                MenuItemSpec mi{};
+                JSValue idV = JS_GetPropertyStr(ctx, itemObj, "id");
+                JSValue lblV = JS_GetPropertyStr(ctx, itemObj, "label");
+                mi.id = ToStdString(ctx, idV);
+                mi.label = ToStdString(ctx, lblV);
+                mi.enabled = GetPropBool(ctx, itemObj, "enabled", true);
+                JS_FreeValue(ctx, idV);
+                JS_FreeValue(ctx, lblV);
+                spec.items.push_back(std::move(mi));
+            }
+            JS_FreeValue(ctx, itemObj);
+        }
+    }
+    JS_FreeValue(ctx, itemsVal);
+
+    const int menuId = engine::ShowPlayerMenu(GetPlayerId(tv), spec);
+    if (menuId > 0 && argc >= 2 && JS_IsFunction(ctx, argv[1])) {
+        RegisterMenuCallback(ctx, menuId, argv[1]);
+    }
+    return JS_NewInt32(ctx, menuId);
+}
+
+JSValue Player_closeMenu(JSContext* /*ctx*/, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
+    engine::ClosePlayerMenu(GetPlayerId(tv));
+    return JS_UNDEFINED;
+}
+
+void InstallPlayerPrototype(JSContext* ctx) {
+    JSValue proto = JS_NewObject(ctx);
+
+    SetGetterSetter(ctx, proto, "id", Player_getId, nullptr);
+    SetGetterSetter(ctx, proto, "connected", Player_getConnected, nullptr);
+    SetGetterSetter(ctx, proto, "alive", Player_getAlive, nullptr);
+    SetGetterSetter(ctx, proto, "bot", Player_getBot, nullptr);
+    SetGetterSetter(ctx, proto, "isBot", Player_getBot, nullptr);
+    SetGetterSetter(ctx, proto, "hltv", Player_getHltv, nullptr);
+    SetGetterSetter(ctx, proto, "name", Player_getName, nullptr);
+    SetGetterSetter(ctx, proto, "authId", Player_getAuthId, nullptr);
+    SetGetterSetter(ctx, proto, "ip", Player_getIp, nullptr);
+    SetGetterSetter(ctx, proto, "userId", Player_getUserId, nullptr);
+
+    SetGetterSetter(ctx, proto, "team", Player_getTeam, Player_setTeamProp);
+    SetGetterSetter(ctx, proto, "health", Player_getHealth, Player_setHealth);
+    SetGetterSetter(ctx, proto, "maxHealth", Player_getMaxHealth, Player_setMaxHealth);
+    SetGetterSetter(ctx, proto, "armor", Player_getArmor, Player_setArmorProp);
+    SetGetterSetter(ctx, proto, "armorType", Player_getArmorType, nullptr);
+    SetGetterSetter(ctx, proto, "frags", Player_getFrags, Player_setFrags);
+    SetGetterSetter(ctx, proto, "deaths", Player_getDeaths, Player_setDeaths);
+    SetGetterSetter(ctx, proto, "account", Player_getAccount, Player_setAccount);
+    SetGetterSetter(ctx, proto, "origin", Player_getOrigin, Player_setOrigin);
+    SetGetterSetter(ctx, proto, "velocity", Player_getVelocity, Player_setVelocity);
+    SetGetterSetter(ctx, proto, "viewAngles", Player_getViewAngles, Player_setViewAngles);
+    SetGetterSetter(ctx, proto, "viewOfs", Player_getViewOfs, nullptr);
+    SetGetterSetter(ctx, proto, "flags", Player_getFlags, Player_setFlags);
+    SetGetterSetter(ctx, proto, "buttons", Player_getButtons, nullptr);
+    SetGetterSetter(ctx, proto, "oldButtons", Player_getOldButtons, nullptr);
+    SetGetterSetter(ctx, proto, "maxSpeed", Player_getMaxSpeed, Player_setMaxSpeed);
+    SetGetterSetter(ctx, proto, "gravity", Player_getGravity, Player_setGravity);
+    SetGetterSetter(ctx, proto, "fov", Player_getFov, Player_setFov);
+    SetGetterSetter(ctx, proto, "activeWeaponId", Player_getActiveWeaponId, nullptr);
+    SetGetterSetter(ctx, proto, "activeWeaponEnt", Player_getActiveWeaponEnt, nullptr);
+
+    SetMethod(ctx, proto, "setTeam", Player_setTeam, 3);
+    SetMethod(ctx, proto, "setArmor", Player_setArmor, 2);
+    SetMethod(ctx, proto, "respawn", Player_respawn, 0);
+    SetMethod(ctx, proto, "resetMaxSpeed", Player_resetMaxSpeed, 0);
+    SetMethod(ctx, proto, "setModel", Player_setModel, 2);
+    SetMethod(ctx, proto, "resetModel", Player_resetModel, 1);
+    SetMethod(ctx, proto, "setViewModel", Player_setViewModel, 1);
+    SetMethod(ctx, proto, "setWeaponModel", Player_setWeaponModel, 1);
+    SetMethod(ctx, proto, "setRendering", Player_setRendering, 4);
+    SetMethod(ctx, proto, "setNightVision", Player_setNightVision, 2);
+    SetMethod(ctx, proto, "giveItem", Player_giveItem, 2);
+    SetMethod(ctx, proto, "removeAllItems", Player_removeAllItems, 1);
+    SetMethod(ctx, proto, "removeItem", Player_removeItem, 1);
+    SetMethod(ctx, proto, "removeSlot", Player_removeSlot, 2);
+    SetMethod(ctx, proto, "dropItem", Player_dropItem, 1);
+    SetMethod(ctx, proto, "hasItem", Player_hasItem, 1);
+    SetMethod(ctx, proto, "getBpAmmo", Player_getBpAmmo, 1);
+    SetMethod(ctx, proto, "setBpAmmo", Player_setBpAmmo, 2);
+    SetMethod(ctx, proto, "applyKnockback", Player_applyKnockback, 4);
+    SetMethod(ctx, proto, "unstuck", Player_unstuck, 0);
+    SetMethod(ctx, proto, "clientCommand", Player_clientCommand, 1);
+    SetMethod(ctx, proto, "chat", Player_chat, 1);
+    SetMethod(ctx, proto, "centerText", Player_centerText, 1);
+    SetMethod(ctx, proto, "consolePrint", Player_consolePrint, 1);
+    SetMethod(ctx, proto, "hud", Player_hud, 2);
+    SetMethod(ctx, proto, "dhud", Player_dhud, 2);
+    SetMethod(ctx, proto, "barTime2", Player_barTime2, 2);
+    SetMethod(ctx, proto, "scenarioIcon", Player_scenarioIcon, 5);
+    SetMethod(ctx, proto, "screenFade", Player_screenFade, 1);
+    SetMethod(ctx, proto, "statusText", Player_statusText, 2);
+    SetMethod(ctx, proto, "showMenu", Player_showMenu, 2);
+    SetMethod(ctx, proto, "closeMenu", Player_closeMenu, 0);
+
+    JS_SetClassProto(ctx, g_playerClassId, proto);
+}
+
+// ============================================================================
+// Entity Prototype Bindings
+// ============================================================================
+
+JSValue Entity_getId(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, GetEntityId(tv)); }
+JSValue Entity_getValid(JSContext* ctx, JSValueConst tv) { return JS_NewBool(ctx, engine::IsValidEntity(GetEntityId(tv))); }
+JSValue Entity_getClassname(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetEntityClassname(GetEntityId(tv)).c_str()); }
+JSValue Entity_getTargetname(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetEntityTargetname(GetEntityId(tv)).c_str()); }
+JSValue Entity_getTarget(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetEntityTarget(GetEntityId(tv)).c_str()); }
+JSValue Entity_getMessage(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetEntityMessage(GetEntityId(tv)).c_str()); }
+
+JSValue Entity_getOrigin(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetEntityOrigin(GetEntityId(tv))); }
+JSValue Entity_setOrigin(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    Vec3 v{};
+    if (ReadVec3Object(ctx, val, v)) engine::SetEntityOrigin(GetEntityId(tv), v);
+    return JS_UNDEFINED;
+}
+
+JSValue Entity_getVelocity(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetEntityVelocity(GetEntityId(tv))); }
+JSValue Entity_setVelocity(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    Vec3 v{};
+    if (ReadVec3Object(ctx, val, v)) engine::SetEntityVelocity(GetEntityId(tv), v);
+    return JS_UNDEFINED;
+}
+
+JSValue Entity_getMins(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetEntityMins(GetEntityId(tv))); }
+JSValue Entity_getMaxs(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetEntityMaxs(GetEntityId(tv))); }
+
+JSValue Entity_getHealth(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetEntityHealth(GetEntityId(tv))); }
+JSValue Entity_setHealth(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetEntityHealth(GetEntityId(tv), static_cast<float>(ToDouble(ctx, val, 0.0)));
+    return JS_UNDEFINED;
+}
+
+JSValue Entity_getMaxHealth(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetEntityHealth(GetEntityId(tv))); }
+JSValue Entity_setMaxHealth(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetEntityMaxHealth(GetEntityId(tv), static_cast<float>(ToDouble(ctx, val, 0.0)));
+    return JS_UNDEFINED;
+}
+
+JSValue Entity_getOwner(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetEntityOwner(GetEntityId(tv))); }
+JSValue Entity_setOwner(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetEntityOwner(GetEntityId(tv), ToInt32(ctx, val, 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Entity_getSolid(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetEntitySolid(GetEntityId(tv))); }
+JSValue Entity_setSolid(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetEntitySolid(GetEntityId(tv), ToInt32(ctx, val, 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Entity_getMoveType(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetEntityMoveType(GetEntityId(tv))); }
+JSValue Entity_setMoveType(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetEntityMoveType(GetEntityId(tv), ToInt32(ctx, val, 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Entity_setBounds(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    Vec3 mins{}, maxs{};
+    if (argc >= 2 && ReadVec3Object(ctx, argv[0], mins) && ReadVec3Object(ctx, argv[1], maxs)) {
+        engine::SetEntityBounds(GetEntityId(tv), mins, maxs);
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue Entity_getIntUser(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int slot = argc >= 1 ? ToInt32(ctx, argv[0], 1) : 1;
+    return JS_NewInt32(ctx, engine::GetEntityIntUser(GetEntityId(tv), slot));
+}
+
+JSValue Entity_setIntUser(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int slot = argc >= 1 ? ToInt32(ctx, argv[0], 1) : 1;
+    const int val = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
+    engine::SetEntityIntUser(GetEntityId(tv), slot, val);
+    return JS_UNDEFINED;
+}
+
+JSValue Entity_setNextThink(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const float t = static_cast<float>(argc >= 1 ? ToDouble(ctx, argv[0], 0.0) : 0.0);
+    engine::SetEntityNextThink(GetEntityId(tv), t);
+    return JS_UNDEFINED;
+}
+
+JSValue Entity_remove(JSContext* /*ctx*/, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
+    engine::RemoveEntity(GetEntityId(tv));
+    return JS_UNDEFINED;
+}
+
+void InstallEntityPrototype(JSContext* ctx) {
+    JSValue proto = JS_NewObject(ctx);
+
+    SetGetterSetter(ctx, proto, "id", Entity_getId, nullptr);
+    SetGetterSetter(ctx, proto, "valid", Entity_getValid, nullptr);
+    SetGetterSetter(ctx, proto, "classname", Entity_getClassname, nullptr);
+    SetGetterSetter(ctx, proto, "targetname", Entity_getTargetname, nullptr);
+    SetGetterSetter(ctx, proto, "target", Entity_getTarget, nullptr);
+    SetGetterSetter(ctx, proto, "message", Entity_getMessage, nullptr);
+    SetGetterSetter(ctx, proto, "origin", Entity_getOrigin, Entity_setOrigin);
+    SetGetterSetter(ctx, proto, "velocity", Entity_getVelocity, Entity_setVelocity);
+    SetGetterSetter(ctx, proto, "mins", Entity_getMins, nullptr);
+    SetGetterSetter(ctx, proto, "maxs", Entity_getMaxs, nullptr);
+    SetGetterSetter(ctx, proto, "health", Entity_getHealth, Entity_setHealth);
+    SetGetterSetter(ctx, proto, "maxHealth", Entity_getMaxHealth, Entity_setMaxHealth);
+    SetGetterSetter(ctx, proto, "owner", Entity_getOwner, Entity_setOwner);
+    SetGetterSetter(ctx, proto, "solid", Entity_getSolid, Entity_setSolid);
+    SetGetterSetter(ctx, proto, "moveType", Entity_getMoveType, Entity_setMoveType);
+
+    SetMethod(ctx, proto, "setBounds", Entity_setBounds, 2);
+    SetMethod(ctx, proto, "getIntUser", Entity_getIntUser, 1);
+    SetMethod(ctx, proto, "setIntUser", Entity_setIntUser, 2);
+    SetMethod(ctx, proto, "setNextThink", Entity_setNextThink, 1);
+    SetMethod(ctx, proto, "remove", Entity_remove, 0);
+
+    JS_SetClassProto(ctx, g_entityClassId, proto);
+}
+
+// ============================================================================
+// Top-level `on`, `off`, `registerCommand`, Timers
+// ============================================================================
+
+JSValue JsUnsubscribe(JSContext* ctx, JSValueConst /*thisVal*/, int /*argc*/, JSValueConst* /*argv*/,
+                      int /*magic*/, JSValue* funcData) {
+    const std::string evName = ToStdString(ctx, funcData[0]);
+    int64_t id = 0;
+    JS_ToInt64(ctx, &id, funcData[1]);
+    RemoveEventListenerById(ctx, evName, static_cast<uint64_t>(id));
+    return JS_UNDEFINED;
+}
+
+JSValue JsOn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv) {
+    if (argc < 2 || !JS_IsFunction(ctx, argv[1])) {
+        return JS_ThrowTypeError(ctx, "reze.on(event, handler) requires a string and a function");
+    }
+    const std::string evName = ToStdString(ctx, argv[0]);
+    const uint64_t id = AddEventListener(ctx, evName, argv[1]);
+
+    JSValue data[2] = {
+        JS_NewString(ctx, evName.c_str()),
+        JS_NewInt64(ctx, static_cast<int64_t>(id))
+    };
+    JSValue unsub = JS_NewCFunctionData(ctx, JsUnsubscribe, 0, 0, 2, data);
+    JS_FreeValue(ctx, data[0]);
+    JS_FreeValue(ctx, data[1]);
+    return unsub;
+}
+
+JSValue JsOff(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv) {
+    if (argc < 2) return JS_FALSE;
+    const std::string evName = ToStdString(ctx, argv[0]);
+    return JS_NewBool(ctx, RemoveEventListenerByFn(ctx, evName, argv[1]));
+}
+
+JSValue JsRegisterCommand(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv) {
+    if (argc < 2 || !JS_IsFunction(ctx, argv[1])) {
+        return JS_ThrowTypeError(ctx, "reze.registerCommand(name, handler) requires a name and a function");
+    }
+    const std::string cmd = ToStdString(ctx, argv[0]);
+    RegisterJsCommand(ctx, cmd, argv[1]);
+    return JS_UNDEFINED;
+}
+
+JSValue JsSetTimeout(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsFunction(ctx, argv[0])) {
+        return JS_ThrowTypeError(ctx, "reze.setTimeout(fn, delayMs) requires a function");
+    }
+    const double delayMs = argc >= 2 ? ToDouble(ctx, argv[1], 0.0) : 0.0;
+    return JS_NewUint32(ctx, AddTimer(ctx, argv[0], delayMs, false));
+}
+
+JSValue JsSetInterval(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsFunction(ctx, argv[0])) {
+        return JS_ThrowTypeError(ctx, "reze.setInterval(fn, intervalMs) requires a function");
+    }
+    const double intervalMs = argc >= 2 ? ToDouble(ctx, argv[1], 100.0) : 100.0;
+    return JS_NewUint32(ctx, AddTimer(ctx, argv[0], intervalMs, true));
+}
+
+JSValue JsClearTimer(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv) {
+    if (argc >= 1) {
+        CancelTimer(ctx, ToUint32(ctx, argv[0], 0));
+    }
+    return JS_UNDEFINED;
+}
+
+// ============================================================================
+// `reze.players`
+// ============================================================================
+
+JSValue Players_all(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    JSValue arr = JS_NewArray(ctx);
+    const int maxP = engine::GetMaxPlayers();
+    uint32_t idx = 0;
+    for (int id = 1; id <= maxP; ++id) {
+        if (engine::IsPlayerConnected(id)) {
+            JS_SetPropertyUint32(ctx, arr, idx++, WrapPlayer(ctx, id));
+        }
+    }
+    return arr;
+}
+
+JSValue Players_alive(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    JSValue arr = JS_NewArray(ctx);
+    const int maxP = engine::GetMaxPlayers();
+    uint32_t idx = 0;
+    for (int id = 1; id <= maxP; ++id) {
+        if (engine::IsPlayerConnected(id) && engine::IsPlayerAlive(id)) {
+            JS_SetPropertyUint32(ctx, arr, idx++, WrapPlayer(ctx, id));
+        }
+    }
+    return arr;
+}
+
+JSValue Players_byId(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const int id = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    if (!engine::IsPlayerValid(id) || !engine::IsPlayerConnected(id)) {
+        return JS_NULL;
+    }
+    return WrapPlayer(ctx, id);
+}
+
+JSValue Players_count(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    const int maxP = engine::GetMaxPlayers();
+    int n = 0;
+    for (int id = 1; id <= maxP; ++id) {
+        if (engine::IsPlayerConnected(id)) ++n;
+    }
+    return JS_NewInt32(ctx, n);
+}
+
+// ============================================================================
+// `reze.entities`
+// ============================================================================
+
+JSValue Entities_byId(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const int ent = argc >= 1 ? ToInt32(ctx, argv[0], -1) : -1;
+    if (!engine::IsValidEntity(ent)) return JS_NULL;
+    return WrapEntity(ctx, ent);
+}
+
+JSValue Entities_create(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const std::string cls = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    const int ent = engine::CreateEntity(cls.c_str());
+    if (ent <= 0) return JS_NULL;
+    return WrapEntity(ctx, ent);
+}
+
+JSValue Entities_createTriggerBox(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 mins{}, maxs{};
+    if (argc < 2 || !ReadVec3Object(ctx, argv[0], mins) || !ReadVec3Object(ctx, argv[1], maxs)) {
+        return JS_NULL;
+    }
+    const std::string tname = argc >= 3 ? ToStdString(ctx, argv[2], "reze_trigger") : "reze_trigger";
+    const int ent = engine::CreateTriggerBox(mins, maxs, tname.c_str());
+    if (ent <= 0) return JS_NULL;
+    return WrapEntity(ctx, ent);
+}
+
+JSValue Entities_findByClass(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    JSValue arr = JS_NewArray(ctx);
+    const std::string cls = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    const auto ents = engine::FindEntitiesByClass(cls.c_str());
+    for (size_t i = 0; i < ents.size(); ++i) {
+        JS_SetPropertyUint32(ctx, arr, static_cast<uint32_t>(i), WrapEntity(ctx, ents[i]));
+    }
+    return arr;
+}
+
+JSValue Entities_findInSphere(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    JSValue arr = JS_NewArray(ctx);
+    Vec3 origin{};
+    if (argc < 2 || !ReadVec3Object(ctx, argv[0], origin)) return arr;
+    const float radius = static_cast<float>(ToDouble(ctx, argv[1], 0.0));
+    const auto ents = engine::FindEntitiesInSphere(origin, radius);
+    for (size_t i = 0; i < ents.size(); ++i) {
+        JS_SetPropertyUint32(ctx, arr, static_cast<uint32_t>(i), WrapEntity(ctx, ents[i]));
+    }
+    return arr;
+}
+
+JSValue Entities_isHullVacant(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 origin{};
+    if (argc < 1 || !ReadVec3Object(ctx, argv[0], origin)) return JS_FALSE;
+    const bool ducked = argc >= 2 ? ToBool(ctx, argv[1], false) : false;
+    const int ignoreEnt = argc >= 3 ? ToInt32(ctx, argv[2], 0) : 0;
+    return JS_NewBool(ctx, engine::IsHullVacant(origin, ducked, ignoreEnt));
+}
+
+JSValue Entities_getWeaponClip(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    return JS_NewInt32(ctx, engine::GetWeaponClip(argc >= 1 ? ToInt32(ctx, argv[0], -1) : -1));
+}
+
+JSValue Entities_setWeaponClip(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) engine::SetWeaponClip(ToInt32(ctx, argv[0], -1), ToInt32(ctx, argv[1], 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Entities_getWeaponMaxBpAmmo(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    return JS_NewInt32(ctx, engine::GetWeaponMaxBpAmmo(argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0));
+}
+
+JSValue Entities_getWeaponIdByName(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const std::string cls = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    return JS_NewInt32(ctx, engine::GetWeaponIdByName(cls.c_str()));
+}
+
+// ============================================================================
+// `reze.server` & `reze.cvar`
+// ============================================================================
+
+JSValue Server_getVersion(JSContext* ctx, JSValueConst /*tv*/) { return JS_NewString(ctx, kNativeVersion); }
+JSValue Server_getMapName(JSContext* ctx, JSValueConst /*tv*/) { return JS_NewString(ctx, engine::GetMapName().c_str()); }
+JSValue Server_getCstrikeDir(JSContext* ctx, JSValueConst /*tv*/) { return JS_NewString(ctx, engine::GetCstrikeDir().c_str()); }
+JSValue Server_getScriptsDir(JSContext* ctx, JSValueConst /*tv*/) { return JS_NewString(ctx, engine::GetNativeScriptsDir().c_str()); }
+JSValue Server_getGameTime(JSContext* ctx, JSValueConst /*tv*/) { return JS_NewFloat64(ctx, engine::GetGameTime()); }
+JSValue Server_getRealTime(JSContext* ctx, JSValueConst /*tv*/) { return JS_NewFloat64(ctx, engine::GetRealTime()); }
+JSValue Server_getMaxPlayers(JSContext* ctx, JSValueConst /*tv*/) { return JS_NewInt32(ctx, engine::GetMaxPlayers()); }
+JSValue Server_getGameStarted(JSContext* ctx, JSValueConst /*tv*/) { return JS_NewBool(ctx, engine::IsGameStarted()); }
+JSValue Server_getFreezePeriod(JSContext* ctx, JSValueConst /*tv*/) { return JS_NewBool(ctx, engine::IsFreezePeriod()); }
+JSValue Server_getRoundElapsed(JSContext* ctx, JSValueConst /*tv*/) { return JS_NewFloat64(ctx, engine::GetRoundElapsed()); }
+
+JSValue Server_getApiVersions(JSContext* ctx, JSValueConst /*tv*/) {
+    int rMaj = 0, rMin = 0, gMaj = 0, gMin = 0;
+    engine::GetApiVersions(rMaj, rMin, gMaj, gMin);
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "rehldsMajor", JS_NewInt32(ctx, rMaj));
+    JS_SetPropertyStr(ctx, obj, "rehldsMinor", JS_NewInt32(ctx, rMin));
+    JS_SetPropertyStr(ctx, obj, "regameMajor", JS_NewInt32(ctx, gMaj));
+    JS_SetPropertyStr(ctx, obj, "regameMinor", JS_NewInt32(ctx, gMin));
+    return obj;
+}
+
+JSValue MakeVmStatsObject(JSContext* ctx) {
+    const vm::VmStats st = vm::GetStats();
+    JSMemoryUsage mem{};
+    JS_ComputeMemoryUsage(JS_GetRuntime(ctx), &mem);
+
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "initialized", JS_NewBool(ctx, st.initialized));
+    JS_SetPropertyStr(ctx, obj, "reloadCount", JS_NewUint32(ctx, st.reloadCount));
+    JS_SetPropertyStr(ctx, obj, "eventsDispatched", JS_NewFloat64(ctx, static_cast<double>(st.eventsDispatched)));
+    JS_SetPropertyStr(ctx, obj, "exceptionsCaught", JS_NewFloat64(ctx, static_cast<double>(st.exceptionsCaught)));
+    JS_SetPropertyStr(ctx, obj, "watchdogTrips", JS_NewFloat64(ctx, static_cast<double>(st.watchdogTrips)));
+    JS_SetPropertyStr(ctx, obj, "lastReloadMs", JS_NewFloat64(ctx, st.lastReloadMs));
+    JS_SetPropertyStr(ctx, obj, "peakEventMs", JS_NewFloat64(ctx, st.peakEventMs));
+    JS_SetPropertyStr(ctx, obj, "activeTimers", JS_NewUint32(ctx, static_cast<uint32_t>(st.activeTimers)));
+    JS_SetPropertyStr(ctx, obj, "scriptsDir", JS_NewString(ctx, st.scriptsDir.c_str()));
+    JS_SetPropertyStr(ctx, obj, "lastError", JS_NewString(ctx, st.lastError.c_str()));
+    JS_SetPropertyStr(ctx, obj, "memoryUsedBytes", JS_NewFloat64(ctx, static_cast<double>(mem.memory_used_size)));
+    JS_SetPropertyStr(ctx, obj, "mallocSize", JS_NewFloat64(ctx, static_cast<double>(mem.malloc_size)));
+    JS_SetPropertyStr(ctx, obj, "qjsVersion", JS_NewString(ctx, JS_GetVersion()));
+    return obj;
+}
+
+JSValue Server_vmStats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    return MakeVmStatsObject(ctx);
+}
+
+JSValue Server_print(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    if (msg.empty() || msg.back() != '\n') msg.push_back('\n');
+    engine::ServerPrint(msg.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Server_command(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const std::string cmd = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    engine::ServerCommand(cmd.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Server_log(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    if (msg.empty() || msg.back() != '\n') msg.push_back('\n');
+    engine::LogInfo(msg.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Server_error(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    if (msg.empty() || msg.back() != '\n') msg.push_back('\n');
+    engine::LogError(msg.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Server_getCvarFloat(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const std::string name = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    return JS_NewFloat64(ctx, engine::GetCvarFloat(name.c_str()));
+}
+
+JSValue Server_getCvarString(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const std::string name = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    return JS_NewString(ctx, engine::GetCvarString(name.c_str()).c_str());
+}
+
+JSValue Server_setCvarFloat(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) {
+        const std::string name = ToStdString(ctx, argv[0]);
+        engine::SetCvarFloat(name.c_str(), static_cast<float>(ToDouble(ctx, argv[1], 0.0)));
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue Server_setCvarString(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) {
+        const std::string name = ToStdString(ctx, argv[0]);
+        const std::string val = ToStdString(ctx, argv[1]);
+        engine::SetCvarString(name.c_str(), val.c_str());
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue Server_endRound(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const auto status = static_cast<WinStatus>(argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0);
+    const int scen = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
+    const float delay = static_cast<float>(argc >= 3 ? ToDouble(ctx, argv[2], 5.0) : 5.0);
+    const std::string msg = argc >= 4 ? ToStdString(ctx, argv[3]) : "";
+    const std::string snd = argc >= 5 ? ToStdString(ctx, argv[4]) : "";
+    return JS_NewBool(ctx, engine::EndRound(status, scen, delay, msg.c_str(), snd.c_str()));
+}
+
+JSValue Server_precacheModel(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const std::string path = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    return JS_NewInt32(ctx, engine::PrecacheModel(path.c_str()));
+}
+
+JSValue Server_precacheSound(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const std::string path = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    return JS_NewInt32(ctx, engine::PrecacheSound(path.c_str()));
+}
+
+JSValue Server_radiusDamage(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 origin{};
+    if (argc < 6 || !ReadVec3Object(ctx, argv[0], origin)) return JS_UNDEFINED;
+    engine::ExecuteRadiusDamage(origin,
+                                ToInt32(ctx, argv[1], 0),
+                                ToInt32(ctx, argv[2], 0),
+                                static_cast<float>(ToDouble(ctx, argv[3], 0.0)),
+                                static_cast<float>(ToDouble(ctx, argv[4], 0.0)),
+                                ToInt32(ctx, argv[5], 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Server_readFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_NULL;
+    std::filesystem::path full;
+    if (!ResolveSafeRelativePath(ToStdString(ctx, argv[0]), full)) return JS_NULL;
+    std::ifstream f(full, std::ios::binary);
+    if (!f.is_open()) return JS_NULL;
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    const std::string content = ss.str();
+    return JS_NewStringLen(ctx, content.c_str(), content.size());
+}
+
+JSValue Server_writeFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 2) return JS_FALSE;
+    std::filesystem::path full;
+    if (!ResolveSafeRelativePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
+    std::error_code ec;
+    std::filesystem::create_directories(full.parent_path(), ec);
+    std::ofstream f(full, std::ios::binary | std::ios::trunc);
+    if (!f.is_open()) return JS_FALSE;
+    const std::string content = ToStdString(ctx, argv[1]);
+    f.write(content.data(), static_cast<std::streamsize>(content.size()));
+    return JS_NewBool(ctx, f.good());
+}
+
+JSValue Server_fileExists(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_FALSE;
+    std::filesystem::path full;
+    if (!ResolveSafeRelativePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
+    std::error_code ec;
+    return JS_NewBool(ctx, std::filesystem::exists(full, ec));
+}
+
+// ============================================================================
+// `reze.hud`, `reze.sound`, `reze.fx`
+// ============================================================================
+
+JSValue Hud_chat(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) engine::SendChat(ToInt32(ctx, argv[0], 0), ToStdString(ctx, argv[1]).c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Hud_centerText(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) engine::SendCenterText(ToInt32(ctx, argv[0], 0), ToStdString(ctx, argv[1]).c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Hud_hud(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 3) {
+        engine::SendHudMessage(ToInt32(ctx, argv[0], 0), ReadHudParams(ctx, argv[1]), ToStdString(ctx, argv[2]).c_str());
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue Hud_dhud(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 3) {
+        engine::SendDhudMessage(ToInt32(ctx, argv[0], 0), ReadDhudParams(ctx, argv[1]), ToStdString(ctx, argv[2]).c_str());
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue Hud_barTime2(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) {
+        const float pct = static_cast<float>(argc >= 3 ? ToDouble(ctx, argv[2], 0.0) : 0.0);
+        engine::SendBarTime2(ToInt32(ctx, argv[0], 0), ToInt32(ctx, argv[1], 0), pct);
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue Hud_scenarioIcon(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 3) {
+        engine::SendScenarioIcon(ToInt32(ctx, argv[0], 0),
+                                 ToBool(ctx, argv[1], false),
+                                 ToStdString(ctx, argv[2]).c_str(),
+                                 argc >= 4 ? ToInt32(ctx, argv[3], 255) : 255,
+                                 argc >= 5 ? ToInt32(ctx, argv[4], 0) : 0,
+                                 argc >= 6 ? ToInt32(ctx, argv[5], 0) : 0);
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue Hud_screenFade(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) engine::SendScreenFade(ToInt32(ctx, argv[0], 0), ReadScreenFadeParams(ctx, argv[1]));
+    return JS_UNDEFINED;
+}
+
+JSValue Hud_statusText(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 3) engine::SendStatusText(ToInt32(ctx, argv[0], 0), ToInt32(ctx, argv[1], 0), ToStdString(ctx, argv[2]).c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Hud_deathMessage(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 4) {
+        engine::SendDeathMessage(ToInt32(ctx, argv[0], 0), ToInt32(ctx, argv[1], 0),
+                                 ToBool(ctx, argv[2], false), ToStdString(ctx, argv[3]).c_str());
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue Sound_emit(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 4) return JS_FALSE;
+    const bool ok = engine::EmitSound(ToInt32(ctx, argv[0], 0),
+                                      ToInt32(ctx, argv[1], 0),
+                                      ToInt32(ctx, argv[2], 0),
+                                      ToStdString(ctx, argv[3]).c_str(),
+                                      static_cast<float>(argc >= 5 ? ToDouble(ctx, argv[4], 1.0) : 1.0),
+                                      static_cast<float>(argc >= 6 ? ToDouble(ctx, argv[5], 0.8) : 0.8),
+                                      argc >= 7 ? ToInt32(ctx, argv[6], 0) : 0,
+                                      argc >= 8 ? ToInt32(ctx, argv[7], 100) : 100);
+    return JS_NewBool(ctx, ok);
+}
+
+JSValue Sound_sendAudio(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) {
+        engine::SendAudio(ToInt32(ctx, argv[0], 0), ToStdString(ctx, argv[1]).c_str(),
+                          argc >= 3 ? ToInt32(ctx, argv[2], 100) : 100);
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue Fx_beamCylinder(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 origin{};
+    if (argc < 3 || !ReadVec3Object(ctx, argv[0], origin)) return JS_UNDEFINED;
+    const float radius = static_cast<float>(ToDouble(ctx, argv[1], 100.0));
+    const int sprite = ToInt32(ctx, argv[2], 0);
+    JSValueConst opts = argc >= 4 ? argv[3] : JS_UNDEFINED;
+
+    ColorRgb color{255, 255, 255};
+    if (JS_IsObject(opts)) {
+        JSValue cVal = JS_GetPropertyStr(ctx, opts, "color");
+        color = ReadColorRgb(ctx, cVal, color);
+        JS_FreeValue(ctx, cVal);
+    }
+
+    engine::SendBeamCylinder(origin, radius, sprite,
+                             GetPropInt(ctx, opts, "startFrame", 0),
+                             GetPropInt(ctx, opts, "frameRate", 10),
+                             GetPropInt(ctx, opts, "lifeTenths", 5),
+                             GetPropInt(ctx, opts, "width", 16),
+                             GetPropInt(ctx, opts, "noise", 0),
+                             color,
+                             GetPropInt(ctx, opts, "brightness", 200),
+                             GetPropInt(ctx, opts, "speed", 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Fx_beamFollow(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 5) return JS_UNDEFINED;
+    engine::SendBeamFollow(ToInt32(ctx, argv[0], 0),
+                           ToInt32(ctx, argv[1], 0),
+                           ToInt32(ctx, argv[2], 10),
+                           ToInt32(ctx, argv[3], 8),
+                           ReadColorRgb(ctx, argv[4]),
+                           argc >= 6 ? ToInt32(ctx, argv[5], 200) : 200);
+    return JS_UNDEFINED;
+}
+
+JSValue Fx_beamPoints(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 start{}, end{};
+    if (argc < 6 || !ReadVec3Object(ctx, argv[0], start) || !ReadVec3Object(ctx, argv[1], end)) {
+        return JS_UNDEFINED;
+    }
+    engine::SendBeamPoints(start, end,
+                           ToInt32(ctx, argv[2], 0),
+                           ToInt32(ctx, argv[3], 10),
+                           ToInt32(ctx, argv[4], 8),
+                           argc >= 8 ? ToInt32(ctx, argv[7], 0) : 0,
+                           ReadColorRgb(ctx, argv[5]),
+                           argc >= 7 ? ToInt32(ctx, argv[6], 200) : 200,
+                           argc >= 9 ? ToInt32(ctx, argv[8], 0) : 0);
+    return JS_UNDEFINED;
+}
+
+JSValue Fx_dlight(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 origin{};
+    if (argc < 4 || !ReadVec3Object(ctx, argv[0], origin)) return JS_UNDEFINED;
+    engine::SendDLight(origin,
+                       ClampByte(ToInt32(ctx, argv[1], 24)),
+                       ReadColorRgb(ctx, argv[2]),
+                       ClampByte(ToInt32(ctx, argv[3], 10)),
+                       ClampByte(argc >= 5 ? ToInt32(ctx, argv[4], 10) : 10));
+    return JS_UNDEFINED;
+}
+
+JSValue Fx_tempSprite(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 origin{};
+    if (argc < 2 || !ReadVec3Object(ctx, argv[0], origin)) return JS_UNDEFINED;
+    engine::SendTempSprite(origin,
+                           ToInt32(ctx, argv[1], 0),
+                           ClampByte(argc >= 3 ? ToInt32(ctx, argv[2], 10) : 10),
+                           ClampByte(argc >= 4 ? ToInt32(ctx, argv[3], 200) : 200));
+    return JS_UNDEFINED;
+}
+
+// ============================================================================
+// `reze.bsp`
+// ============================================================================
+
+JSValue MakeBspEntityObject(JSContext* ctx, const BspEntityInfo& e) {
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "bspIndex", JS_NewInt32(ctx, e.bspIndex));
+    JS_SetPropertyStr(ctx, obj, "classname", JS_NewString(ctx, e.classname.c_str()));
+    JS_SetPropertyStr(ctx, obj, "targetname", JS_NewString(ctx, e.targetname.c_str()));
+    JS_SetPropertyStr(ctx, obj, "target", JS_NewString(ctx, e.target.c_str()));
+    JS_SetPropertyStr(ctx, obj, "message", JS_NewString(ctx, e.message.c_str()));
+    JS_SetPropertyStr(ctx, obj, "model", JS_NewString(ctx, e.model.c_str()));
+    JS_SetPropertyStr(ctx, obj, "spawnflags", JS_NewInt32(ctx, e.spawnflags));
+    JS_SetPropertyStr(ctx, obj, "wait", JS_NewFloat64(ctx, e.wait));
+    JS_SetPropertyStr(ctx, obj, "delay", JS_NewFloat64(ctx, e.delay));
+    JS_SetPropertyStr(ctx, obj, "health", JS_NewFloat64(ctx, e.health));
+    JS_SetPropertyStr(ctx, obj, "origin", MakeVec3Object(ctx, e.origin));
+    JS_SetPropertyStr(ctx, obj, "mins", MakeVec3Object(ctx, e.mins));
+    JS_SetPropertyStr(ctx, obj, "maxs", MakeVec3Object(ctx, e.maxs));
+    JS_SetPropertyStr(ctx, obj, "centroid", MakeVec3Object(ctx, e.centroid));
+    JS_SetPropertyStr(ctx, obj, "hasBrushBounds", JS_NewBool(ctx, e.hasBrushBounds));
+
+    JSValue outputs = JS_NewArray(ctx);
+    for (size_t i = 0; i < e.outputs.size(); ++i) {
+        JSValue link = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, link, "target", JS_NewString(ctx, e.outputs[i].target.c_str()));
+        JS_SetPropertyStr(ctx, link, "delaySec", JS_NewFloat64(ctx, e.outputs[i].delaySec));
+        JS_SetPropertyUint32(ctx, outputs, static_cast<uint32_t>(i), link);
+    }
+    JS_SetPropertyStr(ctx, obj, "outputs", outputs);
+
+    JSValue props = JS_NewObject(ctx);
+    for (const auto& [k, v] : e.props) {
+        JS_SetPropertyStr(ctx, props, k.c_str(), JS_NewString(ctx, v.c_str()));
+    }
+    JS_SetPropertyStr(ctx, obj, "props", props);
+    return obj;
+}
+
+JSValue MakeBspObjectiveObject(JSContext* ctx, const BspObjectiveInfo& o) {
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "bspIndex", JS_NewInt32(ctx, o.bspIndex));
+    JS_SetPropertyStr(ctx, obj, "classname", JS_NewString(ctx, o.classname.c_str()));
+    JS_SetPropertyStr(ctx, obj, "targetname", JS_NewString(ctx, o.targetname.c_str()));
+    JS_SetPropertyStr(ctx, obj, "label", JS_NewString(ctx, o.label.c_str()));
+    JS_SetPropertyStr(ctx, obj, "position", MakeVec3Object(ctx, o.position));
+    JS_SetPropertyStr(ctx, obj, "defendSeconds", JS_NewFloat64(ctx, o.defendSeconds));
+    JS_SetPropertyStr(ctx, obj, "isEscape", JS_NewBool(ctx, o.isEscape));
+    JS_SetPropertyStr(ctx, obj, "order", JS_NewInt32(ctx, o.order));
+    return obj;
+}
+
+JSValue Bsp_getMapData(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    const BspMapData& data = bsp::GetCurrent();
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "mapName", JS_NewString(ctx, data.mapName.c_str()));
+    JS_SetPropertyStr(ctx, obj, "bspPath", JS_NewString(ctx, data.bspPath.c_str()));
+    JS_SetPropertyStr(ctx, obj, "valid", JS_NewBool(ctx, data.valid));
+    JS_SetPropertyStr(ctx, obj, "bspVersion", JS_NewInt32(ctx, data.bspVersion));
+    JS_SetPropertyStr(ctx, obj, "parseTimeMs", JS_NewFloat64(ctx, data.parseTimeMs));
+
+    JSValue ents = JS_NewArray(ctx);
+    for (size_t i = 0; i < data.entities.size(); ++i) {
+        JS_SetPropertyUint32(ctx, ents, static_cast<uint32_t>(i), MakeBspEntityObject(ctx, data.entities[i]));
+    }
+    JS_SetPropertyStr(ctx, obj, "entities", ents);
+
+    JSValue objs = JS_NewArray(ctx);
+    for (size_t i = 0; i < data.objectives.size(); ++i) {
+        JS_SetPropertyUint32(ctx, objs, static_cast<uint32_t>(i), MakeBspObjectiveObject(ctx, data.objectives[i]));
+    }
+    JS_SetPropertyStr(ctx, obj, "objectives", objs);
+    return obj;
+}
+
+JSValue Bsp_getEntities(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const BspMapData& data = bsp::GetCurrent();
+    const std::string filter = (argc >= 1 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0]))
+                                   ? LowerStr(ToStdString(ctx, argv[0]))
+                                   : "";
+    JSValue arr = JS_NewArray(ctx);
+    uint32_t idx = 0;
+    for (const auto& e : data.entities) {
+        if (!filter.empty() && LowerStr(e.classname) != filter) continue;
+        JS_SetPropertyUint32(ctx, arr, idx++, MakeBspEntityObject(ctx, e));
+    }
+    return arr;
+}
+
+JSValue Bsp_getObjectives(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    const BspMapData& data = bsp::GetCurrent();
+    JSValue arr = JS_NewArray(ctx);
+    for (size_t i = 0; i < data.objectives.size(); ++i) {
+        JS_SetPropertyUint32(ctx, arr, static_cast<uint32_t>(i), MakeBspObjectiveObject(ctx, data.objectives[i]));
+    }
+    return arr;
+}
+
+// ============================================================================
+// `reze.hide`, `reze.semiclip`, `reze.physics`, `reze.telemetry`
+// ============================================================================
+
+HideMode ParseHideMode(JSContext* ctx, JSValueConst val) {
+    if (JS_IsNumber(val)) {
+        const int n = ToInt32(ctx, val, 0);
+        if (n == 1) return HideMode::Teammates;
+        if (n == 2) return HideMode::Distance;
+        return HideMode::Off;
+    }
+    const std::string s = LowerStr(ToStdString(ctx, val, "off"));
+    if (s == "teammates" || s == "all") return HideMode::Teammates;
+    if (s == "distance" || s == "nearby") return HideMode::Distance;
+    return HideMode::Off;
+}
+
+const char* HideModeToStr(HideMode m) {
+    switch (m) {
+        case HideMode::Teammates: return "teammates";
+        case HideMode::Distance: return "distance";
+        default: return "off";
+    }
+}
+
+SemiclipMode ParseSemiclipMode(JSContext* ctx, JSValueConst val) {
+    if (JS_IsNumber(val)) {
+        const int n = ToInt32(ctx, val, 0);
+        if (n == 1) return SemiclipMode::HumansOnly;
+        if (n == 2) return SemiclipMode::AllTeammates;
+        return SemiclipMode::Off;
+    }
+    const std::string s = LowerStr(ToStdString(ctx, val, "off"));
+    if (s == "humans" || s == "humans_only") return SemiclipMode::HumansOnly;
+    if (s == "all" || s == "all_teammates") return SemiclipMode::AllTeammates;
+    return SemiclipMode::Off;
+}
+
+const char* SemiclipModeToStr(SemiclipMode m) {
+    switch (m) {
+        case SemiclipMode::HumansOnly: return "humans";
+        case SemiclipMode::AllTeammates: return "all";
+        default: return "off";
+    }
+}
+
+JSValue Hide_setMode(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) {
+        const int id = ToInt32(ctx, argv[0], 0);
+        const HideMode mode = ParseHideMode(ctx, argv[1]);
+        const float radius = static_cast<float>(argc >= 3 ? ToDouble(ctx, argv[2], 0.0) : 0.0);
+        engine::SetPlayerHideMode(id, mode, radius);
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue Hide_getMode(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const int id = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    float radius = 0.0f;
+    const HideMode mode = engine::GetPlayerHideMode(id, &radius);
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "mode", JS_NewString(ctx, HideModeToStr(mode)));
+    JS_SetPropertyStr(ctx, obj, "radius", JS_NewFloat64(ctx, radius));
+    return obj;
+}
+
+JSValue Hide_setMask(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) engine::SetPlayerHideMask(ToInt32(ctx, argv[0], 0), ToUint32(ctx, argv[1], 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Hide_getMask(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    return JS_NewUint32(ctx, engine::GetPlayerHideMask(argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0));
+}
+
+JSValue Hide_refresh(JSContext* /*ctx*/, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    engine::RefreshHideMasks();
+    return JS_UNDEFINED;
+}
+
+JSValue Semiclip_setMode(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 1) engine::SetSemiclipMode(ParseSemiclipMode(ctx, argv[0]));
+    return JS_UNDEFINED;
+}
+
+JSValue Semiclip_getMode(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    return JS_NewString(ctx, SemiclipModeToStr(engine::GetSemiclipMode()));
+}
+
+JSValue Semiclip_setPlayerTeam(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) engine::SetSemiclipTeam(ToInt32(ctx, argv[0], 0), ToInt32(ctx, argv[1], 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Physics_setFastBhop(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 1) engine::SetFastBhopEnabled(ToBool(ctx, argv[0], false));
+    return JS_UNDEFINED;
+}
+
+JSValue Physics_isFastBhop(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    return JS_NewBool(ctx, engine::IsFastBhopEnabled());
+}
+
+JSValue Physics_setDoubleJump(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const bool enabled = argc >= 1 ? ToBool(ctx, argv[0], false) : false;
+    const float boostZ = static_cast<float>(argc >= 2 ? ToDouble(ctx, argv[1], 275.0) : 275.0);
+    const uint32_t mask = argc >= 3 ? ToUint32(ctx, argv[2], 0xFFFFFFFFu) : 0xFFFFFFFFu;
+    engine::SetDoubleJumpPolicy(enabled, boostZ, mask);
+    return JS_UNDEFINED;
+}
+
+JSValue Telemetry_configure(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 3) {
+        const bool enabled = ToBool(ctx, argv[0], false);
+        const std::string host = ToStdString(ctx, argv[1], "127.0.0.1");
+        const uint16_t port = static_cast<uint16_t>(ToUint32(ctx, argv[2], 27098));
+        engine::ConfigureTelemetry(enabled, host.c_str(), port);
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue Telemetry_emit(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 2) return JS_FALSE;
+    JSValue envelope = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, envelope, "topic", JS_DupValue(ctx, argv[0]));
+    JS_SetPropertyStr(ctx, envelope, "payload", JS_DupValue(ctx, argv[1]));
+    JSValue jsonVal = JS_JSONStringify(ctx, envelope, JS_UNDEFINED, JS_UNDEFINED);
+    JS_FreeValue(ctx, envelope);
+    if (JS_IsException(jsonVal) || !JS_IsString(jsonVal)) {
+        JS_FreeValue(ctx, jsonVal);
+        return JS_FALSE;
+    }
+    size_t len = 0;
+    const char* raw = JS_ToCStringLen(ctx, &len, jsonVal);
+    const bool ok = raw ? engine::SendTelemetryPacket(raw, len) : false;
+    if (raw) JS_FreeCString(ctx, raw);
+    JS_FreeValue(ctx, jsonVal);
+    return JS_NewBool(ctx, ok);
+}
+
+// ============================================================================
+// `reze.state`, `reze.storage`, `reze.perf`, `reze.vec`
+// ============================================================================
+
+JSValue State_get(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_UNDEFINED;
+    bool found = false;
+    const std::string raw = StateGetJson(ToStdString(ctx, argv[0]), found);
+    if (!found) return JS_UNDEFINED;
+    JSValue parsed = JS_ParseJSON(ctx, raw.c_str(), raw.size(), "reze.state");
+    if (JS_IsException(parsed)) {
+        JSValue exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return JS_UNDEFINED;
+    }
+    return parsed;
+}
+
+JSValue State_set(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 2) return JS_UNDEFINED;
+    const std::string key = ToStdString(ctx, argv[0]);
+    if (JS_IsUndefined(argv[1])) {
+        StateDelete(key);
+        return JS_UNDEFINED;
+    }
+    JSValue jsonVal = JS_JSONStringify(ctx, argv[1], JS_UNDEFINED, JS_UNDEFINED);
+    if (!JS_IsException(jsonVal) && JS_IsString(jsonVal)) {
+        const char* raw = JS_ToCString(ctx, jsonVal);
+        if (raw) {
+            StateSetJson(key, raw);
+            JS_FreeCString(ctx, raw);
+        }
+    }
+    JS_FreeValue(ctx, jsonVal);
+    return JS_UNDEFINED;
+}
+
+JSValue State_del(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    return JS_NewBool(ctx, argc >= 1 && StateDelete(ToStdString(ctx, argv[0])));
+}
+
+JSValue State_has(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    return JS_NewBool(ctx, argc >= 1 && StateHas(ToStdString(ctx, argv[0])));
+}
+
+JSValue State_clear(JSContext* /*ctx*/, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    StateClear();
+    return JS_UNDEFINED;
+}
+
+JSValue Storage_load(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 2) return JS_NULL;
+    bool found = false;
+    const std::string raw = StorageLoadJson(ToStdString(ctx, argv[0]), ToStdString(ctx, argv[1]), found);
+    if (!found) return JS_NULL;
+    JSValue parsed = JS_ParseJSON(ctx, raw.c_str(), raw.size(), "reze.storage");
+    if (JS_IsException(parsed)) {
+        JSValue exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return JS_NULL;
+    }
+    return parsed;
+}
+
+JSValue Storage_save(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 3) return JS_FALSE;
+    const std::string ns = ToStdString(ctx, argv[0]);
+    const std::string key = ToStdString(ctx, argv[1]);
+    JSValue jsonVal = JS_JSONStringify(ctx, argv[2], JS_UNDEFINED, JS_UNDEFINED);
+    bool ok = false;
+    if (!JS_IsException(jsonVal) && JS_IsString(jsonVal)) {
+        const char* raw = JS_ToCString(ctx, jsonVal);
+        if (raw) {
+            ok = StorageSaveJson(ns, key, raw);
+            JS_FreeCString(ctx, raw);
+        }
+    }
+    JS_FreeValue(ctx, jsonVal);
+    return JS_NewBool(ctx, ok);
+}
+
+JSValue Storage_remove(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 2) return JS_FALSE;
+    return JS_NewBool(ctx, StorageRemove(ToStdString(ctx, argv[0]), ToStdString(ctx, argv[1])));
+}
+
+JSValue Perf_nowMs(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    return JS_NewFloat64(ctx, PerfNowMs());
+}
+
+JSValue Perf_begin(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    return JS_NewInt32(ctx, PerfBegin(argc >= 1 ? ToStdString(ctx, argv[0], "sample") : "sample"));
+}
+
+JSValue Perf_end(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    return JS_NewFloat64(ctx, PerfEnd(argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0));
+}
+
+JSValue Perf_snapshot(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    const auto snap = PerfSnapshot();
+    JSValue obj = JS_NewObject(ctx);
+    for (const auto& [label, e] : snap) {
+        JSValue item = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, item, "calls", JS_NewFloat64(ctx, static_cast<double>(e.calls)));
+        JS_SetPropertyStr(ctx, item, "avgMs", JS_NewFloat64(ctx, e.calls > 0 ? (e.totalMs / static_cast<double>(e.calls)) : 0.0));
+        JS_SetPropertyStr(ctx, item, "maxMs", JS_NewFloat64(ctx, e.maxMs));
+        JS_SetPropertyStr(ctx, obj, label.c_str(), item);
+    }
+    return obj;
+}
+
+JSValue Vec_add(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 a{}, b{};
+    if (argc >= 2) { ReadVec3Object(ctx, argv[0], a); ReadVec3Object(ctx, argv[1], b); }
+    return MakeVec3Object(ctx, a + b);
+}
+
+JSValue Vec_sub(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 a{}, b{};
+    if (argc >= 2) { ReadVec3Object(ctx, argv[0], a); ReadVec3Object(ctx, argv[1], b); }
+    return MakeVec3Object(ctx, a - b);
+}
+
+JSValue Vec_scale(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 a{};
+    if (argc >= 1) ReadVec3Object(ctx, argv[0], a);
+    const float s = static_cast<float>(argc >= 2 ? ToDouble(ctx, argv[1], 1.0) : 1.0);
+    return MakeVec3Object(ctx, a * s);
+}
+
+JSValue Vec_dot(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 a{}, b{};
+    if (argc >= 2) { ReadVec3Object(ctx, argv[0], a); ReadVec3Object(ctx, argv[1], b); }
+    return JS_NewFloat64(ctx, a.dot(b));
+}
+
+JSValue Vec_length(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 a{};
+    if (argc >= 1) ReadVec3Object(ctx, argv[0], a);
+    return JS_NewFloat64(ctx, a.length());
+}
+
+JSValue Vec_length2D(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 a{};
+    if (argc >= 1) ReadVec3Object(ctx, argv[0], a);
+    return JS_NewFloat64(ctx, a.length2D());
+}
+
+JSValue Vec_distance(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 a{}, b{};
+    if (argc >= 2) { ReadVec3Object(ctx, argv[0], a); ReadVec3Object(ctx, argv[1], b); }
+    return JS_NewFloat64(ctx, a.distTo(b));
+}
+
+JSValue Vec_normalize(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 a{};
+    if (argc >= 1) ReadVec3Object(ctx, argv[0], a);
+    return MakeVec3Object(ctx, a.normalized());
+}
+
+// ============================================================================
+// Built-in "reze" ES Module Initialization
+// ============================================================================
+
+constexpr const char* kRezeExports[] = {
+    "on", "off", "registerCommand", "registerServerCommand",
+    "setTimeout", "setInterval", "clearTimer",
+    "CsTeam", "ArmorType", "GiveType", "WinStatus", "GrenadeSlot",
+    "players", "entities", "server", "cvar", "hud", "sound", "fx",
+    "bsp", "hide", "semiclip", "physics", "telemetry",
+    "state", "storage", "perf", "vec"
+};
+
+int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
+    InstallPlayerPrototype(ctx);
+    InstallEntityPrototype(ctx);
+
+    JS_SetModuleExport(ctx, m, "on", JS_NewCFunction(ctx, JsOn, "on", 2));
+    JS_SetModuleExport(ctx, m, "off", JS_NewCFunction(ctx, JsOff, "off", 2));
+    JS_SetModuleExport(ctx, m, "registerCommand", JS_NewCFunction(ctx, JsRegisterCommand, "registerCommand", 2));
+    JS_SetModuleExport(ctx, m, "registerServerCommand", JS_NewCFunction(ctx, JsRegisterCommand, "registerServerCommand", 2));
+    JS_SetModuleExport(ctx, m, "setTimeout", JS_NewCFunction(ctx, JsSetTimeout, "setTimeout", 2));
+    JS_SetModuleExport(ctx, m, "setInterval", JS_NewCFunction(ctx, JsSetInterval, "setInterval", 2));
+    JS_SetModuleExport(ctx, m, "clearTimer", JS_NewCFunction(ctx, JsClearTimer, "clearTimer", 1));
+
+    // Enum objects
+    JSValue csTeam = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, csTeam, "Unassigned", JS_NewInt32(ctx, 0));
+    JS_SetPropertyStr(ctx, csTeam, "Terrorist", JS_NewInt32(ctx, 1));
+    JS_SetPropertyStr(ctx, csTeam, "CT", JS_NewInt32(ctx, 2));
+    JS_SetPropertyStr(ctx, csTeam, "Spectator", JS_NewInt32(ctx, 3));
+    JS_SetModuleExport(ctx, m, "CsTeam", csTeam);
+
+    JSValue armorType = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, armorType, "None", JS_NewInt32(ctx, 0));
+    JS_SetPropertyStr(ctx, armorType, "Kevlar", JS_NewInt32(ctx, 1));
+    JS_SetPropertyStr(ctx, armorType, "VestHelm", JS_NewInt32(ctx, 2));
+    JS_SetModuleExport(ctx, m, "ArmorType", armorType);
+
+    JSValue giveType = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, giveType, "Append", JS_NewInt32(ctx, 0));
+    JS_SetPropertyStr(ctx, giveType, "Replace", JS_NewInt32(ctx, 1));
+    JS_SetPropertyStr(ctx, giveType, "DropAndReplace", JS_NewInt32(ctx, 2));
+    JS_SetModuleExport(ctx, m, "GiveType", giveType);
+
+    JSValue winStatus = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, winStatus, "None", JS_NewInt32(ctx, 0));
+    JS_SetPropertyStr(ctx, winStatus, "CTs", JS_NewInt32(ctx, 1));
+    JS_SetPropertyStr(ctx, winStatus, "Terrorists", JS_NewInt32(ctx, 2));
+    JS_SetPropertyStr(ctx, winStatus, "Draw", JS_NewInt32(ctx, 3));
+    JS_SetModuleExport(ctx, m, "WinStatus", winStatus);
+
+    JSValue grenadeSlot = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, grenadeSlot, "HE", JS_NewInt32(ctx, 0));
+    JS_SetPropertyStr(ctx, grenadeSlot, "Flash", JS_NewInt32(ctx, 1));
+    JS_SetPropertyStr(ctx, grenadeSlot, "Smoke", JS_NewInt32(ctx, 2));
+    JS_SetModuleExport(ctx, m, "GrenadeSlot", grenadeSlot);
+
+    // players
+    JSValue players = JS_NewObject(ctx);
+    SetMethod(ctx, players, "all", Players_all, 0);
+    SetMethod(ctx, players, "alive", Players_alive, 0);
+    SetMethod(ctx, players, "byId", Players_byId, 1);
+    SetMethod(ctx, players, "count", Players_count, 0);
+    JS_SetModuleExport(ctx, m, "players", players);
+
+    // entities
+    JSValue entities = JS_NewObject(ctx);
+    SetMethod(ctx, entities, "byId", Entities_byId, 1);
+    SetMethod(ctx, entities, "create", Entities_create, 1);
+    SetMethod(ctx, entities, "createTriggerBox", Entities_createTriggerBox, 3);
+    SetMethod(ctx, entities, "findByClass", Entities_findByClass, 1);
+    SetMethod(ctx, entities, "findInSphere", Entities_findInSphere, 2);
+    SetMethod(ctx, entities, "isHullVacant", Entities_isHullVacant, 3);
+    SetMethod(ctx, entities, "getWeaponClip", Entities_getWeaponClip, 1);
+    SetMethod(ctx, entities, "setWeaponClip", Entities_setWeaponClip, 2);
+    SetMethod(ctx, entities, "getWeaponMaxBpAmmo", Entities_getWeaponMaxBpAmmo, 1);
+    SetMethod(ctx, entities, "getWeaponIdByName", Entities_getWeaponIdByName, 1);
+    JS_SetModuleExport(ctx, m, "entities", entities);
+
+    // server
+    JSValue server = JS_NewObject(ctx);
+    SetGetterSetter(ctx, server, "version", Server_getVersion, nullptr);
+    SetGetterSetter(ctx, server, "mapName", Server_getMapName, nullptr);
+    SetGetterSetter(ctx, server, "cstrikeDir", Server_getCstrikeDir, nullptr);
+    SetGetterSetter(ctx, server, "scriptsDir", Server_getScriptsDir, nullptr);
+    SetGetterSetter(ctx, server, "gameTime", Server_getGameTime, nullptr);
+    SetGetterSetter(ctx, server, "realTime", Server_getRealTime, nullptr);
+    SetGetterSetter(ctx, server, "maxPlayers", Server_getMaxPlayers, nullptr);
+    SetGetterSetter(ctx, server, "gameStarted", Server_getGameStarted, nullptr);
+    SetGetterSetter(ctx, server, "freezePeriod", Server_getFreezePeriod, nullptr);
+    SetGetterSetter(ctx, server, "roundElapsed", Server_getRoundElapsed, nullptr);
+    SetGetterSetter(ctx, server, "apiVersions", Server_getApiVersions, nullptr);
+    SetMethod(ctx, server, "print", Server_print, 1);
+    SetMethod(ctx, server, "command", Server_command, 1);
+    SetMethod(ctx, server, "log", Server_log, 1);
+    SetMethod(ctx, server, "error", Server_error, 1);
+    SetMethod(ctx, server, "getCvarFloat", Server_getCvarFloat, 1);
+    SetMethod(ctx, server, "getCvarString", Server_getCvarString, 1);
+    SetMethod(ctx, server, "setCvarFloat", Server_setCvarFloat, 2);
+    SetMethod(ctx, server, "setCvarString", Server_setCvarString, 2);
+    SetMethod(ctx, server, "endRound", Server_endRound, 5);
+    SetMethod(ctx, server, "precacheModel", Server_precacheModel, 1);
+    SetMethod(ctx, server, "precacheSound", Server_precacheSound, 1);
+    SetMethod(ctx, server, "radiusDamage", Server_radiusDamage, 6);
+    SetMethod(ctx, server, "readFile", Server_readFile, 1);
+    SetMethod(ctx, server, "writeFile", Server_writeFile, 2);
+    SetMethod(ctx, server, "fileExists", Server_fileExists, 1);
+    SetMethod(ctx, server, "vmStats", Server_vmStats, 0);
+    JS_SetModuleExport(ctx, m, "server", server);
+
+    // cvar convenience alias
+    JSValue cvar = JS_NewObject(ctx);
+    SetMethod(ctx, cvar, "getFloat", Server_getCvarFloat, 1);
+    SetMethod(ctx, cvar, "getString", Server_getCvarString, 1);
+    SetMethod(ctx, cvar, "setFloat", Server_setCvarFloat, 2);
+    SetMethod(ctx, cvar, "setString", Server_setCvarString, 2);
+    JS_SetModuleExport(ctx, m, "cvar", cvar);
+
+    // hud
+    JSValue hud = JS_NewObject(ctx);
+    SetMethod(ctx, hud, "chat", Hud_chat, 2);
+    SetMethod(ctx, hud, "centerText", Hud_centerText, 2);
+    SetMethod(ctx, hud, "hud", Hud_hud, 3);
+    SetMethod(ctx, hud, "dhud", Hud_dhud, 3);
+    SetMethod(ctx, hud, "barTime2", Hud_barTime2, 3);
+    SetMethod(ctx, hud, "scenarioIcon", Hud_scenarioIcon, 6);
+    SetMethod(ctx, hud, "screenFade", Hud_screenFade, 2);
+    SetMethod(ctx, hud, "statusText", Hud_statusText, 3);
+    SetMethod(ctx, hud, "deathMessage", Hud_deathMessage, 4);
+    JS_SetModuleExport(ctx, m, "hud", hud);
+
+    // sound
+    JSValue sound = JS_NewObject(ctx);
+    SetMethod(ctx, sound, "emit", Sound_emit, 8);
+    SetMethod(ctx, sound, "sendAudio", Sound_sendAudio, 3);
+    JS_SetModuleExport(ctx, m, "sound", sound);
+
+    // fx
+    JSValue fx = JS_NewObject(ctx);
+    SetMethod(ctx, fx, "beamCylinder", Fx_beamCylinder, 4);
+    SetMethod(ctx, fx, "beamFollow", Fx_beamFollow, 6);
+    SetMethod(ctx, fx, "beamPoints", Fx_beamPoints, 9);
+    SetMethod(ctx, fx, "dlight", Fx_dlight, 5);
+    SetMethod(ctx, fx, "tempSprite", Fx_tempSprite, 4);
+    JS_SetModuleExport(ctx, m, "fx", fx);
+
+    // bsp
+    JSValue bspObj = JS_NewObject(ctx);
+    SetMethod(ctx, bspObj, "getMapData", Bsp_getMapData, 0);
+    SetMethod(ctx, bspObj, "getEntities", Bsp_getEntities, 1);
+    SetMethod(ctx, bspObj, "getObjectives", Bsp_getObjectives, 0);
+    JS_SetModuleExport(ctx, m, "bsp", bspObj);
+
+    // hide
+    JSValue hideObj = JS_NewObject(ctx);
+    SetMethod(ctx, hideObj, "setMode", Hide_setMode, 3);
+    SetMethod(ctx, hideObj, "getMode", Hide_getMode, 1);
+    SetMethod(ctx, hideObj, "setPlayerMode", Hide_setMode, 3);
+    SetMethod(ctx, hideObj, "getPlayerMode", Hide_getMode, 1);
+    SetMethod(ctx, hideObj, "setMask", Hide_setMask, 2);
+    SetMethod(ctx, hideObj, "getMask", Hide_getMask, 1);
+    SetMethod(ctx, hideObj, "refresh", Hide_refresh, 0);
+    JS_SetModuleExport(ctx, m, "hide", hideObj);
+
+    // semiclip
+    JSValue semiclipObj = JS_NewObject(ctx);
+    SetMethod(ctx, semiclipObj, "setMode", Semiclip_setMode, 1);
+    SetMethod(ctx, semiclipObj, "getMode", Semiclip_getMode, 0);
+    SetMethod(ctx, semiclipObj, "setPlayerTeam", Semiclip_setPlayerTeam, 2);
+    JS_SetModuleExport(ctx, m, "semiclip", semiclipObj);
+
+    // physics
+    JSValue physicsObj = JS_NewObject(ctx);
+    SetMethod(ctx, physicsObj, "setFastBhop", Physics_setFastBhop, 1);
+    SetMethod(ctx, physicsObj, "isFastBhop", Physics_isFastBhop, 0);
+    SetMethod(ctx, physicsObj, "setDoubleJump", Physics_setDoubleJump, 3);
+    JS_SetModuleExport(ctx, m, "physics", physicsObj);
+
+    // telemetry
+    JSValue telemetryObj = JS_NewObject(ctx);
+    SetMethod(ctx, telemetryObj, "configure", Telemetry_configure, 3);
+    SetMethod(ctx, telemetryObj, "emit", Telemetry_emit, 2);
+    JS_SetModuleExport(ctx, m, "telemetry", telemetryObj);
+
+    // state
+    JSValue stateObj = JS_NewObject(ctx);
+    SetMethod(ctx, stateObj, "get", State_get, 1);
+    SetMethod(ctx, stateObj, "set", State_set, 2);
+    SetMethod(ctx, stateObj, "del", State_del, 1);
+    SetMethod(ctx, stateObj, "has", State_has, 1);
+    SetMethod(ctx, stateObj, "clear", State_clear, 0);
+    JS_SetModuleExport(ctx, m, "state", stateObj);
+
+    // storage
+    JSValue storageObj = JS_NewObject(ctx);
+    SetMethod(ctx, storageObj, "load", Storage_load, 2);
+    SetMethod(ctx, storageObj, "save", Storage_save, 3);
+    SetMethod(ctx, storageObj, "remove", Storage_remove, 2);
+    SetMethod(ctx, storageObj, "get", Storage_load, 2);
+    SetMethod(ctx, storageObj, "set", Storage_save, 3);
+    SetMethod(ctx, storageObj, "del", Storage_remove, 2);
+    JS_SetModuleExport(ctx, m, "storage", storageObj);
+
+    // perf
+    JSValue perfObj = JS_NewObject(ctx);
+    SetMethod(ctx, perfObj, "nowMs", Perf_nowMs, 0);
+    SetMethod(ctx, perfObj, "begin", Perf_begin, 1);
+    SetMethod(ctx, perfObj, "end", Perf_end, 1);
+    SetMethod(ctx, perfObj, "snapshot", Perf_snapshot, 0);
+    SetMethod(ctx, perfObj, "vmStats", Server_vmStats, 0);
+    JS_SetModuleExport(ctx, m, "perf", perfObj);
+
+    // vec
+    JSValue vecObj = JS_NewObject(ctx);
+    SetMethod(ctx, vecObj, "add", Vec_add, 2);
+    SetMethod(ctx, vecObj, "sub", Vec_sub, 2);
+    SetMethod(ctx, vecObj, "scale", Vec_scale, 2);
+    SetMethod(ctx, vecObj, "dot", Vec_dot, 2);
+    SetMethod(ctx, vecObj, "length", Vec_length, 1);
+    SetMethod(ctx, vecObj, "length2D", Vec_length2D, 1);
+    SetMethod(ctx, vecObj, "distance", Vec_distance, 2);
+    SetMethod(ctx, vecObj, "normalize", Vec_normalize, 1);
+    JS_SetModuleExport(ctx, m, "vec", vecObj);
+
+    return 0;
+}
+
+} // namespace
+
+void RegisterPlayerAndEntityClasses(JSRuntime* rt) {
+    if (g_playerClassId == 0) {
+        JS_NewClassID(rt, &g_playerClassId);
+    }
+    if (g_entityClassId == 0) {
+        JS_NewClassID(rt, &g_entityClassId);
+    }
+
+    JSClassDef playerDef{};
+    playerDef.class_name = "Player";
+    JS_NewClass(rt, g_playerClassId, &playerDef);
+
+    JSClassDef entityDef{};
+    entityDef.class_name = "Entity";
+    JS_NewClass(rt, g_entityClassId, &entityDef);
+}
+
+JSModuleDef* RegisterRezeModule(JSContext* ctx, const char* moduleName) {
+    JSModuleDef* m = JS_NewCModule(ctx, moduleName, InitRezeModule);
+    if (!m) return nullptr;
+    for (const char* name : kRezeExports) {
+        if (JS_AddModuleExport(ctx, m, name) < 0) {
+            return nullptr;
+        }
+    }
+    return m;
+}
+
+JSValue WrapPlayer(JSContext* ctx, int playerId) {
+    JSValue obj = JS_NewObjectClass(ctx, g_playerClassId);
+    if (!JS_IsException(obj)) {
+        JS_SetOpaque(obj, reinterpret_cast<void*>(static_cast<intptr_t>(playerId)));
+    }
+    return obj;
+}
+
+JSValue WrapEntity(JSContext* ctx, int entId) {
+    JSValue obj = JS_NewObjectClass(ctx, g_entityClassId);
+    if (!JS_IsException(obj)) {
+        JS_SetOpaque(obj, reinterpret_cast<void*>(static_cast<intptr_t>(entId)));
+    }
+    return obj;
+}
+
+JSValue MakeVec3Object(JSContext* ctx, const Vec3& v) {
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "x", JS_NewFloat64(ctx, v.x));
+    JS_SetPropertyStr(ctx, obj, "y", JS_NewFloat64(ctx, v.y));
+    JS_SetPropertyStr(ctx, obj, "z", JS_NewFloat64(ctx, v.z));
+    return obj;
+}
+
+bool ReadVec3Object(JSContext* ctx, JSValueConst val, Vec3& out) {
+    if (!JS_IsObject(val)) return false;
+    out.x = static_cast<float>(GetPropDouble(ctx, val, "x", 0.0));
+    out.y = static_cast<float>(GetPropDouble(ctx, val, "y", 0.0));
+    out.z = static_cast<float>(GetPropDouble(ctx, val, "z", 0.0));
+    return true;
+}
+
+} // namespace reze::vm_internal

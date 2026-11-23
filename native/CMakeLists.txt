@@ -1,0 +1,110 @@
+cmake_minimum_required(VERSION 3.18)
+project(reze_native LANGUAGES C CXX)
+
+# Resolve SDK root (passed by scripts/build-native.sh as -DREZE_SDK_DIR=...)
+if(NOT DEFINED REZE_SDK_DIR OR REZE_SDK_DIR STREQUAL "")
+    if(DEFINED SDK_DIR AND NOT SDK_DIR STREQUAL "")
+        set(REZE_SDK_DIR "${SDK_DIR}")
+    else()
+        get_filename_component(REZE_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../sdk" ABSOLUTE)
+    endif()
+endif()
+
+message(STATUS "ReZE Native SDK dir: ${REZE_SDK_DIR}")
+
+set(QJS_DIR "${REZE_SDK_DIR}/quickjs-ng")
+set(METAMOD_DIR "${REZE_SDK_DIR}/metamod-r")
+set(REHLDS_DIR "${REZE_SDK_DIR}/rehlds")
+set(REGAME_DIR "${REZE_SDK_DIR}/regamedll")
+
+# ---------------------------------------------------------------------------
+# Static 32-bit C11 QuickJS-ng library
+# ---------------------------------------------------------------------------
+add_library(quickjs_ng STATIC
+    "${QJS_DIR}/dtoa.c"
+    "${QJS_DIR}/libregexp.c"
+    "${QJS_DIR}/libunicode.c"
+    "${QJS_DIR}/quickjs.c"
+)
+
+target_include_directories(quickjs_ng PUBLIC "${QJS_DIR}")
+target_compile_options(quickjs_ng PRIVATE
+    -m32
+    -fPIC
+    -std=c11
+    -O2
+    -D_GNU_SOURCE
+    -Wno-unused-parameter
+    -Wno-sign-compare
+    -Wno-missing-field-initializers
+    -Wno-implicit-fallthrough
+)
+
+# ---------------------------------------------------------------------------
+# ReZE Native v2 Metamod-R Shared Library (reze_mm_i386.so)
+# ---------------------------------------------------------------------------
+add_library(reze_mm_i386 SHARED
+    src/plugin.cpp
+    src/reapi_bridge.cpp
+    src/bsp_parser.cpp
+    src/js_host.cpp
+    src/js_bindings.cpp
+)
+
+set_target_properties(reze_mm_i386 PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "reze_mm_i386"
+    SUFFIX ".so"
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+)
+
+target_include_directories(reze_mm_i386 PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+
+# Isolate ReHLDS headers (plugin.cpp) from ReGameDLL headers (reapi_bridge.cpp)
+# because both SDKs ship distinct hookchains.h templates. Use -isystem for
+# third-party SDK dirs so external headers don't pollute -Wall -Wextra.
+set_source_files_properties(src/plugin.cpp PROPERTIES
+    COMPILE_OPTIONS
+        "-isystem;${METAMOD_DIR};-isystem;${REHLDS_DIR}/common;-isystem;${REHLDS_DIR}/dlls;-isystem;${REHLDS_DIR}/engine;-isystem;${REHLDS_DIR}/pm_shared;-isystem;${REHLDS_DIR}/public"
+)
+
+set_source_files_properties(src/reapi_bridge.cpp PROPERTIES
+    COMPILE_OPTIONS
+        "-isystem;${METAMOD_DIR};-isystem;${REGAME_DIR};-isystem;${REGAME_DIR}/public/regamedll;-isystem;${REGAME_DIR}/public;-isystem;${REGAME_DIR}/common;-isystem;${REGAME_DIR}/dlls;-isystem;${REGAME_DIR}/engine;-isystem;${REGAME_DIR}/pm_shared;-isystem;${REGAME_DIR}/game_shared"
+    COMPILE_DEFINITIONS "REGAMEDLL_API;USE_QSTRING"
+)
+
+set_source_files_properties(src/js_host.cpp src/js_bindings.cpp PROPERTIES
+    COMPILE_OPTIONS
+        "-isystem;${QJS_DIR}"
+)
+
+target_compile_options(reze_mm_i386 PRIVATE
+    -m32
+    -fPIC
+    -std=c++20
+    -Wall
+    -Wextra
+    -Wno-unknown-pragmas
+    -Wno-unused-parameter
+    -fvisibility=hidden
+)
+
+target_link_options(reze_mm_i386 PRIVATE
+    -m32
+    -static-libstdc++
+    -static-libgcc
+    -Wl,--exclude-libs,ALL
+    -Wl,--no-undefined
+)
+
+target_link_libraries(reze_mm_i386 PRIVATE
+    quickjs_ng
+    m
+    dl
+    pthread
+)
