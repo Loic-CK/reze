@@ -1,0 +1,46 @@
+# ReZE Baseline Server Smoke Test Scenario
+# Verifies ReHLDS + ReGameDLL + Metamod-R + AMX Mod X 1.10 + ReAPI + YaPB boot cleanly
+# and spawn bots on an isolated test port.
+
+MAP de_dust2
+TIMEOUT 45
+PERFLOG_MAX_MS 1.0
+
+# Wait for AMXX config & map boot to finish
+WAIT_FOR Executing AMX Mod X Configuration File 20
+SLEEP 1
+
+# Query Metamod, AMXX modules, and AMXX plugins
+CMD meta list
+SLEEP 1
+CMD amxx modules
+SLEEP 1
+CMD amxx plugins
+SLEEP 1
+
+# Spawn 2 YaPB bots and verify they join and appear in status
+CMD yb add
+SLEEP 1
+CMD yb add
+WAIT_FOR entered the game 15
+SLEEP 2
+CMD status
+SLEEP 1
+CMD quit
+
+# Core Engine / Metamod / ReAPI / YaPB stack assertions
+EXPECT ReGameDLL version:
+EXPECT Metamod-r v1\.3\.0
+EXPECT AMX Mod X[[:space:]]+RUN
+EXPECT YaPB[[:space:]]+RUN
+EXPECT ReAPI[[:space:]]+RUN
+
+# AMXX modules & plugins assertions
+EXPECT ReAPI[[:space:]]+5\.29\.
+EXPECT [0-9]+ modules, [0-9]+ correct
+EXPECT [0-9]+ plugins, [0-9]+ running
+EXPECT_NOT bad load
+
+# Bot join assertions
+EXPECT players :[[:space:]]+2 active
+EXPECT #[[:space:]]*[0-9]+ ".*" [0-9]+ BOT
