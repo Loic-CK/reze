@@ -67,6 +67,13 @@ static bool:g_bZombieRespawnEnabled = true;
 static Float:g_flZombieRespawnDelay = 3.0;
 static bool:g_bDeadHumanRespawnAsZombie = true;
 static bool:g_bCountdownSounds = true;
+static bool:g_bAutoJoinTeam = true;
+static bool:g_bBlockTeamChange = true;
+
+static g_pCvarAutoJoin = 0;
+static g_pCvarHumansJoinTeam = 0;
+static g_pCvarLimitTeams = 0;
+static g_pCvarAutoTeamBalance = 0;
 
 static g_szSoundInfect[MAX_SOUND_LEN] = "fvox/biohazard_detected.wav";
 static g_szSoundHumanize[MAX_SOUND_LEN] = "items/kevlar.wav";
@@ -100,6 +107,8 @@ static RezeTeam:g_PendingRespawnTeam[MAX_PLAYERS + 1];
 static Float:g_flInfectTime[MAX_PLAYERS + 1];
 static Float:g_flRespawnAt[MAX_PLAYERS + 1];
 static g_iLastFirstZmRound[MAX_PLAYERS + 1];
+static bool:g_bPendingAutoJoin[MAX_PLAYERS + 1];
+static bool:g_bAutoJoining[MAX_PLAYERS + 1];
 
 /* ============================================================================
  * Round Mode Registry
@@ -230,6 +239,19 @@ public plugin_init()
 	RegisterHookChain(RG_CSGameRules_FPlayerCanRespawn,  "RG_FPlayerCanRespawn_Pre",   false);
 	RegisterHookChain(RG_CBasePlayer_Spawn,              "RG_PlayerSpawn_Post",        true);
 	RegisterHookChain(RG_CBasePlayer_Killed,             "RG_PlayerKilled_Post",       true);
+	RegisterHookChain(RG_ShowVGUIMenu,                   "RG_ShowVGUIMenu_Pre",        false);
+	RegisterHookChain(RG_HandleMenu_ChooseTeam,          "RG_HandleMenu_ChooseTeam_Pre", false);
+
+	// Cache ReGameDLL cvar pointers for auto-join & team lock enforcement
+	g_pCvarAutoJoin        = get_cvar_pointer("mp_auto_join_team");
+	g_pCvarHumansJoinTeam  = get_cvar_pointer("humans_join_team");
+	g_pCvarLimitTeams      = get_cvar_pointer("mp_limitteams");
+	g_pCvarAutoTeamBalance = get_cvar_pointer("mp_autoteambalance");
+
+	// Team-switch blocking client commands
+	register_clcmd("chooseteam", "ClCmd_ChooseTeam");
+	register_clcmd("jointeam",   "ClCmd_JoinTeam");
+	register_clcmd("joinclass",  "ClCmd_JoinClass");
 
 	// Profiler console command
 	register_concmd("reze_perf", "ConCmd_Perf", ADMIN_RCON, "[reset] - Display or reset ReZE micro-profiler telemetry");
@@ -238,6 +260,11 @@ public plugin_init()
 	set_task_ex(0.1, "Task_CoreTick", TASK_CORE_TICK, .flags = SetTask_Repeat);
 
 	server_print("[ReZE Core] Initialized ReZE Engine v%s (API %d).", REZE_VERSION_STR, REZE_API_VERSION);
+}
+
+public plugin_cfg()
+{
+	ApplyTeamJoinCvars();
 }
 
 public plugin_end()
@@ -267,6 +294,7 @@ public plugin_end()
 public reze_fw_config_reloaded(revision)
 {
 	LoadConfig();
+	ApplyTeamJoinCvars();
 }
 
 /* ============================================================================
@@ -283,6 +311,8 @@ public client_putinserver(id)
 	g_flInfectTime[id] = 0.0;
 	g_flRespawnAt[id] = 0.0;
 	g_iLastFirstZmRound[id] = 0;
+	g_bPendingAutoJoin[id] = false;
+	g_bAutoJoining[id] = false;
 }
 
 public client_disconnected(id)
@@ -298,6 +328,8 @@ public client_disconnected(id)
 	g_flInfectTime[id] = 0.0;
 	g_flRespawnAt[id] = 0.0;
 	g_iLastFirstZmRound[id] = 0;
+	g_bPendingAutoJoin[id] = false;
+	g_bAutoJoining[id] = false;
 
 	RecalcPlayerCounts();
 
@@ -631,9 +663,24 @@ public Task_CoreTick()
 	new Float:flNow = get_gametime();
 	new iTok10 = PerfBeginInternal("core.tick_10hz");
 
-	// Process queued respawns (O(MaxClients) flat float check)
+	// Process queued respawns & fallback auto-joins (O(MaxClients) flat check)
 	for (new id = 1; id <= MaxClients; id++)
 	{
+		if (g_bPendingAutoJoin[id])
+		{
+			g_bPendingAutoJoin[id] = false;
+			if (IS_BIT(g_iConnectedBits, id) && is_user_connected(id) && !is_user_bot(id))
+			{
+				new iTeam = get_user_team(id);
+				if (iTeam != 1 && iTeam != 2)
+				{
+					g_bAutoJoining[id] = true;
+					rg_join_team(id, TEAM_CT);
+					g_bAutoJoining[id] = false;
+				}
+			}
+		}
+
 		if (g_flRespawnAt[id] > 0.0 && flNow >= g_flRespawnAt[id])
 		{
 			g_flRespawnAt[id] = 0.0;
@@ -1760,12 +1807,154 @@ static LoadConfig()
 	g_flZombieRespawnDelay      = floatmax(0.5, reze_cfg_get_float("core.zombie_respawn.delay", 3.0));
 	g_bDeadHumanRespawnAsZombie = reze_cfg_get_bool("core.zombie_respawn.infect_dead_humans", true);
 	g_bCountdownSounds          = reze_cfg_get_bool("core.countdown_sounds", true);
+	g_bAutoJoinTeam             = reze_cfg_get_bool("core.auto_join_team", true);
+	g_bBlockTeamChange          = reze_cfg_get_bool("core.block_team_change", true);
 
 	reze_cfg_get_string("core.sounds.infect",         g_szSoundInfect,    charsmax(g_szSoundInfect),    "fvox/biohazard_detected.wav");
 	reze_cfg_get_string("core.sounds.humanize",       g_szSoundHumanize,  charsmax(g_szSoundHumanize),  "items/kevlar.wav");
 	reze_cfg_get_string("core.sounds.countdown_blip", g_szSoundCountdown, charsmax(g_szSoundCountdown), "buttons/blip1.wav");
 	reze_cfg_get_string("core.sounds.escape_win",     g_szSoundEscapeWin, charsmax(g_szSoundEscapeWin), "radio/ctwin.wav");
 	reze_cfg_get_string("core.sounds.zombie_win",     g_szSoundZombieWin, charsmax(g_szSoundZombieWin), "fvox/warning.wav");
+}
+
+static ApplyTeamJoinCvars()
+{
+	if (g_bAutoJoinTeam)
+	{
+		if (g_pCvarAutoJoin)        set_pcvar_num(g_pCvarAutoJoin, 1);
+		if (g_pCvarHumansJoinTeam)  set_pcvar_string(g_pCvarHumansJoinTeam, "CT");
+		if (g_pCvarLimitTeams)      set_pcvar_num(g_pCvarLimitTeams, 0);
+		if (g_pCvarAutoTeamBalance) set_pcvar_num(g_pCvarAutoTeamBalance, 0);
+	}
+	else
+	{
+		if (g_pCvarAutoJoin)        set_pcvar_num(g_pCvarAutoJoin, 0);
+		if (g_pCvarHumansJoinTeam)  set_pcvar_string(g_pCvarHumansJoinTeam, "any");
+	}
+}
+
+/* ============================================================================
+ * Auto-Join & Team-Switch Lock Hooks / Commands
+ * ============================================================================ */
+
+public RG_ShowVGUIMenu_Pre(const id, VGUIMenu:menuType, const bitsSlots, szOldMenu[])
+{
+	#pragma unused bitsSlots, szOldMenu
+
+	if (!reze_is_valid_player(id) || is_user_bot(id) || g_bAutoJoining[id])
+	{
+		return HC_CONTINUE;
+	}
+
+	if (menuType != VGUI_Menu_Team && menuType != VGUI_Menu_Class_T && menuType != VGUI_Menu_Class_CT)
+	{
+		return HC_CONTINUE;
+	}
+
+	new TeamName:csTeam = get_member(id, m_iTeam);
+	if (csTeam == TEAM_CT || csTeam == TEAM_TERRORIST)
+	{
+		if (g_bBlockTeamChange)
+		{
+			set_member(id, m_iMenu, Menu_OFF);
+			return HC_SUPERCEDE;
+		}
+		return HC_CONTINUE;
+	}
+
+	if (g_bAutoJoinTeam)
+	{
+		set_member(id, m_iMenu, Menu_OFF);
+		g_bPendingAutoJoin[id] = true;
+		return HC_SUPERCEDE;
+	}
+
+	return HC_CONTINUE;
+}
+
+public RG_HandleMenu_ChooseTeam_Pre(const id, const MenuChooseTeam:slot)
+{
+	if (!reze_is_valid_player(id) || is_user_bot(id) || g_bAutoJoining[id])
+	{
+		return HC_CONTINUE;
+	}
+
+	new TeamName:csTeam = get_member(id, m_iTeam);
+	if (csTeam == TEAM_CT || csTeam == TEAM_TERRORIST)
+	{
+		if (g_bBlockTeamChange)
+		{
+			SetHookChainReturn(ATYPE_INTEGER, 0);
+			return HC_SUPERCEDE;
+		}
+		return HC_CONTINUE;
+	}
+
+	if (g_bAutoJoinTeam && slot != MenuChoose_CT)
+	{
+		SetHookChainArg(2, ATYPE_INTEGER, _:MenuChoose_CT);
+	}
+
+	return HC_CONTINUE;
+}
+
+public ClCmd_ChooseTeam(id)
+{
+	if (!reze_is_valid_player(id) || is_user_bot(id))
+	{
+		return PLUGIN_CONTINUE;
+	}
+
+	new iTeam = get_user_team(id);
+	if (iTeam == 1 || iTeam == 2)
+	{
+		if (g_bBlockTeamChange)
+		{
+			client_print_color(id, print_team_default, "%L %L", id, "REZE_PREFIX", id, "REZE_TEAM_CHANGE_BLOCKED");
+			return PLUGIN_HANDLED;
+		}
+		return PLUGIN_CONTINUE;
+	}
+
+	if (g_bAutoJoinTeam)
+	{
+		g_bPendingAutoJoin[id] = true;
+		return PLUGIN_HANDLED;
+	}
+
+	return PLUGIN_CONTINUE;
+}
+
+public ClCmd_JoinTeam(id)
+{
+	if (!reze_is_valid_player(id) || is_user_bot(id))
+	{
+		return PLUGIN_CONTINUE;
+	}
+
+	new iTeam = get_user_team(id);
+	if ((iTeam == 1 || iTeam == 2) && g_bBlockTeamChange)
+	{
+		return PLUGIN_HANDLED;
+	}
+
+	return PLUGIN_CONTINUE;
+}
+
+public ClCmd_JoinClass(id)
+{
+	if (!reze_is_valid_player(id) || is_user_bot(id))
+	{
+		return PLUGIN_CONTINUE;
+	}
+
+	new iTeam = get_user_team(id);
+	if ((iTeam == 1 || iTeam == 2) && g_bBlockTeamChange)
+	{
+		return PLUGIN_HANDLED;
+	}
+
+	return PLUGIN_CONTINUE;
 }
 
 static SafePrecacheSound(const szSound[])

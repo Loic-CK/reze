@@ -12,6 +12,8 @@
     "default_zombie_hp": 2500.0,
     "default_first_zombie_hp": 4500.0,
     "countdown_sounds": true,
+    "auto_join_team": true,
+    "block_team_change": true,
     "zombie_respawn": {
       "enabled": true,
       "delay": 3.0,

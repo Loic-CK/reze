@@ -11,6 +11,7 @@ REZE_FIRST_ZOMBIE = ^3%s^1 has been selected as a ^4First Zombie^1!
 REZE_INFECTED_BY = ^3%s^1 was infected by ^3%s^1!
 REZE_INFECTED_ENV = ^3%s^1 has been infected!
 REZE_HUMANIZED = ^3%s^1 has returned as a ^4Human^1!
+REZE_TEAM_CHANGE_BLOCKED = Team switching is disabled in ReZE.
 REZE_WIN_HUMANS_ESCAPED = HUMANS ESCAPED!
 REZE_WIN_HUMANS_SURVIVED = HUMANS SURVIVED!
 REZE_WIN_HUMANS_ELIMINATED_ZM = ALL ZOMBIES ELIMINATED!
