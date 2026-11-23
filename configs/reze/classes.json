@@ -67,7 +67,7 @@
       "knockback_res": 1.0,
       "damage_mult": 1.0,
       "model": "reze_zm_classic",
-      "claw_vmodel": "",
+      "claw_vmodel": "models/reze/v_claw_classic.mdl",
       "claw_pmodel": "",
       "flags": ""
     },
@@ -84,7 +84,7 @@
       "knockback_res": 1.15,
       "damage_mult": 1.0,
       "model": "reze_zm_fast",
-      "claw_vmodel": "",
+      "claw_vmodel": "models/reze/v_claw_fast.mdl",
       "claw_pmodel": "",
       "flags": ""
     },
@@ -101,7 +101,7 @@
       "knockback_res": 0.65,
       "damage_mult": 1.15,
       "model": "reze_zm_tank",
-      "claw_vmodel": "",
+      "claw_vmodel": "models/reze/v_claw_classic.mdl",
       "claw_pmodel": "",
       "flags": ""
     },
@@ -118,7 +118,7 @@
       "knockback_res": 0.80,
       "damage_mult": 1.10,
       "model": "reze_zm_mother",
-      "claw_vmodel": "",
+      "claw_vmodel": "models/reze/v_claw_mother.mdl",
       "claw_pmodel": "",
       "flags": ""
     },
@@ -135,7 +135,7 @@
       "knockback_res": 0.45,
       "damage_mult": 2.50,
       "model": "reze_zm_nemesis",
-      "claw_vmodel": "",
+      "claw_vmodel": "models/reze/v_claw_mother.mdl",
       "claw_pmodel": "",
       "flags": ""
     }

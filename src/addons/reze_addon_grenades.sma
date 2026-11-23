@@ -34,13 +34,16 @@ new g_iGrenadeNapalm = REZE_INVALID_ID;
 new g_iGrenadeFrost = REZE_INVALID_ID;
 new g_iGrenadeFlare = REZE_INVALID_ID;
 new g_iGrenadeInfect = REZE_INVALID_ID;
+new g_iGrenadeJumpBomb = REZE_INVALID_ID;
 
 new g_iShopInfectBomb = REZE_INVALID_ID;
+new g_iShopJumpBomb = REZE_INVALID_ID;
 new g_iShopNapalmPack = REZE_INVALID_ID;
 new g_iShopFrostPack = REZE_INVALID_ID;
 
 // Cached config values
 new bool:g_bGiveOnSpawn = false;
+new bool:g_bZombieFreeJumpBomb = true;
 new Float:g_flNapalmRadius = 240.0;
 new Float:g_flNapalmDuration = 5.0;
 new Float:g_flNapalmDps = 20.0;
@@ -54,6 +57,10 @@ new Float:g_flFlareDuration = 30.0;
 new g_iFlareRadius = 42;
 
 new Float:g_flInfectRadius = 220.0;
+
+new Float:g_flJumpBombRadius = 240.0;
+new Float:g_flJumpBombUpVel = 410.0;
+new Float:g_flJumpBombPushVel = 480.0;
 
 // Burn DoT state per player (processed cleanly in 1 Hz tick)
 new g_iBurnTicksLeft[MAX_PLAYERS + 1];
@@ -82,6 +89,12 @@ public plugin_init()
 	register_plugin(PLUGIN_NAME, REZE_VERSION_STR, PLUGIN_AUTHOR);
 
 	g_msgScreenFade = get_user_msgid("ScreenFade");
+
+	register_clcmd("say /jb", "Cmd_BuyJumpBomb");
+	register_clcmd("say !jb", "Cmd_BuyJumpBomb");
+	register_clcmd("say_team /jb", "Cmd_BuyJumpBomb");
+	register_clcmd("say /jumpbomb", "Cmd_BuyJumpBomb");
+	register_clcmd("say !jumpbomb", "Cmd_BuyJumpBomb");
 
 	RegisterHookChain(RG_CBasePlayer_Killed, "HC_PlayerKilled_Post", .post = true);
 }
@@ -115,6 +128,7 @@ LoadConfig()
 	}
 
 	g_bGiveOnSpawn = reze_cfg_get_bool("grenades.give_on_spawn", false);
+	g_bZombieFreeJumpBomb = reze_cfg_get_bool("grenades.zombie_free_jumpbomb", true);
 
 	g_flNapalmRadius = reze_cfg_get_float("grenades.napalm.radius", 240.0);
 	g_flNapalmDuration = reze_cfg_get_float("grenades.napalm.duration", 5.0);
@@ -129,6 +143,10 @@ LoadConfig()
 	g_iFlareRadius = clamp(reze_cfg_get_int("grenades.flare.radius", 42), 10, 80);
 
 	g_flInfectRadius = reze_cfg_get_float("grenades.infect_bomb.radius", 220.0);
+
+	g_flJumpBombRadius = reze_cfg_get_float("grenades.jumpbomb.radius", 240.0);
+	g_flJumpBombUpVel = reze_cfg_get_float("grenades.jumpbomb.up_vel", 410.0);
+	g_flJumpBombPushVel = reze_cfg_get_float("grenades.jumpbomb.push_vel", 480.0);
 }
 
 RegisterCustomGrenades()
@@ -154,6 +172,10 @@ RegisterCustomGrenades()
 	{
 		g_iGrenadeInfect = reze_grenade_register("infect_bomb", "Infection Bomb", REZE_GRENADE_HE, {40, 255, 40}, {40, 255, 40}, -1.0, false);
 	}
+	if (g_iGrenadeJumpBomb == REZE_INVALID_ID)
+	{
+		g_iGrenadeJumpBomb = reze_grenade_register("jumpbomb", "Jump Bomb", REZE_GRENADE_SMOKE, {40, 255, 190}, {40, 255, 190}, 1.5, true);
+	}
 }
 
 RegisterShopItems()
@@ -163,6 +185,13 @@ RegisterShopItems()
 		return;
 	}
 
+	if (g_iShopJumpBomb == REZE_INVALID_ID && g_iGrenadeJumpBomb != REZE_INVALID_ID)
+	{
+		g_iShopJumpBomb = reze_shop_register_item(
+			"jump_bomb", "Jump Bomb", "Impact impulse grenade that launches zombies!",
+			10, RezeShopTeamMask:(REZE_SHOP_TEAM_ANY_ZOMBIE), REZE_SHOP_WEAPON, 8.0, 3
+		);
+	}
 	if (g_iShopInfectBomb == REZE_INVALID_ID && g_iGrenadeInfect != REZE_INVALID_ID)
 	{
 		g_iShopInfectBomb = reze_shop_register_item(
@@ -231,12 +260,33 @@ public reze_fw_player_spawn_post(id, RezeTeam:team)
 			}
 		}
 	}
+	else if (team == REZE_TEAM_ZOMBIE)
+	{
+		GrantZombieFreeJumpBomb(id);
+	}
 }
 
 public reze_fw_infect_post(victim, attacker, RezeInfectReason:reason)
 {
 	#pragma unused attacker, reason
 	ClearPlayerStatus(victim, true);
+	GrantZombieFreeJumpBomb(victim);
+}
+
+GrantZombieFreeJumpBomb(id)
+{
+	if (!g_bZombieFreeJumpBomb || !g_bHasCombat || g_iGrenadeJumpBomb == REZE_INVALID_ID)
+	{
+		return;
+	}
+	if (!reze_is_valid_player(id) || !is_user_alive(id) || !reze_is_zombie(id))
+	{
+		return;
+	}
+
+	reze_grenade_set_player_type(id, REZE_GRENADE_SMOKE, g_iGrenadeJumpBomb);
+	rg_give_item(id, "weapon_smokegrenade", GT_APPEND);
+	rg_set_user_bpammo(id, WEAPON_SMOKEGRENADE, 1);
 }
 
 public reze_fw_humanize_post(id, RezeHumanReason:reason)
@@ -301,7 +351,13 @@ public reze_fw_shop_buy_post(id, item_id, cost)
 		return;
 	}
 
-	if (item_id == g_iShopInfectBomb && g_iGrenadeInfect != REZE_INVALID_ID)
+	if (item_id == g_iShopJumpBomb && g_iGrenadeJumpBomb != REZE_INVALID_ID)
+	{
+		reze_grenade_set_player_type(id, REZE_GRENADE_SMOKE, g_iGrenadeJumpBomb);
+		reze_grenade_give(id, g_iGrenadeJumpBomb, 1);
+		client_print_color(id, print_team_red, "^4[ReZE]^1 You received a ^3Jump Bomb^1! Throw it at your feet or teammates to launch!");
+	}
+	else if (item_id == g_iShopInfectBomb && g_iGrenadeInfect != REZE_INVALID_ID)
 	{
 		reze_grenade_give(id, g_iGrenadeInfect, 1);
 		client_print_color(id, print_team_red, "^4[ReZE]^1 You received an ^3Infection Bomb^1! Throw it at humans.");
@@ -316,6 +372,16 @@ public reze_fw_shop_buy_post(id, item_id, cost)
 		reze_grenade_give(id, g_iGrenadeFrost, 1);
 		client_print_color(id, print_team_blue, "^4[ReZE]^1 You received a ^3Frost Grenade^1!");
 	}
+}
+
+public Cmd_BuyJumpBomb(id)
+{
+	if (!is_user_connected(id) || !g_bHasShop || g_iShopJumpBomb == REZE_INVALID_ID)
+	{
+		return PLUGIN_HANDLED;
+	}
+	reze_shop_buy_item(id, g_iShopJumpBomb, false);
+	return PLUGIN_HANDLED;
 }
 
 public reze_fw_grenade_explode(owner, ent, grenade_id, const Float:origin[3])
@@ -339,6 +405,11 @@ public reze_fw_grenade_explode(owner, ent, grenade_id, const Float:origin[3])
 	if (grenade_id == g_iGrenadeInfect)
 	{
 		ExplodeInfectBomb(owner, origin);
+		return REZE_SUPERCEDE;
+	}
+	if (grenade_id == g_iGrenadeJumpBomb)
+	{
+		ExplodeJumpBomb(owner, origin);
 		return REZE_SUPERCEDE;
 	}
 
@@ -601,6 +672,83 @@ ExplodeInfectBomb(owner, const Float:origin[3])
 	if (iInfected > 0 && iAttacker > 0 && !is_user_bot(iAttacker))
 	{
 		client_print_color(iAttacker, print_team_red, "^4[ReZE]^1 Your Infection Bomb infected ^3%d^1 human(s)!", iInfected);
+	}
+}
+
+// ============================================================================
+// 5. Zombie Jump Bomb (Impact Impulse Launcher for Zombies)
+// ============================================================================
+
+ExplodeJumpBomb(owner, const Float:origin[3])
+{
+	#pragma unused owner
+	Fx_BeamCylinder(origin, g_flJumpBombRadius, 40, 255, 190, 235);
+	Fx_Dlight(origin, 26, 40, 255, 190, 10, 20);
+	PlayWorldSound(origin, SND_INFECT);
+
+	new players[MAX_PLAYERS], iCount;
+	get_players_ex(players, iCount, GetPlayers_ExcludeDead | GetPlayers_ExcludeHLTV);
+
+	new Float:vecPos[3], Float:vecVel[3], Float:vecDir[3], Float:vecAngles[3];
+	for (new i = 0; i < iCount; i++)
+	{
+		new p = players[i];
+		if (!reze_is_zombie(p))
+		{
+			continue;
+		}
+		if (get_entvar(p, var_flags) & FL_FROZEN)
+		{
+			continue;
+		}
+
+		get_entvar(p, var_origin, vecPos);
+		new Float:flDist = get_distance_f(origin, vecPos);
+		if (flDist > g_flJumpBombRadius)
+		{
+			continue;
+		}
+
+		vecDir[0] = vecPos[0] - origin[0];
+		vecDir[1] = vecPos[1] - origin[1];
+		vecDir[2] = 0.0;
+		new Float:flHorizLen = vector_length(vecDir);
+
+		if (flHorizLen < 12.0)
+		{
+			// Thrown directly at feet: push along player's horizontal look direction
+			get_entvar(p, var_v_angle, vecAngles);
+			vecAngles[0] = 0.0;
+			vecAngles[2] = 0.0;
+			angle_vector(vecAngles, ANGLEVECTOR_FORWARD, vecDir);
+		}
+		else
+		{
+			vecDir[0] /= flHorizLen;
+			vecDir[1] /= flHorizLen;
+		}
+
+		new Float:flScale = 1.0 - 0.30 * floatclamp(flDist / g_flJumpBombRadius, 0.0, 1.0);
+		new Float:flBoost = g_flJumpBombPushVel * flScale;
+
+		get_entvar(p, var_velocity, vecVel);
+		vecVel[0] += vecDir[0] * flBoost;
+		vecVel[1] += vecDir[1] * flBoost;
+
+		// Safely clamp horizontal speed to prevent extreme wall clipping
+		new Float:vecHoriz[3];
+		vecHoriz[0] = vecVel[0];
+		vecHoriz[1] = vecVel[1];
+		vecHoriz[2] = 0.0;
+		new Float:flNewHoriz = vector_length(vecHoriz);
+		if (flNewHoriz > 680.0)
+		{
+			vecVel[0] = (vecVel[0] / flNewHoriz) * 680.0;
+			vecVel[1] = (vecVel[1] / flNewHoriz) * 680.0;
+		}
+
+		vecVel[2] = floatmax(vecVel[2], 0.0) + g_flJumpBombUpVel * flScale;
+		set_entvar(p, var_velocity, vecVel);
 	}
 }
 

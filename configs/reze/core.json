@@ -100,9 +100,13 @@
     },
     "grenades": {
       "block_human_flash": true,
+      "zombie_free_jumpbomb": true,
       "trail_sprite": "sprites/laserbeam.spr",
       "ring_sprite": "sprites/shockwave.spr"
     }
+  },
+  "grenades": {
+    "zombie_free_jumpbomb": true
   },
   "director": {
     "semiclip": {

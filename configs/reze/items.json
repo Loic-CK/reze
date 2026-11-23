@@ -8,6 +8,14 @@
       "limit_per_map": 3,
       "limit_global_round": 2
     },
+    "anti_armor": {
+      "enabled": true,
+      "cost": 15,
+      "cooldown": 10.0,
+      "limit_per_round": 2,
+      "limit_per_map": 0,
+      "limit_global_round": 0
+    },
     "kevlar_vest": {
       "enabled": true,
       "cost": 10,
@@ -18,8 +26,32 @@
     },
     "adrenaline": {
       "enabled": true,
+      "cost": 18,
+      "cooldown": 20.0,
+      "limit_per_round": 2,
+      "limit_per_map": 0,
+      "limit_global_round": 0
+    },
+    "nade_pack": {
+      "enabled": true,
+      "cost": 12,
+      "cooldown": 15.0,
+      "limit_per_round": 2,
+      "limit_per_map": 0,
+      "limit_global_round": 0
+    },
+    "kb_boost": {
+      "enabled": true,
+      "cost": 25,
+      "cooldown": 25.0,
+      "limit_per_round": 1,
+      "limit_per_map": 0,
+      "limit_global_round": 0
+    },
+    "low_grav": {
+      "enabled": true,
       "cost": 15,
-      "cooldown": 30.0,
+      "cooldown": 20.0,
       "limit_per_round": 2,
       "limit_per_map": 0,
       "limit_global_round": 0
@@ -56,6 +88,30 @@
       "limit_per_map": 2,
       "limit_global_round": 2
     },
+    "jump_bomb": {
+      "enabled": true,
+      "cost": 10,
+      "cooldown": 8.0,
+      "limit_per_round": 3,
+      "limit_per_map": 0,
+      "limit_global_round": 0
+    },
+    "madness": {
+      "enabled": true,
+      "cost": 25,
+      "cooldown": 25.0,
+      "limit_per_round": 1,
+      "limit_per_map": 0,
+      "limit_global_round": 0
+    },
+    "hp_surge": {
+      "enabled": true,
+      "cost": 15,
+      "cooldown": 15.0,
+      "limit_per_round": 2,
+      "limit_per_map": 0,
+      "limit_global_round": 0
+    },
     "zm_rage": {
       "enabled": true,
       "cost": 12,
@@ -66,9 +122,9 @@
     },
     "zm_leap": {
       "enabled": true,
-      "cost": 10,
-      "cooldown": 15.0,
-      "limit_per_round": 3,
+      "cost": 0,
+      "cooldown": 12.0,
+      "limit_per_round": 0,
       "limit_per_map": 0,
       "limit_global_round": 0
     }

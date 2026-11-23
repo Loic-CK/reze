@@ -1,6 +1,7 @@
 #include <amxmodx>
 #include <amxmisc>
 #include <reapi>
+#include <vector>
 #include <reze>
 
 #pragma semicolon 1
@@ -30,9 +31,11 @@ new g_iFreezeUntilSeconds = 10;
 new g_iSyncStatus;
 new g_iSyncDefend;
 new g_iSyncBoss;
+new g_hSyncSpeed;
 
 // Per-player preferences
 new bool:g_bPlayerHudOn[MAX_PLAYERS + 1];
+new bool:g_bSpeedometer[MAX_PLAYERS + 1];
 new RezeHudStyle:g_iPlayerHudStyle[MAX_PLAYERS + 1];
 
 // Cached dynamic state for smooth bars & throttled banners
@@ -61,6 +64,7 @@ public plugin_init()
 	g_iSyncStatus = CreateHudSyncObj();
 	g_iSyncDefend = CreateHudSyncObj();
 	g_iSyncBoss = CreateHudSyncObj();
+	g_hSyncSpeed = CreateHudSyncObj();
 
 	register_clcmd("say /hud", "Cmd_ToggleHud");
 	register_clcmd("say !hud", "Cmd_ToggleHud");
@@ -72,10 +76,23 @@ public plugin_init()
 	register_clcmd("say_team /hudmode", "Cmd_ToggleHudMode");
 	register_clcmd("reze_hudmode", "Cmd_ToggleHudMode");
 
+	register_clcmd("say /speed", "Cmd_ToggleSpeedometer");
+	register_clcmd("say !speed", "Cmd_ToggleSpeedometer");
+	register_clcmd("say_team /speed", "Cmd_ToggleSpeedometer");
+	register_clcmd("say /speedometer", "Cmd_ToggleSpeedometer");
+	register_clcmd("say !speedometer", "Cmd_ToggleSpeedometer");
+	register_clcmd("reze_speed", "Cmd_ToggleSpeedometer");
+
 	register_clcmd("say /hudmenu", "Cmd_HudMenu");
 	register_clcmd("say !hudmenu", "Cmd_HudMenu");
 	register_clcmd("say_team /hudmenu", "Cmd_HudMenu");
 	register_clcmd("reze_hudmenu", "Cmd_HudMenu");
+
+	for (new i = 1; i <= MAX_PLAYERS; i++)
+	{
+		g_bPlayerHudOn[i] = true;
+		g_bSpeedometer[i] = true;
+	}
 }
 
 public plugin_cfg()
@@ -87,12 +104,14 @@ public plugin_cfg()
 public client_putinserver(id)
 {
 	g_bPlayerHudOn[id] = true;
+	g_bSpeedometer[id] = true;
 	g_iPlayerHudStyle[id] = HUD_STYLE_FULL;
 }
 
 public client_disconnected(id)
 {
 	g_bPlayerHudOn[id] = false;
+	g_bSpeedometer[id] = false;
 	g_iPlayerHudStyle[id] = HUD_STYLE_FULL;
 }
 
@@ -403,6 +422,8 @@ public reze_fw_tick_10hz(Float:gametime)
 		return;
 	}
 
+	RenderSpeedometers();
+
 	g_iTick10HzCounter++;
 	new iStride = (g_iRefreshHz >= 2) ? 5 : 10;
 	if (g_iTick10HzCounter < iStride)
@@ -412,6 +433,67 @@ public reze_fw_tick_10hz(Float:gametime)
 	g_iTick10HzCounter = 0;
 
 	RenderAllHuds();
+}
+
+RenderSpeedometers()
+{
+	new players[MAX_PLAYERS], iCount;
+	get_players_ex(players, iCount, GetPlayers_ExcludeBots | GetPlayers_ExcludeHLTV);
+	if (iCount <= 0)
+	{
+		return;
+	}
+
+	new id, iTarget;
+	new Float:vecVel[3];
+	new iSpeed, sr, sg, sb;
+
+	for (new i = 0; i < iCount; i++)
+	{
+		id = players[i];
+		if (!g_bPlayerHudOn[id] || !g_bSpeedometer[id])
+		{
+			continue;
+		}
+
+		iTarget = id;
+		if (!is_user_alive(id))
+		{
+			new iSpec = get_entvar(id, var_iuser2);
+			if (reze_is_valid_player(iSpec) && is_user_alive(iSpec))
+			{
+				iTarget = iSpec;
+			}
+			else
+			{
+				continue;
+			}
+		}
+
+		get_entvar(iTarget, var_velocity, vecVel);
+		vecVel[2] = 0.0;
+		iSpeed = floatround(vector_length(vecVel));
+
+		if (iSpeed >= 420)
+		{
+			sr = 255; sg = 215; sb = 50;
+		}
+		else if (iSpeed >= 340)
+		{
+			sr = 80; sg = 255; sb = 110;
+		}
+		else if (iSpeed >= 260)
+		{
+			sr = 80; sg = 220; sb = 255;
+		}
+		else
+		{
+			sr = 230; sg = 230; sb = 230;
+		}
+
+		set_hudmessage(sr, sg, sb, -1.0, 0.78, 0, 0.0, 0.16, 0.0, 0.04);
+		ShowSyncHudMsg(id, g_hSyncSpeed, "%d u/s", iSpeed);
+	}
 }
 
 RenderAllHuds()
@@ -789,12 +871,34 @@ public Cmd_ToggleHud(id)
 		ClearSyncHud(id, g_iSyncStatus);
 		ClearSyncHud(id, g_iSyncDefend);
 		ClearSyncHud(id, g_iSyncBoss);
+		ClearSyncHud(id, g_hSyncSpeed);
 	}
 
 	client_print_color(
 		id, print_team_default,
 		"^4[ReZE]^1 HUD is now ^3%s^1. Type ^4/hudmode^1 to switch Full/Compact.",
 		g_bPlayerHudOn[id] ? "ON" : "OFF"
+	);
+	return PLUGIN_HANDLED;
+}
+
+public Cmd_ToggleSpeedometer(id)
+{
+	if (!is_user_connected(id))
+	{
+		return PLUGIN_HANDLED;
+	}
+
+	g_bSpeedometer[id] = !g_bSpeedometer[id];
+	if (!g_bSpeedometer[id])
+	{
+		ClearSyncHud(id, g_hSyncSpeed);
+	}
+
+	client_print_color(
+		id, print_team_default,
+		"^4[ReZE]^1 Bhop Speedometer is now ^3%s^1.",
+		g_bSpeedometer[id] ? "ON" : "OFF"
 	);
 	return PLUGIN_HANDLED;
 }
@@ -836,6 +940,9 @@ public Cmd_HudMenu(id)
 	formatex(szItem, charsmax(szItem), "Layout Mode: \y%s", (g_iPlayerHudStyle[id] == HUD_STYLE_COMPACT) ? "Compact" : "Full");
 	menu_additem(hMenu, szItem, "style");
 
+	formatex(szItem, charsmax(szItem), "Bhop Speedometer: %s", g_bSpeedometer[id] ? "\yEnabled" : "\rDisabled");
+	menu_additem(hMenu, szItem, "speed");
+
 	menu_display(id, hMenu);
 	return PLUGIN_HANDLED;
 }
@@ -859,6 +966,10 @@ public Menu_HudHandler(id, hMenu, item)
 	else if (equal(szInfo, "style"))
 	{
 		Cmd_ToggleHudMode(id);
+	}
+	else if (equal(szInfo, "speed"))
+	{
+		Cmd_ToggleSpeedometer(id);
 	}
 
 	Cmd_HudMenu(id);

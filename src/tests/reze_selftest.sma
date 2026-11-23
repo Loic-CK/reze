@@ -578,6 +578,30 @@ RunSuite_Core()
 				_:reze_get_player_team(victim), _:cs_team_zm, zm_hp, zm_grav, not_frozen, g_bSawInfectPost);
 		}
 
+		// Verify Zombie Claw Arms viewmodel (models/reze/v_claw_*.mdl) & free Jump Bomb on infected zombie
+		if (reze_has_module(REZE_LIB_COMBAT))
+		{
+			// Giving the free Jump Bomb (weapon_smokegrenade) triggers CS _cl_autowepswitch 1 on bots;
+			// switch back to weapon_knife to verify the deployed zombie claw viewmodel.
+			engclient_cmd(victim, "weapon_knife");
+			new szVm[REZE_MAX_MODEL_LEN];
+			get_entvar(victim, var_viewmodel, szVm, charsmax(szVm));
+			new jb_gid = reze_grenade_find("jumpbomb");
+			new zm_smoke_gid = reze_grenade_get_player_type(victim, REZE_GRENADE_SMOKE);
+			new zm_smoke_cnt = rg_get_user_bpammo(victim, WEAPON_SMOKEGRENADE);
+
+			if (containi(szVm, "models/reze/v_claw_") != -1 && jb_gid != REZE_INVALID_ID
+				&& zm_smoke_gid == jb_gid && zm_smoke_cnt == 1)
+			{
+				TestPass("zombie_claw_viewmodel_and_free_jumpbomb");
+			}
+			else
+			{
+				TestFail("zombie_claw_viewmodel_and_free_jumpbomb", "vm=%s jb=%d/%d cnt=%d",
+					szVm, zm_smoke_gid, jb_gid, zm_smoke_cnt);
+			}
+		}
+
 		// 3. Humanize bot -> verify human flags, CS team, 0 armor, post forward
 		g_bSawHumanizePost = false;
 		g_iLastHumanizedId = 0;
@@ -1247,6 +1271,24 @@ RunSuite_Economy()
 		return;
 	}
 	TestPass("shop_library_loaded");
+
+	// Verify Special Items Pack (reze_addon_items) & Zombie Jump Bomb shop item are registered
+	if (reze_shop_find_item("anti_armor") != REZE_INVALID_ID
+		&& reze_shop_find_item("adrenaline") != REZE_INVALID_ID
+		&& reze_shop_find_item("nade_pack") != REZE_INVALID_ID
+		&& reze_shop_find_item("kb_boost") != REZE_INVALID_ID
+		&& reze_shop_find_item("low_grav") != REZE_INVALID_ID
+		&& reze_shop_find_item("madness") != REZE_INVALID_ID
+		&& reze_shop_find_item("hp_surge") != REZE_INVALID_ID
+		&& reze_shop_find_item("zm_leap") != REZE_INVALID_ID
+		&& reze_shop_find_item("jump_bomb") != REZE_INVALID_ID)
+	{
+		TestPass("shop_special_items_and_jumpbomb_registered");
+	}
+	else
+	{
+		TestFail("shop_special_items_and_jumpbomb_registered", "one or more special items/skills missing from shop registry");
+	}
 
 	if (g_iTestSkillId == REZE_INVALID_ID)
 	{

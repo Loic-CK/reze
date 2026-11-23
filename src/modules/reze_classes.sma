@@ -79,6 +79,7 @@ new bool:g_bPrecaching = false;
 // Player class state
 new g_iPlayerClass[MAX_PLAYERS + 1];
 new g_iPlayerNextClass[MAX_PLAYERS + 1][RezeTeam];
+new bool:g_bClassSwitchedThisRound[MAX_PLAYERS + 1];
 
 // Composable stat modifier pools & cached effective stats (O(1) read)
 new g_eModifiers[MAX_PLAYERS + 1][REZE_MAX_MODIFIERS][StatModSlot];
@@ -296,6 +297,7 @@ public reze_fw_round_start(round_num)
 	for (new i = 1; i <= MaxClients; i++)
 	{
 		g_iAirJumps[i] = 0;
+		g_bClassSwitchedThisRound[i] = false;
 		if (is_user_connected(i))
 		{
 			ClearAllModifiersInternal(i, false);
@@ -802,17 +804,21 @@ stock ParseSingleClassObject(const JSON:jObj, RezeTeam:defTeam, RezeRole:defRole
 	JsonGetStringAny(jObj, szModel, charsmax(szModel), "model", "player_model");
 
 	new szVModel[REZE_MAX_PATH_LEN];
-	JsonGetStringAny(jObj, szVModel, charsmax(szVModel), "claw_vmodel", "v_model");
+	JsonGetStringAny(jObj, szVModel, charsmax(szVModel), "claw_vmodel", "viewmodel");
 	if (szVModel[0] == EOS)
 	{
-		JsonGetStringAny(jObj, szVModel, charsmax(szVModel), "vmodel", "claw_model");
+		JsonGetStringAny(jObj, szVModel, charsmax(szVModel), "v_model", "vmodel");
+	}
+	if (szVModel[0] == EOS)
+	{
+		JsonGetStringAny(jObj, szVModel, charsmax(szVModel), "claw_model", "");
 	}
 
 	new szPModel[REZE_MAX_PATH_LEN];
-	JsonGetStringAny(jObj, szPModel, charsmax(szPModel), "claw_pmodel", "p_model");
+	JsonGetStringAny(jObj, szPModel, charsmax(szPModel), "claw_pmodel", "weaponmodel");
 	if (szPModel[0] == EOS)
 	{
-		JsonGetStringAny(jObj, szPModel, charsmax(szPModel), "pmodel", "");
+		JsonGetStringAny(jObj, szPModel, charsmax(szPModel), "p_model", "pmodel");
 	}
 
 	new iFlags = 0;
@@ -1301,7 +1307,7 @@ stock AssignAndApplyClassForRole(id, RezeTeam:team, RezeRole:role)
 	ApplyPlayerClass(id);
 }
 
-stock bool:ApplyPlayerClass(id)
+stock bool:ApplyPlayerClass(id, bool:preserveHpRatio = false)
 {
 	if (!reze_is_valid_player(id) || !is_user_connected(id))
 	{
@@ -1315,6 +1321,21 @@ stock bool:ApplyPlayerClass(id)
 		return false;
 	}
 
+	new Float:flHpRatio = 1.0;
+	if (preserveHpRatio && is_user_alive(id))
+	{
+		new Float:flCurHp = Float:get_entvar(id, var_health);
+		new Float:flOldMaxHp = Float:get_entvar(id, var_max_health);
+		if (flOldMaxHp <= 0.0)
+		{
+			flOldMaxHp = GetEffectiveStat(id, REZE_STAT_MAX_HEALTH);
+		}
+		if (flOldMaxHp > 0.0)
+		{
+			flHpRatio = floatclamp(flCurHp / flOldMaxHp, 0.01, 1.0);
+		}
+	}
+
 	new eClass[ClassData];
 	ArrayGetArray(g_aClasses, classId, eClass);
 
@@ -1325,14 +1346,22 @@ stock bool:ApplyPlayerClass(id)
 	{
 		new Float:flMaxHp = GetEffectiveStat(id, REZE_STAT_MAX_HEALTH);
 		set_entvar(id, var_max_health, flMaxHp);
-		set_entvar(id, var_health, flMaxHp);
+		if (preserveHpRatio)
+		{
+			new Float:flNewHp = floatclamp(floatround(flHpRatio * flMaxHp, floatround_round) * 1.0, 1.0, flMaxHp);
+			set_entvar(id, var_health, flNewHp);
+		}
+		else
+		{
+			set_entvar(id, var_health, flMaxHp);
+		}
 
 		new iArmor = floatround(eClass[Class_Armor]);
 		if (iArmor > 0)
 		{
 			rg_set_user_armor(id, iArmor, ARMOR_VESTHELM);
 		}
-		else
+		else if (!preserveHpRatio || eClass[Class_Team] == REZE_TEAM_ZOMBIE)
 		{
 			rg_set_user_armor(id, 0, ARMOR_NONE);
 		}
@@ -1381,8 +1410,9 @@ stock ApplyZombieClawModels(id)
 	if (eClass[Class_ClawVModel][0] != EOS)
 	{
 		set_entvar(id, var_viewmodel, eClass[Class_ClawVModel]);
+		set_entvar(id, var_weaponmodel, eClass[Class_ClawPModel]);
 	}
-	if (eClass[Class_ClawPModel][0] != EOS)
+	else if (eClass[Class_ClawPModel][0] != EOS)
 	{
 		set_entvar(id, var_weaponmodel, eClass[Class_ClawPModel]);
 	}
@@ -1714,6 +1744,7 @@ stock ResetPlayerState(id, bool:resetPrefs)
 {
 	g_iPlayerClass[id] = REZE_INVALID_ID;
 	g_iAirJumps[id] = 0;
+	g_bClassSwitchedThisRound[id] = false;
 	if (resetPrefs)
 	{
 		g_iPlayerNextClass[id][REZE_TEAM_NONE]   = REZE_INVALID_ID;
@@ -1925,17 +1956,25 @@ public Menu_ClassSelect_Handler(id, menu, item)
 	new RezeTeam:team = eClass[Class_Team];
 	g_iPlayerNextClass[id][team] = classId;
 
-	// Apply immediately if player is a human during pre-infection setup
-	new RezeGameState:gameState = reze_get_game_state();
-	if (team == REZE_TEAM_HUMAN
-		&& is_user_alive(id)
-		&& reze_get_player_team(id) == REZE_TEAM_HUMAN
-		&& reze_get_player_role(id) == REZE_ROLE_HUMAN
-		&& (gameState == REZE_STATE_WAITING || gameState == REZE_STATE_WARMUP || gameState == REZE_STATE_COUNTDOWN))
+	new bool:bSameTeam = ((team == REZE_TEAM_ZOMBIE && reze_is_zombie(id)) || (team == REZE_TEAM_HUMAN && reze_is_human(id)));
+
+	if (is_user_alive(id) && bSameTeam && reze_get_player_role(id) != REZE_ROLE_BOSS)
 	{
-		g_iPlayerClass[id] = classId;
-		ApplyPlayerClass(id);
-		client_print_color(id, print_team_default, "^4[ReZE]^1 Selected class ^3%s^1 (applied immediately).", eClass[Class_Name]);
+		if (g_iPlayerClass[id] == classId)
+		{
+			client_print_color(id, print_team_default, "^4[ReZE]^1 You are already playing as ^3%s^1.", eClass[Class_Name]);
+		}
+		else if (!g_bClassSwitchedThisRound[id])
+		{
+			g_bClassSwitchedThisRound[id] = true;
+			g_iPlayerClass[id] = classId;
+			ApplyPlayerClass(id, true);
+			client_print_color(id, print_team_default, "^4[ReZE]^1 Switched to ^3%s^1 immediately! (Instant switch used for this round)", eClass[Class_Name]);
+		}
+		else
+		{
+			client_print_color(id, print_team_default, "^4[ReZE]^1 Instant class switch already used this round — ^3%s^1 will apply next round.", eClass[Class_Name]);
+		}
 	}
 	else
 	{
