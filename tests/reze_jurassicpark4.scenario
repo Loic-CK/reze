@@ -1,0 +1,82 @@
+# ReZE Live Verification Scenario on ze_jurassicpark4
+# Verifies clean GoldSrc BSP v30 map load (0 missing WADs/models), ze_ prefix config,
+# sole-map mapcycle/nextmap, YaPB bot joining, ReZE status, entity dump, and core/director self-tests.
+
+MAP ze_jurassicpark4
+TIMEOUT 90
+PERFLOG_MAX_MS 1.0
+LOAD_PLUGIN reze_selftest.amxx debug
+
+# Allow one-time cold disk I/O (map precache, admin JSON reload) and selftest runner;
+# gameplay hot paths stay strictly < 1.0ms.
+ALLOW_PERFLOG Function plugin_precache executed
+ALLOW_PERFLOG Function (ConCmd_Reload|Cmd_Reload|Native_CfgReload) executed
+ALLOW_PERFLOG Function SrvCmd_Test(All|Reload) executed
+
+# Wait for AMXX & ReZE boot on ze_jurassicpark4
+WAIT_FOR Executing AMX Mod X Configuration File 25
+SLEEP 1
+
+# Verify plugins, nextmap (sole-map check), auto-join cvars, and ReZE map entity intelligence
+CMD amxx plugins
+SLEEP 1
+CMD amx_nextmap
+SLEEP 1
+CMD mp_auto_join_team
+CMD humans_join_team
+SLEEP 1
+CMD reze_entdump
+SLEEP 1
+
+# Spawn 4 YaPB bots and verify they join cleanly on ze_jurassicpark4
+CMD yb add
+SLEEP 1
+CMD yb add
+SLEEP 1
+CMD yb add
+SLEEP 1
+CMD yb add
+WAIT_FOR entered the game 20
+SLEEP 3
+
+# Inspect ReZE status, hot-reload (verifies prefix: ze), and director self-tests
+CMD reze_status
+SLEEP 1
+CMD reze_reload
+SLEEP 1
+CMD reze_selftest_reload
+WAIT_FOR \[REZE_TEST\] DONE: reload 15
+CMD reze_selftest_director
+WAIT_FOR \[REZE_TEST\] DONE: director 15
+CMD status
+SLEEP 1
+CMD quit
+
+# Map & asset integrity assertions
+EXPECT Mapchange to ze_jurassicpark4
+EXPECT map[[:space:]]*:[[:space:]]*ze_jurassicpark4
+EXPECT_NOT Couldn't open
+EXPECT_NOT Mod_LoadBrushModel
+EXPECT_NOT FATAL ERROR
+EXPECT_NOT bad load
+
+# Sole-map, auto-join cvars & ze_ prefix config assertions
+EXPECT amx_nextmap.*ze_jurassicpark4
+EXPECT "mp_auto_join_team" is "1"
+EXPECT "humans_join_team" is "CT"
+EXPECT prefix: ze
+
+# Map entity dump assertions (ze_jurassicpark4 has func_button, trigger_multiple, func_breakable)
+EXPECT func_button
+EXPECT trigger_multiple
+EXPECT func_breakable
+
+# Bot join & ReZE self-test assertions
+EXPECT players :[[:space:]]+[1-9][0-9]* active
+EXPECT #[[:space:]]*[0-9]+ ".*" [0-9]+ BOT
+REQUIRE_PASS_COUNT 13
+EXPECT_PASS config_hot_reload_forward
+EXPECT_PASS director_defend_timer_api
+EXPECT_PASS director_stage_api
+EXPECT_PASS director_boss_bar_api
+EXPECT_PASS director_semiclip_toggle

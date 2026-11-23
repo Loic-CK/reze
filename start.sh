@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HLDS_DIR="$ROOT_DIR/hlds"
 
-MAP="${MAP:-de_dust2}"
+MAP="${MAP:-ze_jurassicpark4}"
 PORT="${PORT:-27015}"
 MAXPLAYERS="${MAXPLAYERS:-32}"
 TICRATE="${TICRATE:-1000}"
