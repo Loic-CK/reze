@@ -1,0 +1,290 @@
+# ReZE — Server Owner & Modding Guide
+
+Welcome to **ReZE** (`v1.0.0`), a modern, high-performance Counter-Strike 1.6 Zombie Escape engine built natively on **ReHLDS 3.15 + ReGameDLL 5.30 + AMX Mod X 1.10 + ReAPI 5.29**.
+
+---
+
+## 1. Quickstart (Build, Deploy, Validate & Test)
+
+All engine source, configs, and tests live under GitOps control (`src/`, `configs/`, `data/`, `tests/`), completely separate from the runtime `hlds/` directory:
+
+```bash
+# 1. Compile all ReZE modules, addons, and self-tests (strict: 0 warnings/errors)
+./scripts/build.sh
+
+# 2. Declaratively build & deploy to hlds/cstrike/addons/amxmodx/ (removes stale reze_* files)
+./scripts/deploy.sh --build --clean
+
+# 3. Run full GitOps hygiene & JSON/script/plugin validation
+./scripts/gitops-check.sh
+
+# 4. Run the live ReHLDS + YaPB automated integration test suite (isolated port 27099)
+./tests/run_server_test.sh tests/reze_full.scenario
+./tests/run_server_test.sh tests/reze_oilrig.scenario
+```
+
+Plugins are loaded automatically by AMX Mod X 1.10 via `configs/plugins-reze.ini` without modifying your base `plugins.ini`.
+
+---
+
+## 2. Cascading JSON Configuration & Onboarding a New `ze_*` Map
+
+### 2.1 Configuration Cascade
+`reze_config.amxx` merges JSON layers at map start and on live reload (later layers deep-merge over earlier layers):
+
+1. `configs/reze/core.json` — Global defaults (`core`, `classes`, `combat`, `director`, `economy`, `shop`, `hud`, `admin`)
+2. Domain files — `configs/reze/classes.json`, `weapons.json`, `items.json` (and optional `shop.json`)
+3. `configs/reze/maps/prefixes/<prefix>.json` or `<prefix>_.json` — Prefix overrides (e.g. `ze_.json` for all `ze_*` maps)
+4. `configs/reze/maps/<mapname>.json` — Per-map overrides (e.g. `ze_jurassicpark.json`, `as_oilrig.json`)
+
+Edit any JSON file and apply changes **without restarting or changing the map**:
+```text
+reze_reload
+```
+This re-merges every layer, increments the config revision, and fires `reze_fw_config_reloaded(revision)` so every module refreshes its cached values immediately.
+
+### 2.2 Onboarding a New `ze_*` Map in 2 Minutes
+Even with **zero** map config, `reze_director.amxx` automatically parses defend timers out of `game_text` messages (e.g., `"Hold 25 seconds"`, `"Door opens in 15s"`) and announces `func_button` activations. To add custom trigger callouts, boss HP scaling, or an extraction zone:
+
+1. **Inspect map entities live on the server** using `reze_entdump`:
+   ```text
+   reze_entdump func_button
+   reze_entdump func_breakable
+   reze_entdump trigger_once
+   reze_entdump game_text
+   ```
+   Copy the exact `targetname` and origin coordinates printed in console.
+2. **Create `configs/reze/maps/<mapname>.json`**:
+   ```json
+   {
+     "core": {
+       "countdown_seconds": 15.0,
+       "first_zombie_ratio": 0.20
+     },
+     "combat": {
+       "knockback": {
+         "base_scale": 150.0
+       }
+     },
+     "director": {
+       "defend": {
+         "default_label": "HOLD THE GATE"
+       },
+       "triggers": {
+         "announce_buttons": true,
+         "button_cooldown": 3.0,
+         "rules": [
+           {
+             "targetname": "gate_btn_1",
+             "label": "GATE OPENING — DEFEND!",
+             "defend_seconds": 20.0,
+             "stage": 1,
+             "stage_name": "Outer Courtyard",
+             "reward": 5
+           },
+           {
+             "targetname": "chopper_trigger",
+             "label": "CHOPPER ESCAPE!",
+             "escape": true,
+             "once_per_round": true
+           }
+         ]
+       },
+       "bosses": [
+         {
+           "targetname": "boss_tyrant",
+           "name": "Tyrant",
+           "base_hp": 8000.0,
+           "hp_per_human": 650.0
+         }
+       ],
+       "escape_zones": [
+         {
+           "label": "HELIPAD EXTRACTION",
+           "mins": [-420.0, 1480.0, 440.0],
+           "maxs": [-100.0, 1800.0, 620.0]
+         }
+       ]
+     }
+   }
+   ```
+3. **Deploy & Hot-Reload**: Run `./scripts/deploy.sh` (or edit live) and type `reze_reload` + `reze_status` in console.
+
+---
+
+## 3. Modding Recipes (`#include <reze>`)
+
+All ReZE SDK headers live in `src/include/`. Include `<reze>` to access the entire API (zero `fakemeta`, `cstrike`, or `fun` required).
+
+### 3.1 Custom Class + Composable Stat Modifier (Buff / Debuff)
+Addons never overwrite raw `var_maxspeed` or `var_gravity`. Register keyed modifiers via `reze_stat_add_modifier()` so buffs from classes, skills, and grenades stack cleanly and restore exact base stats on expiry:
+
+```pawn
+#include <amxmodx>
+#include <reze>
+
+new g_iClassSprinter;
+
+public plugin_init()
+{
+    register_plugin("ReZE Example: Sprinter Class", "1.0", "Author");
+
+    g_iClassSprinter = reze_class_register(
+        "hm_sprinter", "Sprinter", "Burst speed on spawn",
+        REZE_TEAM_HUMAN, REZE_ROLE_HUMAN,
+        100.0, 50.0, 265.0, 0.95, 1.0, 1.0,
+        "sas"
+    );
+}
+
+public reze_fw_class_applied(id, class_id)
+{
+    if (class_id != g_iClassSprinter)
+        return;
+
+    // +20% speed burst for 6.0s; composes safely with frost slow or rage buffs!
+    reze_stat_add_modifier(id, REZE_STAT_SPEED, "sprinter_burst", REZE_MOD_MUL, 1.20, 6.0);
+}
+```
+
+### 3.2 Custom Extra Item & Active Skill
+Both Extra Items (`REZE_SHOP_ITEM`) and Active Cooldown Skills (`REZE_SHOP_SKILL`) register through `reze_shop_register_item()`. Server owners can override costs, cooldowns, and round/map limits in `configs/reze/items.json` by matching the item key:
+
+```pawn
+#include <amxmodx>
+#include <reze>
+
+new g_iItemShield;
+new g_iSkillRage;
+
+public plugin_init()
+{
+    register_plugin("ReZE Example: Items & Skills", "1.0", "Author");
+
+    // Human extra item: 20 credits, 20s cooldown, max 2 per round
+    g_iItemShield = reze_shop_register_item(
+        "bio_shield", "Bio-Shield", "5s infection grace immunity",
+        20, REZE_SHOP_TEAM_HUMAN, REZE_SHOP_ITEM, 20.0, 2
+    );
+
+    // Zombie active skill: 12 credits, 25s cooldown, max 2 per round
+    g_iSkillRage = reze_shop_register_item(
+        "blood_frenzy", "Blood Frenzy", "+30% speed & -40% KB for 5s",
+        12, REZE_SHOP_TEAM_ANY_ZOMBIE, REZE_SHOP_SKILL, 25.0, 2
+    );
+}
+
+public reze_fw_shop_buy_post(id, item_id, cost)
+{
+    if (item_id == g_iItemShield)
+    {
+        reze_combat_set_infect_grace(id, 5.0);
+        client_print_color(id, print_team_blue, "^4[ReZE]^1 Bio-Shield active for 5 seconds!");
+    }
+    else if (item_id == g_iSkillRage)
+    {
+        reze_stat_add_modifier(id, REZE_STAT_SPEED, "blood_frenzy", REZE_MOD_MUL, 1.30, 5.0);
+        reze_stat_add_modifier(id, REZE_STAT_KNOCKBACK_TAKEN, "blood_frenzy", REZE_MOD_MUL, 0.60, 5.0);
+        client_print_color(id, print_team_red, "^4[ReZE]^1 Blood Frenzy unleashed!");
+    }
+}
+```
+
+### 3.3 Custom Round Mode
+Register a round mode with `reze_register_mode()` and implement its start logic in `reze_fw_mode_start(mode_id)`. Admins can force it anytime with `reze_mode <key>`:
+
+```pawn
+#include <amxmodx>
+#include <reze>
+
+new g_iModeJuggernaut;
+
+public plugin_init()
+{
+    register_plugin("ReZE Example: Juggernaut Mode", "1.0", "Author");
+
+    // key, display name, min_players=4, weight=25, allow_respawn=false, allow_shop=true
+    g_iModeJuggernaut = reze_register_mode("juggernaut", "Juggernaut Hunt", 4, 25, false, true);
+}
+
+public reze_fw_mode_start(mode_id)
+{
+    if (mode_id != g_iModeJuggernaut)
+        return;
+
+    new players[MAX_PLAYERS], count;
+    get_players(players, count, "a");
+    if (count <= 0)
+        return;
+
+    new boss = players[random(count)];
+    reze_infect_player(boss, 0, REZE_INFECT_FIRST_ZOMBIE, true);
+    reze_set_player_role(boss, REZE_ROLE_BOSS);
+    reze_stat_add_modifier(boss, REZE_STAT_KNOCKBACK_TAKEN, "juggernaut", REZE_MOD_MUL, 0.35, 0.0);
+
+    client_print_color(0, print_team_red, "^4[ReZE]^1 Juggernaut Hunt started! Focus fire on the Boss!");
+}
+```
+
+### 3.4 Custom Grenade Type
+Bind custom detonation behavior to any CS grenade slot (`REZE_GRENADE_HE`, `REZE_GRENADE_FLASH`, `REZE_GRENADE_SMOKE`) via `reze_grenade_register()`. Return `REZE_SUPERCEDE` from `reze_fw_grenade_explode` to replace the default CS explosion:
+
+```pawn
+#include <amxmodx>
+#include <reapi>
+#include <reze>
+
+new g_iNadeGravity;
+
+public plugin_init()
+{
+    register_plugin("ReZE Example: Gravity Grenade", "1.0", "Author");
+
+    // Purple trail & glow, 1.5s fuse, does not detonate on impact
+    g_iNadeGravity = reze_grenade_register(
+        "gravity_well", "Gravity Well", REZE_GRENADE_SMOKE,
+        {180, 60, 255}, {180, 60, 255}, 1.5, false
+    );
+}
+
+public reze_fw_grenade_explode(owner, ent, grenade_id, const Float:origin[3])
+{
+    if (grenade_id != g_iNadeGravity)
+        return REZE_CONTINUE;
+
+    new players[MAX_PLAYERS], count, Float:pOrig[3];
+    get_players(players, count, "a");
+
+    for (new i = 0; i < count; i++)
+    {
+        new id = players[i];
+        if (!reze_is_zombie(id))
+            continue;
+
+        get_entvar(id, var_origin, pOrig);
+        if (get_distance_f(origin, pOrig) <= 240.0)
+        {
+            reze_stat_add_modifier(id, REZE_STAT_GRAVITY, "grav_well", REZE_MOD_MUL, 2.2, 4.0);
+            reze_stat_add_modifier(id, REZE_STAT_SPEED, "grav_well", REZE_MOD_MUL, 0.65, 4.0);
+        }
+    }
+
+    return REZE_SUPERCEDE; // Suppress default CS smoke cloud
+}
+```
+
+---
+
+## 4. Reference Commands & Diagnostics
+
+| Command | Access | Description |
+|---|---|---|
+| `reze_status` | Admin / Server | Print state machine, active round mode, alive counts, stage, defend/boss state, and config revision |
+| `reze_reload` | Config Admin / Server | Live-reload cascading JSON configs and fire `reze_fw_config_reloaded` |
+| `reze_perf` | Server | Print wall-clock micro-profiler averages & peak ms across engine hot paths |
+| `reze_entdump [class]` | Config Admin / Server | Inspect map buttons, triggers, `game_text`, and breakables for rapid map JSON authoring |
+| `reze_mode [key\|clear]` | Admin / Server | List registered round modes or force the next round's mode |
+| `reze_infect <target>` / `reze_human <target>` / `reze_respawn <target>` | Admin / Server | Manual player infection, humanization, or respawn |
+| `/shop`, `/buy <key>`, `/guns`, `/class`, `/unstuck`, `/leader`, `/hud`, `/credits` | Player Chat | Unified player menus & utilities |
+
+For complete architecture details, hook inventories, and native lists, see [ARCHITECTURE.md](ARCHITECTURE.md) and `src/include/reze*.inc`.
