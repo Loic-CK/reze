@@ -1,0 +1,84 @@
+# ==============================================================================
+# ReZE — CS 1.6 Zombie Escape Engine (.gitignore)
+# Strict separation: track source, configs, scripts, docs, tests ONLY.
+# Runtime server binaries, SteamCMD, SDK dumps, maps, assets, logs, and build
+# outputs are NEVER committed to Git.
+# ==============================================================================
+
+# Runtime server, SteamCMD, external SDKs, and local build outputs
+/steamcmd/
+/hlds/
+/sdk/
+/build/
+
+# Local symlink into hlds/ for legacy starter compile.sh
+/plugins/include
+
+# Compiled AMXX plugins & native binaries/libraries
+*.amxx
+*.amx
+*.so
+*.so.*
+*.dll
+*.exe
+*.o
+*.a
+*.out
+
+# GoldSrc / CS 1.6 binary game assets & navigation graphs
+*.bsp
+*.wad
+*.mdl
+*.spr
+*.wav
+*.mp3
+*.tga
+*.bmp
+*.dem
+*.ztmp
+*.nav
+*.pwf
+*.graph
+*.vdf
+*.res
+
+# Runtime logs, vaults, databases, dumps, and PIDs
+*.log
+*.vault
+*.journal
+*.dat
+*.db
+*.sqlite
+*.sqlite3
+*.pid
+*.core
+core.[0-9]*
+debug.log
+crash*.dmp
+
+# Archives
+*.tar
+*.tar.gz
+*.tgz
+*.tar.bz2
+*.tar.xz
+*.zip
+*.7z
+*.rar
+
+# Test / temporary runtime artifacts
+/tests/.tmp/
+/tests/artifacts/
+*.tmp
+*.bak
+*.swp
+*.swo
+*~
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+__pycache__/
+*.pyc
