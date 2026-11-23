@@ -1,0 +1,144 @@
+{
+  "core": {
+    "min_players": 2,
+    "warmup_seconds": 10.0,
+    "countdown_seconds": 12.0,
+    "round_end_delay": 5.0,
+    "first_zombie_ratio": 0.20,
+    "first_zombie_min": 1,
+    "first_zombie_max": 5,
+    "default_human_hp": 100.0,
+    "default_human_armor": 50,
+    "default_zombie_hp": 2500.0,
+    "default_first_zombie_hp": 4500.0,
+    "countdown_sounds": true,
+    "zombie_respawn": {
+      "enabled": true,
+      "delay": 3.0,
+      "infect_dead_humans": true
+    },
+    "sounds": {
+      "infect": "fvox/biohazard_detected.wav",
+      "humanize": "items/kevlar.wav",
+      "countdown_blip": "buttons/blip1.wav",
+      "escape_win": "radio/ctwin.wav",
+      "zombie_win": "fvox/warning.wav"
+    }
+  },
+  "classes": {
+    "model_batch_per_tick": 3,
+    "allow_menu": true,
+    "default_human": "hm_runner",
+    "default_zombie": "zm_classic",
+    "default_first_zombie": "zm_mother",
+    "default_boss": "zm_nemesis"
+  },
+  "combat": {
+    "block_friendly_fire": true,
+    "block_pre_active_damage": true,
+    "knockback": {
+      "enabled": true,
+      "base_scale": 140.0,
+      "reference_damage": 25.0,
+      "duck_mult": 0.75,
+      "airborne_mult": 1.20,
+      "falloff_min_dist": 200.0,
+      "falloff_max_dist": 1400.0,
+      "falloff_min_mult": 0.35,
+      "z_boost": 18.0,
+      "max_velocity": 900.0,
+      "max_z_velocity": 420.0,
+      "pain_shock": 0.85,
+      "hitgroup": {
+        "generic": 1.00,
+        "head": 1.35,
+        "chest": 1.00,
+        "stomach": 1.00,
+        "arms": 0.85,
+        "legs": 0.75
+      }
+    },
+    "infection": {
+      "armor_protects": true,
+      "armor_drain_mult": 1.0,
+      "armor_drain_per_hit": 35,
+      "boss_kills_human": true,
+      "last_human_kill": false,
+      "spawn_grace": 0.0,
+      "humanize_grace": 3.0
+    },
+    "assist": {
+      "min_ratio": 0.15
+    },
+    "grenades": {
+      "block_human_flash": true,
+      "trail_sprite": "sprites/laserbeam.spr",
+      "ring_sprite": "sprites/shockwave.spr"
+    }
+  },
+  "director": {
+    "semiclip": {
+      "enabled": true,
+      "mode": "all",
+      "humans_only": false
+    },
+    "unstuck": {
+      "enabled": true,
+      "cooldown": 5.0
+    },
+    "late_join": {
+      "enabled": true,
+      "grace_seconds": 10.0
+    },
+    "afk": {
+      "enabled": true,
+      "seconds": 35.0,
+      "action": "infect"
+    },
+    "triggers": {
+      "announce_buttons": true,
+      "button_cooldown": 4.0,
+      "auto_parse_game_text": true,
+      "rules": []
+    },
+    "defend": {
+      "default_label": "DEFEND POSITION"
+    },
+    "bosses": [],
+    "escape_zones": []
+  },
+  "economy": {
+    "currency_name": "Credits",
+    "starting_credits": 20,
+    "max_credits": 100000,
+    "vault_name": "reze_economy",
+    "rewards": {
+      "damage_threshold": 500,
+      "damage_credits": 2,
+      "infect": 4,
+      "kill": 5,
+      "assist": 2,
+      "escape": 15,
+      "survive": 10,
+      "trigger": 3
+    }
+  },
+  "shop": {
+    "enabled": true,
+    "allow_during_countdown": true,
+    "allow_during_active": true
+  },
+  "hud": {
+    "enabled": true,
+    "refresh_hz": 2,
+    "show_dhud": true,
+    "show_defend_bar": true,
+    "show_boss_bar": true,
+    "color_human": [0, 180, 255],
+    "color_zombie": [255, 65, 45]
+  },
+  "admin": {
+    "flag": "e",
+    "config_flag": "h"
+  }
+}

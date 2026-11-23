@@ -1,0 +1,141 @@
+{
+  "infinite_bpammo": true,
+  "auto_open_menu": true,
+  "primary": [
+    {
+      "key": "p90",
+      "name": "FN P90 (High Mobility / Hold)",
+      "weapon": "weapon_p90",
+      "bpammo": 200,
+      "knockback": 1.35
+    },
+    {
+      "key": "m4a1",
+      "name": "M4A1 Carbine",
+      "weapon": "weapon_m4a1",
+      "bpammo": 180,
+      "knockback": 1.20
+    },
+    {
+      "key": "ak47",
+      "name": "AK-47 Kalashnikov",
+      "weapon": "weapon_ak47",
+      "bpammo": 180,
+      "knockback": 1.30
+    },
+    {
+      "key": "mp5",
+      "name": "MP5 Navy",
+      "weapon": "weapon_mp5navy",
+      "bpammo": 180,
+      "knockback": 1.20
+    },
+    {
+      "key": "m249",
+      "name": "M249 SAW (Suppressive Fire)",
+      "weapon": "weapon_m249",
+      "bpammo": 200,
+      "knockback": 1.45
+    },
+    {
+      "key": "xm1014",
+      "name": "XM1014 Auto-Shotgun (Heavy KB)",
+      "weapon": "weapon_xm1014",
+      "bpammo": 64,
+      "knockback": 2.20
+    },
+    {
+      "key": "m3",
+      "name": "M3 Pump Shotgun (Max KB)",
+      "weapon": "weapon_m3",
+      "bpammo": 64,
+      "knockback": 2.50
+    },
+    {
+      "key": "famas",
+      "name": "FAMAS",
+      "weapon": "weapon_famas",
+      "bpammo": 180,
+      "knockback": 1.15
+    },
+    {
+      "key": "aug",
+      "name": "Steyr AUG",
+      "weapon": "weapon_aug",
+      "bpammo": 180,
+      "knockback": 1.20
+    },
+    {
+      "key": "awp",
+      "name": "AWP Magnum (Boss Killer)",
+      "weapon": "weapon_awp",
+      "bpammo": 60,
+      "knockback": 2.10
+    }
+  ],
+  "secondary": [
+    {
+      "key": "deagle",
+      "name": "Desert Eagle .50",
+      "weapon": "weapon_deagle",
+      "bpammo": 70,
+      "knockback": 1.45
+    },
+    {
+      "key": "usp",
+      "name": "USP .45 Tactical",
+      "weapon": "weapon_usp",
+      "bpammo": 100,
+      "knockback": 1.05
+    },
+    {
+      "key": "glock18",
+      "name": "Glock 18C",
+      "weapon": "weapon_glock18",
+      "bpammo": 120,
+      "knockback": 1.00
+    },
+    {
+      "key": "fiveseven",
+      "name": "FN Five-SeveN",
+      "weapon": "weapon_fiveseven",
+      "bpammo": 100,
+      "knockback": 1.10
+    },
+    {
+      "key": "elite",
+      "name": "Dual Berettas",
+      "weapon": "weapon_elite",
+      "bpammo": 120,
+      "knockback": 1.20
+    }
+  ],
+  "knockback": {
+    "weapon_p228": 1.00,
+    "weapon_scout": 1.65,
+    "weapon_hegrenade": 1.80,
+    "weapon_xm1014": 2.20,
+    "weapon_mac10": 1.10,
+    "weapon_aug": 1.20,
+    "weapon_elite": 1.20,
+    "weapon_fiveseven": 1.10,
+    "weapon_ump45": 1.25,
+    "weapon_sg550": 1.50,
+    "weapon_galil": 1.20,
+    "weapon_famas": 1.15,
+    "weapon_usp": 1.05,
+    "weapon_glock18": 1.00,
+    "weapon_awp": 2.10,
+    "weapon_mp5navy": 1.20,
+    "weapon_m249": 1.45,
+    "weapon_m3": 2.50,
+    "weapon_m4a1": 1.20,
+    "weapon_tmp": 1.10,
+    "weapon_g3sg1": 1.55,
+    "weapon_deagle": 1.45,
+    "weapon_sg552": 1.25,
+    "weapon_ak47": 1.30,
+    "weapon_knife": 1.80,
+    "weapon_p90": 1.35
+  }
+}

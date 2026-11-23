@@ -1,0 +1,48 @@
+{
+  "core": {
+    "warmup_seconds": 5.0,
+    "countdown_seconds": 10.0,
+    "first_zombie_ratio": 0.25,
+    "first_zombie_min": 1,
+    "first_zombie_max": 4
+  },
+  "combat": {
+    "knockback": {
+      "base_scale": 160.0,
+      "pain_shock": 0.80
+    }
+  },
+  "director": {
+    "defend": {
+      "default_label": "DEFEND OILRIG HELIPAD"
+    },
+    "triggers": {
+      "announce_buttons": true,
+      "button_cooldown": 3.0,
+      "rules": [
+        {
+          "targetname": "elevator",
+          "label": "ELEVATOR ACTIVATED — DEFEND!",
+          "defend_seconds": 15.0
+        },
+        {
+          "targetname": "heli_button",
+          "label": "CHOPPER INBOUND — HOLD HELIPAD!",
+          "defend_seconds": 20.0
+        }
+      ]
+    },
+    "escape_zones": [
+      {
+        "label": "HELIPAD EXTRACTION",
+        "mins": [-420.0, 1480.0, 440.0],
+        "maxs": [-100.0, 1800.0, 620.0]
+      }
+    ]
+  },
+  "economy": {
+    "rewards": {
+      "escape": 25
+    }
+  }
+}

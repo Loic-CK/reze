@@ -1,0 +1,32 @@
+{
+  "core": {
+    "countdown_seconds": 15.0,
+    "first_zombie_ratio": 0.18,
+    "zombie_respawn": {
+      "enabled": true,
+      "delay": 2.5
+    }
+  },
+  "combat": {
+    "knockback": {
+      "base_scale": 155.0,
+      "z_boost": 22.0
+    }
+  },
+  "director": {
+    "semiclip": {
+      "enabled": true,
+      "mode": "all"
+    },
+    "triggers": {
+      "announce_buttons": true,
+      "auto_parse_game_text": true
+    }
+  },
+  "economy": {
+    "rewards": {
+      "escape": 20,
+      "trigger": 4
+    }
+  }
+}
