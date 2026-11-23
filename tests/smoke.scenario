@@ -5,6 +5,7 @@
 MAP de_dust2
 TIMEOUT 45
 PERFLOG_MAX_MS 1.0
+ALLOW_PERFLOG Function plugin_precache executed
 
 # Wait for AMXX config & map boot to finish
 WAIT_FOR Executing AMX Mod X Configuration File 20

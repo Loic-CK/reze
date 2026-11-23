@@ -8,6 +8,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 START_SH="$ROOT_DIR/start.sh"
 AMXX_LOGS_DIR="$ROOT_DIR/hlds/cstrike/addons/amxmodx/logs"
+AMXX_CONFIGS_DIR="$ROOT_DIR/hlds/cstrike/addons/amxmodx/configs"
+TEMP_PLUGINS_INI=""
 
 # Defaults (overridable via env, scenario directives, or CLI flags)
 PORT="${PORT:-27099}"
@@ -27,6 +29,7 @@ KEEP_LOGS=0
 VERBOSE=0
 SCENARIO_FILE=""
 declare -a ADHOC_CMDS=()
+declare -a EXTRA_PLUGINS=()
 
 usage() {
     cat <<'EOF'
@@ -39,6 +42,7 @@ Options:
   --perf-ms <ms>       Fail on amx_perflog_ms spikes >= <ms> (0 to warn only; default: 1.0)
   --log-dir <dir>      Copy captured stdout and AMXX log deltas into <dir>
   --keep-logs          Keep temporary working directory even when test passes
+  --load-plugin <spec> Temporarily load an extra AMXX plugin via plugins-reze-test.ini
   --cmd <command>      Add an ad-hoc console command (repeatable, when no scenario file is given)
   -v, --verbose        Print commands as they are sent and extra diagnostics
   -h, --help           Show this help message
@@ -47,6 +51,7 @@ Scenario Directives:
   MAP <mapname>
   TIMEOUT <seconds>
   PERFLOG_MAX_MS <float>
+  LOAD_PLUGIN <plugin.amxx [debug]>
   WAIT_FOR <ere_regex> [timeout_sec]
   SLEEP <seconds>
   CMD <console command>
@@ -66,6 +71,7 @@ while [[ $# -gt 0 ]]; do
         --perf-ms)     CLI_PERF_MS="$2"; shift 2 ;;
         --log-dir)     LOG_DIR="$2"; shift 2 ;;
         --keep-logs)   KEEP_LOGS=1; shift ;;
+        --load-plugin) EXTRA_PLUGINS+=("$2"); shift 2 ;;
         --cmd)         ADHOC_CMDS+=("$2"); shift 2 ;;
         -v|--verbose)  VERBOSE=1; shift ;;
         -h|--help)     usage; exit 0 ;;
@@ -128,6 +134,7 @@ if [[ -n "$SCENARIO_FILE" ]]; then
             MAP)                SCENARIO_MAP="$arg" ;;
             TIMEOUT)            SCENARIO_TIMEOUT="$arg" ;;
             PERFLOG_MAX_MS)     SCENARIO_PERF_MS="$arg" ;;
+            LOAD_PLUGIN)        EXTRA_PLUGINS+=("$arg") ;;
             WAIT_FOR|SLEEP|CMD)
                 ACTIONS+=("${directive}"$'\t'"${arg}")
                 if [[ "$directive" == "CMD" && "$arg" == "quit" ]]; then
@@ -196,6 +203,9 @@ cleanup() {
         kill_server_group
         wait "$SERVER_PID" 2>/dev/null || true
     fi
+    if [[ -n "$TEMP_PLUGINS_INI" && -f "$TEMP_PLUGINS_INI" ]]; then
+        rm -f "$TEMP_PLUGINS_INI"
+    fi
     if [[ -n "$LOG_DIR" ]]; then
         mkdir -p "$LOG_DIR"
         cp -f "$STDOUT_CLEAN" "$LOG_DIR/stdout.log" 2>/dev/null || cp -f "$STDOUT_RAW" "$LOG_DIR/stdout.log" 2>/dev/null || true
@@ -224,6 +234,15 @@ fi
 SCENARIO_LABEL="${SCENARIO_FILE:-ad-hoc}"
 echo "=== ReZE Server Test: $SCENARIO_LABEL ==="
 echo "[harness] map=$EFFECTIVE_MAP port=$PORT timeout=${EFFECTIVE_TIMEOUT}s perf_max=${EFFECTIVE_PERF_MS}ms"
+
+if (( ${#EXTRA_PLUGINS[@]} > 0 )); then
+    TEMP_PLUGINS_INI="$AMXX_CONFIGS_DIR/plugins-reze-test.ini"
+    {
+        echo "; Temporary test plugins managed by tests/run_server_test.sh"
+        printf '%s\n' "${EXTRA_PLUGINS[@]}"
+    } > "$TEMP_PLUGINS_INI"
+    echo "[harness] temporary plugins ini: $TEMP_PLUGINS_INI (${#EXTRA_PLUGINS[@]} plugin(s))"
+fi
 
 START_EPOCH="$(date +%s)"
 DEADLINE=$((START_EPOCH + EFFECTIVE_TIMEOUT))
@@ -472,7 +491,7 @@ else
 fi
 
 # 4. Zero amx_perflog_ms spikes above threshold
-perf_raw="$(grep -E 'performance issue\. Function .+ executed more than [0-9]+(\.[0-9]+)?ms' "$AMXX_DELTA" "$STDOUT_CLEAN" 2>/dev/null | sort -u || true)"
+perf_raw="$(grep -hE 'performance issue\. Function .+ executed more than [0-9]+(\.[0-9]+)?ms' "$AMXX_DELTA" "$STDOUT_CLEAN" 2>/dev/null | sort -u || true)"
 declare -a PERF_VIOLATIONS=()
 declare -a PERF_WARNINGS=()
 
