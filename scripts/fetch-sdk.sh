@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+resolve_sdk_root() {
+    if [[ -n "${REZE_SDK_ROOT:-}" ]]; then
+        printf '%s\n' "$REZE_SDK_ROOT"
+        return 0
+    fi
+    if [[ -d "$ROOT_DIR/sdk" ]]; then
+        printf '%s\n' "$ROOT_DIR/sdk"
+        return 0
+    fi
+    local git_common main_root
+    if git_common="$(git -C "$ROOT_DIR" rev-parse --git-common-dir 2>/dev/null)"; then
+        if [[ "$git_common" = /* ]]; then
+            main_root="$(cd "$git_common/.." && pwd)"
+        else
+            main_root="$(cd "$ROOT_DIR/$git_common/.." && pwd)"
+        fi
+        printf '%s\n' "$main_root/sdk"
+        return 0
+    fi
+    printf '%s\n' "$ROOT_DIR/sdk"
+}
+
+SDK_DIR="$(resolve_sdk_root)"
+FORCE=0
+CHECK_ONLY=0
+
+usage() {
+    cat <<'EOF'
+Usage: scripts/fetch-sdk.sh [OPTIONS]
+
+Idempotently fetches and verifies the untracked C/C++ SDKs under sdk/:
+  - sdk/metamod-r/  (Metamod-R official headers)
+  - sdk/quickjs-ng/ (QuickJS-ng C11 runtime sources & headers)
+  - sdk/regamedll/  (ReGameDLL_CS 5.30 public/engine/dlls headers)
+  - sdk/rehlds/     (ReHLDS 3.15 public/engine/common headers)
+
+Options:
+  --force   Re-fetch and overwrite existing SDK directories
+  --check   Only verify that required SDK headers/sources are present
+  -h,--help Show this help message
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --force)
+            FORCE=1
+            shift
+            ;;
+        --check)
+            CHECK_ONLY=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "[fetch-sdk] ERROR: Unknown option: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+check_all() {
+    local ok=0
+    for req in \
+        "$SDK_DIR/metamod-r/meta_api.h" \
+        "$SDK_DIR/quickjs-ng/quickjs.c" \
+        "$SDK_DIR/quickjs-ng/quickjs.h" \
+        "$SDK_DIR/regamedll/public/regamedll/regamedll_api.h" \
+        "$SDK_DIR/rehlds/engine/rehlds_api.h"; do
+        if [[ ! -f "$req" ]]; then
+            echo "[fetch-sdk] MISSING: $req" >&2
+            ok=1
+        fi
+    done
+    if [[ $ok -eq 0 ]]; then
+        echo "[fetch-sdk] OK: All SDKs present under $SDK_DIR"
+    fi
+    return $ok
+}
+
+if [[ "$CHECK_ONLY" -eq 1 ]]; then
+    check_all
+    exit $?
+fi
+
+mkdir -p "$SDK_DIR"
+TMP_ROOT="$(mktemp -d /tmp/reze-fetch-sdk.XXXXXX)"
+trap 'rm -rf "$TMP_ROOT"' EXIT
+
+fetch_metamod_r() {
+    if [[ "$FORCE" -eq 0 && -f "$SDK_DIR/metamod-r/meta_api.h" ]]; then
+        echo "[fetch-sdk] sdk/metamod-r already present (use --force to refresh)"
+        return 0
+    fi
+    echo "[fetch-sdk] Fetching Metamod-R headers..."
+    git clone --depth 1 --filter=blob:none --sparse \
+        https://github.com/theAsmodai/metamod-r.git "$TMP_ROOT/metamod-r"
+    ( cd "$TMP_ROOT/metamod-r" && git sparse-checkout set metamod/src )
+    rm -rf "$SDK_DIR/metamod-r"
+    mkdir -p "$SDK_DIR/metamod-r"
+    cp -a "$TMP_ROOT/metamod-r/metamod/src"/*.h "$SDK_DIR/metamod-r/"
+}
+
+fetch_quickjs_ng() {
+    if [[ "$FORCE" -eq 0 && -f "$SDK_DIR/quickjs-ng/quickjs.c" ]]; then
+        echo "[fetch-sdk] sdk/quickjs-ng already present (use --force to refresh)"
+        return 0
+    fi
+    echo "[fetch-sdk] Fetching QuickJS-ng sources..."
+    git clone --depth 1 https://github.com/quickjs-ng/quickjs.git "$TMP_ROOT/quickjs-ng"
+    rm -rf "$SDK_DIR/quickjs-ng"
+    mkdir -p "$SDK_DIR/quickjs-ng"
+    cp -a "$TMP_ROOT/quickjs-ng"/*.c "$TMP_ROOT/quickjs-ng"/*.h \
+        "$TMP_ROOT/quickjs-ng/LICENSE" "$TMP_ROOT/quickjs-ng/CMakeLists.txt" \
+        "$SDK_DIR/quickjs-ng/"
+}
+
+fetch_regamedll() {
+    if [[ "$FORCE" -eq 0 && -f "$SDK_DIR/regamedll/public/regamedll/regamedll_api.h" ]]; then
+        echo "[fetch-sdk] sdk/regamedll (5.30) already present (use --force to refresh)"
+        return 0
+    fi
+    echo "[fetch-sdk] Fetching ReGameDLL_CS 5.30 headers..."
+    git clone --depth 1 --filter=blob:none --sparse \
+        https://github.com/s1lentq/ReGameDLL_CS.git "$TMP_ROOT/regamedll"
+    (
+        cd "$TMP_ROOT/regamedll" && \
+        git sparse-checkout set \
+            regamedll/common regamedll/dlls regamedll/engine \
+            regamedll/game_shared regamedll/pm_shared regamedll/public
+    )
+    rm -rf "$SDK_DIR/regamedll"
+    mkdir -p "$SDK_DIR/regamedll"
+    rsync -a --include='*/' --include='*.h' --include='*.hpp' \
+        --include='public/interface.cpp' --exclude='*' \
+        "$TMP_ROOT/regamedll/regamedll/" "$SDK_DIR/regamedll/"
+}
+
+fetch_rehlds() {
+    if [[ "$FORCE" -eq 0 && -f "$SDK_DIR/rehlds/engine/rehlds_api.h" ]]; then
+        echo "[fetch-sdk] sdk/rehlds already present (use --force to refresh)"
+        return 0
+    fi
+    echo "[fetch-sdk] Fetching ReHLDS headers..."
+    git clone --depth 1 --filter=blob:none --sparse \
+        https://github.com/rehlds/ReHLDS.git "$TMP_ROOT/rehlds"
+    (
+        cd "$TMP_ROOT/rehlds" && \
+        git sparse-checkout set \
+            rehlds/common rehlds/dlls rehlds/engine rehlds/pm_shared rehlds/public
+    )
+    rm -rf "$SDK_DIR/rehlds"
+    mkdir -p "$SDK_DIR/rehlds"
+    rsync -a --include='*/' --include='*.h' --include='*.hpp' \
+        --include='public/interface.cpp' --exclude='*' \
+        "$TMP_ROOT/rehlds/rehlds/" "$SDK_DIR/rehlds/"
+}
+
+fetch_metamod_r
+fetch_quickjs_ng
+fetch_regamedll
+fetch_rehlds
+
+check_all
