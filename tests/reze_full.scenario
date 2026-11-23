@@ -69,9 +69,10 @@ EXPECT ReZE Admin
 EXPECT ReZE Self-Test
 EXPECT_NOT bad load
 
-# Assertions: Classic Escape default & 20k HP zombie active
+# Assertions: Classic Escape default, 20k HP zombie active, and human speed restored after countdown hold
 EXPECT Round Mode[[:space:]]*:[[:space:]]*Classic Escape
 EXPECT \[ZM/A\].*HP:(1[89][0-9]{3}|20000)
+EXPECT \[HM/A\].*Spd:2[56][0-9]
 
 # Assertions: All key self-test suites passed
 REQUIRE_PASS_COUNT 25

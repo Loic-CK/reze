@@ -23,6 +23,7 @@ new g_iRefreshHz = 2;
 new bool:g_bShowDhud = true;
 new bool:g_bShowDefendBar = true;
 new bool:g_bShowBossBar = true;
+new g_iFreezeUntilSeconds = 10;
 
 // Sync HUD channels (single consolidated tick, zero set_task storms)
 new g_iSyncStatus;
@@ -37,6 +38,8 @@ new RezeHudStyle:g_iPlayerHudStyle[MAX_PLAYERS + 1];
 new g_iTick10HzCounter;
 new Float:g_flDefendTotal;
 new Float:g_flLastInfectBanner;
+new g_iLastWarmupDhudSec = -1;
+new bool:g_bShownWarmupRestarting;
 new g_szCurrency[REZE_MAX_KEY_LEN] = "Credits";
 
 // Module availability cache
@@ -107,6 +110,7 @@ LoadConfig()
 		g_bShowDhud = reze_cfg_get_bool("hud.show_dhud", true);
 		g_bShowDefendBar = reze_cfg_get_bool("hud.show_defend_bar", true);
 		g_bShowBossBar = reze_cfg_get_bool("hud.show_boss_bar", true);
+		g_iFreezeUntilSeconds = reze_cfg_get_int("round.freeze_until_seconds", reze_cfg_get_int("core.freeze_until_seconds", 10));
 	}
 
 	if (g_bHasEconomy)
@@ -126,17 +130,50 @@ public reze_fw_config_reloaded(revision)
 	LoadConfig();
 }
 
+public reze_fw_state_changed(RezeGameState:old_state, RezeGameState:new_state)
+{
+	if (old_state == REZE_STATE_WARMUP && new_state != REZE_STATE_WARMUP && !g_bShownWarmupRestarting && g_bHudEnabled && g_bShowDhud)
+	{
+		g_bShownWarmupRestarting = true;
+		set_dhudmessage(80, 255, 130, -1.0, 0.24, 0, 0.0, 2.0, 0.05, 0.3);
+		show_dhudmessage(0, "WARMUP COMPLETE^nRestarting round...");
+	}
+
+	if (new_state == REZE_STATE_WARMUP)
+	{
+		g_iLastWarmupDhudSec = -1;
+		g_bShownWarmupRestarting = false;
+	}
+}
+
 public reze_fw_round_start(round_num)
 {
 	#pragma unused round_num
 	g_flDefendTotal = 0.0;
 	g_flLastInfectBanner = 0.0;
+	g_iLastWarmupDhudSec = -1;
+	g_bShownWarmupRestarting = false;
 }
 
 public reze_fw_countdown_tick(seconds_left)
 {
 	if (!g_bHudEnabled || !g_bShowDhud)
 	{
+		return;
+	}
+
+	if (g_iFreezeUntilSeconds > 0 && seconds_left > g_iFreezeUntilSeconds)
+	{
+		new iMoveIn = seconds_left - g_iFreezeUntilSeconds;
+		set_dhudmessage(80, 210, 255, -1.0, 0.24, 0, 0.0, 1.0, 0.05, 0.15);
+		show_dhudmessage(0, "GET READY — MOVE IN %ds^nINFECTION IN %ds", iMoveIn, seconds_left);
+		return;
+	}
+
+	if (g_iFreezeUntilSeconds > 0 && seconds_left == g_iFreezeUntilSeconds)
+	{
+		set_dhudmessage(80, 255, 120, -1.0, 0.24, 0, 0.0, 1.05, 0.05, 0.15);
+		show_dhudmessage(0, "GO! RUN!^nINFECTION IN %d...", seconds_left);
 		return;
 	}
 
@@ -150,7 +187,7 @@ public reze_fw_countdown_tick(seconds_left)
 		r = 255; g = 200; b = 50;
 	}
 
-	set_dhudmessage(r, g, b, -1.0, 0.24, 0, 0.0, 0.95, 0.05, 0.15);
+	set_dhudmessage(r, g, b, -1.0, 0.24, 0, 0.0, 1.0, 0.05, 0.15);
 	show_dhudmessage(0, "INFECTION IN %d...", seconds_left);
 }
 
@@ -375,7 +412,34 @@ RenderAllHuds()
 	new iModeId = reze_get_current_mode();
 	new szModeName[REZE_MAX_NAME_LEN];
 
-	if (iModeId != REZE_INVALID_ID && reze_get_mode_name(iModeId, szModeName, charsmax(szModeName)))
+	if (iState == REZE_STATE_WARMUP)
+	{
+		new iWarmupSec = floatround(reze_get_state_time_left(), floatround_ceil);
+		if (iWarmupSec > 0)
+		{
+			formatex(szModeName, charsmax(szModeName), "Warmup (Restart in %ds)", iWarmupSec);
+			if (g_bShowDhud && iWarmupSec != g_iLastWarmupDhudSec)
+			{
+				g_iLastWarmupDhudSec = iWarmupSec;
+				new wr = (iWarmupSec <= 3) ? 80 : 255;
+				new wg = (iWarmupSec <= 3) ? 255 : 200;
+				new wb = (iWarmupSec <= 3) ? 130 : 50;
+				set_dhudmessage(wr, wg, wb, -1.0, 0.24, 0, 0.0, 1.05, 0.05, 0.15);
+				show_dhudmessage(0, "WARMUP — Game restarting in %d %s...", iWarmupSec, (iWarmupSec == 1) ? "second" : "seconds");
+			}
+		}
+		else
+		{
+			copy(szModeName, charsmax(szModeName), "Warmup (Restarting...)");
+			if (g_bShowDhud && g_iLastWarmupDhudSec > 0 && !g_bShownWarmupRestarting)
+			{
+				g_bShownWarmupRestarting = true;
+				set_dhudmessage(80, 255, 130, -1.0, 0.24, 0, 0.0, 2.0, 0.05, 0.3);
+				show_dhudmessage(0, "WARMUP COMPLETE^nRestarting round...");
+			}
+		}
+	}
+	else if (iModeId != REZE_INVALID_ID && reze_get_mode_name(iModeId, szModeName, charsmax(szModeName)))
 	{
 		// szModeName populated
 	}

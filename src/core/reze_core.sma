@@ -100,6 +100,7 @@ static g_iRoundNumber = 0;
 static Float:g_flRoundStartTime = 0.0;
 static Float:g_flStateEndTime = 0.0;
 static g_iLastCountdownSec = -1;
+static g_iLastWarmupSec = -1;
 static bool:g_bWarmupDone = false;
 static bool:g_bRoundEnded = false;
 static bool:g_bEndingByCore = false;
@@ -122,6 +123,9 @@ static g_iLastFirstZmRound[MAX_PLAYERS + 1];
 static bool:g_bPendingAutoJoin[MAX_PLAYERS + 1];
 static bool:g_bAutoJoining[MAX_PLAYERS + 1];
 static Float:g_flFirstZmFreezeUntil[MAX_PLAYERS + 1];
+static bool:g_bHasRoundSpawn[MAX_PLAYERS + 1];
+static Float:g_vecRoundSpawnOrigin[MAX_PLAYERS + 1][3];
+static Float:g_vecRoundSpawnAngles[MAX_PLAYERS + 1][3];
 
 static Float:g_vecMapSpawnOrigin[MAX_MAP_SPAWNS][3];
 static Float:g_vecMapSpawnAngles[MAX_MAP_SPAWNS][3];
@@ -257,6 +261,8 @@ public plugin_init()
 	RegisterHookChain(RG_CSGameRules_FPlayerCanRespawn,  "RG_FPlayerCanRespawn_Pre",   false);
 	RegisterHookChain(RG_CBasePlayer_Spawn,              "RG_PlayerSpawn_Post",        true);
 	RegisterHookChain(RG_CBasePlayer_Killed,             "RG_PlayerKilled_Post",       true);
+	RegisterHookChain(RG_CBasePlayer_ResetMaxSpeed,      "RG_ResetMaxSpeed_Post",      true);
+	RegisterHookChain(RG_CBasePlayerWeapon_DefaultDeploy,"RG_WeaponDefaultDeploy_Post",true);
 	RegisterHookChain(RG_ShowVGUIMenu,                   "RG_ShowVGUIMenu_Pre",        false);
 	RegisterHookChain(RG_HandleMenu_ChooseTeam,          "RG_HandleMenu_ChooseTeam_Pre", false);
 
@@ -334,6 +340,7 @@ public client_putinserver(id)
 	g_bPendingAutoJoin[id] = false;
 	g_bAutoJoining[id] = false;
 	g_flFirstZmFreezeUntil[id] = 0.0;
+	g_bHasRoundSpawn[id] = false;
 }
 
 public client_disconnected(id)
@@ -353,6 +360,7 @@ public client_disconnected(id)
 	g_bPendingAutoJoin[id] = false;
 	g_bAutoJoining[id] = false;
 	g_flFirstZmFreezeUntil[id] = 0.0;
+	g_bHasRoundSpawn[id] = false;
 
 	RecalcPlayerCounts();
 
@@ -396,8 +404,10 @@ public RG_RestartRound_Post()
 	g_iNextSpawnCursor = 0;
 	ClearAllFirstZmFreezes();
 	UnfreezeAllPlayers();
+	ReleaseCountdownHoldAll();
 	g_iCurrentMode = REZE_INVALID_ID;
 	g_iLastCountdownSec = -1;
+	g_iLastWarmupSec = -1;
 	g_flRoundStartTime = get_gametime();
 
 	// Reset per-round player states before spawns complete
@@ -406,6 +416,7 @@ public RG_RestartRound_Post()
 		g_flRespawnAt[id] = 0.0;
 		g_PendingRespawnTeam[id] = REZE_TEAM_NONE;
 		g_flInfectTime[id] = 0.0;
+		g_bHasRoundSpawn[id] = false;
 
 		if (IS_BIT(g_iConnectedBits, id) && is_user_connected(id))
 		{
@@ -437,7 +448,12 @@ public RG_RestartRound_Post()
 	else if (!g_bWarmupDone && g_flWarmupSeconds > 0.0)
 	{
 		g_flStateEndTime = g_flRoundStartTime + g_flWarmupSeconds;
+		g_iLastWarmupSec = -1;
 		SetGameState(REZE_STATE_WARMUP);
+		client_print_color(0, print_team_default, "%L %L",
+			LANG_PLAYER, "REZE_PREFIX",
+			LANG_PLAYER, "REZE_WARMUP_START",
+			floatround(g_flWarmupSeconds, floatround_ceil));
 	}
 	else
 	{
@@ -448,7 +464,7 @@ public RG_RestartRound_Post()
 		if (g_iFreezeUntilSeconds > 0 && floatround(g_flCountdownSeconds, floatround_ceil) > g_iFreezeUntilSeconds)
 		{
 			g_bCountdownFrozen = true;
-			FreezeAllAlivePlayers();
+			ApplyCountdownHoldAll();
 		}
 	}
 
@@ -625,13 +641,18 @@ public RG_PlayerSpawn_Post(const id)
 		}
 
 		ApplyHumanDefaults(id);
+
+		// Record the player's own round-start spawn origin & angles so First-Zombie
+		// teleport_spawn returns them to their exact personal spawn point.
+		if (!g_bHasRoundSpawn[id] || g_eGameState != REZE_STATE_ACTIVE)
+		{
+			get_entvar(id, var_origin, g_vecRoundSpawnOrigin[id]);
+			get_entvar(id, var_angles, g_vecRoundSpawnAngles[id]);
+			g_bHasRoundSpawn[id] = true;
+		}
 	}
 
-	if (g_eGameState == REZE_STATE_COUNTDOWN && g_bCountdownFrozen)
-	{
-		FreezePlayer(id);
-	}
-	else if (IS_BIT(g_iFrozenByCoreBits, id))
+	if (IS_BIT(g_iFrozenByCoreBits, id))
 	{
 		UnfreezePlayer(id);
 	}
@@ -640,6 +661,11 @@ public RG_PlayerSpawn_Post(const id)
 
 	new iRet;
 	ExecuteForward(g_fwdPlayerSpawnPost, iRet, id, _:g_PlayerTeam[id]);
+
+	if (g_eGameState == REZE_STATE_COUNTDOWN && g_bCountdownFrozen)
+	{
+		ApplyCountdownHoldPlayer(id, true);
+	}
 
 	return HC_CONTINUE;
 }
@@ -755,6 +781,19 @@ public Task_CoreTick()
 
 	new iRet;
 	ExecuteForward(g_fwdTick10Hz, iRet, flNow);
+
+	// Re-enforce countdown hold (maxspeed=1.0 + weapon attack lock) after 10Hz listeners
+	if (g_eGameState == REZE_STATE_COUNTDOWN && g_bCountdownFrozen)
+	{
+		for (new id = 1; id <= MaxClients; id++)
+		{
+			if (IS_BIT(g_iConnectedBits, id) && is_user_alive(id))
+			{
+				ApplyCountdownHoldPlayer(id, false);
+			}
+		}
+	}
+
 	PerfEndInternal(iTok10);
 
 	g_iTickCounter++;
@@ -783,7 +822,12 @@ static UpdateStateMachine1Hz(Float:flNow)
 				if (!g_bWarmupDone && g_flWarmupSeconds > 0.0)
 				{
 					g_flStateEndTime = flNow + g_flWarmupSeconds;
+					g_iLastWarmupSec = -1;
 					SetGameState(REZE_STATE_WARMUP);
+					client_print_color(0, print_team_default, "%L %L",
+						LANG_PLAYER, "REZE_PREFIX",
+						LANG_PLAYER, "REZE_WARMUP_START",
+						floatround(g_flWarmupSeconds, floatround_ceil));
 				}
 				else
 				{
@@ -803,7 +847,25 @@ static UpdateStateMachine1Hz(Float:flNow)
 			{
 				g_bWarmupDone = true;
 				g_flStateEndTime = 0.0;
+				client_print_color(0, print_team_default, "%L %L",
+					LANG_PLAYER, "REZE_PREFIX",
+					LANG_PLAYER, "REZE_WARMUP_RESTARTING");
 				ScheduleDeferredRoundStart();
+			}
+			else
+			{
+				new iWarmupLeft = floatround(g_flStateEndTime - flNow, floatround_ceil);
+				if (iWarmupLeft > 0 && iWarmupLeft != g_iLastWarmupSec)
+				{
+					g_iLastWarmupSec = iWarmupLeft;
+					if (iWarmupLeft <= 5)
+					{
+						client_print_color(0, print_team_default, "%L %L",
+							LANG_PLAYER, "REZE_PREFIX",
+							LANG_PLAYER, "REZE_WARMUP_COUNTDOWN",
+							iWarmupLeft);
+					}
+				}
 			}
 		}
 		case REZE_STATE_COUNTDOWN:
@@ -821,7 +883,7 @@ static UpdateStateMachine1Hz(Float:flNow)
 				if (iSecsLeft <= g_iFreezeUntilSeconds)
 				{
 					g_bCountdownFrozen = false;
-					UnfreezeAllPlayers();
+					ReleaseCountdownHoldAll();
 					client_print_color(0, print_team_default, "%L %L",
 						LANG_PLAYER, "REZE_PREFIX",
 						LANG_PLAYER, "REZE_COUNTDOWN_RELEASE",
@@ -829,7 +891,7 @@ static UpdateStateMachine1Hz(Float:flNow)
 				}
 				else
 				{
-					FreezeAllAlivePlayers();
+					ApplyCountdownHoldAll();
 				}
 			}
 
@@ -1313,19 +1375,35 @@ static ApplyFirstZombieSpawnMode(id, bool:silent)
 {
 	if (g_eFirstZmSpawnMode == FIRSTZM_SPAWN_TELEPORT)
 	{
-		if (g_iMapSpawnCount > 0)
+		new Float:vecOrigin[3];
+		new Float:vecAngles[3];
+		new bool:bHasDest = false;
+
+		if (g_bHasRoundSpawn[id])
+		{
+			vecOrigin = g_vecRoundSpawnOrigin[id];
+			vecAngles = g_vecRoundSpawnAngles[id];
+			bHasDest = true;
+		}
+		else if (g_iMapSpawnCount > 0)
 		{
 			new iIdx = g_iNextSpawnCursor % g_iMapSpawnCount;
 			g_iNextSpawnCursor++;
+			vecOrigin = g_vecMapSpawnOrigin[iIdx];
+			vecAngles = g_vecMapSpawnAngles[iIdx];
+			bHasDest = true;
+		}
 
+		if (bHasDest)
+		{
 			new iFlags = get_entvar(id, var_flags);
 			if (iFlags & FL_DUCKING)
 			{
 				set_entvar(id, var_flags, iFlags & ~FL_DUCKING);
 			}
 
-			set_entvar(id, var_origin, g_vecMapSpawnOrigin[iIdx]);
-			set_entvar(id, var_angles, g_vecMapSpawnAngles[iIdx]);
+			set_entvar(id, var_origin, vecOrigin);
+			set_entvar(id, var_angles, vecAngles);
 			set_entvar(id, var_fixangle, 1);
 			set_entvar(id, var_velocity, Float:{0.0, 0.0, 0.0});
 
@@ -1399,11 +1477,83 @@ static SetGameState(RezeGameState:newState)
 	if (oldState == REZE_STATE_COUNTDOWN && newState != REZE_STATE_COUNTDOWN && g_bCountdownFrozen)
 	{
 		g_bCountdownFrozen = false;
-		UnfreezeAllPlayers();
+		ReleaseCountdownHoldAll();
 	}
 
 	new iRet;
 	ExecuteForward(g_fwdStateChanged, iRet, _:oldState, _:newState);
+}
+
+public RG_ResetMaxSpeed_Post(const id)
+{
+	if (g_eGameState == REZE_STATE_COUNTDOWN && g_bCountdownFrozen && reze_is_valid_player(id) && is_user_alive(id))
+	{
+		set_entvar(id, var_maxspeed, 1.0);
+		return HC_BREAK;
+	}
+
+	return HC_CONTINUE;
+}
+
+public RG_WeaponDefaultDeploy_Post(const ent, szViewModel[], szWeaponModel[], iAnim, szAnimExt[], skiplocal)
+{
+	#pragma unused szViewModel, szWeaponModel, iAnim, szAnimExt, skiplocal
+
+	if (g_eGameState != REZE_STATE_COUNTDOWN || !g_bCountdownFrozen || is_nullent(ent))
+	{
+		return HC_CONTINUE;
+	}
+
+	new id = get_member(ent, m_pPlayer);
+	if (reze_is_valid_player(id) && is_user_alive(id))
+	{
+		ApplyCountdownHoldPlayer(id, false);
+	}
+
+	return HC_CONTINUE;
+}
+
+static ApplyCountdownHoldPlayer(id, bool:bZeroHorizontalVel)
+{
+	if (!reze_is_valid_player(id) || !is_user_alive(id))
+	{
+		return;
+	}
+
+	if (bZeroHorizontalVel)
+	{
+		new Float:vecVel[3];
+		get_entvar(id, var_velocity, vecVel);
+		vecVel[0] = 0.0;
+		vecVel[1] = 0.0;
+		set_entvar(id, var_velocity, vecVel);
+	}
+
+	set_entvar(id, var_maxspeed, 1.0);
+	set_member(id, m_flNextAttack, 1.5);
+}
+
+static ApplyCountdownHoldAll()
+{
+	for (new id = 1; id <= MaxClients; id++)
+	{
+		if (IS_BIT(g_iConnectedBits, id) && is_user_alive(id))
+		{
+			ApplyCountdownHoldPlayer(id, true);
+		}
+	}
+}
+
+static ReleaseCountdownHoldAll()
+{
+	for (new id = 1; id <= MaxClients; id++)
+	{
+		if (IS_BIT(g_iConnectedBits, id) && is_user_alive(id))
+		{
+			set_member(id, m_flNextAttack, 0.0);
+			rg_reset_maxspeed(id);
+		}
+	}
 }
 
 static FreezePlayer(id)
@@ -1439,17 +1589,6 @@ static UnfreezePlayer(id)
 			{
 				set_entvar(id, var_flags, iFlags & ~FL_FROZEN);
 			}
-		}
-	}
-}
-
-static FreezeAllAlivePlayers()
-{
-	for (new id = 1; id <= MaxClients; id++)
-	{
-		if (IS_BIT(g_iConnectedBits, id) && is_user_alive(id))
-		{
-			FreezePlayer(id);
 		}
 	}
 }
