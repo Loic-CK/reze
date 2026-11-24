@@ -49,9 +49,10 @@ to native v2 and the live server now runs **100% standalone native — zero AMXX
     - `modules/mapprofile.js` — zero-config BSP map profiler: at `map_start` it builds a `MapProfile`
       from `reze.bsp.getMapData()` (cached in `reze.state`, persisted to the `reze.storage` `"maps"`
       namespace) and exposes it via the `reze_map_profile [rebuild] [json]` console command.
-    - `modules/stagehud.js` — stage-flow HUD: 1 Hz broadcast stage line + `NEXT:` objective hint
-      (zero-config MapProfile), amber defend countdown bar, and one-shot stage-change banner via
-      `reze.hud.dhud`; configured by the `stage_hud` block in `configs/reze/core.json`.
+    - `modules/stagehud.js` — stage-flow HUD: amber defend countdown bar plus a 1 Hz stage line /
+      `NEXT:` hint / stage-change banner that are **opt-in per map** (only when the map JSON defines
+      `stage`/`stage_name` rules — the BSP profile never assigns stages); via `reze.hud.dhud`;
+      configured by the `stage_hud` block in `configs/reze/core.json`.
 - **Bots**: YaPB `4.4.957` (`yb add` / `yb quota <n>`; starts idle with `yb_quota 0`).
 - **Legacy AMXX stack** (kept for reference/coexistence, not loaded in production):
   AMX Mod X `1.10.0-git5488` + ReAPI `5.29.0.358` under `hlds/cstrike/addons/amxmodx/`;

@@ -196,7 +196,8 @@ map_start event
 
 Stage-flow HUD (`modules/stagehud.js`, init after `hud.initHud()` in `main.js`):
 `stage_changed` / `defend_start` / `defend_end` events + `tick_1hz` → `stagehud.js` render tick →
-`reze.hud.dhud` broadcasts (stage line + `NEXT:` hint, defend countdown bar, stage-change banner).
+`reze.hud.dhud` broadcasts (defend countdown bar always; stage line + `NEXT:` hint + stage-change
+banner only when the map JSON defines stages — `director.getStageFlow()`, never the BSP profile).
 
 ---
 

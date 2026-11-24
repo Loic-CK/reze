@@ -2,10 +2,16 @@
  * ReZE Native v2 — Stage-Flow HUD (`modules/stagehud.js`)
  *
  * The "flow" layer on top of `modules/hud.js`'s per-player inline text: a
- * broadcast stage line (current stage + next objective from the zero-config
- * map profile), a defend countdown progress bar, and a one-shot center banner
- * on stage transitions. All output goes through broadcast `reze.hud.dhud`
- * (target 0 = all players) at 1 Hz plus core-event-driven banners.
+ * broadcast stage line (current stage + next stage), a defend countdown
+ * progress bar, and a one-shot center banner on stage transitions. All output
+ * goes through broadcast `reze.hud.dhud` (target 0 = all players) at 1 Hz plus
+ * core-event-driven banners.
+ *
+ * Stage flow is OPT-IN per map: the stage line / banner / NEXT hint only appear
+ * when the server owner defines stages in the map JSON
+ * (`director.triggers.rules[].stage` / `stage_name`). The zero-config BSP map
+ * profile never assigns stages (its rules carry stage=0), so on maps without
+ * hand-written stages no stage UI is shown — only the defend bar remains.
  *
  * Config (all under `stage_hud.*` in core.json, defaults):
  *   enabled=true, show_banner=true, show_stage_line=true, show_next=true,
@@ -28,7 +34,6 @@ import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as director from "./director.js";
-import * as mapprofile from "./mapprofile.js";
 
 let initialized = false;
 
@@ -71,8 +76,14 @@ function barWidth() {
   return Math.max(1, Math.floor(cfgNum("stage_hud.bar_width", 16)));
 }
 
+// Stage flow is opt-in: only owner-configured stages (map JSON rules) count.
+// The BSP map profile never drives the stage HUD (its rules carry stage=0).
+function stageFlow() {
+  return director.getStageFlow() || { total: 0, stages: [] };
+}
+
 function totalStages() {
-  return mapprofile.getProfile()?.stages?.length ?? 0;
+  return stageFlow().total;
 }
 
 // ============================================================================
@@ -138,15 +149,16 @@ export function formatNextStage(profile, currentStage) {
 
 export function getStageHudState() {
   const d = director.getDefendState() || {};
+  const flow = stageFlow();
   return {
     enabled: isEnabled(),
     stage: director.getStage(),
-    total: totalStages(),
+    total: flow.total,
     stageName: director.getStageName(),
     defendActive: Boolean(d.active),
     defendRemaining: Number(d.remaining) || 0,
     defendTotal: Number(d.total) || 0,
-    nextLabel: formatNextStage(mapprofile.getProfile(), director.getStage()),
+    nextLabel: formatNextStage(flow, director.getStage()),
   };
 }
 
@@ -181,11 +193,14 @@ function renderTick() {
   if (!isEnabled()) return;
 
   const stage = director.getStage();
+  const flow = stageFlow();
 
-  if (showStageLine()) {
-    let text = formatStageLine(stage, totalStages(), director.getStageName());
+  // Stage line only when the server owner configured stages for this map
+  // (map JSON rules with stage > 0) — never from the BSP profile alone.
+  if (showStageLine() && flow.total > 0) {
+    let text = formatStageLine(stage, flow.total, director.getStageName());
     if (showNext()) {
-      const next = formatNextStage(mapprofile.getProfile(), stage);
+      const next = formatNextStage(flow, stage);
       if (next) text += "   " + next;
     }
     reze.hud.dhud(

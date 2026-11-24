@@ -314,7 +314,12 @@ export function getProfile() {
   return cachedProfile;
 }
 
-/** One director-compatible trigger rule per stage targetname. */
+/**
+ * One director-compatible trigger rule per objective targetname.
+ * NOTE: `stage` is always 0 — stage flow is opt-in and owner-defined only
+ * (map JSON `director.triggers.rules[].stage`); the profile never auto-numbers
+ * stages, because BSP objective order is not a meaningful stage sequence.
+ */
 export function toTriggerRules(profile) {
   if (!profile || !Array.isArray(profile.stages)) return [];
   return profile.stages
@@ -322,8 +327,8 @@ export function toTriggerRules(profile) {
       targetname: String(s.targetname || "").toLowerCase(),
       label: s.label || s.targetname || "OBJECTIVE",
       defendSeconds: s.defendSeconds || 0,
-      stage: s.order,
-      stageName: `Stage ${s.order}`,
+      stage: 0,
+      stageName: "",
       isEscape: !!s.isEscape,
       oncePerRound: false,
       cooldown: 4.0,

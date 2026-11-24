@@ -970,10 +970,29 @@ function runStandaloneSuite() {
       assert(typeof st.total === "number", `total is ${typeof st.total}, expected number`);
       assert("defendActive" in st, "missing 'defendActive' key");
       assert("nextLabel" in st, "missing 'nextLabel' key");
-      const prof = mapprofile.getProfile();
-      const expectedTotal = prof ? prof.stages.length : 0;
-      assert(st.total === expectedTotal, `total=${st.total} but live map profile stages=${expectedTotal}`);
+      // Stage flow is opt-in: total comes from owner-configured map JSON stages,
+      // NOT from the BSP profile (de_dust2 has no map JSON -> total must be 0)
+      const expectedTotal = director.getStageFlow().total;
+      assert(st.total === expectedTotal, `total=${st.total} but director stage flow total=${expectedTotal}`);
       return `enabled=${st.enabled} stage=${st.stage} total=${st.total} defendActive=${st.defendActive} nextLabel='${st.nextLabel}'`;
+    })
+  );
+
+  record(
+    runSync("stagehud stages are opt-in (profile never assigns stages)", () => {
+      const p = mpProfile;
+      assert(p, "no profile available");
+      const rules = mapprofile.toTriggerRules(p);
+      assert(rules.length > 0, "no profile trigger rules on live map");
+      assert(
+        rules.every((r) => r.stage === 0),
+        "BSP profile rules must never carry a stage number (stage flow is owner-defined)"
+      );
+      // de_dust2 ships no maps/de_dust2.json -> no configured stages -> hidden HUD
+      const flow = director.getStageFlow();
+      assert(flow.total === 0 && flow.stages.length === 0, `expected empty stage flow on de_dust2, got total=${flow.total}`);
+      assert(stagehud.getStageHudState().nextLabel === "", "nextLabel must be empty without configured stages");
+      return `profileRules=${rules.length} all stage=0, flow.total=0`;
     })
   );
 

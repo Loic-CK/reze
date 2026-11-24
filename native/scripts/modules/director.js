@@ -638,6 +638,31 @@ export function getStageName() {
   return currentStageName;
 }
 
+// Stage flow is owner-defined only: manual map JSON rules (`source` is not "bsp").
+// BSP profile-derived rules always carry stage=0 and never advance the stage.
+function manualStageRules() {
+  return triggerRules.filter((r) => r.stage > 0 && r.source !== "bsp");
+}
+
+/**
+ * Owner-configured stage flow: { total, stages: [{ order, label, targetname }] }.
+ * total = highest configured stage number (0 when the map JSON defines none —
+ * in that case the stage HUD stays hidden and only defend/announce/escape
+ * rules from the profile remain active).
+ */
+export function getStageFlow() {
+  const rules = manualStageRules().slice().sort((a, b) => a.stage - b.stage);
+  const total = rules.reduce((m, r) => Math.max(m, r.stage), 0);
+  return {
+    total,
+    stages: rules.map((r) => ({
+      order: r.stage,
+      label: r.stageName || r.label,
+      targetname: r.targetname,
+    })),
+  };
+}
+
 export function setStage(stage, name = "") {
   const next = Math.max(1, Math.floor(Number(stage) || 1));
   const old = currentStage;
@@ -648,12 +673,11 @@ export function setStage(stage, name = "") {
   reze.state.set("director.stageName", currentStageName);
 
   if (old !== next) {
-    const prof = mapprofile.getProfile();
     core.emit("stage_changed", {
       oldStage: old,
       newStage: next,
       stageName: currentStageName,
-      totalStages: prof && Array.isArray(prof.stages) ? prof.stages.length : 0,
+      totalStages: getStageFlow().total,
     });
   }
 }

@@ -119,7 +119,7 @@ persisted to `reze.storage` namespace `"maps"` under the map name (`mapprofile.j
 
 The profile contains:
 
-- **Stages** from the BSP objective graph — `label`, `position`, `defendSeconds`, `isEscape`, plus brush bounds when the objective entity has them.
+- **Stages** from the BSP objective graph — `label`, `position`, `defendSeconds`, `isEscape`, plus brush bounds when the objective entity has them. Profile-derived trigger rules use these for announce/defend/escape only; they always carry `stage: 0` because BSP objective order is not a real stage sequence — stage flow is defined by the owner in the map JSON (`director.triggers.rules[].stage` / `stage_name`).
 - **Breakable boss candidates** — `func_breakable` with health ≥ 300 or a boss-like targetname/message.
 - **Teleport pairs** (`trigger_teleport` → its target).
 - **Spawn inventory** — human (`info_player_*`) vs zombie spawn origins.
@@ -170,17 +170,22 @@ below always win; every other button/objective on the map is still auto-detected
 `reze.hud.dhud` (target `0` = all players):
 
 - **Stage line** — persistent line rebroadcast at 1 Hz (`tick_1hz`) at `y_stage_line` (default
-  `0.10`): `STAGE 2/6 - HELIPAD   NEXT: <label>`. The `NEXT:` hint is the first upcoming stage of
-  the zero-config `MapProfile` (`mapprofile.getProfile().stages`, sorted by `order`).
+  `0.10`): `STAGE 2/6 - HELIPAD   NEXT: <label>`. **Opt-in per map**: the stage line, banner and
+  `NEXT:` hint only appear when the server owner defines stages in the map JSON
+  (`director.triggers.rules[].stage` / `stage_name`, see §2.3). The zero-config `MapProfile`
+  never assigns stages (its rules carry `stage: 0`), so on maps without hand-written stages no
+  stage UI is shown — only the defend bar remains. `NEXT:` is the first upcoming owner-configured
+  stage (`director.getStageFlow()`, sorted by `stage`).
 - **Defend countdown bar** — amber line at `y_defend_bar` (default `0.16`), shown only while a
   defend is active: `DEFEND [######....] 32s` (`#` filled / `-` empty, from
   `director.getDefendState()`), refreshed every second by the same 1 Hz tick.
 - **Stage-change banner** — one-shot center banner at `y_banner` (default `0.30`) plus a chat line
   when core emits `stage_changed` (payload: `oldStage`, `newStage`, `stageName`, `totalStages` —
-  the total is read from the map profile in `director.js` `setStage`).
+  the total is the highest owner-configured stage, from `director.getStageFlow()` in
+  `director.js` `setStage`).
 
 Data sources: the core `stage_changed` event (`modules/director.js`), `director.getDefendState()`,
-and `mapprofile.getProfile().stages`.
+and `director.getStageFlow()` (owner-configured stages from map JSON).
 
 It **layers on top of** the inline `Stage N` text that `hud.js` appends to the per-player status
 HUD — the two coexist and can be disabled independently.
