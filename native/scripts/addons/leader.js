@@ -104,7 +104,7 @@ function openVoteLeaderMenu(id) {
 
   const needed = votesNeeded(humans.length);
   const currentLeader = director.getLeader();
-  const items = humans.slice(0, 7).map((h) => ({
+  const items = humans.map((h) => ({
     id: String(h.id),
     label: `${h.name}${h.id === currentLeader ? " \\y[CURRENT]" : ""} \\y(${countVotesFor(h.id)}/${needed} votes)`,
     enabled: true,

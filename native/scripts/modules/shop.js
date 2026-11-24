@@ -15,8 +15,6 @@ import * as classes from "./classes.js";
 import * as director from "./director.js";
 import * as econ from "./economy.js";
 
-const PAGE_SIZE = 7;
-
 let initialized = false;
 
 // Cached shop config
@@ -191,40 +189,21 @@ function canChooseGuns(id) {
   return false;
 }
 
-function showPaginatedMenu(player, title, entries, onPick, page = 0) {
-  const totalPages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
-  const curPage = Math.max(0, Math.min(totalPages - 1, page));
-  const start = curPage * PAGE_SIZE;
-  const slice = entries.slice(start, start + PAGE_SIZE);
-
-  const menuItems = slice.map((e) => ({
+function showPaginatedMenu(player, title, entries, onPick, _page = 0) {
+  const menuItems = entries.map((e) => ({
     id: e.id,
     label: e.label,
     enabled: e.enabled !== false,
   }));
 
-  if (curPage > 0) {
-    menuItems.push({ id: "__prev__", label: "\\yPrevious Page", enabled: true });
-  }
-  if (curPage < totalPages - 1) {
-    menuItems.push({ id: "__next__", label: "\\yNext Page", enabled: true });
-  }
-
-  const pageSuffix = totalPages > 1 ? ` \\d(${curPage + 1}/${totalPages})` : "";
   player.showMenu(
     {
-      title: `${title}${pageSuffix}`,
+      title,
       items: menuItems,
       exitOption: true,
     },
     (_idx, itemId) => {
-      if (itemId === "__prev__") {
-        showPaginatedMenu(player, title, entries, onPick, curPage - 1);
-      } else if (itemId === "__next__") {
-        showPaginatedMenu(player, title, entries, onPick, curPage + 1);
-      } else if (itemId) {
-        onPick(itemId);
-      }
+      if (itemId) onPick(itemId);
     }
   );
 }

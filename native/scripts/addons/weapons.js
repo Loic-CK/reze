@@ -204,37 +204,24 @@ export function canChooseGuns(id) {
   return true;
 }
 
-function openPrimaryMenu(id, page = 0) {
+function openPrimaryMenu(id) {
   const p = reze.players.byId(id);
   if (!p || !p.alive || p.bot || !core.isHuman(id)) return;
 
-  const pageSize = 7;
-  const totalPages = Math.max(1, Math.ceil(primaries.length / pageSize));
-  const safePage = Math.max(0, Math.min(page, totalPages - 1));
-  const start = safePage * pageSize;
-  const slice = primaries.slice(start, start + pageSize);
-
-  const items = slice.map((w, idx) => ({
-    id: `p:${start + idx}`,
+  const items = primaries.map((w, idx) => ({
+    id: `p:${idx}`,
     label: w.name,
     enabled: true,
   }));
 
-  if (safePage > 0) items.push({ id: `prev:${safePage - 1}`, label: "Previous Page", enabled: true });
-  if (safePage + 1 < totalPages) items.push({ id: `next:${safePage + 1}`, label: "Next Page", enabled: true });
-
   p.showMenu(
     {
-      title: `\\yChoose Primary Weapon \\d(${safePage + 1}/${totalPages})`,
+      title: "\\yChoose Primary Weapon",
       items,
       exitOption: true,
     },
     (_i, itemId) => {
-      if (itemId.startsWith("prev:") || itemId.startsWith("next:")) {
-        openPrimaryMenu(id, Number(itemId.split(":")[1]));
-        return;
-      }
-      if (itemId.startsWith("p:")) {
+      if (itemId && itemId.startsWith("p:")) {
         pendingPrimary[id] = Number(itemId.slice(2));
         openSecondaryMenu(id);
       }
