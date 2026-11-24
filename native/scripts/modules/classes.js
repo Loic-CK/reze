@@ -766,9 +766,12 @@ function applyModelForPlayer(p, model, updateIndex = false) {
     return;
   }
   if (p.bot) {
-    p.setModel(m, Boolean(updateIndex));
+    // Bots: force updateIndex=true so pev_modelindex changes and clients
+    // actually render the class skin (YaPB keeps the human skin otherwise).
+    p.setModel(m, true);
     recordAppliedModel(p.id, m);
     clearPendingModelQueueSlot(p.id);
+    scheduleBotModelReapply(p.id);
   } else {
     enqueueModelSet(p.id, m, updateIndex);
   }
@@ -777,11 +780,36 @@ function applyModelForPlayer(p, model, updateIndex = false) {
 function resetModelForPlayer(p, updateIndex = false) {
   if (!p || !p.connected) return;
   if (p.bot) {
-    p.resetModel(Boolean(updateIndex));
+    p.resetModel(true);
     recordAppliedModel(p.id, "");
     clearPendingModelQueueSlot(p.id);
+    scheduleBotModelReapply(p.id);
   } else {
     enqueueModelReset(p.id, updateIndex);
+  }
+}
+
+// YaPB assigns the bot's own model AFTER our player_spawn_post / infect_post,
+// overwriting the class model we just set. Re-apply the bot's current class
+// model on short delays (bots only; humans are untouched).
+const BOT_MODEL_REAPPLY_DELAYS_MS = [250, 1000];
+
+function scheduleBotModelReapply(id) {
+  if (!isValidPlayerId(id)) return;
+  for (const delay of BOT_MODEL_REAPPLY_DELAYS_MS) {
+    reze.setTimeout(() => {
+      const p = reze.players.byId(id);
+      if (!p || !p.connected || !p.bot) return;
+      const cid = playerClassId[id];
+      const cls = cid >= 0 && cid < classList.length ? classList[cid] : null;
+      if (cls && cls.model) {
+        p.setModel(cls.model, true);
+        recordAppliedModel(id, cls.model);
+      } else {
+        p.resetModel(true);
+        recordAppliedModel(id, "");
+      }
+    }, delay);
   }
 }
 
@@ -1382,6 +1410,20 @@ function handleClassSelection(id, classId) {
 export function initClasses() {
   if (initialized) return;
   initialized = true;
+
+  // TEMP DEBUG (bot-models-2): dump applied model vs class model per player
+  reze.registerCommand("reze_dbg_models", () => {
+    const maxPlayers = Math.min(reze.server.maxPlayers, MAX_SLOTS - 1);
+    for (let id = 1; id <= maxPlayers; id++) {
+      const p = reze.players.byId(id);
+      if (p && p.connected) {
+        const cls = getPlayerClass(id);
+        reze.server.log(
+          `BOTMODEL id=${id} bot=${p.bot} team=${core.isZombie(id) ? "zm" : "hm"} class=${cls ? cls.key : "none"} classmodel=${cls && cls.model ? cls.model : ""} applied=${getAppliedModel(id)}`
+        );
+      }
+    }
+  });
 
   canPrecache = true;
   refreshConfigSettings();
