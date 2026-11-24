@@ -24,9 +24,6 @@
  *   isEnabled()                 -> boolean             (cfg "map_profiler.enabled")
  *   initMapProfiler()           -> void                (registers map_start /
  *                                                        after_reload handlers)
- *
- * TODO(implementation): replace stub bodies below. Stubs are safe: they return
- * empty-but-valid structures so the server boots even before implementation lands.
  */
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
@@ -37,55 +34,344 @@ const STORAGE_NAMESPACE = "maps";
 let cachedProfile = null;
 let initialized = false;
 
+const HUMAN_SPAWN_CLASSES = new Set([
+  "info_player_start",
+  "info_player_deathmatch",
+  "info_player_counterterrorist",
+  "info_player_terrorist",
+]);
+
+const ESCAPE_BRUSH_PAD = 16; // units added around escape-stage brush bounds
+const ESCAPE_FALLBACK_RADIUS_XY = 128; // centroid box when the stage has no brush bounds
+const ESCAPE_FALLBACK_RADIUS_Z = 64;
+const BOSS_MIN_HEALTH = 300; // func_breakable at/above this HP is a boss candidate
+const BOSS_NAME_RE = /boss/i;
+
 export function isEnabled() {
   return Boolean(cfg.get("map_profiler.enabled", true));
 }
 
-// TODO: implement — pure analysis of reze.bsp.getMapData() into a MapProfile.
-export function buildProfile(_mapName) {
-  return null;
+function currentMapName() {
+  return String(reze.server.mapName || "").toLowerCase();
 }
 
-// TODO: implement — return cached profile (reze.state "mapprofile" / storage), else build.
+function cloneVec(v) {
+  return v ? { x: v.x, y: v.y, z: v.z } : { x: 0, y: 0, z: 0 };
+}
+
+function isProfileForMap(p, map) {
+  return Boolean(
+    p && typeof p === "object" && p.mapName === map && p.schemaVersion === SCHEMA_VERSION
+  );
+}
+
+/**
+ * Pure analysis of `reze.bsp.getMapData()` into a MapProfile. No caching, no I/O.
+ * Returns null when the BSP data is missing or invalid.
+ */
+export function buildProfile(mapName) {
+  const data = reze.bsp.getMapData();
+  if (!data || !data.valid) return null;
+
+  const map = String(mapName || reze.server.mapName || "").toLowerCase();
+  const entities = Array.isArray(data.entities) ? data.entities : [];
+  const objectives = Array.isArray(data.objectives) ? data.objectives : [];
+
+  const entityByBspIndex = new Map();
+  for (const ent of entities) {
+    entityByBspIndex.set(ent.bspIndex, ent);
+  }
+
+  // Stages from the BSP objective graph, ordered; brush bounds looked up per bspIndex
+  const stages = objectives
+    .slice()
+    .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
+    .map((obj) => {
+      const ent = entityByBspIndex.get(obj.bspIndex) || null;
+      const hasBrushBounds = Boolean(ent && ent.hasBrushBounds);
+      return {
+        order: Number(obj.order) || 0,
+        targetname: String(obj.targetname || ""),
+        classname: String(obj.classname || ""),
+        label: String(obj.label || obj.targetname || ""),
+        position: cloneVec(obj.position),
+        defendSeconds: Number(obj.defendSeconds) || 0,
+        isEscape: Boolean(obj.isEscape),
+        hasBrushBounds,
+        mins: hasBrushBounds ? cloneVec(ent.mins) : null,
+        maxs: hasBrushBounds ? cloneVec(ent.maxs) : null,
+      };
+    });
+
+  // Breakables with health; high-HP or boss-named ones become boss candidates
+  const breakables = [];
+  for (const ent of entities) {
+    if (ent.classname !== "func_breakable") continue;
+    const health = Number(ent.health) || 0;
+    if (health <= 0) continue;
+    const targetname = String(ent.targetname || "");
+    const message = String(ent.message || "");
+    breakables.push({
+      bspIndex: ent.bspIndex,
+      targetname,
+      health,
+      centroid: cloneVec(ent.centroid),
+      isBossCandidate: health >= BOSS_MIN_HEALTH || BOSS_NAME_RE.test(`${targetname} ${message}`),
+    });
+  }
+
+  // Teleport pairs (trigger_teleport -> its target)
+  const teleports = [];
+  for (const ent of entities) {
+    if (ent.classname !== "trigger_teleport") continue;
+    const target = String(ent.target || "");
+    teleports.push({
+      targetname: String(ent.targetname || ""),
+      target,
+      destinationName: target || "",
+    });
+  }
+
+  // Spawn inventory: human spawn points vs zombie spawn points
+  const human = [];
+  const zombie = [];
+  for (const ent of entities) {
+    const cls = String(ent.classname || "");
+    if (HUMAN_SPAWN_CLASSES.has(cls)) {
+      human.push(cloneVec(ent.origin));
+    } else if (cls.includes("zombie") && cls.includes("spawn")) {
+      zombie.push(cloneVec(ent.origin));
+    }
+  }
+  const spawns = { human, zombie, count: human.length + zombie.length };
+
+  // Escape zones: brush bounds padded, or a centroid box when bounds are missing
+  const escapeZones = [];
+  for (const stage of stages) {
+    if (!stage.isEscape) continue;
+    let mins;
+    let maxs;
+    if (stage.hasBrushBounds && stage.mins && stage.maxs) {
+      mins = {
+        x: stage.mins.x - ESCAPE_BRUSH_PAD,
+        y: stage.mins.y - ESCAPE_BRUSH_PAD,
+        z: stage.mins.z - ESCAPE_BRUSH_PAD,
+      };
+      maxs = {
+        x: stage.maxs.x + ESCAPE_BRUSH_PAD,
+        y: stage.maxs.y + ESCAPE_BRUSH_PAD,
+        z: stage.maxs.z + ESCAPE_BRUSH_PAD,
+      };
+    } else {
+      const p = stage.position;
+      mins = {
+        x: p.x - ESCAPE_FALLBACK_RADIUS_XY,
+        y: p.y - ESCAPE_FALLBACK_RADIUS_XY,
+        z: p.z - ESCAPE_FALLBACK_RADIUS_Z,
+      };
+      maxs = {
+        x: p.x + ESCAPE_FALLBACK_RADIUS_XY,
+        y: p.y + ESCAPE_FALLBACK_RADIUS_XY,
+        z: p.z + ESCAPE_FALLBACK_RADIUS_Z,
+      };
+    }
+    escapeZones.push({ label: stage.label, mins, maxs });
+  }
+
+  // Balance hints
+  const stageCount = stages.length;
+  const escapeCount = stages.reduce((n, s) => n + (s.isEscape ? 1 : 0), 0);
+  const totalDefendSeconds = stages.reduce((sum, s) => sum + (Number(s.defendSeconds) || 0), 0);
+  const totalBreakableHp = breakables.reduce((sum, b) => sum + b.health, 0);
+  const hasBossCandidate = breakables.some((b) => b.isBossCandidate);
+
+  // Map diameter: max pairwise distance among stage positions + human-spawn centroid
+  const points = stages.map((s) => s.position);
+  if (human.length > 0) {
+    points.push({
+      x: human.reduce((sum, v) => sum + v.x, 0) / human.length,
+      y: human.reduce((sum, v) => sum + v.y, 0) / human.length,
+      z: human.reduce((sum, v) => sum + v.z, 0) / human.length,
+    });
+  }
+  let mapDiameter = 0; // stays 0 with fewer than 2 points
+  for (let i = 0; i < points.length; i++) {
+    for (let j = i + 1; j < points.length; j++) {
+      const d = reze.vec.distance(points[i], points[j]);
+      if (d > mapDiameter) mapDiameter = d;
+    }
+  }
+
+  let winCondition;
+  if (escapeCount > 0 && hasBossCandidate) winCondition = "mixed";
+  else if (escapeCount > 0) winCondition = "escape";
+  else if (hasBossCandidate) winCondition = "boss";
+  else if (totalDefendSeconds > 0) winCondition = "defend";
+  else winCondition = "unknown";
+
+  const difficultyScore = Math.round(
+    stageCount * 10 +
+      totalDefendSeconds / 6 +
+      escapeCount * 15 +
+      Math.min(50, totalBreakableHp / 1000) +
+      Math.max(0, mapDiameter / 200)
+  );
+
+  const balance = {
+    winCondition,
+    totalDefendSeconds,
+    stageCount,
+    escapeCount,
+    mapDiameter,
+    spawnCount: spawns.count,
+    totalBreakableHp,
+    difficultyScore,
+  };
+
+  let worldspawn = {};
+  for (const ent of entities) {
+    if (ent.classname === "worldspawn") {
+      worldspawn = { ...(ent.props || {}) };
+      break;
+    }
+  }
+
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    mapName: map,
+    valid: true,
+    bspVersion: data.bspVersion,
+    parseTimeMs: data.parseTimeMs,
+    entityCount: entities.length,
+    generatedAtMs: reze.perf.nowMs(),
+    stages,
+    breakables,
+    teleports,
+    spawns,
+    escapeZones,
+    balance,
+    worldspawn,
+  };
+}
+
+/**
+ * Cached profile for the current map if present; otherwise reze.state
+ * ("mapprofile"), then reze.storage ("maps"/<map>), then a fresh build.
+ * Any hit is cached. Returns null when disabled or the BSP data is invalid.
+ */
 export function ensureProfile() {
-  return cachedProfile;
+  if (!isEnabled()) return null;
+  const map = currentMapName();
+  if (cachedProfile && cachedProfile.mapName === map) return cachedProfile;
+
+  const fromState = reze.state.get("mapprofile");
+  if (isProfileForMap(fromState, map)) {
+    cachedProfile = fromState;
+    return cachedProfile;
+  }
+
+  const fromStorage = reze.storage.load(STORAGE_NAMESPACE, map);
+  if (isProfileForMap(fromStorage, map)) {
+    cachedProfile = fromStorage;
+    return cachedProfile;
+  }
+
+  const built = buildProfile(map);
+  if (built) cachedProfile = built;
+  return built;
 }
 
-// TODO: implement — build for reze.server.mapName, cache in reze.state, persist with
-// reze.storage.save(STORAGE_NAMESPACE, mapName, profile), print one-line summary.
-export function profileCurrentMap(_force = false) {
-  return cachedProfile;
+/**
+ * Build (or return cached) profile for the current map, persist it to
+ * reze.state + reze.storage, and print a one-line summary. With force=true
+ * the profile is rebuilt even if a cached one matches the current map.
+ */
+export function profileCurrentMap(force = false) {
+  if (!isEnabled()) return null;
+  const map = currentMapName();
+  if (!force && cachedProfile && cachedProfile.mapName === map) return cachedProfile;
+
+  const profile = buildProfile(map);
+  if (!profile) return null;
+
+  cachedProfile = profile;
+  reze.state.set("mapprofile", profile);
+  reze.storage.save(STORAGE_NAMESPACE, profile.mapName, profile);
+
+  const b = profile.balance;
+  const bossCount = profile.breakables.reduce((n, x) => n + (x.isBossCandidate ? 1 : 0), 0);
+  reze.server.print(
+    `[ReZE-JS] Map profile: ${profile.mapName} win=${b.winCondition} stages=${b.stageCount} ` +
+      `escape=${b.escapeCount} defend=${Math.round(b.totalDefendSeconds)}s ` +
+      `diameter=${Math.round(b.mapDiameter)}u spawns=${b.spawnCount} bosses=${bossCount} ` +
+      `difficulty=${b.difficultyScore} (bsp parse ${profile.parseTimeMs.toFixed(2)}ms)`
+  );
+  return profile;
 }
 
-// TODO: implement — cached only.
+/** Cached profile only — never builds, never reads storage. */
 export function getProfile() {
   return cachedProfile;
 }
 
-// TODO: implement — one ProfileTriggerRule per stage targetname.
-export function toTriggerRules(_profile) {
-  return [];
+/** One director-compatible trigger rule per stage targetname. */
+export function toTriggerRules(profile) {
+  if (!profile || !Array.isArray(profile.stages)) return [];
+  return profile.stages
+    .map((s) => ({
+      targetname: String(s.targetname || "").toLowerCase(),
+      label: s.label || s.targetname || "OBJECTIVE",
+      defendSeconds: s.defendSeconds || 0,
+      stage: s.order,
+      stageName: `Stage ${s.order}`,
+      isEscape: !!s.isEscape,
+      oncePerRound: false,
+      cooldown: 4.0,
+      reward: 0,
+      source: "bsp",
+    }))
+    .filter((r) => r.targetname);
 }
 
-// TODO: implement — boss rules from breakables flagged isBossCandidate.
-export function toBossRules(_profile) {
-  return [];
+/** Boss rules from breakables flagged as boss candidates. */
+export function toBossRules(profile) {
+  if (!profile || !Array.isArray(profile.breakables)) return [];
+  return profile.breakables
+    .filter((b) => b.isBossCandidate)
+    .map((b) => ({
+      targetname: String(b.targetname || "").toLowerCase(),
+      name: b.targetname || "BOSS",
+      baseHp: b.health,
+      hpPerHuman: 500,
+      source: "bsp",
+    }));
 }
 
-// TODO: implement — escape zones from escape stages (brush bounds or centroid box).
-export function toEscapeZones(_profile) {
-  return [];
+/** Deep clone of the profile's escape zones. */
+export function toEscapeZones(profile) {
+  if (!profile || !Array.isArray(profile.escapeZones)) return [];
+  return profile.escapeZones.map((z) => ({
+    label: z.label,
+    mins: cloneVec(z.mins),
+    maxs: cloneVec(z.maxs),
+  }));
 }
 
-// TODO: implement — profile.balance (already computed by buildProfile).
+/** Balance hints computed by buildProfile, or null. */
 export function getBalance(profile) {
   return profile && profile.balance ? profile.balance : null;
 }
 
-// TODO: implement — registers reze.on("map_start") -> profileCurrentMap() and
-// reze.on("after_reload") -> re-profile if map changed; respects isEnabled().
+/** Registers map_start / after_reload handlers that (re)profile the map. */
 export function initMapProfiler() {
+  if (initialized) return;
   initialized = true;
+  reze.on("map_start", () => {
+    if (isEnabled()) profileCurrentMap();
+  });
+  reze.on("after_reload", () => {
+    if (isEnabled()) profileCurrentMap();
+  });
 }
 
 export { SCHEMA_VERSION, STORAGE_NAMESPACE };
