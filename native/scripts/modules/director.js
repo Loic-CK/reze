@@ -648,10 +648,12 @@ export function setStage(stage, name = "") {
   reze.state.set("director.stageName", currentStageName);
 
   if (old !== next) {
+    const prof = mapprofile.getProfile();
     core.emit("stage_changed", {
       oldStage: old,
       newStage: next,
       stageName: currentStageName,
+      totalStages: prof && Array.isArray(prof.stages) ? prof.stages.length : 0,
     });
   }
 }
