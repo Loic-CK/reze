@@ -83,7 +83,7 @@ flowchart TB
         HOST["VmHost (Atomic Hot-Reload + Watchdog)"]
         BUS["Cancellable Event Bus + Frame Timers"]
         BIND["Typed C++ Bindings (reze.* + reze.d.ts)"]
-        JS["native/scripts/*.js\n(Core, Classes, Shop, Materia, Modes)"]
+        JS["native/scripts/*.js\n(Core, Classes, Shop, Director, MapProfile, Materia, Modes)"]
     end
 
     MM --> API
@@ -121,6 +121,7 @@ native/
     ├── types/reze.d.ts           # Complete TypeScript definitions for IDE & `tsc --noEmit`
     ├── main.js                   # Entrypoint loading enabled modules
     └── modules/                  # Incrementally ported ReZE game modules + CS2-level ZE addons
+                                  # (incl. mapprofile.js — zero-config BSP map profiler, see 3.4)
 ```
 
 ### 3.2 Metamod-R Entry & Clean Detach Discipline
@@ -172,6 +173,26 @@ native/
      telemetry: { emit(topic: string, payload: Record<string, unknown>): void };
    };
    ```
+
+### 3.4 JS Modules & Zero-Config Map Profiler Data Flow (`modules/mapprofile.js`)
+`native/scripts/main.js` boots the ES2023 modules in `native/scripts/modules/` (`config.js`,
+`core.js`, `classes.js`, `combat.js`, `director.js`, `economy.js`, `shop.js`, `hud.js`,
+`admin.js`, **`mapprofile.js`**). The map profiler turns the C++ BSP parse into zero-config game
+rules — the `MapProfile` schema lives in **`native/scripts/types/mapprofile.d.ts`**:
+
+```text
+map_start event
+  → modules/mapprofile.js initMapProfiler() handler (mapprofile.js:366) → profileCurrentMap() (:289)
+      buildProfile() over reze.bsp.getMapData() (BSP v30 entity graph, ~0.25 ms)
+      → cache in reze.state "mapprofile" + persist reze.storage "maps"/<map> (namespace :32)
+  → modules/director.js map_start handler (director.js:826) → loadDirectorConfig() (:83) fallback merge
+      toTriggerRules()/toBossRules() fill gaps per targetname — map JSON always wins (:150-182);
+      toEscapeZones() only when configs/reze/maps/<map>.json defines no escape_zones (:233-238)
+  → handleMapTrigger() (director.js:374) matches button/trigger activations by targetname
+```
+
+`main.js` registers the `reze_map_profile [rebuild] [json]` console command (`main.js:382`) and
+`admin.js` prints the profile balance line in the status output (`admin.js:602`).
 
 ---
 

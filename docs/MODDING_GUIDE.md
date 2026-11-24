@@ -110,6 +110,60 @@ Even with **zero** map config, `reze_director.amxx` automatically parses defend 
    ```
 3. **Deploy & Hot-Reload**: Run `./scripts/deploy.sh` (or edit live) and type `reze_reload` + `reze_status` in console.
 
+### 2.3 Zero-Config Map Profiling (MapProfile)
+Even with **zero** map config, the native engine profiles every map automatically. At `map_start`
+(and after every JS hot-reload), `native/scripts/modules/mapprofile.js` analyzes the native BSP v30
+entity graph (`reze.bsp.getMapData()`, parsed in C++ in ~0.25 ms) into a **`MapProfile`**
+(schema: `native/scripts/types/mapprofile.d.ts`), cached in `reze.state` under `"mapprofile"` and
+persisted to `reze.storage` namespace `"maps"` under the map name (`mapprofile.js:32,289`).
+
+The profile contains:
+
+- **Stages** from the BSP objective graph — `label`, `position`, `defendSeconds`, `isEscape`, plus brush bounds when the objective entity has them.
+- **Breakable boss candidates** — `func_breakable` with health ≥ 300 or a boss-like targetname/message.
+- **Teleport pairs** (`trigger_teleport` → its target).
+- **Spawn inventory** — human (`info_player_*`) vs zombie spawn origins.
+- **Escape zones** — escape-stage brush bounds padded by 16u (centroid-box fallback when bounds are missing).
+- **Balance block** — `winCondition` (`escape`/`defend`/`boss`/`mixed`/`unknown`), `totalDefendSeconds`, `mapDiameter`, `difficultyScore`, spawn/breakable totals.
+
+**Precedence rule**: hand-written `configs/reze/maps/<map>.json` rules **always override**
+profile-derived rules — the profile only fills gaps. `modules/director.js` merges per `targetname`
+(`director.js:150-160,174-182`): JSON trigger/boss rules win, and profile-derived escape zones are
+used only when the map JSON defines none (`director.js:233-238`).
+
+Disable the profiler in `configs/reze/core.json`:
+```json
+{
+  "map_profiler": { "enabled": false }
+}
+```
+
+Inspect or force-rebuild the profile from the server console:
+```text
+reze_map_profile            # print summary (win condition, stages, boss candidates, balance)
+reze_map_profile rebuild    # force re-analysis even if a cached profile exists
+reze_map_profile json       # additionally dump the full MapProfile as JSON
+```
+
+Example — a per-map JSON override coexisting with auto-detection (`configs/reze/maps/as_oilrig.json`):
+the hand-written `elevator` / `heli_button` trigger rules and the `HELIPAD EXTRACTION` escape zone
+below always win; every other button/objective on the map is still auto-detected from the BSP graph:
+```json
+{
+  "director": {
+    "triggers": {
+      "rules": [
+        { "targetname": "elevator", "label": "ELEVATOR ACTIVATED — DEFEND!", "defend_seconds": 15.0 },
+        { "targetname": "heli_button", "label": "CHOPPER INBOUND — HOLD HELIPAD!", "defend_seconds": 20.0 }
+      ]
+    },
+    "escape_zones": [
+      { "label": "HELIPAD EXTRACTION", "mins": [-420.0, 1480.0, 440.0], "maxs": [-100.0, 1800.0, 620.0] }
+    ]
+  }
+}
+```
+
 ---
 
 ## 3. Modding Recipes (`#include <reze>`)
@@ -283,6 +337,7 @@ public reze_fw_grenade_explode(owner, ent, grenade_id, const Float:origin[3])
 | `reze_reload` | Config Admin / Server | Live-reload cascading JSON configs and fire `reze_fw_config_reloaded` |
 | `reze_perf` | Server | Print wall-clock micro-profiler averages & peak ms across engine hot paths |
 | `reze_entdump [class]` | Config Admin / Server | Inspect map buttons, triggers, `game_text`, and breakables for rapid map JSON authoring |
+| `reze_map_profile [rebuild\|json]` | Server | Print (or rebuild / JSON-dump) the zero-config BSP `MapProfile` of the current map — see §2.3 |
 | `reze_mode [key\|clear]` | Admin / Server | List registered round modes or force the next round's mode |
 | `reze_infect <target>` / `reze_human <target>` / `reze_respawn <target>` | Admin / Server | Manual player infection, humanization, or respawn |
 | `/shop`, `/buy <key>`, `/guns`, `/class`, `/unstuck`, `/leader`, `/hud`, `/credits` | Player Chat | Unified player menus & utilities |

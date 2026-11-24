@@ -46,6 +46,9 @@ to native v2 and the live server now runs **100% standalone native — zero AMXX
     **QuickJS-ng 0.18.0** VM with atomic mid-round hot-reload (`reze_js_reload`) and a 5 ms per-callback watchdog.
   - Game logic lives in hot-reloadable ES2023 JS: `native/scripts/` (`main.js`, `core/`, `modules/`,
     `addons/`, `tests/`, `types/reze.d.ts` — the single source of truth for the `reze` API).
+    - `modules/mapprofile.js` — zero-config BSP map profiler: at `map_start` it builds a `MapProfile`
+      from `reze.bsp.getMapData()` (cached in `reze.state`, persisted to the `reze.storage` `"maps"`
+      namespace) and exposes it via the `reze_map_profile [rebuild] [json]` console command.
 - **Bots**: YaPB `4.4.957` (`yb add` / `yb quota <n>`; starts idle with `yb_quota 0`).
 - **Legacy AMXX stack** (kept for reference/coexistence, not loaded in production):
   AMX Mod X `1.10.0-git5488` + ReAPI `5.29.0.358` under `hlds/cstrike/addons/amxmodx/`;
