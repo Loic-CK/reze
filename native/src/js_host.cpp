@@ -195,6 +195,11 @@ VmContextState* GetCtxState(JSContext* ctx) {
     return static_cast<VmContextState*>(JS_GetContextOpaque(ctx));
 }
 
+inline void ClearPendingException(JSContext* ctx) {
+    JSValue exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, exc);
+}
+
 std::string FormatJsException(JSContext* ctx) {
     JSValue exc = JS_GetException(ctx);
     std::string out;
@@ -205,17 +210,24 @@ std::string FormatJsException(JSContext* ctx) {
         JS_FreeCString(ctx, msg);
     } else {
         out = "<unknown JS exception>";
+        ClearPendingException(ctx);
     }
 
     if (JS_IsError(exc) || JS_IsObject(exc)) {
         JSValue stack = JS_GetPropertyStr(ctx, exc, "stack");
-        if (!JS_IsUndefined(stack) && !JS_IsNull(stack)) {
+        if (JS_IsException(stack)) {
+            ClearPendingException(ctx);
+        } else if (!JS_IsUndefined(stack) && !JS_IsNull(stack)) {
             const char* stackStr = JS_ToCString(ctx, stack);
             if (stackStr && stackStr[0] != '\0') {
                 out += "\n";
                 out += stackStr;
             }
-            if (stackStr) JS_FreeCString(ctx, stackStr);
+            if (stackStr) {
+                JS_FreeCString(ctx, stackStr);
+            } else {
+                ClearPendingException(ctx);
+            }
         }
         JS_FreeValue(ctx, stack);
     }
@@ -290,6 +302,8 @@ JSValue JsConsolePrint(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSVal
         if (s) {
             line += s;
             JS_FreeCString(ctx, s);
+        } else {
+            ClearPendingException(ctx);
         }
     }
     line.push_back('\n');
@@ -424,8 +438,7 @@ void EnsureStorageLoaded(JSContext* ctx) {
 
     JSValue root = JS_ParseJSON(ctx, text.c_str(), text.size(), "storage.json");
     if (JS_IsException(root)) {
-        JSValue exc = JS_GetException(ctx);
-        JS_FreeValue(ctx, exc);
+        ClearPendingException(ctx);
         return;
     }
 
@@ -446,11 +459,15 @@ void EnsureStorageLoaded(JSContext* ctx) {
                             JSValue val = JS_GetProperty(ctx, nsObj, kProps[j].atom);
                             if (keyName) {
                                 JSValue jsonStr = JS_JSONStringify(ctx, val, JS_UNDEFINED, JS_UNDEFINED);
-                                if (!JS_IsException(jsonStr) && JS_IsString(jsonStr)) {
+                                if (JS_IsException(jsonStr)) {
+                                    ClearPendingException(ctx);
+                                } else if (JS_IsString(jsonStr)) {
                                     const char* raw = JS_ToCString(ctx, jsonStr);
                                     if (raw) {
                                         bucket[keyName] = raw;
                                         JS_FreeCString(ctx, raw);
+                                    } else {
+                                        ClearPendingException(ctx);
                                     }
                                 }
                                 JS_FreeValue(ctx, jsonStr);
@@ -598,44 +615,81 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
 
 HookResult ReadCancelledResult(JSContext* ctx, JSValueConst evObj) {
     JSValue cancelled = JS_GetPropertyStr(ctx, evObj, "cancelled");
-    const bool isCancelled = JS_ToBool(ctx, cancelled) != 0;
+    if (JS_IsException(cancelled)) {
+        ClearPendingException(ctx);
+        JS_FreeValue(ctx, cancelled);
+        return HookResult::Continue;
+    }
+    const int b = JS_ToBool(ctx, cancelled);
+    if (b < 0) ClearPendingException(ctx);
     JS_FreeValue(ctx, cancelled);
-    return isCancelled ? HookResult::Supercede : HookResult::Continue;
+    return b > 0 ? HookResult::Supercede : HookResult::Continue;
 }
 
 void ReadFloatProp(JSContext* ctx, JSValueConst obj, const char* key, float& ioVal) {
     JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    if (JS_IsException(v)) {
+        ClearPendingException(ctx);
+        JS_FreeValue(ctx, v);
+        return;
+    }
     double d = 0.0;
     if (JS_ToFloat64(ctx, &d, v) == 0) {
         ioVal = static_cast<float>(d);
+    } else {
+        ClearPendingException(ctx);
     }
     JS_FreeValue(ctx, v);
 }
 
 void ReadBoolProp(JSContext* ctx, JSValueConst obj, const char* key, bool& ioVal) {
     JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    if (JS_IsException(v)) {
+        ClearPendingException(ctx);
+        JS_FreeValue(ctx, v);
+        return;
+    }
     if (!JS_IsUndefined(v)) {
-        ioVal = JS_ToBool(ctx, v) != 0;
+        const int b = JS_ToBool(ctx, v);
+        if (b < 0) {
+            ClearPendingException(ctx);
+        } else {
+            ioVal = b != 0;
+        }
     }
     JS_FreeValue(ctx, v);
 }
 
 void ReadIntProp(JSContext* ctx, JSValueConst obj, const char* key, int& ioVal) {
     JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    if (JS_IsException(v)) {
+        ClearPendingException(ctx);
+        JS_FreeValue(ctx, v);
+        return;
+    }
     int32_t i = 0;
     if (JS_ToInt32(ctx, &i, v) == 0) {
         ioVal = i;
+    } else {
+        ClearPendingException(ctx);
     }
     JS_FreeValue(ctx, v);
 }
 
 void ReadStringProp(JSContext* ctx, JSValueConst obj, const char* key, std::string& ioVal) {
     JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    if (JS_IsException(v)) {
+        ClearPendingException(ctx);
+        JS_FreeValue(ctx, v);
+        return;
+    }
     if (JS_IsString(v)) {
         const char* s = JS_ToCString(ctx, v);
         if (s) {
             ioVal = s;
             JS_FreeCString(ctx, s);
+        } else {
+            ClearPendingException(ctx);
         }
     }
     JS_FreeValue(ctx, v);

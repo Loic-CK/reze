@@ -82,10 +82,18 @@ void SetGetterSetter(JSContext* ctx, JSValueConst obj, const char* name,
     JS_FreeAtom(ctx, atom);
 }
 
+inline void ClearPendingException(JSContext* ctx) {
+    JSValue exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, exc);
+}
+
 std::string ToStdString(JSContext* ctx, JSValueConst val, const char* fallback = "") {
     if (JS_IsUndefined(val) || JS_IsNull(val)) return fallback;
     const char* s = JS_ToCString(ctx, val);
-    if (!s) return fallback;
+    if (!s) {
+        ClearPendingException(ctx);
+        return fallback;
+    }
     std::string out(s);
     JS_FreeCString(ctx, s);
     return out;
@@ -94,27 +102,41 @@ std::string ToStdString(JSContext* ctx, JSValueConst val, const char* fallback =
 int32_t ToInt32(JSContext* ctx, JSValueConst val, int32_t fallback = 0) {
     if (JS_IsUndefined(val) || JS_IsNull(val)) return fallback;
     int32_t out = fallback;
-    if (JS_ToInt32(ctx, &out, val) != 0) return fallback;
+    if (JS_ToInt32(ctx, &out, val) != 0) {
+        ClearPendingException(ctx);
+        return fallback;
+    }
     return out;
 }
 
 uint32_t ToUint32(JSContext* ctx, JSValueConst val, uint32_t fallback = 0) {
     if (JS_IsUndefined(val) || JS_IsNull(val)) return fallback;
     uint32_t out = fallback;
-    if (JS_ToUint32(ctx, &out, val) != 0) return fallback;
+    if (JS_ToUint32(ctx, &out, val) != 0) {
+        ClearPendingException(ctx);
+        return fallback;
+    }
     return out;
 }
 
 double ToDouble(JSContext* ctx, JSValueConst val, double fallback = 0.0) {
     if (JS_IsUndefined(val) || JS_IsNull(val)) return fallback;
     double out = fallback;
-    if (JS_ToFloat64(ctx, &out, val) != 0) return fallback;
+    if (JS_ToFloat64(ctx, &out, val) != 0) {
+        ClearPendingException(ctx);
+        return fallback;
+    }
     return out;
 }
 
 bool ToBool(JSContext* ctx, JSValueConst val, bool fallback = false) {
     if (JS_IsUndefined(val) || JS_IsNull(val)) return fallback;
-    return JS_ToBool(ctx, val) != 0;
+    const int b = JS_ToBool(ctx, val);
+    if (b < 0) {
+        ClearPendingException(ctx);
+        return fallback;
+    }
+    return b != 0;
 }
 
 double GetPropDouble(JSContext* ctx, JSValueConst obj, const char* key, double fallback) {
@@ -1652,11 +1674,13 @@ JSValue Telemetry_emit(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCon
     JSValue jsonVal = JS_JSONStringify(ctx, envelope, JS_UNDEFINED, JS_UNDEFINED);
     JS_FreeValue(ctx, envelope);
     if (JS_IsException(jsonVal) || !JS_IsString(jsonVal)) {
+        ClearPendingException(ctx);
         JS_FreeValue(ctx, jsonVal);
         return JS_FALSE;
     }
     size_t len = 0;
     const char* raw = JS_ToCStringLen(ctx, &len, jsonVal);
+    if (!raw) ClearPendingException(ctx);
     const bool ok = raw ? engine::SendTelemetryPacket(raw, len) : false;
     if (raw) JS_FreeCString(ctx, raw);
     JS_FreeValue(ctx, jsonVal);
@@ -1674,8 +1698,7 @@ JSValue State_get(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* a
     if (!found) return JS_UNDEFINED;
     JSValue parsed = JS_ParseJSON(ctx, raw.c_str(), raw.size(), "reze.state");
     if (JS_IsException(parsed)) {
-        JSValue exc = JS_GetException(ctx);
-        JS_FreeValue(ctx, exc);
+        ClearPendingException(ctx);
         return JS_UNDEFINED;
     }
     return parsed;
@@ -1689,11 +1712,15 @@ JSValue State_set(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* a
         return JS_UNDEFINED;
     }
     JSValue jsonVal = JS_JSONStringify(ctx, argv[1], JS_UNDEFINED, JS_UNDEFINED);
-    if (!JS_IsException(jsonVal) && JS_IsString(jsonVal)) {
+    if (JS_IsException(jsonVal)) {
+        ClearPendingException(ctx);
+    } else if (JS_IsString(jsonVal)) {
         const char* raw = JS_ToCString(ctx, jsonVal);
         if (raw) {
             StateSetJson(key, raw);
             JS_FreeCString(ctx, raw);
+        } else {
+            ClearPendingException(ctx);
         }
     }
     JS_FreeValue(ctx, jsonVal);
@@ -1720,8 +1747,7 @@ JSValue Storage_load(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst
     if (!found) return JS_NULL;
     JSValue parsed = JS_ParseJSON(ctx, raw.c_str(), raw.size(), "reze.storage");
     if (JS_IsException(parsed)) {
-        JSValue exc = JS_GetException(ctx);
-        JS_FreeValue(ctx, exc);
+        ClearPendingException(ctx);
         return JS_NULL;
     }
     return parsed;
@@ -1733,11 +1759,15 @@ JSValue Storage_save(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst
     const std::string key = ToStdString(ctx, argv[1]);
     JSValue jsonVal = JS_JSONStringify(ctx, argv[2], JS_UNDEFINED, JS_UNDEFINED);
     bool ok = false;
-    if (!JS_IsException(jsonVal) && JS_IsString(jsonVal)) {
+    if (JS_IsException(jsonVal)) {
+        ClearPendingException(ctx);
+    } else if (JS_IsString(jsonVal)) {
         const char* raw = JS_ToCString(ctx, jsonVal);
         if (raw) {
             ok = StorageSaveJson(ns, key, raw);
             JS_FreeCString(ctx, raw);
+        } else {
+            ClearPendingException(ctx);
         }
     }
     JS_FreeValue(ctx, jsonVal);
