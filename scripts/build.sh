@@ -30,9 +30,9 @@ resolve_hlds_root() {
 HLDS_ROOT="$(resolve_hlds_root)"
 SCRIPTING_DIR="$HLDS_ROOT/hlds/cstrike/addons/amxmodx/scripting"
 AMXXPC="$SCRIPTING_DIR/amxxpc"
-REZE_INC_DIR="$ROOT_DIR/src/include"
+REZE_INC_DIR="$ROOT_DIR/legacy/amxx/include"
 AMXX_INC_DIR="$SCRIPTING_DIR/include"
-SRC_ROOT="$ROOT_DIR/src"
+SRC_ROOT="$ROOT_DIR/legacy/amxx"
 OUT_DIR="$ROOT_DIR/build/plugins"
 
 DEBUG_LEVEL="${AMXXPC_DEBUG:-2}"
@@ -44,7 +44,7 @@ usage() {
     cat <<'EOF'
 Usage: scripts/build.sh [OPTIONS] [FILE_OR_PLUGIN ...]
 
-Compiles ReZE Pawn (.sma) plugins under src/ into build/plugins/*.amxx using
+Compiles ReZE Pawn (.sma) plugins under legacy/amxx/ into build/plugins/*.amxx using
 the local AMX Mod X 1.10 compiler (amxxpc). Fails on compiler errors and
 warnings by default.
 
@@ -56,8 +56,8 @@ Options:
 
 Arguments:
   FILE_OR_PLUGIN    Optional list of .sma file paths or plugin names
-                    (e.g. reze_core, reze_core.sma, src/core/reze_core.sma).
-                    When omitted, compiles all .sma files under src/.
+                    (e.g. reze_core, reze_core.sma, legacy/amxx/core/reze_core.sma).
+                    When omitted, compiles all .sma files under legacy/amxx/.
 EOF
 }
 

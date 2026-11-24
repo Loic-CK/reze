@@ -1,7 +1,7 @@
 /**
  * ReZE Native v2 — Extra Items Shop, Active Skills & Unified `M` Main Menu (`modules/shop.js`)
  *
- * 100% parity with `src/modules/reze_shop.sma`:
+ * 100% parity with `legacy/amxx/modules/reze_shop.sma`:
  *  - Unified `M` Main Menu (`reze_menu`, `/ze`, `/menu`, `/main`) showing Level, XP & Ammo Points
  *    with dynamic "Buy Guns" availability, Extra Items, Active Skills, Classes, Unstuck, HUD & Admin
  *  - Modular Extra Items & Active Skills registry with cascading JSON overrides (`items.json`)

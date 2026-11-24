@@ -1,7 +1,7 @@
 /**
  * ReZE Native v2 — Extra Items & Active Skills Addon (`addons/items.js`)
  *
- * 100% parity with `src/addons/reze_addon_items.sma`:
+ * 100% parity with `legacy/amxx/addons/reze_addon_items.sma`:
  * - 5 Human Extra Items: `anti_armor` (/armor), `adrenaline` (/adren), `nade_pack` (/nades),
  *   `kb_boost` (/power), `low_grav` (/grav)
  * - 2 Zombie Extra Items: `madness` (/madness, red glow auto-cleared on expire), `hp_surge` (/heal +4000 HP)

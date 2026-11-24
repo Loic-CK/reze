@@ -2,7 +2,7 @@
  * ReZE Native v2 — Combat Engine: Knockback v2, Infection, Damage/Assists & Custom Grenades
  * (`modules/combat.js`)
  *
- * 100% parity with `src/modules/reze_combat.sma`:
+ * 100% parity with `legacy/amxx/modules/reze_combat.sma`:
  * - Knockback v2: per-weapon KB (`weapons.json` + `core.json`), hitgroup, ducking/airborne,
  *   distance falloff curve, class & stat-modifier scaling, pain-shock control, velocity/Z clamp,
  *   and cancellable/mutable `knockback_pre`

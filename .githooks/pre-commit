@@ -7,7 +7,7 @@ ROOT_DIR="$(git rev-parse --show-toplevel)"
 "$ROOT_DIR/scripts/gitops-check.sh" --staged --skip-build
 
 # If any Pawn source/include files are staged, also enforce a clean zero-warning build
-if git diff --cached --name-only --diff-filter=ACMR | grep -Eq '^src/.*\.(sma|inc)$'; then
+if git diff --cached --name-only --diff-filter=ACMR | grep -Eq '^legacy/amxx/.*\.(sma|inc)$'; then
     echo "[pre-commit] Pawn sources staged; running strict build check..."
     "$ROOT_DIR/scripts/build.sh"
 fi

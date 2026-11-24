@@ -1,7 +1,7 @@
 /**
  * ReZE Native v2 — Classes, Composable Stat Modifiers & Movement Engine (`modules/classes.js`)
  *
- * 100% parity with `src/modules/reze_classes.sma`:
+ * 100% parity with `legacy/amxx/modules/reze_classes.sma`:
  * - Data-driven Human/Zombie/First-Zombie/Boss/Hero classes from `cfg.getDomain("classes")`
  *   with stock-safe fallback defaults and `fileExists` precache protection (incl. `*T.mdl`)
  * - Composable Stat Modifiers (`ADD` / `MUL` / `OVERRIDE`, `sourceKey`, priority, TTL expiry)

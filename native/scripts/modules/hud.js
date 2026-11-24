@@ -1,7 +1,7 @@
 /**
  * ReZE Native v2 — HUD, DHUD Banners & 10Hz Bhop Speedometer (`modules/hud.js`)
  *
- * 100% feature parity with `src/modules/reze_hud.sma`:
+ * 100% feature parity with `legacy/amxx/modules/reze_hud.sma`:
  *  - Persistent Status HUD (Full / Compact / Free Spectator) on GoldSrc channel 1:
  *    Role badge & Class, HP/AP, Ammo Points, Level & XP progress bar, Humans vs Zombies,
  *    Round State / Warmup restart timer / Mode name, Stage, and Team Leader badge.

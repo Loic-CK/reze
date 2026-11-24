@@ -230,7 +230,7 @@ reze_addon_leader.amxx debug
     - `reze_entdump [classname]` — Inspect map entities (`func_button`, `trigger_*`, `game_text`, `func_breakable`) with targetnames, origins, and messages for rapid map JSON authoring!
   - Paginated Admin Menu (`reze_admin`, `say /zeadmin`).
 
-### 3.8 Official Showcase Addons (`src/addons/`)
+### 3.8 Official Showcase Addons (`legacy/amxx/addons/`)
 1. **`reze_addon_rounds.sma`**: Registers 4 distinct round modes via `reze_register_mode()`:
    - `classic` — Classic Escape (dynamic First-Zombie ratio, respawn enabled)
    - `multi` — Multi-Infection (higher initial zombie ratio, intense push)
@@ -306,7 +306,7 @@ For entities created by ReZE itself (escape trigger boxes, flare lights), ReAPI'
 
 ---
 
-## 5. Public SDK Reference (`src/include/`)
+## 5. Public SDK Reference (`legacy/amxx/include/`)
 
 Include `<reze>` to import the entire SDK, or include individual module headers directly.
 

@@ -6,7 +6,7 @@ Welcome to **ReZE** (`v1.0.0`), a modern, high-performance Counter-Strike 1.6 Zo
 
 ## 1. Quickstart (Build, Deploy, Validate & Test)
 
-All engine source, configs, and tests live under GitOps control (`src/`, `configs/`, `data/`, `tests/`), completely separate from the runtime `hlds/` directory:
+All engine source, configs, and tests live under GitOps control (`legacy/amxx/`, `configs/`, `data/`, `tests/`), completely separate from the runtime `hlds/` directory:
 
 ```bash
 # 1. Compile all ReZE modules, addons, and self-tests (strict: 0 warnings/errors)
@@ -114,7 +114,7 @@ Even with **zero** map config, `reze_director.amxx` automatically parses defend 
 
 ## 3. Modding Recipes (`#include <reze>`)
 
-All ReZE SDK headers live in `src/include/`. Include `<reze>` to access the entire API (zero `fakemeta`, `cstrike`, or `fun` required).
+All ReZE SDK headers live in `legacy/amxx/include/`. Include `<reze>` to access the entire API (zero `fakemeta`, `cstrike`, or `fun` required).
 
 ### 3.1 Custom Class + Composable Stat Modifier (Buff / Debuff)
 Addons never overwrite raw `var_maxspeed` or `var_gravity`. Register keyed modifiers via `reze_stat_add_modifier()` so buffs from classes, skills, and grenades stack cleanly and restore exact base stats on expiry:
@@ -287,4 +287,4 @@ public reze_fw_grenade_explode(owner, ent, grenade_id, const Float:origin[3])
 | `reze_infect <target>` / `reze_human <target>` / `reze_respawn <target>` | Admin / Server | Manual player infection, humanization, or respawn |
 | `/shop`, `/buy <key>`, `/guns`, `/class`, `/unstuck`, `/leader`, `/hud`, `/credits` | Player Chat | Unified player menus & utilities |
 
-For complete architecture details, hook inventories, and native lists, see [ARCHITECTURE.md](ARCHITECTURE.md) and `src/include/reze*.inc`.
+For complete architecture details, hook inventories, and native lists, see [ARCHITECTURE.md](ARCHITECTURE.md) and `legacy/amxx/include/reze*.inc`.

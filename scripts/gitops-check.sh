@@ -14,7 +14,7 @@ Validates ReZE repository hygiene and GitOps invariants:
   1. No tracked (or staged) binary/runtime/oversized files
   2. Valid JSON syntax in configs/**/*.json
   3. Shell syntax check (bash -n, plus shellcheck if installed)
-  4. Manifest check (configs/plugins-reze.ini -> matching src/**/*.sma)
+  4. Manifest check (configs/plugins-reze.ini -> matching legacy/amxx/**/*.sma)
   5. Clean compiler build via scripts/build.sh (strict zero-warning mode)
 
 Options:
@@ -200,9 +200,9 @@ if [[ -f "$MANIFEST" ]]; then
         plugin_file="${line%%[[:space:]]*}"
         if [[ "$plugin_file" == reze_*.amxx ]]; then
             sma_name="${plugin_file%.amxx}.sma"
-            found="$(find "$ROOT_DIR/src" -type f -name "$sma_name" | head -n 1)"
+            found="$(find "$ROOT_DIR/legacy/amxx" -type f -name "$sma_name" | head -n 1)"
             if [[ -z "$found" ]]; then
-                fail "configs/plugins-reze.ini lists '$plugin_file' but no '$sma_name' found under src/"
+                fail "configs/plugins-reze.ini lists '$plugin_file' but no '$sma_name' found under legacy/amxx/"
                 MANIFEST_ERRORS=$((MANIFEST_ERRORS + 1))
             fi
         fi

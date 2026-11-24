@@ -2,7 +2,7 @@
 
 A Zombie Escape game server for Counter-Strike 1.6, running on a modernized stack:
 **ReHLDS + ReGameDLL_CS + Metamod-R + ReZE Native v2** (C++20 Metamod plugin hosting a
-QuickJS-ng ES2023 script engine). The original AMXX plugin (`src/**/*.sma`) is fully ported
+QuickJS-ng ES2023 script engine). The original AMXX plugin (`legacy/amxx/**/*.sma`) is fully ported
 to native v2 and the live server now runs **100% standalone native — zero AMXX**
 (cutover commit `b1fe39a`, 2026-11-24).
 
@@ -49,7 +49,7 @@ to native v2 and the live server now runs **100% standalone native — zero AMXX
 - **Bots**: YaPB `4.4.957` (`yb add` / `yb quota <n>`; starts idle with `yb_quota 0`).
 - **Legacy AMXX stack** (kept for reference/coexistence, not loaded in production):
   AMX Mod X `1.10.0-git5488` + ReAPI `5.29.0.358` under `hlds/cstrike/addons/amxmodx/`;
-  original ReZE sources in `src/**/*.sma`, buildable with `./scripts/build.sh`; generic `.sma`
+  original ReZE sources in `legacy/amxx/**/*.sma`, buildable with `./scripts/build.sh`; generic `.sma`
   starter workflow in `plugins/` + `./compile.sh`.
 
 ## Repo layout
@@ -60,7 +60,7 @@ to native v2 and the live server now runs **100% standalone native — zero AMXX
 │   ├── src/            # C++20 engine: plugin.cpp, reapi_bridge.cpp, js_host.cpp, js_bindings.cpp, bsp_parser.cpp, engine_api.h
 │   └── scripts/        # ES2023 JS game logic (hot-reloadable — no C++ rebuild needed)
 │       ├── main.js  core/  modules/  addons/  tests/  types/reze.d.ts
-├── src/                # legacy AMXX ReZE sources (reference / coexistence mode)
+├── legacy/amxx/        # legacy AMXX ReZE sources (reference / rollback; builds via ./scripts/build.sh)
 ├── configs/
 │   ├── plugins-metamod-native.ini   # production Metamod template (reze_mm + yapb)
 │   ├── plugins-reze.ini             # AMXX ReZE manifest — RETIRED (all commented)

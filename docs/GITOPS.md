@@ -10,8 +10,8 @@ ReZE enforces a strict boundary between **Git-tracked source code** and the **un
 
 | Tracked in Git (Declarative Desired State) | Ignored in Git (Ephemeral / Runtime State) |
 | --- | --- |
-| `src/include/` — Public ReZE SDK headers (`.inc`) | `hlds/` — Live HLDS/ReHLDS/AMXX binaries, maps, logs, vaults |
-| `src/core/`, `src/modules/`, `src/addons/`, `src/tests/` — Pawn plugins (`.sma`) | `steamcmd/` — SteamCMD installation |
+| `legacy/amxx/include/` — Public ReZE SDK headers (`.inc`) | `hlds/` — Live HLDS/ReHLDS/AMXX binaries, maps, logs, vaults |
+| `legacy/amxx/core/`, `legacy/amxx/modules/`, `legacy/amxx/addons/`, `legacy/amxx/tests/` — Pawn plugins (`.sma`) | `steamcmd/` — SteamCMD installation |
 | `configs/reze/` — Cascading JSON configs (`core.json`, `maps/prefixes/`, `maps/`) | `sdk/` — External HLSDK/CSSDK reference headers |
 | `configs/plugins-reze.ini` — Declarative ReZE plugin load order | `build/` — Compiled `.amxx` artifacts |
 | `data/lang/` — Multilingual dictionaries (`reze.txt`) | `*.amxx`, `*.so`, `*.bsp`, `*.wad`, `*.mdl`, `*.log`, `*.vault` |
@@ -63,17 +63,17 @@ Enable the repository's shared pre-commit hook (already configured on initializa
 git config core.hooksPath .githooks
 ```
 
-`.githooks/pre-commit` automatically blocks committing binaries/forbidden paths, validates `configs/**/*.json`, checks shell syntax (`bash -n`), and runs `scripts/build.sh` whenever `src/**/*.sma` or `src/**/*.inc` files are staged.
+`.githooks/pre-commit` automatically blocks committing binaries/forbidden paths, validates `configs/**/*.json`, checks shell syntax (`bash -n`), and runs `scripts/build.sh` whenever `legacy/amxx/**/*.sma` or `legacy/amxx/**/*.inc` files are staged.
 
 ---
 
 ## 3. Declarative Build → Check → Deploy → Verify Loop
 
 ### Step 1: Build (`scripts/build.sh`)
-Compiles all `.sma` files under `src/` with `-i src/include` and `-i hlds/cstrike/addons/amxmodx/scripting/include` into `build/plugins/`:
+Compiles all `.sma` files under `legacy/amxx/` with `-i legacy/amxx/include` and `-i hlds/cstrike/addons/amxmodx/scripting/include` into `build/plugins/`:
 
 ```bash
-./scripts/build.sh                     # Compile all src/**/*.sma (-d2, fail on warnings/errors)
+./scripts/build.sh                     # Compile all legacy/amxx/**/*.sma (-d2, fail on warnings/errors)
 ./scripts/build.sh --clean             # Clean build/plugins/ first
 ./scripts/build.sh reze_core           # Compile a single plugin by name or path
 ./scripts/build.sh --release           # Compile with -d1
@@ -81,7 +81,7 @@ Compiles all `.sma` files under `src/` with `-i src/include` and `-i hlds/cstrik
 
 - Automatically sets `LD_LIBRARY_PATH` so `amxxpc` finds `amxxpc32.so`.
 - Fails on **both compiler errors and warnings** (zero-warning policy) and removes failed output binaries.
-- Detects duplicate plugin basenames across `src/` subdirectories.
+- Detects duplicate plugin basenames across `legacy/amxx/` subdirectories.
 
 ### Step 2: Hygiene & Static Checks (`scripts/gitops-check.sh`)
 Validates repository invariants before deploying or committing:

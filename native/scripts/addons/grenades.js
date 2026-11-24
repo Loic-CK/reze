@@ -1,7 +1,7 @@
 /**
  * ReZE Native v2 — Custom Grenades Addon (`addons/grenades.js`)
  *
- * 100% parity with `src/addons/reze_addon_grenades.sma`:
+ * 100% parity with `legacy/amxx/addons/reze_addon_grenades.sma`:
  * - Napalm (HE): AoE burn DoT (1Hz tick) + slow modifier + fire FX
  * - Frost (Flash): AoE freeze (`OVERRIDE` speed 0) + blue ScreenFade + shockwave ring
  * - Flare (Smoke): persistent dynamic light entity (`reze.fx.dlight`)
