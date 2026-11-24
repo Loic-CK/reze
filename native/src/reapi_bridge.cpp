@@ -324,8 +324,9 @@ void Hook_CSGameRules_RestartRound(IReGameHook_CSGameRules_RestartRound* chain) 
     if (auto* gr = GetGameRulesSafe()) {
         completeReset = gr->m_bCompleteReset;
     }
-    chain->callNext();
     g_AirJumpsUsed.fill(0);
+    reze::events::OnRoundStartPre(completeReset);
+    chain->callNext();
     reze::events::OnRoundStart(completeReset);
 }
 

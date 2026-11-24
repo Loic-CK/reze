@@ -280,6 +280,7 @@ void OnFrameTick10Hz(double gameTime);
 void OnFrameTick1Hz(double gameTime);
 
 // Round Rules
+void OnRoundStartPre(bool completeReset);
 void OnRoundStart(bool completeReset);
 HookResult OnRoundEnd(WinStatus status, int scenarioEvent, float& ioDelay);
 HookResult OnCheckWinConditions();

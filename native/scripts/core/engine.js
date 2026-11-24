@@ -164,6 +164,7 @@ let endingByCore = false;
 let countdownHold = false;
 let lastCountdownSec = -1;
 let lastWarmupSec = -1;
+let roundStartPreRan = false;
 
 // Per-player store (1..32)
 const playerTeam = new Int32Array(33);
@@ -1134,13 +1135,11 @@ export function initCore() {
     }
   });
 
-  reze.on("round_start", (ev) => {
-    if (ev.completeReset || roundNumber <= 0) {
-      roundNumber = 1;
-    } else {
-      roundNumber += 1;
-    }
-
+  // Runs on round_start_pre, i.e. BEFORE the engine's RestartRound callNext()
+  // respawns players, so per-round tables are already clean when
+  // player_spawn / player_spawn_post fire.
+  function beginNewRoundPre(completeReset) {
+    roundNumber = (completeReset || roundNumber <= 0) ? 1 : roundNumber + 1;
     roundEnded = false;
     endingByCore = false;
     countdownHold = false;
@@ -1152,6 +1151,8 @@ export function initCore() {
     lastWarmupSec = -1;
     roundStartTime = reze.server.gameTime;
     applyTeamPolicyCvars();
+    // Non-ACTIVE state so player_spawn during callNext() never sees ACTIVE.
+    setGameState(State.WAITING);
 
     for (let id = 1; id <= 32; id++) {
       respawnAt[id] = 0;
@@ -1161,6 +1162,40 @@ export function initCore() {
       roundSpawnAngles[id] = null;
     }
 
+    for (const p of reze.players.all()) {
+      const t = p.team;
+      if (t === reze.CsTeam.CT || t === reze.CsTeam.Terrorist) {
+        playerTeam[p.id] = Team.HUMAN;
+        playerRole[p.id] = Role.HUMAN;
+        if (t !== reze.CsTeam.CT) {
+          p.setTeam(reze.CsTeam.CT, true, false);
+        }
+      } else {
+        playerTeam[p.id] = Team.NONE;
+        playerRole[p.id] = Role.NONE;
+      }
+    }
+
+    emit("round_start_pre", { roundNumber, completeReset });
+  }
+
+  reze.on("round_start_pre", (ev) => {
+    roundStartPreRan = true;
+    beginNewRoundPre(Boolean(ev && ev.completeReset));
+  });
+
+  reze.on("round_start", (ev) => {
+    const completeReset = Boolean(ev && ev.completeReset);
+    if (!roundStartPreRan) {
+      // Native pre-event missed (e.g. hook bypassed); keep tables consistent.
+      beginNewRoundPre(completeReset);
+    }
+    roundStartPreRan = false;
+
+    // The engine may have moved players to CT/T during callNext() (between
+    // round_start_pre and round_start); sync the team store with reality.
+    // respawnAt/pendingRespawnTeam/infectTime/roundSpawn* were already reset
+    // in beginNewRoundPre BEFORE those spawns fired — do not clear them here.
     for (const p of reze.players.all()) {
       const t = p.team;
       if (t === reze.CsTeam.CT || t === reze.CsTeam.Terrorist) {

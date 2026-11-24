@@ -1454,14 +1454,22 @@ export function initClasses() {
   });
 
   // ReZE Core lifecycle hooks
+  // Per-round tables reset on round_start_pre (before engine respawns during
+  // RestartRound callNext), so player_spawn_post sees clean class state.
+  core.on("round_start_pre", () => {
+    const maxPlayers = Math.min(reze.server.maxPlayers, MAX_SLOTS - 1);
+    for (let id = 1; id <= maxPlayers; id++) {
+      switchedThisRound[id] = 0;
+      clearModifiers(id, null, false);
+    }
+  });
+
   core.on("round_start", () => {
     applyMovementPolicy();
     const maxPlayers = Math.min(reze.server.maxPlayers, MAX_SLOTS - 1);
     for (let id = 1; id <= maxPlayers; id++) {
-      switchedThisRound[id] = 0;
       const p = reze.players.byId(id);
-      if (p && p.connected) {
-        clearModifiers(id, null, false);
+      if (p && p.connected && !modelQueue[id].pending && !appliedModel[id]) {
         refreshPlayerModel(id);
       }
     }

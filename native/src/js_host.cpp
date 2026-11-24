@@ -1177,6 +1177,15 @@ void OnFrameTick1Hz(double gameTime) {
     JS_FreeValue(g_active->ctx, arg);
 }
 
+void OnRoundStartPre(bool completeReset) {
+    if (!HasListeners(g_active, "round_start_pre")) return;
+    JSContext* ctx = g_active->ctx;
+    JSValue ev = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, ev, "completeReset", JS_NewBool(ctx, completeReset));
+    DispatchRaw(g_active, "round_start_pre", 1, &ev);
+    JS_FreeValue(ctx, ev);
+}
+
 void OnRoundStart(bool completeReset) {
     if (!HasListeners(g_active, "round_start")) return;
     JSContext* ctx = g_active->ctx;

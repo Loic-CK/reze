@@ -341,7 +341,7 @@ export function initWeapons() {
   reze.on("player_putinserver", (p) => resetPlayer(p.id));
   reze.on("player_disconnect", (ev) => resetPlayer(ev.playerId));
 
-  core.on("round_start", () => {
+  core.on("round_start_pre", () => {
     equippedThisRound.fill(0);
   });
 
