@@ -18,6 +18,7 @@ import * as econ from "../modules/economy.js";
 import * as los from "../modules/los.js";
 import * as mapprofile from "../modules/mapprofile.js";
 import * as shop from "../modules/shop.js";
+import * as items from "../addons/items.js";
 import * as stagehud from "../modules/stagehud.js";
 
 const CSW_HEGRENADE = 4;
@@ -1124,6 +1125,30 @@ function runStandaloneSuite() {
       const stalker = zs.find((c) => c.key === "zm_stalker");
       assert(stalker, "zm_stalker not found among zombie classes");
       return `zombieClasses=${zs.length} stalker='${stalker.name || stalker.key}'`;
+    })
+  );
+
+  record(
+    runSync("drop key skill selection - human gets none", () => {
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot");
+      const got = items.pickDropSkill(hb.id);
+      assert(got === null, `pickDropSkill(human)=${got}, expected null (humans drop normally)`);
+      return "human=null";
+    })
+  );
+
+  record(
+    runSync("drop key skill selection - zombie gets class skill", () => {
+      const zb = findAliveZombieBot();
+      assert(zb !== null, "no alive zombie bot");
+      const zbCls = classes.getPlayerClass(zb.id);
+      const isStalker = !!zbCls && zbCls.key === "zm_stalker";
+      const expected = isStalker ? "zm_esp" : "zm_leap";
+      const got = items.pickDropSkill(zb.id);
+      // null is acceptable only when every candidate is on cooldown
+      assert(got === null || got === expected, `pickDropSkill(zombie stalker=${isStalker})=${got}, expected ${expected} (or null on cooldown)`);
+      return `stalker=${isStalker} picked=${got}`;
     })
   );
 

@@ -6,7 +6,9 @@
  *   `kb_boost` (/power), `low_grav` (/grav)
  * - 2 Zombie Extra Items: `madness` (/madness, red glow auto-cleared on expire), `hp_surge` (/heal +4000 HP)
  * - 2 Zombie Active Skills: `zm_leap` (/leap, 0 AP, 12s CD, blocked while FL_FROZEN),
- *   `zm_esp` (/esp, Stalker-only ESP sense HUD radar, 0 AP, 20s CD)
+ *   `zm_esp` (/esp, Stalker-only ESP sense HUD radar, 0 AP, 20s CD).
+ *   Both fire on the gun-drop key (G -> "drop" command) via pickDropSkill()
+ *   (class skill first, then leap); zombies' knife drop is cancelled, humans unaffected.
  * - `ClearPlayerEffects` on round_start / spawn / infect / humanize / kill / disconnect
  */
 
@@ -48,6 +50,11 @@ const ESP_MAX_TARGETS = 8; // nearest humans shown per render
 const ESP_RANGE = 4096.0; // targets farther than this are skipped
 const ESP_TICK_STRIDE = 10 / ESP_REFRESH_HZ; // tick_10hz ticks between renders
 const ESP_COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+// Active skills bound to the gun-drop key (G -> "drop" client command), in
+// priority order: the class-specific skill first (zm_esp for Stalker), then
+// the generic zombie leap. Zombies never actually drop their knife.
+const DROP_SKILL_KEYS = ["zm_esp", "zm_leap"];
 
 let initialized = false;
 const madnessActive = new Uint8Array(33);
@@ -412,14 +419,12 @@ function registerShopCatalog() {
     limitPerRound: 0,
     alias: "esp",
     canBuy: (id) => {
+      // Silent on purpose: the drop-key path probes canBuy without spamming
+      // chat; the /esp chat command prints the class-lock message itself.
       const p = reze.players.byId(id);
       if (!p || !p.alive) return false;
       const cls = classes.getPlayerClass(id);
-      if (!cls || cls.key !== "zm_stalker") {
-        p.chat("^4[ReZE]^1 ^3ESP Sense^1 is only available to the ^4Stalker Zombie^1 class!");
-        return false;
-      }
-      return true;
+      return !!cls && cls.key === "zm_stalker";
     },
     onBuy: (id) => {
       const p = reze.players.byId(id);
@@ -429,6 +434,25 @@ function registerShopCatalog() {
       p.chat("^4[ReZE]^1 ^3ESP Sense^1 active — you can see the humans for ^4" + ESP_DURATION + "s^1!");
     },
   });
+}
+
+/**
+ * Pick the active skill a zombie should fire when pressing the drop key (G),
+ * in DROP_SKILL_KEYS priority order. Returns the skill key, or null when
+ * nothing is usable right now (dead, wrong team, class-locked, on cooldown).
+ * Pure selection — no chat, no side effects — so it is unit-testable.
+ */
+export function pickDropSkill(pid) {
+  const p = reze.players.byId(pid);
+  if (!p || !p.connected || !p.alive || !core.isZombie(pid)) return null;
+  for (const key of DROP_SKILL_KEYS) {
+    const entry = shop.findItem(key);
+    if (!entry || entry.category !== "skill" || !entry.enabled) continue;
+    if (shop.getCooldownLeft(pid, key) > 0) continue;
+    if (typeof entry.canBuy === "function" && entry.canBuy(pid) === false) continue;
+    return key;
+  }
+  return null;
 }
 
 export function initItems() {
@@ -481,7 +505,21 @@ export function initItems() {
       shop.buyItem(ev.player.id, "zm_leap", false);
     } else if (cmd === "reze_esp") {
       ev.cancel();
+      const cls = classes.getPlayerClass(ev.player.id);
+      if (!cls || cls.key !== "zm_stalker") {
+        ev.player.chat("^4[ReZE]^1 ^3ESP Sense^1 is only available to the ^4Stalker Zombie^1 class!");
+        return;
+      }
       shop.buyItem(ev.player.id, "zm_esp", false);
+    } else if (cmd === "drop") {
+      // Gun-drop key (G): zombies fire their active skill instead of dropping
+      // the knife (class skill first, then the generic leap). Humans keep the
+      // normal weapon drop.
+      const pid = ev.player.id;
+      if (!core.isZombie(pid)) return;
+      ev.cancel();
+      const key = pickDropSkill(pid);
+      if (key) shop.buyItem(pid, key, false);
     }
   });
 }

@@ -101,3 +101,5 @@ EXPECT_NATIVE_PASS los.losInfo shape
 EXPECT_NATIVE_PASS los.hasLOS detects world block
 EXPECT_NATIVE_PASS esp skill registered and class-locked
 EXPECT_NATIVE_PASS stalker class present in registry
+EXPECT_NATIVE_PASS drop key skill selection - human gets none
+EXPECT_NATIVE_PASS drop key skill selection - zombie gets class skill

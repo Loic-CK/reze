@@ -265,9 +265,14 @@ active skill. `configs/reze/classes.json` (`zombies[]`) defines the class:
 `native/scripts/addons/items.js` registers the active skill via `shop.registerSkill`:
 
 - **`/esp`** (alias) or the `reze_esp` command → `shop.buyItem(id, "zm_esp", false)` — **0 AP,
-  20 s cooldown, 6 s duration**.
+  20 s cooldown, 6 s duration**. Like every ZE server, active zombie skills are also triggered by
+  the **gun-drop key (G)** — the `drop` client command is intercepted in `initItems()`:
+  `pickDropSkill(pid)` picks the first usable skill in priority order (`zm_esp` class skill first,
+  then `zm_leap`), the drop itself is cancelled for zombies (they never drop their knife), and
+  humans keep the normal weapon drop.
 - **Class-locked**: `canBuy` rejects anyone whose `classes.getPlayerClass(id).key` is not
-  `"zm_stalker"` ("ESP Sense is only available to the Stalker Zombie class!").
+  `"zm_stalker"` (the `/esp` chat command prints "ESP Sense is only available to the Stalker
+  Zombie class!"; the drop-key probe is silent to avoid chat spam).
 - **HUD radar**: `renderEsp()` runs on every `tick_10hz` and re-sends the DHUD at 5 Hz. Each
   active Stalker gets a per-player `reze.hud.dhud` on **channel 2** (x `0.02`, y `0.55`): a header
   `ESP <n>s` followed by up to 8 nearest alive humans within 4096u, one line each —
