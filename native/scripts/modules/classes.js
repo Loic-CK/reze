@@ -1411,20 +1411,6 @@ export function initClasses() {
   if (initialized) return;
   initialized = true;
 
-  // TEMP DEBUG (bot-models-2): dump applied model vs class model per player
-  reze.registerCommand("reze_dbg_models", () => {
-    const maxPlayers = Math.min(reze.server.maxPlayers, MAX_SLOTS - 1);
-    for (let id = 1; id <= maxPlayers; id++) {
-      const p = reze.players.byId(id);
-      if (p && p.connected) {
-        const cls = getPlayerClass(id);
-        reze.server.log(
-          `BOTMODEL id=${id} bot=${p.bot} team=${core.isZombie(id) ? "zm" : "hm"} class=${cls ? cls.key : "none"} classmodel=${cls && cls.model ? cls.model : ""} applied=${getAppliedModel(id)}`
-        );
-      }
-    }
-  });
-
   canPrecache = true;
   refreshConfigSettings();
   loadClassesFromConfig();
