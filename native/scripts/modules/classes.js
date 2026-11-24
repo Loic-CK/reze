@@ -755,20 +755,33 @@ function clearPendingModelQueueSlot(id) {
   slot.model = "";
 }
 
+// Queued bot model reapply timers per slot, so rapid class switches,
+// disconnects, and round transitions never stack overlapping timers.
+const botModelTimers = Array.from({ length: MAX_SLOTS + 1 }, () => []);
+
+function cancelBotModelTimers(id) {
+  if (!isValidPlayerId(id)) return;
+  for (const tid of botModelTimers[id]) {
+    if (tid > 0) reze.clearTimer(tid);
+  }
+  botModelTimers[id].length = 0;
+}
+
 // Bots (YaPB) get their model reset by the engine on spawn and the batched
 // queue can be dropped across round transitions, so bot model changes are
 // applied synchronously. Humans keep the batched queue (SVC_BAD prevention).
 function applyModelForPlayer(p, model, updateIndex = false) {
   if (!p || !p.connected) return;
+  cancelBotModelTimers(p.id);
   const m = String(model || "").trim();
   if (!m) {
     resetModelForPlayer(p, updateIndex);
     return;
   }
   if (p.bot) {
-    // Bots: force updateIndex=true so pev_modelindex changes and clients
-    // actually render the class skin (YaPB keeps the human skin otherwise).
-    p.setModel(m, true);
+    // Bots: updateIndex=false (AMXX/GoldSrc best practice) to avoid
+    // pev_modelindex desync; recordAppliedModel still tracks what was applied.
+    p.setModel(m, false);
     recordAppliedModel(p.id, m);
     clearPendingModelQueueSlot(p.id);
     scheduleBotModelReapply(p.id);
@@ -779,8 +792,9 @@ function applyModelForPlayer(p, model, updateIndex = false) {
 
 function resetModelForPlayer(p, updateIndex = false) {
   if (!p || !p.connected) return;
+  cancelBotModelTimers(p.id);
   if (p.bot) {
-    p.resetModel(true);
+    p.resetModel(false);
     recordAppliedModel(p.id, "");
     clearPendingModelQueueSlot(p.id);
     scheduleBotModelReapply(p.id);
@@ -796,20 +810,22 @@ const BOT_MODEL_REAPPLY_DELAYS_MS = [250, 1000];
 
 function scheduleBotModelReapply(id) {
   if (!isValidPlayerId(id)) return;
+  cancelBotModelTimers(id);
   for (const delay of BOT_MODEL_REAPPLY_DELAYS_MS) {
-    reze.setTimeout(() => {
+    const tid = reze.setTimeout(() => {
       const p = reze.players.byId(id);
       if (!p || !p.connected || !p.bot) return;
       const cid = playerClassId[id];
       const cls = cid >= 0 && cid < classList.length ? classList[cid] : null;
       if (cls && cls.model) {
-        p.setModel(cls.model, true);
+        p.setModel(cls.model, false);
         recordAppliedModel(id, cls.model);
       } else {
-        p.resetModel(true);
+        p.resetModel(false);
         recordAppliedModel(id, "");
       }
     }, delay);
+    if (tid > 0) botModelTimers[id].push(tid);
   }
 }
 
@@ -1433,6 +1449,9 @@ export function initClasses() {
 
   // Map start: allow precaching newly loaded assets & reapply movement cvars
   reze.on("map_start", () => {
+    for (let id = 1; id < MAX_SLOTS; id++) {
+      cancelBotModelTimers(id);
+    }
     precachedModels.clear();
     canPrecache = true;
     refreshConfigSettings();
@@ -1449,6 +1468,7 @@ export function initClasses() {
   });
 
   reze.on("player_disconnect", (ev) => {
+    cancelBotModelTimers(ev.playerId);
     resetPlayerState(ev.playerId, true);
     syncDoubleJumpMask();
   });
@@ -1459,6 +1479,7 @@ export function initClasses() {
   core.on("round_start_pre", () => {
     const maxPlayers = Math.min(reze.server.maxPlayers, MAX_SLOTS - 1);
     for (let id = 1; id <= maxPlayers; id++) {
+      cancelBotModelTimers(id);
       switchedThisRound[id] = 0;
       clearModifiers(id, null, false);
     }
@@ -1561,8 +1582,12 @@ export function initClasses() {
   // AMXX HC_CanHavePlayerItem_Pre (reze_classes.sma:421-441): zombies cannot pick up dropped firearms
   reze.on("can_have_player_item", onCanHavePlayerItem);
 
-  // Softly enforce custom bhop_max_speed if configured != C++ default 450.0
-  reze.on("player_jump_post", (ev) => {
+  // Softly enforce custom bhop_max_speed if configured != C++ default 450.0.
+  // Hook_PM_Jump (reapi_bridge.cpp) reads ev.velocity back into pm->velocity
+  // right before PM_Jump, so scaling it here actually takes effect; mutating
+  // ev.player.velocity in player_jump_post was useless because PM_Move's
+  // epilogue overwrites the velocity afterwards.
+  reze.on("player_jump_pre", (ev) => {
     if (!cfgFastBhop || cfgBhopMaxSpeed <= 0.0 || !ev.player || !ev.player.alive) return;
     const vx = ev.velocity.x;
     const vy = ev.velocity.y;
@@ -1570,7 +1595,7 @@ export function initClasses() {
     const cap = Math.max(cfgBhopMaxSpeed, effectiveStats[ev.player.id].speed);
     if (cur2D > cap && cur2D > 0.001) {
       const scale = cap / cur2D;
-      ev.player.velocity = { x: vx * scale, y: vy * scale, z: ev.velocity.z };
+      ev.velocity = { x: vx * scale, y: vy * scale, z: ev.velocity.z };
     }
   });
 
