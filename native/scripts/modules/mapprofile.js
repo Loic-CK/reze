@@ -292,7 +292,15 @@ export function ensureProfile() {
 export function profileCurrentMap(force = false) {
   if (!isEnabled()) return null;
   const map = currentMapName();
-  if (!force && cachedProfile && cachedProfile.mapName === map) return cachedProfile;
+  if (!force && cachedProfile && cachedProfile.mapName === map) {
+    // ensureProfile() may have built + cached this profile during the boot
+    // banner without persisting; save it once here (no second BSP rebuild).
+    if (!isProfileForMap(reze.state.get("mapprofile"), map)) {
+      reze.state.set("mapprofile", cachedProfile);
+      reze.storage.save(STORAGE_NAMESPACE, cachedProfile.mapName, cachedProfile);
+    }
+    return cachedProfile;
+  }
 
   const profile = buildProfile(map);
   if (!profile) return null;

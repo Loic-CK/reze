@@ -411,8 +411,21 @@ reze.on("player_disconnect", (ev) => {
   reze.hide.setMode(ev.playerId, "off", 0);
 });
 
+// On initial boot the VM runs main.js top-level (logging "Initial Boot" for the
+// current map) and the engine immediately fires map_start for that same map.
+// Suppress only that first redundant banner; clear the marker once consumed so
+// any real later map_start (level change to the same or a different map) still
+// logs "Map Activated (<mapName>)" normally.
+let suppressedInitialMapBanner =
+  bootInfo.reloadCount === 0 ? reze.server.mapName || "" : "";
+
 reze.on("map_start", (mapName) => {
   reze.state.set("reze.lastMap", mapName);
+  const isRedundantBootBanner =
+    suppressedInitialMapBanner !== "" &&
+    String(mapName || "") === suppressedInitialMapBanner;
+  suppressedInitialMapBanner = "";
+  if (isRedundantBootBanner) return;
   logStartupSummary(`Map Activated (${mapName})`);
 });
 
