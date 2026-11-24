@@ -1608,6 +1608,24 @@ void SendAudio(int recipient, const char* sample, int pitch) {
 
 // --- HUD, DHUD, Chat, Menus, BarTime2, Scenario, ScreenFade & TempEntities ---
 
+// AMXX client_print_color parity: GoldSrc SayText colors are control bytes
+// (\x01 default, \x02, \x03 team, \x04 green) — translate ^1..^4 caret codes,
+// otherwise clients render the literal "^4" text. Translation only shrinks
+// the string (2 chars -> 1 byte), so the SayText size cap is preserved.
+static size_t TranslateChatColorCodes(const char* in, char* out, size_t outSize) {
+    size_t o = 0;
+    for (size_t i = 0; in[i] != '\0' && o + 1 < outSize;) {
+        if (in[i] == '^' && in[i + 1] >= '1' && in[i + 1] <= '4') {
+            out[o++] = static_cast<char>(in[i + 1] - '0');
+            i += 2;
+        } else {
+            out[o++] = in[i++];
+        }
+    }
+    out[o] = '\0';
+    return o;
+}
+
 void SendChat(int target, const char* text) {
     if (!text) return;
     if (!g_MsgIds.sayText) g_MsgIds.sayText = ResolveUserMsg("SayText");
@@ -1615,7 +1633,7 @@ void SendChat(int target, const char* text) {
 
     // GoldSrc SayText caps payload around 190 bytes
     char buf[191];
-    std::snprintf(buf, sizeof(buf), "%s", text);
+    TranslateChatColorCodes(text, buf, sizeof(buf));
 
     const int sender = (target > 0) ? target : 1;
     if (!BeginMsgToTarget(target, g_MsgIds.sayText, true)) return;
