@@ -120,12 +120,17 @@ export function loadConfig() {
       }
     }
 
-    // Optional shop.json merged into items domain
+    // Optional shop.json merged into items domain AND under root "shop" key
+    // (AMXX reze_config.sma merges shop.json under both "items" and "shop")
     const shopObj = readJsonFile(`${dir}/shop.json`);
     if (isPlainObject(shopObj)) {
       mergedDomains.items = deepMerge(mergedDomains.items, shopObj);
       mergedRoot.items = deepMerge(
         isPlainObject(mergedRoot.items) ? mergedRoot.items : {},
+        shopObj
+      );
+      mergedRoot.shop = deepMerge(
+        isPlainObject(mergedRoot.shop) ? mergedRoot.shop : {},
         shopObj
       );
     }
@@ -221,6 +226,28 @@ export function getDomain(domain) {
 export function getRevision() {
   if (!loaded) loadConfig();
   return revision;
+}
+
+// Typed getters with type-checked fallback (parity with AMXX reze_cfg_get_int/float/bool/string:
+// a value of the wrong JSON type falls back to the default instead of being coerced)
+export function getInt(dotPath, fallback = 0) {
+  const v = get(dotPath, undefined);
+  return typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : fallback;
+}
+
+export function getFloat(dotPath, fallback = 0.0) {
+  const v = get(dotPath, undefined);
+  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
+}
+
+export function getBool(dotPath, fallback = false) {
+  const v = get(dotPath, undefined);
+  return typeof v === "boolean" ? v : fallback;
+}
+
+export function getString(dotPath, fallback = "") {
+  const v = get(dotPath, undefined);
+  return typeof v === "string" ? v : fallback;
 }
 
 export function onReload(fn) {

@@ -281,7 +281,7 @@ void OnFrameTick1Hz(double gameTime);
 
 // Round Rules
 void OnRoundStart(bool completeReset);
-HookResult OnRoundEnd(WinStatus status, int scenarioEvent, float delay);
+HookResult OnRoundEnd(WinStatus status, int scenarioEvent, float& ioDelay);
 HookResult OnCheckWinConditions();
 
 // Player Lifecycle
@@ -309,8 +309,10 @@ HookResult OnGrenadeExplode(int ownerId, int grenadeEnt, GrenadeSlot slot, const
 // Commands, Menus & Buy/Team Restrictions
 HookResult OnClientCommand(int playerId, const char* cmd, const char* args);
 HookResult OnShowVguiMenu(int playerId, int menuId);
-HookResult OnChooseTeam(int playerId, int slot);
+HookResult OnChooseTeam(int playerId, int& ioSlot);
 HookResult OnHasRestrictItem(int playerId, int itemId, int restType, bool& outRestricted);
+HookResult OnCanHavePlayerItem(int playerId, int itemId, bool& outCanHave);
+HookResult OnPlayerBlind(int playerId, float untilTime, float holdTime, float fadeTime, int alpha);
 void OnMenuResponse(int playerId, int menuId, int itemIndex, const char* itemId);
 bool OnServerCommand(const char* cmd, const std::vector<std::string>& args);
 
@@ -405,6 +407,9 @@ void SetPlayerMaxSpeed(int id, float maxSpeed);
 void ResetPlayerMaxSpeed(int id);
 float GetPlayerGravity(int id);
 void SetPlayerGravity(int id, float gravity);
+float GetPlayerNextAttack(int id);
+void SetPlayerNextAttack(int id, float time);
+void SetPlayerFixangle(int id, int fixangle);
 int GetPlayerFov(int id);
 void SetPlayerFov(int id, int fov);
 
@@ -429,6 +434,7 @@ void SetWeaponBpAmmo(int id, int weaponId, int amount);
 int GetWeaponClip(int weaponEnt);
 void SetWeaponClip(int weaponEnt, int clip);
 int GetWeaponMaxBpAmmo(int weaponId);
+int GetWeaponMaxClip(int weaponId); // WI_GUN_CLIP_SIZE
 int GetWeaponIdByName(const char* classname);
 void SetPlayerViewModel(int id, const char* vmodel);
 void SetPlayerWeaponModel(int id, const char* pmodel);
@@ -463,6 +469,7 @@ void SendBeamPoints(const Vec3& start, const Vec3& end, int spriteIndex, int lif
                     int noise, ColorRgb color, int brightness, int speed);
 void SendDLight(const Vec3& origin, uint8_t radius, ColorRgb color, uint8_t lifeTenths, uint8_t decayRate);
 void SendTempSprite(const Vec3& origin, int spriteIndex, uint8_t scaleTenths, uint8_t brightness);
+void SendSparks(const Vec3& origin);
 
 // --- Entities & Spatial / Unstuck ---
 bool IsValidEntity(int ent);
@@ -489,6 +496,9 @@ void SetEntityMoveType(int ent, int movetype);
 int GetEntityIntUser(int ent, int slot); // slot: 1..4 -> iuser1..4
 void SetEntityIntUser(int ent, int slot, int value);
 void SetEntityNextThink(int ent, float gameTime);
+void SetEntityRendering(int ent, int renderFx, ColorRgb color, int renderMode, int renderAmt);
+float GetEntityDmgtime(int ent);
+void SetEntityDmgtime(int ent, float time);
 
 int CreateEntity(const char* classname);
 int CreateTriggerBox(const Vec3& mins, const Vec3& maxs, const char* targetname);
@@ -514,9 +524,12 @@ uint32_t GetPlayerHideMask(int hostId);
 void RefreshHideMasks();
 
 /// Native C++ Movement / Physics Policies
-void SetFastBhopEnabled(bool enabled);
+void SetFastBhopEnabled(bool enabled, float maxSpeed = 450.0f);
 bool IsFastBhopEnabled();
-void SetDoubleJumpPolicy(bool enabled, float boostZ = 275.0f, uint32_t allowedPlayerMask = 0xFFFFFFFFu);
+float GetBhopMaxSpeed();
+void SetNoJumpSlowdown(bool enabled);
+bool IsNoJumpSlowdown();
+void SetDoubleJumpPolicy(bool enabled, float boostZ = 275.0f, uint32_t allowedPlayerMask = 0xFFFFFFFFu, int maxAirJumps = 1);
 
 /// Non-Blocking Loopback UDP Telemetry (-> scripts/fastdl.py Live 2D Web Radar)
 void ConfigureTelemetry(bool enabled, const char* host, uint16_t port);

@@ -39,6 +39,7 @@ const globalRoundBuys = new Map(); // key -> count
 // Optional providers wired by Phase B2 modules (`weapons.js`, `hud.js`, `admin.js`)
 let canChooseGunsProvider = null;
 let adminCheckerProvider = null;
+let adminFlagsCheckerProvider = null; // (id, flagsBits) => bool — per-item admin flag gating
 const menuActionHandlers = new Map(); // actionKey -> (playerId) => void
 
 function stripQuotes(s) {
@@ -57,12 +58,22 @@ function loadShopConfigAndOverrides() {
   overrides = {};
   const ingest = (container) => {
     if (!container || typeof container !== "object") return;
-    const src =
+    let src =
       container.overrides && typeof container.overrides === "object"
         ? container.overrides
         : container.items && typeof container.items === "object"
         ? container.items
         : container;
+    // AMXX ParseOverridesFromJson (reze_shop.sma:313-348) also accepts ARRAY form with `key` field
+    if (Array.isArray(src)) {
+      const asMap = {};
+      for (const entry of src) {
+        if (entry && typeof entry === "object" && entry.key) {
+          asMap[String(entry.key).toLowerCase()] = entry;
+        }
+      }
+      src = asMap;
+    }
     for (const [k, v] of Object.entries(src)) {
       if (v && typeof v === "object") {
         overrides[k.toLowerCase()] = { ...(overrides[k.toLowerCase()] || {}), ...v };
@@ -97,7 +108,9 @@ function applyOverrideToItem(item) {
 
   if (typeof ov.name === "string" && ov.name) item.name = ov.name;
   if (typeof ov.desc === "string") item.desc = ov.desc;
+  // AMXX accepts both `cost` and `price` (reze_shop.sma:377-383)
   if (typeof ov.cost === "number") item.cost = Math.max(0, Math.floor(ov.cost));
+  else if (typeof ov.price === "number") item.cost = Math.max(0, Math.floor(ov.price));
   if (typeof ov.cooldown === "number") item.cooldown = Math.max(0, ov.cooldown);
   if (typeof ov.limit_per_round === "number") item.limitPerRound = Math.max(0, Math.floor(ov.limit_per_round));
   if (typeof ov.limit_per_map === "number") item.limitPerMap = Math.max(0, Math.floor(ov.limit_per_map));
@@ -148,6 +161,14 @@ function isPlayerAdmin(id) {
     return true;
   }
   return false;
+}
+
+function flagsBitsToString(bits) {
+  let s = "";
+  for (let i = 0; i < 26; i++) {
+    if (bits & (1 << i)) s += String.fromCharCode(97 + i);
+  }
+  return s;
 }
 
 function findItemByKeyOrAlias(query) {
@@ -227,18 +248,27 @@ export function buyItem(playerId, keyOrItem, free = false) {
     return false;
   }
 
-  const state = core.getState();
-  if (state === core.State.COUNTDOWN && !allowCountdown) {
-    p.chat("^4[ReZE]^1 Shop purchases are disabled during countdown.");
-    return false;
-  }
-  if (state === core.State.ACTIVE && !allowActive) {
-    p.chat("^4[ReZE]^1 Shop purchases are disabled during active round.");
-    return false;
-  }
-  if (state === core.State.ROUND_END || state === core.State.WAITING) {
-    p.chat("^4[ReZE]^1 Shop is unavailable right now.");
-    return false;
+  // AMXX BuyItemInternal (reze_shop.sma:972-1002): bFree=true skips ALL game-state
+  // validation, including the per-mode shop gate (reze_is_mode_shop_allowed)
+  if (!free) {
+    const state = core.getState();
+    if (state === core.State.ROUND_END || state === core.State.WAITING) {
+      p.chat("^4[ReZE]^1 Shop is unavailable right now.");
+      return false;
+    }
+    if (state === core.State.COUNTDOWN && !allowCountdown) {
+      p.chat("^4[ReZE]^1 Shop purchases are disabled during countdown.");
+      return false;
+    }
+    if (state === core.State.ACTIVE && !allowActive) {
+      p.chat("^4[ReZE]^1 Shop purchases are disabled during active round.");
+      return false;
+    }
+    const mode = core.getCurrentMode();
+    if (mode && !core.isModeShopAllowed(mode.id)) {
+      p.chat("^4[ReZE]^1 Shop is disabled during this round mode.");
+      return false;
+    }
   }
 
   if (!p.alive) {
@@ -254,6 +284,13 @@ export function buyItem(playerId, keyOrItem, free = false) {
   if (item.adminOnly && !isPlayerAdmin(playerId)) {
     p.chat(`^4[ReZE]^1 ^3${item.name}^1 requires VIP/Admin access.`);
     return false;
+  }
+  // AMXX per-item admin flag bitmask (reze_shop.sma:1017-1022)
+  if (item.adminFlags > 0 && adminFlagsCheckerProvider) {
+    if (!adminFlagsCheckerProvider(playerId, item.adminFlags)) {
+      p.chat(`^4[ReZE]^1 ^3${item.name}^1 requires VIP/Admin access.`);
+      return false;
+    }
   }
 
   const gKey = item.key;
@@ -348,6 +385,7 @@ export function registerItem(spec) {
     category: spec.category === "skill" ? "skill" : String(spec.category || "item"),
     team: normalizeTeamMask(spec.team),
     adminOnly: Boolean(spec.adminOnly),
+    adminFlags: typeof spec.adminFlags === "number" && Number.isFinite(spec.adminFlags) ? spec.adminFlags >>> 0 : 0,
     defName: String(spec.name || key),
     defDesc: String(spec.desc || ""),
     defCost: Math.max(0, Math.floor(Number(spec.cost ?? 0))),
@@ -403,6 +441,62 @@ export function setCanChooseGunsProvider(fn) {
 
 export function setAdminChecker(fn) {
   adminCheckerProvider = typeof fn === "function" ? fn : null;
+}
+
+export function setAdminFlagsChecker(fn) {
+  adminFlagsCheckerProvider = typeof fn === "function" ? fn : null;
+}
+
+// AMXX reze_shop.inc query natives (reze_shop.sma:1174-1330)
+export function findItem(query) {
+  return findItemByKeyOrAlias(query);
+}
+
+export function getItemCount() {
+  return items.length;
+}
+
+export function getItemKey(itemIndex) {
+  return itemIndex >= 0 && itemIndex < items.length ? items[itemIndex].key : "";
+}
+
+export function getItemName(itemIndex) {
+  return itemIndex >= 0 && itemIndex < items.length ? items[itemIndex].name : "";
+}
+
+export function getItemCost(itemIndex) {
+  return itemIndex >= 0 && itemIndex < items.length ? items[itemIndex].cost : 0;
+}
+
+export function setItemCost(itemIndex, newCost) {
+  if (itemIndex < 0 || itemIndex >= items.length) return false;
+  items[itemIndex].cost = Math.max(0, Math.floor(Number(newCost) || 0));
+  return true;
+}
+
+export function setItemEnabled(itemIndex, enabled) {
+  if (itemIndex < 0 || itemIndex >= items.length) return false;
+  items[itemIndex].enabled = Boolean(enabled);
+  return true;
+}
+
+export function isItemEnabled(itemIndex) {
+  return itemIndex >= 0 && itemIndex < items.length ? items[itemIndex].enabled : false;
+}
+
+export { getCooldownLeft };
+
+export function getPlayerPurchases(playerId, keyOrItem, perMap = false) {
+  const item = typeof keyOrItem === "string" ? findItemByKeyOrAlias(keyOrItem) : keyOrItem;
+  if (!item) return 0;
+  const map = perMap ? playerMapBuys : playerRoundBuys;
+  return map.get(`${playerId}:${item.key}`) || 0;
+}
+
+export function openMenu(id, category = "all") {
+  const cat = String(category || "all").toLowerCase();
+  if (cat === "skill" || cat === "skills") return openSkillsMenu(id);
+  return openShopMenu(id);
 }
 
 export function registerMainMenuAction(actionKey, handler) {

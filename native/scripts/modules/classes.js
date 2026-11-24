@@ -87,6 +87,48 @@ const ZOMBIE_ALLOWED_ITEMS = new Set([
   29, // ITEM_KNIFE
   31, // ITEM_NVG
 ]);
+// AMXX IsZombieAllowedWeapon (reze_classes.sma:1772-1782): only knife + grenades may be picked up
+const ZOMBIE_ALLOWED_WEAPONS = new Set([29, 4, 25, 9]); // WEAPON_KNIFE, HEGRENADE, FLASHBANG, SMOKEGRENADE
+
+// Admin-flag gating for restricted classes (AMXX CanPlayerUseClass, reze_classes.sma:1283)
+let classFlagChecker = null;
+export function setClassFlagChecker(fn) {
+  classFlagChecker = typeof fn === "function" ? fn : null;
+}
+
+// AMXX HC_CanHavePlayerItem_Pre (reze_classes.sma:421-441): zombies cannot pick up dropped firearms
+// Exported for direct unit testing from the standalone self-test suite.
+export function onCanHavePlayerItem(ev) {
+  const p = ev.player;
+  if (!p || !core.isZombie(p.id)) return;
+  if (ZOMBIE_ALLOWED_WEAPONS.has(ev.itemId)) return;
+  ev.canHave = false;
+  ev.cancel();
+}
+
+function parseFlagsToBits(flags) {
+  if (typeof flags === "number" && Number.isFinite(flags)) return flags >>> 0;
+  let bits = 0;
+  for (const ch of String(flags || "").toLowerCase()) {
+    const c = ch.charCodeAt(0);
+    if (c >= 97 && c <= 122) bits |= 1 << (c - 97); // AMXX read_flags(): 'a'..'z' -> bit 0..25
+  }
+  return bits >>> 0;
+}
+
+function flagsBitsToString(bits) {
+  let s = "";
+  for (let i = 0; i < 26; i++) {
+    if (bits & (1 << i)) s += String.fromCharCode(97 + i);
+  }
+  return s;
+}
+
+export function canPlayerUseClass(id, cls) {
+  if (!cls || !cls.flagsBits) return true;
+  if (!classFlagChecker) return true;
+  return classFlagChecker(id, flagsBitsToString(cls.flagsBits));
+}
 
 const STOCK_PLAYER_MODELS = new Set([
   "urban",
@@ -406,6 +448,7 @@ export function registerClass(spec) {
       clawVModel,
       clawPModel,
       flags: String(spec.flags || ""),
+      flagsBits: parseFlagsToBits(spec.flags ?? spec.admin_flags ?? 0),
     };
     return existingId;
   }
@@ -428,6 +471,7 @@ export function registerClass(spec) {
     clawVModel,
     clawPModel,
     flags: String(spec.flags || ""),
+    flagsBits: parseFlagsToBits(spec.flags ?? spec.admin_flags ?? 0),
   });
   classKeyToId.set(key, newId);
   return newId;
@@ -920,7 +964,8 @@ function resolveClassForPlayer(id, team, role) {
   }
 
   const prefId = playerNextClass[id][team];
-  if (prefId >= 0 && prefId < classList.length && classList[prefId].team === team) {
+  // AMXX ResolveClassForPlayer (reze_classes.sma:1255-1262): skip preference if flag-restricted
+  if (prefId >= 0 && prefId < classList.length && classList[prefId].team === team && canPlayerUseClass(id, classList[prefId])) {
     return prefId;
   }
 
@@ -1048,6 +1093,37 @@ export function setPlayerClass(id, keyOrId, instant = true) {
   return true;
 }
 
+// AMXX reze_class_get_next / reze_class_set_next / reze_class_apply (reze_classes.inc:81-110)
+export function getNextClass(id, team = null) {
+  if (!isValidPlayerId(id)) return -1;
+  const t = team === null || team === undefined ? (core.isZombie(id) ? core.Team.ZOMBIE : core.Team.HUMAN) : team;
+  return playerNextClass[id][t] ?? -1;
+}
+
+export function setNextClass(id, team, classId) {
+  if (!isValidPlayerId(id)) return false;
+  const cls = findClass(classId);
+  if (!cls) return false;
+  const t = team === null || team === undefined ? cls.team : team;
+  const pre = core.emit("class_select_pre", {
+    id,
+    classId: cls.id,
+    classDef: { ...cls },
+    cancelled: false,
+    cancel() {
+      this.cancelled = true;
+    },
+  });
+  if (pre && pre.cancelled) return false;
+  playerNextClass[id][t] = cls.id;
+  return true;
+}
+
+export function applyClass(id) {
+  if (!isValidPlayerId(id)) return false;
+  return applyPlayerClassInternal(id, true);
+}
+
 // ============================================================================
 // Native C++ Physics Sync (Manual Fast-Bhop & Human-Only Double Jump)
 // ============================================================================
@@ -1065,11 +1141,17 @@ function syncDoubleJumpMask() {
     }
   }
 
-  reze.physics.setDoubleJump(cfgHumanDoubleJump && cfgDoubleJumpMaxAir > 0, cfgDoubleJumpVel, mask >>> 0);
+  reze.physics.setDoubleJump(
+    cfgHumanDoubleJump && cfgDoubleJumpMaxAir > 0,
+    cfgDoubleJumpVel,
+    mask >>> 0,
+    cfgDoubleJumpMaxAir
+  );
 }
 
 function applyMovementPolicy() {
-  reze.physics.setFastBhop(cfgFastBhop);
+  reze.physics.setFastBhop(cfgFastBhop, cfgBhopMaxSpeed > 0 ? cfgBhopMaxSpeed : 450.0);
+  reze.physics.setNoJumpSlowdown(cfgNoJumpSlowdown);
   reze.server.setCvarFloat("sv_airaccelerate", cfgAirAccelerate);
   reze.server.setCvarFloat("sv_maxspeed", 900);
   // Strictly manual bhop: never enable sv_autobunnyhopping
@@ -1138,9 +1220,13 @@ export function openClassMenu(id, team = null) {
     if (cls.team !== targetTeam || cls.role !== targetRole) continue;
     const isCurrent = playerClassId[id] === cls.id;
     const isNext = playerNextClass[id][targetTeam] === cls.id;
+    const allowed = canPlayerUseClass(id, cls);
 
     let label;
-    if (isCurrent) {
+    if (!allowed) {
+      // AMXX Menu_ClassSelect_Callback (reze_classes.sma:1907): [Restricted] + ITEM_DISABLED
+      label = `${cls.name} \\r[Restricted]\\w \\d(HP:${Math.round(cls.health)} SPD:${Math.round(cls.speed)})\\w`;
+    } else if (isCurrent) {
       label = `${cls.name} \\y[Active]\\w \\d(HP:${Math.round(cls.health)} SPD:${Math.round(cls.speed)})\\w`;
     } else if (isNext) {
       label = `${cls.name} \\y[Next]\\w \\d(HP:${Math.round(cls.health)} SPD:${Math.round(cls.speed)})\\w`;
@@ -1148,7 +1234,7 @@ export function openClassMenu(id, team = null) {
       label = `${cls.name} \\d(HP:${Math.round(cls.health)} SPD:${Math.round(cls.speed)} KB:${cls.knockbackRes.toFixed(2)})\\w`;
     }
 
-    items.push({ id: String(cls.id), label, enabled: true });
+    items.push({ id: String(cls.id), label, enabled: allowed });
   }
 
   if (items.length === 0) {
@@ -1170,6 +1256,12 @@ function handleClassSelection(id, classId) {
   if (!p || !p.connected) return;
   const cls = findClass(classId);
   if (!cls) return;
+
+  // AMXX handler permission check (reze_classes.sma:1945)
+  if (!canPlayerUseClass(id, cls)) {
+    p.chat(`^4[ReZE]^1 You do not have permission to select ^3${cls.name}^1.`);
+    return;
+  }
 
   const pre = core.emit("class_select_pre", {
     id,
@@ -1353,6 +1445,9 @@ export function initClasses() {
     ev.restricted = true;
     ev.cancel();
   });
+
+  // AMXX HC_CanHavePlayerItem_Pre (reze_classes.sma:421-441): zombies cannot pick up dropped firearms
+  reze.on("can_have_player_item", onCanHavePlayerItem);
 
   // Softly enforce custom bhop_max_speed if configured != C++ default 450.0
   reze.on("player_jump_post", (ev) => {

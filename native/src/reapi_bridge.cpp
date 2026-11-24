@@ -77,9 +77,12 @@ bool g_ReGameHooksRegistered = false;
 
 // Native C++ movement / physics policy state
 bool g_FastBhopEnabled = false;
+float g_BhopMaxSpeed = 450.0f;
+bool g_NoJumpSlowdown = false;
 bool g_DoubleJumpEnabled = false;
 float g_DoubleJumpBoostZ = 275.0f;
 uint32_t g_DoubleJumpAllowedMask = 0xFFFFFFFFu;
+int g_DoubleJumpMaxAir = 1;
 std::array<int, reze::kMaxPlayers + 1> g_AirJumpsUsed{};
 std::array<bool, reze::kMaxPlayers + 1> g_PlayerIsBot{};
 
@@ -320,10 +323,11 @@ BOOL Hook_CSGameRules_FPlayerCanRespawn(IReGameHook_CSGameRules_FPlayerCanRespaw
 
 bool Hook_RoundEnd(IReGameHook_RoundEnd* chain, int status, ScenarioEventEndRound event, float tmDelay) {
     const auto winStatus = static_cast<reze::WinStatus>(status);
-    if (reze::events::OnRoundEnd(winStatus, static_cast<int>(event), tmDelay) == reze::HookResult::Supercede) {
+    float delay = tmDelay;
+    if (reze::events::OnRoundEnd(winStatus, static_cast<int>(event), delay) == reze::HookResult::Supercede) {
         return false;
     }
-    const bool ret = chain->callNext(status, event, tmDelay);
+    const bool ret = chain->callNext(status, event, delay);
     reze::vm::RunIdleGC();
     return ret;
 }
@@ -455,6 +459,30 @@ bool Hook_CBasePlayer_HasRestrictItem(IReGameHook_CBasePlayer_HasRestrictItem* c
     return chain->callNext(pPlayer, item, type);
 }
 
+BOOL Hook_CSGameRules_CanHavePlayerItem(IReGameHook_CSGameRules_CanHavePlayerItem* chain,
+                                        CBasePlayer* pPlayer, CBasePlayerItem* pItem) {
+    const int id = IndexOfEnt(pPlayer);
+    if (id >= 1 && id <= MaxClientsSafe() && pItem) {
+        bool canHave = true;
+        const auto res = reze::events::OnCanHavePlayerItem(id, static_cast<int>(pItem->m_iId), canHave);
+        if (res == reze::HookResult::Supercede) {
+            return canHave ? TRUE : FALSE;
+        }
+    }
+    return chain->callNext(pPlayer, pItem);
+}
+
+void Hook_CBasePlayer_Blind(IReGameHook_CBasePlayer_Blind* chain, CBasePlayer* pPlayer,
+                            float flUntilTime, float flHoldTime, float flFadeTime, int iAlpha) {
+    const int id = IndexOfEnt(pPlayer);
+    if (id >= 1 && id <= MaxClientsSafe()) {
+        if (reze::events::OnPlayerBlind(id, flUntilTime, flHoldTime, flFadeTime, iAlpha) == reze::HookResult::Supercede) {
+            return;
+        }
+    }
+    chain->callNext(pPlayer, flUntilTime, flHoldTime, flFadeTime, iAlpha);
+}
+
 void Hook_PM_Jump(IReGameHook_PM_Jump* chain) {
     playermove_t* pm = g_ReGameApi ? g_ReGameApi->GetPlayerMove() : nullptr;
     if (!pm) {
@@ -474,12 +502,14 @@ void Hook_PM_Jump(IReGameHook_PM_Jump* chain) {
     if (validPlayer && !frozen && !pm->dead && pm->movetype == MOVETYPE_WALK) {
         if (onGround) {
             g_AirJumpsUsed[id] = 0;
-            if (g_FastBhopEnabled && freshPress) {
+            if ((g_FastBhopEnabled || g_NoJumpSlowdown) && freshPress) {
                 pm->fuser2 = 0.0f;
+            }
+            if (g_FastBhopEnabled && freshPress) {
                 preSpeedXY = std::sqrt(pm->velocity[0] * pm->velocity[0] + pm->velocity[1] * pm->velocity[1]);
             }
         } else if (g_DoubleJumpEnabled && freshPress && pm->waterlevel < 2 &&
-                   ((g_DoubleJumpAllowedMask & (1u << id)) != 0u) && g_AirJumpsUsed[id] < 1) {
+                   ((g_DoubleJumpAllowedMask & (1u << id)) != 0u) && g_AirJumpsUsed[id] < g_DoubleJumpMaxAir) {
             pm->velocity[2] = g_DoubleJumpBoostZ;
             pm->flFallVelocity = 0.0f;
             pm->oldbuttons |= IN_JUMP;
@@ -504,7 +534,7 @@ void Hook_PM_Jump(IReGameHook_PM_Jump* chain) {
         pm->fuser2 = 0.0f;
         const float postXY = std::sqrt(pm->velocity[0] * pm->velocity[0] + pm->velocity[1] * pm->velocity[1]);
         if (preSpeedXY > postXY && postXY > 1e-3f) {
-            const float target = std::min(preSpeedXY, 450.0f);
+            const float target = std::min(preSpeedXY, g_BhopMaxSpeed);
             const float scale = target / postXY;
             pm->velocity[0] *= scale;
             pm->velocity[1] *= scale;
@@ -737,6 +767,8 @@ bool InitReGameHooks(void* gameDllSymbol) {
         g_ReGameHookchains->ShowVGUIMenu()->registerHook(&Hook_ShowVGUIMenu);
         g_ReGameHookchains->HandleMenu_ChooseTeam()->registerHook(&Hook_HandleMenu_ChooseTeam);
         g_ReGameHookchains->CBasePlayer_HasRestrictItem()->registerHook(&Hook_CBasePlayer_HasRestrictItem);
+        g_ReGameHookchains->CSGameRules_CanHavePlayerItem()->registerHook(&Hook_CSGameRules_CanHavePlayerItem);
+        g_ReGameHookchains->CBasePlayer_Blind()->registerHook(&Hook_CBasePlayer_Blind);
         g_ReGameHookchains->PM_Jump()->registerHook(&Hook_PM_Jump);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultDeploy()->registerHook(&Hook_CBasePlayerWeapon_DefaultDeploy);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultReload()->registerHook(&Hook_CBasePlayerWeapon_DefaultReload);
@@ -752,7 +784,7 @@ bool InitReGameHooks(void* gameDllSymbol) {
     }
 
     char buf[160];
-    std::snprintf(buf, sizeof(buf), "[ReZE Native] Acquired ReGameDLL API v%d.%d (24 hookchains active).", major, minor);
+    std::snprintf(buf, sizeof(buf), "[ReZE Native] Acquired ReGameDLL API v%d.%d (26 hookchains active).", major, minor);
     reze::engine::LogInfo(buf);
     return true;
 }
@@ -774,6 +806,8 @@ void ShutdownReGameHooks() {
         g_ReGameHookchains->ShowVGUIMenu()->unregisterHook(&Hook_ShowVGUIMenu);
         g_ReGameHookchains->HandleMenu_ChooseTeam()->unregisterHook(&Hook_HandleMenu_ChooseTeam);
         g_ReGameHookchains->CBasePlayer_HasRestrictItem()->unregisterHook(&Hook_CBasePlayer_HasRestrictItem);
+        g_ReGameHookchains->CSGameRules_CanHavePlayerItem()->unregisterHook(&Hook_CSGameRules_CanHavePlayerItem);
+        g_ReGameHookchains->CBasePlayer_Blind()->unregisterHook(&Hook_CBasePlayer_Blind);
         g_ReGameHookchains->PM_Jump()->unregisterHook(&Hook_PM_Jump);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultDeploy()->unregisterHook(&Hook_CBasePlayerWeapon_DefaultDeploy);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultReload()->unregisterHook(&Hook_CBasePlayerWeapon_DefaultReload);
@@ -1300,6 +1334,23 @@ void SetPlayerGravity(int id, float gravity) {
     }
 }
 
+float GetPlayerNextAttack(int id) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    return pl ? pl->m_flNextAttack : 0.0f;
+}
+
+void SetPlayerNextAttack(int id, float time) {
+    if (CBasePlayer* pl = GetBasePlayerSafe(id)) {
+        pl->m_flNextAttack = time;
+    }
+}
+
+void SetPlayerFixangle(int id, int fixangle) {
+    if (edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr) {
+        e->v.fixangle = static_cast<float>(fixangle);
+    }
+}
+
 int GetPlayerFov(int id) {
     CBasePlayer* pl = GetBasePlayerSafe(id);
     return pl ? pl->m_iFOV : 90;
@@ -1361,7 +1412,10 @@ void ApplyPlayerKnockback(int victim, int attacker, const Vec3& deltaVel, float 
     edict_t* e = IsPlayerValid(victim) ? EdictOf(victim) : nullptr;
     if (!e) return;
     Vec3 vel = ToVec3(e->v.velocity) + deltaVel;
-    if (maxZ > 0.0f && vel.z > maxZ) vel.z = maxZ;
+    if (maxZ > 0.0f) {
+        if (vel.z > maxZ) vel.z = maxZ;
+        if (vel.z < -maxZ) vel.z = -maxZ;
+    }
     const float len = vel.length();
     if (maxSpeed > 0.0f && len > maxSpeed) {
         vel = vel * (maxSpeed / len);
@@ -1472,6 +1526,12 @@ int GetWeaponMaxBpAmmo(int weaponId) {
     if (!g_ReGameApi) return 0;
     const auto* info = g_ReGameApi->GetWeaponInfo(weaponId);
     return info ? info->maxRounds : 0;
+}
+
+int GetWeaponMaxClip(int weaponId) {
+    if (!g_ReGameApi) return 0;
+    const auto* info = g_ReGameApi->GetWeaponInfo(weaponId);
+    return info ? info->gunClipSize : 0;
 }
 
 int GetWeaponIdByName(const char* classname) {
@@ -1836,6 +1896,17 @@ void SendTempSprite(const Vec3& origin, int spriteIndex, uint8_t scaleTenths, ui
     g_engfuncs.pfnMessageEnd();
 }
 
+void SendSparks(const Vec3& origin) {
+    if (!g_engfuncs.pfnMessageBegin) return;
+    float pos[3] = {origin.x, origin.y, origin.z};
+    g_engfuncs.pfnMessageBegin(MSG_PVS, SVC_TEMPENTITY, pos, nullptr);
+    g_engfuncs.pfnWriteByte(TE_SPARKS);
+    g_engfuncs.pfnWriteCoord(origin.x);
+    g_engfuncs.pfnWriteCoord(origin.y);
+    g_engfuncs.pfnWriteCoord(origin.z);
+    g_engfuncs.pfnMessageEnd();
+}
+
 // --- Entities & Spatial / Unstuck ---
 
 bool IsValidEntity(int ent) {
@@ -1989,6 +2060,24 @@ void SetEntityNextThink(int ent, float gameTime) {
     if (edict_t* e = EdictOf(ent)) e->v.nextthink = gameTime;
 }
 
+void SetEntityRendering(int ent, int renderFx, ColorRgb color, int renderMode, int renderAmt) {
+    if (edict_t* e = EdictOf(ent)) {
+        e->v.renderfx = renderFx;
+        e->v.rendermode = renderMode;
+        e->v.renderamt = static_cast<float>(renderAmt);
+        e->v.rendercolor = Vector(static_cast<float>(color.r), static_cast<float>(color.g), static_cast<float>(color.b));
+    }
+}
+
+float GetEntityDmgtime(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? e->v.dmgtime : 0.0f;
+}
+
+void SetEntityDmgtime(int ent, float time) {
+    if (edict_t* e = EdictOf(ent)) e->v.dmgtime = time;
+}
+
 int CreateEntity(const char* classname) {
     if (!classname || !classname[0] || !g_engfuncs.pfnAllocString) return kInvalidEntity;
     const string_t cls = g_engfuncs.pfnAllocString(classname);
@@ -2105,18 +2194,32 @@ bool TryUnstuckPlayer(int playerId) {
 
 // --- Native C++ Movement / Physics Policies ---
 
-void SetFastBhopEnabled(bool enabled) {
+void SetFastBhopEnabled(bool enabled, float maxSpeed) {
     g_FastBhopEnabled = enabled;
+    if (maxSpeed > 0.0f) g_BhopMaxSpeed = maxSpeed;
 }
 
 bool IsFastBhopEnabled() {
     return g_FastBhopEnabled;
 }
 
-void SetDoubleJumpPolicy(bool enabled, float boostZ, uint32_t allowedPlayerMask) {
+float GetBhopMaxSpeed() {
+    return g_BhopMaxSpeed;
+}
+
+void SetNoJumpSlowdown(bool enabled) {
+    g_NoJumpSlowdown = enabled;
+}
+
+bool IsNoJumpSlowdown() {
+    return g_NoJumpSlowdown;
+}
+
+void SetDoubleJumpPolicy(bool enabled, float boostZ, uint32_t allowedPlayerMask, int maxAirJumps) {
     g_DoubleJumpEnabled = enabled;
     g_DoubleJumpBoostZ = boostZ;
     g_DoubleJumpAllowedMask = allowedPlayerMask;
+    g_DoubleJumpMaxAir = maxAirJumps >= 0 ? maxAirJumps : 1;
 }
 
 // --- Non-Blocking Loopback UDP Telemetry ---

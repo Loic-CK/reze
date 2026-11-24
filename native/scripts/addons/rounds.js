@@ -3,11 +3,14 @@
  *
  * 100% parity with `src/addons/reze_addon_rounds.sma`:
  * - Registers 4 Round Modes via `core.registerMode()`:
- *   1. `classic` (weight 100, default Classic Escape)
- *   2. `multi` (Multi-Infection — higher zombie ratio, farthest-spread selection)
- *   3. `nemesis` (Nemesis Chase — 1 high-HP Boss Zombie with modifiers + kill-on-hit)
- *   4. `lowgrav` (Low-Gravity Escape — global composable 0.55x gravity + 1.10x speed)
+ *   1. `classic` (weight 100, default Classic Escape — first-zombie selection by core)
+ *   2. `multi` (Multi-Infection — ceil ratio, min/max clamps, farthest-spread + fresh-candidate selection)
+ *   3. `nemesis` (Nemesis Chase — 1 boss zombie, config-driven HP/mods, red glow, 9999 kill-on-hit)
+ *   4. `lowgrav` (Low-Gravity Escape — global composable gravity/speed modifiers incl. on infect)
  * - Strictly respects `modes.special_enabled` (default `false` -> Classic-only unless enabled)
+ * - Config keys match AMXX exactly: modes.multi.first_zombie_ratio/min_first/max_first,
+ *   modes.nemesis.{base_hp,hp_per_human,speed_mul,gravity_mul,kb_mul},
+ *   modes.lowgrav.{gravity_scale,speed_mul}
  */
 
 import * as reze from "reze";
@@ -18,10 +21,13 @@ import * as director from "../modules/director.js";
 
 const MOD_NEMESIS = "mode_nemesis";
 const MOD_LOWGRAV = "mode_lowgrav";
+const RENDER_FX_GLOWSHELL = 19;
+const RENDER_NORMAL = 0;
 
 let initialized = false;
 let specialEnabled = false;
 let nemesisId = 0;
+const lastFirstRound = new Int32Array(33); // local fresh-candidate tracker (AMXX g_iLastFirstRound)
 
 function getStat(name) {
   const map = classes.Stat || {};
@@ -31,6 +37,27 @@ function getStat(name) {
 function getOp(name) {
   const map = classes.ModOp || {};
   return map[name.toUpperCase()] ?? name;
+}
+
+// AMXX SelectFreshCandidates (reze_addon_rounds.sma): prefer players who were NOT first zombie last round
+function pickFreshSubset(players, count) {
+  if (players.length <= count) return players.slice();
+  const round = core.getRoundNumber();
+  const fresh = players.filter((p) => lastFirstRound[p.id] < round - 1 || lastFirstRound[p.id] === 0);
+  const fallback = players.filter((p) => !fresh.includes(p));
+  const chosen = [];
+  const pool = fresh.length > 0 ? fresh : fallback;
+  while (chosen.length < count && pool.length > 0) {
+    const idx = Math.floor(Math.random() * pool.length);
+    chosen.push(pool.splice(idx, 1)[0]);
+  }
+  // Fill from fallback if fresh pool exhausted
+  const rest = fallback.filter((p) => !chosen.includes(p));
+  while (chosen.length < count && rest.length > 0) {
+    const idx = Math.floor(Math.random() * rest.length);
+    chosen.push(rest.splice(idx, 1)[0]);
+  }
+  return chosen;
 }
 
 function pickFarthestSubset(players, count) {
@@ -65,48 +92,93 @@ function startMultiInfection() {
   const humans = reze.players.alive().filter((p) => core.isHuman(p.id));
   if (humans.length <= 1) return;
 
-  const ratio = Number(cfg.get("modes.multi.ratio", 0.33));
-  const count = Math.max(2, Math.min(humans.length - 1, Math.round(humans.length * ratio)));
-  const picks = pickFarthestSubset(humans, count);
+  // AMXX (reze_addon_rounds.sma:352-355): ceil ratio clamped to [min_first, max_first]
+  const ratio = Number(cfg.get("modes.multi.first_zombie_ratio", 0.32));
+  const minFirst = Math.max(2, Math.floor(Number(cfg.get("modes.multi.min_first", 2))));
+  let maxFirst = Math.floor(Number(cfg.get("modes.multi.max_first", 10)));
+  maxFirst = Math.max(minFirst, maxFirst);
+  let want = Math.ceil(humans.length * ratio);
+  want = Math.max(minFirst, Math.min(want, maxFirst));
+  if (want >= humans.length) want = Math.max(1, humans.length - 1);
+
+  // Fresh-candidate first pick, then farthest-spread among the rest (AMXX behavior)
+  const freshPicks = pickFreshSubset(humans, Math.min(want, humans.length));
+  const picks = pickFarthestSubset(freshPicks.length > 0 ? freshPicks : humans, want);
 
   for (const p of picks) {
-    core.infect(p.id, 0, core.InfectReason.FIRST_ZOMBIE, true, false);
+    if (core.infect(p.id, 0, core.InfectReason.FIRST_ZOMBIE, true, false)) {
+      lastFirstRound[p.id] = core.getRoundNumber();
+    }
   }
   reze.hud.chat(0, `^4[ReZE]^1 ^3MULTI-INFECTION!^1 ${picks.length} zombies unleashed!`);
+}
+
+function clearNemesis(id) {
+  // AMXX ClearNemesis (reze_addon_rounds.sma:447-466)
+  if (id > 0) {
+    director.clearBoss(id);
+    classes.clearModifiers(id, MOD_NEMESIS);
+    const p = reze.players.byId(id);
+    if (p && p.connected) {
+      p.setRendering(0, { r: 255, g: 255, b: 255 }, RENDER_NORMAL, 0);
+    }
+  }
+  nemesisId = 0;
 }
 
 function startNemesisChase() {
   const humans = reze.players.alive().filter((p) => core.isHuman(p.id));
   if (humans.length <= 1) return;
 
-  const pick = humans[Math.floor(Math.random() * humans.length)];
+  // AMXX StartNemesisMode: fresh-candidate single pick (reze_addon_rounds.sma:428)
+  const picks = pickFreshSubset(humans, 1);
+  const pick = picks[0] || humans[Math.floor(Math.random() * humans.length)];
   if (!core.infect(pick.id, 0, core.InfectReason.FIRST_ZOMBIE, true, false)) return;
 
   nemesisId = pick.id;
+  lastFirstRound[pick.id] = core.getRoundNumber();
   core.setRole(pick.id, core.Role.BOSS);
 
-  const baseHp = Number(cfg.get("modes.nemesis.base_hp", 18000));
-  const hpPerHuman = Number(cfg.get("modes.nemesis.hp_per_human", 2500));
-  const totalHp = baseHp + Math.max(1, humans.length - 1) * hpPerHuman;
+  // AMXX config defaults (reze_addon_rounds.sma:110-114)
+  const baseHp = Number(cfg.get("modes.nemesis.base_hp", 3500));
+  const hpPerHuman = Number(cfg.get("modes.nemesis.hp_per_human", 650));
+  const speedMul = Number(cfg.get("modes.nemesis.speed_mul", 1.22));
+  const gravityMul = Number(cfg.get("modes.nemesis.gravity_mul", 0.82));
+  const kbMul = Number(cfg.get("modes.nemesis.kb_mul", 0.55));
+
+  const aliveHumans = Math.max(1, core.getCounts().aliveHumans);
+  const totalHp = baseHp + aliveHumans * hpPerHuman;
+
+  // MAX_HEALTH OVERRIDE modifier (priority 100) + speed/gravity/KB mods (AMXX :455-466)
+  classes.addModifier(pick.id, getStat("max_health"), MOD_NEMESIS, getOp("override"), totalHp, 0, 100);
+  classes.addModifier(pick.id, getStat("speed"), MOD_NEMESIS, getOp("mul"), speedMul, 0, 50);
+  classes.addModifier(pick.id, getStat("gravity"), MOD_NEMESIS, getOp("mul"), gravityMul, 0, 50);
+  classes.addModifier(pick.id, getStat("knockback_taken"), MOD_NEMESIS, getOp("mul"), kbMul, 0, 50);
 
   pick.maxHealth = totalHp;
   pick.health = totalHp;
 
-  classes.addModifier(pick.id, getStat("speed"), MOD_NEMESIS, getOp("mul"), 1.18, 0, 50);
-  classes.addModifier(pick.id, getStat("knockback_taken"), MOD_NEMESIS, getOp("mul"), 0.55, 0, 50);
-  classes.addModifier(pick.id, getStat("gravity"), MOD_NEMESIS, getOp("mul"), 0.78, 0, 50);
+  // Red boss aura glow (AMXX :470-474)
+  pick.setRendering(RENDER_FX_GLOWSHELL, { r: 255, g: 25, b: 25 }, RENDER_NORMAL, 28);
 
-  director.setBoss(`NEMESIS (${pick.name})`, pick.id, totalHp, totalHp, 0);
-  reze.hud.chat(0, `^4[ReZE]^1 ^3NEMESIS CHASE!^1 ^3${pick.name}^1 is the Nemesis (^4${Math.round(totalHp)} HP^1)!`);
+  director.registerBoss(pick.id, `Nemesis (${pick.name})`, baseHp, hpPerHuman);
+  reze.hud.chat(
+    0,
+    `^4[ReZE]^1 ^3NEMESIS CHASE!^1 ^3${pick.name}^1 is the ^4NEMESIS^1 (^4${Math.round(totalHp)} HP^1, instant kill-on-hit)!`
+  );
+}
+
+function applyLowGravModifiers(id) {
+  // AMXX modes.lowgrav.gravity_scale (native accepts gravity_mul alias too)
+  const gravMul = Number(cfg.get("modes.lowgrav.gravity_scale", cfg.get("modes.lowgrav.gravity_mul", 0.55)));
+  const spdMul = Number(cfg.get("modes.lowgrav.speed_mul", 1.08));
+  classes.addModifier(id, getStat("gravity"), MOD_LOWGRAV, getOp("mul"), gravMul, 0, 15);
+  classes.addModifier(id, getStat("speed"), MOD_LOWGRAV, getOp("mul"), spdMul, 0, 15);
 }
 
 function startLowGravityEscape() {
-  const gravMul = Number(cfg.get("modes.lowgrav.gravity_mul", 0.55));
-  const spdMul = Number(cfg.get("modes.lowgrav.speed_mul", 1.1));
-
   for (const p of reze.players.alive()) {
-    classes.addModifier(p.id, getStat("gravity"), MOD_LOWGRAV, getOp("mul"), gravMul, 0, 15);
-    classes.addModifier(p.id, getStat("speed"), MOD_LOWGRAV, getOp("mul"), spdMul, 0, 15);
+    applyLowGravModifiers(p.id);
   }
   reze.hud.chat(0, "^4[ReZE]^1 ^4LOW-GRAVITY ESCAPE!^1 Watch your jumps!");
 }
@@ -123,6 +195,7 @@ function registerAllModes() {
     allowShop: true,
   });
 
+  // AMXX SyncSpecialModeWeights (reze_addon_rounds.sma:119-127)
   core.registerMode({
     key: "multi",
     name: "Multi-Infection",
@@ -135,7 +208,7 @@ function registerAllModes() {
   core.registerMode({
     key: "nemesis",
     name: "Nemesis Chase",
-    minPlayers: 4,
+    minPlayers: 3, // AMXX uses 3
     weight: specialEnabled ? 20 : 0,
     allowRespawn: false,
     allowShop: true,
@@ -145,7 +218,7 @@ function registerAllModes() {
     key: "lowgrav",
     name: "Low-Gravity Escape",
     minPlayers: 2,
-    weight: specialEnabled ? 20 : 0,
+    weight: specialEnabled ? 25 : 0, // AMXX uses 25
     allowRespawn: true,
     allowShop: true,
   });
@@ -159,7 +232,15 @@ export function initRounds() {
   cfg.onReload(registerAllModes);
 
   core.on("round_start", () => {
-    nemesisId = 0;
+    clearNemesis(nemesisId);
+    for (let id = 1; id <= 32; id++) {
+      classes.clearModifiers(id, MOD_LOWGRAV);
+      lastFirstRound[id] = 0;
+    }
+  });
+
+  // AMXX cleans mode modifiers on round_end too (reze_addon_rounds.sma:141-160)
+  core.on("round_end", () => {
     for (let id = 1; id <= 32; id++) {
       classes.clearModifiers(id, MOD_NEMESIS);
       classes.clearModifiers(id, MOD_LOWGRAV);
@@ -175,21 +256,38 @@ export function initRounds() {
     } else if (key === "lowgrav") {
       startLowGravityEscape();
     }
-    // "classic" and "lowgrav" let core's built-in Classic First-Zombie selection pick First Zombies cleanly
+    // "classic" lets core's built-in Classic First-Zombie selection pick First Zombies cleanly
   });
 
-  // In Low-Gravity Escape, apply modifiers to any respawning players too
-  core.on("player_spawn_post", (ev) => {
-    const cur = core.getCurrentMode();
-    if (cur && cur.key === "lowgrav") {
-      const gravMul = Number(cfg.get("modes.lowgrav.gravity_mul", 0.55));
-      const spdMul = Number(cfg.get("modes.lowgrav.speed_mul", 1.1));
-      classes.addModifier(ev.id, getStat("gravity"), MOD_LOWGRAV, getOp("mul"), gravMul, 0, 15);
-      classes.addModifier(ev.id, getStat("speed"), MOD_LOWGRAV, getOp("mul"), spdMul, 0, 15);
+  // Nemesis melee = 9999 lethal damage (AMXX HC_PlayerTakeDamage_Pre, reze_addon_rounds.sma:285-309)
+  reze.on("player_take_damage", (ev) => {
+    if (nemesisId <= 0) return;
+    const mode = core.getCurrentMode();
+    if (!mode || mode.key !== "nemesis") return;
+    if (!ev.attacker || ev.attacker.id !== nemesisId) return;
+    if (ev.victim.id === nemesisId) return;
+    if (!core.isHuman(ev.victim.id)) return;
+    // AMXX applies 9999 to ANY nemesis -> human damage (nemesis only has the claw anyway)
+    ev.damage = 9999.0;
+  });
+
+  // Low-gravity modifiers also apply to newly infected zombies (AMXX reze_fw_infect_post:237-244)
+  core.on("infect_post", (ev) => {
+    const mode = core.getCurrentMode();
+    if (mode && mode.key === "lowgrav") {
+      applyLowGravModifiers(ev.victim ?? ev.victimId ?? 0);
     }
   });
 
-  // Nemesis kills humans instead of infecting them
+  // Re-apply lowgrav on respawn too
+  core.on("player_spawn_post", (ev) => {
+    const cur = core.getCurrentMode();
+    if (cur && cur.key === "lowgrav") {
+      applyLowGravModifiers(ev.id);
+    }
+  });
+
+  // Nemesis claw infect is superceded by the 9999 kill-on-hit (AMXX :276-284)
   core.on("infect_pre", (ev) => {
     if (nemesisId > 0 && ev.attacker === nemesisId && ev.reason === core.InfectReason.CLAW) {
       ev.cancel();
@@ -198,8 +296,15 @@ export function initRounds() {
 
   core.on("player_killed_post", (ev) => {
     if (nemesisId > 0 && ev.victim === nemesisId) {
-      director.clearBoss(nemesisId);
-      nemesisId = 0;
+      clearNemesis(nemesisId);
     }
+  });
+
+  // Nemesis disconnect cleanup (AMXX :77-83)
+  reze.on("player_disconnect", (ev) => {
+    if (nemesisId > 0 && ev.playerId === nemesisId) {
+      clearNemesis(nemesisId);
+    }
+    lastFirstRound[ev.playerId] = 0;
   });
 }

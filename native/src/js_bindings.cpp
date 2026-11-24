@@ -322,6 +322,15 @@ JSValue Player_setGravity(JSContext* ctx, JSValueConst tv, JSValueConst val) {
     engine::SetPlayerGravity(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 1.0)));
     return JS_UNDEFINED;
 }
+JSValue Player_getNextAttack(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerNextAttack(GetPlayerId(tv))); }
+JSValue Player_setNextAttack(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerNextAttack(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 0.0)));
+    return JS_UNDEFINED;
+}
+JSValue Player_setFixangle(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    engine::SetPlayerFixangle(GetPlayerId(tv), argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0);
+    return JS_UNDEFINED;
+}
 
 JSValue Player_getFov(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerFov(GetPlayerId(tv))); }
 JSValue Player_setFov(JSContext* ctx, JSValueConst tv, JSValueConst val) {
@@ -598,6 +607,8 @@ void InstallPlayerPrototype(JSContext* ctx) {
     SetGetterSetter(ctx, proto, "oldButtons", Player_getOldButtons, nullptr);
     SetGetterSetter(ctx, proto, "maxSpeed", Player_getMaxSpeed, Player_setMaxSpeed);
     SetGetterSetter(ctx, proto, "gravity", Player_getGravity, Player_setGravity);
+    SetGetterSetter(ctx, proto, "nextAttack", Player_getNextAttack, Player_setNextAttack);
+    SetMethod(ctx, proto, "setFixangle", Player_setFixangle, 1);
     SetGetterSetter(ctx, proto, "fov", Player_getFov, Player_setFov);
     SetGetterSetter(ctx, proto, "activeWeaponId", Player_getActiveWeaponId, nullptr);
     SetGetterSetter(ctx, proto, "activeWeaponEnt", Player_getActiveWeaponEnt, nullptr);
@@ -727,6 +738,21 @@ JSValue Entity_remove(JSContext* /*ctx*/, JSValueConst tv, int /*argc*/, JSValue
     return JS_UNDEFINED;
 }
 
+JSValue Entity_setRendering(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int fx = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const ColorRgb c = argc >= 2 ? ReadColorRgb(ctx, argv[1]) : ColorRgb{};
+    const int mode = argc >= 3 ? ToInt32(ctx, argv[2], 0) : 0;
+    const int amt = argc >= 4 ? ToInt32(ctx, argv[3], 255) : 255;
+    engine::SetEntityRendering(GetEntityId(tv), fx, c, mode, amt);
+    return JS_UNDEFINED;
+}
+
+JSValue Entity_getDmgtime(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetEntityDmgtime(GetEntityId(tv))); }
+JSValue Entity_setDmgtime(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetEntityDmgtime(GetEntityId(tv), static_cast<float>(ToDouble(ctx, val, 0.0)));
+    return JS_UNDEFINED;
+}
+
 void InstallEntityPrototype(JSContext* ctx) {
     JSValue proto = JS_NewObject(ctx);
 
@@ -750,6 +776,8 @@ void InstallEntityPrototype(JSContext* ctx) {
     SetMethod(ctx, proto, "getIntUser", Entity_getIntUser, 1);
     SetMethod(ctx, proto, "setIntUser", Entity_setIntUser, 2);
     SetMethod(ctx, proto, "setNextThink", Entity_setNextThink, 1);
+    SetMethod(ctx, proto, "setRendering", Entity_setRendering, 4);
+    SetGetterSetter(ctx, proto, "dmgtime", Entity_getDmgtime, Entity_setDmgtime);
     SetMethod(ctx, proto, "remove", Entity_remove, 0);
 
     JS_SetClassProto(ctx, g_entityClassId, proto);
@@ -937,6 +965,10 @@ JSValue Entities_setWeaponClip(JSContext* ctx, JSValueConst /*tv*/, int argc, JS
 
 JSValue Entities_getWeaponMaxBpAmmo(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     return JS_NewInt32(ctx, engine::GetWeaponMaxBpAmmo(argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0));
+}
+
+JSValue Entities_getWeaponMaxClip(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    return JS_NewInt32(ctx, engine::GetWeaponMaxClip(argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0));
 }
 
 JSValue Entities_getWeaponIdByName(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
@@ -1275,6 +1307,13 @@ JSValue Fx_tempSprite(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCons
     return JS_UNDEFINED;
 }
 
+JSValue Fx_sparks(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 origin{};
+    if (argc < 1 || !ReadVec3Object(ctx, argv[0], origin)) return JS_UNDEFINED;
+    engine::SendSparks(origin);
+    return JS_UNDEFINED;
+}
+
 // ============================================================================
 // `reze.bsp`
 // ============================================================================
@@ -1468,7 +1507,7 @@ JSValue Semiclip_setPlayerTeam(JSContext* ctx, JSValueConst /*tv*/, int argc, JS
 }
 
 JSValue Physics_setFastBhop(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
-    if (argc >= 1) engine::SetFastBhopEnabled(ToBool(ctx, argv[0], false));
+    if (argc >= 1) engine::SetFastBhopEnabled(ToBool(ctx, argv[0], false), static_cast<float>(argc >= 2 ? ToDouble(ctx, argv[1], 450.0) : 450.0));
     return JS_UNDEFINED;
 }
 
@@ -1476,11 +1515,25 @@ JSValue Physics_isFastBhop(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JS
     return JS_NewBool(ctx, engine::IsFastBhopEnabled());
 }
 
+JSValue Physics_getBhopMaxSpeed(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    return JS_NewFloat64(ctx, engine::GetBhopMaxSpeed());
+}
+
+JSValue Physics_setNoJumpSlowdown(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 1) engine::SetNoJumpSlowdown(ToBool(ctx, argv[0], false));
+    return JS_UNDEFINED;
+}
+
+JSValue Physics_isNoJumpSlowdown(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    return JS_NewBool(ctx, engine::IsNoJumpSlowdown());
+}
+
 JSValue Physics_setDoubleJump(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     const bool enabled = argc >= 1 ? ToBool(ctx, argv[0], false) : false;
     const float boostZ = static_cast<float>(argc >= 2 ? ToDouble(ctx, argv[1], 275.0) : 275.0);
     const uint32_t mask = argc >= 3 ? ToUint32(ctx, argv[2], 0xFFFFFFFFu) : 0xFFFFFFFFu;
-    engine::SetDoubleJumpPolicy(enabled, boostZ, mask);
+    const int maxAir = argc >= 4 ? ToInt32(ctx, argv[3], 1) : 1;
+    engine::SetDoubleJumpPolicy(enabled, boostZ, mask, maxAir);
     return JS_UNDEFINED;
 }
 
@@ -1750,6 +1803,7 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, entities, "getWeaponClip", Entities_getWeaponClip, 1);
     SetMethod(ctx, entities, "setWeaponClip", Entities_setWeaponClip, 2);
     SetMethod(ctx, entities, "getWeaponMaxBpAmmo", Entities_getWeaponMaxBpAmmo, 1);
+    SetMethod(ctx, entities, "getWeaponMaxClip", Entities_getWeaponMaxClip, 1);
     SetMethod(ctx, entities, "getWeaponIdByName", Entities_getWeaponIdByName, 1);
     JS_SetModuleExport(ctx, m, "entities", entities);
 
@@ -1818,6 +1872,7 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, fx, "beamPoints", Fx_beamPoints, 9);
     SetMethod(ctx, fx, "dlight", Fx_dlight, 5);
     SetMethod(ctx, fx, "tempSprite", Fx_tempSprite, 4);
+    SetMethod(ctx, fx, "sparks", Fx_sparks, 1);
     JS_SetModuleExport(ctx, m, "fx", fx);
 
     // bsp
@@ -1847,9 +1902,12 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
 
     // physics
     JSValue physicsObj = JS_NewObject(ctx);
-    SetMethod(ctx, physicsObj, "setFastBhop", Physics_setFastBhop, 1);
+    SetMethod(ctx, physicsObj, "setFastBhop", Physics_setFastBhop, 2);
     SetMethod(ctx, physicsObj, "isFastBhop", Physics_isFastBhop, 0);
-    SetMethod(ctx, physicsObj, "setDoubleJump", Physics_setDoubleJump, 3);
+    SetMethod(ctx, physicsObj, "getBhopMaxSpeed", Physics_getBhopMaxSpeed, 0);
+    SetMethod(ctx, physicsObj, "setNoJumpSlowdown", Physics_setNoJumpSlowdown, 1);
+    SetMethod(ctx, physicsObj, "isNoJumpSlowdown", Physics_isNoJumpSlowdown, 0);
+    SetMethod(ctx, physicsObj, "setDoubleJump", Physics_setDoubleJump, 4);
     JS_SetModuleExport(ctx, m, "physics", physicsObj);
 
     // telemetry

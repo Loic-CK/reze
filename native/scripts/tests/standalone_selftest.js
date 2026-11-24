@@ -491,7 +491,261 @@ function runStandaloneSuite() {
   );
 
   // ==========================================================================
-  // 7. Async Timed Modifier Expiry (`modifier_expired`)
+  // 7. Native Bridge Parity: pickup/blind hooks, physics, mode gates, exports
+  // ==========================================================================
+
+  record(
+    runSync("standalone_native_can_have_player_item", () => {
+      const mkEv = (player, itemId) => ({
+        player,
+        itemId,
+        canHave: true,
+        cancelled: false,
+        cancel() {
+          this.cancelled = true;
+        },
+      });
+
+      const h = findAliveHumanBot();
+      assert(h !== null, "no alive human bot");
+      // Humans may pick up anything
+      const evH = mkEv(h, 16);
+      classes.onCanHavePlayerItem(evH);
+      assert(evH.canHave === true && evH.cancelled === false, "human was blocked from firearm pickup");
+
+      // Zombies: blocked from firearms, allowed knife (29) + grenades (4/25/9)
+      let z = findAliveZombieBot();
+      let tempId = 0;
+      if (!z) {
+        const others = reze.players.alive().filter((p) => p.id !== h.id && core.isHuman(p.id));
+        assert(others.length >= 1, "no zombie alive and not enough humans to temp-infect one");
+        tempId = h.id;
+        assert(core.infect(tempId, 0, core.InfectReason.API, false, true) === true, "temp infect failed");
+        z = reze.players.byId(tempId);
+      }
+      assert(z && core.isZombie(z.id), "no zombie available for pickup test");
+
+      const evFirearm = mkEv(z, 16);
+      classes.onCanHavePlayerItem(evFirearm);
+      assert(evFirearm.canHave === false && evFirearm.cancelled === true, "zombie NOT blocked from firearm pickup");
+      const evKnife = mkEv(z, 29);
+      classes.onCanHavePlayerItem(evKnife);
+      assert(evKnife.canHave === true && evKnife.cancelled === false, "zombie blocked from knife pickup");
+      const evHe = mkEv(z, 4);
+      classes.onCanHavePlayerItem(evHe);
+      assert(evHe.canHave === true && evHe.cancelled === false, "zombie blocked from HE pickup");
+
+      if (tempId) core.humanize(tempId, core.HumanReason.API, true);
+      return "zombie firearm=blocked knife/HE=allowed human=unaffected";
+    })
+  );
+
+  record(
+    runSync("standalone_native_player_blind", () => {
+      const mkEv = (player) => ({
+        player,
+        cancelled: false,
+        cancel() {
+          this.cancelled = true;
+        },
+      });
+      const h = findAliveHumanBot();
+      assert(h !== null, "no alive human bot");
+      const evH = mkEv(h);
+      combat.onPlayerBlind(evH);
+      assert(evH.cancelled === true, "human flashbang was NOT cancelled by player_blind handler");
+      const evX = mkEv({ id: 0 }); // non-human / invalid player
+      combat.onPlayerBlind(evX);
+      assert(evX.cancelled === false, "non-human player was wrongly blind-cancelled");
+      return "human flash cancelled, non-human unaffected";
+    })
+  );
+
+  record(
+    runSync("standalone_native_physics_and_fx_bridge", () => {
+      const wasFastBhop = reze.physics.isFastBhop();
+      const oldMax = reze.physics.getBhopMaxSpeed();
+      reze.physics.setFastBhop(true, 520);
+      assert(reze.physics.isFastBhop() === true, "isFastBhop false after setFastBhop(true)");
+      assert(reze.physics.getBhopMaxSpeed() === 520, `getBhopMaxSpeed=${reze.physics.getBhopMaxSpeed()} != 520`);
+      reze.physics.setFastBhop(wasFastBhop, oldMax);
+
+      reze.physics.setNoJumpSlowdown(true);
+      assert(reze.physics.isNoJumpSlowdown() === true, "isNoJumpSlowdown false after enable");
+      reze.physics.setNoJumpSlowdown(false);
+      assert(reze.physics.isNoJumpSlowdown() === false, "isNoJumpSlowdown true after disable");
+      reze.physics.setDoubleJump(true, 350, 0, 2);
+
+      const akClip = reze.entities.getWeaponMaxClip(7); // CSW_AK47
+      assert(akClip === 30, `AK47 max clip expected 30, got ${akClip}`);
+
+      reze.fx.sparks({ x: 0, y: 0, z: 0 }); // must not throw
+
+      const h = findAliveHumanBot();
+      assert(h !== null, "no alive human bot");
+      h.nextAttack = 1.5;
+      assert(Math.abs(h.nextAttack - 1.5) < 0.001, `nextAttack roundtrip failed: ${h.nextAttack}`);
+      h.nextAttack = 0.0;
+      h.setFixangle(1); // must not throw
+
+      return `bhopMax=520->${oldMax} akClip=${akClip} sparks/nextAttack/fixangle ok`;
+    })
+  );
+
+  record(
+    runSync("standalone_core_mode_gates", () => {
+      const classicId = core.findMode("classic");
+      assert(typeof classicId === "number" && classicId >= 0, `findMode('classic') returned ${classicId}`);
+      assert(core.getModeCount() >= 1, "getModeCount() < 1");
+      assert(typeof core.getModeKey(classicId) === "string" && core.getModeKey(classicId) === "classic", "getModeKey broken");
+      assert(typeof core.getModeName(classicId) === "string" && core.getModeName(classicId).length > 0, "getModeName broken");
+      assert(core.isModeShopAllowed(classicId) === true, "classic mode shop gate should be allowed");
+      assert(core.isModeRespawnAllowed(classicId) === true, "classic mode respawn gate should be allowed");
+      return `modes=${core.getModeCount()} classic shop+respawn allowed`;
+    })
+  );
+
+  record(
+    runSync("standalone_econ_storage_exports", () => {
+      const h = findAliveHumanBot();
+      assert(h !== null, "no alive human bot");
+      const id = h.id;
+      const before = econ.getCredits(id);
+      econ.setCredits(id, before + 77, "selftest");
+      assert(econ.getCredits(id) === before + 77, "setCredits/getCredits mismatch");
+      assert(typeof econ.isLoaded(id) === "boolean", "isLoaded did not return boolean");
+      assert(typeof econ.savePlayer === "function", "savePlayer export missing");
+      assert(typeof econ.saveAllPlayers === "function", "saveAllPlayers export missing");
+      return `credits=${econ.getCredits(id)} loaded=${econ.isLoaded(id)}`;
+    })
+  );
+
+  record(
+    runSync("standalone_shop_catalog_exports", () => {
+      const item = shop.findItem("anti_armor");
+      assert(item && item.key === "anti_armor", "findItem('anti_armor') failed");
+      const count = shop.getItemCount();
+      assert(count >= 9, `expected >= 9 catalog entries, got ${count}`);
+      const cost0 = shop.getItemCost(0);
+      assert(typeof cost0 === "number" && cost0 >= 0, `getItemCost(0)=${cost0}`);
+      assert(typeof shop.getItemKey(0) === "string" && shop.getItemKey(0).length > 0, "getItemKey(0) broken");
+      assert(typeof shop.getItemName(0) === "string" && shop.getItemName(0).length > 0, "getItemName(0) broken");
+
+      const lastIdx = count - 1;
+      const en0 = shop.isItemEnabled(lastIdx);
+      shop.setItemEnabled(lastIdx, !en0);
+      assert(shop.isItemEnabled(lastIdx) === !en0, "setItemEnabled did not flip state");
+      shop.setItemEnabled(lastIdx, en0);
+
+      shop.setItemCost(0, cost0 + 5);
+      assert(shop.getItemCost(0) === cost0 + 5, "setItemCost did not apply");
+      shop.setItemCost(0, cost0);
+
+      const h = findAliveHumanBot();
+      assert(h !== null, "no alive human bot");
+      assert(typeof shop.getPlayerPurchases(h.id, "anti_armor") === "number", "getPlayerPurchases not numeric");
+      assert(typeof shop.getCooldownLeft === "function", "getCooldownLeft not re-exported");
+      assert(typeof shop.openMenu === "function", "openMenu export missing");
+      return `items=${count} cost0=${cost0} enable/cost roundtrips ok`;
+    })
+  );
+
+  record(
+    runSync("standalone_classes_flag_gate", () => {
+      const h = findAliveHumanBot();
+      assert(h !== null, "no alive human bot");
+      const all = classes.getClasses();
+      assert(Array.isArray(all) && all.length >= 1, "no classes registered");
+      const free = all.filter((c) => !(c.flagsBits > 0));
+      const restricted = all.filter((c) => c.flagsBits > 0);
+      assert(free.length >= 1, "no unrestricted class found");
+      assert(classes.canPlayerUseClass(h.id, free[0]) === true, "bot denied an unrestricted class");
+      if (restricted.length >= 1) {
+        assert(classes.canPlayerUseClass(h.id, restricted[0]) === false, "bot allowed a flag-restricted class");
+      }
+      return `classes=${all.length} restricted=${restricted.length} botGate=ok`;
+    })
+  );
+
+  record(
+    runSync("standalone_items_leap_hp_armor_parity", () => {
+      // --- zm_leap: blocked while FL_FROZEN, then 540/310 velocity impulse ---
+      let z = findAliveZombieBot();
+      let tempId = 0;
+      const h0 = findAliveHumanBot();
+      if (!z) {
+        assert(h0 !== null, "no human to temp-infect for zombie tests");
+        const others = reze.players.alive().filter((p) => p.id !== h0.id && core.isHuman(p.id));
+        assert(others.length >= 1, "not enough alive humans to temp-infect");
+        tempId = h0.id;
+        assert(core.infect(tempId, 0, core.InfectReason.API, false, true) === true, "temp infect failed");
+        z = reze.players.byId(tempId);
+      }
+      assert(z && core.isZombie(z.id), "no zombie available");
+      econ.addCredits(z.id, 200, "selftest_items", false);
+
+      const oldFlags = z.flags;
+      z.flags = oldFlags | 4096; // FL_FROZEN
+      assert(shop.buyItem(z.id, "zm_leap", false) === false, "frozen zombie was allowed to use zm_leap");
+      z.flags = oldFlags;
+
+      z.viewAngles = { x: -20, y: 90, z: 0 };
+      const okLeap = shop.buyItem(z.id, "zm_leap", false);
+      assert(okLeap === true, "zm_leap purchase failed for unfrozen zombie");
+      assert(z.velocity.z >= 310, `leap z velocity ${z.velocity.z} < 310`);
+
+      // --- hp_surge: blocked at max(maxHealth,20000), heals +4000 capped ---
+      const maxHp = Math.max(z.maxHealth, 20000);
+      z.health = maxHp;
+      assert(shop.buyItem(z.id, "hp_surge", false) === false, "hp_surge allowed at full HP");
+      z.health = 100;
+      const okHeal = shop.buyItem(z.id, "hp_surge", false);
+      assert(okHeal === true, "hp_surge purchase failed below full HP");
+      assert(z.health === Math.min(100 + 4000, maxHp), `hp_surge gave ${z.health}, expected ${Math.min(4100, maxHp)}`);
+
+      if (tempId) core.humanize(tempId, core.HumanReason.API, true);
+
+      // --- anti_armor: canBuy blocks at >=100 AP; onBuy sets EXACTLY 100 ---
+      // (direct canBuy/onBuy invocation: the config gives anti_armor a 10s cooldown,
+      //  so a second shop.buyItem in the same round would be cooldown-blocked)
+      const h = findAliveHumanBot();
+      assert(h !== null, "no alive human bot for armor test");
+      const armorItem = shop.findItem("anti_armor");
+      assert(armorItem && typeof armorItem.canBuy === "function" && typeof armorItem.onBuy === "function", "anti_armor hooks missing");
+      h.setArmor(100, reze.ArmorType.VestHelm);
+      assert(armorItem.canBuy(h.id) === false, "anti_armor canBuy allowed at 100 AP");
+      h.setArmor(50, reze.ArmorType.Kevlar);
+      assert(armorItem.canBuy(h.id) === true, "anti_armor canBuy blocked below the 100 AP cap");
+      armorItem.onBuy(h.id, 15);
+      assert(h.armor === 100, `expected exactly 100 AP after onBuy, got ${h.armor}`);
+      h.setArmor(0, reze.ArmorType.None);
+
+      return `leapBlockedFrozen=ok leapZ=${z.velocity.z.toFixed(0)} hpSurge=${Math.round(z.health)} armor=100`;
+    })
+  );
+
+  record(
+    runSync("standalone_director_and_leader_exports", () => {
+      assert(typeof director.createEscapeZone === "function", "createEscapeZone missing");
+      assert(typeof director.announceTrigger === "function", "announceTrigger missing");
+      assert(typeof director.registerBoss === "function", "registerBoss missing");
+      assert(typeof director.unstuckPlayer === "function", "unstuckPlayer missing");
+      assert(typeof director.triggerEscapeWin === "function", "triggerEscapeWin missing");
+      const h = findAliveHumanBot();
+      assert(h !== null, "no alive human bot");
+      const afk = director.getAfkTime(h.id);
+      assert(typeof afk === "number" && afk >= 0, `getAfkTime returned ${afk}`);
+
+      // AMXX leader.vote_ratio clamped to [0.10, 1.0] (reze_addon_leader.sma:150)
+      const r = Number(cfg.get("leader.vote_ratio", 0.4));
+      assert(r >= 0.1 && r <= 1.0, `vote_ratio ${r} outside [0.10, 1.0]`);
+
+      return `afk=${afk.toFixed(1)}s vote_ratio=${r}`;
+    })
+  );
+
+  // ==========================================================================
+  // 8. Async Timed Modifier Expiry (`modifier_expired`)
   // ==========================================================================
 
   const expTarget = findAliveHumanBot();

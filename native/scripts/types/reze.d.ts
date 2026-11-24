@@ -246,6 +246,20 @@ declare module "reze" {
     restricted: boolean;
   }
 
+  export interface CanHavePlayerItemEvent extends CancellableEvent {
+    player: Player;
+    itemId: number;
+    canHave: boolean;
+  }
+
+  export interface PlayerBlindEvent extends CancellableEvent {
+    player: Player;
+    untilTime: number;
+    holdTime: number;
+    fadeTime: number;
+    alpha: number;
+  }
+
   export interface EntityUseEvent extends CancellableEvent {
     entity: Entity;
     caller: number;
@@ -317,6 +331,8 @@ declare module "reze" {
     show_vgui_menu: (ev: ShowVguiMenuEvent) => void;
     choose_team: (ev: ChooseTeamEvent) => void;
     has_restrict_item: (ev: HasRestrictItemEvent) => void;
+    can_have_player_item: (ev: CanHavePlayerItemEvent) => void;
+    player_blind: (ev: PlayerBlindEvent) => void;
     entity_use: (ev: EntityUseEvent) => void;
     entity_touch: (ev: EntityTouchEvent) => void;
     entity_breakable_damage: (ev: BreakableDamageEvent) => void;
@@ -363,6 +379,8 @@ declare module "reze" {
     readonly oldButtons: number;
     maxSpeed: number;
     gravity: number;
+    nextAttack: number;
+    setFixangle(fixangle: number): void;
     fov: number;
     readonly activeWeaponId: number;
     readonly activeWeaponEnt: number;
@@ -426,6 +444,8 @@ declare module "reze" {
     getIntUser(slot: 1 | 2 | 3 | 4): number;
     setIntUser(slot: 1 | 2 | 3 | 4, value: number): void;
     setNextThink(gameTime: number): void;
+    setRendering(fx: number, color: ColorRgb, mode: number, amount: number): void;
+    dmgtime: number;
     remove(): void;
   }
 
@@ -446,6 +466,7 @@ declare module "reze" {
     getWeaponClip(weaponEnt: number): number;
     setWeaponClip(weaponEnt: number, clip: number): void;
     getWeaponMaxBpAmmo(weaponId: number): number;
+    getWeaponMaxClip(weaponId: number): number;
     getWeaponIdByName(classname: string): number;
   };
 
@@ -519,6 +540,7 @@ declare module "reze" {
     beamPoints(start: Vec3, end: Vec3, spriteIndex: number, lifeTenths: number, width: number, color: ColorRgb, brightness?: number, noise?: number, speed?: number): void;
     dlight(origin: Vec3, radius: number, color: ColorRgb, lifeTenths: number, decayRate?: number): void;
     tempSprite(origin: Vec3, spriteIndex: number, scaleTenths?: number, brightness?: number): void;
+    sparks(origin: Vec3): void;
   };
 
   // ==========================================================================
@@ -593,9 +615,12 @@ declare module "reze" {
   };
 
   export const physics: {
-    setFastBhop(enabled: boolean): void;
+    setFastBhop(enabled: boolean, maxSpeed?: number): void;
     isFastBhop(): boolean;
-    setDoubleJump(enabled: boolean, boostZ?: number, allowedPlayerMask?: number): void;
+    getBhopMaxSpeed(): number;
+    setNoJumpSlowdown(enabled: boolean): void;
+    isNoJumpSlowdown(): boolean;
+    setDoubleJump(enabled: boolean, boostZ?: number, allowedPlayerMask?: number, maxAirJumps?: number): void;
   };
 
   export const telemetry: {

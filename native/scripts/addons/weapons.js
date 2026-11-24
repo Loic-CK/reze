@@ -105,34 +105,38 @@ function loadWeaponsConfig() {
   autoOpenMenu = Boolean(cfg.get("weapons.auto_open_menu", dom.auto_open_menu ?? true));
   oneEquipPerRound = Boolean(cfg.get("weapons.one_equip_per_round", dom.one_equip_per_round ?? true));
 
+  // AMXX also tolerates nested "loadout.primary" / "loadout.secondary" schema (reze_addon_weapons.sma:590-601)
+  const loadout = dom.loadout && typeof dom.loadout === "object" ? dom.loadout : null;
   const rawPrim = Array.isArray(dom.primary)
     ? dom.primary
     : Array.isArray(dom.primaries)
       ? dom.primaries
-      : null;
+      : loadout && Array.isArray(loadout.primary)
+        ? loadout.primary
+        : null;
   const rawSec = Array.isArray(dom.secondary)
     ? dom.secondary
     : Array.isArray(dom.secondaries)
       ? dom.secondaries
-      : null;
+      : loadout && Array.isArray(loadout.secondary)
+        ? loadout.secondary
+        : null;
 
-  primaries = (rawPrim && rawPrim.length > 0 ? rawPrim : FALLBACK_PRIMARIES)
-    .filter((w) => w && w.weapon)
-    .map((w) => ({
-      key: String(w.key || w.weapon),
-      name: String(w.name || w.weapon),
-      weapon: String(w.weapon),
-      bpammo: Math.max(0, Number(w.bpammo ?? 180)),
-    }));
+  // AMXX accepts `classname` / `weapon` / `entity` as the weapon key (reze_addon_weapons.sma:582-644)
+  const norm = (w, defAmmo) => {
+    if (!w) return null;
+    const weapon = String(w.weapon || w.classname || w.entity || "").trim();
+    if (!weapon) return null;
+    return {
+      key: String(w.key || weapon),
+      name: String(w.name || weapon),
+      weapon,
+      bpammo: Math.max(0, Number(w.bpammo ?? defAmmo)),
+    };
+  };
 
-  secondaries = (rawSec && rawSec.length > 0 ? rawSec : FALLBACK_SECONDARIES)
-    .filter((w) => w && w.weapon)
-    .map((w) => ({
-      key: String(w.key || w.weapon),
-      name: String(w.name || w.weapon),
-      weapon: String(w.weapon),
-      bpammo: Math.max(0, Number(w.bpammo ?? 100)),
-    }));
+  primaries = (rawPrim && rawPrim.length > 0 ? rawPrim.map((w) => norm(w, 180)) : FALLBACK_PRIMARIES.map((w) => norm(w, 180))).filter(Boolean);
+  secondaries = (rawSec && rawSec.length > 0 ? rawSec.map((w) => norm(w, 100)) : FALLBACK_SECONDARIES.map((w) => norm(w, 100))).filter(Boolean);
 }
 
 function resetPlayer(id) {
@@ -149,9 +153,8 @@ function giveWeaponWithAmmo(p, entry) {
   p.giveItem(entry.weapon, reze.GiveType.Replace);
   const wid = resolveWeaponId(entry.weapon);
   if (wid > 0) {
-    const maxBp = reze.entities.getWeaponMaxBpAmmo(wid);
-    const targetBp = Math.max(entry.bpammo, maxBp > 0 ? maxBp : 90);
-    p.setBpAmmo(wid, targetBp);
+    // AMXX sets bpammo to EXACTLY the preset value (reze_addon_weapons.sma:485,495)
+    p.setBpAmmo(wid, Math.max(0, Math.floor(entry.bpammo)));
   }
 }
 
@@ -272,8 +275,17 @@ export function openGunsMenu(id) {
     p.chat("^4[ReZE]^1 Only alive Humans can choose weapons.");
     return false;
   }
+  // AMXX Cmd_GunsMenu (reze_addon_weapons.sma:313-345): /guns while already equipped
+  // TOGGLES Auto-Rebuy instead of refusing
   if (oneEquipPerRound && equippedThisRound[id]) {
-    p.chat("^4[ReZE]^1 You already chose your weapons this round.");
+    if (hasSelectedOnce[id] && savedPrimary[id] >= 0 && savedSecondary[id] >= 0) {
+      autoRebuy[id] = autoRebuy[id] ? 0 : 1;
+      p.chat(
+        `^4[ReZE]^1 You already equipped weapons this round. Auto-Rebuy toggled ^3${autoRebuy[id] ? "ON" : "OFF"}^1 for next spawn.`
+      );
+    } else {
+      p.chat("^4[ReZE]^1 You already equipped weapons this round.");
+    }
     return false;
   }
 
@@ -368,20 +380,70 @@ export function initWeapons() {
     if (!p || !p.alive || !core.isHuman(p.id)) return;
     if (ev.weaponId <= 0) return;
 
-    const maxBp = reze.entities.getWeaponMaxBpAmmo(ev.weaponId);
-    if (infiniteBpAmmo && maxBp > 0) {
-      p.setBpAmmo(ev.weaponId, maxBp);
+    if (infiniteClip) {
+      const maxClip = reze.entities.getWeaponMaxClip(ev.weaponId);
+      if (maxClip > 0 && ev.weaponEnt > 0) {
+        const cur = reze.entities.getWeaponClip(ev.weaponEnt);
+        if (cur >= 0 && cur < maxClip) {
+          reze.entities.setWeaponClip(ev.weaponEnt, maxClip);
+        }
+      }
+    }
+    if (infiniteBpAmmo) {
+      const maxBp = reze.entities.getWeaponMaxBpAmmo(ev.weaponId);
+      if (maxBp > 0) {
+        p.setBpAmmo(ev.weaponId, maxBp);
+      }
+    }
+  });
+
+  // AMXX Ev_CurWeapon (reze_addon_weapons.sma:181-219): on weapon SWITCH, refill clip (infinite_clip)
+  // and backpack ammo (infinite_bpammo) for alive humans — weapon_deploy is the native switch event
+  reze.on("weapon_deploy", (ev) => {
+    if (!infiniteBpAmmo && !infiniteClip) return;
+    const p = ev.player;
+    if (!p || !p.alive || !core.isHuman(p.id)) return;
+    const wid = ev.weaponId;
+    if (wid <= 0 || wid === 29 || wid === 4 || wid === 25 || wid === 9) return; // not a firearm
+
+    if (infiniteClip) {
+      const maxClip = reze.entities.getWeaponMaxClip(wid);
+      if (maxClip > 0 && ev.weaponEnt > 0) {
+        const cur = reze.entities.getWeaponClip(ev.weaponEnt);
+        if (cur >= 0 && cur < maxClip) {
+          reze.entities.setWeaponClip(ev.weaponEnt, maxClip);
+        }
+      }
+    }
+    if (infiniteBpAmmo) {
+      let maxBp = reze.entities.getWeaponMaxBpAmmo(wid);
+      if (maxBp <= 0) maxBp = 200; // AMXX fallback (reze_addon_weapons.sma:289-293)
+      if (p.getBpAmmo(wid) < maxBp) {
+        p.setBpAmmo(wid, maxBp);
+      }
+    }
+  });
+
+  // AMXX reze_fw_humanize_post (reze_addon_weapons.sma:185-197): reopen gun menu after antidote/admin humanize
+  core.on("humanize_post", (ev) => {
+    const id = ev.id ?? ev.playerId ?? 0;
+    if (id <= 0) return;
+    const reason = ev.reason ?? 0;
+    if (reason === core.HumanReason.SPAWN) return;
+    const p = reze.players.byId(id);
+    if (!p || !p.alive) return;
+    equippedThisRound[id] = 0;
+    if (!p.bot) {
+      openGunsMenu(id);
     }
   });
 
   reze.on("client_command", (ev) => {
     const cmd = String(ev.command || "").toLowerCase();
-    const id = ev.player.id;
 
     if (cmd === "reze_guns" || cmd === "guns") {
       ev.cancel();
-      autoRebuy[id] = 0;
-      openGunsMenu(id);
+      openGunsMenu(ev.player.id);
       return;
     }
 
@@ -389,11 +451,7 @@ export function initWeapons() {
       const raw = String(ev.args || "").trim().replace(/^"|"$/g, "").trim().toLowerCase();
       if (raw === "/guns" || raw === "!guns" || raw === "/weapons" || raw === "!weapons") {
         ev.cancel();
-        if (autoRebuy[id]) {
-          autoRebuy[id] = 0;
-          ev.player.chat("^4[ReZE]^1 Auto-Rebuy disabled.");
-        }
-        openGunsMenu(id);
+        openGunsMenu(ev.player.id);
       }
     }
   });

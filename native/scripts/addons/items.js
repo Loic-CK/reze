@@ -4,8 +4,9 @@
  * 100% parity with `src/addons/reze_addon_items.sma`:
  * - 5 Human Extra Items: `anti_armor` (/armor), `adrenaline` (/adren), `nade_pack` (/nades),
  *   `kb_boost` (/power), `low_grav` (/grav)
- * - 2 Zombie Extra Items: `madness` (/madness with auto-cleared red glow), `hp_surge` (/heal +4000 HP)
- * - 1 Zombie Active Skill: `zm_leap` (/leap, 0 AP, 12s CD)
+ * - 2 Zombie Extra Items: `madness` (/madness, red glow auto-cleared on expire), `hp_surge` (/heal +4000 HP)
+ * - 1 Zombie Active Skill: `zm_leap` (/leap, 0 AP, 12s CD, blocked while FL_FROZEN)
+ * - `ClearPlayerEffects` on round_start / spawn / infect / humanize / kill / disconnect
  */
 
 import * as reze from "reze";
@@ -24,13 +25,27 @@ const SND_POWERUP = "buttons/bell1.wav";
 const SND_MADNESS = "ambience/flameburst1.wav";
 const SND_LEAP = "debris/beamstart5.wav";
 
+const FL_FROZEN = 1 << 12; // 4096 (GoldSrc const.h)
+const RENDER_FX_NONE = 0;
 const RENDER_FX_GLOWSHELL = 19;
 const RENDER_NORMAL = 0;
+const CHAN_VOICE = 2;
+const CHAN_ITEM = 3;
+const CHAN_BODY = 4;
 const CSW_HEGRENADE = 4;
 const CSW_FLASHBANG = 25;
+const VOL_NORM = 1.0;
+const ATTN_NORM = 0.8;
+const HP_SURGE_AMOUNT = 4000.0;
+const HP_SURGE_MAX_FLOOR = 20000.0;
+const ANTI_ARMOR_CAP = 100;
 
 let initialized = false;
 const madnessActive = new Uint8Array(33);
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
 
 function getStat(name) {
   const map = classes.Stat || {};
@@ -49,17 +64,33 @@ function precacheSounds() {
   reze.server.precacheSound(SND_LEAP);
 }
 
-function clearMadnessGlow(id) {
-  if (!madnessActive[id]) return;
-  madnessActive[id] = 0;
+// AMXX ResetGlow (reze_addon_items.sma:453-457)
+function resetGlow(id) {
   const p = reze.players.byId(id);
   if (p && p.connected) {
-    p.setRendering(0, { r: 255, g: 255, b: 255 }, RENDER_NORMAL, 255);
+    p.setRendering(RENDER_FX_NONE, { r: 255, g: 255, b: 255 }, RENDER_NORMAL, 0);
+  }
+}
+
+function clearMadness(id, resetGlowNow) {
+  if (!madnessActive[id]) return;
+  madnessActive[id] = 0;
+  if (resetGlowNow) resetGlow(id);
+}
+
+// AMXX ClearPlayerEffects (reze_addon_items.sma:443-460)
+function clearPlayerEffects(id, connected) {
+  clearMadness(id, connected);
+  if (connected) {
+    classes.clearModifiers(id, MOD_ADRENALINE);
+    classes.clearModifiers(id, MOD_KB_BOOST);
+    classes.clearModifiers(id, MOD_LOW_GRAV);
+    classes.clearModifiers(id, MOD_MADNESS);
   }
 }
 
 function registerShopCatalog() {
-  // 1. Human: Anti-Infection Armor
+  // 1. Human: Anti-Infection Armor (AMXX: one-shot set to exactly 100 AP)
   shop.registerItem({
     key: "anti_armor",
     name: "Anti-Infection Armor",
@@ -72,8 +103,9 @@ function registerShopCatalog() {
     alias: "armor",
     canBuy: (id) => {
       const p = reze.players.byId(id);
-      if (!p || p.armor >= 200) {
-        if (p) p.chat("^4[ReZE]^1 Your Anti-Infection Armor is already at max (200)!");
+      if (!p) return false;
+      if (p.armor >= ANTI_ARMOR_CAP) {
+        p.chat("^4[ReZE]^1 You already have full Anti-Infection Armor (100 AP).");
         return false;
       }
       return true;
@@ -81,14 +113,13 @@ function registerShopCatalog() {
     onBuy: (id) => {
       const p = reze.players.byId(id);
       if (!p || !p.alive) return;
-      const nextArmor = Math.min(200, p.armor + 100);
-      p.setArmor(nextArmor, reze.ArmorType.Kevlar);
-      reze.sound.emit(id, id, 0, SND_PICKUP, 0.8, 0.8, 0, 100);
-      p.chat(`^4[ReZE]^1 Anti-Infection Armor equipped (^4${nextArmor} AP^1)!`);
+      p.setArmor(ANTI_ARMOR_CAP, reze.ArmorType.VestHelm);
+      reze.sound.emit(id, 0, CHAN_ITEM, SND_PICKUP, VOL_NORM, ATTN_NORM);
+      p.chat("^4[ReZE]^1 Equipped ^3+100 Anti-Infection Armor^1!");
     },
   });
 
-  // 2. Human: Adrenaline Shot
+  // 2. Human: Adrenaline Shot (+25% speed, 0.80x gravity, 10s, priority 25)
   shop.registerItem({
     key: "adrenaline",
     name: "Adrenaline Shot",
@@ -102,15 +133,17 @@ function registerShopCatalog() {
     onBuy: (id) => {
       const p = reze.players.byId(id);
       if (!p || !p.alive) return;
-      classes.addModifier(id, getStat("speed"), MOD_ADRENALINE, getOp("mul"), 1.25, 10.0, 10);
-      classes.addModifier(id, getStat("gravity"), MOD_ADRENALINE, getOp("mul"), 0.78, 10.0, 10);
-      reze.sound.emit(id, id, 0, SND_POWERUP, 0.8, 0.8, 0, 115);
-      p.screenFade({ duration: 0.4, hold: 0.2, flags: 0, r: 0, g: 220, b: 255, alpha: 65 });
-      p.chat("^4[ReZE]^1 ^4Adrenaline Shot^1 active (+25% speed & low gravity for 10s)!");
+      classes.addModifier(id, getStat("speed"), MOD_ADRENALINE, getOp("mul"), 1.25, 10.0, 25);
+      classes.addModifier(id, getStat("gravity"), MOD_ADRENALINE, getOp("mul"), 0.8, 10.0, 25);
+      reze.sound.emit(id, 0, CHAN_ITEM, SND_POWERUP, VOL_NORM, ATTN_NORM);
+      if (!p.bot) {
+        p.screenFade({ duration: 0.4, hold: 1.0, flags: 0, r: 60, g: 240, b: 110, alpha: 65 });
+      }
+      p.chat("^4[ReZE]^1 ^3Adrenaline Shot^1 active for ^410s^1 (+25% speed & low gravity)!");
     },
   });
 
-  // 3. Human: Fire & Frost Nade Pack
+  // 3. Human: Fire & Frost Nade Pack (bpammo set to EXACTLY 1 each)
   shop.registerItem({
     key: "nade_pack",
     name: "Fire & Frost Nade Pack",
@@ -129,15 +162,15 @@ function registerShopCatalog() {
       const heId = reze.entities.getWeaponIdByName("weapon_hegrenade") || CSW_HEGRENADE;
       const flId = reze.entities.getWeaponIdByName("weapon_flashbang") || CSW_FLASHBANG;
       p.giveItem("weapon_hegrenade", reze.GiveType.Append);
-      p.setBpAmmo(heId, Math.max(1, p.getBpAmmo(heId)));
+      p.setBpAmmo(heId, 1);
       p.giveItem("weapon_flashbang", reze.GiveType.Append);
-      p.setBpAmmo(flId, Math.max(1, p.getBpAmmo(flId)));
-      reze.sound.emit(id, id, 0, SND_PICKUP, 0.8, 0.8, 0, 100);
-      p.chat("^4[ReZE]^1 Refilled ^41 Fire Nade^1 + ^41 Frost Nade^1!");
+      p.setBpAmmo(flId, 1);
+      reze.sound.emit(id, 0, CHAN_ITEM, SND_PICKUP, VOL_NORM, ATTN_NORM);
+      p.chat("^4[ReZE]^1 Refilled ^31 Fire Nade^1 + ^31 Frost Nade^1!");
     },
   });
 
-  // 4. Human: High-Power Rounds
+  // 4. Human: High-Power Rounds (+50% KB, +35% damage, 15s, priority 25)
   shop.registerItem({
     key: "kb_boost",
     name: "High-Power Rounds",
@@ -151,15 +184,14 @@ function registerShopCatalog() {
     onBuy: (id) => {
       const p = reze.players.byId(id);
       if (!p || !p.alive) return;
-      classes.addModifier(id, getStat("knockback_dealt"), MOD_KB_BOOST, getOp("mul"), 1.5, 15.0, 10);
-      classes.addModifier(id, getStat("damage_dealt"), MOD_KB_BOOST, getOp("mul"), 1.35, 15.0, 10);
-      reze.sound.emit(id, id, 0, SND_POWERUP, 0.9, 0.8, 0, 100);
-      p.screenFade({ duration: 0.4, hold: 0.2, flags: 0, r: 255, g: 210, b: 40, alpha: 65 });
-      p.chat("^4[ReZE]^1 ^3High-Power Rounds^1 active (+50% KB & +35% DMG for 15s)!");
+      classes.addModifier(id, getStat("knockback_dealt"), MOD_KB_BOOST, getOp("mul"), 1.5, 15.0, 25);
+      classes.addModifier(id, getStat("damage_dealt"), MOD_KB_BOOST, getOp("mul"), 1.35, 15.0, 25);
+      reze.sound.emit(id, 0, CHAN_ITEM, SND_POWERUP, VOL_NORM, ATTN_NORM);
+      p.chat("^4[ReZE]^1 ^3High-Power Rounds^1 active for ^415s^1 (+50% knockback & +35% damage)!");
     },
   });
 
-  // 5. Human: Low-Gravity Boots
+  // 5. Human: Low-Gravity Boots (55% gravity, 15s, priority 30)
   shop.registerItem({
     key: "low_grav",
     name: "Low-Gravity Boots",
@@ -173,13 +205,13 @@ function registerShopCatalog() {
     onBuy: (id) => {
       const p = reze.players.byId(id);
       if (!p || !p.alive) return;
-      classes.addModifier(id, getStat("gravity"), MOD_LOW_GRAV, getOp("mul"), 0.55, 15.0, 10);
-      reze.sound.emit(id, id, 0, SND_POWERUP, 0.8, 0.8, 0, 125);
-      p.chat("^4[ReZE]^1 ^4Low-Gravity Boots^1 active (15s)!");
+      classes.addModifier(id, getStat("gravity"), MOD_LOW_GRAV, getOp("mul"), 0.55, 15.0, 30);
+      reze.sound.emit(id, 0, CHAN_ITEM, SND_POWERUP, VOL_NORM, ATTN_NORM);
+      p.chat("^4[ReZE]^1 ^3Low-Gravity Boots^1 active for ^415s^1 (55% gravity)!");
     },
   });
 
-  // 6. Zombie: Madness
+  // 6. Zombie: Madness (85% KB resist, +20% speed, 6s, priority 60, red glow)
   shop.registerItem({
     key: "madness",
     name: "Zombie Madness",
@@ -193,17 +225,19 @@ function registerShopCatalog() {
     onBuy: (id) => {
       const p = reze.players.byId(id);
       if (!p || !p.alive) return;
-      classes.addModifier(id, getStat("knockback_taken"), MOD_MADNESS, getOp("mul"), 0.15, 6.0, 20);
-      classes.addModifier(id, getStat("speed"), MOD_MADNESS, getOp("mul"), 1.2, 6.0, 20);
+      classes.addModifier(id, getStat("knockback_taken"), MOD_MADNESS, getOp("mul"), 0.15, 6.0, 60);
+      classes.addModifier(id, getStat("speed"), MOD_MADNESS, getOp("mul"), 1.2, 6.0, 60);
       madnessActive[id] = 1;
       p.setRendering(RENDER_FX_GLOWSHELL, { r: 255, g: 30, b: 30 }, RENDER_NORMAL, 28);
-      p.screenFade({ duration: 0.4, hold: 5.5, flags: 0, r: 255, g: 25, b: 25, alpha: 75 });
-      reze.sound.emit(id, 0, 2, SND_MADNESS, 0.9, 0.8, 0, 95);
-      p.chat("^4[ReZE]^1 ^3ZOMBIE MADNESS!^1 85% knockback resist & +20% speed for 6s!");
+      reze.sound.emit(id, 0, CHAN_VOICE, SND_MADNESS, VOL_NORM, ATTN_NORM);
+      if (!p.bot) {
+        p.screenFade({ duration: 0.5, hold: 5.5, flags: 0, r: 255, g: 30, b: 30, alpha: 85 });
+      }
+      p.chat("^4[ReZE]^1 ^3ZOMBIE MADNESS^1 unleashed for ^46s^1 (85% knockback resist & +20% speed)!");
     },
   });
 
-  // 7. Zombie: HP Surge (+4000 HP)
+  // 7. Zombie: HP Surge (+4000 HP, capped at max(maxHealth, 20000))
   shop.registerItem({
     key: "hp_surge",
     name: "HP Surge (+4000 HP)",
@@ -216,8 +250,10 @@ function registerShopCatalog() {
     alias: "heal",
     canBuy: (id) => {
       const p = reze.players.byId(id);
-      if (!p || p.health >= p.maxHealth) {
-        if (p) p.chat("^4[ReZE]^1 Your health is already full!");
+      if (!p) return false;
+      const maxHp = Math.max(p.maxHealth, HP_SURGE_MAX_FLOOR);
+      if (p.health >= maxHp) {
+        p.chat(`^4[ReZE]^1 You are already at full health (${Math.round(p.health)} HP)!`);
         return false;
       }
       return true;
@@ -225,41 +261,54 @@ function registerShopCatalog() {
     onBuy: (id) => {
       const p = reze.players.byId(id);
       if (!p || !p.alive) return;
-      const healed = Math.min(p.maxHealth, p.health + 4000.0);
-      p.health = healed;
-      reze.sound.emit(id, id, 0, SND_POWERUP, 0.8, 0.8, 0, 100);
-      p.screenFade({ duration: 0.4, hold: 0.2, flags: 0, r: 40, g: 255, b: 80, alpha: 60 });
-      p.chat(`^4[ReZE]^1 ^4HP Surge!^1 Restored to ^4${Math.round(healed)} HP^1.`);
+      const maxHp = Math.max(p.maxHealth, HP_SURGE_MAX_FLOOR);
+      const newHp = Math.min(p.health + HP_SURGE_AMOUNT, maxHp);
+      p.health = newHp;
+      reze.sound.emit(id, 0, CHAN_ITEM, SND_POWERUP, VOL_NORM, ATTN_NORM);
+      p.chat(`^4[ReZE]^1 ^3HP Surge^1 restored your health to ^4${Math.round(newHp)} HP^1!`);
     },
   });
 
-  // 8. Zombie Active Skill: Zombie Leap (0 AP, 12s CD)
+  // 8. Zombie Active Skill: Zombie Leap (0 AP, 12s CD, blocked while frozen)
   shop.registerSkill({
     key: "zm_leap",
     name: "Zombie Leap",
-    desc: "Active Skill: lunge forward toward Humans (12s CD)",
+    desc: "Active Skill: Propels you forward & upward",
     cost: 0,
     team: "zombie",
     cooldown: 12.0,
     limitPerRound: 0,
     alias: "leap",
+    canBuy: (id) => {
+      const p = reze.players.byId(id);
+      if (!p) return false;
+      if ((p.flags & FL_FROZEN) !== 0) {
+        p.chat("^4[ReZE]^1 You cannot use Zombie Leap while frozen!");
+        return false;
+      }
+      return true;
+    },
     onBuy: (id) => {
       const p = reze.players.byId(id);
       if (!p || !p.alive) return;
+      // AMXX reze_addon_items.sma:371-380: clamp pitch [-35,15], zero roll, ANGLEVECTOR_FORWARD * 540, z = max(z,0)+310
       const ang = p.viewAngles;
+      const pitchRad = (clamp(ang.x, -35.0, 15.0) * Math.PI) / 180.0;
       const yawRad = (ang.y * Math.PI) / 180.0;
-      const pitchRad = (ang.x * Math.PI) / 180.0;
       const cosP = Math.cos(pitchRad);
-      const fwdX = Math.cos(yawRad) * cosP;
-      const fwdY = Math.sin(yawRad) * cosP;
-
-      p.velocity = {
-        x: fwdX * 560.0,
-        y: fwdY * 560.0,
-        z: 300.0,
+      const fwd = {
+        x: cosP * Math.cos(yawRad),
+        y: cosP * Math.sin(yawRad),
+        z: -Math.sin(pitchRad),
       };
-      reze.sound.emit(id, 0, 2, SND_LEAP, 0.85, 0.8, 0, 115);
-      p.chat("^4[ReZE]^1 ^3Zombie Leap^1 activated!");
+      const vel = p.velocity;
+      p.velocity = {
+        x: fwd.x * 540.0,
+        y: fwd.y * 540.0,
+        z: Math.max(vel.z, 0.0) + 310.0,
+      };
+      reze.sound.emit(id, 0, CHAN_BODY, SND_LEAP, 0.85, ATTN_NORM);
+      p.chat("^4[ReZE]^1 Activated ^3Zombie Leap^1!");
     },
   });
 }
@@ -273,19 +322,30 @@ export function initItems() {
 
   reze.on("map_start", precacheSounds);
   reze.on("player_disconnect", (ev) => {
+    // AMXX client_disconnected (reze_addon_items.sma:83-86)
     madnessActive[ev.playerId] = 0;
   });
 
+  // AMXX ClearPlayerEffects hooks (reze_addon_items.sma:169-198, HC_PlayerKilled_Post)
   core.on("round_start", () => {
-    for (let id = 1; id <= 32; id++) clearMadnessGlow(id);
+    for (let id = 1; id <= 32; id++) {
+      const p = reze.players.byId(id);
+      clearPlayerEffects(id, !!(p && p.connected));
+    }
   });
+  core.on("player_spawn_post", (ev) => clearPlayerEffects(ev.id, true));
+  core.on("infect_post", (ev) => clearPlayerEffects(ev.victim, true));
+  core.on("humanize_post", (ev) => clearPlayerEffects(ev.id, true));
+  core.on("player_killed_post", (ev) => clearPlayerEffects(ev.victim, true));
 
-  core.on("player_killed_post", (ev) => clearMadnessGlow(ev.victim));
-  core.on("humanize_post", (ev) => clearMadnessGlow(ev.id));
-
+  // AMXX reze_fw_modifier_expired (reze_addon_items.sma:203-220): madness worn-off chat
   core.on("modifier_expired", (ev) => {
-    if (ev.sourceKey === MOD_MADNESS) {
-      clearMadnessGlow(ev.id);
+    if (ev.sourceKey !== MOD_MADNESS) return;
+    if (!madnessActive[ev.id]) return;
+    clearMadness(ev.id, true);
+    const p = reze.players.byId(ev.id);
+    if (p && p.alive && !p.bot) {
+      p.chat("^4[ReZE]^1 Your ^3Zombie Madness^1 has worn off.");
     }
   });
 

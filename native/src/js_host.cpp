@@ -608,6 +608,15 @@ void ReadBoolProp(JSContext* ctx, JSValueConst obj, const char* key, bool& ioVal
     JS_FreeValue(ctx, v);
 }
 
+void ReadIntProp(JSContext* ctx, JSValueConst obj, const char* key, int& ioVal) {
+    JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    int32_t i = 0;
+    if (JS_ToInt32(ctx, &i, v) == 0) {
+        ioVal = i;
+    }
+    JS_FreeValue(ctx, v);
+}
+
 void ReadStringProp(JSContext* ctx, JSValueConst obj, const char* key, std::string& ioVal) {
     JSValue v = JS_GetPropertyStr(ctx, obj, key);
     if (JS_IsString(v)) {
@@ -1177,15 +1186,16 @@ void OnRoundStart(bool completeReset) {
     JS_FreeValue(ctx, ev);
 }
 
-HookResult OnRoundEnd(WinStatus status, int scenarioEvent, float delay) {
+HookResult OnRoundEnd(WinStatus status, int scenarioEvent, float& ioDelay) {
     FlushStorageToDisk();
     if (!HasListeners(g_active, "round_end")) return HookResult::Continue;
     JSContext* ctx = g_active->ctx;
     JSValue ev = MakeCancellableObject(ctx);
     JS_SetPropertyStr(ctx, ev, "status", JS_NewInt32(ctx, static_cast<int>(status)));
     JS_SetPropertyStr(ctx, ev, "scenarioEvent", JS_NewInt32(ctx, scenarioEvent));
-    JS_SetPropertyStr(ctx, ev, "delay", JS_NewFloat64(ctx, delay));
+    JS_SetPropertyStr(ctx, ev, "delay", JS_NewFloat64(ctx, ioDelay));
     DispatchRaw(g_active, "round_end", 1, &ev);
+    ReadFloatProp(ctx, ev, "delay", ioDelay);
     const HookResult res = ReadCancelledResult(ctx, ev);
     JS_FreeValue(ctx, ev);
     return res;
@@ -1447,13 +1457,14 @@ HookResult OnShowVguiMenu(int playerId, int menuId) {
     return res;
 }
 
-HookResult OnChooseTeam(int playerId, int slot) {
+HookResult OnChooseTeam(int playerId, int& ioSlot) {
     if (!HasListeners(g_active, "choose_team")) return HookResult::Continue;
     JSContext* ctx = g_active->ctx;
     JSValue ev = MakeCancellableObject(ctx);
     JS_SetPropertyStr(ctx, ev, "player", vm_internal::WrapPlayer(ctx, playerId));
-    JS_SetPropertyStr(ctx, ev, "slot", JS_NewInt32(ctx, slot));
+    JS_SetPropertyStr(ctx, ev, "slot", JS_NewInt32(ctx, ioSlot));
     DispatchRaw(g_active, "choose_team", 1, &ev);
+    ReadIntProp(ctx, ev, "slot", ioSlot);
     const HookResult res = ReadCancelledResult(ctx, ev);
     JS_FreeValue(ctx, ev);
     return res;
@@ -1469,6 +1480,35 @@ HookResult OnHasRestrictItem(int playerId, int itemId, int restType, bool& outRe
     JS_SetPropertyStr(ctx, ev, "restricted", JS_NewBool(ctx, outRestricted));
     DispatchRaw(g_active, "has_restrict_item", 1, &ev);
     ReadBoolProp(ctx, ev, "restricted", outRestricted);
+    const HookResult res = ReadCancelledResult(ctx, ev);
+    JS_FreeValue(ctx, ev);
+    return res;
+}
+
+HookResult OnCanHavePlayerItem(int playerId, int itemId, bool& outCanHave) {
+    if (!HasListeners(g_active, "can_have_player_item")) return HookResult::Continue;
+    JSContext* ctx = g_active->ctx;
+    JSValue ev = MakeCancellableObject(ctx);
+    JS_SetPropertyStr(ctx, ev, "player", vm_internal::WrapPlayer(ctx, playerId));
+    JS_SetPropertyStr(ctx, ev, "itemId", JS_NewInt32(ctx, itemId));
+    JS_SetPropertyStr(ctx, ev, "canHave", JS_NewBool(ctx, outCanHave));
+    DispatchRaw(g_active, "can_have_player_item", 1, &ev);
+    ReadBoolProp(ctx, ev, "canHave", outCanHave);
+    const HookResult res = ReadCancelledResult(ctx, ev);
+    JS_FreeValue(ctx, ev);
+    return res;
+}
+
+HookResult OnPlayerBlind(int playerId, float untilTime, float holdTime, float fadeTime, int alpha) {
+    if (!HasListeners(g_active, "player_blind")) return HookResult::Continue;
+    JSContext* ctx = g_active->ctx;
+    JSValue ev = MakeCancellableObject(ctx);
+    JS_SetPropertyStr(ctx, ev, "player", vm_internal::WrapPlayer(ctx, playerId));
+    JS_SetPropertyStr(ctx, ev, "untilTime", JS_NewFloat64(ctx, untilTime));
+    JS_SetPropertyStr(ctx, ev, "holdTime", JS_NewFloat64(ctx, holdTime));
+    JS_SetPropertyStr(ctx, ev, "fadeTime", JS_NewFloat64(ctx, fadeTime));
+    JS_SetPropertyStr(ctx, ev, "alpha", JS_NewInt32(ctx, alpha));
+    DispatchRaw(g_active, "player_blind", 1, &ev);
     const HookResult res = ReadCancelledResult(ctx, ev);
     JS_FreeValue(ctx, ev);
     return res;

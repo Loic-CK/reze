@@ -459,7 +459,8 @@ function renderAllHuds(humans) {
       text += `${currencyName}: ${credits}  |  Level ${level}  |  XP: ${xp}/${nextXp} [${xpBar}]\n`;
       text += `Humans: ${aliveHumans} vs Zombies: ${aliveZombies}  |  ${modeName}`;
 
-      if (stageName && stageName !== "Stage 1") {
+      // AMXX reze_hud.sma:777-783 — any non-empty stage name is shown
+      if (stageName) {
         text += `  |  Stage ${stage}: ${stageName}`;
       } else if (stage > 1) {
         text += `  |  Stage ${stage}`;

@@ -79,7 +79,8 @@ function loadAdminConfig() {
     }
   }
 
-  requiredAdminFlag = String(cfg.get("admin.flag", "e") || "e").trim().toLowerCase();
+  // AMXX reze_shop.sma:216-219 / reze_admin.sma:88: fall back to admin.flag_general
+  requiredAdminFlag = String(cfg.get("admin.flag", cfg.get("admin.flag_general", "e")) || "e").trim().toLowerCase();
   requiredConfigFlag = String(cfg.get("admin.config_flag", "h") || "h").trim().toLowerCase();
   allowLocalHost = cfg.get("admin.allow_local_host", true) !== false;
 
@@ -105,6 +106,49 @@ function flagsMatch(userFlags, reqFlags) {
     if (userFlags.includes(needed[i])) return true;
   }
   return false;
+}
+
+function classesFlagsBitsToString(bits) {
+  let s = "";
+  for (let i = 0; i < 26; i++) {
+    if (bits & (1 << i)) s += String.fromCharCode(97 + i);
+  }
+  return s;
+}
+
+function getUserFlagString(id) {
+  const p = reze.players.byId(id);
+  if (!p || !p.connected) return "";
+  const auth = String(p.authId || "").trim().toUpperCase();
+  if (auth && usersIniBySteam.has(auth)) return usersIniBySteam.get(auth);
+  const ip = String(p.ip || "").split(":")[0].trim().toLowerCase();
+  if (ip && usersIniByIp.has(ip)) return usersIniByIp.get(ip);
+  const nameLower = String(p.name || "").trim().toLowerCase();
+  if (nameLower && usersIniByName.has(nameLower)) return usersIniByName.get(nameLower);
+  return "";
+}
+
+// AMXX semantics for restricted classes: (get_user_flags(id) & flags) == flags (ALL bits required)
+export function hasAllFlags(id, reqFlags) {
+  if (id === 0) return true; // Server / RCON console
+  if (!reqFlags) return true;
+  const p = reze.players.byId(id);
+  if (!p || !p.connected || p.bot || p.hltv) return false;
+  const auth = String(p.authId || "").trim().toUpperCase();
+  if (auth && adminSteamIds.has(auth)) return true;
+  const userFlags = getUserFlagString(id);
+  if (!userFlags) {
+    if (allowLocalHost) {
+      const ip = String(p.ip || "").split(":")[0].trim().toLowerCase();
+      if (ip === "127.0.0.1" || ip === "loopback" || ip === "::1") return true;
+    }
+    return false;
+  }
+  if (userFlags.includes("l")) return true; // RCON super-flag
+  for (let i = 0; i < reqFlags.length; i++) {
+    if (!userFlags.includes(reqFlags[i])) return false;
+  }
+  return true;
 }
 
 export function isAdmin(id, reqFlag = null) {
@@ -512,7 +556,7 @@ function cmdStatus(actorId) {
   const stageName = typeof director.getStageName === "function" ? director.getStageName() : `Stage ${stage}`;
   outPrint(
     actorId,
-    `Director     : Stage=${stage} (${stageName || "default"}) | Semiclip=${String(semiMode).toUpperCase()} | Leader=${leaderName}`
+    `Director     : Stage=${stage} (${stageName || "default"}) | Semiclip=${semiMode === "off" ? "OFF" : "ON"} | Leader=${leaderName}`
   );
 
   const def = director.getDefendState();
@@ -921,7 +965,7 @@ export function openAdminMenu(id) {
     typeof director.getSemiclipMode === "function"
       ? director.getSemiclipMode()
       : reze.semiclip.getMode();
-  const semiBadge = curSemi === "off" ? "\\rOFF" : `\\y${String(curSemi).toUpperCase()}`;
+  const semiBadge = curSemi === "off" ? "\\rOFF" : "\\yON";
 
   const items = [
     { id: "infect", label: "Infect Player", enabled: true },
@@ -964,7 +1008,8 @@ export function openAdminMenu(id) {
             typeof director.getSemiclipMode === "function"
               ? director.getSemiclipMode()
               : reze.semiclip.getMode();
-          const nextMode = modeNow === "all" ? "humans" : modeNow === "humans" ? "off" : "all";
+          // AMXX reze_admin.sma:768-774 — boolean ON/OFF toggle
+          const nextMode = modeNow === "off" ? "all" : "off";
           if (typeof director.setSemiclipMode === "function") {
             director.setSemiclipMode(nextMode);
           } else {
@@ -972,7 +1017,7 @@ export function openAdminMenu(id) {
           }
           reze.hud.chat(
             0,
-            `^4[ReZE]^1 Admin toggled Semiclip: ^3${nextMode.toUpperCase()}^1.`
+            `^4[ReZE]^1 Admin toggled Semiclip: ^3${nextMode === "off" ? "OFF" : "ON"}^1.`
           );
           openAdminMenu(id);
           break;
@@ -1010,6 +1055,8 @@ export function initAdmin() {
 
   // Wire into Unified M Main Menu (`modules/shop.js`)
   shop.setAdminChecker(isAdmin);
+  shop.setAdminFlagsChecker((id, bits) => hasAllFlags(id, classesFlagsBitsToString(bits)));
+  classes.setClassFlagChecker(hasAllFlags);
   shop.registerMainMenuAction("admin", openAdminMenu);
   core.on("open_admin_menu", (ev) => {
     if (ev && ev.playerId) openAdminMenu(ev.playerId);

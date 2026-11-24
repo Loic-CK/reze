@@ -2,43 +2,75 @@
  * ReZE Native v2 — Human Team Leader Addon (`addons/leader.js`)
  *
  * 100% parity with `src/addons/reze_addon_leader.sma`:
- * - Democratic `/leader`, `/voteleader`, `/vl` voting + admin `reze_setleader <target>`
- * - Leader Menu (`/lmenu`): toggle gold beacon ring, world markers (Defend / Fall-Back / Follow),
- *   and quick team defend callouts
- * - `/mark [defend|fallback|follow]` world beacon markers (`reze.fx.beamCylinder` + DHUD)
- * - Integrated directly with `director.getLeader()` / `director.setLeader(id)`
+ * - Democratic `/leader`, `/voteleader`, `/vl` voting with `leader.vote_ratio` (AMXX formula)
+ *   + admin `reze_setleader <target|clear>` gated by `admin.flag`
+ * - Leader Menu (`/leader`, `/lmenu`): beacon ring toggle, gold glow toggle, 3 world markers,
+ *   defend 15s/25s callouts, resign — re-opens after each action
+ * - `/mark [defend|fallback|follow]` + radio `holdpos` / `fallback` / `followme` — persistent 12s
+ *   world markers at the crosshair aim point (ring + vertical beam + glow sprite, 1Hz re-render)
+ * - Defend callouts on defend_start / defend_end + 10s/5s countdown milestones
+ * - Integrated with `director.getLeader()` / `director.setLeader(id)` + leader_changed announcements
  */
 
 import * as reze from "reze";
+import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as director from "../modules/director.js";
+import * as admin from "../modules/admin.js";
 
 const RENDER_FX_GLOWSHELL = 19;
 const RENDER_NORMAL = 0;
-const SND_MARKER = "buttons/blip1.wav";
+const MARKER_DURATION = 12.0;
+const MARKER_COOLDOWN = 3.0;
+const SND_PING = "buttons/bell1.wav";
+const SND_CALLOUT = "buttons/button9.wav";
+
+const MARKER_LABELS = ["DEFEND HERE", "FALL BACK", "FOLLOW LEADER"];
+const MARKER_COLORS = [
+  { r: 255, g: 200, b: 40 }, // Defend: Gold
+  { r: 255, g: 70, b: 50 }, // Fall Back: Red
+  { r: 60, g: 210, b: 255 }, // Follow: Cyan
+];
 
 let initialized = false;
 let sprShockwave = 0;
+let sprLaser = 0;
+let sprGlow = 0;
 let beaconEnabled = true;
+let glowEnabled = true;
+let voteRatio = 0.4;
 const votes = new Int32Array(33); // voterId -> targetId
 let lastMarkerTime = 0;
 
+// Active persistent world marker
+const marker = { active: false, pos: null, type: 0, expire: 0 };
+let lastDefendCalloutSec = -1;
+
 function precacheAssets() {
   sprShockwave = reze.server.precacheModel("sprites/shockwave.spr");
-  reze.server.precacheSound(SND_MARKER);
+  sprLaser = reze.server.precacheModel("sprites/laserbeam.spr");
+  sprGlow = reze.server.precacheModel("sprites/glow01.spr");
+  reze.server.precacheSound(SND_PING);
+  reze.server.precacheSound(SND_CALLOUT);
 }
 
-function clearLeaderVisual(id) {
+function loadConfig() {
+  // AMXX LoadConfig (reze_addon_leader.sma:150): floatclamp(leader.vote_ratio, 0.10, 1.0)
+  voteRatio = Math.min(1.0, Math.max(0.1, Number(cfg.get("leader.vote_ratio", 0.4))));
+}
+
+function clearLeaderGlow(id) {
   const p = reze.players.byId(id);
   if (p && p.connected) {
-    p.setRendering(0, { r: 255, g: 255, b: 255 }, RENDER_NORMAL, 255);
+    p.setRendering(0, { r: 255, g: 255, b: 255 }, RENDER_NORMAL, 0);
   }
 }
 
-function applyLeaderVisual(id) {
+function applyLeaderGlow(id) {
   const p = reze.players.byId(id);
-  if (p && p.alive && beaconEnabled) {
-    p.setRendering(RENDER_FX_GLOWSHELL, { r: 255, g: 210, b: 40 }, RENDER_NORMAL, 16);
+  if (p && p.connected && p.alive && glowEnabled) {
+    // AMXX ApplyLeaderGlow (reze_addon_leader.sma:771-777): gold shell amt 20
+    p.setRendering(RENDER_FX_GLOWSHELL, { r: 255, g: 210, b: 40 }, RENDER_NORMAL, 20);
   }
 }
 
@@ -48,6 +80,16 @@ function countVotesFor(targetId) {
     if (votes[i] === targetId) n += 1;
   }
   return n;
+}
+
+function resetVotes() {
+  votes.fill(0);
+}
+
+// AMXX vote threshold (reze_addon_leader.sma:436): humans <= 2 -> 1, else max(2, ceil(humans * vote_ratio))
+function votesNeeded(humanCount) {
+  if (humanCount <= 2) return 1;
+  return Math.max(2, Math.ceil(humanCount * voteRatio));
 }
 
 function openVoteLeaderMenu(id) {
@@ -60,10 +102,11 @@ function openVoteLeaderMenu(id) {
     return;
   }
 
-  const needed = Math.max(1, Math.ceil(humans.length / 2));
+  const needed = votesNeeded(humans.length);
+  const currentLeader = director.getLeader();
   const items = humans.slice(0, 7).map((h) => ({
     id: String(h.id),
-    label: `${h.name} \\y(${countVotesFor(h.id)}/${needed} votes)`,
+    label: `${h.name}${h.id === currentLeader ? " \\y[CURRENT]" : ""} \\y(${countVotesFor(h.id)}/${needed} votes)`,
     enabled: true,
   }));
 
@@ -83,57 +126,82 @@ function openVoteLeaderMenu(id) {
       reze.hud.chat(0, `^4[ReZE]^1 ^3${p.name}^1 voted for ^4${target.name}^1 as Leader (^3${tally}/${needed}^1).`);
 
       if (tally >= needed) {
-        votes.fill(0);
+        resetVotes();
         director.setLeader(targetId);
-        reze.hud.chat(0, `^4[ReZE]^1 ^4${target.name}^1 has been elected Human Leader! Type ^3/lmenu^1 for commands.`);
       }
     }
   );
 }
 
-function placeMarker(id, type) {
+// Crosshair aim point (AMXX get_user_origin(id, Origin_AimEndEyes) + 8z)
+function getAimPoint(p) {
+  const eye = {
+    x: p.origin.x + (p.viewOfs ? p.viewOfs.x : 0),
+    y: p.origin.y + (p.viewOfs ? p.viewOfs.y : 0),
+    z: p.origin.z + (p.viewOfs ? p.viewOfs.z : 0),
+  };
+  const pitch = (p.viewAngles.x * Math.PI) / 180.0;
+  const yaw = (p.viewAngles.y * Math.PI) / 180.0;
+  const cosP = Math.cos(pitch);
+  const fwd = { x: Math.cos(yaw) * cosP, y: Math.sin(yaw) * cosP, z: -Math.sin(pitch) };
+  return { x: eye.x + fwd.x * 8192, y: eye.y + fwd.y * 8192, z: eye.z + fwd.z * 8192 + 8 };
+}
+
+function activateMarker(id, pos, type) {
+  marker.active = true;
+  marker.type = type;
+  marker.pos = { ...pos };
+  marker.expire = reze.server.gameTime + MARKER_DURATION;
+
+  const color = MARKER_COLORS[type];
+  if (sprShockwave > 0) {
+    reze.fx.beamCylinder(pos, 110, sprShockwave, { lifeTenths: 25, width: 24, color, brightness: 250 });
+  }
+  reze.sound.emit(0, 0, 7, SND_PING, 0.85, 0.8, 0, 100); // CHAN_ITEM world ping
+
+  const label = MARKER_LABELS[type];
+  const leaderName = reze.players.byId(id)?.name || "Leader";
+
+  // Notify all HUMANS with DHUD banner + chat (AMXX ActivateMarker, reze_addon_leader.sma:722-757)
+  for (const h of reze.players.all()) {
+    if (h.bot || h.hltv || !core.isHuman(h.id)) continue;
+    reze.hud.dhud(
+      h.id,
+      { r: color.r, g: color.g, b: color.b, x: -1.0, y: 0.28, holdTime: 2.5, fadeIn: 0.05, fadeOut: 0.35 },
+      `[ LEADER: ${label} ]`
+    );
+    h.chat(`^4[LEADER ${leaderName}]^1 >> ^3${label}^1 <<`);
+  }
+}
+
+// AMXX PlaceMarkerAtAim (reze_addon_leader.sma:691-712) / PlaceMarkerAtOrigin (:714+)
+function placeMarker(id, type, atAim) {
   const leaderId = director.getLeader();
   const p = reze.players.byId(id);
-  if (!p || !p.alive || leaderId !== id) {
+  if (!p || !p.alive || leaderId !== id || !core.isHuman(id)) {
     if (p) p.chat("^4[ReZE]^1 Only the active Human Leader can place markers.");
     return;
   }
 
   const now = reze.server.gameTime;
-  if (now - lastMarkerTime < 3.0) {
-    p.chat("^4[ReZE]^1 Wait a moment before placing another marker.");
+  if (now - lastMarkerTime < MARKER_COOLDOWN) {
+    p.chat("^4[ReZE]^1 Please wait a moment before placing another marker.");
     return;
   }
   lastMarkerTime = now;
 
-  const pos = p.origin;
-  let color = { r: 40, g: 220, b: 255 };
-  let label = "DEFEND HERE!";
-  if (type === "fallback") {
-    color = { r: 255, g: 75, b: 40 };
-    label = "FALL BACK!";
-  } else if (type === "follow") {
-    color = { r: 60, g: 255, b: 100 };
-    label = "FOLLOW LEADER!";
-  }
+  const typeIdx = type === "fallback" ? 1 : type === "follow" ? 2 : 0;
+  const pos = atAim ? getAimPoint(p) : { ...p.origin };
+  activateMarker(id, pos, typeIdx);
+}
 
-  if (sprShockwave > 0) {
-    reze.fx.beamCylinder(pos, 180, sprShockwave, {
-      lifeTenths: 15,
-      width: 24,
-      color,
-      brightness: 240,
-    });
+function clearLeader(announce) {
+  const old = director.getLeader();
+  director.setLeader(0);
+  marker.active = false;
+  if (announce && old > 0) {
+    reze.hud.chat(0, "^4[ReZE]^1 Team Leader slot is now open. Type ^4/voteleader^1 to elect a new leader.");
   }
-  reze.fx.dlight({ x: pos.x, y: pos.y, z: pos.z + 24 }, 28, color, 20, 10);
-  reze.sound.sendAudio(0, SND_MARKER, 110);
-
-  reze.hud.dhud(
-    0,
-    { r: color.r, g: color.g, b: color.b, x: -1.0, y: 0.22, holdTime: 2.5 },
-    `[LEADER] ${p.name}: ${label}`
-  );
-  reze.hud.chat(0, `^4[LEADER]^1 ^3${p.name}^1: ^4${label}^1`);
 }
 
 function openLeaderMenu(id) {
@@ -144,36 +212,93 @@ function openLeaderMenu(id) {
     return;
   }
 
+  // AMXX OpenLeaderMenu (reze_addon_leader.sma:540-570)
   p.showMenu(
     {
-      title: "\\yReZE Leader Controls",
+      title: "\\yReZE Team Leader Controls",
       items: [
-        { id: "beacon", label: `Toggle Gold Beacon ${beaconEnabled ? "\\y[ON]" : "\\d[OFF]"}`, enabled: true },
-        { id: "defend", label: "Marker: \\yDEFEND HERE", enabled: true },
-        { id: "fallback", label: "Marker: \\rFALL BACK!", enabled: true },
-        { id: "follow", label: "Marker: \\wFOLLOW ME", enabled: true },
-        { id: "callout", label: "Callout: Defend 15s", enabled: true },
+        { id: "beacon", label: `Beacon Ring: ${beaconEnabled ? "\\yON" : "\\rOFF"}`, enabled: true },
+        { id: "glow", label: `Gold Glow Shell: ${glowEnabled ? "\\yON" : "\\rOFF"}`, enabled: true },
+        { id: "mark_defend", label: "Ping Marker: \\yDEFEND HERE \\d(at aim)", enabled: true },
+        { id: "mark_fallback", label: "Ping Marker: \\rFALL BACK \\d(at aim)", enabled: true },
+        { id: "mark_follow", label: "Ping Marker: \\wFOLLOW ME \\d(at self)", enabled: true },
+        { id: "defend_15", label: "Callout: Defend 15s", enabled: true },
+        { id: "defend_25", label: "Callout: Defend 25s", enabled: true },
         { id: "resign", label: "\\rResign as Leader", enabled: true },
       ],
       exitOption: true,
     },
     (_i, itemId) => {
+      if (director.getLeader() !== id || !p.alive || !core.isHuman(id)) return;
+
       if (itemId === "beacon") {
         beaconEnabled = !beaconEnabled;
-        if (beaconEnabled) applyLeaderVisual(id);
-        else clearLeaderVisual(id);
-        p.chat(`^4[ReZE]^1 Leader beacon ${beaconEnabled ? "^4ENABLED" : "^3DISABLED"}^1.`);
-      } else if (itemId === "defend" || itemId === "fallback" || itemId === "follow") {
-        placeMarker(id, itemId);
-      } else if (itemId === "callout") {
-        director.startDefend("LEADER DEFEND CALLOUT", 15.0, id);
-        reze.hud.chat(0, `^4[LEADER]^1 ^3${p.name}^1 called a ^415s DEFEND^1!`);
+        p.chat(`^4[ReZE]^1 Leader beacon ring is now ^3${beaconEnabled ? "ON" : "OFF"}^1.`);
+        openLeaderMenu(id);
+      } else if (itemId === "glow") {
+        glowEnabled = !glowEnabled;
+        if (glowEnabled) applyLeaderGlow(id);
+        else clearLeaderGlow(id);
+        p.chat(`^4[ReZE]^1 Leader glow shell is now ^3${glowEnabled ? "ON" : "OFF"}^1.`);
+        openLeaderMenu(id);
+      } else if (itemId === "mark_defend") {
+        placeMarker(id, "defend", true);
+        openLeaderMenu(id);
+      } else if (itemId === "mark_fallback") {
+        placeMarker(id, "fallback", true);
+        openLeaderMenu(id);
+      } else if (itemId === "mark_follow") {
+        placeMarker(id, "follow", false);
+        openLeaderMenu(id);
+      } else if (itemId === "defend_15") {
+        director.startDefend("LEADER DEFEND", 15.0, id);
+        reze.sound.sendAudio(0, SND_CALLOUT, 100);
+        openLeaderMenu(id);
+      } else if (itemId === "defend_25") {
+        director.startDefend("LEADER DEFEND", 25.0, id);
+        reze.sound.sendAudio(0, SND_CALLOUT, 100);
+        openLeaderMenu(id);
       } else if (itemId === "resign") {
-        director.setLeader(0);
-        reze.hud.chat(0, `^4[ReZE]^1 ^3${p.name}^1 resigned as Human Leader.`);
+        clearLeader(true);
       }
     }
   );
+}
+
+function resolveLeaderTarget(query) {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q || q === "0" || q === "clear" || q === "none") return { clear: true };
+  const byNum = Number(q);
+  let target = Number.isInteger(byNum) && byNum > 0 ? reze.players.byId(byNum) : null;
+  if (!target) {
+    target = reze.players.all().find((pl) => pl.name.toLowerCase().includes(q)) || null;
+  }
+  return { clear: false, target };
+}
+
+// AMXX Cmd_AdminSetLeader (reze_addon_leader.sma:552-600): server console OR in-game admin with admin.flag
+function cmdSetLeader(actorId, args) {
+  if (actorId > 0 && !admin.isAdmin(actorId)) {
+    const p = reze.players.byId(actorId);
+    if (p) p.consolePrint("[ReZE] You do not have access to that command.");
+    return;
+  }
+  const { clear, target } = resolveLeaderTarget(args[0]);
+  if (clear) {
+    clearLeader(true);
+    reze.server.print("[ReZE Leader] Cleared active Human Leader.");
+    return;
+  }
+  if (!target || !target.alive || !core.isHuman(target.id)) {
+    reze.server.print(`[ReZE Leader] Target '${args[0]}' must be an alive Human.`);
+    if (actorId > 0) {
+      const p = reze.players.byId(actorId);
+      if (p) p.consolePrint("[ReZE] Target must be an alive Human.");
+    }
+    return;
+  }
+  director.setLeader(target.id);
+  reze.server.print(`[ReZE Leader] Assigned ${target.name} (#${target.id}) as Human Leader.`);
 }
 
 export function initLeader() {
@@ -181,63 +306,200 @@ export function initLeader() {
   initialized = true;
 
   precacheAssets();
+  loadConfig();
   reze.on("map_start", precacheAssets);
+  cfg.onReload(loadConfig);
 
   reze.on("player_disconnect", (ev) => {
-    votes[ev.playerId] = 0;
+    const id = ev.playerId;
+    votes[id] = 0;
+    // Clear votes cast FOR the disconnecting player (AMXX client_disconnected:102-116)
+    for (let i = 1; i <= 32; i++) {
+      if (votes[i] === id) votes[i] = 0;
+    }
+    if (director.getLeader() === id) {
+      clearLeader(true);
+    }
   });
 
   core.on("round_start", () => {
-    votes.fill(0);
+    resetVotes();
+    marker.active = false;
+    lastDefendCalloutSec = -1;
+    // Keep existing leader if still connected & human; otherwise clear (AMXX :172-181)
     const cur = director.getLeader();
-    if (cur > 0) applyLeaderVisual(cur);
+    if (cur > 0) {
+      const lp = reze.players.byId(cur);
+      if (!lp || !lp.connected || !core.isHuman(cur)) {
+        clearLeader(false);
+      } else if (glowEnabled && lp.alive) {
+        applyLeaderGlow(cur);
+      }
+    }
+  });
+
+  core.on("player_spawn_post", (ev) => {
+    // AMXX reze_fw_player_spawn_post (reze_addon_leader.sma:183-189): re-apply leader glow on spawn
+    if (ev.id === director.getLeader() && ev.team === core.Team.HUMAN && glowEnabled && ev.player?.alive) {
+      applyLeaderGlow(ev.id);
+    }
+  });
+
+  core.on("infect_post", (ev) => {
+    const vid = ev.victim ?? ev.victimId ?? 0;
+    if (vid > 0 && director.getLeader() === vid) {
+      const p = reze.players.byId(vid);
+      reze.hud.chat(
+        0,
+        `^4[ReZE]^1 Team Leader ^3${p ? p.name : "?"}^1 was infected! Type ^4/voteleader^1 to elect a new leader.`
+      );
+      clearLeader(false);
+    }
   });
 
   core.on("leader_changed", (ev) => {
-    if (ev.oldLeader > 0) clearLeaderVisual(ev.oldLeader);
-    if (ev.newLeader > 0) applyLeaderVisual(ev.newLeader);
+    // AMXX reze_fw_leader_changed (reze_addon_leader.sma:203-227)
+    if (ev.oldLeader > 0) clearLeaderGlow(ev.oldLeader);
+    if (ev.newLeader > 0) {
+      beaconEnabled = true;
+      glowEnabled = true;
+      const np = reze.players.byId(ev.newLeader);
+      if (np && np.connected && np.alive) applyLeaderGlow(ev.newLeader);
+      resetVotes();
+      reze.hud.chat(
+        0,
+        `^4[ReZE]^1 ^3${np ? np.name : "?"}^1 is now the ^4Team Leader^1! (Leader commands: ^4/leader^1, ^4/mark^1)`
+      );
+    }
   });
 
-  // 1Hz gold beacon ring around active leader
-  core.on("tick_1hz", () => {
-    if (!beaconEnabled || sprShockwave <= 0) return;
+  // Defend callouts (AMXX reze_fw_defend_start / reze_fw_defend_end:229-268)
+  core.on("defend_start", (ev) => {
+    lastDefendCalloutSec = -1;
     const lid = director.getLeader();
-    if (lid <= 0) return;
-    const p = reze.players.byId(lid);
-    if (!p || !p.alive || !core.isHuman(lid)) return;
-
-    reze.fx.beamCylinder(p.origin, 65, sprShockwave, {
-      lifeTenths: 8,
-      width: 12,
-      color: { r: 255, g: 210, b: 40 },
-      brightness: 210,
-    });
+    if (lid > 0) {
+      const lp = reze.players.byId(lid);
+      if (lp && lp.connected) {
+        reze.hud.chat(
+          0,
+          `^4[LEADER ${lp.name}]^1 Hold the line: ^3${ev.label}^1 (^4${Math.ceil(ev.duration)}s^1)!`
+        );
+      }
+    }
   });
 
-  // Server command: `reze_setleader <id|name|0>`
-  reze.registerCommand("reze_setleader", (args) => {
-    const query = String(args[0] || "").trim().toLowerCase();
-    if (!query || query === "0" || query === "none") {
-      director.setLeader(0);
-      reze.server.print("[ReZE Leader] Cleared active Human Leader.");
-      return;
+  core.on("defend_end", (ev) => {
+    lastDefendCalloutSec = -1;
+    const lid = director.getLeader();
+    if (lid > 0) {
+      const lp = reze.players.byId(lid);
+      if (lp && lp.connected) {
+        reze.hud.chat(0, `^4[LEADER ${lp.name}]^1 ^3${ev.label}^1 complete — ^4FALL BACK NOW!^1`);
+      }
     }
-    const byNum = Number(query);
-    let target = Number.isInteger(byNum) && byNum > 0 ? reze.players.byId(byNum) : null;
-    if (!target) {
-      target = reze.players.all().find((pl) => pl.name.toLowerCase().includes(query)) || null;
-    }
-    if (!target || !target.alive || !core.isHuman(target.id)) {
-      reze.server.print(`[ReZE Leader] Target '${query}' must be an alive Human.`);
-      return;
-    }
-    director.setLeader(target.id);
-    reze.server.print(`[ReZE Leader] Assigned ${target.name} (#${target.id}) as Human Leader.`);
   });
+
+  // 1Hz: leader beacon ring + persistent marker re-render + defend countdown milestones
+  core.on("tick_1hz", (ev) => {
+    const now = ev.gameTime ?? reze.server.gameTime;
+
+    // 1. Leader beacon ring (AMXX :283-291): ring radius 72 at origin z-28
+    if (beaconEnabled && sprShockwave > 0) {
+      const lid = director.getLeader();
+      if (lid > 0) {
+        const p = reze.players.byId(lid);
+        if (p && p.alive && core.isHuman(lid)) {
+          reze.fx.beamCylinder(
+            { x: p.origin.x, y: p.origin.y, z: p.origin.z - 28 },
+            72,
+            sprShockwave,
+            { lifeTenths: 8, width: 12, color: { r: 255, g: 215, b: 40 }, brightness: 210 }
+          );
+        }
+      }
+    }
+
+    // 2. Persistent world marker (AMXX :294-318)
+    if (marker.active) {
+      if (now >= marker.expire) {
+        marker.active = false;
+      } else {
+        const color = MARKER_COLORS[marker.type];
+        const pos = marker.pos;
+        if (sprShockwave > 0) {
+          reze.fx.beamCylinder(pos, 95, sprShockwave, { lifeTenths: 10, width: 16, color, brightness: 230 });
+        }
+        const top = { x: pos.x, y: pos.y, z: pos.z + 140 };
+        if (sprLaser > 0) {
+          reze.fx.beamPoints(pos, top, sprLaser, 10, 6, color, 230);
+        }
+        if (sprGlow > 0) {
+          reze.fx.tempSprite(top, sprGlow, 10, 220);
+        }
+      }
+    }
+
+    // 3. Defend countdown 10s/5s milestone callouts (AMXX :321-338)
+    const lid = director.getLeader();
+    if (lid > 0 && director.getDefendState().active) {
+      const lp = reze.players.byId(lid);
+      if (lp && lp.alive && core.isHuman(lid)) {
+        const secsLeft = Math.ceil(director.getDefendState().remaining);
+        if ((secsLeft === 10 || secsLeft === 5) && secsLeft !== lastDefendCalloutSec) {
+          lastDefendCalloutSec = secsLeft;
+          const label = director.getDefendState().label || "DEFEND";
+          reze.hud.chat(
+            0,
+            `^4[LEADER ${lp.name}]^1 ^3${label}^1: ^4${secsLeft} seconds^1 remaining — prepare to move!`
+          );
+        }
+      }
+    }
+  });
+
+  // Server console command (actorId 0 = server, always allowed)
+  reze.registerCommand("reze_setleader", (args) => cmdSetLeader(0, args));
 
   reze.on("client_command", (ev) => {
     const cmd = String(ev.command || "").toLowerCase();
     const id = ev.player.id;
+
+    // In-game admin path (AMXX concmd ADMIN_SLAY)
+    if (cmd === "reze_setleader") {
+      ev.cancel();
+      cmdSetLeader(id, String(ev.args || "").trim().split(/\s+/));
+      return;
+    }
+    if (cmd === "reze_leader") {
+      ev.cancel();
+      handleLeaderInfo(id);
+      return;
+    }
+    if (cmd === "reze_voteleader") {
+      ev.cancel();
+      openVoteLeaderMenu(id);
+      return;
+    }
+    if (cmd === "reze_mark") {
+      ev.cancel();
+      const arg = String(ev.args || "").trim().split(/\s+/)[0]?.toLowerCase() || "defend";
+      placeMarker(id, arg === "fallback" || arg === "back" ? "fallback" : arg === "follow" ? "follow" : "defend", true);
+      return;
+    }
+
+    // Radio shortcuts for the Leader (AMXX :93-96, 565-583) — NOT cancelled (PLUGIN_CONTINUE)
+    if (cmd === "holdpos") {
+      if (director.getLeader() === id) placeMarker(id, "defend", true);
+      return;
+    }
+    if (cmd === "fallback") {
+      if (director.getLeader() === id) placeMarker(id, "fallback", true);
+      return;
+    }
+    if (cmd === "followme") {
+      if (director.getLeader() === id) placeMarker(id, "follow", false);
+      return;
+    }
 
     if (cmd === "say" || cmd === "say_team") {
       const raw = String(ev.args || "").trim().replace(/^"|"$/g, "").trim();
@@ -252,23 +514,28 @@ export function initLeader() {
         openVoteLeaderMenu(id);
       } else if (sub === "leader") {
         ev.cancel();
-        const lid = director.getLeader();
-        if (lid === id) {
-          openLeaderMenu(id);
-        } else if (lid > 0) {
-          const lp = reze.players.byId(lid);
-          ev.player.chat(`^4[ReZE]^1 Current Human Leader: ^4${lp ? lp.name : "None"}^1. Type ^3/vl^1 to vote.`);
-        } else {
-          openVoteLeaderMenu(id);
-        }
+        handleLeaderInfo(id);
       } else if (sub === "lmenu") {
         ev.cancel();
         openLeaderMenu(id);
       } else if (sub === "mark") {
         ev.cancel();
         const kind = arg === "fallback" || arg === "back" ? "fallback" : arg === "follow" ? "follow" : "defend";
-        placeMarker(id, kind);
+        placeMarker(id, kind, true); // AMXX /mark places at aim point
       }
     }
   });
+}
+
+function handleLeaderInfo(id) {
+  const lid = director.getLeader();
+  const p = reze.players.byId(id);
+  if (lid === id) {
+    openLeaderMenu(id);
+  } else if (lid > 0) {
+    const lp = reze.players.byId(lid);
+    if (p) p.chat(`^4[ReZE]^1 Current Human Leader: ^4${lp ? lp.name : "None"}^1. Type ^3/vl^1 to vote.`);
+  } else {
+    if (p) p.chat("^4[ReZE]^1 No Team Leader yet — type ^4/vl^1 to start a vote!");
+  }
 }

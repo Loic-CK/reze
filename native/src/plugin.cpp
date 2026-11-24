@@ -112,6 +112,10 @@ bool Hook_SV_AllowPhysent(IRehldsHook_SV_AllowPhysent* chain, edict_t* check, ed
         const int cliIdx = GetEdictIndexSafe(sv_player);
 
         if (entIdx >= 1 && entIdx <= maxClients && cliIdx >= 1 && cliIdx <= maxClients) {
+            // AMXX parity: semiclip only between ALIVE teammates (is_user_alive checks)
+            if (check->v.deadflag != DEAD_NO || sv_player->v.deadflag != DEAD_NO) {
+                return chain->callNext(check, sv_player);
+            }
             int tEnt = g_SemiclipTeam[entIdx];
             int tCli = g_SemiclipTeam[cliIdx];
 

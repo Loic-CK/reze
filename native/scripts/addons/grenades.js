@@ -20,6 +20,7 @@ import * as shop from "../modules/shop.js";
 const MOD_NAPALM = "napalm_burn";
 const MOD_FROST = "frost_nade";
 const DMG_BURN = 1 << 3;
+const FL_FROZEN = 1 << 12; // 4096
 const RENDER_FX_GLOWSHELL = 19;
 const RENDER_NORMAL = 0;
 const CSW_HEGRENADE = 4;
@@ -188,11 +189,18 @@ function detonateFrost(origin) {
     if (dist > gcfg.frostRadius) continue;
 
     playerFrozen[p.id] = 1;
-    p.velocity = { x: 0, y: 0, z: 0 };
-    classes.addModifier(p.id, getStat("speed"), MOD_FROST, getOp("override"), gcfg.frostSpeed, gcfg.frostDuration, 100);
-    p.setRendering(RENDER_FX_GLOWSHELL, { r: 70, g: 190, b: 255 }, RENDER_NORMAL, 24);
+
+    // AMXX (reze_addon_grenades.sma:536-546): frostSpeed <= 1.0 maps to a full freeze override of 1.0
+    const speedOverride = gcfg.frostSpeed <= 1.0 ? 1.0 : gcfg.frostSpeed;
+    classes.addModifier(p.id, getStat("speed"), MOD_FROST, getOp("override"), speedOverride, gcfg.frostDuration, 100);
+
+    // Stop horizontal momentum cleanly: keep 10% of horizontal velocity (AMXX :548-553)
+    const vel = p.velocity;
+    p.velocity = { x: vel.x * 0.1, y: vel.y * 0.1, z: vel.z };
+
+    p.setRendering(RENDER_FX_GLOWSHELL, { r: 60, g: 190, b: 255 }, RENDER_NORMAL, 24);
     if (!p.bot) {
-      p.screenFade({ duration: 0.5, hold: gcfg.frostDuration, flags: 0, r: 60, g: 180, b: 255, alpha: 110 });
+      p.screenFade({ duration: 0.5, hold: gcfg.frostDuration, flags: 0, r: 40, g: 160, b: 255, alpha: 110 });
     }
   }
 }
@@ -218,12 +226,25 @@ function detonateInfectBomb(ownerId, origin) {
   reze.fx.dlight(origin, 28, { r: 40, g: 255, b: 40 }, 12, 20);
   reze.sound.emit(0, 0, 0, SND_INFECT, 0.9, 0.8, 0, 100);
 
+  let infected = 0;
   for (const p of reze.players.alive()) {
     if (!core.isHuman(p.id)) continue;
+    // AMXX skips grace-protected humans (reze_addon_grenades.sma:700-703)
+    if (combat.hasGrace(p.id)) continue;
     const dist = reze.vec.distance(origin, p.origin);
     if (dist > gcfg.infectRadius) continue;
 
-    core.infect(p.id, ownerId, core.InfectReason.GRENADE, false, false);
+    if (core.infect(p.id, ownerId, core.InfectReason.GRENADE, false, false)) {
+      infected += 1;
+    }
+  }
+
+  // AMXX attacker chat "infected N human(s)" (reze_addon_grenades.sma:713-716)
+  if (infected > 0 && ownerId > 0) {
+    const atk = reze.players.byId(ownerId);
+    if (atk && atk.connected && !atk.bot) {
+      atk.chat(`^4[ReZE]^1 Your Infection Bomb infected ^3${infected}^1 human(s)!`);
+    }
   }
 }
 
@@ -241,24 +262,42 @@ function detonateJumpBomb(origin) {
 
   for (const p of reze.players.alive()) {
     if (!core.isZombie(p.id)) continue;
+    // AMXX skips FL_FROZEN zombies (reze_addon_grenades.sma:740-743)
+    if ((p.flags & FL_FROZEN) !== 0) continue;
+
     const pos = p.origin;
     const dist = reze.vec.distance(origin, pos);
     if (dist > gcfg.jumpBombRadius) continue;
 
-    const falloff = Math.max(0.35, 1.0 - dist / gcfg.jumpBombRadius);
-    let dir = reze.vec.sub(pos, origin);
-    const len2d = reze.vec.length2D(dir);
-    if (len2d > 1.0) {
-      dir = { x: dir.x / len2d, y: dir.y / len2d, z: 0 };
+    let dir = { x: pos.x - origin.x, y: pos.y - origin.y, z: 0 };
+    const horizLen = reze.vec.length2D(dir);
+
+    if (horizLen < 12.0) {
+      // Thrown directly at feet: push along the player's horizontal look direction (AMXX :756-763)
+      const yawRad = (p.viewAngles.y * Math.PI) / 180.0;
+      dir = { x: Math.cos(yawRad), y: Math.sin(yawRad), z: 0 };
     } else {
-      dir = { x: 0, y: 0, z: 0 };
+      dir = { x: dir.x / horizLen, y: dir.y / horizLen, z: 0 };
     }
 
+    // AMXX falloff: 1 - 0.30 * clamp(d/r, 0, 1)  => min 0.70 (reze_addon_grenades.sma:766-767)
+    const falloff = 1.0 - 0.3 * Math.min(1.0, Math.max(0.0, dist / gcfg.jumpBombRadius));
+    const boost = gcfg.jumpBombPushVel * falloff;
+
     const vel = p.velocity;
+    let nx = vel.x + dir.x * boost;
+    let ny = vel.y + dir.y * boost;
+    // Clamp horizontal speed to 680 to prevent wall clipping (AMXX :769-775)
+    const newHoriz = Math.hypot(nx, ny);
+    if (newHoriz > 680.0) {
+      nx = (nx / newHoriz) * 680.0;
+      ny = (ny / newHoriz) * 680.0;
+    }
+
     p.velocity = {
-      x: vel.x + dir.x * gcfg.jumpBombPushVel * falloff,
-      y: vel.y + dir.y * gcfg.jumpBombPushVel * falloff,
-      z: Math.max(vel.z, 0) + gcfg.jumpBombUpVel * falloff,
+      x: nx,
+      y: ny,
+      z: Math.max(vel.z, 0.0) + gcfg.jumpBombUpVel * falloff,
     };
   }
 }
@@ -365,11 +404,43 @@ function registerGrenadesAndShop() {
     onBuy: (id) => {
       const p = reze.players.byId(id);
       if (!p || !p.alive) return;
-      combat.setPlayerGrenade(id, reze.GrenadeSlot.HE, "infect_bomb");
-      p.giveItem("weapon_hegrenade", reze.GiveType.Append);
-      const heId = reze.entities.getWeaponIdByName("weapon_hegrenade") || CSW_HEGRENADE;
-      p.setBpAmmo(heId, Math.max(1, p.getBpAmmo(heId)));
-      p.chat("^4[ReZE]^1 Purchased ^3Infection Bomb^1 (HE slot)!");
+      combat.giveGrenade(id, "infect_bomb", 1);
+      p.chat("^4[ReZE]^1 You received an ^3Infection Bomb^1! Throw it at humans.");
+    },
+  });
+
+  // AMXX human shop grenades (reze_addon_grenades.sma:200-216, 360-372)
+  shop.registerItem({
+    key: "napalm_grenade",
+    name: "Napalm Grenade",
+    desc: "Ignites & slows zombies on detonation",
+    cost: 10,
+    team: "human",
+    category: "weapon",
+    cooldown: 10.0,
+    limitPerRound: 3,
+    aliases: ["napalm"],
+    onBuy: (id) => {
+      combat.giveGrenade(id, "napalm", 1);
+      const p = reze.players.byId(id);
+      if (p) p.chat("^4[ReZE]^1 You received a ^4Napalm Grenade^1!");
+    },
+  });
+
+  shop.registerItem({
+    key: "frost_grenade",
+    name: "Frost Grenade",
+    desc: "Freezes zombies in an icy blast",
+    cost: 12,
+    team: "human",
+    category: "weapon",
+    cooldown: 10.0,
+    limitPerRound: 3,
+    aliases: ["frost"],
+    onBuy: (id) => {
+      combat.giveGrenade(id, "frost", 1);
+      const p = reze.players.byId(id);
+      if (p) p.chat("^4[ReZE]^1 You received a ^3Frost Grenade^1!");
     },
   });
 }
@@ -433,6 +504,10 @@ export function initGrenades() {
       const p = reze.players.byId(ev.id);
       if (p && p.connected) {
         p.setRendering(0, { r: 255, g: 255, b: 255 }, RENDER_NORMAL, 255);
+        // AMXX plays the frost shatter sound on unfreeze (reze_addon_grenades.sma:345-360)
+        if (!p.bot) {
+          reze.sound.emit(p.id, 0, 3, SND_FROST, 0.9, 0.8, 0, 100);
+        }
       }
     }
   });

@@ -67,9 +67,12 @@ export const WinReason = Object.freeze({
   DRAW: 5,
 });
 
-// Engine constants (GoldSrc const.h: FL_FROZEN = 1 << 12 = 4096)
+// Engine constants (GoldSrc const.h: FL_FROZEN = 1 << 12 = 4096, FL_DUCKING = 1 << 14 = 16384)
 const FL_FROZEN = 1 << 12;
+const FL_DUCKING = 1 << 14;
 const ITEM_TYPE_BUYING = 0;
+const MAX_MAP_SPAWNS = 64;
+const MENU_CHOOSE_CT = 2; // ReGameDLL MenuChooseTeam: MenuChoose_T=1, MenuChoose_CT=2
 
 // ReGameDLL VGUI menu IDs (`cdll_dll.h`)
 const VGUI_MENU_TEAM = 2;
@@ -173,6 +176,7 @@ const firstZmFreezeUntil = new Float64Array(33);
 const frozenByCore = new Uint8Array(33);
 const roundSpawnOrigin = new Array(33).fill(null);
 const roundSpawnAngles = new Array(33).fill(null);
+const pendingAutoJoin = new Uint8Array(33);
 
 // Cached counts
 let countsCache = {
@@ -240,13 +244,21 @@ function refreshCoreConfig() {
     Number(cfg.get("round.freeze_until_seconds", cfg.get("core.freeze_until_seconds", 10)))
   );
   settings.roundEndDelay = Math.max(1, Number(cfg.get("core.round_end_delay", 5.0)));
-  settings.firstZombieRatio = Number(cfg.get("core.first_zombie_ratio", 0.2));
-  settings.firstZombieMin = Math.max(1, Number(cfg.get("core.first_zombie_min", 1)));
-  settings.firstZombieMax = Math.max(settings.firstZombieMin, Number(cfg.get("core.first_zombie_max", 5)));
-  settings.defaultHumanHp = Number(cfg.get("core.default_human_hp", 100.0));
+  // Clamped exactly like AMXX LoadConfig (reze_core.sma:2190-2198); modes.classic.* keys
+  // from the rounds addon act as an override layer (reze_addon_rounds.sma:98-100)
+  settings.firstZombieRatio = Math.min(
+    0.8,
+    Math.max(0.05, Number(cfg.get("modes.classic.first_zombie_ratio", cfg.get("core.first_zombie_ratio", 0.2))))
+  );
+  settings.firstZombieMin = Math.max(1, Number(cfg.get("modes.classic.min_first", cfg.get("core.first_zombie_min", 1))));
+  settings.firstZombieMax = Math.max(
+    settings.firstZombieMin,
+    Number(cfg.get("modes.classic.max_first", cfg.get("core.first_zombie_max", 5)))
+  );
+  settings.defaultHumanHp = Math.max(1.0, Number(cfg.get("core.default_human_hp", 100.0)));
   settings.defaultHumanArmor = Math.max(0, Number(cfg.get("core.default_human_armor", 0)));
-  settings.defaultZombieHp = Number(cfg.get("core.default_zombie_hp", 20000.0));
-  settings.defaultFirstZombieHp = Number(cfg.get("core.default_first_zombie_hp", 20000.0));
+  settings.defaultZombieHp = Math.max(100.0, Number(cfg.get("core.default_zombie_hp", 20000.0)));
+  settings.defaultFirstZombieHp = Math.max(100.0, Number(cfg.get("core.default_first_zombie_hp", 20000.0)));
   settings.countdownSounds = Boolean(cfg.get("core.countdown_sounds", true));
   settings.autoJoinTeam = Boolean(cfg.get("core.auto_join_team", true));
   settings.blockTeamChange = Boolean(cfg.get("core.block_team_change", true));
@@ -266,12 +278,17 @@ function refreshCoreConfig() {
 }
 
 function applyTeamPolicyCvars() {
+  // Parity with AMXX ApplyTeamJoinCvars (reze_core.sma:2222-2245): the else-branch
+  // restores vanilla auto-join behavior when core.auto_join_team is disabled.
   if (settings.autoJoinTeam) {
     reze.server.setCvarFloat("mp_auto_join_team", 1);
     reze.server.setCvarString("humans_join_team", "CT");
+    reze.server.setCvarFloat("mp_limitteams", 0);
+    reze.server.setCvarFloat("mp_autoteambalance", 0);
+  } else {
+    reze.server.setCvarFloat("mp_auto_join_team", 0);
+    reze.server.setCvarString("humans_join_team", "any");
   }
-  reze.server.setCvarFloat("mp_limitteams", 0);
-  reze.server.setCvarFloat("mp_autoteambalance", 0);
   if (settings.disableCsBuyzone) {
     reze.server.setCvarFloat("mp_buytime", 0);
   }
@@ -292,6 +309,20 @@ function precacheCoreSounds() {
   }
 }
 
+function parseAnglesProp(ent) {
+  // BSP entity props hold the raw "angles"/"angle" key (e.g. "0 90 0"); AMXX reads real entity angles
+  const raw = (ent.props && (ent.props.angles || ent.props.angle)) || "";
+  const parts = String(raw).trim().split(/\s+/).map(Number);
+  if (parts.length >= 3 && parts.every((n) => Number.isFinite(n))) {
+    return { x: parts[0], y: parts[1], z: parts[2] };
+  }
+  const single = Number(raw);
+  if (Number.isFinite(single) && String(raw).trim() !== "") {
+    return { x: 0, y: single, z: 0 };
+  }
+  return { x: 0, y: 0, z: 0 };
+}
+
 function cacheMapSpawns() {
   cachedMapSpawns = [];
   spawnCursor = 0;
@@ -300,14 +331,17 @@ function cacheMapSpawns() {
   const bspData = reze.bsp.getMapData();
   if (bspData && bspData.valid && Array.isArray(bspData.entities)) {
     for (const ent of bspData.entities) {
+      if (cachedMapSpawns.length >= MAX_MAP_SPAWNS) break; // AMXX MAX_MAP_SPAWNS = 64 cap
       if (ent.classname === "info_player_start" || ent.classname === "info_player_deathmatch") {
-        cachedMapSpawns.push({ origin: { ...ent.origin }, angles: { x: 0, y: 0, z: 0 } });
+        cachedMapSpawns.push({ origin: { ...ent.origin }, angles: parseAnglesProp(ent) });
       }
     }
   }
   if (cachedMapSpawns.length === 0) {
     for (const cls of ["info_player_start", "info_player_deathmatch"]) {
+      if (cachedMapSpawns.length >= MAX_MAP_SPAWNS) break;
       for (const ent of reze.entities.findByClass(cls)) {
+        if (cachedMapSpawns.length >= MAX_MAP_SPAWNS) break;
         cachedMapSpawns.push({ origin: { ...ent.origin }, angles: { x: 0, y: 0, z: 0 } });
       }
     }
@@ -325,6 +359,7 @@ function resetPlayerSlot(id) {
   frozenByCore[id] = 0;
   roundSpawnOrigin[id] = null;
   roundSpawnAngles[id] = null;
+  pendingAutoJoin[id] = 0;
 }
 
 function setGameState(nextState) {
@@ -372,6 +407,7 @@ function recalcCounts() {
 function freezePlayer(p) {
   if (!p || !p.alive) return;
   p.flags = p.flags | FL_FROZEN;
+  p.velocity = { x: 0, y: 0, z: 0 }; // AMXX FreezePlayer zeroes velocity (reze_core.sma:1583-1584)
   frozenByCore[p.id] = 1;
 }
 
@@ -397,6 +433,7 @@ function clearAllFirstZmFreezes() {
 function applyCountdownHoldPlayer(p, zeroHorizVel) {
   if (!p || !p.alive) return;
   p.maxSpeed = 1.0;
+  p.nextAttack = 1.5; // AMXX attack lock (reze_core.sma:1551): set_member(id, m_flNextAttack, 1.5)
   if (zeroHorizVel) {
     const v = p.velocity;
     p.velocity = { x: 0, y: 0, z: v.z };
@@ -411,6 +448,7 @@ function applyCountdownHoldAll() {
 
 function releaseCountdownHoldAll() {
   for (const p of reze.players.alive()) {
+    p.nextAttack = 0.0; // AMXX ReleaseCountdownHoldAll (reze_core.sma:1569-1570)
     p.resetMaxSpeed();
   }
 }
@@ -424,6 +462,10 @@ function applyHumanDefaults(p) {
   const armorAmt = settings.defaultHumanArmor;
   p.setArmor(armorAmt, armorAmt > 0 ? reze.ArmorType.Kevlar : reze.ArmorType.None);
   p.setNightVision(false, false);
+  // AMXX ApplyHumanDefaults re-gives the knife if missing (reze_core.sma:1360-1364)
+  if (!p.hasItem("weapon_knife")) {
+    p.giveItem("weapon_knife", reze.GiveType.Append);
+  }
 }
 
 function applyZombieEquipment(p, isFirst) {
@@ -458,6 +500,9 @@ function applyFirstZombieSpawnMode(p, silent) {
   }
 
   if (targetOrigin) {
+    // AMXX teleport_spawn (reze_core.sma:1391-1430): clear ducking, fixangle, zero velocity, restore real angles
+    p.flags = p.flags & ~FL_DUCKING;
+    p.setFixangle(1);
     p.velocity = { x: 0, y: 0, z: 0 };
     p.origin = targetOrigin;
     if (targetAngles) {
@@ -717,6 +762,13 @@ export function getRole(id) {
 export function setRole(id, role) {
   if (id < 1 || id > 32) return false;
   playerRole[id] = role;
+  // AMXX Native_SetPlayerRole (reze_core.sma:1990-2022): sync logical team from role + recalc counts
+  if (role === Role.HUMAN || role === Role.HERO) {
+    playerTeam[id] = Team.HUMAN;
+  } else if (role === Role.ZOMBIE || role === Role.FIRST_ZOMBIE || role === Role.BOSS) {
+    playerTeam[id] = Team.ZOMBIE;
+  }
+  recalcCounts();
   return true;
 }
 
@@ -834,6 +886,7 @@ export function humanize(id, reason = HumanReason.API, silent = false) {
 
   playerTeam[id] = Team.HUMAN;
   playerRole[id] = Role.HUMAN;
+  infectTime[id] = 0; // AMXX HumanizePlayerInternal (reze_core.sma:1204)
 
   if (p.team !== reze.CsTeam.CT) {
     p.setTeam(reze.CsTeam.CT, true, false);
@@ -847,6 +900,11 @@ export function humanize(id, reason = HumanReason.API, silent = false) {
 
   recalcCounts();
   emit("humanize_post", { id, reason, silent });
+
+  // AMXX (reze_core.sma:1230-1234): all zombies eliminated with respawn disabled -> humans win
+  if (gameState === State.ACTIVE && !roundEnded && countsCache.aliveZombies === 0 && !isCurrentModeRespawnAllowed()) {
+    endRound(WinReason.HUMANS_ELIMINATED_ZM);
+  }
   return true;
 }
 
@@ -855,6 +913,16 @@ export function respawn(id, asZombie = true) {
   if (!p || !p.connected) return false;
   const target = asZombie ? Team.ZOMBIE : Team.HUMAN;
   pendingRespawnTeam[id] = target;
+  // AMXX RespawnPlayerInternal (reze_core.sma:1238-1268): set team+role immediately, before rg_round_respawn
+  playerTeam[id] = target;
+  if (target === Team.ZOMBIE) {
+    if (playerRole[id] !== Role.FIRST_ZOMBIE && playerRole[id] !== Role.BOSS) {
+      playerRole[id] = Role.ZOMBIE;
+    }
+  } else if (playerRole[id] !== Role.HERO) {
+    playerRole[id] = Role.HUMAN;
+  }
+  recalcCounts();
   const targetCs = target === Team.ZOMBIE ? reze.CsTeam.Terrorist : reze.CsTeam.CT;
   if (p.team !== targetCs) {
     p.setTeam(targetCs, true, false);
@@ -887,6 +955,37 @@ export function registerMode(spec) {
 
 export function getModes() {
   return modes.slice();
+}
+
+// AMXX reze_core.inc mode query natives (reze_core.sma:1948-2110)
+export function findMode(keyOrId) {
+  if (typeof keyOrId === "number") {
+    return keyOrId >= 0 && keyOrId < modes.length ? keyOrId : -1;
+  }
+  const key = String(keyOrId || "").toLowerCase();
+  return modeByKey.has(key) ? modeByKey.get(key) : -1;
+}
+
+export function getModeCount() {
+  return modes.length;
+}
+
+export function getModeKey(modeId) {
+  return modeId >= 0 && modeId < modes.length ? modes[modeId].key : "";
+}
+
+export function getModeName(modeId) {
+  return modeId >= 0 && modeId < modes.length ? modes[modeId].name : "";
+}
+
+export function isModeRespawnAllowed(modeId) {
+  if (modeId < 0 || modeId >= modes.length) return isCurrentModeRespawnAllowed();
+  return modes[modeId].allowRespawn !== false;
+}
+
+export function isModeShopAllowed(modeId) {
+  if (modeId < 0 || modeId >= modes.length) return true;
+  return modes[modeId].allowShop !== false;
 }
 
 export function getCurrentMode() {
@@ -936,7 +1035,15 @@ export function endRound(winnerOrReason, reasonOverride = null, delayOverride = 
   let winStatus = reze.WinStatus.Draw;
   let scenEv = ROUND_END_DRAW;
   let banner = "#Round_Draw";
-  if (reason === WinReason.HUMANS_ESCAPED || reason === WinReason.HUMANS_SURVIVED || reason === WinReason.HUMANS_ELIMINATED_ZM) {
+  if (reason === WinReason.HUMANS_ESCAPED) {
+    winStatus = reze.WinStatus.CTs;
+    scenEv = ROUND_CTS_WIN;
+    banner = "#CTs_Win";
+  } else if (reason === WinReason.HUMANS_SURVIVED) {
+    winStatus = reze.WinStatus.CTs;
+    scenEv = ROUND_CTS_WIN;
+    banner = "#CTs_Win";
+  } else if (reason === WinReason.HUMANS_ELIMINATED_ZM) {
     winStatus = reze.WinStatus.CTs;
     scenEv = ROUND_CTS_WIN;
     banner = "#CTs_Win";
@@ -945,18 +1052,27 @@ export function endRound(winnerOrReason, reasonOverride = null, delayOverride = 
     scenEv = ROUND_TERRORISTS_WIN;
     banner = "#Terrorists_Win";
   }
+  // Distinct banner text per reason (AMXX EndRoundInternal reze_core.sma:1281-1324)
+  const bannerText =
+    reason === WinReason.HUMANS_ESCAPED ? "Humans Escaped!" :
+    reason === WinReason.HUMANS_SURVIVED ? "Humans Survived!" :
+    reason === WinReason.HUMANS_ELIMINATED_ZM ? "All Zombies Eliminated!" :
+    reason === WinReason.ZOMBIES_INFECTED_ALL ? "Zombies Infected All Humans!" :
+    "Round Draw";
 
   const delay = delayOverride !== null ? Number(delayOverride) : settings.roundEndDelay;
 
   roundEnded = true;
   endingByCore = true;
+  stateEndTime = 0; // AMXX EndRoundInternal (reze_core.sma:1277)
+  clearAllFirstZmFreezes(); // AMXX (reze_core.sma:1278)
   setGameState(State.ROUND_END);
   playWinAudio(reason);
 
-  reze.server.endRound(winStatus, scenEv, delay, banner, "");
-  endingByCore = false;
-
+  // AMXX fires reze_fw_round_end BEFORE rg_round_end (reze_core.sma:1327-1331)
   emit("round_end", { reason, modeId: currentModeId, mode: getCurrentMode() });
+  reze.server.endRound(winStatus, scenEv, delay, bannerText, "");
+  endingByCore = false;
   return true;
 }
 
@@ -1105,6 +1221,8 @@ export function initCore() {
 
     if (isRoundExpireEvent(ev.scenarioEvent)) {
       if (gameState === State.ACTIVE && !roundEnded) {
+        // AMXX RG_RoundEnd_Pre (reze_core.sma:525-535): engine-terminated round uses core.round_end_delay
+        ev.delay = settings.roundEndDelay;
         const reason = countsCache.aliveHumans > 0 ? WinReason.HUMANS_SURVIVED : WinReason.ZOMBIES_INFECTED_ALL;
         roundEnded = true;
         setGameState(State.ROUND_END);
@@ -1269,17 +1387,36 @@ export function initCore() {
       return;
     }
     if (ev.player && ev.player.bot) return;
-    if (settings.autoJoinTeam && (ev.menuId === VGUI_MENU_TEAM || ev.menuId === VGUI_MENU_CLASS_T || ev.menuId === VGUI_MENU_CLASS_CT)) {
+    const onTeam = ev.player.team === reze.CsTeam.CT || ev.player.team === reze.CsTeam.Terrorist;
+    const isTeamOrClassMenu =
+      ev.menuId === VGUI_MENU_TEAM || ev.menuId === VGUI_MENU_CLASS_T || ev.menuId === VGUI_MENU_CLASS_CT;
+    // AMXX RG_ShowVGUIMenu_Pre (reze_core.sma:2260-2304): on-team blockTeamChange forces Menu_OFF
+    if (onTeam && settings.blockTeamChange && isTeamOrClassMenu) {
+      ev.menuId = 0; // Menu_OFF
       ev.cancel();
+      return;
+    }
+    if (settings.autoJoinTeam && isTeamOrClassMenu) {
+      ev.cancel();
+      // AMXX sets g_bPendingAutoJoin (reze_core.sma:2295-2299); drained on next 10Hz tick
+      if (!onTeam) pendingAutoJoin[ev.player.id] = 1;
     }
   });
 
   reze.on("choose_team", (ev) => {
-    if (!settings.blockTeamChange) return;
     if (ev.player && ev.player.bot) return;
     const t = ev.player.team;
-    if (t === reze.CsTeam.CT || t === reze.CsTeam.Terrorist) {
-      ev.cancel();
+    const onTeam = t === reze.CsTeam.CT || t === reze.CsTeam.Terrorist;
+    if (onTeam) {
+      if (settings.blockTeamChange) ev.cancel();
+      return;
+    }
+    // AMXX RG_HandleMenu_ChooseTeam_Pre (reze_core.sma:2325-2329): force CT slot when auto-joining
+    if (settings.autoJoinTeam && ev.slot !== MENU_CHOOSE_CT) {
+      ev.slot = MENU_CHOOSE_CT;
+    }
+    if (settings.autoJoinTeam) {
+      pendingAutoJoin[ev.player.id] = 1;
     }
   });
 
@@ -1319,11 +1456,26 @@ export function initCore() {
         return;
       }
     }
+
+    // AMXX ClCmd_ChooseTeam (reze_core.sma:2343-2350): queue pending auto-join to CT
+    if (settings.autoJoinTeam && cmd === "chooseteam" && p.team !== reze.CsTeam.CT && p.team !== reze.CsTeam.Terrorist) {
+      pendingAutoJoin[p.id] = 1;
+    }
   });
 
   // Consolidated 10Hz & 1Hz ticks
   reze.on("tick_10hz", (now) => {
+    const perfTok = reze.perf.begin("core.tick_10hz");
     for (let id = 1; id <= 32; id++) {
+      // AMXX Task_CoreTick pending auto-join (reze_core.sma:769-783): force-join CT
+      if (pendingAutoJoin[id]) {
+        pendingAutoJoin[id] = 0;
+        const pj = reze.players.byId(id);
+        if (pj && pj.connected && pj.team !== reze.CsTeam.CT && pj.team !== reze.CsTeam.Terrorist) {
+          pj.setTeam(reze.CsTeam.CT, true, false);
+        }
+      }
+
       if (firstZmFreezeUntil[id] > 0 && now >= firstZmFreezeUntil[id]) {
         firstZmFreezeUntil[id] = 0;
         const p = reze.players.byId(id);
@@ -1353,11 +1505,32 @@ export function initCore() {
         applyCountdownHoldPlayer(p, false);
       }
     }
+    reze.perf.end(perfTok);
   });
 
   reze.on("tick_1hz", (now) => {
+    const perfTok = reze.perf.begin("core.tick_1hz");
     updateStateMachine1Hz(now);
     emit("tick_1hz", { gameTime: now });
+    reze.perf.end(perfTok);
+  });
+
+  // AMXX `reze_perf [reset]` console command (reze_core.sma:1755-1792, ADMIN_RCON)
+  reze.registerCommand("reze_perf", (args) => {
+    const snap = reze.perf.snapshot();
+    const keys = Object.keys(snap);
+    reze.server.print("================ ReZE Core Micro-Profiler ================");
+    if (keys.length === 0) {
+      reze.server.print("  (no samples yet)");
+    }
+    for (const key of keys.sort()) {
+      const m = snap[key];
+      reze.server.print(
+        `  ${key.padEnd(28)} calls=${String(m.calls).padEnd(6)} avg=${m.avgMs.toFixed(3)}ms  max=${m.maxMs.toFixed(3)}ms`
+      );
+    }
+    reze.server.print(`  (argument 'reset' is a no-op in native; labels sampled via reze.perf)`);
+    reze.server.print("==========================================================");
   });
 
   reze.server.log(`[ReZE Core] Native JS Core initialized (config rev ${cfg.getRevision()}).`);

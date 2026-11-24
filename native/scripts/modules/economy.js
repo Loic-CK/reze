@@ -13,27 +13,42 @@ import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 
-const STORAGE_NS = "economy";
+let storageNs = "reze_economy"; // economy.vault_name (AMXX reze_economy.sma:160)
 
 let initialized = false;
 
 // Cached economy config
 let currencyName = "Ammo Points";
-let startingCredits = 20;
+let startingCredits = 25; // AMXX default (reze_economy.sma:162)
 let maxCredits = 100000;
 let saveEnabled = true;
 let notifyRewards = true;
 
-// Credit reward config
+// Credit reward config (AMXX defaults, reze_economy.sma:168-175)
 let damageThreshold = 500;
 let rewardDamage = 2;
-let rewardInfect = 4;
-let rewardKill = 5;
-let rewardAssist = 2;
+let rewardInfect = 5;
+let rewardKill = 8;
+let rewardAssist = 3;
 let rewardEscape = 15;
 let rewardSurvive = 10;
-let rewardTrigger = 3;
+let rewardTrigger = 5;
 let rewardBossKill = 25;
+
+// AMXX GetCreditReasonLabel mapping (reze_economy.sma:724-742)
+const CREDIT_REASON_LABELS = {
+  damage: "Damage",
+  infect: "Infection",
+  kill: "Kill",
+  assist: "Assist",
+  escape: "Escape",
+  trigger: "Trigger",
+  survive: "Survival",
+  purchase: "Purchase",
+  admin: "Admin",
+  boss_kill: "Kill",
+  api: "Bonus",
+};
 
 // XP & Level config
 let xpDamageThreshold = 250;
@@ -99,7 +114,8 @@ function calcLevelFromXp(xp) {
 
 function loadEconomyConfig() {
   currencyName = String(cfg.get("economy.currency_name", "Ammo Points"));
-  startingCredits = Math.max(0, Math.floor(Number(cfg.get("economy.starting_credits", 20))));
+  storageNs = String(cfg.get("economy.vault_name", "reze_economy")) || "reze_economy";
+  startingCredits = Math.max(0, Math.floor(Number(cfg.get("economy.starting_credits", 25))));
   maxCredits = Math.max(0, Math.floor(Number(cfg.get("economy.max_credits", 100000))));
   saveEnabled = Boolean(cfg.get("economy.save_enabled", true));
   notifyRewards = Boolean(cfg.get("economy.notify_rewards", true));
@@ -112,12 +128,12 @@ function loadEconomyConfig() {
     0,
     Math.floor(Number(cfg.get("economy.rewards.damage_credits", cfg.get("economy.rewards.damage", 2))))
   );
-  rewardInfect = Math.max(0, Math.floor(Number(cfg.get("economy.rewards.infect", 4))));
-  rewardKill = Math.max(0, Math.floor(Number(cfg.get("economy.rewards.kill", 5))));
-  rewardAssist = Math.max(0, Math.floor(Number(cfg.get("economy.rewards.assist", 2))));
+  rewardInfect = Math.max(0, Math.floor(Number(cfg.get("economy.rewards.infect", 5))));
+  rewardKill = Math.max(0, Math.floor(Number(cfg.get("economy.rewards.kill", 8))));
+  rewardAssist = Math.max(0, Math.floor(Number(cfg.get("economy.rewards.assist", 3))));
   rewardEscape = Math.max(0, Math.floor(Number(cfg.get("economy.rewards.escape", 15))));
   rewardSurvive = Math.max(0, Math.floor(Number(cfg.get("economy.rewards.survive", 10))));
-  rewardTrigger = Math.max(0, Math.floor(Number(cfg.get("economy.rewards.trigger", 3))));
+  rewardTrigger = Math.max(0, Math.floor(Number(cfg.get("economy.rewards.trigger", 5))));
   rewardBossKill = Math.max(0, Math.floor(Number(cfg.get("economy.rewards.boss_kill", 25))));
 
   xpDamageThreshold = Math.max(0, Number(cfg.get("economy.xp.damage_threshold", 250)));
@@ -159,14 +175,34 @@ function ensureRecord(id) {
   records.set(id, rec);
 
   if (!isBot && saveEnabled && isValidPersistAuthId(authId)) {
-    const saved = reze.storage.load(STORAGE_NS, authId);
-    if (saved && typeof saved === "object") {
-      if (typeof saved.credits === "number" && Number.isFinite(saved.credits)) {
-        rec.credits = Math.max(0, Math.min(maxCredits, Math.floor(saved.credits)));
-      }
-      if (typeof saved.xp === "number" && Number.isFinite(saved.xp)) {
-        rec.xp = Math.max(0, Math.floor(saved.xp));
+    // Pluggable storage: AMXX reze_fw_econ_load_pre (reze_economy.sma:335) — cancel to override
+    const loadEv = {
+      playerId: id,
+      authId,
+      credits: null,
+      xp: null,
+      cancelled: false,
+      cancel() {
+        this.cancelled = true;
+      },
+    };
+    core.emit("econ_load_pre", loadEv);
+    if (loadEv.cancelled && typeof loadEv.credits === "number") {
+      rec.credits = Math.max(0, Math.min(maxCredits, Math.floor(loadEv.credits)));
+      if (typeof loadEv.xp === "number" && Number.isFinite(loadEv.xp)) {
+        rec.xp = Math.max(0, Math.floor(loadEv.xp));
         rec.level = calcLevelFromXp(rec.xp);
+      }
+    } else if (!loadEv.cancelled) {
+      const saved = reze.storage.load(storageNs, authId);
+      if (saved && typeof saved === "object") {
+        if (typeof saved.credits === "number" && Number.isFinite(saved.credits)) {
+          rec.credits = Math.max(0, Math.min(maxCredits, Math.floor(saved.credits)));
+        }
+        if (typeof saved.xp === "number" && Number.isFinite(saved.xp)) {
+          rec.xp = Math.max(0, Math.floor(saved.xp));
+          rec.level = calcLevelFromXp(rec.xp);
+        }
       }
     }
   }
@@ -179,11 +215,30 @@ function savePlayer(id) {
   if (!rec || rec.isBot || !rec.loaded || !rec.dirty || !saveEnabled) return false;
   if (!isValidPersistAuthId(rec.authId)) return false;
 
-  const ok = reze.storage.save(STORAGE_NS, rec.authId, {
+  // Pluggable storage: AMXX reze_fw_econ_save_pre (reze_economy.sma:372-375) — cancel to override
+  const saveEv = {
+    playerId: id,
+    authId: rec.authId,
     credits: rec.credits,
     xp: rec.xp,
     level: rec.level,
-  });
+    cancelled: false,
+    cancel() {
+      this.cancelled = true;
+    },
+  };
+  core.emit("econ_save_pre", saveEv);
+
+  let ok = true;
+  if (saveEv.cancelled) {
+    ok = true; // an external storage backend handled it
+  } else {
+    ok = reze.storage.save(storageNs, rec.authId, {
+      credits: saveEv.credits,
+      xp: saveEv.xp,
+      level: saveEv.level,
+    });
+  }
   if (ok) {
     rec.dirty = false;
   }
@@ -210,7 +265,9 @@ export function getCredits(id) {
 }
 
 export function canAfford(id, cost) {
-  if (cost <= 0) return true;
+  // AMXX CanAffordInternal (reze_economy.sma:788-797): cost < 0 -> false, cost == 0 -> true
+  if (cost < 0) return false;
+  if (cost === 0) return true;
   return getCredits(id) >= cost;
 }
 
@@ -245,10 +302,16 @@ export function addCredits(id, amount, reason = "api", notify = false) {
     });
   }
 
-  if (notify && notifyRewards && ev.delta > 0) {
+  // AMXX notifies BOTH signs with mapped reason labels (reze_economy.sma:670-687)
+  if (notify && notifyRewards && ev.delta !== 0) {
     const p = reze.players.byId(id);
     if (p && p.connected && !p.bot) {
-      p.chat(`^4[ReZE]^1 +^3${ev.delta} ${currencyName}^1 (${reason}) — Total: ^4${nextVal}^1`);
+      const label = CREDIT_REASON_LABELS[reason] || "Bonus";
+      if (ev.delta > 0) {
+        p.chat(`^4[ReZE]^1 +^4${ev.delta}^1 ${currencyName} (${label}) | Balance: ^4${nextVal}^1`);
+      } else {
+        p.chat(`^4[ReZE]^1 ^3${ev.delta}^1 ${currencyName} (${label}) | Balance: ^4${nextVal}^1`);
+      }
     }
   }
 
@@ -257,7 +320,8 @@ export function addCredits(id, amount, reason = "api", notify = false) {
 
 export function takeCredits(id, cost, reason = "purchase") {
   const amt = Math.floor(Number(cost) || 0);
-  if (amt <= 0) return true;
+  if (amt < 0) return false; // AMXX TakeCreditsInternal (reze_economy.sma:690-693)
+  if (amt === 0) return true;
   if (!canAfford(id, amt)) return false;
 
   const rec = ensureRecord(id);
@@ -265,6 +329,33 @@ export function takeCredits(id, cost, reason = "purchase") {
   const after = addCredits(id, -amt, reason, false);
   return after === oldVal - amt;
 }
+
+// AMXX reze_econ_set_credits / reze_econ_is_loaded / reze_econ_save_player / reze_econ_save_all
+export function setCredits(id, amount, reason = "admin") {
+  if (id < 1 || id > reze.server.maxPlayers) return false;
+  const rec = ensureRecord(id);
+  const nextVal = Math.max(0, Math.min(maxCredits, Math.floor(Number(amount) || 0)));
+  const oldVal = rec.credits;
+  if (nextVal === oldVal) return true;
+  rec.credits = nextVal;
+  rec.dirty = true;
+  rec.loaded = true;
+  core.emit("credits_changed", {
+    playerId: id,
+    oldAmount: oldVal,
+    newAmount: nextVal,
+    delta: nextVal - oldVal,
+    reason,
+  });
+  return true;
+}
+
+export function isLoaded(id) {
+  const rec = records.get(id);
+  return Boolean(rec && rec.loaded);
+}
+
+export { savePlayer, saveAllPlayers };
 
 export function getXp(id) {
   if (id < 1 || id > reze.server.maxPlayers) return 0;
@@ -359,6 +450,7 @@ export function initEconomy() {
     for (const rec of records.values()) {
       rec.dmgPool = 0;
       rec.xpDmgPool = 0;
+      rec.lastTriggerReward = 0; // AMXX resets trigger throttle per round (reze_economy.sma:413)
     }
   });
 
@@ -388,16 +480,17 @@ export function initEconomy() {
     }
   });
 
-  // Assist rewards
+  // Assist rewards — AMXX grants CREDITS ONLY, no XP (reze_economy.sma:500-507)
   core.on("assist", (ev) => {
     const assisterId = ev.assister ?? ev.assisterId ?? 0;
     if (!assisterId) return;
     if (rewardAssist > 0) addCredits(assisterId, rewardAssist, "assist", true);
-    if (xpDamage > 0) addXp(assisterId, xpDamage, "assist");
   });
 
-  // Infection rewards
+  // Infection rewards — only CLAW & GRENADE infections pay (reze_economy.sma:459)
   core.on("infect_post", (ev) => {
+    const reason = ev.reason ?? 0;
+    if (reason !== core.InfectReason.CLAW && reason !== core.InfectReason.GRENADE) return;
     const attackerId = ev.attacker ?? ev.attackerId ?? 0;
     const victimId = ev.victim ?? ev.victimId ?? 0;
     if (!attackerId || attackerId === victimId) return;
@@ -405,26 +498,35 @@ export function initEconomy() {
     if (xpInfect > 0) addXp(attackerId, xpInfect, "infect");
   });
 
-  // Kill rewards
+  // Kill rewards — AMXX requires ACTIVE state + different teams (reze_economy.sma:475-488)
   core.on("player_killed_post", (ev) => {
+    if (core.getState() !== core.State.ACTIVE) return;
     const attackerId = ev.attacker ?? ev.attackerId ?? 0;
     const victimId = ev.victim ?? ev.victimId ?? 0;
     if (!attackerId || attackerId === victimId) return;
+    const attTeam = core.getTeam(attackerId);
+    const vicTeam = core.getTeam(victimId);
+    if (attTeam === core.Team.NONE || attTeam === vicTeam) return;
     if (rewardKill > 0) addCredits(attackerId, rewardKill, "kill", true);
     if (xpKill > 0) addXp(attackerId, xpKill, "kill");
   });
 
-  // Trigger activation rewards (debounced per player)
+  // Trigger activation rewards — AMXX: ent > 0, activator alive, 2.0s throttle,
+  // flat rewardTrigger STACKED with any rule reward (reze_economy.sma:510-533 + reze_director.sma:1002)
   core.on("trigger_activated", (ev) => {
+    if (rewardTrigger <= 0 && xpTrigger <= 0) return;
+    if (!(ev.entityId > 0)) return;
     const activatorId = ev.activatorId ?? ev.activator ?? 0;
-    const reward = Number(ev.reward || 0);
     if (!activatorId) return;
+    const ap = reze.players.byId(activatorId);
+    if (!ap || !ap.connected || !ap.alive) return;
     const rec = ensureRecord(activatorId);
     const now = reze.server.gameTime;
-    if (now - rec.lastTriggerReward < 5.0) return;
+    if (now - rec.lastTriggerReward < 2.0) return;
     rec.lastTriggerReward = now;
 
-    const cr = reward > 0 ? reward : rewardTrigger;
+    const ruleReward = Number(ev.reward || 0);
+    const cr = rewardTrigger + ruleReward;
     if (cr > 0) addCredits(activatorId, cr, "trigger", true);
     if (xpTrigger > 0) addXp(activatorId, xpTrigger, "trigger");
   });
@@ -439,14 +541,11 @@ export function initEconomy() {
   });
 
   // Round end survival / escape rewards + save
+  // AMXX: escape pays only on HUMANS_ESCAPED, survive only on HUMANS_SURVIVED (reze_economy.sma:553-568)
   core.on("round_end", (ev) => {
     const reason = ev.reason;
     const isEscape = reason === core.WinReason.HUMANS_ESCAPED || reason === "humans_escaped";
-    const isSurvive =
-      reason === core.WinReason.HUMANS_SURVIVED ||
-      reason === core.WinReason.HUMANS_ELIMINATED_ZM ||
-      reason === "humans_survived" ||
-      reason === "humans_eliminated_zm";
+    const isSurvive = reason === core.WinReason.HUMANS_SURVIVED || reason === "humans_survived";
 
     if (isEscape || isSurvive) {
       for (const p of reze.players.alive()) {
@@ -489,7 +588,9 @@ export function initEconomy() {
         text === "/lvl" ||
         text === "!lvl" ||
         text === "/money" ||
-        text === "/bal"
+        text === "!money" ||
+        text === "/bal" ||
+        text === "!bal"
       ) {
         showBalanceChat(ev.player);
         ev.cancel();

@@ -104,9 +104,9 @@ function loadDirectorConfig() {
     cfg.get("director.triggers.auto_parse_game_text", cfg.get("director.auto_defend_extract", true))
   );
   defaultTriggerCooldown = Number(
-    cfg.get("director.triggers.button_cooldown", cfg.get("director.trigger_cooldown", 4.0))
+    cfg.get("director.triggers.button_cooldown", cfg.get("director.trigger_cooldown", 5.0))
   );
-  defendDefaultLabel = String(cfg.get("director.defend.default_label", "DEFEND POSITION"));
+  defendDefaultLabel = String(cfg.get("director.defend.default_label", "DEFEND"));
 
   unstuckEnabled = Boolean(cfg.get("director.unstuck.enabled", true));
   unstuckCooldown = Number(cfg.get("director.unstuck.cooldown", 5.0));
@@ -116,19 +116,25 @@ function loadDirectorConfig() {
 
   afkEnabled = Boolean(cfg.get("director.afk.enabled", true));
   afkIgnoreBots = Boolean(cfg.get("director.afk.ignore_bots", true));
-  afkSeconds = Number(cfg.get("director.afk.seconds", 35.0));
+  // AMXX legacy flat key fallback (reze_director.sma:356-358), default 45s
+  afkSeconds = Number(cfg.get("director.afk.seconds", cfg.get("director.afk_seconds", 45.0)));
   afkWarnSeconds = Number(cfg.get("director.afk.warn_seconds", 10.0));
   afkAction = String(cfg.get("director.afk.action", "infect")).toLowerCase();
 
-  // Trigger rules from map JSON
-  const rawRules = cfg.get("director.triggers.rules", []);
+  // Trigger rules from map JSON — AMXX LoadTriggerRulesFromConfig (reze_director.sma:382-456):
+  // accepts `director.triggers.rules` object array OR `director.triggers` as a bare array
+  let rawRules = cfg.get("director.triggers.rules", null);
+  if (rawRules === null || rawRules === undefined) {
+    const bare = cfg.get("director.triggers", null);
+    if (Array.isArray(bare)) rawRules = bare;
+  }
   triggerRules = [];
   if (Array.isArray(rawRules)) {
     for (const r of rawRules) {
       if (!r || typeof r !== "object" || !r.targetname) continue;
       triggerRules.push({
         targetname: String(r.targetname).toLowerCase(),
-        label: String(r.label || r.targetname),
+        label: String(r.label ?? r.message ?? r.targetname), // "message" alias (reze_director.sma:408-412)
         defendSeconds: Number(r.defend_seconds ?? r.defend ?? 0),
         stage: Number(r.stage ?? 0),
         stageName: String(r.stage_name || ""),
@@ -140,7 +146,7 @@ function loadDirectorConfig() {
     }
   }
 
-  // Boss rules from map JSON
+  // Boss rules from map JSON (AMXX default hp_per_human 500, reze_director.sma:459-502)
   const rawBosses = cfg.get("director.bosses", []);
   mapBossRules = [];
   if (Array.isArray(rawBosses)) {
@@ -150,7 +156,7 @@ function loadDirectorConfig() {
         targetname: String(b.targetname).toLowerCase(),
         name: String(b.name || b.targetname),
         baseHp: Number(b.base_hp ?? 5000),
-        hpPerHuman: Number(b.hp_per_human ?? 400),
+        hpPerHuman: Number(b.hp_per_human ?? 500),
       });
     }
   }
@@ -245,18 +251,90 @@ function registerConfiguredMapBosses() {
 }
 
 /**
- * Extracts defend seconds from typical ZE `game_text` strings
- * (e.g. "Defend for 25 seconds", "Hold 30s", "Door opens in 15 sec").
+ * Faithful port of AMXX ExtractDefendSeconds (reze_director.sma:1094-1190):
+ * linear digit scan, 2..300 range, rejects "%"/"hp" suffixes, accepts explicit
+ * s/sec/secs/second/seconds units OR any context word (hold/defend/open/...) —
+ * unless preceded by a stage word (stage/level/lvl/act/part/round/phase).
  */
+const DEFEND_CONTEXT_WORDS = [
+  "hold", "defend", "open", "depart", "leav", "wait", "door", "gate", "lift",
+  "elev", "heli", "boat", "train", "nuke", "bridge", "tele", "resist", "survive",
+  "clear", "break", "activat",
+];
+const STAGE_PREFIX_WORDS = ["stage", "level", "lvl", "act", "part", "round", "phase"];
+
+function isPrecededByStageWord(lower, numStart) {
+  let end = numStart - 1;
+  while (end >= 0 && (lower[end] === " " || lower[end] === ":" || lower[end] === "#" || lower[end] === "-")) end--;
+  if (end < 0) return false;
+  let start = end;
+  while (start > 0 && /[a-z]/.test(lower[start - 1])) start--;
+  const word = lower.slice(start, end + 1);
+  return STAGE_PREFIX_WORDS.includes(word);
+}
+
 function parseDefendSecondsFromText(msg) {
   if (!msg) return 0;
-  const lower = msg.toLowerCase();
-  // Ignore non-defend flavor messages unless they contain defend/hold/wait/door/gate/heli/boat/seconds
-  const match = lower.match(/\b(\d{1,3})\s*(?:seconds?|secs?|sec|s)\b/);
-  if (!match) return 0;
-  const secs = Number(match[1]);
-  if (!Number.isFinite(secs) || secs < 3 || secs > 180) return 0;
-  return secs;
+  const lower = String(msg).toLowerCase();
+  const len = lower.length;
+  const hasContextWord = DEFEND_CONTEXT_WORDS.some((w) => lower.includes(w));
+
+  let pos = 0;
+  while (pos < len) {
+    if (lower[pos] < "0" || lower[pos] > "9") {
+      pos++;
+      continue;
+    }
+    const numStart = pos;
+    let val = 0;
+    while (pos < len && lower[pos] >= "0" && lower[pos] <= "9") {
+      val = val * 10 + (lower.charCodeAt(pos) - 48);
+      pos++;
+    }
+    if (val < 2 || val > 300) continue;
+
+    // Skip whitespace between number and unit
+    let after = pos;
+    while (after < len && (lower[after] === " " || lower[after] === "\t")) after++;
+
+    // Reject explicit non-time units like "hp", "dmg", "%"
+    if (after < len) {
+      if (lower[after] === "%" || (lower[after] === "h" && after + 1 < len && lower[after + 1] === "p")) {
+        continue;
+      }
+    }
+
+    // Explicit seconds suffix: "s", "sec", "secs", "second", "seconds"
+    let hasSecUnit = false;
+    if (after < len && lower[after] === "s") {
+      const next = after + 1;
+      if (next >= len || !/[a-z]/.test(lower[next])) {
+        hasSecUnit = true; // bare "s"
+      } else if (lower.startsWith("sec", after)) {
+        hasSecUnit = true; // "sec", "secs", "second", "seconds"
+      }
+    }
+    if (hasSecUnit) return val;
+
+    if (hasContextWord && !isPrecededByStageWord(lower, numStart)) {
+      return val;
+    }
+  }
+  return 0;
+}
+
+/** Port of AMXX SanitizeDefendLabel (reze_director.sma:1212-1235) */
+function sanitizeDefendLabel(input, maxLen = 48) {
+  let out = "";
+  for (const ch of String(input || "")) {
+    if (out.length >= maxLen) break;
+    let c = ch;
+    if (c === "\r" || c === "\n" || c === "\t") c = " ";
+    if (c === " " && (out.length === 0 || out.endsWith(" "))) continue;
+    out += c;
+  }
+  out = out.trim();
+  return out.length > 0 ? out : "DEFEND";
 }
 
 function findTriggerRule(targetname) {
@@ -272,9 +350,16 @@ function handleMapTrigger(ent, activatorId, kind) {
   const rule = findTriggerRule(tn);
   const bspObj = tn ? bspObjectiveByTargetname.get(tn.toLowerCase()) : null;
 
-  // Dynamic escape zone check
+  // AMXX requires a valid, ALIVE activator for rule triggers (reze_director.sma:900-903, 915-918)
+  const activator =
+    activatorId >= 1 && activatorId <= reze.server.maxPlayers
+      ? reze.players.byId(activatorId)
+      : null;
+  const activatorAlive = Boolean(activator && activator.connected && activator.alive);
+
+  // Dynamic escape zone check — AMXX EscapeZone_Touch requires alive human (reze_director.sma:1507-1521)
   if (escapeZoneIds.has(ent.id)) {
-    if (activatorId >= 1 && activatorId <= reze.server.maxPlayers && core.isHuman(activatorId)) {
+    if (activatorAlive && core.isHuman(activatorId)) {
       triggerEscapeWin(activatorId);
     }
     return;
@@ -295,11 +380,6 @@ function handleMapTrigger(ent, activatorId, kind) {
     entFiredThisRound.add(cdKey);
   }
 
-  const activator =
-    activatorId >= 1 && activatorId <= reze.server.maxPlayers
-      ? reze.players.byId(activatorId)
-      : null;
-
   // Trigger callout announcement
   const label = rule
     ? rule.label
@@ -307,13 +387,15 @@ function handleMapTrigger(ent, activatorId, kind) {
     ? bspObj.label
     : tn || (kind === "button" ? "Button" : "Trigger");
 
+  // AMXX announce gating (reze_director.sma:920, 933-936): buttons need a non-empty
+  // targetname for generic announce; trigger_once announces via announce_triggers alone
   const shouldAnnounce =
     rule !== null ||
-    (kind === "button" && announceButtons) ||
-    (kind === "trigger" && announceTriggers && Boolean(bspObj));
+    (kind === "button" && announceButtons && tn.length > 0) ||
+    (kind === "trigger" && announceTriggers);
 
   if (shouldAnnounce) {
-    if (activator && activator.connected) {
+    if (activatorAlive) {
       reze.hud.chat(0, `^4[ReZE]^1 ^3${activator.name}^1 activated ^4${label}^1!`);
     } else {
       reze.hud.chat(0, `^4[ReZE]^1 Trigger activated: ^4${label}^1!`);
@@ -323,7 +405,7 @@ function handleMapTrigger(ent, activatorId, kind) {
   // Emit trigger_activated (Economy listens to award trigger AP + XP!)
   core.emit("trigger_activated", {
     entityId: ent.id,
-    activatorId: activator ? activator.id : 0,
+    activatorId: activatorAlive ? activator.id : 0,
     targetname: tn,
     message: label,
     reward: rule ? rule.reward : 0,
@@ -337,7 +419,7 @@ function handleMapTrigger(ent, activatorId, kind) {
       ? bspObj.defendSeconds
       : 0;
   if (defendSecs > 0) {
-    startDefend(label, defendSecs, activator ? activator.id : 0);
+    startDefend(label, defendSecs, activatorAlive ? activator.id : 0);
   }
 
   // Stage transition
@@ -347,7 +429,7 @@ function handleMapTrigger(ent, activatorId, kind) {
 
   // Escape win trigger
   if ((rule && rule.isEscape) || (bspObj && bspObj.isEscape)) {
-    if (activator && core.isHuman(activator.id)) {
+    if (activatorAlive && core.isHuman(activator.id)) {
       triggerEscapeWin(activator.id);
     }
   }
@@ -358,11 +440,14 @@ function handleMapTrigger(ent, activatorId, kind) {
 // ============================================================================
 
 export function startDefend(label, seconds, activatorId = 0) {
-  const dur = Math.max(1, Number(seconds) || 0);
+  const secs = Number(seconds) || 0;
+  // AMXX StartDefendInternal ignores duration <= 0 (reze_director.sma:1555-1557)
+  if (secs <= 0) return;
+  const dur = secs;
   defendActive = true;
   defendDuration = dur;
   defendEndTime = reze.server.gameTime + dur;
-  defendLabel = label && String(label).trim() ? String(label).trim() : defendDefaultLabel;
+  defendLabel = sanitizeDefendLabel(label && String(label).trim() ? String(label) : defendDefaultLabel);
 
   core.emit("defend_start", {
     duration: dur,
@@ -371,13 +456,16 @@ export function startDefend(label, seconds, activatorId = 0) {
   });
 }
 
-export function stopDefend() {
+export function stopDefend(completed = true) {
   if (!defendActive) return;
   const label = defendLabel;
   defendActive = false;
   defendEndTime = 0;
   defendDuration = 0;
-  core.emit("defend_end", { label });
+  // AMXX fires reze_fw_defend_end ONLY on natural completion (reze_director.sma:1571-1588)
+  if (completed) {
+    core.emit("defend_end", { label });
+  }
 }
 
 export function getDefendState() {
@@ -418,6 +506,47 @@ export function setBoss(name, entOrId, hp, maxHp = hp, hpPerHuman = 0) {
   activeBossEnt = id;
 
   core.emit("boss_spawn", { ent: id, name: String(name || "Boss"), maxHp: mx });
+  return true;
+}
+
+// AMXX reze_director_register_boss / ActivateAndScaleBoss (reze_director.sma:1300-1369):
+// register with base_hp + hp_per_human, scaled immediately against alive humans
+export function registerBoss(entOrId, name, baseHp, hpPerHuman = 0) {
+  const id = Number(entOrId) || 0;
+  if (id <= 0) return false;
+  const isPlayer = id >= 1 && id <= reze.server.maxPlayers;
+  const counts = core.getCounts();
+  const scaledHp = Math.max(1, Number(baseHp) + Math.max(1, counts.aliveHumans) * Number(hpPerHuman || 0));
+
+  bosses.set(id, {
+    ent: id,
+    name: String(name || "Boss"),
+    isPlayer,
+    baseHp: Number(baseHp) || 0,
+    hpPerHuman: Number(hpPerHuman) || 0,
+    maxHp: scaledHp,
+    curHp: scaledHp,
+    scaled: true,
+    active: true,
+    lastHit: reze.server.gameTime,
+  });
+  activeBossEnt = id;
+
+  if (!isPlayer) {
+    const e = reze.entities.byId(id);
+    if (e && e.valid) {
+      e.maxHealth = scaledHp;
+      e.health = scaledHp;
+    }
+  } else {
+    const p = reze.players.byId(id);
+    if (p && p.connected) {
+      p.maxHealth = scaledHp;
+      p.health = scaledHp;
+    }
+  }
+
+  core.emit("boss_spawn", { ent: id, name: String(name || "Boss"), maxHp: scaledHp });
   return true;
 }
 
@@ -502,7 +631,8 @@ export function setStage(stage, name = "") {
 export function getLeader() {
   if (leaderId > 0) {
     const p = reze.players.byId(leaderId);
-    if (!p || !p.connected) {
+    // AMXX Native_GetLeader revalidates connected+alive+human (reze_director.sma:1943-1948)
+    if (!p || !p.connected || !p.alive || !core.isHuman(leaderId)) {
       leaderId = 0;
     }
   }
@@ -513,7 +643,8 @@ export function setLeader(id) {
   const next = Number(id) || 0;
   if (next > 0) {
     const p = reze.players.byId(next);
-    if (!p || !p.connected || !core.isHuman(next)) {
+    // AMXX SetLeaderInternal requires valid + connected + ALIVE + human (reze_director.sma:1612-1634)
+    if (!p || !p.connected || !p.alive || !core.isHuman(next)) {
       return false;
     }
   }
@@ -565,14 +696,58 @@ export function tryUnstuck(id) {
     return false;
   }
 
-  unstuckNextAllowed.set(id, now + unstuckCooldown);
   const moved = p.unstuck();
+  // AMXX applies the cooldown ONLY on success (reze_director.sma:1660)
   if (moved) {
+    unstuckNextAllowed.set(id, now + unstuckCooldown);
     p.chat("^4[ReZE]^1 You have been unstuck!");
   } else {
     p.chat("^4[ReZE]^1 No free space found nearby — try again in a moment.");
   }
   return moved;
+}
+
+// AMXX reze_director_unstuck_player: cooldown-free unstuck (reze_director.sma:1957)
+export function unstuckPlayer(id) {
+  const p = reze.players.byId(id);
+  if (!p || !p.connected || !p.alive) return false;
+  return p.unstuck();
+}
+
+// AMXX reze_director_create_escape_zone (reze_director.sma:1905-1917)
+export function createEscapeZone(mins, maxs, label = "ESCAPE") {
+  const ent = reze.entities.createTriggerBox(mins, maxs, String(label || "ESCAPE"));
+  if (ent && ent.valid) {
+    escapeZoneIds.add(ent.id);
+  }
+  return ent && ent.valid ? ent.id : 0;
+}
+
+// AMXX reze_director_announce_trigger (reze_director.sma:1785-1817)
+export function announceTrigger(activatorId, text, defendSecs = 0) {
+  const label = sanitizeDefendLabel(text || "TRIGGER");
+  const p = activatorId >= 1 ? reze.players.byId(activatorId) : null;
+  if (p && p.connected && p.alive) {
+    reze.hud.chat(0, `^4[ReZE]^1 ^3${p.name}^1 activated: ^4${label}^1`);
+  } else {
+    reze.hud.chat(0, `^4[ReZE]^1 Trigger activated: ^4${label}^1`);
+  }
+  if (defendSecs > 0) {
+    startDefend(label, defendSecs, activatorId);
+  }
+  core.emit("trigger_activated", {
+    entityId: 0,
+    activatorId: p && p.alive ? activatorId : 0,
+    targetname: "",
+    message: label,
+    reward: 0,
+  });
+}
+
+// AMXX reze_director_get_afk_time (reze_director.sma:1965)
+export function getAfkTime(id) {
+  const st = afkState.get(id);
+  return st ? st.seconds : 0;
 }
 
 export function triggerEscapeWin(activatorId = 0) {
@@ -584,6 +759,14 @@ export function triggerEscapeWin(activatorId = 0) {
   core.emit("escape_triggered", ev);
   if (ev.cancelled) {
     return true;
+  }
+
+  // AMXX TriggerEscapeInternal broadcasts a chat announce (reze_director.sma:1523-1548)
+  const p = activatorId >= 1 ? reze.players.byId(activatorId) : null;
+  if (p && p.connected) {
+    reze.hud.chat(0, `^4[ReZE]^1 ^3${p.name}^1 triggered the escape! ^4Humans win!`);
+  } else {
+    reze.hud.chat(0, `^4[ReZE]^1 Escape triggered! ^4Humans win!`);
   }
 
   return core.endRound(reze.WinStatus.CTs, core.WinReason.HUMANS_ESCAPED);
@@ -624,7 +807,7 @@ export function initDirector() {
 
   // Core lifecycle hooks
   core.on("round_start", () => {
-    stopDefend();
+    stopDefend(false); // manual stop on round start: no defend_end event (AMXX reze_director.sma:593)
     clearBoss();
     entCooldowns.clear();
     entFiredThisRound.clear();
@@ -633,6 +816,13 @@ export function initDirector() {
     afkState.clear();
     registerConfiguredMapBosses();
     syncAllSemiclipTeams();
+    // AMXX round_start leader validation (reze_director.sma:608-611)
+    if (leaderId > 0) {
+      const lp = reze.players.byId(leaderId);
+      if (!lp || !lp.connected || !lp.alive || !core.isHuman(leaderId)) {
+        setLeader(0);
+      }
+    }
   });
 
   core.on("player_spawn_post", (ev) => {
@@ -659,10 +849,21 @@ export function initDirector() {
   core.on("player_killed_post", (ev) => {
     const vid = ev.victim ?? ev.victimId ?? 0;
     const aid = ev.attacker ?? ev.attackerId ?? 0;
+    // AMXX: dead players leave the semiclip cache + leader cleared on death (reze_director.sma:672-676)
+    reze.semiclip.setPlayerTeam(vid, 0);
+    if (vid === leaderId) {
+      setLeader(0);
+    }
     const b = bosses.get(vid);
     if (b && b.active) {
       b.active = false;
       if (activeBossEnt === vid) activeBossEnt = 0;
+      // AMXX HandleBossDefeated broadcasts chat (reze_director.sma:1372-1390)
+      const killer = aid >= 1 ? reze.players.byId(aid) : null;
+      reze.hud.chat(
+        0,
+        `^4[ReZE]^1 BOSS ^3${b.name}^1 defeated by ^4${killer ? killer.name : "the humans"}^1!`
+      );
       core.emit("boss_killed", { ent: vid, killerId: aid || 0, name: b.name });
     }
   });
@@ -715,16 +916,50 @@ export function initDirector() {
   reze.on("game_text", (ev) => {
     if (!autoParseGameText || !ev.message) return;
     const now = reze.server.gameTime;
-    if (ev.message === lastGameTextMsg && now - lastGameTextTime < 2.0) {
+    // AMXX 1.5s same-message dedupe (reze_director.sma:1041-1044)
+    if (ev.message === lastGameTextMsg && now - lastGameTextTime < 1.5) {
       return;
     }
     lastGameTextMsg = ev.message;
     lastGameTextTime = now;
 
+    const activatorId = ev.activator || 0;
+    const activator = activatorId >= 1 ? reze.players.byId(activatorId) : null;
+
+    // AMXX rule match on game_text targetname applies defend/stage/escape WITHOUT reward
+    // and still fires trigger_activated (reze_director.sma:1061-1083)
+    const rule = ev.targetname ? findTriggerRule(ev.targetname) : null;
+    if (rule) {
+      core.emit("trigger_activated", {
+        entityId: ev.entity ? ev.entity.id : 0,
+        activatorId: activator && activator.alive ? activatorId : 0,
+        targetname: ev.targetname || "",
+        message: rule.label,
+        reward: 0, // game_text rules never pay the rule reward (AMXX)
+      });
+      if (rule.defendSeconds > 0) {
+        startDefend(rule.label, rule.defendSeconds, activatorId);
+      }
+      if (rule.stage > 0) {
+        setStage(rule.stage, rule.stageName || `Stage ${rule.stage}`);
+      }
+      if (rule.isEscape && activator && activator.alive && core.isHuman(activatorId)) {
+        triggerEscapeWin(activatorId);
+      }
+      return;
+    }
+
     const secs = parseDefendSecondsFromText(ev.message);
     if (secs > 0) {
-      const label = ev.message.length > 48 ? ev.message.slice(0, 48) : ev.message;
-      startDefend(label, secs, ev.activator || 0);
+      const label = sanitizeDefendLabel(ev.message);
+      core.emit("trigger_activated", {
+        entityId: ev.entity ? ev.entity.id : 0,
+        activatorId: activator && activator.alive ? activatorId : 0,
+        targetname: ev.targetname || "",
+        message: label,
+        reward: 0,
+      });
+      startDefend(label, secs, activatorId);
     }
   });
 
@@ -759,17 +994,32 @@ export function initDirector() {
     b.active = false;
     b.curHp = 0;
     if (activeBossEnt === ev.entity.id) activeBossEnt = 0;
+    // AMXX HandleBossDefeated chat broadcast (reze_director.sma:1372-1390)
+    const killer = ev.attacker && ev.attacker.id >= 1 ? reze.players.byId(ev.attacker.id) : null;
+    reze.hud.chat(
+      0,
+      `^4[ReZE]^1 BOSS ^3${b.name}^1 defeated by ^4${killer ? killer.name : "the humans"}^1!`
+    );
     core.emit("boss_killed", {
       ent: ev.entity.id,
       killerId: ev.attacker ? ev.attacker.id : 0,
       name: b.name,
     });
+    // AMXX ClearBossSlot active-slot promotion (reze_director.sma:1412-1430)
+    if (activeBossEnt === 0) {
+      for (const [eid, other] of bosses.entries()) {
+        if (other.scaled && other.active && eid !== ev.entity.id) {
+          activeBossEnt = eid;
+          break;
+        }
+      }
+    }
   });
 
   // 10Hz tick: Defend timer completion & Late-Join Auto-Zombie queue
   core.on("tick_10hz", ({ gameTime }) => {
     if (defendActive && gameTime >= defendEndTime) {
-      stopDefend();
+      stopDefend(true); // natural expiry -> defend_end fires
     }
 
     if (lateJoinQueue.size > 0) {
@@ -779,14 +1029,30 @@ export function initDirector() {
         const p = reze.players.byId(pid);
         if (!p || !p.connected || p.alive || p.hltv) continue;
         if (core.getState() === core.State.ACTIVE) {
+          // AMXX ProcessLateJoinRespawn (reze_director.sma:866-890): T/CT check, zombie respawn,
+          // LATE_JOIN infect if previously human, non-bot chat message
+          const wasHuman = core.getTeam(pid) === core.Team.HUMAN;
+          const csTeam = p.team;
+          if (csTeam !== reze.CsTeam.Terrorist && csTeam !== reze.CsTeam.CT) continue;
           core.respawn(pid, true);
+          if (wasHuman) {
+            core.infect(pid, 0, core.InfectReason.LATE_JOIN, false, true);
+          }
+          if (!p.bot) {
+            p.chat("^4[ReZE]^1 You joined mid-round and spawned as a ^3Zombie^1!");
+          }
         }
       }
     }
   });
 
-  // 1Hz tick: AFK Monitor (alive humans during ACTIVE)
+  // 1Hz tick: AFK Monitor (alive humans during ACTIVE) + Boss liveness sweep
   core.on("tick_1hz", () => {
+    // AMXX 1Hz boss liveness validation (reze_director.sma:738-752)
+    if (activeBossEnt > 0) {
+      getBossState();
+    }
+
     if (!afkEnabled || core.getState() !== core.State.ACTIVE) return;
 
     for (const p of reze.players.alive()) {
@@ -802,10 +1068,11 @@ export function initDirector() {
         continue;
       }
 
+      // AMXX thresholds (reze_director.sma:790-800): dist > 2 (squared > 4) or |pitch|+|yaw| > 0.5
+      const distSq = reze.vec.distance(curOrg, prev.origin) ** 2;
       const moved =
-        reze.vec.distance(curOrg, prev.origin) > 4.0 ||
-        Math.abs(curAng.x - prev.angles.x) > 1.5 ||
-        Math.abs(curAng.y - prev.angles.y) > 1.5;
+        distSq > 4.0 ||
+        Math.abs(curAng.x - prev.angles.x) + Math.abs(curAng.y - prev.angles.y) > 0.5;
 
       if (moved) {
         prev.seconds = 0;
@@ -817,12 +1084,15 @@ export function initDirector() {
 
       prev.seconds += 1;
       const remain = afkSeconds - prev.seconds;
-      if (!prev.warned && remain > 0 && remain <= afkWarnSeconds) {
+      // AMXX warn timing: |remaining - warn_seconds| < 0.5 (reze_director.sma:806-810)
+      if (!prev.warned && Math.abs(remain - afkWarnSeconds) < 0.5) {
         prev.warned = true;
         p.chat(`^4[ReZE]^1 AFK warning: Move within ^3${Math.ceil(remain)}s^1 or be infected!`);
       } else if (prev.seconds >= afkSeconds) {
         afkState.delete(p.id);
         if (afkAction === "spec") {
+          // AMXX action "spec": silentkill + spectator + broadcast (reze_director.sma:818-824)
+          reze.hud.chat(0, `^4[ReZE]^1 ^3${p.name}^1 was moved to spectators for being AFK.`);
           p.setTeam(reze.CsTeam.Spectator, true, true);
         } else {
           reze.hud.chat(0, `^4[ReZE]^1 ^3${p.name}^1 was infected for being AFK.`);

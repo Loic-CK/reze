@@ -95,8 +95,18 @@ let blockFriendlyFire = true;
 let blockPreActiveDmg = true;
 let armorProtects = true;
 let armorDrainMult = 1.0;
-let armorDrainFixed = 35;
+let armorDrainFixed = 0; // 0 = use damage*armor_drain_mult formula (AMXX default)
+let blockHumanFlash = true;
 let bossKillsHuman = true;
+
+// AMXX HC_PlayerBlind_Pre (reze_combat.sma:552-560): humans immune to flashbangs when configured.
+// Exported for direct unit testing from the standalone self-test suite.
+export function onPlayerBlind(ev) {
+  if (!blockHumanFlash) return;
+  const p = ev.player;
+  if (!p || !core.isHuman(p.id)) return;
+  ev.cancel();
+}
 let lastHumanKill = false;
 let spawnGraceSec = 0.0;
 let humanizeGraceSec = 3.0;
@@ -328,7 +338,9 @@ function loadCombatConfig() {
   blockPreActiveDmg = Boolean(cfg.get("combat.block_pre_active_damage", true));
   armorProtects = Boolean(cfg.get("combat.infection.armor_protects", true));
   armorDrainMult = Math.max(0.0, Number(cfg.get("combat.infection.armor_drain_mult", 1.0)) || 0.0);
-  armorDrainFixed = Math.max(0, Math.round(Number(cfg.get("combat.infection.armor_drain_per_hit", 35)) || 0));
+  // AMXX default 0 = "use damage*mult formula" (reze_combat.sma:1089)
+  armorDrainFixed = Math.max(0, Math.round(Number(cfg.get("combat.infection.armor_drain_per_hit", 0)) || 0));
+  blockHumanFlash = Boolean(cfg.get("combat.grenades.block_human_flash", true));
   bossKillsHuman = Boolean(cfg.get("combat.infection.boss_kills_human", true));
   lastHumanKill = Boolean(cfg.get("combat.infection.last_human_kill", false));
   spawnGraceSec = Math.max(0.0, Number(cfg.get("combat.infection.spawn_grace", 0.0)) || 0.0);
@@ -816,9 +828,23 @@ export function initCombat() {
         return;
       }
 
-      // Optional last-human lethal kill mode
+      // Optional last-human lethal kill mode — still tracked as damage (AMXX HC_TakeDamage_Post:468-503)
       if (lastHumanKill && core.getCounts().humans <= 1) {
         ev.damage = scaledDmg;
+        if (scaledDmg > 0.0) {
+          roundDamage[attacker.id] += scaledDmg;
+          damageTo[attacker.id][victim.id] += scaledDmg;
+          core.emit("damage_dealt", {
+            victimId: victim.id,
+            attackerId: attacker.id,
+            victim,
+            attacker,
+            weaponId: resolveAttackWeapon(attacker, ev.inflictor, ev.damageBits),
+            damage: scaledDmg,
+            hitgroup: ev.hitgroup,
+            damageBits: ev.damageBits,
+          });
+        }
         return;
       }
 
@@ -842,6 +868,8 @@ export function initCombat() {
           if (hasArmorSound) {
             reze.sound.emit(victim.id, 0, 6, ARMOR_HIT_SOUND, 1.0, 0.8, 0, 100);
           }
+          // AMXX EmitArmorShieldEffect (reze_combat.sma:725-740): TE_SPARKS at victim origin
+          reze.fx.sparks(victim.origin);
 
           const absorbed = curArmor - nextArmor;
           if (absorbed > 0) {
@@ -888,6 +916,9 @@ export function initCombat() {
     }
   });
 
+  // AMXX HC_PlayerBlind_Pre (reze_combat.sma:552-560): humans immune to flashbangs when configured
+  reze.on("player_blind", onPlayerBlind);
+
   // ==========================================================================
   // Pluggable Custom Grenade Hooks
   // ==========================================================================
@@ -907,6 +938,11 @@ export function initCombat() {
 
     // Tag grenade entity with 1-based custom grenade ID
     ent.setIntUser(4, gid + 1);
+
+    // Optional glow shell (AMXX reze_combat.sma:838-847: renderfx=GlowShell, renderamt=16)
+    if (def.glowRgb.r !== 0 || def.glowRgb.g !== 0 || def.glowRgb.b !== 0) {
+      ent.setRendering(19, def.glowRgb, 0, 16); // kRenderFxGlowShell=19, kRenderNormal=0
+    }
 
     // Optional beam trail
     if (
@@ -945,12 +981,15 @@ export function initCombat() {
   });
 
   // Impact detonation support for custom impact grenades (e.g. Jump Bomb)
+  // AMXX Grenade_ImpactTouch (reze_combat.sma:879-897): forces BOTH dmgtime=now and nextthink=now+0.001
   reze.on("entity_touch", (ev) => {
     if (!ev.entity || !impactGrenadeEnts.has(ev.entity.id)) return;
     if (ev.other === ev.entity.owner) return;
 
     impactGrenadeEnts.delete(ev.entity.id);
-    ev.entity.setNextThink(reze.server.gameTime + 0.001);
+    const now = reze.server.gameTime;
+    ev.entity.dmgtime = now;
+    ev.entity.setNextThink(now + 0.001);
   });
 
   reze.on("grenade_explode", (ev) => {
