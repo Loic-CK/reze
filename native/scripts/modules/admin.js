@@ -33,12 +33,13 @@ const DEFAULT_DUMP_CLASSES = [
 
 let initialized = false;
 let adminSteamIds = new Set();
-let usersIniBySteam = new Map(); // UPPER STEAMID -> flags string
-let usersIniByIp = new Map();    // ip -> flags string
-let usersIniByName = new Map();  // lower name -> flags string
+let usersIniBySteam = new Map(); // UPPER STEAMID -> array of entries { identity, flags, password, noPassCheck, caseSensitive }
+let usersIniByIp = new Map();    // ip -> array of entries
+let usersIniByName = new Map();  // lower name -> array of entries
 let requiredAdminFlag = "e";
 let requiredConfigFlag = "h";
-let allowLocalHost = true;
+let allowLocalHost = false;
+let passwordField = "_pw";
 
 // ============================================================================
 // Admin Authorization & Output Helpers
@@ -56,16 +57,31 @@ function parseUsersIni(content) {
     if (fields.length < 3) continue;
 
     const identity = String(fields[0] || "").trim();
+    const password = String(fields[1] || "");
     const accessFlags = String(fields[2] || "").trim().toLowerCase();
     const connFlags = String(fields[3] || "").trim().toLowerCase();
     if (!identity || !accessFlags || accessFlags === "z") continue;
 
+    const entry = {
+      identity,
+      flags: accessFlags,
+      password,
+      noPassCheck: connFlags.includes("e"),
+      caseSensitive: connFlags.includes("k"),
+    };
+
     if (connFlags.includes("c") || /^STEAM_|^VALVE_|^BOT$/i.test(identity)) {
-      usersIniBySteam.set(identity.toUpperCase(), accessFlags);
+      const key = identity.toUpperCase();
+      if (!usersIniBySteam.has(key)) usersIniBySteam.set(key, []);
+      usersIniBySteam.get(key).push(entry);
     } else if (connFlags.includes("d") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(identity)) {
-      usersIniByIp.set(identity.toLowerCase(), accessFlags);
+      const key = identity.toLowerCase();
+      if (!usersIniByIp.has(key)) usersIniByIp.set(key, []);
+      usersIniByIp.get(key).push(entry);
     } else {
-      usersIniByName.set(identity.toLowerCase(), accessFlags);
+      const key = identity.toLowerCase();
+      if (!usersIniByName.has(key)) usersIniByName.set(key, []);
+      usersIniByName.get(key).push(entry);
     }
   }
 }
@@ -83,7 +99,9 @@ function loadAdminConfig() {
   // AMXX reze_shop.sma:216-219 / reze_admin.sma:88: fall back to admin.flag_general
   requiredAdminFlag = String(cfg.get("admin.flag", cfg.get("admin.flag_general", "e")) || "e").trim().toLowerCase();
   requiredConfigFlag = String(cfg.get("admin.config_flag", "h") || "h").trim().toLowerCase();
-  allowLocalHost = cfg.get("admin.allow_local_host", true) !== false;
+  // Secure default: loopback clients are NOT admins unless explicitly opted in
+  allowLocalHost = cfg.get("admin.allow_local_host", false) === true;
+  passwordField = String(cfg.get("admin.password_field", "_pw") || "_pw").trim() || "_pw";
 
   // Parse AMXX-compatible users.ini so admins keep flags in 100% standalone mode
   usersIniBySteam = new Map();
@@ -117,15 +135,42 @@ function classesFlagsBitsToString(bits) {
   return s;
 }
 
+// AMXX users.ini entry vs. live player: identity match + password verification
+// (unless the entry carries the "e" no-password flag).
+function entryMatchesPlayer(p, entry, isNameEntry = false) {
+  if (!entry || !entry.flags) return false;
+  if (isNameEntry && entry.caseSensitive && String(p.name || "").trim() !== entry.identity) {
+    return false;
+  }
+  if (entry.noPassCheck) return true; // AMXX "e" flag: no password check
+  return (
+    entry.password.length > 0 &&
+    typeof p.getInfoKey === "function" &&
+    p.getInfoKey(passwordField) === entry.password
+  );
+}
+
 function getUserFlagString(id) {
   const p = reze.players.byId(id);
   if (!p || !p.connected) return "";
   const auth = String(p.authId || "").trim().toUpperCase();
-  if (auth && usersIniBySteam.has(auth)) return usersIniBySteam.get(auth);
+  if (auth && usersIniBySteam.has(auth)) {
+    for (const entry of usersIniBySteam.get(auth)) {
+      if (entryMatchesPlayer(p, entry)) return entry.flags;
+    }
+  }
   const ip = String(p.ip || "").split(":")[0].trim().toLowerCase();
-  if (ip && usersIniByIp.has(ip)) return usersIniByIp.get(ip);
+  if (ip && usersIniByIp.has(ip)) {
+    for (const entry of usersIniByIp.get(ip)) {
+      if (entryMatchesPlayer(p, entry)) return entry.flags;
+    }
+  }
   const nameLower = String(p.name || "").trim().toLowerCase();
-  if (nameLower && usersIniByName.has(nameLower)) return usersIniByName.get(nameLower);
+  if (nameLower && usersIniByName.has(nameLower)) {
+    for (const entry of usersIniByName.get(nameLower)) {
+      if (entryMatchesPlayer(p, entry, true)) return entry.flags;
+    }
+  }
   return "";
 }
 
@@ -161,21 +206,11 @@ export function isAdmin(id, reqFlag = null) {
   if (auth && adminSteamIds.has(auth)) return true;
 
   const needed = reqFlag || requiredAdminFlag;
-  if (auth && usersIniBySteam.has(auth) && flagsMatch(usersIniBySteam.get(auth), needed)) {
-    return true;
-  }
-
-  const ip = String(p.ip || "").split(":")[0].trim().toLowerCase();
-  if (ip && usersIniByIp.has(ip) && flagsMatch(usersIniByIp.get(ip), needed)) {
-    return true;
-  }
-
-  const nameLower = String(p.name || "").trim().toLowerCase();
-  if (nameLower && usersIniByName.has(nameLower) && flagsMatch(usersIniByName.get(nameLower), needed)) {
-    return true;
-  }
+  const userFlags = getUserFlagString(id);
+  if (userFlags && flagsMatch(userFlags, needed)) return true;
 
   if (allowLocalHost) {
+    const ip = String(p.ip || "").split(":")[0].trim().toLowerCase();
     if (ip === "127.0.0.1" || ip === "loopback" || ip === "::1") {
       return true;
     }

@@ -372,6 +372,7 @@ std::string GetPlayerName(int id);
 std::string GetPlayerAuthId(int id);
 std::string GetPlayerIp(int id);
 int GetPlayerUserId(int id);
+std::string GetPlayerInfoKey(int id, const char* key);
 
 CsTeam GetPlayerTeam(int id);
 bool SetPlayerTeam(int id, CsTeam team, bool sendTeamInfo = true, bool checkWinConditions = false);

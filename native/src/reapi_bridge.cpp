@@ -1154,6 +1154,16 @@ int GetPlayerUserId(int id) {
     return g_engfuncs.pfnGetPlayerUserId(e);
 }
 
+std::string GetPlayerInfoKey(int id, const char* key) {
+    if (!key || !key[0] || !IsPlayerValid(id)) return "";
+    edict_t* e = EdictOf(id);
+    if (!e || !g_engfuncs.pfnGetInfoKeyBuffer || !g_engfuncs.pfnInfoKeyValue) return "";
+    char* info = g_engfuncs.pfnGetInfoKeyBuffer(e);
+    if (!info) return "";
+    const char* val = g_engfuncs.pfnInfoKeyValue(info, const_cast<char*>(key));
+    return val ? std::string(val) : std::string();
+}
+
 CsTeam GetPlayerTeam(int id) {
     CBasePlayer* pl = GetBasePlayerSafe(id);
     if (!pl) return CsTeam::Unassigned;

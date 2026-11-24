@@ -231,6 +231,11 @@ JSValue Player_getAuthId(JSContext* ctx, JSValueConst tv) { return JS_NewString(
 JSValue Player_getIp(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetPlayerIp(GetPlayerId(tv)).c_str()); }
 JSValue Player_getUserId(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerUserId(GetPlayerId(tv))); }
 
+JSValue Player_getInfoKey(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string key = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    return JS_NewString(ctx, engine::GetPlayerInfoKey(GetPlayerId(tv), key.c_str()).c_str());
+}
+
 JSValue Player_getTeam(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, static_cast<int>(engine::GetPlayerTeam(GetPlayerId(tv)))); }
 JSValue Player_setTeamProp(JSContext* ctx, JSValueConst tv, JSValueConst val) {
     engine::SetPlayerTeam(GetPlayerId(tv), static_cast<CsTeam>(ToInt32(ctx, val, 0)));
@@ -633,6 +638,7 @@ void InstallPlayerPrototype(JSContext* ctx) {
     SetMethod(ctx, proto, "setBpAmmo", Player_setBpAmmo, 2);
     SetMethod(ctx, proto, "applyKnockback", Player_applyKnockback, 4);
     SetMethod(ctx, proto, "unstuck", Player_unstuck, 0);
+    SetMethod(ctx, proto, "getInfoKey", Player_getInfoKey, 1);
     SetMethod(ctx, proto, "clientCommand", Player_clientCommand, 1);
     SetMethod(ctx, proto, "chat", Player_chat, 1);
     SetMethod(ctx, proto, "centerText", Player_centerText, 1);
