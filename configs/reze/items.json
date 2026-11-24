@@ -120,14 +120,6 @@
       "limit_per_map": 0,
       "limit_global_round": 0
     },
-    "zm_leap": {
-      "enabled": true,
-      "cost": 0,
-      "cooldown": 12.0,
-      "limit_per_round": 0,
-      "limit_per_map": 0,
-      "limit_global_round": 0
-    },
     "zm_esp": {
       "enabled": true,
       "cost": 0,
