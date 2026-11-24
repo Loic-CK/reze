@@ -100,7 +100,7 @@ function clearEspHud(id) {
 function humanTargetMask() {
   let mask = 0;
   for (const h of reze.players.alive()) {
-    if (core.isHuman(h.id) && h.id >= 1 && h.id < 32) mask |= 1 << h.id;
+    if (core.isHuman(h.id) && h.id >= 1 && h.id <= 32) mask = (mask | (1 << (h.id - 1))) >>> 0;
   }
   return mask >>> 0;
 }
@@ -126,7 +126,7 @@ function renderEsp() {
     // viewer mask = active stalkers; targets = alive humans
     let viewers = 0;
     for (const [vid, vexp] of espActive) {
-      if (now < vexp && vid >= 1 && vid < 32) viewers |= 1 << vid;
+      if (now < vexp && vid >= 1 && vid <= 32) viewers = (viewers | (1 << (vid - 1))) >>> 0;
     }
     reze.esp.configure(viewers >>> 0, humanTargetMask(), 255, 40, 40, 170, 3); // kRenderGlow
     reze.hud.dhud(

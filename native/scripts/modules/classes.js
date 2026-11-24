@@ -1238,7 +1238,7 @@ function syncDoubleJumpMask() {
     for (let id = 1; id <= maxPlayers; id++) {
       const p = reze.players.byId(id);
       if (p && p.connected && p.alive && core.isHuman(id)) {
-        mask = (mask | (1 << id)) >>> 0;
+        mask = (mask | (1 << (id - 1))) >>> 0;
       }
     }
   }

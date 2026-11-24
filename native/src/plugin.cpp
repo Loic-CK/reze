@@ -127,6 +127,14 @@ int GetEdictIndexSafe(const edict_t* ent) {
     return g_engfuncs.pfnIndexOfEdict(ent);
 }
 
+// Canonical 32-slot player bitmask: slot id (1..32) maps to bit (id - 1),
+// so slot 32 is bit 31 — never 1u << 32 (UB) and never skipped.
+inline uint32_t PlayerBit(int id) {
+    return (id >= 1 && id <= reze::kMaxPlayers)
+               ? (1u << static_cast<uint32_t>(id - 1))
+               : 0u;
+}
+
 // ReHLDS SV_AllowPhysent O(1) Semiclip hook
 bool Hook_SV_AllowPhysent(IRehldsHook_SV_AllowPhysent* chain, edict_t* check, edict_t* sv_player) {
     if (g_SemiclipMode != reze::SemiclipMode::Off && check && sv_player && check != sv_player) {
@@ -358,8 +366,8 @@ void ApplyEspEdictGlow() {
     const uint32_t toApply = want & ~g_EspAppliedMask;
     const uint32_t toRestore = g_EspAppliedMask & ~want;
     if (!toApply && !toRestore) return;
-    for (int i = 1; i < 32; i++) {
-        const uint32_t bit = 1u << i;
+    for (int i = 1; i <= reze::kMaxPlayers; ++i) {
+        const uint32_t bit = PlayerBit(i);
         if (!(toApply & bit) && !(toRestore & bit)) continue;
         edict_t* ent = g_engfuncs.pfnPEntityOfEntIndex ? g_engfuncs.pfnPEntityOfEntIndex(i) : nullptr;
         if (!ent) continue;
@@ -430,10 +438,9 @@ void MM_ClientPutInServer(edict_t* pEntity) {
         g_HideRadius[id] = 0.0f;
         g_HideRadiusSq[id] = 0.0f;
         g_HideMask[id] = 0u;
-        if (id < 32) {
-            g_EspViewerMask &= ~(1u << id);
-            g_EspTargetMask &= ~(1u << id);
-        }
+        const uint32_t bit = PlayerBit(id);
+        g_EspViewerMask &= ~bit;
+        g_EspTargetMask &= ~bit;
         reze::internal::OnBridgePlayerPutInServer(id);
         reze::events::OnPlayerPutInServer(id);
     }
@@ -448,10 +455,9 @@ void MM_ClientDisconnect(edict_t* pEntity) {
         g_HideRadius[id] = 0.0f;
         g_HideRadiusSq[id] = 0.0f;
         g_HideMask[id] = 0u;
-        if (id < 32) {
-            g_EspViewerMask &= ~(1u << id);
-            g_EspTargetMask &= ~(1u << id);
-        }
+        const uint32_t bit = PlayerBit(id);
+        g_EspViewerMask &= ~bit;
+        g_EspTargetMask &= ~bit;
         reze::internal::OnBridgePlayerDisconnect(id);
         reze::events::OnPlayerDisconnect(id, "");
     }
@@ -497,10 +503,11 @@ int MM_AddToFullPack(struct entity_state_s* state, int e, edict_t* ent, edict_t*
         const int entId = GetEdictIndexSafe(ent);
 
         if (hostId >= 1 && hostId <= maxClients && entId >= 1 && entId <= maxClients) {
+            const uint32_t hostBit = PlayerBit(hostId);
+            const uint32_t entBit = PlayerBit(entId);
             // Per-viewer through-wall glow: rewrite only the packed state copy, so the
             // live entity and all other viewers are unaffected. Independent of /hide.
-            if (hostId < 32 && (g_EspViewerMask & (1u << hostId)) != 0u &&
-                entId < 32 && (g_EspTargetMask & (1u << entId)) != 0u) {
+            if ((g_EspViewerMask & hostBit) != 0u && (g_EspTargetMask & entBit) != 0u) {
                 state->rendermode = g_EspRenderMode;
                 state->renderfx = 0;
                 state->renderamt = g_EspAmt;
@@ -510,7 +517,7 @@ int MM_AddToFullPack(struct entity_state_s* state, int e, edict_t* ent, edict_t*
             }
 
             const reze::HideMode mode = g_HideMode[hostId];
-            if (mode != reze::HideMode::Off && (g_HideMask[hostId] & (1u << entId)) != 0u) {
+            if (mode != reze::HideMode::Off && (g_HideMask[hostId] & entBit) != 0u) {
                 if (mode == reze::HideMode::Teammates) {
                     RETURN_META_VALUE(MRES_SUPERCEDE, 0);
                 }
@@ -876,7 +883,7 @@ void RefreshHideMasks() {
             if (other == host) continue;
             if (!IsPlayerConnected(other)) continue;
             if (GetPlayerTeam(other) == hostTeam) {
-                mask |= (1u << other);
+                mask |= PlayerBit(other);
             }
         }
         g_HideMask[host] = mask;

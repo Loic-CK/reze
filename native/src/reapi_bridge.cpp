@@ -540,7 +540,7 @@ void Hook_PM_Jump(IReGameHook_PM_Jump* chain) {
                 preSpeedXY = std::sqrt(pm->velocity[0] * pm->velocity[0] + pm->velocity[1] * pm->velocity[1]);
             }
         } else if (g_DoubleJumpEnabled && freshPress && pm->waterlevel < 2 &&
-                   ((g_DoubleJumpAllowedMask & (1u << id)) != 0u) && g_AirJumpsUsed[id] < g_DoubleJumpMaxAir) {
+                   ((g_DoubleJumpAllowedMask & (1u << static_cast<uint32_t>(id - 1))) != 0u) && g_AirJumpsUsed[id] < g_DoubleJumpMaxAir) {
             pm->velocity[2] = g_DoubleJumpBoostZ;
             pm->flFallVelocity = 0.0f;
             pm->oldbuttons |= IN_JUMP;
