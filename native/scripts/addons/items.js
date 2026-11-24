@@ -5,7 +5,8 @@
  * - 5 Human Extra Items: `anti_armor` (/armor), `adrenaline` (/adren), `nade_pack` (/nades),
  *   `kb_boost` (/power), `low_grav` (/grav)
  * - 2 Zombie Extra Items: `madness` (/madness, red glow auto-cleared on expire), `hp_surge` (/heal +4000 HP)
- * - 1 Zombie Active Skill: `zm_leap` (/leap, 0 AP, 12s CD, blocked while FL_FROZEN)
+ * - 2 Zombie Active Skills: `zm_leap` (/leap, 0 AP, 12s CD, blocked while FL_FROZEN),
+ *   `zm_esp` (/esp, Stalker-only ESP sense HUD radar, 0 AP, 20s CD)
  * - `ClearPlayerEffects` on round_start / spawn / infect / humanize / kill / disconnect
  */
 
@@ -13,6 +14,7 @@ import * as reze from "reze";
 import * as core from "../core/engine.js";
 import * as classes from "../modules/classes.js";
 import * as combat from "../modules/combat.js";
+import * as los from "../modules/los.js";
 import * as shop from "../modules/shop.js";
 
 const MOD_ADRENALINE = "item_adrenaline";
@@ -40,8 +42,17 @@ const HP_SURGE_AMOUNT = 4000.0;
 const HP_SURGE_MAX_FLOOR = 20000.0;
 const ANTI_ARMOR_CAP = 100;
 
+const ESP_DURATION = 6.0; // seconds the ESP sense stays active
+const ESP_REFRESH_HZ = 5; // HUD radar refresh rate (tick_10hz strided)
+const ESP_MAX_TARGETS = 8; // nearest humans shown per render
+const ESP_RANGE = 4096.0; // targets farther than this are skipped
+const ESP_TICK_STRIDE = 10 / ESP_REFRESH_HZ; // tick_10hz ticks between renders
+const ESP_COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
 let initialized = false;
 const madnessActive = new Uint8Array(33);
+const espActive = new Map(); // playerId -> expiry gameTime
+let espTickCount = 0;
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -78,9 +89,87 @@ function clearMadness(id, resetGlowNow) {
   if (resetGlowNow) resetGlow(id);
 }
 
+function clearEspHud(id) {
+  reze.hud.dhud(
+    id,
+    { r: 255, g: 80, b: 60, x: 0.02, y: 0.55, holdTime: 0.1, fadeIn: 0, fadeOut: 0.05, channel: 2 },
+    ""
+  );
+}
+
+// ESP Sense HUD radar: per active Stalker, list nearest alive humans with
+// distance, 8-way compass arrow relative to view yaw, and LOS/WALL tag.
+// Pruned every tick_10hz; the dhud itself is re-sent at ESP_REFRESH_HZ.
+function renderEsp() {
+  const now = reze.server.gameTime;
+  espTickCount++;
+  const renderNow = espTickCount % ESP_TICK_STRIDE === 0;
+  for (const [id, expiry] of espActive) {
+    if (now >= expiry) {
+      espActive.delete(id);
+      clearEspHud(id);
+      continue;
+    }
+    if (!renderNow) continue;
+    const p = reze.players.byId(id);
+    if (!p || !p.connected || !p.alive) {
+      espActive.delete(id);
+      continue;
+    }
+    const eyeZ = los.eyeOf(p);
+    const targets = reze.players.alive()
+      .filter((h) => core.isHuman(h.id))
+      .map((h) => {
+        const eyeH = los.eyeOf(h);
+        return { h, eyeH, d: reze.vec.distance(eyeZ, eyeH) };
+      })
+      .filter((t) => t.d <= ESP_RANGE)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, ESP_MAX_TARGETS);
+    const header = "ESP " + Math.ceil(expiry - now) + "s";
+    if (targets.length === 0) {
+      reze.hud.dhud(
+        id,
+        { r: 80, g: 80, b: 255, x: 0.02, y: 0.55, holdTime: 0.25, fadeIn: 0, fadeOut: 0.05, channel: 2 },
+        header
+      );
+      continue;
+    }
+    const lines = [];
+    let nearestTag = "WALL";
+    for (const t of targets) {
+      const angleDeg = (Math.atan2(t.eyeH.y - eyeZ.y, t.eyeH.x - eyeZ.x) * 180) / Math.PI;
+      let rel = angleDeg - p.viewAngles.y;
+      while (rel > 180) rel -= 360;
+      while (rel < -180) rel += 360;
+      const arrow = ESP_COMPASS[((Math.round(rel / 45) % 8) + 8) % 8];
+      const wallTag = los.hasLOS(eyeZ, t.eyeH) ? "LOS" : "WALL";
+      if (lines.length === 0) nearestTag = wallTag;
+      lines.push(t.h.name.slice(0, 10) + " " + Math.round(t.d) + "m " + arrow + " [" + wallTag + "]");
+    }
+    const clear = nearestTag === "LOS";
+    reze.hud.dhud(
+      id,
+      {
+        r: clear ? 80 : 255,
+        g: 80,
+        b: clear ? 255 : 60,
+        x: 0.02,
+        y: 0.55,
+        holdTime: 0.25,
+        fadeIn: 0,
+        fadeOut: 0.05,
+        channel: 2, // keep clear of the default-channel stage HUD
+      },
+      header + "\n" + lines.join("\n")
+    );
+  }
+}
+
 // AMXX ClearPlayerEffects (reze_addon_items.sma:443-460)
 function clearPlayerEffects(id, connected) {
   clearMadness(id, connected);
+  espActive.delete(id);
   if (connected) {
     classes.clearModifiers(id, MOD_ADRENALINE);
     classes.clearModifiers(id, MOD_KB_BOOST);
@@ -311,6 +400,35 @@ function registerShopCatalog() {
       p.chat("^4[ReZE]^1 Activated ^3Zombie Leap^1!");
     },
   });
+
+  // 9. Zombie Active Skill (Stalker Zombie only): ESP Sense (0 AP, 20s CD, 6s duration)
+  shop.registerSkill({
+    key: "zm_esp",
+    name: "ESP Sense",
+    desc: "Active Skill: for 6s, see every alive human as a HUD radar marker (distance + direction + LOS/wall tag)",
+    cost: 0,
+    team: "zombie",
+    cooldown: 20.0,
+    limitPerRound: 0,
+    alias: "esp",
+    canBuy: (id) => {
+      const p = reze.players.byId(id);
+      if (!p || !p.alive) return false;
+      const cls = classes.getPlayerClass(id);
+      if (!cls || cls.key !== "zm_stalker") {
+        p.chat("^4[ReZE]^1 ^3ESP Sense^1 is only available to the ^4Stalker Zombie^1 class!");
+        return false;
+      }
+      return true;
+    },
+    onBuy: (id) => {
+      const p = reze.players.byId(id);
+      if (!p || !p.alive) return;
+      espActive.set(id, reze.server.gameTime + ESP_DURATION);
+      reze.sound.emit(id, 0, CHAN_ITEM, SND_POWERUP, VOL_NORM, ATTN_NORM);
+      p.chat("^4[ReZE]^1 ^3ESP Sense^1 active — you can see the humans for ^4" + ESP_DURATION + "s^1!");
+    },
+  });
 }
 
 export function initItems() {
@@ -324,10 +442,12 @@ export function initItems() {
   reze.on("player_disconnect", (ev) => {
     // AMXX client_disconnected (reze_addon_items.sma:83-86)
     madnessActive[ev.playerId] = 0;
+    espActive.delete(ev.playerId);
   });
 
   // AMXX ClearPlayerEffects hooks (reze_addon_items.sma:169-198, HC_PlayerKilled_Post)
   core.on("round_start", () => {
+    espActive.clear();
     for (let id = 1; id <= 32; id++) {
       const p = reze.players.byId(id);
       clearPlayerEffects(id, !!(p && p.connected));
@@ -349,11 +469,19 @@ export function initItems() {
     }
   });
 
+  // ESP Sense HUD radar refresh (pruned every tick, rendered at ESP_REFRESH_HZ)
+  reze.on("tick_10hz", () => {
+    renderEsp();
+  });
+
   reze.on("client_command", (ev) => {
     const cmd = String(ev.command || "").toLowerCase();
     if (cmd === "reze_leap") {
       ev.cancel();
       shop.buyItem(ev.player.id, "zm_leap", false);
+    } else if (cmd === "reze_esp") {
+      ev.cancel();
+      shop.buyItem(ev.player.id, "zm_esp", false);
     }
   });
 }
