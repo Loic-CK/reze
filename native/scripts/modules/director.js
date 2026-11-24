@@ -12,6 +12,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import * as mapprofile from "./mapprofile.js";
 
 let initialized = false;
 
@@ -146,6 +147,15 @@ function loadDirectorConfig() {
     }
   }
 
+  // Zero-config fallback: BSP profile-derived trigger rules only fill gaps —
+  // manual map JSON rules always win per targetname
+  const prof = mapprofile.ensureProfile();
+  if (prof) {
+    for (const pr of mapprofile.toTriggerRules(prof)) {
+      if (!triggerRules.some((r) => r.targetname === pr.targetname)) triggerRules.push(pr);
+    }
+  }
+
   // Boss rules from map JSON (AMXX default hp_per_human 500, reze_director.sma:459-502)
   const rawBosses = cfg.get("director.bosses", []);
   mapBossRules = [];
@@ -158,6 +168,14 @@ function loadDirectorConfig() {
         baseHp: Number(b.base_hp ?? 5000),
         hpPerHuman: Number(b.hp_per_human ?? 500),
       });
+    }
+  }
+
+  // Zero-config fallback: BSP profile-derived boss rules only fill gaps —
+  // manual map JSON boss rules always win per targetname
+  if (prof) {
+    for (const pb of mapprofile.toBossRules(prof)) {
+      if (!mapBossRules.some((b) => b.targetname === pb.targetname)) mapBossRules.push(pb);
     }
   }
 
@@ -183,6 +201,9 @@ function syncAllSemiclipTeams() {
 }
 
 function indexBspObjectives() {
+  // Warm the zero-config map profile (idempotent, cheap) so loadDirectorConfig
+  // can consume profile-derived rules on map changes
+  mapprofile.ensureProfile();
   bspObjectiveByTargetname.clear();
   const data = reze.bsp.getMapData();
   if (!data || !data.valid) return;
@@ -206,7 +227,14 @@ function clearEscapeZones() {
 
 function rebuildEscapeZones() {
   clearEscapeZones();
-  const zones = cfg.get("director.escape_zones", []);
+  let zones = cfg.get("director.escape_zones", []);
+  if (!Array.isArray(zones)) zones = [];
+  // Zero-config fallback: manual JSON escape zones always win; only when none
+  // are configured, derive escape zones from the BSP map profile
+  if (zones.length === 0) {
+    const prof = mapprofile.ensureProfile();
+    zones = prof ? mapprofile.toEscapeZones(prof) : [];
+  }
   if (!Array.isArray(zones)) return;
 
   for (let i = 0; i < zones.length; i++) {
@@ -797,6 +825,9 @@ export function initDirector() {
   });
 
   reze.on("map_start", () => {
+    // Build + cache the zero-config map profile before indexing BSP objectives
+    // and rebuilding escape zones, so profile-derived rules are warm
+    mapprofile.profileCurrentMap();
     currentStage = 1;
     currentStageName = "Stage 1";
     reze.state.set("director.stage", 1);
