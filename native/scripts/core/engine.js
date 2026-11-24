@@ -1020,6 +1020,42 @@ export function respawn(id, asZombie = true) {
   return p.respawn();
 }
 
+export function setSpectator(id, silentKill = true) {
+  if (id < 1 || id > 32) return false;
+  const p = reze.players.byId(id);
+  if (!p || !p.connected) return false;
+
+  // Clear logical team/role & pending respawn BEFORE p.kill() so player_killed
+  // does not queue a zombie respawn or treat this player as still active.
+  playerTeam[id] = Team.NONE;
+  playerRole[id] = Role.NONE;
+  pendingRespawnTeam[id] = Team.NONE;
+  respawnAt[id] = 0;
+  firstZmFreezeUntil[id] = 0;
+  if (frozenByCore[id]) {
+    unfreezePlayer(p);
+  }
+
+  if (p.alive) {
+    p.kill(silentKill);
+  }
+  p.setTeam(reze.CsTeam.Spectator, true, false);
+  recalcCounts();
+
+  if (gameState === State.ACTIVE && !roundEnded) {
+    if (countsCache.aliveHumans === 0 && countsCache.active > 0) {
+      endRound(WinReason.ZOMBIES_INFECTED_ALL);
+    } else if (
+      countsCache.aliveZombies === 0 &&
+      !isCurrentModeRespawnAllowed() &&
+      countsCache.aliveHumans > 0
+    ) {
+      endRound(WinReason.HUMANS_ELIMINATED_ZM);
+    }
+  }
+  return true;
+}
+
 export function registerMode(spec) {
   if (!spec || !spec.key) return -1;
   const key = String(spec.key).toLowerCase();

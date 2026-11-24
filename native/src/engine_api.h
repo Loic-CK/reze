@@ -381,6 +381,7 @@ bool SetPlayerTeam(int id, CsTeam team, bool sendTeamInfo = true, bool checkWinC
 bool RespawnPlayer(int id);
 bool IsPlayerJoined(int id);
 bool ForceJoinPlayerTeam(int id, CsTeam team, bool respawnIfAllowed = false);
+bool KillPlayer(int id, bool silent = true);
 
 float GetPlayerHealth(int id);
 void SetPlayerHealth(int id, float hp);

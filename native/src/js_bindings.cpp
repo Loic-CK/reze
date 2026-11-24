@@ -371,6 +371,11 @@ JSValue Player_forceJoinTeam(JSContext* ctx, JSValueConst tv, int argc, JSValueC
     return JS_NewBool(ctx, engine::ForceJoinPlayerTeam(GetPlayerId(tv), team, respawnIfAllowed));
 }
 
+JSValue Player_kill(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const bool silent = argc >= 1 ? ToBool(ctx, argv[0], true) : true;
+    return JS_NewBool(ctx, engine::KillPlayer(GetPlayerId(tv), silent));
+}
+
 JSValue Player_resetMaxSpeed(JSContext* /*ctx*/, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
     engine::ResetPlayerMaxSpeed(GetPlayerId(tv));
     return JS_UNDEFINED;
@@ -630,6 +635,7 @@ void InstallPlayerPrototype(JSContext* ctx) {
     SetMethod(ctx, proto, "setArmor", Player_setArmor, 2);
     SetMethod(ctx, proto, "respawn", Player_respawn, 0);
     SetMethod(ctx, proto, "forceJoinTeam", Player_forceJoinTeam, 2);
+    SetMethod(ctx, proto, "kill", Player_kill, 1);
     SetMethod(ctx, proto, "resetMaxSpeed", Player_resetMaxSpeed, 0);
     SetMethod(ctx, proto, "setModel", Player_setModel, 2);
     SetMethod(ctx, proto, "resetModel", Player_resetModel, 1);

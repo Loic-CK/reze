@@ -1247,6 +1247,19 @@ bool ForceJoinPlayerTeam(int id, CsTeam team, bool respawnIfAllowed) {
     return true;
 }
 
+bool KillPlayer(int id, bool silent) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->pev || !IsPlayerAlive(id)) return false;
+    const float prevFrags = pl->pev->frags;
+    const int prevDeaths = pl->m_iDeaths;
+    pl->Killed(pl->pev, GIB_NEVER);
+    if (silent) {
+        pl->pev->frags = prevFrags;
+        pl->m_iDeaths = prevDeaths;
+    }
+    return true;
+}
+
 float GetPlayerHealth(int id) {
     edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
     return e ? e->v.health : 0.0f;

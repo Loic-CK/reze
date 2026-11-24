@@ -1159,9 +1159,11 @@ export function initDirector() {
       } else if (prev.seconds >= afkSeconds) {
         afkState.delete(p.id);
         if (afkAction === "spec") {
-          // AMXX action "spec": silentkill + spectator + broadcast (reze_director.sma:818-824)
+          // AMXX action "spec": silentkill + clear logical team + spectator + broadcast
+          reze.semiclip.setPlayerTeam(p.id, 0);
+          if (p.id === leaderId) clearLeaderWithReason("afk");
           reze.hud.chat(0, `^4[ReZE]^1 ^3${p.name}^1 was moved to spectators for being AFK.`);
-          p.setTeam(reze.CsTeam.Spectator, true, true);
+          core.setSpectator(p.id, true);
         } else {
           reze.hud.chat(0, `^4[ReZE]^1 ^3${p.name}^1 was infected for being AFK.`);
           core.infect(p.id, 0, core.InfectReason.AFK, false);
