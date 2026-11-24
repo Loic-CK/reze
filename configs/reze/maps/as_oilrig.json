@@ -1,10 +1,12 @@
 {
   "core": {
     "warmup_seconds": 5.0,
-    "countdown_seconds": 10.0,
     "first_zombie_ratio": 0.25,
     "first_zombie_min": 1,
     "first_zombie_max": 4
+  },
+  "round": {
+    "countdown_seconds": 10.0
   },
   "combat": {
     "knockback": {

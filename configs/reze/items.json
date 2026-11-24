@@ -1,25 +1,9 @@
 {
   "overrides": {
-    "antidote": {
-      "enabled": true,
-      "cost": 30,
-      "cooldown": 60.0,
-      "limit_per_round": 1,
-      "limit_per_map": 3,
-      "limit_global_round": 2
-    },
     "anti_armor": {
       "enabled": true,
       "cost": 15,
       "cooldown": 10.0,
-      "limit_per_round": 2,
-      "limit_per_map": 0,
-      "limit_global_round": 0
-    },
-    "kevlar_vest": {
-      "enabled": true,
-      "cost": 10,
-      "cooldown": 15.0,
       "limit_per_round": 2,
       "limit_per_map": 0,
       "limit_global_round": 0
@@ -56,7 +40,7 @@
       "limit_per_map": 0,
       "limit_global_round": 0
     },
-    "napalm": {
+    "napalm_grenade": {
       "enabled": true,
       "cost": 8,
       "cooldown": 12.0,
@@ -64,19 +48,11 @@
       "limit_per_map": 0,
       "limit_global_round": 0
     },
-    "frost": {
+    "frost_grenade": {
       "enabled": true,
       "cost": 10,
       "cooldown": 15.0,
       "limit_per_round": 2,
-      "limit_per_map": 0,
-      "limit_global_round": 0
-    },
-    "flare": {
-      "enabled": true,
-      "cost": 5,
-      "cooldown": 10.0,
-      "limit_per_round": 3,
       "limit_per_map": 0,
       "limit_global_round": 0
     },
@@ -108,14 +84,6 @@
       "enabled": true,
       "cost": 15,
       "cooldown": 15.0,
-      "limit_per_round": 2,
-      "limit_per_map": 0,
-      "limit_global_round": 0
-    },
-    "zm_rage": {
-      "enabled": true,
-      "cost": 12,
-      "cooldown": 25.0,
       "limit_per_round": 2,
       "limit_per_map": 0,
       "limit_global_round": 0

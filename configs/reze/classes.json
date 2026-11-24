@@ -73,8 +73,8 @@
     },
     {
       "key": "zm_fast",
-      "name": "Stalker Zombie",
-      "desc": "High mobility and super leap (+speed, ultra low gravity)",
+      "name": "Fast Zombie",
+      "desc": "Fast agile rusher with low gravity and rapid pursuit",
       "team": "zombie",
       "role": "zombie",
       "health": 20000.0,

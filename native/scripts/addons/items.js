@@ -350,19 +350,27 @@ function registerShopCatalog() {
   shop.registerSkill({
     key: "zm_esp",
     name: "ESP Sense",
-    desc: "Active Skill: for 6s, see every alive human as a HUD radar marker (distance + direction + LOS/wall tag)",
+    desc: "Active Skill: for 6s, see every alive human glowing red through walls",
     cost: 0,
     team: "zombie",
     cooldown: 20.0,
     limitPerRound: 0,
     alias: "esp",
-    canBuy: (id) => {
-      // Silent on purpose: the drop-key path probes canBuy without spamming
-      // chat; the /esp chat command prints the class-lock message itself.
+    canBuy: (id, preEv) => {
       const p = reze.players.byId(id);
       if (!p || !p.alive) return false;
       const cls = classes.getPlayerClass(id);
-      return !!cls && cls.key === "zm_stalker";
+      if (!cls || cls.key !== "zm_stalker") {
+        // Only the shop path (preEv set) prints: shop.buyItem already checked
+        // the team before calling canBuy, so this only fires for alive
+        // zombies of another class. The drop-key probe (pickDropSkill) calls
+        // canBuy(pid) with no preEv and stays silent.
+        if (preEv && core.isZombie(id) && !p.bot) {
+          p.chat("^4[ReZE]^1 ^3ESP Sense^1 is only available to the ^4Stalker Zombie^1 class!");
+        }
+        return false;
+      }
+      return true;
     },
     onBuy: (id) => {
       const p = reze.players.byId(id);
@@ -448,11 +456,8 @@ export function initItems() {
     const cmd = String(ev.command || "").toLowerCase();
     if (cmd === "reze_esp") {
       ev.cancel();
-      const cls = classes.getPlayerClass(ev.player.id);
-      if (!cls || cls.key !== "zm_stalker") {
-        ev.player.chat("^4[ReZE]^1 ^3ESP Sense^1 is only available to the ^4Stalker Zombie^1 class!");
-        return;
-      }
+      // zm_esp.canBuy prints the class-lock message for non-Stalker zombies,
+      // so this command and the /esp chat alias give identical feedback.
       shop.buyItem(ev.player.id, "zm_esp", false);
     } else if (cmd === "drop") {
       // Gun-drop key (G): zombies fire their active skill instead of dropping
