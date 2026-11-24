@@ -1,45 +1,123 @@
-# CS 1.6 Base Server Reference (For AI Agents)
+# ReZE — CS 1.6 Zombie Escape Engine (Native v2 in production)
 
-Concise specification of this workspace's Counter-Strike 1.6 plugin development environment.
+A Zombie Escape game server for Counter-Strike 1.6, running on a modernized stack:
+**ReHLDS + ReGameDLL_CS + Metamod-R + ReZE Native v2** (C++20 Metamod plugin hosting a
+QuickJS-ng ES2023 script engine). The original AMXX plugin (`src/**/*.sma`) is fully ported
+to native v2 and the live server now runs **100% standalone native — zero AMXX**
+(cutover commit `b1fe39a`, 2026-11-24).
 
-## Architecture & Versions
+## Production runtime
 
-- **Server Root**: `hlds/` (mod directory: `hlds/cstrike/`)
-- **Base HLDS**: SteamCMD AppID `90`, branch `-beta steam_legacy`
-  - **Critical constraint**: ReHLDS requires the pre-25th Anniversary `libsteam_api.so` (`SteamGameServer_Init`). Do **not** update AppID `90` without `-beta steam_legacy` (see `update.sh`), or `engine_i486.so` will fail to load with `undefined symbol: SteamGameServer_Init`.
-  - Running `update.sh` validates `steam_legacy` and will overwrite `engine_i486.so`, `hlds_linux`, `cs.so`, `liblist.gam`, and `server.cfg` if Valve files differ—back up or re-apply ReHLDS/ReGameDLL_CS afterward.
+- **Live server**: `./start.sh` → `hlds/hlds_run -game cstrike -strictportbind -norestart -pingboost 3 -debug +port 27015 +maxplayers 32 +sys_ticrate 1000 +map ze_jurassicpark4`
+  - Env overrides: `PORT` (default `27015`), `MAP` (default `ze_jurassicpark4`), `MAXPLAYERS`, `TICRATE`, `IP`, `FASTDL` (`1` = also start the fastdl web server).
+  - Console: `rcon_password "devrcon"` in `hlds/cstrike/server.cfg`.
+- **Loaded Metamod plugins** (`hlds/cstrike/addons/metamod/plugins.ini`):
+  ```ini
+  linux addons/reze/dlls/reze_mm_i386.so   # ReZE Native v2 engine
+  linux addons/yapb/bin/yapb.so            # bots
+  ```
+  The legacy AMXX layout is kept as `plugins-amxx-legacy.ini` (inert); fresh deployments use the
+  tracked template `configs/plugins-metamod-native.ini`. The AMXX ReZE manifest
+  `configs/plugins-reze.ini` is fully commented out ("RETIRED") so AMXX can never double-load
+  the legacy engine. **Rollback**: restore the legacy ini + uncomment `configs/plugins-reze.ini`,
+  `./scripts/deploy.sh --clean`, restart.
+- **Safety rule for automation**: never bind/kill port `27015` in scripts or tests — all
+  automated tests run isolated on port **27099** (`FASTDL=0 ./tests/run_server_test.sh …`).
+- Verify the running engine in-game/console: `meta list` (`ReZE Native RUN — reze_mm_i386.so v2.0.0`,
+  `2 plugins, 2 running`), `reze_status`, `reze_native_status`.
+
+## Architecture & versions
+
+- **Server root**: `hlds/` (gitignored runtime — **never edit directly**; edit tracked source and run `./scripts/deploy.sh --clean`).
+- **Base HLDS**: SteamCMD AppID `90`, branch `-beta steam_legacy` (ReHLDS requires the pre-25th-Anniversary
+  `libsteam_api.so`; `update.sh` validates this and re-applies ReHLDS/ReGameDLL afterward).
 - **Engine**: ReHLDS `3.15.0.896` (`hlds/engine_i486.so`, `hlds/hlds_linux`)
 - **Game DLL**: ReGameDLL_CS `5.30.0.814` (`hlds/cstrike/dlls/cs.so`)
-- **Metamod**: Metamod-R `1.3.0.149` (`hlds/cstrike/addons/metamod/metamod_i386.so`, hooked in `hlds/cstrike/liblist.gam`)
-- **AMX Mod X**: `1.10.0-git5488` (`hlds/cstrike/addons/amxmodx/dlls/amxmodx_mm_i386.so`, JIT+ASM32)
-- **ReAPI**: `5.29.0.358` (`hlds/cstrike/addons/amxmodx/modules/reapi_amxx_i386.so`, declared in `hlds/cstrike/addons/amxmodx/configs/modules.ini`)
-- **Bots**: YaPB `4.4.957` (`hlds/cstrike/addons/yapb/bin/yapb.so`, loaded via `hlds/cstrike/addons/metamod/plugins.ini`)
+- **Metamod**: Metamod-R `1.3.0.149` (`hlds/cstrike/addons/metamod/metamod_i386.so`, hooked via `liblist.gam`)
+- **ReZE Native v2** (production engine): `native/src/*.cpp` → `build/native/reze_mm_i386.so`
+  - C++20 Metamod-R plugin on ReHLDS `IRehldsApi` 3.15 + ReGameDLL `IReGameApi` 5.30 (26 hookchains:
+    round lifecycle, player spawn/kill/damage/movement `PM_*`, grenade throw/explode, VGUI/team menus,
+    `CanHavePlayerItem`, `PlayerBlind`, `RoundEnd` delay…), native BSP v30 entity-graph parser
+    (~0.25 ms), O(1) semiclip & `/hide` masks, fast-bhop/double-jump policy, and a statically linked
+    **QuickJS-ng 0.18.0** VM with atomic mid-round hot-reload (`reze_js_reload`) and a 5 ms per-callback watchdog.
+  - Game logic lives in hot-reloadable ES2023 JS: `native/scripts/` (`main.js`, `core/`, `modules/`,
+    `addons/`, `tests/`, `types/reze.d.ts` — the single source of truth for the `reze` API).
+- **Bots**: YaPB `4.4.957` (`yb add` / `yb quota <n>`; starts idle with `yb_quota 0`).
+- **Legacy AMXX stack** (kept for reference/coexistence, not loaded in production):
+  AMX Mod X `1.10.0-git5488` + ReAPI `5.29.0.358` under `hlds/cstrike/addons/amxmodx/`;
+  original ReZE sources in `src/**/*.sma`, buildable with `./scripts/build.sh`; generic `.sma`
+  starter workflow in `plugins/` + `./compile.sh`.
 
-## Configuration & Precedence
+## Repo layout
 
-- **Config load order**: `game_init.cfg` → `game.cfg` (ReGameDLL defaults) → `amxx.cfg` → `server.cfg`.
-  - `server.cfg` sets `mapchangecfgfile "server.cfg"` so its overrides survive `changelevel` instead of being reset by `game.cfg`.
-- **Engine / Network (`hlds/cstrike/server.cfg` & `start.sh`)**:
-  - `start.sh` launches `./hlds_run` with `-pingboost 3 -strictportbind -norestart -debug +sys_ticrate 1000 +map de_dust2` (configurable via `MAP`, `PORT`, `MAXPLAYERS`, `TICRATE`, `IP` env vars).
-  - `server.cfg` sets `sys_ticrate 1000`, `fps_max 1000`, `sv_rehlds_hull_caching 1`, `sv_maxrate 100000`, `sv_minrate 25000`, `sv_maxupdaterate 102`, `sv_maxcmdrate 102`, `sv_voicecodec voice_silk`, `sv_lan 0`, `rcon_password "devrcon"`.
-- **Gameplay Dev Defaults (`hlds/cstrike/server.cfg`)**:
-  - `mp_timelimit 0`, `mp_freezetime 0`, `mp_buytime -1`, `mp_startmoney 16000`, `mp_autoteambalance 0`, `mp_limitteams 0`, `log on`, `mp_logdetail 3`.
-- **AMXX (`hlds/cstrike/addons/amxmodx/configs/`)**:
-  - `amxx.cfg`: `amx_debug 1` and `amx_perflog_ms 1.0` (logs functions exceeding 1 ms).
-  - `plugins.ini`: Register custom `.amxx` plugins at the bottom with the `debug` flag (e.g., `my_plugin.amxx debug`).
-  - Logs live in `hlds/cstrike/addons/amxmodx/logs/`. Note: `GameConfig CRC mismatch` lines for `engine_i486.so` at startup are normal when running ReHLDS.
-- **Bots (`hlds/cstrike/addons/yapb/conf/yapb.cfg` & `game_init.cfg`)**:
-  - `bot_enable "0"` (ReGameDLL ZBot off) and `yb_quota "0"` (YaPB starts idle with 0 bots).
-  - Spawn YaPB bots during tests via console commands `yb add` or `yb quota <n>`. On a map's first boot, YaPB runs `Rebuilding vistable...` in the background (~15–20s).
+```text
+├── native/
+│   ├── CMakeLists.txt
+│   ├── src/            # C++20 engine: plugin.cpp, reapi_bridge.cpp, js_host.cpp, js_bindings.cpp, bsp_parser.cpp, engine_api.h
+│   └── scripts/        # ES2023 JS game logic (hot-reloadable — no C++ rebuild needed)
+│       ├── main.js  core/  modules/  addons/  tests/  types/reze.d.ts
+├── src/                # legacy AMXX ReZE sources (reference / coexistence mode)
+├── configs/
+│   ├── plugins-metamod-native.ini   # production Metamod template (reze_mm + yapb)
+│   ├── plugins-reze.ini             # AMXX ReZE manifest — RETIRED (all commented)
+│   └── reze/                        # cascading JSON game configs: core, classes, weapons, items, maps/
+├── scripts/            # build.sh, build-native.sh, deploy.sh, gitops-check.sh, fastdl.py/sh, fetch-sdk.sh
+├── tests/              # run_server_test.sh + *.scenario
+├── docs/               # NATIVE_ARCHITECTURE.md, MISTRAL_HANDOFF.md (dev loop + gotchas), ARCHITECTURE.md (legacy AMXX), GITOPS.md, MODDING_GUIDE.md
+├── start.sh            # live server launcher (port 27015)
+└── hlds/               # runtime server — gitignored, managed only via deploy.sh
+```
 
-## Plugin Development Workflow
+## Development loop
 
-- **Source directory**: `plugins/` (includes `dev_example.sma` and `plugins/include` symlink → `../hlds/cstrike/addons/amxmodx/scripting/include`).
-- **SDK headers**: `sdk/rehlds/` (HLSDK) and `sdk/regamedll/` (CSSDK) for looking up ReAPI hooks/member names (`get_member`/`set_member`).
-- **Compile**:
-  ```bash
-  ./compile.sh                  # compiles all plugins/*.sma with -d2 into hlds/cstrike/addons/amxmodx/plugins/
-  ./compile.sh my_plugin.sma    # compiles a single plugin
-  ```
-  (`compile.sh` exports `LD_LIBRARY_PATH` to `scripting/` so `amxxpc` can load `amxxpc32.so`.)
-- **Verify non-interactively**: Pipe console commands (`meta list`, `amxx modules`, `amxx plugins`, `stats`, `yb add`, `quit`) to `./start.sh` stdin and inspect stdout + `hlds/cstrike/addons/amxmodx/logs/`.
+```bash
+# 1. Edit JS game logic in native/scripts/ — syntax-check (ES module mode)
+node --input-type=module --check < native/scripts/modules/shop.js
+
+# 2. If you touched C++ in native/src/, rebuild the 32-bit plugin
+./scripts/build-native.sh            # CMake -m32 -> build/native/reze_mm_i386.so
+
+# 3. Deploy source+configs+binaries into hlds/cstrike/addons/{reze,amxmodx}/
+./scripts/deploy.sh --clean
+
+# 4. GitOps hygiene (JSON validity, shell syntax, manifest cross-check, no tracked binaries)
+./scripts/gitops-check.sh            # also runs automatically as .githooks/pre-commit
+
+# 5. Verify on the isolated test port 27099 (never 27015)
+FASTDL=0 ./tests/run_server_test.sh tests/reze_native_standalone.scenario   # 34 native PASS, zero AMXX
+FASTDL=0 ./tests/run_server_test.sh tests/reze_native_jurassicpark4.scenario
+FASTDL=0 ./tests/run_server_test.sh tests/reze_native_phase_a.scenario
+
+# 6. On a running server, hot-reload JS mid-round:  reze_js_reload
+```
+
+Commits: Conventional Commits on `main` (`feat(native): …`, `fix(native): …`, `chore(deploy): …`),
+always suffixed with `Generated by Mistral Vibe.` / `Co-Authored-By: Mistral Vibe <vibe@mistral.ai>`.
+Never commit binaries (`hlds/`, `sdk/`, `build/`, `*.so`, `*.amxx` are gitignored).
+
+## Configuration
+
+- **Game config**: cascading JSON in `configs/reze/` (`core.json`, `classes.json`, `weapons.json`,
+  `items.json`, per-map `maps/*.json` + `maps/prefixes/`), hot-reloadable in-game via `reze_reload`.
+- **Server cvars** (`hlds/cstrike/server.cfg`): `sys_ticrate 1000`, `fps_max 1000`, `sv_maxrate 100000`,
+  `sv_maxupdaterate/cmdrate 102`, `sv_voicecodec voice_silk`, `mp_timelimit 0`, `mp_freezetime 0`,
+  `mp_buytime -1`, `mp_startmoney 16000`, `log on`, `mapchangecfgfile "server.cfg"`.
+- **Load order**: `game_init.cfg` → `game.cfg` (ReGameDLL defaults) → `server.cfg`.
+
+## Tests
+
+`tests/run_server_test.sh` boots an isolated HLDS on port 27099 from the production `plugins.ini`
+(or a temporary `plugins-reze-test-*.ini` with `METAMOD_REPLACE` / `LOAD_METAMOD` for zero-AMXX or
+coexistence runs) and drives it with scenario directives (`MAP`, `CMD`, `WAIT_FOR`, `EXPECT`,
+`EXPECT_NATIVE_PASS`, `REQUIRE_NATIVE_PASS_COUNT`, `CMD quit`). Scenarios:
+
+- `reze_native_standalone.scenario` — full standalone parity suite (selftests print `[REZE_NATIVE_TEST] PASS: …`)
+- `reze_native_jurassicpark4.scenario`, `reze_native_phase_a.scenario` — map/cvar/entity + Phase A checks
+- `reze_full.scenario`, `reze_jurassicpark4.scenario`, `reze_oilrig.scenario`, `smoke.scenario` — legacy AMXX-side runs
+
+## Docs index
+
+- `docs/MISTRAL_HANDOFF.md` — **start here for AI agents**: current state, dev loop, `reze` SDK gotchas, cutover record
+- `docs/NATIVE_ARCHITECTURE.md` — native v2 architecture & migration plan from AMXX
+- `docs/ARCHITECTURE.md` / `docs/MODDING_GUIDE.md` — legacy AMXX engine architecture & plugin guide
+- `docs/GITOPS.md` — deploy layout, git hygiene rules, what is tracked vs gitignored
