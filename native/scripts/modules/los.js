@@ -77,10 +77,10 @@ export function eyeOf(p) {
  *   overrides for sample step, hull selection, max distance, the entity to
  *   ignore in hull/trace tests (0 = none), and the endpoint clearance.
  * @returns {{ blocked: boolean, dist: number, samples: number, blockedAt: Vec3 | null }}
- *   blocked=true when a sample collides with the world; samples is the number
- *   of interior points actually tested (0 when the check short-circuits:
- *   dist <= 0, disabled or dist > maxDist; 1 for the close-range traceLine
- *   path); blockedAt is the first blocked sample or null.
+ *   blocked=true when a sample collides with the world; samples is the planned
+ *   interior sample count (0 when the check short-circuits: dist <= 0,
+ *   disabled or dist > maxDist; 1 for the close-range traceLine path);
+ *   blockedAt is the first blocked sample or null.
  */
 function walk(from, to, opts) {
   const dist = reze.vec.distance(from, to);
@@ -108,6 +108,7 @@ function walk(from, to, opts) {
     return { blocked: false, dist, samples: 1, blockedAt: null };
   }
   const n = Math.max(1, Math.ceil(dist / step));
+  const planned = n > 1 ? n - 1 : 0;
   // Sample interior points only, skipping any point within selfClearance of
   // either endpoint: the endpoints sit inside the observer/target bodies and
   // a hull test there always collides. `ignoreEnt` is forwarded so a single
@@ -124,16 +125,15 @@ function walk(from, to, opts) {
     };
     tested++;
     if (duck && !reze.entities.isHullVacant(s, true, ignoreEnt)) {
-      return { blocked: true, dist, samples: tested, blockedAt: s };
+      return { blocked: true, dist, samples: planned, blockedAt: s };
     }
     if (stand && !reze.entities.isHullVacant(s, false, ignoreEnt)) {
-      return { blocked: true, dist, samples: tested, blockedAt: s };
+      return { blocked: true, dist, samples: planned, blockedAt: s };
     }
   }
   // `samples` reports the interior points actually tested; if the clearance
   // window swallowed them all (only possible when traceLine is unavailable),
   // fall back to the planned interior sample count.
-  const planned = n > 1 ? n - 1 : 0;
   return { blocked: false, dist, samples: tested > 0 ? tested : planned, blockedAt: null };
 }
 
@@ -163,8 +163,8 @@ export function hasLOS(from, to, opts) {
  *   overrides; defaults come from `los.*` in core.json (see hasLOS for
  *   `ignoreEnt` / `selfClearance`).
  * @returns {{ blocked: boolean, dist: number, samples: number, blockedAt: Vec3 | null }}
- *   blocked = line is obstructed, dist = segment length, samples = interior
- *   points actually tested (1 on the close-range traceLine path, 0 when
+ *   blocked = line is obstructed, dist = segment length, samples = planned
+ *   interior sample count (1 on the close-range traceLine path, 0 when
  *   short-circuited: dist <= 0, disabled or dist > maxDist), blockedAt =
  *   first blocked sample or null.
  */
