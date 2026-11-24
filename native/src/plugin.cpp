@@ -560,8 +560,15 @@ void MM_Touch(edict_t* pentTouched, edict_t* pentOther) {
     const int entIdx = GetEdictIndexSafe(pentTouched);
     const int otherIdx = GetEdictIndexSafe(pentOther);
 
-    // Filter out worldspawn (0) and player-player floor spam; forward non-player trigger touches
-    if (entIdx > maxClients && otherIdx >= 1 && otherIdx <= maxClients) {
+    const bool isPlayerTouch = (entIdx > maxClients && otherIdx >= 1 && otherIdx <= maxClients);
+    const bool isGrenadeTouch =
+        (entIdx > maxClients && otherIdx >= 0 &&
+         pentTouched->v.classname != 0 &&
+         std::strcmp(STRING(pentTouched->v.classname), "grenade") == 0);
+
+    // Forward non-player trigger touches (player->entity) and all grenade touches
+    // (including worldspawn 0 and brush entities for impact detonation).
+    if (isPlayerTouch || isGrenadeTouch) {
         const auto res = reze::events::OnEntityTouch(entIdx, otherIdx);
         if (res == reze::HookResult::Supercede) {
             RETURN_META(MRES_SUPERCEDE);
