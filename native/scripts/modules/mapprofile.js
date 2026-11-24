@@ -44,7 +44,7 @@ const HUMAN_SPAWN_CLASSES = new Set([
 const ESCAPE_BRUSH_PAD = 16; // units added around escape-stage brush bounds
 const ESCAPE_FALLBACK_RADIUS_XY = 128; // centroid box when the stage has no brush bounds
 const ESCAPE_FALLBACK_RADIUS_Z = 64;
-const BOSS_MIN_HEALTH = 300; // func_breakable at/above this HP is a boss candidate
+const BOSS_MIN_HEALTH = 3000; // func_breakable at/above this HP is a boss candidate
 const BOSS_NAME_RE = /boss/i;
 
 export function isEnabled() {
@@ -89,6 +89,9 @@ export function buildProfile(mapName) {
     .map((obj) => {
       const ent = entityByBspIndex.get(obj.bspIndex) || null;
       const hasBrushBounds = Boolean(ent && ent.hasBrushBounds);
+      const ox = Number(ent?.origin?.x) || 0;
+      const oy = Number(ent?.origin?.y) || 0;
+      const oz = Number(ent?.origin?.z) || 0;
       return {
         order: Number(obj.order) || 0,
         targetname: String(obj.targetname || ""),
@@ -98,8 +101,8 @@ export function buildProfile(mapName) {
         defendSeconds: Number(obj.defendSeconds) || 0,
         isEscape: Boolean(obj.isEscape),
         hasBrushBounds,
-        mins: hasBrushBounds ? cloneVec(ent.mins) : null,
-        maxs: hasBrushBounds ? cloneVec(ent.maxs) : null,
+        mins: hasBrushBounds ? { x: ent.mins.x + ox, y: ent.mins.y + oy, z: ent.mins.z + oz } : null,
+        maxs: hasBrushBounds ? { x: ent.maxs.x + ox, y: ent.maxs.y + oy, z: ent.maxs.z + oz } : null,
       };
     });
 
@@ -116,7 +119,7 @@ export function buildProfile(mapName) {
       targetname,
       health,
       centroid: cloneVec(ent.centroid),
-      isBossCandidate: health >= BOSS_MIN_HEALTH || BOSS_NAME_RE.test(`${targetname} ${message}`),
+      isBossCandidate: (health >= BOSS_MIN_HEALTH && targetname.length > 0) || BOSS_NAME_RE.test(`${targetname} ${message}`),
     });
   }
 
@@ -148,7 +151,7 @@ export function buildProfile(mapName) {
   // Escape zones: brush bounds padded, or a centroid box when bounds are missing
   const escapeZones = [];
   for (const stage of stages) {
-    if (!stage.isEscape) continue;
+    if (!stage.isEscape || stage.defendSeconds > 0) continue;
     let mins;
     let maxs;
     if (stage.hasBrushBounds && stage.mins && stage.maxs) {
@@ -329,7 +332,7 @@ export function toTriggerRules(profile) {
       defendSeconds: s.defendSeconds || 0,
       stage: 0,
       stageName: "",
-      isEscape: !!s.isEscape,
+      isEscape: Boolean(s.isEscape && !(s.defendSeconds > 0)),
       oncePerRound: false,
       cooldown: 4.0,
       reward: 0,
@@ -342,7 +345,7 @@ export function toTriggerRules(profile) {
 export function toBossRules(profile) {
   if (!profile || !Array.isArray(profile.breakables)) return [];
   return profile.breakables
-    .filter((b) => b.isBossCandidate)
+    .filter((b) => b.isBossCandidate && b.targetname)
     .map((b) => ({
       targetname: String(b.targetname || "").toLowerCase(),
       name: b.targetname || "BOSS",

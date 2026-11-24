@@ -455,8 +455,10 @@ function handleMapTrigger(ent, activatorId, kind) {
     setStage(rule.stage, rule.stageName || `Stage ${rule.stage}`);
   }
 
-  // Escape win trigger
-  if ((rule && rule.isEscape) || (bspObj && bspObj.isEscape)) {
+  // Escape win trigger (manual non-BSP rules always allowed; BSP auto-rules must not instant-win during defend timers)
+  const manualEscape = Boolean(rule && rule.source !== "bsp" && rule.isEscape);
+  const autoEscape = Boolean(((rule && rule.isEscape) || (bspObj && bspObj.isEscape)) && defendSecs <= 0);
+  if (manualEscape || autoEscape) {
     if (activatorAlive && core.isHuman(activator.id)) {
       triggerEscapeWin(activator.id);
     }
