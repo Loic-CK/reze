@@ -5,10 +5,9 @@
  * - 5 Human Extra Items: `anti_armor` (/armor), `adrenaline` (/adren), `nade_pack` (/nades),
  *   `kb_boost` (/power), `low_grav` (/grav)
  * - 2 Zombie Extra Items: `madness` (/madness, red glow auto-cleared on expire), `hp_surge` (/heal +4000 HP)
- * - 2 Zombie Active Skills: `zm_leap` (/leap, 0 AP, 12s CD, blocked while FL_FROZEN),
- *   `zm_esp` (/esp, Stalker-only ESP sense HUD radar, 0 AP, 20s CD).
- *   Both fire on the gun-drop key (G -> "drop" command) via pickDropSkill()
- *   (class skill first, then leap); zombies' knife drop is cancelled, humans unaffected.
+ * - 1 Zombie Active Skill: `zm_esp` (/esp, Stalker-only ESP sense HUD radar, 0 AP, 20s CD).
+ *   Fires on the gun-drop key (G -> "drop" command) via pickDropSkill();
+ *   zombies' knife drop is cancelled, humans unaffected.
  * - `ClearPlayerEffects` on round_start / spawn / infect / humanize / kill / disconnect
  */
 
@@ -26,15 +25,12 @@ const MOD_MADNESS = "item_madness";
 const SND_PICKUP = "items/gunpickup2.wav";
 const SND_POWERUP = "buttons/bell1.wav";
 const SND_MADNESS = "ambience/flameburst1.wav";
-const SND_LEAP = "debris/beamstart5.wav";
 
-const FL_FROZEN = 1 << 12; // 4096 (GoldSrc const.h)
 const RENDER_FX_NONE = 0;
 const RENDER_FX_GLOWSHELL = 19;
 const RENDER_NORMAL = 0;
 const CHAN_VOICE = 2;
 const CHAN_ITEM = 3;
-const CHAN_BODY = 4;
 const CSW_HEGRENADE = 4;
 const CSW_FLASHBANG = 25;
 const VOL_NORM = 1.0;
@@ -48,19 +44,15 @@ const ESP_REFRESH_HZ = 5; // HUD radar refresh rate (tick_10hz strided)
 const ESP_TICK_STRIDE = 10 / ESP_REFRESH_HZ; // tick_10hz ticks between renders
 
 // Active skills bound to the gun-drop key (G -> "drop" client command), in
-// priority order: the class-specific skill first (zm_esp for Stalker), then
-// the generic zombie leap. Zombies never actually drop their knife.
-const DROP_SKILL_KEYS = ["zm_esp", "zm_leap"];
+// priority order: the class-specific skill first (zm_esp for Stalker).
+// Zombies never actually drop their knife.
+const DROP_SKILL_KEYS = ["zm_esp"];
 
 let initialized = false;
 const madnessActive = new Uint8Array(33);
 const espActive = new Map(); // playerId -> expiry gameTime
 let espWasActive = false;
 let espTickCount = 0;
-
-function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 function getStat(name) {
   const map = classes.Stat || {};
@@ -76,7 +68,6 @@ function precacheSounds() {
   reze.server.precacheSound(SND_PICKUP);
   reze.server.precacheSound(SND_POWERUP);
   reze.server.precacheSound(SND_MADNESS);
-  reze.server.precacheSound(SND_LEAP);
 }
 
 // AMXX ResetGlow (reze_addon_items.sma:453-457)
@@ -342,50 +333,7 @@ function registerShopCatalog() {
     },
   });
 
-  // 8. Zombie Active Skill: Zombie Leap (0 AP, 12s CD, blocked while frozen)
-  shop.registerSkill({
-    key: "zm_leap",
-    name: "Zombie Leap",
-    desc: "Active Skill: Propels you forward & upward",
-    cost: 0,
-    team: "zombie",
-    cooldown: 12.0,
-    limitPerRound: 0,
-    alias: "leap",
-    canBuy: (id) => {
-      const p = reze.players.byId(id);
-      if (!p) return false;
-      if ((p.flags & FL_FROZEN) !== 0) {
-        p.chat("^4[ReZE]^1 You cannot use Zombie Leap while frozen!");
-        return false;
-      }
-      return true;
-    },
-    onBuy: (id) => {
-      const p = reze.players.byId(id);
-      if (!p || !p.alive) return;
-      // AMXX reze_addon_items.sma:371-380: clamp pitch [-35,15], zero roll, ANGLEVECTOR_FORWARD * 540, z = max(z,0)+310
-      const ang = p.viewAngles;
-      const pitchRad = (clamp(ang.x, -35.0, 15.0) * Math.PI) / 180.0;
-      const yawRad = (ang.y * Math.PI) / 180.0;
-      const cosP = Math.cos(pitchRad);
-      const fwd = {
-        x: cosP * Math.cos(yawRad),
-        y: cosP * Math.sin(yawRad),
-        z: -Math.sin(pitchRad),
-      };
-      const vel = p.velocity;
-      p.velocity = {
-        x: fwd.x * 540.0,
-        y: fwd.y * 540.0,
-        z: Math.max(vel.z, 0.0) + 310.0,
-      };
-      reze.sound.emit(id, 0, CHAN_BODY, SND_LEAP, 0.85, ATTN_NORM);
-      p.chat("^4[ReZE]^1 Activated ^3Zombie Leap^1!");
-    },
-  });
-
-  // 9. Zombie Active Skill (Stalker Zombie only): ESP Sense (0 AP, 20s CD, 6s duration)
+  // 8. Zombie Active Skill (Stalker Zombie only): ESP Sense (0 AP, 20s CD, 6s duration)
   shop.registerSkill({
     key: "zm_esp",
     name: "ESP Sense",
@@ -479,10 +427,7 @@ export function initItems() {
 
   reze.on("client_command", (ev) => {
     const cmd = String(ev.command || "").toLowerCase();
-    if (cmd === "reze_leap") {
-      ev.cancel();
-      shop.buyItem(ev.player.id, "zm_leap", false);
-    } else if (cmd === "reze_esp") {
+    if (cmd === "reze_esp") {
       ev.cancel();
       const cls = classes.getPlayerClass(ev.player.id);
       if (!cls || cls.key !== "zm_stalker") {
@@ -492,8 +437,7 @@ export function initItems() {
       shop.buyItem(ev.player.id, "zm_esp", false);
     } else if (cmd === "drop") {
       // Gun-drop key (G): zombies fire their active skill instead of dropping
-      // the knife (class skill first, then the generic leap). Humans keep the
-      // normal weapon drop.
+      // the knife. Humans keep the normal weapon drop.
       const pid = ev.player.id;
       if (!core.isZombie(pid)) return;
       ev.cancel();
