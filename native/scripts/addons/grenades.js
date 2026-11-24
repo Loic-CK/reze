@@ -109,6 +109,10 @@ function precacheAssets() {
   reze.server.precacheSound(SND_FLARE);
 }
 
+export function isFrozen(id) {
+  return Boolean(id >= 1 && id <= 32 && playerFrozen[id]);
+}
+
 function clearPlayerStatus(id, resetVisual) {
   burnTicksLeft[id] = 0;
   burnAttacker[id] = 0;
@@ -116,9 +120,13 @@ function clearPlayerStatus(id, resetVisual) {
   if (playerFrozen[id]) {
     playerFrozen[id] = 0;
     classes.removeModifier(id, getStat("speed"), MOD_FROST);
-    if (resetVisual) {
-      const p = reze.players.byId(id);
-      if (p && p.connected) {
+    const p = reze.players.byId(id);
+    if (p && p.connected) {
+      if (!core.isFirstZombieFrozen(id)) {
+        p.flags = p.flags & ~FL_FROZEN;
+      }
+      p.resetMaxSpeed();
+      if (resetVisual) {
         p.setRendering(0, { r: 255, g: 255, b: 255 }, RENDER_NORMAL, 255);
       }
     }
@@ -194,6 +202,7 @@ function detonateFrost(origin) {
     if (dist > gcfg.frostRadius) continue;
 
     playerFrozen[p.id] = 1;
+    p.flags = p.flags | FL_FROZEN;
 
     // AMXX (reze_addon_grenades.sma:536-546): frostSpeed <= 1.0 maps to a full freeze override of 1.0
     const speedOverride = gcfg.frostSpeed <= 1.0 ? 1.0 : gcfg.frostSpeed;
@@ -267,8 +276,8 @@ function detonateJumpBomb(ownerId, origin) {
 
   for (const p of reze.players.alive()) {
     if (!core.isZombie(p.id)) continue;
-    // AMXX skips FL_FROZEN zombies (reze_addon_grenades.sma:740-743); Player.flags is
-    // read-only from JS, so the frost freeze we track in playerFrozen is checked too.
+    // AMXX skips FL_FROZEN zombies (reze_addon_grenades.sma:740-743); the frost
+    // freeze sets FL_FROZEN on Player.flags, and playerFrozen is checked too.
     if (playerFrozen[p.id] || (p.flags & FL_FROZEN) !== 0) continue;
 
     const pos = p.origin;
@@ -469,8 +478,8 @@ export function initGrenades() {
   reze.on("player_disconnect", (ev) => clearPlayerStatus(ev.playerId, false));
 
   // Frozen zombies cannot jump and are held at maxSpeed 1 while the frost lasts
-  // (legacy FL_FROZEN behavior; Player.flags is read-only from JS, so we enforce
-  // it via the speed override modifier + these two hooks).
+  // (legacy FL_FROZEN behavior; FL_FROZEN is set on Player.flags while frozen, and
+  // the rest is enforced via the speed override modifier + these two hooks).
   reze.on("player_jump_pre", (ev) => {
     if (ev.player && playerFrozen[ev.player.id]) {
       ev.cancel();
@@ -491,6 +500,14 @@ export function initGrenades() {
     ev.cancel();
     const vel = ev.victim.velocity;
     ev.victim.velocity = { x: 0, y: 0, z: vel.z };
+  });
+
+  // Knockback v2: cancel the impulse outright while frost-frozen
+  core.on("knockback_pre", (ev) => {
+    const vid = ev.victimId ?? (ev.victim ? ev.victim.id : 0);
+    if (vid >= 1 && vid <= 32 && playerFrozen[vid]) {
+      ev.cancel();
+    }
   });
 
   // Belt-and-braces: keep zeroing horizontal velocity while frozen (10Hz)
@@ -548,6 +565,10 @@ export function initGrenades() {
       playerFrozen[ev.id] = 0;
       const p = reze.players.byId(ev.id);
       if (p && p.connected) {
+        if (!core.isFirstZombieFrozen(ev.id)) {
+          p.flags = p.flags & ~FL_FROZEN;
+        }
+        p.resetMaxSpeed();
         p.setRendering(0, { r: 255, g: 255, b: 255 }, RENDER_NORMAL, 255);
         // AMXX plays the frost shatter sound on unfreeze (reze_addon_grenades.sma:345-360)
         if (!p.bot) {
