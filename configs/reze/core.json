@@ -193,6 +193,13 @@
     "y_banner": 0.30,
     "banner_hold": 3.0
   },
+  "los": {
+    "enabled": true,
+    "sample_step": 24.0,
+    "test_duck_hull": true,
+    "test_stand_hull": false,
+    "max_dist": 4096.0
+  },
   "admin": {
     "flag": "e",
     "config_flag": "h"
