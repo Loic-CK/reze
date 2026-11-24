@@ -59,7 +59,7 @@ export function eyeOf(p) {
  *   per-call overrides for sample step, hull selection and max distance.
  * @returns {{ blocked: boolean, dist: number, samples: number, blockedAt: Vec3 | null }}
  *   blocked=true when a sample collides with the world; samples is the walk's
- *   sample count (n+1, or 0 when the check short-circuits: disabled or
+ *   sample count (interior points only, or 0 when the check short-circuits: disabled or
  *   dist > maxDist); blockedAt is the first blocked sample or null.
  */
 function walk(from, to, opts) {
@@ -72,21 +72,26 @@ function walk(from, to, opts) {
   const duck = opts?.duck ?? cfg.get("los.test_duck_hull", true);
   const stand = opts?.stand ?? cfg.get("los.test_stand_hull", false);
   const n = Math.max(1, Math.ceil(dist / step));
-  for (let i = 0; i <= n; i++) {
+  // Sample interior points only: the endpoints sit inside the observer/target
+  // bodies, so a hull test there always collides (zero-length segments are
+  // therefore clear by definition).
+  let tested = 0;
+  for (let i = 1; i < n; i++) {
     const t = i / n;
     const s = {
       x: from.x + (to.x - from.x) * t,
       y: from.y + (to.y - from.y) * t,
       z: from.z + (to.z - from.z) * t
     };
+    tested++;
     if (duck && !reze.entities.isHullVacant(s, true)) {
-      return { blocked: true, dist, samples: n + 1, blockedAt: s };
+      return { blocked: true, dist, samples: tested, blockedAt: s };
     }
     if (stand && !reze.entities.isHullVacant(s, false)) {
-      return { blocked: true, dist, samples: n + 1, blockedAt: s };
+      return { blocked: true, dist, samples: tested, blockedAt: s };
     }
   }
-  return { blocked: false, dist, samples: n + 1, blockedAt: null };
+  return { blocked: false, dist, samples: tested, blockedAt: null };
 }
 
 /**

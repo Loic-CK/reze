@@ -1096,7 +1096,7 @@ function runStandaloneSuite() {
       const skills = shop.getSkills();
       const s = skills.find((k) => k.key === "zm_esp");
       assert(s, "zm_esp skill not registered in shop catalog");
-      assert(s.alias === "esp", `alias=${s.alias}, expected 'esp'`);
+      assert(Array.isArray(s.aliases) && s.aliases.includes("esp"), `aliases=${JSON.stringify(s.aliases)}, expected to include 'esp'`);
       assert(s.team === "zombie", `team=${s.team}, expected 'zombie'`);
       assert(s.cooldown === 20.0, `cooldown=${s.cooldown}, expected 20.0`);
       assert(typeof s.canBuy === "function", "zm_esp canBuy hook missing");
@@ -1111,9 +1111,9 @@ function runStandaloneSuite() {
         const isStalker = !!zbCls && zbCls.key === "zm_stalker";
         const zbCanBuy = s.canBuy(zb.id);
         assert(zbCanBuy === isStalker, `canBuy(zombie)=${zbCanBuy} but zm_stalker=${isStalker}`);
-        return `alias=${s.alias} team=${s.team} cd=${s.cooldown} human=locked zombie(stalker=${isStalker})=${zbCanBuy}`;
+        return `aliases=${JSON.stringify(s.aliases)} team=${s.team} cd=${s.cooldown} human=locked zombie(stalker=${isStalker})=${zbCanBuy}`;
       }
-      return `alias=${s.alias} team=${s.team} cd=${s.cooldown} human=locked (no zombie bot alive)`;
+      return `aliases=${JSON.stringify(s.aliases)} team=${s.team} cd=${s.cooldown} human=locked (no zombie bot alive)`;
     })
   );
 
