@@ -20,6 +20,7 @@ import * as director from "./modules/director.js";
 import * as economy from "./modules/economy.js";
 import * as shop from "./modules/shop.js";
 import * as hud from "./modules/hud.js";
+import * as stagehud from "./modules/stagehud.js";
 import * as admin from "./modules/admin.js";
 import * as mapprofile from "./modules/mapprofile.js";
 import * as rounds from "./addons/rounds.js";
@@ -436,6 +437,7 @@ if (runtimeMode.standalone) {
   economy.initEconomy();
   shop.initShop();
   hud.initHud();
+  stagehud.initStageHud();
   admin.initAdmin();
   rounds.initRounds();
   grenades.initGrenades();
