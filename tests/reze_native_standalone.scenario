@@ -82,3 +82,12 @@ EXPECT_NATIVE_PASS mapprofile persists to storage
 EXPECT_NATIVE_PASS mapprofile cached in reze.state
 EXPECT_NATIVE_PASS mapprofile.isEnabled respects config
 EXPECT_NATIVE_PASS mapprofile spawns parsed
+
+# Stage-flow HUD self-test assertions (standalone suite)
+EXPECT_NATIVE_PASS stagehud.formatProgressBar partial
+EXPECT_NATIVE_PASS stagehud.formatProgressBar edges
+EXPECT_NATIVE_PASS stagehud.formatStageLine
+EXPECT_NATIVE_PASS stagehud.formatNextStage from profile
+EXPECT_NATIVE_PASS stagehud.isEnabled respects config
+EXPECT_NATIVE_PASS stagehud.getStageHudState shape
+EXPECT_NATIVE_PASS stagehud stage_changed carries totalStages
