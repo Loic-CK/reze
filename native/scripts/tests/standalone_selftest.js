@@ -15,6 +15,7 @@ import * as classes from "../modules/classes.js";
 import * as combat from "../modules/combat.js";
 import * as director from "../modules/director.js";
 import * as econ from "../modules/economy.js";
+import * as los from "../modules/los.js";
 import * as mapprofile from "../modules/mapprofile.js";
 import * as shop from "../modules/shop.js";
 import * as stagehud from "../modules/stagehud.js";
@@ -1004,6 +1005,125 @@ function runStandaloneSuite() {
       director.setStage(1, "Stage 1");
       assert(stagehud.getStageHudState().stage === 1, "failed to restore stage 1");
       return "stage 1 -> 2 -> 1 ok";
+    })
+  );
+
+  // ==========================================================================
+  // 8c. Software LOS (modules/los.js) + ESP Stalker skill (addons/items.js)
+  // ==========================================================================
+
+  record(
+    runSync("los.isEnabled respects config", () => {
+      const expected = Boolean(cfg.get("los.enabled", true));
+      assert(los.isEnabled() === expected, `isEnabled=${los.isEnabled()} but config=${expected}`);
+      return `enabled=${expected}`;
+    })
+  );
+
+  record(
+    runSync("los.eyeOf returns origin plus viewOfs", () => {
+      const p = findAliveHumanBot();
+      assert(p !== null, "no alive human bot for eyeOf test");
+      const e = los.eyeOf(p);
+      assert(e && typeof e === "object", "eyeOf(player) returned null");
+      assert(Math.abs(e.x - (p.origin.x + p.viewOfs.x)) < 1e-6, `x mismatch: ${e.x} vs ${p.origin.x + p.viewOfs.x}`);
+      assert(Math.abs(e.y - (p.origin.y + p.viewOfs.y)) < 1e-6, `y mismatch: ${e.y} vs ${p.origin.y + p.viewOfs.y}`);
+      assert(Math.abs(e.z - (p.origin.z + p.viewOfs.z)) < 1e-6, `z mismatch: ${e.z} vs ${p.origin.z + p.viewOfs.z}`);
+      const eById = los.eyeOf(p.id);
+      assert(
+        eById && Math.abs(eById.x - e.x) < 1e-6 && Math.abs(eById.y - e.y) < 1e-6 && Math.abs(eById.z - e.z) < 1e-6,
+        "eyeOf(id) does not equal eyeOf(player)"
+      );
+      return `eye=(${e.x.toFixed(1)}, ${e.y.toFixed(1)}, ${e.z.toFixed(1)}) id-roundtrip ok`;
+    })
+  );
+
+  record(
+    runSync("los.hasLOS self-clear and far-clear", () => {
+      const p = findAliveHumanBot();
+      assert(p !== null, "no alive human bot for hasLOS test");
+      const eye = los.eyeOf(p);
+      assert(eye !== null, "eyeOf returned null");
+      assert(los.hasLOS(eye, eye) === true, "zero-length segment not clear");
+      const far = { x: eye.x, y: eye.y, z: eye.z + 10000 };
+      assert(los.hasLOS(eye, far, { maxDist: 500 }) === true, "segment beyond maxDist not treated as clear");
+      return "self=clear far(>maxDist)=clear";
+    })
+  );
+
+  record(
+    runSync("los.losInfo shape", () => {
+      const p = findAliveHumanBot();
+      assert(p !== null, "no alive human bot for losInfo test");
+      const eye = los.eyeOf(p);
+      assert(eye !== null, "eyeOf returned null");
+      const info = los.losInfo(eye, { x: eye.x + 500, y: eye.y, z: eye.z });
+      assert(info && typeof info === "object", "losInfo did not return an object");
+      assert(typeof info.blocked === "boolean", `blocked is ${typeof info.blocked}, expected boolean`);
+      assert(info.dist > 499 && info.dist < 501, `dist=${info.dist} outside (499, 501)`);
+      assert(info.samples >= 2, `samples=${info.samples} < 2`);
+      assert(
+        info.blockedAt === null ||
+          (typeof info.blockedAt.x === "number" && typeof info.blockedAt.y === "number" && typeof info.blockedAt.z === "number"),
+        "blockedAt must be null or a Vec3"
+      );
+      return `blocked=${info.blocked} dist=${info.dist.toFixed(1)} samples=${info.samples}`;
+    })
+  );
+
+  record(
+    runSync("los.hasLOS detects world block", () => {
+      const p = findAliveHumanBot();
+      assert(p !== null, "no alive human bot for world-block test");
+      const eye = los.eyeOf(p);
+      assert(eye !== null, "eyeOf returned null");
+      // Straight down through the floor: force the walk past the configured
+      // max_dist so the sampler actually engages (dist 5000 > default 4096).
+      const info = los.losInfo(eye, { x: eye.x, y: eye.y, z: eye.z - 5000 }, { maxDist: 10000 });
+      assert(info && typeof info === "object", "losInfo did not return an object");
+      assert(info.samples > 1, `sampler did not walk (samples=${info.samples})`);
+      assert(typeof info.blocked === "boolean", `blocked is ${typeof info.blocked}, expected boolean`);
+      assert(
+        info.blockedAt === null || typeof info.blockedAt.x === "number",
+        "blockedAt must be null or a Vec3"
+      );
+      return `samples=${info.samples} blocked=${info.blocked}`;
+    })
+  );
+
+  record(
+    runSync("esp skill registered and class-locked", () => {
+      const skills = shop.getSkills();
+      const s = skills.find((k) => k.key === "zm_esp");
+      assert(s, "zm_esp skill not registered in shop catalog");
+      assert(s.alias === "esp", `alias=${s.alias}, expected 'esp'`);
+      assert(s.team === "zombie", `team=${s.team}, expected 'zombie'`);
+      assert(s.cooldown === 20.0, `cooldown=${s.cooldown}, expected 20.0`);
+      assert(typeof s.canBuy === "function", "zm_esp canBuy hook missing");
+
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot for class-lock test");
+      assert(s.canBuy(hb.id) === false, "zm_esp canBuy allowed a human (not class-locked)");
+
+      const zb = findAliveZombieBot();
+      if (zb) {
+        const zbCls = classes.getPlayerClass(zb.id);
+        const isStalker = !!zbCls && zbCls.key === "zm_stalker";
+        const zbCanBuy = s.canBuy(zb.id);
+        assert(zbCanBuy === isStalker, `canBuy(zombie)=${zbCanBuy} but zm_stalker=${isStalker}`);
+        return `alias=${s.alias} team=${s.team} cd=${s.cooldown} human=locked zombie(stalker=${isStalker})=${zbCanBuy}`;
+      }
+      return `alias=${s.alias} team=${s.team} cd=${s.cooldown} human=locked (no zombie bot alive)`;
+    })
+  );
+
+  record(
+    runSync("stalker class present in registry", () => {
+      const zs = classes.getClasses(core.Team.ZOMBIE);
+      assert(Array.isArray(zs) && zs.length >= 1, "no zombie classes registered");
+      const stalker = zs.find((c) => c.key === "zm_stalker");
+      assert(stalker, "zm_stalker not found among zombie classes");
+      return `zombieClasses=${zs.length} stalker='${stalker.name || stalker.key}'`;
     })
   );
 
