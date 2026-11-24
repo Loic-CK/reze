@@ -135,6 +135,20 @@ inline uint32_t PlayerBit(int id) {
                : 0u;
 }
 
+// Canonical semiclip team: 0 = none/spectator, 1 = human, 2 = zombie.
+// Normalizes g_SemiclipTeam (already 1=human, 2=zombie) and the ReGameDLL
+// CsTeam fallback (1=Terrorist/zombie, 2=CT/human) into one enum.
+inline int NormalizeSemiclipTeam(int idx) {
+    const int logical = g_SemiclipTeam[idx];
+    if (logical == 1 || logical == 2) {
+        return logical;
+    }
+    const reze::CsTeam csTeam = reze::engine::GetPlayerTeam(idx);
+    if (csTeam == reze::CsTeam::CT) return 1;
+    if (csTeam == reze::CsTeam::Terrorist) return 2;
+    return 0;
+}
+
 // ReHLDS SV_AllowPhysent O(1) Semiclip hook
 bool Hook_SV_AllowPhysent(IRehldsHook_SV_AllowPhysent* chain, edict_t* check, edict_t* sv_player) {
     if (g_SemiclipMode != reze::SemiclipMode::Off && check && sv_player && check != sv_player) {
@@ -147,16 +161,12 @@ bool Hook_SV_AllowPhysent(IRehldsHook_SV_AllowPhysent* chain, edict_t* check, ed
             if (check->v.deadflag != DEAD_NO || sv_player->v.deadflag != DEAD_NO) {
                 return chain->callNext(check, sv_player);
             }
-            int tEnt = g_SemiclipTeam[entIdx];
-            int tCli = g_SemiclipTeam[cliIdx];
-
-            // Fallback to live CS team if scripts haven't set logical teams yet
-            if (tEnt == 0) tEnt = static_cast<int>(reze::engine::GetPlayerTeam(entIdx));
-            if (tCli == 0) tCli = static_cast<int>(reze::engine::GetPlayerTeam(cliIdx));
+            const int tEnt = NormalizeSemiclipTeam(entIdx);
+            const int tCli = NormalizeSemiclipTeam(cliIdx);
 
             if (tEnt != 0 && tEnt == tCli) {
                 if (g_SemiclipMode == reze::SemiclipMode::AllTeammates ||
-                    (g_SemiclipMode == reze::SemiclipMode::HumansOnly && (tCli == 1 || tCli == static_cast<int>(reze::CsTeam::CT)))) {
+                    (g_SemiclipMode == reze::SemiclipMode::HumansOnly && tCli == 1)) {
                     return false;
                 }
             }
