@@ -47,7 +47,9 @@ plugin_info_t Plugin_info = {
     "https://github.com/reze-engine",
     "REZE",
     PT_STARTUP,
-    PT_ANYTIME
+    // HLDS pfnAddServerCommand has no unregister: command callbacks would dangle
+    // after this .so is unloaded, so the plugin must never be unloaded.
+    PT_NEVER
 };
 
 // ============================================================================
@@ -959,6 +961,8 @@ int Meta_Detach(PLUG_LOADTIME now, PL_UNLOAD_REASON reason) {
     reze::bsp::Clear();
     reze::internal::ShutdownReGameHooks();
     ShutdownRehldsApi();
+    g_RegisteredSrvCmds.clear();
+    g_SrvCmdStorage.clear();
 
     reze::engine::LogInfo("[ReZE Native] Detached cleanly.");
     return TRUE;
