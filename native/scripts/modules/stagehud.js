@@ -34,6 +34,7 @@ import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as director from "./director.js";
+import { isHudEnabled } from "./hud.js";
 
 let initialized = false;
 
@@ -166,14 +167,24 @@ export function getStageHudState() {
 // Renderers
 // ============================================================================
 
+// Per-player DHUD instead of broadcast target 0: skips bots/HLTV and honors
+// each player's /hud toggle (hud.js isHudEnabled) so toggled-off players get
+// no stage line, defend bar, or banner.
+function broadcastDhudFiltered(params, text) {
+  for (const p of reze.players.all()) {
+    if (p && p.connected && !p.bot && !p.hltv && isHudEnabled(p.id)) {
+      p.dhud(params, text);
+    }
+  }
+}
+
 function broadcastStageBanner(ev) {
   const line = formatStageLine(
     ev && ev.newStage,
     (ev && ev.totalStages) || 0,
     ev && ev.stageName
   );
-  reze.hud.dhud(
-    0,
+  broadcastDhudFiltered(
     {
       r: 255,
       g: 170,
@@ -203,8 +214,7 @@ function renderTick() {
       const next = formatNextStage(flow, stage);
       if (next) text += "   " + next;
     }
-    reze.hud.dhud(
-      0,
+    broadcastDhudFiltered(
       {
         r: 150,
         g: 200,
@@ -223,8 +233,7 @@ function renderTick() {
     const d = director.getDefendState();
     if (d && d.active) {
       // Countdown refresh: rebroadcast every 1 Hz tick while the defend runs
-      reze.hud.dhud(
-        0,
+      broadcastDhudFiltered(
         {
           r: 255,
           g: 180,

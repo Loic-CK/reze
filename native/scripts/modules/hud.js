@@ -41,7 +41,7 @@ let refreshHz = 2;
 let showDhud = true;
 let showDefendBar = true;
 let showBossBar = true;
-let freezeUntilSeconds = 10;
+let freezeUntilSeconds = 0;
 let colorHuman = [90, 200, 255];
 let colorZombie = [255, 90, 70];
 let currencyName = "Ammo Points";
@@ -102,7 +102,7 @@ function loadHudConfig() {
       Number(
         cfg.get(
           "round.freeze_until_seconds",
-          cfg.get("core.freeze_until_seconds", 10)
+          cfg.get("core.freeze_until_seconds", 0)
         )
       ) || 0
     )
@@ -326,11 +326,18 @@ function renderAllHuds(humans) {
   const leaderName = leaderId > 0 ? getSafePlayerName(leaderId) : "";
   const stage = director.getStage();
   const stageName = director.getStageName();
+  const flow = director.getStageFlow();
+
+  // When stagehud's defend bar is active it owns the defend countdown, so
+  // hud.js must not stack a second bar on CH_DEFEND — render only one.
+  const stageHudOwnsDefend =
+    Boolean(cfg.get("stage_hud.enabled", true)) &&
+    Boolean(cfg.get("stage_hud.show_defend_bar", true));
 
   let defending = false;
   let defendLeft = 0;
   let defendMsg = "";
-  if (showDefendBar) {
+  if (showDefendBar && !stageHudOwnsDefend) {
     const def = director.getDefendState();
     if (def && def.active && def.remaining > 0) {
       defending = true;
@@ -459,11 +466,14 @@ function renderAllHuds(humans) {
       text += `${currencyName}: ${credits}  |  Level ${level}  |  XP: ${xp}/${nextXp} [${xpBar}]\n`;
       text += `Humans: ${aliveHumans} vs Zombies: ${aliveZombies}  |  ${modeName}`;
 
-      // AMXX reze_hud.sma:777-783 — any non-empty stage name is shown
-      if (stageName) {
-        text += `  |  Stage ${stage}: ${stageName}`;
-      } else if (stage > 1) {
-        text += `  |  Stage ${stage}`;
+      // AMXX reze_hud.sma:777-783 — stage line only on maps with configured
+      // stages (flow.total > 0); hide "Stage 1: Stage 1" on 0-stage maps.
+      if (flow && flow.total > 0) {
+        if (stageName) {
+          text += `  |  Stage ${stage}: ${stageName}`;
+        } else if (stage > 1) {
+          text += `  |  Stage ${stage}`;
+        }
       }
 
       if (leaderId > 0 && !isTargetLeader) {
@@ -481,6 +491,12 @@ function renderAllHuds(humans) {
 // ============================================================================
 // Player Toggles & HUD Preferences Menu
 // ============================================================================
+
+// Per-player /hud gate shared with stagehud.js: global hud.enabled AND the
+// player's own toggle for a valid slot.
+export function isHudEnabled(id) {
+  return Boolean(hudEnabled && id >= 1 && id <= MAX_SLOTS && playerHudOn[id]);
+}
 
 export function toggleHud(id) {
   const p = reze.players.byId(id);
@@ -675,6 +691,7 @@ export function initHud() {
     if (
       ev.oldState === core.State.WARMUP &&
       ev.newState !== core.State.WARMUP &&
+      ev.newState !== core.State.WAITING && // warmup abort back to WAITING is not a completion
       !shownWarmupRestarting &&
       hudEnabled &&
       showDhud
