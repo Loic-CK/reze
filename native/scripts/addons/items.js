@@ -16,7 +16,6 @@ import * as reze from "reze";
 import * as core from "../core/engine.js";
 import * as classes from "../modules/classes.js";
 import * as combat from "../modules/combat.js";
-import * as los from "../modules/los.js";
 import * as shop from "../modules/shop.js";
 
 const MOD_ADRENALINE = "item_adrenaline";
@@ -46,10 +45,7 @@ const ANTI_ARMOR_CAP = 100;
 
 const ESP_DURATION = 6.0; // seconds the ESP sense stays active
 const ESP_REFRESH_HZ = 5; // HUD radar refresh rate (tick_10hz strided)
-const ESP_MAX_TARGETS = 8; // nearest humans shown per render
-const ESP_RANGE = 4096.0; // targets farther than this are skipped
 const ESP_TICK_STRIDE = 10 / ESP_REFRESH_HZ; // tick_10hz ticks between renders
-const ESP_COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
 // Active skills bound to the gun-drop key (G -> "drop" client command), in
 // priority order: the class-specific skill first (zm_esp for Stalker), then
@@ -59,6 +55,7 @@ const DROP_SKILL_KEYS = ["zm_esp", "zm_leap"];
 let initialized = false;
 const madnessActive = new Uint8Array(33);
 const espActive = new Map(); // playerId -> expiry gameTime
+let espWasActive = false;
 let espTickCount = 0;
 
 function clamp(v, lo, hi) {
@@ -104,73 +101,53 @@ function clearEspHud(id) {
   );
 }
 
-// ESP Sense HUD radar: per active Stalker, list nearest alive humans with
-// distance, 8-way compass arrow relative to view yaw, and LOS/WALL tag.
-// Pruned every tick_10hz; the dhud itself is re-sent at ESP_REFRESH_HZ.
+// ESP Sense: per-viewer THROUGH-WALL glow. The C++ side (reze.esp) overrides the
+// packed entity_state render fields in AddToFullPack ONLY for the Stalker's
+// client, so the humans glow (kRenderGlow, no depth test) through walls for that
+// player alone — a true server-side ESP. We keep a small countdown dhud header.
+// Pruned every tick_10hz; masks refreshed at ESP_REFRESH_HZ.
+function humanTargetMask() {
+  let mask = 0;
+  for (const h of reze.players.alive()) {
+    if (core.isHuman(h.id) && h.id >= 1 && h.id < 32) mask |= 1 << h.id;
+  }
+  return mask >>> 0;
+}
+
 function renderEsp() {
   const now = reze.server.gameTime;
   espTickCount++;
   const renderNow = espTickCount % ESP_TICK_STRIDE === 0;
+  let anyActive = false;
   for (const [id, expiry] of espActive) {
     if (now >= expiry) {
       espActive.delete(id);
       clearEspHud(id);
       continue;
     }
-    if (!renderNow) continue;
     const p = reze.players.byId(id);
     if (!p || !p.connected || !p.alive) {
       espActive.delete(id);
       continue;
     }
-    const eyeZ = los.eyeOf(p);
-    const targets = reze.players.alive()
-      .filter((h) => core.isHuman(h.id))
-      .map((h) => {
-        const eyeH = los.eyeOf(h);
-        return { h, eyeH, d: reze.vec.distance(eyeZ, eyeH) };
-      })
-      .filter((t) => t.d <= ESP_RANGE)
-      .sort((a, b) => a.d - b.d)
-      .slice(0, ESP_MAX_TARGETS);
-    const header = "ESP " + Math.ceil(expiry - now) + "s";
-    if (targets.length === 0) {
-      reze.hud.dhud(
-        id,
-        { r: 80, g: 80, b: 255, x: 0.02, y: 0.55, holdTime: 0.25, fadeIn: 0, fadeOut: 0.05, channel: 2 },
-        header
-      );
-      continue;
+    anyActive = true;
+    if (!renderNow) continue;
+    // viewer mask = active stalkers; targets = alive humans
+    let viewers = 0;
+    for (const [vid, vexp] of espActive) {
+      if (now < vexp && vid >= 1 && vid < 32) viewers |= 1 << vid;
     }
-    const lines = [];
-    let nearestTag = "WALL";
-    for (const t of targets) {
-      const angleDeg = (Math.atan2(t.eyeH.y - eyeZ.y, t.eyeH.x - eyeZ.x) * 180) / Math.PI;
-      let rel = angleDeg - p.viewAngles.y;
-      while (rel > 180) rel -= 360;
-      while (rel < -180) rel += 360;
-      const arrow = ESP_COMPASS[((Math.round(rel / 45) % 8) + 8) % 8];
-      const wallTag = los.hasLOS(eyeZ, t.eyeH) ? "LOS" : "WALL";
-      if (lines.length === 0) nearestTag = wallTag;
-      lines.push(t.h.name.slice(0, 10) + " " + Math.round(t.d) + "m " + arrow + " [" + wallTag + "]");
-    }
-    const clear = nearestTag === "LOS";
+    reze.esp.configure(viewers >>> 0, humanTargetMask(), 255, 40, 40, 170, 3); // kRenderGlow
     reze.hud.dhud(
       id,
-      {
-        r: clear ? 80 : 255,
-        g: 80,
-        b: clear ? 255 : 60,
-        x: 0.02,
-        y: 0.55,
-        holdTime: 0.25,
-        fadeIn: 0,
-        fadeOut: 0.05,
-        channel: 2, // keep clear of the default-channel stage HUD
-      },
-      header + "\n" + lines.join("\n")
+      { r: 255, g: 60, b: 60, x: 0.02, y: 0.55, holdTime: 0.25, fadeIn: 0, fadeOut: 0.05, channel: 2 },
+      "ESP " + Math.ceil(expiry - now) + "s"
     );
   }
+  if (!anyActive && espWasActive) {
+    reze.esp.clear();
+  }
+  espWasActive = anyActive;
 }
 
 // AMXX ClearPlayerEffects (reze_addon_items.sma:443-460)
@@ -467,11 +444,13 @@ export function initItems() {
     // AMXX client_disconnected (reze_addon_items.sma:83-86)
     madnessActive[ev.playerId] = 0;
     espActive.delete(ev.playerId);
+    reze.esp.clear();
   });
 
   // AMXX ClearPlayerEffects hooks (reze_addon_items.sma:169-198, HC_PlayerKilled_Post)
   core.on("round_start", () => {
     espActive.clear();
+    reze.esp.clear();
     for (let id = 1; id <= 32; id++) {
       const p = reze.players.byId(id);
       clearPlayerEffects(id, !!(p && p.connected));

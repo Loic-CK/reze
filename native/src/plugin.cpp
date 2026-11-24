@@ -24,6 +24,7 @@
 #include <extdll.h>
 #undef min
 #undef max
+#include <entity_state.h> // full entity_state_s (render fields) for AddToFullPack overrides
 #include <meta_api.h>
 #include <rehlds_api.h>
 
@@ -764,6 +765,26 @@ void SetPlayerHideMask(int hostId, uint32_t mask) {
     if (hostId >= 1 && hostId <= kMaxPlayers) {
         g_HideMask[hostId] = mask;
     }
+}
+
+void SetEsp(uint32_t viewers, uint32_t targets, int r, int g, int b, int amt, int rendermode) {
+    g_EspViewerMask = viewers;
+    g_EspTargetMask = targets;
+    g_EspR = r;
+    g_EspG = g;
+    g_EspB = b;
+    g_EspAmt = amt;
+    g_EspRenderMode = rendermode;
+}
+
+void GetEsp(uint32_t* viewers, uint32_t* targets, int* r, int* g, int* b, int* amt, int* rendermode) {
+    if (viewers) *viewers = g_EspViewerMask;
+    if (targets) *targets = g_EspTargetMask;
+    if (r) *r = g_EspR;
+    if (g) *g = g_EspG;
+    if (b) *b = g_EspB;
+    if (amt) *amt = g_EspAmt;
+    if (rendermode) *rendermode = g_EspRenderMode;
 }
 
 uint32_t GetPlayerHideMask(int hostId) {

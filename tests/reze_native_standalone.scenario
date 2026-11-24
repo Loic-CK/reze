@@ -103,3 +103,5 @@ EXPECT_NATIVE_PASS esp skill registered and class-locked
 EXPECT_NATIVE_PASS stalker class present in registry
 EXPECT_NATIVE_PASS drop key skill selection - human gets none
 EXPECT_NATIVE_PASS drop key skill selection - zombie gets class skill
+EXPECT_NATIVE_PASS infect bomb end-to-end
+EXPECT_NATIVE_PASS frost freeze blocks movement

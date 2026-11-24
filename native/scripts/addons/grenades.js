@@ -461,6 +461,21 @@ export function initGrenades() {
 
   reze.on("player_disconnect", (ev) => clearPlayerStatus(ev.playerId, false));
 
+  // Frozen zombies cannot jump and are held at maxSpeed 1 while the frost lasts
+  // (legacy FL_FROZEN behavior; Player.flags is read-only from JS, so we enforce
+  // it via the speed override modifier + these two hooks).
+  reze.on("player_jump_pre", (ev) => {
+    if (ev.player && playerFrozen[ev.player.id]) {
+      ev.cancel();
+    }
+  });
+
+  reze.on("player_reset_maxspeed", (ev) => {
+    if (ev.player && playerFrozen[ev.player.id]) {
+      ev.maxSpeed = 1.0;
+    }
+  });
+
   core.on("round_start", () => {
     for (let id = 1; id <= 32; id++) clearPlayerStatus(id, true);
     activeFlares.length = 0;

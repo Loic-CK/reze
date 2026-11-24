@@ -66,6 +66,7 @@ function findAliveZombieBot() {
 function runStandaloneSuite() {
   reze.server.print("[REZE_NATIVE_TEST] === Starting ReZE Standalone Native Parity Suite ===");
 
+
   let passed = 0;
   let failed = 0;
   const record = (ok) => {
@@ -1149,6 +1150,66 @@ function runStandaloneSuite() {
       // null is acceptable only when every candidate is on cooldown
       assert(got === null || got === expected, `pickDropSkill(zombie stalker=${isStalker})=${got}, expected ${expected} (or null on cooldown)`);
       return `stalker=${isStalker} picked=${got}`;
+    })
+  );
+
+  // ==========================================================================
+  // 8c. Grenade regression tests (infection bomb + frost freeze)
+  // ==========================================================================
+
+  record(
+    runSync("infect bomb end-to-end", () => {
+      const zb = findAliveZombieBot();
+      const hb = findAliveHumanBot();
+      assert(zb !== null, "no alive zombie bot");
+      assert(hb !== null, "no alive human bot");
+      const ok = shop.buyItem(zb.id, "infect_bomb", true);
+      assert(ok === true, "buyItem(infect_bomb, free) failed");
+      assert(zb.hasItem("weapon_hegrenade"), "zombie did not receive weapon_hegrenade");
+      assert(combat.getPlayerGrenade(zb.id, 0) === "infect_bomb", "HE slot not tagged infect_bomb");
+      const def = combat.findGrenade("infect_bomb");
+      assert(def && typeof def.onExplode === "function", "infect_bomb grenade def missing");
+      combat.setGrace(hb.id, 0); // clear grace so infection is allowed (parity check)
+      const payload = {
+        owner: zb,
+        ownerId: zb.id,
+        entId: 0,
+        grenadeId: def.id,
+        grenadeKey: def.key,
+        slot: 0,
+        origin: { x: hb.origin.x, y: hb.origin.y, z: hb.origin.z },
+        cancelled: false,
+        cancel() { this.cancelled = true; },
+      };
+      def.onExplode(payload);
+      assert(core.isZombie(hb.id), "human was NOT infected by infection bomb detonation");
+      core.humanize(hb.id, 0, false); // restore for later cases
+      assert(core.isHuman(hb.id), "humanize restore failed");
+      return "buy+tag+detonate+infect ok";
+    })
+  );
+
+  record(
+    runSync("frost freeze blocks movement", () => {
+      const zb = findAliveZombieBot();
+      assert(zb !== null, "no alive zombie bot");
+      const def = combat.findGrenade("frost");
+      assert(def && typeof def.onExplode === "function", "frost grenade def missing");
+      const payload = {
+        owner: null,
+        ownerId: 0,
+        entId: 0,
+        grenadeId: def.id,
+        grenadeKey: def.key,
+        slot: 1,
+        origin: { x: zb.origin.x, y: zb.origin.y, z: zb.origin.z },
+        cancelled: false,
+        cancel() { this.cancelled = true; },
+      };
+      def.onExplode(payload);
+      zb.resetMaxSpeed();
+      assert(zb.maxSpeed <= 1.0, `frozen zombie maxSpeed=${zb.maxSpeed}, expected <= 1`);
+      return `maxSpeed=${zb.maxSpeed}`;
     })
   );
 
