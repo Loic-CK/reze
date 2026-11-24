@@ -1,7 +1,7 @@
 {
   "core": {
     "countdown_seconds": 15.0,
-    "freeze_until_seconds": 10,
+    "freeze_until_seconds": 0,
     "first_zombie_ratio": 0.18,
     "zombie_respawn": {
       "enabled": true,
@@ -10,7 +10,7 @@
   },
   "round": {
     "countdown_seconds": 15.0,
-    "freeze_until_seconds": 10
+    "freeze_until_seconds": 0
   },
   "modes": {
     "special_enabled": false
