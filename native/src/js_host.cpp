@@ -129,6 +129,7 @@ std::unordered_map<std::string, std::string> g_hotState;
 // Disk KV storage (namespace -> key -> JSON string)
 bool g_storageLoaded = false;
 bool g_storageDirty = false;
+double g_lastStorageFlushSec = -1.0;
 std::unordered_map<std::string, std::unordered_map<std::string, std::string>> g_storageData;
 
 // Built-in profiler state
@@ -437,22 +438,59 @@ std::filesystem::path GetStorageFilePath() {
     return fs::path(cstrike) / "addons" / "reze" / "data" / "storage.json";
 }
 
+// Moves a corrupt storage.json aside to `<path>.corrupt.<unix-ts>[.N]` so the
+// next flush can start from a clean file instead of re-reading the bad data.
+void BackupCorruptStorageFile(const std::filesystem::path& path) {
+    namespace fs = std::filesystem;
+    const auto ts = std::chrono::duration_cast<std::chrono::seconds>(
+                        std::chrono::system_clock::now().time_since_epoch())
+                        .count();
+    fs::path backupPath = path.string() + ".corrupt." + std::to_string(ts);
+    for (int suffix = 1; ; ++suffix) {
+        std::error_code ecExists;
+        if (!fs::exists(backupPath, ecExists)) break;
+        backupPath = path.string() + ".corrupt." + std::to_string(ts) + "." + std::to_string(suffix);
+    }
+
+    std::error_code ec;
+    fs::rename(path, backupPath, ec);
+    if (ec) {
+        // rename can fail (e.g. file still held open); fall back to a copy
+        std::error_code ec2;
+        fs::copy_file(path, backupPath, fs::copy_options::overwrite_existing, ec2);
+        if (ec2) {
+            const std::string msg = "[ReZE-JS ERROR] storage.json is corrupt and could NOT be backed up from " +
+                                    path.string() + " to " + backupPath.string() + ": " + ec2.message() + "\n";
+            engine::LogError(msg.c_str());
+            return;
+        }
+    }
+    const std::string msg = "[ReZE-JS ERROR] storage.json is corrupt; backed up to " + backupPath.string() +
+                            " (continuing with empty storage)\n";
+    engine::LogError(msg.c_str());
+}
+
 void EnsureStorageLoaded(JSContext* ctx) {
     if (g_storageLoaded || !ctx) return;
     g_storageLoaded = true;
 
     const auto path = GetStorageFilePath();
-    std::ifstream f(path, std::ios::binary);
-    if (!f.is_open()) return;
-
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    const std::string text = ss.str();
+    std::string text;
+    {
+        // Scope the read so the file is closed before any rename/backup below
+        // (a still-open ifstream would make fs::rename fail on some platforms).
+        std::ifstream f(path, std::ios::binary);
+        if (!f.is_open()) return;
+        std::ostringstream ss;
+        ss << f.rdbuf();
+        text = ss.str();
+    }
     if (text.empty()) return;
 
     JSValue root = JS_ParseJSON(ctx, text.c_str(), text.size(), "storage.json");
     if (JS_IsException(root)) {
         ClearPendingException(ctx);
+        BackupCorruptStorageFile(path);
         return;
     }
 
@@ -497,6 +535,9 @@ void EnsureStorageLoaded(JSContext* ctx) {
             }
             JS_FreePropertyEnum(ctx, nsProps, nsCount);
         }
+    } else {
+        // storage.json holds a non-object (array/primitive) — treat as corrupt
+        BackupCorruptStorageFile(path);
     }
 
     JS_FreeValue(ctx, root);
@@ -526,18 +567,30 @@ std::string EscapeJsonKey(const std::string& s) {
     return out;
 }
 
-void FlushStorageToDisk() {
+void FlushStorageToDisk(bool force = false) {
     if (!g_storageDirty) return;
-    g_storageDirty = false;
+    // Throttle non-forced flushes (e.g. the 1Hz frame tick) to at most one disk
+    // write per 15s so HLDS frame latency is never blocked on storage I/O.
+    // Forced flushes (shutdown / map end / idle GC / round end) always run.
+    if (!force && g_lastStorageFlushSec >= 0.0 &&
+        (NowMonotonicSec() - g_lastStorageFlushSec) < 15.0) {
+        return;
+    }
+    // NOTE: g_storageDirty is intentionally NOT cleared here — only after the
+    // tmp write + rename both succeed, so a failed flush retries cleanly.
 
     namespace fs = std::filesystem;
     const fs::path path = GetStorageFilePath();
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
+    ec.clear();
 
     const fs::path tmpPath = path.string() + ".tmp";
     std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
     if (!out.is_open()) {
+        const std::string msg = "[ReZE-JS ERROR] Failed to open " + tmpPath.string() +
+                                " for storage write; will retry later\n";
+        engine::LogError(msg.c_str());
         return;
     }
 
@@ -557,9 +610,33 @@ void FlushStorageToDisk() {
         out << "}";
     }
     out << "\n}\n";
+    out.flush();
+    // close() itself can fail (ENOSPC on flush), so check the stream state
+    // both before and after closing.
+    const bool writeOk = out.good();
     out.close();
+    if (!writeOk || out.fail()) {
+        std::error_code ecRemove;
+        fs::remove(tmpPath, ecRemove);
+        const std::string msg = "[ReZE-JS ERROR] Failed writing storage to " + tmpPath.string() +
+                                "; will retry later\n";
+        engine::LogError(msg.c_str());
+        return;
+    }
 
-    fs::rename(tmpPath, path, ec);
+    std::error_code renEc;
+    fs::rename(tmpPath, path, renEc);
+    if (renEc) {
+        std::error_code ecRemove;
+        fs::remove(tmpPath, ecRemove);
+        const std::string msg = "[ReZE-JS ERROR] Failed to rename " + tmpPath.string() + " to " +
+                                path.string() + ": " + renEc.message() + "; will retry later\n";
+        engine::LogError(msg.c_str());
+        return;
+    }
+
+    g_storageDirty = false;
+    g_lastStorageFlushSec = NowMonotonicSec();
 }
 
 // ============================================================================
@@ -980,6 +1057,7 @@ bool Init(const std::string& scriptsDir) {
     g_lastFrameTime = NowMonotonicSec();
     g_storageLoaded = false;
     g_storageDirty = false;
+    g_lastStorageFlushSec = -1.0;
 
     g_rt = JS_NewRuntime();
     if (!g_rt) {
@@ -1009,7 +1087,7 @@ bool Init(const std::string& scriptsDir) {
 }
 
 void Shutdown() {
-    FlushStorageToDisk();
+    FlushStorageToDisk(true);
 
     if (g_active) {
         DestroyContextState(g_active);
@@ -1028,6 +1106,7 @@ void Shutdown() {
     g_storageData.clear();
     g_storageLoaded = false;
     g_storageDirty = false;
+    g_lastStorageFlushSec = -1.0;
     g_stats.initialized = false;
     g_stats.activeTimers = 0;
     g_reloadPending = false;
@@ -1243,7 +1322,7 @@ void PumpFrame(double gameTime) {
 }
 
 void RunIdleGC() {
-    FlushStorageToDisk();
+    FlushStorageToDisk(true);
     if (g_rt) {
         JS_RunGC(g_rt);
     }
@@ -1273,7 +1352,7 @@ void OnMapStart(const char* mapName) {
 }
 
 void OnMapEnd() {
-    FlushStorageToDisk();
+    FlushStorageToDisk(true);
     if (HasListeners(g_active, "map_end")) {
         DispatchRaw(g_active, "map_end", 0, nullptr);
     }
@@ -1298,7 +1377,7 @@ void OnFrameTick1Hz(double gameTime) {
         return;
     }
     g_lastTick1Hz = nowSec;
-    FlushStorageToDisk();
+    FlushStorageToDisk(false);
     if (!HasListeners(g_active, "tick_1hz")) return;
     JSValue arg = JS_NewFloat64(g_active->ctx, gameTime);
     DispatchRaw(g_active, "tick_1hz", 1, &arg);
@@ -1324,7 +1403,7 @@ void OnRoundStart(bool completeReset) {
 }
 
 HookResult OnRoundEnd(WinStatus status, int scenarioEvent, float& ioDelay) {
-    FlushStorageToDisk();
+    FlushStorageToDisk(true);
     if (!HasListeners(g_active, "round_end")) return HookResult::Continue;
     JSContext* ctx = g_active->ctx;
     JSValue ev = MakeCancellableObject(ctx);
