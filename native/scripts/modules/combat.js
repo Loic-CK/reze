@@ -806,7 +806,21 @@ export function initCombat() {
         return;
       }
 
-      const scaledDmg = scaleCombatDamage(attacker.id, victim.id, ev.damage);
+      const dmgPre = core.emit("damage_pre", {
+        victimId: victim.id,
+        attackerId: attacker.id,
+        victim,
+        attacker,
+        damage: ev.damage,
+        rawOverride: false,
+        hitgroup: ev.hitgroup,
+        damageBits: ev.damageBits,
+      });
+      const baseDmg = dmgPre ? Number(dmgPre.damage) : Number(ev.damage);
+      const scaledDmg =
+        dmgPre && dmgPre.rawOverride
+          ? Math.max(0.0, Number.isFinite(baseDmg) ? baseDmg : 0.0)
+          : scaleCombatDamage(attacker.id, victim.id, Number.isFinite(baseDmg) ? baseDmg : ev.damage);
 
       // Boss/Nemesis kills instead of infecting when configured
       if (bossKillsHuman && core.isBoss(attacker.id)) {

@@ -139,6 +139,9 @@ function startNemesisChase() {
   lastFirstRound[pick.id] = core.getRoundNumber();
   core.setRole(pick.id, core.Role.BOSS);
 
+  const bossClassKey = String(cfg.get("classes.default_boss", "zm_nemesis") || "zm_nemesis");
+  classes.setPlayerClass(pick.id, bossClassKey, true);
+
   // AMXX config defaults (reze_addon_rounds.sma:110-114)
   const baseHp = Number(cfg.get("modes.nemesis.base_hp", 3500));
   const hpPerHuman = Number(cfg.get("modes.nemesis.hp_per_human", 650));
@@ -235,9 +238,11 @@ export function initRounds() {
     clearNemesis(nemesisId);
     for (let id = 1; id <= 32; id++) {
       classes.clearModifiers(id, MOD_LOWGRAV);
-      lastFirstRound[id] = 0;
     }
   });
+
+  // Anti-repeat first-zombie history persists across rounds; reset only on map change
+  reze.on("map_start", () => { lastFirstRound.fill(0); });
 
   // AMXX cleans mode modifiers on round_end too (reze_addon_rounds.sma:141-160)
   core.on("round_end", () => {
@@ -259,6 +264,17 @@ export function initRounds() {
     // "classic" lets core's built-in Classic First-Zombie selection pick First Zombies cleanly
   });
 
+  // Nemesis 9999 kill-on-hit is applied in damage_pre, before combat.js scales/tracks damage
+  core.on("damage_pre", (ev) => {
+    if (nemesisId <= 0) return;
+    const mode = core.getCurrentMode();
+    if (!mode || mode.key !== "nemesis") return;
+    if (!ev || ev.attackerId !== nemesisId || ev.victimId === nemesisId) return;
+    if (!core.isHuman(ev.victimId)) return;
+    ev.damage = 9999.0;
+    ev.rawOverride = true;
+  });
+
   // Nemesis melee = 9999 lethal damage (AMXX HC_PlayerTakeDamage_Pre, reze_addon_rounds.sma:285-309)
   reze.on("player_take_damage", (ev) => {
     if (nemesisId <= 0) return;
@@ -268,7 +284,7 @@ export function initRounds() {
     if (ev.victim.id === nemesisId) return;
     if (!core.isHuman(ev.victim.id)) return;
     // AMXX applies 9999 to ANY nemesis -> human damage (nemesis only has the claw anyway)
-    ev.damage = 9999.0;
+    if (ev.damage < 9999.0) ev.damage = 9999.0;
   });
 
   // Low-gravity modifiers also apply to newly infected zombies (AMXX reze_fw_infect_post:237-244)
