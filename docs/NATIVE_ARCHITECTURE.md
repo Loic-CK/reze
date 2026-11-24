@@ -177,7 +177,7 @@ native/
 ### 3.4 JS Modules & Zero-Config Map Profiler Data Flow (`modules/mapprofile.js`)
 `native/scripts/main.js` boots the ES2023 modules in `native/scripts/modules/` (`config.js`,
 `core.js`, `classes.js`, `combat.js`, `director.js`, `economy.js`, `shop.js`, `hud.js`,
-`admin.js`, **`mapprofile.js`**, **`stagehud.js`**). The map profiler turns the C++ BSP parse into zero-config game
+`admin.js`, **`mapprofile.js`**, **`stagehud.js`**, **`los.js`**). The map profiler turns the C++ BSP parse into zero-config game
 rules — the `MapProfile` schema lives in **`native/scripts/types/mapprofile.d.ts`**:
 
 ```text
@@ -198,6 +198,12 @@ Stage-flow HUD (`modules/stagehud.js`, init after `hud.initHud()` in `main.js`):
 `stage_changed` / `defend_start` / `defend_end` events + `tick_1hz` → `stagehud.js` render tick →
 `reze.hud.dhud` broadcasts (defend countdown bar always; stage line + `NEXT:` hint + stage-change
 banner only when the map JSON defines stages — `director.getStageFlow()`, never the BSP profile).
+
+Software LOS + Stalker ESP radar (`modules/los.js` + `addons/items.js`):
+`tick_10hz` → `items.js renderEsp()` (pruned every tick, DHUD re-sent at 5 Hz) →
+`los.eyeOf()` / `los.hasLOS()` (segment sampling over `reze.entities.isHullVacant`) →
+`reze.hud.dhud(id, channel 2)` per active `zm_stalker` (name + distance + 8-way compass +
+`[LOS]`/`[WALL]` tag per nearest human).
 
 ---
 
