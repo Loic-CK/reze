@@ -157,11 +157,16 @@ float ExtractDefendSecondsFromText(const std::string& text) {
         }
         const size_t numStart = pos;
         int val = 0;
+        bool overflow = false;
         while (pos < len && std::isdigit(static_cast<unsigned char>(lower[pos]))) {
-            val = val * 10 + (lower[pos] - '0');
+            if (val > 300) {
+                overflow = true;
+            } else {
+                val = val * 10 + (lower[pos] - '0');
+            }
             ++pos;
         }
-        if (val < 2 || val > 300) continue;
+        if (overflow || val < 2 || val > 300) continue;
 
         size_t after = pos;
         while (after < len && (lower[after] == ' ' || lower[after] == '\t')) {
