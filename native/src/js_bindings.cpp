@@ -969,6 +969,25 @@ JSValue Entities_isHullVacant(JSContext* ctx, JSValueConst /*tv*/, int argc, JSV
     return JS_NewBool(ctx, engine::IsHullVacant(origin, ducked, ignoreEnt));
 }
 
+JSValue Entities_traceLine(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 start{};
+    Vec3 end{};
+    if (argc < 2 || !ReadVec3Object(ctx, argv[0], start) || !ReadVec3Object(ctx, argv[1], end)) {
+        return JS_NULL;
+    }
+    const int ignoreEnt = argc >= 3 ? ToInt32(ctx, argv[2], 0) : 0;
+    const bool ignoreMonsters = argc >= 4 ? ToBool(ctx, argv[3], false) : false;
+    const engine::TraceLineResult tr = engine::TraceLine(start, end, ignoreEnt, ignoreMonsters);
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "endPos", MakeVec3Object(ctx, tr.endPos));
+    JS_SetPropertyStr(ctx, obj, "planeNormal", MakeVec3Object(ctx, tr.planeNormal));
+    JS_SetPropertyStr(ctx, obj, "fraction", JS_NewFloat64(ctx, tr.fraction));
+    JS_SetPropertyStr(ctx, obj, "hitEnt", JS_NewInt32(ctx, tr.hitEnt));
+    JS_SetPropertyStr(ctx, obj, "allSolid", JS_NewBool(ctx, tr.allSolid));
+    JS_SetPropertyStr(ctx, obj, "startSolid", JS_NewBool(ctx, tr.startSolid));
+    return obj;
+}
+
 JSValue Entities_getWeaponClip(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     return JS_NewInt32(ctx, engine::GetWeaponClip(argc >= 1 ? ToInt32(ctx, argv[0], -1) : -1));
 }
@@ -1861,6 +1880,7 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, entities, "findByClass", Entities_findByClass, 1);
     SetMethod(ctx, entities, "findInSphere", Entities_findInSphere, 2);
     SetMethod(ctx, entities, "isHullVacant", Entities_isHullVacant, 3);
+    SetMethod(ctx, entities, "traceLine", Entities_traceLine, 4);
     SetMethod(ctx, entities, "getWeaponClip", Entities_getWeaponClip, 1);
     SetMethod(ctx, entities, "setWeaponClip", Entities_setWeaponClip, 2);
     SetMethod(ctx, entities, "getWeaponMaxBpAmmo", Entities_getWeaponMaxBpAmmo, 1);

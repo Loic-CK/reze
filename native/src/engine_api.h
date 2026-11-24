@@ -518,6 +518,17 @@ std::vector<int> FindEntitiesInSphere(const Vec3& origin, float radius);
 bool IsHullVacant(const Vec3& origin, bool ducked, int ignoreEnt = 0);
 bool TryUnstuckPlayer(int playerId);
 
+struct TraceLineResult {
+    Vec3 endPos{};
+    Vec3 planeNormal{};
+    float fraction = 1.0f;
+    int hitEnt = -1;
+    bool allSolid = false;
+    bool startSolid = false;
+};
+
+TraceLineResult TraceLine(const Vec3& start, const Vec3& end, int ignoreEnt = 0, bool ignoreMonsters = false);
+
 // --- Native C++ O(1) Hot-Path Subsystems ---
 
 /// O(1) ReHLDS SV_AllowPhysent Semiclip

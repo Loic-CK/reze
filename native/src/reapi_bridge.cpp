@@ -2269,6 +2269,24 @@ bool IsHullVacant(const Vec3& origin, bool ducked, int ignoreEnt) {
     return (!tr.fStartSolid && !tr.fAllSolid && tr.fInOpen);
 }
 
+TraceLineResult TraceLine(const Vec3& start, const Vec3& end, int ignoreEnt, bool ignoreMonsters) {
+    TraceLineResult out{};
+    out.endPos = end;
+    if (!g_engfuncs.pfnTraceLine) return out;
+    edict_t* pIgnore = (ignoreEnt > 0) ? EdictOf(ignoreEnt) : nullptr;
+    TraceResult tr{};
+    float v1[3] = {start.x, start.y, start.z};
+    float v2[3] = {end.x, end.y, end.z};
+    g_engfuncs.pfnTraceLine(v1, v2, ignoreMonsters ? 1 : 0, pIgnore, &tr);
+    out.endPos = ToVec3(tr.vecEndPos);
+    out.planeNormal = ToVec3(tr.vecPlaneNormal);
+    out.fraction = tr.flFraction;
+    out.hitEnt = tr.pHit ? IndexOf(tr.pHit) : -1;
+    out.allSolid = tr.fAllSolid != 0;
+    out.startSolid = tr.fStartSolid != 0;
+    return out;
+}
+
 bool TryUnstuckPlayer(int playerId) {
     if (!IsPlayerAlive(playerId)) return false;
     edict_t* e = EdictOf(playerId);

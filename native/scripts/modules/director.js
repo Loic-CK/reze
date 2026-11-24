@@ -862,6 +862,15 @@ export function initDirector() {
     rebuildEscapeZones();
   });
 
+  // Clear the active leader and notify addons (leader.js) via "leader_lost"
+  function clearLeaderWithReason(reason) {
+    if (leaderId <= 0) return;
+    const prevLeader = leaderId;
+    const prevName = reze.players.byId(prevLeader)?.name || "";
+    setLeader(0);
+    core.emit("leader_lost", { leaderId: prevLeader, name: prevName, reason });
+  }
+
   // Core lifecycle hooks
   core.on("round_start", () => {
     stopDefend(false); // manual stop on round start: no defend_end event (AMXX reze_director.sma:593)
@@ -893,7 +902,7 @@ export function initDirector() {
     syncPlayerSemiclipTeam(vid);
     afkState.delete(vid);
     if (vid === leaderId) {
-      setLeader(0);
+      clearLeaderWithReason("infected");
     }
   });
 
@@ -909,7 +918,7 @@ export function initDirector() {
     // AMXX: dead players leave the semiclip cache + leader cleared on death (reze_director.sma:672-676)
     reze.semiclip.setPlayerTeam(vid, 0);
     if (vid === leaderId) {
-      setLeader(0);
+      clearLeaderWithReason("killed");
     }
     const b = bosses.get(vid);
     if (b && b.active) {
@@ -943,7 +952,7 @@ export function initDirector() {
     lateJoinQueue.delete(ev.playerId);
     afkState.delete(ev.playerId);
     if (ev.playerId === leaderId) {
-      setLeader(0);
+      clearLeaderWithReason("disconnect");
     }
     if (bosses.has(ev.playerId)) {
       clearBoss(ev.playerId);

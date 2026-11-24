@@ -134,6 +134,8 @@ function openVoteLeaderMenu(id) {
 }
 
 // Crosshair aim point (AMXX get_user_origin(id, Origin_AimEndEyes) + 8z)
+// Raycast via reze.entities.traceLine so the marker lands on the world/entity
+// surface hit by the crosshair instead of 8192 units out in the void.
 function getAimPoint(p) {
   const eye = {
     x: p.origin.x + (p.viewOfs ? p.viewOfs.x : 0),
@@ -144,7 +146,10 @@ function getAimPoint(p) {
   const yaw = (p.viewAngles.y * Math.PI) / 180.0;
   const cosP = Math.cos(pitch);
   const fwd = { x: Math.cos(yaw) * cosP, y: Math.sin(yaw) * cosP, z: -Math.sin(pitch) };
-  return { x: eye.x + fwd.x * 8192, y: eye.y + fwd.y * 8192, z: eye.z + fwd.z * 8192 + 8 };
+  const end = { x: eye.x + fwd.x * 8192, y: eye.y + fwd.y * 8192, z: eye.z + fwd.z * 8192 };
+  const tr = reze.entities.traceLine(eye, end, p.id, false);
+  const hit = tr && tr.endPos ? tr.endPos : end;
+  return { x: hit.x, y: hit.y, z: hit.z + 8 };
 }
 
 function activateMarker(id, pos, type) {
@@ -317,9 +322,8 @@ export function initLeader() {
     for (let i = 1; i <= 32; i++) {
       if (votes[i] === id) votes[i] = 0;
     }
-    if (director.getLeader() === id) {
-      clearLeader(true);
-    }
+    // Leader clearing on disconnect is handled by director.js, which emits
+    // "leader_lost" (see core.on("leader_lost") below).
   });
 
   core.on("round_start", () => {
@@ -345,15 +349,16 @@ export function initLeader() {
     }
   });
 
-  core.on("infect_post", (ev) => {
-    const vid = ev.victim ?? ev.victimId ?? 0;
-    if (vid > 0 && director.getLeader() === vid) {
-      const p = reze.players.byId(vid);
+  // director.js clears leaderId and emits "leader_lost" on infect/kill/disconnect
+  core.on("leader_lost", (ev) => {
+    marker.active = false;
+    if (ev && ev.reason === "infected") {
       reze.hud.chat(
         0,
-        `^4[ReZE]^1 Team Leader ^3${p ? p.name : "?"}^1 was infected! Type ^4/voteleader^1 to elect a new leader.`
+        `^4[ReZE]^1 Team Leader ^3${ev.name || "?"}^1 was infected! Type ^4/voteleader^1 to elect a new leader.`
       );
-      clearLeader(false);
+    } else {
+      reze.hud.chat(0, "^4[ReZE]^1 Team Leader slot is now open. Type ^4/voteleader^1 to elect a new leader.");
     }
   });
 
