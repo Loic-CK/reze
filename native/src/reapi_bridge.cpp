@@ -287,6 +287,17 @@ void SendMenuPage(int target, ActivePlayerMenu& m) {
     }
 }
 
+void CloseMenuSlotSilent(int id) {
+    if (id < 1 || id > reze::kMaxPlayers) return;
+    auto& m = g_PlayerMenus[id];
+    if (!m.active) return;
+    const int oldMenuId = m.menuId;
+    m.active = false;
+    m.menuId = 0;
+    m.spec.items.clear();
+    reze::events::OnMenuClosed(id, oldMenuId);
+}
+
 // ============================================================================
 // Interned Engine Strings (overridden weapon view/weapon models)
 // ============================================================================
@@ -876,8 +887,8 @@ void OnBridgeMapStart() {
     g_InternedModelStrings.clear(); // GoldSrc resets the engine string pool on map change
     g_AirJumpsUsed.fill(0);
     g_PlayerIsBot.fill(false);
-    for (auto& m : g_PlayerMenus) {
-        m.active = false;
+    for (int id = 1; id <= reze::kMaxPlayers; ++id) {
+        CloseMenuSlotSilent(id);
     }
 }
 
@@ -885,8 +896,8 @@ void OnBridgeMapEnd() {
     g_InternedModelStrings.clear(); // engine string pool is invalid past this point
     g_AirJumpsUsed.fill(0);
     g_PlayerIsBot.fill(false);
-    for (auto& m : g_PlayerMenus) {
-        m.active = false;
+    for (int id = 1; id <= reze::kMaxPlayers; ++id) {
+        CloseMenuSlotSilent(id);
     }
 }
 
@@ -902,7 +913,7 @@ void OnBridgePlayerDisconnect(int id) {
     if (id >= 1 && id <= reze::kMaxPlayers) {
         g_AirJumpsUsed[id] = 0;
         g_PlayerIsBot[id] = false;
-        g_PlayerMenus[id].active = false;
+        CloseMenuSlotSilent(id);
     }
 }
 
@@ -910,7 +921,7 @@ void OnBridgeTick10Hz(double gameTime) {
     const int maxClients = MaxClientsSafe();
     for (int id = 1; id <= maxClients; ++id) {
         if (g_PlayerMenus[id].active && g_PlayerMenus[id].expireTime > 0.0 && gameTime >= g_PlayerMenus[id].expireTime) {
-            g_PlayerMenus[id].active = false;
+            CloseMenuSlotSilent(id);
         }
         if (g_AirJumpsUsed[id] > 0) {
             edict_t* e = EdictOf(id);
@@ -931,8 +942,11 @@ bool HandlePlayerMenuChoice(int id, int slot) {
     const size_t totalPages = (total == 0) ? 1 : ((total + perPage - 1) / perPage);
 
     if (slot == 10 || slot == 0) {
+        const int menuId = m.menuId;
         m.active = false;
-        reze::events::OnMenuResponse(id, m.menuId, -1, "");
+        m.menuId = 0;
+        m.spec.items.clear();
+        reze::events::OnMenuResponse(id, menuId, -1, "");
         return true;
     }
     if (slot == 8 && m.page > 0) {
@@ -951,6 +965,8 @@ bool HandlePlayerMenuChoice(int id, int slot) {
             const int menuId = m.menuId;
             const std::string itemId = m.spec.items[idx].id;
             m.active = false;
+            m.menuId = 0;
+            m.spec.items.clear();
             reze::events::OnMenuResponse(id, menuId, static_cast<int>(idx), itemId.c_str());
             return true;
         }
@@ -1863,7 +1879,8 @@ void SendDeathMessage(int killer, int victim, bool headshot, const char* weaponN
 }
 
 int ShowPlayerMenu(int target, const MenuSpec& spec) {
-    if (!IsPlayerConnected(target)) return 0;
+    if (!IsPlayerConnected(target) || IsPlayerBot(target) || IsPlayerHltv(target)) return 0;
+    CloseMenuSlotSilent(target);
     auto& m = g_PlayerMenus[target];
     m.active = true;
     m.menuId = g_NextMenuId++;
@@ -1876,7 +1893,7 @@ int ShowPlayerMenu(int target, const MenuSpec& spec) {
 
 void ClosePlayerMenu(int target) {
     if (!IsPlayerValid(target)) return;
-    g_PlayerMenus[target].active = false;
+    CloseMenuSlotSilent(target);
     if (!g_MsgIds.showMenu) g_MsgIds.showMenu = ResolveUserMsg("ShowMenu");
     if (BeginMsgToTarget(target, g_MsgIds.showMenu, true)) {
         g_engfuncs.pfnWriteShort(0);

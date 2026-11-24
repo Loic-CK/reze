@@ -1596,6 +1596,16 @@ void OnMenuResponse(int playerId, int menuId, int itemIndex, const char* itemId)
     }
 }
 
+void OnMenuClosed(int playerId, int menuId) {
+    (void)playerId;
+    if (!g_active || !g_active->ctx || menuId <= 0) return;
+    auto cbIt = g_active->menuCallbacks.find(menuId);
+    if (cbIt != g_active->menuCallbacks.end()) {
+        JS_FreeValue(g_active->ctx, cbIt->second);
+        g_active->menuCallbacks.erase(cbIt);
+    }
+}
+
 bool OnServerCommand(const char* cmd, const std::vector<std::string>& args) {
     if (!cmd || !g_active || !g_active->ctx) return false;
     const std::string lower = ToLowerStr(cmd);

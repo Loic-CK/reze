@@ -315,6 +315,7 @@ HookResult OnHasRestrictItem(int playerId, int itemId, int restType, bool& outRe
 HookResult OnCanHavePlayerItem(int playerId, int itemId, bool& outCanHave);
 HookResult OnPlayerBlind(int playerId, float untilTime, float holdTime, float fadeTime, int alpha);
 void OnMenuResponse(int playerId, int menuId, int itemIndex, const char* itemId);
+void OnMenuClosed(int playerId, int menuId);
 bool OnServerCommand(const char* cmd, const std::vector<std::string>& args);
 
 // Map Entities & Triggers
