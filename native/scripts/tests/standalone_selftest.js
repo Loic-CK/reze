@@ -17,6 +17,7 @@ import * as director from "../modules/director.js";
 import * as econ from "../modules/economy.js";
 import * as mapprofile from "../modules/mapprofile.js";
 import * as shop from "../modules/shop.js";
+import * as stagehud from "../modules/stagehud.js";
 
 const CSW_HEGRENADE = 4;
 const CSW_FLASHBANG = 25;
@@ -877,6 +878,113 @@ function runStandaloneSuite() {
       const p = mpProfile;
       assert(p && p.spawns && p.spawns.count >= 1 && Array.isArray(p.spawns.human), `bad spawns block: ${JSON.stringify(p && p.spawns)}`);
       return `spawns=${p.spawns.count} human=${p.spawns.human.length} zombie=${p.spawns.zombie.length}`;
+    })
+  );
+
+  // ==========================================================================
+  // 8b. Stage-Flow HUD (modules/stagehud.js)
+  // ==========================================================================
+
+  record(
+    runSync("stagehud.formatProgressBar partial", () => {
+      const b = stagehud.formatProgressBar(30, 60, 16);
+      assert(b.startsWith("["), `expected leading '[', got '${b}'`);
+      assert(b.endsWith("] 30s"), `expected trailing '] 30s', got '${b}'`);
+      const inner = b.slice(1, b.indexOf("]"));
+      const hashes = inner.split("#").length - 1;
+      const dashes = inner.split("-").length - 1;
+      assert(hashes === 8, `expected 8 '#' inside brackets, got ${hashes} in '${b}'`);
+      assert(dashes === 8, `expected 8 '-' inside brackets, got ${dashes} in '${b}'`);
+      return b;
+    })
+  );
+
+  record(
+    runSync("stagehud.formatProgressBar edges", () => {
+      const b0 = stagehud.formatProgressBar(0, 60, 16);
+      assert(b0.split("#").length - 1 === 0, `expected 0 '#', got '${b0}'`);
+      assert(b0.endsWith("] 0s"), `expected trailing '] 0s', got '${b0}'`);
+
+      const bFull = stagehud.formatProgressBar(60, 60, 16);
+      assert(bFull.split("#").length - 1 === 16, `expected 16 '#', got '${bFull}'`);
+
+      const bNoTotal = stagehud.formatProgressBar(10, 0, 16);
+      const innerNoTotal = bNoTotal.slice(1, bNoTotal.indexOf("]"));
+      assert(innerNoTotal.length === 16 && /^-+$/.test(innerNoTotal), `expected all '-', got '${bNoTotal}'`);
+      // total <= 0 -> seconds clamp to 0 per the pinned stagehud contract
+      assert(bNoTotal.endsWith("] 0s"), `expected trailing '] 0s', got '${bNoTotal}'`);
+
+      const bClamp = stagehud.formatProgressBar(5, 10, 4);
+      const innerClamp = bClamp.slice(1, bClamp.indexOf("]"));
+      assert(innerClamp.length === 4, `expected width clamped to 4 chars between brackets, got '${bClamp}'`);
+
+      return `zero='${b0}' full='${bFull}' noTotal='${bNoTotal}' clamp='${bClamp}'`;
+    })
+  );
+
+  record(
+    runSync("stagehud.formatStageLine", () => {
+      const l1 = stagehud.formatStageLine(2, 6, "HELIPAD");
+      const l2 = stagehud.formatStageLine(2, 0, "");
+      const l3 = stagehud.formatStageLine(3, 6, "");
+      assert(l1 === "STAGE 2/6 - HELIPAD", `expected 'STAGE 2/6 - HELIPAD', got '${l1}'`);
+      assert(l2 === "STAGE 2", `expected 'STAGE 2', got '${l2}'`);
+      assert(l3 === "STAGE 3/6", `expected 'STAGE 3/6', got '${l3}'`);
+      return `'${l1}' | '${l2}' | '${l3}'`;
+    })
+  );
+
+  record(
+    runSync("stagehud.formatNextStage from profile", () => {
+      const synth = {
+        stages: [
+          { order: 1, label: "A", targetname: "a" },
+          { order: 2, label: "B", targetname: "b" },
+          { order: 3, label: "C", targetname: "c" },
+        ],
+      };
+      const n1 = stagehud.formatNextStage(synth, 1);
+      const n3 = stagehud.formatNextStage(synth, 3);
+      const nNull = stagehud.formatNextStage(null, 1);
+      assert(n1 === "NEXT: B", `expected 'NEXT: B', got '${n1}'`);
+      assert(n3 === "", `expected '' at last stage, got '${n3}'`);
+      assert(nNull === "", `expected '' on null profile, got '${nNull}'`);
+      return `next(1)='${n1}' next(3)='${n3}' next(null)='${nNull}'`;
+    })
+  );
+
+  record(
+    runSync("stagehud.isEnabled respects config", () => {
+      const expected = Boolean(cfg.get("stage_hud.enabled", true));
+      assert(stagehud.isEnabled() === expected, `isEnabled=${stagehud.isEnabled()} but config=${expected}`);
+      return `enabled=${expected}`;
+    })
+  );
+
+  record(
+    runSync("stagehud.getStageHudState shape", () => {
+      const st = stagehud.getStageHudState();
+      assert(st && typeof st === "object", "getStageHudState did not return an object");
+      assert(typeof st.enabled === "boolean", `enabled is ${typeof st.enabled}, expected boolean`);
+      assert(typeof st.stage === "number", `stage is ${typeof st.stage}, expected number`);
+      assert(typeof st.total === "number", `total is ${typeof st.total}, expected number`);
+      assert("defendActive" in st, "missing 'defendActive' key");
+      assert("nextLabel" in st, "missing 'nextLabel' key");
+      const prof = mapprofile.getProfile();
+      const expectedTotal = prof ? prof.stages.length : 0;
+      assert(st.total === expectedTotal, `total=${st.total} but live map profile stages=${expectedTotal}`);
+      return `enabled=${st.enabled} stage=${st.stage} total=${st.total} defendActive=${st.defendActive} nextLabel='${st.nextLabel}'`;
+    })
+  );
+
+  record(
+    runSync("stagehud stage_changed carries totalStages", () => {
+      director.setStage(2, "SELFTEST");
+      const st = stagehud.getStageHudState();
+      assert(st.stage === 2, `expected stage 2 after setStage(2, 'SELFTEST'), got ${st.stage}`);
+      director.setStage(1, "Stage 1");
+      assert(stagehud.getStageHudState().stage === 1, "failed to restore stage 1");
+      return "stage 1 -> 2 -> 1 ok";
     })
   );
 
