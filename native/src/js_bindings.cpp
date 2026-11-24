@@ -704,7 +704,7 @@ JSValue Entity_setHealth(JSContext* ctx, JSValueConst tv, JSValueConst val) {
     return JS_UNDEFINED;
 }
 
-JSValue Entity_getMaxHealth(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetEntityHealth(GetEntityId(tv))); }
+JSValue Entity_getMaxHealth(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetEntityMaxHealth(GetEntityId(tv))); }
 JSValue Entity_setMaxHealth(JSContext* ctx, JSValueConst tv, JSValueConst val) {
     engine::SetEntityMaxHealth(GetEntityId(tv), static_cast<float>(ToDouble(ctx, val, 0.0)));
     return JS_UNDEFINED;

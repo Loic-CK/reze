@@ -2127,6 +2127,11 @@ void SetEntityHealth(int ent, float hp) {
     if (edict_t* e = EdictOf(ent)) e->v.health = hp;
 }
 
+float GetEntityMaxHealth(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? e->v.max_health : 0.0f;
+}
+
 void SetEntityMaxHealth(int ent, float maxHp) {
     if (edict_t* e = EdictOf(ent)) e->v.max_health = maxHp;
 }

@@ -497,6 +497,7 @@ Vec3 GetEntityMaxs(int ent);
 void SetEntityBounds(int ent, const Vec3& mins, const Vec3& maxs);
 float GetEntityHealth(int ent);
 void SetEntityHealth(int ent, float hp);
+float GetEntityMaxHealth(int ent);
 void SetEntityMaxHealth(int ent, float maxHp);
 int GetEntityOwner(int ent);
 void SetEntityOwner(int ent, int owner);
