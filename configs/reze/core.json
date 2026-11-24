@@ -181,6 +181,18 @@
     "color_human": [0, 180, 255],
     "color_zombie": [255, 65, 45]
   },
+  "stage_hud": {
+    "enabled": true,
+    "show_banner": true,
+    "show_stage_line": true,
+    "show_next": true,
+    "show_defend_bar": true,
+    "bar_width": 16,
+    "y_stage_line": 0.10,
+    "y_defend_bar": 0.16,
+    "y_banner": 0.30,
+    "banner_hold": 3.0
+  },
   "admin": {
     "flag": "e",
     "config_flag": "h"
