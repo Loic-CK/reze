@@ -984,6 +984,11 @@ void ServerCommand(const char* cmd) {
     }
 }
 
+void ChangeLevel(const char* map, const char* landmark) {
+    if (!map || !map[0] || !g_engfuncs.pfnChangeLevel) return;
+    g_engfuncs.pfnChangeLevel(map, (landmark && landmark[0]) ? landmark : nullptr);
+}
+
 void LogInfo(const char* msg) {
     if (!msg) return;
     if (gpMetaUtilFuncs && gpMetaUtilFuncs->pfnLogMessage) {

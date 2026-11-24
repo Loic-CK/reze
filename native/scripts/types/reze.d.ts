@@ -493,6 +493,8 @@ declare module "reze" {
     };
     print(msg: string): void;
     command(cmd: string): void;
+    /** Direct engine level change (pfnChangeLevel); pfnServerCommand rejects map/changelevel from plugins. */
+    changeMap(map: string, landmark?: string): void;
     log(msg: string): void;
     error(msg: string): void;
     getCvarFloat(name: string): number;

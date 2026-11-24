@@ -1041,6 +1041,20 @@ JSValue Server_command(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCon
     return JS_UNDEFINED;
 }
 
+JSValue Server_changeMap(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 1) {
+        const std::string map = ToStdString(ctx, argv[0]);
+        std::string landmark;
+        const char* lm = nullptr;
+        if (argc >= 2) {
+            landmark = ToStdString(ctx, argv[1]);
+            lm = landmark.c_str();
+        }
+        engine::ChangeLevel(map.c_str(), lm);
+    }
+    return JS_UNDEFINED;
+}
+
 JSValue Server_log(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     if (msg.empty() || msg.back() != '\n') msg.push_back('\n');
@@ -1822,6 +1836,7 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetGetterSetter(ctx, server, "apiVersions", Server_getApiVersions, nullptr);
     SetMethod(ctx, server, "print", Server_print, 1);
     SetMethod(ctx, server, "command", Server_command, 1);
+    SetMethod(ctx, server, "changeMap", Server_changeMap, 2);
     SetMethod(ctx, server, "log", Server_log, 1);
     SetMethod(ctx, server, "error", Server_error, 1);
     SetMethod(ctx, server, "getCvarFloat", Server_getCvarFloat, 1);

@@ -346,6 +346,10 @@ void GetApiVersions(int& rehldsMajor, int& rehldsMinor, int& regameMajor, int& r
 
 void ServerPrint(const char* msg);
 void ServerCommand(const char* cmd);
+// Direct engine level change (g_engfuncs.pfnChangeLevel) — pfnServerCommand
+// rejects "map"/"changelevel" with "bad server command" when issued from a
+// plugin, while the dedicated API is what the console `map` command uses.
+void ChangeLevel(const char* map, const char* landmark = nullptr);
 void LogInfo(const char* msg);
 void LogError(const char* msg);
 

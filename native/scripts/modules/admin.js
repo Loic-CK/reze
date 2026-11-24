@@ -1044,6 +1044,23 @@ export function openAdminMenu(id) {
 // Initialization & Command Registration
 // ============================================================================
 
+// AMXX admincmd parity: stock `amx_map <map>` console command (AMXX is no
+// longer loaded since the native cutover) — forwards to the engine `map`.
+function cmdMap(args) {
+  const mapName = String((args && args[0]) || "").trim().toLowerCase();
+  if (!mapName || !/^[a-z0-9_\-]+$/.test(mapName)) {
+    reze.server.print("[ReZE] Usage: amx_map <mapname>   (e.g. amx_map ze_jurassicpark4)");
+    return;
+  }
+  reze.server.print(`[ReZE] Changing map to '${mapName}'...`);
+  // Defer to the next tick and use the dedicated pfnChangeLevel API:
+  // pfnServerCommand("map"/"changelevel") is rejected with "bad server command"
+  // when issued from a plugin.
+  reze.setTimeout(() => {
+    reze.server.changeMap(mapName);
+  }, 0);
+}
+
 export function initAdmin() {
   if (initialized) return;
   initialized = true;
@@ -1071,6 +1088,9 @@ export function initAdmin() {
   reze.registerCommand("reze_reload", () => cmdReload(0));
   reze.registerCommand("reze_status", () => cmdStatus(0));
   reze.registerCommand("reze_entdump", (args) => cmdEntDump(0, args));
+  reze.registerCommand("reze_map", (args) => cmdMap(args));
+  // Stock AMXX console-command aliases kept working after the zero-AMXX cutover
+  reze.registerCommand("amx_map", (args) => cmdMap(args));
 
   // In-game admin chat & console commands
   reze.on("client_command", (ev) => {
