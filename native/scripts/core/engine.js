@@ -1488,7 +1488,11 @@ export function initCore() {
         }
         return;
       }
-      if ((cmd === "jointeam" || cmd === "joinclass") && onTeam) {
+      if (cmd === "jointeam" && onTeam) {
+        ev.cancel();
+        return;
+      }
+      if (cmd === "joinclass" && onTeam && p.joined) {
         ev.cancel();
         return;
       }
@@ -1508,8 +1512,17 @@ export function initCore() {
       if (pendingAutoJoin[id]) {
         pendingAutoJoin[id] = 0;
         const pj = reze.players.byId(id);
-        if (pj && pj.connected && pj.team !== reze.CsTeam.CT && pj.team !== reze.CsTeam.Terrorist) {
-          pj.setTeam(reze.CsTeam.CT, true, false);
+        if (
+          pj &&
+          pj.connected &&
+          (!pj.joined || (pj.team !== reze.CsTeam.CT && pj.team !== reze.CsTeam.Terrorist))
+        ) {
+          const canSpawnNow =
+            gameState === State.WAITING ||
+            gameState === State.WARMUP ||
+            gameState === State.COUNTDOWN;
+          pj.forceJoinTeam(reze.CsTeam.CT, canSpawnNow);
+          recalcCounts();
         }
       }
 

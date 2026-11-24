@@ -1207,6 +1207,30 @@ bool RespawnPlayer(int id) {
     return true;
 }
 
+bool IsPlayerJoined(int id) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    return pl && pl->m_iJoiningState == JOINED;
+}
+
+bool ForceJoinPlayerTeam(int id, CsTeam team, bool respawnIfAllowed) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl) return false;
+    pl->m_iJoiningState = JOINED;
+    pl->m_iMenu = Menu_OFF;
+    pl->m_bTeamChanged = false;
+    if (team == CsTeam::CT && pl->m_iModelName == MODEL_UNASSIGNED) {
+        pl->m_iModelName = MODEL_URBAN;
+    } else if (team == CsTeam::Terrorist && pl->m_iModelName == MODEL_UNASSIGNED) {
+        pl->m_iModelName = MODEL_TERROR;
+    }
+    SetPlayerTeam(id, team, true, false);
+    if (respawnIfAllowed && (team == CsTeam::CT || team == CsTeam::Terrorist) &&
+        !IsPlayerAlive(id)) {
+        pl->RoundRespawn();
+    }
+    return true;
+}
+
 float GetPlayerHealth(int id) {
     edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
     return e ? e->v.health : 0.0f;

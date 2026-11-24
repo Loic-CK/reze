@@ -378,6 +378,8 @@ std::string GetPlayerInfoKey(int id, const char* key);
 CsTeam GetPlayerTeam(int id);
 bool SetPlayerTeam(int id, CsTeam team, bool sendTeamInfo = true, bool checkWinConditions = false);
 bool RespawnPlayer(int id);
+bool IsPlayerJoined(int id);
+bool ForceJoinPlayerTeam(int id, CsTeam team, bool respawnIfAllowed = false);
 
 float GetPlayerHealth(int id);
 void SetPlayerHealth(int id, float hp);

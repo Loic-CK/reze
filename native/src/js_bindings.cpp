@@ -241,6 +241,7 @@ JSValue Player_setTeamProp(JSContext* ctx, JSValueConst tv, JSValueConst val) {
     engine::SetPlayerTeam(GetPlayerId(tv), static_cast<CsTeam>(ToInt32(ctx, val, 0)));
     return JS_UNDEFINED;
 }
+JSValue Player_getJoined(JSContext* ctx, JSValueConst tv) { return JS_NewBool(ctx, engine::IsPlayerJoined(GetPlayerId(tv))); }
 
 JSValue Player_getHealth(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerHealth(GetPlayerId(tv))); }
 JSValue Player_setHealth(JSContext* ctx, JSValueConst tv, JSValueConst val) {
@@ -362,6 +363,12 @@ JSValue Player_setArmor(JSContext* ctx, JSValueConst tv, int argc, JSValueConst*
 
 JSValue Player_respawn(JSContext* ctx, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
     return JS_NewBool(ctx, engine::RespawnPlayer(GetPlayerId(tv)));
+}
+
+JSValue Player_forceJoinTeam(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const auto team = static_cast<CsTeam>(argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0);
+    const bool respawnIfAllowed = argc >= 2 ? ToBool(ctx, argv[1], false) : false;
+    return JS_NewBool(ctx, engine::ForceJoinPlayerTeam(GetPlayerId(tv), team, respawnIfAllowed));
 }
 
 JSValue Player_resetMaxSpeed(JSContext* /*ctx*/, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
@@ -596,6 +603,7 @@ void InstallPlayerPrototype(JSContext* ctx) {
     SetGetterSetter(ctx, proto, "userId", Player_getUserId, nullptr);
 
     SetGetterSetter(ctx, proto, "team", Player_getTeam, Player_setTeamProp);
+    SetGetterSetter(ctx, proto, "joined", Player_getJoined, nullptr);
     SetGetterSetter(ctx, proto, "health", Player_getHealth, Player_setHealth);
     SetGetterSetter(ctx, proto, "maxHealth", Player_getMaxHealth, Player_setMaxHealth);
     SetGetterSetter(ctx, proto, "armor", Player_getArmor, Player_setArmorProp);
@@ -621,6 +629,7 @@ void InstallPlayerPrototype(JSContext* ctx) {
     SetMethod(ctx, proto, "setTeam", Player_setTeam, 3);
     SetMethod(ctx, proto, "setArmor", Player_setArmor, 2);
     SetMethod(ctx, proto, "respawn", Player_respawn, 0);
+    SetMethod(ctx, proto, "forceJoinTeam", Player_forceJoinTeam, 2);
     SetMethod(ctx, proto, "resetMaxSpeed", Player_resetMaxSpeed, 0);
     SetMethod(ctx, proto, "setModel", Player_setModel, 2);
     SetMethod(ctx, proto, "resetModel", Player_resetModel, 1);
