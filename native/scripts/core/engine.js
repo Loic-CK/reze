@@ -349,6 +349,93 @@ function cacheMapSpawns() {
   }
 }
 
+// ============================================================================
+// Live Snapshot Persistence (survives mid-round `reze_js_reload`)
+// ============================================================================
+
+// `reze.state` is the hot-reload-safe JSON store; the native binding exposes
+// `del` (spec alias `delete` is used when present).
+function deleteLiveSnapshotKey() {
+  if (typeof reze.state.delete === "function") reze.state.delete("core.liveSnapshot");
+  else reze.state.del("core.liveSnapshot");
+}
+
+function saveLiveSnapshot() {
+  reze.state.set("core.liveSnapshot", {
+    mapName: reze.server.mapName || "",
+    gameState,
+    roundNumber,
+    roundStartTime,
+    stateEndTime,
+    warmupDone,
+    roundEnded,
+    countdownHold,
+    currentModeId,
+    nextModeId,
+    playerTeam: Array.from(playerTeam),
+    playerRole: Array.from(playerRole),
+    pendingRespawnTeam: Array.from(pendingRespawnTeam),
+    respawnAt: Array.from(respawnAt),
+    infectTime: Array.from(infectTime),
+    lastFirstZmRound: Array.from(lastFirstZmRound),
+    firstZmFreezeUntil: Array.from(firstZmFreezeUntil),
+    frozenByCore: Array.from(frozenByCore),
+    roundSpawnOrigin: roundSpawnOrigin.map((v) => (v ? { ...v } : null)),
+    roundSpawnAngles: roundSpawnAngles.map((v) => (v ? { ...v } : null)),
+  });
+}
+
+function restoreLiveSnapshot() {
+  const snap = reze.state.get("core.liveSnapshot");
+  // One-shot: always consume the snapshot key, even if it is stale/mismatched
+  deleteLiveSnapshotKey();
+
+  if (!snap || typeof snap !== "object" || snap.mapName !== (reze.server.mapName || "")) {
+    return;
+  }
+
+  if (Number.isInteger(snap.gameState)) gameState = snap.gameState;
+  if (Number.isInteger(snap.roundNumber)) roundNumber = snap.roundNumber;
+  if (Number.isFinite(snap.roundStartTime)) roundStartTime = snap.roundStartTime;
+  if (Number.isFinite(snap.stateEndTime)) stateEndTime = snap.stateEndTime;
+  if (typeof snap.warmupDone === "boolean") warmupDone = snap.warmupDone;
+  if (typeof snap.roundEnded === "boolean") roundEnded = snap.roundEnded;
+  if (typeof snap.countdownHold === "boolean") countdownHold = snap.countdownHold;
+  if (Number.isInteger(snap.currentModeId)) currentModeId = snap.currentModeId;
+  if (Number.isInteger(snap.nextModeId)) nextModeId = snap.nextModeId;
+
+  const restoreArr = (src, dst) => {
+    if (!Array.isArray(src)) return;
+    for (let i = 0; i <= 32; i++) {
+      const v = src[i];
+      dst[i] = typeof v === "number" && Number.isFinite(v) ? v : 0;
+    }
+  };
+  restoreArr(snap.playerTeam, playerTeam);
+  restoreArr(snap.playerRole, playerRole);
+  restoreArr(snap.pendingRespawnTeam, pendingRespawnTeam);
+  restoreArr(snap.respawnAt, respawnAt);
+  restoreArr(snap.infectTime, infectTime);
+  restoreArr(snap.lastFirstZmRound, lastFirstZmRound);
+  restoreArr(snap.firstZmFreezeUntil, firstZmFreezeUntil);
+  restoreArr(snap.frozenByCore, frozenByCore);
+
+  if (Array.isArray(snap.roundSpawnOrigin)) {
+    for (let i = 0; i <= 32; i++) {
+      const v = snap.roundSpawnOrigin[i];
+      roundSpawnOrigin[i] = v && typeof v === "object" ? { ...v } : null;
+    }
+  }
+  if (Array.isArray(snap.roundSpawnAngles)) {
+    for (let i = 0; i <= 32; i++) {
+      const v = snap.roundSpawnAngles[i];
+      roundSpawnAngles[i] = v && typeof v === "object" ? { ...v } : null;
+    }
+  }
+
+  recalcCounts();
+}
+
 function resetPlayerSlot(id) {
   playerTeam[id] = Team.NONE;
   playerRole[id] = Role.NONE;
@@ -1092,6 +1179,12 @@ export function initCore() {
   precacheCoreSounds();
   applyTeamPolicyCvars();
   cacheMapSpawns();
+  restoreLiveSnapshot();
+
+  // Persist live match/player state so a mid-round `reze_js_reload` can restore it
+  reze.on("before_reload", () => {
+    saveLiveSnapshot();
+  });
 
   cfg.onReload(() => {
     refreshCoreConfig();
@@ -1099,6 +1192,8 @@ export function initCore() {
   });
 
   reze.on("map_start", () => {
+    // New map invalidates any persisted live snapshot
+    deleteLiveSnapshotKey();
     cfg.reloadConfig();
     refreshCoreConfig();
     precacheCoreSounds();

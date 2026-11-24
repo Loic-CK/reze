@@ -107,6 +107,17 @@ std::string g_scriptsDir;
 vm::VmStats g_stats{};
 WatchdogState g_watchdog{};
 
+// Re-entrancy tracking: > 0 while native code is inside a JS dispatch frame
+// (JS_Call / pending-job drain). vm::Reload() defers while this is non-zero so
+// the live QuickJS context is never freed underneath running JS (UAF).
+int g_inJsDispatch = 0;
+bool g_reloadPending = false;
+
+struct JsDispatchGuard {
+    JsDispatchGuard() { ++g_inJsDispatch; }
+    ~JsDispatchGuard() { --g_inJsDispatch; }
+};
+
 double g_lastTick10Hz = -1.0;
 double g_lastTick1Hz = -1.0;
 double g_lastFrameTime = 0.0;
@@ -555,6 +566,7 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
         fns.push_back(JS_DupValue(ctx, l.fn));
     }
 
+    JsDispatchGuard dispatchGuard;
     const double t0 = NowMonotonicSec();
     {
         WatchdogGuard wd(kCallbackWatchdogSec);
@@ -920,12 +932,20 @@ void Shutdown() {
     g_storageDirty = false;
     g_stats.initialized = false;
     g_stats.activeTimers = 0;
+    g_reloadPending = false;
+    g_inJsDispatch = 0;
 }
 
 bool Reload(std::string* outError) {
     if (!g_rt) {
         if (outError) *outError = "VM runtime not initialized";
         return false;
+    }
+
+    if (g_inJsDispatch > 0) {
+        g_reloadPending = true;
+        engine::LogInfo("[ReZE Native] Deferring QuickJS-ng reload until end of current JS dispatch frame.");
+        return true;
     }
 
     const double t0 = NowMonotonicSec();
@@ -1040,6 +1060,14 @@ bool Reload(std::string* outError) {
 }
 
 void PumpFrame(double gameTime) {
+    if (g_reloadPending && g_inJsDispatch == 0) {
+        g_reloadPending = false;
+        std::string reloadErr;
+        if (!Reload(&reloadErr)) {
+            engine::LogError(("[ReZE Native] Deferred reload failed: " + reloadErr).c_str());
+        }
+    }
+
     if (!g_active || !g_active->ctx) return;
 
     const double nowSec = NowMonotonicSec();
@@ -1072,6 +1100,7 @@ void PumpFrame(double gameTime) {
             }
 
             if (!JS_IsUndefined(fnCopy)) {
+                JsDispatchGuard dispatchGuard;
                 WatchdogGuard wd(kCallbackWatchdogSec);
                 JSValue ret = JS_Call(ctx, fnCopy, JS_UNDEFINED, 0, nullptr);
                 if (JS_IsException(ret)) {
@@ -1101,6 +1130,7 @@ void PumpFrame(double gameTime) {
 
     // 2. Drain any residual promise jobs
     if (g_active && g_active->ctx && JS_IsJobPending(g_rt)) {
+        JsDispatchGuard dispatchGuard;
         WatchdogGuard wd(kCallbackWatchdogSec);
         DrainPendingJobs(g_active->ctx);
     }
@@ -1538,6 +1568,7 @@ void OnMenuResponse(int playerId, int menuId, int itemIndex, const char* itemId)
             JS_NewString(ctx, itemId ? itemId : "")
         };
         {
+            JsDispatchGuard dispatchGuard;
             WatchdogGuard wd(kCallbackWatchdogSec);
             JSValue ret = JS_Call(ctx, fn, JS_UNDEFINED, 2, args);
             if (JS_IsException(ret)) {
@@ -1582,6 +1613,7 @@ bool OnServerCommand(const char* cmd, const std::vector<std::string>& args) {
     }
 
     {
+        JsDispatchGuard dispatchGuard;
         WatchdogGuard wd(kCallbackWatchdogSec * 4.0); // allow up to 20ms for diagnostic console dumps
         JSValue ret = JS_Call(ctx, fn, JS_UNDEFINED, 1, &jsArgs);
         if (JS_IsException(ret)) {
