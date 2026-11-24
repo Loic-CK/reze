@@ -2,11 +2,14 @@
  * ReZE Native v2 — Main Entrypoint (QuickJS-ng ES2023)
  *
  * Automatically detects execution mode:
- *  - COEXISTENCE (AMXX detected): runs Phase A C++ superpowers alongside AMXX
- *    (`reze_native_status`, `reze_bsp_dump`, `/hide`, `reze_native_selftest`)
- *  - STANDALONE (zero AMXX or `reze_native_standalone 1`): boots the entire
- *    ported ReZE Native v2 stack (Config, Core, Classes, Combat, Director,
- *    Economy, Shop, HUD, Admin, 5 Showcase Addons, and Standalone Self-Tests)
+ *  - COEXISTENCE (AMXX detected AND `reze_native_standalone 0`): runs Phase A
+ *    C++ superpowers alongside AMXX (`reze_native_status`, `reze_bsp_dump`,
+ *    `/hide`, `reze_native_selftest`) — legacy migration mode only.
+ *  - STANDALONE (zero AMXX, or `reze_native_standalone 1` which is the default):
+ *    boots the entire ported ReZE Native v2 stack (Config, Core, Classes, Combat,
+ *    Director, Economy, Shop, HUD, Admin, 5 Showcase Addons, Standalone Self-Tests).
+ *    AMX Mod X may still be loaded in parallel for third-party .amxx plugins —
+ *    the legacy ReZE .amxx manifest stays retired so the engines never double-run.
  */
 import * as reze from "reze";
 import * as cfg from "./core/config.js";
@@ -51,7 +54,9 @@ function detectStandaloneMode() {
 
 const runtimeMode = detectStandaloneMode();
 const modeLabel = runtimeMode.standalone
-  ? "STANDALONE (zero AMXX)"
+  ? runtimeMode.hasAmxx
+    ? `STANDALONE (full native engine; AMXX ${runtimeMode.amxxVersion} loaded in parallel)`
+    : "STANDALONE (zero AMXX)"
   : `COEXISTENCE (AMXX ${runtimeMode.amxxVersion} detected)`;
 
 function fmtVec3(v) {

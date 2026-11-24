@@ -1,12 +1,12 @@
 # ReZE Native v2 (Phase A) Live Verification Scenario
-# Boots ze_jurassicpark4 on an isolated port with reze_mm_i386.so loaded via
-# Metamod-R's +localinfo mm_pluginsfile (production metamod/plugins.ini untouched),
-# coexisting cleanly alongside AMX Mod X 1.10 + ReAPI + YaPB.
+# Boots ze_jurassicpark4 on an isolated port with the PRODUCTION metamod plugins.ini
+# (reze_mm_i386.so + amxmodx_mm + YaPB — parallel AMXX mode). ReZE Native boots the
+# full standalone stack (reze_native_standalone defaults to 1) while AMX Mod X 1.10
+# + ReAPI + YaPB run alongside for third-party .amxx plugins.
 
 MAP ze_jurassicpark4
 TIMEOUT 60
 PERFLOG_MAX_MS 1.0
-LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
 
 # Allow one-time cold disk precache from coexisting AMXX plugins; gameplay hot paths stay < 1.0ms.
 ALLOW_PERFLOG Function plugin_precache executed
@@ -49,7 +49,6 @@ SLEEP 1
 CMD quit
 
 # Metamod isolation & coexistence assertions
-EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
 EXPECT ReZE Native[[:space:]]+RUN
 EXPECT AMX Mod X[[:space:]]+RUN
 EXPECT YaPB[[:space:]]+RUN

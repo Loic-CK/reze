@@ -81,6 +81,16 @@ bool g_VmBooted = false;
 std::string g_CstrikeDir;
 std::string g_ScriptsDir;
 
+// reze_native_standalone: defaults to "1" — the full ReZE Native v2 stack always
+// boots, even when AMX Mod X is loaded in parallel for third-party .amxx plugins
+// (the legacy ReZE .amxx manifest stays retired, so the old engine never
+// double-runs). Set to "0" to opt back into legacy Phase A coexistence mode.
+// Registered at attach; note server.cfg/command line execute after the VM boots,
+// so the registered default is what counts at boot.
+static cvar_t g_CvarNativeStandalone = {
+    "reze_native_standalone", const_cast<char*>("1"), 1, 0.0f, nullptr,
+};
+
 // Scheduler state (10Hz / 1Hz)
 double g_LastTick10Hz = 0.0;
 int g_Tick10HzCounter = 0;
@@ -789,6 +799,10 @@ int Meta_Attach(PLUG_LOADTIME now, META_FUNCTIONS* pFunctionTable,
                            ? reinterpret_cast<void*>(pGamedllFuncs->dllapi_table->pfnGameInit)
                            : nullptr;
     reze::internal::InitReGameHooks(gameDllSym);
+
+    if (g_engfuncs.pfnCVarRegister) {
+        g_engfuncs.pfnCVarRegister(&g_CvarNativeStandalone);
+    }
 
     if (g_engfuncs.pfnAddServerCommand) {
         g_engfuncs.pfnAddServerCommand(const_cast<char*>("reze_js_reload"), &SrvCmd_Reload);

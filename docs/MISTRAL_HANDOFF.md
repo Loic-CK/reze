@@ -26,17 +26,19 @@ All 15 modules & addons are ported and auto-wired in `native/scripts/main.js` (a
 - **Addons**: `addons/rounds.js` (Classic default + Multi/Nemesis/Swarm/LowGrav), `addons/grenades.js` (Napalm, Frost, Flare, Infect Bomb, Zombie Jump Bomb), `addons/weapons.js` (loadout menu, auto-rebuy, infinite BP ammo, 1 Fire + 1 Frost spawn loadout), `addons/items.js` (Antidote, Kevlar, Adrenaline, Bio-Shield, Fury, Leap, Shockwave), `addons/leader.js` (vote-leader, beacon, ping markers)
 - **In-Server Tests**: `tests/native_selftest.js` (Phase A) + `tests/standalone_selftest.js` (full Phase B standalone parity suite)
 
-### 1.3 Production Cutover (AMXX Coexistence → 100% Native Zero-AMXX)
-**CUTOVER COMPLETED 2026-11-24**: the live server (port 27015) now runs **100% Standalone Native (zero AMXX)**. `hlds/cstrike/addons/metamod/plugins.ini` contains exactly:
+### 1.3 Production Setup (Native v2 + AMXX in parallel for third-party plugins)
+**SINCE 2026-11-24** the live server (port 27015) runs **ReZE Native v2 as the full game engine, with AMX Mod X loaded in parallel** purely so server owners can use their own `.amxx` plugins. `hlds/cstrike/addons/metamod/plugins.ini`:
 ```ini
-linux addons/reze/dlls/reze_mm_i386.so
+linux addons/reze/dlls/reze_mm_i386.so      # FIRST — boots full native engine, wins amx_map registration
+linux addons/amxmodx/dlls/amxmodx_mm_i386.so # parallel AMXX for third-party plugins only
 linux addons/yapb/bin/yapb.so
 ```
-The legacy AMXX setup is preserved next to it as `plugins-amxx-legacy.ini` (inert — Metamod only reads `plugins.ini` / `mm_pluginsfile`), and the tracked template for fresh deployments is `configs/plugins-metamod-native.ini`. The AMXX ReZE manifest `configs/plugins-reze.ini` is fully commented out ("RETIRED"), so re-enabling AMX Mod X later can never double-load the legacy `.amxx` engine. Verified on the live port: `meta list` → `ReZE Native RUN (reze_mm_i386.so v2.0.0)` + `YaPB RUN`, `2 plugins, 2 running`, zero AMXX, standalone selftest 34/34 PASS.
-
-To reproduce on a fresh checkout: `cp configs/plugins-metamod-native.ini hlds/cstrike/addons/metamod/plugins.ini && ./scripts/deploy.sh --clean`, then `./start.sh`.
-
-*(Or keep `amxmodx_mm_i386.so` above/below `reze_mm_i386.so` for coexistence mode — `main.js` automatically detects `amxmodx_version` and runs Phase A features without conflicting with AMXX.)*
+Key points:
+- The plugin registers cvar **`reze_native_standalone` (default `"1"`)** at attach; `main.js` boots the **full native stack** whenever it is `"1"` (the default), even with AMXX present. Set it to `"0"` only for legacy Phase A coexistence with the old ReZE `.amxx` plugins. (Note: server.cfg / command-line `+` args execute *after* the VM boots at first map activate, so the registered default is what counts at boot.)
+- The legacy ReZE AMXX manifest `configs/plugins-reze.ini` stays fully commented out ("RETIRED") — the old engine never double-runs. Third-party `.amxx` go into the base `addons/amxmodx/configs/plugins.ini` as usual.
+- Tracked templates: `configs/plugins-metamod-coexistence.ini` (production parallel mode) and `configs/plugins-metamod-native.ini` (pure zero-AMXX: reze + yapb). Runtime rollback copy: `plugins-amxx-legacy.ini` (pre-cutover AMXX-only layout).
+- To reproduce on a fresh checkout: `cp configs/plugins-metamod-coexistence.ini hlds/cstrike/addons/metamod/plugins.ini && ./scripts/deploy.sh --clean`, then `./start.sh`.
+- Verified on port 27099 with the production ini: `meta list` → `ReZE Native RUN` + `AMX Mod X RUN` + `YaPB RUN` (+ ReAPI/Ham/CSX modules), `6 plugins, 6 running`, `Mode: STANDALONE (full native engine; AMXX … loaded in parallel)`, `amxx plugins` shows stock plugins only (no `reze_*.amxx`), standalone selftest 25/25 PASS 0 FAIL, `amx_map de_dust2` works, zero AMXX errors / JS exceptions. Pure zero-AMXX suite (`METAMOD_REPLACE`) still 21/21.
 
 ---
 

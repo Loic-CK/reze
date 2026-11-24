@@ -11,15 +11,19 @@ to native v2 and the live server now runs **100% standalone native — zero AMXX
 - **Live server**: `./start.sh` → `hlds/hlds_run -game cstrike -strictportbind -norestart -pingboost 3 -debug +port 27015 +maxplayers 32 +sys_ticrate 1000 +map ze_jurassicpark4`
   - Env overrides: `PORT` (default `27015`), `MAP` (default `ze_jurassicpark4`), `MAXPLAYERS`, `TICRATE`, `IP`, `FASTDL` (`1` = also start the fastdl web server).
   - Console: `rcon_password "devrcon"` in `hlds/cstrike/server.cfg`.
-- **Loaded Metamod plugins** (`hlds/cstrike/addons/metamod/plugins.ini`):
+- **Loaded Metamod plugins** (`hlds/cstrike/addons/metamod/plugins.ini`) — **parallel mode**:
   ```ini
-  linux addons/reze/dlls/reze_mm_i386.so   # ReZE Native v2 engine
-  linux addons/yapb/bin/yapb.so            # bots
+  linux addons/reze/dlls/reze_mm_i386.so      # ReZE Native v2 engine (FIRST)
+  linux addons/amxmodx/dlls/amxmodx_mm_i386.so # AMX Mod X for third-party .amxx plugins
+  linux addons/yapb/bin/yapb.so               # bots
   ```
-  The legacy AMXX layout is kept as `plugins-amxx-legacy.ini` (inert); fresh deployments use the
-  tracked template `configs/plugins-metamod-native.ini`. The AMXX ReZE manifest
-  `configs/plugins-reze.ini` is fully commented out ("RETIRED") so AMXX can never double-load
-  the legacy engine. **Rollback**: restore the legacy ini + uncomment `configs/plugins-reze.ini`,
+  ReZE Native always boots its **full standalone stack** (`reze_native_standalone` cvar defaults to
+  `"1"`; set it to `"0"` only for legacy Phase A coexistence). AMX Mod X runs in parallel purely to
+  serve server owners' own `.amxx` plugins (add them to `addons/amxmodx/configs/plugins.ini`); the
+  legacy ReZE `.amxx` manifest `configs/plugins-reze.ini` stays fully commented out ("RETIRED") so
+  the old engine never double-runs. Tracked templates: `configs/plugins-metamod-coexistence.ini`
+  (production, above) and `configs/plugins-metamod-native.ini` (pure zero-AMXX: reze + yapb only).
+  **Rollback to AMXX-only**: `plugins-amxx-legacy.ini` + uncomment `configs/plugins-reze.ini`,
   `./scripts/deploy.sh --clean`, restart.
 - **Safety rule for automation**: never bind/kill port `27015` in scripts or tests — all
   automated tests run isolated on port **27099** (`FASTDL=0 ./tests/run_server_test.sh …`).
