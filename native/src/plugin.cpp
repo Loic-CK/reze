@@ -107,10 +107,11 @@ std::array<float, reze::kMaxPlayers + 1> g_HideRadiusSq{};
 std::array<uint32_t, reze::kMaxPlayers + 1> g_HideMask{};
 
 // O(1) Per-viewer through-wall ESP glow (pfnAddToFullPack packed-state override).
-// Only the packed entity_state_s copy is changed; the live entity is untouched and
-// viewers without their bit set in g_EspViewerMask are unaffected.
+// ESP glow state. The glow is applied on the live target player edicts each frame
+// (ApplyEspEdictGlow) because ReHLDS 3.15 never calls the pfnAddToFullPack override.
 uint32_t g_EspViewerMask = 0u; // bit i = host player i sees the glow
 uint32_t g_EspTargetMask = 0u; // bit i = player entity i glows
+uint32_t g_EspAppliedMask = 0u; // bits currently glowing on live edicts (for restore)
 int g_EspR = 255;
 int g_EspG = 40;
 int g_EspB = 40;
@@ -337,6 +338,7 @@ void MM_ServerDeactivate() {
     g_HideMask.fill(0u);
     g_EspViewerMask = 0u;
     g_EspTargetMask = 0u;
+    g_EspAppliedMask = 0u;
     g_EspR = 255;
     g_EspG = 40;
     g_EspB = 40;
@@ -347,6 +349,39 @@ void MM_ServerDeactivate() {
     RETURN_META(MRES_IGNORED);
 }
 
+// ESP through-wall glow, applied on the live player edicts each frame. NOTE: the
+// per-viewer packet hooks (pfnAddToFullPack override, SV_CreatePacketEntities hookchain)
+// are NOT invoked by ReHLDS 3.15's hot packet path (verified empirically), so the glow
+// is set on edict->v render fields instead: kRenderGlow has no depth test => through walls.
+void ApplyEspEdictGlow() {
+    const uint32_t want = g_EspTargetMask;
+    const uint32_t toApply = want & ~g_EspAppliedMask;
+    const uint32_t toRestore = g_EspAppliedMask & ~want;
+    if (!toApply && !toRestore) return;
+    for (int i = 1; i < 32; i++) {
+        const uint32_t bit = 1u << i;
+        if (!(toApply & bit) && !(toRestore & bit)) continue;
+        edict_t* ent = g_engfuncs.pfnPEntityOfEntIndex ? g_engfuncs.pfnPEntityOfEntIndex(i) : nullptr;
+        if (!ent) continue;
+        if (toApply & bit) {
+            ent->v.rendermode = g_EspRenderMode;
+            ent->v.renderfx = 0;
+            ent->v.renderamt = static_cast<float>(g_EspAmt);
+            ent->v.rendercolor.x = static_cast<float>(g_EspR);
+            ent->v.rendercolor.y = static_cast<float>(g_EspG);
+            ent->v.rendercolor.z = static_cast<float>(g_EspB);
+        } else {
+            ent->v.rendermode = 0; // kRenderNormal
+            ent->v.renderfx = 0;
+            ent->v.renderamt = 255.0f;
+            ent->v.rendercolor.x = 255.0f;
+            ent->v.rendercolor.y = 255.0f;
+            ent->v.rendercolor.z = 255.0f;
+        }
+    }
+    g_EspAppliedMask = want;
+}
+
 void MM_StartFrame() {
     if (!gpGlobals) {
         RETURN_META(MRES_IGNORED);
@@ -354,6 +389,7 @@ void MM_StartFrame() {
 
     const double now = static_cast<double>(gpGlobals->time);
     reze::vm::PumpFrame(now);
+    ApplyEspEdictGlow();
 
     if (now < g_LastTick10Hz) {
         g_LastTick10Hz = now;
