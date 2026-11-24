@@ -177,7 +177,7 @@ native/
 ### 3.4 JS Modules & Zero-Config Map Profiler Data Flow (`modules/mapprofile.js`)
 `native/scripts/main.js` boots the ES2023 modules in `native/scripts/modules/` (`config.js`,
 `core.js`, `classes.js`, `combat.js`, `director.js`, `economy.js`, `shop.js`, `hud.js`,
-`admin.js`, **`mapprofile.js`**). The map profiler turns the C++ BSP parse into zero-config game
+`admin.js`, **`mapprofile.js`**, **`stagehud.js`**). The map profiler turns the C++ BSP parse into zero-config game
 rules — the `MapProfile` schema lives in **`native/scripts/types/mapprofile.d.ts`**:
 
 ```text
@@ -193,6 +193,10 @@ map_start event
 
 `main.js` registers the `reze_map_profile [rebuild] [json]` console command (`main.js:382`) and
 `admin.js` prints the profile balance line in the status output (`admin.js:602`).
+
+Stage-flow HUD (`modules/stagehud.js`, init after `hud.initHud()` in `main.js`):
+`stage_changed` / `defend_start` / `defend_end` events + `tick_1hz` → `stagehud.js` render tick →
+`reze.hud.dhud` broadcasts (stage line + `NEXT:` hint, defend countdown bar, stage-change banner).
 
 ---
 
