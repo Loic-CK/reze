@@ -174,6 +174,26 @@ inline CBasePlayerWeapon* WeaponOf(int weaponEnt) {
     return static_cast<CBasePlayerWeapon*>(ent);
 }
 
+// ReGameDLL has no CBreakable::TakeDamage hookchain, so multi-damage weapons
+// (rifles, pistols, multi-pellet shotguns, knife) reach func_breakable through
+// ClearMultiDamage -> AddMultiDamage* -> ApplyMultiDamage instead.
+inline bool IsFuncBreakable(edict_t* e) {
+    return e && !e->free && !e->v.classname.IsNull() &&
+           std::strcmp(STRING(e->v.classname), "func_breakable") == 0;
+}
+
+// Pending func_breakable multi-damage accumulated between ClearMultiDamage and
+// ApplyMultiDamage (one entry per hit breakable; shotgun pellets and knife
+// swipes land here several times before the batch is applied).
+struct PendingBreakableDamage {
+    int entIdx = 0;
+    float preHp = 0.0f;
+    float totalDamage = 0.0f;
+    int inflictor = 0;
+    int bitsDamageType = 0;
+};
+std::vector<PendingBreakableDamage> g_PendingBreakables;
+
 inline CHalfLifeMultiplay* GetGameRulesSafe() {
     if (!g_ReGameApi) return nullptr;
     return reinterpret_cast<CHalfLifeMultiplay*>(g_ReGameApi->GetGameRules());
@@ -647,28 +667,144 @@ bool Hook_CBasePlayerWeapon_DefaultShotgunReload(IReGameHook_CBasePlayerWeapon_D
     return ret;
 }
 
-void Hook_AddMultiDamage(IReGameHook_AddMultiDamage* chain, entvars_t* pevInflictor,
-                         CBaseEntity* pEntity, float flDamage, int bitsDamageType) {
-    if (pEntity && pEntity->pev && !pEntity->pev->classname.IsNull()) {
-        const char* cls = STRING(pEntity->pev->classname);
-        if (cls && std::strcmp(cls, "func_breakable") == 0) {
-            const int entIdx = IndexOfEnt(pEntity);
-            const int inflictor = (pevInflictor && pevInflictor->pContainingEntity)
-                                      ? IndexOf(pevInflictor->pContainingEntity)
-                                      : 0;
-            const float preHp = pEntity->pev->health;
-            const auto res = reze::events::OnEntityBreakableDamage(entIdx, inflictor, inflictor, flDamage, bitsDamageType);
-            if (res == reze::HookResult::Supercede) {
-                return;
-            }
-            chain->callNext(pevInflictor, pEntity, flDamage, bitsDamageType);
-            if (preHp > 0.0f && flDamage >= preHp) {
-                reze::events::OnEntityBreakableKilled(entIdx, inflictor);
-            }
-            return;
+// Snapshot every live func_breakable whose bbox center is within radius + 512
+// of the explosion origin. Scanning centers (instead of exact bbox distance)
+// is cheap (< a few hundred edicts per map) and catches huge breakable walls
+// whose center sits far outside the blast radius.
+std::vector<PendingBreakableDamage> SnapshotBreakablesNear(const reze::Vec3& origin, float radius) {
+    std::vector<PendingBreakableDamage> snap;
+    if (!gpGlobals) return snap;
+    const float scanRadius = radius + 512.0f;
+    const float scanRadiusSq = scanRadius * scanRadius;
+    const int last = gpGlobals->maxEntities;
+    for (int i = MaxClientsSafe() + 1; i < last; ++i) {
+        edict_t* e = EdictOf(i);
+        if (!e || !IsFuncBreakable(e)) continue;
+        if (e->v.takedamage == DAMAGE_NO || e->v.health <= 0.0f) continue;
+        const Vector center = (e->v.absmin + e->v.absmax) * 0.5f;
+        const Vector delta = center - FromVec3(origin);
+        if (delta.LengthSquared() > scanRadiusSq) continue;
+        PendingBreakableDamage item;
+        item.entIdx = i;
+        item.preHp = e->v.health;
+        snap.push_back(item);
+    }
+    return snap;
+}
+
+// After an explosion, diff each snapshotted breakable's health and emit the
+// damage/killed events with the real dealt damage and the grenade owner as
+// kill credit. Missing/freed/KILLME/dead entities count as postHp = 0.
+void EmitExplosionBreakableEvents(const std::vector<PendingBreakableDamage>& snap, int inflictor, int attacker, int damageBits) {
+    for (const auto& item : snap) {
+        edict_t* e = EdictOf(item.entIdx);
+        const float postHp = (e && e->v.deadflag == DEAD_NO && (e->v.flags & FL_KILLME) == 0)
+                                 ? e->v.health
+                                 : 0.0f;
+        if (postHp >= item.preHp) continue;
+        float damage = item.preHp - postHp;
+        reze::events::OnEntityBreakableDamage(item.entIdx, inflictor, attacker, damage, damageBits);
+        if (postHp <= 0.0f) {
+            reze::events::OnEntityBreakableKilled(item.entIdx, attacker);
         }
     }
+}
+
+void Hook_ClearMultiDamage(IReGameHook_ClearMultiDamage* chain) {
+    g_PendingBreakables.clear();
+    chain->callNext();
+}
+
+void Hook_AddMultiDamage(IReGameHook_AddMultiDamage* chain, entvars_t* pevInflictor,
+                         CBaseEntity* pEntity, float flDamage, int bitsDamageType) {
+    // Do NOT fire JS events per pellet here: accumulate func_breakable hits so
+    // Hook_ApplyMultiDamage can report the true total damage and kill credit
+    // once per batch.
+    if (pEntity && pEntity->pev && IsFuncBreakable(pEntity->edict())) {
+        const int entIdx = IndexOfEnt(pEntity);
+        const int inflictor = (pevInflictor && pevInflictor->pContainingEntity)
+                                  ? IndexOf(pevInflictor->pContainingEntity)
+                                  : 0;
+        PendingBreakableDamage* entry = nullptr;
+        for (auto& pending : g_PendingBreakables) {
+            if (pending.entIdx == entIdx) {
+                entry = &pending;
+                break;
+            }
+        }
+        if (!entry) {
+            entry = &g_PendingBreakables.emplace_back();
+            entry->entIdx = entIdx;
+            entry->preHp = pEntity->pev->health;
+            entry->inflictor = inflictor;
+        }
+        if (inflictor) {
+            entry->inflictor = inflictor;
+        }
+        entry->totalDamage += flDamage;
+        entry->bitsDamageType |= bitsDamageType;
+    }
     chain->callNext(pevInflictor, pEntity, flDamage, bitsDamageType);
+}
+
+void Hook_ApplyMultiDamage(IReGameHook_ApplyMultiDamage* chain, entvars_t* pevInflictor, entvars_t* pevAttacker) {
+    // Swap the pending batch out BEFORE any JS callback or callNext so nested
+    // damage (a breakable exploding into another breakable) cannot corrupt it.
+    std::vector<PendingBreakableDamage> batch;
+    batch.swap(g_PendingBreakables);
+
+    edict_t* eAtk = (pevAttacker && pevAttacker->pContainingEntity) ? pevAttacker->pContainingEntity : nullptr;
+    const int attacker = eAtk ? IndexOf(eAtk) : 0;
+    const int inflictor = (pevInflictor && pevInflictor->pContainingEntity)
+                              ? IndexOf(pevInflictor->pContainingEntity)
+                              : attacker;
+
+    if (batch.empty()) {
+        chain->callNext(pevInflictor, pevAttacker);
+        return;
+    }
+
+    // Fire the damage events BEFORE callNext: director.js scales boss HP on
+    // the first hit by writing ev.entity.health, and that must land before
+    // the engine deducts the accumulated damage.
+    bool anyCancelled = false;
+    std::vector<float> preHpAfterScale(batch.size(), 0.0f);
+    for (size_t i = 0; i < batch.size(); ++i) {
+        PendingBreakableDamage& item = batch[i];
+        edict_t* e = EdictOf(item.entIdx);
+        if (!e || e->v.health <= 0.0f) {
+            continue;
+        }
+        float damage = item.totalDamage;
+        const auto res = reze::events::OnEntityBreakableDamage(
+            item.entIdx, item.inflictor ? item.inflictor : inflictor, attacker, damage, item.bitsDamageType);
+        if (res == reze::HookResult::Supercede) {
+            anyCancelled = true;
+        }
+        // Re-capture AFTER the event in case JS rescaled the breakable's HP.
+        preHpAfterScale[i] = !e->free ? e->v.health : item.preHp;
+    }
+
+    if (anyCancelled) {
+        // Cancel the pending multi-damage application cleanly (gMultiDamage
+        // holds a single entity, so this exactly prevents the breakable hit).
+        if (g_ReGameFuncs && g_ReGameFuncs->ClearMultiDamage) {
+            g_ReGameFuncs->ClearMultiDamage();
+        }
+        return;
+    }
+
+    chain->callNext(pevInflictor, pevAttacker);
+
+    for (size_t i = 0; i < batch.size(); ++i) {
+        if (preHpAfterScale[i] <= 0.0f) {
+            continue;
+        }
+        edict_t* postE = EdictOf(batch[i].entIdx);
+        if (!postE || postE->v.health <= 0.0f || postE->v.deadflag != DEAD_NO || (postE->v.flags & FL_KILLME) != 0) {
+            reze::events::OnEntityBreakableKilled(batch[i].entIdx, attacker);
+        }
+    }
 }
 
 CGrenade* Hook_ThrowHeGrenade(IReGameHook_ThrowHeGrenade* chain, entvars_t* pevOwner, Vector& vecStart,
@@ -722,6 +858,14 @@ void Hook_CGrenade_ExplodeHeGrenade(IReGameHook_CGrenade_ExplodeHeGrenade* chain
             if (g_ReGameFuncs && g_ReGameFuncs->UTIL_Remove) g_ReGameFuncs->UTIL_Remove(pGrenade);
             return;
         }
+        // ReGameDLL's HE explosion applies RadiusDamage(origin, pev, owner,
+        // pev->dmg, 350, CLASS_NONE, DMG_BLAST): snapshot nearby breakables so
+        // the explosion reports accurate damage and kill credit.
+        const int grenIdx = IndexOfEnt(pGrenade);
+        const auto snap = SnapshotBreakablesNear(ToVec3(pGrenade->pev->origin), 350.0f);
+        chain->callNext(pGrenade, pTrace, bitsDamageType);
+        EmitExplosionBreakableEvents(snap, grenIdx, owner, DMG_BLAST | bitsDamageType);
+        return;
     }
     chain->callNext(pGrenade, pTrace, bitsDamageType);
 }
@@ -832,7 +976,9 @@ bool InitReGameHooks(void* gameDllSymbol) {
         g_ReGameHookchains->CBasePlayerWeapon_DefaultDeploy()->registerHook(&Hook_CBasePlayerWeapon_DefaultDeploy);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultReload()->registerHook(&Hook_CBasePlayerWeapon_DefaultReload);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultShotgunReload()->registerHook(&Hook_CBasePlayerWeapon_DefaultShotgunReload);
+        g_ReGameHookchains->ClearMultiDamage()->registerHook(&Hook_ClearMultiDamage);
         g_ReGameHookchains->AddMultiDamage()->registerHook(&Hook_AddMultiDamage);
+        g_ReGameHookchains->ApplyMultiDamage()->registerHook(&Hook_ApplyMultiDamage);
         g_ReGameHookchains->ThrowHeGrenade()->registerHook(&Hook_ThrowHeGrenade);
         g_ReGameHookchains->ThrowFlashbang()->registerHook(&Hook_ThrowFlashbang);
         g_ReGameHookchains->ThrowSmokeGrenade()->registerHook(&Hook_ThrowSmokeGrenade);
@@ -843,7 +989,7 @@ bool InitReGameHooks(void* gameDllSymbol) {
     }
 
     char buf[160];
-    std::snprintf(buf, sizeof(buf), "[ReZE Native] Acquired ReGameDLL API v%d.%d (26 hookchains active).", major, minor);
+    std::snprintf(buf, sizeof(buf), "[ReZE Native] Acquired ReGameDLL API v%d.%d (28 hookchains active).", major, minor);
     reze::engine::LogInfo(buf);
     return true;
 }
@@ -871,7 +1017,9 @@ void ShutdownReGameHooks() {
         g_ReGameHookchains->CBasePlayerWeapon_DefaultDeploy()->unregisterHook(&Hook_CBasePlayerWeapon_DefaultDeploy);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultReload()->unregisterHook(&Hook_CBasePlayerWeapon_DefaultReload);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultShotgunReload()->unregisterHook(&Hook_CBasePlayerWeapon_DefaultShotgunReload);
+        g_ReGameHookchains->ClearMultiDamage()->unregisterHook(&Hook_ClearMultiDamage);
         g_ReGameHookchains->AddMultiDamage()->unregisterHook(&Hook_AddMultiDamage);
+        g_ReGameHookchains->ApplyMultiDamage()->unregisterHook(&Hook_ApplyMultiDamage);
         g_ReGameHookchains->ThrowHeGrenade()->unregisterHook(&Hook_ThrowHeGrenade);
         g_ReGameHookchains->ThrowFlashbang()->unregisterHook(&Hook_ThrowFlashbang);
         g_ReGameHookchains->ThrowSmokeGrenade()->unregisterHook(&Hook_ThrowSmokeGrenade);
@@ -899,6 +1047,7 @@ void GetReGameApiVersion(int& major, int& minor) {
 void OnBridgeMapStart() {
     RefreshUserMsgIds();
     g_InternedModelStrings.clear(); // GoldSrc resets the engine string pool on map change
+    g_PendingBreakables.clear();
     g_AirJumpsUsed.fill(0);
     g_PlayerIsBot.fill(false);
     for (int id = 1; id <= reze::kMaxPlayers; ++id) {
@@ -908,6 +1057,7 @@ void OnBridgeMapStart() {
 
 void OnBridgeMapEnd() {
     g_InternedModelStrings.clear(); // engine string pool is invalid past this point
+    g_PendingBreakables.clear();
     g_AirJumpsUsed.fill(0);
     g_PlayerIsBot.fill(false);
     for (int id = 1; id <= reze::kMaxPlayers; ++id) {
@@ -1518,7 +1668,9 @@ void ExecuteRadiusDamage(const Vec3& origin, int inflictor, int attacker, float 
     edict_t* eInf = (inflictor > 0) ? EdictOf(inflictor) : EdictOf(0);
     edict_t* eAtk = (attacker > 0) ? EdictOf(attacker) : eInf;
     if (!eInf || !eAtk) return;
+    const auto snap = SnapshotBreakablesNear(origin, radius);
     g_ReGameFuncs->RadiusDamage(FromVec3(origin), &eInf->v, &eAtk->v, damage, radius, 0, damageBits);
+    EmitExplosionBreakableEvents(snap, inflictor, attacker, damageBits);
 }
 
 void ApplyPlayerKnockback(int victim, int attacker, const Vec3& deltaVel, float maxSpeed, float maxZ) {
