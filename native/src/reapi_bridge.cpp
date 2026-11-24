@@ -160,6 +160,20 @@ inline CBaseEntity* GetBaseEntitySafe(int ent) {
     return reinterpret_cast<CBaseEntity*>(e->pvPrivateData);
 }
 
+// Validates that an entity index really is a CBasePlayerWeapon before casting.
+// CBaseEntity has no IsWeapon() in the ReGameDLL SDK (only CBasePlayerItem does),
+// so the "weapon_" classname prefix is the safe discriminator: every player weapon
+// uses a weapon_* classname, while weaponbox/shield do not ("weaponbox"[6] == 'x').
+inline CBasePlayerWeapon* WeaponOf(int weaponEnt) {
+    edict_t* e = EdictOf(weaponEnt);
+    if (!e || !e->pvPrivateData || e->v.classname.IsNull()) return nullptr;
+    const char* cls = STRING(e->v.classname);
+    if (!cls || std::strncmp(cls, "weapon_", 7) != 0) return nullptr;
+    CBaseEntity* ent = GetBaseEntitySafe(weaponEnt);
+    if (!ent) return nullptr;
+    return static_cast<CBasePlayerWeapon*>(ent);
+}
+
 inline CHalfLifeMultiplay* GetGameRulesSafe() {
     if (!g_ReGameApi) return nullptr;
     return reinterpret_cast<CHalfLifeMultiplay*>(g_ReGameApi->GetGameRules());
@@ -1609,16 +1623,14 @@ void SetWeaponBpAmmo(int id, int weaponId, int amount) {
 }
 
 int GetWeaponClip(int weaponEnt) {
-    CBaseEntity* ent = GetBaseEntitySafe(weaponEnt);
-    if (!ent) return -1;
-    auto* wpn = static_cast<CBasePlayerWeapon*>(ent);
+    CBasePlayerWeapon* wpn = WeaponOf(weaponEnt);
+    if (!wpn) return -1;
     return wpn->m_iClip;
 }
 
 void SetWeaponClip(int weaponEnt, int clip) {
-    CBaseEntity* ent = GetBaseEntitySafe(weaponEnt);
-    if (!ent) return;
-    auto* wpn = static_cast<CBasePlayerWeapon*>(ent);
+    CBasePlayerWeapon* wpn = WeaponOf(weaponEnt);
+    if (!wpn) return;
     wpn->m_iClip = std::max(0, clip);
 }
 
