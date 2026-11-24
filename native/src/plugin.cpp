@@ -59,6 +59,7 @@ void ShutdownReGameHooks();
 void GetReGameApiVersion(int& major, int& minor);
 void OnBridgeMapStart();
 void OnBridgeMapEnd();
+void OnBridgePlayerPutInServer(int id);
 void OnBridgePlayerDisconnect(int id);
 void OnBridgeTick10Hz(double gameTime);
 bool HandlePlayerMenuChoice(int id, int slot);
@@ -360,6 +361,7 @@ void MM_ClientPutInServer(edict_t* pEntity) {
         g_HideRadius[id] = 0.0f;
         g_HideRadiusSq[id] = 0.0f;
         g_HideMask[id] = 0u;
+        reze::internal::OnBridgePlayerPutInServer(id);
         reze::events::OnPlayerPutInServer(id);
     }
     RETURN_META(MRES_IGNORED);

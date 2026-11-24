@@ -1,0 +1,1364 @@
+/**
+ * ReZE Native v2 — Core Microkernel State Machine & Player Store (`core/engine.js`)
+ *
+ * 100% feature parity with `src/core/reze_core.sma`:
+ * - State machine: WAITING -> WARMUP (live timer + 5..1s callouts) ->
+ *   COUNTDOWN (15s, look/jump hold until <=10s without FL_FROZEN) -> ACTIVE -> ROUND_END
+ * - First-Zombie spawn modes: `teleport_spawn` (back to player's own round spawn)
+ *   and `in_place_freeze` (FL_FROZEN lock blocking attacks/infection)
+ * - Auto-join CT, M (`chooseteam`) opens Unified Main Menu cleanly, and full
+ *   CS buyzone lockdown so humans/bots never auto-buy CS Kevlar
+ * - Cancellable Pre/Post JS event bus + pluggable Round Mode registry
+ */
+
+import * as reze from "reze";
+import * as cfg from "./config.js";
+
+// ============================================================================
+// Public Enums & Constants
+// ============================================================================
+
+export const State = Object.freeze({
+  WAITING: 0,
+  WARMUP: 1,
+  COUNTDOWN: 2,
+  ACTIVE: 3,
+  ROUND_END: 4,
+});
+
+export const Team = Object.freeze({
+  NONE: 0,
+  HUMAN: 1,
+  ZOMBIE: 2,
+});
+
+export const Role = Object.freeze({
+  NONE: 0,
+  HUMAN: 1,
+  ZOMBIE: 2,
+  FIRST_ZOMBIE: 3,
+  BOSS: 4,
+  HERO: 5,
+});
+
+export const InfectReason = Object.freeze({
+  CLAW: 0,
+  FIRST_ZOMBIE: 1,
+  GRENADE: 2,
+  LATE_JOIN: 3,
+  AFK: 4,
+  ADMIN: 5,
+  API: 6,
+});
+
+export const HumanReason = Object.freeze({
+  SPAWN: 0,
+  ANTIDOTE: 1,
+  ADMIN: 2,
+  API: 3,
+});
+
+export const WinReason = Object.freeze({
+  NONE: 0,
+  HUMANS_ESCAPED: 1,
+  HUMANS_SURVIVED: 2,
+  HUMANS_ELIMINATED_ZM: 3,
+  ZOMBIES_INFECTED_ALL: 4,
+  DRAW: 5,
+});
+
+// Engine constants (GoldSrc const.h: FL_FROZEN = 1 << 12 = 4096)
+const FL_FROZEN = 1 << 12;
+const ITEM_TYPE_BUYING = 0;
+
+// ReGameDLL VGUI menu IDs (`cdll_dll.h`)
+const VGUI_MENU_TEAM = 2;
+const VGUI_MENU_CLASS_T = 26;
+const VGUI_MENU_CLASS_CT = 27;
+const VGUI_MENU_BUY_MIN = 28;
+const VGUI_MENU_BUY_MAX = 34;
+
+// ReGameDLL ScenarioEventEndRound (`gamerules.h`)
+const ROUND_CTS_WIN = 8;
+const ROUND_TERRORISTS_WIN = 9;
+const ROUND_END_DRAW = 10;
+const ROUND_TARGET_SAVED = 12;
+const ROUND_HOSTAGE_NOT_RESCUED = 13;
+const ROUND_TERRORISTS_NOT_ESCAPED = 14;
+const ROUND_VIP_NOT_ESCAPED = 15;
+const ROUND_GAME_COMMENCE = 16;
+const ROUND_GAME_RESTART = 17;
+
+const CS_BUY_COMMANDS = new Set([
+  "buy",
+  "buyequip",
+  "autobuy",
+  "rebuy",
+  "vest",
+  "vesthelm",
+  "cl_autobuy",
+  "cl_rebuy",
+]);
+
+// ============================================================================
+// Internal Event Bus
+// ============================================================================
+
+const busListeners = new Map();
+
+export function on(event, fn) {
+  if (typeof fn !== "function") return () => {};
+  let list = busListeners.get(event);
+  if (!list) {
+    list = [];
+    busListeners.set(event, list);
+  }
+  list.push(fn);
+  return () => {
+    const idx = list.indexOf(fn);
+    if (idx !== -1) list.splice(idx, 1);
+  };
+}
+
+export function emit(event, payload = {}) {
+  const list = busListeners.get(event);
+  if (!list || list.length === 0) return payload;
+
+  const snapshot = list.slice();
+  for (const fn of snapshot) {
+    try {
+      fn(payload);
+    } catch (err) {
+      reze.server.error(`[ReZE Core] Listener error on '${event}': ${err}`);
+    }
+  }
+  return payload;
+}
+
+function makeCancellable(extra = {}) {
+  const ev = {
+    ...extra,
+    cancelled: false,
+    cancel() {
+      this.cancelled = true;
+    },
+  };
+  return ev;
+}
+
+// ============================================================================
+// Engine State & Cached Config
+// ============================================================================
+
+let initialized = false;
+let gameState = State.WAITING;
+let roundNumber = 0;
+let roundStartTime = 0;
+let stateEndTime = 0;
+let warmupDone = false;
+let roundEnded = false;
+let endingByCore = false;
+let countdownHold = false;
+let lastCountdownSec = -1;
+let lastWarmupSec = -1;
+
+// Per-player store (1..32)
+const playerTeam = new Int32Array(33);
+const playerRole = new Int32Array(33);
+const pendingRespawnTeam = new Int32Array(33);
+const respawnAt = new Float64Array(33);
+const infectTime = new Float64Array(33);
+const lastFirstZmRound = new Int32Array(33);
+const firstZmFreezeUntil = new Float64Array(33);
+const frozenByCore = new Uint8Array(33);
+const roundSpawnOrigin = new Array(33).fill(null);
+const roundSpawnAngles = new Array(33).fill(null);
+
+// Cached counts
+let countsCache = {
+  humans: 0,
+  zombies: 0,
+  aliveHumans: 0,
+  aliveZombies: 0,
+  active: 0,
+  total: 0,
+};
+
+// Map spawn fallback points for teleport_spawn
+let cachedMapSpawns = [];
+let spawnCursor = 0;
+
+// Round Modes Registry
+const modes = [];
+const modeByKey = new Map();
+let currentModeId = -1;
+let nextModeId = -1;
+
+// Main Menu callback hook (set by shop.js)
+let openMainMenuHandler = null;
+
+// Cached config primitives
+let settings = {
+  minPlayers: 2,
+  warmupSeconds: 10.0,
+  countdownSeconds: 15.0,
+  freezeUntilSeconds: 10,
+  roundEndDelay: 5.0,
+  firstZombieRatio: 0.2,
+  firstZombieMin: 1,
+  firstZombieMax: 5,
+  defaultHumanHp: 100.0,
+  defaultHumanArmor: 0,
+  defaultZombieHp: 20000.0,
+  defaultFirstZombieHp: 20000.0,
+  countdownSounds: true,
+  autoJoinTeam: true,
+  blockTeamChange: true,
+  disableCsBuyzone: true,
+  zombieRespawnEnabled: true,
+  zombieRespawnDelay: 3.0,
+  infectDeadHumans: true,
+  firstZombieSpawnMode: "teleport_spawn",
+  firstZombieFreezeSeconds: 3.0,
+  specialModesEnabled: false,
+  soundInfect: "fvox/biohazard_detected.wav",
+  soundHumanize: "items/kevlar.wav",
+  soundCountdown: "buttons/blip1.wav",
+  soundEscapeWin: "radio/ctwin.wav",
+  soundZombieWin: "fvox/warning.wav",
+};
+
+function refreshCoreConfig() {
+  settings.minPlayers = Math.max(1, Number(cfg.get("core.min_players", 2)));
+  settings.warmupSeconds = Math.max(0, Number(cfg.get("core.warmup_seconds", 10.0)));
+  settings.countdownSeconds = Math.max(
+    1,
+    Number(cfg.get("round.countdown_seconds", cfg.get("core.countdown_seconds", 15.0)))
+  );
+  settings.freezeUntilSeconds = Math.max(
+    0,
+    Number(cfg.get("round.freeze_until_seconds", cfg.get("core.freeze_until_seconds", 10)))
+  );
+  settings.roundEndDelay = Math.max(1, Number(cfg.get("core.round_end_delay", 5.0)));
+  settings.firstZombieRatio = Number(cfg.get("core.first_zombie_ratio", 0.2));
+  settings.firstZombieMin = Math.max(1, Number(cfg.get("core.first_zombie_min", 1)));
+  settings.firstZombieMax = Math.max(settings.firstZombieMin, Number(cfg.get("core.first_zombie_max", 5)));
+  settings.defaultHumanHp = Number(cfg.get("core.default_human_hp", 100.0));
+  settings.defaultHumanArmor = Math.max(0, Number(cfg.get("core.default_human_armor", 0)));
+  settings.defaultZombieHp = Number(cfg.get("core.default_zombie_hp", 20000.0));
+  settings.defaultFirstZombieHp = Number(cfg.get("core.default_first_zombie_hp", 20000.0));
+  settings.countdownSounds = Boolean(cfg.get("core.countdown_sounds", true));
+  settings.autoJoinTeam = Boolean(cfg.get("core.auto_join_team", true));
+  settings.blockTeamChange = Boolean(cfg.get("core.block_team_change", true));
+  settings.disableCsBuyzone = Boolean(cfg.get("core.disable_cs_buyzone", true));
+  settings.zombieRespawnEnabled = Boolean(cfg.get("core.zombie_respawn.enabled", true));
+  settings.zombieRespawnDelay = Math.max(0.5, Number(cfg.get("core.zombie_respawn.delay", 3.0)));
+  settings.infectDeadHumans = Boolean(cfg.get("core.zombie_respawn.infect_dead_humans", true));
+  settings.firstZombieSpawnMode = String(cfg.get("infection.first_zombie_spawn_mode", "teleport_spawn")).toLowerCase();
+  settings.firstZombieFreezeSeconds = Math.max(0, Number(cfg.get("infection.first_zombie_freeze_seconds", 3.0)));
+  settings.specialModesEnabled = Boolean(cfg.get("modes.special_enabled", false));
+
+  settings.soundInfect = String(cfg.get("core.sounds.infect", "fvox/biohazard_detected.wav"));
+  settings.soundHumanize = String(cfg.get("core.sounds.humanize", "items/kevlar.wav"));
+  settings.soundCountdown = String(cfg.get("core.sounds.countdown_blip", "buttons/blip1.wav"));
+  settings.soundEscapeWin = String(cfg.get("core.sounds.escape_win", "radio/ctwin.wav"));
+  settings.soundZombieWin = String(cfg.get("core.sounds.zombie_win", "fvox/warning.wav"));
+}
+
+function applyTeamPolicyCvars() {
+  if (settings.autoJoinTeam) {
+    reze.server.setCvarFloat("mp_auto_join_team", 1);
+    reze.server.setCvarString("humans_join_team", "CT");
+  }
+  reze.server.setCvarFloat("mp_limitteams", 0);
+  reze.server.setCvarFloat("mp_autoteambalance", 0);
+  if (settings.disableCsBuyzone) {
+    reze.server.setCvarFloat("mp_buytime", 0);
+  }
+}
+
+function precacheCoreSounds() {
+  const sounds = [
+    settings.soundInfect,
+    settings.soundHumanize,
+    settings.soundCountdown,
+    settings.soundEscapeWin,
+    settings.soundZombieWin,
+  ];
+  for (const snd of sounds) {
+    if (typeof snd === "string" && snd.trim().length > 0) {
+      reze.server.precacheSound(snd.trim());
+    }
+  }
+}
+
+function cacheMapSpawns() {
+  cachedMapSpawns = [];
+  spawnCursor = 0;
+
+  // Prefer parsed BSP spawn points (instant, zero entity scan), fall back to live entities
+  const bspData = reze.bsp.getMapData();
+  if (bspData && bspData.valid && Array.isArray(bspData.entities)) {
+    for (const ent of bspData.entities) {
+      if (ent.classname === "info_player_start" || ent.classname === "info_player_deathmatch") {
+        cachedMapSpawns.push({ origin: { ...ent.origin }, angles: { x: 0, y: 0, z: 0 } });
+      }
+    }
+  }
+  if (cachedMapSpawns.length === 0) {
+    for (const cls of ["info_player_start", "info_player_deathmatch"]) {
+      for (const ent of reze.entities.findByClass(cls)) {
+        cachedMapSpawns.push({ origin: { ...ent.origin }, angles: { x: 0, y: 0, z: 0 } });
+      }
+    }
+  }
+}
+
+function resetPlayerSlot(id) {
+  playerTeam[id] = Team.NONE;
+  playerRole[id] = Role.NONE;
+  pendingRespawnTeam[id] = Team.NONE;
+  respawnAt[id] = 0;
+  infectTime[id] = 0;
+  lastFirstZmRound[id] = 0;
+  firstZmFreezeUntil[id] = 0;
+  frozenByCore[id] = 0;
+  roundSpawnOrigin[id] = null;
+  roundSpawnAngles[id] = null;
+}
+
+function setGameState(nextState) {
+  if (gameState === nextState) return;
+  const oldState = gameState;
+  gameState = nextState;
+
+  if (oldState === State.COUNTDOWN && countdownHold) {
+    countdownHold = false;
+    releaseCountdownHoldAll();
+  }
+
+  emit("state_changed", { oldState, newState: nextState });
+}
+
+function recalcCounts() {
+  let humans = 0;
+  let zombies = 0;
+  let aliveHumans = 0;
+  let aliveZombies = 0;
+  let active = 0;
+  let total = 0;
+
+  for (const p of reze.players.all()) {
+    if (p.hltv) continue;
+    total += 1;
+    const csTeam = p.team;
+    if (csTeam === reze.CsTeam.CT || csTeam === reze.CsTeam.Terrorist) {
+      active += 1;
+    }
+    const t = playerTeam[p.id];
+    if (t === Team.HUMAN) {
+      humans += 1;
+      if (p.alive) aliveHumans += 1;
+    } else if (t === Team.ZOMBIE) {
+      zombies += 1;
+      if (p.alive) aliveZombies += 1;
+    }
+  }
+
+  countsCache = { humans, zombies, aliveHumans, aliveZombies, active, total };
+  return countsCache;
+}
+
+function freezePlayer(p) {
+  if (!p || !p.alive) return;
+  p.flags = p.flags | FL_FROZEN;
+  frozenByCore[p.id] = 1;
+}
+
+function unfreezePlayer(p) {
+  if (!p) return;
+  frozenByCore[p.id] = 0;
+  if (p.connected && p.alive) {
+    p.flags = p.flags & ~FL_FROZEN;
+  }
+}
+
+function clearAllFirstZmFreezes() {
+  for (let id = 1; id <= 32; id++) {
+    if (firstZmFreezeUntil[id] > 0 || frozenByCore[id]) {
+      firstZmFreezeUntil[id] = 0;
+      const p = reze.players.byId(id);
+      if (p) unfreezePlayer(p);
+      frozenByCore[id] = 0;
+    }
+  }
+}
+
+function applyCountdownHoldPlayer(p, zeroHorizVel) {
+  if (!p || !p.alive) return;
+  p.maxSpeed = 1.0;
+  if (zeroHorizVel) {
+    const v = p.velocity;
+    p.velocity = { x: 0, y: 0, z: v.z };
+  }
+}
+
+function applyCountdownHoldAll() {
+  for (const p of reze.players.alive()) {
+    applyCountdownHoldPlayer(p, true);
+  }
+}
+
+function releaseCountdownHoldAll() {
+  for (const p of reze.players.alive()) {
+    p.resetMaxSpeed();
+  }
+}
+
+function applyHumanDefaults(p) {
+  p.maxHealth = settings.defaultHumanHp;
+  p.health = settings.defaultHumanHp;
+  if (settings.disableCsBuyzone) {
+    p.account = 0;
+  }
+  const armorAmt = settings.defaultHumanArmor;
+  p.setArmor(armorAmt, armorAmt > 0 ? reze.ArmorType.Kevlar : reze.ArmorType.None);
+  p.setNightVision(false, false);
+}
+
+function applyZombieEquipment(p, isFirst) {
+  const hp = isFirst ? settings.defaultFirstZombieHp : settings.defaultZombieHp;
+  p.removeAllItems(false);
+  p.giveItem("weapon_knife", reze.GiveType.Replace);
+  p.maxHealth = hp;
+  p.health = hp;
+  p.setArmor(0, reze.ArmorType.None);
+  p.setNightVision(true, true);
+}
+
+function applyFirstZombieSpawnMode(p, silent) {
+  if (settings.firstZombieSpawnMode === "in_place_freeze" && settings.firstZombieFreezeSeconds > 0) {
+    firstZmFreezeUntil[p.id] = reze.server.gameTime + settings.firstZombieFreezeSeconds;
+    freezePlayer(p);
+    if (!silent) {
+      p.chat(`^4[ReZE]^1 You are a ^3First Zombie^1! Frozen in place for ^4${settings.firstZombieFreezeSeconds.toFixed(0)}s^1...`);
+    }
+    return;
+  }
+
+  // Default: teleport_spawn — return First Zombie back to THEIR OWN personal round spawn point
+  let targetOrigin = roundSpawnOrigin[p.id];
+  let targetAngles = roundSpawnAngles[p.id];
+
+  if (!targetOrigin && cachedMapSpawns.length > 0) {
+    const sp = cachedMapSpawns[spawnCursor % cachedMapSpawns.length];
+    spawnCursor += 1;
+    targetOrigin = sp.origin;
+    targetAngles = sp.angles;
+  }
+
+  if (targetOrigin) {
+    p.velocity = { x: 0, y: 0, z: 0 };
+    p.origin = targetOrigin;
+    if (targetAngles) {
+      p.viewAngles = targetAngles;
+    }
+    if (!silent) {
+      p.chat("^4[ReZE]^1 You are a ^3First Zombie^1 — teleported back to spawn!");
+    }
+  }
+}
+
+function isCurrentModeRespawnAllowed() {
+  if (!settings.zombieRespawnEnabled) return false;
+  if (currentModeId >= 0 && currentModeId < modes.length) {
+    return modes[currentModeId].allowRespawn !== false;
+  }
+  return true;
+}
+
+function playWinAudio(reason) {
+  if (reason === WinReason.HUMANS_ESCAPED || reason === WinReason.HUMANS_SURVIVED || reason === WinReason.HUMANS_ELIMINATED_ZM) {
+    if (settings.soundEscapeWin) reze.sound.sendAudio(0, settings.soundEscapeWin, 100);
+  } else if (reason === WinReason.ZOMBIES_INFECTED_ALL) {
+    if (settings.soundZombieWin) reze.sound.sendAudio(0, settings.soundZombieWin, 100);
+  }
+}
+
+function isRoundExpireEvent(ev) {
+  return (
+    ev === ROUND_TARGET_SAVED ||
+    ev === ROUND_HOSTAGE_NOT_RESCUED ||
+    ev === ROUND_TERRORISTS_NOT_ESCAPED ||
+    ev === ROUND_VIP_NOT_ESCAPED
+  );
+}
+
+function scheduleDeferredRoundStart() {
+  endingByCore = true;
+  setGameState(State.ROUND_END);
+  reze.server.endRound(reze.WinStatus.Draw, ROUND_GAME_COMMENCE, 0.1, "", "");
+  endingByCore = false;
+}
+
+function selectRoundMode() {
+  if (modes.length === 0) return -1;
+
+  // Forced next mode always wins (if not vetoed)
+  if (nextModeId >= 0 && nextModeId < modes.length) {
+    const forced = nextModeId;
+    nextModeId = -1;
+    const pre = emit("mode_select_pre", makeCancellable({ modeId: forced, mode: modes[forced] }));
+    if (!pre.cancelled) return forced;
+  }
+
+  // If special modes are disabled, prefer "classic"
+  if (!settings.specialModesEnabled && modeByKey.has("classic")) {
+    const classicId = modeByKey.get("classic");
+    const pre = emit("mode_select_pre", makeCancellable({ modeId: classicId, mode: modes[classicId] }));
+    if (!pre.cancelled) return classicId;
+  }
+
+  const active = countsCache.active;
+  const pool = [];
+  let weightSum = 0;
+
+  for (let i = 0; i < modes.length; i++) {
+    const m = modes[i];
+    if (m.weight <= 0) continue;
+    if (active < m.minPlayers) continue;
+    if (!settings.specialModesEnabled && m.key !== "classic") continue;
+    pool.push({ id: i, weight: m.weight });
+    weightSum += m.weight;
+  }
+
+  while (pool.length > 0 && weightSum > 0) {
+    let roll = Math.random() * weightSum;
+    let pickIdx = 0;
+    for (let i = 0; i < pool.length; i++) {
+      roll -= pool[i].weight;
+      if (roll <= 0) {
+        pickIdx = i;
+        break;
+      }
+    }
+    const chosen = pool[pickIdx].id;
+    const pre = emit("mode_select_pre", makeCancellable({ modeId: chosen, mode: modes[chosen] }));
+    if (!pre.cancelled) return chosen;
+
+    weightSum -= pool[pickIdx].weight;
+    pool.splice(pickIdx, 1);
+  }
+
+  return -1;
+}
+
+function selectClassicFirstZombies() {
+  const fresh = [];
+  const fallback = [];
+
+  for (const p of reze.players.alive()) {
+    if (playerTeam[p.id] !== Team.HUMAN) continue;
+    if (lastFirstZmRound[p.id] > 0 && lastFirstZmRound[p.id] === roundNumber - 1) {
+      fallback.push(p.id);
+    } else {
+      fresh.push(p.id);
+    }
+  }
+
+  const totalAlive = fresh.length + fallback.length;
+  if (totalAlive <= 1) return;
+
+  let target = Math.round(totalAlive * settings.firstZombieRatio);
+  target = Math.max(settings.firstZombieMin, Math.min(target, Math.min(settings.firstZombieMax, totalAlive - 1)));
+
+  let infected = 0;
+  const pickFrom = (arr) => {
+    while (infected < target && arr.length > 0) {
+      const idx = Math.floor(Math.random() * arr.length);
+      const id = arr.splice(idx, 1)[0];
+      if (infect(id, 0, InfectReason.FIRST_ZOMBIE, true, false)) {
+        infected += 1;
+      }
+    }
+  };
+
+  pickFrom(fresh);
+  pickFrom(fallback);
+}
+
+function beginActiveRound() {
+  stateEndTime = 0;
+  lastCountdownSec = 0;
+  setGameState(State.ACTIVE);
+
+  const chosen = selectRoundMode();
+  currentModeId = chosen;
+
+  if (chosen !== -1) {
+    emit("mode_start", { modeId: chosen, mode: modes[chosen] });
+  }
+
+  recalcCounts();
+  if (countsCache.aliveZombies === 0 && countsCache.aliveHumans >= settings.minPlayers && !roundEnded) {
+    selectClassicFirstZombies();
+  }
+}
+
+function updateStateMachine1Hz(now) {
+  recalcCounts();
+
+  switch (gameState) {
+    case State.WAITING: {
+      if (countsCache.active >= settings.minPlayers) {
+        if (!warmupDone && settings.warmupSeconds > 0) {
+          stateEndTime = now + settings.warmupSeconds;
+          lastWarmupSec = -1;
+          setGameState(State.WARMUP);
+          reze.hud.chat(0, `^4[ReZE]^1 Warmup active — restarting round in ^3${Math.ceil(settings.warmupSeconds)}^1s.`);
+        } else {
+          warmupDone = true;
+          scheduleDeferredRoundStart();
+        }
+      }
+      break;
+    }
+
+    case State.WARMUP: {
+      if (countsCache.active < settings.minPlayers) {
+        stateEndTime = 0;
+        setGameState(State.WAITING);
+      } else if (now >= stateEndTime) {
+        warmupDone = true;
+        stateEndTime = 0;
+        reze.hud.chat(0, "^4[ReZE]^1 Warmup complete — starting live Escape round!");
+        scheduleDeferredRoundStart();
+      } else {
+        const left = Math.ceil(stateEndTime - now);
+        if (left > 0 && left !== lastWarmupSec) {
+          lastWarmupSec = left;
+          if (left <= 5) {
+            reze.hud.chat(0, `^4[ReZE]^1 Round starting in ^3${left}^1...`);
+          }
+        }
+      }
+      break;
+    }
+
+    case State.COUNTDOWN: {
+      if (countsCache.active < settings.minPlayers) {
+        stateEndTime = 0;
+        setGameState(State.WAITING);
+        return;
+      }
+
+      const secsLeft = Math.ceil(stateEndTime - now);
+      if (countdownHold) {
+        if (secsLeft <= settings.freezeUntilSeconds) {
+          countdownHold = false;
+          releaseCountdownHoldAll();
+          reze.hud.chat(0, `^4[ReZE]^1 ^4GO!^1 Run! Infection starts in ^3${Math.max(0, secsLeft)}^1s!`);
+        } else {
+          applyCountdownHoldAll();
+        }
+      }
+
+      if (secsLeft > 0) {
+        if (secsLeft !== lastCountdownSec) {
+          lastCountdownSec = secsLeft;
+          if (settings.countdownSounds && secsLeft <= 10 && settings.soundCountdown) {
+            reze.sound.sendAudio(0, settings.soundCountdown, 100);
+          }
+          emit("countdown_tick", { secondsLeft: secsLeft });
+        }
+      } else {
+        beginActiveRound();
+      }
+      break;
+    }
+
+    default:
+      break;
+  }
+}
+
+// ============================================================================
+// Public Core API
+// ============================================================================
+
+export function getState() {
+  return gameState;
+}
+
+export function getStateTimeLeft() {
+  if (stateEndTime <= 0) return 0;
+  return Math.max(0, stateEndTime - reze.server.gameTime);
+}
+
+export function getRoundNumber() {
+  return roundNumber;
+}
+
+export function getRoundElapsed() {
+  if (roundStartTime <= 0) return 0;
+  return Math.max(0, reze.server.gameTime - roundStartTime);
+}
+
+export function getTeam(id) {
+  if (id < 1 || id > 32) return Team.NONE;
+  return playerTeam[id];
+}
+
+export function getRole(id) {
+  if (id < 1 || id > 32) return Role.NONE;
+  return playerRole[id];
+}
+
+export function setRole(id, role) {
+  if (id < 1 || id > 32) return false;
+  playerRole[id] = role;
+  return true;
+}
+
+export function isZombie(id) {
+  return id >= 1 && id <= 32 && playerTeam[id] === Team.ZOMBIE;
+}
+
+export function isHuman(id) {
+  return id >= 1 && id <= 32 && playerTeam[id] === Team.HUMAN;
+}
+
+export function isFirstZombie(id) {
+  return id >= 1 && id <= 32 && playerRole[id] === Role.FIRST_ZOMBIE;
+}
+
+export function isBoss(id) {
+  return id >= 1 && id <= 32 && playerRole[id] === Role.BOSS;
+}
+
+export function isHero(id) {
+  return id >= 1 && id <= 32 && playerRole[id] === Role.HERO;
+}
+
+export function isCountdownHold() {
+  return gameState === State.COUNTDOWN && countdownHold;
+}
+
+export function isFirstZombieFrozen(id) {
+  return id >= 1 && id <= 32 && firstZmFreezeUntil[id] > reze.server.gameTime;
+}
+
+export function getCounts() {
+  return { ...countsCache };
+}
+
+export function setOpenMainMenuHandler(fn) {
+  openMainMenuHandler = typeof fn === "function" ? fn : null;
+}
+
+export function infect(id, attacker = 0, reason = InfectReason.API, firstZm = false, silent = false) {
+  const p = reze.players.byId(id);
+  if (!p || !p.alive) return false;
+  if (playerTeam[id] === Team.ZOMBIE) return false;
+
+  // Block infection from a First Zombie locked in in_place_freeze
+  if (attacker >= 1 && attacker <= 32 && isFirstZombieFrozen(attacker)) {
+    return false;
+  }
+
+  const effectiveReason = firstZm ? InfectReason.FIRST_ZOMBIE : reason;
+  const pre = emit("infect_pre", makeCancellable({
+    victim: id,
+    attacker,
+    reason: effectiveReason,
+    firstZm: Boolean(firstZm || effectiveReason === InfectReason.FIRST_ZOMBIE),
+    silent,
+  }));
+  if (pre.cancelled) return false;
+
+  const isFirst = Boolean(firstZm || effectiveReason === InfectReason.FIRST_ZOMBIE);
+  playerTeam[id] = Team.ZOMBIE;
+  playerRole[id] = isFirst ? Role.FIRST_ZOMBIE : Role.ZOMBIE;
+  infectTime[id] = reze.server.gameTime;
+
+  if (isFirst) {
+    lastFirstZmRound[id] = roundNumber;
+  }
+
+  if (p.team !== reze.CsTeam.Terrorist) {
+    p.setTeam(reze.CsTeam.Terrorist, true, false);
+  }
+
+  applyZombieEquipment(p, isFirst);
+
+  if (isFirst) {
+    applyFirstZombieSpawnMode(p, silent);
+  }
+
+  if (attacker >= 1 && attacker <= 32 && attacker !== id) {
+    const att = reze.players.byId(attacker);
+    if (att && att.connected) {
+      att.frags = att.frags + 1;
+      if (!silent) {
+        reze.hud.deathMessage(attacker, id, false, "infection");
+      }
+    }
+  }
+
+  if (!silent && settings.soundInfect) {
+    reze.sound.emit(id, 0, 2, settings.soundInfect, 1.0, 0.8, 0, 100);
+  }
+
+  recalcCounts();
+  emit("infect_post", { victim: id, attacker, reason: effectiveReason, firstZm: isFirst, silent });
+
+  if (gameState === State.ACTIVE && !roundEnded && countsCache.aliveHumans === 0) {
+    endRound(WinReason.ZOMBIES_INFECTED_ALL);
+  }
+
+  return true;
+}
+
+export function humanize(id, reason = HumanReason.API, silent = false) {
+  const p = reze.players.byId(id);
+  if (!p || !p.alive) return false;
+  if (playerTeam[id] === Team.HUMAN) return false;
+
+  const pre = emit("humanize_pre", makeCancellable({ id, reason, silent }));
+  if (pre.cancelled) return false;
+
+  if (firstZmFreezeUntil[id] > 0 || frozenByCore[id]) {
+    firstZmFreezeUntil[id] = 0;
+    unfreezePlayer(p);
+  }
+
+  playerTeam[id] = Team.HUMAN;
+  playerRole[id] = Role.HUMAN;
+
+  if (p.team !== reze.CsTeam.CT) {
+    p.setTeam(reze.CsTeam.CT, true, false);
+  }
+
+  applyHumanDefaults(p);
+
+  if (!silent && settings.soundHumanize) {
+    reze.sound.emit(id, 0, 2, settings.soundHumanize, 1.0, 0.8, 0, 100);
+  }
+
+  recalcCounts();
+  emit("humanize_post", { id, reason, silent });
+  return true;
+}
+
+export function respawn(id, asZombie = true) {
+  const p = reze.players.byId(id);
+  if (!p || !p.connected) return false;
+  const target = asZombie ? Team.ZOMBIE : Team.HUMAN;
+  pendingRespawnTeam[id] = target;
+  const targetCs = target === Team.ZOMBIE ? reze.CsTeam.Terrorist : reze.CsTeam.CT;
+  if (p.team !== targetCs) {
+    p.setTeam(targetCs, true, false);
+  }
+  return p.respawn();
+}
+
+export function registerMode(spec) {
+  if (!spec || !spec.key) return -1;
+  const key = String(spec.key).toLowerCase();
+  const entry = {
+    id: modeByKey.has(key) ? modeByKey.get(key) : modes.length,
+    key,
+    name: String(spec.name || key),
+    minPlayers: Math.max(1, Number(spec.minPlayers ?? 2)),
+    weight: Math.max(0, Number(spec.weight ?? 100)),
+    allowRespawn: spec.allowRespawn !== false,
+    allowShop: spec.allowShop !== false,
+    onStart: typeof spec.onStart === "function" ? spec.onStart : null,
+  };
+
+  if (modeByKey.has(key)) {
+    modes[entry.id] = entry;
+  } else {
+    modes.push(entry);
+    modeByKey.set(key, entry.id);
+  }
+  return entry.id;
+}
+
+export function getModes() {
+  return modes.slice();
+}
+
+export function getCurrentMode() {
+  return currentModeId >= 0 && currentModeId < modes.length ? modes[currentModeId] : null;
+}
+
+export function getNextMode() {
+  return nextModeId >= 0 && nextModeId < modes.length ? modes[nextModeId] : null;
+}
+
+export function setNextMode(idOrKey) {
+  if (idOrKey === null || idOrKey === undefined || idOrKey === -1 || idOrKey === "") {
+    nextModeId = -1;
+    return true;
+  }
+  if (typeof idOrKey === "number") {
+    if (idOrKey >= 0 && idOrKey < modes.length) {
+      nextModeId = idOrKey;
+      return true;
+    }
+    return false;
+  }
+  const key = String(idOrKey).toLowerCase();
+  if (modeByKey.has(key)) {
+    nextModeId = modeByKey.get(key);
+    return true;
+  }
+  return false;
+}
+
+export function endRound(winnerOrReason, reasonOverride = null, delayOverride = null) {
+  if (roundEnded) return false;
+
+  let reason = WinReason.DRAW;
+  if (typeof reasonOverride === "number") {
+    reason = reasonOverride;
+  } else if (typeof winnerOrReason === "number") {
+    reason = winnerOrReason;
+  } else if (typeof winnerOrReason === "string") {
+    const w = winnerOrReason.toLowerCase();
+    if (w === "humans" || w === "ct" || w === "escape") reason = WinReason.HUMANS_ESCAPED;
+    else if (w === "survive") reason = WinReason.HUMANS_SURVIVED;
+    else if (w === "zombies" || w === "t") reason = WinReason.ZOMBIES_INFECTED_ALL;
+    else reason = WinReason.DRAW;
+  }
+
+  let winStatus = reze.WinStatus.Draw;
+  let scenEv = ROUND_END_DRAW;
+  let banner = "#Round_Draw";
+  if (reason === WinReason.HUMANS_ESCAPED || reason === WinReason.HUMANS_SURVIVED || reason === WinReason.HUMANS_ELIMINATED_ZM) {
+    winStatus = reze.WinStatus.CTs;
+    scenEv = ROUND_CTS_WIN;
+    banner = "#CTs_Win";
+  } else if (reason === WinReason.ZOMBIES_INFECTED_ALL) {
+    winStatus = reze.WinStatus.Terrorists;
+    scenEv = ROUND_TERRORISTS_WIN;
+    banner = "#Terrorists_Win";
+  }
+
+  const delay = delayOverride !== null ? Number(delayOverride) : settings.roundEndDelay;
+
+  roundEnded = true;
+  endingByCore = true;
+  setGameState(State.ROUND_END);
+  playWinAudio(reason);
+
+  reze.server.endRound(winStatus, scenEv, delay, banner, "");
+  endingByCore = false;
+
+  emit("round_end", { reason, modeId: currentModeId, mode: getCurrentMode() });
+  return true;
+}
+
+// ============================================================================
+// Initialization & Native Hook Wiring
+// ============================================================================
+
+export function initCore() {
+  if (initialized) return;
+  initialized = true;
+
+  cfg.loadConfig();
+  refreshCoreConfig();
+  precacheCoreSounds();
+  applyTeamPolicyCvars();
+  cacheMapSpawns();
+
+  cfg.onReload(() => {
+    refreshCoreConfig();
+    applyTeamPolicyCvars();
+  });
+
+  reze.on("map_start", () => {
+    cfg.reloadConfig();
+    refreshCoreConfig();
+    precacheCoreSounds();
+    applyTeamPolicyCvars();
+    cacheMapSpawns();
+    warmupDone = false;
+    roundNumber = 0;
+    roundEnded = false;
+    countdownHold = false;
+    setGameState(State.WAITING);
+  });
+
+  reze.on("player_putinserver", (p) => {
+    resetPlayerSlot(p.id);
+    recalcCounts();
+  });
+
+  reze.on("player_disconnect", (ev) => {
+    const id = ev.playerId;
+    const wasHuman = playerTeam[id] === Team.HUMAN;
+    const wasZombie = playerTeam[id] === Team.ZOMBIE;
+    resetPlayerSlot(id);
+    recalcCounts();
+
+    if (gameState === State.ACTIVE && !roundEnded) {
+      if (wasHuman && countsCache.aliveHumans === 0 && countsCache.active > 0) {
+        endRound(WinReason.ZOMBIES_INFECTED_ALL);
+      } else if (wasZombie && countsCache.aliveZombies === 0 && !isCurrentModeRespawnAllowed() && countsCache.aliveHumans > 0) {
+        endRound(WinReason.HUMANS_ELIMINATED_ZM);
+      }
+    } else if (countsCache.active < settings.minPlayers && gameState !== State.WAITING) {
+      stateEndTime = 0;
+      setGameState(State.WAITING);
+    }
+  });
+
+  reze.on("round_start", (ev) => {
+    if (ev.completeReset || roundNumber <= 0) {
+      roundNumber = 1;
+    } else {
+      roundNumber += 1;
+    }
+
+    roundEnded = false;
+    endingByCore = false;
+    countdownHold = false;
+    spawnCursor = 0;
+    clearAllFirstZmFreezes();
+    releaseCountdownHoldAll();
+    currentModeId = -1;
+    lastCountdownSec = -1;
+    lastWarmupSec = -1;
+    roundStartTime = reze.server.gameTime;
+    applyTeamPolicyCvars();
+
+    for (let id = 1; id <= 32; id++) {
+      respawnAt[id] = 0;
+      pendingRespawnTeam[id] = Team.NONE;
+      infectTime[id] = 0;
+      roundSpawnOrigin[id] = null;
+      roundSpawnAngles[id] = null;
+    }
+
+    for (const p of reze.players.all()) {
+      const t = p.team;
+      if (t === reze.CsTeam.CT || t === reze.CsTeam.Terrorist) {
+        playerTeam[p.id] = Team.HUMAN;
+        playerRole[p.id] = Role.HUMAN;
+        if (t !== reze.CsTeam.CT) {
+          p.setTeam(reze.CsTeam.CT, true, false);
+        }
+      } else {
+        playerTeam[p.id] = Team.NONE;
+        playerRole[p.id] = Role.NONE;
+      }
+    }
+
+    recalcCounts();
+
+    if (countsCache.active < settings.minPlayers) {
+      stateEndTime = 0;
+      setGameState(State.WAITING);
+    } else if (!warmupDone && settings.warmupSeconds > 0) {
+      stateEndTime = roundStartTime + settings.warmupSeconds;
+      lastWarmupSec = -1;
+      setGameState(State.WARMUP);
+      reze.hud.chat(0, `^4[ReZE]^1 Warmup active — restarting round in ^3${Math.ceil(settings.warmupSeconds)}^1s.`);
+    } else {
+      warmupDone = true;
+      stateEndTime = roundStartTime + settings.countdownSeconds;
+      setGameState(State.COUNTDOWN);
+
+      if (settings.freezeUntilSeconds > 0 && Math.ceil(settings.countdownSeconds) > settings.freezeUntilSeconds) {
+        countdownHold = true;
+        applyCountdownHoldAll();
+      }
+    }
+
+    emit("round_start", { roundNumber, completeReset: ev.completeReset });
+  });
+
+  reze.on("check_win_conditions", (ev) => {
+    if (endingByCore || !reze.server.gameStarted) {
+      return;
+    }
+    ev.cancel();
+  });
+
+  reze.on("round_end", (ev) => {
+    if (endingByCore) return;
+
+    if (ev.scenarioEvent === ROUND_GAME_COMMENCE || ev.scenarioEvent === ROUND_GAME_RESTART) {
+      if (ev.scenarioEvent === ROUND_GAME_RESTART) {
+        warmupDone = false;
+      }
+      if (roundNumber > 0 && !roundEnded) {
+        roundEnded = true;
+        setGameState(State.ROUND_END);
+        emit("round_end", { reason: WinReason.DRAW, modeId: currentModeId, mode: getCurrentMode() });
+      }
+      return;
+    }
+
+    if (isRoundExpireEvent(ev.scenarioEvent)) {
+      if (gameState === State.ACTIVE && !roundEnded) {
+        const reason = countsCache.aliveHumans > 0 ? WinReason.HUMANS_SURVIVED : WinReason.ZOMBIES_INFECTED_ALL;
+        roundEnded = true;
+        setGameState(State.ROUND_END);
+        playWinAudio(reason);
+        emit("round_end", { reason, modeId: currentModeId, mode: getCurrentMode() });
+        return;
+      }
+      if (gameState === State.WAITING || gameState === State.WARMUP || gameState === State.COUNTDOWN) {
+        ev.cancel();
+        return;
+      }
+    }
+
+    if (!roundEnded && gameState === State.ACTIVE) {
+      let reason = WinReason.DRAW;
+      if (ev.status === reze.WinStatus.CTs) reason = WinReason.HUMANS_ESCAPED;
+      else if (ev.status === reze.WinStatus.Terrorists) reason = WinReason.ZOMBIES_INFECTED_ALL;
+
+      roundEnded = true;
+      setGameState(State.ROUND_END);
+      emit("round_end", { reason, modeId: currentModeId, mode: getCurrentMode() });
+    }
+  });
+
+  reze.on("player_can_respawn", (ev) => {
+    const id = ev.player.id;
+    if (gameState === State.WAITING || gameState === State.WARMUP || gameState === State.COUNTDOWN) {
+      ev.canRespawn = true;
+      ev.cancel();
+      return;
+    }
+    if (gameState === State.ACTIVE) {
+      if (pendingRespawnTeam[id] !== Team.NONE || (playerTeam[id] === Team.ZOMBIE && isCurrentModeRespawnAllowed())) {
+        ev.canRespawn = true;
+        ev.cancel();
+      }
+    }
+  });
+
+  reze.on("player_spawn", (p) => {
+    if (!p.alive) return;
+    const csTeam = p.team;
+    if (csTeam !== reze.CsTeam.CT && csTeam !== reze.CsTeam.Terrorist) {
+      return; // Skip pre-team-select connect spawn (YaPB-safe)
+    }
+
+    const id = p.id;
+    respawnAt[id] = 0;
+
+    let targetTeam = Team.HUMAN;
+    if (pendingRespawnTeam[id] !== Team.NONE) {
+      targetTeam = pendingRespawnTeam[id];
+      pendingRespawnTeam[id] = Team.NONE;
+    } else if (gameState === State.ACTIVE && playerTeam[id] === Team.ZOMBIE) {
+      targetTeam = Team.ZOMBIE;
+    }
+
+    playerTeam[id] = targetTeam;
+    if (targetTeam === Team.ZOMBIE) {
+      if (playerRole[id] !== Role.FIRST_ZOMBIE && playerRole[id] !== Role.BOSS) {
+        playerRole[id] = Role.ZOMBIE;
+      }
+      if (csTeam !== reze.CsTeam.Terrorist) {
+        p.setTeam(reze.CsTeam.Terrorist, true, false);
+      }
+      applyZombieEquipment(p, playerRole[id] === Role.FIRST_ZOMBIE);
+    } else {
+      if (playerRole[id] !== Role.HERO) {
+        playerRole[id] = Role.HUMAN;
+      }
+      if (csTeam !== reze.CsTeam.CT) {
+        p.setTeam(reze.CsTeam.CT, true, false);
+      }
+      applyHumanDefaults(p);
+
+      // Capture personal round spawn origin & angles for First-Zombie teleport_spawn
+      if (!roundSpawnOrigin[id] || gameState !== State.ACTIVE) {
+        roundSpawnOrigin[id] = { ...p.origin };
+        roundSpawnAngles[id] = { ...p.viewAngles };
+      }
+    }
+
+    if (frozenByCore[id]) {
+      unfreezePlayer(p);
+    }
+
+    recalcCounts();
+    emit("player_spawn_post", { id, player: p, team: playerTeam[id], role: playerRole[id] });
+
+    if (isCountdownHold()) {
+      applyCountdownHoldPlayer(p, true);
+    }
+  });
+
+  reze.on("player_killed", (ev) => {
+    const victim = ev.victim.id;
+    if (firstZmFreezeUntil[victim] > 0) {
+      firstZmFreezeUntil[victim] = 0;
+      unfreezePlayer(ev.victim);
+    }
+
+    recalcCounts();
+    emit("player_killed_post", {
+      victim,
+      attacker: ev.attacker ? ev.attacker.id : 0,
+      inflictor: ev.inflictor,
+      headshot: ev.headshot,
+    });
+
+    const now = reze.server.gameTime;
+    if (gameState === State.WAITING || gameState === State.WARMUP) {
+      pendingRespawnTeam[victim] = Team.HUMAN;
+      respawnAt[victim] = now + 2.0;
+      return;
+    }
+
+    if (gameState === State.ACTIVE && !roundEnded) {
+      if (playerTeam[victim] === Team.ZOMBIE) {
+        if (isCurrentModeRespawnAllowed()) {
+          pendingRespawnTeam[victim] = Team.ZOMBIE;
+          respawnAt[victim] = now + settings.zombieRespawnDelay;
+        } else if (countsCache.aliveZombies === 0) {
+          endRound(WinReason.HUMANS_ELIMINATED_ZM);
+        }
+      } else if (playerTeam[victim] === Team.HUMAN) {
+        if (countsCache.aliveHumans === 0) {
+          endRound(WinReason.ZOMBIES_INFECTED_ALL);
+        } else if (settings.infectDeadHumans && isCurrentModeRespawnAllowed()) {
+          playerTeam[victim] = Team.ZOMBIE;
+          playerRole[victim] = Role.ZOMBIE;
+          pendingRespawnTeam[victim] = Team.ZOMBIE;
+          respawnAt[victim] = now + settings.zombieRespawnDelay;
+        }
+      }
+    }
+  });
+
+  // Countdown look/jump hold (maxSpeed = 1.0, allowing 360° look + jump in place, blocking walk & damage)
+  reze.on("player_reset_maxspeed", (ev) => {
+    if (isCountdownHold()) {
+      ev.maxSpeed = 1.0;
+      ev.cancel();
+    }
+  });
+
+  reze.on("player_take_damage", (ev) => {
+    if (isCountdownHold()) {
+      ev.damage = 0;
+      ev.cancel();
+      return;
+    }
+    if (ev.attacker && isFirstZombieFrozen(ev.attacker.id)) {
+      ev.damage = 0;
+      ev.cancel();
+    }
+  });
+
+  // Auto-join, team-switch lock, M Main Menu, and CS buyzone lockdown
+  reze.on("show_vgui_menu", (ev) => {
+    if (settings.disableCsBuyzone && ev.menuId >= VGUI_MENU_BUY_MIN && ev.menuId <= VGUI_MENU_BUY_MAX) {
+      ev.cancel();
+      return;
+    }
+    if (ev.player && ev.player.bot) return;
+    if (settings.autoJoinTeam && (ev.menuId === VGUI_MENU_TEAM || ev.menuId === VGUI_MENU_CLASS_T || ev.menuId === VGUI_MENU_CLASS_CT)) {
+      ev.cancel();
+    }
+  });
+
+  reze.on("choose_team", (ev) => {
+    if (!settings.blockTeamChange) return;
+    if (ev.player && ev.player.bot) return;
+    const t = ev.player.team;
+    if (t === reze.CsTeam.CT || t === reze.CsTeam.Terrorist) {
+      ev.cancel();
+    }
+  });
+
+  reze.on("has_restrict_item", (ev) => {
+    if (settings.disableCsBuyzone && ev.restType === ITEM_TYPE_BUYING) {
+      ev.restricted = true;
+      ev.cancel();
+    }
+  });
+
+  reze.on("client_command", (ev) => {
+    const cmd = String(ev.command || "").toLowerCase();
+    const p = ev.player;
+
+    // Block CS buy commands for everyone (including bots so YaPB never buys Kevlar)
+    if (settings.disableCsBuyzone && CS_BUY_COMMANDS.has(cmd)) {
+      ev.cancel();
+      return;
+    }
+
+    // Do not block bot joinclass/jointeam flow (YaPB uses joinclass after team select to spawn)
+    if (p.bot) return;
+
+    if (settings.blockTeamChange) {
+      const onTeam = p.team === reze.CsTeam.CT || p.team === reze.CsTeam.Terrorist;
+      if (cmd === "chooseteam" && onTeam) {
+        ev.cancel();
+        if (openMainMenuHandler) {
+          openMainMenuHandler(p.id);
+        } else {
+          emit("open_main_menu", { id: p.id, player: p });
+        }
+        return;
+      }
+      if ((cmd === "jointeam" || cmd === "joinclass") && onTeam) {
+        ev.cancel();
+        return;
+      }
+    }
+  });
+
+  // Consolidated 10Hz & 1Hz ticks
+  reze.on("tick_10hz", (now) => {
+    for (let id = 1; id <= 32; id++) {
+      if (firstZmFreezeUntil[id] > 0 && now >= firstZmFreezeUntil[id]) {
+        firstZmFreezeUntil[id] = 0;
+        const p = reze.players.byId(id);
+        if (p) {
+          unfreezePlayer(p);
+          if (p.alive) p.chat("^4[ReZE]^1 You are unfrozen — hunt the Humans!");
+        }
+      }
+
+      if (respawnAt[id] > 0 && now >= respawnAt[id]) {
+        respawnAt[id] = 0;
+        const p = reze.players.byId(id);
+        if (p && p.connected && !p.alive) {
+          const t = p.team;
+          if (t === reze.CsTeam.CT || t === reze.CsTeam.Terrorist) {
+            const target = pendingRespawnTeam[id] !== Team.NONE ? pendingRespawnTeam[id] : Team.ZOMBIE;
+            respawn(id, target === Team.ZOMBIE);
+          }
+        }
+      }
+    }
+
+    emit("tick_10hz", { gameTime: now });
+
+    if (isCountdownHold()) {
+      for (const p of reze.players.alive()) {
+        applyCountdownHoldPlayer(p, false);
+      }
+    }
+  });
+
+  reze.on("tick_1hz", (now) => {
+    updateStateMachine1Hz(now);
+    emit("tick_1hz", { gameTime: now });
+  });
+
+  reze.server.log(`[ReZE Core] Native JS Core initialized (config rev ${cfg.getRevision()}).`);
+}

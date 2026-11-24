@@ -1,13 +1,30 @@
 /**
- * ReZE Native v2 — Phase A Bootstrap Entrypoint (QuickJS-ng ES2023)
+ * ReZE Native v2 — Main Entrypoint (QuickJS-ng ES2023)
  *
- * Coexists cleanly alongside AMX Mod X plugins during Phase A:
- *  - Zero command collisions (uses `reze_native_*`, `reze_bsp_dump`, `/hide`)
- *  - Preserves persistent metadata in `reze.state` across atomic hot-reloads
- *  - Exposes C++ BSP v30 Entity-Graph inspection & Network-Level `/hide`
+ * Automatically detects execution mode:
+ *  - COEXISTENCE (AMXX detected): runs Phase A C++ superpowers alongside AMXX
+ *    (`reze_native_status`, `reze_bsp_dump`, `/hide`, `reze_native_selftest`)
+ *  - STANDALONE (zero AMXX or `reze_native_standalone 1`): boots the entire
+ *    ported ReZE Native v2 stack (Config, Core, Classes, Combat, Director,
+ *    Economy, Shop, HUD, Admin, 5 Showcase Addons, and Standalone Self-Tests)
  */
 import * as reze from "reze";
+import * as cfg from "./core/config.js";
+import * as core from "./core/engine.js";
+import * as classes from "./modules/classes.js";
+import * as combat from "./modules/combat.js";
+import * as director from "./modules/director.js";
+import * as economy from "./modules/economy.js";
+import * as shop from "./modules/shop.js";
+import * as hud from "./modules/hud.js";
+import * as admin from "./modules/admin.js";
+import * as rounds from "./addons/rounds.js";
+import * as grenades from "./addons/grenades.js";
+import * as weapons from "./addons/weapons.js";
+import * as items from "./addons/items.js";
+import * as leader from "./addons/leader.js";
 import { registerNativeSelfTest } from "./tests/native_selftest.js";
+import { initStandaloneSelfTest } from "./tests/standalone_selftest.js";
 
 const HIDE_NEARBY_RADIUS = 256;
 
@@ -19,6 +36,23 @@ const DEFAULT_BSP_CLASSES = new Set([
   "game_text",
   "multi_manager",
 ]);
+
+function detectStandaloneMode() {
+  const amxxVersion = (reze.server.getCvarString("amxmodx_version") || "").trim();
+  const forceStandalone = (reze.server.getCvarString("reze_native_standalone") || "").trim() === "1";
+  const hasAmxx = amxxVersion.length > 0;
+  return {
+    hasAmxx,
+    amxxVersion,
+    forceStandalone,
+    standalone: !hasAmxx || forceStandalone,
+  };
+}
+
+const runtimeMode = detectStandaloneMode();
+const modeLabel = runtimeMode.standalone
+  ? "STANDALONE (zero AMXX)"
+  : `COEXISTENCE (AMXX ${runtimeMode.amxxVersion} detected)`;
 
 function fmtVec3(v) {
   if (!v) return "(0, 0, 0)";
@@ -38,6 +72,7 @@ function getBootState() {
   reze.state.set("reze.bootCount", bootCount);
   reze.state.set("reze.reloadCount", reloadCount);
   reze.state.set("reze.lastBootTime", reze.server.realTime);
+  reze.state.set("reze.standalone", runtimeMode.standalone);
   return { bootCount, reloadCount };
 }
 
@@ -51,6 +86,7 @@ function logStartupSummary(reason) {
   reze.server.print(
     `[ReZE-JS] ========================================================\n` +
       `[ReZE-JS] ReZE Native v2 (${reze.server.version}) — ${reason}\n` +
+      `[ReZE-JS] Mode: ${modeLabel}\n` +
       `[ReZE-JS] APIs: ReHLDS ${api.rehldsMajor}.${api.rehldsMinor} | ReGameDLL ${api.regameMajor}.${api.regameMinor}\n` +
       `[ReZE-JS] Map: ${mapName} | Boots: ${bootCount} | Reloads: ${reloadCount}\n` +
       `[ReZE-JS] BSP v${bspData.bspVersion}: valid=${bspData.valid}, ` +
@@ -87,6 +123,7 @@ function handleNativeStatus() {
   reze.server.print(
     `Engine       : ${reze.server.version} | ReHLDS ${api.rehldsMajor}.${api.rehldsMinor} | ReGameDLL ${api.regameMajor}.${api.regameMinor}`
   );
+  reze.server.print(`Mode         : ${modeLabel}`);
   reze.server.print(
     `Map          : ${reze.server.mapName} | GameTime: ${reze.server.gameTime.toFixed(1)}s | MaxPlayers: ${reze.server.maxPlayers}`
   );
@@ -303,12 +340,31 @@ reze.on("map_start", (mapName) => {
 reze.on("after_reload", (reloadCount) => {
   reze.state.set("reze.reloadCount", reloadCount);
   reze.server.print(
-    `[ReZE-JS] Atomic hot-reload #${reloadCount} complete (bootCount=${reze.state.get("reze.bootCount")}).`
+    `[ReZE-JS] Atomic hot-reload #${reloadCount} complete (bootCount=${reze.state.get("reze.bootCount")}, mode=${modeLabel}).`
   );
 });
 
-// Register automated Phase A native self-test command (`reze_native_selftest`)
+// Phase A self-test command (`reze_native_selftest`) — active in BOTH modes
 registerNativeSelfTest();
+
+// Phase B full ReZE Native v2 stack — active in STANDALONE mode (zero AMXX)
+if (runtimeMode.standalone) {
+  cfg.loadConfig();
+  core.initCore();
+  classes.initClasses();
+  combat.initCombat();
+  director.initDirector();
+  economy.initEconomy();
+  shop.initShop();
+  hud.initHud();
+  admin.initAdmin();
+  rounds.initRounds();
+  grenades.initGrenades();
+  weapons.initWeapons();
+  items.initItems();
+  leader.initLeader();
+  initStandaloneSelfTest();
+}
 
 logStartupSummary(
   bootInfo.reloadCount > 0

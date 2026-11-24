@@ -1,0 +1,232 @@
+/**
+ * ReZE Native v2 — Cascading JSON Configuration Engine (`core/config.js`)
+ *
+ * Layer merge order (objects deep-merge; arrays & primitives replace):
+ *   1. core.json + named domain files (classes.json, weapons.json, items.json, optional shop.json)
+ *   2. maps/prefixes/<prefix>.json & maps/prefixes/<prefix>_.json (e.g. ze.json / ze_.json)
+ *   3. maps/<mapname>.json
+ *
+ * Searches `addons/amxmodx/configs/reze/` first and overlays `addons/reze/configs/`
+ * if present so both existing AMXX-deployed configs and native-only configs work seamlessly.
+ */
+
+import * as reze from "reze";
+
+const CONFIG_DIRS = [
+  "addons/amxmodx/configs/reze",
+  "addons/reze/configs",
+];
+
+const DOMAINS = ["classes", "weapons", "items"];
+
+let rootConfig = {};
+let domainConfigs = {
+  classes: {},
+  weapons: {},
+  items: {},
+};
+let revision = 0;
+let loaded = false;
+const reloadListeners = new Set();
+
+function isPlainObject(val) {
+  return val !== null && typeof val === "object" && !Array.isArray(val);
+}
+
+function deepClone(val) {
+  if (val === null || typeof val !== "object") return val;
+  if (Array.isArray(val)) return val.map(deepClone);
+  const out = {};
+  for (const key of Object.keys(val)) {
+    out[key] = deepClone(val[key]);
+  }
+  return out;
+}
+
+function deepMerge(target, source) {
+  if (!isPlainObject(source)) return target;
+  const out = isPlainObject(target) ? target : {};
+  for (const key of Object.keys(source)) {
+    const srcVal = source[key];
+    if (isPlainObject(srcVal) && isPlainObject(out[key])) {
+      out[key] = deepMerge(out[key], srcVal);
+    } else {
+      out[key] = deepClone(srcVal);
+    }
+  }
+  return out;
+}
+
+function readJsonFile(relPath) {
+  if (!reze.server.fileExists(relPath)) return null;
+  const raw = reze.server.readFile(relPath);
+  if (raw === null || raw.trim() === "") return null;
+  try {
+    return JSON.parse(raw);
+  } catch (err) {
+    reze.server.error(`[ReZE Config] JSON parse error in ${relPath}: ${err}`);
+    return null;
+  }
+}
+
+function extractMapPrefix(mapName) {
+  const lower = String(mapName || "").toLowerCase();
+  const idx = lower.indexOf("_");
+  if (idx <= 0) return "";
+  return lower.slice(0, idx);
+}
+
+function applyLayer(mergedRoot, mergedDomains, obj) {
+  if (!isPlainObject(obj)) return;
+  deepMerge(mergedRoot, obj);
+  for (const domain of DOMAINS) {
+    if (isPlainObject(obj[domain])) {
+      mergedDomains[domain] = deepMerge(mergedDomains[domain], obj[domain]);
+    }
+  }
+}
+
+export function loadConfig() {
+  const mergedRoot = {};
+  const mergedDomains = {
+    classes: {},
+    weapons: {},
+    items: {},
+  };
+
+  const mapName = String(reze.server.mapName || "").toLowerCase();
+  const prefix = extractMapPrefix(mapName);
+
+  // 1. Base core.json + named domain files across candidate config directories
+  for (const dir of CONFIG_DIRS) {
+    const coreObj = readJsonFile(`${dir}/core.json`);
+    if (coreObj) {
+      applyLayer(mergedRoot, mergedDomains, coreObj);
+    }
+
+    for (const domain of DOMAINS) {
+      const domObj = readJsonFile(`${dir}/${domain}.json`);
+      if (domObj) {
+        if (isPlainObject(domObj)) {
+          mergedDomains[domain] = deepMerge(mergedDomains[domain], domObj);
+          mergedRoot[domain] = deepMerge(
+            isPlainObject(mergedRoot[domain]) ? mergedRoot[domain] : {},
+            domObj
+          );
+        } else {
+          mergedDomains[domain] = deepClone(domObj);
+          mergedRoot[domain] = deepClone(domObj);
+        }
+      }
+    }
+
+    // Optional shop.json merged into items domain
+    const shopObj = readJsonFile(`${dir}/shop.json`);
+    if (isPlainObject(shopObj)) {
+      mergedDomains.items = deepMerge(mergedDomains.items, shopObj);
+      mergedRoot.items = deepMerge(
+        isPlainObject(mergedRoot.items) ? mergedRoot.items : {},
+        shopObj
+      );
+    }
+  }
+
+  // 2. Prefix overrides: maps/prefixes/<prefix>.json and <prefix>_.json
+  if (prefix) {
+    for (const dir of CONFIG_DIRS) {
+      const p1 = readJsonFile(`${dir}/maps/prefixes/${prefix}.json`);
+      if (p1) applyLayer(mergedRoot, mergedDomains, p1);
+
+      const p2 = readJsonFile(`${dir}/maps/prefixes/${prefix}_.json`);
+      if (p2) applyLayer(mergedRoot, mergedDomains, p2);
+    }
+  }
+
+  // 3. Per-map overrides: maps/<mapname>.json
+  if (mapName) {
+    for (const dir of CONFIG_DIRS) {
+      const mObj = readJsonFile(`${dir}/maps/${mapName}.json`);
+      if (mObj) applyLayer(mergedRoot, mergedDomains, mObj);
+    }
+  }
+
+  rootConfig = mergedRoot;
+  domainConfigs = mergedDomains;
+  loaded = true;
+  if (revision === 0) revision = 1;
+
+  return rootConfig;
+}
+
+export function reloadConfig() {
+  loadConfig();
+  revision += 1;
+
+  for (const fn of reloadListeners) {
+    try {
+      fn(revision);
+    } catch (err) {
+      reze.server.error(`[ReZE Config] Reload listener error: ${err}`);
+    }
+  }
+
+  return revision;
+}
+
+function resolvePath(obj, dotPath) {
+  if (!dotPath || typeof dotPath !== "string") {
+    return { found: false, value: undefined };
+  }
+  const parts = dotPath.split(".");
+  let cur = obj;
+  for (let i = 0; i < parts.length; i++) {
+    if (cur === null || typeof cur !== "object" || !(parts[i] in cur)) {
+      return { found: false, value: undefined };
+    }
+    cur = cur[parts[i]];
+  }
+  return { found: true, value: cur };
+}
+
+export function has(dotPath) {
+  if (!loaded) loadConfig();
+  return resolvePath(rootConfig, dotPath).found;
+}
+
+export function get(dotPath, fallback = undefined) {
+  if (!loaded) loadConfig();
+  const res = resolvePath(rootConfig, dotPath);
+  if (!res.found || res.value === undefined) {
+    return fallback;
+  }
+  if (typeof res.value === "object" && res.value !== null) {
+    return deepClone(res.value);
+  }
+  return res.value;
+}
+
+export function getDomain(domain) {
+  if (!loaded) loadConfig();
+  const key = String(domain || "").toLowerCase();
+  if (key === "core") {
+    return deepClone(rootConfig);
+  }
+  if (key in domainConfigs) {
+    return deepClone(domainConfigs[key]);
+  }
+  const res = resolvePath(rootConfig, key);
+  return res.found ? deepClone(res.value) : {};
+}
+
+export function getRevision() {
+  if (!loaded) loadConfig();
+  return revision;
+}
+
+export function onReload(fn) {
+  if (typeof fn !== "function") return () => {};
+  reloadListeners.add(fn);
+  return () => {
+    reloadListeners.delete(fn);
+  };
+}

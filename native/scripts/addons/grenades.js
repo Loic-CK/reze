@@ -1,0 +1,473 @@
+/**
+ * ReZE Native v2 — Custom Grenades Addon (`addons/grenades.js`)
+ *
+ * 100% parity with `src/addons/reze_addon_grenades.sma`:
+ * - Napalm (HE): AoE burn DoT (1Hz tick) + slow modifier + fire FX
+ * - Frost (Flash): AoE freeze (`OVERRIDE` speed 0) + blue ScreenFade + shockwave ring
+ * - Flare (Smoke): persistent dynamic light entity (`reze.fx.dlight`)
+ * - Infection Bomb (HE, Zombie shop item): AoE infection blast
+ * - Jump Bomb (Smoke, impact-detonate): launches nearby zombies upward & outward;
+ *   granted free 1x on infection when `grenades.zombie_free_jumpbomb: true` + Zombie shop item `/jb`
+ */
+
+import * as reze from "reze";
+import * as cfg from "../core/config.js";
+import * as core from "../core/engine.js";
+import * as classes from "../modules/classes.js";
+import * as combat from "../modules/combat.js";
+import * as shop from "../modules/shop.js";
+
+const MOD_NAPALM = "napalm_burn";
+const MOD_FROST = "frost_nade";
+const DMG_BURN = 1 << 3;
+const RENDER_FX_GLOWSHELL = 19;
+const RENDER_NORMAL = 0;
+const CSW_HEGRENADE = 4;
+const CSW_SMOKEGRENADE = 9;
+const CSW_FLASHBANG = 25;
+
+let initialized = false;
+let sprShockwave = 0;
+let sprExplosion = 0;
+let sprFire = 0;
+
+const SND_NAPALM = "ambience/flameburst1.wav";
+const SND_FROST = "debris/bustglass1.wav";
+const SND_INFECT = "debris/beamstart5.wav";
+const SND_FLARE = "buttons/blip1.wav";
+
+let gcfg = {
+  giveOnSpawn: false,
+  zombieFreeJumpBomb: true,
+  napalmRadius: 240.0,
+  napalmDuration: 5.0,
+  napalmDps: 20.0,
+  napalmSlowMul: 0.8,
+  frostRadius: 240.0,
+  frostDuration: 3.0,
+  frostSpeed: 0.0,
+  flareDuration: 30.0,
+  flareRadius: 42,
+  infectRadius: 220.0,
+  jumpBombRadius: 240.0,
+  jumpBombUpVel: 410.0,
+  jumpBombPushVel: 480.0,
+};
+
+// Burn & Frost per-player status
+const burnTicksLeft = new Int32Array(33);
+const burnAttacker = new Int32Array(33);
+const playerFrozen = new Uint8Array(33);
+
+// Active flares: { origin, expireAt }
+const activeFlares = [];
+
+function getStat(name) {
+  const map = classes.Stat || {};
+  return map[name.toUpperCase()] ?? name;
+}
+
+function getOp(name) {
+  const map = classes.ModOp || {};
+  return map[name.toUpperCase()] ?? name;
+}
+
+function loadGrenadeConfig() {
+  gcfg.giveOnSpawn = Boolean(cfg.get("grenades.give_on_spawn", false));
+  gcfg.zombieFreeJumpBomb = Boolean(
+    cfg.get("grenades.zombie_free_jumpbomb", cfg.get("combat.grenades.zombie_free_jumpbomb", true))
+  );
+  gcfg.napalmRadius = Number(cfg.get("grenades.napalm.radius", 240.0));
+  gcfg.napalmDuration = Number(cfg.get("grenades.napalm.duration", 5.0));
+  gcfg.napalmDps = Number(cfg.get("grenades.napalm.dps", 20.0));
+  gcfg.napalmSlowMul = Number(cfg.get("grenades.napalm.slow_mul", 0.8));
+  gcfg.frostRadius = Number(cfg.get("grenades.frost.radius", 240.0));
+  gcfg.frostDuration = Number(cfg.get("grenades.frost.duration", 3.0));
+  gcfg.frostSpeed = Number(cfg.get("grenades.frost.speed", 0.0));
+  gcfg.flareDuration = Number(cfg.get("grenades.flare.duration", 30.0));
+  gcfg.flareRadius = Math.max(10, Math.min(80, Number(cfg.get("grenades.flare.radius", 42))));
+  gcfg.infectRadius = Number(cfg.get("grenades.infect_bomb.radius", 220.0));
+  gcfg.jumpBombRadius = Number(cfg.get("grenades.jumpbomb.radius", 240.0));
+  gcfg.jumpBombUpVel = Number(cfg.get("grenades.jumpbomb.up_vel", 410.0));
+  gcfg.jumpBombPushVel = Number(cfg.get("grenades.jumpbomb.push_vel", 480.0));
+}
+
+function precacheAssets() {
+  sprShockwave = reze.server.precacheModel("sprites/shockwave.spr");
+  sprExplosion = reze.server.precacheModel("sprites/xfireball3.spr");
+  sprFire = reze.server.precacheModel("sprites/fire.spr");
+
+  reze.server.precacheSound(SND_NAPALM);
+  reze.server.precacheSound(SND_FROST);
+  reze.server.precacheSound(SND_INFECT);
+  reze.server.precacheSound(SND_FLARE);
+}
+
+function clearPlayerStatus(id, resetVisual) {
+  burnTicksLeft[id] = 0;
+  burnAttacker[id] = 0;
+
+  if (playerFrozen[id]) {
+    playerFrozen[id] = 0;
+    classes.removeModifier(id, getStat("speed"), MOD_FROST);
+    if (resetVisual) {
+      const p = reze.players.byId(id);
+      if (p && p.connected) {
+        p.setRendering(0, { r: 255, g: 255, b: 255 }, RENDER_NORMAL, 255);
+      }
+    }
+  }
+  classes.removeModifier(id, getStat("speed"), MOD_NAPALM);
+}
+
+function bindHumanSlots(id) {
+  combat.setPlayerGrenade(id, reze.GrenadeSlot.HE, "napalm");
+  combat.setPlayerGrenade(id, reze.GrenadeSlot.Flash, "frost");
+  combat.setPlayerGrenade(id, reze.GrenadeSlot.Smoke, "flare");
+}
+
+function grantZombieJumpBomb(id, notify = true) {
+  const p = reze.players.byId(id);
+  if (!p || !p.alive || !core.isZombie(id)) return false;
+
+  combat.setPlayerGrenade(id, reze.GrenadeSlot.Smoke, "jumpbomb");
+  p.giveItem("weapon_smokegrenade", reze.GiveType.Append);
+  const smokeId = reze.entities.getWeaponIdByName("weapon_smokegrenade") || CSW_SMOKEGRENADE;
+  const cur = p.getBpAmmo(smokeId);
+  p.setBpAmmo(smokeId, Math.max(1, cur));
+  if (notify && !p.bot) {
+    p.chat("^4[ReZE]^1 You received a ^3Jump Bomb^1 (Smoke slot) — throw at your feet to launch!");
+  }
+  return true;
+}
+
+function detonateNapalm(ownerId, origin) {
+  if (sprShockwave > 0) {
+    reze.fx.beamCylinder(origin, gcfg.napalmRadius, sprShockwave, {
+      lifeTenths: 5,
+      width: 22,
+      color: { r: 255, g: 95, b: 15 },
+      brightness: 220,
+    });
+  }
+  if (sprExplosion > 0) {
+    reze.fx.tempSprite({ x: origin.x, y: origin.y, z: origin.z + 24 }, sprExplosion, 22, 210);
+  }
+  reze.fx.dlight(origin, 28, { r: 255, g: 100, b: 20 }, 12, 20);
+  reze.sound.emit(0, 0, 0, SND_NAPALM, 0.9, 0.8, 0, 100);
+
+  for (const p of reze.players.alive()) {
+    if (!core.isZombie(p.id)) continue;
+    const dist = reze.vec.distance(origin, p.origin);
+    if (dist > gcfg.napalmRadius) continue;
+
+    burnTicksLeft[p.id] = Math.max(1, Math.round(gcfg.napalmDuration));
+    burnAttacker[p.id] = ownerId;
+    classes.addModifier(p.id, getStat("speed"), MOD_NAPALM, getOp("mul"), gcfg.napalmSlowMul, gcfg.napalmDuration, 5);
+    if (!p.bot) {
+      p.screenFade({ duration: 0.4, hold: 0.2, flags: 0, r: 255, g: 80, b: 10, alpha: 90 });
+    }
+  }
+}
+
+function detonateFrost(origin) {
+  if (sprShockwave > 0) {
+    reze.fx.beamCylinder(origin, gcfg.frostRadius, sprShockwave, {
+      lifeTenths: 5,
+      width: 24,
+      color: { r: 60, g: 185, b: 255 },
+      brightness: 230,
+    });
+  }
+  reze.fx.dlight(origin, 30, { r: 70, g: 190, b: 255 }, 12, 20);
+  reze.sound.emit(0, 0, 0, SND_FROST, 0.9, 0.8, 0, 100);
+
+  for (const p of reze.players.alive()) {
+    if (!core.isZombie(p.id)) continue;
+    const dist = reze.vec.distance(origin, p.origin);
+    if (dist > gcfg.frostRadius) continue;
+
+    playerFrozen[p.id] = 1;
+    p.velocity = { x: 0, y: 0, z: 0 };
+    classes.addModifier(p.id, getStat("speed"), MOD_FROST, getOp("override"), gcfg.frostSpeed, gcfg.frostDuration, 100);
+    p.setRendering(RENDER_FX_GLOWSHELL, { r: 70, g: 190, b: 255 }, RENDER_NORMAL, 24);
+    if (!p.bot) {
+      p.screenFade({ duration: 0.5, hold: gcfg.frostDuration, flags: 0, r: 60, g: 180, b: 255, alpha: 110 });
+    }
+  }
+}
+
+function detonateFlare(origin) {
+  reze.sound.emit(0, 0, 0, SND_FLARE, 0.8, 0.8, 0, 110);
+  reze.fx.dlight(origin, gcfg.flareRadius, { r: 210, g: 245, b: 255 }, 14, 5);
+  activeFlares.push({
+    origin: { x: origin.x, y: origin.y, z: origin.z + 12 },
+    expireAt: reze.server.gameTime + gcfg.flareDuration,
+  });
+}
+
+function detonateInfectBomb(ownerId, origin) {
+  if (sprShockwave > 0) {
+    reze.fx.beamCylinder(origin, gcfg.infectRadius, sprShockwave, {
+      lifeTenths: 5,
+      width: 24,
+      color: { r: 45, g: 255, b: 45 },
+      brightness: 230,
+    });
+  }
+  reze.fx.dlight(origin, 28, { r: 40, g: 255, b: 40 }, 12, 20);
+  reze.sound.emit(0, 0, 0, SND_INFECT, 0.9, 0.8, 0, 100);
+
+  for (const p of reze.players.alive()) {
+    if (!core.isHuman(p.id)) continue;
+    const dist = reze.vec.distance(origin, p.origin);
+    if (dist > gcfg.infectRadius) continue;
+
+    core.infect(p.id, ownerId, core.InfectReason.GRENADE, false, false);
+  }
+}
+
+function detonateJumpBomb(origin) {
+  if (sprShockwave > 0) {
+    reze.fx.beamCylinder(origin, gcfg.jumpBombRadius, sprShockwave, {
+      lifeTenths: 4,
+      width: 22,
+      color: { r: 40, g: 255, b: 190 },
+      brightness: 235,
+    });
+  }
+  reze.fx.dlight(origin, 26, { r: 40, g: 255, b: 190 }, 10, 20);
+  reze.sound.emit(0, 0, 0, SND_INFECT, 0.9, 0.8, 0, 130);
+
+  for (const p of reze.players.alive()) {
+    if (!core.isZombie(p.id)) continue;
+    const pos = p.origin;
+    const dist = reze.vec.distance(origin, pos);
+    if (dist > gcfg.jumpBombRadius) continue;
+
+    const falloff = Math.max(0.35, 1.0 - dist / gcfg.jumpBombRadius);
+    let dir = reze.vec.sub(pos, origin);
+    const len2d = reze.vec.length2D(dir);
+    if (len2d > 1.0) {
+      dir = { x: dir.x / len2d, y: dir.y / len2d, z: 0 };
+    } else {
+      dir = { x: 0, y: 0, z: 0 };
+    }
+
+    const vel = p.velocity;
+    p.velocity = {
+      x: vel.x + dir.x * gcfg.jumpBombPushVel * falloff,
+      y: vel.y + dir.y * gcfg.jumpBombPushVel * falloff,
+      z: Math.max(vel.z, 0) + gcfg.jumpBombUpVel * falloff,
+    };
+  }
+}
+
+function registerGrenadesAndShop() {
+  combat.registerGrenade({
+    key: "napalm",
+    name: "Napalm Grenade",
+    slot: reze.GrenadeSlot.HE,
+    trailRgb: { r: 255, g: 90, b: 0 },
+    glowRgb: { r: 255, g: 80, b: 0 },
+    fuseTime: -1,
+    detonateOnImpact: false,
+    onExplode: (ev) => {
+      detonateNapalm(ev.owner ? ev.owner.id : 0, ev.origin);
+      ev.cancel();
+    },
+  });
+
+  combat.registerGrenade({
+    key: "frost",
+    name: "Frost Grenade",
+    slot: reze.GrenadeSlot.Flash,
+    trailRgb: { r: 60, g: 180, b: 255 },
+    glowRgb: { r: 60, g: 180, b: 255 },
+    fuseTime: -1,
+    detonateOnImpact: false,
+    onExplode: (ev) => {
+      detonateFrost(ev.origin);
+      ev.cancel();
+    },
+  });
+
+  combat.registerGrenade({
+    key: "flare",
+    name: "Flare Light",
+    slot: reze.GrenadeSlot.Smoke,
+    trailRgb: { r: 200, g: 255, b: 255 },
+    glowRgb: { r: 200, g: 255, b: 255 },
+    fuseTime: 1.5,
+    detonateOnImpact: true,
+    onExplode: (ev) => {
+      detonateFlare(ev.origin);
+      ev.cancel();
+    },
+  });
+
+  combat.registerGrenade({
+    key: "infect_bomb",
+    name: "Infection Bomb",
+    slot: reze.GrenadeSlot.HE,
+    trailRgb: { r: 40, g: 255, b: 40 },
+    glowRgb: { r: 40, g: 255, b: 40 },
+    fuseTime: -1,
+    detonateOnImpact: false,
+    onExplode: (ev) => {
+      detonateInfectBomb(ev.owner ? ev.owner.id : 0, ev.origin);
+      ev.cancel();
+    },
+  });
+
+  combat.registerGrenade({
+    key: "jumpbomb",
+    name: "Jump Bomb",
+    slot: reze.GrenadeSlot.Smoke,
+    trailRgb: { r: 40, g: 255, b: 190 },
+    glowRgb: { r: 40, g: 255, b: 190 },
+    fuseTime: 1.5,
+    detonateOnImpact: true,
+    onExplode: (ev) => {
+      detonateJumpBomb(ev.origin);
+      ev.cancel();
+    },
+  });
+
+  // Shop items
+  shop.registerItem({
+    key: "jump_bomb",
+    name: "Jump Bomb",
+    desc: "Impact impulse grenade that launches zombies!",
+    cost: 10,
+    team: "zombie",
+    category: "weapon",
+    cooldown: 8.0,
+    limitPerRound: 3,
+    aliases: ["jb", "jumpbomb"],
+    onBuy: (id) => {
+      grantZombieJumpBomb(id, false);
+      const p = reze.players.byId(id);
+      if (p) p.chat("^4[ReZE]^1 Purchased ^3Jump Bomb^1 (Smoke slot)!");
+    },
+  });
+
+  shop.registerItem({
+    key: "infect_bomb",
+    name: "Infection Bomb",
+    desc: "Infects all humans in blast radius",
+    cost: 30,
+    team: "zombie",
+    category: "weapon",
+    cooldown: 25.0,
+    limitPerRound: 1,
+    limitGlobalRound: 3,
+    onBuy: (id) => {
+      const p = reze.players.byId(id);
+      if (!p || !p.alive) return;
+      combat.setPlayerGrenade(id, reze.GrenadeSlot.HE, "infect_bomb");
+      p.giveItem("weapon_hegrenade", reze.GiveType.Append);
+      const heId = reze.entities.getWeaponIdByName("weapon_hegrenade") || CSW_HEGRENADE;
+      p.setBpAmmo(heId, Math.max(1, p.getBpAmmo(heId)));
+      p.chat("^4[ReZE]^1 Purchased ^3Infection Bomb^1 (HE slot)!");
+    },
+  });
+}
+
+export function initGrenades() {
+  if (initialized) return;
+  initialized = true;
+
+  precacheAssets();
+  loadGrenadeConfig();
+  registerGrenadesAndShop();
+
+  cfg.onReload(loadGrenadeConfig);
+  reze.on("map_start", () => {
+    precacheAssets();
+    activeFlares.length = 0;
+  });
+
+  reze.on("player_disconnect", (ev) => clearPlayerStatus(ev.playerId, false));
+
+  core.on("round_start", () => {
+    for (let id = 1; id <= 32; id++) clearPlayerStatus(id, true);
+    activeFlares.length = 0;
+  });
+
+  core.on("player_killed_post", (ev) => clearPlayerStatus(ev.victim, true));
+
+  core.on("player_spawn_post", (ev) => {
+    clearPlayerStatus(ev.id, true);
+    if (ev.team === core.Team.HUMAN) {
+      bindHumanSlots(ev.id);
+      if (gcfg.giveOnSpawn) {
+        const p = ev.player;
+        const heId = reze.entities.getWeaponIdByName("weapon_hegrenade") || CSW_HEGRENADE;
+        const flId = reze.entities.getWeaponIdByName("weapon_flashbang") || CSW_FLASHBANG;
+        p.giveItem("weapon_hegrenade", reze.GiveType.Append);
+        p.setBpAmmo(heId, 1);
+        p.giveItem("weapon_flashbang", reze.GiveType.Append);
+        p.setBpAmmo(flId, 1);
+      }
+    } else if (ev.team === core.Team.ZOMBIE && gcfg.zombieFreeJumpBomb) {
+      grantZombieJumpBomb(ev.id, false);
+    }
+  });
+
+  core.on("humanize_post", (ev) => {
+    clearPlayerStatus(ev.id, true);
+    bindHumanSlots(ev.id);
+  });
+
+  core.on("infect_post", (ev) => {
+    clearPlayerStatus(ev.victim, true);
+    if (gcfg.zombieFreeJumpBomb) {
+      grantZombieJumpBomb(ev.victim, true);
+    }
+  });
+
+  core.on("modifier_expired", (ev) => {
+    if (ev.sourceKey === MOD_FROST && playerFrozen[ev.id]) {
+      playerFrozen[ev.id] = 0;
+      const p = reze.players.byId(ev.id);
+      if (p && p.connected) {
+        p.setRendering(0, { r: 255, g: 255, b: 255 }, RENDER_NORMAL, 255);
+      }
+    }
+  });
+
+  // 1Hz Burn DoT + Flare illumination refresh
+  core.on("tick_1hz", (ev) => {
+    const now = ev.gameTime ?? reze.server.gameTime;
+
+    for (let id = 1; id <= 32; id++) {
+      if (burnTicksLeft[id] <= 0) continue;
+      const p = reze.players.byId(id);
+      if (!p || !p.alive || !core.isZombie(id)) {
+        burnTicksLeft[id] = 0;
+        continue;
+      }
+
+      burnTicksLeft[id] -= 1;
+      const newHp = p.health - gcfg.napalmDps;
+      if (newHp > 1.0) {
+        p.health = newHp;
+      } else {
+        reze.server.radiusDamage(p.origin, 0, burnAttacker[id], gcfg.napalmDps + 10, 16, DMG_BURN);
+      }
+      if (sprFire > 0) {
+        const pos = p.origin;
+        reze.fx.tempSprite({ x: pos.x, y: pos.y, z: pos.z + 18 }, sprFire, 8, 190);
+      }
+    }
+
+    for (let i = activeFlares.length - 1; i >= 0; i--) {
+      if (now >= activeFlares[i].expireAt) {
+        activeFlares.splice(i, 1);
+      } else {
+        reze.fx.dlight(activeFlares[i].origin, gcfg.flareRadius, { r: 210, g: 245, b: 255 }, 14, 5);
+      }
+    }
+  });
+}

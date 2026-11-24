@@ -1,0 +1,737 @@
+/**
+ * ReZE Native v2 — Extra Items Shop, Active Skills & Unified `M` Main Menu (`modules/shop.js`)
+ *
+ * 100% parity with `src/modules/reze_shop.sma`:
+ *  - Unified `M` Main Menu (`reze_menu`, `/ze`, `/menu`, `/main`) showing Level, XP & Ammo Points
+ *    with dynamic "Buy Guns" availability, Extra Items, Active Skills, Classes, Unstuck, HUD & Admin
+ *  - Modular Extra Items & Active Skills registry with cascading JSON overrides (`items.json`)
+ *  - Team/Role masks, cooldowns, per-player round/map caps, global round caps, atomic AP deduction
+ *  - Paginated GoldSrc menus via `player.showMenu(...)` + chat shortcuts (`/buy <key>`, `/skill`, `/<alias>`)
+ */
+import * as reze from "reze";
+import * as cfg from "../core/config.js";
+import * as core from "../core/engine.js";
+import * as classes from "./classes.js";
+import * as director from "./director.js";
+import * as econ from "./economy.js";
+
+const PAGE_SIZE = 7;
+
+let initialized = false;
+
+// Cached shop config
+let shopEnabled = true;
+let allowCountdown = true;
+let allowActive = true;
+
+// Registry
+const items = []; // normalized item/skill specs
+const byKey = new Map(); // lower key -> item
+const byAlias = new Map(); // lower alias -> item
+let overrides = {}; // lower key -> override object from items.json / core.json
+
+// Usage & cooldown tracking
+const nextUseTime = new Map(); // `${playerId}:${key}` -> gameTime
+const playerRoundBuys = new Map(); // `${playerId}:${key}` -> count
+const playerMapBuys = new Map(); // `${playerId}:${key}` -> count
+const globalRoundBuys = new Map(); // key -> count
+
+// Optional providers wired by Phase B2 modules (`weapons.js`, `hud.js`, `admin.js`)
+let canChooseGunsProvider = null;
+let adminCheckerProvider = null;
+const menuActionHandlers = new Map(); // actionKey -> (playerId) => void
+
+function stripQuotes(s) {
+  const t = (s || "").trim();
+  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
+    return t.slice(1, -1).trim();
+  }
+  return t;
+}
+
+function loadShopConfigAndOverrides() {
+  shopEnabled = Boolean(cfg.get("shop.enabled", true));
+  allowCountdown = Boolean(cfg.get("shop.allow_during_countdown", true));
+  allowActive = Boolean(cfg.get("shop.allow_during_active", true));
+
+  overrides = {};
+  const ingest = (container) => {
+    if (!container || typeof container !== "object") return;
+    const src =
+      container.overrides && typeof container.overrides === "object"
+        ? container.overrides
+        : container.items && typeof container.items === "object"
+        ? container.items
+        : container;
+    for (const [k, v] of Object.entries(src)) {
+      if (v && typeof v === "object") {
+        overrides[k.toLowerCase()] = { ...(overrides[k.toLowerCase()] || {}), ...v };
+      }
+    }
+  };
+
+  ingest(cfg.getDomain("items"));
+  ingest(cfg.get("shop.items", null));
+  ingest(cfg.get("shop.overrides", null));
+  ingest(cfg.get("items", null));
+
+  for (const item of items) {
+    applyOverrideToItem(item);
+  }
+  rebuildAliasIndex();
+}
+
+function applyOverrideToItem(item) {
+  item.name = item.defName;
+  item.desc = item.defDesc;
+  item.cost = item.defCost;
+  item.cooldown = item.defCooldown;
+  item.limitPerRound = item.defLimitPerRound;
+  item.limitPerMap = item.defLimitPerMap;
+  item.limitGlobalRound = item.defLimitGlobalRound;
+  item.enabled = item.defEnabled;
+  item.aliases = [...item.defAliases];
+
+  const ov = overrides[item.key];
+  if (!ov) return;
+
+  if (typeof ov.name === "string" && ov.name) item.name = ov.name;
+  if (typeof ov.desc === "string") item.desc = ov.desc;
+  if (typeof ov.cost === "number") item.cost = Math.max(0, Math.floor(ov.cost));
+  if (typeof ov.cooldown === "number") item.cooldown = Math.max(0, ov.cooldown);
+  if (typeof ov.limit_per_round === "number") item.limitPerRound = Math.max(0, Math.floor(ov.limit_per_round));
+  if (typeof ov.limit_per_map === "number") item.limitPerMap = Math.max(0, Math.floor(ov.limit_per_map));
+  if (typeof ov.limit_global_round === "number") item.limitGlobalRound = Math.max(0, Math.floor(ov.limit_global_round));
+  if (typeof ov.enabled === "boolean") item.enabled = ov.enabled;
+  if (typeof ov.alias === "string" && ov.alias.trim()) {
+    const a = ov.alias.trim().toLowerCase().replace(/^[/!]/, "");
+    if (a && !item.aliases.includes(a)) item.aliases.push(a);
+  }
+}
+
+function rebuildAliasIndex() {
+  byAlias.clear();
+  for (const item of items) {
+    for (const alias of item.aliases) {
+      byAlias.set(alias.toLowerCase(), item);
+    }
+  }
+}
+
+function normalizeTeamMask(team) {
+  if (!team || team === "all" || team === "any") return "all";
+  const t = String(team).toLowerCase();
+  if (t === "human" || t === "humans") return "human";
+  if (t === "zombie" || t === "zombies" || t === "any_zombie") return "zombie";
+  if (t === "boss") return "boss";
+  if (t === "first_zombie") return "first_zombie";
+  return "all";
+}
+
+function playerMatchesTeam(id, teamMask) {
+  if (teamMask === "all") return true;
+  if (teamMask === "human") return core.isHuman(id);
+  if (teamMask === "zombie") return core.isZombie(id);
+  if (teamMask === "boss") return core.isBoss(id);
+  if (teamMask === "first_zombie") return core.isFirstZombie(id);
+  return false;
+}
+
+function isPlayerAdmin(id) {
+  if (adminCheckerProvider) {
+    return Boolean(adminCheckerProvider(id));
+  }
+  const p = reze.players.byId(id);
+  if (!p || !p.connected || p.bot) return false;
+  const steamIds = cfg.get("admin.steamids", []);
+  if (Array.isArray(steamIds) && steamIds.includes(p.authId)) {
+    return true;
+  }
+  return false;
+}
+
+function findItemByKeyOrAlias(query) {
+  const q = String(query || "").trim().toLowerCase().replace(/^[/!]/, "");
+  if (!q) return null;
+  return byKey.get(q) || byAlias.get(q) || null;
+}
+
+function getCooldownLeft(playerId, key) {
+  const until = nextUseTime.get(`${playerId}:${key}`) || 0;
+  return Math.max(0, until - reze.server.gameTime);
+}
+
+function canChooseGuns(id) {
+  const p = reze.players.byId(id);
+  if (!p || !p.alive || !core.isHuman(id)) return false;
+  if (canChooseGunsProvider) {
+    return Boolean(canChooseGunsProvider(id));
+  }
+  return false;
+}
+
+function showPaginatedMenu(player, title, entries, onPick, page = 0) {
+  const totalPages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
+  const curPage = Math.max(0, Math.min(totalPages - 1, page));
+  const start = curPage * PAGE_SIZE;
+  const slice = entries.slice(start, start + PAGE_SIZE);
+
+  const menuItems = slice.map((e) => ({
+    id: e.id,
+    label: e.label,
+    enabled: e.enabled !== false,
+  }));
+
+  if (curPage > 0) {
+    menuItems.push({ id: "__prev__", label: "\\yPrevious Page", enabled: true });
+  }
+  if (curPage < totalPages - 1) {
+    menuItems.push({ id: "__next__", label: "\\yNext Page", enabled: true });
+  }
+
+  const pageSuffix = totalPages > 1 ? ` \\d(${curPage + 1}/${totalPages})` : "";
+  player.showMenu(
+    {
+      title: `${title}${pageSuffix}`,
+      items: menuItems,
+      exitOption: true,
+    },
+    (_idx, itemId) => {
+      if (itemId === "__prev__") {
+        showPaginatedMenu(player, title, entries, onPick, curPage - 1);
+      } else if (itemId === "__next__") {
+        showPaginatedMenu(player, title, entries, onPick, curPage + 1);
+      } else if (itemId) {
+        onPick(itemId);
+      }
+    }
+  );
+}
+
+// ============================================================================
+// Purchase / Activation Engine
+// ============================================================================
+
+export function buyItem(playerId, keyOrItem, free = false) {
+  const p = reze.players.byId(playerId);
+  if (!p || !p.connected) return false;
+
+  const item = typeof keyOrItem === "string" ? findItemByKeyOrAlias(keyOrItem) : keyOrItem;
+  if (!item || !item.enabled) {
+    p.chat("^4[ReZE]^1 That item is currently unavailable.");
+    return false;
+  }
+
+  if (!shopEnabled) {
+    p.chat("^4[ReZE]^1 The shop is currently disabled.");
+    return false;
+  }
+
+  const state = core.getState();
+  if (state === core.State.COUNTDOWN && !allowCountdown) {
+    p.chat("^4[ReZE]^1 Shop purchases are disabled during countdown.");
+    return false;
+  }
+  if (state === core.State.ACTIVE && !allowActive) {
+    p.chat("^4[ReZE]^1 Shop purchases are disabled during active round.");
+    return false;
+  }
+  if (state === core.State.ROUND_END || state === core.State.WAITING) {
+    p.chat("^4[ReZE]^1 Shop is unavailable right now.");
+    return false;
+  }
+
+  if (!p.alive) {
+    p.chat("^4[ReZE]^1 You must be alive to use shop items or skills.");
+    return false;
+  }
+
+  if (!playerMatchesTeam(playerId, item.team)) {
+    p.chat(`^4[ReZE]^1 ^3${item.name}^1 is not available for your team.`);
+    return false;
+  }
+
+  if (item.adminOnly && !isPlayerAdmin(playerId)) {
+    p.chat(`^4[ReZE]^1 ^3${item.name}^1 requires VIP/Admin access.`);
+    return false;
+  }
+
+  const gKey = item.key;
+  const pKey = `${playerId}:${gKey}`;
+
+  if (item.limitGlobalRound > 0 && (globalRoundBuys.get(gKey) || 0) >= item.limitGlobalRound) {
+    p.chat(`^4[ReZE]^1 ^3${item.name}^1 is sold out for this round.`);
+    return false;
+  }
+  if (item.limitPerRound > 0 && (playerRoundBuys.get(pKey) || 0) >= item.limitPerRound) {
+    p.chat(`^4[ReZE]^1 You reached the per-round limit for ^3${item.name}^1.`);
+    return false;
+  }
+  if (item.limitPerMap > 0 && (playerMapBuys.get(pKey) || 0) >= item.limitPerMap) {
+    p.chat(`^4[ReZE]^1 You reached the per-map limit for ^3${item.name}^1.`);
+    return false;
+  }
+
+  const cdLeft = getCooldownLeft(playerId, gKey);
+  if (cdLeft > 0) {
+    p.chat(`^4[ReZE]^1 ^3${item.name}^1 is on cooldown (^3${Math.ceil(cdLeft)}s^1 remaining).`);
+    return false;
+  }
+
+  const preEv = {
+    playerId,
+    item,
+    key: item.key,
+    cost: free ? 0 : item.cost,
+    cancelled: false,
+    cancel() {
+      this.cancelled = true;
+    },
+  };
+
+  if (typeof item.canBuy === "function" && item.canBuy(playerId, preEv) === false) {
+    return false;
+  }
+  core.emit("shop_buy_pre", preEv);
+  if (preEv.cancelled) {
+    return false;
+  }
+
+  const finalCost = Math.max(0, Math.floor(preEv.cost));
+  if (finalCost > 0 && !econ.canAfford(playerId, finalCost)) {
+    p.chat(
+      `^4[ReZE]^1 Not enough ^3${econ.getCurrencyName()}^1 (need ^3${finalCost}^1, have ^4${econ.getCredits(playerId)}^1).`
+    );
+    return false;
+  }
+
+  if (finalCost > 0 && !econ.takeCredits(playerId, finalCost, `shop:${item.key}`)) {
+    return false;
+  }
+
+  if (item.cooldown > 0) {
+    nextUseTime.set(pKey, reze.server.gameTime + item.cooldown);
+  }
+  playerRoundBuys.set(pKey, (playerRoundBuys.get(pKey) || 0) + 1);
+  playerMapBuys.set(pKey, (playerMapBuys.get(pKey) || 0) + 1);
+  globalRoundBuys.set(gKey, (globalRoundBuys.get(gKey) || 0) + 1);
+
+  if (typeof item.onBuy === "function") {
+    item.onBuy(playerId, finalCost);
+  }
+  core.emit("shop_buy_post", { playerId, item, key: item.key, cost: finalCost });
+  return true;
+}
+
+// ============================================================================
+// Public Registry & Menu Exports
+// ============================================================================
+
+export function registerItem(spec) {
+  if (!spec || !spec.key) {
+    throw new Error("shop.registerItem requires a non-empty `key`");
+  }
+  const key = String(spec.key).trim().toLowerCase();
+  const defAliases = [];
+  if (typeof spec.alias === "string" && spec.alias.trim()) {
+    defAliases.push(spec.alias.trim().toLowerCase().replace(/^[/!]/, ""));
+  }
+  if (Array.isArray(spec.aliases)) {
+    for (const a of spec.aliases) {
+      const clean = String(a).trim().toLowerCase().replace(/^[/!]/, "");
+      if (clean && !defAliases.includes(clean)) defAliases.push(clean);
+    }
+  }
+
+  const entry = {
+    key,
+    category: spec.category === "skill" ? "skill" : String(spec.category || "item"),
+    team: normalizeTeamMask(spec.team),
+    adminOnly: Boolean(spec.adminOnly),
+    defName: String(spec.name || key),
+    defDesc: String(spec.desc || ""),
+    defCost: Math.max(0, Math.floor(Number(spec.cost ?? 0))),
+    defCooldown: Math.max(0, Number(spec.cooldown ?? 0)),
+    defLimitPerRound: Math.max(0, Math.floor(Number(spec.limitPerRound ?? spec.limit_per_round ?? 0))),
+    defLimitPerMap: Math.max(0, Math.floor(Number(spec.limitPerMap ?? spec.limit_per_map ?? 0))),
+    defLimitGlobalRound: Math.max(0, Math.floor(Number(spec.limitGlobalRound ?? spec.limit_global_round ?? 0))),
+    defEnabled: spec.enabled !== false,
+    defAliases,
+    canBuy: typeof spec.canBuy === "function" ? spec.canBuy : null,
+    onBuy: typeof spec.onBuy === "function" ? spec.onBuy : null,
+    // Effective values (populated by applyOverrideToItem)
+    name: "",
+    desc: "",
+    cost: 0,
+    cooldown: 0,
+    limitPerRound: 0,
+    limitPerMap: 0,
+    limitGlobalRound: 0,
+    enabled: true,
+    aliases: [],
+  };
+
+  applyOverrideToItem(entry);
+
+  const existing = byKey.get(key);
+  if (existing) {
+    const idx = items.indexOf(existing);
+    if (idx !== -1) items[idx] = entry;
+  } else {
+    items.push(entry);
+  }
+  byKey.set(key, entry);
+  rebuildAliasIndex();
+  return entry;
+}
+
+export function registerSkill(spec) {
+  return registerItem({ ...spec, category: "skill" });
+}
+
+export function getItems() {
+  return items.filter((i) => i.category !== "skill");
+}
+
+export function getSkills() {
+  return items.filter((i) => i.category === "skill");
+}
+
+export function setCanChooseGunsProvider(fn) {
+  canChooseGunsProvider = typeof fn === "function" ? fn : null;
+}
+
+export function setAdminChecker(fn) {
+  adminCheckerProvider = typeof fn === "function" ? fn : null;
+}
+
+export function registerMainMenuAction(actionKey, handler) {
+  menuActionHandlers.set(String(actionKey), handler);
+}
+
+export function openMainMenu(id) {
+  const p = reze.players.byId(id);
+  if (!p || !p.connected || p.bot) return false;
+
+  const currency = econ.getCurrencyName();
+  const balance = econ.getCredits(id);
+  const level = econ.getLevel(id);
+  const xp = econ.getXp(id);
+  const nextXp = econ.getNextLevelXp(id);
+
+  const title = `\\yReZE Main Menu\n\\wLevel \\y${level} \\d(XP: ${xp}/${nextXp}) \\w| \\y${balance} ${currency}`;
+
+  let gunsLabel = "\\wBuy Guns";
+  let gunsEnabled = false;
+  if (!p.alive) {
+    gunsLabel = "Buy Guns \\d(Dead)";
+  } else if (!core.isHuman(id)) {
+    gunsLabel = "Buy Guns \\d(Humans Only)";
+  } else if (canChooseGuns(id)) {
+    gunsLabel = "\\wBuy Guns";
+    gunsEnabled = true;
+  } else {
+    gunsLabel = "Buy Guns \\d(Already Chosen)";
+  }
+
+  const menuItems = [
+    { id: "guns", label: gunsLabel, enabled: gunsEnabled },
+    { id: "shop", label: "\\wExtra Items", enabled: true },
+    { id: "skills", label: "\\wActive Skills", enabled: true },
+    { id: "zclass", label: "\\wZombie Class", enabled: true },
+    { id: "hclass", label: "\\wHuman Class", enabled: true },
+    { id: "unstuck", label: "\\wUnstuck", enabled: true },
+    { id: "hud", label: "\\wHUD Settings", enabled: true },
+  ];
+
+  if (isPlayerAdmin(id)) {
+    menuItems.push({ id: "admin", label: "\\yAdmin Menu", enabled: true });
+  }
+
+  p.showMenu(
+    {
+      title,
+      items: menuItems,
+      exitOption: true,
+    },
+    (_idx, action) => {
+      switch (action) {
+        case "guns":
+          if (canChooseGuns(id)) {
+            const fn = menuActionHandlers.get("guns");
+            if (fn) fn(id);
+            else core.emit("open_guns_menu", { playerId: id });
+          }
+          break;
+        case "shop":
+          openShopMenu(id);
+          break;
+        case "skills":
+          openSkillsMenu(id);
+          break;
+        case "zclass":
+          classes.openClassMenu(id, core.Team.ZOMBIE);
+          break;
+        case "hclass":
+          classes.openClassMenu(id, core.Team.HUMAN);
+          break;
+        case "unstuck":
+          director.tryUnstuck(id);
+          break;
+        case "hud": {
+          const fn = menuActionHandlers.get("hud");
+          if (fn) fn(id);
+          else core.emit("open_hud_menu", { playerId: id });
+          break;
+        }
+        case "admin": {
+          const fn = menuActionHandlers.get("admin");
+          if (fn) fn(id);
+          else core.emit("open_admin_menu", { playerId: id });
+          break;
+        }
+      }
+    }
+  );
+  return true;
+}
+
+export function openShopMenu(id, page = 0) {
+  return openCatalogMenu(id, false, page);
+}
+
+export function openSkillsMenu(id, page = 0) {
+  return openCatalogMenu(id, true, page);
+}
+
+function openCatalogMenu(id, skillsOnly, page = 0) {
+  const p = reze.players.byId(id);
+  if (!p || !p.connected || p.bot) return false;
+
+  if (!shopEnabled) {
+    p.chat("^4[ReZE]^1 The shop is currently disabled.");
+    return false;
+  }
+  if (!p.alive) {
+    p.chat("^4[ReZE]^1 You must be alive to open the shop.");
+    return false;
+  }
+
+  const currency = econ.getCurrencyName();
+  const balance = econ.getCredits(id);
+  const pool = items.filter((item) => {
+    if (!item.enabled) return false;
+    if (skillsOnly && item.category !== "skill") return false;
+    if (!skillsOnly && item.category === "skill") return false;
+    return playerMatchesTeam(id, item.team);
+  });
+
+  if (pool.length === 0) {
+    p.chat(
+      skillsOnly
+        ? "^4[ReZE]^1 No active skills available for your team."
+        : "^4[ReZE]^1 No shop items available for your team."
+    );
+    return false;
+  }
+
+  const entries = pool.map((item) => {
+    const pKey = `${id}:${item.key}`;
+    const cd = getCooldownLeft(id, item.key);
+    let status = "";
+    let available = true;
+
+    if (item.adminOnly && !isPlayerAdmin(id)) {
+      status = "\\r[VIP]";
+      available = false;
+    } else if (item.limitGlobalRound > 0 && (globalRoundBuys.get(item.key) || 0) >= item.limitGlobalRound) {
+      status = "\\d[SOLD OUT]";
+      available = false;
+    } else if (item.limitPerRound > 0 && (playerRoundBuys.get(pKey) || 0) >= item.limitPerRound) {
+      status = "\\d[ROUND MAX]";
+      available = false;
+    } else if (item.limitPerMap > 0 && (playerMapBuys.get(pKey) || 0) >= item.limitPerMap) {
+      status = "\\d[MAP MAX]";
+      available = false;
+    } else if (cd > 0) {
+      status = `\\r[${Math.ceil(cd)}s]`;
+      available = false;
+    } else if (item.cost > 0 && balance < item.cost) {
+      status = `\\r[${item.cost} ${currency}]`;
+      available = false;
+    } else if (item.cost > 0) {
+      status = `\\y[${item.cost} ${currency}]`;
+    } else {
+      status = "\\y[FREE]";
+    }
+
+    const prefix = available ? "\\w" : "\\d";
+    const descPart = item.desc ? ` \\d- ${item.desc}` : "";
+    return {
+      id: item.key,
+      label: `${prefix}${item.name} ${status}${descPart}`,
+      enabled: available,
+    };
+  });
+
+  const title = skillsOnly
+    ? `\\yReZE Active Skills \\w| \\y${balance} ${currency}`
+    : `\\yReZE Shop \\w| \\y${balance} ${currency}`;
+
+  showPaginatedMenu(
+    p,
+    title,
+    entries,
+    (pickedKey) => {
+      buyItem(id, pickedKey, false);
+    },
+    page
+  );
+  return true;
+}
+
+function activateQuickSkill(id) {
+  const p = reze.players.byId(id);
+  if (!p || !p.alive) {
+    if (p) p.chat("^4[ReZE]^1 You must be alive to use active skills.");
+    return;
+  }
+
+  const eligible = items.filter(
+    (item) => item.enabled && item.category === "skill" && playerMatchesTeam(id, item.team)
+  );
+  if (eligible.length === 0) {
+    p.chat("^4[ReZE]^1 No active skills available for your team.");
+  } else if (eligible.length === 1) {
+    buyItem(id, eligible[0], false);
+  } else {
+    openSkillsMenu(id);
+  }
+}
+
+export function initShop() {
+  if (initialized) return;
+  initialized = true;
+
+  loadShopConfigAndOverrides();
+
+  cfg.onReload(() => {
+    loadShopConfigAndOverrides();
+  });
+
+  core.on("round_start", () => {
+    playerRoundBuys.clear();
+    globalRoundBuys.clear();
+  });
+
+  // Wire M (`chooseteam`) / `open_main_menu` events emitted by Core
+  if (typeof core.setOpenMainMenuHandler === "function") {
+    core.setOpenMainMenuHandler((id) => openMainMenu(id));
+  }
+  core.on("open_main_menu", (ev) => {
+    openMainMenu(ev.id ?? ev.playerId ?? 0);
+  });
+
+  reze.on("player_disconnect", (ev) => {
+    const prefix = `${ev.playerId}:`;
+    for (const k of nextUseTime.keys()) {
+      if (k.startsWith(prefix)) nextUseTime.delete(k);
+    }
+    for (const k of playerRoundBuys.keys()) {
+      if (k.startsWith(prefix)) playerRoundBuys.delete(k);
+    }
+    for (const k of playerMapBuys.keys()) {
+      if (k.startsWith(prefix)) playerMapBuys.delete(k);
+    }
+  });
+
+  reze.on("client_command", (ev) => {
+    const cmd = (ev.command || "").toLowerCase();
+    const pid = ev.player.id;
+
+    if (cmd === "reze_menu") {
+      openMainMenu(pid);
+      ev.cancel();
+      return;
+    }
+    if (cmd === "reze_shop") {
+      openShopMenu(pid);
+      ev.cancel();
+      return;
+    }
+    if (cmd === "reze_skills") {
+      openSkillsMenu(pid);
+      ev.cancel();
+      return;
+    }
+    if (cmd === "reze_skill") {
+      activateQuickSkill(pid);
+      ev.cancel();
+      return;
+    }
+
+    if (cmd !== "say" && cmd !== "say_team") return;
+
+    const text = stripQuotes(ev.args || "");
+    if (!text.startsWith("/") && !text.startsWith("!")) return;
+
+    const body = text.slice(1).trim();
+    if (!body) return;
+
+    const spaceIdx = body.indexOf(" ");
+    const word = (spaceIdx === -1 ? body : body.slice(0, spaceIdx)).toLowerCase();
+    const arg = spaceIdx === -1 ? "" : body.slice(spaceIdx + 1).trim();
+
+    if (word === "ze" || word === "menu" || word === "main") {
+      openMainMenu(pid);
+      ev.cancel();
+      return;
+    }
+    if (word === "shop" || word === "zshop" || word === "items") {
+      openShopMenu(pid);
+      ev.cancel();
+      return;
+    }
+    if (word === "skills") {
+      openSkillsMenu(pid);
+      ev.cancel();
+      return;
+    }
+    if (word === "skill") {
+      if (arg) {
+        const found = findItemByKeyOrAlias(arg);
+        if (found) {
+          buyItem(pid, found, false);
+          ev.cancel();
+          return;
+        }
+      }
+      activateQuickSkill(pid);
+      ev.cancel();
+      return;
+    }
+    if (word === "buy") {
+      if (!arg) {
+        openShopMenu(pid);
+      } else {
+        const found = findItemByKeyOrAlias(arg);
+        if (found) {
+          buyItem(pid, found, false);
+        } else {
+          ev.player.chat(`^4[ReZE]^1 Unknown shop item: ^3${arg}^1. Type ^4/shop^1 to browse.`);
+        }
+      }
+      ev.cancel();
+      return;
+    }
+
+    // Direct chat alias shortcut (e.g. /armor, /jb, /madness, /leap)
+    if (!arg) {
+      const direct = findItemByKeyOrAlias(word);
+      if (direct) {
+        buyItem(pid, direct, false);
+        ev.cancel();
+      }
+    }
+  });
+}

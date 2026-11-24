@@ -31,6 +31,7 @@ LOG_DIR=""
 KEEP_LOGS=0
 VERBOSE=0
 SCENARIO_FILE=""
+METAMOD_REPLACE=0
 declare -a ADHOC_CMDS=()
 declare -a EXTRA_PLUGINS=()
 declare -a EXTRA_METAMOD=()
@@ -48,6 +49,7 @@ Options:
   --keep-logs          Keep temporary working directory even when test passes
   --load-plugin <spec> Temporarily load an extra AMXX plugin via plugins-reze-test.ini
   --load-metamod <so>  Temporarily load a Metamod plugin via +localinfo mm_pluginsfile
+  --metamod-replace    Use ONLY LOAD_METAMOD plugins (do not merge production plugins.ini)
   --cmd <command>      Add an ad-hoc console command (repeatable, when no scenario file is given)
   -v, --verbose        Print commands as they are sent and extra diagnostics
   -h, --help           Show this help message
@@ -58,6 +60,7 @@ Scenario Directives:
   PERFLOG_MAX_MS <float>
   LOAD_PLUGIN <plugin.amxx [debug]>
   LOAD_METAMOD <[linux] addons/.../plugin.so>
+  METAMOD_REPLACE                 Load ONLY LOAD_METAMOD plugins (standalone / zero AMXX)
   WAIT_FOR <ere_regex> [timeout_sec]
   SLEEP <seconds>
   CMD <console command>
@@ -80,9 +83,10 @@ while [[ $# -gt 0 ]]; do
         --perf-ms)     CLI_PERF_MS="$2"; shift 2 ;;
         --log-dir)     LOG_DIR="$2"; shift 2 ;;
         --keep-logs)   KEEP_LOGS=1; shift ;;
-        --load-plugin)  EXTRA_PLUGINS+=("$2"); shift 2 ;;
-        --load-metamod) EXTRA_METAMOD+=("$2"); shift 2 ;;
-        --cmd)          ADHOC_CMDS+=("$2"); shift 2 ;;
+        --load-plugin)     EXTRA_PLUGINS+=("$2"); shift 2 ;;
+        --load-metamod)    EXTRA_METAMOD+=("$2"); shift 2 ;;
+        --metamod-replace) METAMOD_REPLACE=1; shift ;;
+        --cmd)             ADHOC_CMDS+=("$2"); shift 2 ;;
         -v|--verbose)  VERBOSE=1; shift ;;
         -h|--help)     usage; exit 0 ;;
         -*)            echo "ERROR: Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -149,6 +153,7 @@ if [[ -n "$SCENARIO_FILE" ]]; then
             PERFLOG_MAX_MS)     SCENARIO_PERF_MS="$arg" ;;
             LOAD_PLUGIN)               EXTRA_PLUGINS+=("$arg") ;;
             LOAD_METAMOD)              EXTRA_METAMOD+=("$arg") ;;
+            METAMOD_REPLACE|ONLY_METAMOD) METAMOD_REPLACE=1 ;;
             WAIT_FOR|SLEEP|CMD)
                 ACTIONS+=("${directive}"$'\t'"${arg}")
                 if [[ "$directive" == "CMD" && "$arg" == "quit" ]]; then
@@ -265,12 +270,12 @@ if (( ${#EXTRA_PLUGINS[@]} > 0 )); then
 fi
 
 declare -a START_EXTRA_ARGS=()
-if (( ${#EXTRA_METAMOD[@]} > 0 )); then
+if (( ${#EXTRA_METAMOD[@]} > 0 || METAMOD_REPLACE == 1 )); then
     TEMP_METAMOD_REL="addons/metamod/plugins-reze-test-$$.ini"
     TEMP_METAMOD_INI="$ROOT_DIR/hlds/cstrike/$TEMP_METAMOD_REL"
     {
         echo "; Temporary Metamod plugins list managed by tests/run_server_test.sh (production plugins.ini untouched)"
-        if [[ -f "$METAMOD_DIR/plugins.ini" ]]; then
+        if [[ $METAMOD_REPLACE -eq 0 && -f "$METAMOD_DIR/plugins.ini" ]]; then
             cat "$METAMOD_DIR/plugins.ini"
             echo ""
         fi
@@ -282,13 +287,17 @@ if (( ${#EXTRA_METAMOD[@]} > 0 )); then
                 mm_line="linux $mm_spec"
                 mm_path="$mm_spec"
             fi
-            if [[ ! -f "$METAMOD_DIR/plugins.ini" ]] || ! grep -Fq "$mm_path" "$METAMOD_DIR/plugins.ini"; then
+            if [[ $METAMOD_REPLACE -eq 1 || ! -f "$METAMOD_DIR/plugins.ini" ]] || ! grep -Fq "$mm_path" "$METAMOD_DIR/plugins.ini"; then
                 echo "$mm_line"
             fi
         done
     } > "$TEMP_METAMOD_INI"
     START_EXTRA_ARGS+=(+localinfo mm_pluginsfile "$TEMP_METAMOD_REL")
-    echo "[harness] temporary metamod ini: $TEMP_METAMOD_REL (${#EXTRA_METAMOD[@]} extra plugin(s); production plugins.ini untouched)"
+    if [[ $METAMOD_REPLACE -eq 1 ]]; then
+        echo "[harness] standalone metamod ini: $TEMP_METAMOD_REL (${#EXTRA_METAMOD[@]} plugin(s); zero AMXX, production plugins.ini untouched)"
+    else
+        echo "[harness] temporary metamod ini: $TEMP_METAMOD_REL (${#EXTRA_METAMOD[@]} extra plugin(s); production plugins.ini untouched)"
+    fi
 fi
 
 START_EPOCH="$(date +%s)"
@@ -503,23 +512,27 @@ else
     check_fail "Unexpected server exit code rc=$SERVER_RC (elapsed=${ELAPSED}s)"
 fi
 
-# 2. Zero AMXX runtime errors
-RUNTIME_ERR_REGEX='Run time error|\[AMXX\] Run time error|Displaying debug trace|Load fails:|Plugin file open error|Invalid plugin|Native ".*" is not bound'
-err_file_lines="$(grep -cve '^[[:space:]]*$' "$AMXX_ERROR_DELTA" || true)"
-runtime_err_matches="$(grep -E "$RUNTIME_ERR_REGEX" "$AMXX_DELTA" "$STDOUT_CLEAN" 2>/dev/null || true)"
-
-if (( err_file_lines > 0 )) || [[ -n "$runtime_err_matches" ]]; then
-    check_fail "AMXX runtime/load errors detected (error_*.log lines=$err_file_lines)"
-    if (( err_file_lines > 0 )); then
-        echo "--- AMXX error_*.log delta ---" >&2
-        cat "$AMXX_ERROR_DELTA" >&2
-    fi
-    if [[ -n "$runtime_err_matches" ]]; then
-        echo "--- AMXX runtime/load error lines ---" >&2
-        echo "$runtime_err_matches" >&2
-    fi
+# 2. Zero AMXX runtime errors (skipped in standalone METAMOD_REPLACE mode)
+if [[ $METAMOD_REPLACE -eq 1 ]]; then
+    check_pass "Standalone native mode (AMXX error_*.log check skipped)"
 else
-    check_pass "Zero AMXX runtime errors (error_*.log delta empty, no runtime errors)"
+    RUNTIME_ERR_REGEX='Run time error|\[AMXX\] Run time error|Displaying debug trace|Load fails:|Plugin file open error|Invalid plugin|Native ".*" is not bound'
+    err_file_lines="$(grep -cve '^[[:space:]]*$' "$AMXX_ERROR_DELTA" || true)"
+    runtime_err_matches="$(grep -E "$RUNTIME_ERR_REGEX" "$AMXX_DELTA" "$STDOUT_CLEAN" 2>/dev/null || true)"
+
+    if (( err_file_lines > 0 )) || [[ -n "$runtime_err_matches" ]]; then
+        check_fail "AMXX runtime/load errors detected (error_*.log lines=$err_file_lines)"
+        if (( err_file_lines > 0 )); then
+            echo "--- AMXX error_*.log delta ---" >&2
+            cat "$AMXX_ERROR_DELTA" >&2
+        fi
+        if [[ -n "$runtime_err_matches" ]]; then
+            echo "--- AMXX runtime/load error lines ---" >&2
+            echo "$runtime_err_matches" >&2
+        fi
+    else
+        check_pass "Zero AMXX runtime errors (error_*.log delta empty, no runtime errors)"
+    fi
 fi
 
 # 3. Zero failed plugin / module loads
@@ -538,79 +551,85 @@ else
     check_pass "Zero failed plugin/module loads"
 fi
 
-# 4. Zero amx_perflog_ms spikes above threshold
-perf_raw="$(grep -hE 'performance issue\. Function .+ executed more than [0-9]+(\.[0-9]+)?ms' "$AMXX_DELTA" "$STDOUT_CLEAN" 2>/dev/null | sort -u || true)"
-declare -a PERF_VIOLATIONS=()
-declare -a PERF_WARNINGS=()
+# 4. Zero amx_perflog_ms spikes above threshold (skipped in standalone METAMOD_REPLACE mode)
+if [[ $METAMOD_REPLACE -eq 1 ]]; then
+    check_pass "Standalone native mode (AMXX perflog check skipped)"
+else
+    perf_raw="$(grep -hE 'performance issue\. Function .+ executed more than [0-9]+(\.[0-9]+)?ms' "$AMXX_DELTA" "$STDOUT_CLEAN" 2>/dev/null | sort -u || true)"
+    declare -a PERF_VIOLATIONS=()
+    declare -a PERF_WARNINGS=()
 
-if [[ -n "$perf_raw" ]]; then
-    while IFS= read -r pline; do
-        [[ -z "$pline" ]] && continue
-        allowed=0
-        for ap in "${ALLOW_PERFLOGS[@]}"; do
-            if printf '%s\n' "$pline" | grep -Eq -- "$ap"; then
-                allowed=1
-                break
+    if [[ -n "$perf_raw" ]]; then
+        while IFS= read -r pline; do
+            [[ -z "$pline" ]] && continue
+            allowed=0
+            for ap in "${ALLOW_PERFLOGS[@]}"; do
+                if printf '%s\n' "$pline" | grep -Eq -- "$ap"; then
+                    allowed=1
+                    break
+                fi
+            done
+            if [[ $allowed -eq 1 ]]; then
+                PERF_WARNINGS+=("[allowed] $pline")
+                continue
             fi
-        done
-        if [[ $allowed -eq 1 ]]; then
-            PERF_WARNINGS+=("[allowed] $pline")
-            continue
-        fi
-        ms_val="$(printf '%s\n' "$pline" | sed -nE 's/.*executed more than ([0-9]+(\.[0-9]+)?)ms.*/\1/p')"
-        if [[ "$EFFECTIVE_PERF_MS" == "0" || "$EFFECTIVE_PERF_MS" == "0.0" ]]; then
-            PERF_WARNINGS+=("$pline")
-        elif [[ -n "$ms_val" ]] && awk -v v="$ms_val" -v max="$EFFECTIVE_PERF_MS" 'BEGIN { exit !(v + 0 >= max + 0) }'; then
-            PERF_VIOLATIONS+=("$pline")
+            ms_val="$(printf '%s\n' "$pline" | sed -nE 's/.*executed more than ([0-9]+(\.[0-9]+)?)ms.*/\1/p')"
+            if [[ "$EFFECTIVE_PERF_MS" == "0" || "$EFFECTIVE_PERF_MS" == "0.0" ]]; then
+                PERF_WARNINGS+=("$pline")
+            elif [[ -n "$ms_val" ]] && awk -v v="$ms_val" -v max="$EFFECTIVE_PERF_MS" 'BEGIN { exit !(v + 0 >= max + 0) }'; then
+                PERF_VIOLATIONS+=("$pline")
+            else
+                PERF_WARNINGS+=("$pline")
+            fi
+        done <<< "$perf_raw"
+    fi
+
+    if (( ${#PERF_WARNINGS[@]} > 0 )); then
+        echo "[INFO] Perflog notes (below threshold or allowlisted):"
+        printf '  %s\n' "${PERF_WARNINGS[@]}"
+    fi
+
+    if (( ${#PERF_VIOLATIONS[@]} > 0 )); then
+        check_fail "${#PERF_VIOLATIONS[@]} amx_perflog_ms spike(s) >= ${EFFECTIVE_PERF_MS}ms"
+        echo "--- Slow AMXX functions ---" >&2
+        printf '  %s\n' "${PERF_VIOLATIONS[@]}" >&2
+    else
+        check_pass "Zero amx_perflog_ms spikes >= ${EFFECTIVE_PERF_MS}ms"
+    fi
+fi
+
+# 5. [REZE_TEST] markers (AMXX self-test; skipped when standalone unless explicitly required)
+if [[ $METAMOD_REPLACE -eq 0 || $REQUIRE_PASS_COUNT -gt 0 || ${#EXPECT_PASSES[@]} -gt 0 ]]; then
+    reze_fail_lines="$(grep -E '\[REZE_TEST\] FAIL:' "$STDOUT_CLEAN" "$AMXX_DELTA" 2>/dev/null || true)"
+    reze_pass_lines="$(grep -E '\[REZE_TEST\] PASS:' "$STDOUT_CLEAN" "$AMXX_DELTA" 2>/dev/null || true)"
+    reze_pass_count=0
+    if [[ -n "$reze_pass_lines" ]]; then
+        reze_pass_count="$(printf '%s\n' "$reze_pass_lines" | wc -l)"
+    fi
+
+    if [[ -n "$reze_fail_lines" ]]; then
+        check_fail "[REZE_TEST] FAIL marker(s) reported"
+        printf '%s\n' "$reze_fail_lines" >&2
+    else
+        check_pass "Zero [REZE_TEST] FAIL markers (PASS count=$reze_pass_count)"
+    fi
+
+    if (( REQUIRE_PASS_COUNT > 0 )); then
+        if (( reze_pass_count >= REQUIRE_PASS_COUNT )); then
+            check_pass "REQUIRE_PASS_COUNT met ($reze_pass_count >= $REQUIRE_PASS_COUNT)"
         else
-            PERF_WARNINGS+=("$pline")
+            check_fail "REQUIRE_PASS_COUNT not met ($reze_pass_count < $REQUIRE_PASS_COUNT)"
         fi
-    done <<< "$perf_raw"
-fi
-
-if (( ${#PERF_WARNINGS[@]} > 0 )); then
-    echo "[INFO] Perflog notes (below threshold or allowlisted):"
-    printf '  %s\n' "${PERF_WARNINGS[@]}"
-fi
-
-if (( ${#PERF_VIOLATIONS[@]} > 0 )); then
-    check_fail "${#PERF_VIOLATIONS[@]} amx_perflog_ms spike(s) >= ${EFFECTIVE_PERF_MS}ms"
-    echo "--- Slow AMXX functions ---" >&2
-    printf '  %s\n' "${PERF_VIOLATIONS[@]}" >&2
-else
-    check_pass "Zero amx_perflog_ms spikes >= ${EFFECTIVE_PERF_MS}ms"
-fi
-
-# 5. [REZE_TEST] markers
-reze_fail_lines="$(grep -E '\[REZE_TEST\] FAIL:' "$STDOUT_CLEAN" "$AMXX_DELTA" 2>/dev/null || true)"
-reze_pass_lines="$(grep -E '\[REZE_TEST\] PASS:' "$STDOUT_CLEAN" "$AMXX_DELTA" 2>/dev/null || true)"
-reze_pass_count=0
-if [[ -n "$reze_pass_lines" ]]; then
-    reze_pass_count="$(printf '%s\n' "$reze_pass_lines" | wc -l)"
-fi
-
-if [[ -n "$reze_fail_lines" ]]; then
-    check_fail "[REZE_TEST] FAIL marker(s) reported"
-    printf '%s\n' "$reze_fail_lines" >&2
-else
-    check_pass "Zero [REZE_TEST] FAIL markers (PASS count=$reze_pass_count)"
-fi
-
-if (( REQUIRE_PASS_COUNT > 0 )); then
-    if (( reze_pass_count >= REQUIRE_PASS_COUNT )); then
-        check_pass "REQUIRE_PASS_COUNT met ($reze_pass_count >= $REQUIRE_PASS_COUNT)"
-    else
-        check_fail "REQUIRE_PASS_COUNT not met ($reze_pass_count < $REQUIRE_PASS_COUNT)"
     fi
-fi
 
-for ep in "${EXPECT_PASSES[@]}"; do
-    if printf '%s\n' "$reze_pass_lines" | grep -Eq -- "\[REZE_TEST\] PASS:.*$ep"; then
-        check_pass "EXPECT_PASS /$ep/"
-    else
-        check_fail "Missing EXPECT_PASS /[REZE_TEST] PASS:.*$ep/"
-    fi
-done
+    for ep in "${EXPECT_PASSES[@]}"; do
+        if printf '%s\n' "$reze_pass_lines" | grep -Eq -- "\[REZE_TEST\] PASS:.*$ep"; then
+            check_pass "EXPECT_PASS /$ep/"
+        else
+            check_fail "Missing EXPECT_PASS /[REZE_TEST] PASS:.*$ep/"
+        fi
+    done
+fi
 
 # 5b. [REZE_NATIVE_TEST] & [ReZE-JS ERROR] markers
 native_fail_lines="$(grep -E '\[REZE_NATIVE_TEST\] FAIL:' "$STDOUT_CLEAN" 2>/dev/null || true)"

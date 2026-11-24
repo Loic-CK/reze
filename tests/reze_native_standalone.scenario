@@ -1,0 +1,73 @@
+# ReZE Native v2 — 100% Standalone Parity Verification Scenario (de_dust2)
+# Runs ONLY reze_mm_i386.so + yapb.so (ZERO AMX Mod X, ZERO .amxx plugins!) via
+# METAMOD_REPLACE +localinfo mm_pluginsfile (production metamod/plugins.ini untouched).
+
+MAP de_dust2
+TIMEOUT 100
+METAMOD_REPLACE
+LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+LOAD_METAMOD addons/yapb/bin/yapb.so
+
+# Wait for ReHLDS + ReZE Native boot (server.cfg executes `log on`)
+WAIT_FOR Log file started 25
+SLEEP 1
+
+# Verify ONLY ReZE Native + YaPB are loaded (zero AMXX!)
+CMD meta list
+SLEEP 1
+
+# Spawn 4 YaPB bots and allow full WAITING -> WARMUP (10s) -> COUNTDOWN (15s, 15->10 hold) -> ACTIVE progression
+CMD yb add
+SLEEP 1
+CMD yb add
+SLEEP 1
+CMD yb add
+SLEEP 1
+CMD yb add
+WAIT_FOR entered the game 20
+SLEEP 28
+
+# Inspect ReZE Native standalone engine status, config hot-reload, and entity dump
+CMD reze_status
+SLEEP 1
+CMD reze_reload
+SLEEP 1
+CMD reze_entdump
+SLEEP 1
+
+# Run Phase A + Full Standalone Parity self-test suites
+CMD reze_native_selftest
+WAIT_FOR \[REZE_NATIVE_TEST\] PASS:.*async_timer 12
+SLEEP 1
+CMD reze_standalone_selftest
+SLEEP 3
+
+# Verify live mid-round QuickJS-ng atomic hot-reload
+CMD reze_js_reload
+SLEEP 1
+CMD reze_native_status
+SLEEP 1
+CMD status
+SLEEP 1
+CMD quit
+
+# Standalone Metamod isolation assertions (ZERO AMXX!)
+EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
+EXPECT ReZE Native[[:space:]]+RUN
+EXPECT YaPB[[:space:]]+RUN
+EXPECT 2 plugins, 2 running
+EXPECT_NOT AMX Mod X[[:space:]]+RUN
+EXPECT map[[:space:]]*:[[:space:]]*de_dust2
+
+# Bot join & standalone gameplay assertions
+EXPECT players :[[:space:]]+4 active
+EXPECT #[[:space:]]*[0-9]+ ".*" [0-9]+ BOT
+
+# Full standalone parity self-test assertions
+REQUIRE_NATIVE_PASS_COUNT 20
+EXPECT_NATIVE_PASS es2023_and_vec
+EXPECT_NATIVE_PASS server_and_cvars
+EXPECT_NATIVE_PASS bsp_entity_graph
+EXPECT_NATIVE_PASS players_query
+EXPECT_NATIVE_PASS hide_toggle
+EXPECT_NATIVE_PASS async_timer

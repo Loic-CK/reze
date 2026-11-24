@@ -1,0 +1,85 @@
+# ReZE Native v2 — 100% Standalone Verification Scenario (ze_jurassicpark4)
+# Runs ONLY reze_mm_i386.so + yapb.so (ZERO AMX Mod X, ZERO .amxx plugins!) via
+# METAMOD_REPLACE +localinfo mm_pluginsfile on ze_jurassicpark4.
+
+MAP ze_jurassicpark4
+TIMEOUT 100
+METAMOD_REPLACE
+LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+LOAD_METAMOD addons/yapb/bin/yapb.so
+
+# Wait for ReHLDS + ReZE Native boot on ze_jurassicpark4
+WAIT_FOR Log file started 25
+SLEEP 1
+
+# Verify ONLY ReZE Native + YaPB are loaded (zero AMXX!)
+CMD meta list
+SLEEP 1
+
+# Verify auto-join & manual fast-bhop movement cvars set by ReZE Native
+CMD mp_auto_join_team
+CMD humans_join_team
+CMD sv_airaccelerate
+CMD sv_autobunnyhopping
+CMD sv_enablebunnyhopping
+CMD sv_maxspeed
+SLEEP 1
+
+# Dump native BSP v30 entities on ze_jurassicpark4 (17+ ZE entities)
+CMD reze_bsp_dump
+SLEEP 1
+
+# Spawn 4 YaPB bots and verify they join cleanly on ze_jurassicpark4
+CMD yb add
+SLEEP 1
+CMD yb add
+SLEEP 1
+CMD yb add
+SLEEP 1
+CMD yb add
+WAIT_FOR entered the game 20
+SLEEP 3
+
+# Verify engine status, standalone self-tests, live JS hot-reload, and clean exit
+CMD reze_status
+SLEEP 1
+CMD reze_standalone_selftest
+SLEEP 3
+CMD reze_js_reload
+SLEEP 1
+CMD reze_native_status
+SLEEP 1
+CMD status
+SLEEP 1
+CMD quit
+
+# Standalone Metamod isolation assertions (ZERO AMXX!)
+EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
+EXPECT ReZE Native[[:space:]]+RUN
+EXPECT YaPB[[:space:]]+RUN
+EXPECT 2 plugins, 2 running
+EXPECT_NOT AMX Mod X[[:space:]]+RUN
+
+# Map & asset integrity assertions
+EXPECT map[[:space:]]*:[[:space:]]*ze_jurassicpark4
+EXPECT_NOT Couldn't open
+EXPECT_NOT Mod_LoadBrushModel
+EXPECT_NOT FATAL ERROR
+
+# Auto-join & fast-bhop movement cvar assertions
+EXPECT "mp_auto_join_team" is "1"
+EXPECT "humans_join_team" is "CT"
+EXPECT "sv_airaccelerate" is "100"
+EXPECT "sv_autobunnyhopping" is "0"
+EXPECT "sv_enablebunnyhopping" is "1"
+EXPECT "sv_maxspeed" is "900"
+
+# Native BSP v30 entity-graph assertions (ze_jurassicpark4 ZE entities)
+EXPECT func_button
+EXPECT trigger_multiple
+EXPECT func_breakable
+
+# Bot join & standalone self-test assertions
+EXPECT players :[[:space:]]+[1-9][0-9]* active
+EXPECT #[[:space:]]*[0-9]+ ".*" [0-9]+ BOT
+REQUIRE_NATIVE_PASS_COUNT 10

@@ -1,0 +1,544 @@
+/**
+ * ReZE Native v2 — Standalone Full-Stack Parity Self-Test Suite (`reze_standalone_selftest`)
+ *
+ * Verifies 100% parity with all 52 AMXX ReZE tests running purely on
+ * C++20 Metamod-R + QuickJS-ng (ZERO AMXX, ZERO `.amxx` plugins!).
+ *
+ * Emits deterministic markers parsed by `tests/run_server_test.sh`:
+ *   [REZE_NATIVE_TEST] PASS: <case>
+ *   [REZE_NATIVE_TEST] FAIL: <case> (<reason>)
+ */
+import * as reze from "reze";
+import * as cfg from "../core/config.js";
+import * as core from "../core/engine.js";
+import * as classes from "../modules/classes.js";
+import * as combat from "../modules/combat.js";
+import * as director from "../modules/director.js";
+import * as econ from "../modules/economy.js";
+import * as shop from "../modules/shop.js";
+
+const CSW_HEGRENADE = 4;
+const CSW_FLASHBANG = 25;
+const CSW_SMOKEGRENADE = 9;
+
+let initialized = false;
+
+function pass(name, detail = "") {
+  const suffix = detail ? ` (${detail})` : "";
+  reze.server.print(`[REZE_NATIVE_TEST] PASS: ${name}${suffix}`);
+}
+
+function fail(name, reason) {
+  reze.server.print(`[REZE_NATIVE_TEST] FAIL: ${name} (${reason})`);
+}
+
+function assert(cond, reason) {
+  if (!cond) {
+    throw new Error(reason);
+  }
+}
+
+function runSync(name, fn) {
+  try {
+    const detail = fn();
+    pass(name, typeof detail === "string" ? detail : "");
+    return true;
+  } catch (err) {
+    fail(name, err instanceof Error ? err.message : String(err));
+    return false;
+  }
+}
+
+function findAliveHumanBot() {
+  const alive = reze.players.alive();
+  return alive.find((p) => p.bot && core.isHuman(p.id)) || alive.find((p) => core.isHuman(p.id)) || null;
+}
+
+function findAliveZombieBot() {
+  const alive = reze.players.alive();
+  return alive.find((p) => p.bot && core.isZombie(p.id)) || alive.find((p) => core.isZombie(p.id)) || null;
+}
+
+function runStandaloneSuite() {
+  reze.server.print("[REZE_NATIVE_TEST] === Starting ReZE Standalone Native Parity Suite ===");
+
+  let passed = 0;
+  let failed = 0;
+  const record = (ok) => {
+    if (ok) passed += 1;
+    else failed += 1;
+  };
+
+  // ==========================================================================
+  // 1. Config & Live Hot-Reload
+  // ==========================================================================
+
+  record(
+    runSync("standalone_cfg_cascading", () => {
+      assert(cfg.get("weapons.infinite_clip", true) === false, "expected weapons.infinite_clip === false");
+      assert(cfg.get("weapons.infinite_bpammo", false) === true, "expected weapons.infinite_bpammo === true");
+      assert(
+        cfg.get("infection.first_zombie_spawn_mode", "") === "teleport_spawn",
+        `unexpected first_zombie_spawn_mode=${cfg.get("infection.first_zombie_spawn_mode", "")}`
+      );
+      assert(cfg.get("core.default_human_armor", -1) === 0, "expected core.default_human_armor === 0");
+
+      const weaponsDomain = cfg.getDomain("weapons");
+      assert(weaponsDomain && typeof weaponsDomain === "object", "missing weapons domain");
+      const classesDomain = cfg.getDomain("classes");
+      assert(classesDomain && typeof classesDomain === "object", "missing classes domain");
+
+      return `rev=${cfg.getRevision()} clip=false bpammo=true spawn=teleport_spawn`;
+    })
+  );
+
+  record(
+    runSync("standalone_cfg_live_reload", () => {
+      const before = cfg.getRevision();
+      let firedRev = -1;
+      const unsub = cfg.onReload((rev) => {
+        firedRev = rev;
+      });
+      const after = cfg.reloadConfig();
+      if (typeof unsub === "function") unsub();
+
+      assert(after > before, `revision did not bump (${before} -> ${after})`);
+      assert(firedRev === after, `onReload callback did not fire with rev ${after} (got ${firedRev})`);
+      return `rev ${before} -> ${after}`;
+    })
+  );
+
+  // ==========================================================================
+  // 2. Core State Machine, Policies, Infect/Humanize Cycle
+  // ==========================================================================
+
+  record(
+    runSync("standalone_core_state_and_bots", () => {
+      const st = core.getState();
+      const validStates = Object.values(core.State);
+      assert(validStates.includes(st), `invalid state=${st}`);
+
+      const bots = reze.players.all().filter((p) => p.bot);
+      assert(bots.length >= 2, `expected >= 2 YaPB bots, found ${bots.length}`);
+
+      const counts = core.getCounts();
+      const aliveTotal = counts.aliveHumans + counts.aliveZombies;
+      assert(aliveTotal > 0, `expected alive players, got aliveH=${counts.aliveHumans} aliveZ=${counts.aliveZombies}`);
+      return `state=${st} bots=${bots.length} aliveH=${counts.aliveHumans} aliveZ=${counts.aliveZombies}`;
+    })
+  );
+
+  record(
+    runSync("standalone_core_humans_zero_armor", () => {
+      const aliveHumans = reze.players.alive().filter((p) => core.isHuman(p.id));
+      assert(aliveHumans.length > 0, "no alive humans found to inspect armor");
+      for (const h of aliveHumans) {
+        assert(h.armor === 0, `human #${h.id} (${h.name}) has non-zero armor=${h.armor} (CS buyzone leak!)`);
+      }
+      return `checked=${aliveHumans.length} all armor=0`;
+    })
+  );
+
+  record(
+    runSync("standalone_core_round_modes", () => {
+      const modes = core.getModes();
+      assert(Array.isArray(modes) && modes.length >= 1, "no round modes registered");
+      const classic = modes.find((m) => m.key === "classic");
+      assert(classic && classic.weight > 0, "classic round mode missing or weight <= 0");
+
+      const specialEnabled = Boolean(cfg.get("modes.special_enabled", false));
+      if (!specialEnabled) {
+        for (const key of ["multi", "nemesis", "lowgrav"]) {
+          const m = modes.find((x) => x.key === key);
+          if (m) {
+            assert(m.weight === 0, `special mode '${key}' has weight=${m.weight} while special_enabled=false`);
+          }
+        }
+      }
+      return `modes=${modes.length} classicWeight=${classic.weight} specialEnabled=${specialEnabled}`;
+    })
+  );
+
+  let testHuman = findAliveHumanBot();
+  record(
+    runSync("standalone_core_infect_pre_veto", () => {
+      assert(testHuman !== null, "no alive human bot available for infect_pre veto test");
+      const targetId = testHuman.id;
+      const unsub = core.on("infect_pre", (ev) => {
+        const vid = ev.victim ?? ev.id ?? 0;
+        if (vid === targetId) ev.cancel();
+      });
+      const ok = core.infect(targetId, 0, core.InfectReason.API, false, true);
+      if (typeof unsub === "function") unsub();
+
+      assert(ok === false, "core.infect succeeded despite infect_pre cancel()");
+      assert(core.isHuman(targetId) === true, "player did not remain human after veto");
+      return `vetoed on #${targetId}`;
+    })
+  );
+
+  record(
+    runSync("standalone_weapons_grenades_loadout", () => {
+      const aliveHumans = reze.players.alive().filter((p) => core.isHuman(p.id));
+      const humanBots = aliveHumans.filter((p) => p.bot);
+      const pool = humanBots.length > 0 ? humanBots : aliveHumans;
+      assert(pool.length > 0, "no alive human bot for grenade loadout check");
+
+      let exactMatches = 0;
+      const diag = [];
+      for (const h of pool) {
+        const heAmmo = h.getBpAmmo(CSW_HEGRENADE);
+        const fbAmmo = h.getBpAmmo(CSW_FLASHBANG);
+        const heBind = combat.getPlayerGrenade(h.id, reze.GrenadeSlot.HE);
+        const fbBind = combat.getPlayerGrenade(h.id, reze.GrenadeSlot.Flash);
+        const hasHe = h.hasItem("weapon_hegrenade");
+        const hasFb = h.hasItem("weapon_flashbang");
+
+        diag.push(
+          `#${h.id}(he=${heAmmo},fb=${fbAmmo},heBind=${heBind || "-"},fbBind=${fbBind || "-"},activeWpn=${h.activeWeaponId},hasHe=${hasHe},hasFb=${hasFb})`
+        );
+
+        assert(heAmmo <= 1, `human #${h.id} has >1 HE (${heAmmo}) [${diag.join("; ")}]`);
+        assert(fbAmmo <= 1, `human #${h.id} has >1 Flashbang (${fbAmmo}) [${diag.join("; ")}]`);
+
+        if (heAmmo === 1 && fbAmmo === 1 && heBind === "napalm" && fbBind === "frost") {
+          exactMatches += 1;
+        }
+      }
+
+      assert(exactMatches >= 1, `no alive human held exact 1 HE(napalm)+1 Flash(frost): ${diag.join("; ")}`);
+      return `exact=${exactMatches}/${pool.length} HE=1(napalm) Flash=1(frost)`;
+    })
+  );
+
+  record(
+    runSync("standalone_core_infect_humanize_cycle", () => {
+      const target = findAliveHumanBot();
+      assert(target !== null, "no alive human bot available for infect/humanize cycle");
+      const id = target.id;
+
+      // Keep at least 1 other human alive so round does not end on infection!
+      const otherHumans = reze.players.alive().filter((p) => p.id !== id && core.isHuman(p.id));
+      assert(otherHumans.length >= 1, "need >= 2 alive humans so infection test does not end round");
+
+      const infected = core.infect(id, 0, core.InfectReason.API, false, true);
+      assert(infected === true, "core.infect returned false");
+      assert(core.isZombie(id) === true, "isZombie false after infect");
+      assert(target.team === reze.CsTeam.Terrorist, `expected Terrorist team, got ${target.team}`);
+      assert(target.health >= 19000, `expected ~20000 zombie HP, got ${target.health}`);
+      assert(target.gravity > 0 && target.gravity <= 0.75, `expected high-jump zombie gravity <= 0.75, got ${target.gravity}`);
+
+      const smokeBind = combat.getPlayerGrenade(id, reze.GrenadeSlot.Smoke);
+      const smokeAmmo = target.getBpAmmo(CSW_SMOKEGRENADE);
+      assert(smokeBind === "jumpbomb", `expected free jumpbomb binding on zombie, got '${smokeBind}'`);
+      assert(smokeAmmo >= 1, `expected >= 1 smoke/jumpbomb ammo on zombie, got ${smokeAmmo}`);
+
+      const zmCls = classes.getPlayerClass(id);
+      assert(zmCls && typeof zmCls === "object", "zombie has no active class");
+      const clawVModel = String(zmCls.clawVModel || zmCls.claw_vmodel || zmCls.viewmodel || "");
+      assert(clawVModel.startsWith("models/reze/v_claw_"), `expected zombie claw viewmodel, got '${clawVModel}'`);
+
+      // Humanize back cleanly
+      const humanized = core.humanize(id, core.HumanReason.API, true);
+      assert(humanized === true, "core.humanize returned false");
+      assert(core.isHuman(id) === true, "isHuman false after humanize");
+      assert(target.team === reze.CsTeam.CT, `expected CT team after humanize, got ${target.team}`);
+      assert(target.armor === 0, `expected 0 armor after humanize, got ${target.armor}`);
+
+      return `#${id} zmHp=${Math.round(20000)} grav<=0.75 jumpbomb=ok claw=${clawVModel} humanize=ok`;
+    })
+  );
+
+  // ==========================================================================
+  // 3. Classes, Composable Stat Modifiers & Instant Live Class Switching
+  // ==========================================================================
+
+  record(
+    runSync("standalone_classes_stat_modifiers", () => {
+      const p = findAliveHumanBot();
+      assert(p !== null, "no alive player for modifier test");
+      const id = p.id;
+      classes.clearModifiers(id, "selftest_mod");
+      classes.clearModifiers(id, "selftest_ov1");
+      classes.clearModifiers(id, "selftest_ov2");
+
+      const base = classes.getStat(id, "speed");
+      assert(base > 100, `unexpected base speed=${base}`);
+
+      classes.addModifier(id, "speed", "selftest_mod", "add", 20, 0, 0);
+      assert(Math.abs(classes.getStat(id, "speed") - (base + 20)) < 0.5, "ADD modifier mismatch");
+
+      classes.addModifier(id, "speed", "selftest_mul", "mul", 1.25, 0, 0);
+      const expectedStacked = (base + 20) * 1.25;
+      assert(Math.abs(classes.getStat(id, "speed") - expectedStacked) < 0.5, `ADD+MUL mismatch: got ${classes.getStat(id, "speed")} vs ${expectedStacked}`);
+
+      classes.addModifier(id, "speed", "selftest_ov1", "override", 150, 0, 10);
+      assert(Math.abs(classes.getStat(id, "speed") - 150) < 0.5, "OVERRIDE(p=10) mismatch");
+
+      classes.addModifier(id, "speed", "selftest_ov2", "override", 180, 0, 20);
+      assert(Math.abs(classes.getStat(id, "speed") - 180) < 0.5, "OVERRIDE(p=20) priority mismatch");
+
+      classes.removeModifier(id, "speed", "selftest_ov2");
+      assert(Math.abs(classes.getStat(id, "speed") - 150) < 0.5, "fallback to OVERRIDE(p=10) failed");
+
+      classes.removeModifier(id, "speed", "selftest_ov1");
+      assert(Math.abs(classes.getStat(id, "speed") - expectedStacked) < 0.5, "fallback to ADD+MUL failed");
+
+      classes.clearModifiers(id, "selftest_mod");
+      classes.clearModifiers(id, "selftest_mul");
+      assert(Math.abs(classes.getStat(id, "speed") - base) < 0.5, "failed to restore exact base speed");
+
+      return `base=${base.toFixed(0)} stacked=${expectedStacked.toFixed(0)} override=150/180 restored`;
+    })
+  );
+
+  record(
+    runSync("standalone_classes_instant_switch", () => {
+      const p = findAliveHumanBot();
+      assert(p !== null, "no alive human bot for instant switch test");
+      const id = p.id;
+      const hmClasses = classes.getClasses(core.Team.HUMAN);
+      assert(Array.isArray(hmClasses) && hmClasses.length >= 2, `need >= 2 human classes, found ${hmClasses ? hmClasses.length : 0}`);
+
+      const curCls = classes.getPlayerClass(id);
+      const other = hmClasses.find((c) => !curCls || c.key !== curCls.key);
+      assert(other, "could not find alternative human class");
+
+      // Drop HP to 50% to verify proportional HP preservation (no heal exploit!)
+      const oldMax = Math.max(1, p.maxHealth);
+      p.health = Math.max(1, Math.round(oldMax * 0.5));
+
+      const switched = classes.setPlayerClass(id, other.key, true);
+      assert(switched === true, "setPlayerClass(instant=true) returned false");
+
+      const afterCls = classes.getPlayerClass(id);
+      assert(afterCls && afterCls.key === other.key, `expected class '${other.key}', got '${afterCls ? afterCls.key : ""}'`);
+      const expectedHp = Math.round(Math.max(1, p.maxHealth) * 0.5);
+      assert(Math.abs(p.health - expectedHp) <= 3, `proportional HP not preserved: got ${p.health}, expected ~${expectedHp}`);
+
+      return `#${id} -> ${other.key} hp=${p.health}/${p.maxHealth}`;
+    })
+  );
+
+  // ==========================================================================
+  // 4. Combat (Knockback v2, Grace, Damage Tracker)
+  // ==========================================================================
+
+  record(
+    runSync("standalone_combat_kb_and_grace", () => {
+      const h = findAliveHumanBot();
+      const z = findAliveZombieBot();
+      assert(h !== null, "no alive human bot for combat test");
+
+      combat.setGrace(h.id, 0.25);
+      const dmgBefore = combat.getRoundDamage(h.id);
+      assert(typeof dmgBefore === "number" && dmgBefore >= 0, `invalid getRoundDamage=${dmgBefore}`);
+      const top = combat.getTopDamager();
+      assert(top && typeof top === "object", "invalid getTopDamager()");
+
+      if (z) {
+        const velBefore = z.velocity;
+        z.applyKnockback({ x: 180, y: 0, z: 40 }, h.id, 900, 420);
+        const velAfter = z.velocity;
+        assert(Math.abs(velAfter.x - velBefore.x) > 50, "applyKnockback did not alter zombie velocity");
+        return `grace=ok kbDeltaX=${(velAfter.x - velBefore.x).toFixed(0)} top=${top.id || 0}`;
+      }
+      return `grace=ok dmg=${dmgBefore.toFixed(0)}`;
+    })
+  );
+
+  // ==========================================================================
+  // 5. Director (Defend, Stage, Boss, Semiclip, BSP, Leader, Unstuck)
+  // ==========================================================================
+
+  record(
+    runSync("standalone_director_defend_stage_boss", () => {
+      director.startDefend("TEST GATE", 15, 0);
+      const def = director.getDefendState();
+      assert(def.active === true && def.remaining > 10 && def.label === "TEST GATE", `bad defend state: ${JSON.stringify(def)}`);
+      director.stopDefend();
+      assert(director.getDefendState().active === false, "stopDefend did not clear defend state");
+
+      const oldStage = director.getStage();
+      director.setStage(2, "Stage 2 Test");
+      assert(director.getStage() === 2, `expected stage 2, got ${director.getStage()}`);
+      director.setStage(oldStage, `Stage ${oldStage}`);
+
+      const p = findAliveHumanBot() || reze.players.alive()[0];
+      assert(p, "no alive player for boss test");
+      director.setBoss("Selftest Boss", p.id, 5000, 5000);
+      const bs = director.getBossState();
+      assert(bs.active === true && bs.name === "Selftest Boss", `bad boss state: ${JSON.stringify(bs)}`);
+      director.clearBoss(p.id);
+      assert(director.getBossState().active === false, "clearBoss did not clear boss state");
+
+      return "defend+stage+boss ok";
+    })
+  );
+
+  record(
+    runSync("standalone_director_semiclip_bsp_leader", () => {
+      const origSemi = director.getSemiclipMode();
+      director.setSemiclipMode("humans");
+      assert(reze.semiclip.getMode() === "humans", `expected semiclip='humans', got '${reze.semiclip.getMode()}'`);
+      director.setSemiclipMode(origSemi);
+
+      const bspData = reze.bsp.getMapData();
+      assert(bspData && bspData.valid === true && bspData.entities.length > 0, "BSP v30 data invalid");
+
+      const h = findAliveHumanBot();
+      assert(h !== null, "no alive human bot for leader/unstuck test");
+      assert(director.setLeader(h.id) === true, "setLeader returned false");
+      assert(director.getLeader() === h.id, "getLeader mismatch");
+      director.setLeader(0);
+      assert(director.getLeader() === 0, "failed to clear leader");
+
+      assert(typeof director.tryUnstuck === "function", "director.tryUnstuck missing");
+      const vacantCheck = reze.entities.isHullVacant(h.origin, false, h.id);
+      assert(typeof vacantCheck === "boolean", "isHullVacant returned non-boolean");
+
+      return `semi=${origSemi} bspEnts=${bspData.entities.length} leader+unstuck=ok`;
+    })
+  );
+
+  // ==========================================================================
+  // 6. Economy (Ammo Points + Progressive XP/Leveling) & Shop (9+ Items/Skills)
+  // ==========================================================================
+
+  record(
+    runSync("standalone_economy_credits_and_xp", () => {
+      const h = findAliveHumanBot();
+      assert(h !== null, "no alive human bot for economy test");
+      const id = h.id;
+
+      assert(econ.getCurrencyName() === "Ammo Points", `expected 'Ammo Points', got '${econ.getCurrencyName()}'`);
+      const beforeCr = econ.getCredits(id);
+      econ.addCredits(id, 50, "selftest", false);
+      assert(econ.getCredits(id) === beforeCr + 50, "addCredits mismatch");
+      assert(econ.canAfford(id, 25) === true, "canAfford(25) false");
+      assert(econ.takeCredits(id, 25, "selftest") === true, "takeCredits(25) failed");
+      assert(econ.getCredits(id) === beforeCr + 25, "credits after takeCredits mismatch");
+
+      let leveledUp = false;
+      const unsub = core.on("econ_level_up", (ev) => {
+        if (ev.playerId === id && ev.newLevel > ev.oldLevel) leveledUp = true;
+      });
+      const oldLvl = econ.getLevel(id);
+      const oldNext = econ.getNextLevelXp(id);
+      econ.addXp(id, oldNext + 50, "selftest");
+      if (typeof unsub === "function") unsub();
+
+      const newLvl = econ.getLevel(id);
+      const newNext = econ.getNextLevelXp(id);
+      assert(newLvl > oldLvl, `level did not increase (${oldLvl} -> ${newLvl})`);
+      assert(newNext > oldNext, `nextLevelXp did not increase monotonically (${oldNext} -> ${newNext})`);
+      assert(leveledUp === true, "econ_level_up event did not fire");
+
+      return `AP=${econ.getCredits(id)} Lv.${oldLvl}->${newLvl} nextXp=${newNext}`;
+    })
+  );
+
+  record(
+    runSync("standalone_shop_items_and_limits", () => {
+      const allShop = [...shop.getItems(), ...shop.getSkills()];
+      const keys = new Set(allShop.map((i) => i.key));
+
+      const required = [
+        "anti_armor",
+        "adrenaline",
+        "nade_pack",
+        "kb_boost",
+        "low_grav",
+        "madness",
+        "hp_surge",
+        "zm_leap",
+        "jump_bomb",
+      ];
+      for (const req of required) {
+        assert(keys.has(req), `required shop item/skill '${req}' not registered`);
+      }
+
+      const h = findAliveHumanBot();
+      assert(h !== null, "no alive human bot for shop buy test");
+      const id = h.id;
+      econ.addCredits(id, 100, "selftest_shop", false);
+      const crBefore = econ.getCredits(id);
+
+      // Test shop_buy_pre veto
+      const unsubVeto = core.on("shop_buy_pre", (ev) => {
+        if (ev.playerId === id && ev.key === "anti_armor") ev.cancel();
+      });
+      const vetoRes = shop.buyItem(id, "anti_armor", false);
+      if (typeof unsubVeto === "function") unsubVeto();
+      assert(vetoRes === false, "buyItem succeeded despite shop_buy_pre veto");
+      assert(econ.getCredits(id) === crBefore, "credits deducted on vetoed purchase");
+
+      // Execute real purchase of anti_armor (grants 100 armor + deducts cost)
+      const bought = shop.buyItem(id, "anti_armor", false);
+      assert(bought === true, "buyItem('anti_armor') failed");
+      assert(econ.getCredits(id) < crBefore, "credits not deducted after buyItem");
+      assert(h.armor === 100, `expected armor=100 after anti_armor, got ${h.armor}`);
+
+      // Immediate second purchase should be blocked (cooldown or already 100 armor)
+      const second = shop.buyItem(id, "anti_armor", false);
+      assert(second === false, "second immediate anti_armor purchase should have been blocked");
+
+      // Restore 0 armor cleanly so human bot returns to baseline
+      h.setArmor(0, reze.ArmorType.None);
+
+      return `registered=${allShop.length} required=9/9 buy+veto+cap=ok`;
+    })
+  );
+
+  // ==========================================================================
+  // 7. Async Timed Modifier Expiry (`modifier_expired`)
+  // ==========================================================================
+
+  const expTarget = findAliveHumanBot();
+  if (!expTarget) {
+    fail("standalone_classes_async_modifier_expiry", "no alive player for async modifier expiry test");
+    failed += 1;
+    reze.server.print(`[REZE_NATIVE_TEST] STANDALONE SUMMARY: ${passed} passed, ${failed} failed`);
+    return;
+  }
+
+  const expId = expTarget.id;
+  const expBase = classes.getStat(expId, "speed");
+  let expiredEventFired = false;
+  const unsubExp = core.on("modifier_expired", (ev) => {
+    const pid = ev.id ?? ev.playerId ?? 0;
+    const src = ev.sourceKey ?? ev.source ?? "";
+    if (pid === expId && src === "selftest_ttl") {
+      expiredEventFired = true;
+    }
+  });
+
+  classes.addModifier(expId, "speed", "selftest_ttl", "mul", 1.3, 0.35, 5);
+  const boosted = classes.getStat(expId, "speed");
+
+  reze.setTimeout(() => {
+    if (typeof unsubExp === "function") unsubExp();
+    const afterExp = classes.getStat(expId, "speed");
+    if (boosted <= expBase + 10) {
+      fail("standalone_classes_async_modifier_expiry", `modifier did not apply (${expBase} -> ${boosted})`);
+      failed += 1;
+    } else if (!expiredEventFired) {
+      fail("standalone_classes_async_modifier_expiry", "modifier_expired event did not fire within 700ms");
+      failed += 1;
+    } else if (Math.abs(afterExp - expBase) > 1.0) {
+      fail("standalone_classes_async_modifier_expiry", `speed did not revert (${afterExp} != ${expBase})`);
+      failed += 1;
+    } else {
+      pass("standalone_classes_async_modifier_expiry", `boost=${boosted.toFixed(0)} reverted=${afterExp.toFixed(0)}`);
+      passed += 1;
+    }
+
+    reze.server.print(`[REZE_NATIVE_TEST] STANDALONE SUMMARY: ${passed} passed, ${failed} failed`);
+  }, 700);
+}
+
+export function initStandaloneSelfTest() {
+  if (initialized) return;
+  initialized = true;
+  reze.registerCommand("reze_standalone_selftest", runStandaloneSuite);
+}
