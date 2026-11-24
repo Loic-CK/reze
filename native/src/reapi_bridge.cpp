@@ -1747,6 +1747,15 @@ static size_t TranslateChatColorCodes(const char* in, char* out, size_t outSize)
     return o;
 }
 
+// GoldSrc wire strings are length-prefixed with a single byte, so oversized
+// payloads corrupt the message (or get dropped by the engine). Cap any text
+// destined for pfnWriteString at maxBytes to stay safely under the limit.
+static std::string TruncateWireText(const char* text, size_t maxBytes) {
+    if (!text) return "";
+    if (std::strlen(text) <= maxBytes) return std::string(text);
+    return std::string(text, maxBytes);
+}
+
 void SendChat(int target, const char* text) {
     if (!text) return;
     if (!g_MsgIds.sayText) g_MsgIds.sayText = ResolveUserMsg("SayText");
@@ -1768,20 +1777,21 @@ void SendCenterText(int target, const char* text) {
     if (!g_MsgIds.textMsg) g_MsgIds.textMsg = ResolveUserMsg("TextMsg");
     if (!BeginMsgToTarget(target, g_MsgIds.textMsg, true)) return;
     g_engfuncs.pfnWriteByte(4 /* HUD_PRINTCENTER */);
-    g_engfuncs.pfnWriteString(text);
+    g_engfuncs.pfnWriteString(TruncateWireText(text, 190).c_str());
     g_engfuncs.pfnMessageEnd();
 }
 
 void SendConsolePrint(int target, const char* text) {
     if (!text) return;
     if (target == 0) {
+        // Server console is not a wire message: keep it unlimited.
         ServerPrint(text);
         return;
     }
     if (!g_MsgIds.textMsg) g_MsgIds.textMsg = ResolveUserMsg("TextMsg");
     if (!BeginMsgToTarget(target, g_MsgIds.textMsg, true)) return;
     g_engfuncs.pfnWriteByte(2 /* HUD_PRINTCONSOLE */);
-    g_engfuncs.pfnWriteString(text);
+    g_engfuncs.pfnWriteString(TruncateWireText(text, 190).c_str());
     g_engfuncs.pfnMessageEnd();
 }
 
@@ -1796,7 +1806,18 @@ void SendHudMessage(int target, const HudParams& p, const char* text) {
     }
 
     g_engfuncs.pfnWriteByte(TE_TEXTMESSAGE);
-    g_engfuncs.pfnWriteByte(p.channel < 0 ? 0 : (p.channel & 0xFF));
+    // Channel 0 is reserved by the engine (it collides with the default
+    // channel and overwrites other HUD text), so only honour explicit
+    // channels 1-4 and cycle through 1-4 for anything else.
+    static int s_NextHudChannel = 1;
+    int channel;
+    if (p.channel >= 1 && p.channel <= 4) {
+        channel = p.channel;
+    } else {
+        channel = s_NextHudChannel;
+        s_NextHudChannel = (s_NextHudChannel % 4) + 1;
+    }
+    g_engfuncs.pfnWriteByte(channel);
     g_engfuncs.pfnWriteShort(PackS16(p.x, static_cast<float>(1 << 13)));
     g_engfuncs.pfnWriteShort(PackS16(p.y, static_cast<float>(1 << 13)));
     g_engfuncs.pfnWriteByte(p.effects);
@@ -1814,13 +1835,15 @@ void SendHudMessage(int target, const HudParams& p, const char* text) {
     if (p.effects == 2) {
         g_engfuncs.pfnWriteShort(PackU16(p.fxTime, 256.0f));
     }
-    g_engfuncs.pfnWriteString(text);
+    g_engfuncs.pfnWriteString(TruncateWireText(text, 479).c_str());
     g_engfuncs.pfnMessageEnd();
 }
 
 void SendDhudMessage(int target, const DhudParams& p, const char* text) {
     if (!text || !g_engfuncs.pfnMessageBegin) return;
 
+    // msg[128] caps the DRC_CMD_MESSAGE text at 127 bytes; the SVC_DIRECTOR
+    // length byte is len + 31 <= 158 < 255, so the payload length byte is safe.
     char msg[128];
     std::snprintf(msg, sizeof(msg), "%s", text);
     const int len = static_cast<int>(std::strlen(msg));
@@ -1898,7 +1921,7 @@ void SendStatusText(int target, int line, const char* text) {
     if (!g_MsgIds.statusText) g_MsgIds.statusText = ResolveUserMsg("StatusText");
     if (!BeginMsgToTarget(target, g_MsgIds.statusText, false)) return;
     g_engfuncs.pfnWriteByte(line);
-    g_engfuncs.pfnWriteString(text);
+    g_engfuncs.pfnWriteString(TruncateWireText(text, 190).c_str());
     g_engfuncs.pfnMessageEnd();
 }
 

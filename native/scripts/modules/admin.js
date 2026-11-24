@@ -10,7 +10,7 @@
  *      `reze_mode [mode_id|key|name|clear]`
  *      `reze_reload` (hot-reloads cascading JSON configs via `config.reloadConfig()`)
  *      `reze_status` (engine, director, registries, BSP v30 & 6-digit HP player table)
- *      `reze_entdump [filter]` (powered by native C++ BSP v30 entity graph + live entities)
+ *      `reze_entdump [filter|*] [page]` (powered by native C++ BSP v30 entity graph + live entities; paginated in-game)
  */
 
 import * as reze from "reze";
@@ -362,6 +362,10 @@ function padLeft(str, width) {
   return s.length >= width ? s : " ".repeat(width - s.length) + s;
 }
 
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
 function safeClassName(id) {
   try {
     const cls = classes.getPlayerClass(id);
@@ -680,25 +684,36 @@ function cmdEntDump(actorId, args) {
     return;
   }
 
-  const filter = args && args.length >= 1 ? stripQuotes(args[0]) : "";
+  let filterArg = args && args.length >= 1 ? stripQuotes(args[0]) : "";
+  let pageArg = args && args.length >= 2 ? Number(stripQuotes(args[1])) : NaN;
+  // `reze_entdump 2` (single numeric arg) means page 2 with a match-all filter
+  if (args && args.length === 1 && /^\d+$/.test(filterArg)) {
+    pageArg = Number(filterArg);
+    filterArg = "";
+  }
+  // `*` / `all` are explicit match-all filters, e.g. `reze_entdump * 2`
+  if (filterArg === "*" || filterArg.toLowerCase() === "all") {
+    filterArg = "";
+  }
+  const filter = filterArg;
   const filterLower = filter.toLowerCase();
   const mapName = reze.server.mapName || "(unknown)";
   const bspData = reze.bsp.getMapData();
 
-  outPrint(
-    actorId,
+  // Collect every output line first: the server console gets the full dump,
+  // in-game clients get a paginated view (see the bottom of this function).
+  const lines = [];
+  lines.push(
     `=== ReZE Entity Dump: ${mapName} (filter: '${filter || "all ZE entities"}') ===`
   );
 
   // Part 1: Native C++ BSP v30 Entity Graph (exact brush centroids & output chains!)
   let bspMatched = 0;
   if (bspData && bspData.valid && bspData.entities.length > 0) {
-    outPrint(
-      actorId,
+    lines.push(
       `-- BSP v30 Entity Graph (${bspData.entities.length} total, ${bspData.objectives.length} objectives, ${bspData.parseTimeMs.toFixed(2)}ms) --`
     );
-    outPrint(
-      actorId,
+    lines.push(
       `${padRight("BSP#", 5)} ${padRight("CLASSNAME", 18)} ${padRight("TARGETNAME", 22)} ${padRight("TARGET", 18)} ${padRight("CENTROID (x, y, z)", 24)} EXTRA`
     );
 
@@ -735,19 +750,17 @@ function cmdEntDump(actorId, args) {
         extras.push(`out=[${links}${ent.outputs.length > 4 ? ",..." : ""}]`);
       }
 
-      outPrint(
-        actorId,
+      lines.push(
         `${padRight(ent.bspIndex, 5)} ${padRight(ent.classname, 18)} ${padRight(ent.targetname || "-", 22)} ${padRight(ent.target || "-", 18)} ${padRight(posStr, 24)} ${extras.join(" ")}`
       );
       bspMatched++;
     }
 
     if (bspData.objectives.length > 0) {
-      outPrint(actorId, `-- Auto-Detected ZE Objectives (${bspData.objectives.length}) --`);
+      lines.push(`-- Auto-Detected ZE Objectives (${bspData.objectives.length}) --`);
       for (const obj of bspData.objectives) {
         const tag = obj.isEscape ? "ESCAPE" : obj.defendSeconds > 0 ? `DEFEND ${obj.defendSeconds}s` : "OBJ";
-        outPrint(
-          actorId,
+        lines.push(
           `  #${obj.order} [${tag}] ${obj.classname} (${obj.targetname || "-"}) "${obj.label}" @ (${Math.round(obj.position.x)}, ${Math.round(obj.position.y)}, ${Math.round(obj.position.z)})`
         );
       }
@@ -818,24 +831,46 @@ function cmdEntDump(actorId, args) {
     }
   }
 
-  outPrint(actorId, `-- Live Runtime Entities (${liveMatched} matching) --`);
+  lines.push(`-- Live Runtime Entities (${liveMatched} matching) --`);
   if (liveLines.length > 0) {
-    outPrint(
-      actorId,
+    lines.push(
       `${padRight("ENT", 5)} ${padRight("CLASSNAME", 18)} ${padRight("TARGETNAME", 22)} ${padRight("TARGET", 18)} ${padRight("ORIGIN (x, y, z)", 24)} EXTRA`
     );
     for (const line of liveLines) {
-      outPrint(actorId, line);
+      lines.push(line);
     }
   }
 
-  outPrint(
-    actorId,
-    `=== Total matching: BSP=${bspMatched} | Live=${liveMatched} ===`
-  );
-  outPrint(
-    actorId,
+  lines.push(`=== Total matching: BSP=${bspMatched} | Live=${liveMatched} ===`);
+  lines.push(
     `Tip: Use targetnames & origins in configs/reze/maps/${mapName}.json under "director.triggers" / "director.bosses".`
+  );
+
+  if (actorId === 0) {
+    // Server / RCON console: full dump, no pagination.
+    for (const line of lines) {
+      outPrint(actorId, line);
+    }
+    return;
+  }
+
+  // In-game client console: paginate 25 lines per page so a big entity dump
+  // does not flood (and overflow) the client console.
+  const PAGE_SIZE = 25;
+  const totalPages = Math.max(1, Math.ceil(lines.length / PAGE_SIZE));
+  const page = clamp(Number.isFinite(pageArg) ? Math.floor(pageArg) : 1, 1, totalPages);
+  const start = (page - 1) * PAGE_SIZE;
+  const end = Math.min(lines.length, page * PAGE_SIZE);
+  for (let i = start; i < end; i++) {
+    outPrint(actorId, lines[i]);
+  }
+  const nextHint =
+    totalPages > 1
+      ? ` | Next: reze_entdump ${filter || "*"} ${Math.min(page + 1, totalPages)}`
+      : "";
+  outPrint(
+    actorId,
+    `--- Page ${page}/${totalPages} (${start + 1}-${end} of ${lines.length} lines)${nextHint} ---`
   );
 }
 
