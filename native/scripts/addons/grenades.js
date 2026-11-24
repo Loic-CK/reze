@@ -53,6 +53,8 @@ let gcfg = {
   jumpBombRadius: 240.0,
   jumpBombUpVel: 410.0,
   jumpBombPushVel: 480.0,
+  kbMaxVelocity: 900.0,
+  kbMaxZVel: 420.0,
 };
 
 // Burn & Frost per-player status
@@ -91,6 +93,9 @@ function loadGrenadeConfig() {
   gcfg.jumpBombRadius = Number(cfg.get("grenades.jumpbomb.radius", 240.0));
   gcfg.jumpBombUpVel = Number(cfg.get("grenades.jumpbomb.up_vel", 410.0));
   gcfg.jumpBombPushVel = Number(cfg.get("grenades.jumpbomb.push_vel", 480.0));
+  // Same knockback caps as modules/combat.js (used when pushing via applyKnockback)
+  gcfg.kbMaxVelocity = Math.max(100.0, Number(cfg.get("combat.knockback.max_velocity", 900.0)) || 900.0);
+  gcfg.kbMaxZVel = Math.max(100.0, Number(cfg.get("combat.knockback.max_z_velocity", 420.0)) || 420.0);
 }
 
 function precacheAssets() {
@@ -248,7 +253,7 @@ function detonateInfectBomb(ownerId, origin) {
   }
 }
 
-function detonateJumpBomb(origin) {
+function detonateJumpBomb(ownerId, origin) {
   if (sprShockwave > 0) {
     reze.fx.beamCylinder(origin, gcfg.jumpBombRadius, sprShockwave, {
       lifeTenths: 4,
@@ -262,8 +267,9 @@ function detonateJumpBomb(origin) {
 
   for (const p of reze.players.alive()) {
     if (!core.isZombie(p.id)) continue;
-    // AMXX skips FL_FROZEN zombies (reze_addon_grenades.sma:740-743)
-    if ((p.flags & FL_FROZEN) !== 0) continue;
+    // AMXX skips FL_FROZEN zombies (reze_addon_grenades.sma:740-743); Player.flags is
+    // read-only from JS, so the frost freeze we track in playerFrozen is checked too.
+    if (playerFrozen[p.id] || (p.flags & FL_FROZEN) !== 0) continue;
 
     const pos = p.origin;
     const dist = reze.vec.distance(origin, pos);
@@ -293,12 +299,13 @@ function detonateJumpBomb(origin) {
       nx = (nx / newHoriz) * 680.0;
       ny = (ny / newHoriz) * 680.0;
     }
+    const targetZ = Math.max(vel.z, 0.0) + gcfg.jumpBombUpVel * falloff;
 
-    p.velocity = {
-      x: nx,
-      y: ny,
-      z: Math.max(vel.z, 0.0) + gcfg.jumpBombUpVel * falloff,
-    };
+    // Push through the native knockback path (same call convention as
+    // modules/combat.js applyKnockback): bot AI respects applyKnockback, while a
+    // raw `p.velocity = ...` assignment is overwritten on the next bot frame.
+    const delta = { x: nx - vel.x, y: ny - vel.y, z: targetZ - vel.z };
+    p.applyKnockback(delta, ownerId || 0, gcfg.kbMaxVelocity, Math.max(gcfg.kbMaxZVel, gcfg.jumpBombUpVel));
   }
 }
 
@@ -368,7 +375,7 @@ function registerGrenadesAndShop() {
     fuseTime: 1.5,
     detonateOnImpact: true,
     onExplode: (ev) => {
-      detonateJumpBomb(ev.origin);
+      detonateJumpBomb(ev.owner ? ev.owner.id : 0, ev.origin);
       ev.cancel();
     },
   });
@@ -473,6 +480,29 @@ export function initGrenades() {
   reze.on("player_reset_maxspeed", (ev) => {
     if (ev.player && playerFrozen[ev.player.id]) {
       ev.maxSpeed = 1.0;
+    }
+  });
+
+  // Frozen zombies take no knockback: the maxSpeed=1 override cannot stop
+  // velocity-based sliding, so cancel the damage impulse outright and scrub
+  // the horizontal velocity it would have added. Unfrozen victims are untouched.
+  reze.on("player_take_damage_impulse", (ev) => {
+    if (!ev.victim || !playerFrozen[ev.victim.id]) return;
+    ev.cancel();
+    const vel = ev.victim.velocity;
+    ev.victim.velocity = { x: 0, y: 0, z: vel.z };
+  });
+
+  // Belt-and-braces: keep zeroing horizontal velocity while frozen (10Hz)
+  core.on("tick_10hz", () => {
+    for (let id = 1; id <= 32; id++) {
+      if (!playerFrozen[id]) continue;
+      const p = reze.players.byId(id);
+      if (!p || !p.alive) continue;
+      const vel = p.velocity;
+      if (vel.x !== 0 || vel.y !== 0) {
+        p.velocity = { x: 0, y: 0, z: vel.z };
+      }
     }
   });
 
