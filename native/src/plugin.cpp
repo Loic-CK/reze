@@ -105,6 +105,17 @@ std::array<float, reze::kMaxPlayers + 1> g_HideRadius{};
 std::array<float, reze::kMaxPlayers + 1> g_HideRadiusSq{};
 std::array<uint32_t, reze::kMaxPlayers + 1> g_HideMask{};
 
+// O(1) Per-viewer through-wall ESP glow (pfnAddToFullPack packed-state override).
+// Only the packed entity_state_s copy is changed; the live entity is untouched and
+// viewers without their bit set in g_EspViewerMask are unaffected.
+uint32_t g_EspViewerMask = 0u; // bit i = host player i sees the glow
+uint32_t g_EspTargetMask = 0u; // bit i = player entity i glows
+int g_EspR = 255;
+int g_EspG = 40;
+int g_EspB = 40;
+int g_EspAmt = 170;
+int g_EspRenderMode = 3; // kRenderGlow — no Z-buffer checks, visible through walls
+
 // Dynamic server commands registered by JS
 std::unordered_set<std::string> g_RegisteredSrvCmds;
 std::vector<std::unique_ptr<std::string>> g_SrvCmdStorage;
@@ -323,6 +334,13 @@ void MM_ServerDeactivate() {
     g_HideRadius.fill(0.0f);
     g_HideRadiusSq.fill(0.0f);
     g_HideMask.fill(0u);
+    g_EspViewerMask = 0u;
+    g_EspTargetMask = 0u;
+    g_EspR = 255;
+    g_EspG = 40;
+    g_EspB = 40;
+    g_EspAmt = 170;
+    g_EspRenderMode = 3;
 
     reze::vm::RunIdleGC();
     RETURN_META(MRES_IGNORED);
@@ -375,6 +393,10 @@ void MM_ClientPutInServer(edict_t* pEntity) {
         g_HideRadius[id] = 0.0f;
         g_HideRadiusSq[id] = 0.0f;
         g_HideMask[id] = 0u;
+        if (id < 32) {
+            g_EspViewerMask &= ~(1u << id);
+            g_EspTargetMask &= ~(1u << id);
+        }
         reze::internal::OnBridgePlayerPutInServer(id);
         reze::events::OnPlayerPutInServer(id);
     }
@@ -389,6 +411,10 @@ void MM_ClientDisconnect(edict_t* pEntity) {
         g_HideRadius[id] = 0.0f;
         g_HideRadiusSq[id] = 0.0f;
         g_HideMask[id] = 0u;
+        if (id < 32) {
+            g_EspViewerMask &= ~(1u << id);
+            g_EspTargetMask &= ~(1u << id);
+        }
         reze::internal::OnBridgePlayerDisconnect(id);
         reze::events::OnPlayerDisconnect(id, "");
     }
@@ -424,7 +450,6 @@ void MM_ClientCommand(edict_t* pEntity) {
 // O(1) Network-Level `/hide`: skips entity_state_s packing before network write!
 int MM_AddToFullPack(struct entity_state_s* state, int e, edict_t* ent, edict_t* host,
                      int hostflags, int player, unsigned char* pSet) {
-    (void)state;
     (void)e;
     (void)hostflags;
     (void)pSet;
@@ -435,6 +460,18 @@ int MM_AddToFullPack(struct entity_state_s* state, int e, edict_t* ent, edict_t*
         const int entId = GetEdictIndexSafe(ent);
 
         if (hostId >= 1 && hostId <= maxClients && entId >= 1 && entId <= maxClients) {
+            // Per-viewer through-wall glow: rewrite only the packed state copy, so the
+            // live entity and all other viewers are unaffected. Independent of /hide.
+            if (hostId < 32 && (g_EspViewerMask & (1u << hostId)) != 0u &&
+                entId < 32 && (g_EspTargetMask & (1u << entId)) != 0u) {
+                state->rendermode = g_EspRenderMode;
+                state->renderfx = 0;
+                state->renderamt = g_EspAmt;
+                state->rendercolor.r = static_cast<byte>(g_EspR);
+                state->rendercolor.g = static_cast<byte>(g_EspG);
+                state->rendercolor.b = static_cast<byte>(g_EspB);
+            }
+
             const reze::HideMode mode = g_HideMode[hostId];
             if (mode != reze::HideMode::Off && (g_HideMask[hostId] & (1u << entId)) != 0u) {
                 if (mode == reze::HideMode::Teammates) {
