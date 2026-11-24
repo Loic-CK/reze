@@ -46,6 +46,7 @@ double PerfEnd(int token);
 std::unordered_map<std::string, PerfEntry> PerfSnapshot();
 
 bool ResolveSafeRelativePath(const std::string& relPath, std::filesystem::path& outFull);
+bool ResolveSafeWritePath(const std::string& relPath, std::filesystem::path& outFull);
 
 // Forward declarations defined at the bottom of this file
 JSValue WrapPlayer(JSContext* ctx, int playerId);
@@ -1204,8 +1205,9 @@ JSValue Server_readFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCo
 JSValue Server_writeFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     if (argc < 2) return JS_FALSE;
     std::filesystem::path full;
-    if (!ResolveSafeRelativePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
+    if (!ResolveSafeWritePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
     std::error_code ec;
+    if (std::filesystem::is_directory(full, ec)) return JS_FALSE;
     std::filesystem::create_directories(full.parent_path(), ec);
     std::ofstream f(full, std::ios::binary | std::ios::trunc);
     if (!f.is_open()) return JS_FALSE;
