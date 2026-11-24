@@ -27,13 +27,15 @@ All 15 modules & addons are ported and auto-wired in `native/scripts/main.js` (a
 - **In-Server Tests**: `tests/native_selftest.js` (Phase A) + `tests/standalone_selftest.js` (full Phase B standalone parity suite)
 
 ### 1.3 Production Cutover (AMXX Coexistence → 100% Native Zero-AMXX)
-Currently, `hlds/cstrike/addons/metamod/plugins.ini` still loads AMXX in production while all automated tests load `reze_mm_i386.so` cleanly via `+localinfo mm_pluginsfile`.
-
-To switch the live server to **100% Standalone Native (Zero AMXX)**, edit `hlds/cstrike/addons/metamod/plugins.ini` to just these 2 lines:
+**CUTOVER COMPLETED 2026-11-24**: the live server (port 27015) now runs **100% Standalone Native (zero AMXX)**. `hlds/cstrike/addons/metamod/plugins.ini` contains exactly:
 ```ini
 linux addons/reze/dlls/reze_mm_i386.so
 linux addons/yapb/bin/yapb.so
 ```
+The legacy AMXX setup is preserved next to it as `plugins-amxx-legacy.ini` (inert — Metamod only reads `plugins.ini` / `mm_pluginsfile`), and the tracked template for fresh deployments is `configs/plugins-metamod-native.ini`. The AMXX ReZE manifest `configs/plugins-reze.ini` is fully commented out ("RETIRED"), so re-enabling AMX Mod X later can never double-load the legacy `.amxx` engine. Verified on the live port: `meta list` → `ReZE Native RUN (reze_mm_i386.so v2.0.0)` + `YaPB RUN`, `2 plugins, 2 running`, zero AMXX, standalone selftest 34/34 PASS.
+
+To reproduce on a fresh checkout: `cp configs/plugins-metamod-native.ini hlds/cstrike/addons/metamod/plugins.ini && ./scripts/deploy.sh --clean`, then `./start.sh`.
+
 *(Or keep `amxmodx_mm_i386.so` above/below `reze_mm_i386.so` for coexistence mode — `main.js` automatically detects `amxmodx_version` and runs Phase A features without conflicting with AMXX.)*
 
 ---
