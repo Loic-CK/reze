@@ -29,9 +29,9 @@ const byAlias = new Map(); // lower alias -> item
 let overrides = {}; // lower key -> override object from items.json / core.json
 
 // Usage & cooldown tracking
-const nextUseTime = new Map(); // `${playerId}:${key}` -> gameTime
-const playerRoundBuys = new Map(); // `${playerId}:${key}` -> count
-const playerMapBuys = new Map(); // `${playerId}:${key}` -> count
+const nextUseTime = new Map(); // `${limitKey}:${key}` -> gameTime (limitKey = SteamID or `slot:<id>`)
+const playerRoundBuys = new Map(); // `${limitKey}:${key}` -> count
+const playerMapBuys = new Map(); // `${limitKey}:${key}` -> count
 const globalRoundBuys = new Map(); // key -> count
 
 // Optional providers wired by Phase B2 modules (`weapons.js`, `hud.js`, `admin.js`)
@@ -175,8 +175,28 @@ function findItemByKeyOrAlias(query) {
   return byKey.get(q) || byAlias.get(q) || null;
 }
 
+// Cooldowns/limits are keyed by SteamID so they survive reconnects; bots/HLTV
+// or not-yet-authorized players fall back to the entity slot.
+function getPlayerLimitKey(playerId) {
+  const p = reze.players.byId(playerId);
+  if (
+    p &&
+    p.connected &&
+    !p.bot &&
+    !p.hltv &&
+    p.authId &&
+    p.authId !== "BOT" &&
+    p.authId !== "HLTV" &&
+    p.authId !== "STEAM_ID_PENDING" &&
+    p.authId !== "VALVE_ID_PENDING"
+  ) {
+    return p.authId;
+  }
+  return `slot:${playerId}`;
+}
+
 function getCooldownLeft(playerId, key) {
-  const until = nextUseTime.get(`${playerId}:${key}`) || 0;
+  const until = nextUseTime.get(`${getPlayerLimitKey(playerId)}:${key}`) || 0;
   return Math.max(0, until - reze.server.gameTime);
 }
 
@@ -273,7 +293,8 @@ export function buyItem(playerId, keyOrItem, free = false) {
   }
 
   const gKey = item.key;
-  const pKey = `${playerId}:${gKey}`;
+  const ownerKey = getPlayerLimitKey(playerId);
+  const pKey = `${ownerKey}:${gKey}`;
 
   if (item.limitGlobalRound > 0 && (globalRoundBuys.get(gKey) || 0) >= item.limitGlobalRound) {
     p.chat(`^4[ReZE]^1 ^3${item.name}^1 is sold out for this round.`);
@@ -469,7 +490,7 @@ export function getPlayerPurchases(playerId, keyOrItem, perMap = false) {
   const item = typeof keyOrItem === "string" ? findItemByKeyOrAlias(keyOrItem) : keyOrItem;
   if (!item) return 0;
   const map = perMap ? playerMapBuys : playerRoundBuys;
-  return map.get(`${playerId}:${item.key}`) || 0;
+  return map.get(`${getPlayerLimitKey(playerId)}:${item.key}`) || 0;
 }
 
 export function openMenu(id, category = "all") {
@@ -609,13 +630,21 @@ function openCatalogMenu(id, skillsOnly, page = 0) {
   }
 
   const entries = pool.map((item) => {
-    const pKey = `${id}:${item.key}`;
+    const pKey = `${getPlayerLimitKey(id)}:${item.key}`;
     const cd = getCooldownLeft(id, item.key);
     let status = "";
     let available = true;
 
     if (item.adminOnly && !isPlayerAdmin(id)) {
       status = "\\r[VIP]";
+      available = false;
+    } else if (
+      item.adminFlags > 0 &&
+      adminFlagsCheckerProvider &&
+      !adminFlagsCheckerProvider(id, item.adminFlags)
+    ) {
+      const reqFlags = flagsBitsToString(item.adminFlags);
+      status = reqFlags ? `\\r[Flags: ${reqFlags}]` : "\\r[VIP]";
       available = false;
     } else if (item.limitGlobalRound > 0 && (globalRoundBuys.get(item.key) || 0) >= item.limitGlobalRound) {
       status = "\\d[SOLD OUT]";
@@ -636,6 +665,12 @@ function openCatalogMenu(id, skillsOnly, page = 0) {
       status = `\\y[${item.cost} ${currency}]`;
     } else {
       status = "\\y[FREE]";
+    }
+
+    // Keep the flag requirement visible even when the player is allowed to buy
+    if (available && item.adminFlags > 0) {
+      const reqFlags = flagsBitsToString(item.adminFlags);
+      if (reqFlags) status += ` \\y[Flags: ${reqFlags}]`;
     }
 
     const prefix = available ? "\\w" : "\\d";
@@ -697,6 +732,14 @@ export function initShop() {
     globalRoundBuys.clear();
   });
 
+  // Per-map SteamID-keyed cooldowns/limits reset cleanly on map change
+  reze.on("map_start", () => {
+    nextUseTime.clear();
+    playerRoundBuys.clear();
+    playerMapBuys.clear();
+    globalRoundBuys.clear();
+  });
+
   // Wire M (`chooseteam`) / `open_main_menu` events emitted by Core
   if (typeof core.setOpenMainMenuHandler === "function") {
     core.setOpenMainMenuHandler((id) => openMainMenu(id));
@@ -706,7 +749,9 @@ export function initShop() {
   });
 
   reze.on("player_disconnect", (ev) => {
-    const prefix = `${ev.playerId}:`;
+    // Only drop slot-keyed (bot/HLTV/pending-auth) entries; SteamID-keyed
+    // cooldowns and per-round/per-map purchase counts survive reconnects.
+    const prefix = `slot:${ev.playerId}:`;
     for (const k of nextUseTime.keys()) {
       if (k.startsWith(prefix)) nextUseTime.delete(k);
     }
