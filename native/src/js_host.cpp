@@ -119,8 +119,6 @@ struct JsDispatchGuard {
     ~JsDispatchGuard() { --g_inJsDispatch; }
 };
 
-double g_lastTick10Hz = -1.0;
-double g_lastTick1Hz = -1.0;
 double g_lastFrameTime = 0.0;
 
 // Persistent hot-reload-safe state store (key -> JSON string)
@@ -159,20 +157,26 @@ public:
         prevTripped_ = g_watchdog.tripped;
 
         const double newDeadline = NowMonotonicSec() + timeoutSec;
-        if (!g_watchdog.active || newDeadline < g_watchdog.deadlineSec) {
+        if (!prevActive_ || newDeadline < g_watchdog.deadlineSec) {
             g_watchdog.deadlineSec = newDeadline;
         }
         g_watchdog.active = true;
-        g_watchdog.tripped = false;
+        if (!prevActive_) {
+            g_watchdog.tripped = false;
+        }
     }
 
     ~WatchdogGuard() {
-        if (g_watchdog.tripped) {
+        const bool trippedNow = g_watchdog.tripped;
+        const bool newTrip = trippedNow && !prevTripped_;
+        if (newTrip) {
             ++g_stats.watchdogTrips;
         }
         g_watchdog.active = prevActive_;
         g_watchdog.deadlineSec = prevDeadline_;
-        g_watchdog.tripped = prevTripped_;
+        // If an outer guard is active and this nested scope tripped,
+        // propagate the trip upward instead of silently clearing it.
+        g_watchdog.tripped = prevActive_ ? (prevTripped_ || trippedNow) : false;
     }
 
     bool Tripped() const { return g_watchdog.tripped; }
@@ -676,18 +680,15 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
 
     JsDispatchGuard dispatchGuard;
     const double t0 = NowMonotonicSec();
-    {
+    for (JSValue fn : fns) {
+        if (!g_active || g_active->ctx != ctx) break;
         WatchdogGuard wd(kCallbackWatchdogSec);
-        for (JSValue fn : fns) {
-            JSValue ret = JS_Call(ctx, fn, JS_UNDEFINED, argc, argv);
-            if (JS_IsException(ret)) {
-                ReportException(ctx, eventName);
-            }
-            JS_FreeValue(ctx, ret);
-            if (wd.Tripped()) {
-                break;
-            }
+        if (wd.Tripped()) break; // outer watchdog already tripped
+        JSValue ret = JS_Call(ctx, fn, JS_UNDEFINED, argc, argv);
+        if (JS_IsException(ret)) {
+            ReportException(ctx, eventName);
         }
+        JS_FreeValue(ctx, ret);
         if (!wd.Tripped()) {
             DrainPendingJobs(ctx);
         }
@@ -1052,8 +1053,6 @@ bool Init(const std::string& scriptsDir) {
     g_scriptsDir = scriptsDir;
     g_stats = VmStats{};
     g_stats.scriptsDir = scriptsDir;
-    g_lastTick10Hz = -1.0;
-    g_lastTick1Hz = -1.0;
     g_lastFrameTime = NowMonotonicSec();
     g_storageLoaded = false;
     g_storageDirty = false;
@@ -1311,14 +1310,6 @@ void PumpFrame(double gameTime) {
         WatchdogGuard wd(kCallbackWatchdogSec);
         DrainPendingJobs(g_active->ctx);
     }
-
-    // 3. Drive 10Hz and 1Hz ticks if not already fired this interval
-    if (g_lastTick10Hz < 0.0 || (nowSec - g_lastTick10Hz) >= 0.1) {
-        events::OnFrameTick10Hz(gameTime);
-    }
-    if (g_lastTick1Hz < 0.0 || (nowSec - g_lastTick1Hz) >= 1.0) {
-        events::OnFrameTick1Hz(gameTime);
-    }
 }
 
 void RunIdleGC() {
@@ -1343,8 +1334,6 @@ VmStats GetStats() {
 namespace events {
 
 void OnMapStart(const char* mapName) {
-    g_lastTick10Hz = -1.0;
-    g_lastTick1Hz = -1.0;
     if (!HasListeners(g_active, "map_start")) return;
     JSValue arg = JS_NewString(g_active->ctx, mapName ? mapName : "");
     DispatchRaw(g_active, "map_start", 1, &arg);
@@ -1360,11 +1349,6 @@ void OnMapEnd() {
 }
 
 void OnFrameTick10Hz(double gameTime) {
-    const double nowSec = NowMonotonicSec();
-    if (g_lastTick10Hz >= 0.0 && (nowSec - g_lastTick10Hz) < 0.08) {
-        return; // deduplicate if both PumpFrame and bridge invoke
-    }
-    g_lastTick10Hz = nowSec;
     if (!HasListeners(g_active, "tick_10hz")) return;
     JSValue arg = JS_NewFloat64(g_active->ctx, gameTime);
     DispatchRaw(g_active, "tick_10hz", 1, &arg);
@@ -1372,11 +1356,6 @@ void OnFrameTick10Hz(double gameTime) {
 }
 
 void OnFrameTick1Hz(double gameTime) {
-    const double nowSec = NowMonotonicSec();
-    if (g_lastTick1Hz >= 0.0 && (nowSec - g_lastTick1Hz) < 0.85) {
-        return;
-    }
-    g_lastTick1Hz = nowSec;
     FlushStorageToDisk(false);
     if (!HasListeners(g_active, "tick_1hz")) return;
     JSValue arg = JS_NewFloat64(g_active->ctx, gameTime);
