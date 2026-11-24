@@ -152,7 +152,23 @@ function loadEconomyConfig() {
   }
 }
 
+function isValidSlotId(id) {
+  return Number.isInteger(id) && id >= 1 && id <= reze.server.maxPlayers;
+}
+
+function resolveSlotId(primary, fallback = 0) {
+  const pick = (v) => {
+    if (typeof v === "number") return Number.isInteger(v) ? v : 0;
+    if (v && typeof v === "object" && typeof v.id === "number") {
+      return Number.isInteger(v.id) ? v.id : 0;
+    }
+    return 0;
+  };
+  return pick(primary) || pick(fallback) || 0;
+}
+
 function ensureRecord(id) {
+  if (!isValidSlotId(id)) return null;
   let rec = records.get(id);
   if (rec) return rec;
 
@@ -211,6 +227,7 @@ function ensureRecord(id) {
 }
 
 function savePlayer(id) {
+  if (!isValidSlotId(id)) return false;
   const rec = records.get(id);
   if (!rec || rec.isBot || !rec.loaded || !rec.dirty || !saveEnabled) return false;
   if (!isValidPersistAuthId(rec.authId)) return false;
@@ -260,20 +277,23 @@ export function getCurrencyName() {
 }
 
 export function getCredits(id) {
-  if (id < 1 || id > reze.server.maxPlayers) return 0;
-  return ensureRecord(id).credits;
+  if (!isValidSlotId(id)) return 0;
+  const rec = ensureRecord(id);
+  if (!rec) return 0;
+  return rec.credits;
 }
 
 export function canAfford(id, cost) {
   // AMXX CanAffordInternal (reze_economy.sma:788-797): cost < 0 -> false, cost == 0 -> true
-  if (cost < 0) return false;
+  if (!isValidSlotId(id) || cost < 0) return false;
   if (cost === 0) return true;
   return getCredits(id) >= cost;
 }
 
 export function addCredits(id, amount, reason = "api", notify = false) {
-  if (id < 1 || id > reze.server.maxPlayers) return 0;
+  if (!isValidSlotId(id)) return 0;
   const rec = ensureRecord(id);
+  if (!rec) return 0;
   const ev = {
     playerId: id,
     delta: Math.floor(Number(amount) || 0),
@@ -332,8 +352,9 @@ export function takeCredits(id, cost, reason = "purchase") {
 
 // AMXX reze_econ_set_credits / reze_econ_is_loaded / reze_econ_save_player / reze_econ_save_all
 export function setCredits(id, amount, reason = "admin") {
-  if (id < 1 || id > reze.server.maxPlayers) return false;
+  if (!isValidSlotId(id)) return false;
   const rec = ensureRecord(id);
+  if (!rec) return false;
   const nextVal = Math.max(0, Math.min(maxCredits, Math.floor(Number(amount) || 0)));
   const oldVal = rec.credits;
   if (nextVal === oldVal) return true;
@@ -358,13 +379,17 @@ export function isLoaded(id) {
 export { savePlayer, saveAllPlayers };
 
 export function getXp(id) {
-  if (id < 1 || id > reze.server.maxPlayers) return 0;
-  return ensureRecord(id).xp;
+  if (!isValidSlotId(id)) return 0;
+  const rec = ensureRecord(id);
+  if (!rec) return 0;
+  return rec.xp;
 }
 
 export function getLevel(id) {
-  if (id < 1 || id > reze.server.maxPlayers) return 1;
-  return ensureRecord(id).level;
+  if (!isValidSlotId(id)) return 1;
+  const rec = ensureRecord(id);
+  if (!rec) return 1;
+  return rec.level;
 }
 
 export function getNextLevelXp(id) {
@@ -373,9 +398,10 @@ export function getNextLevelXp(id) {
 }
 
 export function addXp(id, amount, reason = "") {
-  if (id < 1 || id > reze.server.maxPlayers) return 0;
+  if (!isValidSlotId(id)) return 0;
   const delta = Math.floor(Number(amount) || 0);
   const rec = ensureRecord(id);
+  if (!rec) return 0;
   if (delta === 0) return rec.xp;
 
   const oldLevel = rec.level;
@@ -456,10 +482,11 @@ export function initEconomy() {
 
   // Damage milestone rewards (Credits + XP)
   core.on("damage_dealt", (ev) => {
-    const attackerId = ev.attacker ?? ev.attackerId ?? 0;
+    const attackerId = resolveSlotId(ev.attackerId, ev.attacker);
     const damage = Number(ev.damage || 0);
-    if (!attackerId || damage <= 0) return;
+    if (!isValidSlotId(attackerId) || damage <= 0) return;
     const rec = ensureRecord(attackerId);
+    if (!rec) return;
 
     if (damageThreshold > 0 && rewardDamage > 0) {
       rec.dmgPool += damage;
@@ -482,8 +509,8 @@ export function initEconomy() {
 
   // Assist rewards — AMXX grants CREDITS ONLY, no XP (reze_economy.sma:500-507)
   core.on("assist", (ev) => {
-    const assisterId = ev.assister ?? ev.assisterId ?? 0;
-    if (!assisterId) return;
+    const assisterId = resolveSlotId(ev.assisterId, ev.assister);
+    if (!isValidSlotId(assisterId)) return;
     if (rewardAssist > 0) addCredits(assisterId, rewardAssist, "assist", true);
   });
 
@@ -491,9 +518,9 @@ export function initEconomy() {
   core.on("infect_post", (ev) => {
     const reason = ev.reason ?? 0;
     if (reason !== core.InfectReason.CLAW && reason !== core.InfectReason.GRENADE) return;
-    const attackerId = ev.attacker ?? ev.attackerId ?? 0;
-    const victimId = ev.victim ?? ev.victimId ?? 0;
-    if (!attackerId || attackerId === victimId) return;
+    const attackerId = resolveSlotId(ev.attackerId, ev.attacker);
+    const victimId = resolveSlotId(ev.victimId, ev.victim);
+    if (!isValidSlotId(attackerId) || attackerId === victimId) return;
     if (rewardInfect > 0) addCredits(attackerId, rewardInfect, "infect", true);
     if (xpInfect > 0) addXp(attackerId, xpInfect, "infect");
   });
@@ -501,9 +528,9 @@ export function initEconomy() {
   // Kill rewards — AMXX requires ACTIVE state + different teams (reze_economy.sma:475-488)
   core.on("player_killed_post", (ev) => {
     if (core.getState() !== core.State.ACTIVE) return;
-    const attackerId = ev.attacker ?? ev.attackerId ?? 0;
-    const victimId = ev.victim ?? ev.victimId ?? 0;
-    if (!attackerId || attackerId === victimId) return;
+    const attackerId = resolveSlotId(ev.attackerId, ev.attacker);
+    const victimId = resolveSlotId(ev.victimId, ev.victim);
+    if (!isValidSlotId(attackerId) || attackerId === victimId) return;
     const attTeam = core.getTeam(attackerId);
     const vicTeam = core.getTeam(victimId);
     if (attTeam === core.Team.NONE || attTeam === vicTeam) return;
@@ -516,11 +543,12 @@ export function initEconomy() {
   core.on("trigger_activated", (ev) => {
     if (rewardTrigger <= 0 && xpTrigger <= 0) return;
     if (!(ev.entityId > 0)) return;
-    const activatorId = ev.activatorId ?? ev.activator ?? 0;
-    if (!activatorId) return;
+    const activatorId = resolveSlotId(ev.activatorId, ev.activator);
+    if (!isValidSlotId(activatorId)) return;
     const ap = reze.players.byId(activatorId);
     if (!ap || !ap.connected || !ap.alive) return;
     const rec = ensureRecord(activatorId);
+    if (!rec) return;
     const now = reze.server.gameTime;
     if (now - rec.lastTriggerReward < 2.0) return;
     rec.lastTriggerReward = now;
@@ -533,8 +561,8 @@ export function initEconomy() {
 
   // Boss kill rewards
   core.on("boss_killed", (ev) => {
-    const killerId = ev.killerId ?? ev.killer ?? 0;
-    if (killerId > 0) {
+    const killerId = resolveSlotId(ev.killerId, ev.killer);
+    if (isValidSlotId(killerId)) {
       if (rewardBossKill > 0) addCredits(killerId, rewardBossKill, "boss_kill", true);
       if (xpBossKill > 0) addXp(killerId, xpBossKill, "boss_kill");
     }
