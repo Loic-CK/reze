@@ -179,6 +179,10 @@ const modelQueue = Array.from({ length: MAX_SLOTS }, () => ({
 }));
 let modelQueueCursor = 1;
 
+// Last model string actually applied per player ("" = reset/none). Exported via
+// getAppliedModel() as a test hook for verifying team/class model changes.
+const appliedModel = Array.from({ length: MAX_SLOTS }, () => "");
+
 // Cached config settings
 let cfgModelBatchPerTick = 3;
 let cfgAllowMenu = true;
@@ -711,8 +715,10 @@ function drainModelQueue() {
       if (p && p.connected) {
         if (slot.reset) {
           p.resetModel(slot.updateIndex);
+          recordAppliedModel(id, "");
         } else if (slot.model) {
           p.setModel(slot.model, slot.updateIndex);
+          recordAppliedModel(id, slot.model);
         }
         processed += 1;
       }
@@ -724,6 +730,74 @@ function drainModelQueue() {
   }
 
   modelQueueCursor = id;
+}
+
+// ============================================================================
+// Applied-Model Tracking & Synchronous Bot Model Application
+// ============================================================================
+
+function recordAppliedModel(id, model) {
+  if (id < 1 || id >= MAX_SLOTS) return;
+  appliedModel[id] = String(model || "");
+}
+
+/** Test hook: last model string applied to a player ("" = resetModel/none). */
+export function getAppliedModel(id) {
+  if (!isValidPlayerId(id)) return "";
+  return appliedModel[id] || "";
+}
+
+function clearPendingModelQueueSlot(id) {
+  const slot = modelQueue[id];
+  slot.pending = false;
+  slot.reset = false;
+  slot.updateIndex = false;
+  slot.model = "";
+}
+
+// Bots (YaPB) get their model reset by the engine on spawn and the batched
+// queue can be dropped across round transitions, so bot model changes are
+// applied synchronously. Humans keep the batched queue (SVC_BAD prevention).
+function applyModelForPlayer(p, model, updateIndex = false) {
+  if (!p || !p.connected) return;
+  const m = String(model || "").trim();
+  if (!m) {
+    resetModelForPlayer(p, updateIndex);
+    return;
+  }
+  if (p.bot) {
+    p.setModel(m, Boolean(updateIndex));
+    recordAppliedModel(p.id, m);
+    clearPendingModelQueueSlot(p.id);
+  } else {
+    enqueueModelSet(p.id, m, updateIndex);
+  }
+}
+
+function resetModelForPlayer(p, updateIndex = false) {
+  if (!p || !p.connected) return;
+  if (p.bot) {
+    p.resetModel(Boolean(updateIndex));
+    recordAppliedModel(p.id, "");
+    clearPendingModelQueueSlot(p.id);
+  } else {
+    enqueueModelReset(p.id, updateIndex);
+  }
+}
+
+// Re-apply the player's current class model (or a reset) — used on round_start
+// so a team change survives into the next round even for bots.
+function refreshPlayerModel(id) {
+  if (!isValidPlayerId(id)) return;
+  const p = reze.players.byId(id);
+  if (!p || !p.connected) return;
+  const cid = playerClassId[id];
+  const cls = cid >= 0 && cid < classList.length ? classList[cid] : null;
+  if (cls && cls.model) {
+    applyModelForPlayer(p, cls.model, false);
+  } else {
+    resetModelForPlayer(p, false);
+  }
 }
 
 // ============================================================================
@@ -1044,9 +1118,9 @@ function applyPlayerClassInternal(id, preserveHpRatio = false) {
     }
 
     if (cls.model) {
-      enqueueModelSet(id, cls.model, false);
+      applyModelForPlayer(p, cls.model, false);
     } else {
-      enqueueModelReset(id, false);
+      resetModelForPlayer(p, false);
     }
 
     if (cls.team === core.Team.ZOMBIE && p.activeWeaponId === WEAPON_KNIFE) {
@@ -1190,6 +1264,7 @@ function resetPlayerState(id, resetPrefs = true) {
   modelQueue[id].pending = false;
   modelQueue[id].reset = false;
   modelQueue[id].model = "";
+  appliedModel[id] = "";
   playerModifiers[id].length = 0;
   effectiveStats[id] = makeDefaultEffectiveStats();
 }
@@ -1359,6 +1434,7 @@ export function initClasses() {
       const p = reze.players.byId(id);
       if (p && p.connected) {
         clearModifiers(id, null, false);
+        refreshPlayerModel(id);
       }
     }
     syncDoubleJumpMask();
