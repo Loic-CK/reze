@@ -63,6 +63,7 @@ void GetRehldsApiVersion(int& major, int& minor);
 double RehldsGetRealTime();
 bool RehldsEmitSound(int ent, int recipient, int channel, const char* sample,
                      float vol, float attn, int flags, int pitch);
+std::string RehldsGetPlayerIp(int id);
 } // namespace reze::internal
 
 namespace {
@@ -1143,12 +1144,8 @@ std::string GetPlayerAuthId(int id) {
 }
 
 std::string GetPlayerIp(int id) {
-    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
-    if (!e || !g_engfuncs.pfnGetInfoKeyBuffer || !g_engfuncs.pfnInfoKeyValue) return "";
-    char* info = g_engfuncs.pfnGetInfoKeyBuffer(e);
-    if (!info) return "";
-    const char* ip = g_engfuncs.pfnInfoKeyValue(info, const_cast<char*>("ip"));
-    return ip ? std::string(ip) : std::string();
+    if (!IsPlayerValid(id)) return "";
+    return reze::internal::RehldsGetPlayerIp(id);
 }
 
 int GetPlayerUserId(int id) {

@@ -735,6 +735,37 @@ bool RehldsEmitSound(int ent, int recipient, int channel, const char* sample,
     return false;
 }
 
+std::string RehldsGetPlayerIp(int id) {
+    if (!g_RehldsSvs || id < 1 || id > g_RehldsSvs->GetMaxClients()) {
+        return "";
+    }
+    IGameClient* cl = g_RehldsSvs->GetClient(id - 1);
+    if (!cl || cl->IsFakeClient()) {
+        return "";
+    }
+    INetChan* chan = cl->GetNetChan();
+    if (!chan) {
+        return "";
+    }
+    const netadr_t* adr = chan->GetRemoteAdr();
+    if (!adr) {
+        return "";
+    }
+    if (adr->type == NA_LOOPBACK) {
+        return "loopback";
+    }
+    if (adr->type == NA_IP) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%u.%u.%u.%u",
+                      static_cast<unsigned>(adr->ip[0]),
+                      static_cast<unsigned>(adr->ip[1]),
+                      static_cast<unsigned>(adr->ip[2]),
+                      static_cast<unsigned>(adr->ip[3]));
+        return std::string(buf);
+    }
+    return "";
+}
+
 } // namespace reze::internal
 
 namespace reze::engine {
