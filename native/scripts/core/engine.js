@@ -3,7 +3,7 @@
  *
  * 100% feature parity with `legacy/amxx/core/reze_core.sma`:
  * - State machine: WAITING -> WARMUP (live timer + 5..1s callouts) ->
- *   COUNTDOWN (15s, look/jump hold until <=10s without FL_FROZEN) -> ACTIVE -> ROUND_END
+ *   COUNTDOWN (15s, movement hold for the entire countdown, released at 0s) -> ACTIVE -> ROUND_END
  * - First-Zombie spawn modes: `teleport_spawn` (back to player's own round spawn)
  *   and `in_place_freeze` (FL_FROZEN lock blocking attacks/infection)
  * - Auto-join CT, M (`chooseteam`) opens Unified Main Menu cleanly, and full
@@ -206,7 +206,7 @@ let settings = {
   minPlayers: 2,
   warmupSeconds: 10.0,
   countdownSeconds: 15.0,
-  freezeUntilSeconds: 10,
+  freezeUntilSeconds: 0,
   roundEndDelay: 5.0,
   firstZombieRatio: 0.2,
   firstZombieMin: 1,
@@ -241,7 +241,7 @@ function refreshCoreConfig() {
   );
   settings.freezeUntilSeconds = Math.max(
     0,
-    Number(cfg.get("round.freeze_until_seconds", cfg.get("core.freeze_until_seconds", 10)))
+    Number(cfg.get("round.freeze_until_seconds", cfg.get("core.freeze_until_seconds", 0)))
   );
   settings.roundEndDelay = Math.max(1, Number(cfg.get("core.round_end_delay", 5.0)));
   // Clamped exactly like AMXX LoadConfig (reze_core.sma:2190-2198); modes.classic.* keys
@@ -699,6 +699,8 @@ function updateStateMachine1Hz(now) {
 
       const secsLeft = Math.ceil(stateEndTime - now);
       if (countdownHold) {
+        // freezeUntilSeconds defaults to 0: hold movement for the FULL countdown
+        // and release (resetMaxSpeed) exactly when the countdown ends (secsLeft <= 0).
         if (secsLeft <= settings.freezeUntilSeconds) {
           countdownHold = false;
           releaseCountdownHoldAll();
@@ -1188,10 +1190,10 @@ export function initCore() {
       stateEndTime = roundStartTime + settings.countdownSeconds;
       setGameState(State.COUNTDOWN);
 
-      if (settings.freezeUntilSeconds > 0 && Math.ceil(settings.countdownSeconds) > settings.freezeUntilSeconds) {
-        countdownHold = true;
-        applyCountdownHoldAll();
-      }
+      // Hold movement for the whole countdown regardless of freeze_until_seconds
+      // (0 = release at countdown end; >0 releases early at that many seconds left).
+      countdownHold = true;
+      applyCountdownHoldAll();
     }
 
     emit("round_start", { roundNumber, completeReset: ev.completeReset });

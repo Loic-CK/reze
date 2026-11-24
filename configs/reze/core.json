@@ -3,7 +3,7 @@
     "min_players": 2,
     "warmup_seconds": 10.0,
     "countdown_seconds": 15.0,
-    "freeze_until_seconds": 10,
+    "freeze_until_seconds": 0,
     "round_end_delay": 5.0,
     "first_zombie_ratio": 0.20,
     "first_zombie_min": 1,
@@ -31,7 +31,7 @@
   },
   "round": {
     "countdown_seconds": 15.0,
-    "freeze_until_seconds": 10
+    "freeze_until_seconds": 0
   },
   "modes": {
     "special_enabled": false
