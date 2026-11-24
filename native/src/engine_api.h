@@ -455,6 +455,7 @@ int PrecacheSound(const char* path);
 bool SetPlayerModel(int id, const char* modelName, bool updateIndex = false);
 bool ResetPlayerModel(int id, bool updateIndex = false);
 bool EmitSound(int ent, int recipient, int channel, const char* sample, float vol = 1.0f, float attn = 0.8f, int flags = 0, int pitch = 100);
+bool EmitSoundAt(const Vec3& origin, const char* sample, float vol = 1.0f, float attn = 0.8f, int flags = 0, int pitch = 100);
 void SendAudio(int recipient, const char* sample, int pitch = 100);
 
 // --- HUD, DHUD, Chat, Menus, BarTime2, Scenario, ScreenFade & TempEntities ---

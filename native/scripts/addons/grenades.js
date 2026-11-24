@@ -168,7 +168,7 @@ function detonateNapalm(ownerId, origin) {
     reze.fx.tempSprite({ x: origin.x, y: origin.y, z: origin.z + 24 }, sprExplosion, 22, 210);
   }
   reze.fx.dlight(origin, 28, { r: 255, g: 100, b: 20 }, 12, 20);
-  reze.sound.emit(0, 0, 0, SND_NAPALM, 0.9, 0.8, 0, 100);
+  reze.sound.emitAt(origin, SND_NAPALM, 0.9, 0.8, 0, 100);
 
   for (const p of reze.players.alive()) {
     if (!core.isZombie(p.id)) continue;
@@ -194,7 +194,7 @@ function detonateFrost(origin) {
     });
   }
   reze.fx.dlight(origin, 30, { r: 70, g: 190, b: 255 }, 12, 20);
-  reze.sound.emit(0, 0, 0, SND_FROST, 0.9, 0.8, 0, 100);
+  reze.sound.emitAt(origin, SND_FROST, 0.9, 0.8, 0, 100);
 
   for (const p of reze.players.alive()) {
     if (!core.isZombie(p.id)) continue;
@@ -220,7 +220,7 @@ function detonateFrost(origin) {
 }
 
 function detonateFlare(origin) {
-  reze.sound.emit(0, 0, 0, SND_FLARE, 0.8, 0.8, 0, 110);
+  reze.sound.emitAt(origin, SND_FLARE, 0.8, 0.8, 0, 110);
   reze.fx.dlight(origin, gcfg.flareRadius, { r: 210, g: 245, b: 255 }, 14, 5);
   activeFlares.push({
     origin: { x: origin.x, y: origin.y, z: origin.z + 12 },
@@ -238,7 +238,7 @@ function detonateInfectBomb(ownerId, origin) {
     });
   }
   reze.fx.dlight(origin, 28, { r: 40, g: 255, b: 40 }, 12, 20);
-  reze.sound.emit(0, 0, 0, SND_INFECT, 0.9, 0.8, 0, 100);
+  reze.sound.emitAt(origin, SND_INFECT, 0.9, 0.8, 0, 100);
 
   let infected = 0;
   for (const p of reze.players.alive()) {
@@ -272,7 +272,7 @@ function detonateJumpBomb(ownerId, origin) {
     });
   }
   reze.fx.dlight(origin, 26, { r: 40, g: 255, b: 190 }, 10, 20);
-  reze.sound.emit(0, 0, 0, SND_INFECT, 0.9, 0.8, 0, 130);
+  reze.sound.emitAt(origin, SND_INFECT, 0.9, 0.8, 0, 130);
 
   for (const p of reze.players.alive()) {
     if (!core.isZombie(p.id)) continue;

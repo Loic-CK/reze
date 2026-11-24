@@ -162,7 +162,11 @@ function activateMarker(id, pos, type) {
   if (sprShockwave > 0) {
     reze.fx.beamCylinder(pos, 110, sprShockwave, { lifeTenths: 25, width: 24, color, brightness: 250 });
   }
-  reze.sound.emit(0, 0, 7, SND_PING, 0.85, 0.8, 0, 100); // CHAN_ITEM world ping
+  if (pos) {
+    reze.sound.emitAt(pos, SND_PING, 0.85, 0.8, 0, 100);
+  } else {
+    reze.sound.emit(id, 0, 3, SND_PING, 0.85, 0.8, 0, 100); // CHAN_ITEM
+  }
 
   const label = MARKER_LABELS[type];
   const leaderName = reze.players.byId(id)?.name || "Leader";

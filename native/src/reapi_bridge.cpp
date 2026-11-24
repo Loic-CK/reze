@@ -1696,6 +1696,15 @@ bool EmitSound(int ent, int recipient, int channel, const char* sample, float vo
     return reze::internal::RehldsEmitSound(ent, recipient, channel, sample, vol, attn, flags, pitch);
 }
 
+bool EmitSoundAt(const Vec3& origin, const char* sample, float vol, float attn, int flags, int pitch) {
+    if (!sample || !sample[0] || !g_engfuncs.pfnEmitAmbientSound) return false;
+    edict_t* world = EdictOf(0);
+    if (!world) return false;
+    float pos[3] = {origin.x, origin.y, origin.z};
+    g_engfuncs.pfnEmitAmbientSound(world, pos, sample, vol, attn, flags, pitch);
+    return true;
+}
+
 void SendAudio(int recipient, const char* sample, int pitch) {
     if (!sample || !sample[0]) return;
     if (!g_MsgIds.sendAudio) g_MsgIds.sendAudio = ResolveUserMsg("SendAudio");

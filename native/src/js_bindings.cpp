@@ -1279,6 +1279,17 @@ JSValue Sound_emit(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* 
     return JS_NewBool(ctx, ok);
 }
 
+JSValue Sound_emitAt(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 origin{};
+    if (argc < 2 || !ReadVec3Object(ctx, argv[0], origin)) return JS_FALSE;
+    const std::string sample = ToStdString(ctx, argv[1]);
+    const float vol = static_cast<float>(argc >= 3 ? ToDouble(ctx, argv[2], 1.0) : 1.0);
+    const float attn = static_cast<float>(argc >= 4 ? ToDouble(ctx, argv[3], 0.8) : 0.8);
+    const int flags = argc >= 5 ? ToInt32(ctx, argv[4], 0) : 0;
+    const int pitch = argc >= 6 ? ToInt32(ctx, argv[5], 100) : 100;
+    return JS_NewBool(ctx, engine::EmitSoundAt(origin, sample.c_str(), vol, attn, flags, pitch));
+}
+
 JSValue Sound_sendAudio(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     if (argc >= 2) {
         engine::SendAudio(ToInt32(ctx, argv[0], 0), ToStdString(ctx, argv[1]).c_str(),
@@ -1950,6 +1961,7 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     // sound
     JSValue sound = JS_NewObject(ctx);
     SetMethod(ctx, sound, "emit", Sound_emit, 8);
+    SetMethod(ctx, sound, "emitAt", Sound_emitAt, 6);
     SetMethod(ctx, sound, "sendAudio", Sound_sendAudio, 3);
     JS_SetModuleExport(ctx, m, "sound", sound);
 
