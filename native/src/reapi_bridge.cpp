@@ -13,6 +13,7 @@
 #include <string>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <unordered_map>
 #include <vector>
 
 // Pure C++20 contract first
@@ -283,6 +284,34 @@ void SendMenuPage(int target, ActivePlayerMenu& m) {
         g_engfuncs.pfnMessageEnd();
         pos += len;
     }
+}
+
+// ============================================================================
+// Interned Engine Strings (overridden weapon view/weapon models)
+// ============================================================================
+// pfnAllocString hands out engine string-pool pointers that outlive the call,
+// so overridden model strings forwarded to DefaultDeploy must be interned
+// rather than pointing at stack-local std::string buffers. GoldSrc resets the
+// string pool on map transitions, hence the clear in OnBridgeMapStart/End.
+std::unordered_map<std::string, QString::qstring_t> g_InternedModelStrings;
+
+char* InternEngineString(const std::string& s) {
+    if (s.empty()) {
+        return const_cast<char*>(""); // static storage duration
+    }
+    const auto it = g_InternedModelStrings.find(s);
+    if (it != g_InternedModelStrings.end()) {
+        return const_cast<char*>(STRING(it->second));
+    }
+    if (!g_engfuncs.pfnAllocString) {
+        return const_cast<char*>("");
+    }
+    const QString::qstring_t idx = static_cast<QString::qstring_t>(g_engfuncs.pfnAllocString(s.c_str()));
+    if (idx == iStringNull) {
+        return const_cast<char*>("");
+    }
+    g_InternedModelStrings.emplace(s, idx);
+    return const_cast<char*>(STRING(idx));
 }
 
 // ============================================================================
@@ -561,8 +590,11 @@ BOOL Hook_CBasePlayerWeapon_DefaultDeploy(IReGameHook_CBasePlayerWeapon_DefaultD
             return FALSE;
         }
         if (res == reze::HookResult::Handled || vm != origVm || wm != origWm) {
-            return chain->callNext(pWeapon, const_cast<char*>(vm.c_str()),
-                                   const_cast<char*>(wm.c_str()), iAnim, szAnimExt, skiplocal);
+            // vm/wm are stack-local std::string buffers; intern overrides via
+            // pfnAllocString so callNext receives engine-pool pointers.
+            char* nextVm = (vm != origVm) ? InternEngineString(vm) : szViewModel;
+            char* nextWm = (wm != origWm) ? InternEngineString(wm) : szWeaponModel;
+            return chain->callNext(pWeapon, nextVm, nextWm, iAnim, szAnimExt, skiplocal);
         }
     }
     return chain->callNext(pWeapon, szViewModel, szWeaponModel, iAnim, szAnimExt, skiplocal);
@@ -839,6 +871,7 @@ void GetReGameApiVersion(int& major, int& minor) {
 
 void OnBridgeMapStart() {
     RefreshUserMsgIds();
+    g_InternedModelStrings.clear(); // GoldSrc resets the engine string pool on map change
     g_AirJumpsUsed.fill(0);
     g_PlayerIsBot.fill(false);
     for (auto& m : g_PlayerMenus) {
@@ -847,6 +880,7 @@ void OnBridgeMapStart() {
 }
 
 void OnBridgeMapEnd() {
+    g_InternedModelStrings.clear(); // engine string pool is invalid past this point
     g_AirJumpsUsed.fill(0);
     g_PlayerIsBot.fill(false);
     for (auto& m : g_PlayerMenus) {
