@@ -242,7 +242,7 @@ Like every JSON layer, edits to `los.*` apply live with `reze_reload` (the confi
 every query).
 
 **Stalker Zombie (`zm_stalker`) & ESP Sense (`zm_esp`)** — the Stalker's active skill renders a
-per-viewer through-wall glow on the humans (see below). `configs/reze/classes.json` (`zombies[]`)
+through-wall glow on the humans (see below). `configs/reze/classes.json` (`zombies[]`)
 defines the class:
 
 ```json
@@ -268,23 +268,25 @@ defines the class:
 - **`/esp`** (alias) or the `reze_esp` command → `shop.buyItem(id, "zm_esp", false)` — **0 AP,
   20 s cooldown, 6 s duration**. Like every ZE server, active zombie skills are also triggered by
   the **gun-drop key (G)** — the `drop` client command is intercepted in `initItems()`:
-  `pickDropSkill(pid)` picks the first usable skill in priority order (`zm_esp` class skill first,
-  then `zm_leap`), the drop itself is cancelled for zombies (they never drop their knife), and
-  humans keep the normal weapon drop.
+  `pickDropSkill(pid)` picks the first usable skill in priority order (`zm_esp` is the only
+  registered drop-key skill), the drop itself is cancelled for zombies (they never drop their
+  knife), and humans keep the normal weapon drop.
 - **Class-locked**: `canBuy` rejects anyone whose `classes.getPlayerClass(id).key` is not
   `"zm_stalker"` (the `/esp` chat command prints "ESP Sense is only available to the Stalker
   Zombie class!"; the drop-key probe is silent to avoid chat spam).
-- **Through-wall glow (true per-viewer ESP)**: while active, `renderEsp()` (pruned every
-  `tick_10hz`, masks re-sent at 5 Hz) calls
+- **Through-wall glow (ESP)**: while active, `renderEsp()` (pruned every `tick_10hz`, masks
+  re-sent at 5 Hz) calls
   `reze.esp.configure(viewersMask, humanMask, 255, 40, 40, 170, 3)`. The C++ side
-  (`native/src/plugin.cpp`, inside `MM_AddToFullPack`) overrides the packed `entity_state_s`
-  render fields **only for clients whose bit is set in the viewer mask**, so every alive human
-  (target mask) gets a red `kRenderGlow` shell (rendermode `3` = no depth test) that is visible
-  **through walls, for the Stalker alone** — a real server-side ESP, not a text radar. Only a
-  small countdown header `ESP <n>s` remains on DHUD channel 2 (x `0.02`, y `0.55`) and is
-  cleared on expiry; `reze.esp.clear()` runs once no Stalker is active. The `reze.esp`
-  namespace (`types/reze.d.ts`): `setViewers(mask)`, `setTargets(mask)`,
-  `configure(viewers, targets, r, g, b, amt, rendermode)`, `clear()` — bit `i` = player slot `i`.
+  (`native/src/plugin.cpp`, `ApplyEspEdictGlow()` called from `MM_StartFrame`) sets
+  `kRenderGlow` (rendermode `3` = no depth test) + red color on the live edicts of every alive
+  human (target mask) each frame, so the humans glow **through walls** — a real server-side
+  ESP, not a text radar. NOTE: ReHLDS 3.15 never calls the `pfnAddToFullPack` override on the
+  hot packet path (verified empirically), so per-viewer packet patching is impossible and the
+  glow is applied on the edicts directly. Only a small countdown header `ESP <n>s` remains on
+  DHUD channel 2 (x `0.02`, y `0.55`) and is cleared on expiry; `reze.esp.clear()` runs once no
+  Stalker is active. The `reze.esp` namespace (`types/reze.d.ts`): `setViewers(mask)`,
+  `setTargets(mask)`, `configure(viewers, targets, r, g, b, amt, rendermode)`, `clear()` —
+  bit `i` = player slot `i`.
 - `configs/reze/items.json` carries the override block for live tuning:
   ```json
   "zm_esp": { "enabled": true, "cost": 0, "cooldown": 20.0,
@@ -302,7 +304,7 @@ legacy AMXX addon. Slots are bound per team via `combat.setPlayerGrenade`:
 | Frost | Flash | Human | AoE freeze: `OVERRIDE` speed modifier (`frost.speed <= 1.0` maps to a full freeze at maxSpeed `1.0`), blue `screenFade`, shockwave ring. While frozen, `player_jump_pre` is cancelled and `player_reset_maxspeed` forces `maxSpeed = 1.0` (`Player.flags` is read-only from JS, so `FL_FROZEN` is enforced through these two hooks) |
 | Flare | Smoke | Human | Persistent dynamic light (`reze.fx.dlight`) for `flare.duration` s |
 | Infection Bomb | HE | Zombie (shop item) | AoE infection blast via `core.infect(id, owner, InfectReason.GRENADE, ...)` + attacker chat "infected N human(s)!" |
-| Jump Bomb | Smoke | Zombie (`/jb`; free 1x on infection when `grenades.zombie_free_jumpbomb`) | Impact-detonates: launches nearby zombies upward (`jumpbomb.up_vel`) and outward (`jumpbomb.push_vel`) |
+| Jump Bomb | Smoke | Zombie (`/jb`; free 1x on infection when `grenades.zombie_free_jumpbomb`) | Impact-detonates: launches nearby zombies upward (`jumpbomb.up_vel`) and outward (`jumpbomb.push_vel`) via the native `player.applyKnockback()` path, so it works on bots too (raw `velocity` assignment is overwritten by bot AI) |
 
 Config block `"grenades"` in `configs/reze/core.json` (all keys optional, defaults in code):
 `give_on_spawn`, `zombie_free_jumpbomb`, `napalm.{radius,duration,dps,slow_mul}`,

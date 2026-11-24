@@ -23,7 +23,7 @@ Both **QuickJS-ng** and **Lua 5.4** are pure C, MIT-licensed, and statically lin
 
 ### Architectural Rule: C++ Owns the Hot Loop, JS Owns the Game Rules
 Per-frame (`1000 Hz`) and per-packet (`32 × 32` client entity packing) paths **never cross into the JS VM**:
-- **Native C++ (`-O2`, nanosecond cost)**: `SV_AllowPhysent` semiclip, `pfnAddToFullPack` network `/hide` + per-viewer through-wall ESP glow (render-field override), `PM_Move` bhop/double-jump/velocity clamping, `SV_CreatePacketEntities` 3D ghost injection, `.bsp` lump parsing, and non-blocking UDP telemetry.
+- **Native C++ (`-O2`, nanosecond cost)**: `SV_AllowPhysent` semiclip, through-wall ESP glow applied on live edicts each `StartFrame` (`reze.esp`), `PM_Move` bhop/double-jump/velocity clamping, `.bsp` lump parsing, and non-blocking UDP telemetry. (Note: on ReHLDS 3.15 the `pfnAddToFullPack` table override is never invoked on the hot packet path — verified empirically — so `/hide`-style packet culling via that hook is currently inert.)
 - **QuickJS-ng Scripts (`native/scripts/`, microsecond cost)**: Round state machine, class definitions, shop/economy/XP, Materia rules, Boss behaviors, map triggers, HUD layouts, and admin/chat commands — declaratively configuring the C++ subsystems.
 
 ---
@@ -208,10 +208,13 @@ Software LOS (`modules/los.js`):
 
 Stalker ESP Sense (`addons/items.js` + C++ `reze.esp`):
 `tick_10hz` → `items.js renderEsp()` (masks refreshed at 5 Hz) →
-`reze.esp.configure(viewersMask, humanMask, 255, 40, 40, 170, 3)` → C++ `MM_AddToFullPack`
-overrides the packed `entity_state_s` render fields (kRenderGlow, no depth test) **only for
-viewer clients** → per-viewer through-wall glow of all alive humans; a small `ESP <n>s`
+`reze.esp.configure(viewersMask, humanMask, 255, 40, 40, 170, 3)` → C++ `ApplyEspEdictGlow()`
+(called from `MM_StartFrame` every frame) sets kRenderGlow (rendermode 3, no depth test) + red
+on the **live edicts** of all alive humans (target mask) → through-wall glow; a small `ESP <n>s`
 countdown dhud (channel 2) remains, and `reze.esp.clear()` runs when no Stalker is active.
+NOTE: on ReHLDS 3.15 the `pfnAddToFullPack` override is never invoked on the hot packet path
+(verified empirically — only `SV_Frame`/`SV_AllowPhysent` hookchains fire), so per-viewer
+packed-state patching is impossible; the glow is applied on the edicts instead.
 
 ---
 
@@ -229,7 +232,7 @@ countdown dhud (channel 2) remains, and `reze.esp.clear()` runs when no Stalker 
 - Maintains a flat `uint32_t g_HideMask[33]` (updated on team change / command) + optional squared-distance check inside `pfnAddToFullPack` (PRE):
   - If `host` is a real client (`1..32`), `ent` is another player (`1..32`, `ent != host`), and `(g_HideMask[host] & (1u << ent))` is set (and within hide radius if distance mode) → **return `0` immediately (`MRES_SUPERCEDE`)**!
   - Hidden teammates are **never serialized into `entity_state_s` or sent over the wire**, cutting entity delta bandwidth by up to 60% and eliminating client FPS drops during 32-player holds!
-- The same `pfnAddToFullPack` hook powers **per-viewer ESP** (`reze.esp`, `plugin.cpp`): for host clients with their bit in `g_EspViewerMask`, player entities with their bit in `g_EspTargetMask` get their packed render fields overridden (e.g. a red `kRenderGlow` shell, rendermode `3` = no depth test) — visible **through walls for that client only**, with zero extra bandwidth for everyone else.
+- **ESP glow** (`reze.esp`, `plugin.cpp`): `ApplyEspEdictGlow()` (from `MM_StartFrame`) sets a red `kRenderGlow` shell (rendermode `3` = no depth test) on the live edicts of all players whose bit is in `g_EspTargetMask` while `g_EspViewerMask != 0` — visible **through walls**; applied bits are tracked in `g_EspAppliedMask` and restored when the ESP ends. (The `pfnAddToFullPack` packed-state override in `MM_AddToFullPack` is kept but is NOT called by ReHLDS 3.15's hot packet path.)
 
 ### 4.3 Native O(1) Semiclip & High-Tick Physics (`features/semiclip`, `features/physics`)
 - `IRehldsHookchains::SV_AllowPhysent`: 3-instruction check on `g_TeamCache[ent] == g_TeamCache[client]` (disabled automatically during Phase A while AMXX `reze_director` owns semiclip, toggled cleanly via `core.json` `"native.semiclip": true` in Phase B).

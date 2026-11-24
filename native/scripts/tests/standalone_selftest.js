@@ -456,7 +456,7 @@ function runStandaloneSuite() {
         "low_grav",
         "madness",
         "hp_surge",
-        "zm_leap",
+        "zm_esp",
         "jump_bomb",
       ];
       for (const req of required) {
@@ -673,8 +673,8 @@ function runStandaloneSuite() {
   );
 
   record(
-    runSync("standalone_items_leap_hp_armor_parity", () => {
-      // --- zm_leap: blocked while FL_FROZEN, then 540/310 velocity impulse ---
+    runSync("standalone_items_esp_hp_armor_parity", () => {
+      // --- zm_esp: class-locked to zm_stalker ---
       let z = findAliveZombieBot();
       let tempId = 0;
       const h0 = findAliveHumanBot();
@@ -689,15 +689,12 @@ function runStandaloneSuite() {
       assert(z && core.isZombie(z.id), "no zombie available");
       econ.addCredits(z.id, 200, "selftest_items", false);
 
-      const oldFlags = z.flags;
-      z.flags = oldFlags | 4096; // FL_FROZEN
-      assert(shop.buyItem(z.id, "zm_leap", false) === false, "frozen zombie was allowed to use zm_leap");
-      z.flags = oldFlags;
-
-      z.viewAngles = { x: -20, y: 90, z: 0 };
-      const okLeap = shop.buyItem(z.id, "zm_leap", false);
-      assert(okLeap === true, "zm_leap purchase failed for unfrozen zombie");
-      assert(z.velocity.z >= 310, `leap z velocity ${z.velocity.z} < 310`);
+      const zcls = classes.getPlayerClass(z.id);
+      const isStalker = !!zcls && zcls.key === "zm_stalker";
+      assert(
+        shop.buyItem(z.id, "zm_esp", false) === isStalker,
+        `zm_esp class-lock mismatch (stalker=${isStalker})`
+      );
 
       // --- hp_surge: blocked at max(maxHealth,20000), heals +4000 capped ---
       const maxHp = Math.max(z.maxHealth, 20000);
@@ -1145,9 +1142,9 @@ function runStandaloneSuite() {
       assert(zb !== null, "no alive zombie bot");
       const zbCls = classes.getPlayerClass(zb.id);
       const isStalker = !!zbCls && zbCls.key === "zm_stalker";
-      const expected = isStalker ? "zm_esp" : "zm_leap";
+      const expected = isStalker ? "zm_esp" : null;
       const got = items.pickDropSkill(zb.id);
-      // null is acceptable only when every candidate is on cooldown
+      // null is acceptable for a stalker only when the skill is on cooldown
       assert(got === null || got === expected, `pickDropSkill(zombie stalker=${isStalker})=${got}, expected ${expected} (or null on cooldown)`);
       return `stalker=${isStalker} picked=${got}`;
     })
@@ -1190,6 +1187,31 @@ function runStandaloneSuite() {
   );
 
   record(
+    runSync("jump bomb launches zombie bots via knockback", () => {
+      const zb = findAliveZombieBot();
+      assert(zb !== null, "no alive zombie bot");
+      const def = combat.findGrenade("jumpbomb");
+      assert(def && typeof def.onExplode === "function", "jumpbomb grenade def missing");
+      const vzBefore = zb.velocity.z;
+      const payload = {
+        owner: zb,
+        ownerId: zb.id,
+        entId: 0,
+        grenadeId: def.id,
+        grenadeKey: def.key,
+        slot: 2,
+        origin: { x: zb.origin.x, y: zb.origin.y, z: zb.origin.z },
+        cancelled: false,
+        cancel() { this.cancelled = true; },
+      };
+      def.onExplode(payload);
+      assert(payload.cancelled === true, "jumpbomb explosion was not superseded");
+      assert(zb.velocity.z > vzBefore, `jumpbomb did not launch the bot (z ${vzBefore} -> ${zb.velocity.z})`);
+      return `z ${vzBefore} -> ${zb.velocity.z}`;
+    })
+  );
+
+  record(
     runSync("frost freeze blocks movement", () => {
       const zb = findAliveZombieBot();
       assert(zb !== null, "no alive zombie bot");
@@ -1210,6 +1232,29 @@ function runStandaloneSuite() {
       zb.resetMaxSpeed();
       assert(zb.maxSpeed <= 1.0, `frozen zombie maxSpeed=${zb.maxSpeed}, expected <= 1`);
       return `maxSpeed=${zb.maxSpeed}`;
+    })
+  );
+
+  record(
+    runSync("countdown hold lasts full 15s", () => {
+      const freezeUntil = cfg.get("round.freeze_until_seconds", cfg.get("core.freeze_until_seconds", 10));
+      const countdown = cfg.get("round.countdown_seconds", cfg.get("core.countdown_seconds", 15.0));
+      assert(freezeUntil === 0, `freeze_until_seconds=${freezeUntil}, expected 0 (release at countdown end)`);
+      assert(countdown === 15.0, `countdown_seconds=${countdown}, expected 15`);
+      return `countdown=${countdown}s freeze_until=${freezeUntil}s`;
+    })
+  );
+
+  record(
+    runSync("bot model applied on class change", () => {
+      const b = findAliveHumanBot();
+      assert(b !== null, "no alive human bot");
+      const cls = classes.getClasses().find((c) => c.model);
+      assert(cls, "no class with a model registered");
+      classes.setPlayerClass(b.id, cls.key, true);
+      const applied = classes.getAppliedModel(b.id);
+      assert(applied === cls.model, `bot applied model '${applied}' != class model '${cls.model}'`);
+      return `bot=${b.id} class=${cls.key} model=${applied}`;
     })
   );
 

@@ -105,3 +105,6 @@ EXPECT_NATIVE_PASS drop key skill selection - human gets none
 EXPECT_NATIVE_PASS drop key skill selection - zombie gets class skill
 EXPECT_NATIVE_PASS infect bomb end-to-end
 EXPECT_NATIVE_PASS frost freeze blocks movement
+EXPECT_NATIVE_PASS jump bomb launches zombie bots via knockback
+EXPECT_NATIVE_PASS countdown hold lasts full 15s
+EXPECT_NATIVE_PASS bot model applied on class change
