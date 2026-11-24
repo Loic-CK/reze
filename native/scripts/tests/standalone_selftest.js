@@ -979,7 +979,7 @@ function runStandaloneSuite() {
   );
 
   record(
-    runSync("stagehud stages are opt-in (profile never assigns stages)", () => {
+    runSync("stagehud stages are opt-in - profile never assigns stages", () => {
       const p = mpProfile;
       assert(p, "no profile available");
       const rules = mapprofile.toTriggerRules(p);
