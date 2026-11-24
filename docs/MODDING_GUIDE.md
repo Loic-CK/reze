@@ -164,6 +164,46 @@ below always win; every other button/objective on the map is still auto-detected
 }
 ```
 
+### 2.4 Stage-flow HUD (`stage_hud`)
+`native/scripts/modules/stagehud.js` (wired in `main.js` right after `hud.initHud()`) renders the
+"flow" layer on top of `hud.js`'s per-player inline status text. All output is broadcast
+`reze.hud.dhud` (target `0` = all players):
+
+- **Stage line** — persistent line rebroadcast at 1 Hz (`tick_1hz`) at `y_stage_line` (default
+  `0.10`): `STAGE 2/6 - HELIPAD   NEXT: <label>`. The `NEXT:` hint is the first upcoming stage of
+  the zero-config `MapProfile` (`mapprofile.getProfile().stages`, sorted by `order`).
+- **Defend countdown bar** — amber line at `y_defend_bar` (default `0.16`), shown only while a
+  defend is active: `DEFEND [######....] 32s` (`#` filled / `-` empty, from
+  `director.getDefendState()`), refreshed every second by the same 1 Hz tick.
+- **Stage-change banner** — one-shot center banner at `y_banner` (default `0.30`) plus a chat line
+  when core emits `stage_changed` (payload: `oldStage`, `newStage`, `stageName`, `totalStages` —
+  the total is read from the map profile in `director.js` `setStage`).
+
+Data sources: the core `stage_changed` event (`modules/director.js`), `director.getDefendState()`,
+and `mapprofile.getProfile().stages`.
+
+It **layers on top of** the inline `Stage N` text that `hud.js` appends to the per-player status
+HUD — the two coexist and can be disabled independently.
+
+Config block in `configs/reze/core.json`:
+
+| Key | Default | Description |
+|---|---|---|
+| `stage_hud.enabled` | `true` | Master switch — listeners stay registered while disabled, so a toggle applies on `reze_reload` without re-init |
+| `stage_hud.show_banner` | `true` | One-shot banner + chat line on `stage_changed` |
+| `stage_hud.show_stage_line` | `true` | Persistent 1 Hz stage line |
+| `stage_hud.show_next` | `true` | Append the `NEXT: <label>` objective hint to the stage line |
+| `stage_hud.show_defend_bar` | `true` | Amber defend countdown bar while a defend is active |
+| `stage_hud.bar_width` | `16` | Number of `#`/`-` cells in the defend bar |
+| `stage_hud.y_stage_line` | `0.10` | DHUD y-position of the stage line |
+| `stage_hud.y_defend_bar` | `0.16` | DHUD y-position of the defend bar |
+| `stage_hud.y_banner` | `0.30` | DHUD y-position of the stage-change banner |
+| `stage_hud.banner_hold` | `3.0` | Banner hold time in seconds |
+
+Like every JSON layer, edits apply live with `reze_reload`, and the module survives
+`reze_js_reload` (config is re-read on every render), so toggling `stage_hud.*` takes effect
+without a restart.
+
 ---
 
 ## 3. Modding Recipes (`#include <reze>`)
