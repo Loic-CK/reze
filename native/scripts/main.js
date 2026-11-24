@@ -21,6 +21,7 @@ import * as economy from "./modules/economy.js";
 import * as shop from "./modules/shop.js";
 import * as hud from "./modules/hud.js";
 import * as admin from "./modules/admin.js";
+import * as mapprofile from "./modules/mapprofile.js";
 import * as rounds from "./addons/rounds.js";
 import * as grenades from "./addons/grenades.js";
 import * as weapons from "./addons/weapons.js";
@@ -99,6 +100,17 @@ function logStartupSummary(reason) {
       `(${bspData.parseTimeMs.toFixed(2)} ms)\n` +
       `[ReZE-JS] ========================================================`
   );
+
+  const prof = mapprofile.ensureProfile();
+  if (prof && prof.valid) {
+    const balance = prof.balance || mapprofile.getBalance(prof) || {};
+    reze.server.print(
+      `[ReZE-JS] Profile: win=${balance.winCondition ?? "unknown"} ` +
+        `stages=${(prof.stages || []).length} escape=${balance.escapeCount ?? 0} ` +
+        `defend=${balance.totalDefendSeconds ?? 0}s spawns=${prof.spawns ? prof.spawns.count : 0} ` +
+        `difficulty=${balance.difficultyScore ?? 0}`
+    );
+  }
 }
 
 // ============================================================================
@@ -242,6 +254,66 @@ function handleBspDump(args) {
 // Client Network-Level `/hide` Command (`say /hide`, `reze_hide`)
 // ============================================================================
 
+function handleMapProfile(args) {
+  const argList = Array.isArray(args) ? args : [];
+  const force = argList.some((a) => a === "rebuild");
+  const prof = mapprofile.profileCurrentMap(force);
+
+  if (!prof) {
+    reze.server.print(
+      "[ReZE-JS] Map profile: <unavailable — BSP invalid or profiler disabled>"
+    );
+    return;
+  }
+
+  const balance = prof.balance || mapprofile.getBalance(prof) || {};
+  const spawns = prof.spawns || { human: [], zombie: [], count: 0 };
+  const bosses = (prof.breakables || []).filter((b) => b.isBossCandidate);
+
+  reze.server.print(
+    `=== ReZE Map Profile: ${prof.mapName} (BSP v${prof.bspVersion}, valid=${prof.valid}, ` +
+      `${prof.entityCount} entities, parse=${prof.parseTimeMs.toFixed(2)} ms) ===`
+  );
+  reze.server.print(
+    `Win          : ${balance.winCondition ?? "unknown"} | Difficulty: ${balance.difficultyScore ?? 0} | ` +
+      `Map diameter: ${Math.round(balance.mapDiameter ?? 0)}u | Total breakable HP: ${balance.totalBreakableHp ?? 0}`
+  );
+  reze.server.print(
+    `Spawns       : human=${spawns.human.length} zombie=${spawns.zombie.length} total=${spawns.count}`
+  );
+  reze.server.print(
+    `Teleports    : ${(prof.teleports || []).length} | Breakables: ${(prof.breakables || []).length} ` +
+      `(${bosses.length} boss candidates) | Escape zones: ${(prof.escapeZones || []).length}`
+  );
+
+  const stages = prof.stages || [];
+  if (stages.length > 0) {
+    reze.server.print(`--- Stages (${stages.length}) ---`);
+    for (const s of stages) {
+      const flags = [];
+      if (s.defendSeconds > 0) flags.push(`defend=${s.defendSeconds}s`);
+      if (s.isEscape) flags.push("ESCAPE");
+      reze.server.print(
+        `  #${s.order} [${s.classname}] tn=${s.targetname || "-"} label="${s.label}" ` +
+          `pos=${fmtVec3(s.position)}${flags.length ? " (" + flags.join(", ") + ")" : ""}`
+      );
+    }
+  }
+
+  if (bosses.length > 0) {
+    reze.server.print(`--- Boss Candidates (${bosses.length}) ---`);
+    for (const b of bosses) {
+      reze.server.print(
+        `  [${b.bspIndex}] tn=${b.targetname || "-"} hp=${Math.round(b.health)} pos=${fmtVec3(b.centroid)}`
+      );
+    }
+  }
+
+  if (argList.some((a) => a === "json")) {
+    reze.server.print(JSON.stringify(prof, null, 2));
+  }
+}
+
 function cyclePlayerHide(player, argStr) {
   if (!player || !player.connected) return;
 
@@ -307,6 +379,7 @@ const bootInfo = getBootState();
 
 reze.registerCommand("reze_native_status", handleNativeStatus);
 reze.registerCommand("reze_bsp_dump", handleBspDump);
+reze.registerCommand("reze_map_profile", handleMapProfile);
 
 reze.on("client_command", (ev) => {
   const cmd = (ev.command || "").toLowerCase();
@@ -358,6 +431,7 @@ if (runtimeMode.standalone) {
   core.initCore();
   classes.initClasses();
   combat.initCombat();
+  mapprofile.initMapProfiler();
   director.initDirector();
   economy.initEconomy();
   shop.initShop();

@@ -20,6 +20,7 @@ import * as classes from "./classes.js";
 import * as director from "./director.js";
 import * as econ from "./economy.js";
 import * as shop from "./shop.js";
+import * as mapprofile from "./mapprofile.js";
 
 const DEFAULT_DUMP_CLASSES = [
   "func_button",
@@ -598,6 +599,16 @@ function cmdStatus(actorId) {
     actorId,
     `BSP v30      : valid=${bspData.valid} | entities=${bspData.entities.length} | objectives=${bspData.objectives.length} | parse=${bspData.parseTimeMs.toFixed(2)}ms`
   );
+  const prof = mapprofile.getProfile();
+  if (prof && prof.valid) {
+    const profBalance = prof.balance || mapprofile.getBalance(prof);
+    if (profBalance) {
+      outPrint(
+        actorId,
+        `Map Profile  : win=${profBalance.winCondition} | stages=${(prof.stages || []).length} | escape=${profBalance.escapeCount} | spawns=${prof.spawns ? prof.spawns.count : 0} | difficulty=${profBalance.difficultyScore}`
+      );
+    }
+  }
 
   // Connected players table with clean 6-digit HP formatting (handles 20,000+ HP cleanly!)
   const players = reze.players.all().filter((p) => p.connected && !p.hltv);
