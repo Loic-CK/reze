@@ -1252,14 +1252,18 @@ bool EndRound(WinStatus status, int scenarioEvent, float delay, const char* mess
     auto* gr = GetGameRulesSafe();
     if (!gr) return false;
 
+    float effectiveDelay = delay;
+    if (reze::events::OnRoundEnd(status, scenarioEvent, effectiveDelay) == reze::HookResult::Supercede) {
+        return false;
+    }
     if (message && message[0]) {
         SendCenterText(0, message);
     }
     if (sound && sound[0]) {
         SendAudio(0, sound, 100);
     }
-    (void)scenarioEvent;
-    gr->TerminateRound(delay, static_cast<int>(status));
+    gr->TerminateRound(effectiveDelay, static_cast<int>(status));
+    reze::vm::RunIdleGC();
     return true;
 }
 
