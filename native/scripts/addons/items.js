@@ -87,7 +87,7 @@ function clearMadness(id, resetGlowNow) {
 function clearEspHud(id) {
   reze.hud.dhud(
     id,
-    { r: 255, g: 80, b: 60, x: 0.02, y: 0.55, holdTime: 0.1, fadeIn: 0, fadeOut: 0.05, channel: 2 },
+    { r: 255, g: 80, b: 60, x: 0.02, y: 0.55, holdTime: 0.1, fadeIn: 0, fadeOut: 0.05 },
     ""
   );
 }
@@ -105,11 +105,27 @@ function humanTargetMask() {
   return mask >>> 0;
 }
 
+// Push the current ESP viewer/target masks to the native side once per render
+// pass (outside the per-viewer loop): viewers = active stalkers, targets = alive
+// humans. Clears the native ESP state when no viewer is active.
+function syncEspMasks(now) {
+  let viewers = 0;
+  for (const [vid, vexp] of espActive) {
+    if (now < vexp && vid >= 1 && vid <= 32) {
+      viewers = (viewers | (1 << (vid - 1))) >>> 0;
+    }
+  }
+  if (viewers !== 0) {
+    reze.esp.configure(viewers >>> 0, humanTargetMask(), 255, 40, 40, 170, 3);
+  } else {
+    reze.esp.clear();
+  }
+}
+
 function renderEsp() {
   const now = reze.server.gameTime;
   espTickCount++;
   const renderNow = espTickCount % ESP_TICK_STRIDE === 0;
-  let anyActive = false;
   for (const [id, expiry] of espActive) {
     if (now >= expiry) {
       espActive.delete(id);
@@ -121,21 +137,18 @@ function renderEsp() {
       espActive.delete(id);
       continue;
     }
-    anyActive = true;
-    if (!renderNow) continue;
-    // viewer mask = active stalkers; targets = alive humans
-    let viewers = 0;
-    for (const [vid, vexp] of espActive) {
-      if (now < vexp && vid >= 1 && vid <= 32) viewers = (viewers | (1 << (vid - 1))) >>> 0;
-    }
-    reze.esp.configure(viewers >>> 0, humanTargetMask(), 255, 40, 40, 170, 3); // kRenderGlow
-    reze.hud.dhud(
-      id,
-      { r: 255, g: 60, b: 60, x: 0.02, y: 0.55, holdTime: 0.25, fadeIn: 0, fadeOut: 0.05, channel: 2 },
-      "ESP " + Math.ceil(expiry - now) + "s"
-    );
   }
-  if (!anyActive && espWasActive) {
+  const anyActive = espActive.size > 0;
+  if (anyActive && renderNow) {
+    syncEspMasks(now);
+    for (const [id, expiry] of espActive) {
+      reze.hud.dhud(
+        id,
+        { r: 255, g: 60, b: 60, x: 0.02, y: 0.55, holdTime: 0.25, fadeIn: 0, fadeOut: 0.05 },
+        "ESP " + Math.ceil(expiry - now) + "s"
+      );
+    }
+  } else if (!anyActive && espWasActive) {
     reze.esp.clear();
   }
   espWasActive = anyActive;
@@ -392,7 +405,13 @@ export function initItems() {
     // AMXX client_disconnected (reze_addon_items.sma:83-86)
     madnessActive[ev.playerId] = 0;
     espActive.delete(ev.playerId);
-    reze.esp.clear();
+    // Re-sync masks for the remaining viewers only; clear when nobody is left.
+    if (espActive.size > 0) {
+      syncEspMasks(reze.server.gameTime);
+    } else {
+      reze.esp.clear();
+      espWasActive = false;
+    }
   });
 
   // AMXX ClearPlayerEffects hooks (reze_addon_items.sma:169-198, HC_PlayerKilled_Post)
