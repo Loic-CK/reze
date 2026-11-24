@@ -23,7 +23,7 @@ Both **QuickJS-ng** and **Lua 5.4** are pure C, MIT-licensed, and statically lin
 
 ### Architectural Rule: C++ Owns the Hot Loop, JS Owns the Game Rules
 Per-frame (`1000 Hz`) and per-packet (`32 × 32` client entity packing) paths **never cross into the JS VM**:
-- **Native C++ (`-O2`, nanosecond cost)**: `SV_AllowPhysent` semiclip, `pfnAddToFullPack` network `/hide`, `PM_Move` bhop/double-jump/velocity clamping, `SV_CreatePacketEntities` 3D ghost injection, `.bsp` lump parsing, and non-blocking UDP telemetry.
+- **Native C++ (`-O2`, nanosecond cost)**: `SV_AllowPhysent` semiclip, `pfnAddToFullPack` network `/hide` + per-viewer through-wall ESP glow (render-field override), `PM_Move` bhop/double-jump/velocity clamping, `SV_CreatePacketEntities` 3D ghost injection, `.bsp` lump parsing, and non-blocking UDP telemetry.
 - **QuickJS-ng Scripts (`native/scripts/`, microsecond cost)**: Round state machine, class definitions, shop/economy/XP, Materia rules, Boss behaviors, map triggers, HUD layouts, and admin/chat commands — declaratively configuring the C++ subsystems.
 
 ---
@@ -167,6 +167,9 @@ native/
      };
      hide: { setMode(playerId: number, mode: "off" | "teammates" | "distance", radius?: number): void };
      semiclip: { setEnabled(enabled: boolean, humansOnly?: boolean): void };
+     esp: { setViewers(mask: number): void; setTargets(mask: number): void;
+            configure(viewers: number, targets: number, r: number, g: number, b: number, amt: number, rendermode: number): void;
+            clear(): void };
      bsp: { getObjectives(): BspObjective[]; getGraph(): BspNode[] };
      config: { get<T>(dotPath: string, fallback: T): T; reload(): number };
      state: { get<T>(key: string): T | undefined; set(key: string, val: unknown): void };
@@ -199,11 +202,16 @@ Stage-flow HUD (`modules/stagehud.js`, init after `hud.initHud()` in `main.js`):
 `reze.hud.dhud` broadcasts (defend countdown bar always; stage line + `NEXT:` hint + stage-change
 banner only when the map JSON defines stages — `director.getStageFlow()`, never the BSP profile).
 
-Software LOS + Stalker ESP radar (`modules/los.js` + `addons/items.js`):
-`tick_10hz` → `items.js renderEsp()` (pruned every tick, DHUD re-sent at 5 Hz) →
-`los.eyeOf()` / `los.hasLOS()` (segment sampling over `reze.entities.isHullVacant`) →
-`reze.hud.dhud(id, channel 2)` per active `zm_stalker` (name + distance + 8-way compass +
-`[LOS]`/`[WALL]` tag per nearest human).
+Software LOS (`modules/los.js`):
+`los.eyeOf()` / `los.hasLOS()` / `losInfo()` — segment sampling over
+`reze.entities.isHullVacant` → consumed by gameplay modules (config `los` block in `core.json`).
+
+Stalker ESP Sense (`addons/items.js` + C++ `reze.esp`):
+`tick_10hz` → `items.js renderEsp()` (masks refreshed at 5 Hz) →
+`reze.esp.configure(viewersMask, humanMask, 255, 40, 40, 170, 3)` → C++ `MM_AddToFullPack`
+overrides the packed `entity_state_s` render fields (kRenderGlow, no depth test) **only for
+viewer clients** → per-viewer through-wall glow of all alive humans; a small `ESP <n>s`
+countdown dhud (channel 2) remains, and `reze.esp.clear()` runs when no Stalker is active.
 
 ---
 
@@ -221,6 +229,7 @@ Software LOS + Stalker ESP radar (`modules/los.js` + `addons/items.js`):
 - Maintains a flat `uint32_t g_HideMask[33]` (updated on team change / command) + optional squared-distance check inside `pfnAddToFullPack` (PRE):
   - If `host` is a real client (`1..32`), `ent` is another player (`1..32`, `ent != host`), and `(g_HideMask[host] & (1u << ent))` is set (and within hide radius if distance mode) → **return `0` immediately (`MRES_SUPERCEDE`)**!
   - Hidden teammates are **never serialized into `entity_state_s` or sent over the wire**, cutting entity delta bandwidth by up to 60% and eliminating client FPS drops during 32-player holds!
+- The same `pfnAddToFullPack` hook powers **per-viewer ESP** (`reze.esp`, `plugin.cpp`): for host clients with their bit in `g_EspViewerMask`, player entities with their bit in `g_EspTargetMask` get their packed render fields overridden (e.g. a red `kRenderGlow` shell, rendermode `3` = no depth test) — visible **through walls for that client only**, with zero extra bandwidth for everyone else.
 
 ### 4.3 Native O(1) Semiclip & High-Tick Physics (`features/semiclip`, `features/physics`)
 - `IRehldsHookchains::SV_AllowPhysent`: 3-instruction check on `g_TeamCache[ent] == g_TeamCache[client]` (disabled automatically during Phase A while AMXX `reze_director` owns semiclip, toggled cleanly via `core.json` `"native.semiclip": true` in Phase B).

@@ -57,9 +57,9 @@ to native v2 and the live server now runs **100% standalone native — zero AMXX
       (`isEnabled`/`eyeOf`/`hasLOS`/`losInfo`; no VIS lump, works on any map; `los` block in
       `configs/reze/core.json`).
     - `zm_stalker` Stalker Zombie class (`configs/reze/classes.json`) + `zm_esp` ESP Sense skill in
-      `addons/items.js` (`/esp`, 0 AP, 20 s CD, 6 s duration, Stalker-only): per-zombie DHUD radar
-      (channel 2) of the nearest humans with distance, 8-way compass and `[LOS]`/`[WALL]` tags from
-      `modules/los.js`.
+      `addons/items.js` (`/esp` or the G gun-drop key, 0 AP, 20 s CD, 6 s duration, Stalker-only):
+      per-viewer **through-wall glow** of all humans via the C++ `reze.esp` bindings (render-field
+      override in `pfnAddToFullPack`), plus an `ESP <n>s` countdown dhud.
 - **Bots**: YaPB `4.4.957` (`yb add` / `yb quota <n>`; starts idle with `yb_quota 0`).
 - **Legacy AMXX stack** (kept for reference/coexistence, not loaded in production):
   AMX Mod X `1.10.0-git5488` + ReAPI `5.29.0.358` under `hlds/cstrike/addons/amxmodx/`;

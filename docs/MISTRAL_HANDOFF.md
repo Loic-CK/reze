@@ -23,7 +23,7 @@ ReZE Native v2 is **built, ported, and verified** with **100% standalone zero-AM
 All 15 modules & addons are ported and auto-wired in `native/scripts/main.js` (auto-detects **STANDALONE** mode when `amxmodx_version` cvar is empty or `reze_native_standalone "1"`, vs **COEXISTENCE** mode when AMXX is loaded):
 - **Core**: `core/config.js` (cascading JSON + hot-reload), `core/engine.js` (state machine `WAITING → WARMUP → COUNTDOWN (15s, look/jump hold until 10s) → ACTIVE → ROUND_END`, First Zombie own-spawn teleport, bot-safe VGUI/buyzone blocks, `M` Main Menu)
 - **Modules**: `modules/classes.js` (composable stat modifiers `ADD`/`MUL`/`OVERRIDE`, instant once-per-round class switching with proportional HP preservation, batched model queue, zombie claw arms, human double-jump), `modules/combat.js` (Knockback v2, 1-slash 0-armor infection, armor-breaks-first, assists, custom grenade registry), `modules/director.js` (BSP/trigger callouts, auto `game_text` defend timers, boss HP scaling, escape zones, semiclip, `/unstuck`, AFK/late-join), `modules/economy.js` (Ammo Points + XP/Level progression + disk `reze.storage` persistence), `modules/shop.js` (Extra Items, Active Skills, `M` Main Menu), `modules/hud.js` (Status HUD, XP bar, DHUD banners, 10Hz 4-tier Bhop Speedometer), `modules/admin.js` (Admin Menu, `users.ini` parser, `reze_status`, `reze_entdump`, `reze_reload`, etc.)
-- **Addons**: `addons/rounds.js` (Classic default + Multi/Nemesis/Swarm/LowGrav), `addons/grenades.js` (Napalm, Frost, Flare, Infect Bomb, Zombie Jump Bomb), `addons/weapons.js` (loadout menu, auto-rebuy, infinite BP ammo, 1 Fire + 1 Frost spawn loadout), `addons/items.js` (Antidote, Kevlar, Adrenaline, Bio-Shield, Fury, Leap, Shockwave), `addons/leader.js` (vote-leader, beacon, ping markers)
+- **Addons**: `addons/rounds.js` (Classic default + Multi/Nemesis/Swarm/LowGrav), `addons/grenades.js` (Napalm, Frost, Flare, Infect Bomb, Zombie Jump Bomb), `addons/weapons.js` (loadout menu, auto-rebuy, infinite BP ammo, 1 Fire + 1 Frost spawn loadout), `addons/items.js` (Antidote, Kevlar, Adrenaline, Bio-Shield, Fury, Leap, Shockwave, ESP Sense via G drop-key/`/esp`), `addons/leader.js` (vote-leader, beacon, ping markers)
 - **In-Server Tests**: `tests/native_selftest.js` (Phase A) + `tests/standalone_selftest.js` (full Phase B standalone parity suite)
 
 ### 1.3 Production Setup (Native v2 + AMXX in parallel for third-party plugins)
@@ -38,7 +38,7 @@ Key points:
 - The legacy ReZE AMXX manifest `configs/plugins-reze.ini` stays fully commented out ("RETIRED") — the old engine never double-runs. Third-party `.amxx` go into the base `addons/amxmodx/configs/plugins.ini` as usual.
 - Tracked templates: `configs/plugins-metamod-coexistence.ini` (production parallel mode) and `configs/plugins-metamod-native.ini` (pure zero-AMXX: reze + yapb). Runtime rollback copy: `plugins-amxx-legacy.ini` (pre-cutover AMXX-only layout).
 - To reproduce on a fresh checkout: `cp configs/plugins-metamod-coexistence.ini hlds/cstrike/addons/metamod/plugins.ini && ./scripts/deploy.sh --clean`, then `./start.sh`.
-- Verified on port 27099 with the production ini: `meta list` → `ReZE Native RUN` + `AMX Mod X RUN` + `YaPB RUN` (+ ReAPI/Ham/CSX modules), `6 plugins, 6 running`, `Mode: STANDALONE (full native engine; AMXX … loaded in parallel)`, `amxx plugins` shows stock plugins only (no `reze_*.amxx`), standalone selftest 25/25 PASS 0 FAIL, `amx_map de_dust2` works, zero AMXX errors / JS exceptions. Pure zero-AMXX suite (`METAMOD_REPLACE`) still 21/21.
+- Verified on port 27099 with the production ini: `meta list` → `ReZE Native RUN` + `AMX Mod X RUN` + `YaPB RUN` (+ ReAPI/Ham/CSX modules), `6 plugins, 6 running`, `Mode: STANDALONE (full native engine; AMXX … loaded in parallel)`, `amxx plugins` shows stock plugins only (no `reze_*.amxx`), standalone selftest 53/53 PASS 0 FAIL, `amx_map de_dust2` works, zero AMXX errors / JS exceptions. Pure zero-AMXX suite (`METAMOD_REPLACE`) still 21/21.
 
 ---
 
@@ -111,6 +111,7 @@ FASTDL=0 ./tests/run_server_test.sh tests/reze_native_phase_a.scenario
 | `reze.hud` / `reze.sound` / `reze.fx` | Broadcast/targeted HUD, DHUD, `barTime2`, `scenarioIcon`, `screenFade`, `statusText`, `deathMessage`; `sound.emit()`, `sound.sendAudio()`; TempEntities: `fx.beamCylinder()`, `fx.beamFollow()`, `fx.beamPoints()`, `fx.dlight()`, `fx.tempSprite()`. |
 | `reze.bsp` | `getMapData()` (`valid`, `bspVersion`, `parseTimeMs`, `entities[]`, `objectives[]`), `getEntities(classname?)`, `getObjectives()`. |
 | `reze.hide` / `reze.semiclip` / `reze.physics` | `hide.setMode(id, "off"\|"teammates"\|"distance", r)`, `hide.setMask/getMask/refresh`; `semiclip.setMode("off"\|"humans"\|"all")`, `semiclip.setPlayerTeam(id, 0\|1\|2)`; `physics.setFastBhop(bool)`, `physics.setDoubleJump(enabled, boostZ, mask)`. |
+| `reze.esp` | `setViewers(mask)`, `setTargets(mask)`, `configure(viewers, targets, r, g, b, amt, rendermode)`, `clear()` — per-viewer through-wall glow: C++ overrides packed `entity_state_s` render fields in `pfnAddToFullPack` only for viewer clients (bit i = player slot i; rendermode 3 = kRenderGlow, no depth test). |
 | `reze.telemetry` | `configure(enabled, host, port)`, `emit(topic, payload)` — stringifies `{topic, payload}` and sends non-blocking UDP. |
 | `reze.state` / `reze.storage` | `state.{get,set,del,has,clear}` (RAM store surviving `reze_js_reload`); `storage.{load,save,remove}(ns, key, val)` (disk JSON under `hlds/cstrike/addons/reze/data/`). |
 | Timers, `perf`, `vec` | `setTimeout`, `setInterval`, `clearTimer` (pumped from `SV_Frame`); `perf.{nowMs,begin,end,snapshot}`; `vec.{add,sub,scale,dot,length,length2D,distance,normalize}`. |
@@ -125,7 +126,14 @@ FASTDL=0 ./tests/run_server_test.sh tests/reze_native_phase_a.scenario
 - **`modules/shop.js`**: `initShop`, `registerItem`, `registerSkill`, `buyItem`, `getItems`, `getSkills`, `openShopMenu`, `openSkillsMenu`, `openMainMenu`, `registerMainMenuAction`, `setAdminChecker`, `setCanChooseGunsProvider`
 - **`modules/hud.js`**: `initHud`, `openHudMenu`, `toggleHud`, `toggleHudMode`, `toggleSpeedometer`
 - **`modules/admin.js`**: `initAdmin`, `openAdminMenu`, `isAdmin`
+- **`modules/los.js`**: `isEnabled`, `eyeOf(p)`, `hasLOS(from, to, opts?)`, `losInfo(from, to, opts?)` — software LOS via `reze.entities.isHullVacant` segment sampling
+- **`modules/mapprofile.js`**: `isEnabled`, `buildProfile(mapName)`, `ensureProfile`, `profileCurrentMap(force?)`, `getProfile`, `toTriggerRules/toBossRules/toEscapeZones(profile)`, `getBalance(profile)`, `initMapProfiler`
+- **`modules/stagehud.js`**: `isEnabled`, `formatProgressBar`, `formatStageLine`, `formatNextStage`, `getStageHudState`, `initStageHud` (stage line/banner are opt-in per map — only when the map JSON defines stages)
 - **`addons/weapons.js`**: `initWeapons`, `openGunsMenu`, `canChooseGuns`
+- **`addons/grenades.js`**: `initGrenades` (Napalm/Frost/Flare/Infect Bomb/Jump Bomb; frost freeze enforced via `player_jump_pre` cancel + `player_reset_maxspeed` maxSpeed=1)
+- **`addons/items.js`**: `initItems`, `pickDropSkill(pid)` (G drop-key skill priority `zm_esp` → `zm_leap`)
+- **`addons/rounds.js`**: `initRounds`
+- **`addons/leader.js`**: `initLeader`
 
 ### 3.3 Hard-Won GoldSrc & QuickJS-ng Gotchas (Do NOT Repeat!)
 1. **No `node:*` imports**: QuickJS-ng runs embedded in HLDS with only ES2023 built-ins + `"reze"` + relative `./` / `../` ES modules. Never import `fs`, `path`, `net`, or npm packages. Use `reze.server.readFile`/`writeFile`/`fileExists` and `reze.storage`.
@@ -137,6 +145,8 @@ FASTDL=0 ./tests/run_server_test.sh tests/reze_native_phase_a.scenario
 7. **Always Guard `player.bot` on Human-Only UI/Team Hooks**: Never cancel `show_vgui_menu`, `choose_team`, or `jointeam`/`joinclass` for `player.bot === true` (canceling `joinclass` traps YaPB bots dead permanently!). Never send HUD/DHUD/menus to bots.
 8. **Hot-Reload Persistence (`reze_js_reload`)**: Module-level `let` variables reset on reload. Store anything that must survive mid-round hot-reload in `reze.state.set/get(...)` and subscribe to `reze.on("before_reload", ...)` / `reze.on("after_reload", ...)`.
 9. **Persisted Player Data (`reze.storage`)**: Key by `player.authId`, skip bots (`if (p.bot) return`), and keep JSON payloads small.
+10. **Test harness boots the DEPLOYED hlds copy**: after editing tracked `native/scripts/` or `configs/reze/`, rsync them into the runtime tree before running scenarios — `rsync -a native/scripts/ hlds/cstrike/addons/reze/scripts/ && rsync -a configs/reze/ hlds/cstrike/addons/amxmodx/configs/reze/` (after C++ edits: `./scripts/build-native.sh && install -m 0755 build/native/reze_mm_i386.so hlds/cstrike/addons/reze/dlls/`). Otherwise `./tests/run_server_test.sh …` tests stale code.
+11. **`EXPECT_NATIVE_PASS` scenario lines are ERE**: self-test case names must avoid regex-special characters (parentheses in a case name broke matching once) — keep names `[A-Za-z0-9_]+`.
 
 ---
 
