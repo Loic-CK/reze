@@ -209,6 +209,78 @@ Like every JSON layer, edits apply live with `reze_reload`, and the module survi
 `reze_js_reload` (config is re-read on every render), so toggling `stage_hud.*` takes effect
 without a restart.
 
+### 2.5 Software Line-of-Sight (`modules/los.js`) & the Stalker Zombie
+`native/scripts/modules/los.js` provides pure-JS **software LOS over the world hull** — no VIS
+lump is needed, so it works on any map. The segment between two points is walked in steps of
+`los.sample_step` units and each sample is tested with `reze.entities.isHullVacant` (the smaller
+ducked hull by default, optionally also the standing hull); a sample whose hull is not vacant
+blocks the line. **Semantics**: `hasLOS` returns `true` when the line is CLEAR; segments longer
+than `los.max_dist` — or any segment while `los.enabled=false` — short-circuit to clear without
+sampling. The check is **approximate** (fixed-step sampling, no VIS): it can miss thin geometry
+smaller than the step, so prefer a slightly smaller `sample_step` for critical checks.
+
+Config block `"los"` in `configs/reze/core.json`:
+
+| Key | Default | Description |
+|---|---|---|
+| `los.enabled` | `true` | Master switch — while `false`, `hasLOS`/`losInfo` short-circuit to clear (0 samples) |
+| `los.sample_step` | `24.0` | Distance between hull samples along the segment (clamped to a 4u minimum) |
+| `los.test_duck_hull` | `true` | Test the ducked hull at each sample (`isHullVacant(s, true)`) |
+| `los.test_stand_hull` | `false` | Additionally test the standing hull (`isHullVacant(s, false)`) |
+| `los.max_dist` | `4096.0` | Segments longer than this are treated as clear without sampling |
+
+Pinned API (other modules import these exact signatures):
+
+| Export | Signature | Description |
+|---|---|---|
+| `isEnabled()` | `(): boolean` | Whether the module is active (`los.enabled`) |
+| `eyeOf(p)` | `(Player \| number): Vec3 \| null` | Eye position (`origin + viewOfs`) of a Player or player id; `null` if the id cannot be resolved |
+| `hasLOS(from, to, opts?)` | `(Vec3, Vec3, { step?, duck?, stand?, maxDist? }?): boolean` | `true` = clear line of sight (also `true` when disabled or beyond `max_dist`) |
+| `losInfo(from, to, opts?)` | `(Vec3, Vec3, opts?): { blocked, dist, samples, blockedAt }` | Diagnostic variant — first blocked sample position and how many samples were tested |
+
+Like every JSON layer, edits to `los.*` apply live with `reze_reload` (the config is re-read on
+every query).
+
+**Stalker Zombie (`zm_stalker`) & ESP Sense (`zm_esp`)** — the LOS module powers the Stalker's
+active skill. `configs/reze/classes.json` (`zombies[]`) defines the class:
+
+```json
+{
+  "key": "zm_stalker",
+  "name": "Stalker Zombie",
+  "desc": "ESP sense: briefly see all humans, even through walls (active skill /esp)",
+  "team": "zombie",
+  "role": "zombie",
+  "health": 15000.0,
+  "armor": 0.0,
+  "speed": 275.0,
+  "gravity": 0.70,
+  "knockback_res": 1.1,
+  "damage_mult": 0.95,
+  "model": "reze_zm_classic",
+  "claw_vmodel": "models/reze/v_claw_classic.mdl"
+}
+```
+
+`native/scripts/addons/items.js` registers the active skill via `shop.registerSkill`:
+
+- **`/esp`** (alias) or the `reze_esp` command → `shop.buyItem(id, "zm_esp", false)` — **0 AP,
+  20 s cooldown, 6 s duration**.
+- **Class-locked**: `canBuy` rejects anyone whose `classes.getPlayerClass(id).key` is not
+  `"zm_stalker"` ("ESP Sense is only available to the Stalker Zombie class!").
+- **HUD radar**: `renderEsp()` runs on every `tick_10hz` and re-sends the DHUD at 5 Hz. Each
+  active Stalker gets a per-player `reze.hud.dhud` on **channel 2** (x `0.02`, y `0.55`): a header
+  `ESP <n>s` followed by up to 8 nearest alive humans within 4096u, one line each —
+  `NAME 123m NE [LOS]` / `[WALL]` — i.e. name (truncated to 10 chars), distance in meters, an
+  8-way compass direction relative to the Stalker's view yaw, and a `[LOS]`/`[WALL]` tag from
+  `los.hasLOS(los.eyeOf(stalker), los.eyeOf(human))`. The text is blue-tinted when the nearest
+  target has LOS, red-tinted otherwise.
+- `configs/reze/items.json` carries the override block for live tuning:
+  ```json
+  "zm_esp": { "enabled": true, "cost": 0, "cooldown": 20.0,
+              "limit_per_round": 0, "limit_per_map": 0, "limit_global_round": 0 }
+  ```
+
 ---
 
 ## 3. Modding Recipes (`#include <reze>`)
