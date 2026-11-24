@@ -33,11 +33,15 @@ function isPlainObject(val) {
   return val !== null && typeof val === "object" && !Array.isArray(val);
 }
 
+// Malicious JSON overrides must never pollute Object.prototype
+const FORBIDDEN_MERGE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function deepClone(val) {
   if (val === null || typeof val !== "object") return val;
   if (Array.isArray(val)) return val.map(deepClone);
   const out = {};
   for (const key of Object.keys(val)) {
+    if (FORBIDDEN_MERGE_KEYS.has(key)) continue;
     out[key] = deepClone(val[key]);
   }
   return out;
@@ -47,6 +51,7 @@ function deepMerge(target, source) {
   if (!isPlainObject(source)) return target;
   const out = isPlainObject(target) ? target : {};
   for (const key of Object.keys(source)) {
+    if (FORBIDDEN_MERGE_KEYS.has(key)) continue;
     const srcVal = source[key];
     if (isPlainObject(srcVal) && isPlainObject(out[key])) {
       out[key] = deepMerge(out[key], srcVal);

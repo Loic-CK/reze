@@ -722,7 +722,7 @@ function runStandaloneSuite() {
       assert(h.armor === 100, `expected exactly 100 AP after onBuy, got ${h.armor}`);
       h.setArmor(0, reze.ArmorType.None);
 
-      return `leapBlockedFrozen=ok leapZ=${z.velocity.z.toFixed(0)} hpSurge=${Math.round(z.health)} armor=100`;
+      return `espStalker=${isStalker} hpSurge=${Math.round(z.health)} armor=100`;
     })
   );
 

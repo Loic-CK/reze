@@ -173,6 +173,7 @@ function ensureRecord(id) {
   if (rec) return rec;
 
   const p = reze.players.byId(id);
+  if (!p || !p.connected) return null;
   const isBot = !p || p.bot || p.hltv;
   const authId = p && !isBot ? p.authId || "" : "";
 
@@ -310,6 +311,7 @@ export function addCredits(id, amount, reason = "api", notify = false) {
 
   const oldVal = rec.credits;
   const nextVal = Math.max(0, Math.min(maxCredits, oldVal + ev.delta));
+  const appliedDelta = nextVal - oldVal;
   rec.credits = nextVal;
   if (nextVal !== oldVal) {
     rec.dirty = true;
@@ -323,14 +325,14 @@ export function addCredits(id, amount, reason = "api", notify = false) {
   }
 
   // AMXX notifies BOTH signs with mapped reason labels (reze_economy.sma:670-687)
-  if (notify && notifyRewards && ev.delta !== 0) {
+  if (notify && notifyRewards && appliedDelta !== 0) {
     const p = reze.players.byId(id);
     if (p && p.connected && !p.bot) {
       const label = CREDIT_REASON_LABELS[reason] || "Bonus";
-      if (ev.delta > 0) {
-        p.chat(`^4[ReZE]^1 +^4${ev.delta}^1 ${currencyName} (${label}) | Balance: ^4${nextVal}^1`);
+      if (appliedDelta > 0) {
+        p.chat(`^4[ReZE]^1 +^4${appliedDelta}^1 ${currencyName} (${label}) | Balance: ^4${nextVal}^1`);
       } else {
-        p.chat(`^4[ReZE]^1 ^3${ev.delta}^1 ${currencyName} (${label}) | Balance: ^4${nextVal}^1`);
+        p.chat(`^4[ReZE]^1 ^3${appliedDelta}^1 ${currencyName} (${label}) | Balance: ^4${nextVal}^1`);
       }
     }
   }

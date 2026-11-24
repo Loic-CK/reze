@@ -360,7 +360,11 @@ function loadCombatConfig() {
 
 function precacheCombatAssets() {
   const trailPath = String(cfg.get("combat.grenades.trail_sprite", DEFAULT_TRAIL_SPRITE) || DEFAULT_TRAIL_SPRITE);
-  trailSpriteIndex = reze.server.precacheModel(trailPath);
+  // DEFAULT_TRAIL_SPRITE lives in valve/, outside the cstrike/ tree fileExists()
+  // scans — never guard base valve/ assets; only verify custom overrides.
+  const effectiveTrail =
+    trailPath === DEFAULT_TRAIL_SPRITE || reze.server.fileExists(trailPath) ? trailPath : DEFAULT_TRAIL_SPRITE;
+  trailSpriteIndex = reze.server.precacheModel(effectiveTrail);
 
   if (reze.server.fileExists(`sound/${ARMOR_HIT_SOUND}`)) {
     reze.server.precacheSound(ARMOR_HIT_SOUND);
@@ -843,7 +847,7 @@ export function initCombat() {
       }
 
       // Optional last-human lethal kill mode — still tracked as damage (AMXX HC_TakeDamage_Post:468-503)
-      if (lastHumanKill && core.getCounts().humans <= 1) {
+      if (lastHumanKill && core.getCounts().aliveHumans <= 1) {
         ev.damage = scaledDmg;
         if (scaledDmg > 0.0) {
           roundDamage[attacker.id] += scaledDmg;

@@ -1160,23 +1160,18 @@ export function endRound(winnerOrReason, reasonOverride = null, delayOverride = 
 
   let winStatus = reze.WinStatus.Draw;
   let scenEv = ROUND_END_DRAW;
-  let banner = "#Round_Draw";
   if (reason === WinReason.HUMANS_ESCAPED) {
     winStatus = reze.WinStatus.CTs;
     scenEv = ROUND_CTS_WIN;
-    banner = "#CTs_Win";
   } else if (reason === WinReason.HUMANS_SURVIVED) {
     winStatus = reze.WinStatus.CTs;
     scenEv = ROUND_CTS_WIN;
-    banner = "#CTs_Win";
   } else if (reason === WinReason.HUMANS_ELIMINATED_ZM) {
     winStatus = reze.WinStatus.CTs;
     scenEv = ROUND_CTS_WIN;
-    banner = "#CTs_Win";
   } else if (reason === WinReason.ZOMBIES_INFECTED_ALL) {
     winStatus = reze.WinStatus.Terrorists;
     scenEv = ROUND_TERRORISTS_WIN;
-    banner = "#Terrorists_Win";
   }
   // Distinct banner text per reason (AMXX EndRoundInternal reze_core.sma:1281-1324)
   const bannerText =

@@ -571,9 +571,7 @@ export function initGrenades() {
         p.resetMaxSpeed();
         p.setRendering(0, { r: 255, g: 255, b: 255 }, RENDER_NORMAL, 255);
         // AMXX plays the frost shatter sound on unfreeze (reze_addon_grenades.sma:345-360)
-        if (!p.bot) {
-          reze.sound.emit(p.id, 0, 3, SND_FROST, 0.9, 0.8, 0, 100);
-        }
+        reze.sound.emit(p.id, 0, 3, SND_FROST, 0.9, 0.8, 0, 100);
       }
     }
   });

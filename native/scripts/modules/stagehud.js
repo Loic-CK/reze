@@ -38,12 +38,6 @@ import { isHudEnabled } from "./hud.js";
 
 let initialized = false;
 
-// Dirty flag set on defend_start; cleared on defend_end / round_start /
-// stage_changed. The 1 Hz tick rebroadcasts the defend bar every second
-// while active (it IS the countdown refresh); the flag only forces a
-// refresh when the bar appears outside the tick cadence.
-let defendBarDirty = false;
-
 function cfgBool(key, fallback) {
   return Boolean(cfg.get(key, fallback));
 }
@@ -81,10 +75,6 @@ function barWidth() {
 // The BSP map profile never drives the stage HUD (its rules carry stage=0).
 function stageFlow() {
   return director.getStageFlow() || { total: 0, stages: [] };
-}
-
-function totalStages() {
-  return stageFlow().total;
 }
 
 // ============================================================================
@@ -246,10 +236,6 @@ function renderTick() {
         },
         `${d.label || "DEFEND"} ${formatProgressBar(d.remaining, d.total, barWidth())}`
       );
-      defendBarDirty = false;
-    } else if (defendBarDirty) {
-      // Defend ended between ticks — one final refresh so the bar clears
-      defendBarDirty = false;
     }
   }
 }
@@ -263,21 +249,8 @@ export function initStageHud() {
   initialized = true;
 
   core.on("stage_changed", (ev) => {
-    defendBarDirty = false; // reset defend bar state on stage transition
     if (!isEnabled() || !showBanner()) return;
     broadcastStageBanner(ev);
-  });
-
-  core.on("defend_start", () => {
-    defendBarDirty = true;
-  });
-
-  core.on("defend_end", () => {
-    defendBarDirty = false;
-  });
-
-  core.on("round_start", () => {
-    defendBarDirty = false;
   });
 
   reze.on("tick_1hz", () => {
