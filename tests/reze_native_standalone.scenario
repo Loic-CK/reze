@@ -71,3 +71,14 @@ EXPECT_NATIVE_PASS bsp_entity_graph
 EXPECT_NATIVE_PASS players_query
 EXPECT_NATIVE_PASS hide_toggle
 EXPECT_NATIVE_PASS async_timer
+
+# Zero-config map profiler self-test assertions (standalone suite)
+EXPECT_NATIVE_PASS mapprofile.buildProfile returns valid profile on live map
+EXPECT_NATIVE_PASS mapprofile stages derived from BSP objectives
+EXPECT_NATIVE_PASS mapprofile trigger rules cover stage targetnames
+EXPECT_NATIVE_PASS mapprofile escape zones have valid boxes
+EXPECT_NATIVE_PASS mapprofile balance block sane
+EXPECT_NATIVE_PASS mapprofile persists to storage
+EXPECT_NATIVE_PASS mapprofile cached in reze.state
+EXPECT_NATIVE_PASS mapprofile.isEnabled respects config
+EXPECT_NATIVE_PASS mapprofile spawns parsed

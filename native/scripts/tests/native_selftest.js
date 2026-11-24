@@ -6,6 +6,7 @@
  *   [REZE_NATIVE_TEST] FAIL: <case> (<reason>)
  */
 import * as reze from "reze";
+import * as mapprofile from "../modules/mapprofile.js";
 
 function pass(name, detail = "") {
   const suffix = detail ? ` (${detail})` : "";
@@ -118,7 +119,13 @@ function runSelfTestSuite() {
         assert(linked.length > 0, "no target links found in BSP entity graph");
       }
 
-      return `v${data.bspVersion} ents=${data.entities.length} buttons=${buttons.length} breakables=${breakables.length} links=${linked.length} objs=${data.objectives.length}`;
+      const prof = mapprofile.ensureProfile();
+      assert(
+        prof && prof.valid === true && prof.mapName === String(reze.server.mapName || "").toLowerCase(),
+        `ensureProfile() did not return a valid profile for '${reze.server.mapName}': ${prof ? `valid=${prof.valid} map=${prof.mapName}` : "null"}`
+      );
+
+      return `v${data.bspVersion} ents=${data.entities.length} buttons=${buttons.length} breakables=${breakables.length} links=${linked.length} objs=${data.objectives.length} profile=${prof.mapName}`;
     })
   );
 

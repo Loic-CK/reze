@@ -15,6 +15,7 @@ import * as classes from "../modules/classes.js";
 import * as combat from "../modules/combat.js";
 import * as director from "../modules/director.js";
 import * as econ from "../modules/economy.js";
+import * as mapprofile from "../modules/mapprofile.js";
 import * as shop from "../modules/shop.js";
 
 const CSW_HEGRENADE = 4;
@@ -745,7 +746,142 @@ function runStandaloneSuite() {
   );
 
   // ==========================================================================
-  // 8. Async Timed Modifier Expiry (`modifier_expired`)
+  // 8. Zero-Config Map Profiler (modules/mapprofile.js over the live BSP graph)
+  // ==========================================================================
+
+  const mpProfile = mapprofile.buildProfile();
+
+  record(
+    runSync("mapprofile.buildProfile returns valid profile on live map", () => {
+      const p = mpProfile;
+      assert(
+        p && p.valid === true && p.schemaVersion === 1 && p.mapName === String(reze.server.mapName || "").toLowerCase(),
+        `invalid profile: ${p ? `valid=${p.valid} schema=${p.schemaVersion} map=${p.mapName}` : "null"}`
+      );
+      return `map=${p.mapName} ents=${p.entityCount} bspV${p.bspVersion}`;
+    })
+  );
+
+  record(
+    runSync("mapprofile stages derived from BSP objectives", () => {
+      const p = mpProfile;
+      assert(p && Array.isArray(p.stages), "profile missing stages array");
+      const objectives = reze.bsp.getMapData().objectives;
+      assert(
+        p.stages.length === objectives.length,
+        `stages=${p.stages.length} but BSP objectives=${objectives.length}`
+      );
+      for (const s of p.stages) {
+        assert(
+          typeof s.order === "number" &&
+            typeof s.targetname === "string" &&
+            typeof s.label === "string" &&
+            s.position &&
+            Number.isFinite(s.position.x) &&
+            Number.isFinite(s.position.y) &&
+            Number.isFinite(s.position.z),
+          `bad stage entry: ${JSON.stringify(s)}`
+        );
+      }
+      return `stages=${p.stages.length} objectives=${objectives.length}`;
+    })
+  );
+
+  record(
+    runSync("mapprofile trigger rules cover stage targetnames", () => {
+      const p = mpProfile;
+      assert(p, "no profile available");
+      const rules = mapprofile.toTriggerRules(p);
+      const withTarget = p.stages.filter((s) => s.targetname).length;
+      assert(rules.length === withTarget, `rules=${rules.length} but stages with targetname=${withTarget}`);
+      for (const r of rules) {
+        assert(
+          r.source === "bsp" && typeof r.defendSeconds === "number" && Number.isFinite(r.defendSeconds),
+          `bad trigger rule: ${JSON.stringify(r)}`
+        );
+      }
+      return `rules=${rules.length} covered=${withTarget}`;
+    })
+  );
+
+  record(
+    runSync("mapprofile escape zones have valid boxes", () => {
+      const p = mpProfile;
+      assert(p, "no profile available");
+      const zones = mapprofile.toEscapeZones(p);
+      assert(Array.isArray(zones), "toEscapeZones did not return an array");
+      for (const z of zones) {
+        assert(
+          z.mins &&
+            z.maxs &&
+            z.mins.x <= z.maxs.x &&
+            z.mins.y <= z.maxs.y &&
+            z.mins.z <= z.maxs.z,
+          `invalid escape zone box: ${JSON.stringify(z)}`
+        );
+      }
+      return `zones=${zones.length} all boxes valid`;
+    })
+  );
+
+  record(
+    runSync("mapprofile balance block sane", () => {
+      const p = mpProfile;
+      assert(p, "no profile available");
+      const b = mapprofile.getBalance(p);
+      assert(
+        b && ["escape", "defend", "boss", "mixed", "unknown"].includes(b.winCondition),
+        `bad balance block: ${JSON.stringify(b)}`
+      );
+      assert(b.stageCount === p.stages.length, `stageCount=${b.stageCount} != stages=${p.stages.length}`);
+      assert(typeof b.difficultyScore === "number" && Number.isFinite(b.difficultyScore), "difficultyScore not a number");
+      return `win=${b.winCondition} stages=${b.stageCount} difficulty=${b.difficultyScore}`;
+    })
+  );
+
+  record(
+    runSync("mapprofile persists to storage", () => {
+      const p = mpProfile;
+      assert(p, "no profile available");
+      const prof = mapprofile.profileCurrentMap(true);
+      assert(prof && prof.mapName === p.mapName, "profileCurrentMap(true) returned a different/null profile");
+      const saved = reze.storage.load("maps", p.mapName);
+      assert(
+        saved && saved.mapName === p.mapName && saved.schemaVersion === 1,
+        `storage persist mismatch: ${saved ? `map=${saved.mapName} schema=${saved.schemaVersion}` : "null"}`
+      );
+      return `persisted maps/${p.mapName} schema=1`;
+    })
+  );
+
+  record(
+    runSync("mapprofile cached in reze.state", () => {
+      const p = mpProfile;
+      assert(p, "no profile available");
+      const st = reze.state.get("mapprofile");
+      assert(st && st.mapName === p.mapName, `state.mapprofile mismatch: ${st ? st.mapName : "null"}`);
+      return `state.mapprofile=${st.mapName}`;
+    })
+  );
+
+  record(
+    runSync("mapprofile.isEnabled respects config", () => {
+      const expected = Boolean(cfg.get("map_profiler.enabled", true));
+      assert(mapprofile.isEnabled() === expected, `isEnabled=${mapprofile.isEnabled()} but config=${expected}`);
+      return `enabled=${expected}`;
+    })
+  );
+
+  record(
+    runSync("mapprofile spawns parsed", () => {
+      const p = mpProfile;
+      assert(p && p.spawns && p.spawns.count >= 1 && Array.isArray(p.spawns.human), `bad spawns block: ${JSON.stringify(p && p.spawns)}`);
+      return `spawns=${p.spawns.count} human=${p.spawns.human.length} zombie=${p.spawns.zombie.length}`;
+    })
+  );
+
+  // ==========================================================================
+  // 9. Async Timed Modifier Expiry (`modifier_expired`)
   // ==========================================================================
 
   const expTarget = findAliveHumanBot();
