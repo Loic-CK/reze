@@ -74,8 +74,9 @@ function walk(from, to, opts) {
   const n = Math.max(1, Math.ceil(dist / step));
   // Sample interior points only: the endpoints sit inside the observer/target
   // bodies, so a hull test there always collides (zero-length segments are
-  // therefore clear by definition).
-  let tested = 0;
+  // therefore clear by definition). `samples` reports the planned interior
+  // sample count whether or not the walk short-circuited on a block.
+  const planned = n > 1 ? n - 1 : 0;
   for (let i = 1; i < n; i++) {
     const t = i / n;
     const s = {
@@ -83,15 +84,14 @@ function walk(from, to, opts) {
       y: from.y + (to.y - from.y) * t,
       z: from.z + (to.z - from.z) * t
     };
-    tested++;
     if (duck && !reze.entities.isHullVacant(s, true)) {
-      return { blocked: true, dist, samples: tested, blockedAt: s };
+      return { blocked: true, dist, samples: planned, blockedAt: s };
     }
     if (stand && !reze.entities.isHullVacant(s, false)) {
-      return { blocked: true, dist, samples: tested, blockedAt: s };
+      return { blocked: true, dist, samples: planned, blockedAt: s };
     }
   }
-  return { blocked: false, dist, samples: tested, blockedAt: null };
+  return { blocked: false, dist, samples: planned, blockedAt: null };
 }
 
 /**
