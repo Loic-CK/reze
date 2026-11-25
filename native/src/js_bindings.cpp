@@ -734,6 +734,13 @@ JSValue Entity_setVelocity(JSContext* ctx, JSValueConst tv, JSValueConst val) {
     return JS_UNDEFINED;
 }
 
+JSValue Entity_getAngles(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetEntityAngles(GetEntityId(tv))); }
+JSValue Entity_setAngles(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    Vec3 v{};
+    if (ReadVec3Object(ctx, val, v)) engine::SetEntityAngles(GetEntityId(tv), v);
+    return JS_UNDEFINED;
+}
+
 JSValue Entity_getMins(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetEntityMins(GetEntityId(tv))); }
 JSValue Entity_getMaxs(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetEntityMaxs(GetEntityId(tv))); }
 
@@ -807,6 +814,13 @@ JSValue Entity_setRendering(JSContext* ctx, JSValueConst tv, int argc, JSValueCo
     return JS_UNDEFINED;
 }
 
+JSValue Entity_setAnim(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int sequence = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const float framerate = static_cast<float>(argc >= 2 ? ToDouble(ctx, argv[1], 1.0) : 1.0);
+    engine::SetEntityAnim(GetEntityId(tv), sequence, framerate);
+    return JS_UNDEFINED;
+}
+
 JSValue Entity_getDmgtime(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetEntityDmgtime(GetEntityId(tv))); }
 JSValue Entity_setDmgtime(JSContext* ctx, JSValueConst tv, JSValueConst val) {
     engine::SetEntityDmgtime(GetEntityId(tv), static_cast<float>(ToDouble(ctx, val, 0.0)));
@@ -824,6 +838,7 @@ void InstallEntityPrototype(JSContext* ctx) {
     SetGetterSetter(ctx, proto, "message", Entity_getMessage, nullptr);
     SetGetterSetter(ctx, proto, "origin", Entity_getOrigin, Entity_setOrigin);
     SetGetterSetter(ctx, proto, "velocity", Entity_getVelocity, Entity_setVelocity);
+    SetGetterSetter(ctx, proto, "angles", Entity_getAngles, Entity_setAngles);
     SetGetterSetter(ctx, proto, "mins", Entity_getMins, nullptr);
     SetGetterSetter(ctx, proto, "maxs", Entity_getMaxs, nullptr);
     SetGetterSetter(ctx, proto, "health", Entity_getHealth, Entity_setHealth);
@@ -837,6 +852,7 @@ void InstallEntityPrototype(JSContext* ctx) {
     SetMethod(ctx, proto, "setIntUser", Entity_setIntUser, 2);
     SetMethod(ctx, proto, "setNextThink", Entity_setNextThink, 1);
     SetMethod(ctx, proto, "setRendering", Entity_setRendering, 4);
+    SetMethod(ctx, proto, "setAnim", Entity_setAnim, 2);
     SetGetterSetter(ctx, proto, "dmgtime", Entity_getDmgtime, Entity_setDmgtime);
     SetMethod(ctx, proto, "remove", Entity_remove, 0);
 
@@ -982,6 +998,64 @@ JSValue Entities_createTriggerBox(JSContext* ctx, JSValueConst /*tv*/, int argc,
     const int ent = engine::CreateTriggerBox(mins, maxs, tname.c_str());
     if (ent <= 0) return JS_NULL;
     return WrapEntity(ctx, ent);
+}
+
+JSValue Entities_createBoss(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_NULL;
+    JSValueConst opts = argv[0];
+
+    Vec3 origin{};
+    {
+        JSValue v = JS_GetPropertyStr(ctx, opts, "origin");
+        const bool ok = ReadVec3Object(ctx, v, origin);
+        JS_FreeValue(ctx, v);
+        if (!ok) return JS_NULL;
+    }
+
+    std::string model;
+    {
+        JSValue v = JS_GetPropertyStr(ctx, opts, "model");
+        model = ToStdString(ctx, v);
+        JS_FreeValue(ctx, v);
+    }
+    if (model.empty()) return JS_NULL;
+
+    Vec3 mins{-32.0f, -32.0f, 0.0f};
+    {
+        JSValue v = JS_GetPropertyStr(ctx, opts, "mins");
+        if (JS_IsObject(v)) ReadVec3Object(ctx, v, mins);
+        JS_FreeValue(ctx, v);
+    }
+    Vec3 maxs{32.0f, 32.0f, 96.0f};
+    {
+        JSValue v = JS_GetPropertyStr(ctx, opts, "maxs");
+        if (JS_IsObject(v)) ReadVec3Object(ctx, v, maxs);
+        JS_FreeValue(ctx, v);
+    }
+
+    const int sequence = GetPropInt(ctx, opts, "sequence", 0);
+    const float framerate = static_cast<float>(GetPropDouble(ctx, opts, "framerate", 1.0));
+    const float scale = static_cast<float>(GetPropDouble(ctx, opts, "scale", 1.0));
+
+    ColorRgb color{255, 255, 255};
+    {
+        JSValue v = JS_GetPropertyStr(ctx, opts, "color");
+        if (JS_IsObject(v)) color = ReadColorRgb(ctx, v, color);
+        JS_FreeValue(ctx, v);
+    }
+
+    const int renderFx = GetPropInt(ctx, opts, "renderFx", 0);
+    const int renderAmt = GetPropInt(ctx, opts, "renderAmt", 255);
+
+    const int ent = engine::CreateBossEntity(origin, model.c_str(), mins, maxs,
+                                             sequence, framerate, scale, color, renderFx, renderAmt);
+    if (ent <= 0) return JS_NULL;
+    return WrapEntity(ctx, ent);
+}
+
+JSValue Entities_destroyBoss(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    engine::DestroyBossEntity(argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0);
+    return JS_UNDEFINED;
 }
 
 JSValue Entities_findByClass(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
@@ -2111,6 +2185,8 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, entities, "byId", Entities_byId, 1);
     SetMethod(ctx, entities, "create", Entities_create, 1);
     SetMethod(ctx, entities, "createTriggerBox", Entities_createTriggerBox, 3);
+    SetMethod(ctx, entities, "createBoss", Entities_createBoss, 1);
+    SetMethod(ctx, entities, "destroyBoss", Entities_destroyBoss, 1);
     SetMethod(ctx, entities, "findByClass", Entities_findByClass, 1);
     SetMethod(ctx, entities, "findInSphere", Entities_findInSphere, 2);
     SetMethod(ctx, entities, "isHullVacant", Entities_isHullVacant, 3);

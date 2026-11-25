@@ -1842,6 +1842,23 @@ HookResult OnEntityBreakableDamage(int ent, int inflictor, int attacker, float& 
     return res;
 }
 
+HookResult OnBossDamage(int ent, int inflictor, int attacker, float& ioDamage, int damageBits) {
+    if (!HasListeners(g_active, "boss_damage")) return HookResult::Continue;
+    JSContext* ctx = g_active->ctx;
+    JSValue ev = MakeCancellableObject(ctx);
+    JS_SetPropertyStr(ctx, ev, "entity", vm_internal::WrapEntity(ctx, ent));
+    JS_SetPropertyStr(ctx, ev, "inflictor", JS_NewInt32(ctx, inflictor));
+    JS_SetPropertyStr(ctx, ev, "attacker",
+                      attacker > 0 ? vm_internal::WrapPlayer(ctx, attacker) : JS_NULL);
+    JS_SetPropertyStr(ctx, ev, "damage", JS_NewFloat64(ctx, ioDamage));
+    JS_SetPropertyStr(ctx, ev, "damageBits", JS_NewInt32(ctx, damageBits));
+    DispatchRaw(g_active, "boss_damage", 1, &ev);
+    ReadFloatProp(ctx, ev, "damage", ioDamage);
+    const HookResult res = ReadCancelledResult(ctx, ev);
+    JS_FreeValue(ctx, ev);
+    return res;
+}
+
 void OnEntityBreakableKilled(int ent, int attacker) {
     if (!HasListeners(g_active, "entity_breakable_killed")) return;
     JSContext* ctx = g_active->ctx;

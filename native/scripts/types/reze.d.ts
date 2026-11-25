@@ -350,6 +350,14 @@ declare module "reze" {
     attacker: Player | null;
   }
 
+  export interface BossDamageEvent extends CancellableEvent {
+    entity: Entity;
+    inflictor: number;
+    attacker: Player | null;
+    damage: number;
+    damageBits: number;
+  }
+
   export interface GameTextEvent {
     entity: Entity;
     activator: number;
@@ -411,6 +419,7 @@ declare module "reze" {
     entity_touch: (ev: EntityTouchEvent) => void;
     entity_breakable_damage: (ev: BreakableDamageEvent) => void;
     entity_breakable_killed: (ev: BreakableKilledEvent) => void;
+    boss_damage: (ev: BossDamageEvent) => void;
     game_text: (ev: GameTextEvent) => void;
     menu_response: (ev: MenuResponseEvent) => void;
     laser_hit: (ev: LaserHitEvent) => void;
@@ -527,6 +536,7 @@ declare module "reze" {
 
     origin: Vec3;
     velocity: Vec3;
+    angles: Vec3;
     readonly mins: Vec3;
     readonly maxs: Vec3;
     health: number;
@@ -540,8 +550,22 @@ declare module "reze" {
     setIntUser(slot: 1 | 2 | 3 | 4, value: number): void;
     setNextThink(gameTime: number): void;
     setRendering(fx: number, color: ColorRgb, mode: number, amount: number): void;
+    setAnim(sequence: number, framerate?: number): void;
     dmgtime: number;
     remove(): void;
+  }
+
+  export interface BossEntitySpec {
+    origin: Vec3;
+    model: string;
+    mins?: Vec3;
+    maxs?: Vec3;
+    sequence?: number;
+    framerate?: number;
+    scale?: number;
+    color?: ColorRgb;
+    renderFx?: number;
+    renderAmt?: number;
   }
 
   export const players: {
@@ -564,6 +588,8 @@ declare module "reze" {
     byId(ent: number): Entity | null;
     create(classname: string): Entity | null;
     createTriggerBox(mins: Vec3, maxs: Vec3, targetname?: string): Entity | null;
+    createBoss(spec: BossEntitySpec): Entity | null;
+    destroyBoss(entId: number): void;
     findByClass(classname: string): Entity[];
     findInSphere(origin: Vec3, radius: number): Entity[];
     isHullVacant(origin: Vec3, ducked?: boolean, ignoreEnt?: number): boolean;

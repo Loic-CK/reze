@@ -1061,6 +1061,7 @@ export function openAdminMenu(id) {
     { id: "reload", label: "Hot-Reload Configs", enabled: true },
     { id: "status", label: "Print Engine Status (Console)", enabled: true },
     { id: "zone_editor", label: "Laser Zone Editor (Fly & Place)", enabled: true },
+    { id: "boss_editor", label: "Boss Zone Editor (Fly & Place)", enabled: true },
   ];
 
   p.showMenu(
@@ -1119,6 +1120,9 @@ export function openAdminMenu(id) {
           break;
         case "zone_editor":
           zoneEditor.enterEditor(id, "laser");
+          break;
+        case "boss_editor":
+          zoneEditor.enterEditor(id, "boss");
           break;
       }
     }

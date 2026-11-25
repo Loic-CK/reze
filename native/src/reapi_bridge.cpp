@@ -195,6 +195,15 @@ inline bool IsFuncBreakable(edict_t* e) {
            std::strcmp(STRING(e->v.classname), "func_breakable") == 0;
 }
 
+// Defined with the other bridge state next to g_PrecachedModels below.
+extern std::unordered_set<int> g_NativeBossEnts;
+
+// Native boss entities (engine::CreateBossEntity) are shootable info_target
+// edicts whose index is registered in g_NativeBossEnts.
+inline bool IsNativeBossEnt(edict_t* e) {
+    return e && !e->free && g_NativeBossEnts.find(IndexOf(e)) != g_NativeBossEnts.end();
+}
+
 // Pending func_breakable multi-damage accumulated between ClearMultiDamage and
 // ApplyMultiDamage (one entry per hit breakable; shotgun pellets and knife
 // swipes land here several times before the batch is applied).
@@ -204,6 +213,7 @@ struct PendingBreakableDamage {
     float totalDamage = 0.0f;
     int inflictor = 0;
     int bitsDamageType = 0;
+    bool isBoss = false;
 };
 std::vector<PendingBreakableDamage> g_PendingBreakables;
 
@@ -381,6 +391,12 @@ std::unordered_map<std::string, QString::qstring_t> g_InternedModelStrings;
 // so CreateBeamAnchor refuses any model missing from this set.
 bool g_BridgeServerActive = false;
 std::unordered_set<std::string> g_PrecachedModels;
+
+// Shootable native boss entities (info_target with a huge HP buffer) are tracked
+// by edict index so damage hooks route them to OnBossDamage instead of the
+// func_breakable events and never let the engine deduct/remove them.
+constexpr float kNativeBossHealthBuffer = 1000000.0f;
+std::unordered_set<int> g_NativeBossEnts;
 
 char* InternEngineString(const std::string& s) {
     if (s.empty()) {
@@ -724,7 +740,7 @@ std::vector<PendingBreakableDamage> SnapshotBreakablesNear(const reze::Vec3& ori
     const int last = gpGlobals->maxEntities;
     for (int i = MaxClientsSafe() + 1; i < last; ++i) {
         edict_t* e = EdictOf(i);
-        if (!e || !IsFuncBreakable(e)) continue;
+        if (!e || (!IsFuncBreakable(e) && !IsNativeBossEnt(e))) continue;
         if (e->v.takedamage == DAMAGE_NO || e->v.health <= 0.0f) continue;
         const Vector center = (e->v.absmin + e->v.absmax) * 0.5f;
         const Vector delta = center - FromVec3(origin);
@@ -732,6 +748,7 @@ std::vector<PendingBreakableDamage> SnapshotBreakablesNear(const reze::Vec3& ori
         PendingBreakableDamage item;
         item.entIdx = i;
         item.preHp = e->v.health;
+        item.isBoss = IsNativeBossEnt(e);
         snap.push_back(item);
     }
     return snap;
@@ -746,6 +763,19 @@ void EmitExplosionBreakableEvents(const std::vector<PendingBreakableDamage>& sna
         const float postHp = (e && e->v.deadflag == DEAD_NO && (e->v.flags & FL_KILLME) == 0)
                                  ? e->v.health
                                  : 0.0f;
+        if (item.isBoss) {
+            // Boss entities are never destroyed: restore the HP buffer immediately
+            // and route the hit to the boss_damage event only.
+            float damage = item.preHp - postHp;
+            if (damage <= 0.0f) continue;
+            if (e && !e->free) {
+                e->v.health = kNativeBossHealthBuffer;
+                e->v.deadflag = DEAD_NO;
+                e->v.flags &= ~FL_KILLME;
+            }
+            reze::events::OnBossDamage(item.entIdx, inflictor, attacker, damage, damageBits);
+            continue;
+        }
         if (postHp >= item.preHp) continue;
         float damage = item.preHp - postHp;
         reze::events::OnEntityBreakableDamage(item.entIdx, inflictor, attacker, damage, damageBits);
@@ -765,7 +795,7 @@ void Hook_AddMultiDamage(IReGameHook_AddMultiDamage* chain, entvars_t* pevInflic
     // Do NOT fire JS events per pellet here: accumulate func_breakable hits so
     // Hook_ApplyMultiDamage can report the true total damage and kill credit
     // once per batch.
-    if (pEntity && pEntity->pev && IsFuncBreakable(pEntity->edict())) {
+    if (pEntity && pEntity->pev && (IsFuncBreakable(pEntity->edict()) || IsNativeBossEnt(pEntity->edict()))) {
         const int entIdx = IndexOfEnt(pEntity);
         const int inflictor = (pevInflictor && pevInflictor->pContainingEntity)
                                   ? IndexOf(pevInflictor->pContainingEntity)
@@ -782,6 +812,7 @@ void Hook_AddMultiDamage(IReGameHook_AddMultiDamage* chain, entvars_t* pevInflic
             entry->entIdx = entIdx;
             entry->preHp = pEntity->pev->health;
             entry->inflictor = inflictor;
+            entry->isBoss = IsNativeBossEnt(pEntity->edict());
         }
         if (inflictor) {
             entry->inflictor = inflictor;
@@ -813,16 +844,21 @@ void Hook_ApplyMultiDamage(IReGameHook_ApplyMultiDamage* chain, entvars_t* pevIn
     // the first hit by writing ev.entity.health, and that must land before
     // the engine deducts the accumulated damage.
     bool anyCancelled = false;
+    bool allBoss = true;
     std::vector<float> preHpAfterScale(batch.size(), 0.0f);
     for (size_t i = 0; i < batch.size(); ++i) {
         PendingBreakableDamage& item = batch[i];
+        if (!item.isBoss) allBoss = false;
         edict_t* e = EdictOf(item.entIdx);
         if (!e || e->v.health <= 0.0f) {
             continue;
         }
         float damage = item.totalDamage;
-        const auto res = reze::events::OnEntityBreakableDamage(
-            item.entIdx, item.inflictor ? item.inflictor : inflictor, attacker, damage, item.bitsDamageType);
+        const auto res = item.isBoss
+            ? reze::events::OnBossDamage(
+                  item.entIdx, item.inflictor ? item.inflictor : inflictor, attacker, damage, item.bitsDamageType)
+            : reze::events::OnEntityBreakableDamage(
+                  item.entIdx, item.inflictor ? item.inflictor : inflictor, attacker, damage, item.bitsDamageType);
         if (res == reze::HookResult::Supercede) {
             anyCancelled = true;
         }
@@ -830,9 +866,12 @@ void Hook_ApplyMultiDamage(IReGameHook_ApplyMultiDamage* chain, entvars_t* pevIn
         preHpAfterScale[i] = !e->free ? e->v.health : item.preHp;
     }
 
-    if (anyCancelled) {
+    if (anyCancelled || allBoss) {
         // Cancel the pending multi-damage application cleanly (gMultiDamage
         // holds a single entity, so this exactly prevents the breakable hit).
+        // For all-boss batches this also keeps CBaseEntity::TakeDamage from ever
+        // deducting/removing our shootable boss entity: the HP buffer is managed
+        // exclusively through OnBossDamage.
         if (g_ReGameFuncs && g_ReGameFuncs->ClearMultiDamage) {
             g_ReGameFuncs->ClearMultiDamage();
         }
@@ -842,6 +881,18 @@ void Hook_ApplyMultiDamage(IReGameHook_ApplyMultiDamage* chain, entvars_t* pevIn
     chain->callNext(pevInflictor, pevAttacker);
 
     for (size_t i = 0; i < batch.size(); ++i) {
+        if (batch[i].isBoss) {
+            // callNext may still have deducted damage from a boss entity in a
+            // mixed batch: restore the HP buffer and never report a kill.
+            if (edict_t* postE = EdictOf(batch[i].entIdx)) {
+                if (!postE->free) {
+                    postE->v.health = kNativeBossHealthBuffer;
+                    postE->v.deadflag = DEAD_NO;
+                    postE->v.flags &= ~FL_KILLME;
+                }
+            }
+            continue;
+        }
         if (preHpAfterScale[i] <= 0.0f) {
             continue;
         }
@@ -1093,6 +1144,7 @@ void OnBridgeMapStart() {
     RefreshUserMsgIds();
     g_InternedModelStrings.clear(); // GoldSrc resets the engine string pool on map change
     g_PendingBreakables.clear();
+    g_NativeBossEnts.clear();
     g_AirJumpsUsed.fill(0);
     g_PlayerIsBot.fill(false);
     g_BridgeServerActive = true;
@@ -1105,6 +1157,7 @@ void OnBridgeMapStart() {
 void OnBridgeMapEnd() {
     g_InternedModelStrings.clear(); // engine string pool is invalid past this point
     g_PendingBreakables.clear();
+    g_NativeBossEnts.clear();
     g_AirJumpsUsed.fill(0);
     g_PlayerIsBot.fill(false);
     g_BridgeServerActive = false;
@@ -2643,6 +2696,69 @@ void RemoveEntity(int ent) {
             g_engfuncs.pfnRemoveEntity(e);
         }
     }
+}
+
+// --- Entity Angles / Animation & Shootable Boss Entities ---
+
+Vec3 GetEntityAngles(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? ToVec3(e->v.angles) : Vec3{};
+}
+
+void SetEntityAngles(int ent, const Vec3& angles) {
+    if (edict_t* e = EdictOf(ent)) e->v.angles = FromVec3(angles);
+}
+
+void SetEntityAnim(int ent, int sequence, float framerate) {
+    edict_t* e = EdictOf(ent);
+    if (!e || e->free) return;
+    const int seq = std::max(0, sequence);
+    if (e->v.sequence != seq) {
+        e->v.sequence = seq;
+        e->v.frame = 0.0f;
+        e->v.animtime = gpGlobals ? gpGlobals->time : 0.0f;
+    }
+    e->v.framerate = framerate;
+}
+
+int CreateBossEntity(const Vec3& origin, const char* modelPath, const Vec3& mins, const Vec3& maxs,
+                     int sequence, float framerate, float scale, ColorRgb color, int renderFx, int renderAmt) {
+    if (!g_BridgeServerActive || !modelPath || !modelPath[0]) return kInvalidEntity;
+    // Never pfnSetModel on a model that was not precached on this map.
+    if (g_PrecachedModels.find(modelPath) == g_PrecachedModels.end()) return kInvalidEntity;
+    const int ent = CreateEntity("info_target");
+    if (ent <= 0) return kInvalidEntity;
+    edict_t* e = EdictOf(ent);
+    if (!e) return kInvalidEntity;
+    e->v.solid = SOLID_BBOX;
+    e->v.movetype = MOVETYPE_NOCLIP;
+    e->v.takedamage = DAMAGE_YES;
+    e->v.health = kNativeBossHealthBuffer;
+    e->v.max_health = kNativeBossHealthBuffer;
+    e->v.deadflag = DEAD_NO;
+    if (g_engfuncs.pfnSetModel) g_engfuncs.pfnSetModel(e, modelPath);
+    e->v.scale = std::clamp(scale, 0.1f, 8.0f);
+    e->v.rendermode = kRenderNormal;
+    e->v.renderfx = renderFx;
+    e->v.renderamt = static_cast<float>(std::clamp(renderAmt, 0, 255));
+    e->v.rendercolor = Vector(static_cast<float>(color.r), static_cast<float>(color.g), static_cast<float>(color.b));
+    e->v.sequence = std::max(0, sequence);
+    e->v.frame = 0.0f;
+    e->v.framerate = framerate;
+    e->v.animtime = gpGlobals ? gpGlobals->time : 0.0f;
+    SetEntityOrigin(ent, origin);
+    SetEntityBounds(ent, mins, maxs);
+    g_NativeBossEnts.insert(ent);
+    return ent;
+}
+
+void DestroyBossEntity(int ent) {
+    g_NativeBossEnts.erase(ent);
+    RemoveEntity(ent);
+}
+
+bool IsBossEntity(int ent) {
+    return g_NativeBossEnts.find(ent) != g_NativeBossEnts.end();
 }
 
 int CreateBeamAnchor(const Vec3& origin, const char* spriteModel, ColorRgb color, float scale, int renderAmt) {

@@ -376,6 +376,7 @@ HookResult OnEntityUse(int ent, int caller, int activator, int useType, float va
 HookResult OnEntityTouch(int ent, int other);
 HookResult OnEntityBreakableDamage(int ent, int inflictor, int attacker, float& ioDamage, int damageBits);
 void OnEntityBreakableKilled(int ent, int attacker);
+HookResult OnBossDamage(int ent, int inflictor, int attacker, float& ioDamage, int damageBits);
 void OnGameText(int ent, int activator, const char* targetname, const char* message, float holdTime);
 
 // Swept Laser Engine
@@ -598,6 +599,15 @@ void SetEntityDmgtime(int ent, float time);
 int CreateEntity(const char* classname);
 int CreateTriggerBox(const Vec3& mins, const Vec3& maxs, const char* targetname);
 void RemoveEntity(int ent);
+
+// --- Entity Angles / Animation & Shootable Boss Entities ---
+Vec3 GetEntityAngles(int ent);
+void SetEntityAngles(int ent, const Vec3& angles);
+void SetEntityAnim(int ent, int sequence, float framerate = 1.0f);
+int CreateBossEntity(const Vec3& origin, const char* modelPath, const Vec3& mins, const Vec3& maxs,
+                     int sequence, float framerate, float scale, ColorRgb color, int renderFx, int renderAmt);
+void DestroyBossEntity(int ent);
+bool IsBossEntity(int ent);
 std::vector<int> FindEntitiesByClass(const char* classname);
 std::vector<int> FindEntitiesInSphere(const Vec3& origin, float radius);
 

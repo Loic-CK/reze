@@ -102,7 +102,11 @@ function selectedZoneOf(session) {
  *     getTriggerModes(),
  *     onTestZone(playerId, zone, onDone),
  *     onZonesChanged(mapName, zones),
- *     exportConfigObject(zones) }
+ *     exportConfigObject(zones),
+ *     // Optional menu extensions:
+ *     pointALabel, pointBLabel,                  // main menu labels
+ *     getFineTuneItems(zone, session) -> [{ id, label, field, delta }],
+ *     getSettingsItems(zone, session)  -> [{ id, label, field, delta }] }
  */
 export function registerZoneType(typeKey, adapter) {
   const key = String(typeKey || "").trim().toLowerCase();
@@ -299,7 +303,7 @@ export function enterEditor(playerId, typeKey = "laser") {
     p.chat(
       `^4[ReZE]^1 ${(adapter.label || "Zone")} editor: ^3noclip ON^1, ` +
         `${zones.length} zone(s) on '${reze.server.mapName}'. ` +
-        `Set Point A, then Point B to build. Press 0 or /laseredit to quit.`
+        `Set Point A, then Point B to build. Press 0 or /${typeKey}edit to quit.`
     );
     openEditorMenu(playerId);
   }
@@ -501,7 +505,7 @@ function onRenderTick() {
       lines.push(
         `Point A: ${session.draftEmitter ? fmtPos(session.draftEmitter) : "(not set)"} | yaw snap ${session.snapYawDeg}°`
       );
-      lines.push("Menu: /laseredit (set points, fine-tune, trigger, test, export)");
+      lines.push(`Menu: /${session.typeKey}edit (set points, fine-tune, trigger, test, export)`);
       p.hud(
         { x: 0.02, y: 0.22, r: 120, g: 240, b: 255, holdTime: 0.6, fadeIn: 0, fadeOut: 0.1, channel: 3 },
         lines.join("\n")
@@ -592,8 +596,8 @@ function openEditorMenu(playerId) {
   session.menuOpen = true;
 
   const items = [
-    { id: "set_a", label: "Set Point A (Emitter) at Crosshair", enabled: true },
-    { id: "set_b", label: "Set Point B & Build Zone", enabled: true },
+    { id: "set_a", label: (adapter && adapter.pointALabel) || "Set Point A (Emitter) at Crosshair", enabled: true },
+    { id: "set_b", label: (adapter && adapter.pointBLabel) || "Set Point B & Build Zone", enabled: true },
     {
       id: "finetune",
       label: sel ? `Fine-Tune Zone #${sel.id}` : "Fine-Tune Zone (none selected)",
@@ -654,7 +658,7 @@ function openEditorMenu(playerId) {
           break;
         }
         case "export":
-          printExportToPlayer(p);
+          printExportToPlayer(p, session.typeKey);
           openEditorMenu(playerId);
           break;
       }
@@ -679,6 +683,7 @@ const FINETUNE_ACTIONS = {
 function openFineTuneMenu(playerId) {
   const { p, session } = menuGuard(playerId);
   if (!p || !session) return false;
+  const adapter = getAdapter(session.typeKey);
   const sel = selectedZoneOf(session);
   if (!sel) {
     p.chat("^4[ReZE]^1 No zone selected.");
@@ -686,6 +691,42 @@ function openFineTuneMenu(playerId) {
     return false;
   }
   session.menuOpen = true;
+
+  // Adapter-provided fine-tune items (e.g. boss zones); falls back to the
+  // laser-specific FINETUNE_ACTIONS menu below when not provided.
+  if (adapter && typeof adapter.getFineTuneItems === "function") {
+    const customItems = adapter.getFineTuneItems(sel, session) || [];
+    const entries = [];
+    for (const e of customItems) {
+      entries.push({ id: e.id, label: e.label, enabled: e.enabled !== false });
+    }
+    entries.push({ id: "back", label: "\\wBack", enabled: true });
+
+    return openPagedMenu(playerId, `Fine-Tune Zone #${sel.id}`, entries, (itemId) => {
+      if (itemId === "back") {
+        openEditorMenu(playerId);
+        return;
+      }
+      if (itemId === "yaw") {
+        const i = YAW_SNAP_STEPS.indexOf(session.snapYawDeg);
+        session.snapYawDeg = YAW_SNAP_STEPS[(i + 1) % YAW_SNAP_STEPS.length];
+        nudgeSelectedZone(playerId, "snapYaw", session.snapYawDeg);
+        p.chat(`^4[ReZE]^1 Yaw snap -> ${session.snapYawDeg}°.`);
+        openFineTuneMenu(playerId);
+        return;
+      }
+      const picked = customItems.find((e) => e.id === itemId);
+      if (picked) {
+        const z = nudgeSelectedZone(playerId, picked.field, picked.delta);
+        if (z) {
+          p.chat(
+            `^4[ReZE]^1 ${picked.field} ${picked.delta >= 0 ? "+" : ""}${picked.delta} -> zone #${z.id} saved.`
+          );
+        }
+        openFineTuneMenu(playerId);
+      }
+    });
+  }
 
   const items = [
     { id: "width+", label: "Width +16", enabled: true },
@@ -745,6 +786,33 @@ function openTriggerMenu(playerId) {
     return false;
   }
   session.menuOpen = true;
+
+  // Adapter-provided settings items (e.g. boss zones); falls back to the
+  // laser-specific trigger menu below when not provided.
+  if (adapter && typeof adapter.getSettingsItems === "function") {
+    const customItems = adapter.getSettingsItems(sel, session) || [];
+    const entries = [];
+    for (const e of customItems) {
+      entries.push({ id: e.id, label: e.label, enabled: e.enabled !== false });
+    }
+    entries.push({ id: "back", label: "\\wBack", enabled: true });
+
+    return openPagedMenu(playerId, `Trigger & Intensity #${sel.id}`, entries, (itemId) => {
+      if (itemId === "back") {
+        openEditorMenu(playerId);
+        return;
+      }
+      if (itemId === "bsp") {
+        openBspTriggerPicker(playerId, 0);
+        return;
+      }
+      const picked = customItems.find((e) => e.id === itemId);
+      if (picked) {
+        nudgeSelectedZone(playerId, picked.field, picked.delta);
+        openTriggerMenu(playerId);
+      }
+    });
+  }
 
   const modes =
     adapter && typeof adapter.getTriggerModes === "function" ? adapter.getTriggerModes() : [];
@@ -1020,9 +1088,9 @@ function testSelectedZone(playerId) {
 // Export-to-Console
 // ============================================================================
 
-function printExportToPlayer(p) {
-  const json = exportZonesJson("laser");
-  p.consolePrint(`[ReZE ZoneEditor] laser zone export (${json.length} chars):\n`);
+function printExportToPlayer(p, typeKey = "laser") {
+  const json = exportZonesJson(typeKey);
+  p.consolePrint(`[ReZE ZoneEditor] ${typeKey} zone export (${json.length} chars):\n`);
   for (let i = 0; i < json.length; i += EXPORT_CHUNK_CHARS) {
     p.consolePrint(json.slice(i, i + EXPORT_CHUNK_CHARS) + "\n");
   }
@@ -1033,22 +1101,27 @@ function printExportToPlayer(p) {
 // Commands
 // ============================================================================
 
-function handleEditCommand(id, arg) {
+function handleEditCommand(id, arg, typeKey = "laser") {
   const a = String(arg || "").trim().toLowerCase();
   if (a === "off" || a === "exit" || a === "0" || a === "close") {
     if (isEditing(id)) exitEditor(id);
     return;
   }
   if (a === "menu") {
-    if (isEditing(id)) openEditorMenu(id);
-    else enterEditor(id, "laser");
+    const session = getEditorSession(id);
+    if (session && session.typeKey === typeKey) openEditorMenu(id);
+    else enterEditor(id, typeKey);
     return;
   }
-  if (isEditing(id)) {
-    exitEditor(id);
+  // Empty arg (or any other arg): toggle — same typeKey exits, different
+  // typeKey switches the editor over to the requested zone type cleanly.
+  const session = getEditorSession(id);
+  if (session) {
+    if (session.typeKey === typeKey) exitEditor(id);
+    else enterEditor(id, typeKey);
     return;
   }
-  enterEditor(id, "laser");
+  enterEditor(id, typeKey);
 }
 
 function onClientCommand(ev) {
@@ -1069,14 +1142,19 @@ function onClientCommand(ev) {
       lower.startsWith("!laseredit ") ||
       lower.startsWith("/zones ") ||
       lower.startsWith("!zones ");
-    if (isEditChat) {
+    const isBossEditChat =
+      lower === "/bossedit" ||
+      lower === "!bossedit" ||
+      lower.startsWith("/bossedit ") ||
+      lower.startsWith("!bossedit ");
+    if (isEditChat || isBossEditChat) {
       ev.cancel();
       if (!admin.isAdmin(p.id)) {
         p.chat("^4[ReZE]^1 You do not have access to the zone editor.");
         return;
       }
       const arg = lower.includes(" ") ? text.slice(text.indexOf(" ") + 1).trim() : "";
-      handleEditCommand(p.id, arg);
+      handleEditCommand(p.id, arg, isBossEditChat ? "boss" : "laser");
       return;
     }
     return;
@@ -1100,7 +1178,25 @@ function onClientCommand(ev) {
         p.chat("^4[ReZE]^1 You do not have access to this command.");
         return;
       }
-      printExportToPlayer(p);
+      printExportToPlayer(p, "laser");
+      return;
+    }
+    case "reze_boss_edit": {
+      ev.cancel();
+      if (!admin.isAdmin(p.id)) {
+        p.chat("^4[ReZE]^1 You do not have access to the zone editor.");
+        return;
+      }
+      handleEditCommand(p.id, stripQuotes(ev.args || ""), "boss");
+      return;
+    }
+    case "reze_boss_export": {
+      ev.cancel();
+      if (!admin.isAdmin(p.id)) {
+        p.chat("^4[ReZE]^1 You do not have access to this command.");
+        return;
+      }
+      printExportToPlayer(p, "boss");
       return;
     }
   }
@@ -1176,12 +1272,15 @@ export function initZoneEditor() {
   // Live 5 Hz private wireframe + HUD
   reze.on("tick_10hz", onRenderTick);
 
-  // Server console: print the laser zone export
+  // Server console: print the zone exports
   reze.registerCommand("reze_laser_export", () => {
     reze.server.print(exportZonesJson("laser"));
   });
   reze.registerCommand("reze_zone_export", () => {
     reze.server.print(exportZonesJson("laser"));
+  });
+  reze.registerCommand("reze_boss_export", () => {
+    reze.server.print(exportZonesJson("boss"));
   });
 
   // In-game client commands + chat (admin-gated)
