@@ -1378,6 +1378,8 @@ export function testLaserZone(playerId, zone, onDone) {
 // ============================================================================
 
 function onLaserHit(ev) {
+  // Boss-fired lasers are handled cleanly by addons/boss_abilities.js
+  if (ev && typeof ev.tag === "string" && ev.tag.startsWith("boss_")) return;
   // Non-lethal editor preview beams: sparks + gentle yellow fade + chat note,
   // WITHOUT damage or gauntlet stats.
   if (ev && ev.tag === "editor_preview") {

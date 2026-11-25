@@ -40,6 +40,7 @@ import * as econ from "../modules/economy.js";
 import * as hud from "../modules/hud.js";
 import * as admin from "../modules/admin.js";
 import * as zoneEditor from "../modules/zone_editor.js";
+import * as abilities from "./boss_abilities.js";
 
 // ============================================================================
 // Constants & Boss Presets (stock HL/CS 1.6 models — no custom downloads)
@@ -56,7 +57,7 @@ export const PRESETS = {
     mins: { x: -40, y: -40, z: 0 },
     maxs: { x: 40, y: 40, z: 128 },
     hoverZ: 0,
-    seq: { idle: 2, walk: 4, run: 5, attack: 8, die: 14 },
+    seq: { idle: 2, walk: 4, run: 5, attack: 8, die: 14, stomp: 9, cast: 6, enrage: 7 },
     baseHp: 6000,
     hpPerHuman: 700,
     moveSpeed: 175,
@@ -72,7 +73,7 @@ export const PRESETS = {
     mins: { x: -28, y: -28, z: -32 },
     maxs: { x: 28, y: 28, z: 40 },
     hoverZ: 56,
-    seq: { idle: 15, walk: 9, run: 17, attack: 0, die: 18 },
+    seq: { idle: 15, walk: 9, run: 17, attack: 0, die: 18, stomp: 1, cast: 5, enrage: 2 },
     baseHp: 4500,
     hpPerHuman: 600,
     moveSpeed: 210,
@@ -88,7 +89,7 @@ export const PRESETS = {
     mins: { x: -28, y: -28, z: 0 },
     maxs: { x: 28, y: 28, z: 76 },
     hoverZ: 0,
-    seq: { idle: 0, walk: 2, run: 3, attack: 8, die: 24 },
+    seq: { idle: 0, walk: 2, run: 3, attack: 8, die: 24, stomp: 1, cast: 19, enrage: 1 },
     baseHp: 4000,
     hpPerHuman: 550,
     moveSpeed: 225,
@@ -104,7 +105,7 @@ export const PRESETS = {
     mins: { x: -48, y: -48, z: 0 },
     maxs: { x: 48, y: 48, z: 104 },
     hoverZ: 0,
-    seq: { idle: 0, walk: 2, run: 3, attack: 5, die: 4 },
+    seq: { idle: 0, walk: 2, run: 3, attack: 5, die: 4, stomp: 13, cast: 9, enrage: 13 },
     baseHp: 8000,
     hpPerHuman: 850,
     moveSpeed: 150,
@@ -781,9 +782,13 @@ export function spawnBoss(optsOrZone) {
     baseHp,
     hpPerHuman,
     moveSpeed,
+    baseMoveSpeed: moveSpeed,
     maxHp,
     curHp: maxHp,
     state: "active", // "active" | "dying"
+    enraged: false,
+    nextAbilityAt: reze.server.gameTime + 4.0,
+    abilityIndex: 0,
     damageByPlayer: new Map(), // playerId -> damage dealt
     testMode,
     onDone: typeof o.onDone === "function" ? o.onDone : null,
@@ -893,6 +898,9 @@ export function damageBoss(entId, attackerId, rawDamage) {
   if (boss.curHp <= 0) {
     boss.curHp = 0;
     killBoss(boss, attackerId);
+  } else {
+    // Still alive: let the abilities module evaluate the enrage threshold
+    abilities.onBossEnrageCheck(boss);
   }
   return boss.curHp;
 }
@@ -906,6 +914,7 @@ export function damageBoss(entId, attackerId, rawDamage) {
 export function killBoss(boss, killerId) {
   if (!boss || boss.state === "dying") return;
   boss.state = "dying";
+  abilities.cleanupBossAbilities(boss.entId);
 
   const ent = reze.entities.byId(boss.entId);
   if (ent && ent.valid) {
@@ -1013,6 +1022,7 @@ function destroyBossEntity(entId) {
 
 function despawnBoss(boss) {
   if (!boss) return;
+  abilities.cleanupBossAbilities(boss.entId);
   if (boss.killTimerId) {
     reze.clearTimer(boss.killTimerId);
     boss.killTimerId = 0;
@@ -1027,10 +1037,21 @@ function despawnBoss(boss) {
 
 /** Destroys every live boss immediately (admin stop / lifecycle cleanup). */
 export function despawnAllBosses() {
+  abilities.cleanupAllBossAbilities();
   for (const boss of [...activeBosses.values()]) {
     despawnBoss(boss);
   }
   activeBosses.clear();
+}
+
+// Ability wrappers so consumers (e.g. standalone_selftest.js) only need `bosses`
+export function triggerBossAbility(bossOrEntId, abilityKey, target = null) {
+  const boss = typeof bossOrEntId === "number" ? activeBosses.get(bossOrEntId) : bossOrEntId;
+  return abilities.triggerBossAbility(boss, abilityKey, target);
+}
+
+export function getBossAbilityState(entId) {
+  return abilities.getBossAbilityState(entId);
 }
 
 // ============================================================================
@@ -1100,6 +1121,13 @@ function steerBoss(boss, now) {
       bestDist = d;
       target = p;
     }
+  }
+
+  // Telegraphed abilities (and bull-charge dashes) own movement & animation:
+  // skip melee/walk/run/idle steering and setAnim while movementLocked.
+  const ab = abilities.tickBossAbilities(boss, target, now);
+  if (ab && ab.movementLocked) {
+    return;
   }
 
   let dirX = 0;
@@ -1184,11 +1212,13 @@ function formatHpBar(cur, max, width = HP_BAR_WIDTH) {
 function broadcastBossHpBars() {
   for (const boss of activeBosses.values()) {
     if (boss.state !== "active") continue;
+    const enraged = boss.enraged === true;
+    const color = enraged ? { r: 255, g: 55, b: 35 } : boss.preset.color;
     const pct = Math.round((boss.curHp / boss.maxHp) * 100);
     const line =
-      `[ BOSS: ${boss.preset.name} ] ${formatHpBar(boss.curHp, boss.maxHp)} ${pct}% ` +
+      `[ ${enraged ? "ENRAGED " : ""}BOSS: ${boss.preset.name} ] ${formatHpBar(boss.curHp, boss.maxHp)} ${pct}% ` +
       `(${fmtInt(boss.curHp)} / ${fmtInt(boss.maxHp)} HP)`;
-    broadcastDhud(line, boss.preset.color, 0.55, 0.12);
+    broadcastDhud(line, color, 0.55, 0.12);
   }
 }
 
@@ -1273,6 +1303,68 @@ function cmdStop(actorId) {
   reze.hud.chat(0, `^4[ReZE]^1 All bosses were removed by an admin.`);
 }
 
+function cmdCast(actorId, args) {
+  if (actorId > 0 && !admin.isAdmin(actorId)) {
+    outPrint(actorId, "[ReZE Bosses] You do not have access to this command.");
+    return;
+  }
+  const abilityKey = String(args[0] || "").trim().toLowerCase();
+
+  // First active boss is the cast subject
+  let targetBoss = null;
+  for (const b of activeBosses.values()) {
+    if (b.state === "active") {
+      targetBoss = b;
+      break;
+    }
+  }
+  if (!targetBoss) {
+    outPrint(actorId, "[ReZE Bosses] No active boss to cast on.");
+    return;
+  }
+
+  // Optional explicit target player id (args[1]); otherwise nearest alive human
+  let targetPlayer = null;
+  const explicitId = Number(args[1]);
+  if (Number.isFinite(explicitId) && explicitId >= 1) {
+    const p = reze.players.byId(explicitId);
+    if (p && p.connected && p.alive) targetPlayer = p;
+  }
+  if (!targetPlayer) {
+    const ent = reze.entities.byId(targetBoss.entId);
+    const pos = ent && ent.valid ? ent.origin : targetBoss.origin;
+    let best = Infinity;
+    for (const p of reze.players.alive()) {
+      if (!core.isHuman(p.id)) continue;
+      const d = reze.vec.distance(p.origin, pos);
+      if (d < best) {
+        best = d;
+        targetPlayer = p;
+      }
+    }
+  }
+
+  if (!abilities.ABILITY_KEYS.includes(abilityKey)) {
+    outPrint(
+      actorId,
+      `[ReZE Bosses] Unknown ability '${abilityKey || "(none)"}'. Available: ${abilities.ABILITY_KEYS.join(", ")}`
+    );
+    return;
+  }
+  const ok = abilities.triggerBossAbility(targetBoss, abilityKey, targetPlayer);
+  if (ok) {
+    outPrint(
+      actorId,
+      `[ReZE Bosses] ${targetBoss.preset.name} (ent=${targetBoss.entId}) cast '${abilityKey}'` +
+        (targetPlayer ? ` at ${targetPlayer.name || "#" + targetPlayer.id}` : "") +
+        "."
+    );
+    reze.hud.chat(0, `^4[ReZE]^1 Boss ^3${targetBoss.preset.name}^1 unleashes ^4${abilityKey}^1!`);
+  } else {
+    outPrint(actorId, `[ReZE Bosses] Could not cast '${abilityKey}' (boss busy or ability on cooldown).`);
+  }
+}
+
 function printStatus(actorId) {
   const lines = [];
   lines.push("===== Boss Arena Status =====");
@@ -1280,9 +1372,11 @@ function printStatus(actorId) {
   lines.push(`Zones: ${bossZones.length} | Registered zone types: ${zoneEditor.getRegisteredZoneTypes().join(", ")}`);
   lines.push(`Active bosses: ${activeBosses.size}`);
   for (const b of activeBosses.values()) {
+    const abState = abilities.getBossAbilityState(b.entId);
     lines.push(
-      `  ent=${b.entId} ${b.preset.name} [${b.state}] HP=${b.curHp}/${b.maxHp} arena=${Math.round(b.arenaRadius)} ` +
-        `zone=${b.zoneId || "-"}${b.testMode ? " (test)" : ""}`
+      `  ent=${b.entId} ${b.preset.name} [${b.state}]${b.enraged ? " ENRAGED" : ""} HP=${b.curHp}/${b.maxHp} arena=${Math.round(b.arenaRadius)} ` +
+        `zone=${b.zoneId || "-"}${b.testMode ? " (test)" : ""}` +
+        (abState ? ` ability=${JSON.stringify(abState)}` : "")
     );
   }
   lines.push("=============================");
@@ -1309,6 +1403,8 @@ function handleChatBoss(id, args) {
       cmdStartHere(id, args.slice(1));
     } else if (sub === "stop") {
       cmdStop(id);
+    } else if (sub === "cast") {
+      cmdCast(id, args.slice(1));
     } else if (sub === "edit") {
       const ok = zoneEditor.enterEditor(id, "boss");
       outPrint(
@@ -1334,6 +1430,7 @@ export function initBosses() {
   initialized = true;
 
   precacheAssets();
+  abilities.initBossAbilities();
 
   // Zone Studio "boss" adapter: saved/triggered multi-zone boss arenas
   zoneEditor.registerZoneType("boss", {
@@ -1427,6 +1524,7 @@ export function initBosses() {
   reze.registerCommand("reze_boss_here", () => cmdStartHere(0, []));
   reze.registerCommand("reze_boss_stop", () => cmdStop(0));
   reze.registerCommand("reze_boss_status", () => printStatus(0));
+  reze.registerCommand("reze_boss_cast", (args) => cmdCast(0, args));
 
   // In-game client commands + /boss chat
   reze.on("client_command", (ev) => {
@@ -1452,6 +1550,11 @@ export function initBosses() {
     if (cmd === "reze_boss_status") {
       ev.cancel();
       printStatus(p.id);
+      return;
+    }
+    if (cmd === "reze_boss_cast") {
+      ev.cancel();
+      cmdCast(p.id, tokenizeArgs(ev.args));
       return;
     }
 

@@ -1765,6 +1765,58 @@ function runStandaloneSuite() {
     })
   );
 
+  record(
+    runSync("boss_abilities_and_enrage_phase", () => {
+      const hb = findAliveHumanBot();
+      assert(hb && hb.connected, "no alive human bot for boss ability test");
+      try {
+        const boss = bosses.spawnBossAtPlayer(hb.id, { preset: "gargantua", baseHp: 1000, hpPerHuman: 0 });
+        assert(boss && boss.entId > 0, "spawnBossAtPlayer returned null/invalid boss");
+        assert(boss.enraged === false, `boss.enraged=${boss.enraged} != false right after spawn`);
+
+        // 70% damage -> enrage phase kicks in (speed boost over baseMoveSpeed)
+        const origSpeed = boss.moveSpeed;
+        const hpAfter = bosses.damageBoss(boss.entId, hb.id, 700);
+        assert(hpAfter === 300, `damageBoss(700) -> ${hpAfter} HP, expected 300`);
+        assert(boss.enraged === true, `boss.enraged=${boss.enraged} != true after dropping to 30% HP`);
+        assert(boss.moveSpeed > origSpeed, `enraged moveSpeed=${boss.moveSpeed} not boosted over base ${origSpeed}`);
+
+        // laser_sweep must spawn a native laser tagged "boss_laser"
+        assert(
+          bosses.triggerBossAbility(boss, "laser_sweep", hb) === true,
+          "triggerBossAbility('laser_sweep') returned false"
+        );
+        assert(
+          reze.lasers.list().some((l) => l.tag === "boss_laser"),
+          "no laser tagged 'boss_laser' present after laser_sweep"
+        );
+
+        // The other four abilities must trigger cleanly on the same boss
+        for (const key of ["slam", "vortex", "plasma_orbs", "charge"]) {
+          assert(
+            bosses.triggerBossAbility(boss, key, hb) === true,
+            `triggerBossAbility('${key}') returned false`
+          );
+        }
+
+        const st = bosses.getBossAbilityState(boss.entId);
+        assert(st !== null, "getBossAbilityState returned null while an ability is active");
+
+        // Despawn must clean up ability state AND any boss-fired lasers
+        bosses.despawnAllBosses();
+        assert(bosses.getActiveBosses().length === 0, "despawnAllBosses did not clear active bosses");
+        assert(
+          !reze.lasers.list().some((l) => l.tag === "boss_laser"),
+          "boss_laser lasers still present after despawnAllBosses"
+        );
+
+        return `boss=${boss.preset.name} 1000->300 ENRAGED speed ${origSpeed}->${boss.moveSpeed} 5 abilities cast, boss_laser cleaned up`;
+      } finally {
+        bosses.despawnAllBosses();
+      }
+    })
+  );
+
   // ==========================================================================
   // 9. Async Timed Modifier Expiry (`modifier_expired`)
   // ==========================================================================
