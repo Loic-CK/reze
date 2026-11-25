@@ -12,6 +12,7 @@ import argparse
 import http.server
 import os
 import shutil
+import socket
 import socketserver
 import subprocess
 import sys
@@ -99,25 +100,49 @@ class FastDLServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, server_address, handler_class, cstrike_dir: str):
+    def __init__(self, server_address, handler_class, cstrike_dir: str, socket_timeout: float = 15.0):
         self.cstrike_dir = os.path.realpath(cstrike_dir)
+        self.socket_timeout = socket_timeout
         super().__init__(server_address, handler_class)
 
 
 class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
     server_version = "ReZE-FastDL/1.0"
 
+    # Connection errors/timeouts that mean "the client went away or stalled";
+    # these are handled quietly instead of producing noisy stderr tracebacks.
+    CONN_ERRORS = (BrokenPipeError, ConnectionResetError, TimeoutError, socket.timeout, OSError)
+
+    def setup(self):
+        # Apply the per-connection timeout BEFORE super().setup():
+        # socketserver.StreamRequestHandler.setup() calls
+        # self.request.settimeout(self.timeout) when creating rfile/wfile.
+        self.timeout = getattr(self.server, "socket_timeout", 15.0)
+        super().setup()
+        try:
+            self.request.settimeout(self.timeout)
+        except OSError:
+            pass
+
+    def handle(self):
+        # Slowloris-style slow-header clients hit the socket timeout while
+        # reading the request line; disconnect them cleanly and quietly.
+        try:
+            super().handle()
+        except self.CONN_ERRORS:
+            self.close_connection = True
+
     def _send_empty(self, code: int, body: bytes = b"", content_type: str = "text/plain; charset=utf-8"):
-        self.send_response(code)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Connection", "close")
-        self.end_headers()
-        if body and self.command != "HEAD":
-            try:
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if body and self.command != "HEAD":
                 self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+        except self.CONN_ERRORS:
+            self.close_connection = True
 
     def _handle_request(self, send_body: bool):
         raw_path = self.path.split("?", 1)[0].split("#", 1)[0]
@@ -168,8 +193,8 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             if send_body:
                 try:
                     shutil.copyfileobj(fh, self.wfile, length=65536)
-                except (BrokenPipeError, ConnectionResetError):
-                    pass
+                except self.CONN_ERRORS:
+                    self.close_connection = True
 
     def do_GET(self):
         self._handle_request(send_body=True)
@@ -219,6 +244,7 @@ def main():
     parser.add_argument("--bind", default=os.environ.get("FASTDL_BIND", "0.0.0.0"), help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=int(os.environ.get("FASTDL_PORT", "8080")), help="Listen port (default: 8080)")
     parser.add_argument("--cstrike-dir", default=resolve_default_cstrike_dir(), help="Path to hlds/cstrike directory")
+    parser.add_argument("--timeout", type=float, default=float(os.environ.get("FASTDL_TIMEOUT", "15.0")), help="Per-connection socket timeout in seconds (default: FASTDL_TIMEOUT env or 15.0)")
     parser.add_argument("--daemon", action="store_true", help="Fork into background after binding socket")
     parser.add_argument("--pid-file", default="", help="Write PID to file")
     parser.add_argument("--log-file", default="", help="Redirect stdout/stderr to log file when daemonized")
@@ -228,7 +254,7 @@ def main():
         print(f"[fastdl] ERROR: cstrike directory not found: {args.cstrike_dir}", file=sys.stderr)
         sys.exit(1)
 
-    server = FastDLServer((args.bind, args.port), FastDLRequestHandler, args.cstrike_dir)
+    server = FastDLServer((args.bind, args.port), FastDLRequestHandler, args.cstrike_dir, socket_timeout=args.timeout)
 
     if args.daemon:
         daemonize(args.pid_file, args.log_file)

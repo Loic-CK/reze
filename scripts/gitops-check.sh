@@ -14,12 +14,15 @@ Validates ReZE repository hygiene and GitOps invariants:
   1. No tracked (or staged) binary/runtime/oversized files
   2. Valid JSON syntax in configs/**/*.json
   3. Shell syntax check (bash -n, plus shellcheck if installed)
-  4. Manifest check (configs/plugins-reze.ini -> matching legacy/amxx/**/*.sma)
-  5. Clean compiler build via scripts/build.sh (strict zero-warning mode)
+  4. ES-module JS syntax check in native/scripts/**/*.js (node --check)
+  5. Python syntax check in scripts/*.py (ast.parse, no __pycache__ side effects)
+  6. Manifest check (configs/plugins-reze.ini -> matching legacy/amxx/**/*.sma)
+  7. Clean builds: scripts/build.sh (Pawn, strict zero-warning) and
+     scripts/build-native.sh (Native C++20 / QuickJS-ng, when SDK is present)
 
 Options:
   --staged      Audit staged files instead of full git ls-files (for pre-commit)
-  --skip-build  Skip running scripts/build.sh
+  --skip-build  Skip running scripts/build.sh and scripts/build-native.sh
   -h, --help    Show this help message
 EOF
 }
@@ -187,7 +190,89 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 4. Plugins manifest cross-check (configs/plugins-reze.ini)
+# 4. ES-module JS syntax check (native/scripts/**/*.js)
+# ------------------------------------------------------------------------------
+JS_FILES=()
+if [[ "$STAGED_ONLY" -eq 1 ]]; then
+    for f in "${FILES_TO_AUDIT[@]}"; do
+        if [[ "$f" =~ ^native/scripts/.*\.js$ ]]; then
+            JS_FILES+=("$f")
+        fi
+    done
+else
+    if [[ -d "$ROOT_DIR/native/scripts" ]]; then
+        while IFS= read -r jf; do
+            JS_FILES+=("$jf")
+        done < <(find "$ROOT_DIR/native/scripts" -type f -name '*.js' | LC_ALL=C sort)
+    fi
+fi
+
+if command -v node >/dev/null 2>&1; then
+    if [[ ${#JS_FILES[@]} -eq 0 ]]; then
+        pass "JS module syntax check (no .js files under native/scripts/)"
+    else
+        JS_ERRORS=0
+        for jf in "${JS_FILES[@]}"; do
+            # NOTE: stdin redirect is required on Node v24 (--check reads the
+            # module from stdin together with --input-type=module).
+            if ! node --input-type=module --check < "$jf"; then
+                JS_ERRORS=$((JS_ERRORS + 1))
+            fi
+        done
+        if [[ "$JS_ERRORS" -eq 0 ]]; then
+            pass "JS module syntax check (${#JS_FILES[@]} file(s) valid)"
+        else
+            fail "JS module syntax check ($JS_ERRORS of ${#JS_FILES[@]} file(s) invalid)"
+        fi
+    fi
+else
+    info "node not installed; skipped JS module syntax check for native/scripts/"
+fi
+
+# ------------------------------------------------------------------------------
+# 5. Python syntax check (scripts/*.py) via ast.parse (never py_compile, so no
+#    untracked scripts/__pycache__/*.pyc artifacts are created in the repo)
+# ------------------------------------------------------------------------------
+PY_FILES=()
+if [[ "$STAGED_ONLY" -eq 1 ]]; then
+    for f in "${FILES_TO_AUDIT[@]}"; do
+        if [[ "$f" =~ \.py$ ]]; then
+            PY_FILES+=("$f")
+        fi
+    done
+else
+    for pf in "$ROOT_DIR"/scripts/*.py; do
+        [[ -f "$pf" ]] && PY_FILES+=("$pf")
+    done
+fi
+
+if [[ ${#PY_FILES[@]} -eq 0 ]]; then
+    pass "Python syntax check (no .py files found)"
+else
+    if python3 - "${PY_FILES[@]}" <<'PY'
+import ast
+import sys
+
+bad = 0
+for path in sys.argv[1:]:
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            ast.parse(fh.read(), filename=path)
+    except Exception as exc:
+        print(f"[FAIL] Python syntax error in {path}: {exc}", file=sys.stderr)
+        bad += 1
+
+sys.exit(1 if bad else 0)
+PY
+    then
+        pass "Python syntax check (${#PY_FILES[@]} file(s) valid)"
+    else
+        fail "Python syntax check (invalid .py file(s), see above)"
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 6. Plugins manifest cross-check (configs/plugins-reze.ini)
 # ------------------------------------------------------------------------------
 MANIFEST="$ROOT_DIR/configs/plugins-reze.ini"
 if [[ -f "$MANIFEST" ]]; then
@@ -215,15 +300,48 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 5. Clean compiler build check
+# 7. Clean build checks: Pawn (scripts/build.sh) + Native C++20 (build-native.sh)
 # ------------------------------------------------------------------------------
 if [[ "$SKIP_BUILD" -eq 1 ]]; then
-    info "Skipped scripts/build.sh (--skip-build)"
+    info "Skipped build checks (--skip-build)"
 else
     if "$ROOT_DIR/scripts/build.sh"; then
         pass "ReZE Pawn build check (zero errors, zero warnings)"
     else
         fail "ReZE Pawn build check failed"
+    fi
+
+    # Native C++20 build (reze_mm_i386.so) — only when native sources and the
+    # SDK (quickjs-ng) are available; build-native.sh resolves the SDK in git
+    # worktrees via the git common dir, mirror that logic here to decide.
+    if [[ -f "$ROOT_DIR/native/CMakeLists.txt" ]]; then
+        NATIVE_SDK_ROOT=""
+        if [[ -n "${REZE_SDK_ROOT:-}" && -d "${REZE_SDK_ROOT}" ]]; then
+            NATIVE_SDK_ROOT="$(realpath "${REZE_SDK_ROOT}")"
+        elif [[ -d "$ROOT_DIR/sdk" ]]; then
+            NATIVE_SDK_ROOT="$ROOT_DIR/sdk"
+        else
+            git_common="$(git rev-parse --git-common-dir 2>/dev/null || true)"
+            if [[ -n "$git_common" ]]; then
+                if [[ "$git_common" = /* ]]; then
+                    native_main_root="$(cd "$git_common/.." && pwd)"
+                else
+                    native_main_root="$(cd "$ROOT_DIR/$git_common/.." && pwd)"
+                fi
+                if [[ -d "$native_main_root/sdk" ]]; then
+                    NATIVE_SDK_ROOT="$native_main_root/sdk"
+                fi
+            fi
+        fi
+        if [[ -n "$NATIVE_SDK_ROOT" && -f "$NATIVE_SDK_ROOT/quickjs-ng/quickjs.c" ]]; then
+            if "$ROOT_DIR/scripts/build-native.sh"; then
+                pass "ReZE Native C++20 build check"
+            else
+                fail "ReZE Native C++20 build check failed"
+            fi
+        else
+            info "SDK headers (quickjs-ng/quickjs.c) not found; skipped ReZE Native C++20 build check"
+        fi
     fi
 fi
 
