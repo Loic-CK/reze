@@ -96,6 +96,46 @@ declare module "reze" {
     alpha?: number;
   }
 
+  export interface ScreenShakeOptions {
+    amplitude?: number;
+    duration?: number;
+    frequency?: number;
+  }
+
+  export interface LaserBeamSpec {
+    startA: Vec3;
+    startB: Vec3;
+    velocity: Vec3;
+    durationSec?: number;
+    telegraphSec?: number;
+    radius?: number;
+    spriteIndex?: number;
+    width?: number;
+    noise?: number;
+    color?: ColorRgb;
+    brightness?: number;
+    /** bit 0 = CT/Human, bit 1 = Terrorist/Zombie (default 3 = both) */
+    teamMask?: number;
+    /** <= 0 => hit each player at most once per laser */
+    hitCooldownSec?: number;
+    tag?: string;
+  }
+
+  export interface LaserBeamInfo {
+    id: number;
+    tag: string;
+    startA: Vec3;
+    startB: Vec3;
+    curA: Vec3;
+    curB: Vec3;
+    velocity: Vec3;
+    elapsedSec: number;
+    telegraphSec: number;
+    durationSec: number;
+    active: boolean;
+    color: ColorRgb;
+  }
+
   export interface MenuItemSpec {
     id: string;
     label: string;
@@ -301,6 +341,15 @@ declare module "reze" {
     itemId: string;
   }
 
+  export interface LaserHitEvent {
+    laserId: number;
+    tag: string;
+    player: Player;
+    hitPos: Vec3;
+    velocity: Vec3;
+    ducking: boolean;
+  }
+
   export interface EventMap {
     map_start: (mapName: string) => void;
     map_end: () => void;
@@ -340,6 +389,7 @@ declare module "reze" {
     entity_breakable_killed: (ev: BreakableKilledEvent) => void;
     game_text: (ev: GameTextEvent) => void;
     menu_response: (ev: MenuResponseEvent) => void;
+    laser_hit: (ev: LaserHitEvent) => void;
   }
 
   /** Subscribe to an engine event; returns an unsubscribe function. */
@@ -437,6 +487,7 @@ declare module "reze" {
     barTime2(durationSec: number, startPercent?: number): void;
     scenarioIcon(active: boolean, sprite: string, alpha?: number, flashRate?: number, flashDelay?: number): void;
     screenFade(opts: ScreenFadeOptions): void;
+    screenShake(opts?: ScreenShakeOptions): void;
     statusText(line: number, text: string): void;
     showMenu(spec: MenuSpec, onSelect?: (itemIndex: number, itemId: string) => void): number;
     closeMenu(): void;
@@ -567,6 +618,7 @@ declare module "reze" {
     barTime2(target: number, durationSec: number, startPercent?: number): void;
     scenarioIcon(target: number, active: boolean, sprite: string, alpha?: number, flashRate?: number, flashDelay?: number): void;
     screenFade(target: number, opts: ScreenFadeOptions): void;
+    screenShake(target: number, opts: ScreenShakeOptions): void;
     statusText(target: number, line: number, text: string): void;
     deathMessage(killer: number, victim: number, headshot: boolean, weaponName: string): void;
   };
@@ -692,6 +744,24 @@ declare module "reze" {
   export const telemetry: {
     configure(enabled: boolean, host: string, port: number): void;
     emit(topic: string, payload: Record<string, unknown>): boolean;
+  };
+
+  export const lighting: {
+    /** Sets a global light style (pattern is sanitized to lowercase a..z). */
+    setGlobal(pattern: string, style?: number): void;
+    /** Sets a per-player light style via SVC_LIGHTSTYLE; playerId 0 = global. */
+    setPlayer(playerId: number, pattern: string, style?: number): void;
+    /** Resets light style 0 to "m" (normal lighting). */
+    reset(): void;
+  };
+
+  export const lasers: {
+    /** Spawns a swept laser beam; returns the positive laser id (0 = full). */
+    spawn(spec: LaserBeamSpec): number;
+    remove(id: number): boolean;
+    clear(): void;
+    count(): number;
+    list(): LaserBeamInfo[];
   };
 
   // ==========================================================================

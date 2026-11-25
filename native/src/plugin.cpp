@@ -337,6 +337,8 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
 void MM_ServerDeactivate() {
     reze::events::OnMapEnd();
     reze::internal::OnBridgeMapEnd();
+    reze::lasers::ClearAll();
+    reze::engine::ResetLightStyle();
     reze::bsp::Clear();
 
     g_SemiclipTeam.fill(0);
@@ -356,6 +358,7 @@ void MM_StartFrame() {
 
     const double now = static_cast<double>(gpGlobals->time);
     reze::vm::PumpFrame(now);
+    reze::lasers::Tick(now);
 
     if (now < g_LastTick10Hz) {
         g_LastTick10Hz = now;
@@ -411,6 +414,7 @@ void MM_ClientDisconnect(edict_t* pEntity) {
         g_HideRadiusSq[id] = 0.0f;
         g_HideMask[id] = 0u;
         reze::internal::OnBridgePlayerDisconnect(id);
+        reze::lasers::OnPlayerDisconnect(id);
         reze::events::OnPlayerDisconnect(id, "");
     }
     RETURN_META(MRES_IGNORED);

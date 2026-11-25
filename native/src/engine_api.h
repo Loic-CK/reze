@@ -151,6 +151,46 @@ struct ScreenFadeParams {
     uint8_t alpha = 128;
 };
 
+// --- Lighting, ScreenShake & Swept Laser Beams (implemented by `reapi_bridge.cpp` / `laser_engine.cpp`) ---
+
+struct ScreenShakeParams {
+    float amplitude = 4.0f;
+    float durationSec = 1.0f;
+    float frequency = 40.0f;
+};
+
+struct LaserBeamSpec {
+    Vec3 startA{};
+    Vec3 startB{};
+    Vec3 velocity{};
+    float durationSec = 2.5f;
+    float telegraphSec = 0.75f;
+    float radius = 6.0f;
+    int spriteIndex = 0;
+    int width = 18;
+    int noise = 0;
+    ColorRgb color{255, 60, 40};
+    int brightness = 240;
+    uint32_t teamMask = 0x3u; // bit 0 = CT/Human, bit 1 = Terrorist/Zombie
+    float hitCooldownSec = 0.0f; // <= 0 => hit each player at most once per laser
+    std::string tag;
+};
+
+struct LaserBeamInfo {
+    int id = 0;
+    std::string tag;
+    Vec3 startA{};
+    Vec3 startB{};
+    Vec3 curA{};
+    Vec3 curB{};
+    Vec3 velocity{};
+    float elapsedSec = 0.0f;
+    float telegraphSec = 0.0f;
+    float durationSec = 0.0f;
+    bool active = false;
+    ColorRgb color{};
+};
+
 struct MenuItemSpec {
     std::string id;
     std::string label;
@@ -325,6 +365,9 @@ HookResult OnEntityBreakableDamage(int ent, int inflictor, int attacker, float& 
 void OnEntityBreakableKilled(int ent, int attacker);
 void OnGameText(int ent, int activator, const char* targetname, const char* message, float holdTime);
 
+// Swept Laser Engine
+void OnLaserHit(int laserId, const char* tag, int playerId, const Vec3& hitPos, const Vec3& velocity, bool ducking);
+
 } // namespace events
 
 // ============================================================================
@@ -470,6 +513,12 @@ void SendScreenFade(int target, const ScreenFadeParams& params);
 void SendStatusText(int target, int line, const char* text);
 void SendDeathMessage(int killer, int victim, bool headshot, const char* weaponName);
 
+// --- Lighting Styles & ScreenShake ---
+void SetLightStyle(int style, const char* pattern);
+void SetPlayerLightStyle(int playerId, int style, const char* pattern);
+void ResetLightStyle();
+void SendScreenShake(int target, const ScreenShakeParams& params);
+
 int ShowPlayerMenu(int target, const MenuSpec& spec);
 void ClosePlayerMenu(int target);
 
@@ -559,4 +608,21 @@ void ConfigureTelemetry(bool enabled, const char* host, uint16_t port);
 bool SendTelemetryPacket(const char* payload, size_t len);
 
 } // namespace engine
+
+// ============================================================================
+// 60 Hz Swept Laser Engine (implemented by `laser_engine.cpp`,
+// pumped every server frame from `plugin.cpp` MM_StartFrame)
+// ============================================================================
+
+namespace lasers {
+
+int Spawn(const LaserBeamSpec& spec);
+bool Remove(int laserId);
+void ClearAll();
+int Count();
+std::vector<LaserBeamInfo> List();
+void Tick(double gameTime);
+void OnPlayerDisconnect(int playerId);
+
+} // namespace lasers
 } // namespace reze

@@ -225,6 +225,15 @@ ScreenFadeParams ReadScreenFadeParams(JSContext* ctx, JSValueConst obj) {
     return p;
 }
 
+ScreenShakeParams ReadScreenShakeParams(JSContext* ctx, JSValueConst obj) {
+    ScreenShakeParams p{};
+    if (!JS_IsObject(obj)) return p;
+    p.amplitude = static_cast<float>(GetPropDouble(ctx, obj, "amplitude", p.amplitude));
+    p.durationSec = static_cast<float>(GetPropDouble(ctx, obj, "duration", p.durationSec));
+    p.frequency = static_cast<float>(GetPropDouble(ctx, obj, "frequency", p.frequency));
+    return p;
+}
+
 std::string LowerStr(const std::string& s) {
     std::string out;
     out.reserve(s.size());
@@ -562,6 +571,12 @@ JSValue Player_screenFade(JSContext* ctx, JSValueConst tv, int argc, JSValueCons
     return JS_UNDEFINED;
 }
 
+JSValue Player_screenShake(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const ScreenShakeParams p = argc >= 1 ? ReadScreenShakeParams(ctx, argv[0]) : ScreenShakeParams{};
+    engine::SendScreenShake(GetPlayerId(tv), p);
+    return JS_UNDEFINED;
+}
+
 JSValue Player_statusText(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
     const int line = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
     const std::string text = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
@@ -686,6 +701,7 @@ void InstallPlayerPrototype(JSContext* ctx) {
     SetMethod(ctx, proto, "barTime2", Player_barTime2, 2);
     SetMethod(ctx, proto, "scenarioIcon", Player_scenarioIcon, 5);
     SetMethod(ctx, proto, "screenFade", Player_screenFade, 1);
+    SetMethod(ctx, proto, "screenShake", Player_screenShake, 1);
     SetMethod(ctx, proto, "statusText", Player_statusText, 2);
     SetMethod(ctx, proto, "showMenu", Player_showMenu, 2);
     SetMethod(ctx, proto, "closeMenu", Player_closeMenu, 0);
@@ -1277,6 +1293,11 @@ JSValue Hud_screenFade(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCon
     return JS_UNDEFINED;
 }
 
+JSValue Hud_screenShake(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) engine::SendScreenShake(ToInt32(ctx, argv[0], 0), ReadScreenShakeParams(ctx, argv[1]));
+    return JS_UNDEFINED;
+}
+
 JSValue Hud_statusText(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     if (argc >= 3) engine::SendStatusText(ToInt32(ctx, argv[0], 0), ToInt32(ctx, argv[1], 0), ToStdString(ctx, argv[2]).c_str());
     return JS_UNDEFINED;
@@ -1658,6 +1679,109 @@ JSValue Telemetry_emit(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCon
 }
 
 // ============================================================================
+// `reze.lighting` & `reze.lasers`
+// ============================================================================
+
+JSValue Lighting_setGlobal(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 1) {
+        const std::string pattern = ToStdString(ctx, argv[0], "m");
+        const int style = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
+        engine::SetLightStyle(style, pattern.c_str());
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue Lighting_setPlayer(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) {
+        const int playerId = ToInt32(ctx, argv[0], 0);
+        const std::string pattern = ToStdString(ctx, argv[1], "m");
+        const int style = argc >= 3 ? ToInt32(ctx, argv[2], 0) : 0;
+        engine::SetPlayerLightStyle(playerId, style, pattern.c_str());
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue Lighting_reset(JSContext* /*ctx*/, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    engine::ResetLightStyle();
+    return JS_UNDEFINED;
+}
+
+JSValue Lasers_spawn(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    LaserBeamSpec spec{};
+    if (argc >= 1 && JS_IsObject(argv[0])) {
+        JSValueConst o = argv[0];
+        JSValue v = JS_GetPropertyStr(ctx, o, "startA");
+        ReadVec3Object(ctx, v, spec.startA);
+        JS_FreeValue(ctx, v);
+        v = JS_GetPropertyStr(ctx, o, "startB");
+        ReadVec3Object(ctx, v, spec.startB);
+        JS_FreeValue(ctx, v);
+        v = JS_GetPropertyStr(ctx, o, "velocity");
+        ReadVec3Object(ctx, v, spec.velocity);
+        JS_FreeValue(ctx, v);
+        v = JS_GetPropertyStr(ctx, o, "color");
+        spec.color = ReadColorRgb(ctx, v, spec.color);
+        JS_FreeValue(ctx, v);
+        v = JS_GetPropertyStr(ctx, o, "tag");
+        spec.tag = ToStdString(ctx, v, "");
+        JS_FreeValue(ctx, v);
+        spec.durationSec = static_cast<float>(GetPropDouble(ctx, o, "durationSec", spec.durationSec));
+        spec.telegraphSec = static_cast<float>(GetPropDouble(ctx, o, "telegraphSec", spec.telegraphSec));
+        spec.radius = static_cast<float>(GetPropDouble(ctx, o, "radius", spec.radius));
+        spec.spriteIndex = GetPropInt(ctx, o, "spriteIndex", spec.spriteIndex);
+        spec.width = GetPropInt(ctx, o, "width", spec.width);
+        spec.noise = GetPropInt(ctx, o, "noise", spec.noise);
+        spec.brightness = GetPropInt(ctx, o, "brightness", spec.brightness);
+        spec.teamMask = static_cast<uint32_t>(GetPropInt(ctx, o, "teamMask", static_cast<int32_t>(spec.teamMask)));
+        spec.hitCooldownSec = static_cast<float>(GetPropDouble(ctx, o, "hitCooldownSec", spec.hitCooldownSec));
+    }
+    return JS_NewInt32(ctx, lasers::Spawn(spec));
+}
+
+JSValue Lasers_remove(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    return JS_NewBool(ctx, lasers::Remove(argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0));
+}
+
+JSValue Lasers_clear(JSContext* /*ctx*/, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    lasers::ClearAll();
+    return JS_UNDEFINED;
+}
+
+JSValue Lasers_count(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    return JS_NewInt32(ctx, lasers::Count());
+}
+
+JSValue MakeLaserBeamInfoObject(JSContext* ctx, const LaserBeamInfo& l) {
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "id", JS_NewInt32(ctx, l.id));
+    JS_SetPropertyStr(ctx, obj, "tag", JS_NewString(ctx, l.tag.c_str()));
+    JS_SetPropertyStr(ctx, obj, "startA", MakeVec3Object(ctx, l.startA));
+    JS_SetPropertyStr(ctx, obj, "startB", MakeVec3Object(ctx, l.startB));
+    JS_SetPropertyStr(ctx, obj, "curA", MakeVec3Object(ctx, l.curA));
+    JS_SetPropertyStr(ctx, obj, "curB", MakeVec3Object(ctx, l.curB));
+    JS_SetPropertyStr(ctx, obj, "velocity", MakeVec3Object(ctx, l.velocity));
+    JS_SetPropertyStr(ctx, obj, "elapsedSec", JS_NewFloat64(ctx, l.elapsedSec));
+    JS_SetPropertyStr(ctx, obj, "telegraphSec", JS_NewFloat64(ctx, l.telegraphSec));
+    JS_SetPropertyStr(ctx, obj, "durationSec", JS_NewFloat64(ctx, l.durationSec));
+    JS_SetPropertyStr(ctx, obj, "active", JS_NewBool(ctx, l.active));
+    JSValue color = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, color, "r", JS_NewInt32(ctx, l.color.r));
+    JS_SetPropertyStr(ctx, color, "g", JS_NewInt32(ctx, l.color.g));
+    JS_SetPropertyStr(ctx, color, "b", JS_NewInt32(ctx, l.color.b));
+    JS_SetPropertyStr(ctx, obj, "color", color);
+    return obj;
+}
+
+JSValue Lasers_list(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    const auto infos = lasers::List();
+    JSValue arr = JS_NewArray(ctx);
+    for (size_t i = 0; i < infos.size(); ++i) {
+        JS_SetPropertyUint32(ctx, arr, static_cast<uint32_t>(i), MakeLaserBeamInfoObject(ctx, infos[i]));
+    }
+    return arr;
+}
+
+// ============================================================================
 // `reze.state`, `reze.storage`, `reze.perf`, `reze.vec`
 // ============================================================================
 
@@ -1833,6 +1957,7 @@ constexpr const char* kRezeExports[] = {
     "CsTeam", "ArmorType", "GiveType", "WinStatus", "GrenadeSlot",
     "players", "entities", "server", "cvar", "hud", "sound", "fx",
     "bsp", "hide", "semiclip", "physics", "telemetry",
+    "lighting", "lasers",
     "state", "storage", "perf", "vec"
 };
 
@@ -1954,6 +2079,7 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, hud, "barTime2", Hud_barTime2, 3);
     SetMethod(ctx, hud, "scenarioIcon", Hud_scenarioIcon, 6);
     SetMethod(ctx, hud, "screenFade", Hud_screenFade, 2);
+    SetMethod(ctx, hud, "screenShake", Hud_screenShake, 2);
     SetMethod(ctx, hud, "statusText", Hud_statusText, 3);
     SetMethod(ctx, hud, "deathMessage", Hud_deathMessage, 4);
     JS_SetModuleExport(ctx, m, "hud", hud);
@@ -2015,6 +2141,22 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, telemetryObj, "configure", Telemetry_configure, 3);
     SetMethod(ctx, telemetryObj, "emit", Telemetry_emit, 2);
     JS_SetModuleExport(ctx, m, "telemetry", telemetryObj);
+
+    // lighting
+    JSValue lightingObj = JS_NewObject(ctx);
+    SetMethod(ctx, lightingObj, "setGlobal", Lighting_setGlobal, 2);
+    SetMethod(ctx, lightingObj, "setPlayer", Lighting_setPlayer, 3);
+    SetMethod(ctx, lightingObj, "reset", Lighting_reset, 0);
+    JS_SetModuleExport(ctx, m, "lighting", lightingObj);
+
+    // lasers
+    JSValue lasersObj = JS_NewObject(ctx);
+    SetMethod(ctx, lasersObj, "spawn", Lasers_spawn, 1);
+    SetMethod(ctx, lasersObj, "remove", Lasers_remove, 1);
+    SetMethod(ctx, lasersObj, "clear", Lasers_clear, 0);
+    SetMethod(ctx, lasersObj, "count", Lasers_count, 0);
+    SetMethod(ctx, lasersObj, "list", Lasers_list, 0);
+    JS_SetModuleExport(ctx, m, "lasers", lasersObj);
 
     // state
     JSValue stateObj = JS_NewObject(ctx);

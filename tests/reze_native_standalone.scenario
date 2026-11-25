@@ -106,3 +106,10 @@ EXPECT_NATIVE_PASS frost freeze blocks movement
 EXPECT_NATIVE_PASS jump bomb launches zombie bots via knockback
 EXPECT_NATIVE_PASS countdown hold releases at 10s
 EXPECT_NATIVE_PASS bot model applied on class change
+EXPECT_NATIVE_PASS lighting_and_screenshake_api
+EXPECT_NATIVE_PASS native_lasers_spawn_and_clear
+EXPECT_NATIVE_PASS laser_gauntlet_arena_calibration
+EXPECT_NATIVE_PASS laser_gauntlet_start_and_stop
+EXPECT_NATIVE_PASS escalation_stage_progression_and_persist
+EXPECT_NATIVE_PASS escalation_wipe_fallback_and_modifiers
+EXPECT_NATIVE_PASS native_laser_swept_collision_hit

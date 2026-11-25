@@ -113,8 +113,16 @@ struct UserMsgIds {
     int teamInfo = 0;
     int scoreInfo = 0;
     int armorType = 0;
+    int screenShake = 0;
 };
 UserMsgIds g_MsgIds{};
+
+// Cached global light-style patterns (index 0 defaults to "m" = normal lighting)
+std::array<std::string, 64> g_LightStyles = [] {
+    std::array<std::string, 64> styles{};
+    styles[0] = "m";
+    return styles;
+}();
 
 // Non-blocking UDP telemetry socket
 int g_TelSock = -1;
@@ -225,6 +233,23 @@ inline int16_t PackS16(float value, float scale) {
     return static_cast<int16_t>(out);
 }
 
+// Light-style patterns are single lowercase a..z strings on the wire; anything
+// else is dropped, uppercase is folded, and an empty result falls back to "m".
+static void SanitizeLightStyle(const char* pattern, char out[64]) {
+    size_t o = 0;
+    if (pattern) {
+        for (size_t i = 0; pattern[i] != '\0' && o + 1 < 64; ++i) {
+            char c = pattern[i];
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            if (c >= 'a' && c <= 'z') out[o++] = c;
+        }
+    }
+    if (o == 0) {
+        out[o++] = 'm';
+    }
+    out[o] = '\0';
+}
+
 int ResolveUserMsg(const char* name) {
     if (!gpMetaUtilFuncs || !gpMetaUtilFuncs->pfnGetUserMsgID) return 0;
     int sz = 0;
@@ -244,6 +269,7 @@ void RefreshUserMsgIds() {
     g_MsgIds.teamInfo   = ResolveUserMsg("TeamInfo");
     g_MsgIds.scoreInfo  = ResolveUserMsg("ScoreInfo");
     g_MsgIds.armorType  = ResolveUserMsg("ArmorType");
+    g_MsgIds.screenShake = ResolveUserMsg("ScreenShake");
 }
 
 bool BeginMsgToTarget(int target, int msgId, bool reliable = true) {
@@ -1067,6 +1093,7 @@ void OnBridgeMapEnd() {
     for (int id = 1; id <= reze::kMaxPlayers; ++id) {
         CloseMenuSlotSilent(id);
     }
+    reze::engine::ResetLightStyle();
 }
 
 void OnBridgePlayerPutInServer(int id) {
@@ -2076,6 +2103,15 @@ void SendScreenFade(int target, const ScreenFadeParams& p) {
     g_engfuncs.pfnMessageEnd();
 }
 
+void SendScreenShake(int target, const ScreenShakeParams& p) {
+    if (!g_MsgIds.screenShake) g_MsgIds.screenShake = ResolveUserMsg("ScreenShake");
+    if (!BeginMsgToTarget(target, g_MsgIds.screenShake, false)) return;
+    g_engfuncs.pfnWriteShort(PackU16(std::clamp(p.amplitude, 0.0f, 15.9f), 4096.0f));
+    g_engfuncs.pfnWriteShort(PackU16(std::clamp(p.durationSec, 0.0f, 15.9f), 4096.0f));
+    g_engfuncs.pfnWriteShort(PackU16(std::clamp(p.frequency, 0.0f, 255.9f), 256.0f));
+    g_engfuncs.pfnMessageEnd();
+}
+
 void SendStatusText(int target, int line, const char* text) {
     if (!text) return;
     if (!g_MsgIds.statusText) g_MsgIds.statusText = ResolveUserMsg("StatusText");
@@ -2093,6 +2129,41 @@ void SendDeathMessage(int killer, int victim, bool headshot, const char* weaponN
     g_engfuncs.pfnWriteByte(headshot ? 1 : 0);
     g_engfuncs.pfnWriteString(weaponName ? weaponName : "world");
     g_engfuncs.pfnMessageEnd();
+}
+
+// --- Lighting Styles ---
+
+void SetLightStyle(int style, const char* pattern) {
+    const int s = std::clamp(style, 0, 63);
+    char sanitized[64];
+    SanitizeLightStyle(pattern, sanitized);
+    g_LightStyles[s] = sanitized;
+    if (g_engfuncs.pfnLightStyle) {
+        g_engfuncs.pfnLightStyle(s, sanitized);
+    }
+}
+
+void SetPlayerLightStyle(int playerId, int style, const char* pattern) {
+    if (playerId == 0) {
+        SetLightStyle(style, pattern);
+        return;
+    }
+    if (!IsPlayerConnected(playerId) || IsPlayerBot(playerId) || IsPlayerHltv(playerId)) return;
+    edict_t* e = EdictOf(playerId);
+    if (!e || !e->pvPrivateData || !g_engfuncs.pfnMessageBegin) return;
+
+    char sanitized[64];
+    SanitizeLightStyle(pattern, sanitized);
+
+    // SVC_LIGHTSTYLE (12): per-player light style, byte style + string pattern
+    g_engfuncs.pfnMessageBegin(MSG_ONE, 12, nullptr, e);
+    g_engfuncs.pfnWriteByte(std::clamp(style, 0, 63));
+    g_engfuncs.pfnWriteString(sanitized);
+    g_engfuncs.pfnMessageEnd();
+}
+
+void ResetLightStyle() {
+    SetLightStyle(0, "m");
 }
 
 int ShowPlayerMenu(int target, const MenuSpec& spec) {

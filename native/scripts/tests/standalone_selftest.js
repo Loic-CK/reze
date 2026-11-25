@@ -20,6 +20,8 @@ import * as mapprofile from "../modules/mapprofile.js";
 import * as shop from "../modules/shop.js";
 import * as items from "../addons/items.js";
 import * as stagehud from "../modules/stagehud.js";
+import * as lasers from "../addons/lasers.js";
+import * as escalation from "../addons/escalation.js";
 
 const CSW_HEGRENADE = 4;
 const CSW_FLASHBANG = 25;
@@ -1292,6 +1294,129 @@ function runStandaloneSuite() {
   );
 
   // ==========================================================================
+  // 8d. Native Lighting, ScreenShake, Laser Gauntlets & Escalation Campaign
+  // ==========================================================================
+
+  record(
+    runSync("lighting_and_screenshake_api", () => {
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot");
+      assert(reze.lighting && typeof reze.lighting.setGlobal === "function", "reze.lighting missing");
+      assert(reze.hud && typeof reze.hud.screenShake === "function", "reze.hud.screenShake missing");
+      reze.lighting.setGlobal("j", 0);
+      reze.lighting.setPlayer(hb.id, "d", 0);
+      reze.lighting.reset();
+      reze.hud.screenShake(0, { amplitude: 2, duration: 0.3, frequency: 25 });
+      return `lighting+shake ok (bot=${hb.id})`;
+    })
+  );
+
+  record(
+    runSync("native_lasers_spawn_and_clear", () => {
+      assert(reze.lasers && typeof reze.lasers.spawn === "function", "reze.lasers missing");
+      reze.lasers.clear();
+      assert(reze.lasers.count() === 0, "count not 0 after clear");
+      const id = reze.lasers.spawn({
+        startA: { x: 0, y: 0, z: 0 },
+        startB: { x: 100, y: 0, z: 0 },
+        velocity: { x: 0, y: 100, z: 0 },
+        durationSec: 2.0,
+        telegraphSec: 0.5,
+        tag: "selftest_unit",
+      });
+      assert(id > 0, `spawn returned ${id}`);
+      assert(reze.lasers.count() === 1, `count=${reze.lasers.count()} != 1`);
+      const list = reze.lasers.list();
+      assert(Array.isArray(list) && list.length === 1 && list[0].id === id, "list() mismatch");
+      assert(reze.lasers.remove(id) === true, "remove(id) returned false");
+      assert(reze.lasers.count() === 0, `count=${reze.lasers.count()} != 0 after remove`);
+      return `id=${id} list+remove ok`;
+    })
+  );
+
+  record(
+    runSync("laser_gauntlet_arena_calibration", () => {
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot");
+      const ar = lasers.calibrateArena(hb.origin);
+      assert(ar && Number.isFinite(ar.floorZ), "floorZ not finite");
+      assert(ar.halfWidth >= 140 && ar.halfWidth <= 480, `halfWidth=${ar.halfWidth} out of [140,480]`);
+      assert(ar.sweepDistance >= 320 && ar.sweepDistance <= 960, `sweepDistance=${ar.sweepDistance} out of [320,960]`);
+      return `floorZ=${ar.floorZ.toFixed(1)} hw=${ar.halfWidth.toFixed(0)} sweep=${ar.sweepDistance.toFixed(0)}`;
+    })
+  );
+
+  record(
+    runSync("laser_gauntlet_start_and_stop", () => {
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot");
+      const ok = lasers.startGauntlet({
+        durationSec: 6,
+        intensity: "normal",
+        manual: true,
+        origin: hb.origin,
+      });
+      assert(ok === true, "startGauntlet returned false");
+      assert(lasers.isGauntletActive() === true, "isGauntletActive() false after start");
+      lasers.stopGauntlet(false);
+      assert(lasers.isGauntletActive() === false, "isGauntletActive() still true after stop");
+      assert(reze.lasers.count() === 0, `reze.lasers.count()=${reze.lasers.count()} after stop`);
+      return "start+stop clean";
+    })
+  );
+
+  record(
+    runSync("escalation_stage_progression_and_persist", () => {
+      escalation.setEscalationStage(1, "selftest_init");
+      assert(escalation.getEscalationState().stage === 1, "failed to set stage 1");
+      assert(escalation.advanceStage("selftest") === 2, "advance to 2 failed");
+      assert(escalation.advanceStage("selftest") === 3, "advance to 3 failed");
+      assert(escalation.advanceStage("selftest") === 4, "advance to 4 failed");
+      const snap = reze.state.get("escalation.state");
+      assert(snap && snap.stage === 4, `reze.state stage=${snap ? snap.stage : "null"} != 4`);
+      const res = escalation.recordRoundResult(core.WinReason.HUMANS_ESCAPED);
+      assert(res.clearedCampaign === true, "stage 4 win did not clear campaign");
+      const hof = reze.storage.load("escalation", reze.server.mapName);
+      assert(hof && hof.totalClears >= 1, `storage Hall of Fame totalClears invalid: ${JSON.stringify(hof)}`);
+      escalation.setEscalationStage(1, "selftest_restore");
+      reze.lighting.reset();
+      return `clears=${hof.totalClears} state+storage ok`;
+    })
+  );
+
+  record(
+    runSync("escalation_wipe_fallback_and_modifiers", () => {
+      escalation.setEscalationStage(3, "selftest");
+      try {
+        withAliveZombieBot((zb) => {
+          assert(
+            classes.hasModifier(zb.id, classes.Stat.SPEED, "escalation_stage"),
+            "missing escalation_stage SPEED modifier on zombie at stage 3"
+          );
+          assert(
+            classes.hasModifier(zb.id, classes.Stat.KNOCKBACK_TAKEN, "escalation_stage"),
+            "missing escalation_stage KNOCKBACK_TAKEN modifier on zombie at stage 3"
+          );
+        });
+        const fb = escalation.getEscalationState().fallbackWipes;
+        let lastRes = null;
+        for (let i = 0; i < fb; i++) {
+          lastRes = escalation.recordRoundResult(core.WinReason.ZOMBIES_INFECTED_ALL);
+        }
+        assert(lastRes && lastRes.droppedOnWipe === true, "wipe protection did not trigger");
+        assert(
+          escalation.getEscalationState().stage === 2,
+          `expected stage 2 after wipe drop, got ${escalation.getEscalationState().stage}`
+        );
+        return `modifiers ok, dropped 3->2 after ${fb} wipes`;
+      } finally {
+        escalation.setEscalationStage(1, "selftest_restore");
+        reze.lighting.reset();
+      }
+    })
+  );
+
+  // ==========================================================================
   // 9. Async Timed Modifier Expiry (`modifier_expired`)
   // ==========================================================================
 
@@ -1345,8 +1470,34 @@ function runStandaloneSuite() {
     combat.trackImpactGrenade(grenadeEnt.id);
   }
 
+  // --- native 60Hz swept laser collision end-to-end ---
+  let sweepHitFired = false;
+  let sweepLaserId = 0;
+  const unsubSweep = reze.on("laser_hit", (ev) => {
+    if (ev && ev.tag === "selftest_sweep" && ev.player && ev.player.id === expId) {
+      sweepHitFired = true;
+    }
+  });
+  {
+    const o = expTarget.origin;
+    sweepLaserId = reze.lasers.spawn({
+      startA: { x: o.x - 160, y: o.y - 48, z: o.z },
+      startB: { x: o.x + 160, y: o.y - 48, z: o.z },
+      velocity: { x: 0, y: 260, z: 0 },
+      durationSec: 0.6,
+      telegraphSec: 0.0,
+      radius: 24.0,
+      width: 18,
+      teamMask: 0x3,
+      hitCooldownSec: 0.0,
+      tag: "selftest_sweep",
+    });
+  }
+
   reze.setTimeout(() => {
     if (typeof unsubExp === "function") unsubExp();
+    if (typeof unsubSweep === "function") unsubSweep();
+    if (sweepLaserId > 0) reze.lasers.remove(sweepLaserId);
     const afterExp = classes.getStat(expId, "speed");
     if (boosted <= expBase + 10) {
       fail("standalone_classes_async_modifier_expiry", `modifier did not apply (${expBase} -> ${boosted})`);
@@ -1380,6 +1531,17 @@ function runStandaloneSuite() {
       failed += 1;
     } finally {
       if (grenadeEnt && grenadeEnt.valid) grenadeEnt.remove();
+    }
+
+    // --- native 60Hz swept laser collision result ---
+    try {
+      assert(sweepLaserId > 0, "reze.lasers.spawn returned 0 for selftest_sweep");
+      assert(sweepHitFired === true, `laser_hit did not fire for bot=${expId}`);
+      pass("native_laser_swept_collision_hit", `laser=${sweepLaserId} bot=${expId}`);
+      passed += 1;
+    } catch (err) {
+      fail("native_laser_swept_collision_hit", err instanceof Error ? err.message : String(err));
+      failed += 1;
     }
 
     reze.server.print(`[REZE_NATIVE_TEST] STANDALONE SUMMARY: ${passed} passed, ${failed} failed`);

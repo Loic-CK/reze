@@ -1866,6 +1866,20 @@ void OnGameText(int ent, int activator, const char* targetname, const char* mess
     JS_FreeValue(ctx, ev);
 }
 
+void OnLaserHit(int laserId, const char* tag, int playerId, const Vec3& hitPos, const Vec3& velocity, bool ducking) {
+    if (!HasListeners(g_active, "laser_hit")) return;
+    JSContext* ctx = g_active->ctx;
+    JSValue ev = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, ev, "laserId", JS_NewInt32(ctx, laserId));
+    JS_SetPropertyStr(ctx, ev, "tag", JS_NewString(ctx, tag ? tag : ""));
+    JS_SetPropertyStr(ctx, ev, "player", vm_internal::WrapPlayer(ctx, playerId));
+    JS_SetPropertyStr(ctx, ev, "hitPos", vm_internal::MakeVec3Object(ctx, hitPos));
+    JS_SetPropertyStr(ctx, ev, "velocity", vm_internal::MakeVec3Object(ctx, velocity));
+    JS_SetPropertyStr(ctx, ev, "ducking", JS_NewBool(ctx, ducking));
+    DispatchRaw(g_active, "laser_hit", 1, &ev);
+    JS_FreeValue(ctx, ev);
+}
+
 } // namespace events
 
 } // namespace reze

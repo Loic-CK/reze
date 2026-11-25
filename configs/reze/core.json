@@ -200,6 +200,26 @@
     "test_stand_hull": false,
     "max_dist": 4096.0
   },
+  "lasers": {
+    "enabled": true,
+    "duration_normal": 18.0,
+    "duration_cataclysm": 22.0,
+    "telegraph_seconds": 0.75,
+    "damage_normal": 45,
+    "damage_cataclysm": 75,
+    "hit_zombies": false,
+    "dodge_reward_ap": 10,
+    "dodge_reward_xp": 25
+  },
+  "escalation": {
+    "enabled": true,
+    "auto_lasers": true,
+    "fallback_wipes": 3,
+    "reset_after_clear": true,
+    "clear_bonus_ap": 50,
+    "clear_bonus_xp": 120,
+    "lightning_enabled": true
+  },
   "admin": {
     "flag": "e",
     "config_flag": "h"
