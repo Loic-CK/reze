@@ -308,6 +308,7 @@ declare module "reze" {
     tick_1hz: (gameTime: number) => void;
     before_reload: () => void;
     after_reload: (reloadCount: number) => void;
+    round_start_pre: (ev: RoundStartEvent) => void;
     round_start: (ev: RoundStartEvent) => void;
     round_end: (ev: RoundEndEvent) => void;
     check_win_conditions: (ev: CancellableEvent) => void;
@@ -344,8 +345,22 @@ declare module "reze" {
   /** Subscribe to an engine event; returns an unsubscribe function. */
   export function on<K extends keyof EventMap>(event: K, handler: EventMap[K]): () => void;
 
+  /** Unsubscribe a handler previously registered with `on` (matched by function identity). */
+  export function off<K extends keyof EventMap>(event: K, handler: EventMap[K]): void;
+
   /** Register a server/RCON console command handled in JS. */
   export function registerCommand(name: string, handler: (args: string[]) => void): void;
+
+  /** Register a server/RCON console command handled in JS (alias of `registerCommand`). */
+  export function registerServerCommand(name: string, handler: (args: string[]) => void): void;
+
+  /** Cvar convenience alias for `server.getCvarFloat/getCvarString/setCvarFloat/setCvarString`. */
+  export const cvar: {
+    getFloat(name: string): number;
+    getString(name: string): string;
+    setFloat(name: string, value: number): void;
+    setString(name: string, value: string): void;
+  };
 
   // ==========================================================================
   // Player & Entity Handles
@@ -356,6 +371,7 @@ declare module "reze" {
     readonly connected: boolean;
     readonly alive: boolean;
     readonly bot: boolean;
+    readonly isBot: boolean;
     readonly hltv: boolean;
     readonly name: string;
     readonly authId: string;
@@ -363,6 +379,7 @@ declare module "reze" {
     readonly userId: number;
 
     team: CsTeam;
+    readonly joined: boolean;
     health: number;
     maxHealth: number;
     armor: number;
@@ -388,6 +405,8 @@ declare module "reze" {
     setTeam(team: CsTeam, sendTeamInfo?: boolean, checkWinConditions?: boolean): boolean;
     setArmor(armor: number, type: ArmorType): void;
     respawn(): boolean;
+    forceJoinTeam(team: CsTeam, respawnIfAllowed?: boolean): boolean;
+    kill(silent?: boolean): boolean;
     resetMaxSpeed(): void;
     setModel(modelName: string, updateIndex?: boolean): boolean;
     resetModel(updateIndex?: boolean): boolean;
@@ -407,6 +426,7 @@ declare module "reze" {
 
     applyKnockback(deltaVel: Vec3, attackerId?: number, maxSpeed?: number, maxZ?: number): void;
     unstuck(): boolean;
+    getInfoKey(key: string): string;
     clientCommand(cmd: string): void;
 
     chat(text: string): void;
@@ -456,6 +476,15 @@ declare module "reze" {
     count(): number;
   };
 
+  export interface TraceLineResult {
+    endPos: Vec3;
+    planeNormal: Vec3;
+    fraction: number;
+    hitEnt: number;
+    allSolid: boolean;
+    startSolid: boolean;
+  }
+
   export const entities: {
     byId(ent: number): Entity | null;
     create(classname: string): Entity | null;
@@ -463,6 +492,7 @@ declare module "reze" {
     findByClass(classname: string): Entity[];
     findInSphere(origin: Vec3, radius: number): Entity[];
     isHullVacant(origin: Vec3, ducked?: boolean, ignoreEnt?: number): boolean;
+    traceLine(start: Vec3, end: Vec3, ignoreEnt?: number, ignoreMonsters?: boolean): TraceLineResult;
     getWeaponClip(weaponEnt: number): number;
     setWeaponClip(weaponEnt: number, clip: number): void;
     getWeaponMaxBpAmmo(weaponId: number): number;
@@ -473,6 +503,23 @@ declare module "reze" {
   // ==========================================================================
   // Server, World, Messaging & Temp-Entity FX
   // ==========================================================================
+
+  /** QuickJS VM diagnostics snapshot returned by `server.vmStats()` / `perf.vmStats()`. */
+  export interface VmStats {
+    initialized: boolean;
+    reloadCount: number;
+    eventsDispatched: number;
+    exceptionsCaught: number;
+    watchdogTrips: number;
+    lastReloadMs: number;
+    peakEventMs: number;
+    activeTimers: number;
+    scriptsDir: string;
+    lastError: string;
+    memoryUsedBytes: number;
+    mallocSize: number;
+    qjsVersion: string;
+  }
 
   export const server: {
     readonly version: string;
@@ -506,8 +553,10 @@ declare module "reze" {
     precacheSound(path: string): number;
     radiusDamage(origin: Vec3, inflictor: number, attacker: number, damage: number, radius: number, damageBits: number): void;
     readFile(relPath: string): string | null;
+    /** Writes are restricted to `addons/reze/data/` under the cstrike dir; paths escaping it are rejected. */
     writeFile(relPath: string, content: string): boolean;
     fileExists(relPath: string): boolean;
+    vmStats(): VmStats;
   };
 
   export const hud: {
@@ -524,6 +573,8 @@ declare module "reze" {
 
   export const sound: {
     emit(ent: number, recipient: number, channel: number, sample: string, vol?: number, attn?: number, flags?: number, pitch?: number): boolean;
+    /** World-anchored sound emitted at an origin (no entity), heard by clients in range. */
+    emitAt(origin: Vec3, sample: string, vol?: number, attn?: number, flags?: number, pitch?: number): boolean;
     sendAudio(recipient: number, sample: string, pitch?: number): void;
   };
 
@@ -604,16 +655,26 @@ declare module "reze" {
   export const hide: {
     setMode(playerId: number, mode: HideMode, radius?: number): void;
     getMode(playerId: number): { mode: HideMode; radius: number };
+    /** Alias of `setMode`. */
+    setPlayerMode(playerId: number, mode: HideMode, radius?: number): void;
+    /** Alias of `getMode`. */
+    getPlayerMode(playerId: number): { mode: HideMode; radius: number };
+    /**
+     * Per-host visibility mask: 32-slot bitmask where bit `i - 1` (i.e. `1 << (id - 1)`)
+     * corresponds to player slot `id`, 1..32. A set bit means that player entity is
+     * hidden from the host (entity_state_s packing skipped in `MM_AddToFullPack`).
+     */
     setMask(hostId: number, mask: number): void;
     getMask(hostId: number): number;
     refresh(): void;
   };
 
   /**
-   * Per-viewer through-wall ESP glow: packed entity_state render fields are
-   * overridden only for hosts whose bit is set in `viewers`, for player entities
-   * whose bit is set in `targets` (bit i = player slot i). rendermode 3 =
-   * kRenderGlow (no depth test => visible through walls).
+   * Per-viewer through-wall ESP glow, applied in `MM_AddToFullPack_Post`: the packed
+   * entity_state_s render fields of a player entity are overridden only for hosts whose
+   * bit is set in `viewers` and only for player entities whose bit is set in `targets`.
+   * Masks are 32-slot bitmasks: bit `i - 1` (i.e. `1 << (id - 1)`) = player slot `id`,
+   * slots 1..32. rendermode 3 = kRenderGlow (no depth test => visible through walls).
    */
   export const esp: {
     setViewers(mask: number): void;
@@ -635,6 +696,10 @@ declare module "reze" {
     getBhopMaxSpeed(): number;
     setNoJumpSlowdown(enabled: boolean): void;
     isNoJumpSlowdown(): boolean;
+    /**
+     * `allowedPlayerMask` is a 32-slot bitmask: bit `i - 1` (i.e. `1 << (id - 1)`) =
+     * player slot `id`, 1..32 (0xFFFFFFFF = everyone).
+     */
     setDoubleJump(enabled: boolean, boostZ?: number, allowedPlayerMask?: number, maxAirJumps?: number): void;
   };
 
@@ -665,6 +730,12 @@ declare module "reze" {
     load<T = unknown>(namespace: string, key: string): T | null;
     save<T = unknown>(namespace: string, key: string, value: T): boolean;
     remove(namespace: string, key: string): boolean;
+    /** Alias of `load`. */
+    get<T = unknown>(namespace: string, key: string): T | null;
+    /** Alias of `save`. */
+    set<T = unknown>(namespace: string, key: string, value: T): boolean;
+    /** Alias of `remove`. */
+    del(namespace: string, key: string): boolean;
   };
 
   export const perf: {
@@ -672,6 +743,8 @@ declare module "reze" {
     begin(label: string): number;
     end(token: number): number;
     snapshot(): Record<string, { calls: number; avgMs: number; maxMs: number }>;
+    /** Same VM diagnostics snapshot as `server.vmStats()`. */
+    vmStats(): VmStats;
   };
 
   export const vec: {
