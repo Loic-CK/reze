@@ -1438,6 +1438,25 @@ JSValue Fx_beamPoints(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCons
     return JS_UNDEFINED;
 }
 
+JSValue Fx_beamEnts(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 6) return JS_UNDEFINED;
+    engine::SendBeamEnts(ToInt32(ctx, argv[0], 0),
+                         ToInt32(ctx, argv[1], 0),
+                         ToInt32(ctx, argv[2], 0),
+                         ToInt32(ctx, argv[3], 10),
+                         ToInt32(ctx, argv[4], 8),
+                         argc >= 8 ? ToInt32(ctx, argv[7], 0) : 0,
+                         ReadColorRgb(ctx, argv[5]),
+                         argc >= 7 ? ToInt32(ctx, argv[6], 200) : 200,
+                         argc >= 9 ? ToInt32(ctx, argv[8], 0) : 0);
+    return JS_UNDEFINED;
+}
+
+JSValue Fx_killBeam(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 1) engine::SendKillBeam(ToInt32(ctx, argv[0], 0));
+    return JS_UNDEFINED;
+}
+
 JSValue Fx_dlight(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     Vec3 origin{};
     if (argc < 4 || !ReadVec3Object(ctx, argv[0], origin)) return JS_UNDEFINED;
@@ -1776,6 +1795,20 @@ JSValue Lasers_spawn(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst
         spec.brightness = GetPropInt(ctx, o, "brightness", spec.brightness);
         spec.teamMask = static_cast<uint32_t>(GetPropInt(ctx, o, "teamMask", static_cast<int32_t>(spec.teamMask)));
         spec.hitCooldownSec = static_cast<float>(GetPropDouble(ctx, o, "hitCooldownSec", spec.hitCooldownSec));
+        v = JS_GetPropertyStr(ctx, o, "endcapModel");
+        spec.endcapModel = ToStdString(ctx, v, "");
+        JS_FreeValue(ctx, v);
+        spec.endcapScale = static_cast<float>(GetPropDouble(ctx, o, "endcapScale", spec.endcapScale));
+        spec.coreSpriteIndex = GetPropInt(ctx, o, "coreSpriteIndex", spec.coreSpriteIndex);
+        spec.coreWidth = GetPropInt(ctx, o, "coreWidth", spec.coreWidth);
+        spec.crackleSpriteIndex = GetPropInt(ctx, o, "crackleSpriteIndex", spec.crackleSpriteIndex);
+        spec.crackleWidth = GetPropInt(ctx, o, "crackleWidth", spec.crackleWidth);
+        spec.crackleNoise = GetPropInt(ctx, o, "crackleNoise", spec.crackleNoise);
+        spec.shockwaveSpriteIndex = GetPropInt(ctx, o, "shockwaveSpriteIndex", spec.shockwaveSpriteIndex);
+        spec.enableDlight = GetPropBool(ctx, o, "enableDlight", spec.enableDlight);
+        spec.dlightRadius = GetPropInt(ctx, o, "dlightRadius", spec.dlightRadius);
+        spec.enableSparks = GetPropBool(ctx, o, "enableSparks", spec.enableSparks);
+        spec.doubleRailOffsetZ = static_cast<float>(GetPropDouble(ctx, o, "doubleRailOffsetZ", spec.doubleRailOffsetZ));
     }
     return JS_NewInt32(ctx, lasers::Spawn(spec));
 }
@@ -2145,8 +2178,10 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     // fx
     JSValue fx = JS_NewObject(ctx);
     SetMethod(ctx, fx, "beamCylinder", Fx_beamCylinder, 4);
+    SetMethod(ctx, fx, "beamEnts", Fx_beamEnts, 9);
     SetMethod(ctx, fx, "beamFollow", Fx_beamFollow, 6);
     SetMethod(ctx, fx, "beamPoints", Fx_beamPoints, 9);
+    SetMethod(ctx, fx, "killBeam", Fx_killBeam, 1);
     SetMethod(ctx, fx, "dlight", Fx_dlight, 5);
     SetMethod(ctx, fx, "tempSprite", Fx_tempSprite, 4);
     SetMethod(ctx, fx, "sparks", Fx_sparks, 1);

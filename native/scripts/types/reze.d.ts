@@ -114,6 +114,30 @@ declare module "reze" {
     noise?: number;
     color?: ColorRgb;
     brightness?: number;
+    /** Model path of the endcap glow sprite (e.g. "sprites/glow01.spr"); resolved by the native layer, falls back to the main sprite when unprecached/missing. */
+    endcapModel?: string;
+    /** Scale of the endcap glow sprite (0.45 normal, 0.55 cataclysm). */
+    endcapScale?: number;
+    /** Sprite index of the bright inner core beam rendered inside the outer halo. */
+    coreSpriteIndex?: number;
+    /** Width of the inner core beam (6 for HIGH double-rail, 7 otherwise). */
+    coreWidth?: number;
+    /** Sprite index of the lightning crackle overlay (0 = disabled). */
+    crackleSpriteIndex?: number;
+    /** Width of the crackle overlay beam. */
+    crackleWidth?: number;
+    /** Noise amplitude of the crackle overlay beam. */
+    crackleNoise?: number;
+    /** Sprite index of the shockwave ring spawned at the beam origin. */
+    shockwaveSpriteIndex?: number;
+    /** Spawn a dynamic light at the beam origin while the beam is active. */
+    enableDlight?: boolean;
+    /** Radius of the beam dynamic light (20 LOW, 22 otherwise). */
+    dlightRadius?: number;
+    /** Emit spark temp-entities along the beam while it sweeps. */
+    enableSparks?: boolean;
+    /** Vertical offset between the two rails of a HIGH double-rail beam (0 = single rail). */
+    doubleRailOffsetZ?: number;
     /** bit 0 = CT/Human, bit 1 = Terrorist/Zombie (default 3 = both) */
     teamMask?: number;
     /** <= 0 => hit each player at most once per laser */
@@ -672,6 +696,10 @@ declare module "reze" {
     }): void;
     beamFollow(ent: number, spriteIndex: number, lifeTenths: number, width: number, color: ColorRgb, brightness?: number): void;
     beamPoints(start: Vec3, end: Vec3, spriteIndex: number, lifeTenths: number, width: number, color: ColorRgb, brightness?: number, noise?: number, speed?: number): void;
+    /** TE_BEAM between two entity indices (startEnt -> endEnt) with full color/brightness/noise/speed control. */
+    beamEnts(startEnt: number, endEnt: number, spriteIndex: number, lifeTenths: number, width: number, color: ColorRgb, brightness?: number, noise?: number, speed?: number): void;
+    /** Kills a beam temp-entity previously created via `beamEnts` (TE_KILLBEAM). */
+    killBeam(ent: number): void;
     dlight(origin: Vec3, radius: number, color: ColorRgb, lifeTenths: number, decayRate?: number): void;
     tempSprite(origin: Vec3, spriteIndex: number, scaleTenths?: number, brightness?: number): void;
     sparks(origin: Vec3): void;

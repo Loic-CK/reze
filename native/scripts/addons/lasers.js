@@ -42,16 +42,19 @@ import * as admin from "../modules/admin.js";
 // ============================================================================
 
 const SPR_LASERBEAM = "sprites/laserbeam.spr"; // stock CS 1.6 sprite (valve/cstrike GCF)
+const SPR_PLASMA_HALO = "sprites/zbeam4.spr"; // stock CS 1.6 sprite (valve/cstrike GCF)
+const SPR_LIGHTNING = "sprites/lgtning.spr"; // stock CS 1.6 sprite (valve/cstrike GCF)
+const SPR_ENDCAP_GLOW = "sprites/glow01.spr"; // stock CS 1.6 sprite (valve/cstrike GCF)
 const SPR_SHOCKWAVE = "sprites/shockwave.spr"; // stock CS 1.6 sprite (valve/cstrike GCF)
 const SND_TELEGRAPH = "weapons/c4_beep1.wav";
 const SND_ALERT = "buttons/blip1.wav";
 const SND_SPARK = "weapons/spark1.wav";
 
 const BEAM_DEFS = {
-  LOW: { color: { r: 0, g: 230, b: 255 }, prompt: "LASER: JUMP!" }, // cyan, floorZ+20
-  HIGH: { color: { r: 255, g: 95, b: 30 }, prompt: "LASER: CROUCH!" }, // amber-red, floorZ+52
-  DIAGONAL: { color: { r: 190, g: 60, b: 255 }, prompt: "LASER: WEAVE!" }, // violet, tilted
-  DOUBLE_STAGGER: { color: { r: 255, g: 40, b: 220 }, prompt: "LASER: JUMP -> CROUCH!" }, // magenta
+  LOW: { color: { r: 0, g: 235, b: 255 }, prompt: "LASER: JUMP!" }, // cyan, floorZ+20
+  HIGH: { color: { r: 255, g: 75, b: 25 }, prompt: "LASER: CROUCH!" }, // amber-red, floorZ+52
+  DIAGONAL: { color: { r: 195, g: 55, b: 255 }, prompt: "LASER: WEAVE!" }, // violet, tilted
+  DOUBLE_STAGGER: { color: { r: 255, g: 40, b: 220 }, prompt: "LASER: JUMP -> CROUCH!" }, // neon magenta
 };
 
 const CATACLYSM_CYCLE = ["LOW", "HIGH", "DIAGONAL", "DOUBLE_STAGGER"];
@@ -62,6 +65,9 @@ const PROBE_DISTANCE = 480;
 
 let initialized = false;
 let sprLaser = 0;
+let sprPlasmaHalo = 0;
+let sprLightning = 0;
+let sprEndcapGlow = 0;
 let sprShockwave = 0;
 let sndTelegraph = SND_ALERT;
 let sndAlert = SND_ALERT;
@@ -220,6 +226,9 @@ function precacheSoundSafe(path, fallback) {
 function precacheAssets() {
   // Stock sprites live in the GCFs, not on disk — precache unconditionally
   sprLaser = reze.server.precacheModel(SPR_LASERBEAM);
+  sprPlasmaHalo = reze.server.precacheModel(SPR_PLASMA_HALO);
+  sprLightning = reze.server.precacheModel(SPR_LIGHTNING);
+  sprEndcapGlow = reze.server.precacheModel(SPR_ENDCAP_GLOW);
   sprShockwave = reze.server.precacheModel(SPR_SHOCKWAVE);
   sndTelegraph = precacheSoundSafe(SND_TELEGRAPH, SND_ALERT);
   sndAlert = precacheSoundSafe(SND_ALERT, SND_TELEGRAPH);
@@ -399,6 +408,17 @@ function telegraphFx(color) {
   if (!arena) return;
   reze.fx.dlight(arena.emitterOrigin, 30, color, 10, 20);
   reze.sound.emitAt(arena.emitterOrigin, sndTelegraph, 0.9, 0.8, 0, 100);
+  // Expanding charge-up ring at the emitter while the telegraph runs
+  if (sprShockwave > 0) {
+    reze.fx.beamCylinder(arena.emitterOrigin, 72, sprShockwave, {
+      lifeTenths: 6,
+      width: 14,
+      noise: 0,
+      color,
+      brightness: 220,
+      speed: 20,
+    });
+  }
 }
 
 // Spawns one beam for a wave and schedules its wave-completion timer.
@@ -438,6 +458,9 @@ function launchBeam(waveIdx, subKind, color, delayOffset) {
   }
 
   const hitZombies = Boolean(cfg.get("lasers.hit_zombies", false));
+  // Multi-layer visual spec: outer plasma halo + inner core + optional
+  // lightning crackle + endcap glow + shockwave ring + dlight + sparks.
+  // Unknown to a pre-merge C++ engine the extra fields are ignored harmlessly.
   const laserId = reze.lasers.spawn({
     startA,
     startB,
@@ -445,11 +468,23 @@ function launchBeam(waveIdx, subKind, color, delayOffset) {
     durationSec: beamDuration,
     telegraphSec,
     radius: 6,
-    spriteIndex: sprLaser,
-    width: 18,
+    spriteIndex: sprPlasmaHalo || sprLaser,
+    width: subKind === "HIGH" ? 28 : subKind === "DIAGONAL" ? 32 : 30,
     noise: 0,
     color,
-    brightness: 240,
+    brightness: 245,
+    endcapModel: SPR_ENDCAP_GLOW,
+    endcapScale: intensity === "cataclysm" ? 0.55 : 0.45,
+    coreSpriteIndex: sprLaser,
+    coreWidth: subKind === "HIGH" ? 6 : 7,
+    crackleSpriteIndex: subKind === "DIAGONAL" || intensity === "cataclysm" ? sprLightning : 0,
+    crackleWidth: subKind === "DIAGONAL" ? 11 : 9,
+    crackleNoise: subKind === "DIAGONAL" ? 14 : 10,
+    shockwaveSpriteIndex: sprShockwave,
+    enableDlight: true,
+    dlightRadius: subKind === "LOW" ? 20 : 22,
+    enableSparks: true,
+    doubleRailOffsetZ: subKind === "HIGH" ? 14 : 0,
     teamMask: hitZombies ? 3 : 1,
     hitCooldownSec: 0,
     tag: subKind.toLowerCase(),
@@ -460,6 +495,15 @@ function launchBeam(waveIdx, subKind, color, delayOffset) {
     laserWave.set(laserId, waveIdx);
   }
   lastWaveIdx = waveIdx;
+
+  // Ignition snap: pitch-140 alert cue exactly when the telegraph expires
+  const snapId = reze.setTimeout(() => {
+    activeTimers.delete(snapId);
+    if (gauntletActive && arena) {
+      reze.sound.emitAt(arena.emitterOrigin, sndAlert, 0.9, 0.8, 0, 140);
+    }
+  }, telegraphSec * 1000);
+  activeTimers.add(snapId);
 
   // Wave completion: everyone alive, human, in range and NOT hit counts a dodge
   const id = reze.setTimeout(() => {
@@ -498,9 +542,11 @@ function spawnWave(w) {
   if (kind === "DOUBLE_STAGGER") {
     launchBeam(w, "LOW", def.color, 0);
     const gap = intensity === "cataclysm" ? 0.9 : 1.05;
+    // Staggered HIGH double-rail in magenta-red, distinct from the neon-magenta LOW rail
+    const highColor = { r: 255, g: 30, b: 140 };
     const id = reze.setTimeout(() => {
       activeTimers.delete(id);
-      if (gauntletActive) launchBeam(w, "HIGH", def.color, gap);
+      if (gauntletActive) launchBeam(w, "HIGH", highColor, gap);
     }, gap * 1000);
     activeTimers.add(id);
   } else {

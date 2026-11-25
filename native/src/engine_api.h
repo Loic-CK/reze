@@ -174,6 +174,19 @@ struct LaserBeamSpec {
     uint32_t teamMask = 0x3u; // bit 0 = CT/Human, bit 1 = Terrorist/Zombie
     float hitCooldownSec = 0.0f; // <= 0 => hit each player at most once per laser
     std::string tag;
+    // --- Anchored TE_BEAMENTS visuals & multi-layer blade dressing ---
+    std::string endcapModel;          // precached sprite model for MOVETYPE_NOCLIP endcap anchors
+    float endcapScale = 0.45f;        // endcap sprite scale
+    int coreSpriteIndex = 0;          // > 0 => white-hot core TE_BEAMENTS layer on top of the halo
+    int coreWidth = 7;
+    int crackleSpriteIndex = 0;       // > 0 => electric crackle overlay layer
+    int crackleWidth = 10;
+    int crackleNoise = 12;
+    int shockwaveSpriteIndex = 0;     // > 0 => TE_BEAMCYLINDER charge-up telegraph at both ends
+    bool enableDlight = false;        // moving TE_DLIGHT that follows the beam midpoint
+    int dlightRadius = 20;
+    bool enableSparks = false;        // moving TE_SPARKS at both beam ends
+    float doubleRailOffsetZ = 0.0f;   // |z| >= 1 => second parallel beam rail offset by z
 };
 
 struct LaserBeamInfo {
@@ -535,6 +548,15 @@ void SendBeamCylinder(const Vec3& origin, float radius, int spriteIndex, int sta
 void SendBeamFollow(int ent, int spriteIndex, int lifeTenths, int width, ColorRgb color, int brightness);
 void SendBeamPoints(const Vec3& start, const Vec3& end, int spriteIndex, int lifeTenths, int width,
                     int noise, ColorRgb color, int brightness, int speed);
+// TE_BEAMENTS between two entities: the beam tracks the entities every client
+// frame, giving smooth 100+ FPS motion when the anchors move (MOVETYPE_NOCLIP).
+void SendBeamEnts(int startEnt, int endEnt, int spriteIndex, int lifeTenths, int width,
+                  int noise, ColorRgb color, int brightness, int speed);
+void SendKillBeam(int ent);
+// Glowing sprite endcap anchors (info_target + MOVETYPE_NOCLIP) for TE_BEAMENTS.
+// `spriteModel` must have been precached via PrecacheModel on this map.
+int CreateBeamAnchor(const Vec3& origin, const char* spriteModel, ColorRgb color, float scale, int renderAmt);
+void UpdateBeamAnchor(int ent, const Vec3& origin, const Vec3& velocity, float scale, int renderAmt, ColorRgb color);
 void SendDLight(const Vec3& origin, uint8_t radius, ColorRgb color, uint8_t lifeTenths, uint8_t decayRate);
 void SendTempSprite(const Vec3& origin, int spriteIndex, uint8_t scaleTenths, uint8_t brightness);
 void SendSparks(const Vec3& origin);

@@ -14,6 +14,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // Pure C++20 contract first
@@ -374,6 +375,12 @@ void CloseMenuSlotSilent(int id) {
 // rather than pointing at stack-local std::string buffers. GoldSrc resets the
 // string pool on map transitions, hence the clear in OnBridgeMapStart/End.
 std::unordered_map<std::string, QString::qstring_t> g_InternedModelStrings;
+
+// Server-active gate + precache registry for beam endcap anchors: pfnSetModel
+// must never be called with a model that was not precached on the current map,
+// so CreateBeamAnchor refuses any model missing from this set.
+bool g_BridgeServerActive = false;
+std::unordered_set<std::string> g_PrecachedModels;
 
 char* InternEngineString(const std::string& s) {
     if (s.empty()) {
@@ -1088,6 +1095,8 @@ void OnBridgeMapStart() {
     g_PendingBreakables.clear();
     g_AirJumpsUsed.fill(0);
     g_PlayerIsBot.fill(false);
+    g_BridgeServerActive = true;
+    g_PrecachedModels.clear();
     for (int id = 1; id <= reze::kMaxPlayers; ++id) {
         CloseMenuSlotSilent(id);
     }
@@ -1098,6 +1107,8 @@ void OnBridgeMapEnd() {
     g_PendingBreakables.clear();
     g_AirJumpsUsed.fill(0);
     g_PlayerIsBot.fill(false);
+    g_BridgeServerActive = false;
+    g_PrecachedModels.clear();
     for (int id = 1; id <= reze::kMaxPlayers; ++id) {
         CloseMenuSlotSilent(id);
     }
@@ -1867,7 +1878,9 @@ void SetPlayerWeaponModel(int id, const char* pmodel) {
 
 int PrecacheModel(const char* path) {
     if (!path || !path[0] || !g_engfuncs.pfnPrecacheModel) return 0;
-    return g_engfuncs.pfnPrecacheModel(const_cast<char*>(path));
+    const int idx = g_engfuncs.pfnPrecacheModel(const_cast<char*>(path));
+    if (idx > 0) g_PrecachedModels.insert(path);
+    return idx;
 }
 
 int PrecacheSound(const char* path) {
@@ -2305,6 +2318,36 @@ void SendBeamPoints(const Vec3& start, const Vec3& end, int spriteIndex, int lif
     g_engfuncs.pfnMessageEnd();
 }
 
+void SendBeamEnts(int startEnt, int endEnt, int spriteIndex, int lifeTenths, int width,
+                  int noise, ColorRgb color, int brightness, int speed) {
+    if (!g_BridgeServerActive || !g_engfuncs.pfnMessageBegin) return;
+    if (startEnt <= 0 || endEnt <= 0 || spriteIndex <= 0) return;
+    g_engfuncs.pfnMessageBegin(MSG_BROADCAST, SVC_TEMPENTITY, nullptr, nullptr);
+    g_engfuncs.pfnWriteByte(TE_BEAMENTS);
+    g_engfuncs.pfnWriteShort(startEnt);
+    g_engfuncs.pfnWriteShort(endEnt);
+    g_engfuncs.pfnWriteShort(spriteIndex);
+    g_engfuncs.pfnWriteByte(0); // startFrame
+    g_engfuncs.pfnWriteByte(10); // frameRate
+    g_engfuncs.pfnWriteByte(std::clamp(lifeTenths, 1, 255));
+    g_engfuncs.pfnWriteByte(std::clamp(width, 1, 255));
+    g_engfuncs.pfnWriteByte(std::clamp(noise, 0, 255));
+    g_engfuncs.pfnWriteByte(color.r);
+    g_engfuncs.pfnWriteByte(color.g);
+    g_engfuncs.pfnWriteByte(color.b);
+    g_engfuncs.pfnWriteByte(std::clamp(brightness, 0, 255));
+    g_engfuncs.pfnWriteByte(std::clamp(speed, 0, 255));
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendKillBeam(int ent) {
+    if (!g_BridgeServerActive || !g_engfuncs.pfnMessageBegin || ent <= 0) return;
+    g_engfuncs.pfnMessageBegin(MSG_BROADCAST, SVC_TEMPENTITY, nullptr, nullptr);
+    g_engfuncs.pfnWriteByte(TE_KILLBEAM);
+    g_engfuncs.pfnWriteShort(ent);
+    g_engfuncs.pfnMessageEnd();
+}
+
 void SendDLight(const Vec3& origin, uint8_t radius, ColorRgb color, uint8_t lifeTenths, uint8_t decayRate) {
     if (!g_engfuncs.pfnMessageBegin) return;
     float pos[3] = {origin.x, origin.y, origin.z};
@@ -2568,6 +2611,41 @@ void RemoveEntity(int ent) {
             g_engfuncs.pfnRemoveEntity(e);
         }
     }
+}
+
+int CreateBeamAnchor(const Vec3& origin, const char* spriteModel, ColorRgb color, float scale, int renderAmt) {
+    if (!g_BridgeServerActive) return kInvalidEntity;
+    if (!spriteModel || !spriteModel[0]) return kInvalidEntity;
+    // Never pfnSetModel on a model that was not precached on this map.
+    if (g_PrecachedModels.find(spriteModel) == g_PrecachedModels.end()) return kInvalidEntity;
+    const int ent = CreateEntity("info_target");
+    if (ent <= 0) return kInvalidEntity;
+    edict_t* e = EdictOf(ent);
+    if (!e) return kInvalidEntity;
+    e->v.solid = SOLID_NOT;
+    e->v.movetype = MOVETYPE_NOCLIP;
+    e->v.takedamage = DAMAGE_NO;
+    if (g_engfuncs.pfnSetModel) g_engfuncs.pfnSetModel(e, spriteModel);
+    e->v.scale = std::clamp(scale, 0.05f, 4.0f);
+    e->v.rendermode = kRenderTransAdd;
+    e->v.renderfx = kRenderFxNone;
+    e->v.renderamt = static_cast<float>(std::clamp(renderAmt, 0, 255));
+    e->v.rendercolor = Vector(static_cast<float>(color.r), static_cast<float>(color.g), static_cast<float>(color.b));
+    e->v.velocity = Vector(0.0f, 0.0f, 0.0f);
+    SetEntityOrigin(ent, origin);
+    SetEntityBounds(ent, Vec3{-2.0f, -2.0f, -2.0f}, Vec3{2.0f, 2.0f, 2.0f});
+    return ent;
+}
+
+void UpdateBeamAnchor(int ent, const Vec3& origin, const Vec3& velocity, float scale, int renderAmt, ColorRgb color) {
+    if (!g_BridgeServerActive) return;
+    edict_t* e = EdictOf(ent);
+    if (!e) return;
+    SetEntityOrigin(ent, origin);
+    e->v.velocity = FromVec3(velocity);
+    e->v.scale = std::clamp(scale, 0.05f, 4.0f);
+    e->v.renderamt = static_cast<float>(std::clamp(renderAmt, 0, 255));
+    e->v.rendercolor = Vector(static_cast<float>(color.r), static_cast<float>(color.g), static_cast<float>(color.b));
 }
 
 std::vector<int> FindEntitiesByClass(const char* classname) {

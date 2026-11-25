@@ -1474,6 +1474,88 @@ function runStandaloneSuite() {
     })
   );
 
+  record(
+    runSync("native_laser_visual_spec_and_cleanup", () => {
+      assert(reze.fx && typeof reze.fx.beamEnts === "function", "reze.fx.beamEnts missing");
+      assert(typeof reze.fx.killBeam === "function", "reze.fx.killBeam missing");
+
+      // Stock CS 1.6 GCF sprites — zero custom downloads
+      const sprLaserbeam = reze.server.precacheModel("sprites/laserbeam.spr");
+      const sprZbeam4 = reze.server.precacheModel("sprites/zbeam4.spr");
+      const sprLgtning = reze.server.precacheModel("sprites/lgtning.spr");
+      const sprGlow01 = reze.server.precacheModel("sprites/glow01.spr");
+      const sprShockwave = reze.server.precacheModel("sprites/shockwave.spr");
+      assert(
+        sprLaserbeam > 0 && sprZbeam4 > 0 && sprLgtning > 0 && sprGlow01 > 0 && sprShockwave > 0,
+        "stock sprite precache returned 0"
+      );
+
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot");
+      const o = hb.origin;
+
+      reze.lasers.clear();
+      assert(reze.lasers.count() === 0, "count not 0 after clear");
+
+      // Full multi-layer visual HIGH double-rail laser spec
+      const id = reze.lasers.spawn({
+        startA: { x: o.x - 160, y: o.y, z: o.z },
+        startB: { x: o.x + 160, y: o.y, z: o.z },
+        velocity: { x: 0, y: 120, z: 0 },
+        durationSec: 1.0,
+        telegraphSec: 0.2,
+        radius: 6,
+        spriteIndex: sprZbeam4,
+        width: 28,
+        noise: 0,
+        color: { r: 255, g: 75, b: 25 },
+        brightness: 245,
+        endcapModel: "sprites/glow01.spr",
+        endcapScale: 0.45,
+        coreSpriteIndex: sprLaserbeam,
+        coreWidth: 6,
+        crackleSpriteIndex: sprLgtning,
+        crackleWidth: 9,
+        crackleNoise: 12,
+        shockwaveSpriteIndex: sprShockwave,
+        enableDlight: true,
+        dlightRadius: 22,
+        enableSparks: true,
+        doubleRailOffsetZ: 14,
+        teamMask: 0x3,
+        hitCooldownSec: 0,
+        tag: "selftest_visual",
+      });
+      assert(id > 0, `visual laser spawn returned ${id}`);
+      assert(reze.lasers.count() >= 1, `count=${reze.lasers.count()} < 1 after visual spawn`);
+      assert(reze.lasers.remove(id) === true, "remove(visual id) returned false");
+      assert(reze.lasers.count() === 0, `count=${reze.lasers.count()} != 0 after visual remove`);
+
+      // Fallback path: an UNprecached endcapModel must not break spawn/remove
+      const fallbackId = reze.lasers.spawn({
+        startA: { x: o.x - 160, y: o.y, z: o.z },
+        startB: { x: o.x + 160, y: o.y, z: o.z },
+        velocity: { x: 0, y: 120, z: 0 },
+        durationSec: 1.0,
+        telegraphSec: 0.2,
+        radius: 6,
+        spriteIndex: sprLaserbeam,
+        width: 18,
+        noise: 0,
+        color: { r: 0, g: 235, b: 255 },
+        brightness: 240,
+        endcapModel: "sprites/does_not_exist_reze.spr", // intentionally NOT precached
+        teamMask: 0x3,
+        hitCooldownSec: 0,
+        tag: "selftest_visual_fallback",
+      });
+      assert(fallbackId > 0, `fallback laser spawn returned ${fallbackId}`);
+      assert(reze.lasers.remove(fallbackId) === true, "remove(fallback id) returned false");
+      assert(reze.lasers.count() === 0, `count=${reze.lasers.count()} != 0 after fallback remove`);
+      return `visual id=${id} fallback id=${fallbackId} cleanup ok`;
+    })
+  );
+
   // ==========================================================================
   // 9. Async Timed Modifier Expiry (`modifier_expired`)
   // ==========================================================================

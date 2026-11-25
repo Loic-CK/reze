@@ -39,6 +39,16 @@ struct ActiveLaser {
     Vec3 curB{};
     uint32_t hitMask = 0u;
     std::array<double, kMaxPlayers + 1> nextHitTime{};
+    // Anchored TE_BEAMENTS endcap entities (info_target + MOVETYPE_NOCLIP) and
+    // one-shot visual phase flags. entA2/entB2 are the optional double rail.
+    int entA = kInvalidEntity, entB = kInvalidEntity;
+    int entA2 = kInvalidEntity, entB2 = kInvalidEntity;
+    bool useAnchoredBeams = false;
+    bool telegraphEmitted = false;
+    bool sweepStarted = false;
+    double lastDlightTime = -1.0;
+    double lastSparkTime = -1.0;
+    int sparkParity = 0;
 };
 
 struct HitEvent {
@@ -80,6 +90,22 @@ bool SegmentIntersectsAABB(const Vec3& a, const Vec3& b, const Vec3& mins, const
     return true;
 }
 
+// Kills any TE_BEAMENTS still attached to the laser's endcap anchors and
+// removes the anchor entities themselves, then resets the anchor state.
+void DestroyLaserVisuals(ActiveLaser& l) {
+    for (int e : {l.entA, l.entB, l.entA2, l.entB2}) {
+        if (e > 0) {
+            engine::SendKillBeam(e);
+            if (engine::IsValidEntity(e)) engine::RemoveEntity(e);
+        }
+    }
+    l.entA = kInvalidEntity;
+    l.entB = kInvalidEntity;
+    l.entA2 = kInvalidEntity;
+    l.entB2 = kInvalidEntity;
+    l.useAnchoredBeams = false;
+}
+
 } // namespace
 
 int Spawn(const LaserBeamSpec& spec) {
@@ -92,6 +118,12 @@ int Spawn(const LaserBeamSpec& spec) {
     laser.spec.radius = std::clamp(laser.spec.radius, 0.0f, 128.0f);
     laser.spec.width = std::clamp(laser.spec.width, 1, 255);
     laser.spec.brightness = std::clamp(laser.spec.brightness, 0, 255);
+    laser.spec.endcapScale = std::clamp(laser.spec.endcapScale, 0.05f, 3.0f);
+    laser.spec.coreWidth = std::clamp(laser.spec.coreWidth, 1, 255);
+    laser.spec.crackleWidth = std::clamp(laser.spec.crackleWidth, 1, 255);
+    laser.spec.crackleNoise = std::clamp(laser.spec.crackleNoise, 0, 255);
+    laser.spec.dlightRadius = std::clamp(laser.spec.dlightRadius, 4, 60);
+    laser.spec.doubleRailOffsetZ = std::clamp(laser.spec.doubleRailOffsetZ, -128.0f, 128.0f);
 
     // Positive monotonic id (>= 1); wrap before signed overflow.
     g_nextLaserId = (g_nextLaserId >= 0x7FFFFFF0) ? 1 : g_nextLaserId + 1;
@@ -104,6 +136,43 @@ int Spawn(const LaserBeamSpec& spec) {
     laser.elapsedSec = 0.0f;
     laser.lastRenderTime = -1.0;
 
+    // Anchored TE_BEAMENTS endcaps: only when a beam sprite and a precached
+    // endcap model are both available. During the charge-up telegraph the
+    // endcaps render dimmer and smaller; ignition restores full glow.
+    if (laser.spec.spriteIndex > 0 && !laser.spec.endcapModel.empty()) {
+        const float initScale = laser.spec.telegraphSec > 0.0f ? laser.spec.endcapScale * 0.65f
+                                                               : laser.spec.endcapScale;
+        const int initAmt = laser.spec.telegraphSec > 0.0f ? 170 : 255;
+        laser.entA = engine::CreateBeamAnchor(laser.spec.startA, laser.spec.endcapModel.c_str(),
+                                              laser.spec.color, initScale, initAmt);
+        laser.entB = engine::CreateBeamAnchor(laser.spec.startB, laser.spec.endcapModel.c_str(),
+                                              laser.spec.color, initScale, initAmt);
+        if (laser.entA > 0 && laser.entB > 0) {
+            laser.useAnchoredBeams = true;
+            if (std::fabs(laser.spec.doubleRailOffsetZ) >= 1.0f) {
+                const Vec3 dz{0.0f, 0.0f, laser.spec.doubleRailOffsetZ};
+                laser.entA2 = engine::CreateBeamAnchor(laser.spec.startA + dz, laser.spec.endcapModel.c_str(),
+                                                       laser.spec.color, initScale * 0.8f, initAmt);
+                laser.entB2 = engine::CreateBeamAnchor(laser.spec.startB + dz, laser.spec.endcapModel.c_str(),
+                                                       laser.spec.color, initScale * 0.8f, initAmt);
+                if (laser.entA2 <= 0 || laser.entB2 <= 0) {
+                    // Double rail needs both anchors; drop a partial pair.
+                    for (int e : {laser.entA2, laser.entB2}) {
+                        if (e > 0) {
+                            engine::SendKillBeam(e);
+                            if (engine::IsValidEntity(e)) engine::RemoveEntity(e);
+                        }
+                    }
+                    laser.entA2 = kInvalidEntity;
+                    laser.entB2 = kInvalidEntity;
+                }
+            }
+        } else {
+            // Clean up a partial pair and fall back to TE_BEAMPOINTS.
+            DestroyLaserVisuals(laser);
+        }
+    }
+
     g_lasers.push_back(std::move(laser));
     return g_lasers.back().id;
 }
@@ -111,6 +180,7 @@ int Spawn(const LaserBeamSpec& spec) {
 bool Remove(int laserId) {
     for (auto it = g_lasers.begin(); it != g_lasers.end(); ++it) {
         if (it->id == laserId) {
+            DestroyLaserVisuals(*it);
             g_lasers.erase(it);
             return true;
         }
@@ -119,6 +189,9 @@ bool Remove(int laserId) {
 }
 
 void ClearAll() {
+    for (auto& l : g_lasers) {
+        DestroyLaserVisuals(l);
+    }
     g_lasers.clear();
 }
 
@@ -175,11 +248,44 @@ void Tick(double gameTime) {
             // warning beam every 0.10 s, no collision check yet.
             laser.curA = spec.startA;
             laser.curB = spec.startB;
-            if (spec.spriteIndex > 0 &&
+            if (!laser.telegraphEmitted) {
+                // One-shot charge-up visuals: narrow TE_BEAMENTS between the
+                // anchors, TE_BEAMCYLINDER shockwave rings, static TE_DLIGHTs.
+                laser.telegraphEmitted = true;
+                if (laser.useAnchoredBeams) {
+                    const int teleLife = std::clamp(static_cast<int>(std::ceil(spec.telegraphSec * 10.0f)) + 1, 2, 250);
+                    const int teleWidth = std::max(3, spec.width / 5);
+                    const int teleBright = std::max(100, (spec.brightness * 2) / 3);
+                    engine::SendBeamEnts(laser.entA, laser.entB, spec.spriteIndex, teleLife, teleWidth, 4,
+                                         spec.color, teleBright, 25);
+                    if (laser.entA2 > 0 && laser.entB2 > 0) {
+                        engine::SendBeamEnts(laser.entA2, laser.entB2, spec.spriteIndex, teleLife, teleWidth, 4,
+                                             spec.color, teleBright, 25);
+                    }
+                }
+                if (spec.shockwaveSpriteIndex > 0) {
+                    engine::SendBeamCylinder(spec.startA, 48.0f, spec.shockwaveSpriteIndex, 0, 10, 5, 12, 0,
+                                             spec.color, 200, 20);
+                    engine::SendBeamCylinder(spec.startB, 48.0f, spec.shockwaveSpriteIndex, 0, 10, 5, 12, 0,
+                                             spec.color, 200, 20);
+                }
+                if (spec.enableDlight) {
+                    const uint8_t dlRad = static_cast<uint8_t>(std::max(10, spec.dlightRadius - 4));
+                    engine::SendDLight(spec.startA, dlRad, spec.color, 6, 18);
+                    engine::SendDLight(spec.startB, dlRad, spec.color, 6, 18);
+                }
+            }
+            if (!laser.useAnchoredBeams && spec.spriteIndex > 0 &&
                 (laser.lastRenderTime < 0.0 || gameTime - laser.lastRenderTime >= 0.10)) {
+                const int teleWidth = std::max(4, spec.width / 3);
+                const int teleBright = std::max(80, spec.brightness / 2);
                 engine::SendBeamPoints(laser.curA, laser.curB, spec.spriteIndex, 2,
-                                       std::max(4, spec.width / 3), spec.noise, spec.color,
-                                       std::max(80, spec.brightness / 2), 20);
+                                       teleWidth, spec.noise, spec.color, teleBright, 20);
+                if (std::fabs(spec.doubleRailOffsetZ) >= 1.0f) {
+                    const Vec3 dz{0.0f, 0.0f, spec.doubleRailOffsetZ};
+                    engine::SendBeamPoints(laser.curA + dz, laser.curB + dz, spec.spriteIndex, 2,
+                                           teleWidth, spec.noise, spec.color, teleBright, 20);
+                }
                 laser.lastRenderTime = gameTime;
             }
             continue;
@@ -193,11 +299,92 @@ void Tick(double gameTime) {
             laser.curA = spec.startA + spec.velocity * sweepElapsed;
             laser.curB = spec.startB + spec.velocity * sweepElapsed;
 
-            if (spec.spriteIndex > 0 &&
+            if (!laser.sweepStarted) {
+                // Ignition snap: kill the telegraph beams, re-seat the anchors
+                // at the current sweep position with drift velocity so the
+                // engine moves them smoothly, then emit long-life anchored
+                // multi-layer beams (halo + white-hot core + crackle).
+                laser.sweepStarted = true;
+                const int lifeTenths = std::clamp(static_cast<int>(std::ceil((spec.durationSec + 0.2f) * 10.0f)), 2, 250);
+                if (laser.useAnchoredBeams) {
+                    for (int e : {laser.entA, laser.entB, laser.entA2, laser.entB2}) {
+                        if (e > 0) engine::SendKillBeam(e);
+                    }
+                    engine::UpdateBeamAnchor(laser.entA, laser.curA, spec.velocity, spec.endcapScale, 255, spec.color);
+                    engine::UpdateBeamAnchor(laser.entB, laser.curB, spec.velocity, spec.endcapScale, 255, spec.color);
+                    engine::SendBeamEnts(laser.entA, laser.entB, spec.spriteIndex, lifeTenths, spec.width, spec.noise,
+                                         spec.color, spec.brightness, 30);
+                    if (spec.coreSpriteIndex > 0) {
+                        engine::SendBeamEnts(laser.entA, laser.entB, spec.coreSpriteIndex, lifeTenths, spec.coreWidth, 0,
+                                             ColorRgb{255, 255, 255}, 255, 10);
+                    }
+                    if (spec.crackleSpriteIndex > 0) {
+                        ColorRgb crackleColor{static_cast<uint8_t>(std::min(255, spec.color.r + 60)),
+                                              static_cast<uint8_t>(std::min(255, spec.color.g + 60)),
+                                              static_cast<uint8_t>(std::min(255, spec.color.b + 60))};
+                        engine::SendBeamEnts(laser.entA, laser.entB, spec.crackleSpriteIndex, lifeTenths, spec.crackleWidth,
+                                             spec.crackleNoise, crackleColor, 230, 45);
+                    }
+                    if (laser.entA2 > 0 && laser.entB2 > 0) {
+                        const Vec3 dz{0.0f, 0.0f, spec.doubleRailOffsetZ};
+                        engine::UpdateBeamAnchor(laser.entA2, laser.curA + dz, spec.velocity, spec.endcapScale * 0.8f, 220, spec.color);
+                        engine::UpdateBeamAnchor(laser.entB2, laser.curB + dz, spec.velocity, spec.endcapScale * 0.8f, 220, spec.color);
+                        engine::SendBeamEnts(laser.entA2, laser.entB2, spec.spriteIndex, lifeTenths,
+                                             std::max(12, (spec.width * 2) / 3), spec.noise, spec.color,
+                                             std::max(140, spec.brightness - 30), 30);
+                        if (spec.coreSpriteIndex > 0) {
+                            engine::SendBeamEnts(laser.entA2, laser.entB2, spec.coreSpriteIndex, lifeTenths,
+                                                 std::max(4, spec.coreWidth - 2), 0, ColorRgb{255, 255, 255}, 240, 10);
+                        }
+                    }
+                }
+                // Ignition flash at the beam midpoint, regardless of anchor mode.
+                const Vec3 mid = (laser.curA + laser.curB) * 0.5f;
+                if (spec.enableDlight) {
+                    engine::SendDLight(mid, static_cast<uint8_t>(std::min(45, spec.dlightRadius + 10)), spec.color, 3, 40);
+                }
+                if (spec.enableSparks) {
+                    engine::SendSparks(laser.curA);
+                    engine::SendSparks(laser.curB);
+                }
+            }
+
+            if (!laser.useAnchoredBeams && spec.spriteIndex > 0 &&
                 (laser.lastRenderTime < 0.0 || gameTime - laser.lastRenderTime >= 0.10)) {
                 engine::SendBeamPoints(laser.curA, laser.curB, spec.spriteIndex, 2,
                                        spec.width, spec.noise, spec.color, spec.brightness, 20);
+                if (spec.coreSpriteIndex > 0) {
+                    engine::SendBeamPoints(laser.curA, laser.curB, spec.coreSpriteIndex, 2,
+                                           spec.coreWidth, 0, ColorRgb{255, 255, 255}, 255, 10);
+                }
+                if (std::fabs(spec.doubleRailOffsetZ) >= 1.0f) {
+                    const Vec3 dz{0.0f, 0.0f, spec.doubleRailOffsetZ};
+                    engine::SendBeamPoints(laser.curA + dz, laser.curB + dz, spec.spriteIndex, 2,
+                                           spec.width, spec.noise, spec.color, spec.brightness, 20);
+                }
                 laser.lastRenderTime = gameTime;
+            }
+
+            // Moving dynamic light that tracks the beam midpoint (~10 Hz).
+            if (spec.enableDlight && (laser.lastDlightTime < 0.0 || gameTime - laser.lastDlightTime >= 0.10)) {
+                engine::SendDLight((laser.curA + laser.curB) * 0.5f, static_cast<uint8_t>(spec.dlightRadius),
+                                   spec.color, 2, 25);
+                laser.lastDlightTime = gameTime;
+            }
+
+            // Moving sparks at both beam ends (~5.5 Hz); "low" lasers also
+            // skim the floor along the beam at a cycling fractional position.
+            if (spec.enableSparks && (laser.lastSparkTime < 0.0 || gameTime - laser.lastSparkTime >= 0.18)) {
+                engine::SendSparks(laser.curA);
+                engine::SendSparks(laser.curB);
+                if (spec.tag == "low") {
+                    const float frac = (laser.sparkParity % 3 == 0) ? 0.25f
+                                      : ((laser.sparkParity % 3 == 1) ? 0.50f : 0.75f);
+                    const Vec3 floorPt = laser.curA + (laser.curB - laser.curA) * frac - Vec3{0.0f, 0.0f, 14.0f};
+                    engine::SendSparks(floorPt);
+                }
+                ++laser.sparkParity;
+                laser.lastSparkTime = gameTime;
             }
 
             // Swept segment-vs-AABB collision (zero tunneling): sample the beam
@@ -252,9 +439,14 @@ void Tick(double gameTime) {
         }
     }
 
-    // Remove expired lasers (telegraph + sweep fully elapsed).
-    std::erase_if(g_lasers, [](const ActiveLaser& l) {
-        return l.elapsedSec >= l.spec.telegraphSec + l.spec.durationSec;
+    // Remove expired lasers (telegraph + sweep fully elapsed), tearing down
+    // their anchored beam visuals first.
+    std::erase_if(g_lasers, [](ActiveLaser& l) {
+        if (l.elapsedSec >= l.spec.telegraphSec + l.spec.durationSec) {
+            DestroyLaserVisuals(l);
+            return true;
+        }
+        return false;
     });
 
     // Fire hit events only AFTER all mutation/iteration over g_lasers is done,
