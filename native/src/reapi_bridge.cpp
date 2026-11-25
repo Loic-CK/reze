@@ -114,6 +114,10 @@ struct UserMsgIds {
     int scoreInfo = 0;
     int armorType = 0;
     int screenShake = 0;
+    int hostagePos = 0;
+    int hostageK = 0;
+    int bombDrop = 0;
+    int bombPickup = 0;
 };
 UserMsgIds g_MsgIds{};
 
@@ -270,6 +274,10 @@ void RefreshUserMsgIds() {
     g_MsgIds.scoreInfo  = ResolveUserMsg("ScoreInfo");
     g_MsgIds.armorType  = ResolveUserMsg("ArmorType");
     g_MsgIds.screenShake = ResolveUserMsg("ScreenShake");
+    g_MsgIds.hostagePos = ResolveUserMsg("HostagePos");
+    g_MsgIds.hostageK   = ResolveUserMsg("HostageK");
+    g_MsgIds.bombDrop   = ResolveUserMsg("BombDrop");
+    g_MsgIds.bombPickup = ResolveUserMsg("BombPickup");
 }
 
 bool BeginMsgToTarget(int target, int msgId, bool reliable = true) {
@@ -2128,6 +2136,44 @@ void SendDeathMessage(int killer, int victim, bool headshot, const char* weaponN
     g_engfuncs.pfnWriteByte(victim);
     g_engfuncs.pfnWriteByte(headshot ? 1 : 0);
     g_engfuncs.pfnWriteString(weaponName ? weaponName : "world");
+    g_engfuncs.pfnMessageEnd();
+}
+
+// --- CS 1.6 Radar Protocol ---
+// Unreliable user messages (MSG_BROADCAST / MSG_ONE_UNRELIABLE via
+// BeginMsgToTarget(..., false)); bots and HLTV are skipped automatically.
+
+void SendRadarHostagePos(int target, int flag, int slotId, const Vec3& origin) {
+    if (!g_MsgIds.hostagePos) g_MsgIds.hostagePos = ResolveUserMsg("HostagePos");
+    if (!BeginMsgToTarget(target, g_MsgIds.hostagePos, false)) return;
+    g_engfuncs.pfnWriteByte(flag ? 1 : 0);
+    g_engfuncs.pfnWriteByte(std::clamp(slotId, 1, 20));
+    g_engfuncs.pfnWriteCoord(origin.x);
+    g_engfuncs.pfnWriteCoord(origin.y);
+    g_engfuncs.pfnWriteCoord(origin.z);
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendRadarHostageKill(int target, int slotId) {
+    if (!g_MsgIds.hostageK) g_MsgIds.hostageK = ResolveUserMsg("HostageK");
+    if (!BeginMsgToTarget(target, g_MsgIds.hostageK, false)) return;
+    g_engfuncs.pfnWriteByte(std::clamp(slotId, 1, 20));
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendRadarBombDrop(int target, const Vec3& origin, bool planted) {
+    if (!g_MsgIds.bombDrop) g_MsgIds.bombDrop = ResolveUserMsg("BombDrop");
+    if (!BeginMsgToTarget(target, g_MsgIds.bombDrop, false)) return;
+    g_engfuncs.pfnWriteCoord(origin.x);
+    g_engfuncs.pfnWriteCoord(origin.y);
+    g_engfuncs.pfnWriteCoord(origin.z);
+    g_engfuncs.pfnWriteByte(planted ? 1 : 0);
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendRadarBombPickup(int target) {
+    if (!g_MsgIds.bombPickup) g_MsgIds.bombPickup = ResolveUserMsg("BombPickup");
+    if (!BeginMsgToTarget(target, g_MsgIds.bombPickup, false)) return;
     g_engfuncs.pfnMessageEnd();
 }
 

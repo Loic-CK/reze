@@ -30,6 +30,7 @@ import * as items from "./addons/items.js";
 import * as leader from "./addons/leader.js";
 import * as lasers from "./addons/lasers.js";
 import * as escalation from "./addons/escalation.js";
+import * as radarPings from "./addons/radar_pings.js";
 import { registerNativeSelfTest } from "./tests/native_selftest.js";
 import { initStandaloneSelfTest } from "./tests/standalone_selftest.js";
 
@@ -461,6 +462,7 @@ if (runtimeMode.standalone) {
   leader.initLeader();
   lasers.initLasers();
   escalation.initEscalation();
+  radarPings.initRadarPings();
   initStandaloneSelfTest();
 }
 

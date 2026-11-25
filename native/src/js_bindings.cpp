@@ -1311,6 +1311,48 @@ JSValue Hud_deathMessage(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueC
     return JS_UNDEFINED;
 }
 
+// ============================================================================
+// `reze.radar` — CS 1.6 Radar Protocol (CT: HostagePos/HostageK, T: BombDrop/BombPickup)
+// ============================================================================
+
+JSValue Radar_hostagePos(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 origin{};
+    if (argc < 3 || !ReadVec3Object(ctx, argv[2], origin)) return JS_FALSE;
+    engine::SendRadarHostagePos(ToInt32(ctx, argv[0], 0),
+                                argc >= 4 ? ToInt32(ctx, argv[3], 1) : 1,
+                                ToInt32(ctx, argv[1], 0),
+                                origin);
+    return JS_UNDEFINED;
+}
+
+JSValue Radar_hostageKill(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) engine::SendRadarHostageKill(ToInt32(ctx, argv[0], 0), ToInt32(ctx, argv[1], 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Radar_hostageAlert(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 origin{};
+    if (argc < 3 || !ReadVec3Object(ctx, argv[2], origin)) return JS_FALSE;
+    const int target = ToInt32(ctx, argv[0], 0);
+    const int slotId = ToInt32(ctx, argv[1], 0);
+    engine::SendRadarHostagePos(target, 1, slotId, origin);
+    engine::SendRadarHostageKill(target, slotId);
+    return JS_UNDEFINED;
+}
+
+JSValue Radar_bombDrop(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 origin{};
+    if (argc < 2 || !ReadVec3Object(ctx, argv[1], origin)) return JS_FALSE;
+    engine::SendRadarBombDrop(ToInt32(ctx, argv[0], 0), origin,
+                              argc >= 3 ? ToBool(ctx, argv[2], false) : false);
+    return JS_UNDEFINED;
+}
+
+JSValue Radar_bombPickup(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 1) engine::SendRadarBombPickup(ToInt32(ctx, argv[0], 0));
+    return JS_UNDEFINED;
+}
+
 JSValue Sound_emit(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     if (argc < 4) return JS_FALSE;
     const bool ok = engine::EmitSound(ToInt32(ctx, argv[0], 0),
@@ -1955,7 +1997,7 @@ constexpr const char* kRezeExports[] = {
     "on", "off", "registerCommand", "registerServerCommand",
     "setTimeout", "setInterval", "clearTimer",
     "CsTeam", "ArmorType", "GiveType", "WinStatus", "GrenadeSlot",
-    "players", "entities", "server", "cvar", "hud", "sound", "fx",
+    "players", "entities", "server", "cvar", "hud", "radar", "sound", "fx",
     "bsp", "hide", "semiclip", "physics", "telemetry",
     "lighting", "lasers",
     "state", "storage", "perf", "vec"
@@ -2083,6 +2125,15 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, hud, "statusText", Hud_statusText, 3);
     SetMethod(ctx, hud, "deathMessage", Hud_deathMessage, 4);
     JS_SetModuleExport(ctx, m, "hud", hud);
+
+    // radar
+    JSValue radarObj = JS_NewObject(ctx);
+    SetMethod(ctx, radarObj, "hostagePos", Radar_hostagePos, 4);
+    SetMethod(ctx, radarObj, "hostageKill", Radar_hostageKill, 2);
+    SetMethod(ctx, radarObj, "hostageAlert", Radar_hostageAlert, 3);
+    SetMethod(ctx, radarObj, "bombDrop", Radar_bombDrop, 3);
+    SetMethod(ctx, radarObj, "bombPickup", Radar_bombPickup, 1);
+    JS_SetModuleExport(ctx, m, "radar", radarObj);
 
     // sound
     JSValue sound = JS_NewObject(ctx);

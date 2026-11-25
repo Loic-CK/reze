@@ -220,6 +220,14 @@
     "clear_bonus_xp": 120,
     "lightning_enabled": true
   },
+  "radar_pings": {
+    "enabled": true,
+    "objective_radar": true,
+    "alert_radar": true,
+    "blood_scent": true,
+    "ping_cooldown": 3.0,
+    "ping_duration": 6.0
+  },
   "admin": {
     "flag": "e",
     "config_flag": "h"

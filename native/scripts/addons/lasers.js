@@ -22,8 +22,10 @@
  * runs cleanly before and after that API lands.
  *
  * Commands: `reze_laser_start [normal|cataclysm] [seconds]`, `reze_laser_stop`,
- * `reze_laser_status` (server console + in-game admins) and chat `/lasers`
- * (admins: start/stop/status; everyone else: status).
+ * `reze_laser_status` (server console + in-game admins), `reze_laser_here
+ * [normal|cataclysm] [seconds]` (in-game admins only; arena is placed 220u
+ * ahead of the admin, beams sweep back toward them) and chat `/lasers`
+ * (admins: start/here/stop/status; everyone else: status).
  */
 
 import * as reze from "reze";
@@ -629,6 +631,30 @@ export function startGauntlet(opts = {}) {
 }
 
 /**
+ * Starts a manual gauntlet centered 220u ahead of the given player, with the
+ * sweep corridor running back toward them (forward = -look) so beams arrive
+ * immediately for jump/crouch dodge testing. Returns false when the player
+ * is missing/disconnected or when startGauntlet refuses (disabled, missing
+ * native lasers API, already active).
+ */
+export function startGauntletAtPlayer(playerId, opts = {}) {
+  const p = reze.players.byId(playerId);
+  if (!p || !p.connected) return false;
+
+  const yaw = ((Number(p.viewAngles?.y) || 0) * Math.PI) / 180.0;
+  const look = { x: Math.cos(yaw), y: Math.sin(yaw), z: 0 };
+  const origin = { x: p.origin.x + look.x * 220, y: p.origin.y + look.y * 220, z: p.origin.z };
+  const forward = { x: -look.x, y: -look.y, z: 0 };
+
+  return startGauntlet({
+    ...opts,
+    manual: true,
+    origin,
+    arena: { ...(opts.arena || {}), origin, forward },
+  });
+}
+
+/**
  * Stops the gauntlet: cancels every pending timer, clears all native lasers
  * and resets state. On natural completion (`completed = true`) surviving
  * humans with dodges are paid AP/XP and the Top Dodger is broadcast.
@@ -774,6 +800,44 @@ function cmdStart(actorId, args) {
   }
 }
 
+function cmdStartHere(actorId, args) {
+  if (actorId === 0) {
+    outPrint(0, "[ReZE Lasers] reze_laser_here must be run by an in-game admin.");
+    return;
+  }
+  if (!admin.isAdmin(actorId)) {
+    outPrint(actorId, "[ReZE Lasers] You do not have access to this command.");
+    return;
+  }
+  // Accept both argument orders: `reze_laser_here 18 cataclysm` and
+  // `reze_laser_here cataclysm 18`; a literal "here" token is ignored.
+  let intensityArg = "normal";
+  let durArg = NaN;
+  for (const raw of args) {
+    const a = String(raw || "").toLowerCase();
+    if (a === "here") continue;
+    if (a === "cataclysm" || a === "normal") {
+      intensityArg = a;
+    } else if (a !== "" && Number.isFinite(Number(a))) {
+      durArg = Number(a);
+    }
+  }
+  const ok = startGauntletAtPlayer(actorId, {
+    intensity: intensityArg === "cataclysm" ? "cataclysm" : "normal",
+    durationSec: Number.isFinite(durArg) ? durArg : undefined,
+  });
+  if (ok) {
+    const msg = `[ReZE Lasers] Gauntlet started here (${intensityArg === "cataclysm" ? "cataclysm" : "normal"}) at your position.`;
+    outPrint(actorId, msg);
+    reze.hud.chat(0, `^4[ReZE]^1 Admin started the ^3LASER GAUNTLET^1 at their position!`);
+  } else {
+    outPrint(
+      actorId,
+      "[ReZE Lasers] Could not start here (disabled, native lasers API missing, already active, or you are not connected)."
+    );
+  }
+}
+
 function cmdStop(actorId) {
   if (actorId > 0 && !admin.isAdmin(actorId)) {
     outPrint(actorId, "[ReZE Lasers] You do not have access to this command.");
@@ -836,6 +900,8 @@ function handleChatLasers(id, args) {
   if (admin.isAdmin(id)) {
     if (sub === "start" || sub === "cataclysm" || sub === "normal") {
       cmdStart(id, sub === "start" ? args.slice(1) : [sub, ...args.slice(1)]);
+    } else if (sub === "here") {
+      cmdStartHere(id, args.slice(1));
     } else if (sub === "stop") {
       cmdStop(id);
     } else {
@@ -880,6 +946,7 @@ export function initLasers() {
   reze.registerCommand("reze_laser_start", (args) => cmdStart(0, args));
   reze.registerCommand("reze_laser_stop", () => cmdStop(0));
   reze.registerCommand("reze_laser_status", () => printStatus(0));
+  reze.registerCommand("reze_laser_here", () => cmdStartHere(0, []));
 
   // In-game client commands + /lasers chat
   reze.on("client_command", (ev) => {
@@ -900,6 +967,11 @@ export function initLasers() {
     if (cmd === "reze_laser_status") {
       ev.cancel();
       printStatus(p.id);
+      return;
+    }
+    if (cmd === "reze_laser_here") {
+      ev.cancel();
+      cmdStartHere(p.id, tokenizeArgs(ev.args));
       return;
     }
 

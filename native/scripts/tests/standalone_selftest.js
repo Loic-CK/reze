@@ -22,6 +22,7 @@ import * as items from "../addons/items.js";
 import * as stagehud from "../modules/stagehud.js";
 import * as lasers from "../addons/lasers.js";
 import * as escalation from "../addons/escalation.js";
+import * as radarPings from "../addons/radar_pings.js";
 
 const CSW_HEGRENADE = 4;
 const CSW_FLASHBANG = 25;
@@ -1413,6 +1414,63 @@ function runStandaloneSuite() {
         escalation.setEscalationStage(1, "selftest_restore");
         reze.lighting.reset();
       }
+    })
+  );
+
+  record(
+    runSync("radar_protocol_api", () => {
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot");
+      assert(reze.radar && typeof reze.radar.hostagePos === "function", "reze.radar.hostagePos missing");
+      assert(typeof reze.radar.hostageKill === "function", "reze.radar.hostageKill missing");
+      assert(typeof reze.radar.hostageAlert === "function", "reze.radar.hostageAlert missing");
+      assert(typeof reze.radar.bombDrop === "function", "reze.radar.bombDrop missing");
+      assert(typeof reze.radar.bombPickup === "function", "reze.radar.bombPickup missing");
+      reze.radar.hostagePos(hb.id, 1, hb.origin, 1);
+      reze.radar.hostageKill(hb.id, 1);
+      reze.radar.hostageAlert(hb.id, 10, hb.origin);
+      reze.radar.bombDrop(hb.id, hb.origin, false);
+      reze.radar.bombPickup(hb.id);
+      return `radar protocol ok (bot=${hb.id})`;
+    })
+  );
+
+  record(
+    runSync("radar_pings_create_and_clear", () => {
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot");
+      radarPings.clearPings();
+      const ping = radarPings.createPing(hb.id, "flank", hb.origin);
+      assert(ping && ping.kind === "flank" && ping.ownerId === hb.id, "createPing returned invalid ping");
+      assert(radarPings.getActivePings().length === 1, `activePings=${radarPings.getActivePings().length} != 1`);
+      const wasOn = radarPings.isPlayerRadarEnabled(hb.id);
+      assert(radarPings.togglePlayerRadar(hb.id) === !wasOn, "togglePlayerRadar did not flip");
+      assert(radarPings.togglePlayerRadar(hb.id) === wasOn, "togglePlayerRadar did not restore");
+      radarPings.clearPings();
+      assert(radarPings.getActivePings().length === 0, "clearPings did not empty activePings");
+      return `ping#${ping.id} slot=${ping.slotId} toggle ok`;
+    })
+  );
+
+  record(
+    runSync("radar_blood_scent_target", () => {
+      const target = radarPings.findBloodScentTarget();
+      assert(target && target.id >= 1 && target.origin, "findBloodScentTarget returned null/invalid");
+      return `target=${target.name}(${target.id}) dist=${Math.round(target.isolationDist)}u`;
+    })
+  );
+
+  record(
+    runSync("laser_gauntlet_start_here_at_player", () => {
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot");
+      const ok = lasers.startGauntletAtPlayer(hb.id, { durationSec: 5, intensity: "normal" });
+      assert(ok === true, "startGauntletAtPlayer returned false");
+      assert(lasers.isGauntletActive() === true, "gauntlet not active after startGauntletAtPlayer");
+      lasers.stopGauntlet(false);
+      assert(lasers.isGauntletActive() === false, "gauntlet still active after stopGauntlet");
+      assert(reze.lasers.count() === 0, `reze.lasers.count()=${reze.lasers.count()} != 0`);
+      return `startGauntletAtPlayer(bot=${hb.id}) ok`;
     })
   );
 

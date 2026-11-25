@@ -623,6 +623,35 @@ declare module "reze" {
     deathMessage(killer: number, victim: number, headshot: boolean, weaponName: string): void;
   };
 
+  /**
+   * CS 1.6 radar protocol bindings. All messages are sent unreliable
+   * (MSG_BROADCAST / MSG_ONE_UNRELIABLE); bots and HLTV are skipped
+   * automatically. `target` is a 1-based player slot, `0` = broadcast.
+   *
+   * Stock CS 1.6 team semantics:
+   * - CT clients render `HostagePos` / `HostageK` hostage markers.
+   * - Terrorist clients render `BombDrop` / `BombPickup` bomb markers.
+   * A message sent to the "wrong" team is simply ignored by that client.
+   */
+  export const radar: {
+    /**
+     * CT radar hostage marker: `flag = 1` adds/updates the marker at `origin`,
+     * `flag = 0` removes it. `slotId` is clamped to 1..20 by the native layer.
+     */
+    hostagePos(target: number, slotId: number, origin: Vec3, flag?: number): void;
+    /** CT radar: remove the hostage marker for `slotId` (hostage killed or rescued). */
+    hostageKill(target: number, slotId: number): void;
+    /** CT radar convenience: flash a hostage marker at `origin`, then immediately clear it. */
+    hostageAlert(target: number, slotId: number, origin: Vec3): void;
+    /**
+     * T radar bomb marker at `origin`; `planted = true` renders the planted-bomb
+     * icon, `false` the dropped-bomb icon.
+     */
+    bombDrop(target: number, origin: Vec3, planted?: boolean): void;
+    /** T radar: remove the bomb marker (bomb picked up, defused or exploded). Empty payload. */
+    bombPickup(target: number): void;
+  };
+
   export const sound: {
     emit(ent: number, recipient: number, channel: number, sample: string, vol?: number, attn?: number, flags?: number, pitch?: number): boolean;
     /** World-anchored sound emitted at an origin (no entity), heard by clients in range. */

@@ -513,6 +513,14 @@ void SendScreenFade(int target, const ScreenFadeParams& params);
 void SendStatusText(int target, int line, const char* text);
 void SendDeathMessage(int killer, int victim, bool headshot, const char* weaponName);
 
+// --- CS 1.6 Radar Protocol (unreliable UserMsgs; bots/HLTV skipped) ---
+// CT clients render HostagePos/HostageK hostage markers, T clients render
+// BombDrop/BombPickup bomb markers. `target` 0 = broadcast to all humans.
+void SendRadarHostagePos(int target, int flag, int slotId, const Vec3& origin);
+void SendRadarHostageKill(int target, int slotId);
+void SendRadarBombDrop(int target, const Vec3& origin, bool planted = false);
+void SendRadarBombPickup(int target);
+
 // --- Lighting Styles & ScreenShake ---
 void SetLightStyle(int style, const char* pattern);
 void SetPlayerLightStyle(int playerId, int style, const char* pattern);
