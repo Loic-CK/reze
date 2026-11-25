@@ -548,6 +548,10 @@ void SendBeamCylinder(const Vec3& origin, float radius, int spriteIndex, int sta
 void SendBeamFollow(int ent, int spriteIndex, int lifeTenths, int width, ColorRgb color, int brightness);
 void SendBeamPoints(const Vec3& start, const Vec3& end, int spriteIndex, int lifeTenths, int width,
                     int noise, ColorRgb color, int brightness, int speed);
+// Per-player private TE_BEAMPOINTS: `target` 0 = broadcast, otherwise the
+// beam is sent MSG_ONE_UNRELIABLE to that single player (bots/HLTV skipped).
+void SendBeamPointsTo(int target, const Vec3& start, const Vec3& end, int spriteIndex,
+                      int lifeTenths, int width, int noise, ColorRgb color, int brightness, int speed);
 // TE_BEAMENTS between two entities: the beam tracks the entities every client
 // frame, giving smooth 100+ FPS motion when the anchors move (MOVETYPE_NOCLIP).
 void SendBeamEnts(int startEnt, int endEnt, int spriteIndex, int lifeTenths, int width,

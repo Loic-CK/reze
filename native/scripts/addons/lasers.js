@@ -25,7 +25,18 @@
  * `reze_laser_status` (server console + in-game admins), `reze_laser_here
  * [normal|cataclysm] [seconds]` (in-game admins only; arena is placed 220u
  * ahead of the admin, beams sweep back toward them) and chat `/lasers`
- * (admins: start/here/stop/status; everyone else: status).
+ * (admins: start/here/stop/status/edit; everyone else: status).
+ *
+ * Zone Studio (`modules/zone_editor.js`, adapter `"laser"`): admins fly in
+ * edit mode (`/lasers edit`), place a corridor with two points (emitter + end)
+ * and nudge/save zones persisted per map under the `laser_zones` storage
+ * namespace. Saved zones load with precedence
+ * `zoneEditor.loadZones("laser")` -> `lasers.zones` config -> `lasers.arena`
+ * config -> none (calibrateArena fallback). Zones with trigger
+ * `proximity_box` get a spawned trigger box; `bsp_trigger` zones fire when a
+ * matching BSP targetname is touched/used; `final_hold` is the default zone
+ * picked by `startGauntlet()`. Preview test beams are non-lethal
+ * (`tag: "editor_preview"`).
  */
 
 import * as reze from "reze";
@@ -36,6 +47,7 @@ import * as director from "../modules/director.js";
 import * as econ from "../modules/economy.js";
 import * as hud from "../modules/hud.js";
 import * as admin from "../modules/admin.js";
+import * as zoneEditor from "../modules/zone_editor.js";
 
 // ============================================================================
 // Constants & Assets
@@ -62,6 +74,18 @@ const CATACLYSM_CYCLE = ["LOW", "HIGH", "DIAGONAL", "DOUBLE_STAGGER"];
 const MIN_HALF_WIDTH = 140;
 const MAX_HALF_WIDTH = 480;
 const PROBE_DISTANCE = 480;
+
+// Zone Studio corridor schema (saved zones use wider clamps than the
+// auto-calibrated arena): halfWidth [80,640], sweepDistance [160,1200],
+// durationSec [3,35], triggerDelaySec [0,30].
+const TRIGGER_MODES = ["final_hold", "bsp_trigger", "proximity_box", "manual"];
+const ZONE_MIN_HALF_WIDTH = 80;
+const ZONE_MAX_HALF_WIDTH = 640;
+const ZONE_MIN_SWEEP = 160;
+const ZONE_MAX_SWEEP = 1200;
+const ZONE_MIN_DURATION = 3;
+const ZONE_MAX_DURATION = 35;
+const ZONE_MAX_TRIGGER_DELAY = 30;
 
 let initialized = false;
 let sprLaser = 0;
@@ -94,6 +118,15 @@ const playerStats = new Map(); // playerId -> { dodged, hits }
 const waveHitBy = new Map(); // waveIdx -> Set(playerId) hit by this wave's lasers
 const laserWave = new Map(); // laserId -> waveIdx
 const activeTimers = new Set(); // reze.setTimeout IDs, all cancelled by stopGauntlet()
+
+// ============================================================================
+// Saved Zone State (Zone Studio "laser" adapter — multi-zone corridors)
+// ============================================================================
+
+let mapZones = []; // normalized laser zones for the current map
+const firedZoneIds = new Set(); // zone ids already fired this round
+const zoneTriggerBoxes = new Map(); // proximity trigger entity id -> zone id
+const pendingTriggerTimers = new Set(); // reze.setTimeout IDs for delayed zone fires
 
 // ============================================================================
 // Helpers
@@ -327,11 +360,17 @@ export function calibrateArena(hintOrigin = null, overrides = null) {
   if (!forward) forward = { x: 1, y: 0, z: 0 };
   const right = { x: -forward.y, y: forward.x, z: 0 };
 
-  // Lateral wall probing up to 480u at floorZ + 40
+  // Lateral wall probing up to 480u at floorZ + 40. Overrides (e.g. a saved
+  // zone passed as `arena`) may use the wider zone clamps [80,640].
+  const ovHasHalfWidth = ov.halfWidth !== undefined || ov.half_width !== undefined;
   const hwOverride = numOrUndef(ov.halfWidth, ov.half_width, arenaCfg.halfWidth, arenaCfg.half_width);
   let halfWidth;
   if (hwOverride !== undefined) {
-    halfWidth = clamp(hwOverride, MIN_HALF_WIDTH, MAX_HALF_WIDTH);
+    halfWidth = clamp(
+      hwOverride,
+      ovHasHalfWidth ? ZONE_MIN_HALF_WIDTH : MIN_HALF_WIDTH,
+      ovHasHalfWidth ? ZONE_MAX_HALF_WIDTH : MAX_HALF_WIDTH
+    );
   } else {
     const probeFrom = { x: ax, y: ay, z: floorZ + 40 };
     const trLeft = reze.entities.traceLine(
@@ -353,14 +392,25 @@ export function calibrateArena(hintOrigin = null, overrides = null) {
     halfWidth = Math.max(MIN_HALF_WIDTH, Math.min(MAX_HALF_WIDTH, Math.min(leftDist, rightDist) - 16));
   }
 
+  // Overrides (e.g. a saved zone) may use the wider zone clamp [160,1200].
+  const ovHasSweep = ov.sweepDistance !== undefined || ov.sweep_distance !== undefined;
   const sdRaw = numOrUndef(ov.sweepDistance, ov.sweep_distance, arenaCfg.sweepDistance, arenaCfg.sweep_distance, 560);
-  const sweepDistance = clamp(sdRaw === undefined ? 560 : sdRaw, 320, 960);
+  const sweepDistance = clamp(
+    sdRaw === undefined ? 560 : sdRaw,
+    ovHasSweep ? ZONE_MIN_SWEEP : 320,
+    ovHasSweep ? ZONE_MAX_SWEEP : 960
+  );
 
-  const emitterOrigin = {
-    x: ax - forward.x * (sweepDistance * 0.45),
-    y: ay - forward.y * (sweepDistance * 0.45),
-    z: floorZ + 40,
-  };
+  // A valid override emitterOrigin (saved zone) is kept as-is; otherwise the
+  // emitter sits 45% of the sweep behind the anchor.
+  const emitterOverride = toVec3(ov.emitterOrigin) || toVec3(ov.emitter_origin);
+  const emitterOrigin = emitterOverride
+    ? { x: emitterOverride.x, y: emitterOverride.y, z: emitterOverride.z }
+    : {
+        x: ax - forward.x * (sweepDistance * 0.45),
+        y: ay - forward.y * (sweepDistance * 0.45),
+        z: floorZ + 40,
+      };
 
   return {
     origin: { x: ax, y: ay, z: az },
@@ -371,6 +421,266 @@ export function calibrateArena(hintOrigin = null, overrides = null) {
     sweepDistance,
     emitterOrigin,
   };
+}
+
+// ============================================================================
+// Saved Zones (Zone Studio "laser" adapter schema + persistence)
+// ============================================================================
+
+/**
+ * Normalizes a raw zone record into the frozen laser zone schema:
+ * { id, label, origin, floorZ, forward, right, halfWidth [80,640],
+ *   sweepDistance [160,1200], emitterOrigin (z = floorZ + 40), trigger,
+ *   bspTargetname, triggerDelaySec [0,30], intensity, durationSec [3,35] }.
+ */
+export function normalizeLaserZone(raw, idx = 0) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const i = Number.isFinite(Number(idx)) ? Math.max(0, Math.floor(Number(idx))) : 0;
+
+  const forward = toForwardVec(r.forward) || { x: 1, y: 0, z: 0 };
+  const right = { x: -forward.y, y: forward.x, z: 0 };
+  const halfWidth = clamp(numOrUndef(r.halfWidth, r.half_width, 240) ?? 240, ZONE_MIN_HALF_WIDTH, ZONE_MAX_HALF_WIDTH);
+  const sweepDistance = clamp(
+    numOrUndef(r.sweepDistance, r.sweep_distance, 420) ?? 420,
+    ZONE_MIN_SWEEP,
+    ZONE_MAX_SWEEP
+  );
+
+  const emitterRaw = toVec3(r.emitterOrigin) || toVec3(r.emitter_origin);
+  let floorZ = numOrUndef(r.floorZ, r.floor_z);
+  if (floorZ === undefined) {
+    floorZ = emitterRaw ? emitterRaw.z - 40 : 0;
+  }
+  const emitterOrigin = {
+    x: emitterRaw ? emitterRaw.x : 0,
+    y: emitterRaw ? emitterRaw.y : 0,
+    z: floorZ + 40,
+  };
+
+  let origin = toVec3(r.origin);
+  if (!origin) {
+    // Corridor mid-point derived from the emitter: emitter + forward * sweep/2
+    origin = {
+      x: emitterOrigin.x + forward.x * (sweepDistance * 0.5),
+      y: emitterOrigin.y + forward.y * (sweepDistance * 0.5),
+      z: floorZ + 36,
+    };
+  }
+
+  const trigger = TRIGGER_MODES.includes(r.trigger) ? r.trigger : i === 0 ? "final_hold" : "bsp_trigger";
+
+  return {
+    id: typeof r.id === "string" && r.id ? r.id : "zone_" + (i + 1),
+    label: typeof r.label === "string" && r.label ? r.label : i === 0 ? "Final Hold" : "Zone " + (i + 1),
+    origin,
+    floorZ,
+    forward,
+    right,
+    halfWidth,
+    sweepDistance,
+    emitterOrigin,
+    trigger,
+    bspTargetname: String(r.bspTargetname ?? r.bsp_targetname ?? ""),
+    triggerDelaySec: clamp(numOrUndef(r.triggerDelaySec, r.trigger_delay_sec, 0) ?? 0, 0, ZONE_MAX_TRIGGER_DELAY),
+    intensity: r.intensity === "cataclysm" ? "cataclysm" : "normal",
+    durationSec: clamp(numOrUndef(r.durationSec, r.duration, 18) ?? 18, ZONE_MIN_DURATION, ZONE_MAX_DURATION),
+  };
+}
+
+/**
+ * Builds a full laser zone from two editor points (emitter -> end).
+ * Probes the floor below the end point and the lateral walls around the
+ * corridor mid-point; supports optional yaw snapping (45/90 deg).
+ */
+export function createLaserZoneFromTwoPoints(emitterPos, endPos, opts = {}) {
+  const ep = toVec3(emitterPos) || { x: 0, y: 0, z: 0 };
+  const en = toVec3(endPos) || ep;
+  const o = opts && typeof opts === "object" ? opts : {};
+  const existingCount = Number.isFinite(Number(o.existingCount))
+    ? Math.max(0, Math.floor(Number(o.existingCount)))
+    : mapZones.length;
+
+  const dx = en.x - ep.x;
+  const dy = en.y - ep.y;
+  const dist = Math.hypot(dx, dy);
+  let forward;
+  let sweepDistance;
+  if (dist < 32) {
+    forward = { x: 1, y: 0, z: 0 };
+    sweepDistance = 420;
+  } else {
+    forward = { x: dx / dist, y: dy / dist, z: 0 };
+    sweepDistance = clamp(dist, ZONE_MIN_SWEEP, ZONE_MAX_SWEEP);
+  }
+  if (o.snapYawDeg === 45 || o.snapYawDeg === 90) {
+    const step = (o.snapYawDeg * Math.PI) / 180;
+    const snapped = Math.round(Math.atan2(dy, dx) / step) * step;
+    forward = { x: Math.cos(snapped), y: Math.sin(snapped), z: 0 };
+  }
+  const right = { x: -forward.y, y: forward.x, z: 0 };
+
+  // Floor probe: trace down from the end point
+  const trFloor = reze.entities.traceLine(
+    { x: en.x, y: en.y, z: en.z + 48 },
+    { x: en.x, y: en.y, z: en.z - 512 },
+    0,
+    true
+  );
+  const floorZ =
+    trFloor && !trFloor.allSolid && trFloor.fraction < 1.0 ? trFloor.endPos.z : Math.min(ep.z, en.z) - 36;
+
+  // Lateral wall probes around the corridor mid-point at floorZ + 40
+  const mid = {
+    x: ep.x + forward.x * (sweepDistance * 0.5),
+    y: ep.y + forward.y * (sweepDistance * 0.5),
+    z: floorZ + 40,
+  };
+  const trLeft = reze.entities.traceLine(
+    mid,
+    { x: mid.x - right.x * 480, y: mid.y - right.y * 480, z: floorZ + 40 },
+    0,
+    true
+  );
+  const trRight = reze.entities.traceLine(
+    mid,
+    { x: mid.x + right.x * 480, y: mid.y + right.y * 480, z: floorZ + 40 },
+    0,
+    true
+  );
+  const leftDist = trLeft && !trLeft.allSolid && trLeft.fraction < 1.0 ? trLeft.fraction * 480 : 480;
+  const rightDist = trRight && !trRight.allSolid && trRight.fraction < 1.0 ? trRight.fraction * 480 : 480;
+  const halfWidth = clamp(Math.min(leftDist, rightDist) - 16, 120, 480);
+
+  return {
+    id: "zone_" + (existingCount + 1),
+    label: existingCount === 0 ? "Final Hold" : "Zone " + (existingCount + 1),
+    origin: { x: mid.x, y: mid.y, z: floorZ + 36 },
+    floorZ,
+    forward,
+    right,
+    halfWidth,
+    sweepDistance,
+    emitterOrigin: { x: ep.x, y: ep.y, z: floorZ + 40 },
+    trigger: existingCount === 0 ? "final_hold" : "bsp_trigger",
+    bspTargetname: "",
+    triggerDelaySec: 0,
+    intensity: "normal",
+    durationSec: 18,
+  };
+}
+
+export function getMapZones() {
+  return mapZones.slice();
+}
+
+export function getZoneById(zoneId) {
+  return mapZones.find((z) => z.id === zoneId) || null;
+}
+
+export function exportMapZonesJson() {
+  return JSON.stringify({ lasers: { zones: mapZones } }, null, 2);
+}
+
+/**
+ * Precedence chain: saved Zone Studio zones -> `lasers.zones` config array ->
+ * `lasers.arena` config (single final_hold zone) -> [] (the calibrateArena()
+ * fallback stays active on unconfigured maps). Rebuilds trigger boxes.
+ */
+export function reloadMapZones() {
+  let zones = [];
+  try {
+    const saved = zoneEditor.loadZones("laser");
+    if (Array.isArray(saved) && saved.length > 0) {
+      zones = saved.map((z, i) => normalizeLaserZone(z, i));
+    }
+  } catch (err) {
+    zones = [];
+  }
+  if (zones.length === 0) {
+    const cfgZones = cfg.get("lasers.zones", null);
+    if (Array.isArray(cfgZones) && cfgZones.length > 0) {
+      zones = cfgZones.map((z, i) => normalizeLaserZone(z, i));
+    } else {
+      const arenaCfg = cfg.get("lasers.arena", null);
+      if (arenaCfg && typeof arenaCfg === "object") {
+        zones = [normalizeLaserZone({ ...arenaCfg, trigger: arenaCfg.trigger || "final_hold" }, 0)];
+      }
+    }
+  }
+  mapZones = zones;
+  rebuildZoneTriggers();
+  return mapZones;
+}
+
+// ============================================================================
+// Multi-Zone Runtime Triggers
+// ============================================================================
+
+function findBspTriggerZone(targetname) {
+  const tn = String(targetname || "").toLowerCase();
+  if (!tn) return null;
+  return (
+    mapZones.find(
+      (z) => z.trigger === "bsp_trigger" && String(z.bspTargetname || "").toLowerCase() === tn
+    ) || null
+  );
+}
+
+function clearZoneTriggers() {
+  for (const tid of pendingTriggerTimers) {
+    reze.clearTimer(tid);
+  }
+  pendingTriggerTimers.clear();
+  for (const entId of zoneTriggerBoxes.keys()) {
+    const ent = reze.entities.byId(entId);
+    if (ent && ent.valid) ent.remove();
+  }
+  zoneTriggerBoxes.clear();
+}
+
+// Spawns a trigger box per proximity_box zone covering the 4 corridor corners
+// (emitterOrigin ± right*halfWidth, emitterOrigin + forward*sweepDistance ±
+// right*halfWidth), from floorZ - 8 up to floorZ + 96.
+function rebuildZoneTriggers() {
+  clearZoneTriggers();
+  for (const z of mapZones) {
+    if (z.trigger !== "proximity_box") continue;
+    const e = z.emitterOrigin;
+    const f = z.forward;
+    const r = z.right;
+    const hw = z.halfWidth;
+    const sd = z.sweepDistance;
+    const xs = [
+      e.x - r.x * hw,
+      e.x + r.x * hw,
+      e.x + f.x * sd - r.x * hw,
+      e.x + f.x * sd + r.x * hw,
+    ];
+    const ys = [
+      e.y - r.y * hw,
+      e.y + r.y * hw,
+      e.y + f.y * sd - r.y * hw,
+      e.y + f.y * sd + r.y * hw,
+    ];
+    const mins = { x: Math.min(...xs), y: Math.min(...ys), z: z.floorZ - 8 };
+    const maxs = { x: Math.max(...xs), y: Math.max(...ys), z: z.floorZ + 96 };
+    const ent = reze.entities.createTriggerBox(mins, maxs, "reze_laser_zone_" + z.id);
+    if (ent && ent.id) {
+      zoneTriggerBoxes.set(ent.id, z.id);
+    }
+  }
+}
+
+// Fires a zone's gauntlet once per round after its trigger delay.
+function scheduleZoneFire(z) {
+  if (!z || firedZoneIds.has(z.id)) return;
+  firedZoneIds.add(z.id);
+  const delayMs = Math.max(0, numOrUndef(z.triggerDelaySec, 0) || 0) * 1000;
+  const tid = reze.setTimeout(() => {
+    pendingTriggerTimers.delete(tid);
+    startGauntlet({ zoneId: z.id, intensity: z.intensity, durationSec: z.durationSec });
+  }, delayMs);
+  pendingTriggerTimers.add(tid);
 }
 
 // ============================================================================
@@ -625,17 +935,36 @@ export function startGauntlet(opts = {}) {
   if (gauntletActive) return false;
 
   const o = opts && typeof opts === "object" ? opts : {};
-  intensity = o.intensity === "cataclysm" ? "cataclysm" : "normal";
+
+  // Multi-zone resolution: without an explicit origin/arena, anchor the
+  // gauntlet on a saved zone (explicit zoneId, else first final_hold, else
+  // first zone) and inherit its intensity/duration as defaults.
+  let zone = null;
+  if (!o.origin && !o.arena) {
+    zone = o.zoneId
+      ? getZoneById(o.zoneId)
+      : mapZones.find((x) => x.trigger === "final_hold") || mapZones[0] || null;
+  }
+  const originArg = o.origin ?? (zone ? zone.origin : null);
+  const arenaArg = o.arena ?? (zone ? zone : null);
+
+  intensity = (o.intensity || (zone ? zone.intensity : "") || "normal") === "cataclysm" ? "cataclysm" : "normal";
 
   const cfgKey = intensity === "cataclysm" ? "lasers.duration_cataclysm" : "lasers.duration_normal";
   const defDur = intensity === "cataclysm" ? 22.0 : 18.0;
-  const rawDur = numOrUndef(o.durationSec, o.duration, cfg.get(cfgKey, defDur), defDur);
+  const rawDur = numOrUndef(
+    o.durationSec,
+    o.duration,
+    zone ? zone.durationSec : undefined,
+    cfg.get(cfgKey, defDur),
+    defDur
+  );
   durationSec = o.manual === true ? clamp(rawDur, 3, 35) : clamp(rawDur, 15, 25);
 
   const rawTele = numOrUndef(o.telegraphSec, cfg.get("lasers.telegraph_seconds", 0.75), 0.75);
   telegraphSec = Math.max(0.25, rawTele);
 
-  arena = calibrateArena(o.origin ?? null, o.arena ?? null);
+  arena = calibrateArena(originArg, arenaArg);
 
   gauntletActive = true;
   gauntletLabel = intensity === "cataclysm" ? "CATACLYSM GAUNTLET" : "FINAL-HOLD GAUNTLET";
@@ -750,10 +1079,318 @@ function awardDodgers() {
 }
 
 // ============================================================================
+// Zone Studio Editor Support (private wireframe, nudge, non-lethal preview)
+// ============================================================================
+
+/**
+ * Private per-player 3D wireframe of a laser corridor via
+ * `reze.fx.beamPointsTo` (TE_BEAM sent only to `playerId`). Floor rectangle
+ * in green, bright yellow emitter bar, white forward arrow + wings; the
+ * selected zone additionally shows the LOW (cyan) and HIGH double (orange-red)
+ * ghost rails used by the live gauntlet.
+ */
+export function renderLaserZoneWireframe(playerId, zone, sprBeam, selected) {
+  if (!zone || !reze.fx || typeof reze.fx.beamPointsTo !== "function") return;
+  const spr = sprBeam || sprLaser;
+  if (!spr) return;
+
+  const e = zone.emitterOrigin;
+  const f = zone.forward;
+  const r = zone.right;
+  const hw = zone.halfWidth;
+  const sd = zone.sweepDistance;
+  const fz = zone.floorZ;
+  const bright = selected ? 235 : 130;
+
+  const beam = (a, b, color, width) => {
+    reze.fx.beamPointsTo?.(playerId, a, b, spr, 3, width, color, bright, 0, 0);
+  };
+
+  // Floor corners at floorZ + 4
+  const eL = { x: e.x - r.x * hw, y: e.y - r.y * hw, z: fz + 4 };
+  const eR = { x: e.x + r.x * hw, y: e.y + r.y * hw, z: fz + 4 };
+  const dL = { x: e.x + f.x * sd - r.x * hw, y: e.y + f.y * sd - r.y * hw, z: fz + 4 };
+  const dR = { x: e.x + f.x * sd + r.x * hw, y: e.y + f.y * sd + r.y * hw, z: fz + 4 };
+  const floorColor = selected ? { r: 40, g: 255, b: 90 } : { r: 40, g: 140, b: 70 };
+  beam(eL, eR, floorColor, 3);
+  beam(eR, dR, floorColor, 3);
+  beam(dR, dL, floorColor, 3);
+  beam(dL, eL, floorColor, 3);
+
+  // Bright emitter bar at floorZ + 40
+  const eBL = { x: eL.x, y: eL.y, z: fz + 40 };
+  const eBR = { x: eR.x, y: eR.y, z: fz + 40 };
+  beam(eBL, eBR, { r: 255, g: 220, b: 40 }, 6);
+
+  // White forward arrow + wings
+  const midE = { x: (eBL.x + eBR.x) / 2, y: (eBL.y + eBR.y) / 2, z: fz + 40 };
+  const midD = { x: e.x + f.x * sd, y: e.y + f.y * sd, z: fz + 40 };
+  const white = { r: 255, g: 255, b: 255 };
+  beam(midE, midD, white, 3);
+  const wingLen = Math.min(48, sd * 0.2);
+  const wingL = {
+    x: midD.x - f.x * wingLen - r.x * wingLen * 0.7,
+    y: midD.y - f.y * wingLen - r.y * wingLen * 0.7,
+    z: fz + 40,
+  };
+  const wingR = {
+    x: midD.x - f.x * wingLen + r.x * wingLen * 0.7,
+    y: midD.y - f.y * wingLen + r.y * wingLen * 0.7,
+    z: fz + 40,
+  };
+  beam(midD, wingL, white, 3);
+  beam(midD, wingR, white, 3);
+
+  if (selected) {
+    // Cyan LOW ghost rail at floorZ + 20
+    const cyan = { r: 0, g: 235, b: 255 };
+    const low = [eL, eR, dR, dL].map((c) => ({ x: c.x, y: c.y, z: fz + 20 }));
+    for (let i = 0; i < 4; i++) beam(low[i], low[(i + 1) % 4], cyan, 2);
+    // Orange-red HIGH double ghost rails at floorZ + 52 and floorZ + 66
+    const highColor = { r: 255, g: 75, b: 25 };
+    for (const h of [fz + 52, fz + 66]) {
+      const hi = [eL, eR, dR, dL].map((c) => ({ x: c.x, y: c.y, z: h }));
+      for (let i = 0; i < 4; i++) beam(hi[i], hi[(i + 1) % 4], highColor, 2);
+    }
+  }
+}
+
+function getZoneSummaryLines(z) {
+  if (!z) return [];
+  const lines = [
+    `${z.label} [${z.id}] trigger=${z.trigger}` +
+      (z.trigger === "bsp_trigger" ? ` target='${z.bspTargetname}'` : "") +
+      ` delay=${z.triggerDelaySec}s`,
+    `corridor: halfWidth=${Math.round(z.halfWidth)} sweep=${Math.round(z.sweepDistance)} floorZ=${Math.round(z.floorZ)}`,
+    `gauntlet: intensity=${z.intensity} duration=${z.durationSec}s`,
+  ];
+  return lines;
+}
+
+/**
+ * Nudges one zone field; returns the updated zone (or null for unknown
+ * fields). Supported: halfWidth, sweepDistance, floorZ, flip, snapYaw,
+ * reprobe, durationSec, triggerDelaySec, intensity, trigger, bspTargetname.
+ */
+export function nudgeLaserZone(zone, field, delta) {
+  if (!zone) return null;
+  const z = zone;
+  const d = Number(delta);
+  let recomputeOrigin = false;
+  switch (String(field)) {
+    case "halfWidth":
+      z.halfWidth = clamp((z.halfWidth || 240) + (Number.isFinite(d) ? d : 0), ZONE_MIN_HALF_WIDTH, ZONE_MAX_HALF_WIDTH);
+      break;
+    case "sweepDistance":
+      z.sweepDistance = clamp(
+        (z.sweepDistance || 420) + (Number.isFinite(d) ? d : 0),
+        ZONE_MIN_SWEEP,
+        ZONE_MAX_SWEEP
+      );
+      recomputeOrigin = true;
+      break;
+    case "floorZ": {
+      const dz = Number.isFinite(d) ? d : 0;
+      z.floorZ = (z.floorZ || 0) + dz;
+      if (z.origin) z.origin = { ...z.origin, z: z.floorZ + 36 };
+      if (z.emitterOrigin) z.emitterOrigin = { ...z.emitterOrigin, z: z.floorZ + 40 };
+      break;
+    }
+    case "flip": {
+      // Reverse the sweep direction but keep the exact same corridor box:
+      // move the emitter to the opposite end of the corridor.
+      const oldFwd = z.forward || { x: 1, y: 0, z: 0 };
+      z.forward = { x: -oldFwd.x, y: -oldFwd.y, z: 0 };
+      if (z.emitterOrigin) {
+        z.emitterOrigin = {
+          x: z.emitterOrigin.x + oldFwd.x * (z.sweepDistance || 0),
+          y: z.emitterOrigin.y + oldFwd.y * (z.sweepDistance || 0),
+          z: z.emitterOrigin.z,
+        };
+      }
+      recomputeOrigin = true;
+      break;
+    }
+    case "snapYaw": {
+      const deg = Number.isFinite(d) && d > 0 ? d : 45;
+      const step = (deg * Math.PI) / 180;
+      const snapped = Math.round(Math.atan2(z.forward.y, z.forward.x) / step) * step;
+      z.forward = { x: Math.cos(snapped), y: Math.sin(snapped), z: 0 };
+      recomputeOrigin = true;
+      break;
+    }
+    case "reprobe": {
+      const e = z.emitterOrigin || { x: z.origin.x, y: z.origin.y, z: (z.floorZ || 0) + 40 };
+      const trFloor = reze.entities.traceLine(
+        { x: e.x, y: e.y, z: e.z + 48 },
+        { x: e.x, y: e.y, z: e.z - 512 },
+        0,
+        true
+      );
+      if (trFloor && !trFloor.allSolid && trFloor.fraction < 1.0) {
+        z.floorZ = trFloor.endPos.z;
+        if (z.origin) z.origin = { ...z.origin, z: z.floorZ + 36 };
+        z.emitterOrigin = { x: e.x, y: e.y, z: z.floorZ + 40 };
+        const mid = {
+          x: e.x + z.forward.x * (z.sweepDistance * 0.5),
+          y: e.y + z.forward.y * (z.sweepDistance * 0.5),
+          z: z.floorZ + 40,
+        };
+        const r = { x: -z.forward.y, y: z.forward.x, z: 0 };
+        const trL = reze.entities.traceLine(
+          mid,
+          { x: mid.x - r.x * 480, y: mid.y - r.y * 480, z: z.floorZ + 40 },
+          0,
+          true
+        );
+        const trR = reze.entities.traceLine(
+          mid,
+          { x: mid.x + r.x * 480, y: mid.y + r.y * 480, z: z.floorZ + 40 },
+          0,
+          true
+        );
+        const lDist = trL && !trL.allSolid && trL.fraction < 1.0 ? trL.fraction * 480 : 480;
+        const rDist = trR && !trR.allSolid && trR.fraction < 1.0 ? trR.fraction * 480 : 480;
+        z.halfWidth = clamp(Math.min(lDist, rDist) - 16, ZONE_MIN_HALF_WIDTH, ZONE_MAX_HALF_WIDTH);
+      }
+      break;
+    }
+    case "durationSec":
+      z.durationSec = clamp(
+        (z.durationSec || 18) + (Number.isFinite(d) ? d : 0),
+        ZONE_MIN_DURATION,
+        ZONE_MAX_DURATION
+      );
+      break;
+    case "triggerDelaySec":
+      z.triggerDelaySec = clamp(
+        (z.triggerDelaySec || 0) + (Number.isFinite(d) ? d : 0),
+        0,
+        ZONE_MAX_TRIGGER_DELAY
+      );
+      break;
+    case "intensity":
+      z.intensity = z.intensity === "cataclysm" ? "normal" : "cataclysm";
+      break;
+    case "trigger": {
+      if (typeof delta === "string" && TRIGGER_MODES.includes(delta)) {
+        z.trigger = delta;
+      } else {
+        const cur = TRIGGER_MODES.indexOf(z.trigger);
+        const step = Number.isFinite(d) ? Math.round(d) : 1;
+        const ni = (((cur < 0 ? 0 : cur) + step) % TRIGGER_MODES.length + TRIGGER_MODES.length) % TRIGGER_MODES.length;
+        z.trigger = TRIGGER_MODES[ni];
+      }
+      break;
+    }
+    case "bspTargetname":
+      z.bspTargetname = String(delta ?? z.bspTargetname ?? "");
+      break;
+    default:
+      return null;
+  }
+  // Keep the derived right vector consistent with forward
+  if (z.forward) z.right = { x: -z.forward.y, y: z.forward.x, z: 0 };
+  // Re-anchor the corridor mid-point when the sweep geometry changed
+  if (recomputeOrigin && z.emitterOrigin && z.forward) {
+    z.origin = {
+      x: z.emitterOrigin.x + z.forward.x * (z.sweepDistance * 0.5),
+      y: z.emitterOrigin.y + z.forward.y * (z.sweepDistance * 0.5),
+      z: (z.floorZ || 0) + 36,
+    };
+  }
+  return z;
+}
+
+/**
+ * Non-lethal live test preview: fires one LOW beam immediately and one HIGH
+ * double-rail beam 1.1s later across the zone, both tagged "editor_preview"
+ * (handled without damage in onLaserHit). Calls onDone after ~2.4s.
+ */
+export function testLaserZone(playerId, zone, onDone) {
+  if (!zone || !hasLasersApi()) {
+    if (typeof onDone === "function") onDone();
+    return;
+  }
+  const z = zone;
+  const e = z.emitterOrigin;
+  const f = z.forward;
+  const r = z.right;
+  const hw = z.halfWidth;
+  const sd = z.sweepDistance;
+  const fz = z.floorZ;
+  const timers = new Set();
+
+  const spawnPreviewBeam = (height, color, width, coreW, doubleRail) => {
+    const speed = 340;
+    return reze.lasers.spawn({
+      startA: { x: e.x - r.x * hw, y: e.y - r.y * hw, z: height },
+      startB: { x: e.x + r.x * hw, y: e.y + r.y * hw, z: height },
+      velocity: { x: f.x * speed, y: f.y * speed, z: 0 },
+      durationSec: sd / speed + 0.15,
+      telegraphSec: 0.1,
+      radius: 6,
+      spriteIndex: sprPlasmaHalo || sprLaser,
+      width,
+      noise: 0,
+      color,
+      brightness: 245,
+      endcapModel: SPR_ENDCAP_GLOW,
+      endcapScale: 0.45,
+      coreSpriteIndex: sprLaser,
+      coreWidth: coreW,
+      crackleSpriteIndex: sprLightning,
+      crackleWidth: 9,
+      crackleNoise: 10,
+      shockwaveSpriteIndex: sprShockwave,
+      enableDlight: true,
+      dlightRadius: 20,
+      enableSparks: true,
+      doubleRailOffsetZ: doubleRail ? 14 : 0,
+      teamMask: 1,
+      hitCooldownSec: 0,
+      tag: "editor_preview",
+    });
+  };
+
+  if (playerId > 0) {
+    outPrint(playerId, `[ReZE Lasers] Test preview of zone '${z.label}' [${z.id}] — non-lethal!`);
+  }
+
+  spawnPreviewBeam(fz + 20, BEAM_DEFS.LOW.color, 30, 7, false);
+  const highId = reze.setTimeout(() => {
+    timers.delete(highId);
+    spawnPreviewBeam(fz + 52, BEAM_DEFS.HIGH.color, 28, 6, true);
+  }, 1100);
+  timers.add(highId);
+
+  const doneId = reze.setTimeout(() => {
+    timers.delete(doneId);
+    for (const tid of timers) reze.clearTimer(tid);
+    timers.clear();
+    if (typeof onDone === "function") onDone();
+  }, 2400);
+  timers.add(doneId);
+}
+
+// ============================================================================
 // laser_hit Event Handler (native reze.lasers event, merged concurrently)
 // ============================================================================
 
 function onLaserHit(ev) {
+  // Non-lethal editor preview beams: sparks + gentle yellow fade + chat note,
+  // WITHOUT damage or gauntlet stats.
+  if (ev && ev.tag === "editor_preview") {
+    const p = ev.player;
+    const hitPos = ev.hitPos || (p ? p.origin : null) || { x: 0, y: 0, z: 0 };
+    reze.fx.sparks(hitPos);
+    reze.sound.emitAt(hitPos, sndSpark, 0.6, 0.8, 0, 90);
+    if (p && p.connected && !p.bot && !p.hltv) {
+      p.screenFade({ duration: 0.2, hold: 0.05, flags: 0, r: 255, g: 220, b: 40, alpha: 60 });
+      p.chat(`^4[ReZE Editor]^1 Preview beam hit (${ev.ducking ? "crouching" : "standing"})!`);
+    }
+    return;
+  }
   if (!gauntletActive || !ev) return;
   const p = ev.player;
   if (!p || !p.connected || !p.alive) return;
@@ -950,6 +1587,14 @@ function handleChatLasers(id, args) {
       cmdStartHere(id, args.slice(1));
     } else if (sub === "stop") {
       cmdStop(id);
+    } else if (sub === "edit") {
+      const ok = zoneEditor.enterEditor(id, "laser");
+      outPrint(
+        id,
+        ok
+          ? "[ReZE Lasers] Zone editor opened — fly to place emitter, then end point."
+          : "[ReZE Lasers] Could not enter the zone editor."
+      );
     } else {
       printStatus(id);
     }
@@ -968,19 +1613,68 @@ export function initLasers() {
 
   precacheAssets();
 
+  // Zone Studio "laser" adapter: saved/triggered multi-zone corridors
+  zoneEditor.registerZoneType("laser", {
+    label: "Laser Gauntlet",
+    storageNamespace: "laser_zones",
+    createFromTwoPoints: createLaserZoneFromTwoPoints,
+    normalize: normalizeLaserZone,
+    renderWireframe: renderLaserZoneWireframe,
+    getSummaryLines: getZoneSummaryLines,
+    nudgeZone: nudgeLaserZone,
+    getTriggerModes: () => [...TRIGGER_MODES],
+    onTestZone: testLaserZone,
+    onZonesChanged: () => reloadMapZones(),
+    exportConfigObject: (zones) => ({ lasers: { zones } }),
+  });
+  reloadMapZones();
+
   reze.on("map_start", () => {
     precacheAssets();
+    reloadMapZones();
+  });
+  cfg.onReload(() => {
+    reloadMapZones();
   });
 
   // Clean stop on round end / map change / hot-reload (no rewards paid)
   core.on("round_end", () => {
     stopGauntlet(false);
+    firedZoneIds.clear();
+    clearZoneTriggers();
   });
   reze.on("map_end", () => {
     stopGauntlet(false);
+    firedZoneIds.clear();
+    clearZoneTriggers();
   });
   reze.on("before_reload", () => {
     stopGauntlet(false);
+    firedZoneIds.clear();
+    clearZoneTriggers();
+  });
+  core.on("round_start", () => {
+    firedZoneIds.clear();
+    rebuildZoneTriggers();
+  });
+
+  // Multi-zone runtime triggers: proximity boxes (entity_touch) and BSP
+  // trigger targetnames (entity_touch / entity_use) fire their zone's gauntlet
+  reze.on("entity_touch", (ev) => {
+    if (!ev || !ev.entity) return;
+    if (core.getState() !== core.State.ACTIVE) return;
+    const toucherId = ev.other;
+    const p = toucherId >= 1 && toucherId <= reze.server.maxPlayers ? reze.players.byId(toucherId) : null;
+    if (!p || !p.connected || !p.alive || !core.isHuman(p.id)) return;
+    const boxZoneId = zoneTriggerBoxes.get(ev.entity.id);
+    const z = boxZoneId ? getZoneById(boxZoneId) : findBspTriggerZone(ev.entity.targetname);
+    if (z) scheduleZoneFire(z);
+  });
+  reze.on("entity_use", (ev) => {
+    if (!ev || !ev.entity) return;
+    if (core.getState() !== core.State.ACTIVE) return;
+    const z = findBspTriggerZone(String(ev.entity.targetname || "").toLowerCase());
+    if (z) scheduleZoneFire(z);
   });
 
   // Native laser hit event (guarded: only meaningful once reze.lasers lands)

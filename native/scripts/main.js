@@ -23,6 +23,7 @@ import * as hud from "./modules/hud.js";
 import * as stagehud from "./modules/stagehud.js";
 import * as admin from "./modules/admin.js";
 import * as mapprofile from "./modules/mapprofile.js";
+import * as zoneEditor from "./modules/zone_editor.js";
 import * as rounds from "./addons/rounds.js";
 import * as grenades from "./addons/grenades.js";
 import * as weapons from "./addons/weapons.js";
@@ -460,6 +461,7 @@ if (runtimeMode.standalone) {
   weapons.initWeapons();
   items.initItems();
   leader.initLeader();
+  zoneEditor.initZoneEditor();
   lasers.initLasers();
   escalation.initEscalation();
   radarPings.initRadarPings();

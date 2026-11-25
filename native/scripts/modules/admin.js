@@ -21,6 +21,7 @@ import * as director from "./director.js";
 import * as econ from "./economy.js";
 import * as shop from "./shop.js";
 import * as mapprofile from "./mapprofile.js";
+import * as zoneEditor from "./zone_editor.js";
 
 const DEFAULT_DUMP_CLASSES = [
   "func_button",
@@ -1059,6 +1060,7 @@ export function openAdminMenu(id) {
     { id: "endround", label: "End Round (Force Win)", enabled: true },
     { id: "reload", label: "Hot-Reload Configs", enabled: true },
     { id: "status", label: "Print Engine Status (Console)", enabled: true },
+    { id: "zone_editor", label: "Laser Zone Editor (Fly & Place)", enabled: true },
   ];
 
   p.showMenu(
@@ -1114,6 +1116,9 @@ export function openAdminMenu(id) {
           cmdStatus(id);
           p.chat("^4[ReZE]^1 Diagnostics printed to your console.");
           openAdminMenu(id);
+          break;
+        case "zone_editor":
+          zoneEditor.enterEditor(id, "laser");
           break;
       }
     }

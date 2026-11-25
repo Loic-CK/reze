@@ -696,6 +696,8 @@ declare module "reze" {
     }): void;
     beamFollow(ent: number, spriteIndex: number, lifeTenths: number, width: number, color: ColorRgb, brightness?: number): void;
     beamPoints(start: Vec3, end: Vec3, spriteIndex: number, lifeTenths: number, width: number, color: ColorRgb, brightness?: number, noise?: number, speed?: number): void;
+    /** Per-player private TE_BEAMPOINTS (target=playerId, bots/HLTV skipped; 0=broadcast). */
+    beamPointsTo(target: number, start: Vec3, end: Vec3, spriteIndex: number, lifeTenths: number, width: number, color: ColorRgb, brightness?: number, noise?: number, speed?: number): void;
     /** TE_BEAM between two entity indices (startEnt -> endEnt) with full color/brightness/noise/speed control. */
     beamEnts(startEnt: number, endEnt: number, spriteIndex: number, lifeTenths: number, width: number, color: ColorRgb, brightness?: number, noise?: number, speed?: number): void;
     /** Kills a beam temp-entity previously created via `beamEnts` (TE_KILLBEAM). */

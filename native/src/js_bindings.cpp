@@ -1438,6 +1438,23 @@ JSValue Fx_beamPoints(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCons
     return JS_UNDEFINED;
 }
 
+JSValue Fx_beamPointsTo(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 start{}, end{};
+    if (argc < 7 || !ReadVec3Object(ctx, argv[1], start) || !ReadVec3Object(ctx, argv[2], end)) {
+        return JS_UNDEFINED;
+    }
+    engine::SendBeamPointsTo(ToInt32(ctx, argv[0], 0),
+                             start, end,
+                             ToInt32(ctx, argv[3], 0),
+                             ToInt32(ctx, argv[4], 10),
+                             ToInt32(ctx, argv[5], 8),
+                             argc >= 9 ? ToInt32(ctx, argv[8], 0) : 0,
+                             ReadColorRgb(ctx, argv[6]),
+                             argc >= 8 ? ToInt32(ctx, argv[7], 200) : 200,
+                             argc >= 10 ? ToInt32(ctx, argv[9], 0) : 0);
+    return JS_UNDEFINED;
+}
+
 JSValue Fx_beamEnts(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     if (argc < 6) return JS_UNDEFINED;
     engine::SendBeamEnts(ToInt32(ctx, argv[0], 0),
@@ -2181,6 +2198,7 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, fx, "beamEnts", Fx_beamEnts, 9);
     SetMethod(ctx, fx, "beamFollow", Fx_beamFollow, 6);
     SetMethod(ctx, fx, "beamPoints", Fx_beamPoints, 9);
+    SetMethod(ctx, fx, "beamPointsTo", Fx_beamPointsTo, 10);
     SetMethod(ctx, fx, "killBeam", Fx_killBeam, 1);
     SetMethod(ctx, fx, "dlight", Fx_dlight, 5);
     SetMethod(ctx, fx, "tempSprite", Fx_tempSprite, 4);

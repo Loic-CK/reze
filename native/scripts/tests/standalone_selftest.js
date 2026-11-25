@@ -23,6 +23,7 @@ import * as stagehud from "../modules/stagehud.js";
 import * as lasers from "../addons/lasers.js";
 import * as escalation from "../addons/escalation.js";
 import * as radarPings from "../addons/radar_pings.js";
+import * as zoneEditor from "../modules/zone_editor.js";
 
 const CSW_HEGRENADE = 4;
 const CSW_FLASHBANG = 25;
@@ -1553,6 +1554,105 @@ function runStandaloneSuite() {
       assert(reze.lasers.remove(fallbackId) === true, "remove(fallback id) returned false");
       assert(reze.lasers.count() === 0, `count=${reze.lasers.count()} != 0 after fallback remove`);
       return `visual id=${id} fallback id=${fallbackId} cleanup ok`;
+    })
+  );
+
+  record(
+    runSync("zone_editor_fly_place_save_and_export", () => {
+      assert(reze.fx && typeof reze.fx.beamPointsTo === "function", "reze.fx.beamPointsTo missing");
+      assert(
+        zoneEditor.getRegisteredZoneTypes().includes("laser"),
+        `zone type 'laser' not registered (got ${JSON.stringify(zoneEditor.getRegisteredZoneTypes())})`
+      );
+
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot");
+      const o = hb.origin;
+      const sprLaserbeam = reze.server.precacheModel("sprites/laserbeam.spr");
+      assert(sprLaserbeam > 0, "laserbeam.spr precache returned 0");
+      // Private per-player wireframe beam primitive used by the zone renderer
+      reze.fx.beamPointsTo(hb.id, o, { x: o.x + 32, y: o.y, z: o.z }, sprLaserbeam, 2, 10, { r: 40, g: 255, b: 90 }, 200, 0, 0);
+
+      // Back up any pre-existing per-map zone storage; restore/remove in
+      // finally so no leftover <map>.json remains after the test.
+      const mapName = reze.server.mapName;
+      const backup = reze.storage.load("laser_zones", mapName);
+      let editorOpen = false;
+      try {
+        assert(zoneEditor.enterEditor(hb.id, "laser") === true, "enterEditor returned false");
+        editorOpen = true;
+        assert(zoneEditor.isEditing(hb.id) === true, "isEditing false after enterEditor");
+        assert(
+          reze.entities.byId(hb.id).moveType === 8,
+          `moveType=${reze.entities.byId(hb.id).moveType} != 8 (MOVETYPE_FLY)`
+        );
+
+        const em = zoneEditor.setDraftEmitter(hb.id, { x: o.x + 240, y: o.y, z: o.z });
+        assert(em && Number.isFinite(em.x), "setDraftEmitter returned null/invalid");
+        const zone = zoneEditor.setDraftEndAndBuild(hb.id, { x: o.x - 120, y: o.y, z: o.z });
+        assert(zone && zone.id, "setDraftEndAndBuild returned null");
+        assert(zone.sweepDistance >= 300, `sweepDistance=${zone.sweepDistance} < 300`);
+        assert(zone.halfWidth >= 80, `halfWidth=${zone.halfWidth} < 80`);
+        assert(zone.trigger === "final_hold", `trigger='${zone.trigger}' != 'final_hold'`);
+        const origHalfWidth = zone.halfWidth;
+
+        const nHalf = zoneEditor.nudgeSelectedZone(hb.id, "halfWidth", 16);
+        assert(
+          nHalf && nHalf.halfWidth === origHalfWidth + 16,
+          `halfWidth nudge -> ${nHalf ? nHalf.halfWidth : "null"} != ${origHalfWidth + 16}`
+        );
+        const nTrig1 = zoneEditor.nudgeSelectedZone(hb.id, "trigger", 1);
+        assert(
+          nTrig1 && nTrig1.trigger === "bsp_trigger",
+          `trigger nudge +1 -> '${nTrig1 ? nTrig1.trigger : "null"}' != 'bsp_trigger'`
+        );
+        const nTrig2 = zoneEditor.nudgeSelectedZone(hb.id, "trigger", 1);
+        assert(
+          nTrig2 && nTrig2.trigger === "proximity_box",
+          `trigger nudge +1 -> '${nTrig2 ? nTrig2.trigger : "null"}' != 'proximity_box'`
+        );
+
+        // Nudges must be persisted to storage AND reflected in the addon
+        const saved = zoneEditor.loadZones("laser");
+        assert(Array.isArray(saved) && saved.length >= 1, "loadZones('laser') empty after build+nudge");
+        const persisted = saved.find((z) => z.id === (nTrig2 && nTrig2.id)) || saved[saved.length - 1];
+        assert(
+          persisted.trigger === "proximity_box",
+          `persisted trigger='${persisted.trigger}' != 'proximity_box'`
+        );
+        assert(
+          persisted.halfWidth === origHalfWidth + 16,
+          `persisted halfWidth=${persisted.halfWidth} != ${origHalfWidth + 16}`
+        );
+        const live = lasers.getMapZones();
+        assert(Array.isArray(live) && live.length >= 1, "lasers.getMapZones() empty after onZonesChanged");
+        assert(
+          live.some((z) => z.trigger === "proximity_box"),
+          "lasers.getMapZones() missing the proximity_box zone"
+        );
+
+        const exported = JSON.parse(zoneEditor.exportZonesJson("laser"));
+        assert(
+          exported && exported.lasers && Array.isArray(exported.lasers.zones) && exported.lasers.zones.length >= 1,
+          "exportZonesJson('laser') did not yield { lasers: { zones: [...] } }"
+        );
+
+        assert(zoneEditor.exitEditor(hb.id) === true, "exitEditor returned false");
+        editorOpen = false;
+        assert(zoneEditor.isEditing(hb.id) === false, "isEditing true after exitEditor");
+        assert(
+          reze.entities.byId(hb.id).moveType === 3,
+          `moveType=${reze.entities.byId(hb.id).moveType} != 3 (MOVETYPE_WALK)`
+        );
+        return `zone=${persisted.id} hw=${persisted.halfWidth} trigger=${persisted.trigger}`;
+      } finally {
+        if (editorOpen) zoneEditor.exitEditor(hb.id);
+        if (backup !== null && backup !== undefined) {
+          reze.storage.save("laser_zones", mapName, backup);
+        } else {
+          reze.storage.remove("laser_zones", mapName); // no leftover de_dust2.json
+        }
+      }
     })
   );
 

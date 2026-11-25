@@ -1,0 +1,1154 @@
+/**
+ * ReZE Native v2 — Reusable 3D Zone Studio Core (`modules/zone_editor.js`)
+ *
+ * Type-agnostic in-game zone editor: adapters (e.g. `addons/lasers.js`)
+ * register themselves via `registerZoneType(typeKey, adapter)` and the studio
+ * provides persistence, editor sessions (noclip + damage/infect protection),
+ * two-point placement, fine-tuning, live 5 Hz private 3D wireframes + HUD,
+ * paginated menus, test-fire preview and JSON export.
+ *
+ * ZERO CIRCULAR IMPORTS: this file imports ONLY `reze`, `../core/engine.js`
+ * and `./admin.js` (for the admin gate). It NEVER imports `addons/lasers.js` —
+ * the dependency points the other way: `addons/lasers.js` imports this module
+ * and calls `registerZoneType("laser", adapter)` inside `initLasers()`.
+ *
+ * Exported API:
+ *   registerZoneType(typeKey, adapter)
+ *   getRegisteredZoneTypes()
+ *   loadZones(typeKey, mapName) / saveZones(typeKey, zones, mapName) / clearZones(typeKey, mapName)
+ *   isEditing(playerId) / getEditorSession(playerId)
+ *   enterEditor(playerId, typeKey) / exitEditor(playerId)
+ *   setDraftEmitter(playerId, pos) / setDraftEndAndBuild(playerId, pos)
+ *   nudgeSelectedZone(playerId, field, delta) / selectZone(playerId, zoneId) / deleteZone(playerId, zoneId)
+ *   exportZonesJson(typeKey, mapName)
+ *   initZoneEditor()
+ */
+
+import * as reze from "reze";
+import * as core from "../core/engine.js";
+import * as admin from "./admin.js";
+
+// ============================================================================
+// Constants & Module State
+// ============================================================================
+
+const MOVETYPE_WALK = 3;
+const MOVETYPE_NOCLIP = 8;
+const SPR_WIREFRAME = "sprites/laserbeam.spr";
+
+const MENU_PAGE_SIZE = 7;
+const YAW_SNAP_STEPS = [0, 45, 90];
+const TRIGGER_BSP_CLASSES = new Set(["func_button", "trigger_once", "trigger_multiple"]);
+const EXPORT_CHUNK_CHARS = 220;
+
+let initialized = false;
+let sprWireframe = 0;
+const adapters = new Map(); // typeKey -> adapter
+const sessions = new Map(); // playerId -> session
+let renderPhase = 0;
+let tickCounter = 0;
+const previewTimers = new Set(); // reze.setTimeout IDs for test previews
+
+// ============================================================================
+// Small Helpers
+// ============================================================================
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function stripQuotes(s) {
+  const t = String(s || "").trim();
+  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
+    return t.slice(1, -1).trim();
+  }
+  return t;
+}
+
+function fmtPos(v) {
+  if (!v) return "(?, ?, ?)";
+  return `(${Math.round(v.x)}, ${Math.round(v.y)}, ${Math.round(v.z)})`;
+}
+
+function sameZoneId(a, b) {
+  return String(a) === String(b);
+}
+
+function getAdapter(typeKey) {
+  return adapters.get(String(typeKey || "").trim().toLowerCase()) || null;
+}
+
+function resolveMap(mapName) {
+  return String(mapName || reze.server.mapName || "").trim();
+}
+
+function selectedZoneOf(session) {
+  if (!session) return null;
+  return session.zones.find((z) => sameZoneId(z.id, session.selectedZoneId)) || null;
+}
+
+// ============================================================================
+// Adapter Registry
+// ============================================================================
+
+/**
+ * Registers a zone-type adapter. Adapter contract:
+ *   { label, storageNamespace,
+ *     createFromTwoPoints(emitterPos, endPos, { snapYawDeg, existingCount }),
+ *     normalize(raw, idx),
+ *     renderWireframe(playerId, zone, sprBeam, selected),
+ *     getSummaryLines(zone),
+ *     nudgeZone(zone, field, delta),
+ *     getTriggerModes(),
+ *     onTestZone(playerId, zone, onDone),
+ *     onZonesChanged(mapName, zones),
+ *     exportConfigObject(zones) }
+ */
+export function registerZoneType(typeKey, adapter) {
+  const key = String(typeKey || "").trim().toLowerCase();
+  if (!key || !adapter || typeof adapter !== "object") return false;
+  adapters.set(key, adapter);
+  return true;
+}
+
+export function getRegisteredZoneTypes() {
+  return [...adapters.keys()];
+}
+
+// ============================================================================
+// Persistence (per-map, disk-backed KV under the adapter's storage namespace)
+// ============================================================================
+
+/**
+ * Loads zones for `typeKey` on `mapName` (defaults to the current map).
+ * Accepts the payload `{ version, mapName, zones }` or a bare array; every
+ * entry is run through `adapter.normalize(z, i)` and non-null results kept.
+ */
+export function loadZones(typeKey, mapName = null) {
+  const adapter = getAdapter(typeKey);
+  if (!adapter || !adapter.storageNamespace) return [];
+  const map = resolveMap(mapName);
+  if (!map) return [];
+
+  let raw = null;
+  try {
+    raw = reze.storage.load(adapter.storageNamespace, map);
+  } catch (_err) {
+    raw = null;
+  }
+
+  let list = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (raw && typeof raw === "object" && Array.isArray(raw.zones)) {
+    list = raw.zones;
+  }
+
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    try {
+      const z = typeof adapter.normalize === "function" ? adapter.normalize(list[i], i) : list[i];
+      if (z) out.push(z);
+    } catch (_err) {
+      // skip malformed entry
+    }
+  }
+  return out;
+}
+
+/** Persists zones and notifies the adapter so runtime triggers refresh. */
+export function saveZones(typeKey, zones, mapName = null) {
+  const adapter = getAdapter(typeKey);
+  if (!adapter || !adapter.storageNamespace) return false;
+  const map = resolveMap(mapName);
+  const savedList = Array.isArray(zones) ? zones : [];
+  const ok =
+    map.length > 0 &&
+    reze.storage.save(adapter.storageNamespace, map, {
+      version: 1,
+      mapName: map,
+      zones: savedList,
+    }) === true;
+  try {
+    if (typeof adapter.onZonesChanged === "function") adapter.onZonesChanged(map, savedList);
+  } catch (err) {
+    reze.server.error(`[ReZE ZoneEditor] onZonesChanged('${typeKey}') error: ${err}`);
+  }
+  return ok;
+}
+
+/** Removes all stored zones for the map and notifies the adapter. */
+export function clearZones(typeKey, mapName = null) {
+  const adapter = getAdapter(typeKey);
+  if (!adapter || !adapter.storageNamespace) return false;
+  const map = resolveMap(mapName);
+  const ok = map.length > 0 && reze.storage.remove(adapter.storageNamespace, map) === true;
+  try {
+    if (typeof adapter.onZonesChanged === "function") adapter.onZonesChanged(map, []);
+  } catch (err) {
+    reze.server.error(`[ReZE ZoneEditor] onZonesChanged('${typeKey}') error: ${err}`);
+  }
+  return ok;
+}
+
+// ============================================================================
+// Editor Session State
+// ============================================================================
+
+export function isEditing(playerId) {
+  return sessions.has(playerId);
+}
+
+export function getEditorSession(playerId) {
+  return sessions.get(playerId) || null;
+}
+
+// ============================================================================
+// Aim / Trace Helper
+// ============================================================================
+
+/**
+ * Returns the crosshair trace hit position (up to 1024u from the eye), or the
+ * player's feet origin when the trace starts/ends solid or hits nothing.
+ */
+function getAimOrFeetPos(playerId) {
+  const p = reze.players.byId(playerId);
+  if (!p || !p.connected) return { x: 0, y: 0, z: 0 };
+
+  const va = p.viewAngles || { x: 0, y: 0, z: 0 };
+  const pitch = ((va.x || 0) * Math.PI) / 180;
+  const yaw = ((va.y || 0) * Math.PI) / 180;
+  const cosP = Math.cos(pitch);
+  const fwd = {
+    x: Math.cos(yaw) * cosP,
+    y: Math.sin(yaw) * cosP,
+    z: -Math.sin(pitch),
+  };
+
+  const vo = p.viewOfs || { x: 0, y: 0, z: 0 };
+  const eye = {
+    x: p.origin.x + (vo.x || 0),
+    y: p.origin.y + (vo.y || 0),
+    z: p.origin.z + (vo.z || 0),
+  };
+
+  const tr = reze.entities.traceLine(
+    eye,
+    { x: eye.x + fwd.x * 1024, y: eye.y + fwd.y * 1024, z: eye.z + fwd.z * 1024 },
+    playerId,
+    true
+  );
+
+  if (tr && !tr.allSolid && tr.fraction < 1.0 && tr.fraction > 0.02) {
+    return { x: tr.endPos.x, y: tr.endPos.y, z: tr.endPos.z };
+  }
+  return { x: p.origin.x, y: p.origin.y, z: p.origin.z };
+}
+
+// ============================================================================
+// Session Lifecycle
+// ============================================================================
+
+/**
+ * Puts a player into the zone editor: loads the map's zones, enables noclip
+ * (when alive) and — for real clients — opens the studio menu. Works for bots
+ * too (headless tests drive the exported functions directly on a bot; bots
+ * simply get no menu/chat UI).
+ */
+export function enterEditor(playerId, typeKey = "laser") {
+  if (!(playerId >= 1)) return false;
+  const p = reze.players.byId(playerId);
+  if (!p || !p.connected) return false;
+  const adapter = getAdapter(typeKey);
+  if (!adapter) return false;
+
+  const existing = sessions.get(playerId);
+  if (existing && existing.typeKey === typeKey) {
+    existing.zones = loadZones(typeKey);
+    if (existing.zones.length > 0) existing.selectedZoneId = existing.zones[0].id;
+    if (!p.bot && !p.hltv) {
+      p.chat(
+        `^4[ReZE]^1 Zone editor already open — ${existing.zones.length} zone(s) on '${reze.server.mapName}'.`
+      );
+      openEditorMenu(playerId);
+    }
+    return true;
+  }
+  if (existing) exitEditor(playerId);
+
+  const zones = loadZones(typeKey);
+  const ent = reze.entities.byId(playerId);
+  if (p.alive && ent && ent.valid) {
+    ent.moveType = MOVETYPE_NOCLIP;
+  }
+
+  const session = {
+    playerId,
+    typeKey,
+    noclip: true,
+    testing: false,
+    snapYawDeg: 0,
+    draftEmitter: null,
+    selectedZoneId: zones.length > 0 ? zones[0].id : null,
+    zones,
+  };
+  sessions.set(playerId, session);
+
+  if (!p.bot && !p.hltv) {
+    p.chat(
+      `^4[ReZE]^1 ${(adapter.label || "Zone")} editor: ^3noclip ON^1, ` +
+        `${zones.length} zone(s) on '${reze.server.mapName}'. ` +
+        `Set Point A, then Point B to build. Menu: /laseredit`
+    );
+    openEditorMenu(playerId);
+  }
+  return true;
+}
+
+/** Leaves the editor: restores walk movetype, closes menus, drops the session. */
+export function exitEditor(playerId) {
+  const session = sessions.get(playerId);
+  if (!session) return false;
+
+  const p = reze.players.byId(playerId);
+  const ent = p ? reze.entities.byId(playerId) : null;
+  if (p && p.alive && ent && ent.valid) {
+    ent.moveType = MOVETYPE_WALK;
+  }
+  if (p && !p.bot && !p.hltv) {
+    try {
+      p.closeMenu();
+    } catch (_err) {
+      // ignore
+    }
+    p.chat("^4[ReZE]^1 Zone editor closed. Zones are saved.");
+  }
+  sessions.delete(playerId);
+  return true;
+}
+
+// ============================================================================
+// Placement & Fine-Tuning
+// ============================================================================
+
+/** Sets the draft emitter (Point A) to `pos` or the crosshair/feet position. */
+export function setDraftEmitter(playerId, pos = null) {
+  const session = sessions.get(playerId);
+  if (!session) return null;
+  session.draftEmitter = pos ? { x: pos.x, y: pos.y, z: pos.z } : getAimOrFeetPos(playerId);
+  return session.draftEmitter;
+}
+
+/**
+ * Sets the draft end (Point B) to `pos` or the crosshair/feet position and
+ * builds a zone from the two points via the adapter, saves it and selects it.
+ */
+export function setDraftEndAndBuild(playerId, pos = null) {
+  const session = sessions.get(playerId);
+  if (!session) return null;
+  const adapter = getAdapter(session.typeKey);
+  if (!adapter || typeof adapter.createFromTwoPoints !== "function") return null;
+
+  const p = reze.players.byId(playerId);
+  const emitter = session.draftEmitter || (p ? { x: p.origin.x, y: p.origin.y, z: p.origin.z } : null);
+  if (!emitter) return null;
+  const endPos = pos ? { x: pos.x, y: pos.y, z: pos.z } : getAimOrFeetPos(playerId);
+
+  const zone = adapter.createFromTwoPoints(emitter, endPos, {
+    snapYawDeg: session.snapYawDeg,
+    existingCount: session.zones.length,
+  });
+  if (!zone) return null;
+
+  session.zones.push(zone);
+  session.selectedZoneId = zone.id;
+  session.draftEmitter = null;
+  saveZones(session.typeKey, session.zones);
+  return zone;
+}
+
+/** Applies an adapter nudge to the selected zone and persists the result. */
+export function nudgeSelectedZone(playerId, field, delta) {
+  const session = sessions.get(playerId);
+  if (!session) return null;
+  const adapter = getAdapter(session.typeKey);
+  const zone = selectedZoneOf(session);
+  if (!zone || !adapter || typeof adapter.nudgeZone !== "function") return null;
+
+  adapter.nudgeZone(zone, field, delta);
+  saveZones(session.typeKey, session.zones);
+  return zone;
+}
+
+/** Selects a zone by id inside the session; returns the zone or null. */
+export function selectZone(playerId, zoneId) {
+  const session = sessions.get(playerId);
+  if (!session) return null;
+  const zone = session.zones.find((z) => sameZoneId(z.id, zoneId));
+  if (!zone) return null;
+  session.selectedZoneId = zone.id;
+  return zone;
+}
+
+/** Deletes a zone from the session, persists, and fixes up the selection. */
+export function deleteZone(playerId, zoneId) {
+  const session = sessions.get(playerId);
+  if (!session) return false;
+  const idx = session.zones.findIndex((z) => sameZoneId(z.id, zoneId));
+  if (idx < 0) return false;
+
+  session.zones.splice(idx, 1);
+  if (sameZoneId(session.selectedZoneId, zoneId)) {
+    session.selectedZoneId = session.zones.length > 0 ? session.zones[0].id : null;
+  }
+  saveZones(session.typeKey, session.zones);
+  return true;
+}
+
+// ============================================================================
+// Export
+// ============================================================================
+
+/** Returns the adapter's config object for the map's zones as pretty JSON. */
+export function exportZonesJson(typeKey = "laser", mapName = null) {
+  const adapter = getAdapter(typeKey);
+  if (!adapter) {
+    return JSON.stringify({ error: `unknown zone type '${typeKey}'` }, null, 2);
+  }
+  const map = resolveMap(mapName);
+  let zones = loadZones(typeKey, mapName);
+  if (zones.length === 0 && map) {
+    // Fall back to the live session zones when they match the active map
+    for (const session of sessions.values()) {
+      if (session.typeKey === String(typeKey || "").trim().toLowerCase() && resolveMap(null) === map) {
+        zones = session.zones;
+        break;
+      }
+    }
+  }
+  const obj =
+    typeof adapter.exportConfigObject === "function"
+      ? adapter.exportConfigObject(zones)
+      : { zones };
+  return JSON.stringify(obj, null, 2);
+}
+
+// ============================================================================
+// Live 5 Hz Private 3D Wireframe + HUD
+// ============================================================================
+
+function drawBeam(playerId, a, b, width, color, brightness) {
+  if (typeof reze.fx.beamPointsTo === "function") {
+    reze.fx.beamPointsTo(playerId, a, b, sprWireframe, 5, width, color, brightness, 0, 1);
+  } else if (typeof reze.fx.beamPoints === "function") {
+    reze.fx.beamPoints(a, b, sprWireframe, 5, width, color, brightness, 0, 1);
+  }
+}
+
+function onRenderTick() {
+  tickCounter++;
+  renderPhase = (renderPhase + 1) % 2;
+  if (renderPhase !== 0) return; // only every other 10 Hz tick (~5 Hz)
+  if (sessions.size === 0) return;
+
+  for (const [playerId, session] of sessions) {
+    const p = reze.players.byId(playerId);
+    if (!p || !p.connected || p.bot || p.hltv) continue;
+    const adapter = getAdapter(session.typeKey);
+    if (!adapter) continue;
+
+    // Per-zone wireframe (adapter draws the zone shape; selected is highlighted)
+    if (typeof adapter.renderWireframe === "function") {
+      for (const z of session.zones) {
+        try {
+          adapter.renderWireframe(playerId, z, sprWireframe, sameZoneId(z.id, session.selectedZoneId));
+        } catch (err) {
+          reze.server.error(`[ReZE ZoneEditor] renderWireframe error: ${err}`);
+        }
+      }
+    }
+
+    // Draft emitter pillar + aim preview line
+    if (
+      session.draftEmitter &&
+      sprWireframe > 0 &&
+      (typeof reze.fx.beamPointsTo === "function" || typeof reze.fx.beamPoints === "function")
+    ) {
+      const d = session.draftEmitter;
+      const cyan = { r: 90, g: 240, b: 255 };
+      drawBeam(playerId, { x: d.x, y: d.y, z: d.z }, { x: d.x, y: d.y, z: d.z + 72 }, 10, cyan, 220);
+      drawBeam(playerId, { x: d.x, y: d.y, z: d.z + 36 }, getAimOrFeetPos(playerId), 6, cyan, 200);
+    }
+
+    // Compact HUD readout every ~0.4s (every 4th 10 Hz tick)
+    if (tickCounter % 4 === 0) {
+      const lines = [];
+      lines.push(
+        `[${adapter.label || session.typeKey} Editor] map=${reze.server.mapName || "?"} zones=${session.zones.length}`
+      );
+      const sel = selectedZoneOf(session);
+      if (sel && typeof adapter.getSummaryLines === "function") {
+        const summary = adapter.getSummaryLines(sel);
+        for (const line of Array.isArray(summary) ? summary : [String(summary)]) {
+          lines.push(line);
+        }
+      } else {
+        lines.push("No zone selected — Set Point A, then Point B to build.");
+      }
+      lines.push(
+        `Point A: ${session.draftEmitter ? fmtPos(session.draftEmitter) : "(not set)"} | yaw snap ${session.snapYawDeg}°`
+      );
+      lines.push("Menu: /laseredit (set points, fine-tune, trigger, test, export)");
+      p.hud(
+        { x: 0.02, y: 0.22, r: 120, g: 240, b: 255, holdTime: 0.6, fadeIn: 0, fadeOut: 0.1, channel: 3 },
+        lines.join("\n")
+      );
+    }
+  }
+}
+
+// ============================================================================
+// Paginated Menu Helper
+// ============================================================================
+
+function openPagedMenu(playerId, title, entries, onPick, page = 0) {
+  const p = reze.players.byId(playerId);
+  if (!p || !p.connected || p.bot || p.hltv) return false;
+
+  const totalPages = Math.max(1, Math.ceil(entries.length / MENU_PAGE_SIZE));
+  let cur = Math.floor(Number(page) || 0);
+  cur = clamp(cur, 0, totalPages - 1);
+
+  const items = [];
+  const slice = entries.slice(cur * MENU_PAGE_SIZE, (cur + 1) * MENU_PAGE_SIZE);
+  for (const e of slice) {
+    items.push({ id: e.id, label: e.label, enabled: e.enabled !== false });
+  }
+  if (totalPages > 1) {
+    if (cur > 0) items.push({ id: "__prev", label: `\\y<< Prev (${cur}/${totalPages})`, enabled: true });
+    if (cur < totalPages - 1) {
+      items.push({ id: "__next", label: `\\yNext (${cur + 2}/${totalPages}) >>`, enabled: true });
+    }
+  }
+
+  return p.showMenu(
+    {
+      title: totalPages > 1 ? `${title} (${cur + 1}/${totalPages})` : title,
+      items,
+      timeoutSec: 30,
+      exitOption: true,
+    },
+    (_idx, itemId) => {
+      if (!itemId) return;
+      if (itemId === "__prev") {
+        openPagedMenu(playerId, title, entries, onPick, cur - 1);
+        return;
+      }
+      if (itemId === "__next") {
+        openPagedMenu(playerId, title, entries, onPick, cur + 1);
+        return;
+      }
+      onPick(itemId, cur);
+    }
+  );
+}
+
+// ============================================================================
+// Editor Menus
+// ============================================================================
+
+function menuGuard(playerId) {
+  const p = reze.players.byId(playerId);
+  const session = sessions.get(playerId);
+  if (!p || !p.connected || p.bot || p.hltv || !session) return { p: null, session: null };
+  return { p, session };
+}
+
+function teleportAboveZone(playerId, zone) {
+  const p = reze.players.byId(playerId);
+  const ent = p ? reze.entities.byId(playerId) : null;
+  if (!p || !p.alive || !ent || !ent.valid || !zone || !zone.origin) return false;
+  const floorZ = typeof zone.floorZ === "number" ? zone.floorZ : zone.origin.z;
+  ent.origin = { x: zone.origin.x, y: zone.origin.y, z: floorZ + 40 };
+  return true;
+}
+
+// --- Main studio menu -------------------------------------------------------
+
+function openEditorMenu(playerId) {
+  const { p, session } = menuGuard(playerId);
+  if (!p || !session) return false;
+  const adapter = getAdapter(session.typeKey);
+  const sel = selectedZoneOf(session);
+
+  const items = [
+    { id: "set_a", label: "Set Point A (Emitter) at Crosshair", enabled: true },
+    { id: "set_b", label: "Set Point B & Build Zone", enabled: true },
+    {
+      id: "finetune",
+      label: sel ? `Fine-Tune Zone #${sel.id}` : "Fine-Tune Zone (none selected)",
+      enabled: !!sel,
+    },
+    {
+      id: "trigger",
+      label: sel ? "Trigger & Intensity" : "Trigger & Intensity (none selected)",
+      enabled: !!sel,
+    },
+    { id: "test", label: "Test Selected Zone", enabled: !!sel && !session.testing },
+    { id: "list", label: `Zones List (${session.zones.length})`, enabled: true },
+    { id: "noclip", label: `Toggle Noclip (now ${session.noclip ? "ON" : "OFF"})`, enabled: true },
+    { id: "export", label: "Export JSON to Console", enabled: true },
+    { id: "exit", label: "\\rExit Editor", enabled: true },
+  ];
+
+  p.showMenu(
+    { title: `${adapter && adapter.label ? adapter.label : "Zone"} Editor`, items, timeoutSec: 30, exitOption: true },
+    (_idx, itemId) => {
+      if (!itemId) return;
+      switch (itemId) {
+        case "set_a": {
+          const pos = setDraftEmitter(playerId);
+          p.chat(`^4[ReZE]^1 Point A set at ${fmtPos(pos)} — now Set Point B.`);
+          openEditorMenu(playerId);
+          break;
+        }
+        case "set_b": {
+          const zone = setDraftEndAndBuild(playerId);
+          if (zone) p.chat(`^4[ReZE]^1 Zone #${zone.id} built and saved.`);
+          else p.chat("^4[ReZE]^1 Could not build a zone (no adapter or invalid points).");
+          openEditorMenu(playerId);
+          break;
+        }
+        case "finetune":
+          openFineTuneMenu(playerId);
+          break;
+        case "trigger":
+          openTriggerMenu(playerId);
+          break;
+        case "test":
+          testSelectedZone(playerId);
+          break;
+        case "list":
+          openZoneListMenu(playerId, 0);
+          break;
+        case "noclip": {
+          session.noclip = !session.noclip;
+          const ent = reze.entities.byId(playerId);
+          if (p.alive && ent && ent.valid) {
+            ent.moveType = session.noclip ? MOVETYPE_NOCLIP : MOVETYPE_WALK;
+          }
+          p.chat(`^4[ReZE]^1 Noclip ${session.noclip ? "^3ON" : "OFF"}^1.`);
+          openEditorMenu(playerId);
+          break;
+        }
+        case "export":
+          printExportToPlayer(p);
+          openEditorMenu(playerId);
+          break;
+        case "exit":
+          exitEditor(playerId);
+          break;
+      }
+    }
+  );
+  return true;
+}
+
+// --- Fine-tune menu ---------------------------------------------------------
+
+const FINETUNE_ACTIONS = {
+  "width+": ["halfWidth", 16],
+  "width-": ["halfWidth", -16],
+  "sweep+": ["sweepDistance", 32],
+  "sweep-": ["sweepDistance", -32],
+  "floor+": ["floorZ", 4],
+  "floor-": ["floorZ", -4],
+  flip: ["flip", 1],
+  reprobe: ["reprobe", 1],
+};
+
+function openFineTuneMenu(playerId) {
+  const { p, session } = menuGuard(playerId);
+  if (!p || !session) return false;
+  const sel = selectedZoneOf(session);
+  if (!sel) {
+    p.chat("^4[ReZE]^1 No zone selected.");
+    openEditorMenu(playerId);
+    return false;
+  }
+
+  const items = [
+    { id: "width+", label: "Width +16", enabled: true },
+    { id: "width-", label: "Width -16", enabled: true },
+    { id: "sweep+", label: "Sweep +32", enabled: true },
+    { id: "sweep-", label: "Sweep -32", enabled: true },
+    { id: "floor+", label: "FloorZ +4", enabled: true },
+    { id: "floor-", label: "FloorZ -4", enabled: true },
+    { id: "flip", label: "Flip Direction 180°", enabled: true },
+    { id: "yaw", label: `Cycle Yaw Snap (now ${session.snapYawDeg}°)`, enabled: true },
+    { id: "reprobe", label: "Re-Probe Corridor Walls", enabled: true },
+    { id: "back", label: "\\wBack", enabled: true },
+  ];
+
+  p.showMenu(
+    { title: `Fine-Tune Zone #${sel.id}`, items, timeoutSec: 30, exitOption: true },
+    (_idx, itemId) => {
+      if (!itemId) return;
+      if (itemId === "back") {
+        openEditorMenu(playerId);
+        return;
+      }
+      if (itemId === "yaw") {
+        const i = YAW_SNAP_STEPS.indexOf(session.snapYawDeg);
+        session.snapYawDeg = YAW_SNAP_STEPS[(i + 1) % YAW_SNAP_STEPS.length];
+        nudgeSelectedZone(playerId, "snapYaw", session.snapYawDeg);
+        p.chat(`^4[ReZE]^1 Yaw snap -> ${session.snapYawDeg}°.`);
+        openFineTuneMenu(playerId);
+        return;
+      }
+      const action = FINETUNE_ACTIONS[itemId];
+      if (action) {
+        const z = nudgeSelectedZone(playerId, action[0], action[1]);
+        if (z) {
+          p.chat(`^4[ReZE]^1 ${action[0]} ${action[1] >= 0 ? "+" : ""}${action[1]} -> zone #${z.id} saved.`);
+        }
+        openFineTuneMenu(playerId);
+      }
+    }
+  );
+  return true;
+}
+
+// --- Trigger & intensity menu ------------------------------------------------
+
+function openTriggerMenu(playerId) {
+  const { p, session } = menuGuard(playerId);
+  if (!p || !session) return false;
+  const adapter = getAdapter(session.typeKey);
+  const sel = selectedZoneOf(session);
+  if (!sel) {
+    p.chat("^4[ReZE]^1 No zone selected.");
+    openEditorMenu(playerId);
+    return false;
+  }
+
+  const modes =
+    adapter && typeof adapter.getTriggerModes === "function" ? adapter.getTriggerModes() : [];
+  const curTrigger = sel.trigger || modes[0] || "final_hold";
+
+  const items = [
+    { id: "mode", label: `Cycle Trigger Mode (now: ${curTrigger})`, enabled: true },
+    { id: "bsp", label: "Pick Nearest BSP Trigger...", enabled: true },
+    { id: "delay+", label: "Trigger Delay +2s", enabled: true },
+    { id: "delay-", label: "Trigger Delay -2s", enabled: true },
+    { id: "intensity", label: `Toggle Intensity (now: ${sel.intensity || "normal"})`, enabled: true },
+    { id: "dur+", label: "Duration +3s", enabled: true },
+    { id: "dur-", label: "Duration -3s", enabled: true },
+    { id: "back", label: "\\wBack", enabled: true },
+  ];
+
+  p.showMenu(
+    { title: `Trigger & Intensity #${sel.id}`, items, timeoutSec: 30, exitOption: true },
+    (_idx, itemId) => {
+      if (!itemId) return;
+      if (itemId === "back") {
+        openEditorMenu(playerId);
+        return;
+      }
+      if (itemId === "bsp") {
+        openBspTriggerPicker(playerId, 0);
+        return;
+      }
+      const actions = {
+        mode: ["trigger", 1],
+        "delay+": ["triggerDelaySec", 2],
+        "delay-": ["triggerDelaySec", -2],
+        intensity: ["intensity", 1],
+        "dur+": ["durationSec", 3],
+        "dur-": ["durationSec", -3],
+      };
+      const action = actions[itemId];
+      if (action) {
+        nudgeSelectedZone(playerId, action[0], action[1]);
+        openTriggerMenu(playerId);
+      }
+    }
+  );
+  return true;
+}
+
+// --- BSP trigger picker ------------------------------------------------------
+
+function openBspTriggerPicker(playerId, page = 0) {
+  const { p, session } = menuGuard(playerId);
+  if (!p || !session) return false;
+  const sel = selectedZoneOf(session);
+  if (!sel || !sel.origin) {
+    p.chat("^4[ReZE]^1 No zone selected.");
+    openTriggerMenu(playerId);
+    return false;
+  }
+
+  let ents = [];
+  try {
+    ents = typeof reze.bsp.getEntities === "function" ? reze.bsp.getEntities() : [];
+  } catch (_err) {
+    ents = [];
+  }
+
+  const candidates = ents
+    .filter(
+      (e) =>
+        e &&
+        TRIGGER_BSP_CLASSES.has(String(e.classname || "").toLowerCase()) &&
+        String(e.targetname || "").trim() !== ""
+    )
+    .map((e) => {
+      const pos = e.hasBrushBounds && e.centroid ? e.centroid : e.origin;
+      let d = 0;
+      try {
+        d = reze.vec.distance(sel.origin, pos);
+      } catch (_err) {
+        d = Number.MAX_SAFE_INTEGER;
+      }
+      return { e, d };
+    })
+    .sort((a, b) => a.d - b.d)
+    .slice(0, 48);
+
+  const entries = candidates.map((c) => ({
+    id: `bsp:${c.e.targetname}`,
+    label: `${c.e.classname} "${c.e.targetname}" ~${Math.round(c.d)}u`,
+    enabled: true,
+  }));
+  entries.push({ id: "bsp_clear", label: "\\rClear BSP target (none)", enabled: true });
+  entries.push({ id: "back", label: "\\wBack", enabled: true });
+
+  if (entries.length <= 2) {
+    p.chat("^4[ReZE]^1 No named BSP trigger entities found on this map.");
+  }
+
+  return openPagedMenu(
+    playerId,
+    "Pick BSP Trigger",
+    entries,
+    (itemId) => {
+      if (itemId === "back") {
+        openTriggerMenu(playerId);
+        return;
+      }
+      if (itemId === "bsp_clear") {
+        nudgeSelectedZone(playerId, "bspTargetname", "");
+        p.chat("^4[ReZE]^1 BSP trigger target cleared.");
+        openTriggerMenu(playerId);
+        return;
+      }
+      if (itemId.startsWith("bsp:")) {
+        const tn = itemId.slice(4);
+        nudgeSelectedZone(playerId, "bspTargetname", tn);
+        p.chat(`^4[ReZE]^1 Zone bound to BSP trigger "^3${tn}^1".`);
+        openTriggerMenu(playerId);
+      }
+    },
+    page
+  );
+}
+
+// --- Zone list menu -----------------------------------------------------------
+
+function openZoneListMenu(playerId, page = 0) {
+  const { p, session } = menuGuard(playerId);
+  if (!p || !session) return false;
+
+  const zones = session.zones;
+  const totalPages = Math.max(1, Math.ceil(zones.length / MENU_PAGE_SIZE));
+  let cur = clamp(Math.floor(Number(page) || 0), 0, totalPages - 1);
+
+  const items = [];
+  for (const z of zones.slice(cur * MENU_PAGE_SIZE, (cur + 1) * MENU_PAGE_SIZE)) {
+    const mark = sameZoneId(z.id, session.selectedZoneId) ? "\\y* " : "";
+    const o = z.origin || { x: 0, y: 0, z: 0 };
+    items.push({
+      id: `zone:${z.id}`,
+      label: `${mark}#${z.id} (${Math.round(o.x)}, ${Math.round(o.y)}, ${Math.round(o.z)})`,
+      enabled: true,
+    });
+  }
+  if (totalPages > 1) {
+    if (cur > 0) items.push({ id: "__prev", label: `\\y<< Prev (${cur}/${totalPages})`, enabled: true });
+    if (cur < totalPages - 1) {
+      items.push({ id: "__next", label: `\\yNext (${cur + 2}/${totalPages}) >>`, enabled: true });
+    }
+  }
+  items.push({ id: "delete", label: "\\rDelete Selected Zone", enabled: session.selectedZoneId != null });
+  items.push({ id: "back", label: "\\wBack", enabled: true });
+
+  p.showMenu(
+    {
+      title: totalPages > 1 ? `Zones (${zones.length}) (${cur + 1}/${totalPages})` : `Zones (${zones.length})`,
+      items,
+      timeoutSec: 30,
+      exitOption: true,
+    },
+    (_idx, itemId) => {
+      if (!itemId) return;
+      if (itemId === "back") {
+        openEditorMenu(playerId);
+        return;
+      }
+      if (itemId === "__prev") {
+        openZoneListMenu(playerId, cur - 1);
+        return;
+      }
+      if (itemId === "__next") {
+        openZoneListMenu(playerId, cur + 1);
+        return;
+      }
+      if (itemId === "delete") {
+        if (session.selectedZoneId != null) {
+          const id = session.selectedZoneId;
+          deleteZone(playerId, id);
+          p.chat(`^4[ReZE]^1 Zone #${id} deleted.`);
+        }
+        openZoneListMenu(playerId, 0);
+        return;
+      }
+      if (itemId.startsWith("zone:")) {
+        const zone = selectZone(playerId, itemId.slice(5));
+        if (zone) {
+          teleportAboveZone(playerId, zone);
+          p.chat(`^4[ReZE]^1 Selected zone #${zone.id} and teleported above it.`);
+        }
+        openZoneListMenu(playerId, cur);
+      }
+    }
+  );
+  return true;
+}
+
+// ============================================================================
+// Test Preview
+// ============================================================================
+
+function testSelectedZone(playerId) {
+  const session = sessions.get(playerId);
+  const p = reze.players.byId(playerId);
+  if (!session || !p || !p.connected) return false;
+  if (session.testing) {
+    if (!p.bot && !p.hltv) p.chat("^4[ReZE]^1 Already testing a zone — wait for it to finish.");
+    return false;
+  }
+  const adapter = getAdapter(session.typeKey);
+  const zone = selectedZoneOf(session);
+  if (!zone || !adapter || typeof adapter.onTestZone !== "function") {
+    if (!p.bot && !p.hltv) p.chat("^4[ReZE]^1 No zone selected to test.");
+    return false;
+  }
+
+  session.testing = true;
+
+  // Drop noclip and teleport the admin above the zone floor to watch the wave
+  const ent = reze.entities.byId(playerId);
+  if (p.alive && ent && ent.valid) {
+    ent.moveType = MOVETYPE_WALK;
+    const floorZ = typeof zone.floorZ === "number" ? zone.floorZ : zone.origin.z;
+    ent.origin = { x: zone.origin.x, y: zone.origin.y, z: floorZ + 40 };
+  }
+
+  let restored = false;
+  let safetyId = 0;
+  const restoreFn = () => {
+    if (restored) return;
+    restored = true;
+    if (safetyId) {
+      reze.clearTimer(safetyId);
+      previewTimers.delete(safetyId);
+    }
+    session.testing = false;
+    const p2 = reze.players.byId(playerId);
+    const ent2 = p2 ? reze.entities.byId(playerId) : null;
+    if (p2 && p2.alive && ent2 && ent2.valid && session.noclip) {
+      ent2.moveType = MOVETYPE_NOCLIP;
+    }
+    if (p2 && !p2.bot && !p2.hltv) openEditorMenu(playerId);
+  };
+
+  // Safety net in case the adapter never calls onDone
+  safetyId = reze.setTimeout(restoreFn, 45000);
+  previewTimers.add(safetyId);
+
+  try {
+    adapter.onTestZone(playerId, zone, restoreFn);
+  } catch (err) {
+    reze.server.error(`[ReZE ZoneEditor] onTestZone error: ${err}`);
+    restoreFn();
+  }
+  return true;
+}
+
+// ============================================================================
+// Export-to-Console
+// ============================================================================
+
+function printExportToPlayer(p) {
+  const json = exportZonesJson("laser");
+  p.consolePrint(`[ReZE ZoneEditor] laser zone export (${json.length} chars):\n`);
+  for (let i = 0; i < json.length; i += EXPORT_CHUNK_CHARS) {
+    p.consolePrint(json.slice(i, i + EXPORT_CHUNK_CHARS) + "\n");
+  }
+  p.chat(`^4[ReZE]^1 Zone JSON (${json.length} chars) printed to your console.`);
+}
+
+// ============================================================================
+// Commands
+// ============================================================================
+
+function handleEditCommand(id, arg) {
+  const a = String(arg || "").trim().toLowerCase();
+  if (a === "off" || a === "exit" || a === "0" || a === "close") {
+    if (isEditing(id)) exitEditor(id);
+    return;
+  }
+  if (isEditing(id)) {
+    openEditorMenu(id);
+    return;
+  }
+  enterEditor(id, "laser");
+}
+
+function onClientCommand(ev) {
+  const p = ev.player;
+  if (!p || !p.connected) return;
+
+  const cmd = String(ev.command || "").toLowerCase();
+
+  if (cmd === "say" || cmd === "say_team") {
+    const text = stripQuotes(ev.args || "");
+    const lower = text.toLowerCase();
+    const isEditChat =
+      lower === "/laseredit" ||
+      lower === "!laseredit" ||
+      lower === "/zones" ||
+      lower === "!zones" ||
+      lower.startsWith("/laseredit ") ||
+      lower.startsWith("!laseredit ") ||
+      lower.startsWith("/zones ") ||
+      lower.startsWith("!zones ");
+    if (isEditChat) {
+      ev.cancel();
+      if (!admin.isAdmin(p.id)) {
+        p.chat("^4[ReZE]^1 You do not have access to the zone editor.");
+        return;
+      }
+      const arg = lower.includes(" ") ? text.slice(text.indexOf(" ") + 1).trim() : "";
+      handleEditCommand(p.id, arg);
+      return;
+    }
+    return;
+  }
+
+  switch (cmd) {
+    case "reze_laser_edit":
+    case "reze_zone_editor": {
+      ev.cancel();
+      if (!admin.isAdmin(p.id)) {
+        p.chat("^4[ReZE]^1 You do not have access to the zone editor.");
+        return;
+      }
+      handleEditCommand(p.id, stripQuotes(ev.args || ""));
+      return;
+    }
+    case "reze_laser_export":
+    case "reze_zone_export": {
+      ev.cancel();
+      if (!admin.isAdmin(p.id)) {
+        p.chat("^4[ReZE]^1 You do not have access to this command.");
+        return;
+      }
+      printExportToPlayer(p);
+      return;
+    }
+  }
+}
+
+// ============================================================================
+// Lifecycle Hooks
+// ============================================================================
+
+function clearAllSessions() {
+  for (const playerId of [...sessions.keys()]) {
+    const p = reze.players.byId(playerId);
+    const ent = p ? reze.entities.byId(playerId) : null;
+    if (p && p.alive && ent && ent.valid) {
+      ent.moveType = MOVETYPE_WALK;
+    }
+    if (p && !p.bot && !p.hltv) {
+      try {
+        p.closeMenu();
+      } catch (_err) {
+        // ignore
+      }
+    }
+  }
+  sessions.clear();
+  for (const tid of previewTimers) {
+    reze.clearTimer(tid);
+  }
+  previewTimers.clear();
+}
+
+// ============================================================================
+// Initialization
+// ============================================================================
+
+export function initZoneEditor() {
+  if (initialized) return;
+  initialized = true;
+
+  sprWireframe = reze.server.precacheModel(SPR_WIREFRAME);
+  reze.on("map_start", () => {
+    sprWireframe = reze.server.precacheModel(SPR_WIREFRAME);
+  });
+
+  // Editor protection: no damage, no infection, noclip survives respawns
+  reze.on("player_take_damage", (ev) => {
+    if (ev && ev.victim && isEditing(ev.victim.id)) {
+      ev.cancel();
+    }
+  });
+  core.on("infect_pre", (ev) => {
+    if (!ev) return;
+    const vid = ev.victim ?? ev.id ?? 0;
+    if (vid && isEditing(vid)) {
+      ev.cancel();
+    }
+  });
+  reze.on("player_spawn", (p) => {
+    if (!p || !isEditing(p.id)) return;
+    const session = sessions.get(p.id);
+    if (!session || !session.noclip) return;
+    const ent = reze.entities.byId(p.id);
+    if (ent && ent.valid) {
+      ent.moveType = MOVETYPE_NOCLIP;
+    }
+  });
+  reze.on("player_disconnect", (ev) => {
+    if (ev && ev.playerId >= 1) exitEditor(ev.playerId);
+  });
+  reze.on("map_end", clearAllSessions);
+  reze.on("before_reload", clearAllSessions);
+
+  // Live 5 Hz private wireframe + HUD
+  reze.on("tick_10hz", onRenderTick);
+
+  // Server console: print the laser zone export
+  reze.registerCommand("reze_laser_export", () => {
+    reze.server.print(exportZonesJson("laser"));
+  });
+  reze.registerCommand("reze_zone_export", () => {
+    reze.server.print(exportZonesJson("laser"));
+  });
+
+  // In-game client commands + chat (admin-gated)
+  reze.on("client_command", onClientCommand);
+}
