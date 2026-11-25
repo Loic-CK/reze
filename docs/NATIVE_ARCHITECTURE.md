@@ -23,7 +23,7 @@ Both **QuickJS-ng** and **Lua 5.4** are pure C, MIT-licensed, and statically lin
 
 ### Architectural Rule: C++ Owns the Hot Loop, JS Owns the Game Rules
 Per-frame (`1000 Hz`) and per-packet (`32 × 32` client entity packing) paths **never cross into the JS VM**:
-- **Native C++ (`-O2`, nanosecond cost)**: `SV_AllowPhysent` semiclip, per-viewer through-wall ESP glow patched onto the packed `entity_state_s` in `MM_AddToFullPack_Post` (`g_DllFuncTablePost.pfnAddToFullPack`, running *after* `cs.so`, using `1u << (id - 1)` 32-slot bitmasks, slots 1..32) (`reze.esp`), `/hide` packet culling in `MM_AddToFullPack` (PRE, `g_DllFuncTable`), `PM_*` bhop/double-jump/velocity policy, `.bsp` lump parsing, and non-blocking UDP telemetry. (Note: `AddToFullPack` is only invoked for real/HLTV clients — YaPB bots never receive client packet snapshots.)
+- **Native C++ (`-O2`, nanosecond cost)**: `SV_AllowPhysent` semiclip, `/hide` packet culling in `MM_AddToFullPack` (PRE, `g_DllFuncTable`), `PM_*` bhop/double-jump/velocity policy, `.bsp` lump parsing, and non-blocking UDP telemetry. (Note: `AddToFullPack` is only invoked for real/HLTV clients — YaPB bots never receive client packet snapshots.)
 - **QuickJS-ng Scripts (`native/scripts/`, microsecond cost)**: Round state machine, class definitions, shop/economy/XP, Materia rules, Boss behaviors, map triggers, HUD layouts, and admin/chat commands — declaratively configuring the C++ subsystems.
 
 ---
@@ -53,7 +53,6 @@ Verified directly against `sdk/rehlds/engine/` and `sdk/regamedll/dlls/`:
   - `pfnServerActivate` (POST) — runs `.bsp` Entity-Graph parser once per map load (`< 1 ms`) and notifies JS `map_start`.
   - `pfnServerDeactivate` — tears down per-map state and flushes telemetry/stats.
   - `pfnAddToFullPack` (PRE, `g_DllFuncTable`) — **Network-level `/hide`**! Native C++ `MM_AddToFullPack` returning `0` on a flat `uint32_t g_HideMask[33]` bitmask before packing `entity_state_s` achieves true network packet culling at ~15 ns/call with zero Pawn bridge overhead. The PRE pass runs *before* `cs.so` overwrites render fields.
-  - `pfnAddToFullPack` (POST, `g_DllFuncTablePost`) — **per-viewer ESP glow**: `MM_AddToFullPack_Post` runs *after* `cs.so` and patches `kRenderGlow` (rendermode 3) + color on the packed `entity_state_s` only for hosts/targets whose `1u << (id - 1)` bit is set (slots 1..32) — only real/HLTV clients receive packet snapshots, so bots are never affected.
   - `pfnClientCommand` / `pfnClientPutInServer` / `pfnClientDisconnect` — chat/console commands & client lifecycle.
   - `pfnUse` / `pfnTouch` (optional PRE/POST or entity-key filter) — native map trigger/button/`game_text` capture without needing `hamsandwich`!
 - **ReGameDLL (`IReGameHookchains`, `CCSPlayer`, `CHalfLifeMultiplay`)**:
@@ -103,7 +102,7 @@ native/
 │   ├── engine_api.h              # Frozen internal C++20 contract (engine bridge API)
 │   ├── plugin.cpp                # Metamod-R entry: GiveFnptrsToDll, Meta_Query/Attach/Detach,
 │   │                             #   GetEntityAPI2/_Post, GetNewDLLFunctions; MM_StartFrame tick pump;
-│   │                             #   MM_AddToFullPack (PRE /hide) + MM_AddToFullPack_Post (POST ESP)
+│   │                             #   MM_AddToFullPack (PRE /hide)
 │   ├── reapi_bridge.cpp          # ReHLDS 3.15 + ReGameDLL 5.30 hookchains (28 in InitReGameHooks) & primitives
 │   ├── js_host.cpp               # QuickJS-ng VM host: atomic hot-reload, exception barrier, 5 ms watchdog, event dispatch
 │   ├── js_bindings.cpp           # "reze" ES module bindings
@@ -203,18 +202,6 @@ Software LOS (`modules/los.js`):
 `los.eyeOf()` / `los.hasLOS()` / `losInfo()` — segment sampling over
 `reze.entities.isHullVacant` → consumed by gameplay modules (config `los` block in `core.json`).
 
-Stalker ESP Sense (`addons/items.js` + C++ `reze.esp`):
-`tick_10hz` → `items.js renderEsp()` (masks refreshed at 5 Hz) →
-`reze.esp.configure(viewersMask, humanMask, 255, 40, 40, 170, 3)` → `MM_AddToFullPack_Post`
-(`g_DllFuncTablePost.pfnAddToFullPack`, POST — runs *after* `cs.so` overwrites render fields)
-patches kRenderGlow (rendermode 3, no depth test) + red onto the **packed `entity_state_s`** of
-all alive humans (target mask), but only in the packet copy of hosts whose viewer bit is set —
-`1u << (id - 1)` 32-slot bitmasks (slots 1..32) — so the live edicts shared by all other viewers
-are never mutated (the old edict-wide `ApplyEspEdictGlow`/`MM_StartFrame` path was removed);
-a small `ESP <n>s` countdown dhud (channel 2) remains, and `reze.esp.clear()` runs when no
-Stalker is active. `AddToFullPack` is only called for real/HLTV clients — YaPB bots never
-receive client packet snapshots.
-
 ---
 
 ## 4. Native C++ Engine Superpowers (Unlocked Beyond Pawn)
@@ -231,7 +218,6 @@ receive client packet snapshots.
 - Maintains a flat `uint32_t g_HideMask[33]` (updated on team change / command) + optional squared-distance check inside `pfnAddToFullPack` (PRE):
   - If `host` is a real client (`1..32`), `ent` is another player (`1..32`, `ent != host`), and `(g_HideMask[host] & (1u << ent))` is set (and within hide radius if distance mode) → **return `0` immediately (`MRES_SUPERCEDE`)**!
   - Hidden teammates are **never serialized into `entity_state_s` or sent over the wire**, cutting entity delta bandwidth by up to 60% and eliminating client FPS drops during 32-player holds!
-- **Per-viewer ESP glow** (`reze.esp`, `plugin.cpp`): `MM_AddToFullPack_Post` (`g_DllFuncTablePost.pfnAddToFullPack`, POST — runs after `cs.so`) sets a red `kRenderGlow` shell (rendermode `3` = no depth test) on the **packed `entity_state_s`** of players whose bit is in `g_EspTargetMask`, but only in the packet copy of hosts whose bit is in `g_EspViewerMask` — visible **through walls** for the intended viewers only, while the live edicts are never mutated. Masks use `1u << (id - 1)` (slots 1..32, so slot 32 = bit 31 — never `1u << 32`). `AddToFullPack` fires only for real/HLTV clients (bots never receive packet snapshots). The PRE hook `MM_AddToFullPack` (`g_DllFuncTable`) is reserved for the `/hide` culling above.
 
 ### 4.3 Native O(1) Semiclip & High-Tick Physics (`SV_AllowPhysent` / `PM_*` in `plugin.cpp` + `reapi_bridge.cpp`)
 - `IRehldsHookchains::SV_AllowPhysent`: 3-instruction check on `g_TeamCache[ent] == g_TeamCache[client]` (disabled automatically during Phase A while AMXX `reze_director` owns semiclip, toggled cleanly via `core.json` `"native.semiclip": true` in Phase B).

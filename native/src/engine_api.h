@@ -546,12 +546,6 @@ void SetPlayerHideMask(int hostId, uint32_t mask);
 uint32_t GetPlayerHideMask(int hostId);
 void RefreshHideMasks();
 
-/// O(1) Metamod pfnAddToFullPack per-viewer through-wall glow: overrides the packed
-/// entity_state_s render fields for the given viewer/target bitmasks only (bit i = player
-/// slot i). rendermode 3 = kRenderGlow (no Z-buffer checks => visible through walls).
-void SetEsp(uint32_t viewers, uint32_t targets, int r, int g, int b, int amt, int rendermode);
-void GetEsp(uint32_t* viewers, uint32_t* targets, int* r, int* g, int* b, int* amt, int* rendermode);
-
 /// Native C++ Movement / Physics Policies
 void SetFastBhopEnabled(bool enabled, float maxSpeed = 450.0f);
 bool IsFastBhopEnabled();

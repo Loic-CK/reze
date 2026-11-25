@@ -93,18 +93,16 @@ EXPECT_NATIVE_PASS stagehud.getStageHudState shape
 EXPECT_NATIVE_PASS stagehud stage_changed carries totalStages
 EXPECT_NATIVE_PASS stagehud stages are opt-in - profile never assigns stages
 
-# Software LOS + ESP Stalker self-test assertions (standalone suite)
+# Software LOS + drop-key skill self-test assertions (standalone suite)
 EXPECT_NATIVE_PASS los.isEnabled respects config
 EXPECT_NATIVE_PASS los.eyeOf returns origin plus viewOfs
 EXPECT_NATIVE_PASS los.hasLOS self-clear and far-clear
 EXPECT_NATIVE_PASS los.losInfo shape
 EXPECT_NATIVE_PASS los.hasLOS detects world block
-EXPECT_NATIVE_PASS esp skill registered and class-locked
-EXPECT_NATIVE_PASS stalker class present in registry
 EXPECT_NATIVE_PASS drop key skill selection - human gets none
-EXPECT_NATIVE_PASS drop key skill selection - zombie gets class skill
+EXPECT_NATIVE_PASS drop key skill selection - zombie gets none when no skills registered
 EXPECT_NATIVE_PASS infect bomb end-to-end
 EXPECT_NATIVE_PASS frost freeze blocks movement
 EXPECT_NATIVE_PASS jump bomb launches zombie bots via knockback
-EXPECT_NATIVE_PASS countdown hold lasts full 15s
+EXPECT_NATIVE_PASS countdown hold releases at 10s
 EXPECT_NATIVE_PASS bot model applied on class change

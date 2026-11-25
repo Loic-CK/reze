@@ -108,17 +108,6 @@ std::array<float, reze::kMaxPlayers + 1> g_HideRadius{};
 std::array<float, reze::kMaxPlayers + 1> g_HideRadiusSq{};
 std::array<uint32_t, reze::kMaxPlayers + 1> g_HideMask{};
 
-// O(1) Per-viewer through-wall ESP glow. Per-viewer ESP render fields are
-// patched on the packed entity_state_s copy in MM_AddToFullPack_Post (the PRE
-// hook only performs /hide filtering), so live edicts are never mutated.
-uint32_t g_EspViewerMask = 0u; // bit i = host player i sees the glow
-uint32_t g_EspTargetMask = 0u; // bit i = player entity i glows
-int g_EspR = 255;
-int g_EspG = 40;
-int g_EspB = 40;
-int g_EspAmt = 170;
-int g_EspRenderMode = 3; // kRenderGlow — no Z-buffer checks, visible through walls
-
 // Dynamic server commands registered by JS
 std::unordered_set<std::string> g_RegisteredSrvCmds;
 std::vector<std::unique_ptr<std::string>> g_SrvCmdStorage;
@@ -355,13 +344,6 @@ void MM_ServerDeactivate() {
     g_HideRadius.fill(0.0f);
     g_HideRadiusSq.fill(0.0f);
     g_HideMask.fill(0u);
-    g_EspViewerMask = 0u;
-    g_EspTargetMask = 0u;
-    g_EspR = 255;
-    g_EspG = 40;
-    g_EspB = 40;
-    g_EspAmt = 170;
-    g_EspRenderMode = 3;
 
     reze::vm::RunIdleGC();
     RETURN_META(MRES_IGNORED);
@@ -414,9 +396,6 @@ void MM_ClientPutInServer(edict_t* pEntity) {
         g_HideRadius[id] = 0.0f;
         g_HideRadiusSq[id] = 0.0f;
         g_HideMask[id] = 0u;
-        const uint32_t bit = PlayerBit(id);
-        g_EspViewerMask &= ~bit;
-        g_EspTargetMask &= ~bit;
         reze::internal::OnBridgePlayerPutInServer(id);
         reze::events::OnPlayerPutInServer(id);
     }
@@ -431,9 +410,6 @@ void MM_ClientDisconnect(edict_t* pEntity) {
         g_HideRadius[id] = 0.0f;
         g_HideRadiusSq[id] = 0.0f;
         g_HideMask[id] = 0u;
-        const uint32_t bit = PlayerBit(id);
-        g_EspViewerMask &= ~bit;
-        g_EspTargetMask &= ~bit;
         reze::internal::OnBridgePlayerDisconnect(id);
         reze::events::OnPlayerDisconnect(id, "");
     }
@@ -494,36 +470,6 @@ int MM_AddToFullPack(struct entity_state_s* state, int e, edict_t* ent, edict_t*
                         RETURN_META_VALUE(MRES_SUPERCEDE, 0);
                     }
                 }
-            }
-        }
-    }
-
-    RETURN_META_VALUE(MRES_IGNORED, 1);
-}
-
-// Per-viewer through-wall ESP glow: patch the packed entity_state_s render fields
-// in the POST pass, so only the intended viewer's copy is rewritten and the live
-// edict (shared by all other viewers) is never mutated.
-int MM_AddToFullPack_Post(struct entity_state_s* state, int e, edict_t* ent, edict_t* host,
-                          int hostflags, int player, unsigned char* pSet) {
-    (void)e;
-    (void)hostflags;
-    (void)pSet;
-
-    if (state && player && host && ent && host != ent && META_RESULT_ORIG_RET(int) != 0) {
-        const int maxClients = gpGlobals ? gpGlobals->maxClients : reze::kMaxPlayers;
-        const int hostId = GetEdictIndexSafe(host);
-        const int entId = GetEdictIndexSafe(ent);
-        if (hostId >= 1 && hostId <= maxClients && entId >= 1 && entId <= maxClients) {
-            const uint32_t hostBit = PlayerBit(hostId);
-            const uint32_t entBit = PlayerBit(entId);
-            if ((g_EspViewerMask & hostBit) != 0u && (g_EspTargetMask & entBit) != 0u) {
-                state->rendermode = g_EspRenderMode;
-                state->renderfx = 0;
-                state->renderamt = g_EspAmt;
-                state->rendercolor.r = static_cast<byte>(g_EspR);
-                state->rendercolor.g = static_cast<byte>(g_EspG);
-                state->rendercolor.b = static_cast<byte>(g_EspB);
             }
         }
     }
@@ -673,7 +619,7 @@ DLL_FUNCTIONS g_DllFuncTablePost = {
     nullptr,                // pfnPM_FindTextureType
     nullptr,                // pfnSetupVisibility
     nullptr,                // pfnUpdateClientData
-    MM_AddToFullPack_Post,  // pfnAddToFullPack (POST: per-viewer ESP render fields)
+    nullptr,                // pfnAddToFullPack
     nullptr,                // pfnCreateBaseline
     nullptr,                // pfnRegisterEncoders
     nullptr,                // pfnGetWeaponData
@@ -841,26 +787,6 @@ void SetPlayerHideMask(int hostId, uint32_t mask) {
     if (hostId >= 1 && hostId <= kMaxPlayers) {
         g_HideMask[hostId] = mask;
     }
-}
-
-void SetEsp(uint32_t viewers, uint32_t targets, int r, int g, int b, int amt, int rendermode) {
-    g_EspViewerMask = viewers;
-    g_EspTargetMask = targets;
-    g_EspR = r;
-    g_EspG = g;
-    g_EspB = b;
-    g_EspAmt = amt;
-    g_EspRenderMode = rendermode;
-}
-
-void GetEsp(uint32_t* viewers, uint32_t* targets, int* r, int* g, int* b, int* amt, int* rendermode) {
-    if (viewers) *viewers = g_EspViewerMask;
-    if (targets) *targets = g_EspTargetMask;
-    if (r) *r = g_EspR;
-    if (g) *g = g_EspG;
-    if (b) *b = g_EspB;
-    if (amt) *amt = g_EspAmt;
-    if (rendermode) *rendermode = g_EspRenderMode;
 }
 
 uint32_t GetPlayerHideMask(int hostId) {

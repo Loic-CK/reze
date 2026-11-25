@@ -669,20 +669,6 @@ declare module "reze" {
     refresh(): void;
   };
 
-  /**
-   * Per-viewer through-wall ESP glow, applied in `MM_AddToFullPack_Post`: the packed
-   * entity_state_s render fields of a player entity are overridden only for hosts whose
-   * bit is set in `viewers` and only for player entities whose bit is set in `targets`.
-   * Masks are 32-slot bitmasks: bit `i - 1` (i.e. `1 << (id - 1)`) = player slot `id`,
-   * slots 1..32. rendermode 3 = kRenderGlow (no depth test => visible through walls).
-   */
-  export const esp: {
-    setViewers(mask: number): void;
-    setTargets(mask: number): void;
-    configure(viewers: number, targets: number, r: number, g: number, b: number, amt: number, rendermode: number): void;
-    clear(): void;
-  };
-
   export const semiclip: {
     setMode(mode: SemiclipMode): void;
     getMode(): SemiclipMode;

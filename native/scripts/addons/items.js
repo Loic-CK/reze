@@ -5,8 +5,7 @@
  * - 5 Human Extra Items: `anti_armor` (/armor), `adrenaline` (/adren), `nade_pack` (/nades),
  *   `kb_boost` (/power), `low_grav` (/grav)
  * - 2 Zombie Extra Items: `madness` (/madness, red glow auto-cleared on expire), `hp_surge` (/heal +4000 HP)
- * - 1 Zombie Active Skill: `zm_esp` (/esp, Stalker-only ESP sense HUD radar, 0 AP, 20s CD).
- *   Fires on the gun-drop key (G -> "drop" command) via pickDropSkill();
+ * - Gun-drop key (G -> "drop" command) hook via pickDropSkill() for extensible zombie skills;
  *   zombies' knife drop is cancelled, humans unaffected.
  * - `ClearPlayerEffects` on round_start / spawn / infect / humanize / kill / disconnect
  */
@@ -39,20 +38,12 @@ const HP_SURGE_AMOUNT = 4000.0;
 const HP_SURGE_MAX_FLOOR = 20000.0;
 const ANTI_ARMOR_CAP = 100;
 
-const ESP_DURATION = 6.0; // seconds the ESP sense stays active
-const ESP_REFRESH_HZ = 5; // HUD radar refresh rate (tick_10hz strided)
-const ESP_TICK_STRIDE = 10 / ESP_REFRESH_HZ; // tick_10hz ticks between renders
-
 // Active skills bound to the gun-drop key (G -> "drop" client command), in
-// priority order: the class-specific skill first (zm_esp for Stalker).
-// Zombies never actually drop their knife.
-const DROP_SKILL_KEYS = ["zm_esp"];
+// priority order. Zombies never actually drop their knife.
+const DROP_SKILL_KEYS = [];
 
 let initialized = false;
 const madnessActive = new Uint8Array(33);
-const espActive = new Map(); // playerId -> expiry gameTime
-let espWasActive = false;
-let espTickCount = 0;
 
 function getStat(name) {
   const map = classes.Stat || {};
@@ -84,80 +75,9 @@ function clearMadness(id, resetGlowNow) {
   if (resetGlowNow) resetGlow(id);
 }
 
-function clearEspHud(id) {
-  reze.hud.dhud(
-    id,
-    { r: 255, g: 80, b: 60, x: 0.02, y: 0.55, holdTime: 0.1, fadeIn: 0, fadeOut: 0.05 },
-    ""
-  );
-}
-
-// ESP Sense: per-viewer THROUGH-WALL glow. The C++ side (reze.esp) overrides the
-// packed entity_state render fields in AddToFullPack ONLY for the Stalker's
-// client, so the humans glow (kRenderGlow, no depth test) through walls for that
-// player alone — a true server-side ESP. We keep a small countdown dhud header.
-// Pruned every tick_10hz; masks refreshed at ESP_REFRESH_HZ.
-function humanTargetMask() {
-  let mask = 0;
-  for (const h of reze.players.alive()) {
-    if (core.isHuman(h.id) && h.id >= 1 && h.id <= 32) mask = (mask | (1 << (h.id - 1))) >>> 0;
-  }
-  return mask >>> 0;
-}
-
-// Push the current ESP viewer/target masks to the native side once per render
-// pass (outside the per-viewer loop): viewers = active stalkers, targets = alive
-// humans. Clears the native ESP state when no viewer is active.
-function syncEspMasks(now) {
-  let viewers = 0;
-  for (const [vid, vexp] of espActive) {
-    if (now < vexp && vid >= 1 && vid <= 32) {
-      viewers = (viewers | (1 << (vid - 1))) >>> 0;
-    }
-  }
-  if (viewers !== 0) {
-    reze.esp.configure(viewers >>> 0, humanTargetMask(), 255, 40, 40, 170, 3);
-  } else {
-    reze.esp.clear();
-  }
-}
-
-function renderEsp() {
-  const now = reze.server.gameTime;
-  espTickCount++;
-  const renderNow = espTickCount % ESP_TICK_STRIDE === 0;
-  for (const [id, expiry] of espActive) {
-    if (now >= expiry) {
-      espActive.delete(id);
-      clearEspHud(id);
-      continue;
-    }
-    const p = reze.players.byId(id);
-    if (!p || !p.connected || !p.alive) {
-      espActive.delete(id);
-      continue;
-    }
-  }
-  const anyActive = espActive.size > 0;
-  if (anyActive && renderNow) {
-    syncEspMasks(now);
-    for (const [id, expiry] of espActive) {
-      reze.hud.dhud(
-        id,
-        { r: 255, g: 60, b: 60, x: 0.02, y: 0.55, holdTime: 0.25, fadeIn: 0, fadeOut: 0.05 },
-        "ESP " + Math.ceil(expiry - now) + "s"
-      );
-    }
-  } else if (!anyActive && espWasActive) {
-    reze.esp.clear();
-  }
-  espWasActive = anyActive;
-}
-
 // AMXX ClearPlayerEffects (reze_addon_items.sma:443-460)
 function clearPlayerEffects(id, connected) {
   clearMadness(id, connected);
-  espActive.delete(id);
   if (connected) {
     classes.clearModifiers(id, MOD_ADRENALINE);
     classes.clearModifiers(id, MOD_KB_BOOST);
@@ -345,41 +265,6 @@ function registerShopCatalog() {
       p.chat(`^4[ReZE]^1 ^3HP Surge^1 restored your health to ^4${Math.round(newHp)} HP^1!`);
     },
   });
-
-  // 8. Zombie Active Skill (Stalker Zombie only): ESP Sense (0 AP, 20s CD, 6s duration)
-  shop.registerSkill({
-    key: "zm_esp",
-    name: "ESP Sense",
-    desc: "Active Skill: for 6s, see every alive human glowing red through walls",
-    cost: 0,
-    team: "zombie",
-    cooldown: 20.0,
-    limitPerRound: 0,
-    alias: "esp",
-    canBuy: (id, preEv) => {
-      const p = reze.players.byId(id);
-      if (!p || !p.alive) return false;
-      const cls = classes.getPlayerClass(id);
-      if (!cls || cls.key !== "zm_stalker") {
-        // Only the shop path (preEv set) prints: shop.buyItem already checked
-        // the team before calling canBuy, so this only fires for alive
-        // zombies of another class. The drop-key probe (pickDropSkill) calls
-        // canBuy(pid) with no preEv and stays silent.
-        if (preEv && core.isZombie(id) && !p.bot) {
-          p.chat("^4[ReZE]^1 ^3ESP Sense^1 is only available to the ^4Stalker Zombie^1 class!");
-        }
-        return false;
-      }
-      return true;
-    },
-    onBuy: (id) => {
-      const p = reze.players.byId(id);
-      if (!p || !p.alive) return;
-      espActive.set(id, reze.server.gameTime + ESP_DURATION);
-      reze.sound.emit(id, 0, CHAN_ITEM, SND_POWERUP, VOL_NORM, ATTN_NORM);
-      p.chat("^4[ReZE]^1 ^3ESP Sense^1 active — you can see the humans for ^4" + ESP_DURATION + "s^1!");
-    },
-  });
 }
 
 /**
@@ -412,20 +297,10 @@ export function initItems() {
   reze.on("player_disconnect", (ev) => {
     // AMXX client_disconnected (reze_addon_items.sma:83-86)
     madnessActive[ev.playerId] = 0;
-    espActive.delete(ev.playerId);
-    // Re-sync masks for the remaining viewers only; clear when nobody is left.
-    if (espActive.size > 0) {
-      syncEspMasks(reze.server.gameTime);
-    } else {
-      reze.esp.clear();
-      espWasActive = false;
-    }
   });
 
   // AMXX ClearPlayerEffects hooks (reze_addon_items.sma:169-198, HC_PlayerKilled_Post)
   core.on("round_start", () => {
-    espActive.clear();
-    reze.esp.clear();
     for (let id = 1; id <= 32; id++) {
       const p = reze.players.byId(id);
       clearPlayerEffects(id, !!(p && p.connected));
@@ -447,19 +322,9 @@ export function initItems() {
     }
   });
 
-  // ESP Sense HUD radar refresh (pruned every tick, rendered at ESP_REFRESH_HZ)
-  reze.on("tick_10hz", () => {
-    renderEsp();
-  });
-
   reze.on("client_command", (ev) => {
     const cmd = String(ev.command || "").toLowerCase();
-    if (cmd === "reze_esp") {
-      ev.cancel();
-      // zm_esp.canBuy prints the class-lock message for non-Stalker zombies,
-      // so this command and the /esp chat alias give identical feedback.
-      shop.buyItem(ev.player.id, "zm_esp", false);
-    } else if (cmd === "drop") {
+    if (cmd === "drop") {
       // Gun-drop key (G): zombies fire their active skill instead of dropping
       // the knife. Humans keep the normal weapon drop.
       const pid = ev.player.id;

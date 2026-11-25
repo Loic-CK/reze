@@ -1581,38 +1581,6 @@ JSValue Hide_refresh(JSContext* /*ctx*/, JSValueConst /*tv*/, int /*argc*/, JSVa
     return JS_UNDEFINED;
 }
 
-JSValue Esp_setViewers(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
-    uint32_t viewers = 0u, targets = 0u;
-    int r = 0, g = 0, b = 0, amt = 0, mode = 0;
-    engine::GetEsp(&viewers, &targets, &r, &g, &b, &amt, &mode);
-    if (argc >= 1) viewers = ToUint32(ctx, argv[0], viewers);
-    engine::SetEsp(viewers, targets, r, g, b, amt, mode);
-    return JS_UNDEFINED;
-}
-
-JSValue Esp_setTargets(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
-    uint32_t viewers = 0u, targets = 0u;
-    int r = 0, g = 0, b = 0, amt = 0, mode = 0;
-    engine::GetEsp(&viewers, &targets, &r, &g, &b, &amt, &mode);
-    if (argc >= 1) targets = ToUint32(ctx, argv[0], targets);
-    engine::SetEsp(viewers, targets, r, g, b, amt, mode);
-    return JS_UNDEFINED;
-}
-
-JSValue Esp_configure(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
-    if (argc >= 7) {
-        engine::SetEsp(ToUint32(ctx, argv[0], 0), ToUint32(ctx, argv[1], 0),
-                       ToInt32(ctx, argv[2], 255), ToInt32(ctx, argv[3], 40), ToInt32(ctx, argv[4], 40),
-                       ToInt32(ctx, argv[5], 170), ToInt32(ctx, argv[6], 3));
-    }
-    return JS_UNDEFINED;
-}
-
-JSValue Esp_clear(JSContext* /*ctx*/, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
-    engine::SetEsp(0u, 0u, 255, 40, 40, 170, 3);
-    return JS_UNDEFINED;
-}
-
 JSValue Semiclip_setMode(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     if (argc >= 1) engine::SetSemiclipMode(ParseSemiclipMode(ctx, argv[0]));
     return JS_UNDEFINED;
@@ -1864,7 +1832,7 @@ constexpr const char* kRezeExports[] = {
     "setTimeout", "setInterval", "clearTimer",
     "CsTeam", "ArmorType", "GiveType", "WinStatus", "GrenadeSlot",
     "players", "entities", "server", "cvar", "hud", "sound", "fx",
-    "bsp", "hide", "esp", "semiclip", "physics", "telemetry",
+    "bsp", "hide", "semiclip", "physics", "telemetry",
     "state", "storage", "perf", "vec"
 };
 
@@ -2024,14 +1992,6 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, hideObj, "getMask", Hide_getMask, 1);
     SetMethod(ctx, hideObj, "refresh", Hide_refresh, 0);
     JS_SetModuleExport(ctx, m, "hide", hideObj);
-
-    // esp (per-viewer through-wall glow)
-    JSValue espObj = JS_NewObject(ctx);
-    SetMethod(ctx, espObj, "setViewers", Esp_setViewers, 1);
-    SetMethod(ctx, espObj, "setTargets", Esp_setTargets, 1);
-    SetMethod(ctx, espObj, "configure", Esp_configure, 7);
-    SetMethod(ctx, espObj, "clear", Esp_clear, 0);
-    JS_SetModuleExport(ctx, m, "esp", espObj);
 
     // semiclip
     JSValue semiclipObj = JS_NewObject(ctx);

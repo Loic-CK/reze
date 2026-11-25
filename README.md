@@ -60,14 +60,6 @@ to native v2 and the live server now runs **100% standalone native — zero AMXX
     - `modules/los.js` — software line-of-sight via `reze.entities.isHullVacant` segment sampling
       (`isEnabled`/`eyeOf`/`hasLOS`/`losInfo`; no VIS lump, works on any map; `los` block in
       `configs/reze/core.json`).
-    - `zm_stalker` Stalker Zombie class (`configs/reze/classes.json`) + `zm_esp` ESP Sense skill in
-      `addons/items.js` (`/esp` or the G gun-drop key, 0 AP, 20 s CD, 6 s duration, Stalker-only):
-      **per-viewer through-wall glow** of all humans via the C++ `reze.esp` bindings — `kRenderGlow`
-      (rendermode 3) patched onto the packed `entity_state_s` render fields in
-      `MM_AddToFullPack_Post` (`g_DllFuncTablePost.pfnAddToFullPack`, which runs *after* `cs.so`
-      overwrites render fields) using `1u << (id - 1)` 32-slot bitmasks (slots 1..32); only the
-      intended viewer's packet copy is rewritten — bots never trigger `AddToFullPack`, only real
-      clients receive packet entity state — plus an `ESP <n>s` countdown dhud.
 - **Bots**: YaPB `4.4.957` (`yb add` / `yb quota <n>`; starts idle with `yb_quota 0`).
 - **Legacy AMXX stack** (kept for reference/coexistence, not loaded in production):
   AMX Mod X `1.10.0-git5488` + ReAPI `5.29.0.358` under `hlds/cstrike/addons/amxmodx/`;

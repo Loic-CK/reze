@@ -483,7 +483,6 @@ function runStandaloneSuite() {
         "low_grav",
         "madness",
         "hp_surge",
-        "zm_esp",
         "jump_bomb",
       ];
       for (const req of required) {
@@ -728,8 +727,7 @@ function runStandaloneSuite() {
   );
 
   record(
-    runSync("standalone_items_esp_hp_armor_parity", () => {
-      // --- zm_esp: class-locked to zm_stalker ---
+    runSync("standalone_items_hp_armor_parity", () => {
       let z = findAliveZombieBot();
       let tempId = 0;
       const h0 = findAliveHumanBot();
@@ -743,13 +741,6 @@ function runStandaloneSuite() {
       }
       assert(z && core.isZombie(z.id), "no zombie available");
       econ.addCredits(z.id, 200, "selftest_items", false);
-
-      const zcls = classes.getPlayerClass(z.id);
-      const isStalker = !!zcls && zcls.key === "zm_stalker";
-      assert(
-        shop.buyItem(z.id, "zm_esp", false) === isStalker,
-        `zm_esp class-lock mismatch (stalker=${isStalker})`
-      );
 
       // --- hp_surge: blocked at max(maxHealth,20000), heals +4000 capped ---
       const maxHp = Math.max(z.maxHealth, 20000);
@@ -777,7 +768,7 @@ function runStandaloneSuite() {
       assert(h.armor === 100, `expected exactly 100 AP after onBuy, got ${h.armor}`);
       h.setArmor(0, reze.ArmorType.None);
 
-      return `espStalker=${isStalker} hpSurge=${Math.round(z.health)} armor=100`;
+      return `hpSurge=${Math.round(z.health)} armor=100`;
     })
   );
 
@@ -1148,42 +1139,6 @@ function runStandaloneSuite() {
   );
 
   record(
-    runSync("esp skill registered and class-locked", () => {
-      const skills = shop.getSkills();
-      const s = skills.find((k) => k.key === "zm_esp");
-      assert(s, "zm_esp skill not registered in shop catalog");
-      assert(Array.isArray(s.aliases) && s.aliases.includes("esp"), `aliases=${JSON.stringify(s.aliases)}, expected to include 'esp'`);
-      assert(s.team === "zombie", `team=${s.team}, expected 'zombie'`);
-      assert(s.cooldown === 20.0, `cooldown=${s.cooldown}, expected 20.0`);
-      assert(typeof s.canBuy === "function", "zm_esp canBuy hook missing");
-
-      const hb = findAliveHumanBot();
-      assert(hb !== null, "no alive human bot for class-lock test");
-      assert(s.canBuy(hb.id) === false, "zm_esp canBuy allowed a human (not class-locked)");
-
-      const zb = findAliveZombieBot();
-      if (zb) {
-        const zbCls = classes.getPlayerClass(zb.id);
-        const isStalker = !!zbCls && zbCls.key === "zm_stalker";
-        const zbCanBuy = s.canBuy(zb.id);
-        assert(zbCanBuy === isStalker, `canBuy(zombie)=${zbCanBuy} but zm_stalker=${isStalker}`);
-        return `aliases=${JSON.stringify(s.aliases)} team=${s.team} cd=${s.cooldown} human=locked zombie(stalker=${isStalker})=${zbCanBuy}`;
-      }
-      return `aliases=${JSON.stringify(s.aliases)} team=${s.team} cd=${s.cooldown} human=locked (no zombie bot alive)`;
-    })
-  );
-
-  record(
-    runSync("stalker class present in registry", () => {
-      const zs = classes.getClasses(core.Team.ZOMBIE);
-      assert(Array.isArray(zs) && zs.length >= 1, "no zombie classes registered");
-      const stalker = zs.find((c) => c.key === "zm_stalker");
-      assert(stalker, "zm_stalker not found among zombie classes");
-      return `zombieClasses=${zs.length} stalker='${stalker.name || stalker.key}'`;
-    })
-  );
-
-  record(
     runSync("drop key skill selection - human gets none", () => {
       const hb = findAliveHumanBot();
       assert(hb !== null, "no alive human bot");
@@ -1194,15 +1149,11 @@ function runStandaloneSuite() {
   );
 
   record(
-    runSync("drop key skill selection - zombie gets class skill", () =>
+    runSync("drop key skill selection - zombie gets none when no skills registered", () =>
       withAliveZombieBot((zb) => {
-        const zbCls = classes.getPlayerClass(zb.id);
-        const isStalker = !!zbCls && zbCls.key === "zm_stalker";
-        const expected = isStalker ? "zm_esp" : null;
         const got = items.pickDropSkill(zb.id);
-        // null is acceptable for a stalker only when the skill is on cooldown
-        assert(got === null || got === expected, `pickDropSkill(zombie stalker=${isStalker})=${got}, expected ${expected} (or null on cooldown)`);
-        return `stalker=${isStalker} picked=${got}`;
+        assert(got === null, `pickDropSkill(zombie)=${got}, expected null when no skills registered`);
+        return `picked=${got}`;
       })
     )
   );
@@ -1293,16 +1244,21 @@ function runStandaloneSuite() {
   );
 
   record(
-    runSync("countdown hold lasts full 15s", () => {
+    runSync("countdown hold releases at 10s", () => {
       const freezeUntil = cfg.get("round.freeze_until_seconds", cfg.get("core.freeze_until_seconds", 10));
       const countdown = cfg.get("round.countdown_seconds", cfg.get("core.countdown_seconds", 15.0));
-      assert(freezeUntil === 0, `freeze_until_seconds=${freezeUntil}, expected 0 (release at countdown end)`);
+      assert(freezeUntil === 10, `freeze_until_seconds=${freezeUntil}, expected 10 (unlock at 10s left)`);
       assert(countdown === 15.0, `countdown_seconds=${countdown}, expected 15`);
       assert(typeof core.isCountdownHold() === "boolean", "isCountdownHold did not return a boolean");
-      assert(
-        core.isCountdownHold() === (core.getState() === core.State.COUNTDOWN),
-        `isCountdownHold=${core.isCountdownHold()} inconsistent with state=${core.getState()} (COUNTDOWN=${core.State.COUNTDOWN})`
-      );
+      if (core.getState() !== core.State.COUNTDOWN) {
+        assert(core.isCountdownHold() === false, `isCountdownHold=true outside COUNTDOWN state=${core.getState()}`);
+      } else {
+        const expectedHold = Math.ceil(core.getStateTimeLeft()) > freezeUntil;
+        assert(
+          core.isCountdownHold() === expectedHold,
+          `isCountdownHold=${core.isCountdownHold()} != expected=${expectedHold} (secsLeft=${Math.ceil(core.getStateTimeLeft())}, freezeUntil=${freezeUntil})`
+        );
+      }
       return `countdown=${countdown}s freeze_until=${freezeUntil}s hold=${core.isCountdownHold()}`;
     })
   );

@@ -138,23 +138,6 @@
       "claw_vmodel": "models/reze/v_claw_mother.mdl",
       "claw_pmodel": "",
       "flags": ""
-    },
-    {
-      "key": "zm_stalker",
-      "name": "Stalker Zombie",
-      "desc": "ESP sense: briefly see all humans, even through walls (active skill /esp)",
-      "team": "zombie",
-      "role": "zombie",
-      "health": 15000.0,
-      "armor": 0.0,
-      "speed": 275.0,
-      "gravity": 0.70,
-      "knockback_res": 1.1,
-      "damage_mult": 0.95,
-      "model": "reze_zm_classic",
-      "claw_vmodel": "models/reze/v_claw_classic.mdl",
-      "claw_pmodel": "",
-      "flags": ""
     }
   ]
 }

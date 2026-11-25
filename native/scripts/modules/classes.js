@@ -1250,7 +1250,7 @@ function syncDoubleJumpMask() {
   const maxPlayers = Math.min(reze.server.maxPlayers, MAX_SLOTS - 1);
   let mask = 0;
 
-  if (cfgHumanDoubleJump && cfgDoubleJumpMaxAir > 0 && !core.isCountdownHold()) {
+  if (cfgHumanDoubleJump && cfgDoubleJumpMaxAir > 0) {
     for (let id = 1; id <= maxPlayers; id++) {
       const p = reze.players.byId(id);
       if (p && p.connected && p.alive && core.isHuman(id)) {

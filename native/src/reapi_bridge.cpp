@@ -570,19 +570,23 @@ void Hook_PM_Jump(IReGameHook_PM_Jump* chain) {
     const bool validPlayer = (id >= 1 && id <= MaxClientsSafe());
 
     // Native C++ fast-bhop & double-jump physics (zero JS overhead on hot path!)
-    const bool frozen = (pm->flags & FL_FROZEN) != 0 || pm->maxspeed <= 2.0f;
+    const bool hardFrozen = (pm->flags & FL_FROZEN) != 0;
+    const bool speedLocked = pm->maxspeed <= 2.0f;
+    const bool bhopBlocked = hardFrozen || speedLocked;
     const bool freshPress = (pm->oldbuttons & IN_JUMP) == 0;
     const bool onGround = (pm->onground != -1);
 
     float preSpeedXY = 0.0f;
-    if (validPlayer && !frozen && !pm->dead && pm->movetype == MOVETYPE_WALK) {
+    if (validPlayer && !hardFrozen && !pm->dead && pm->movetype == MOVETYPE_WALK) {
         if (onGround) {
             g_AirJumpsUsed[id] = 0;
-            if ((g_FastBhopEnabled || g_NoJumpSlowdown) && freshPress) {
-                pm->fuser2 = 0.0f;
-            }
-            if (g_FastBhopEnabled && freshPress) {
-                preSpeedXY = std::sqrt(pm->velocity[0] * pm->velocity[0] + pm->velocity[1] * pm->velocity[1]);
+            if (!bhopBlocked) {
+                if ((g_FastBhopEnabled || g_NoJumpSlowdown) && freshPress) {
+                    pm->fuser2 = 0.0f;
+                }
+                if (g_FastBhopEnabled && freshPress) {
+                    preSpeedXY = std::sqrt(pm->velocity[0] * pm->velocity[0] + pm->velocity[1] * pm->velocity[1]);
+                }
             }
         } else if (g_DoubleJumpEnabled && freshPress && pm->waterlevel < 2 &&
                    ((g_DoubleJumpAllowedMask & (1u << static_cast<uint32_t>(id - 1))) != 0u) && g_AirJumpsUsed[id] < g_DoubleJumpMaxAir) {
@@ -606,7 +610,7 @@ void Hook_PM_Jump(IReGameHook_PM_Jump* chain) {
 
     chain->callNext();
 
-    if (validPlayer && g_FastBhopEnabled && onGround && pm->onground == -1 && !frozen) {
+    if (validPlayer && g_FastBhopEnabled && onGround && pm->onground == -1 && !bhopBlocked) {
         pm->fuser2 = 0.0f;
         const float postXY = std::sqrt(pm->velocity[0] * pm->velocity[0] + pm->velocity[1] * pm->velocity[1]);
         if (preSpeedXY > postXY && postXY > 1e-3f) {

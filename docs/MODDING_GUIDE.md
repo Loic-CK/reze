@@ -241,58 +241,6 @@ Pinned API (other modules import these exact signatures):
 Like every JSON layer, edits to `los.*` apply live with `reze_reload` (the config is re-read on
 every query).
 
-**Stalker Zombie (`zm_stalker`) & ESP Sense (`zm_esp`)** — the Stalker's active skill renders a
-through-wall glow on the humans (see below). `configs/reze/classes.json` (`zombies[]`)
-defines the class:
-
-```json
-{
-  "key": "zm_stalker",
-  "name": "Stalker Zombie",
-  "desc": "ESP sense: briefly see all humans, even through walls (active skill /esp)",
-  "team": "zombie",
-  "role": "zombie",
-  "health": 15000.0,
-  "armor": 0.0,
-  "speed": 275.0,
-  "gravity": 0.70,
-  "knockback_res": 1.1,
-  "damage_mult": 0.95,
-  "model": "reze_zm_classic",
-  "claw_vmodel": "models/reze/v_claw_classic.mdl"
-}
-```
-
-`native/scripts/addons/items.js` registers the active skill via `shop.registerSkill`:
-
-- **`/esp`** (alias) or the `reze_esp` command → `shop.buyItem(id, "zm_esp", false)` — **0 AP,
-  20 s cooldown, 6 s duration**. Like every ZE server, active zombie skills are also triggered by
-  the **gun-drop key (G)** — the `drop` client command is intercepted in `initItems()`:
-  `pickDropSkill(pid)` picks the first usable skill in priority order (`zm_esp` is the only
-  registered drop-key skill), the drop itself is cancelled for zombies (they never drop their
-  knife), and humans keep the normal weapon drop.
-- **Class-locked**: `canBuy` rejects anyone whose `classes.getPlayerClass(id).key` is not
-  `"zm_stalker"` (the `/esp` chat command prints "ESP Sense is only available to the Stalker
-  Zombie class!"; the drop-key probe is silent to avoid chat spam).
-- **Through-wall glow (ESP)**: while active, `renderEsp()` (pruned every `tick_10hz`, masks
-  re-sent at 5 Hz) calls
-  `reze.esp.configure(viewersMask, humanMask, 255, 40, 40, 170, 3)`. The C++ side
-  (`native/src/plugin.cpp`, `ApplyEspEdictGlow()` called from `MM_StartFrame`) sets
-  `kRenderGlow` (rendermode `3` = no depth test) + red color on the live edicts of every alive
-  human (target mask) each frame, so the humans glow **through walls** — a real server-side
-  ESP, not a text radar. NOTE: ReHLDS 3.15 never calls the `pfnAddToFullPack` override on the
-  hot packet path (verified empirically), so per-viewer packet patching is impossible and the
-  glow is applied on the edicts directly. Only a small countdown header `ESP <n>s` remains on
-  DHUD channel 2 (x `0.02`, y `0.55`) and is cleared on expiry; `reze.esp.clear()` runs once no
-  Stalker is active. The `reze.esp` namespace (`types/reze.d.ts`): `setViewers(mask)`,
-  `setTargets(mask)`, `configure(viewers, targets, r, g, b, amt, rendermode)`, `clear()` —
-  bit `i` = player slot `i`.
-- `configs/reze/items.json` carries the override block for live tuning:
-  ```json
-  "zm_esp": { "enabled": true, "cost": 0, "cooldown": 20.0,
-              "limit_per_round": 0, "limit_per_map": 0, "limit_global_round": 0 }
-  ```
-
 ### 2.6 Custom Grenades (`addons/grenades.js`)
 
 `native/scripts/addons/grenades.js` ships the classic ZE grenades with 100% parity to the

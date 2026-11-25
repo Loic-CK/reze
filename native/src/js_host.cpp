@@ -1780,7 +1780,9 @@ bool OnServerCommand(const char* cmd, const std::vector<std::string>& args) {
 
     {
         JsDispatchGuard dispatchGuard;
-        WatchdogGuard wd(kCallbackWatchdogSec * 4.0); // allow up to 20ms for diagnostic console dumps
+        const bool isSelftestCmd = (lower == "reze_standalone_selftest" || lower == "reze_native_selftest");
+        const double cmdWatchdogSec = isSelftestCmd ? kReloadWatchdogSec : (kCallbackWatchdogSec * 4.0);
+        WatchdogGuard wd(cmdWatchdogSec); // 20ms for diagnostic dumps, 250ms for full selftest suites
         JSValue ret = JS_Call(ctx, fn, JS_UNDEFINED, 1, &jsArgs);
         if (JS_IsException(ret)) {
             ReportException(ctx, cmd);

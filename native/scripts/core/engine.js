@@ -207,7 +207,7 @@ let settings = {
   minPlayers: 2,
   warmupSeconds: 10.0,
   countdownSeconds: 15.0,
-  freezeUntilSeconds: 0,
+  freezeUntilSeconds: 10,
   roundEndDelay: 5.0,
   firstZombieRatio: 0.2,
   firstZombieMin: 1,
@@ -240,10 +240,10 @@ function refreshCoreConfig() {
     1,
     Number(cfg.get("round.countdown_seconds", cfg.get("core.countdown_seconds", 15.0)))
   );
-  settings.freezeUntilSeconds = Math.max(
-    0,
-    Number(cfg.get("round.freeze_until_seconds", cfg.get("core.freeze_until_seconds", 0)))
+  const rawFreezeUntil = Number(
+    cfg.get("round.freeze_until_seconds", cfg.get("core.freeze_until_seconds", 10))
   );
+  settings.freezeUntilSeconds = Number.isFinite(rawFreezeUntil) ? Math.max(0, rawFreezeUntil) : 10;
   settings.roundEndDelay = Math.max(1, Number(cfg.get("core.round_end_delay", 5.0)));
   // Clamped exactly like AMXX LoadConfig (reze_core.sma:2190-2198); modes.classic.* keys
   // from the rounds addon act as an override layer (reze_addon_rounds.sma:98-100)
@@ -787,8 +787,8 @@ function updateStateMachine1Hz(now) {
 
       const secsLeft = Math.ceil(stateEndTime - now);
       if (countdownHold) {
-        // freezeUntilSeconds defaults to 0: hold movement for the FULL countdown
-        // and release (resetMaxSpeed) exactly when the countdown ends (secsLeft <= 0).
+        // freezeUntilSeconds defaults to 10: hold movement from 15s down to 10s,
+        // and release (resetMaxSpeed) when secsLeft <= freezeUntilSeconds (10s left).
         if (secsLeft <= settings.freezeUntilSeconds) {
           countdownHold = false;
           releaseCountdownHoldAll();
@@ -1351,10 +1351,12 @@ export function initCore() {
       stateEndTime = roundStartTime + settings.countdownSeconds;
       setGameState(State.COUNTDOWN);
 
-      // Hold movement for the whole countdown regardless of freeze_until_seconds
-      // (0 = release at countdown end; >0 releases early at that many seconds left).
-      countdownHold = true;
-      applyCountdownHoldAll();
+      // Hold movement for the start of countdown until freeze_until_seconds remain
+      // (default 10: hold 15s->10s, release at 10s; 0 = hold for full countdown).
+      countdownHold = settings.freezeUntilSeconds < settings.countdownSeconds;
+      if (countdownHold) {
+        applyCountdownHoldAll();
+      }
     }
 
     emit("round_start", { roundNumber, completeReset: ev.completeReset });

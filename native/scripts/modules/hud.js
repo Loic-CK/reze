@@ -41,7 +41,7 @@ let refreshHz = 2;
 let showDhud = true;
 let showDefendBar = true;
 let showBossBar = true;
-let freezeUntilSeconds = 0;
+let freezeUntilSeconds = 10;
 let colorHuman = [90, 200, 255];
 let colorZombie = [255, 90, 70];
 let currencyName = "Ammo Points";
@@ -96,17 +96,10 @@ function loadHudConfig() {
   showDhud = Boolean(cfg.get("hud.show_dhud", true));
   showDefendBar = Boolean(cfg.get("hud.show_defend_bar", true));
   showBossBar = Boolean(cfg.get("hud.show_boss_bar", true));
-  freezeUntilSeconds = Math.max(
-    0,
-    Math.round(
-      Number(
-        cfg.get(
-          "round.freeze_until_seconds",
-          cfg.get("core.freeze_until_seconds", 0)
-        )
-      ) || 0
-    )
+  const rawFreezeUntil = Number(
+    cfg.get("round.freeze_until_seconds", cfg.get("core.freeze_until_seconds", 10))
   );
+  freezeUntilSeconds = Number.isFinite(rawFreezeUntil) ? Math.max(0, Math.round(rawFreezeUntil)) : 10;
   colorHuman = parseRgb(cfg.get("hud.color_human", null), [90, 200, 255]);
   colorZombie = parseRgb(cfg.get("hud.color_zombie", null), [255, 90, 70]);
 
