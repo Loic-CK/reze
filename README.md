@@ -17,8 +17,9 @@ to native v2 and the live server now runs **100% standalone native — zero AMXX
   linux addons/amxmodx/dlls/amxmodx_mm_i386.so # AMX Mod X for third-party .amxx plugins
   linux addons/yapb/bin/yapb.so               # bots
   ```
-  ReZE Native always boots its **full standalone stack** (`reze_native_standalone` cvar defaults to
-  `"1"`; set it to `"0"` only for legacy Phase A coexistence). AMX Mod X runs in parallel purely to
+  ReZE Native always boots its **full standalone stack** (`reze_mm_i386.so` registers the
+  `reze_native_standalone` cvar defaulting to `"1"` at plugin attach — even when AMXX is present;
+  set it to `"0"` only for legacy Phase A coexistence). AMX Mod X runs in parallel purely to
   serve server owners' own `.amxx` plugins (add them to `addons/amxmodx/configs/plugins.ini`); the
   legacy ReZE `.amxx` manifest `configs/plugins-reze.ini` stays fully commented out ("RETIRED") so
   the old engine never double-runs. Tracked templates: `configs/plugins-metamod-coexistence.ini`
@@ -34,12 +35,15 @@ to native v2 and the live server now runs **100% standalone native — zero AMXX
 
 - **Server root**: `hlds/` (gitignored runtime — **never edit directly**; edit tracked source and run `./scripts/deploy.sh --clean`).
 - **Base HLDS**: SteamCMD AppID `90`, branch `-beta steam_legacy` (ReHLDS requires the pre-25th-Anniversary
-  `libsteam_api.so`; `update.sh` validates this and re-applies ReHLDS/ReGameDLL afterward).
+  `libsteam_api.so`). `./update.sh` runs SteamCMD (`app_update 90 -beta steam_legacy validate`) and prints a
+  reminder to re-extract the ReHLDS (`engine_i486.so`, `hlds_linux`, …) and ReGameDLL_CS (`cs.so`) binaries if
+  SteamCMD overwrote them — it does **not** re-apply them automatically.
 - **Engine**: ReHLDS `3.15.0.896` (`hlds/engine_i486.so`, `hlds/hlds_linux`)
 - **Game DLL**: ReGameDLL_CS `5.30.0.814` (`hlds/cstrike/dlls/cs.so`)
 - **Metamod**: Metamod-R `1.3.0.149` (`hlds/cstrike/addons/metamod/metamod_i386.so`, hooked via `liblist.gam`)
 - **ReZE Native v2** (production engine): `native/src/*.cpp` → `build/native/reze_mm_i386.so`
-  - C++20 Metamod-R plugin on ReHLDS `IRehldsApi` 3.15 + ReGameDLL `IReGameApi` 5.30 (26 hookchains:
+  - C++20 Metamod-R plugin on ReHLDS `IRehldsApi` 3.15 + ReGameDLL `IReGameApi` 5.30 (28 hookchains
+    in `InitReGameHooks`, `native/src/reapi_bridge.cpp`:
     round lifecycle, player spawn/kill/damage/movement `PM_*`, grenade throw/explode, VGUI/team menus,
     `CanHavePlayerItem`, `PlayerBlind`, `RoundEnd` delay…), native BSP v30 entity-graph parser
     (~0.25 ms), O(1) semiclip & `/hide` masks, fast-bhop/double-jump policy, and a statically linked
@@ -58,9 +62,12 @@ to native v2 and the live server now runs **100% standalone native — zero AMXX
       `configs/reze/core.json`).
     - `zm_stalker` Stalker Zombie class (`configs/reze/classes.json`) + `zm_esp` ESP Sense skill in
       `addons/items.js` (`/esp` or the G gun-drop key, 0 AP, 20 s CD, 6 s duration, Stalker-only):
-      **through-wall glow** of all humans via the C++ `reze.esp` bindings — `kRenderGlow` set on
-      the live human edicts each frame in `MM_StartFrame` (ReHLDS 3.15 never calls
-      `pfnAddToFullPack` on the hot packet path), plus an `ESP <n>s` countdown dhud.
+      **per-viewer through-wall glow** of all humans via the C++ `reze.esp` bindings — `kRenderGlow`
+      (rendermode 3) patched onto the packed `entity_state_s` render fields in
+      `MM_AddToFullPack_Post` (`g_DllFuncTablePost.pfnAddToFullPack`, which runs *after* `cs.so`
+      overwrites render fields) using `1u << (id - 1)` 32-slot bitmasks (slots 1..32); only the
+      intended viewer's packet copy is rewritten — bots never trigger `AddToFullPack`, only real
+      clients receive packet entity state — plus an `ESP <n>s` countdown dhud.
 - **Bots**: YaPB `4.4.957` (`yb add` / `yb quota <n>`; starts idle with `yb_quota 0`).
 - **Legacy AMXX stack** (kept for reference/coexistence, not loaded in production):
   AMX Mod X `1.10.0-git5488` + ReAPI `5.29.0.358` under `hlds/cstrike/addons/amxmodx/`;
@@ -97,13 +104,16 @@ node --input-type=module --check < native/scripts/modules/shop.js
 ./scripts/build-native.sh            # CMake -m32 -> build/native/reze_mm_i386.so
 
 # 3. Deploy source+configs+binaries into hlds/cstrike/addons/{reze,amxmodx}/
-./scripts/deploy.sh --clean
+#    (--build-native rebuilds reze_mm_i386.so; syncs addons/reze/{dlls,scripts,configs}/ —
+#     AMXX is NOT required — plus addons/amxmodx/ when present)
+./scripts/deploy.sh --build-native --clean
 
-# 4. GitOps hygiene (JSON validity, shell syntax, manifest cross-check, no tracked binaries)
+# 4. GitOps hygiene (no tracked binaries, JSON validity, shell syntax, JS ES-module syntax,
+#    Python AST, manifest cross-check, Pawn + Native v2 C++20 builds)
 ./scripts/gitops-check.sh            # also runs automatically as .githooks/pre-commit
 
 # 5. Verify on the isolated test port 27099 (never 27015)
-FASTDL=0 ./tests/run_server_test.sh tests/reze_native_standalone.scenario   # 34 native PASS, zero AMXX
+FASTDL=0 ./tests/run_server_test.sh tests/reze_native_standalone.scenario   # 67+ native PASS (9 Phase A + 58 standalone parity), zero AMXX
 FASTDL=0 ./tests/run_server_test.sh tests/reze_native_jurassicpark4.scenario
 FASTDL=0 ./tests/run_server_test.sh tests/reze_native_phase_a.scenario
 

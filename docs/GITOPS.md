@@ -1,6 +1,6 @@
 # ReZE GitOps & Infrastructure Guide
 
-This document defines the source-of-truth repository structure, branching/commit conventions, and declarative build/deploy/verification workflow for **ReZE** (CS 1.6 Zombie Escape engine on ReHLDS + ReGameDLL + AMX Mod X 1.10 + ReAPI 5.29).
+This document defines the source-of-truth repository structure, branching/commit conventions, and declarative build/deploy/verification workflow for **ReZE** (CS 1.6 Zombie Escape engine). The **primary production stack is ReZE Native v2** — ReHLDS + ReGameDLL_CS + Metamod-R + `reze_mm_i386.so` (C++20 Metamod plugin hosting a QuickJS-ng ES2023 VM) — running 100% standalone (zero AMXX) or with AMX Mod X 1.10 + ReAPI 5.29 in parallel for third-party `.amxx` plugins. The **legacy AMXX build/rollback path** (`legacy/amxx/**/*.sma`) is kept and documented in section 3.5/4.
 
 ---
 
@@ -10,17 +10,19 @@ ReZE enforces a strict boundary between **Git-tracked source code** and the **un
 
 | Tracked in Git (Declarative Desired State) | Ignored in Git (Ephemeral / Runtime State) |
 | --- | --- |
-| `legacy/amxx/include/` — Public ReZE SDK headers (`.inc`) | `hlds/` — Live HLDS/ReHLDS/AMXX binaries, maps, logs, vaults |
-| `legacy/amxx/core/`, `legacy/amxx/modules/`, `legacy/amxx/addons/`, `legacy/amxx/tests/` — Pawn plugins (`.sma`) | `steamcmd/` — SteamCMD installation |
-| `configs/reze/` — Cascading JSON configs (`core.json`, `maps/prefixes/`, `maps/`) | `sdk/` — External HLSDK/CSSDK reference headers |
-| `configs/plugins-reze.ini` — Declarative ReZE plugin load order | `build/` — Compiled `.amxx` artifacts |
-| `data/lang/` — Multilingual dictionaries (`reze.txt`) | `*.amxx`, `*.so`, `*.bsp`, `*.wad`, `*.mdl`, `*.log`, `*.vault` |
-| `scripts/` — GitOps build, deploy, and validation scripts | |
-| `tests/` — Automated HLDS test harness & scenarios | |
+| `native/CMakeLists.txt`, `native/src/` — Native v2 C++20 engine (`plugin.cpp`, `reapi_bridge.cpp`, `js_host.cpp`, `js_bindings.cpp`, `bsp_parser.cpp`, `engine_api.h`) | `hlds/` — Live HLDS/ReHLDS/AMXX binaries, maps, logs, vaults |
+| `native/scripts/` — Hot-reloadable ES2023 game logic (`main.js`, `core/`, `modules/`, `addons/`, `tests/`, `types/reze.d.ts`) | `steamcmd/` — SteamCMD installation |
+| `configs/reze/` — Cascading JSON game configs (`core.json`, `classes.json`, `weapons.json`, `items.json`, `maps/`, `maps/prefixes/`) | `sdk/` — External SDK headers incl. `sdk/quickjs-ng/` (fetched by `scripts/fetch-sdk.sh`) |
+| `configs/plugins-metamod-coexistence.ini`, `configs/plugins-metamod-native.ini` — Metamod-R plugin templates (production parallel / zero-AMXX) | `build/` — Compiled artifacts (`build/plugins/*.amxx`, `build/native/reze_mm_i386.so`) |
+| `configs/plugins-reze.ini` — Legacy AMXX ReZE manifest (RETIRED, all commented) | `*.amxx`, `*.so`, `*.bsp`, `*.wad`, `*.mdl`, `*.log`, `*.vault` |
+| `legacy/amxx/include/`, `legacy/amxx/{core,modules,addons,tests}/` — Legacy Pawn sources (`.sma`/`.inc`, rollback only) | |
+| `data/lang/` — Multilingual dictionaries (`reze.txt`) | |
+| `scripts/` — GitOps build, deploy, and validation scripts (`build.sh`, `build-native.sh`, `deploy.sh`, `gitops-check.sh`, `fastdl.*`, `fetch-sdk.sh`) | |
+| `tests/` — Automated HLDS test harness & scenarios (`run_server_test.sh` + `*.scenario`) | |
 | `.githooks/` — Shared Git pre-commit guardrails | |
 | `docs/`, `README.md`, `compile.sh`, `start.sh`, `update.sh` | |
 
-**Rule:** Never edit files directly inside `hlds/cstrike/addons/amxmodx/` for ReZE. Edit the tracked source in Git, build into `build/plugins/`, and reconcile `hlds/` with `./scripts/deploy.sh`.
+**Rule:** Never edit files directly inside `hlds/cstrike/addons/{reze,amxmodx}/`. Edit the tracked source in Git, build, and reconcile `hlds/` with `./scripts/deploy.sh`.
 
 ---
 
@@ -63,7 +65,7 @@ Enable the repository's shared pre-commit hook (already configured on initializa
 git config core.hooksPath .githooks
 ```
 
-`.githooks/pre-commit` automatically blocks committing binaries/forbidden paths, validates `configs/**/*.json`, checks shell syntax (`bash -n`), and runs `scripts/build.sh` whenever `legacy/amxx/**/*.sma` or `legacy/amxx/**/*.inc` files are staged.
+`.githooks/pre-commit` runs `scripts/gitops-check.sh --staged --skip-build` (blocks binaries/forbidden paths, validates `configs/**/*.json`, shell syntax via `bash -n` + shellcheck, ES-module JS syntax under `native/scripts/`, Python `ast.parse`, and the `configs/plugins-reze.ini` manifest cross-check), and additionally runs `scripts/build.sh` when `legacy/amxx/**/*.sma|.inc` files are staged and `scripts/build-native.sh` when `native/CMakeLists.txt` or `native/src/**/*.{cpp,h}` files are staged.
 
 ---
 

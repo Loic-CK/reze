@@ -23,7 +23,7 @@ Both **QuickJS-ng** and **Lua 5.4** are pure C, MIT-licensed, and statically lin
 
 ### Architectural Rule: C++ Owns the Hot Loop, JS Owns the Game Rules
 Per-frame (`1000 Hz`) and per-packet (`32 × 32` client entity packing) paths **never cross into the JS VM**:
-- **Native C++ (`-O2`, nanosecond cost)**: `SV_AllowPhysent` semiclip, through-wall ESP glow applied on live edicts each `StartFrame` (`reze.esp`), `PM_Move` bhop/double-jump/velocity clamping, `.bsp` lump parsing, and non-blocking UDP telemetry. (Note: on ReHLDS 3.15 the `pfnAddToFullPack` table override is never invoked on the hot packet path — verified empirically — so `/hide`-style packet culling via that hook is currently inert.)
+- **Native C++ (`-O2`, nanosecond cost)**: `SV_AllowPhysent` semiclip, per-viewer through-wall ESP glow patched onto the packed `entity_state_s` in `MM_AddToFullPack_Post` (`g_DllFuncTablePost.pfnAddToFullPack`, running *after* `cs.so`, using `1u << (id - 1)` 32-slot bitmasks, slots 1..32) (`reze.esp`), `/hide` packet culling in `MM_AddToFullPack` (PRE, `g_DllFuncTable`), `PM_*` bhop/double-jump/velocity policy, `.bsp` lump parsing, and non-blocking UDP telemetry. (Note: `AddToFullPack` is only invoked for real/HLTV clients — YaPB bots never receive client packet snapshots.)
 - **QuickJS-ng Scripts (`native/scripts/`, microsecond cost)**: Round state machine, class definitions, shop/economy/XP, Materia rules, Boss behaviors, map triggers, HUD layouts, and admin/chat commands — declaratively configuring the C++ subsystems.
 
 ---
@@ -52,7 +52,8 @@ Verified directly against `sdk/rehlds/engine/` and `sdk/regamedll/dlls/`:
 - **Metamod-R (`DLL_FUNCTIONS` & `NEW_DLL_FUNCTIONS`)**:
   - `pfnServerActivate` (POST) — runs `.bsp` Entity-Graph parser once per map load (`< 1 ms`) and notifies JS `map_start`.
   - `pfnServerDeactivate` — tears down per-map state and flushes telemetry/stats.
-  - `pfnAddToFullPack` (PRE) — **Network-level `/hide`**! *(Verified: `SV_WriteEntitiesToClient` is NOT in `IRehldsHookchains`; native C++ `pfnAddToFullPack` returning `0` on a flat `uint32_t g_HideMask[33]` bitmask before packing `entity_state_s` achieves true network packet culling at ~15 ns/call with zero Pawn bridge overhead!)*
+  - `pfnAddToFullPack` (PRE, `g_DllFuncTable`) — **Network-level `/hide`**! Native C++ `MM_AddToFullPack` returning `0` on a flat `uint32_t g_HideMask[33]` bitmask before packing `entity_state_s` achieves true network packet culling at ~15 ns/call with zero Pawn bridge overhead. The PRE pass runs *before* `cs.so` overwrites render fields.
+  - `pfnAddToFullPack` (POST, `g_DllFuncTablePost`) — **per-viewer ESP glow**: `MM_AddToFullPack_Post` runs *after* `cs.so` and patches `kRenderGlow` (rendermode 3) + color on the packed `entity_state_s` only for hosts/targets whose `1u << (id - 1)` bit is set (slots 1..32) — only real/HLTV clients receive packet snapshots, so bots are never affected.
   - `pfnClientCommand` / `pfnClientPutInServer` / `pfnClientDisconnect` — chat/console commands & client lifecycle.
   - `pfnUse` / `pfnTouch` (optional PRE/POST or entity-key filter) — native map trigger/button/`game_text` capture without needing `hamsandwich`!
 - **ReGameDLL (`IReGameHookchains`, `CCSPlayer`, `CHalfLifeMultiplay`)**:
@@ -96,40 +97,35 @@ flowchart TB
 ### 3.1 Repository Layout (`native/`)
 ```text
 native/
-├── CMakeLists.txt                # 32-bit (-m32) build -> build/native/reze_mm_i386.so
-├── vendor/
-│   └── quickjs-ng/               # Pinned pure-C11 QuickJS-ng amalgamation/source (static libqjs.a)
+├── CMakeLists.txt                # 32-bit (-m32) C++20 build -> build/native/reze_mm_i386.so
+│                                 # (statically links QuickJS-ng from sdk/quickjs-ng/)
 ├── src/
-│   ├── meta_entry.cpp            # GiveFnptrsToDll, Meta_Query/Attach/Detach, GetEntityAPI2/Engine/NewDLL
-│   ├── engine_api.hpp/.cpp       # Safe ReHLDS 3.15 + ReGameDLL 5.30 factory acquisition & version checks
-│   ├── vm/
-│   │   ├── vm_host.hpp/.cpp      # QuickJS-ng runtime, atomic hot-reload, exception barrier, 5ms watchdog
-│   │   ├── event_bus.hpp/.cpp    # Typed C++ -> JS event dispatch with mutable/cancellable event objects
-│   │   ├── timers.hpp/.cpp       # setTimeout / setInterval / clearTimeout pumped from SV_Frame
-│   │   └── bindings_*.cpp        # Modular JS APIs: players, entities, vec, hud, msg, config, bsp, hide, tel
-│   ├── features/
-│   │   ├── bsp_graph.hpp/.cpp    # GoldSrc BSP v30 entity lump parser & objective DAG solver
-│   │   ├── net_hide.hpp/.cpp     # pfnAddToFullPack bitmask/distance network /hide
-│   │   ├── semiclip.hpp/.cpp     # SV_AllowPhysent O(1) teammate pass-through
-│   │   ├── physics.hpp/.cpp      # Native knockback, bhop, double-jump policy engine
-│   │   ├── ghost_wr.hpp/.cpp     # World-Record trajectory recorder & virtual entity playback
-│   │   └── telemetry.hpp/.cpp    # Non-blocking loopback UDP JSON/msgpack emitter -> fastdl.py
-│   └── util/
-│       ├── hud_msgs.hpp/.cpp     # Direct HUD, DHUD (SVC_DIRECTOR), BarTime2, Scenario, SayText helpers
-│       └── ring_buf.hpp          # Lock-free / zero-alloc helpers
-└── scripts/
-    ├── types/reze.d.ts           # Complete TypeScript definitions for IDE & `tsc --noEmit`
-    ├── main.js                   # Entrypoint loading enabled modules
-    └── modules/                  # Incrementally ported ReZE game modules + CS2-level ZE addons
-                                  # (incl. mapprofile.js — zero-config BSP map profiler, see 3.4)
+│   ├── engine_api.h              # Frozen internal C++20 contract (engine bridge API)
+│   ├── plugin.cpp                # Metamod-R entry: GiveFnptrsToDll, Meta_Query/Attach/Detach,
+│   │                             #   GetEntityAPI2/_Post, GetNewDLLFunctions; MM_StartFrame tick pump;
+│   │                             #   MM_AddToFullPack (PRE /hide) + MM_AddToFullPack_Post (POST ESP)
+│   ├── reapi_bridge.cpp          # ReHLDS 3.15 + ReGameDLL 5.30 hookchains (28 in InitReGameHooks) & primitives
+│   ├── js_host.cpp               # QuickJS-ng VM host: atomic hot-reload, exception barrier, 5 ms watchdog, event dispatch
+│   ├── js_bindings.cpp           # "reze" ES module bindings
+│   └── bsp_parser.cpp            # GoldSrc BSP v30 entity-graph & brush centroid parser
+└── scripts/                      # ES2023 JavaScript (hot-reloadable — NO C++ rebuild needed!)
+    ├── main.js                   # Entrypoint & module initialization order
+    ├── core/                     # config.js, engine.js
+    ├── modules/                  # classes.js, combat.js, director.js, economy.js, shop.js, hud.js,
+    │                             # admin.js, los.js, mapprofile.js, stagehud.js
+    ├── addons/                   # rounds.js, grenades.js, weapons.js, items.js, leader.js
+    ├── tests/                    # native_selftest.js, standalone_selftest.js
+    └── types/                    # reze.d.ts (single source of truth), mapprofile.d.ts
 ```
+QuickJS-ng headers/sources are **not** vendored under `native/` — they live under **`sdk/quickjs-ng/`**
+(gitignored, fetched by `scripts/fetch-sdk.sh`; CMake picks them up via `REZE_SDK_DIR` / `REZE_SDK_ROOT`).
 
 ### 3.2 Metamod-R Entry & Clean Detach Discipline
-`meta_entry.cpp` exports the exact C symbols required by Metamod-R (`extern "C" __attribute__((visibility("default")))`):
+`plugin.cpp` exports the exact C symbols required by Metamod-R (`extern "C" __attribute__((visibility("default")))`):
 - `GiveFnptrsToDll(enginefuncs_t *pengfuncsFromEngine, globalvars_t *pGlobals)`
 - `Meta_Query(const char *interfaceVersion, plugin_info_t **plinfo, mutil_funcs_t *pMetaUtilFuncs)`
 - `Meta_Attach(PLUG_LOADTIME now, META_FUNCTIONS *pFunctionTable, meta_globals_t *pMGlobals, gamedll_funcs_t *pGamedllFuncs)` — acquires `IRehldsApi` & `IReGameApi`, registers hookchains, boots `VmHost`, registers server commands (`reze_native_status`, `reze_scripts_reload`, `reze_bsp_dump`, `reze_hide_debug`).
-- `Meta_Detach(PLUG_LOADTIME now, PL_UNLOAD_REASON reason)` — **strictly unregisters every ReHLDS/ReGameDLL hookchain and `IMessageManager` hook**, closes the UDP socket, and frees the QuickJS `JSContext` & `JSRuntime` cleanly (safe across `meta unload` and server `quit`).
+- `Meta_Detach(PLUG_LOADTIME now, PL_UNLOAD_REASON reason)` — **strictly unregisters every ReHLDS/ReGameDLL hookchain and `IMessageManager` hook**, closes the UDP socket, and frees the QuickJS `JSContext` & `JSRuntime` cleanly (safe across `meta unload` and server `quit`). Note that `Plugin_info.unloadable` is **`PT_NEVER`**: HLDS `pfnAddServerCommand` has no unregister, so command callbacks would dangle after the `.so` is unloaded — the plugin must never actually be unloaded, but the hook unregistration above is still done rigorously.
 - `GetEntityAPI2`, `GetEntityAPI2_Post`, `GetEngineFunctions`, `GetEngineFunctions_Post`, `GetNewDLLFunctions` (zero unused hooks registered — `nullptr` slots incur zero Metamod dispatch cost!).
 
 ### 3.3 QuickJS-ng VM Host: Safety, Watchdog & Atomic Mid-Round Hot-Reload
@@ -178,9 +174,10 @@ native/
    ```
 
 ### 3.4 JS Modules & Zero-Config Map Profiler Data Flow (`modules/mapprofile.js`)
-`native/scripts/main.js` boots the ES2023 modules in `native/scripts/modules/` (`config.js`,
-`core.js`, `classes.js`, `combat.js`, `director.js`, `economy.js`, `shop.js`, `hud.js`,
-`admin.js`, **`mapprofile.js`**, **`stagehud.js`**, **`los.js`**). The map profiler turns the C++ BSP parse into zero-config game
+`native/scripts/main.js` boots the ES2023 modules in `native/scripts/` (`core/config.js`,
+`core/engine.js`, `modules/classes.js`, `modules/combat.js`, `modules/director.js`,
+`modules/economy.js`, `modules/shop.js`, `modules/hud.js`, `modules/admin.js`,
+`modules/mapprofile.js`, `modules/stagehud.js`, `modules/los.js`). The map profiler turns the C++ BSP parse into zero-config game
 rules — the `MapProfile` schema lives in **`native/scripts/types/mapprofile.d.ts`**:
 
 ```text
@@ -208,37 +205,39 @@ Software LOS (`modules/los.js`):
 
 Stalker ESP Sense (`addons/items.js` + C++ `reze.esp`):
 `tick_10hz` → `items.js renderEsp()` (masks refreshed at 5 Hz) →
-`reze.esp.configure(viewersMask, humanMask, 255, 40, 40, 170, 3)` → C++ `ApplyEspEdictGlow()`
-(called from `MM_StartFrame` every frame) sets kRenderGlow (rendermode 3, no depth test) + red
-on the **live edicts** of all alive humans (target mask) → through-wall glow; a small `ESP <n>s`
-countdown dhud (channel 2) remains, and `reze.esp.clear()` runs when no Stalker is active.
-NOTE: on ReHLDS 3.15 the `pfnAddToFullPack` override is never invoked on the hot packet path
-(verified empirically — only `SV_Frame`/`SV_AllowPhysent` hookchains fire), so per-viewer
-packed-state patching is impossible; the glow is applied on the edicts instead.
+`reze.esp.configure(viewersMask, humanMask, 255, 40, 40, 170, 3)` → `MM_AddToFullPack_Post`
+(`g_DllFuncTablePost.pfnAddToFullPack`, POST — runs *after* `cs.so` overwrites render fields)
+patches kRenderGlow (rendermode 3, no depth test) + red onto the **packed `entity_state_s`** of
+all alive humans (target mask), but only in the packet copy of hosts whose viewer bit is set —
+`1u << (id - 1)` 32-slot bitmasks (slots 1..32) — so the live edicts shared by all other viewers
+are never mutated (the old edict-wide `ApplyEspEdictGlow`/`MM_StartFrame` path was removed);
+a small `ESP <n>s` countdown dhud (channel 2) remains, and `reze.esp.clear()` runs when no
+Stalker is active. `AddToFullPack` is only called for real/HLTV clients — YaPB bots never
+receive client packet snapshots.
 
 ---
 
 ## 4. Native C++ Engine Superpowers (Unlocked Beyond Pawn)
 
-### 4.1 Native GoldSrc `.bsp` Entity-Graph Parser (`features/bsp_graph`)
+### 4.1 Native GoldSrc `.bsp` Entity-Graph Parser (`native/src/bsp_parser.cpp`)
 - On `pfnServerActivate`, reads `hlds/cstrike/maps/<mapname>.bsp` header (validates GoldSrc BSP v30 magic `0x1e000000`) and parses **Lump 0 (`LUMP_ENTITIES`)** directly in C++ (`< 1 ms` for a 4–10 MB ZE map!).
 - Also extracts brush model `*N` bounding boxes from **Lump 14 (`LUMP_MODELS`)** so every `func_button`, `trigger_once`, `trigger_multiple`, `func_door`, `func_breakable`, and `func_tracktrain` has an exact **3D world-space centroid** (even when the entity has `origin (0,0,0)` as most GoldSrc brush entities do!).
 - Builds a directed dependency graph (`targetname` → `target` / `multi_manager` keys with delay values → `game_text` messages / `func_door` opens / `trigger_hurt` nuke):
   - **Auto-extracts defend durations** from `multi_manager` key-delay pairs (e.g., `"gate_door" "25"` = exact 25.0s hold even when the map has NO `game_text`!).
   - Exposes ordered 3D objective waypoints to JS for live **3D Waypoint Sprites** & **Objective Distance HUD** on *any* ZE map with zero manual config!
 
-### 4.2 True Network-Level `/hide` (`features/net_hide`)
+### 4.2 True Network-Level `/hide` (`MM_AddToFullPack` PRE in `plugin.cpp`)
 - Modes per client: `OFF`, `TEAMMATES` (hide all teammates), `DISTANCE <units>` (hide teammates within e.g. 256u).
 - Maintains a flat `uint32_t g_HideMask[33]` (updated on team change / command) + optional squared-distance check inside `pfnAddToFullPack` (PRE):
   - If `host` is a real client (`1..32`), `ent` is another player (`1..32`, `ent != host`), and `(g_HideMask[host] & (1u << ent))` is set (and within hide radius if distance mode) → **return `0` immediately (`MRES_SUPERCEDE`)**!
   - Hidden teammates are **never serialized into `entity_state_s` or sent over the wire**, cutting entity delta bandwidth by up to 60% and eliminating client FPS drops during 32-player holds!
-- **ESP glow** (`reze.esp`, `plugin.cpp`): `ApplyEspEdictGlow()` (from `MM_StartFrame`) sets a red `kRenderGlow` shell (rendermode `3` = no depth test) on the live edicts of all players whose bit is in `g_EspTargetMask` while `g_EspViewerMask != 0` — visible **through walls**; applied bits are tracked in `g_EspAppliedMask` and restored when the ESP ends. (The `pfnAddToFullPack` packed-state override in `MM_AddToFullPack` is kept but is NOT called by ReHLDS 3.15's hot packet path.)
+- **Per-viewer ESP glow** (`reze.esp`, `plugin.cpp`): `MM_AddToFullPack_Post` (`g_DllFuncTablePost.pfnAddToFullPack`, POST — runs after `cs.so`) sets a red `kRenderGlow` shell (rendermode `3` = no depth test) on the **packed `entity_state_s`** of players whose bit is in `g_EspTargetMask`, but only in the packet copy of hosts whose bit is in `g_EspViewerMask` — visible **through walls** for the intended viewers only, while the live edicts are never mutated. Masks use `1u << (id - 1)` (slots 1..32, so slot 32 = bit 31 — never `1u << 32`). `AddToFullPack` fires only for real/HLTV clients (bots never receive packet snapshots). The PRE hook `MM_AddToFullPack` (`g_DllFuncTable`) is reserved for the `/hide` culling above.
 
-### 4.3 Native O(1) Semiclip & High-Tick Physics (`features/semiclip`, `features/physics`)
+### 4.3 Native O(1) Semiclip & High-Tick Physics (`SV_AllowPhysent` / `PM_*` in `plugin.cpp` + `reapi_bridge.cpp`)
 - `IRehldsHookchains::SV_AllowPhysent`: 3-instruction check on `g_TeamCache[ent] == g_TeamCache[client]` (disabled automatically during Phase A while AMXX `reze_director` owns semiclip, toggled cleanly via `core.json` `"native.semiclip": true` in Phase B).
 - `PM_Move` / `PM_AirMove`: native C++ bhop `pm->fuser2 = 0.0f`, double-jump impulse, and directional knockback math running at full 1000 FPS with zero Pawn overhead.
 
-### 4.4 Non-Blocking UDP Telemetry → `scripts/fastdl.py` Live 2D Web Radar (`features/telemetry`)
+### 4.4 Non-Blocking UDP Telemetry → `scripts/fastdl.py` Live 2D Web Radar (`reze.telemetry` bindings)
 - Opens a single `AF_INET`, `SOCK_DGRAM`, `O_NONBLOCK` socket targeting `127.0.0.1:27098` (configurable).
 - At `10 Hz` inside `SV_Frame`, packs a `< 1.4 KB` JSON/compact telemetry frame (`map`, `state`, `round`, `defend`, `boss`, `players: [{id, name, team, role, hp, x, y, yaw, alive}]`, `objectives`) and calls `sendto()`. If no listener is running or kernel buffer is full (`EAGAIN`/`ECONNREFUSED`), drops silently in `< 5 µs` — **zero blocking, zero threads in HLDS**.
 - `scripts/fastdl.py` runs a tiny background UDP receiver thread storing the latest snapshot in memory and serves `/radar` (HTML5 Canvas 2D map overview + live player dots/cones, boss HP bar, defend timer) via Server-Sent Events (`/api/telemetry/stream`)!
@@ -276,13 +275,13 @@ Port AMXX `.sma` modules into `native/scripts/modules/*.js` in strict dependency
 3. `reze_hud.amxx` & `reze_admin.amxx` → `scripts/modules/hud.js` & `admin.js`
 4. `reze_economy.amxx` & `reze_shop.amxx` → `scripts/modules/economy.js` (SQLite/JSON persistence) & `shop.js`
 5. `reze_classes.amxx` & `reze_combat.amxx` → C++ `physics` + `scripts/modules/classes.js` & `combat.js`
-6. `reze_core.amxx` + Showcase Addons → `scripts/modules/core.js`, `rounds.js`, `grenades.js`, `weapons.js`, `leader.js`
+6. `reze_core.amxx` + Showcase Addons → `scripts/core/engine.js`, `addons/rounds.js`, `addons/grenades.js`, `addons/weapons.js`, `addons/leader.js`
 7. Retire `configs/plugins-reze.ini` (AMXX remains optional for third-party admin plugins, or can be unloaded completely for a pure native server!).
 
 #### Phase C — CS2-Level ZE Features
 1. **BSP Auto-Objective 3D Waypoints**: Dynamic 3D beacons & HUD distance markers to the next unpressed `func_button` / extraction point using `bsp_graph`.
 2. **Materia Engine (`scripts/modules/materia.js`)**: Pickupable map items (Heal, Push, Wind, Frost, Gravity, Ammo) with parented glowing sprites, owner HUD cooldown bars (`BarTime2` / `Scenario`), and C++ radius physics.
-3. **Live 2D Web Radar**: `features/telemetry` → `scripts/fastdl.py` (`/radar` live HTML5 Canvas + map overview overlay).
+3. **Live 2D Web Radar**: `reze.telemetry` → `scripts/fastdl.py` (`/radar` live HTML5 Canvas + map overview overlay).
 4. **3D World-Record Ghost Playback**: Compact binary tick recorder (`origin`, `angles`, `sequence`, `gaitsequence` at `30 Hz` for fastest escape run) rendered to players via virtual entity injection in `SV_CreatePacketEntities` without touching server edict limits!
 
 ---
@@ -290,6 +289,6 @@ Port AMXX `.sma` modules into `native/scripts/modules/*.js` in strict dependency
 ## 6. Build, Deployment & Verification Integration
 
 - `scripts/build-native.sh` (invoked optionally by `scripts/build.sh --native`): runs CMake `-m32` build into `build/native/reze_mm_i386.so`, validates `file` reports `ELF 32-bit LSB shared object, Intel 80386`, and verifies zero undefined non-glibc/engine symbols (`ldd` / `nm -u`).
-- `scripts/deploy.sh`: deploys `reze_mm_i386.so` → `hlds/cstrike/addons/reze/dlls/reze_mm_i386.so` and `native/scripts/` → `hlds/cstrike/addons/reze/scripts/`.
-- `.gitignore`: ignores `build/`, `native/build/`, `*.o`, `*.a`, `*.so` while tracking `native/CMakeLists.txt`, `native/src/`, `native/scripts/`, and pinned `native/vendor/` (or fetched via CMake `FetchContent` / clean vendored source).
+- `scripts/deploy.sh` (AMXX-optional; `--build-native` rebuilds first): deploys `reze_mm_i386.so` → `hlds/cstrike/addons/reze/dlls/`, `native/scripts/` → `hlds/cstrike/addons/reze/scripts/`, and `configs/reze/` → `hlds/cstrike/addons/reze/configs/` (plus the AMXX tree when `addons/amxmodx/` is present).
+- `.gitignore`: ignores `build/`, `native/build/`, `sdk/`, `hlds/`, `*.o`, `*.a`, `*.so` while tracking `native/CMakeLists.txt`, `native/src/`, `native/scripts/`, `configs/`, and `scripts/` (QuickJS-ng sources are fetched into the gitignored `sdk/quickjs-ng/` by `scripts/fetch-sdk.sh`).
 - `tests/run_server_test.sh`: verifies `meta list` shows `ReZE Native` in `RUN` state, `reze_native_status`, `reze_bsp_dump`, `reze_scripts_reload` (both valid reload and intentional syntax-error rollback!), and clean `quit` with zero crashes or leaks.
