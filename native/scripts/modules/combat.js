@@ -626,6 +626,15 @@ export function getEntityGrenade(entId) {
   return gid >= 0 && gid < grenades.length ? grenades[gid] : null;
 }
 
+// Test-inspection helpers for impactGrenadeEnts (worldspawn touch regression tests)
+export function trackImpactGrenade(entId) {
+  if (entId > 0) impactGrenadeEnts.add(entId);
+}
+
+export function isImpactGrenadeTracked(entId) {
+  return impactGrenadeEnts.has(entId);
+}
+
 // ============================================================================
 // Module Initialization & Event Hooks
 // ============================================================================

@@ -653,6 +653,34 @@ function runStandaloneSuite() {
   );
 
   record(
+    runSync("standalone_econ_damage_dealt_reward", () =>
+      withAliveZombieBot((zb) => {
+        const h = findAliveHumanBot();
+        assert(h !== null, "no alive human bot");
+        const crBefore = econ.getCredits(h.id);
+        const xpBefore = econ.getXp(h.id);
+        // Exact payload shape that broke in C3: BOTH attackerId AND the Player wrapper.
+        core.emit("damage_dealt", {
+          victimId: zb.id,
+          attackerId: h.id,
+          victim: zb,
+          attacker: h,
+          weaponId: 28,
+          damage: 1000,
+          hitgroup: 2,
+          damageBits: 2,
+        });
+        const crAfter = econ.getCredits(h.id);
+        const xpAfter = econ.getXp(h.id);
+        assert(crAfter > crBefore, `damage_dealt did not grant credits (${crBefore} -> ${crAfter})`);
+        assert(xpAfter > xpBefore, `damage_dealt did not grant xp (${xpBefore} -> ${xpAfter})`);
+        econ.setCredits(h.id, crBefore, "selftest_restore");
+        return `credits ${crBefore}->${crAfter} xp ${xpBefore}->${xpAfter}`;
+      })
+    )
+  );
+
+  record(
     runSync("standalone_shop_catalog_exports", () => {
       const item = shop.findItem("anti_armor");
       assert(item && item.key === "anti_armor", "findItem('anti_armor') failed");
@@ -1108,10 +1136,12 @@ function runStandaloneSuite() {
       const info = los.losInfo(eye, { x: eye.x, y: eye.y, z: eye.z - 5000 }, { maxDist: 10000 });
       assert(info && typeof info === "object", "losInfo did not return an object");
       assert(info.samples > 1, `sampler did not walk (samples=${info.samples})`);
-      assert(typeof info.blocked === "boolean", `blocked is ${typeof info.blocked}, expected boolean`);
+      assert(info.blocked === true, `expected downward trace through floor to be blocked, got blocked=${info.blocked}`);
       assert(
-        info.blockedAt === null || typeof info.blockedAt.x === "number",
-        "blockedAt must be null or a Vec3"
+        info.blockedAt !== null &&
+          typeof info.blockedAt.x === "number" &&
+          typeof info.blockedAt.z === "number",
+        "blockedAt missing on blocked downward trace"
       );
       return `samples=${info.samples} blocked=${info.blocked}`;
     })
@@ -1268,7 +1298,12 @@ function runStandaloneSuite() {
       const countdown = cfg.get("round.countdown_seconds", cfg.get("core.countdown_seconds", 15.0));
       assert(freezeUntil === 0, `freeze_until_seconds=${freezeUntil}, expected 0 (release at countdown end)`);
       assert(countdown === 15.0, `countdown_seconds=${countdown}, expected 15`);
-      return `countdown=${countdown}s freeze_until=${freezeUntil}s`;
+      assert(typeof core.isCountdownHold() === "boolean", "isCountdownHold did not return a boolean");
+      assert(
+        core.isCountdownHold() === (core.getState() === core.State.COUNTDOWN),
+        `isCountdownHold=${core.isCountdownHold()} inconsistent with state=${core.getState()} (COUNTDOWN=${core.State.COUNTDOWN})`
+      );
+      return `countdown=${countdown}s freeze_until=${freezeUntil}s hold=${core.isCountdownHold()}`;
     })
   );
 
@@ -1276,12 +1311,27 @@ function runStandaloneSuite() {
     runSync("bot model applied on class change", () => {
       const b = findAliveHumanBot();
       assert(b !== null, "no alive human bot");
-      const cls = classes.getClasses().find((c) => c.model);
-      assert(cls, "no class with a model registered");
+      const all = classes.getClasses();
+      const humanWithModel = all.filter((c) => c.model && c.team === core.Team.HUMAN);
+      const pool = humanWithModel.length > 0 ? humanWithModel : all.filter((c) => c.model);
+      assert(pool.length >= 1, "no class with a model registered");
+      const curMax = Math.round(b.maxHealth);
+      const cls = pool.find((c) => Math.round(c.health) !== curMax) || pool[0];
+      const prevCls = classes.getPlayerClass(b.id);
       classes.setPlayerClass(b.id, cls.key, true);
       const applied = classes.getAppliedModel(b.id);
       assert(applied === cls.model, `bot applied model '${applied}' != class model '${cls.model}'`);
-      return `bot=${b.id} class=${cls.key} model=${applied}`;
+      const nowCls = classes.getPlayerClass(b.id);
+      assert(nowCls && nowCls.key === cls.key, `player class key '${nowCls && nowCls.key}' != '${cls.key}'`);
+      const newMax = Math.round(b.maxHealth);
+      assert(
+        newMax === Math.round(cls.health),
+        `bot maxHealth ${newMax} != class health ${Math.round(cls.health)} (engine edict not mutated)`
+      );
+      if (prevCls && prevCls.key !== cls.key) {
+        classes.setPlayerClass(b.id, prevCls.key, true);
+      }
+      return `bot=${b.id} class=${cls.key} model=${applied} maxHealth=${newMax}`;
     })
   );
 
@@ -1311,6 +1361,34 @@ function runStandaloneSuite() {
   classes.addModifier(expId, "speed", "selftest_ttl", "mul", 1.3, 0.35, 5);
   const boosted = classes.getStat(expId, "speed");
 
+  // --- worldspawn grenade touch end-to-end (real HLDS physics path) ---
+  // Spawn a real "grenade" above the human bot's feet; the floor (~36u below
+  // origin.z) is hit in <0.1s at velocity.z=-800, so within the 700ms window
+  // HLDS SV_Physics_Toss -> C++ MM_Touch(grenade, worldspawn) -> JS
+  // entity_touch must clear impact tracking and shorten dmgtime.
+  // owner=expTarget.id makes the touch handler ignore the bot himself, so
+  // ONLY worldspawn (0) triggers the impact detonation path.
+  let grenadeEnt = null;
+  try {
+    grenadeEnt = reze.entities.create("grenade");
+  } catch (err) {
+    grenadeEnt = null;
+  }
+  let grenadeFutureDmg = 0;
+  if (grenadeEnt) {
+    const startPos = { x: expTarget.origin.x, y: expTarget.origin.y, z: expTarget.origin.z + 24 };
+    grenadeEnt.origin = startPos;
+    grenadeEnt.solid = 2; // SOLID_BBOX
+    grenadeEnt.moveType = 10; // MOVETYPE_BOUNCE
+    grenadeEnt.setBounds({ x: -4, y: -4, z: -4 }, { x: 4, y: 4, z: 4 });
+    grenadeEnt.owner = expTarget.id;
+    grenadeEnt.velocity = { x: 0, y: 0, z: -800 };
+    grenadeFutureDmg = reze.server.gameTime + 10.0;
+    grenadeEnt.dmgtime = grenadeFutureDmg;
+    grenadeEnt.setNextThink(grenadeFutureDmg);
+    combat.trackImpactGrenade(grenadeEnt.id);
+  }
+
   reze.setTimeout(() => {
     if (typeof unsubExp === "function") unsubExp();
     const afterExp = classes.getStat(expId, "speed");
@@ -1326,6 +1404,26 @@ function runStandaloneSuite() {
     } else {
       pass("standalone_classes_async_modifier_expiry", `boost=${boosted.toFixed(0)} reverted=${afterExp.toFixed(0)}`);
       passed += 1;
+    }
+
+    // --- worldspawn touch must have cleared impact tracking + shortened dmgtime ---
+    try {
+      assert(grenadeEnt !== null, "reze.entities.create('grenade') returned null");
+      assert(
+        !combat.isImpactGrenadeTracked(grenadeEnt.id),
+        `impact grenade ent ${grenadeEnt.id} still tracked after worldspawn touch`
+      );
+      assert(
+        !grenadeEnt.valid || grenadeEnt.dmgtime < grenadeFutureDmg,
+        `dmgtime was not shortened by worldspawn touch (dmgtime=${grenadeEnt.dmgtime}, future=${grenadeFutureDmg})`
+      );
+      pass("standalone_grenade_worldspawn_touch", `ent=${grenadeEnt.id} untracked dmgtime shortened`);
+      passed += 1;
+    } catch (err) {
+      fail("standalone_grenade_worldspawn_touch", err instanceof Error ? err.message : String(err));
+      failed += 1;
+    } finally {
+      if (grenadeEnt && grenadeEnt.valid) grenadeEnt.remove();
     }
 
     reze.server.print(`[REZE_NATIVE_TEST] STANDALONE SUMMARY: ${passed} passed, ${failed} failed`);
