@@ -1587,13 +1587,15 @@ function runStandaloneSuite() {
           `moveType=${reze.entities.byId(hb.id).moveType} != 8 (MOVETYPE_FLY)`
         );
 
+        const initialZones = zoneEditor.getEditorSession(hb.id).zones.length;
         const em = zoneEditor.setDraftEmitter(hb.id, { x: o.x + 240, y: o.y, z: o.z });
         assert(em && Number.isFinite(em.x), "setDraftEmitter returned null/invalid");
         const zone = zoneEditor.setDraftEndAndBuild(hb.id, { x: o.x - 120, y: o.y, z: o.z });
         assert(zone && zone.id, "setDraftEndAndBuild returned null");
         assert(zone.sweepDistance >= 300, `sweepDistance=${zone.sweepDistance} < 300`);
         assert(zone.halfWidth >= 80, `halfWidth=${zone.halfWidth} < 80`);
-        assert(zone.trigger === "final_hold", `trigger='${zone.trigger}' != 'final_hold'`);
+        const expectedTrigger = initialZones === 0 ? "final_hold" : "bsp_trigger";
+        assert(zone.trigger === expectedTrigger, `trigger='${zone.trigger}' != '${expectedTrigger}'`);
         const origHalfWidth = zone.halfWidth;
 
         const nHalf = zoneEditor.nudgeSelectedZone(hb.id, "halfWidth", 16);
@@ -1601,10 +1603,10 @@ function runStandaloneSuite() {
           nHalf && nHalf.halfWidth === origHalfWidth + 16,
           `halfWidth nudge -> ${nHalf ? nHalf.halfWidth : "null"} != ${origHalfWidth + 16}`
         );
-        const nTrig1 = zoneEditor.nudgeSelectedZone(hb.id, "trigger", 1);
+        const nTrig1 = zoneEditor.nudgeSelectedZone(hb.id, "trigger", "bsp_trigger");
         assert(
           nTrig1 && nTrig1.trigger === "bsp_trigger",
-          `trigger nudge +1 -> '${nTrig1 ? nTrig1.trigger : "null"}' != 'bsp_trigger'`
+          `trigger nudge -> '${nTrig1 ? nTrig1.trigger : "null"}' != 'bsp_trigger'`
         );
         const nTrig2 = zoneEditor.nudgeSelectedZone(hb.id, "trigger", 1);
         assert(

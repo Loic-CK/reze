@@ -286,6 +286,7 @@ export function enterEditor(playerId, typeKey = "laser") {
     playerId,
     typeKey,
     noclip: true,
+    menuOpen: false,
     testing: false,
     snapYawDeg: 0,
     draftEmitter: null,
@@ -298,7 +299,7 @@ export function enterEditor(playerId, typeKey = "laser") {
     p.chat(
       `^4[ReZE]^1 ${(adapter.label || "Zone")} editor: ^3noclip ON^1, ` +
         `${zones.length} zone(s) on '${reze.server.mapName}'. ` +
-        `Set Point A, then Point B to build. Menu: /laseredit`
+        `Set Point A, then Point B to build. Press 0 or /laseredit to quit.`
     );
     openEditorMenu(playerId);
   }
@@ -309,6 +310,7 @@ export function enterEditor(playerId, typeKey = "laser") {
 export function exitEditor(playerId) {
   const session = sessions.get(playerId);
   if (!session) return false;
+  session.menuOpen = false;
 
   const p = reze.players.byId(playerId);
   const ent = p ? reze.entities.byId(playerId) : null;
@@ -452,6 +454,7 @@ function onRenderTick() {
   if (sessions.size === 0) return;
 
   for (const [playerId, session] of sessions) {
+    if (!session.menuOpen || session.testing) continue;
     const p = reze.players.byId(playerId);
     if (!p || !p.connected || p.bot || p.hltv) continue;
     const adapter = getAdapter(session.typeKey);
@@ -531,15 +534,21 @@ function openPagedMenu(playerId, title, entries, onPick, page = 0) {
     }
   }
 
+  const session = sessions.get(playerId);
+  if (session) session.menuOpen = true;
+
   return p.showMenu(
     {
       title: totalPages > 1 ? `${title} (${cur + 1}/${totalPages})` : title,
       items,
-      timeoutSec: 30,
+      timeoutSec: 0,
       exitOption: true,
     },
     (_idx, itemId) => {
-      if (!itemId) return;
+      if (!itemId) {
+        exitEditor(playerId);
+        return;
+      }
       if (itemId === "__prev") {
         openPagedMenu(playerId, title, entries, onPick, cur - 1);
         return;
@@ -580,6 +589,7 @@ function openEditorMenu(playerId) {
   if (!p || !session) return false;
   const adapter = getAdapter(session.typeKey);
   const sel = selectedZoneOf(session);
+  session.menuOpen = true;
 
   const items = [
     { id: "set_a", label: "Set Point A (Emitter) at Crosshair", enabled: true },
@@ -598,13 +608,15 @@ function openEditorMenu(playerId) {
     { id: "list", label: `Zones List (${session.zones.length})`, enabled: true },
     { id: "noclip", label: `Toggle Noclip (now ${session.noclip ? "ON" : "OFF"})`, enabled: true },
     { id: "export", label: "Export JSON to Console", enabled: true },
-    { id: "exit", label: "\\rExit Editor", enabled: true },
   ];
 
   p.showMenu(
-    { title: `${adapter && adapter.label ? adapter.label : "Zone"} Editor`, items, timeoutSec: 30, exitOption: true },
+    { title: `${adapter && adapter.label ? adapter.label : "Zone"} Editor`, items, timeoutSec: 0, exitOption: true },
     (_idx, itemId) => {
-      if (!itemId) return;
+      if (!itemId) {
+        exitEditor(playerId);
+        return;
+      }
       switch (itemId) {
         case "set_a": {
           const pos = setDraftEmitter(playerId);
@@ -645,9 +657,6 @@ function openEditorMenu(playerId) {
           printExportToPlayer(p);
           openEditorMenu(playerId);
           break;
-        case "exit":
-          exitEditor(playerId);
-          break;
       }
     }
   );
@@ -676,6 +685,7 @@ function openFineTuneMenu(playerId) {
     openEditorMenu(playerId);
     return false;
   }
+  session.menuOpen = true;
 
   const items = [
     { id: "width+", label: "Width +16", enabled: true },
@@ -691,9 +701,12 @@ function openFineTuneMenu(playerId) {
   ];
 
   p.showMenu(
-    { title: `Fine-Tune Zone #${sel.id}`, items, timeoutSec: 30, exitOption: true },
+    { title: `Fine-Tune Zone #${sel.id}`, items, timeoutSec: 0, exitOption: true },
     (_idx, itemId) => {
-      if (!itemId) return;
+      if (!itemId) {
+        exitEditor(playerId);
+        return;
+      }
       if (itemId === "back") {
         openEditorMenu(playerId);
         return;
@@ -731,6 +744,7 @@ function openTriggerMenu(playerId) {
     openEditorMenu(playerId);
     return false;
   }
+  session.menuOpen = true;
 
   const modes =
     adapter && typeof adapter.getTriggerModes === "function" ? adapter.getTriggerModes() : [];
@@ -748,9 +762,12 @@ function openTriggerMenu(playerId) {
   ];
 
   p.showMenu(
-    { title: `Trigger & Intensity #${sel.id}`, items, timeoutSec: 30, exitOption: true },
+    { title: `Trigger & Intensity #${sel.id}`, items, timeoutSec: 0, exitOption: true },
     (_idx, itemId) => {
-      if (!itemId) return;
+      if (!itemId) {
+        exitEditor(playerId);
+        return;
+      }
       if (itemId === "back") {
         openEditorMenu(playerId);
         return;
@@ -859,6 +876,7 @@ function openBspTriggerPicker(playerId, page = 0) {
 function openZoneListMenu(playerId, page = 0) {
   const { p, session } = menuGuard(playerId);
   if (!p || !session) return false;
+  session.menuOpen = true;
 
   const zones = session.zones;
   const totalPages = Math.max(1, Math.ceil(zones.length / MENU_PAGE_SIZE));
@@ -887,11 +905,14 @@ function openZoneListMenu(playerId, page = 0) {
     {
       title: totalPages > 1 ? `Zones (${zones.length}) (${cur + 1}/${totalPages})` : `Zones (${zones.length})`,
       items,
-      timeoutSec: 30,
+      timeoutSec: 0,
       exitOption: true,
     },
     (_idx, itemId) => {
-      if (!itemId) return;
+      if (!itemId) {
+        exitEditor(playerId);
+        return;
+      }
       if (itemId === "back") {
         openEditorMenu(playerId);
         return;
@@ -946,6 +967,14 @@ function testSelectedZone(playerId) {
   }
 
   session.testing = true;
+  session.menuOpen = false;
+  if (!p.bot && !p.hltv) {
+    try {
+      p.closeMenu();
+    } catch (_err) {
+      // ignore
+    }
+  }
 
   // Drop noclip and teleport the admin above the zone floor to watch the wave
   const ent = reze.entities.byId(playerId);
@@ -964,6 +993,7 @@ function testSelectedZone(playerId) {
       reze.clearTimer(safetyId);
       previewTimers.delete(safetyId);
     }
+    if (!sessions.has(playerId)) return;
     session.testing = false;
     const p2 = reze.players.byId(playerId);
     const ent2 = p2 ? reze.entities.byId(playerId) : null;
@@ -1009,8 +1039,13 @@ function handleEditCommand(id, arg) {
     if (isEditing(id)) exitEditor(id);
     return;
   }
+  if (a === "menu") {
+    if (isEditing(id)) openEditorMenu(id);
+    else enterEditor(id, "laser");
+    return;
+  }
   if (isEditing(id)) {
-    openEditorMenu(id);
+    exitEditor(id);
     return;
   }
   enterEditor(id, "laser");
