@@ -20,6 +20,7 @@
  *   enterEditor(playerId, typeKey) / exitEditor(playerId)
  *   setDraftEmitter(playerId, pos) / setDraftEndAndBuild(playerId, pos)
  *   nudgeSelectedZone(playerId, field, delta) / selectZone(playerId, zoneId) / deleteZone(playerId, zoneId)
+ *   getAimOrFeetPos(playerId) / runCustomAction(playerId, actionId, explicitPos)
  *   exportZonesJson(typeKey, mapName)
  *   initZoneEditor()
  */
@@ -106,7 +107,13 @@ function selectedZoneOf(session) {
  *     // Optional menu extensions:
  *     pointALabel, pointBLabel,                  // main menu labels
  *     getFineTuneItems(zone, session) -> [{ id, label, field, delta }],
- *     getSettingsItems(zone, session)  -> [{ id, label, field, delta }] }
+ *     getSettingsItems(zone, session)  -> [{ id, label, field, delta }],
+ *     // Optional generic custom submenu + draft overlay (type-agnostic):
+ *     customMenuLabel,                           // e.g. "Objectives & Path"
+ *     getCustomMenuItems(zone, session) -> [{ id, label, enabled }],
+ *     onCustomMenuAction(playerId, actionId, zone, session, aimPos)
+ *       -> { changed?, message? } | string | falsy,
+ *     renderDraftOverlay(playerId, session, sprWireframe, aimPos) }
  */
 export function registerZoneType(typeKey, adapter) {
   const key = String(typeKey || "").trim().toLowerCase();
@@ -214,8 +221,9 @@ export function getEditorSession(playerId) {
 /**
  * Returns the crosshair trace hit position (up to 1024u from the eye), or the
  * player's feet origin when the trace starts/ends solid or hits nothing.
+ * Exported so zone adapters (custom menus, draft overlays) can reuse it.
  */
-function getAimOrFeetPos(playerId) {
+export function getAimOrFeetPos(playerId) {
   const p = reze.players.byId(playerId);
   if (!p || !p.connected) return { x: 0, y: 0, z: 0 };
 
@@ -487,6 +495,16 @@ function onRenderTick() {
       drawBeam(playerId, { x: d.x, y: d.y, z: d.z + 36 }, getAimOrFeetPos(playerId), 6, cyan, 200);
     }
 
+    // Adapter-provided draft overlay (e.g. boss gate Point A pillar + aim line)
+    if (typeof adapter.renderDraftOverlay === "function") {
+      try {
+        const aimPos = getAimOrFeetPos(playerId);
+        adapter.renderDraftOverlay(playerId, session, sprWireframe, aimPos);
+      } catch (err) {
+        reze.server.error(`[ReZE ZoneEditor] renderDraftOverlay error: ${err}`);
+      }
+    }
+
     // Compact HUD readout every ~0.4s (every 4th 10 Hz tick)
     if (tickCounter % 4 === 0) {
       const lines = [];
@@ -608,6 +626,17 @@ function openEditorMenu(playerId) {
       label: sel ? "Trigger & Intensity" : "Trigger & Intensity (none selected)",
       enabled: !!sel,
     },
+    ...(adapter && typeof adapter.getCustomMenuItems === "function"
+      ? [
+          {
+            id: "custom",
+            label: sel
+              ? adapter.customMenuLabel || "Objectives & Path"
+              : `${adapter.customMenuLabel || "Objectives & Path"} (none selected)`,
+            enabled: !!sel,
+          },
+        ]
+      : []),
     { id: "test", label: "Test Selected Zone", enabled: !!sel && !session.testing },
     { id: "list", label: `Zones List (${session.zones.length})`, enabled: true },
     { id: "noclip", label: `Toggle Noclip (now ${session.noclip ? "ON" : "OFF"})`, enabled: true },
@@ -641,6 +670,9 @@ function openEditorMenu(playerId) {
         case "trigger":
           openTriggerMenu(playerId);
           break;
+        case "custom":
+          openCustomMenu(playerId, 0);
+          break;
         case "test":
           testSelectedZone(playerId);
           break;
@@ -665,6 +697,84 @@ function openEditorMenu(playerId) {
     }
   );
   return true;
+}
+
+// --- Generic adapter custom submenu ------------------------------------------
+
+/**
+ * Runs an adapter-provided custom menu action on the session's selected zone.
+ * `explicitPos` overrides the crosshair/feet aim position. The adapter returns
+ * `{ changed?, message? }`, a plain string (=> changed: true) or falsy
+ * (=> changed: false). Unless `changed === false`, the zones are persisted.
+ * Returns `{ ok: true, zone, message }` or null when not actionable.
+ */
+export function runCustomAction(playerId, actionId, explicitPos = null) {
+  const session = sessions.get(playerId);
+  const adapter = session ? getAdapter(session.typeKey) : null;
+  const zone = selectedZoneOf(session);
+  if (!session || !adapter || !zone || typeof adapter.onCustomMenuAction !== "function") return null;
+
+  const pos = explicitPos ? { x: explicitPos.x, y: explicitPos.y, z: explicitPos.z } : getAimOrFeetPos(playerId);
+
+  let changed;
+  let message = "";
+  let res;
+  try {
+    res = adapter.onCustomMenuAction(playerId, actionId, zone, session, pos);
+  } catch (err) {
+    reze.server.error(`[ReZE ZoneEditor] onCustomMenuAction('${actionId}') error: ${err}`);
+    return { ok: false, zone, message: `^4[ReZE]^1 Action '${actionId}' failed.` };
+  }
+  if (typeof res === "string") {
+    changed = true;
+    message = res;
+  } else if (res && typeof res === "object") {
+    changed = res.changed;
+    if (typeof res.message === "string") message = res.message;
+  } else {
+    changed = false;
+  }
+
+  if (changed !== false) {
+    saveZones(session.typeKey, session.zones);
+  }
+  return { ok: true, zone, message };
+}
+
+/** Paginated adapter custom submenu for the selected zone (Back -> main menu). */
+function openCustomMenu(playerId, page = 0) {
+  const { p, session } = menuGuard(playerId);
+  if (!p || !session) return false;
+  const sel = selectedZoneOf(session);
+  const adapter = getAdapter(session.typeKey);
+  if (!sel || !adapter || typeof adapter.getCustomMenuItems !== "function") {
+    openEditorMenu(playerId);
+    return false;
+  }
+  session.menuOpen = true;
+
+  const customItems = adapter.getCustomMenuItems(sel, session) || [];
+  const entries = [];
+  for (const e of customItems) {
+    entries.push({ id: e.id, label: e.label, enabled: e.enabled !== false });
+  }
+  entries.push({ id: "back", label: "\\wBack", enabled: true });
+
+  return openPagedMenu(
+    playerId,
+    `${adapter.customMenuLabel || "Custom"} #${sel.id}`,
+    entries,
+    (itemId, curPage) => {
+      if (itemId === "back") {
+        openEditorMenu(playerId);
+        return;
+      }
+      const out = runCustomAction(playerId, itemId);
+      if (out && out.message) p.chat(out.message);
+      openCustomMenu(playerId, curPage);
+    },
+    page
+  );
 }
 
 // --- Fine-tune menu ---------------------------------------------------------

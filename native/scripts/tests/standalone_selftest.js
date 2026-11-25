@@ -1817,6 +1817,103 @@ function runStandaloneSuite() {
     })
   );
 
+  record(
+    runSync("boss_objectives_gate_patrol_and_escape_lock", () => {
+      const hb = findAliveHumanBot();
+      assert(hb && hb.connected, "no alive human bot for boss objectives test");
+      const mapName = String(reze.server.mapName || "");
+      const backup = mapName ? reze.storage.load("boss_zones", mapName) : null;
+      let editorOpen = false;
+      let unsubDefeat = null;
+      try {
+        assert(zoneEditor.enterEditor(hb.id, "boss") === true, "enterEditor('boss') returned false");
+        editorOpen = true;
+
+        const o = hb.origin;
+        const em = zoneEditor.setDraftEmitter(hb.id, { x: o.x + 200, y: o.y, z: o.z });
+        assert(em && Number.isFinite(em.x), "setDraftEmitter returned null/invalid");
+        const zone = zoneEditor.setDraftEndAndBuild(hb.id, { x: o.x - 160, y: o.y + 120, z: o.z });
+        assert(zone && zone.id, "setDraftEndAndBuild returned null");
+
+        // Two waypoints -> auto-switch to patrol_pingpong
+        zoneEditor.runCustomAction(hb.id, "wp_add", { x: o.x + 120, y: o.y, z: o.z });
+        zoneEditor.runCustomAction(hb.id, "wp_add", { x: o.x + 240, y: o.y + 80, z: o.z });
+        assert(zone.waypoints.length === 2, `waypoints=${zone.waypoints.length} != 2 after wp_add x2`);
+        assert(
+          zone.patrolMode === "patrol_pingpong",
+          `patrolMode='${zone.patrolMode}' != 'patrol_pingpong' after wp_add x2`
+        );
+
+        // Cycle patrol mode -> push_corridor
+        zoneEditor.runCustomAction(hb.id, "patrol_mode");
+        assert(zone.patrolMode === "push_corridor", `patrolMode='${zone.patrolMode}' != 'push_corridor' after cycle`);
+
+        // Build the barrier gate from two points (default height 144)
+        zoneEditor.runCustomAction(hb.id, "gate_a", { x: o.x + 180, y: o.y - 60, z: o.z });
+        zoneEditor.runCustomAction(hb.id, "gate_b", { x: o.x + 180, y: o.y + 60, z: o.z });
+        assert(zone.gate && zone.gate.height === 144, `gate=${JSON.stringify(zone.gate)} expected height=144`);
+
+        // Persistence: objectives fields must survive a storage reload
+        const reloaded = zoneEditor.loadZones("boss").find((z) => z.id === zone.id);
+        assert(
+          reloaded &&
+            reloaded.waypoints.length === 2 &&
+            reloaded.patrolMode === "push_corridor" &&
+            reloaded.gate !== null &&
+            reloaded.lockEscape === true &&
+            reloaded.autoWinOnKill === false,
+          `persisted zone mismatch: ${JSON.stringify(reloaded)}`
+        );
+
+        assert(zoneEditor.exitEditor(hb.id) === true, "exitEditor returned false");
+        editorOpen = false;
+
+        let defeatEvent = null;
+        unsubDefeat = core.on("boss_defeated", (ev) => {
+          defeatEvent = ev;
+        });
+
+        // Spawn a boss from the reloaded zone: escape must be locked while alive
+        const boss = bosses.spawnBoss({ ...reloaded, baseHp: 1000, hpPerHuman: 0, autoWinOnKill: false });
+        assert(boss && boss.entId > 0, "spawnBoss returned null/invalid boss");
+        assert(bosses.isEscapeLockedByBoss() === true, "isEscapeLockedByBoss() false with a lockEscape boss alive");
+        assert(
+          bosses.getActiveBossLockCount() >= 1,
+          `getActiveBossLockCount()=${bosses.getActiveBossLockCount()} < 1 with a lockEscape boss alive`
+        );
+
+        if (core.getState() === core.State.ACTIVE) {
+          assert(
+            director.triggerEscapeWin(hb.id) === false,
+            "triggerEscapeWin succeeded despite the boss escape lock"
+          );
+        }
+
+        // Kill the boss: lock must release and boss_defeated must fire
+        bosses.damageBoss(boss.entId, hb.id, 1000);
+        assert(bosses.isEscapeLockedByBoss() === false, "isEscapeLockedByBoss() still true after boss death");
+        assert(defeatEvent && defeatEvent.entId === boss.entId, "boss_defeated event missing or wrong entId");
+
+        bosses.despawnAllBosses();
+        return (
+          `zone=${reloaded.id} patrol=${reloaded.patrolMode} wps=${reloaded.waypoints.length} ` +
+          `gate=h${reloaded.gate.height} lock=ON->released-on-kill boss_defeated=ok`
+        );
+      } finally {
+        bosses.despawnAllBosses();
+        if (unsubDefeat) unsubDefeat();
+        if (editorOpen) zoneEditor.exitEditor(hb.id);
+        if (mapName) {
+          if (backup !== null && backup !== undefined) {
+            reze.storage.save("boss_zones", mapName, backup);
+          } else {
+            reze.storage.remove("boss_zones", mapName); // no leftover <map>.json
+          }
+        }
+      }
+    })
+  );
+
   // ==========================================================================
   // 9. Async Timed Modifier Expiry (`modifier_expired`)
   // ==========================================================================

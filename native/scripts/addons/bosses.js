@@ -41,6 +41,7 @@ import * as hud from "../modules/hud.js";
 import * as admin from "../modules/admin.js";
 import * as zoneEditor from "../modules/zone_editor.js";
 import * as abilities from "./boss_abilities.js";
+import * as objectives from "./boss_objectives.js";
 
 // ============================================================================
 // Constants & Boss Presets (stock HL/CS 1.6 models — no custom downloads)
@@ -342,6 +343,11 @@ export function normalizeBossZone(raw, idx = 0) {
     trigger: TRIGGER_MODES.includes(r.trigger) ? r.trigger : "proximity_box",
     bspTargetname: String(r.bspTargetname ?? r.bsp_targetname ?? ""),
     triggerDelaySec: clamp(numOrUndef(r.triggerDelaySec, r.trigger_delay_sec, 0) ?? 0, 0, ZONE_MAX_TRIGGER_DELAY),
+    patrolMode: objectives.normalizePatrolMode(r.patrolMode ?? r.patrol_mode),
+    waypoints: objectives.normalizeWaypoints(r.waypoints),
+    gate: objectives.normalizeGate(r.gate),
+    lockEscape: r.lockEscape !== undefined ? Boolean(r.lockEscape) : r.lock_escape !== undefined ? Boolean(r.lock_escape) : true,
+    autoWinOnKill: Boolean(r.autoWinOnKill ?? r.auto_win_on_kill ?? false),
   };
 }
 
@@ -382,6 +388,11 @@ export function createBossZoneFromTwoPoints(spawnPos, edgePos, opts = {}) {
       trigger: "proximity_box",
       bspTargetname: "",
       triggerDelaySec: 0,
+      patrolMode: "arena",
+      waypoints: [],
+      gate: null,
+      lockEscape: true,
+      autoWinOnKill: false,
     },
     existingCount
   );
@@ -484,6 +495,9 @@ export function renderBossZoneWireframe(playerId, zone, sprBeam, selected) {
       beam(bottom[i], top[i], c, 3);
     }
   }
+
+  // Patrol waypoints, corridor, barrier gate & escape-lock marker
+  objectives.renderObjectivesWireframe(playerId, zone, spr, selected);
 }
 
 function getZoneSummaryLines(z) {
@@ -495,6 +509,9 @@ function getZoneSummaryLines(z) {
       ` delay=${z.triggerDelaySec}s`,
     `arena: radius=${Math.round(z.arenaRadius)} floorZ=${Math.round(z.floorZ)} ` +
       `hp=${Math.round(z.baseHp)}+${Math.round(z.hpPerHuman)}/human speed=${Math.round(z.moveSpeed)}`,
+    `path: ${z.patrolMode || "arena"} (${Array.isArray(z.waypoints) ? z.waypoints.length : 0} wps) | ` +
+      `gate: ${z.gate ? "ON" : "off"} | lockEscape: ${z.lockEscape !== false ? "ON" : "off"}` +
+      (z.autoWinOnKill ? " | autoWin: ON" : ""),
   ];
 }
 
@@ -752,6 +769,13 @@ export function spawnBoss(optsOrZone) {
   const moveSpeed = clamp(numOrUndef(o.moveSpeed, zone ? zone.moveSpeed : undefined, preset.moveSpeed) ?? preset.moveSpeed, ZONE_MIN_SPEED, ZONE_MAX_SPEED);
   const arenaRadius = clamp(numOrUndef(o.arenaRadius, zone ? zone.arenaRadius : undefined, DEFAULT_ARENA_RADIUS) ?? DEFAULT_ARENA_RADIUS, ZONE_MIN_RADIUS, ZONE_MAX_RADIUS);
   const testMode = o.testMode === true;
+  const patrolMode = objectives.normalizePatrolMode(o.patrolMode ?? o.patrol_mode ?? (zone ? zone.patrolMode : "arena"));
+  const waypoints = objectives.normalizeWaypoints(o.waypoints ?? (zone ? zone.waypoints : []));
+  const gate = objectives.normalizeGate(o.gate !== undefined ? o.gate : zone ? zone.gate : null);
+  const lockEscape =
+    o.lockEscape !== undefined ? Boolean(o.lockEscape) :
+    zone && zone.lockEscape !== undefined ? Boolean(zone.lockEscape) : true;
+  const autoWinOnKill = Boolean(o.autoWinOnKill ?? (zone ? zone.autoWinOnKill : false));
 
   const maxHp = Math.max(ZONE_MIN_BASE_HP, Math.round(baseHp + aliveHumanCount() * hpPerHuman));
 
@@ -792,6 +816,13 @@ export function spawnBoss(optsOrZone) {
     damageByPlayer: new Map(), // playerId -> damage dealt
     testMode,
     onDone: typeof o.onDone === "function" ? o.onDone : null,
+    patrolMode,
+    waypoints,
+    gate,
+    lockEscape,
+    autoWinOnKill,
+    wpIndex: 0,
+    wpDir: 1,
     lastMeleeAt: -MELEE_COOLDOWN_SEC,
     lastSeq: -1,
     yaw: 0,
@@ -800,6 +831,7 @@ export function spawnBoss(optsOrZone) {
     testTimerId: 0,
   };
   activeBosses.set(ent.id, boss);
+  objectives.activateBossObjectives(boss);
 
   // Spawn FX: shockwave cylinder + dlight + roar + DHUD announcement
   if (sprShockwave > 0) {
@@ -915,6 +947,7 @@ export function killBoss(boss, killerId) {
   if (!boss || boss.state === "dying") return;
   boss.state = "dying";
   abilities.cleanupBossAbilities(boss.entId);
+  objectives.onBossDefeatedObjectives(boss, killerId);
 
   const ent = reze.entities.byId(boss.entId);
   if (ent && ent.valid) {
@@ -1023,6 +1056,7 @@ function destroyBossEntity(entId) {
 function despawnBoss(boss) {
   if (!boss) return;
   abilities.cleanupBossAbilities(boss.entId);
+  objectives.releaseBossObjectives(boss.entId);
   if (boss.killTimerId) {
     reze.clearTimer(boss.killTimerId);
     boss.killTimerId = 0;
@@ -1038,6 +1072,7 @@ function despawnBoss(boss) {
 /** Destroys every live boss immediately (admin stop / lifecycle cleanup). */
 export function despawnAllBosses() {
   abilities.cleanupAllBossAbilities();
+  objectives.releaseAllBossObjectives();
   for (const boss of [...activeBosses.values()]) {
     despawnBoss(boss);
   }
@@ -1052,6 +1087,15 @@ export function triggerBossAbility(bossOrEntId, abilityKey, target = null) {
 
 export function getBossAbilityState(entId) {
   return abilities.getBossAbilityState(entId);
+}
+
+// Escape-lock wrappers so consumers (director, selftest) only need `bosses`
+export function isEscapeLockedByBoss() {
+  return objectives.isEscapeLockedByBoss();
+}
+
+export function getActiveBossLockCount() {
+  return objectives.getActiveBossLockCount();
 }
 
 // ============================================================================
@@ -1104,6 +1148,8 @@ function meleeStrike(boss, target) {
 function steerBoss(boss, now) {
   const ent = reze.entities.byId(boss.entId);
   if (!ent || !ent.valid) {
+    abilities.cleanupBossAbilities(boss.entId);
+    objectives.releaseBossObjectives(boss.entId);
     activeBosses.delete(boss.entId);
     return;
   }
@@ -1133,18 +1179,19 @@ function steerBoss(boss, now) {
   let dirX = 0;
   let dirY = 0;
   let moving = false;
-  if (target) {
-    const dx = target.origin.x - ent.origin.x;
-    const dy = target.origin.y - ent.origin.y;
-    const len = Math.hypot(dx, dy);
-    if (len > 1e-6) {
-      dirX = dx / len;
-      dirY = dy / len;
-      moving = true;
-    }
 
-    // Smooth yaw toward the target (max ~240 deg/s)
-    const desiredYaw = (Math.atan2(dy, dx) * 180) / Math.PI;
+  // Melee strike with cooldown (kept on the nearest target)
+  if (target && bestDist <= preset.meleeRange && now - boss.lastMeleeAt >= MELEE_COOLDOWN_SEC) {
+    boss.lastMeleeAt = now;
+    meleeStrike(boss, target);
+  }
+
+  // Waypoint/corridor steering from the objectives module (arena mode steers
+  // straight at the target; patrol/corridor modes follow the path instead)
+  const nav = objectives.computePatrolSteering(boss, ent.origin, target, now);
+
+  // Smooth yaw toward a facing direction (max ~240 deg/s)
+  const smoothYaw = (desiredYaw) => {
     const curAngles = ent.angles || { x: 0, y: boss.yaw, z: 0 };
     let cur = Number(curAngles.y) || 0;
     const diff = ((desiredYaw - cur + 540) % 360) - 180;
@@ -1152,23 +1199,39 @@ function steerBoss(boss, now) {
     cur += clamp(diff, -maxTurn, maxTurn);
     boss.yaw = cur;
     ent.angles = { x: 0, y: cur, z: 0 };
+  };
 
-    // Melee strike with cooldown
-    if (bestDist <= preset.meleeRange && now - boss.lastMeleeAt >= MELEE_COOLDOWN_SEC) {
-      boss.lastMeleeAt = now;
-      meleeStrike(boss, target);
+  if (nav && nav.moving) {
+    const dx = nav.goalX - ent.origin.x;
+    const dy = nav.goalY - ent.origin.y;
+    const len = Math.hypot(dx, dy);
+    if (len > 1e-6) {
+      dirX = dx / len;
+      dirY = dy / len;
+      moving = true;
+      smoothYaw((Math.atan2(dy, dx) * 180) / Math.PI);
+    }
+  } else if (target) {
+    // Stationary near the target: face it
+    const dx = target.origin.x - ent.origin.x;
+    const dy = target.origin.y - ent.origin.y;
+    if (Math.hypot(dx, dy) > 1e-6) {
+      smoothYaw((Math.atan2(dy, dx) * 180) / Math.PI);
     }
   }
 
-  // Next position, clamped inside the arena radius around the zone origin
+  // Next position, clamped inside the leash radius around the leash center
   let nx = ent.origin.x + dirX * boss.moveSpeed * dt;
   let ny = ent.origin.y + dirY * boss.moveSpeed * dt;
+  const leashCenterX = nav && Number.isFinite(nav.leashCenterX) ? nav.leashCenterX : boss.origin.x;
+  const leashCenterY = nav && Number.isFinite(nav.leashCenterY) ? nav.leashCenterY : boss.origin.y;
+  const leashRadius = nav && Number.isFinite(nav.leashRadius) ? nav.leashRadius : boss.arenaRadius;
   if (moving) {
-    const dArena = Math.hypot(nx - boss.origin.x, ny - boss.origin.y);
-    if (dArena > boss.arenaRadius) {
-      const scale = boss.arenaRadius / dArena;
-      nx = boss.origin.x + (nx - boss.origin.x) * scale;
-      ny = boss.origin.y + (ny - boss.origin.y) * scale;
+    const dLeash = Math.hypot(nx - leashCenterX, ny - leashCenterY);
+    if (dLeash > leashRadius) {
+      const scale = leashRadius / dLeash;
+      nx = leashCenterX + (nx - leashCenterX) * scale;
+      ny = leashCenterY + (ny - leashCenterY) * scale;
     }
   }
 
@@ -1187,11 +1250,12 @@ function steerBoss(boss, now) {
   ent.origin = { x: nx, y: ny, z: hoverZ };
   ent.velocity = { x: dirX * boss.moveSpeed, y: dirY * boss.moveSpeed, z: moving ? vz : 0 };
 
-  // Animation: attack in melee range, run when far, walk when near, idle without target
+  // Animation: attack in melee range, idle when stationary without target,
+  // run when chasing far, walk otherwise (patrolling along waypoints = walk)
   let seq;
   if (target && bestDist <= preset.meleeRange) seq = preset.seq.attack;
-  else if (!target) seq = preset.seq.idle;
-  else if (bestDist > boss.arenaRadius * 0.5) seq = preset.seq.run;
+  else if (!moving && !target) seq = preset.seq.idle;
+  else if (target && bestDist > boss.arenaRadius * 0.5) seq = preset.seq.run;
   else seq = preset.seq.walk;
   if (seq !== boss.lastSeq) {
     if (typeof ent.setAnim === "function") {
@@ -1431,6 +1495,7 @@ export function initBosses() {
 
   precacheAssets();
   abilities.initBossAbilities();
+  objectives.initBossObjectives();
 
   // Zone Studio "boss" adapter: saved/triggered multi-zone boss arenas
   zoneEditor.registerZoneType("boss", {
@@ -1449,6 +1514,12 @@ export function initBosses() {
     onTestZone: onTestZone,
     onZonesChanged: () => reloadBossZones(),
     exportConfigObject: (zones) => ({ bosses: { zones } }),
+    customMenuLabel: "Objectives, Gate & Patrol",
+    getCustomMenuItems: (zone, session) => objectives.getBossObjectivesMenuItems(zone, session),
+    onCustomMenuAction: (playerId, actionId, zone, session, aimPos) =>
+      objectives.handleBossObjectivesMenuAction(playerId, actionId, zone, session, aimPos),
+    renderDraftOverlay: (playerId, session, sprBeam, aimPos) =>
+      objectives.renderObjectivesDraftOverlay(playerId, session, sprBeam, aimPos),
   });
   reloadBossZones();
 

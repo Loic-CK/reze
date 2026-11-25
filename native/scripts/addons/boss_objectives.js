@@ -1,0 +1,913 @@
+/**
+ * ReZE Native v2 — Boss Map-Objective Integration (`addons/boss_objectives.js`)
+ *
+ * Part 1 of Boss Step 3: ties boss arenas to map objectives with a super
+ * simple server-owner UX:
+ *
+ *  - Energy barrier gate: a two-point wall (built in the Zone Studio "boss"
+ *    editor via "Objectives & Path") that repels players with knockback +
+ *    safe teleport-out (hull-vacancy checked) while the boss is alive.
+ *  - Escape lock: `director.triggerEscapeWin()` emits `escape_pre`, which
+ *    this module cancels while any live boss lock has `lockEscape` on; the
+ *    escape unlocks automatically when the last locking boss is defeated.
+ *  - Auto-win: optional `autoWinOnKill` triggers the escape 1.2s after the
+ *    killing blow.
+ *  - Waypoint patrol paths: `arena` / `patrol_loop` / `patrol_pingpong` /
+ *    `push_corridor` steering, editable as cyan waypoints in the editor.
+ *
+ * ZERO CIRCULAR IMPORTS: imports only `reze`, `core/engine.js`,
+ * `modules/hud.js`, `modules/director.js` and `modules/zone_editor.js`.
+ * It NEVER imports `addons/bosses.js` — the dependency points the other way:
+ * `bosses.js` calls `activateBossObjectives(boss)` on spawn and
+ * `onBossDefeatedObjectives(boss, killerId)` on death, and spreads
+ * `bossZoneAdapterHooks` into its "boss" zone adapter.
+ *
+ * Exported API:
+ *   PATROL_MODES, MAX_WAYPOINTS, DEFAULT_GATE_HEIGHT
+ *   normalizePatrolMode(raw) / normalizeWaypoints(raw) / normalizeGate(raw)
+ *   initBossObjectives()
+ *   isEscapeLockedByBoss() / getActiveBossLockCount()
+ *   activateBossObjectives(boss) / onBossDefeatedObjectives(boss, killerId)
+ *   releaseBossObjectives(bossEntId) / releaseAllBossObjectives()
+ *   tickBossObjectives(now)
+ *   computePatrolSteering(boss, entOrigin, target, now)
+ *   renderObjectivesWireframe(playerId, zone, sprBeam, selected)
+ *   renderObjectivesDraftOverlay(playerId, session, sprBeam, aimPos)
+ *   getBossObjectivesMenuItems(zone, session)
+ *   handleBossObjectivesMenuAction(playerId, actionId, zone, session, aimPos)
+ *   bossZoneAdapterHooks  (spread into the "boss" zone adapter)
+ */
+
+import * as reze from "reze";
+import * as core from "../core/engine.js";
+import * as hud from "../modules/hud.js";
+import * as director from "../modules/director.js";
+import * as zoneEditor from "../modules/zone_editor.js";
+
+// ============================================================================
+// Constants & Stock Assets (100% vanilla HL / CS 1.6 assets, zero downloads)
+// ============================================================================
+
+export const PATROL_MODES = ["arena", "patrol_loop", "patrol_pingpong", "push_corridor"];
+export const MAX_WAYPOINTS = 12;
+export const DEFAULT_GATE_HEIGHT = 144;
+
+const MIN_GATE_HEIGHT = 64;
+const MAX_GATE_HEIGHT = 384;
+
+const SPR_LASERBEAM = "sprites/laserbeam.spr";
+const SPR_LGTNING = "sprites/lgtning.spr";
+const SPR_SHOCKWAVE = "sprites/shockwave.spr";
+
+const SND_ZAP = "ambience/zapmachine.wav";
+const SND_UNLOCK = "buttons/bell1.wav";
+const SND_FALLBACK = "buttons/blip1.wav";
+
+// ============================================================================
+// Module State
+// ============================================================================
+
+let initialized = false;
+
+let sprLaserbeam = 0;
+let sprLgtning = 0;
+let sprShockwave = 0;
+let sndZap = SND_FALLBACK;
+let sndUnlock = SND_FALLBACK;
+
+// bossEntId -> { entId, boss, gate, lockEscape, autoWinOnKill,
+//                playerSide: Map<playerId, 1|-1>, lastWarnAt: Map<playerId, number> }
+const activeLocks = new Map();
+const pendingAutoWinTimers = new Set(); // reze.setTimeout IDs
+let gateRenderCounter = 0; // ++ per tick; gate beams drawn every 3rd tick (~3.3 Hz)
+let lastEscapeWarnAt = -999; // throttles the escape_pre warning to every 2.0s
+
+// ============================================================================
+// Small Helpers
+// ============================================================================
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+/** Accepts {x,y,z} or [x,y,z]; returns a fresh finite Vec3 or null. */
+function toVec3(v) {
+  if (!v) return null;
+  if (Array.isArray(v) && v.length >= 3) {
+    const x = Number(v[0]);
+    const y = Number(v[1]);
+    const z = Number(v[2]);
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) return { x, y, z };
+    return null;
+  }
+  if (typeof v === "object") {
+    const x = Number(v.x);
+    const y = Number(v.y);
+    const z = Number(v.z);
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) return { x, y, z };
+    return null;
+  }
+  return null;
+}
+
+function dist2d(a, b) {
+  if (!a || !b) return Infinity;
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+/** Filtered DHUD broadcast (skips disconnected/bot/HLTV and HUD-disabled). */
+function broadcastDhud(text, color, y = 0.24, holdTime = 3.0) {
+  for (const p of reze.players.all()) {
+    if (!p.connected || p.bot || p.hltv) continue;
+    if (!hud.isHudEnabled(p.id)) continue;
+    p.dhud(
+      { r: color.r, g: color.g, b: color.b, x: -1.0, y, holdTime, fadeIn: 0.1, fadeOut: 0.4 },
+      text
+    );
+  }
+}
+
+/** Downward floor probe at `pos` (+48 .. -512); falls back to pos.z - 36. */
+function probeFloor(pos) {
+  const tr = reze.entities.traceLine(
+    { x: pos.x, y: pos.y, z: pos.z + 48 },
+    { x: pos.x, y: pos.y, z: pos.z - 512 },
+    0,
+    true
+  );
+  if (tr && !tr.allSolid && tr.fraction < 1.0) return tr.endPos.z;
+  return pos.z - 36;
+}
+
+// ============================================================================
+// Schema Normalization
+// ============================================================================
+
+/** Returns a valid patrol mode string, defaulting to "arena". */
+export function normalizePatrolMode(raw) {
+  return PATROL_MODES.includes(raw) ? raw : "arena";
+}
+
+/**
+ * Sanitizes a raw waypoints array into fresh `{x,y,z}` objects (finite
+ * numbers only), capped at MAX_WAYPOINTS.
+ */
+export function normalizeWaypoints(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const w of raw) {
+    if (out.length >= MAX_WAYPOINTS) break;
+    const v = toVec3(w);
+    if (v) out.push({ x: v.x, y: v.y, z: v.z });
+  }
+  return out;
+}
+
+/**
+ * Normalizes a raw energy-gate record. Accepts pointA/pointB as {x,y,z} or
+ * [x,y,z]. Returns null when the 2D segment is shorter than 16u. `floorZ`
+ * defaults to min(pointA.z, pointB.z); `height` is clamped to
+ * [MIN_GATE_HEIGHT, MAX_GATE_HEIGHT] and defaults to DEFAULT_GATE_HEIGHT.
+ */
+export function normalizeGate(raw) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const pointA = toVec3(r.pointA);
+  const pointB = toVec3(r.pointB);
+  if (!pointA || !pointB) return null;
+  const segLen = Math.hypot(pointB.x - pointA.x, pointB.y - pointA.y);
+  if (segLen < 16) return null;
+  const floorZ = Number.isFinite(Number(r.floorZ)) ? Number(r.floorZ) : Math.min(pointA.z, pointB.z);
+  const rawHeight = Number.isFinite(Number(r.height)) ? Number(r.height) : DEFAULT_GATE_HEIGHT;
+  const height = clamp(rawHeight, MIN_GATE_HEIGHT, MAX_GATE_HEIGHT);
+  return {
+    pointA: { x: pointA.x, y: pointA.y, z: pointA.z },
+    pointB: { x: pointB.x, y: pointB.y, z: pointB.z },
+    floorZ,
+    height,
+  };
+}
+
+// ============================================================================
+// Asset Precache
+// ============================================================================
+
+/** Precaches stock sprites unconditionally; sounds via fileExists + fallback. */
+function precacheObjectiveAssets() {
+  sprLaserbeam = reze.server.precacheModel(SPR_LASERBEAM);
+  sprLgtning = reze.server.precacheModel(SPR_LGTNING);
+  sprShockwave = reze.server.precacheModel(SPR_SHOCKWAVE);
+
+  sndZap = reze.server.fileExists(SND_ZAP) ? SND_ZAP : SND_FALLBACK;
+  reze.server.precacheSound(sndZap);
+  sndUnlock = reze.server.fileExists(SND_UNLOCK) ? SND_UNLOCK : SND_FALLBACK;
+  reze.server.precacheSound(sndUnlock);
+  reze.server.precacheSound(SND_FALLBACK);
+}
+
+// ============================================================================
+// Escape Lock
+// ============================================================================
+
+/** True while any live boss lock with lockEscape (non-test) blocks escapes. */
+export function isEscapeLockedByBoss() {
+  for (const lock of activeLocks.values()) {
+    if (lock.lockEscape && !lock.boss.testMode) return true;
+  }
+  return false;
+}
+
+export function getActiveBossLockCount() {
+  return activeLocks.size;
+}
+
+// ============================================================================
+// Objective Lifecycle
+// ============================================================================
+
+/**
+ * Registers objective state for a freshly spawned boss: normalizes the
+ * energy gate, emits `boss_spawned` and announces an active barrier.
+ * Returns the lock record (or null for an invalid boss).
+ */
+export function activateBossObjectives(boss) {
+  if (!boss || !(boss.entId > 0)) return null;
+
+  const gate = normalizeGate(boss.gate);
+  const lock = {
+    entId: boss.entId,
+    boss,
+    gate,
+    lockEscape: boss.lockEscape !== false,
+    autoWinOnKill: boss.autoWinOnKill === true,
+    playerSide: new Map(), // playerId -> 1 | -1 (safe side of the gate)
+    lastWarnAt: new Map(), // playerId -> gameTime of last barrier DHUD
+  };
+  activeLocks.set(boss.entId, lock);
+
+  core.emit("boss_spawned", {
+    entId: boss.entId,
+    zoneId: boss.zoneId,
+    presetKey: boss.presetKey,
+    name: boss.preset ? boss.preset.name : "",
+    maxHp: boss.maxHp,
+  });
+
+  if (gate) {
+    reze.hud.chat(
+      0,
+      "^4[ReZE]^1 ^3ENERGY BARRIER^1 active — the way out is sealed until the boss falls!"
+    );
+    broadcastDhud("ENERGY BARRIER ACTIVE — DEFEAT THE BOSS TO PASS!", { r: 255, g: 90, b: 40 }, 0.28, 3.0);
+  }
+  return lock;
+}
+
+/**
+ * Called when a boss dies: shatters its barrier, unlocks the escape (when no
+ * other lock remains), emits `boss_defeated` and optionally schedules the
+ * auto-win escape 1.2s later.
+ */
+export function onBossDefeatedObjectives(boss, killerId = 0) {
+  if (!boss || !(boss.entId > 0)) return;
+  const lock = activeLocks.get(boss.entId);
+  activeLocks.delete(boss.entId);
+
+  const gate = lock ? lock.gate : normalizeGate(boss.gate);
+  if (gate) {
+    const a = gate.pointA;
+    const b = gate.pointB;
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const mid = {
+      x: (a.x + b.x) / 2,
+      y: (a.y + b.y) / 2,
+      z: gate.floorZ + gate.height / 2,
+    };
+    // Shatter shockwave cylinders at both pillars + midpoint
+    if (sprShockwave > 0) {
+      const opts = { lifeTenths: 14, width: 18, noise: 6, color: { r: 255, g: 120, b: 40 }, brightness: 250, speed: 10 };
+      reze.fx.beamCylinder({ x: a.x, y: a.y, z: gate.floorZ + gate.height / 2 }, 72, sprShockwave, opts);
+      reze.fx.beamCylinder({ x: b.x, y: b.y, z: gate.floorZ + gate.height / 2 }, 72, sprShockwave, opts);
+      reze.fx.beamCylinder({ x: mid.x, y: mid.y, z: mid.z }, Math.max(96, len / 2), sprShockwave, opts);
+    }
+    // Sparks: short lightning cracks from the midpoint toward both pillars
+    if (sprLgtning > 0) {
+      const sparkColor = { r: 160, g: 220, b: 255 };
+      reze.fx.beamPoints(mid, { x: a.x, y: a.y, z: gate.floorZ + 24 }, sprLgtning, 6, 6, sparkColor, 250, 16, 20);
+      reze.fx.beamPoints(mid, { x: b.x, y: b.y, z: gate.floorZ + gate.height - 24 }, sprLgtning, 6, 6, sparkColor, 250, 16, 20);
+      reze.fx.beamPoints(mid, { x: mid.x, y: mid.y, z: gate.floorZ + 8 }, sprLgtning, 6, 8, sparkColor, 250, 16, 20);
+    }
+    reze.fx.dlight(mid, 56, { r: 255, g: 140, b: 50 }, 24, 32);
+    reze.sound.emitAt(mid, sndUnlock, 1.0, 1.0, 0, 120);
+    broadcastDhud("BARRIER SHATTERED — PATH UNLOCKED!", { r: 90, g: 255, b: 130 }, 0.28, 3.0);
+  }
+
+  const lockEscape = lock ? lock.lockEscape : boss.lockEscape !== false;
+  if (lockEscape && !isEscapeLockedByBoss()) {
+    reze.hud.chat(0, "^4[ReZE]^1 ^3ESCAPE UNLOCKED!^1 The boss is defeated — reach the escape!");
+  }
+
+  core.emit("boss_defeated", {
+    entId: boss.entId,
+    zoneId: boss.zoneId,
+    presetKey: boss.presetKey,
+    name: boss.preset ? boss.preset.name : "",
+    killerId: killerId || 0,
+  });
+
+  if (boss.autoWinOnKill === true && !boss.testMode && core.getState() === core.State.ACTIVE) {
+    const tid = reze.setTimeout(() => {
+      pendingAutoWinTimers.delete(tid);
+      director.triggerEscapeWin(killerId || 0);
+    }, 1200);
+    pendingAutoWinTimers.add(tid);
+  }
+}
+
+/** Silently drops the objective lock for one boss entity. */
+export function releaseBossObjectives(bossEntId) {
+  activeLocks.delete(bossEntId);
+}
+
+/** Silently drops all locks and cancels pending auto-win timers. */
+export function releaseAllBossObjectives() {
+  activeLocks.clear();
+  for (const tid of pendingAutoWinTimers) {
+    reze.clearTimer(tid);
+  }
+  pendingAutoWinTimers.clear();
+}
+
+// ============================================================================
+// Barrier Gate: visuals + safe player repulsion (10 Hz tick)
+// ============================================================================
+
+/** Draws the gate once (called every 3rd tick): pillars, rails, crackle, dlight. */
+function drawGateVisuals(gate) {
+  const a = gate.pointA;
+  const b = gate.pointB;
+  const amber = { r: 255, g: 140, b: 30 };
+  const railColor = { r: 255, g: 55, b: 30 };
+
+  if (sprLaserbeam > 0) {
+    // Pillars at pointA & pointB
+    reze.fx.beamPoints({ x: a.x, y: a.y, z: gate.floorZ }, { x: a.x, y: a.y, z: gate.floorZ + gate.height }, sprLaserbeam, 4, 12, amber, 240, 0, 1);
+    reze.fx.beamPoints({ x: b.x, y: b.y, z: gate.floorZ }, { x: b.x, y: b.y, z: gate.floorZ + gate.height }, sprLaserbeam, 4, 12, amber, 240, 0, 1);
+    // Stacked horizontal laser rails every ~28u
+    for (let z = gate.floorZ + 18; z <= gate.floorZ + gate.height - 8; z += 28) {
+      reze.fx.beamPoints({ x: a.x, y: a.y, z }, { x: b.x, y: b.y, z }, sprLaserbeam, 4, 8, railColor, 250, 0, 1);
+    }
+  }
+  // Diagonal electric crackle
+  if (sprLgtning > 0) {
+    reze.fx.beamPoints(
+      { x: a.x, y: a.y, z: gate.floorZ + 16 },
+      { x: b.x, y: b.y, z: gate.floorZ + gate.height - 16 },
+      sprLgtning,
+      4,
+      6,
+      { r: 160, g: 220, b: 255 },
+      240,
+      18,
+      20
+    );
+  }
+  // Midpoint dlight
+  reze.fx.dlight(
+    { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: gate.floorZ + gate.height / 2 },
+    40,
+    { r: 255, g: 90, b: 40 },
+    8,
+    16
+  );
+}
+
+/** Small spark burst at a position (short lightning cracks, all directions). */
+function emitSparks(pos) {
+  if (!(sprLgtning > 0)) return;
+  const c = { r: 150, g: 215, b: 255 };
+  const r = 10 + Math.random() * 10;
+  for (let i = 0; i < 4; i++) {
+    const ang = (i / 4) * Math.PI * 2 + Math.random() * 0.6;
+    reze.fx.beamPoints(
+      pos,
+      { x: pos.x + Math.cos(ang) * r, y: pos.y + Math.sin(ang) * r, z: pos.z + 6 + Math.random() * 10 },
+      sprLgtning,
+      2,
+      5,
+      c,
+      250,
+      10,
+      20
+    );
+  }
+}
+
+/**
+ * 10 Hz objective tick: renders gate visuals every 3rd tick (~3.3 Hz) and
+ * repels every alive player touching the barrier every tick (10 Hz).
+ */
+export function tickBossObjectives(now = reze.server.gameTime) {
+  gateRenderCounter++;
+  if (activeLocks.size === 0) return;
+  const renderGate = gateRenderCounter % 3 === 0;
+
+  for (const lock of activeLocks.values()) {
+    const gate = lock.gate;
+    if (!gate) continue;
+
+    const a = gate.pointA;
+    const b = gate.pointB;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) continue;
+    const nx = -dy / len; // unit normal
+    const ny = dx / len;
+    const tx = dx / len; // unit tangent
+    const ty = dy / len;
+
+    if (renderGate) {
+      try {
+        drawGateVisuals(gate);
+      } catch (err) {
+        reze.server.error(`[ReZE BossObjectives] drawGateVisuals error: ${err}`);
+      }
+    }
+
+    for (const p of reze.players.alive()) {
+      if (!p.connected) continue;
+      if (zoneEditor.isEditing(p.id)) continue;
+
+      // Z overlap: ignore players fully below/above the gate slab
+      if (p.origin.z + 36 < gate.floorZ - 12 || p.origin.z - 36 > gate.floorZ + gate.height + 16) continue;
+
+      const vx = p.origin.x - a.x;
+      const vy = p.origin.y - a.y;
+      const proj = vx * tx + vy * ty;
+      if (proj < -20 || proj > len + 20) {
+        lock.playerSide.delete(p.id);
+        continue;
+      }
+      const sd = vx * nx + vy * ny; // signed distance to the gate line
+
+      if (Math.abs(sd) >= 46) {
+        // Safely on one side — remember it so repulsion pushes back, not through
+        lock.playerSide.set(p.id, sd >= 0 ? 1 : -1);
+        continue;
+      }
+
+      if (Math.abs(sd) < 44) {
+        const pushSign = lock.playerSide.get(p.id) || (sd >= 0 ? 1 : -1);
+        p.applyKnockback({ x: nx * pushSign * 380, y: ny * pushSign * 380, z: 90 }, lock.entId, 700, 260);
+
+        if (Math.abs(sd) < 28) {
+          // Hard repulsion: teleport out of the barrier only into a vacant hull
+          const cand = {
+            x: p.origin.x + nx * pushSign * (34 - Math.abs(sd)),
+            y: p.origin.y + ny * pushSign * (34 - Math.abs(sd)),
+            z: p.origin.z,
+          };
+          if (reze.entities.isHullVacant(cand, false, p.id) === true) {
+            p.origin = cand;
+          }
+        }
+
+        // Sparks at the clamped point on the gate line + zap + red fade + DHUD
+        const clamped = clamp(proj, 0, len);
+        const onGate = { x: a.x + tx * clamped, y: a.y + ty * clamped, z: gate.floorZ + 28 };
+        emitSparks(onGate);
+        reze.sound.emitAt(p.origin, sndZap, 0.7, 0.9, 0, 90);
+        if (!p.bot && !p.hltv) {
+          p.screenFade({ duration: 0.2, hold: 0.05, flags: 0, r: 255, g: 40, b: 30, alpha: 90 });
+          const lastWarn = lock.lastWarnAt.get(p.id) || -999;
+          if (now - lastWarn >= 1.2) {
+            lock.lastWarnAt.set(p.id, now);
+            if (hud.isHudEnabled(p.id)) {
+              p.dhud(
+                { r: 255, g: 70, b: 40, x: -1.0, y: 0.32, holdTime: 1.0, fadeIn: 0.05, fadeOut: 0.2 },
+                "BARRIER LOCKED — DEFEAT THE BOSS TO PASS!"
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// ============================================================================
+// Waypoint Patrol & Corridor Steering
+// ============================================================================
+
+/** Closest point on the waypoint polyline to `p` (single point when N == 1). */
+function closestPointOnPolyline(wps, p) {
+  if (wps.length === 1) return { x: wps[0].x, y: wps[0].y };
+  let best = { x: wps[0].x, y: wps[0].y };
+  let bestD = Infinity;
+  for (let i = 0; i < wps.length - 1; i++) {
+    const a = wps[i];
+    const b = wps[i + 1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lenSq = dx * dx + dy * dy;
+    let t = lenSq > 1e-9 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq : 0;
+    t = clamp(t, 0, 1);
+    const cx = a.x + dx * t;
+    const cy = a.y + dy * t;
+    const d = (p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy);
+    if (d < bestD) {
+      bestD = d;
+      best = { x: cx, y: cy };
+    }
+  }
+  return best;
+}
+
+/**
+ * Computes the boss steering goal for one tick.
+ * Returns `{ goalX, goalY, leashCenterX, leashCenterY, leashRadius, moving }`.
+ *
+ * Modes:
+ *  - arena:          chase the target, leashed to the arena center.
+ *  - patrol_loop:    march the waypoint loop; chase when the target is near
+ *                    both the boss and the current waypoint.
+ *  - patrol_pingpong: march 0..N-1..0 bouncing at the ends; same chase rule.
+ *  - push_corridor:  slide wpIndex toward the target's nearest waypoint and
+ *                    chase directly when adjacent; leash on the polyline.
+ */
+export function computePatrolSteering(boss, entOrigin, target, now) {
+  const wps = Array.isArray(boss.waypoints) ? boss.waypoints : [];
+  const mode = PATROL_MODES.includes(boss.patrolMode) ? boss.patrolMode : "arena";
+  const arenaRadius = Number.isFinite(Number(boss.arenaRadius)) ? Number(boss.arenaRadius) : 420;
+  const origin = boss.origin || entOrigin || { x: 0, y: 0, z: 0 };
+  const tgt = target && target.origin ? target.origin : null;
+
+  const chase = (lx, ly) => ({
+    goalX: tgt.x,
+    goalY: tgt.y,
+    leashCenterX: lx,
+    leashCenterY: ly,
+    leashRadius: arenaRadius,
+    moving: true,
+  });
+  const march = (wp) => ({
+    goalX: wp.x,
+    goalY: wp.y,
+    leashCenterX: wp.x,
+    leashCenterY: wp.y,
+    leashRadius: arenaRadius,
+    moving: true,
+  });
+  const targetNearWp = (wp) => tgt && dist2d(entOrigin, tgt) <= arenaRadius && dist2d(wp, tgt) <= arenaRadius * 1.15;
+
+  // Classic arena (or no waypoints configured)
+  if (mode === "arena" || wps.length === 0) {
+    if (tgt) return chase(origin.x, origin.y);
+    return {
+      goalX: origin.x,
+      goalY: origin.y,
+      leashCenterX: origin.x,
+      leashCenterY: origin.y,
+      leashRadius: arenaRadius,
+      moving: false,
+    };
+  }
+
+  if (mode === "patrol_loop") {
+    boss.wpIndex = ((Math.trunc(Number(boss.wpIndex) || 0) % wps.length) + wps.length) % wps.length;
+    if (dist2d(entOrigin, wps[boss.wpIndex]) <= 52) {
+      boss.wpIndex = (boss.wpIndex + 1) % wps.length;
+    }
+    const wp = wps[boss.wpIndex];
+    return targetNearWp(wp) ? chase(wp.x, wp.y) : march(wp);
+  }
+
+  if (mode === "patrol_pingpong") {
+    if (wps.length === 1) {
+      boss.wpIndex = 0;
+      boss.wpDir = 1;
+    } else {
+      if (boss.wpDir !== 1 && boss.wpDir !== -1) boss.wpDir = 1;
+      boss.wpIndex = clamp(Math.trunc(Number(boss.wpIndex) || 0), 0, wps.length - 1);
+      if (dist2d(entOrigin, wps[boss.wpIndex]) <= 52) {
+        if (boss.wpIndex === 0 && boss.wpDir === -1) boss.wpDir = 1;
+        else if (boss.wpIndex === wps.length - 1 && boss.wpDir === 1) boss.wpDir = -1;
+        boss.wpIndex = clamp(boss.wpIndex + boss.wpDir, 0, wps.length - 1);
+      }
+    }
+    const wp = wps[boss.wpIndex];
+    return targetNearWp(wp) ? chase(wp.x, wp.y) : march(wp);
+  }
+
+  // push_corridor
+  let tIdx = clamp(Math.trunc(Number(boss.wpIndex) || 0), 0, wps.length - 1);
+  if (tgt) {
+    let bestD = Infinity;
+    for (let i = 0; i < wps.length; i++) {
+      const d = dist2d(wps[i], tgt);
+      if (d < bestD) {
+        bestD = d;
+        tIdx = i;
+      }
+    }
+  }
+  boss.wpIndex = clamp(Math.trunc(Number(boss.wpIndex) || 0), 0, wps.length - 1);
+  if (dist2d(entOrigin, wps[boss.wpIndex]) <= 56) {
+    if (boss.wpIndex < tIdx) boss.wpIndex += 1;
+    else if (boss.wpIndex > tIdx) boss.wpIndex -= 1;
+  }
+  const bIdx = boss.wpIndex;
+  const nextIdx = tIdx === bIdx ? bIdx : clamp(bIdx + (tIdx > bIdx ? 1 : -1), 0, wps.length - 1);
+  const leash = closestPointOnPolyline(wps, entOrigin || origin);
+
+  if (tgt && dist2d(entOrigin, tgt) <= arenaRadius && Math.abs(tIdx - bIdx) <= 1) {
+    // Corridor is aligned with the target — push straight at them
+    return {
+      goalX: tgt.x,
+      goalY: tgt.y,
+      leashCenterX: leash.x,
+      leashCenterY: leash.y,
+      leashRadius: arenaRadius,
+      moving: true,
+    };
+  }
+  const wp = wps[nextIdx];
+  return {
+    goalX: wp.x,
+    goalY: wp.y,
+    leashCenterX: leash.x,
+    leashCenterY: leash.y,
+    leashRadius: arenaRadius,
+    moving: true,
+  };
+}
+
+// ============================================================================
+// Editor Overlay, Wireframes & Server-Owner Menu
+// ============================================================================
+
+/**
+ * Private wireframe of a boss zone's objective data: cyan waypoint pillars +
+ * path (loop closed for patrol_loop) and an orange-red energy gate.
+ * Called by the "boss" zone adapter's renderWireframe.
+ */
+export function renderObjectivesWireframe(playerId, zone, sprBeam, selected) {
+  if (!zone || !(sprBeam > 0) || typeof reze.fx.beamPointsTo !== "function") return;
+
+  const cyan = selected ? { r: 130, g: 255, b: 255 } : { r: 90, g: 240, b: 255 };
+  const wps = normalizeWaypoints(zone.waypoints);
+  const mode = normalizePatrolMode(zone.patrolMode);
+  const zoneFloor = Number.isFinite(Number(zone.floorZ)) ? Number(zone.floorZ) : 0;
+
+  // Waypoint pillars (floorZ .. floorZ + 68) + connecting path beams at z + 24
+  for (let i = 0; i < wps.length; i++) {
+    const w = wps[i];
+    const fz = Number.isFinite(w.z) ? w.z : zoneFloor;
+    reze.fx.beamPointsTo(playerId, { x: w.x, y: w.y, z: fz }, { x: w.x, y: w.y, z: fz + 68 }, sprBeam, 5, 8, cyan, 220, 0, 1);
+    let j = i + 1;
+    if (j >= wps.length) {
+      if (mode !== "patrol_loop") continue; // only patrol_loop closes the loop
+      j = 0;
+    }
+    if (j === i) continue;
+    const n = wps[j];
+    const nz = Number.isFinite(n.z) ? n.z : zoneFloor;
+    reze.fx.beamPointsTo(playerId, { x: w.x, y: w.y, z: fz + 24 }, { x: n.x, y: n.y, z: nz + 24 }, sprBeam, 5, 5, cyan, 200, 0, 1);
+  }
+
+  // Energy gate: pillars + 3 horizontal rails + diagonal, orange-red
+  const gate = normalizeGate(zone.gate);
+  if (gate) {
+    const gc = selected ? { r: 255, g: 130, b: 40 } : { r: 230, g: 70, b: 30 };
+    const a = gate.pointA;
+    const b = gate.pointB;
+    reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: gate.floorZ }, { x: a.x, y: a.y, z: gate.floorZ + gate.height }, sprBeam, 5, 10, gc, 240, 0, 1);
+    reze.fx.beamPointsTo(playerId, { x: b.x, y: b.y, z: gate.floorZ }, { x: b.x, y: b.y, z: gate.floorZ + gate.height }, sprBeam, 5, 10, gc, 240, 0, 1);
+    const railZs = [gate.floorZ + 18, gate.floorZ + gate.height / 2, gate.floorZ + gate.height - 8];
+    for (const z of railZs) {
+      reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z }, { x: b.x, y: b.y, z }, sprBeam, 5, 6, gc, 230, 0, 1);
+    }
+    reze.fx.beamPointsTo(
+      playerId,
+      { x: a.x, y: a.y, z: gate.floorZ + 12 },
+      { x: b.x, y: b.y, z: gate.floorZ + gate.height - 12 },
+      sprBeam,
+      5,
+      4,
+      { r: 255, g: 40, b: 20 },
+      220,
+      0,
+      1
+    );
+  }
+}
+
+/**
+ * Live draft overlay while building a gate: orange pillar at draft Point A
+ * plus an aiming line from it to the crosshair. Called via the zone editor's
+ * `renderDraftOverlay` adapter hook.
+ */
+export function renderObjectivesDraftOverlay(playerId, session, sprBeam, aimPos) {
+  if (!session || !session.draftGateA || !(sprBeam > 0) || !aimPos) return;
+  if (typeof reze.fx.beamPointsTo !== "function") return;
+  const a = session.draftGateA;
+  const orange = { r: 255, g: 150, b: 40 };
+  reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z }, { x: a.x, y: a.y, z: a.z + 96 }, sprBeam, 5, 10, orange, 240, 0, 1);
+  reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z + 24 }, { x: aimPos.x, y: aimPos.y, z: aimPos.z }, sprBeam, 5, 6, orange, 200, 0, 1);
+}
+
+/** Server-owner "Objectives & Path" menu items for the selected boss zone. */
+export function getBossObjectivesMenuItems(zone, session) {
+  const wps = Array.isArray(zone.waypoints) ? zone.waypoints : [];
+  const gate = normalizeGate(zone.gate);
+  const hasDraftA = !!(session && session.draftGateA);
+  const mode = normalizePatrolMode(zone.patrolMode);
+  return [
+    {
+      id: "wp_add",
+      label: `Add Patrol Waypoint at Crosshair (${wps.length}/${MAX_WAYPOINTS})`,
+      enabled: wps.length < MAX_WAYPOINTS,
+    },
+    { id: "wp_pop", label: "Remove Last Waypoint", enabled: wps.length > 0 },
+    { id: "wp_clear", label: "Clear All Waypoints", enabled: wps.length > 0 },
+    { id: "patrol_mode", label: `Cycle Path Mode (now: ${mode})`, enabled: true },
+    { id: "gate_a", label: `Set Gate Point A at Crosshair${hasDraftA ? " [SET]" : ""}`, enabled: true },
+    { id: "gate_b", label: "Set Gate Point B & Build Barrier", enabled: hasDraftA },
+    {
+      id: "gate_h+",
+      label: `Gate Height +32 (now ${gate ? Math.round(gate.height) : DEFAULT_GATE_HEIGHT}u)`,
+      enabled: !!gate,
+    },
+    { id: "gate_h-", label: "Gate Height -32", enabled: !!gate },
+    { id: "gate_clear", label: "Clear Energy Gate", enabled: !!gate },
+    {
+      id: "lock_escape",
+      label: `Toggle Lock Escape (now ${zone.lockEscape !== false ? "ON" : "OFF"})`,
+      enabled: true,
+    },
+    {
+      id: "auto_win",
+      label: `Toggle Auto-Win on Kill (now ${zone.autoWinOnKill ? "ON" : "OFF"})`,
+      enabled: true,
+    },
+  ];
+}
+
+/**
+ * Handles one "Objectives & Path" menu action: mutates the zone (and the
+ * session's draft Gate Point A) and returns `{ changed, message }`.
+ */
+export function handleBossObjectivesMenuAction(playerId, actionId, zone, session, aimPos) {
+  if (!zone) return { changed: false, message: "^4[ReZE]^1 No boss zone selected." };
+  const pos = aimPos || zoneEditor.getAimOrFeetPos(playerId);
+
+  switch (actionId) {
+    case "wp_add": {
+      if (!Array.isArray(zone.waypoints)) zone.waypoints = [];
+      if (zone.waypoints.length >= MAX_WAYPOINTS) {
+        return { changed: false, message: `^4[ReZE]^1 Waypoint limit reached (${MAX_WAYPOINTS}).` };
+      }
+      const fz = probeFloor(pos);
+      zone.waypoints.push({ x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(fz) });
+      if (normalizePatrolMode(zone.patrolMode) === "arena") zone.patrolMode = "patrol_pingpong";
+      return {
+        changed: true,
+        message: `^4[ReZE]^1 Waypoint ${zone.waypoints.length}/${MAX_WAYPOINTS} added at (${Math.round(pos.x)}, ${Math.round(pos.y)}, ${Math.round(fz)}). Path mode -> ^3${zone.patrolMode}^1.`,
+      };
+    }
+    case "wp_pop": {
+      const wps = Array.isArray(zone.waypoints) ? zone.waypoints : [];
+      if (wps.length === 0) return { changed: false, message: "^4[ReZE]^1 No waypoints to remove." };
+      const removed = wps.pop();
+      if (wps.length === 0 && normalizePatrolMode(zone.patrolMode) !== "arena") zone.patrolMode = "arena";
+      return {
+        changed: true,
+        message: `^4[ReZE]^1 Removed waypoint (${Math.round(removed.x)}, ${Math.round(removed.y)}, ${Math.round(removed.z)}) — ${wps.length} left.`,
+      };
+    }
+    case "wp_clear": {
+      const wps = Array.isArray(zone.waypoints) ? zone.waypoints : [];
+      if (wps.length === 0) return { changed: false, message: "^4[ReZE]^1 No waypoints to clear." };
+      zone.waypoints = [];
+      zone.patrolMode = "arena";
+      zone.wpIndex = 0;
+      zone.wpDir = 1;
+      return { changed: true, message: "^4[ReZE]^1 All waypoints cleared — path mode reset to ^3arena^1." };
+    }
+    case "patrol_mode": {
+      const cur = normalizePatrolMode(zone.patrolMode);
+      zone.patrolMode = PATROL_MODES[(PATROL_MODES.indexOf(cur) + 1) % PATROL_MODES.length];
+      return { changed: true, message: `^4[ReZE]^1 Path mode -> ^3${zone.patrolMode}^1.` };
+    }
+    case "gate_a": {
+      const fz = probeFloor(pos);
+      if (session) session.draftGateA = { x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(fz) };
+      return {
+        changed: false,
+        message: `^4[ReZE]^1 Gate Point A set at (${Math.round(pos.x)}, ${Math.round(pos.y)}, ${Math.round(fz)}) — now aim at the far side and pick ^3Set Gate Point B & Build Barrier^1.`,
+      };
+    }
+    case "gate_b": {
+      if (!session || !session.draftGateA) {
+        return { changed: false, message: "^4[ReZE]^1 Set Gate Point A first." };
+      }
+      const a = session.draftGateA;
+      const b = { x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(probeFloor(pos)) };
+      const dist = Math.hypot(b.x - a.x, b.y - a.y);
+      if (dist < 16) {
+        return { changed: false, message: "^4[ReZE]^1 Gate points too close (<16u) — aim further apart." };
+      }
+      zone.gate = normalizeGate({
+        pointA: a,
+        pointB: b,
+        floorZ: Math.min(a.z, b.z),
+        height: DEFAULT_GATE_HEIGHT,
+      });
+      session.draftGateA = null;
+      return {
+        changed: true,
+        message: `^4[ReZE]^1 Energy barrier built — ${Math.round(dist)}u wide, ${DEFAULT_GATE_HEIGHT}u tall.`,
+      };
+    }
+    case "gate_h+":
+    case "gate_h-": {
+      const gate = normalizeGate(zone.gate);
+      if (!gate) return { changed: false, message: "^4[ReZE]^1 No energy gate built yet." };
+      gate.height = clamp(gate.height + (actionId === "gate_h+" ? 32 : -32), MIN_GATE_HEIGHT, MAX_GATE_HEIGHT);
+      zone.gate = gate;
+      return { changed: true, message: `^4[ReZE]^1 Gate height -> ^3${Math.round(gate.height)}u^1.` };
+    }
+    case "gate_clear": {
+      if (!normalizeGate(zone.gate)) return { changed: false, message: "^4[ReZE]^1 No energy gate built yet." };
+      zone.gate = null;
+      if (session) session.draftGateA = null;
+      return { changed: true, message: "^4[ReZE]^1 Energy gate cleared." };
+    }
+    case "lock_escape": {
+      zone.lockEscape = zone.lockEscape === false ? true : false;
+      return {
+        changed: true,
+        message: `^4[ReZE]^1 Lock escape on boss spawn: ${zone.lockEscape ? "^3ON" : "OFF"}^1 (default ON).`,
+      };
+    }
+    case "auto_win": {
+      zone.autoWinOnKill = !zone.autoWinOnKill;
+      return {
+        changed: true,
+        message: `^4[ReZE]^1 Auto-win (escape) on boss kill: ${zone.autoWinOnKill ? "^3ON" : "OFF"}^1.`,
+      };
+    }
+    default:
+      return { changed: false, message: `^4[ReZE]^1 Unknown objective action '${actionId}'.` };
+  }
+}
+
+/**
+ * Spread into the "boss" zone adapter registered by `addons/bosses.js`:
+ * enables the "Objectives & Path" submenu slot, the draft gate overlay and
+ * the private objective wireframes in the Zone Studio.
+ */
+export const bossZoneAdapterHooks = {
+  customMenuLabel: "Objectives & Path",
+  getCustomMenuItems: getBossObjectivesMenuItems,
+  onCustomMenuAction: handleBossObjectivesMenuAction,
+  renderDraftOverlay: renderObjectivesDraftOverlay,
+};
+
+// ============================================================================
+// Initialization
+// ============================================================================
+
+/**
+ * Idempotent init: precaches assets (also on every map_start), cancels
+ * escapes via `escape_pre` while a boss lock holds the gate, ticks the
+ * barrier repulsion at 10 Hz and cleans up on round end / map end / reload.
+ */
+export function initBossObjectives() {
+  if (initialized) return;
+  initialized = true;
+
+  precacheObjectiveAssets();
+  reze.on("map_start", precacheObjectiveAssets);
+
+  // Escape lock: cancel escape attempts while a live boss barrier holds
+  core.on("escape_pre", (ev) => {
+    if (!ev || ev.cancelled) return;
+    if (!isEscapeLockedByBoss()) return;
+    ev.cancel();
+    const now = reze.server.gameTime;
+    if (now - lastEscapeWarnAt < 2.0) return;
+    lastEscapeWarnAt = now;
+    reze.hud.chat(0, "^4[ReZE]^1 ^3ESCAPE LOCKED^1 — a boss energy barrier blocks the way. Defeat the boss!");
+    broadcastDhud("ESCAPE LOCKED — DEFEAT THE BOSS TO PASS!", { r: 255, g: 70, b: 40 }, 0.30, 1.8);
+  });
+
+  // Barrier gate visuals + repulsion at 10 Hz
+  reze.on("tick_10hz", () => tickBossObjectives(reze.server.gameTime));
+
+  // Silent cleanup on round end / map end / hot-reload
+  const cleanup = () => releaseAllBossObjectives();
+  core.on("round_end", cleanup);
+  reze.on("map_end", cleanup);
+  reze.on("before_reload", cleanup);
+}

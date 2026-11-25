@@ -809,13 +809,19 @@ export function getAfkTime(id) {
 export function triggerEscapeWin(activatorId = 0) {
   if (escapeTriggeredThisRound) return false;
   if (core.getState() !== core.State.ACTIVE) return false;
-  escapeTriggeredThisRound = true;
+
+  const preEv = { activatorId, cancelled: false, cancel() { this.cancelled = true; } };
+  core.emit("escape_pre", preEv);
+  if (preEv.cancelled) {
+    return false;
+  }
 
   const ev = { activatorId, cancelled: false, cancel() { this.cancelled = true; } };
   core.emit("escape_triggered", ev);
   if (ev.cancelled) {
-    return true;
+    return false;
   }
+  escapeTriggeredThisRound = true;
 
   // AMXX TriggerEscapeInternal broadcasts a chat announce (reze_director.sma:1523-1548)
   const p = activatorId >= 1 ? reze.players.byId(activatorId) : null;
