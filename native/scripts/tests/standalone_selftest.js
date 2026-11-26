@@ -2267,6 +2267,19 @@ function runStandaloneSuite() {
           "no world materia instance after dropPlayerMateria"
         );
 
+        // --- spawnMateriaAt: ad-hoc world spawn near the player, cleanly cleared ---
+        const spawned = materia.spawnMateriaAt("ammo", { x: hb.origin.x + 32, y: hb.origin.y, z: hb.origin.z - 34 });
+        assert(spawned !== null && spawned.state === "world", "spawnMateriaAt did not create an active world instance");
+        assert(
+          materia.getActiveMateriaInstances().some((i) => i.id === spawned.id && i.state === "world"),
+          "spawnMateriaAt instance not listed among the active world instances"
+        );
+        materia.clearRoundMateria();
+        assert(
+          !materia.getActiveMateriaInstances().some((i) => i.id === spawned.id),
+          "spawnMateriaAt instance survived clearRoundMateria()"
+        );
+
         // --- round clear: all walls are removed ---
         materia.clearRoundMateria();
         assert(

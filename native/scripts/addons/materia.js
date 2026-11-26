@@ -942,12 +942,26 @@ export function formatEntWatchLines(now = reze.server.gameTime) {
 // Pickup / Activation (tick_10hz + entity_use + entity_touch)
 // ============================================================================
 
+function canPlayerPickWorld(p) {
+  if (!p || !p.connected || !p.alive) return false;
+  const st = core.getState();
+  if (st === core.State.ROUND_END) return false;
+  if (st === core.State.ACTIVE) return true;
+  // WAITING / WARMUP / COUNTDOWN: real players can pick up, cast and throw
+  // Materia freely (including solo testing), while bots never snag pre-round.
+  return !p.bot && !p.hltv;
+}
+
 function nearestWorldInstance(p) {
   let best = null;
   let bestD = Infinity;
   for (const inst of activeInstances) {
     if (inst.state !== "world") continue;
-    const d = reze.vec.distance(p.origin, inst.origin);
+    const dx = p.origin.x - inst.origin.x;
+    const dy = p.origin.y - inst.origin.y;
+    const dz = p.origin.z - inst.origin.z;
+    if (Math.abs(dz) > 64) continue;
+    const d = Math.hypot(dx, dy);
     if (d <= inst.pickupRadius && d < bestD) {
       best = inst;
       bestD = d;
@@ -1005,14 +1019,13 @@ function onTick10Hz(now) {
     }
   }
 
-  const active = core.getState() === core.State.ACTIVE;
   const useKey = Boolean(cfg.get("materia.use_key_activate", true));
 
   for (const p of reze.players.alive()) {
     if (!p.connected) continue;
     const id = p.id;
-    if (active && !zoneEditor.isEditing(id)) {
-      // Walk-over pickup during ACTIVE only (countdown bots must not snag)
+    if (canPlayerPickWorld(p) && !zoneEditor.isEditing(id)) {
+      // Walk-over pickup: real players any time outside ROUND_END, bots only ACTIVE
       if (!getPlayerMateria(id)) {
         const inst = nearestWorldInstance(p);
         if (inst && canPickup(id, inst, now)) {
@@ -1210,7 +1223,7 @@ function printStatus(actorId) {
   }
 }
 
-function spawnMateriaAt(type, origin) {
+export function spawnMateriaAt(type, origin) {
   const preset = presetOf(type);
   if (!preset) return null;
   const zoneLike = {
@@ -1263,8 +1276,36 @@ function handleChatMateria(p, args) {
         p.chat(`^4[ReZE]^1 Usage: /materia spawn <${MATERIA_TYPES.join("|")}>`);
         return;
       }
-      const inst = spawnMateriaAt(type, { x: p.origin.x, y: p.origin.y, z: p.origin.z + 16 });
-      p.chat(inst ? `^4[ReZE]^1 Spawned ${presetOf(type).name} materia at your feet.` : "^4[ReZE]^1 Spawn failed.");
+      // Spawn ~96u in front of the player along horizontal yaw, clamped
+      // against walls, then snapped to the floor below the landing point.
+      const yawRad = ((p.viewAngles ? p.viewAngles.y : 0) * Math.PI) / 180;
+      const fwdX = Math.cos(yawRad);
+      const fwdY = Math.sin(yawRad);
+      const eyePos = {
+        x: p.origin.x,
+        y: p.origin.y,
+        z: p.origin.z + (p.viewOfs && Number.isFinite(p.viewOfs.z) ? p.viewOfs.z : 18),
+      };
+      const targetPos = { x: eyePos.x + fwdX * 96, y: eyePos.y + fwdY * 96, z: eyePos.z };
+      const tr = reze.entities.traceLine(eyePos, targetPos, p.id, true);
+      let pos;
+      if (tr && tr.fraction < 1.0) {
+        pos = { x: tr.endPos.x - fwdX * 20, y: tr.endPos.y - fwdY * 20, z: tr.endPos.z };
+      } else {
+        pos = { x: targetPos.x, y: targetPos.y, z: targetPos.z };
+      }
+      let spawnZ = p.origin.z - 20;
+      const floorTr = reze.entities.traceLine(
+        { x: pos.x, y: pos.y, z: pos.z + 32 },
+        { x: pos.x, y: pos.y, z: pos.z - 256 },
+        p.id,
+        true
+      );
+      if (floorTr && !floorTr.allSolid && floorTr.fraction < 1.0) {
+        spawnZ = floorTr.endPos.z + 12;
+      }
+      const inst = spawnMateriaAt(type, { x: pos.x, y: pos.y, z: spawnZ });
+      p.chat(inst ? `^4[ReZE]^1 Spawned ${presetOf(type).name} materia in front of you.` : "^4[ReZE]^1 Spawn failed.");
       return;
     }
     case "clear": {
@@ -1490,13 +1531,12 @@ export function initMateria() {
     if (!ev) return;
     const entId = ev.entity ? ev.entity.id : Number(ev.entityId) || 0;
     if (entId <= 0) return;
-    if (core.getState() !== core.State.ACTIVE) return;
     const inst = activeInstances.find((i) => i.state === "world" && i.boxEntId === entId);
     if (!inst) return;
     const toucherId = Number(ev.other !== undefined ? ev.other : ev.otherId) || 0;
     if (toucherId < 1) return;
     const toucher = reze.players.byId(toucherId);
-    if (!toucher || !toucher.connected || !toucher.alive || !core.isHuman(toucher.id)) return;
+    if (!canPlayerPickWorld(toucher)) return;
     if (zoneEditor.isEditing(toucher.id)) return;
     if (getPlayerMateria(toucher.id) !== null) return;
     if (!canPickup(toucher.id, inst, reze.server.gameTime)) return;
