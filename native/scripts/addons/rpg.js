@@ -737,6 +737,7 @@ function treeSnapshot(profile, treeKey) {
       sector: n.sector,
       x: n.x,
       y: n.y,
+      edges: Array.isArray(n.edges) ? n.edges.slice() : [],
       cost: nodeCost(n),
       reqLevel: num(n.reqLevel, 1),
       reqFeat: n.reqFeat || null,
@@ -882,7 +883,7 @@ function buildMenuItems(playerId, profile, view, page) {
   return { items, totalPages: 1 };
 }
 
-function openRpgMenu(playerId, view = "root", page = 0) {
+export function openRpgMenu(playerId, view = "root", page = 0) {
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot) return false;
   if (!isRpgEnabled()) {
@@ -953,6 +954,273 @@ function handleRpgMenuAction(playerId, action) {
     else p.chat(`^4[ReZE RPG]^1 ${tree} tree fully respecced to the hub.`);
     openRpgMenu(playerId, "root", 0);
     return;
+  }
+}
+
+// ============================================================================
+// Web bridge: file-based session handoff to the web Skill Tree UI
+// (cstrike-relative, confined to addons/reze/data/rpg_bridge)
+// ============================================================================
+
+const BRIDGE_DIR = "addons/reze/data/rpg_bridge";
+const SESSIONS_DIR = "addons/reze/data/rpg_bridge/sessions";
+const SESSION_TTL_SEC = 1800;
+
+const webSessions = new Map(); // token -> { token, playerId, profileId, expiresAt }
+let lastSessionSweepMs = 0;
+
+export function resolveWebBaseUrl() {
+  const fromCfg = String(cfg.get("rpg.web.base_url", "") || "").trim().replace(/\/+$/, "");
+  if (fromCfg) return fromCfg;
+  const dl = String(reze.server.getCvarString("sv_downloadurl") || "").trim();
+  const m = dl.match(/^(https?:\/\/[^/]+)/i);
+  if (m) return m[1];
+  return "http://127.0.0.1:8080";
+}
+
+// Sanitized snapshot handed to the web UI. NEVER includes account secrets
+// (salt / passHash / tokenHashes) — only the public profile surface.
+export function buildWebSnapshot(playerId) {
+  const profile = profiles.getProfile(playerId);
+  if (!profile) return null;
+  ensureProfileShape(profile);
+  const rs = canRespecNow(playerId);
+  return {
+    playerId,
+    mapName: String(reze.server.mapName || ""),
+    respec: {
+      canRespecNow: rs.ok,
+      reason: rs.reason,
+      nodeCostAp: respecApCost(profile, "node"),
+      fullCostAp: respecApCost(profile, "full"),
+      freeUntilLevel: num(getRpgConfig().respec.free_until_level, 10),
+    },
+    profile: {
+      profileId: profile.profileId,
+      lastName: profile.lastName || "Player",
+      playtimeSec: num(profile.playtimeSec, 0),
+      accountLocked: profiles.isProfileLocked(profile),
+      username: (profile.account && profile.account.username) || "",
+      economy: {
+        credits: num(profile.economy.credits, 0),
+        xp: num(profile.economy.xp, 0),
+        level: num(profile.economy.level, 1),
+        nextLevelXp: typeof economy.getNextLevelXp === "function" ? economy.getNextLevelXp(playerId) : 100,
+      },
+      career: profile.career || {},
+      featsUnlocked: (profile.featsUnlocked || []).slice(),
+    },
+    human: treeSnapshot(profile, "human"),
+    zombie: treeSnapshot(profile, "zombie"),
+    feats: getFeatDefs().map((f) => ({ ...f, progress: getFeatProgress(profile, f.id) })),
+    leaderboard: {
+      level: profiles.getLeaderboard("level", 10),
+      escapes: profiles.getLeaderboard("escapes", 10),
+      infects: profiles.getLeaderboard("infects", 10),
+      bosses: profiles.getLeaderboard("bosses", 10),
+      damage: profiles.getLeaderboard("damage", 10),
+    },
+  };
+}
+
+function writeSessionFile(sess, snapshot) {
+  reze.server.writeFileAtomic(
+    `${SESSIONS_DIR}/${sess.token}.json`,
+    JSON.stringify({
+      token: sess.token,
+      playerId: sess.playerId,
+      profileId: sess.profileId,
+      expiresAt: sess.expiresAt,
+      snapshot,
+    }),
+    false
+  );
+}
+
+export function createWebSession(playerId) {
+  const profile = profiles.getProfile(playerId);
+  if (!profile) return null;
+  ensureProfileShape(profile);
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  // re-use a still-valid token for this (playerId, profileId) pair
+  let token = null;
+  for (const [t, s] of webSessions) {
+    if (s.playerId === playerId && s.profileId === profile.profileId && s.expiresAt > nowSec) {
+      token = t;
+      break;
+    }
+  }
+  if (!token) {
+    token = reze.server.sha256(`${playerId}:${profile.profileId}:${Date.now()}:${Math.random()}`).slice(0, 32);
+  }
+  const expiresAt = nowSec + SESSION_TTL_SEC;
+  webSessions.set(token, { token, playerId, profileId: profile.profileId, expiresAt });
+
+  const snapshot = buildWebSnapshot(playerId);
+  writeSessionFile({ token, playerId, profileId: profile.profileId, expiresAt }, snapshot);
+  return { token, expiresAt, url: `${resolveWebBaseUrl()}/rpg?t=${token}`, snapshot };
+}
+
+function expireStaleWebSessions() {
+  const nowSec = Math.floor(Date.now() / 1000);
+  for (const [t, s] of webSessions) {
+    if (s.expiresAt <= nowSec) {
+      webSessions.delete(t);
+      reze.server.deleteFile(`${SESSIONS_DIR}/${t}.json`);
+    }
+  }
+}
+
+function cleanupWebSessionsForPlayer(playerId) {
+  for (const [t, s] of webSessions) {
+    if (s.playerId === playerId) {
+      webSessions.delete(t);
+      reze.server.deleteFile(`${SESSIONS_DIR}/${t}.json`);
+    }
+  }
+}
+
+function cleanupAllWebSessions() {
+  for (const [t] of webSessions) {
+    reze.server.deleteFile(`${SESSIONS_DIR}/${t}.json`);
+  }
+  webSessions.clear();
+}
+
+// MOTD launcher: opens the web Skill Tree in the player's MOTD window and
+// falls back to the in-game keyboard menu when the web bridge is disabled.
+export function openRpgMotd(playerId) {
+  const p = reze.players.byId(playerId);
+  if (!p || !p.connected || p.bot) return false;
+  if (!isRpgEnabled()) {
+    p.chat("^4[ReZE RPG]^1 The RPG system is currently disabled.");
+    return false;
+  }
+  if (Boolean(cfg.get("rpg.web.enabled", true)) && typeof p.showMotd === "function") {
+    const sess = createWebSession(playerId);
+    if (sess) {
+      const html =
+        `<!doctype html><html><head><meta http-equiv="refresh" content="0;url=${sess.url}">` +
+        `<title>ReZE RPG</title></head>` +
+        `<body style="background:#090c12;color:#f0c050;font-family:sans-serif;text-align:center;padding-top:40px">` +
+        `<h3>Opening ReZE RPG Skill Tree...</h3>` +
+        `<p><a style="color:#6cf" href="${sess.url}">Click here if not redirected</a></p></body></html>`;
+      p.showMotd("ReZE RPG Skill Tree", html);
+      p.chat("^4[ReZE RPG]^1 Opened Skill Tree window. Use ^3/rpgmenu^1 for keyboard fallback.");
+      return true;
+    }
+  }
+  return openRpgMenu(playerId, "root", 0);
+}
+
+// Polls the bridge directory for `req_<id>.json` files from the web UI,
+// executes the action against the live session, and writes `res_<id>.json`.
+export function pollWebBridge() {
+  const nowMs = Date.now();
+  if (nowMs - lastSessionSweepMs > 5000) {
+    lastSessionSweepMs = nowMs;
+    expireStaleWebSessions();
+  }
+
+  let entries = [];
+  try {
+    entries = reze.server.listDir(BRIDGE_DIR) || [];
+  } catch (_err) {
+    entries = [];
+  }
+
+  const reqRe = /^req_([a-zA-Z0-9_-]{8,48})\.json$/;
+  for (const entry of entries) {
+    const m = reqRe.exec(entry);
+    if (!m) continue;
+    const reqId = m[1];
+    const reqPath = `${BRIDGE_DIR}/${entry}`;
+    let raw = null;
+    try {
+      raw = reze.server.readFile(reqPath);
+    } catch (_err) {
+      raw = null;
+    }
+    reze.server.deleteFile(reqPath); // consume the request immediately
+    if (raw == null) continue;
+
+    let req = null;
+    try {
+      req = JSON.parse(raw);
+    } catch (_err) {
+      req = null;
+    }
+    const resPath = `${BRIDGE_DIR}/res_${reqId}.json`;
+    if (!req || typeof req !== "object") {
+      reze.server.writeFileAtomic(resPath, JSON.stringify({ ok: false, reason: "bad_request", snapshot: null }), false);
+      continue;
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const sess = webSessions.get(String(req.token || ""));
+    const slot = sess ? reze.players.byId(sess.playerId) : null;
+    if (!sess || sess.expiresAt <= nowSec || !slot || !slot.connected) {
+      reze.server.writeFileAtomic(
+        resPath,
+        JSON.stringify({ ok: false, reason: "invalid_or_expired_session", snapshot: null }),
+        false
+      );
+      continue;
+    }
+
+    const action = String(req.action || "");
+    const treeKey = String(req.treeKey || "human");
+    const nodeId = String(req.nodeId || "");
+    let res = { ok: false, reason: "unknown_action" };
+    switch (action) {
+      case "allocate":
+        res = allocateNode(sess.playerId, treeKey, nodeId);
+        break;
+      case "refund":
+        res = refundNode(sess.playerId, treeKey, nodeId);
+        break;
+      case "respec":
+        res = respecTree(sess.playerId, treeKey);
+        break;
+      case "register": {
+        const pl = reze.players.byId(sess.playerId);
+        if (pl && pl.connected && !pl.bot && typeof profiles.registerAccount === "function") {
+          res = profiles.registerAccount(sess.playerId, req.username, req.password);
+        } else if (sess.profileId && typeof profiles.registerProfileAccount === "function") {
+          // bot / synthetic test slot: register directly on the bound profile
+          res = profiles.registerProfileAccount(sess.profileId, req.username, req.password);
+        }
+        break;
+      }
+      case "login": {
+        const pl = reze.players.byId(sess.playerId);
+        if (pl && pl.connected && !pl.bot && typeof profiles.loginAccount === "function") {
+          res = profiles.loginAccount(sess.playerId, req.username, req.password);
+          if (res && res.ok && res.profile && res.profile.profileId) sess.profileId = res.profile.profileId;
+        } else if (typeof profiles.verifyAccountLogin === "function") {
+          const v = profiles.verifyAccountLogin(req.username, req.password);
+          res = v && v.ok ? { ok: true, reason: "logged in" } : { ok: false, reason: (v && v.reason) || "login_failed" };
+          if (v && v.ok && v.profile && v.profile.profileId) sess.profileId = v.profile.profileId;
+        }
+        break;
+      }
+      case "refresh":
+        res = { ok: true, reason: "refreshed" };
+        break;
+      default:
+        res = { ok: false, reason: "unknown_action" };
+        break;
+    }
+
+    sess.expiresAt = nowSec + SESSION_TTL_SEC;
+    const snap = buildWebSnapshot(sess.playerId);
+    writeSessionFile(sess, snap);
+    reze.server.writeFileAtomic(
+      resPath,
+      JSON.stringify({ ok: Boolean(res && res.ok), reason: (res && res.reason) || "", snapshot: snap }),
+      false
+    );
   }
 }
 
@@ -1230,14 +1498,17 @@ export function initRpg() {
   // ---- menus & commands ------------------------------------------------------
   core.on("open_rpg_menu", (ev) => {
     const pid = resolveId(ev && ev.playerId, ev && ev.player);
-    if (pid >= 1) openRpgMenu(pid, "root", 0);
+    if (pid >= 1) openRpgMotd(pid);
   });
 
   reze.on("client_command", (ev) => {
     const cmd = (ev.command || "").toLowerCase();
     if (cmd === "say" || cmd === "say_team") {
       const text = String(ev.args || "").trim().replace(/^"|"$/g, "").toLowerCase();
-      if (text === "/rpg" || text === "!rpg" || text === "/tree" || text === "!tree" || text === "/rpgmenu" || text === "!rpgmenu") {
+      if (text === "/rpg" || text === "!rpg" || text === "/tree" || text === "!tree") {
+        openRpgMotd(ev.player.id);
+        ev.cancel();
+      } else if (text === "/rpgmenu" || text === "!rpgmenu") {
         openRpgMenu(ev.player.id, "root", 0);
         ev.cancel();
       } else if (text === "/feats" || text === "!feats") {
@@ -1245,6 +1516,15 @@ export function initRpg() {
         ev.cancel();
       }
     }
+  });
+
+  // ---- web bridge polling + session lifecycle ---------------------------------
+  reze.on("tick_10hz", pollWebBridge);
+  reze.on("player_disconnect", (ev) => {
+    if (ev && ev.playerId >= 1) cleanupWebSessionsForPlayer(ev.playerId);
+  });
+  reze.on("before_reload", () => {
+    cleanupAllWebSessions();
   });
 
   function printSnapshotToConsole(args) {

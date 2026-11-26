@@ -24,7 +24,7 @@ namespace reze {
 constexpr int kMaxPlayers = 32;
 constexpr int kInvalidEntity = -1;
 #ifndef REZE_VERSION
-#define REZE_VERSION "0.3.0"
+#define REZE_VERSION "0.4.0"
 #endif
 constexpr const char* kNativeVersion = REZE_VERSION;
 
@@ -546,6 +546,10 @@ void SendScreenShake(int target, const ScreenShakeParams& params);
 
 int ShowPlayerMenu(int target, const MenuSpec& spec);
 void ClosePlayerMenu(int target);
+// Shows the CS 1.6 MOTD window to one human player: optional ServerName title
+// plus a MOTD body chunked to <= 175 bytes per message (1536 bytes max total).
+// Returns false for disconnected players, bots and HLTV.
+bool ShowPlayerMotd(int target, const char* title, const char* content);
 
 void SendBeamCylinder(const Vec3& origin, float radius, int spriteIndex, int startFrame, int frameRate,
                       int lifeTenths, int width, int noise, ColorRgb color, int brightness, int speed);

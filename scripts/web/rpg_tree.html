@@ -1,0 +1,929 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ReZE RPG — Skill Tree</title>
+<style>
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: #090c12;
+    background: -webkit-radial-gradient(1200px 800px at 50% -10%, #141b2b 0%, #090c12 60%);
+    background: radial-gradient(1200px 800px at 50% -10%, #141b2b 0%, #090c12 60%);
+    color: #d7dce6;
+    font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+    font-size: 13px;
+    min-height: 100%;
+  }
+  h1, h2, h3, .brand { font-family: Georgia, "Times New Roman", serif; color: #f0c050; }
+  button {
+    background: #131a28; color: #f0c050; border: 1px solid #3a2f14;
+    border-radius: 4px; padding: 5px 12px; cursor: pointer; font-size: 12px;
+  }
+  button:hover { background: #1c2536; border-color: #f0c050; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  input[type=text], input[type=password] {
+    background: #0d1220; border: 1px solid #2a3550; color: #e8edf5;
+    border-radius: 4px; padding: 6px 8px; width: 180px; font-size: 13px;
+  }
+  .card { background: #10151f; border: 1px solid #232c3d; border-radius: 6px; padding: 10px 12px; }
+
+  /* Toast */
+  .toast {
+    position: fixed; top: 8px; left: 50%; margin-left: -220px; width: 440px;
+    display: none; text-align: center; padding: 8px 0; border-radius: 4px;
+    background: #14251a; border: 1px solid #2f5d3a; color: #9fe6b0; z-index: 50;
+  }
+  .toast.show { display: block; }
+  .toast.err { background: #2a1215; border-color: #6e2a2a; color: #ff9a9a; }
+  .fatal {
+    display: none; margin: 24px auto; width: 520px; padding: 14px;
+    background: #2a1215; border: 1px solid #6e2a2a; color: #ffb0b0; border-radius: 6px;
+  }
+
+  /* Header bar */
+  .topbar { padding: 8px 12px; background: #0d1119; border-bottom: 1px solid #232c3d; }
+  .topbar .cell { display: inline-block; vertical-align: middle; margin-right: 14px; }
+  .brand { font-size: 20px; font-weight: bold; letter-spacing: 1px; }
+  .brand span { color: #8fa3c8; font-size: 13px; letter-spacing: 3px; }
+  .hdr-name { font-size: 15px; color: #e8edf5; font-weight: bold; }
+  .lvl-box { color: #9fb0cc; }
+  .lvl-box b { color: #f0c050; font-size: 15px; }
+  .xpbar { width: 130px; height: 8px; background: #1a2130; border: 1px solid #2a3550; border-radius: 4px; margin-top: 3px; }
+  .xpbar div { height: 100%; width: 0%; background: #f0c050; border-radius: 3px; }
+  .pill {
+    display: inline-block; padding: 4px 10px; border-radius: 12px; font-size: 12px;
+    background: #131a28; border: 1px solid #2a3550; color: #9fb0cc; margin-right: 8px;
+  }
+  .pill b { color: #f0c050; }
+  .pill.account.locked { border-color: #2f5d3a; color: #9fe6b0; }
+  .pill.account.guest { border-color: #6e5a2a; color: #e6cf9f; }
+  .pill.sp-human b { color: #38d9ff; }
+  .pill.sp-zombie b { color: #e05252; }
+
+  /* Tabs */
+  .tabs { padding: 6px 12px 0 12px; background: #0d1119; border-bottom: 1px solid #232c3d; }
+  .tab {
+    border: 1px solid #232c3d; border-bottom: none; border-radius: 6px 6px 0 0;
+    background: #0a0e16; color: #9fb0cc; margin-right: 4px; padding: 7px 16px;
+  }
+  .tab.active { background: #10151f; color: #f0c050; border-color: #3a2f14; }
+
+  main { padding: 10px 12px 20px 12px; }
+  .tabpane { display: none; }
+  .tabpane.active { display: block; }
+
+  /* Tree layout */
+  .tree-wrap { display: table; width: 100%; table-layout: fixed; }
+  .svg-holder { display: table-cell; vertical-align: top; }
+  .inspector { display: table-cell; width: 350px; vertical-align: top; padding-left: 10px; }
+  .tree-toolbar { margin-bottom: 6px; }
+  .tree-toolbar .hint { color: #5c6b85; font-size: 11px; margin-left: 8px; }
+  svg.tree { width: 100%; height: 640px; background: #0b0f18; border: 1px solid #232c3d; border-radius: 6px; cursor: grab; }
+  .ring { fill: none; stroke: #1b2334; stroke-width: 1.5; }
+  .sector-label { fill: #3d4b63; font-size: 20px; letter-spacing: 4px; font-family: Georgia, serif; }
+  .edge { stroke: #293448; stroke-width: 2; }
+  .edge.on { stroke: #f0c050; stroke-width: 2.5; }
+  .edge-glow { stroke: #f0c050; stroke-opacity: 0.22; stroke-width: 9; }
+  .edge.next { stroke: #38d9ff; stroke-width: 2; stroke-dasharray: 6 4; }
+  .node { cursor: pointer; }
+  .node .halo { fill: #f0c050; fill-opacity: 0.16; stroke: none; }
+  .node .shape { stroke-width: 2; }
+  .node.allocated .shape { fill: #f0c050; stroke: #ffe9ad; }
+  .node.allocatable .shape { fill: #0e1622; stroke: #38d9ff; }
+  .node.featlocked .shape { fill: #1c1016; stroke: #e05252; }
+  .node.locked .shape { fill: #141a26; stroke: #293448; }
+  .node.selected .shape { stroke: #ffffff; stroke-width: 3.5; }
+  .node text { fill: #c8d2e4; font-size: 11px; pointer-events: none; }
+
+  /* Inspector */
+  .inspector h3 { margin: 0 0 6px 0; font-size: 18px; }
+  .badge {
+    display: inline-block; font-size: 10px; padding: 2px 7px; border-radius: 8px;
+    text-transform: uppercase; letter-spacing: 1px; margin-left: 6px; vertical-align: middle;
+    background: #1a2130; border: 1px solid #2a3550; color: #9fb0cc;
+  }
+  .badge.keystone { color: #f0c050; border-color: #3a2f14; }
+  .badge.notable { color: #38d9ff; border-color: #1d4a5c; }
+  .badge.hub { color: #9fe6b0; border-color: #2f5d3a; }
+  .insp-row { margin: 4px 0; color: #9fb0cc; }
+  .insp-row b { color: #e8edf5; }
+  .statline.pos { color: #7fd98f; }
+  .statline.neg { color: #ff9a6a; }
+  .perk-tag {
+    display: inline-block; margin-top: 4px; padding: 2px 8px; font-size: 11px;
+    color: #f0c050; background: #1c1608; border: 1px solid #3a2f14; border-radius: 10px;
+  }
+  .bar { height: 9px; background: #1a2130; border: 1px solid #2a3550; border-radius: 4px; margin: 3px 0 6px 0; }
+  .bar div { height: 100%; background: #38d9ff; border-radius: 3px; }
+  .bar.gold div { background: #f0c050; }
+  .insp-actions { margin: 10px 0; }
+  .insp-actions button { margin: 0 6px 6px 0; }
+  .insp-desc { color: #8fa3c8; font-size: 12px; font-style: italic; margin: 6px 0; }
+  .bonuses { margin-top: 10px; border-top: 1px solid #232c3d; padding-top: 8px; }
+  .bonuses h4 { margin: 0 0 6px 0; color: #f0c050; font-family: Georgia, serif; font-size: 14px; }
+
+  /* Feats & career */
+  .tiles { margin-bottom: 12px; }
+  .tile {
+    display: inline-block; width: 150px; margin: 0 8px 8px 0; padding: 8px 10px;
+    background: #10151f; border: 1px solid #232c3d; border-radius: 6px; vertical-align: top;
+  }
+  .tile .k { color: #5c6b85; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; }
+  .tile .v { color: #f0c050; font-size: 17px; font-weight: bold; margin-top: 2px; }
+  .feat {
+    display: inline-block; width: 300px; margin: 0 10px 10px 0; padding: 9px 11px;
+    background: #10151f; border: 1px solid #232c3d; border-radius: 6px; vertical-align: top;
+  }
+  .feat.unlocked { border-color: #2f5d3a; }
+  .feat .fname { color: #e8edf5; font-weight: bold; }
+  .feat .unl {
+    display: inline-block; margin-left: 6px; font-size: 9px; padding: 1px 6px; border-radius: 8px;
+    background: #14251a; border: 1px solid #2f5d3a; color: #9fe6b0; letter-spacing: 1px;
+  }
+  .feat .fdesc { color: #8fa3c8; font-size: 11px; margin: 3px 0; }
+  .feat .fprog { color: #5c6b85; font-size: 11px; }
+
+  /* Leaderboard */
+  .lb-toggle button { margin-right: 6px; }
+  .lb-toggle button.active { border-color: #f0c050; color: #f0c050; }
+  table.lb { border-collapse: collapse; margin-top: 10px; min-width: 480px; }
+  table.lb th, table.lb td { border: 1px solid #232c3d; padding: 6px 14px; text-align: left; }
+  table.lb th { background: #131a28; color: #f0c050; font-family: Georgia, serif; }
+  table.lb tr:nth-child(even) td { background: #0d1220; }
+  table.lb td.rank { color: #5c6b85; }
+
+  /* Account */
+  .acct-cols { display: table; width: 100%; }
+  .acct-col { display: table-cell; width: 50%; vertical-align: top; padding-right: 12px; }
+  .acct-note { color: #8fa3c8; font-size: 12px; line-height: 1.5; margin-bottom: 10px; }
+  .acct-note b { color: #e8edf5; }
+  .acct-form label { display: block; color: #9fb0cc; margin: 6px 0 2px 0; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; }
+</style>
+</head>
+<body>
+<div id="toast" class="toast"></div>
+
+<div class="topbar">
+  <div class="cell brand">ReZE <span>RPG</span></div>
+  <div class="cell hdr-name" id="h-name">Player</div>
+  <div class="cell lvl-box">Level <b id="h-level">1</b>
+    <div class="xpbar"><div id="h-xp"></div></div>
+  </div>
+  <div class="cell"><span class="pill">AP <b id="h-ap">0</b></span></div>
+  <div class="cell"><span class="pill sp-human">Human SP <b id="h-sph">0</b></span></div>
+  <div class="cell"><span class="pill sp-zombie">Zombie SP <b id="h-spz">0</b></span></div>
+  <div class="cell"><span class="pill account guest" id="h-account">Guest</span></div>
+  <div class="cell"><button id="btn-refresh" type="button">Refresh</button></div>
+</div>
+
+<nav class="tabs">
+  <button type="button" class="tab active" data-tab="human">Human Tree</button>
+  <button type="button" class="tab" data-tab="zombie">Zombie Tree</button>
+  <button type="button" class="tab" data-tab="feats">Feats &amp; Career</button>
+  <button type="button" class="tab" data-tab="lb">Leaderboard</button>
+  <button type="button" class="tab" data-tab="account">Account</button>
+</nav>
+
+<main>
+  <div id="fatal" class="fatal"></div>
+
+  <section id="tab-human" class="tabpane active">
+    <div class="tree-wrap">
+      <div class="svg-holder">
+        <div class="tree-toolbar">
+          <button type="button" class="zoom" data-key="human" data-zoom="in">+</button>
+          <button type="button" class="zoom" data-key="human" data-zoom="out">-</button>
+          <button type="button" class="zoom" data-key="human" data-zoom="reset">Reset</button>
+          <span class="hint">mouse wheel = zoom &middot; click-drag = pan &middot; click a node to inspect</span>
+        </div>
+        <svg id="svg-human" class="tree" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
+      <aside class="inspector" id="insp-human"></aside>
+    </div>
+  </section>
+
+  <section id="tab-zombie" class="tabpane">
+    <div class="tree-wrap">
+      <div class="svg-holder">
+        <div class="tree-toolbar">
+          <button type="button" class="zoom" data-key="zombie" data-zoom="in">+</button>
+          <button type="button" class="zoom" data-key="zombie" data-zoom="out">-</button>
+          <button type="button" class="zoom" data-key="zombie" data-zoom="reset">Reset</button>
+          <span class="hint">mouse wheel = zoom &middot; click-drag = pan &middot; click a node to inspect</span>
+        </div>
+        <svg id="svg-zombie" class="tree" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
+      <aside class="inspector" id="insp-zombie"></aside>
+    </div>
+  </section>
+
+  <section id="tab-feats" class="tabpane">
+    <h2>Career</h2>
+    <div class="tiles" id="career-tiles"></div>
+    <div class="card" id="preset-tile" style="display:none; margin-bottom:12px;">
+      <b style="color:#f0c050;">Boss Kills by Preset</b> <span id="preset-list" style="color:#9fb0cc;"></span>
+    </div>
+    <h2>Feats</h2>
+    <div id="feat-list"></div>
+  </section>
+
+  <section id="tab-lb" class="tabpane">
+    <h2>Leaderboard</h2>
+    <div class="lb-toggle" id="lb-toggle"></div>
+    <div id="lb-table"></div>
+  </section>
+
+  <section id="tab-account" class="tabpane">
+    <h2>Account</h2>
+    <div class="acct-cols">
+      <div class="acct-col">
+        <div class="card">
+          <div class="acct-note">
+            <b>Why lock an account?</b> On cracked / non-Steam servers your profile is normally tied to a
+            throwaway SteamID that anyone can spoof. Registering an account binds this profile to a
+            <b>username + password</b> stored as a salted hash on the server (ReUnion-compatible), so only
+            you can play it — even on LAN or offline. The password and its salt are <b>never</b> sent to
+            this browser page; only a session token is.
+          </div>
+          <h3 style="margin:4px 0 6px 0; font-size:15px;">Register / Lock Account</h3>
+          <form id="form-register" class="acct-form">
+            <label for="reg-user">Username</label>
+            <input type="text" id="reg-user" autocomplete="off">
+            <label for="reg-pass">Password</label>
+            <input type="password" id="reg-pass" autocomplete="off">
+            <div style="margin-top:8px;"><button type="submit">Register / Lock</button></div>
+          </form>
+        </div>
+      </div>
+      <div class="acct-col">
+        <div class="card">
+          <div class="acct-note">
+            Already registered? Log in to bind <b>this</b> game slot to your account. A fresh session
+            token is minted server-side and this page will keep working without your password.
+          </div>
+          <h3 style="margin:4px 0 6px 0; font-size:15px;">Login to Account</h3>
+          <form id="form-login" class="acct-form">
+            <label for="log-user">Username</label>
+            <input type="text" id="log-user" autocomplete="off">
+            <label for="log-pass">Password</label>
+            <input type="password" id="log-pass" autocomplete="off">
+            <div style="margin-top:8px;"><button type="submit">Login</button></div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var SVGNS = "http://www.w3.org/2000/svg";
+
+  var TOKEN = "";
+  (function () {
+    var m = /[?&]t=([^&]*)/.exec(window.location.search || "");
+    if (m) { try { TOKEN = decodeURIComponent(m[1]); } catch (e) { TOKEN = m[1]; } }
+  })();
+
+  var STATE = null;
+  var SELECTED = { human: null, zombie: null };
+  var VIEWS = {
+    human: { x: 0, y: 0, w: 1000, h: 1000 },
+    zombie: { x: 0, y: 0, w: 1000, h: 1000 }
+  };
+  var DRAG = {
+    human: { active: false, moved: false, sx: 0, sy: 0, vx: 0, vy: 0 },
+    zombie: { active: false, moved: false, sx: 0, sy: 0, vx: 0, vy: 0 }
+  };
+  var SECTOR_LABELS = {
+    human: ["FIREPOWER", "VANGUARD", "ACROBAT", "ARCANIST"],
+    zombie: ["JUGGERNAUT", "COLOSSUS", "APEX", "PLAGUE"]
+  };
+  var LB_METRIC = "level";
+  var LB_METRICS = [
+    ["level", "Level"], ["escapes", "Escapes"], ["infects", "Infects"],
+    ["bossKills", "Boss Kills"], ["damage", "Damage"]
+  ];
+  var CAREER_TILES = [
+    ["Escapes", "escapes"], ["Boss Kills", "bossKills"], ["Best Round Infects", "bestRoundInfects"],
+    ["Infects", "infects"], ["Kills", "kills"], ["Headshots", "headshots"],
+    ["Total Damage", "totalDamage"], ["Materia Casts", "materiaCasts"],
+    ["Laser Survivals", "laserSurvivals"], ["Playtime (sec)", "__playtime"], ["Map Escapes", "__mapescapes"]
+  ];
+
+  function $(id) { return document.getElementById(id); }
+  function setText(id, s) {
+    var n = $(id);
+    while (n.firstChild) n.removeChild(n.firstChild);
+    n.appendChild(document.createTextNode(String(s)));
+  }
+  function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+  function el(tag, cls, parent, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (parent) parent.appendChild(n);
+    if (text != null) n.appendChild(document.createTextNode(String(text)));
+    return n;
+  }
+  function svgEl(name, attrs, parent) {
+    var n = document.createElementNS(SVGNS, name);
+    if (attrs) for (var k in attrs) n.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(n);
+    return n;
+  }
+
+  /* ---------- HTTP ---------- */
+  function api(method, url, body, cb) {
+    var x = new XMLHttpRequest();
+    x.open(method, url, true);
+    if (body) x.setRequestHeader("Content-Type", "application/json");
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      var j = null;
+      try { j = JSON.parse(x.responseText); } catch (e) { j = null; }
+      cb(x.status, j, x.responseText);
+    };
+    x.send(body ? JSON.stringify(body) : null);
+  }
+
+  var toastTimer = null;
+  function toast(msg, isErr) {
+    var t = $("toast");
+    t.className = "toast show" + (isErr ? " err" : "");
+    clear(t);
+    t.appendChild(document.createTextNode(msg));
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.className = "toast"; }, 3800);
+  }
+  function fatal(msg) {
+    var f = $("fatal");
+    f.style.display = "block";
+    clear(f);
+    f.appendChild(document.createTextNode(msg));
+    toast(msg, true);
+  }
+
+  /* ---------- Snapshot accessors ---------- */
+  function profile() { return (STATE && STATE.profile) || {}; }
+  function econ() { return profile().economy || {}; }
+  function tree(key) {
+    return (STATE && STATE[key]) || { key: key, sp: 0, allocated: [], nodes: [], bonuses: { stats: {}, perks: [] } };
+  }
+  function feats() { return (STATE && STATE.feats) || []; }
+  function featById(id) {
+    var fs = feats();
+    for (var i = 0; i < fs.length; i++) if (fs[i].id === id) return fs[i];
+    return null;
+  }
+  function featProgress(id) {
+    var f = featById(id);
+    if (f && f.progress) return f.progress;
+    var un = (profile().featsUnlocked || []).indexOf(id) >= 0;
+    return { unlocked: un, current: 0, target: (f && f.target) || 1 };
+  }
+  function canAlloc(n) {
+    var c = n.canAllocate;
+    if (c && typeof c === "object") return !!c.ok;
+    return !!c;
+  }
+  function canRefund(n) {
+    var c = n.canRefund;
+    if (c && typeof c === "object") return !!c.ok;
+    return !!c;
+  }
+
+  /* ---------- Actions ---------- */
+  function doAction(action, treeKey, nodeId, creds) {
+    creds = creds || {};
+    api("POST", "/api/rpg/action", {
+      token: TOKEN,
+      action: action,
+      treeKey: treeKey || "",
+      nodeId: nodeId || "",
+      username: creds.username || "",
+      password: creds.password || ""
+    }, function (st, j) {
+      if (st === 200 && j && j.ok) {
+        toast(action + " — OK");
+        if (j.snapshot) { STATE = j.snapshot; renderAll(); }
+      } else {
+        toast("Failed: " + (j && j.reason ? j.reason : "HTTP " + st), true);
+      }
+    });
+  }
+
+  function loadState() {
+    if (!TOKEN) {
+      fatal("No session token in URL (?t=...). Open this page through the in-game /rpg link.");
+      return;
+    }
+    api("GET", "/api/rpg/state?t=" + encodeURIComponent(TOKEN), null, function (st, j) {
+      if (st === 200 && j && j.ok) {
+        STATE = j.snapshot || {};
+        renderAll();
+      } else {
+        fatal("Session invalid or expired (" + (j && j.reason ? j.reason : "HTTP " + st) + "). Re-open /rpg in game.");
+      }
+    });
+  }
+
+  /* ---------- Header ---------- */
+  function renderHeader() {
+    var p = profile(), e = econ();
+    setText("h-name", p.lastName || p.profileId || "Player");
+    var lvl = Number(e.level || 1);
+    setText("h-level", lvl);
+    var xp = Number(e.xp || 0);
+    $("h-xp").style.width = Math.max(0, Math.min(100, (xp % 1000) / 10)) + "%";
+    setText("h-ap", Number(e.credits || 0));
+    setText("h-sph", Number(tree("human").sp || 0));
+    setText("h-spz", Number(tree("zombie").sp || 0));
+    var acc = p.account || {};
+    var badge = $("h-account");
+    if (acc.username) {
+      setText("h-account", "Locked: " + acc.username);
+      badge.className = "pill account locked";
+    } else {
+      setText("h-account", "Guest");
+      badge.className = "pill account guest";
+    }
+  }
+
+  /* ---------- Skill tree SVG ---------- */
+  function polyPoints(cx, cy, r, n, rot) {
+    var pts = [];
+    for (var k = 0; k < n; k++) {
+      var a = (rot || 0) + (k * 2 * Math.PI) / n;
+      pts.push((cx + r * Math.cos(a)).toFixed(1) + "," + (cy + r * Math.sin(a)).toFixed(1));
+    }
+    return pts.join(" ");
+  }
+  function starPoints(cx, cy, rOut, rIn, points) {
+    var pts = [];
+    for (var k = 0; k < points * 2; k++) {
+      var a = -Math.PI / 2 + (k * Math.PI) / points;
+      var r = (k % 2 === 0) ? rOut : rIn;
+      pts.push((cx + r * Math.cos(a)).toFixed(1) + "," + (cy + r * Math.sin(a)).toFixed(1));
+    }
+    return pts.join(" ");
+  }
+  function nodeState(n) {
+    if (n.allocated) return "allocated";
+    if (n.reqFeat && !featProgress(n.reqFeat).unlocked) return "featlocked";
+    if (canAlloc(n)) return "allocatable";
+    return "locked";
+  }
+  function renderNode(svg, key, n) {
+    var st = nodeState(n);
+    var g = svgEl("g", {
+      "class": "node " + st + (SELECTED[key] === n.id ? " selected" : ""),
+      "data-id": n.id,
+      transform: "translate(" + n.x + "," + n.y + ")"
+    }, svg);
+    if (n.kind === "keystone" || st === "allocated") {
+      svgEl("circle", { r: n.kind === "keystone" ? 37 : 21, "class": "halo" }, g);
+    }
+    var shape;
+    if (n.kind === "hub") {
+      shape = svgEl("polygon", { points: polyPoints(0, 0, 27, 6, -Math.PI / 2), "class": "shape" }, g);
+    } else if (n.kind === "core") {
+      shape = svgEl("circle", { r: 12, "class": "shape" }, g);
+    } else if (n.kind === "notable") {
+      shape = svgEl("polygon", { points: "0,-17 17,0 0,17 -17,0", "class": "shape" }, g);
+    } else { /* keystone: large star + outer halo */
+      shape = svgEl("polygon", { points: starPoints(0, 0, 27, 15, 8), "class": "shape" }, g);
+    }
+    var title = svgEl("title", {}, g);
+    title.appendChild(document.createTextNode(n.name + " (" + n.kind + ", " + st + ")"));
+    (function (nodeId) {
+      g.addEventListener("click", function (ev) {
+        if (DRAG[key].moved) return;
+        if (ev.stopPropagation) ev.stopPropagation();
+        SELECTED[key] = nodeId;
+        renderTree(key);
+        renderInspector(key);
+      });
+    })(n.id);
+    return g;
+  }
+  function renderTree(key) {
+    var svg = $("svg-" + key);
+    clear(svg);
+    var t = tree(key);
+    var nodes = t.nodes || [];
+    var byId = {};
+    var i, j;
+    for (i = 0; i < nodes.length; i++) byId[nodes[i].id] = nodes[i];
+
+    var rings = [130, 245, 360];
+    for (i = 0; i < rings.length; i++) {
+      svgEl("circle", { cx: 500, cy: 500, r: rings[i], "class": "ring" }, svg);
+    }
+
+    var labels = SECTOR_LABELS[key] || [];
+    for (i = 0; i < labels.length; i++) {
+      var sec = labels[i].toLowerCase();
+      var sx = 0, sy = 0, cnt = 0;
+      for (j = 0; j < nodes.length; j++) {
+        if (String(nodes[j].sector || "").toLowerCase() === sec) { sx += nodes[j].x; sy += nodes[j].y; cnt++; }
+      }
+      var lx, ly;
+      if (cnt > 0) {
+        sx /= cnt; sy /= cnt;
+        var dx = sx - 500, dy = sy - 500;
+        var d = Math.sqrt(dx * dx + dy * dy) || 1;
+        lx = 500 + (dx / d) * 440; ly = 500 + (dy / d) * 440;
+      } else {
+        var ang = (i * 90 - 45) * Math.PI / 180;
+        lx = 500 + Math.cos(ang) * 440; ly = 500 + Math.sin(ang) * 440;
+      }
+      var txt = svgEl("text", { x: lx.toFixed(0), y: ly.toFixed(0), "text-anchor": "middle", "class": "sector-label" }, svg);
+      txt.appendChild(document.createTextNode(labels[i]));
+    }
+
+    /* edges, deduplicated (a < b) */
+    var seen = {};
+    for (i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      var es = n.edges || [];
+      for (j = 0; j < es.length; j++) {
+        var a = n.id, b = es[j];
+        var ek = a < b ? a + "|" + b : b + "|" + a;
+        if (seen[ek]) continue;
+        seen[ek] = 1;
+        var m = byId[b];
+        if (!m) continue;
+        var both = !!(n.allocated && m.allocated);
+        var next = (n.allocated && canAlloc(m)) || (m.allocated && canAlloc(n));
+        if (both) {
+          svgEl("line", { x1: n.x, y1: n.y, x2: m.x, y2: m.y, "class": "edge-glow" }, svg);
+          svgEl("line", { x1: n.x, y1: n.y, x2: m.x, y2: m.y, "class": "edge on" }, svg);
+        } else if (next) {
+          svgEl("line", { x1: n.x, y1: n.y, x2: m.x, y2: m.y, "class": "edge next" }, svg);
+        } else {
+          svgEl("line", { x1: n.x, y1: n.y, x2: m.x, y2: m.y, "class": "edge" }, svg);
+        }
+      }
+    }
+
+    for (i = 0; i < nodes.length; i++) renderNode(svg, key, nodes[i]);
+  }
+
+  /* ---------- Stat formatting ---------- */
+  function fmtStat(k) { return String(k).replace(/_/g, " "); }
+  function isPct(k, v) {
+    return typeof v === "number" && (Math.abs(v) < 1 || /mult|resist|taken|chance|leech|pct/i.test(k));
+  }
+  function fmtVal(k, v) {
+    if (typeof v !== "number") return String(v);
+    var sign = v > 0 ? "+" : "";
+    if (isPct(k, v)) {
+      var p = v * 100;
+      return sign + (Math.abs(p % 1) < 0.001 ? p.toFixed(0) : p.toFixed(1)) + "%";
+    }
+    return sign + v;
+  }
+  function isTradeoff(k, v) {
+    if (typeof v !== "number") return false;
+    if (k.indexOf("taken") >= 0) return v > 0;
+    return v < 0;
+  }
+
+  /* ---------- Inspector ---------- */
+  function respecInfo() {
+    var r = (STATE && STATE.respec) || {};
+    var lvl = Number(econ().level || 1);
+    var freeUntil = r.freeUntilLevel != null ? Number(r.freeUntilLevel) : 10;
+    var fullCost = r.fullResetCostAp != null ? Number(r.fullResetCostAp) : 250;
+    var canNow = r.canRespecNow != null ? !!r.canRespecNow : true;
+    var cost = (lvl < freeUntil || fullCost <= 0) ? 0 : fullCost;
+    return { cost: cost, label: cost === 0 ? "FREE" : cost + " AP", canNow: canNow };
+  }
+  function renderBonuses(box, key) {
+    var t = tree(key);
+    var b = t.bonuses || {};
+    var stats = b.stats || {};
+    var perks = b.perks || [];
+    var nodes = t.nodes || [];
+    var wrap = el("div", "bonuses", box);
+    el("h4", null, wrap, "Active Tree Bonuses & Keystones");
+    var any = false;
+    for (var k in stats) {
+      if (!stats.hasOwnProperty(k)) continue;
+      any = true;
+      el("div", "statline pos", wrap, fmtStat(k) + ": " + fmtVal(k, stats[k]));
+    }
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      if (n.kind === "keystone" && n.allocated) {
+        any = true;
+        el("div", "statline pos", wrap, "[Keystone] " + n.name + (n.perk ? " — " + n.perk : ""));
+      }
+    }
+    for (var p = 0; p < perks.length; p++) {
+      any = true;
+      el("div", "statline pos", wrap, "Perk: " + perks[p]);
+    }
+    if (!any) el("div", "insp-row", wrap, "No bonuses allocated yet.");
+  }
+  function renderInspector(key) {
+    var box = $("insp-" + key);
+    clear(box);
+    var t = tree(key);
+    var nodes = t.nodes || [];
+    var n = null;
+    for (var i = 0; i < nodes.length; i++) if (nodes[i].id === SELECTED[key]) n = nodes[i];
+    if (!n) {
+      var ph = el("div", "card", box);
+      el("h3", null, ph, key === "human" ? "Human Tree" : "Zombie Tree");
+      el("div", "insp-desc", ph, "Click a node on the tree to inspect it. Gold = allocated, cyan ring = allocatable, crimson rim = feat-locked.");
+      renderBonuses(box, key);
+      return;
+    }
+    var card = el("div", "card", box);
+    var h = el("h3", null, card, n.name);
+    el("span", "badge " + (n.kind || "core"), h, n.kind || "core");
+    el("div", "insp-row", card, "Sector: " + (n.sector || "core"));
+    el("div", "insp-row", card, "Cost: " + (n.cost || 0) + " SP");
+    el("div", "insp-row", card, "Requires Level " + (n.reqLevel || 1));
+    var stats = n.stats || {};
+    for (var k in stats) {
+      if (!stats.hasOwnProperty(k)) continue;
+      el("div", "statline " + (isTradeoff(k, stats[k]) ? "neg" : "pos"), card,
+        fmtStat(k) + ": " + fmtVal(k, stats[k]));
+    }
+    if (n.perk) el("div", null, card).appendChild(el("span", "perk-tag", null, "Perk: " + n.perk));
+    if (n.reqFeat) {
+      var f = featById(n.reqFeat);
+      var fp = featProgress(n.reqFeat);
+      var tgt = Math.max(1, Number(fp.target || (f && f.target) || 1));
+      var cur = Number(fp.current || 0);
+      el("div", "insp-row", card, "Requires feat: " + (f ? f.name : n.reqFeat) + (fp.unlocked ? " (unlocked)" : ""));
+      var bar = el("div", "bar", card);
+      var fill = el("div", null, bar);
+      fill.style.width = Math.max(0, Math.min(100, (cur / tgt) * 100)) + "%";
+      el("div", "fprog", card, "progress " + cur + " / " + tgt);
+    }
+    if (n.desc) el("div", "insp-desc", card, n.desc);
+
+    var actions = el("div", "insp-actions", card);
+    var bAlloc = el("button", null, actions, "Allocate");
+    bAlloc.disabled = !!n.allocated || !canAlloc(n);
+    bAlloc.addEventListener("click", function () { doAction("allocate", key, n.id); });
+    var bRef = el("button", null, actions, "Refund");
+    bRef.disabled = !n.allocated || !canRefund(n) || n.kind === "hub";
+    bRef.addEventListener("click", function () { doAction("refund", key, n.id); });
+    var rs = respecInfo();
+    var bRes = el("button", null, actions, "Respec Full Tree (" + rs.label + ")");
+    bRes.disabled = !rs.canNow;
+    bRes.addEventListener("click", function () { doAction("respec", key, ""); });
+    el("div", "fprog", card, rs.canNow
+      ? "Full respec cost: " + rs.label + " (AP = " + (econ().credits || 0) + ")"
+      : "Respec unavailable right now (mid-round).");
+    renderBonuses(box, key);
+  }
+
+  /* ---------- Feats & career ---------- */
+  function renderFeats() {
+    var c = profile().career || {};
+    var tiles = $("career-tiles");
+    clear(tiles);
+    for (var i = 0; i < CAREER_TILES.length; i++) {
+      var label = CAREER_TILES[i][0], k = CAREER_TILES[i][1], v;
+      if (k === "__playtime") v = Number(profile().playtimeSec || 0);
+      else if (k === "__mapescapes") {
+        v = 0;
+        var me = c.mapEscapes || {};
+        for (var mk in me) if (me.hasOwnProperty(mk)) v += Number(me[mk] || 0);
+      } else v = Number(c[k] || 0);
+      var tile = el("div", "tile", tiles);
+      el("div", "k", tile, label);
+      el("div", "v", tile, v);
+    }
+    var byPreset = c.bossKillsByPreset || {};
+    var pk = [];
+    for (var p in byPreset) if (byPreset.hasOwnProperty(p)) pk.push(p + ": " + byPreset[p]);
+    var pt = $("preset-tile");
+    if (pk.length) {
+      pt.style.display = "block";
+      setText("preset-list", pk.join("   "));
+    } else pt.style.display = "none";
+
+    var list = $("feat-list");
+    clear(list);
+    var fs = feats();
+    var unlockedIds = profile().featsUnlocked || [];
+    for (var j = 0; j < fs.length; j++) {
+      var f = fs[j];
+      var prog = f.progress || featProgress(f.id);
+      var unlocked = !!prog.unlocked || unlockedIds.indexOf(f.id) >= 0;
+      var tgt = Math.max(1, Number(prog.target || f.target || 1));
+      var cur = Number(prog.current || 0);
+      var card = el("div", "feat" + (unlocked ? " unlocked" : ""), list);
+      var head = el("div", null, card);
+      el("span", "fname", head, f.name);
+      if (unlocked) el("span", "unl", head, "UNLOCKED");
+      el("div", "fdesc", card, f.desc || "");
+      el("div", "fprog", card, "progress " + cur + " / " + tgt + "  ·  +" + (f.bonusSp || 0) + " SP (" + (f.tree || "both") + ")");
+      var bar = el("div", "bar gold", card);
+      var fill = el("div", null, bar);
+      fill.style.width = Math.max(0, Math.min(100, (cur / tgt) * 100)) + "%";
+    }
+    if (!fs.length) el("div", "insp-desc", list, "No feats defined.");
+  }
+
+  /* ---------- Leaderboard ---------- */
+  function lbEntries(metric) {
+    var lb = (STATE && (STATE.leaderboard || STATE.leaderboards)) || [];
+    if (Object.prototype.toString.call(lb) === "[object Array]") return lb;
+    return lb[metric] || lb[metric.toLowerCase()] || [];
+  }
+  function lbValue(metric, e) {
+    if (metric === "level") return Number(e.level || 1);
+    if (metric === "escapes") return Number(e.escapes || 0);
+    if (metric === "infects") return Number(e.infects || 0);
+    if (metric === "bossKills") return Number(e.bossKills || 0);
+    if (metric === "damage") return Number(e.totalDamage || 0);
+    return 0;
+  }
+  function renderLeaderboard() {
+    var toggle = $("lb-toggle");
+    clear(toggle);
+    for (var i = 0; i < LB_METRICS.length; i++) {
+      (function (key, label) {
+        var b = el("button", LB_METRIC === key ? "active" : "", toggle, label);
+        b.addEventListener("click", function () { LB_METRIC = key; renderLeaderboard(); });
+      })(LB_METRICS[i][0], LB_METRICS[i][1]);
+    }
+    var host = $("lb-table");
+    clear(host);
+    var entries = lbEntries(LB_METRIC);
+    if (!entries.length) {
+      el("div", "insp-desc", host, "No leaderboard data yet.");
+      entries = [{
+        name: profile().lastName || "You", level: econ().level || 1,
+        escapes: (profile().career || {}).escapes || 0, infects: (profile().career || {}).infects || 0,
+        bossKills: (profile().career || {}).bossKills || 0, totalDamage: (profile().career || {}).totalDamage || 0
+      }];
+    }
+    entries.sort(function (a, b) {
+      return lbValue(LB_METRIC, b) - lbValue(LB_METRIC, a) ||
+        (Number(b.xp || 0) - Number(a.xp || 0)) ||
+        String(a.name || "").localeCompare(String(b.name || ""));
+    });
+    var table = el("table", "lb", host);
+    var hr = el("tr", null, table);
+    el("th", null, hr, "#"); el("th", null, hr, "Player"); el("th", null, hr, "Level");
+    el("th", null, hr, LB_METRICS.filter(function (m) { return m[0] === LB_METRIC; })[0][1]);
+    for (var j = 0; j < Math.min(entries.length, 25); j++) {
+      var e = entries[j];
+      var tr = el("tr", null, table);
+      el("td", "rank", tr, j + 1);
+      el("td", null, tr, e.name || e.profileId || "?");
+      el("td", null, tr, Number(e.level || 1));
+      el("td", null, tr, lbValue(LB_METRIC, e));
+    }
+  }
+
+  /* ---------- Tabs & render ---------- */
+  function showTab(name) {
+    var tabs = ["human", "zombie", "feats", "lb", "account"];
+    for (var i = 0; i < tabs.length; i++) {
+      $("tab-" + tabs[i]).className = "tabpane" + (tabs[i] === name ? " active" : "");
+    }
+    var btns = document.getElementsByTagName("button");
+    for (var j = 0; j < btns.length; j++) {
+      if (btns[j].getAttribute("data-tab")) {
+        btns[j].className = "tab" + (btns[j].getAttribute("data-tab") === name ? " active" : "");
+      }
+    }
+  }
+  function renderAll() {
+    renderHeader();
+    renderTree("human");
+    renderTree("zombie");
+    renderInspector("human");
+    renderInspector("zombie");
+    renderFeats();
+    renderLeaderboard();
+  }
+
+  /* ---------- Zoom / pan ---------- */
+  function wireCanvas(key) {
+    var svg = $("svg-" + key);
+    var d = DRAG[key];
+    function apply() {
+      var v = VIEWS[key];
+      svg.setAttribute("viewBox", v.x + " " + v.y + " " + v.w + " " + v.h);
+    }
+    function clampView(v) {
+      v.w = Math.max(120, Math.min(3000, v.w));
+      v.h = v.w;
+      v.x = Math.max(-600, Math.min(1600 - v.w, v.x));
+      v.y = Math.max(-600, Math.min(1600 - v.h, v.y));
+      return v;
+    }
+    function toSvg(cx, cy) {
+      var rect = svg.getBoundingClientRect();
+      var v = VIEWS[key];
+      return {
+        x: v.x + ((cx - rect.left) / (rect.width || 1)) * v.w,
+        y: v.y + ((cy - rect.top) / (rect.height || 1)) * v.h
+      };
+    }
+    function zoomAt(cx, cy, factor) {
+      var v = VIEWS[key];
+      var p = toSvg(cx, cy);
+      var nw = v.w * factor;
+      var nx = p.x - ((p.x - v.x) / v.w) * nw;
+      var ny = p.y - ((p.y - v.y) / v.h) * nw;
+      VIEWS[key] = clampView({ x: nx, y: ny, w: nw, h: nw });
+      apply();
+    }
+    function onWheel(e) {
+      e = e || window.event;
+      var dy = 0;
+      if (e.deltaY != null) dy = e.deltaY;
+      else if (e.wheelDelta != null) dy = -e.wheelDelta;
+      else if (e.detail != null) dy = e.detail;
+      zoomAt(e.clientX, e.clientY, dy > 0 ? 1.15 : 0.87);
+      if (e.preventDefault) e.preventDefault();
+      return false;
+    }
+    svg.addEventListener("wheel", onWheel);
+    svg.addEventListener("mousewheel", onWheel);
+    svg.addEventListener("DOMMouseScroll", onWheel);
+    svg.addEventListener("mousedown", function (e) {
+      d.active = true; d.moved = false;
+      d.sx = e.clientX; d.sy = e.clientY;
+      d.vx = VIEWS[key].x; d.vy = VIEWS[key].y;
+    });
+    window.addEventListener("mousemove", function (e) {
+      if (!d.active) return;
+      var dxPx = e.clientX - d.sx, dyPx = e.clientY - d.sy;
+      if (Math.abs(dxPx) + Math.abs(dyPx) > 4) d.moved = true;
+      if (d.moved) {
+        var rect = svg.getBoundingClientRect();
+        var v = VIEWS[key];
+        VIEWS[key] = clampView({
+          x: d.vx - (dxPx / (rect.width || 1)) * v.w,
+          y: d.vy - (dyPx / (rect.height || 1)) * v.h,
+          w: v.w, h: v.h
+        });
+        apply();
+      }
+    });
+    window.addEventListener("mouseup", function () {
+      d.active = false;
+      setTimeout(function () { d.moved = false; }, 0);
+    });
+    var btns = document.getElementsByTagName("button");
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      if (b.getAttribute("data-key") !== key || !b.getAttribute("data-zoom")) continue;
+      (function (btn, mode) {
+        btn.addEventListener("click", function () {
+          var rect = svg.getBoundingClientRect();
+          if (mode === "reset") {
+            VIEWS[key] = { x: 0, y: 0, w: 1000, h: 1000 };
+            apply();
+          } else {
+            zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, mode === "in" ? 0.8 : 1.25);
+          }
+        });
+      })(b, b.getAttribute("data-zoom"));
+    }
+  }
+
+  /* ---------- Init ---------- */
+  function init() {
+    var tabBtns = document.getElementsByTagName("button");
+    for (var i = 0; i < tabBtns.length; i++) {
+      (function (b) {
+        if (b.getAttribute("data-tab")) {
+          b.addEventListener("click", function () { showTab(b.getAttribute("data-tab")); });
+        }
+      })(tabBtns[i]);
+    }
+    $("btn-refresh").addEventListener("click", function () { loadState(); });
+    $("form-register").addEventListener("submit", function (e) {
+      if (e.preventDefault) e.preventDefault();
+      doAction("register", "", "", { username: $("reg-user").value, password: $("reg-pass").value });
+      return false;
+    });
+    $("form-login").addEventListener("submit", function (e) {
+      if (e.preventDefault) e.preventDefault();
+      doAction("login", "", "", { username: $("log-user").value, password: $("log-pass").value });
+      return false;
+    });
+    wireCanvas("human");
+    wireCanvas("zombie");
+    loadState();
+  }
+  if (window.addEventListener) window.addEventListener("load", init);
+  else if (window.attachEvent) window.attachEvent("onload", init);
+})();
+</script>
+</body>
+</html>

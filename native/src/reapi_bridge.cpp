@@ -122,6 +122,8 @@ struct UserMsgIds {
     int hostageK = 0;
     int bombDrop = 0;
     int bombPickup = 0;
+    int motd = 0;
+    int serverName = 0;
 };
 UserMsgIds g_MsgIds{};
 
@@ -292,6 +294,8 @@ void RefreshUserMsgIds() {
     g_MsgIds.hostageK   = ResolveUserMsg("HostageK");
     g_MsgIds.bombDrop   = ResolveUserMsg("BombDrop");
     g_MsgIds.bombPickup = ResolveUserMsg("BombPickup");
+    g_MsgIds.motd       = ResolveUserMsg("MOTD");
+    g_MsgIds.serverName = ResolveUserMsg("ServerName");
 }
 
 bool BeginMsgToTarget(int target, int msgId, bool reliable = true) {
@@ -2305,6 +2309,62 @@ void ClosePlayerMenu(int target) {
         g_engfuncs.pfnWriteString("");
         g_engfuncs.pfnMessageEnd();
     }
+}
+
+// CS 1.6 MOTD window: optional ServerName title, then the MOTD body sent in
+// <= 175-byte chunks (last chunk flagged with WriteByte(1)). Body is capped at
+// MAX_MOTD_LENGTH bytes; after a custom title the ServerName is restored to the
+// current "hostname" cvar so the scoreboard title stays intact.
+bool ShowPlayerMotd(int target, const char* title, const char* content) {
+    constexpr size_t MAX_MOTD_LENGTH = 1536;
+    constexpr size_t MOTD_CHUNK_SIZE = 175;
+    constexpr size_t MOTD_TITLE_MAX = 32;
+
+    if (!IsPlayerConnected(target) || IsPlayerBot(target) || IsPlayerHltv(target)) return false;
+    if (!g_MsgIds.motd) g_MsgIds.motd = ResolveUserMsg("MOTD");
+    if (!g_MsgIds.serverName) g_MsgIds.serverName = ResolveUserMsg("ServerName");
+    if (g_MsgIds.motd <= 0) return false;
+
+    std::string text = content ? content : "";
+    if (text.size() > MAX_MOTD_LENGTH) text.resize(MAX_MOTD_LENGTH);
+
+    const bool hasTitle = (title && title[0] && g_MsgIds.serverName > 0);
+    if (hasTitle) {
+        std::string t = title;
+        if (t.size() > MOTD_TITLE_MAX) t.resize(MOTD_TITLE_MAX);
+        if (BeginMsgToTarget(target, g_MsgIds.serverName, true)) {
+            g_engfuncs.pfnWriteString(t.c_str());
+            g_engfuncs.pfnMessageEnd();
+        }
+    }
+
+    if (text.empty()) {
+        if (BeginMsgToTarget(target, g_MsgIds.motd, true)) {
+            g_engfuncs.pfnWriteByte(1);
+            g_engfuncs.pfnWriteString("");
+            g_engfuncs.pfnMessageEnd();
+        }
+    } else {
+        for (size_t offset = 0; offset < text.size(); offset += MOTD_CHUNK_SIZE) {
+            const size_t chunkLen = std::min(MOTD_CHUNK_SIZE, text.size() - offset);
+            const bool isLast = (offset + chunkLen >= text.size());
+            const std::string chunk = text.substr(offset, chunkLen);
+            if (BeginMsgToTarget(target, g_MsgIds.motd, true)) {
+                g_engfuncs.pfnWriteByte(isLast ? 1 : 0);
+                g_engfuncs.pfnWriteString(chunk.c_str());
+                g_engfuncs.pfnMessageEnd();
+            }
+        }
+    }
+
+    if (hasTitle && g_engfuncs.pfnCVarGetString) {
+        const char* host = g_engfuncs.pfnCVarGetString("hostname");
+        if (BeginMsgToTarget(target, g_MsgIds.serverName, true)) {
+            g_engfuncs.pfnWriteString((host && host[0]) ? host : "Counter-Strike");
+            g_engfuncs.pfnMessageEnd();
+        }
+    }
+    return true;
 }
 
 void SendBeamCylinder(const Vec3& origin, float radius, int spriteIndex, int startFrame, int frameRate,

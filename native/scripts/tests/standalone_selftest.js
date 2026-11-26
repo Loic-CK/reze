@@ -2863,6 +2863,117 @@ function runStandaloneSuite() {
     })
   );
 
+  record(
+    runSync("rpg_web_bridge_and_motd_binding", () => {
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot for web bridge test");
+      const id = hb.id;
+
+      // --- native showMotd binding: a bot must safely return false, never crash ---
+      assert(typeof hb.showMotd === "function", "Player.showMotd binding missing");
+      assert(hb.showMotd("Title", "<b>hi</b>") === false, "showMotd on a bot must return false");
+
+      // --- web base url resolution ---
+      const baseUrl = rpg.resolveWebBaseUrl();
+      assert(typeof baseUrl === "string" && baseUrl.startsWith("http"), `resolveWebBaseUrl must return an http(s) URL, got '${baseUrl}'`);
+
+      const bridgeDir = "addons/reze/data/rpg_bridge";
+      const sessionsDir = "addons/reze/data/rpg_bridge/sessions";
+
+      // --- bind a temporary level-5 profile to the bot slot ---
+      const tempProfile = profiles.createOrLoadProfileById("slft_rpg_bridge", "BotBridge");
+      assert(tempProfile, "createOrLoadProfileById(slft_rpg_bridge) failed");
+      tempProfile.economy.level = 5;
+      profiles.bindProfileForTest(id, "slft_rpg_bridge");
+
+      const humanTree = rpg.getTree("human");
+      const adjNode = humanTree.nodes.find(
+        (n) => n.kind !== "hub" && (n.edges || []).includes(humanTree.hubId) && (n.reqLevel || 1) <= 5
+      );
+      assert(adjNode, "no hub-adjacent low-level node found in human tree");
+
+      let sess = null;
+      const tempFiles = [];
+      try {
+        // --- create a web session: token + url + persisted snapshot file ---
+        sess = rpg.createWebSession(id);
+        assert(sess && typeof sess.token === "string" && sess.token.length === 32, "createWebSession did not return a 32-char token");
+        assert(typeof sess.url === "string" && sess.url.includes("/rpg?t="), `session url missing /rpg?t= (${sess && sess.url})`);
+
+        const sessPath = `${sessionsDir}/${sess.token}.json`;
+        tempFiles.push(sessPath);
+        const rawSess = reze.server.readFile(sessPath);
+        assert(rawSess, "session file was not written under rpg_bridge/sessions");
+        const sessJson = JSON.parse(rawSess);
+        assert(
+          sessJson.snapshot && sessJson.snapshot.human && Array.isArray(sessJson.snapshot.human.nodes),
+          "session snapshot missing the human tree"
+        );
+        assert(
+          Array.isArray(sessJson.snapshot.human.nodes[0].edges) && sessJson.snapshot.human.nodes[0].edges.length >= 1,
+          "snapshot.human.nodes[0].edges must be a non-empty array"
+        );
+        assert(
+          !("passHash" in sessJson.snapshot.profile) &&
+            !("salt" in sessJson.snapshot.profile) &&
+            !("tokenHashes" in sessJson.snapshot.profile),
+          "snapshot.profile leaks account secrets (passHash/salt/tokenHashes)"
+        );
+
+        // --- allocate a node through the file bridge ---
+        const req1Path = `${bridgeDir}/req_selftest1.json`;
+        const res1Path = `${bridgeDir}/res_selftest1.json`;
+        tempFiles.push(req1Path, res1Path);
+        reze.server.writeFileAtomic(
+          req1Path,
+          JSON.stringify({ reqId: "selftest1", token: sess.token, action: "allocate", treeKey: "human", nodeId: adjNode.id }),
+          false
+        );
+        rpg.pollWebBridge();
+        const rawRes1 = reze.server.readFile(res1Path);
+        assert(rawRes1, "res_selftest1.json was not written by pollWebBridge");
+        const res1 = JSON.parse(rawRes1);
+        assert(res1.ok === true, `bridge allocate failed: ${res1.reason}`);
+        assert(
+          res1.snapshot && res1.snapshot.human.allocated.includes(adjNode.id),
+          "allocated node missing from the bridge response snapshot"
+        );
+
+        // --- an invalid token must be rejected ---
+        const req2Path = `${bridgeDir}/req_selftest2.json`;
+        const res2Path = `${bridgeDir}/res_selftest2.json`;
+        tempFiles.push(req2Path, res2Path);
+        reze.server.writeFileAtomic(
+          req2Path,
+          JSON.stringify({ reqId: "selftest2", token: "deadbeef".repeat(4), action: "refresh" }),
+          false
+        );
+        rpg.pollWebBridge();
+        const rawRes2 = reze.server.readFile(res2Path);
+        assert(rawRes2, "res_selftest2.json was not written by pollWebBridge");
+        const res2 = JSON.parse(rawRes2);
+        assert(res2.ok === false, "an invalid session token must yield ok === false");
+
+        return `token=${sess.token.slice(0, 8)}... baseUrl=${baseUrl} allocated=${adjNode.id} invalidTokenRejected=true`;
+      } finally {
+        for (const f of tempFiles) {
+          try {
+            reze.server.deleteFile(f);
+          } catch (_e) {}
+        }
+        try {
+          profiles.bindProfileForTest(id, null);
+        } catch (_e) {}
+        try {
+          profiles.deleteProfileById("slft_rpg_bridge");
+        } catch (_e) {}
+        try {
+          profiles.rebuildIndex();
+        } catch (_e) {}
+      }
+    })
+  );
+
   // ==========================================================================
   // 9. Async Timed Modifier Expiry (`modifier_expired`)
   // ==========================================================================

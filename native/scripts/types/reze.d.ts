@@ -523,6 +523,12 @@ declare module "reze" {
     screenShake(opts?: ScreenShakeOptions): void;
     statusText(line: number, text: string): void;
     showMenu(spec: MenuSpec, onSelect?: (itemIndex: number, itemId: string) => void): number;
+    /**
+     * Shows the CS 1.6 MOTD window (VGUI MOTD) to this player: optional
+     * ServerName `title` + HTML `content` chunked natively (1536 bytes max).
+     * Returns false for bots, HLTV and disconnected players.
+     */
+    showMotd(title: string, content: string): boolean;
     closeMenu(): void;
   }
 

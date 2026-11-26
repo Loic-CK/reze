@@ -637,6 +637,13 @@ JSValue Player_closeMenu(JSContext* /*ctx*/, JSValueConst tv, int /*argc*/, JSVa
     return JS_UNDEFINED;
 }
 
+JSValue Player_showMotd(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string title = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    const std::string content = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
+    const bool ok = engine::ShowPlayerMotd(GetPlayerId(tv), title.c_str(), content.c_str());
+    return JS_NewBool(ctx, ok);
+}
+
 void InstallPlayerPrototype(JSContext* ctx) {
     JSValue proto = JS_NewObject(ctx);
 
@@ -710,6 +717,7 @@ void InstallPlayerPrototype(JSContext* ctx) {
     SetMethod(ctx, proto, "screenShake", Player_screenShake, 1);
     SetMethod(ctx, proto, "statusText", Player_statusText, 2);
     SetMethod(ctx, proto, "showMenu", Player_showMenu, 2);
+    SetMethod(ctx, proto, "showMotd", Player_showMotd, 2);
     SetMethod(ctx, proto, "closeMenu", Player_closeMenu, 0);
 
     JS_SetClassProto(ctx, g_playerClassId, proto);

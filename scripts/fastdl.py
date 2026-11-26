@@ -10,12 +10,16 @@ credentials return 403 Forbidden.
 
 import argparse
 import http.server
+import json
 import os
+import re
+import secrets
 import shutil
 import socket
 import socketserver
 import subprocess
 import sys
+import time
 import urllib.parse
 
 ALLOWED_TOP_DIRS = frozenset({"maps", "models", "sound", "sprites", "gfx", "overviews"})
@@ -23,6 +27,50 @@ ALLOWED_EXTENSIONS = frozenset({
     ".bsp", ".res", ".txt", ".wad", ".mdl",
     ".wav", ".mp3", ".spr", ".tga", ".bmp",
 })
+
+# Self-contained RPG web UI (PoE-style skill tree SPA) served at /rpg.
+web_html_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "rpg_tree.html")
+
+# RPG web sessions are minted by the game server as 24-64 lowercase hex chars.
+TOKEN_RE = re.compile(r"^[0-9a-f]{24,64}$")
+
+RPG_ACTIONS = frozenset({"allocate", "refund", "respec", "register", "login", "refresh"})
+
+# Credential material that must never leave the server over HTTP.
+RPG_SENSITIVE_KEYS = frozenset({"salt", "passHash", "tokenHashes"})
+
+
+def _rpg_bridge_dir(cstrike_dir: str) -> str:
+    return os.path.join(cstrike_dir, "addons", "reze", "data", "rpg_bridge")
+
+
+def _sanitize_snapshot(snap):
+    """Recursively strip credential fields (salt/passHash/tokenHashes) from a snapshot."""
+    if isinstance(snap, dict):
+        return {k: _sanitize_snapshot(v) for k, v in snap.items() if k not in RPG_SENSITIVE_KEYS}
+    if isinstance(snap, list):
+        return [_sanitize_snapshot(v) for v in snap]
+    return snap
+
+
+def _load_valid_session(bridge_dir: str, token):
+    """Return the parsed session dict for a well-formed, unexpired token, else None."""
+    if not token or not TOKEN_RE.match(token):
+        return None
+    session_path = os.path.join(bridge_dir, "sessions", f"{token}.json")
+    try:
+        with open(session_path, "r", encoding="utf-8") as fh:
+            sess = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(sess, dict):
+        return None
+    try:
+        if float(sess.get("expiresAt", 0)) <= time.time():
+            return None
+    except (TypeError, ValueError):
+        return None
+    return sess
 
 
 def resolve_default_cstrike_dir() -> str:
@@ -103,6 +151,7 @@ class FastDLServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     def __init__(self, server_address, handler_class, cstrike_dir: str, socket_timeout: float = 15.0):
         self.cstrike_dir = os.path.realpath(cstrike_dir)
         self.socket_timeout = socket_timeout
+        self.rpg_rpc_timeout = 2.5
         super().__init__(server_address, handler_class)
 
 
@@ -144,12 +193,146 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         except self.CONN_ERRORS:
             self.close_connection = True
 
+    def _send_json(self, code: int, obj, cache_control: str = "no-store"):
+        body = json.dumps(obj).encode("utf-8")
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", cache_control)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+        except self.CONN_ERRORS:
+            self.close_connection = True
+
+    def _handle_rpg_page(self):
+        try:
+            with open(web_html_path, "rb") as fh:
+                body = fh.read()
+        except OSError:
+            self._send_empty(404, b"404 Not Found\n")
+            return
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+        except self.CONN_ERRORS:
+            self.close_connection = True
+
+    def _handle_rpg_state(self):
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        token = (query.get("t") or [""])[0]
+        bridge_dir = _rpg_bridge_dir(self.server.cstrike_dir)
+        sess = _load_valid_session(bridge_dir, token)
+        if sess is None:
+            self._send_json(401, {"ok": False, "reason": "invalid_or_expired_session"})
+            return
+        self._send_json(200, {"ok": True, "snapshot": _sanitize_snapshot(sess.get("snapshot"))})
+
+    def _handle_rpg_action(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length > 4096:
+            self._send_json(413, {"ok": False, "reason": "payload_too_large"})
+            return
+        try:
+            raw = self.rfile.read(length) if length > 0 else b""
+            body = json.loads(raw.decode("utf-8")) if raw else {}
+        except (ValueError, UnicodeDecodeError):
+            self._send_json(400, {"ok": False, "reason": "invalid_json"})
+            return
+        if not isinstance(body, dict):
+            self._send_json(400, {"ok": False, "reason": "invalid_json"})
+            return
+
+        token = str(body.get("token") or "")
+        bridge_dir = _rpg_bridge_dir(self.server.cstrike_dir)
+        sess = _load_valid_session(bridge_dir, token)
+        if sess is None:
+            self._send_json(401, {"ok": False, "reason": "invalid_or_expired_session"})
+            return
+
+        action = str(body.get("action") or "")
+        if action not in RPG_ACTIONS:
+            self._send_json(400, {"ok": False, "reason": "invalid_action"})
+            return
+
+        req_id = secrets.token_hex(12)
+        payload = {
+            "reqId": req_id,
+            "token": token,
+            "action": action,
+            "treeKey": body.get("treeKey", ""),
+            "nodeId": body.get("nodeId", ""),
+            "username": body.get("username", ""),
+            "password": body.get("password", ""),
+        }
+        os.makedirs(bridge_dir, exist_ok=True)
+        req_path = os.path.join(bridge_dir, f"req_{req_id}.json")
+        tmp_path = req_path + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        os.replace(tmp_path, req_path)
+
+        res_path = os.path.join(bridge_dir, f"res_{req_id}.json")
+        timeout = getattr(self.server, "rpg_rpc_timeout", 2.5)
+        deadline = time.time() + timeout
+        result = None
+        while time.time() < deadline:
+            if os.path.exists(res_path):
+                try:
+                    with open(res_path, "r", encoding="utf-8") as fh:
+                        result = json.load(fh)
+                    os.remove(res_path)
+                    break
+                except (OSError, ValueError):
+                    # Partial write by the game server; keep polling.
+                    pass
+            time.sleep(0.025)
+
+        if result is not None:
+            try:
+                os.remove(req_path)
+            except OSError:
+                pass
+            if isinstance(result, dict):
+                result = dict(result)
+                if "snapshot" in result:
+                    result["snapshot"] = _sanitize_snapshot(result.get("snapshot"))
+                self._send_json(200, result)
+            else:
+                self._send_json(200, {"ok": True, "result": result})
+            return
+
+        try:
+            os.remove(req_path)
+        except OSError:
+            pass
+        self._send_json(504, {"ok": False, "reason": "server_timeout"})
+
     def _handle_request(self, send_body: bool):
         raw_path = self.path.split("?", 1)[0].split("#", 1)[0]
         path = urllib.parse.unquote(raw_path)
 
         if path == "/healthz":
             self._send_empty(200, b"ok\n")
+            return
+
+        if path in ("/rpg", "/rpg/"):
+            self._handle_rpg_page()
+            return
+
+        if path == "/api/rpg/state":
+            self._handle_rpg_state()
             return
 
         if not path.startswith("/cstrike/"):
@@ -201,6 +384,14 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         self._handle_request(send_body=False)
+
+    def do_POST(self):
+        raw_path = self.path.split("?", 1)[0].split("#", 1)[0]
+        path = urllib.parse.unquote(raw_path)
+        if path != "/api/rpg/action":
+            self._send_json(404, {"ok": False, "reason": "not_found"})
+            return
+        self._handle_rpg_action()
 
     def log_message(self, fmt, *args):
         sys.stdout.write("%s - - [%s] %s\n" % (
