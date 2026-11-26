@@ -1648,14 +1648,20 @@ function onClientCommand(ev) {
       lower === "!bossedit" ||
       lower.startsWith("/bossedit ") ||
       lower.startsWith("!bossedit ");
-    if (isEditChat || isBossEditChat) {
+    const isMateriaEditChat =
+      lower === "/materiaedit" ||
+      lower === "!materiaedit" ||
+      lower.startsWith("/materiaedit ") ||
+      lower.startsWith("!materiaedit ");
+    if (isEditChat || isBossEditChat || isMateriaEditChat) {
       ev.cancel();
       if (!admin.isAdmin(p.id)) {
         p.chat("^4[ReZE]^1 You do not have access to the zone editor.");
         return;
       }
       const arg = lower.includes(" ") ? text.slice(text.indexOf(" ") + 1).trim() : "";
-      handleEditCommand(p.id, arg, isBossEditChat ? "boss" : "laser");
+      const typeKey = isBossEditChat ? "boss" : isMateriaEditChat ? "materia" : "laser";
+      handleEditCommand(p.id, arg, typeKey);
       return;
     }
     return;
@@ -1698,6 +1704,24 @@ function onClientCommand(ev) {
         return;
       }
       printExportToPlayer(p, "boss");
+      return;
+    }
+    case "reze_materia_edit": {
+      ev.cancel();
+      if (!admin.isAdmin(p.id)) {
+        p.chat("^4[ReZE]^1 You do not have access to the zone editor.");
+        return;
+      }
+      handleEditCommand(p.id, stripQuotes(ev.args || ""), "materia");
+      return;
+    }
+    case "reze_materia_export": {
+      ev.cancel();
+      if (!admin.isAdmin(p.id)) {
+        p.chat("^4[ReZE]^1 You do not have access to this command.");
+        return;
+      }
+      printExportToPlayer(p, "materia");
       return;
     }
   }
@@ -1782,6 +1806,9 @@ export function initZoneEditor() {
   });
   reze.registerCommand("reze_boss_export", () => {
     reze.server.print(exportZonesJson("boss"));
+  });
+  reze.registerCommand("reze_materia_export", () => {
+    reze.server.print(exportZonesJson("materia"));
   });
 
   // In-game client commands + chat (admin-gated)

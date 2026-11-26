@@ -7,7 +7,7 @@ A Zombie Escape engine for **ReHLDS CS 1.6** servers. Runs from one Metamod-R pl
 
 ## What You Get
 
-- **3D In-Game Editors (`/bossedit`, `/laseredit`)** — Fly around any map to place moving shootable bosses, telegraphed abilities, patrol routes, temporary walls & floors, escape-timer holds, start/exit teleports, and 60 Hz laser gauntlets; saves to JSON with zero Hammer work.
+- **3D In-Game Editors (`/bossedit`, `/laseredit`, `/materiaedit`)** — Fly around any map to place moving shootable bosses, telegraphed abilities, patrol routes, temporary walls & floors, escape-timer holds, start/exit teleports, 60 Hz laser gauntlets, and pickupable Materia items (EntWatch HUD + minimap icons) saved as JSON with zero Hammer work.
 - **Smooth 32-Player Performance** — Semiclip, teammate `/hide`, 60 Hz laser collision, and BSP parsing run in C++ instead of Pawn frame hooks.
 - **Instant Live Reloads** — Edit classes, knockback, weapons, or shop items in JSON and apply mid-round via `reze_reload` (or reload JS logic safely via `reze_js_reload`).
 - **Full ZE Kit Included** — Human/zombie classes, custom knockback, Napalm/Frost/Flare/Infect/Jump grenades, Ammo Points & XP, Extra Items shop, Vote-Leader (`/vl`), minimap `/ping`, Escalation mode, and Bhop speedometer.
@@ -40,8 +40,8 @@ A Zombie Escape engine for **ReHLDS CS 1.6** servers. Runs from one Metamod-R pl
 
 ## Commands
 
-- **Players:** `M` (Main Menu), `/class`, `/shop`, `/guns`, `/hide`, `/unstuck`, `/hud`, `/speed`, `/vl`, `/ping`, `/credits`, `/xp`
-- **Admins:** `/zeadmin`, `/bossedit`, `/laseredit` · **Console/RCON:** `reze_reload`, `reze_js_reload`, `reze_status`, `reze_escalation`
+- **Players:** `M` (Main Menu), `/class`, `/shop`, `/guns`, `/hide`, `/unstuck`, `/hud`, `/speed`, `/vl`, `/ping`, `/use`, `/dropmateria`, `/entwatch`, `/credits`, `/xp`
+- **Admins:** `/zeadmin`, `/bossedit`, `/laseredit`, `/materiaedit` · **Console/RCON:** `reze_reload`, `reze_js_reload`, `reze_status`, `reze_escalation`
 
 ## Docs
 

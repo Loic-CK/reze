@@ -228,6 +228,15 @@
     "ping_cooldown": 3.0,
     "ping_duration": 6.0
   },
+  "materia": {
+    "enabled": true,
+    "entwatch_hud": true,
+    "radar_markers": true,
+    "use_key_activate": true,
+    "drop_on_death": true,
+    "announce_pickup": true,
+    "announce_cast": true
+  },
   "admin": {
     "flag": "e",
     "config_flag": "h"

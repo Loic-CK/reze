@@ -24,6 +24,7 @@ import * as lasers from "../addons/lasers.js";
 import * as escalation from "../addons/escalation.js";
 import * as radarPings from "../addons/radar_pings.js";
 import * as bosses from "../addons/bosses.js";
+import * as materia from "../addons/materia.js";
 import * as zoneEditor from "../modules/zone_editor.js";
 
 const CSW_HEGRENADE = 4;
@@ -2127,6 +2128,150 @@ function runStandaloneSuite() {
             reze.storage.remove("boss_zones", mapName); // no leftover <map>.json
           }
         }
+      }
+    })
+  );
+
+  record(
+    runSync("materia_studio_place_save_and_entwatch", () => {
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot");
+      const origPos = { x: hb.origin.x, y: hb.origin.y, z: hb.origin.z };
+      const mapName = String(reze.server.mapName || "");
+      const backup = mapName ? reze.storage.load("materia_zones", mapName) : null;
+      let editorOpen = false;
+      try {
+        // Build a materia zone in the Zone Studio editor at the bot's position
+        assert(zoneEditor.enterEditor(hb.id, "materia") === true, "enterEditor('materia') returned false");
+        editorOpen = true;
+        const em = zoneEditor.setDraftEmitter(hb.id, origPos);
+        assert(em && Number.isFinite(em.x), "setDraftEmitter returned null/invalid");
+        const zone = zoneEditor.setDraftEndAndBuild(hb.id, { x: origPos.x + 220, y: origPos.y, z: origPos.z });
+        assert(zone && zone.id, "setDraftEndAndBuild returned null");
+
+        // Nudges must be persisted to storage AND survive a reload
+        const nType = zoneEditor.nudgeSelectedZone(hb.id, "materiaType", 1);
+        assert(nType && nType.id === zone.id, "materiaType nudge failed");
+        const nCd = zoneEditor.nudgeSelectedZone(hb.id, "cooldown", 5);
+        assert(nCd && nCd.id === zone.id, "cooldown nudge failed");
+        const reloaded = zoneEditor.loadZones("materia").find((z) => z.id === zone.id);
+        assert(reloaded, `reloaded zone ${zone.id} missing after loadZones('materia')`);
+
+        assert(zoneEditor.exitEditor(hb.id) === true, "exitEditor returned false");
+        editorOpen = false;
+
+        // Round spawn: the placed zone must yield at least one live instance
+        materia.spawnRoundMateria();
+        assert(
+          materia.getActiveMateriaInstances().length >= 1,
+          `getActiveMateriaInstances().length=${materia.getActiveMateriaInstances().length} < 1 after spawnRoundMateria`
+        );
+
+        // Give a materia and verify the EntWatch HUD shows it as [READY]
+        materia.giveMateriaToPlayer(hb.id, "heal", { force: true });
+        assert(
+          materia.getPlayerMateria(hb.id)?.materiaType === "heal",
+          `getPlayerMateria(#${hb.id})?.materiaType != 'heal'`
+        );
+        const ew = materia.formatEntWatchLines();
+        assert(
+          ew.some((l) => l.includes("[READY]") && l.includes(hb.name)),
+          "formatEntWatchLines() missing a [READY] line with the player name"
+        );
+
+        // Per-player EntWatch toggle off -> on
+        materia.setEntWatchEnabledFor(hb.id, false);
+        assert(materia.isEntWatchEnabledFor(hb.id) === false, "isEntWatchEnabledFor true after disabling");
+        materia.setEntWatchEnabledFor(hb.id, true);
+        assert(materia.isEntWatchEnabledFor(hb.id) === true, "isEntWatchEnabledFor false after re-enabling");
+
+        return `zone=${reloaded.id} instances=${materia.getActiveMateriaInstances().length} entwatch=READY toggle=ok`;
+      } finally {
+        materia.clearRoundMateria();
+        if (editorOpen) zoneEditor.exitEditor(hb.id);
+        const hEnt = reze.entities.byId(hb.id);
+        if (hb.alive && hEnt && hEnt.valid) hEnt.origin = origPos;
+        if (mapName) {
+          if (backup !== null && backup !== undefined) {
+            reze.storage.save("materia_zones", mapName, backup);
+          } else {
+            reze.storage.remove("materia_zones", mapName); // no leftover <map>.json
+          }
+        }
+      }
+    })
+  );
+
+  record(
+    runSync("materia_effects_wall_wind_heal_and_drop", () => {
+      const hb = findAliveHumanBot();
+      const zb = reze.players.alive().find((p) => core.isZombie(p.id)) || null;
+      assert(hb !== null, "no alive human bot");
+      assert(zb !== null, "no alive zombie bot");
+      const hbOrig = { x: hb.origin.x, y: hb.origin.y, z: hb.origin.z };
+      const zbOrig = { x: zb.origin.x, y: zb.origin.y, z: zb.origin.z };
+      const hbHealth = hb.health;
+      const hEnt0 = reze.entities.byId(hb.id);
+      const zEnt0 = reze.entities.byId(zb.id);
+      const zbVel =
+        zEnt0 && zEnt0.velocity
+          ? { x: zEnt0.velocity.x, y: zEnt0.velocity.y, z: zEnt0.velocity.z }
+          : null;
+      try {
+        // --- wall: solid barrier spawns and puts the materia on cooldown ---
+        materia.giveMateriaToPlayer(hb.id, "wall", { force: true });
+        const wallRes = materia.castPlayerMateria(hb.id);
+        assert(wallRes && wallRes.ok === true, `wall cast failed: ${JSON.stringify(wallRes)}`);
+        const wallCount = materia.getActiveWallCount();
+        assert(wallCount >= 1, `getActiveWallCount()=${wallCount} < 1 after wall cast`);
+        assert(
+          materia.formatEntWatchLines().some((l) => !l.includes("[READY]")),
+          "formatEntWatchLines() still shows [READY] while the materia is on cooldown"
+        );
+
+        // --- wind: pushes the zombie placed 120u ahead of the human's facing ---
+        if (hEnt0 && hEnt0.valid) hEnt0.angles = { x: 0, y: 0, z: 0 };
+        hb.viewAngles = { x: 0, y: 0, z: 0 };
+        if (zEnt0 && zEnt0.valid) {
+          zEnt0.origin = { x: hb.origin.x + 120, y: hb.origin.y, z: hb.origin.z };
+        }
+        zb.viewAngles = { x: 0, y: 0, z: 0 };
+        materia.giveMateriaToPlayer(hb.id, "wind", { force: true });
+        const windRes = materia.castPlayerMateria(hb.id);
+        assert(
+          windRes && windRes.ok === true && windRes.affectedCount >= 1,
+          `wind cast failed: ${JSON.stringify(windRes)}`
+        );
+
+        // --- heal: restores HP above the lowered 50 ---
+        hb.health = 50;
+        materia.giveMateriaToPlayer(hb.id, "heal", { force: true });
+        const healRes = materia.castPlayerMateria(hb.id);
+        assert(healRes && healRes.ok === true, `heal cast failed: ${JSON.stringify(healRes)}`);
+        assert(hb.health > 50, `hb.health=${hb.health} not > 50 after heal cast`);
+
+        // --- drop: removes the player's materia ---
+        assert(materia.dropPlayerMateria(hb.id) === true, "dropPlayerMateria returned false");
+        assert(materia.getPlayerMateria(hb.id) === null, "getPlayerMateria not null after dropPlayerMateria");
+
+        // --- round clear: all walls are removed ---
+        materia.clearRoundMateria();
+        assert(
+          materia.getActiveWallCount() === 0,
+          `getActiveWallCount()=${materia.getActiveWallCount()} != 0 after clearRoundMateria`
+        );
+
+        return `wall=ok walls=${wallCount} windAffected=${windRes.affectedCount} hp=${Math.round(hb.health)} drop=ok`;
+      } finally {
+        materia.clearRoundMateria();
+        const hEnt = reze.entities.byId(hb.id);
+        const zEnt = reze.entities.byId(zb.id);
+        if (hEnt && hEnt.valid) hEnt.origin = hbOrig;
+        if (zEnt && zEnt.valid) {
+          zEnt.origin = zbOrig;
+          if (zbVel) zEnt.velocity = zbVel;
+        }
+        hb.health = hbHealth;
       }
     })
   );
