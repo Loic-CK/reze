@@ -14,6 +14,12 @@
  *    killing blow.
  *  - Waypoint patrol paths: `arena` / `patrol_loop` / `patrol_pingpong` /
  *    `push_corridor` steering, editable as cyan waypoints in the editor.
+ *  - Held map triggers: boss zones with `holdMapTrigger` + `bsp_trigger`
+ *    cancel director's `map_trigger_pre` while the boss lives; the trigger
+ *    is replayed when the boss dies so the escape timer resumes.
+ *  - Temporary solid walls/floors (`reze.entities.createSolidBox`) spawned
+ *    at boss start and removed on defeat/release.
+ *  - Human/zombie team teleports into the arena at boss start.
  *
  * ZERO CIRCULAR IMPORTS: imports only `reze`, `core/engine.js`,
  * `modules/hud.js`, `modules/director.js` and `modules/zone_editor.js`.
@@ -24,9 +30,13 @@
  *
  * Exported API:
  *   PATROL_MODES, MAX_WAYPOINTS, DEFAULT_GATE_HEIGHT
+ *   MAX_STRUCTURES, DEFAULT_WALL_HEIGHT, DEFAULT_WALL_THICKNESS, DEFAULT_FLOOR_THICKNESS
  *   normalizePatrolMode(raw) / normalizeWaypoints(raw) / normalizeGate(raw)
+ *   normalizeStructures(raw) / normalizeTeleportPoint(raw)
  *   initBossObjectives()
- *   isEscapeLockedByBoss() / getActiveBossLockCount()
+ *   isEscapeLockedByBoss() / getActiveBossLockCount() / getActiveBossStructureCount()
+ *   syncHoldZones(zones) / holdMapTriggerForZone(zone, ent, activatorId)
+ *   isHeldTriggerZone(zoneId) / getHeldTriggerCount()
  *   activateBossObjectives(boss) / onBossDefeatedObjectives(boss, killerId)
  *   releaseBossObjectives(bossEntId) / releaseAllBossObjectives()
  *   tickBossObjectives(now)
@@ -52,12 +62,25 @@ export const PATROL_MODES = ["arena", "patrol_loop", "patrol_pingpong", "push_co
 export const MAX_WAYPOINTS = 12;
 export const DEFAULT_GATE_HEIGHT = 144;
 
+// Temporary solid boss-fight structures (walls / floors via createSolidBox)
+export const MAX_STRUCTURES = 16;
+export const DEFAULT_WALL_HEIGHT = 144;
+export const DEFAULT_WALL_THICKNESS = 28;
+export const DEFAULT_FLOOR_THICKNESS = 20;
+
 const MIN_GATE_HEIGHT = 64;
 const MAX_GATE_HEIGHT = 384;
+
+const MIN_STRUCT_HEIGHT = 64;
+const MAX_STRUCT_HEIGHT = 384;
+const MIN_STRUCT_THICKNESS = 16;
+const MAX_STRUCT_THICKNESS = 64;
+const MIN_STRUCT_SPAN = 16;
 
 const SPR_LASERBEAM = "sprites/laserbeam.spr";
 const SPR_LGTNING = "sprites/lgtning.spr";
 const SPR_SHOCKWAVE = "sprites/shockwave.spr";
+const SPR_GLOW = "sprites/glow01.spr";
 
 const SND_ZAP = "ambience/zapmachine.wav";
 const SND_UNLOCK = "buttons/bell1.wav";
@@ -72,15 +95,25 @@ let initialized = false;
 let sprLaserbeam = 0;
 let sprLgtning = 0;
 let sprShockwave = 0;
+let sprGlow = 0;
 let sndZap = SND_FALLBACK;
 let sndUnlock = SND_FALLBACK;
 
-// bossEntId -> { entId, boss, gate, lockEscape, autoWinOnKill,
+// bossEntId -> { entId, boss, gate, structures, lockEscape, autoWinOnKill,
 //                playerSide: Map<playerId, 1|-1>, lastWarnAt: Map<playerId, number> }
 const activeLocks = new Map();
 const pendingAutoWinTimers = new Set(); // reze.setTimeout IDs
 let gateRenderCounter = 0; // ++ per tick; gate beams drawn every 3rd tick (~3.3 Hz)
 let lastEscapeWarnAt = -999; // throttles the escape_pre warning to every 2.0s
+
+// Held map triggers: while a boss fight holds a zone's BSP trigger, director
+// cancels its `map_trigger_pre` so the escape/defend timer does not start
+// prematurely; the trigger is replayed once the boss is defeated.
+// zoneId -> { zoneId, entId, target, targetname, activatorId, heldAt }
+const heldTriggers = new Map();
+const heldEntityIds = new Set(); // entity ids currently held
+const completedHoldZones = new Set(); // zoneIds whose held trigger already replayed this round
+let holdZonesRegistry = []; // boss zones with holdMapTrigger + trigger "bsp_trigger"
 
 // ============================================================================
 // Small Helpers
@@ -88,6 +121,12 @@ let lastEscapeWarnAt = -999; // throttles the escape_pre warning to every 2.0s
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+/** Number(v) when finite, otherwise `dflt`. */
+function num(v, dflt) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : dflt;
 }
 
 /** Accepts {x,y,z} or [x,y,z]; returns a fresh finite Vec3 or null. */
@@ -187,6 +226,69 @@ export function normalizeGate(raw) {
   };
 }
 
+/**
+ * Normalizes a raw `structures` array into spawnable wall/floor records,
+ * capped at MAX_STRUCTURES.
+ *
+ *  - wall:  requires valid pointA & pointB with 2D length >= 16u; `floorZ`
+ *    defaults to min(pointA.z, pointB.z); `height` clamps to [64, 384]
+ *    (default DEFAULT_WALL_HEIGHT); `thickness` clamps to [16, 64]
+ *    (default DEFAULT_WALL_THICKNESS).
+ *  - floor: requires valid mins & maxs, re-ordered so mins <= maxs on every
+ *    axis; a Z thickness below 8u is expanded to DEFAULT_FLOOR_THICKNESS;
+ *    rejected when the X or Y span is < 16u.
+ */
+export function normalizeStructures(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const s of raw) {
+    if (out.length >= MAX_STRUCTURES) break;
+    if (!s || typeof s !== "object") continue;
+    if (s.kind === "wall") {
+      const pointA = toVec3(s.pointA);
+      const pointB = toVec3(s.pointB);
+      if (!pointA || !pointB) continue;
+      const segLen = Math.hypot(pointB.x - pointA.x, pointB.y - pointA.y);
+      if (segLen < MIN_STRUCT_SPAN) continue;
+      const floorZ = Number.isFinite(Number(s.floorZ)) ? Number(s.floorZ) : Math.min(pointA.z, pointB.z);
+      const height = clamp(num(s.height, DEFAULT_WALL_HEIGHT), MIN_STRUCT_HEIGHT, MAX_STRUCT_HEIGHT);
+      const thickness = clamp(num(s.thickness, DEFAULT_WALL_THICKNESS), MIN_STRUCT_THICKNESS, MAX_STRUCT_THICKNESS);
+      out.push({
+        kind: "wall",
+        pointA: { x: pointA.x, y: pointA.y, z: pointA.z },
+        pointB: { x: pointB.x, y: pointB.y, z: pointB.z },
+        floorZ,
+        height,
+        thickness,
+      });
+    } else if (s.kind === "floor") {
+      const rawMins = toVec3(s.mins);
+      const rawMaxs = toVec3(s.maxs);
+      if (!rawMins || !rawMaxs) continue;
+      const mins = {
+        x: Math.min(rawMins.x, rawMaxs.x),
+        y: Math.min(rawMins.y, rawMaxs.y),
+        z: Math.min(rawMins.z, rawMaxs.z),
+      };
+      const maxs = {
+        x: Math.max(rawMins.x, rawMaxs.x),
+        y: Math.max(rawMins.y, rawMaxs.y),
+        z: Math.max(rawMins.z, rawMaxs.z),
+      };
+      if (maxs.z - mins.z < 8) mins.z = maxs.z - DEFAULT_FLOOR_THICKNESS;
+      if (maxs.x - mins.x < MIN_STRUCT_SPAN || maxs.y - mins.y < MIN_STRUCT_SPAN) continue;
+      out.push({ kind: "floor", mins, maxs });
+    }
+  }
+  return out;
+}
+
+/** Normalizes a raw team-teleport point into a fresh `{x,y,z}` or null. */
+export function normalizeTeleportPoint(raw) {
+  const v = toVec3(raw);
+  return v ? { x: v.x, y: v.y, z: v.z } : null;
+}
+
 // ============================================================================
 // Asset Precache
 // ============================================================================
@@ -196,6 +298,7 @@ function precacheObjectiveAssets() {
   sprLaserbeam = reze.server.precacheModel(SPR_LASERBEAM);
   sprLgtning = reze.server.precacheModel(SPR_LGTNING);
   sprShockwave = reze.server.precacheModel(SPR_SHOCKWAVE);
+  sprGlow = reze.server.precacheModel(SPR_GLOW);
 
   sndZap = reze.server.fileExists(SND_ZAP) ? SND_ZAP : SND_FALLBACK;
   reze.server.precacheSound(sndZap);
@@ -221,6 +324,52 @@ export function getActiveBossLockCount() {
 }
 
 // ============================================================================
+// Held Map Triggers (boss fight holds a zone's BSP map timer trigger)
+// ============================================================================
+
+/**
+ * Replaces the registry of boss zones whose map trigger must be HELD during
+ * the boss fight. Only zones with `holdMapTrigger` and `trigger ===
+ * "bsp_trigger"` participate.
+ */
+export function syncHoldZones(zones) {
+  holdZonesRegistry = [...(zones || [])].filter((z) => z && z.holdMapTrigger && z.trigger === "bsp_trigger");
+}
+
+/**
+ * Holds the map trigger entity `ent` for `zone`: while held, director's
+ * `map_trigger_pre` hook cancels the trigger so the escape/defend timer does
+ * not start until the boss is defeated (see onBossDefeatedObjectives).
+ */
+export function holdMapTriggerForZone(zone, ent, activatorId = 0) {
+  if (!zone || !zone.id) return false;
+  heldTriggers.set(zone.id, {
+    zoneId: zone.id,
+    entId: ent ? ent.id : 0,
+    target: String((ent && ent.target) || ""),
+    targetname: String((ent && ent.targetname) || ""),
+    activatorId: activatorId || 0,
+    heldAt: reze.server.gameTime,
+  });
+  if (ent && ent.id > 0) {
+    heldEntityIds.add(ent.id);
+  }
+  reze.hud.chat(0, "^4[ReZE]^1 ^3MAP TIMER HELD!^1 Defeat the boss to resume the escape!");
+  broadcastDhud("TIMER HELD — DEFEAT THE BOSS FIRST!", { r: 255, g: 180, b: 40 }, 0.28, 3.0);
+  return true;
+}
+
+/** True while `zoneId`'s map trigger is currently held by a boss fight. */
+export function isHeldTriggerZone(zoneId) {
+  return heldTriggers.has(zoneId);
+}
+
+/** Number of map triggers currently held by boss fights. */
+export function getHeldTriggerCount() {
+  return heldTriggers.size;
+}
+
+// ============================================================================
 // Objective Lifecycle
 // ============================================================================
 
@@ -233,10 +382,13 @@ export function activateBossObjectives(boss) {
   if (!boss || !(boss.entId > 0)) return null;
 
   const gate = normalizeGate(boss.gate);
+  // Solid walls/floors spawn BEFORE teleporting so players land inside the arena
+  const structures = spawnBossStructures(boss);
   const lock = {
     entId: boss.entId,
     boss,
     gate,
+    structures,
     lockEscape: boss.lockEscape !== false,
     autoWinOnKill: boss.autoWinOnKill === true,
     playerSide: new Map(), // playerId -> 1 | -1 (safe side of the gate)
@@ -259,7 +411,81 @@ export function activateBossObjectives(boss) {
     );
     broadcastDhud("ENERGY BARRIER ACTIVE — DEFEAT THE BOSS TO PASS!", { r: 255, g: 90, b: 40 }, 0.28, 3.0);
   }
+
+  // Teleport both teams to their boss-arena points (skipped in test mode)
+  if (!boss.testMode) {
+    const humans = [];
+    const zombies = [];
+    for (const p of reze.players.alive()) {
+      if (!p.connected) continue;
+      if (core.isHuman(p.id)) humans.push(p);
+      else if (core.getTeam(p.id) === core.Team.ZOMBIE) zombies.push(p);
+    }
+    const tpHuman = normalizeTeleportPoint(boss.humanTeleport);
+    if (tpHuman) {
+      teleportPlayersToPoint(humans, tpHuman, { r: 60, g: 140, b: 255, alpha: 130 });
+    }
+    const tpZombie = normalizeTeleportPoint(boss.zombieTeleport);
+    if (tpZombie) {
+      teleportPlayersToPoint(zombies, tpZombie, { r: 110, g: 255, b: 80, alpha: 130 });
+    }
+  }
   return lock;
+}
+
+/**
+ * Teleports a list of players to `tpPoint` on a spiral of hull-vacant spots
+ * (center, then rings of 6 @ r=48, 10 @ r=96, 12 @ r=144). Each player tries
+ * offsets starting at `(idx % offsets.length)`; falls back to the exact
+ * center. Players being zone-edited are skipped. Returns the teleport count.
+ */
+function teleportPlayersToPoint(players, tpPoint, fadeColor) {
+  const tp = normalizeTeleportPoint(tpPoint);
+  if (!tp || !Array.isArray(players) || players.length === 0) return 0;
+  const fz = probeFloor(tp);
+  const base = { x: tp.x, y: tp.y, z: fz + 40 };
+
+  // Spiral offsets: [0,0], 6 points at r=48, 10 at r=96, 12 at r=144
+  const offsets = [{ x: 0, y: 0 }];
+  const rings = [
+    [6, 48],
+    [10, 96],
+    [12, 144],
+  ];
+  for (const [count, r] of rings) {
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2;
+      offsets.push({ x: Math.cos(ang) * r, y: Math.sin(ang) * r });
+    }
+  }
+
+  const fade = fadeColor || { r: 255, g: 255, b: 255, alpha: 110 };
+  let teleported = 0;
+  for (let idx = 0; idx < players.length; idx++) {
+    const p = players[idx];
+    if (!p || !p.connected || !p.alive) continue;
+    if (typeof zoneEditor.isEditing === "function" && zoneEditor.isEditing(p.id)) continue;
+
+    let chosen = null;
+    const start = idx % offsets.length;
+    for (let k = 0; k < offsets.length; k++) {
+      const off = offsets[(start + k) % offsets.length];
+      const cand = { x: base.x + off.x, y: base.y + off.y, z: base.z };
+      if (reze.entities.isHullVacant(cand, false, p.id) === true) {
+        chosen = cand;
+        break;
+      }
+    }
+    if (!chosen) chosen = base;
+
+    p.origin = chosen;
+    p.velocity = { x: 0, y: 0, z: 0 };
+    if (!p.bot && !p.hltv) {
+      p.screenFade({ duration: 0.25, hold: 0.1, flags: 0, r: fade.r, g: fade.g, b: fade.b, alpha: fade.alpha });
+    }
+    teleported++;
+  }
+  return teleported;
 }
 
 /**
@@ -271,6 +497,9 @@ export function onBossDefeatedObjectives(boss, killerId = 0) {
   if (!boss || !(boss.entId > 0)) return;
   const lock = activeLocks.get(boss.entId);
   activeLocks.delete(boss.entId);
+  if (lock) {
+    destroyBossStructures(lock, true);
+  }
 
   const gate = lock ? lock.gate : normalizeGate(boss.gate);
   if (gate) {
@@ -306,6 +535,34 @@ export function onBossDefeatedObjectives(boss, killerId = 0) {
     reze.hud.chat(0, "^4[ReZE]^1 ^3ESCAPE UNLOCKED!^1 The boss is defeated — reach the escape!");
   }
 
+  // Resume a held map timer trigger for this boss zone (e.g. the escape timer)
+  const held = boss.zoneId != null ? heldTriggers.get(boss.zoneId) : null;
+  if (held) {
+    heldTriggers.delete(held.zoneId);
+    if (held.entId > 0) heldEntityIds.delete(held.entId);
+    completedHoldZones.add(held.zoneId);
+    let replayed = false;
+    if (held.entId > 0 && typeof reze.entities.useEntity === "function") {
+      try {
+        replayed = reze.entities.useEntity(held.entId, held.activatorId) !== false;
+      } catch (err) {
+        reze.server.error(`[ReZE BossObjectives] useEntity replay error: ${err}`);
+      }
+    }
+    if (!replayed) {
+      const fireName = held.targetname || held.target;
+      if (fireName && typeof reze.entities.fireTargets === "function") {
+        try {
+          reze.entities.fireTargets(fireName, held.activatorId);
+        } catch (err) {
+          reze.server.error(`[ReZE BossObjectives] fireTargets replay error: ${err}`);
+        }
+      }
+    }
+    reze.hud.chat(0, "^4[ReZE]^1 ^3BOSS DEFEATED — ESCAPE TIMER RESUMED!^1");
+    broadcastDhud("BOSS DEFEATED — ESCAPE TIMER RESUMED!", { r: 90, g: 255, b: 130 }, 0.32, 3.0);
+  }
+
   core.emit("boss_defeated", {
     entId: boss.entId,
     zoneId: boss.zoneId,
@@ -325,16 +582,183 @@ export function onBossDefeatedObjectives(boss, killerId = 0) {
 
 /** Silently drops the objective lock for one boss entity. */
 export function releaseBossObjectives(bossEntId) {
+  const lock = activeLocks.get(bossEntId);
+  if (lock) {
+    destroyBossStructures(lock, false);
+  }
   activeLocks.delete(bossEntId);
 }
 
 /** Silently drops all locks and cancels pending auto-win timers. */
 export function releaseAllBossObjectives() {
+  for (const lock of activeLocks.values()) {
+    destroyBossStructures(lock, false);
+  }
   activeLocks.clear();
   for (const tid of pendingAutoWinTimers) {
     reze.clearTimer(tid);
   }
   pendingAutoWinTimers.clear();
+  heldTriggers.clear();
+  heldEntityIds.clear();
+  completedHoldZones.clear();
+}
+
+// ============================================================================
+// Temporary Solid Boss-Fight Walls & Floors (reze.entities.createSolidBox)
+// ============================================================================
+
+/**
+ * Spawns the solid structure entities for a boss from
+ * `normalizeStructures(boss.structures)`. Returns the lock record list:
+ * `{ kind: "floor", entIds, box }` / `{ kind: "wall", entIds, wall }`.
+ * Walls along an axis spawn a single box; diagonal walls spawn up to 10
+ * overlapping segment boxes expanded by ±thickness/2.
+ */
+function spawnBossStructures(boss) {
+  if (!reze.entities || typeof reze.entities.createSolidBox !== "function") return [];
+  const structs = normalizeStructures(boss ? boss.structures : null);
+  const spawned = [];
+  for (const s of structs) {
+    if (s.kind === "floor") {
+      const ent = reze.entities.createSolidBox(s.mins, s.maxs, SPR_GLOW, "reze_boss_floor");
+      const entIds = [];
+      if (ent && ent.valid && ent.id > 0) entIds.push(ent.id);
+      spawned.push({ kind: "floor", entIds, box: s });
+    } else if (s.kind === "wall") {
+      const a = s.pointA;
+      const b = s.pointB;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy);
+      const halfT = s.thickness * 0.5;
+      const entIds = [];
+      const spawnSeg = (p0, p1) => {
+        const ent = reze.entities.createSolidBox(
+          { x: Math.min(p0.x, p1.x) - halfT, y: Math.min(p0.y, p1.y) - halfT, z: s.floorZ },
+          { x: Math.max(p0.x, p1.x) + halfT, y: Math.max(p0.y, p1.y) + halfT, z: s.floorZ + s.height },
+          SPR_GLOW,
+          "reze_boss_wall"
+        );
+        if (ent && ent.valid && ent.id > 0) entIds.push(ent.id);
+      };
+      if (Math.abs(dx) <= 24 || Math.abs(dy) <= 24) {
+        // Axis-aligned: one box spanning A..B expanded by half thickness
+        spawnSeg(a, b);
+      } else {
+        // Diagonal: overlapping segment boxes along A->B
+        const segs = clamp(Math.ceil(len / 32), 2, 10);
+        for (let i = 0; i < segs; i++) {
+          const t0 = i / segs;
+          const t1 = (i + 1) / segs;
+          spawnSeg({ x: a.x + dx * t0, y: a.y + dy * t0 }, { x: a.x + dx * t1, y: a.y + dy * t1 });
+        }
+      }
+      spawned.push({ kind: "wall", entIds, wall: s });
+    }
+  }
+  return spawned;
+}
+
+/**
+ * Removes every still-valid structure entity of `lock` (optionally with a
+ * shatter FX burst at each structure midpoint) and clears `lock.structures`.
+ */
+function destroyBossStructures(lock, withFx = false) {
+  if (!lock || !Array.isArray(lock.structures)) return;
+  for (const rec of lock.structures) {
+    if (!rec || !Array.isArray(rec.entIds)) continue;
+    if (withFx) {
+      let mid = null;
+      if (rec.kind === "floor" && rec.box) {
+        const b = rec.box;
+        mid = { x: (b.mins.x + b.maxs.x) / 2, y: (b.mins.y + b.maxs.y) / 2, z: b.maxs.z };
+      } else if (rec.kind === "wall" && rec.wall) {
+        const w = rec.wall;
+        mid = {
+          x: (w.pointA.x + w.pointB.x) / 2,
+          y: (w.pointA.y + w.pointB.y) / 2,
+          z: w.floorZ + w.height / 2,
+        };
+      }
+      if (mid) {
+        if (sprShockwave > 0) {
+          reze.fx.beamCylinder(mid, 56, sprShockwave, {
+            lifeTenths: 12,
+            width: 14,
+            noise: 6,
+            color: { r: 255, g: 170, b: 60 },
+            brightness: 240,
+            speed: 10,
+          });
+        }
+        emitSparks(mid);
+      }
+    }
+    for (const eid of rec.entIds) {
+      const ent = reze.entities.byId(eid);
+      if (ent && ent.valid) {
+        ent.remove();
+      }
+    }
+  }
+  lock.structures = [];
+}
+
+/** Counts all still-valid solid structure entity IDs across all active locks. */
+export function getActiveBossStructureCount() {
+  let count = 0;
+  for (const lock of activeLocks.values()) {
+    if (!Array.isArray(lock.structures)) continue;
+    for (const rec of lock.structures) {
+      if (!rec || !Array.isArray(rec.entIds)) continue;
+      for (const eid of rec.entIds) {
+        const ent = reze.entities.byId(eid);
+        if (ent && ent.valid) count++;
+      }
+    }
+  }
+  return count;
+}
+
+/**
+ * Broadcast beam outlines for live solid structures (called every 3rd tick):
+ * floors get a cyan border + cross on maxs.z + 2, walls get amber-red
+ * pillars + horizontal rails.
+ */
+function drawStructureVisuals(structures) {
+  if (!Array.isArray(structures) || structures.length === 0 || !(sprLaserbeam > 0)) return;
+  for (const rec of structures) {
+    if (!rec) continue;
+    if (rec.kind === "floor" && rec.box) {
+      const b = rec.box;
+      const z = b.maxs.z + 2;
+      const cyan = { r: 90, g: 240, b: 255 };
+      const corners = [
+        { x: b.mins.x, y: b.mins.y, z },
+        { x: b.maxs.x, y: b.mins.y, z },
+        { x: b.maxs.x, y: b.maxs.y, z },
+        { x: b.mins.x, y: b.maxs.y, z },
+      ];
+      for (let i = 0; i < 4; i++) {
+        reze.fx.beamPoints(corners[i], corners[(i + 1) % 4], sprLaserbeam, 4, 8, cyan, 220, 0, 1);
+      }
+      // Cross on top
+      reze.fx.beamPoints({ x: b.mins.x, y: b.mins.y, z }, { x: b.maxs.x, y: b.maxs.y, z }, sprLaserbeam, 4, 6, cyan, 200, 0, 1);
+      reze.fx.beamPoints({ x: b.mins.x, y: b.maxs.y, z }, { x: b.maxs.x, y: b.mins.y, z }, sprLaserbeam, 4, 6, cyan, 200, 0, 1);
+    } else if (rec.kind === "wall" && rec.wall) {
+      const w = rec.wall;
+      const a = w.pointA;
+      const b = w.pointB;
+      const amber = { r: 255, g: 110, b: 40 };
+      const railColor = { r: 255, g: 55, b: 30 };
+      reze.fx.beamPoints({ x: a.x, y: a.y, z: w.floorZ }, { x: a.x, y: a.y, z: w.floorZ + w.height }, sprLaserbeam, 4, 12, amber, 240, 0, 1);
+      reze.fx.beamPoints({ x: b.x, y: b.y, z: w.floorZ }, { x: b.x, y: b.y, z: w.floorZ + w.height }, sprLaserbeam, 4, 12, amber, 240, 0, 1);
+      for (let z = w.floorZ + 18; z <= w.floorZ + w.height - 8; z += 28) {
+        reze.fx.beamPoints({ x: a.x, y: a.y, z }, { x: b.x, y: b.y, z }, sprLaserbeam, 4, 8, railColor, 250, 0, 1);
+      }
+    }
+  }
 }
 
 // ============================================================================
@@ -412,6 +836,21 @@ export function tickBossObjectives(now = reze.server.gameTime) {
   const renderGate = gateRenderCounter % 3 === 0;
 
   for (const lock of activeLocks.values()) {
+    if (renderGate) {
+      if (lock.gate) {
+        try {
+          drawGateVisuals(lock.gate);
+        } catch (err) {
+          reze.server.error(`[ReZE BossObjectives] drawGateVisuals error: ${err}`);
+        }
+      }
+      try {
+        drawStructureVisuals(lock.structures);
+      } catch (err) {
+        reze.server.error(`[ReZE BossObjectives] drawStructureVisuals error: ${err}`);
+      }
+    }
+
     const gate = lock.gate;
     if (!gate) continue;
 
@@ -425,14 +864,6 @@ export function tickBossObjectives(now = reze.server.gameTime) {
     const ny = dx / len;
     const tx = dx / len; // unit tangent
     const ty = dy / len;
-
-    if (renderGate) {
-      try {
-        drawGateVisuals(gate);
-      } catch (err) {
-        reze.server.error(`[ReZE BossObjectives] drawGateVisuals error: ${err}`);
-      }
-    }
 
     for (const p of reze.players.alive()) {
       if (!p.connected) continue;
@@ -700,20 +1131,83 @@ export function renderObjectivesWireframe(playerId, zone, sprBeam, selected) {
       1
     );
   }
+
+  // Temporary solid structures: floors as cyan boxes, walls as orange-red frames
+  const structs = normalizeStructures(zone.structures);
+  for (const s of structs) {
+    if (s.kind === "floor") {
+      const fc = selected ? { r: 130, g: 255, b: 255 } : cyan;
+      const corners = [
+        { x: s.mins.x, y: s.mins.y, z: s.maxs.z },
+        { x: s.maxs.x, y: s.mins.y, z: s.maxs.z },
+        { x: s.maxs.x, y: s.maxs.y, z: s.maxs.z },
+        { x: s.mins.x, y: s.maxs.y, z: s.maxs.z },
+      ];
+      for (let i = 0; i < 4; i++) {
+        const p0 = corners[i];
+        const p1 = corners[(i + 1) % 4];
+        reze.fx.beamPointsTo(playerId, p0, p1, sprBeam, 5, 8, fc, 220, 0, 1);
+        reze.fx.beamPointsTo(playerId, p0, { x: p0.x, y: p0.y, z: s.mins.z }, sprBeam, 4, 6, fc, 180, 0, 1);
+      }
+    } else if (s.kind === "wall") {
+      const wc = selected ? { r: 255, g: 130, b: 40 } : { r: 230, g: 70, b: 30 };
+      const a = s.pointA;
+      const b = s.pointB;
+      reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: s.floorZ }, { x: a.x, y: a.y, z: s.floorZ + s.height }, sprBeam, 5, 10, wc, 240, 0, 1);
+      reze.fx.beamPointsTo(playerId, { x: b.x, y: b.y, z: s.floorZ }, { x: b.x, y: b.y, z: s.floorZ + s.height }, sprBeam, 5, 10, wc, 240, 0, 1);
+      const railZs = [s.floorZ + 18, s.floorZ + s.height / 2, s.floorZ + s.height - 8];
+      for (const z of railZs) {
+        reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z }, { x: b.x, y: b.y, z }, sprBeam, 5, 6, wc, 230, 0, 1);
+      }
+    }
+  }
+
+  // Teleport beacons: blue pillar + cross = human TP, green = zombie cage TP
+  const tpHuman = normalizeTeleportPoint(zone.humanTeleport);
+  if (tpHuman) {
+    const blue = { r: 80, g: 150, b: 255 };
+    reze.fx.beamPointsTo(playerId, { x: tpHuman.x, y: tpHuman.y, z: tpHuman.z }, { x: tpHuman.x, y: tpHuman.y, z: tpHuman.z + 96 }, sprBeam, 5, 10, blue, 240, 0, 1);
+    reze.fx.beamPointsTo(playerId, { x: tpHuman.x - 24, y: tpHuman.y, z: tpHuman.z + 4 }, { x: tpHuman.x + 24, y: tpHuman.y, z: tpHuman.z + 4 }, sprBeam, 4, 6, blue, 200, 0, 1);
+    reze.fx.beamPointsTo(playerId, { x: tpHuman.x, y: tpHuman.y - 24, z: tpHuman.z + 4 }, { x: tpHuman.x, y: tpHuman.y + 24, z: tpHuman.z + 4 }, sprBeam, 4, 6, blue, 200, 0, 1);
+  }
+  const tpZombie = normalizeTeleportPoint(zone.zombieTeleport);
+  if (tpZombie) {
+    const green = { r: 90, g: 255, b: 120 };
+    reze.fx.beamPointsTo(playerId, { x: tpZombie.x, y: tpZombie.y, z: tpZombie.z }, { x: tpZombie.x, y: tpZombie.y, z: tpZombie.z + 96 }, sprBeam, 5, 10, green, 240, 0, 1);
+    reze.fx.beamPointsTo(playerId, { x: tpZombie.x - 24, y: tpZombie.y, z: tpZombie.z + 4 }, { x: tpZombie.x + 24, y: tpZombie.y, z: tpZombie.z + 4 }, sprBeam, 4, 6, green, 200, 0, 1);
+    reze.fx.beamPointsTo(playerId, { x: tpZombie.x, y: tpZombie.y - 24, z: tpZombie.z + 4 }, { x: tpZombie.x, y: tpZombie.y + 24, z: tpZombie.z + 4 }, sprBeam, 4, 6, green, 200, 0, 1);
+  }
 }
 
 /**
- * Live draft overlay while building a gate: orange pillar at draft Point A
- * plus an aiming line from it to the crosshair. Called via the zone editor's
- * `renderDraftOverlay` adapter hook.
+ * Live draft overlay while building a gate / floor / wall: a colored pillar
+ * at the draft corner A plus an aiming line from it to the crosshair. Called
+ * via the zone editor's `renderDraftOverlay` adapter hook.
  */
 export function renderObjectivesDraftOverlay(playerId, session, sprBeam, aimPos) {
-  if (!session || !session.draftGateA || !(sprBeam > 0) || !aimPos) return;
+  if (!session || !(sprBeam > 0) || !aimPos) return;
   if (typeof reze.fx.beamPointsTo !== "function") return;
-  const a = session.draftGateA;
-  const orange = { r: 255, g: 150, b: 40 };
-  reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z }, { x: a.x, y: a.y, z: a.z + 96 }, sprBeam, 5, 10, orange, 240, 0, 1);
-  reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z + 24 }, { x: aimPos.x, y: aimPos.y, z: aimPos.z }, sprBeam, 5, 6, orange, 200, 0, 1);
+
+  if (session.draftGateA) {
+    const a = session.draftGateA;
+    const orange = { r: 255, g: 150, b: 40 };
+    reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z }, { x: a.x, y: a.y, z: a.z + 96 }, sprBeam, 5, 10, orange, 240, 0, 1);
+    reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z + 24 }, { x: aimPos.x, y: aimPos.y, z: aimPos.z }, sprBeam, 5, 6, orange, 200, 0, 1);
+  }
+
+  if (session.draftFloorA) {
+    const a = session.draftFloorA;
+    const cyan = { r: 90, g: 240, b: 255 };
+    reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z }, { x: a.x, y: a.y, z: a.z + 64 }, sprBeam, 5, 10, cyan, 240, 0, 1);
+    reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z + 8 }, { x: aimPos.x, y: aimPos.y, z: aimPos.z }, sprBeam, 5, 6, cyan, 200, 0, 1);
+  }
+
+  if (session.draftWallA) {
+    const a = session.draftWallA;
+    const wallOrange = { r: 255, g: 110, b: 40 };
+    reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z }, { x: a.x, y: a.y, z: a.z + DEFAULT_WALL_HEIGHT }, sprBeam, 5, 10, wallOrange, 240, 0, 1);
+    reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z + 24 }, { x: aimPos.x, y: aimPos.y, z: aimPos.z }, sprBeam, 5, 6, wallOrange, 200, 0, 1);
+  }
 }
 
 /** Server-owner "Objectives & Path" menu items for the selected boss zone. */
@@ -722,7 +1216,43 @@ export function getBossObjectivesMenuItems(zone, session) {
   const gate = normalizeGate(zone.gate);
   const hasDraftA = !!(session && session.draftGateA);
   const mode = normalizePatrolMode(zone.patrolMode);
+  const structs = normalizeStructures(zone.structures);
+  const hasDraftFloorA = !!(session && session.draftFloorA);
+  const hasDraftWallA = !!(session && session.draftWallA);
   return [
+    {
+      id: "floor_a",
+      label: `Add Boss Floor - Corner A${hasDraftFloorA ? " [SET]" : ""}`,
+      enabled: structs.length < MAX_STRUCTURES,
+    },
+    { id: "floor_b", label: "Add Boss Floor - Corner B & Build", enabled: hasDraftFloorA },
+    {
+      id: "wall_a",
+      label: `Add Boss Wall - Corner A${hasDraftWallA ? " [SET]" : ""}`,
+      enabled: structs.length < MAX_STRUCTURES,
+    },
+    { id: "wall_b", label: "Add Boss Wall - Corner B & Build", enabled: hasDraftWallA },
+    {
+      id: "struct_pop",
+      label: `Undo Last Wall/Floor (${structs.length}/${MAX_STRUCTURES})`,
+      enabled: structs.length > 0,
+    },
+    { id: "struct_clear", label: "Clear All Walls/Floors", enabled: structs.length > 0 },
+    {
+      id: "tp_human",
+      label: `Set Human Boss TP Here${zone.humanTeleport ? " [SET]" : ""}`,
+      enabled: true,
+    },
+    {
+      id: "tp_zombie",
+      label: `Set Zombie Cage TP Here${zone.zombieTeleport ? " [SET]" : ""}`,
+      enabled: true,
+    },
+    {
+      id: "tp_clear",
+      label: "Clear Human & Zombie TPs",
+      enabled: !!(zone.humanTeleport || zone.zombieTeleport),
+    },
     {
       id: "wp_add",
       label: `Add Patrol Waypoint at Crosshair (${wps.length}/${MAX_WAYPOINTS})`,
@@ -762,6 +1292,103 @@ export function handleBossObjectivesMenuAction(playerId, actionId, zone, session
   const pos = aimPos || zoneEditor.getAimOrFeetPos(playerId);
 
   switch (actionId) {
+    case "floor_a": {
+      const fz = probeFloor(pos);
+      if (session) session.draftFloorA = { x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(fz) };
+      return {
+        changed: false,
+        message: `^4[ReZE]^1 Floor Corner A set at (${Math.round(pos.x)}, ${Math.round(pos.y)}, ${Math.round(fz)}) — aim at the opposite corner and pick ^3Add Boss Floor - Corner B & Build^1.`,
+      };
+    }
+    case "floor_b": {
+      if (!session || !session.draftFloorA) {
+        return { changed: false, message: "^4[ReZE]^1 Set Floor Corner A first." };
+      }
+      if (!Array.isArray(zone.structures)) zone.structures = [];
+      if (normalizeStructures(zone.structures).length >= MAX_STRUCTURES) {
+        return { changed: false, message: `^4[ReZE]^1 Structure limit reached (${MAX_STRUCTURES}).` };
+      }
+      const a = session.draftFloorA;
+      const b = { x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(probeFloor(pos)) };
+      const built = normalizeStructures([{ kind: "floor", mins: a, maxs: b }])[0];
+      if (!built) {
+        return { changed: false, message: "^4[ReZE]^1 Floor too small — corners must span at least 16u on both X and Y." };
+      }
+      zone.structures.push(built);
+      session.draftFloorA = null;
+      return {
+        changed: true,
+        message: `^4[ReZE]^1 Boss floor built — ${Math.round(built.maxs.x - built.mins.x)} x ${Math.round(built.maxs.y - built.mins.y)}u (${zone.structures.length}/${MAX_STRUCTURES}).`,
+      };
+    }
+    case "wall_a": {
+      const fz = probeFloor(pos);
+      if (session) session.draftWallA = { x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(fz) };
+      return {
+        changed: false,
+        message: `^4[ReZE]^1 Wall Corner A set at (${Math.round(pos.x)}, ${Math.round(pos.y)}, ${Math.round(fz)}) — aim at the far end and pick ^3Add Boss Wall - Corner B & Build^1.`,
+      };
+    }
+    case "wall_b": {
+      if (!session || !session.draftWallA) {
+        return { changed: false, message: "^4[ReZE]^1 Set Wall Corner A first." };
+      }
+      if (!Array.isArray(zone.structures)) zone.structures = [];
+      if (normalizeStructures(zone.structures).length >= MAX_STRUCTURES) {
+        return { changed: false, message: `^4[ReZE]^1 Structure limit reached (${MAX_STRUCTURES}).` };
+      }
+      const a = session.draftWallA;
+      const b = { x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(probeFloor(pos)) };
+      const built = normalizeStructures([{ kind: "wall", pointA: a, pointB: b }])[0];
+      if (!built) {
+        return { changed: false, message: "^4[ReZE]^1 Wall points too close (<16u) — aim further apart." };
+      }
+      zone.structures.push(built);
+      session.draftWallA = null;
+      return {
+        changed: true,
+        message: `^4[ReZE]^1 Boss wall built — ${Math.round(Math.hypot(b.x - a.x, b.y - a.y))}u long, ${built.height}u tall, ${built.thickness}u thick (${zone.structures.length}/${MAX_STRUCTURES}).`,
+      };
+    }
+    case "struct_pop": {
+      if (!Array.isArray(zone.structures) || zone.structures.length === 0) {
+        return { changed: false, message: "^4[ReZE]^1 No walls/floors to remove." };
+      }
+      zone.structures.pop();
+      return {
+        changed: true,
+        message: `^4[ReZE]^1 Removed last wall/floor — ${zone.structures.length}/${MAX_STRUCTURES} left.`,
+      };
+    }
+    case "struct_clear": {
+      if (normalizeStructures(zone.structures).length === 0) {
+        return { changed: false, message: "^4[ReZE]^1 No walls/floors to clear." };
+      }
+      zone.structures = [];
+      return { changed: true, message: "^4[ReZE]^1 All walls/floors cleared." };
+    }
+    case "tp_human": {
+      zone.humanTeleport = { x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(pos.z) };
+      return {
+        changed: true,
+        message: `^4[ReZE]^1 Human boss TP set at (${Math.round(pos.x)}, ${Math.round(pos.y)}, ${Math.round(pos.z)}).`,
+      };
+    }
+    case "tp_zombie": {
+      zone.zombieTeleport = { x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(pos.z) };
+      return {
+        changed: true,
+        message: `^4[ReZE]^1 Zombie cage TP set at (${Math.round(pos.x)}, ${Math.round(pos.y)}, ${Math.round(pos.z)}).`,
+      };
+    }
+    case "tp_clear": {
+      if (!zone.humanTeleport && !zone.zombieTeleport) {
+        return { changed: false, message: "^4[ReZE]^1 No teleports set." };
+      }
+      zone.humanTeleport = null;
+      zone.zombieTeleport = null;
+      return { changed: true, message: "^4[ReZE]^1 Human & zombie TPs cleared." };
+    }
     case "wp_add": {
       if (!Array.isArray(zone.waypoints)) zone.waypoints = [];
       if (zone.waypoints.length >= MAX_WAYPOINTS) {
@@ -900,6 +1527,33 @@ export function initBossObjectives() {
     lastEscapeWarnAt = now;
     reze.hud.chat(0, "^4[ReZE]^1 ^3ESCAPE LOCKED^1 — a boss energy barrier blocks the way. Defeat the boss!");
     broadcastDhud("ESCAPE LOCKED — DEFEAT THE BOSS TO PASS!", { r: 255, g: 70, b: 40 }, 0.30, 1.8);
+  });
+
+  // Held map triggers: cancel director's map_trigger_pre for entities that
+  // belong to a held boss zone so the map timer does not start prematurely
+  core.on("map_trigger_pre", (ev) => {
+    if (!ev || ev.cancelled || !ev.entity) return;
+    if (heldEntityIds.has(ev.entity.id)) {
+      ev.cancel();
+      return;
+    }
+    for (const z of holdZonesRegistry) {
+      if (completedHoldZones.has(z.id)) continue; // already replayed this round — let it fire
+      if (
+        typeof zoneEditor.matchesBspSource === "function" &&
+        zoneEditor.matchesBspSource(z.bspTargetname, ev.entity)
+      ) {
+        ev.cancel();
+        return;
+      }
+    }
+  });
+
+  // New round: drop all held/completed trigger state
+  core.on("round_start", () => {
+    heldTriggers.clear();
+    heldEntityIds.clear();
+    completedHoldZones.clear();
   });
 
   // Barrier gate visuals + repulsion at 10 Hz

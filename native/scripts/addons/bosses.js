@@ -40,6 +40,7 @@ import * as econ from "../modules/economy.js";
 import * as hud from "../modules/hud.js";
 import * as admin from "../modules/admin.js";
 import * as zoneEditor from "../modules/zone_editor.js";
+import * as director from "../modules/director.js";
 import * as abilities from "./boss_abilities.js";
 import * as objectives from "./boss_objectives.js";
 
@@ -327,7 +328,8 @@ function broadcastDhud(text, color, holdTime = 2.5, y = 0.25) {
  * Normalizes a raw zone record into the frozen boss zone schema:
  * { id, label, preset, origin, floorZ, arenaRadius [160,1200],
  *   baseHp [500,250000], hpPerHuman [0,25000], moveSpeed [60,420],
- *   trigger, bspTargetname, triggerDelaySec [0,30] }.
+ *   trigger, bspTargetname, triggerDelaySec [0,30],
+ *   holdMapTrigger, structures[], humanTeleport, zombieTeleport }.
  * Missing HP/speed fields default to the preset's own values.
  */
 export function normalizeBossZone(raw, idx = 0) {
@@ -358,6 +360,10 @@ export function normalizeBossZone(raw, idx = 0) {
     gate: objectives.normalizeGate(r.gate),
     lockEscape: r.lockEscape !== undefined ? Boolean(r.lockEscape) : r.lock_escape !== undefined ? Boolean(r.lock_escape) : true,
     autoWinOnKill: Boolean(r.autoWinOnKill ?? r.auto_win_on_kill ?? false),
+    holdMapTrigger: Boolean(r.holdMapTrigger ?? r.hold_map_trigger ?? false),
+    structures: typeof objectives.normalizeStructures === "function" ? objectives.normalizeStructures(r.structures) : [],
+    humanTeleport: typeof objectives.normalizeTeleportPoint === "function" ? objectives.normalizeTeleportPoint(r.humanTeleport ?? r.human_teleport) : null,
+    zombieTeleport: typeof objectives.normalizeTeleportPoint === "function" ? objectives.normalizeTeleportPoint(r.zombieTeleport ?? r.zombie_teleport) : null,
   };
 }
 
@@ -403,6 +409,10 @@ export function createBossZoneFromTwoPoints(spawnPos, edgePos, opts = {}) {
       gate: null,
       lockEscape: true,
       autoWinOnKill: false,
+      holdMapTrigger: false,
+      structures: [],
+      humanTeleport: null,
+      zombieTeleport: null,
     },
     existingCount
   );
@@ -441,6 +451,7 @@ export function reloadBossZones() {
     }
   }
   bossZones = zones;
+  if (typeof objectives.syncHoldZones === "function") objectives.syncHoldZones(bossZones);
   // Clear stale fired markers (zones with no live boss) so editing/re-saving
   // zones in /bossedit lets you immediately test walking into them again.
   const liveZoneIds = new Set();
@@ -532,7 +543,10 @@ function getZoneSummaryLines(z) {
       `hp=${Math.round(z.baseHp)}+${Math.round(z.hpPerHuman)}/human speed=${Math.round(z.moveSpeed)}`,
     `path: ${z.patrolMode || "arena"} (${Array.isArray(z.waypoints) ? z.waypoints.length : 0} wps) | ` +
       `gate: ${z.gate ? "ON" : "off"} | lockEscape: ${z.lockEscape !== false ? "ON" : "off"}` +
-      (z.autoWinOnKill ? " | autoWin: ON" : ""),
+      (z.autoWinOnKill ? " | autoWin: ON" : "") +
+      (z.holdMapTrigger ? " | holdTimer: ON" : "") +
+      (Array.isArray(z.structures) && z.structures.length > 0 ? ` | structs: ${z.structures.length}` : "") +
+      (z.humanTeleport || z.zombieTeleport ? ` | tp: ${z.humanTeleport ? "H" : ""}${z.zombieTeleport ? "Z" : ""}` : ""),
   ];
 }
 
@@ -603,6 +617,9 @@ export function nudgeBossZone(zone, field, delta) {
     case "triggerDelaySec":
       z.triggerDelaySec = clamp((z.triggerDelaySec || 0) + (Number.isFinite(d) ? d : 0), 0, ZONE_MAX_TRIGGER_DELAY);
       break;
+    case "holdMapTrigger":
+      z.holdMapTrigger = !z.holdMapTrigger;
+      break;
     default:
       return null;
   }
@@ -638,6 +655,12 @@ export function getSettingsItems(zone, session) {
     { id: "bsp", label: `Pick Nearest BSP Trigger... (now: ${bspNow})`, field: "bspTargetname", delta: "" },
     { id: "delay+", label: `Trigger Delay +2s (now ${Math.round(z.triggerDelaySec || 0)}s)`, field: "triggerDelaySec", delta: 2 },
     { id: "delay-", label: "Trigger Delay -2s", field: "triggerDelaySec", delta: -2 },
+    {
+      id: "hold_trigger",
+      label: `Hold Map Trigger Until Boss Dies (now ${z.holdMapTrigger ? "ON" : "OFF"})`,
+      field: "holdMapTrigger",
+      delta: 1,
+    },
   ];
 }
 
@@ -761,7 +784,9 @@ function rebuildZoneTriggers() {
 
 // Spawns a zone's boss once per round after its trigger delay. A zero delay
 // spawns synchronously (no setTimeout(..., 0) hop) so triggers feel instant.
-function scheduleZoneSpawn(z) {
+// A positive delay (e.g. a 20s pre-boss hold) shows a visible countdown
+// banner (director defend HUD + DHUD + chat) before the boss spawns.
+function scheduleZoneSpawn(z, activatorId = 0) {
   if (!z || firedZoneIds.has(z.id)) return;
   firedZoneIds.add(z.id);
   const delayMs = Math.max(0, numOrUndef(z.triggerDelaySec, 0) || 0) * 1000;
@@ -769,6 +794,10 @@ function scheduleZoneSpawn(z) {
     spawnBoss(z);
     return;
   }
+  const secs = Math.round(delayMs / 1000);
+  director.startDefend("BOSS INCOMING", secs, activatorId);
+  broadcastDhud(`BOSS INCOMING IN ${secs}s!`, { r: 255, g: 185, b: 40 }, 3.0, 0.24);
+  reze.hud.chat(0, `^4[ReZE]^1 Boss ^3${(PRESETS[z.preset] || PRESETS.gargantua).name}^1 arrives in ^3${secs}s^1!`);
   const tid = reze.setTimeout(() => {
     pendingTriggerTimers.delete(tid);
     spawnBoss(z);
@@ -836,6 +865,19 @@ export function spawnBoss(optsOrZone) {
     o.lockEscape !== undefined ? Boolean(o.lockEscape) :
     zone && zone.lockEscape !== undefined ? Boolean(zone.lockEscape) : true;
   const autoWinOnKill = Boolean(o.autoWinOnKill ?? (zone ? zone.autoWinOnKill : false));
+  const holdMapTrigger = Boolean(o.holdMapTrigger ?? o.hold_map_trigger ?? (zone ? zone.holdMapTrigger : false));
+  const structures =
+    typeof objectives.normalizeStructures === "function"
+      ? objectives.normalizeStructures(o.structures ?? (zone ? zone.structures : []))
+      : [];
+  const humanTeleport =
+    typeof objectives.normalizeTeleportPoint === "function"
+      ? objectives.normalizeTeleportPoint(o.humanTeleport !== undefined ? o.humanTeleport : zone ? zone.humanTeleport : null)
+      : null;
+  const zombieTeleport =
+    typeof objectives.normalizeTeleportPoint === "function"
+      ? objectives.normalizeTeleportPoint(o.zombieTeleport !== undefined ? o.zombieTeleport : zone ? zone.zombieTeleport : null)
+      : null;
 
   const maxHp = Math.max(ZONE_MIN_BASE_HP, Math.round(baseHp + aliveHumanCount() * hpPerHuman));
 
@@ -881,6 +923,10 @@ export function spawnBoss(optsOrZone) {
     gate,
     lockEscape,
     autoWinOnKill,
+    holdMapTrigger,
+    structures,
+    humanTeleport,
+    zombieTeleport,
     wpIndex: 0,
     wpDir: 1,
     lastMeleeAt: -MELEE_COOLDOWN_SEC,
@@ -1156,6 +1202,17 @@ export function isEscapeLockedByBoss() {
 
 export function getActiveBossLockCount() {
   return objectives.getActiveBossLockCount();
+}
+
+// Held-trigger / solid-structure wrappers so consumers only need `bosses`
+export function getActiveBossStructureCount() {
+  return typeof objectives.getActiveBossStructureCount === "function"
+    ? objectives.getActiveBossStructureCount()
+    : 0;
+}
+
+export function getHeldTriggerCount() {
+  return typeof objectives.getHeldTriggerCount === "function" ? objectives.getHeldTriggerCount() : 0;
 }
 
 // ============================================================================
@@ -1619,17 +1676,36 @@ export function initBosses() {
     const boxZoneId = zoneTriggerBoxes.get(ev.entity.id);
     if (boxZoneId) {
       const z = getZoneById(boxZoneId);
-      if (z) scheduleZoneSpawn(z);
+      if (z) scheduleZoneSpawn(z, p.id);
       return;
     }
-    for (const z of findMatchingBspZones(ev.entity)) scheduleZoneSpawn(z);
+    const matches = findMatchingBspZones(ev.entity);
+    for (const z of matches) {
+      if (z.holdMapTrigger) {
+        ev.cancel();
+        if (typeof objectives.holdMapTriggerForZone === "function") {
+          objectives.holdMapTriggerForZone(z, ev.entity, p.id);
+        }
+      }
+      scheduleZoneSpawn(z, p.id);
+    }
   });
   reze.on("entity_use", (ev) => {
     if (!ev || !ev.entity) return;
-    const act = ev.activator >= 1 && ev.activator <= reze.server.maxPlayers ? reze.players.byId(ev.activator) : null;
+    const actId = ev.activator >= 1 && ev.activator <= reze.server.maxPlayers ? ev.activator : 0;
+    const act = actId >= 1 ? reze.players.byId(actId) : null;
     if (act && zoneEditor.isEditing(act.id)) return;
     if (!isTriggerStateAllowed(act)) return;
-    for (const z of findMatchingBspZones(ev.entity)) scheduleZoneSpawn(z);
+    const matches = findMatchingBspZones(ev.entity);
+    for (const z of matches) {
+      if (z.holdMapTrigger) {
+        ev.cancel();
+        if (typeof objectives.holdMapTriggerForZone === "function") {
+          objectives.holdMapTriggerForZone(z, ev.entity, actId);
+        }
+      }
+      scheduleZoneSpawn(z, actId);
+    }
   });
   reze.on("entity_breakable_killed", (ev) => {
     if (!ev || !ev.entity) return;

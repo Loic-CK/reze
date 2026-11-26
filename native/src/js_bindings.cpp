@@ -1000,6 +1000,30 @@ JSValue Entities_createTriggerBox(JSContext* ctx, JSValueConst /*tv*/, int argc,
     return WrapEntity(ctx, ent);
 }
 
+JSValue Entities_createSolidBox(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 mins{}, maxs{};
+    if (argc < 2 || !ReadVec3Object(ctx, argv[0], mins) || !ReadVec3Object(ctx, argv[1], maxs)) {
+        return JS_NULL;
+    }
+    const std::string model = argc >= 3 ? ToStdString(ctx, argv[2], "sprites/glow01.spr") : "sprites/glow01.spr";
+    const std::string tname = argc >= 4 ? ToStdString(ctx, argv[3], "reze_solid_box") : "reze_solid_box";
+    const int ent = engine::CreateSolidBox(mins, maxs, model.c_str(), tname.c_str());
+    if (ent <= 0) return JS_NULL;
+    return WrapEntity(ctx, ent);
+}
+
+JSValue Entities_useEntity(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const int ent = argc >= 1 ? ToInt32(ctx, argv[0], -1) : -1;
+    const int activator = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
+    return JS_NewBool(ctx, engine::UseEntity(ent, activator));
+}
+
+JSValue Entities_fireTargets(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const std::string tname = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    const int activator = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
+    return JS_NewInt32(ctx, engine::FireTargets(tname.c_str(), activator));
+}
+
 JSValue Entities_createBoss(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     if (argc < 1 || !JS_IsObject(argv[0])) return JS_NULL;
     JSValueConst opts = argv[0];
@@ -2185,6 +2209,9 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, entities, "byId", Entities_byId, 1);
     SetMethod(ctx, entities, "create", Entities_create, 1);
     SetMethod(ctx, entities, "createTriggerBox", Entities_createTriggerBox, 3);
+    SetMethod(ctx, entities, "createSolidBox", Entities_createSolidBox, 4);
+    SetMethod(ctx, entities, "useEntity", Entities_useEntity, 2);
+    SetMethod(ctx, entities, "fireTargets", Entities_fireTargets, 2);
     SetMethod(ctx, entities, "createBoss", Entities_createBoss, 1);
     SetMethod(ctx, entities, "destroyBoss", Entities_destroyBoss, 1);
     SetMethod(ctx, entities, "findByClass", Entities_findByClass, 1);

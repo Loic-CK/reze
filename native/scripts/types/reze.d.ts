@@ -588,6 +588,9 @@ declare module "reze" {
     byId(ent: number): Entity | null;
     create(classname: string): Entity | null;
     createTriggerBox(mins: Vec3, maxs: Vec3, targetname?: string): Entity | null;
+    createSolidBox(mins: Vec3, maxs: Vec3, modelPath?: string, targetname?: string): Entity | null;
+    useEntity(entId: number, activatorId?: number): boolean;
+    fireTargets(targetname: string, activatorId?: number): number;
     createBoss(spec: BossEntitySpec): Entity | null;
     destroyBoss(entId: number): void;
     findByClass(classname: string): Entity[];

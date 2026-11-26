@@ -373,6 +373,13 @@ function findTriggerRule(targetname) {
 
 function handleMapTrigger(ent, activatorId, kind) {
   if (!ent || !ent.valid) return;
+
+  // Cancellable pre-hook: addons (e.g. boss_objectives holding a map timer
+  // trigger for a boss fight) can cancel before any cooldown/announce/defend
+  const preEv = { entity: ent, activatorId, kind, cancelled: false, cancel() { this.cancelled = true; } };
+  core.emit("map_trigger_pre", preEv);
+  if (preEv.cancelled) return;
+
   const now = reze.server.gameTime;
   const tn = ent.targetname || "";
   const rule = findTriggerRule(tn);
@@ -969,6 +976,7 @@ export function initDirector() {
 
   // Map entity intelligence hooks
   reze.on("entity_use", (ev) => {
+    if (!ev || ev.cancelled) return;
     if (!ev.entity || !ev.entity.valid) return;
     if (ev.entity.classname === "func_button") {
       handleMapTrigger(ev.entity, ev.activator, "button");
@@ -976,6 +984,7 @@ export function initDirector() {
   });
 
   reze.on("entity_touch", (ev) => {
+    if (!ev || ev.cancelled) return;
     if (!ev.entity || !ev.entity.valid) return;
     const cls = ev.entity.classname;
     if (

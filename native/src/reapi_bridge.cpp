@@ -67,6 +67,9 @@ bool RehldsEmitSound(int ent, int recipient, int channel, const char* sample,
 std::string RehldsGetPlayerIp(int id);
 } // namespace reze::internal
 
+// Defined at global scope in plugin.cpp; used by UseEntity/FireTargets below.
+extern gamedll_funcs_t* gpGamedllFuncs;
+
 namespace {
 
 // ============================================================================
@@ -2679,8 +2682,10 @@ int CreateTriggerBox(const Vec3& mins, const Vec3& maxs, const char* targetname)
 
     e->v.solid = SOLID_TRIGGER;
     e->v.movetype = MOVETYPE_NONE;
-    SetEntityOrigin(ent, center);
+    // Bounds first: pfnSetOrigin -> SV_LinkEdict must see real mins/maxs,
+    // otherwise the trigger links with 0x0x0 world bounds.
     SetEntityBounds(ent, relMin, relMax);
+    SetEntityOrigin(ent, center);
     return ent;
 }
 
@@ -2696,6 +2701,69 @@ void RemoveEntity(int ent) {
             g_engfuncs.pfnRemoveEntity(e);
         }
     }
+}
+
+int CreateSolidBox(const Vec3& mins, const Vec3& maxs, const char* modelPath, const char* targetname) {
+    if (!g_BridgeServerActive) return kInvalidEntity;
+    const int ent = CreateEntity("info_target");
+    if (ent <= 0) return kInvalidEntity;
+    edict_t* e = EdictOf(ent);
+    if (!e) return kInvalidEntity;
+
+    if (targetname && targetname[0] && g_engfuncs.pfnAllocString) {
+        e->v.targetname = g_engfuncs.pfnAllocString(targetname);
+    }
+    // Never pfnSetModel on a model that was not precached on this map.
+    if (modelPath && modelPath[0] && g_PrecachedModels.find(modelPath) != g_PrecachedModels.end() &&
+        g_engfuncs.pfnSetModel) {
+        g_engfuncs.pfnSetModel(e, modelPath);
+        // Invisible to stock clients: they still get SOLID_BBOX + mins/maxs
+        // prediction, without an ugly cube sprite covering the wall/floor.
+        e->v.rendermode = kRenderTransAlpha;
+        e->v.renderfx = kRenderFxNone;
+        e->v.renderamt = 0.0f;
+    }
+    const Vec3 center = (mins + maxs) * 0.5f;
+    const Vec3 half = (maxs - mins) * 0.5f;
+    const Vec3 relMin{-std::fabs(half.x), -std::fabs(half.y), -std::fabs(half.z)};
+    const Vec3 relMax{std::fabs(half.x), std::fabs(half.y), std::fabs(half.z)};
+    e->v.solid = SOLID_BBOX;
+    e->v.movetype = MOVETYPE_NONE;
+    e->v.takedamage = DAMAGE_NO;
+    // Bounds first so pfnSetOrigin -> SV_LinkEdict links real world bounds.
+    SetEntityBounds(ent, relMin, relMax);
+    SetEntityOrigin(ent, center);
+    return ent;
+}
+
+bool UseEntity(int ent, int activator) {
+    if (!g_BridgeServerActive || !gpGamedllFuncs || !gpGamedllFuncs->dllapi_table ||
+        !gpGamedllFuncs->dllapi_table->pfnUse) {
+        return false;
+    }
+    edict_t* eUsed = EdictOf(ent);
+    if (!eUsed) return false;
+    edict_t* eAct = (activator > 0) ? EdictOf(activator) : EdictOf(0);
+    if (!eAct) eAct = eUsed;
+    gpGamedllFuncs->dllapi_table->pfnUse(eUsed, eAct);
+    return true;
+}
+
+int FireTargets(const char* targetname, int activator) {
+    if (!g_BridgeServerActive || !targetname || !targetname[0] || !g_engfuncs.pfnFindEntityByString ||
+        !gpGamedllFuncs || !gpGamedllFuncs->dllapi_table || !gpGamedllFuncs->dllapi_table->pfnUse) {
+        return 0;
+    }
+    edict_t* eAct = (activator > 0) ? EdictOf(activator) : EdictOf(0);
+    edict_t* cur = nullptr;
+    int fired = 0;
+    while (fired < 64) {
+        cur = g_engfuncs.pfnFindEntityByString(cur, "targetname", targetname);
+        if (!cur || cur->free || IndexOf(cur) <= 0) break;
+        gpGamedllFuncs->dllapi_table->pfnUse(cur, eAct ? eAct : cur);
+        ++fired;
+    }
+    return fired;
 }
 
 // --- Entity Angles / Animation & Shootable Boss Entities ---

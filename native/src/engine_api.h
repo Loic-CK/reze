@@ -599,6 +599,9 @@ void SetEntityDmgtime(int ent, float time);
 int CreateEntity(const char* classname);
 int CreateTriggerBox(const Vec3& mins, const Vec3& maxs, const char* targetname);
 void RemoveEntity(int ent);
+int CreateSolidBox(const Vec3& mins, const Vec3& maxs, const char* modelPath, const char* targetname);
+bool UseEntity(int ent, int activator = 0);
+int FireTargets(const char* targetname, int activator = 0);
 
 // --- Entity Angles / Animation & Shootable Boss Entities ---
 Vec3 GetEntityAngles(int ent);
