@@ -78,7 +78,7 @@ if [[ ! -f "$NATIVE_SRC_DIR/CMakeLists.txt" ]]; then
 fi
 
 SDK_DIR="$(resolve_sdk_root)"
-if [[ ! -f "$SDK_DIR/quickjs-ng/quickjs.c" || ! -f "$SDK_DIR/metamod-r/meta_api.h" || ! -f "$SDK_DIR/regamedll/public/regamedll/regamedll_api.h" || ! -f "$SDK_DIR/rehlds/engine/rehlds_api.h" ]]; then
+if [[ ! -f "$SDK_DIR/quickjs-ng/quickjs.c" || ! -f "$SDK_DIR/metamod-r/meta_api.h" || ! -f "$SDK_DIR/regamedll/public/regamedll/regamedll_api.h" || ( ! -f "$SDK_DIR/rehlds/public/rehlds/rehlds_api.h" && ! -f "$SDK_DIR/rehlds/engine/rehlds_api.h" ) ]]; then
     echo "[build-native] ERROR: Missing SDK headers under $SDK_DIR. Run ./scripts/fetch-sdk.sh first." >&2
     exit 1
 fi

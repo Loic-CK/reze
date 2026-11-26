@@ -101,11 +101,12 @@ FASTDL=0 ./tests/run_server_test.sh tests/reze_native_phase_a.scenario
 
 Verify zero `[REZE_NATIVE_TEST] FAIL` markers and zero uncaught `[ReZE-JS ERROR]` exceptions.
 
-### Step 5: GitLab CI (`.gitlab-ci.yml`)
+### Step 5: GitLab CI & Releases (`.gitlab-ci.yml`)
 `.gitlab-ci.yml` runs on GitLab free tier (`interruptible: true`, `workflow` dedup):
 1. `lint` (`gitops-hygiene`): runs `./scripts/gitops-check.sh --skip-build`.
-2. `build` (`build-native-i386`): fetches SDKs (cached by `scripts/fetch-sdk.sh`) and runs `./scripts/build-native.sh --release` automatically on C++/build/`VERSION`/`.gitlab-ci.yml` changes or `vX.Y.Z` tags (manual otherwise).
+2. `build` (`build-native-i386`): fetches SDKs (cached by `scripts/fetch-sdk.sh`), builds `build/native/reze_mm_i386.so`, packages `reze-native-<ref>.tar.gz` + `SHA256SUMS.txt`, and on `vX.Y.Z` tags uploads them to the project's Generic Package Registry (runs automatically on C++/build/`VERSION`/`.gitlab-ci.yml` changes or `vX.Y.Z` tags; manual otherwise).
 3. `secret-detection` (`secret_detection`): includes GitLab's `Security/Secret-Detection.gitlab-ci.yml` template.
+4. `release` (`release-gitlab`): runs automatically on `vX.Y.Z` tags via `registry.gitlab.com/gitlab-org/cli:latest` and publishes the release + asset download links under GitLab's **Deploy → Releases** tab.
 
 ---
 

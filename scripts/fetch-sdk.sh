@@ -74,13 +74,16 @@ check_all() {
         "$SDK_DIR/metamod-r/meta_api.h" \
         "$SDK_DIR/quickjs-ng/quickjs.c" \
         "$SDK_DIR/quickjs-ng/quickjs.h" \
-        "$SDK_DIR/regamedll/public/regamedll/regamedll_api.h" \
-        "$SDK_DIR/rehlds/engine/rehlds_api.h"; do
+        "$SDK_DIR/regamedll/public/regamedll/regamedll_api.h"; do
         if [[ ! -f "$req" ]]; then
             echo "[fetch-sdk] MISSING: $req" >&2
             ok=1
         fi
     done
+    if [[ ! -f "$SDK_DIR/rehlds/public/rehlds/rehlds_api.h" && ! -f "$SDK_DIR/rehlds/engine/rehlds_api.h" ]]; then
+        echo "[fetch-sdk] MISSING: $SDK_DIR/rehlds/public/rehlds/rehlds_api.h (or engine/rehlds_api.h)" >&2
+        ok=1
+    fi
     if [[ $ok -eq 0 ]]; then
         echo "[fetch-sdk] OK: All SDKs present under $SDK_DIR"
     fi
@@ -146,7 +149,7 @@ fetch_regamedll() {
 }
 
 fetch_rehlds() {
-    if [[ "$FORCE" -eq 0 && -f "$SDK_DIR/rehlds/engine/rehlds_api.h" ]]; then
+    if [[ "$FORCE" -eq 0 && ( -f "$SDK_DIR/rehlds/public/rehlds/rehlds_api.h" || -f "$SDK_DIR/rehlds/engine/rehlds_api.h" ) ]]; then
         echo "[fetch-sdk] sdk/rehlds already present (use --force to refresh)"
         return 0
     fi

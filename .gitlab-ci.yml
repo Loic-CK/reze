@@ -12,6 +12,7 @@ stages:
   - lint
   - build
   - secret-detection
+  - release
 
 include:
   - template: Security/Secret-Detection.gitlab-ci.yml
@@ -21,6 +22,7 @@ gitops-hygiene:
   image: node:22-bookworm-slim
   variables:
     GIT_DEPTH: 20
+    DEBIAN_FRONTEND: noninteractive
   before_script:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 git ca-certificates
   script:
@@ -31,6 +33,7 @@ build-native-i386:
   image: debian:bookworm-slim
   variables:
     GIT_DEPTH: 20
+    DEBIAN_FRONTEND: noninteractive
   cache:
     key:
       files:
@@ -38,14 +41,32 @@ build-native-i386:
     paths:
       - sdk/
   before_script:
-    - apt-get update -qq && apt-get install -y -qq --no-install-recommends g++-multilib gcc-multilib cmake ninja-build git rsync ca-certificates file
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends g++-multilib gcc-multilib cmake ninja-build git rsync ca-certificates file curl
   script:
     - ./scripts/fetch-sdk.sh
     - ./scripts/build-native.sh --release
+    - |
+      mkdir -p build/release stage/addons/reze/dlls stage/addons/reze/scripts stage/addons/reze/configs stage/configs
+      cp build/native/reze_mm_i386.so stage/addons/reze/dlls/
+      cp -a native/scripts/. stage/addons/reze/scripts/
+      cp -a configs/reze/. stage/addons/reze/configs/
+      cp configs/plugins-metamod-native.ini configs/plugins-metamod-coexistence.ini stage/configs/
+      cp VERSION stage/
+      BUNDLE="reze-native-${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}.tar.gz"
+      tar -czf "build/release/${BUNDLE}" -C stage .
+      cp build/native/reze_mm_i386.so build/release/reze_mm_i386.so
+      (cd build/release && sha256sum "${BUNDLE}" reze_mm_i386.so > SHA256SUMS.txt)
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        PKG_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-native/${CI_COMMIT_TAG}"
+        curl --fail --silent --show-error --header "JOB-TOKEN: ${CI_JOB_TOKEN}" --upload-file "build/release/${BUNDLE}" "${PKG_URL}/${BUNDLE}"
+        curl --fail --silent --show-error --header "JOB-TOKEN: ${CI_JOB_TOKEN}" --upload-file "build/release/reze_mm_i386.so" "${PKG_URL}/reze_mm_i386.so"
+        curl --fail --silent --show-error --header "JOB-TOKEN: ${CI_JOB_TOKEN}" --upload-file "build/release/SHA256SUMS.txt" "${PKG_URL}/SHA256SUMS.txt"
+      fi
   artifacts:
-    name: "reze-native-${CI_COMMIT_SHORT_SHA}"
+    name: "reze-native-${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}"
     paths:
       - build/native/reze_mm_i386.so
+      - build/release/
       - VERSION
     expire_in: 7 days
   rules:
@@ -62,3 +83,36 @@ build-native-i386:
 
 secret_detection:
   stage: secret-detection
+
+release-gitlab:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/cli:latest
+  needs:
+    - job: gitops-hygiene
+    - job: build-native-i386
+      artifacts: true
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+  script:
+    - echo "Publishing GitLab Release ${CI_COMMIT_TAG} (VERSION=$(cat VERSION))"
+  release:
+    tag_name: "$CI_COMMIT_TAG"
+    name: "ReZE Native $CI_COMMIT_TAG"
+    description: |
+      Automated ReZE Native release **$CI_COMMIT_TAG** (commit `$CI_COMMIT_SHORT_SHA`).
+
+      ### Quick Install
+      1. Extract `reze-native-$CI_COMMIT_TAG.tar.gz` into `hlds/cstrike/`.
+      2. Ensure `linux addons/reze/dlls/reze_mm_i386.so` is listed in `hlds/cstrike/addons/metamod/plugins.ini`.
+      3. Verify checksums with `sha256sum -c SHA256SUMS.txt`.
+    assets:
+      links:
+        - name: "reze-native-${CI_COMMIT_TAG}.tar.gz (Full Bundle: .so + JS + Configs)"
+          url: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-native/${CI_COMMIT_TAG}/reze-native-${CI_COMMIT_TAG}.tar.gz"
+          link_type: package
+        - name: "reze_mm_i386.so (32-bit Metamod-R Binary)"
+          url: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-native/${CI_COMMIT_TAG}/reze_mm_i386.so"
+          link_type: other
+        - name: "SHA256SUMS.txt"
+          url: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-native/${CI_COMMIT_TAG}/SHA256SUMS.txt"
+          link_type: other

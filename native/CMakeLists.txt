@@ -80,7 +80,7 @@ target_include_directories(reze_mm_i386 PRIVATE
 # third-party SDK dirs so external headers don't pollute -Wall -Wextra.
 set_source_files_properties(src/plugin.cpp PROPERTIES
     COMPILE_OPTIONS
-        "-isystem;${METAMOD_DIR};-isystem;${REHLDS_DIR}/common;-isystem;${REHLDS_DIR}/dlls;-isystem;${REHLDS_DIR}/engine;-isystem;${REHLDS_DIR}/pm_shared;-isystem;${REHLDS_DIR}/public"
+        "-isystem;${METAMOD_DIR};-isystem;${REHLDS_DIR}/common;-isystem;${REHLDS_DIR}/dlls;-isystem;${REHLDS_DIR}/engine;-isystem;${REHLDS_DIR}/pm_shared;-isystem;${REHLDS_DIR}/public/rehlds;-isystem;${REHLDS_DIR}/public"
 )
 
 set_source_files_properties(src/reapi_bridge.cpp PROPERTIES
