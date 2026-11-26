@@ -363,6 +363,7 @@ export function normalizeBossZone(raw, idx = 0) {
     holdMapTrigger: Boolean(r.holdMapTrigger ?? r.hold_map_trigger ?? false),
     structures: typeof objectives.normalizeStructures === "function" ? objectives.normalizeStructures(r.structures) : [],
     humanTeleport: typeof objectives.normalizeTeleportPoint === "function" ? objectives.normalizeTeleportPoint(r.humanTeleport ?? r.human_teleport) : null,
+    humanExitTeleport: objectives.normalizeTeleportPoint(raw?.humanExitTeleport ?? raw?.human_exit_teleport),
     zombieTeleport: typeof objectives.normalizeTeleportPoint === "function" ? objectives.normalizeTeleportPoint(r.zombieTeleport ?? r.zombie_teleport) : null,
   };
 }
@@ -412,6 +413,7 @@ export function createBossZoneFromTwoPoints(spawnPos, edgePos, opts = {}) {
       holdMapTrigger: false,
       structures: [],
       humanTeleport: null,
+      humanExitTeleport: null,
       zombieTeleport: null,
     },
     existingCount
@@ -546,7 +548,7 @@ function getZoneSummaryLines(z) {
       (z.autoWinOnKill ? " | autoWin: ON" : "") +
       (z.holdMapTrigger ? " | holdTimer: ON" : "") +
       (Array.isArray(z.structures) && z.structures.length > 0 ? ` | structs: ${z.structures.length}` : "") +
-      (z.humanTeleport || z.zombieTeleport ? ` | tp: ${z.humanTeleport ? "H" : ""}${z.zombieTeleport ? "Z" : ""}` : ""),
+      (z.humanTeleport || z.zombieTeleport || z.humanExitTeleport ? ` | tp: ${z.humanTeleport ? "H" : ""}${z.zombieTeleport ? "Z" : ""}${z.humanExitTeleport ? "E" : ""}` : ""),
   ];
 }
 
@@ -927,6 +929,7 @@ export function spawnBoss(optsOrZone) {
     structures,
     humanTeleport,
     zombieTeleport,
+    humanExitTeleport: objectives.normalizeTeleportPoint(o.humanExitTeleport ?? zone?.humanExitTeleport),
     wpIndex: 0,
     wpDir: 1,
     lastMeleeAt: -MELEE_COOLDOWN_SEC,

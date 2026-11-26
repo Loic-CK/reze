@@ -2071,6 +2071,7 @@ function runStandaloneSuite() {
         // Team teleport points
         zoneEditor.runCustomAction(hb.id, "tp_human", { x: origPos.x + 96, y: origPos.y, z: origPos.z });
         zoneEditor.runCustomAction(hb.id, "tp_zombie", { x: origPos.x - 160, y: origPos.y, z: origPos.z });
+        zoneEditor.runCustomAction(hb.id, "tp_human_exit", { x: origPos.x, y: origPos.y + 96, z: origPos.z });
 
         // Toggle hold-map-trigger mode on the selected zone
         zoneEditor.nudgeSelectedZone(hb.id, "holdMapTrigger", 1);
@@ -2084,6 +2085,7 @@ function runStandaloneSuite() {
         );
         assert(reloaded.humanTeleport !== null, "humanTeleport is null after reload");
         assert(reloaded.zombieTeleport !== null, "zombieTeleport is null after reload");
+        assert(reloaded.humanExitTeleport !== null, "humanExitTeleport is null after reload");
         assert(reloaded.holdMapTrigger === true, `holdMapTrigger=${reloaded.holdMapTrigger} != true after reload`);
 
         assert(zoneEditor.exitEditor(hb.id) === true, "exitEditor returned false");
@@ -2107,6 +2109,10 @@ function runStandaloneSuite() {
           bosses.getActiveBossStructureCount() === 0,
           `getActiveBossStructureCount()=${bosses.getActiveBossStructureCount()} != 0 after boss kill`
         );
+
+        // On boss death the surviving human must have been teleported to the exit teleporter
+        const exitDist = Math.hypot(hb.origin.x - reloaded.humanExitTeleport.x, hb.origin.y - reloaded.humanExitTeleport.y);
+        assert(exitDist <= 160, `human bot not teleported near humanExitTeleport (dist=${Math.round(exitDist)}u)`);
 
         return `zone=${reloaded.id} structs=2 tp=H+Z hold=ON teleport=${Math.round(tpDist)}u cleanup=ok`;
       } finally {

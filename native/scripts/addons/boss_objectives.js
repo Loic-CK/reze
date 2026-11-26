@@ -497,6 +497,21 @@ export function onBossDefeatedObjectives(boss, killerId = 0) {
   if (!boss || !(boss.entId > 0)) return;
   const lock = activeLocks.get(boss.entId);
   activeLocks.delete(boss.entId);
+
+  // Post-boss human exit teleport: move survivors to the exit point BEFORE
+  // the temporary solid floors/walls are removed, so nobody standing on
+  // them falls into water or pits when the structures vanish.
+  if (!boss.testMode) {
+    const tpExit = normalizeTeleportPoint(boss.humanExitTeleport);
+    if (tpExit) {
+      const humans = reze.players.alive().filter((p) => p && p.connected && core.isHuman(p.id));
+      const moved = teleportPlayersToPoint(humans, tpExit, { r: 80, g: 255, b: 210, alpha: 120 });
+      if (moved > 0) {
+        reze.hud.chat(0, "^4[ReZE]^1 Survivors teleported to the ^3Boss Exit Point^1!");
+      }
+    }
+  }
+
   if (lock) {
     destroyBossStructures(lock, true);
   }
@@ -1162,7 +1177,7 @@ export function renderObjectivesWireframe(playerId, zone, sprBeam, selected) {
     }
   }
 
-  // Teleport beacons: blue pillar + cross = human TP, green = zombie cage TP
+  // Teleport beacons: blue pillar + cross = human TP, green = zombie cage TP, mint = human exit TP
   const tpHuman = normalizeTeleportPoint(zone.humanTeleport);
   if (tpHuman) {
     const blue = { r: 80, g: 150, b: 255 };
@@ -1176,6 +1191,13 @@ export function renderObjectivesWireframe(playerId, zone, sprBeam, selected) {
     reze.fx.beamPointsTo(playerId, { x: tpZombie.x, y: tpZombie.y, z: tpZombie.z }, { x: tpZombie.x, y: tpZombie.y, z: tpZombie.z + 96 }, sprBeam, 5, 10, green, 240, 0, 1);
     reze.fx.beamPointsTo(playerId, { x: tpZombie.x - 24, y: tpZombie.y, z: tpZombie.z + 4 }, { x: tpZombie.x + 24, y: tpZombie.y, z: tpZombie.z + 4 }, sprBeam, 4, 6, green, 200, 0, 1);
     reze.fx.beamPointsTo(playerId, { x: tpZombie.x, y: tpZombie.y - 24, z: tpZombie.z + 4 }, { x: tpZombie.x, y: tpZombie.y + 24, z: tpZombie.z + 4 }, sprBeam, 4, 6, green, 200, 0, 1);
+  }
+  const tpExit = normalizeTeleportPoint(zone.humanExitTeleport);
+  if (tpExit) {
+    const mint = { r: 80, g: 255, b: 210 };
+    reze.fx.beamPointsTo(playerId, { x: tpExit.x, y: tpExit.y, z: tpExit.z }, { x: tpExit.x, y: tpExit.y, z: tpExit.z + 96 }, sprBeam, 5, 10, mint, 240, 0, 1);
+    reze.fx.beamPointsTo(playerId, { x: tpExit.x - 24, y: tpExit.y, z: tpExit.z + 4 }, { x: tpExit.x + 24, y: tpExit.y, z: tpExit.z + 4 }, sprBeam, 4, 6, mint, 200, 0, 1);
+    reze.fx.beamPointsTo(playerId, { x: tpExit.x, y: tpExit.y - 24, z: tpExit.z + 4 }, { x: tpExit.x, y: tpExit.y + 24, z: tpExit.z + 4 }, sprBeam, 4, 6, mint, 200, 0, 1);
   }
 }
 
@@ -1244,6 +1266,11 @@ export function getBossObjectivesMenuItems(zone, session) {
       enabled: true,
     },
     {
+      id: "tp_human_exit",
+      label: `Set Human Exit TP (On Boss Death)${zone.humanExitTeleport ? " [SET]" : ""}`,
+      enabled: true,
+    },
+    {
       id: "tp_zombie",
       label: `Set Zombie Cage TP Here${zone.zombieTeleport ? " [SET]" : ""}`,
       enabled: true,
@@ -1251,7 +1278,7 @@ export function getBossObjectivesMenuItems(zone, session) {
     {
       id: "tp_clear",
       label: "Clear Human & Zombie TPs",
-      enabled: !!(zone.humanTeleport || zone.zombieTeleport),
+      enabled: !!(zone.humanTeleport || zone.humanExitTeleport || zone.zombieTeleport),
     },
     {
       id: "wp_add",
@@ -1374,6 +1401,13 @@ export function handleBossObjectivesMenuAction(playerId, actionId, zone, session
         message: `^4[ReZE]^1 Human boss TP set at (${Math.round(pos.x)}, ${Math.round(pos.y)}, ${Math.round(pos.z)}).`,
       };
     }
+    case "tp_human_exit": {
+      zone.humanExitTeleport = { x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(pos.z) };
+      return {
+        changed: true,
+        message: `^4[ReZE]^1 Human exit TP set at (${Math.round(pos.x)}, ${Math.round(pos.y)}, ${Math.round(pos.z)}).`,
+      };
+    }
     case "tp_zombie": {
       zone.zombieTeleport = { x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(pos.z) };
       return {
@@ -1382,10 +1416,11 @@ export function handleBossObjectivesMenuAction(playerId, actionId, zone, session
       };
     }
     case "tp_clear": {
-      if (!zone.humanTeleport && !zone.zombieTeleport) {
+      if (!zone.humanTeleport && !zone.humanExitTeleport && !zone.zombieTeleport) {
         return { changed: false, message: "^4[ReZE]^1 No teleports set." };
       }
       zone.humanTeleport = null;
+      zone.humanExitTeleport = null;
       zone.zombieTeleport = null;
       return { changed: true, message: "^4[ReZE]^1 Human & zombie TPs cleared." };
     }
