@@ -18,6 +18,8 @@ import * as classes from "./modules/classes.js";
 import * as combat from "./modules/combat.js";
 import * as director from "./modules/director.js";
 import * as economy from "./modules/economy.js";
+import * as profiles from "./modules/profiles.js";
+import * as rpg from "./addons/rpg.js";
 import * as shop from "./modules/shop.js";
 import * as hud from "./modules/hud.js";
 import * as stagehud from "./modules/stagehud.js";
@@ -453,6 +455,7 @@ if (runtimeMode.standalone) {
   combat.initCombat();
   mapprofile.initMapProfiler();
   director.initDirector();
+  profiles.initProfiles();
   economy.initEconomy();
   shop.initShop();
   hud.initHud();
@@ -467,6 +470,7 @@ if (runtimeMode.standalone) {
   lasers.initLasers();
   bosses.initBosses();
   materia.initMateria();
+  rpg.initRpg();
   escalation.initEscalation();
   radarPings.initRadarPings();
   initStandaloneSelfTest();

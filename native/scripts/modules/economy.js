@@ -12,6 +12,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import * as profiles from "./profiles.js";
 
 let storageNs = "reze_economy"; // economy.vault_name (AMXX reze_economy.sma:160)
 
@@ -380,6 +381,27 @@ export function isLoaded(id) {
 
 export { savePlayer, saveAllPlayers };
 
+/**
+ * Drop the in-memory record and re-load it from the active storage backend
+ * (used when `/login` re-binds a player slot to a different profile, so
+ * credits/xp/level immediately reflect the newly bound profile).
+ * Per-round pools (dmgPool/xpDmgPool/trigger throttle) are preserved.
+ */
+export function reloadPlayerFromStorage(id) {
+  if (!isValidSlotId(id)) return false;
+  const prev = records.get(id);
+  const dmgPool = prev ? prev.dmgPool : 0;
+  const xpDmgPool = prev ? prev.xpDmgPool : 0;
+  const lastTriggerReward = prev ? prev.lastTriggerReward : 0;
+  records.delete(id);
+  const rec = ensureRecord(id);
+  if (!rec) return false;
+  rec.dmgPool = dmgPool;
+  rec.xpDmgPool = xpDmgPool;
+  rec.lastTriggerReward = lastTriggerReward;
+  return true;
+}
+
 export function getXp(id) {
   if (!isValidSlotId(id)) return 0;
   const rec = ensureRecord(id);
@@ -404,10 +426,24 @@ export function addXp(id, amount, reason = "") {
   const delta = Math.floor(Number(amount) || 0);
   const rec = ensureRecord(id);
   if (!rec) return 0;
-  if (delta === 0) return rec.xp;
+
+  // Pluggable XP hook: cancellable + modifiable delta (listeners may rewrite ev.delta)
+  const xpEv = {
+    playerId: id,
+    delta,
+    reason,
+    cancelled: false,
+    cancel() {
+      this.cancelled = true;
+    },
+  };
+  core.emit("xp_change_pre", xpEv);
+  if (xpEv.cancelled) return rec.xp;
+  const finalDelta = Math.floor(Number(xpEv.delta) || 0);
+  if (finalDelta === 0) return rec.xp;
 
   const oldLevel = rec.level;
-  rec.xp = Math.max(0, rec.xp + delta);
+  rec.xp = Math.max(0, rec.xp + finalDelta);
   rec.level = calcLevelFromXp(rec.xp);
   rec.dirty = true;
 
@@ -425,6 +461,8 @@ export function addXp(id, amount, reason = "") {
       xp: rec.xp,
       reason,
     });
+    // Persist immediately so level-ups are never lost on crash
+    savePlayer(id);
   }
 
   return rec.xp;
@@ -444,6 +482,10 @@ function showBalanceChat(player) {
 export function initEconomy() {
   if (initialized) return;
   initialized = true;
+
+  // Profile storage hooks (econ_load_pre / econ_save_pre) must be registered
+  // before any ensureRecord() call below so they win over reze.storage.
+  profiles.initProfiles();
 
   loadEconomyConfig();
 

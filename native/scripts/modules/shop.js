@@ -536,6 +536,7 @@ export function openMainMenu(id) {
     { id: "hclass", label: "\\wHuman Class", enabled: true },
     { id: "unstuck", label: "\\wUnstuck", enabled: true },
     { id: "hud", label: "\\wHUD Settings", enabled: true },
+    { id: "rpg", label: "\\yRPG Skill Tree & Profile", enabled: true },
   ];
 
   if (isPlayerAdmin(id)) {
@@ -578,6 +579,9 @@ export function openMainMenu(id) {
           else core.emit("open_hud_menu", { playerId: id });
           break;
         }
+        case "rpg":
+          core.emit("open_rpg_menu", { playerId: id });
+          break;
         case "admin": {
           const fn = menuActionHandlers.get("admin");
           if (fn) fn(id);

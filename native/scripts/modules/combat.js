@@ -885,10 +885,9 @@ export function initCombat() {
       if (armorProtects) {
         const curArmor = victim.armor;
         if (curArmor > 0) {
-          const drain =
-            armorDrainFixed > 0
-              ? armorDrainFixed
-              : Math.max(15, Math.round(scaledDmg * armorDrainMult));
+          const baseDrain = armorDrainFixed > 0 ? armorDrainFixed : Math.max(15, Math.round(scaledDmg * armorDrainMult));
+          const drainEv = core.emit("armor_drain_pre", { victimId: victim.id, attackerId: attacker.id, drain: baseDrain });
+          const drain = Math.max(0, Math.round(drainEv ? Number(drainEv.drain) || 0 : baseDrain));
           const nextArmor = Math.max(0, curArmor - drain);
           victim.setArmor(nextArmor, nextArmor > 0 ? victim.armorType : 0);
 
@@ -902,6 +901,7 @@ export function initCombat() {
           if (absorbed > 0) {
             roundDamage[attacker.id] += absorbed;
             damageTo[attacker.id][victim.id] += absorbed;
+            core.emit("armor_absorbed", { victimId: victim.id, attackerId: attacker.id, absorbed, remainingArmor: nextArmor });
           }
 
           ev.cancel();

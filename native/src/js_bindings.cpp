@@ -1,13 +1,19 @@
 #include "engine_api.h"
 #include "quickjs.h"
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <algorithm>
+#include <array>
+#include <cerrno>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -1339,6 +1345,229 @@ JSValue Server_fileExists(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValue
 }
 
 // ============================================================================
+// Pure C++20 SHA-256 + salted iterated password hashing (no external crypto)
+// ============================================================================
+
+uint32_t Sha256Rotr(uint32_t x, uint32_t n) {
+    return (x >> n) | (x << (32 - n));
+}
+
+std::array<uint8_t, 32> Sha256Raw(const std::string& input) {
+    static const uint32_t k[64] = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    };
+    uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+                     0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+
+    std::vector<uint8_t> msg(input.begin(), input.end());
+    const uint64_t bitLen = static_cast<uint64_t>(input.size()) * 8ULL;
+    msg.push_back(0x80);
+    while (msg.size() % 64 != 56) msg.push_back(0x00);
+    for (int i = 7; i >= 0; --i) {
+        msg.push_back(static_cast<uint8_t>((bitLen >> (i * 8)) & 0xFFULL));
+    }
+
+    for (size_t off = 0; off < msg.size(); off += 64) {
+        uint32_t w[64];
+        for (int i = 0; i < 16; ++i) {
+            const size_t base = off + static_cast<size_t>(i) * 4;
+            w[i] = (static_cast<uint32_t>(msg[base + 0]) << 24) |
+                   (static_cast<uint32_t>(msg[base + 1]) << 16) |
+                   (static_cast<uint32_t>(msg[base + 2]) << 8) |
+                   (static_cast<uint32_t>(msg[base + 3]));
+        }
+        for (int i = 16; i < 64; ++i) {
+            const uint32_t s0 = Sha256Rotr(w[i - 15], 7) ^ Sha256Rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+            const uint32_t s1 = Sha256Rotr(w[i - 2], 17) ^ Sha256Rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+        }
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+        uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+        for (int i = 0; i < 64; ++i) {
+            const uint32_t s1 = Sha256Rotr(e, 6) ^ Sha256Rotr(e, 11) ^ Sha256Rotr(e, 25);
+            const uint32_t ch = (e & f) ^ (~e & g);
+            const uint32_t t1 = hh + s1 + ch + k[i] + w[i];
+            const uint32_t s0 = Sha256Rotr(a, 2) ^ Sha256Rotr(a, 13) ^ Sha256Rotr(a, 22);
+            const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+            const uint32_t t2 = s0 + maj;
+            hh = g; g = f; f = e; e = d + t1;
+            d = c; c = b; b = a; a = t1 + t2;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    }
+
+    std::array<uint8_t, 32> out{};
+    for (int i = 0; i < 8; ++i) {
+        const size_t base = static_cast<size_t>(i) * 4;
+        out[base + 0] = static_cast<uint8_t>(h[i] >> 24);
+        out[base + 1] = static_cast<uint8_t>(h[i] >> 16);
+        out[base + 2] = static_cast<uint8_t>(h[i] >> 8);
+        out[base + 3] = static_cast<uint8_t>(h[i]);
+    }
+    return out;
+}
+
+std::string ToLowerHex(const uint8_t* data, size_t len) {
+    std::ostringstream ss;
+    ss << std::hex << std::setfill('0');
+    for (size_t i = 0; i < len; ++i) {
+        ss << std::setw(2) << static_cast<unsigned int>(data[i]);
+    }
+    return ss.str();
+}
+
+std::string Sha256Hex(const std::string& input) {
+    const std::array<uint8_t, 32> digest = Sha256Raw(input);
+    return ToLowerHex(digest.data(), digest.size());
+}
+
+std::string HashPasswordHex(const std::string& password, const std::string& salt, int iterations) {
+    if (iterations < 1) iterations = 1;
+    if (iterations > 20000) iterations = 20000;
+    std::array<uint8_t, 32> digest = Sha256Raw(salt + ":" + password);
+    for (int i = 1; i < iterations; ++i) {
+        std::string round;
+        round.reserve(digest.size() + salt.size() + password.size());
+        round.append(reinterpret_cast<const char*>(digest.data()), digest.size());
+        round.append(salt);
+        round.append(password);
+        digest = Sha256Raw(round);
+    }
+    return ToLowerHex(digest.data(), digest.size());
+}
+
+// ============================================================================
+// Atomic data-file writes, directory listing, deletion, hashing
+// ============================================================================
+
+JSValue Server_writeFileAtomic(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 2) return JS_FALSE;
+    std::filesystem::path full;
+    if (!ResolveSafeWritePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
+    std::error_code ec;
+    if (std::filesystem::is_directory(full, ec)) return JS_FALSE;
+    std::filesystem::create_directories(full.parent_path(), ec);
+
+    const std::string content = ToStdString(ctx, argv[1]);
+    const bool keepBackup = argc < 3 ? true : (JS_ToBool(ctx, argv[2]) != 0);
+    const std::string tmpPath = full.string() + ".tmp";
+
+    const int fd = ::open(tmpPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return JS_FALSE;
+
+    const char* data = content.data();
+    size_t remaining = content.size();
+    bool writeOk = true;
+    while (remaining > 0) {
+        const ssize_t n = ::write(fd, data, remaining);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            writeOk = false;
+            break;
+        }
+        if (n == 0) {
+            writeOk = false;
+            break;
+        }
+        data += n;
+        remaining -= static_cast<size_t>(n);
+    }
+    ::fsync(fd);
+    ::close(fd);
+    if (!writeOk) {
+        std::error_code uec;
+        std::filesystem::remove(tmpPath, uec);
+        return JS_FALSE;
+    }
+
+    if (keepBackup) {
+        std::error_code bec;
+        if (std::filesystem::is_regular_file(full, bec) &&
+            std::filesystem::file_size(full, bec) > 0) {
+            std::filesystem::copy_file(full, full.string() + ".bak",
+                                       std::filesystem::copy_options::overwrite_existing, bec);
+        }
+    }
+
+    std::error_code rec;
+    std::filesystem::rename(tmpPath, full, rec);
+    if (rec) {
+        std::error_code uec;
+        std::filesystem::remove(tmpPath, uec);
+        return JS_FALSE;
+    }
+
+#ifdef O_DIRECTORY
+    const int dfd = ::open(full.parent_path().c_str(), O_RDONLY | O_DIRECTORY);
+#else
+    const int dfd = ::open(full.parent_path().c_str(), O_RDONLY);
+#endif
+    if (dfd >= 0) {
+        ::fsync(dfd);
+        ::close(dfd);
+    }
+    return JS_TRUE;
+}
+
+JSValue Server_listDir(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    JSValue arr = JS_NewArray(ctx);
+    if (argc < 1) return arr;
+    const std::string rel = ToStdString(ctx, argv[0]);
+    std::filesystem::path full;
+    if (!ResolveSafeWritePath(rel, full)) {
+        if (rel == "addons/reze/data" || rel == "addons/reze/data/") {
+            if (!ResolveSafeRelativePath(rel, full)) return arr;
+        } else {
+            return arr;
+        }
+    }
+    std::error_code ec;
+    if (!std::filesystem::is_directory(full, ec)) return arr;
+    std::vector<std::string> names;
+    std::filesystem::directory_iterator it(full, ec);
+    const std::filesystem::directory_iterator endIt;
+    while (!ec && it != endIt) {
+        names.push_back(it->path().filename().string());
+        it.increment(ec);
+    }
+    std::sort(names.begin(), names.end());
+    for (size_t i = 0; i < names.size(); ++i) {
+        JS_SetPropertyUint32(ctx, arr, static_cast<uint32_t>(i), JS_NewString(ctx, names[i].c_str()));
+    }
+    return arr;
+}
+
+JSValue Server_deleteFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_FALSE;
+    std::filesystem::path full;
+    if (!ResolveSafeWritePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
+    std::error_code ec;
+    if (!std::filesystem::exists(full, ec) || std::filesystem::is_directory(full, ec)) return JS_FALSE;
+    const bool removed = std::filesystem::remove(full, ec);
+    return JS_NewBool(ctx, removed);
+}
+
+JSValue Server_sha256(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const std::string text = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    return JS_NewString(ctx, Sha256Hex(text).c_str());
+}
+
+JSValue Server_hashPassword(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const std::string password = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    const std::string salt = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
+    const int iterations = argc >= 3 ? ToInt32(ctx, argv[2], 2000) : 2000;
+    return JS_NewString(ctx, HashPasswordHex(password, salt, iterations).c_str());
+}
+
+// ============================================================================
 // `reze.hud`, `reze.sound`, `reze.fx`
 // ============================================================================
 
@@ -2254,6 +2483,11 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, server, "readFile", Server_readFile, 1);
     SetMethod(ctx, server, "writeFile", Server_writeFile, 2);
     SetMethod(ctx, server, "fileExists", Server_fileExists, 1);
+    SetMethod(ctx, server, "writeFileAtomic", Server_writeFileAtomic, 3);
+    SetMethod(ctx, server, "listDir", Server_listDir, 1);
+    SetMethod(ctx, server, "deleteFile", Server_deleteFile, 1);
+    SetMethod(ctx, server, "sha256", Server_sha256, 1);
+    SetMethod(ctx, server, "hashPassword", Server_hashPassword, 3);
     SetMethod(ctx, server, "vmStats", Server_vmStats, 0);
     JS_SetModuleExport(ctx, m, "server", server);
 

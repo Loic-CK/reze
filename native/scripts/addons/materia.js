@@ -792,7 +792,10 @@ export function castPlayerMateria(playerId, originOverride = null) {
 
   const now = reze.server.gameTime;
   if (inst.maxUses > 0 && inst.usesLeft <= 0) return { ok: false, reason: "depleted" };
-  const cdLeft = inst.cooldown - (now - inst.lastCastAt);
+  const cdEv = { playerId, materiaType: inst.materiaType, baseCooldown: inst.cooldown, effectiveCooldown: inst.cooldown };
+  core.emit("materia_cd_calc", cdEv);
+  const effectiveCd = Math.max(1, Number(cdEv.effectiveCooldown) || inst.cooldown);
+  const cdLeft = effectiveCd - (now - inst.lastCastAt);
   if (cdLeft > 0) return { ok: false, reason: "cooldown", cooldownLeft: cdLeft };
 
   inst.lastCastAt = now;
@@ -800,9 +803,12 @@ export function castPlayerMateria(playerId, originOverride = null) {
 
   const res = castMateriaEffect(playerId, inst, originOverride);
   try {
-    p.barTime2(inst.cooldown, 100);
+    p.barTime2(effectiveCd, 100);
   } catch (_err) {
     // barTime2 unsupported — ignore
+  }
+  if (res && res.ok !== false) {
+    core.emit("materia_cast", { playerId, materiaType: inst.materiaType });
   }
   if (typeof reze.sound.emit === "function") {
     reze.sound.emit(playerId, 0, 3, SND_CAST, 0.9, 0.8, 0, 105);

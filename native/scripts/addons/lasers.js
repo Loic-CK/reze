@@ -1121,6 +1121,7 @@ function awardDodgers() {
     if (!st || st.dodged <= 0) continue;
     if (rewardAp > 0) econ.addCredits(p.id, rewardAp, "api", true);
     if (rewardXp > 0) econ.addXp(p.id, rewardXp, "laser_dodge");
+    core.emit("laser_survived", { playerId: p.id, dodged: st.dodged });
   }
 
   const top = getTopDodgers().filter((t) => t.dodged > 0);

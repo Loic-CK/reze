@@ -17,13 +17,14 @@ const CONFIG_DIRS = [
   "addons/reze/configs",
 ];
 
-const DOMAINS = ["classes", "weapons", "items"];
+const DOMAINS = ["classes", "weapons", "items", "rpg"];
 
 let rootConfig = {};
 let domainConfigs = {
   classes: {},
   weapons: {},
   items: {},
+  rpg: {},
 };
 let revision = 0;
 let loaded = false;
@@ -97,6 +98,7 @@ export function loadConfig() {
     classes: {},
     weapons: {},
     items: {},
+    rpg: {},
   };
 
   const mapName = String(reze.server.mapName || "").toLowerCase();

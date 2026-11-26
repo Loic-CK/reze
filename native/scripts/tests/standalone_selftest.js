@@ -26,6 +26,8 @@ import * as radarPings from "../addons/radar_pings.js";
 import * as bosses from "../addons/bosses.js";
 import * as materia from "../addons/materia.js";
 import * as zoneEditor from "../modules/zone_editor.js";
+import * as profiles from "../modules/profiles.js";
+import * as rpg from "../addons/rpg.js";
 
 const CSW_HEGRENADE = 4;
 const CSW_FLASHBANG = 25;
@@ -46,6 +48,11 @@ function assert(cond, reason) {
   if (!cond) {
     throw new Error(reason);
   }
+}
+
+function num2(v, fallback = 0) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
 }
 
 function runSync(name, fn) {
@@ -2385,6 +2392,473 @@ function runStandaloneSuite() {
           if (zbVel) zEnt.velocity = zbVel;
         }
         hb.health = hbHealth;
+      }
+    })
+  );
+
+  // ==========================================================================
+  // 8d. Wave 2: Profiles atomic persistence/auth + RPG PoE tree engine
+  // ==========================================================================
+
+  record(
+    runSync("profiles_atomic_persistence_backup_and_auth", () => {
+      // --- native crypto / fs primitives (Wave 1 native surface) ---
+      assert(typeof reze.server.sha256 === "function", "reze.server.sha256 missing");
+      const h1 = reze.server.sha256("reze-selftest");
+      assert(typeof h1 === "string" && /^[0-9a-f]{64}$/i.test(h1), `sha256 not 64-hex (got ${h1})`);
+      assert(reze.server.sha256("reze-selftest") === h1, "sha256 not deterministic");
+      if (typeof profiles.hashPassword === "function") {
+        const hp = profiles.hashPassword("pw", "salt");
+        assert(typeof hp === "string" && hp.length >= 32, "hashPassword produced a weak hash");
+        assert(profiles.hashPassword("pw", "salt") === hp, "hashPassword not deterministic");
+      }
+      assert(typeof reze.server.writeFileAtomic === "function", "reze.server.writeFileAtomic missing");
+      assert(typeof reze.server.listDir === "function", "reze.server.listDir missing");
+      assert(typeof reze.server.deleteFile === "function", "reze.server.deleteFile missing");
+
+      const dir = "addons/reze/data/reze_selftest_tmp";
+      const file = `${dir}/profile_atomic_test.json`;
+      const bak = `${file}.bak`;
+      const PROF_A = "slft_prof_a";
+      const PROF_B = "slft_prof_b";
+      const DATA_ROOTS = ["addons/reze/data/profiles", "addons/reze/data/reze_profiles", "addons/reze/data"];
+      let profFileB = null;
+      let profFileBOriginal = null;
+
+      function findFileByName(name) {
+        for (const root of DATA_ROOTS) {
+          let entries = [];
+          try {
+            entries = reze.server.listDir(root) || [];
+          } catch (_e) {
+            continue;
+          }
+          for (const e of entries) {
+            if (String(e).includes(name)) return `${root}/${e}`;
+          }
+        }
+        return null;
+      }
+
+      // Remove any .corrupt.* quarantine files / .bak sidecars / profiles_backups
+      // entries that were created for our temporary slft_prof_* profiles during the test.
+      function cleanQuarantineAndBackups() {
+        for (const root of DATA_ROOTS) {
+          let entries = [];
+          try {
+            entries = reze.server.listDir(root) || [];
+          } catch (_e) {
+            continue;
+          }
+          for (const e of entries) {
+            const name = String(e);
+            if (name.includes("slft_prof_") && (name.includes(".corrupt.") || name.includes(".bak"))) {
+              try {
+                reze.server.deleteFile(`${root}/${e}`);
+              } catch (_e2) {}
+            }
+            if (name === "profiles_backups") {
+              let backups = [];
+              try {
+                backups = reze.server.listDir(`${root}/${name}`) || [];
+              } catch (_e2) {}
+              for (const b of backups) {
+                if (String(b).includes("slft_prof_")) {
+                  try {
+                    reze.server.deleteFile(`${root}/${name}/${b}`);
+                  } catch (_e3) {}
+                }
+              }
+            }
+          }
+        }
+      }
+
+      try {
+        // --- atomic write + readback + listDir ---
+        assert(reze.server.writeFileAtomic(file, JSON.stringify({ hello: "world", n: 42 })) === true, "writeFileAtomic failed");
+        assert(reze.server.fileExists(file), "atomic-written file missing");
+        const raw = reze.server.readFile(file);
+        assert(raw && JSON.parse(raw).hello === "world", "atomic write readback mismatch");
+        const listing = reze.server.listDir(dir);
+        assert(
+          Array.isArray(listing) && listing.some((n) => String(n).includes("profile_atomic_test.json")),
+          "listDir did not list the temp file"
+        );
+
+        // --- corrupt main json, verify .bak recovery path on raw files ---
+        assert(reze.server.writeFile(bak, JSON.stringify({ hello: "backup" })) === true, "writeFile(.bak) failed");
+        assert(reze.server.writeFile(file, "{ this is not valid json") === true, "corrupt writeFile failed");
+        let mainParsed = false;
+        try {
+          JSON.parse(reze.server.readFile(file));
+          mainParsed = true;
+        } catch (_e) {
+          mainParsed = false;
+        }
+        assert(mainParsed === false, "corrupted file unexpectedly parsed as JSON");
+        let recovered = null;
+        try {
+          recovered = JSON.parse(reze.server.readFile(bak));
+        } catch (_e) {
+          recovered = null;
+        }
+        assert(recovered && recovered.hello === "backup", ".bak recovery read failed");
+
+        // --- temporary profiles via the Wave 1 profiles API ---
+        const profA = profiles.createOrLoadProfileById(PROF_A, "TestA");
+        const profB = profiles.createOrLoadProfileById(PROF_B, "TestB");
+        assert(profA && (profA.profileId === PROF_A || profA.id === PROF_A), "createOrLoadProfileById(slft_prof_a) failed");
+        assert(profB && (profB.profileId === PROF_B || profB.id === PROF_B), "createOrLoadProfileById(slft_prof_b) failed");
+        const gotA = profiles.getProfileById(PROF_A);
+        assert(gotA && (gotA.profileId === PROF_A || gotA.id === PROF_A), "getProfileById(slft_prof_a) failed");
+        assert(typeof profiles.isProfileLocked(PROF_A) === "boolean", "isProfileLocked did not return boolean");
+
+        // --- account auth bound to slft_prof_a ---
+        const stamp = String(Math.floor(reze.server.gameTime * 1000) % 1000000);
+        const u1 = `slft_a_${stamp}`;
+        const pw = "pw-123456";
+        const reg = profiles.registerProfileAccount(PROF_A, u1, pw);
+        assert(reg !== false && !(reg && reg.ok === false), `registerProfileAccount failed: ${JSON.stringify(reg)}`);
+        const bad = profiles.verifyAccountLogin(u1, "definitely-wrong-password");
+        assert(bad === false || (bad && bad.ok === false), "verifyAccountLogin accepted a wrong password");
+        const good = profiles.verifyAccountLogin(u1, pw);
+        assert(good && good !== false && !(good.ok === false), "verifyAccountLogin rejected the correct password");
+        const rs = profiles.resetPassword(u1, "pw-654321");
+        assert(rs === true || (rs && rs.ok !== false), "resetPassword failed");
+        const good2 = profiles.verifyAccountLogin(u1, "pw-654321");
+        assert(good2 && good2 !== false && !(good2.ok === false), "verifyAccountLogin after resetPassword failed");
+
+        // --- merge + leaderboard + full backup ---
+        const merged = profiles.mergeProfiles(PROF_A, PROF_B);
+        assert(merged !== false && !(merged && merged.ok === false), "mergeProfiles(slft_prof_a, slft_prof_b) failed");
+        const lb = profiles.getLeaderboard();
+        assert(Array.isArray(lb) || (lb && typeof lb === "object"), "getLeaderboard returned neither array nor object");
+        const bakAll = profiles.backupAllProfiles();
+        assert(bakAll !== false && !(bakAll && bakAll.ok === false), "backupAllProfiles failed");
+
+        // --- corrupt slft_prof_b.json on disk: .bak recovery + .corrupt.* quarantine ---
+        profFileB = findFileByName(`${PROF_B}.json`);
+        if (profFileB) {
+          const rootB = profFileB.slice(0, profFileB.lastIndexOf("/"));
+          const bakB = `${profFileB}.bak`;
+          profFileBOriginal = reze.server.readFile(profFileB);
+          assert(profFileBOriginal !== null, "could not read original slft_prof_b.json");
+
+          // Case 1: .bak sidecar present -> loadProfileFile must recover from it
+          assert(reze.server.writeFile(profFileB, "{ corrupted !!!") === true, "corrupt profile file write failed");
+          const loaded = profiles.loadProfileFile(PROF_B);
+          assert(
+            loaded && (loaded.profileId === PROF_B || loaded.ok !== false),
+            "loadProfileFile did not recover slft_prof_b from .bak after on-disk corruption"
+          );
+          assert(reze.server.writeFileAtomic(profFileB, profFileBOriginal) === true, "restore of slft_prof_b.json failed");
+
+          // Case 2: no .bak sidecar -> corrupt file must be quarantined as .corrupt.*
+          const hadBak = reze.server.fileExists(bakB);
+          if (hadBak) {
+            try {
+              reze.server.deleteFile(bakB);
+            } catch (_e) {}
+          }
+          assert(reze.server.writeFile(profFileB, "{ corrupted again !!!") === true, "second corrupt write failed");
+          profiles.loadProfileFile(PROF_B); // expected to fail/quarantine without .bak
+          let entriesB = [];
+          try {
+            entriesB = reze.server.listDir(rootB) || [];
+          } catch (_e) {}
+          const quarantine = entriesB.filter((e) => String(e).includes(".corrupt.") && String(e).includes(PROF_B));
+          assert(quarantine.length >= 1, `expected .corrupt.* quarantine for ${PROF_B}.json, dir listing: ${entriesB.join(",")}`);
+
+          // restore original content (+ .bak sidecar) and verify clean load
+          assert(reze.server.writeFileAtomic(profFileB, profFileBOriginal) === true, "final restore of slft_prof_b.json failed");
+          if (hadBak) {
+            try {
+              reze.server.writeFileAtomic(bakB, profFileBOriginal);
+            } catch (_e) {}
+          }
+          const loaded3 = profiles.loadProfileFile(PROF_B);
+          assert(loaded3 && (loaded3.profileId === PROF_B || loaded3.ok !== false), "loadProfileFile failed after restore");
+        }
+
+        return `sha256+atomic+bak-recovery+auth+merge+backup ok${profFileB ? " (+disk .bak/.corrupt quarantine)" : ""}`;
+      } finally {
+        try {
+          cleanQuarantineAndBackups();
+        } catch (_e) {}
+        try {
+          if (profFileB && profFileBOriginal !== null) reze.server.writeFileAtomic(profFileB, profFileBOriginal);
+        } catch (_e) {}
+        try {
+          if (profFileB) reze.server.deleteFile(`${profFileB}.bak`);
+        } catch (_e) {}
+        try {
+          reze.server.deleteFile(file);
+        } catch (_e) {}
+        try {
+          reze.server.deleteFile(bak);
+        } catch (_e) {}
+        try {
+          profiles.deleteProfileById(PROF_A);
+        } catch (_e) {}
+        try {
+          profiles.deleteProfileById(PROF_B);
+        } catch (_e) {}
+        try {
+          cleanQuarantineAndBackups();
+        } catch (_e) {}
+        try {
+          profiles.rebuildIndex();
+        } catch (_e) {}
+      }
+    })
+  );
+
+  record(
+    runSync("rpg_poe_tree_feats_modifiers_and_respec", () => {
+      // --- tree graph integrity (config or embedded fallback) ---
+      const humanTree = rpg.getTree("human");
+      const zombieTree = rpg.getTree("zombie");
+      assert(humanTree && Array.isArray(humanTree.nodes) && humanTree.nodes.length >= 50, `human tree nodes=${humanTree && humanTree.nodes ? humanTree.nodes.length : 0}`);
+      assert(zombieTree && Array.isArray(zombieTree.nodes) && zombieTree.nodes.length >= 50, `zombie tree nodes=${zombieTree && zombieTree.nodes ? zombieTree.nodes.length : 0}`);
+      assert(rpg.getFeatDefs().length >= 18, `expected >= 18 feat defs, got ${rpg.getFeatDefs().length}`);
+
+      for (const t of [humanTree, zombieTree]) {
+        for (const n of t.nodes) {
+          for (const e of n.edges || []) {
+            const m = t.byId.get(e);
+            assert(m, `edge ${n.id} -> ${e} has no target node`);
+            assert(m.edges.includes(n.id), `edge not symmetric: ${n.id} -> ${e} but ${e} !-> ${n.id}`);
+          }
+        }
+        // 100% BFS reachable from the hub
+        const visited = new Set([t.hubId]);
+        const queue = [t.hubId];
+        while (queue.length > 0) {
+          const cur = queue.shift();
+          const cn = t.byId.get(cur);
+          for (const e of (cn && cn.edges) || []) {
+            if (!visited.has(e)) {
+              visited.add(e);
+              queue.push(e);
+            }
+          }
+        }
+        assert(visited.size === t.nodes.length, `tree '${t.key}' not fully reachable from hub (${visited.size}/${t.nodes.length})`);
+      }
+
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot for rpg test");
+      const id = hb.id;
+      // bots get a dedicated temporary profile bound for the duration of this test
+      const tempProfile = profiles.createOrLoadProfileById("slft_rpg_bot", "BotRpg");
+      assert(
+        tempProfile && (tempProfile.profileId === "slft_rpg_bot" || tempProfile.id === "slft_rpg_bot"),
+        "createOrLoadProfileById(slft_rpg_bot) failed"
+      );
+      profiles.bindProfileForTest(id, "slft_rpg_bot");
+      const profile = profiles.getProfile(id);
+      assert(profile, "no profile bound for test bot");
+      const origBonusH = profile.rpg.bonusHumanSp;
+
+      // small helper: set the specific career field a feat tracks to just above its target
+      function setCareerForFeat(prof, feat) {
+        const c = prof.career;
+        const t = num2(feat.target, 1) + 1;
+        switch (feat.stat) {
+          case "escapes":
+            c.escapes = t;
+            break;
+          case "map_escape":
+            c.mapEscapes = c.mapEscapes || {};
+            c.mapEscapes[String(feat.map || "ze_selftest")] = t;
+            break;
+          case "boss_kills":
+            c.bossKills = t;
+            break;
+          case "boss_preset_kill":
+            c.bossKillsByPreset = c.bossKillsByPreset || {};
+            c.bossKillsByPreset[String(feat.preset || "gargantua")] = t;
+            break;
+          case "boss_damage":
+            c.bossDamage = t;
+            break;
+          case "laser_survivals":
+            c.laserSurvivals = t;
+            break;
+          case "materia_casts":
+            c.materiaCasts = t;
+            break;
+          case "kills":
+            c.kills = t;
+            break;
+          case "headshots":
+            c.headshots = t;
+            break;
+          case "total_damage":
+            c.totalDamage = t;
+            break;
+          case "infects":
+            c.infects = t;
+            break;
+          case "best_round_infects":
+            c.bestRoundInfects = t;
+            break;
+          default:
+            break;
+        }
+      }
+
+      try {
+        // --- snapshot shape (Milestone 2 web UI contract) ---
+        const snap = rpg.getRpgSnapshot(id);
+        assert(snap && snap.human && snap.zombie && Array.isArray(snap.feats) && snap.profile, "getRpgSnapshot shape broken");
+        assert(Array.isArray(snap.human.nodes) && snap.human.nodes.length >= 50, "snapshot human nodes missing");
+        assert(typeof snap.human.sp === "number" && Array.isArray(snap.human.allocated), "snapshot human sp/allocated broken");
+
+        // --- SP calculation: (level-1)*spPerLevel + bonus - spent (hub costs 0) ---
+        profile.economy.level = 12;
+        profile.rpg.humanAllocated = [humanTree.hubId];
+        const sp = rpg.getAvailableSp(profile, "human");
+        assert(sp === 11 + origBonusH, `SP mismatch at level 12: got ${sp}, expected ${11 + origBonusH}`);
+
+        // --- non-adjacent allocation blocked ---
+        const farNode = humanTree.nodes.find(
+          (n) => n.kind !== "hub" && !n.reqFeat && (n.reqLevel || 1) <= 12 && !(n.edges || []).includes(humanTree.hubId)
+        );
+        assert(farNode, "no non-adjacent low-level node found in human tree");
+        const blocked = rpg.canAllocateNode(profile, "human", farNode.id);
+        assert(blocked.ok === false && blocked.reason === "not_adjacent", `expected not_adjacent, got '${blocked.reason}'`);
+        const allocBlocked = rpg.allocateNode(id, "human", farNode.id);
+        assert(allocBlocked.ok === false, "allocateNode succeeded on a non-adjacent node");
+
+        // --- adjacent core node allocation allowed ---
+        const adjNode = humanTree.nodes.find((n) => n.kind !== "hub" && (n.edges || []).includes(humanTree.hubId));
+        assert(adjNode, "no hub-adjacent node found");
+        const allocRes = rpg.allocateNode(id, "human", adjNode.id);
+        assert(allocRes.ok === true, `adjacent allocation failed: ${allocRes.reason}`);
+        assert(profile.rpg.humanAllocated.includes(adjNode.id), "allocated node missing from humanAllocated");
+
+        // --- applyPlayerRpgStats adds "rpg_tree" modifiers on the live bot ---
+        classes.clearModifiers(id, "rpg_tree", false);
+        rpg.applyPlayerRpgStats(id);
+        const adjStats = adjNode.stats || {};
+        if (adjStats.damage_dealt) {
+          assert(classes.hasModifier(id, "damage_dealt", "rpg_tree"), 'missing "rpg_tree" damage_dealt modifier');
+        }
+        if (adjStats.speed) {
+          assert(classes.hasModifier(id, "speed", "rpg_tree"), 'missing "rpg_tree" speed modifier');
+        }
+        assert(
+          classes.hasModifier(id, "speed", "rpg_tree") ||
+            classes.hasModifier(id, "damage_dealt", "rpg_tree") ||
+            classes.hasModifier(id, "knockback_dealt", "rpg_tree") ||
+            classes.hasModifier(id, "max_health", "rpg_tree") ||
+            classes.hasModifier(id, "gravity", "rpg_tree"),
+          'no "rpg_tree" modifiers applied'
+        );
+
+        // --- feat-gated keystone: blocked before feat, feat gate lifts after career bump ---
+        profile.economy.level = 30; // satisfy reqLevel so the feat gate is what blocks
+        const keystone = humanTree.nodes.find((n) => n.kind === "keystone" && n.reqFeat) || humanTree.nodes.find((n) => n.reqFeat);
+        assert(keystone, "no feat-gated keystone in human tree");
+        const featDef = rpg.getFeatDefs().find((f) => f.id === keystone.reqFeat);
+        assert(featDef, `reqFeat '${keystone.reqFeat}' not present in feat defs`);
+        const kBlock = rpg.canAllocateNode(profile, "human", keystone.id);
+        assert(kBlock.ok === false && kBlock.reason === "feat_required", `expected feat_required, got '${kBlock.reason}'`);
+        assert(rpg.isFeatSatisfied(profile, featDef.id) === false, "feat should not be satisfied yet");
+
+        // meet the feat threshold directly in the matching career stat
+        setCareerForFeat(profile, featDef);
+        assert(rpg.isFeatSatisfied(profile, featDef.id) === true, "feat not satisfied after career bump");
+        const prog = rpg.getFeatProgress(profile, featDef.id);
+        assert(prog.unlocked === true && prog.current >= prog.target && prog.feat && prog.feat.id === featDef.id, "getFeatProgress shape broken");
+        const kAfter = rpg.canAllocateNode(profile, "human", keystone.id);
+        assert(kAfter.reason !== "feat_required", `feat gate still blocking after career bump: '${kAfter.reason}'`);
+
+        // --- evaluateFeats awards bonusSp permanently ---
+        const bonusBefore = profile.rpg.bonusHumanSp + profile.rpg.bonusZombieSp;
+        const unlocked = rpg.evaluateFeats(id);
+        assert(unlocked.some((u) => u.id === featDef.id), "evaluateFeats did not unlock the satisfied feat");
+        assert(profile.featsUnlocked.includes(featDef.id), "feat not recorded in featsUnlocked");
+        const bonusAfter = profile.rpg.bonusHumanSp + profile.rpg.bonusZombieSp;
+        const expectedGain = num2(featDef.bonusSp) * (featDef.tree === "both" ? 2 : 1);
+        assert(bonusAfter >= bonusBefore + expectedGain, `bonusSp not awarded (${bonusBefore} -> ${bonusAfter}, expected +${expectedGain})`);
+
+        // --- computeTreeBonuses caps against rpg caps ---
+        const cfgCaps = rpg.getRpgConfig().caps;
+        const synth = JSON.parse(JSON.stringify(profile));
+        synth.rpg.humanAllocated = humanTree.nodes
+          .filter((n) => n.stats && (n.stats.dmg_mult || n.stats.damage_dealt))
+          .map((n) => n.id);
+        assert(synth.rpg.humanAllocated.length > 0, "no dmg_mult/damage_dealt nodes found for cap test");
+        const savedCap = cfgCaps.human_dmg_max;
+        cfgCaps.human_dmg_max = 0.1;
+        const capped = rpg.computeTreeBonuses(synth, "human");
+        cfgCaps.human_dmg_max = savedCap;
+        assert(
+          Math.abs((capped.stats.damage_dealt || 0) - 0.1) < 1e-9,
+          `damage_dealt not capped at 0.1 (got ${capped.stats.damage_dealt})`
+        );
+        assert(capped.perks instanceof Set || Array.isArray(capped.perks), "computeTreeBonuses perks missing");
+
+        // --- mid-round respec/refund gate ---
+        const rs = rpg.canRespecNow(id);
+        if (core.getState() === core.State.ACTIVE && hb.alive) {
+          assert(rs.ok === false, "canRespecNow should block mid-round for an alive player");
+          const liveRefund = rpg.refundNode(id, "human", adjNode.id);
+          assert(liveRefund.ok === false, "live refundNode allowed mid-round");
+        }
+
+        // --- BFS connectivity: bridge node cannot be refunded while children depend on it ---
+        const off = JSON.parse(JSON.stringify(profile)); // profileOverride = offline, bypasses respec gate/AP
+        const childNode = humanTree.nodes.find(
+          (n) =>
+            n.id !== humanTree.hubId &&
+            (n.edges || []).includes(adjNode.id) &&
+            !(n.edges || []).includes(humanTree.hubId)
+        );
+        assert(childNode, "no non-hub-adjacent child node found for the adjacency chain");
+        off.rpg.humanAllocated = [humanTree.hubId, adjNode.id, childNode.id];
+        const bridgeCheck = rpg.canRefundNode(off, "human", adjNode.id);
+        assert(bridgeCheck.ok === false && bridgeCheck.reason === "would_disconnect", `bridge refund should be blocked, got '${bridgeCheck.reason}'`);
+        const leafCheck = rpg.canRefundNode(off, "human", childNode.id);
+        assert(leafCheck.ok === true, `leaf refund should be allowed, got '${leafCheck.reason}'`);
+        const hubCheck = rpg.canRefundNode(off, "human", humanTree.hubId);
+        assert(hubCheck.ok === false && hubCheck.reason === "hub_locked", "hub refund must be blocked");
+        const leafRefund = rpg.refundNode(id, "human", childNode.id, off);
+        assert(leafRefund.ok === true, `offline leaf refund failed: ${leafRefund.reason}`);
+        assert(!off.rpg.humanAllocated.includes(childNode.id), "leaf still allocated after refund");
+
+        // --- respecTree resets to hub only ---
+        off.rpg.humanAllocated = [humanTree.hubId, adjNode.id, childNode.id];
+        const respecRes = rpg.respecTree(id, "human", off);
+        assert(respecRes.ok === true, `offline respecTree failed: ${respecRes.reason}`);
+        assert(
+          off.rpg.humanAllocated.length === 1 && off.rpg.humanAllocated[0] === humanTree.hubId,
+          "respecTree did not reset the tree to the hub"
+        );
+
+        return `nodes=${humanTree.nodes.length}/${zombieTree.nodes.length} sp=${rpg.getAvailableSp(profile, "human")} feat=${featDef.id} bridge=blocked respec=ok`;
+      } finally {
+        // --- cleanup: remove test modifiers, unbind + delete the temporary profile ---
+        try {
+          classes.clearModifiers(id, "rpg_tree", false);
+          classes.clearModifiers(id, "rpg_adrenaline", false);
+          classes.clearModifiers(id, "rpg_blood_rush", false);
+        } catch (_e) {}
+        try {
+          if (typeof profiles.bindProfileForTest === "function") profiles.bindProfileForTest(id, null);
+        } catch (_e) {}
+        try {
+          rpg.applyPlayerRpgStats(id);
+        } catch (_e) {}
+        try {
+          profiles.deleteProfileById("slft_rpg_bot");
+        } catch (_e) {}
+        try {
+          profiles.rebuildIndex();
+        } catch (_e) {}
       }
     })
   );

@@ -1031,10 +1031,25 @@ export function damageBoss(entId, attackerId, rawDamage) {
     return boss.curHp;
   }
 
-  boss.curHp -= dmg;
+  const bPre = core.emit("boss_damage_pre", {
+    entId,
+    presetKey: boss.presetKey,
+    attackerId,
+    damage: dmg,
+    cancelled: false,
+    cancel() {
+      this.cancelled = true;
+    },
+  });
+  if (bPre && bPre.cancelled) return boss.curHp;
+  const finalDmg = Math.max(0, bPre ? Number(bPre.damage) : dmg);
+  if (!(finalDmg > 0)) return boss.curHp;
+
+  boss.curHp -= finalDmg;
   if (attackerId >= 1 && core.isHuman(attackerId)) {
-    boss.damageByPlayer.set(attackerId, (boss.damageByPlayer.get(attackerId) || 0) + dmg);
+    boss.damageByPlayer.set(attackerId, (boss.damageByPlayer.get(attackerId) || 0) + finalDmg);
   }
+  core.emit("boss_damage_post", { entId, presetKey: boss.presetKey, attackerId, damage: finalDmg });
 
   const ent = reze.entities.byId(entId);
   const hitPos = ent && ent.valid ? ent.origin : boss.origin;
@@ -1060,6 +1075,13 @@ export function damageBoss(entId, attackerId, rawDamage) {
 export function killBoss(boss, killerId) {
   if (!boss || boss.state === "dying") return;
   boss.state = "dying";
+  core.emit("boss_defeated_participants", {
+    entId: boss.entId,
+    zoneId: boss.zoneId,
+    presetKey: boss.presetKey,
+    killerId: killerId || 0,
+    participants: Array.from(boss.damageByPlayer.keys()),
+  });
   abilities.cleanupBossAbilities(boss.entId);
   objectives.onBossDefeatedObjectives(boss, killerId);
 

@@ -659,6 +659,20 @@ declare module "reze" {
     readFile(relPath: string): string | null;
     /** Writes are restricted to `addons/reze/data/` under the cstrike dir; paths escaping it are rejected. */
     writeFile(relPath: string, content: string): boolean;
+    /**
+     * Atomic write restricted to `addons/reze/data/`: writes to a `.tmp` file, fsyncs, then renames
+     * over the target. When `keepBackup` is true (default) an existing non-empty target is first
+     * copied to `<file>.bak`.
+     */
+    writeFileAtomic(relPath: string, content: string, keepBackup?: boolean): boolean;
+    /** Lists entries of a directory inside `addons/reze/data/` (or the data dir itself), sorted ascending; missing dirs yield `[]`. */
+    listDir(relPath: string): string[];
+    /** Deletes a file inside `addons/reze/data/`; returns false for missing paths and directories. */
+    deleteFile(relPath: string): boolean;
+    /** Lowercase hex SHA-256 of `text`. */
+    sha256(text: string): string;
+    /** Salted iterated SHA-256 password hash (iterations clamped to [1, 20000], default 2000), lowercase hex. */
+    hashPassword(password: string, salt: string, iterations?: number): string;
     fileExists(relPath: string): boolean;
     vmStats(): VmStats;
   };
