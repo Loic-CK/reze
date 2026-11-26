@@ -29,7 +29,10 @@ ALLOWED_EXTENSIONS = frozenset({
 })
 
 # Self-contained RPG web UI (PoE-style skill tree SPA) served at /rpg.
-web_html_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "rpg_tree.html")
+_WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+web_html_path = os.path.join(_WEB_DIR, "rpg_tree.html")
+web_css_path = os.path.join(_WEB_DIR, "rpg_tree.css")
+web_js_path = os.path.join(_WEB_DIR, "rpg_tree.js")
 
 # RPG web sessions are minted by the game server as 24-64 lowercase hex chars.
 TOKEN_RE = re.compile(r"^[0-9a-f]{24,64}$")
@@ -209,8 +212,15 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
 
     def _handle_rpg_page(self):
         try:
-            with open(web_html_path, "rb") as fh:
-                body = fh.read()
+            with open(web_html_path, "r", encoding="utf-8") as fh:
+                html = fh.read()
+            if "/* __INLINE_CSS__ */" in html and os.path.isfile(web_css_path):
+                with open(web_css_path, "r", encoding="utf-8") as fh:
+                    html = html.replace("/* __INLINE_CSS__ */", fh.read(), 1)
+            if "/* __INLINE_JS__ */" in html and os.path.isfile(web_js_path):
+                with open(web_js_path, "r", encoding="utf-8") as fh:
+                    html = html.replace("/* __INLINE_JS__ */", fh.read(), 1)
+            body = html.encode("utf-8")
         except OSError:
             self._send_empty(404, b"404 Not Found\n")
             return

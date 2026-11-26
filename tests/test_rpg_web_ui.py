@@ -14,6 +14,7 @@ a temporary fake cstrike/ directory and exercises:
 import http.client
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -328,6 +329,48 @@ class FastDLWebUITest(unittest.TestCase):
         self.assertEqual(fastdl._rpg_bridge_dir("/x/cstrike"),
                          os.path.join("/x/cstrike", "addons", "reze", "data", "rpg_bridge"))
         self.assertEqual(self.server.rpg_rpc_timeout, 2.5)
+
+    def test_rpg_page_ui_ux_and_js_syntax(self):
+        status, _headers, raw = self.request("GET", "/rpg?t=test")
+        self.assertEqual(status, 200)
+        html = raw.decode("utf-8")
+        # CSS & JS placeholders must be inlined at serve time
+        self.assertNotIn("/* __INLINE_CSS__ */", html)
+        self.assertNotIn("/* __INLINE_JS__ */", html)
+
+        # Every stat key configured in configs/reze/rpg.json should have metadata in STAT_META
+        with open(os.path.join(REPO_ROOT, "configs", "reze", "rpg.json"), "r", encoding="utf-8") as fh:
+            rpg_cfg = json.load(fh)
+        stat_keys = set()
+        for tree_key in ("human", "zombie"):
+            for node in rpg_cfg.get("trees", {}).get(tree_key, []):
+                stat_keys.update(node.get("stats", {}).keys())
+        self.assertGreater(len(stat_keys), 0)
+        for skey in sorted(stat_keys):
+            self.assertIn(skey, html, f"missing stat key {skey!r} in rpg_tree UI")
+
+        # UI/UX features & snapshot wiring fixes present
+        for marker in (
+            "nextLevelXp",
+            "accountLocked",
+            "fullCostAp",
+            "bosses",
+            "glow-gold",
+            "tree-tooltip",
+            "tree-search",
+            "canvas-legend",
+            "lbl-toggle",
+        ):
+            self.assertIn(marker, html, marker)
+
+        # Strict XSS-safe DOM builders (zero innerHTML) & valid JS syntax
+        js_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.js")
+        with open(js_path, "r", encoding="utf-8") as fh:
+            js_src = fh.read()
+        self.assertNotIn(".innerHTML", js_src)
+        self.assertNotIn("innerHTML", js_src)
+        chk = subprocess.run(["node", "--check", js_path], capture_output=True, text=True)
+        self.assertEqual(chk.returncode, 0, chk.stderr)
 
 
 if __name__ == "__main__":
