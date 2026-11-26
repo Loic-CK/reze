@@ -2218,8 +2218,16 @@ function runStandaloneSuite() {
           ? { x: zEnt0.velocity.x, y: zEnt0.velocity.y, z: zEnt0.velocity.z }
           : null;
       try {
+        // Materia is carried as a second pistol — make sure the loadout sidearm is present first
+        if (!hb.hasItem("weapon_deagle")) {
+          hb.giveItem("weapon_deagle", reze.GiveType.Append);
+        }
         // --- wall: solid barrier spawns and puts the materia on cooldown ---
         materia.giveMateriaToPlayer(hb.id, "wall", { force: true });
+        assert(
+          hb.hasItem("weapon_p228") && hb.hasItem("weapon_deagle"),
+          `expected hb to carry both weapon_p228 and weapon_deagle after giveMateriaToPlayer (p228=${hb.hasItem("weapon_p228")}, deagle=${hb.hasItem("weapon_deagle")})`
+        );
         const wallRes = materia.castPlayerMateria(hb.id);
         assert(wallRes && wallRes.ok === true, `wall cast failed: ${JSON.stringify(wallRes)}`);
         const wallCount = materia.getActiveWallCount();
@@ -2250,9 +2258,14 @@ function runStandaloneSuite() {
         assert(healRes && healRes.ok === true, `heal cast failed: ${JSON.stringify(healRes)}`);
         assert(hb.health > 50, `hb.health=${hb.health} not > 50 after heal cast`);
 
-        // --- drop: removes the player's materia ---
+        // --- drop: removes the player's materia (and the Materia pistol), leaves a world instance ---
         assert(materia.dropPlayerMateria(hb.id) === true, "dropPlayerMateria returned false");
         assert(materia.getPlayerMateria(hb.id) === null, "getPlayerMateria not null after dropPlayerMateria");
+        assert(!hb.hasItem("weapon_p228"), "hb still has weapon_p228 after dropPlayerMateria");
+        assert(
+          materia.getActiveMateriaInstances().some((i) => i.state === "world"),
+          "no world materia instance after dropPlayerMateria"
+        );
 
         // --- round clear: all walls are removed ---
         materia.clearRoundMateria();

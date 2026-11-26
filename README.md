@@ -41,6 +41,7 @@ A Zombie Escape engine for **ReHLDS CS 1.6** servers. Runs from one Metamod-R pl
 ## Commands
 
 - **Players:** `M` (Main Menu), `/class`, `/shop`, `/guns`, `/hide`, `/unstuck`, `/hud`, `/speed`, `/vl`, `/ping`, `/use`, `/dropmateria`, `/entwatch`, `/credits`, `/xp`
+- **Materia:** carried as a second pistol — `2` + Left-Click (or `E`) to cast, `G` to throw
 - **Admins:** `/zeadmin`, `/bossedit`, `/laseredit`, `/materiaedit` · **Console/RCON:** `reze_reload`, `reze_js_reload`, `reze_status`, `reze_escalation`
 
 ## Docs

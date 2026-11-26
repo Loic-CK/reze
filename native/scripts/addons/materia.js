@@ -4,8 +4,11 @@
  * FF7-style Materia crystals placed on the map as Zone Studio pickups
  * (adapter `"materia"`, storage namespace `materia_zones`). During ACTIVE
  * rounds, world crystals can be picked up by walking over them (or pressing
- * E) within `pickupRadius`; the carrier casts the effect with /use (or
- * `reze_materia`) and can drop it with /dropmateria (or `reze_materia_drop`).
+ * E) within `pickupRadius`; the carrier holds the Materia as a dedicated
+ * second pistol (`weapon_p228`, Slot 2) alongside the chosen secondary,
+ * casts the effect with Left-Click / Right-Click / E (`/use`, `reze_materia`)
+ * and throws it forward with G (`drop`) as a glowing weaponbox, or drops it
+ * with /dropmateria (or `reze_materia_drop`).
  *
  * - Zone schema: `{ id, label, materiaType, team, origin, pickupRadius,
  *   radius, cooldown, duration, maxUses, dropOnDeath, enabled }` — two-point
@@ -19,7 +22,8 @@
  * Commands:
  *   chat:     /use !use /cast !cast | /dropmateria !dropmateria |
  *             /entwatch !entwatch /ew !ew | /materia [edit|status|give|spawn|clear]
- *   client:   reze_materia | reze_materia_drop | reze_entwatch
+ *   client:   reze_materia | reze_materia_drop | reze_entwatch |
+ *             drop (G, while the Materia pistol is the active weapon)
  *   server:   reze_materia_give <player|#id> <type> | reze_materia_spawn <type> [x y z]
  *             | reze_materia_clear | reze_materia_status
  */
@@ -48,6 +52,10 @@ export { MATERIA_TYPES, MATERIA_PRESETS, getActiveWallCount, getActiveEffectCoun
 // ============================================================================
 
 const IN_USE = 32; // E key
+const IN_ATTACK = 1; // Left-Click
+const IN_ATTACK2 = 2048; // Right-Click
+const MATERIA_WEAPON_CLASS = "weapon_p228"; // dedicated Slot 2 materia pistol
+const MATERIA_WEAPON_ID = 1; // CSW_P228
 const RADAR_SLOT_BASE = 15; // CT hostage slots 15..20 ONLY (1..14 = radar_pings.js)
 const RADAR_SLOT_COUNT = 6; // -> slots 15..20
 const DROPPER_GRACE_SEC = 2.0;
@@ -75,6 +83,8 @@ let activeInstances = []; // live materia instances (world + carried)
 let nextInstanceId = 1;
 const playerMateria = new Map(); // playerId -> instanceId
 const lastButtons = new Map(); // playerId -> buttons bitmask (rising-edge E)
+const prevAttackHeld = new Set(); // playerId currently holding IN_ATTACK|IN_ATTACK2 (rising-edge cast)
+const grantingWeapon = new Set(); // playerId inside grantMateriaPistol (can_have_player_item bypass)
 const lastEntityUseAt = new Map(); // playerId -> gameTime of last entity_use
 const entWatchPrefs = new Map(); // playerId -> boolean (default true)
 
@@ -490,8 +500,10 @@ function makeInstance(zone, overrides = {}) {
     duration: zone.duration ?? preset.duration,
     maxUses: zone.maxUses ?? preset.maxUses,
     usesLeft: zone.maxUses ?? preset.maxUses,
-    state: "world", // "world" | "carried"
-    carrierId: 0,
+    state: "world", // "world" | "player"
+    ownerId: 0,
+    boxEntId: 0, // weaponbox entity id while dropped/thrown in the world
+    weaponEntId: 0, // inventory weapon entity id of the carrier's materia pistol
     dropperId: 0,
     droppedAt: 0,
     lastCastAt: -1000,
@@ -502,10 +514,12 @@ function makeInstance(zone, overrides = {}) {
 }
 
 function removeInstance(inst) {
+  if (inst) removeBoxEntity(inst);
   const idx = activeInstances.indexOf(inst);
   if (idx >= 0) activeInstances.splice(idx, 1);
-  if (inst && inst.carrierId >= 1 && playerMateria.get(inst.carrierId) === inst.id) {
-    playerMateria.delete(inst.carrierId);
+  if (inst && inst.ownerId >= 1) {
+    if (playerMateria.get(inst.ownerId) === inst.id) playerMateria.delete(inst.ownerId);
+    prevAttackHeld.delete(inst.ownerId);
   }
 }
 
@@ -589,10 +603,18 @@ export function spawnRoundMateria() {
  * freezes).
  */
 export function clearRoundMateria() {
+  for (const inst of activeInstances) removeBoxEntity(inst);
   activeInstances = [];
   playerMateria.clear();
+  grantingWeapon.clear();
+  prevAttackHeld.clear();
+  lastButtons.clear();
+  lastEntityUseAt.clear();
   for (const p of reze.players.all()) {
-    if (!p.connected || p.bot || p.hltv) continue;
+    if (!p.connected) continue;
+    // no connected player keeps an empty weapon_p228 after a clear
+    stripMateriaPistol(p);
+    if (p.bot || p.hltv) continue;
     for (let idx = 0; idx < RADAR_SLOT_COUNT; idx++) {
       try {
         reze.radar.hostageKill(p.id, RADAR_SLOT_BASE + idx);
@@ -631,26 +653,81 @@ function canPickupTeam(playerId, inst) {
   return false;
 }
 
-function attachInstanceToPlayer(playerId, inst) {
-  const p = reze.players.byId(playerId);
-  inst.state = "carried";
-  inst.carrierId = playerId;
+/**
+ * Removes the dropped/thrown weaponbox entity of a world instance (if any)
+ * and clears `inst.boxEntId`.
+ */
+function removeBoxEntity(inst) {
+  if (inst && inst.boxEntId > 0) {
+    const boxEnt = reze.entities.byId(inst.boxEntId);
+    if (boxEnt && boxEnt.valid) {
+      try {
+        boxEnt.remove();
+      } catch (_err) {
+        // ignore
+      }
+    }
+    inst.boxEntId = 0;
+  }
+}
+
+/**
+ * Grants the dedicated materia pistol (`weapon_p228`, Slot 2) with an empty
+ * clip and 0 backpack ammo. `grantingWeapon` lets `can_have_player_item`
+ * accept the engine-granted item. Returns the weapon entity id (> 0) or 0.
+ */
+function grantMateriaPistol(p) {
+  if (!p || !p.alive || !core.isHuman(p.id)) return 0;
+  if (p.hasItem(MATERIA_WEAPON_CLASS)) {
+    p.setBpAmmo(MATERIA_WEAPON_ID, 0);
+    return 0;
+  }
+  grantingWeapon.add(p.id);
+  try {
+    const wepEnt = p.giveItem(MATERIA_WEAPON_CLASS, reze.GiveType.Append);
+    if (wepEnt > 0) reze.entities.setWeaponClip(wepEnt, 0);
+    p.setBpAmmo(MATERIA_WEAPON_ID, 0);
+    return wepEnt;
+  } finally {
+    grantingWeapon.delete(p.id);
+  }
+}
+
+/** Removes the materia pistol from a player who should no longer hold it. */
+function stripMateriaPistol(p) {
+  if (p && p.hasItem && p.hasItem(MATERIA_WEAPON_CLASS)) {
+    try {
+      p.removeItem(MATERIA_WEAPON_CLASS);
+    } catch (_err) {
+      // ignore
+    }
+  }
+}
+
+function attachInstanceToPlayer(inst, p) {
+  if (!inst || !p) return;
+  removeBoxEntity(inst); // world weaponbox/orb is consumed once carried
+  inst.state = "player";
+  inst.ownerId = p.id;
   inst.dropperId = 0;
   inst.droppedAt = 0;
-  if (p) inst.origin = { x: p.origin.x, y: p.origin.y, z: p.origin.z + 16 };
-  playerMateria.set(playerId, inst.id);
-  if (p && p.connected) {
+  inst.origin = { x: p.origin.x, y: p.origin.y, z: p.origin.z + 16 };
+  playerMateria.set(p.id, inst.id);
+  const wepEnt = grantMateriaPistol(p);
+  inst.weaponEntId = wepEnt || 0;
+  if (p.connected) {
     try {
       p.setRendering(RENDER_FX_GLOWSHELL, inst.color, RENDER_NORMAL, 24);
     } catch (_err) {
       // ignore
     }
     if (typeof reze.sound.emit === "function") {
-      reze.sound.emit(playerId, 0, 3, SND_PICKUP, 1.0, 0.8, 0, 100);
+      reze.sound.emit(p.id, 0, 3, SND_PICKUP, 1.0, 0.8, 0, 100);
     }
     if (!p.bot && !p.hltv) {
       p.chat(
-        `^4[ReZE]^1 You picked up ^3${inst.label} Materia^1 [${inst.code}] — ^3/use^1 to cast, ^3/dropmateria^1 to drop.`
+        `^4[ReZE]^1 You picked up ^3${inst.label} Materia^1 [${inst.code}] — held in ^3Slot 2^1 (weapon_p228). ` +
+          `^3Left-Click / E^1 to cast, ^3G^1 to throw.`
       );
     }
   }
@@ -689,11 +766,11 @@ export function giveMateriaToPlayer(playerId, materiaType, opts = {}) {
 
   const inst = makeInstance(zone, {
     team: opts.team || zone.team || preset.team,
-    state: "carried",
-    carrierId: playerId,
+    state: "player",
+    ownerId: playerId,
   });
   activeInstances.push(inst);
-  attachInstanceToPlayer(playerId, inst);
+  attachInstanceToPlayer(inst, p);
   return inst;
 }
 
@@ -742,22 +819,64 @@ export function castPlayerMateria(playerId, originOverride = null) {
 }
 
 /**
- * Drops the player's held materia back into the world at their feet with a
- * +2s dropper grace (the dropper cannot re-pick it instantly). Clears the
- * carrier's cooldown bar and announces the drop. Returns true on success.
+ * Drops the player's held materia back into the world with a +2s dropper
+ * grace (the dropper cannot re-pick it instantly). An alive carrier holding
+ * the materia pistol throws/drops it as a glowing `weaponbox` (weapon_p228);
+ * otherwise (dead/infected/disconnected) any leftover pistol is stripped and
+ * a plain world orb is left at the drop origin so the Materia stays
+ * recoverable. `opts.thrown === true` marks a G-key throw in the broadcast.
+ * Clears the carrier's cooldown bar and announces the drop.
+ * Returns true on success.
  */
 export function dropPlayerMateria(playerId, opts = {}) {
   const p = reze.players.byId(playerId);
   const inst = getPlayerMateria(playerId);
   if (!p || !inst) return false;
   const now = reze.server.gameTime;
+  const thrown = opts.thrown === true;
 
   inst.state = "world";
-  inst.carrierId = 0;
+  inst.ownerId = 0;
+  inst.weaponEntId = 0;
   inst.dropperId = playerId;
   inst.droppedAt = now;
-  inst.origin = { x: p.origin.x, y: p.origin.y, z: p.origin.z + 8 };
   playerMateria.delete(playerId);
+  prevAttackHeld.delete(playerId);
+
+  let boxId = 0;
+  if (p.alive && p.hasItem(MATERIA_WEAPON_CLASS)) {
+    try {
+      boxId = p.dropItem(MATERIA_WEAPON_CLASS);
+    } catch (_err) {
+      boxId = 0;
+    }
+  }
+  if (boxId > 0) {
+    inst.boxEntId = boxId;
+    const boxEnt = reze.entities.byId(boxId);
+    if (boxEnt && boxEnt.valid) {
+      try {
+        boxEnt.setRendering(RENDER_FX_GLOWSHELL, inst.color, RENDER_NORMAL, 20);
+      } catch (_err) {
+        // ignore
+      }
+      inst.origin = { x: boxEnt.origin.x, y: boxEnt.origin.y, z: boxEnt.origin.z };
+    } else {
+      inst.origin = { x: p.origin.x, y: p.origin.y, z: p.origin.z + 8 };
+    }
+    if (sprPickupBeam > 0 && typeof reze.fx.beamFollow === "function") {
+      try {
+        reze.fx.beamFollow(boxId, sprPickupBeam, 8, 5, inst.color, 200);
+      } catch (_err) {
+        // ignore
+      }
+    }
+  } else {
+    stripMateriaPistol(p);
+    const o = toVec3(opts.origin) || { x: p.origin.x, y: p.origin.y, z: p.origin.z + 8 };
+    inst.boxEntId = 0;
+    inst.origin = { x: o.x, y: o.y, z: o.z };
+  }
 
   try {
     p.barTime2(0);
@@ -771,7 +890,9 @@ export function dropPlayerMateria(playerId, opts = {}) {
   }
   reze.hud.chat(
     0,
-    `^4[ReZE]^1 ^3${p.name}^1 dropped ^3${inst.label} Materia^1 [${inst.code}] — walk over it or press ^3E^1 to pick up.`
+    thrown
+      ? `^4[ReZE]^1 ^3${p.name}^1 threw ^3${inst.label} Materia^1 [${inst.code}] — walk over it or press ^3E^1 to pick up.`
+      : `^4[ReZE]^1 ^3${p.name}^1 dropped ^3${inst.label} Materia^1 [${inst.code}] — walk over it or press ^3E^1 to pick up.`
   );
   return true;
 }
@@ -799,9 +920,9 @@ export function formatEntWatchLines(now = reze.server.gameTime) {
   const lines = [];
   for (const inst of activeInstances) {
     const code = inst.code || (presetOf(inst.materiaType) || { code: "???" }).code;
-    if (inst.state === "carried" && inst.carrierId >= 1) {
-      const cp = reze.players.byId(inst.carrierId);
-      const name = cp && cp.connected && cp.name ? cp.name : `Player #${inst.carrierId}`;
+    if (inst.state === "player" && inst.ownerId >= 1) {
+      const cp = reze.players.byId(inst.ownerId);
+      const name = cp && cp.connected && cp.name ? cp.name : `Player #${inst.ownerId}`;
       let tag;
       if (inst.maxUses > 0 && inst.usesLeft <= 0) {
         tag = "[EMPTY]";
@@ -818,7 +939,7 @@ export function formatEntWatchLines(now = reze.server.gameTime) {
 }
 
 // ============================================================================
-// Pickup / Activation (tick_10hz + entity_use)
+// Pickup / Activation (tick_10hz + entity_use + entity_touch)
 // ============================================================================
 
 function nearestWorldInstance(p) {
@@ -871,6 +992,19 @@ function onTick10Hz(now) {
 
   drawPickupCrystals(now);
 
+  // Sync dropped/thrown weaponboxes with their world instances; if a box
+  // entity vanished unexpectedly, fall back to the drawn world orb at
+  // inst.origin so the Materia never becomes invisible.
+  for (const inst of activeInstances) {
+    if (inst.state !== "world" || inst.boxEntId <= 0) continue;
+    const boxEnt = reze.entities.byId(inst.boxEntId);
+    if (boxEnt && boxEnt.valid) {
+      inst.origin = { x: boxEnt.origin.x, y: boxEnt.origin.y, z: boxEnt.origin.z };
+    } else {
+      inst.boxEntId = 0;
+    }
+  }
+
   const active = core.getState() === core.State.ACTIVE;
   const useKey = Boolean(cfg.get("materia.use_key_activate", true));
 
@@ -882,7 +1016,7 @@ function onTick10Hz(now) {
       if (!getPlayerMateria(id)) {
         const inst = nearestWorldInstance(p);
         if (inst && canPickup(id, inst, now)) {
-          attachInstanceToPlayer(id, inst);
+          attachInstanceToPlayer(inst, p);
         }
       }
       // Rising-edge E key (IN_USE): manual pickup, gated by the entity_use
@@ -898,11 +1032,22 @@ function onTick10Hz(now) {
           } else {
             const inst = nearestWorldInstance(p);
             if (inst && canPickup(id, inst, now)) {
-              attachInstanceToPlayer(id, inst);
+              attachInstanceToPlayer(inst, p);
             }
           }
         }
       }
+    }
+    // Materia pistol active: Left-Click / Right-Click cast on rising edge
+    const heldInst = getPlayerMateria(id);
+    if (heldInst && p.activeWeaponId === MATERIA_WEAPON_ID) {
+      p.nextAttack = 0.5;
+      const atk = (p.buttons & (IN_ATTACK | IN_ATTACK2)) !== 0;
+      if (atk && !prevAttackHeld.has(id)) castPlayerMateria(id);
+      if (atk) prevAttackHeld.add(id);
+      else prevAttackHeld.delete(id);
+    } else {
+      prevAttackHeld.delete(id);
     }
     lastButtons.set(id, p.buttons);
   }
@@ -957,9 +1102,9 @@ function onTick1Hz(now) {
 
   // READY notification: whisper to carriers whose cooldown just elapsed
   for (const inst of activeInstances) {
-    if (inst.state !== "carried" || inst.carrierId < 1) continue;
+    if (inst.state !== "player" || inst.ownerId < 1) continue;
     if (inst.maxUses > 0 && inst.usesLeft <= 0) continue;
-    const cp = reze.players.byId(inst.carrierId);
+    const cp = reze.players.byId(inst.ownerId);
     if (!cp || !cp.connected || !cp.alive || cp.bot || cp.hltv) continue;
     const cdLeft = inst.cooldown - (now - inst.lastCastAt);
     if (cdLeft <= 0 && now - inst.lastCastAt > 0 && now - inst.lastCastAt < 1.5) {
@@ -987,6 +1132,9 @@ function onPlayerKilledPost(ev) {
       if (inst.dropOnDeath) dropPlayerMateria(victim);
       else removeInstance(inst);
     }
+    // a dead player never retains an empty weapon_p228
+    const vp = reze.players.byId(victim);
+    if (vp) stripMateriaPistol(vp);
     try {
       clearPlayerEffectState(victim);
     } catch (err) {
@@ -1005,6 +1153,9 @@ function onInfectPost(ev) {
     if (inst.team === "human" || inst.team === "any") dropPlayerMateria(victim);
     else removeInstance(inst);
   }
+  // a freshly infected player never retains an empty weapon_p228
+  const vp = reze.players.byId(victim);
+  if (vp) stripMateriaPistol(vp);
   try {
     clearPlayerEffectState(victim);
   } catch (err) {
@@ -1018,6 +1169,8 @@ function onPlayerDisconnect(ev) {
   if (id < 1) return;
   const inst = getPlayerMateria(id);
   if (inst) removeInstance(inst);
+  const p = reze.players.byId(id);
+  if (p) stripMateriaPistol(p);
   try {
     clearPlayerEffectState(id);
   } catch (_err) {
@@ -1025,6 +1178,8 @@ function onPlayerDisconnect(ev) {
   }
   lastButtons.delete(id);
   lastEntityUseAt.delete(id);
+  prevAttackHeld.delete(id);
+  grantingWeapon.delete(id);
 }
 
 // ============================================================================
@@ -1160,6 +1315,15 @@ function onClientCommand(ev) {
   }
 
   switch (cmd) {
+    case "drop": {
+      // G key while the materia pistol is the active weapon: throw it forward
+      if (!p.alive || !core.isHuman(p.id)) return;
+      if (p.activeWeaponId !== MATERIA_WEAPON_ID) return;
+      if (getPlayerMateria(p.id) === null) return;
+      ev.cancel();
+      if (!p.bot && !p.hltv) dropPlayerMateria(p.id, { thrown: true });
+      return;
+    }
     case "reze_materia": {
       ev.cancel();
       if (!p.bot && !p.hltv) castPlayerMateria(p.id);
@@ -1290,6 +1454,55 @@ export function initMateria() {
 
   reze.on("player_disconnect", onPlayerDisconnect);
   reze.on("entity_use", onEntityUse);
+
+  // The materia pistol is granted through can_have_player_item only while we
+  // are giving it (grantingWeapon) or to a materia carrier missing it.
+  reze.on("can_have_player_item", (ev) => {
+    if (!ev || ev.itemId !== MATERIA_WEAPON_ID) return;
+    ev.canHave = Boolean(
+      ev.player &&
+        core.isHuman(ev.player.id) &&
+        (grantingWeapon.has(ev.player.id) ||
+          (getPlayerMateria(ev.player.id) !== null && !ev.player.hasItem(MATERIA_WEAPON_CLASS)))
+    );
+    ev.cancel();
+  });
+
+  // Deploying the materia pistol: keep it unloaded and show cast controls.
+  reze.on("weapon_deploy", (ev) => {
+    if (!ev || ev.weaponId !== MATERIA_WEAPON_ID || !ev.player) return;
+    const p = ev.player;
+    if (ev.weaponEnt > 0) reze.entities.setWeaponClip(ev.weaponEnt, 0);
+    else if (p.activeWeaponEnt > 0) reze.entities.setWeaponClip(p.activeWeaponEnt, 0);
+    p.setBpAmmo(MATERIA_WEAPON_ID, 0);
+    p.nextAttack = 0.6;
+    const inst = getPlayerMateria(p.id);
+    if (inst) {
+      const cdLeft = inst.cooldown - (reze.server.gameTime - inst.lastCastAt);
+      const status =
+        inst.maxUses > 0 && inst.usesLeft <= 0 ? "EMPTY" : cdLeft > 0 ? `${Math.ceil(cdLeft)}s cooldown` : "READY";
+      p.centerText(`^3${inst.label} Materia^1 [${inst.code}] — ${status}\nLeft-Click / E: Cast | G: Throw`);
+    }
+  });
+
+  // Touching a dropped/thrown materia weaponbox picks it up.
+  reze.on("entity_touch", (ev) => {
+    if (!ev) return;
+    const entId = ev.entity ? ev.entity.id : Number(ev.entityId) || 0;
+    if (entId <= 0) return;
+    if (core.getState() !== core.State.ACTIVE) return;
+    const inst = activeInstances.find((i) => i.state === "world" && i.boxEntId === entId);
+    if (!inst) return;
+    const toucherId = Number(ev.other !== undefined ? ev.other : ev.otherId) || 0;
+    if (toucherId < 1) return;
+    const toucher = reze.players.byId(toucherId);
+    if (!toucher || !toucher.connected || !toucher.alive || !core.isHuman(toucher.id)) return;
+    if (zoneEditor.isEditing(toucher.id)) return;
+    if (getPlayerMateria(toucher.id) !== null) return;
+    if (!canPickup(toucher.id, inst, reze.server.gameTime)) return;
+    attachInstanceToPlayer(inst, toucher);
+  });
+
   reze.on("tick_10hz", onTick10Hz);
   reze.on("tick_1hz", onTick1Hz);
   reze.on("client_command", onClientCommand);

@@ -23,6 +23,8 @@ const SECONDARY_SLOT = 2;
 const CSW_HEGRENADE = 4;
 const CSW_SMOKEGRENADE = 9;
 const CSW_FLASHBANG = 25;
+const CSW_P228 = 1;
+const MATERIA_PISTOL = "weapon_p228";
 
 const FALLBACK_WEAPON_IDS = Object.freeze({
   weapon_p228: 1,
@@ -166,10 +168,17 @@ function equipLoadout(id, primaryIdx, secondaryIdx) {
   const sEntry = secondaries[secondaryIdx] || secondaries[0];
   if (!pEntry || !sEntry) return false;
 
+  const hadMateriaPistol = p.hasItem(MATERIA_PISTOL);
   p.removeSlot(PRIMARY_SLOT, true);
   p.removeSlot(SECONDARY_SLOT, true);
   giveWeaponWithAmmo(p, pEntry);
   giveWeaponWithAmmo(p, sEntry);
+  // Re-grant the carried Materia pistol if the slot strip removed it (empty clip + 0 bpammo)
+  if (hadMateriaPistol && !p.hasItem(MATERIA_PISTOL)) {
+    const matEnt = p.giveItem(MATERIA_PISTOL, reze.GiveType.Append);
+    if (matEnt > 0) reze.entities.setWeaponClip(matEnt, 0);
+    p.setBpAmmo(CSW_P228, 0);
+  }
 
   // Clear grenade slot first, then bind Fire (napalm) + Frost and grant EXACTLY 1 of each.
   // Use GiveType.Append (not Replace) so Flashbang never strips HE in shared GRENADE_SLOT.
@@ -365,7 +374,8 @@ export function initWeapons() {
     if (!infiniteBpAmmo && !infiniteClip) return;
     const p = ev.player;
     if (!p || !p.alive || !core.isHuman(p.id)) return;
-    if (ev.weaponId <= 0) return;
+    const wid = ev.weaponId;
+    if (wid <= 0 || wid === CSW_P228 || wid === 29 || wid === 4 || wid === 25 || wid === 9) return; // not a firearm (Materia pistol never refills)
 
     if (infiniteClip) {
       const maxClip = reze.entities.getWeaponMaxClip(ev.weaponId);
@@ -391,7 +401,7 @@ export function initWeapons() {
     const p = ev.player;
     if (!p || !p.alive || !core.isHuman(p.id)) return;
     const wid = ev.weaponId;
-    if (wid <= 0 || wid === 29 || wid === 4 || wid === 25 || wid === 9) return; // not a firearm
+    if (wid <= 0 || wid === CSW_P228 || wid === 29 || wid === 4 || wid === 25 || wid === 9) return; // not a firearm (Materia pistol never refills)
 
     if (infiniteClip) {
       const maxClip = reze.entities.getWeaponMaxClip(wid);
