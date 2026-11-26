@@ -41,8 +41,8 @@
  *   releaseBossObjectives(bossEntId) / releaseAllBossObjectives()
  *   tickBossObjectives(now)
  *   computePatrolSteering(boss, entOrigin, target, now)
- *   renderObjectivesWireframe(playerId, zone, sprBeam, selected)
- *   renderObjectivesDraftOverlay(playerId, session, sprBeam, aimPos)
+ *   renderObjectivesWireframe(playerId, zone, sprBeam, selected, drawLine)
+ *   renderObjectivesDraftOverlay(playerId, session, sprBeam, aimPos, drawLine)
  *   getBossObjectivesMenuItems(zone, session)
  *   handleBossObjectivesMenuAction(playerId, actionId, zone, session, aimPos)
  *   bossZoneAdapterHooks  (spread into the "boss" zone adapter)
@@ -1093,12 +1093,22 @@ export function computePatrolSteering(boss, entOrigin, target, now) {
 // ============================================================================
 
 /**
- * Private wireframe of a boss zone's objective data: cyan waypoint pillars +
- * path (loop closed for patrol_loop) and an orange-red energy gate.
- * Called by the "boss" zone adapter's renderWireframe.
+ * Private wireframe of a boss zone's objective data, drawn only for the
+ * selected zone: cyan waypoint pillars + path (loop closed for patrol_loop),
+ * an orange-red energy gate, slimmed structure frames and teleport beacons.
+ * Called by the "boss" zone adapter's renderWireframe. Every beam goes
+ * through `emit`, which uses the optional `drawLine(a, b, color, width,
+ * brightness)` callback when provided and otherwise falls back to
+ * `reze.fx.beamPointsTo(playerId, ...)`.
  */
-export function renderObjectivesWireframe(playerId, zone, sprBeam, selected) {
-  if (!zone || !(sprBeam > 0) || typeof reze.fx.beamPointsTo !== "function") return;
+export function renderObjectivesWireframe(playerId, zone, sprBeam, selected, drawLine) {
+  if (!selected) return; // unselected boss arenas render no inner objectives
+  if (!zone || (typeof drawLine !== "function" && (!(sprBeam > 0) || typeof reze.fx.beamPointsTo !== "function"))) return;
+
+  const emit = (a, b, color, width, brightness) =>
+    typeof drawLine === "function"
+      ? drawLine(a, b, color, width, brightness)
+      : reze.fx.beamPointsTo(playerId, a, b, sprBeam, 5, width, color, brightness, 0, 1);
 
   const cyan = selected ? { r: 130, g: 255, b: 255 } : { r: 90, g: 240, b: 255 };
   const wps = normalizeWaypoints(zone.waypoints);
@@ -1109,7 +1119,7 @@ export function renderObjectivesWireframe(playerId, zone, sprBeam, selected) {
   for (let i = 0; i < wps.length; i++) {
     const w = wps[i];
     const fz = Number.isFinite(w.z) ? w.z : zoneFloor;
-    reze.fx.beamPointsTo(playerId, { x: w.x, y: w.y, z: fz }, { x: w.x, y: w.y, z: fz + 68 }, sprBeam, 5, 8, cyan, 220, 0, 1);
+    emit({ x: w.x, y: w.y, z: fz }, { x: w.x, y: w.y, z: fz + 68 }, cyan, 8, 220);
     let j = i + 1;
     if (j >= wps.length) {
       if (mode !== "patrol_loop") continue; // only patrol_loop closes the loop
@@ -1118,36 +1128,32 @@ export function renderObjectivesWireframe(playerId, zone, sprBeam, selected) {
     if (j === i) continue;
     const n = wps[j];
     const nz = Number.isFinite(n.z) ? n.z : zoneFloor;
-    reze.fx.beamPointsTo(playerId, { x: w.x, y: w.y, z: fz + 24 }, { x: n.x, y: n.y, z: nz + 24 }, sprBeam, 5, 5, cyan, 200, 0, 1);
+    emit({ x: w.x, y: w.y, z: fz + 24 }, { x: n.x, y: n.y, z: nz + 24 }, cyan, 5, 200);
   }
 
-  // Energy gate: pillars + 3 horizontal rails + diagonal, orange-red
+  // Energy gate: 2 pillars + 2 horizontal rails + 1 diagonal (5 beams), orange-red
   const gate = normalizeGate(zone.gate);
   if (gate) {
     const gc = selected ? { r: 255, g: 130, b: 40 } : { r: 230, g: 70, b: 30 };
     const a = gate.pointA;
     const b = gate.pointB;
-    reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: gate.floorZ }, { x: a.x, y: a.y, z: gate.floorZ + gate.height }, sprBeam, 5, 10, gc, 240, 0, 1);
-    reze.fx.beamPointsTo(playerId, { x: b.x, y: b.y, z: gate.floorZ }, { x: b.x, y: b.y, z: gate.floorZ + gate.height }, sprBeam, 5, 10, gc, 240, 0, 1);
-    const railZs = [gate.floorZ + 18, gate.floorZ + gate.height / 2, gate.floorZ + gate.height - 8];
+    emit({ x: a.x, y: a.y, z: gate.floorZ }, { x: a.x, y: a.y, z: gate.floorZ + gate.height }, gc, 10, 240);
+    emit({ x: b.x, y: b.y, z: gate.floorZ }, { x: b.x, y: b.y, z: gate.floorZ + gate.height }, gc, 10, 240);
+    const railZs = [gate.floorZ + 18, gate.floorZ + gate.height - 8];
     for (const z of railZs) {
-      reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z }, { x: b.x, y: b.y, z }, sprBeam, 5, 6, gc, 230, 0, 1);
+      emit({ x: a.x, y: a.y, z }, { x: b.x, y: b.y, z }, gc, 6, 230);
     }
-    reze.fx.beamPointsTo(
-      playerId,
+    emit(
       { x: a.x, y: a.y, z: gate.floorZ + 12 },
       { x: b.x, y: b.y, z: gate.floorZ + gate.height - 12 },
-      sprBeam,
-      5,
-      4,
       { r: 255, g: 40, b: 20 },
-      220,
-      0,
-      1
+      4,
+      220
     );
   }
 
-  // Temporary solid structures: floors as cyan boxes, walls as orange-red frames
+  // Temporary solid structures: floors as a cyan top perimeter + diagonal
+  // (5 beams), walls as 2 posts + 2 rails (4 beams)
   const structs = normalizeStructures(zone.structures);
   for (const s of structs) {
     if (s.kind === "floor") {
@@ -1159,20 +1165,18 @@ export function renderObjectivesWireframe(playerId, zone, sprBeam, selected) {
         { x: s.mins.x, y: s.maxs.y, z: s.maxs.z },
       ];
       for (let i = 0; i < 4; i++) {
-        const p0 = corners[i];
-        const p1 = corners[(i + 1) % 4];
-        reze.fx.beamPointsTo(playerId, p0, p1, sprBeam, 5, 8, fc, 220, 0, 1);
-        reze.fx.beamPointsTo(playerId, p0, { x: p0.x, y: p0.y, z: s.mins.z }, sprBeam, 4, 6, fc, 180, 0, 1);
+        emit(corners[i], corners[(i + 1) % 4], fc, 8, 220);
       }
+      emit(corners[0], corners[2], fc, 6, 200);
     } else if (s.kind === "wall") {
       const wc = selected ? { r: 255, g: 130, b: 40 } : { r: 230, g: 70, b: 30 };
       const a = s.pointA;
       const b = s.pointB;
-      reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: s.floorZ }, { x: a.x, y: a.y, z: s.floorZ + s.height }, sprBeam, 5, 10, wc, 240, 0, 1);
-      reze.fx.beamPointsTo(playerId, { x: b.x, y: b.y, z: s.floorZ }, { x: b.x, y: b.y, z: s.floorZ + s.height }, sprBeam, 5, 10, wc, 240, 0, 1);
-      const railZs = [s.floorZ + 18, s.floorZ + s.height / 2, s.floorZ + s.height - 8];
+      emit({ x: a.x, y: a.y, z: s.floorZ }, { x: a.x, y: a.y, z: s.floorZ + s.height }, wc, 10, 240);
+      emit({ x: b.x, y: b.y, z: s.floorZ }, { x: b.x, y: b.y, z: s.floorZ + s.height }, wc, 10, 240);
+      const railZs = [s.floorZ + 18, s.floorZ + s.height - 8];
       for (const z of railZs) {
-        reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z }, { x: b.x, y: b.y, z }, sprBeam, 5, 6, wc, 230, 0, 1);
+        emit({ x: a.x, y: a.y, z }, { x: b.x, y: b.y, z }, wc, 6, 230);
       }
     }
   }
@@ -1181,54 +1185,62 @@ export function renderObjectivesWireframe(playerId, zone, sprBeam, selected) {
   const tpHuman = normalizeTeleportPoint(zone.humanTeleport);
   if (tpHuman) {
     const blue = { r: 80, g: 150, b: 255 };
-    reze.fx.beamPointsTo(playerId, { x: tpHuman.x, y: tpHuman.y, z: tpHuman.z }, { x: tpHuman.x, y: tpHuman.y, z: tpHuman.z + 96 }, sprBeam, 5, 10, blue, 240, 0, 1);
-    reze.fx.beamPointsTo(playerId, { x: tpHuman.x - 24, y: tpHuman.y, z: tpHuman.z + 4 }, { x: tpHuman.x + 24, y: tpHuman.y, z: tpHuman.z + 4 }, sprBeam, 4, 6, blue, 200, 0, 1);
-    reze.fx.beamPointsTo(playerId, { x: tpHuman.x, y: tpHuman.y - 24, z: tpHuman.z + 4 }, { x: tpHuman.x, y: tpHuman.y + 24, z: tpHuman.z + 4 }, sprBeam, 4, 6, blue, 200, 0, 1);
+    emit({ x: tpHuman.x, y: tpHuman.y, z: tpHuman.z }, { x: tpHuman.x, y: tpHuman.y, z: tpHuman.z + 96 }, blue, 10, 240);
+    emit({ x: tpHuman.x - 24, y: tpHuman.y, z: tpHuman.z + 4 }, { x: tpHuman.x + 24, y: tpHuman.y, z: tpHuman.z + 4 }, blue, 6, 200);
+    emit({ x: tpHuman.x, y: tpHuman.y - 24, z: tpHuman.z + 4 }, { x: tpHuman.x, y: tpHuman.y + 24, z: tpHuman.z + 4 }, blue, 6, 200);
   }
   const tpZombie = normalizeTeleportPoint(zone.zombieTeleport);
   if (tpZombie) {
     const green = { r: 90, g: 255, b: 120 };
-    reze.fx.beamPointsTo(playerId, { x: tpZombie.x, y: tpZombie.y, z: tpZombie.z }, { x: tpZombie.x, y: tpZombie.y, z: tpZombie.z + 96 }, sprBeam, 5, 10, green, 240, 0, 1);
-    reze.fx.beamPointsTo(playerId, { x: tpZombie.x - 24, y: tpZombie.y, z: tpZombie.z + 4 }, { x: tpZombie.x + 24, y: tpZombie.y, z: tpZombie.z + 4 }, sprBeam, 4, 6, green, 200, 0, 1);
-    reze.fx.beamPointsTo(playerId, { x: tpZombie.x, y: tpZombie.y - 24, z: tpZombie.z + 4 }, { x: tpZombie.x, y: tpZombie.y + 24, z: tpZombie.z + 4 }, sprBeam, 4, 6, green, 200, 0, 1);
+    emit({ x: tpZombie.x, y: tpZombie.y, z: tpZombie.z }, { x: tpZombie.x, y: tpZombie.y, z: tpZombie.z + 96 }, green, 10, 240);
+    emit({ x: tpZombie.x - 24, y: tpZombie.y, z: tpZombie.z + 4 }, { x: tpZombie.x + 24, y: tpZombie.y, z: tpZombie.z + 4 }, green, 6, 200);
+    emit({ x: tpZombie.x, y: tpZombie.y - 24, z: tpZombie.z + 4 }, { x: tpZombie.x, y: tpZombie.y + 24, z: tpZombie.z + 4 }, green, 6, 200);
   }
   const tpExit = normalizeTeleportPoint(zone.humanExitTeleport);
   if (tpExit) {
     const mint = { r: 80, g: 255, b: 210 };
-    reze.fx.beamPointsTo(playerId, { x: tpExit.x, y: tpExit.y, z: tpExit.z }, { x: tpExit.x, y: tpExit.y, z: tpExit.z + 96 }, sprBeam, 5, 10, mint, 240, 0, 1);
-    reze.fx.beamPointsTo(playerId, { x: tpExit.x - 24, y: tpExit.y, z: tpExit.z + 4 }, { x: tpExit.x + 24, y: tpExit.y, z: tpExit.z + 4 }, sprBeam, 4, 6, mint, 200, 0, 1);
-    reze.fx.beamPointsTo(playerId, { x: tpExit.x, y: tpExit.y - 24, z: tpExit.z + 4 }, { x: tpExit.x, y: tpExit.y + 24, z: tpExit.z + 4 }, sprBeam, 4, 6, mint, 200, 0, 1);
+    emit({ x: tpExit.x, y: tpExit.y, z: tpExit.z }, { x: tpExit.x, y: tpExit.y, z: tpExit.z + 96 }, mint, 10, 240);
+    emit({ x: tpExit.x - 24, y: tpExit.y, z: tpExit.z + 4 }, { x: tpExit.x + 24, y: tpExit.y, z: tpExit.z + 4 }, mint, 6, 200);
+    emit({ x: tpExit.x, y: tpExit.y - 24, z: tpExit.z + 4 }, { x: tpExit.x, y: tpExit.y + 24, z: tpExit.z + 4 }, mint, 6, 200);
   }
 }
 
 /**
  * Live draft overlay while building a gate / floor / wall: a colored pillar
  * at the draft corner A plus an aiming line from it to the crosshair. Called
- * via the zone editor's `renderDraftOverlay` adapter hook.
+ * via the zone editor's `renderDraftOverlay` adapter hook. Every beam goes
+ * through `emit`, which uses the optional `drawLine(a, b, color, width,
+ * brightness)` callback when provided and otherwise falls back to
+ * `reze.fx.beamPointsTo(playerId, ...)`.
  */
-export function renderObjectivesDraftOverlay(playerId, session, sprBeam, aimPos) {
-  if (!session || !(sprBeam > 0) || !aimPos) return;
-  if (typeof reze.fx.beamPointsTo !== "function") return;
+export function renderObjectivesDraftOverlay(playerId, session, sprBeam, aimPos, drawLine) {
+  if (!session || !aimPos) return;
+  if (typeof drawLine !== "function" && (!(sprBeam > 0) || typeof reze.fx.beamPointsTo !== "function")) return;
+
+  const emit = (a, b, color, width, brightness) =>
+    typeof drawLine === "function"
+      ? drawLine(a, b, color, width, brightness)
+      : reze.fx.beamPointsTo(playerId, a, b, sprBeam, 5, width, color, brightness, 0, 1);
 
   if (session.draftGateA) {
     const a = session.draftGateA;
     const orange = { r: 255, g: 150, b: 40 };
-    reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z }, { x: a.x, y: a.y, z: a.z + 96 }, sprBeam, 5, 10, orange, 240, 0, 1);
-    reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z + 24 }, { x: aimPos.x, y: aimPos.y, z: aimPos.z }, sprBeam, 5, 6, orange, 200, 0, 1);
+    emit({ x: a.x, y: a.y, z: a.z }, { x: a.x, y: a.y, z: a.z + 96 }, orange, 10, 240);
+    emit({ x: a.x, y: a.y, z: a.z + 24 }, { x: aimPos.x, y: aimPos.y, z: aimPos.z }, orange, 6, 200);
   }
 
   if (session.draftFloorA) {
     const a = session.draftFloorA;
     const cyan = { r: 90, g: 240, b: 255 };
-    reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z }, { x: a.x, y: a.y, z: a.z + 64 }, sprBeam, 5, 10, cyan, 240, 0, 1);
-    reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z + 8 }, { x: aimPos.x, y: aimPos.y, z: aimPos.z }, sprBeam, 5, 6, cyan, 200, 0, 1);
+    emit({ x: a.x, y: a.y, z: a.z }, { x: a.x, y: a.y, z: a.z + 64 }, cyan, 10, 240);
+    emit({ x: a.x, y: a.y, z: a.z + 8 }, { x: aimPos.x, y: aimPos.y, z: aimPos.z }, cyan, 6, 200);
   }
 
   if (session.draftWallA) {
     const a = session.draftWallA;
     const wallOrange = { r: 255, g: 110, b: 40 };
-    reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z }, { x: a.x, y: a.y, z: a.z + DEFAULT_WALL_HEIGHT }, sprBeam, 5, 10, wallOrange, 240, 0, 1);
-    reze.fx.beamPointsTo(playerId, { x: a.x, y: a.y, z: a.z + 24 }, { x: aimPos.x, y: aimPos.y, z: aimPos.z }, sprBeam, 5, 6, wallOrange, 200, 0, 1);
+    emit({ x: a.x, y: a.y, z: a.z }, { x: a.x, y: a.y, z: a.z + DEFAULT_WALL_HEIGHT }, wallOrange, 10, 240);
+    emit({ x: a.x, y: a.y, z: a.z + 24 }, { x: aimPos.x, y: aimPos.y, z: aimPos.z }, wallOrange, 6, 200);
   }
 }
 

@@ -472,16 +472,19 @@ export function reloadBossZones() {
 // ============================================================================
 
 /**
- * Private per-player 3D wireframe of a boss arena: 12-segment circular
- * perimeter ring at floorZ+6 (bright magenta when selected, dim purple
- * otherwise), a gold spawn pillar at the origin, and — when selected — the
- * preset bounding-box wireframe centered at floorZ + preset.hoverZ in the
- * preset's color.
+ * Private per-player 3D wireframe of a boss arena: circular perimeter ring
+ * at floorZ+6 (12 segments when selected, 8 otherwise; bright magenta when
+ * selected, dim purple otherwise), a gold spawn pillar at the origin, and —
+ * when selected — the preset bounding-box wireframe centered at
+ * floorZ + preset.hoverZ in the preset's color. Every beam goes through
+ * `beam`, which uses the optional `drawLine(a, b, color, width, brightness)`
+ * callback when provided and otherwise falls back to
+ * `reze.fx.beamPointsTo(playerId, ...)`.
  */
-export function renderBossZoneWireframe(playerId, zone, sprBeam, selected) {
-  if (!zone || !reze.fx || typeof reze.fx.beamPointsTo !== "function") return;
+export function renderBossZoneWireframe(playerId, zone, sprBeam, selected, drawLine) {
+  if (!zone || !reze.fx) return;
   const spr = sprBeam || sprLaserbeam;
-  if (!spr) return;
+  if (typeof drawLine !== "function" && (!(spr > 0) || typeof reze.fx.beamPointsTo !== "function")) return;
 
   const preset = PRESETS[zone.preset] || PRESETS.gargantua;
   const o = zone.origin || { x: 0, y: 0, z: 0 };
@@ -491,13 +494,15 @@ export function renderBossZoneWireframe(playerId, zone, sprBeam, selected) {
   const ringColor = selected ? { r: 255, g: 60, b: 190 } : { r: 150, g: 50, b: 140 };
 
   const beam = (a, b, color, width) => {
-    reze.fx.beamPointsTo?.(playerId, a, b, spr, 3, width, color, bright, 0, 0);
+    if (typeof drawLine === "function") drawLine(a, b, color, width, bright);
+    else reze.fx.beamPointsTo?.(playerId, a, b, spr, 3, width, color, bright, 0, 0);
   };
 
-  // 12-segment circular arena perimeter ring at floorZ + 6
+  // Circular arena perimeter ring at floorZ + 6: 12 segments selected, 8 unselected
+  const segs = selected ? RING_SEGMENTS : 8;
   let prev = null;
-  for (let i = 0; i <= RING_SEGMENTS; i++) {
-    const ang = (i % RING_SEGMENTS) * ((Math.PI * 2) / RING_SEGMENTS);
+  for (let i = 0; i <= segs; i++) {
+    const ang = (i % segs) * ((Math.PI * 2) / segs);
     const pt = { x: o.x + Math.cos(ang) * radius, y: o.y + Math.sin(ang) * radius, z: fz + 6 };
     if (prev) beam(prev, pt, ringColor, selected ? 4 : 3);
     prev = pt;
@@ -528,8 +533,8 @@ export function renderBossZoneWireframe(playerId, zone, sprBeam, selected) {
     }
   }
 
-  // Patrol waypoints, corridor, barrier gate & escape-lock marker
-  objectives.renderObjectivesWireframe(playerId, zone, spr, selected);
+  // Patrol waypoints, corridor, barrier gate & escape-lock marker (selected only)
+  objectives.renderObjectivesWireframe(playerId, zone, spr, selected, drawLine);
 }
 
 function getZoneSummaryLines(z) {
@@ -1639,8 +1644,8 @@ export function initBosses() {
     getCustomMenuItems: (zone, session) => objectives.getBossObjectivesMenuItems(zone, session),
     onCustomMenuAction: (playerId, actionId, zone, session, aimPos) =>
       objectives.handleBossObjectivesMenuAction(playerId, actionId, zone, session, aimPos),
-    renderDraftOverlay: (playerId, session, sprBeam, aimPos) =>
-      objectives.renderObjectivesDraftOverlay(playerId, session, sprBeam, aimPos),
+    renderDraftOverlay: (playerId, session, sprBeam, aimPos, drawLine) =>
+      objectives.renderObjectivesDraftOverlay(playerId, session, sprBeam, aimPos, drawLine),
   });
   reloadBossZones();
 

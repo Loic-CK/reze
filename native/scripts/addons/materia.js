@@ -262,68 +262,66 @@ export function createMateriaZoneFromTwoPoints(posA, posB, opts = {}) {
 }
 
 /**
- * Private per-player wireframe: glowing pedestal base (24u box), a diamond
- * spire rising +64z, and — when selected — the outer effect-radius ring.
+ * Private per-player wireframe of a materia pickup. Every beam goes through
+ * `beam`, which uses the optional `drawLine(a, b, color, width, brightness)`
+ * callback when provided and otherwise falls back to
+ * `reze.fx.beamPointsTo(playerId, ...)`.
+ *
+ * Unselected zones get a compact 5-beam marker: a floor diamond (±14u at
+ * z + 4, 4 beams) plus one vertical center spire up to z + 64. The selected
+ * zone draws the full 20-beam view: pedestal square (±12u at z + 4, 4),
+ * pyramid spire from the 4 pedestal corners to the apex at z + 64 (4) and a
+ * 12-segment outer effect-radius ring (12) — keeping GoldSrc's 128-beam
+ * budget intact.
  */
-export function renderMateriaZoneWireframe(playerId, zone, sprBeam, selected) {
-  if (!zone || !reze.fx || typeof reze.fx.beamPointsTo !== "function") return;
+export function renderMateriaZoneWireframe(playerId, zone, sprBeam, selected, drawLine) {
+  if (!zone || !reze.fx) return;
   const spr = sprBeam || 0;
-  if (!spr) return;
+  if (typeof drawLine !== "function" && (!(spr > 0) || typeof reze.fx.beamPointsTo !== "function")) return;
   const preset = presetOf(zone.materiaType) || MATERIA_PRESETS.heal;
   const color = preset.color;
   const bright = selected ? 240 : 140;
   const o = zone.origin;
   const beam = (a, b, width) => {
-    reze.fx.beamPointsTo(playerId, a, b, spr, 3, width, color, bright, 0, 0);
+    if (typeof drawLine === "function") drawLine(a, b, color, width, bright);
+    else reze.fx.beamPointsTo(playerId, a, b, spr, 3, width, color, bright, 0, 0);
   };
 
-  // Pedestal base: 24x24x8 box at the origin
-  const h = 12;
-  const mn = { x: o.x - h, y: o.y - h, z: o.z };
-  const mx = { x: o.x + h, y: o.y + h, z: o.z + 8 };
-  const c = [
-    { x: mn.x, y: mn.y, z: mn.z },
-    { x: mx.x, y: mn.y, z: mn.z },
-    { x: mn.x, y: mx.y, z: mn.z },
-    { x: mx.x, y: mx.y, z: mn.z },
-    { x: mn.x, y: mn.y, z: mx.z },
-    { x: mx.x, y: mn.y, z: mx.z },
-    { x: mn.x, y: mx.y, z: mx.z },
-    { x: mx.x, y: mx.y, z: mx.z },
-  ];
-  const edges = [
-    [0, 1], [2, 3], [4, 5], [6, 7],
-    [0, 2], [1, 3], [4, 6], [5, 7],
-    [0, 4], [1, 5], [2, 6], [3, 7],
-  ];
-  for (const [a, b] of edges) beam(c[a], c[b], 3);
-
-  // Diamond spire +64z above the pedestal
-  const apex = { x: o.x, y: o.y, z: o.z + 64 };
-  const mid = { x: o.x, y: o.y, z: o.z + 28 };
-  const ring = [
-    { x: o.x + 16, y: o.y, z: o.z + 28 },
-    { x: o.x, y: o.y + 16, z: o.z + 28 },
-    { x: o.x - 16, y: o.y, z: o.z + 28 },
-    { x: o.x, y: o.y - 16, z: o.z + 28 },
-  ];
-  for (let i = 0; i < 4; i++) {
-    beam(ring[i], ring[(i + 1) % 4], 3);
-    beam(ring[i], apex, 3);
-    beam(ring[i], mid, 2);
+  if (!selected) {
+    // Compact marker: floor diamond (±14u at z + 4) + vertical center spire = 5 beams
+    const d = [
+      { x: o.x + 14, y: o.y, z: o.z + 4 },
+      { x: o.x, y: o.y + 14, z: o.z + 4 },
+      { x: o.x - 14, y: o.y, z: o.z + 4 },
+      { x: o.x, y: o.y - 14, z: o.z + 4 },
+    ];
+    for (let i = 0; i < 4; i++) beam(d[i], d[(i + 1) % 4], 3);
+    beam({ x: o.x, y: o.y, z: o.z }, { x: o.x, y: o.y, z: o.z + 64 }, 3);
+    return;
   }
 
-  // Outer effect-radius ring (selected zones only)
-  if (selected) {
-    const r = zone.radius || preset.radius;
-    const N = 16;
-    let prev = null;
-    for (let i = 0; i <= N; i++) {
-      const ang = (i / N) * Math.PI * 2;
-      const pt = { x: o.x + Math.cos(ang) * r, y: o.y + Math.sin(ang) * r, z: o.z + 4 };
-      if (prev) beam(prev, pt, 2);
-      prev = pt;
-    }
+  // Selected: pedestal square (±12u at z + 4) = 4 beams
+  const p = [
+    { x: o.x - 12, y: o.y - 12, z: o.z + 4 },
+    { x: o.x + 12, y: o.y - 12, z: o.z + 4 },
+    { x: o.x + 12, y: o.y + 12, z: o.z + 4 },
+    { x: o.x - 12, y: o.y + 12, z: o.z + 4 },
+  ];
+  for (let i = 0; i < 4; i++) beam(p[i], p[(i + 1) % 4], 3);
+
+  // Pyramid spire: 4 pedestal corners -> apex at z + 64 = 4 beams
+  const apex = { x: o.x, y: o.y, z: o.z + 64 };
+  for (let i = 0; i < 4; i++) beam(p[i], apex, 3);
+
+  // Outer effect-radius ring: 12 segments at z + 4 = 12 beams
+  const r = zone.radius || preset.radius;
+  const N = 12;
+  let prev = null;
+  for (let i = 0; i <= N; i++) {
+    const ang = (i / N) * Math.PI * 2;
+    const pt = { x: o.x + Math.cos(ang) * r, y: o.y + Math.sin(ang) * r, z: o.z + 4 };
+    if (prev) beam(prev, pt, 2);
+    prev = pt;
   }
 }
 

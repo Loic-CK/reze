@@ -1139,16 +1139,21 @@ function awardDodgers() {
 // ============================================================================
 
 /**
- * Private per-player 3D wireframe of a laser corridor via
- * `reze.fx.beamPointsTo` (TE_BEAM sent only to `playerId`). Floor rectangle
- * in green, bright yellow emitter bar, white forward arrow + wings; the
- * selected zone additionally shows the LOW (cyan) and HIGH double (orange-red)
- * ghost rails used by the live gauntlet.
+ * Private per-player 3D wireframe of a laser corridor. Every beam goes
+ * through `beam`, which uses the optional `drawLine(a, b, color, width,
+ * brightness)` callback when provided and otherwise falls back to
+ * `reze.fx.beamPointsTo(playerId, ...)` (TE_BEAM sent only to `playerId`).
+ *
+ * Unselected zones get a compact 6-beam view: green floor rectangle (4) +
+ * bright yellow emitter bar (1) + white forward center line (1). The
+ * selected zone additionally draws the arrow wings (2), the cyan LOW ghost
+ * rail (4) and a single orange-red HIGH ghost rail at floorZ + 58 (4) —
+ * 16 beams total, keeping GoldSrc's 128-beam budget intact.
  */
-export function renderLaserZoneWireframe(playerId, zone, sprBeam, selected) {
-  if (!zone || !reze.fx || typeof reze.fx.beamPointsTo !== "function") return;
+export function renderLaserZoneWireframe(playerId, zone, sprBeam, selected, drawLine) {
+  if (!zone || !reze.fx) return;
   const spr = sprBeam || sprLaser;
-  if (!spr) return;
+  if (typeof drawLine !== "function" && (!(spr > 0) || typeof reze.fx.beamPointsTo !== "function")) return;
 
   const e = zone.emitterOrigin;
   const f = zone.forward;
@@ -1159,7 +1164,8 @@ export function renderLaserZoneWireframe(playerId, zone, sprBeam, selected) {
   const bright = selected ? 235 : 130;
 
   const beam = (a, b, color, width) => {
-    reze.fx.beamPointsTo?.(playerId, a, b, spr, 3, width, color, bright, 0, 0);
+    if (typeof drawLine === "function") drawLine(a, b, color, width, bright);
+    else reze.fx.beamPointsTo?.(playerId, a, b, spr, 3, width, color, bright, 0, 0);
   };
 
   // Floor corners at floorZ + 4
@@ -1178,11 +1184,15 @@ export function renderLaserZoneWireframe(playerId, zone, sprBeam, selected) {
   const eBR = { x: eR.x, y: eR.y, z: fz + 40 };
   beam(eBL, eBR, { r: 255, g: 220, b: 40 }, 6);
 
-  // White forward arrow + wings
+  // White forward center line from the emitter to the corridor end
   const midE = { x: (eBL.x + eBR.x) / 2, y: (eBL.y + eBR.y) / 2, z: fz + 40 };
   const midD = { x: e.x + f.x * sd, y: e.y + f.y * sd, z: fz + 40 };
   const white = { r: 255, g: 255, b: 255 };
   beam(midE, midD, white, 3);
+
+  if (!selected) return; // 6 beams total for unselected zones — skip wings & ghost rails
+
+  // White arrow wings at the corridor end
   const wingLen = Math.min(48, sd * 0.2);
   const wingL = {
     x: midD.x - f.x * wingLen - r.x * wingLen * 0.7,
@@ -1197,18 +1207,15 @@ export function renderLaserZoneWireframe(playerId, zone, sprBeam, selected) {
   beam(midD, wingL, white, 3);
   beam(midD, wingR, white, 3);
 
-  if (selected) {
-    // Cyan LOW ghost rail at floorZ + 20
-    const cyan = { r: 0, g: 235, b: 255 };
-    const low = [eL, eR, dR, dL].map((c) => ({ x: c.x, y: c.y, z: fz + 20 }));
-    for (let i = 0; i < 4; i++) beam(low[i], low[(i + 1) % 4], cyan, 2);
-    // Orange-red HIGH double ghost rails at floorZ + 52 and floorZ + 66
-    const highColor = { r: 255, g: 75, b: 25 };
-    for (const h of [fz + 52, fz + 66]) {
-      const hi = [eL, eR, dR, dL].map((c) => ({ x: c.x, y: c.y, z: h }));
-      for (let i = 0; i < 4; i++) beam(hi[i], hi[(i + 1) % 4], highColor, 2);
-    }
-  }
+  // Cyan LOW ghost rail at floorZ + 20
+  const cyan = { r: 0, g: 235, b: 255 };
+  const low = [eL, eR, dR, dL].map((c) => ({ x: c.x, y: c.y, z: fz + 20 }));
+  for (let i = 0; i < 4; i++) beam(low[i], low[(i + 1) % 4], cyan, 2);
+
+  // Single orange-red HIGH ghost rail at floorZ + 58 (was a double rail)
+  const highColor = { r: 255, g: 75, b: 25 };
+  const hi = [eL, eR, dR, dL].map((c) => ({ x: c.x, y: c.y, z: fz + 58 }));
+  for (let i = 0; i < 4; i++) beam(hi[i], hi[(i + 1) % 4], highColor, 2);
 }
 
 function getZoneSummaryLines(z) {
