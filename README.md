@@ -1,143 +1,75 @@
-# ReZE — CS 1.6 Zombie Escape Engine
+# ReZE — Next-Generation CS 1.6 Zombie Escape Engine
 
-A Zombie Escape game server for Counter-Strike 1.6, running on a modern native stack:
-**ReHLDS + ReGameDLL_CS + Metamod-R + ReZE Native** (C++20 Metamod plugin hosting a
-QuickJS-ng ES2023 script engine). The live server runs **standalone native** (`reze_mm_i386.so`,
-versioned strictly via [VERSION](VERSION) using SemVer `X.Y.Z`).
+[![Pipeline Status](https://gitlab.com/LoicCK/reze/badges/main/pipeline.svg)](https://gitlab.com/LoicCK/reze/-/pipelines)
+[![Latest Release](https://gitlab.com/LoicCK/reze/-/badges/release.svg)](https://gitlab.com/LoicCK/reze/-/releases)
 
-## Production runtime
+ReZE is a drop-in Zombie Escape engine for ReHLDS Counter-Strike 1.6 servers, built around one high-performance Metamod-R plugin (`reze_mm_i386.so`) and hot-reloadable configuration & gameplay scripts. It is designed so server owners spend their time tuning gameplay and creating events — not wrestling with 25 conflicting `.amxx` plugins.
 
-- **Live server**: `./start.sh` → `hlds/hlds_run -game cstrike -strictportbind -norestart -pingboost 3 -debug +port 27015 +maxplayers 32 +sys_ticrate 1000 +map ze_jurassicpark4`
-  - Env overrides: `PORT` (default `27015`), `MAP` (default `ze_jurassicpark4`), `MAXPLAYERS`, `TICRATE`, `IP`, `FASTDL` (`1` = also start the fastdl web server).
-  - Console: `rcon_password "devrcon"` in `hlds/cstrike/server.cfg`.
-- **Loaded Metamod plugins** (`hlds/cstrike/addons/metamod/plugins.ini`) — **parallel mode**:
-  ```ini
-  linux addons/reze/dlls/reze_mm_i386.so      # ReZE Native engine (FIRST)
-  linux addons/amxmodx/dlls/amxmodx_mm_i386.so # optional AMX Mod X for third-party .amxx plugins
-  linux addons/yapb/bin/yapb.so               # bots
-  ```
-  ReZE Native always boots its **full standalone stack** (`reze_mm_i386.so` registers the
-  `reze_native_standalone` cvar defaulting to `"1"` at plugin attach — even when AMXX is present;
-  set it to `"0"` only for Phase A coexistence). AMX Mod X runs in parallel purely to
-  serve server owners' own third-party `.amxx` plugins (add them to `addons/amxmodx/configs/plugins.ini`).
-  Tracked templates: `configs/plugins-metamod-coexistence.ini` (production, above) and
-  `configs/plugins-metamod-native.ini` (pure zero-AMXX: reze + yapb only).
-- **Safety rule for automation**: never bind/kill port `27015` in scripts or tests — all
-  automated tests run isolated on port **27099** (`FASTDL=0 ./tests/run_server_test.sh …`).
-- Verify the running engine in-game/console: `meta list` (`ReZE Native RUN — reze_mm_i386.so`,
-  matching the version in `VERSION`), `reze_status`, `reze_native_status`.
+[Features](#why-server-owners-choose-reze) · [How ReZE Compares](#how-reze-compares-to-other-cs-16-ze-plugins-100-sourced-comparison) · [Quick Install](#quick-install-3-steps) · [In-Game Commands](#in-game-commands-at-a-glance) · [Documentation](#documentation-index) · [Sources](#sources--references)
 
-## Architecture & versions
+## Why Server Owners Choose ReZE
 
-- **Engine versioning**: SemVer `X.Y.Z` stored in `VERSION` (injected at build time into `reze_mm_i386.so`
-  and `reze.server.version`) and released via annotated Git tags `vX.Y.Z`.
-- **Server root**: `hlds/` (gitignored runtime — **never edit directly**; edit tracked source and run `./scripts/deploy.sh --clean`).
-- **Base HLDS**: SteamCMD AppID `90`, branch `-beta steam_legacy` (ReHLDS requires the pre-25th-Anniversary
-  `libsteam_api.so`). `./update.sh` runs SteamCMD (`app_update 90 -beta steam_legacy validate`) and prints a
-  reminder to re-extract the ReHLDS (`engine_i486.so`, `hlds_linux`, …) and ReGameDLL_CS (`cs.so`) binaries if
-  SteamCMD overwrote them — it does **not** re-apply them automatically.
-- **Engine**: ReHLDS `3.15.0.896` (`hlds/engine_i486.so`, `hlds/hlds_linux`)
-- **Game DLL**: ReGameDLL_CS `5.30.0.814` (`hlds/cstrike/dlls/cs.so`)
-- **Metamod**: Metamod-R `1.3.0.149` (`hlds/cstrike/addons/metamod/metamod_i386.so`, hooked via `liblist.gam`)
-- **ReZE Native** (production engine): `native/src/*.cpp` → `build/native/reze_mm_i386.so`
-  - C++20 Metamod-R plugin on ReHLDS `IRehldsApi` 3.15 + ReGameDLL `IReGameApi` 5.30 (28 hookchains
-    in `InitReGameHooks`, `native/src/reapi_bridge.cpp`:
-    round lifecycle, player spawn/kill/damage/movement `PM_*`, grenade throw/explode, VGUI/team menus,
-    `CanHavePlayerItem`, `PlayerBlind`, `RoundEnd` delay…), native BSP v30 entity-graph parser
-    (~0.25 ms), O(1) semiclip & `/hide` masks, fast-bhop/double-jump policy, and a statically linked
-    **QuickJS-ng** VM with atomic mid-round hot-reload (`reze_js_reload`) and a 5 ms per-callback watchdog.
-  - Game logic lives in hot-reloadable ES2023 JS: `native/scripts/` (`main.js`, `core/`, `modules/`,
-    `addons/`, `tests/`, `types/reze.d.ts` — the single source of truth for the `reze` API).
-    - `modules/mapprofile.js` — zero-config BSP map profiler: at `map_start` it builds a `MapProfile`
-      from `reze.bsp.getMapData()` (cached in `reze.state`, persisted to the `reze.storage` `"maps"`
-      namespace) and exposes it via the `reze_map_profile [rebuild] [json]` console command.
-    - `modules/stagehud.js` — stage-flow HUD: amber defend countdown bar plus a 1 Hz stage line /
-      `NEXT:` hint / stage-change banner that are **opt-in per map** (only when the map JSON defines
-      `stage`/`stage_name` rules — the BSP profile never assigns stages); via `reze.hud.dhud`;
-      configured by the `stage_hud` block in `configs/reze/core.json`.
-    - `modules/los.js` — software line-of-sight via `reze.entities.isHullVacant` segment sampling
-      (`isEnabled`/`eyeOf`/`hasLOS`/`losInfo`; no VIS lump, works on any map; `los` block in
-      `configs/reze/core.json`).
-- **Bots**: YaPB `4.4.957` (`yb add` / `yb quota <n>`; starts idle with `yb_quota 0`).
-- **Optional AMXX coexistence**: AMX Mod X `1.10.0-git5488` + ReAPI `5.29.0.358` under
-  `hlds/cstrike/addons/amxmodx/` for third-party plugins; generic `.sma` starter workflow in
-  `plugins/` + `./compile.sh`.
+- **Live 3D In-Game Editors (`/bossedit` & `/laseredit`)** — Fly around any map in noclip to build moving, shootable boss fights: telegraphed abilities, enrage phases, patrol waypoints, energy gates, temporary solid walls & floors, held escape timers, human/zombie start teleports, and safe post-boss human exit teleports — plus multi-pattern 60 Hz laser gauntlets. Everything saves per map in JSON; no Hammer recompiles or server restarts required.
+- **Built for 32-Player Smoothness** — Teammate pass-through (semiclip), teammate distance/toggle `/hide`, 60 Hz laser hit detection, and automatic BSP map profiling all run natively in C++ inside Metamod-R instead of slow Pawn per-frame forwards.
+- **Instant Config Changes Without Restarts** — Edit human/zombie classes (Runner, Defender, Acrobat, Classic/Fast/Tank/Mother zombies), weapons, knockback, shop items, and per-map overrides in clean JSON files (`addons/reze/configs/*.json`) and apply them live mid-round with `reze_reload` (or hot-reload JS scripts cleanly with `reze_js_reload`).
+- **Full Gameplay Suite Out of the Box** — Automatic BSP defend-timer callouts, optional multi-stage Escalation Campaigns, minimap tactical pings (`/ping`) & zombie blood-scent tracking, Vote-Leader (`/vl`), custom grenades (Napalm, Frost, Flare, Infect Bomb, Zombie Jump Bomb), Ammo Points & persistent XP/Levels, Extra Items shop, and a 4-tier Bhop speedometer HUD.
+- **Standalone or Keep Your Existing `.amxx` Plugins** — Runs 100% standalone with zero AMX Mod X required, OR runs alongside AMX Mod X so you keep your third-party admin, VIP, or rank `.amxx` plugins intact.
 
-## Repo layout
+## How ReZE Compares to Other CS 1.6 ZE Plugins (100% Sourced Comparison)
 
-```text
-├── VERSION                     # Single source of truth for SemVer X.Y.Z
-├── AGENTS.md                   # Project & GitOps rules (SemVer, checks, mandatory push)
-├── .gitlab-ci.yml              # GitLab CI pipeline (GitOps lint, native build, Secret Detection)
-├── native/
-│   ├── CMakeLists.txt
-│   ├── src/                    # C++20 engine: plugin.cpp, reapi_bridge.cpp, js_host.cpp, js_bindings.cpp, bsp_parser.cpp, laser_engine.cpp, engine_api.h
-│   └── scripts/                # ES2023 JS game logic (hot-reloadable — no C++ rebuild needed)
-│       ├── main.js  core/  modules/  addons/  tests/  types/reze.d.ts
-├── configs/
-│   ├── plugins-metamod-coexistence.ini
-│   ├── plugins-metamod-native.ini
-│   └── reze/                   # cascading JSON game configs: core, classes, weapons, items, maps/
-├── scripts/                    # build-native.sh, deploy.sh, gitops-check.sh, fastdl.py/sh, fetch-sdk.sh
-├── tests/                      # run_server_test.sh + *.scenario
-├── docs/                       # NATIVE_ARCHITECTURE.md, MISTRAL_HANDOFF.md, GITOPS.md, ARCHITECTURE.md, MODDING_GUIDE.md
-├── start.sh                    # live server launcher (port 27015)
-└── hlds/                       # runtime server — gitignored, managed only via deploy.sh
-```
+| | **ReZE (Native + ES2023 JS)** | **Modern ReAPI AMXX ZE (e.g. `raheem-cs/Zombie-Escape`)** | **Classic Dias AMXX ZE (Orpheu era)** |
+| --- | --- | --- | --- |
+| **Plugin Setup & Maintenance** | 1 Metamod-R plugin (`reze_mm_i386.so`) + modular ES2023 scripts — no load-order fragility | AMX Mod X + ReAPI + 20+ compiled `.amxx` sub-plugins with strict `plugins-zombie_escape.ini` ordering (`ze_core`, `amx_settings_api`, `cs_weap_models_api`, …) | Legacy HLDS + Orpheu signature hooks |
+| **Semiclip & `/hide` Teammates** | Built-in native C++ (`SV_AllowPhysent` semiclip + bitmask `/hide`) | Separate third-party plugins required — classic Pawn plugins hook `FM_AddToFullPack`, causing heavy CPU overhead on 32-player servers (the exact reason `s1lentq/resemiclip` moved semiclip to C++ Metamod and removed `AddToFullPack`) | Same Pawn `AddToFullPack` per-frame overhead |
+| **Bosses & Final-Hold Lasers** | Built-in live 3D in-game editors (`/bossedit`, `/laseredit`) for any map: moving shootable bosses, temporary barriers/floors, escape-timer hold, team/exit teleports, 60 Hz swept lasers | Map-baked Hammer brush entities or custom per-map `.sma` plugins | Map-baked Hammer brush entities or custom per-map `.sma` plugins |
+| **Configuration & Hot-Reload** | Cascading JSON (`configs/reze/`) + mid-round `reze_reload` / `< 2 ms` rollback-safe `reze_js_reload` | `.ini`/`.cfg` files plus Pawn `.sma` edits, manual `.amxx` recompilation, and map changes/restarts for code tweaks | `.cfg` files plus `.sma` edits, manual recompilation and restarts |
+| **Scripting & Safeguards** | Modern ES2023 JS (QuickJS-ng) + TypeScript SDK (`reze.d.ts`) + automatic 5 ms runaway-loop watchdog | Pawn: scalar cells, dynamic `Array`/`Trie` handles, cross-plugin native call overhead, single-threaded script execution | Pawn: scalar cells, dynamic `Array`/`Trie` handles, cross-plugin native call overhead, single-threaded script execution |
+| **Ecosystem & Trade-offs (Honest & Fair)** | Local file storage (`reze.storage`); run AMX Mod X alongside ReZE to keep third-party `.amxx` plugins | Mature AlliedModders sub-plugin ecosystem and built-in MySQL coin database support | Older AlliedModders ecosystem built on Orpheu signatures |
 
-## Development loop
+## Quick Install (3 Steps)
 
-```bash
-# 1. Edit JS game logic in native/scripts/ — syntax-check (ES module mode)
-node --input-type=module --check < native/scripts/modules/shop.js
+1. **Download the release** — Grab `reze-native-vX.Y.Z.tar.gz` (and verify with `SHA256SUMS.txt` if desired) from [GitLab Releases](https://gitlab.com/LoicCK/reze/-/releases) and extract it into `hlds/cstrike/`.
+2. **Register the plugin in Metamod** — Add `linux addons/reze/dlls/reze_mm_i386.so` **first** in `hlds/cstrike/addons/metamod/plugins.ini`:
 
-# 2. If you touched C++ in native/src/ (or bumped VERSION), rebuild the 32-bit plugin
-./scripts/build-native.sh            # CMake -m32 -> build/native/reze_mm_i386.so
+   Pure Native (zero AMXX, 2 lines):
+   ```ini
+   linux addons/reze/dlls/reze_mm_i386.so
+   linux addons/yapb/bin/yapb.so
+   ```
 
-# 3. Deploy scripts+configs+binaries into hlds/cstrike/addons/reze/
-./scripts/deploy.sh --build-native --clean
+   Parallel AMXX (keep your third-party `.amxx` plugins, 3 lines):
+   ```ini
+   linux addons/reze/dlls/reze_mm_i386.so
+   linux addons/amxmodx/dlls/amxmodx_mm_i386.so
+   linux addons/yapb/bin/yapb.so
+   ```
 
-# 4. GitOps hygiene (no tracked binaries, SemVer VERSION check, JSON validity, shell syntax,
-#    JS ES-module syntax, Python AST, Native C++20 build)
-./scripts/gitops-check.sh            # also runs automatically as .githooks/pre-commit
+3. **Start & tune live** — Start your server, customize `addons/reze/configs/*.json`, and run `reze_reload` in the server console to apply edits live mid-round.
 
-# 5. Verify on the isolated test port 27099 (never 27015)
-FASTDL=0 ./tests/run_server_test.sh tests/reze_native_standalone.scenario
-FASTDL=0 ./tests/run_server_test.sh tests/reze_native_jurassicpark4.scenario
-FASTDL=0 ./tests/run_server_test.sh tests/reze_native_phase_a.scenario
+> For launcher options (`./start.sh`), SteamCMD setup, C++ building, and the test suites, see [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
-# 6. Commit, tag (on release), and push to GitLab origin (`git@gitlab.com:LoicCK/reze.git`)
-git push origin main --follow-tags
+## In-Game Commands at a Glance
 
-# 7. On a running server, hot-reload JS mid-round:  reze_js_reload
-```
+- **Players**: `M` (Main Menu), `/class` (`/hclass`, `/zclass`), `/shop` (`/zshop`), `/guns` (`/weapons`), `/hide`, `/unstuck` (`/stuck`), `/hud` (`/speed`, `/hudmenu`), `/vl` (`/leader`), `/ping`, `/credits` (`/xp`, `/level`).
+- **Admins / Map Setup**: `/zeadmin`, `/bossedit` (3D Boss Arena Studio), `/laseredit` (3D Laser Gauntlet Studio) — plus server/RCON commands `reze_reload`, `reze_js_reload`, `reze_status`, `reze_escalation`.
 
-Commits: Conventional Commits on `main` (`feat(native): …`, `fix(bosses): …`, `chore(release): …`).
-Never commit binaries (`hlds/`, `sdk/`, `build/`, `*.so`, `*.amxx` are gitignored).
+## Documentation Index
 
-## Configuration
+| Doc | What it covers |
+| --- | --- |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Server runtime, Metamod modes, full component versions, build loop, cvars, and test harness |
+| [docs/GITOPS.md](docs/GITOPS.md) | Versioning (`VERSION` SemVer `X.Y.Z`), GitLab CI/Releases workflow, and repository hygiene |
+| [docs/NATIVE_ARCHITECTURE.md](docs/NATIVE_ARCHITECTURE.md) | C++20 Metamod host & QuickJS-ng script bridge internals |
+| [docs/MODDING_GUIDE.md](docs/MODDING_GUIDE.md) | Creating classes, items, modes, and extending ReZE |
+| [docs/MISTRAL_HANDOFF.md](docs/MISTRAL_HANDOFF.md) | Developer & AI contributor SDK reference |
 
-- **Game config**: cascading JSON in `configs/reze/` (`core.json`, `classes.json`, `weapons.json`,
-  `items.json`, per-map `maps/*.json` + `maps/prefixes/`), hot-reloadable in-game via `reze_reload`.
-- **Server cvars** (`hlds/cstrike/server.cfg`): `sys_ticrate 1000`, `fps_max 1000`, `sv_maxrate 100000`,
-  `sv_maxupdaterate/cmdrate 102`, `sv_voicecodec voice_silk`, `mp_timelimit 0`, `mp_freezetime 0`,
-  `mp_buytime -1`, `mp_startmoney 16000`, `log on`, `mapchangecfgfile "server.cfg"`.
-- **Load order**: `game_init.cfg` → `game.cfg` (ReGameDLL defaults) → `server.cfg`.
+## Sources & References
 
-## Tests
-
-`tests/run_server_test.sh` boots an isolated HLDS on port 27099 from the production `plugins.ini`
-(or a temporary `plugins-reze-test-*.ini` with `METAMOD_REPLACE` / `LOAD_METAMOD` for zero-AMXX or
-coexistence runs) and drives it with scenario directives (`MAP`, `CMD`, `WAIT_FOR`, `EXPECT`,
-`EXPECT_NATIVE_PASS`, `REQUIRE_NATIVE_PASS_COUNT`, `CMD quit`). Scenarios:
-
-- `reze_native_standalone.scenario` — full standalone parity suite (selftests print `[REZE_NATIVE_TEST] PASS: …`)
-- `reze_native_jurassicpark4.scenario`, `reze_native_phase_a.scenario` — map/cvar/entity + Phase A checks
-- `smoke.scenario` — baseline ReHLDS + ReGameDLL + Metamod-R + AMX Mod X + YaPB smoke check
-
-## Docs index
-
-- `docs/MISTRAL_HANDOFF.md` — **start here for AI agents**: current state, dev loop, `reze` SDK gotchas
-- `docs/NATIVE_ARCHITECTURE.md` — ReZE Native architecture & C++/JS bridge overview
-- `docs/GITOPS.md` — deploy layout, SemVer policy, GitLab CI, git hygiene rules, what is tracked vs gitignored
-- `docs/ARCHITECTURE.md` / `docs/MODDING_GUIDE.md` — historical module overview & modding guide
+- `https://github.com/raheem-cs/Zombie-Escape`
+- `https://github.com/s1lentq/reapi`
+- `https://github.com/s1lentq/resemiclip`
+- `https://github.com/rehlds/ReHLDS`
+- `https://github.com/s1lentq/ReGameDLL_CS`
+- `https://github.com/theAsmodai/metamod-r`
+- `https://github.com/quickjs-ng/quickjs`
+- `https://github.com/alliedmodders/amxmodx`
