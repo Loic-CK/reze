@@ -5,7 +5,7 @@ project(reze_native LANGUAGES C CXX)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" REZE_VERSION_RAW)
 string(STRIP "${REZE_VERSION_RAW}" REZE_VERSION)
 if(NOT REZE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
-    message(FATAL_ERROR "Invalid SemVer in VERSION ('${REZE_VERSION}'); expected MAJOR.MINOR.PATCH (e.g. 2.0.0)")
+    message(FATAL_ERROR "Invalid SemVer in VERSION ('${REZE_VERSION}'); expected MAJOR.MINOR.PATCH (e.g. 0.0.1)")
 endif()
 message(STATUS "ReZE Native version: ${REZE_VERSION}")
 

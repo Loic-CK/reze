@@ -30,10 +30,9 @@ ReZE enforces a strict boundary between **Git-tracked source code** and the **un
 ## 2. SemVer Versioning (`X.Y.Z`), Branching & Push Workflow
 
 ### SemVer `X.Y.Z`
-- Root `VERSION` holds the release version in strict `MAJOR.MINOR.PATCH` format (e.g. `2.0.0`).
+- Root `VERSION` holds the release version in strict `MAJOR.MINOR.PATCH` format, starting from baseline `0.0.1`.
 - `native/CMakeLists.txt` reads `VERSION`, validates `^[0-9]+\.[0-9]+\.[0-9]+$`, and defines `REZE_VERSION` for `reze::kNativeVersion` (`reze.server.version` and `meta list`).
-- Bump rules: `MAJOR` for breaking SDK/config/ABI changes, `MINOR` for backward-compatible features, `PATCH` for fixes and internal refactors.
-- Releases create an annotated tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
+- **Agent-owned autonomous bumps**: On every completed task before committing and pushing, the agent autonomously decides whether to bump `MAJOR` (`X+1.0.0` for breaking SDK/config/ABI changes or milestone release), `MINOR` (`X.Y+1.0` for backward-compatible features), or `PATCH` (`X.Y.Z+1` for fixes, performance, CI, tests, or docs updates), updates `VERSION`, rebuilds `reze_mm_i386.so`, and creates the annotated tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
 
 ### Branch Strategy & Remote Push
 - **Remote `origin`**: `git@gitlab.com:LoicCK/reze.git`.
@@ -116,7 +115,7 @@ Because `hlds/` ReZE artifacts are derived from Git:
 
 ```bash
 # Revert to a known-good commit or tag
-git checkout v2.0.0
+git checkout v0.0.1
 
 # Rebuild cleanly and reconcile runtime state
 ./scripts/deploy.sh --build-native --clean
