@@ -32,7 +32,7 @@ ReZE enforces a strict boundary between **Git-tracked source code** and the **un
 ### SemVer `X.Y.Z`
 - Root `VERSION` holds the release version in strict `MAJOR.MINOR.PATCH` format, starting from baseline `0.0.1`.
 - `native/CMakeLists.txt` reads `VERSION`, validates `^[0-9]+\.[0-9]+\.[0-9]+$`, and defines `REZE_VERSION` for `reze::kNativeVersion` (`reze.server.version` and `meta list`).
-- **Agent-owned autonomous bumps**: On every completed task before committing and pushing, the agent autonomously decides whether to bump `MAJOR` (`X+1.0.0` for breaking SDK/config/ABI changes or milestone release), `MINOR` (`X.Y+1.0` for backward-compatible features), or `PATCH` (`X.Y.Z+1` for fixes, performance, CI, tests, or docs updates), updates `VERSION`, rebuilds `reze_mm_i386.so`, and creates the annotated tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
+- **Agent-owned autonomous bumps**: On shippable runtime/code/config/script tasks (`native/`, `configs/`, `data/`, `scripts/`, `start.sh`), the agent autonomously bumps `MAJOR` (`X+1.0.0`), `MINOR` (`X.Y+1.0`), or `PATCH` (`X.Y.Z+1`), updates `VERSION`, rebuilds `reze_mm_i386.so`, and creates the annotated tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`. Docs-only, CI-only, and rule-only commits (`README.md`, `docs/**`, `AGENTS.md`, `.gitlab-ci.yml`) do **not** bump `VERSION` or create release tags.
 
 ### Branch Strategy & Remote Push
 - **Remote `origin`**: `git@gitlab.com:LoicCK/reze.git`.
@@ -104,7 +104,7 @@ Verify zero `[REZE_NATIVE_TEST] FAIL` markers and zero uncaught `[ReZE-JS ERROR]
 ### Step 5: GitLab CI & Releases (`.gitlab-ci.yml`)
 `.gitlab-ci.yml` runs on GitLab free tier (`interruptible: true`, `workflow` dedup):
 1. `lint` (`gitops-hygiene`): runs `./scripts/gitops-check.sh --skip-build`.
-2. `build` (`build-native-i386`): fetches SDKs (cached by `scripts/fetch-sdk.sh`), builds `build/native/reze_mm_i386.so`, packages `reze-native-<ref>.tar.gz` + `SHA256SUMS.txt`, and on `vX.Y.Z` tags uploads them to the project's Generic Package Registry (runs automatically on C++/build/`VERSION`/`.gitlab-ci.yml` changes or `vX.Y.Z` tags; manual otherwise).
+2. `build` (`build-native-i386`): fetches SDKs (cached by `scripts/fetch-sdk.sh`), builds `build/native/reze_mm_i386.so`, packages `reze-native-<ref>.tar.gz` + `SHA256SUMS.txt`, and on `vX.Y.Z` tags uploads them to the project's Generic Package Registry. Runs **only** on `vX.Y.Z` tags or changes under `native/CMakeLists.txt`, `native/src/`, `scripts/build-native.sh`, or `scripts/fetch-sdk.sh` — docs-only and CI-only commits skip the C++ build cleanly.
 3. `secret-detection` (`secret_detection`): includes GitLab's `Security/Secret-Detection.gitlab-ci.yml` template.
 4. `release` (`release-gitlab`): runs automatically on `vX.Y.Z` tags via `registry.gitlab.com/gitlab-org/cli:latest` and publishes the release + asset download links under GitLab's **Deploy → Releases** tab.
 

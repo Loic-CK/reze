@@ -74,12 +74,8 @@ build-native-i386:
     - changes:
         - native/CMakeLists.txt
         - native/src/**/*
-        - VERSION
         - scripts/build-native.sh
         - scripts/fetch-sdk.sh
-        - .gitlab-ci.yml
-    - when: manual
-      allow_failure: true
 
 secret_detection:
   stage: secret-detection

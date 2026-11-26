@@ -14,44 +14,36 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
 
 - **Strict `X.Y.Z` SemVer (`MAJOR.MINOR.PATCH`) starting from `0.0.1`**:
   - Root [`VERSION`](VERSION) is the single source of truth (no `v` prefix, no pre-release suffix on `main`). `native/CMakeLists.txt` reads `VERSION` at configure time and injects `REZE_VERSION` into `reze_mm_i386.so` (`reze.server.version` and `meta list`).
-- **Mandatory Agent-Owned Version Decisions**:
-  - On **every completed task**, before committing and pushing, the agent **MUST autonomously decide** and apply the appropriate SemVer bump in [`VERSION`](VERSION) without waiting to be asked:
+- **When to Bump vs. Skip Bump**:
+  - **Shippable runtime/product changes (`native/`, `configs/`, `data/`, `scripts/`, `start.sh`)**: The agent **MUST autonomously decide** and apply the SemVer bump in [`VERSION`](VERSION) before committing and pushing:
     - **MAJOR (`X+1.0.0` — Version / Breaking Release)**: Breaking changes to the `reze` JS SDK (`native/scripts/types/reze.d.ts`), config schemas (`configs/reze/*.json`), or native ABI, or an explicit `1.0.0` stability milestone.
     - **MINOR (`X.Y+1.0` — Release / Feature)**: Backward-compatible new features, addons, gameplay systems, editor/boss/zone capabilities, or engine primitives (`feat(...)`).
-    - **PATCH (`X.Y.Z+1` — Patch)**: Bug fixes, balance/tuning adjustments, performance improvements, internal refactors, tests, CI, or documentation updates (`fix(...)`, `perf(...)`, `refactor(...)`, `test(...)`, `ci(...)`, `docs(...)`, `chore(...)`).
-  - **Mandatory Release Steps on Every Bump**:
-    1. Update [`VERSION`](VERSION) to the new `X.Y.Z`.
-    2. Rebuild & deploy with `./scripts/deploy.sh --build-native --clean` so `reze_mm_i386.so` embeds the new `REZE_VERSION`.
-    3. Run `./scripts/gitops-check.sh` and required isolated HLDS tests.
-    4. Commit the task changes together with the updated `VERSION` (Conventional Commits, never `--no-verify`).
-    5. Create an annotated Git tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
-    6. Push branch and tag to `origin` via `git push origin main --follow-tags`.
+    - **PATCH (`X.Y.Z+1` — Patch)**: Bug fixes, balance/tuning adjustments, performance improvements, or internal refactors (`fix(...)`, `perf(...)`, `refactor(...)`).
+  - **Docs-only / CI-only / rule-only changes (`README.md`, `docs/**`, `AGENTS.md`, `.gitlab-ci.yml`)**: Do **NOT** bump `VERSION`, do **NOT** rebuild `reze_mm_i386.so`, and do **NOT** cut a new `vX.Y.Z` release tag — keep GitLab Releases clean and skip heavy CI C++ builds.
+- **Mandatory Release Steps Whenever `VERSION` Bumps**:
+  1. Update [`VERSION`](VERSION) to the new `X.Y.Z`.
+  2. Rebuild & deploy with `./scripts/deploy.sh --build-native --clean` so `reze_mm_i386.so` embeds the new `REZE_VERSION`.
+  3. Run `./scripts/gitops-check.sh` and required isolated port-`27099` HLDS tests.
+  4. Commit the task changes together with `VERSION` (Conventional Commits, never `--no-verify`).
+  5. Create an annotated Git tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
+  6. Push branch and tag to `origin` via `git push origin main --follow-tags`.
 - **Naming policy**: Refer to the engine consistently as **ReZE** or **ReZE Native** — never use `"v2"` branding; track versions strictly via `X.Y.Z`.
 
 ## 3. Mandatory Build -> Check -> Deploy -> Verify -> Tag -> Push Loop
 
-**Never leave completed, verified work uncommitted or unpushed.** Before finishing any code, config, test, CI, or documentation task:
+**Never leave completed, verified work uncommitted or unpushed.**
 
-1. **Bump `VERSION` (`X.Y.Z`)** autonomously per Section 2.
-2. **Syntax & Build & Deploy**:
-   - JS changes: `node --input-type=module --check < <file.js>`
-   - Deploy cleanly: `./scripts/deploy.sh --build-native --clean` (always rebuild native when C++ or `VERSION` changes).
-3. **GitOps Hygiene Gate**:
-   - Run `./scripts/gitops-check.sh` — must pass 100% (no tracked binaries/forbidden extensions, valid SemVer `VERSION`, valid JSON, valid shell syntax, valid ES-module JS syntax, valid Python AST, clean native C++20 build).
-4. **Isolated Live HLDS Verification (Port `27099`)**:
-   - When engine, JS gameplay, or config behavior changed (including native `VERSION` rebuilds), run:
+- **For shippable runtime/code/config/script tasks**:
+  1. Bump `VERSION` (`X.Y.Z`) autonomously per Section 2.
+  2. Syntax check JS (`node --input-type=module --check < <file.js>`), deploy (`./scripts/deploy.sh --build-native --clean`), and run `./scripts/gitops-check.sh`.
+  3. Run all 3 isolated HLDS tests on port `27099`:
      - `FASTDL=0 ./tests/run_server_test.sh tests/reze_native_standalone.scenario`
      - `FASTDL=0 ./tests/run_server_test.sh tests/reze_native_jurassicpark4.scenario`
      - `FASTDL=0 ./tests/run_server_test.sh tests/reze_native_phase_a.scenario`
-   - All scenarios must pass with 0 `[REZE_NATIVE_TEST] FAIL` and 0 uncaught `[ReZE-JS ERROR]` exceptions.
-5. **Stage, Commit & Tag Locally (Conventional Commits)**:
-   - Stage **only** the task's intended tracked files (`git add -- <files>`). Never stage `hlds/`, `build/`, `sdk/`, `*.so`, `*.amxx`, or unrelated untracked files.
-   - Commit locally using **Conventional Commits**: `<type>(<scope>): <imperative summary>` (e.g., `feat(bosses): ...`, `fix(classes): ...`, `chore(release): ...`).
-   - **Never pass `--no-verify`** — always let `.githooks/pre-commit` run (`core.hooksPath` is `.githooks`).
-   - Tag the release: `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
-6. **Mandatory Remote Push (`origin`)**:
-   - After local checks and tests pass and changes are committed + tagged on `main`, **push to `origin`** (`git@gitlab.com:LoicCK/reze.git`) via `git push origin main --follow-tags`.
-   - **Never force-push (`--force` / `-f`)** to `main`, and never push temporary worker branches.
+  4. Stage intended files, commit (Conventional Commits, never `--no-verify`), tag `vX.Y.Z`, and push `git push origin main --follow-tags`.
+- **For docs-only / CI-only / rule-only tasks**:
+  1. Run `./scripts/gitops-check.sh --skip-build`.
+  2. Stage intended files, commit (Conventional Commits, never `--no-verify`), and push `git push origin main` (no `VERSION` bump or release tag).
 
 ## 4. Safety & Operations Guardrails
 
