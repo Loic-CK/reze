@@ -1,4 +1,4 @@
-# ReZE Native v2 (`reze_mm_i386.so`) — C++ Metamod-R & Embedded Scripting Architecture
+# ReZE Native (`reze_mm_i386.so`) — C++ Metamod-R & Embedded Scripting Architecture
 
 **Target Stack**: ReHLDS `3.15.0.896` (`IRehldsApi` v`3.15`) + ReGameDLL_CS `5.30.0.814` (`IReGameApi` v`5.30`, ABI-compatible with `5.3+`) + Metamod-R `1.3.0.149` + Linux 32-bit x86 (`-m32`, `ELF 32-bit LSB shared object, Intel 80386`)  
 **Embedded Scripting Runtime**: **QuickJS-ng** (ES2023 JavaScript + checked-in TypeScript `reze.d.ts`, statically linked pure C11)  
@@ -8,7 +8,7 @@
 
 ## 1. Scripting Runtime Selection: Why QuickJS-ng Wins Over Lua 5.4
 
-Both **QuickJS-ng** and **Lua 5.4** are pure C, MIT-licensed, and statically linkable into a 32-bit `reze_mm_i386.so` with zero external `.so` dependencies. **QuickJS-ng** is the decisive choice for ReZE Native v2:
+Both **QuickJS-ng** and **Lua 5.4** are pure C, MIT-licensed, and statically linkable into a 32-bit `reze_mm_i386.so` with zero external `.so` dependencies. **QuickJS-ng** is the decisive choice for ReZE Native:
 
 | Criterion | **QuickJS-ng (Selected)** | Lua 5.4 |
 |---|---|---|
@@ -240,7 +240,7 @@ linux addons/amxmodx/dlls/amxmodx_mm_i386.so
 linux addons/yapb/bin/yapb.so
 ```
 - **Zero Collisions During Coexistence**:
-  - Native v2 registers its own command prefix (`reze_native_status`, `reze_scripts_reload`, `reze_bsp_dump`, `reze_hide`) while AMXX modules remain active.
+  - ReZE Native registers its own command prefix (`reze_native_status`, `reze_scripts_reload`, `reze_bsp_dump`, `reze_hide`) while AMXX modules remain active.
   - All ReHLDS/ReGameDLL hooks chain cleanly via `chain->callNext(...)` at `HC_PRIORITY_DEFAULT`, so ReAPI 5.29 and AMXX plugins observe every hook unchanged.
   - Ownership flags in `configs/reze/core.json` (`"native": { "enabled": true, "own_semiclip": false, "own_hide": true, "own_bsp_graph": true, "telemetry_port": 27098 }`) guarantee no subsystem is ever double-handled by both C++ and AMXX!
 
@@ -274,7 +274,7 @@ Port AMXX `.sma` modules into `native/scripts/modules/*.js` in strict dependency
 
 ## 6. Build, Deployment & Verification Integration
 
-- `scripts/build-native.sh` (invoked optionally by `scripts/build.sh --native`): runs CMake `-m32` build into `build/native/reze_mm_i386.so`, validates `file` reports `ELF 32-bit LSB shared object, Intel 80386`, and verifies zero undefined non-glibc/engine symbols (`ldd` / `nm -u`).
+- `scripts/build-native.sh`: runs CMake `-m32` build into `build/native/reze_mm_i386.so`, reading SemVer `X.Y.Z` from `VERSION`, validates `file` reports `ELF 32-bit LSB shared object, Intel 80386`, and verifies zero undefined non-glibc/engine symbols (`ldd` / `nm -u`).
 - `scripts/deploy.sh` (AMXX-optional; `--build-native` rebuilds first): deploys `reze_mm_i386.so` → `hlds/cstrike/addons/reze/dlls/`, `native/scripts/` → `hlds/cstrike/addons/reze/scripts/`, and `configs/reze/` → `hlds/cstrike/addons/reze/configs/` (plus the AMXX tree when `addons/amxmodx/` is present).
 - `.gitignore`: ignores `build/`, `native/build/`, `sdk/`, `hlds/`, `*.o`, `*.a`, `*.so` while tracking `native/CMakeLists.txt`, `native/src/`, `native/scripts/`, `configs/`, and `scripts/` (QuickJS-ng sources are fetched into the gitignored `sdk/quickjs-ng/` by `scripts/fetch-sdk.sh`).
 - `tests/run_server_test.sh`: verifies `meta list` shows `ReZE Native` in `RUN` state, `reze_native_status`, `reze_bsp_dump`, `reze_scripts_reload` (both valid reload and intentional syntax-error rollback!), and clean `quit` with zero crashes or leaks.

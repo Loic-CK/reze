@@ -1,5 +1,5 @@
 /**
- * ReZE Native v2 — TypeScript SDK Definitions (`import * as reze from "reze"`)
+ * ReZE Native — TypeScript SDK Definitions (`import * as reze from "reze"`)
  *
  * Matches the frozen C++20 contract in `native/src/engine_api.h`.
  * Provides full VS Code IntelliSense & `tsc --noEmit` static verification

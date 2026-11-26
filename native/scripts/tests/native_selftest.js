@@ -1,5 +1,5 @@
 /**
- * ReZE Native v2 — Phase A Automated Self-Test Suite (`reze_native_selftest`)
+ * ReZE Native — Phase A Automated Self-Test Suite (`reze_native_selftest`)
  *
  * Emits deterministic markers parsed by `tests/run_server_test.sh`:
  *   [REZE_NATIVE_TEST] PASS: <case>
@@ -35,7 +35,7 @@ function runSyncCase(name, fn) {
 }
 
 function runSelfTestSuite() {
-  reze.server.print("[REZE_NATIVE_TEST] === Starting ReZE Native v2 Self-Test Suite ===");
+  reze.server.print("[REZE_NATIVE_TEST] === Starting ReZE Native Self-Test Suite ===");
 
   let passed = 0;
   let failed = 0;
@@ -207,9 +207,9 @@ function runSelfTestSuite() {
       assert(typeof bootCount === "number" && bootCount >= 1, `missing reze.bootCount=${bootCount}`);
 
       // Mark a persistent key so post-reload checks can also confirm preservation
-      reze.state.set("selftest.persisted", "reze_v2_alive");
+      reze.state.set("selftest.persisted", "reze_native_alive");
       assert(reze.state.has("selftest.persisted") === true, "state.has returned false");
-      assert(reze.state.get("selftest.persisted") === "reze_v2_alive", "state.get mismatch");
+      assert(reze.state.get("selftest.persisted") === "reze_native_alive", "state.get mismatch");
 
       reze.state.set("selftest.temp", 123);
       assert(reze.state.del("selftest.temp") === true, "state.del failed");

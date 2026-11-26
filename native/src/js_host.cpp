@@ -1065,7 +1065,7 @@ bool Init(const std::string& scriptsDir) {
         return false;
     }
 
-    JS_SetRuntimeInfo(g_rt, "ReZE Native v2 QuickJS-ng");
+    JS_SetRuntimeInfo(g_rt, "ReZE Native QuickJS-ng");
     JS_SetMemoryLimit(g_rt, kVmMemoryLimitBytes);
     JS_SetMaxStackSize(g_rt, kVmMaxStackBytes);
     JS_SetInterruptHandler(g_rt, WatchdogInterruptHandler, &g_watchdog);

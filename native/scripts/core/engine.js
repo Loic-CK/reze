@@ -1,7 +1,7 @@
 /**
- * ReZE Native v2 — Core Microkernel State Machine & Player Store (`core/engine.js`)
+ * ReZE Native — Core Microkernel State Machine & Player Store (`core/engine.js`)
  *
- * 100% feature parity with `legacy/amxx/core/reze_core.sma`:
+ * Native implementation:
  * - State machine: WAITING -> WARMUP (live timer + 5..1s callouts) ->
  *   COUNTDOWN (15s, movement hold for the entire countdown, released at 0s) -> ACTIVE -> ROUND_END
  * - First-Zombie spawn modes: `teleport_spawn` (back to player's own round spawn)

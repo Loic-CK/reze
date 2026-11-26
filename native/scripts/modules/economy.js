@@ -1,7 +1,7 @@
 /**
- * ReZE Native v2 — Economy (Ammo Points) & Progressive XP/Leveling (`modules/economy.js`)
+ * ReZE Native — Economy (Ammo Points) & Progressive XP/Leveling (`modules/economy.js`)
  *
- * 100% parity with `legacy/amxx/modules/reze_economy.sma`:
+ * Native implementation:
  *  - Unified Ammo Points currency with configurable automatic rewards
  *    (damage milestones, infect, kill, assist, escape, survive, trigger, boss kill)
  *  - Progressive monotonic XP & Level curve (Lv.1->2 = 100 XP, Lv.2->3 = 300 XP, ...)

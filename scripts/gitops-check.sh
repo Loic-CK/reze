@@ -16,13 +16,12 @@ Validates ReZE repository hygiene and GitOps invariants:
   3. Shell syntax check (bash -n, plus shellcheck if installed)
   4. ES-module JS syntax check in native/scripts/**/*.js (node --check)
   5. Python syntax check in scripts/*.py (ast.parse, no __pycache__ side effects)
-  6. Manifest check (configs/plugins-reze.ini -> matching legacy/amxx/**/*.sma)
-  7. Clean builds: scripts/build.sh (Pawn, strict zero-warning) and
-     scripts/build-native.sh (Native C++20 / QuickJS-ng, when SDK is present)
+  6. SemVer X.Y.Z validation on VERSION file
+  7. Clean build: scripts/build-native.sh (ReZE Native C++20 / QuickJS-ng, when SDK is present)
 
 Options:
   --staged      Audit staged files instead of full git ls-files (for pre-commit)
-  --skip-build  Skip running scripts/build.sh and scripts/build-native.sh
+  --skip-build  Skip running scripts/build-native.sh
   -h, --help    Show this help message
 EOF
 }
@@ -272,48 +271,26 @@ PY
 fi
 
 # ------------------------------------------------------------------------------
-# 6. Plugins manifest cross-check (configs/plugins-reze.ini)
+# 6. SemVer X.Y.Z validation on VERSION file
 # ------------------------------------------------------------------------------
-MANIFEST="$ROOT_DIR/configs/plugins-reze.ini"
-if [[ -f "$MANIFEST" ]]; then
-    MANIFEST_ERRORS=0
-    while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
-        line="${raw_line%%;*}"
-        line="${line%%//*}"
-        line="$(printf '%s' "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-        [[ -z "$line" ]] && continue
-        plugin_file="${line%%[[:space:]]*}"
-        if [[ "$plugin_file" == reze_*.amxx ]]; then
-            sma_name="${plugin_file%.amxx}.sma"
-            found="$(find "$ROOT_DIR/legacy/amxx" -type f -name "$sma_name" | head -n 1)"
-            if [[ -z "$found" ]]; then
-                fail "configs/plugins-reze.ini lists '$plugin_file' but no '$sma_name' found under legacy/amxx/"
-                MANIFEST_ERRORS=$((MANIFEST_ERRORS + 1))
-            fi
-        fi
-    done < "$MANIFEST"
-    if [[ "$MANIFEST_ERRORS" -eq 0 ]]; then
-        pass "Manifest cross-check (configs/plugins-reze.ini)"
-    fi
+VERSION_FILE="$ROOT_DIR/VERSION"
+if [[ ! -f "$VERSION_FILE" ]]; then
+    fail "Missing VERSION file at repo root (expected SemVer X.Y.Z)"
 else
-    pass "Manifest cross-check (configs/plugins-reze.ini not present yet)"
+    VERSION_VAL="$(tr -d ' \t\r\n' < "$VERSION_FILE")"
+    if [[ "$VERSION_VAL" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$(wc -l < "$VERSION_FILE" | tr -d ' ')" -le 1 ]]; then
+        pass "SemVer check (VERSION=$VERSION_VAL)"
+    else
+        fail "VERSION must contain a single X.Y.Z SemVer line (got '$VERSION_VAL')"
+    fi
 fi
 
 # ------------------------------------------------------------------------------
-# 7. Clean build checks: Pawn (scripts/build.sh) + Native C++20 (build-native.sh)
+# 7. Clean build check: ReZE Native C++20 (scripts/build-native.sh)
 # ------------------------------------------------------------------------------
 if [[ "$SKIP_BUILD" -eq 1 ]]; then
     info "Skipped build checks (--skip-build)"
 else
-    if "$ROOT_DIR/scripts/build.sh"; then
-        pass "ReZE Pawn build check (zero errors, zero warnings)"
-    else
-        fail "ReZE Pawn build check failed"
-    fi
-
-    # Native C++20 build (reze_mm_i386.so) — only when native sources and the
-    # SDK (quickjs-ng) are available; build-native.sh resolves the SDK in git
-    # worktrees via the git common dir, mirror that logic here to decide.
     if [[ -f "$ROOT_DIR/native/CMakeLists.txt" ]]; then
         NATIVE_SDK_ROOT=""
         if [[ -n "${REZE_SDK_ROOT:-}" && -d "${REZE_SDK_ROOT}" ]]; then

@@ -28,7 +28,6 @@ resolve_hlds_root() {
 }
 
 HLDS_ROOT="$(resolve_hlds_root)"
-BUILD_PLUGINS_DIR="$ROOT_DIR/build/plugins"
 BUILD_NATIVE_SO="$ROOT_DIR/build/native/reze_mm_i386.so"
 CSTRIKE_DIR="$HLDS_ROOT/hlds/cstrike"
 AMXX_DIR="$CSTRIKE_DIR/addons/amxmodx"
@@ -40,54 +39,41 @@ DEPLOY_REZE_NATIVE_DIR="$CSTRIKE_DIR/addons/reze"
 DEPLOY_REZE_NATIVE_CONFIGS_DIR="$DEPLOY_REZE_NATIVE_DIR/configs"
 
 SRC_CONFIGS_REZE="$ROOT_DIR/configs/reze"
-SRC_PLUGINS_INI="$ROOT_DIR/configs/plugins-reze.ini"
 SRC_LANG_DIR="$ROOT_DIR/data/lang"
 SRC_NATIVE_SCRIPTS="$ROOT_DIR/native/scripts"
 
-RUN_BUILD=0
 RUN_BUILD_NATIVE=0
 CLEAN=0
 DRY_RUN=0
-VERIFY=1
 
 usage() {
     cat <<'EOF'
 Usage: scripts/deploy.sh [OPTIONS]
 
-Declaratively reconciles hlds/cstrike/addons/{amxmodx,reze}/ from Git + build/.
+Declaratively reconciles hlds/cstrike/addons/{reze,amxmodx}/ from Git + build/.
 
-When hlds/cstrike/addons/amxmodx is present (AMX Mod X installed):
-  - Copies build/plugins/reze_*.amxx -> hlds/.../amxmodx/plugins/
-  - Syncs configs/reze/              -> hlds/.../amxmodx/configs/reze/
-  - Syncs configs/plugins-reze.ini   -> hlds/.../amxmodx/configs/plugins-reze.ini
-    (AMXX 1.10 auto-loads plugins-*.ini; base plugins.ini is NEVER touched)
-  - Syncs data/lang/reze*.txt        -> hlds/.../amxmodx/data/lang/
-
-Always (standalone ReZE Native v2, with or without AMX Mod X):
+Always (standalone ReZE Native, with or without AMX Mod X):
   - Syncs configs/reze/              -> hlds/.../addons/reze/configs/
     (cascading JSON configs, so zero-AMXX servers get them too)
   - Copies build/native/reze_mm_i386.so -> hlds/.../addons/reze/dlls/ (if built)
   - Syncs native/scripts/            -> hlds/.../addons/reze/scripts/ (if present)
     (metamod/plugins.ini is NEVER modified automatically)
 
-If amxmodx/ is missing, only the ReZE Native v2 steps above run.
+When hlds/cstrike/addons/amxmodx is present (optional third-party AMXX coexistence):
+  - Syncs configs/reze/              -> hlds/.../amxmodx/configs/reze/
+  - Syncs data/lang/reze*.txt        -> hlds/.../amxmodx/data/lang/
+  - With --clean, removes leftover retired reze_*.amxx and plugins-reze.ini
 
 Options:
-  --build         Run scripts/build.sh before deploying
   --build-native  Run scripts/build-native.sh before deploying
-  --clean         Remove stale deployed reze_* plugins, configs, lang, and scripts
+  --clean         Remove stale deployed reze_* plugins, manifests, configs, lang, and scripts
   --dry-run       Show what would be deployed/removed without modifying hlds/
-  --no-verify     Skip verifying plugins listed in configs/plugins-reze.ini exist
   -h, --help      Show this help message
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --build)
-            RUN_BUILD=1
-            shift
-            ;;
         --build-native)
             RUN_BUILD_NATIVE=1
             shift
@@ -98,10 +84,6 @@ while [[ $# -gt 0 ]]; do
             ;;
         --dry-run)
             DRY_RUN=1
-            shift
-            ;;
-        --no-verify)
-            VERIFY=0
             shift
             ;;
         -h|--help)
@@ -125,15 +107,7 @@ HAS_AMXX=0
 if [[ -d "$AMXX_DIR" ]]; then
     HAS_AMXX=1
 else
-    echo "[deploy] AMX Mod X not present; deploying ReZE Native v2 only."
-fi
-
-if [[ "$RUN_BUILD" -eq 1 ]]; then
-    if [[ "$DRY_RUN" -eq 1 ]]; then
-        echo "[deploy][dry-run] Would run: $ROOT_DIR/scripts/build.sh"
-    else
-        "$ROOT_DIR/scripts/build.sh"
-    fi
+    echo "[deploy] AMX Mod X not present; deploying ReZE Native only."
 fi
 
 if [[ "$RUN_BUILD_NATIVE" -eq 1 ]]; then
@@ -180,9 +154,8 @@ sync_tree() {
 }
 
 # ------------------------------------------------------------------------------
-# AMXX deployment steps 1-4 (skipped entirely when AMX Mod X is not installed)
+# Optional AMXX coexistence steps (clean stale retired reze_* AMXX files + configs/lang)
 # ------------------------------------------------------------------------------
-PLUGINS_DEPLOYED=0
 PLUGINS_REMOVED=0
 CONFIGS_SYNCED=0
 MANIFEST_STATUS="absent"
@@ -190,78 +163,28 @@ LANG_DEPLOYED=0
 LANG_REMOVED=0
 
 if [[ "$HAS_AMXX" -eq 1 ]]; then
-    # --------------------------------------------------------------------------
-    # 1. Reconcile compiled reze_*.amxx plugins
-    # --------------------------------------------------------------------------
-    run_cmd mkdir -p "$DEPLOY_PLUGINS_DIR"
-
     shopt -s nullglob
-    BUILT_PLUGINS=()
-    if [[ -d "$BUILD_PLUGINS_DIR" ]]; then
-        BUILT_PLUGINS=("$BUILD_PLUGINS_DIR"/reze_*.amxx)
-    fi
 
-    declare -A BUILT_MAP=()
-    for bin in "${BUILT_PLUGINS[@]}"; do
-        base="$(basename "$bin")"
-        BUILT_MAP["$base"]=1
-        run_cmd install -m 0644 "$bin" "$DEPLOY_PLUGINS_DIR/$base"
-        PLUGINS_DEPLOYED=$((PLUGINS_DEPLOYED + 1))
-    done
-
-    if [[ "$CLEAN" -eq 1 ]]; then
+    if [[ "$CLEAN" -eq 1 && -d "$DEPLOY_PLUGINS_DIR" ]]; then
         for deployed in "$DEPLOY_PLUGINS_DIR"/reze_*.amxx; do
             base="$(basename "$deployed")"
-            if [[ -z "${BUILT_MAP[$base]:-}" ]]; then
-                echo "[deploy] Removing stale plugin: $base"
-                run_cmd rm -f "$deployed"
-                PLUGINS_REMOVED=$((PLUGINS_REMOVED + 1))
-            fi
+            echo "[deploy] Removing retired plugin: $base"
+            run_cmd rm -f "$deployed"
+            PLUGINS_REMOVED=$((PLUGINS_REMOVED + 1))
         done
     fi
 
-    # --------------------------------------------------------------------------
-    # 2. Reconcile configs/reze/ -> hlds/.../amxmodx/configs/reze/
-    # --------------------------------------------------------------------------
     if [[ -d "$SRC_CONFIGS_REZE" ]]; then
         sync_tree "$SRC_CONFIGS_REZE" "$DEPLOY_REZE_CONFIGS_DIR"
         CONFIGS_SYNCED="$(find "$SRC_CONFIGS_REZE" -type f ! -name '.gitkeep' | wc -l | tr -d ' ')"
     fi
 
-    # --------------------------------------------------------------------------
-    # 3. Reconcile configs/plugins-reze.ini (NEVER touch base plugins.ini)
-    # --------------------------------------------------------------------------
-    if [[ -f "$SRC_PLUGINS_INI" ]]; then
-        if [[ "$VERIFY" -eq 1 ]]; then
-            MISSING_MANIFEST_PLUGINS=0
-            while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
-                # Strip comments (; or //) and leading/trailing whitespace
-                line="${raw_line%%;*}"
-                line="${line%%//*}"
-                line="$(printf '%s' "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-                [[ -z "$line" ]] && continue
-                plugin_file="${line%%[[:space:]]*}"
-                if [[ "$plugin_file" == reze_*.amxx && -z "${BUILT_MAP[$plugin_file]:-}" ]]; then
-                    echo "[deploy] ERROR: plugins-reze.ini enables '$plugin_file' but build/plugins/$plugin_file does not exist." >&2
-                    MISSING_MANIFEST_PLUGINS=$((MISSING_MANIFEST_PLUGINS + 1))
-                fi
-            done < "$SRC_PLUGINS_INI"
-            if [[ "$MISSING_MANIFEST_PLUGINS" -gt 0 ]]; then
-                echo "[deploy] Aborting manifest deploy ($MISSING_MANIFEST_PLUGINS missing plugin(s)). Run scripts/build.sh or pass --no-verify." >&2
-                exit 1
-            fi
-        fi
-        run_cmd install -m 0644 "$SRC_PLUGINS_INI" "$DEPLOY_CONFIGS_DIR/plugins-reze.ini"
-        MANIFEST_STATUS="synced"
-    elif [[ "$CLEAN" -eq 1 && -f "$DEPLOY_CONFIGS_DIR/plugins-reze.ini" ]]; then
+    if [[ "$CLEAN" -eq 1 && -f "$DEPLOY_CONFIGS_DIR/plugins-reze.ini" ]]; then
         echo "[deploy] Removing stale plugins-reze.ini"
         run_cmd rm -f "$DEPLOY_CONFIGS_DIR/plugins-reze.ini"
         MANIFEST_STATUS="removed"
     fi
 
-    # --------------------------------------------------------------------------
-    # 4. Reconcile data/lang/reze*.txt -> hlds/.../amxmodx/data/lang/
-    # --------------------------------------------------------------------------
     run_cmd mkdir -p "$DEPLOY_LANG_DIR"
     LANG_FILES=()
     if [[ -d "$SRC_LANG_DIR" ]]; then
@@ -292,8 +215,8 @@ if [[ "$HAS_AMXX" -eq 1 ]]; then
 fi
 
 # ------------------------------------------------------------------------------
-# 5. Reconcile ReZE Native v2 (ALWAYS runs, even on standalone zero-AMXX servers):
-#    configs/reze/ -> addons/reze/configs/, reze_mm_i386.so, native/scripts/
+# Reconcile ReZE Native (ALWAYS runs, even on standalone zero-AMXX servers):
+# configs/reze/ -> addons/reze/configs/, reze_mm_i386.so, native/scripts/
 # ------------------------------------------------------------------------------
 NATIVE_CONFIGS_SYNCED=0
 if [[ -d "$SRC_CONFIGS_REZE" ]]; then
@@ -316,12 +239,11 @@ fi
 
 echo "[deploy] Reconcile complete (dry-run=$DRY_RUN, clean=$CLEAN, amxx=$HAS_AMXX):"
 if [[ "$HAS_AMXX" -eq 1 ]]; then
-    echo "  - Plugins : $PLUGINS_DEPLOYED deployed, $PLUGINS_REMOVED stale removed"
+    echo "  - AMXX    : $PLUGINS_REMOVED stale reze plugin(s) removed | manifest=$MANIFEST_STATUS"
     echo "  - Configs : $CONFIGS_SYNCED file(s) -> amxmodx/configs/reze/"
-    echo "  - Manifest: plugins-reze.ini ($MANIFEST_STATUS; base plugins.ini untouched)"
     echo "  - Lang    : $LANG_DEPLOYED deployed, $LANG_REMOVED stale removed"
 else
-    echo "  - AMXX    : skipped (amxmodx/ not present; ReZE Native v2 only)"
+    echo "  - AMXX    : skipped (amxmodx/ not present; ReZE Native only)"
 fi
 echo "  - Configs : $NATIVE_CONFIGS_SYNCED file(s) -> addons/reze/configs/"
 echo "  - Native  : reze_mm_i386.so ($NATIVE_SO_STATUS), $NATIVE_SCRIPTS_SYNCED script file(s) -> addons/reze/scripts/"

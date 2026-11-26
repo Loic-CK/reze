@@ -1,5 +1,5 @@
 /**
- * ReZE Native v2 — Multi-Stage "Escalation Campaign" Auto-Synthesizer (`addons/escalation.js`)
+ * ReZE Native — Multi-Stage "Escalation Campaign" Auto-Synthesizer (`addons/escalation.js`)
  *
  * A self-driving 4-stage difficulty campaign that runs cleanly ALONGSIDE the
  * opt-in manual map stages (`modules/stagehud.js` + `director.getStageFlow()`):

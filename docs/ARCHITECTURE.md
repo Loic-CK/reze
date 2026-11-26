@@ -34,7 +34,7 @@ flowchart TD
     CFG["1. reze_config.sma\nCascading JSON + Hot-Reload"]
     CORE["2. reze_core.sma\nState Machine, Player Store, Modes, Scheduler, Profiler"]
     CLS["3. reze_classes.sma\nClasses, Stat Modifiers, Batched Model Queue"]
-    CMB["4. reze_combat.sma\nKnockback v2, Infection, Damage/Assists, Grenade Registry"]
+    CMB["4. reze_combat.sma\nKnockback, Infection, Damage/Assists, Grenade Registry"]
     DIR["5. reze_director.sma\nMap Intelligence, Defend Timers, Bosses, Semiclip, Unstuck, AFK"]
     ECO["6. reze_economy.sma\nZE Credits, Rewards, nVault / Pluggable Storage"]
     SHP["7. reze_shop.sma\nExtra Items & Active Skills, Limits, Cooldowns, Menus"]
@@ -148,7 +148,7 @@ reze_addon_leader.amxx debug
 
 ### 3.4 `reze_combat.sma` (`REZE_LIB_COMBAT`)
 - **Modules**: `<amxmodx>`, `<amxmisc>`, `<reapi>`, `<json>`, `<reze_const>`, `<reze_core>`, `<reze_config>`, `<reze_classes>`
-- **Knockback v2 Engine**:
+- **Knockback Engine**:
   - Hooks `RG_CBasePlayer_TakeDamage` (`PRE`/`POST`), `RG_CBasePlayer_TraceAttack` (`PRE`), and `RG_CBasePlayer_TakeDamageImpulse` (`PRE`)!
   - Uses `RG_CBasePlayer_TakeDamageImpulse` to control vanilla CS pain-shock (`flVelModifier`) cleanly without fighting the engine.
   - Knockback calculation formula on Human → Zombie bullet/blast damage:
@@ -271,8 +271,8 @@ Every hook, member, entvar, and native listed below has been directly verified a
 | `RG_CBasePlayer_Spawn` | `(const this)` | `reze_core` | Initialize spawned player state & fire `reze_fw_player_spawn_post` |
 | `RG_CBasePlayer_Killed` | `(const this, pevAttacker, iGib)` | `reze_core`, `reze_combat` | Update alive counts, zombie auto-respawn queue, assist & kill rewards |
 | `RG_CBasePlayer_ResetMaxSpeed` | `(const this)` | `reze_classes` | Enforce effective composed `REZE_STAT_SPEED` via `var_maxspeed` |
-| `RG_CBasePlayer_TraceAttack` | `(const this, pevAttacker, Float:flDamage, Float:vecDir[3], tracehandle, bitsDamageType)` | `reze_combat` | Capture shot direction vector for directional Knockback v2 |
-| `RG_CBasePlayer_TakeDamage` | `(const this, pevInflictor, pevAttacker, Float:flDamage, bitsDamageType)` | `reze_combat` | Apply damage modifiers, Knockback v2, zombie claw infection & armor shield |
+| `RG_CBasePlayer_TraceAttack` | `(const this, pevAttacker, Float:flDamage, Float:vecDir[3], tracehandle, bitsDamageType)` | `reze_combat` | Capture shot direction vector for directional Knockback |
+| `RG_CBasePlayer_TakeDamage` | `(const this, pevInflictor, pevAttacker, Float:flDamage, bitsDamageType)` | `reze_combat` | Apply damage modifiers, Knockback, zombie claw infection & armor shield |
 | `RG_CBasePlayer_TakeDamageImpulse` | `(const this, attacker, Float:flKnockbackForce, Float:flVelModifier)` | `reze_combat` | Control vanilla CS pain-shock (`flVelModifier`) cleanly |
 | `RG_CBasePlayer_GetIntoGame` | `(const this) -> bool` | `reze_director` | Detect late-joining players for Auto-Zombie |
 | `RG_CBasePlayer_HasRestrictItem` | `(const this, ItemID:item, ItemRestType:type) -> bool` | `reze_classes`, `reze_addon_weapons` | Restrict disallowed buys/pickups |
@@ -316,7 +316,7 @@ Include `<reze>` to import the entire SDK, or include individual module headers 
 | `reze_core.inc` | Game state & alive count queries, `reze_end_round`, team/role queries, `reze_infect_player`, `reze_humanize_player`, `reze_set_player_role`, `reze_respawn_player`, Round Mode registry (`reze_register_mode`..), `reze_perf_*` profiler, and core lifecycle/tick forwards |
 | `reze_config.inc` | Dot-notation cascading JSON lookups (`reze_cfg_has`, `get_int`, `get_float`, `get_bool`, `get_string`, `get_json`), `reze_cfg_reload`, `reze_cfg_get_revision`, `reze_fw_config_reloaded` |
 | `reze_classes.inc` | Class registration & queries (`reze_class_*`), batched model queue (`reze_model_queue_set/reset`), Composable Stat Modifiers (`reze_stat_add_modifier`, `remove`, `clear_source`, `clear_all`, `has`, `get_effective`, `recompute`), class/stat forwards |
-| `reze_combat.inc` | Knockback v2 (`reze_combat_get/set_weapon_kb`, `apply_knockback`), damage & assist queries (`get_round_damage`, `get_damage_to`, `get_top_damager`, `get_assister`), infect grace (`has/set_infect_grace`), Custom Grenade registry (`reze_grenade_*`), combat/grenade forwards |
+| `reze_combat.inc` | Knockback (`reze_combat_get/set_weapon_kb`, `apply_knockback`), damage & assist queries (`get_round_damage`, `get_damage_to`, `get_top_damager`, `get_assister`), infect grace (`has/set_infect_grace`), Custom Grenade registry (`reze_grenade_*`), combat/grenade forwards |
 | `reze_director.inc` | Defend timer (`start/stop/is/get_defend_*`), trigger callouts, stage tracker, boss tracker (`register/clear/get_active_boss`), escape zones & `trigger_escape`, leader API, `unstuck_player`, semiclip toggle, AFK time, director forwards |
 | `reze_economy.inc` | Credit balance & transactions (`get/set/add/can_afford/take_credits`), persistence (`is_loaded`, `save_player`, `save_all`), currency name, credit & pluggable storage forwards (`reze_fw_econ_load_pre`, `reze_fw_econ_save_pre`) |
 | `reze_shop.inc` | Extra Item / Active Skill registry (`reze_shop_register_item`..), dynamic cost/enable toggles, cooldown & purchase queries, `reze_shop_buy_item`, `reze_shop_open_menu`, `reze_fw_shop_buy_pre/post` |
@@ -358,7 +358,7 @@ public reze_fw_shop_buy_post(id, item_id, cost)
 configs/reze/
 ├── core.json                  # Base engine settings (timers, combat, director, economy, hud)
 ├── classes.json               # Human, Zombie, First-Zombie, Boss, Hero class definitions
-├── weapons.json               # Human loadout menu weapons & per-weapon Knockback v2 powers
+├── weapons.json               # Human loadout menu weapons & per-weapon Knockback powers
 ├── shop.json                  # Optional price/cooldown/limit/enabled overrides by item key
 └── maps/
     ├── prefixes/

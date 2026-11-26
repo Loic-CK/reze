@@ -1,10 +1,9 @@
-# ReZE — CS 1.6 Zombie Escape Engine (Native v2 in production)
+# ReZE — CS 1.6 Zombie Escape Engine
 
-A Zombie Escape game server for Counter-Strike 1.6, running on a modernized stack:
-**ReHLDS + ReGameDLL_CS + Metamod-R + ReZE Native v2** (C++20 Metamod plugin hosting a
-QuickJS-ng ES2023 script engine). The original AMXX plugin (`legacy/amxx/**/*.sma`) is fully ported
-to native v2 and the live server now runs **100% standalone native — zero AMXX**
-(cutover commit `b1fe39a`, 2026-11-24).
+A Zombie Escape game server for Counter-Strike 1.6, running on a modern native stack:
+**ReHLDS + ReGameDLL_CS + Metamod-R + ReZE Native** (C++20 Metamod plugin hosting a
+QuickJS-ng ES2023 script engine). The live server runs **standalone native** (`reze_mm_i386.so`,
+versioned strictly via [VERSION](VERSION) using SemVer `X.Y.Z`).
 
 ## Production runtime
 
@@ -13,26 +12,25 @@ to native v2 and the live server now runs **100% standalone native — zero AMXX
   - Console: `rcon_password "devrcon"` in `hlds/cstrike/server.cfg`.
 - **Loaded Metamod plugins** (`hlds/cstrike/addons/metamod/plugins.ini`) — **parallel mode**:
   ```ini
-  linux addons/reze/dlls/reze_mm_i386.so      # ReZE Native v2 engine (FIRST)
-  linux addons/amxmodx/dlls/amxmodx_mm_i386.so # AMX Mod X for third-party .amxx plugins
+  linux addons/reze/dlls/reze_mm_i386.so      # ReZE Native engine (FIRST)
+  linux addons/amxmodx/dlls/amxmodx_mm_i386.so # optional AMX Mod X for third-party .amxx plugins
   linux addons/yapb/bin/yapb.so               # bots
   ```
   ReZE Native always boots its **full standalone stack** (`reze_mm_i386.so` registers the
   `reze_native_standalone` cvar defaulting to `"1"` at plugin attach — even when AMXX is present;
-  set it to `"0"` only for legacy Phase A coexistence). AMX Mod X runs in parallel purely to
-  serve server owners' own `.amxx` plugins (add them to `addons/amxmodx/configs/plugins.ini`); the
-  legacy ReZE `.amxx` manifest `configs/plugins-reze.ini` stays fully commented out ("RETIRED") so
-  the old engine never double-runs. Tracked templates: `configs/plugins-metamod-coexistence.ini`
-  (production, above) and `configs/plugins-metamod-native.ini` (pure zero-AMXX: reze + yapb only).
-  **Rollback to AMXX-only**: `plugins-amxx-legacy.ini` + uncomment `configs/plugins-reze.ini`,
-  `./scripts/deploy.sh --clean`, restart.
+  set it to `"0"` only for Phase A coexistence). AMX Mod X runs in parallel purely to
+  serve server owners' own third-party `.amxx` plugins (add them to `addons/amxmodx/configs/plugins.ini`).
+  Tracked templates: `configs/plugins-metamod-coexistence.ini` (production, above) and
+  `configs/plugins-metamod-native.ini` (pure zero-AMXX: reze + yapb only).
 - **Safety rule for automation**: never bind/kill port `27015` in scripts or tests — all
   automated tests run isolated on port **27099** (`FASTDL=0 ./tests/run_server_test.sh …`).
-- Verify the running engine in-game/console: `meta list` (`ReZE Native RUN — reze_mm_i386.so v2.0.0`,
-  `2 plugins, 2 running`), `reze_status`, `reze_native_status`.
+- Verify the running engine in-game/console: `meta list` (`ReZE Native RUN — reze_mm_i386.so`,
+  matching the version in `VERSION`), `reze_status`, `reze_native_status`.
 
 ## Architecture & versions
 
+- **Engine versioning**: SemVer `X.Y.Z` stored in `VERSION` (injected at build time into `reze_mm_i386.so`
+  and `reze.server.version`) and released via annotated Git tags `vX.Y.Z`.
 - **Server root**: `hlds/` (gitignored runtime — **never edit directly**; edit tracked source and run `./scripts/deploy.sh --clean`).
 - **Base HLDS**: SteamCMD AppID `90`, branch `-beta steam_legacy` (ReHLDS requires the pre-25th-Anniversary
   `libsteam_api.so`). `./update.sh` runs SteamCMD (`app_update 90 -beta steam_legacy validate`) and prints a
@@ -41,13 +39,13 @@ to native v2 and the live server now runs **100% standalone native — zero AMXX
 - **Engine**: ReHLDS `3.15.0.896` (`hlds/engine_i486.so`, `hlds/hlds_linux`)
 - **Game DLL**: ReGameDLL_CS `5.30.0.814` (`hlds/cstrike/dlls/cs.so`)
 - **Metamod**: Metamod-R `1.3.0.149` (`hlds/cstrike/addons/metamod/metamod_i386.so`, hooked via `liblist.gam`)
-- **ReZE Native v2** (production engine): `native/src/*.cpp` → `build/native/reze_mm_i386.so`
+- **ReZE Native** (production engine): `native/src/*.cpp` → `build/native/reze_mm_i386.so`
   - C++20 Metamod-R plugin on ReHLDS `IRehldsApi` 3.15 + ReGameDLL `IReGameApi` 5.30 (28 hookchains
     in `InitReGameHooks`, `native/src/reapi_bridge.cpp`:
     round lifecycle, player spawn/kill/damage/movement `PM_*`, grenade throw/explode, VGUI/team menus,
     `CanHavePlayerItem`, `PlayerBlind`, `RoundEnd` delay…), native BSP v30 entity-graph parser
     (~0.25 ms), O(1) semiclip & `/hide` masks, fast-bhop/double-jump policy, and a statically linked
-    **QuickJS-ng 0.18.0** VM with atomic mid-round hot-reload (`reze_js_reload`) and a 5 ms per-callback watchdog.
+    **QuickJS-ng** VM with atomic mid-round hot-reload (`reze_js_reload`) and a 5 ms per-callback watchdog.
   - Game logic lives in hot-reloadable ES2023 JS: `native/scripts/` (`main.js`, `core/`, `modules/`,
     `addons/`, `tests/`, `types/reze.d.ts` — the single source of truth for the `reze` API).
     - `modules/mapprofile.js` — zero-config BSP map profiler: at `map_start` it builds a `MapProfile`
@@ -61,29 +59,30 @@ to native v2 and the live server now runs **100% standalone native — zero AMXX
       (`isEnabled`/`eyeOf`/`hasLOS`/`losInfo`; no VIS lump, works on any map; `los` block in
       `configs/reze/core.json`).
 - **Bots**: YaPB `4.4.957` (`yb add` / `yb quota <n>`; starts idle with `yb_quota 0`).
-- **Legacy AMXX stack** (kept for reference/coexistence, not loaded in production):
-  AMX Mod X `1.10.0-git5488` + ReAPI `5.29.0.358` under `hlds/cstrike/addons/amxmodx/`;
-  original ReZE sources in `legacy/amxx/**/*.sma`, buildable with `./scripts/build.sh`; generic `.sma`
-  starter workflow in `plugins/` + `./compile.sh`.
+- **Optional AMXX coexistence**: AMX Mod X `1.10.0-git5488` + ReAPI `5.29.0.358` under
+  `hlds/cstrike/addons/amxmodx/` for third-party plugins; generic `.sma` starter workflow in
+  `plugins/` + `./compile.sh`.
 
 ## Repo layout
 
 ```text
+├── VERSION                     # Single source of truth for SemVer X.Y.Z
+├── AGENTS.md                   # Project & GitOps rules (SemVer, checks, mandatory push)
+├── .gitlab-ci.yml              # GitLab CI pipeline (GitOps lint, native build, Secret Detection)
 ├── native/
 │   ├── CMakeLists.txt
-│   ├── src/            # C++20 engine: plugin.cpp, reapi_bridge.cpp, js_host.cpp, js_bindings.cpp, bsp_parser.cpp, engine_api.h
-│   └── scripts/        # ES2023 JS game logic (hot-reloadable — no C++ rebuild needed)
+│   ├── src/                    # C++20 engine: plugin.cpp, reapi_bridge.cpp, js_host.cpp, js_bindings.cpp, bsp_parser.cpp, laser_engine.cpp, engine_api.h
+│   └── scripts/                # ES2023 JS game logic (hot-reloadable — no C++ rebuild needed)
 │       ├── main.js  core/  modules/  addons/  tests/  types/reze.d.ts
-├── legacy/amxx/        # legacy AMXX ReZE sources (reference / rollback; builds via ./scripts/build.sh)
 ├── configs/
-│   ├── plugins-metamod-native.ini   # production Metamod template (reze_mm + yapb)
-│   ├── plugins-reze.ini             # AMXX ReZE manifest — RETIRED (all commented)
-│   └── reze/                        # cascading JSON game configs: core, classes, weapons, items, maps/
-├── scripts/            # build.sh, build-native.sh, deploy.sh, gitops-check.sh, fastdl.py/sh, fetch-sdk.sh
-├── tests/              # run_server_test.sh + *.scenario
-├── docs/               # NATIVE_ARCHITECTURE.md, MISTRAL_HANDOFF.md (dev loop + gotchas), ARCHITECTURE.md (legacy AMXX), GITOPS.md, MODDING_GUIDE.md
-├── start.sh            # live server launcher (port 27015)
-└── hlds/               # runtime server — gitignored, managed only via deploy.sh
+│   ├── plugins-metamod-coexistence.ini
+│   ├── plugins-metamod-native.ini
+│   └── reze/                   # cascading JSON game configs: core, classes, weapons, items, maps/
+├── scripts/                    # build-native.sh, deploy.sh, gitops-check.sh, fastdl.py/sh, fetch-sdk.sh
+├── tests/                      # run_server_test.sh + *.scenario
+├── docs/                       # NATIVE_ARCHITECTURE.md, MISTRAL_HANDOFF.md, GITOPS.md, ARCHITECTURE.md, MODDING_GUIDE.md
+├── start.sh                    # live server launcher (port 27015)
+└── hlds/                       # runtime server — gitignored, managed only via deploy.sh
 ```
 
 ## Development loop
@@ -92,28 +91,28 @@ to native v2 and the live server now runs **100% standalone native — zero AMXX
 # 1. Edit JS game logic in native/scripts/ — syntax-check (ES module mode)
 node --input-type=module --check < native/scripts/modules/shop.js
 
-# 2. If you touched C++ in native/src/, rebuild the 32-bit plugin
+# 2. If you touched C++ in native/src/ (or bumped VERSION), rebuild the 32-bit plugin
 ./scripts/build-native.sh            # CMake -m32 -> build/native/reze_mm_i386.so
 
-# 3. Deploy source+configs+binaries into hlds/cstrike/addons/{reze,amxmodx}/
-#    (--build-native rebuilds reze_mm_i386.so; syncs addons/reze/{dlls,scripts,configs}/ —
-#     AMXX is NOT required — plus addons/amxmodx/ when present)
+# 3. Deploy scripts+configs+binaries into hlds/cstrike/addons/reze/
 ./scripts/deploy.sh --build-native --clean
 
-# 4. GitOps hygiene (no tracked binaries, JSON validity, shell syntax, JS ES-module syntax,
-#    Python AST, manifest cross-check, Pawn + Native v2 C++20 builds)
+# 4. GitOps hygiene (no tracked binaries, SemVer VERSION check, JSON validity, shell syntax,
+#    JS ES-module syntax, Python AST, Native C++20 build)
 ./scripts/gitops-check.sh            # also runs automatically as .githooks/pre-commit
 
 # 5. Verify on the isolated test port 27099 (never 27015)
-FASTDL=0 ./tests/run_server_test.sh tests/reze_native_standalone.scenario   # 67+ native PASS (9 Phase A + 58 standalone parity), zero AMXX
+FASTDL=0 ./tests/run_server_test.sh tests/reze_native_standalone.scenario
 FASTDL=0 ./tests/run_server_test.sh tests/reze_native_jurassicpark4.scenario
 FASTDL=0 ./tests/run_server_test.sh tests/reze_native_phase_a.scenario
 
-# 6. On a running server, hot-reload JS mid-round:  reze_js_reload
+# 6. Commit, tag (on release), and push to GitLab origin (`git@gitlab.com:LoicCK/reze.git`)
+git push origin main --follow-tags
+
+# 7. On a running server, hot-reload JS mid-round:  reze_js_reload
 ```
 
-Commits: Conventional Commits on `main` (`feat(native): …`, `fix(native): …`, `chore(deploy): …`),
-always suffixed with `Generated by Mistral Vibe.` / `Co-Authored-By: Mistral Vibe <vibe@mistral.ai>`.
+Commits: Conventional Commits on `main` (`feat(native): …`, `fix(bosses): …`, `chore(release): …`).
 Never commit binaries (`hlds/`, `sdk/`, `build/`, `*.so`, `*.amxx` are gitignored).
 
 ## Configuration
@@ -134,11 +133,11 @@ coexistence runs) and drives it with scenario directives (`MAP`, `CMD`, `WAIT_FO
 
 - `reze_native_standalone.scenario` — full standalone parity suite (selftests print `[REZE_NATIVE_TEST] PASS: …`)
 - `reze_native_jurassicpark4.scenario`, `reze_native_phase_a.scenario` — map/cvar/entity + Phase A checks
-- `reze_full.scenario`, `reze_jurassicpark4.scenario`, `reze_oilrig.scenario`, `smoke.scenario` — legacy AMXX-side runs
+- `smoke.scenario` — baseline ReHLDS + ReGameDLL + Metamod-R + AMX Mod X + YaPB smoke check
 
 ## Docs index
 
-- `docs/MISTRAL_HANDOFF.md` — **start here for AI agents**: current state, dev loop, `reze` SDK gotchas, cutover record
-- `docs/NATIVE_ARCHITECTURE.md` — native v2 architecture & migration plan from AMXX
-- `docs/ARCHITECTURE.md` / `docs/MODDING_GUIDE.md` — legacy AMXX engine architecture & plugin guide
-- `docs/GITOPS.md` — deploy layout, git hygiene rules, what is tracked vs gitignored
+- `docs/MISTRAL_HANDOFF.md` — **start here for AI agents**: current state, dev loop, `reze` SDK gotchas
+- `docs/NATIVE_ARCHITECTURE.md` — ReZE Native architecture & C++/JS bridge overview
+- `docs/GITOPS.md` — deploy layout, SemVer policy, GitLab CI, git hygiene rules, what is tracked vs gitignored
+- `docs/ARCHITECTURE.md` / `docs/MODDING_GUIDE.md` — historical module overview & modding guide

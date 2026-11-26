@@ -1,5 +1,5 @@
 /**
- * ReZE Native v2 — Minimap Radar Hijack & 1-Key 3D Tactical Pings (`addons/radar_pings.js`)
+ * ReZE Native — Minimap Radar Hijack & 1-Key 3D Tactical Pings (`addons/radar_pings.js`)
  *
  * - BSP Objective Radar (CT/Human radar slot 1): `reze.bsp.getObjectives()` sorted by
  *   `order` on map_start/round_start; `objectiveIndex` advances on `trigger_activated`

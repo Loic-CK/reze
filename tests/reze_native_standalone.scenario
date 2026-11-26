@@ -1,4 +1,4 @@
-# ReZE Native v2 — 100% Standalone Parity Verification Scenario (de_dust2)
+# ReZE Native — 100% Standalone Parity Verification Scenario (de_dust2)
 # Runs ONLY reze_mm_i386.so + yapb.so (ZERO AMX Mod X, ZERO .amxx plugins!) via
 # METAMOD_REPLACE +localinfo mm_pluginsfile (production metamod/plugins.ini untouched).
 

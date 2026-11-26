@@ -1,4 +1,4 @@
-// ReZE Native v2 — ReGameDLL 5.30 Hook Hub, Engine Primitives, Physics & UDP Telemetry
+// ReZE Native — ReGameDLL 5.30 Hook Hub, Engine Primitives, Physics & UDP Telemetry
 
 #include <algorithm>
 #include <arpa/inet.h>

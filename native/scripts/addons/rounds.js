@@ -1,7 +1,7 @@
 /**
- * ReZE Native v2 — Round Modes Addon (`addons/rounds.js`)
+ * ReZE Native — Round Modes Addon (`addons/rounds.js`)
  *
- * 100% parity with `legacy/amxx/addons/reze_addon_rounds.sma`:
+ * Native implementation:
  * - Registers 4 Round Modes via `core.registerMode()`:
  *   1. `classic` (weight 100, default Classic Escape — first-zombie selection by core)
  *   2. `multi` (Multi-Infection — ceil ratio, min/max clamps, farthest-spread + fresh-candidate selection)

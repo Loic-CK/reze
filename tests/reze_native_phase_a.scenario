@@ -1,4 +1,4 @@
-# ReZE Native v2 (Phase A) Live Verification Scenario
+# ReZE Native (Phase A) Live Verification Scenario
 # Boots ze_jurassicpark4 on an isolated port with the PRODUCTION metamod plugins.ini
 # (reze_mm_i386.so + amxmodx_mm + YaPB — parallel AMXX mode). ReZE Native boots the
 # full standalone stack (reze_native_standalone defaults to 1) while AMX Mod X 1.10

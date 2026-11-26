@@ -1,4 +1,4 @@
-// ReZE Native v2 — 60 Hz Swept Laser Engine (pure C++20, zero SDK headers)
+// ReZE Native — 60 Hz Swept Laser Engine (pure C++20, zero SDK headers)
 //
 // This translation unit deliberately includes ONLY "engine_api.h" and standard
 // C++20 headers: it never touches HLSDK / ReHLDS / ReGameDLL / Metamod /

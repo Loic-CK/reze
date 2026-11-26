@@ -1,5 +1,5 @@
 /**
- * ReZE Native v2 — Boss Map-Objective Integration (`addons/boss_objectives.js`)
+ * ReZE Native — Boss Map-Objective Integration (`addons/boss_objectives.js`)
  *
  * Part 1 of Boss Step 3: ties boss arenas to map objectives with a super
  * simple server-owner UX:

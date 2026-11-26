@@ -1,5 +1,5 @@
 /**
- * ReZE Native v2 — Reusable 3D Zone Studio Core (`modules/zone_editor.js`)
+ * ReZE Native — Reusable 3D Zone Studio Core (`modules/zone_editor.js`)
  *
  * Type-agnostic in-game zone editor: adapters (e.g. `addons/lasers.js`)
  * register themselves via `registerZoneType(typeKey, adapter)` and the studio

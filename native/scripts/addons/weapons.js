@@ -1,7 +1,7 @@
 /**
- * ReZE Native v2 — Human Weapon Loadout Addon (`addons/weapons.js`)
+ * ReZE Native — Human Weapon Loadout Addon (`addons/weapons.js`)
  *
- * 100% parity with `legacy/amxx/addons/reze_addon_weapons.sma`:
+ * Native implementation:
  * - Loads primary & secondary presets from `weapons.json` (with safe fallbacks)
  * - Reload-only infinite reserve backpack ammo (`infinite_bpammo: true`, `infinite_clip: false`)
  * - Zero phantom first-spawn "Previous" loadout (only shown after player actually picks once)

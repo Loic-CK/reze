@@ -1,5 +1,5 @@
 /**
- * ReZE Native v2 — Standalone Full-Stack Parity Self-Test Suite (`reze_standalone_selftest`)
+ * ReZE Native — Standalone Full-Stack Parity Self-Test Suite (`reze_standalone_selftest`)
  *
  * Verifies 100% parity with all 52 AMXX ReZE tests running purely on
  * C++20 Metamod-R + QuickJS-ng (ZERO AMXX, ZERO `.amxx` plugins!).
@@ -358,7 +358,7 @@ function runStandaloneSuite() {
   );
 
   // ==========================================================================
-  // 4. Combat (Knockback v2, Grace, Damage Tracker)
+  // 4. Combat (Knockback, Grace, Damage Tracker)
   // ==========================================================================
 
   record(

@@ -1,5 +1,5 @@
 /**
- * ReZE Native v2 — Zero-Config Map Profiler (`modules/mapprofile.js`) — CONTRACT SCAFFOLD
+ * ReZE Native — Zero-Config Map Profiler (`modules/mapprofile.js`) — CONTRACT SCAFFOLD
  *
  * Analyzes the native C++ BSP v30 entity graph (`reze.bsp.getMapData()`) at map
  * start and produces a `MapProfile` (see `types/mapprofile.d.ts`) so ANY ZE map

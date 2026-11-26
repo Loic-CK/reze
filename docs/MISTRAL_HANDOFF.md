@@ -1,12 +1,12 @@
-# ReZE Native v2 — Engineering Handoff Guide for Mistral AI CLI
+# ReZE Native — Engineering Handoff Guide for Mistral AI CLI
 
-> **Purpose**: Self-contained technical handoff for continuing development of **ReZE Native v2** (`reze_mm_i386.so` + QuickJS-ng ES2023 scripts) in `/home/loicck/Dev/CS-Server`. Every API signature, file path, command, and gotcha below is verified directly against the live codebase and headers.
+> **Purpose**: Self-contained technical handoff for continuing development of **ReZE Native** (`reze_mm_i386.so` + QuickJS-ng ES2023 scripts) in `/home/loicck/Dev/CS-Server`. Every API signature, file path, command, and gotcha below is verified directly against the live codebase and headers.
 
 ---
 
-## 1. Current State of ReZE Native v2
+## 1. Current State of ReZE Native
 
-ReZE Native v2 is **built, ported, and verified** with **100% standalone zero-AMXX feature parity** alongside full Phase A AMXX coexistence support.
+ReZE Native is **built, ported, and verified** with **100% standalone zero-AMXX feature parity** alongside full Phase A AMXX coexistence support.
 
 ### 1.1 Native C++20 Metamod-R Engine (`native/src/` → `build/native/reze_mm_i386.so`)
 - **Stack**: ReHLDS `3.15.0.896` (`IRehldsApi` v`3.15`) + ReGameDLL_CS `5.30.0.814` (`IReGameApi` v`5.30`) + Metamod-R `1.3.0.149` + QuickJS-ng `0.18.0` (pure C11 statically linked; `ldd` links **only** `libc.so.6` + `libm.so.6`).
@@ -22,12 +22,12 @@ ReZE Native v2 is **built, ported, and verified** with **100% standalone zero-AM
 ### 1.2 Complete Ported ES2023 JS Engine (`native/scripts/`)
 All 15 modules & addons are ported and auto-wired in `native/scripts/main.js` (auto-detects **STANDALONE** mode when `amxmodx_version` cvar is empty or `reze_native_standalone "1"`, vs **COEXISTENCE** mode when AMXX is loaded):
 - **Core**: `core/config.js` (cascading JSON + hot-reload), `core/engine.js` (state machine `WAITING → WARMUP → COUNTDOWN (15s, look/jump hold until 10s) → ACTIVE → ROUND_END`, First Zombie own-spawn teleport, bot-safe VGUI/buyzone blocks, `M` Main Menu)
-- **Modules**: `modules/classes.js` (composable stat modifiers `ADD`/`MUL`/`OVERRIDE`, instant once-per-round class switching with proportional HP preservation, batched model queue, zombie claw arms, human double-jump), `modules/combat.js` (Knockback v2, 1-slash 0-armor infection, armor-breaks-first, assists, custom grenade registry), `modules/director.js` (BSP/trigger callouts, auto `game_text` defend timers, boss HP scaling, escape zones, semiclip, `/unstuck`, AFK/late-join), `modules/economy.js` (Ammo Points + XP/Level progression + disk `reze.storage` persistence), `modules/shop.js` (Extra Items, Active Skills, `M` Main Menu), `modules/hud.js` (Status HUD, XP bar, DHUD banners, 10Hz 4-tier Bhop Speedometer), `modules/admin.js` (Admin Menu, `users.ini` parser, `reze_status`, `reze_entdump`, `reze_reload`, etc.)
+- **Modules**: `modules/classes.js` (composable stat modifiers `ADD`/`MUL`/`OVERRIDE`, instant once-per-round class switching with proportional HP preservation, batched model queue, zombie claw arms, human double-jump), `modules/combat.js` (Knockback, 1-slash 0-armor infection, armor-breaks-first, assists, custom grenade registry), `modules/director.js` (BSP/trigger callouts, auto `game_text` defend timers, boss HP scaling, escape zones, semiclip, `/unstuck`, AFK/late-join), `modules/economy.js` (Ammo Points + XP/Level progression + disk `reze.storage` persistence), `modules/shop.js` (Extra Items, Active Skills, `M` Main Menu), `modules/hud.js` (Status HUD, XP bar, DHUD banners, 10Hz 4-tier Bhop Speedometer), `modules/admin.js` (Admin Menu, `users.ini` parser, `reze_status`, `reze_entdump`, `reze_reload`, etc.)
 - **Addons**: `addons/rounds.js` (Classic default + Multi/Nemesis/Swarm/LowGrav), `addons/grenades.js` (Napalm, Frost, Flare, Infect Bomb, Zombie Jump Bomb), `addons/weapons.js` (loadout menu, auto-rebuy, infinite BP ammo, 1 Fire + 1 Frost spawn loadout), `addons/items.js` (human extra items `anti_armor`, `adrenaline`, `nade_pack`, `kb_boost`, `low_grav`; zombie extra items `madness`, `hp_surge`; G drop-key skill hook `pickDropSkill()`), `addons/leader.js` (vote-leader, beacon, ping markers)
 - **In-Server Tests**: `tests/native_selftest.js` (Phase A) + `tests/standalone_selftest.js` (full Phase B standalone parity suite)
 
-### 1.3 Production Setup (Native v2 + AMXX in parallel for third-party plugins)
-**SINCE 2026-11-24** the live server (port 27015) runs **ReZE Native v2 as the full game engine, with AMX Mod X loaded in parallel** purely so server owners can use their own `.amxx` plugins. `hlds/cstrike/addons/metamod/plugins.ini`:
+### 1.3 Production Setup (ReZE Native + AMXX in parallel for third-party plugins)
+**SINCE 2026-11-24** the live server (port 27015) runs **ReZE Native as the full game engine, with AMX Mod X loaded in parallel** purely so server owners can use their own `.amxx` plugins. `hlds/cstrike/addons/metamod/plugins.ini`:
 ```ini
 linux addons/reze/dlls/reze_mm_i386.so      # FIRST — boots full native engine, wins amx_map registration
 linux addons/amxmodx/dlls/amxmodx_mm_i386.so # parallel AMXX for third-party plugins only
@@ -35,7 +35,7 @@ linux addons/yapb/bin/yapb.so
 ```
 Key points:
 - The plugin registers cvar **`reze_native_standalone` (default `"1"`)** at attach; `main.js` boots the **full native stack** whenever it is `"1"` (the default), even with AMXX present. Set it to `"0"` only for legacy Phase A coexistence with the old ReZE `.amxx` plugins. (Note: server.cfg / command-line `+` args execute *after* the VM boots at first map activate, so the registered default is what counts at boot.)
-- The legacy ReZE AMXX manifest `configs/plugins-reze.ini` stays fully commented out ("RETIRED") — the old engine never double-runs. Third-party `.amxx` go into the base `addons/amxmodx/configs/plugins.ini` as usual.
+- Third-party `.amxx` plugins go into the base `addons/amxmodx/configs/plugins.ini` as usual (the legacy ReZE AMXX stack has been removed).
 - Tracked templates: `configs/plugins-metamod-coexistence.ini` (production parallel mode) and `configs/plugins-metamod-native.ini` (pure zero-AMXX: reze + yapb). Runtime rollback copy: `plugins-amxx-legacy.ini` (pre-cutover AMXX-only layout).
 - To reproduce on a fresh checkout: `cp configs/plugins-metamod-coexistence.ini hlds/cstrike/addons/metamod/plugins.ini && ./scripts/deploy.sh --clean`, then `./start.sh`.
 - Verified on port 27099 with the production ini: `meta list` → `ReZE Native RUN` + `AMX Mod X RUN` + `YaPB RUN` (+ ReAPI/Ham/CSX modules), `6 plugins, 6 running`, `Mode: STANDALONE (full native engine; AMXX … loaded in parallel)`, `amxx plugins` shows stock plugins only (no `reze_*.amxx`), `amx_map de_dust2` works, zero AMXX errors / JS exceptions. The zero-AMXX `METAMOD_REPLACE` scenario (`tests/reze_native_standalone.scenario`) asserts **67+ `[REZE_NATIVE_TEST] PASS`** (9 Phase A `reze_native_selftest` + 58 standalone parity `reze_standalone_selftest`), 0 FAIL, with `2 plugins, 2 running` and no AMX Mod X.
@@ -82,8 +82,8 @@ node --input-type=module --check < native/scripts/addons/my_addon.js
 #     too and does NOT require AMXX; also reconciles addons/amxmodx/ when present)
 ./scripts/deploy.sh --build-native --clean
 
-# 4. Run full GitOps validation (no tracked binaries, JSON, shell, JS ES-modules,
-#    Python AST, manifest, Pawn + Native v2 C++20 builds)
+# 4. Run full GitOps validation (no tracked binaries, SemVer VERSION, JSON, shell, JS ES-modules,
+#    Python AST, ReZE Native C++20 build)
 ./scripts/gitops-check.sh
 
 # 5. Run live isolated HLDS verification on port 27099 (NEVER touch port 27015!)
@@ -91,7 +91,10 @@ FASTDL=0 ./tests/run_server_test.sh tests/reze_native_standalone.scenario
 FASTDL=0 ./tests/run_server_test.sh tests/reze_native_jurassicpark4.scenario
 FASTDL=0 ./tests/run_server_test.sh tests/reze_native_phase_a.scenario
 
-# 6. On a running dev server, hot-reload JS mid-round without restarting HLDS:
+# 6. Commit, tag releases (`vX.Y.Z`), and push `main` to GitLab `origin`:
+#    git push origin main --follow-tags
+
+# 7. On a running dev server, hot-reload JS mid-round without restarting HLDS:
 #    reze_js_reload   (alias: reze_scripts_reload)
 ```
 
@@ -278,9 +281,9 @@ Zero-pain migration CLI for server owners coming from Zombie Plague 4.3/5.0 or l
 
 1. Every edited/new `.js` file passes `node --input-type=module --check < file.js`.
 2. `./scripts/deploy.sh --build-native --clean` succeeds cleanly (syncs `addons/reze/{dlls,scripts,configs}/` too and does **not** require AMXX).
-3. `./scripts/gitops-check.sh` passes 100% (zero tracked binaries/assets under `hlds/`, valid JSON, shell `bash -n`(+shellcheck), JS ES-module syntax, Python `ast.parse`, manifest cross-check, Pawn + Native v2 C++20 builds).
-4. All 3 live HLDS scenarios pass **100% GREEN** on isolated port `27099` with **0 crashes, 0 JS exceptions, 0 `[REZE_NATIVE_TEST] FAIL`** — the standalone scenario alone asserts **67+ native PASS** (9 Phase A + 58 standalone parity):
+3. `./scripts/gitops-check.sh` passes 100% (zero tracked binaries/assets under `hlds/`, valid SemVer `VERSION`, valid JSON, shell `bash -n`(+shellcheck), JS ES-module syntax, Python `ast.parse`, ReZE Native C++20 build).
+4. All 3 live HLDS scenarios pass **100% GREEN** on isolated port `27099` with **0 crashes, 0 JS exceptions, 0 `[REZE_NATIVE_TEST] FAIL`** — the standalone scenario alone asserts **67+ native PASS** (9 Phase A `reze_native_selftest` + 58 standalone parity `reze_standalone_selftest`):
    - `FASTDL=0 ./tests/run_server_test.sh tests/reze_native_standalone.scenario`
    - `FASTDL=0 ./tests/run_server_test.sh tests/reze_native_jurassicpark4.scenario`
    - `FASTDL=0 ./tests/run_server_test.sh tests/reze_native_phase_a.scenario`
-5. Commit with Conventional Commits (`feat(addons): add ZE Materia engine`, etc.) on `main` (never push unless the user asks).
+5. Commit with Conventional Commits on `main`, tag releases (`vX.Y.Z`) when bumping `VERSION`, and push `git push origin main --follow-tags`.

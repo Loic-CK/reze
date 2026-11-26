@@ -1,7 +1,7 @@
 /**
- * ReZE Native v2 — Custom Grenades Addon (`addons/grenades.js`)
+ * ReZE Native — Custom Grenades Addon (`addons/grenades.js`)
  *
- * 100% parity with `legacy/amxx/addons/reze_addon_grenades.sma`:
+ * Native implementation:
  * - Napalm (HE): AoE burn DoT (1Hz tick) + slow modifier + fire FX
  * - Frost (Flash): AoE freeze (`OVERRIDE` speed 0) + blue ScreenFade + shockwave ring
  * - Flare (Smoke): persistent dynamic light entity (`reze.fx.dlight`)
@@ -502,7 +502,7 @@ export function initGrenades() {
     ev.victim.velocity = { x: 0, y: 0, z: vel.z };
   });
 
-  // Knockback v2: cancel the impulse outright while frost-frozen
+  // Knockback: cancel the impulse outright while frost-frozen
   core.on("knockback_pre", (ev) => {
     const vid = ev.victimId ?? (ev.victim ? ev.victim.id : 0);
     if (vid >= 1 && vid <= 32 && playerFrozen[vid]) {

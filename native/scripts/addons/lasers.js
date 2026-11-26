@@ -1,5 +1,5 @@
 /**
- * ReZE Native v2 — Final-Hold Laser Gauntlets Addon (`addons/lasers.js`)
+ * ReZE Native — Final-Hold Laser Gauntlets Addon (`addons/lasers.js`)
  *
  * 15–25s arena gauntlet of sweeping laser beams fired during the final hold:
  * - `calibrateArena()` anchors the arena on the last escape / highest-order

@@ -1,5 +1,5 @@
 /**
- * ReZE Native v2 — Arena Boss Abilities Addon (`addons/boss_abilities.js`)
+ * ReZE Native — Arena Boss Abilities Addon (`addons/boss_abilities.js`)
  *
  * Step 2 of the native bosses feature: CS:GO / CS2-style telegraphed boss
  * attacks, pure-JS homing plasma orbs, an enraged phase (<35% HP) and preset

@@ -1,7 +1,7 @@
 /**
- * ReZE Native v2 — Map Director, O(1) Semiclip, Boss Tracker & QoL (`modules/director.js`)
+ * ReZE Native — Map Director, O(1) Semiclip, Boss Tracker & QoL (`modules/director.js`)
  *
- * 100% parity with `legacy/amxx/modules/reze_director.sma` + Native C++ upgrades:
+ * Native implementation + Native C++ upgrades:
  *  - Native C++ O(1) `reze.semiclip` driven by synced logical team cache
  *  - Native C++ GoldSrc BSP v30 Entity-Graph (`reze.bsp.getMapData()`) for automatic
  *    defend timers, trigger rules, breakable boss detection, and escape objectives

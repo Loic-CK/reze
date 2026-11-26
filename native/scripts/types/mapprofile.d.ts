@@ -1,5 +1,5 @@
 /**
- * ReZE Native v2 — Zero-Config Map Profiler contract (`types/mapprofile.d.ts`)
+ * ReZE Native — Zero-Config Map Profiler contract (`types/mapprofile.d.ts`)
  *
  * Pure-JS contract for `modules/mapprofile.js`: the MapProfile schema produced by
  * analyzing the native BSP v30 entity graph (`reze.bsp.getMapData()`), plus the

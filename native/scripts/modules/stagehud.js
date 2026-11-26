@@ -1,5 +1,5 @@
 /**
- * ReZE Native v2 — Stage-Flow HUD (`modules/stagehud.js`)
+ * ReZE Native — Stage-Flow HUD (`modules/stagehud.js`)
  *
  * The "flow" layer on top of `modules/hud.js`'s per-player inline text: a
  * broadcast stage line (current stage + next stage), a defend countdown

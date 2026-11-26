@@ -1,5 +1,5 @@
 /**
- * ReZE Native v2 — Cascading JSON Configuration Engine (`core/config.js`)
+ * ReZE Native — Cascading JSON Configuration Engine (`core/config.js`)
  *
  * Layer merge order (objects deep-merge; arrays & primitives replace):
  *   1. core.json + named domain files (classes.json, weapons.json, items.json, optional shop.json)

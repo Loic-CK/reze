@@ -1,14 +1,64 @@
-# You can override the included template(s) by including variable overrides
-# SAST customization: https://docs.gitlab.com/user/application_security/sast/#available-cicd-variables
-# Secret Detection customization: https://docs.gitlab.com/user/application_security/secret_detection/pipeline/configure/
-# Dependency Scanning customization: https://docs.gitlab.com/user/application_security/dependency_scanning/dependency_scanning_sbom/#customizing-analyzer-behavior
-# Container Scanning customization: https://docs.gitlab.com/user/application_security/container_scanning/#customizing-analyzer-behavior
-# Note that environment variables can be set in several places
-# See https://docs.gitlab.com/ci/variables/#cicd-variable-precedence
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+
+default:
+  interruptible: true
+  timeout: 15m
+
 stages:
-- test
-- secret-detection
+  - lint
+  - build
+  - secret-detection
+
+include:
+  - template: Security/Secret-Detection.gitlab-ci.yml
+
+gitops-hygiene:
+  stage: lint
+  image: node:22-bookworm-slim
+  variables:
+    GIT_DEPTH: 20
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 git ca-certificates
+  script:
+    - ./scripts/gitops-check.sh --skip-build
+
+build-native-i386:
+  stage: build
+  image: debian:bookworm-slim
+  variables:
+    GIT_DEPTH: 20
+  cache:
+    key:
+      files:
+        - scripts/fetch-sdk.sh
+    paths:
+      - sdk/
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends g++-multilib gcc-multilib cmake ninja-build git rsync ca-certificates file
+  script:
+    - ./scripts/fetch-sdk.sh
+    - ./scripts/build-native.sh --release
+  artifacts:
+    name: "reze-native-${CI_COMMIT_SHORT_SHA}"
+    paths:
+      - build/native/reze_mm_i386.so
+      - VERSION
+    expire_in: 7 days
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+    - changes:
+        - native/CMakeLists.txt
+        - native/src/**/*
+        - VERSION
+        - scripts/build-native.sh
+        - scripts/fetch-sdk.sh
+        - .gitlab-ci.yml
+    - when: manual
+      allow_failure: true
+
 secret_detection:
   stage: secret-detection
-include:
-- template: Security/Secret-Detection.gitlab-ci.yml

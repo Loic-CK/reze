@@ -1,5 +1,5 @@
 /**
- * ReZE Native v2 — Software Line-of-Sight (`modules/los.js`)
+ * ReZE Native — Software Line-of-Sight (`modules/los.js`)
  *
  * Opt-in software LOS utility: no gameplay module imports this on its own —
  * it is currently exercised by `tests/standalone_selftest.js` (section 8c).

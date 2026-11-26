@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.18)
 project(reze_native LANGUAGES C CXX)
 
+# Single source of truth for SemVer X.Y.Z
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" REZE_VERSION_RAW)
+string(STRIP "${REZE_VERSION_RAW}" REZE_VERSION)
+if(NOT REZE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR "Invalid SemVer in VERSION ('${REZE_VERSION}'); expected MAJOR.MINOR.PATCH (e.g. 2.0.0)")
+endif()
+message(STATUS "ReZE Native version: ${REZE_VERSION}")
+
 # Resolve SDK root (passed by scripts/build-native.sh as -DREZE_SDK_DIR=...)
 if(NOT DEFINED REZE_SDK_DIR OR REZE_SDK_DIR STREQUAL "")
     if(DEFINED SDK_DIR AND NOT SDK_DIR STREQUAL "")
@@ -41,7 +49,7 @@ target_compile_options(quickjs_ng PRIVATE
 )
 
 # ---------------------------------------------------------------------------
-# ReZE Native v2 Metamod-R Shared Library (reze_mm_i386.so)
+# ReZE Native Metamod-R Shared Library (reze_mm_i386.so)
 # ---------------------------------------------------------------------------
 add_library(reze_mm_i386 SHARED
     src/plugin.cpp
@@ -51,6 +59,8 @@ add_library(reze_mm_i386 SHARED
     src/js_host.cpp
     src/js_bindings.cpp
 )
+
+target_compile_definitions(reze_mm_i386 PRIVATE REZE_VERSION="${REZE_VERSION}")
 
 set_target_properties(reze_mm_i386 PROPERTIES
     PREFIX ""

@@ -1,7 +1,7 @@
 /**
- * ReZE Native v2 — Human Team Leader Addon (`addons/leader.js`)
+ * ReZE Native — Human Team Leader Addon (`addons/leader.js`)
  *
- * 100% parity with `legacy/amxx/addons/reze_addon_leader.sma`:
+ * Native implementation:
  * - Democratic `/leader`, `/voteleader`, `/vl` voting with `leader.vote_ratio` (AMXX formula)
  *   + admin `reze_setleader <target|clear>` gated by `admin.flag`
  * - Leader Menu (`/leader`, `/lmenu`): beacon ring toggle, gold glow toggle, 3 world markers,

@@ -1,4 +1,4 @@
-// ReZE Native v2 — Metamod-R Host, ReHLDS Bridge, O(1) Semiclip & Network /hide
+// ReZE Native — Metamod-R Host, ReHLDS Bridge, O(1) Semiclip & Network /hide
 
 #include <algorithm>
 #include <array>
@@ -44,7 +44,7 @@ plugin_info_t Plugin_info = {
     reze::kNativeVersion,
     __DATE__,
     "ReZE",
-    "https://github.com/reze-engine",
+    "https://gitlab.com/LoicCK/reze",
     "REZE",
     PT_STARTUP,
     // HLDS pfnAddServerCommand has no unregister: command callbacks would dangle
@@ -84,10 +84,9 @@ bool g_VmBooted = false;
 std::string g_CstrikeDir;
 std::string g_ScriptsDir;
 
-// reze_native_standalone: defaults to "1" — the full ReZE Native v2 stack always
-// boots, even when AMX Mod X is loaded in parallel for third-party .amxx plugins
-// (the legacy ReZE .amxx manifest stays retired, so the old engine never
-// double-runs). Set to "0" to opt back into legacy Phase A coexistence mode.
+// reze_native_standalone: defaults to "1" — the full ReZE Native stack always
+// boots, even when AMX Mod X is loaded in parallel for third-party .amxx plugins.
+// Set to "0" to opt back into Phase A coexistence mode.
 // Registered at attach; note server.cfg/command line execute after the VM boots,
 // so the registered default is what counts at boot.
 static cvar_t g_CvarNativeStandalone = {

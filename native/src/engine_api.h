@@ -1,7 +1,7 @@
 #pragma once
 
 /**
- * ReZE Native v2 — Frozen Internal C++20 Engine <-> Scripting VM Contract
+ * ReZE Native — Frozen Internal C++20 Engine <-> Scripting VM Contract
  *
  * Design rules:
  * - Zero HLSDK / Metamod / QuickJS headers included here so `reapi_bridge.cpp`,
@@ -23,7 +23,10 @@ namespace reze {
 
 constexpr int kMaxPlayers = 32;
 constexpr int kInvalidEntity = -1;
-constexpr const char* kNativeVersion = "2.0.0";
+#ifndef REZE_VERSION
+#define REZE_VERSION "2.0.0"
+#endif
+constexpr const char* kNativeVersion = REZE_VERSION;
 
 // ============================================================================
 // Core Math & Engine Enums

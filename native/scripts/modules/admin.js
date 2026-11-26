@@ -1,7 +1,7 @@
 /**
- * ReZE Native v2 — Admin Console Commands, Diagnostics & Paginated Menu (`modules/admin.js`)
+ * ReZE Native — Admin Console Commands, Diagnostics & Paginated Menu (`modules/admin.js`)
  *
- * 100% feature parity with `legacy/amxx/modules/reze_admin.sma` + Native C++ BSP v30 upgrade:
+ * Native implementation + Native C++ BSP v30 upgrade:
  *  - Paginated in-game Admin Menu (`/zeadmin`, `!zeadmin`, `reze_admin`, and M Main Menu)
  *  - Server & admin console commands:
  *      `reze_infect <target>`

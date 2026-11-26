@@ -1,12 +1,12 @@
 /**
- * ReZE Native v2 — Main Entrypoint (QuickJS-ng ES2023)
+ * ReZE Native — Main Entrypoint (QuickJS-ng ES2023)
  *
  * Automatically detects execution mode:
  *  - COEXISTENCE (AMXX detected AND `reze_native_standalone 0`): runs Phase A
  *    C++ superpowers alongside AMXX (`reze_native_status`, `reze_bsp_dump`,
  *    `/hide`, `reze_native_selftest`) — legacy migration mode only.
  *  - STANDALONE (zero AMXX, or `reze_native_standalone 1` which is the default):
- *    boots the entire ported ReZE Native v2 stack (Config, Core, Classes, Combat,
+ *    boots the entire ported ReZE Native stack (Config, Core, Classes, Combat,
  *    Director, Economy, Shop, HUD, Admin, 5 Showcase Addons, Standalone Self-Tests).
  *    AMX Mod X may still be loaded in parallel for third-party .amxx plugins —
  *    the legacy ReZE .amxx manifest stays retired so the engines never double-run.
@@ -97,7 +97,7 @@ function logStartupSummary(reason) {
 
   reze.server.print(
     `[ReZE-JS] ========================================================\n` +
-      `[ReZE-JS] ReZE Native v2 (${reze.server.version}) — ${reason}\n` +
+      `[ReZE-JS] ReZE Native (${reze.server.version}) — ${reason}\n` +
       `[ReZE-JS] Mode: ${modeLabel}\n` +
       `[ReZE-JS] APIs: ReHLDS ${api.rehldsMajor}.${api.rehldsMinor} | ReGameDLL ${api.regameMajor}.${api.regameMinor}\n` +
       `[ReZE-JS] Map: ${mapName} | Boots: ${bootCount} | Reloads: ${reloadCount}\n` +
@@ -142,7 +142,7 @@ function handleNativeStatus() {
     }
   }
 
-  reze.server.print("================ ReZE Native v2 Status ================");
+  reze.server.print("================ ReZE Native Status ================");
   reze.server.print(
     `Engine       : ${reze.server.version} | ReHLDS ${api.rehldsMajor}.${api.rehldsMinor} | ReGameDLL ${api.regameMajor}.${api.regameMinor}`
   );
@@ -444,7 +444,7 @@ reze.on("after_reload", (reloadCount) => {
 // Phase A self-test command (`reze_native_selftest`) — active in BOTH modes
 registerNativeSelfTest();
 
-// Phase B full ReZE Native v2 stack — active in STANDALONE mode (zero AMXX)
+// Phase B full ReZE Native stack — active in STANDALONE mode (zero AMXX)
 if (runtimeMode.standalone) {
   cfg.loadConfig();
   core.initCore();

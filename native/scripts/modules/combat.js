@@ -1,9 +1,9 @@
 /**
- * ReZE Native v2 — Combat Engine: Knockback v2, Infection, Damage/Assists & Custom Grenades
+ * ReZE Native — Combat Engine: Knockback, Infection, Damage/Assists & Custom Grenades
  * (`modules/combat.js`)
  *
- * 100% parity with `legacy/amxx/modules/reze_combat.sma`:
- * - Knockback v2: per-weapon KB (`weapons.json` + `core.json`), hitgroup, ducking/airborne,
+ * Native implementation:
+ * - Knockback: per-weapon KB (`weapons.json` + `core.json`), hitgroup, ducking/airborne,
  *   distance falloff curve, class & stat-modifier scaling, pain-shock control, velocity/Z clamp,
  *   and cancellable/mutable `knockback_pre`
  * - 1-Slash 0-Armor Infection & Damage: armor-breaks-first vs instant-infect, anti-re-infect
@@ -62,7 +62,7 @@ const SLOT_WEAPON_MAP = {
 
 let initialized = false;
 
-// Cached Knockback v2 configuration
+// Cached Knockback configuration
 let kbEnabled = true;
 let kbBaseScale = 140.0;
 let kbRefDamage = 25.0;
@@ -468,7 +468,7 @@ export function setGrace(id, seconds) {
 }
 
 // ============================================================================
-// Knockback v2 Computation
+// Knockback Computation
 // ============================================================================
 
 function processKnockbackV2(victim, attacker, weaponId, damage, hitgroup) {
@@ -915,7 +915,7 @@ export function initCombat() {
       return;
     }
 
-    // Human -> Zombie damage scaling, tracking & Knockback v2
+    // Human -> Zombie damage scaling, tracking & Knockback
     if (attackerTeam === core.Team.HUMAN && victimTeam === core.Team.ZOMBIE) {
       const scaledDmg = scaleCombatDamage(attacker.id, victim.id, ev.damage);
       ev.damage = scaledDmg;

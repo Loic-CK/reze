@@ -1,5 +1,5 @@
 /**
- * ReZE Native v2 — Arena Boss Addon (`addons/bosses.js`)
+ * ReZE Native — Arena Boss Addon (`addons/bosses.js`)
  *
  * Moving, animated, shootable arena bosses with a Zone Studio `"boss"` adapter:
  * - 4 stock Half-Life / CS 1.6 boss presets (`PRESETS`: gargantua, controller,
