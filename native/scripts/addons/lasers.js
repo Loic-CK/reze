@@ -232,6 +232,16 @@ function hasLasersApi() {
   return Boolean(reze.lasers && typeof reze.lasers.spawn === "function");
 }
 
+// Trigger gate: zones only fire during ACTIVE, or in WAITING for a non-bot
+// human (solo server owner testing alone). Bots/HLTV never trigger zones.
+function isTriggerStateAllowed(player = null) {
+  const st = core.getState();
+  if (st === core.State.ACTIVE) return true;
+  // Allow a non-bot human (solo server owner testing alone) to trigger zones in WAITING
+  if (st === core.State.WAITING && player && !player.bot && !player.hltv) return true;
+  return false;
+}
+
 function outPrint(actorId, line) {
   if (actorId === 0) {
     reze.server.print(`${line}\n`);
@@ -608,6 +618,11 @@ export function reloadMapZones() {
     }
   }
   mapZones = zones;
+  // When no gauntlet is running, forget fired markers so newly saved/edited
+  // zones can be walked through right away.
+  if (!gauntletActive) {
+    firedZoneIds.clear();
+  }
   rebuildZoneTriggers();
   return mapZones;
 }
@@ -616,14 +631,49 @@ export function reloadMapZones() {
 // Multi-Zone Runtime Triggers
 // ============================================================================
 
-function findBspTriggerZone(targetname) {
-  const tn = String(targetname || "").toLowerCase();
-  if (!tn) return null;
-  return (
-    mapZones.find(
-      (z) => z.trigger === "bsp_trigger" && String(z.bspTargetname || "").toLowerCase() === tn
-    ) || null
-  );
+// All unfired bsp_trigger zones matching a live/touched BSP entity. Uses the
+// zone editor's encoded source key (handles unnamed brush entities via
+// classname+geometry) when available, with a plain lowercase targetname
+// fallback.
+function findMatchingBspZones(ent) {
+  if (!ent) return [];
+  const out = [];
+  for (const z of mapZones) {
+    if (z.trigger !== "bsp_trigger" || firedZoneIds.has(z.id)) continue;
+    if (typeof zoneEditor.matchesBspSource === "function") {
+      if (zoneEditor.matchesBspSource(z.bspTargetname, ent)) out.push(z);
+    } else if (String(z.bspTargetname || "").toLowerCase() === String(ent.targetname || "").toLowerCase() && ent.targetname) {
+      out.push(z);
+    }
+  }
+  return out;
+}
+
+/**
+ * 10 Hz proximity_box trigger sweep: any alive human inside a zone's sweep
+ * corridor (projected onto forward/right, plus a Z band) fires the zone once
+ * per round. Editors in noclip never trigger; state gate honors
+ * opts.ignoreState (selftest).
+ */
+export function checkProximityBoxTriggers(opts = {}) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  for (const z of mapZones) {
+    if (z.trigger !== "proximity_box" || firedZoneIds.has(z.id)) continue;
+    for (const p of reze.players.alive()) {
+      if (!p.connected || !core.isHuman(p.id)) continue;
+      if (zoneEditor.isEditing(p.id)) continue; // admins flying in noclip must not trigger
+      if (!o.ignoreState && !isTriggerStateAllowed(p)) continue;
+      const dx = p.origin.x - z.emitterOrigin.x;
+      const dy = p.origin.y - z.emitterOrigin.y;
+      const along = dx * z.forward.x + dy * z.forward.y;
+      const across = dx * z.right.x + dy * z.right.y;
+      if (along < -24 || along > z.sweepDistance + 24) continue;
+      if (Math.abs(across) > z.halfWidth + 16) continue;
+      if (p.origin.z < z.floorZ - 32 || p.origin.z > z.floorZ + 160) continue;
+      scheduleZoneFire(z);
+      break;
+    }
+  }
 }
 
 function clearZoneTriggers() {
@@ -671,11 +721,17 @@ function rebuildZoneTriggers() {
   }
 }
 
-// Fires a zone's gauntlet once per round after its trigger delay.
+// Fires a zone's gauntlet once per round after its trigger delay. Never fires
+// while another gauntlet is active; a zero delay fires synchronously.
 function scheduleZoneFire(z) {
   if (!z || firedZoneIds.has(z.id)) return;
+  if (gauntletActive) return;
   firedZoneIds.add(z.id);
   const delayMs = Math.max(0, numOrUndef(z.triggerDelaySec, 0) || 0) * 1000;
+  if (delayMs <= 0) {
+    startGauntlet({ zoneId: z.id, intensity: z.intensity, durationSec: z.durationSec });
+    return;
+  }
   const tid = reze.setTimeout(() => {
     pendingTriggerTimers.delete(tid);
     startGauntlet({ zoneId: z.id, intensity: z.intensity, durationSec: z.durationSec });
@@ -1159,7 +1215,9 @@ function getZoneSummaryLines(z) {
   if (!z) return [];
   const lines = [
     `${z.label} [${z.id}] trigger=${z.trigger}` +
-      (z.trigger === "bsp_trigger" ? ` target='${z.bspTargetname}'` : "") +
+      (z.trigger === "bsp_trigger"
+        ? ` target='${zoneEditor.formatBspSource ? zoneEditor.formatBspSource(z.bspTargetname) : z.bspTargetname}'`
+        : "") +
       ` delay=${z.triggerDelaySec}s`,
     `corridor: halfWidth=${Math.round(z.halfWidth)} sweep=${Math.round(z.sweepDistance)} floorZ=${Math.round(z.floorZ)}`,
     `gauntlet: intensity=${z.intensity} duration=${z.durationSec}s`,
@@ -1660,24 +1718,41 @@ export function initLasers() {
     rebuildZoneTriggers();
   });
 
-  // Multi-zone runtime triggers: proximity boxes (entity_touch) and BSP
-  // trigger targetnames (entity_touch / entity_use) fire their zone's gauntlet
+  // Multi-zone runtime triggers: proximity boxes (entity_touch + 10 Hz sweep)
+  // and BSP trigger entities (entity_touch / entity_use / breakable kill)
+  // fire their zone's gauntlet
   reze.on("entity_touch", (ev) => {
     if (!ev || !ev.entity) return;
-    if (core.getState() !== core.State.ACTIVE) return;
     const toucherId = ev.other;
     const p = toucherId >= 1 && toucherId <= reze.server.maxPlayers ? reze.players.byId(toucherId) : null;
     if (!p || !p.connected || !p.alive || !core.isHuman(p.id)) return;
+    if (zoneEditor.isEditing(p.id)) return;
+    if (!isTriggerStateAllowed(p)) return;
     const boxZoneId = zoneTriggerBoxes.get(ev.entity.id);
-    const z = boxZoneId ? getZoneById(boxZoneId) : findBspTriggerZone(ev.entity.targetname);
-    if (z) scheduleZoneFire(z);
+    if (boxZoneId) {
+      const z = getZoneById(boxZoneId);
+      if (z) scheduleZoneFire(z);
+      return;
+    }
+    for (const z of findMatchingBspZones(ev.entity)) scheduleZoneFire(z);
   });
   reze.on("entity_use", (ev) => {
     if (!ev || !ev.entity) return;
-    if (core.getState() !== core.State.ACTIVE) return;
-    const z = findBspTriggerZone(String(ev.entity.targetname || "").toLowerCase());
-    if (z) scheduleZoneFire(z);
+    const act = ev.activator >= 1 && ev.activator <= reze.server.maxPlayers ? reze.players.byId(ev.activator) : null;
+    if (act && zoneEditor.isEditing(act.id)) return;
+    if (!isTriggerStateAllowed(act)) return;
+    for (const z of findMatchingBspZones(ev.entity)) scheduleZoneFire(z);
   });
+  reze.on("entity_breakable_killed", (ev) => {
+    if (!ev || !ev.entity) return;
+    const act = ev.attacker && ev.attacker.connected ? ev.attacker : null;
+    if (act && zoneEditor.isEditing(act.id)) return;
+    if (!isTriggerStateAllowed(act)) return;
+    for (const z of findMatchingBspZones(ev.entity)) scheduleZoneFire(z);
+  });
+
+  // 10 Hz proximity_box trigger sweep (corridor walk-through detection)
+  reze.on("tick_10hz", () => checkProximityBoxTriggers());
 
   // Native laser hit event (guarded: only meaningful once reze.lasers lands)
   reze.on("laser_hit", (ev) => {

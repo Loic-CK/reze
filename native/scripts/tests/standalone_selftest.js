@@ -1914,6 +1914,119 @@ function runStandaloneSuite() {
     })
   );
 
+  record(
+    runSync("boss_proximity_trigger_and_bsp_aim_bind", () => {
+      const hb = findAliveHumanBot();
+      assert(hb && hb.connected, "no alive human bot for proximity/bsp-aim test");
+      const mapName = String(reze.server.mapName || "");
+      const backup = mapName ? reze.storage.load("boss_zones", mapName) : null;
+      let editorOpen = false;
+      try {
+        // --- Part A: 10 Hz proximity_box trigger spawns the boss synchronously ---
+        assert(zoneEditor.enterEditor(hb.id, "boss") === true, "enterEditor('boss') returned false");
+        editorOpen = true;
+        const em = zoneEditor.setDraftEmitter(hb.id, { x: hb.origin.x, y: hb.origin.y, z: hb.origin.z });
+        assert(em && Number.isFinite(em.x), "setDraftEmitter returned null/invalid");
+        const zone = zoneEditor.setDraftEndAndBuild(hb.id, {
+          x: hb.origin.x + 240,
+          y: hb.origin.y,
+          z: hb.origin.z,
+        });
+        assert(zone && zone.id, "setDraftEndAndBuild returned null");
+        assert(zone.trigger === "proximity_box", `trigger='${zone.trigger}' != 'proximity_box'`);
+        assert(zone.arenaRadius === 240, `arenaRadius=${zone.arenaRadius} != 240`);
+        assert(zoneEditor.exitEditor(hb.id) === true, "exitEditor returned false");
+        editorOpen = false;
+        assert(zoneEditor.isEditing(hb.id) === false, "isEditing true after exitEditor");
+
+        bosses.checkProximityBoxTriggers({ ignoreState: core.getState() !== core.State.ACTIVE });
+        assert(
+          bosses.getActiveBosses().length >= 1,
+          `proximity_box did not spawn a boss synchronously (active=${bosses.getActiveBosses().length})`
+        );
+        bosses.despawnAllBosses();
+        assert(bosses.getActiveBosses().length === 0, "despawnAllBosses did not clear active bosses");
+
+        // --- Part B: fly-and-aim BSP binding + unnamed brush entity match ---
+        assert(zoneEditor.enterEditor(hb.id, "boss") === true, "enterEditor('boss') part B returned false");
+        editorOpen = true;
+        const bspEnts = typeof reze.bsp.getEntities === "function" ? reze.bsp.getEntities("func_breakable") : [];
+        const sample =
+          Array.isArray(bspEnts) && bspEnts.length > 0 && bspEnts[0]
+            ? bspEnts[0]
+            : {
+                classname: "func_button",
+                targetname: "",
+                target: "rescate_jp",
+                origin: { x: 100, y: 200, z: 50 },
+                centroid: { x: 100, y: 200, z: 50 },
+                hasBrushBounds: true,
+              };
+        assert(typeof zoneEditor.bindAimedBspSource === "function", "zoneEditor.bindAimedBspSource missing");
+        const res = zoneEditor.bindAimedBspSource(hb.id, sample);
+        assert(res && res.ok === true, `bindAimedBspSource returned ${JSON.stringify(res)}`);
+        assert(
+          res.zone && res.zone.trigger === "bsp_trigger",
+          `res.zone.trigger='${res.zone ? res.zone.trigger : "null"}' != 'bsp_trigger'`
+        );
+        assert(
+          typeof res.zone.bspTargetname === "string" && res.zone.bspTargetname.length > 0,
+          `res.zone.bspTargetname='${res.zone ? res.zone.bspTargetname : ""}' is empty`
+        );
+
+        // Unnamed brush entity: encoded key + geometric matching
+        assert(typeof zoneEditor.encodeBspSource === "function", "zoneEditor.encodeBspSource missing");
+        assert(typeof zoneEditor.matchesBspSource === "function", "zoneEditor.matchesBspSource missing");
+        const key = zoneEditor.encodeBspSource({
+          classname: "func_button",
+          targetname: "",
+          target: "rescate_jp",
+          origin: { x: 100, y: 200, z: 50 },
+          centroid: { x: 100, y: 200, z: 50 },
+          hasBrushBounds: true,
+        });
+        assert(
+          typeof key === "string" && key.startsWith("@ent:func_button:"),
+          `encoded key '${key}' does not start with '@ent:func_button:'`
+        );
+        assert(
+          zoneEditor.matchesBspSource(key, {
+            classname: "func_button",
+            targetname: "",
+            target: "rescate_jp",
+            origin: { x: 0, y: 0, z: 0 },
+            mins: { x: 88, y: 188, z: 38 },
+            maxs: { x: 112, y: 212, z: 62 },
+          }) === true,
+          "matchesBspSource did not match the brush containing the encoded centroid (100,200,50)"
+        );
+        assert(
+          zoneEditor.matchesBspSource(key, {
+            classname: "func_button",
+            targetname: "",
+            target: "rescate_jp",
+            origin: { x: 0, y: 0, z: 0 },
+            mins: { x: 588, y: 188, z: 38 },
+            maxs: { x: 612, y: 212, z: 62 },
+          }) === false,
+          "matchesBspSource wrongly matched a far-away brush (x 588..612)"
+        );
+
+        return `zone=${zone.id} proximity=spawned-sync aimBind=${res.zone.id} key='${key}' match=ok`;
+      } finally {
+        bosses.despawnAllBosses();
+        if (editorOpen) zoneEditor.exitEditor(hb.id);
+        if (mapName) {
+          if (backup !== null && backup !== undefined) {
+            reze.storage.save("boss_zones", mapName, backup);
+          } else {
+            reze.storage.remove("boss_zones", mapName); // no leftover <map>.json
+          }
+        }
+      }
+    })
+  );
+
   // ==========================================================================
   // 9. Async Timed Modifier Expiry (`modifier_expired`)
   // ==========================================================================

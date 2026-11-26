@@ -258,6 +258,16 @@ function aliveHumanCount() {
   return reze.players.alive().filter((p) => core.isHuman(p.id)).length;
 }
 
+// Trigger gate: zones only fire during ACTIVE, or in WAITING for a non-bot
+// human (solo server owner testing alone). Bots/HLTV never trigger zones.
+function isTriggerStateAllowed(player = null) {
+  const st = core.getState();
+  if (st === core.State.ACTIVE) return true;
+  // Allow a non-bot human (solo server owner testing alone) to trigger zones in WAITING
+  if (st === core.State.WAITING && player && !player.bot && !player.hltv) return true;
+  return false;
+}
+
 function outPrint(actorId, line) {
   if (actorId === 0) {
     reze.server.print(`${line}\n`);
@@ -431,6 +441,15 @@ export function reloadBossZones() {
     }
   }
   bossZones = zones;
+  // Clear stale fired markers (zones with no live boss) so editing/re-saving
+  // zones in /bossedit lets you immediately test walking into them again.
+  const liveZoneIds = new Set();
+  for (const b of activeBosses.values()) {
+    if (b.zoneId) liveZoneIds.add(b.zoneId);
+  }
+  for (const zid of [...firedZoneIds]) {
+    if (!liveZoneIds.has(zid)) firedZoneIds.delete(zid);
+  }
   rebuildZoneTriggers();
   return bossZones;
 }
@@ -505,7 +524,9 @@ function getZoneSummaryLines(z) {
   const preset = PRESETS[z.preset] || PRESETS.gargantua;
   return [
     `${z.label} [${z.id}] preset=${z.preset} (${preset.name}) trigger=${z.trigger}` +
-      (z.trigger === "bsp_trigger" ? ` target='${z.bspTargetname}'` : "") +
+      (z.trigger === "bsp_trigger"
+        ? ` target='${zoneEditor.formatBspSource ? zoneEditor.formatBspSource(z.bspTargetname) : z.bspTargetname}'`
+        : "") +
       ` delay=${z.triggerDelaySec}s`,
     `arena: radius=${Math.round(z.arenaRadius)} floorZ=${Math.round(z.floorZ)} ` +
       `hp=${Math.round(z.baseHp)}+${Math.round(z.hpPerHuman)}/human speed=${Math.round(z.moveSpeed)}`,
@@ -607,12 +628,14 @@ export function getFineTuneItems(zone, session) {
   ];
 }
 
-/** Settings menu entries: trigger mode cycle, BSP picker, trigger delay. */
+/** Settings menu entries: trigger mode cycle, BSP aim-bind/picker, trigger delay. */
 export function getSettingsItems(zone, session) {
   const z = zone || {};
+  const bspNow = zoneEditor.formatBspSource ? zoneEditor.formatBspSource(z.bspTargetname) : z.bspTargetname || "(none)";
   return [
     { id: "mode", label: `Cycle Trigger Mode (now: ${z.trigger || "proximity_box"})`, field: "trigger", delta: 1 },
-    { id: "bsp", label: "Pick Nearest BSP Trigger...", field: "bspTargetname", delta: "" },
+    { id: "bsp_aim", label: "Bind Aimed / Nearby Map Object (Crosshair)", field: "bspTargetname", delta: "" },
+    { id: "bsp", label: `Pick Nearest BSP Trigger... (now: ${bspNow})`, field: "bspTargetname", delta: "" },
     { id: "delay+", label: `Trigger Delay +2s (now ${Math.round(z.triggerDelaySec || 0)}s)`, field: "triggerDelaySec", delta: 2 },
     { id: "delay-", label: "Trigger Delay -2s", field: "triggerDelaySec", delta: -2 },
   ];
@@ -663,14 +686,46 @@ export function onTestZone(playerId, zone, onDone) {
 // Multi-Zone Runtime Triggers
 // ============================================================================
 
-function findBspTriggerZone(targetname) {
-  const tn = String(targetname || "").toLowerCase();
-  if (!tn) return null;
-  return (
-    bossZones.find(
-      (z) => z.trigger === "bsp_trigger" && String(z.bspTargetname || "").toLowerCase() === tn
-    ) || null
-  );
+// All unfired bsp_trigger zones matching a live/touched BSP entity. Uses the
+// zone editor's encoded source key (handles unnamed brush entities via
+// classname+geometry) when available, with a plain lowercase targetname
+// fallback.
+function findMatchingBspZones(ent) {
+  if (!ent) return [];
+  const out = [];
+  for (const z of bossZones) {
+    if (z.trigger !== "bsp_trigger" || firedZoneIds.has(z.id)) continue;
+    if (typeof zoneEditor.matchesBspSource === "function") {
+      if (zoneEditor.matchesBspSource(z.bspTargetname, ent)) out.push(z);
+    } else if (String(z.bspTargetname || "").toLowerCase() === String(ent.targetname || "").toLowerCase() && ent.targetname) {
+      out.push(z);
+    }
+  }
+  return out;
+}
+
+/**
+ * 10 Hz proximity_box trigger sweep: any alive human inside a zone's arena
+ * cylinder (2D radius + Z band) fires the zone once per round. Editors in
+ * noclip never trigger; state gate honors opts.ignoreState (selftest).
+ */
+export function checkProximityBoxTriggers(opts = {}) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  for (const z of bossZones) {
+    if (z.trigger !== "proximity_box" || firedZoneIds.has(z.id)) continue;
+    const r = clamp(z.arenaRadius || DEFAULT_ARENA_RADIUS, ZONE_MIN_RADIUS, ZONE_MAX_RADIUS);
+    for (const p of reze.players.alive()) {
+      if (!p.connected || !core.isHuman(p.id)) continue;
+      if (zoneEditor.isEditing(p.id)) continue; // admins flying in noclip must not trigger
+      if (!o.ignoreState && !isTriggerStateAllowed(p)) continue;
+      const dx = p.origin.x - z.origin.x;
+      const dy = p.origin.y - z.origin.y;
+      if (Math.hypot(dx, dy) > r) continue;
+      if (p.origin.z < z.floorZ - 32 || p.origin.z > z.floorZ + 192) continue;
+      scheduleZoneSpawn(z);
+      break;
+    }
+  }
 }
 
 function clearZoneTriggers() {
@@ -704,11 +759,16 @@ function rebuildZoneTriggers() {
   }
 }
 
-// Spawns a zone's boss once per round after its trigger delay.
+// Spawns a zone's boss once per round after its trigger delay. A zero delay
+// spawns synchronously (no setTimeout(..., 0) hop) so triggers feel instant.
 function scheduleZoneSpawn(z) {
   if (!z || firedZoneIds.has(z.id)) return;
   firedZoneIds.add(z.id);
   const delayMs = Math.max(0, numOrUndef(z.triggerDelaySec, 0) || 0) * 1000;
+  if (delayMs <= 0) {
+    spawnBoss(z);
+    return;
+  }
   const tid = reze.setTimeout(() => {
     pendingTriggerTimers.delete(tid);
     spawnBoss(z);
@@ -1288,6 +1348,7 @@ function broadcastBossHpBars() {
 
 function onTick10Hz() {
   tickCounter++;
+  checkProximityBoxTriggers();
   if (activeBosses.size > 0) {
     const now = reze.server.gameTime;
     for (const boss of [...activeBosses.values()]) {
@@ -1545,23 +1606,37 @@ export function initBosses() {
     rebuildZoneTriggers();
   });
 
-  // Multi-zone runtime triggers: proximity boxes (entity_touch) and BSP
-  // trigger targetnames (entity_touch / entity_use) spawn their zone's boss
+  // Multi-zone runtime triggers: proximity boxes (entity_touch + 10 Hz sweep)
+  // and BSP trigger entities (entity_touch / entity_use / breakable kill)
+  // spawn their zone's boss
   reze.on("entity_touch", (ev) => {
     if (!ev || !ev.entity) return;
-    if (core.getState() !== core.State.ACTIVE) return;
     const toucherId = ev.other;
     const p = toucherId >= 1 && toucherId <= reze.server.maxPlayers ? reze.players.byId(toucherId) : null;
     if (!p || !p.connected || !p.alive || !core.isHuman(p.id)) return;
+    if (zoneEditor.isEditing(p.id)) return;
+    if (!isTriggerStateAllowed(p)) return;
     const boxZoneId = zoneTriggerBoxes.get(ev.entity.id);
-    const z = boxZoneId ? getZoneById(boxZoneId) : findBspTriggerZone(ev.entity.targetname);
-    if (z) scheduleZoneSpawn(z);
+    if (boxZoneId) {
+      const z = getZoneById(boxZoneId);
+      if (z) scheduleZoneSpawn(z);
+      return;
+    }
+    for (const z of findMatchingBspZones(ev.entity)) scheduleZoneSpawn(z);
   });
   reze.on("entity_use", (ev) => {
     if (!ev || !ev.entity) return;
-    if (core.getState() !== core.State.ACTIVE) return;
-    const z = findBspTriggerZone(String(ev.entity.targetname || "").toLowerCase());
-    if (z) scheduleZoneSpawn(z);
+    const act = ev.activator >= 1 && ev.activator <= reze.server.maxPlayers ? reze.players.byId(ev.activator) : null;
+    if (act && zoneEditor.isEditing(act.id)) return;
+    if (!isTriggerStateAllowed(act)) return;
+    for (const z of findMatchingBspZones(ev.entity)) scheduleZoneSpawn(z);
+  });
+  reze.on("entity_breakable_killed", (ev) => {
+    if (!ev || !ev.entity) return;
+    const act = ev.attacker && ev.attacker.connected ? ev.attacker : null;
+    if (act && zoneEditor.isEditing(act.id)) return;
+    if (!isTriggerStateAllowed(act)) return;
+    for (const z of findMatchingBspZones(ev.entity)) scheduleZoneSpawn(z);
   });
 
   // final_hold zones fire when a map objective trigger activates (director
