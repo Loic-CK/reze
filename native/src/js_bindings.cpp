@@ -1488,7 +1488,7 @@ JSValue Server_writeFileAtomic(JSContext* ctx, JSValueConst /*tv*/, int argc, JS
         data += n;
         remaining -= static_cast<size_t>(n);
     }
-    ::fsync(fd);
+    if (keepBackup) ::fsync(fd);
     ::close(fd);
     if (!writeOk) {
         std::error_code uec;
@@ -1513,14 +1513,16 @@ JSValue Server_writeFileAtomic(JSContext* ctx, JSValueConst /*tv*/, int argc, JS
         return JS_FALSE;
     }
 
+    if (keepBackup) {
 #ifdef O_DIRECTORY
-    const int dfd = ::open(full.parent_path().c_str(), O_RDONLY | O_DIRECTORY);
+        const int dfd = ::open(full.parent_path().c_str(), O_RDONLY | O_DIRECTORY);
 #else
-    const int dfd = ::open(full.parent_path().c_str(), O_RDONLY);
+        const int dfd = ::open(full.parent_path().c_str(), O_RDONLY);
 #endif
-    if (dfd >= 0) {
-        ::fsync(dfd);
-        ::close(dfd);
+        if (dfd >= 0) {
+            ::fsync(dfd);
+            ::close(dfd);
+        }
     }
     return JS_TRUE;
 }

@@ -723,31 +723,61 @@ function treeSnapshot(profile, treeKey) {
   const tree = getTree(key);
   ensureProfileShape(profile);
   const allocated = profile.rpg[allocKeyFor(key)];
+  const allocatedSet = new Set(allocated);
+  const sp = getAvailableSp(profile, key);
+  const level = num(profile.economy.level, 1);
+  const enabled = isRpgEnabled();
+  const featCache = new Map();
+  const checkFeat = (featId) => {
+    if (featCache.has(featId)) return featCache.get(featId);
+    const sat = isFeatSatisfied(profile, featId);
+    featCache.set(featId, sat);
+    return sat;
+  };
   const bonuses = computeTreeBonuses(profile, key);
   return {
     key,
-    sp: getAvailableSp(profile, key),
+    sp,
     hubId: tree.hubId,
     allocated: allocated.slice(),
     bonuses: { stats: bonuses.stats, perks: Array.from(bonuses.perks) },
-    nodes: tree.nodes.map((n) => ({
-      id: n.id,
-      name: n.name,
-      kind: n.kind,
-      sector: n.sector,
-      x: n.x,
-      y: n.y,
-      edges: Array.isArray(n.edges) ? n.edges.slice() : [],
-      cost: nodeCost(n),
-      reqLevel: num(n.reqLevel, 1),
-      reqFeat: n.reqFeat || null,
-      stats: n.stats || {},
-      perk: n.perk || null,
-      desc: n.desc || "",
-      allocated: allocated.includes(n.id),
-      canAllocate: canAllocateNode(profile, key, n.id),
-      canRefund: canRefundNode(profile, key, n.id),
-    })),
+    nodes: tree.nodes.map((n) => {
+      const isAlloc = allocatedSet.has(n.id);
+      const cost = nodeCost(n);
+      const reqLevel = num(n.reqLevel, 1);
+      let canAllocate;
+      if (!enabled) canAllocate = { ok: false, reason: "disabled" };
+      else if (isAlloc) canAllocate = { ok: false, reason: "already_allocated" };
+      else if (sp < cost) canAllocate = { ok: false, reason: "not_enough_sp" };
+      else if (level < reqLevel) canAllocate = { ok: false, reason: "level_too_low" };
+      else if (n.reqFeat && !checkFeat(n.reqFeat)) canAllocate = { ok: false, reason: "feat_required" };
+      else if (!(n.edges || []).some((e) => allocatedSet.has(e))) canAllocate = { ok: false, reason: "not_adjacent" };
+      else canAllocate = { ok: true, reason: "" };
+
+      let canRefund;
+      if (!isAlloc) canRefund = { ok: false, reason: "not_allocated" };
+      else if (n.kind === "hub" || n.id === tree.hubId) canRefund = { ok: false, reason: "hub_locked" };
+      else canRefund = canRefundNode(profile, key, n.id);
+
+      return {
+        id: n.id,
+        name: n.name,
+        kind: n.kind,
+        sector: n.sector,
+        x: n.x,
+        y: n.y,
+        edges: Array.isArray(n.edges) ? n.edges.slice() : [],
+        cost,
+        reqLevel,
+        reqFeat: n.reqFeat || null,
+        stats: n.stats || {},
+        perk: n.perk || null,
+        desc: n.desc || "",
+        allocated: isAlloc,
+        canAllocate,
+        canRefund,
+      };
+    }),
   };
 }
 
@@ -1172,55 +1202,64 @@ export function pollWebBridge() {
     const action = String(req.action || "");
     const treeKey = String(req.treeKey || "human");
     const nodeId = String(req.nodeId || "");
-    let res = { ok: false, reason: "unknown_action" };
-    switch (action) {
-      case "allocate":
-        res = allocateNode(sess.playerId, treeKey, nodeId);
-        break;
-      case "refund":
-        res = refundNode(sess.playerId, treeKey, nodeId);
-        break;
-      case "respec":
-        res = respecTree(sess.playerId, treeKey);
-        break;
-      case "register": {
-        const pl = reze.players.byId(sess.playerId);
-        if (pl && pl.connected && !pl.bot && typeof profiles.registerAccount === "function") {
-          res = profiles.registerAccount(sess.playerId, req.username, req.password);
-        } else if (sess.profileId && typeof profiles.registerProfileAccount === "function") {
-          // bot / synthetic test slot: register directly on the bound profile
-          res = profiles.registerProfileAccount(sess.profileId, req.username, req.password);
+    try {
+      let res = { ok: false, reason: "unknown_action" };
+      switch (action) {
+        case "allocate":
+          res = allocateNode(sess.playerId, treeKey, nodeId);
+          break;
+        case "refund":
+          res = refundNode(sess.playerId, treeKey, nodeId);
+          break;
+        case "respec":
+          res = respecTree(sess.playerId, treeKey);
+          break;
+        case "register": {
+          const pl = reze.players.byId(sess.playerId);
+          if (pl && pl.connected && !pl.bot && typeof profiles.registerAccount === "function") {
+            res = profiles.registerAccount(sess.playerId, req.username, req.password);
+          } else if (sess.profileId && typeof profiles.registerProfileAccount === "function") {
+            // bot / synthetic test slot: register directly on the bound profile
+            res = profiles.registerProfileAccount(sess.profileId, req.username, req.password);
+          }
+          break;
         }
-        break;
-      }
-      case "login": {
-        const pl = reze.players.byId(sess.playerId);
-        if (pl && pl.connected && !pl.bot && typeof profiles.loginAccount === "function") {
-          res = profiles.loginAccount(sess.playerId, req.username, req.password);
-          if (res && res.ok && res.profile && res.profile.profileId) sess.profileId = res.profile.profileId;
-        } else if (typeof profiles.verifyAccountLogin === "function") {
-          const v = profiles.verifyAccountLogin(req.username, req.password);
-          res = v && v.ok ? { ok: true, reason: "logged in" } : { ok: false, reason: (v && v.reason) || "login_failed" };
-          if (v && v.ok && v.profile && v.profile.profileId) sess.profileId = v.profile.profileId;
+        case "login": {
+          const pl = reze.players.byId(sess.playerId);
+          if (pl && pl.connected && !pl.bot && typeof profiles.loginAccount === "function") {
+            res = profiles.loginAccount(sess.playerId, req.username, req.password);
+            if (res && res.ok && res.profile && res.profile.profileId) sess.profileId = res.profile.profileId;
+          } else if (typeof profiles.verifyAccountLogin === "function") {
+            const v = profiles.verifyAccountLogin(req.username, req.password);
+            res = v && v.ok ? { ok: true, reason: "logged in" } : { ok: false, reason: (v && v.reason) || "login_failed" };
+            if (v && v.ok && v.profile && v.profile.profileId) sess.profileId = v.profile.profileId;
+          }
+          break;
         }
-        break;
+        case "refresh":
+          res = { ok: true, reason: "refreshed" };
+          break;
+        default:
+          res = { ok: false, reason: "unknown_action" };
+          break;
       }
-      case "refresh":
-        res = { ok: true, reason: "refreshed" };
-        break;
-      default:
-        res = { ok: false, reason: "unknown_action" };
-        break;
-    }
 
-    sess.expiresAt = nowSec + SESSION_TTL_SEC;
-    const snap = buildWebSnapshot(sess.playerId);
-    writeSessionFile(sess, snap);
-    reze.server.writeFileAtomic(
-      resPath,
-      JSON.stringify({ ok: Boolean(res && res.ok), reason: (res && res.reason) || "", snapshot: snap }),
-      false
-    );
+      sess.expiresAt = nowSec + SESSION_TTL_SEC;
+      const snap = buildWebSnapshot(sess.playerId);
+      writeSessionFile(sess, snap);
+      reze.server.writeFileAtomic(
+        resPath,
+        JSON.stringify({ ok: Boolean(res && res.ok), reason: (res && res.reason) || "", snapshot: snap }),
+        false
+      );
+    } catch (err) {
+      reze.server.error(`[ReZE RPG] web bridge error (${reqId}): ${err}`);
+      reze.server.writeFileAtomic(
+        resPath,
+        JSON.stringify({ ok: false, reason: "internal_error", snapshot: null }),
+        false
+      );
+    }
   }
 }
 

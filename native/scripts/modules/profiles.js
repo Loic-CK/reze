@@ -38,6 +38,7 @@ const profiles = new Map();
 const slotToProfile = new Map();
 // persisted lookup index ({ byAuthId, byUsername, byTokenHash, byLanName })
 let index = { byAuthId: {}, byUsername: {}, byTokenHash: {}, byLanName: {} };
+let indexDirty = false;
 
 // ============================================================================
 // Small helpers
@@ -214,21 +215,37 @@ function loadIndex() {
 
 function saveIndex() {
   reze.server.writeFileAtomic(INDEX_FILE, JSON.stringify(index, null, 2), true);
+  indexDirty = false;
 }
 
 function indexProfile(profile) {
-  if (!profile || !isSafeProfileId(profile.profileId)) return;
+  if (!profile || !isSafeProfileId(profile.profileId)) return false;
   const pid = profile.profileId;
+  let changed = false;
   for (const a of profile.authIds || []) {
-    if (isValidAuthId(a)) index.byAuthId[a] = pid;
+    if (isValidAuthId(a) && index.byAuthId[a] !== pid) {
+      index.byAuthId[a] = pid;
+      changed = true;
+    }
   }
   const uname = normName(profile.account && profile.account.username);
-  if (uname) index.byUsername[uname] = pid;
+  if (uname && index.byUsername[uname] !== pid) {
+    index.byUsername[uname] = pid;
+    changed = true;
+  }
   for (const t of (profile.account && profile.account.tokenHashes) || []) {
-    if (typeof t === "string" && t) index.byTokenHash[t] = pid;
+    if (typeof t === "string" && t && index.byTokenHash[t] !== pid) {
+      index.byTokenHash[t] = pid;
+      changed = true;
+    }
   }
   const lan = normName(profile.lanName || "");
-  if (lan) index.byLanName[lan] = pid;
+  if (lan && index.byLanName[lan] !== pid) {
+    index.byLanName[lan] = pid;
+    changed = true;
+  }
+  if (changed) indexDirty = true;
+  return changed;
 }
 
 /** Scan the profiles dir, rebuild all 4 lookup maps from disk, persist index. */
@@ -323,7 +340,7 @@ export function saveProfileNow(profile) {
   if (ok) {
     profiles.set(profile.profileId, profile);
     indexProfile(profile);
-    saveIndex();
+    if (indexDirty) saveIndex();
   }
   return ok;
 }
@@ -555,6 +572,7 @@ export function registerProfileAccount(profileId, username, password) {
   const prevUname = normName(profile.account.username);
   if (prevUname && prevUname !== lower && index.byUsername[prevUname] === profile.profileId) {
     delete index.byUsername[prevUname];
+    indexDirty = true;
   }
 
   profile.account.username = uname;
@@ -567,6 +585,7 @@ export function registerProfileAccount(profileId, username, password) {
 
   index.byUsername[lower] = profile.profileId;
   index.byTokenHash[tokHash] = profile.profileId;
+  indexDirty = true;
   saveProfileNow(profile);
   return { ok: true, reason: "registered", profile, rawTok };
 }
@@ -634,6 +653,7 @@ export function loginAccount(playerId, username, password) {
     MAX_TOKEN_HASHES
   );
   index.byTokenHash[tokHash] = profile.profileId;
+  indexDirty = true;
   changed = true;
 
   if (changed) saveProfileNow(profile);
@@ -666,7 +686,10 @@ export function resetPassword(username, newPassword) {
   profile.account.passHash = reze.server.hashPassword(pass, salt, 2000);
   // invalidate all outstanding auto-login tokens
   for (const t of profile.account.tokenHashes || []) {
-    if (index.byTokenHash[t] === pid) delete index.byTokenHash[t];
+    if (index.byTokenHash[t] === pid) {
+      delete index.byTokenHash[t];
+      indexDirty = true;
+    }
   }
   profile.account.tokenHashes = [];
   saveProfileNow(profile);
@@ -714,7 +737,10 @@ export function mergeProfiles(fromKey, toKey) {
   for (const a of from.authIds || []) {
     if (!to.authIds.includes(a)) {
       to.authIds.push(a);
-      if (isValidAuthId(a)) index.byAuthId[a] = to.profileId;
+      if (isValidAuthId(a)) {
+        index.byAuthId[a] = to.profileId;
+        indexDirty = true;
+      }
     }
   }
 
@@ -728,11 +754,13 @@ export function mergeProfiles(fromKey, toKey) {
     };
     index.byUsername[normName(from.account.username)] = to.profileId;
     for (const t of from.account.tokenHashes || []) index.byTokenHash[t] = to.profileId;
+    indexDirty = true;
   }
 
   if (!to.lanName && from.lanName) {
     to.lanName = from.lanName;
     index.byLanName[normName(from.lanName)] = to.profileId;
+    indexDirty = true;
   }
 
   saveProfileNow(to);
@@ -775,13 +803,17 @@ const LEADERBOARD_METRICS = {
 
 export function getLeaderboard(metric = "level", limit = 10) {
   const key = LEADERBOARD_METRICS[String(metric || "").toLowerCase()] || "level";
-  const files = reze.server.listDir(PROFILES_DIR) || [];
+  if (profiles.size === 0) {
+    const files = reze.server.listDir(PROFILES_DIR) || [];
+    for (const f of files) {
+      if (!f.endsWith(".json") || f === "_index.json") continue;
+      const pid = f.slice(0, -".json".length);
+      if (!isSafeProfileId(pid)) continue;
+      loadProfileFile(pid);
+    }
+  }
   const entries = [];
-  for (const f of files) {
-    if (!f.endsWith(".json") || f === "_index.json") continue;
-    const pid = f.slice(0, -".json".length);
-    if (!isSafeProfileId(pid)) continue;
-    const profile = profiles.get(pid) || loadProfileFile(pid);
+  for (const profile of profiles.values()) {
     if (!profile) continue;
     entries.push({
       profileId: profile.profileId,

@@ -69,7 +69,7 @@ namespace {
 
 constexpr size_t kVmMemoryLimitBytes = 64u * 1024u * 1024u;
 constexpr size_t kVmMaxStackBytes = 1u * 1024u * 1024u;
-constexpr double kCallbackWatchdogSec = 0.005;  // 5 ms per event/timer callback
+constexpr double kCallbackWatchdogSec = 0.025;  // 25 ms per event/timer callback (allows durable fsync headroom)
 constexpr double kReloadWatchdogSec = 0.250;    // 250 ms for full module graph init
 
 struct EventListener {
