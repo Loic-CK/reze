@@ -87,6 +87,8 @@ const prevAttackHeld = new Set(); // playerId currently holding IN_ATTACK|IN_ATT
 const grantingWeapon = new Set(); // playerId inside grantMateriaPistol (can_have_player_item bypass)
 const lastEntityUseAt = new Map(); // playerId -> gameTime of last entity_use
 const entWatchPrefs = new Map(); // playerId -> boolean (default true)
+const boxEntToInstance = new Map(); // dropped/thrown weaponbox ent id -> world instance (O(1) entity_touch lookup)
+let hadRadarInstances = false; // >0 -> 0 transition guard so CT hostage radar slots clear once
 
 // ============================================================================
 // Small Helpers
@@ -603,6 +605,7 @@ export function spawnRoundMateria() {
 export function clearRoundMateria() {
   for (const inst of activeInstances) removeBoxEntity(inst);
   activeInstances = [];
+  boxEntToInstance.clear();
   playerMateria.clear();
   grantingWeapon.clear();
   prevAttackHeld.clear();
@@ -665,6 +668,7 @@ function removeBoxEntity(inst) {
         // ignore
       }
     }
+    boxEntToInstance.delete(inst.boxEntId);
     inst.boxEntId = 0;
   }
 }
@@ -769,6 +773,9 @@ export function giveMateriaToPlayer(playerId, materiaType, opts = {}) {
   });
   activeInstances.push(inst);
   attachInstanceToPlayer(inst, p);
+  // Keep the E-key rising edge clean right after receiving materia (the 10 Hz
+  // loop may have been idle-returned while no instances existed)
+  lastButtons.set(playerId, p.buttons || 0);
   return inst;
 }
 
@@ -857,6 +864,7 @@ export function dropPlayerMateria(playerId, opts = {}) {
   }
   if (boxId > 0) {
     inst.boxEntId = boxId;
+    boxEntToInstance.set(boxId, inst);
     const boxEnt = reze.entities.byId(boxId);
     if (boxEnt && boxEnt.valid) {
       try {
@@ -878,6 +886,7 @@ export function dropPlayerMateria(playerId, opts = {}) {
   } else {
     stripMateriaPistol(p);
     const o = toVec3(opts.origin) || { x: p.origin.x, y: p.origin.y, z: p.origin.z + 8 };
+    if (inst.boxEntId > 0) boxEntToInstance.delete(inst.boxEntId);
     inst.boxEntId = 0;
     inst.origin = { x: o.x, y: o.y, z: o.z };
   }
@@ -1002,71 +1011,82 @@ function drawPickupCrystals(now) {
 }
 
 function onTick10Hz(now) {
+  const tok = reze.perf.begin("materia.tick_10hz");
   try {
-    tickMateriaEffects10Hz(now);
-  } catch (err) {
-    reze.server.error(`[ReZE Materia] tickMateriaEffects10Hz error: ${err}`);
-  }
-
-  drawPickupCrystals(now);
-
-  // Sync dropped/thrown weaponboxes with their world instances; if a box
-  // entity vanished unexpectedly, fall back to the drawn world orb at
-  // inst.origin so the Materia never becomes invisible.
-  for (const inst of activeInstances) {
-    if (inst.state !== "world" || inst.boxEntId <= 0) continue;
-    const boxEnt = reze.entities.byId(inst.boxEntId);
-    if (boxEnt && boxEnt.valid) {
-      inst.origin = { x: boxEnt.origin.x, y: boxEnt.origin.y, z: boxEnt.origin.z };
-    } else {
-      inst.boxEntId = 0;
+    try {
+      tickMateriaEffects10Hz(now);
+    } catch (err) {
+      reze.server.error(`[ReZE Materia] tickMateriaEffects10Hz error: ${err}`);
     }
-  }
 
-  const useKey = Boolean(cfg.get("materia.use_key_activate", true));
+    // O(1) idle: with zero instances in the world or carried, only the combat
+    // effects updater above keeps running — skip crystal draws, box syncs and
+    // the players.alive() pickup/cast loop entirely.
+    if (activeInstances.length === 0 && playerMateria.size === 0) return;
 
-  for (const p of reze.players.alive()) {
-    if (!p.connected) continue;
-    const id = p.id;
-    if (canPlayerPickWorld(p) && !zoneEditor.isEditing(id)) {
-      // Walk-over pickup: real players any time outside ROUND_END, bots only ACTIVE
-      if (!getPlayerMateria(id)) {
-        const inst = nearestWorldInstance(p);
-        if (inst && canPickup(id, inst, now)) {
-          attachInstanceToPlayer(inst, p);
-        }
+    drawPickupCrystals(now);
+
+    // Sync dropped/thrown weaponboxes with their world instances; if a box
+    // entity vanished unexpectedly, fall back to the drawn world orb at
+    // inst.origin so the Materia never becomes invisible.
+    for (const inst of activeInstances) {
+      if (inst.state !== "world" || inst.boxEntId <= 0) continue;
+      const boxEnt = reze.entities.byId(inst.boxEntId);
+      if (boxEnt && boxEnt.valid) {
+        inst.origin = { x: boxEnt.origin.x, y: boxEnt.origin.y, z: boxEnt.origin.z };
+      } else {
+        if (inst.boxEntId > 0) boxEntToInstance.delete(inst.boxEntId);
+        inst.boxEntId = 0;
       }
-      // Rising-edge E key (IN_USE): manual pickup, gated by the entity_use
-      // cooldown so map buttons don't double-fire the pickup
-      if (useKey) {
-        const pressed = (p.buttons & IN_USE) !== 0;
-        const prev = (lastButtons.get(id) || 0) & IN_USE;
-        const prevOld = (p.oldButtons & IN_USE) !== 0;
-        const lastUse = lastEntityUseAt.get(id) || 0;
-        if (pressed && !prev && !prevOld && now - lastUse >= 0.25) {
-          if (getPlayerMateria(id)) {
-            castPlayerMateria(id);
-          } else {
-            const inst = nearestWorldInstance(p);
-            if (inst && canPickup(id, inst, now)) {
-              attachInstanceToPlayer(inst, p);
+    }
+
+    const useKey = Boolean(cfg.get("materia.use_key_activate", true));
+
+    for (const p of reze.players.alive()) {
+      if (!p.connected) continue;
+      const id = p.id;
+      if (canPlayerPickWorld(p) && !zoneEditor.isEditing(id)) {
+        // Walk-over pickup: real players any time outside ROUND_END, bots only ACTIVE
+        if (!getPlayerMateria(id)) {
+          const inst = nearestWorldInstance(p);
+          if (inst && canPickup(id, inst, now)) {
+            attachInstanceToPlayer(inst, p);
+          }
+        }
+        // Rising-edge E key (IN_USE): manual pickup, gated by the entity_use
+        // cooldown so map buttons don't double-fire the pickup
+        if (useKey) {
+          const pressed = (p.buttons & IN_USE) !== 0;
+          const prev = (lastButtons.get(id) || 0) & IN_USE;
+          const prevOld = (p.oldButtons & IN_USE) !== 0;
+          const lastUse = lastEntityUseAt.get(id) || 0;
+          if (pressed && !prev && !prevOld && now - lastUse >= 0.25) {
+            if (getPlayerMateria(id)) {
+              castPlayerMateria(id);
+            } else {
+              const inst = nearestWorldInstance(p);
+              if (inst && canPickup(id, inst, now)) {
+                attachInstanceToPlayer(inst, p);
+              }
             }
           }
         }
       }
+      // Materia pistol active: Left-Click / Right-Click cast on rising edge
+      const heldInst = getPlayerMateria(id);
+      if (heldInst && p.activeWeaponId === MATERIA_WEAPON_ID) {
+        p.nextAttack = 0.5;
+        const atk = (p.buttons & (IN_ATTACK | IN_ATTACK2)) !== 0;
+        if (atk && !prevAttackHeld.has(id)) castPlayerMateria(id);
+        if (atk) prevAttackHeld.add(id);
+        else prevAttackHeld.delete(id);
+      } else {
+        prevAttackHeld.delete(id);
+      }
+      lastButtons.set(id, p.buttons);
     }
-    // Materia pistol active: Left-Click / Right-Click cast on rising edge
-    const heldInst = getPlayerMateria(id);
-    if (heldInst && p.activeWeaponId === MATERIA_WEAPON_ID) {
-      p.nextAttack = 0.5;
-      const atk = (p.buttons & (IN_ATTACK | IN_ATTACK2)) !== 0;
-      if (atk && !prevAttackHeld.has(id)) castPlayerMateria(id);
-      if (atk) prevAttackHeld.add(id);
-      else prevAttackHeld.delete(id);
-    } else {
-      prevAttackHeld.delete(id);
-    }
-    lastButtons.set(id, p.buttons);
+  } finally {
+    reze.perf.end(tok);
   }
 }
 
@@ -1075,6 +1095,27 @@ function onTick10Hz(now) {
 // ============================================================================
 
 function onTick1Hz(now) {
+  if (activeInstances.length === 0) {
+    // O(1) idle — but on the >0 -> 0 transition, clear the CT hostage radar
+    // slots once so no stale icons linger (clearRoundMateria already does
+    // this on full clears; this covers single-instance removals).
+    if (hadRadarInstances) {
+      hadRadarInstances = false;
+      for (const p of reze.players.all()) {
+        if (!p.connected || p.bot || p.hltv) continue;
+        for (let idx = 0; idx < RADAR_SLOT_COUNT; idx++) {
+          try {
+            reze.radar.hostageKill(p.id, RADAR_SLOT_BASE + idx);
+          } catch (_err) {
+            // radar API unavailable — ignore
+          }
+        }
+      }
+    }
+    return;
+  }
+  hadRadarInstances = true;
+
   // EntWatch DHUD — per-player, non-bots with EntWatch enabled; skipped when
   // no materia instances exist at all
   if (activeInstances.length > 0) {
@@ -1532,11 +1573,12 @@ export function initMateria() {
 
   // Touching a dropped/thrown materia weaponbox picks it up.
   reze.on("entity_touch", (ev) => {
-    if (!ev) return;
+    // O(1) filter first — no linear scan, no native getters while no boxes exist
+    if (boxEntToInstance.size === 0 || !ev) return;
     const entId = ev.entity ? ev.entity.id : Number(ev.entityId) || 0;
     if (entId <= 0) return;
-    const inst = activeInstances.find((i) => i.state === "world" && i.boxEntId === entId);
-    if (!inst) return;
+    const inst = boxEntToInstance.get(entId);
+    if (!inst || inst.state !== "world") return;
     const toucherId = Number(ev.other !== undefined ? ev.other : ev.otherId) || 0;
     if (toucherId < 1) return;
     const toucher = reze.players.byId(toucherId);

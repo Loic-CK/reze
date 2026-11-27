@@ -156,6 +156,8 @@ const firedZoneIds = new Set(); // zone ids already fired this round
 const zoneTriggerBoxes = new Map(); // proximity trigger entity id -> zone id
 const pendingTriggerTimers = new Set(); // reze.setTimeout IDs for delayed zone spawns
 let tickCounter = 0;
+let unfiredProxCount = 0; // unfired proximity_box zones this round (O(1) 10 Hz sweep gate)
+let hasBspZones = false; // any unfired bsp_trigger zone (O(1) entity_touch gate)
 
 // ============================================================================
 // Helpers
@@ -464,6 +466,7 @@ export function reloadBossZones() {
     if (!liveZoneIds.has(zid)) firedZoneIds.delete(zid);
   }
   rebuildZoneTriggers();
+  recomputeZoneFlags();
   return bossZones;
 }
 
@@ -734,17 +737,34 @@ function findMatchingBspZones(ent) {
   return out;
 }
 
+// O(1) zone flags derived from bossZones + firedZoneIds; maintained by
+// recomputeZoneFlags() on zone reload, round reset and every zone fire.
+function recomputeZoneFlags() {
+  let prox = 0;
+  let bsp = false;
+  for (const z of bossZones) {
+    if (firedZoneIds.has(z.id)) continue;
+    if (z.trigger === "proximity_box") prox++;
+    else if (z.trigger === "bsp_trigger") bsp = true;
+  }
+  unfiredProxCount = prox;
+  hasBspZones = bsp;
+}
+
 /**
  * 10 Hz proximity_box trigger sweep: any alive human inside a zone's arena
  * cylinder (2D radius + Z band) fires the zone once per round. Editors in
  * noclip never trigger; state gate honors opts.ignoreState (selftest).
  */
 export function checkProximityBoxTriggers(opts = {}) {
+  if (!isEnabled() || unfiredProxCount === 0) return;
   const o = opts && typeof opts === "object" ? opts : {};
+  const alive = reze.players.alive();
+  if (alive.length === 0) return;
   for (const z of bossZones) {
     if (z.trigger !== "proximity_box" || firedZoneIds.has(z.id)) continue;
     const r = clamp(z.arenaRadius || DEFAULT_ARENA_RADIUS, ZONE_MIN_RADIUS, ZONE_MAX_RADIUS);
-    for (const p of reze.players.alive()) {
+    for (const p of alive) {
       if (!p.connected || !core.isHuman(p.id)) continue;
       if (zoneEditor.isEditing(p.id)) continue; // admins flying in noclip must not trigger
       if (!o.ignoreState && !isTriggerStateAllowed(p)) continue;
@@ -796,6 +816,7 @@ function rebuildZoneTriggers() {
 function scheduleZoneSpawn(z, activatorId = 0) {
   if (!z || firedZoneIds.has(z.id)) return;
   firedZoneIds.add(z.id);
+  recomputeZoneFlags();
   const delayMs = Math.max(0, numOrUndef(z.triggerDelaySec, 0) || 0) * 1000;
   if (delayMs <= 0) {
     spawnBoss(z);
@@ -943,29 +964,36 @@ export function spawnBoss(optsOrZone) {
     spawnedAt: reze.server.gameTime,
     killTimerId: 0,
     testTimerId: 0,
+    fxTimerId: 0,
   };
   activeBosses.set(ent.id, boss);
   objectives.activateBossObjectives(boss);
 
-  // Spawn FX: shockwave cylinder + dlight + roar + DHUD announcement
-  if (sprShockwave > 0) {
-    reze.fx.beamCylinder(spawnPos, Math.max(56, Math.min(arenaRadius * 0.3, 220)), sprShockwave, {
-      lifeTenths: 12,
-      width: 16,
-      noise: 4,
-      color: preset.color,
-      brightness: 240,
-      speed: 12,
-    });
-  }
-  reze.fx.dlight(spawnPos, 36, preset.color, 16, 24);
-  reze.sound.emitAt(spawnPos, (presetSounds[presetKey] || {}).spawn || SND_FALLBACK, 1.0, 1.2, 0, 100);
-  broadcastDhud(`BOSS: ${preset.name} (${fmtInt(maxHp)} HP)!`, preset.color, 3.0);
-  reze.hud.chat(0, `^4[ReZE]^1 ^3BOSS^1: ^4${preset.name}^1 has entered the arena (${fmtInt(maxHp)} HP)!`);
-  reze.server.print(
-    `[ReZE Bosses] Spawned ${preset.name} ent=${ent.id} hp=${maxHp} arena=${Math.round(arenaRadius)} ` +
-      `@(${Math.round(spawnPos.x)}, ${Math.round(spawnPos.y)}, ${Math.round(spawnPos.z)})${testMode ? " [TEST]" : ""}`
-  );
+  // Spawn FX: shockwave cylinder + dlight + roar + DHUD announcement. Runs
+  // deferred (setTimeout 0) so spawnBoss returns the live boss synchronously;
+  // skipped if the boss is no longer active by the time the timer fires.
+  boss.fxTimerId = reze.setTimeout(() => {
+    boss.fxTimerId = 0;
+    if (boss.state !== "active") return;
+    if (sprShockwave > 0) {
+      reze.fx.beamCylinder(spawnPos, Math.max(56, Math.min(arenaRadius * 0.3, 220)), sprShockwave, {
+        lifeTenths: 12,
+        width: 16,
+        noise: 4,
+        color: preset.color,
+        brightness: 240,
+        speed: 12,
+      });
+    }
+    reze.fx.dlight(spawnPos, 36, preset.color, 16, 24);
+    reze.sound.emitAt(spawnPos, (presetSounds[presetKey] || {}).spawn || SND_FALLBACK, 1.0, 1.2, 0, 100);
+    broadcastDhud(`BOSS: ${preset.name} (${fmtInt(maxHp)} HP)!`, preset.color, 3.0);
+    reze.hud.chat(0, `^4[ReZE]^1 ^3BOSS^1: ^4${preset.name}^1 has entered the arena (${fmtInt(maxHp)} HP)!`);
+    reze.server.print(
+      `[ReZE Bosses] Spawned ${preset.name} ent=${ent.id} hp=${maxHp} arena=${Math.round(arenaRadius)} ` +
+        `@(${Math.round(spawnPos.x)}, ${Math.round(spawnPos.y)}, ${Math.round(spawnPos.z)})${testMode ? " [TEST]" : ""}`
+    );
+  }, 0);
   return boss;
 }
 
@@ -1201,6 +1229,10 @@ function despawnBoss(boss) {
     reze.clearTimer(boss.testTimerId);
     boss.testTimerId = 0;
   }
+  if (boss.fxTimerId) {
+    reze.clearTimer(boss.fxTimerId);
+    boss.fxTimerId = 0;
+  }
   activeBosses.delete(boss.entId);
   destroyBossEntity(boss.entId);
 }
@@ -1382,16 +1414,23 @@ function steerBoss(boss, now) {
     }
   }
 
-  // Floor probe: hug the ground below the boss
-  const trFloor = reze.entities.traceLine(
-    { x: nx, y: ny, z: ent.origin.z + 48 },
-    { x: nx, y: ny, z: ent.origin.z - 512 },
-    0,
-    true
-  );
-  const floorZ = trFloor && !trFloor.allSolid && trFloor.fraction < 1.0 ? trFloor.endPos.z : boss.floorZ;
-  boss.floorZ = floorZ;
+  // Floor probe: hug the ground below the boss. Throttled to every 3rd tick
+  // per boss (plus an immediate re-probe when the boss drifted >12u from the
+  // last hover height) to cut traceLine native calls by ~2/3 when steady.
+  boss.floorProbeTick = (boss.floorProbeTick || 0) + 1;
+  let floorZ = boss.floorZ;
+  if (boss.floorProbeTick % 3 === 1 || Math.abs((boss.hoverFloorZ ?? floorZ + preset.hoverZ + 4) - ent.origin.z) > 12) {
+    const trFloor = reze.entities.traceLine(
+      { x: nx, y: ny, z: ent.origin.z + 48 },
+      { x: nx, y: ny, z: ent.origin.z - 512 },
+      0,
+      true
+    );
+    floorZ = trFloor && !trFloor.allSolid && trFloor.fraction < 1.0 ? trFloor.endPos.z : boss.floorZ;
+    boss.floorZ = floorZ;
+  }
   const hoverZ = floorZ + preset.hoverZ + 4;
+  boss.hoverFloorZ = hoverZ;
   const vz = clamp((hoverZ - ent.origin.z) * 10, -320, 320); // ground-hugging vertical velocity
 
   ent.origin = { x: nx, y: ny, z: hoverZ };
@@ -1421,6 +1460,7 @@ function formatHpBar(cur, max, width = HP_BAR_WIDTH) {
 
 // ~2 Hz filtered DHUD Boss HP bar at y=0.12
 function broadcastBossHpBars() {
+  if (activeBosses.size === 0) return;
   for (const boss of activeBosses.values()) {
     if (boss.state !== "active") continue;
     const enraged = boss.enraged === true;
@@ -1434,16 +1474,21 @@ function broadcastBossHpBars() {
 }
 
 function onTick10Hz() {
-  tickCounter++;
-  checkProximityBoxTriggers();
-  if (activeBosses.size > 0) {
-    const now = reze.server.gameTime;
-    for (const boss of [...activeBosses.values()]) {
-      if (boss.state === "active") steerBoss(boss, now);
+  const tok = reze.perf.begin("bosses.tick_10hz");
+  try {
+    tickCounter++;
+    checkProximityBoxTriggers();
+    if (activeBosses.size > 0) {
+      const now = reze.server.gameTime;
+      for (const boss of [...activeBosses.values()]) {
+        if (boss.state === "active") steerBoss(boss, now);
+      }
     }
-  }
-  if (tickCounter % 5 === 0) {
-    broadcastBossHpBars();
+    if (tickCounter % 5 === 0) {
+      broadcastBossHpBars();
+    }
+  } finally {
+    reze.perf.end(tok);
   }
 }
 
@@ -1684,6 +1729,7 @@ export function initBosses() {
     despawnAllBosses();
     firedZoneIds.clear();
     clearZoneTriggers();
+    recomputeZoneFlags();
   };
   core.on("round_end", cleanup);
   reze.on("map_end", cleanup);
@@ -1691,19 +1737,25 @@ export function initBosses() {
   core.on("round_start", () => {
     firedZoneIds.clear();
     rebuildZoneTriggers();
+    recomputeZoneFlags();
   });
 
   // Multi-zone runtime triggers: proximity boxes (entity_touch + 10 Hz sweep)
   // and BSP trigger entities (entity_touch / entity_use / breakable kill)
   // spawn their zone's boss
   reze.on("entity_touch", (ev) => {
+    // O(1) filters first — no native getters/player lookups on ordinary touches
+    if (!isEnabled()) return;
+    if (zoneTriggerBoxes.size === 0 && !hasBspZones) return;
     if (!ev || !ev.entity) return;
+    const entId = ev.entity.id;
+    const boxZoneId = zoneTriggerBoxes.get(entId);
+    if (!boxZoneId && !hasBspZones) return;
     const toucherId = ev.other;
     const p = toucherId >= 1 && toucherId <= reze.server.maxPlayers ? reze.players.byId(toucherId) : null;
     if (!p || !p.connected || !p.alive || !core.isHuman(p.id)) return;
     if (zoneEditor.isEditing(p.id)) return;
     if (!isTriggerStateAllowed(p)) return;
-    const boxZoneId = zoneTriggerBoxes.get(ev.entity.id);
     if (boxZoneId) {
       const z = getZoneById(boxZoneId);
       if (z) scheduleZoneSpawn(z, p.id);

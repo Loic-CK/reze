@@ -1010,7 +1010,9 @@ export function initCombat() {
   // Impact detonation support for custom impact grenades (e.g. Jump Bomb)
   // AMXX Grenade_ImpactTouch (reze_combat.sma:879-897): forces BOTH dmgtime=now and nextthink=now+0.001
   reze.on("entity_touch", (ev) => {
-    if (!ev.entity || !impactGrenadeEnts.has(ev.entity.id)) return;
+    // O(1) idle guard first — zero native property access on non-grenade touches
+    if (impactGrenadeEnts.size === 0 || !ev || !ev.entity) return;
+    if (!impactGrenadeEnts.has(ev.entity.id)) return;
     if (ev.other === ev.entity.owner) return;
 
     impactGrenadeEnts.delete(ev.entity.id);

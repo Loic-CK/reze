@@ -1221,10 +1221,12 @@ export function initProfiles() {
   let tickCount = 0;
   core.on("tick_1hz", () => {
     tickCount++;
-    for (const p of reze.players.all()) {
+    // Iterate bound slots directly (slotToProfile only holds active bindings)
+    // instead of allocating reze.players.all() every second.
+    for (const [slot, pid] of slotToProfile) {
+      const p = reze.players.byId(slot);
       if (!p || !p.connected || p.bot || p.hltv) continue;
-      const pid = slotToProfile.get(p.id);
-      const profile = pid ? getCachedProfile(pid) : null;
+      const profile = getCachedProfile(pid);
       if (profile) {
         profile.playtimeSec = (profile.playtimeSec || 0) + 1;
         markDirty(pid);

@@ -759,11 +759,23 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
     if (it == state->listeners.end() || it->second.empty()) return;
 
     JSContext* ctx = state->ctx;
-    // Duplicate listener list so listeners may safely unsubscribe during dispatch
-    std::vector<JSValue> fns;
-    fns.reserve(it->second.size());
-    for (const auto& l : it->second) {
-        fns.push_back(JS_DupValue(ctx, l.fn));
+    // Duplicate listener list so listeners may safely unsubscribe during
+    // dispatch. The common case (<= 8 listeners) rides a zero-allocation
+    // stack buffer; only a larger fan-out pays for the heap vector. Every
+    // dup below is matched by exactly one free in the cleanup loop, so the
+    // Dup/Free balance holds even when the dispatch loop breaks early.
+    JSValue fnsSmall[8];
+    std::vector<JSValue> fnsBig;
+    const size_t listenerCount = it->second.size();
+    JSValue* fns = nullptr;
+    if (listenerCount <= 8) {
+        fns = fnsSmall;
+    } else {
+        fnsBig.resize(listenerCount);
+        fns = fnsBig.data();
+    }
+    for (size_t i = 0; i < listenerCount; ++i) {
+        fns[i] = JS_DupValue(ctx, it->second[i].fn);
     }
 
     JsDispatchGuard dispatchGuard;
@@ -773,7 +785,8 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
     const bool isOutermost = (g_inJsDispatch == 1);
     const double t0 = NowMonotonicSec();
     WatchdogGuard eventWd(kEventDispatchWatchdogSec);
-    for (JSValue fn : fns) {
+    for (size_t i = 0; i < listenerCount; ++i) {
+        JSValue fn = fns[i];
         if (!g_active || g_active->ctx != ctx) break;
         if (eventWd.Tripped()) break; // aggregate per-event budget exhausted
         WatchdogGuard wd(kCallbackWatchdogSec);
@@ -789,8 +802,8 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
         if (eventWd.Tripped()) break;
     }
 
-    for (JSValue fn : fns) {
-        JS_FreeValue(ctx, fn);
+    for (size_t i = 0; i < listenerCount; ++i) {
+        JS_FreeValue(ctx, fns[i]);
     }
 
     const double elapsedMs = (NowMonotonicSec() - t0) * 1000.0;
@@ -802,7 +815,7 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
     ++ev.calls;
     ev.totalMs += elapsedMs;
     if (elapsedMs > ev.maxMs) ev.maxMs = elapsedMs;
-    ev.lastListeners = fns.size();
+    ev.lastListeners = listenerCount;
     ev.samples.push(elapsedMs);
     if (isOutermost) {
         g_framePerf.curFrameJsMs += elapsedMs;

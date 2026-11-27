@@ -1003,6 +1003,9 @@ const SESSION_TTL_SEC = 1800;
 const webSessions = new Map(); // token -> { token, playerId, profileId, expiresAt }
 const resSeenAt = new Map(); // res_<id>.json file name -> first-seen ms (M9)
 let lastSessionSweepMs = 0;
+// 10Hz sub-tick used to idle-throttle bridge directory scans when no web
+// sessions are live (scans at 1 Hz idle, full 10 Hz while sessions exist).
+let pollIdleSubTick = 0;
 let randomHexCounter = 0;
 
 /**
@@ -1294,6 +1297,12 @@ export function pollWebBridge() {
       lastSessionSweepMs = nowMs;
       expireStaleWebSessions();
     }
+
+    // Idle throttle: with no live web sessions, only scan the bridge dir at
+    // 1 Hz — crash-orphan request tokens still get an error response within
+    // <=1s (< the 2.5s fastdl.py timeout). Active sessions keep full 10 Hz.
+    pollIdleSubTick = (pollIdleSubTick + 1) % 10;
+    if (webSessions.size === 0 && pollIdleSubTick !== 1) return;
 
     let entries = [];
     try {
@@ -1650,8 +1659,12 @@ export function initRpg() {
     const tok = reze.perf.begin("rpg.tick_1hz");
     try {
       const now = reze.server.gameTime;
-      for (const p of reze.players.alive()) {
-        if (!core.isZombie(p.id)) continue;
+      // Iterate slots directly (no players.alive() array alloc) and bail fast
+      // on non-zombies before touching profiles/combinedBonuses.
+      const maxPlayers = Math.min(reze.server.maxPlayers, 32);
+      for (let id = 1; id <= maxPlayers; id++) {
+        const p = reze.players.byId(id);
+        if (!p || !p.connected || !p.alive || !core.isZombie(p.id)) continue;
         const profile = profiles.getProfile(p.id);
         if (!profile) continue;
         const { stats, perks } = combinedBonuses(profile);

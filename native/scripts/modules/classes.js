@@ -178,6 +178,21 @@ const modelQueue = Array.from({ length: MAX_SLOTS }, () => ({
   model: "",
 }));
 let modelQueueCursor = 1;
+// O(1) count of queued model slots so drainModelQueue can exit immediately
+// when the queue is empty instead of scanning all slots every 10Hz tick.
+let pendingModelCount = 0;
+// 10Hz sub-tick counter for the 1 Hz sv_maxspeed cvar enforcement check.
+let cvarCheckTick = 0;
+
+// Marks a model queue slot pending/cleared, keeping pendingModelCount in sync.
+function setModelPending(id, on) {
+  const slot = modelQueue[id];
+  const val = Boolean(on);
+  if (slot.pending === val) return;
+  slot.pending = val;
+  pendingModelCount += val ? 1 : -1;
+  if (pendingModelCount < 0) pendingModelCount = 0;
+}
 
 // Last model string actually applied per player ("" = reset/none). Exported via
 // getAppliedModel() as a test hook for verifying team/class model changes.
@@ -683,7 +698,7 @@ export function enqueueModelSet(id, model, updateIndex = false) {
     return;
   }
   const slot = modelQueue[id];
-  slot.pending = true;
+  setModelPending(id, true);
   slot.reset = false;
   slot.updateIndex = Boolean(updateIndex);
   slot.model = m;
@@ -692,13 +707,15 @@ export function enqueueModelSet(id, model, updateIndex = false) {
 export function enqueueModelReset(id, updateIndex = false) {
   if (!isValidPlayerId(id)) return;
   const slot = modelQueue[id];
-  slot.pending = true;
+  setModelPending(id, true);
   slot.reset = true;
   slot.updateIndex = Boolean(updateIndex);
   slot.model = "";
 }
 
 function drainModelQueue() {
+  // O(1) exit when no model work is queued.
+  if (pendingModelCount <= 0) return;
   const maxPlayers = Math.min(reze.server.maxPlayers, MAX_SLOTS - 1);
   if (maxPlayers <= 0) return;
 
@@ -710,7 +727,7 @@ function drainModelQueue() {
   while (checked < maxPlayers && processed < cfgModelBatchPerTick) {
     const slot = modelQueue[id];
     if (slot.pending) {
-      slot.pending = false;
+      setModelPending(id, false);
       const p = reze.players.byId(id);
       if (p && p.connected) {
         if (slot.reset) {
@@ -749,7 +766,7 @@ export function getAppliedModel(id) {
 
 function clearPendingModelQueueSlot(id) {
   const slot = modelQueue[id];
-  slot.pending = false;
+  setModelPending(id, false);
   slot.reset = false;
   slot.updateIndex = false;
   slot.model = "";
@@ -1305,7 +1322,7 @@ function resetPlayerState(id, resetPrefs = true) {
     playerNextClass[id][core.Team.HUMAN] = -1;
     playerNextClass[id][core.Team.ZOMBIE] = -1;
   }
-  modelQueue[id].pending = false;
+  setModelPending(id, false);
   modelQueue[id].reset = false;
   modelQueue[id].model = "";
   appliedModel[id] = "";
@@ -1529,9 +1546,10 @@ export function initClasses() {
     syncDoubleJumpMask();
   });
 
-  // Consolidated 10Hz tick: enforce sv_maxspeed 900, drain model queue, expire timed modifiers
+  // Consolidated 10Hz tick: enforce sv_maxspeed 900 (checked at 1 Hz), drain model queue, expire timed modifiers
   core.on("tick_10hz", ({ gameTime }) => {
-    if (Math.round(reze.server.getCvarFloat("sv_maxspeed")) !== 900) {
+    cvarCheckTick = (cvarCheckTick + 1) % 10;
+    if (cvarCheckTick === 0 && Math.round(reze.server.getCvarFloat("sv_maxspeed")) !== 900) {
       applyMovementPolicy();
     }
     drainModelQueue();

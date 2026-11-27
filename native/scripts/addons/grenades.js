@@ -61,6 +61,18 @@ let gcfg = {
 const burnTicksLeft = new Int32Array(33);
 const burnAttacker = new Int32Array(33);
 const playerFrozen = new Uint8Array(33);
+let frozenCount = 0; // currently frozen players (O(1) tick_10hz gate)
+
+// Sets/clears the frozen flag while keeping frozenCount in sync — every
+// playerFrozen write site goes through here.
+function setFrozen(id, on) {
+  if (id < 1 || id > 32) return;
+  const was = playerFrozen[id] !== 0;
+  const is = on !== 0;
+  if (was === is) return;
+  playerFrozen[id] = is ? 1 : 0;
+  frozenCount += is ? 1 : -1;
+}
 
 // Active flares: { origin, expireAt }
 const activeFlares = [];
@@ -118,7 +130,7 @@ function clearPlayerStatus(id, resetVisual) {
   burnAttacker[id] = 0;
 
   if (playerFrozen[id]) {
-    playerFrozen[id] = 0;
+    setFrozen(id, 0);
     classes.removeModifier(id, getStat("speed"), MOD_FROST);
     const p = reze.players.byId(id);
     if (p && p.connected) {
@@ -201,7 +213,7 @@ function detonateFrost(origin) {
     const dist = reze.vec.distance(origin, p.origin);
     if (dist > gcfg.frostRadius) continue;
 
-    playerFrozen[p.id] = 1;
+    setFrozen(p.id, 1);
     p.flags = p.flags | FL_FROZEN;
 
     // AMXX (reze_addon_grenades.sma:536-546): frostSpeed <= 1.0 maps to a full freeze override of 1.0
@@ -512,6 +524,8 @@ export function initGrenades() {
 
   // Belt-and-braces: keep zeroing horizontal velocity while frozen (10Hz)
   core.on("tick_10hz", () => {
+    // O(1) idle: nothing frozen and no active flares — skip the 32-slot scan
+    if (frozenCount <= 0 && activeFlares.length === 0) return;
     for (let id = 1; id <= 32; id++) {
       if (!playerFrozen[id]) continue;
       const p = reze.players.byId(id);
@@ -562,7 +576,7 @@ export function initGrenades() {
 
   core.on("modifier_expired", (ev) => {
     if (ev.sourceKey === MOD_FROST && playerFrozen[ev.id]) {
-      playerFrozen[ev.id] = 0;
+      setFrozen(ev.id, 0);
       const p = reze.players.byId(ev.id);
       if (p && p.connected) {
         if (!core.isFirstZombieFrozen(ev.id)) {

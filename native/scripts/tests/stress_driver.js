@@ -23,6 +23,13 @@
  *
  * Every subsystem call is guarded so the driver can never crash the VM or
  * raise an unhandled [ReZE-JS ERROR].
+ *
+ * Combat/mayhem world mutations (infections, respawns, teleports, damage,
+ * boss/gauntlet/materia spawns) are gated on `core.getState() === State.ACTIVE`
+ * so nothing fires during WARMUP/COUNTDOWN/ROUND_END — infecting the last
+ * human mid-warmup would trigger Round_End + a Game_Commencing reset in the
+ * middle of the storm. Zombie infections never drop the alive human pool
+ * below MIN_ALIVE_HUMANS_FLOOR for the same reason.
  */
 import * as reze from "reze";
 import * as core from "../core/engine.js";
@@ -36,6 +43,9 @@ const SIM_STATE_KEY = "reze.stress.simulateHumanBots";
 const STORM_INTERVAL_MS = 500;
 const MIN_ZOMBIES = 3;
 const MIN_ALIVE_CTS_FOR_INFECTION = 6;
+// Never let infections drop the alive CT pool to/below this floor: wiping
+// every human triggers Round_End + CS Game_Commencing mid-storm.
+const MIN_ALIVE_HUMANS_FLOOR = 8;
 const MAX_INFECTIONS_PER_PASS = 4;
 const ALIVE_RATIO = 0.6;
 const CAST_PERIOD_S = 1.5;
@@ -58,6 +68,7 @@ let stormTick = 0;
 let snapCursor = 0;
 let lastCastAt = -1000;
 let lastBossHitAt = -1000;
+let announcedActiveForKey = ""; // "<stormMode>:<roundNum>" already announced
 
 function warn(err) {
   try {
@@ -120,7 +131,42 @@ function aliveCtCount() {
   }
 }
 
-// Infect up to `max` alive CT bots so zombies keep fighting humans.
+// True only while the round is genuinely live — world mutations must never
+// run during WARMUP/COUNTDOWN/ROUND_END.
+function isRoundActive() {
+  try {
+    return core.getState() === core.State.ACTIVE;
+  } catch (err) {
+    warn(err);
+    return false;
+  }
+}
+
+// Eye position of a player: origin + viewOfs.
+function eyeOf(p) {
+  const vo = p.viewOfs || { x: 0, y: 0, z: 0 };
+  return {
+    x: p.origin.x + vo.x,
+    y: p.origin.y + vo.y,
+    z: p.origin.z + vo.z,
+  };
+}
+
+// CS-style view angles (x=pitch, y=yaw, z=roll) that aim `from` at `to`.
+function aimAnglesAt(from, to) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dz = to.z - from.z;
+  const hyp = Math.sqrt(dx * dx + dy * dy);
+  return {
+    x: (Math.atan2(-dz, hyp) * 180) / Math.PI,
+    y: (Math.atan2(dy, dx) * 180) / Math.PI,
+    z: 0,
+  };
+}
+
+// Infect up to `max` alive CT bots so zombies keep fighting humans, but never
+// below MIN_ALIVE_HUMANS_FLOOR alive CTs (see constant above).
 function infectUpTo(max) {
   try {
     const targets = alivePlayers().filter(
@@ -129,6 +175,7 @@ function infectUpTo(max) {
     let done = 0;
     for (const p of targets) {
       if (done >= max) break;
+      if (aliveCtCount() <= MIN_ALIVE_HUMANS_FLOOR) break;
       try {
         if (core.infect(p.id, 0, core.InfectReason.API, false, true)) done++;
       } catch (err) {
@@ -142,11 +189,58 @@ function infectUpTo(max) {
   }
 }
 
-// Combat stress: keep at least MIN_ZOMBIES zombies alive while enough CTs remain,
-// arm CTs with primary rifles, and bring distant zombies within engagement range.
+// Synthetic combat exchange: pair up to 2 alive (human, zombie) couples within
+// 350u with clear LOS and land real engine radiusDamage hits on each side
+// (human rifle -> zombie, zombie claw -> human while h.health > 40). This
+// exercises player_take_damage + knockback impulse + HUD health updates
+// realistically, alongside the YaPB bots' own gunfire.
+function simulateCombatExchange() {
+  try {
+    if (!isRoundActive()) return;
+    const alive = alivePlayers();
+    const humans = alive.filter((p) => core.isHuman(p.id) && p.team === reze.CsTeam.CT);
+    const zombies = alive.filter((p) => core.isZombie(p.id));
+    let pairs = 0;
+    for (const h of humans) {
+      if (pairs >= 2) break;
+      const hEye = eyeOf(h);
+      for (const z of zombies) {
+        if (pairs >= 2) break;
+        const dx = z.origin.x - h.origin.x;
+        const dy = z.origin.y - h.origin.y;
+        const dz = z.origin.z - h.origin.z;
+        if (dx * dx + dy * dy + dz * dz > 350 * 350) continue;
+        const zEye = eyeOf(z);
+        const tr = reze.entities.traceLine(hEye, zEye, h.id, true);
+        if (!tr || tr.fraction !== 1.0) continue;
+        try {
+          reze.server.radiusDamage(z.origin, 0, h.id, 18, 48, 0);
+        } catch (err) {
+          warn(err);
+        }
+        if (h.health > 40) {
+          try {
+            reze.server.radiusDamage(h.origin, 0, z.id, 12, 48, 0);
+          } catch (err) {
+            warn(err);
+          }
+        }
+        pairs++;
+        break;
+      }
+    }
+  } catch (err) {
+    warn(err);
+  }
+}
+
+// Combat stress: keep at least MIN_ZOMBIES zombies alive while enough CTs
+// remain above the humans floor, arm CTs with primary rifles, relocate EVERY
+// alive zombie bot onto a vacant hull spot with clear LOS in a ~140-180u ring
+// around an alive CT (8 compass directions), and run synthetic damage.
 function ensureFighting() {
   try {
-    if (aliveZombieCount() < MIN_ZOMBIES && aliveCtCount() >= MIN_ALIVE_CTS_FOR_INFECTION) {
+    if (aliveZombieCount() < MIN_ZOMBIES && aliveCtCount() > MIN_ALIVE_HUMANS_FLOOR) {
       infectUpTo(MAX_INFECTIONS_PER_PASS);
     }
     const alive = alivePlayers();
@@ -158,35 +252,35 @@ function ensureFighting() {
         h.setBpAmmo(22, 90);
       }
     }
-    if (humans.length > 0 && zombies.length > 0 && (stormTick % 2 === 1)) {
-      const anchor = humans[stormTick % humans.length];
-      let moved = 0;
-      const offsets = [
-        { x: 240, y: 0, z: 16 },
-        { x: -240, y: 0, z: 16 },
-        { x: 0, y: 240, z: 16 },
-        { x: 0, y: -240, z: 16 },
-      ];
-      for (const z of zombies) {
-        if (!z.bot || moved >= 3) break;
-        const dx = z.origin.x - anchor.origin.x;
-        const dy = z.origin.y - anchor.origin.y;
-        const dz = z.origin.z - anchor.origin.z;
-        if (dx * dx + dy * dy + dz * dz < 450 * 450) continue;
-        for (const off of offsets) {
+    if (humans.length > 0 && zombies.length > 0) {
+      const compass = [];
+      for (let k = 0; k < 8; k++) {
+        const ang = (k * Math.PI) / 4;
+        compass.push({ x: Math.cos(ang), y: Math.sin(ang) });
+      }
+      for (let zi = 0; zi < zombies.length; zi++) {
+        const z = zombies[zi];
+        if (!z.bot) continue;
+        const anchor = humans[(zi + stormTick) % humans.length];
+        const anchorEye = eyeOf(anchor);
+        for (let k = 0; k < compass.length; k++) {
+          const radius = 140 + ((k * 37) % 41); // ~140u..180u ring
           const cand = {
-            x: anchor.origin.x + off.x,
-            y: anchor.origin.y + off.y,
-            z: anchor.origin.z + off.z,
+            x: anchor.origin.x + compass[k].x * radius,
+            y: anchor.origin.y + compass[k].y * radius,
+            z: anchor.origin.z + 16,
           };
-          if (reze.entities.isHullVacant(cand, false, z.id)) {
-            z.origin = cand;
-            moved++;
-            break;
-          }
+          if (!reze.entities.isHullVacant(cand, false, z.id)) continue;
+          const candEye = { x: cand.x, y: cand.y, z: cand.z + 32 };
+          const tr = reze.entities.traceLine(anchorEye, candEye, z.id, true);
+          if (!tr || tr.fraction !== 1.0) continue;
+          z.origin = cand;
+          z.viewAngles = aimAnglesAt(candEye, anchorEye);
+          break;
         }
       }
     }
+    simulateCombatExchange();
   } catch (err) {
     warn(err);
   }
@@ -211,7 +305,11 @@ function ensurePopulation() {
         }
       }
     }
-    if (connected.length >= MIN_ALIVE_CTS_FOR_INFECTION && aliveZombieCount() < MIN_ZOMBIES) {
+    if (
+      connected.length >= MIN_ALIVE_CTS_FOR_INFECTION &&
+      aliveCtCount() > MIN_ALIVE_HUMANS_FLOOR &&
+      aliveZombieCount() < MIN_ZOMBIES
+    ) {
       infectUpTo(MIN_ZOMBIES);
     }
   } catch (err) {
@@ -367,10 +465,27 @@ function stormIntervalTick() {
   } catch (err) {
     warn(err);
   }
-  ensurePopulation();
-  ensureFighting();
+  // State-agnostic upkeep: the defend HUD bar and RPG web snapshots render in
+  // any state, so keep them running even during WARMUP/COUNTDOWN.
   ensureDefend();
   rotateRpgSnapshots();
+  if (!isRoundActive()) return;
+  // Announce once per (mode, round) that the combat mayhem is truly live.
+  let roundNum = 0;
+  try {
+    roundNum = core.getRoundNumber();
+  } catch (err) {
+    warn(err);
+  }
+  const activeKey = `${stormMode}:${roundNum}`;
+  if (announcedActiveForKey !== activeKey) {
+    announcedActiveForKey = activeKey;
+    reze.server.print(`[ReZE-STRESS] state=ACTIVE mode=${stormMode} round=${roundNum}`);
+  }
+  // World mutations ONLY while the round is ACTIVE — never during
+  // WARMUP/COUNTDOWN/ROUND_END (see header note).
+  ensurePopulation();
+  ensureFighting();
   if (stormMode === "mayhem") {
     // Re-spawn the boss / restart the gauntlet if they ended during the storm
     ensureBoss();
@@ -400,12 +515,18 @@ function startStorm(mode) {
   // Combat and above simulate human bots (can be turned off afterwards via
   // `reze_stress_storm human_hud off`).
   setSimHumanBots(true);
-  if (mode === "mayhem") {
-    ensureBoss();
-    ensureGauntlet();
-    ensureMateria(true);
+  // Run the initial spawns/setup right away only if the round is already
+  // ACTIVE; during WARMUP/COUNTDOWN defer boss/gauntlet/materia/fighting to
+  // stormIntervalTick(), which picks them up once State.ACTIVE is first seen
+  // (nothing is wasted or triggers a mid-freeze Round_End).
+  if (isRoundActive()) {
+    if (mode === "mayhem") {
+      ensureBoss();
+      ensureGauntlet();
+      ensureMateria(true);
+    }
+    ensureFighting();
   }
-  ensureFighting();
   try {
     stormTimerId = reze.setInterval(() => {
       try {

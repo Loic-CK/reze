@@ -6,11 +6,14 @@
 # Five perf-measured phases, each framed by reze_js_perf_reset ->
 # reze_js_perf_dump <tag> so tests/analyze_stress.py can parse the
 # REZE_PERF_BEGIN:<tag> ... REZE_PERF_END:<tag> blocks and the interleaved
-# HLDS `stats` samples. Total scripted wall time is ~81s (plus boot), well
-# under TIMEOUT 210.
+# HLDS `stats` samples. Combat/mayhem phases first WAIT_FOR the stress
+# driver's "[ReZE-STRESS] state=ACTIVE mode=<mode>" marker so profiling only
+# starts once the round is truly ACTIVE (WARMUP 10s + COUNTDOWN 15s can eat
+# into the budget). Phases 1-5 take ~90-105s plus boot/waits, well under
+# TIMEOUT 240.
 
 MAP ze_jurassicpark4
-TIMEOUT 210
+TIMEOUT 240
 METAMOD_REPLACE
 LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
 LOAD_METAMOD addons/yapb/bin/yapb.so
@@ -57,10 +60,10 @@ SLEEP 1
 # Phase 3: bots_30p_combat — full server + combat storm + human HUD storm
 # ---------------------------------------------------------------------------
 CMD yb_quota 30
-SLEEP 8
+SLEEP 6
 CMD reze_stress_storm human_hud on
 CMD reze_stress_storm combat
-SLEEP 3
+WAIT_FOR \[ReZE-STRESS\] state=ACTIVE mode=combat 40
 CMD reze_js_perf_reset
 SLEEP 5
 CMD stats
@@ -75,7 +78,8 @@ SLEEP 1
 # Phase 4: bots_30p_mayhem — full server + maximum mayhem storm on top
 # ---------------------------------------------------------------------------
 CMD reze_stress_storm mayhem
-SLEEP 3
+WAIT_FOR \[ReZE-STRESS\] state=ACTIVE mode=mayhem 25
+SLEEP 2
 CMD reze_js_perf_reset
 SLEEP 5
 CMD stats

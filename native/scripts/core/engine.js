@@ -179,6 +179,54 @@ const roundSpawnOrigin = new Array(33).fill(null);
 const roundSpawnAngles = new Array(33).fill(null);
 const pendingAutoJoin = new Uint8Array(33);
 
+// O(1) pending-work counters, synced via the set* helpers below so the 10Hz
+// tick can skip its full 32-slot sweep entirely when nothing is pending.
+let pendingAutoJoinCount = 0;
+let firstZmFreezeCount = 0;
+let respawnCount = 0;
+
+function setPendingAutoJoin(id, v) {
+  if (id < 1 || id > 32) return;
+  const on = Boolean(v);
+  if (Boolean(pendingAutoJoin[id]) === on) return;
+  pendingAutoJoin[id] = on ? 1 : 0;
+  pendingAutoJoinCount += on ? 1 : -1;
+  if (pendingAutoJoinCount < 0) pendingAutoJoinCount = 0;
+}
+
+function setFirstZmFreeze(id, t) {
+  if (id < 1 || id > 32) return;
+  const val = Number(t) > 0 ? Number(t) : 0;
+  const was = firstZmFreezeUntil[id] > 0;
+  firstZmFreezeUntil[id] = val;
+  if (was !== (val > 0)) {
+    firstZmFreezeCount += val > 0 ? 1 : -1;
+    if (firstZmFreezeCount < 0) firstZmFreezeCount = 0;
+  }
+}
+
+function setRespawnAt(id, t) {
+  if (id < 1 || id > 32) return;
+  const val = Number(t) > 0 ? Number(t) : 0;
+  const was = respawnAt[id] > 0;
+  respawnAt[id] = val;
+  if (was !== (val > 0)) {
+    respawnCount += val > 0 ? 1 : -1;
+    if (respawnCount < 0) respawnCount = 0;
+  }
+}
+
+function recomputePendingCounters() {
+  pendingAutoJoinCount = 0;
+  firstZmFreezeCount = 0;
+  respawnCount = 0;
+  for (let i = 1; i <= 32; i++) {
+    if (pendingAutoJoin[i]) pendingAutoJoinCount++;
+    if (firstZmFreezeUntil[i] > 0) firstZmFreezeCount++;
+    if (respawnAt[i] > 0) respawnCount++;
+  }
+}
+
 // Cached counts
 let countsCache = {
   humans: 0,
@@ -419,6 +467,7 @@ function restoreLiveSnapshot() {
   restoreArr(snap.lastFirstZmRound, lastFirstZmRound);
   restoreArr(snap.firstZmFreezeUntil, firstZmFreezeUntil);
   restoreArr(snap.frozenByCore, frozenByCore);
+  recomputePendingCounters();
 
   if (Array.isArray(snap.roundSpawnOrigin)) {
     for (let i = 0; i <= 32; i++) {
@@ -440,14 +489,14 @@ function resetPlayerSlot(id) {
   playerTeam[id] = Team.NONE;
   playerRole[id] = Role.NONE;
   pendingRespawnTeam[id] = Team.NONE;
-  respawnAt[id] = 0;
+  setRespawnAt(id, 0);
   infectTime[id] = 0;
   lastFirstZmRound[id] = 0;
-  firstZmFreezeUntil[id] = 0;
+  setFirstZmFreeze(id, 0);
   frozenByCore[id] = 0;
   roundSpawnOrigin[id] = null;
   roundSpawnAngles[id] = null;
-  pendingAutoJoin[id] = 0;
+  setPendingAutoJoin(id, 0);
 }
 
 function setGameState(nextState) {
@@ -510,7 +559,7 @@ function unfreezePlayer(p) {
 function clearAllFirstZmFreezes() {
   for (let id = 1; id <= 32; id++) {
     if (firstZmFreezeUntil[id] > 0 || frozenByCore[id]) {
-      firstZmFreezeUntil[id] = 0;
+      setFirstZmFreeze(id, 0);
       const p = reze.players.byId(id);
       if (p) unfreezePlayer(p);
       frozenByCore[id] = 0;
@@ -568,7 +617,7 @@ function applyZombieEquipment(p, isFirst) {
 
 function applyFirstZombieSpawnMode(p, silent) {
   if (settings.firstZombieSpawnMode === "in_place_freeze" && settings.firstZombieFreezeSeconds > 0) {
-    firstZmFreezeUntil[p.id] = reze.server.gameTime + settings.firstZombieFreezeSeconds;
+    setFirstZmFreeze(p.id, reze.server.gameTime + settings.firstZombieFreezeSeconds);
     freezePlayer(p);
     if (!silent) {
       p.chat(`^4[ReZE]^1 You are a ^3First Zombie^1! Frozen in place for ^4${settings.firstZombieFreezeSeconds.toFixed(0)}s^1...`);
@@ -970,7 +1019,7 @@ export function humanize(id, reason = HumanReason.API, silent = false) {
   if (pre.cancelled) return false;
 
   if (firstZmFreezeUntil[id] > 0 || frozenByCore[id]) {
-    firstZmFreezeUntil[id] = 0;
+    setFirstZmFreeze(id, 0);
     unfreezePlayer(p);
   }
 
@@ -1030,8 +1079,8 @@ export function setSpectator(id, silentKill = true) {
   playerTeam[id] = Team.NONE;
   playerRole[id] = Role.NONE;
   pendingRespawnTeam[id] = Team.NONE;
-  respawnAt[id] = 0;
-  firstZmFreezeUntil[id] = 0;
+  setRespawnAt(id, 0);
+  setFirstZmFreeze(id, 0);
   if (frozenByCore[id]) {
     unfreezePlayer(p);
   }
@@ -1281,7 +1330,7 @@ export function initCore() {
     setGameState(State.WAITING);
 
     for (let id = 1; id <= 32; id++) {
-      respawnAt[id] = 0;
+      setRespawnAt(id, 0);
       pendingRespawnTeam[id] = Team.NONE;
       infectTime[id] = 0;
       roundSpawnOrigin[id] = null;
@@ -1435,7 +1484,7 @@ export function initCore() {
     }
 
     const id = p.id;
-    respawnAt[id] = 0;
+    setRespawnAt(id, 0);
 
     let targetTeam = Team.HUMAN;
     if (pendingRespawnTeam[id] !== Team.NONE) {
@@ -1485,7 +1534,7 @@ export function initCore() {
   reze.on("player_killed", (ev) => {
     const victim = ev.victim.id;
     if (firstZmFreezeUntil[victim] > 0) {
-      firstZmFreezeUntil[victim] = 0;
+      setFirstZmFreeze(victim, 0);
       unfreezePlayer(ev.victim);
     }
 
@@ -1500,7 +1549,7 @@ export function initCore() {
     const now = reze.server.gameTime;
     if (gameState === State.WAITING || gameState === State.WARMUP) {
       pendingRespawnTeam[victim] = Team.HUMAN;
-      respawnAt[victim] = now + 2.0;
+      setRespawnAt(victim, now + 2.0);
       return;
     }
 
@@ -1508,7 +1557,7 @@ export function initCore() {
       if (playerTeam[victim] === Team.ZOMBIE) {
         if (isCurrentModeRespawnAllowed()) {
           pendingRespawnTeam[victim] = Team.ZOMBIE;
-          respawnAt[victim] = now + settings.zombieRespawnDelay;
+          setRespawnAt(victim, now + settings.zombieRespawnDelay);
         } else if (countsCache.aliveZombies === 0) {
           endRound(WinReason.HUMANS_ELIMINATED_ZM);
         }
@@ -1519,7 +1568,7 @@ export function initCore() {
           playerTeam[victim] = Team.ZOMBIE;
           playerRole[victim] = Role.ZOMBIE;
           pendingRespawnTeam[victim] = Team.ZOMBIE;
-          respawnAt[victim] = now + settings.zombieRespawnDelay;
+          setRespawnAt(victim, now + settings.zombieRespawnDelay);
         }
       }
     }
@@ -1564,7 +1613,7 @@ export function initCore() {
     if (settings.autoJoinTeam && isTeamOrClassMenu) {
       ev.cancel();
       // AMXX sets g_bPendingAutoJoin (reze_core.sma:2295-2299); drained on next 10Hz tick
-      if (!onTeam) pendingAutoJoin[ev.player.id] = 1;
+      if (!onTeam) setPendingAutoJoin(ev.player.id, 1);
     }
   });
 
@@ -1581,7 +1630,7 @@ export function initCore() {
       ev.slot = MENU_CHOOSE_CT;
     }
     if (settings.autoJoinTeam) {
-      pendingAutoJoin[ev.player.id] = 1;
+      setPendingAutoJoin(ev.player.id, 1);
     }
   });
 
@@ -1628,49 +1677,52 @@ export function initCore() {
 
     // AMXX ClCmd_ChooseTeam (reze_core.sma:2343-2350): queue pending auto-join to CT
     if (settings.autoJoinTeam && cmd === "chooseteam" && p.team !== reze.CsTeam.CT && p.team !== reze.CsTeam.Terrorist) {
-      pendingAutoJoin[p.id] = 1;
+      setPendingAutoJoin(p.id, 1);
     }
   });
 
   // Consolidated 10Hz & 1Hz ticks
   reze.on("tick_10hz", (now) => {
     const perfTok = reze.perf.begin("core.tick_10hz");
-    for (let id = 1; id <= 32; id++) {
-      // AMXX Task_CoreTick pending auto-join (reze_core.sma:769-783): force-join CT
-      if (pendingAutoJoin[id]) {
-        pendingAutoJoin[id] = 0;
-        const pj = reze.players.byId(id);
-        if (
-          pj &&
-          pj.connected &&
-          (!pj.joined || (pj.team !== reze.CsTeam.CT && pj.team !== reze.CsTeam.Terrorist))
-        ) {
-          const canSpawnNow =
-            gameState === State.WAITING ||
-            gameState === State.WARMUP ||
-            gameState === State.COUNTDOWN;
-          pj.forceJoinTeam(reze.CsTeam.CT, canSpawnNow);
-          recalcCounts();
+    // O(1) guard: skip the full 32-slot sweep when no pending work exists.
+    if (pendingAutoJoinCount > 0 || firstZmFreezeCount > 0 || respawnCount > 0) {
+      for (let id = 1; id <= 32; id++) {
+        // AMXX Task_CoreTick pending auto-join (reze_core.sma:769-783): force-join CT
+        if (pendingAutoJoin[id]) {
+          setPendingAutoJoin(id, 0);
+          const pj = reze.players.byId(id);
+          if (
+            pj &&
+            pj.connected &&
+            (!pj.joined || (pj.team !== reze.CsTeam.CT && pj.team !== reze.CsTeam.Terrorist))
+          ) {
+            const canSpawnNow =
+              gameState === State.WAITING ||
+              gameState === State.WARMUP ||
+              gameState === State.COUNTDOWN;
+            pj.forceJoinTeam(reze.CsTeam.CT, canSpawnNow);
+            recalcCounts();
+          }
         }
-      }
 
-      if (firstZmFreezeUntil[id] > 0 && now >= firstZmFreezeUntil[id]) {
-        firstZmFreezeUntil[id] = 0;
-        const p = reze.players.byId(id);
-        if (p) {
-          unfreezePlayer(p);
-          if (p.alive) p.chat("^4[ReZE]^1 You are unfrozen — hunt the Humans!");
+        if (firstZmFreezeUntil[id] > 0 && now >= firstZmFreezeUntil[id]) {
+          setFirstZmFreeze(id, 0);
+          const p = reze.players.byId(id);
+          if (p) {
+            unfreezePlayer(p);
+            if (p.alive) p.chat("^4[ReZE]^1 You are unfrozen — hunt the Humans!");
+          }
         }
-      }
 
-      if (respawnAt[id] > 0 && now >= respawnAt[id]) {
-        respawnAt[id] = 0;
-        const p = reze.players.byId(id);
-        if (p && p.connected && !p.alive) {
-          const t = p.team;
-          if (t === reze.CsTeam.CT || t === reze.CsTeam.Terrorist) {
-            const target = pendingRespawnTeam[id] !== Team.NONE ? pendingRespawnTeam[id] : Team.ZOMBIE;
-            respawn(id, target === Team.ZOMBIE);
+        if (respawnAt[id] > 0 && now >= respawnAt[id]) {
+          setRespawnAt(id, 0);
+          const p = reze.players.byId(id);
+          if (p && p.connected && !p.alive) {
+            const t = p.team;
+            if (t === reze.CsTeam.CT || t === reze.CsTeam.Terrorist) {
+              const target = pendingRespawnTeam[id] !== Team.NONE ? pendingRespawnTeam[id] : Team.ZOMBIE;
+              respawn(id, target === Team.ZOMBIE);
+            }
           }
         }
       }
@@ -1679,8 +1731,10 @@ export function initCore() {
     emit("tick_10hz", { gameTime: now });
 
     if (isCountdownHold()) {
-      for (const p of reze.players.alive()) {
-        applyCountdownHoldPlayer(p, false);
+      // Slot-indexed loop instead of a players.alive() array allocation.
+      for (let id = 1; id <= 32; id++) {
+        const p = reze.players.byId(id);
+        if (p && p.connected && p.alive) applyCountdownHoldPlayer(p, false);
       }
     }
     reze.perf.end(perfTok);

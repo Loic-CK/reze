@@ -58,6 +58,21 @@ let lastInfectBanner = 0.0;
 let lastWarmupDhudSec = -1;
 let shownWarmupRestarting = false;
 
+// Cached HUD recipient list — rebuilt only on connect/disconnect, init, or a
+// sim-flag change, so the steady-state 10Hz tick avoids a players.all().filter()
+// allocation every tick.
+let hudRecipients = [];
+let hudRecipientsDirty = true;
+let hudRecipientsSim = false;
+
+// Delta-throttled speedometer state: last speed sent per slot & how many
+// consecutive ticks that speed has been re-skipped. speedometerEnabledCount
+// tracks how many slots have the speedometer pref ON (upper bound incl. empty
+// slots) so renderSpeedometers can early-out in O(1) when nobody wants it.
+const lastSpeedSent = new Int16Array(MAX_SLOTS + 1).fill(-1);
+const speedFreshTicks = new Uint8Array(MAX_SLOTS + 1);
+let speedometerEnabledCount = MAX_SLOTS; // playerSpeedometer[] defaults to all-ON
+
 // ============================================================================
 // Helpers
 // ============================================================================
@@ -134,6 +149,25 @@ function restorePrefsFromState() {
       if (typeof rec.cmp === "boolean") playerHudCompact[i] = rec.cmp;
     }
   }
+  speedometerEnabledCount = 0;
+  for (let i = 1; i <= MAX_SLOTS; i++) {
+    if (playerSpeedometer[i]) speedometerEnabledCount++;
+  }
+}
+
+// Sets the speedometer pref for a slot, keeping speedometerEnabledCount in sync
+// and resetting the delta-throttle state so the new value is always sent fresh.
+function setSpeedometerPref(id, on) {
+  if (id < 1 || id > MAX_SLOTS) return;
+  const was = Boolean(playerSpeedometer[id]);
+  const val = Boolean(on);
+  playerSpeedometer[id] = val;
+  if (was !== val) {
+    speedometerEnabledCount += val ? 1 : -1;
+    if (speedometerEnabledCount < 0) speedometerEnabledCount = 0;
+  }
+  lastSpeedSent[id] = -1;
+  speedFreshTicks[id] = 0;
 }
 
 function clearHudChannel(player, channel) {
@@ -228,6 +262,9 @@ function getSafePlayerName(id) {
 // ============================================================================
 
 function renderSpeedometers(humans, sim = false) {
+  // O(1) early-out when no slot has the speedometer enabled. Simulated bots may
+  // still render without ever toggling, so only skip when NOT simulating.
+  if (!sim && speedometerEnabledCount <= 0) return;
   for (let i = 0; i < humans.length; i++) {
     const p = humans[i];
     // Simulated human bots default to HUD ON when the stress driver is active
@@ -241,6 +278,15 @@ function renderSpeedometers(humans, sim = false) {
     }
 
     const speed = Math.round(reze.vec.length2D(target.velocity));
+    // Delta-throttle: re-send an unchanged speed at most every 5 ticks (0.5s).
+    // holdTime 0.55 > 0.5s guarantees zero flicker while skipping ~80% of the
+    // stationary p.hud calls.
+    if (speed === lastSpeedSent[p.id] && speedFreshTicks[p.id] < 4) {
+      speedFreshTicks[p.id]++;
+      continue;
+    }
+    lastSpeedSent[p.id] = speed;
+    speedFreshTicks[p.id] = 0;
     let r = 230;
     let g = 230;
     let b = 230;
@@ -267,7 +313,7 @@ function renderSpeedometers(humans, sim = false) {
         y: 0.78,
         effects: 0,
         fxTime: 0.0,
-        holdTime: 0.16,
+        holdTime: 0.55,
         fadeIn: 0.0,
         fadeOut: 0.04,
         channel: CH_SPEED,
@@ -277,7 +323,7 @@ function renderSpeedometers(humans, sim = false) {
   }
 }
 
-function renderAllHuds(humans, sim = false) {
+function renderAllHuds(humans, sim = false, subTick = 0, stride = 1) {
   const holdTime = refreshHz >= 2 ? 0.65 : 1.15;
 
   // Fetch round-wide data ONCE per tick (O(1) per player)
@@ -361,8 +407,12 @@ function renderAllHuds(humans, sim = false) {
     }
   }
 
-  // Render per connected human player
+  // Render per connected human player, staggered across 10Hz sub-ticks:
+  // each player still refreshes once every `stride` ticks (holdTime covers the
+  // full stride window, so there is zero flicker) but only ~humans/stride
+  // players are formatted per tick.
   for (let i = 0; i < humans.length; i++) {
+    if (((i + subTick) % stride) !== 0) continue;
     const p = humans[i];
     const id = p.id;
     // Simulated human bots default to HUD ON when the stress driver is active
@@ -536,7 +586,7 @@ export function toggleSpeedometer(id) {
   const p = reze.players.byId(id);
   if (!p || !p.connected) return false;
 
-  playerSpeedometer[id] = !playerSpeedometer[id];
+  setSpeedometerPref(id, !playerSpeedometer[id]);
   if (!playerSpeedometer[id]) {
     clearHudChannel(p, CH_SPEED);
   }
@@ -596,6 +646,10 @@ export function initHud() {
   if (initialized) return;
   initialized = true;
 
+  hudRecipients = [];
+  hudRecipientsDirty = true;
+  hudRecipientsSim = false;
+
   loadHudConfig();
   restorePrefsFromState();
 
@@ -612,17 +666,19 @@ export function initHud() {
   // Player lifecycle
   reze.on("player_putinserver", (p) => {
     playerHudOn[p.id] = true;
-    playerSpeedometer[p.id] = true;
+    setSpeedometerPref(p.id, true);
     playerHudCompact[p.id] = false;
+    hudRecipientsDirty = true;
   });
 
   reze.on("player_disconnect", (ev) => {
     const id = ev.playerId;
     if (id >= 1 && id <= MAX_SLOTS) {
       playerHudOn[id] = false;
-      playerSpeedometer[id] = false;
+      setSpeedometerPref(id, false);
       playerHudCompact[id] = false;
     }
+    hudRecipientsDirty = true;
   });
 
   // Chat & console client commands
@@ -924,17 +980,25 @@ export function initHud() {
       if (!hudEnabled) return;
 
       const sim = simHumanBots();
-      const humans = reze.players.all().filter((p) => p.connected && !p.hltv && (!p.bot || sim));
+      // Rebuild the cached recipient list only on connect/disconnect, init, or
+      // a sim-flag change — steady-state ticks reuse the array as-is.
+      if (hudRecipientsDirty || sim !== hudRecipientsSim) {
+        hudRecipients = reze.players.all().filter((p) => p.connected && !p.hltv && (!p.bot || sim));
+        hudRecipientsDirty = false;
+        hudRecipientsSim = sim;
+      }
+      const humans = hudRecipients;
       if (humans.length === 0) return;
 
       renderSpeedometers(humans, sim);
 
-      tick10HzCounter++;
+      // Stagger the main HUD render across 10Hz sub-ticks: advance the
+      // sub-tick counter EVERY tick and let renderAllHuds pick its slice.
       const stride = refreshHz >= 2 ? 5 : 10;
-      if (tick10HzCounter < stride) return;
-      tick10HzCounter = 0;
+      const subTick = tick10HzCounter;
+      tick10HzCounter = (tick10HzCounter + 1) % stride;
 
-      renderAllHuds(humans, sim);
+      renderAllHuds(humans, sim, subTick, stride);
     } finally {
       reze.perf.end(tok);
     }
