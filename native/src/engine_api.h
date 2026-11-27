@@ -24,7 +24,7 @@ namespace reze {
 constexpr int kMaxPlayers = 32;
 constexpr int kInvalidEntity = -1;
 #ifndef REZE_VERSION
-#define REZE_VERSION "0.6.0"
+#define REZE_VERSION "0.7.0"
 #endif
 constexpr const char* kNativeVersion = REZE_VERSION;
 
@@ -319,6 +319,24 @@ void RunIdleGC();
 
 /// Returns current VM diagnostics for `reze_native_status`.
 VmStats GetStats();
+
+// --- Per-frame / per-event profiler (implemented by `js_host.cpp`,
+// pumped from `MM_StartFrame` in `plugin.cpp`) ---
+
+/// Marks the start of a new HLDS server frame; finalizes the previous frame's
+/// wall/JS/laser telemetry into the rolling perf window.
+void BeginFrame();
+
+/// Records native StartFrame work attributable to this frame (`startFrameMs`
+/// covers 10Hz/1Hz ticks + PumpFrame, `lasersMs` covers the laser engine).
+void EndStartFrame(double startFrameMs, double lasersMs);
+
+/// Clears all profiler state (frame window, per-event stats, `reze.perf` probes).
+void ResetPerf();
+
+/// Prints a human-readable summary plus chunked `REZE_PERF_*` JSON markers
+/// to the server console (tag sanitized to `[a-zA-Z0-9_-]`, default "manual").
+void DumpPerfReport(const char* tag = nullptr);
 
 } // namespace vm
 

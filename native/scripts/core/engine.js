@@ -1695,19 +1695,36 @@ export function initCore() {
 
   // AMXX `reze_perf [reset]` console command (reze_core.sma:1755-1792, ADMIN_RCON)
   reze.registerCommand("reze_perf", (args) => {
+    if (args && String(args[0] || "").trim().toLowerCase() === "reset") {
+      if (typeof reze.perf.reset === "function") reze.perf.reset();
+      reze.server.print("[ReZE Perf] Micro-profiler samples reset.");
+      return;
+    }
     const snap = reze.perf.snapshot();
-    const keys = Object.keys(snap);
+    // Sort by total time descending; fall back to avgMs*calls when the native
+    // build does not expose totalMs yet (backwards compatible).
+    const keys = Object.keys(snap).sort(
+      (a, b) =>
+        (snap[b].totalMs ?? snap[b].avgMs * snap[b].calls) -
+        (snap[a].totalMs ?? snap[a].avgMs * snap[a].calls)
+    );
     reze.server.print("================ ReZE Core Micro-Profiler ================");
     if (keys.length === 0) {
       reze.server.print("  (no samples yet)");
     }
-    for (const key of keys.sort()) {
-      const m = snap[key];
+    for (const key of keys) {
+      const m = snap[key] || {};
+      const calls = Number(m.calls || 0);
+      const totalMs = Number(m.totalMs ?? (Number(m.avgMs || 0) * calls));
+      const avgMs = Number(m.avgMs ?? (calls > 0 ? totalMs / calls : 0));
+      const p95Ms = Number(m.p95Ms || 0);
+      const p99Ms = Number(m.p99Ms || 0);
+      const maxMs = Number(m.maxMs || 0);
       reze.server.print(
-        `  ${key.padEnd(28)} calls=${String(m.calls).padEnd(6)} avg=${m.avgMs.toFixed(3)}ms  max=${m.maxMs.toFixed(3)}ms`
+        `  ${key.padEnd(28)} calls=${String(calls).padEnd(6)} totalMs=${totalMs.toFixed(2)} avgMs=${avgMs.toFixed(3)} p95Ms=${p95Ms.toFixed(3)} p99Ms=${p99Ms.toFixed(3)} maxMs=${maxMs.toFixed(3)}`
       );
     }
-    reze.server.print(`  (argument 'reset' is a no-op in native; labels sampled via reze.perf)`);
+    reze.server.print("  (usage: reze_perf [reset] — labels sampled via reze.perf)");
     reze.server.print("==========================================================");
   });
 

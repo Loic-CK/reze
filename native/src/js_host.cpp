@@ -2,6 +2,7 @@
 #include "quickjs.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -19,6 +20,8 @@ struct PerfEntry {
     uint64_t calls = 0;
     double totalMs = 0.0;
     double maxMs = 0.0;
+    double p95Ms = 0.0;
+    double p99Ms = 0.0;
 };
 
 struct ActiveSample {
@@ -57,6 +60,13 @@ double PerfNowMs();
 int PerfBegin(const std::string& label);
 double PerfEnd(int token);
 std::unordered_map<std::string, PerfEntry> PerfSnapshot();
+void PerfReset();
+std::string PerfReportJson();
+std::string BuildPerfReportJson(const char* tag);
+std::string BuildPerfSummaryJson(const char* tag);
+std::string BucketsJson();
+std::vector<std::string> BuildPerfEventLines();
+std::vector<std::string> BuildPerfProbeLines();
 
 bool ResolveSafeRelativePath(const std::string& relPath, std::filesystem::path& outFull);
 bool ResolveSafeWritePath(const std::string& relPath, std::filesystem::path& outFull);
@@ -135,6 +145,83 @@ std::unordered_map<std::string, std::unordered_map<std::string, std::string>> g_
 int g_nextPerfToken = 1;
 std::unordered_map<int, vm_internal::ActiveSample> g_activeSamples;
 std::unordered_map<std::string, vm_internal::PerfEntry> g_perfStats;
+
+// Zero-allocation ring buffer of timing samples for percentile computation.
+template <size_t N>
+struct SampleRing {
+    std::array<double, N> buf{};
+    size_t count = 0;
+    size_t idx = 0;
+    void push(double v) {
+        buf[idx] = v;
+        idx = (idx + 1) % N;
+        if (count < N) ++count;
+    }
+    void reset() { count = 0; idx = 0; }
+    double percentile(double p) const {
+        if (count == 0) return 0.0;
+        std::vector<double> sorted;
+        sorted.reserve(count);
+        for (size_t i = 0; i < count; ++i) sorted.push_back(buf[i]);
+        std::sort(sorted.begin(), sorted.end());
+        const size_t pos = static_cast<size_t>(std::min(static_cast<double>(count - 1), std::max(0.0, p * static_cast<double>(count - 1))));
+        return sorted[pos];
+    }
+};
+
+// Per-event dispatch stats (wall time of DispatchRaw per event name).
+struct EventPerfState {
+    uint64_t calls = 0;
+    double totalMs = 0.0;
+    double maxMs = 0.0;
+    size_t lastListeners = 0;
+    SampleRing<512> samples;
+};
+
+std::unordered_map<std::string, EventPerfState> g_eventPerf;
+
+// Rolling per-frame telemetry window (finalized one frame behind in BeginFrame).
+struct FramePerfState {
+    double windowStartSec = 0.0;
+    double prevFrameStartSec = 0.0;
+    bool hasPrevFrame = false;
+    uint64_t totalFrames = 0;
+    double totalWallMs = 0.0;
+    double totalJsMs = 0.0;
+    double totalStartFrameMs = 0.0;
+    double totalLasersMs = 0.0;
+    double maxWallMs = 0.0;
+    double maxJsMs = 0.0;
+    double maxStartFrameMs = 0.0;
+    double maxLasersMs = 0.0;
+    // Current (in-progress) frame accumulators
+    double curFrameJsMs = 0.0;
+    uint32_t curFrameJsCalls = 0;
+    double curStartFrameMs = 0.0;
+    double curLasersMs = 0.0;
+    // Spike buckets
+    uint64_t wallOver1_5ms = 0;
+    uint64_t wallOver2ms = 0;
+    uint64_t wallOver5ms = 0;
+    uint64_t wallOver10ms = 0;
+    uint64_t wallOver16_6ms = 0;
+    uint64_t jsOver0_25ms = 0;
+    uint64_t jsOver0_5ms = 0;
+    uint64_t jsOver1ms = 0;
+    uint64_t jsOver2ms = 0;
+    uint64_t jsOver5ms = 0;
+    uint64_t jsOver10ms = 0;
+    // Rolling per-frame samples
+    SampleRing<4096> wallSamples;
+    SampleRing<4096> jsSamples;
+    SampleRing<4096> startFrameSamples;
+    SampleRing<4096> lasersSamples;
+};
+
+FramePerfState g_framePerf;
+
+// `reze.perf.begin/end` probe samples (label -> ring)
+std::unordered_map<std::string, SampleRing<512>> g_perfSamples;
 
 double NowMonotonicSec() {
     using clock = std::chrono::steady_clock;
@@ -680,6 +767,10 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
     }
 
     JsDispatchGuard dispatchGuard;
+    // Nested `reze` events emitted inside JS are already covered by the
+    // outermost dispatch's wall time, so only the outermost dispatch adds to
+    // the current frame's JS accumulator (anti-double-counting).
+    const bool isOutermost = (g_inJsDispatch == 1);
     const double t0 = NowMonotonicSec();
     WatchdogGuard eventWd(kEventDispatchWatchdogSec);
     for (JSValue fn : fns) {
@@ -706,6 +797,16 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
     ++g_stats.eventsDispatched;
     if (elapsedMs > g_stats.peakEventMs) {
         g_stats.peakEventMs = elapsedMs;
+    }
+    auto& ev = g_eventPerf[eventName];
+    ++ev.calls;
+    ev.totalMs += elapsedMs;
+    if (elapsedMs > ev.maxMs) ev.maxMs = elapsedMs;
+    ev.lastListeners = fns.size();
+    ev.samples.push(elapsedMs);
+    if (isOutermost) {
+        g_framePerf.curFrameJsMs += elapsedMs;
+        ++g_framePerf.curFrameJsCalls;
     }
 }
 
@@ -985,12 +1086,242 @@ double PerfEnd(int token) {
     ++entry.calls;
     entry.totalMs += elapsed;
     if (elapsed > entry.maxMs) entry.maxMs = elapsed;
+    g_perfSamples[it->second.label].push(elapsed);
     g_activeSamples.erase(it);
     return elapsed;
 }
 
+std::unordered_map<std::string, PerfEntry> SnapshotWithPercentiles() {
+    auto snap = g_perfStats;
+    for (auto& [label, entry] : snap) {
+        auto it = g_perfSamples.find(label);
+        if (it != g_perfSamples.end()) {
+            entry.p95Ms = it->second.percentile(0.95);
+            entry.p99Ms = it->second.percentile(0.99);
+        }
+    }
+    return snap;
+}
+
 std::unordered_map<std::string, PerfEntry> PerfSnapshot() {
-    return g_perfStats;
+    return SnapshotWithPercentiles();
+}
+
+void PerfReset() {
+    g_framePerf = FramePerfState{};
+    g_framePerf.windowStartSec = NowMonotonicSec();
+    g_framePerf.hasPrevFrame = false;
+    g_eventPerf.clear();
+    g_perfStats.clear();
+    g_perfSamples.clear();
+    g_activeSamples.clear();
+    g_stats.peakEventMs = 0.0;
+}
+
+// ============================================================================
+// Perf Report JSON Builders
+// ============================================================================
+
+double PerfWindowSec() {
+    return std::max(0.0, NowMonotonicSec() - g_framePerf.windowStartSec);
+}
+
+// Compact JSON number: up to 4 decimals, trailing zeros trimmed, bare ints.
+std::string FmtNum(double v) {
+    if (!std::isfinite(v)) v = 0.0;
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "%.4f", v);
+    std::string s(buf);
+    if (s.find('.') != std::string::npos) {
+        while (!s.empty() && s.back() == '0') s.pop_back();
+        if (!s.empty() && s.back() == '.') s.pop_back();
+    }
+    if (s.empty() || s == "-0") s = "0";
+    return s;
+}
+
+std::string FmtU64(uint64_t v) {
+    return std::to_string(v);
+}
+
+std::string BucketsJson() {
+    std::string s = "{";
+    s += "\"wallOver1_5ms\":" + FmtU64(g_framePerf.wallOver1_5ms);
+    s += ",\"wallOver2ms\":" + FmtU64(g_framePerf.wallOver2ms);
+    s += ",\"wallOver5ms\":" + FmtU64(g_framePerf.wallOver5ms);
+    s += ",\"wallOver10ms\":" + FmtU64(g_framePerf.wallOver10ms);
+    s += ",\"wallOver16_6ms\":" + FmtU64(g_framePerf.wallOver16_6ms);
+    s += ",\"jsOver0_25ms\":" + FmtU64(g_framePerf.jsOver0_25ms);
+    s += ",\"jsOver0_5ms\":" + FmtU64(g_framePerf.jsOver0_5ms);
+    s += ",\"jsOver1ms\":" + FmtU64(g_framePerf.jsOver1ms);
+    s += ",\"jsOver2ms\":" + FmtU64(g_framePerf.jsOver2ms);
+    s += ",\"jsOver5ms\":" + FmtU64(g_framePerf.jsOver5ms);
+    s += ",\"jsOver10ms\":" + FmtU64(g_framePerf.jsOver10ms);
+    s += "}";
+    return s;
+}
+
+// `withBuckets=false` is used for the console SUMMARY marker so the whole
+// REZE_PERF_SUMMARY line stays <= 700 bytes (ReHLDS pfnServerPrint limit);
+// spike buckets get their own REZE_PERF_BUCKETS marker line and are always
+// present in the full report JSON returned by BuildPerfReportJson().
+std::string FramesJson(bool withBuckets) {
+    const uint64_t frames = g_framePerf.totalFrames;
+    const double framesD = static_cast<double>(frames);
+    const double wallAvg = frames > 0 ? g_framePerf.totalWallMs / framesD : 0.0;
+    const double jsAvg = frames > 0 ? g_framePerf.totalJsMs / framesD : 0.0;
+    const double sfAvg = frames > 0 ? g_framePerf.totalStartFrameMs / framesD : 0.0;
+    const double lzAvg = frames > 0 ? g_framePerf.totalLasersMs / framesD : 0.0;
+    const double avgFps = PerfWindowSec() > 0.0 ? framesD / PerfWindowSec() : 0.0;
+    const double jsSharePct = wallAvg > 0.0 ? (jsAvg / wallAvg) * 100.0 : 0.0;
+    std::string s = "{";
+    s += "\"count\":" + FmtU64(frames);
+    s += ",\"avgFps\":" + FmtNum(avgFps);
+    s += ",\"wallAvgMs\":" + FmtNum(wallAvg);
+    s += ",\"wallP50Ms\":" + FmtNum(g_framePerf.wallSamples.percentile(0.50));
+    s += ",\"wallP95Ms\":" + FmtNum(g_framePerf.wallSamples.percentile(0.95));
+    s += ",\"wallP99Ms\":" + FmtNum(g_framePerf.wallSamples.percentile(0.99));
+    s += ",\"wallMaxMs\":" + FmtNum(g_framePerf.maxWallMs);
+    s += ",\"jsAvgMs\":" + FmtNum(jsAvg);
+    s += ",\"jsP50Ms\":" + FmtNum(g_framePerf.jsSamples.percentile(0.50));
+    s += ",\"jsP95Ms\":" + FmtNum(g_framePerf.jsSamples.percentile(0.95));
+    s += ",\"jsP99Ms\":" + FmtNum(g_framePerf.jsSamples.percentile(0.99));
+    s += ",\"jsMaxMs\":" + FmtNum(g_framePerf.maxJsMs);
+    s += ",\"jsSharePct\":" + FmtNum(jsSharePct);
+    s += ",\"startFrameAvgMs\":" + FmtNum(sfAvg);
+    s += ",\"startFrameP99Ms\":" + FmtNum(g_framePerf.startFrameSamples.percentile(0.99));
+    s += ",\"lasersAvgMs\":" + FmtNum(lzAvg);
+    s += ",\"lasersP99Ms\":" + FmtNum(g_framePerf.lasersSamples.percentile(0.99));
+    s += ",\"lasersMaxMs\":" + FmtNum(g_framePerf.maxLasersMs);
+    if (withBuckets) {
+        s += ",\"buckets\":" + BucketsJson();
+    }
+    s += "}";
+    return s;
+}
+
+std::string MemoryJson() {
+    JSMemoryUsage mem{};
+    if (g_rt) JS_ComputeMemoryUsage(g_rt, &mem);
+    std::string s = "{";
+    s += "\"mallocBytes\":" + FmtNum(static_cast<double>(mem.malloc_size));
+    s += ",\"mallocCount\":" + FmtNum(static_cast<double>(mem.malloc_count));
+    s += ",\"usedBytes\":" + FmtNum(static_cast<double>(mem.memory_used_size));
+    s += ",\"objCount\":" + FmtNum(static_cast<double>(mem.obj_count));
+    s += ",\"strCount\":" + FmtNum(static_cast<double>(mem.str_count));
+    s += ",\"atomCount\":" + FmtNum(static_cast<double>(mem.atom_count));
+    s += "}";
+    return s;
+}
+
+std::string VmJson() {
+    const uint64_t activeTimers = g_active ? g_active->timers.size() : 0;
+    std::string s = "{";
+    s += "\"eventsDispatched\":" + FmtU64(g_stats.eventsDispatched);
+    s += ",\"exceptionsCaught\":" + FmtU64(g_stats.exceptionsCaught);
+    s += ",\"watchdogTrips\":" + FmtU64(g_stats.watchdogTrips);
+    s += ",\"activeTimers\":" + FmtU64(activeTimers);
+    s += ",\"reloadCount\":" + FmtU64(g_stats.reloadCount);
+    s += ",\"lastReloadMs\":" + FmtNum(g_stats.lastReloadMs);
+    s += ",\"peakEventMs\":" + FmtNum(g_stats.peakEventMs);
+    s += "}";
+    return s;
+}
+
+std::string EventElemJson(const std::string& name, const EventPerfState& e) {
+    const double avg = e.calls > 0 ? e.totalMs / static_cast<double>(e.calls) : 0.0;
+    std::string s = "{";
+    s += "\"name\":\"" + EscapeJsonKey(name) + "\"";
+    s += ",\"calls\":" + FmtU64(e.calls);
+    s += ",\"listeners\":" + FmtU64(e.lastListeners);
+    s += ",\"totalMs\":" + FmtNum(e.totalMs);
+    s += ",\"avgMs\":" + FmtNum(avg);
+    s += ",\"p50Ms\":" + FmtNum(e.samples.percentile(0.50));
+    s += ",\"p95Ms\":" + FmtNum(e.samples.percentile(0.95));
+    s += ",\"p99Ms\":" + FmtNum(e.samples.percentile(0.99));
+    s += ",\"maxMs\":" + FmtNum(e.maxMs);
+    s += "}";
+    return s;
+}
+
+std::string ProbeElemJson(const std::string& label, const PerfEntry& e) {
+    const double avg = e.calls > 0 ? e.totalMs / static_cast<double>(e.calls) : 0.0;
+    std::string s = "{";
+    s += "\"label\":\"" + EscapeJsonKey(label) + "\"";
+    s += ",\"calls\":" + FmtU64(e.calls);
+    s += ",\"totalMs\":" + FmtNum(e.totalMs);
+    s += ",\"avgMs\":" + FmtNum(avg);
+    s += ",\"p95Ms\":" + FmtNum(e.p95Ms);
+    s += ",\"p99Ms\":" + FmtNum(e.p99Ms);
+    s += ",\"maxMs\":" + FmtNum(e.maxMs);
+    s += "}";
+    return s;
+}
+
+std::vector<std::string> BuildPerfEventLines() {
+    std::vector<std::pair<std::string, EventPerfState>> rows(g_eventPerf.begin(), g_eventPerf.end());
+    std::sort(rows.begin(), rows.end(),
+              [](const auto& a, const auto& b) { return a.second.totalMs > b.second.totalMs; });
+    std::vector<std::string> lines;
+    lines.reserve(rows.size());
+    for (const auto& [name, e] : rows) {
+        lines.push_back(EventElemJson(name, e));
+    }
+    return lines;
+}
+
+std::vector<std::string> BuildPerfProbeLines() {
+    const auto snap = SnapshotWithPercentiles();
+    std::vector<std::pair<std::string, PerfEntry>> rows(snap.begin(), snap.end());
+    std::sort(rows.begin(), rows.end(),
+              [](const auto& a, const auto& b) { return a.second.totalMs > b.second.totalMs; });
+    std::vector<std::string> lines;
+    lines.reserve(rows.size());
+    for (const auto& [label, e] : rows) {
+        lines.push_back(ProbeElemJson(label, e));
+    }
+    return lines;
+}
+
+std::string BuildPerfSummaryJson(const char* tag) {
+    std::string safeTag = (tag && tag[0]) ? tag : "manual";
+    std::string s = "{";
+    s += "\"tag\":\"" + EscapeJsonKey(safeTag) + "\"";
+    s += ",\"windowSec\":" + FmtNum(PerfWindowSec());
+    s += ",\"frames\":" + FramesJson(false);
+    s += ",\"memory\":" + MemoryJson();
+    s += ",\"vm\":" + VmJson();
+    s += "}";
+    return s;
+}
+
+std::string BuildPerfReportJson(const char* tag) {
+    std::string safeTag = (tag && tag[0]) ? tag : "manual";
+    std::string s;
+    s.reserve(8192);
+    s += "{\"tag\":\"" + EscapeJsonKey(safeTag) + "\"";
+    s += ",\"windowSec\":" + FmtNum(PerfWindowSec());
+    s += ",\"frames\":" + FramesJson(true);
+    s += ",\"memory\":" + MemoryJson();
+    s += ",\"vm\":" + VmJson();
+    s += ",\"events\":[";
+    const auto eventLines = BuildPerfEventLines();
+    for (size_t i = 0; i < eventLines.size(); ++i) {
+        if (i > 0) s += ",";
+        s += eventLines[i];
+    }
+    s += "],\"probes\":[";
+    const auto probeLines = BuildPerfProbeLines();
+    for (size_t i = 0; i < probeLines.size(); ++i) {
+        if (i > 0) s += ",";
+        s += probeLines[i];
+    }
+    s += "]}";
+    return s;
+}
+
+std::string PerfReportJson() {
+    return BuildPerfReportJson(nullptr);
 }
 
 std::filesystem::path GetBaseCstrikePath() {
@@ -1105,6 +1436,9 @@ void Shutdown() {
 
     g_activeSamples.clear();
     g_perfStats.clear();
+    g_perfSamples.clear();
+    g_eventPerf.clear();
+    g_framePerf = FramePerfState{};
     g_hotState.clear();
     g_storageData.clear();
     g_storageLoaded = false;
@@ -1263,6 +1597,7 @@ void PumpFrame(double gameTime) {
         }
 
         JSContext* ctx = g_active->ctx;
+        const double timersT0 = NowMonotonicSec();
         for (uint32_t tid : dueIds) {
             if (!g_active || g_active->ctx != ctx) break; // reloaded mid-callback
 
@@ -1306,13 +1641,36 @@ void PumpFrame(double gameTime) {
                 }
             }
         }
+
+        // PumpFrame runs outside any DispatchRaw, so timer time is attributed
+        // directly to the current frame's JS accumulator — but only when at
+        // least one timer actually fired.
+        if (!dueIds.empty()) {
+            const double timersMs = (NowMonotonicSec() - timersT0) * 1000.0;
+            auto& ev = g_eventPerf["timer"];
+            ++ev.calls;
+            ev.totalMs += timersMs;
+            if (timersMs > ev.maxMs) ev.maxMs = timersMs;
+            ev.lastListeners = dueIds.size();
+            ev.samples.push(timersMs);
+            g_framePerf.curFrameJsMs += timersMs;
+        }
     }
 
     // 2. Drain any residual promise jobs
     if (g_active && g_active->ctx && JS_IsJobPending(g_rt)) {
         JsDispatchGuard dispatchGuard;
         WatchdogGuard wd(kCallbackWatchdogSec);
+        const double jobsT0 = NowMonotonicSec();
         DrainPendingJobs(g_active->ctx);
+        const double jobsMs = (NowMonotonicSec() - jobsT0) * 1000.0;
+        auto& ev = g_eventPerf["jobs"];
+        ++ev.calls;
+        ev.totalMs += jobsMs;
+        if (jobsMs > ev.maxMs) ev.maxMs = jobsMs;
+        ev.lastListeners = 0;
+        ev.samples.push(jobsMs);
+        g_framePerf.curFrameJsMs += jobsMs;
     }
 }
 
@@ -1327,6 +1685,145 @@ VmStats GetStats() {
     VmStats s = g_stats;
     s.activeTimers = g_active ? g_active->timers.size() : 0;
     return s;
+}
+
+void BeginFrame() {
+    const double nowSec = NowMonotonicSec();
+    if (g_framePerf.windowStartSec <= 0.0) {
+        g_framePerf.windowStartSec = nowSec;
+    }
+    if (g_framePerf.hasPrevFrame) {
+        // Finalize the previous HLDS server frame into the rolling window.
+        const double wallMs = (nowSec - g_framePerf.prevFrameStartSec) * 1000.0;
+        const double jsMs = g_framePerf.curFrameJsMs;
+        const double sfMs = g_framePerf.curStartFrameMs;
+        const double lzMs = g_framePerf.curLasersMs;
+        ++g_framePerf.totalFrames;
+        g_framePerf.totalWallMs += wallMs;
+        g_framePerf.totalJsMs += jsMs;
+        g_framePerf.totalStartFrameMs += sfMs;
+        g_framePerf.totalLasersMs += lzMs;
+        if (wallMs > g_framePerf.maxWallMs) g_framePerf.maxWallMs = wallMs;
+        if (jsMs > g_framePerf.maxJsMs) g_framePerf.maxJsMs = jsMs;
+        if (sfMs > g_framePerf.maxStartFrameMs) g_framePerf.maxStartFrameMs = sfMs;
+        if (lzMs > g_framePerf.maxLasersMs) g_framePerf.maxLasersMs = lzMs;
+        if (wallMs > 1.5) ++g_framePerf.wallOver1_5ms;
+        if (wallMs > 2.0) ++g_framePerf.wallOver2ms;
+        if (wallMs > 5.0) ++g_framePerf.wallOver5ms;
+        if (wallMs > 10.0) ++g_framePerf.wallOver10ms;
+        if (wallMs > 16.6) ++g_framePerf.wallOver16_6ms;
+        if (jsMs > 0.25) ++g_framePerf.jsOver0_25ms;
+        if (jsMs > 0.5) ++g_framePerf.jsOver0_5ms;
+        if (jsMs > 1.0) ++g_framePerf.jsOver1ms;
+        if (jsMs > 2.0) ++g_framePerf.jsOver2ms;
+        if (jsMs > 5.0) ++g_framePerf.jsOver5ms;
+        if (jsMs > 10.0) ++g_framePerf.jsOver10ms;
+        g_framePerf.wallSamples.push(wallMs);
+        g_framePerf.jsSamples.push(jsMs);
+        g_framePerf.startFrameSamples.push(sfMs);
+        g_framePerf.lasersSamples.push(lzMs);
+    }
+    g_framePerf.curFrameJsMs = 0.0;
+    g_framePerf.curFrameJsCalls = 0;
+    g_framePerf.curStartFrameMs = 0.0;
+    g_framePerf.curLasersMs = 0.0;
+    g_framePerf.prevFrameStartSec = nowSec;
+    g_framePerf.hasPrevFrame = true;
+}
+
+void EndStartFrame(double startFrameMs, double lasersMs) {
+    g_framePerf.curStartFrameMs = startFrameMs;
+    g_framePerf.curLasersMs = lasersMs;
+    if (startFrameMs > g_framePerf.maxStartFrameMs) g_framePerf.maxStartFrameMs = startFrameMs;
+    if (lasersMs > g_framePerf.maxLasersMs) g_framePerf.maxLasersMs = lasersMs;
+}
+
+void ResetPerf() {
+    vm_internal::PerfReset();
+}
+
+void DumpPerfReport(const char* tag) {
+    std::string safe;
+    if (tag) {
+        for (const char* p = tag; *p != '\0'; ++p) {
+            const unsigned char c = static_cast<unsigned char>(*p);
+            if (std::isalnum(c) || c == '_' || c == '-') {
+                safe.push_back(static_cast<char>(c));
+            }
+        }
+    }
+    if (safe.empty()) safe = "manual";
+
+    const uint64_t frames = g_framePerf.totalFrames;
+    const double framesD = static_cast<double>(frames);
+    const double windowSec = vm_internal::PerfWindowSec();
+    const double wallAvg = frames > 0 ? g_framePerf.totalWallMs / framesD : 0.0;
+    const double jsAvg = frames > 0 ? g_framePerf.totalJsMs / framesD : 0.0;
+    const double sfAvg = frames > 0 ? g_framePerf.totalStartFrameMs / framesD : 0.0;
+    const double lzAvg = frames > 0 ? g_framePerf.totalLasersMs / framesD : 0.0;
+    const double avgFps = windowSec > 0.0 ? framesD / windowSec : 0.0;
+    const double jsSharePct = wallAvg > 0.0 ? (jsAvg / wallAvg) * 100.0 : 0.0;
+
+    // Human-readable summary (each line <= 220 chars)
+    char buf[256];
+    std::snprintf(buf, sizeof(buf), "[ReZE PERF] tag=%s window=%.1fs frames=%llu avgFps=%.1f\n",
+                  safe.c_str(), windowSec, static_cast<unsigned long long>(frames), avgFps);
+    engine::ServerPrint(buf);
+    std::snprintf(buf, sizeof(buf),
+                  "[ReZE PERF] wall ms avg=%.3f p50=%.3f p95=%.3f p99=%.3f max=%.3f | js ms avg=%.3f p95=%.3f p99=%.3f max=%.3f (%.1f%%)\n",
+                  wallAvg, g_framePerf.wallSamples.percentile(0.50), g_framePerf.wallSamples.percentile(0.95),
+                  g_framePerf.wallSamples.percentile(0.99), g_framePerf.maxWallMs,
+                  jsAvg, g_framePerf.jsSamples.percentile(0.95), g_framePerf.jsSamples.percentile(0.99),
+                  g_framePerf.maxJsMs, jsSharePct);
+    engine::ServerPrint(buf);
+    std::snprintf(buf, sizeof(buf), "[ReZE PERF] startFrame ms avg=%.3f p99=%.3f | lasers ms avg=%.3f p99=%.3f max=%.3f\n",
+                  sfAvg, g_framePerf.startFrameSamples.percentile(0.99),
+                  lzAvg, g_framePerf.lasersSamples.percentile(0.99), g_framePerf.maxLasersMs);
+    engine::ServerPrint(buf);
+    std::snprintf(buf, sizeof(buf),
+                  "[ReZE PERF] spikes wall>1.5=%llu >2=%llu >5=%llu >10=%llu >16.6=%llu | js>0.25=%llu >0.5=%llu >1=%llu >2=%llu >5=%llu >10=%llu\n",
+                  static_cast<unsigned long long>(g_framePerf.wallOver1_5ms),
+                  static_cast<unsigned long long>(g_framePerf.wallOver2ms),
+                  static_cast<unsigned long long>(g_framePerf.wallOver5ms),
+                  static_cast<unsigned long long>(g_framePerf.wallOver10ms),
+                  static_cast<unsigned long long>(g_framePerf.wallOver16_6ms),
+                  static_cast<unsigned long long>(g_framePerf.jsOver0_25ms),
+                  static_cast<unsigned long long>(g_framePerf.jsOver0_5ms),
+                  static_cast<unsigned long long>(g_framePerf.jsOver1ms),
+                  static_cast<unsigned long long>(g_framePerf.jsOver2ms),
+                  static_cast<unsigned long long>(g_framePerf.jsOver5ms),
+                  static_cast<unsigned long long>(g_framePerf.jsOver10ms));
+    engine::ServerPrint(buf);
+    std::snprintf(buf, sizeof(buf),
+                  "[ReZE PERF] vm events=%llu exceptions=%llu watchdog=%llu timers=%zu reloads=%u lastReload=%.2fms peak=%.3fms\n",
+                  static_cast<unsigned long long>(g_stats.eventsDispatched),
+                  static_cast<unsigned long long>(g_stats.exceptionsCaught),
+                  static_cast<unsigned long long>(g_stats.watchdogTrips),
+                  g_active ? g_active->timers.size() : 0,
+                  g_stats.reloadCount, g_stats.lastReloadMs, g_stats.peakEventMs);
+    engine::ServerPrint(buf);
+    {
+        JSMemoryUsage mem{};
+        if (g_rt) JS_ComputeMemoryUsage(g_rt, &mem);
+        std::snprintf(buf, sizeof(buf),
+                      "[ReZE PERF] mem malloc=%lldB (%lld allocs) used=%lldB objs=%lld strs=%lld atoms=%lld\n",
+                      static_cast<long long>(mem.malloc_size), static_cast<long long>(mem.malloc_count),
+                      static_cast<long long>(mem.memory_used_size), static_cast<long long>(mem.obj_count),
+                      static_cast<long long>(mem.str_count), static_cast<long long>(mem.atom_count));
+        engine::ServerPrint(buf);
+    }
+
+    // Chunked single-line JSON markers (each line <= 700 bytes)
+    engine::ServerPrint(("REZE_PERF_BEGIN:" + safe + "\n").c_str());
+    engine::ServerPrint(("REZE_PERF_SUMMARY:" + vm_internal::BuildPerfSummaryJson(safe.c_str()) + "\n").c_str());
+    engine::ServerPrint(("REZE_PERF_BUCKETS:" + vm_internal::BucketsJson() + "\n").c_str());
+    for (const auto& line : vm_internal::BuildPerfEventLines()) {
+        engine::ServerPrint(("REZE_PERF_EVENT:" + line + "\n").c_str());
+    }
+    for (const auto& line : vm_internal::BuildPerfProbeLines()) {
+        engine::ServerPrint(("REZE_PERF_PROBE:" + line + "\n").c_str());
+    }
+    engine::ServerPrint(("REZE_PERF_END:" + safe + "\n").c_str());
 }
 
 } // namespace vm

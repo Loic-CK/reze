@@ -1287,125 +1287,130 @@ export function openRpgMotd(playerId) {
 // Polls the bridge directory for `req_<id>.json` files from the web UI,
 // executes the action against the live session, and writes `res_<id>.json`.
 export function pollWebBridge() {
-  const nowMs = Date.now();
-  if (nowMs - lastSessionSweepMs > 5000) {
-    lastSessionSweepMs = nowMs;
-    expireStaleWebSessions();
-  }
-
-  let entries = [];
+  const tok = reze.perf.begin("rpg.pollWebBridge");
   try {
-    entries = reze.server.listDir(BRIDGE_DIR) || [];
-  } catch (_err) {
-    entries = [];
-  }
+    const nowMs = Date.now();
+    if (nowMs - lastSessionSweepMs > 5000) {
+      lastSessionSweepMs = nowMs;
+      expireStaleWebSessions();
+    }
 
-  const reqRe = /^req_([a-zA-Z0-9_-]{8,48})\.json$/;
-  for (const entry of entries) {
-    const m = reqRe.exec(entry);
-    if (!m) continue;
-    const reqId = m[1];
-    const reqPath = `${BRIDGE_DIR}/${entry}`;
-    let raw = null;
+    let entries = [];
     try {
-      raw = reze.server.readFile(reqPath);
+      entries = reze.server.listDir(BRIDGE_DIR) || [];
     } catch (_err) {
-      raw = null;
-    }
-    reze.server.deleteFile(reqPath); // consume the request immediately
-    if (raw == null) continue;
-
-    let req = null;
-    try {
-      req = JSON.parse(raw);
-    } catch (_err) {
-      req = null;
-    }
-    const resPath = `${BRIDGE_DIR}/res_${reqId}.json`;
-    if (!req || typeof req !== "object") {
-      reze.server.writeFileAtomic(resPath, JSON.stringify({ ok: false, reason: "bad_request", snapshot: null }), false);
-      continue;
+      entries = [];
     }
 
-    const nowSec = Math.floor(Date.now() / 1000);
-    const sess = webSessions.get(String(req.token || ""));
-    const slot = sess ? reze.players.byId(sess.playerId) : null;
-    if (!sess || sess.expiresAt <= nowSec || !slot || !slot.connected) {
-      reze.server.writeFileAtomic(
-        resPath,
-        JSON.stringify({ ok: false, reason: "invalid_or_expired_session", snapshot: null }),
-        false
-      );
-      continue;
-    }
+    const reqRe = /^req_([a-zA-Z0-9_-]{8,48})\.json$/;
+    for (const entry of entries) {
+      const m = reqRe.exec(entry);
+      if (!m) continue;
+      const reqId = m[1];
+      const reqPath = `${BRIDGE_DIR}/${entry}`;
+      let raw = null;
+      try {
+        raw = reze.server.readFile(reqPath);
+      } catch (_err) {
+        raw = null;
+      }
+      reze.server.deleteFile(reqPath); // consume the request immediately
+      if (raw == null) continue;
 
-    const action = String(req.action || "");
-    const treeKey = String(req.treeKey || "human");
-    const nodeId = String(req.nodeId || "");
-    try {
-      let res = { ok: false, reason: "unknown_action" };
-      switch (action) {
-        case "allocate":
-        case "refund":
-        case "respec": {
-          // account-swap guard: the session must still point at the profile bound
-          // to this slot, otherwise a swapped account could write to the wrong profile
-          const curProf = profiles.getProfile(sess.playerId);
-          if (!curProf || (sess.profileId && curProf.profileId !== sess.profileId)) {
-            res = { ok: false, reason: "profile_mismatch" };
-            break;
-          }
-          if (action === "allocate") res = allocateNode(sess.playerId, treeKey, nodeId);
-          else if (action === "refund") res = refundNode(sess.playerId, treeKey, nodeId);
-          else res = respecTree(sess.playerId, treeKey);
-          break;
-        }
-        case "register": {
-          const pl = reze.players.byId(sess.playerId);
-          if (pl && pl.connected && !pl.bot && typeof profiles.registerAccount === "function") {
-            res = profiles.registerAccount(sess.playerId, req.username, req.password);
-          } else if (sess.profileId && typeof profiles.registerProfileAccount === "function") {
-            // bot / synthetic test slot: register directly on the bound profile
-            res = profiles.registerProfileAccount(sess.profileId, req.username, req.password);
-          }
-          break;
-        }
-        case "login": {
-          const pl = reze.players.byId(sess.playerId);
-          if (pl && pl.connected && !pl.bot && typeof profiles.loginAccount === "function") {
-            res = profiles.loginAccount(sess.playerId, req.username, req.password);
-            if (res && res.ok && res.profile && res.profile.profileId) sess.profileId = res.profile.profileId;
-          } else if (typeof profiles.verifyAccountLogin === "function") {
-            const v = profiles.verifyAccountLogin(req.username, req.password);
-            res = v && v.ok ? { ok: true, reason: "logged in" } : { ok: false, reason: (v && v.reason) || "login_failed" };
-            if (v && v.ok && v.profile && v.profile.profileId) sess.profileId = v.profile.profileId;
-          }
-          break;
-        }
-        case "refresh":
-          res = { ok: true, reason: "refreshed" };
-          break;
-        default:
-          res = { ok: false, reason: "unknown_action" };
-          break;
+      let req = null;
+      try {
+        req = JSON.parse(raw);
+      } catch (_err) {
+        req = null;
+      }
+      const resPath = `${BRIDGE_DIR}/res_${reqId}.json`;
+      if (!req || typeof req !== "object") {
+        reze.server.writeFileAtomic(resPath, JSON.stringify({ ok: false, reason: "bad_request", snapshot: null }), false);
+        continue;
       }
 
-      sess.expiresAt = nowSec + SESSION_TTL_SEC;
-      const snap = buildWebSnapshot(sess.playerId);
-      writeSessionFile(sess, snap);
-      reze.server.writeFileAtomic(
-        resPath,
-        JSON.stringify({ ok: Boolean(res && res.ok), reason: (res && res.reason) || "", snapshot: snap }),
-        false
-      );
-    } catch (err) {
-      reze.server.error(`[ReZE RPG] web bridge error (${reqId}): ${err}`);
-      reze.server.writeFileAtomic(
-        resPath,
-        JSON.stringify({ ok: false, reason: "internal_error", snapshot: null }),
-        false
-      );
+      const nowSec = Math.floor(Date.now() / 1000);
+      const sess = webSessions.get(String(req.token || ""));
+      const slot = sess ? reze.players.byId(sess.playerId) : null;
+      if (!sess || sess.expiresAt <= nowSec || !slot || !slot.connected) {
+        reze.server.writeFileAtomic(
+          resPath,
+          JSON.stringify({ ok: false, reason: "invalid_or_expired_session", snapshot: null }),
+          false
+        );
+        continue;
+      }
+
+      const action = String(req.action || "");
+      const treeKey = String(req.treeKey || "human");
+      const nodeId = String(req.nodeId || "");
+      try {
+        let res = { ok: false, reason: "unknown_action" };
+        switch (action) {
+          case "allocate":
+          case "refund":
+          case "respec": {
+            // account-swap guard: the session must still point at the profile bound
+            // to this slot, otherwise a swapped account could write to the wrong profile
+            const curProf = profiles.getProfile(sess.playerId);
+            if (!curProf || (sess.profileId && curProf.profileId !== sess.profileId)) {
+              res = { ok: false, reason: "profile_mismatch" };
+              break;
+            }
+            if (action === "allocate") res = allocateNode(sess.playerId, treeKey, nodeId);
+            else if (action === "refund") res = refundNode(sess.playerId, treeKey, nodeId);
+            else res = respecTree(sess.playerId, treeKey);
+            break;
+          }
+          case "register": {
+            const pl = reze.players.byId(sess.playerId);
+            if (pl && pl.connected && !pl.bot && typeof profiles.registerAccount === "function") {
+              res = profiles.registerAccount(sess.playerId, req.username, req.password);
+            } else if (sess.profileId && typeof profiles.registerProfileAccount === "function") {
+              // bot / synthetic test slot: register directly on the bound profile
+              res = profiles.registerProfileAccount(sess.profileId, req.username, req.password);
+            }
+            break;
+          }
+          case "login": {
+            const pl = reze.players.byId(sess.playerId);
+            if (pl && pl.connected && !pl.bot && typeof profiles.loginAccount === "function") {
+              res = profiles.loginAccount(sess.playerId, req.username, req.password);
+              if (res && res.ok && res.profile && res.profile.profileId) sess.profileId = res.profile.profileId;
+            } else if (typeof profiles.verifyAccountLogin === "function") {
+              const v = profiles.verifyAccountLogin(req.username, req.password);
+              res = v && v.ok ? { ok: true, reason: "logged in" } : { ok: false, reason: (v && v.reason) || "login_failed" };
+              if (v && v.ok && v.profile && v.profile.profileId) sess.profileId = v.profile.profileId;
+            }
+            break;
+          }
+          case "refresh":
+            res = { ok: true, reason: "refreshed" };
+            break;
+          default:
+            res = { ok: false, reason: "unknown_action" };
+            break;
+        }
+
+        sess.expiresAt = nowSec + SESSION_TTL_SEC;
+        const snap = buildWebSnapshot(sess.playerId);
+        writeSessionFile(sess, snap);
+        reze.server.writeFileAtomic(
+          resPath,
+          JSON.stringify({ ok: Boolean(res && res.ok), reason: (res && res.reason) || "", snapshot: snap }),
+          false
+        );
+      } catch (err) {
+        reze.server.error(`[ReZE RPG] web bridge error (${reqId}): ${err}`);
+        reze.server.writeFileAtomic(
+          resPath,
+          JSON.stringify({ ok: false, reason: "internal_error", snapshot: null }),
+          false
+        );
+      }
     }
+  } finally {
+    reze.perf.end(tok);
   }
 }
 
@@ -1642,16 +1647,21 @@ export function initRpg() {
 
   // unholy_regen: 1 Hz heal for zombies out of combat for >= 4.0s
   core.on("tick_1hz", () => {
-    const now = reze.server.gameTime;
-    for (const p of reze.players.alive()) {
-      if (!core.isZombie(p.id)) continue;
-      const profile = profiles.getProfile(p.id);
-      if (!profile) continue;
-      const { stats, perks } = combinedBonuses(profile);
-      const regen = num(stats.regen_hps, 0);
-      if (!perks.has("unholy_regen") || regen <= 0) continue;
-      if (now - num(lastDamageTakenAt.get(p.id), -1000) < 4.0) continue;
-      p.health = Math.min(p.maxHealth, p.health + regen);
+    const tok = reze.perf.begin("rpg.tick_1hz");
+    try {
+      const now = reze.server.gameTime;
+      for (const p of reze.players.alive()) {
+        if (!core.isZombie(p.id)) continue;
+        const profile = profiles.getProfile(p.id);
+        if (!profile) continue;
+        const { stats, perks } = combinedBonuses(profile);
+        const regen = num(stats.regen_hps, 0);
+        if (!perks.has("unholy_regen") || regen <= 0) continue;
+        if (now - num(lastDamageTakenAt.get(p.id), -1000) < 4.0) continue;
+        p.health = Math.min(p.maxHealth, p.health + regen);
+      }
+    } finally {
+      reze.perf.end(tok);
     }
   });
 

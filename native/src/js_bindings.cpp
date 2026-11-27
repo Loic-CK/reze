@@ -28,6 +28,8 @@ struct PerfEntry {
     uint64_t calls = 0;
     double totalMs = 0.0;
     double maxMs = 0.0;
+    double p95Ms = 0.0;
+    double p99Ms = 0.0;
 };
 
 // Provided by js_host.cpp
@@ -53,6 +55,8 @@ double PerfNowMs();
 int PerfBegin(const std::string& label);
 double PerfEnd(int token);
 std::unordered_map<std::string, PerfEntry> PerfSnapshot();
+void PerfReset();
+std::string PerfReportJson();
 
 bool ResolveSafeRelativePath(const std::string& relPath, std::filesystem::path& outFull);
 bool ResolveSafeWritePath(const std::string& relPath, std::filesystem::path& outFull);
@@ -2385,10 +2389,29 @@ JSValue Perf_snapshot(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValue
         JSValue item = JS_NewObject(ctx);
         JS_SetPropertyStr(ctx, item, "calls", JS_NewFloat64(ctx, static_cast<double>(e.calls)));
         JS_SetPropertyStr(ctx, item, "avgMs", JS_NewFloat64(ctx, e.calls > 0 ? (e.totalMs / static_cast<double>(e.calls)) : 0.0));
+        JS_SetPropertyStr(ctx, item, "totalMs", JS_NewFloat64(ctx, e.totalMs));
+        JS_SetPropertyStr(ctx, item, "p95Ms", JS_NewFloat64(ctx, e.p95Ms));
+        JS_SetPropertyStr(ctx, item, "p99Ms", JS_NewFloat64(ctx, e.p99Ms));
         JS_SetPropertyStr(ctx, item, "maxMs", JS_NewFloat64(ctx, e.maxMs));
         JS_SetPropertyStr(ctx, obj, label.c_str(), item);
     }
     return obj;
+}
+
+JSValue Perf_reset(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    (void)ctx;
+    PerfReset();
+    return JS_UNDEFINED;
+}
+
+JSValue Perf_report(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    const std::string json = PerfReportJson();
+    JSValue val = JS_ParseJSON(ctx, json.c_str(), json.size(), "<reze.perf.report>");
+    if (JS_IsException(val)) {
+        ClearPendingException(ctx);
+        return JS_NULL;
+    }
+    return val;
 }
 
 JSValue Vec_add(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
@@ -2699,6 +2722,8 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, perfObj, "begin", Perf_begin, 1);
     SetMethod(ctx, perfObj, "end", Perf_end, 1);
     SetMethod(ctx, perfObj, "snapshot", Perf_snapshot, 0);
+    SetMethod(ctx, perfObj, "reset", Perf_reset, 0);
+    SetMethod(ctx, perfObj, "report", Perf_report, 0);
     SetMethod(ctx, perfObj, "vmStats", Server_vmStats, 0);
     JS_SetModuleExport(ctx, m, "perf", perfObj);
 

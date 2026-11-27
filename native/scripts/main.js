@@ -38,6 +38,7 @@ import * as escalation from "./addons/escalation.js";
 import * as radarPings from "./addons/radar_pings.js";
 import { registerNativeSelfTest } from "./tests/native_selftest.js";
 import { initStandaloneSelfTest } from "./tests/standalone_selftest.js";
+import { initStressDriver } from "./tests/stress_driver.js";
 
 const HIDE_NEARBY_RADIUS = 256;
 
@@ -474,6 +475,7 @@ if (runtimeMode.standalone) {
   escalation.initEscalation();
   radarPings.initRadarPings();
   initStandaloneSelfTest();
+  initStressDriver();
 }
 
 logStartupSummary(

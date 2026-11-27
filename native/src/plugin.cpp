@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -307,6 +308,21 @@ void SrvCmd_NativeStatus() {
     reze::engine::ServerPrint(buf);
 }
 
+void SrvCmd_PerfDump() {
+    const int argc = g_engfuncs.pfnCmd_Argc ? g_engfuncs.pfnCmd_Argc() : 0;
+    std::string tag;
+    if (argc >= 2) {
+        const char* a = g_engfuncs.pfnCmd_Argv(1);
+        if (a && a[0]) tag = a;
+    }
+    reze::vm::DumpPerfReport(tag.empty() ? nullptr : tag.c_str());
+}
+
+void SrvCmd_PerfReset() {
+    reze::vm::ResetPerf();
+    reze::engine::ServerPrint("[ReZE Native] Perf profiler state reset.\n");
+}
+
 // ============================================================================
 // Metamod-R DLL Callbacks
 // ============================================================================
@@ -355,9 +371,15 @@ void MM_StartFrame() {
         RETURN_META(MRES_IGNORED);
     }
 
+    reze::vm::BeginFrame();
+    const auto tStart = std::chrono::steady_clock::now();
+
     const double now = static_cast<double>(gpGlobals->time);
     reze::vm::PumpFrame(now);
+
+    const auto lasersT0 = std::chrono::steady_clock::now();
     reze::lasers::Tick(now);
+    const double lasersMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lasersT0).count();
 
     if (now < g_LastTick10Hz) {
         g_LastTick10Hz = now;
@@ -374,6 +396,9 @@ void MM_StartFrame() {
             reze::events::OnFrameTick1Hz(now);
         }
     }
+
+    const double startFrameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tStart).count();
+    reze::vm::EndStartFrame(startFrameMs, lasersMs);
 
     RETURN_META(MRES_IGNORED);
 }
@@ -742,7 +767,8 @@ void RegisterServerCommand(const char* cmdName) {
     if (!cmdName || !cmdName[0] || !g_engfuncs.pfnAddServerCommand) return;
 
     std::string key(cmdName);
-    if (key == "reze_js_reload" || key == "reze_scripts_reload" || key == "reze_native_status") {
+    if (key == "reze_js_reload" || key == "reze_scripts_reload" || key == "reze_native_status" ||
+        key == "reze_js_perf_dump" || key == "reze_js_perf_reset") {
         // Already bound directly to native trampolines that delegate to JS
         return;
     }
@@ -871,6 +897,8 @@ int Meta_Attach(PLUG_LOADTIME now, META_FUNCTIONS* pFunctionTable,
         g_engfuncs.pfnAddServerCommand(const_cast<char*>("reze_js_reload"), &SrvCmd_Reload);
         g_engfuncs.pfnAddServerCommand(const_cast<char*>("reze_scripts_reload"), &SrvCmd_Reload);
         g_engfuncs.pfnAddServerCommand(const_cast<char*>("reze_native_status"), &SrvCmd_NativeStatus);
+        g_engfuncs.pfnAddServerCommand(const_cast<char*>("reze_js_perf_dump"), &SrvCmd_PerfDump);
+        g_engfuncs.pfnAddServerCommand(const_cast<char*>("reze_js_perf_reset"), &SrvCmd_PerfReset);
     }
 
     char buf[192];

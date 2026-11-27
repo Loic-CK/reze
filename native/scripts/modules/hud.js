@@ -90,6 +90,10 @@ function stripQuotes(s) {
   return t;
 }
 
+// Stress-driver flag: when true, connected bots are treated as HUD recipients
+// (default-ON) so the full HUD formatting path is exercised for them too.
+const simHumanBots = () => reze.state.get("reze.stress.simulateHumanBots") === true;
+
 function loadHudConfig() {
   hudEnabled = Boolean(cfg.get("hud.enabled", true));
   refreshHz = clamp(Math.round(Number(cfg.get("hud.refresh_hz", 2)) || 2), 1, 2);
@@ -223,10 +227,12 @@ function getSafePlayerName(id) {
 // 10Hz Bhop Speedometer & Consolidated 2Hz/1Hz Status/Defend/Boss Renderer
 // ============================================================================
 
-function renderSpeedometers(humans) {
+function renderSpeedometers(humans, sim = false) {
   for (let i = 0; i < humans.length; i++) {
     const p = humans[i];
-    if (!playerHudOn[p.id] || !playerSpeedometer[p.id]) continue;
+    // Simulated human bots default to HUD ON when the stress driver is active
+    const hudOn = playerHudOn[p.id] || (sim && Boolean(p.bot));
+    if (!hudOn || !playerSpeedometer[p.id]) continue;
 
     let target = p;
     if (!p.alive) {
@@ -271,7 +277,7 @@ function renderSpeedometers(humans) {
   }
 }
 
-function renderAllHuds(humans) {
+function renderAllHuds(humans, sim = false) {
   const holdTime = refreshHz >= 2 ? 0.65 : 1.15;
 
   // Fetch round-wide data ONCE per tick (O(1) per player)
@@ -359,7 +365,9 @@ function renderAllHuds(humans) {
   for (let i = 0; i < humans.length; i++) {
     const p = humans[i];
     const id = p.id;
-    if (!playerHudOn[id]) continue;
+    // Simulated human bots default to HUD ON when the stress driver is active
+    const hudOn = playerHudOn[id] || (sim && Boolean(p.bot));
+    if (!hudOn) continue;
 
     // Shared Defend Timer bar
     if (defending) {
@@ -911,18 +919,24 @@ export function initHud() {
 
   // Master 10Hz HUD tick (drives 10Hz speedometer + strided 2Hz/1Hz main HUD)
   reze.on("tick_10hz", () => {
-    if (!hudEnabled) return;
+    const tok = reze.perf.begin("hud.tick_10hz");
+    try {
+      if (!hudEnabled) return;
 
-    const humans = reze.players.all().filter((p) => p.connected && !p.bot && !p.hltv);
-    if (humans.length === 0) return;
+      const sim = simHumanBots();
+      const humans = reze.players.all().filter((p) => p.connected && !p.hltv && (!p.bot || sim));
+      if (humans.length === 0) return;
 
-    renderSpeedometers(humans);
+      renderSpeedometers(humans, sim);
 
-    tick10HzCounter++;
-    const stride = refreshHz >= 2 ? 5 : 10;
-    if (tick10HzCounter < stride) return;
-    tick10HzCounter = 0;
+      tick10HzCounter++;
+      const stride = refreshHz >= 2 ? 5 : 10;
+      if (tick10HzCounter < stride) return;
+      tick10HzCounter = 0;
 
-    renderAllHuds(humans);
+      renderAllHuds(humans, sim);
+    } finally {
+      reze.perf.end(tok);
+    }
   });
 }

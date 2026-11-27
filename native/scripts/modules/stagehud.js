@@ -161,8 +161,11 @@ export function getStageHudState() {
 // each player's /hud toggle (hud.js isHudEnabled) so toggled-off players get
 // no stage line, defend bar, or banner.
 function broadcastDhudFiltered(params, text) {
+  // Stress-driver flag: when true, connected bots are included as DHUD
+  // recipients (treated as HUD-enabled) so their render path is exercised.
+  const sim = reze.state.get("reze.stress.simulateHumanBots") === true;
   for (const p of reze.players.all()) {
-    if (p && p.connected && !p.bot && !p.hltv && isHudEnabled(p.id)) {
+    if (p && p.connected && !p.hltv && (!p.bot || sim) && (isHudEnabled(p.id) || (sim && p.bot))) {
       p.dhud(params, text);
     }
   }
@@ -254,6 +257,11 @@ export function initStageHud() {
   });
 
   reze.on("tick_1hz", () => {
-    renderTick();
+    const tok = reze.perf.begin("stagehud.tick_1hz");
+    try {
+      renderTick();
+    } finally {
+      reze.perf.end(tok);
+    }
   });
 }

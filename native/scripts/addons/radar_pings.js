@@ -160,11 +160,14 @@ function canBombPickup() {
   return Boolean(reze.radar && typeof reze.radar.bombPickup === "function");
 }
 
-// Connected, non-bot, non-HLTV players (optionally restricted to a logical team)
+// Connected, non-HLTV players (optionally restricted to a logical team).
+// Stress-driver flag: when `simulateHumanBots` is on, bots are included too.
 function radarRecipients(teamFilter) {
+  const sim = reze.state.get("reze.stress.simulateHumanBots") === true;
   const out = [];
   for (const p of reze.players.all()) {
-    if (!p.connected || p.bot || p.hltv) continue;
+    if (!p.connected || p.hltv) continue;
+    if (!sim && p.bot) continue;
     if (teamFilter === core.Team.HUMAN && !core.isHuman(p.id)) continue;
     if (teamFilter === core.Team.ZOMBIE && !core.isZombie(p.id)) continue;
     if (!isPlayerRadarEnabled(p.id)) continue;
@@ -653,35 +656,40 @@ export function initRadarPings() {
 
   // Consolidated 1Hz radar tick
   core.on("tick_1hz", (ev) => {
-    const now = ev && Number.isFinite(ev.gameTime) ? ev.gameTime : reze.server.gameTime;
-    tickParity += 1;
+    const tok = reze.perf.begin("radar.tick_1hz");
+    try {
+      const now = ev && Number.isFinite(ev.gameTime) ? ev.gameTime : reze.server.gameTime;
+      tickParity += 1;
 
-    // Refresh / prune tactical ping visuals
-    pruneExpiredPings(now);
-    for (const ping of activePings) {
-      refreshPingFx(ping);
-    }
+      // Refresh / prune tactical ping visuals
+      pruneExpiredPings(now);
+      for (const ping of activePings) {
+        refreshPingFx(ping);
+      }
 
-    if (!isEnabled()) {
-      laserAlertActive = false;
-      return;
-    }
-
-    // BSP objective radar (CT slot 1) — every 1Hz tick
-    if (Boolean(cfg.get("radar_pings.objective_radar", true))) {
-      sendObjectiveRadar();
-    }
-
-    // Every 2nd 1Hz tick: laser/boss alert (slot 10) + zombie blood-scent radar
-    if (tickParity % 2 === 0) {
-      if (Boolean(cfg.get("radar_pings.alert_radar", true))) {
-        sendAlertRadar();
-      } else {
+      if (!isEnabled()) {
         laserAlertActive = false;
+        return;
       }
-      if (core.getState() === core.State.ACTIVE && Boolean(cfg.get("radar_pings.blood_scent", true))) {
-        sendBloodScentRadar();
+
+      // BSP objective radar (CT slot 1) — every 1Hz tick
+      if (Boolean(cfg.get("radar_pings.objective_radar", true))) {
+        sendObjectiveRadar();
       }
+
+      // Every 2nd 1Hz tick: laser/boss alert (slot 10) + zombie blood-scent radar
+      if (tickParity % 2 === 0) {
+        if (Boolean(cfg.get("radar_pings.alert_radar", true))) {
+          sendAlertRadar();
+        } else {
+          laserAlertActive = false;
+        }
+        if (core.getState() === core.State.ACTIVE && Boolean(cfg.get("radar_pings.blood_scent", true))) {
+          sendBloodScentRadar();
+        }
+      }
+    } finally {
+      reze.perf.end(tok);
     }
   });
 

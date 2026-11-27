@@ -908,7 +908,11 @@ declare module "reze" {
     nowMs(): number;
     begin(label: string): number;
     end(token: number): number;
-    snapshot(): Record<string, { calls: number; avgMs: number; maxMs: number }>;
+    snapshot(): Record<string, { calls: number; avgMs: number; totalMs: number; p95Ms: number; p99Ms: number; maxMs: number }>;
+    /** Clears all native profiler state (frame window, per-event stats, `begin/end` probe samples). */
+    reset(): void;
+    /** Full native perf report (`tag`/`windowSec`/`frames`/`memory`/`vm`/`events`/`probes`) parsed from JSON. */
+    report(): Record<string, unknown>;
     /** Same VM diagnostics snapshot as `server.vmStats()`. */
     vmStats(): VmStats;
   };
