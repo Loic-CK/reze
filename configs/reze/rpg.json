@@ -15,7 +15,7 @@
   "identity": {
     "allow_lan_name_fallback": true,
     "auto_login_setinfo_key": "_reze_tok",
-    "min_password_len": 4
+    "min_password_len": 6
   },
   "caps": {
     "human_speed_max": 18,
@@ -27,7 +27,13 @@
     "zombie_hp_max": 0.3,
     "zombie_kb_resist_max": 0.25,
     "zombie_dmg_resist_max": 0.2,
-    "zombie_gravity_min": -0.15
+    "zombie_gravity_min": -0.15,
+    "ap_mult_max": 0.5,
+    "xp_mult_max": 0.5,
+    "boss_dmg_max": 0.5,
+    "materia_cd_red_max": 0.45,
+    "zombie_regen_max": 250,
+    "zombie_armor_shred_max": 1.0
   },
   "feats": [
     {

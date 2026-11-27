@@ -162,8 +162,10 @@ function allowLanNameFallback() {
 }
 
 function minPasswordLen() {
-  const v = Math.floor(Number(cfg.get("rpg.identity.min_password_len", 4)));
-  return Number.isFinite(v) && v >= 1 ? v : 4;
+  // Hard floor of 6: even a misconfigured (or invalid/NaN) value can never
+  // weaken password requirements below 6 characters.
+  const v = Math.floor(Number(cfg.get("rpg.identity.min_password_len", 6)));
+  return Number.isFinite(v) ? Math.max(6, v) : 6;
 }
 
 function econVaultName() {

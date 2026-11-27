@@ -186,6 +186,11 @@ class FastDLServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         # Cap concurrent /api/rpg/action bridge round-trips (M11).
         self.action_semaphore = threading.BoundedSemaphore(16)
         self._last_web_base_url = None
+        # A bind host containing ":" is an IPv6 literal (e.g. "::" or "::1"),
+        # so the listening socket must be created with AF_INET6.
+        bind_host = str(server_address[0] or "")
+        if ":" in bind_host:
+            self.address_family = socket.AF_INET6
         super().__init__(server_address, handler_class)
         self.refresh_web_base_url()
 

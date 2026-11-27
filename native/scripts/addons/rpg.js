@@ -433,7 +433,9 @@ export function canAllocateNode(profile, treeKey, nodeId) {
   const level = num(profile.economy.level, 1);
   if (level < num(node.reqLevel, 1)) return { ok: false, reason: "level_too_low" };
   if (node.reqFeat && !isFeatSatisfied(profile, node.reqFeat)) return { ok: false, reason: "feat_required" };
-  const hasAllocatedNeighbor = (node.edges || []).some((e) => allocated.includes(e));
+  // Adjacency must point at a KNOWN node that is actually allocated — a
+  // stale/pruned edge ID in a saved profile must not satisfy the check.
+  const hasAllocatedNeighbor = (node.edges || []).some((e) => tree.byId.has(e) && allocated.includes(e));
   if (!hasAllocatedNeighbor) return { ok: false, reason: "not_adjacent" };
   return { ok: true, reason: "" };
 }
@@ -448,8 +450,10 @@ export function canRefundNode(profile, treeKey, nodeId) {
   const allocated = profile.rpg[allocKeyFor(key)];
   if (!allocated.includes(nodeId)) return { ok: false, reason: "not_allocated" };
   if (node.kind === "hub" || nodeId === tree.hubId) return { ok: false, reason: "hub_locked" };
-  // BFS from the hub over the remaining allocated nodes: everything must stay reachable
-  const remaining = new Set(allocated.filter((id) => id !== nodeId));
+  // BFS from the hub over the remaining allocated nodes: everything must stay
+  // reachable. Stale/pruned node IDs from a saved profile are dropped so they
+  // can never brick refunding valid nodes.
+  const remaining = new Set(allocated.filter((id) => id !== nodeId && tree.byId.has(id)));
   const visited = new Set([tree.hubId]);
   const queue = [tree.hubId];
   while (queue.length > 0) {
@@ -528,6 +532,10 @@ export function computeTreeBonuses(profile, treeKey) {
     if ("armor" in stats) stats.armor = Math.min(stats.armor, num(caps.human_armor_max, Infinity));
     if ("damage_taken" in stats) stats.damage_taken = Math.max(stats.damage_taken, -0.5);
     if ("gravity" in stats) stats.gravity = Math.max(stats.gravity, -0.8);
+    if ("ap_mult" in stats) stats.ap_mult = Math.min(stats.ap_mult, num(caps.ap_mult_max, 0.5));
+    if ("xp_mult" in stats) stats.xp_mult = Math.min(stats.xp_mult, num(caps.xp_mult_max, 0.5));
+    if ("boss_dmg" in stats) stats.boss_dmg = Math.min(stats.boss_dmg, num(caps.boss_dmg_max, 0.5));
+    if ("materia_cd_red" in stats) stats.materia_cd_red = Math.min(stats.materia_cd_red, num(caps.materia_cd_red_max, 0.45));
   } else {
     if ("speed" in stats) stats.speed = Math.min(stats.speed, num(caps.zombie_speed_max, Infinity));
     if ("hp_mult" in stats) stats.hp_mult = Math.min(stats.hp_mult, num(caps.zombie_hp_max, Infinity));
@@ -537,6 +545,10 @@ export function computeTreeBonuses(profile, treeKey) {
       const gravFloor = num(caps.zombie_gravity_min, -0.15) < 0 ? num(caps.zombie_gravity_min, -0.15) : num(caps.zombie_gravity_min, 0.85) - 1.0;
       stats.gravity = Math.max(stats.gravity, gravFloor);
     }
+    if ("ap_mult" in stats) stats.ap_mult = Math.min(stats.ap_mult, num(caps.ap_mult_max, 0.5));
+    if ("xp_mult" in stats) stats.xp_mult = Math.min(stats.xp_mult, num(caps.xp_mult_max, 0.5));
+    if ("regen_hps" in stats) stats.regen_hps = Math.min(stats.regen_hps, num(caps.zombie_regen_max, 250));
+    if ("armor_shred" in stats) stats.armor_shred = Math.min(stats.armor_shred, num(caps.zombie_armor_shred_max, 1.0));
   }
   return { stats, perks };
 }

@@ -397,7 +397,10 @@ JSValue Player_getActiveWeaponId(JSContext* ctx, JSValueConst tv) { return JS_Ne
 JSValue Player_getActiveWeaponEnt(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerActiveWeaponEnt(GetPlayerId(tv))); }
 
 JSValue Player_setTeam(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
-    const auto team = static_cast<CsTeam>(argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0);
+    const int rawTeam = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    // CsTeam valid range: Unassigned=0 .. Spectator=3
+    if (rawTeam < 0 || rawTeam > 3) return JS_FALSE;
+    const auto team = static_cast<CsTeam>(rawTeam);
     const bool sendInfo = argc >= 2 ? ToBool(ctx, argv[1], true) : true;
     const bool checkWin = argc >= 3 ? ToBool(ctx, argv[2], false) : false;
     return JS_NewBool(ctx, engine::SetPlayerTeam(GetPlayerId(tv), team, sendInfo, checkWin));
@@ -418,7 +421,10 @@ JSValue Player_respawn(JSContext* ctx, JSValueConst tv, int /*argc*/, JSValueCon
 }
 
 JSValue Player_forceJoinTeam(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
-    const auto team = static_cast<CsTeam>(argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0);
+    const int rawTeam = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    // CsTeam valid range: Unassigned=0 .. Spectator=3
+    if (rawTeam < 0 || rawTeam > 3) return JS_FALSE;
+    const auto team = static_cast<CsTeam>(rawTeam);
     const bool respawnIfAllowed = argc >= 2 ? ToBool(ctx, argv[1], false) : false;
     return JS_NewBool(ctx, engine::ForceJoinPlayerTeam(GetPlayerId(tv), team, respawnIfAllowed));
 }
@@ -1302,7 +1308,10 @@ JSValue Server_setCvarString(JSContext* ctx, JSValueConst /*tv*/, int argc, JSVa
 }
 
 JSValue Server_endRound(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
-    const auto status = static_cast<WinStatus>(argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0);
+    const int rawStatus = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    // WinStatus valid range: None=0 .. Draw=3
+    if (rawStatus < 0 || rawStatus > 3) return JS_FALSE;
+    const auto status = static_cast<WinStatus>(rawStatus);
     const int scen = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
     const float delay = static_cast<float>(argc >= 3 ? ToDouble(ctx, argv[2], 5.0) : 5.0);
     const std::string msg = argc >= 4 ? ToStdString(ctx, argv[3]) : "";
@@ -1349,13 +1358,52 @@ JSValue Server_writeFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueC
     std::filesystem::path full;
     if (!ResolveSafeWritePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
     std::error_code ec;
+    if (std::filesystem::is_symlink(full, ec)) return JS_FALSE;
     if (std::filesystem::is_directory(full, ec)) return JS_FALSE;
     std::filesystem::create_directories(full.parent_path(), ec);
-    std::ofstream f(full, std::ios::binary | std::ios::trunc);
-    if (!f.is_open()) return JS_FALSE;
+
+    // Write to a .tmp sibling (0600, O_NOFOLLOW) and rename over the target so
+    // readers never observe a partially written file. Fast path: no fsync.
     const std::string content = ToStdString(ctx, argv[1]);
-    f.write(content.data(), static_cast<std::streamsize>(content.size()));
-    return JS_NewBool(ctx, f.good());
+    const std::string tmpPath = full.string() + ".tmp";
+
+    const int fd = ::open(tmpPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+    if (fd < 0) return JS_FALSE;
+    // In case the .tmp already existed from a prior crash under another mode.
+    ::chmod(tmpPath.c_str(), 0600);
+
+    const char* data = content.data();
+    size_t remaining = content.size();
+    bool writeOk = true;
+    while (remaining > 0) {
+        const ssize_t n = ::write(fd, data, remaining);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            writeOk = false;
+            break;
+        }
+        if (n == 0) {
+            writeOk = false;
+            break;
+        }
+        data += n;
+        remaining -= static_cast<size_t>(n);
+    }
+    ::close(fd);
+    if (!writeOk) {
+        std::error_code uec;
+        std::filesystem::remove(tmpPath, uec);
+        return JS_FALSE;
+    }
+
+    std::error_code rec;
+    std::filesystem::rename(tmpPath, full, rec);
+    if (rec) {
+        std::error_code uec;
+        std::filesystem::remove(tmpPath, uec);
+        return JS_FALSE;
+    }
+    return JS_TRUE;
 }
 
 JSValue Server_fileExists(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
@@ -1475,6 +1523,7 @@ JSValue Server_writeFileAtomic(JSContext* ctx, JSValueConst /*tv*/, int argc, JS
     std::filesystem::path full;
     if (!ResolveSafeWritePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
     std::error_code ec;
+    if (std::filesystem::is_symlink(full, ec)) return JS_FALSE;
     if (std::filesystem::is_directory(full, ec)) return JS_FALSE;
     std::filesystem::create_directories(full.parent_path(), ec);
 
@@ -1482,7 +1531,7 @@ JSValue Server_writeFileAtomic(JSContext* ctx, JSValueConst /*tv*/, int argc, JS
     const bool keepBackup = argc < 3 ? true : (JS_ToBool(ctx, argv[2]) != 0);
     const std::string tmpPath = full.string() + ".tmp";
 
-    const int fd = ::open(tmpPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    const int fd = ::open(tmpPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
     if (fd < 0) return JS_FALSE;
     // In case the .tmp already existed from a prior crash under another mode.
     ::chmod(tmpPath.c_str(), 0600);

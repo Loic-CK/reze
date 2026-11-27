@@ -15,6 +15,7 @@ import http.client
 import json
 import os
 import re
+import socket
 import stat
 import subprocess
 import sys
@@ -546,6 +547,34 @@ class FastDLWebUITest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
         self.assertEqual(modes, [0o600])
+
+    def test_fastdl_ipv6_bind_family(self):
+        # FastDLServer must infer the socket address family from the bind
+        # address: an ("::1", 0) bind has to produce an AF_INET6 server that
+        # still serves /healthz over IPv6 HTTP. Until that fix lands, the
+        # AF_INET-only HTTPServer raises OSError on "::1" and we skip.
+        try:
+            srv = fastdl.FastDLServer(("::1", 0), fastdl.FastDLRequestHandler, self.cstrike)
+        except OSError:
+            self.skipTest("IPv6 loopback unavailable")
+        self.assertEqual(srv.address_family, socket.AF_INET6)
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = srv.server_address[1]
+            conn = http.client.HTTPConnection("::1", port, timeout=10)
+            try:
+                conn.request("GET", "/healthz")
+                resp = conn.getresponse()
+                data = resp.read()
+            finally:
+                conn.close()
+            self.assertEqual(resp.status, 200)
+            self.assertIn(b"ok", data)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=5)
 
 
 if __name__ == "__main__":

@@ -270,6 +270,25 @@ static void SanitizeLightStyle(const char* pattern, char out[64]) {
     out[o] = '\0';
 }
 
+// Length of the next wire-safe chunk of `s` starting at `offset`, capped at
+// `maxBytes`. If the cap would land inside a multi-byte UTF-8 sequence (the
+// byte at the cut point is a continuation byte, 0x80-0xBF), back off up to 3
+// bytes so a character is never split across two chunks; malformed input that
+// would back off to zero falls back to the raw byte cap.
+static size_t Utf8ChunkLen(const std::string& s, size_t offset, size_t maxBytes) {
+    size_t len = std::min(maxBytes, s.size() - offset);
+    if (offset + len < s.size()) {
+        size_t backoff = 0;
+        while (len > 0 && backoff < 3 &&
+               (static_cast<unsigned char>(s[offset + len]) & 0xC0) == 0x80) {
+            --len;
+            ++backoff;
+        }
+        if (len == 0) len = std::min(maxBytes, s.size() - offset);
+    }
+    return len;
+}
+
 int ResolveUserMsg(const char* name) {
     if (!gpMetaUtilFuncs || !gpMetaUtilFuncs->pfnGetUserMsgID) return 0;
     int sz = 0;
@@ -359,7 +378,7 @@ void SendMenuPage(int target, ActivePlayerMenu& m) {
     constexpr size_t kChunk = 170;
     size_t pos = 0;
     while (pos < body.size()) {
-        const size_t len = std::min(kChunk, body.size() - pos);
+        const size_t len = Utf8ChunkLen(body, pos, kChunk);
         const bool more = (pos + len < body.size());
         std::string chunk = body.substr(pos, len);
 
@@ -2218,10 +2237,10 @@ void SendStatusText(int target, int line, const char* text) {
 void SendDeathMessage(int killer, int victim, bool headshot, const char* weaponName) {
     if (!g_MsgIds.deathMsg) g_MsgIds.deathMsg = ResolveUserMsg("DeathMsg");
     if (!BeginMsgToTarget(0, g_MsgIds.deathMsg, false)) return;
-    g_engfuncs.pfnWriteByte(killer);
-    g_engfuncs.pfnWriteByte(victim);
+    g_engfuncs.pfnWriteByte(std::clamp(killer, 0, reze::kMaxPlayers));
+    g_engfuncs.pfnWriteByte(std::clamp(victim, 0, reze::kMaxPlayers));
     g_engfuncs.pfnWriteByte(headshot ? 1 : 0);
-    g_engfuncs.pfnWriteString(weaponName ? weaponName : "world");
+    g_engfuncs.pfnWriteString(TruncateWireText(weaponName ? weaponName : "world", 64).c_str());
     g_engfuncs.pfnMessageEnd();
 }
 
@@ -2339,12 +2358,12 @@ bool ShowPlayerMotd(int target, const char* title, const char* content) {
     if (g_MsgIds.motd <= 0) return false;
 
     std::string text = content ? content : "";
-    if (text.size() > MAX_MOTD_LENGTH) text.resize(MAX_MOTD_LENGTH);
+    text.resize(Utf8ChunkLen(text, 0, MAX_MOTD_LENGTH));
 
     const bool hasTitle = (title && title[0] && g_MsgIds.serverName > 0);
     if (hasTitle) {
         std::string t = title;
-        if (t.size() > MOTD_TITLE_MAX) t.resize(MOTD_TITLE_MAX);
+        t.resize(Utf8ChunkLen(t, 0, MOTD_TITLE_MAX));
         if (BeginMsgToTarget(target, g_MsgIds.serverName, true)) {
             g_engfuncs.pfnWriteString(t.c_str());
             g_engfuncs.pfnMessageEnd();
@@ -2358,8 +2377,9 @@ bool ShowPlayerMotd(int target, const char* title, const char* content) {
             g_engfuncs.pfnMessageEnd();
         }
     } else {
-        for (size_t offset = 0; offset < text.size(); offset += MOTD_CHUNK_SIZE) {
-            const size_t chunkLen = std::min(MOTD_CHUNK_SIZE, text.size() - offset);
+        size_t offset = 0;
+        while (offset < text.size()) {
+            const size_t chunkLen = Utf8ChunkLen(text, offset, MOTD_CHUNK_SIZE);
             const bool isLast = (offset + chunkLen >= text.size());
             const std::string chunk = text.substr(offset, chunkLen);
             if (BeginMsgToTarget(target, g_MsgIds.motd, true)) {
@@ -2367,6 +2387,7 @@ bool ShowPlayerMotd(int target, const char* title, const char* content) {
                 g_engfuncs.pfnWriteString(chunk.c_str());
                 g_engfuncs.pfnMessageEnd();
             }
+            offset += chunkLen;
         }
     }
 

@@ -24,7 +24,7 @@ namespace reze {
 constexpr int kMaxPlayers = 32;
 constexpr int kInvalidEntity = -1;
 #ifndef REZE_VERSION
-#define REZE_VERSION "0.7.2"
+#define REZE_VERSION "0.7.3"
 #endif
 constexpr const char* kNativeVersion = REZE_VERSION;
 

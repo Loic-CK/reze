@@ -2975,6 +2975,205 @@ function runStandaloneSuite() {
   );
 
   // ==========================================================================
+  // 8b. Audit Hardening Regressions (H6 refund AP safety, pruned/stale node
+  //     IDs, password min-length, C++ enum & deathMessage validation)
+  // ==========================================================================
+
+  record(
+    runSync("audit_hardening_regressions", () => {
+      const stamp = String(Math.floor(reze.server.gameTime * 1000) % 1000000);
+      const tmpId = `selftest_h6_${stamp}`;
+      const slot = 1;
+      const tree = rpg.getTree("human");
+      const hubId = tree.hubId;
+
+      // Dynamic hub -> bridge -> leaf chain; the leaf is NOT hub-adjacent, so
+      // refunding the bridge node would disconnect it (would_disconnect).
+      const bridgeNode =
+        tree.byId.get("h_firepower_r1_0") ||
+        tree.nodes.find((n) => n.kind !== "hub" && (n.edges || []).includes(hubId));
+      assert(bridgeNode && (bridgeNode.edges || []).includes(hubId), "no hub-adjacent bridge node found in human tree");
+      const bridgeId = bridgeNode.id;
+      const leafNode = tree.nodes.find(
+        (n) =>
+          n.id !== hubId &&
+          n.id !== bridgeId &&
+          (n.edges || []).includes(bridgeId) &&
+          !(n.edges || []).includes(hubId)
+      );
+      assert(leafNode, "no non-hub-adjacent leaf node found for the bridge chain");
+      const leafId = leafNode.id;
+      const unallocNode = tree.nodes.find(
+        (n) => n.id !== hubId && n.id !== bridgeId && n.id !== leafId && !(n.edges || []).includes(hubId)
+      );
+      assert(unallocNode, "no unallocated node found for the refund rejection check");
+      const staleId = "h_obsolete_pruned_node";
+
+      const prevCredits = econ.getCredits(slot);
+      let prevBinding = null;
+      let tmpProfile = null;
+      try {
+        // --- temp profile at level 15 so a node respec costs AP (free_until_level=10) ---
+        tmpProfile = profiles.createOrLoadProfileById(tmpId, "H6Tester");
+        assert(
+          tmpProfile && (tmpProfile.profileId === tmpId || tmpProfile.id === tmpId),
+          "createOrLoadProfileById(selftest_h6) failed"
+        );
+        tmpProfile.economy.level = 15;
+        tmpProfile.rpg.humanAllocated = [hubId, bridgeId, leafId];
+
+        // --- fund slot 1 with 500 AP and bind the temp profile to it ---
+        econ.setCredits(slot, 500, "selftest_h6");
+        assert(econ.getCredits(slot) === 500, `setCredits(500) failed (got ${econ.getCredits(slot)})`);
+        prevBinding = profiles.bindProfileForTest(slot, tmpId);
+        const bound = profiles.getProfile(slot);
+        assert(bound && (bound.profileId === tmpId || bound.id === tmpId), "bindProfileForTest(1) did not bind the temp profile");
+        assert(bound.rpg.humanAllocated.includes(bridgeId), "bridge node missing from bound profile allocation");
+
+        // --- H6: hub / unallocated / bridge refunds must fail AND never deduct AP ---
+        // Live path (no profileOverride): canRefundNode rejects BEFORE the respec
+        // gate and the AP charge, so this holds regardless of round state.
+        const bridgeCheck = rpg.canRefundNode(bound, "human", bridgeId);
+        assert(
+          bridgeCheck.ok === false && bridgeCheck.reason === "would_disconnect",
+          `bridge refund should be would_disconnect, got '${bridgeCheck.reason}'`
+        );
+        const attempts = [
+          ["hub", hubId],
+          ["unallocated", unallocNode.id],
+          ["bridge", bridgeId],
+        ];
+        for (const [label, nodeId] of attempts) {
+          const res = rpg.refundNode(slot, "human", nodeId);
+          assert(res && res.ok === false, `refundNode(${label}=${nodeId}) should fail, got ${JSON.stringify(res)}`);
+          assert(
+            econ.getCredits(slot) === 500,
+            `credits changed after failed ${label} refund: ${econ.getCredits(slot)}`
+          );
+        }
+
+        // --- when respec IS allowed (not mid-round), a valid live refund must
+        //     deduct exactly node_cost_ap, proving the live AP path works ---
+        const rs = rpg.canRespecNow(slot);
+        if (rs.ok) {
+          const respecCfg = rpg.getRpgConfig().respec;
+          const cost = 15 >= num2(respecCfg.free_until_level, 10) ? num2(respecCfg.node_cost_ap, 50) : 0;
+          const liveOk = rpg.refundNode(slot, "human", leafId);
+          assert(liveOk.ok === true, `live leaf refund failed while respec allowed: ${liveOk.reason}`);
+          assert(
+            econ.getCredits(slot) === 500 - cost,
+            `live refund did not deduct ${cost} AP (credits=${econ.getCredits(slot)})`
+          );
+          // restore allocation + credits for the stale-node checks below
+          tmpProfile.rpg.humanAllocated = [hubId, bridgeId, leafId];
+          econ.setCredits(slot, 500, "selftest_h6");
+        }
+
+        // --- pruned/stale node ID safety: an unknown allocated id must not
+        //     corrupt refund checks or be allocatable ---
+        tmpProfile.rpg.humanAllocated = [hubId, bridgeId, leafId, staleId];
+        const staleRefund = rpg.canRefundNode(tmpProfile, "human", leafId);
+        assert(staleRefund.ok === true, `stale allocated id broke canRefundNode: '${staleRefund.reason}'`);
+        const staleAlloc = rpg.canAllocateNode(tmpProfile, "human", staleId);
+        assert(staleAlloc.ok === false, "canAllocateNode accepted a pruned/stale node id");
+
+        // --- password min-length >= 6 ---
+        const minLen = Math.floor(Number(cfg.get("rpg.identity.min_password_len", 4)));
+        assert(minLen >= 6, `rpg.identity.min_password_len must be >= 6 (got ${minLen})`);
+        const u6 = `h6u_${stamp}`;
+        const rej5 = profiles.registerProfileAccount(tmpId, u6, "12345");
+        assert(rej5 && rej5.ok === false, "registerProfileAccount accepted a 5-char password");
+        const acc6 = profiles.registerProfileAccount(tmpId, u6, "123456");
+        assert(acc6 && acc6.ok === true, `registerProfileAccount rejected a 6-char password: ${acc6 && acc6.reason}`);
+
+        // --- computeTreeBonuses: finite, cap-bounded stats; stale ids ignored ---
+        const caps = rpg.getRpgConfig().caps;
+        const allIds = tree.nodes.map((n) => n.id);
+        const synth = JSON.parse(JSON.stringify(tmpProfile));
+        synth.rpg.humanAllocated = allIds.slice();
+        const bonuses = rpg.computeTreeBonuses(synth, "human");
+        for (const [k, v] of Object.entries(bonuses.stats)) {
+          assert(Number.isFinite(v), `human stat '${k}' not finite: ${v}`);
+        }
+        assert(
+          bonuses.stats.damage_dealt === undefined || bonuses.stats.damage_dealt <= num2(caps.human_dmg_max, Infinity) + 1e-9,
+          `damage_dealt above cap: ${bonuses.stats.damage_dealt}`
+        );
+        assert(
+          bonuses.stats.speed === undefined || bonuses.stats.speed <= num2(caps.human_speed_max, Infinity) + 1e-9,
+          `speed above cap: ${bonuses.stats.speed}`
+        );
+        assert(
+          bonuses.stats.knockback_dealt === undefined || bonuses.stats.knockback_dealt <= num2(caps.human_kb_max, Infinity) + 1e-9,
+          `knockback_dealt above cap: ${bonuses.stats.knockback_dealt}`
+        );
+        assert(
+          bonuses.stats.max_health === undefined || bonuses.stats.max_health <= num2(caps.human_hp_max, Infinity) + 1e-9,
+          `max_health above cap: ${bonuses.stats.max_health}`
+        );
+        assert(
+          bonuses.stats.armor === undefined || bonuses.stats.armor <= num2(caps.human_armor_max, Infinity) + 1e-9,
+          `armor above cap: ${bonuses.stats.armor}`
+        );
+        assert(
+          bonuses.stats.damage_taken === undefined || bonuses.stats.damage_taken >= -0.5 - 1e-9,
+          `damage_taken below floor: ${bonuses.stats.damage_taken}`
+        );
+        assert(
+          bonuses.stats.gravity === undefined || bonuses.stats.gravity >= -0.8 - 1e-9,
+          `gravity below floor: ${bonuses.stats.gravity}`
+        );
+        const zTree = rpg.getTree("zombie");
+        const zSynth = JSON.parse(JSON.stringify(tmpProfile));
+        zSynth.rpg.zombieAllocated = zTree.nodes.map((n) => n.id);
+        const zBonuses = rpg.computeTreeBonuses(zSynth, "zombie");
+        for (const [k, v] of Object.entries(zBonuses.stats)) {
+          assert(Number.isFinite(v), `zombie stat '${k}' not finite: ${v}`);
+        }
+        // a stale allocated id must not change the computed bonuses
+        const withStale = JSON.parse(JSON.stringify(synth));
+        withStale.rpg.humanAllocated = allIds.concat([staleId]);
+        const staleBonuses = rpg.computeTreeBonuses(withStale, "human");
+        assert(
+          JSON.stringify(staleBonuses.stats) === JSON.stringify(bonuses.stats),
+          "stale node id changed computeTreeBonuses output"
+        );
+
+        // --- C++ enum & deathMessage validation ---
+        const p = reze.players.all().find((pl) => pl && pl.connected);
+        assert(p, "no connected player for C++ enum validation checks");
+        assert(p.setTeam(99) === false, "setTeam(99) must return false for an invalid CsTeam");
+        assert(reze.server.endRound(99, 0, 5) === false, "endRound(99, 0, 5) must return false for an invalid WinStatus");
+        let dmThrew = null;
+        try {
+          reze.hud.deathMessage(999, -5, false, "knife");
+        } catch (e) {
+          dmThrew = e;
+        }
+        assert(
+          dmThrew === null,
+          `deathMessage(999, -5, false, "knife") threw: ${dmThrew instanceof Error ? dmThrew.message : String(dmThrew)}`
+        );
+
+        return `h6RefundsRejected creditsIntact staleId=ignored minPw=${minLen} bonusesCapped setTeam99=false endRound99=false deathMsg=clean`;
+      } finally {
+        try {
+          profiles.bindProfileForTest(slot, prevBinding);
+        } catch (_e) {}
+        try {
+          econ.setCredits(slot, prevCredits, "selftest_h6_restore");
+        } catch (_e) {}
+        try {
+          profiles.deleteProfileById(tmpId);
+        } catch (_e) {}
+        try {
+          profiles.rebuildIndex();
+        } catch (_e) {}
+      }
+    })
+  );
+
+  // ==========================================================================
   // 9. Async Timed Modifier Expiry (`modifier_expired`)
   // ==========================================================================
 

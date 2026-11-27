@@ -29,6 +29,28 @@ SDK_DIR="$(resolve_sdk_root)"
 FORCE=0
 CHECK_ONLY=0
 
+# Pinned upstream SDK commits (override via environment variables).
+METAMOD_R_REV="${METAMOD_R_REV:-56590c5c70fa95775051888b7fe0a4e285856ebb}"
+QUICKJS_NG_REV="${QUICKJS_NG_REV:-8e7b152cc9749166d3b454ac12eb5e6adb013cf1}"
+REGAMEDLL_REV="${REGAMEDLL_REV:-1f16a7f25c14225931f8df1abc51f68d18ded839}"
+REHLDS_REV="${REHLDS_REV:-8305936010ccd038af7665a17527df5c53965f58}"
+
+# Fetch exactly one pinned commit from <url> into <dest>, optionally limited
+# to the given sparse-checkout paths.
+fetch_pinned_repo() {
+    local url="$1" rev="$2" dest="$3"
+    shift 3
+    mkdir -p "$dest"
+    git -C "$dest" init -q
+    git -C "$dest" remote add origin "$url"
+    if [[ $# -gt 0 ]]; then
+        git -C "$dest" sparse-checkout init --cone
+        git -C "$dest" sparse-checkout set "$@"
+    fi
+    git -C "$dest" fetch --depth 1 origin "$rev"
+    git -C "$dest" checkout --detach FETCH_HEAD
+}
+
 usage() {
     cat <<'EOF'
 Usage: scripts/fetch-sdk.sh [OPTIONS]
@@ -104,10 +126,10 @@ fetch_metamod_r() {
         echo "[fetch-sdk] sdk/metamod-r already present (use --force to refresh)"
         return 0
     fi
-    echo "[fetch-sdk] Fetching Metamod-R headers..."
-    git clone --depth 1 --filter=blob:none --sparse \
-        https://github.com/theAsmodai/metamod-r.git "$TMP_ROOT/metamod-r"
-    ( cd "$TMP_ROOT/metamod-r" && git sparse-checkout set metamod/src )
+    echo "[fetch-sdk] Fetching Metamod-R headers (rev $METAMOD_R_REV)..."
+    fetch_pinned_repo \
+        https://github.com/theAsmodai/metamod-r.git "$METAMOD_R_REV" "$TMP_ROOT/metamod-r" \
+        metamod/src
     rm -rf "$SDK_DIR/metamod-r"
     mkdir -p "$SDK_DIR/metamod-r"
     cp -a "$TMP_ROOT/metamod-r/metamod/src"/*.h "$SDK_DIR/metamod-r/"
@@ -118,8 +140,9 @@ fetch_quickjs_ng() {
         echo "[fetch-sdk] sdk/quickjs-ng already present (use --force to refresh)"
         return 0
     fi
-    echo "[fetch-sdk] Fetching QuickJS-ng sources..."
-    git clone --depth 1 https://github.com/quickjs-ng/quickjs.git "$TMP_ROOT/quickjs-ng"
+    echo "[fetch-sdk] Fetching QuickJS-ng sources (rev $QUICKJS_NG_REV)..."
+    fetch_pinned_repo \
+        https://github.com/quickjs-ng/quickjs.git "$QUICKJS_NG_REV" "$TMP_ROOT/quickjs-ng"
     rm -rf "$SDK_DIR/quickjs-ng"
     mkdir -p "$SDK_DIR/quickjs-ng"
     cp -a "$TMP_ROOT/quickjs-ng"/*.c "$TMP_ROOT/quickjs-ng"/*.h \
@@ -132,15 +155,11 @@ fetch_regamedll() {
         echo "[fetch-sdk] sdk/regamedll (5.30) already present (use --force to refresh)"
         return 0
     fi
-    echo "[fetch-sdk] Fetching ReGameDLL_CS 5.30 headers..."
-    git clone --depth 1 --filter=blob:none --sparse \
-        https://github.com/s1lentq/ReGameDLL_CS.git "$TMP_ROOT/regamedll"
-    (
-        cd "$TMP_ROOT/regamedll" && \
-        git sparse-checkout set \
-            regamedll/common regamedll/dlls regamedll/engine \
-            regamedll/game_shared regamedll/pm_shared regamedll/public
-    )
+    echo "[fetch-sdk] Fetching ReGameDLL_CS 5.30 headers (rev $REGAMEDLL_REV)..."
+    fetch_pinned_repo \
+        https://github.com/s1lentq/ReGameDLL_CS.git "$REGAMEDLL_REV" "$TMP_ROOT/regamedll" \
+        regamedll/common regamedll/dlls regamedll/engine \
+        regamedll/game_shared regamedll/pm_shared regamedll/public
     rm -rf "$SDK_DIR/regamedll"
     mkdir -p "$SDK_DIR/regamedll"
     rsync -a --include='*/' --include='*.h' --include='*.hpp' \
@@ -153,14 +172,10 @@ fetch_rehlds() {
         echo "[fetch-sdk] sdk/rehlds already present (use --force to refresh)"
         return 0
     fi
-    echo "[fetch-sdk] Fetching ReHLDS headers..."
-    git clone --depth 1 --filter=blob:none --sparse \
-        https://github.com/rehlds/ReHLDS.git "$TMP_ROOT/rehlds"
-    (
-        cd "$TMP_ROOT/rehlds" && \
-        git sparse-checkout set \
-            rehlds/common rehlds/dlls rehlds/engine rehlds/pm_shared rehlds/public
-    )
+    echo "[fetch-sdk] Fetching ReHLDS headers (rev $REHLDS_REV)..."
+    fetch_pinned_repo \
+        https://github.com/rehlds/ReHLDS.git "$REHLDS_REV" "$TMP_ROOT/rehlds" \
+        rehlds/common rehlds/dlls rehlds/engine rehlds/pm_shared rehlds/public
     rm -rf "$SDK_DIR/rehlds"
     mkdir -p "$SDK_DIR/rehlds"
     rsync -a --include='*/' --include='*.h' --include='*.hpp' \

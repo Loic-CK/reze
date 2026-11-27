@@ -27,6 +27,7 @@ gitops-hygiene:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 git ca-certificates
   script:
     - ./scripts/gitops-check.sh --skip-build
+    - python3 -m unittest discover -s tests -p "test_*.py" -v
 
 build-native-i386:
   stage: build

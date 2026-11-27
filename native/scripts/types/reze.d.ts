@@ -663,12 +663,20 @@ declare module "reze" {
     precacheSound(path: string): number;
     radiusDamage(origin: Vec3, inflictor: number, attacker: number, damage: number, radius: number, damageBits: number): void;
     readFile(relPath: string): string | null;
-    /** Writes are restricted to `addons/reze/data/` under the cstrike dir; paths escaping it are rejected. */
+    /**
+     * Writes are restricted to `addons/reze/data/` under the cstrike dir; paths escaping it are
+     * rejected, and symlinked targets are refused. The content is written to a `<file>.tmp` sibling
+     * (mode 0600, `O_NOFOLLOW`) and atomically renamed over the target; no `fsync` is performed
+     * (non-durable fast path).
+     */
     writeFile(relPath: string, content: string): boolean;
     /**
-     * Atomic write restricted to `addons/reze/data/`: writes to a `.tmp` file, fsyncs, then renames
-     * over the target. When `keepBackup` is true (default) an existing non-empty target is first
-     * copied to `<file>.bak`.
+     * Atomic write restricted to `addons/reze/data/`; symlinked targets are refused. Writes to a
+     * `<file>.tmp` sibling (mode 0600, `O_NOFOLLOW`), then renames over the target. With
+     * `keepBackup = true` (default) the write is durable: the tmp file is `fsync()`ed, an existing
+     * non-empty target is first copied to `<file>.bak`, and the parent directory is `fsync()`ed
+     * after the rename. With `keepBackup = false` it is an ephemeral non-fsynced fast path intended
+     * for transient IPC files.
      */
     writeFileAtomic(relPath: string, content: string, keepBackup?: boolean): boolean;
     /** Lists entries of a directory inside `addons/reze/data/` (or the data dir itself), sorted ascending; missing dirs yield `[]`. */

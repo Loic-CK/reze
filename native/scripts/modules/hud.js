@@ -73,6 +73,12 @@ const lastSpeedSent = new Int16Array(MAX_SLOTS + 1).fill(-1);
 const speedFreshTicks = new Uint8Array(MAX_SLOTS + 1);
 let speedometerEnabledCount = MAX_SLOTS; // playerSpeedometer[] defaults to all-ON
 
+// Shared per-cycle HUD snapshot: computed once per stride cycle in
+// renderAllHuds (subTick 0) and reused for subTick 1..stride-1, so the
+// round-wide getters run once per cycle instead of once per sub-tick.
+// Invalidated by loadHudConfig() and the map/round/defend/boss/reload events.
+let cachedHudCycle = null;
+
 // ============================================================================
 // Helpers
 // ============================================================================
@@ -124,6 +130,9 @@ function loadHudConfig() {
 
   const cur = econ.getCurrencyName();
   currencyName = cur && String(cur).trim() ? String(cur) : "Ammo Points";
+
+  // Config (incl. currency name / colors) changed — drop the stale snapshot.
+  cachedHudCycle = null;
 }
 
 function savePrefsToState() {
@@ -326,86 +335,125 @@ function renderSpeedometers(humans, sim = false) {
 function renderAllHuds(humans, sim = false, subTick = 0, stride = 1) {
   const holdTime = refreshHz >= 2 ? 0.65 : 1.15;
 
-  // Fetch round-wide data ONCE per tick (O(1) per player)
-  const state = core.getState();
-  const counts = core.getCounts();
-  const aliveHumans = counts.aliveHumans;
-  const aliveZombies = counts.aliveZombies;
-  const curMode = core.getCurrentMode();
+  // Fetch round-wide data ONCE per stride cycle: on the first sub-tick
+  // (or after an invalidation) compute and cache the shared snapshot, then
+  // reuse it for subTick 1..stride-1 so the getters below run O(1/stride).
+  if (subTick === 0 || !cachedHudCycle) {
+    const state = core.getState();
+    const counts = core.getCounts();
+    const aliveHumans = counts.aliveHumans;
+    const aliveZombies = counts.aliveZombies;
+    const curMode = core.getCurrentMode();
 
-  let modeName = "";
-  if (state === core.State.WARMUP) {
-    const warmupSec = Math.ceil(core.getStateTimeLeft());
-    if (warmupSec > 0) {
-      modeName = `Warmup (Restart in ${warmupSec}s)`;
-      if (showDhud && warmupSec !== lastWarmupDhudSec) {
-        lastWarmupDhudSec = warmupSec;
-        const wr = warmupSec <= 3 ? 80 : 255;
-        const wg = warmupSec <= 3 ? 255 : 200;
-        const wb = warmupSec <= 3 ? 130 : 50;
-        reze.hud.dhud(
-          0,
-          { r: wr, g: wg, b: wb, x: -1.0, y: 0.24, holdTime: 1.05, fadeIn: 0.05, fadeOut: 0.15 },
-          `WARMUP — Game restarting in ${warmupSec} ${warmupSec === 1 ? "second" : "seconds"}...`
-        );
+    let modeName = "";
+    if (state === core.State.WARMUP) {
+      const warmupSec = Math.ceil(core.getStateTimeLeft());
+      if (warmupSec > 0) {
+        modeName = `Warmup (Restart in ${warmupSec}s)`;
+        if (showDhud && warmupSec !== lastWarmupDhudSec) {
+          lastWarmupDhudSec = warmupSec;
+          const wr = warmupSec <= 3 ? 80 : 255;
+          const wg = warmupSec <= 3 ? 255 : 200;
+          const wb = warmupSec <= 3 ? 130 : 50;
+          reze.hud.dhud(
+            0,
+            { r: wr, g: wg, b: wb, x: -1.0, y: 0.24, holdTime: 1.05, fadeIn: 0.05, fadeOut: 0.15 },
+            `WARMUP — Game restarting in ${warmupSec} ${warmupSec === 1 ? "second" : "seconds"}...`
+          );
+        }
+      } else {
+        modeName = "Warmup (Restarting...)";
+        if (showDhud && lastWarmupDhudSec > 0 && !shownWarmupRestarting) {
+          shownWarmupRestarting = true;
+          reze.hud.dhud(
+            0,
+            { r: 80, g: 255, b: 130, x: -1.0, y: 0.24, holdTime: 2.0, fadeIn: 0.05, fadeOut: 0.3 },
+            "WARMUP COMPLETE\nRestarting round..."
+          );
+        }
       }
+    } else if (curMode && curMode.name) {
+      modeName = curMode.name;
     } else {
-      modeName = "Warmup (Restarting...)";
-      if (showDhud && lastWarmupDhudSec > 0 && !shownWarmupRestarting) {
-        shownWarmupRestarting = true;
-        reze.hud.dhud(
-          0,
-          { r: 80, g: 255, b: 130, x: -1.0, y: 0.24, holdTime: 2.0, fadeIn: 0.05, fadeOut: 0.3 },
-          "WARMUP COMPLETE\nRestarting round..."
-        );
+      modeName = getGameStateLabel(state);
+    }
+
+    // Director snapshot (once per cycle)
+    const leaderId = director.getLeader();
+    const leaderName = leaderId > 0 ? getSafePlayerName(leaderId) : "";
+    const stage = director.getStage();
+    const stageName = director.getStageName();
+    const flow = director.getStageFlow();
+
+    // When stagehud's defend bar is active it owns the defend countdown, so
+    // hud.js must not stack a second bar on CH_DEFEND — render only one.
+    const stageHudOwnsDefend =
+      Boolean(cfg.get("stage_hud.enabled", true)) &&
+      Boolean(cfg.get("stage_hud.show_defend_bar", true));
+
+    let defending = false;
+    let defendLeft = 0;
+    let defendMsg = "";
+    if (showDefendBar && !stageHudOwnsDefend) {
+      const def = director.getDefendState();
+      if (def && def.active && def.remaining > 0) {
+        defending = true;
+        defendLeft = def.remaining;
+        const total = Math.max(defendTotal, def.total || def.remaining, 1);
+        defendTotal = total;
+        const label = def.label || "DEFEND";
+        const bar = buildSegmentedBar(HUD_BAR_SEGMENTS, defendLeft / total);
+        defendMsg = `[ ${label}: ${Math.ceil(defendLeft)}s ]\n[${bar}]`;
       }
     }
-  } else if (curMode && curMode.name) {
-    modeName = curMode.name;
-  } else {
-    modeName = getGameStateLabel(state);
-  }
 
-  // Director snapshot (once per tick)
-  const leaderId = director.getLeader();
-  const leaderName = leaderId > 0 ? getSafePlayerName(leaderId) : "";
-  const stage = director.getStage();
-  const stageName = director.getStageName();
-  const flow = director.getStageFlow();
-
-  // When stagehud's defend bar is active it owns the defend countdown, so
-  // hud.js must not stack a second bar on CH_DEFEND — render only one.
-  const stageHudOwnsDefend =
-    Boolean(cfg.get("stage_hud.enabled", true)) &&
-    Boolean(cfg.get("stage_hud.show_defend_bar", true));
-
-  let defending = false;
-  let defendLeft = 0;
-  let defendMsg = "";
-  if (showDefendBar && !stageHudOwnsDefend) {
-    const def = director.getDefendState();
-    if (def && def.active && def.remaining > 0) {
-      defending = true;
-      defendLeft = def.remaining;
-      const total = Math.max(defendTotal, def.total || def.remaining, 1);
-      defendTotal = total;
-      const label = def.label || "DEFEND";
-      const bar = buildSegmentedBar(HUD_BAR_SEGMENTS, defendLeft / total);
-      defendMsg = `[ ${label}: ${Math.ceil(defendLeft)}s ]\n[${bar}]`;
+    let bossActive = false;
+    let bossMsg = "";
+    if (showBossBar) {
+      const boss = director.getBossState();
+      if (boss && boss.active && boss.hp > 0 && boss.maxHp > 0) {
+        bossActive = true;
+        const ratio = clamp(boss.hp / boss.maxHp, 0, 1);
+        const bar = buildSegmentedBar(HUD_BAR_SEGMENTS, ratio);
+        bossMsg = `[ BOSS: ${boss.name || "Boss"} | ${Math.round(boss.hp)} / ${Math.round(boss.maxHp)} (${Math.round(ratio * 100)}%) ]\n[${bar}]`;
+      }
     }
+
+    cachedHudCycle = {
+      state,
+      counts,
+      aliveHumans,
+      aliveZombies,
+      modeName,
+      leaderId,
+      leaderName,
+      stage,
+      stageName,
+      flow,
+      stageHudOwnsDefend,
+      defending,
+      defendLeft,
+      defendMsg,
+      bossActive,
+      bossMsg,
+    };
   }
 
-  let bossActive = false;
-  let bossMsg = "";
-  if (showBossBar) {
-    const boss = director.getBossState();
-    if (boss && boss.active && boss.hp > 0 && boss.maxHp > 0) {
-      bossActive = true;
-      const ratio = clamp(boss.hp / boss.maxHp, 0, 1);
-      const bar = buildSegmentedBar(HUD_BAR_SEGMENTS, ratio);
-      bossMsg = `[ BOSS: ${boss.name || "Boss"} | ${Math.round(boss.hp)} / ${Math.round(boss.maxHp)} (${Math.round(ratio * 100)}%) ]\n[${bar}]`;
-    }
-  }
+  // Reuse the cached per-cycle snapshot for every sub-tick of this stride.
+  const snap = cachedHudCycle;
+  const aliveHumans = snap.aliveHumans;
+  const aliveZombies = snap.aliveZombies;
+  const modeName = snap.modeName;
+  const leaderId = snap.leaderId;
+  const leaderName = snap.leaderName;
+  const stage = snap.stage;
+  const stageName = snap.stageName;
+  const flow = snap.flow;
+  const defending = snap.defending;
+  const defendLeft = snap.defendLeft;
+  const defendMsg = snap.defendMsg;
+  const bossActive = snap.bossActive;
+  const bossMsg = snap.bossMsg;
 
   // Render per connected human player, staggered across 10Hz sub-ticks:
   // each player still refreshes once every `stride` ticks (holdTime covers the
@@ -766,11 +814,20 @@ export function initHud() {
     }
   });
 
+  reze.on("map_start", () => {
+    cachedHudCycle = null;
+  });
+
+  reze.on("before_reload", () => {
+    cachedHudCycle = null;
+  });
+
   core.on("round_start", () => {
     defendTotal = 0.0;
     lastInfectBanner = 0.0;
     lastWarmupDhudSec = -1;
     shownWarmupRestarting = false;
+    cachedHudCycle = null;
   });
 
   core.on("countdown_tick", (ev) => {
@@ -867,6 +924,7 @@ export function initHud() {
 
   core.on("defend_start", (ev) => {
     if (!ev) return;
+    cachedHudCycle = null;
     const dur = Number(ev.duration) || 1;
     defendTotal = dur > 0 ? dur : 1.0;
     if (!hudEnabled || !showDhud) return;
@@ -880,6 +938,7 @@ export function initHud() {
 
   core.on("defend_end", (ev) => {
     defendTotal = 0.0;
+    cachedHudCycle = null;
     if (!hudEnabled || !showDhud) return;
     const label = ev && ev.label ? ev.label : "DEFEND";
     reze.hud.dhud(
@@ -890,6 +949,7 @@ export function initHud() {
   });
 
   core.on("boss_spawn", (ev) => {
+    cachedHudCycle = null;
     if (!hudEnabled || !showDhud || !ev) return;
     const name = ev.name || "Boss";
     const maxHp = Math.round(Number(ev.maxHp) || 0);
@@ -901,6 +961,7 @@ export function initHud() {
   });
 
   core.on("boss_killed", (ev) => {
+    cachedHudCycle = null;
     if (!hudEnabled || !showDhud || !ev) return;
     const name = ev.name || "Boss";
     const killerId = ev.killerId || 0;
@@ -931,6 +992,7 @@ export function initHud() {
 
   core.on("round_end", (ev) => {
     defendTotal = 0.0;
+    cachedHudCycle = null;
     if (!hudEnabled || !showDhud) return;
 
     const reason = ev ? ev.reason : core.WinReason.DRAW;
