@@ -875,6 +875,51 @@ export function resetPassword(username, newPassword) {
   return { ok: true, reason: "password reset" };
 }
 
+/** Push a fresh auto-login token to a live client via `setinfo`. */
+function setClientAutoLogin(p, rawTok) {
+  if (p && p.connected && !p.bot && typeof p.clientCommand === "function") {
+    p.clientCommand(`setinfo "${autoLoginKey()}" "${rawTok}"`);
+  }
+}
+
+/**
+ * Self-service password change for a connected player with a locked account:
+ * verifies the old password, rotates salt + passHash, mints a fresh
+ * auto-login token and persists immediately. Works without a CS client as
+ * long as a profile is bound to the slot.
+ */
+export function changePassword(playerId, oldPassword, newPassword) {
+  const p = reze.players.byId(playerId);
+  const profile = getProfileForPlayerId(playerId);
+  if (!profile || !profile.account || !profile.account.username || !profile.account.salt || !profile.account.passHash) {
+    return { ok: false, reason: "no_account" };
+  }
+  const check = reze.server.hashPassword(String(oldPassword || ""), profile.account.salt, 2000);
+  if (check !== profile.account.passHash) {
+    return { ok: false, reason: "invalid_password" };
+  }
+  const pass = String(newPassword || "");
+  if (pass.length < minPasswordLen()) {
+    return { ok: false, reason: `password_too_short_min_${minPasswordLen()}` };
+  }
+
+  const salt = randomHex(12); // 24 hex chars (CSPRNG when available)
+  profile.account.salt = salt;
+  profile.account.passHash = reze.server.hashPassword(pass, salt, 2000);
+  const rawTok = randomHex(16); // 32 hex chars auto-login token
+  const tokHash = reze.server.sha256(rawTok);
+  profile.account.tokenHashes = [tokHash, ...(profile.account.tokenHashes || [])].slice(
+    0,
+    MAX_TOKEN_HASHES
+  );
+  index.byTokenHash[tokHash] = profile.profileId;
+  indexDirty = true;
+  markDirty(profile.profileId);
+  saveProfileNow(profile);
+  if (typeof setClientAutoLogin === "function") setClientAutoLogin(p, rawTok);
+  return { ok: true, reason: "changed" };
+}
+
 function mergeCareerInto(to, from) {
   for (const k of Object.keys(from || {})) {
     if (k === "mapEscapes" || k === "bossKillsByPreset") {
@@ -1093,6 +1138,21 @@ function cmdChatLogin(p, args) {
   );
 }
 
+function cmdChatChangePass(p, args) {
+  if (args.length < 2) {
+    p.chat("^4[ReZE]^1 Usage: /changepass <oldpass> <newpass>");
+    return;
+  }
+  // NOTE: the `say` was already cancelled by the dispatcher, so passwords
+  // are never echoed to public chat.
+  const r = changePassword(p.id, args[0], args.slice(1).join(" "));
+  p.chat(
+    r.ok
+      ? "^4[ReZE]^1 Password changed. A fresh auto-login token was set."
+      : `^4[ReZE]^1 Change password failed: ^3${r.reason}^1`
+  );
+}
+
 function printProfileSummary(p, target) {
   const profile = getProfileForPlayerId(target.id);
   if (!profile) {
@@ -1261,6 +1321,12 @@ export function initProfiles() {
     reze.server.print(JSON.stringify(profile, null, 2));
   });
 
+  // External UI hook (e.g. web panel): re-print the /top leaderboard in chat
+  core.on("show_top_players", (ev) => {
+    const p = ev && ev.playerId ? reze.players.byId(ev.playerId) : null;
+    if (p && p.connected) cmdChatTop(p, []);
+  });
+
   // --- Chat commands ---
   reze.on("client_command", (ev) => {
     const p = ev.player;
@@ -1271,13 +1337,23 @@ export function initProfiles() {
     if (!text.startsWith("/") && !text.startsWith("!")) return;
     const parts = text.slice(1).split(/\s+/).filter(Boolean);
     const name = (parts[0] || "").toLowerCase();
-    if (name !== "register" && name !== "login" && name !== "profile" && name !== "top") return;
+    if (
+      name !== "register" &&
+      name !== "login" &&
+      name !== "changepass" &&
+      name !== "profile" &&
+      name !== "top"
+    ) return;
+    // Cancel BEFORE dispatching: /changepass args contain passwords and must
+    // never be echoed to public chat.
     ev.cancel();
     const args = parts.slice(1);
     if (name === "register") {
       cmdChatRegister(p, args);
     } else if (name === "login") {
       cmdChatLogin(p, args);
+    } else if (name === "changepass") {
+      cmdChatChangePass(p, args);
     } else if (name === "profile") {
       const target = args.length > 0 ? findPlayerByArg(args[0]) : p;
       if (!target) {

@@ -465,7 +465,42 @@ export function addXp(id, amount, reason = "") {
     savePlayer(id);
   }
 
+  // Admin XP grants persist right away even when no level-up occurred
+  if (reason === "admin") savePlayer(id);
+
   return rec.xp;
+}
+
+/**
+ * Admin/backend helper: force a player's level (and matching XP) directly.
+ * Emits `econ_level_up` on increase, persists immediately and notifies the
+ * player in chat when connected.
+ */
+export function setLevel(id, targetLevel, reason = "admin") {
+  if (!isValidSlotId(id)) return { ok: false, reason: "invalid_slot" };
+  const rec = ensureRecord(id);
+  if (!rec) return { ok: false, reason: "invalid_slot" };
+  const lvl = Math.max(1, Math.min(1000, Math.floor(Number(targetLevel) || 1)));
+  const oldLevel = rec.level;
+  rec.xp = cumulativeXpForLevel(lvl);
+  rec.level = lvl;
+  rec.dirty = true;
+  rec.loaded = true;
+  if (rec.level > oldLevel) {
+    core.emit("econ_level_up", {
+      playerId: id,
+      newLevel: rec.level,
+      oldLevel,
+      xp: rec.xp,
+      reason,
+    });
+  }
+  savePlayer(id);
+  const p = reze.players.byId(id);
+  if (p && p.connected && !p.bot) {
+    p.chat(`^4[ReZE]^1 Level set to ^4${rec.level}^1 (XP: ${rec.xp}).`);
+  }
+  return { ok: true, level: rec.level, xp: rec.xp };
 }
 
 function showBalanceChat(player) {

@@ -293,5 +293,16 @@
   "admin": {
     "flag": "e",
     "config_flag": "h"
+  },
+  "mapvote": {
+    "enabled": true,
+    "rtv_ratio": 0.6,
+    "rtv_min_players": 1,
+    "rtv_delay_sec": 30,
+    "vote_duration_sec": 15,
+    "max_nominations": 5,
+    "max_vote_options": 5,
+    "change_delay_sec": 4,
+    "maps": []
   }
 }

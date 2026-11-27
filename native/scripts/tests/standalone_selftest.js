@@ -28,6 +28,8 @@ import * as materia from "../addons/materia.js";
 import * as zoneEditor from "../modules/zone_editor.js";
 import * as profiles from "../modules/profiles.js";
 import * as rpg from "../addons/rpg.js";
+import * as mapvote from "../addons/mapvote.js";
+import * as weapons from "../addons/weapons.js";
 
 const CSW_HEGRENADE = 4;
 const CSW_FLASHBANG = 25;
@@ -3170,6 +3172,174 @@ function runStandaloneSuite() {
           profiles.rebuildIndex();
         } catch (_e) {}
       }
+    })
+  );
+
+  // ==========================================================================
+  // 8c. Admin Menu Commands & MapVote/Weapons Cross-Worker APIs
+  //     (econ.setLevel/addXp admin path, rpg admin respec/unlock/grantSP,
+  //      profiles.changePassword validation, mapvote pool/rtv/next structures,
+  //      weapons auto-rebuy toggle)
+  // ==========================================================================
+
+  record(
+    runSync("menus_commands_and_mapvote", () => {
+      const stamp = String(Math.floor(reze.server.gameTime * 1000) % 1000000);
+      const slot = 1;
+      const details = [];
+
+      // --- 1. economy setLevel + addXp (the admin menu / reze_setlevel path) ---
+      const prevLevel = econ.getLevel(slot);
+      const prevXp = econ.getXp(slot);
+      try {
+        assert(typeof econ.setLevel === "function", "econ.setLevel is not exported");
+        econ.setLevel(slot, 12, "selftest");
+        assert(econ.getLevel(slot) === 12, `setLevel(1,12) failed (level=${econ.getLevel(slot)})`);
+        const xpBefore = econ.getXp(slot);
+        econ.addXp(slot, 500, "admin");
+        assert(
+          econ.getXp(slot) === xpBefore + 500,
+          `addXp(1,500,'admin') failed (${xpBefore} -> ${econ.getXp(slot)})`
+        );
+        details.push(`level ${prevLevel}->12, xp +500 (restored)`);
+      } finally {
+        try {
+          econ.setLevel(slot, prevLevel, "selftest_restore");
+        } catch (_e) {}
+        try {
+          const dxp = prevXp - econ.getXp(slot);
+          if (dxp !== 0) econ.addXp(slot, dxp, "selftest_restore");
+        } catch (_e) {}
+        try {
+          econ.setLevel(slot, prevLevel, "selftest_restore");
+        } catch (_e) {}
+      }
+
+      // --- 2. RPG admin APIs on a temp profile bound to slot 1 ---
+      const rpgId = `selftest_menu_rpg_${stamp}`;
+      let rpgPrevBinding = null;
+      try {
+        const tmpProfile = profiles.createOrLoadProfileById(rpgId, "MenuRpgTester");
+        assert(
+          tmpProfile && (tmpProfile.profileId === rpgId || tmpProfile.id === rpgId),
+          "createOrLoadProfileById(menu_rpg) failed"
+        );
+        rpgPrevBinding = profiles.bindProfileForTest(slot, rpgId);
+
+        const sp0 = num2(((profiles.getProfile(slot) || {}).rpg || {}).bonusHumanSp, 0);
+        rpg.grantBonusSp(slot, "human", 5);
+        const sp1 = num2(((profiles.getProfile(slot) || {}).rpg || {}).bonusHumanSp, 0);
+        assert(sp1 === sp0 + 5, `grantBonusSp(human,+5) failed (${sp0} -> ${sp1})`);
+
+        const featDefs = rpg.getFeatDefs();
+        assert(Array.isArray(featDefs) && featDefs.length > 0, "no feat defs available");
+        const featId = featDefs[0].id;
+        rpg.adminUnlockFeat(slot, featId);
+        let prof = profiles.getProfile(slot);
+        assert(
+          (prof.featsUnlocked || []).includes(featId),
+          `adminUnlockFeat('${featId}') did not record the feat in featsUnlocked`
+        );
+        rpg.adminUnlockFeat(slot, "all");
+        prof = profiles.getProfile(slot);
+        for (const f of featDefs) {
+          assert((prof.featsUnlocked || []).includes(f.id), `adminUnlockFeat('all') missed feat '${f.id}'`);
+        }
+
+        const tree = rpg.getTree("human");
+        const node = tree.nodes.find((n) => n.kind !== "hub");
+        assert(node, "no non-hub node in the human tree for the respec test");
+        prof = profiles.getProfile(slot);
+        if (!prof.rpg.humanAllocated.includes(node.id)) prof.rpg.humanAllocated.push(node.id);
+        rpg.adminRespecPlayer(slot, "human");
+        prof = profiles.getProfile(slot);
+        assert(
+          !prof.rpg.humanAllocated.includes(node.id),
+          "adminRespecPlayer did not clear the allocated node"
+        );
+        details.push(`bonusSp ${sp0}->${sp1}, feats ${featDefs.length}/${featDefs.length}, respec cleared '${node.id}'`);
+      } finally {
+        try {
+          profiles.bindProfileForTest(slot, rpgPrevBinding);
+        } catch (_e) {}
+        try {
+          profiles.deleteProfileById(rpgId);
+        } catch (_e) {}
+        try {
+          profiles.rebuildIndex();
+        } catch (_e) {}
+      }
+
+      // --- 3. profiles.changePassword validation (temp account on slot 1) ---
+      const pwId = `selftest_menu_pw_${stamp}`;
+      let pwPrevBinding = null;
+      try {
+        const pwProfile = profiles.createOrLoadProfileById(pwId, "MenuPwTester");
+        assert(
+          pwProfile && (pwProfile.profileId === pwId || pwProfile.id === pwId),
+          "createOrLoadProfileById(menu_pw) failed"
+        );
+        const user = `menu_${stamp}`;
+        const reg = profiles.registerProfileAccount(pwId, user, "oldpass123");
+        assert(reg && reg.ok === true, `registerProfileAccount failed: ${reg && reg.reason}`);
+        pwPrevBinding = profiles.bindProfileForTest(slot, pwId);
+
+        const wrongOld = profiles.changePassword(slot, "definitely_wrong_pw", "newpass456");
+        assert(wrongOld && wrongOld.ok === false, "changePassword accepted a wrong old password");
+        const tooShort = profiles.changePassword(slot, "oldpass123", "12345");
+        assert(tooShort && tooShort.ok === false, "changePassword accepted a <6 char new password");
+        const okChange = profiles.changePassword(slot, "oldpass123", "newpass456");
+        assert(
+          okChange && okChange.ok === true,
+          `changePassword(valid) failed: ${okChange && okChange.reason}`
+        );
+        const verifyNew = profiles.verifyAccountLogin(user, "newpass456");
+        assert(verifyNew && verifyNew.ok === true, "verifyAccountLogin failed after successful changePassword");
+        const verifyOld = profiles.verifyAccountLogin(user, "oldpass123");
+        assert(verifyOld && verifyOld.ok === false, "old password still valid after changePassword");
+        details.push("changePassword: wrong-old rejected, <6 rejected, valid ok");
+      } finally {
+        try {
+          profiles.bindProfileForTest(slot, pwPrevBinding);
+        } catch (_e) {}
+        try {
+          profiles.deleteProfileById(pwId);
+        } catch (_e) {}
+        try {
+          profiles.rebuildIndex();
+        } catch (_e) {}
+      }
+
+      // --- 4. mapvote structures (pool / rtv status / next map) ---
+      assert(typeof mapvote.getAvailableMaps === "function", "mapvote.getAvailableMaps missing");
+      assert(typeof mapvote.getRtvStatus === "function", "mapvote.getRtvStatus missing");
+      assert(typeof mapvote.getNextMap === "function", "mapvote.getNextMap missing");
+      const maps = mapvote.getAvailableMaps();
+      assert(Array.isArray(maps), `mapvote.getAvailableMaps() must return an Array (got ${typeof maps})`);
+      const rtv = mapvote.getRtvStatus();
+      assert(
+        rtv && typeof rtv === "object" && "votes" in rtv && "needed" in rtv && "active" in rtv,
+        `mapvote.getRtvStatus() must return {votes, needed, active} (got ${JSON.stringify(rtv)})`
+      );
+      const nextMap = mapvote.getNextMap();
+      assert(typeof nextMap === "string", `mapvote.getNextMap() must return a string (got ${typeof nextMap})`);
+      details.push(`maps=${maps.length}, rtv={votes:${rtv.votes},needed:${rtv.needed},active:${rtv.active}}, next='${nextMap}'`);
+
+      // --- 5. weapons auto-rebuy toggle (restored cleanly) ---
+      assert(typeof weapons.isAutoRebuyEnabled === "function", "weapons.isAutoRebuyEnabled missing");
+      assert(typeof weapons.toggleAutoRebuy === "function", "weapons.toggleAutoRebuy missing");
+      const autoBefore = Boolean(weapons.isAutoRebuyEnabled(1));
+      weapons.toggleAutoRebuy(1);
+      const autoAfter = Boolean(weapons.isAutoRebuyEnabled(1));
+      assert(autoAfter === !autoBefore, `toggleAutoRebuy did not flip state (${autoBefore} -> ${autoAfter})`);
+      weapons.toggleAutoRebuy(1);
+      assert(
+        Boolean(weapons.isAutoRebuyEnabled(1)) === autoBefore,
+        "auto-rebuy state was not restored by the second toggle"
+      );
+      details.push(`autorebuy ${autoBefore} -> ${autoAfter} -> restored`);
+
+      return details.join(" | ");
     })
   );
 

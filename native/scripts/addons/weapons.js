@@ -213,6 +213,19 @@ export function canChooseGuns(id) {
   return true;
 }
 
+export function isAutoRebuyEnabled(id) {
+  return Boolean(autoRebuy[id]);
+}
+
+export function toggleAutoRebuy(id) {
+  autoRebuy[id] = autoRebuy[id] ? 0 : 1;
+  const p = reze.players.byId(id);
+  if (p && p.connected) {
+    p.chat(`^4[ReZE]^1 Weapon Auto-Rebuy is now ^3${autoRebuy[id] ? "ON" : "OFF"}^1.`);
+  }
+  return Boolean(autoRebuy[id]);
+}
+
 function openPrimaryMenu(id) {
   const p = reze.players.byId(id);
   if (!p || !p.alive || p.bot || !core.isHuman(id)) return;

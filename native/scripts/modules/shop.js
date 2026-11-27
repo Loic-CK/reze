@@ -39,6 +39,7 @@ const globalRoundBuys = new Map(); // key -> count
 let canChooseGunsProvider = null;
 let adminCheckerProvider = null;
 let adminFlagsCheckerProvider = null; // (id, flagsBits) => bool — per-item admin flag gating
+let rpgSpProvider = null; // (id) => available RPG SP — wired by the RPG addon (no circular import)
 const menuActionHandlers = new Map(); // actionKey -> (playerId) => void
 
 function stripQuotes(s) {
@@ -450,6 +451,10 @@ export function setAdminFlagsChecker(fn) {
   adminFlagsCheckerProvider = typeof fn === "function" ? fn : null;
 }
 
+export function setRpgSpProvider(fn) {
+  rpgSpProvider = typeof fn === "function" ? fn : null;
+}
+
 // AMXX reze_shop.inc query natives (reze_shop.sma:1174-1330)
 export function findItem(query) {
   return findItemByKeyOrAlias(query);
@@ -506,6 +511,97 @@ export function registerMainMenuAction(actionKey, handler) {
   menuActionHandlers.set(String(actionKey), handler);
 }
 
+// Class hub — 3 items, always 1 single page.
+function openClassesHub(id) {
+  const p = reze.players.byId(id);
+  if (!p || !p.connected || p.bot) return false;
+
+  p.showMenu(
+    {
+      title: "\\yReZE Classes",
+      items: [
+        { id: "human", label: "\\wHuman Class", enabled: true },
+        { id: "zombie", label: "\\wZombie Class", enabled: true },
+        { id: "back", label: "\\w<- Back to Main Menu", enabled: true },
+      ],
+      exitOption: true,
+    },
+    (_idx, itemId) => {
+      if (itemId === "human") classes.openClassMenu(id, core.Team.HUMAN);
+      else if (itemId === "zombie") classes.openClassMenu(id, core.Team.ZOMBIE);
+      else if (itemId === "back") openMainMenu(id);
+    }
+  );
+  return true;
+}
+
+// "More" hub — max 7 items, always 1 single page. With `includeUnstuck` the
+// RPG bonuses  top entries merge into one item so the page never overflows.
+function openMoreMenu(id, includeUnstuck = false) {
+  const p = reze.players.byId(id);
+  if (!p || !p.connected || p.bot) return false;
+
+  const menuItems = [];
+  if (includeUnstuck) {
+    menuItems.push({ id: "unstuck", label: "\\wUnstuck (/unstuck)", enabled: true });
+  }
+  menuItems.push({ id: "leader", label: "\\wVote Leader / Controls (/vl)", enabled: true });
+  menuItems.push({ id: "prefs", label: "\\wPreferences & Visuals (/prefs)", enabled: true });
+  menuItems.push({ id: "mapvote", label: "\\wRTV / Nominate Map (/rtv)", enabled: true });
+  if (includeUnstuck) {
+    menuItems.push({ id: "bonustop", label: "\\wMy RPG Bonuses & Top (/bonuses)", enabled: true });
+  } else {
+    menuItems.push({ id: "bonuses", label: "\\wMy RPG Bonuses (/bonuses)", enabled: true });
+    menuItems.push({ id: "top", label: "\\wTop Players (/top)", enabled: true });
+  }
+  menuItems.push({ id: "help", label: "\\wHelp & Commands (/help)", enabled: true });
+  menuItems.push({ id: "back", label: "\\w<- Back to Main Menu", enabled: true });
+
+  p.showMenu(
+    {
+      title: "\\yReZE Team, Prefs & More",
+      items: menuItems,
+      exitOption: true,
+    },
+    (_idx, itemId) => {
+      switch (itemId) {
+        case "unstuck":
+          director.tryUnstuck(id);
+          break;
+        case "leader":
+          core.emit("open_leader_menu", { playerId: id });
+          break;
+        case "prefs": {
+          const fn = menuActionHandlers.get("hud");
+          if (fn) fn(id);
+          else core.emit("open_hud_menu", { playerId: id });
+          break;
+        }
+        case "mapvote":
+          core.emit("open_mapvote_menu", { playerId: id });
+          break;
+        case "bonuses":
+          core.emit("show_rpg_bonuses", { playerId: id });
+          break;
+        case "top":
+          core.emit("show_top_players", { playerId: id });
+          break;
+        case "bonustop":
+          core.emit("show_rpg_bonuses", { playerId: id });
+          core.emit("show_top_players", { playerId: id });
+          break;
+        case "help":
+          core.emit("open_help_menu", { playerId: id });
+          break;
+        case "back":
+          openMainMenu(id);
+          break;
+      }
+    }
+  );
+  return true;
+}
+
 export function openMainMenu(id) {
   const p = reze.players.byId(id);
   if (!p || !p.connected || p.bot) return false;
@@ -516,34 +612,44 @@ export function openMainMenu(id) {
   const xp = econ.getXp(id);
   const nextXp = econ.getNextLevelXp(id);
 
-  const title = `\\yReZE Main Menu\n\\wLevel \\y${level} \\d(XP: ${xp}/${nextXp}) \\w| \\y${balance} ${currency}`;
+  const title = `\\yReZE Main Menu\\n\\wLevel \\y${level} \\d(XP: ${xp}/${nextXp}) \\w| \\y${balance} ${currency}`;
 
-  let gunsLabel = "\\wBuy Guns";
-  let gunsEnabled = false;
+  // Buy Guns slot: disabled for dead/zombies; enabled to pick while the player
+  // can still choose — and enabled as an Auto-Rebuy toggle once weapons are locked.
+  let gunsLabel;
+  let gunsEnabled;
   if (!p.alive) {
     gunsLabel = "Buy Guns \\d(Dead)";
+    gunsEnabled = false;
   } else if (!core.isHuman(id)) {
-    gunsLabel = "Buy Guns \\d(Humans Only)";
+    gunsLabel = "Buy Guns \\d(Zombies Cannot Use)";
+    gunsEnabled = false;
   } else if (canChooseGuns(id)) {
     gunsLabel = "\\wBuy Guns";
     gunsEnabled = true;
   } else {
-    gunsLabel = "Buy Guns \\d(Already Chosen)";
+    gunsLabel = "\\wBuy Guns \\d(Toggle Auto-Rebuy)";
+    gunsEnabled = true;
   }
 
+  const sp = rpgSpProvider ? Math.max(0, Number(rpgSpProvider(id)) || 0) : 0;
+  const rpgLabel = sp > 0 ? `\\yRPG Skill Tree \\y[${sp} SP]` : "\\yRPG Skill Tree & Profile";
+
+  // Exactly 7 items => 1 single GoldSrc page (7 items/page), Extra Items on Page 1 slot 2.
+  const admin = isPlayerAdmin(id);
   const menuItems = [
     { id: "guns", label: gunsLabel, enabled: gunsEnabled },
-    { id: "shop", label: "\\wExtra Items", enabled: true },
-    { id: "skills", label: "\\wActive Skills", enabled: true },
-    { id: "zclass", label: "\\wZombie Class", enabled: true },
-    { id: "hclass", label: "\\wHuman Class", enabled: true },
-    { id: "unstuck", label: "\\wUnstuck", enabled: true },
-    { id: "hud", label: "\\wHUD Settings", enabled: true },
-    { id: "rpg", label: "\\yRPG Skill Tree & Profile", enabled: true },
+    { id: "shop", label: "\\wExtra Items (/shop)", enabled: true },
+    { id: "skills", label: "\\wActive Skills (/skills)", enabled: true },
+    { id: "classes", label: "\\wClasses (/class)", enabled: true },
+    { id: "rpg", label: rpgLabel, enabled: true },
   ];
-
-  if (isPlayerAdmin(id)) {
-    menuItems.push({ id: "admin", label: "\\yAdmin Menu", enabled: true });
+  if (admin) {
+    menuItems.push({ id: "more", label: "\\wTeam, Prefs & Unstuck", enabled: true });
+    menuItems.push({ id: "admin", label: "\\yAdmin Panel (/zeadmin)", enabled: true });
+  } else {
+    menuItems.push({ id: "unstuck", label: "\\wUnstuck (/unstuck)", enabled: true });
+    menuItems.push({ id: "more", label: "\\wTeam, Prefs & More", enabled: true });
   }
 
   p.showMenu(
@@ -554,34 +660,28 @@ export function openMainMenu(id) {
     },
     (_idx, action) => {
       switch (action) {
-        case "guns":
-          if (canChooseGuns(id)) {
-            const fn = menuActionHandlers.get("guns");
-            if (fn) fn(id);
-            else core.emit("open_guns_menu", { playerId: id });
-          }
+        case "guns": {
+          // Enabled either to pick guns or (already equipped) to toggle Auto-Rebuy
+          const fn = menuActionHandlers.get("guns");
+          if (fn) fn(id);
+          else core.emit("open_guns_menu", { playerId: id });
           break;
+        }
         case "shop":
           openShopMenu(id);
           break;
         case "skills":
           openSkillsMenu(id);
           break;
-        case "zclass":
-          classes.openClassMenu(id, core.Team.ZOMBIE);
-          break;
-        case "hclass":
-          classes.openClassMenu(id, core.Team.HUMAN);
+        case "classes":
+          openClassesHub(id);
           break;
         case "unstuck":
           director.tryUnstuck(id);
           break;
-        case "hud": {
-          const fn = menuActionHandlers.get("hud");
-          if (fn) fn(id);
-          else core.emit("open_hud_menu", { playerId: id });
+        case "more":
+          openMoreMenu(id, admin);
           break;
-        }
         case "rpg":
           core.emit("open_rpg_menu", { playerId: id });
           break;
@@ -752,7 +852,7 @@ export function initShop() {
     core.setOpenMainMenuHandler((id) => openMainMenu(id));
   }
   core.on("open_main_menu", (ev) => {
-    openMainMenu(ev.id ?? ev.playerId ?? 0);
+    if (ev && ev.playerId) openMainMenu(ev.playerId);
   });
 
   reze.on("player_disconnect", (ev) => {

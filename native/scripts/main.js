@@ -36,6 +36,7 @@ import * as bosses from "./addons/bosses.js";
 import * as materia from "./addons/materia.js";
 import * as escalation from "./addons/escalation.js";
 import * as radarPings from "./addons/radar_pings.js";
+import * as mapvote from "./addons/mapvote.js";
 import { registerNativeSelfTest } from "./tests/native_selftest.js";
 import { initStandaloneSelfTest } from "./tests/standalone_selftest.js";
 import { initStressDriver } from "./tests/stress_driver.js";
@@ -382,6 +383,78 @@ function stripQuotes(s) {
 }
 
 // ============================================================================
+// `/spec` & `/join` Client Commands (standalone stack only)
+// ============================================================================
+
+function handleSpec(p) {
+  if (!p || !p.connected || p.bot) return;
+  core.setSpectator(p.id, true);
+  p.chat("^4[ReZE]^1 You are now a ^3spectator^1. Type ^4/join^1 to get back in the game.");
+}
+
+function handleJoin(p) {
+  if (!p || !p.connected || p.bot) return;
+  if (p.team === reze.CsTeam.CT || p.team === reze.CsTeam.Terrorist) {
+    p.chat("^4[ReZE]^1 You are already on a team.");
+    return;
+  }
+  p.forceJoinTeam(reze.CsTeam.CT, false);
+  p.chat("^4[ReZE]^1 You joined the ^3CT^1 team. Type ^4/help^1 for the command list.");
+}
+
+// ============================================================================
+// Help Menu (`/help`, `/commands`, `reze_help`, `open_help_menu` event)
+// ============================================================================
+
+const HELP_CATEGORIES = {
+  combat: [
+    "^4[ReZE Help]^1 Combat & Shop: ^3/guns^1 buy weapons, ^3/shop^1 extra items, ^3/skills^1 active skills, ^3/unstuck^1 if stuck.",
+    "Classes: ^3/zclass^1 (zombie) / ^3/hclass^1 (human). Leader: ^3/vl^1 vote, ^3/leader^1 menu, ^3/mark^1 ping.",
+  ],
+  rpg: [
+    "^4[ReZE Help]^1 RPG & Profile: ^3/rpg^1 opens the skill tree, feats and respec; the main menu ^3/ze^1 shows level/XP/AP.",
+    "Earn XP and AP by playing — spend AP in the RPG trees to shape your human and zombie builds.",
+  ],
+  team: [
+    "^4[ReZE Help]^1 Team & Map: ^3/rtv^1 rock the vote, ^3/nominate <map>^1 nominate a map, ^3/mapvote^1 opens the map vote menu.",
+    "Map info: ^3/timeleft^1, ^3/currentmap^1, ^3/nextmap^1. ^3/spec^1 to spectate, ^3/join^1 to rejoin CT.",
+  ],
+  prefs: [
+    "^4[ReZE Help]^1 Preferences & Visuals: ^3/hud^1 HUD settings, ^3/hide [off|near|all|<radius>]^1 teammate hiding.",
+    "^3/radar^1 radar toggle, ^3/ping <kind>^1 tactical 3D ping. Type ^3/help^1 to reopen this menu.",
+  ],
+};
+
+function openHelpMenu(playerId) {
+  const p = reze.players.byId(playerId);
+  if (!p || !p.connected || p.bot) return;
+
+  p.showMenu(
+    {
+      title: "\\yReZE Help — Command Categories",
+      items: [
+        { id: "combat", label: "\\wCombat, Guns & Shop", enabled: true },
+        { id: "rpg", label: "\\wRPG, Feats & Profile", enabled: true },
+        { id: "team", label: "\\wTeam, Map & RTV", enabled: true },
+        { id: "prefs", label: "\\wPreferences & Visuals", enabled: true },
+        { id: "back", label: "\\r<- Back to Main Menu", enabled: true },
+      ],
+      exitOption: true,
+    },
+    (_i, itemId) => {
+      if (itemId === "back") {
+        core.emit("open_main_menu", { playerId });
+        return;
+      }
+      const lines = HELP_CATEGORIES[itemId];
+      if (lines) {
+        for (const line of lines) p.chat(line);
+      }
+    }
+  );
+}
+
+// ============================================================================
 // Bootstrap Wiring
 // ============================================================================
 
@@ -400,6 +473,25 @@ reze.on("client_command", (ev) => {
     return;
   }
 
+  // Standalone-only client commands: /spec, /join(/play), /help(/commands)
+  if (runtimeMode.standalone) {
+    if (cmd === "reze_spec") {
+      ev.cancel();
+      handleSpec(ev.player);
+      return;
+    }
+    if (cmd === "reze_join") {
+      ev.cancel();
+      handleJoin(ev.player);
+      return;
+    }
+    if (cmd === "reze_help") {
+      ev.cancel();
+      if (ev.player) openHelpMenu(ev.player.id);
+      return;
+    }
+  }
+
   if (cmd === "say" || cmd === "say_team") {
     const text = stripQuotes(ev.args || "");
     const lower = text.toLowerCase();
@@ -412,8 +504,42 @@ reze.on("client_command", (ev) => {
       const rest = text.slice(5).trim();
       cyclePlayerHide(ev.player, rest);
       ev.cancel();
+      return;
+    }
+    if (runtimeMode.standalone) {
+      if (lower === "/spec" || lower === "!spec") {
+        ev.cancel();
+        handleSpec(ev.player);
+      } else if (
+        lower === "/join" ||
+        lower === "!join" ||
+        lower === "/play" ||
+        lower === "!play"
+      ) {
+        ev.cancel();
+        handleJoin(ev.player);
+      } else if (
+        lower === "/help" ||
+        lower === "!help" ||
+        lower === "/commands" ||
+        lower === "!commands"
+      ) {
+        ev.cancel();
+        if (ev.player) openHelpMenu(ev.player.id);
+      }
     }
   }
+});
+
+// Core event bus wirings: hide-mode cycling + help menu entry point
+core.on("toggle_hide_mode", (ev) => {
+  if (!ev || !ev.playerId) return;
+  const p = reze.players.byId(ev.playerId);
+  if (p) cyclePlayerHide(p, ev.arg || "");
+});
+
+core.on("open_help_menu", (ev) => {
+  if (ev && ev.playerId) openHelpMenu(ev.playerId);
 });
 
 reze.on("player_disconnect", (ev) => {
@@ -474,6 +600,7 @@ if (runtimeMode.standalone) {
   rpg.initRpg();
   escalation.initEscalation();
   radarPings.initRadarPings();
+  mapvote.initMapVote();
   initStandaloneSelfTest();
   initStressDriver();
 }

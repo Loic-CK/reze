@@ -22,6 +22,7 @@ import * as core from "../core/engine.js";
 import * as classes from "../modules/classes.js";
 import * as economy from "../modules/economy.js";
 import * as profiles from "../modules/profiles.js";
+import * as shop from "../modules/shop.js";
 
 // ============================================================================
 // Config: rpg.json domain + embedded fallback defaults
@@ -635,6 +636,198 @@ export function respecTree(playerId, treeKey, profileOverride = null) {
   if (!profileOverride) applyPlayerRpgStats(playerId);
   core.emit("rpg_changed", { playerId, treeKey: key, kind: "respec" });
   return { ok: true, reason: "" };
+}
+
+// ============================================================================
+// Backend/admin helpers: bonus SP, admin respec, admin feat unlocks, bonuses chat
+// ============================================================================
+
+/** Total spendable SP (human + zombie) for a connected player's profile. */
+export function getTotalAvailableSp(playerId) {
+  const p = reze.players.byId(playerId);
+  if (!p || !p.connected) return 0;
+  const profile = profiles.getProfile(playerId);
+  if (!profile) return 0;
+  ensureProfileShape(profile);
+  return getAvailableSp(profile, "human") + getAvailableSp(profile, "zombie");
+}
+
+function normalizeBonusTreeKey(treeKey) {
+  const k = String(treeKey || "").toLowerCase();
+  if (k === "human" || k === "h") return "human";
+  if (k === "zombie" || k === "z") return "zombie";
+  if (k === "both" || k === "all") return "both";
+  return null;
+}
+
+/**
+ * Grant (or retract, negative amount) bonus SP to a player's human/zombie
+ * tree(s). Bonus is clamped so it never drops below 0. Persists + emits
+ * `rpg_changed`; returns the resulting available SP per tree.
+ */
+export function grantBonusSp(playerId, treeKey, amount) {
+  const profile = profiles.getProfile(playerId);
+  if (!profile) return { ok: false, reason: "no_profile" };
+  ensureProfileShape(profile);
+  const key = normalizeBonusTreeKey(treeKey);
+  if (!key) return { ok: false, reason: "unknown_tree" };
+  const delta = Math.floor(Number(amount) || 0);
+  if (key === "human" || key === "both") {
+    profile.rpg.bonusHumanSp = Math.max(0, num(profile.rpg.bonusHumanSp, 0) + delta);
+  }
+  if (key === "zombie" || key === "both") {
+    profile.rpg.bonusZombieSp = Math.max(0, num(profile.rpg.bonusZombieSp, 0) + delta);
+  }
+  profiles.saveProfileNow(profile);
+  core.emit("rpg_changed", { playerId, treeKey: key, kind: "bonus_sp", delta });
+  return {
+    ok: true,
+    humanSp: getAvailableSp(profile, "human"),
+    zombieSp: getAvailableSp(profile, "zombie"),
+  };
+}
+
+/**
+ * Admin respec: reset a tree (or both) back to its hub WITHOUT any AP charge
+ * and regardless of mid-round restrictions, then re-apply live stats.
+ */
+export function adminRespecPlayer(playerId, treeKey = "all") {
+  const profile = profiles.getProfile(playerId);
+  if (!profile) return { ok: false, reason: "no_profile" };
+  ensureProfileShape(profile);
+  const key = normalizeBonusTreeKey(treeKey) || "both";
+  if (key === "human" || key === "both") {
+    profile.rpg.humanAllocated = [getTree("human").hubId];
+  }
+  if (key === "zombie" || key === "both") {
+    profile.rpg.zombieAllocated = [getTree("zombie").hubId];
+  }
+  profiles.saveProfileNow(profile);
+  applyPlayerRpgStats(playerId);
+  core.emit("rpg_changed", { playerId, treeKey: key, kind: "admin_respec" });
+  return { ok: true };
+}
+
+/**
+ * Admin feat unlock: `"all"` unlocks every feat not yet unlocked, otherwise
+ * the matching feat id. Awards the feat's bonusSp to the matching tree(s)
+ * exactly like `evaluateFeats` does, then persists.
+ */
+export function adminUnlockFeat(playerId, featIdOrAll) {
+  const profile = profiles.getProfile(playerId);
+  if (!profile) return { ok: false, reason: "no_profile" };
+  ensureProfileShape(profile);
+  const feats = getFeatDefs();
+  const awardFeat = (feat) => {
+    if (profile.featsUnlocked.includes(feat.id)) return false;
+    profile.featsUnlocked.push(feat.id);
+    const bonus = num(feat.bonusSp, getRpgConfig().feat_bonus_sp);
+    const tree = feat.tree || "both";
+    if (tree === "human" || tree === "both") {
+      profile.rpg.bonusHumanSp = num(profile.rpg.bonusHumanSp, 0) + bonus;
+    }
+    if (tree === "zombie" || tree === "both") {
+      profile.rpg.bonusZombieSp = num(profile.rpg.bonusZombieSp, 0) + bonus;
+    }
+    return true;
+  };
+  let unlockedCount = 0;
+  const q = String(featIdOrAll || "").toLowerCase();
+  if (q === "all") {
+    for (const feat of feats) {
+      if (awardFeat(feat)) unlockedCount++;
+    }
+  } else {
+    const feat = feats.find((f) => String(f.id).toLowerCase() === q);
+    if (!feat) return { ok: false, reason: "unknown_feat" };
+    if (awardFeat(feat)) unlockedCount++;
+  }
+  profiles.saveProfileNow(profile);
+  return { ok: true, unlockedCount };
+}
+
+const BONUS_STAT_LABELS = {
+  damage_dealt: "DMG",
+  knockback_dealt: "KB",
+  damage_taken: "DMG taken",
+  knockback_taken: "KB taken",
+  max_health: "HP",
+  armor: "Armor",
+  speed: "Speed",
+  gravity: "Gravity",
+  hp_mult: "HP",
+  xp_mult: "XP",
+  ap_mult: "AP",
+  boss_dmg: "Boss DMG",
+  armor_shred: "Armor shred",
+  regen_hps: "Regen",
+  materia_cd_red: "Materia CD",
+  infect_power: "Infect",
+};
+const PERCENT_BONUS_STATS = new Set([
+  "damage_dealt",
+  "knockback_dealt",
+  "damage_taken",
+  "knockback_taken",
+  "gravity",
+  "hp_mult",
+  "xp_mult",
+  "ap_mult",
+  "boss_dmg",
+  "armor_shred",
+  "materia_cd_red",
+  "infect_power",
+]);
+
+function formatBonusStats(stats) {
+  const parts = [];
+  for (const k of Object.keys(stats || {})) {
+    const v = num(stats[k], 0);
+    if (v === 0) continue;
+    const label = BONUS_STAT_LABELS[k] || k;
+    if (PERCENT_BONUS_STATS.has(k)) {
+      parts.push(`${label} ${v > 0 ? "+" : ""}${Math.round(v * 1000) / 10}%`);
+    } else {
+      parts.push(`${label} ${v > 0 ? "+" : ""}${Math.round(v * 100) / 100}`);
+    }
+  }
+  return parts.length > 0 ? parts.join(", ") : "none";
+}
+
+function allocatedKeystoneNames(profile, treeKey) {
+  const tree = getTree(treeKey);
+  const allocated = profile.rpg[allocKeyFor(treeKey)] || [];
+  return allocated
+    .map((id) => tree.byId.get(id))
+    .filter((n) => n && n.kind === "keystone")
+    .map((n) => n.name);
+}
+
+/** Concise chat summary of a player's active tree bonuses + keystones. */
+export function printPlayerBonusesChat(playerId) {
+  const p = reze.players.byId(playerId);
+  if (!p || !p.connected) return false;
+  const profile = profiles.getProfile(playerId);
+  if (!profile) {
+    p.chat("^4[ReZE RPG]^1 No profile loaded yet — play a round first.");
+    return false;
+  }
+  ensureProfileShape(profile);
+  const h = computeTreeBonuses(profile, "human");
+  const z = computeTreeBonuses(profile, "zombie");
+  const hKeys = allocatedKeystoneNames(profile, "human");
+  const zKeys = allocatedKeystoneNames(profile, "zombie");
+  p.chat(
+    `^4[ReZE RPG]^1 Bonuses — SP: ^3${getAvailableSp(profile, "human")}^1 human / ` +
+      `^3${getAvailableSp(profile, "zombie")}^1 zombie (bonus ^4${num(profile.rpg.bonusHumanSp, 0)}^1/^4${num(profile.rpg.bonusZombieSp, 0)}^1)`
+  );
+  p.chat(
+    `^3 Human:^1 ${formatBonusStats(h.stats)}${hKeys.length > 0 ? ` | Keystones: ^4${hKeys.join(", ")}^1` : ""}`
+  );
+  p.chat(
+    `^3 Zombie:^1 ${formatBonusStats(z.stats)}${zKeys.length > 0 ? ` | Keystones: ^4${zKeys.join(", ")}^1` : ""}`
+  );
+  return true;
 }
 
 // ============================================================================
@@ -1450,6 +1643,16 @@ export function initRpg() {
     reloadRpgConfig();
   });
 
+  // Shop SP provider — guarded so this works even before shop.js exposes the hook
+  if (typeof shop.setRpgSpProvider === "function") {
+    shop.setRpgSpProvider(getTotalAvailableSp);
+  }
+
+  // External UI hook (e.g. web panel): print the player's bonuses in chat
+  core.on("show_rpg_bonuses", (ev) => {
+    if (ev && ev.playerId) printPlayerBonusesChat(ev.playerId);
+  });
+
   // ---- career tracking -----------------------------------------------------
   core.on("damage_dealt", (ev) => {
     const attackerId = resolveId(ev.attackerId, ev.attacker);
@@ -1733,6 +1936,9 @@ export function initRpg() {
         ev.cancel();
       } else if (text === "/feats" || text === "!feats") {
         openRpgMenu(ev.player.id, "feats", 0);
+        ev.cancel();
+      } else if (text === "/bonuses" || text === "!bonuses" || text === "/stats" || text === "!stats") {
+        printPlayerBonusesChat(ev.player.id);
         ev.cancel();
       }
     }

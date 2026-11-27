@@ -21,6 +21,8 @@ import * as classes from "./classes.js";
 import * as director from "./director.js";
 import * as econ from "./economy.js";
 import * as shop from "./shop.js";
+import { isEntWatchEnabledFor, setEntWatchEnabledFor } from "../addons/materia.js";
+import { isAutoRebuyEnabled, toggleAutoRebuy } from "../addons/weapons.js";
 
 const MAX_SLOTS = 32;
 const HUD_BAR_SEGMENTS = 14;
@@ -646,6 +648,14 @@ export function toggleSpeedometer(id) {
   return playerSpeedometer[id];
 }
 
+function hideModeLabel(id) {
+  const hm = reze.hide.getMode(id);
+  if (!hm || hm.mode === "off") return "\\rOFF";
+  if (hm.mode === "teammates") return "\\yAll";
+  return `\\yNearby (${Math.round(hm.radius || 0)}u)`;
+}
+
+// Unified Preferences & Visuals — 7 items, always 1 single page.
 export function openHudMenu(id) {
   const p = reze.players.byId(id);
   if (!p || !p.connected || p.bot) return false;
@@ -666,20 +676,44 @@ export function openHudMenu(id) {
       label: `Bhop Speedometer: ${playerSpeedometer[id] ? "\\yEnabled" : "\\rDisabled"}`,
       enabled: true,
     },
+    {
+      id: "hide",
+      label: `Hide Teammates: ${hideModeLabel(id)}`,
+      enabled: true,
+    },
+    {
+      id: "entwatch",
+      label: `EntWatch HUD: ${isEntWatchEnabledFor(id) ? "\\yEnabled" : "\\rDisabled"}`,
+      enabled: true,
+    },
+    {
+      id: "autorebuy",
+      label: `Weapon Auto-Rebuy: ${isAutoRebuyEnabled(id) ? "\\yEnabled" : "\\rDisabled"}`,
+      enabled: true,
+    },
+    { id: "back", label: "\\w<- Back to Main Menu", enabled: true },
   ];
 
   p.showMenu(
     {
-      title: "ReZE HUD Preferences",
+      title: "ReZE Preferences & Visuals",
       items,
       timeoutSec: 30,
       exitOption: true,
     },
     (_idx, actionId) => {
       if (!actionId) return;
+      if (actionId === "back") {
+        core.emit("open_main_menu", { playerId: id });
+        return;
+      }
       if (actionId === "toggle") toggleHud(id);
       else if (actionId === "style") toggleHudMode(id);
       else if (actionId === "speed") toggleSpeedometer(id);
+      else if (actionId === "hide") core.emit("toggle_hide_mode", { playerId: id });
+      else if (actionId === "entwatch") setEntWatchEnabledFor(id, !isEntWatchEnabledFor(id));
+      else if (actionId === "autorebuy") toggleAutoRebuy(id);
+      // Re-open so the refreshed state is visible immediately
       openHudMenu(id);
     }
   );
@@ -756,6 +790,12 @@ export function initHud() {
       return;
     }
 
+    if (cmd === "reze_prefs") {
+      openHudMenu(p.id);
+      ev.cancel();
+      return;
+    }
+
     if (cmd === "say" || cmd === "say_team") {
       const msg = stripQuotes(ev.args).toLowerCase();
       if (msg === "/hud" || msg === "!hud") {
@@ -773,6 +813,9 @@ export function initHud() {
         toggleSpeedometer(p.id);
         ev.cancel();
       } else if (msg === "/hudmenu" || msg === "!hudmenu") {
+        openHudMenu(p.id);
+        ev.cancel();
+      } else if (msg === "/prefs" || msg === "!prefs") {
         openHudMenu(p.id);
         ev.cancel();
       }

@@ -92,7 +92,7 @@ function votesNeeded(humanCount) {
   return Math.max(2, Math.ceil(humanCount * voteRatio));
 }
 
-function openVoteLeaderMenu(id) {
+function openVoteMenu(id) {
   const p = reze.players.byId(id);
   if (!p || !p.connected || p.bot) return;
 
@@ -213,6 +213,20 @@ function clearLeader(announce) {
   }
 }
 
+function beaconGlowLabel() {
+  if (beaconEnabled && glowEnabled) return "\\yBoth";
+  if (beaconEnabled) return "\\yBeacon only";
+  if (glowEnabled) return "\\yGlow only";
+  return "\\rOFF";
+}
+
+function beaconGlowStateName() {
+  if (beaconEnabled && glowEnabled) return "BOTH";
+  if (beaconEnabled) return "BEACON ONLY";
+  if (glowEnabled) return "GLOW ONLY";
+  return "OFF";
+}
+
 function openLeaderMenu(id) {
   const p = reze.players.byId(id);
   if (!p || !p.connected || p.bot) return;
@@ -221,13 +235,12 @@ function openLeaderMenu(id) {
     return;
   }
 
-  // AMXX OpenLeaderMenu (reze_addon_leader.sma:540-570)
+  // 7 items => 1 single GoldSrc page; Beacon & Glow share one cycling item.
   p.showMenu(
     {
       title: "\\yReZE Team Leader Controls",
       items: [
-        { id: "beacon", label: `Beacon Ring: ${beaconEnabled ? "\\yON" : "\\rOFF"}`, enabled: true },
-        { id: "glow", label: `Gold Glow Shell: ${glowEnabled ? "\\yON" : "\\rOFF"}`, enabled: true },
+        { id: "beacon_glow", label: `Beacon & Glow: ${beaconGlowLabel()}`, enabled: true },
         { id: "mark_defend", label: "Ping Marker: \\yDEFEND HERE \\d(at aim)", enabled: true },
         { id: "mark_fallback", label: "Ping Marker: \\rFALL BACK \\d(at aim)", enabled: true },
         { id: "mark_follow", label: "Ping Marker: \\wFOLLOW ME \\d(at self)", enabled: true },
@@ -240,15 +253,22 @@ function openLeaderMenu(id) {
     (_i, itemId) => {
       if (director.getLeader() !== id || !p.alive || !core.isHuman(id)) return;
 
-      if (itemId === "beacon") {
-        beaconEnabled = !beaconEnabled;
-        p.chat(`^4[ReZE]^1 Leader beacon ring is now ^3${beaconEnabled ? "ON" : "OFF"}^1.`);
-        openLeaderMenu(id);
-      } else if (itemId === "glow") {
-        glowEnabled = !glowEnabled;
+      if (itemId === "beacon_glow") {
+        // Cycle Both -> Beacon only -> Glow only -> OFF
+        if (beaconEnabled && glowEnabled) {
+          glowEnabled = false;
+        } else if (beaconEnabled && !glowEnabled) {
+          beaconEnabled = false;
+          glowEnabled = true;
+        } else if (!beaconEnabled && glowEnabled) {
+          glowEnabled = false;
+        } else {
+          beaconEnabled = true;
+          glowEnabled = true;
+        }
         if (glowEnabled) applyLeaderGlow(id);
         else clearLeaderGlow(id);
-        p.chat(`^4[ReZE]^1 Leader glow shell is now ^3${glowEnabled ? "ON" : "OFF"}^1.`);
+        p.chat(`^4[ReZE]^1 Leader Beacon & Glow is now ^3${beaconGlowStateName()}^1.`);
         openLeaderMenu(id);
       } else if (itemId === "mark_defend") {
         placeMarker(id, "defend", true);
@@ -272,6 +292,11 @@ function openLeaderMenu(id) {
       }
     }
   );
+}
+
+export function openLeaderOrVoteMenu(id) {
+  if (director.getLeader() === id) openLeaderMenu(id);
+  else openVoteMenu(id);
 }
 
 function resolveLeaderTarget(query) {
@@ -318,6 +343,10 @@ export function initLeader() {
   loadConfig();
   reze.on("map_start", precacheAssets);
   cfg.onReload(loadConfig);
+
+  core.on("open_leader_menu", (ev) => {
+    if (ev && ev.playerId) openLeaderOrVoteMenu(ev.playerId);
+  });
 
   reze.on("player_disconnect", (ev) => {
     const id = ev.playerId;
@@ -486,7 +515,7 @@ export function initLeader() {
     }
     if (cmd === "reze_voteleader") {
       ev.cancel();
-      openVoteLeaderMenu(id);
+      openVoteMenu(id);
       return;
     }
     if (cmd === "reze_mark") {
@@ -520,7 +549,7 @@ export function initLeader() {
 
       if (sub === "vl" || sub === "voteleader") {
         ev.cancel();
-        openVoteLeaderMenu(id);
+        openVoteMenu(id);
       } else if (sub === "leader") {
         ev.cancel();
         handleLeaderInfo(id);
