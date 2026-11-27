@@ -469,12 +469,11 @@
   function emphasized(key, n) { return passesFilter(key, n) && passesSearch(key, n); }
 
   /* ---------- Tree rendering ---------- */
-  function makeGlow(defs, id) {
-    var f = svgEl("filter", { id: id, x: "-60%", y: "-60%", width: "220%", height: "220%" }, defs);
-    svgEl("feGaussianBlur", { stdDeviation: "4", result: "b" }, f);
-    var m = svgEl("feMerge", {}, f);
-    svgEl("feMergeNode", { in: "b" }, m);
-    svgEl("feMergeNode", { in: "SourceGraphic" }, m);
+  function makeGlowGradient(defs, id, color) {
+    var g = svgEl("radialGradient", { id: id, cx: "50%", cy: "50%", r: "50%" }, defs);
+    svgEl("stop", { offset: "0%", "stop-color": color, "stop-opacity": "0.55" }, g);
+    svgEl("stop", { offset: "55%", "stop-color": color, "stop-opacity": "0.22" }, g);
+    svgEl("stop", { offset: "100%", "stop-color": color, "stop-opacity": "0" }, g);
   }
   function renderTree(key) {
     var svg = $("svg-" + key);
@@ -488,14 +487,15 @@
     EDGEREFS[key] = [];
 
     var defs = svgEl("defs", {}, svg);
-    var rg = svgEl("radialGradient", { id: "canvas-bg", cx: "50%", cy: "42%", r: "78%" }, defs);
+    var rg = svgEl("radialGradient", { id: "canvas-bg-" + key, cx: "50%", cy: "42%", r: "78%" }, defs);
     svgEl("stop", { offset: "0%", "stop-color": "#151d2e" }, rg);
     svgEl("stop", { offset: "55%", "stop-color": "#0b0f18" }, rg);
     svgEl("stop", { offset: "100%", "stop-color": "#070a10" }, rg);
-    makeGlow(defs, "glow-gold");
-    makeGlow(defs, "glow-cyan");
-    makeGlow(defs, "glow-crimson");
-    svgEl("rect", { x: -800, y: -800, width: 2600, height: 2600, fill: "url(#canvas-bg)" }, svg);
+    makeGlowGradient(defs, "glow-gold-" + key, "#f0c050");
+    makeGlowGradient(defs, "glow-cyan-" + key, "#38d9ff");
+    makeGlowGradient(defs, "glow-crimson-" + key, "#ef5350");
+    makeGlowGradient(defs, "glow-venom-" + key, "#9be64c");
+    svgEl("rect", { x: -800, y: -800, width: 2600, height: 2600, fill: "url(#canvas-bg-" + key + ")" }, svg);
 
     var labels = SECTOR_LABELS[key] || [];
     for (i = 0; i < labels.length; i++) {
@@ -573,7 +573,10 @@
       "aria-label": String(n.name || n.id) + " (" + kind + ", " + st + ")"
     }, svg);
     if (st === "allocated" || kind === "keystone") {
-      svgEl("circle", { r: kind === "keystone" ? 38 : 22, "class": "halo", filter: "url(#glow-gold)" }, g);
+      var haloGrad;
+      if (st === "allocated") haloGrad = (key === "zombie" ? "glow-crimson-" : "glow-gold-") + key;
+      else haloGrad = (key === "zombie" ? "glow-venom-" : "glow-cyan-") + key;
+      svgEl("circle", { r: kind === "keystone" ? 38 : 22, "class": "halo", fill: "url(#" + haloGrad + ")", "pointer-events": "none" }, g);
     }
     svgEl("circle", { r: rOut + 6, "class": "outer-ring", fill: "none", stroke: "#232c3d", "stroke-width": 1 }, g);
     var shape;
@@ -877,7 +880,7 @@
     var card = el("div", "card insp-card", box);
     var head = el("div", "insp-head", card);
     var ic = svgEl("svg", { width: 46, height: 46, viewBox: "-24 -24 48 48", "class": "insp-icon" }, head);
-    if (st === "allocated" || n.kind === "keystone") svgEl("circle", { r: 21, "class": "halo" }, ic);
+    if (st === "allocated" || n.kind === "keystone") svgEl("circle", { r: 21, "class": "halo", fill: st === "allocated" ? "rgba(240,192,80,0.22)" : "rgba(56,217,255,0.16)", "pointer-events": "none" }, ic);
     var shp;
     if (n.kind === "hub") shp = svgEl("polygon", { points: polyPoints(0, 0, 20, 6, -Math.PI / 2), "class": "shape" }, ic);
     else if (n.kind === "core") shp = svgEl("circle", { r: 9, "class": "shape" }, ic);
@@ -1217,7 +1220,8 @@
     var svg = $("svg-" + key);
     if (!svg) return;
     var d = DRAG[key];
-    on(svg, "wheel", function (e) {
+    var wheelEv = ("onwheel" in document) ? "wheel" : "mousewheel";
+    on(svg, wheelEv, function (e) {
       e = e || window.event;
       var dy = 0;
       if (e.deltaY != null) dy = e.deltaY;

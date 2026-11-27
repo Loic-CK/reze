@@ -14,6 +14,7 @@ a temporary fake cstrike/ directory and exercises:
 import http.client
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -372,6 +373,77 @@ class FastDLWebUITest(unittest.TestCase):
         self.assertNotIn("innerHTML", js_src)
         chk = subprocess.run(["node", "--check", js_path], capture_output=True, text=True)
         self.assertEqual(chk.returncode, 0, chk.stderr)
+
+    def test_rpg_page_cef1_crash_safety(self):
+        # CEF1 (the Chromium build embedded in the CS 1.6 client) hard-crashes
+        # on SVG <filter> primitives, and does not support CSS
+        # filter/backdrop-filter, CSS custom properties (var(--...)), or CSS
+        # grid. The /rpg page must ship none of those, and the two skill trees
+        # rendered into one page need per-tree unique SVG <defs> gradient IDs.
+        status, _headers, raw = self.request("GET", "/rpg?t=test")
+        self.assertEqual(status, 200)
+        html = raw.decode("utf-8")
+
+        css_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.css")
+        js_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.js")
+        with open(css_path, "r", encoding="utf-8") as fh:
+            css_src = fh.read()
+        with open(js_path, "r", encoding="utf-8") as fh:
+            js_src = fh.read()
+        # The served page inlines both assets verbatim.
+        self.assertIn(css_src, html)
+        self.assertIn(js_src, html)
+
+        # --- Zero SVG filter crash triggers in the served HTML and JS ---
+        for src, name in ((html, "served html"), (js_src, "rpg_tree.js")):
+            self.assertNotIn("<filter", src, name)
+            self.assertNotIn('svgEl("filter"', src, name)
+            self.assertNotIn("svgEl('filter'", src, name)
+            self.assertNotIn('createElementNS(SVGNS, "filter"', src, name)
+            for prim in ("feGaussianBlur", "feMerge", "feMergeNode", "feDropShadow"):
+                self.assertNotIn(prim, src, f"{prim} in {name}")
+            self.assertNotIn('filter="url(', src, name)
+            self.assertNotIn('filter: "url(', src, name)
+            self.assertNotIn("filter: 'url(", src, name)
+
+        # --- Zero CSS filter / backdrop-filter declarations in rpg_tree.css
+        #     and in the served HTML <style> block. The regex is anchored on
+        #     CSS declarations so class names like .filter-chips or attributes
+        #     like data-filter="all" do NOT false-match. ---
+        style_blocks = re.findall(r"<style[^>]*>(.*?)</style>", html,
+                                  re.DOTALL | re.IGNORECASE)
+        self.assertTrue(style_blocks, "served /rpg page must inline a <style> block")
+        html_css = "\n".join(style_blocks)
+        filter_decl_re = re.compile(
+            r"(?:^|[;{]\s*)(?:-webkit-)?(?:backdrop-)?filter\s*:",
+            re.MULTILINE | re.IGNORECASE)
+        filter_trans_re = re.compile(r"transition\s*:[^;]*\bfilter\b", re.IGNORECASE)
+        for src, name in ((css_src, "rpg_tree.css"), (html_css, "served <style>")):
+            m = filter_decl_re.search(src)
+            self.assertIsNone(m, f"CSS filter/backdrop-filter declaration in {name}: "
+                                 f"{m.group(0).strip()!r}" if m else name)
+            m = filter_trans_re.search(src)
+            self.assertIsNone(m, f"transition animates the filter property in {name}: "
+                                 f"{m.group(0).strip()!r}" if m else name)
+
+        # --- CEF1 CSS compatibility in rpg_tree.css ---
+        self.assertNotIn("var(--", css_src, "CSS custom properties unsupported by CEF1")
+        m = re.search(r"display\s*:\s*grid\b", css_src)
+        self.assertIsNone(m, f"display: grid unsupported by CEF1: {m.group(0)!r}" if m
+                          else "display: grid unsupported by CEF1")
+        self.assertNotIn("grid-template-columns", css_src)
+
+        # --- Per-tree unique SVG <defs> gradient IDs (human + zombie trees are
+        #     rendered into the same document, so IDs must be suffixed per tree
+        #     instead of shared literals) ---
+        self.assertIn("canvas-bg-", js_src)
+        self.assertIn("canvas-bg-", html)
+        self.assertNotIn('id: "canvas-bg"', js_src)
+        self.assertIn("glow-gold-", js_src)
+        self.assertIn("glow-gold-", html)
+        self.assertNotIn("makeGlow(", js_src)
+        self.assertNotIn('id: "glow-gold"', js_src)
+        self.assertIn("radialGradient", js_src)
 
     def test_web_base_url_written_and_blocked_from_fastdl(self):
         base_file = os.path.join(self.bridge, "web_base_url.txt")
