@@ -47,11 +47,13 @@ build-native-i386:
     - ./scripts/fetch-sdk.sh
     - ./scripts/build-native.sh --release
     - |
-      mkdir -p build/release stage/addons/reze/dlls stage/addons/reze/scripts stage/addons/reze/configs stage/configs
+      mkdir -p build/release stage/addons/reze/dlls stage/addons/reze/scripts stage/addons/reze/configs stage/configs stage/scripts/web
       cp build/native/reze_mm_i386.so stage/addons/reze/dlls/
       cp -a native/scripts/. stage/addons/reze/scripts/
       cp -a configs/reze/. stage/addons/reze/configs/
       cp configs/plugins-metamod-native.ini configs/plugins-metamod-coexistence.ini stage/configs/
+      cp scripts/fastdl.py scripts/fastdl.sh stage/scripts/
+      cp -a scripts/web/. stage/scripts/web/
       cp VERSION stage/
       BUNDLE="reze-native-${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}.tar.gz"
       tar -czf "build/release/${BUNDLE}" -C stage .
@@ -101,10 +103,11 @@ release-gitlab:
       ### Quick Install
       1. Extract `reze-native-$CI_COMMIT_TAG.tar.gz` into `hlds/cstrike/`.
       2. Ensure `linux addons/reze/dlls/reze_mm_i386.so` is listed in `hlds/cstrike/addons/metamod/plugins.ini`.
-      3. Verify checksums with `sha256sum -c SHA256SUMS.txt`.
+      3. Optional, for the `/rpg` Skill Tree web UI: start the FastDL sidecar with `./scripts/fastdl.sh start` (or `python3 scripts/fastdl.py`).
+      4. Verify checksums with `sha256sum -c SHA256SUMS.txt`.
     assets:
       links:
-        - name: "reze-native-${CI_COMMIT_TAG}.tar.gz (Full Bundle: .so + JS + Configs)"
+        - name: "reze-native-${CI_COMMIT_TAG}.tar.gz (Full Bundle: .so + JS + Configs + FastDL/RPG Web UI)"
           url: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-native/${CI_COMMIT_TAG}/reze-native-${CI_COMMIT_TAG}.tar.gz"
           link_type: package
         - name: "reze_mm_i386.so (32-bit Metamod-R Binary)"

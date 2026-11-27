@@ -72,7 +72,7 @@ fi
 BINARY_ERRORS=0
 for f in "${FILES_TO_AUDIT[@]}"; do
     # Forbidden runtime/vendor prefixes
-    if [[ "$f" =~ ^(hlds|steamcmd|sdk|build)/ || "$f" == "plugins/include" ]]; then
+    if [[ "$f" =~ ^(hlds|steamcmd|sdk|build)/ ]]; then
         fail "Forbidden runtime/vendor path tracked in Git: $f"
         BINARY_ERRORS=$((BINARY_ERRORS + 1))
         continue
@@ -160,7 +160,7 @@ fi
 # ------------------------------------------------------------------------------
 shopt -s nullglob
 SHELL_SCRIPTS=()
-for s in "$ROOT_DIR"/scripts/*.sh "$ROOT_DIR"/.githooks/* "$ROOT_DIR"/compile.sh "$ROOT_DIR"/start.sh "$ROOT_DIR"/update.sh "$ROOT_DIR"/tests/*.sh; do
+for s in "$ROOT_DIR"/scripts/*.sh "$ROOT_DIR"/.githooks/* "$ROOT_DIR"/start.sh "$ROOT_DIR"/update.sh "$ROOT_DIR"/tests/*.sh; do
     [[ -f "$s" ]] && SHELL_SCRIPTS+=("$s")
 done
 

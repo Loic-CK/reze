@@ -77,8 +77,7 @@ linux addons/yapb/bin/yapb.so                # bots
   native stack boots by default — `start.sh` does **not** pass `+reze_native_standalone 1` —
   and it wins the `amx_map` server-command registration.
 - AMX Mod X runs in parallel purely to serve server owners' own third-party `.amxx` plugins
-  (add them to `addons/amxmodx/configs/plugins.ini`). Compile `.sma` sources from `plugins/`
-  with `./compile.sh`.
+  (add them to `addons/amxmodx/configs/plugins.ini`).
 
 ### Pure zero-AMXX standalone mode — `configs/plugins-metamod-native.ini`
 
@@ -216,12 +215,8 @@ Notable modules:
 ├── tests/                      # run_server_test.sh + *.scenario
 ├── docs/                       # OPERATIONS.md (this file), GITOPS.md, NATIVE_ARCHITECTURE.md,
 │                               # MISTRAL_HANDOFF.md, ARCHITECTURE.md, MODDING_GUIDE.md
-├── data/
-│   └── lang/                   # multilingual dictionaries (reze.txt)
-├── plugins/                    # generic .sma starter sources (dev_example.sma) + ./compile.sh workflow
 ├── start.sh                    # live server launcher (port 27015)
 ├── update.sh                   # base HLDS update via SteamCMD (AppID 90, steam_legacy)
-├── compile.sh                  # amxxpc compile of plugins/*.sma -> hlds amxmodx plugins
 └── hlds/                       # runtime server — gitignored, managed only via deploy.sh
 ```
 
@@ -393,7 +388,6 @@ A scenario passes with **0 `[REZE_NATIVE_TEST] FAIL`** markers and **0 uncaught
 | `tests/reze_native_standalone.scenario` | Full standalone parity suite (`de_dust2`, `METAMOD_REPLACE` + reze + yapb only; selftests print `[REZE_NATIVE_TEST] PASS: …`) |
 | `tests/reze_native_jurassicpark4.scenario` | `ze_jurassicpark4` map/cvar/entity checks, `reze_bsp_dump`, `reze_standalone_selftest`, `reze_js_reload`, `reze_native_status` |
 | `tests/reze_native_phase_a.scenario` | Phase A coexistence checks (AMXX + `reze_native_standalone 0`) |
-| `tests/smoke.scenario` | Baseline ReHLDS + ReGameDLL + Metamod-R + AMX Mod X + YaPB smoke check |
 
 ### FastDL web UI unit tests (`tests/test_rpg_web_ui.py`)
 

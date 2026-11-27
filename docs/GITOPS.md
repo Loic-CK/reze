@@ -17,11 +17,10 @@ ReZE enforces a strict boundary between **Git-tracked source code** and the **un
 | `native/scripts/` — Hot-reloadable ES2023 game logic (`main.js`, `core/`, `modules/`, `addons/`, `tests/`, `types/reze.d.ts`) | `*.amxx`, `*.so`, `*.bsp`, `*.wad`, `*.mdl`, `*.log`, `*.vault` |
 | `configs/reze/` — Cascading JSON game configs (`core.json`, `classes.json`, `weapons.json`, `items.json`, `maps/`, `maps/prefixes/`) | |
 | `configs/plugins-metamod-coexistence.ini`, `configs/plugins-metamod-native.ini` — Metamod-R plugin templates | |
-| `data/lang/` — Multilingual dictionaries (`reze.txt`) | |
 | `scripts/` — GitOps build, deploy, and validation scripts (`build-native.sh`, `deploy.sh`, `gitops-check.sh`, `fastdl.*`, `fetch-sdk.sh`) | |
 | `tests/` — Automated HLDS test harness & scenarios (`run_server_test.sh` + `*.scenario`) | |
 | `.githooks/` — Shared Git pre-commit guardrails | |
-| `docs/`, `README.md`, `compile.sh`, `start.sh`, `update.sh` | |
+| `docs/`, `README.md`, `start.sh`, `update.sh` | |
 
 **Rule:** Never edit files directly inside `hlds/cstrike/addons/{reze,amxmodx}/`. Edit the tracked source in Git, build, and reconcile `hlds/` with `./scripts/deploy.sh`.
 
@@ -32,7 +31,7 @@ ReZE enforces a strict boundary between **Git-tracked source code** and the **un
 ### SemVer `X.Y.Z`
 - Root `VERSION` holds the release version in strict `MAJOR.MINOR.PATCH` format, starting from baseline `0.0.1`.
 - `native/CMakeLists.txt` reads `VERSION`, validates `^[0-9]+\.[0-9]+\.[0-9]+$`, and defines `REZE_VERSION` for `reze::kNativeVersion` (`reze.server.version` and `meta list`).
-- **Agent-owned autonomous bumps**: On shippable runtime/code/config/script tasks (`native/`, `configs/`, `data/`, `scripts/`, `start.sh`), the agent autonomously bumps `MAJOR` (`X+1.0.0`), `MINOR` (`X.Y+1.0`), or `PATCH` (`X.Y.Z+1`), updates `VERSION`, rebuilds `reze_mm_i386.so`, and creates the annotated tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`. Docs-only, CI-only, and rule-only commits (`README.md`, `docs/**`, `AGENTS.md`, `.gitlab-ci.yml`) do **not** bump `VERSION` or create release tags.
+- **Agent-owned autonomous bumps**: On shippable runtime/code/config/script tasks (`native/`, `configs/`, `scripts/`, `start.sh`), the agent autonomously bumps `MAJOR` (`X+1.0.0`), `MINOR` (`X.Y+1.0`), or `PATCH` (`X.Y.Z+1`), updates `VERSION`, rebuilds `reze_mm_i386.so`, and creates the annotated tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`. Docs-only, CI-only, and rule-only commits (`README.md`, `docs/**`, `AGENTS.md`, `.gitlab-ci.yml`) do **not** bump `VERSION` or create release tags.
 
 ### Branch Strategy & Remote Push
 - **Remote `origin`**: `git@gitlab.com:LoicCK/reze.git`.

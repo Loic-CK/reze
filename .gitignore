@@ -11,9 +11,6 @@
 /sdk/
 /build/
 
-# Local symlink into hlds/ for starter compile.sh
-/plugins/include
-
 # Compiled AMXX plugins & native binaries/libraries
 *.amxx
 *.amx

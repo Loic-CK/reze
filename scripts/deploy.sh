@@ -39,7 +39,6 @@ DEPLOY_REZE_NATIVE_DIR="$CSTRIKE_DIR/addons/reze"
 DEPLOY_REZE_NATIVE_CONFIGS_DIR="$DEPLOY_REZE_NATIVE_DIR/configs"
 
 SRC_CONFIGS_REZE="$ROOT_DIR/configs/reze"
-SRC_LANG_DIR="$ROOT_DIR/data/lang"
 SRC_NATIVE_SCRIPTS="$ROOT_DIR/native/scripts"
 
 RUN_BUILD_NATIVE=0
@@ -61,12 +60,12 @@ Always (standalone ReZE Native, with or without AMX Mod X):
 
 When hlds/cstrike/addons/amxmodx is present (optional third-party AMXX coexistence):
   - Syncs configs/reze/              -> hlds/.../amxmodx/configs/reze/
-  - Syncs data/lang/reze*.txt        -> hlds/.../amxmodx/data/lang/
-  - With --clean, removes leftover retired reze_*.amxx and plugins-reze.ini
+  - With --clean, removes leftover retired reze_*.amxx, plugins-reze.ini,
+    and stale reze.txt / reze_*.txt in hlds/.../amxmodx/data/lang/
 
 Options:
   --build-native  Run scripts/build-native.sh before deploying
-  --clean         Remove stale deployed reze_* plugins, manifests, configs, lang, and scripts
+  --clean         Remove stale deployed reze_* plugins, plugins-reze.ini, reze*.txt lang files, and extra synced files
   --dry-run       Show what would be deployed/removed without modifying hlds/
   -h, --help      Show this help message
 EOF
@@ -154,12 +153,11 @@ sync_tree() {
 }
 
 # ------------------------------------------------------------------------------
-# Optional AMXX coexistence steps (clean stale retired reze_* AMXX files + configs/lang)
+# Optional AMXX coexistence steps (clean stale retired reze_* AMXX files + configs + lang)
 # ------------------------------------------------------------------------------
 PLUGINS_REMOVED=0
 CONFIGS_SYNCED=0
 MANIFEST_STATUS="absent"
-LANG_DEPLOYED=0
 LANG_REMOVED=0
 
 if [[ "$HAS_AMXX" -eq 1 ]]; then
@@ -185,31 +183,12 @@ if [[ "$HAS_AMXX" -eq 1 ]]; then
         MANIFEST_STATUS="removed"
     fi
 
-    run_cmd mkdir -p "$DEPLOY_LANG_DIR"
-    LANG_FILES=()
-    if [[ -d "$SRC_LANG_DIR" ]]; then
-        for f in "$SRC_LANG_DIR"/reze.txt "$SRC_LANG_DIR"/reze_*.txt; do
-            [[ -f "$f" ]] && LANG_FILES+=("$f")
-        done
-    fi
-
-    declare -A LANG_MAP=()
-    for lf in "${LANG_FILES[@]}"; do
-        base="$(basename "$lf")"
-        LANG_MAP["$base"]=1
-        run_cmd install -m 0644 "$lf" "$DEPLOY_LANG_DIR/$base"
-        LANG_DEPLOYED=$((LANG_DEPLOYED + 1))
-    done
-
-    if [[ "$CLEAN" -eq 1 ]]; then
+    if [[ "$CLEAN" -eq 1 && -d "$DEPLOY_LANG_DIR" ]]; then
         for deployed_lf in "$DEPLOY_LANG_DIR"/reze.txt "$DEPLOY_LANG_DIR"/reze_*.txt; do
             [[ -f "$deployed_lf" ]] || continue
-            base="$(basename "$deployed_lf")"
-            if [[ -z "${LANG_MAP[$base]:-}" ]]; then
-                echo "[deploy] Removing stale lang file: $base"
-                run_cmd rm -f "$deployed_lf"
-                LANG_REMOVED=$((LANG_REMOVED + 1))
-            fi
+            echo "[deploy] Removing retired lang file: $(basename "$deployed_lf")"
+            run_cmd rm -f "$deployed_lf"
+            LANG_REMOVED=$((LANG_REMOVED + 1))
         done
     fi
 fi
@@ -241,7 +220,7 @@ echo "[deploy] Reconcile complete (dry-run=$DRY_RUN, clean=$CLEAN, amxx=$HAS_AMX
 if [[ "$HAS_AMXX" -eq 1 ]]; then
     echo "  - AMXX    : $PLUGINS_REMOVED stale reze plugin(s) removed | manifest=$MANIFEST_STATUS"
     echo "  - Configs : $CONFIGS_SYNCED file(s) -> amxmodx/configs/reze/"
-    echo "  - Lang    : $LANG_DEPLOYED deployed, $LANG_REMOVED stale removed"
+    echo "  - Lang    : $LANG_REMOVED stale reze*.txt removed"
 else
     echo "  - AMXX    : skipped (amxmodx/ not present; ReZE Native only)"
 fi
