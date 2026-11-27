@@ -47,7 +47,9 @@ Extra arguments are forwarded to `hlds_run` via `"$@"`.
 
 ### RCON
 
-The production RCON password is `rcon_password "devrcon"` in `hlds/cstrike/server.cfg`.
+The RCON password is set via `rcon_password "<your-rcon-password>"` in `hlds/cstrike/server.cfg`.
+Operators must set a unique secret there — never commit or document a real value
+(the old hardcoded default is revoked and must not be used).
 
 ### Automation safety rule
 
@@ -323,8 +325,11 @@ mp_buytime -1
 mp_startmoney 16000
 log on
 mapchangecfgfile "server.cfg"
-rcon_password "devrcon"
+rcon_password "<your-rcon-password>"
 ```
+
+(`rcon_password` is redacted here on purpose: each operator must set a unique
+secret in `hlds/cstrike/server.cfg` — do not reuse or publish a real password.)
 
 (`sv_maxupdaterate/cmdrate 102` in `README.md` shorthand: max client update and command rates
 are both 102.)
@@ -389,6 +394,18 @@ A scenario passes with **0 `[REZE_NATIVE_TEST] FAIL`** markers and **0 uncaught
 | `tests/reze_native_jurassicpark4.scenario` | `ze_jurassicpark4` map/cvar/entity checks, `reze_bsp_dump`, `reze_standalone_selftest`, `reze_js_reload`, `reze_native_status` |
 | `tests/reze_native_phase_a.scenario` | Phase A coexistence checks (AMXX + `reze_native_standalone 0`) |
 | `tests/smoke.scenario` | Baseline ReHLDS + ReGameDLL + Metamod-R + AMX Mod X + YaPB smoke check |
+
+### FastDL web UI unit tests (`tests/test_rpg_web_ui.py`)
+
+A pure-Python `unittest` suite (no HLDS needed) that spins up `scripts/fastdl.py`
+on an ephemeral 127.0.0.1 port against a temporary fake `cstrike/` and covers the
+`/healthz`, `/cstrike/...` allowlist (including symlink-escape 403s), `/rpg` SPA,
+and `/api/rpg/state` + `/api/rpg/action` endpoints — including token redaction in
+access logs and `0600` permissions on bridge `req_*.json` files:
+
+```bash
+python3 -m unittest discover -s tests -p "test_rpg_web_ui.py" -v
+```
 
 ---
 

@@ -16,10 +16,15 @@ current_hash() {
 
 is_running() {
     if [[ -f "$FASTDL_PID_FILE" ]]; then
-        local pid
+        local pid cmdline
         pid="$(cat "$FASTDL_PID_FILE" 2>/dev/null || true)"
         if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-            return 0
+            # Guard against PID recycling: only trust the PID when its cmdline
+            # actually runs fastdl.py, so cmd_stop never kills an innocent process.
+            cmdline="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
+            if [[ "$cmdline" == *fastdl.py* ]]; then
+                return 0
+            fi
         fi
     fi
     return 1

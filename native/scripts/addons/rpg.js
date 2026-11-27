@@ -1001,7 +1001,34 @@ const WEB_BASE_URL_FILE = `${BRIDGE_DIR}/web_base_url.txt`;
 const SESSION_TTL_SEC = 1800;
 
 const webSessions = new Map(); // token -> { token, playerId, profileId, expiresAt }
+const resSeenAt = new Map(); // res_<id>.json file name -> first-seen ms (M9)
 let lastSessionSweepMs = 0;
+let randomHexCounter = 0;
+
+/**
+ * CSPRNG hex string: `bytes` random bytes -> `2 * bytes` hex chars (M2).
+ * Uses the native `reze.server.randomHex` binding when the binary provides it;
+ * falls back to sha256 over high-entropy input so older binaries still work.
+ */
+function randomHex(bytes = 16) {
+  const n = Math.max(1, Math.floor(Number(bytes) || 16));
+  if (typeof reze.server.randomHex === "function") {
+    return String(reze.server.randomHex(n)).slice(0, n * 2);
+  }
+  randomHexCounter++;
+  return reze.server
+    .sha256(`${Date.now()}:${randomHexCounter}:${Math.random()}:${Math.random()}:${n}`)
+    .slice(0, n * 2);
+}
+
+/** HTML-escape for MOTD embedding (&, ", <, >). */
+function escapeHtml(s) {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
 
 function isLoopbackIp(rawIp) {
   let s = String(rawIp || "").trim().toLowerCase();
@@ -1137,7 +1164,7 @@ export function createWebSession(playerId) {
     }
   }
   if (!token) {
-    token = reze.server.sha256(`${playerId}:${profile.profileId}:${Date.now()}:${Math.random()}`).slice(0, 32);
+    token = randomHex(16); // 32 hex chars, CSPRNG when the binary provides it
   }
   const expiresAt = nowSec + SESSION_TTL_SEC;
   webSessions.set(token, { token, playerId, profileId: profile.profileId, expiresAt });
@@ -1149,12 +1176,64 @@ export function createWebSession(playerId) {
 }
 
 function expireStaleWebSessions() {
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
   for (const [t, s] of webSessions) {
     if (s.expiresAt <= nowSec) {
       webSessions.delete(t);
       reze.server.deleteFile(`${SESSIONS_DIR}/${t}.json`);
     }
+  }
+
+  // Sweep SESSIONS_DIR on disk: delete session files whose expiresAt has passed
+  // so orphaned post-crash session files (never registered in webSessions) are cleaned
+  let sessionFiles = [];
+  try {
+    sessionFiles = reze.server.listDir(SESSIONS_DIR) || [];
+  } catch (_err) {
+    sessionFiles = [];
+  }
+  for (const f of sessionFiles) {
+    if (!f.endsWith(".json")) continue;
+    const token = f.slice(0, -".json".length);
+    if (webSessions.has(token)) continue; // live session — handled above
+    let expired = true;
+    try {
+      const raw = reze.server.readFile(`${SESSIONS_DIR}/${f}`);
+      if (raw !== null) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.expiresAt === "number" && parsed.expiresAt > nowSec) {
+          expired = false;
+        }
+      }
+    } catch (_err) {
+      expired = true; // unreadable/corrupt orphan -> remove
+    }
+    if (expired) reze.server.deleteFile(`${SESSIONS_DIR}/${f}`);
+  }
+
+  // Sweep BRIDGE_DIR: delete res_*.json response files older than 30 s
+  let bridgeFiles = [];
+  try {
+    bridgeFiles = reze.server.listDir(BRIDGE_DIR) || [];
+  } catch (_err) {
+    bridgeFiles = [];
+  }
+  const seenNow = new Set();
+  for (const f of bridgeFiles) {
+    if (!f.startsWith("res_") || !f.endsWith(".json")) continue;
+    seenNow.add(f);
+    const firstSeen = resSeenAt.get(f);
+    if (firstSeen === undefined) {
+      resSeenAt.set(f, nowMs);
+    } else if (nowMs - firstSeen > 30000) {
+      reze.server.deleteFile(`${BRIDGE_DIR}/${f}`);
+      resSeenAt.delete(f);
+    }
+  }
+  // clean resSeenAt entries when their files disappear
+  for (const f of [...resSeenAt.keys()]) {
+    if (!seenNow.has(f)) resSeenAt.delete(f);
   }
 }
 
@@ -1186,7 +1265,9 @@ export function openRpgMotd(playerId) {
   if (Boolean(cfg.get("rpg.web.enabled", true)) && typeof p.showMotd === "function") {
     const sess = createWebSession(playerId);
     if (sess) {
-      const safeUrl = String(sess.url || "");
+      const rawUrl = String(sess.url || "");
+      const safeUrl = escapeHtml(rawUrl); // HTML-escape &, ", <, > for MOTD embedding
+      const jsUrl = JSON.stringify(rawUrl).replace(/</g, "\\u003c"); // JS-string safe
       const html =
         `<!doctype html><html><head><meta http-equiv="refresh" content="0;url=${safeUrl}">` +
         `<title>ReZE RPG</title></head>` +
@@ -1194,7 +1275,7 @@ export function openRpgMotd(playerId) {
         `<h3>Opening ReZE RPG Skill Tree...</h3>` +
         `<p><a style="color:#6cf" href="${safeUrl}">Click here if not redirected</a></p>` +
         `<p style="color:#8fa3c8;font-size:12px">${safeUrl}</p>` +
-        `<script>window.location.replace(${JSON.stringify(safeUrl)});</script></body></html>`;
+        `<script>window.location.replace(${jsUrl});</script></body></html>`;
       p.showMotd("ReZE RPG Skill Tree", html);
       p.chat("^4[ReZE RPG]^1 Opened Skill Tree window. Use ^3/rpgmenu^1 for keyboard fallback.");
       return true;
@@ -1265,14 +1346,20 @@ export function pollWebBridge() {
       let res = { ok: false, reason: "unknown_action" };
       switch (action) {
         case "allocate":
-          res = allocateNode(sess.playerId, treeKey, nodeId);
-          break;
         case "refund":
-          res = refundNode(sess.playerId, treeKey, nodeId);
+        case "respec": {
+          // account-swap guard: the session must still point at the profile bound
+          // to this slot, otherwise a swapped account could write to the wrong profile
+          const curProf = profiles.getProfile(sess.playerId);
+          if (!curProf || (sess.profileId && curProf.profileId !== sess.profileId)) {
+            res = { ok: false, reason: "profile_mismatch" };
+            break;
+          }
+          if (action === "allocate") res = allocateNode(sess.playerId, treeKey, nodeId);
+          else if (action === "refund") res = refundNode(sess.playerId, treeKey, nodeId);
+          else res = respecTree(sess.playerId, treeKey);
           break;
-        case "respec":
-          res = respecTree(sess.playerId, treeKey);
-          break;
+        }
         case "register": {
           const pl = reze.players.byId(sess.playerId);
           if (pl && pl.connected && !pl.bot && typeof profiles.registerAccount === "function") {

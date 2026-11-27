@@ -14,6 +14,7 @@ a temporary fake cstrike/ directory and exercises:
 import http.client
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -387,6 +388,92 @@ class FastDLWebUITest(unittest.TestCase):
         # Sensitive bridge metadata stays 403 over /cstrike/.
         status, _h, _d = self.request("GET", "/cstrike/addons/reze/data/rpg_bridge/web_base_url.txt")
         self.assertEqual(status, 403)
+
+    def test_symlink_allowlist_bypass_blocked(self):
+        # A forbidden file at the cstrike root, reachable only via symlink.
+        cfg_path = os.path.join(self.cstrike, "server.cfg")
+        with open(cfg_path, "w", encoding="utf-8") as fh:
+            fh.write('rcon_password "supersecret"\n')
+        # Symlink inside an allowed dir (maps/*.res passes the URL allowlist)
+        # but resolves to server.cfg, which is NOT an allowlisted FastDL asset.
+        os.symlink("../server.cfg", os.path.join(self.cstrike, "maps", "leak.res"))
+        status, _h, data = self.request("GET", "/cstrike/maps/leak.res")
+        self.assertEqual(status, 403)
+        self.assertIn(b"403", data)
+        # Symlink resolving into the RPG bridge sessions dir must also be 403.
+        os.symlink(
+            os.path.join("..", "addons", "reze", "data", "rpg_bridge", "sessions", "abc.json"),
+            os.path.join(self.cstrike, "maps", "sess.res"))
+        status, _h, _d = self.request("GET", "/cstrike/maps/sess.res")
+        self.assertEqual(status, 403)
+        # Sanity: the real allowlisted asset is still served.
+        status, _h, data = self.request("GET", "/cstrike/maps/de_test.bsp")
+        self.assertEqual(status, 200)
+        self.assertEqual(data, b"BSPDATA")
+
+    def test_token_redacted_in_logs(self):
+        self.write_session(VALID_TOKEN)
+        records = []
+        original = fastdl.FastDLRequestHandler.log_message
+
+        def capture(_handler_self, fmt, *args):
+            records.append(fmt % args)
+
+        fastdl.FastDLRequestHandler.log_message = capture
+        try:
+            status, _h, _body = self.request("GET", f"/api/rpg/state?t={VALID_TOKEN}")
+        finally:
+            fastdl.FastDLRequestHandler.log_message = original
+        self.assertEqual(status, 200)
+        self.assertTrue(records, "expected at least one access-log line")
+        logs = "\n".join(records)
+        self.assertIn("t=REDACTED", logs)
+        self.assertNotIn(VALID_TOKEN, logs)
+
+    def test_action_req_file_mode_0600(self):
+        self.write_session(VALID_TOKEN)
+        modes = []
+        seen = set()
+        stop = threading.Event()
+
+        def loop():
+            while not stop.is_set():
+                try:
+                    for name in os.listdir(self.bridge):
+                        if name.startswith("req_") and name.endswith(".json"):
+                            req_id = name[len("req_"):-len(".json")]
+                            if req_id in seen:
+                                continue
+                            seen.add(req_id)
+                            req_path = os.path.join(self.bridge, name)
+                            try:
+                                st = os.stat(req_path)
+                                modes.append(stat.S_IMODE(st.st_mode))
+                                with open(req_path, "r", encoding="utf-8") as fh:
+                                    req = json.load(fh)
+                            except (OSError, ValueError):
+                                continue
+                            res = {"ok": True, "reqId": req.get("reqId", req_id),
+                                   "action": req.get("action")}
+                            res_path = os.path.join(self.bridge, f"res_{req_id}.json")
+                            tmp_path = res_path + ".tmp"
+                            with open(tmp_path, "w", encoding="utf-8") as fh:
+                                json.dump(res, fh)
+                            os.replace(tmp_path, res_path)
+                except OSError:
+                    pass
+                time.sleep(0.005)
+
+        t = threading.Thread(target=loop, daemon=True)
+        t.start()
+        self.addCleanup(stop.set)
+        status, _h, body = self.post_json("/api/rpg/action", {
+            "token": VALID_TOKEN,
+            "action": "refresh",
+        })
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertEqual(modes, [0o600])
 
 
 if __name__ == "__main__":

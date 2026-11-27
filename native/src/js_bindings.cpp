@@ -2,6 +2,8 @@
 #include "quickjs.h"
 
 #include <fcntl.h>
+#include <sys/random.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -14,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <random>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -276,7 +279,11 @@ JSValue Player_getInfoKey(JSContext* ctx, JSValueConst tv, int argc, JSValueCons
 
 JSValue Player_getTeam(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, static_cast<int>(engine::GetPlayerTeam(GetPlayerId(tv)))); }
 JSValue Player_setTeamProp(JSContext* ctx, JSValueConst tv, JSValueConst val) {
-    engine::SetPlayerTeam(GetPlayerId(tv), static_cast<CsTeam>(ToInt32(ctx, val, 0)));
+    const int raw = ToInt32(ctx, val, -1);
+    // CsTeam valid range: Unassigned=0 .. Spectator=3
+    if (raw >= 0 && raw <= 3) {
+        engine::SetPlayerTeam(GetPlayerId(tv), static_cast<CsTeam>(raw));
+    }
     return JS_UNDEFINED;
 }
 JSValue Player_getJoined(JSContext* ctx, JSValueConst tv) { return JS_NewBool(ctx, engine::IsPlayerJoined(GetPlayerId(tv))); }
@@ -394,8 +401,11 @@ JSValue Player_setTeam(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* 
 
 JSValue Player_setArmor(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
     const int armor = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
-    const auto type = static_cast<ArmorType>(argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0);
-    engine::SetPlayerArmor(GetPlayerId(tv), armor, type);
+    int rawType = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
+    // ArmorType valid range: None=0 .. VestHelm=2
+    if (rawType < 0) rawType = 0;
+    if (rawType > 2) rawType = 2;
+    engine::SetPlayerArmor(GetPlayerId(tv), armor, static_cast<ArmorType>(rawType));
     return JS_UNDEFINED;
 }
 
@@ -1468,8 +1478,10 @@ JSValue Server_writeFileAtomic(JSContext* ctx, JSValueConst /*tv*/, int argc, JS
     const bool keepBackup = argc < 3 ? true : (JS_ToBool(ctx, argv[2]) != 0);
     const std::string tmpPath = full.string() + ".tmp";
 
-    const int fd = ::open(tmpPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    const int fd = ::open(tmpPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) return JS_FALSE;
+    // In case the .tmp already existed from a prior crash under another mode.
+    ::chmod(tmpPath.c_str(), 0600);
 
     const char* data = content.data();
     size_t remaining = content.size();
@@ -1502,6 +1514,7 @@ JSValue Server_writeFileAtomic(JSContext* ctx, JSValueConst /*tv*/, int argc, JS
             std::filesystem::file_size(full, bec) > 0) {
             std::filesystem::copy_file(full, full.string() + ".bak",
                                        std::filesystem::copy_options::overwrite_existing, bec);
+            ::chmod((full.string() + ".bak").c_str(), 0600);
         }
     }
 
@@ -1575,6 +1588,57 @@ JSValue Server_hashPassword(JSContext* ctx, JSValueConst /*tv*/, int argc, JSVal
     const std::string salt = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
     const int iterations = argc >= 3 ? ToInt32(ctx, argv[2], 2000) : 2000;
     return JS_NewString(ctx, HashPasswordHex(password, salt, iterations).c_str());
+}
+
+JSValue Server_randomHex(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    int bytes = argc >= 1 ? ToInt32(ctx, argv[0], 16) : 16;
+    if (bytes < 1) bytes = 1;
+    if (bytes > 64) bytes = 64;
+    std::array<uint8_t, 64> buf{};
+
+    // 1) getrandom(2): kernel CSPRNG.
+    int filled = 0;
+    while (filled < bytes) {
+        const ssize_t n = ::getrandom(buf.data() + filled, static_cast<size_t>(bytes - filled), 0);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;  // ENOSYS (old kernel) or other error -> /dev/urandom fallback
+        }
+        if (n == 0) break;
+        filled += static_cast<int>(n);
+    }
+
+    // 2) /dev/urandom fallback (e.g. getrandom ENOSYS).
+    if (filled < bytes) {
+        const int fd = ::open("/dev/urandom", O_RDONLY);
+        if (fd >= 0) {
+            filled = 0;
+            while (filled < bytes) {
+                const ssize_t n = ::read(fd, buf.data() + filled, static_cast<size_t>(bytes - filled));
+                if (n < 0) {
+                    if (errno == EINTR) continue;
+                    break;
+                }
+                if (n == 0) break;
+                filled += static_cast<int>(n);
+            }
+            ::close(fd);
+        }
+    }
+
+    // 3) Last resort: std::random_device mix so we never return empty/zeroed bytes.
+    if (filled < bytes) {
+        std::random_device rd;
+        filled = 0;
+        while (filled < bytes) {
+            const unsigned int word = rd();
+            const size_t chunk = std::min(sizeof(word), static_cast<size_t>(bytes - filled));
+            std::memcpy(buf.data() + filled, &word, chunk);
+            filled += static_cast<int>(chunk);
+        }
+    }
+
+    return JS_NewString(ctx, ToLowerHex(buf.data(), static_cast<size_t>(bytes)).c_str());
 }
 
 // ============================================================================
@@ -2498,6 +2562,7 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, server, "deleteFile", Server_deleteFile, 1);
     SetMethod(ctx, server, "sha256", Server_sha256, 1);
     SetMethod(ctx, server, "hashPassword", Server_hashPassword, 3);
+    SetMethod(ctx, server, "randomHex", Server_randomHex, 1);
     SetMethod(ctx, server, "vmStats", Server_vmStats, 0);
     JS_SetModuleExport(ctx, m, "server", server);
 

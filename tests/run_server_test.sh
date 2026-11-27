@@ -101,6 +101,12 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Safety guard: automated tests must never run against the live server port.
+if [[ "$PORT" == "27015" ]]; then
+    echo "[harness] ERROR: refusing to run tests on live port 27015 (use default 27099)." >&2
+    exit 2
+fi
+
 if [[ -z "$SCENARIO_FILE" && ${#ADHOC_CMDS[@]} -eq 0 ]]; then
     echo "ERROR: Provide a scenario file or at least one --cmd." >&2
     usage >&2

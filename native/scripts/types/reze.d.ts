@@ -428,8 +428,8 @@ declare module "reze" {
   /** Subscribe to an engine event; returns an unsubscribe function. */
   export function on<K extends keyof EventMap>(event: K, handler: EventMap[K]): () => void;
 
-  /** Unsubscribe a handler previously registered with `on` (matched by function identity). */
-  export function off<K extends keyof EventMap>(event: K, handler: EventMap[K]): void;
+  /** Unsubscribe a handler previously registered with `on` (matched by function identity); returns true if a listener was removed. */
+  export function off<K extends keyof EventMap>(event: K, handler: EventMap[K]): boolean;
 
   /** Register a server/RCON console command handled in JS. */
   export function registerCommand(name: string, handler: (args: string[]) => void): void;
@@ -602,7 +602,7 @@ declare module "reze" {
     findByClass(classname: string): Entity[];
     findInSphere(origin: Vec3, radius: number): Entity[];
     isHullVacant(origin: Vec3, ducked?: boolean, ignoreEnt?: number): boolean;
-    traceLine(start: Vec3, end: Vec3, ignoreEnt?: number, ignoreMonsters?: boolean): TraceLineResult;
+    traceLine(start: Vec3, end: Vec3, ignoreEnt?: number, ignoreMonsters?: boolean): TraceLineResult | null;
     getWeaponClip(weaponEnt: number): number;
     setWeaponClip(weaponEnt: number, clip: number): void;
     getWeaponMaxBpAmmo(weaponId: number): number;
@@ -679,6 +679,8 @@ declare module "reze" {
     sha256(text: string): string;
     /** Salted iterated SHA-256 password hash (iterations clamped to [1, 20000], default 2000), lowercase hex. */
     hashPassword(password: string, salt: string, iterations?: number): string;
+    /** OS CSPRNG bytes (getrandom(2) with /dev/urandom fallback) as lowercase hex; `bytes` clamped to [1, 64], default 16. */
+    randomHex(bytes?: number): string;
     fileExists(relPath: string): boolean;
     vmStats(): VmStats;
   };
@@ -921,4 +923,15 @@ declare module "reze" {
     distance(a: Vec3, b: Vec3): number;
     normalize(a: Vec3): Vec3;
   };
+
+  /** Global `console` installed on globalThis by the native host (log/info/warn/error). */
+  declare global {
+    const console: {
+      log(...args: unknown[]): void;
+      warn(...args: unknown[]): void;
+      error(...args: unknown[]): void;
+      info?(...args: unknown[]): void;
+      debug?(...args: unknown[]): void;
+    };
+  }
 }

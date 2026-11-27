@@ -42,6 +42,22 @@ const lastBoundProfile = new Map();
 let index = { byAuthId: {}, byUsername: {}, byTokenHash: {}, byLanName: {} };
 let indexDirty = false;
 
+// Dirty tracking: profileIds with unsaved in-memory mutations (H3)
+const dirtyProfiles = new Set();
+// In-memory leaderboard index (profileId -> stats entry), fed on load/save/rebuild (H4)
+const leaderboardIndex = new Map();
+// 15 s TTL cache for getLeaderboard results (invalidated on save/delete)
+let leaderboardCache = null;
+const LEADERBOARD_CACHE_TTL_MS = 15000;
+// Cap for the offline profile LRU cache (`profiles` Map, insertion order = LRU order)
+const MAX_CACHED_PROFILES = 128;
+let evictingProfiles = false;
+// Per-slot/per-IP login attempt rate limiting (M5): key -> { fails, lockedUntil }
+const loginAttempts = new Map();
+const LOGIN_MAX_FAILS = 5;
+const LOGIN_LOCK_SEC = 30;
+let randomHexCounter = 0;
+
 // ============================================================================
 // Small helpers
 // ============================================================================
@@ -93,6 +109,48 @@ function isValidAuthId(authId) {
     return false;
   }
   return true;
+}
+
+/**
+ * CSPRNG hex string: `bytes` random bytes -> `2 * bytes` hex chars (M2).
+ * Uses the native `reze.server.randomHex` binding when the binary provides it;
+ * falls back to sha256 over high-entropy input so older binaries and test
+ * harnesses still mint unique tokens cleanly.
+ */
+function randomHex(bytes = 16) {
+  const n = Math.max(1, Math.floor(Number(bytes) || 16));
+  if (typeof reze.server.randomHex === "function") {
+    return String(reze.server.randomHex(n)).slice(0, n * 2);
+  }
+  randomHexCounter++;
+  return reze.server
+    .sha256(`${Date.now()}:${randomHexCounter}:${Math.random()}:${Math.random()}:${n}`)
+    .slice(0, n * 2);
+}
+
+// --- Per-slot/per-IP login rate limiting (M5: 5 fails -> 30 s cooldown) ---
+
+function loginRateKey(playerId, ip) {
+  return `${playerId}|${String(ip || "").split(":")[0]}`;
+}
+
+function loginLockRemaining(key) {
+  const rec = loginAttempts.get(key);
+  if (!rec) return 0;
+  const left = rec.lockedUntil - nowSec();
+  return left > 0 ? left : 0;
+}
+
+function recordLoginFailure(key) {
+  const now = nowSec();
+  let rec = loginAttempts.get(key);
+  if (!rec || rec.lockedUntil <= now) rec = { fails: 0, lockedUntil: 0 };
+  rec.fails += 1;
+  if (rec.fails >= LOGIN_MAX_FAILS) {
+    rec.lockedUntil = now + LOGIN_LOCK_SEC;
+    rec.fails = 0;
+  }
+  loginAttempts.set(key, rec);
 }
 
 function autoLoginKey() {
@@ -253,36 +311,107 @@ function indexProfile(profile) {
 /** Scan the profiles dir, rebuild all 4 lookup maps from disk, persist index. */
 export function rebuildIndex() {
   index = { byAuthId: {}, byUsername: {}, byTokenHash: {}, byLanName: {} };
+  leaderboardIndex.clear();
   let count = 0;
   const files = reze.server.listDir(PROFILES_DIR) || [];
   for (const f of files) {
     if (!f.endsWith(".json") || f === "_index.json") continue; // skips .bak/.tmp/.corrupt.*
     const pid = f.slice(0, -".json".length);
     if (!isSafeProfileId(pid)) continue;
-    const profile = loadProfileFile(pid);
+    // Peek from disk WITHOUT pinning cold offline profiles in the `profiles` LRU cache
+    const profile = loadProfileFile(pid, false);
     if (!profile) continue;
     indexProfile(profile);
     count++;
   }
+  // keep already-cached (live) profiles in the leaderboard index as well
+  for (const cached of profiles.values()) indexLeaderboardEntry(cached);
   saveIndex();
+  leaderboardCache = null;
   return { count };
+}
+
+// ============================================================================
+// Dirty tracking, leaderboard index & LRU cache management (H3/H4)
+// ============================================================================
+
+/** Mark a profile as having unsaved in-memory mutations (flushed by flushAllProfiles). */
+export function markDirty(profileId) {
+  if (isSafeProfileId(profileId)) dirtyProfiles.add(profileId);
+}
+
+/** Refresh the in-memory leaderboard entry for a profile. */
+function indexLeaderboardEntry(profile) {
+  if (!profile || !isSafeProfileId(profile.profileId)) return;
+  leaderboardIndex.set(profile.profileId, {
+    profileId: profile.profileId,
+    name: profile.lastName || profile.profileId,
+    level: Number(profile.economy && profile.economy.level) || 1,
+    xp: Number(profile.economy && profile.economy.xp) || 0,
+    escapes: Number(profile.career && profile.career.escapes) || 0,
+    infects: Number(profile.career && profile.career.infects) || 0,
+    bossKills: Number(profile.career && profile.career.bossKills) || 0,
+    totalDamage: Number(profile.career && profile.career.totalDamage) || 0,
+  });
+}
+
+/** Cache read with LRU touch (delete + re-insert => most-recently-used). */
+function getCachedProfile(profileId) {
+  const p = profiles.get(profileId);
+  if (p) {
+    profiles.delete(profileId);
+    profiles.set(profileId, p);
+  }
+  return p;
+}
+
+/** Cache write (also an LRU touch) + enforce the offline-profile cap. */
+function cacheProfile(profileId, profile) {
+  if (profiles.has(profileId)) profiles.delete(profileId);
+  profiles.set(profileId, profile);
+  evictColdProfiles();
+}
+
+/**
+ * Evict oldest cache entries once `profiles` exceeds MAX_CACHED_PROFILES.
+ * Live slot bindings (slotToProfile / lastBoundProfile) are never evicted;
+ * dirty evictees are persisted first via saveProfileNow.
+ */
+function evictColdProfiles() {
+  if (evictingProfiles || profiles.size <= MAX_CACHED_PROFILES) return;
+  evictingProfiles = true;
+  try {
+    const pinned = new Set([...slotToProfile.values(), ...lastBoundProfile.values()]);
+    for (const [pid, prof] of profiles) {
+      if (profiles.size <= MAX_CACHED_PROFILES) break;
+      if (pinned.has(pid)) continue;
+      if (dirtyProfiles.has(pid)) {
+        saveProfileNow(prof); // persists + clears the dirty flag on success
+        if (dirtyProfiles.has(pid)) continue; // save failed — keep it cached
+      }
+      profiles.delete(pid);
+    }
+  } finally {
+    evictingProfiles = false;
+  }
 }
 
 // ============================================================================
 // Crash-proof read & atomic save
 // ============================================================================
 
-function loadFromBak(profileId, bakPath, mainPath) {
+function loadFromBak(profileId, bakPath, mainPath, pinCache = true) {
   const bakRaw = reze.server.readFile(bakPath);
   if (bakRaw === null) return null;
   try {
     const parsed = JSON.parse(bakRaw);
     if (!isPlainObject(parsed)) return null;
     const profile = normalizeProfile(parsed, profileId);
-    profiles.set(profileId, profile);
+    if (pinCache) cacheProfile(profileId, profile);
     // restore the main file from the good backup
     reze.server.writeFileAtomic(mainPath, JSON.stringify(profile, null, 2), false);
     indexProfile(profile);
+    indexLeaderboardEntry(profile);
     saveIndex();
     return profile;
   } catch (err) {
@@ -295,7 +424,7 @@ function loadFromBak(profileId, bakPath, mainPath) {
  * file is missing or corrupt (the corrupt raw content is quarantined to
  * `<id>.corrupt.<unixTs>` before recovery is attempted).
  */
-export function loadProfileFile(profileId) {
+export function loadProfileFile(profileId, pinCache = true) {
   if (!isSafeProfileId(profileId)) return null;
 
   const mainPath = profilePath(profileId);
@@ -307,7 +436,8 @@ export function loadProfileFile(profileId) {
       const parsed = JSON.parse(raw);
       if (!isPlainObject(parsed)) throw new Error("profile is not a JSON object");
       const profile = normalizeProfile(parsed, profileId);
-      profiles.set(profileId, profile);
+      if (pinCache) cacheProfile(profileId, profile);
+      indexLeaderboardEntry(profile);
       return profile;
     } catch (err) {
       reze.server.error(
@@ -322,15 +452,15 @@ export function loadProfileFile(profileId) {
       } catch (e) {
         /* quarantine is best-effort */
       }
-      return loadFromBak(profileId, bakPath, mainPath);
+      return loadFromBak(profileId, bakPath, mainPath, pinCache);
     }
   }
 
   // Main file missing — fall back to .bak
-  return loadFromBak(profileId, bakPath, mainPath);
+  return loadFromBak(profileId, bakPath, mainPath, pinCache);
 }
 
-/** Atomic immediate save: updates lastSeenAt, writes profile + index. */
+/** Atomic immediate save: updates lastSeenAt, writes profile + index, clears dirty flag. */
 export function saveProfileNow(profile) {
   if (!profile || !isSafeProfileId(profile.profileId)) return false;
   profile.lastSeenAt = nowSec();
@@ -340,8 +470,11 @@ export function saveProfileNow(profile) {
     true
   );
   if (ok) {
-    profiles.set(profile.profileId, profile);
+    cacheProfile(profile.profileId, profile);
     indexProfile(profile);
+    indexLeaderboardEntry(profile);
+    dirtyProfiles.delete(profile.profileId);
+    leaderboardCache = null;
     if (indexDirty) saveIndex();
   }
   return ok;
@@ -350,12 +483,12 @@ export function saveProfileNow(profile) {
 /** Load from cache/disk, or create + persist a fresh Schema v1 profile. */
 export function createOrLoadProfileById(profileId, name = "") {
   if (!isSafeProfileId(profileId)) return null;
-  const cached = profiles.get(profileId);
+  const cached = getCachedProfile(profileId);
   if (cached) return cached;
   const loaded = loadProfileFile(profileId);
   if (loaded) return loaded;
   const profile = makeDefaultProfile(profileId, name);
-  profiles.set(profileId, profile);
+  cacheProfile(profileId, profile);
   saveProfileNow(profile);
   return profile;
 }
@@ -365,7 +498,7 @@ function findProfileByKey(key) {
   const k = String(key || "").trim();
   if (!k) return null;
   if (isSafeProfileId(k)) {
-    return profiles.get(k) || loadProfileFile(k);
+    return getCachedProfile(k) || loadProfileFile(k);
   }
   const byU = index.byUsername[k.toLowerCase()];
   if (byU) return createOrLoadProfileById(byU);
@@ -379,6 +512,9 @@ export function deleteProfileById(profileId) {
   reze.server.deleteFile(profilePath(profileId));
   reze.server.deleteFile(`${profilePath(profileId)}.bak`);
   profiles.delete(profileId);
+  dirtyProfiles.delete(profileId);
+  leaderboardIndex.delete(profileId);
+  leaderboardCache = null;
   for (const id of [...slotToProfile.keys()]) {
     if (slotToProfile.get(id) === profileId) slotToProfile.delete(id);
   }
@@ -394,9 +530,22 @@ export function deleteProfileById(profileId) {
   return true;
 }
 
-export function flushAllProfiles() {
+/**
+ * Persist dirty profiles. `maxBatch > 0` bounds how many profiles this call
+ * saves (used by the 1 Hz ticker); `maxBatch = 0` flushes everything dirty
+ * (map_end / before_reload). Returns the number of profiles actually written.
+ */
+export function flushAllProfiles(maxBatch = 0) {
   let n = 0;
-  for (const profile of profiles.values()) {
+  const limit = Math.floor(Number(maxBatch) || 0);
+  const dirty = [...dirtyProfiles];
+  const batch = limit > 0 ? dirty.slice(0, limit) : dirty;
+  for (const pid of batch) {
+    const profile = getCachedProfile(pid);
+    if (!profile) {
+      dirtyProfiles.delete(pid);
+      continue;
+    }
     if (saveProfileNow(profile)) n++;
   }
   return n;
@@ -417,7 +566,7 @@ export function resolvePlayerProfile(p) {
 
   const boundPid = slotToProfile.get(p.id);
   if (boundPid) {
-    const bound = profiles.get(boundPid);
+    const bound = getCachedProfile(boundPid);
     if (bound) return bound;
     slotToProfile.delete(p.id);
   }
@@ -443,8 +592,9 @@ export function resolvePlayerProfile(p) {
     if (pid) profile = createOrLoadProfileById(pid, p.name);
   }
 
-  // 3. LAN name fallback
-  if (!profile && allowLanNameFallback() && lanNorm) {
+  // 3. LAN name fallback — ONLY for clients without a valid Steam/VALVE authId,
+  //    so authenticated players never inherit or link onto another user's LAN profile
+  if (!profile && !isValidAuthId(authId) && allowLanNameFallback() && lanNorm) {
     const pid = index.byLanName[lanNorm];
     if (pid) profile = createOrLoadProfileById(pid, p.name);
   }
@@ -456,7 +606,8 @@ export function resolvePlayerProfile(p) {
       profileId = sanitizeProfileId(authId.toLowerCase());
     }
     if (!profileId) {
-      profileId = `lan_${reze.server.sha256(`${lanNorm}:${p.ip || ""}:${Date.now()}`).slice(0, 24)}`;
+      // deterministic LAN fallback id (no Date.now()): same name+ip => same profile
+      profileId = `lan_${reze.server.sha256(`${lanNorm}:${p.ip || ""}`).slice(0, 12)}`;
     }
     if (profiles.has(profileId) || reze.server.fileExists(profilePath(profileId))) {
       let n = 2;
@@ -486,7 +637,7 @@ export function resolvePlayerProfile(p) {
     if (allowLanNameFallback() && lanNorm) {
       profile.lanName = lanNorm;
     }
-    profiles.set(profileId, profile);
+    cacheProfile(profileId, profile);
     saveProfileNow(profile);
   }
 
@@ -510,7 +661,10 @@ export function resolvePlayerProfile(p) {
 /** Profile bound to a live player slot (resolving on demand), or null. */
 export function getProfileForPlayerId(playerId) {
   const pid = slotToProfile.get(playerId);
-  if (pid && profiles.get(pid)) return profiles.get(pid);
+  if (pid) {
+    const cached = getCachedProfile(pid);
+    if (cached) return cached;
+  }
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot || p.hltv) return null;
   return resolvePlayerProfile(p);
@@ -520,7 +674,7 @@ export { getProfileForPlayerId as getProfile };
 
 /** Load a profile by id from cache/disk (no creation), or null. */
 export function getProfileById(profileId) {
-  return isSafeProfileId(profileId) ? profiles.get(profileId) || loadProfileFile(profileId) : null;
+  return isSafeProfileId(profileId) ? getCachedProfile(profileId) || loadProfileFile(profileId) : null;
 }
 
 /**
@@ -568,9 +722,9 @@ export function registerProfileAccount(profileId, username, password) {
     return { ok: false, reason: `password too short (min ${minLen} chars)` };
   }
 
-  const salt = reze.server.sha256(`${profile.profileId}:${Date.now()}:${Math.random()}`).slice(0, 16);
+  const salt = randomHex(12); // 24 hex chars (CSPRNG when available)
   const passHash = reze.server.hashPassword(pass, salt, 2000);
-  const rawTok = reze.server.sha256(`${uname}:${Date.now()}:${Math.random()}`).slice(0, 24);
+  const rawTok = randomHex(16); // 32 hex chars auto-login token
   const tokHash = reze.server.sha256(rawTok);
 
   // release the previous username binding if this profile renames its account
@@ -591,24 +745,29 @@ export function registerProfileAccount(profileId, username, password) {
   index.byUsername[lower] = profile.profileId;
   index.byTokenHash[tokHash] = profile.profileId;
   indexDirty = true;
+  markDirty(profile.profileId);
   saveProfileNow(profile);
   return { ok: true, reason: "registered", profile, rawTok };
 }
 
-/** Core offline-capable login verification: username lookup + salted hash check. */
+/**
+ * Core offline-capable login verification: username lookup + salted hash check.
+ * Failure reasons are uniform ("invalid username or password") for not-found /
+ * no-password / wrong-password so the response cannot be used to enumerate accounts.
+ */
 export function verifyAccountLogin(username, password) {
   const uname = String(username || "").trim();
   const lower = uname.toLowerCase();
   if (!USERNAME_RE.test(uname)) return { ok: false, reason: "invalid username" };
   const pid = index.byUsername[lower];
-  if (!pid) return { ok: false, reason: "account not found" };
-  const profile = profiles.get(pid) || loadProfileFile(pid);
-  if (!profile) return { ok: false, reason: "account not found" };
+  if (!pid) return { ok: false, reason: "invalid username or password" };
+  const profile = getCachedProfile(pid) || loadProfileFile(pid);
+  if (!profile) return { ok: false, reason: "invalid username or password" };
   if (!profile.account.username || !profile.account.salt || !profile.account.passHash) {
-    return { ok: false, reason: "account has no password set" };
+    return { ok: false, reason: "invalid username or password" };
   }
   const check = reze.server.hashPassword(String(password || ""), profile.account.salt, 2000);
-  if (check !== profile.account.passHash) return { ok: false, reason: "wrong password" };
+  if (check !== profile.account.passHash) return { ok: false, reason: "invalid username or password" };
   return { ok: true, reason: "verified", profile };
 }
 
@@ -631,8 +790,19 @@ export function loginAccount(playerId, username, password) {
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot || p.hltv) return { ok: false, reason: "no connected player" };
 
+  // per-slot/per-IP rate limit: 5 failed attempts -> 30 s cooldown (M5)
+  const rlKey = loginRateKey(playerId, p.ip);
+  const waitSec = loginLockRemaining(rlKey);
+  if (waitSec > 0) {
+    return { ok: false, reason: `too many failed login attempts — try again in ${waitSec}s` };
+  }
+
   const v = verifyAccountLogin(username, password);
-  if (!v.ok) return { ok: false, reason: v.reason };
+  if (!v.ok) {
+    recordLoginFailure(rlKey);
+    return { ok: false, reason: v.reason };
+  }
+  loginAttempts.delete(rlKey);
   const profile = v.profile;
   const lower = String(username || "").trim().toLowerCase();
 
@@ -651,7 +821,7 @@ export function loginAccount(playerId, username, password) {
   }
 
   // mint a fresh auto-login token and send it to the client
-  const rawTok = reze.server.sha256(`${lower}:${Date.now()}:${Math.random()}`).slice(0, 24);
+  const rawTok = randomHex(16); // 32 hex chars (CSPRNG when available)
   const tokHash = reze.server.sha256(rawTok);
   profile.account.tokenHashes = [tokHash, ...(profile.account.tokenHashes || [])].slice(
     0,
@@ -661,6 +831,7 @@ export function loginAccount(playerId, username, password) {
   indexDirty = true;
   changed = true;
 
+  markDirty(profile.profileId);
   if (changed) saveProfileNow(profile);
   if (typeof p.clientCommand === "function") {
     p.clientCommand(`setinfo "${autoLoginKey()}" "${rawTok}"`);
@@ -677,7 +848,7 @@ export function resetPassword(username, newPassword) {
   if (!USERNAME_RE.test(lower)) return { ok: false, reason: "invalid username" };
   const pid = index.byUsername[lower];
   if (!pid) return { ok: false, reason: "account not found" };
-  const profile = profiles.get(pid) || loadProfileFile(pid);
+  const profile = getCachedProfile(pid) || loadProfileFile(pid);
   if (!profile || !profile.account.username) return { ok: false, reason: "account not found" };
 
   const pass = String(newPassword || "");
@@ -686,7 +857,7 @@ export function resetPassword(username, newPassword) {
     return { ok: false, reason: `password too short (min ${minLen} chars)` };
   }
 
-  const salt = reze.server.sha256(`${pid}:${Date.now()}:${Math.random()}`).slice(0, 16);
+  const salt = randomHex(12); // 24 hex chars (CSPRNG when available)
   profile.account.salt = salt;
   profile.account.passHash = reze.server.hashPassword(pass, salt, 2000);
   // invalidate all outstanding auto-login tokens
@@ -697,6 +868,7 @@ export function resetPassword(username, newPassword) {
     }
   }
   profile.account.tokenHashes = [];
+  markDirty(pid);
   saveProfileNow(profile);
   return { ok: true, reason: "password reset" };
 }
@@ -775,6 +947,7 @@ export function mergeProfiles(fromKey, toKey) {
     if (pid === from.profileId) fromSlots.push(id);
   }
 
+  markDirty(to.profileId);
   saveProfileNow(to);
   deleteProfileById(from.profileId);
 
@@ -820,33 +993,43 @@ const LEADERBOARD_METRICS = {
   damage: "totalDamage",
 };
 
+/**
+ * In-memory TTL leaderboard (H4): sorts from `leaderboardIndex` (fed on
+ * load/save/rebuild) so `/top` spam never triggers disk `listDir` scans.
+ * Results are cached for 15 s and invalidated whenever saveProfileNow or
+ * deleteProfileById runs. If the index is empty (cold start), one fallback
+ * disk scan populates it WITHOUT retaining profiles in the `profiles` LRU map.
+ */
 export function getLeaderboard(metric = "level", limit = 10) {
   const key = LEADERBOARD_METRICS[String(metric || "").toLowerCase()] || "level";
-  if (profiles.size === 0) {
+  const lim = Math.max(1, Math.floor(Number(limit) || 10));
+  const nowMs = Date.now();
+  if (
+    leaderboardCache &&
+    leaderboardCache.key === key &&
+    leaderboardCache.limit === lim &&
+    nowMs - leaderboardCache.at < LEADERBOARD_CACHE_TTL_MS
+  ) {
+    return leaderboardCache.result;
+  }
+  if (leaderboardIndex.size === 0) {
+    // one-time fallback scan: populate leaderboardIndex from disk, do NOT pin in `profiles`
     const files = reze.server.listDir(PROFILES_DIR) || [];
     for (const f of files) {
       if (!f.endsWith(".json") || f === "_index.json") continue;
       const pid = f.slice(0, -".json".length);
-      if (!isSafeProfileId(pid)) continue;
-      loadProfileFile(pid);
+      if (!isSafeProfileId(pid) || leaderboardIndex.has(pid)) continue;
+      loadProfileFile(pid, false);
     }
   }
   const entries = [];
-  for (const profile of profiles.values()) {
-    if (!profile) continue;
-    entries.push({
-      profileId: profile.profileId,
-      name: profile.lastName || profile.profileId,
-      level: Number(profile.economy && profile.economy.level) || 1,
-      xp: Number(profile.economy && profile.economy.xp) || 0,
-      escapes: Number(profile.career && profile.career.escapes) || 0,
-      infects: Number(profile.career && profile.career.infects) || 0,
-      bossKills: Number(profile.career && profile.career.bossKills) || 0,
-      totalDamage: Number(profile.career && profile.career.totalDamage) || 0,
-    });
+  for (const e of leaderboardIndex.values()) {
+    entries.push({ ...e });
   }
   entries.sort((a, b) => (b[key] || 0) - (a[key] || 0) || b.xp - a.xp || a.name.localeCompare(b.name));
-  return entries.slice(0, Math.max(1, Math.floor(Number(limit) || 10)));
+  const result = entries.slice(0, lim);
+  leaderboardCache = { at: nowMs, key, limit: lim, result };
+  return result;
 }
 
 export function isProfileLocked(profile) {
@@ -892,6 +1075,12 @@ function cmdChatRegister(p, args) {
 function cmdChatLogin(p, args) {
   if (args.length < 2) {
     p.chat("^4[ReZE]^1 Usage: /login <user> <pass>");
+    return;
+  }
+  // per-slot/per-IP rate limit (shared with loginAccount): 5 fails -> 30 s cooldown
+  const waitSec = loginLockRemaining(loginRateKey(p.id, p.ip));
+  if (waitSec > 0) {
+    p.chat(`^4[ReZE]^1 Login blocked: too many failed attempts — try again in ^3${waitSec}s^1.`);
     return;
   }
   const r = loginAccount(p.id, args[0], args.slice(1).join(" "));
@@ -978,13 +1167,13 @@ export function initProfiles() {
     let profile = null;
     // 1) live slot binding
     const pid = slotToProfile.get(ev.playerId);
-    if (pid) profile = profiles.get(pid) || null;
+    if (pid) profile = getCachedProfile(pid) || null;
     // 2) hand-off from player_disconnect: the slot binding is already removed,
     //    but the last bound profile still receives this final save exactly once
     if (!profile) {
       const lastPid = lastBoundProfile.get(ev.playerId);
       if (lastPid) {
-        profile = profiles.get(lastPid) || loadProfileFile(lastPid);
+        profile = getCachedProfile(lastPid) || loadProfileFile(lastPid);
         lastBoundProfile.delete(ev.playerId);
       }
     }
@@ -1000,7 +1189,8 @@ export function initProfiles() {
       xp: Math.floor(Number(ev.xp) || 0),
       level: Math.max(1, Math.floor(Number(ev.level) || 1)),
     };
-    saveProfileNow(profile);
+    markDirty(profile.profileId);
+    saveProfileNow(profile); // immediate save also clears the dirty flag
     ev.cancel();
   });
 
@@ -1013,31 +1203,34 @@ export function initProfiles() {
   reze.on("player_disconnect", (ev) => {
     const pid = slotToProfile.get(ev.playerId);
     if (!pid) return;
-    const profile = profiles.get(pid);
+    const profile = getCachedProfile(pid);
     if (profile) saveProfileNow(profile);
     lastBoundProfile.set(ev.playerId, pid);
     slotToProfile.delete(ev.playerId);
   });
 
   reze.on("map_end", () => {
-    flushAllProfiles();
+    flushAllProfiles(0);
   });
 
   reze.on("before_reload", () => {
-    flushAllProfiles();
+    flushAllProfiles(0);
   });
 
-  // 1 Hz playtime for active connected real players + periodic flush
+  // 1 Hz playtime for active connected real players + periodic bounded flush
   let tickCount = 0;
   core.on("tick_1hz", () => {
     tickCount++;
     for (const p of reze.players.all()) {
       if (!p || !p.connected || p.bot || p.hltv) continue;
       const pid = slotToProfile.get(p.id);
-      const profile = pid ? profiles.get(pid) : null;
-      if (profile) profile.playtimeSec = (profile.playtimeSec || 0) + 1;
+      const profile = pid ? getCachedProfile(pid) : null;
+      if (profile) {
+        profile.playtimeSec = (profile.playtimeSec || 0) + 1;
+        markDirty(pid);
+      }
     }
-    if (tickCount % 60 === 0) flushAllProfiles();
+    if (tickCount % 10 === 0) flushAllProfiles(6);
   });
 
   // --- Server / RCON console commands ---

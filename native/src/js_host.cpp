@@ -70,6 +70,7 @@ namespace {
 constexpr size_t kVmMemoryLimitBytes = 64u * 1024u * 1024u;
 constexpr size_t kVmMaxStackBytes = 1u * 1024u * 1024u;
 constexpr double kCallbackWatchdogSec = 0.025;  // 25 ms per event/timer callback (allows durable fsync headroom)
+constexpr double kEventDispatchWatchdogSec = 0.080;  // 80 ms aggregate cap across all listeners per event
 constexpr double kReloadWatchdogSec = 0.250;    // 250 ms for full module graph init
 
 struct EventListener {
@@ -680,18 +681,21 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
 
     JsDispatchGuard dispatchGuard;
     const double t0 = NowMonotonicSec();
+    WatchdogGuard eventWd(kEventDispatchWatchdogSec);
     for (JSValue fn : fns) {
         if (!g_active || g_active->ctx != ctx) break;
+        if (eventWd.Tripped()) break; // aggregate per-event budget exhausted
         WatchdogGuard wd(kCallbackWatchdogSec);
-        if (wd.Tripped()) break; // outer watchdog already tripped
+        if (wd.Tripped() || eventWd.Tripped()) break; // outer watchdog already tripped
         JSValue ret = JS_Call(ctx, fn, JS_UNDEFINED, argc, argv);
         if (JS_IsException(ret)) {
             ReportException(ctx, eventName);
         }
         JS_FreeValue(ctx, ret);
-        if (!wd.Tripped()) {
+        if (!wd.Tripped() && !eventWd.Tripped()) {
             DrainPendingJobs(ctx);
         }
+        if (eventWd.Tripped()) break;
     }
 
     for (JSValue fn : fns) {

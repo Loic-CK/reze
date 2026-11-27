@@ -14,8 +14,8 @@ Validates ReZE repository hygiene and GitOps invariants:
   1. No tracked (or staged) binary/runtime/oversized files
   2. Valid JSON syntax in configs/**/*.json
   3. Shell syntax check (bash -n, plus shellcheck if installed)
-  4. ES-module JS syntax check in native/scripts/**/*.js (node --check)
-  5. Python syntax check in scripts/*.py (ast.parse, no __pycache__ side effects)
+  4. JS syntax check: ES modules in native/scripts/**/*.js and plain scripts in scripts/web/*.js (node --check)
+  5. Python syntax check in scripts/*.py + tests/*.py (ast.parse, no __pycache__ side effects)
   6. SemVer X.Y.Z validation on VERSION file
   7. Clean build: scripts/build-native.sh (ReZE Native C++20 / QuickJS-ng, when SDK is present)
 
@@ -189,13 +189,17 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 4. ES-module JS syntax check (native/scripts/**/*.js)
+# 4. JS syntax check: ES modules (native/scripts/**/*.js) plus the FastDL web
+#    UI scripts (scripts/web/*.js, checked cleanly with plain `node --check`)
 # ------------------------------------------------------------------------------
 JS_FILES=()
+WEB_JS_FILES=()
 if [[ "$STAGED_ONLY" -eq 1 ]]; then
     for f in "${FILES_TO_AUDIT[@]}"; do
         if [[ "$f" =~ ^native/scripts/.*\.js$ ]]; then
             JS_FILES+=("$f")
+        elif [[ "$f" =~ ^scripts/web/.*\.js$ ]]; then
+            WEB_JS_FILES+=("$f")
         fi
     done
 else
@@ -204,33 +208,48 @@ else
             JS_FILES+=("$jf")
         done < <(find "$ROOT_DIR/native/scripts" -type f -name '*.js' | LC_ALL=C sort)
     fi
+    if [[ -d "$ROOT_DIR/scripts/web" ]]; then
+        while IFS= read -r wjf; do
+            WEB_JS_FILES+=("$wjf")
+        done < <(find "$ROOT_DIR/scripts/web" -type f -name '*.js' | LC_ALL=C sort)
+    fi
 fi
 
 if command -v node >/dev/null 2>&1; then
-    if [[ ${#JS_FILES[@]} -eq 0 ]]; then
-        pass "JS module syntax check (no .js files under native/scripts/)"
+    TOTAL_JS=$(( ${#JS_FILES[@]} + ${#WEB_JS_FILES[@]} ))
+    if [[ "$TOTAL_JS" -eq 0 ]]; then
+        pass "JS syntax check (no .js files under native/scripts/ or scripts/web/)"
     else
         JS_ERRORS=0
-        for jf in "${JS_FILES[@]}"; do
-            # NOTE: stdin redirect is required on Node v24 (--check reads the
-            # module from stdin together with --input-type=module).
-            if ! node --input-type=module --check < "$jf"; then
-                JS_ERRORS=$((JS_ERRORS + 1))
-            fi
-        done
+        if [[ ${#JS_FILES[@]} -gt 0 ]]; then
+            for jf in "${JS_FILES[@]}"; do
+                # NOTE: stdin redirect is required on Node v24 (--check reads the
+                # module from stdin together with --input-type=module).
+                if ! node --input-type=module --check < "$jf"; then
+                    JS_ERRORS=$((JS_ERRORS + 1))
+                fi
+            done
+        fi
+        if [[ ${#WEB_JS_FILES[@]} -gt 0 ]]; then
+            for wjf in "${WEB_JS_FILES[@]}"; do
+                if ! node --check "$wjf"; then
+                    JS_ERRORS=$((JS_ERRORS + 1))
+                fi
+            done
+        fi
         if [[ "$JS_ERRORS" -eq 0 ]]; then
-            pass "JS module syntax check (${#JS_FILES[@]} file(s) valid)"
+            pass "JS syntax check ($TOTAL_JS file(s) valid: native/scripts/ ES modules + scripts/web/ scripts)"
         else
-            fail "JS module syntax check ($JS_ERRORS of ${#JS_FILES[@]} file(s) invalid)"
+            fail "JS syntax check ($JS_ERRORS of $TOTAL_JS file(s) invalid)"
         fi
     fi
 else
-    info "node not installed; skipped JS module syntax check for native/scripts/"
+    info "node not installed; skipped JS syntax check for native/scripts/ and scripts/web/"
 fi
 
 # ------------------------------------------------------------------------------
-# 5. Python syntax check (scripts/*.py) via ast.parse (never py_compile, so no
-#    untracked scripts/__pycache__/*.pyc artifacts are created in the repo)
+# 5. Python syntax check (scripts/*.py + tests/*.py) via ast.parse (never
+#    py_compile, so no untracked __pycache__/*.pyc artifacts are created)
 # ------------------------------------------------------------------------------
 PY_FILES=()
 if [[ "$STAGED_ONLY" -eq 1 ]]; then
@@ -240,7 +259,7 @@ if [[ "$STAGED_ONLY" -eq 1 ]]; then
         fi
     done
 else
-    for pf in "$ROOT_DIR"/scripts/*.py; do
+    for pf in "$ROOT_DIR"/scripts/*.py "$ROOT_DIR"/tests/*.py; do
         [[ -f "$pf" ]] && PY_FILES+=("$pf")
     done
 fi

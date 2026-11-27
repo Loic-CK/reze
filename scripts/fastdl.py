@@ -19,6 +19,7 @@ import socket
 import socketserver
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 
@@ -37,6 +38,9 @@ web_js_path = os.path.join(_WEB_DIR, "rpg_tree.js")
 # RPG web sessions are minted by the game server as 24-64 lowercase hex chars.
 TOKEN_RE = re.compile(r"^[0-9a-f]{24,64}$")
 
+# Session tokens carried in query strings must never land in access logs.
+_REDACT_TOKEN_RE = re.compile(r"([?&](?:t|token)=)[^&\s]+")
+
 RPG_ACTIONS = frozenset({"allocate", "refund", "respec", "register", "login", "refresh"})
 
 # Credential material that must never leave the server over HTTP.
@@ -45,6 +49,14 @@ RPG_SENSITIVE_KEYS = frozenset({"salt", "passHash", "tokenHashes"})
 
 def _rpg_bridge_dir(cstrike_dir: str) -> str:
     return os.path.join(cstrike_dir, "addons", "reze", "data", "rpg_bridge")
+
+
+def _secure_dir(path: str) -> None:
+    """Best-effort owner-only (0700) permissions on a sensitive bridge directory."""
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass
 
 
 def _detect_lan_ip() -> str:
@@ -171,6 +183,9 @@ class FastDLServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         self.cstrike_dir = os.path.realpath(cstrike_dir)
         self.socket_timeout = socket_timeout
         self.rpg_rpc_timeout = 2.5
+        # Cap concurrent /api/rpg/action bridge round-trips (M11).
+        self.action_semaphore = threading.BoundedSemaphore(16)
+        self._last_web_base_url = None
         super().__init__(server_address, handler_class)
         self.refresh_web_base_url()
 
@@ -184,12 +199,20 @@ class FastDLServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         url = f"http://{host}:{port}"
         bridge_dir = _rpg_bridge_dir(self.cstrike_dir)
         target = os.path.join(bridge_dir, "web_base_url.txt")
-        tmp = target + ".tmp"
+        # Avoid churn/race on /healthz: skip the rewrite when the URL is
+        # unchanged and the file is still on disk (L13).
+        if self._last_web_base_url == url and os.path.isfile(target):
+            return url
+        tmp = f"{target}.{secrets.token_hex(4)}.tmp"
         try:
             os.makedirs(bridge_dir, exist_ok=True)
-            with open(tmp, "w", encoding="utf-8") as fh:
+            _secure_dir(bridge_dir)
+            _secure_dir(os.path.join(bridge_dir, "sessions"))
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(url + "\n")
             os.replace(tmp, target)
+            self._last_web_base_url = url
         except OSError:
             pass
         return url
@@ -313,6 +336,12 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(400, {"ok": False, "reason": "invalid_action"})
             return
 
+        # Concurrency cap (M11): never queue unbounded bridge requests.
+        sem = self.server.action_semaphore
+        if not sem.acquire(blocking=False):
+            self._send_json(429, {"ok": False, "reason": "server_busy"})
+            return
+
         req_id = secrets.token_hex(12)
         payload = {
             "reqId": req_id,
@@ -324,47 +353,58 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             "password": body.get("password", ""),
         }
         os.makedirs(bridge_dir, exist_ok=True)
+        _secure_dir(bridge_dir)
+        _secure_dir(os.path.join(bridge_dir, "sessions"))
         req_path = os.path.join(bridge_dir, f"req_{req_id}.json")
         tmp_path = req_path + ".tmp"
-        with open(tmp_path, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh)
-        os.replace(tmp_path, req_path)
-
-        res_path = os.path.join(bridge_dir, f"res_{req_id}.json")
-        timeout = getattr(self.server, "rpg_rpc_timeout", 2.5)
-        deadline = time.time() + timeout
-        result = None
-        while time.time() < deadline:
-            if os.path.exists(res_path):
+        try:
+            try:
+                # Owner-only (0600) request file (H9).
+                fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(payload, fh)
+                os.replace(tmp_path, req_path)
+            except OSError:
                 try:
-                    with open(res_path, "r", encoding="utf-8") as fh:
-                        result = json.load(fh)
-                    os.remove(res_path)
-                    break
-                except (OSError, ValueError):
-                    # Partial write by the game server; keep polling.
+                    os.remove(tmp_path)
+                except OSError:
                     pass
-            time.sleep(0.025)
+                self._send_json(500, {"ok": False, "reason": "bridge_write_failed"})
+                return
 
-        if result is not None:
+            res_path = os.path.join(bridge_dir, f"res_{req_id}.json")
+            timeout = getattr(self.server, "rpg_rpc_timeout", 2.5)
+            deadline = time.time() + timeout
+            result = None
+            while time.time() < deadline:
+                if os.path.exists(res_path):
+                    try:
+                        with open(res_path, "r", encoding="utf-8") as fh:
+                            result = json.load(fh)
+                        os.remove(res_path)
+                        break
+                    except (OSError, ValueError):
+                        # Partial write by the game server; keep polling.
+                        pass
+                time.sleep(0.025)
+
+            if result is not None:
+                if isinstance(result, dict):
+                    result = dict(result)
+                    if "snapshot" in result:
+                        result["snapshot"] = _sanitize_snapshot(result.get("snapshot"))
+                    self._send_json(200, result)
+                else:
+                    self._send_json(200, {"ok": True, "result": result})
+            else:
+                self._send_json(504, {"ok": False, "reason": "server_timeout"})
+        finally:
+            # Always clean up the bridge request file and release the slot (H9/M11).
             try:
                 os.remove(req_path)
             except OSError:
                 pass
-            if isinstance(result, dict):
-                result = dict(result)
-                if "snapshot" in result:
-                    result["snapshot"] = _sanitize_snapshot(result.get("snapshot"))
-                self._send_json(200, result)
-            else:
-                self._send_json(200, {"ok": True, "result": result})
-            return
-
-        try:
-            os.remove(req_path)
-        except OSError:
-            pass
-        self._send_json(504, {"ok": False, "reason": "server_timeout"})
+            sem.release()
 
     def _handle_request(self, send_body: bool):
         raw_path = self.path.split("?", 1)[0].split("#", 1)[0]
@@ -400,6 +440,13 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
 
         real_target = os.path.realpath(candidate)
         if not real_target.startswith(cstrike_root + os.sep):
+            self._send_empty(403, b"403 Forbidden\n")
+            return
+
+        # Symlink allowlist enforcement (H8): the resolved target must itself
+        # be an allowlisted FastDL asset, not merely live under cstrike/.
+        real_rel = os.path.relpath(real_target, cstrike_root).replace(os.sep, "/")
+        if not is_allowed_fastdl_relpath(real_rel):
             self._send_empty(403, b"403 Forbidden\n")
             return
 
@@ -440,6 +487,12 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(404, {"ok": False, "reason": "not_found"})
             return
         self._handle_rpg_action()
+
+    def log_request(self, code="-", size="-"):
+        # Redact session tokens (?t= / ?token=) from access logs (H10).
+        self.log_message('"%s" %s %s',
+                         _REDACT_TOKEN_RE.sub(r"\1REDACTED", self.requestline),
+                         str(code), str(size))
 
     def log_message(self, fmt, *args):
         sys.stdout.write("%s - - [%s] %s\n" % (

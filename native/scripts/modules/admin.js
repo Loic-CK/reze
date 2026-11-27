@@ -41,6 +41,7 @@ let requiredAdminFlag = "e";
 let requiredConfigFlag = "h";
 let allowLocalHost = false;
 let passwordField = "_pw";
+let allowNameNoPassword = false; // admin.allow_name_no_password (cached in loadAdminConfig)
 
 // ============================================================================
 // Admin Authorization & Output Helpers
@@ -80,6 +81,14 @@ function parseUsersIni(content) {
       if (!usersIniByIp.has(key)) usersIniByIp.set(key, []);
       usersIniByIp.get(key).push(entry);
     } else {
+      // Plain-name entry: a passwordless ("e" flag) name match is name-spoofable,
+      // so it is only honored when explicitly enabled via admin.allow_name_no_password
+      if (connFlags.includes("e") && !allowNameNoPassword) {
+        reze.server.print(
+          `[ReZE Admin] Ignoring passwordless users.ini name entry '${identity}' (set admin.allow_name_no_password=true or use SteamID/password)`
+        );
+        continue;
+      }
       const key = identity.toLowerCase();
       if (!usersIniByName.has(key)) usersIniByName.set(key, []);
       usersIniByName.get(key).push(entry);
@@ -103,6 +112,8 @@ function loadAdminConfig() {
   // Secure default: loopback clients are NOT admins unless explicitly opted in
   allowLocalHost = cfg.get("admin.allow_local_host", false) === true;
   passwordField = String(cfg.get("admin.password_field", "_pw") || "_pw").trim() || "_pw";
+  // Secure default: passwordless users.ini NAME entries are disabled unless opted in
+  allowNameNoPassword = cfg.get("admin.allow_name_no_password", false) === true;
 
   // Parse AMXX-compatible users.ini so admins keep flags in 100% standalone mode
   usersIniBySteam = new Map();
@@ -143,7 +154,9 @@ function entryMatchesPlayer(p, entry, isNameEntry = false) {
   if (isNameEntry && entry.caseSensitive && String(p.name || "").trim() !== entry.identity) {
     return false;
   }
-  if (entry.noPassCheck) return true; // AMXX "e" flag: no password check
+  // AMXX "e" flag: no password check — but never for plain-name entries unless
+  // admin.allow_name_no_password is enabled (defense-in-depth vs name spoofing)
+  if (entry.noPassCheck && !(isNameEntry && !allowNameNoPassword)) return true;
   return (
     entry.password.length > 0 &&
     typeof p.getInfoKey === "function" &&
