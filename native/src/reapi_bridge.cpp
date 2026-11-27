@@ -461,10 +461,20 @@ BOOL Hook_CSGameRules_FPlayerCanRespawn(IReGameHook_CSGameRules_FPlayerCanRespaw
     return chain->callNext(pPlayer);
 }
 
+// Set while a script-initiated reze::engine::EndRound is inside
+// TerminateRound, so Hook_RoundEnd does not fire OnRoundEnd a second time.
+static bool g_inScriptEndRound = false;
+struct ScopedFlag {
+    bool& flag;
+    explicit ScopedFlag(bool& f) : flag(f) { flag = true; }
+    ~ScopedFlag() { flag = false; }
+};
+
 bool Hook_RoundEnd(IReGameHook_RoundEnd* chain, int status, ScenarioEventEndRound event, float tmDelay) {
     const auto winStatus = static_cast<reze::WinStatus>(status);
     float delay = tmDelay;
-    if (reze::events::OnRoundEnd(winStatus, static_cast<int>(event), delay) == reze::HookResult::Supercede) {
+    if (!g_inScriptEndRound &&
+        reze::events::OnRoundEnd(winStatus, static_cast<int>(event), delay) == reze::HookResult::Supercede) {
         return false;
     }
     const bool ret = chain->callNext(status, event, delay);
@@ -1372,7 +1382,10 @@ bool EndRound(WinStatus status, int scenarioEvent, float delay, const char* mess
     if (sound && sound[0]) {
         SendAudio(0, sound, 100);
     }
-    gr->TerminateRound(effectiveDelay, static_cast<int>(status));
+    {
+        ScopedFlag guard(g_inScriptEndRound);
+        gr->TerminateRound(effectiveDelay, static_cast<int>(status));
+    }
     reze::vm::RunIdleGC();
     return true;
 }

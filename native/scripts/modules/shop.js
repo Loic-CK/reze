@@ -14,6 +14,7 @@ import * as core from "../core/engine.js";
 import * as classes from "./classes.js";
 import * as director from "./director.js";
 import * as econ from "./economy.js";
+import * as profiles from "./profiles.js";
 
 let initialized = false;
 
@@ -175,15 +176,17 @@ function findItemByKeyOrAlias(query) {
   return byKey.get(q) || byAlias.get(q) || null;
 }
 
-// Cooldowns/limits are keyed by SteamID so they survive reconnects; bots/HLTV
-// or not-yet-authorized players fall back to the entity slot.
+// Cooldowns/limits are keyed by the persistent profile id when one is bound so
+// they survive reconnects (including LAN players whose authId is STEAM_ID_LAN);
+// otherwise by SteamID; bots/HLTV or not-yet-authorized players fall back to the
+// entity slot.
 function getPlayerLimitKey(playerId) {
   const p = reze.players.byId(playerId);
+  if (!p || p.bot || p.hltv) return `slot:${playerId}`;
+  const prof = profiles.getProfile(playerId);
+  if (prof && prof.profileId) return `profile:${prof.profileId}`;
   if (
-    p &&
     p.connected &&
-    !p.bot &&
-    !p.hltv &&
     p.authId &&
     p.authId !== "BOT" &&
     p.authId !== "HLTV" &&

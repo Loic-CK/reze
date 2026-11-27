@@ -223,6 +223,7 @@ function clearEscapeZones() {
     }
   }
   escapeZoneIds.clear();
+  reze.state.set("director.escapeZoneIds", [...escapeZoneIds]);
 }
 
 function rebuildEscapeZones() {
@@ -252,6 +253,7 @@ function rebuildEscapeZones() {
       escapeZoneIds.add(ent.id);
     }
   }
+  reze.state.set("director.escapeZoneIds", [...escapeZoneIds]);
 }
 
 function registerConfiguredMapBosses() {
@@ -854,6 +856,17 @@ export function initDirector() {
   const savedLeader = reze.state.get("director.leader");
   if (typeof savedLeader === "number" && savedLeader > 0) {
     leaderId = savedLeader;
+  }
+  // Restore escape zone entity ids across hot-reloads (reze_js_reload) so the
+  // next rebuildEscapeZones() / map_start cleanly removes the old trigger boxes
+  const savedEscapeZoneIds = reze.state.get("director.escapeZoneIds");
+  if (Array.isArray(savedEscapeZoneIds)) {
+    for (const rawId of savedEscapeZoneIds) {
+      const entId = Number(rawId) || 0;
+      if (entId <= 0) continue;
+      const ent = reze.entities.byId(entId);
+      if (ent && ent.valid) escapeZoneIds.add(entId);
+    }
   }
 
   loadDirectorConfig();

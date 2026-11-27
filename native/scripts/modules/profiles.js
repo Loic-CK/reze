@@ -36,6 +36,8 @@ let initialized = false;
 const profiles = new Map();
 // playerId -> profileId (live slot binding)
 const slotToProfile = new Map();
+// playerId -> profileId (hand-off to economy disconnect save)
+const lastBoundProfile = new Map();
 // persisted lookup index ({ byAuthId, byUsername, byTokenHash, byLanName })
 let index = { byAuthId: {}, byUsername: {}, byTokenHash: {}, byLanName: {} };
 let indexDirty = false;
@@ -379,6 +381,9 @@ export function deleteProfileById(profileId) {
   profiles.delete(profileId);
   for (const id of [...slotToProfile.keys()]) {
     if (slotToProfile.get(id) === profileId) slotToProfile.delete(id);
+  }
+  for (const id of [...lastBoundProfile.keys()]) {
+    if (lastBoundProfile.get(id) === profileId) lastBoundProfile.delete(id);
   }
   for (const map of [index.byAuthId, index.byUsername, index.byTokenHash, index.byLanName]) {
     for (const k of Object.keys(map)) {
@@ -763,8 +768,22 @@ export function mergeProfiles(fromKey, toKey) {
     indexDirty = true;
   }
 
+  // Collect live slots bound to the source profile BEFORE deleting it so they
+  // can be re-bound to the target (deleteProfileById unbinds them)
+  const fromSlots = [];
+  for (const [id, pid] of slotToProfile.entries()) {
+    if (pid === from.profileId) fromSlots.push(id);
+  }
+
   saveProfileNow(to);
   deleteProfileById(from.profileId);
+
+  // Re-bind the merged slots to the target profile and reload their economy
+  // records so credits/xp/level immediately reflect the target profile
+  for (const id of fromSlots) {
+    slotToProfile.set(id, to.profileId);
+    econ.reloadPlayerFromStorage(id);
+  }
   return { ok: true, reason: "merged", targetProfileId: to.profileId };
 }
 
@@ -957,11 +976,22 @@ export function initProfiles() {
 
   core.on("econ_save_pre", (ev) => {
     let profile = null;
+    // 1) live slot binding
     const pid = slotToProfile.get(ev.playerId);
     if (pid) profile = profiles.get(pid) || null;
+    // 2) hand-off from player_disconnect: the slot binding is already removed,
+    //    but the last bound profile still receives this final save exactly once
+    if (!profile) {
+      const lastPid = lastBoundProfile.get(ev.playerId);
+      if (lastPid) {
+        profile = profiles.get(lastPid) || loadProfileFile(lastPid);
+        lastBoundProfile.delete(ev.playerId);
+      }
+    }
+    // 3) fall back to resolving a live player
     if (!profile) {
       const p = reze.players.byId(ev.playerId);
-      if (!p || p.bot || p.hltv) return; // skip bots / HLTV
+      if (!p || !p.connected || p.bot || p.hltv) return; // skip bots / HLTV
       profile = resolvePlayerProfile(p);
     }
     if (!profile) return;
@@ -976,6 +1006,7 @@ export function initProfiles() {
 
   // --- Join / leave lifecycle ---
   reze.on("player_putinserver", (p) => {
+    lastBoundProfile.delete(p.id);
     resolvePlayerProfile(p);
   });
 
@@ -984,6 +1015,7 @@ export function initProfiles() {
     if (!pid) return;
     const profile = profiles.get(pid);
     if (profile) saveProfileNow(profile);
+    lastBoundProfile.set(ev.playerId, pid);
     slotToProfile.delete(ev.playerId);
   });
 

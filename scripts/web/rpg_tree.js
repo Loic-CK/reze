@@ -567,7 +567,11 @@
     var kind = n.kind || "core";
     var rOut = kind === "hub" ? 27 : kind === "keystone" ? 27 : kind === "notable" ? 17 : 12;
     var st = nodeState(n);
-    var g = svgEl("g", { "class": "node " + st, "data-id": n.id, transform: "translate(" + n.x + "," + n.y + ")" }, svg);
+    var g = svgEl("g", {
+      "class": "node " + st, "data-id": n.id, transform: "translate(" + n.x + "," + n.y + ")",
+      tabindex: "0", role: "button",
+      "aria-label": String(n.name || n.id) + " (" + kind + ", " + st + ")"
+    }, svg);
     if (st === "allocated" || kind === "keystone") {
       svgEl("circle", { r: kind === "keystone" ? 38 : 22, "class": "halo", filter: "url(#glow-gold)" }, g);
     }
@@ -615,6 +619,21 @@
       g.addEventListener("dblclick", function (ev) {
         if (ev.preventDefault) ev.preventDefault();
         quickAction(key, node);
+      });
+      g.addEventListener("keydown", function (ev) {
+        ev = ev || window.event;
+        if (!ev) return;
+        var k = ev.key != null ? ev.key : ev.keyCode;
+        var isEnter = k === "Enter" || k === 13;
+        var isSpace = k === " " || k === "Spacebar" || k === 32;
+        if (!isEnter && !isSpace) return;
+        if (ev.preventDefault) ev.preventDefault();
+        if (ev.stopPropagation) ev.stopPropagation();
+        if (DRAG[key].moved) return;
+        if (ev.shiftKey) { quickAction(key, node); return; }
+        UI[key].sel = id;
+        renderTree(key);
+        renderInspector(key);
       });
     })(n.id, n);
   }
@@ -670,7 +689,10 @@
       if (!has(refs, id)) continue;
       var n = refs[id].node;
       var kind = n.kind || "core";
-      var always = kind === "hub" || kind === "keystone" || UI[key].sel === id || UI[key].hover === id || emphasized(key, n);
+      // "Labels: Auto" only force-shows search/filter matches when a search or
+      // filter is actually active; otherwise obey the zoom thresholds below.
+      var searchActive = !!(UI[key].search || UI[key].filter !== "all");
+      var always = kind === "hub" || kind === "keystone" || UI[key].sel === id || UI[key].hover === id || (searchActive && emphasized(key, n));
       var show = false;
       if (mode === "all") show = true;
       else if (mode === "min") show = always;

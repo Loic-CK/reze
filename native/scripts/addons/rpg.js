@@ -582,6 +582,11 @@ export function refundNode(playerId, treeKey, nodeId, profileOverride = null) {
   if (!profile) return { ok: false, reason: "no_profile" };
   ensureProfileShape(profile);
   const key = normalizeTreeKey(treeKey);
+  // Validate BEFORE charging AP: a failed refund (hub, not allocated,
+  // would_disconnect, disabled, or mid-round) must never deduct credits.
+  if (!isRpgEnabled()) return { ok: false, reason: "disabled" };
+  const chk = canRefundNode(profile, key, nodeId);
+  if (!chk.ok) return chk;
   if (!profileOverride) {
     const rs = canRespecNow(playerId);
     if (!rs.ok) return rs;
@@ -590,8 +595,6 @@ export function refundNode(playerId, treeKey, nodeId, profileOverride = null) {
       return { ok: false, reason: "not_enough_ap" };
     }
   }
-  const chk = canRefundNode(profile, key, nodeId);
-  if (!chk.ok) return chk;
   const arr = profile.rpg[allocKeyFor(key)];
   const idx = arr.indexOf(nodeId);
   if (idx >= 0) arr.splice(idx, 1);

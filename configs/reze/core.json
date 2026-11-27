@@ -34,7 +34,23 @@
     "freeze_until_seconds": 10
   },
   "modes": {
-    "special_enabled": false
+    "special_enabled": false,
+    "multi": {
+      "first_zombie_ratio": 0.32,
+      "min_first": 2,
+      "max_first": 10
+    },
+    "nemesis": {
+      "base_hp": 3500,
+      "hp_per_human": 650,
+      "speed_mul": 1.22,
+      "gravity_mul": 0.82,
+      "kb_mul": 0.55
+    },
+    "lowgrav": {
+      "gravity_scale": 0.55,
+      "speed_mul": 1.08
+    }
   },
   "movement": {
     "human_double_jump": true,
@@ -100,13 +116,36 @@
     },
     "grenades": {
       "block_human_flash": true,
-      "zombie_free_jumpbomb": true,
       "trail_sprite": "sprites/laserbeam.spr",
       "ring_sprite": "sprites/shockwave.spr"
     }
   },
   "grenades": {
-    "zombie_free_jumpbomb": true
+    "give_on_spawn": false,
+    "zombie_free_jumpbomb": true,
+    "napalm": {
+      "radius": 240,
+      "duration": 5,
+      "dps": 20,
+      "slow_mul": 0.8
+    },
+    "frost": {
+      "radius": 240,
+      "duration": 3,
+      "speed": 0
+    },
+    "flare": {
+      "duration": 30,
+      "radius": 42
+    },
+    "infect_bomb": {
+      "radius": 220
+    },
+    "jumpbomb": {
+      "radius": 240,
+      "up_vel": 410,
+      "push_vel": 480
+    }
   },
   "director": {
     "semiclip": {
@@ -211,6 +250,16 @@
     "dodge_reward_ap": 10,
     "dodge_reward_xp": 25
   },
+  "bosses": {
+    "enabled": true,
+    "hit_zombies": true,
+    "ability_cooldown_sec": 10,
+    "kill_reward_ap": 25,
+    "kill_reward_xp": 60,
+    "top_damager_bonus_ap": 10,
+    "top_damager_bonus_xp": 20,
+    "zones": []
+  },
   "escalation": {
     "enabled": true,
     "auto_lasers": true,
@@ -218,7 +267,8 @@
     "reset_after_clear": true,
     "clear_bonus_ap": 50,
     "clear_bonus_xp": 120,
-    "lightning_enabled": true
+    "lightning_enabled": true,
+    "barricades": []
   },
   "radar_pings": {
     "enabled": true,
@@ -236,6 +286,9 @@
     "drop_on_death": true,
     "announce_pickup": true,
     "announce_cast": true
+  },
+  "leader": {
+    "vote_ratio": 0.4
   },
   "admin": {
     "flag": "e",

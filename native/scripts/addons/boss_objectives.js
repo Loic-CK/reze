@@ -369,6 +369,33 @@ export function getHeldTriggerCount() {
   return heldTriggers.size;
 }
 
+/**
+ * Replays a held map trigger exactly once: `useEntity` on the held entity,
+ * falling back to `fireTargets` on its targetname/target. Used on boss
+ * defeat and on mid-round despawn cleanup (releaseAllBossObjectives).
+ */
+function replayHeldTrigger(held) {
+  if (!held) return;
+  let replayed = false;
+  if (held.entId > 0 && typeof reze.entities.useEntity === "function") {
+    try {
+      replayed = reze.entities.useEntity(held.entId, held.activatorId) !== false;
+    } catch (err) {
+      reze.server.error(`[ReZE BossObjectives] useEntity replay error: ${err}`);
+    }
+  }
+  if (!replayed) {
+    const fireName = held.targetname || held.target;
+    if (fireName && typeof reze.entities.fireTargets === "function") {
+      try {
+        reze.entities.fireTargets(fireName, held.activatorId);
+      } catch (err) {
+        reze.server.error(`[ReZE BossObjectives] fireTargets replay error: ${err}`);
+      }
+    }
+  }
+}
+
 // ============================================================================
 // Objective Lifecycle
 // ============================================================================
@@ -556,24 +583,7 @@ export function onBossDefeatedObjectives(boss, killerId = 0) {
     heldTriggers.delete(held.zoneId);
     if (held.entId > 0) heldEntityIds.delete(held.entId);
     completedHoldZones.add(held.zoneId);
-    let replayed = false;
-    if (held.entId > 0 && typeof reze.entities.useEntity === "function") {
-      try {
-        replayed = reze.entities.useEntity(held.entId, held.activatorId) !== false;
-      } catch (err) {
-        reze.server.error(`[ReZE BossObjectives] useEntity replay error: ${err}`);
-      }
-    }
-    if (!replayed) {
-      const fireName = held.targetname || held.target;
-      if (fireName && typeof reze.entities.fireTargets === "function") {
-        try {
-          reze.entities.fireTargets(fireName, held.activatorId);
-        } catch (err) {
-          reze.server.error(`[ReZE BossObjectives] fireTargets replay error: ${err}`);
-        }
-      }
-    }
+    replayHeldTrigger(held);
     reze.hud.chat(0, "^4[ReZE]^1 ^3BOSS DEFEATED — ESCAPE TIMER RESUMED!^1");
     broadcastDhud("BOSS DEFEATED — ESCAPE TIMER RESUMED!", { r: 90, g: 255, b: 130 }, 0.32, 3.0);
   }
@@ -614,6 +624,14 @@ export function releaseAllBossObjectives() {
     reze.clearTimer(tid);
   }
   pendingAutoWinTimers.clear();
+  // Mid-round despawn (round restart / hot-reload while ACTIVE): replay every
+  // held map trigger BEFORE clearing so the escape/defend timer resumes
+  // instead of stalling for the rest of the round.
+  if (core.getState() === core.State.ACTIVE) {
+    for (const held of heldTriggers.values()) {
+      replayHeldTrigger(held);
+    }
+  }
   heldTriggers.clear();
   heldEntityIds.clear();
   completedHoldZones.clear();
