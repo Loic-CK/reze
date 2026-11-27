@@ -372,6 +372,22 @@ class FastDLWebUITest(unittest.TestCase):
         chk = subprocess.run(["node", "--check", js_path], capture_output=True, text=True)
         self.assertEqual(chk.returncode, 0, chk.stderr)
 
+    def test_web_base_url_written_and_blocked_from_fastdl(self):
+        base_file = os.path.join(self.bridge, "web_base_url.txt")
+        self.assertTrue(os.path.isfile(base_file))
+        with open(base_file, "r", encoding="utf-8") as fh:
+            self.assertEqual(fh.read().strip(), f"http://127.0.0.1:{self.port}")
+        # Re-creates on /healthz if removed while running.
+        os.remove(base_file)
+        status, _h, _d = self.request("GET", "/healthz")
+        self.assertEqual(status, 200)
+        self.assertTrue(os.path.isfile(base_file))
+        with open(base_file, "r", encoding="utf-8") as fh:
+            self.assertEqual(fh.read().strip(), f"http://127.0.0.1:{self.port}")
+        # Sensitive bridge metadata stays 403 over /cstrike/.
+        status, _h, _d = self.request("GET", "/cstrike/addons/reze/data/rpg_bridge/web_base_url.txt")
+        self.assertEqual(status, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

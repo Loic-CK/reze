@@ -47,6 +47,22 @@ def _rpg_bridge_dir(cstrike_dir: str) -> str:
     return os.path.join(cstrike_dir, "addons", "reze", "data", "rpg_bridge")
 
 
+def _detect_lan_ip() -> str:
+    """Return the host's primary outbound LAN IPv4 without sending packets."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect(("1.1.1.1", 80))
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+        finally:
+            sock.close()
+    except OSError:
+        pass
+    return "127.0.0.1"
+
+
 def _sanitize_snapshot(snap):
     """Recursively strip credential fields (salt/passHash/tokenHashes) from a snapshot."""
     if isinstance(snap, dict):
@@ -156,6 +172,27 @@ class FastDLServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         self.socket_timeout = socket_timeout
         self.rpg_rpc_timeout = 2.5
         super().__init__(server_address, handler_class)
+        self.refresh_web_base_url()
+
+    def refresh_web_base_url(self) -> str:
+        """Publish FastDL's active HTTP origin for the in-game /rpg MOTD launcher."""
+        host, port = self.server_address[0], int(self.server_address[1])
+        if not host or host in ("0.0.0.0", "::"):
+            host = _detect_lan_ip()
+        elif ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        url = f"http://{host}:{port}"
+        bridge_dir = _rpg_bridge_dir(self.cstrike_dir)
+        target = os.path.join(bridge_dir, "web_base_url.txt")
+        tmp = target + ".tmp"
+        try:
+            os.makedirs(bridge_dir, exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(url + "\n")
+            os.replace(tmp, target)
+        except OSError:
+            pass
+        return url
 
 
 class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
@@ -334,6 +371,7 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.unquote(raw_path)
 
         if path == "/healthz":
+            self.server.refresh_web_base_url()
             self._send_empty(200, b"ok\n")
             return
 

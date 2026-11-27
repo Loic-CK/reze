@@ -994,17 +994,69 @@ function handleRpgMenuAction(playerId, action) {
 
 const BRIDGE_DIR = "addons/reze/data/rpg_bridge";
 const SESSIONS_DIR = "addons/reze/data/rpg_bridge/sessions";
+const WEB_BASE_URL_FILE = `${BRIDGE_DIR}/web_base_url.txt`;
 const SESSION_TTL_SEC = 1800;
 
 const webSessions = new Map(); // token -> { token, playerId, profileId, expiresAt }
 let lastSessionSweepMs = 0;
 
-export function resolveWebBaseUrl() {
+function isLoopbackIp(rawIp) {
+  let s = String(rawIp || "").trim().toLowerCase();
+  if (!s) return false;
+  if (s === "loopback" || s === "localhost" || s === "::1") return true;
+  if (s.startsWith("[::1]")) return true;
+  const colonIdx = s.indexOf(":");
+  if (colonIdx > 0 && s.indexOf(":", colonIdx + 1) < 0) s = s.slice(0, colonIdx);
+  return s === "localhost" || s.startsWith("127.") || s === "::1";
+}
+
+function isPrivateHost(host) {
+  const h = String(host || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h) return true;
+  if (h === "localhost" || h === "::1" || h.startsWith("127.")) return true;
+  if (h.startsWith("10.") || h.startsWith("192.168.")) return true;
+  return /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+}
+
+function extractOrigin(rawUrl) {
+  const s = String(rawUrl || "").trim();
+  const m = s.match(/^(https?:\/\/[^/?#]+)/i);
+  return m ? m[1] : "";
+}
+
+function extractPort(origin) {
+  const m = String(origin || "").match(/^https?:\/\/(?:\[[^\]]+\]|[^:/]+):(\d+)/i);
+  return m ? m[1] : "";
+}
+
+function originHost(origin) {
+  const m = String(origin || "").match(/^https?:\/\/(\[[^\]]+\]|[^:/]+)/i);
+  return m ? m[1] : "";
+}
+
+function readLiveFastdlOrigin() {
+  try {
+    const raw = reze.server.readFile(WEB_BASE_URL_FILE);
+    return extractOrigin(raw);
+  } catch (_err) {
+    return "";
+  }
+}
+
+export function resolveWebBaseUrl(player = null) {
   const fromCfg = String(cfg.get("rpg.web.base_url", "") || "").trim().replace(/\/+$/, "");
   if (fromCfg) return fromCfg;
-  const dl = String(reze.server.getCvarString("sv_downloadurl") || "").trim();
-  const m = dl.match(/^(https?:\/\/[^/]+)/i);
-  if (m) return m[1];
+
+  const liveOrigin = readLiveFastdlOrigin();
+  const dlOrigin = extractOrigin(reze.server.getCvarString("sv_downloadurl"));
+
+  if (player && isLoopbackIp(player.ip)) {
+    const port = extractPort(liveOrigin) || extractPort(dlOrigin) || "8080";
+    return `http://127.0.0.1:${port}`;
+  }
+  if (dlOrigin && !isPrivateHost(originHost(dlOrigin))) return dlOrigin;
+  if (liveOrigin) return liveOrigin;
+  if (dlOrigin) return dlOrigin;
   return "http://127.0.0.1:8080";
 }
 
@@ -1087,9 +1139,10 @@ export function createWebSession(playerId) {
   const expiresAt = nowSec + SESSION_TTL_SEC;
   webSessions.set(token, { token, playerId, profileId: profile.profileId, expiresAt });
 
+  const p = reze.players.byId(playerId);
   const snapshot = buildWebSnapshot(playerId);
   writeSessionFile({ token, playerId, profileId: profile.profileId, expiresAt }, snapshot);
-  return { token, expiresAt, url: `${resolveWebBaseUrl()}/rpg?t=${token}`, snapshot };
+  return { token, expiresAt, url: `${resolveWebBaseUrl(p)}/rpg?t=${token}`, snapshot };
 }
 
 function expireStaleWebSessions() {
@@ -1130,12 +1183,15 @@ export function openRpgMotd(playerId) {
   if (Boolean(cfg.get("rpg.web.enabled", true)) && typeof p.showMotd === "function") {
     const sess = createWebSession(playerId);
     if (sess) {
+      const safeUrl = String(sess.url || "");
       const html =
-        `<!doctype html><html><head><meta http-equiv="refresh" content="0;url=${sess.url}">` +
+        `<!doctype html><html><head><meta http-equiv="refresh" content="0;url=${safeUrl}">` +
         `<title>ReZE RPG</title></head>` +
         `<body style="background:#090c12;color:#f0c050;font-family:sans-serif;text-align:center;padding-top:40px">` +
         `<h3>Opening ReZE RPG Skill Tree...</h3>` +
-        `<p><a style="color:#6cf" href="${sess.url}">Click here if not redirected</a></p></body></html>`;
+        `<p><a style="color:#6cf" href="${safeUrl}">Click here if not redirected</a></p>` +
+        `<p style="color:#8fa3c8;font-size:12px">${safeUrl}</p>` +
+        `<script>window.location.replace(${JSON.stringify(safeUrl)});</script></body></html>`;
       p.showMotd("ReZE RPG Skill Tree", html);
       p.chat("^4[ReZE RPG]^1 Opened Skill Tree window. Use ^3/rpgmenu^1 for keyboard fallback.");
       return true;
