@@ -152,20 +152,21 @@ package-smoke:
         - scripts/fastdl.sh
         - scripts/web/**
   script:
-    - BUNDLE="$(find build/release -maxdepth 1 -name 'reze-native-*.tar.gz' | head -1)"
-    - test -n "$BUNDLE" || { echo "ERROR: no reze-native-*.tar.gz in build/release artifacts" >&2; exit 1; }
-    - echo "Smoke-testing bundle: $BUNDLE"
-    - (cd build/release && sha256sum -c SHA256SUMS.txt --ignore-missing)
-    - TMP="$(mktemp -d)"
-    - mkdir -p "$TMP/hlds/cstrike"
-    - tar -xzf "$BUNDLE" -C "$TMP/hlds/cstrike"
-    - test ! -e "$TMP/hlds/cstrike/addons/reze/scripts/tests" || { echo "ERROR: scripts/tests shipped in production bundle" >&2; exit 1; }
-    - test ! -e "$TMP/hlds/cstrike/addons/reze/scripts/types" || { echo "ERROR: scripts/types shipped in production bundle" >&2; exit 1; }
-    - test -f "$TMP/hlds/cstrike/scripts/fastdl.py" || { echo "ERROR: scripts/fastdl.py missing from bundle" >&2; exit 1; }
-    # Boot the FastDL sidecar from the extracted tarball layout (loopback only)
-    - python3 "$TMP/hlds/cstrike/scripts/fastdl.py" --port 18080 --bind 127.0.0.1 >"$TMP/fastdl.log" 2>&1 &
-    - FASTDL_PID=$!
     - |
+      BUNDLE="$(find build/release -maxdepth 1 -name 'reze-native-*.tar.gz' | head -1)"
+      test -n "$BUNDLE" || { echo "ERROR: no reze-native-*.tar.gz in build/release artifacts" >&2; exit 1; }
+      echo "Smoke-testing bundle: $BUNDLE"
+      (cd build/release && sha256sum -c SHA256SUMS.txt --ignore-missing)
+      TMP="$(mktemp -d)"
+      mkdir -p "$TMP/hlds/cstrike"
+      tar -xzf "$BUNDLE" -C "$TMP/hlds/cstrike"
+      test ! -e "$TMP/hlds/cstrike/addons/reze/scripts/tests" || { echo "ERROR: scripts/tests shipped in production bundle" >&2; exit 1; }
+      test ! -e "$TMP/hlds/cstrike/addons/reze/scripts/types" || { echo "ERROR: scripts/types shipped in production bundle" >&2; exit 1; }
+      test -f "$TMP/hlds/cstrike/scripts/fastdl.py" || { echo "ERROR: scripts/fastdl.py missing from bundle" >&2; exit 1; }
+    # Boot the FastDL sidecar from the extracted tarball layout (loopback only)
+    - |
+      python3 "$TMP/hlds/cstrike/scripts/fastdl.py" --port 18080 --bind 127.0.0.1 >"$TMP/fastdl.log" 2>&1 &
+      FASTDL_PID=$!
       ok=0
       for i in $(seq 1 20); do
         if curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1; then ok=1; break; fi
@@ -177,12 +178,12 @@ package-smoke:
         kill "$FASTDL_PID" 2>/dev/null || true
         exit 1
       fi
-    - echo -n "/healthz -> " && curl -fsS http://127.0.0.1:18080/healthz && echo
-    - CODE="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/rpg)"
-    - echo "/rpg -> HTTP $CODE"
-    - kill "$FASTDL_PID" 2>/dev/null || true
-    - wait "$FASTDL_PID" 2>/dev/null || true
-    - test "$CODE" = "200" || { echo "ERROR: /rpg did not return 200 (got $CODE)" >&2; exit 1; }
+      echo -n "/healthz -> " && curl -fsS http://127.0.0.1:18080/healthz && echo
+      CODE="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/rpg)"
+      echo "/rpg -> HTTP $CODE"
+      kill "$FASTDL_PID" 2>/dev/null || true
+      wait "$FASTDL_PID" 2>/dev/null || true
+      test "$CODE" = "200" || { echo "ERROR: /rpg did not return 200 (got $CODE)" >&2; exit 1; }
     # glibc baseline re-assertion on the shipped binary (sort -V compare: 2.4 < 2.31)
     - |
       MAX_GLIBC="$(readelf -V build/native/reze_mm_i386.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1 | cut -d_ -f2-)"
