@@ -47,7 +47,15 @@ build-native-i386:
     paths:
       - sdk/
   before_script:
-    - apt-get update -qq && apt-get install -y -qq --no-install-recommends g++-multilib gcc-multilib cmake ninja-build git rsync ca-certificates file curl binutils
+    # Debian 11 (bullseye) reached end-of-LTS; packages now live on archive.debian.org
+    - |
+      for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+        if [ -f "$f" ]; then
+          sed -i 's|deb\.debian\.org|archive.debian.org|g; s|security\.debian\.org|archive.debian.org|g' "$f"
+        fi
+      done
+      apt-get -o Acquire::Check-Valid-Until=false update -qq
+      apt-get install -y -qq --no-install-recommends g++-multilib gcc-multilib cmake ninja-build git rsync ca-certificates file curl binutils
   script:
     - ./scripts/fetch-sdk.sh
     - ./scripts/build-native.sh --release
@@ -140,7 +148,15 @@ package-smoke:
     - job: build-native-i386
       artifacts: true
   before_script:
-    - apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 curl ca-certificates binutils
+    # Debian 11 (bullseye) reached end-of-LTS; packages now live on archive.debian.org
+    - |
+      for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+        if [ -f "$f" ]; then
+          sed -i 's|deb\.debian\.org|archive.debian.org|g; s|security\.debian\.org|archive.debian.org|g' "$f"
+        fi
+      done
+      apt-get -o Acquire::Check-Valid-Until=false update -qq
+      apt-get install -y -qq --no-install-recommends python3 curl ca-certificates binutils
   rules:
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
     - changes:
