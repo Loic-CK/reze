@@ -10,7 +10,8 @@
   },
   "web": {
     "enabled": true,
-    "base_url": ""
+    "base_url": "",
+    "_doc_web": "set base_url to the public HTTPS URL of the FastDL sidecar for NAT/WAN deployments (sidecar behind a reverse proxy), e.g. https://fastdl.example.com — leave empty for LAN auto-detect"
   },
   "identity": {
     "allow_lan_name_fallback": true,

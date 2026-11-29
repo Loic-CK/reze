@@ -13,7 +13,7 @@ ReZE enforces a strict boundary between **Git-tracked source code** and the **un
 | `VERSION` — Single source of truth for SemVer `X.Y.Z` | `hlds/` — Live HLDS/ReHLDS/AMXX binaries, maps, logs, vaults |
 | `AGENTS.md` — Mandatory project rules (GitOps, SemVer `X.Y.Z`, push policy) | `steamcmd/` — SteamCMD installation |
 | `.gitlab-ci.yml` — GitLab free-tier CI (hygiene lint, i386 build, Secret Detection) | `sdk/` — External SDK headers incl. `sdk/quickjs-ng/` (fetched by `scripts/fetch-sdk.sh`) |
-| `native/CMakeLists.txt`, `native/src/` — Native C++20 engine (`plugin.cpp`, `reapi_bridge.cpp`, `js_host.cpp`, `js_bindings.cpp`, `bsp_parser.cpp`, `laser_engine.cpp`, `engine_api.h`) | `build/` — Compiled artifacts (`build/native/reze_mm_i386.so`) |
+| `native/CMakeLists.txt`, `native/src/` — Native C++20 engine (`plugin.cpp`, `reapi_bridge.cpp`, `js_host.cpp`, `js_bindings.cpp`, `bsp_parser.cpp`, `boss_motor.cpp`, `laser_engine.cpp`, `engine_api.h`) | `build/` — Compiled artifacts (`build/native/reze_mm_i386.so`) |
 | `native/scripts/` — Hot-reloadable ES2023 game logic (`main.js`, `core/`, `modules/`, `addons/`, `tests/`, `types/reze.d.ts`) | `*.amxx`, `*.so`, `*.bsp`, `*.wad`, `*.mdl`, `*.log`, `*.vault` |
 | `configs/reze/` — Cascading JSON game configs (`core.json`, `classes.json`, `weapons.json`, `items.json`, `maps/`, `maps/prefixes/`) | |
 | `configs/plugins-metamod-coexistence.ini`, `configs/plugins-metamod-native.ini` — Metamod-R plugin templates | |

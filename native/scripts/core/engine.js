@@ -284,13 +284,10 @@ let settings = {
 function refreshCoreConfig() {
   settings.minPlayers = Math.max(1, Number(cfg.get("core.min_players", 2)));
   settings.warmupSeconds = Math.max(0, Number(cfg.get("core.warmup_seconds", 10.0)));
-  settings.countdownSeconds = Math.max(
-    1,
-    Number(cfg.get("round.countdown_seconds", cfg.get("core.countdown_seconds", 15.0)))
-  );
-  const rawFreezeUntil = Number(
-    cfg.get("round.freeze_until_seconds", cfg.get("core.freeze_until_seconds", 10))
-  );
+  // Canonical keys only: round.countdown_seconds / round.freeze_until_seconds
+  // (the shadowed core.* copies were removed from core.json at the v1.0.0 schema freeze)
+  settings.countdownSeconds = Math.max(1, Number(cfg.get("round.countdown_seconds", 15.0)));
+  const rawFreezeUntil = Number(cfg.get("round.freeze_until_seconds", 10));
   settings.freezeUntilSeconds = Number.isFinite(rawFreezeUntil) ? Math.max(0, rawFreezeUntil) : 10;
   settings.roundEndDelay = Math.max(1, Number(cfg.get("core.round_end_delay", 5.0)));
   // Clamped exactly like AMXX LoadConfig (reze_core.sma:2190-2198); modes.classic.* keys

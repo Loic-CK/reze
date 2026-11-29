@@ -40,6 +40,13 @@ CMD yb add
 WAIT_FOR entered the game 20
 SLEEP 3
 
+# v1.0.0 gate: selftest/stress commands register only while reze_enable_selftests=1;
+# main.js re-reads the cvar on every reze_js_reload, so set it, then reload JS.
+CMD set reze_enable_selftests 1
+CMD reze_enable_selftests 1
+CMD reze_js_reload
+SLEEP 2
+
 # Verify engine status, standalone self-tests, live JS hot-reload, and clean exit
 CMD reze_status
 SLEEP 1
@@ -82,4 +89,6 @@ EXPECT func_breakable
 # Bot join & standalone self-test assertions
 EXPECT players :[[:space:]]+[1-9][0-9]* active
 EXPECT #[[:space:]]*[0-9]+ ".*" [0-9]+ BOT
-REQUIRE_NATIVE_PASS_COUNT 10
+# (reze_standalone_selftest emits 85 PASS lines: 80 runSync cases + 5 async pass()
+# calls in native/scripts/tests/standalone_selftest.js)
+REQUIRE_NATIVE_PASS_COUNT 85

@@ -15,6 +15,9 @@ Validates ReZE repository hygiene and GitOps invariants:
   2. Valid JSON syntax in configs/**/*.json
   3. Shell syntax check (bash -n, plus shellcheck if installed)
   4. JS syntax check: ES modules in native/scripts/**/*.js and plain scripts in scripts/web/*.js (node --check)
+  4b. Cross-file JS ES-module import/export graph validation (scripts/check_js_modules.py):
+     every relative import/export specifier in native/scripts/**/*.js must resolve to a
+     real file and every named/default import must match an actual export of the target
   5. Python syntax check in scripts/*.py + tests/*.py (ast.parse, no __pycache__ side effects)
   6. SemVer X.Y.Z validation on VERSION file
   7. Clean build: scripts/build-native.sh (ReZE Native C++20 / QuickJS-ng, when SDK is present)
@@ -245,6 +248,19 @@ if command -v node >/dev/null 2>&1; then
     fi
 else
     info "node not installed; skipped JS syntax check for native/scripts/ and scripts/web/"
+fi
+
+# ------------------------------------------------------------------------------
+# 4b. Cross-file JS ES-module import/export graph validation (native/scripts)
+#     Beyond single-file `node --check`: resolve every relative import/export
+#     specifier and verify named/default imports against the target's exports.
+# ------------------------------------------------------------------------------
+if [[ -d "$ROOT_DIR/native/scripts" ]]; then
+    if python3 "$ROOT_DIR/scripts/check_js_modules.py" "$ROOT_DIR/native/scripts"; then
+        pass "JS ES-module import/export graph validation (native/scripts)"
+    else
+        fail "JS ES-module import/export graph validation failed (see [FAIL] lines above)"
+    fi
 fi
 
 # ------------------------------------------------------------------------------

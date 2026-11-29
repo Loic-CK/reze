@@ -927,11 +927,6 @@ declare module "reze" {
     setDoubleJump(enabled: boolean, boostZ?: number, allowedPlayerMask?: number, maxAirJumps?: number): void;
   };
 
-  export const telemetry: {
-    configure(enabled: boolean, host: string, port: number): void;
-    emit(topic: string, payload: Record<string, unknown>): boolean;
-  };
-
   export const lighting: {
     /** Sets a global light style (pattern is sanitized to lowercase a..z). */
     setGlobal(pattern: string, style?: number): void;

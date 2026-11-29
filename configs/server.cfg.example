@@ -1,0 +1,48 @@
+// ============================================================================
+// ReZE Native — recommended server.cfg EXAMPLE
+// ============================================================================
+// Deploy (from the repo root, after extracting the release tarball into
+// hlds/cstrike/):
+//   cp configs/server.cfg.example hlds/cstrike/server.cfg
+// then edit. HLDS executes hlds/cstrike/server.cfg automatically on startup.
+// ============================================================================
+
+// --- Metamod-R ---------------------------------------------------------------
+// plugins.ini lives at hlds/cstrike/addons/metamod/plugins.ini. Deploy one of
+// the tracked templates with reze_mm_i386.so listed FIRST:
+//   cp configs/plugins-metamod-native.ini      hlds/cstrike/addons/metamod/plugins.ini  // zero-AMXX
+//   cp configs/plugins-metamod-coexistence.ini hlds/cstrike/addons/metamod/plugins.ini  // parallel AMXX
+// Verify in console with:  meta list   (must show "ReZE Native RUN" + version)
+
+// --- FastDL (sv_downloadurl) --------------------------------------------------
+// Start the FastDL sidecar before the game server:
+//   ./scripts/fastdl.sh start        # or FASTDL=1 ./start.sh (FASTDL defaults to 1)
+// It serves hlds/cstrike/ over HTTP at http://<host>:<port>/cstrike/
+// (override bind/port with FASTDL_BIND / FASTDL_PORT, default 0.0.0.0:8080;
+//  per-instance pid/log live under addons/reze/data/fastdl/).
+// Point clients at it so they download maps/models/sounds instead of
+// disconnecting on missing files:
+sv_downloadurl "http://YOUR_PUBLIC_IP_OR_HOSTNAME:8080/cstrike/"
+
+// --- ReZE cvars ----------------------------------------------------------------
+// Full native standalone stack (this is also the built-in default).
+// Set to "0" ONLY for AMXX Phase A coexistence mode.
+reze_native_standalone "1"
+
+// Load the built-in native/standalone selftest and stress-driver commands.
+// Keep "0" on production servers; set "1" on test servers only.
+reze_enable_selftests "0"
+
+// --- Admins --------------------------------------------------------------------
+// Zero-AMXX admins are configured in addons/reze/configs/users.ini —
+// copy configs/users.ini.example there and edit (see its header comments).
+
+// --- Standard HLDS settings (examples) -----------------------------------------
+hostname "My ReZE Server"
+// sv_maxrate 100000
+// sv_minrate 20000
+// sv_maxupdaterate 102
+// sv_minupdaterate 30
+// sys_ticrate is set by start.sh (TICRATE env, default 1000); maxplayers and
+// port are set there too (MAXPLAYERS=32, PORT=27015 by default).
+// Start the server with:  ./start.sh

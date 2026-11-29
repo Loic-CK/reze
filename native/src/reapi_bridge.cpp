@@ -1,18 +1,15 @@
-// ReZE Native — ReGameDLL 5.30 Hook Hub, Engine Primitives, Physics & UDP Telemetry
+// ReZE Native — ReGameDLL 5.30 Hook Hub, Engine Primitives & Physics
 
 #include <algorithm>
-#include <arpa/inet.h>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
-#include <fcntl.h>
-#include <netinet/in.h>
+#include <fstream>
 #include <string>
 #include <sys/mman.h>
-#include <sys/socket.h>
 #include <unistd.h>
 #include <unordered_map>
 #include <unordered_set>
@@ -135,11 +132,6 @@ std::array<std::string, 64> g_LightStyles = [] {
     return styles;
 }();
 
-// Non-blocking UDP telemetry socket
-int g_TelSock = -1;
-bool g_TelEnabled = false;
-sockaddr_in g_TelAddr{};
-
 // ============================================================================
 // Safe Entity / Player Access Helpers (YaPB pre-init safe!)
 // ============================================================================
@@ -259,6 +251,40 @@ size_t ResolveUseVtableSlot() {
         return static_cast<size_t>((raw.ptr - 1) / sizeof(void*));
     }
     return 46; // fallback (i386 cs.so verified slot)
+}
+
+// Reads the current protection of the mapping containing `addr` from
+// /proc/self/maps. Returns mprotect(2) prot flags. Fallback for unmapped /
+// unreadable cases: PROT_READ | PROT_EXEC (the typical r-x vtable page).
+int PageProtectionOf(const void* addr) {
+    const uintptr_t target = reinterpret_cast<uintptr_t>(addr);
+    std::ifstream maps("/proc/self/maps");
+    std::string line;
+    while (std::getline(maps, line)) {
+        unsigned long long start = 0, end = 0;
+        char perms[5] = {0};
+        if (std::sscanf(line.c_str(), "%llx-%llx %4s", &start, &end, perms) != 3) continue;
+        if (target >= start && target < end) {
+            int prot = 0;
+            if (perms[0] == 'r') prot |= PROT_READ;
+            if (perms[1] == 'w') prot |= PROT_WRITE;
+            if (perms[2] == 'x') prot |= PROT_EXEC;
+            return prot != 0 ? prot : (PROT_READ | PROT_EXEC);
+        }
+    }
+    return PROT_READ | PROT_EXEC;
+}
+
+// Restores the original (pre-patch) protection of every page in
+// [pageStart, pageStart + len) after a vtable write, so ReGameDLL vtable
+// pages are never left permanently PROT_READ | PROT_WRITE.
+void RestorePageProtections(uintptr_t pageStart, size_t len) {
+    const long pageSize = sysconf(_SC_PAGESIZE);
+    if (pageSize <= 0) return;
+    for (uintptr_t p = pageStart; p < pageStart + len; p += static_cast<uintptr_t>(pageSize)) {
+        const int prot = PageProtectionOf(reinterpret_cast<void*>(p));
+        (void)mprotect(reinterpret_cast<void*>(p), static_cast<size_t>(pageSize), prot);
+    }
 }
 
 void Hook_CBaseEntity_Use(CBaseEntity* self, CBaseEntity* pActivator, CBaseEntity* pCaller, USE_TYPE useType, float value) {
@@ -1112,14 +1138,6 @@ void Hook_CGrenade_ExplodeSmokeGrenade(IReGameHook_CGrenade_ExplodeSmokeGrenade*
     chain->callNext(pGrenade);
 }
 
-void CloseTelemetrySocket() {
-    if (g_TelSock >= 0) {
-        ::close(g_TelSock);
-        g_TelSock = -1;
-    }
-    g_TelEnabled = false;
-}
-
 } // namespace
 
 // ============================================================================
@@ -1227,8 +1245,13 @@ void UninstallEntityUseHooks() {
                     len = static_cast<size_t>(pageSize) * 2; // slot straddles a page boundary
                 }
                 (void)mprotect(reinterpret_cast<void*>(pageStart), len, PROT_READ | PROT_WRITE);
+                vt[g_UseVtableSlot] = orig;
+                // Restore the page's original protection immediately — never leave
+                // the ReGameDLL vtable page writable.
+                RestorePageProtections(pageStart, len);
+            } else {
+                vt[g_UseVtableSlot] = orig;
             }
-            vt[g_UseVtableSlot] = orig;
         }
     }
     g_HookedUseVtables.clear();
@@ -1296,6 +1319,8 @@ void InstallEntityUseHooks() {
         }
         g_HookedUseVtables[vt] = orig;
         vt[slot] = hookPtr;
+        // Restore the page's original protection immediately after the write.
+        RestorePageProtections(pageStart, len);
         ++hooked;
     }
 
@@ -1309,7 +1334,6 @@ void InstallEntityUseHooks() {
 }
 
 void ShutdownReGameHooks() {
-    CloseTelemetrySocket();
     UninstallEntityUseHooks();
 
     if (g_ReGameHooksRegistered && g_ReGameHookchains) {
@@ -3317,39 +3341,6 @@ void SetDoubleJumpPolicy(bool enabled, float boostZ, uint32_t allowedPlayerMask,
     g_DoubleJumpBoostZ = boostZ;
     g_DoubleJumpAllowedMask = allowedPlayerMask;
     g_DoubleJumpMaxAir = maxAirJumps >= 0 ? maxAirJumps : 1;
-}
-
-// --- Non-Blocking Loopback UDP Telemetry ---
-
-void ConfigureTelemetry(bool enabled, const char* host, uint16_t port) {
-    CloseTelemetrySocket();
-    if (!enabled || !host || !host[0] || port == 0) return;
-
-    int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) return;
-
-    const int flags = ::fcntl(fd, F_GETFL, 0);
-    if (flags >= 0) {
-        ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-    }
-
-    std::memset(&g_TelAddr, 0, sizeof(g_TelAddr));
-    g_TelAddr.sin_family = AF_INET;
-    g_TelAddr.sin_port = htons(port);
-    if (::inet_pton(AF_INET, host, &g_TelAddr.sin_addr) != 1) {
-        ::close(fd);
-        return;
-    }
-
-    g_TelSock = fd;
-    g_TelEnabled = true;
-}
-
-bool SendTelemetryPacket(const char* payload, size_t len) {
-    if (!g_TelEnabled || g_TelSock < 0 || !payload || len == 0) return false;
-    const ssize_t sent = ::sendto(g_TelSock, payload, len, MSG_DONTWAIT,
-                                  reinterpret_cast<const sockaddr*>(&g_TelAddr), sizeof(g_TelAddr));
-    return sent == static_cast<ssize_t>(len);
 }
 
 } // namespace reze::engine

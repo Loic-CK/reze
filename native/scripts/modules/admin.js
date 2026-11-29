@@ -121,7 +121,10 @@ function loadAdminConfig() {
   // Secure default: passwordless users.ini NAME entries are disabled unless opted in
   allowNameNoPassword = cfg.get("admin.allow_name_no_password", false) === true;
 
-  // Parse AMXX-compatible users.ini so admins keep flags in 100% standalone mode
+  // Parse AMXX-compatible users.ini so admins keep flags in 100% standalone mode.
+  // NOTE: addons/reze/configs/users.ini is a SERVER-LOCAL file — it is protected from
+  // `scripts/deploy.sh --clean` (rsync protect filter) and must never be committed.
+  // Both paths are still read so AMXX-coexistence servers keep working.
   usersIniBySteam = new Map();
   usersIniByIp = new Map();
   usersIniByName = new Map();

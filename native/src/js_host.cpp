@@ -1491,6 +1491,15 @@ bool Reload(std::string* outError) {
     ss << file.rdbuf();
     const std::string source = ss.str();
 
+    // Fire before_reload on the OLD active context BEFORE the candidate context
+    // is created/evaluated, so teardown (boss/laser cleanup, timer stops) runs
+    // while the old context is still the live one. If the candidate below fails,
+    // the old context is preserved as-is (failure path unchanged).
+    const bool wasActive = (g_active != nullptr);
+    if (wasActive) {
+        DispatchRaw(g_active, "before_reload", 0, nullptr);
+    }
+
     auto* candidate = new VmContextState();
     candidate->ctx = JS_NewContext(g_rt);
     if (!candidate->ctx) {
@@ -1556,18 +1565,22 @@ bool Reload(std::string* outError) {
         return false;
     }
 
-    // Candidate succeeded! Fire before_reload on old context and swap atomically.
-    const bool wasActive = (g_active != nullptr);
-    if (g_active) {
-        DispatchRaw(g_active, "before_reload", 0, nullptr);
-    }
-
+    // Candidate succeeded! Swap atomically.
     VmContextState* oldState = g_active;
     g_active = candidate;
 
     if (oldState) {
         DestroyContextState(oldState);
         JS_RunGC(g_rt);
+        // Deterministic policy for process-global native transient actors: the
+        // boss_motor / laser_engine registries survive the JS context swap, so
+        // instances created by the destroyed old context are dropped here and
+        // can never fire into the fresh context. The new context re-registers
+        // live actors during module evaluation / after_reload (bosses.js and
+        // lasers.js re-spawn from their persisted zone configs on map_start /
+        // zone reload).
+        boss_motor::ClearAll();
+        lasers::ClearAll();
     }
 
     if (wasActive) {

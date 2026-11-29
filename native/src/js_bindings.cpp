@@ -2076,7 +2076,7 @@ JSValue Bsp_getObjectives(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSV
 }
 
 // ============================================================================
-// `reze.hide`, `reze.semiclip`, `reze.physics`, `reze.telemetry`
+// `reze.hide`, `reze.semiclip`, `reze.physics`
 // ============================================================================
 
 HideMode ParseHideMode(JSContext* ctx, JSValueConst val) {
@@ -2198,37 +2198,6 @@ JSValue Physics_setDoubleJump(JSContext* ctx, JSValueConst /*tv*/, int argc, JSV
     const int maxAir = argc >= 4 ? ToInt32(ctx, argv[3], 1) : 1;
     engine::SetDoubleJumpPolicy(enabled, boostZ, mask, maxAir);
     return JS_UNDEFINED;
-}
-
-JSValue Telemetry_configure(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
-    if (argc >= 3) {
-        const bool enabled = ToBool(ctx, argv[0], false);
-        const std::string host = ToStdString(ctx, argv[1], "127.0.0.1");
-        const uint16_t port = static_cast<uint16_t>(ToUint32(ctx, argv[2], 27098));
-        engine::ConfigureTelemetry(enabled, host.c_str(), port);
-    }
-    return JS_UNDEFINED;
-}
-
-JSValue Telemetry_emit(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
-    if (argc < 2) return JS_FALSE;
-    JSValue envelope = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, envelope, "topic", JS_DupValue(ctx, argv[0]));
-    JS_SetPropertyStr(ctx, envelope, "payload", JS_DupValue(ctx, argv[1]));
-    JSValue jsonVal = JS_JSONStringify(ctx, envelope, JS_UNDEFINED, JS_UNDEFINED);
-    JS_FreeValue(ctx, envelope);
-    if (JS_IsException(jsonVal) || !JS_IsString(jsonVal)) {
-        ClearPendingException(ctx);
-        JS_FreeValue(ctx, jsonVal);
-        return JS_FALSE;
-    }
-    size_t len = 0;
-    const char* raw = JS_ToCStringLen(ctx, &len, jsonVal);
-    if (!raw) ClearPendingException(ctx);
-    const bool ok = raw ? engine::SendTelemetryPacket(raw, len) : false;
-    if (raw) JS_FreeCString(ctx, raw);
-    JS_FreeValue(ctx, jsonVal);
-    return JS_NewBool(ctx, ok);
 }
 
 // ============================================================================
@@ -2681,7 +2650,7 @@ constexpr const char* kRezeExports[] = {
     "setTimeout", "setInterval", "clearTimer",
     "CsTeam", "ArmorType", "GiveType", "WinStatus", "GrenadeSlot",
     "players", "entities", "server", "cvar", "hud", "radar", "sound", "fx",
-    "bsp", "hide", "semiclip", "physics", "telemetry",
+    "bsp", "hide", "semiclip", "physics",
     "lighting", "lasers", "bossMotor",
     "state", "storage", "perf", "vec"
 };
@@ -2884,12 +2853,6 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, physicsObj, "isNoJumpSlowdown", Physics_isNoJumpSlowdown, 0);
     SetMethod(ctx, physicsObj, "setDoubleJump", Physics_setDoubleJump, 4);
     JS_SetModuleExport(ctx, m, "physics", physicsObj);
-
-    // telemetry
-    JSValue telemetryObj = JS_NewObject(ctx);
-    SetMethod(ctx, telemetryObj, "configure", Telemetry_configure, 3);
-    SetMethod(ctx, telemetryObj, "emit", Telemetry_emit, 2);
-    JS_SetModuleExport(ctx, m, "telemetry", telemetryObj);
 
     // lighting
     JSValue lightingObj = JS_NewObject(ctx);

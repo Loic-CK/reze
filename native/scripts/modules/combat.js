@@ -676,6 +676,31 @@ export function initCombat() {
     }
   });
 
+  // Persist per-player custom grenade bindings across reze_js_reload: this
+  // module's playerGrenades table is rebuilt on every JS eval, but reze.state
+  // survives the context swap. Stored by grenade key (not id) so the registry
+  // rebuild order cannot corrupt the mapping.
+  reze.on("before_reload", () => {
+    reze.state.set(
+      "combat.playerGrenadeBinds",
+      playerGrenades.map((row) => row.map((gid) => (gid >= 0 && grenades[gid] ? grenades[gid].key : null)))
+    );
+  });
+  reze.on("after_reload", () => {
+    const snap = reze.state.get("combat.playerGrenadeBinds");
+    if (Array.isArray(snap)) {
+      for (let id = 0; id < MAX_SLOTS && id < snap.length; id++) {
+        const row = snap[id];
+        if (!Array.isArray(row)) continue;
+        for (let s = 0; s < row.length && s < 3; s++) {
+          if (row[s]) setPlayerGrenade(id, s, row[s]);
+        }
+      }
+    }
+    if (typeof reze.state.delete === "function") reze.state.delete("combat.playerGrenadeBinds");
+    else reze.state.del("combat.playerGrenadeBinds");
+  });
+
   core.on("player_spawn_post", ({ id, team }) => {
     if (!isValidPlayerId(id)) return;
     if (team === core.Team.HUMAN && spawnGraceSec > 0.0) {

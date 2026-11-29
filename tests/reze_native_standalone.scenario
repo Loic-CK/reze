@@ -35,6 +35,13 @@ SLEEP 1
 CMD reze_entdump
 SLEEP 1
 
+# v1.0.0 gate: selftest/stress commands register only while reze_enable_selftests=1;
+# main.js re-reads the cvar on every reze_js_reload, so set it, then reload JS.
+CMD set reze_enable_selftests 1
+CMD reze_enable_selftests 1
+CMD reze_js_reload
+SLEEP 2
+
 # Run Phase A + Full Standalone Parity self-test suites
 CMD reze_native_selftest
 WAIT_FOR \[REZE_NATIVE_TEST\] PASS:.*async_timer 12
@@ -63,8 +70,9 @@ EXPECT map[[:space:]]*:[[:space:]]*de_dust2
 EXPECT players :[[:space:]]+4 active
 EXPECT #[[:space:]]*[0-9]+ ".*" [0-9]+ BOT
 
-# Full standalone parity self-test assertions
-REQUIRE_NATIVE_PASS_COUNT 20
+# Full standalone parity self-test assertions (58 EXPECT_NATIVE_PASS lines below;
+# native_selftest emits 9, standalone_selftest emits 85 -> 94 total PASS lines)
+REQUIRE_NATIVE_PASS_COUNT 58
 EXPECT_NATIVE_PASS es2023_and_vec
 EXPECT_NATIVE_PASS server_and_cvars
 EXPECT_NATIVE_PASS bsp_entity_graph

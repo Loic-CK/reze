@@ -1281,19 +1281,32 @@ function readLiveFastdlOrigin() {
 }
 
 export function resolveWebBaseUrl(player = null) {
+  // The /rpg page is served by the FastDL sidecar itself — never by a static
+  // download CDN. Resolution order (first hit wins):
+  //   1. rpg.web.base_url from configs/reze/rpg.json — explicit operator
+  //      override for NAT/WAN deployments: put the sidecar behind a reverse
+  //      proxy and set base_url to its public HTTPS URL
+  //      (e.g. https://fastdl.example.com). Leave empty for LAN auto-detect.
+  //   2. The live FastDL origin (web_base_url.txt in the rpg_bridge dir),
+  //      written by the running sidecar on startup and every /healthz.
+  //   3. Loopback for players on the same machine as the game server.
+  //   4. The sv_downloadurl origin ONLY when its host is private/loopback
+  //      (i.e. the download URL is the sidecar itself). A public external
+  //      CDN must never be returned for /rpg: it serves game files only and
+  //      would 404 on /rpg.
   const fromCfg = String(cfg.get("rpg.web.base_url", "") || "").trim().replace(/\/+$/, "");
   if (fromCfg) return fromCfg;
 
   const liveOrigin = readLiveFastdlOrigin();
+  if (liveOrigin) return liveOrigin;
+
   const dlOrigin = extractOrigin(reze.server.getCvarString("sv_downloadurl"));
 
   if (player && isLoopbackIp(player.ip)) {
-    const port = extractPort(liveOrigin) || extractPort(dlOrigin) || "8080";
+    const port = extractPort(dlOrigin) || "8080";
     return `http://127.0.0.1:${port}`;
   }
-  if (dlOrigin && !isPrivateHost(originHost(dlOrigin))) return dlOrigin;
-  if (liveOrigin) return liveOrigin;
-  if (dlOrigin) return dlOrigin;
+  if (dlOrigin && isPrivateHost(originHost(dlOrigin))) return dlOrigin;
   return "http://127.0.0.1:8080";
 }
 

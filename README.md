@@ -10,7 +10,7 @@ A Zombie Escape engine for **ReHLDS CS 1.6** servers. Runs from one Metamod-R pl
 - **3D In-Game Editors (`/bossedit`, `/laseredit`, `/materiaedit`)** — Fly around any map to place moving shootable bosses, telegraphed abilities, patrol routes, temporary walls & floors, escape-timer holds, start/exit teleports, 60 Hz laser gauntlets, and pickupable Materia items (EntWatch HUD + minimap icons) saved as JSON with zero Hammer work.
 - **Smooth 32-Player Performance** — Semiclip, teammate `/hide`, 60 Hz laser collision, and BSP parsing run in C++ instead of Pawn frame hooks.
 - **Instant Live Reloads** — Edit classes, knockback, weapons, or shop items in JSON and apply mid-round via `reze_reload` (or reload JS logic safely via `reze_js_reload`).
-- **Full ZE Kit Included** — Human/zombie classes, custom knockback, Napalm/Frost/Flare/Infect/Jump grenades, Ammo Points & XP, Extra Items shop, Vote-Leader (`/vl`), minimap `/ping`, Escalation mode, and Bhop speedometer.
+- **Full ZE Kit Included** — Customizable zombie classes (`classes.json`; humans have no class menu), custom knockback, Napalm/Frost/Flare/Infect/Jump grenades, Ammo Points & XP, Extra Items shop, Vote-Leader (`/vl`), minimap `/ping`, Escalation mode, and Bhop speedometer.
 - **Auto Map Profiling** — Detects buttons, breakables, and defend timers automatically when loading any `ze_` map.
 - **Zero-AMXX or Parallel AMXX** — Runs completely standalone, or side-by-side with AMX Mod X so your existing admin/VIP/rank `.amxx` plugins keep working.
 
@@ -22,7 +22,7 @@ A Zombie Escape engine for **ReHLDS CS 1.6** servers. Runs from one Metamod-R pl
 | **Semiclip & `/hide`** | Built-in C++ (`SV_AllowPhysent`) | Separate plugins (`AddToFullPack` cost) [3] | Separate plugins |
 | **Bosses & Lasers** | Live `/bossedit` & `/laseredit` | Hammer entities / custom `.sma` | Hammer entities / `.sma` |
 | **Live Reload** | Mid-round JSON & JS reload | `.ini`/Cvars; recompile `.sma` for code | Edit & recompile `.sma` |
-| **Scripting** | ES2023 JS + 5 ms watchdog [2] | Pawn (`Array`/`Trie`, native calls) [4] | Pawn + Orpheu |
+| **Scripting** | ES2023 JS + watchdog (25 ms per callback / 80 ms per event) [2] | Pawn (`Array`/`Trie`, native calls) [4] | Pawn + Orpheu |
 | **Storage & Addons** | File storage; optional parallel AMXX | MySQL coins + AlliedModders addons [1] | Legacy addons |
 
 ## Quick Install
@@ -36,13 +36,24 @@ A Zombie Escape engine for **ReHLDS CS 1.6** servers. Runs from one Metamod-R pl
    linux addons/yapb/bin/yapb.so
    ```
 
-3. Start the server, edit settings in `hlds/cstrike/addons/reze/configs/*.json`, and run `reze_reload` in console to apply changes live.
+   (or copy a tracked template from the extracted tarball: `cp configs/plugins-metamod-native.ini addons/metamod/plugins.ini`, run from `hlds/cstrike/`).
+3. Set up zero-AMXX admins: `cp configs/users.ini.example hlds/cstrike/addons/reze/configs/users.ini` and add your admins (this file survives `deploy.sh --clean`). See also `configs/server.cfg.example` for a recommended `server.cfg` (`sv_downloadurl` pointing at the FastDL sidecar, `reze_native_standalone "1"`, `reze_enable_selftests "0"`).
+4. Start the FastDL sidecar (static downloads + `/rpg` web UI) from the extracted layout, then the game server:
+
+   ```bash
+   cd hlds/cstrike && ./scripts/fastdl.sh start    # serves on FASTDL_PORT, default 8080
+   ./start.sh                                       # from the repo root; or hlds_run directly
+   ```
+
+5. Edit settings in `hlds/cstrike/addons/reze/configs/*.json` and run `reze_reload` in console to apply changes live (JS changes: `reze_js_reload`).
 
 ## Commands
 
-- **Players:** `M` (Main Menu), `/class`, `/shop`, `/guns`, `/hide`, `/unstuck`, `/hud`, `/speed`, `/vl`, `/ping`, `/use`, `/dropmateria`, `/entwatch`, `/credits`, `/xp`, `/rpg` (Skill Tree), `/profile`, `/top`, `/register`, `/login`
-- **Materia:** carried as a second pistol — `2` + Left-Click (or `E`) to cast, `G` to throw
-- **Admins:** `/zeadmin`, `/bossedit`, `/laseredit`, `/materiaedit` · **Console/RCON:** `reze_reload`, `reze_js_reload`, `reze_status`, `reze_escalation`
+All commands are typed in chat (`say`/`say_team`, `/` or `!` prefix) or the server console/RCON.
+
+- **Players:** `M` / `/ze` / `/menu` / `/main` (Main Menu) · `/shop` `/zshop` `/items`, `/skills`, `/skill <key>`, `/buy <key>` · `/class`, `/zclass` · `/guns` `/weapons` · `/credits` `/money` `/bal`, `/ap` `/ammo`, `/xp`, `/level` `/lvl` · `/hud` `/hudmenu` `/hudmode` `/prefs`, `/speed` `/speedometer` · `/register`, `/login`, `/changepass`, `/profile`, `/top` · `/rpg` `/rpgmenu` `/tree` `/feats` `/bonuses` `/stats` · `/rtv`, `/nominate <map>` `/nom`, `/mapvote` · `/vl` `/voteleader` `/leader`, `/lmenu`, `/mark` · `/ping` `/radar` · `/hide`, `/unstuck` `/stuck`, `/spec`, `/join` `/play`, `/help` `/commands`
+- **Materia & editors (admin):** carried as a second pistol — `2` + Left-Click (or `E`) to cast (`/cast`, `/use`), `G` to throw (`/dropmateria`) · `/entwatch` `/ew` · `/bossedit`, `/laseredit`, `/materiaedit`, `/zones`, `/boss`, `/lasers`, `/materia` · `/escalation` `/campaign` · `/zeadmin`
+- **Console/RCON:** `reze_reload` (JSON), `reze_js_reload` / `reze_scripts_reload` (JS hot-reload), `reze_status`, `reze_native_status`, `reze_js_perf_dump`, `reze_js_perf_reset`, `reze_bsp_dump`, `reze_map_profile`, `reze_entdump`, `reze_escalation`, `reze_mode`, `reze_infect`, `reze_human`, `reze_respawn`, `reze_endround`, `reze_restart`, `reze_map`/`amx_map`, `reze_givexp`, `reze_giveap`, `reze_setlevel`, `reze_slay`, `reze_noclip`, `reze_god`, `reze_tp`, `reze_semiclip`, `reze_admin`, `reze_boss_*`, `reze_laser_*`, `reze_materia_*`, `reze_zone_export`/`reze_laser_export`/`reze_boss_export`/`reze_materia_export`, `reze_setleader`, `reze_rpg`/`reze_tree`, `reze_rpg_respec`, `reze_rpg_unlockfeat`, `reze_radar_status`, `reze_maps`, `reze_profile_*`, `reze_perf`
 
 ## Docs
 

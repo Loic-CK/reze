@@ -37,9 +37,6 @@ import * as materia from "./addons/materia.js";
 import * as escalation from "./addons/escalation.js";
 import * as radarPings from "./addons/radar_pings.js";
 import * as mapvote from "./addons/mapvote.js";
-import { registerNativeSelfTest } from "./tests/native_selftest.js";
-import { initStandaloneSelfTest } from "./tests/standalone_selftest.js";
-import { initStressDriver } from "./tests/stress_driver.js";
 
 const HIDE_NEARBY_RADIUS = 256;
 
@@ -65,6 +62,12 @@ function detectStandaloneMode() {
 }
 
 const runtimeMode = detectStandaloneMode();
+
+// Opt-in test/stress harnesses: native/scripts/tests/ is excluded from
+// production release tarballs, and main.js only imports it dynamically when
+// `reze_enable_selftests 1` is set (QA/debug servers). Default "0" keeps the
+// destructive reze_*_selftest / reze_stress_* commands unregistered in prod.
+const selftestsEnabled = (reze.server.getCvarString("reze_enable_selftests") || "").trim() === "1";
 const modeLabel = runtimeMode.standalone
   ? runtimeMode.hasAmxx
     ? `STANDALONE (full native engine; AMXX ${runtimeMode.amxxVersion} loaded in parallel)`
@@ -571,8 +574,12 @@ reze.on("after_reload", (reloadCount) => {
   );
 });
 
-// Phase A self-test command (`reze_native_selftest`) — active in BOTH modes
-registerNativeSelfTest();
+// Phase A self-test command (`reze_native_selftest`) — only when
+// `reze_enable_selftests 1` (test modules are not shipped in prod tarballs).
+if (selftestsEnabled) {
+  const { registerNativeSelfTest } = await import("./tests/native_selftest.js");
+  registerNativeSelfTest();
+}
 
 // Phase B full ReZE Native stack — active in STANDALONE mode (zero AMXX)
 if (runtimeMode.standalone) {
@@ -601,8 +608,12 @@ if (runtimeMode.standalone) {
   escalation.initEscalation();
   radarPings.initRadarPings();
   mapvote.initMapVote();
-  initStandaloneSelfTest();
-  initStressDriver();
+  if (selftestsEnabled) {
+    const { initStandaloneSelfTest } = await import("./tests/standalone_selftest.js");
+    const { initStressDriver } = await import("./tests/stress_driver.js");
+    initStandaloneSelfTest();
+    initStressDriver();
+  }
 }
 
 logStartupSummary(

@@ -1,14 +1,52 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Runtime files (pid/hash/log) are sensitive: owner-only by default.
+umask 077
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FASTDL_PY="$ROOT_DIR/scripts/fastdl.py"
 
 FASTDL_BIND="${FASTDL_BIND:-0.0.0.0}"
 FASTDL_PORT="${FASTDL_PORT:-8080}"
-FASTDL_PID_FILE="${FASTDL_PID_FILE:-/tmp/reze-fastdl.pid}"
-FASTDL_HASH_FILE="${FASTDL_HASH_FILE:-/tmp/reze-fastdl.sha256}"
-FASTDL_LOG="${FASTDL_LOG:-/tmp/reze-fastdl.log}"
+
+# Explicit cstrike/ override (honored by fastdl.py via --cstrike-dir too).
+CSTRIKE_DIR_ENV="${CSTRIKE_DIR:-}"
+
+# Resolve the cstrike/ directory: explicit $CSTRIKE_DIR first, then the repo
+# layout ($ROOT_DIR/hlds/cstrike), then the extracted-tarball layout where this
+# script sits at <cstrike>/scripts/fastdl.sh (addons/reze under $ROOT_DIR).
+resolve_cstrike_dir() {
+    if [[ -n "$CSTRIKE_DIR_ENV" ]]; then
+        printf '%s\n' "$CSTRIKE_DIR_ENV"
+    elif [[ -d "$ROOT_DIR/hlds/cstrike" ]]; then
+        printf '%s\n' "$ROOT_DIR/hlds/cstrike"
+    elif [[ -d "$ROOT_DIR/addons/reze" ]]; then
+        printf '%s\n' "$ROOT_DIR"
+    else
+        printf '%s\n' "$ROOT_DIR/hlds/cstrike"
+    fi
+}
+CSTRIKE_DIR="$(resolve_cstrike_dir)"
+
+# Per-instance runtime dir for pid/hash/log instead of shared /tmp.
+FASTDL_RUNTIME_DIR="${FASTDL_RUNTIME_DIR:-$CSTRIKE_DIR/addons/reze/data/fastdl}"
+if ! mkdir -p "$FASTDL_RUNTIME_DIR" 2>/dev/null; then
+    echo "[fastdl] ERROR: cannot create runtime dir: $FASTDL_RUNTIME_DIR" >&2
+    exit 1
+fi
+chmod 700 "$FASTDL_RUNTIME_DIR"
+
+FASTDL_PID_FILE="${FASTDL_PID_FILE:-$FASTDL_RUNTIME_DIR/fastdl.pid}"
+FASTDL_HASH_FILE="${FASTDL_HASH_FILE:-$FASTDL_RUNTIME_DIR/fastdl.sha256}"
+FASTDL_LOG="${FASTDL_LOG:-$FASTDL_RUNTIME_DIR/fastdl.log}"
+
+# The runtime files hold instance state: create owner-only (0600) if missing.
+for f in "$FASTDL_PID_FILE" "$FASTDL_HASH_FILE" "$FASTDL_LOG"; do
+    if [[ ! -e "$f" ]]; then
+        : > "$f"
+    fi
+    chmod 600 "$f" 2>/dev/null || true
+done
 
 current_hash() {
     sha256sum "$FASTDL_PY" 2>/dev/null | awk '{print $1}' || stat -c %Y "$FASTDL_PY" 2>/dev/null || echo ""
@@ -32,13 +70,35 @@ is_running() {
 
 health_ok() {
     local probe_host="$FASTDL_BIND"
-    if [[ "$probe_host" == "0.0.0.0" ]]; then
+    if [[ "$probe_host" == "0.0.0.0" || "$probe_host" == "::" ]]; then
         probe_host="127.0.0.1"
     fi
     curl -fsS --max-time 1 "http://${probe_host}:${FASTDL_PORT}/healthz" >/dev/null 2>&1
 }
 
+# Retry /healthz a few times before declaring failure: the daemon needs a
+# moment after fork before the listening socket answers.
+wait_healthy() {
+    local attempt
+    for attempt in {1..10}; do
+        if health_ok; then
+            return 0
+        fi
+        sleep 0.5
+    done
+    return 1
+}
+
+require_curl() {
+    if ! command -v curl >/dev/null 2>&1; then
+        echo "[fastdl] ERROR: 'curl' is required for the /healthz check but was not found in PATH." >&2
+        echo "[fastdl]        Install curl (e.g. 'apt-get install curl') and retry." >&2
+        return 1
+    fi
+}
+
 cmd_start() {
+    require_curl
     local want_hash
     want_hash="$(current_hash)"
     if is_running && health_ok; then
@@ -57,22 +117,28 @@ cmd_start() {
     fi
 
     rm -f "$FASTDL_PID_FILE"
+    local cstrike_arg=()
+    if [[ -n "$CSTRIKE_DIR_ENV" ]]; then
+        cstrike_arg=(--cstrike-dir "$CSTRIKE_DIR_ENV")
+    fi
     python3 "$FASTDL_PY" \
         --bind "$FASTDL_BIND" \
         --port "$FASTDL_PORT" \
+        ${cstrike_arg[@]+"${cstrike_arg[@]}"} \
         --daemon \
         --pid-file "$FASTDL_PID_FILE" \
         --log-file "$FASTDL_LOG"
 
-    if is_running && health_ok; then
+    if is_running && wait_healthy; then
         local pid
         pid="$(cat "$FASTDL_PID_FILE")"
         printf '%s\n' "$want_hash" > "$FASTDL_HASH_FILE"
+        chmod 600 "$FASTDL_HASH_FILE"
         echo "[fastdl] Started (pid=$pid) at http://${FASTDL_BIND}:${FASTDL_PORT}/cstrike/ (log: $FASTDL_LOG)"
         return 0
     fi
 
-    echo "[fastdl] ERROR: FastDL failed health check on http://${FASTDL_BIND}:${FASTDL_PORT}/healthz" >&2
+    echo "[fastdl] ERROR: FastDL failed health check on http://${FASTDL_BIND}:${FASTDL_PORT}/healthz (10 attempts, 0.5s apart; see log: $FASTDL_LOG)" >&2
     return 1
 }
 

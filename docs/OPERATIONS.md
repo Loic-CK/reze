@@ -145,7 +145,7 @@ Deploy either template with, e.g.:
 `native/src/*.cpp` → `build/native/reze_mm_i386.so` (32-bit, built by `./scripts/build-native.sh`):
 
 - Source files: `plugin.cpp`, `reapi_bridge.cpp`, `js_host.cpp`, `js_bindings.cpp`,
-  `bsp_parser.cpp`, `laser_engine.cpp`, `engine_api.h`.
+  `bsp_parser.cpp`, `boss_motor.cpp`, `laser_engine.cpp`, `engine_api.h`.
 - C++20 Metamod-R plugin on ReHLDS `IRehldsApi` 3.15 + ReGameDLL `IReGameApi` 5.30.
 - **28 ReGameDLL hookchains** registered in `InitReGameHooks` (`native/src/reapi_bridge.cpp`):
   round lifecycle, player spawn/kill/damage/movement `PM_*`, grenade throw/explode,
@@ -157,8 +157,9 @@ Deploy either template with, e.g.:
 - **60 Hz swept laser engine** (`laser_engine.cpp`, pure C++20, zero SDK headers).
 - Fast-bhop / double-jump physics policy.
 - Statically linked **QuickJS-ng** VM with **atomic mid-round hot-reload** (`reze_js_reload`,
-  candidate context swapped in atomically, < 2 ms) and a **5 ms per-callback watchdog**
-  (`kCallbackWatchdogSec = 0.005` in `js_host.cpp`; 250 ms budget for full module-graph init).
+  candidate context swapped in atomically, < 2 ms) and a **watchdog** of **25 ms per JS
+  callback / 80 ms per event dispatch** (`kCallbackWatchdogSec = 0.025`,
+  `kEventDispatchWatchdogSec = 0.080` in `js_host.cpp`; 250 ms budget for full module-graph init).
 
 ### Hot-reloadable ES2023 game logic
 
@@ -204,7 +205,7 @@ Notable modules:
 ├── native/
 │   ├── CMakeLists.txt          # Reads VERSION, injects REZE_VERSION into reze_mm_i386.so
 │   ├── src/                    # C++20 engine: plugin.cpp, reapi_bridge.cpp, js_host.cpp,
-│   │                           # js_bindings.cpp, bsp_parser.cpp, laser_engine.cpp, engine_api.h
+│   │                           # js_bindings.cpp, bsp_parser.cpp, boss_motor.cpp, laser_engine.cpp, engine_api.h
 │   └── scripts/                # ES2023 JS game logic (hot-reloadable — no C++ rebuild needed)
 │       ├── main.js  core/  modules/  addons/  tests/  types/reze.d.ts
 ├── configs/
@@ -269,10 +270,13 @@ git push origin main --follow-tags                      # origin = git@gitlab.co
 
 Rules:
 
-- **SemVer bump on every completed task** (agent-owned, autonomous): MAJOR `X+1.0.0` for
-  breaking SDK/config/ABI changes, MINOR `X.Y+1.0` for backward-compatible features,
-  PATCH `X.Y.Z+1` for fixes/perf/CI/tests/docs. Bump `VERSION`, redeploy with
+- **SemVer bump on shippable runtime changes only** (agent-owned, autonomous): MAJOR `X+1.0.0`
+  for breaking SDK/config/ABI changes, MINOR `X.Y+1.0` for backward-compatible features,
+  PATCH `X.Y.Z+1` for fixes/perf. For shippable changes, bump `VERSION`, redeploy with
   `--build-native --clean`, re-run the gate and tests, commit with the bump, tag `vX.Y.Z`, push.
+  **Docs-only / CI-only / rule-only changes** (`README.md`, `docs/**`, `AGENTS.md`,
+  `.gitlab-ci.yml`) must **NOT** bump `VERSION`, rebuild the `.so`, or cut a release tag —
+  matching [../AGENTS.md](../AGENTS.md) §2 and [GITOPS.md](GITOPS.md) §2.
 - Conventional Commits on `main`; types `feat fix perf refactor test docs chore build ci`.
 - Never stage `hlds/`, `build/`, `sdk/`, `*.so`, `*.amxx`, or unrelated untracked files.
 - Never `--no-verify` (`.githooks/pre-commit` must run; `core.hooksPath` is `.githooks`).
@@ -409,5 +413,6 @@ python3 -m unittest discover -s tests -p "test_rpg_web_ui.py" -v
 - `docs/GITOPS.md` — deploy layout, SemVer policy, GitLab CI, git hygiene rules
 - `docs/NATIVE_ARCHITECTURE.md` — ReZE Native architecture & C++/JS bridge overview
 - `docs/MISTRAL_HANDOFF.md` — start here for AI agents: current state, dev loop, `reze` SDK gotchas
-- `docs/ARCHITECTURE.md` / `docs/MODDING_GUIDE.md` — historical module overview & modding guide
+- `docs/ARCHITECTURE.md` — redirect to `NATIVE_ARCHITECTURE.md` (the old AMXX architecture doc is retired)
+- `docs/MODDING_GUIDE.md` — JSON config cascade & QuickJS ES2023 addon guide
 - [../AGENTS.md](../AGENTS.md) — mandatory project rules (GitOps, SemVer, push policy)

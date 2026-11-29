@@ -11,6 +11,8 @@ credentials return 403 Forbidden.
 import argparse
 import http.server
 import json
+import logging
+import logging.handlers
 import os
 import re
 import secrets
@@ -104,15 +106,53 @@ def _load_valid_session(bridge_dir: str, token):
     return sess
 
 
+# Populated by resolve_default_cstrike_dir() so main() can list every location
+# that was probed when no cstrike/ directory could be found.
+CSTRIKE_DIR_TRIED = []
+
+
 def resolve_default_cstrike_dir() -> str:
+    """Locate the cstrike/ directory.
+
+    Resolution order:
+      1. $CSTRIKE_DIR (only honored when it is an existing directory)
+      2. $REZE_HLDS_ROOT/hlds/cstrike
+      3. <root_dir>/addons/reze exists -> root_dir IS the cstrike dir
+         (release tarball extracted into hlds/cstrike/, so fastdl.py lands
+         at hlds/cstrike/scripts/fastdl.py and root_dir == hlds/cstrike)
+      4. <root_dir>/hlds/cstrike
+      5. git common dir of the repo containing root_dir -> <main>/hlds/cstrike
+
+    Falls back to <root_dir>/hlds/cstrike so the caller can print a useful
+    error listing every candidate in CSTRIKE_DIR_TRIED.
+    """
+    del CSTRIKE_DIR_TRIED[:]
+
+    env_cstrike = os.environ.get("CSTRIKE_DIR")
+    if env_cstrike:
+        CSTRIKE_DIR_TRIED.append(f"$CSTRIKE_DIR = {env_cstrike}")
+        if os.path.isdir(env_cstrike):
+            return os.path.realpath(env_cstrike)
+
     script_dir = os.path.dirname(os.path.abspath(__file__))
     root_dir = os.path.dirname(script_dir)
 
     env_root = os.environ.get("REZE_HLDS_ROOT")
-    if env_root and os.path.isdir(os.path.join(env_root, "hlds", "cstrike")):
-        return os.path.realpath(os.path.join(env_root, "hlds", "cstrike"))
+    if env_root:
+        cand = os.path.join(env_root, "hlds", "cstrike")
+        CSTRIKE_DIR_TRIED.append(f"$REZE_HLDS_ROOT/hlds/cstrike = {cand}")
+        if os.path.isdir(cand):
+            return os.path.realpath(cand)
+
+    # Extracted release tarball layout: the tarball is unpacked into
+    # hlds/cstrike/, so this script sits at hlds/cstrike/scripts/fastdl.py
+    # and root_dir is already the cstrike directory.
+    if os.path.isdir(os.path.join(root_dir, "addons", "reze")):
+        CSTRIKE_DIR_TRIED.append(f"{root_dir} (addons/reze present -> tarball layout)")
+        return os.path.realpath(root_dir)
 
     direct = os.path.join(root_dir, "hlds", "cstrike")
+    CSTRIKE_DIR_TRIED.append(direct)
     if os.path.isdir(direct):
         return os.path.realpath(direct)
 
@@ -126,6 +166,7 @@ def resolve_default_cstrike_dir() -> str:
             git_common = os.path.join(root_dir, git_common)
         main_root = os.path.dirname(os.path.abspath(git_common))
         candidate = os.path.join(main_root, "hlds", "cstrike")
+        CSTRIKE_DIR_TRIED.append(f"{candidate} (git common dir)")
         if os.path.isdir(candidate):
             return os.path.realpath(candidate)
     except Exception:
@@ -175,8 +216,74 @@ def resolve_case_insensitive(base_dir: str, rel: str):
     return cur
 
 
-class FastDLServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+class _TokenBucket:
+    """Minimal thread-safe token bucket (capacity + refill tokens/sec)."""
+
+    def __init__(self, capacity: float, refill_per_sec: float):
+        self.capacity = float(capacity)
+        self.refill_per_sec = float(refill_per_sec)
+        self.tokens = float(capacity)
+        self.last = time.monotonic()
+        self.lock = threading.Lock()
+
+    def try_consume(self, n: float = 1.0) -> bool:
+        with self.lock:
+            now = time.monotonic()
+            self.tokens = min(self.capacity, self.tokens + (now - self.last) * self.refill_per_sec)
+            self.last = now
+            if self.tokens >= n:
+                self.tokens -= n
+                return True
+            return False
+
+
+class BoundedThreadingMixIn(socketserver.ThreadingMixIn):
+    """ThreadingMixIn with a hard cap on concurrent connections.
+
+    When the cap (max_connections) is reached, the new connection is answered
+    with 503 and closed instead of spawning another thread. The slot is
+    always released when the worker thread finishes.
+    """
+
     daemon_threads = True
+
+    def __init__(self, *args, **kwargs):
+        self.max_connections = int(os.environ.get("FASTDL_MAX_CONNECTIONS", "32"))
+        self._conn_slots = threading.BoundedSemaphore(self.max_connections)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        if not self._conn_slots.acquire(blocking=False):
+            self._reject_saturated(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._conn_slots.release()
+
+    def _reject_saturated(self, request):
+        body = b"503 server saturated\n"
+        try:
+            request.sendall(
+                b"HTTP/1.1 503 Service Unavailable\r\n"
+                b"Content-Type: text/plain; charset=utf-8\r\n"
+                + f"Content-Length: {len(body)}\r\n".encode("ascii")
+                + b"Connection: close\r\n"
+                b"Referrer-Policy: no-referrer\r\n"
+                b"X-Content-Type-Options: nosniff\r\n"
+                b"X-Frame-Options: DENY\r\n"
+                b"\r\n" + body
+            )
+        except OSError:
+            pass
+        finally:
+            self.shutdown_request(request)
+
+
+class FastDLServer(BoundedThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
 
     def __init__(self, server_address, handler_class, cstrike_dir: str, socket_timeout: float = 15.0):
@@ -185,6 +292,15 @@ class FastDLServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         self.rpg_rpc_timeout = 2.5
         # Cap concurrent /api/rpg/action bridge round-trips (M11).
         self.action_semaphore = threading.BoundedSemaphore(16)
+        # Per-IP token bucket on POST /api/rpg/action (default 12 req/min).
+        self.action_rate_per_min = float(os.environ.get("FASTDL_ACTION_RATE_PER_MIN", "12"))
+        self._rate_lock = threading.Lock()
+        self._rate_buckets = {}  # client IP -> _TokenBucket
+        # Per-session cap on in-flight actions, tied to the 16 action slots:
+        # one session can never occupy more than a quarter of the pool.
+        self._session_lock = threading.Lock()
+        self._session_inflight = {}  # session token -> in-flight count
+        self._max_session_inflight = max(1, 16 // 4)
         self._last_web_base_url = None
         # A bind host containing ":" is an IPv6 literal (e.g. "::" or "::1"),
         # so the listening socket must be created with AF_INET6.
@@ -193,6 +309,38 @@ class FastDLServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
             self.address_family = socket.AF_INET6
         super().__init__(server_address, handler_class)
         self.refresh_web_base_url()
+
+    def action_rate_limited(self, client_ip: str) -> bool:
+        """True when client_ip has exhausted its POST /api/rpg/action budget."""
+        refill = self.action_rate_per_min / 60.0
+        with self._rate_lock:
+            bucket = self._rate_buckets.get(client_ip)
+            if bucket is None:
+                if len(self._rate_buckets) > 4096:
+                    now = time.monotonic()
+                    self._rate_buckets = {
+                        ip: b for ip, b in self._rate_buckets.items()
+                        if now - b.last < 120.0
+                    }
+                bucket = _TokenBucket(self.action_rate_per_min, refill)
+                self._rate_buckets[client_ip] = bucket
+            return not bucket.try_consume()
+
+    def session_inflight_acquire(self, token: str) -> bool:
+        with self._session_lock:
+            n = self._session_inflight.get(token, 0)
+            if n >= self._max_session_inflight:
+                return False
+            self._session_inflight[token] = n + 1
+            return True
+
+    def session_inflight_release(self, token: str) -> None:
+        with self._session_lock:
+            n = self._session_inflight.get(token, 0)
+            if n <= 1:
+                self._session_inflight.pop(token, None)
+            else:
+                self._session_inflight[token] = n - 1
 
     def refresh_web_base_url(self) -> str:
         """Publish FastDL's active HTTP origin for the in-game /rpg MOTD launcher."""
@@ -229,6 +377,15 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
     # Connection errors/timeouts that mean "the client went away or stalled";
     # these are handled quietly instead of producing noisy stderr tracebacks.
     CONN_ERRORS = (BrokenPipeError, ConnectionResetError, TimeoutError, socket.timeout, OSError)
+
+    def send_response(self, code, message=None):
+        # Security headers on EVERY response: never leak ?t=<token> via the
+        # Referer header, never let browsers sniff a different content type,
+        # and never allow this server to be framed (clickjacking).
+        super().send_response(code, message)
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
 
     def setup(self):
         # Apply the per-connection timeout BEFORE super().setup():
@@ -294,6 +451,15 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            # The /rpg page is fully self-contained (CSS/JS inlined), so lock
+            # it down to same-origin loads only. 'unsafe-inline' is required
+            # because the assets are inlined into the HTML at serve time.
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+            )
             self.send_header("Connection", "close")
             self.end_headers()
             if self.command != "HEAD":
@@ -312,6 +478,19 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         self._send_json(200, {"ok": True, "snapshot": _sanitize_snapshot(sess.get("snapshot"))})
 
     def _handle_rpg_action(self):
+        # POST /api/rpg/action must be a JSON request from this origin.
+        content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            self._send_json(415, {"ok": False, "reason": "unsupported_media_type"})
+            return
+        origin = self.headers.get("Origin")
+        if origin:
+            origin_host = urllib.parse.urlparse(origin).netloc.lower()
+            host_header = (self.headers.get("Host") or "").lower()
+            if not origin_host or origin_host != host_header:
+                self._send_json(403, {"ok": False, "reason": "cross_origin_forbidden"})
+                return
+
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -329,6 +508,12 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(400, {"ok": False, "reason": "invalid_json"})
             return
 
+        # Per-IP rate limit: one client cannot exhaust the action pool.
+        client_ip = self.client_address[0] if self.client_address else ""
+        if self.server.action_rate_limited(client_ip):
+            self._send_json(429, {"ok": False, "reason": "rate_limited"})
+            return
+
         token = str(body.get("token") or "")
         bridge_dir = _rpg_bridge_dir(self.server.cstrike_dir)
         sess = _load_valid_session(bridge_dir, token)
@@ -341,9 +526,16 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(400, {"ok": False, "reason": "invalid_action"})
             return
 
+        # Per-session cap tied to the 16-slot action_semaphore: a single
+        # session may hold at most a quarter of the bridge slots.
+        if not self.server.session_inflight_acquire(token):
+            self._send_json(429, {"ok": False, "reason": "rate_limited"})
+            return
+
         # Concurrency cap (M11): never queue unbounded bridge requests.
         sem = self.server.action_semaphore
         if not sem.acquire(blocking=False):
+            self.server.session_inflight_release(token)
             self._send_json(429, {"ok": False, "reason": "server_busy"})
             return
 
@@ -404,12 +596,14 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             else:
                 self._send_json(504, {"ok": False, "reason": "server_timeout"})
         finally:
-            # Always clean up the bridge request file and release the slot (H9/M11).
+            # Always clean up the bridge request file and release the slots
+            # (H9/M11 + per-session inflight cap).
             try:
                 os.remove(req_path)
             except OSError:
                 pass
             sem.release()
+            self.server.session_inflight_release(token)
 
     def _handle_request(self, send_body: bool):
         raw_path = self.path.split("?", 1)[0].split("#", 1)[0]
@@ -500,24 +694,76 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
                          str(code), str(size))
 
     def log_message(self, fmt, *args):
-        sys.stdout.write("%s - - [%s] %s\n" % (
+        line = "%s - - [%s] %s" % (
             self.address_string(),
             self.log_date_time_string(),
             fmt % args,
-        ))
-        sys.stdout.flush()
+        )
+        if _LOG.handlers:
+            _LOG.info(line)
+        else:
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+
+
+_LOG = logging.getLogger("reze-fastdl")
+
+
+class _SecureRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """RotatingFileHandler that (re)creates the log file with 0600 perms,
+    including after every rotation."""
+
+    def _open(self):
+        fd = os.open(self.baseFilename, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        return os.fdopen(fd, "a", encoding="utf-8")
+
+
+def configure_logging(log_file: str) -> None:
+    """Route access logs to a rotating, owner-only (0600) log file.
+
+    Used whenever --log-file is set, in daemon AND foreground mode.
+    """
+    if not log_file:
+        return
+    log_path = os.path.abspath(log_file)
+    log_dir = os.path.dirname(log_path)
+    if log_dir:
+        os.makedirs(log_dir, exist_ok=True)
+    handler = _SecureRotatingFileHandler(
+        log_path, maxBytes=5 * 1024 * 1024, backupCount=3)
+    try:
+        os.chmod(log_path, 0o600)
+    except OSError:
+        pass
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    _LOG.addHandler(handler)
+    _LOG.setLevel(logging.INFO)
+    _LOG.propagate = False
+
+
+def _write_pid_file(pid_file: str, pid: int) -> None:
+    """Write the PID file with owner-only (0600) permissions."""
+    pid_dir = os.path.dirname(os.path.abspath(pid_file))
+    if pid_dir:
+        os.makedirs(pid_dir, exist_ok=True)
+    fd = os.open(pid_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as pf:
+        pf.write(f"{pid}\n")
+    try:
+        os.chmod(pid_file, 0o600)
+    except OSError:
+        pass
 
 
 def daemonize(pid_file: str, log_file: str):
     pid = os.fork()
     if pid > 0:
         if pid_file:
-            with open(pid_file, "w", encoding="utf-8") as pf:
-                pf.write(f"{pid}\n")
+            _write_pid_file(pid_file, pid)
         os._exit(0)
 
     os.setsid()
-    os.umask(0o022)
+    os.umask(0o077)
 
     devnull_fd = os.open(os.devnull, os.O_RDONLY)
     os.dup2(devnull_fd, 0)
@@ -526,7 +772,10 @@ def daemonize(pid_file: str, log_file: str):
 
     if log_file:
         os.makedirs(os.path.dirname(os.path.abspath(log_file)), exist_ok=True)
-        log_fd = os.open(log_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        # Owner-only (0600) log file; access logs go through the rotating
+        # handler (configure_logging), this fd only catches stray prints
+        # and tracebacks.
+        log_fd = os.open(log_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     else:
         log_fd = os.open(os.devnull, os.O_WRONLY)
 
@@ -540,24 +789,36 @@ def main():
     parser = argparse.ArgumentParser(description="ReZE Local HTTP FastDL Sidecar")
     parser.add_argument("--bind", default=os.environ.get("FASTDL_BIND", "0.0.0.0"), help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=int(os.environ.get("FASTDL_PORT", "8080")), help="Listen port (default: 8080)")
-    parser.add_argument("--cstrike-dir", default=resolve_default_cstrike_dir(), help="Path to hlds/cstrike directory")
+    parser.add_argument("--cstrike-dir", default=None,
+                        help="Path to hlds/cstrike directory (default: auto-detect; honors CSTRIKE_DIR / REZE_HLDS_ROOT env vars)")
     parser.add_argument("--timeout", type=float, default=float(os.environ.get("FASTDL_TIMEOUT", "15.0")), help="Per-connection socket timeout in seconds (default: FASTDL_TIMEOUT env or 15.0)")
     parser.add_argument("--daemon", action="store_true", help="Fork into background after binding socket")
-    parser.add_argument("--pid-file", default="", help="Write PID to file")
-    parser.add_argument("--log-file", default="", help="Redirect stdout/stderr to log file when daemonized")
+    parser.add_argument("--pid-file", default="", help="Write PID to file (0600)")
+    parser.add_argument("--log-file", default="", help="Rotating log file (0600, 5 MiB x 3 backups); used in daemon and foreground mode")
     args = parser.parse_args()
 
-    if not os.path.isdir(args.cstrike_dir):
-        print(f"[fastdl] ERROR: cstrike directory not found: {args.cstrike_dir}", file=sys.stderr)
+    explicit_cstrike = args.cstrike_dir is not None
+    cstrike_dir = args.cstrike_dir or resolve_default_cstrike_dir()
+
+    if not os.path.isdir(cstrike_dir):
+        print(f"[fastdl] ERROR: cstrike directory not found: {cstrike_dir}", file=sys.stderr)
+        if not explicit_cstrike:
+            print("[fastdl] Locations tried:", file=sys.stderr)
+            for cand in CSTRIKE_DIR_TRIED:
+                print(f"[fastdl]   - {cand}", file=sys.stderr)
+            print("[fastdl] Set CSTRIKE_DIR (or REZE_HLDS_ROOT) or pass --cstrike-dir "
+                  "pointing at your hlds/cstrike directory.", file=sys.stderr)
         sys.exit(1)
 
-    server = FastDLServer((args.bind, args.port), FastDLRequestHandler, args.cstrike_dir, socket_timeout=args.timeout)
+    if args.log_file:
+        configure_logging(args.log_file)
+
+    server = FastDLServer((args.bind, args.port), FastDLRequestHandler, cstrike_dir, socket_timeout=args.timeout)
 
     if args.daemon:
         daemonize(args.pid_file, args.log_file)
     elif args.pid_file:
-        with open(args.pid_file, "w", encoding="utf-8") as pf:
-            pf.write(f"{os.getpid()}\n")
+        _write_pid_file(args.pid_file, os.getpid())
 
     print(f"[fastdl] Serving {server.cstrike_dir} at http://{args.bind}:{args.port}/cstrike/ (pid={os.getpid()})")
     sys.stdout.flush()

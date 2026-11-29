@@ -65,7 +65,10 @@ When hlds/cstrike/addons/amxmodx is present (optional third-party AMXX coexisten
 
 Options:
   --build-native  Run scripts/build-native.sh before deploying
-  --clean         Remove stale deployed reze_* plugins, plugins-reze.ini, reze*.txt lang files, and extra synced files
+  --clean         Remove stale deployed reze_* plugins, plugins-reze.ini, reze*.txt lang files, and extra synced files.
+                  Server-local files are PROTECTED and always survive --clean:
+                    users.ini            per-server admin flags (addons/*/configs/reze/users.ini)
+                    maps/*.local.json    per-server map overrides (loaded after maps/<map>.json)
   --dry-run       Show what would be deployed/removed without modifying hlds/
   -h, --help      Show this help message
 EOF
@@ -126,13 +129,38 @@ run_cmd() {
 }
 
 # sync_tree <src_dir> <dst_dir>: rsync (or install fallback) a whole directory
-# tree, honoring --clean (--delete), --dry-run, and ignoring .gitkeep files
+# tree, honoring --clean (--delete), --dry-run, and ignoring .gitkeep files.
+# Under --clean, server-local files are PROTECTED from deletion:
+#   users.ini          per-server admin flags
+#   maps/*.local.json  per-server map overrides (loaded after maps/<map>.json)
+PROTECTED_USERS_INI="users.ini"
+PROTECTED_LOCAL_MAPS="maps/*.local.json"
+
+# is_protected_rel <rel>: true if a dst-relative path must survive --clean
+# (mirrors the rsync "protect" filter patterns above)
+is_protected_rel() {
+    local rel="$1"
+    case "$rel" in
+        users.ini|*/users.ini)
+            return 0
+            ;;
+        maps/*.local.json)
+            # rsync "*" does not cross "/": only direct children of maps/
+            [[ "$rel" != maps/*/* ]] && return 0
+            ;;
+    esac
+    return 1
+}
+
 sync_tree() {
     local src="$1" dst="$2"
     run_cmd mkdir -p "$dst"
     local opts=(-a --exclude=.gitkeep)
     if [[ "$CLEAN" -eq 1 ]]; then
         opts+=(--delete)
+        # 'protect' filters shield matching files from --delete, so server-local
+        # files present only in dst survive a --clean reconcile
+        opts+=(--filter="protect $PROTECTED_USERS_INI" --filter="protect $PROTECTED_LOCAL_MAPS")
     fi
     if [[ "$DRY_RUN" -eq 1 ]]; then
         opts+=(--dry-run --itemize-changes)
@@ -140,9 +168,24 @@ sync_tree() {
     if command -v rsync >/dev/null 2>&1; then
         rsync "${opts[@]}" "$src/" "$dst/"
     else
-        if [[ "$CLEAN" -eq 1 ]]; then
-            run_cmd rm -rf "$dst"
-            run_cmd mkdir -p "$dst"
+        if [[ "$CLEAN" -eq 1 && -d "$dst" ]]; then
+            # No rsync: emulate "--delete with protect filters" — remove only
+            # files that exist in dst but not in src, skipping protected
+            # server-local files, then prune the directories left empty
+            while IFS= read -r dst_file; do
+                local rel="${dst_file#"$dst/"}"
+                is_protected_rel "$rel" && continue
+                if [[ ! -e "$src/$rel" ]]; then
+                    run_cmd rm -f "$dst_file"
+                fi
+            done < <(find "$dst" -type f ! -name '.gitkeep')
+            if [[ "$DRY_RUN" -eq 1 ]]; then
+                while IFS= read -r d; do
+                    echo "[deploy][dry-run] rmdir $d"
+                done < <(find "$dst" -depth -mindepth 1 -type d -empty)
+            else
+                find "$dst" -depth -mindepth 1 -type d -empty -delete
+            fi
         fi
         while IFS= read -r src_file; do
             local rel="${src_file#"$src/"}"

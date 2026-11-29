@@ -5,9 +5,13 @@
  *   1. core.json + named domain files (classes.json, weapons.json, items.json, optional shop.json)
  *   2. maps/prefixes/<prefix>.json & maps/prefixes/<prefix>_.json (e.g. ze.json / ze_.json)
  *   3. maps/<mapname>.json
+ *   4. maps/<mapname>.local.json — server-local overrides, win over every other layer
+ *      (protected from `scripts/deploy.sh --clean`; never commit these)
  *
- * Searches `addons/amxmodx/configs/reze/` first and overlays `addons/reze/configs/`
- * if present so both existing AMXX-deployed configs and native-only configs work seamlessly.
+ * Config directories (CONFIG_DIRS below) are searched in order and later dirs overlay
+ * earlier ones at every layer: `addons/amxmodx/configs/reze/` first (AMXX coexistence),
+ * then `addons/reze/configs/` (native standalone). The dual-dir loading is kept on
+ * purpose so both AMXX-deployed configs and native-only configs work seamlessly.
  */
 
 import * as reze from "reze";
@@ -154,11 +158,15 @@ export function loadConfig() {
     }
   }
 
-  // 3. Per-map overrides: maps/<mapname>.json
+  // 3. Per-map overrides: maps/<mapname>.json, then server-local maps/<mapname>.local.json
+  //    (local overrides win; *.local.json files are protected from deploy.sh --clean)
   if (mapName) {
     for (const dir of CONFIG_DIRS) {
       const mObj = readJsonFile(`${dir}/maps/${mapName}.json`);
       if (mObj) applyLayer(mergedRoot, mergedDomains, mObj);
+
+      const localObj = readJsonFile(`${dir}/maps/${mapName}.local.json`);
+      if (localObj) applyLayer(mergedRoot, mergedDomains, localObj);
     }
   }
 

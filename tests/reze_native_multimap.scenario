@@ -1,0 +1,84 @@
+# ReZE Native — Multi-Mapchange Soak Scenario (de_dust2 -> de_inferno -> de_nuke -> de_dust2)
+# Standalone mode (METAMOD_REPLACE): ONLY reze_mm_i386.so + yapb.so are loaded
+# (ZERO AMX Mod X) via +localinfo mm_pluginsfile, production plugins.ini untouched.
+#
+# Verifies 3+ consecutive map changes: each transition must run
+# ServerDeactivate -> ServerActivate, re-parse the new BSP, keep the JS runtime
+# healthy (reze_native_status works after every change) and produce zero
+# [ReZE-JS ERROR] lines (the harness fails the run on any uncaught JS error).
+
+MAP de_dust2
+TIMEOUT 180
+METAMOD_REPLACE
+LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+LOAD_METAMOD addons/yapb/bin/yapb.so
+
+# Wait for ReHLDS + ReZE Native boot (server.cfg executes `log on`)
+WAIT_FOR Log file started 25
+SLEEP 1
+CMD meta list
+SLEEP 1
+
+# Spawn 2 YaPB bots and let the round start so entities/timers exist mid-round
+CMD yb add
+SLEEP 1
+CMD yb add
+WAIT_FOR entered the game 20
+SLEEP 12
+CMD reze_native_status
+SLEEP 1
+
+# --- Map change 1: de_dust2 -> de_inferno (mid-round, bots connected) ---------
+CMD reze_map de_inferno
+WAIT_FOR Changing map to 'de_inferno' 10
+WAIT_FOR Loading map "de_inferno" 30
+SLEEP 3
+CMD reze_native_status
+SLEEP 1
+CMD reze_bsp_dump
+SLEEP 1
+
+# --- Map change 2: de_inferno -> de_nuke --------------------------------------
+CMD reze_map de_nuke
+WAIT_FOR Changing map to 'de_nuke' 10
+WAIT_FOR Loading map "de_nuke" 30
+SLEEP 3
+CMD reze_native_status
+SLEEP 1
+
+# --- Map change 3: de_nuke -> back to de_dust2 --------------------------------
+# ("Changing map to 'de_dust2'" is unique to this reze_map call; "Mapchange to
+# de_dust2" also appears at boot, so the WAIT_FOR below anchors on the [ReZE] line)
+CMD reze_map de_dust2
+WAIT_FOR Changing map to 'de_dust2' 10
+SLEEP 5
+CMD reze_native_status
+SLEEP 1
+CMD status
+SLEEP 1
+CMD quit
+
+# Standalone Metamod isolation assertions (ZERO AMXX!)
+EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
+EXPECT ReZE Native[[:space:]]+RUN
+EXPECT YaPB[[:space:]]+RUN
+EXPECT 2 plugins, 2 running
+EXPECT_NOT AMX Mod X[[:space:]]+RUN
+
+# Every map change actually happened
+EXPECT Loading map "de_inferno"
+EXPECT Loading map "de_nuke"
+EXPECT Changing map to 'de_inferno'
+EXPECT Changing map to 'de_nuke'
+EXPECT Changing map to 'de_dust2'
+
+# Server stayed healthy across all transitions: final map + status output
+EXPECT map[[:space:]]*:[[:space:]]*de_dust2
+EXPECT ReZE Native Status
+EXPECT players :[[:space:]]+[0-9]+ active
+
+# Zero crashes / JS errors across 3 map changes
+EXPECT_NOT FATAL ERROR
+EXPECT_NOT Sys_Error
+EXPECT_NOT ED_Alloc: no free edicts
+EXPECT_NOT \[ReZE-JS ERROR\]

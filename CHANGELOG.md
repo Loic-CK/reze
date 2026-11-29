@@ -1,0 +1,252 @@
+# Changelog
+
+All notable changes to ReZE are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
+(version `X.Y.Z` in the root `VERSION` file, tags as `vX.Y.Z`).
+
+Release entries are generated from `git log` per release tag and grouped by the
+conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
+`perf` → Performance, `docs` → Documentation, `chore` → Chores).
+
+## [Unreleased]
+
+Target: `1.0.0` — stability milestone. Freezes the `reze` JS SDK
+(`native/scripts/types/reze.d.ts`), the JSON config schemas (`configs/reze/*.json`),
+and the standalone release tarball layout. Zero new gameplay features; hardening
+and packaging only (see `docs/V1_RELEASE_CHECKLIST.md`).
+
+### Added
+
+- Root `LICENSE` (MIT) with a third-party components note, `CHANGELOG.md`, and
+  `configs/users.ini.example` / `configs/server.cfg.example` templates, all
+  bundled in release tarballs.
+- `configs/users.ini.example`: zero-AMXX admin setup — AMXX-compatible
+  `users.ini` parsed natively from `addons/reze/configs/users.ini`.
+- Server-local map overrides `configs/reze/maps/<map>.local.json` (loaded after
+  `<map>.json`; local overrides win).
+- Cvar `reze_enable_selftests` (default `"0"`): when `"1"`, `main.js` dynamically
+  imports the native/standalone selftests and stress driver; production bundles
+  exclude `native/scripts/tests/` and `native/scripts/types/` entirely.
+
+### Changed
+
+- CI builds `reze_mm_i386.so` on `debian:bullseye-slim` and asserts no
+  `GLIBC_*` symbol version newer than `2.31`, so the plugin loads on
+  Ubuntu 20.04/22.04, Debian 11, Rocky/AlmaLinux 8–9 and older HLDS images.
+- Release binary hardening: `-fstack-protector-strong`, full RELRO
+  (`-Wl,-z,relro,-z,now`), `-Wl,-z,noexecstack`, `-D_FORTIFY_SOURCE=2` on
+  Release builds, and stripped release `.so`.
+- Config schema consolidation: `round.countdown_seconds` /
+  `round.freeze_until_seconds` are the single canonical keys (shadowed
+  `core.*` copies removed); legacy AMXX keys are documented in a `_legacy`
+  array; `scripts/deploy.sh --clean` now protects server-local `users.ini` and
+  `maps/*.local.json` from deletion.
+- `scripts/deploy.sh` usage documents the protected local files.
+
+### Fixed
+
+- `scripts/fastdl.py` / `scripts/fastdl.sh` path resolution inside extracted
+  release tarballs (`hlds/cstrike/scripts/fastdl.py` now detects the tarball
+  layout via `addons/reze`, honors `CSTRIKE_DIR`), plus per-instance runtime
+  dir for pid/hash/log with `0700`/`0600` perms, `curl` presence check, and a
+  `/healthz` retry loop on start.
+- `vm::Reload()` hook ordering: `before_reload` now fires on the old context
+  before the candidate is evaluated; process-global `boss_motor` /
+  `laser_engine` actors are cleared on reload so stale C++ callbacks cannot
+  fire into the fresh JS context.
+- ReGameDLL vtable pages are restored to `PROT_READ` immediately after the
+  `CBaseEntity::Use` slot is patched/unpatched (no permanently RW vtables).
+
+### Security
+
+- FastDL sidecar: bounded connection pool (503 when saturated), per-IP token
+  bucket rate limiting on `POST /api/rpg/action` (429 `rate_limited`), security
+  headers on every response (`Referrer-Policy: no-referrer`,
+  `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, CSP on `/rpg`),
+  mandatory `Content-Type: application/json` (415) and same-origin check (403)
+  on the RPG action endpoint, and rotating log files (`0600`).
+- `start.sh` / `update.sh` hardening for unattended production use.
+
+### Removed
+
+- Dead UDP telemetry ABI (`g_TelAddr`, `Telemetry_configure` / `Telemetry_emit`
+  bindings and the `telemetry` namespace in `reze.d.ts`) pruned before the
+  `reze.d.ts` freeze; export parity between `js_bindings.cpp` and `reze.d.ts`
+  verified at 100%.
+
+### Documentation
+
+- Documentation scrub: AMXX-era guides rewritten or retired, README /
+  OPERATIONS / NATIVE_ARCHITECTURE aligned with the native engine, leaked local
+  paths removed.
+
+## [0.10.3] - 2026-11-29
+
+### Fixed
+
+- fix(boss): prevent corner wall-clipping and diagonal arena wall stuck (`0e5be92`)
+
+## [0.10.2] - 2026-11-29
+
+### Fixed
+
+- fix(boss): collide with placed arena walls and prevent charge wall-stuck (`0b5270c`)
+
+## [0.10.1] - 2026-11-29
+
+### Fixed
+
+- fix(boss): spawn at arena center without leash warp and add Xen portal intro (`5521329`)
+
+## [0.10.0] - 2026-11-29
+
+### Added
+
+- feat(boss): add native 60Hz boss motor and independent tactical AI (`4e12fd1`)
+
+## [0.9.1] - 2026-11-29
+
+### Fixed
+
+- fix(rpg-ui): eliminate CEF1 rendering lag and restore zombie tree theme (`d8eab6a`)
+
+## [0.9.0] - 2026-11-29
+
+### Added
+
+- feat(rpg-ui,bosses,native): overhaul RPG UI to dark stone & gold and fix UseEntity/boss hold triggers (`e288042`)
+
+## [0.8.0] - 2026-11-27
+
+### Added
+
+- feat(menus,admin,mapvote): reorganize 1-page menus, add RTV/nominate, and expand admin/player commands (`a34c50c`)
+
+## [0.7.4] - 2026-11-27
+
+### Chores
+
+- chore(release,tests): remove legacy AMXX scaffolding, bundle FastDL in releases, and add contract tests (`c113522`)
+
+## [0.7.3] - 2026-11-27
+
+### Fixed
+
+- fix(core,native,ci): complete audit hardening, HUD stride caching, and regression tests (`1c0ba83`)
+
+## [0.7.2] - 2026-11-27
+
+### Fixed
+
+- fix(rpg-ui): remove CEF1-crashing SVG filters and restore MOTD CSS compatibility (`99cffb5`)
+
+## [0.7.1] - 2026-11-27
+
+### Performance
+
+- perf(reze): optimize tick_10hz HUD staggering, idle RPG bridge polling, and touch hot paths (`9ce0228`)
+
+## [0.7.0] - 2026-11-27
+
+### Added
+
+- feat(perf): add native per-frame profiler and automated 30-bot HLDS stress test (`627f1c9`)
+
+## [0.6.0] - 2026-11-27
+
+### Added
+
+- feat(security,perf): harden FastDL, RPG bridge, profiles persistence, and native CSPRNG (`755a6f9`)
+
+### Fixed
+
+- fix(core,rpg,bosses): fix refund AP burn, disconnect save ordering, double round_end, and config alignment (`724f889`)
+
+## [0.5.1] - 2026-11-27
+
+### Fixed
+
+- fix(rpg,fastdl): auto-resolve live FastDL IP and localhost URL for /rpg MOTD (`e00b45c`)
+
+## [0.5.0] - 2026-11-26
+
+### Added
+
+- feat(rpg-ui): overhaul skill tree UI/UX with modular styling and rich interactions (`d1de8a8`)
+
+## [0.4.2] - 2026-11-26
+
+### Fixed
+
+- fix(rpg,profiles): prevent QuickJS watchdog timeout during web UI allocation (`0721134`)
+
+## [0.4.1] - 2026-11-26
+
+### Fixed
+
+- fix(fastdl): auto-restart stale fastdl.py daemon when updated (`81853c6`)
+
+## [0.4.0] - 2026-11-26
+
+### Added
+
+- feat(rpg,motd): add native showMotd and interactive PoE skill tree web UI (Milestone 2) (`47d7c43`)
+
+## [0.3.0] - 2026-11-26
+
+### Added
+
+- feat(rpg,profiles): add crash-proof profiles, hybrid accounts, feats, and PoE skill trees (Milestone 1) (`5c52edd`)
+
+## [0.2.2] - 2026-11-26
+
+### Fixed
+
+- fix(editor): budget and time-slice 3D wireframe beams to prevent GoldSrc beam overflow (`9262f1e`)
+
+## [0.2.1] - 2026-11-26
+
+### Fixed
+
+- fix(materia): allow pre-round player pickups, spawn in front, widen vertical pickup (`eda9941`)
+
+## [0.2.0] - 2026-11-26
+
+### Added
+
+- feat(materia): carry Materia as throwable second pistol (weapon_p228) (`01e769c`)
+
+## [0.1.0] - 2026-11-26
+
+### Added
+
+- feat(materia): add live 3D Materia & EntWatch Studio (/materiaedit) (`23f89b2`)
+
+### Documentation
+
+- docs(readme,ci): simplify README for quick reading and skip CI builds on docs/CI changes (`8742d42`)
+
+## [0.0.3] - 2026-11-26
+
+### Documentation
+
+- docs(readme): rewrite server-owner README with sourced comparison and move tech reference to docs/OPERATIONS.md (`109d660`)
+
+## [0.0.2] - 2026-11-26
+
+### Fixed
+
+- fix(ci,build): resolve ReHLDS public header path and publish GitLab Releases (`fa13055`)
+
+## [0.0.1] - 2026-11-26
+
+### Chores
+
+- chore(release): reset SemVer baseline to 0.0.1 and enforce autonomous version bumps (`0a728ad`)
+
+  This release establishes the `X.Y.Z` SemVer baseline (root `VERSION`, `vX.Y.Z`
+  tags) on top of the initial pre-baseline development history (140 commits:
+  native C++20/QuickJS-ng engine, zones/lasers/bosses editors, RPG profiles and
+  web UI, FastDL sidecar, GitOps workflow).

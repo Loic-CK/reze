@@ -104,6 +104,11 @@ target_compile_options(reze_mm_i386 PRIVATE
     -Wno-unknown-pragmas
     -Wno-unused-parameter
     -fvisibility=hidden
+    # Binary hardening (v1.0.0 freeze): strong stack canaries on every function
+    # with a stack array; _FORTIFY_SOURCE=2 only where optimization is on
+    # (Release) — it is a no-op/warning without -O.
+    -fstack-protector-strong
+    $<$<CONFIG:Release>:-D_FORTIFY_SOURCE=2>
 )
 
 target_link_options(reze_mm_i386 PRIVATE
@@ -112,6 +117,12 @@ target_link_options(reze_mm_i386 PRIVATE
     -static-libgcc
     -Wl,--exclude-libs,ALL
     -Wl,--no-undefined
+    # Full RELRO (relro + now) + non-executable stack.
+    -Wl,-z,relro,-z,now
+    -Wl,-z,noexecstack
+    # Strip release tarballs at link time (-s); debug info stays in
+    # RelWithDebInfo/Debug builds.
+    $<$<CONFIG:Release>:-s>
 )
 
 target_link_libraries(reze_mm_i386 PRIVATE

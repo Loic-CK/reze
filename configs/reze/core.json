@@ -1,9 +1,11 @@
 {
+  "_legacy": {
+    "economy.vault_name": "AMXX reze_economy.sma leftover; still read by modules/economy.js and modules/profiles.js — kept for compat",
+    "classes.default_human": "Empty string = no default human class (classes.json ships \"humans\": []) — kept for compat"
+  },
   "core": {
     "min_players": 2,
     "warmup_seconds": 10.0,
-    "countdown_seconds": 15.0,
-    "freeze_until_seconds": 10,
     "round_end_delay": 5.0,
     "first_zombie_ratio": 0.20,
     "first_zombie_min": 1,

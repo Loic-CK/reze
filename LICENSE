@@ -1,0 +1,43 @@
+MIT License
+
+Copyright (c) 2026 ReZE contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
+
+Third-party components
+------------------------------------------------------------------------------
+
+ReZE bundles and builds against the following third-party components, which
+remain the property of their respective upstream projects and are distributed
+under their own licenses:
+
+- QuickJS-ng (https://github.com/quickjs-ng/quickjs) — MIT License. Its
+  LICENSE file is fetched to `sdk/quickjs-ng/LICENSE` by `scripts/fetch-sdk.sh`
+  at the pinned upstream revision and is bundled in release tarballs.
+- ReHLDS (https://github.com/rehlds/ReHLDS) — headers under `sdk/rehlds/` are
+  used for reference/ABI compatibility only and remain under the upstream
+  project's license.
+- ReGameDLL_CS (https://github.com/s1lentq/ReGameDLL_CS) — headers under
+  `sdk/regamedll/` are used for reference/ABI compatibility only and remain
+  under the upstream project's license.
+- Metamod-R (https://github.com/theAsmodai/metamod-r) — headers under
+  `sdk/metamod-r/` are used for reference/ABI compatibility only and remain
+  under the upstream project's license.

@@ -123,9 +123,8 @@ function loadHudConfig() {
   showDhud = Boolean(cfg.get("hud.show_dhud", true));
   showDefendBar = Boolean(cfg.get("hud.show_defend_bar", true));
   showBossBar = Boolean(cfg.get("hud.show_boss_bar", true));
-  const rawFreezeUntil = Number(
-    cfg.get("round.freeze_until_seconds", cfg.get("core.freeze_until_seconds", 10))
-  );
+  // Canonical key only: round.freeze_until_seconds (core.* shadow removed at the v1.0.0 freeze)
+  const rawFreezeUntil = Number(cfg.get("round.freeze_until_seconds", 10));
   freezeUntilSeconds = Number.isFinite(rawFreezeUntil) ? Math.max(0, Math.round(rawFreezeUntil)) : 10;
   colorHuman = parseRgb(cfg.get("hud.color_human", null), [90, 200, 255]);
   colorZombie = parseRgb(cfg.get("hud.color_zombie", null), [255, 90, 70]);

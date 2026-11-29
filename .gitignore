@@ -10,6 +10,8 @@
 /hlds/
 /sdk/
 /build/
+/native/build/
+native/cmake-build-*/
 
 # Compiled AMXX plugins & native binaries/libraries
 *.amxx

@@ -59,6 +59,12 @@ SLEEP 1
 # ---------------------------------------------------------------------------
 # Phase 3: bots_30p_combat — full server + combat storm + human HUD storm
 # ---------------------------------------------------------------------------
+# v1.0.0 gate: stress/selftest commands register only while reze_enable_selftests=1;
+# main.js re-reads the cvar on every reze_js_reload, so set it, then reload JS.
+CMD set reze_enable_selftests 1
+CMD reze_enable_selftests 1
+CMD reze_js_reload
+SLEEP 2
 CMD yb_quota 30
 SLEEP 6
 CMD reze_stress_storm human_hud on

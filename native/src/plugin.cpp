@@ -95,6 +95,13 @@ static cvar_t g_CvarNativeStandalone = {
     "reze_native_standalone", const_cast<char*>("1"), 1, 0.0f, nullptr,
 };
 
+// reze_enable_selftests: defaults to "0" — the test/stress harnesses under
+// native/scripts/tests/ are excluded from production release tarballs and are
+// only dynamically imported by main.js when this cvar is "1" (debug/QA runs).
+static cvar_t g_CvarEnableSelftests = {
+    "reze_enable_selftests", const_cast<char*>("0"), 0, 0.0f, nullptr,
+};
+
 // Scheduler state (10Hz / 1Hz)
 double g_LastTick10Hz = 0.0;
 int g_Tick10HzCounter = 0;
@@ -911,6 +918,7 @@ int Meta_Attach(PLUG_LOADTIME now, META_FUNCTIONS* pFunctionTable,
 
     if (g_engfuncs.pfnCVarRegister) {
         g_engfuncs.pfnCVarRegister(&g_CvarNativeStandalone);
+        g_engfuncs.pfnCVarRegister(&g_CvarEnableSelftests);
     }
 
     if (g_engfuncs.pfnAddServerCommand) {

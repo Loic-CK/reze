@@ -1,0 +1,70 @@
+; ============================================================================
+; ReZE Native — users.ini EXAMPLE (zero-AMXX admin file)
+; ============================================================================
+; In 100% standalone mode (no AMX Mod X) this file is the ONLY way to grant
+; admin access. ReZE parses it natively (native/scripts/modules/admin.js,
+; parseUsersIni) with AMXX-compatible syntax, so existing users.ini files keep
+; working unchanged.
+;
+; Deploy (from the repo root, after extracting the release tarball into
+; hlds/cstrike/):
+;   cp configs/users.ini.example hlds/cstrike/addons/reze/configs/users.ini
+; then edit it. The file is server-local: scripts/deploy.sh --clean protects
+; addons/reze/configs/users.ini from deletion.
+;
+; Both paths are read when present (AMXX coexistence mode):
+;   addons/amxmodx/configs/users.ini
+;   addons/reze/configs/users.ini
+;
+; ----------------------------------------------------------------------------
+; Line format (fields may be quoted with "..."; quotes are optional):
+;
+;   "<identity>" "<password>" "<accessFlags>" "<connectionFlags>"
+;
+; Comments start with ; or // or #. Blank lines are ignored.
+;
+; identity:
+;   - SteamID  (auto-detected from STEAM_/VALVE_/BOT prefix, or flag "c")
+;   - IP address (auto-detected dotted quad, or flag "d")
+;   - otherwise treated as a player NAME
+;
+; password:
+;   - checked against the client's `setinfo _pw <password>` value
+;     (info key configurable via admin.password_field in configs/reze/core.json)
+;   - an empty password never matches unless connection flag "e" is set
+;
+; accessFlags (letters a-z, e.g. "abcdez"):
+;   - "z" (or empty) = no access; the entry is skipped
+;   - "l" = RCON super-flag: grants every admin command
+;   - the default admin gate is flag "e" (admin.flag in configs/reze/core.json);
+;     config-level commands (e.g. in-game map change) require "h"
+;     (admin.config_flag)
+;
+; connectionFlags:
+;   - "c" = identity is a SteamID
+;   - "d" = identity is an IP address
+;   - "e" = no password check (USE ONLY for SteamID/IP entries on trusted
+;     networks; passwordless NAME entries are ignored unless
+;     admin.allow_name_no_password=true in configs/reze/core.json)
+;   - "k" = name match is case-sensitive
+; ============================================================================
+
+; --- Examples ---------------------------------------------------------------
+
+; Full admin by SteamID + password.
+; The player must set:  setinfo _pw s3cret-pw   in their client console.
+"STEAM_0:1:12345678" "s3cret-pw" "abcdefghijklmnopqrstuvwxyz" "c"
+
+; Owner / RCON-level super admin by SteamID, no password check
+; (flag "l" in accessFlags + "e" connection flag). LAN/trusted use only.
+"STEAM_0:0:87654321" "" "l" "ce"
+
+; Config-level admin (flag "h": map change, reze_reload from menu) by IP.
+"203.0.113.10" "cfg-pw" "h" "d"
+
+; VIP by name with password (case-sensitive name match, flag "k").
+"ProPlayer" "vip-pw" "e" "k"
+
+; --- Alternative without users.ini ------------------------------------------
+; You can also list admin SteamIDs directly in configs/reze/core.json:
+;   "admin": { "steamids": ["STEAM_0:1:12345678"], "flag": "e", "config_flag": "h" }

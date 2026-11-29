@@ -57,7 +57,7 @@ Usage: scripts/fetch-sdk.sh [OPTIONS]
 
 Idempotently fetches and verifies the untracked C/C++ SDKs under sdk/:
   - sdk/metamod-r/  (Metamod-R official headers)
-  - sdk/quickjs-ng/ (QuickJS-ng C11 runtime sources & headers)
+  - sdk/quickjs-ng/ (QuickJS-ng C11 runtime sources, headers & MIT LICENSE)
   - sdk/regamedll/  (ReGameDLL_CS 5.30 public/engine/dlls headers)
   - sdk/rehlds/     (ReHLDS 3.15 public/engine/common headers)
 
@@ -96,6 +96,7 @@ check_all() {
         "$SDK_DIR/metamod-r/meta_api.h" \
         "$SDK_DIR/quickjs-ng/quickjs.c" \
         "$SDK_DIR/quickjs-ng/quickjs.h" \
+        "$SDK_DIR/quickjs-ng/LICENSE" \
         "$SDK_DIR/regamedll/public/regamedll/regamedll_api.h"; do
         if [[ ! -f "$req" ]]; then
             echo "[fetch-sdk] MISSING: $req" >&2
@@ -136,18 +137,29 @@ fetch_metamod_r() {
 }
 
 fetch_quickjs_ng() {
-    if [[ "$FORCE" -eq 0 && -f "$SDK_DIR/quickjs-ng/quickjs.c" ]]; then
+    if [[ "$FORCE" -eq 0 && -f "$SDK_DIR/quickjs-ng/quickjs.c" && -f "$SDK_DIR/quickjs-ng/LICENSE" ]]; then
         echo "[fetch-sdk] sdk/quickjs-ng already present (use --force to refresh)"
         return 0
     fi
     echo "[fetch-sdk] Fetching QuickJS-ng sources (rev $QUICKJS_NG_REV)..."
     fetch_pinned_repo \
         https://github.com/quickjs-ng/quickjs.git "$QUICKJS_NG_REV" "$TMP_ROOT/quickjs-ng"
+    # The QuickJS-ng MIT LICENSE is bundled in every release tarball — fail
+    # loudly if the pinned upstream revision does not carry it.
+    if [[ ! -f "$TMP_ROOT/quickjs-ng/LICENSE" ]]; then
+        echo "[fetch-sdk] ERROR: QuickJS-ng LICENSE missing at pinned rev $QUICKJS_NG_REV" >&2
+        echo "[fetch-sdk] ERROR: release tarballs bundle sdk/quickjs-ng/LICENSE; refusing to continue" >&2
+        return 1
+    fi
     rm -rf "$SDK_DIR/quickjs-ng"
     mkdir -p "$SDK_DIR/quickjs-ng"
     cp -a "$TMP_ROOT/quickjs-ng"/*.c "$TMP_ROOT/quickjs-ng"/*.h \
         "$TMP_ROOT/quickjs-ng/LICENSE" "$TMP_ROOT/quickjs-ng/CMakeLists.txt" \
         "$SDK_DIR/quickjs-ng/"
+    if [[ ! -f "$SDK_DIR/quickjs-ng/LICENSE" ]]; then
+        echo "[fetch-sdk] ERROR: QuickJS-ng LICENSE was not copied to $SDK_DIR/quickjs-ng/LICENSE" >&2
+        return 1
+    fi
 }
 
 fetch_regamedll() {

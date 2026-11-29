@@ -11,6 +11,7 @@ default:
 stages:
   - lint
   - build
+  - verify
   - secret-detection
   - release
 
@@ -24,14 +25,18 @@ gitops-hygiene:
     GIT_DEPTH: 20
     DEBIAN_FRONTEND: noninteractive
   before_script:
-    - apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 git ca-certificates
+    # shellcheck is installed so scripts/gitops-check.sh runs static shell lint in CI
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 git ca-certificates shellcheck
   script:
     - ./scripts/gitops-check.sh --skip-build
     - python3 -m unittest discover -s tests -p "test_*.py" -v
 
 build-native-i386:
   stage: build
-  image: debian:bookworm-slim
+  # debian:bullseye-slim ships a glibc 2.31 toolchain, so reze_mm_i386.so never
+  # links against GLIBC_* symbol versions newer than 2.31 and loads on
+  # Ubuntu 20.04/22.04, Debian 11, Rocky/AlmaLinux 8-9 and older HLDS images.
+  image: debian:bullseye-slim
   variables:
     GIT_DEPTH: 20
     DEBIAN_FRONTEND: noninteractive
@@ -42,26 +47,59 @@ build-native-i386:
     paths:
       - sdk/
   before_script:
-    - apt-get update -qq && apt-get install -y -qq --no-install-recommends g++-multilib gcc-multilib cmake ninja-build git rsync ca-certificates file curl
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends g++-multilib gcc-multilib cmake ninja-build git rsync ca-certificates file curl binutils
   script:
     - ./scripts/fetch-sdk.sh
     - ./scripts/build-native.sh --release
+    # glibc baseline gate: fail the job if the .so references any GLIBC_* symbol
+    # version > 2.31 (compare with sort -V, NOT numerically: 2.4 < 2.31)
     - |
-      mkdir -p build/release stage/addons/reze/dlls stage/addons/reze/scripts stage/addons/reze/configs stage/configs stage/scripts/web
+      MAX_GLIBC="$(readelf -V build/native/reze_mm_i386.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1 | cut -d_ -f2-)"
+      echo "reze_mm_i386.so max GLIBC symbol version: ${MAX_GLIBC:-none}"
+      if [ -z "$MAX_GLIBC" ]; then
+        echo "ERROR: no GLIBC_* symbol versions found in reze_mm_i386.so (unexpected)" >&2
+        exit 1
+      fi
+      if [ "$(printf '%s\n2.31\n' "$MAX_GLIBC" | sort -V | tail -1)" = "2.31" ]; then
+        echo "OK: max GLIBC_${MAX_GLIBC} <= 2.31"
+      else
+        echo "ERROR: reze_mm_i386.so requires GLIBC_${MAX_GLIBC} > 2.31 (toolchain too new)" >&2
+        exit 1
+      fi
+    - |
+      mkdir -p build/release stage/addons/reze/dlls stage/addons/reze/scripts stage/addons/reze/configs stage/configs stage/scripts/web stage/licenses
       cp build/native/reze_mm_i386.so stage/addons/reze/dlls/
+      # Production bundle: copy native/scripts but EXCLUDE the self-test/stress
+      # drivers and the .d.ts type definitions (selftests are gated behind the
+      # reze_enable_selftests cvar and do not ship in release tarballs).
       cp -a native/scripts/. stage/addons/reze/scripts/
+      rm -rf stage/addons/reze/scripts/tests stage/addons/reze/scripts/types
       cp -a configs/reze/. stage/addons/reze/configs/
       cp configs/plugins-metamod-native.ini configs/plugins-metamod-coexistence.ini stage/configs/
       cp scripts/fastdl.py scripts/fastdl.sh stage/scripts/
       cp -a scripts/web/. stage/scripts/web/
       cp VERSION stage/
+      # v1.0.0 release artifacts bundled into the tarball
+      for f in LICENSE CHANGELOG.md; do
+        if [ -f "$f" ]; then cp "$f" stage/; else echo "WARN: $f not present in checkout; skipping bundle copy" >&2; fi
+      done
+      if [ -f sdk/quickjs-ng/LICENSE ]; then
+        cp sdk/quickjs-ng/LICENSE stage/licenses/quickjs-ng-LICENSE
+      else
+        echo "ERROR: sdk/quickjs-ng/LICENSE missing after ./scripts/fetch-sdk.sh" >&2
+        exit 1
+      fi
+      for ex in configs/users.ini.example configs/server.cfg.example; do
+        if [ -f "$ex" ]; then cp "$ex" stage/configs/; else echo "WARN: $ex not present in checkout; skipping bundle copy" >&2; fi
+      done
       BUNDLE="reze-native-${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}.tar.gz"
       tar -czf "build/release/${BUNDLE}" -C stage .
       cp build/native/reze_mm_i386.so build/release/reze_mm_i386.so
-      (cd build/release && sha256sum "${BUNDLE}" reze_mm_i386.so > SHA256SUMS.txt)
+      (cd build/release && sha256sum "${BUNDLE}" reze_mm_i386.so > SHA256SUMS.txt && sha256sum "${BUNDLE}" > "${BUNDLE}.sha256")
       if [ -n "${CI_COMMIT_TAG:-}" ]; then
         PKG_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-native/${CI_COMMIT_TAG}"
         curl --fail --silent --show-error --header "JOB-TOKEN: ${CI_JOB_TOKEN}" --upload-file "build/release/${BUNDLE}" "${PKG_URL}/${BUNDLE}"
+        curl --fail --silent --show-error --header "JOB-TOKEN: ${CI_JOB_TOKEN}" --upload-file "build/release/${BUNDLE}.sha256" "${PKG_URL}/${BUNDLE}.sha256"
         curl --fail --silent --show-error --header "JOB-TOKEN: ${CI_JOB_TOKEN}" --upload-file "build/release/reze_mm_i386.so" "${PKG_URL}/reze_mm_i386.so"
         curl --fail --silent --show-error --header "JOB-TOKEN: ${CI_JOB_TOKEN}" --upload-file "build/release/SHA256SUMS.txt" "${PKG_URL}/SHA256SUMS.txt"
       fi
@@ -75,10 +113,85 @@ build-native-i386:
   rules:
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
     - changes:
+        - VERSION
+        - .gitlab-ci.yml
         - native/CMakeLists.txt
         - native/src/**/*
+        - native/scripts/**
+        - configs/**
         - scripts/build-native.sh
         - scripts/fetch-sdk.sh
+        - scripts/fastdl.py
+        - scripts/fastdl.sh
+        - scripts/web/**
+
+# Fresh-install smoke test of the release tarball: extract it into a temp
+# hlds/cstrike/ layout (exactly what the release notes tell admins to do),
+# verify checksums, assert the self-tests/types are NOT shipped, boot the
+# FastDL sidecar from the extracted scripts/ (validates the extracted-tarball
+# path resolution) and hit /healthz + /rpg, then re-assert glibc <= 2.31.
+package-smoke:
+  stage: verify
+  image: debian:bullseye-slim
+  variables:
+    GIT_DEPTH: 1
+    DEBIAN_FRONTEND: noninteractive
+  needs:
+    - job: build-native-i386
+      artifacts: true
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 curl ca-certificates binutils
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+    - changes:
+        - VERSION
+        - .gitlab-ci.yml
+        - native/scripts/**
+        - configs/**
+        - scripts/fastdl.py
+        - scripts/fastdl.sh
+        - scripts/web/**
+  script:
+    - BUNDLE="$(find build/release -maxdepth 1 -name 'reze-native-*.tar.gz' | head -1)"
+    - test -n "$BUNDLE" || { echo "ERROR: no reze-native-*.tar.gz in build/release artifacts" >&2; exit 1; }
+    - echo "Smoke-testing bundle: $BUNDLE"
+    - (cd build/release && sha256sum -c SHA256SUMS.txt --ignore-missing)
+    - TMP="$(mktemp -d)"
+    - mkdir -p "$TMP/hlds/cstrike"
+    - tar -xzf "$BUNDLE" -C "$TMP/hlds/cstrike"
+    - test ! -e "$TMP/hlds/cstrike/addons/reze/scripts/tests" || { echo "ERROR: scripts/tests shipped in production bundle" >&2; exit 1; }
+    - test ! -e "$TMP/hlds/cstrike/addons/reze/scripts/types" || { echo "ERROR: scripts/types shipped in production bundle" >&2; exit 1; }
+    - test -f "$TMP/hlds/cstrike/scripts/fastdl.py" || { echo "ERROR: scripts/fastdl.py missing from bundle" >&2; exit 1; }
+    # Boot the FastDL sidecar from the extracted tarball layout (loopback only)
+    - python3 "$TMP/hlds/cstrike/scripts/fastdl.py" --port 18080 --bind 127.0.0.1 >"$TMP/fastdl.log" 2>&1 &
+    - FASTDL_PID=$!
+    - |
+      ok=0
+      for i in $(seq 1 20); do
+        if curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1; then ok=1; break; fi
+        sleep 0.5
+      done
+      if [ "$ok" != "1" ]; then
+        echo "ERROR: fastdl.py /healthz not ready on 127.0.0.1:18080" >&2
+        cat "$TMP/fastdl.log" >&2
+        kill "$FASTDL_PID" 2>/dev/null || true
+        exit 1
+      fi
+    - echo -n "/healthz -> " && curl -fsS http://127.0.0.1:18080/healthz && echo
+    - CODE="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/rpg)"
+    - echo "/rpg -> HTTP $CODE"
+    - kill "$FASTDL_PID" 2>/dev/null || true
+    - wait "$FASTDL_PID" 2>/dev/null || true
+    - test "$CODE" = "200" || { echo "ERROR: /rpg did not return 200 (got $CODE)" >&2; exit 1; }
+    # glibc baseline re-assertion on the shipped binary (sort -V compare: 2.4 < 2.31)
+    - |
+      MAX_GLIBC="$(readelf -V build/native/reze_mm_i386.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1 | cut -d_ -f2-)"
+      echo "reze_mm_i386.so max GLIBC symbol version: ${MAX_GLIBC:-none}"
+      if [ -z "$MAX_GLIBC" ] || [ "$(printf '%s\n2.31\n' "$MAX_GLIBC" | sort -V | tail -1)" != "2.31" ]; then
+        echo "ERROR: max GLIBC_${MAX_GLIBC:-?} is missing or > 2.31" >&2
+        exit 1
+      fi
+      echo "OK: max GLIBC_${MAX_GLIBC} <= 2.31"
 
 secret_detection:
   stage: secret-detection
@@ -94,25 +207,62 @@ release-gitlab:
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
   script:
     - echo "Publishing GitLab Release ${CI_COMMIT_TAG} (VERSION=$(cat VERSION))"
-  release:
-    tag_name: "$CI_COMMIT_TAG"
-    name: "ReZE Native $CI_COMMIT_TAG"
-    description: |
-      Automated ReZE Native release **$CI_COMMIT_TAG** (commit `$CI_COMMIT_SHORT_SHA`).
-
-      ### Quick Install
-      1. Extract `reze-native-$CI_COMMIT_TAG.tar.gz` into `hlds/cstrike/`.
-      2. Ensure `linux addons/reze/dlls/reze_mm_i386.so` is listed in `hlds/cstrike/addons/metamod/plugins.ini`.
-      3. Optional, for the `/rpg` Skill Tree web UI: start the FastDL sidecar with `./scripts/fastdl.sh start` (or `python3 scripts/fastdl.py`).
-      4. Verify checksums with `sha256sum -c SHA256SUMS.txt`.
-    assets:
-      links:
-        - name: "reze-native-${CI_COMMIT_TAG}.tar.gz (Full Bundle: .so + JS + Configs + FastDL/RPG Web UI)"
-          url: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-native/${CI_COMMIT_TAG}/reze-native-${CI_COMMIT_TAG}.tar.gz"
-          link_type: package
-        - name: "reze_mm_i386.so (32-bit Metamod-R Binary)"
-          url: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-native/${CI_COMMIT_TAG}/reze_mm_i386.so"
-          link_type: other
-        - name: "SHA256SUMS.txt"
-          url: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-native/${CI_COMMIT_TAG}/SHA256SUMS.txt"
-          link_type: other
+    # Release notes = the CHANGELOG.md section for this tag (from its "## [tag]"
+    # header up to the next "## [" header), followed by the Quick Install steps.
+    - |
+      if [ -f CHANGELOG.md ]; then
+        # match both "## [v1.0.0]" and "## [1.0.0]" header styles
+        awk -v h1="## [${CI_COMMIT_TAG}]" -v h2="## [${CI_COMMIT_TAG#v}]" '
+          !found && (index($0, h1) == 1 || index($0, h2) == 1) { found = 1 }
+          found && /^## \[/ && index($0, h1) != 1 && index($0, h2) != 1 { exit }
+          found { print }
+        ' CHANGELOG.md > release_notes.md
+      else
+        : > release_notes.md
+      fi
+      if [ ! -s release_notes.md ]; then
+        echo "_No CHANGELOG.md entry for ${CI_COMMIT_TAG} yet — see CHANGELOG.md._" > release_notes.md
+      fi
+    - |
+      {
+        cat release_notes.md
+        echo ""
+        echo "### Quick Install"
+        echo ""
+        echo "1. Extract \`reze-native-${CI_COMMIT_TAG}.tar.gz\` into \`hlds/cstrike/\`."
+        echo "2. Ensure \`linux addons/reze/dlls/reze_mm_i386.so\` is listed in \`hlds/cstrike/addons/metamod/plugins.ini\`."
+        echo "3. Optional, for the \`/rpg\` Skill Tree web UI: start the FastDL sidecar with \`./scripts/fastdl.sh start\` (or \`python3 scripts/fastdl.py\`)."
+        echo "4. Verify checksums with \`sha256sum -c SHA256SUMS.txt --ignore-missing\` (a standalone \`reze-native-${CI_COMMIT_TAG}.tar.gz.sha256\` file is also published)."
+      } > release_description.md
+    # The release is created/updated via the API so the description can embed the
+    # awk-extracted CHANGELOG section (the `release:` keyword only expands static
+    # variables, and dotenv report values cannot be multiline).
+    - |
+      API="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases"
+      BUNDLE="reze-native-${CI_COMMIT_TAG}.tar.gz"
+      PKG="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-native/${CI_COMMIT_TAG}"
+      if curl --fail --silent --show-error --request POST --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+           --data-urlencode "tag_name=${CI_COMMIT_TAG}" \
+           --data-urlencode "name=ReZE Native ${CI_COMMIT_TAG}" \
+           --data-urlencode "description@release_description.md" \
+           --data-urlencode "assets[links][0][name]=${BUNDLE} (Full Bundle: .so + JS + Configs + FastDL/RPG Web UI)" \
+           --data-urlencode "assets[links][0][url]=${PKG}/${BUNDLE}" \
+           --data-urlencode "assets[links][0][link_type]=package" \
+           --data-urlencode "assets[links][1][name]=${BUNDLE}.sha256 (single-file checksum)" \
+           --data-urlencode "assets[links][1][url]=${PKG}/${BUNDLE}.sha256" \
+           --data-urlencode "assets[links][1][link_type]=other" \
+           --data-urlencode "assets[links][2][name]=reze_mm_i386.so (32-bit Metamod-R Binary)" \
+           --data-urlencode "assets[links][2][url]=${PKG}/reze_mm_i386.so" \
+           --data-urlencode "assets[links][2][link_type]=other" \
+           --data-urlencode "assets[links][3][name]=SHA256SUMS.txt" \
+           --data-urlencode "assets[links][3][url]=${PKG}/SHA256SUMS.txt" \
+           --data-urlencode "assets[links][3][link_type]=other" \
+           "${API}"; then
+        echo "Release ${CI_COMMIT_TAG} created with CHANGELOG notes."
+      else
+        echo "Release ${CI_COMMIT_TAG} already exists (retried job); updating it via PUT."
+        curl --fail --silent --show-error --request PUT --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+          --data-urlencode "name=ReZE Native ${CI_COMMIT_TAG}" \
+          --data-urlencode "description@release_description.md" \
+          "${API}/${CI_COMMIT_TAG}"
+      fi

@@ -1,4 +1,7 @@
 {
+  "_legacy": {
+    "classes.default_human (core.json)": "Empty string = no default human class; this file's \"humans\": [] reflects that no human classes ship — kept for compat"
+  },
   "model_batch_per_tick": 3,
   "humans": [],
   "zombies": [

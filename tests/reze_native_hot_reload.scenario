@@ -1,0 +1,80 @@
+# ReZE Native — Hot-Reload Robustness Scenario (10x reze_js_reload, one mid-round)
+# Standalone mode (METAMOD_REPLACE): ONLY reze_mm_i386.so + yapb.so are loaded
+# (ZERO AMX Mod X) via +localinfo mm_pluginsfile, production plugins.ini untouched.
+#
+# Fires reze_js_reload 10 times with waits in between — once while a round is
+# mid-flight with live bots — and asserts the JS runtime survives every reload:
+# reze_native_status still answers afterwards and zero [ReZE-JS ERROR] lines are
+# produced (the harness fails the run on any uncaught JS error).
+
+MAP de_dust2
+TIMEOUT 240
+METAMOD_REPLACE
+LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+LOAD_METAMOD addons/yapb/bin/yapb.so
+
+# Wait for ReHLDS + ReZE Native boot (server.cfg executes `log on`)
+WAIT_FOR Log file started 25
+SLEEP 1
+CMD meta list
+SLEEP 1
+
+# Spawn 2 YaPB bots and let the round go mid-round (WARMUP -> COUNTDOWN)
+CMD yb add
+SLEEP 1
+CMD yb add
+WAIT_FOR entered the game 20
+SLEEP 15
+CMD reze_native_status
+SLEEP 1
+
+# Reloads 1-9: spaced reloads while the round is live (mid-round reload included)
+CMD reze_js_reload
+SLEEP 2
+CMD reze_js_reload
+SLEEP 2
+CMD reze_js_reload
+SLEEP 2
+CMD reze_js_reload
+SLEEP 2
+CMD reze_js_reload
+SLEEP 2
+CMD reze_js_reload
+SLEEP 2
+CMD reze_js_reload
+SLEEP 2
+CMD reze_js_reload
+SLEEP 2
+CMD reze_js_reload
+SLEEP 2
+
+# Reload 10: verify status immediately after, then one more reload + status
+CMD reze_js_reload
+SLEEP 2
+CMD reze_native_status
+SLEEP 1
+CMD reze_js_reload
+SLEEP 2
+CMD reze_native_status
+SLEEP 1
+CMD status
+SLEEP 1
+CMD quit
+
+# Standalone Metamod isolation assertions (ZERO AMXX!)
+EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
+EXPECT ReZE Native[[:space:]]+RUN
+EXPECT YaPB[[:space:]]+RUN
+EXPECT 2 plugins, 2 running
+EXPECT_NOT AMX Mod X[[:space:]]+RUN
+
+# reze_native_status answered after the reloads (status banner printed)
+EXPECT map[[:space:]]*:[[:space:]]*de_dust2
+EXPECT ReZE Native Status
+EXPECT players :[[:space:]]+[0-9]+ active
+
+# Zero crashes / JS errors across 10+ hot reloads
+EXPECT_NOT FATAL ERROR
+EXPECT_NOT Sys_Error
+EXPECT_NOT ED_Alloc: no free edicts
+EXPECT_NOT \[ReZE-JS ERROR\]

@@ -17,8 +17,8 @@
   var KEYS = ["human", "zombie"];
   var TABS = ["human", "zombie", "feats", "lb", "account"];
   var UI = {
-    human: { sel: null, hover: null, search: "", filter: "all", lblMode: "auto", lblBucket: -1, busy: false },
-    zombie: { sel: null, hover: null, search: "", filter: "all", lblMode: "auto", lblBucket: -1, busy: false }
+    human: { sel: null, hover: null, search: "", filter: "all", lblMode: "auto", lblBucket: -1, busy: false, armed: false, armT: null },
+    zombie: { sel: null, hover: null, search: "", filter: "all", lblMode: "auto", lblBucket: -1, busy: false, armed: false, armT: null }
   };
   var VIEWS = {
     human: { x: 0, y: 0, w: 1000, h: 1000 },
@@ -194,12 +194,24 @@
     var x = new XMLHttpRequest();
     x.open(method, url, true);
     if (body) x.setRequestHeader("Content-Type", "application/json");
+    // Bound every request so a hung/stalled server can never leave a busy
+    // flag stuck: timeout and network errors complete the callback exactly
+    // once with status 0.
+    x.timeout = 8000;
+    var finished = false;
+    function finish(st, j, raw) {
+      if (finished) return;
+      finished = true;
+      cb(st, j, raw);
+    }
     x.onreadystatechange = function () {
       if (x.readyState !== 4) return;
       var j = null;
       try { j = JSON.parse(x.responseText); } catch (e) { j = null; }
-      cb(x.status, j, x.responseText);
+      finish(x.status, j, x.responseText);
     };
+    x.ontimeout = function () { finish(0, null, ""); };
+    x.onerror = function () { finish(0, null, ""); };
     x.send(body ? JSON.stringify(body) : null);
   }
 
@@ -284,6 +296,14 @@
     if (ui.busy) return;
     ui.busy = true;
     doAction(n.allocated ? "refund" : "allocate", key, n.id, null, function () { ui.busy = false; });
+  }
+  /* Inspector Allocate/Refund/Respec share the same per-tree busy gate as
+     quickAction so one in-flight action blocks every other trigger. */
+  function inspAction(key, action, nodeId) {
+    var ui = UI[key];
+    if (ui.busy) return;
+    ui.busy = true;
+    doAction(action, key, nodeId, null, function () { ui.busy = false; });
   }
   function loadState() {
     if (!TOKEN) {
@@ -1244,6 +1264,11 @@
   function renderInspector(key) {
     var box = $("insp-" + key);
     if (!box) return;
+    // The re-render below discards the old respec button: kill its arm timer
+    // so a stale timeout cannot flip the freshly rendered button back to
+    // "btn-danger" while it is armed.
+    if (UI[key].armT) { clearTimeout(UI[key].armT); UI[key].armT = null; }
+    UI[key].armed = false;
     clear(box);
     var n = nodeById(key, UI[key].sel);
     if (!n) {
@@ -1290,7 +1315,7 @@
     reqRow(rg, "Level", "Lv " + lvl + " / needs " + rl, lvl >= rl);
     var all = bfsAllMinPaths(key, n.id);
     var path = all.paths.length > 0 ? all.paths[0] : null;
-    reqRow(rg, "Path", path ? path.length + " hop(s) from allocated" : "not connected", !!path);
+    reqRow(rg, "Path", path ? (path.length - 1) + " hop(s) from allocated" : "not connected", !!path);
     if (n.reqFeat) {
       var f = featById(n.reqFeat);
       var fp = featProgress(n.reqFeat);
@@ -1334,27 +1359,31 @@
     var act = el("div", "insp-actions", card);
     var bA = el("button", "btn-primary", act, "Allocate (" + (n.cost || 0) + " SP)");
     bA.disabled = !!n.allocated || !ca.ok;
-    on(bA, "click", function () { doAction("allocate", key, n.id); });
+    on(bA, "click", function () { inspAction(key, "allocate", n.id); });
     var bR = el("button", "btn-secondary", act, rs.effNode > 0 ? "Refund (" + rs.effNode + " AP)" : "Refund (Free)");
     bR.disabled = !n.allocated || !cr.ok || n.kind === "hub";
-    on(bR, "click", function () { doAction("refund", key, n.id); });
+    on(bR, "click", function () { inspAction(key, "refund", n.id); });
     var bS = el("button", "btn-danger", act, rs.effFull > 0 ? "Respec (" + rs.effFull + " AP)" : "Respec (Free)");
-    var armed = false, armT = null;
+    // The arm state lives on UI[key] (not a closure) so renderInspector can
+    // clear a stale timer on every re-render.
     on(bS, "click", function () {
-      if (!armed) {
-        armed = true;
+      var ui = UI[key];
+      if (ui.busy) return;
+      if (!ui.armed) {
+        ui.armed = true;
         bS.className = "btn-confirm";
         setText(bS, "Confirm respec?");
-        armT = setTimeout(function () {
-          armed = false;
+        ui.armT = setTimeout(function () {
+          ui.armT = null;
+          ui.armed = false;
           bS.className = "btn-danger";
           setText(bS, rs.effFull > 0 ? "Respec (" + rs.effFull + " AP)" : "Respec (Free)");
         }, 2600);
       } else {
-        if (armT) clearTimeout(armT);
-        armed = false;
+        if (ui.armT) { clearTimeout(ui.armT); ui.armT = null; }
+        ui.armed = false;
         bS.className = "btn-danger";
-        doAction("respec", key, "");
+        inspAction(key, "respec", "");
       }
     });
     var ar = el("div", "action-reason", card);
@@ -1510,18 +1539,23 @@
         String(a.name || "").localeCompare(String(b.name || ""));
     });
     var table = el("table", "lb", host);
-    var hr = el("tr", null, table);
+    // Real <thead>/<tbody> structure: the stylesheet targets
+    // table.lb tbody tr:hover td, which never matched while rows were
+    // appended directly to <table>.
+    var thead = el("thead", null, table);
+    var hr = el("tr", null, thead);
     el("th", null, hr, "#");
     el("th", null, hr, "Player");
     el("th", null, hr, "Level");
     var ml = "Value";
     for (var m = 0; m < LB_METRICS.length; m++) if (LB_METRICS[m][0] === LB_METRIC) ml = LB_METRICS[m][1];
     el("th", null, hr, ml);
+    var tbody = el("tbody", null, table);
     var max = Math.min(entries.length, 25);
     for (var j = 0; j < max; j++) {
       var e = entries[j];
       var isSelf = (selfId && e.profileId === selfId) || (!selfId && e.name === selfName);
-      var tr = el("tr", isSelf ? "is-self" : "", table);
+      var tr = el("tr", isSelf ? "is-self" : "", tbody);
       var rankTd = el("td", "rank", tr);
       el("span", "rank-badge" + (j === 0 ? " r1" : j === 1 ? " r2" : j === 2 ? " r3" : ""), rankTd, String(j + 1));
       var nameTd = el("td", null, tr);
@@ -1706,6 +1740,10 @@
       }
     });
     on(window, "mouseup", function () {
+      // No drag in progress: skip every SVG class / view mutation — writing
+      // the class attribute on each mouseup forces a CEF1 re-raster even
+      // though nothing changed.
+      if (!d.active) return;
       if (d.rafId != null) {
         cancelRaf(d.rafId);
         d.rafId = null;
@@ -1715,7 +1753,7 @@
         d.wheelRafId = null;
         d.wheelFactor = 1;
       }
-      if (d.active && d.moved) {
+      if (d.moved) {
         var v = VIEWS[key];
         VIEWS[key] = clampView({
           x: d.vx - d.dx * d.pxToSvg,
@@ -1796,9 +1834,10 @@
         if (d) on(b, "click", function () { showTab(d); });
       })(btns[i]);
     }
-    on($("tb-human"), "click", function () { showTab("human"); });
-    on($("tb-zombie"), "click", function () { showTab("zombie"); });
-    on($("tb-feats"), "click", function () { showTab("feats"); });
+    // tb-human / tb-zombie / tb-feats are badge spans INSIDE the data-tab
+    // buttons handled by the loop above — their clicks bubble up to the
+    // button, so binding them again fired showTab() twice per click.
+    // h-account has no data-tab attribute, so it keeps its own binding.
     on($("h-account"), "click", function () { showTab("account"); });
     on($("btn-refresh"), "click", function () { doAction("refresh", "", ""); });
     for (var k = 0; k < KEYS.length; k++) {

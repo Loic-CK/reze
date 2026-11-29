@@ -368,8 +368,10 @@ class ConfigAndSdkContractTests(unittest.TestCase):
                                 "item %r cooldown must be a finite number >= 0" % item_id)
                 for limit in ("limit_per_round", "limit_per_map", "limit_global_round"):
                     val = spec.get(limit)
-                    self.assertIsInstance(val, int) and not isinstance(val, bool) and val >= 0, \
-                        "item %r %s must be an int >= 0, got %r" % (item_id, limit, val)
+                    self.assertIsInstance(val, int)
+                    self.assertNotIsInstance(val, bool)
+                    self.assertGreaterEqual(val, 0,
+                        "item %r %s must be an int >= 0, got %r" % (item_id, limit, val))
 
         weapons = load_json("configs/reze/weapons.json")
         for flag in ("infinite_clip", "infinite_bpammo", "auto_open_menu"):
@@ -405,8 +407,10 @@ class ConfigAndSdkContractTests(unittest.TestCase):
                 self.assertNotIn(weapon, seen_weapons, "duplicate weapon classname %r" % weapon)
                 seen_weapons.add(weapon)
                 bpammo = entry.get("bpammo")
-                self.assertIsInstance(bpammo, int) and not isinstance(bpammo, bool) and bpammo > 0, \
-                    "weapon %r bpammo must be a positive int, got %r" % (key, bpammo)
+                self.assertIsInstance(bpammo, int)
+                self.assertNotIsInstance(bpammo, bool)
+                self.assertGreater(bpammo, 0,
+                    "weapon %r bpammo must be a positive int, got %r" % (key, bpammo))
                 self.assertTrue(is_finite_number(entry.get("knockback")) and entry["knockback"] > 0,
                                 "weapon %r knockback must be a finite number > 0" % key)
                 self.assertIn(weapon, kb_map,
