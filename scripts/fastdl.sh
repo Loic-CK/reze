@@ -79,8 +79,8 @@ health_ok() {
 # Retry /healthz a few times before declaring failure: the daemon needs a
 # moment after fork before the listening socket answers.
 wait_healthy() {
-    local attempt
-    for attempt in {1..10}; do
+    local i
+    for ((i = 0; i < 10; i++)); do
         if health_ok; then
             return 0
         fi

@@ -14,7 +14,6 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # Defaults (overridable via env or CLI flags)
 PORT="${PORT:-27099}"
-FASTDL=0
 MAXPLAYERS="${MAXPLAYERS:-32}"
 TICRATE="${TICRATE:-1000}"
 SCENARIO="${SCENARIO:-tests/reze_stress_32p.scenario}"
