@@ -2491,6 +2491,41 @@ function runStandaloneSuite() {
           `charge selected straight through placed arena wall (got ${blockedCharge})`
         );
 
+        // Unit: extractArenaWalls must convert BOTH placed structure walls and
+        // the boss energy gate into collision walls, and must inflate the half
+        // thickness of a diagonal wall (stair-stepped AABB protrusion) instead
+        // of the bare axis-aligned 14u. Synthetic 288u diagonal wall at 45 deg
+        // with thickness 28 ((0,0)->(204,204)) plus a gate barrier.
+        const syntheticBoss = {
+          structures: [
+            {
+              kind: "wall",
+              pointA: { x: 0, y: 0, z: 0 },
+              pointB: { x: 204, y: 204, z: 0 },
+              floorZ: 0,
+              height: 140,
+              thickness: 28,
+            },
+          ],
+          gate: {
+            pointA: { x: 320, y: 0, z: 0 },
+            pointB: { x: 320, y: 128, z: 0 },
+            floorZ: 0,
+            height: 160,
+          },
+        };
+        const syntheticWalls = bossAi.extractArenaWalls(syntheticBoss);
+        assert(
+          syntheticWalls.length === 2,
+          `expected 2 extractArenaWalls walls (1 structure wall + 1 gate wall), got ${syntheticWalls.length}`
+        );
+        const diagWall = syntheticWalls.find((w) => Math.hypot(w.bx - w.ax, w.by - w.ay) >= 280);
+        assert(diagWall !== undefined, "diagonal 288u wall missing from extractArenaWalls output");
+        assert(
+          diagWall.halfThickness >= 25,
+          `diagonal wall halfThickness=${diagWall.halfThickness} < 25 (stair-stepped AABB protrusion not accounted for, bare 14)`
+        );
+
         return `ent=${boss.entId} preset=gargantua hp=1000->550(p2)->300(p3,enraged) motor=active->null ai=spawn_intro/p1->null trace=ok leashNowarp=${Math.round(leashDrift)}u arenaCenterDist=${Math.round(centerDist)}u wallRay=${Math.round(hitDist)}u`;
       } finally {
         bosses.despawnAllBosses();
@@ -3744,6 +3779,70 @@ function runStandaloneSuite() {
     }
   }
 
+  // --- native 60Hz move vs obtuse (~135 deg) diagonal corner (ze_jurassicpark4
+  // W11/W0-like, 6u protruding overlap): the boss must slide along the corner
+  // joint without entering or crossing behind either diagonal wall ---
+  let cornerBossEnt = null;
+  const cornerWalls = [];
+  try {
+    const o = expTarget.origin;
+    const fz = o.z - 36;
+    // (o.x, o.y) sits cleanly on the inside of both walls: inward signed
+    // distance ~104u (wall 1) and ~124u (wall 2), both > 60u.
+    cornerWalls.push(
+      {
+        ax: o.x + 20,
+        ay: o.y + 115,
+        bx: o.x + 125,
+        by: o.y + 35,
+        minZ: fz - 16,
+        maxZ: fz + 140,
+        halfThickness: 25,
+      },
+      {
+        ax: o.x + 120,
+        ay: o.y + 42,
+        bx: o.x + 135,
+        by: o.y - 110,
+        minZ: fz - 16,
+        maxZ: fz + 140,
+        halfThickness: 25,
+      }
+    );
+    cornerBossEnt = reze.entities.createBoss({
+      origin: { x: o.x, y: o.y, z: fz + 2 },
+      model: bosses.PRESETS.gargantua.model,
+      mins: { x: -32, y: -32, z: 0 },
+      maxs: { x: 32, y: 32, z: 96 },
+    });
+    if (cornerBossEnt) {
+      reze.bossMotor.register(cornerBossEnt.id, {
+        bodyRadius: 32,
+        minsZ: 0,
+        maxsZ: 96,
+        hoverZ: 0,
+        initialFloorZ: fz,
+        turnRateDeg: 540,
+        separationEnabled: false,
+        walls: cornerWalls,
+      });
+      reze.bossMotor.setCommand(cornerBossEnt.id, {
+        mode: "move",
+        goal: { x: o.x + 260, y: o.y + 160, z: fz },
+        desiredSpeed: 240,
+        maxTurnRateDeg: 540,
+        leashCenter: { x: o.x, y: o.y, z: fz },
+        leashRadius: 450,
+      });
+    }
+  } catch (err) {
+    if (cornerBossEnt) {
+      reze.bossMotor.unregister(cornerBossEnt.id);
+      if (cornerBossEnt.valid) cornerBossEnt.remove();
+      cornerBossEnt = null;
+    }
+  }
+
   reze.setTimeout(() => {
     if (typeof unsubExp === "function") unsubExp();
     if (typeof unsubSweep === "function") unsubSweep();
@@ -3817,6 +3916,51 @@ function runStandaloneSuite() {
       if (dashMotorEnt) {
         reze.bossMotor.unregister(dashMotorEnt.id);
         if (dashMotorEnt.valid) dashMotorEnt.remove();
+      }
+    }
+
+    // --- native 60Hz move vs obtuse diagonal corner result ---
+    try {
+      assert(cornerBossEnt !== null && cornerBossEnt.valid, "cornerBossEnt missing");
+      const st = reze.bossMotor.getState(cornerBossEnt.id);
+      assert(st && st.active === true, "corner motor state inactive");
+      assert(
+        st.origin && Number.isFinite(st.origin.x) && Number.isFinite(st.origin.y),
+        `corner motor origin not finite (x=${st.origin && st.origin.x}, y=${st.origin && st.origin.y})`
+      );
+      const o = expTarget.origin;
+      for (const w of cornerWalls) {
+        const abx = w.bx - w.ax;
+        const aby = w.by - w.ay;
+        const segLen = Math.hypot(abx, aby);
+        // Inward normal: flip so it points toward the spawn (o.x, o.y).
+        let nx = -aby / segLen;
+        let ny = abx / segLen;
+        if ((o.x - w.ax) * nx + (o.y - w.ay) * ny <= 0) {
+          nx = -nx;
+          ny = -ny;
+        }
+        const sd = (st.origin.x - w.ax) * nx + (st.origin.y - w.ay) * ny;
+        const s = ((st.origin.x - w.ax) * abx + (st.origin.y - w.ay) * aby) / segLen;
+        if (s >= -32 && s <= segLen + 32) {
+          assert(
+            sd >= 32 + 25 - 5,
+            `boss entered/crossed behind diagonal wall (s=${s.toFixed(1)}u sd=${sd.toFixed(1)}u < ${32 + 25 - 5}u)`
+          );
+        }
+      }
+      pass(
+        "boss_motor_diagonal_corner_slide",
+        `origin=(${Math.round(st.origin.x - o.x)},${Math.round(st.origin.y - o.y)}) rel corner, sd>=52 both walls`
+      );
+      passed += 1;
+    } catch (err) {
+      fail("boss_motor_diagonal_corner_slide", err instanceof Error ? err.message : String(err));
+      failed += 1;
+    } finally {
+      if (cornerBossEnt) {
+        reze.bossMotor.unregister(cornerBossEnt.id);
+        if (cornerBossEnt.valid) cornerBossEnt.remove();
       }
     }
 

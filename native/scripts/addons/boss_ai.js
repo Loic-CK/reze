@@ -151,12 +151,57 @@ function numOr(v, fallback) {
   return Number.isFinite(v) ? v : fallback;
 }
 
+/**
+ * Exact outer body half-width of the boss hull (no 0.9 shrink): the larger of
+ * the preset AABB `mins.x` / `maxs.x` absolute half-extents, floored at 28u.
+ * @param {object} boss
+ * @returns {number}
+ */
+export function computeBossBodyRadius(boss) {
+  const preset = (boss && boss.preset) || {};
+  return Math.max(
+    28,
+    Math.ceil(Math.max(Math.abs(preset?.mins?.x || 32), Math.abs(preset?.maxs?.x || 32)))
+  );
+}
+
 // ============================================================================
 // Lifecycle: init / cleanup
 // ============================================================================
 
 /**
- * Convert `boss.structures` wall entries into native `BossArenaWall` descriptors.
+ * Pushes one wall descriptor with an effective AABB half-thickness matching
+ * `boss_objectives.js:spawnBossStructures`: axis-aligned walls spawn a single
+ * box expanded by `thickness/2` on every side (+4u safety); diagonal walls
+ * spawn up to 10 overlapping segment boxes, whose overlap inflates the
+ * effective half-thickness along the segment normal.
+ */
+function pushWallEntry(walls, ax, ay, bx, by, floorZ, height, thickness) {
+  const len = Math.hypot(bx - ax, by - ay);
+  const rawHalfT = Math.max(2, thickness * 0.5);
+  let effHalfT = rawHalfT + 4;
+  if (len > 1e-3 && Math.abs(bx - ax) > 24 && Math.abs(by - ay) > 24) {
+    const segs = Math.max(2, Math.min(10, Math.ceil(len / 32)));
+    const sx = Math.abs(bx - ax) / segs;
+    const sy = Math.abs(by - ay) / segs;
+    const nx = Math.abs(-(by - ay) / len);
+    const ny = Math.abs((bx - ax) / len);
+    effHalfT = (sx * 0.5 + rawHalfT) * nx + (sy * 0.5 + rawHalfT) * ny + 4;
+  }
+  walls.push({
+    ax,
+    ay,
+    bx,
+    by,
+    minZ: floorZ,
+    maxZ: floorZ + height,
+    halfThickness: Math.round(effHalfT * 10) / 10,
+  });
+}
+
+/**
+ * Convert `boss.structures` wall entries plus the energy `boss.gate` into
+ * native `BossArenaWall` descriptors.
  * @param {object} boss
  * @returns {Array<{ax:number, ay:number, bx:number, by:number, minZ:number, maxZ:number, halfThickness:number}>}
  */
@@ -165,22 +210,41 @@ export function extractArenaWalls(boss) {
   const walls = [];
   for (const s of structures) {
     if (!s || s.kind !== "wall" || !s.pointA || !s.pointB) continue;
-    const minZ = Number.isFinite(s.floorZ)
+    const floorZ = Number.isFinite(s.floorZ)
       ? s.floorZ
       : Number.isFinite(s.pointA.z)
         ? s.pointA.z
         : -8192;
     const height = Number.isFinite(s.height) && s.height > 0 ? s.height : 140;
     const thickness = Number.isFinite(s.thickness) && s.thickness > 0 ? s.thickness : 28;
-    walls.push({
-      ax: Number(s.pointA.x) || 0,
-      ay: Number(s.pointA.y) || 0,
-      bx: Number(s.pointB.x) || 0,
-      by: Number(s.pointB.y) || 0,
-      minZ,
-      maxZ: minZ + height,
-      halfThickness: Math.max(2, thickness * 0.5),
-    });
+    pushWallEntry(
+      walls,
+      Number(s.pointA.x) || 0,
+      Number(s.pointA.y) || 0,
+      Number(s.pointB.x) || 0,
+      Number(s.pointB.y) || 0,
+      floorZ,
+      height,
+      thickness
+    );
+  }
+  const gate = boss && boss.gate;
+  if (gate && gate.pointA && gate.pointB) {
+    const floorZ = Number.isFinite(gate.floorZ)
+      ? gate.floorZ
+      : Math.min(Number(gate.pointA.z) || 0, Number(gate.pointB.z) || 0);
+    const height = Number.isFinite(gate.height) && gate.height > 0 ? gate.height : 140;
+    const thickness = Number.isFinite(gate.thickness) && gate.thickness > 0 ? gate.thickness : 28;
+    pushWallEntry(
+      walls,
+      Number(gate.pointA.x) || 0,
+      Number(gate.pointA.y) || 0,
+      Number(gate.pointB.x) || 0,
+      Number(gate.pointB.y) || 0,
+      floorZ,
+      height,
+      thickness
+    );
   }
   return walls;
 }
@@ -272,10 +336,7 @@ export function initBossAiState(boss, now = reze.server.gameTime, xenFx = null) 
   const preset = boss.preset || {};
   const moveSpeed = Number.isFinite(boss.moveSpeed) ? boss.moveSpeed : 200;
 
-  const bodyRadius = Math.max(
-    24,
-    Math.round(Math.max(Math.abs(preset.mins.x), Math.abs(preset.maxs.x)) * 0.9)
-  );
+  const bodyRadius = computeBossBodyRadius(boss);
 
   const aiState = {
     state: AI_STATES.SPAWN_INTRO,
@@ -572,15 +633,7 @@ export function selectBestAbility(boss, entPos, target, kit, now = reze.server.g
           );
           const dx = target.origin.x - origin.x;
           const dy = target.origin.y - origin.y;
-          const bodyR = Math.max(
-            24,
-            Math.round(
-              Math.max(
-                Math.abs((boss && boss.preset && boss.preset.mins && boss.preset.mins.x) || 32),
-                Math.abs((boss && boss.preset && boss.preset.maxs && boss.preset.maxs.x) || 32)
-              ) * 0.9
-            )
-          );
+          const bodyR = computeBossBodyRadius(boss);
           const arenaDist = raycastArenaWalls2D(origin, dx, dy, dist, extractArenaWalls(boss), bodyR);
           if ((tr && tr.fraction < 0.85) || arenaDist < dist * 0.85) score = 0;
           else score = 85;
