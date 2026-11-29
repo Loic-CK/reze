@@ -140,7 +140,7 @@ build-native-i386:
 # path resolution) and hit /healthz + /rpg, then re-assert glibc <= 2.31.
 package-smoke:
   stage: verify
-  image: debian:bullseye-slim
+  image: debian:bookworm-slim
   variables:
     GIT_DEPTH: 1
     DEBIAN_FRONTEND: noninteractive
@@ -148,15 +148,7 @@ package-smoke:
     - job: build-native-i386
       artifacts: true
   before_script:
-    # Debian 11 (bullseye) reached end-of-LTS; packages now live on archive.debian.org
-    - |
-      for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
-        if [ -f "$f" ]; then
-          sed -i 's|deb\.debian\.org|archive.debian.org|g; s|security\.debian\.org|archive.debian.org|g' "$f"
-        fi
-      done
-      apt-get -o Acquire::Check-Valid-Until=false update -qq
-      apt-get install -y -qq --no-install-recommends python3 curl ca-certificates binutils
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 curl ca-certificates binutils
   rules:
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
     - changes:
