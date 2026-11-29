@@ -589,6 +589,84 @@ console.log(JSON.stringify({
         for banned in ("<defs", "radialGradient", "linearGradient", "url(#", "makeGlow("):
             self.assertNotIn(banned, js_src)
 
+    def test_rpg_page_theme_switching_and_cef1_perf(self):
+        """Human vs. Zombie theme switching keeps the pane theme classes and
+        toggles the body mode class, the zombie inspector gets crimson/venom
+        medallion colors, trees render lazily per tab, and the CEF1 hot paths
+        (diff-cached hover FX, rAF-coalesced wheel zoom, palette-swapped
+        dimmed emblems) are wired in rpg_tree.js / rpg_tree.css."""
+        status, _headers, raw = self.request("GET", "/rpg?t=test")
+        self.assertEqual(status, 200)
+        html = raw.decode("utf-8")
+        js_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.js")
+        css_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.css")
+        with open(js_path, "r", encoding="utf-8") as fh:
+            js_src = fh.read()
+        with open(css_path, "r", encoding="utf-8") as fh:
+            css_src = fh.read()
+        self.assertIn(js_src, html)
+        self.assertIn(css_src, html)
+
+        # --- 1. showTab preserves theme classes + switches body mode class ---
+        self.assertIn('var ACTIVE_TAB = "human";', js_src)
+        self.assertIn("var DIRTY_TREE = { human: true, zombie: true };", js_src)
+        self.assertIn('TABS[i] === "human" ? " theme-human" : (TABS[i] === "zombie" ? " theme-zombie" : "")',
+                      js_src)
+        self.assertIn('pane.className = "tabpane" + themeCls + (TABS[i] === name ? " active" : "");',
+                      js_src)
+        self.assertIn('document.body.className = (name === "zombie" ? "mode-zombie" : "mode-human");',
+                      js_src)
+        # Lazy tree rendering: dirty hidden tree builds only on switch.
+        self.assertIn("if ((name === \"human\" || name === \"zombie\") && DIRTY_TREE[name] && STATE) {",
+                      js_src)
+        self.assertIn("DIRTY_TREE.human = true;", js_src)
+        self.assertIn("DIRTY_TREE.zombie = true;", js_src)
+        self.assertIn("if (KEYS[i] === ACTIVE_TAB) {", js_src)
+
+        # --- 2. renderInspector branches on zombie colors ---
+        self.assertIn('var isZ = key === "zombie";', js_src)
+        self.assertIn('st === "allocated" ? (isZ ? "#d63830" : "#f0b443")', js_src)
+        self.assertIn('st === "allocated" ? (isZ ? "#ff7266" : "#ffe9ad")', js_src)
+        self.assertIn('st === "allocatable" ? (isZ ? "#9be64c" : "#d99b3c")', js_src)
+        self.assertIn('fill: isZ ? (st === "allocated" ? "#2b1110" : "#180b0c")', js_src)
+        self.assertIn('drawEmblem(inspEmblem, emblemKeyFor(n, key), isZ, st === "locked" || st === "featlocked");',
+                      js_src)
+
+        # --- 3. CEF1 perf: diff-cached hover FX + rAF-coalesced wheel zoom ---
+        self.assertIn("lastCls", js_src)
+        self.assertIn("lastGrooveCls", js_src)
+        self.assertIn("lastGlow", js_src)
+        self.assertIn("lastDim", js_src)
+        self.assertIn("if (cls !== r.lastCls)", js_src)
+        self.assertIn('rr.g.setAttribute("opacity", "0.22")', js_src)
+        self.assertIn('rr.g.removeAttribute("opacity")', js_src)
+        self.assertNotIn('setAttribute("opacity", "1")', js_src)
+        self.assertIn("wheelRafId", js_src)
+        self.assertIn("wheelFactor", js_src)
+        self.assertIn("d.wheelFactor *= (dy > 0 ? 1.15 : 0.87);", js_src)
+        self.assertIn("zoomAt(key, d.wheelX, d.wheelY, d.wheelFactor);", js_src)
+        # Dimmed locked nodes come from a swapped solid palette, not <g> opacity.
+        self.assertIn("function drawEmblem(parent, emblemKey, isZombie, dimmed)", js_src)
+        self.assertIn('drawEmblem(emblemGrp, emblemKeyFor(n, key), key === "zombie", st === "locked" || st === "featlocked");',
+                      js_src)
+
+        # --- 4. CSS theme hooks (land with the rpg_tree.css overhaul) ---
+        for sel in (".mode-zombie", ".theme-zombie .insp-card",
+                    ".theme-zombie .canvas-stage", ".lg-dot.crimson"):
+            self.assertIn(sel, css_src, sel)
+        self.assertNotIn("repeating-linear-gradient", css_src)
+        self.assertNotIn("inset 0 0 70px", css_src)
+        self.assertNotIn(".emblem-grp { opacity:", css_src)
+
+        # --- 5. Still pure ES5 / CEF1-safe / valid syntax ---
+        self.assertNotIn("=>", js_src)
+        self.assertIsNone(re.search(r"\blet\s", js_src), "let keyword in rpg_tree.js")
+        self.assertIsNone(re.search(r"\bconst\s", js_src), "const keyword in rpg_tree.js")
+        self.assertNotIn("`", js_src, "template literal in rpg_tree.js")
+        self.assertNotIn("innerHTML", js_src)
+        chk = subprocess.run(["node", "--check", js_path], capture_output=True, text=True)
+        self.assertEqual(chk.returncode, 0, chk.stderr)
+
     def test_web_base_url_written_and_blocked_from_fastdl(self):
         base_file = os.path.join(self.bridge, "web_base_url.txt")
         self.assertTrue(os.path.isfile(base_file))

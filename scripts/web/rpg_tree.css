@@ -21,14 +21,13 @@ body {
   font-family: Georgia, Palatino, "Palatino Linotype", "Times New Roman", serif;
   font-size: 13px; line-height: 1.45; font-variant-numeric: tabular-nums;
   background-color: #0d0a08;
-  background:
-    -webkit-radial-gradient(50% -12%, 1100px 540px, rgba(180, 128, 48, 0.17) 0%, rgba(13, 10, 8, 0) 62%),
-    -webkit-repeating-linear-gradient(135deg, rgba(255, 235, 200, 0.015) 0px, rgba(255, 235, 200, 0.015) 2px, transparent 2px, transparent 7px),
-    -webkit-linear-gradient(180deg, #16120f, #0d0a08);
-  background:
-    radial-gradient(1100px 540px at 50% -12%, rgba(180, 128, 48, 0.17), rgba(13, 10, 8, 0) 62%),
-    repeating-linear-gradient(135deg, rgba(255, 235, 200, 0.015) 0px, rgba(255, 235, 200, 0.015) 2px, transparent 2px, transparent 7px),
-    linear-gradient(180deg, #16120f, #0d0a08);
+  background: -webkit-linear-gradient(top, #15100c, #0b0806);
+  background: linear-gradient(180deg, #15100c, #0b0806);
+}
+body.mode-zombie {
+  background-color: #0d0607;
+  background: -webkit-linear-gradient(top, #180a0b, #0b0607);
+  background: linear-gradient(180deg, #180a0b, #0b0607);
 }
 h1, h2, h3 { margin: 0 0 10px; font-family: Georgia, Palatino, "Times New Roman", serif; font-weight: 600; color: #f2c96b; text-shadow: 0 1px 2px #000; }
 h2 { font-size: 19px; letter-spacing: 0.5px; }
@@ -58,7 +57,7 @@ input { font: inherit; }
 .theme-zombie .tree-search:focus { border-color: #9be64c; box-shadow: 0 0 0 2px rgba(155, 230, 76, 0.28); }
 .theme-zombie .chip.active { color: #9be64c; border-color: #9be64c; background: rgba(155, 230, 76, 0.2); }
 .theme-zombie .sector-jump:hover { color: #ff7266; border-color: #a52620; }
-.theme-zombie .sector-label:hover { fill: #ff7266; }
+.theme-zombie .sector-label:hover { fill: #9be64c; }
 .theme-zombie .edge.next { stroke: #9be64c; }
 .theme-zombie .node.allocatable .shape { stroke: #9be64c; }
 .theme-zombie .node.allocatable .outer-ring { stroke: #9be64c; }
@@ -67,8 +66,8 @@ input { font: inherit; }
 .theme-zombie .insp-icon svg { stroke: #ff7266; }
 .theme-zombie .tree-tooltip .tt-status { color: #ff7266; }
 .theme-zombie .state-pill.allocatable { color: #9be64c; border-color: #9be64c; }
-.theme-zombie .node.allocated .shape { fill: #b03026; }
-.theme-zombie .node.allocated .outer-ring { stroke: #ff7266; }
+.theme-zombie .node.allocated .shape { fill: #d63830; }
+.theme-zombie .node.allocated .outer-ring { stroke: #ff6b60; }
 .theme-zombie .state-pill.allocated { color: #ff7266; border-color: #ff7266; background: rgba(165, 38, 32, 0.25); }
 
 /* ---------- toast & fatal ---------- */
@@ -159,6 +158,17 @@ input { font: inherit; }
 .tab-badge { padding: 1px 7px; border-radius: 2px; font-size: 10px; color: #a69478; background: #0e0b08; border: 1px solid #3c2f1f; }
 .tab.active .tab-badge { color: #f2c96b; background: rgba(242, 201, 107, 0.1); border-color: #8a6a34; }
 
+/* ---------- zombie mode chrome (body.mode-zombie): dark blood-iron ---------- */
+body.mode-zombie .topbar { background-color: #140809; background: -webkit-linear-gradient(top, #2b1314, #140809); background: linear-gradient(180deg, #2b1314, #140809); border-bottom: 2px solid #7d2624; }
+body.mode-zombie .tabs { background: #140809; border-bottom: 2px solid #7d2624; }
+body.mode-zombie .tab.active { color: #ff7266; border-color: #7d2624; border-top: 2px solid #e04a3f; border-bottom: 2px solid #0b0607; }
+body.mode-zombie .tab.active .tab-badge { color: #ff7266; border-color: #8f2e2b; }
+body.mode-zombie .rivet {
+  background-color: #8f2e2b;
+  background: -webkit-radial-gradient(4px 4px at 50% 42%, #e06a5e 0%, #8f2e2b 55%, #3a0f0e 100%);
+  background: radial-gradient(4px 4px at 50% 42%, #e06a5e, #8f2e2b 55%, #3a0f0e);
+}
+
 /* ---------- main panes & tree workspace ---------- */
 main { max-width: 1760px; margin: 0 auto; padding: 12px 14px 28px; }
 .tabpane { display: none; }
@@ -177,10 +187,10 @@ main { max-width: 1760px; margin: 0 auto; padding: 12px 14px 28px; }
   overflow: hidden; border-radius: 2px;
   border: 2px solid #5c4527;
   background: #0d0a08;
-  box-shadow: inset 0 0 70px rgba(0, 0, 0, 0.65), inset 0 0 0 1px #1c140d, 0 4px 16px rgba(0, 0, 0, 0.6);
+  box-shadow: inset 0 0 0 2px #1c140d;
 }
-.theme-human .canvas-stage { background: -webkit-radial-gradient(50% 42%, 700px 420px, rgba(180, 128, 48, 0.14) 0%, rgba(13, 10, 8, 0) 70%), #0d0a08; background: radial-gradient(700px 420px at 50% 42%, rgba(180, 128, 48, 0.14), rgba(13, 10, 8, 0) 70%), #0d0a08; }
-.theme-zombie .canvas-stage { background: -webkit-radial-gradient(50% 42%, 700px 420px, rgba(165, 38, 32, 0.18) 0%, rgba(13, 10, 8, 0) 70%), #0d0a08; background: radial-gradient(700px 420px at 50% 42%, rgba(165, 38, 32, 0.18), rgba(13, 10, 8, 0) 70%), #0d0a08; }
+.theme-human .canvas-stage { background: #0e0b08; border: 2px solid #5c4527; box-shadow: inset 0 0 0 2px #1c140d; }
+.theme-zombie .canvas-stage { background: #13090a; border: 2px solid #7d2624; box-shadow: inset 0 0 0 2px #260d0d; }
 .tree-svg { width: 100%; height: 100%; min-height: 540px; display: block; cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none; }
 .tree-svg.dragging { cursor: grabbing; }
 /* While left-click panning, nodes/labels must not intercept hover/click. */
@@ -195,15 +205,17 @@ main { max-width: 1760px; margin: 0 auto; padding: 12px 14px 28px; }
 }
 .inspector > * { margin-bottom: 10px; }
 
-/* ---------- floating forged-iron ribbons (solid translucent fill: CEF1-safe) ---------- */
-.canvas-top-bar, .canvas-legend, .canvas-controls, .tree-tooltip { background: rgba(20, 15, 11, 0.95); border: 1px solid #5c4527; }
+/* ---------- floating forged-iron ribbons (opaque fill, zero-blur bevel: CEF1-safe) ---------- */
+.canvas-top-bar, .canvas-legend, .canvas-controls, .tree-tooltip { background: #16110c; border: 1px solid #5c4527; box-shadow: inset 0 0 0 1px #1c140d; }
+.theme-zombie .canvas-top-bar, .theme-zombie .canvas-legend, .theme-zombie .canvas-controls, .theme-zombie .tree-tooltip { background: #1a0c0d; border: 1px solid #7d2624; box-shadow: inset 0 0 0 1px #260d0d; }
+.theme-zombie .tree-search, .theme-zombie .chip, .theme-zombie .sector-jump, .theme-zombie .ctrl-btn { background: #120708; border-color: #522322; }
 .canvas-top-bar {
   position: absolute; top: 10px; left: 10px; right: 10px; z-index: 5;
   display: -webkit-box; display: -webkit-flex; display: flex;
   -webkit-box-align: center; -webkit-align-items: center; align-items: center;
   -webkit-box-lines: multiple; gap: 10px; flex-wrap: wrap;
   padding: 8px 10px; border-radius: 2px;
-  box-shadow: inset 0 1px 0 rgba(255, 220, 150, 0.1), 0 4px 14px rgba(0, 0, 0, 0.6);
+  box-shadow: inset 0 0 0 1px #1c140d;
 }
 .search-box { position: relative; display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center; }
 .tree-search { width: 210px; padding: 6px 28px 6px 10px; font-size: 12.5px; color: #f0e6cc; background: #0e0b08; border: 1px solid #5c4527; border-radius: 2px; box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8); outline: none; transition: width 150ms ease, border-color 150ms ease, box-shadow 150ms ease; }
@@ -226,14 +238,15 @@ main { max-width: 1760px; margin: 0 auto; padding: 12px 14px 28px; }
   -webkit-box-lines: multiple; gap: 10px; flex-wrap: wrap;
   max-width: 46%; padding: 7px 11px; border-radius: 2px;
   font-size: 10.5px; color: #a69478;
-  box-shadow: inset 0 1px 0 rgba(255, 220, 150, 0.08), 0 4px 14px rgba(0, 0, 0, 0.6);
+  box-shadow: inset 0 0 0 1px #1c140d;
 }
 .lg-item { display: -webkit-inline-box; display: -webkit-inline-flex; display: inline-flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center; gap: 5px; white-space: nowrap; }
 .lg-shape { width: 14px; height: 14px; fill: #1a130d; stroke: #6b502c; stroke-width: 1.5; }
 .lg-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-.lg-dot.gold { background: #f2c96b; box-shadow: 0 0 5px rgba(242, 201, 107, 0.6); }
-.lg-dot.cyan { background: #e8b45a; box-shadow: 0 0 5px rgba(232, 180, 90, 0.6); }
-.lg-dot.venom { background: #9be64c; box-shadow: 0 0 5px rgba(155, 230, 76, 0.6); }
+.lg-dot.gold { background: #f2c96b; }
+.lg-dot.cyan { background: #e8b45a; }
+.lg-dot.venom { background: #9be64c; }
+.lg-dot.crimson { background: #e04a3f; }
 .lg-dot.red { background: #c0392b; }
 .lg-dot.slate { background: #4a3a26; }
 .lg-sep { width: 1px; height: 14px; background: #5c4527; }
@@ -243,13 +256,13 @@ main { max-width: 1760px; margin: 0 auto; padding: 12px 14px 28px; }
   -webkit-box-align: center; -webkit-align-items: center; align-items: center;
   gap: 6px;
   padding: 6px 8px; border-radius: 2px;
-  box-shadow: inset 0 1px 0 rgba(255, 220, 150, 0.08), 0 4px 14px rgba(0, 0, 0, 0.6);
+  box-shadow: inset 0 0 0 1px #1c140d;
 }
 .ctrl-btn { display: -webkit-inline-box; display: -webkit-inline-flex; display: inline-flex; -webkit-box-align: center; -webkit-box-pack: center; -webkit-align-items: center; -webkit-justify-content: center; align-items: center; justify-content: center; margin-right: 6px; min-width: 30px; height: 28px; padding: 0 8px; border-radius: 2px; color: #a69478; background: #0e0b08; border: 1px solid #5c4527; box-shadow: inset 0 1px 0 rgba(255, 220, 150, 0.12), inset 0 -1px 3px rgba(0, 0, 0, 0.6); font-size: 14px; transition: all 150ms ease; }
 .ctrl-btn:hover { color: #f2c96b; border-color: #d7aa54; }
 .ctrl-btn.zoom { width: 30px; padding: 0; font-size: 16px; font-weight: 700; }
 .ctrl-btn[data-zoom="reset"], .ctrl-btn.lbl-toggle { width: auto; padding: 0 10px; font-size: 11px; }
-.tree-tooltip { position: absolute; z-index: 8; padding: 8px 11px; border-radius: 2px; font-size: 12px; pointer-events: none; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.75); opacity: 0; transition: opacity 150ms ease; max-width: 310px; }
+.tree-tooltip { position: absolute; z-index: 8; padding: 8px 11px; border-radius: 2px; font-size: 12px; pointer-events: none; box-shadow: inset 0 0 0 1px #1c140d; opacity: 0; transition: opacity 150ms ease; max-width: 310px; }
 .tree-tooltip.show { opacity: 1; }
 .tree-tooltip .tt-head { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center; gap: 6px; margin-bottom: 4px; }
 .tree-tooltip .tt-title { color: #f0e6cc; font-family: Georgia, serif; font-size: 14px; font-weight: 700; }
@@ -260,77 +273,85 @@ main { max-width: 1760px; margin: 0 auto; padding: 12px 14px 28px; }
 .tree-tooltip .tt-hint { margin-top: 5px; font-size: 10.5px; color: #766650; border-top: 1px solid #3c2f1f; padding-top: 4px; }
 
 /* ---------- SVG tree (strokes only — no SVG filter primitives in CEF1) ---------- */
-.ring, .altar-band { fill: none; stroke: #231a12; stroke-width: 9; stroke-opacity: 0.45; }
-.theme-zombie .ring, .theme-zombie .altar-band { stroke: #2a1615; }
+.ring, .altar-band { fill: none; stroke: #0c0907; stroke-width: 9; }
+.theme-zombie .ring, .theme-zombie .altar-band { stroke: #120708; }
 .altar-ring { fill: none; stroke: #4a3722; stroke-width: 1.4; }
-.theme-zombie .altar-ring { stroke: #522522; }
+.theme-zombie .altar-ring { stroke: #6b2624; }
 .altar-ring-dashed { fill: none; stroke: #5c4527; stroke-width: 1.2; stroke-dasharray: 8 5; }
-.theme-zombie .altar-ring-dashed { stroke: #612c27; }
+.theme-zombie .altar-ring-dashed { stroke: #85312d; }
 .spoke, .altar-tick { stroke: #5c4527; stroke-width: 1.5; }
-.theme-zombie .spoke, .theme-zombie .altar-tick { stroke: #612c27; }
+.theme-zombie .spoke, .theme-zombie .altar-tick { stroke: #7d2c28; }
 .altar-dais { fill: #1a130d; stroke: #5c4527; stroke-width: 1.6; }
-.theme-zombie .altar-dais { fill: #1e1010; stroke: #612c27; }
-.sector-wedge { fill: rgba(26, 19, 13, 0.4); stroke: rgba(92, 69, 39, 0.28); }
-.theme-zombie .sector-wedge { fill: rgba(30, 16, 16, 0.42); stroke: rgba(97, 44, 39, 0.32); }
-.sector-label { fill: #6e5637; font-family: Georgia, serif; font-size: 21px; letter-spacing: 5px; text-anchor: middle; cursor: pointer; transition: fill 150ms ease; }
-.theme-zombie .sector-label { fill: #7a3b34; }
+.theme-zombie .altar-dais { fill: #1d0c0d; stroke: #7d2c28; }
+.altar-stud { fill: #6b502c; stroke: #3c2f1f; stroke-width: 1; }
+.theme-zombie .altar-stud { fill: #a33832; stroke: #4d1917; }
+.sector-wedge { fill: #1a130d; stroke: #5c4527; }
+.theme-zombie .sector-wedge { fill: #190b0c; stroke: #4d1b19; }
+.sector-label { fill: #6e5637; font-family: Georgia, serif; font-size: 21px; letter-spacing: 5px; text-anchor: middle; cursor: pointer; }
+.theme-zombie .sector-label { fill: #b84a42; }
+.theme-zombie .sector-label:hover { fill: #9be64c; }
 .sector-label:hover { fill: #f2c96b; }
 .sector-sub { fill: #4e3e2a; font-size: 10px; letter-spacing: 2px; text-anchor: middle; }
-.theme-zombie .sector-sub { fill: #5a2e2a; }
-.edge-groove { stroke: #080604; stroke-width: 7; stroke-linecap: round; fill: none; }
-.edge-rail { stroke: #3c2f1f; stroke-width: 4; stroke-linecap: round; fill: none; }
+.theme-zombie .sector-sub { fill: #7d3935; }
+.edge-groove { stroke: #070504; stroke-width: 7; fill: none; }
+.edge-rail { stroke: #3c2f1f; stroke-width: 4; fill: none; }
 .theme-zombie .edge-rail { stroke: #381d1b; }
-.edge-groove.dim, .edge-rail.dim { opacity: 0.14; }
-.edge { stroke: #56422a; stroke-width: 2; opacity: 0.5; stroke-linecap: round; }
+.edge { stroke: #56422a; stroke-width: 2; }
+.theme-zombie .edge { stroke: #5c2624; opacity: 1; }
 .edge.on { stroke: #ffe082; stroke-width: 2.5; opacity: 1; }
-.theme-zombie .edge.on { stroke: #ff7266; }
+.theme-zombie .edge.on { stroke: #ff6b60; }
 .edge-glow { stroke: #f0b443; stroke-opacity: 0.24; stroke-width: 9; stroke-linecap: round; fill: none; }
 .theme-zombie .edge-glow { stroke: #e04a3f; stroke-opacity: 0.26; }
-.edge.next { stroke: #d9a54c; stroke-width: 2; stroke-dasharray: 6 4; opacity: 0.9; }
+.edge.next { stroke: #d9a54c; stroke-width: 2; stroke-dasharray: 6 4; }
 .theme-zombie .edge.next { stroke: #9be64c; }
 .edge.path { stroke: #c788f5; stroke-width: 3; opacity: 1; }
-.edge.dim { opacity: 0.1; }
+.edge.dim { opacity: 0.15; }
 .node { cursor: pointer; }
 .halo { pointer-events: none; }
 .socket-well { fill: #070504; stroke: #2b2116; stroke-width: 1.2; }
-.node .outer-ring { fill: none; stroke: #2b2116; stroke-width: 1.2; transition: stroke 150ms ease, fill 150ms ease, stroke-opacity 150ms ease; }
+.theme-zombie .socket-well { fill: #090405; stroke: #3d1817; }
+.node .outer-ring { fill: none; stroke: #2b2116; stroke-width: 1.2; }
 .bezel-inner { fill: #14100b; stroke: #57432a; stroke-width: 1.1; }
+.theme-zombie .bezel-inner { fill: #180b0c; stroke: #6e2b28; }
 .node.allocated .bezel-inner { fill: #2e2010; stroke: #a87e32; }
 .theme-zombie .node.allocated .bezel-inner { fill: #2b1110; stroke: #8c2f28; }
 .node.allocatable .bezel-inner { fill: #18130c; stroke: #8a6a34; }
 .theme-zombie .node.allocatable .bezel-inner { fill: #12170d; stroke: #638f34; }
 .node.featlocked .bezel-inner { fill: #180d10; stroke: #6e2622; }
-.bevel-hi { fill: none; stroke: rgba(255, 236, 184, 0.32); stroke-width: 1.2; pointer-events: none; }
-.node .shape { fill: #0a0705; stroke: #3c2f1f; stroke-width: 2; transition: stroke 150ms ease, fill 150ms ease; }
-.node .glyph { pointer-events: none; transition: stroke 150ms ease, fill 150ms ease; }
+.bevel-hi { fill: none; stroke: #8a744a; stroke-width: 1.2; pointer-events: none; }
+.theme-zombie .bevel-hi { stroke: #9e4842; }
+.node .shape { fill: #0a0705; stroke: #3c2f1f; stroke-width: 2; }
+.node .glyph { pointer-events: none; }
 .node.allocated .shape { fill: #f2c96b; stroke: #ffe9ad; stroke-width: 2.5; }
-.theme-zombie .node.allocated .shape { fill: #b03026; stroke: #ff7266; }
-.node.allocated .outer-ring { stroke: #f2c96b; stroke-opacity: 0.45; fill: none; }
-.theme-zombie .node.allocated .outer-ring { stroke: #ff7266; }
+.theme-zombie .node.allocated .shape { fill: #d63830; stroke: #ff7266; }
+.node.allocated .outer-ring { stroke: #f2c96b; fill: none; }
+.theme-zombie .node.allocated .outer-ring { stroke: #ff6b60; }
 .node.allocated .glyph { stroke: #241a05; fill: #241a05; }
 .node.allocatable .shape { fill: #14100a; stroke: #e8b45a; stroke-width: 2.5; }
-.theme-zombie .node.allocatable .shape { stroke: #9be64c; }
-.node.allocatable .outer-ring { stroke: #e8b45a; stroke-opacity: 0.55; fill: none; }
+.theme-zombie .node.allocatable .shape { fill: #12170d; stroke: #9be64c; }
+.node.allocatable .outer-ring { stroke: #e8b45a; fill: none; }
 .theme-zombie .node.allocatable .outer-ring { stroke: #9be64c; }
 .node.allocatable .glyph { stroke: #e8b45a; fill: none; }
 .theme-zombie .node.allocatable .glyph { stroke: #9be64c; }
 .node.featlocked .shape { fill: #1c1016; stroke: #a52620; stroke-width: 2; stroke-dasharray: 4 2; }
-.node.featlocked .outer-ring { fill: none; stroke: #a52620; stroke-opacity: 0.4; stroke-dasharray: 4 3; }
+.node.featlocked .outer-ring { fill: none; stroke: #a52620; stroke-dasharray: 4 3; }
 .node.featlocked .glyph { stroke: #b04a48; fill: none; }
 .node.locked .shape { fill: #14100b; stroke: #3a2f22; stroke-width: 1.8; }
-.node.locked .outer-ring { fill: none; stroke: #3a2f22; stroke-opacity: 0.6; }
+.theme-zombie .node.locked .shape { fill: #1a0d0e; stroke: #522322; }
+.node.locked .outer-ring { fill: none; stroke: #3a2f22; }
+.theme-zombie .node.locked .outer-ring { stroke: #4a1f1e; }
 .node.locked .glyph { stroke: #5c4a33; fill: none; }
-.node.locked .emblem-grp { opacity: 0.48; }
-.node.featlocked .emblem-grp { opacity: 0.58; }
 .node.selected .shape { stroke: #fff3d0; stroke-width: 3; }
-.node.selected .outer-ring { stroke: #fff3d0; stroke-width: 2.5; stroke-opacity: 0.9; }
-.node.hovered .outer-ring { stroke: #f2c96b; stroke-width: 3; stroke-opacity: 1; }
+.node.selected .outer-ring { stroke: #fff3d0; stroke-width: 2.5; }
+.node.hovered .outer-ring { stroke: #f2c96b; stroke-width: 3; }
 .theme-zombie .node.hovered .outer-ring { stroke: #ff7266; }
 .node.path-step .shape { stroke: #c788f5; stroke-width: 2.8; }
-.node.path-step .outer-ring { stroke: #c788f5; stroke-width: 3.5; stroke-opacity: 0.85; }
+.node.path-step .outer-ring { stroke: #c788f5; stroke-width: 3.5; }
 .node.dim { opacity: 0.2; }
 .node-label-bg { fill: #110c08; stroke: #6b5230; }
+.theme-zombie .node-label-bg { fill: #1a0b0c; stroke: #8a312c; }
 .node-label-text { fill: #f2deb2; font-family: Georgia, serif; font-size: 11px; text-anchor: middle; pointer-events: none; }
+.theme-zombie .node-label-text { fill: #f2d0cc; }
 
 /* ---------- inspector : dark-iron / leather item plaque ---------- */
 .card { background: #16110c; border: 1px solid #5c4527; border-radius: 2px; padding: 12px 14px; box-shadow: inset 0 0 0 1px #1c140d, 0 4px 14px rgba(0, 0, 0, 0.5); }
@@ -380,6 +401,14 @@ main { max-width: 1760px; margin: 0 auto; padding: 12px 14px 28px; }
 .bonus-chip.pos { color: #9fbf7f; border-color: rgba(127, 180, 90, 0.35); }
 .bonus-chip.neg { color: #ff9a6a; border-color: rgba(255, 122, 90, 0.35); }
 .ks-item { display: block; margin-top: 6px; padding: 6px 9px; border-radius: 2px; font-size: 12px; color: #f2c96b; background: rgba(242, 201, 107, 0.06); border: 1px solid rgba(138, 106, 52, 0.6); }
+
+/* ---------- zombie theme: blood-iron inspector & buttons ---------- */
+.theme-zombie .insp-card, .theme-zombie .bonuses-card { background-color: #140809; background: -webkit-linear-gradient(top, #261012, #140809); background: linear-gradient(180deg, #261012, #140809); border: 2px solid #8f2e2b; box-shadow: inset 0 0 0 1px #240c0d; }
+.theme-zombie .bonuses-card h4, .theme-zombie .insp-card h3 { color: #ff7266; }
+.theme-zombie .insp-icon { background: #120708; border-color: #7d2624; }
+.theme-zombie .req-item, .theme-zombie .bonus-chip, .theme-zombie .badge, .theme-zombie .sector-pill { background: #120708; border-color: #522322; }
+.theme-zombie .btn-primary { background-color: #8f1f1a; background: -webkit-linear-gradient(top, #d63830, #8f1f1a); background: linear-gradient(180deg, #d63830, #8f1f1a); border-color: #ff7266; color: #fff2ef; }
+.theme-zombie .btn-secondary { background: #261012; border-color: #7d2624; color: #f2d0cc; }
 
 /* ---------- feats & career : carved stone plaques ---------- */
 .tiles { margin-bottom: 14px; font-size: 0; }
