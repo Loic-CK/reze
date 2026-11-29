@@ -2365,6 +2365,17 @@ function runStandaloneSuite() {
           `boss entity not MOVETYPE_NONE (valid=${ent && ent.valid}, moveType=${ent && ent.moveType})`
         );
 
+        const spawnOrigin = { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z };
+
+        // Regression (wall-spawn/leash-warp): a hold command that OMITS
+        // leashCenter must NOT warp the boss toward {0,0,0}.
+        reze.bossMotor.setCommand(boss.entId, { mode: "hold", animLocked: true });
+        const leashDrift = Math.hypot(ent.origin.x - spawnOrigin.x, ent.origin.y - spawnOrigin.y);
+        assert(
+          leashDrift < 32,
+          `omitting leashCenter warped boss ${Math.round(leashDrift)}u from spawn origin (leash default {0,0,0})`
+        );
+
         // Independent boss AI starts in spawn_intro, phase 1
         const ai0 = bosses.getBossAiState(boss.entId);
         assert(
@@ -2425,7 +2436,37 @@ function runStandaloneSuite() {
         assert(reze.bossMotor.getState(boss.entId) === null, "bossMotor.getState not null after despawn");
         assert(bosses.getBossAiState(boss.entId) === null, "getBossAiState not null after despawn");
 
-        return `ent=${boss.entId} preset=gargantua hp=1000->550(p2)->300(p3,enraged) motor=active->null ai=spawn_intro/p1->null trace=ok`;
+        // Regression (arena-center resolution): second spawn inside a 4-wall
+        // box centered on the human bot (±160u ring, floorZ = hb.z - 36) — the
+        // boss must end up centered inside the arena wall ring, not stuck at
+        // a wall edge nor warped toward {0,0,0}.
+        const acx = hb.origin.x;
+        const acy = hb.origin.y;
+        const wallFloorZ = hb.origin.z - 36;
+        const ring = 160;
+        const wallStructures = [
+          { kind: "wall", pointA: { x: acx - ring, y: acy - ring, z: wallFloorZ }, pointB: { x: acx + ring, y: acy - ring, z: wallFloorZ }, floorZ: wallFloorZ },
+          { kind: "wall", pointA: { x: acx + ring, y: acy - ring, z: wallFloorZ }, pointB: { x: acx + ring, y: acy + ring, z: wallFloorZ }, floorZ: wallFloorZ },
+          { kind: "wall", pointA: { x: acx + ring, y: acy + ring, z: wallFloorZ }, pointB: { x: acx - ring, y: acy + ring, z: wallFloorZ }, floorZ: wallFloorZ },
+          { kind: "wall", pointA: { x: acx - ring, y: acy + ring, z: wallFloorZ }, pointB: { x: acx - ring, y: acy - ring, z: wallFloorZ }, floorZ: wallFloorZ },
+        ];
+        const boss2 = bosses.spawnBoss({
+          preset: "gargantua",
+          baseHp: 1000,
+          hpPerHuman: 0,
+          origin: { x: hb.origin.x + 24, y: hb.origin.y + 12, z: hb.origin.z },
+          floorZ: wallFloorZ,
+          arenaRadius: 320,
+          structures: wallStructures,
+        });
+        assert(boss2 && boss2.entId > 0, "wall-ring spawnBoss returned null/invalid boss");
+        const centerDist = Math.hypot(boss2.origin.x - hb.origin.x, boss2.origin.y - hb.origin.y);
+        assert(
+          centerDist <= 48,
+          `boss not centered inside arena wall ring (dist=${Math.round(centerDist)}u from hb.origin > 48u)`
+        );
+
+        return `ent=${boss.entId} preset=gargantua hp=1000->550(p2)->300(p3,enraged) motor=active->null ai=spawn_intro/p1->null trace=ok leashNowarp=${Math.round(leashDrift)}u arenaCenterDist=${Math.round(centerDist)}u`;
       } finally {
         bosses.despawnAllBosses();
       }

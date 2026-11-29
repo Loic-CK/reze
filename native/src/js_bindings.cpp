@@ -2419,9 +2419,14 @@ JSValue BossMotor_setCommand(JSContext* ctx, JSValueConst /*tv*/, int argc, JSVa
         cmd.desiredSpeed = static_cast<float>(GetPropDouble(ctx, o, "desiredSpeed", cmd.desiredSpeed));
         cmd.maxTurnRateDeg = static_cast<float>(GetPropDouble(ctx, o, "maxTurnRateDeg", cmd.maxTurnRateDeg));
         v = JS_GetPropertyStr(ctx, o, "leashCenter");
-        ReadVec3Object(ctx, v, cmd.leashCenter);
+        const bool hasLeashCenter = JS_IsObject(v);
+        if (hasLeashCenter) {
+            ReadVec3Object(ctx, v, cmd.leashCenter);
+        }
         JS_FreeValue(ctx, v);
-        cmd.leashRadius = static_cast<float>(GetPropDouble(ctx, o, "leashRadius", cmd.leashRadius));
+        cmd.leashRadius = hasLeashCenter
+            ? static_cast<float>(GetPropDouble(ctx, o, "leashRadius", cmd.leashRadius))
+            : 0.0f;
         cmd.animLocked = GetPropBool(ctx, o, "animLocked", cmd.animLocked);
         cmd.allowDrop = GetPropBool(ctx, o, "allowDrop", cmd.allowDrop);
         cmd.preferRun = GetPropBool(ctx, o, "preferRun", cmd.preferRun);

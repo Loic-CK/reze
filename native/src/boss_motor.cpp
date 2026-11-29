@@ -344,21 +344,31 @@ void ProcessBoss(Boss& b, double gameTime, float dt) {
         velXY = {st.velocity.x, st.velocity.y, 0.0f}; // wall-slide may have rewritten it
     }
 
-    // --- Leash clamp ---
-    if (cmd.leashRadius > 0.0f) {
+    // --- Leash clamp (Move/Dash only — never warp an Idle or Hold boss) ---
+    if ((cmd.mode == MoveMode::Move || cmd.mode == MoveMode::Dash) && cmd.leashRadius > 0.0f) {
         const float dx = newOrigin.x - cmd.leashCenter.x;
         const float dy = newOrigin.y - cmd.leashCenter.y;
         const float d = std::sqrt(dx * dx + dy * dy);
         if (d > cmd.leashRadius && d > 1e-3f) {
-            const float s = cmd.leashRadius / d;
-            newOrigin.x = cmd.leashCenter.x + dx * s;
-            newOrigin.y = cmd.leashCenter.y + dy * s;
-            // remove the outward velocity component
+            // remove the outward radial velocity component
             const Vec3 out{dx / d, dy / d, 0.0f};
             const float outV = velXY.x * out.x + velXY.y * out.y;
             if (outV > 0.0f) {
                 velXY.x -= out.x * outV;
                 velXY.y -= out.y * outV;
+            }
+            if (d <= cmd.leashRadius + 48.0f) {
+                // near the boundary: gently clamp onto the leash circle
+                const float s = cmd.leashRadius / d;
+                newOrigin.x = cmd.leashCenter.x + dx * s;
+                newOrigin.y = cmd.leashCenter.y + dy * s;
+            } else {
+                // far outside: NEVER teleport across the map — nudge inward by
+                // at most maxPull per tick
+                const float maxPull = std::max(120.0f, cmd.desiredSpeed) * dt;
+                const float pull = std::min(d - cmd.leashRadius, maxPull);
+                newOrigin.x -= out.x * pull;
+                newOrigin.y -= out.y * pull;
             }
         }
     }
@@ -510,6 +520,10 @@ bool Register(int entId, const BossMotorConfig& config) {
     b.cfg = config;
     b.state.active = true;
     b.state.origin = engine::GetEntityOrigin(entId);
+    // Leash disabled by default: center on the spawn origin, radius 0, so a
+    // boss can never be clamped toward world (0,0,0).
+    b.cmd.leashCenter = b.state.origin;
+    b.cmd.leashRadius = 0.0f;
     const float yaw = engine::GetEntityAngles(entId).y;
     b.state.yaw = yaw;
     const float r = yaw * kDeg2Rad;

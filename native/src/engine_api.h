@@ -744,7 +744,7 @@ struct BossMotorCommand {
     float desiredSpeed = 175.0f;
     float maxTurnRateDeg = 260.0f;
     Vec3 leashCenter{};
-    float leashRadius = 420.0f;
+    float leashRadius = 0.0f; // disabled unless a leashCenter is explicitly provided
     bool animLocked = false;
     bool allowDrop = false;
     bool preferRun = false;

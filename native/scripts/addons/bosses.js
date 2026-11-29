@@ -53,6 +53,15 @@ const SPR_SHOCKWAVE = "sprites/shockwave.spr"; // stock CS 1.6 sprite (valve/cst
 const SPR_LASERBEAM = "sprites/laserbeam.spr"; // stock CS 1.6 sprite (valve/cstrike GCF)
 const SND_FALLBACK = "buttons/blip1.wav"; // stock fallback when a monster sound is absent
 
+// Stock HL1 Xen portal assets (valve GCF) for the boss spawn-intro rift FX
+const SPR_XEN_PORTAL = "sprites/exit1.spr";
+const SPR_XEN_FLARE = "sprites/b-tele1.spr";
+const SPR_XEN_BEAM = "sprites/xenobeam.spr";
+const SPR_LGTNING = "sprites/lgtning.spr";
+const SND_XEN_OPEN = "ambience/port_suckin1.wav";
+const SND_XEN_CHARGE = "debris/beamstart7.wav";
+const SND_XEN_ARRIVE = "debris/beamstart15.wav";
+
 export const PRESETS = {
   gargantua: {
     name: "Gargantua",
@@ -149,6 +158,10 @@ const HP_BAR_WIDTH = 10;
 let initialized = false;
 let sprShockwave = 0;
 let sprLaserbeam = 0;
+let sprXenPortal = 0;
+let sprXenFlare = 0;
+let sprXenBeam = 0;
+let sprLgtning = 0;
 const presetSounds = {}; // presetKey -> { spawn, attack, die } (fileExists-resolved)
 
 const activeBosses = new Map(); // entId -> boss state
@@ -297,6 +310,14 @@ function precacheAssets() {
   // Stock sprites/models live in the GCFs, not on disk — precache unconditionally
   sprShockwave = reze.server.precacheModel(SPR_SHOCKWAVE);
   sprLaserbeam = reze.server.precacheModel(SPR_LASERBEAM);
+  sprXenPortal = reze.server.precacheModel(SPR_XEN_PORTAL);
+  sprXenFlare = reze.server.precacheModel(SPR_XEN_FLARE);
+  sprXenBeam = reze.server.precacheModel(SPR_XEN_BEAM);
+  sprLgtning = reze.server.precacheModel(SPR_LGTNING);
+  // Stock HL1 valve/sound GCF assets — precache unconditionally like stock sprites
+  reze.server.precacheSound(SND_XEN_OPEN);
+  reze.server.precacheSound(SND_XEN_CHARGE);
+  reze.server.precacheSound(SND_XEN_ARRIVE);
   for (const key of PRESET_KEYS) {
     const p = PRESETS[key];
     reze.server.precacheModel(p.model);
@@ -858,6 +879,120 @@ export function isAnyBossActive() {
 }
 
 /**
+ * Resolves the arena center and a safe, unblocked spawn point for a boss.
+ *
+ * 1. Starts at the zone origin (x, y). When the zone defines >= 3 "wall"
+ *    structures whose segment midpoint lies within `arenaRadius * 1.4` of the
+ *    origin (far-away structures such as zombie cages are excluded), the
+ *    center snaps to the bounding-box middle of those walls when that middle
+ *    is within `arenaRadius * 0.5` of the origin.
+ * 2. Probes candidate points with a downward traceLine for the floor, then
+ *    checks chest-height clearance (point hull + 4 cardinal rays out by the
+ *    boss body radius). The first unblocked candidate wins; otherwise an
+ *    expanding spiral (radii 40..160, 8 angles, capped at `arenaRadius * 0.75`
+ *    from the center) is searched. If everything is blocked, the center itself
+ *    is returned as a last-resort fallback.
+ *
+ * Returns `{ x, y, floorZ, spawnPos }`.
+ */
+function resolveArenaCenterAndSafeSpawn(origin, floorZ, preset, arenaRadius, structures, ignoreEntId) {
+  let cx = origin.x;
+  let cy = origin.y;
+
+  // Snap to the arena-wall bounding-box center when enough nearby walls exist
+  if (Array.isArray(structures)) {
+    const walls = [];
+    for (const s of structures) {
+      if (!s || (s.kind !== "wall" && s.type !== "wall")) continue;
+      const a = toVec3(s.pointA);
+      const b = toVec3(s.pointB);
+      if (!a || !b) continue;
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      if (Math.hypot(mx - origin.x, my - origin.y) <= arenaRadius * 1.4) {
+        walls.push({ a, b });
+      }
+    }
+    if (walls.length >= 3) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const w of walls) {
+        for (const p of [w.a, w.b]) {
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
+        }
+      }
+      const wx = (minX + maxX) / 2;
+      const wy = (minY + maxY) / 2;
+      if (Math.hypot(wx - origin.x, wy - origin.y) <= arenaRadius * 0.5) {
+        cx = wx;
+        cy = wy;
+      }
+    }
+  }
+
+  const bodyR = Math.max(24, Math.round(Math.max(Math.abs(preset.mins.x), Math.abs(preset.maxs.x)) * 0.9));
+  const hasTraceHull = typeof reze.entities.traceHull === "function";
+
+  // Returns { x, y, floorZ, spawnPos } when the spot has floor + clearance
+  const probeCandidate = (x, y, baseZ) => {
+    const trF = reze.entities.traceLine({ x, y, z: baseZ + 64 }, { x, y, z: baseZ - 512 }, ignoreEntId, true);
+    if (!trF || trF.allSolid || trF.fraction >= 1.0) return null;
+    const fz = trF.endPos.z;
+    const cz = fz + 44; // chest height
+
+    // Point hull at chest height must not start inside solid geometry
+    if (hasTraceHull) {
+      const trH = reze.entities.traceHull({ x, y, z: cz }, { x, y, z: cz }, 1, ignoreEntId, true);
+      if (trH && (trH.startSolid || trH.allSolid)) return null;
+    }
+
+    // 4 cardinal rays out by bodyR: any solid hit blocks the candidate
+    const dirs = [
+      { x: bodyR, y: 0 },
+      { x: -bodyR, y: 0 },
+      { x: 0, y: bodyR },
+      { x: 0, y: -bodyR },
+    ];
+    for (const d of dirs) {
+      const ex = x + d.x;
+      const ey = y + d.y;
+      const trL = reze.entities.traceLine({ x, y, z: cz }, { x: ex, y: ey, z: cz }, ignoreEntId, true);
+      if (trL && ((trL.fraction < 1.0 && !trL.allSolid) || trL.startSolid)) return null;
+      if (hasTraceHull) {
+        const trH = reze.entities.traceHull({ x, y, z: cz }, { x: ex, y: ey, z: cz }, 1, ignoreEntId, true);
+        if (trH && ((trH.fraction < 1.0 && !trH.allSolid) || trH.startSolid)) return null;
+      }
+    }
+
+    return { x, y, floorZ: fz, spawnPos: { x, y, z: fz + preset.hoverZ + 4 } };
+  };
+
+  const direct = probeCandidate(cx, cy, floorZ);
+  if (direct) return direct;
+
+  // Expanding spiral around the arena center, capped inside the arena
+  const radii = [40, 80, 120, 160];
+  for (const r of radii) {
+    for (let i = 0; i < 8; i++) {
+      const ang = (i * 45 * Math.PI) / 180;
+      const px = cx + Math.cos(ang) * r;
+      const py = cy + Math.sin(ang) * r;
+      if (Math.hypot(px - cx, py - cy) > arenaRadius * 0.75) continue;
+      const cand = probeCandidate(px, py, floorZ);
+      if (cand) return cand;
+    }
+  }
+
+  // Last resort: spawn at the center even if blocked
+  return { x: cx, y: cy, floorZ, spawnPos: { x: cx, y: cy, z: floorZ + preset.hoverZ + 4 } };
+}
+
+/**
  * Spawns a live boss from a zone record or an options object.
  * `optsOrZone` may be a normalized boss zone (uses its id/origin/floorZ/
  * arenaRadius/preset/baseHp/hpPerHuman/moveSpeed) or a plain options object
@@ -969,31 +1104,39 @@ export function spawnBoss(optsOrZone) {
   };
   activeBosses.set(ent.id, boss);
   objectives.activateBossObjectives(boss);
-  bossAi.initBossAiState(boss, reze.server.gameTime);
 
-  // Spawn FX: shockwave cylinder + dlight + roar + DHUD announcement. Runs
-  // deferred (setTimeout 0) so spawnBoss returns the live boss synchronously;
-  // skipped if the boss is no longer active by the time the timer fires.
+  // Safe spawn resolution runs AFTER objectives activation so temporary solid
+  // arena walls/floors already exist when probing for an unblocked spot.
+  const safe = resolveArenaCenterAndSafeSpawn(origin, floorZ, preset, arenaRadius, structures, ent.id);
+  ent.origin = safe.spawnPos;
+  boss.origin = { x: safe.x, y: safe.y, z: safe.floorZ + 8 };
+  boss.floorZ = safe.floorZ;
+
+  // Xen rift assets handed to the Layer 2 AI, which orchestrates the full
+  // spawn-intro emergence FX + sound sequence during SPAWN_INTRO
+  const xenFx = {
+    sprShockwave,
+    sprXenPortal,
+    sprXenFlare,
+    sprXenBeam,
+    sprLgtning,
+    sounds: { open: SND_XEN_OPEN, charge: SND_XEN_CHARGE, arrive: SND_XEN_ARRIVE },
+  };
+  boss.xenFx = xenFx;
+  bossAi.initBossAiState(boss, reze.server.gameTime, xenFx);
+
+  // Spawn announcement (DHUD + chat + console log). Runs deferred
+  // (setTimeout 0) so spawnBoss returns the live boss synchronously; skipped
+  // if the boss is no longer active by the time the timer fires. The Xen rift
+  // emergence FX + sounds at t=0 are owned by boss_ai.js during SPAWN_INTRO.
   boss.fxTimerId = reze.setTimeout(() => {
     boss.fxTimerId = 0;
     if (boss.state !== "active") return;
-    if (sprShockwave > 0) {
-      reze.fx.beamCylinder(spawnPos, Math.max(56, Math.min(arenaRadius * 0.3, 220)), sprShockwave, {
-        lifeTenths: 12,
-        width: 16,
-        noise: 4,
-        color: preset.color,
-        brightness: 240,
-        speed: 12,
-      });
-    }
-    reze.fx.dlight(spawnPos, 36, preset.color, 16, 24);
-    reze.sound.emitAt(spawnPos, (presetSounds[presetKey] || {}).spawn || SND_FALLBACK, 1.0, 1.2, 0, 100);
-    broadcastDhud(`BOSS: ${preset.name} (${fmtInt(maxHp)} HP)!`, preset.color, 3.0);
+    broadcastDhud(`A XEN RIFT OPENS — ${preset.name} (${fmtInt(maxHp)} HP)!`, preset.color, 3.0);
     reze.hud.chat(0, `^4[ReZE]^1 ^3BOSS^1: ^4${preset.name}^1 has entered the arena (${fmtInt(maxHp)} HP)!`);
     reze.server.print(
       `[ReZE Bosses] Spawned ${preset.name} ent=${ent.id} hp=${maxHp} arena=${Math.round(arenaRadius)} ` +
-        `@(${Math.round(spawnPos.x)}, ${Math.round(spawnPos.y)}, ${Math.round(spawnPos.z)})${testMode ? " [TEST]" : ""}`
+        `@(${Math.round(boss.origin.x)}, ${Math.round(boss.origin.y)}, ${Math.round(boss.origin.z)})${testMode ? " [TEST]" : ""}`
     );
   }, 0);
   return boss;
@@ -1310,6 +1453,7 @@ function tickBoss(boss, now) {
     sounds: presetSounds[boss.presetKey] || {},
     sprShockwave,
     fallbackSound: SND_FALLBACK,
+    xenFx: boss.xenFx,
   });
 }
 

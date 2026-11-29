@@ -161,7 +161,7 @@ function numOr(v, fallback) {
  * unavailable). Also pushes nearby players away from the spawn point.
  * Does NOT mutate `boss.state` — that stays owned by `bosses.js`.
  */
-export function initBossAiState(boss, now = reze.server.gameTime) {
+export function initBossAiState(boss, now = reze.server.gameTime, xenFx = null) {
   if (!boss || !Number.isFinite(boss.entId)) return null;
   const arch = getArch(boss);
   const preset = boss.preset || {};
@@ -175,7 +175,10 @@ export function initBossAiState(boss, now = reze.server.gameTime) {
   const aiState = {
     state: AI_STATES.SPAWN_INTRO,
     phase: 1, // 1: >60% HP, 2: <=60% HP (+10% speed), 3: <=35% HP enraged
-    introEndAt: now + (boss.testMode ? 0.4 : Number(cfg.get("bosses.spawn_intro_sec", 1.5)) || 1.5),
+    introStartAt: now,
+    introBurstDone: false,
+    xenFx: xenFx || null,
+    introEndAt: now + (boss.testMode ? 0.4 : Number(cfg.get("bosses.spawn_intro_sec", 2.2)) || 2.2),
     targetId: 0,
     targetLockedUntil: 0,
     threatByPlayer: new Map(), // playerId -> threat
@@ -215,9 +218,53 @@ export function initBossAiState(boss, now = reze.server.gameTime) {
       seqRun: preset.seq.run,
       separationEnabled: true,
     });
+    if (typeof reze.bossMotor.setCommand === "function") {
+      // True arena leash from tick 0
+      reze.bossMotor.setCommand(boss.entId, {
+        mode: "hold",
+        desiredSpeed: 0,
+        leashCenter: boss.origin,
+        leashRadius: boss.arenaRadius,
+        animLocked: true,
+      });
+    }
     if (typeof reze.bossMotor.pushNearby === "function") {
       // Gently push anyone near the spawn point outward immediately
       reze.bossMotor.pushNearby(boss.entId, bodyRadius + 64, 260);
+    }
+  }
+
+  if (!boss.testMode) {
+    const ent = reze.entities.byId(boss.entId);
+    if (ent && ent.valid && typeof ent.setRendering === "function") {
+      // Emerald Xen hologram materialization (kRenderFxHologram + kRenderTransAdd)
+      ent.setRendering(16, { r: 70, g: 255, b: 140 }, 5, 35);
+    }
+    if (ent && ent.valid && typeof ent.setAnim === "function") {
+      ent.setAnim(preset.seq.enrage ?? preset.seq.idle, 0.75, true);
+    }
+    if (ent && ent.valid) {
+      // Opening Xen rift sounds + shockwave
+      if (xenFx?.sounds?.open) reze.sound.emitAt(ent.origin, xenFx.sounds.open, 1.0, 0.8, 0, 100);
+      if (xenFx?.sounds?.charge) reze.sound.emitAt(ent.origin, xenFx.sounds.charge, 0.9, 0.85, 0, 100);
+      if (xenFx?.sprShockwave > 0) {
+        reze.fx.beamCylinder({ x: ent.origin.x, y: ent.origin.y, z: boss.floorZ + 8 }, 110, xenFx.sprShockwave, {
+          lifeTenths: 14,
+          width: 16,
+          noise: 6,
+          color: { r: 70, g: 255, b: 140 },
+          brightness: 245,
+          speed: 12,
+        });
+      }
+      for (const p of reze.players.alive()) {
+        if (!p || !p.connected || !p.alive || p.bot || p.hltv) continue;
+        if (reze.vec.distance(ent.origin, p.origin) > 750) continue;
+        p.screenFade({ duration: 0.35, hold: 0.05, flags: 0, r: 60, g: 255, b: 130, alpha: 50 });
+        if (typeof p.screenShake === "function") {
+          p.screenShake({ amplitude: 4, duration: 0.45, frequency: 35 });
+        }
+      }
     }
   }
 
@@ -290,7 +337,12 @@ export function onBossDamagedAi(boss, attackerId, damage, now = reze.server.game
       const seq = boss.preset.seq.flinch ?? boss.preset.seq.idle;
       ent.setAnim(seq, 1.2, true);
     }
-    reze.bossMotor?.setCommand?.(boss.entId, { mode: "hold", animLocked: true });
+    reze.bossMotor?.setCommand?.(boss.entId, {
+      mode: "hold",
+      animLocked: true,
+      leashCenter: boss.origin,
+      leashRadius: boss.arenaRadius,
+    });
   }
 }
 
@@ -299,7 +351,13 @@ export function onBossDyingAi(boss) {
   if (!boss) return;
   const ai = aiStates.get(boss.entId);
   if (ai) ai.state = AI_STATES.DYING;
-  reze.bossMotor?.setCommand?.(boss.entId, { mode: "hold", animLocked: true, desiredSpeed: 0 });
+  reze.bossMotor?.setCommand?.(boss.entId, {
+    mode: "hold",
+    animLocked: true,
+    desiredSpeed: 0,
+    leashCenter: boss.origin,
+    leashRadius: boss.arenaRadius,
+  });
   const ent = reze.entities.byId(boss.entId);
   if (ent && ent.valid && typeof ent.setAnim === "function") {
     ent.setAnim(boss.preset.seq.die, 1.0, true);
@@ -657,11 +715,17 @@ export function tickBossAi(boss, now, ctx) {
   // ---- FSM ----
 
   if (ai.state === AI_STATES.DYING) {
-    setCmd({ mode: "hold", animLocked: true, desiredSpeed: 0 });
+    setCmd({ mode: "hold", animLocked: true, desiredSpeed: 0, leashCenter: boss.origin, leashRadius: boss.arenaRadius });
     return;
   }
 
   if (ai.state === AI_STATES.SPAWN_INTRO) {
+    // Xen World Portal emergence: hold in place while the emerald hologram
+    // ramps up behind a portal beam + crackling tendrils, then burst into a
+    // solid materialization at ~72% progress.
+    const fx = c.xenFx || ai.xenFx || {};
+    const introDur = Math.max(0.1, ai.introEndAt - ai.introStartAt);
+    const progress = Math.max(0, Math.min(1, (now - ai.introStartAt) / introDur));
     if (now < ai.introEndAt) {
       setCmd({
         mode: "hold",
@@ -672,17 +736,120 @@ export function tickBossAi(boss, now, ctx) {
         leashCenter: boss.origin,
         leashRadius: boss.arenaRadius,
       });
+      if (!boss.testMode) {
+        if (progress < 0.72) {
+          // Ramp the hologram opacity up as the portal charges
+          if (!boss.enraged && typeof ent.setRendering === "function") {
+            ent.setRendering(16, { r: 70, g: 255, b: 140 }, 5, Math.min(235, Math.round(35 + progress * 270)));
+          }
+          const portalPos = { x: ent.origin.x, y: ent.origin.y, z: boss.floorZ + preset.hoverZ + 56 };
+          if (fx.sprXenPortal > 0) {
+            reze.fx.tempSprite(portalPos, fx.sprXenPortal, Math.round(8 + progress * 8), 235);
+          }
+          if (fx.sprXenBeam > 0) {
+            reze.fx.beamPoints(
+              { x: ent.origin.x, y: ent.origin.y, z: boss.floorZ + 280 },
+              { x: ent.origin.x, y: ent.origin.y, z: boss.floorZ + 4 },
+              fx.sprXenBeam,
+              3,
+              28,
+              { r: 70, g: 255, b: 135 },
+              245,
+              24,
+              20
+            );
+          }
+          if (fx.sprLgtning > 0) {
+            // 3 crackling tendrils from the portal to random ground points around the boss
+            for (let i = 0; i < 3; i++) {
+              const ang = Math.random() * Math.PI * 2;
+              const rad = 75 + Math.random() * 60;
+              reze.fx.beamPoints(
+                portalPos,
+                { x: ent.origin.x + Math.cos(ang) * rad, y: ent.origin.y + Math.sin(ang) * rad, z: boss.floorZ + 8 },
+                fx.sprLgtning,
+                3,
+                7,
+                { r: 100, g: 255, b: 170 },
+                240,
+                22,
+                20
+              );
+            }
+          }
+          reze.fx.dlight(portalPos, Math.round(28 + progress * 24), { r: 60, g: 255, b: 135 }, 4, 24);
+        } else if (!ai.introBurstDone) {
+          // Arrival burst: materialize solid, roar, double shockwave, flare + sparks
+          ai.introBurstDone = true;
+          if (!boss.enraged && typeof ent.setRendering === "function") {
+            ent.setRendering(0, { r: 255, g: 255, b: 255 }, 0, 255);
+          }
+          if (typeof ent.setAnim === "function") {
+            ent.setAnim(preset.seq.enrage ?? preset.seq.stomp ?? preset.seq.attack, 1.15, true);
+          }
+          const shockSpr = fx.sprShockwave || c.sprShockwave;
+          if (shockSpr > 0) {
+            const burstPos = { x: ent.origin.x, y: ent.origin.y, z: boss.floorZ + 8 };
+            reze.fx.beamCylinder(burstPos, 180, shockSpr, {
+              lifeTenths: 14,
+              width: 18,
+              noise: 6,
+              color: { r: 70, g: 255, b: 140 },
+              brightness: 245,
+              speed: 12,
+            });
+            reze.fx.beamCylinder(burstPos, 105, shockSpr, {
+              lifeTenths: 12,
+              width: 14,
+              noise: 4,
+              color: preset.color,
+              brightness: 240,
+              speed: 14,
+            });
+          }
+          if (fx.sprXenFlare > 0) {
+            reze.fx.tempSprite({ x: ent.origin.x, y: ent.origin.y, z: boss.floorZ + preset.hoverZ + 48 }, fx.sprXenFlare, 14, 250);
+          }
+          for (let i = 0; i < 6; i++) {
+            const ang = Math.random() * Math.PI * 2;
+            const rad = 16 + Math.random() * 48;
+            reze.fx.sparks({
+              x: ent.origin.x + Math.cos(ang) * rad,
+              y: ent.origin.y + Math.sin(ang) * rad,
+              z: boss.floorZ + 8 + Math.random() * 48,
+            });
+          }
+          reze.fx.dlight(ent.origin, 52, { r: 80, g: 255, b: 150 }, 16, 26);
+          if (fx.sounds?.arrive) reze.sound.emitAt(ent.origin, fx.sounds.arrive, 1.0, 0.85, 0, 100);
+          reze.sound.emitAt(ent.origin, ctxSound(c, boss, "spawn"), 1.0, 1.1, 0, 100);
+          for (const p of reze.players.alive()) {
+            if (!p || !p.connected || !p.alive || p.bot || p.hltv) continue;
+            if (!core.isHuman(p.id)) continue;
+            if (reze.vec.distance(ent.origin, p.origin) > 750) continue;
+            if (typeof p.screenShake === "function") {
+              p.screenShake({ amplitude: 9, duration: 0.55, frequency: 45 });
+            }
+          }
+          const bodyRadius = Math.max(24, Math.round(Math.max(Math.abs(preset.mins.x), Math.abs(preset.maxs.x)) * 0.9));
+          reze.bossMotor?.pushNearby?.(boss.entId, bodyRadius + 72, 280);
+        }
+      }
       return;
+    }
+    // Intro finished — safety restore in case the burst never fired
+    if (!boss.enraged && !ai.introBurstDone && typeof ent.setRendering === "function") {
+      ent.setRendering(0, { r: 255, g: 255, b: 255 }, 0, 255);
+      ai.introBurstDone = true;
     }
     ai.state = AI_STATES.ENGAGE;
   }
 
   if (ai.state === AI_STATES.STAGGER) {
     if (now < ai.staggerUntil) {
-      setCmd({ mode: "hold", animLocked: true, desiredSpeed: 0 });
+      setCmd({ mode: "hold", animLocked: true, desiredSpeed: 0, leashCenter: boss.origin, leashRadius: boss.arenaRadius });
       return;
     }
-    setCmd({ mode: "hold", animLocked: false, desiredSpeed: 0 }); // clear anim lock
+    setCmd({ mode: "hold", animLocked: false, desiredSpeed: 0, leashCenter: boss.origin, leashRadius: boss.arenaRadius }); // clear anim lock
     ai.state = AI_STATES.ENGAGE;
   }
 
