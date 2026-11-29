@@ -67,6 +67,7 @@ void OnBridgePlayerPutInServer(int id);
 void OnBridgePlayerDisconnect(int id);
 void OnBridgeTick10Hz(double gameTime);
 bool HandlePlayerMenuChoice(int id, int slot);
+bool IsUseVtableHooked(edict_t* ent);
 } // namespace reze::internal
 
 // ============================================================================
@@ -507,6 +508,15 @@ int MM_AddToFullPack(struct entity_state_s* state, int e, edict_t* ent, edict_t*
 
 void MM_Use(edict_t* pentUsed, edict_t* pentOther) {
     if (!pentUsed) {
+        RETURN_META(MRES_IGNORED);
+    }
+
+    // When the CBaseEntity::Use vtable hook is installed, the gamedll's
+    // DispatchUse (this pfnUse's target) calls Hook_CBaseEntity_Use through
+    // the vtable, which already fires OnGameText/OnEntityUse exactly once.
+    // Returning MRES_IGNORED here lets DispatchUse run (so the button still
+    // physically presses) without double-firing the JS `entity_use` event.
+    if (reze::internal::IsUseVtableHooked(pentUsed)) {
         RETURN_META(MRES_IGNORED);
     }
 

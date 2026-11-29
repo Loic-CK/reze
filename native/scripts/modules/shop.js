@@ -511,30 +511,6 @@ export function registerMainMenuAction(actionKey, handler) {
   menuActionHandlers.set(String(actionKey), handler);
 }
 
-// Class hub — 3 items, always 1 single page.
-function openClassesHub(id) {
-  const p = reze.players.byId(id);
-  if (!p || !p.connected || p.bot) return false;
-
-  p.showMenu(
-    {
-      title: "\\yReZE Classes",
-      items: [
-        { id: "human", label: "\\wHuman Class", enabled: true },
-        { id: "zombie", label: "\\wZombie Class", enabled: true },
-        { id: "back", label: "\\w<- Back to Main Menu", enabled: true },
-      ],
-      exitOption: true,
-    },
-    (_idx, itemId) => {
-      if (itemId === "human") classes.openClassMenu(id, core.Team.HUMAN);
-      else if (itemId === "zombie") classes.openClassMenu(id, core.Team.ZOMBIE);
-      else if (itemId === "back") openMainMenu(id);
-    }
-  );
-  return true;
-}
-
 // "More" hub — max 7 items, always 1 single page. With `includeUnstuck` the
 // RPG bonuses  top entries merge into one item so the page never overflows.
 function openMoreMenu(id, includeUnstuck = false) {
@@ -641,7 +617,7 @@ export function openMainMenu(id) {
     { id: "guns", label: gunsLabel, enabled: gunsEnabled },
     { id: "shop", label: "\\wExtra Items (/shop)", enabled: true },
     { id: "skills", label: "\\wActive Skills (/skills)", enabled: true },
-    { id: "classes", label: "\\wClasses (/class)", enabled: true },
+    { id: "classes", label: "\\wZombie Classes (/zclass)", enabled: true },
     { id: "rpg", label: rpgLabel, enabled: true },
   ];
   if (admin) {
@@ -674,7 +650,7 @@ export function openMainMenu(id) {
           openSkillsMenu(id);
           break;
         case "classes":
-          openClassesHub(id);
+          classes.openClassMenu(id, core.Team.ZOMBIE);
           break;
         case "unstuck":
           director.tryUnstuck(id);

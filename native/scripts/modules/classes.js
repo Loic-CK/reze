@@ -201,7 +201,7 @@ const appliedModel = Array.from({ length: MAX_SLOTS }, () => "");
 // Cached config settings
 let cfgModelBatchPerTick = 3;
 let cfgAllowMenu = true;
-let cfgDefaultHumanKey = "hm_runner";
+let cfgDefaultHumanKey = "";
 let cfgDefaultZombieKey = "zm_classic";
 let cfgDefaultFirstZmKey = "zm_mother";
 let cfgDefaultBossKey = "zm_nemesis";
@@ -274,7 +274,7 @@ function parseRoleValue(val, fallback = core.Role.NONE, team = core.Team.NONE) {
 function getDefaultBaseStat(stat) {
   switch (stat) {
     case "speed":
-      return 250.0;
+      return 260.0;
     case "gravity":
       return 1.0;
     case "max_health":
@@ -286,7 +286,7 @@ function getDefaultBaseStat(stat) {
 
 function makeDefaultEffectiveStats() {
   return {
-    speed: 250.0,
+    speed: 260.0,
     gravity: 1.0,
     knockback_taken: 1.0,
     knockback_dealt: 1.0,
@@ -539,51 +539,7 @@ function findFirstClassForRole(team, role) {
 }
 
 function ensureFallbackClasses() {
-  if (findFirstClassForRole(core.Team.HUMAN, core.Role.HUMAN) === -1) {
-    registerClass({
-      key: "hm_runner",
-      name: "Runner",
-      desc: "Agile escape specialist (+speed, balanced HP)",
-      team: core.Team.HUMAN,
-      role: core.Role.HUMAN,
-      health: 100.0,
-      armor: 0.0,
-      speed: 260.0,
-      gravity: 1.0,
-      knockbackRes: 1.0,
-      damageMult: 1.0,
-      model: "gign",
-    });
-    registerClass({
-      key: "hm_defender",
-      name: "Defender",
-      desc: "Heavy hold-line trooper (+HP, +damage)",
-      team: core.Team.HUMAN,
-      role: core.Role.HUMAN,
-      health: 120.0,
-      armor: 0.0,
-      speed: 245.0,
-      gravity: 1.0,
-      knockbackRes: 0.9,
-      damageMult: 1.12,
-      model: "sas",
-    });
-    registerClass({
-      key: "hm_scout",
-      name: "Acrobat",
-      desc: "Low-gravity parkour jumper (-gravity, +speed)",
-      team: core.Team.HUMAN,
-      role: core.Role.HUMAN,
-      health: 95.0,
-      armor: 0.0,
-      speed: 265.0,
-      gravity: 0.85,
-      knockbackRes: 1.0,
-      damageMult: 0.95,
-      model: "gsg9",
-    });
-  }
-
+  // No human fallback classes: humans play with default stats (100 HP / 260 speed / 1.0 gravity).
   if (findFirstClassForRole(core.Team.ZOMBIE, core.Role.ZOMBIE) === -1) {
     registerClass({
       key: "zm_classic",
@@ -1195,6 +1151,22 @@ function applyPlayerClassInternal(id, preserveHpRatio = false) {
 
 function assignAndApplyClassForRole(id, team, role) {
   if (team !== core.Team.HUMAN && team !== core.Team.ZOMBIE) return;
+  if (team === core.Team.HUMAN) {
+    // No human classes exist: humans use default stats (100 HP / 260 speed / 1.0
+    // gravity) with no class, and any zombie model from a previous infection is reset.
+    playerClassId[id] = -1;
+    recomputeStats(id, true);
+    const p = reze.players.byId(id);
+    if (p && p.connected && p.alive) {
+      p.maxHealth = effectiveStats[id].max_health;
+      p.health = effectiveStats[id].max_health;
+      p.setArmor(0, 0);
+      p.gravity = effectiveStats[id].gravity;
+      if (!core.isCountdownHold()) p.resetMaxSpeed();
+      resetModelForPlayer(p, false);
+    }
+    return;
+  }
   const cid = resolveClassForPlayer(id, team, role);
   if (cid === -1) {
     recomputeStats(id, true);
@@ -1298,7 +1270,7 @@ function applyMovementPolicy() {
 function refreshConfigSettings() {
   cfgModelBatchPerTick = clamp(Number(cfg.get("classes.model_batch_per_tick", 3)) || 3, 1, 8);
   cfgAllowMenu = Boolean(cfg.get("classes.allow_menu", true));
-  cfgDefaultHumanKey = String(cfg.get("classes.default_human", "hm_runner") || "hm_runner");
+  cfgDefaultHumanKey = String(cfg.get("classes.default_human", "") || "");
   cfgDefaultZombieKey = String(cfg.get("classes.default_zombie", "zm_classic") || "zm_classic");
   cfgDefaultFirstZmKey = String(cfg.get("classes.default_first_zombie", "zm_mother") || "zm_mother");
   cfgDefaultBossKey = String(cfg.get("classes.default_boss", "zm_nemesis") || "zm_nemesis");
@@ -1331,10 +1303,10 @@ function resetPlayerState(id, resetPrefs = true) {
 }
 
 // ============================================================================
-// Class Selection Menus (/class, /zclass, /hclass, reze_zclass, reze_hclass)
+// Class Selection Menus (/class, /zclass, reze_class, reze_zclass) — Zombie Classes only
 // ============================================================================
 
-export function openClassMenu(id, team = null) {
+export function openClassMenu(id, _team = null) {
   if (!isValidPlayerId(id)) return;
   const p = reze.players.byId(id);
   if (!p || !p.connected || p.bot) return;
@@ -1344,12 +1316,9 @@ export function openClassMenu(id, team = null) {
     return;
   }
 
-  let targetTeam = parseTeamValue(team, core.Team.NONE);
-  if (targetTeam === core.Team.NONE) {
-    targetTeam = core.isZombie(id) ? core.Team.ZOMBIE : core.Team.HUMAN;
-  }
-
-  const targetRole = targetTeam === core.Team.HUMAN ? core.Role.HUMAN : core.Role.ZOMBIE;
+  // Only zombie classes exist: everyone (humans included) picks their zombie class here.
+  const targetTeam = core.Team.ZOMBIE;
+  const targetRole = core.Role.ZOMBIE;
   const items = [];
 
   for (const cls of classList) {
@@ -1617,14 +1586,14 @@ export function initClasses() {
     }
   });
 
-  // Client commands (/class, /zclass, /hclass, reze_class, reze_zclass, reze_hclass)
+  // Client commands (/class, /zclass, reze_class, reze_zclass) — all open Zombie Classes
   reze.on("client_command", (ev) => {
     const p = ev.player;
     if (!p || !p.connected) return;
     const cmd = String(ev.command || "").toLowerCase();
 
     if (cmd === "reze_class") {
-      openClassMenu(p.id);
+      openClassMenu(p.id, core.Team.ZOMBIE);
       ev.cancel();
       return;
     }
@@ -1633,22 +1602,14 @@ export function initClasses() {
       ev.cancel();
       return;
     }
-    if (cmd === "reze_hclass") {
-      openClassMenu(p.id, core.Team.HUMAN);
-      ev.cancel();
-      return;
-    }
 
     if (cmd === "say" || cmd === "say_team") {
       const text = stripQuotes(ev.args).toLowerCase();
       if (text === "/class" || text === "!class") {
-        openClassMenu(p.id);
+        openClassMenu(p.id, core.Team.ZOMBIE);
         ev.cancel();
       } else if (text === "/zclass" || text === "!zclass") {
         openClassMenu(p.id, core.Team.ZOMBIE);
-        ev.cancel();
-      } else if (text === "/hclass" || text === "!hclass") {
-        openClassMenu(p.id, core.Team.HUMAN);
         ev.cancel();
       }
     }

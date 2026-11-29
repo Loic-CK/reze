@@ -10,8 +10,8 @@
  *   canAllocateNode / canRefundNode / canRespecNow / computeTreeBonuses /
  *   allocateNode / refundNode / respecTree / applyPlayerRpgStats / evaluateFeats
  * - Live stat modifiers through the classes.js modifier bus (source "rpg_tree")
- *   + unique keystone perks (adrenaline_surge, boss_slayer, blood_rush,
- *   acid_claws, unholy_regen, plague_lord) and reward hooks (credits/xp/materia cd)
+ *   + unique keystone perks (adrenaline_surge, blood_rush, plague_lord) and
+ *   reward hooks (credits/xp/materia cd)
  * - Permanent Day-1 career tracker + feat unlock awards (bonus SP)
  * - Interactive in-game menu fallback: /rpg /tree /rpgmenu /feats,
  *   console `reze_rpg` / `reze_tree`, shop main-menu entry (`open_rpg_menu`)
@@ -161,7 +161,6 @@ function buildFallbackTree(treeKey) {
       };
       if (kind === "keystone") {
         if (isHuman && sector === "tactics") {
-          node.perk = "boss_slayer";
           node.stats = { boss_dmg: 0.5, damage_dealt: 0.1 };
           node.reqFeat = "boss_hunter";
           node.reqLevel = 20;
@@ -173,12 +172,10 @@ function buildFallbackTree(treeKey) {
           node.reqLevel = 20;
           node.name = "Plague Lord Keystone";
         } else if (!isHuman && sector === "tank") {
-          node.perk = "unholy_regen";
           node.stats = { regen_hps: 8, hp_mult: 0.2 };
           node.reqLevel = 20;
           node.name = "Unholy Regen Keystone";
         } else if (!isHuman && sector === "ferocity") {
-          node.perk = "acid_claws";
           node.stats = { armor_shred: 0.35, damage_dealt: 0.1 };
           node.reqLevel = 20;
           node.name = "Acid Claws Keystone";
@@ -212,7 +209,9 @@ function buildFallbackTree(treeKey) {
     reqFeat: isHuman ? "escape_veteran" : "infect_spread",
     stats: isHuman ? { speed: 20 } : { speed: 20, hp_mult: 0.1 },
     perk: isHuman ? "adrenaline_surge" : "blood_rush",
-    desc: isHuman ? "Keystone: adrenaline surge on armor absorb." : "Keystone: blood rush on infect.",
+    desc: isHuman
+      ? "When your armor absorbs damage, gain +45 move speed for 2.5s (10s cooldown)."
+      : "When you infect a human, gain +40 move speed and -20% knockback taken for 3.5s.",
   });
   link(`${prefix}_${sectors[4]}_9`, keystoneId);
 
@@ -1824,9 +1823,9 @@ export function initRpg() {
   core.on("boss_damage_pre", (ev) => {
     const profile = profiles.getProfile(ev.attackerId);
     if (!profile) return;
-    const { stats, perks } = combinedBonuses(profile);
+    const { stats } = combinedBonuses(profile);
     const bossDmg = num(stats.boss_dmg, 0);
-    if (perks.has("boss_slayer") && bossDmg > 0) {
+    if (bossDmg > 0) {
       ev.damage = num(ev.damage, 0) * (1 + bossDmg);
     }
   });
@@ -1834,9 +1833,9 @@ export function initRpg() {
   core.on("armor_drain_pre", (ev) => {
     const profile = profiles.getProfile(ev.attackerId);
     if (!profile) return;
-    const { stats, perks } = combinedBonuses(profile);
+    const { stats } = combinedBonuses(profile);
     const shred = num(stats.armor_shred, 0);
-    if (perks.has("acid_claws") && shred > 0) {
+    if (shred > 0) {
       ev.drain = num(ev.drain, 0) * (1 + shred);
     }
   });
@@ -1869,7 +1868,7 @@ export function initRpg() {
     if (mult > 0) ev.delta = Math.floor(ev.delta * (1 + mult));
   });
 
-  // unholy_regen: 1 Hz heal for zombies out of combat for >= 4.0s
+  // regen_hps: 1 Hz heal for zombies out of combat for >= 4.0s
   core.on("tick_1hz", () => {
     const tok = reze.perf.begin("rpg.tick_1hz");
     try {
@@ -1882,9 +1881,9 @@ export function initRpg() {
         if (!p || !p.connected || !p.alive || !core.isZombie(p.id)) continue;
         const profile = profiles.getProfile(p.id);
         if (!profile) continue;
-        const { stats, perks } = combinedBonuses(profile);
+        const { stats } = combinedBonuses(profile);
         const regen = num(stats.regen_hps, 0);
-        if (!perks.has("unholy_regen") || regen <= 0) continue;
+        if (regen <= 0) continue;
         if (now - num(lastDamageTakenAt.get(p.id), -1000) < 4.0) continue;
         p.health = Math.min(p.maxHealth, p.health + regen);
       }

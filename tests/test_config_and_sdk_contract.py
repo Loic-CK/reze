@@ -330,7 +330,10 @@ class ConfigAndSdkContractTests(unittest.TestCase):
             entries = classes.get(group)
             with self.subTest(group=group):
                 self.assertIsInstance(entries, list)
-                self.assertGreater(len(entries), 0, "classes.json %r is empty" % group)
+                # Human classes were removed; "humans" may be an empty list, but
+                # any entries still present must be valid. "zombies" must be non-empty.
+                if group == "zombies":
+                    self.assertGreater(len(entries), 0, "classes.json %r is empty" % group)
             seen_keys = set()
             for entry in entries:
                 with self.subTest(class_key=entry.get("key")):

@@ -1773,6 +1773,8 @@ export function initBosses() {
     }
   });
   reze.on("entity_use", (ev) => {
+    // O(1) filter first — matches entity_touch: disabled addon never spawns
+    if (!isEnabled()) return;
     if (!ev || !ev.entity) return;
     const actId = ev.activator >= 1 && ev.activator <= reze.server.maxPlayers ? ev.activator : 0;
     const act = actId >= 1 ? reze.players.byId(actId) : null;

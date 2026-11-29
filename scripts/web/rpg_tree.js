@@ -25,9 +25,20 @@
     zombie: { x: 0, y: 0, w: 1000, h: 1000 }
   };
   var DRAG = {
-    human: { active: false, moved: false, sx: 0, sy: 0, vx: 0, vy: 0 },
-    zombie: { active: false, moved: false, sx: 0, sy: 0, vx: 0, vy: 0 }
+    human: { active: false, moved: false, sx: 0, sy: 0, vx: 0, vy: 0, rectW: 1, rectH: 1, pxToSvg: 1, dx: 0, dy: 0, rafId: null },
+    zombie: { active: false, moved: false, sx: 0, sy: 0, vx: 0, vy: 0, rectW: 1, rectH: 1, pxToSvg: 1, dx: 0, dy: 0, rafId: null }
   };
+  /* rAF with CEF1-safe fallback; .call(window,...) avoids illegal invocation. */
+  var RAF = window.requestAnimationFrame || window.webkitRequestAnimationFrame || null;
+  var CRAF = window.cancelAnimationFrame || window.webkitCancelAnimationFrame || null;
+  function raf(fn) {
+    if (RAF) return RAF.call(window, fn);
+    return setTimeout(fn, 16);
+  }
+  function cancelRaf(id) {
+    if (CRAF) { CRAF.call(window, id); return; }
+    clearTimeout(id);
+  }
   var NODEREFS = { human: {}, zombie: {} };
   var EDGEREFS = { human: [], zombie: [] };
   var LB_METRIC = "level";
@@ -66,7 +77,15 @@
     hp_mult: { label: "Max Health", fmt: "pct", lowerIsBetter: false, icon: "heart" },
     kb_taken: { label: "Knockback Taken", fmt: "pct", lowerIsBetter: true, icon: "anchor" },
     regen_hps: { label: "Health Regeneration", fmt: "num", unit: " HP/s", lowerIsBetter: false, icon: "bio" },
-    armor_shred: { label: "Armor Shred", fmt: "int", unit: " /hit", lowerIsBetter: false, icon: "claw" }
+    armor_shred: { label: "Armor Shred", fmt: "pct", lowerIsBetter: false, icon: "claw" }
+  };
+
+  /* Triggered abilities only — raw perk IDs never shown to the player.
+     Unknown IDs fall back to a prettified name (capFirst, underscores->spaces). */
+  var PERK_INFO = {
+    adrenaline_surge: { name: "Adrenaline Surge", desc: "When your armor absorbs damage, gain +45 move speed for 2.5s (10s cooldown)." },
+    blood_rush: { name: "Blood Rush", desc: "When you infect a human, gain +40 move speed and -20% knockback taken for 3.5s." },
+    plague_lord: { name: "Plague Lord", desc: "When you infect a human, heal nearby zombies within 220u for +150 HP." }
   };
 
   /* Minimalist stroke glyphs (16x16 box around origin). */
@@ -128,6 +147,16 @@
     return (neg ? "-" : "") + s;
   }
   function capFirst(s) { s = String(s); return s.charAt(0).toUpperCase() + s.slice(1); }
+  function perkLabel(perkId) {
+    var info = PERK_INFO[perkId];
+    if (info) return info.name;
+    return capFirst(String(perkId).replace(/_/g, " "));
+  }
+  function perkFull(perkId) {
+    var info = PERK_INFO[perkId];
+    if (info) return "Ability: " + info.name + " — " + info.desc;
+    return "Ability: " + capFirst(String(perkId).replace(/_/g, " "));
+  }
   function fmtDuration(sec) {
     sec = Math.max(0, Math.round(Number(sec || 0)));
     var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
@@ -309,6 +338,182 @@
     return GLYPHS.dot;
   }
 
+  /* ---------- ARPG stone & burnished-gold emblems ----------
+     Multi-tone layered icons drawn with <path>/<circle>/<rect>/<polygon>
+     only — zero defs blocks, zero gradients, zero filters (CEF1-safe). */
+  function emblemKeyFor(n, treeKey) {
+    if (n.kind === "hub") return treeKey === "zombie" ? "zombie_hub" : "human_hub";
+    var hay = (String(n.id || "") + " " + String(n.name || "") + " " +
+      String(n.perk || "") + " " + String(n.sector || "")).toLowerCase();
+    if (hay.indexOf("glass_cannon") >= 0 || hay.indexOf("glass cannon") >= 0) return "skull_fire";
+    if (hay.indexOf("boss_slayer") >= 0 || hay.indexOf("boss slayer") >= 0) return "dragon";
+    if (hay.indexOf("fortress") >= 0) return "tower";
+    if (hay.indexOf("blood_rush") >= 0 || hay.indexOf("blood rush") >= 0) return "claw";
+    if (hay.indexOf("plague_lord") >= 0 || hay.indexOf("plague lord") >= 0) return "bio";
+    var st = n.stats || {};
+    for (var k in st) {
+      if (!has(st, k)) continue;
+      var m = STAT_META[k];
+      if (m && m.icon) return m.icon;
+    }
+    if (n.perk) return "star";
+    var kind = n.kind || "core";
+    if (kind === "keystone") {
+      var sec = String(n.sector || "").toLowerCase();
+      if (sec === "acrobat") return "wings";
+      if (sec === "arcanist") return "arcane_orb";
+      return "star";
+    }
+    if (kind === "notable") return "crown";
+    return "dot";
+  }
+  function drawEmblem(parent, emblemKey, isZombie) {
+    var GOLD = "#f0b443", AMBER = "#d99b3c", BRONZE = "#8a6a2f", DARK = "#4a3818",
+        LIGHT = "#ffe9ad", PALE = "#e8d9b8", INK = "#1a120a",
+        RED = "#e04a3f", VENOM = "#9be64c";
+    var acc = isZombie ? VENOM : GOLD;
+    var acc2 = isZombie ? RED : AMBER;
+    function P(d, fill, stroke, sw) {
+      var a = { d: d, fill: fill || "none" };
+      if (stroke) { a.stroke = stroke; a["stroke-width"] = sw || 1; a["stroke-linecap"] = "round"; a["stroke-linejoin"] = "round"; }
+      return svgEl("path", a, parent);
+    }
+    function C(cx, cy, r, fill, stroke, sw) {
+      var a = { cx: cx, cy: cy, r: r, fill: fill || "none" };
+      if (stroke) { a.stroke = stroke; a["stroke-width"] = sw || 1; }
+      return svgEl("circle", a, parent);
+    }
+    function R(x, y, w, h, fill, stroke, sw, rx) {
+      var a = { x: x, y: y, width: w, height: h, fill: fill || "none" };
+      if (rx != null) a.rx = rx;
+      if (stroke) { a.stroke = stroke; a["stroke-width"] = sw || 1; }
+      return svgEl("rect", a, parent);
+    }
+    function G(pts, fill, stroke, sw) {
+      var a = { points: pts, fill: fill || "none" };
+      if (stroke) { a.stroke = stroke; a["stroke-width"] = sw || 1; a["stroke-linejoin"] = "round"; }
+      return svgEl("polygon", a, parent);
+    }
+    switch (emblemKey) {
+      case "sword":
+        G("4,-6 6,-4 -4,8 -6,6", GOLD, DARK, 0.8);
+        P("M-6,6 L4,-6", null, LIGHT, 0.8);
+        P("M-2.5,-0.5 L2.5,4.5", null, BRONZE, 2.2);
+        C(-5.2, 5.2, 1.3, AMBER, DARK, 0.6);
+        break;
+      case "crown":
+        P("M-6,5 L-6,-3 L-3,0 L0,-6 L3,0 L6,-3 L6,5 Z", GOLD, DARK, 0.8);
+        P("M-6,2.6 H6", null, BRONZE, 1.1);
+        C(-6, -4.2, 1.1, acc2);
+        C(0, -7, 1.2, acc2);
+        C(6, -4.2, 1.1, acc2);
+        break;
+      case "wind":
+        P("M-7,-3 H0 A2.6,2.6 0 1 0 -2.6,-5.6", null, GOLD, 1.8);
+        P("M-7,0.5 H4 A2.6,2.6 0 1 1 1.4,3.1", null, AMBER, 1.8);
+        P("M-7,4 H-1 A2.2,2.2 0 1 1 -3.2,6", null, BRONZE, 1.6);
+        C(7, -3, 0.9, acc2);
+        C(6, 3.4, 0.9, acc2);
+        break;
+      case "crystal":
+        G("0,-7 5,-1 0,7 -5,-1", acc, DARK, 0.9);
+        P("M-5,-1 H5 M0,-7 L0,7", null, LIGHT, 0.9);
+        C(0, -1, 1.2, LIGHT);
+        break;
+      case "shield":
+        P("M0,-7 L6,-4 L6,1 C6,5 3,7 0,8 C-3,7 -6,5 -6,1 L-6,-4 Z", GOLD, DARK, 0.9);
+        P("M0,-4 V5.5 M-3.2,-0.5 H3.2", null, BRONZE, 1.3);
+        C(0, 0.5, 1.4, acc2);
+        break;
+      case "heart":
+        P("M0,7 C-7,2 -7,-5 -2,-5 C0,-5 0,-3 0,-3 C0,-3 0,-5 2,-5 C7,-5 7,2 0,7 Z", acc2, DARK, 0.8);
+        C(-2.2, -1.8, 1.2, LIGHT);
+        break;
+      case "bolt":
+        G("2,-8 -4,1 -1,1 -2,8 4,-1 1,-1", GOLD, DARK, 0.7);
+        P("M2,-8 L-3,0.5", null, LIGHT, 0.8);
+        break;
+      case "feather":
+        P("M-5,7 C-6,-2 0,-7 7,-7 C7,0 2,6 -5,7 Z", acc, DARK, 0.8);
+        P("M-5,7 L5,-5 M-1.5,2.5 L-4,5 M1,-0.5 L-1.5,2", null, LIGHT, 0.9);
+        break;
+      case "gem":
+        G("-5,-4 5,-4 8,0 0,8 -8,0", GOLD, DARK, 0.8);
+        P("M-8,0 H8 M-5,-4 L0,0 L5,-4 M0,0 V8", null, LIGHT, 0.8);
+        C(0, 0, 1.3, acc2);
+        break;
+      case "star":
+        G(starPoints(0, 0, 8, 3.4, 5), GOLD, DARK, 0.7);
+        C(0, 0, 2.1, LIGHT);
+        C(0, -5.6, 0.9, acc2);
+        break;
+      case "anchor":
+        C(0, -6, 2.1, "none", GOLD, 1.5);
+        P("M0,-3.9 V6 M-4,-1 H4 M-6,1.5 A6,6 0 0 0 6,1.5", null, GOLD, 1.7);
+        C(0, -6, 1, acc2);
+        break;
+      case "bio":
+        C(0, 0, 5.6, "none", acc, 1.6);
+        C(0, 0, 1.7, acc2, DARK, 0.6);
+        P("M0,-5.6 V-8.4 M0,5.6 V8.4 M-5.6,0 H-8.4 M5.6,0 H8.4 M-4,-4 L-6,-6 M4,4 L6,6 M4,-4 L6,-6 M-4,4 L-6,6", null, acc, 1.1);
+        break;
+      case "claw":
+        P("M-5,-6 C-3,-2 -3,2 -5,6", null, GOLD, 1.9);
+        P("M0,-7 C-1,-2 -1,2 0,7", null, LIGHT, 1.9);
+        P("M5,-6 C3,-2 3,2 5,6", null, GOLD, 1.9);
+        C(-5, -6, 0.9, acc2);
+        C(0, -7, 0.9, acc2);
+        C(5, -6, 0.9, acc2);
+        break;
+      case "human_hub":
+        P("M0,-8 L7,-4.5 L7,1 C7,5.5 3.5,8 0,9 C-3.5,8 -7,5.5 -7,1 L-7,-4.5 Z", "#b03a30", DARK, 1);
+        P("M0,-5 V6 M-3.5,0.5 H3.5", null, GOLD, 1.7);
+        C(0, -8, 1.2, GOLD, DARK, 0.6);
+        break;
+      case "zombie_hub":
+        C(0, 0, 7.2, "#243312", VENOM, 1.3);
+        C(0, 0, 3.1, VENOM, DARK, 0.7);
+        P("M0,-7.2 V-9.4 M0,7.2 V9.4 M-7.2,0 H-9.4 M7.2,0 H9.4", null, VENOM, 1.2);
+        C(0, 0, 1.1, "#eaffd0");
+        break;
+      case "skull_fire":
+        G("0,-9.5 2.6,-5.5 0,-4.2 -2.6,-5.5", acc2, DARK, 0.6);
+        C(0, -0.5, 4.6, PALE, DARK, 0.9);
+        R(-2.6, 2.4, 5.2, 3.2, PALE, DARK, 0.8, 1);
+        C(-1.8, -1.2, 1.05, INK);
+        C(1.8, -1.2, 1.05, INK);
+        P("M-1,3.8 H1", null, INK, 0.8);
+        break;
+      case "dragon":
+        P("M-7,3.5 C-7,-3 -2,-8 3,-8 L7.5,-5 L4,-3 C6.5,-1 6.5,2.5 3,4.5 L-2,4.5 L-4.5,7 L-5.5,3.5 Z", GOLD, DARK, 0.8);
+        C(2.2, -4.4, 1.05, INK);
+        P("M-7,3.5 L-9.5,5.5 M3,-8 L4.5,-10", null, AMBER, 1.3);
+        break;
+      case "tower":
+        R(-4.2, -6.5, 8.4, 13.5, BRONZE, DARK, 0.9, 1);
+        G("-6.2,-6.5 6.2,-6.5 0,-10.5", GOLD, DARK, 0.8);
+        P("M-4.2,-2.5 H4.2 M-4.2,0.5 H4.2", null, GOLD, 1);
+        R(-1.6, 3, 3.2, 4, INK);
+        break;
+      case "wings":
+        P("M-1,-1.5 C-5,-6 -9.5,-4.5 -8.5,-0.5 C-7.5,2.5 -4,4 -1,3 Z", GOLD, DARK, 0.7);
+        P("M1,-1.5 C5,-6 9.5,-4.5 8.5,-0.5 C7.5,2.5 4,4 1,3 Z", AMBER, DARK, 0.7);
+        C(0, 0.5, 1.7, acc2, DARK, 0.6);
+        P("M0,-2 V4", null, BRONZE, 1);
+        break;
+      case "arcane_orb":
+        C(0, 0, 5.6, acc, DARK, 1.1);
+        C(-1.6, -1.8, 1.7, LIGHT);
+        G(starPoints(0, 0, 2.6, 1.1, 5), LIGHT);
+        P("M-7.8,0 H-5.6 M7.8,0 H5.6 M0,-7.8 V-5.6 M0,7.8 V5.6", null, acc2, 1.2);
+        break;
+      default:
+        C(0, 0, 4.2, acc, DARK, 0.8);
+        C(0, 0, 2.2, LIGHT);
+        break;
+    }
+  }
+
   /* ---------- Respec costs ---------- */
   function respecInfo() {
     var r = (STATE && STATE.respec) || {};
@@ -321,8 +526,11 @@
     return { lvl: lvl, fullCost: fullCost, nodeCost: nodeCost, freeUntil: freeUntil, effFull: effFull, effNode: effNode };
   }
 
-  /* ---------- BFS shortest path from allocated set ---------- */
-  function bfsPath(key, targetId) {
+  /* ---------- BFS all minimum-hop paths from the allocated set ----------
+     Level-order BFS from every allocated node (dist 0). Every neighbor found
+     at exactly dist[cur] + 1 is recorded as an additional parent, so ALL
+     minimum-hop predecessors (left/right/center/top/bottom) are kept. */
+  function bfsAllMinPaths(key, targetId) {
     var nodes = tree(key).nodes || [];
     var adj = {}, byId = {}, alloc = {}, i, j;
     for (i = 0; i < nodes.length; i++) {
@@ -330,26 +538,86 @@
       adj[nodes[i].id] = nodes[i].edges || [];
       if (nodes[i].allocated) alloc[nodes[i].id] = true;
     }
-    if (!byId[targetId]) return null;
-    if (alloc[targetId]) return [targetId];
-    var prev = {}, q = [];
-    for (var a in alloc) if (has(alloc, a)) { prev[a] = null; q.push(a); }
-    var found = false;
-    while (q.length > 0 && !found) {
-      var cur = q.shift();
+    var result = { edgeSet: {}, nodeSet: {}, paths: [], minSp: 0, hops: 0 };
+    if (!byId[targetId]) return result;
+    if (alloc[targetId]) {
+      result.nodeSet[targetId] = 1;
+      result.paths = [[targetId]];
+      result.minSp = 0;
+      return result;
+    }
+    var dist = {}, parents = {}, q = [];
+    for (var a in alloc) {
+      if (!has(alloc, a)) continue;
+      dist[a] = 0;
+      parents[a] = [];
+      q.push(a);
+    }
+    var targetDist = -1, qi = 0;
+    while (qi < q.length) {
+      var cur = q[qi++];
+      // Once the target's level is known, stop expanding at/beyond it; nodes
+      // below that level still run so every equal-hop parent is collected.
+      if (targetDist >= 0 && dist[cur] >= targetDist) continue;
       var es = adj[cur] || [];
       for (j = 0; j < es.length; j++) {
         var nb = es[j];
-        if (!byId[nb] || has(prev, nb)) continue;
-        prev[nb] = cur;
-        if (nb === targetId) { found = true; break; }
-        q.push(nb);
+        if (!byId[nb]) continue;
+        if (!has(dist, nb)) {
+          dist[nb] = dist[cur] + 1;
+          parents[nb] = [cur];
+          q.push(nb);
+          if (nb === targetId && targetDist < 0) targetDist = dist[nb];
+        } else if (dist[nb] === dist[cur] + 1) {
+          parents[nb].push(cur);
+        }
       }
     }
-    if (!has(prev, targetId)) return null;
-    var path = [targetId], c = targetId;
-    while (prev[c]) { c = prev[c]; path.unshift(c); }
-    return path;
+    if (!has(dist, targetId)) return result;
+    targetDist = dist[targetId];
+    result.hops = targetDist;
+    // Backtrack from the target through ALL parents: every node/edge touched
+    // here lies on at least one minimum-hop path.
+    var edgeSet = {}, nodeSet = {}, stack = [targetId];
+    nodeSet[targetId] = 1;
+    while (stack.length > 0) {
+      var n = stack.pop();
+      var ps = parents[n] || [];
+      for (i = 0; i < ps.length; i++) {
+        var p = ps[i];
+        edgeSet[p < n ? p + "|" + n : n + "|" + p] = 1;
+        if (!nodeSet[p]) { nodeSet[p] = 1; stack.push(p); }
+      }
+    }
+    result.edgeSet = edgeSet;
+    result.nodeSet = nodeSet;
+    // Collect up to 6 concrete routes (allocated root -> target).
+    var paths = [];
+    var MAX_PATHS = 6;
+    function backtrack(n, tail) {
+      if (paths.length >= MAX_PATHS) return;
+      var ps = parents[n] || [];
+      if (ps.length === 0) { paths.push(tail.slice()); return; }
+      for (var k = 0; k < ps.length && paths.length < MAX_PATHS; k++) {
+        backtrack(ps[k], [ps[k]].concat(tail));
+      }
+    }
+    backtrack(targetId, [targetId]);
+    result.paths = paths;
+    if (paths.length > 0) {
+      var minSp = pathSp(key, paths[0]);
+      for (i = 1; i < paths.length; i++) {
+        var s = pathSp(key, paths[i]);
+        if (s < minSp) minSp = s;
+      }
+      result.minSp = minSp;
+    }
+    return result;
+  }
+  /* Compatibility wrapper: first concrete minimum-hop route, or null. */
+  function bfsPath(key, targetId) {
+    var all = bfsAllMinPaths(key, targetId);
+    return (all.paths.length > 0 ? all.paths[0] : null) || null;
   }
   function pathSp(key, path) {
     var sp = 0;
@@ -435,6 +703,18 @@
     return "M" + p(r0, a0) + "L" + p(r1, a0) + "A" + r1 + "," + r1 + " 0 0 1 " + p(r1, a1) +
       "L" + p(r0, a1) + "A" + r0 + "," + r0 + " 0 0 0 " + p(r0, a0) + "Z";
   }
+  function diamondPoints(cx, cy, r) {
+    return cx.toFixed(1) + "," + (cy - r).toFixed(1) + " " +
+      (cx + r).toFixed(1) + "," + cy.toFixed(1) + " " +
+      cx.toFixed(1) + "," + (cy + r).toFixed(1) + " " +
+      (cx - r).toFixed(1) + "," + cy.toFixed(1);
+  }
+  function bevelArc(r) {
+    var a0 = -Math.PI * 0.78, a1 = -Math.PI * 0.22;
+    return "M" + (r * Math.cos(a0)).toFixed(1) + "," + (r * Math.sin(a0)).toFixed(1) +
+      " A" + r.toFixed(1) + "," + r.toFixed(1) + " 0 0 1 " +
+      (r * Math.cos(a1)).toFixed(1) + "," + (r * Math.sin(a1)).toFixed(1);
+  }
   function nodeState(n) {
     if (n.allocated) return "allocated";
     if (n.reqFeat && !featProgress(n.reqFeat).unlocked) return "featlocked";
@@ -469,12 +749,6 @@
   function emphasized(key, n) { return passesFilter(key, n) && passesSearch(key, n); }
 
   /* ---------- Tree rendering ---------- */
-  function makeGlowGradient(defs, id, color) {
-    var g = svgEl("radialGradient", { id: id, cx: "50%", cy: "50%", r: "50%" }, defs);
-    svgEl("stop", { offset: "0%", "stop-color": color, "stop-opacity": "0.55" }, g);
-    svgEl("stop", { offset: "55%", "stop-color": color, "stop-opacity": "0.22" }, g);
-    svgEl("stop", { offset: "100%", "stop-color": color, "stop-opacity": "0" }, g);
-  }
   function renderTree(key) {
     var svg = $("svg-" + key);
     if (!svg) return;
@@ -486,30 +760,64 @@
     NODEREFS[key] = {};
     EDGEREFS[key] = [];
 
-    var defs = svgEl("defs", {}, svg);
-    var rg = svgEl("radialGradient", { id: "canvas-bg-" + key, cx: "50%", cy: "42%", r: "78%" }, defs);
-    svgEl("stop", { offset: "0%", "stop-color": "#151d2e" }, rg);
-    svgEl("stop", { offset: "55%", "stop-color": "#0b0f18" }, rg);
-    svgEl("stop", { offset: "100%", "stop-color": "#070a10" }, rg);
-    makeGlowGradient(defs, "glow-gold-" + key, "#f0c050");
-    makeGlowGradient(defs, "glow-cyan-" + key, "#38d9ff");
-    makeGlowGradient(defs, "glow-crimson-" + key, "#ef5350");
-    makeGlowGradient(defs, "glow-venom-" + key, "#9be64c");
-    svgEl("rect", { x: -800, y: -800, width: 2600, height: 2600, fill: "url(#canvas-bg-" + key + ")" }, svg);
+    // NOTE: the svg keeps its markup viewBox="0 0 1000 1000" forever; pan/zoom
+    // is applied ONLY via the transform on this single viewport group, so CEF1
+    // never re-rasterizes the whole tree on view changes. Flat translucent halos
+    // and CSS .canvas-stage backdrop only — zero SVG gradient shader evaluations.
+    var vp = svgEl("g", { id: "viewport-" + key }, svg);
 
     var labels = SECTOR_LABELS[key] || [];
+    var isZombieTree = key === "zombie";
     for (i = 0; i < labels.length; i++) {
-      svgEl("path", { d: wedgePath(i), "class": "sector-wedge", fill: i % 2 ? "#0d1420" : "#101827", "fill-opacity": "0.4" }, svg);
+      svgEl("path", {
+        d: wedgePath(i), "class": "sector-wedge",
+        fill: isZombieTree ? (i % 2 ? "#120a0a" : "#170e0e") : (i % 2 ? "#110d0a" : "#15100c"),
+        "fill-opacity": "0.45"
+      }, vp);
     }
-    var rings = [130, 245, 360];
-    for (i = 0; i < rings.length; i++) svgEl("circle", { cx: 500, cy: 500, r: rings[i], "class": "ring" }, svg);
+    // Carved 8-sided central altar dais behind the hub at (500, 500).
+    svgEl("polygon", { points: polyPoints(500, 500, 46, 8, Math.PI / 8), "class": "altar-dais", fill: "#0e0a07", stroke: "#6b5230", "stroke-width": 1.5 }, vp);
+    // Concentric carved stone altar bands: wide dark track + etched ring.
+    var rings = [130, 245, 360, 468];
+    for (i = 0; i < rings.length; i++) {
+      var rr = rings[i];
+      var dashed = rr === 245 || rr === 468;
+      svgEl("circle", { cx: 500, cy: 500, r: rr, "class": "altar-band", fill: "none", stroke: "#0a0705", "stroke-width": 9, "stroke-opacity": "0.8" }, vp);
+      var ringAttrs = { cx: 500, cy: 500, r: rr, "class": dashed ? "altar-ring-dashed" : "altar-ring", fill: "none", stroke: "#6b5230", "stroke-width": 1.6 };
+      if (dashed) ringAttrs["stroke-dasharray"] = "7 5";
+      svgEl("circle", ringAttrs, vp);
+    }
+    // 24 radial compass / astrolabe ticks around r = 456..472.
+    for (i = 0; i < 24; i++) {
+      var ta = (i * 15) * Math.PI / 180;
+      svgEl("line", {
+        x1: (500 + 456 * Math.cos(ta)).toFixed(1), y1: (500 + 456 * Math.sin(ta)).toFixed(1),
+        x2: (500 + 472 * Math.cos(ta)).toFixed(1), y2: (500 + 472 * Math.sin(ta)).toFixed(1),
+        "class": "altar-tick", stroke: "#8a6a2f", "stroke-width": i % 6 === 0 ? 2.4 : 1.2
+      }, vp);
+    }
+    // Double-etched spoke lines with bronze diamond studs at ring crossings.
+    var studRings = [130, 245, 360];
     for (i = 0; i < 4; i++) {
       var sa = (i * 90) * Math.PI / 180;
+      var ox = -Math.sin(sa) * 2.2, oy = Math.cos(sa) * 2.2;
       svgEl("line", {
-        x1: (500 + 40 * Math.cos(sa)).toFixed(1), y1: (500 + 40 * Math.sin(sa)).toFixed(1),
-        x2: (500 + 470 * Math.cos(sa)).toFixed(1), y2: (500 + 470 * Math.sin(sa)).toFixed(1),
-        "class": "spoke", stroke: "#161e2c", "stroke-width": 1
-      }, svg);
+        x1: (500 + 40 * Math.cos(sa) + ox).toFixed(1), y1: (500 + 40 * Math.sin(sa) + oy).toFixed(1),
+        x2: (500 + 470 * Math.cos(sa) + ox).toFixed(1), y2: (500 + 470 * Math.sin(sa) + oy).toFixed(1),
+        "class": "spoke", stroke: "#3a2d18", "stroke-width": 1
+      }, vp);
+      svgEl("line", {
+        x1: (500 + 40 * Math.cos(sa) - ox).toFixed(1), y1: (500 + 40 * Math.sin(sa) - oy).toFixed(1),
+        x2: (500 + 470 * Math.cos(sa) - ox).toFixed(1), y2: (500 + 470 * Math.sin(sa) - oy).toFixed(1),
+        "class": "spoke", stroke: "#241a0e", "stroke-width": 1
+      }, vp);
+      for (j = 0; j < studRings.length; j++) {
+        var sr = studRings[j];
+        svgEl("polygon", {
+          points: diamondPoints(500 + sr * Math.cos(sa), 500 + sr * Math.sin(sa), 3.6),
+          "class": "altar-stud", fill: "#8a6a2f", stroke: "#4a3818", "stroke-width": 0.8
+        }, vp);
+      }
     }
     for (i = 0; i < labels.length; i++) {
       var sec = labels[i].toLowerCase();
@@ -531,10 +839,10 @@
         lx = 500 + Math.cos(ang) * 445; ly = 500 + Math.sin(ang) * 445;
       }
       (function (lbl, x, y, a, c) {
-        var t1 = svgEl("text", { x: x.toFixed(0), y: y.toFixed(0), "text-anchor": "middle", "class": "sector-label" }, svg);
-        t1.appendChild(document.createTextNode(lbl));
+        var t1 = svgEl("text", { x: x.toFixed(0), y: y.toFixed(0), "text-anchor": "middle", "class": "sector-label" }, vp);
+        t1.appendChild(document.createTextNode("\u2014 " + lbl + " \u2014"));
         t1.style.cursor = "pointer";
-        var t2 = svgEl("text", { x: x.toFixed(0), y: (y + 22).toFixed(0), "text-anchor": "middle", "class": "sector-sub", fill: "#2c3a52", "font-size": "11" }, svg);
+        var t2 = svgEl("text", { x: x.toFixed(0), y: (y + 22).toFixed(0), "text-anchor": "middle", "class": "sector-sub", fill: "#4e3e2a", "font-size": "11" }, vp);
         t2.appendChild(document.createTextNode(a + " / " + c + " allocated"));
         t2.style.cursor = "pointer";
         on(t1, "click", function () { focusSector(key, lbl); });
@@ -552,59 +860,77 @@
         if (seen[ek]) continue;
         seen[ek] = 1;
         if (!byId[b]) continue;
-        var glow = svgEl("line", { x1: n.x, y1: n.y, x2: byId[b].x, y2: byId[b].y, "class": "edge-glow", display: "none" }, svg);
-        var line = svgEl("line", { x1: n.x, y1: n.y, x2: byId[b].x, y2: byId[b].y, "class": "edge" }, svg);
-        EDGEREFS[key].push({ a: a, b: b, line: line, glow: glow });
+        var groove = svgEl("line", { x1: n.x, y1: n.y, x2: byId[b].x, y2: byId[b].y, "class": "edge-groove", stroke: "#050302", "stroke-width": 7, "stroke-opacity": "0.85" }, vp);
+        var rail = svgEl("line", { x1: n.x, y1: n.y, x2: byId[b].x, y2: byId[b].y, "class": "edge-rail", stroke: "#8a6a2f", "stroke-width": 1.1, "stroke-opacity": "0.7" }, vp);
+        var glow = svgEl("line", { x1: n.x, y1: n.y, x2: byId[b].x, y2: byId[b].y, "class": "edge-glow", display: "none" }, vp);
+        var line = svgEl("line", { x1: n.x, y1: n.y, x2: byId[b].x, y2: byId[b].y, "class": "edge" }, vp);
+        EDGEREFS[key].push({ a: a, b: b, line: line, glow: glow, groove: groove, rail: rail });
       }
     }
-    for (i = 0; i < nodes.length; i++) renderNode(svg, key, nodes[i]);
+    for (i = 0; i < nodes.length; i++) renderNode(vp, key, nodes[i]);
+    applyView(key);
     applyHoverFx(key);
     updateLabels(key);
     renderSectors(key);
   }
 
-  function renderNode(svg, key, n) {
+  function renderNode(vpGroup, key, n) {
     var kind = n.kind || "core";
-    var rOut = kind === "hub" ? 27 : kind === "keystone" ? 27 : kind === "notable" ? 17 : 12;
+    var rOut = kind === "hub" ? 29 : kind === "keystone" ? 29 : kind === "notable" ? 19 : 13;
     var st = nodeState(n);
     var g = svgEl("g", {
       "class": "node " + st, "data-id": n.id, transform: "translate(" + n.x + "," + n.y + ")",
       tabindex: "0", role: "button",
       "aria-label": String(n.name || n.id) + " (" + kind + ", " + st + ")"
-    }, svg);
+    }, vpGroup);
     if (st === "allocated" || kind === "keystone") {
-      var haloGrad;
-      if (st === "allocated") haloGrad = (key === "zombie" ? "glow-crimson-" : "glow-gold-") + key;
-      else haloGrad = (key === "zombie" ? "glow-venom-" : "glow-cyan-") + key;
-      svgEl("circle", { r: kind === "keystone" ? 38 : 22, "class": "halo", fill: "url(#" + haloGrad + ")", "pointer-events": "none" }, g);
+      // Flat translucent halo — zero SVG gradient shader evaluations per node.
+      var haloColor;
+      if (st === "allocated") haloColor = key === "zombie" ? "#e04a3f" : "#f0b443";
+      else haloColor = key === "zombie" ? "#9be64c" : "#d99b3c";
+      svgEl("circle", { r: kind === "keystone" ? 40 : 24, "class": "halo", fill: haloColor, "fill-opacity": "0.14", "pointer-events": "none" }, g);
     }
-    svgEl("circle", { r: rOut + 6, "class": "outer-ring", fill: "none", stroke: "#232c3d", "stroke-width": 1 }, g);
+    // Recessed stone well + outer bezel ring of the forged socket.
+    svgEl("circle", { r: rOut + 4, "class": "socket-well", fill: "#0a0705", stroke: "#241a0e", "stroke-width": 1.5 }, g);
+    svgEl("circle", { r: rOut + 6, "class": "outer-ring", fill: "none" }, g);
+    // Tiered forged housing + inner bezel ring.
     var shape;
-    if (kind === "hub") shape = svgEl("polygon", { points: polyPoints(0, 0, 27, 6, -Math.PI / 2), "class": "shape" }, g);
-    else if (kind === "core") shape = svgEl("circle", { r: 12, "class": "shape" }, g);
-    else if (kind === "notable") shape = svgEl("polygon", { points: "0,-17 17,0 0,17 -17,0", "class": "shape" }, g);
-    else shape = svgEl("polygon", { points: starPoints(0, 0, 27, 15, 8), "class": "shape" }, g);
-    svgEl("path", { d: glyphFor(n), "class": "glyph", fill: "none", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" }, g);
+    if (kind === "hub") shape = svgEl("polygon", { points: polyPoints(0, 0, 29, 8, Math.PI / 8), "class": "shape" }, g);
+    else if (kind === "keystone") shape = svgEl("polygon", { points: starPoints(0, 0, 32, 22, 8), "class": "shape" }, g);
+    else if (kind === "notable") shape = svgEl("polygon", { points: polyPoints(0, 0, 20, 8, Math.PI / 8), "class": "shape" }, g);
+    else shape = svgEl("circle", { r: 14, "class": "shape" }, g);
+    var innerR = kind === "hub" ? 22 : kind === "keystone" ? 21 : kind === "notable" ? 15 : 11;
+    svgEl("circle", { r: innerR, "class": "bezel-inner", fill: "#14100b", stroke: "#8a6a2f", "stroke-width": 1.2 }, g);
+    // Specular bevel highlight arc.
+    svgEl("path", { d: bevelArc(rOut - 1), "class": "bevel-hi", fill: "none", stroke: "#ffe9ad", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-opacity": "0.75" }, g);
+    // Multi-tone layered RPG emblem in the socket.
+    var escale = kind === "hub" ? 1.25 : kind === "keystone" ? 1.2 : kind === "notable" ? 0.95 : 0.72;
+    var emblemGrp = svgEl("g", { "class": "emblem-grp", transform: "scale(" + escale + ")" }, g);
+    drawEmblem(emblemGrp, emblemKeyFor(n, key), key === "zombie");
+    // Engraved stone nameplate.
     var lg = svgEl("g", { "class": "node-label-group", display: "none", transform: "translate(0," + (rOut + 9) + ")" }, g);
     var nm = String(n.name || n.id);
     var tw = nm.length * 6.3 + 12;
-    svgEl("rect", { x: (-tw / 2).toFixed(1), y: 0, width: tw.toFixed(1), height: 15, rx: 4, "class": "node-label-bg", fill: "#0d1220", "fill-opacity": "0.85", stroke: "#232c3d" }, lg);
-    var tx = svgEl("text", { x: 0, y: 11, "text-anchor": "middle", "class": "node-label-text", fill: "#c8d2e4", "font-size": "10.5" }, lg);
+    svgEl("rect", { x: (-tw / 2).toFixed(1), y: 0, width: tw.toFixed(1), height: 15, rx: 1, "class": "node-label-bg", fill: "#110c08", "fill-opacity": "0.94", stroke: "#6b5230" }, lg);
+    var tx = svgEl("text", { x: 0, y: 11, "text-anchor": "middle", "class": "node-label-text", fill: "#e8d9b8", "font-size": "10.5" }, lg);
     tx.appendChild(document.createTextNode(nm));
     var title = svgEl("title", {}, g);
     title.appendChild(document.createTextNode(nm + " [" + kind + "] " + st));
     NODEREFS[key][n.id] = { node: n, g: g, label: lg };
     (function (id, node) {
       g.addEventListener("mouseover", function (ev) {
+        if (DRAG[key].active) return;
         UI[key].hover = id;
         renderTooltip(key, node, ev);
         applyHoverFx(key);
         updateLabels(key);
       });
       g.addEventListener("mousemove", function (ev) {
+        if (DRAG[key].active) return;
         if (UI[key].hover === id) placeTip(key, ev);
       });
       g.addEventListener("mouseout", function () {
+        if (DRAG[key].active) return;
         if (UI[key].hover !== id) return;
         UI[key].hover = null;
         showTip(key, false);
@@ -616,7 +942,8 @@
         if (ev.stopPropagation) ev.stopPropagation();
         if (ev.shiftKey) { quickAction(key, node); return; }
         UI[key].sel = id;
-        renderTree(key);
+        applyHoverFx(key);
+        updateLabels(key);
         renderInspector(key);
       });
       g.addEventListener("dblclick", function (ev) {
@@ -635,7 +962,8 @@
         if (DRAG[key].moved) return;
         if (ev.shiftKey) { quickAction(key, node); return; }
         UI[key].sel = id;
-        renderTree(key);
+        applyHoverFx(key);
+        updateLabels(key);
         renderInspector(key);
       });
     })(n.id, n);
@@ -646,12 +974,10 @@
     var refs = EDGEREFS[key] || [];
     var pathSet = {}, pathNodes = {};
     if (UI[key].hover) {
-      var p = bfsPath(key, UI[key].hover) || [];
-      for (var i = 0; i < p.length - 1; i++) {
-        var a = p[i], b = p[i + 1];
-        pathSet[a < b ? a + "|" + b : b + "|" + a] = 1;
-      }
-      for (var i2 = 0; i2 < p.length; i2++) pathNodes[p[i2]] = 1;
+      // ALL minimum-hop routes: every edge/node on any of them is highlighted.
+      var all = bfsAllMinPaths(key, UI[key].hover);
+      for (var ek in all.edgeSet) if (has(all.edgeSet, ek)) pathSet[ek] = 1;
+      for (var nid in all.nodeSet) if (has(all.nodeSet, nid)) pathNodes[nid] = 1;
     }
     var searchActive = !!(UI[key].search || UI[key].filter !== "all");
     for (var j = 0; j < refs.length; j++) {
@@ -664,8 +990,11 @@
       if (na && nb && na.allocated && nb.allocated) { cls = "edge on"; glowShow = "inline"; }
       else if (pathSet[ek]) { cls = "edge path"; }
       else if (na && nb && ((na.allocated && canAlloc(nb)) || (nb.allocated && canAlloc(na)))) cls = "edge next";
-      if (searchActive && !(na && nb && emphasized(key, na) && emphasized(key, nb))) cls += " dim";
+      var dim = searchActive && !(na && nb && emphasized(key, na) && emphasized(key, nb));
+      if (dim) cls += " dim";
       r.line.setAttribute("class", cls);
+      if (r.groove) r.groove.setAttribute("class", dim ? "edge-groove dim" : "edge-groove");
+      if (r.rail) r.rail.setAttribute("class", dim ? "edge-rail dim" : "edge-rail");
       if (r.glow) {
         r.glow.setAttribute("class", "edge-glow");
         r.glow.setAttribute("display", glowShow);
@@ -713,28 +1042,44 @@
     return v;
   }
   function applyView(key) {
-    var svg = $("svg-" + key);
-    if (!svg) return;
+    // Pan/zoom lives ONLY on the viewport <g> transform; the svg's markup
+    // viewBox="0 0 1000 1000" is never touched (CEF1 re-rasterizes slowly).
+    var vp = $("viewport-" + key);
+    if (!vp) return;
     var v = VIEWS[key];
-    svg.setAttribute("viewBox", v.x + " " + v.y + " " + v.w + " " + v.h);
+    var scale = 1000 / v.w;
+    var tx = -v.x * scale, ty = -v.y * scale;
+    vp.setAttribute("transform", "translate(" + tx.toFixed(1) + "," + ty.toFixed(1) + ") scale(" + scale.toFixed(4) + ")");
     var bucket = v.w <= 660 ? 2 : (v.w <= 1050 ? 1 : 0);
     if (bucket !== UI[key].lblBucket) {
       UI[key].lblBucket = bucket;
       updateLabels(key);
     }
   }
-  function toSvgPoint(key, cx, cy) {
+  function toSvgPoint(key, rect, cx, cy) {
     var svg = $("svg-" + key);
-    var rect = svg.getBoundingClientRect();
+    if (!rect && svg) rect = svg.getBoundingClientRect();
+    rect = rect || { left: 0, top: 0, width: 1000, height: 1000 };
     var v = VIEWS[key];
+    // preserveAspectRatio="xMidYMid meet": the 1000x1000 user space is fitted
+    // uniformly inside the element box, centered (letterboxed on one axis).
+    var rectW = rect.width || 1, rectH = rect.height || 1;
+    var svgScale = Math.min(rectW / 1000, rectH / 1000);
+    if (!(svgScale > 0)) svgScale = 1;
+    var ox = (rectW - 1000 * svgScale) / 2;
+    var oy = (rectH - 1000 * svgScale) / 2;
+    var ux = (cx - rect.left - ox) / svgScale;
+    var uy = (cy - rect.top - oy) / svgScale;
     return {
-      x: v.x + ((cx - rect.left) / (rect.width || 1)) * v.w,
-      y: v.y + ((cy - rect.top) / (rect.height || 1)) * v.h
+      x: v.x + (ux / 1000) * v.w,
+      y: v.y + (uy / 1000) * v.h
     };
   }
   function zoomAt(key, cx, cy, factor) {
+    var svg = $("svg-" + key);
+    var rect = svg ? svg.getBoundingClientRect() : null;
     var v = VIEWS[key];
-    var p = toSvgPoint(key, cx, cy);
+    var p = toSvgPoint(key, rect, cx, cy);
     var nw = v.w * factor;
     VIEWS[key] = clampView({
       x: p.x - ((p.x - v.x) / v.w) * nw,
@@ -817,11 +1162,20 @@
       el("div", "statline " + (isTradeoff(k, stats[k]) ? "neg" : "pos"), st, statLabel(k) + ": " + fmtVal(k, stats[k]));
     }
     if (!any) el("div", "statline", st, "No direct stats");
-    if (n.perk) el("div", "perk-tag", tip, "Perk: " + n.perk);
+    if (n.perk) el("div", "perk-tag", tip, perkFull(n.perk));
     el("div", "tt-status", tip, statusText(key, n));
-    var path = bfsPath(key, n.id);
-    if (!n.allocated && path && path.length > 1) {
-      el("div", "tt-path", tip, "Path: " + pathNames(key, path).join(" -> ") + "  (" + pathSp(key, path) + " SP)");
+    var all = bfsAllMinPaths(key, n.id);
+    if (!n.allocated && all.paths.length > 0 && all.paths[0].length > 1) {
+      if (all.paths.length > 1) {
+        el("div", "tt-path", tip, "Min paths (" + all.paths.length + " routes, " + (all.paths[0].length - 1) + " hops, from " + all.minSp + " SP):");
+        var showN = Math.min(3, all.paths.length);
+        for (var pi = 0; pi < showN; pi++) {
+          el("div", "tt-path", tip, pathNames(key, all.paths[pi]).join(" -> "));
+        }
+        if (all.paths.length > 3) el("div", "tt-path", tip, "(+" + (all.paths.length - 3) + " more routes)");
+      } else {
+        el("div", "tt-path", tip, "Path: " + pathNames(key, all.paths[0]).join(" -> ") + " (" + pathSp(key, all.paths[0]) + " SP)");
+      }
     }
     el("div", "tt-hint", tip, n.allocated ? "Double-click / Shift-click to refund" :
       (canAlloc(n) ? "Double-click / Shift-click to allocate" : "Locked"));
@@ -851,14 +1205,14 @@
     }
     for (var p = 0; p < perks.length; p++) {
       any = true;
-      el("span", "bonus-chip pos", grid, "Perk: " + perks[p]);
+      if (perks[p]) el("span", "bonus-chip pos", grid, "Ability: " + perkLabel(perks[p]));
     }
     var nodes = t.nodes || [];
     for (var i = 0; i < nodes.length; i++) {
       var n = nodes[i];
       if (n.kind === "keystone" && n.allocated) {
         any = true;
-        el("div", "ks-item", card, "[Keystone] " + n.name + (n.perk ? " - " + n.perk : ""));
+        el("div", "ks-item", card, "[Keystone] " + n.name + (n.perk ? " — " + perkFull(n.perk) : ""));
       }
     }
     if (!any) el("div", "insp-row", card, "No bonuses allocated yet.");
@@ -880,16 +1234,26 @@
     var card = el("div", "card insp-card", box);
     var head = el("div", "insp-head", card);
     var ic = svgEl("svg", { width: 46, height: 46, viewBox: "-24 -24 48 48", "class": "insp-icon" }, head);
-    if (st === "allocated" || n.kind === "keystone") svgEl("circle", { r: 21, "class": "halo", fill: st === "allocated" ? "rgba(240,192,80,0.22)" : "rgba(56,217,255,0.16)", "pointer-events": "none" }, ic);
+    var ikind = n.kind || "core";
+    var irOut = ikind === "hub" || ikind === "keystone" ? 20 : ikind === "notable" ? 13 : 9;
+    if (st === "allocated" || ikind === "keystone") {
+      var ihc = st === "allocated" ? (key === "zombie" ? "#e04a3f" : "#f0b443") : (key === "zombie" ? "#9be64c" : "#d99b3c");
+      svgEl("circle", { r: irOut + 3, "class": "halo", fill: ihc, "fill-opacity": "0.14", "pointer-events": "none" }, ic);
+    }
+    // Forged dark-stone / bronze medallion housing.
+    svgEl("circle", { r: irOut + 2.5, "class": "socket-well", fill: "#0a0705", stroke: "#241a0e", "stroke-width": 1.2 }, ic);
+    svgEl("circle", { r: irOut + 4, "class": "outer-ring", fill: "none", stroke: "#6b5230", "stroke-width": 1.2 }, ic);
     var shp;
-    if (n.kind === "hub") shp = svgEl("polygon", { points: polyPoints(0, 0, 20, 6, -Math.PI / 2), "class": "shape" }, ic);
-    else if (n.kind === "core") shp = svgEl("circle", { r: 9, "class": "shape" }, ic);
-    else if (n.kind === "notable") shp = svgEl("polygon", { points: "0,-13 13,0 0,13 -13,0", "class": "shape" }, ic);
-    else shp = svgEl("polygon", { points: starPoints(0, 0, 20, 11, 8), "class": "shape" }, ic);
-    shp.setAttribute("fill", st === "allocated" ? "#f0c050" : st === "allocatable" ? "#0e1622" : st === "featlocked" ? "#1c1016" : "#141a26");
-    shp.setAttribute("stroke", st === "allocated" ? "#ffe9ad" : st === "allocatable" ? "#38d9ff" : st === "featlocked" ? "#e05252" : "#293448");
+    if (ikind === "hub") shp = svgEl("polygon", { points: polyPoints(0, 0, irOut, 8, Math.PI / 8), "class": "shape" }, ic);
+    else if (ikind === "keystone") shp = svgEl("polygon", { points: starPoints(0, 0, irOut + 2, irOut - 5, 8), "class": "shape" }, ic);
+    else if (ikind === "notable") shp = svgEl("polygon", { points: polyPoints(0, 0, irOut + 1, 8, Math.PI / 8), "class": "shape" }, ic);
+    else shp = svgEl("circle", { r: irOut + 1, "class": "shape" }, ic);
+    shp.setAttribute("fill", st === "allocated" ? "#f0b443" : st === "allocatable" ? "#14100b" : st === "featlocked" ? "#1c1016" : "#1a1410");
+    shp.setAttribute("stroke", st === "allocated" ? "#ffe9ad" : st === "allocatable" ? "#d99b3c" : st === "featlocked" ? "#e04a3f" : "#8a6a2f");
     shp.setAttribute("stroke-width", "2");
-    svgEl("path", { d: glyphFor(n), "class": "glyph", fill: "none", stroke: st === "allocated" ? "#3a2c05" : "#e8edf5", "stroke-width": 1.6 }, ic);
+    svgEl("circle", { r: Math.max(4, irOut - 5), "class": "bezel-inner", fill: "#14100b", stroke: "#8a6a2f", "stroke-width": 1 }, ic);
+    var inspEmblem = svgEl("g", { "class": "emblem-grp", transform: "scale(" + (irOut / 16).toFixed(2) + ")" }, ic);
+    drawEmblem(inspEmblem, emblemKeyFor(n, key), key === "zombie");
     var tit = el("div", "insp-title", head);
     tit.appendChild(document.createTextNode(n.name));
     el("span", "badge " + (n.kind || "core"), head, n.kind || "core");
@@ -899,7 +1263,8 @@
     reqRow(rg, "SP cost", (n.cost || 0) + " SP", true);
     var rl = Number(n.reqLevel || 1);
     reqRow(rg, "Level", "Lv " + lvl + " / needs " + rl, lvl >= rl);
-    var path = bfsPath(key, n.id);
+    var all = bfsAllMinPaths(key, n.id);
+    var path = all.paths.length > 0 ? all.paths[0] : null;
     reqRow(rg, "Path", path ? path.length + " hop(s) from allocated" : "not connected", !!path);
     if (n.reqFeat) {
       var f = featById(n.reqFeat);
@@ -918,12 +1283,21 @@
       if (!has(stats, k)) continue;
       el("div", "statline " + (isTradeoff(k, stats[k]) ? "neg" : "pos"), sl, statLabel(k) + ": " + fmtVal(k, stats[k]));
     }
-    if (n.perk) el("span", "perk-tag", card, "Perk: " + n.perk);
+    if (n.perk) el("div", "perk-tag", card, perkFull(n.perk));
     if (!n.allocated && !canAlloc(n)) {
-      if (path && path.length > 1) {
+      if (all.paths.length > 0 && all.paths[0].length > 1) {
         var pc = el("div", "path-callout", card);
-        el("div", null, pc, "Stepping stones: " + pathNames(key, path).join(" -> "));
-        el("div", null, pc, "Total SP needed: " + pathSp(key, path));
+        if (all.paths.length > 1) {
+          el("div", null, pc, "Min paths (" + all.paths.length + " routes, " + (all.paths[0].length - 1) + " hops, from " + all.minSp + " SP):");
+          var showN = Math.min(3, all.paths.length);
+          for (var pi = 0; pi < showN; pi++) {
+            el("div", null, pc, pathNames(key, all.paths[pi]).join(" -> "));
+          }
+          if (all.paths.length > 3) el("div", null, pc, "(+" + (all.paths.length - 3) + " more routes)");
+        } else {
+          el("div", null, pc, "Stepping stones: " + pathNames(key, path).join(" -> "));
+          el("div", null, pc, "Total SP needed: " + pathSp(key, path));
+        }
       } else if (!path) {
         el("div", "path-callout", card, "Not connected to your allocated nodes.");
       }
@@ -1158,7 +1532,8 @@
         if (deb) clearTimeout(deb);
         deb = setTimeout(function () {
           ui.search = String(s.value || "").toLowerCase();
-          renderTree(key);
+          applyHoverFx(key);
+          updateLabels(key);
         }, 120);
       });
     }
@@ -1168,7 +1543,8 @@
         s.value = "";
         if (s.parentNode) s.parentNode.className = "search-box";
         ui.search = "";
-        renderTree(key);
+        applyHoverFx(key);
+        updateLabels(key);
       });
     }
     var f = $("filters-" + key);
@@ -1183,7 +1559,8 @@
             for (var j = 0; j < fbs.length; j++) {
               fbs[j].className = "chip" + (fbs[j].getAttribute("data-filter") === nm ? " active" : "");
             }
-            renderTree(key);
+            applyHoverFx(key);
+            updateLabels(key);
           });
         })(fbs[i]);
       }
@@ -1231,30 +1608,68 @@
       if (e.preventDefault) e.preventDefault();
       return false;
     });
+    // Kill native SVG/image drag ghosting.
+    on(svg, "dragstart", function (e) {
+      e = e || window.event;
+      if (e.preventDefault) e.preventDefault();
+      return false;
+    });
     on(svg, "mousedown", function (e) {
+      e = e || window.event;
+      var btn = e.button != null ? e.button : (e.which || 1);
+      if (btn === 0 || btn === 1) { if (e.preventDefault) e.preventDefault(); }
       d.active = true; d.moved = false;
       d.sx = e.clientX; d.sy = e.clientY;
       d.vx = VIEWS[key].x; d.vy = VIEWS[key].y;
+      // Cache the layout rect ONCE per drag — never call getBoundingClientRect()
+      // inside mousemove (it forces layout on every mouse event in CEF1).
+      var rect = svg.getBoundingClientRect();
+      d.rectW = rect.width || 1;
+      d.rectH = rect.height || 1;
+      d.pxToSvg = VIEWS[key].w / Math.min(d.rectW, d.rectH);
+      d.dx = 0; d.dy = 0;
+      d.rafId = null;
     });
     on(window, "mousemove", function (e) {
       if (!d.active) return;
+      e = e || window.event;
       var dxPx = e.clientX - d.sx, dyPx = e.clientY - d.sy;
+      d.dx = dxPx; d.dy = dyPx;
       if (Math.abs(dxPx) + Math.abs(dyPx) > 4 && !d.moved) {
         d.moved = true;
         svg.setAttribute("class", "tree-svg dragging");
+        UI[key].hover = null;
+        showTip(key, false);
       }
-      if (d.moved) {
-        var rect = svg.getBoundingClientRect();
+      if (d.moved && d.rafId == null) {
+        // Coalesce pan updates to one per animation frame.
+        d.rafId = raf(function () {
+          d.rafId = null;
+          if (!d.active) return;
+          var v = VIEWS[key];
+          VIEWS[key] = clampView({
+            x: d.vx - d.dx * d.pxToSvg,
+            y: d.vy - d.dy * d.pxToSvg,
+            w: v.w, h: v.h
+          });
+          applyView(key);
+        });
+      }
+    });
+    on(window, "mouseup", function () {
+      if (d.rafId != null) {
+        cancelRaf(d.rafId);
+        d.rafId = null;
+      }
+      if (d.active && d.moved) {
         var v = VIEWS[key];
         VIEWS[key] = clampView({
-          x: d.vx - (dxPx / (rect.width || 1)) * v.w,
-          y: d.vy - (dyPx / (rect.height || 1)) * v.h,
+          x: d.vx - d.dx * d.pxToSvg,
+          y: d.vy - d.dy * d.pxToSvg,
           w: v.w, h: v.h
         });
         applyView(key);
       }
-    });
-    on(window, "mouseup", function () {
       d.active = false;
       svg.setAttribute("class", "tree-svg");
       setTimeout(function () { d.moved = false; }, 0);

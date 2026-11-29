@@ -1,58 +1,6 @@
 {
   "model_batch_per_tick": 3,
-  "humans": [
-    {
-      "key": "hm_runner",
-      "name": "Runner",
-      "desc": "Agile escape specialist (+speed, balanced HP)",
-      "team": "human",
-      "role": "human",
-      "health": 100.0,
-      "armor": 0.0,
-      "speed": 260.0,
-      "gravity": 1.0,
-      "knockback_res": 1.0,
-      "damage_mult": 1.0,
-      "model": "reze_hm_runner",
-      "claw_vmodel": "",
-      "claw_pmodel": "",
-      "flags": ""
-    },
-    {
-      "key": "hm_defender",
-      "name": "Defender",
-      "desc": "Heavy hold-line trooper (+HP, +damage)",
-      "team": "human",
-      "role": "human",
-      "health": 120.0,
-      "armor": 0.0,
-      "speed": 245.0,
-      "gravity": 1.0,
-      "knockback_res": 0.90,
-      "damage_mult": 1.12,
-      "model": "reze_hm_runner",
-      "claw_vmodel": "",
-      "claw_pmodel": "",
-      "flags": ""
-    },
-    {
-      "key": "hm_scout",
-      "name": "Acrobat",
-      "desc": "Low-gravity parkour jumper (-gravity, +speed)",
-      "team": "human",
-      "role": "human",
-      "health": 95.0,
-      "armor": 0.0,
-      "speed": 265.0,
-      "gravity": 0.85,
-      "knockback_res": 1.0,
-      "damage_mult": 0.95,
-      "model": "reze_hm_scout",
-      "claw_vmodel": "",
-      "claw_pmodel": "",
-      "flags": ""
-    }
-  ],
+  "humans": [],
   "zombies": [
     {
       "key": "zm_classic",

@@ -72,7 +72,7 @@
   "classes": {
     "model_batch_per_tick": 3,
     "allow_menu": true,
-    "default_human": "hm_runner",
+    "default_human": "",
     "default_zombie": "zm_classic",
     "default_first_zombie": "zm_mother",
     "default_boss": "zm_nemesis"

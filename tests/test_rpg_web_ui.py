@@ -358,7 +358,8 @@ class FastDLWebUITest(unittest.TestCase):
             "accountLocked",
             "fullCostAp",
             "bosses",
-            "glow-gold",
+            "viewport-",
+            "bfsAllMinPaths",
             "tree-tooltip",
             "tree-search",
             "canvas-legend",
@@ -434,17 +435,159 @@ class FastDLWebUITest(unittest.TestCase):
                           else "display: grid unsupported by CEF1")
         self.assertNotIn("grid-template-columns", css_src)
 
-        # --- Per-tree unique SVG <defs> gradient IDs (human + zombie trees are
-        #     rendered into the same document, so IDs must be suffixed per tree
-        #     instead of shared literals) ---
-        self.assertIn("canvas-bg-", js_src)
-        self.assertIn("canvas-bg-", html)
-        self.assertNotIn('id: "canvas-bg"', js_src)
-        self.assertIn("glow-gold-", js_src)
-        self.assertIn("glow-gold-", html)
+        # --- Zero SVG gradients in the tree renderer: node halos are flat
+        #     translucent <circle> fills and the CSS .canvas-stage paints the
+        #     backdrop, so CEF1 never evaluates an SVG gradient shader and no
+        #     per-tree <defs> ID collisions are possible at all. ---
+        for src, name in ((js_src, "rpg_tree.js"), (html, "served html")):
+            self.assertNotIn("radialGradient", src, name)
+            self.assertNotIn("linearGradient", src, name)
+            self.assertNotIn("url(#", src, name)
+        self.assertNotIn("<defs", js_src, "rpg_tree.js must not emit a <defs> block")
         self.assertNotIn("makeGlow(", js_src)
-        self.assertNotIn('id: "glow-gold"', js_src)
-        self.assertIn("radialGradient", js_src)
+
+    def test_rpg_page_multipath_and_drag_perf(self):
+        """Multi-min-path BFS, transform-based pan/zoom, rAF drag coalescing,
+        and perk ability labels in the /rpg tree UI."""
+        status, _headers, raw = self.request("GET", "/rpg?t=test")
+        self.assertEqual(status, 200)
+        html = raw.decode("utf-8")
+        js_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.js")
+        css_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.css")
+        with open(js_path, "r", encoding="utf-8") as fh:
+            js_src = fh.read()
+        with open(css_path, "r", encoding="utf-8") as fh:
+            css_src = fh.read()
+        self.assertIn(js_src, html)
+        self.assertIn(css_src, html)
+
+        # --- 1. All-minimum-paths BFS helper + its UI wiring ---
+        self.assertIn("function bfsAllMinPaths(key, targetId)", js_src)
+        self.assertIn("function bfsPath(key, targetId)", js_src)  # compat wrapper
+        self.assertIn("parents[nb].push(cur)", js_src)  # multi-parent collection
+        self.assertIn('"edge path"', js_src)   # every min-path edge highlighted
+        self.assertIn('" path-step"', js_src)  # every min-path node highlighted
+        self.assertIn("Min paths (", js_src)
+        self.assertIn("more routes", js_src)
+
+        # --- 2. Pan/zoom via viewport <g> transform, never via viewBox mutation ---
+        self.assertIn('"viewport-" + key', js_src)
+        self.assertIn('vp.setAttribute("transform"', js_src)
+        self.assertNotIn('setAttribute("viewBox"', js_src)
+        self.assertIn("translate(", js_src)
+        # CEF1 drag-lag fixes: cached rect + rAF coalescing + drag guards.
+        self.assertIn("d.pxToSvg", js_src)
+        self.assertIn("Math.min(d.rectW, d.rectH)", js_src)
+        self.assertIn("requestAnimationFrame", js_src)
+        self.assertIn("webkitRequestAnimationFrame", js_src)
+        self.assertIn("cancelRaf(d.rafId)", js_src)
+        self.assertIn("if (DRAG[key].active) return;", js_src)
+        self.assertIn('"dragstart"', js_src)
+        self.assertNotIn('width: 2600', js_src)  # giant backdrop rect removed
+        self.assertIn('"fill-opacity": "0.14"', js_src)  # flat halo circles
+        self.assertIn(".tree-svg.dragging .node", css_src)
+        self.assertIn(".tree-svg.dragging .sector-label", css_src)
+        # Selection/search/filter must not rebuild the whole SVG DOM.
+        self.assertIn("applyHoverFx(key);\n        updateLabels(key);", js_src)
+
+        # --- 3. Perk ability labels + armor_shred percent formatting ---
+        self.assertIn("var PERK_INFO = {", js_src)
+        for perk, title in (
+            ("adrenaline_surge", "Adrenaline Surge"),
+            ("blood_rush", "Blood Rush"),
+            ("plague_lord", "Plague Lord"),
+        ):
+            self.assertIn(perk + ': { name: "' + title + '"', js_src)
+        self.assertIn("Ability: ", js_src)
+        self.assertNotIn("Perk: ", js_src)  # raw perk IDs are never rendered
+        self.assertIn('armor_shred: { label: "Armor Shred", fmt: "pct"', js_src)
+
+        # --- 4. Pure ES5 / CEF1 lexical safety + valid syntax ---
+        self.assertNotIn("=>", js_src)
+        self.assertIsNone(re.search(r"\blet\s", js_src), "let keyword in rpg_tree.js")
+        self.assertIsNone(re.search(r"\bconst\s", js_src), "const keyword in rpg_tree.js")
+        self.assertNotIn("`", js_src, "template literal in rpg_tree.js")
+        self.assertNotIn("innerHTML", js_src)
+        chk = subprocess.run(["node", "--check", js_path], capture_output=True, text=True)
+        self.assertEqual(chk.returncode, 0, chk.stderr)
+
+        # --- 5. Functional check of bfsAllMinPaths on a diamond graph ---
+        # a(allocated) -> b -> d and a -> c -> d are both 2-hop minimum routes;
+        # e is unreachable. Extract the pure functions and run them under node.
+        harness = r'''
+var fs = require("fs");
+var src = fs.readFileSync(process.argv[2], "utf8");
+function extract(name) {
+  var idx = src.indexOf("function " + name + "(");
+  if (idx < 0) throw new Error("missing function " + name);
+  var start = src.indexOf("{", idx), depth = 0;
+  for (var j = start; j < src.length; j++) {
+    var ch = src.charAt(j);
+    if (ch === "{") depth++;
+    else if (ch === "}") { depth--; if (depth === 0) return src.slice(idx, j + 1); }
+  }
+  throw new Error("unbalanced braces in " + name);
+}
+var code = ["has", "tree", "nodeById", "pathSp", "pathNames",
+            "bfsAllMinPaths", "bfsPath"].map(extract).join("\n");
+var DATA = { key: "human", sp: 0, allocated: ["a"], nodes: [
+  { id: "a", name: "A", allocated: true, cost: 0, edges: ["b", "c"] },
+  { id: "b", name: "B", cost: 2, edges: ["d"] },
+  { id: "c", name: "C", cost: 5, edges: ["d"] },
+  { id: "d", name: "D", cost: 3, edges: [] },
+  { id: "e", name: "E", cost: 1, edges: [] }
+], bonuses: { stats: {}, perks: [] } };
+eval(code);
+tree = function () { return DATA; };
+var all = bfsAllMinPaths("human", "d");
+var single = bfsAllMinPaths("human", "b");
+var none = bfsAllMinPaths("human", "e");
+var selfAlloc = bfsAllMinPaths("human", "a");
+console.log(JSON.stringify({
+  paths: all.paths, hops: all.hops, minSp: all.minSp,
+  edges: Object.keys(all.edgeSet).sort(),
+  nodes: Object.keys(all.nodeSet).sort(),
+  wrap: bfsPath("human", "d"),
+  singlePaths: single.paths, singleHops: single.hops,
+  nonePaths: none.paths.length,
+  selfPaths: selfAlloc.paths
+}));
+'''
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as fh:
+            fh.write(harness)
+            harness_path = fh.name
+        self.addCleanup(os.unlink, harness_path)
+        run = subprocess.run(["node", harness_path, js_path], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        out = json.loads(run.stdout)
+        # Both 2-hop routes are collected, with every edge/node on either route.
+        self.assertEqual(out["hops"], 2)
+        self.assertEqual(sorted(out["paths"]), [["a", "b", "d"], ["a", "c", "d"]])
+        self.assertEqual(out["edges"], ["a|b", "a|c", "b|d", "c|d"])
+        self.assertEqual(out["nodes"], ["a", "b", "c", "d"])
+        self.assertEqual(out["minSp"], 5)  # min(2+3 via b, 5+3 via c)
+        self.assertEqual(out["wrap"], ["a", "b", "d"])  # bfsPath -> paths[0]
+        self.assertEqual(out["singlePaths"], [["a", "b"]])
+        self.assertEqual(out["singleHops"], 1)
+        self.assertEqual(out["nonePaths"], 0)        # unreachable node
+        self.assertEqual(out["selfPaths"], [["a"]])  # already-allocated target
+
+    def test_rpg_page_arpg_stone_gold_theme(self):
+        """Style #1 (Dark Fantasy Stone & Burnished Gold): the served /rpg page
+        must carry the forged altar backdrop, recessed conduits, socket housings
+        and multi-tone emblems (JS is inlined verbatim into the page)."""
+        status, _headers, raw = self.request("GET", "/rpg?t=test")
+        self.assertEqual(status, 200)
+        html = raw.decode("utf-8")
+        for marker in ("drawEmblem", "socket-well", "edge-groove", "altar-band", "bevel-hi"):
+            self.assertIn(marker, html, marker)
+        # The theme must stay CEF1/ES5 safe: no gradients, defs or filters.
+        js_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.js")
+        with open(js_path, "r", encoding="utf-8") as fh:
+            js_src = fh.read()
+        self.assertIn(js_src, html)
+        for banned in ("<defs", "radialGradient", "linearGradient", "url(#", "makeGlow("):
+            self.assertNotIn(banned, js_src)
 
     def test_web_base_url_written_and_blocked_from_fastdl(self):
         base_file = os.path.join(self.bridge, "web_base_url.txt")

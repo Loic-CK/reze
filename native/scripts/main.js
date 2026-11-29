@@ -409,7 +409,7 @@ function handleJoin(p) {
 const HELP_CATEGORIES = {
   combat: [
     "^4[ReZE Help]^1 Combat & Shop: ^3/guns^1 buy weapons, ^3/shop^1 extra items, ^3/skills^1 active skills, ^3/unstuck^1 if stuck.",
-    "Classes: ^3/zclass^1 (zombie) / ^3/hclass^1 (human). Leader: ^3/vl^1 vote, ^3/leader^1 menu, ^3/mark^1 ping.",
+    "Zombie Classes: ^3/zclass^1. Leader: ^3/vl^1 vote, ^3/leader^1 menu, ^3/mark^1 ping.",
   ],
   rpg: [
     "^4[ReZE Help]^1 RPG & Profile: ^3/rpg^1 opens the skill tree, feats and respec; the main menu ^3/ze^1 shows level/XP/AP.",

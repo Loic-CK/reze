@@ -24,6 +24,7 @@ import * as lasers from "../addons/lasers.js";
 import * as escalation from "../addons/escalation.js";
 import * as radarPings from "../addons/radar_pings.js";
 import * as bosses from "../addons/bosses.js";
+import * as bossObjectives from "../addons/boss_objectives.js";
 import * as materia from "../addons/materia.js";
 import * as zoneEditor from "../modules/zone_editor.js";
 import * as profiles from "../modules/profiles.js";
@@ -341,29 +342,48 @@ function runStandaloneSuite() {
 
   record(
     runSync("standalone_classes_instant_switch", () => {
-      const p = findAliveHumanBot();
-      assert(p !== null, "no alive human bot for instant switch test");
-      const id = p.id;
-      const hmClasses = classes.getClasses(core.Team.HUMAN);
-      assert(Array.isArray(hmClasses) && hmClasses.length >= 2, `need >= 2 human classes, found ${hmClasses ? hmClasses.length : 0}`);
+      // Human classes were removed — zombie class switching is the live path.
+      return withAliveZombieBot((zb) => {
+        const id = zb.id;
+        const zmClasses = classes
+          .getClasses(core.Team.ZOMBIE)
+          .filter((c) => c.role === core.Role.ZOMBIE && !c.flags);
+        assert(
+          Array.isArray(zmClasses) && zmClasses.length >= 2,
+          `need >= 2 zombie classes, found ${zmClasses ? zmClasses.length : 0}`
+        );
 
-      const curCls = classes.getPlayerClass(id);
-      const other = hmClasses.find((c) => !curCls || c.key !== curCls.key);
-      assert(other, "could not find alternative human class");
+        const prevCls = classes.getPlayerClass(id);
+        const other = zmClasses.find((c) => !prevCls || c.key !== prevCls.key);
+        assert(other, "could not find alternative zombie class");
 
-      // Drop HP to 50% to verify proportional HP preservation (no heal exploit!)
-      const oldMax = Math.max(1, p.maxHealth);
-      p.health = Math.max(1, Math.round(oldMax * 0.5));
+        try {
+          // Drop HP to 50% to verify proportional HP preservation (no heal exploit!)
+          const oldMax = Math.max(1, zb.maxHealth);
+          zb.health = Math.max(1, Math.round(oldMax * 0.5));
 
-      const switched = classes.setPlayerClass(id, other.key, true);
-      assert(switched === true, "setPlayerClass(instant=true) returned false");
+          const switched = classes.setPlayerClass(id, other.key, true);
+          assert(switched === true, "setPlayerClass(instant=true) returned false");
 
-      const afterCls = classes.getPlayerClass(id);
-      assert(afterCls && afterCls.key === other.key, `expected class '${other.key}', got '${afterCls ? afterCls.key : ""}'`);
-      const expectedHp = Math.round(Math.max(1, p.maxHealth) * 0.5);
-      assert(Math.abs(p.health - expectedHp) <= 3, `proportional HP not preserved: got ${p.health}, expected ~${expectedHp}`);
+          const afterCls = classes.getPlayerClass(id);
+          assert(
+            afterCls && afterCls.key === other.key,
+            `expected class '${other.key}', got '${afterCls ? afterCls.key : ""}'`
+          );
+          const expectedHp = Math.round(Math.max(1, zb.maxHealth) * 0.5);
+          assert(
+            Math.abs(zb.health - expectedHp) <= 3,
+            `proportional HP not preserved: got ${zb.health}, expected ~${expectedHp}`
+          );
 
-      return `#${id} -> ${other.key} hp=${p.health}/${p.maxHealth}`;
+          return `#${id} -> ${other.key} hp=${zb.health}/${zb.maxHealth}`;
+        } finally {
+          // Restore the previous zombie class cleanly (no leftover state)
+          if (prevCls && prevCls.key && prevCls.key !== other.key) {
+            classes.setPlayerClass(id, prevCls.key, true);
+          }
+        }
+      });
     })
   );
 
@@ -2132,6 +2152,8 @@ function runStandaloneSuite() {
       const mapName = String(reze.server.mapName || "");
       const backup = mapName ? reze.storage.load("boss_zones", mapName) : null;
       let editorOpen = false;
+      let holdEnt = null; // synthetic held map-trigger entity (removed in finally)
+      let offUseListener = null; // entity_use probe unsubscribe (removed in finally)
       try {
         // Native solid-structure / use / fireTargets API surface must exist
         assert(typeof reze.entities.createSolidBox === "function", "reze.entities.createSolidBox is not a function");
@@ -2200,20 +2222,101 @@ function runStandaloneSuite() {
         const tpDist = Math.hypot(hb.origin.x - reloaded.humanTeleport.x, hb.origin.y - reloaded.humanTeleport.y);
         assert(tpDist <= 160, `human bot not teleported near humanTeleport (dist=${Math.round(tpDist)}u)`);
 
+        // --- holdMapTrigger end-to-end (0 -> 1 -> 0) ---
+        // Synthetic map-trigger entity standing in for the zone's BSP trigger
+        // (e.g. the func_button bound to `rescate_jp` on ze_jurassicpark4).
+        holdEnt = reze.entities.createTriggerBox(
+          { x: origPos.x - 32, y: origPos.y - 32, z: origPos.z - 8 },
+          { x: origPos.x + 32, y: origPos.y + 32, z: origPos.z + 64 },
+          "selftest_hold_trigger"
+        );
+        assert(holdEnt && holdEnt.valid && holdEnt.id > 0, "createTriggerBox for hold test returned invalid entity");
+
+        // Probe entity_use dispatch (vtable hook / pfnUse path) without leaking the listener
+        const seenUseEvents = [];
+        offUseListener = reze.on("entity_use", (ev) => {
+          if (ev && ev.entity) seenUseEvents.push({ id: ev.entity.id, cancelled: ev.cancelled === true });
+        });
+
+        assert(bosses.getHeldTriggerCount() === 0, `held count=${bosses.getHeldTriggerCount()} != 0 before hold`);
+        const heldOk = bossObjectives.holdMapTriggerForZone(reloaded, holdEnt, hb.id);
+        assert(heldOk === true, "holdMapTriggerForZone returned false");
+        assert(bosses.getHeldTriggerCount() === 1, `held count=${bosses.getHeldTriggerCount()} != 1 after hold`);
+        assert(bossObjectives.isHeldTriggerZone(reloaded.id) === true, "isHeldTriggerZone false after hold");
+
+        // useEntity on the held trigger must dispatch entity_use without crashing
+        // and the held entity must be cancelled while the boss is alive
+        let useThrew = false;
+        try {
+          assert(reze.entities.useEntity(holdEnt.id, hb.id) === true, "useEntity on held trigger returned false");
+        } catch (err) {
+          useThrew = true;
+        }
+        assert(!useThrew, "useEntity on held trigger threw");
+        const heldUseEvents = seenUseEvents.filter((u) => u.id === holdEnt.id);
+        assert(heldUseEvents.length >= 1, "entity_use did not fire for useEntity on the held trigger");
+        assert(
+          heldUseEvents.every((u) => u.cancelled),
+          "held trigger entity_use was not cancelled while the boss is alive"
+        );
+        // fireTargets on the held targetname must also be safe and stay held
+        try {
+          reze.entities.fireTargets("selftest_hold_trigger", hb.id);
+        } catch (err) {
+          assert(false, `fireTargets on held trigger threw: ${err}`);
+        }
+        assert(bosses.getHeldTriggerCount() === 1, "held trigger was released early by repeat use/fireTargets");
+
+        // A real vtable-hooked map button with NO target is safe to press: the
+        // CBaseEntity::Use vtable hook must dispatch entity_use without crashing.
+        const safeButtons = reze.entities
+          .findByClass("func_button")
+          .filter((b) => b && b.valid && !b.target);
+        if (safeButtons.length > 0) {
+          const btn = safeButtons[0];
+          let btnThrew = false;
+          try {
+            reze.entities.useEntity(btn.id, hb.id);
+          } catch (err) {
+            btnThrew = true;
+          }
+          assert(!btnThrew, "useEntity on func_button threw (vtable hook crash)");
+          assert(
+            seenUseEvents.some((u) => u.id === btn.id),
+            "entity_use did not fire for func_button useEntity (vtable hook path)"
+          );
+        }
+
         // Kill the boss: every solid structure (walls & floors) must be removed cleanly
         bosses.damageBoss(boss.entId, hb.id, 1000);
         assert(
           bosses.getActiveBossStructureCount() === 0,
           `getActiveBossStructureCount()=${bosses.getActiveBossStructureCount()} != 0 after boss kill`
         );
+        // The held map trigger must be replayed + released exactly once on boss death
+        assert(bosses.getHeldTriggerCount() === 0, `held count=${bosses.getHeldTriggerCount()} != 0 after boss kill`);
+        assert(
+          bossObjectives.isHeldTriggerZone(reloaded.id) === false,
+          "isHeldTriggerZone still true after boss kill"
+        );
 
         // On boss death the surviving human must have been teleported to the exit teleporter
         const exitDist = Math.hypot(hb.origin.x - reloaded.humanExitTeleport.x, hb.origin.y - reloaded.humanExitTeleport.y);
         assert(exitDist <= 160, `human bot not teleported near humanExitTeleport (dist=${Math.round(exitDist)}u)`);
 
-        return `zone=${reloaded.id} structs=2 tp=H+Z hold=ON teleport=${Math.round(tpDist)}u cleanup=ok`;
+        return `zone=${reloaded.id} structs=2 tp=H+Z hold=0->1->0 useEvents=${seenUseEvents.length} teleport=${Math.round(tpDist)}u cleanup=ok`;
       } finally {
         bosses.despawnAllBosses();
+        if (offUseListener) {
+          try {
+            offUseListener();
+          } catch (err) {
+            /* ignore */
+          }
+          offUseListener = null;
+        }
+        if (holdEnt && holdEnt.valid) holdEnt.remove();
+        holdEnt = null;
         if (editorOpen) zoneEditor.exitEditor(hb.id);
         const hEnt = reze.entities.byId(hb.id);
         if (hb.alive && hEnt && hEnt.valid) hEnt.origin = origPos;

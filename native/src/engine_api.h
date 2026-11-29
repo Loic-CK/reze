@@ -24,7 +24,7 @@ namespace reze {
 constexpr int kMaxPlayers = 32;
 constexpr int kInvalidEntity = -1;
 #ifndef REZE_VERSION
-#define REZE_VERSION "0.8.0"
+#define REZE_VERSION "0.9.0"
 #endif
 constexpr const char* kNativeVersion = REZE_VERSION;
 
@@ -697,4 +697,30 @@ void Tick(double gameTime);
 void OnPlayerDisconnect(int playerId);
 
 } // namespace lasers
+} // namespace reze
+
+// ============================================================================
+// Internal Bridge (implemented by `reapi_bridge.cpp` / `plugin.cpp`)
+// ============================================================================
+
+// HLSDK edict forward declaration at GLOBAL scope (both SDKs typedef
+// `struct edict_s edict_t` at global scope; repeating the same typedef is
+// legal C++). This header stays SDK-header-free.
+struct edict_s;
+typedef struct edict_s edict_t;
+
+namespace reze {
+namespace internal {
+
+// --- CBaseEntity::Use vtable hook ---
+// ReGameDLL's DispatchUse / CBasePlayer::PlayerUse / FireTargets call
+// CBaseEntity::Use(...) through the entity's C++ vtable, bypassing
+// DLL_FUNCTIONS::pfnUse (MM_Use). Patching the vtable slot makes the JS
+// `entity_use` event fire on every use path (player +USE, FireTargets,
+// UseEntity) exactly once.
+void InstallEntityUseHooks();
+void UninstallEntityUseHooks();
+bool IsUseVtableHooked(edict_t* ent);
+
+} // namespace internal
 } // namespace reze

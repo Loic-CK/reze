@@ -370,16 +370,35 @@ export function getHeldTriggerCount() {
 }
 
 /**
+ * Picks a usable activator for replaying a held trigger: the original
+ * activator when still connected, otherwise any alive human player, else 0
+ * (world) so `useEntity`/`fireTargets` still dispatch cleanly.
+ */
+function resolveReplayActivator(held) {
+  const actId = held && held.activatorId ? held.activatorId : 0;
+  if (actId >= 1) {
+    const p = reze.players.byId(actId);
+    if (p && p.connected) return actId;
+  }
+  const alive = reze.players.alive();
+  for (const p of alive) {
+    if (p && p.connected && core.isHuman(p.id)) return p.id;
+  }
+  return 0;
+}
+
+/**
  * Replays a held map trigger exactly once: `useEntity` on the held entity,
  * falling back to `fireTargets` on its targetname/target. Used on boss
  * defeat and on mid-round despawn cleanup (releaseAllBossObjectives).
  */
 function replayHeldTrigger(held) {
   if (!held) return;
+  const actId = resolveReplayActivator(held);
   let replayed = false;
   if (held.entId > 0 && typeof reze.entities.useEntity === "function") {
     try {
-      replayed = reze.entities.useEntity(held.entId, held.activatorId) !== false;
+      replayed = reze.entities.useEntity(held.entId, actId) !== false;
     } catch (err) {
       reze.server.error(`[ReZE BossObjectives] useEntity replay error: ${err}`);
     }
@@ -388,7 +407,7 @@ function replayHeldTrigger(held) {
     const fireName = held.targetname || held.target;
     if (fireName && typeof reze.entities.fireTargets === "function") {
       try {
-        reze.entities.fireTargets(fireName, held.activatorId);
+        reze.entities.fireTargets(fireName, actId);
       } catch (err) {
         reze.server.error(`[ReZE BossObjectives] fireTargets replay error: ${err}`);
       }
@@ -625,16 +644,16 @@ export function releaseAllBossObjectives() {
   }
   pendingAutoWinTimers.clear();
   // Mid-round despawn (round restart / hot-reload while ACTIVE): replay every
-  // held map trigger BEFORE clearing so the escape/defend timer resumes
-  // instead of stalling for the rest of the round.
-  if (core.getState() === core.State.ACTIVE) {
-    for (const held of heldTriggers.values()) {
-      replayHeldTrigger(held);
-    }
-  }
+  // held map trigger AFTER clearing so entity_use cannot cancel the replay
+  // while heldEntityIds still contains the held entity.
+  const shouldReplay = core.getState() === core.State.ACTIVE;
+  const toReplay = shouldReplay ? Array.from(heldTriggers.values()) : [];
   heldTriggers.clear();
   heldEntityIds.clear();
   completedHoldZones.clear();
+  for (const held of toReplay) {
+    replayHeldTrigger(held);
+  }
 }
 
 // ============================================================================
@@ -1612,6 +1631,32 @@ export function initBossObjectives() {
         return;
       }
     }
+  });
+
+  // While a boss fight holds a map trigger entity, any further +USE press or
+  // touch on that entity is cancelled so the held target (e.g. the rescue
+  // helicopter `rescate_jp` on ze_jurassicpark4) never starts early. This
+  // covers BOTH dispatch paths: the CBaseEntity::Use vtable hook (player +USE
+  // on a func_button, FireTargets, UseEntity) and DLL pfnUse.
+  let lastHoldWarnAt = -999;
+  const warnHeldActivator = (playerId) => {
+    if (!(playerId >= 1)) return;
+    const p = reze.players.byId(playerId);
+    if (!p || !p.connected || !p.alive || p.bot || p.hltv) return;
+    const now = reze.server.gameTime;
+    if (now - lastHoldWarnAt < 2.0) return;
+    lastHoldWarnAt = now;
+    p.chat("^4[ReZE]^1 ^3TIMER HELD!^1 Defeat the boss before activating this again!");
+  };
+  reze.on("entity_use", (ev) => {
+    if (!ev || !ev.entity || !heldEntityIds.has(ev.entity.id)) return;
+    ev.cancel();
+    warnHeldActivator(typeof ev.activator === "number" ? ev.activator : 0);
+  });
+  reze.on("entity_touch", (ev) => {
+    if (!ev || !ev.entity || !heldEntityIds.has(ev.entity.id)) return;
+    ev.cancel();
+    warnHeldActivator(typeof ev.other === "number" ? ev.other : 0);
   });
 
   // New round: drop all held/completed trigger state

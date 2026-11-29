@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <string>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <unordered_map>
@@ -207,6 +208,90 @@ extern std::unordered_set<int> g_NativeBossEnts;
 // edicts whose index is registered in g_NativeBossEnts.
 inline bool IsNativeBossEnt(edict_t* e) {
     return e && !e->free && g_NativeBossEnts.find(IndexOf(e)) != g_NativeBossEnts.end();
+}
+
+// ============================================================================
+// CBaseEntity::Use Vtable Hook
+// ============================================================================
+// ReGameDLL's DispatchUse / CBasePlayer::PlayerUse / FireTargets invoke
+// CBaseEntity::Use(...) through the entity's C++ vtable, which bypasses
+// DLL_FUNCTIONS::pfnUse (MM_Use) entirely — so a +USE press on a func_button
+// never fired the JS `entity_use` event. Patching the vtable slot makes the
+// event fire on every use path exactly once (MM_Use returns MRES_IGNORED for
+// hooked entities so DispatchUse -> Hook_CBaseEntity_Use is the single path).
+
+using OrigUseFn = void (*)(CBaseEntity* self, CBaseEntity* pActivator, CBaseEntity* pCaller, USE_TYPE useType, float value);
+
+std::unordered_map<void**, void*> g_HookedUseVtables; // vtable -> original Use fn
+size_t g_UseVtableSlot = 0;
+
+// memcpy-based fn<->void* conversion: avoids conditionally-supported
+// function-pointer/object-pointer casts (clean under -Wall -Wextra -pedantic).
+template <typename F>
+inline void* FnToVoid(F f) {
+    void* p = nullptr;
+    static_assert(sizeof(p) == sizeof(f), "function pointer size mismatch");
+    std::memcpy(&p, &f, sizeof(p));
+    return p;
+}
+
+template <typename F>
+inline F VoidToFn(void* p) {
+    F f = nullptr;
+    static_assert(sizeof(p) == sizeof(f), "function pointer size mismatch");
+    std::memcpy(&f, &p, sizeof(f));
+    return f;
+}
+
+// Itanium C++ ABI: a pointer-to-virtual-member is { ptr, adj } where
+// ptr = vtable_byte_offset + 1 (low bit set) => slot = (ptr - 1) / sizeof(void*).
+// Verified against i386 cs.so: CBaseEntity::Use is slot 46 (0xb8 / 4).
+size_t ResolveUseVtableSlot() {
+    struct Pmf {
+        uintptr_t ptr;
+        ptrdiff_t adj;
+    };
+    void (CBaseEntity::*pmf)(CBaseEntity*, CBaseEntity*, USE_TYPE, float) = &CBaseEntity::Use;
+    Pmf raw{};
+    static_assert(sizeof(raw) == sizeof(pmf), "unexpected pointer-to-member size");
+    std::memcpy(&raw, &pmf, sizeof(raw));
+    if ((raw.ptr & 1u) != 0u) {
+        return static_cast<size_t>((raw.ptr - 1) / sizeof(void*));
+    }
+    return 46; // fallback (i386 cs.so verified slot)
+}
+
+void Hook_CBaseEntity_Use(CBaseEntity* self, CBaseEntity* pActivator, CBaseEntity* pCaller, USE_TYPE useType, float value) {
+    void** vt = self ? *reinterpret_cast<void***>(self) : nullptr;
+    void* orig = nullptr;
+    if (vt) {
+        const auto it = g_HookedUseVtables.find(vt);
+        if (it != g_HookedUseVtables.end()) {
+            orig = it->second;
+        }
+    }
+
+    const int entIdx = IndexOfEnt(self);
+    const int actIdx = IndexOfEnt(pActivator);
+    const int callerIdx = IndexOfEnt(pCaller);
+
+    edict_t* e = (self && self->pev) ? self->edict() : nullptr;
+    if (e && !e->free && !e->v.classname.IsNull()) {
+        const char* cls = STRING(e->v.classname);
+        if (cls && std::strcmp(cls, "game_text") == 0) {
+            const char* tname = (!e->v.targetname.IsNull()) ? STRING(e->v.targetname) : "";
+            const char* msg = (!e->v.message.IsNull()) ? STRING(e->v.message) : "";
+            reze::events::OnGameText(entIdx, actIdx, tname, msg, 4.0f);
+        }
+    }
+
+    const auto res = reze::events::OnEntityUse(entIdx, callerIdx, actIdx, static_cast<int>(useType), value);
+    if (res == reze::HookResult::Supercede) {
+        return; // JS cancelled the use — never call the original function
+    }
+    if (orig) {
+        VoidToFn<OrigUseFn>(orig)(self, pActivator, pCaller, useType, value);
+    }
 }
 
 // Pending func_breakable multi-damage accumulated between ClearMultiDamage and
@@ -1126,8 +1211,106 @@ bool InitReGameHooks(void* gameDllSymbol) {
     return true;
 }
 
+void UninstallEntityUseHooks() {
+    for (auto& kv : g_HookedUseVtables) {
+        void** vt = kv.first;
+        void* orig = kv.second;
+        if (vt && orig && g_UseVtableSlot > 0) {
+            const long pageSize = sysconf(_SC_PAGESIZE);
+            if (pageSize > 0) {
+                const uintptr_t pageMask = ~static_cast<uintptr_t>(pageSize - 1);
+                void** slotAddr = &vt[g_UseVtableSlot];
+                const uintptr_t addr = reinterpret_cast<uintptr_t>(slotAddr);
+                const uintptr_t pageStart = addr & pageMask;
+                size_t len = static_cast<size_t>(pageSize);
+                if ((addr + sizeof(void*)) > (pageStart + static_cast<uintptr_t>(pageSize))) {
+                    len = static_cast<size_t>(pageSize) * 2; // slot straddles a page boundary
+                }
+                (void)mprotect(reinterpret_cast<void*>(pageStart), len, PROT_READ | PROT_WRITE);
+            }
+            vt[g_UseVtableSlot] = orig;
+        }
+    }
+    g_HookedUseVtables.clear();
+}
+
+bool IsUseVtableHooked(edict_t* ent) {
+    if (!ent || ent->free || !ent->pvPrivateData) return false;
+    void** vt = *reinterpret_cast<void***>(ent->pvPrivateData);
+    return vt && g_HookedUseVtables.find(vt) != g_HookedUseVtables.end();
+}
+
+void InstallEntityUseHooks() {
+    if (!gpGlobals) return;
+    if (g_UseVtableSlot == 0) {
+        g_UseVtableSlot = ResolveUseVtableSlot();
+    }
+    const size_t slot = g_UseVtableSlot;
+
+    // Interactive / map-trigger classes whose Use must reach JS `entity_use`.
+    static const char* kUseClasses[] = {
+        "func_button", "func_rot_button", "momentary_rot_button", "button_target",
+        "game_text", "multi_manager", "trigger_relay", "trigger_once",
+        "trigger_multiple", "trigger_changetarget",
+    };
+
+    const long pageSize = sysconf(_SC_PAGESIZE);
+    if (pageSize <= 0) return;
+    const uintptr_t pageMask = ~static_cast<uintptr_t>(pageSize - 1);
+    void* hookPtr = FnToVoid(&Hook_CBaseEntity_Use);
+
+    int hooked = 0;
+    const int last = gpGlobals->maxEntities;
+    for (int i = 1; i < last; ++i) {
+        edict_t* e = g_engfuncs.pfnPEntityOfEntIndex ? g_engfuncs.pfnPEntityOfEntIndex(i) : nullptr;
+        if (!e || e->free || !e->pvPrivateData || e->v.classname.IsNull()) continue;
+        const char* cls = STRING(e->v.classname);
+        if (!cls) continue;
+        bool match = false;
+        for (const char* k : kUseClasses) {
+            if (std::strcmp(cls, k) == 0) {
+                match = true;
+                break;
+            }
+        }
+        if (!match) continue;
+
+        void** vt = *reinterpret_cast<void***>(e->pvPrivateData);
+        if (!vt) continue;
+        if (g_HookedUseVtables.find(vt) != g_HookedUseVtables.end()) continue; // already patched
+
+        void* orig = vt[slot];
+        if (orig == hookPtr) continue; // safety: never store the hook as "original"
+
+        // Page-align &vt[slot] and make the vtable page writable (covers a
+        // slot straddling a page boundary by spanning two pages).
+        void** slotAddr = &vt[slot];
+        const uintptr_t addr = reinterpret_cast<uintptr_t>(slotAddr);
+        const uintptr_t pageStart = addr & pageMask;
+        size_t len = static_cast<size_t>(pageSize);
+        if ((addr + sizeof(void*)) > (pageStart + static_cast<uintptr_t>(pageSize))) {
+            len = static_cast<size_t>(pageSize) * 2;
+        }
+        if (mprotect(reinterpret_cast<void*>(pageStart), len, PROT_READ | PROT_WRITE) != 0) {
+            continue;
+        }
+        g_HookedUseVtables[vt] = orig;
+        vt[slot] = hookPtr;
+        ++hooked;
+    }
+
+    if (hooked > 0) {
+        char buf[192];
+        std::snprintf(buf, sizeof(buf),
+                      "[ReZE Native] Hooked CBaseEntity::Use vtable slot %zu on %d new vtable(s) (%zu total).",
+                      slot, hooked, g_HookedUseVtables.size());
+        reze::engine::LogInfo(buf);
+    }
+}
+
 void ShutdownReGameHooks() {
     CloseTelemetrySocket();
+    UninstallEntityUseHooks();
 
     if (g_ReGameHooksRegistered && g_ReGameHookchains) {
         g_ReGameHookchains->CSGameRules_RestartRound()->unregisterHook(&Hook_CSGameRules_RestartRound);
@@ -1188,6 +1371,9 @@ void OnBridgeMapStart() {
     for (int id = 1; id <= reze::kMaxPlayers; ++id) {
         CloseMenuSlotSilent(id);
     }
+    // All map entities exist now: patch the CBaseEntity::Use vtable slots of
+    // interactive/map-trigger classes so +USE / FireTargets reach JS.
+    InstallEntityUseHooks();
 }
 
 void OnBridgeMapEnd() {
@@ -2830,6 +3016,30 @@ int CreateSolidBox(const Vec3& mins, const Vec3& maxs, const char* modelPath, co
     return ent;
 }
 
+// Entities whose Use vtable is NOT hooked (e.g. info_target spawned by
+// createTriggerBox) never reach Hook_CBaseEntity_Use, so UseEntity/FireTargets
+// fire the JS events directly here before delegating to pfnUse. Hooked
+// vtables already go through DispatchUse -> Hook_CBaseEntity_Use, which fires
+// OnEntityUse exactly once and honors Supercede — firing again here would
+// double-fire the event.
+static void DispatchUseWithJsHook(edict_t* eUsed, edict_t* eAct) {
+    if (!eUsed || eUsed->free) return;
+    if (!reze::internal::IsUseVtableHooked(eUsed)) {
+        const int entIdx = IndexOf(eUsed);
+        const int actIdx = eAct ? IndexOf(eAct) : 0;
+        if (!eUsed->v.classname.IsNull() && std::strcmp(STRING(eUsed->v.classname), "game_text") == 0) {
+            const char* tname = (!eUsed->v.targetname.IsNull()) ? STRING(eUsed->v.targetname) : "";
+            const char* msg = (!eUsed->v.message.IsNull()) ? STRING(eUsed->v.message) : "";
+            reze::events::OnGameText(entIdx, actIdx, tname, msg, 4.0f);
+        }
+        const auto res = reze::events::OnEntityUse(entIdx, actIdx, actIdx, 2 /* USE_TOGGLE */, 0.0f);
+        if (res == reze::HookResult::Supercede) {
+            return; // JS cancelled the use — do NOT call pfnUse
+        }
+    }
+    gpGamedllFuncs->dllapi_table->pfnUse(eUsed, eAct);
+}
+
 bool UseEntity(int ent, int activator) {
     if (!g_BridgeServerActive || !gpGamedllFuncs || !gpGamedllFuncs->dllapi_table ||
         !gpGamedllFuncs->dllapi_table->pfnUse) {
@@ -2839,7 +3049,7 @@ bool UseEntity(int ent, int activator) {
     if (!eUsed) return false;
     edict_t* eAct = (activator > 0) ? EdictOf(activator) : EdictOf(0);
     if (!eAct) eAct = eUsed;
-    gpGamedllFuncs->dllapi_table->pfnUse(eUsed, eAct);
+    DispatchUseWithJsHook(eUsed, eAct);
     return true;
 }
 
@@ -2854,7 +3064,7 @@ int FireTargets(const char* targetname, int activator) {
     while (fired < 64) {
         cur = g_engfuncs.pfnFindEntityByString(cur, "targetname", targetname);
         if (!cur || cur->free || IndexOf(cur) <= 0) break;
-        gpGamedllFuncs->dllapi_table->pfnUse(cur, eAct ? eAct : cur);
+        DispatchUseWithJsHook(cur, eAct ? eAct : cur);
         ++fired;
     }
     return fired;

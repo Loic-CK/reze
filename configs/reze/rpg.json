@@ -456,8 +456,7 @@
           "kb_dealt": 0.1,
           "dmg_taken": 0.25
         },
-        "perk": "glass_cannon",
-        "desc": "All-in offense, no armor of the soul. Perk: glass_cannon. +14% damage dealt, +10% knockback dealt, +25% damage taken (risk)."
+        "desc": "All-in offense, no armor of the soul. +14% damage dealt, +10% knockback dealt, +25% damage taken (risk)."
       },
       {
         "id": "h_ks_boss_slayer",
@@ -478,8 +477,7 @@
           "boss_dmg": 0.25,
           "materia_cd_red": 0.1
         },
-        "perk": "boss_slayer",
-        "desc": "Bosses fall before you. Perk: boss_slayer. +25% boss damage, +10% materia cooldown reduction."
+        "desc": "Bosses fall before you. +25% boss damage, +10% materia cooldown reduction."
       },
       {
         "id": "h_vanguard_r1_0",
@@ -708,8 +706,7 @@
           "spawn_armor": 25,
           "speed": -6
         },
-        "perk": "fortress",
-        "desc": "A wall that does not move. Perk: fortress. +15 max HP, +25 spawn armor, -6 move speed."
+        "desc": "A wall that does not move. +15 max HP, +25 spawn armor, -6 move speed."
       },
       {
         "id": "h_ks_jp4_legend",
@@ -731,8 +728,7 @@
           "max_hp": 10,
           "dmg_mult": 0.06
         },
-        "perk": "jp4_legend",
-        "desc": "Forged in the jungle. Perk: jp4_legend. +6 move speed, +10 max HP, +6% damage dealt."
+        "desc": "Forged in the jungle. +6 move speed, +10 max HP, +6% damage dealt."
       },
       {
         "id": "h_acrobat_r1_0",
@@ -960,7 +956,7 @@
           "speed": 4
         },
         "perk": "adrenaline_surge",
-        "desc": "Run like your life depends on it. Perk: adrenaline_surge. +4 move speed."
+        "desc": "When your armor absorbs damage, gain +45 move speed for 2.5s (10s cooldown)."
       },
       {
         "id": "h_ks_air_mastery",
@@ -981,8 +977,7 @@
           "gravity": -0.08,
           "speed": 5
         },
-        "perk": "air_mastery",
-        "desc": "Gravity loses. Perk: air_mastery. -8% gravity (lighter), +5 move speed."
+        "desc": "Gravity loses. -8% gravity (lighter), +5 move speed."
       },
       {
         "id": "h_arcanist_r1_0",
@@ -1210,8 +1205,7 @@
           "materia_cd_red": 0.15,
           "xp_mult": 0.1
         },
-        "perk": "arcane_conduit",
-        "desc": "Mana flows freely. Perk: arcane_conduit. +15% materia cooldown reduction, +10% XP gain."
+        "desc": "Mana flows freely. +15% materia cooldown reduction, +10% XP gain."
       },
       {
         "id": "h_ks_pyro_cryo",
@@ -1232,8 +1226,7 @@
           "dmg_mult": 0.08,
           "ap_mult": 0.1
         },
-        "perk": "pyro_cryo",
-        "desc": "Fire and ice in one build. Perk: pyro_cryo. +8% damage dealt, +10% AP gain."
+        "desc": "Fire and ice in one build. +8% damage dealt, +10% AP gain."
       },
       {
         "id": "h_bridge_0",
@@ -1549,7 +1542,7 @@
           "speed": 4
         },
         "perk": "blood_rush",
-        "desc": "The hunt begins. Perk: blood_rush. +4 move speed."
+        "desc": "When you infect a human, gain +40 move speed and -20% knockback taken for 3.5s."
       },
       {
         "id": "z_ks_berserker",
@@ -1571,8 +1564,7 @@
           "kb_taken": -0.06,
           "dmg_taken": 0.12
         },
-        "perk": "berserker",
-        "desc": "Fury over caution. Perk: berserker. +8 move speed, -6% knockback taken, +12% damage taken (risk)."
+        "desc": "Fury over caution. +8 move speed, -6% knockback taken, +12% damage taken (risk)."
       },
       {
         "id": "z_colossus_r1_0",
@@ -1800,8 +1792,7 @@
           "regen_hps": 120,
           "hp_mult": 0.05
         },
-        "perk": "unholy_regen",
-        "desc": "Wounds close on their own. Perk: unholy_regen. +120 HP/s regeneration, +5% max HP."
+        "desc": "Wounds close on their own. +120 HP/s regeneration, +5% max HP."
       },
       {
         "id": "z_ks_titan_anchor",
@@ -1823,8 +1814,7 @@
           "hp_mult": 0.1,
           "speed": -5
         },
-        "perk": "titan_anchor",
-        "desc": "Nothing moves you. Perk: titan_anchor. -10% knockback taken, +10% max HP, -5 move speed."
+        "desc": "Nothing moves you. -10% knockback taken, +10% max HP, -5 move speed."
       },
       {
         "id": "z_apex_r1_0",
@@ -2052,8 +2042,7 @@
           "gravity": -0.08,
           "speed": 4
         },
-        "perk": "titan_leap",
-        "desc": "Soar and strike. Perk: titan_leap. -8% gravity (lighter), +4 move speed."
+        "desc": "Soar and strike. -8% gravity (lighter), +4 move speed."
       },
       {
         "id": "z_ks_acid_claws",
@@ -2073,8 +2062,7 @@
         "stats": {
           "armor_shred": 0.35
         },
-        "perk": "acid_claws",
-        "desc": "Armor means nothing. Perk: acid_claws. +35% armor shred."
+        "desc": "Armor means nothing. +35% armor shred."
       },
       {
         "id": "z_plague_r1_0",
@@ -2322,7 +2310,7 @@
           "xp_mult": 0.15
         },
         "perk": "plague_lord",
-        "desc": "The plague obeys you. Perk: plague_lord. +8% max HP, +15% XP gain."
+        "desc": "When you infect a human, heal nearby zombies within 220u for +150 HP."
       },
       {
         "id": "z_bridge_0",
