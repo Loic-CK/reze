@@ -580,6 +580,16 @@ declare module "reze" {
 
   export type BossMoveMode = "idle" | "move" | "hold" | "dash";
 
+  export interface BossArenaWall {
+    ax: number;
+    ay: number;
+    bx: number;
+    by: number;
+    minZ?: number;
+    maxZ?: number;
+    halfThickness?: number;
+  }
+
   export interface BossMotorConfig {
     bodyRadius?: number;
     minsZ?: number;
@@ -599,6 +609,7 @@ declare module "reze" {
     seqWalk?: number;
     seqRun?: number;
     separationEnabled?: boolean;
+    walls?: BossArenaWall[];
   }
 
   export interface BossMotorCommand {

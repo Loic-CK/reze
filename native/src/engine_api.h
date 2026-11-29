@@ -707,6 +707,16 @@ void OnPlayerDisconnect(int playerId);
 
 namespace boss_motor {
 
+struct BossArenaWall {
+    float ax = 0.0f;
+    float ay = 0.0f;
+    float bx = 0.0f;
+    float by = 0.0f;
+    float minZ = -8192.0f;
+    float maxZ = 8192.0f;
+    float halfThickness = 14.0f;
+};
+
 struct BossMotorConfig {
     float bodyRadius = 36.0f;
     float minsZ = 0.0f;
@@ -726,6 +736,7 @@ struct BossMotorConfig {
     int seqWalk = 1;
     int seqRun = 2;
     bool separationEnabled = true;
+    std::vector<BossArenaWall> walls;
 };
 
 enum class MoveMode : int {

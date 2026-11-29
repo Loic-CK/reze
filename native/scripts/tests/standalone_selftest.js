@@ -24,6 +24,7 @@ import * as lasers from "../addons/lasers.js";
 import * as escalation from "../addons/escalation.js";
 import * as radarPings from "../addons/radar_pings.js";
 import * as bosses from "../addons/bosses.js";
+import * as bossAi from "../addons/boss_ai.js";
 import * as bossObjectives from "../addons/boss_objectives.js";
 import * as materia from "../addons/materia.js";
 import * as zoneEditor from "../modules/zone_editor.js";
@@ -2466,7 +2467,31 @@ function runStandaloneSuite() {
           `boss not centered inside arena wall ring (dist=${Math.round(centerDist)}u from hb.origin > 48u)`
         );
 
-        return `ent=${boss.entId} preset=gargantua hp=1000->550(p2)->300(p3,enraged) motor=active->null ai=spawn_intro/p1->null trace=ok leashNowarp=${Math.round(leashDrift)}u arenaCenterDist=${Math.round(centerDist)}u`;
+        // Regression (placed arena-wall awareness): extractArenaWalls + raycastArenaWalls2D
+        // must detect placed wall segments and prevent charge selection straight through them.
+        const extractedWalls = bossAi.extractArenaWalls(boss2);
+        assert(extractedWalls.length === 4, `expected 4 extracted arena walls, got ${extractedWalls.length}`);
+        const hitDist = bossAi.raycastArenaWalls2D(boss2.origin, 0, 1, 300, extractedWalls, 32);
+        assert(
+          hitDist < 160,
+          `raycastArenaWalls2D missed placed north wall (hitDist=${hitDist.toFixed(1)} >= 160)`
+        );
+        const blockedCharge = bossAi.selectBestAbility(
+          boss2,
+          boss2.origin,
+          {
+            id: hb.id,
+            origin: { x: boss2.origin.x, y: boss2.origin.y + 240, z: boss2.origin.z },
+            velocity: { x: 0, y: 0, z: 0 },
+          },
+          ["charge"]
+        );
+        assert(
+          blockedCharge === null,
+          `charge selected straight through placed arena wall (got ${blockedCharge})`
+        );
+
+        return `ent=${boss.entId} preset=gargantua hp=1000->550(p2)->300(p3,enraged) motor=active->null ai=spawn_intro/p1->null trace=ok leashNowarp=${Math.round(leashDrift)}u arenaCenterDist=${Math.round(centerDist)}u wallRay=${Math.round(hitDist)}u`;
       } finally {
         bosses.despawnAllBosses();
       }
@@ -3666,6 +3691,59 @@ function runStandaloneSuite() {
     });
   }
 
+  // --- native 60Hz Dash collision against placed BossArenaWall ---
+  let dashMotorEnt = null;
+  let dashOriginX = 0;
+  const dashRing = 140;
+  try {
+    const o = expTarget.origin;
+    const fz = o.z - 36;
+    dashOriginX = o.x;
+    dashMotorEnt = reze.entities.createBoss({
+      origin: { x: o.x, y: o.y, z: fz + 2 },
+      model: bosses.PRESETS.gargantua.model,
+      mins: { x: -32, y: -32, z: 0 },
+      maxs: { x: 32, y: 32, z: 96 },
+    });
+    if (dashMotorEnt) {
+      reze.bossMotor.register(dashMotorEnt.id, {
+        bodyRadius: 36,
+        minsZ: 0,
+        maxsZ: 96,
+        hoverZ: 0,
+        initialFloorZ: fz,
+        turnRateDeg: 720,
+        separationEnabled: false,
+        walls: [
+          {
+            ax: o.x + dashRing,
+            ay: o.y - dashRing,
+            bx: o.x + dashRing,
+            by: o.y + dashRing,
+            minZ: fz - 16,
+            maxZ: fz + 140,
+            halfThickness: 14,
+          },
+        ],
+      });
+      reze.bossMotor.setCommand(dashMotorEnt.id, {
+        mode: "dash",
+        dashDir: { x: 1, y: 0, z: 0 },
+        desiredSpeed: 900,
+        maxTurnRateDeg: 720,
+        leashCenter: { x: o.x, y: o.y, z: fz },
+        leashRadius: 400,
+        animLocked: true,
+      });
+    }
+  } catch (err) {
+    if (dashMotorEnt) {
+      reze.bossMotor.unregister(dashMotorEnt.id);
+      if (dashMotorEnt.valid) dashMotorEnt.remove();
+      dashMotorEnt = null;
+    }
+  }
+
   reze.setTimeout(() => {
     if (typeof unsubExp === "function") unsubExp();
     if (typeof unsubSweep === "function") unsubSweep();
@@ -3714,6 +3792,32 @@ function runStandaloneSuite() {
     } catch (err) {
       fail("native_laser_swept_collision_hit", err instanceof Error ? err.message : String(err));
       failed += 1;
+    }
+
+    // --- native 60Hz Dash vs placed BossArenaWall result ---
+    try {
+      assert(dashMotorEnt !== null && dashMotorEnt.valid, "dashMotorEnt missing");
+      const dst = reze.bossMotor.getState(dashMotorEnt.id);
+      assert(dst && dst.active === true, "dashMotor state inactive");
+      assert(dst.wallHit === true, `dash wallHit=${dst.wallHit} != true (missed placed BossArenaWall)`);
+      const maxAllowX = dashOriginX + dashRing - 14 - 36 + 3;
+      assert(
+        dst.origin.x <= maxAllowX,
+        `dash penetrated placed arena wall (x=${Math.round(dst.origin.x)} > max=${Math.round(maxAllowX)})`
+      );
+      pass(
+        "boss_motor_dash_arena_wall_stop",
+        `dx=${Math.round(dst.origin.x - dashOriginX)}u wallHit=true`
+      );
+      passed += 1;
+    } catch (err) {
+      fail("boss_motor_dash_arena_wall_stop", err instanceof Error ? err.message : String(err));
+      failed += 1;
+    } finally {
+      if (dashMotorEnt) {
+        reze.bossMotor.unregister(dashMotorEnt.id);
+        if (dashMotorEnt.valid) dashMotorEnt.remove();
+      }
     }
 
     reze.server.print(`[REZE_NATIVE_TEST] STANDALONE SUMMARY: ${passed} passed, ${failed} failed`);

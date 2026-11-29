@@ -26,7 +26,7 @@ import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as hud from "../modules/hud.js";
 import * as zoneEditor from "../modules/zone_editor.js";
-import { canHurtPlayer, markPlayerHurt, selectBestAbility } from "./boss_ai.js";
+import { canHurtPlayer, extractArenaWalls, markPlayerHurt, raycastArenaWalls2D, selectBestAbility } from "./boss_ai.js";
 
 // ============================================================================
 // Constants & Stock Assets (100% vanilla CS 1.6 / HL assets, zero downloads)
@@ -740,6 +740,19 @@ function startCharge(boss, target, now) {
   );
   if (trLane && !trLane.allSolid && trLane.fraction < 1.0) {
     laneLen = Math.max(80, Math.floor(laneLen * trLane.fraction));
+  }
+  const bodyR = Math.max(
+    24,
+    Math.round(
+      Math.max(
+        Math.abs((boss.preset && boss.preset.mins && boss.preset.mins.x) || 32),
+        Math.abs((boss.preset && boss.preset.maxs && boss.preset.maxs.x) || 32)
+      ) * 0.9
+    )
+  );
+  const arenaLaneDist = raycastArenaWalls2D(pos, dirX, dirY, laneLen, extractArenaWalls(boss), bodyR);
+  if (arenaLaneDist < laneLen) {
+    laneLen = Math.max(80, Math.floor(arenaLaneDist));
   }
   boss.movementLocked = true;
   setBossAnim(boss, boss.preset.seq.attack ?? boss.preset.seq.run, 1.2);

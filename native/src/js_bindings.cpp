@@ -2383,6 +2383,32 @@ JSValue BossMotor_register(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValu
         cfg.seqWalk = GetPropInt(ctx, o, "seqWalk", cfg.seqWalk);
         cfg.seqRun = GetPropInt(ctx, o, "seqRun", cfg.seqRun);
         cfg.separationEnabled = GetPropBool(ctx, o, "separationEnabled", cfg.separationEnabled);
+        JSValue wallsArr = JS_GetPropertyStr(ctx, o, "walls");
+        if (JS_IsArray(wallsArr)) {
+            int64_t len = 0;
+            JSValue lenVal = JS_GetPropertyStr(ctx, wallsArr, "length");
+            JS_ToInt64(ctx, &len, lenVal);
+            JS_FreeValue(ctx, lenVal);
+            const int64_t clamped = std::min<int64_t>(len, 256);
+            cfg.walls.reserve(static_cast<size_t>(std::max<int64_t>(0, clamped)));
+            for (int64_t i = 0; i < clamped; ++i) {
+                JSValue item = JS_GetPropertyUint32(ctx, wallsArr, static_cast<uint32_t>(i));
+                if (JS_IsObject(item)) {
+                    boss_motor::BossArenaWall w{};
+                    w.ax = static_cast<float>(GetPropDouble(ctx, item, "ax", 0.0));
+                    w.ay = static_cast<float>(GetPropDouble(ctx, item, "ay", 0.0));
+                    w.bx = static_cast<float>(GetPropDouble(ctx, item, "bx", 0.0));
+                    w.by = static_cast<float>(GetPropDouble(ctx, item, "by", 0.0));
+                    w.minZ = static_cast<float>(GetPropDouble(ctx, item, "minZ", w.minZ));
+                    w.maxZ = static_cast<float>(GetPropDouble(ctx, item, "maxZ", w.maxZ));
+                    w.halfThickness = std::max(
+                        2.0f, static_cast<float>(GetPropDouble(ctx, item, "halfThickness", w.halfThickness)));
+                    cfg.walls.push_back(w);
+                }
+                JS_FreeValue(ctx, item);
+            }
+        }
+        JS_FreeValue(ctx, wallsArr);
     }
     return JS_NewBool(ctx, boss_motor::Register(entId, cfg));
 }

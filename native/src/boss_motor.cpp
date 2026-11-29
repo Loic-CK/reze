@@ -85,8 +85,180 @@ float HullBaseOffsetZ(const BossMotorConfig& cfg) {
     return (cfg.hoverZ <= 0.0f) ? (std::max(0.0f, 36.0f + cfg.minsZ) + 8.0f) : 0.0f;
 }
 
-// Whisker danger for one horizontal direction: solid wall ahead + leash +
-// ledge/pit (for ground bosses that may not drop).
+bool WallOverlapsBossZ(const BossArenaWall& w, const BossMotorConfig& cfg, float originZ) {
+    const float bossMinZ = originZ + cfg.minsZ;
+    const float bossMaxZ = originZ + std::max(cfg.minsZ + 32.0f, cfg.maxsZ);
+    return bossMaxZ > (w.minZ + 2.0f) && bossMinZ < (w.maxZ - 2.0f);
+}
+
+Vec3 ClosestPointOnSeg2D(float px, float py, float ax, float ay, float bx, float by) {
+    const float abx = bx - ax;
+    const float aby = by - ay;
+    const float ab2 = abx * abx + aby * aby;
+    if (ab2 <= 1e-6f) return {ax, ay, 0.0f};
+    const float t = std::clamp(((px - ax) * abx + (py - ay) * aby) / ab2, 0.0f, 1.0f);
+    return {ax + abx * t, ay + aby * t, 0.0f};
+}
+
+bool RayCircleHit2D(float ox, float oy, float dx, float dy, float cx, float cy, float R,
+                    float& bestT, Vec3& bestNorm) {
+    const float a = dx * dx + dy * dy;
+    if (a <= 1e-8f) return false;
+    const float fx = ox - cx;
+    const float fy = oy - cy;
+    const float b = 2.0f * (fx * dx + fy * dy);
+    const float c = fx * fx + fy * fy - R * R;
+    if (c <= 0.0f) {
+        if (b < 0.0f && 0.0f < bestT) {
+            bestT = 0.0f;
+            bestNorm = Normalize2D({fx, fy, 0.0f});
+            return true;
+        }
+        return false;
+    }
+    const float disc = b * b - 4.0f * a * c;
+    if (disc < 0.0f) return false;
+    const float t = (-b - std::sqrt(disc)) / (2.0f * a);
+    if (t >= 0.0f && t < bestT) {
+        bestT = t;
+        bestNorm = Normalize2D({ox + dx * t - cx, oy + dy * t - cy, 0.0f});
+        return true;
+    }
+    return false;
+}
+
+bool SweptCircleVsArenaWalls(const BossMotorConfig& cfg, float originZ, const Vec3& origin,
+                             const Vec3& delta, float radius, float& outFrac, Vec3& outNormal) {
+    outFrac = 1.0f;
+    outNormal = {0.0f, 0.0f, 0.0f};
+    if (cfg.walls.empty() || delta.length2D() <= 1e-6f) return false;
+
+    for (const BossArenaWall& w : cfg.walls) {
+        if (!WallOverlapsBossZ(w, cfg, originZ)) continue;
+        const float R = radius + std::max(2.0f, w.halfThickness);
+        const float abx = w.bx - w.ax;
+        const float aby = w.by - w.ay;
+        const float segLen = std::sqrt(abx * abx + aby * aby);
+        if (segLen <= 1e-3f) {
+            RayCircleHit2D(origin.x, origin.y, delta.x, delta.y, w.ax, w.ay, R, outFrac, outNormal);
+            continue;
+        }
+        const float ux = abx / segLen;
+        const float uy = aby / segLen;
+        const float vx = -uy;
+        const float vy = ux;
+
+        // If already overlapping this capsule, block only inward motion.
+        const Vec3 closest = ClosestPointOnSeg2D(origin.x, origin.y, w.ax, w.ay, w.bx, w.by);
+        const float px = origin.x - closest.x;
+        const float py = origin.y - closest.y;
+        const float dist2 = px * px + py * py;
+        if (dist2 < R * R) {
+            const Vec3 pushNorm = (dist2 > 1e-6f)
+                ? Vec3{px / std::sqrt(dist2), py / std::sqrt(dist2), 0.0f}
+                : Vec3{vx, vy, 0.0f};
+            if (delta.x * pushNorm.x + delta.y * pushNorm.y < 0.0f) {
+                outFrac = 0.0f;
+                outNormal = pushNorm;
+                return true;
+            }
+            continue;
+        }
+
+        // Parallel side slabs of the thick wall segment.
+        const float d0 = (origin.x - w.ax) * vx + (origin.y - w.ay) * vy;
+        const float dv = delta.x * vx + delta.y * vy;
+        if (std::fabs(dv) > 1e-6f) {
+            const float targetD = (dv < 0.0f) ? R : -R;
+            const float t = (targetD - d0) / dv;
+            if (t >= 0.0f && t < outFrac) {
+                const float hx = origin.x + delta.x * t - w.ax;
+                const float hy = origin.y + delta.y * t - w.ay;
+                const float s = hx * ux + hy * uy;
+                if (s >= 0.0f && s <= segLen) {
+                    const float sign = (targetD > 0.0f) ? 1.0f : -1.0f;
+                    outFrac = t;
+                    outNormal = {vx * sign, vy * sign, 0.0f};
+                }
+            }
+        }
+
+        // Rounded endcaps at segment endpoints.
+        RayCircleHit2D(origin.x, origin.y, delta.x, delta.y, w.ax, w.ay, R, outFrac, outNormal);
+        RayCircleHit2D(origin.x, origin.y, delta.x, delta.y, w.bx, w.by, R, outFrac, outNormal);
+    }
+    return outFrac < 1.0f;
+}
+
+void DepenetrateArenaWalls(const Boss& b, Vec3& origin, Vec3& velXY, bool& hitWall, Vec3& hitNormal) {
+    if (b.cfg.walls.empty()) return;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (const BossArenaWall& w : b.cfg.walls) {
+            if (!WallOverlapsBossZ(w, b.cfg, origin.z)) continue;
+            const Vec3 c = ClosestPointOnSeg2D(origin.x, origin.y, w.ax, w.ay, w.bx, w.by);
+            const float dx = origin.x - c.x;
+            const float dy = origin.y - c.y;
+            const float dist = std::sqrt(dx * dx + dy * dy);
+            const float minDist = b.cfg.bodyRadius + std::max(2.0f, w.halfThickness);
+            if (dist < minDist) {
+                Vec3 n{};
+                if (dist > 1e-4f) {
+                    n = {dx / dist, dy / dist, 0.0f};
+                } else {
+                    const float abx = w.bx - w.ax;
+                    const float aby = w.by - w.ay;
+                    const float len = std::sqrt(abx * abx + aby * aby);
+                    n = (len > 1e-3f) ? Vec3{-aby / len, abx / len, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+                    if (b.cmd.leashRadius > 0.0f) {
+                        const float toCx = b.cmd.leashCenter.x - c.x;
+                        const float toCy = b.cmd.leashCenter.y - c.y;
+                        if (toCx * n.x + toCy * n.y < 0.0f) {
+                            n = {-n.x, -n.y, 0.0f};
+                        }
+                    }
+                }
+                const float push = minDist - dist;
+                origin.x += n.x * push;
+                origin.y += n.y * push;
+                const float vn = velXY.x * n.x + velXY.y * n.y;
+                if (vn < 0.0f) {
+                    velXY.x -= n.x * vn;
+                    velXY.y -= n.y * vn;
+                }
+                hitWall = true;
+                hitNormal = n;
+            }
+        }
+    }
+}
+
+bool UnstickBSPHull(int entId, const Vec3& start, Vec3& outStart) {
+    // First test a gentle upward lift (e.g. uneven floor/slope seam).
+    {
+        const Vec3 cand{start.x, start.y, start.z + 8.0f};
+        const auto tr = engine::TraceHull(cand, cand, 1, entId, true);
+        if (!tr.startSolid && !tr.allSolid) {
+            outStart = cand;
+            return true;
+        }
+    }
+    static constexpr float kRadii[] = {4.0f, 8.0f, 16.0f, 24.0f};
+    for (float rad : kRadii) {
+        for (int i = 0; i < 8; ++i) {
+            const float ang = static_cast<float>(i) * (kPi * 0.25f);
+            const Vec3 cand{start.x + std::cos(ang) * rad, start.y + std::sin(ang) * rad, start.z};
+            const auto tr = engine::TraceHull(cand, cand, 1, entId, true);
+            if (!tr.startSolid && !tr.allSolid) {
+                outStart = cand;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Whisker danger for one horizontal direction: solid wall ahead + placed arena
+// walls + leash + ledge/pit (for ground bosses that may not drop).
 float WhiskerDanger(const Boss& b, const Vec3& dir, float whiskerDist) {
     const BossMotorConfig& cfg = b.cfg;
     const BossMotorCommand& cmd = b.cmd;
@@ -101,6 +273,13 @@ float WhiskerDanger(const Boss& b, const Vec3& dir, float whiskerDist) {
         } else {
             danger += 0.3f; // non-horizontal obstruction (ceiling etc.)
         }
+    }
+
+    float wallFrac = 1.0f;
+    Vec3 wallNorm{};
+    if (SweptCircleVsArenaWalls(cfg, b.state.origin.z, b.state.origin, dir * whiskerDist,
+                                std::max(16.0f, cfg.bodyRadius * 0.85f), wallFrac, wallNorm)) {
+        danger += 2.0f * (1.0f - wallFrac) + 0.6f;
     }
 
     if (cmd.leashRadius > 0.0f) {
@@ -195,61 +374,93 @@ Vec3 SweptHorizontalMove(Boss& b, const Vec3& velXY, float dt) {
     const BossMotorConfig& cfg = b.cfg;
     BossMotorState& st = b.state;
     const float startZ = st.origin.z + HullBaseOffsetZ(cfg);
-    const Vec3 start{st.origin.x, st.origin.y, startZ};
+    Vec3 start{st.origin.x, st.origin.y, startZ};
     const Vec3 delta{velXY.x * dt, velXY.y * dt, 0.0f};
 
     st.wallBlocked = false;
     auto tr = engine::TraceHull(start, start + delta, 1, b.entId, true);
     if (tr.startSolid || tr.allSolid) {
-        // Hull grazing a brush corner while embedded: fall back to a point
-        // trace so the boss doesn't freeze at fraction = 0.
-        tr = engine::TraceLine(start, start + delta, b.entId, true);
+        Vec3 unstuck{};
+        if (UnstickBSPHull(b.entId, start, unstuck)) {
+            start = unstuck;
+            st.origin.x = start.x;
+            st.origin.y = start.y;
+            tr = engine::TraceHull(start, start + delta, 1, b.entId, true);
+        }
+        if (tr.startSolid || tr.allSolid) {
+            // Hull still grazing a brush corner: fall back to a point trace.
+            tr = engine::TraceLine(start, start + delta, b.entId, true);
+        }
     }
-    const bool blocked = (tr.fraction < 1.0f && std::fabs(tr.planeNormal.z) < 0.6f);
-    if (!blocked) {
+    const bool bspBlocked = (tr.fraction < 1.0f && std::fabs(tr.planeNormal.z) < 0.6f);
+    float wallFrac = 1.0f;
+    Vec3 wallNorm{};
+    const bool arenaBlocked = SweptCircleVsArenaWalls(cfg, st.origin.z, start, delta, cfg.bodyRadius, wallFrac, wallNorm);
+
+    if (!bspBlocked && !arenaBlocked) {
         const Vec3 end = (tr.fraction >= 1.0f) ? start + delta : tr.endPos;
         return {end.x, end.y, st.origin.z};
     }
 
-    // Step-up: trace up by stepHeight, sweep the remaining delta at the raised
-    // Z, then trace back down onto walkable floor.
-    const Vec3 upStart = start + Vec3{0.0f, 0.0f, cfg.stepHeight};
-    const auto trUp = engine::TraceHull(upStart, upStart + delta, 1, b.entId, true);
-    const bool upBlocked = (trUp.fraction < 1.0f && std::fabs(trUp.planeNormal.z) < 0.6f);
-    if (!upBlocked) {
-        const Vec3 raisedEnd = (trUp.fraction >= 1.0f) ? upStart + delta : trUp.endPos;
-        const auto trDown = engine::TraceHull(raisedEnd, raisedEnd + Vec3{0.0f, 0.0f, -(cfg.stepHeight + 8.0f)}, 1, b.entId, true);
-        const float progOrig = tr.fraction * delta.length2D();
-        const float progStep = trUp.fraction * delta.length2D();
-        if (!trDown.startSolid && !trDown.allSolid && trDown.fraction < 1.0f && trDown.planeNormal.z >= 0.6f &&
-            progStep > progOrig + 1.0f) {
-            return {trDown.endPos.x, trDown.endPos.y, st.origin.z};
+    // Step-up only applies to BSP obstacles when no placed arena wall blocks earlier.
+    if (bspBlocked && (!arenaBlocked || tr.fraction <= wallFrac)) {
+        const Vec3 upStart = start + Vec3{0.0f, 0.0f, cfg.stepHeight};
+        const auto trUp = engine::TraceHull(upStart, upStart + delta, 1, b.entId, true);
+        const bool upBlocked = (trUp.fraction < 1.0f && std::fabs(trUp.planeNormal.z) < 0.6f);
+        if (!upBlocked) {
+            const Vec3 raisedEnd = (trUp.fraction >= 1.0f) ? upStart + delta : trUp.endPos;
+            float upWallFrac = 1.0f;
+            Vec3 upWallNorm{};
+            const bool upArenaBlocked = SweptCircleVsArenaWalls(cfg, st.origin.z + cfg.stepHeight, upStart, delta,
+                                                                cfg.bodyRadius, upWallFrac, upWallNorm);
+            if (!upArenaBlocked) {
+                const auto trDown = engine::TraceHull(raisedEnd, raisedEnd + Vec3{0.0f, 0.0f, -(cfg.stepHeight + 8.0f)}, 1, b.entId, true);
+                const float progOrig = tr.fraction * delta.length2D();
+                const float progStep = trUp.fraction * delta.length2D();
+                if (!trDown.startSolid && !trDown.allSolid && trDown.fraction < 1.0f && trDown.planeNormal.z >= 0.6f &&
+                    progStep > progOrig + 1.0f) {
+                    return {trDown.endPos.x, trDown.endPos.y, st.origin.z};
+                }
+            }
         }
     }
 
-    // 2D wall-slide: project the remaining delta along the wall tangent.
+    // 2D wall-slide: pick earliest blocking normal (placed arena wall vs BSP).
+    const bool useArena = arenaBlocked && (!bspBlocked || wallFrac <= tr.fraction);
+    const Vec3 n = useArena ? wallNorm : tr.planeNormal;
+    const Vec3 hitPos = useArena ? (start + delta * wallFrac) : tr.endPos;
     st.wallBlocked = true;
-    st.wallNormal = tr.planeNormal;
-    const Vec3 n = tr.planeNormal;
-    Vec3 slide = delta - n * delta.dot(n);
+    st.wallNormal = n;
+
+    Vec3 slide = delta - n * std::min(0.0f, delta.dot(n));
     slide.z = 0.0f;
-    const auto tr2 = engine::TraceHull(start, start + slide, 1, b.entId, true);
+    const auto tr2 = engine::TraceHull(hitPos, hitPos + slide, 1, b.entId, true);
+    float slideWallFrac = 1.0f;
+    Vec3 slideWallNorm{};
+    const bool slideArena = SweptCircleVsArenaWalls(cfg, st.origin.z, hitPos, slide, cfg.bodyRadius, slideWallFrac, slideWallNorm);
+    const bool slideBspBlocked = (!tr2.startSolid && !tr2.allSolid && tr2.fraction < 1.0f && std::fabs(tr2.planeNormal.z) < 0.6f);
+
     Vec3 end;
-    if (tr2.fraction >= 1.0f) {
-        end = start + slide;
-    } else if (std::fabs(tr2.planeNormal.z) < 0.6f) {
-        end = tr2.endPos;
-        st.wallNormal = tr2.planeNormal;
-        Vec3 slide2 = slide - tr2.planeNormal * slide.dot(tr2.planeNormal);
-        slide2.z = 0.0f;
-        const auto tr3 = engine::TraceHull(start, start + slide2, 1, b.entId, true);
-        end = (tr3.fraction >= 1.0f) ? start + slide2 : tr3.endPos;
+    if (!slideBspBlocked && !slideArena) {
+        end = (tr2.fraction >= 1.0f) ? hitPos + slide : tr2.endPos;
+    } else if (slideArena && (!slideBspBlocked || slideWallFrac <= tr2.fraction)) {
+        end = hitPos + slide * slideWallFrac;
+        st.wallNormal = slideWallNorm;
     } else {
-        end = tr.endPos;
+        st.wallNormal = tr2.planeNormal;
+        Vec3 slide2 = slide - tr2.planeNormal * std::min(0.0f, slide.dot(tr2.planeNormal));
+        slide2.z = 0.0f;
+        const auto tr3 = engine::TraceHull(hitPos, hitPos + slide2, 1, b.entId, true);
+        float s2WallFrac = 1.0f;
+        Vec3 s2WallNorm{};
+        SweptCircleVsArenaWalls(cfg, st.origin.z, hitPos, slide2, cfg.bodyRadius, s2WallFrac, s2WallNorm);
+        const float maxF = std::min(tr3.fraction, s2WallFrac);
+        end = (maxF >= 1.0f) ? (hitPos + slide2) : (hitPos + slide2 * maxF);
     }
     // Slide the velocity along the wall too, so momentum is preserved.
     Vec3 v2{velXY.x, velXY.y, 0.0f};
-    v2 = v2 - n * v2.dot(n);
+    const float vn = v2.dot(n);
+    if (vn < 0.0f) v2 = v2 - n * vn;
     b.state.velocity.x = v2.x;
     b.state.velocity.y = v2.y;
     return {end.x, end.y, st.origin.z};
@@ -327,17 +538,67 @@ void ProcessBoss(Boss& b, double gameTime, float dt) {
     // --- 60 Hz swept horizontal move (step-up & wall-slide) ---
     Vec3 newOrigin;
     if (cmd.mode == MoveMode::Dash) {
+        const Vec3 dashDir = Normalize2D(velXY.length2D() > 1e-4f ? velXY : cmd.dashDir);
         const float startZ = st.origin.z + HullBaseOffsetZ(cfg);
-        const Vec3 start{st.origin.x, st.origin.y, startZ};
+        Vec3 start{st.origin.x, st.origin.y, startZ};
         const Vec3 delta{velXY.x * dt, velXY.y * dt, 0.0f};
-        const auto tr = engine::TraceHull(start, start + delta, 1, entId, true);
-        if (!tr.startSolid && !tr.allSolid && tr.fraction < 0.99f && std::fabs(tr.planeNormal.z) < 0.6f) {
+        const float stepLen = delta.length2D();
+        const float bodyExtent = std::max(0.0f, cfg.bodyRadius - 16.0f);
+        const float probeLen = stepLen + bodyExtent;
+
+        const auto tr = engine::TraceHull(start, start + dashDir * probeLen, 1, entId, true);
+        if (tr.startSolid || tr.allSolid) {
+            Vec3 unstuck{};
+            if (UnstickBSPHull(entId, start, unstuck)) {
+                start = unstuck;
+            }
             st.wallHit = true;
+            st.wallBlocked = true;
+            st.wallNormal = {-dashDir.x, -dashDir.y, 0.0f};
             velXY = {0.0f, 0.0f, 0.0f};
-            newOrigin = {tr.endPos.x, tr.endPos.y, st.origin.z};
+            newOrigin = {start.x, start.y, st.origin.z};
         } else {
-            const Vec3 end = (tr.fraction >= 1.0f) ? start + delta : tr.endPos;
-            newOrigin = {end.x, end.y, st.origin.z};
+            float allowedLen = stepLen;
+            bool hit = false;
+            Vec3 hitNormal{};
+
+            if (tr.fraction < 1.0f && std::fabs(tr.planeNormal.z) < 0.6f) {
+                const float usable = tr.fraction * probeLen - bodyExtent - 1.5f;
+                if (usable <= stepLen) {
+                    allowedLen = std::max(0.0f, usable);
+                    hit = true;
+                    hitNormal = tr.planeNormal;
+                }
+            }
+
+            float wallFrac = 1.0f;
+            Vec3 wallNorm{};
+            if (SweptCircleVsArenaWalls(cfg, st.origin.z, start, delta, cfg.bodyRadius, wallFrac, wallNorm)) {
+                const float wallLen = std::max(0.0f, wallFrac * stepLen - 1.0f);
+                if (!hit || wallLen <= allowedLen) {
+                    allowedLen = wallLen;
+                    hit = true;
+                    hitNormal = wallNorm;
+                }
+            }
+
+            if (hit) {
+                st.wallHit = true;
+                st.wallBlocked = true;
+                st.wallNormal = hitNormal;
+                velXY = {0.0f, 0.0f, 0.0f};
+                newOrigin = {start.x + dashDir.x * allowedLen, start.y + dashDir.y * allowedLen, st.origin.z};
+                if (allowedLen <= 0.0f) {
+                    const Vec3 backoffTarget{start.x + hitNormal.x * 2.0f, start.y + hitNormal.y * 2.0f, start.z};
+                    const auto tb = engine::TraceHull(start, backoffTarget, 1, entId, true);
+                    if (!tb.startSolid && !tb.allSolid && tb.fraction > 0.0f) {
+                        newOrigin.x = tb.endPos.x;
+                        newOrigin.y = tb.endPos.y;
+                    }
+                }
+            } else {
+                newOrigin = {start.x + delta.x, start.y + delta.y, st.origin.z};
+            }
         }
     } else {
         newOrigin = SweptHorizontalMove(b, velXY, dt);
@@ -370,6 +631,19 @@ void ProcessBoss(Boss& b, double gameTime, float dt) {
                 newOrigin.x -= out.x * pull;
                 newOrigin.y -= out.y * pull;
             }
+        }
+    }
+
+    // --- Hard placed-wall depenetration invariant ---
+    bool depenHit = false;
+    Vec3 depenNorm{};
+    DepenetrateArenaWalls(b, newOrigin, velXY, depenHit, depenNorm);
+    if (depenHit) {
+        st.wallBlocked = true;
+        st.wallNormal = depenNorm;
+        if (cmd.mode == MoveMode::Dash) {
+            st.wallHit = true;
+            velXY = {0.0f, 0.0f, 0.0f};
         }
     }
 

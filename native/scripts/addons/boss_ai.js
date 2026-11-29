@@ -156,6 +156,111 @@ function numOr(v, fallback) {
 // ============================================================================
 
 /**
+ * Convert `boss.structures` wall entries into native `BossArenaWall` descriptors.
+ * @param {object} boss
+ * @returns {Array<{ax:number, ay:number, bx:number, by:number, minZ:number, maxZ:number, halfThickness:number}>}
+ */
+export function extractArenaWalls(boss) {
+  const structures = boss && Array.isArray(boss.structures) ? boss.structures : [];
+  const walls = [];
+  for (const s of structures) {
+    if (!s || s.kind !== "wall" || !s.pointA || !s.pointB) continue;
+    const minZ = Number.isFinite(s.floorZ)
+      ? s.floorZ
+      : Number.isFinite(s.pointA.z)
+        ? s.pointA.z
+        : -8192;
+    const height = Number.isFinite(s.height) && s.height > 0 ? s.height : 140;
+    const thickness = Number.isFinite(s.thickness) && s.thickness > 0 ? s.thickness : 28;
+    walls.push({
+      ax: Number(s.pointA.x) || 0,
+      ay: Number(s.pointA.y) || 0,
+      bx: Number(s.pointB.x) || 0,
+      by: Number(s.pointB.y) || 0,
+      minZ,
+      maxZ: minZ + height,
+      halfThickness: Math.max(2, thickness * 0.5),
+    });
+  }
+  return walls;
+}
+
+function rayCircleHitDist2D(ox, oy, dx, dy, cx, cy, r, bestDist) {
+  const fx = ox - cx;
+  const fy = oy - cy;
+  const b = 2 * (fx * dx + fy * dy);
+  const c = fx * fx + fy * fy - r * r;
+  if (c <= 0) return b < 0 ? 0 : bestDist;
+  const disc = b * b - 4 * c; // dx^2 + dy^2 == 1
+  if (disc < 0) return bestDist;
+  const t = (-b - Math.sqrt(disc)) * 0.5;
+  return t >= 0 && t < bestDist ? t : bestDist;
+}
+
+/**
+ * Analytic 2D ray-vs-placed-arena-walls distance from `origin` along
+ * `(dirX, dirY)`, inflated by `clearance` + wall half-thickness. Returns
+ * `maxDist` when the lane is clear.
+ */
+export function raycastArenaWalls2D(origin, dirX, dirY, maxDist, walls, clearance = 0) {
+  if (!origin || !Array.isArray(walls) || walls.length === 0 || maxDist <= 0) {
+    return maxDist;
+  }
+  const len = Math.hypot(dirX, dirY);
+  if (len <= 1e-6) return maxDist;
+  const ux = dirX / len;
+  const uy = dirY / len;
+  const ox = Number(origin.x) || 0;
+  const oy = Number(origin.y) || 0;
+  const oz = Number(origin.z) || 0;
+  let best = maxDist;
+
+  for (const w of walls) {
+    if (!w) continue;
+    if (Number.isFinite(w.minZ) && Number.isFinite(w.maxZ)) {
+      if (oz + 96 <= w.minZ + 2 || oz >= w.maxZ - 2) continue;
+    }
+    const r = Math.max(0, clearance) + (Number.isFinite(w.halfThickness) ? w.halfThickness : 14);
+    const abx = w.bx - w.ax;
+    const aby = w.by - w.ay;
+    const segLen = Math.hypot(abx, aby);
+    if (segLen <= 1e-3) {
+      best = rayCircleHitDist2D(ox, oy, ux, uy, w.ax, w.ay, r, best);
+      continue;
+    }
+    const sx = abx / segLen;
+    const sy = aby / segLen;
+    const nx = -sy;
+    const ny = sx;
+
+    const tSeg = Math.max(0, Math.min(1, ((ox - w.ax) * abx + (oy - w.ay) * aby) / (segLen * segLen)));
+    const px = ox - (w.ax + abx * tSeg);
+    const py = oy - (w.ay + aby * tSeg);
+    const pLen = Math.hypot(px, py);
+    if (pLen < r) {
+      const pnx = pLen > 1e-4 ? px / pLen : nx;
+      const pny = pLen > 1e-4 ? py / pLen : ny;
+      if (ux * pnx + uy * pny < 0) return 0;
+      continue;
+    }
+
+    const d0 = (ox - w.ax) * nx + (oy - w.ay) * ny;
+    const dv = ux * nx + uy * ny;
+    if (Math.abs(dv) > 1e-6) {
+      const targetD = dv < 0 ? r : -r;
+      const t = (targetD - d0) / dv;
+      if (t >= 0 && t < best) {
+        const s = (ox + ux * t - w.ax) * sx + (oy + uy * t - w.ay) * sy;
+        if (s >= 0 && s <= segLen) best = t;
+      }
+    }
+    best = rayCircleHitDist2D(ox, oy, ux, uy, w.ax, w.ay, r, best);
+    best = rayCircleHitDist2D(ox, oy, ux, uy, w.bx, w.by, r, best);
+  }
+  return best;
+}
+
+/**
  * Creates the per-boss AI state and registers the boss with the native
  * `reze.bossMotor` movement controller (guarded: no-op when the motor API is
  * unavailable). Also pushes nearby players away from the spawn point.
@@ -217,6 +322,7 @@ export function initBossAiState(boss, now = reze.server.gameTime, xenFx = null) 
       seqWalk: preset.seq.walk,
       seqRun: preset.seq.run,
       separationEnabled: true,
+      walls: extractArenaWalls(boss),
     });
     if (typeof reze.bossMotor.setCommand === "function") {
       // True arena leash from tick 0
@@ -391,7 +497,7 @@ export function markPlayerHurt(boss, playerId, now = reze.server.gameTime) {
  * Scores each key in `kit` against the current fight (eligible player counts,
  * target distance / movement, LOS traces) and returns the best ability key.
  * Applies a recency penalty for repeating `ai.lastAbilityKey` plus mild jitter;
- * falls back to `kit[0]` when every score is <= 0. Updates the AI's
+ * returns `null` when every ability scores <= 0. Updates the AI's
  * lastAbility bookkeeping on selection.
  */
 export function selectBestAbility(boss, entPos, target, kit, now = reze.server.gameTime) {
@@ -456,7 +562,7 @@ export function selectBestAbility(boss, entPos, target, kit, now = reze.server.g
         break;
       }
       case "charge": {
-        // Requires dist in [130, 420] AND a clear lane — never charge into walls.
+        // Requires dist in [130, 420] AND a clear lane — never charge into BSP or arena walls.
         if (dist >= 130 && dist <= 420) {
           const tr = reze.entities.traceLine(
             { x: origin.x, y: origin.y, z: origin.z + 36 },
@@ -464,7 +570,19 @@ export function selectBestAbility(boss, entPos, target, kit, now = reze.server.g
             boss ? boss.entId : 0,
             true
           );
-          if (tr && tr.fraction < 0.85) score = 0;
+          const dx = target.origin.x - origin.x;
+          const dy = target.origin.y - origin.y;
+          const bodyR = Math.max(
+            24,
+            Math.round(
+              Math.max(
+                Math.abs((boss && boss.preset && boss.preset.mins && boss.preset.mins.x) || 32),
+                Math.abs((boss && boss.preset && boss.preset.maxs && boss.preset.maxs.x) || 32)
+              ) * 0.9
+            )
+          );
+          const arenaDist = raycastArenaWalls2D(origin, dx, dy, dist, extractArenaWalls(boss), bodyR);
+          if ((tr && tr.fraction < 0.85) || arenaDist < dist * 0.85) score = 0;
           else score = 85;
         }
         break;
@@ -488,6 +606,8 @@ export function selectBestAbility(boss, entPos, target, kit, now = reze.server.g
         score = 0;
     }
 
+    if (score <= 0) continue; // disqualified abilities never receive jitter
+
     if (ai && key === ai.lastAbilityKey) score *= 0.35; // recency penalty
     score += Math.random() * 0.15; // mild jitter so fights feel dynamic
 
@@ -497,8 +617,8 @@ export function selectBestAbility(boss, entPos, target, kit, now = reze.server.g
     }
   }
 
-  const chosen = bestScore > 0 ? bestKey : kit[0];
-  if (ai) {
+  const chosen = bestScore > 0 ? bestKey : null;
+  if (ai && chosen) {
     ai.lastAbilityKey = chosen;
     ai.lastAbilityAt = now;
   }
