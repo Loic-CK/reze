@@ -1,0 +1,902 @@
+/**
+ * ReZE Native — Independent Game-Tier Boss AI Brain (Layer 2) (`addons/boss_ai.js`)
+ *
+ * Self-contained per-boss AI layer that owns targeting, phases, melee
+ * windup/cleave/recovery, stagger, flank/orbit tactics and ability selection,
+ * driving the native `reze.bossMotor` movement controller (guarded — every
+ * call is a no-op when the motor API is absent). `bosses.js` keeps owning the
+ * boss entity lifecycle (`state: "active" | "dying"`); this module never
+ * mutates `boss.state`.
+ *
+ * - `initBossAiState(boss)`      — creates the per-boss AI state Map entry and
+ *   registers the boss hull/anim/speed profile with `reze.bossMotor`, then
+ *   `pushNearby` gently clears players away from the spawn point.
+ * - `onBossDamagedAi(...)`       — threat table, phase-2 speed boost, rolling
+ *   2.0s burst-damage stagger (flinch anim + motor hold).
+ * - `onBossDyingAi(...)`         — DYING state, death anim, motor hold.
+ * - `canHurtPlayer/markPlayerHurt` — per-player melee hurt grace window.
+ * - `selectBestAbility(...)`     — scores a preset ability kit (slam/vortex/
+ *   charge/laser_sweep/plasma_orbs) with LOS traces, recency penalty + jitter.
+ * - `tickBossAi(boss, now, ctx)` — 10 Hz FSM (SPAWN_INTRO → ENGAGE/PATROL ↔
+ *   MELEE_WINDUP → MELEE_RECOVERY, ABILITY_CAST, STAGGER, DYING) sending
+ *   `reze.bossMotor.setCommand(...)` steering commands each tick.
+ * - `getBossAiSnapshot(entId)`   — read-only state for tests / status logs.
+ *
+ * Import surface is deliberately frozen (zero circular imports): `reze`,
+ * `core/config.js`, `core/engine.js`, `modules/zone_editor.js`,
+ * `addons/boss_objectives.js`. Never imports `bosses.js` / `boss_abilities.js`;
+ * the ability module is reached through the `ctx.abilities` handle passed to
+ * `tickBossAi`.
+ */
+
+import * as reze from "reze";
+import * as cfg from "../core/config.js";
+import * as core from "../core/engine.js";
+import * as zoneEditor from "../modules/zone_editor.js";
+import * as objectives from "./boss_objectives.js";
+
+// ============================================================================
+// Frozen Contracts: FSM States & Archetype Tuning
+// ============================================================================
+
+export const AI_STATES = {
+  SPAWN_INTRO: "spawn_intro",
+  PATROL: "patrol",
+  ENGAGE: "engage",
+  MELEE_WINDUP: "melee_windup",
+  MELEE_RECOVERY: "melee_recovery",
+  ABILITY_CAST: "ability_cast",
+  STAGGER: "stagger",
+  DYING: "dying",
+};
+
+export const ARCHETYPES = {
+  gargantua: {
+    role: "bruiser",
+    standoffDist: 78,
+    meleeReach: 118,
+    meleeConeHalfDeg: 65,
+    meleeWindupSec: 0.35,
+    meleeRecoverySec: 0.65,
+    meleeCooldownSec: 1.5,
+    meleeKnockback: 380,
+    orbitDir: 0,
+    preferredRange: 80,
+    turnRateDeg: 240,
+    staggerThresholdPct: 0.14,
+  },
+  controller: {
+    role: "caster",
+    standoffDist: 210,
+    meleeReach: 102,
+    meleeConeHalfDeg: 60,
+    meleeWindupSec: 0.30,
+    meleeRecoverySec: 0.60,
+    meleeCooldownSec: 1.6,
+    meleeKnockback: 360,
+    orbitDir: 1,
+    preferredRange: 220,
+    backoffDist: 115,
+    turnRateDeg: 320,
+    staggerThresholdPct: 0.12,
+  },
+  agrunt: {
+    role: "stalker",
+    standoffDist: 70,
+    meleeReach: 98,
+    meleeConeHalfDeg: 65,
+    meleeWindupSec: 0.25,
+    meleeRecoverySec: 0.55,
+    meleeCooldownSec: 1.3,
+    meleeKnockback: 320,
+    orbitDir: 1,
+    flankAngleDeg: 24,
+    preferredRange: 72,
+    turnRateDeg: 300,
+    staggerThresholdPct: 0.14,
+  },
+  gonarch: {
+    role: "siege",
+    standoffDist: 88,
+    meleeReach: 128,
+    meleeConeHalfDeg: 70,
+    meleeWindupSec: 0.45,
+    meleeRecoverySec: 0.80,
+    meleeCooldownSec: 1.8,
+    meleeKnockback: 440,
+    orbitDir: 0,
+    preferredRange: 90,
+    turnRateDeg: 200,
+    staggerThresholdPct: 0.18,
+  },
+};
+
+// ============================================================================
+// Module State
+// ============================================================================
+
+const aiStates = new Map(); // entId -> aiState
+const aiBossRefs = new Map(); // entId -> boss (for read-only snapshots)
+
+// ============================================================================
+// Helpers
+// ============================================================================
+
+function dist2d(a, b) {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  return Math.hypot(dx, dy);
+}
+
+function angleDeltaDeg(a, b) {
+  return ((a - b + 540) % 360) - 180;
+}
+
+function getArch(boss) {
+  return (boss && ARCHETYPES[boss.presetKey]) || ARCHETYPES.gargantua;
+}
+
+/** Resolves a ctx-provided sound (flat map or per-presetKey map) with fallback. */
+function ctxSound(ctx, boss, key) {
+  const s = ctx && ctx.sounds;
+  if (s) {
+    if (typeof s[key] === "string" && s[key]) return s[key];
+    const pk = boss && boss.presetKey;
+    if (pk && s[pk] && typeof s[pk][key] === "string" && s[pk][key]) return s[pk][key];
+  }
+  return (ctx && ctx.fallbackSound) || "buttons/blip1.wav";
+}
+
+function numOr(v, fallback) {
+  return Number.isFinite(v) ? v : fallback;
+}
+
+// ============================================================================
+// Lifecycle: init / cleanup
+// ============================================================================
+
+/**
+ * Creates the per-boss AI state and registers the boss with the native
+ * `reze.bossMotor` movement controller (guarded: no-op when the motor API is
+ * unavailable). Also pushes nearby players away from the spawn point.
+ * Does NOT mutate `boss.state` — that stays owned by `bosses.js`.
+ */
+export function initBossAiState(boss, now = reze.server.gameTime) {
+  if (!boss || !Number.isFinite(boss.entId)) return null;
+  const arch = getArch(boss);
+  const preset = boss.preset || {};
+  const moveSpeed = Number.isFinite(boss.moveSpeed) ? boss.moveSpeed : 200;
+
+  const bodyRadius = Math.max(
+    24,
+    Math.round(Math.max(Math.abs(preset.mins.x), Math.abs(preset.maxs.x)) * 0.9)
+  );
+
+  const aiState = {
+    state: AI_STATES.SPAWN_INTRO,
+    phase: 1, // 1: >60% HP, 2: <=60% HP (+10% speed), 3: <=35% HP enraged
+    introEndAt: now + (boss.testMode ? 0.4 : Number(cfg.get("bosses.spawn_intro_sec", 1.5)) || 1.5),
+    targetId: 0,
+    targetLockedUntil: 0,
+    threatByPlayer: new Map(), // playerId -> threat
+    hurtGraceByPlayer: new Map(), // playerId -> lastHurtAt
+    burstSamples: [], // { t, dmg } rolling 2.0s stagger window
+    staggerUntil: 0,
+    nextStaggerAt: 0,
+    meleeState: null, // { startedAt, hitAt, endAt, aimYaw, targetId, hitDone }
+    meleeReadyAt: now + 1.5,
+    lastAbilityKey: null,
+    lastAbilityAt: -999,
+    flankSign: 1,
+    nextFlankFlipAt: now + 4.0,
+    lastTickAt: now,
+  };
+  aiStates.set(boss.entId, aiState);
+  aiBossRefs.set(boss.entId, boss);
+
+  if (reze.bossMotor && typeof reze.bossMotor.register === "function") {
+    reze.bossMotor.register(boss.entId, {
+      bodyRadius,
+      minsZ: preset.mins.z,
+      maxsZ: preset.maxs.z,
+      hoverZ: preset.hoverZ,
+      hoverBobAmp: preset.hoverZ > 0 ? 5.0 : 0.0,
+      hoverBobFreq: 2.2,
+      initialFloorZ: boss.floorZ,
+      stepHeight: 26,
+      maxSafeDrop: 96,
+      accel: 760,
+      decel: 960,
+      turnRateDeg: arch.turnRateDeg,
+      nominalWalkSpeed: Math.max(80, Math.round(moveSpeed * 0.72)),
+      nominalRunSpeed: Math.max(120, Math.round(moveSpeed)),
+      seqIdle: preset.seq.idle,
+      seqWalk: preset.seq.walk,
+      seqRun: preset.seq.run,
+      separationEnabled: true,
+    });
+    if (typeof reze.bossMotor.pushNearby === "function") {
+      // Gently push anyone near the spawn point outward immediately
+      reze.bossMotor.pushNearby(boss.entId, bodyRadius + 64, 260);
+    }
+  }
+
+  return aiState;
+}
+
+/** Deletes one boss's AI state and unregisters it from the motor. */
+export function cleanupBossAiState(entId) {
+  aiStates.delete(entId);
+  aiBossRefs.delete(entId);
+  reze.bossMotor?.unregister?.(entId);
+}
+
+/** Deletes every boss AI state and clears the motor. */
+export function cleanupAllBossAiStates() {
+  aiStates.clear();
+  aiBossRefs.clear();
+  reze.bossMotor?.clear?.();
+}
+
+// ============================================================================
+// Damage / Death Hooks
+// ============================================================================
+
+/**
+ * Feeds damage into the AI: threat for the attacker, phase-2 transition with
+ * +10% speed (unless enraged -> phase 3), and a rolling 2.0s burst-damage
+ * stagger check that flinches the boss and holds the motor.
+ */
+export function onBossDamagedAi(boss, attackerId, damage, now = reze.server.gameTime) {
+  if (!boss) return;
+  const ai = aiStates.get(boss.entId);
+  if (!ai) return;
+
+  const dmg = Number(damage) || 0;
+  if (Number.isFinite(attackerId) && attackerId >= 1) {
+    ai.threatByPlayer.set(attackerId, (ai.threatByPlayer.get(attackerId) || 0) + dmg);
+  }
+
+  const ratio = boss.maxHp > 0 ? boss.curHp / boss.maxHp : 1;
+  if (boss.enraged) {
+    ai.phase = 3;
+  } else if (ratio <= 0.60 && ai.phase < 2) {
+    ai.phase = 2;
+    boss.moveSpeed = Math.min(420, Math.round((boss.baseMoveSpeed || boss.moveSpeed) * 1.10));
+  }
+
+  // Rolling 2.0s burst window -> stagger
+  ai.burstSamples.push({ t: now, dmg });
+  ai.burstSamples = ai.burstSamples.filter((s) => s.t >= now - 2.0);
+  let burstSum = 0;
+  for (const s of ai.burstSamples) burstSum += s.dmg;
+
+  const arch = getArch(boss);
+  if (
+    burstSum >= boss.maxHp * arch.staggerThresholdPct &&
+    now >= ai.nextStaggerAt &&
+    ai.state !== AI_STATES.DYING &&
+    ai.state !== AI_STATES.SPAWN_INTRO &&
+    ai.state !== AI_STATES.ABILITY_CAST &&
+    !boss.movementLocked
+  ) {
+    ai.state = AI_STATES.STAGGER;
+    ai.staggerUntil = now + 0.38;
+    ai.nextStaggerAt = now + 12.0;
+    ai.burstSamples = [];
+
+    const ent = reze.entities.byId(boss.entId);
+    if (ent && ent.valid && typeof ent.setAnim === "function") {
+      const seq = boss.preset.seq.flinch ?? boss.preset.seq.idle;
+      ent.setAnim(seq, 1.2, true);
+    }
+    reze.bossMotor?.setCommand?.(boss.entId, { mode: "hold", animLocked: true });
+  }
+}
+
+/** Puts the AI into DYING: motor hold + death animation. */
+export function onBossDyingAi(boss) {
+  if (!boss) return;
+  const ai = aiStates.get(boss.entId);
+  if (ai) ai.state = AI_STATES.DYING;
+  reze.bossMotor?.setCommand?.(boss.entId, { mode: "hold", animLocked: true, desiredSpeed: 0 });
+  const ent = reze.entities.byId(boss.entId);
+  if (ent && ent.valid && typeof ent.setAnim === "function") {
+    ent.setAnim(boss.preset.seq.die, 1.0, true);
+  }
+}
+
+// ============================================================================
+// Per-Player Melee Hurt Grace
+// ============================================================================
+
+/** True when `playerId` may be hurt again by the boss's melee this tick. */
+export function canHurtPlayer(boss, playerId, now = reze.server.gameTime) {
+  const hurtGraceSec = Number(cfg.get("bosses.hurt_grace_sec", 0.65)) || 0.65;
+  const ai = boss ? aiStates.get(boss.entId) : null;
+  const lastHurt = ai ? ai.hurtGraceByPlayer.get(playerId) : undefined;
+  if (!Number.isFinite(lastHurt)) return true;
+  return now - lastHurt >= hurtGraceSec;
+}
+
+/** Records that `playerId` was hurt by the boss's melee at `now`. */
+export function markPlayerHurt(boss, playerId, now = reze.server.gameTime) {
+  const ai = boss ? aiStates.get(boss.entId) : null;
+  if (ai) ai.hurtGraceByPlayer.set(playerId, now);
+}
+
+// ============================================================================
+// Ability Selection
+// ============================================================================
+
+/**
+ * Scores each key in `kit` against the current fight (eligible player counts,
+ * target distance / movement, LOS traces) and returns the best ability key.
+ * Applies a recency penalty for repeating `ai.lastAbilityKey` plus mild jitter;
+ * falls back to `kit[0]` when every score is <= 0. Updates the AI's
+ * lastAbility bookkeeping on selection.
+ */
+export function selectBestAbility(boss, entPos, target, kit, now = reze.server.gameTime) {
+  if (!Array.isArray(kit) || kit.length === 0) return null;
+  const ai = boss ? aiStates.get(boss.entId) : null;
+  const arch = boss ? getArch(boss) : null;
+  const origin = entPos || (boss && boss.origin) || { x: 0, y: 0, z: 0 };
+  const dist = target && target.origin ? dist2d(origin, target.origin) : Infinity;
+  const targetSpeed = target && target.velocity ? reze.vec.length(target.velocity) : 0;
+
+  // Eligible players for AoE scoring (hit_zombies config + editor sessions)
+  const hitZombies = Boolean(cfg.get("bosses.hit_zombies", false));
+  const elig = [];
+  let nearest = Infinity;
+  for (const p of reze.players.alive()) {
+    if (!p || !p.connected || !p.alive) continue;
+    if (!hitZombies && !core.isHuman(p.id)) continue;
+    if (boss && !boss.testMode && zoneEditor.isEditing(p.id)) continue;
+    const d = reze.vec.distance(origin, p.origin);
+    if (d < nearest) nearest = d;
+    elig.push(d);
+  }
+  const countWithin = (r) => {
+    let n = 0;
+    for (const d of elig) if (d <= r) n++;
+    return n;
+  };
+
+  // Clear line of sight boss chest -> target chest
+  let losClear = false;
+  if (target && target.origin) {
+    const tr = reze.entities.traceLine(
+      { x: origin.x, y: origin.y, z: origin.z + 36 },
+      { x: target.origin.x, y: target.origin.y, z: target.origin.z + 36 },
+      boss ? boss.entId : 0,
+      true
+    );
+    losClear = Boolean(tr && tr.fraction >= 0.85);
+  }
+
+  let bestKey = null;
+  let bestScore = 0;
+  for (const key of kit) {
+    let score = 0;
+    switch (key) {
+      case "slam": {
+        // Best with >=1 eligible player within 260u (bonus per extra player);
+        // penalized when the nearest player is > 280u away.
+        const near = countWithin(260);
+        score = 60 + 40 * near;
+        if (nearest > 280) score *= 0.15;
+        break;
+      }
+      case "vortex": {
+        // Best when the caster (or >=2 players) are within 350u, or the
+        // target is kiting at 160-360u.
+        const within350 = countWithin(350);
+        const kiting = dist > 160 && dist < 360;
+        if (within350 >= 2 || (arch && arch.role === "caster" && within350 >= 1) || kiting) {
+          score = 70 + 15 * within350 + (kiting ? 25 : 0);
+        }
+        break;
+      }
+      case "charge": {
+        // Requires dist in [130, 420] AND a clear lane — never charge into walls.
+        if (dist >= 130 && dist <= 420) {
+          const tr = reze.entities.traceLine(
+            { x: origin.x, y: origin.y, z: origin.z + 36 },
+            { x: target.origin.x, y: target.origin.y, z: target.origin.z + 36 },
+            boss ? boss.entId : 0,
+            true
+          );
+          if (tr && tr.fraction < 0.85) score = 0;
+          else score = 85;
+        }
+        break;
+      }
+      case "laser_sweep": {
+        // Strong at mid-long range [140, 520] with clear LOS.
+        if (dist >= 140 && dist <= 520) {
+          score = losClear ? 85 : 12;
+        }
+        break;
+      }
+      case "plasma_orbs": {
+        // Strong at [150, 540] when the target is moving or LOS is mostly clear.
+        if (dist >= 150 && dist <= 540) {
+          score = 80 + (targetSpeed > 40 ? 15 : 0);
+          if (!losClear) score *= 0.4;
+        }
+        break;
+      }
+      default:
+        score = 0;
+    }
+
+    if (ai && key === ai.lastAbilityKey) score *= 0.35; // recency penalty
+    score += Math.random() * 0.15; // mild jitter so fights feel dynamic
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestKey = key;
+    }
+  }
+
+  const chosen = bestScore > 0 ? bestKey : kit[0];
+  if (ai) {
+    ai.lastAbilityKey = chosen;
+    ai.lastAbilityAt = now;
+  }
+  return chosen;
+}
+
+// ============================================================================
+// Melee Cleave (directional AoE swing executed at the windup hit point)
+// ============================================================================
+
+function executeMeleeCleave(boss, ent, arch, meleeState, now, ctx) {
+  const preset = boss.preset;
+  const hitZombies = Boolean(cfg.get("bosses.hit_zombies", false));
+
+  // Swing FX + sound (once per swing)
+  reze.sound.emitAt(ent.origin, ctxSound(ctx, boss, "attack"), 1.0, 1.0, 0, 100);
+  if (ctx && ctx.sprShockwave > 0) {
+    reze.fx.beamCylinder(ent.origin, Math.max(40, arch.meleeReach * 0.6), ctx.sprShockwave, {
+      lifeTenths: 8,
+      width: 12,
+      noise: 0,
+      color: preset.color,
+      brightness: 240,
+      speed: 14,
+    });
+  }
+  reze.fx.dlight(ent.origin, 24, preset.color, 8, 20);
+
+  for (const p of reze.players.alive()) {
+    if (!p || !p.connected || !p.alive) continue;
+    if (!hitZombies && !core.isHuman(p.id)) continue;
+    if (!boss.testMode && zoneEditor.isEditing(p.id)) continue;
+
+    const dx = p.origin.x - ent.origin.x;
+    const dy = p.origin.y - ent.origin.y;
+    const d2 = Math.hypot(dx, dy);
+    if (d2 > arch.meleeReach) continue;
+    if (Math.abs(p.origin.z - ent.origin.z) > 96) continue;
+    if (d2 > 1e-6) {
+      const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (Math.abs(angleDeltaDeg(ang, meleeState.aimYaw)) > arch.meleeConeHalfDeg) continue;
+    }
+    // LOS from boss chest to player chest
+    const tr = reze.entities.traceLine(
+      { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z + 36 },
+      { x: p.origin.x, y: p.origin.y, z: p.origin.z + 24 },
+      boss.entId,
+      true
+    );
+    if (!tr || tr.fraction < 0.85) continue;
+    if (!canHurtPlayer(boss, p.id, now)) continue;
+
+    if (!boss.testMode) {
+      const dmg = preset.meleeDamage;
+      if (p.health <= dmg) {
+        p.kill(false);
+        reze.hud.deathMessage(boss.entId, p.id, false, "boss");
+      } else {
+        p.health = Math.max(1, p.health - dmg);
+      }
+    }
+    markPlayerHurt(boss, p.id, now);
+
+    // Clean outward knockback
+    const len = d2 || 1;
+    p.applyKnockback(
+      {
+        x: (dx / len) * arch.meleeKnockback,
+        y: (dy / len) * arch.meleeKnockback,
+        z: arch.meleeKnockback * 0.6,
+      },
+      boss.entId,
+      900,
+      480
+    );
+    if (!p.bot && !p.hltv) {
+      p.screenFade({
+        duration: 0.25,
+        hold: 0.05,
+        flags: 0,
+        r: preset.color.r,
+        g: preset.color.g,
+        b: preset.color.b,
+        alpha: 110,
+      });
+      if (typeof p.screenShake === "function") {
+        p.screenShake({ amplitude: 8, duration: 0.4, frequency: 45 });
+      }
+    }
+  }
+}
+
+// ============================================================================
+// 10 Hz AI Tick (FSM + motor steering commands)
+// ============================================================================
+
+/**
+ * Advances one boss's AI by one tick. `ctx` = { abilities, sounds,
+ * sprShockwave, fallbackSound } — `abilities.tickBossAbilities(boss, target,
+ * now)` is consulted first so an in-flight telegraphed ability owns the boss
+ * (`ABILITY_CAST`) and this layer does not fight it for the motor.
+ */
+export function tickBossAi(boss, now, ctx) {
+  if (!boss) return;
+  const ai = aiStates.get(boss.entId);
+  if (!ai) return;
+
+  const ent = reze.entities.byId(boss.entId);
+  if (!ent || !ent.valid) {
+    cleanupBossAiState(boss.entId);
+    return;
+  }
+
+  const c = ctx || {};
+  const arch = getArch(boss);
+  const preset = boss.preset;
+
+  // Live motor state (guarded — graceful when the motor API is absent)
+  const motorState = reze.bossMotor?.getState?.(boss.entId) || null;
+  if (motorState && motorState.active !== false) {
+    if (Number.isFinite(motorState.floorZ)) boss.floorZ = motorState.floorZ;
+    if (Number.isFinite(motorState.yaw)) boss.yaw = motorState.yaw;
+  }
+
+  let dt = now - ai.lastTickAt;
+  if (!Number.isFinite(dt) || dt < 0) dt = 0;
+  ai.lastTickAt = now;
+
+  if (boss.state === "dying") ai.state = AI_STATES.DYING;
+
+  // Phase from live HP / enrage flag
+  const hpRatio = boss.maxHp > 0 ? boss.curHp / boss.maxHp : 1;
+  ai.phase = boss.enraged ? 3 : hpRatio <= 0.6 ? 2 : 1;
+
+  // Threat decay
+  for (const [pid, th] of ai.threatByPlayer) {
+    const decayed = th * Math.pow(0.92, dt);
+    if (decayed < 0.01) ai.threatByPlayer.delete(pid);
+    else ai.threatByPlayer.set(pid, decayed);
+  }
+
+  // ---- Target selection (threat + proximity + LOS + hysteresis) ----
+  const isEligible = (p) =>
+    Boolean(p && p.connected && p.alive && core.isHuman(p.id) && (boss.testMode || !zoneEditor.isEditing(p.id)));
+
+  let target = null;
+  let best = null;
+  let bestScore = -Infinity;
+  let curScore = -Infinity;
+  const cur = ai.targetId > 0 ? reze.players.byId(ai.targetId) : null;
+  const curValid = Boolean(cur && isEligible(cur));
+
+  for (const p of reze.players.alive()) {
+    if (!isEligible(p)) continue;
+    const dist = reze.vec.distance(p.origin, ent.origin);
+    let hasLOS = false;
+    if (dist2d(p.origin, ent.origin) <= 1600) {
+      const tr = reze.entities.traceLine(
+        { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z + 36 },
+        { x: p.origin.x, y: p.origin.y, z: p.origin.z + 24 },
+        boss.entId,
+        true
+      );
+      hasLOS = Boolean(tr && tr.fraction >= 0.85);
+    }
+    const threat = ai.threatByPlayer.get(p.id) || 0;
+    const score =
+      (threat + (600 / (dist + 60)) * 220) * (hasLOS ? 1.5 : 0.7) * (p.id === ai.targetId ? 1.35 : 1.0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = p;
+    }
+    if (cur && p.id === cur.id) curScore = score;
+  }
+
+  if (curValid) {
+    target = cur;
+    if (best && best.id !== cur.id && (bestScore > curScore * 1.5 || now >= ai.targetLockedUntil)) {
+      // New target dominates (>1.5x) or the lock expired — switch
+      target = best;
+      ai.targetId = best.id;
+      ai.targetLockedUntil = now + 1.5;
+    } else if (now >= ai.targetLockedUntil) {
+      ai.targetLockedUntil = now + 1.5; // re-lock the current target
+    }
+  } else if (best) {
+    target = best;
+    ai.targetId = best.id;
+    ai.targetLockedUntil = now + 1.5;
+  } else {
+    ai.targetId = 0;
+  }
+
+  const setCmd = (cmd) => {
+    reze.bossMotor?.setCommand?.(boss.entId, cmd);
+  };
+  const leashOf = (nav) => ({
+    leashCenter: {
+      x: nav && Number.isFinite(nav.leashCenterX) ? nav.leashCenterX : boss.origin.x,
+      y: nav && Number.isFinite(nav.leashCenterY) ? nav.leashCenterY : boss.origin.y,
+      z: ent.origin.z,
+    },
+    leashRadius: nav && Number.isFinite(nav.leashRadius) ? nav.leashRadius : boss.arenaRadius,
+  });
+  const faceAlong = (yawDeg) => {
+    const r = (yawDeg * Math.PI) / 180;
+    return {
+      x: ent.origin.x + Math.cos(r) * 120,
+      y: ent.origin.y + Math.sin(r) * 120,
+      z: ent.origin.z,
+    };
+  };
+
+  // ---- FSM ----
+
+  if (ai.state === AI_STATES.DYING) {
+    setCmd({ mode: "hold", animLocked: true, desiredSpeed: 0 });
+    return;
+  }
+
+  if (ai.state === AI_STATES.SPAWN_INTRO) {
+    if (now < ai.introEndAt) {
+      setCmd({
+        mode: "hold",
+        facePos: target ? target.origin : undefined,
+        hasFacePos: !!target,
+        animLocked: true,
+        desiredSpeed: 0,
+        leashCenter: boss.origin,
+        leashRadius: boss.arenaRadius,
+      });
+      return;
+    }
+    ai.state = AI_STATES.ENGAGE;
+  }
+
+  if (ai.state === AI_STATES.STAGGER) {
+    if (now < ai.staggerUntil) {
+      setCmd({ mode: "hold", animLocked: true, desiredSpeed: 0 });
+      return;
+    }
+    setCmd({ mode: "hold", animLocked: false, desiredSpeed: 0 }); // clear anim lock
+    ai.state = AI_STATES.ENGAGE;
+  }
+
+  // Abilities own the boss while a telegraphed cast locks movement
+  const ab =
+    c.abilities && typeof c.abilities.tickBossAbilities === "function"
+      ? c.abilities.tickBossAbilities(boss, target, now)
+      : { movementLocked: false };
+  if (ab && ab.movementLocked) {
+    ai.state = AI_STATES.ABILITY_CAST;
+    ai._wasAbilityLocked = true;
+    return;
+  }
+  if (ai._wasAbilityLocked) {
+    ai._wasAbilityLocked = false;
+    // Prevent an instant melee + ability two-shot right after a cast
+    ai.meleeReadyAt = Math.max(ai.meleeReadyAt, now + 0.85);
+    ai.state = AI_STATES.ENGAGE;
+  }
+
+  if (ai.state === AI_STATES.MELEE_WINDUP && ai.meleeState) {
+    const ms = ai.meleeState;
+    setCmd({
+      mode: "hold",
+      facePos: faceAlong(ms.aimYaw),
+      hasFacePos: true,
+      animLocked: true,
+      desiredSpeed: 0,
+      ...leashOf(null),
+      maxTurnRateDeg: arch.turnRateDeg,
+    });
+
+    if (now >= ms.hitAt && !ms.hitDone) {
+      ms.hitDone = true;
+      executeMeleeCleave(boss, ent, arch, ms, now, c);
+    }
+    if (now >= ms.endAt) {
+      ai.state = AI_STATES.MELEE_RECOVERY;
+    }
+    return;
+  }
+
+  if (ai.state === AI_STATES.MELEE_RECOVERY) {
+    if (now < ai.recoveryUntil) {
+      setCmd({
+        mode: "hold",
+        animLocked: false,
+        desiredSpeed: 0,
+        ...leashOf(null),
+        maxTurnRateDeg: arch.turnRateDeg,
+      });
+      return;
+    }
+    ai.state = AI_STATES.ENGAGE;
+  }
+
+  // ---- ENGAGE / PATROL ----
+  ai.state = target ? AI_STATES.ENGAGE : AI_STATES.PATROL;
+  const nav = objectives.computePatrolSteering(boss, ent.origin, target, now);
+
+  const dist2dTarget = target ? dist2d(ent.origin, target.origin) : Infinity;
+  const zDiffTarget = target ? Math.abs(target.origin.z - ent.origin.z) : Infinity;
+
+  // Melee trigger: close enough, aligned in z, off cooldown
+  if (target && now >= ai.meleeReadyAt && dist2dTarget <= arch.meleeReach * 0.92 && zDiffTarget <= 96) {
+    const aimYaw = (Math.atan2(target.origin.y - ent.origin.y, target.origin.x - ent.origin.x) * 180) / Math.PI;
+    const hitAt = now + arch.meleeWindupSec;
+    const endAt = hitAt + 0.1;
+    ai.recoveryUntil = endAt + arch.meleeRecoverySec;
+    ai.meleeReadyAt = now + arch.meleeCooldownSec;
+    ai.meleeState = { startedAt: now, hitAt, endAt, aimYaw, targetId: target.id, hitDone: false };
+    ai.state = AI_STATES.MELEE_WINDUP;
+    if (typeof ent.setAnim === "function") ent.setAnim(preset.seq.attack, 1.2, true);
+    reze.sound.emitAt(ent.origin, ctxSound(c, boss, "attack"), 0.7, 0.9, 0, 100);
+    reze.fx.dlight(ent.origin, 18, preset.color, 6, 20);
+    setCmd({
+      mode: "hold",
+      facePos: faceAlong(aimYaw),
+      hasFacePos: true,
+      animLocked: true,
+      desiredSpeed: 0,
+      ...leashOf(nav),
+      maxTurnRateDeg: arch.turnRateDeg,
+    });
+    return;
+  }
+
+  const cmd = {
+    mode: "idle",
+    desiredSpeed: 0,
+    animLocked: false,
+    ...leashOf(nav),
+    maxTurnRateDeg: arch.turnRateDeg,
+  };
+
+  // Patrol modes (non-arena): march the waypoint path when the goal is not the target
+  if (nav && nav.moving && boss.patrolMode !== "arena") {
+    const goalIsTarget =
+      !!target && Math.hypot(numOr(nav.goalX, 0) - target.origin.x, numOr(nav.goalY, 0) - target.origin.y) < 2;
+    if (!goalIsTarget) {
+      cmd.mode = "move";
+      cmd.goal = { x: nav.goalX, y: nav.goalY, z: ent.origin.z };
+      cmd.desiredSpeed = boss.moveSpeed * 0.78;
+      cmd.preferRun = false;
+      setCmd(cmd);
+      return;
+    }
+  }
+
+  if (target) {
+    if (arch.role === "caster") {
+      if (dist2dTarget < arch.backoffDist) {
+        // Too close — back away while facing the target
+        const away = Math.atan2(ent.origin.y - target.origin.y, ent.origin.x - target.origin.x);
+        cmd.mode = "move";
+        cmd.goal = {
+          x: ent.origin.x + Math.cos(away) * arch.backoffDist,
+          y: ent.origin.y + Math.sin(away) * arch.backoffDist,
+          z: ent.origin.z,
+        };
+        cmd.desiredSpeed = boss.moveSpeed * 0.8;
+        cmd.preferRun = false;
+        cmd.hasFacePos = true;
+        cmd.facePos = target.origin;
+      } else if (dist2dTarget > arch.preferredRange + 50) {
+        // Too far — approach
+        cmd.mode = "move";
+        cmd.goal = { x: target.origin.x, y: target.origin.y, z: ent.origin.z };
+        cmd.desiredSpeed = boss.moveSpeed;
+        cmd.preferRun = true;
+        cmd.hasFacePos = true;
+        cmd.facePos = target.origin;
+      } else {
+        // In range — strafe/orbit perpendicular at preferred range, facing target
+        const toT = Math.atan2(target.origin.y - ent.origin.y, target.origin.x - ent.origin.x);
+        const perp = toT + (Math.PI / 2) * (arch.orbitDir >= 0 ? 1 : -1);
+        cmd.mode = "move";
+        cmd.goal = {
+          x: ent.origin.x + Math.cos(perp) * arch.preferredRange * 0.5,
+          y: ent.origin.y + Math.sin(perp) * arch.preferredRange * 0.5,
+          z: ent.origin.z,
+        };
+        cmd.desiredSpeed = boss.moveSpeed * 0.7;
+        cmd.preferRun = false;
+        cmd.hasFacePos = true;
+        cmd.facePos = target.origin;
+      }
+    } else if (arch.role === "stalker") {
+      if (now >= ai.nextFlankFlipAt || (motorState && motorState.wallBlocked)) {
+        ai.flankSign = ai.flankSign >= 0 ? -1 : 1;
+        ai.nextFlankFlipAt = now + 4.0;
+      }
+      let goalX = target.origin.x;
+      let goalY = target.origin.y;
+      if (dist2dTarget > 140) {
+        // Aim at an offset point rotated by flankSign * flankAngleDeg around the target
+        const relX = ent.origin.x - target.origin.x;
+        const relY = ent.origin.y - target.origin.y;
+        const rot = ai.flankSign * ((arch.flankAngleDeg || 24) * Math.PI) / 180;
+        const cosR = Math.cos(rot);
+        const sinR = Math.sin(rot);
+        goalX = target.origin.x + relX * cosR - relY * sinR;
+        goalY = target.origin.y + relX * sinR + relY * cosR;
+      }
+      cmd.mode = "move";
+      cmd.goal = { x: goalX, y: goalY, z: ent.origin.z };
+      cmd.desiredSpeed = boss.moveSpeed;
+      cmd.preferRun = dist2dTarget > boss.arenaRadius * 0.45;
+      cmd.hasFacePos = true;
+      cmd.facePos = target.origin;
+    } else {
+      // bruiser / siege: stop cleanly at standoff distance instead of walking
+      // on top of the player; otherwise chase (run when far across the arena)
+      if (dist2dTarget <= arch.standoffDist) {
+        cmd.mode = "idle";
+        cmd.desiredSpeed = 0;
+        cmd.hasFacePos = true;
+        cmd.facePos = target.origin;
+      } else {
+        cmd.mode = "move";
+        cmd.goal = { x: target.origin.x, y: target.origin.y, z: ent.origin.z };
+        cmd.desiredSpeed = boss.moveSpeed;
+        cmd.preferRun = dist2dTarget > boss.arenaRadius * 0.45;
+        cmd.hasFacePos = true;
+        cmd.facePos = target.origin;
+      }
+    }
+  } else {
+    cmd.mode = "idle";
+    cmd.desiredSpeed = 0;
+  }
+
+  setCmd(cmd);
+}
+
+// ============================================================================
+// Read-Only Snapshot (tests / status logs)
+// ============================================================================
+
+/** Returns a JSON-friendly AI snapshot for `entId`, or null when unknown. */
+export function getBossAiSnapshot(entId) {
+  const ai = aiStates.get(entId);
+  if (!ai) return null;
+  const motorState = reze.bossMotor?.getState?.(entId) || null;
+  const boss = aiBossRefs.get(entId);
+  return {
+    state: ai.state,
+    phase: ai.phase,
+    targetId: ai.targetId,
+    targetThreat: ai.targetId > 0 ? ai.threatByPlayer.get(ai.targetId) || 0 : 0,
+    motorSpeed: motorState ? numOr(motorState.speed2D ?? motorState.speed, 0) : 0,
+    stuckTime: motorState ? numOr(motorState.stuckTime ?? motorState.stuckSec, 0) : 0,
+    wallBlocked: Boolean(motorState && motorState.wallBlocked),
+    lastAbility: ai.lastAbilityKey,
+    enraged: boss ? Boolean(boss.enraged) : false,
+  };
+}

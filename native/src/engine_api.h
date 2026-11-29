@@ -487,6 +487,7 @@ Vec3 GetPlayerViewOfs(int id);
 
 int GetPlayerFlags(int id);
 void SetPlayerFlags(int id, int flags);
+int GetPlayerMoveType(int id);
 int GetPlayerButtons(int id);
 int GetPlayerOldButtons(int id);
 
@@ -631,7 +632,7 @@ int FireTargets(const char* targetname, int activator = 0);
 // --- Entity Angles / Animation & Shootable Boss Entities ---
 Vec3 GetEntityAngles(int ent);
 void SetEntityAngles(int ent, const Vec3& angles);
-void SetEntityAnim(int ent, int sequence, float framerate = 1.0f);
+void SetEntityAnim(int ent, int sequence, float framerate = 1.0f, bool forceRestart = false);
 int CreateBossEntity(const Vec3& origin, const char* modelPath, const Vec3& mins, const Vec3& maxs,
                      int sequence, float framerate, float scale, ColorRgb color, int renderFx, int renderAmt);
 void DestroyBossEntity(int ent);
@@ -652,6 +653,7 @@ struct TraceLineResult {
 };
 
 TraceLineResult TraceLine(const Vec3& start, const Vec3& end, int ignoreEnt = 0, bool ignoreMonsters = false);
+TraceLineResult TraceHull(const Vec3& start, const Vec3& end, int hullType = 1, int ignoreEnt = 0, bool ignoreMonsters = false);
 
 // --- Native C++ O(1) Hot-Path Subsystems ---
 
@@ -697,6 +699,80 @@ void Tick(double gameTime);
 void OnPlayerDisconnect(int playerId);
 
 } // namespace lasers
+
+// ============================================================================
+// 60 Hz Native Boss Motor (implemented by `boss_motor.cpp`,
+// pumped every server frame from `plugin.cpp` MM_StartFrame)
+// ============================================================================
+
+namespace boss_motor {
+
+struct BossMotorConfig {
+    float bodyRadius = 36.0f;
+    float minsZ = 0.0f;
+    float maxsZ = 96.0f;
+    float hoverZ = 0.0f;
+    float hoverBobAmp = 0.0f;
+    float hoverBobFreq = 2.0f;
+    float initialFloorZ = 0.0f;
+    float stepHeight = 26.0f;
+    float maxSafeDrop = 96.0f;
+    float accel = 720.0f;
+    float decel = 900.0f;
+    float turnRateDeg = 260.0f;
+    float nominalWalkSpeed = 135.0f;
+    float nominalRunSpeed = 230.0f;
+    int seqIdle = 0;
+    int seqWalk = 1;
+    int seqRun = 2;
+    bool separationEnabled = true;
+};
+
+enum class MoveMode : int {
+    Idle = 0,
+    Move = 1,
+    Hold = 2,
+    Dash = 3,
+};
+
+struct BossMotorCommand {
+    MoveMode mode = MoveMode::Idle;
+    Vec3 goal{};
+    Vec3 facePos{};
+    bool hasFacePos = false;
+    Vec3 dashDir{};
+    float desiredSpeed = 175.0f;
+    float maxTurnRateDeg = 260.0f;
+    Vec3 leashCenter{};
+    float leashRadius = 420.0f;
+    bool animLocked = false;
+    bool allowDrop = false;
+    bool preferRun = false;
+};
+
+struct BossMotorState {
+    bool active = false;
+    Vec3 origin{};
+    Vec3 velocity{};
+    float speed2D = 0.0f;
+    float yaw = 0.0f;
+    float floorZ = 0.0f;
+    bool onGround = true;
+    bool wallBlocked = false;
+    bool wallHit = false;
+    Vec3 wallNormal{};
+    float stuckTime = 0.0f;
+};
+
+bool Register(int entId, const BossMotorConfig& config);
+void Unregister(int entId);
+void ClearAll();
+bool SetCommand(int entId, const BossMotorCommand& cmd);
+bool GetState(int entId, BossMotorState& outState);
+void ApplySpawnSeparation(int entId, float radius, float pushSpeed);
+void Tick(double gameTime);
+
+} // namespace boss_motor
 } // namespace reze
 
 // ============================================================================

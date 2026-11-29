@@ -556,7 +556,7 @@ declare module "reze" {
     setIntUser(slot: 1 | 2 | 3 | 4, value: number): void;
     setNextThink(gameTime: number): void;
     setRendering(fx: number, color: ColorRgb, mode: number, amount: number): void;
-    setAnim(sequence: number, framerate?: number): void;
+    setAnim(sequence: number, framerate?: number, forceRestart?: boolean): void;
     dmgtime: number;
     remove(): void;
   }
@@ -572,6 +572,62 @@ declare module "reze" {
     color?: ColorRgb;
     renderFx?: number;
     renderAmt?: number;
+  }
+
+  // ==========================================================================
+  // 60 Hz Native Boss Motor (reze.bossMotor)
+  // ==========================================================================
+
+  export type BossMoveMode = "idle" | "move" | "hold" | "dash";
+
+  export interface BossMotorConfig {
+    bodyRadius?: number;
+    minsZ?: number;
+    maxsZ?: number;
+    hoverZ?: number;
+    hoverBobAmp?: number;
+    hoverBobFreq?: number;
+    initialFloorZ?: number;
+    stepHeight?: number;
+    maxSafeDrop?: number;
+    accel?: number;
+    decel?: number;
+    turnRateDeg?: number;
+    nominalWalkSpeed?: number;
+    nominalRunSpeed?: number;
+    seqIdle?: number;
+    seqWalk?: number;
+    seqRun?: number;
+    separationEnabled?: boolean;
+  }
+
+  export interface BossMotorCommand {
+    mode?: BossMoveMode;
+    goal?: Vec3;
+    facePos?: Vec3;
+    hasFacePos?: boolean;
+    dashDir?: Vec3;
+    desiredSpeed?: number;
+    maxTurnRateDeg?: number;
+    leashCenter?: Vec3;
+    leashRadius?: number;
+    animLocked?: boolean;
+    allowDrop?: boolean;
+    preferRun?: boolean;
+  }
+
+  export interface BossMotorState {
+    active: boolean;
+    origin: Vec3;
+    velocity: Vec3;
+    speed2D: number;
+    yaw: number;
+    floorZ: number;
+    onGround: boolean;
+    wallBlocked: boolean;
+    wallHit: boolean;
+    wallNormal: Vec3;
+    stuckTime: number;
   }
 
   export const players: {
@@ -603,6 +659,7 @@ declare module "reze" {
     findInSphere(origin: Vec3, radius: number): Entity[];
     isHullVacant(origin: Vec3, ducked?: boolean, ignoreEnt?: number): boolean;
     traceLine(start: Vec3, end: Vec3, ignoreEnt?: number, ignoreMonsters?: boolean): TraceLineResult | null;
+    traceHull(start: Vec3, end: Vec3, hullType?: number, ignoreEnt?: number, ignoreMonsters?: boolean): TraceLineResult | null;
     getWeaponClip(weaponEnt: number): number;
     setWeaponClip(weaponEnt: number, clip: number): void;
     getWeaponMaxBpAmmo(weaponId: number): number;
@@ -880,6 +937,16 @@ declare module "reze" {
     clear(): void;
     count(): number;
     list(): LaserBeamInfo[];
+  };
+
+  /** 60 Hz native boss movement motor (context steering + swept hull moves). */
+  export const bossMotor: {
+    register(entId: number, config: BossMotorConfig): boolean;
+    unregister(entId: number): void;
+    clear(): void;
+    setCommand(entId: number, cmd: BossMotorCommand): boolean;
+    getState(entId: number): BossMotorState | null;
+    pushNearby(entId: number, radius?: number, speed?: number): void;
   };
 
   // ==========================================================================

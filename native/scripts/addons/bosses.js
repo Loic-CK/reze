@@ -42,6 +42,7 @@ import * as admin from "../modules/admin.js";
 import * as zoneEditor from "../modules/zone_editor.js";
 import * as director from "../modules/director.js";
 import * as abilities from "./boss_abilities.js";
+import * as bossAi from "./boss_ai.js";
 import * as objectives from "./boss_objectives.js";
 
 // ============================================================================
@@ -59,12 +60,12 @@ export const PRESETS = {
     mins: { x: -40, y: -40, z: 0 },
     maxs: { x: 40, y: 40, z: 128 },
     hoverZ: 0,
-    seq: { idle: 2, walk: 4, run: 5, attack: 8, die: 14, stomp: 9, cast: 6, enrage: 7 },
+    seq: { idle: 2, walk: 4, run: 5, attack: 8, die: 14, stomp: 9, cast: 6, enrage: 7, flinch: 12 },
     baseHp: 6000,
     hpPerHuman: 700,
     moveSpeed: 175,
     meleeRange: 115,
-    meleeDamage: 35,
+    meleeDamage: 28,
     meleeKnockback: 420,
     color: { r: 255, g: 90, b: 30 },
     sounds: { spawn: "garg/gar_alert1.wav", attack: "garg/gar_attack1.wav", die: "garg/gar_die1.wav" },
@@ -75,12 +76,12 @@ export const PRESETS = {
     mins: { x: -28, y: -28, z: -32 },
     maxs: { x: 28, y: 28, z: 40 },
     hoverZ: 56,
-    seq: { idle: 15, walk: 9, run: 17, attack: 0, die: 18, stomp: 1, cast: 5, enrage: 2 },
+    seq: { idle: 15, walk: 16, run: 17, attack: 0, die: 18, stomp: 1, cast: 5, enrage: 2, flinch: 6 },
     baseHp: 4500,
     hpPerHuman: 600,
     moveSpeed: 210,
     meleeRange: 105,
-    meleeDamage: 28,
+    meleeDamage: 22,
     meleeKnockback: 380,
     color: { r: 170, g: 70, b: 255 },
     sounds: { spawn: "controller/con_alert1.wav", attack: "controller/con_attack1.wav", die: "controller/con_die1.wav" },
@@ -91,12 +92,12 @@ export const PRESETS = {
     mins: { x: -28, y: -28, z: 0 },
     maxs: { x: 28, y: 28, z: 76 },
     hoverZ: 0,
-    seq: { idle: 0, walk: 2, run: 3, attack: 8, die: 24, stomp: 1, cast: 19, enrage: 1 },
+    seq: { idle: 0, walk: 2, run: 3, attack: 8, die: 24, stomp: 1, cast: 19, enrage: 1, flinch: 6 },
     baseHp: 4000,
     hpPerHuman: 550,
     moveSpeed: 225,
     meleeRange: 95,
-    meleeDamage: 25,
+    meleeDamage: 20,
     meleeKnockback: 340,
     color: { r: 60, g: 240, b: 120 },
     sounds: { spawn: "agrunt/ag_alert1.wav", attack: "agrunt/ag_attack1.wav", die: "agrunt/ag_die1.wav" },
@@ -107,12 +108,12 @@ export const PRESETS = {
     mins: { x: -48, y: -48, z: 0 },
     maxs: { x: 48, y: 48, z: 104 },
     hoverZ: 0,
-    seq: { idle: 0, walk: 2, run: 3, attack: 5, die: 4, stomp: 13, cast: 9, enrage: 13 },
+    seq: { idle: 0, walk: 2, run: 3, attack: 5, die: 4, stomp: 13, cast: 9, enrage: 13, flinch: 10 },
     baseHp: 8000,
     hpPerHuman: 850,
     moveSpeed: 150,
     meleeRange: 125,
-    meleeDamage: 40,
+    meleeDamage: 30,
     meleeKnockback: 480,
     color: { r: 255, g: 180, b: 40 },
     sounds: { spawn: "garg/gar_alert2.wav", attack: "garg/gar_attack2.wav", die: "garg/gar_die2.wav" },
@@ -968,6 +969,7 @@ export function spawnBoss(optsOrZone) {
   };
   activeBosses.set(ent.id, boss);
   objectives.activateBossObjectives(boss);
+  bossAi.initBossAiState(boss, reze.server.gameTime);
 
   // Spawn FX: shockwave cylinder + dlight + roar + DHUD announcement. Runs
   // deferred (setTimeout 0) so spawnBoss returns the live boss synchronously;
@@ -1088,8 +1090,9 @@ export function damageBoss(entId, attackerId, rawDamage) {
     boss.curHp = 0;
     killBoss(boss, attackerId);
   } else {
-    // Still alive: let the abilities module evaluate the enrage threshold
+    // Still alive: enrage threshold check + AI damage reaction (flinch, retarget)
     abilities.onBossEnrageCheck(boss);
+    bossAi.onBossDamagedAi(boss, attackerId, finalDmg, reze.server.gameTime);
   }
   return boss.curHp;
 }
@@ -1111,13 +1114,14 @@ export function killBoss(boss, killerId) {
     participants: Array.from(boss.damageByPlayer.keys()),
   });
   abilities.cleanupBossAbilities(boss.entId);
+  bossAi.onBossDyingAi(boss);
   objectives.onBossDefeatedObjectives(boss, killerId);
 
   const ent = reze.entities.byId(boss.entId);
   if (ent && ent.valid) {
     ent.velocity = { x: 0, y: 0, z: 0 };
     if (typeof ent.setAnim === "function") {
-      ent.setAnim(boss.preset.seq.die, 1.0);
+      ent.setAnim(boss.preset.seq.die, 1.0, true);
     }
   }
   const pos = ent && ent.valid ? ent.origin : boss.origin;
@@ -1220,6 +1224,7 @@ function destroyBossEntity(entId) {
 function despawnBoss(boss) {
   if (!boss) return;
   abilities.cleanupBossAbilities(boss.entId);
+  bossAi.cleanupBossAiState(boss.entId);
   objectives.releaseBossObjectives(boss.entId);
   if (boss.killTimerId) {
     reze.clearTimer(boss.killTimerId);
@@ -1240,6 +1245,7 @@ function despawnBoss(boss) {
 /** Destroys every live boss immediately (admin stop / lifecycle cleanup). */
 export function despawnAllBosses() {
   abilities.cleanupAllBossAbilities();
+  bossAi.cleanupAllBossAiStates();
   objectives.releaseAllBossObjectives();
   for (const boss of [...activeBosses.values()]) {
     despawnBoss(boss);
@@ -1255,6 +1261,10 @@ export function triggerBossAbility(bossOrEntId, abilityKey, target = null) {
 
 export function getBossAbilityState(entId) {
   return abilities.getBossAbilityState(entId);
+}
+
+export function getBossAiState(entId) {
+  return bossAi.getBossAiSnapshot(entId);
 }
 
 // Escape-lock wrappers so consumers (director, selftest) only need `bosses`
@@ -1278,177 +1288,29 @@ export function getHeldTriggerCount() {
 }
 
 // ============================================================================
-// 10 Hz Steering Loop (movement, animation, melee, HP bar HUD)
+// 10 Hz AI Tick Loop (delegated to boss_ai.js; HP bar HUD stays here)
 // ============================================================================
 
-function meleeStrike(boss, target) {
-  const preset = boss.preset;
-  const ent = reze.entities.byId(boss.entId);
-  const pos = ent && ent.valid ? ent.origin : boss.origin;
-
-  reze.sound.emitAt(pos, (presetSounds[boss.presetKey] || {}).attack || SND_FALLBACK, 1.0, 1.0, 0, 100);
-  if (sprShockwave > 0) {
-    reze.fx.beamCylinder(pos, Math.max(40, preset.meleeRange * 0.6), sprShockwave, {
-      lifeTenths: 8,
-      width: 12,
-      noise: 0,
-      color: preset.color,
-      brightness: 240,
-      speed: 14,
-    });
-  }
-  reze.fx.dlight(pos, 24, preset.color, 8, 20);
-
-  const dmg = preset.meleeDamage;
-  if (target.health <= dmg) {
-    target.kill(false);
-    reze.hud.deathMessage(boss.entId, target.id, false, "boss");
-  } else {
-    target.health = Math.max(1, target.health - dmg);
-  }
-
-  const dx = target.origin.x - pos.x;
-  const dy = target.origin.y - pos.y;
-  const len = Math.hypot(dx, dy) || 1;
-  target.applyKnockback(
-    { x: (dx / len) * preset.meleeKnockback, y: (dy / len) * preset.meleeKnockback, z: preset.meleeKnockback * 0.6 },
-    boss.entId,
-    900,
-    480
-  );
-  if (!target.bot && !target.hltv) {
-    target.screenFade({ duration: 0.25, hold: 0.05, flags: 0, r: preset.color.r, g: preset.color.g, b: preset.color.b, alpha: 110 });
-    if (typeof target.screenShake === "function") {
-      target.screenShake({ amplitude: 8, duration: 0.4, frequency: 45 });
-    }
-  }
-}
-
-function steerBoss(boss, now) {
+// Each 10 Hz tick validates the boss entity (cleaning up abilities,
+// objectives and AI state when it is gone) and hands control to the Layer 2
+// AI (`boss_ai.js`), which owns targeting, steering, melee and animation and
+// receives this module's abilities API, preset sounds and shared sprites as
+// context.
+function tickBoss(boss, now) {
   const ent = reze.entities.byId(boss.entId);
   if (!ent || !ent.valid) {
     abilities.cleanupBossAbilities(boss.entId);
     objectives.releaseBossObjectives(boss.entId);
+    bossAi.cleanupBossAiState(boss.entId);
     activeBosses.delete(boss.entId);
     return;
   }
-  const preset = boss.preset;
-  const dt = 0.1; // 10 Hz tick
-
-  // Nearest alive human target (editors are ignored unless test mode)
-  let target = null;
-  let bestDist = Infinity;
-  for (const p of reze.players.alive()) {
-    if (!core.isHuman(p.id)) continue;
-    if (!boss.testMode && zoneEditor.isEditing(p.id)) continue;
-    const d = reze.vec.distance(p.origin, ent.origin);
-    if (d < bestDist) {
-      bestDist = d;
-      target = p;
-    }
-  }
-
-  // Telegraphed abilities (and bull-charge dashes) own movement & animation:
-  // skip melee/walk/run/idle steering and setAnim while movementLocked.
-  const ab = abilities.tickBossAbilities(boss, target, now);
-  if (ab && ab.movementLocked) {
-    return;
-  }
-
-  let dirX = 0;
-  let dirY = 0;
-  let moving = false;
-
-  // Melee strike with cooldown (kept on the nearest target)
-  if (target && bestDist <= preset.meleeRange && now - boss.lastMeleeAt >= MELEE_COOLDOWN_SEC) {
-    boss.lastMeleeAt = now;
-    meleeStrike(boss, target);
-  }
-
-  // Waypoint/corridor steering from the objectives module (arena mode steers
-  // straight at the target; patrol/corridor modes follow the path instead)
-  const nav = objectives.computePatrolSteering(boss, ent.origin, target, now);
-
-  // Smooth yaw toward a facing direction (max ~240 deg/s)
-  const smoothYaw = (desiredYaw) => {
-    const curAngles = ent.angles || { x: 0, y: boss.yaw, z: 0 };
-    let cur = Number(curAngles.y) || 0;
-    const diff = ((desiredYaw - cur + 540) % 360) - 180;
-    const maxTurn = 240 * dt;
-    cur += clamp(diff, -maxTurn, maxTurn);
-    boss.yaw = cur;
-    ent.angles = { x: 0, y: cur, z: 0 };
-  };
-
-  if (nav && nav.moving) {
-    const dx = nav.goalX - ent.origin.x;
-    const dy = nav.goalY - ent.origin.y;
-    const len = Math.hypot(dx, dy);
-    if (len > 1e-6) {
-      dirX = dx / len;
-      dirY = dy / len;
-      moving = true;
-      smoothYaw((Math.atan2(dy, dx) * 180) / Math.PI);
-    }
-  } else if (target) {
-    // Stationary near the target: face it
-    const dx = target.origin.x - ent.origin.x;
-    const dy = target.origin.y - ent.origin.y;
-    if (Math.hypot(dx, dy) > 1e-6) {
-      smoothYaw((Math.atan2(dy, dx) * 180) / Math.PI);
-    }
-  }
-
-  // Next position, clamped inside the leash radius around the leash center
-  let nx = ent.origin.x + dirX * boss.moveSpeed * dt;
-  let ny = ent.origin.y + dirY * boss.moveSpeed * dt;
-  const leashCenterX = nav && Number.isFinite(nav.leashCenterX) ? nav.leashCenterX : boss.origin.x;
-  const leashCenterY = nav && Number.isFinite(nav.leashCenterY) ? nav.leashCenterY : boss.origin.y;
-  const leashRadius = nav && Number.isFinite(nav.leashRadius) ? nav.leashRadius : boss.arenaRadius;
-  if (moving) {
-    const dLeash = Math.hypot(nx - leashCenterX, ny - leashCenterY);
-    if (dLeash > leashRadius) {
-      const scale = leashRadius / dLeash;
-      nx = leashCenterX + (nx - leashCenterX) * scale;
-      ny = leashCenterY + (ny - leashCenterY) * scale;
-    }
-  }
-
-  // Floor probe: hug the ground below the boss. Throttled to every 3rd tick
-  // per boss (plus an immediate re-probe when the boss drifted >12u from the
-  // last hover height) to cut traceLine native calls by ~2/3 when steady.
-  boss.floorProbeTick = (boss.floorProbeTick || 0) + 1;
-  let floorZ = boss.floorZ;
-  if (boss.floorProbeTick % 3 === 1 || Math.abs((boss.hoverFloorZ ?? floorZ + preset.hoverZ + 4) - ent.origin.z) > 12) {
-    const trFloor = reze.entities.traceLine(
-      { x: nx, y: ny, z: ent.origin.z + 48 },
-      { x: nx, y: ny, z: ent.origin.z - 512 },
-      0,
-      true
-    );
-    floorZ = trFloor && !trFloor.allSolid && trFloor.fraction < 1.0 ? trFloor.endPos.z : boss.floorZ;
-    boss.floorZ = floorZ;
-  }
-  const hoverZ = floorZ + preset.hoverZ + 4;
-  boss.hoverFloorZ = hoverZ;
-  const vz = clamp((hoverZ - ent.origin.z) * 10, -320, 320); // ground-hugging vertical velocity
-
-  ent.origin = { x: nx, y: ny, z: hoverZ };
-  ent.velocity = { x: dirX * boss.moveSpeed, y: dirY * boss.moveSpeed, z: moving ? vz : 0 };
-
-  // Animation: attack in melee range, idle when stationary without target,
-  // run when chasing far, walk otherwise (patrolling along waypoints = walk)
-  let seq;
-  if (target && bestDist <= preset.meleeRange) seq = preset.seq.attack;
-  else if (!moving && !target) seq = preset.seq.idle;
-  else if (target && bestDist > boss.arenaRadius * 0.5) seq = preset.seq.run;
-  else seq = preset.seq.walk;
-  if (seq !== boss.lastSeq) {
-    if (typeof ent.setAnim === "function") {
-      ent.setAnim(seq, seq === preset.seq.run ? 1.6 : 1.0);
-    }
-    boss.lastSeq = seq;
-  }
+  bossAi.tickBossAi(boss, now, {
+    abilities,
+    sounds: presetSounds[boss.presetKey] || {},
+    sprShockwave,
+    fallbackSound: SND_FALLBACK,
+  });
 }
 
 function formatHpBar(cur, max, width = HP_BAR_WIDTH) {
@@ -1481,7 +1343,7 @@ function onTick10Hz() {
     if (activeBosses.size > 0) {
       const now = reze.server.gameTime;
       for (const boss of [...activeBosses.values()]) {
-        if (boss.state === "active") steerBoss(boss, now);
+        if (boss.state === "active") tickBoss(boss, now);
       }
     }
     if (tickCounter % 5 === 0) {
@@ -1630,10 +1492,12 @@ function printStatus(actorId) {
   lines.push(`Active bosses: ${activeBosses.size}`);
   for (const b of activeBosses.values()) {
     const abState = abilities.getBossAbilityState(b.entId);
+    const aiState = getBossAiState(b.entId);
     lines.push(
       `  ent=${b.entId} ${b.preset.name} [${b.state}]${b.enraged ? " ENRAGED" : ""} HP=${b.curHp}/${b.maxHp} arena=${Math.round(b.arenaRadius)} ` +
         `zone=${b.zoneId || "-"}${b.testMode ? " (test)" : ""}` +
-        (abState ? ` ability=${JSON.stringify(abState)}` : "")
+        (abState ? ` ability=${JSON.stringify(abState)}` : "") +
+        (aiState ? ` ai=${aiState.state} p${aiState.phase} tgt=#${aiState.targetId}` : "")
     );
   }
   lines.push("=============================");

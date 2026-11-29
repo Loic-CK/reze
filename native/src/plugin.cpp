@@ -142,6 +142,14 @@ inline int NormalizeSemiclipTeam(int idx) {
 
 // ReHLDS SV_AllowPhysent O(1) Semiclip hook
 bool Hook_SV_AllowPhysent(IRehldsHook_SV_AllowPhysent* chain, edict_t* check, edict_t* sv_player) {
+    // Native boss entities are solid to players: never let the engine skip
+    // player<->boss collision (ReHLDS anti-stuck for bosses).
+    if (check && sv_player && check != sv_player) {
+        const int checkIdx = GetEdictIndexSafe(check);
+        if (checkIdx > 0 && reze::engine::IsBossEntity(checkIdx)) {
+            return false;
+        }
+    }
     if (g_SemiclipMode != reze::SemiclipMode::Off && check && sv_player && check != sv_player) {
         const int maxClients = gpGlobals ? gpGlobals->maxClients : reze::kMaxPlayers;
         const int entIdx = GetEdictIndexSafe(check);
@@ -354,6 +362,7 @@ void MM_ServerDeactivate() {
     reze::events::OnMapEnd();
     reze::internal::OnBridgeMapEnd();
     reze::lasers::ClearAll();
+    reze::boss_motor::ClearAll();
     reze::engine::ResetLightStyle();
     reze::bsp::Clear();
 
@@ -380,6 +389,7 @@ void MM_StartFrame() {
 
     const auto lasersT0 = std::chrono::steady_clock::now();
     reze::lasers::Tick(now);
+    reze::boss_motor::Tick(now);
     const double lasersMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lasersT0).count();
 
     if (now < g_LastTick10Hz) {

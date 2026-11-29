@@ -2332,6 +2332,107 @@ function runStandaloneSuite() {
   );
 
   record(
+    runSync("boss_ai_motor_and_anti_stuck", () => {
+      const hb = findAliveHumanBot();
+      assert(hb && hb.connected, "no alive human bot for boss motor/anti-stuck/AI test");
+
+      // Native 60 Hz boss motor API surface must exist
+      assert(reze.bossMotor && typeof reze.bossMotor === "object", "reze.bossMotor is missing");
+      for (const fn of ["register", "unregister", "clear", "setCommand", "getState", "pushNearby"]) {
+        assert(typeof reze.bossMotor[fn] === "function", `reze.bossMotor.${fn} is not a function`);
+      }
+      assert(typeof reze.entities.traceHull === "function", "reze.entities.traceHull is not a function");
+
+      // Preset tuning used by the independent boss AI
+      assert(
+        bosses.PRESETS.controller.seq.walk === 16,
+        `controller.seq.walk=${bosses.PRESETS.controller.seq.walk} != 16`
+      );
+      assert(
+        bosses.PRESETS.gargantua.meleeDamage <= 30,
+        `gargantua.meleeDamage=${bosses.PRESETS.gargantua.meleeDamage} > 30`
+      );
+
+      let boss = null;
+      try {
+        boss = bosses.spawnBossAtPlayer(hb.id, { preset: "gargantua", baseHp: 1000, hpPerHuman: 0 });
+        assert(boss && boss.entId > 0, "spawnBossAtPlayer returned null/invalid boss");
+
+        // MOVETYPE_NONE (0): the 60 Hz motor drives movement, no noclip double-integration
+        const ent = reze.entities.byId(boss.entId);
+        assert(
+          ent && ent.valid && ent.moveType === 0,
+          `boss entity not MOVETYPE_NONE (valid=${ent && ent.valid}, moveType=${ent && ent.moveType})`
+        );
+
+        // Independent boss AI starts in spawn_intro, phase 1
+        const ai0 = bosses.getBossAiState(boss.entId);
+        assert(
+          ai0 && ai0.state === "spawn_intro" && ai0.phase === 1,
+          `AI wrong at spawn (state=${ai0 && ai0.state}, phase=${ai0 && ai0.phase})`
+        );
+
+        // The motor owns the boss from spawn
+        const m0 = reze.bossMotor.getState(boss.entId);
+        assert(m0 && m0.active === true, `bossMotor inactive at spawn (active=${m0 && m0.active})`);
+
+        // 3-arg setAnim (sequence, framerate, forceRestart) must not throw
+        let animThrew = false;
+        try {
+          ent.setAnim(boss.preset.seq.attack, 1.0, true);
+        } catch (err) {
+          animThrew = true;
+        }
+        assert(!animThrew, "ent.setAnim(seq, 1.0, true) threw");
+
+        // Anti-stuck push must execute cleanly
+        let pushThrew = false;
+        try {
+          reze.bossMotor.pushNearby(boss.entId, 120, 260);
+        } catch (err) {
+          pushThrew = true;
+        }
+        assert(!pushThrew, "bossMotor.pushNearby(120, 260) threw");
+
+        // traceHull must return an object with a finite fraction
+        const th = reze.entities.traceHull(
+          hb.origin,
+          { x: hb.origin.x + 16, y: hb.origin.y, z: hb.origin.z },
+          1,
+          hb.id,
+          true
+        );
+        assert(
+          th && typeof th === "object" && Number.isFinite(th.fraction),
+          `traceHull fraction not finite (fraction=${th && th.fraction})`
+        );
+
+        // 1000 -> 550 HP (55%): AI advances to phase 2
+        const hp1 = bosses.damageBoss(boss.entId, hb.id, 450);
+        assert(Math.round(hp1) === 550, `expected 550 HP after 450 dmg, got ${hp1}`);
+        const ai1 = bosses.getBossAiState(boss.entId);
+        assert(ai1 && ai1.phase === 2, `phase=${ai1 && ai1.phase} != 2 at 55% HP`);
+
+        // 550 -> 300 HP (30%): enrage + phase 3
+        const hp2 = bosses.damageBoss(boss.entId, hb.id, 250);
+        assert(Math.round(hp2) === 300, `expected 300 HP after 250 dmg, got ${hp2}`);
+        assert(boss.enraged === true, `enraged=${boss.enraged} != true at 30% HP`);
+        const ai2 = bosses.getBossAiState(boss.entId);
+        assert(ai2 && ai2.phase === 3, `phase=${ai2 && ai2.phase} != 3 at 30% HP`);
+
+        // Despawn must tear down both the motor and the AI state
+        bosses.despawnAllBosses();
+        assert(reze.bossMotor.getState(boss.entId) === null, "bossMotor.getState not null after despawn");
+        assert(bosses.getBossAiState(boss.entId) === null, "getBossAiState not null after despawn");
+
+        return `ent=${boss.entId} preset=gargantua hp=1000->550(p2)->300(p3,enraged) motor=active->null ai=spawn_intro/p1->null trace=ok`;
+      } finally {
+        bosses.despawnAllBosses();
+      }
+    })
+  );
+
+  record(
     runSync("materia_studio_place_save_and_entwatch", () => {
       const hb = findAliveHumanBot();
       assert(hb !== null, "no alive human bot");

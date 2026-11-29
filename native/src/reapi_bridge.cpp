@@ -1361,6 +1361,7 @@ void GetReGameApiVersion(int& major, int& minor) {
 
 void OnBridgeMapStart() {
     RefreshUserMsgIds();
+    reze::boss_motor::ClearAll();
     g_InternedModelStrings.clear(); // GoldSrc resets the engine string pool on map change
     g_PendingBreakables.clear();
     g_NativeBossEnts.clear();
@@ -1377,6 +1378,7 @@ void OnBridgeMapStart() {
 }
 
 void OnBridgeMapEnd() {
+    reze::boss_motor::ClearAll();
     g_InternedModelStrings.clear(); // engine string pool is invalid past this point
     g_PendingBreakables.clear();
     g_NativeBossEnts.clear();
@@ -1884,6 +1886,11 @@ Vec3 GetPlayerViewOfs(int id) {
 int GetPlayerFlags(int id) {
     edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
     return e ? e->v.flags : 0;
+}
+
+int GetPlayerMoveType(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    return e ? e->v.movetype : 0;
 }
 
 void SetPlayerFlags(int id, int flags) {
@@ -3081,11 +3088,11 @@ void SetEntityAngles(int ent, const Vec3& angles) {
     if (edict_t* e = EdictOf(ent)) e->v.angles = FromVec3(angles);
 }
 
-void SetEntityAnim(int ent, int sequence, float framerate) {
+void SetEntityAnim(int ent, int sequence, float framerate, bool forceRestart) {
     edict_t* e = EdictOf(ent);
     if (!e || e->free) return;
     const int seq = std::max(0, sequence);
-    if (e->v.sequence != seq) {
+    if (forceRestart || e->v.sequence != seq) {
         e->v.sequence = seq;
         e->v.frame = 0.0f;
         e->v.animtime = gpGlobals ? gpGlobals->time : 0.0f;
@@ -3103,7 +3110,9 @@ int CreateBossEntity(const Vec3& origin, const char* modelPath, const Vec3& mins
     edict_t* e = EdictOf(ent);
     if (!e) return kInvalidEntity;
     e->v.solid = SOLID_BBOX;
-    e->v.movetype = MOVETYPE_NOCLIP;
+    // MOVETYPE_NONE: GoldSrc SV_Physics must never double-integrate velocity;
+    // the 60 Hz boss motor drives motion via SetEntityOrigin + e->v.velocity.
+    e->v.movetype = MOVETYPE_NONE;
     e->v.takedamage = DAMAGE_YES;
     e->v.health = kNativeBossHealthBuffer;
     e->v.max_health = kNativeBossHealthBuffer;
@@ -3125,6 +3134,7 @@ int CreateBossEntity(const Vec3& origin, const char* modelPath, const Vec3& mins
 }
 
 void DestroyBossEntity(int ent) {
+    reze::boss_motor::Unregister(ent);
     g_NativeBossEnts.erase(ent);
     RemoveEntity(ent);
 }
@@ -3215,6 +3225,32 @@ TraceLineResult TraceLine(const Vec3& start, const Vec3& end, int ignoreEnt, boo
     float v1[3] = {start.x, start.y, start.z};
     float v2[3] = {end.x, end.y, end.z};
     g_engfuncs.pfnTraceLine(v1, v2, ignoreMonsters ? 1 : 0, pIgnore, &tr);
+    out.endPos = ToVec3(tr.vecEndPos);
+    out.planeNormal = ToVec3(tr.vecPlaneNormal);
+    out.fraction = tr.flFraction;
+    out.hitEnt = tr.pHit ? IndexOf(tr.pHit) : -1;
+    out.allSolid = tr.fAllSolid != 0;
+    out.startSolid = tr.fStartSolid != 0;
+    return out;
+}
+
+TraceLineResult TraceHull(const Vec3& start, const Vec3& end, int hullType, int ignoreEnt, bool ignoreMonsters) {
+    TraceLineResult out{};
+    out.endPos = end;
+    if (!g_engfuncs.pfnTraceHull) return out;
+    edict_t* pIgnore = (ignoreEnt > 0) ? EdictOf(ignoreEnt) : nullptr;
+    int hull = human_hull; // 1 = human hull (default)
+    switch (hullType) {
+        case 0: hull = point_hull; break;
+        case 2: hull = large_hull; break;
+        case 3: hull = head_hull; break;
+        case 1:
+        default: hull = human_hull; break;
+    }
+    TraceResult tr{};
+    float v1[3] = {start.x, start.y, start.z};
+    float v2[3] = {end.x, end.y, end.z};
+    g_engfuncs.pfnTraceHull(v1, v2, ignoreMonsters ? 1 : 0, hull, pIgnore, &tr);
     out.endPos = ToVec3(tr.vecEndPos);
     out.planeNormal = ToVec3(tr.vecPlaneNormal);
     out.fraction = tr.flFraction;

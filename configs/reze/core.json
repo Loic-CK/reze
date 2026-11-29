@@ -253,6 +253,8 @@
   "bosses": {
     "enabled": true,
     "hit_zombies": true,
+    "hurt_grace_sec": 0.65,
+    "spawn_intro_sec": 1.5,
     "ability_cooldown_sec": 10,
     "kill_reward_ap": 25,
     "kill_reward_xp": 60,
