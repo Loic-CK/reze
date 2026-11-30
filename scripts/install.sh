@@ -317,7 +317,7 @@ has_multilib_cxx() {
 }
 
 has_rar_extractor() {
-    command -v unar >/dev/null 2>&1 || command -v bsdtar >/dev/null 2>&1 || command -v unrar >/dev/null 2>&1
+    command -v bsdtar >/dev/null 2>&1 || command -v unrar >/dev/null 2>&1
 }
 
 needs_system_deps() {
@@ -359,7 +359,7 @@ install_system_deps() {
             file
         )
         if [[ "$WITH_MODELS" -eq 1 && -z "$ASSETS_ARCHIVE" ]]; then
-            pkgs+=(unar)
+            pkgs+=(libarchive-tools)
         fi
         if [[ "$MODE" == "source" || "$MODE" == "auto" ]]; then
             pkgs+=(g++-multilib gcc-multilib cmake ninja-build)
@@ -404,14 +404,14 @@ install_system_deps() {
             file
         )
         if [[ "$WITH_MODELS" -eq 1 && -z "$ASSETS_ARCHIVE" ]]; then
-            pkgs+=(unarchiver)
+            pkgs+=(libarchive)
         fi
         if [[ "$MODE" == "source" || "$MODE" == "auto" ]]; then
             pkgs+=(gcc cmake ninja)
         fi
         run_as_root pacman -Sy --noconfirm --needed "${pkgs[@]}"
     else
-        echo "[install] WARN: Unsupported package manager; ensure 32-bit glibc/libstdc++, curl, python3, tar, rsync, unar, and build tools are installed." >&2
+        echo "[install] WARN: Unsupported package manager; ensure 32-bit glibc/libstdc++, curl, python3, tar, rsync, bsdtar, and build tools are installed." >&2
     fi
 }
 

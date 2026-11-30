@@ -486,13 +486,13 @@ def cmd_install_stack(args: argparse.Namespace) -> int:
 
 
 def find_rar_extractor() -> tuple[str, list[str]] | None:
-    """Return a working RAR4+RAR5 extractor command; never use 7z (breaks on RAR)."""
-    if shutil.which("unar"):
-        return ("unar", ["unar", "-force-overwrite", "-no-directory", "-o"])
+    """Prefer libarchive: unar cannot decode some checksum-verified model archives."""
     if shutil.which("bsdtar"):
         return ("bsdtar", ["bsdtar", "-xf"])
     if shutil.which("unrar"):
         return ("unrar", ["unrar", "x", "-o+"])
+    if shutil.which("unar"):
+        return ("unar", ["unar", "-force-overwrite", "-no-directory", "-o"])
     return None
 
 
@@ -507,8 +507,14 @@ def extract_rar_archive(extractor: tuple[str, list[str]], archive_path: str, out
         cmd = ["unrar", "x", "-y", "-o+", archive_path, out_dir + os.sep]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
+        hint = (
+            " Install bsdtar (Debian/Ubuntu/WSL: sudo apt-get install libarchive-tools) "
+            "and rerun the installer; unar cannot decode some valid RAR archives."
+            if kind == "unar" else ""
+        )
         raise RuntimeError(
-            f"{kind} failed extracting {os.path.basename(archive_path)} (rc={res.returncode}): {res.stderr.strip()}"
+            f"{kind} failed extracting {os.path.basename(archive_path)} (rc={res.returncode}): "
+            f"{res.stderr.strip()}{hint}"
         )
 
 
@@ -683,7 +689,7 @@ def cmd_install_assets(args: argparse.Namespace) -> int:
     if extractor is None:
         warn(
             "No RAR extractor (unar, bsdtar, or unrar) installed; skipping GameBanana map/model downloads. "
-            "Install 'unar' (or 'libarchive-tools') or pass --assets-archive <bundle.tar.gz>. "
+            "Install 'libarchive-tools' (bsdtar) or pass --assets-archive <bundle.tar.gz>. "
             "Server will still start using stock CS models / de_dust2 fallback."
         )
         return 0

@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS_DIR = os.path.join(REPO_ROOT, "scripts")
@@ -37,6 +38,47 @@ def make_fake_bsp(size: int = 2048, version: int = 30) -> bytes:
 
 
 class InstallerTest(unittest.TestCase):
+    def test_rar_extractor_prefers_libarchive_over_unar(self):
+        with mock.patch.object(ia.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"):
+            extractor = ia.find_rar_extractor()
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(ia.subprocess, "run") as run:
+                run.return_value = subprocess.CompletedProcess([], 0, "", "")
+                ia.extract_rar_archive(extractor, "zombified_leet.rar", tmp)
+            self.assertEqual(
+                run.call_args.args[0],
+                ["bsdtar", "-xf", "zombified_leet.rar", "-C", tmp],
+            )
+
+    def test_unar_failure_explains_recovery(self):
+        failure = subprocess.CompletedProcess(
+            [], 1, "", "Attempted to read more data than was available"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(ia.subprocess, "run", return_value=failure):
+                with self.assertRaisesRegex(RuntimeError, "libarchive-tools"):
+                    ia.extract_rar_archive(("unar", []), "zombified_leet.rar", tmp)
+
+    def test_unar_only_requires_system_dependencies(self):
+        with open(INSTALL_SH, encoding="utf-8") as fh:
+            source = fh.read()
+        functions = source[source.index("has_rar_extractor() {"):source.index("install_system_deps() {")]
+        res = subprocess.run(
+            ["bash", "-c", functions + """
+command() {
+    [[ "$*" != "-v bsdtar" && "$*" != "-v unrar" ]]
+}
+has_32bit_loader() { return 0; }
+has_multilib_cxx() { return 0; }
+WITH_MODELS=1
+ASSETS_ARCHIVE=""
+MODE=prebuilt
+needs_system_deps
+"""],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+
     def test_install_sh_help(self):
         res = subprocess.run([INSTALL_SH, "--help"], capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, res.stderr)

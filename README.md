@@ -49,6 +49,12 @@ Useful flags:
 - `--admin-steamid STEAM_0:X:Y` — pre-register yourself as full admin in `addons/reze/configs/users.ini`
 - `--pack-assets` / `--assets-archive <file.tar.gz>` — bundle your exact local models/maps to move quickly between PCs
 
+On Ubuntu/WSL, if an older installer fails on `zombified_leet.rar` with
+`unar: Attempted to read more data than was available`, install libarchive's
+extractor with `sudo apt-get update && sudo apt-get install -y libarchive-tools`,
+update ReZE, and rerun the same install command. The installer prefers `bsdtar`;
+the checksum-verified archive can be reused without deleting its cache.
+
 ### Option B — Manual Release Tarball (Existing ReHLDS Server)
 
 1. Download `reze-native-vX.Y.Z.tar.gz` from [GitLab Releases](https://gitlab.com/LoicCK/reze/-/releases) and extract it into `hlds/cstrike/`.
