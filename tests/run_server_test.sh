@@ -18,9 +18,35 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 START_SH="$ROOT_DIR/start.sh"
-AMXX_LOGS_DIR="$ROOT_DIR/hlds/cstrike/addons/amxmodx/logs"
-AMXX_CONFIGS_DIR="$ROOT_DIR/hlds/cstrike/addons/amxmodx/configs"
-METAMOD_DIR="$ROOT_DIR/hlds/cstrike/addons/metamod"
+
+resolve_hlds_root() {
+    if [[ -n "${REZE_HLDS_ROOT:-}" && -d "${REZE_HLDS_ROOT}/hlds" ]]; then
+        realpath "$REZE_HLDS_ROOT"
+        return 0
+    fi
+    if [[ -d "$ROOT_DIR/hlds" ]]; then
+        printf '%s\n' "$ROOT_DIR"
+        return 0
+    fi
+    local git_common main_root
+    if git_common="$(git -C "$ROOT_DIR" rev-parse --git-common-dir 2>/dev/null)"; then
+        if [[ "$git_common" = /* ]]; then
+            main_root="$(cd "$git_common/.." && pwd)"
+        else
+            main_root="$(cd "$ROOT_DIR/$git_common/.." && pwd)"
+        fi
+        if [[ -d "$main_root/hlds" ]]; then
+            printf '%s\n' "$main_root"
+            return 0
+        fi
+    fi
+    printf '%s\n' "$ROOT_DIR"
+}
+
+HLDS_ROOT="$(resolve_hlds_root)"
+AMXX_LOGS_DIR="$HLDS_ROOT/hlds/cstrike/addons/amxmodx/logs"
+AMXX_CONFIGS_DIR="$HLDS_ROOT/hlds/cstrike/addons/amxmodx/configs"
+METAMOD_DIR="$HLDS_ROOT/hlds/cstrike/addons/metamod"
 TEMP_PLUGINS_INI=""
 TEMP_METAMOD_INI=""
 TEMP_METAMOD_REL=""
@@ -289,7 +315,7 @@ fi
 declare -a START_EXTRA_ARGS=()
 if (( ${#EXTRA_METAMOD[@]} > 0 || METAMOD_REPLACE == 1 )); then
     TEMP_METAMOD_REL="addons/metamod/plugins-reze-test-$$.ini"
-    TEMP_METAMOD_INI="$ROOT_DIR/hlds/cstrike/$TEMP_METAMOD_REL"
+    TEMP_METAMOD_INI="$HLDS_ROOT/hlds/cstrike/$TEMP_METAMOD_REL"
     {
         echo "; Temporary Metamod plugins list managed by tests/run_server_test.sh (production plugins.ini untouched)"
         if [[ $METAMOD_REPLACE -eq 0 && -f "$METAMOD_DIR/plugins.ini" ]]; then
@@ -322,12 +348,12 @@ DEADLINE=$((START_EPOCH + EFFECTIVE_TIMEOUT))
 
 # Start server in its own session/process group so cleanup can never orphan hlds_linux
 if command -v setsid >/dev/null 2>&1; then
-    setsid env PORT="$PORT" MAP="$EFFECTIVE_MAP" MAXPLAYERS="$MAXPLAYERS" TICRATE="$TICRATE" FASTDL="${FASTDL:-0}" \
+    setsid env REZE_HLDS_ROOT="$HLDS_ROOT" PORT="$PORT" MAP="$EFFECTIVE_MAP" MAXPLAYERS="$MAXPLAYERS" TICRATE="$TICRATE" FASTDL="${FASTDL:-0}" \
         "$START_SH" "${START_EXTRA_ARGS[@]}" < "$FIFO" > "$STDOUT_RAW" 2>&1 &
     SERVER_PID=$!
     SERVER_PGID="$SERVER_PID"
 else
-    env PORT="$PORT" MAP="$EFFECTIVE_MAP" MAXPLAYERS="$MAXPLAYERS" TICRATE="$TICRATE" FASTDL="${FASTDL:-0}" \
+    env REZE_HLDS_ROOT="$HLDS_ROOT" PORT="$PORT" MAP="$EFFECTIVE_MAP" MAXPLAYERS="$MAXPLAYERS" TICRATE="$TICRATE" FASTDL="${FASTDL:-0}" \
         "$START_SH" "${START_EXTRA_ARGS[@]}" < "$FIFO" > "$STDOUT_RAW" 2>&1 &
     SERVER_PID=$!
 fi

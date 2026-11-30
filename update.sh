@@ -16,7 +16,8 @@ echo
 echo "WARNING: '+app_update 90 validate' overwrites the stock HLDS binaries AND any"
 echo "         locally installed ReHLDS (hlds_linux, engine_i486.so, ...) and"
 echo "         ReGameDLL_CS (cstrike/dlls/cs.so), and resets cstrike/liblist.gam."
-echo "         Re-extract ReHLDS / ReGameDLL_CS and re-run scripts/deploy.sh afterwards."
+echo "         Run './scripts/install.sh --skip-steamcmd --no-deps' afterwards to"
+echo "         re-layer ReHLDS, ReGameDLL_CS, Metamod-R, liblist.gam, and ReZE Native."
 echo
 # Interactive confirmation; set UPDATE_ASSUME_YES=1 for unattended/cron runs.
 if [[ "${UPDATE_ASSUME_YES:-0}" != "1" ]]; then

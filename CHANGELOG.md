@@ -12,6 +12,21 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-11-30
+
+### Added
+
+- `feat(scripts)`: add full-stack server and asset bootstrapper (`scripts/install.sh`
+  and `scripts/install_assets.py`) supporting one-command setup on fresh Linux
+  hosts (`apt`/`dnf`/`pacman` 32-bit deps, SteamCMD AppID `90` `steam_legacy`,
+  SHA-256 verified ReHLDS + ReGameDLL_CS + Metamod-R + YaPB + optional AMXX/ReAPI,
+  source or `--prebuilt` ReZE Native, custom zombie/claw models & `ze_jurassicpark4`,
+  idempotent `server.cfg`/`users.ini`/`liblist.gam`/`plugins.ini` provisioning,
+  `--pack-assets` / `--publish-assets` migration bundles, and isolated port-`27099`
+  smoke verification).
+- `feat(tests)`: add `REZE_HLDS_ROOT` isolation support to `tests/run_server_test.sh`
+  and unit tests in `tests/test_installer.py`.
+
 ## [1.0.2] - 2026-11-30
 
 First published `1.0.x` GitLab Release (supersedes `v1.0.0` and `v1.0.1`, whose

@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Unit tests for scripts/install.sh and scripts/install_assets.py."""
+
+import io
+import os
+import stat
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+import zipfile
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS_DIR = os.path.join(REPO_ROOT, "scripts")
+INSTALL_SH = os.path.join(SCRIPTS_DIR, "install.sh")
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, SCRIPTS_DIR)
+import install_assets as ia  # noqa: E402
+
+
+def make_fake_mdl(name: str = "test.mdl", size: int = 300, magic: bytes = b"IDST", version: int = 10) -> bytes:
+    buf = bytearray(size)
+    buf[0:4] = magic
+    struct.pack_into("<I", buf, 4, version)
+    raw = name.encode("ascii")[:63].ljust(64, b"\x00")
+    buf[8:72] = raw
+    return bytes(buf)
+
+
+def make_fake_bsp(size: int = 2048, version: int = 30) -> bytes:
+    buf = bytearray(size)
+    struct.pack_into("<I", buf, 0, version)
+    return bytes(buf)
+
+
+class InstallerTest(unittest.TestCase):
+    def test_install_sh_help(self):
+        res = subprocess.run([INSTALL_SH, "--help"], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        for flag in (
+            "--start",
+            "--prebuilt",
+            "--from-source",
+            "--with-amxx",
+            "--no-amxx",
+            "--pack-assets",
+            "--publish-assets",
+            "--admin-steamid",
+            "--hlds-root",
+            "--assets-archive",
+        ):
+            self.assertIn(flag, res.stdout)
+
+    def test_mdl_and_bsp_validation_and_header_patch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            good_mdl = os.path.join(tmp, "good.mdl")
+            with open(good_mdl, "wb") as fh:
+                fh.write(make_fake_mdl("old_name.mdl"))
+            self.assertTrue(ia.validate_goldsrc_mdl(good_mdl))
+
+            ia.patch_mdl_header_name(good_mdl, "reze_zm_fast.mdl")
+            self.assertTrue(ia.validate_goldsrc_mdl(good_mdl))
+            with open(good_mdl, "rb") as fh:
+                data = fh.read()
+            self.assertEqual(data[8:72].split(b"\x00", 1)[0], b"reze_zm_fast.mdl")
+
+            bad_magic = os.path.join(tmp, "bad_magic.mdl")
+            with open(bad_magic, "wb") as fh:
+                fh.write(make_fake_mdl(magic=b"NOPE"))
+            self.assertFalse(ia.validate_goldsrc_mdl(bad_magic))
+
+            zero_mdl = os.path.join(tmp, "zero.mdl")
+            with open(zero_mdl, "wb") as fh:
+                pass
+            self.assertFalse(ia.validate_goldsrc_mdl(zero_mdl))
+
+            good_bsp = os.path.join(tmp, "ze_jurassicpark4.bsp")
+            with open(good_bsp, "wb") as fh:
+                fh.write(make_fake_bsp(version=30))
+            self.assertTrue(ia.validate_goldsrc_bsp(good_bsp))
+
+            bad_bsp = os.path.join(tmp, "bad.bsp")
+            with open(bad_bsp, "wb") as fh:
+                fh.write(make_fake_bsp(version=29))
+            self.assertFalse(ia.validate_goldsrc_bsp(bad_bsp))
+
+    def test_zip_and_tar_traversal_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            zip_path = os.path.join(tmp, "evil.zip")
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr("../../outside.txt", "pwned")
+            dest = os.path.join(tmp, "out_zip")
+            os.makedirs(dest)
+            with self.assertRaises(ValueError):
+                ia.safe_extract_zip(zip_path, dest)
+
+            tar_path = os.path.join(tmp, "evil.tar.gz")
+            with tarfile.open(tar_path, "w:gz") as tf:
+                payload = b"pwned"
+                ti = tarfile.TarInfo(name="../../outside.txt")
+                ti.size = len(payload)
+                tf.addfile(ti, io.BytesIO(payload))
+            dest_tar = os.path.join(tmp, "out_tar")
+            os.makedirs(dest_tar)
+            with self.assertRaises(ValueError):
+                ia.safe_extract_tar(tar_path, dest_tar)
+
+            # Trailing-slash REGTYPE member (like yapb's addons/yapb/data/train/) must become a directory, not a 0-byte file
+            quirky_tar = os.path.join(tmp, "quirky.tar.gz")
+            with tarfile.open(quirky_tar, "w:gz") as tf:
+                ti = tarfile.TarInfo(name="addons/yapb/data/train/")
+                ti.type = tarfile.REGTYPE
+                ti.size = 0
+                tf.addfile(ti, io.BytesIO(b""))
+            quirky_out = os.path.join(tmp, "quirky_out")
+            os.makedirs(quirky_out)
+            ia.safe_extract_tar(quirky_tar, quirky_out)
+            self.assertTrue(os.path.isdir(os.path.join(quirky_out, "addons/yapb/data/train")))
+
+    def test_configure_cstrike_idempotency_and_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hlds_dir = os.path.join(tmp, "hlds")
+            cstrike_dir = os.path.join(hlds_dir, "cstrike")
+            os.makedirs(os.path.join(cstrike_dir, "maps"), exist_ok=True)
+            with open(os.path.join(cstrike_dir, "liblist.gam"), "w", encoding="utf-8") as fh:
+                fh.write('game "Counter-Strike"\ngamedll_linux "dlls/cs.so"\n')
+            with open(os.path.join(cstrike_dir, "maps/ze_jurassicpark4.bsp"), "wb") as fh:
+                fh.write(make_fake_bsp())
+
+            # AMXX modules.ini uncommenting
+            amxx_cfg = os.path.join(cstrike_dir, "addons/amxmodx/configs")
+            os.makedirs(amxx_cfg, exist_ok=True)
+            modules_ini = os.path.join(amxx_cfg, "modules.ini")
+            with open(modules_ini, "w", encoding="utf-8") as fh:
+                fh.write(";reapi\n;fun\n")
+            ia.ensure_amxx_module_enabled(modules_ini, "reapi")
+            ia.ensure_amxx_module_enabled(modules_ini, "reapi")
+            with open(modules_ini, "r", encoding="utf-8") as fh:
+                lines = [ln for ln in fh.read().splitlines() if "reapi" in ln]
+            self.assertEqual(lines, ["reapi"])
+
+            rc = ia.main([
+                "configure-cstrike",
+                "--repo-root", REPO_ROOT,
+                "--hlds-dir", hlds_dir,
+                "--admin-steamid", "STEAM_0:1:424242",
+                "--public-ip", "10.20.30.40",
+            ])
+            self.assertEqual(rc, 0)
+
+            with open(os.path.join(hlds_dir, "steam_appid.txt"), encoding="utf-8") as fh:
+                self.assertEqual(fh.read().strip(), "10")
+
+            with open(os.path.join(cstrike_dir, "liblist.gam"), encoding="utf-8") as fh:
+                liblist = fh.read()
+            self.assertIn('gamedll_linux "addons/metamod/metamod_i386.so"', liblist)
+            self.assertIn('edicts\t"1800"', liblist)
+
+            with open(os.path.join(cstrike_dir, "addons/metamod/plugins.ini"), encoding="utf-8") as fh:
+                plugins_ini = fh.read()
+            self.assertIn("addons/reze/dlls/reze_mm_i386.so", plugins_ini)
+            self.assertIn("addons/amxmodx/dlls/amxmodx_mm_i386.so", plugins_ini)
+
+            server_cfg = os.path.join(cstrike_dir, "server.cfg")
+            mode = stat.S_IMODE(os.stat(server_cfg).st_mode)
+            self.assertEqual(mode, 0o600)
+            with open(server_cfg, encoding="utf-8") as fh:
+                cfg_text = fh.read()
+            self.assertIn('sv_downloadurl "http://10.20.30.40:8080/cstrike/"', cfg_text)
+            self.assertIn('reze_native_standalone "1"', cfg_text)
+
+            # Custom edit to server.cfg must survive a second run without --force-configs
+            with open(server_cfg, "a", encoding="utf-8") as fh:
+                fh.write("// operator-custom-marker\n")
+
+            rc = ia.main([
+                "configure-cstrike",
+                "--repo-root", REPO_ROOT,
+                "--hlds-dir", hlds_dir,
+                "--admin-steamid", "STEAM_0:1:424242",
+            ])
+            self.assertEqual(rc, 0)
+
+            with open(server_cfg, encoding="utf-8") as fh:
+                self.assertIn("// operator-custom-marker", fh.read())
+
+            users_ini = os.path.join(cstrike_dir, "addons/reze/configs/users.ini")
+            with open(users_ini, encoding="utf-8") as fh:
+                steam_hits = [ln for ln in fh.read().splitlines() if "STEAM_0:1:424242" in ln]
+            self.assertEqual(len(steam_hits), 1)
+
+            with open(os.path.join(cstrike_dir, "mapcycle.txt"), encoding="utf-8") as fh:
+                mc_lines = [ln.strip() for ln in fh.read().splitlines() if ln.strip()]
+            self.assertEqual(mc_lines.count("ze_jurassicpark4"), 1)
+
+            # --no-amxx + --force-configs switches plugins.ini and resets server.cfg
+            rc = ia.main([
+                "configure-cstrike",
+                "--repo-root", REPO_ROOT,
+                "--hlds-dir", hlds_dir,
+                "--no-amxx",
+                "--force-configs",
+                "--public-ip", "192.168.1.99",
+            ])
+            self.assertEqual(rc, 0)
+            with open(os.path.join(cstrike_dir, "addons/metamod/plugins.ini"), encoding="utf-8") as fh:
+                plugins_native = fh.read()
+            self.assertNotIn("amxmodx_mm_i386.so", plugins_native)
+            with open(server_cfg, encoding="utf-8") as fh:
+                reset_cfg = fh.read()
+            self.assertNotIn("// operator-custom-marker", reset_cfg)
+            self.assertIn('sv_downloadurl "http://192.168.1.99:8080/cstrike/"', reset_cfg)
+
+            # Invalid SteamID rejected
+            with self.assertRaises(ValueError):
+                ia.ensure_admin_steamid(users_ini, "not_a_steamid")
+
+    def test_pack_and_install_assets_archive_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src_cs = os.path.join(tmp, "src/cstrike")
+            for m in ia.REQUIRED_ZOMBIE_MODELS:
+                p = os.path.join(src_cs, f"models/player/{m}/{m}.mdl")
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "wb") as fh:
+                    fh.write(make_fake_mdl(f"{m}.mdl"))
+            # Add companion T.mdl and junk .ztmp
+            with open(os.path.join(src_cs, "models/player/reze_zm_fast/reze_zm_fastT.mdl"), "wb") as fh:
+                fh.write(make_fake_mdl("reze_zm_fastT.mdl"))
+            with open(os.path.join(src_cs, "models/player/reze_zm_fast/reze_zm_fast.mdl.ztmp"), "wb") as fh:
+                fh.write(b"junk")
+
+            for claw in ia.REQUIRED_CLAW_MODELS:
+                p = os.path.join(src_cs, claw)
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "wb") as fh:
+                    fh.write(make_fake_mdl(claw))
+
+            os.makedirs(os.path.join(src_cs, "maps"), exist_ok=True)
+            with open(os.path.join(src_cs, "maps/ze_jurassicpark4.bsp"), "wb") as fh:
+                fh.write(make_fake_bsp())
+            with open(os.path.join(src_cs, "maps/ze_jurassicpark4.res"), "w", encoding="utf-8") as fh:
+                fh.write("cstrike.wad\nmodels/ze_jurassicpark4/bb_rex.mdl\nsound/ze_jurassickpark4/die.wav\n")
+
+            os.makedirs(os.path.join(src_cs, "models/ze_jurassicpark4"), exist_ok=True)
+            with open(os.path.join(src_cs, "models/ze_jurassicpark4/bb_rex.mdl"), "wb") as fh:
+                fh.write(make_fake_mdl("bb_rex.mdl"))
+            with open(os.path.join(src_cs, "Thumbs.db"), "wb") as fh:
+                fh.write(b"junk")
+            os.makedirs(os.path.join(src_cs, "sound/ze_jurassickpark4"), exist_ok=True)
+            with open(os.path.join(src_cs, "sound/ze_jurassickpark4/die.wav"), "wb") as fh:
+                fh.write(b"RIFFdemo")
+            os.makedirs(os.path.join(src_cs, "addons/yapb/data/graph"), exist_ok=True)
+            with open(os.path.join(src_cs, "addons/yapb/data/graph/ze_jurassicpark4.graph"), "wb") as fh:
+                fh.write(b"GRAPH")
+
+            bundle = os.path.join(tmp, "reze-assets-1.0.0.tar.gz")
+            rc = ia.main(["pack-assets", "--cstrike-dir", src_cs, "--output", bundle])
+            self.assertEqual(rc, 0)
+            self.assertTrue(os.path.isfile(bundle))
+            self.assertTrue(os.path.isfile(bundle + ".sha256"))
+
+            with tarfile.open(bundle, "r:gz") as tf:
+                names = set(tf.getnames())
+            self.assertIn("maps/ze_jurassicpark4.bsp", names)
+            self.assertIn("models/player/reze_zm_fast/reze_zm_fastT.mdl", names)
+            self.assertIn("models/reze/v_claw_mother.mdl", names)
+            self.assertNotIn("models/player/reze_zm_fast/reze_zm_fast.mdl.ztmp", names)
+            self.assertNotIn("Thumbs.db", names)
+
+            dst_cs = os.path.join(tmp, "dst/cstrike")
+            cache_dir = os.path.join(tmp, "cache")
+            rc = ia.main([
+                "install-assets",
+                "--cstrike-dir", dst_cs,
+                "--cache-dir", cache_dir,
+                "--assets-archive", bundle,
+            ])
+            self.assertEqual(rc, 0)
+            self.assertTrue(ia.assets_already_installed(dst_cs))
+            self.assertTrue(os.path.isfile(os.path.join(dst_cs, "models/player/reze_zm_fast/reze_zm_fastT.mdl")))
+            self.assertTrue(os.path.isfile(os.path.join(dst_cs, "sound/ze_jurassickpark4/die.wav")))
+
+            # Idempotent re-run succeeds immediately
+            rc = ia.main([
+                "install-assets",
+                "--cstrike-dir", dst_cs,
+                "--cache-dir", cache_dir,
+                "--assets-archive", bundle,
+            ])
+            self.assertEqual(rc, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

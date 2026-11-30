@@ -11,7 +11,31 @@ and [GITOPS.md](GITOPS.md) — this manual cross-references them but does not re
 
 ---
 
-## 1. Production Runtime & Launcher (`./start.sh`)
+## 1. Fresh Host Bootstrapper (`./scripts/install.sh`) & Production Launcher (`./start.sh`)
+
+### Fresh-machine setup (`./scripts/install.sh`)
+
+`./scripts/install.sh` (backed by `scripts/install_assets.py`) provisions a complete ReZE server from scratch on a new Linux machine (`apt`, `dnf`, or `pacman`) or re-layers engine binaries after a SteamCMD `validate`:
+
+1. **System packages**: installs 32-bit runtime libraries (`libc6:i386`, `libstdc++6:i386`), `unar` (for `.rar` map/model archives), and `g++-multilib` + `cmake` + `ninja-build` when building from source.
+2. **SteamCMD + Base HLDS**: installs SteamCMD under `steamcmd/` and fetches AppID `90` (`-beta steam_legacy`, pre-25th-Anniversary `libsteam_api.so`). Skipped automatically if base HLDS is already present (override with `--update-hlds` or `--skip-steamcmd`).
+3. **Engine stack (SHA-256 verified)**: layers ReHLDS `3.15.0.896`, ReGameDLL_CS `5.30.0.814`, Metamod-R `1.3.0.149`, YaPB `4.4.957` (`yb_quota "0"`), and optional AMX Mod X `1.10.0-git5488` + ReAPI `5.29.0.358` (disable with `--no-amxx`).
+4. **ReZE Native**: compiles `reze_mm_i386.so` from source (`--from-source`, or default `--mode auto` when multilib C++ is available) or downloads the SHA-256 verified GitLab Release binary (`--prebuilt`), deploys via `scripts/deploy.sh --clean`, and configures `liblist.gam`, `plugins.ini`, `server.cfg` (`0600` with generated `rcon_password` and auto-detected LAN IP for `sv_downloadurl`), and `addons/reze/configs/users.ini` (`--admin-steamid`). Existing `server.cfg`, `users.ini`, `yapb.cfg`, and AMXX configs are preserved unless `--force-configs` is passed.
+5. **Custom models & `ze_jurassicpark4`**: installs `reze_zm_{classic,fast,tank,mother,nemesis}` player models, `models/reze/v_claw_{classic,fast,mother}.mdl`, `ze_jurassicpark4` BSP/models/sounds/skybox, and the YaPB `.graph` (from `--assets-archive`, published GitLab `reze-assets` package, or SHA-256 verified upstream mirrors). Validates every `.mdl` (`IDST` v10) and `.bsp` (v30).
+6. **Port-`27099` smoke check & boot**: verifies `ReZE Native RUN` on isolated port `27099` (`--full-tests` runs all 3 core scenarios; `--no-verify` skips) and boots `./start.sh` if `--start` is passed.
+
+Porting local assets between machines:
+
+```bash
+# On source PC: bundle local custom models, maps, sounds, and YaPB graphs
+./scripts/install.sh --pack-assets                 # -> build/reze-assets-1.0.0.tar.gz (+ .sha256)
+./scripts/install.sh --publish-assets              # optional upload to GitLab Generic Packages (uses GITLAB_TOKEN)
+
+# On new PC: install using the exact local bundle
+./scripts/install.sh --assets-archive /path/to/reze-assets-1.0.0.tar.gz --start
+```
+
+### Live server launcher (`./start.sh`)
 
 `./start.sh` is the live server launcher. It optionally starts the fastdl web server, exports
 `LD_LIBRARY_PATH` so `steamclient.so` is discoverable by `hlds_linux`, `cd`s into `hlds/`, and

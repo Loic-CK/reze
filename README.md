@@ -27,6 +27,30 @@ A Zombie Escape engine for **ReHLDS CS 1.6** servers. Runs from one Metamod-R pl
 
 ## Quick Install
 
+### Option A — One-Command Fresh Server Setup (New Machine / Rapid Testing)
+
+Installs 32-bit OS dependencies (`apt`/`dnf`/`pacman`), SteamCMD AppID `90` (`steam_legacy`), ReHLDS, ReGameDLL_CS, Metamod-R, YaPB, optional AMX Mod X + ReAPI, ReZE Native, custom zombie/claw models, and `ze_jurassicpark4`, configures `server.cfg`/`plugins.ini`/`users.ini`, verifies boot on isolated port `27099`, and optionally starts the server:
+
+```bash
+git clone https://gitlab.com/LoicCK/reze.git && cd reze
+./scripts/install.sh --start
+```
+
+Or bootstrap directly on a fresh Linux box:
+
+```bash
+curl -fsSL https://gitlab.com/LoicCK/reze/-/raw/main/scripts/install.sh | bash -s -- --start
+```
+
+Useful flags:
+
+- `--prebuilt` — download the verified GitLab Release `reze_mm_i386.so` instead of compiling C++ locally
+- `--no-amxx` — pure zero-AMXX standalone stack
+- `--admin-steamid STEAM_0:X:Y` — pre-register yourself as full admin in `addons/reze/configs/users.ini`
+- `--pack-assets` / `--assets-archive <file.tar.gz>` — bundle your exact local models/maps to move quickly between PCs
+
+### Option B — Manual Release Tarball (Existing ReHLDS Server)
+
 1. Download `reze-native-vX.Y.Z.tar.gz` from [GitLab Releases](https://gitlab.com/LoicCK/reze/-/releases) and extract it into `hlds/cstrike/`.
 2. Add `reze_mm_i386.so` **first** in `hlds/cstrike/addons/metamod/plugins.ini`:
 
