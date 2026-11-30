@@ -80,6 +80,9 @@ struct BotSlot {
     double bypassUntil = 0.0;
     bool autoVentCrouch = false;
     bool stepJumpNeeded = false;
+    bool vaultHighBarrier = false;
+    bool vaultAirborne = false;
+    double vaultUntil = 0.0;
 
     double lastWeaponSwitchTime = -10.0;
     double jumpPressUntil = 0.0;
@@ -111,6 +114,9 @@ struct BotSlot {
         bypassUntil = 0.0;
         autoVentCrouch = false;
         stepJumpNeeded = false;
+        vaultHighBarrier = false;
+        vaultAirborne = false;
+        vaultUntil = 0.0;
         lastWeaponSwitchTime = -10.0;
         jumpPressUntil = 0.0;
         doubleJumpPending = false;
@@ -259,22 +265,37 @@ void StepAimSpring(BotSlot& bot, int id, double now, float dt, const Vec3& eyePo
     outAimErrorDeg = std::sqrt(remPitch * remPitch + remYaw * remYaw);
 }
 
-void EvaluateWhiskerSteering(BotSlot& bot, int id, double now, const Vec3& origin, const Vec3& goal) {
+void EvaluateWhiskerSteering(BotSlot& bot, int id, double now, const Vec3& origin, const Vec3& goal,
+                             bool onGround, bool ducking) {
     Vec3 raw = Normalize2D(goal - origin);
     if (raw.length2D() <= 1e-4f) {
         bot.steerDir = {0.0f, 0.0f, 0.0f};
         bot.autoVentCrouch = false;
         bot.stepJumpNeeded = false;
+        bot.vaultHighBarrier = false;
+        bot.vaultUntil = 0.0;
+        bot.vaultAirborne = false;
+        return;
+    }
+
+    // While airborne mid-vault, keep driving straight over the barrier lip without re-tracing.
+    if (!onGround && now < bot.vaultUntil) {
+        bot.steerDir = raw;
         return;
     }
 
     if (now < bot.nextSteerTime) {
+        if (now < bot.vaultUntil) {
+            bot.steerDir = raw;
+        }
         return;
     }
     bot.nextSteerTime = now + kSteerIntervalSec;
 
+    const float floorZ = origin.z - (ducking ? 18.0f : 36.0f);
+    const Vec3 hullStart{origin.x, origin.y, floorZ + 38.0f};
+    const Vec3 crouchStart{origin.x, origin.y, floorZ + 20.0f};
     const float probeDist = 84.0f;
-    const Vec3 hullStart = origin + Vec3{0.0f, 0.0f, 2.0f};
 
     // 8-ray hull whisker candidates around desired direction
     static constexpr float kOffsetsDeg[8] = {0.0f, 28.0f, -28.0f, 58.0f, -58.0f, 92.0f, -92.0f, 145.0f};
@@ -285,28 +306,50 @@ void EvaluateWhiskerSteering(BotSlot& bot, int id, double now, const Vec3& origi
         fractions[i] = (tr.startSolid || tr.allSolid) ? 0.0f : tr.fraction;
     }
 
-    // Check low-ceiling crouch vent (standing hull blocked ahead, head hull open)
+    // Check low-ceiling crouch vent (real crouched hull open AND upper head hull blocked)
     bot.autoVentCrouch = false;
-    if (fractions[0] < 0.70f) {
-        const auto crouchTr = engine::TraceHull(hullStart, hullStart + raw * 64.0f, 3 /* head_hull */, id, true);
-        if (!crouchTr.startSolid && !crouchTr.allSolid && crouchTr.fraction > 0.80f) {
+    if (fractions[0] < 0.75f) {
+        const auto crouchTr = engine::TraceHull(crouchStart, crouchStart + raw * 64.0f, 3 /* head_hull */, id, true);
+        const Vec3 headStart{origin.x, origin.y, floorZ + 56.0f};
+        const auto headTr = engine::TraceHull(headStart, headStart + raw * 64.0f, 3 /* head_hull */, id, true);
+        if (!crouchTr.startSolid && !crouchTr.allSolid && crouchTr.fraction > 0.80f &&
+            (headTr.startSolid || headTr.allSolid || headTr.fraction < 0.80f)) {
             bot.autoVentCrouch = true;
         }
     }
 
-    // Low-step / ledge clearance probe (knee blocked, waist open -> single step jump)
+    // Tiered barrier vault / step-jump clearance probe (overhead headroom + forward lip clearance)
     bot.stepJumpNeeded = false;
-    if (fractions[0] < 0.60f && !bot.autoVentCrouch) {
-        const auto kneeTr = engine::TraceLine(origin + Vec3{0.0f, 0.0f, -14.0f},
-                                              origin + Vec3{0.0f, 0.0f, -14.0f} + raw * 44.0f, id, true);
-        const auto waistTr = engine::TraceLine(origin + Vec3{0.0f, 0.0f, 18.0f},
-                                               origin + Vec3{0.0f, 0.0f, 18.0f} + raw * 48.0f, id, true);
-        if (kneeTr.fraction < 0.80f && waistTr.fraction > 0.90f) {
-            bot.stepJumpNeeded = true;
+    bot.vaultHighBarrier = false;
+    if (fractions[0] < 0.78f && !bot.autoVentCrouch) {
+        struct VaultTier {
+            float zOff;
+            bool highBarrier;
+            bool requiresDoubleJump;
+        };
+        static constexpr VaultTier kVaultTiers[4] = {
+            {52.0f, false, false}, // low step/curb <= 34u (fits under 72u doorway)
+            {64.0f, false, false}, // waist barrier 35-46u (single crouch-jump)
+            {82.0f, true, false},  // chest barrier 47-64u (crouch-jump + double-jump if allowed)
+            {96.0f, true, true},   // tall double-jump ledge 65-78u
+        };
+        for (const auto& tier : kVaultTiers) {
+            if (tier.requiresDoubleJump && !bot.profile.allowDoubleJump) continue;
+            const Vec3 vaultStart{origin.x, origin.y, floorZ + tier.zOff};
+            const auto upTr = engine::TraceHull(crouchStart, vaultStart, 3 /* head_hull */, id, true);
+            if (upTr.startSolid || upTr.allSolid || upTr.fraction < 0.95f) {
+                break; // overhead ceiling blocks this and higher tiers
+            }
+            const auto overTr = engine::TraceHull(vaultStart, vaultStart + raw * 72.0f, 3 /* head_hull */, id, true);
+            if (!overTr.startSolid && !overTr.allSolid && overTr.fraction > 0.82f) {
+                bot.stepJumpNeeded = true;
+                bot.vaultHighBarrier = tier.highBarrier;
+                break;
+            }
         }
     }
 
-    if (fractions[0] >= 0.85f || bot.autoVentCrouch) {
+    if (fractions[0] >= 0.85f || bot.autoVentCrouch || bot.stepJumpNeeded) {
         bot.steerDir = raw;
         return;
     }
@@ -421,8 +464,18 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
 
     const bool onGround = (flags & kFlOnGround) != 0;
     const bool frozen = (flags & kFlFrozen) != 0;
+    const bool ducking = (flags & kFlDucking) != 0;
     const bool onLadder = (moveType == kMoveTypeFly);
     const bool inWater = (waterLevel >= 2);
+
+    if (!onGround && now < bot.vaultUntil) {
+        bot.vaultAirborne = true;
+    } else if ((onGround || onLadder || inWater) && bot.vaultAirborne) {
+        bot.vaultAirborne = false;
+        bot.vaultUntil = 0.0;
+        bot.vaultHighBarrier = false;
+        bot.nextSteerTime = 0.0;
+    }
 
     if (!bot.wasAlive) {
         bot.wasAlive = true;
@@ -433,6 +486,9 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
         bot.stuckDuration = 0.0;
         bot.doubleJumpPending = false;
         bot.doubleJumpReleasedInAir = false;
+        bot.vaultHighBarrier = false;
+        bot.vaultAirborne = false;
+        bot.vaultUntil = 0.0;
     }
 
     ManageWeaponSelection(bot, id, now, activeWeaponId, activeWeaponEnt);
@@ -477,8 +533,11 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
         }
         bot.autoVentCrouch = false;
         bot.stepJumpNeeded = false;
+        bot.vaultHighBarrier = false;
+        bot.vaultAirborne = false;
+        bot.vaultUntil = 0.0;
     } else if (wantsMove) {
-        EvaluateWhiskerSteering(bot, id, now, origin, effectiveGoal);
+        EvaluateWhiskerSteering(bot, id, now, origin, effectiveGoal, onGround, ducking);
         if (!onLadder && !inWater && onGround && !bot.autoVentCrouch && !bot.stepJumpNeeded) {
             const float dist2D = Vec3{effectiveGoal.x - origin.x, effectiveGoal.y - origin.y, 0.0f}.length2D();
             if (effectiveGoal.z - origin.z > 24.0f && dist2D < 120.0f) {
@@ -489,6 +548,9 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
         bot.steerDir = {0.0f, 0.0f, 0.0f};
         bot.autoVentCrouch = false;
         bot.stepJumpNeeded = false;
+        bot.vaultHighBarrier = false;
+        bot.vaultAirborne = false;
+        bot.vaultUntil = 0.0;
     }
 
     if (bot.autoVentCrouch && activeMode == BotMoveMode::RunTo) {
@@ -573,7 +635,7 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
     bool crouch = bot.cmd.crouch || bot.autoVentCrouch;
     if (wantsMove && !ridingVehicle && !onLadder && !inWater && !onGround && hasEffectiveGoal) {
         const float dist2D = Vec3{effectiveGoal.x - origin.x, effectiveGoal.y - origin.y, 0.0f}.length2D();
-        if (effectiveGoal.z - origin.z > 20.0f && dist2D < 140.0f) {
+        if (now < bot.vaultUntil || (effectiveGoal.z - origin.z > 20.0f && dist2D < 140.0f)) {
             crouch = true;
         }
     }
@@ -586,7 +648,7 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
     if (now < bot.crouchKbUntil) {
         crouch = true;
     }
-    if (bot.stuckDuration >= 1.2 && bot.stuckDuration < 2.2) {
+    if (bot.stuckDuration >= 1.2 && bot.stuckDuration < 2.2 && (!onGround || !bot.stepJumpNeeded)) {
         const double phase = std::fmod(now, 0.6);
         if (phase < 0.30) crouch = true;
     }
@@ -607,7 +669,12 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
                     wantsMove && hasEffectiveGoal &&
                     (effectiveGoal.z - origin.z > 44.0f) &&
                     Vec3{effectiveGoal.x - origin.x, effectiveGoal.y - origin.y, 0.0f}.length2D() < 120.0f;
-                bot.doubleJumpPending = ((bot.cmd.doubleJump || highLedge) && bot.profile.allowDoubleJump);
+                if (bot.stepJumpNeeded || bot.vaultHighBarrier || highLedge) {
+                    bot.vaultUntil = now + ((bot.vaultHighBarrier || highLedge) ? 0.85 : 0.65);
+                    bot.vaultAirborne = false;
+                }
+                bot.doubleJumpPending =
+                    ((bot.cmd.doubleJump || highLedge || bot.vaultHighBarrier) && bot.profile.allowDoubleJump);
             }
         } else if (bot.doubleJumpPending) {
             if (!bot.doubleJumpReleasedInAir) {
