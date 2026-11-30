@@ -31,7 +31,8 @@ resolve_hlds_root() {
 
 HLDS_ROOT="$(resolve_hlds_root)"
 HLDS_DIR="$HLDS_ROOT/hlds"
-MAPS_DIR="$HLDS_DIR/cstrike/maps"
+CSTRIKE_DIR="$HLDS_DIR/cstrike"
+MAPS_DIR="$CSTRIKE_DIR/maps"
 
 MAP="${MAP:-ze_jurassicpark4}"
 PORT="${PORT:-27015}"
@@ -39,14 +40,72 @@ MAXPLAYERS="${MAXPLAYERS:-32}"
 TICRATE="${TICRATE:-1000}"
 IP="${IP:-0.0.0.0}"
 FASTDL="${FASTDL:-1}"
+FASTDL_URL="${FASTDL_URL:-}"
 # -debug is opt-in (DEBUG=1): it attaches gdb and leaves an unrotated
 # debug.log, which is unwanted in unattended production.
 DEBUG="${DEBUG:-0}"
 
+resolve_fastdl_url() {
+    local url="${FASTDL_URL}"
+    if [[ -n "$url" ]]; then
+        url="${url%/}/"
+        printf '%s\n' "$url"
+        return 0
+    fi
+    if [[ "$FASTDL_STARTED" != "1" ]]; then
+        return 0
+    fi
+
+    local base_file="$CSTRIKE_DIR/addons/reze/data/rpg_bridge/web_base_url.txt"
+    if [[ -r "$base_file" ]]; then
+        local origin=""
+        IFS= read -r origin < "$base_file" || true
+        origin="${origin//$'\r'/}"
+        origin="${origin%/}"
+        if [[ -n "$origin" ]]; then
+            printf '%s/cstrike/\n' "$origin"
+            return 0
+        fi
+    fi
+
+    local bind="${FASTDL_BIND:-0.0.0.0}"
+    local fport="${FASTDL_PORT:-8080}"
+    if [[ -z "$bind" || "$bind" == "0.0.0.0" || "$bind" == "::" ]]; then
+        if command -v python3 >/dev/null 2>&1; then
+            bind="$(python3 -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("1.1.1.1", 80)); print(s.getsockname()[0]); s.close()' 2>/dev/null || echo "127.0.0.1")"
+        else
+            bind="127.0.0.1"
+        fi
+    elif [[ "$bind" == *:* && "$bind" != \[*\] ]]; then
+        bind="[${bind}]"
+    fi
+    printf 'http://%s:%s/cstrike/\n' "$bind" "$fport"
+}
+
+FASTDL_STARTED=0
 if [[ "$FASTDL" == "1" && -x "$ROOT_DIR/scripts/fastdl.sh" ]]; then
     # A failing FastDL sidecar must not abort the HLDS launch under set -e.
-    "$ROOT_DIR/scripts/fastdl.sh" start \
-        || echo "[start] WARNING: scripts/fastdl.sh start failed; continuing without FastDL (clients fall back to slow in-game downloads)" >&2
+    if CSTRIKE_DIR="$CSTRIKE_DIR" "$ROOT_DIR/scripts/fastdl.sh" start; then
+        FASTDL_STARTED=1
+    else
+        echo "[start] WARNING: scripts/fastdl.sh start failed; continuing without FastDL (clients fall back to slow in-game downloads)" >&2
+    fi
+fi
+
+FASTDL_ARGS=()
+RESOLVED_FASTDL_URL="$(resolve_fastdl_url)"
+if [[ -n "$RESOLVED_FASTDL_URL" ]]; then
+    if [[ "$RESOLVED_FASTDL_URL" =~ [[:space:]\"] ]]; then
+        echo "[start] WARNING: ignoring invalid FASTDL_URL containing whitespace or quotes" >&2
+    else
+        # Literal quotes prevent hlds_run's unquoted `exec $HL_CMD` and GoldSrc's
+        # tokenizer from treating `//` in `http://` as a console comment.
+        FASTDL_ARGS=(+sv_allowdownload 1 +sv_downloadurl "\"${RESOLVED_FASTDL_URL}\"")
+        echo "[start] FastDL: sv_downloadurl=${RESOLVED_FASTDL_URL} (override via server.cfg or FASTDL_URL)"
+        if [[ -r "$CSTRIKE_DIR/server.cfg" ]] && grep -qE '^[[:space:]]*sv_downloadurl[[:space:]].*YOUR_PUBLIC_IP_OR_HOSTNAME' "$CSTRIKE_DIR/server.cfg"; then
+            echo "[start] WARNING: $CSTRIKE_DIR/server.cfg still has placeholder YOUR_PUBLIC_IP_OR_HOSTNAME in sv_downloadurl, which will override the auto-detected URL" >&2
+        fi
+    fi
 fi
 
 # Custom maps (ze_*) are not part of stock HLDS: if the requested .bsp is
@@ -106,6 +165,7 @@ exec ./hlds_run \
     -port "$PORT" \
     +maxplayers "$MAXPLAYERS" \
     +sys_ticrate "$TICRATE" \
+    "${FASTDL_ARGS[@]}" \
     "${LOG_ARGS[@]}" \
     +map "$MAP" \
     "$@"
