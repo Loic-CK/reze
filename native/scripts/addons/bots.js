@@ -136,11 +136,39 @@ function hasBotsApi() {
   return Boolean(reze.bots && typeof reze.bots.create === "function");
 }
 
-function hasExternalBotPlugin() {
-  if (!botCfg.deferToExternalBots) return false;
+function isYapbLoaded() {
   const ybQuota = (reze.server.getCvarString("yb_quota") || "").trim();
   const ybVer = (reze.server.getCvarString("yapb_version") || "").trim();
   return ybQuota !== "" || ybVer !== "";
+}
+
+export function shouldDeferToExternalBots(
+  realInGame,
+  unmanagedBots,
+  yapbLoaded = isYapbLoaded(),
+  ybQuotaVal = Number((reze.server.getCvarString("yb_quota") || "").trim())
+) {
+  if (!botCfg.deferToExternalBots) return false;
+  if (unmanagedBots > 0) return true;
+  if (!yapbLoaded) return false;
+  if (Number.isFinite(ybQuotaVal) && ybQuotaVal > 0) return true;
+  return realInGame === 0;
+}
+
+function getPopulationCounts() {
+  const managedIds = hasBotsApi() ? reze.bots.list() : [];
+  const managedSet = new Set(managedIds);
+  let realInGame = 0;
+  let unmanagedBots = 0;
+  for (const p of reze.players.all()) {
+    if (p.hltv) continue;
+    if (p.bot) {
+      if (!managedSet.has(p.id)) unmanagedBots += 1;
+    } else {
+      realInGame += 1;
+    }
+  }
+  return { managedIds, realInGame, unmanagedBots };
 }
 
 function loadBotsConfig() {
@@ -402,28 +430,21 @@ function getCurrentObjectivePoint() {
 function reconcilePopulation(now) {
   if (!botCfg.enabled || !hasBotsApi()) return;
 
+  const { managedIds, realInGame, unmanagedBots } = getPopulationCounts();
   const hasExplicitQuota = quotaOverride >= 0;
-  if (!hasExplicitQuota && hasExternalBotPlugin()) {
+  if (!hasExplicitQuota && shouldDeferToExternalBots(realInGame, unmanagedBots)) {
     return;
   }
 
-  let realInGame = 0;
-  for (const p of reze.players.all()) {
-    if (!p.bot && !p.hltv) {
-      realInGame += 1;
-    }
-  }
-
-  const managedIds = reze.bots.list();
   const currentBots = managedIds.length;
-  const maxAllowedBySlots = Math.max(0, reze.server.maxPlayers - realInGame - 1);
+  const maxAllowedBySlots = Math.max(0, reze.server.maxPlayers - realInGame - unmanagedBots - 1);
 
   let desiredBots = 0;
   if (hasExplicitQuota) {
     desiredBots = clamp(quotaOverride, 0, Math.min(32, maxAllowedBySlots));
   } else {
     const targetTotal = targetTotalOverride >= 0 ? targetTotalOverride : botCfg.targetTotal;
-    const rawNeeded = Math.max(0, targetTotal - realInGame);
+    const rawNeeded = Math.max(0, targetTotal - realInGame - unmanagedBots);
     desiredBots = clamp(rawNeeded, botCfg.minBots, Math.min(botCfg.maxBots, maxAllowedBySlots));
   }
 
@@ -914,10 +935,10 @@ export function setExternalControl(id, enabled) {
 }
 
 export function getStatus() {
-  const managedIds = hasBotsApi() ? reze.bots.list() : [];
+  const { managedIds, realInGame, unmanagedBots } = getPopulationCounts();
   return {
     enabled: botCfg.enabled,
-    externalBotPlugin: hasExternalBotPlugin(),
+    externalBotPlugin: shouldDeferToExternalBots(realInGame, unmanagedBots),
     quotaOverride,
     targetTotal: targetTotalOverride >= 0 ? targetTotalOverride : botCfg.targetTotal,
     managedCount: managedIds.length,
@@ -1048,7 +1069,8 @@ export function initBots() {
     tickRoundSkipGuard(now);
   });
 
+  const { realInGame, unmanagedBots } = getPopulationCounts();
   reze.server.log(
-    `[ReZE Bots] Native bot planner initialized (target_total=${botCfg.targetTotal}, external=${hasExternalBotPlugin()}).`
+    `[ReZE Bots] Native bot planner initialized (target_total=${botCfg.targetTotal}, external=${shouldDeferToExternalBots(realInGame, unmanagedBots)}).`
   );
 }

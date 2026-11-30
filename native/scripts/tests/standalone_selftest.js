@@ -3976,6 +3976,29 @@ function runStandaloneSuite() {
 
       // Reset internal timer cleanly
       bots.evaluateRoundSkip(205.0, []);
+
+      // External bot deferral guard (dormant YaPB yb_quota=0 must auto-fill when real player joins)
+      assert(
+        bots.shouldDeferToExternalBots(1, 0, true, 0) === false,
+        "must not defer when real player joins and YaPB is dormant (yb_quota=0, 0 unmanaged bots)"
+      );
+      assert(
+        bots.shouldDeferToExternalBots(0, 0, true, 0) === true,
+        "must defer at 0 real players when YaPB is loaded"
+      );
+      assert(
+        bots.shouldDeferToExternalBots(1, 0, true, 4) === true,
+        "must defer when YaPB yb_quota > 0"
+      );
+      assert(
+        bots.shouldDeferToExternalBots(1, 2, true, 0) === true,
+        "must defer when unmanaged YaPB bots are connected"
+      );
+      assert(
+        bots.shouldDeferToExternalBots(0, 0, false, 0) === false,
+        "must never defer when YaPB is not loaded"
+      );
+
       return `target=${dom.fill.target_total} grace=${st.roundSkipGraceSec}s`;
     })
   );
