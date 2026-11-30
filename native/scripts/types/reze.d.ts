@@ -860,7 +860,122 @@ declare module "reze" {
     centroid: Vec3;
     hasBrushBounds: boolean;
     outputs: BspTargetLink[];
+    reverseActivators: number[];
     props: Record<string, string>;
+  }
+
+  export type BspActivationMethod = "use" | "shoot" | "touch" | "trigger";
+  export type BspBreakableKind = "obstacle" | "denial_bridge" | "boss";
+
+  export interface BspModelBounds {
+    mins: Vec3;
+    maxs: Vec3;
+    origin?: Vec3;
+  }
+
+  export interface BspActivatorLink {
+    activatorBspIndex: number;
+    activatorClassname: string;
+    activatorTargetname: string;
+    activatorPos: Vec3;
+    method: BspActivationMethod;
+    totalDelaySec: number;
+    waitSec: number;
+    depth: number;
+  }
+
+  export interface BspDoorInfo {
+    bspIndex: number;
+    classname: string;
+    targetname: string;
+    model: string;
+    centroid: Vec3;
+    mins: Vec3;
+    maxs: Vec3;
+    startOpen: boolean;
+    toggleable: boolean;
+    useOnly: boolean;
+    passable: boolean;
+    waitSec: number;
+    activators: BspActivatorLink[];
+  }
+
+  export interface BspBreakableInfo {
+    bspIndex: number;
+    targetname: string;
+    model: string;
+    centroid: Vec3;
+    mins: Vec3;
+    maxs: Vec3;
+    health: number;
+    triggerOnly: boolean;
+    kind: BspBreakableKind;
+    activators: BspActivatorLink[];
+  }
+
+  export interface BspVehicleWaypoint {
+    bspIndex: number;
+    targetname: string;
+    origin: Vec3;
+    speed: number;
+    fireTarget: string;
+    isStop: boolean;
+  }
+
+  export interface BspVehicleInfo {
+    bspIndex: number;
+    classname: string;
+    targetname: string;
+    model: string;
+    boardingOrigin: Vec3;
+    finalDestination: Vec3;
+    mins: Vec3;
+    maxs: Vec3;
+    safeDeckMins: Vec3;
+    safeDeckMaxs: Vec3;
+    speed: number;
+    totalTravelDist: number;
+    isEscapeVehicle: boolean;
+    waypoints: BspVehicleWaypoint[];
+    activators: BspActivatorLink[];
+  }
+
+  export interface BspTeleportInfo {
+    triggerBspIndex: number;
+    targetname: string;
+    destName: string;
+    model: string;
+    triggerOrigin: Vec3;
+    triggerMins: Vec3;
+    triggerMaxs: Vec3;
+    destOrigin: Vec3;
+    destAngles: Vec3;
+    hasDestination: boolean;
+    startsDisabled: boolean;
+    activators: BspActivatorLink[];
+  }
+
+  export interface BspButtonInfo {
+    bspIndex: number;
+    classname: string;
+    targetname: string;
+    target: string;
+    model: string;
+    position: Vec3;
+    mins: Vec3;
+    maxs: Vec3;
+    method: BspActivationMethod;
+    waitSec: number;
+    delaySec: number;
+    targetBspIndices: number[];
+  }
+
+  export interface BspCausalGraph {
+    doors: BspDoorInfo[];
+    breakables: BspBreakableInfo[];
+    vehicles: BspVehicleInfo[];
+    teleports: BspTeleportInfo[];
+    buttons: BspButtonInfo[];
   }
 
   export interface BspObjectiveInfo {
@@ -882,12 +997,15 @@ declare module "reze" {
     parseTimeMs: number;
     entities: BspEntityInfo[];
     objectives: BspObjectiveInfo[];
+    causal: BspCausalGraph;
   }
 
   export const bsp: {
     getMapData(): BspMapData;
     getEntities(classname?: string): BspEntityInfo[];
     getObjectives(): BspObjectiveInfo[];
+    getCausalGraph(): BspCausalGraph;
+    parseSynthetic(entityText: string, modelBounds?: BspModelBounds[], mapName?: string): BspMapData;
   };
 
   export const hide: {
@@ -962,7 +1080,8 @@ declare module "reze" {
     | "hold"
     | "climb_ladder"
     | "swim"
-    | "crouch_vent";
+    | "crouch_vent"
+    | "ride_entity";
 
   export type BotWeaponPref = "auto" | "primary" | "secondary" | "knife" | "grenade";
 
@@ -991,6 +1110,7 @@ declare module "reze" {
     aimTarget?: Vec3;
     hasAimTarget?: boolean;
     targetEnt?: number;
+    rideEnt?: number;
     fire?: boolean;
     altFire?: boolean;
     crouch?: boolean;
@@ -1014,6 +1134,7 @@ declare module "reze" {
     speed2D: number;
     stuckTime: number;
     activeWeaponId: number;
+    groundEntity: number;
     onGround: boolean;
     onLadder: boolean;
     inWater: boolean;
@@ -1021,6 +1142,143 @@ declare module "reze" {
     firing: boolean;
     aimingOnTarget: boolean;
     aimErrorDeg: number;
+  }
+
+  export type BotNavActionKind =
+    | "move_to"
+    | "break"
+    | "press"
+    | "board"
+    | "ride"
+    | "teleport"
+    | "wait_open";
+
+  export interface BotWorldSnapshot {
+    mapName: string;
+    pollTime: number;
+    valid: boolean;
+    doors: Array<{
+      bspIndex: number;
+      entId: number;
+      classname: string;
+      targetname: string;
+      center: Vec3;
+      absMin: Vec3;
+      absMax: Vec3;
+      solid: number;
+      toggleState: number;
+      startOpen: boolean;
+      toggleable: boolean;
+      useOnly: boolean;
+      passable: boolean;
+      isOpen: boolean;
+      isBlocking: boolean;
+      isMoving: boolean;
+      activators: BspActivatorLink[];
+    }>;
+    breakables: Array<{
+      bspIndex: number;
+      entId: number;
+      targetname: string;
+      center: Vec3;
+      absMin: Vec3;
+      absMax: Vec3;
+      health: number;
+      maxHealth: number;
+      solid: number;
+      triggerOnly: boolean;
+      kind: BspBreakableKind;
+      isBroken: boolean;
+      isBlocking: boolean;
+      activators: BspActivatorLink[];
+    }>;
+    vehicles: Array<{
+      bspIndex: number;
+      entId: number;
+      classname: string;
+      targetname: string;
+      boardingOrigin: Vec3;
+      finalDestination: Vec3;
+      liveOrigin: Vec3;
+      velocity: Vec3;
+      safeDeckWorldMin: Vec3;
+      safeDeckWorldMax: Vec3;
+      boardPoint: Vec3;
+      speed: number;
+      totalTravelDist: number;
+      isEscapeVehicle: boolean;
+      valid: boolean;
+      isMoving: boolean;
+      hasDeparted: boolean;
+      atStop: boolean;
+      reachedDestination: boolean;
+      nearestWaypointIdx: number;
+      activators: BspActivatorLink[];
+    }>;
+    teleports: Array<{
+      triggerBspIndex: number;
+      entId: number;
+      targetname: string;
+      destName: string;
+      triggerOrigin: Vec3;
+      destOrigin: Vec3;
+      hasDestination: boolean;
+      isActive: boolean;
+    }>;
+    buttons: Array<{
+      bspIndex: number;
+      entId: number;
+      classname: string;
+      targetname: string;
+      target: string;
+      position: Vec3;
+      method: BspActivationMethod;
+      waitSec: number;
+      delaySec: number;
+      onCooldown: boolean;
+      isUsable: boolean;
+      targetBspIndices: number[];
+    }>;
+  }
+
+  export interface BotNavQueryOptions {
+    stage?: number;
+    isZombie?: boolean;
+    preferFlank?: boolean;
+    allowTeleports?: boolean;
+    allowVehicles?: boolean;
+    botDps?: number;
+    maxSubGoalDepth?: number;
+    currentGroundEnt?: number;
+  }
+
+  export interface BotNavSubGoal {
+    action: BotNavActionKind;
+    entId: number;
+    bspIndex: number;
+    position: Vec3;
+    activationMethod: BspActivationMethod;
+    estimatedCost: number;
+    label: string;
+  }
+
+  export interface BotNavPlanResult {
+    valid: boolean;
+    partial: boolean;
+    totalCost: number;
+    waypoints: Vec3[];
+    subGoals: BotNavSubGoal[];
+  }
+
+  export interface BotNavGraphStats {
+    mapName: string;
+    nodeCount: number;
+    edgeCount: number;
+    doorEdges: number;
+    breakableEdges: number;
+    vehicleEdges: number;
+    teleportEdges: number;
+    ladderEdges: number;
   }
 
   /** 60 Hz native autonomous bot lifecycle and steering/aiming motor. */
@@ -1034,6 +1292,10 @@ declare module "reze" {
     setProfile(playerId: number, profile: BotProfileConfig): boolean;
     setCommand(playerId: number, cmd: BotCommand): boolean;
     getState(playerId: number): BotState | null;
+    getWorldSnapshot(): BotWorldSnapshot;
+    planPath(from: Vec3, to: Vec3, opts?: BotNavQueryOptions): BotNavPlanResult;
+    getGraphStats(): BotNavGraphStats;
+    planSyntheticPath(entityText: string, modelBounds: BspModelBounds[], overrides: Record<string, unknown>, from: Vec3, to: Vec3, opts?: BotNavQueryOptions): BotNavPlanResult;
   };
 
   // ==========================================================================

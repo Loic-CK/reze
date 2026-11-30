@@ -27,6 +27,7 @@ SLEEP 15
 
 # Round should now be ACTIVE with Mother Zombie infection & bot movement
 CMD reze_bot_status
+CMD reze_bot_world
 CMD reze_status
 
 # Measure 15-bot 60Hz motor + 10Hz planner frame budget
@@ -51,8 +52,10 @@ EXPECT 1 plugins, 1 running
 EXPECT_NOT YaPB[[:space:]]+RUN
 EXPECT_NOT AMX Mod X[[:space:]]+RUN
 
-# Native 15-bot population & ZE round parity assertions
+# Native 15-bot population, causal world & ZE round parity assertions
 EXPECT \[ReZE Bots\] enabled=true external=false managed=15 target_total=15
+EXPECT \[ReZE Bots World\] map=ze_jurassicpark4 valid=true doors=1 breakables=10 vehicles=2 teleports=0 buttons=[1-9][0-9]* nodes=[1-9][0-9]* edges=[1-9][0-9]*
+EXPECT vehicle #[0-9]+ name=rescate_jp escape=true
 EXPECT players :[[:space:]]+15 active
 EXPECT #[[:space:]]*[0-9]+ ".*" [0-9]+ BOT
 EXPECT State[[:space:]]*:[[:space:]]*ACTIVE

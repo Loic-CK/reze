@@ -583,6 +583,12 @@ class ConfigAndSdkContractTests(unittest.TestCase):
         drift = member_drift(cpp_protos["InstallEntityPrototype"], dts_ifaces["Entity"])
         self.assertEqual(drift, [], "Entity prototype drift: %s" % drift)
 
+        # Phase 2 causal map & bot nav declarations in reze.d.ts
+        with open(REZE_DTS, "r", encoding="utf-8") as fh:
+            dts_raw = fh.read()
+        for expected in ("getCausalGraph", "getWorldSnapshot", "planPath", "getGraphStats", '"ride_entity"'):
+            self.assertIn(expected, dts_raw, "reze.d.ts missing Phase 2 symbol %s" % expected)
+
     # ------------------------------------------------------------------
     # 5. bots.json schema integrity
     # ------------------------------------------------------------------

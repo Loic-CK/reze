@@ -58,6 +58,8 @@ add_library(reze_mm_i386 SHARED
     src/laser_engine.cpp
     src/boss_motor.cpp
     src/bot_engine.cpp
+    src/bot_world.cpp
+    src/bot_nav.cpp
     src/js_host.cpp
     src/js_bindings.cpp
 )

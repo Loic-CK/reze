@@ -356,6 +356,8 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
     const std::string mapName = reze::engine::GetMapName();
     reze::bsp::LoadForCurrentMap(g_CstrikeDir, mapName);
     reze::internal::OnBridgeMapStart();
+    reze::bot_world::OnMapStart();
+    reze::bot_nav::BuildFromMap();
 
     g_LastTick10Hz = gpGlobals ? static_cast<double>(gpGlobals->time) : 0.0;
     g_Tick10HzCounter = 0;
@@ -371,6 +373,8 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
 void MM_ServerDeactivate() {
     reze::events::OnMapEnd();
     reze::bots::OnMapEnd();
+    reze::bot_nav::Clear();
+    reze::bot_world::OnMapEnd();
     reze::internal::OnBridgeMapEnd();
     reze::lasers::ClearAll();
     reze::boss_motor::ClearAll();
@@ -412,6 +416,7 @@ void MM_StartFrame() {
     if (now - g_LastTick10Hz >= 0.1) {
         g_LastTick10Hz = now;
         reze::internal::OnBridgeTick10Hz(now);
+        reze::bot_world::Poll(now);
         reze::events::OnFrameTick10Hz(now);
 
         ++g_Tick10HzCounter;
@@ -987,6 +992,8 @@ int Meta_Detach(PLUG_LOADTIME now, PL_UNLOAD_REASON reason) {
     reze::vm::Shutdown();
     g_VmBooted = false;
     reze::bots::OnMapEnd();
+    reze::bot_nav::Clear();
+    reze::bot_world::OnMapEnd();
     reze::bsp::Clear();
     reze::internal::ShutdownReGameHooks();
     ShutdownRehldsApi();

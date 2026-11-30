@@ -246,7 +246,132 @@ struct BspEntityInfo {
     Vec3 centroid{}; // Resolved world-space center (origin + brush bbox center)
     bool hasBrushBounds = false;
     std::vector<BspTargetLink> outputs;
+    std::vector<int> reverseActivators;
     std::unordered_map<std::string, std::string> props;
+};
+
+enum class BspActivationMethod : int {
+    Use = 0,
+    Shoot = 1,
+    Touch = 2,
+    Trigger = 3
+};
+
+enum class BspBreakableKind : int {
+    Obstacle = 0,
+    DenialBridge = 1,
+    Boss = 2
+};
+
+struct BspModelBounds {
+    Vec3 mins{};
+    Vec3 maxs{};
+    Vec3 origin{};
+};
+
+struct BspActivatorLink {
+    int activatorBspIndex = -1;
+    std::string activatorClassname;
+    std::string activatorTargetname;
+    Vec3 activatorPos{};
+    BspActivationMethod method = BspActivationMethod::Use;
+    float totalDelaySec = 0.0f;
+    float waitSec = 0.0f;
+    int depth = 1;
+};
+
+struct BspDoorInfo {
+    int bspIndex = -1;
+    std::string classname;
+    std::string targetname;
+    std::string model;
+    Vec3 centroid{};
+    Vec3 mins{};
+    Vec3 maxs{};
+    bool startOpen = false;
+    bool toggleable = false;
+    bool useOnly = false;
+    bool passable = false;
+    float waitSec = 0.0f;
+    std::vector<BspActivatorLink> activators;
+};
+
+struct BspBreakableInfo {
+    int bspIndex = -1;
+    std::string targetname;
+    std::string model;
+    Vec3 centroid{};
+    Vec3 mins{};
+    Vec3 maxs{};
+    float health = 0.0f;
+    bool triggerOnly = false;
+    BspBreakableKind kind = BspBreakableKind::Obstacle;
+    std::vector<BspActivatorLink> activators;
+};
+
+struct BspVehicleWaypoint {
+    int bspIndex = -1;
+    std::string targetname;
+    Vec3 origin{};
+    float speed = 0.0f;
+    std::string fireTarget;
+    bool isStop = false;
+};
+
+struct BspVehicleInfo {
+    int bspIndex = -1;
+    std::string classname;
+    std::string targetname;
+    std::string model;
+    Vec3 boardingOrigin{};
+    Vec3 finalDestination{};
+    Vec3 mins{};
+    Vec3 maxs{};
+    Vec3 safeDeckMins{};
+    Vec3 safeDeckMaxs{};
+    float speed = 0.0f;
+    float totalTravelDist = 0.0f;
+    bool isEscapeVehicle = false;
+    std::vector<BspVehicleWaypoint> waypoints;
+    std::vector<BspActivatorLink> activators;
+};
+
+struct BspTeleportInfo {
+    int triggerBspIndex = -1;
+    std::string targetname;
+    std::string destName;
+    std::string model;
+    Vec3 triggerOrigin{};
+    Vec3 triggerMins{};
+    Vec3 triggerMaxs{};
+    Vec3 destOrigin{};
+    Vec3 destAngles{};
+    bool hasDestination = false;
+    bool startsDisabled = false;
+    std::vector<BspActivatorLink> activators;
+};
+
+struct BspButtonInfo {
+    int bspIndex = -1;
+    std::string classname;
+    std::string targetname;
+    std::string target;
+    std::string model;
+    Vec3 position{};
+    Vec3 mins{};
+    Vec3 maxs{};
+    BspActivationMethod method = BspActivationMethod::Use;
+    float waitSec = 0.0f;
+    float delaySec = 0.0f;
+    std::vector<int> targetBspIndices;
+};
+
+struct BspCausalGraph {
+    std::vector<BspDoorInfo> doors;
+    std::vector<BspBreakableInfo> breakables;
+    std::vector<BspVehicleInfo> vehicles;
+    std::vector<BspTeleportInfo> teleports;
+    std::vector<BspButtonInfo> buttons;
 };
 
 struct BspObjectiveInfo {
@@ -268,12 +393,18 @@ struct BspMapData {
     double parseTimeMs = 0.0;
     std::vector<BspEntityInfo> entities;
     std::vector<BspObjectiveInfo> objectives;
+    BspCausalGraph causal;
 };
 
 namespace bsp {
 
 /// Parses a GoldSrc BSP v30 file's LUMP_ENTITIES + LUMP_MODELS into a graph.
 BspMapData ParseFile(const std::string& bspPath, const std::string& mapName);
+
+/// Parses raw entity lump text + optional model bounds (used for synthetic tests).
+BspMapData ParseEntityText(const std::string& entityText,
+                           const std::vector<BspModelBounds>& modelBounds,
+                           const std::string& mapName);
 
 /// Loads and caches the active map's BSP data (called on map start).
 const BspMapData& LoadForCurrentMap(const std::string& cstrikeDir, const std::string& mapName);
@@ -621,6 +752,15 @@ void SetEntityNextThink(int ent, float gameTime);
 void SetEntityRendering(int ent, int renderFx, ColorRgb color, int renderMode, int renderAmt);
 float GetEntityDmgtime(int ent);
 void SetEntityDmgtime(int ent, float time);
+std::string GetEntityModel(int ent);
+Vec3 GetEntityAbsMin(int ent);
+Vec3 GetEntityAbsMax(int ent);
+int GetEntitySpawnFlags(int ent);
+int GetEntityEffects(int ent);
+int GetEntityToggleState(int ent);
+float GetEntityNextThink(int ent);
+float GetEntityLTime(int ent);
+int GetEntityTakeDamage(int ent);
 
 int CreateEntity(const char* classname);
 int CreateTriggerBox(const Vec3& mins, const Vec3& maxs, const char* targetname);
@@ -810,6 +950,7 @@ enum class BotMoveMode : int {
     ClimbLadder = 4,
     Swim = 5,
     CrouchVent = 6,
+    RideEntity = 7,
 };
 
 enum class BotWeaponPref : int {
@@ -839,6 +980,7 @@ struct BotCommand {
     Vec3 aimTarget{};
     bool hasAimTarget = false;
     int targetEnt = 0;
+    int rideEnt = 0;
     bool fire = false;
     bool altFire = false;
     bool crouch = false;
@@ -862,6 +1004,7 @@ struct BotState {
     float speed2D = 0.0f;
     float stuckTime = 0.0f;
     int activeWeaponId = 0;
+    int groundEntity = 0;
     bool onGround = false;
     bool onLadder = false;
     bool inWater = false;
@@ -885,6 +1028,218 @@ void OnMapEnd();
 void Tick(double gameTime);
 
 } // namespace bots
+
+// ============================================================================
+// Live World State Tracker (implemented by `bot_world.cpp`,
+// polled at 10 Hz from `plugin.cpp` MM_StartFrame)
+// ============================================================================
+
+namespace bot_world {
+
+struct WorldDoor {
+    int bspIndex = -1;
+    int entId = 0;
+    std::string classname;
+    std::string targetname;
+    std::string model;
+    Vec3 initialCenter{};
+    Vec3 center{};
+    Vec3 absMin{};
+    Vec3 absMax{};
+    Vec3 velocity{};
+    int solid = 0;
+    int toggleState = -1;
+    bool startOpen = false;
+    bool toggleable = false;
+    bool useOnly = false;
+    bool passable = false;
+    bool isOpen = false;
+    bool isBlocking = false;
+    bool isMoving = false;
+    std::vector<BspActivatorLink> activators;
+};
+
+struct WorldBreakable {
+    int bspIndex = -1;
+    int entId = 0;
+    std::string targetname;
+    std::string model;
+    Vec3 center{};
+    Vec3 absMin{};
+    Vec3 absMax{};
+    float health = 0.0f;
+    float maxHealth = 0.0f;
+    int solid = 0;
+    bool triggerOnly = false;
+    BspBreakableKind kind = BspBreakableKind::Obstacle;
+    bool isBroken = false;
+    bool isBlocking = false;
+    std::vector<BspActivatorLink> activators;
+};
+
+struct WorldVehicle {
+    int bspIndex = -1;
+    int entId = 0;
+    std::string classname;
+    std::string targetname;
+    std::string model;
+    Vec3 boardingOrigin{};
+    Vec3 finalDestination{};
+    Vec3 liveOrigin{};
+    Vec3 velocity{};
+    Vec3 absMin{};
+    Vec3 absMax{};
+    Vec3 safeDeckMins{};
+    Vec3 safeDeckMaxs{};
+    Vec3 safeDeckWorldMin{};
+    Vec3 safeDeckWorldMax{};
+    Vec3 boardPoint{};
+    float speed = 0.0f;
+    float totalTravelDist = 0.0f;
+    bool isEscapeVehicle = false;
+    bool valid = false;
+    bool isMoving = false;
+    bool hasDeparted = false;
+    bool atStop = false;
+    bool reachedDestination = false;
+    int nearestWaypointIdx = 0;
+    std::vector<BspVehicleWaypoint> waypoints;
+    std::vector<BspActivatorLink> activators;
+};
+
+struct WorldTeleport {
+    int triggerBspIndex = -1;
+    int entId = 0;
+    std::string targetname;
+    std::string destName;
+    Vec3 triggerOrigin{};
+    Vec3 absMin{};
+    Vec3 absMax{};
+    Vec3 destOrigin{};
+    Vec3 destAngles{};
+    bool hasDestination = false;
+    bool isActive = false;
+    std::vector<BspActivatorLink> activators;
+};
+
+struct WorldButton {
+    int bspIndex = -1;
+    int entId = 0;
+    std::string classname;
+    std::string targetname;
+    std::string target;
+    Vec3 position{};
+    Vec3 absMin{};
+    Vec3 absMax{};
+    BspActivationMethod method = BspActivationMethod::Use;
+    float waitSec = 0.0f;
+    float delaySec = 0.0f;
+    bool onCooldown = false;
+    bool isUsable = false;
+    std::vector<int> targetBspIndices;
+};
+
+struct WorldSnapshot {
+    std::string mapName;
+    double pollTime = 0.0;
+    bool valid = false;
+    std::vector<WorldDoor> doors;
+    std::vector<WorldBreakable> breakables;
+    std::vector<WorldVehicle> vehicles;
+    std::vector<WorldTeleport> teleports;
+    std::vector<WorldButton> buttons;
+};
+
+void OnMapStart();
+void OnRoundStart();
+void OnMapEnd();
+void Poll(double gameTime);
+const WorldSnapshot& GetSnapshot();
+WorldSnapshot BuildInitialFromBsp(const BspMapData& bspData);
+
+} // namespace bot_world
+
+// ============================================================================
+// Stage-Keyed Tactical Nav-Graph & GOAP-Lite Precondition Solver
+// (implemented by `bot_nav.cpp`)
+// ============================================================================
+
+namespace bot_nav {
+
+enum class NavActionKind : int {
+    MoveTo = 0,
+    Break = 1,
+    Press = 2,
+    Board = 3,
+    Ride = 4,
+    Teleport = 5,
+    WaitOpen = 6,
+};
+
+enum class NavEdgeKind : int {
+    Walk = 0,
+    Jump = 1,
+    DoubleJump = 2,
+    Crouch = 3,
+    Ladder = 4,
+    Swim = 5,
+    Door = 6,
+    Breakable = 7,
+    Vehicle = 8,
+    Teleport = 9,
+};
+
+struct NavQueryOptions {
+    int stage = 0;
+    bool isZombie = false;
+    bool preferFlank = false;
+    bool allowTeleports = true;
+    bool allowVehicles = true;
+    float botDps = 160.0f;
+    int maxSubGoalDepth = 3;
+    int currentGroundEnt = 0;
+};
+
+struct NavSubGoal {
+    NavActionKind action = NavActionKind::MoveTo;
+    int entId = 0;
+    int bspIndex = -1;
+    Vec3 position{};
+    BspActivationMethod activationMethod = BspActivationMethod::Use;
+    float estimatedCost = 0.0f;
+    std::string label;
+};
+
+struct NavPlanResult {
+    bool valid = false;
+    bool partial = false;
+    float totalCost = 0.0f;
+    std::vector<Vec3> waypoints;
+    std::vector<NavSubGoal> subGoals;
+};
+
+struct NavGraphStats {
+    std::string mapName;
+    int nodeCount = 0;
+    int edgeCount = 0;
+    int doorEdges = 0;
+    int breakableEdges = 0;
+    int vehicleEdges = 0;
+    int teleportEdges = 0;
+    int ladderEdges = 0;
+};
+
+void BuildFromMap();
+void Clear();
+NavPlanResult PlanPath(const Vec3& from, const Vec3& to, const NavQueryOptions& opts = {});
+NavGraphStats GetStats();
+NavPlanResult PlanSyntheticPath(const BspMapData& bspData,
+                                const bot_world::WorldSnapshot& world,
+                                const Vec3& from,
+                                const Vec3& to,
+                                const NavQueryOptions& opts = {});
+
+} // namespace bot_nav
 } // namespace reze
 
 // ============================================================================

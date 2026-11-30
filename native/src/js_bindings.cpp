@@ -2008,12 +2008,183 @@ JSValue MakeBspEntityObject(JSContext* ctx, const BspEntityInfo& e) {
     }
     JS_SetPropertyStr(ctx, obj, "outputs", outputs);
 
+    JSValue revActs = JS_NewArray(ctx);
+    for (size_t i = 0; i < e.reverseActivators.size(); ++i) {
+        JS_SetPropertyUint32(ctx, revActs, static_cast<uint32_t>(i), JS_NewInt32(ctx, e.reverseActivators[i]));
+    }
+    JS_SetPropertyStr(ctx, obj, "reverseActivators", revActs);
+
     JSValue props = JS_NewObject(ctx);
     for (const auto& [k, v] : e.props) {
         JS_SetPropertyStr(ctx, props, k.c_str(), JS_NewString(ctx, v.c_str()));
     }
     JS_SetPropertyStr(ctx, obj, "props", props);
     return obj;
+}
+
+const char* BspActivationMethodToString(BspActivationMethod m) {
+    switch (m) {
+        case BspActivationMethod::Shoot: return "shoot";
+        case BspActivationMethod::Touch: return "touch";
+        case BspActivationMethod::Trigger: return "trigger";
+        case BspActivationMethod::Use:
+        default: return "use";
+    }
+}
+
+const char* BspBreakableKindToString(BspBreakableKind k) {
+    switch (k) {
+        case BspBreakableKind::DenialBridge: return "denial_bridge";
+        case BspBreakableKind::Boss: return "boss";
+        case BspBreakableKind::Obstacle:
+        default: return "obstacle";
+    }
+}
+
+JSValue MakeBspActivatorArray(JSContext* ctx, const std::vector<BspActivatorLink>& list) {
+    JSValue arr = JS_NewArray(ctx);
+    for (size_t i = 0; i < list.size(); ++i) {
+        const auto& a = list[i];
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "activatorBspIndex", JS_NewInt32(ctx, a.activatorBspIndex));
+        JS_SetPropertyStr(ctx, o, "activatorClassname", JS_NewString(ctx, a.activatorClassname.c_str()));
+        JS_SetPropertyStr(ctx, o, "activatorTargetname", JS_NewString(ctx, a.activatorTargetname.c_str()));
+        JS_SetPropertyStr(ctx, o, "activatorPos", MakeVec3Object(ctx, a.activatorPos));
+        JS_SetPropertyStr(ctx, o, "method", JS_NewString(ctx, BspActivationMethodToString(a.method)));
+        JS_SetPropertyStr(ctx, o, "totalDelaySec", JS_NewFloat64(ctx, a.totalDelaySec));
+        JS_SetPropertyStr(ctx, o, "waitSec", JS_NewFloat64(ctx, a.waitSec));
+        JS_SetPropertyStr(ctx, o, "depth", JS_NewInt32(ctx, a.depth));
+        JS_SetPropertyUint32(ctx, arr, static_cast<uint32_t>(i), o);
+    }
+    return arr;
+}
+
+JSValue MakeIntArray(JSContext* ctx, const std::vector<int>& vals) {
+    JSValue arr = JS_NewArray(ctx);
+    for (size_t i = 0; i < vals.size(); ++i) {
+        JS_SetPropertyUint32(ctx, arr, static_cast<uint32_t>(i), JS_NewInt32(ctx, vals[i]));
+    }
+    return arr;
+}
+
+JSValue MakeBspCausalObject(JSContext* ctx, const BspCausalGraph& c) {
+    JSValue root = JS_NewObject(ctx);
+
+    JSValue doors = JS_NewArray(ctx);
+    for (size_t i = 0; i < c.doors.size(); ++i) {
+        const auto& d = c.doors[i];
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "bspIndex", JS_NewInt32(ctx, d.bspIndex));
+        JS_SetPropertyStr(ctx, o, "classname", JS_NewString(ctx, d.classname.c_str()));
+        JS_SetPropertyStr(ctx, o, "targetname", JS_NewString(ctx, d.targetname.c_str()));
+        JS_SetPropertyStr(ctx, o, "model", JS_NewString(ctx, d.model.c_str()));
+        JS_SetPropertyStr(ctx, o, "centroid", MakeVec3Object(ctx, d.centroid));
+        JS_SetPropertyStr(ctx, o, "mins", MakeVec3Object(ctx, d.mins));
+        JS_SetPropertyStr(ctx, o, "maxs", MakeVec3Object(ctx, d.maxs));
+        JS_SetPropertyStr(ctx, o, "startOpen", JS_NewBool(ctx, d.startOpen));
+        JS_SetPropertyStr(ctx, o, "toggleable", JS_NewBool(ctx, d.toggleable));
+        JS_SetPropertyStr(ctx, o, "useOnly", JS_NewBool(ctx, d.useOnly));
+        JS_SetPropertyStr(ctx, o, "passable", JS_NewBool(ctx, d.passable));
+        JS_SetPropertyStr(ctx, o, "waitSec", JS_NewFloat64(ctx, d.waitSec));
+        JS_SetPropertyStr(ctx, o, "activators", MakeBspActivatorArray(ctx, d.activators));
+        JS_SetPropertyUint32(ctx, doors, static_cast<uint32_t>(i), o);
+    }
+    JS_SetPropertyStr(ctx, root, "doors", doors);
+
+    JSValue breakables = JS_NewArray(ctx);
+    for (size_t i = 0; i < c.breakables.size(); ++i) {
+        const auto& b = c.breakables[i];
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "bspIndex", JS_NewInt32(ctx, b.bspIndex));
+        JS_SetPropertyStr(ctx, o, "targetname", JS_NewString(ctx, b.targetname.c_str()));
+        JS_SetPropertyStr(ctx, o, "model", JS_NewString(ctx, b.model.c_str()));
+        JS_SetPropertyStr(ctx, o, "centroid", MakeVec3Object(ctx, b.centroid));
+        JS_SetPropertyStr(ctx, o, "mins", MakeVec3Object(ctx, b.mins));
+        JS_SetPropertyStr(ctx, o, "maxs", MakeVec3Object(ctx, b.maxs));
+        JS_SetPropertyStr(ctx, o, "health", JS_NewFloat64(ctx, b.health));
+        JS_SetPropertyStr(ctx, o, "triggerOnly", JS_NewBool(ctx, b.triggerOnly));
+        JS_SetPropertyStr(ctx, o, "kind", JS_NewString(ctx, BspBreakableKindToString(b.kind)));
+        JS_SetPropertyStr(ctx, o, "activators", MakeBspActivatorArray(ctx, b.activators));
+        JS_SetPropertyUint32(ctx, breakables, static_cast<uint32_t>(i), o);
+    }
+    JS_SetPropertyStr(ctx, root, "breakables", breakables);
+
+    JSValue vehicles = JS_NewArray(ctx);
+    for (size_t i = 0; i < c.vehicles.size(); ++i) {
+        const auto& v = c.vehicles[i];
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "bspIndex", JS_NewInt32(ctx, v.bspIndex));
+        JS_SetPropertyStr(ctx, o, "classname", JS_NewString(ctx, v.classname.c_str()));
+        JS_SetPropertyStr(ctx, o, "targetname", JS_NewString(ctx, v.targetname.c_str()));
+        JS_SetPropertyStr(ctx, o, "model", JS_NewString(ctx, v.model.c_str()));
+        JS_SetPropertyStr(ctx, o, "boardingOrigin", MakeVec3Object(ctx, v.boardingOrigin));
+        JS_SetPropertyStr(ctx, o, "finalDestination", MakeVec3Object(ctx, v.finalDestination));
+        JS_SetPropertyStr(ctx, o, "mins", MakeVec3Object(ctx, v.mins));
+        JS_SetPropertyStr(ctx, o, "maxs", MakeVec3Object(ctx, v.maxs));
+        JS_SetPropertyStr(ctx, o, "safeDeckMins", MakeVec3Object(ctx, v.safeDeckMins));
+        JS_SetPropertyStr(ctx, o, "safeDeckMaxs", MakeVec3Object(ctx, v.safeDeckMaxs));
+        JS_SetPropertyStr(ctx, o, "speed", JS_NewFloat64(ctx, v.speed));
+        JS_SetPropertyStr(ctx, o, "totalTravelDist", JS_NewFloat64(ctx, v.totalTravelDist));
+        JS_SetPropertyStr(ctx, o, "isEscapeVehicle", JS_NewBool(ctx, v.isEscapeVehicle));
+
+        JSValue wps = JS_NewArray(ctx);
+        for (size_t j = 0; j < v.waypoints.size(); ++j) {
+            const auto& wp = v.waypoints[j];
+            JSValue wo = JS_NewObject(ctx);
+            JS_SetPropertyStr(ctx, wo, "bspIndex", JS_NewInt32(ctx, wp.bspIndex));
+            JS_SetPropertyStr(ctx, wo, "targetname", JS_NewString(ctx, wp.targetname.c_str()));
+            JS_SetPropertyStr(ctx, wo, "origin", MakeVec3Object(ctx, wp.origin));
+            JS_SetPropertyStr(ctx, wo, "speed", JS_NewFloat64(ctx, wp.speed));
+            JS_SetPropertyStr(ctx, wo, "fireTarget", JS_NewString(ctx, wp.fireTarget.c_str()));
+            JS_SetPropertyStr(ctx, wo, "isStop", JS_NewBool(ctx, wp.isStop));
+            JS_SetPropertyUint32(ctx, wps, static_cast<uint32_t>(j), wo);
+        }
+        JS_SetPropertyStr(ctx, o, "waypoints", wps);
+        JS_SetPropertyStr(ctx, o, "activators", MakeBspActivatorArray(ctx, v.activators));
+        JS_SetPropertyUint32(ctx, vehicles, static_cast<uint32_t>(i), o);
+    }
+    JS_SetPropertyStr(ctx, root, "vehicles", vehicles);
+
+    JSValue teleports = JS_NewArray(ctx);
+    for (size_t i = 0; i < c.teleports.size(); ++i) {
+        const auto& t = c.teleports[i];
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "triggerBspIndex", JS_NewInt32(ctx, t.triggerBspIndex));
+        JS_SetPropertyStr(ctx, o, "targetname", JS_NewString(ctx, t.targetname.c_str()));
+        JS_SetPropertyStr(ctx, o, "destName", JS_NewString(ctx, t.destName.c_str()));
+        JS_SetPropertyStr(ctx, o, "model", JS_NewString(ctx, t.model.c_str()));
+        JS_SetPropertyStr(ctx, o, "triggerOrigin", MakeVec3Object(ctx, t.triggerOrigin));
+        JS_SetPropertyStr(ctx, o, "triggerMins", MakeVec3Object(ctx, t.triggerMins));
+        JS_SetPropertyStr(ctx, o, "triggerMaxs", MakeVec3Object(ctx, t.triggerMaxs));
+        JS_SetPropertyStr(ctx, o, "destOrigin", MakeVec3Object(ctx, t.destOrigin));
+        JS_SetPropertyStr(ctx, o, "destAngles", MakeVec3Object(ctx, t.destAngles));
+        JS_SetPropertyStr(ctx, o, "hasDestination", JS_NewBool(ctx, t.hasDestination));
+        JS_SetPropertyStr(ctx, o, "startsDisabled", JS_NewBool(ctx, t.startsDisabled));
+        JS_SetPropertyStr(ctx, o, "activators", MakeBspActivatorArray(ctx, t.activators));
+        JS_SetPropertyUint32(ctx, teleports, static_cast<uint32_t>(i), o);
+    }
+    JS_SetPropertyStr(ctx, root, "teleports", teleports);
+
+    JSValue buttons = JS_NewArray(ctx);
+    for (size_t i = 0; i < c.buttons.size(); ++i) {
+        const auto& b = c.buttons[i];
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "bspIndex", JS_NewInt32(ctx, b.bspIndex));
+        JS_SetPropertyStr(ctx, o, "classname", JS_NewString(ctx, b.classname.c_str()));
+        JS_SetPropertyStr(ctx, o, "targetname", JS_NewString(ctx, b.targetname.c_str()));
+        JS_SetPropertyStr(ctx, o, "target", JS_NewString(ctx, b.target.c_str()));
+        JS_SetPropertyStr(ctx, o, "model", JS_NewString(ctx, b.model.c_str()));
+        JS_SetPropertyStr(ctx, o, "position", MakeVec3Object(ctx, b.position));
+        JS_SetPropertyStr(ctx, o, "mins", MakeVec3Object(ctx, b.mins));
+        JS_SetPropertyStr(ctx, o, "maxs", MakeVec3Object(ctx, b.maxs));
+        JS_SetPropertyStr(ctx, o, "method", JS_NewString(ctx, BspActivationMethodToString(b.method)));
+        JS_SetPropertyStr(ctx, o, "waitSec", JS_NewFloat64(ctx, b.waitSec));
+        JS_SetPropertyStr(ctx, o, "delaySec", JS_NewFloat64(ctx, b.delaySec));
+        JS_SetPropertyStr(ctx, o, "targetBspIndices", MakeIntArray(ctx, b.targetBspIndices));
+        JS_SetPropertyUint32(ctx, buttons, static_cast<uint32_t>(i), o);
+    }
+    JS_SetPropertyStr(ctx, root, "buttons", buttons);
+    return root;
 }
 
 JSValue MakeBspObjectiveObject(JSContext* ctx, const BspObjectiveInfo& o) {
@@ -2029,8 +2200,7 @@ JSValue MakeBspObjectiveObject(JSContext* ctx, const BspObjectiveInfo& o) {
     return obj;
 }
 
-JSValue Bsp_getMapData(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
-    const BspMapData& data = bsp::GetCurrent();
+JSValue MakeBspMapDataObject(JSContext* ctx, const BspMapData& data) {
     JSValue obj = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, obj, "mapName", JS_NewString(ctx, data.mapName.c_str()));
     JS_SetPropertyStr(ctx, obj, "bspPath", JS_NewString(ctx, data.bspPath.c_str()));
@@ -2049,7 +2219,56 @@ JSValue Bsp_getMapData(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValu
         JS_SetPropertyUint32(ctx, objs, static_cast<uint32_t>(i), MakeBspObjectiveObject(ctx, data.objectives[i]));
     }
     JS_SetPropertyStr(ctx, obj, "objectives", objs);
+    JS_SetPropertyStr(ctx, obj, "causal", MakeBspCausalObject(ctx, data.causal));
     return obj;
+}
+
+void ReadModelBoundsArray(JSContext* ctx, JSValueConst arrVal, std::vector<BspModelBounds>& outBounds) {
+    outBounds.clear();
+    if (!JS_IsArray(arrVal)) return;
+    JSValue lenVal = JS_GetPropertyStr(ctx, arrVal, "length");
+    const uint32_t len = static_cast<uint32_t>(std::max(0, ToInt32(ctx, lenVal, 0)));
+    JS_FreeValue(ctx, lenVal);
+    outBounds.reserve(len);
+    for (uint32_t i = 0; i < len; ++i) {
+        JSValue item = JS_GetPropertyUint32(ctx, arrVal, i);
+        BspModelBounds mb{};
+        if (JS_IsObject(item)) {
+            JSValue vMin = JS_GetPropertyStr(ctx, item, "mins");
+            ReadVec3Object(ctx, vMin, mb.mins);
+            JS_FreeValue(ctx, vMin);
+
+            JSValue vMax = JS_GetPropertyStr(ctx, item, "maxs");
+            ReadVec3Object(ctx, vMax, mb.maxs);
+            JS_FreeValue(ctx, vMax);
+
+            JSValue vOrig = JS_GetPropertyStr(ctx, item, "origin");
+            ReadVec3Object(ctx, vOrig, mb.origin);
+            JS_FreeValue(ctx, vOrig);
+        }
+        JS_FreeValue(ctx, item);
+        outBounds.push_back(mb);
+    }
+}
+
+JSValue Bsp_getMapData(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    return MakeBspMapDataObject(ctx, bsp::GetCurrent());
+}
+
+JSValue Bsp_getCausalGraph(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    return MakeBspCausalObject(ctx, bsp::GetCurrent().causal);
+}
+
+JSValue Bsp_parseSynthetic(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_NULL;
+    const std::string entityText = ToStdString(ctx, argv[0]);
+    std::vector<BspModelBounds> bounds;
+    if (argc >= 2) {
+        ReadModelBoundsArray(ctx, argv[1], bounds);
+    }
+    const std::string mapName = argc >= 3 ? ToStdString(ctx, argv[2], "synthetic") : "synthetic";
+    const BspMapData data = bsp::ParseEntityText(entityText, bounds, mapName);
+    return MakeBspMapDataObject(ctx, data);
 }
 
 JSValue Bsp_getEntities(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
@@ -2468,6 +2687,7 @@ bots::BotMoveMode ParseBotMoveMode(JSContext* ctx, JSValueConst val) {
     if (s == "climb_ladder") return bots::BotMoveMode::ClimbLadder;
     if (s == "swim") return bots::BotMoveMode::Swim;
     if (s == "crouch_vent") return bots::BotMoveMode::CrouchVent;
+    if (s == "ride_entity") return bots::BotMoveMode::RideEntity;
     return bots::BotMoveMode::Idle;
 }
 
@@ -2479,6 +2699,7 @@ const char* BotMoveModeToString(bots::BotMoveMode m) {
         case bots::BotMoveMode::ClimbLadder: return "climb_ladder";
         case bots::BotMoveMode::Swim: return "swim";
         case bots::BotMoveMode::CrouchVent: return "crouch_vent";
+        case bots::BotMoveMode::RideEntity: return "ride_entity";
         case bots::BotMoveMode::Idle:
         default: return "idle";
     }
@@ -2591,6 +2812,7 @@ JSValue Bots_setCommand(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCo
         cmd.hasAimTarget = GetPropBool(ctx, o, "hasAimTarget", hasAimTargetProp);
 
         cmd.targetEnt = GetPropInt(ctx, o, "targetEnt", 0);
+        cmd.rideEnt = GetPropInt(ctx, o, "rideEnt", 0);
         cmd.fire = GetPropBool(ctx, o, "fire", false);
         cmd.altFire = GetPropBool(ctx, o, "altFire", false);
         cmd.crouch = GetPropBool(ctx, o, "crouch", false);
@@ -2628,6 +2850,7 @@ JSValue Bots_getState(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCons
     JS_SetPropertyStr(ctx, obj, "speed2D", JS_NewFloat64(ctx, st.speed2D));
     JS_SetPropertyStr(ctx, obj, "stuckTime", JS_NewFloat64(ctx, st.stuckTime));
     JS_SetPropertyStr(ctx, obj, "activeWeaponId", JS_NewInt32(ctx, st.activeWeaponId));
+    JS_SetPropertyStr(ctx, obj, "groundEntity", JS_NewInt32(ctx, st.groundEntity));
     JS_SetPropertyStr(ctx, obj, "onGround", JS_NewBool(ctx, st.onGround));
     JS_SetPropertyStr(ctx, obj, "onLadder", JS_NewBool(ctx, st.onLadder));
     JS_SetPropertyStr(ctx, obj, "inWater", JS_NewBool(ctx, st.inWater));
@@ -2636,6 +2859,293 @@ JSValue Bots_getState(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCons
     JS_SetPropertyStr(ctx, obj, "aimingOnTarget", JS_NewBool(ctx, st.aimingOnTarget));
     JS_SetPropertyStr(ctx, obj, "aimErrorDeg", JS_NewFloat64(ctx, st.aimErrorDeg));
     return obj;
+}
+
+const char* NavActionKindToString(bot_nav::NavActionKind k) {
+    switch (k) {
+        case bot_nav::NavActionKind::Break: return "break";
+        case bot_nav::NavActionKind::Press: return "press";
+        case bot_nav::NavActionKind::Board: return "board";
+        case bot_nav::NavActionKind::Ride: return "ride";
+        case bot_nav::NavActionKind::Teleport: return "teleport";
+        case bot_nav::NavActionKind::WaitOpen: return "wait_open";
+        case bot_nav::NavActionKind::MoveTo:
+        default: return "move_to";
+    }
+}
+
+JSValue MakeWorldSnapshotObject(JSContext* ctx, const bot_world::WorldSnapshot& s) {
+    JSValue root = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, root, "mapName", JS_NewString(ctx, s.mapName.c_str()));
+    JS_SetPropertyStr(ctx, root, "pollTime", JS_NewFloat64(ctx, s.pollTime));
+    JS_SetPropertyStr(ctx, root, "valid", JS_NewBool(ctx, s.valid));
+
+    JSValue doors = JS_NewArray(ctx);
+    for (size_t i = 0; i < s.doors.size(); ++i) {
+        const auto& d = s.doors[i];
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "bspIndex", JS_NewInt32(ctx, d.bspIndex));
+        JS_SetPropertyStr(ctx, o, "entId", JS_NewInt32(ctx, d.entId));
+        JS_SetPropertyStr(ctx, o, "classname", JS_NewString(ctx, d.classname.c_str()));
+        JS_SetPropertyStr(ctx, o, "targetname", JS_NewString(ctx, d.targetname.c_str()));
+        JS_SetPropertyStr(ctx, o, "center", MakeVec3Object(ctx, d.center));
+        JS_SetPropertyStr(ctx, o, "absMin", MakeVec3Object(ctx, d.absMin));
+        JS_SetPropertyStr(ctx, o, "absMax", MakeVec3Object(ctx, d.absMax));
+        JS_SetPropertyStr(ctx, o, "solid", JS_NewInt32(ctx, d.solid));
+        JS_SetPropertyStr(ctx, o, "toggleState", JS_NewInt32(ctx, d.toggleState));
+        JS_SetPropertyStr(ctx, o, "startOpen", JS_NewBool(ctx, d.startOpen));
+        JS_SetPropertyStr(ctx, o, "toggleable", JS_NewBool(ctx, d.toggleable));
+        JS_SetPropertyStr(ctx, o, "useOnly", JS_NewBool(ctx, d.useOnly));
+        JS_SetPropertyStr(ctx, o, "passable", JS_NewBool(ctx, d.passable));
+        JS_SetPropertyStr(ctx, o, "isOpen", JS_NewBool(ctx, d.isOpen));
+        JS_SetPropertyStr(ctx, o, "isBlocking", JS_NewBool(ctx, d.isBlocking));
+        JS_SetPropertyStr(ctx, o, "isMoving", JS_NewBool(ctx, d.isMoving));
+        JS_SetPropertyStr(ctx, o, "activators", MakeBspActivatorArray(ctx, d.activators));
+        JS_SetPropertyUint32(ctx, doors, static_cast<uint32_t>(i), o);
+    }
+    JS_SetPropertyStr(ctx, root, "doors", doors);
+
+    JSValue breakables = JS_NewArray(ctx);
+    for (size_t i = 0; i < s.breakables.size(); ++i) {
+        const auto& b = s.breakables[i];
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "bspIndex", JS_NewInt32(ctx, b.bspIndex));
+        JS_SetPropertyStr(ctx, o, "entId", JS_NewInt32(ctx, b.entId));
+        JS_SetPropertyStr(ctx, o, "targetname", JS_NewString(ctx, b.targetname.c_str()));
+        JS_SetPropertyStr(ctx, o, "center", MakeVec3Object(ctx, b.center));
+        JS_SetPropertyStr(ctx, o, "absMin", MakeVec3Object(ctx, b.absMin));
+        JS_SetPropertyStr(ctx, o, "absMax", MakeVec3Object(ctx, b.absMax));
+        JS_SetPropertyStr(ctx, o, "health", JS_NewFloat64(ctx, b.health));
+        JS_SetPropertyStr(ctx, o, "maxHealth", JS_NewFloat64(ctx, b.maxHealth));
+        JS_SetPropertyStr(ctx, o, "solid", JS_NewInt32(ctx, b.solid));
+        JS_SetPropertyStr(ctx, o, "triggerOnly", JS_NewBool(ctx, b.triggerOnly));
+        JS_SetPropertyStr(ctx, o, "kind", JS_NewString(ctx, BspBreakableKindToString(b.kind)));
+        JS_SetPropertyStr(ctx, o, "isBroken", JS_NewBool(ctx, b.isBroken));
+        JS_SetPropertyStr(ctx, o, "isBlocking", JS_NewBool(ctx, b.isBlocking));
+        JS_SetPropertyStr(ctx, o, "activators", MakeBspActivatorArray(ctx, b.activators));
+        JS_SetPropertyUint32(ctx, breakables, static_cast<uint32_t>(i), o);
+    }
+    JS_SetPropertyStr(ctx, root, "breakables", breakables);
+
+    JSValue vehicles = JS_NewArray(ctx);
+    for (size_t i = 0; i < s.vehicles.size(); ++i) {
+        const auto& v = s.vehicles[i];
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "bspIndex", JS_NewInt32(ctx, v.bspIndex));
+        JS_SetPropertyStr(ctx, o, "entId", JS_NewInt32(ctx, v.entId));
+        JS_SetPropertyStr(ctx, o, "classname", JS_NewString(ctx, v.classname.c_str()));
+        JS_SetPropertyStr(ctx, o, "targetname", JS_NewString(ctx, v.targetname.c_str()));
+        JS_SetPropertyStr(ctx, o, "boardingOrigin", MakeVec3Object(ctx, v.boardingOrigin));
+        JS_SetPropertyStr(ctx, o, "finalDestination", MakeVec3Object(ctx, v.finalDestination));
+        JS_SetPropertyStr(ctx, o, "liveOrigin", MakeVec3Object(ctx, v.liveOrigin));
+        JS_SetPropertyStr(ctx, o, "velocity", MakeVec3Object(ctx, v.velocity));
+        JS_SetPropertyStr(ctx, o, "safeDeckWorldMin", MakeVec3Object(ctx, v.safeDeckWorldMin));
+        JS_SetPropertyStr(ctx, o, "safeDeckWorldMax", MakeVec3Object(ctx, v.safeDeckWorldMax));
+        JS_SetPropertyStr(ctx, o, "boardPoint", MakeVec3Object(ctx, v.boardPoint));
+        JS_SetPropertyStr(ctx, o, "speed", JS_NewFloat64(ctx, v.speed));
+        JS_SetPropertyStr(ctx, o, "totalTravelDist", JS_NewFloat64(ctx, v.totalTravelDist));
+        JS_SetPropertyStr(ctx, o, "isEscapeVehicle", JS_NewBool(ctx, v.isEscapeVehicle));
+        JS_SetPropertyStr(ctx, o, "valid", JS_NewBool(ctx, v.valid));
+        JS_SetPropertyStr(ctx, o, "isMoving", JS_NewBool(ctx, v.isMoving));
+        JS_SetPropertyStr(ctx, o, "hasDeparted", JS_NewBool(ctx, v.hasDeparted));
+        JS_SetPropertyStr(ctx, o, "atStop", JS_NewBool(ctx, v.atStop));
+        JS_SetPropertyStr(ctx, o, "reachedDestination", JS_NewBool(ctx, v.reachedDestination));
+        JS_SetPropertyStr(ctx, o, "nearestWaypointIdx", JS_NewInt32(ctx, v.nearestWaypointIdx));
+        JS_SetPropertyStr(ctx, o, "activators", MakeBspActivatorArray(ctx, v.activators));
+        JS_SetPropertyUint32(ctx, vehicles, static_cast<uint32_t>(i), o);
+    }
+    JS_SetPropertyStr(ctx, root, "vehicles", vehicles);
+
+    JSValue teleports = JS_NewArray(ctx);
+    for (size_t i = 0; i < s.teleports.size(); ++i) {
+        const auto& t = s.teleports[i];
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "triggerBspIndex", JS_NewInt32(ctx, t.triggerBspIndex));
+        JS_SetPropertyStr(ctx, o, "entId", JS_NewInt32(ctx, t.entId));
+        JS_SetPropertyStr(ctx, o, "targetname", JS_NewString(ctx, t.targetname.c_str()));
+        JS_SetPropertyStr(ctx, o, "destName", JS_NewString(ctx, t.destName.c_str()));
+        JS_SetPropertyStr(ctx, o, "triggerOrigin", MakeVec3Object(ctx, t.triggerOrigin));
+        JS_SetPropertyStr(ctx, o, "destOrigin", MakeVec3Object(ctx, t.destOrigin));
+        JS_SetPropertyStr(ctx, o, "hasDestination", JS_NewBool(ctx, t.hasDestination));
+        JS_SetPropertyStr(ctx, o, "isActive", JS_NewBool(ctx, t.isActive));
+        JS_SetPropertyUint32(ctx, teleports, static_cast<uint32_t>(i), o);
+    }
+    JS_SetPropertyStr(ctx, root, "teleports", teleports);
+
+    JSValue buttons = JS_NewArray(ctx);
+    for (size_t i = 0; i < s.buttons.size(); ++i) {
+        const auto& b = s.buttons[i];
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "bspIndex", JS_NewInt32(ctx, b.bspIndex));
+        JS_SetPropertyStr(ctx, o, "entId", JS_NewInt32(ctx, b.entId));
+        JS_SetPropertyStr(ctx, o, "classname", JS_NewString(ctx, b.classname.c_str()));
+        JS_SetPropertyStr(ctx, o, "targetname", JS_NewString(ctx, b.targetname.c_str()));
+        JS_SetPropertyStr(ctx, o, "target", JS_NewString(ctx, b.target.c_str()));
+        JS_SetPropertyStr(ctx, o, "position", MakeVec3Object(ctx, b.position));
+        JS_SetPropertyStr(ctx, o, "method", JS_NewString(ctx, BspActivationMethodToString(b.method)));
+        JS_SetPropertyStr(ctx, o, "waitSec", JS_NewFloat64(ctx, b.waitSec));
+        JS_SetPropertyStr(ctx, o, "delaySec", JS_NewFloat64(ctx, b.delaySec));
+        JS_SetPropertyStr(ctx, o, "onCooldown", JS_NewBool(ctx, b.onCooldown));
+        JS_SetPropertyStr(ctx, o, "isUsable", JS_NewBool(ctx, b.isUsable));
+        JS_SetPropertyStr(ctx, o, "targetBspIndices", MakeIntArray(ctx, b.targetBspIndices));
+        JS_SetPropertyUint32(ctx, buttons, static_cast<uint32_t>(i), o);
+    }
+    JS_SetPropertyStr(ctx, root, "buttons", buttons);
+    return root;
+}
+
+JSValue MakeNavPlanObject(JSContext* ctx, const bot_nav::NavPlanResult& plan) {
+    JSValue root = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, root, "valid", JS_NewBool(ctx, plan.valid));
+    JS_SetPropertyStr(ctx, root, "partial", JS_NewBool(ctx, plan.partial));
+    JS_SetPropertyStr(ctx, root, "totalCost", JS_NewFloat64(ctx, plan.totalCost));
+
+    JSValue wps = JS_NewArray(ctx);
+    for (size_t i = 0; i < plan.waypoints.size(); ++i) {
+        JS_SetPropertyUint32(ctx, wps, static_cast<uint32_t>(i), MakeVec3Object(ctx, plan.waypoints[i]));
+    }
+    JS_SetPropertyStr(ctx, root, "waypoints", wps);
+
+    JSValue sgs = JS_NewArray(ctx);
+    for (size_t i = 0; i < plan.subGoals.size(); ++i) {
+        const auto& sg = plan.subGoals[i];
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "action", JS_NewString(ctx, NavActionKindToString(sg.action)));
+        JS_SetPropertyStr(ctx, o, "entId", JS_NewInt32(ctx, sg.entId));
+        JS_SetPropertyStr(ctx, o, "bspIndex", JS_NewInt32(ctx, sg.bspIndex));
+        JS_SetPropertyStr(ctx, o, "position", MakeVec3Object(ctx, sg.position));
+        JS_SetPropertyStr(ctx, o, "activationMethod", JS_NewString(ctx, BspActivationMethodToString(sg.activationMethod)));
+        JS_SetPropertyStr(ctx, o, "estimatedCost", JS_NewFloat64(ctx, sg.estimatedCost));
+        JS_SetPropertyStr(ctx, o, "label", JS_NewString(ctx, sg.label.c_str()));
+        JS_SetPropertyUint32(ctx, sgs, static_cast<uint32_t>(i), o);
+    }
+    JS_SetPropertyStr(ctx, root, "subGoals", sgs);
+    return root;
+}
+
+void ReadNavQueryOptions(JSContext* ctx, JSValueConst o, bot_nav::NavQueryOptions& opts) {
+    if (!JS_IsObject(o)) return;
+    opts.stage = GetPropInt(ctx, o, "stage", opts.stage);
+    opts.isZombie = GetPropBool(ctx, o, "isZombie", opts.isZombie);
+    opts.preferFlank = GetPropBool(ctx, o, "preferFlank", opts.preferFlank);
+    opts.allowTeleports = GetPropBool(ctx, o, "allowTeleports", opts.allowTeleports);
+    opts.allowVehicles = GetPropBool(ctx, o, "allowVehicles", opts.allowVehicles);
+    opts.botDps = static_cast<float>(GetPropDouble(ctx, o, "botDps", opts.botDps));
+    opts.maxSubGoalDepth = GetPropInt(ctx, o, "maxSubGoalDepth", opts.maxSubGoalDepth);
+    opts.currentGroundEnt = GetPropInt(ctx, o, "currentGroundEnt", opts.currentGroundEnt);
+}
+
+JSValue Bots_getWorldSnapshot(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    return MakeWorldSnapshotObject(ctx, bot_world::GetSnapshot());
+}
+
+JSValue Bots_planPath(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 from{};
+    Vec3 to{};
+    if (argc < 2 || !ReadVec3Object(ctx, argv[0], from) || !ReadVec3Object(ctx, argv[1], to)) {
+        return MakeNavPlanObject(ctx, bot_nav::NavPlanResult{});
+    }
+    bot_nav::NavQueryOptions opts{};
+    if (argc >= 3) {
+        ReadNavQueryOptions(ctx, argv[2], opts);
+    }
+    return MakeNavPlanObject(ctx, bot_nav::PlanPath(from, to, opts));
+}
+
+JSValue Bots_getGraphStats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    const auto st = bot_nav::GetStats();
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "mapName", JS_NewString(ctx, st.mapName.c_str()));
+    JS_SetPropertyStr(ctx, obj, "nodeCount", JS_NewInt32(ctx, st.nodeCount));
+    JS_SetPropertyStr(ctx, obj, "edgeCount", JS_NewInt32(ctx, st.edgeCount));
+    JS_SetPropertyStr(ctx, obj, "doorEdges", JS_NewInt32(ctx, st.doorEdges));
+    JS_SetPropertyStr(ctx, obj, "breakableEdges", JS_NewInt32(ctx, st.breakableEdges));
+    JS_SetPropertyStr(ctx, obj, "vehicleEdges", JS_NewInt32(ctx, st.vehicleEdges));
+    JS_SetPropertyStr(ctx, obj, "teleportEdges", JS_NewInt32(ctx, st.teleportEdges));
+    JS_SetPropertyStr(ctx, obj, "ladderEdges", JS_NewInt32(ctx, st.ladderEdges));
+    return obj;
+}
+
+JSValue Bots_planSyntheticPath(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 5) return MakeNavPlanObject(ctx, bot_nav::NavPlanResult{});
+    const std::string entityText = ToStdString(ctx, argv[0]);
+    std::vector<BspModelBounds> bounds;
+    ReadModelBoundsArray(ctx, argv[1], bounds);
+
+    const BspMapData bspData = bsp::ParseEntityText(entityText, bounds, "synthetic");
+    bot_world::WorldSnapshot world = bot_world::BuildInitialFromBsp(bspData);
+
+    // Apply optional live state overrides: { doors: {name: {isBlocking}}, breakables: {name: {isBroken}}, ... }
+    if (JS_IsObject(argv[2])) {
+        JSValueConst ov = argv[2];
+        JSValue doorsOv = JS_GetPropertyStr(ctx, ov, "doors");
+        if (JS_IsObject(doorsOv)) {
+            for (auto& d : world.doors) {
+                if (d.targetname.empty()) continue;
+                JSValue dv = JS_GetPropertyStr(ctx, doorsOv, d.targetname.c_str());
+                if (JS_IsObject(dv)) {
+                    d.isBlocking = GetPropBool(ctx, dv, "isBlocking", d.isBlocking);
+                    d.isOpen = GetPropBool(ctx, dv, "isOpen", !d.isBlocking);
+                    d.isMoving = GetPropBool(ctx, dv, "isMoving", d.isMoving);
+                }
+                JS_FreeValue(ctx, dv);
+            }
+        }
+        JS_FreeValue(ctx, doorsOv);
+
+        JSValue brkOv = JS_GetPropertyStr(ctx, ov, "breakables");
+        if (JS_IsObject(brkOv)) {
+            for (auto& b : world.breakables) {
+                if (b.targetname.empty()) continue;
+                JSValue bv = JS_GetPropertyStr(ctx, brkOv, b.targetname.c_str());
+                if (JS_IsObject(bv)) {
+                    b.isBroken = GetPropBool(ctx, bv, "isBroken", b.isBroken);
+                    b.isBlocking = !b.isBroken;
+                }
+                JS_FreeValue(ctx, bv);
+            }
+        }
+        JS_FreeValue(ctx, brkOv);
+
+        JSValue tpOv = JS_GetPropertyStr(ctx, ov, "teleports");
+        if (JS_IsObject(tpOv)) {
+            for (auto& t : world.teleports) {
+                const std::string& key = !t.targetname.empty() ? t.targetname : t.destName;
+                if (key.empty()) continue;
+                JSValue tv = JS_GetPropertyStr(ctx, tpOv, key.c_str());
+                if (JS_IsObject(tv)) {
+                    t.isActive = GetPropBool(ctx, tv, "isActive", t.isActive);
+                }
+                JS_FreeValue(ctx, tv);
+            }
+        }
+        JS_FreeValue(ctx, tpOv);
+
+        JSValue vehOv = JS_GetPropertyStr(ctx, ov, "vehicles");
+        if (JS_IsObject(vehOv)) {
+            for (auto& v : world.vehicles) {
+                if (v.targetname.empty()) continue;
+                JSValue vv = JS_GetPropertyStr(ctx, vehOv, v.targetname.c_str());
+                if (JS_IsObject(vv)) {
+                    v.hasDeparted = GetPropBool(ctx, vv, "hasDeparted", v.hasDeparted);
+                    v.reachedDestination = GetPropBool(ctx, vv, "reachedDestination", v.reachedDestination);
+                }
+                JS_FreeValue(ctx, vv);
+            }
+        }
+        JS_FreeValue(ctx, vehOv);
+    }
+
+    Vec3 from{};
+    Vec3 to{};
+    if (!ReadVec3Object(ctx, argv[3], from) || !ReadVec3Object(ctx, argv[4], to)) {
+        return MakeNavPlanObject(ctx, bot_nav::NavPlanResult{});
+    }
+    bot_nav::NavQueryOptions opts{};
+    if (argc >= 6) {
+        ReadNavQueryOptions(ctx, argv[5], opts);
+    }
+    return MakeNavPlanObject(ctx, bot_nav::PlanSyntheticPath(bspData, world, from, to, opts));
 }
 
 // ============================================================================
@@ -3006,6 +3516,8 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, bspObj, "getMapData", Bsp_getMapData, 0);
     SetMethod(ctx, bspObj, "getEntities", Bsp_getEntities, 1);
     SetMethod(ctx, bspObj, "getObjectives", Bsp_getObjectives, 0);
+    SetMethod(ctx, bspObj, "getCausalGraph", Bsp_getCausalGraph, 0);
+    SetMethod(ctx, bspObj, "parseSynthetic", Bsp_parseSynthetic, 3);
     JS_SetModuleExport(ctx, m, "bsp", bspObj);
 
     // hide
@@ -3073,6 +3585,10 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, botsObj, "setProfile", Bots_setProfile, 2);
     SetMethod(ctx, botsObj, "setCommand", Bots_setCommand, 2);
     SetMethod(ctx, botsObj, "getState", Bots_getState, 1);
+    SetMethod(ctx, botsObj, "getWorldSnapshot", Bots_getWorldSnapshot, 0);
+    SetMethod(ctx, botsObj, "planPath", Bots_planPath, 3);
+    SetMethod(ctx, botsObj, "getGraphStats", Bots_getGraphStats, 0);
+    SetMethod(ctx, botsObj, "planSyntheticPath", Bots_planSyntheticPath, 6);
     JS_SetModuleExport(ctx, m, "bots", botsObj);
 
     // state

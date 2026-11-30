@@ -569,6 +569,7 @@ void Hook_CSGameRules_RestartRound(IReGameHook_CSGameRules_RestartRound* chain) 
     g_AirJumpsUsed.fill(0);
     reze::events::OnRoundStartPre(completeReset);
     chain->callNext();
+    reze::bot_world::OnRoundStart();
     reze::events::OnRoundStart(completeReset);
 }
 
@@ -2967,6 +2968,53 @@ float GetEntityDmgtime(int ent) {
 
 void SetEntityDmgtime(int ent, float time) {
     if (edict_t* e = EdictOf(ent)) e->v.dmgtime = time;
+}
+
+std::string GetEntityModel(int ent) {
+    edict_t* e = EdictOf(ent);
+    if (!e || e->v.model.IsNull()) return "";
+    const char* s = STRING(e->v.model);
+    return s ? std::string(s) : std::string();
+}
+
+Vec3 GetEntityAbsMin(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? ToVec3(e->v.absmin) : Vec3{};
+}
+
+Vec3 GetEntityAbsMax(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? ToVec3(e->v.absmax) : Vec3{};
+}
+
+int GetEntitySpawnFlags(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? e->v.spawnflags : 0;
+}
+
+int GetEntityEffects(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? e->v.effects : 0;
+}
+
+int GetEntityToggleState(int ent) {
+    CBaseEntity* pEnt = GetBaseEntitySafe(ent);
+    return pEnt ? pEnt->GetToggleState() : -1;
+}
+
+float GetEntityNextThink(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? e->v.nextthink : 0.0f;
+}
+
+float GetEntityLTime(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? e->v.ltime : 0.0f;
+}
+
+int GetEntityTakeDamage(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? static_cast<int>(e->v.takedamage) : 0;
 }
 
 int CreateEntity(const char* classname) {

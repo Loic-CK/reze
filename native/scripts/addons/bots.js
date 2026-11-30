@@ -283,6 +283,10 @@ function createDefaultMeta(tierOverride = "") {
     roamUntil: 0,
     lastNadeAt: -10.0,
     nextCheckAt: 0,
+    navPlan: null,
+    navPlanAt: -10.0,
+    navGoalKey: "",
+    activeSubGoal: "",
   };
 }
 
@@ -571,10 +575,245 @@ function buildWorldSnapshot() {
 
   const activeLasers =
     reze.lasers && typeof reze.lasers.list === "function" ? reze.lasers.list() : [];
+  const botWorld =
+    reze.bots && typeof reze.bots.getWorldSnapshot === "function"
+      ? reze.bots.getWorldSnapshot()
+      : null;
   const defend = director.getDefendState();
   const obj = getCurrentObjectivePoint();
+  const escapeObj =
+    mapObjectives.find((o) => o && o.isEscape) ||
+    (mapObjectives.length > 0 ? mapObjectives[mapObjectives.length - 1] : null);
 
-  return { aliveHumans, aliveZombies, activeBossList, activeLasers, defend, obj };
+  return {
+    aliveHumans,
+    aliveZombies,
+    activeBossList,
+    activeLasers,
+    botWorld,
+    defend,
+    obj,
+    escapeObj,
+  };
+}
+
+function pointInsideBox(p, bMin, bMax, margin = 20) {
+  return (
+    p.x >= bMin.x - margin &&
+    p.x <= bMax.x + margin &&
+    p.y >= bMin.y - margin &&
+    p.y <= bMax.y + margin &&
+    p.z >= bMin.z - margin &&
+    p.z <= bMax.z + margin
+  );
+}
+
+function getCachedNavPlan(meta, from, to, opts, now, bs) {
+  if (!reze.bots || typeof reze.bots.planPath !== "function") return null;
+  const gx = Math.round(to.x / 64);
+  const gy = Math.round(to.y / 64);
+  const gz = Math.round(to.z / 64);
+  const goalKey = `${opts.isZombie ? "Z" : "H"}:${opts.stage || 0}:${gx},${gy},${gz}:${opts.preferFlank ? 1 : 0}`;
+  const stuck = bs && bs.stuckTime >= 1.2;
+
+  if (
+    !stuck &&
+    meta.navPlan &&
+    meta.navGoalKey === goalKey &&
+    now - meta.navPlanAt < 0.6
+  ) {
+    return meta.navPlan;
+  }
+
+  const plan = reze.bots.planPath(from, to, opts);
+  meta.navPlan = plan;
+  meta.navPlanAt = now;
+  meta.navGoalKey = goalKey;
+  return plan;
+}
+
+function pickWaypointAlongPlan(origin, waypoints, fallbackPos) {
+  if (Array.isArray(waypoints)) {
+    for (const wp of waypoints) {
+      if (reze.vec.distance(origin, wp) > 56) {
+        return wp;
+      }
+    }
+  }
+  return fallbackPos;
+}
+
+function applySubGoalToCommand(cmd, p, meta, plan, fallbackGoal, isZombie) {
+  const sg =
+    plan && Array.isArray(plan.subGoals) && plan.subGoals.length > 0
+      ? plan.subGoals[0]
+      : null;
+  meta.activeSubGoal = sg ? `${sg.action}:${sg.label || ""}` : "move_to";
+
+  if (!sg || sg.action === "move_to") {
+    cmd.mode = "run_to";
+    cmd.moveGoal = pickWaypointAlongPlan(p.origin, plan ? plan.waypoints : null, fallbackGoal);
+    cmd.hasMoveGoal = true;
+    cmd.sprintKnifeAllowed = true;
+    return;
+  }
+
+  if (sg.action === "break") {
+    const dist = reze.vec.distance(p.origin, sg.position);
+    const range = isZombie ? 78 : 420;
+    if (dist <= range) {
+      cmd.mode = isZombie ? "run_to" : "hold";
+      cmd.moveGoal = sg.position;
+      cmd.hasMoveGoal = isZombie;
+      cmd.hasAimTarget = true;
+      cmd.aimTarget = sg.position;
+      cmd.targetEnt = sg.entId || 0;
+      cmd.fire = true;
+      cmd.altFire = isZombie;
+      cmd.weaponPref = isZombie ? "knife" : "primary";
+      cmd.sprintKnifeAllowed = false;
+    } else {
+      cmd.mode = "run_to";
+      cmd.moveGoal = pickWaypointAlongPlan(p.origin, plan.waypoints, sg.position);
+      cmd.hasMoveGoal = true;
+      cmd.sprintKnifeAllowed = true;
+    }
+    return;
+  }
+
+  if (sg.action === "press") {
+    const dist = reze.vec.distance(p.origin, sg.position);
+    if (sg.activationMethod === "shoot") {
+      if (dist <= 450) {
+        cmd.mode = "hold";
+        cmd.hasAimTarget = true;
+        cmd.aimTarget = sg.position;
+        cmd.targetEnt = sg.entId || 0;
+        cmd.fire = true;
+        cmd.weaponPref = isZombie ? "knife" : "primary";
+        cmd.sprintKnifeAllowed = false;
+      } else {
+        cmd.mode = "run_to";
+        cmd.moveGoal = pickWaypointAlongPlan(p.origin, plan.waypoints, sg.position);
+        cmd.hasMoveGoal = true;
+        cmd.sprintKnifeAllowed = true;
+      }
+      return;
+    }
+    if (sg.activationMethod === "touch") {
+      cmd.mode = "run_to";
+      cmd.moveGoal = pickWaypointAlongPlan(p.origin, plan.waypoints, sg.position);
+      cmd.hasMoveGoal = true;
+      cmd.sprintKnifeAllowed = true;
+      return;
+    }
+    // "use" button
+    if (dist <= 98) {
+      cmd.mode = dist > 48 ? "run_to" : "hold";
+      cmd.moveGoal = sg.position;
+      cmd.hasMoveGoal = dist > 48;
+      cmd.hasAimTarget = true;
+      cmd.aimTarget = sg.position;
+      cmd.use = true;
+    } else {
+      cmd.mode = "run_to";
+      cmd.moveGoal = pickWaypointAlongPlan(p.origin, plan.waypoints, sg.position);
+      cmd.hasMoveGoal = true;
+      cmd.sprintKnifeAllowed = true;
+    }
+    return;
+  }
+
+  if (sg.action === "board") {
+    cmd.mode = "run_to";
+    cmd.moveGoal = sg.position;
+    cmd.hasMoveGoal = true;
+    cmd.sprintKnifeAllowed = true;
+    return;
+  }
+
+  if (sg.action === "ride") {
+    cmd.mode = "ride_entity";
+    cmd.rideEnt = sg.entId || 0;
+    cmd.moveGoal = sg.position;
+    cmd.hasMoveGoal = true;
+    cmd.sprintKnifeAllowed = false;
+    return;
+  }
+
+  if (sg.action === "teleport") {
+    cmd.mode = "run_to";
+    cmd.moveGoal = pickWaypointAlongPlan(p.origin, plan.waypoints, sg.position);
+    cmd.hasMoveGoal = true;
+    cmd.sprintKnifeAllowed = true;
+    return;
+  }
+
+  // "wait_open"
+  cmd.mode = "hold";
+  cmd.weaponPref = isZombie ? "knife" : "primary";
+  cmd.sprintKnifeAllowed = false;
+}
+
+function findActiveEscapeVehicle(pOrigin, botWorld) {
+  if (!botWorld || !botWorld.valid || !Array.isArray(botWorld.vehicles)) return null;
+  let best = null;
+  let bestDist = 1e9;
+  for (const v of botWorld.vehicles) {
+    if (!v.valid || !v.isEscapeVehicle || v.reachedDestination) continue;
+    const d = reze.vec.distance(pOrigin, v.boardPoint);
+    if (d < bestDist) {
+      bestDist = d;
+      best = v;
+    }
+  }
+  return best;
+}
+
+function evaluateSafeTacticalDenial(p, meta, snap) {
+  if (meta.humanArch === "runner" || !snap.botWorld || !snap.botWorld.valid) return null;
+  if (snap.aliveHumans.length === 0 || snap.aliveZombies.length === 0) return null;
+
+  const refObj = snap.escapeObj || snap.obj;
+  if (!refObj) return null;
+
+  // Check intact denial bridges within firing range
+  for (const brk of snap.botWorld.breakables) {
+    if (brk.isBroken || brk.triggerOnly || brk.kind !== "denial_bridge") continue;
+    const botDist = reze.vec.distance(p.origin, brk.center);
+    if (botDist > 520) continue;
+
+    const botGoalDist = reze.vec.distance(p.origin, refObj.position);
+    const brkGoalDist = reze.vec.distance(brk.center, refObj.position);
+    if (botGoalDist > brkGoalDist + 32) continue; // Bot must be on the safe side
+
+    const { dist: zmDist } = findNearestEntity(brk.center, snap.aliveZombies);
+    if (zmDist > 450) continue;
+
+    let humansSafe = 0;
+    let realHumanStranded = false;
+    for (const h of snap.aliveHumans) {
+      const hGoalDist = reze.vec.distance(h.origin, refObj.position);
+      if (hGoalDist <= brkGoalDist + 32) {
+        humansSafe += 1;
+      } else if (!h.bot) {
+        const { dist: hZmDist } = findNearestEntity(h.origin, snap.aliveZombies);
+        if (hZmDist > 120) {
+          realHumanStranded = true;
+        }
+      }
+    }
+    if (!realHumanStranded && humansSafe / snap.aliveHumans.length >= 0.8) {
+      return {
+        kind: "bridge",
+        entId: brk.entId,
+        position: brk.center,
+        label: brk.targetname || "denial_bridge",
+      };
+    }
+  }
+
+  return null;
 }
 
 function findNearestEntity(origin, list) {
@@ -590,12 +829,13 @@ function findNearestEntity(origin, list) {
   return { item: best, dist: bestDist };
 }
 
-function planHumanBot(id, p, meta, tier, now, snap) {
+function planHumanBot(id, p, meta, tier, now, snap, bs) {
   const cmd = {
     mode: "idle",
     hasMoveGoal: false,
     hasAimTarget: false,
     targetEnt: 0,
+    rideEnt: 0,
     fire: false,
     altFire: false,
     crouch: false,
@@ -609,6 +849,9 @@ function planHumanBot(id, p, meta, tier, now, snap) {
     grenadeClass: "",
   };
 
+  const stage = director.getStage();
+  const groundEnt = bs ? bs.groundEntity : 0;
+
   // 1. Immediate laser survival
   const laserAvoid = evaluateSweptLaserAvoidance(id, p, tier, snap.activeLasers);
   if (laserAvoid) {
@@ -619,8 +862,78 @@ function planHumanBot(id, p, meta, tier, now, snap) {
     }
   }
 
-  // 2. Nearest zombie threat check
+  // 2. Active escape vehicle riding / boarding
+  const escapeVeh = findActiveEscapeVehicle(p.origin, snap.botWorld);
   const { item: nearZm, dist: zmDist } = findNearestEntity(p.origin, snap.aliveZombies);
+  if (escapeVeh) {
+    const aboard =
+      (groundEnt > 0 && groundEnt === escapeVeh.entId) ||
+      pointInsideBox(p.origin, escapeVeh.safeDeckWorldMin, escapeVeh.safeDeckWorldMax, 20);
+    if (aboard) {
+      cmd.mode = "ride_entity";
+      cmd.rideEnt = escapeVeh.entId;
+      cmd.moveGoal = escapeVeh.boardPoint;
+      cmd.hasMoveGoal = true;
+      cmd.sprintKnifeAllowed = false;
+      cmd.weaponPref = "primary";
+      meta.activeSubGoal = `ride:${escapeVeh.targetname || "vehicle"}`;
+
+      if (!escapeVeh.hasDeparted && Array.isArray(escapeVeh.activators)) {
+        for (const act of escapeVeh.activators) {
+          if (reze.vec.distance(p.origin, act.activatorPos) <= 220) {
+            cmd.hasAimTarget = true;
+            cmd.aimTarget = act.activatorPos;
+            cmd.use = true;
+            return cmd;
+          }
+        }
+      }
+      if (nearZm && zmDist <= 900) {
+        cmd.targetEnt = nearZm.id;
+        cmd.hasAimTarget = true;
+        cmd.aimTarget = nearZm.origin;
+        cmd.fire =
+          meta.tier === "casual" || canFireAntiBoostCheck(p.origin, nearZm, snap.aliveHumans);
+      }
+      return cmd;
+    }
+
+    const vehDist = reze.vec.distance(p.origin, escapeVeh.boardPoint);
+    const atEscapeStage = !snap.obj || snap.obj.isEscape || vehDist <= 750;
+    if (!escapeVeh.hasDeparted && atEscapeStage) {
+      const vehPlan = getCachedNavPlan(
+        meta,
+        p.origin,
+        escapeVeh.boardPoint,
+        { stage, isZombie: false, allowVehicles: true, currentGroundEnt: groundEnt },
+        now,
+        bs
+      );
+      if (nearZm && zmDist <= 550) {
+        cmd.mode = "backpedal_shoot";
+        cmd.moveGoal = pickWaypointAlongPlan(p.origin, vehPlan ? vehPlan.waypoints : null, escapeVeh.boardPoint);
+        cmd.hasMoveGoal = true;
+        cmd.targetEnt = nearZm.id;
+        cmd.hasAimTarget = true;
+        cmd.aimTarget = nearZm.origin;
+        cmd.weaponPref = "primary";
+        cmd.sprintKnifeAllowed = false;
+        cmd.fire =
+          meta.tier === "casual" || canFireAntiBoostCheck(p.origin, nearZm, snap.aliveHumans);
+        meta.activeSubGoal = `board_combat:${escapeVeh.targetname || "vehicle"}`;
+      } else {
+        applySubGoalToCommand(cmd, p, meta, vehPlan, escapeVeh.boardPoint, false);
+        if (!vehPlan || !vehPlan.subGoals || vehPlan.subGoals.length === 0) {
+          cmd.mode = "run_to";
+          cmd.moveGoal = escapeVeh.boardPoint;
+          cmd.hasMoveGoal = true;
+        }
+      }
+      return cmd;
+    }
+  }
+
+  // 3. Nearest zombie threat check
   const threatRange =
     meta.humanArch === "defender" ? 860 : meta.humanArch === "flex" ? 680 : 500;
 
@@ -661,23 +974,38 @@ function planHumanBot(id, p, meta, tier, now, snap) {
       cmd.fire = allowFire;
     }
 
-    // Backpedal toward objective or away from zombie
+    // Backpedal along causal nav-graph toward objective or away from zombie
     if (snap.obj && reze.vec.distance(p.origin, snap.obj.position) > 96) {
+      const retreatPlan = getCachedNavPlan(
+        meta,
+        p.origin,
+        snap.obj.position,
+        { stage, isZombie: false, currentGroundEnt: groundEnt },
+        now,
+        bs
+      );
       cmd.mode = "backpedal_shoot";
-      cmd.moveGoal = snap.obj.position;
+      cmd.moveGoal = pickWaypointAlongPlan(
+        p.origin,
+        retreatPlan ? retreatPlan.waypoints : null,
+        snap.obj.position
+      );
       cmd.hasMoveGoal = true;
+      meta.activeSubGoal = "backpedal_nav";
     } else if (zmDist < 360) {
       const away = reze.vec.normalize(reze.vec.sub(p.origin, nearZm.origin));
       cmd.mode = "backpedal_shoot";
       cmd.moveGoal = reze.vec.add(p.origin, reze.vec.scale(away, 260));
       cmd.hasMoveGoal = true;
+      meta.activeSubGoal = "backpedal_away";
     } else {
       cmd.mode = "hold";
+      meta.activeSubGoal = "hold_fire";
     }
     return cmd;
   }
 
-  // 3. Active boss fight (kite & DPS)
+  // 4. Active boss fight (kite & DPS)
   if (snap.activeBossList.length > 0) {
     const { item: boss, dist: bossDist } = findNearestEntity(p.origin, snap.activeBossList);
     if (boss && bossDist <= 1400) {
@@ -687,6 +1015,7 @@ function planHumanBot(id, p, meta, tier, now, snap) {
       cmd.weaponPref = "primary";
       cmd.sprintKnifeAllowed = false;
       cmd.fire = true;
+      meta.activeSubGoal = "boss_dps";
 
       if (bossDist < 340) {
         const away = reze.vec.normalize(reze.vec.sub(p.origin, boss.origin));
@@ -704,14 +1033,33 @@ function planHumanBot(id, p, meta, tier, now, snap) {
     }
   }
 
-  // 4. Objective / pack / frontier progression
+  // 5. Safe tactical denial (break bridge once >=80% humans are safely past)
+  const denial = evaluateSafeTacticalDenial(p, meta, snap);
+  if (denial) {
+    cmd.mode = "hold";
+    cmd.hasAimTarget = true;
+    cmd.aimTarget = denial.position;
+    cmd.targetEnt = denial.entId || 0;
+    cmd.weaponPref = "primary";
+    cmd.sprintKnifeAllowed = false;
+    cmd.fire = true;
+    meta.activeSubGoal = `deny:${denial.label}`;
+    return cmd;
+  }
+
+  // 6. Causal objective progression along stage-aware nav-graph
   if (snap.obj) {
     const objDist = reze.vec.distance(p.origin, snap.obj.position);
     if (objDist > 85) {
-      cmd.mode = "run_to";
-      cmd.moveGoal = snap.obj.position;
-      cmd.hasMoveGoal = true;
-      cmd.sprintKnifeAllowed = true;
+      const objPlan = getCachedNavPlan(
+        meta,
+        p.origin,
+        snap.obj.position,
+        { stage, isZombie: false, currentGroundEnt: groundEnt },
+        now,
+        bs
+      );
+      applySubGoalToCommand(cmd, p, meta, objPlan, snap.obj.position, false);
       if (snap.obj.classname === "func_button" && objDist < 120) {
         cmd.use = true;
         cmd.hasAimTarget = true;
@@ -724,6 +1072,7 @@ function planHumanBot(id, p, meta, tier, now, snap) {
       cmd.use = true;
       cmd.hasAimTarget = true;
       cmd.aimTarget = snap.obj.position;
+      meta.activeSubGoal = "press_obj";
       return cmd;
     }
   }
@@ -733,6 +1082,7 @@ function planHumanBot(id, p, meta, tier, now, snap) {
     cmd.mode = "hold";
     cmd.weaponPref = "primary";
     cmd.sprintKnifeAllowed = false;
+    meta.activeSubGoal = "defend_hold";
     return cmd;
   }
 
@@ -741,15 +1091,17 @@ function planHumanBot(id, p, meta, tier, now, snap) {
   cmd.moveGoal = pickRoamPoint(p.origin, meta, now);
   cmd.hasMoveGoal = true;
   cmd.sprintKnifeAllowed = true;
+  meta.activeSubGoal = "roam";
   return cmd;
 }
 
-function planZombieBot(id, p, meta, tier, now, snap) {
+function planZombieBot(id, p, meta, tier, now, snap, bs) {
   const cmd = {
     mode: "idle",
     hasMoveGoal: false,
     hasAimTarget: false,
     targetEnt: 0,
+    rideEnt: 0,
     fire: false,
     altFire: false,
     crouch: false,
@@ -765,6 +1117,7 @@ function planZombieBot(id, p, meta, tier, now, snap) {
 
   if (core.isFirstZombieFrozen(id)) {
     cmd.mode = "hold";
+    meta.activeSubGoal = "frozen";
     return cmd;
   }
 
@@ -779,11 +1132,65 @@ function planZombieBot(id, p, meta, tier, now, snap) {
     cmd.mode = "run_to";
     cmd.moveGoal = pickRoamPoint(p.origin, meta, now);
     cmd.hasMoveGoal = true;
+    meta.activeSubGoal = "roam";
     return cmd;
   }
 
-  let goal = nearHuman.origin;
-  if (meta.zombieArch === "flanker" && hDist > 260) {
+  // 1. Infection melee within close range
+  if (hDist <= 105) {
+    cmd.mode = "run_to";
+    cmd.moveGoal = nearHuman.origin;
+    cmd.hasMoveGoal = true;
+    cmd.targetEnt = nearHuman.id;
+    cmd.hasAimTarget = true;
+    cmd.aimTarget = nearHuman.origin;
+    cmd.fire = true;
+    if (hDist <= 74) {
+      cmd.altFire = true;
+    }
+    if (nearHuman.origin.z - p.origin.z > 42) {
+      cmd.jump = true;
+    }
+    meta.activeSubGoal = "melee";
+    return cmd;
+  }
+
+  // 2. Causal nav-graph (forward teleport shortcuts, breakable vents, button bypasses)
+  const stage = director.getStage();
+  const groundEnt = bs ? bs.groundEntity : 0;
+  const zmPlan = getCachedNavPlan(
+    meta,
+    p.origin,
+    nearHuman.origin,
+    {
+      stage,
+      isZombie: true,
+      preferFlank: meta.zombieArch === "flanker",
+      allowTeleports: true,
+      botDps: 110,
+      currentGroundEnt: groundEnt,
+    },
+    now,
+    bs
+  );
+
+  const firstSg =
+    zmPlan && Array.isArray(zmPlan.subGoals) && zmPlan.subGoals.length > 0
+      ? zmPlan.subGoals[0]
+      : null;
+
+  if (firstSg && firstSg.action !== "move_to") {
+    applySubGoalToCommand(cmd, p, meta, zmPlan, nearHuman.origin, true);
+    return cmd;
+  }
+
+  // 3. Direct / flank pursuit along nav waypoints
+  let goal = pickWaypointAlongPlan(
+    p.origin,
+    zmPlan ? zmPlan.waypoints : null,
+    nearHuman.origin
+  );
+  if (meta.zombieArch === "flanker" && hDist > 260 && goal === nearHuman.origin) {
     const dir = reze.vec.normalize(reze.vec.sub(nearHuman.origin, p.origin));
     const perp = { x: -dir.y * meta.flankSign, y: dir.x * meta.flankSign, z: 0 };
     goal = reze.vec.add(nearHuman.origin, reze.vec.scale(perp, 110));
@@ -795,13 +1202,7 @@ function planZombieBot(id, p, meta, tier, now, snap) {
   cmd.targetEnt = nearHuman.id;
   cmd.hasAimTarget = true;
   cmd.aimTarget = nearHuman.origin;
-
-  if (hDist <= 105) {
-    cmd.fire = true;
-    if (hDist <= 74) {
-      cmd.altFire = true;
-    }
-  }
+  meta.activeSubGoal = "pursue";
 
   if (nearHuman.origin.z - p.origin.z > 42 && hDist < 220) {
     cmd.jump = true;
@@ -837,9 +1238,10 @@ function runStaggeredPlanner(now) {
     }
     if (meta.externalControl) continue;
     const tier = SKILL_PROFILES[meta.tier] || SKILL_PROFILES.regular;
+    const bs = reze.bots.getState(id);
     const cmd = core.isZombie(id)
-      ? planZombieBot(id, p, meta, tier, now, snap)
-      : planHumanBot(id, p, meta, tier, now, snap);
+      ? planZombieBot(id, p, meta, tier, now, snap, bs)
+      : planHumanBot(id, p, meta, tier, now, snap, bs);
     if (inHold) {
       cmd.fire = false;
       cmd.altFire = false;
@@ -1006,7 +1408,33 @@ function handleConsoleCommands() {
       reze.server.print(
         `  #${id} ${(p ? p.name : "?").padEnd(16)} team=${p ? p.team : 0} alive=${p && p.alive ? 1 : 0} ` +
           `tier=${m.tier || "?"} arch=${m.humanArch || "?"}/${m.zombieArch || "?"} ` +
-          `mode=${bs ? bs.activeMode : "?"} spd=${bs ? Math.round(bs.speed2D) : 0}`
+          `mode=${bs ? bs.activeMode : "?"} spd=${bs ? Math.round(bs.speed2D) : 0} goal=${m.activeSubGoal || "-"}`
+      );
+    }
+  });
+
+  reze.registerCommand("reze_bot_world", () => {
+    if (!hasBotsApi() || typeof reze.bots.getWorldSnapshot !== "function") {
+      reze.server.print("[ReZE Bots World] API unavailable.");
+      return;
+    }
+    const w = reze.bots.getWorldSnapshot();
+    const g = typeof reze.bots.getGraphStats === "function" ? reze.bots.getGraphStats() : null;
+    reze.server.print(
+      `[ReZE Bots World] map=${w.mapName} valid=${w.valid} doors=${w.doors.length} ` +
+        `breakables=${w.breakables.length} vehicles=${w.vehicles.length} ` +
+        `teleports=${w.teleports.length} buttons=${w.buttons.length} ` +
+        `nodes=${g ? g.nodeCount : 0} edges=${g ? g.edgeCount : 0}`
+    );
+    for (const d of w.doors) {
+      reze.server.print(
+        `  door #${d.entId} name=${d.targetname || "-"} open=${d.isOpen} blocking=${d.isBlocking} acts=${d.activators.length}`
+      );
+    }
+    for (const v of w.vehicles) {
+      reze.server.print(
+        `  vehicle #${v.entId} name=${v.targetname || "-"} escape=${v.isEscapeVehicle} ` +
+          `departed=${v.hasDeparted} moving=${v.isMoving} dist=${Math.round(v.totalTravelDist)}`
       );
     }
   });

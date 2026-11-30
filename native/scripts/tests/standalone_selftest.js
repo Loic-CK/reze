@@ -4191,6 +4191,207 @@ function runStandaloneSuite() {
       }
     }
 
+    // --- Phase 2: Causal BSP DAG & Dynamic A* Precondition Solver ---
+    try {
+      assert(typeof reze.bsp.getCausalGraph === "function", "missing reze.bsp.getCausalGraph");
+      assert(typeof reze.bsp.parseSynthetic === "function", "missing reze.bsp.parseSynthetic");
+      assert(typeof reze.bots.getWorldSnapshot === "function", "missing reze.bots.getWorldSnapshot");
+      assert(typeof reze.bots.planPath === "function", "missing reze.bots.planPath");
+      assert(typeof reze.bots.getGraphStats === "function", "missing reze.bots.getGraphStats");
+      assert(typeof reze.bots.planSyntheticPath === "function", "missing reze.bots.planSyntheticPath");
+
+      // 1. Recursive causal chain: gate_zm blocked -> btn_zm_open behind intact vent_zm
+      const synBounds1 = [
+        { mins: { x: -4096, y: -4096, z: -512 }, maxs: { x: 4096, y: 4096, z: 512 } }, // *0 world
+        { mins: { x: 280, y: -64, z: 0 }, maxs: { x: 320, y: 64, z: 128 } },           // *1 gate_zm
+        { mins: { x: 80, y: 240, z: 0 }, maxs: { x: 160, y: 280, z: 96 } },            // *2 vent_zm (thin along Y)
+        { mins: { x: 160, y: 420, z: 32 }, maxs: { x: 192, y: 452, z: 64 } },          // *3 btn_zm_open
+        { mins: { x: 280, y: 64, z: 0 }, maxs: { x: 320, y: 600, z: 128 } },           // *4 dividing wall north
+        { mins: { x: 280, y: -600, z: 0 }, maxs: { x: 320, y: -64, z: 128 } },         // *5 dividing wall south
+        { mins: { x: -200, y: 240, z: 0 }, maxs: { x: 80, y: 280, z: 128 } },          // *6 vent wall west
+        { mins: { x: 160, y: 240, z: 0 }, maxs: { x: 280, y: 280, z: 128 } },          // *7 vent wall east
+      ];
+      const synEnts1 = [
+        `{"classname" "info_player_start" "origin" "64 0 32"}`,
+        `{"classname" "info_target" "targetname" "goal_pt" "origin" "520 0 32"}`,
+        `{"classname" "func_door" "targetname" "gate_zm" "model" "*1"}`,
+        `{"classname" "func_breakable" "targetname" "vent_zm" "health" "100" "model" "*2"}`,
+        `{"classname" "func_button" "targetname" "btn_zm_open" "target" "gate_zm" "model" "*3"}`,
+        `{"classname" "func_wall" "model" "*4"}`,
+        `{"classname" "func_wall" "model" "*5"}`,
+        `{"classname" "func_wall" "model" "*6"}`,
+        `{"classname" "func_wall" "model" "*7"}`,
+      ].join("\n");
+
+      const recPlan = reze.bots.planSyntheticPath(
+        synEnts1,
+        synBounds1,
+        {},
+        { x: 64, y: 0, z: 32 },
+        { x: 520, y: 0, z: 32 },
+        { isZombie: true }
+      );
+      assert(recPlan.valid && !recPlan.partial, "recursive chain plan failed");
+      assert(recPlan.subGoals.length >= 2, `expected >= 2 subGoals, got ${recPlan.subGoals.length}`);
+      assert(
+        recPlan.subGoals[0].action === "break" && recPlan.subGoals[0].label === "vent_zm",
+        `expected subGoal[0]=break:vent_zm, got ${recPlan.subGoals[0].action}:${recPlan.subGoals[0].label}`
+      );
+      assert(
+        recPlan.subGoals[1].action === "press" && recPlan.subGoals[1].label === "btn_zm_open",
+        `expected subGoal[1]=press:btn_zm_open, got ${recPlan.subGoals[1].action}:${recPlan.subGoals[1].label}`
+      );
+
+      // 2. Open detour vs closed gate cost comparison
+      const synBounds2 = [
+        { mins: { x: -4096, y: -4096, z: -512 }, maxs: { x: 4096, y: 4096, z: 512 } },
+        { mins: { x: 280, y: -64, z: 0 }, maxs: { x: 320, y: 64, z: 128 } },     // *1 main_gate
+        { mins: { x: -400, y: -400, z: 32 }, maxs: { x: -368, y: -368, z: 64 } }, // *2 far_btn
+        { mins: { x: 280, y: 64, z: 0 }, maxs: { x: 320, y: 180, z: 128 } },      // *3 wall between gate & detour
+        { mins: { x: 280, y: -400, z: 0 }, maxs: { x: 320, y: -64, z: 128 } },    // *4 south wall
+      ];
+      const synEnts2 = [
+        `{"classname" "info_player_start" "origin" "64 0 32"}`,
+        `{"classname" "info_target" "targetname" "detour_a" "origin" "140 240 32"}`,
+        `{"classname" "info_target" "targetname" "detour_b" "origin" "420 240 32"}`,
+        `{"classname" "info_target" "targetname" "goal_2" "origin" "520 0 32"}`,
+        `{"classname" "func_door" "targetname" "main_gate" "model" "*1"}`,
+        `{"classname" "func_button" "targetname" "far_btn" "target" "main_gate" "model" "*2"}`,
+        `{"classname" "func_wall" "model" "*3"}`,
+        `{"classname" "func_wall" "model" "*4"}`,
+      ].join("\n");
+      const detourPlan = reze.bots.planSyntheticPath(
+        synEnts2,
+        synBounds2,
+        {},
+        { x: 64, y: 0, z: 32 },
+        { x: 520, y: 0, z: 32 },
+        { isZombie: false }
+      );
+      assert(detourPlan.valid && !detourPlan.partial, "detour plan failed");
+      assert(
+        detourPlan.subGoals[0].action === "move_to",
+        `expected open detour move_to, got ${detourPlan.subGoals[0].action}`
+      );
+
+      // 3. Trigger-only breakable (SF_BREAK_TRIGGER_ONLY=1) routes to activator button
+      const synBounds3 = [
+        { mins: { x: -4096, y: -4096, z: -512 }, maxs: { x: 4096, y: 4096, z: 512 } },
+        { mins: { x: 280, y: -64, z: 0 }, maxs: { x: 320, y: 64, z: 128 } },   // *1 glass_wall
+        { mins: { x: 100, y: 120, z: 32 }, maxs: { x: 132, y: 152, z: 64 } }, // *2 trig_btn
+        { mins: { x: 280, y: 64, z: 0 }, maxs: { x: 320, y: 500, z: 128 } },   // *3 wall N
+        { mins: { x: 280, y: -500, z: 0 }, maxs: { x: 320, y: -64, z: 128 } }, // *4 wall S
+      ];
+      const synEnts3 = [
+        `{"classname" "info_player_start" "origin" "64 0 32"}`,
+        `{"classname" "info_target" "targetname" "goal_3" "origin" "520 0 32"}`,
+        `{"classname" "func_breakable" "targetname" "glass_wall" "health" "1" "spawnflags" "1" "model" "*1"}`,
+        `{"classname" "func_button" "targetname" "trig_btn" "target" "glass_wall" "model" "*2"}`,
+        `{"classname" "func_wall" "model" "*3"}`,
+        `{"classname" "func_wall" "model" "*4"}`,
+      ].join("\n");
+      const trigBrkPlan = reze.bots.planSyntheticPath(
+        synEnts3,
+        synBounds3,
+        {},
+        { x: 64, y: 0, z: 32 },
+        { x: 520, y: 0, z: 32 },
+        { isZombie: false }
+      );
+      assert(trigBrkPlan.valid && !trigBrkPlan.partial, "trigger-only breakable plan failed");
+      assert(
+        trigBrkPlan.subGoals[0].action === "press" && trigBrkPlan.subGoals[0].label === "trig_btn",
+        `expected press:trig_btn, got ${trigBrkPlan.subGoals[0].action}:${trigBrkPlan.subGoals[0].label}`
+      );
+
+      // 4. Denial bridge vs obstacle vs boss classification + 5. Escape vehicle + rotor hurt clipping
+      const synBounds4 = [
+        { mins: { x: -4096, y: -4096, z: -512 }, maxs: { x: 4096, y: 4096, z: 512 } },
+        { mins: { x: 100, y: -60, z: 0 }, maxs: { x: 300, y: 60, z: 16 } },    // *1 bridge_a
+        { mins: { x: 80, y: -80, z: -300 }, maxs: { x: 320, y: 80, z: -180 } }, // *2 hurt pit
+        { mins: { x: -96, y: -96, z: -48 }, maxs: { x: 96, y: 96, z: 112 } },   // *3 heli_esc
+        { mins: { x: 900, y: -120, z: 72 }, maxs: { x: 1100, y: 120, z: 120 } },// *4 rotor hurt at top
+        { mins: { x: 400, y: -40, z: 0 }, maxs: { x: 440, y: 40, z: 96 } },     // *5 boss_brk
+      ];
+      const synEnts4 = [
+        `{"classname" "func_breakable" "targetname" "bridge_a" "health" "150" "model" "*1"}`,
+        `{"classname" "trigger_hurt" "dmg" "500" "model" "*2"}`,
+        `{"classname" "func_tracktrain" "targetname" "heli_esc" "origin" "1000 0 0" "target" "hp1" "speed" "200" "model" "*3"}`,
+        `{"classname" "trigger_hurt" "targetname" "heli_rotor" "dmg" "200" "model" "*4"}`,
+        `{"classname" "path_track" "targetname" "hp1" "origin" "1000 0 0" "target" "hp2"}`,
+        `{"classname" "path_track" "targetname" "hp2" "origin" "2400 0 200"}`,
+        `{"classname" "func_breakable" "targetname" "boss_cube" "health" "5000" "model" "*5"}`,
+      ].join("\n");
+      const parsed4 = reze.bsp.parseSynthetic(synEnts4, synBounds4, "syn4");
+      assert(parsed4.valid, "parseSynthetic failed");
+      const brkMap = new Map(parsed4.causal.breakables.map((b) => [b.targetname, b]));
+      assert(brkMap.get("bridge_a")?.kind === "denial_bridge", "bridge_a not classified as denial_bridge");
+      assert(brkMap.get("boss_cube")?.kind === "boss", "boss_cube not classified as boss");
+      assert(parsed4.causal.vehicles.length === 1, "expected 1 vehicle");
+      const heli = parsed4.causal.vehicles[0];
+      assert(heli.isEscapeVehicle === true, "heli_esc should be escape vehicle");
+      assert(heli.safeDeckMaxs.z <= 64.1, `rotor hurt should clip safeDeckMaxs.z <= 64, got ${heli.safeDeckMaxs.z}`);
+
+      const vehPlan = reze.bots.planSyntheticPath(
+        synEnts4,
+        synBounds4,
+        {},
+        { x: 860, y: 0, z: 32 },
+        { x: 2400, y: 0, z: 224 },
+        { isZombie: false, allowVehicles: true }
+      );
+      assert(vehPlan.valid && vehPlan.subGoals.length >= 1, "vehicle plan failed");
+      assert(
+        vehPlan.subGoals[0].action === "board",
+        `expected board subGoal, got ${vehPlan.subGoals[0].action}`
+      );
+
+      // 6. Zombie forward teleport shortcut (>1200u) vs inactive teleport
+      const synBounds5 = [
+        { mins: { x: -4096, y: -4096, z: -512 }, maxs: { x: 4096, y: 4096, z: 512 } },
+        { mins: { x: 120, y: -48, z: 0 }, maxs: { x: 180, y: 48, z: 96 } }, // *1 tp_trig
+      ];
+      const synEnts5 = [
+        `{"classname" "info_player_deathmatch" "origin" "0 0 32"}`,
+        `{"classname" "trigger_teleport" "targetname" "zm_tp" "target" "tp_dest" "model" "*1"}`,
+        `{"classname" "info_teleport_destination" "targetname" "tp_dest" "origin" "1700 0 32"}`,
+        `{"classname" "info_target" "targetname" "human_front" "origin" "1900 0 32"}`,
+      ].join("\n");
+      const tpActivePlan = reze.bots.planSyntheticPath(
+        synEnts5,
+        synBounds5,
+        { teleports: { zm_tp: { isActive: true } } },
+        { x: 0, y: 0, z: 32 },
+        { x: 1900, y: 0, z: 32 },
+        { isZombie: true, allowTeleports: true }
+      );
+      assert(
+        tpActivePlan.valid && tpActivePlan.subGoals[0].action === "teleport",
+        `expected teleport subGoal, got ${tpActivePlan.subGoals[0]?.action}`
+      );
+      const tpOffPlan = reze.bots.planSyntheticPath(
+        synEnts5,
+        synBounds5,
+        { teleports: { zm_tp: { isActive: false } } },
+        { x: 0, y: 0, z: 32 },
+        { x: 1900, y: 0, z: 32 },
+        { isZombie: true, allowTeleports: true }
+      );
+      assert(
+        tpOffPlan.subGoals[0]?.action !== "teleport",
+        "inactive teleport must not emit teleport subGoal"
+      );
+
+      pass(
+        "bots_phase2_causal_and_nav",
+        `recursive=2sg detour=ok trig=ok heli_z=${Math.round(heli.safeDeckMaxs.z)} tp=ok`
+      );
+      passed += 1;
+    } catch (err) {
+      fail("bots_phase2_causal_and_nav", err instanceof Error ? err.message : String(err));
+      failed += 1;
+    }
+
     reze.server.print(`[REZE_NATIVE_TEST] STANDALONE SUMMARY: ${passed} passed, ${failed} failed`);
   }, 700);
 }

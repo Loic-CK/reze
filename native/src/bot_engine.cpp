@@ -414,6 +414,7 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
     const int flags = engine::GetPlayerFlags(id);
     const int moveType = engine::GetPlayerMoveType(id);
     const int waterLevel = engine::GetPlayerWaterLevel(id);
+    const int groundEnt = engine::GetPlayerGroundEntity(id);
     const int activeWeaponId = engine::GetPlayerActiveWeaponId(id);
     const int activeWeaponEnt = engine::GetPlayerActiveWeaponEnt(id);
     const float maxSpeed = engine::GetPlayerMaxSpeed(id);
@@ -444,17 +445,40 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
         activeMode = BotMoveMode::Swim;
     }
 
-    const bool wantsMove =
+    const bool ridingVehicle = (activeMode == BotMoveMode::RideEntity);
+    Vec3 effectiveGoal = bot.cmd.moveGoal;
+    bool hasEffectiveGoal = bot.cmd.hasMoveGoal;
+    if (ridingVehicle && !hasEffectiveGoal && bot.cmd.rideEnt > 0 && engine::IsValidEntity(bot.cmd.rideEnt)) {
+        const Vec3 absMin = engine::GetEntityAbsMin(bot.cmd.rideEnt);
+        const Vec3 absMax = engine::GetEntityAbsMax(bot.cmd.rideEnt);
+        if ((absMax - absMin).lengthSq() > 1.0f) {
+            effectiveGoal = (absMin + absMax) * 0.5f;
+            hasEffectiveGoal = true;
+        }
+    }
+
+    bool wantsMove =
         !frozen &&
-        bot.cmd.hasMoveGoal &&
+        hasEffectiveGoal &&
         (activeMode == BotMoveMode::RunTo ||
          activeMode == BotMoveMode::BackpedalShoot ||
          activeMode == BotMoveMode::ClimbLadder ||
          activeMode == BotMoveMode::Swim ||
          activeMode == BotMoveMode::CrouchVent);
 
-    if (wantsMove) {
-        EvaluateWhiskerSteering(bot, id, now, origin, bot.cmd.moveGoal);
+    if (ridingVehicle && !frozen && hasEffectiveGoal) {
+        const float rideDist2D = Vec3{effectiveGoal.x - origin.x, effectiveGoal.y - origin.y, 0.0f}.length2D();
+        if (rideDist2D > 28.0f) {
+            wantsMove = true;
+            bot.steerDir = Normalize2D(effectiveGoal - origin);
+        } else {
+            wantsMove = false;
+            bot.steerDir = {0.0f, 0.0f, 0.0f};
+        }
+        bot.autoVentCrouch = false;
+        bot.stepJumpNeeded = false;
+    } else if (wantsMove) {
+        EvaluateWhiskerSteering(bot, id, now, origin, effectiveGoal);
     } else {
         bot.steerDir = {0.0f, 0.0f, 0.0f};
         bot.autoVentCrouch = false;
@@ -465,9 +489,9 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
         activeMode = BotMoveMode::CrouchVent;
     }
 
-    // Progressive stuck detection & recovery
+    // Progressive stuck detection & recovery (suppressed while riding a vehicle)
     const float speed2D = vel.length2D();
-    if (wantsMove && maxSpeed > 10.0f && bot.cmd.moveGoal.distTo(origin) > 48.0f) {
+    if (wantsMove && !ridingVehicle && maxSpeed > 10.0f && effectiveGoal.distTo(origin) > 48.0f) {
         if (now - bot.stuckCheckStart >= kStuckWindowSec) {
             const float moved2D = Vec3{origin.x - bot.stuckAnchor.x, origin.y - bot.stuckAnchor.y, 0.0f}.length2D();
             if (moved2D < 28.0f) {
@@ -495,7 +519,7 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
     }
 
     Vec3 moveDir = bot.steerDir;
-    if (bot.stuckDuration >= 2.2 && moveDir.length2D() > 0.1f) {
+    if (!ridingVehicle && bot.stuckDuration >= 2.2 && moveDir.length2D() > 0.1f) {
         moveDir = Rotate2D(moveDir, 70.0f * static_cast<float>(bot.stuckStrafeSign));
     }
 
@@ -558,8 +582,8 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
         buttons |= kInDuck;
     }
 
-    // Selective jump / step-jump / double-jump (no bhop!)
-    if (!frozen && !onLadder && !inWater) {
+    // Selective jump / step-jump / double-jump (no bhop, no accidental jump while riding)
+    if (!frozen && !onLadder && !inWater && !ridingVehicle) {
         const bool wantTakeoffJump = bot.cmd.jump || bot.stepJumpNeeded ||
             (bot.stuckDuration >= 1.2 && bot.stuckDuration < 2.2 && std::fmod(now, 0.7) < 0.12);
 
@@ -639,6 +663,7 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
     bot.state.speed2D = speed2D;
     bot.state.stuckTime = static_cast<float>(bot.stuckDuration);
     bot.state.activeWeaponId = activeWeaponId;
+    bot.state.groundEntity = groundEnt;
     bot.state.onGround = onGround;
     bot.state.onLadder = onLadder;
     bot.state.inWater = inWater;
