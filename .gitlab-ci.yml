@@ -212,6 +212,7 @@ release-gitlab:
     - job: gitops-hygiene
     - job: build-native-i386
       artifacts: true
+    - job: package-smoke
   rules:
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
   script:
@@ -238,40 +239,28 @@ release-gitlab:
         echo ""
         echo "### Quick Install"
         echo ""
-        echo "1. Extract \`reze-native-${CI_COMMIT_TAG}.tar.gz\` into \`hlds/cstrike/\`."
-        echo "2. Ensure \`linux addons/reze/dlls/reze_mm_i386.so\` is listed in \`hlds/cstrike/addons/metamod/plugins.ini\`."
-        echo "3. Optional, for the \`/rpg\` Skill Tree web UI: start the FastDL sidecar with \`./scripts/fastdl.sh start\` (or \`python3 scripts/fastdl.py\`)."
-        echo "4. Verify checksums with \`sha256sum -c SHA256SUMS.txt --ignore-missing\` (a standalone \`reze-native-${CI_COMMIT_TAG}.tar.gz.sha256\` file is also published)."
-      } > release_description.md
-    # The release is created/updated via the API so the description can embed the
-    # awk-extracted CHANGELOG section (the `release:` keyword only expands static
-    # variables, and dotenv report values cannot be multiline).
-    - |
-      API="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases"
-      BUNDLE="reze-native-${CI_COMMIT_TAG}.tar.gz"
-      PKG="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-native/${CI_COMMIT_TAG}"
-      if curl --fail --silent --show-error --request POST --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-           --data-urlencode "tag_name=${CI_COMMIT_TAG}" \
-           --data-urlencode "name=ReZE Native ${CI_COMMIT_TAG}" \
-           --data-urlencode "description@release_description.md" \
-           --data-urlencode "assets[links][0][name]=${BUNDLE} (Full Bundle: .so + JS + Configs + FastDL/RPG Web UI)" \
-           --data-urlencode "assets[links][0][url]=${PKG}/${BUNDLE}" \
-           --data-urlencode "assets[links][0][link_type]=package" \
-           --data-urlencode "assets[links][1][name]=${BUNDLE}.sha256 (single-file checksum)" \
-           --data-urlencode "assets[links][1][url]=${PKG}/${BUNDLE}.sha256" \
-           --data-urlencode "assets[links][1][link_type]=other" \
-           --data-urlencode "assets[links][2][name]=reze_mm_i386.so (32-bit Metamod-R Binary)" \
-           --data-urlencode "assets[links][2][url]=${PKG}/reze_mm_i386.so" \
-           --data-urlencode "assets[links][2][link_type]=other" \
-           --data-urlencode "assets[links][3][name]=SHA256SUMS.txt" \
-           --data-urlencode "assets[links][3][url]=${PKG}/SHA256SUMS.txt" \
-           --data-urlencode "assets[links][3][link_type]=other" \
-           "${API}"; then
-        echo "Release ${CI_COMMIT_TAG} created with CHANGELOG notes."
-      else
-        echo "Release ${CI_COMMIT_TAG} already exists (retried job); updating it via PUT."
-        curl --fail --silent --show-error --request PUT --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-          --data-urlencode "name=ReZE Native ${CI_COMMIT_TAG}" \
-          --data-urlencode "description@release_description.md" \
-          "${API}/${CI_COMMIT_TAG}"
-      fi
+        echo '1. Extract `reze-native-'"${CI_COMMIT_TAG}"'.tar.gz` into `hlds/cstrike/`.'
+        echo '2. Ensure `linux addons/reze/dlls/reze_mm_i386.so` is listed in `hlds/cstrike/addons/metamod/plugins.ini`.'
+        echo '3. Optional, for the `/rpg` Skill Tree web UI: start the FastDL sidecar with `./scripts/fastdl.sh start` (or `python3 scripts/fastdl.py`).'
+        echo '4. Verify checksums with `sha256sum -c SHA256SUMS.txt --ignore-missing` (a standalone `reze-native-'"${CI_COMMIT_TAG}"'.tar.gz.sha256` file is also published).'
+      } > ./release_description.md
+      echo "--- release_description.md ($(wc -l < ./release_description.md) lines) ---"
+      head -n 20 ./release_description.md
+  release:
+    tag_name: "$CI_COMMIT_TAG"
+    name: "ReZE Native $CI_COMMIT_TAG"
+    description: "./release_description.md"
+    assets:
+      links:
+        - name: "reze-native-${CI_COMMIT_TAG}.tar.gz (Full Bundle: .so + JS + Configs + FastDL/RPG Web UI)"
+          url: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-native/${CI_COMMIT_TAG}/reze-native-${CI_COMMIT_TAG}.tar.gz"
+          link_type: package
+        - name: "reze-native-${CI_COMMIT_TAG}.tar.gz.sha256 (single-file checksum)"
+          url: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-native/${CI_COMMIT_TAG}/reze-native-${CI_COMMIT_TAG}.tar.gz.sha256"
+          link_type: other
+        - name: "reze_mm_i386.so (32-bit Metamod-R Binary)"
+          url: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-native/${CI_COMMIT_TAG}/reze_mm_i386.so"
+          link_type: other
+        - name: "SHA256SUMS.txt"
+          url: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-native/${CI_COMMIT_TAG}/SHA256SUMS.txt"
+          link_type: other

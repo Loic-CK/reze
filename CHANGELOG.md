@@ -12,6 +12,46 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-11-30
+
+First published `1.0.x` GitLab Release (supersedes `v1.0.0` and `v1.0.1`, whose
+tag pipelines failed before reaching `release-gitlab`).
+
+### Fixed
+
+- `fix(ci)`: point Debian 11 (`bullseye-slim`) `build-native-i386` APT sources
+  to `archive.debian.org` and run `package-smoke` on `debian:bookworm-slim` while
+  keeping the `GLIBC <= 2.31` build baseline.
+- `fix(ci,release)`: gate `release-gitlab` on `package-smoke` and switch back
+  to GitLab's native `release:` keyword using file-backed `./release_description.md`
+  so `CHANGELOG.md` notes and backtick-formatted Quick Install commands render
+  cleanly.
+
+### Included from 1.0.0 / 1.0.1
+
+- **1.0.0 stability milestone**: freezes the `reze` JS SDK
+  (`native/scripts/types/reze.d.ts`), JSON config schemas (`configs/reze/*.json`),
+  and standalone release tarball layout (`LICENSE`, `CHANGELOG.md`,
+  `configs/users.ini.example`, `configs/server.cfg.example`, `licenses/quickjs-ng-LICENSE`).
+- **Hardened `GLIBC <= 2.31` native binary**: `-fstack-protector-strong`, full
+  RELRO, `-z,noexecstack`, `_FORTIFY_SOURCE=2`, stripped `.so`, safe
+  `vm::Reload()` cleanup, and `PROT_READ` restoration on ReGameDLL vtable slots.
+- **Zero-AMXX admin & local overrides**: native `addons/reze/configs/users.ini`
+  parsing, `maps/<map>.local.json` overrides, `reze_enable_selftests` gating,
+  and FastDL tarball path/security hardening.
+- **1.0.1 fixes**: shellcheck `SC2034` fixes in `scripts/fastdl.sh` and
+  `tests/run_stress_test.sh`, plus `package-smoke` YAML quoting fixes.
+
+## [1.0.1] - 2026-11-29
+
+### Fixed
+
+- `fix(scripts)`: resolve shellcheck `SC2034` warnings in `scripts/fastdl.sh`
+  and `tests/run_stress_test.sh` (`05423a8`).
+- `fix(ci)`: quote `package-smoke` script blocks to fix YAML parsing (`f2451bf`).
+
+## [1.0.0] - 2026-11-29
+
 Target: `1.0.0` — stability milestone. Freezes the `reze` JS SDK
 (`native/scripts/types/reze.d.ts`), the JSON config schemas (`configs/reze/*.json`),
 and the standalone release tarball layout. Zero new gameplay features; hardening
