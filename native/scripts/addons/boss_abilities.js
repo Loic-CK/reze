@@ -301,6 +301,10 @@ export function getBossAbilityState(bossEntId) {
     phase: st.activeCast ? st.activeCast.phase : "idle",
     orbCount: st.orbs.length,
     laserCount: st.lasers.size,
+    telegraphEnd: st.activeCast?.telegraphEnd ?? 0,
+    radius: st.activeCast?.radius ?? 0,
+    direction: st.activeCast ? { x: st.activeCast.dirX ?? 0, y: st.activeCast.dirY ?? 0, z: 0 } : null,
+    laneLength: st.activeCast?.laneLen ?? 0,
   };
 }
 

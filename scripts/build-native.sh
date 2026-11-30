@@ -100,7 +100,15 @@ cmake -S "$NATIVE_SRC_DIR" -B "$BUILD_DIR" \
     -DREZE_SDK_DIR="$SDK_DIR"
 
 echo "==> Building reze_mm_i386.so..."
-cmake --build "$BUILD_DIR" --parallel
+PARALLEL_ARGS=(--parallel)
+if [[ -n "${REZE_BUILD_JOBS:-}" ]]; then
+    if [[ ! "$REZE_BUILD_JOBS" =~ ^[1-9][0-9]*$ ]]; then
+        echo "[build-native] ERROR: REZE_BUILD_JOBS must be a positive integer." >&2
+        exit 2
+    fi
+    PARALLEL_ARGS+=("$REZE_BUILD_JOBS")
+fi
+cmake --build "$BUILD_DIR" "${PARALLEL_ARGS[@]}"
 
 OUT_SO="$BUILD_DIR/reze_mm_i386.so"
 if [[ ! -f "$OUT_SO" ]]; then

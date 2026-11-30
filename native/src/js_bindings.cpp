@@ -2856,6 +2856,8 @@ JSValue Bots_getState(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCons
     JS_SetPropertyStr(ctx, obj, "inWater", JS_NewBool(ctx, st.inWater));
     JS_SetPropertyStr(ctx, obj, "crouching", JS_NewBool(ctx, st.crouching));
     JS_SetPropertyStr(ctx, obj, "firing", JS_NewBool(ctx, st.firing));
+    JS_SetPropertyStr(ctx, obj, "commandExpired", JS_NewBool(ctx, st.commandExpired));
+    JS_SetPropertyStr(ctx, obj, "targetVisible", JS_NewBool(ctx, st.targetVisible));
     JS_SetPropertyStr(ctx, obj, "aimingOnTarget", JS_NewBool(ctx, st.aimingOnTarget));
     JS_SetPropertyStr(ctx, obj, "aimErrorDeg", JS_NewFloat64(ctx, st.aimErrorDeg));
     return obj;
@@ -3005,6 +3007,15 @@ JSValue MakeNavPlanObject(JSContext* ctx, const bot_nav::NavPlanResult& plan) {
         JS_SetPropertyUint32(ctx, wps, static_cast<uint32_t>(i), MakeVec3Object(ctx, plan.waypoints[i]));
     }
     JS_SetPropertyStr(ctx, root, "waypoints", wps);
+    static constexpr const char* kinds[] = {"walk", "jump", "double_jump", "crouch", "ladder", "swim",
+                                            "door", "breakable", "vehicle", "teleport"};
+    JSValue moves = JS_NewArray(ctx);
+    for (size_t i = 0; i < plan.waypointKinds.size(); ++i) {
+        const int kind = static_cast<int>(plan.waypointKinds[i]);
+        JS_SetPropertyUint32(ctx, moves, static_cast<uint32_t>(i),
+                            JS_NewString(ctx, kind >= 0 && kind < 10 ? kinds[kind] : "walk"));
+    }
+    JS_SetPropertyStr(ctx, root, "waypointKinds", moves);
 
     JSValue sgs = JS_NewArray(ctx);
     for (size_t i = 0; i < plan.subGoals.size(); ++i) {
@@ -3030,6 +3041,7 @@ void ReadNavQueryOptions(JSContext* ctx, JSValueConst o, bot_nav::NavQueryOption
     opts.preferFlank = GetPropBool(ctx, o, "preferFlank", opts.preferFlank);
     opts.allowTeleports = GetPropBool(ctx, o, "allowTeleports", opts.allowTeleports);
     opts.allowVehicles = GetPropBool(ctx, o, "allowVehicles", opts.allowVehicles);
+    opts.allowDoubleJump = GetPropBool(ctx, o, "allowDoubleJump", opts.allowDoubleJump);
     opts.botDps = static_cast<float>(GetPropDouble(ctx, o, "botDps", opts.botDps));
     opts.maxSubGoalDepth = GetPropInt(ctx, o, "maxSubGoalDepth", opts.maxSubGoalDepth);
     opts.currentGroundEnt = GetPropInt(ctx, o, "currentGroundEnt", opts.currentGroundEnt);
@@ -3037,6 +3049,105 @@ void ReadNavQueryOptions(JSContext* ctx, JSValueConst o, bot_nav::NavQueryOption
 
 JSValue Bots_getWorldSnapshot(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
     return MakeWorldSnapshotObject(ctx, bot_world::GetSnapshot());
+}
+
+JSValue Bots_configureLearning(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "learning config object required");
+    bot_telemetry::Config config;
+    config.enabled = GetPropBool(ctx, argv[0], "enabled", true);
+    config.influenceNav = GetPropBool(ctx, argv[0], "influenceNav", true);
+    config.maxNodes = GetPropInt(ctx, argv[0], "maxNodes", 2500);
+    config.maxEdges = GetPropInt(ctx, argv[0], "maxEdges", 8000);
+    config.sessionDecay = static_cast<float>(GetPropDouble(ctx, argv[0], "sessionDecay", 0.985));
+    if (!bot_telemetry::Configure(config)) return JS_ThrowRangeError(ctx, "invalid learning limits or decay");
+    return JS_UNDEFINED;
+}
+
+JSValue Bots_setLearningContext(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    int stage = 0;
+    if (argc < 2 || JS_ToInt32(ctx, &stage, argv[0]) < 0) return JS_ThrowTypeError(ctx, "stage and active required");
+    if (stage < 0 || stage > 4096) return JS_ThrowRangeError(ctx, "stage must be in 0..4096");
+    bot_telemetry::SetContext(stage, JS_ToBool(ctx, argv[1]) > 0);
+    return JS_UNDEFINED;
+}
+
+JSValue Bots_beginLearningRound(JSContext*, JSValueConst, int, JSValueConst*) {
+    bot_telemetry::BeginRound();
+    return JS_UNDEFINED;
+}
+
+JSValue Bots_invalidatePlayerLearning(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    int id = 0;
+    if (argc < 1 || JS_ToInt32(ctx, &id, argv[0]) < 0 || id < 1 || id > kMaxPlayers)
+        return JS_ThrowRangeError(ctx, "player must be in 1..32");
+    bot_telemetry::InvalidatePlayer(id);
+    return JS_UNDEFINED;
+}
+
+JSValue Bots_setPlayerTrust(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    int id = 0;
+    double weight = 0;
+    if (argc < 2 || JS_ToInt32(ctx, &id, argv[0]) < 0 || JS_ToFloat64(ctx, &weight, argv[1]) < 0)
+        return JS_ThrowTypeError(ctx, "player id and trust weight required");
+    const bool rehabilitate = argc > 2 && JS_ToBool(ctx, argv[2]) > 0;
+    if (!bot_telemetry::SetPlayerTrust(id, static_cast<float>(weight), rehabilitate))
+        return JS_ThrowRangeError(ctx, "trust requires a real player and a finite weight in 0..2.5");
+    return JS_UNDEFINED;
+}
+
+JSValue Bots_recordOutcome(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    int id = 0;
+    Vec3 pos{}, aim{};
+    if (argc < 5 || JS_ToInt32(ctx, &id, argv[0]) < 0 ||
+        !ReadVec3Object(ctx, argv[2], pos) || !ReadVec3Object(ctx, argv[3], aim))
+        return JS_ThrowTypeError(ctx, "recordOutcome requires player, kind, position, aim, success");
+    const auto kind = ToStdString(ctx, argv[1]);
+    bot_telemetry::Outcome outcome;
+    if (kind == "defend") outcome = bot_telemetry::Outcome::Defend;
+    else if (kind == "grenade") outcome = bot_telemetry::Outcome::Grenade;
+    else if (kind == "denial") outcome = bot_telemetry::Outcome::Denial;
+    else if (kind == "hazard") outcome = bot_telemetry::Outcome::Hazard;
+    else return JS_ThrowRangeError(ctx, "unknown learning outcome");
+    bot_telemetry::RecordOutcome(id, outcome, pos, aim, JS_ToBool(ctx, argv[4]) > 0);
+    return JS_UNDEFINED;
+}
+
+JSValue Bots_getTacticalHint(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    Vec3 origin{};
+    int stage = 0;
+    if (argc < 3 || !ReadVec3Object(ctx, argv[0], origin) || JS_ToInt32(ctx, &stage, argv[1]) < 0)
+        return JS_ThrowTypeError(ctx, "origin, stage and isZombie required");
+    const auto h = bot_telemetry::GetTacticalHint(origin, stage, JS_ToBool(ctx, argv[2]) > 0);
+    if (!h.valid) return JS_NULL;
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "position", MakeVec3Object(ctx, h.position));
+    JS_SetPropertyStr(ctx, obj, "aim", MakeVec3Object(ctx, h.aim));
+    JS_SetPropertyStr(ctx, obj, "defendWeight", JS_NewFloat64(ctx, h.defendWeight));
+    JS_SetPropertyStr(ctx, obj, "grenadeWeight", JS_NewFloat64(ctx, h.grenadeWeight));
+    JS_SetPropertyStr(ctx, obj, "denialWeight", JS_NewFloat64(ctx, h.denialWeight));
+    JS_SetPropertyStr(ctx, obj, "griefPenalty", JS_NewFloat64(ctx, h.griefPenalty));
+    return obj;
+}
+
+JSValue Bots_resetMapGraph(JSContext*, JSValueConst, int, JSValueConst*) {
+    bot_telemetry::ResetMapGraph();
+    return JS_UNDEFINED;
+}
+
+JSValue Bots_getLearningStats(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    const auto s = bot_telemetry::GetStats();
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "enabled", JS_NewBool(ctx, s.enabled));
+    JS_SetPropertyStr(ctx, obj, "loaded", JS_NewBool(ctx, s.loaded));
+    JS_SetPropertyStr(ctx, obj, "nodes", JS_NewInt32(ctx, s.nodes));
+    JS_SetPropertyStr(ctx, obj, "edges", JS_NewInt32(ctx, s.edges));
+    JS_SetPropertyStr(ctx, obj, "pending", JS_NewInt32(ctx, s.pending));
+    JS_SetPropertyStr(ctx, obj, "accepted", JS_NewFloat64(ctx, static_cast<double>(s.accepted)));
+    JS_SetPropertyStr(ctx, obj, "rejected", JS_NewFloat64(ctx, static_cast<double>(s.rejected)));
+    JS_SetPropertyStr(ctx, obj, "capacityDrops", JS_NewFloat64(ctx, static_cast<double>(s.capacityDrops)));
+    JS_SetPropertyStr(ctx, obj, "saved", JS_NewFloat64(ctx, static_cast<double>(s.saved)));
+    JS_SetPropertyStr(ctx, obj, "lastError", JS_NewString(ctx, s.lastError.c_str()));
+    return obj;
 }
 
 JSValue Bots_planPath(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
@@ -3621,6 +3732,15 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, botsObj, "getProgressionTargets", Bots_getProgressionTargets, 0);
     SetMethod(ctx, botsObj, "pickRoamTarget", Bots_pickRoamTarget, 1);
     SetMethod(ctx, botsObj, "planSyntheticPath", Bots_planSyntheticPath, 6);
+    SetMethod(ctx, botsObj, "configureLearning", Bots_configureLearning, 1);
+    SetMethod(ctx, botsObj, "setLearningContext", Bots_setLearningContext, 2);
+    SetMethod(ctx, botsObj, "beginLearningRound", Bots_beginLearningRound, 0);
+    SetMethod(ctx, botsObj, "invalidatePlayerLearning", Bots_invalidatePlayerLearning, 1);
+    SetMethod(ctx, botsObj, "setPlayerTrust", Bots_setPlayerTrust, 2);
+    SetMethod(ctx, botsObj, "recordOutcome", Bots_recordOutcome, 5);
+    SetMethod(ctx, botsObj, "getTacticalHint", Bots_getTacticalHint, 3);
+    SetMethod(ctx, botsObj, "resetMapGraph", Bots_resetMapGraph, 0);
+    SetMethod(ctx, botsObj, "getLearningStats", Bots_getLearningStats, 0);
     JS_SetModuleExport(ctx, m, "bots", botsObj);
 
     // state

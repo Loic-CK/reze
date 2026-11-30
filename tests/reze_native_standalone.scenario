@@ -1,29 +1,22 @@
 # ReZE Native — 100% Standalone Parity Verification Scenario (de_dust2)
-# Runs ONLY reze_mm_i386.so + yapb.so (ZERO AMX Mod X, ZERO .amxx plugins!) via
+# Runs ONLY reze_mm_i386.so (ZERO external bots, ZERO AMX Mod X) via
 # METAMOD_REPLACE +localinfo mm_pluginsfile (production metamod/plugins.ini untouched).
 
 MAP de_dust2
 TIMEOUT 100
 METAMOD_REPLACE
 LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
-LOAD_METAMOD addons/yapb/bin/yapb.so
 
 # Wait for ReHLDS + ReZE Native boot (server.cfg executes `log on`)
 WAIT_FOR Log file started 25
 SLEEP 1
 
-# Verify ONLY ReZE Native + YaPB are loaded (zero AMXX!)
+# Verify only ReZE Native is loaded.
 CMD meta list
 SLEEP 1
 
-# Spawn 4 YaPB bots and allow full WAITING -> WARMUP (10s) -> COUNTDOWN (15s, 15->10 hold) -> ACTIVE progression
-CMD yb add
-SLEEP 1
-CMD yb add
-SLEEP 1
-CMD yb add
-SLEEP 1
-CMD yb add
+# Fill four managed bots and allow WAITING -> WARMUP -> COUNTDOWN -> ACTIVE.
+CMD reze_bot_quota 4
 WAIT_FOR entered the game 20
 SLEEP 28
 
@@ -61,8 +54,8 @@ CMD quit
 # Standalone Metamod isolation assertions (ZERO AMXX!)
 EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
 EXPECT ReZE Native[[:space:]]+RUN
-EXPECT YaPB[[:space:]]+RUN
-EXPECT 2 plugins, 2 running
+EXPECT 1 plugins, 1 running
+EXPECT_NOT YaPB[[:space:]]+RUN
 EXPECT_NOT AMX Mod X[[:space:]]+RUN
 EXPECT map[[:space:]]*:[[:space:]]*de_dust2
 

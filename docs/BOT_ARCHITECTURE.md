@@ -1,8 +1,63 @@
 # ReZE Native — Autonomous Zombie Escape Bot Architecture
 
-**Status**: Approved Design Specification  
+**Status**: Implemented foundation and tactical/learning modules; gameplay validation required per map
 **Target Runtime**: ReZE Native (`reze_mm_i386.so`, Metamod-R + ReHLDS + ReGameDLL_CS + QuickJS-ng)  
 **Related Docs**: [NATIVE_ARCHITECTURE.md](NATIVE_ARCHITECTURE.md) · [MODDING_GUIDE.md](MODDING_GUIDE.md) · [OPERATIONS.md](OPERATIONS.md)
+
+---
+
+## Implementation contract (1.4.0)
+
+The four phases below describe the design goals, not a guarantee that every
+third-party map is solvable or that the performance targets have been measured.
+The implementation is map-independent: it reads BSP objectives and live entities,
+validates movement with hull/support traces, and adds surviving real-player
+routes. It contains no Jurassic Park-specific route table. Unsupported scripted
+mechanics, absent/unsafe paths, and unknown denial topology fail closed; bots
+may stop rather than run into a drop or strand real teammates.
+
+- Native bots are the fresh-install default. `--with-yapb` retains optional
+  compatibility; existing installations keep their Metamod configuration.
+- The native motor runs at 60 Hz. Commands expire after **1.5 seconds** without
+  refresh and reset on spawn. Fire requires reaction delay, weapon readiness,
+  aim alignment and line of sight. Dead, frozen or idle bots cannot keep firing.
+- Five bots are planned per 10 Hz tick: about 3.3 updates/sec at 15 bots and
+  1.6 at 31 bots. Navigation is capped at ten queries per planner tick, with
+  short-lived per-bot path caches. Incoming `waypointKinds` preserve jump,
+  double-jump, crouch, ladder and water transitions through path smoothing.
+- Path search uses Dijkstra (A* with zero heuristic), because shortcut portals
+  make Euclidean distance an inadmissible heuristic. Dynamic blockers and
+  traversal capabilities are checked at query time; unreachable endpoints are
+  never appended to partial paths.
+- Combat uses bounded visible contacts; lost enemies are searched at their last
+  seen positions for 2.5 seconds, not their hidden live positions. Blindness
+  suppresses target acquisition and firing. Grenades retain their selected
+  weapon through press/release and await the real throw event, with a timeout.
+- Laser evasion predicts the whole moving segment, including long beams. Boss
+  telegraphs expose slam radius, charge lane and vortex timing to the planner.
+- Shop purchases use ordinary earned-credit/limit checks. Materia uses normal
+  pickups and cooldowns, yields nearby items to real players, and prioritizes
+  useful casts. No credits or items are granted through admin bypasses.
+- Bridge denial compares route costs and rejects unknown routes or stranded
+  real players. Departure waits for the real human crew; brush interactions
+  honor touch/use/damage activation rather than assuming a timed press worked.
+
+Focused behavior checks:
+
+```bash
+python3 -m unittest discover -s tests -p 'test_bot_*.py'
+./scripts/docker.sh image
+./scripts/docker.sh --include-untracked verify
+./scripts/docker.sh --include-untracked test tests/reze_native_bots.scenario tests/reze_native_bots_soak.scenario
+```
+
+The Docker runner builds Linux i386 and isolates all HLDS tests on **27099**,
+without published ports or host runtime mounts. Use `--include-untracked` only
+while testing new source files before they are added to Git. Population/movement
+and synthetic tests do not establish full autonomous escapes, PvP fairness, or
+native-frame performance; those require representative map playtests and
+native-Linux measurements. The 31-bot scenario covers population, reload, drain
+and a bot-only learning isolation check, not a real-player learning session.
 
 ---
 
@@ -53,18 +108,20 @@ flowchart TD
     MOTOR -->|"pfnRunPlayerMove"| HLDS["ReHLDS / ReGameDLL"]
 ```
 
-### Proposed Contract Additions (`engine_api.h` & `reze.bots.*`)
+### Module Interfaces (`engine_api.h` & `reze.bots.*`)
 
 - **C++ namespaces in [`native/src/engine_api.h`](../native/src/engine_api.h)**:
   - `reze::bots`: fake-client spawn/kick/identity, per-slot `BotCommand` / `BotState`, `Tick(gameTime)` pumped from `MM_StartFrame` in [`plugin.cpp`](../native/src/plugin.cpp).
   - `reze::bot_world`: live dynamic entity snapshots (doors, breakables, vehicles, teleports, buttons) refreshed at 10 Hz via [`reapi_bridge.cpp`](../native/src/reapi_bridge.cpp).
   - `reze::bot_nav`: stage-keyed nav-graph queries, A* pathing with precondition sub-goals (`BREAK`, `PRESS`, `BOARD`, `TELEPORT`), and cold-start frontier fallback.
-  - `reze::bot_telemetry`: `pfnCmdStart` / event ring-buffer capture (real players only), outcome-weighted round commit, and async atomic persistence.
+  - `reze::bot_telemetry`: post-`pfnCmdEnd` movement capture (real players only), delayed survival validation, round-boundary navigation publication, and async atomic persistence.
 - **JS bindings in [`native/src/js_bindings.cpp`](../native/src/js_bindings.cpp)** (`reze.bots.*` + [`native/scripts/types/reze.d.ts`](../native/scripts/types/reze.d.ts)):
   - `reze.bots.create(name, opts)`, `reze.bots.kick(id, reason)`, `reze.bots.isManaged(id)`
   - `reze.bots.setCommand(id, cmd)`, `reze.bots.getState(id)`
   - `reze.bots.getWorldSnapshot()`, `reze.bots.planPath(from, to, opts)`
-  - `reze.bots.setPlayerTrust(playerId, weight)`, `reze.bots.resetMapGraph()`, `reze.bots.getGraphStats()`
+  - `reze.bots.configureLearning(opts)`, `setLearningContext(stage, active)`, `beginLearningRound()`
+  - `reze.bots.setPlayerTrust(playerId, weight, rehabilitate?)`, `invalidatePlayerLearning(id)`
+  - `reze.bots.recordOutcome(...)`, `getTacticalHint(...)`, `resetMapGraph()`, `getLearningStats()`
 
 ---
 
@@ -136,39 +193,63 @@ When A* encounters a blocked edge, the precondition solver evaluates real causal
 
 Player telemetry teaches bots the unwritten ZE meta unique to **this server's** maps, knockback values, and custom plugins: exact jump-crouch spots, effective defend lines, winning grenade angles, weird multi-brush helicopters, and which bridges players actually break.
 
-### 5.1 Zero-Lag Real-Player Capture (`bot_telemetry.cpp`)
-- Hooks `pfnCmdStart` (lightweight C++ check, **immediately skipped** for bots, HLTV, dead/frozen players, and admin noclip) plus existing ReZE events (`entity_use`, `breakable_killed`, `grenade_throw`, `infect_post`, `round_end`).
-- Writes spatial keyframes into a fixed-size per-player RAM ring buffer (`1024` entries max per round) **only on state transitions**:
-  - Distance moved `>= 64u`
-  - Sharp heading reversal (start of backpedal defend)
-  - Discrete action (`jump`, `double_jump`, `crouch`, `ladder`, `teleport`, `board_vehicle`, `button_use`, `grenade_throw`, `weapon_fire_hold`)
+### 5.1 Real-Player Capture (`bot_telemetry.cpp`)
+- Post-`pfnCmdEnd` records actual movement, not raw client intent, only during
+  active rounds. Bots, HLTV, dead/frozen/noclip players and moving-platform
+  passengers are excluded.
+- Each slot has a fixed 1024-entry ring. Keyframes are sampled at most 20 Hz
+  after 64 units of motion or a movement-kind transition. At most eight mature
+  samples are processed per capture.
+- Samples wait six seconds before acceptance. Death, infection, spawn,
+  disconnect, stage changes, invalid speed, discontinuities and trust revocation
+  discard pending evidence. Stage transitions do not shortcut survival checks.
+- Takeoff/landing pairs distinguish real air-jump execution from repeated jump
+  presses. Teleports and vehicle motion are **not** inferred as walk edges;
+  these mechanics come from the live BSP-derived navigation graph.
 
 ### 5.2 Stage-Keyed Spatial Graph & Bounded Disk Storage
-- Persisted locally per map at `cstrike/addons/reze/data/bot_maps/<map>.rzn` (versioned compact format, hard-capped at **`2,500` nodes / `8,000` edges** → `~100–250 KB/map`).
-- **Node properties** (keyed by `(stage, quantized_pos)` with ~72u merge radius):
-  - `humanVisitWeight`, `zombieVisitWeight`
-  - `defendWeight` + EMA defense aim vector
-  - `hazardWeight` (falls / `trigger_hurt` / isolated deaths)
-  - `buttonLinks`, `nadeSpot` (throw origin + angles), `vehicleBoardingTag`
-- **Edge properties** `(u -> v)`:
-  - `moveKind` (`walk`, `jump`, `double_jump`, `crouch`, `ladder`, `swim`, `teleport`, `ride_vehicle`), takeoff position/yaw, `traversalCount`, `successRate`, `linkedBrushEnt`.
-- **Hygiene & Safety**:
-  - **Never ingests bot traces** (prevents feedback-loop degradation).
-  - **Zero PII**: stores only anonymous coordinates, vectors, entity IDs, and aggregate weights (never SteamIDs, IPs, names, or chat).
-  - **Zero main-thread I/O**: round merge executes in microseconds in RAM; disk flush runs on a background worker thread using atomic temp-file + `rename()` on map end / periodic round checkpoints.
-  - **Exponential Decay (`0.985` per map session)**: older habits decay naturally so server tuning changes (knockback, speed, map edits) adapt automatically.
+- Local file: `cstrike/addons/reze/data/bot_maps/<map>.rzn`. RZN1 uses explicit
+  little-endian fields, a checksum and a full BSP fingerprint. At 2,500 nodes
+  and 8,000 edges the payload is about **322 KB**, not the original 250 KB target.
+- Nodes are keyed by `(stage, team, floor(x/64), floor(y/64), floor(z/32))`.
+  They store position, aim and defend/grenade/denial/grief/hazard weights. Edges
+  store endpoints, movement kind, weight, distinct-round count and last round.
+- A route earns evidence at most once per round. Only routes with evidence in
+  at least two rounds influence navigation, and new geometry still needs live
+  feasibility checks. Promotion is capped at 256 segments per graph rebuild;
+  learned geometry cannot invent teleports, doors or vehicle portals.
+- Navigation publication happens at round boundaries, load, configuration and
+  reset, **never on each player's movement tick**. Graph caps reject excess
+  evidence with a visible `capacityDrops` counter. Round-boundary compaction
+  reclaims weak edges, one-round edges older than eight rounds, routes unused
+  for 32 rounds, and orphan nodes without meaningful tactical outcomes.
+- Disk operations, including BSP hashing, run on a joined worker thread.
+  Checkpoints coalesce, use `fflush`/`fsync` and atomic rename, and carry reset
+  epochs so an in-flight save cannot resurrect cleared data. Unchanged graphs
+  are not rewritten. No names, SteamIDs, IPs or chat are stored.
+- Bad format/checksum/fingerprint files are quarantined as `.rejected`;
+  an existing quarantine is never overwritten. Transient I/O failures preserve
+  the original and disable writes for the session, reporting the error.
+- `session_decay` defaults to `0.985` and applies once on map load. Runtime
+  physics/config changes are not fingerprinted; reset stale habits manually
+  with `reze_bot_graph_reset` after major rule changes.
 
 ### 5.3 Anti-Grief Filter & Veteran Trust Weighting
 To avoid the **"Griefer Survival Paradox"** (where a player who closes a door on teammates survives and would falsely teach bots to grief):
 
-- **Trust Weight (`w_trust`)**:
-  - Standard real player: `1.0`
-  - Veteran / trusted player (high RPG level, high escape consistency, or admin-flagged via `reze_bot_trust` / `bots.trusted_flags`): `1.5–2.5`
-  - Recently team-griefing or AFK-infected player: `0.0` (discarded)
-- **Team-Outcome Validation**:
-  - **Movement edges** commit positively only if the player survived `>= 6s` afterward (or reached the next stage/escape) without hitting a hazard.
-  - **Grenade vectors** commit only if the throw damaged, ignited, or froze at least one zombie.
-  - **Denial triggers (closing doors / breaking bridges)** reinforce positively **only when** `humans_safely_ahead >= 60%` of alive humans **and** zombies are delayed or dropped. Triggering early while teammates are stranded behind increments `griefPenalty`, teaching bots **not** to close/break early.
+- Standard real-player trust is 1; RPG level 15+ defaults to 2, configurable up
+  to 2.5. `reze_bot_trust` explicitly sets/reinstates trust. Unsafe bridge
+  denial revokes trust for the connection; automatic level/round updates cannot
+  restore it. This is not an identity-based ban: disconnect clears slot trust.
+- Grenade observations require an actual affected zombie and subsequent
+  thrower survival. Defense observations require dealt damage and survival.
+  Pending outcomes never survive a life/team/stage change.
+- Bridge reinforcement requires safe route topology, at least 60% of humans
+  ahead, no real human stranded, subsequent teammate survival and a pursuing
+  zombie delayed/killed. Unknown topology earns no reward. This conservative
+  heuristic is not proof of causation or immunity to coordinated poisoning.
+- Grief/hazard weights penalize local tactics; navigation still validates
+  learned segments independently rather than trusting their scores blindly.
 
 ---
 
@@ -247,6 +328,7 @@ Evaluated at `1 Hz` during `ACTIVE` gameplay (`bots.round_skip.enabled: true`):
   },
   "learning": {
     "enabled": true,
+    "influence_nav": true,
     "max_nodes_per_map": 2500,
     "max_edges_per_map": 8000,
     "session_decay": 0.985,
@@ -261,12 +343,14 @@ Evaluated at `1 Hz` during `ACTIVE` gameplay (`bots.round_skip.enabled: true`):
 }
 ```
 
-Planned console/admin commands:
+Console/admin commands:
 - `reze_bot_target_total <n>` — set `real_players + bots` target (`15` default).
 - `reze_bot_quota <n>` — fixed bot count override (`-1` = use `target_total` auto-fill).
 - `reze_bot_add [team] [tier]` / `reze_bot_kick <name|all>` — manual control.
-- `reze_bot_debug <0|1>` — renders live nav-graph nodes, causal button/door links, and active bot intents via private `TE_BEAMPOINTS` (reusing the [`zone_editor.js`](../native/scripts/modules/zone_editor.js) overlay pattern).
-- `reze_bot_trust <player> <weight>` / `reze_bot_graph_reset [map]` — telemetry governance.
+- `reze_bot_debug <real-player-slot|0>` — private nearby-bot path overlay; `0` disables it.
+- `reze_bot_trust <real-player-slot> <0..2.5>` — override/reinstate connection trust.
+- `reze_bot_graph_reset` — clear this map's learned graph, preserving BSP navigation.
+- `reze_bot_learning` — learning counts, dropped evidence, saved checkpoints and last I/O error.
 
 ---
 
@@ -275,7 +359,10 @@ Planned console/admin commands:
 On a brand-new map with **0 recorded rounds**, bots do not sit idle:
 1. `bsp_parser.cpp` + `bot_world.cpp` immediately expose spawns, progression triggers, doors, breakables, vehicles, and zombie teleports.
 2. Bots combine **BSP objective targeting + pack cohesion + frontier exploration** while C++ reactive steering handles walls, steps, ladders, and vents.
-3. Within 1–3 rounds of real play, `bot_telemetry.cpp` populates the local `.rzn` graph with jumps, holds, grenades, and tricky vehicles automatically.
+3. After repeated surviving real-player traversal across at least two rounds,
+   `bot_telemetry.cpp` can supplement the graph with feasible movement and
+   tactical hints; learning does not guarantee an escape within a fixed number
+   of rounds and does not synthesize vehicle portals.
 4. Server owners can optionally override/pin custom hints in `configs/reze/maps/<map>.json`.
 
 | Edge Case | Mitigation |
@@ -297,7 +384,8 @@ On a brand-new map with **0 recorded rounds**, bots do not sit idle:
 - **C++ Bot Motor + Steering + World Poll (`15` bots)**: `< 0.4 ms/frame` average, `< 0.8 ms` peak.
 - **QuickJS Staggered Planner (`15` bots)**: `< 0.15 ms` per `10 Hz` tick (`~3–5` bots evaluated per tick).
 - **Telemetry Capture**: `< 10 µs/frame` (in-memory ring buffer only; async disk flush off the main thread).
-- **Memory Footprint**: `< 4 MB` RAM per loaded map graph; `~100–250 KB` on disk per map.
+- **Memory Footprint target**: `< 4 MB` RAM per loaded map graph; implemented
+  serialized cap is about **322 KB/map**, with additional bounded per-slot rings.
 
 ### Phased Rollout & Verification Plan
 

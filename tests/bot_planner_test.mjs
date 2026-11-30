@@ -1,0 +1,216 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+
+const source = fs.readFileSync(new URL("../native/scripts/addons/bots.js", import.meta.url), "utf8");
+const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+const vec = {
+  distance, add: (a, b) => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }),
+  sub: (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }),
+  scale: (a, k) => ({ x: a.x * k, y: a.y * k, z: a.z * k }),
+  dot: (a, b) => a.x * b.x + a.y * b.y + a.z * b.z,
+  length2D: (a) => Math.hypot(a.x, a.y),
+  normalize: (a) => { const d = Math.hypot(a.x, a.y, a.z) || 1; return vec.scale(a, 1 / d); },
+};
+
+function player(id, team = 2, bot = true) {
+  return { id, team, bot, hltv: false, alive: true, connected: true, name: `P${id}`,
+    origin: { x: 0, y: 0, z: 36 }, velocity: { x: 0, y: 0, z: 0 },
+    viewOfs: { x: 0, y: 0, z: 17 }, viewAngles: { x: 0, y: 0, z: 0 },
+    flags: 512, health: 100, maxHealth: 100, activeWeaponId: 22, ammo: new Map(), inventory: new Set(),
+    getBpAmmo(id) { return this.ammo.get(id) || 0; },
+    hasItem(name) { return this.inventory.has(name); }, centerText() {},
+  };
+}
+
+async function fixture() {
+  const handlers = new Map(), native = new Map(), commands = new Map(), serverCommands = new Map();
+  const settings = new Map(), reloads = [], outcomes = [], purchases = [], casts = [], errors = [];
+  const players = [player(1)], managed = [1], store = new Map();
+  let now = 0, state = 3, visible = true, held = null, lasers = [];
+  const State = { WAITING: 0, WARMUP: 1, COUNTDOWN: 2, ACTIVE: 3, ROUND_END: 4 };
+  const byId = (id) => players.find((p) => p.id === id) || null;
+  const on = (map) => (name, fn) => { if (!map.has(name)) map.set(name, []); map.get(name).push(fn); };
+  const emit = (map, name, value) => { for (const cb of map.get(name) || []) cb(value); };
+  const motor = { activeWeaponId: 22, aimingOnTarget: true, firing: false, stuckTime: 0, groundEntity: 0 };
+  const reze = {
+    vec, CsTeam: { CT: 2, Terrorist: 1, Spectator: 3, Unassigned: 0 },
+    on: on(native), registerCommand: (name, cb) => serverCommands.set(name, cb),
+    players: { byId, all: () => players, alive: () => players.filter((p) => p.alive) },
+    state: { get: (k) => store.get(k), set: (k, v) => store.set(k, v), del: (k) => store.delete(k) },
+    bsp: { getMapData: () => ({ valid: false }) },
+    entities: { traceLine: (_a, b, _id) => ({ fraction: visible ? 1 : 0.2, startSolid: false, allSolid: false, hitEnt: 0, endPos: b }),
+      byId: () => null },
+    lasers: { list: () => lasers }, hud: { chat() {} }, fx: { beamPointsTo() {} },
+    server: { get gameTime() { return now; }, maxPlayers: 32,
+      getCvarString: () => "", print() {}, log() {}, error: (x) => errors.push(x), precacheModel: () => 1 },
+    bots: { list: () => managed.slice(), create: () => 0, kick(id) {
+      managed.splice(managed.indexOf(id), 1); return true;
+    }, setProfile: () => true, getState: () => motor,
+    setCommand: (id, cmd) => commands.set(id, cmd),
+    configureLearning() {}, setLearningContext() {}, beginLearningRound() {}, invalidatePlayerLearning() {},
+    setPlayerTrust() {}, resetMapGraph() {}, getLearningStats: () => ({}),
+    recordOutcome: (...args) => outcomes.push(args), getTacticalHint: () => null,
+    getProgressionTargets: () => [], pickRoamTarget: (from) => ({ ...from, x: from.x + 256 }),
+    getWorldSnapshot: () => ({ valid: true, buttons: [], breakables: [], doors: [], teleports: [], vehicles: [] }),
+    planPath: (_from, to) => ({ valid: true, partial: false, totalCost: 256,
+      waypoints: [to], waypointKinds: ["walk"], subGoals: [] }),
+    },
+  };
+  const core = { State, Team: { HUMAN: 2, ZOMBIE: 1 }, WinReason: { DRAW: 0 },
+    on: on(handlers), getState: () => state, getTeam: (id) => byId(id)?.team,
+    isHuman: (id) => byId(id)?.team === 2, isZombie: (id) => byId(id)?.team === 1,
+    isFirstZombieFrozen: () => false, isPendingRespawn: () => false, isCountdownHold: () => false,
+    endRound: () => { state = 4; },
+  };
+  const item = { enabled: true, adminOnly: false, adminFlags: 0, cost: 10, limitPerRound: 2, limitGlobalRound: 0 };
+  const imports = {
+    reze,
+    "../core/config.js": { get: (path, fallback) => settings.has(path) ? settings.get(path) : fallback,
+      getDomain: () => ({}), onReload: (cb) => reloads.push(cb) },
+    "../core/engine.js": core,
+    "../modules/classes.js": { findClass: () => null, setNextClass() {} },
+    "../modules/director.js": { getStage: () => 1, getBossState: () => null, getDefendState: () => null, getAfkTime: () => 0 },
+    "../modules/mapprofile.js": { ensureProfile: () => ({ stages: [] }) },
+    "./weapons.js": { setBotLoadoutProvider() {} },
+    "./bosses.js": { getActiveBosses: () => [] },
+    "./boss_abilities.js": { getBossAbilityState: () => null },
+    "../modules/shop.js": { findItem: () => item, getPlayerPurchases: () => 0,
+      buyItem: (...args) => { purchases.push(args); return true; } },
+    "../modules/economy.js": { getCredits: () => 100, getLevel: () => 1 },
+    "./materia.js": { getPlayerMateria: () => held, getActiveMateriaInstances: () => [],
+      castPlayerMateria: (id) => { casts.push(id); return { ok: true }; } },
+  };
+  const math = Object.create(Math); math.random = () => 0.5;
+  const context = vm.createContext({ Math: math, console });
+  const module = new vm.SourceTextModule(source, { context });
+  await module.link((specifier) => {
+    const mock = imports[specifier];
+    assert.ok(mock, `unexpected import ${specifier}`);
+    return new vm.SyntheticModule(Object.keys(mock), function () {
+      for (const [name, value] of Object.entries(mock)) this.setExport(name, value);
+    }, { context });
+  });
+  await module.evaluate();
+  module.namespace.initBots();
+  const tick = (time) => { now = time; emit(handlers, "tick_10hz", { gameTime: time }); return commands.get(1); };
+  return { reze, core, players, motor, commands, outcomes, purchases, casts, errors, settings, managed, item,
+    module: module.namespace, tick,
+    native: (name, ev) => emit(native, name, ev),
+    emit: (name, ev) => emit(handlers, name, ev),
+    reload: () => reloads.forEach((cb) => cb()),
+    second(time) { now = time; emit(handlers, "tick_1hz", { gameTime: time }); },
+    sight(value) { visible = value; }, held(value) { held = value; }, lasers(value) { lasers = value; },
+  };
+}
+
+{
+  const f = await fixture();
+  f.players[0].team = 1;
+  const human = player(2, 2); human.origin.x = 400; f.players.push(human);
+  f.reze.bots.planPath = () => ({ valid: true, partial: false, totalCost: 400,
+    waypoints: [{ x: 50, y: 0, z: 84 }, human.origin], waypointKinds: ["jump", "walk"], subGoals: [] });
+  const command = f.tick(1);
+  assert.equal(command.moveGoal.x, 50, "close jump landing is not skipped before reaching its height");
+  assert.equal(command.jump, true, "incoming movement metadata reaches the motor");
+}
+{
+  const f = await fixture();
+  const enemy = player(2, 1); enemy.origin.x = 300; f.players.push(enemy);
+  f.reze.bots.getWorldSnapshot = () => ({ valid: true, buttons: [], breakables: [], doors: [], teleports: [],
+    vehicles: [{ valid: true, isEscapeVehicle: true, reachedDestination: false, hasDeparted: false,
+      boardPoint: { x: 500, y: 0, z: 36 }, entId: 40, activators: [],
+      safeDeckWorldMin: { x: 450, y: -100, z: 0 }, safeDeckWorldMax: { x: 550, y: 100, z: 80 } }] });
+  f.reze.bots.planPath = () => ({ valid: false, partial: false, waypoints: [], subGoals: [] });
+  const command = f.tick(1);
+  assert.equal(command.hasMoveGoal, false, "combat boarding does not invent a route across an unreachable gap");
+  assert.equal(command.fire, true, "missing route still permits visible self-defense");
+}
+{
+  const f = await fixture();
+  const enemy = player(2, 1); enemy.origin.x = 300; f.players.push(enemy);
+  f.sight(false);
+  assert.equal(f.tick(1).fire, false, "no shooting through walls");
+  f.sight(true);
+  assert.equal(f.tick(2).fire, true, "visible threat is engaged");
+  f.native("player_blind", { player: f.players[0], untilTime: 5, alpha: 255 });
+  assert.equal(f.tick(3).fire, false, "flash blindness suppresses fire");
+  f.emit("round_end", {});
+  assert.equal(f.commands.get(1).hasMoveGoal, false, "round end clears commands immediately");
+  f.settings.set("bots.enabled", false); f.reload();
+  assert.equal(f.managed.length, 0, "disabling native bots removes managed population");
+}
+{
+  const f = await fixture();
+  f.players[0].team = 1;
+  const human = player(2, 2); human.origin.x = 400; f.players.push(human);
+  f.tick(1);
+  f.sight(false); human.origin.x = 900;
+  const command = f.tick(2);
+  assert.equal(command.targetEnt, 0, "remembered enemies are not live entity targets");
+  assert.equal(command.moveGoal.x, 400, "pursuit uses last-seen location, not hidden movement");
+  assert.equal(command.fire, false);
+}
+{
+  const f = await fixture();
+  const enemy = player(2, 1); enemy.origin.x = 300; f.players.push(enemy);
+  f.players[0].inventory.add("weapon_flashbang"); f.players[0].ammo.set(25, 1);
+  let command = f.tick(1);
+  assert.equal(command.weaponPref, "grenade");
+  f.motor.activeWeaponId = 25;
+  command = f.tick(1.3);
+  assert.equal(command.fire, true, "pin is held while aligning");
+  f.motor.firing = true;
+  f.tick(1.6);
+  command = f.tick(1.9);
+  assert.equal(command.fire, false, "throw releases attack rather than holding indefinitely");
+  assert.equal(command.weaponPref, "grenade", "weapon remains selected until actual throw");
+  f.native("grenade_throw", { player: f.players[0], grenadeEnt: 99 });
+  assert.equal(f.tick(2.2).weaponPref, "primary", "actual throw returns to combat");
+}
+{
+  const f = await fixture();
+  f.players[0].origin = { x: 1300, y: 60, z: 36 };
+  f.lasers([{ id: 1, curA: { x: -1600, y: 0, z: 8 }, curB: { x: 1600, y: 0, z: 8 },
+    velocity: { x: 0, y: 200, z: 0 }, elapsedSec: 1, telegraphSec: 0, active: true }]);
+  assert.equal(f.tick(1).jump, true, "predicts beam collision near an endpoint far from midpoint");
+}
+{
+  const f = await fixture();
+  for (const id of [2, 3]) { const z = player(id, 1); z.origin.x = 250 + id; f.players.push(z); }
+  f.tick(1); f.module.getBotMeta(1).nextBuyAt = 0;
+  f.item.limitGlobalRound = 1; f.settings.set("bots.shop.allow_global_limit_items", false); f.reload();
+  f.tick(2);
+  assert.equal(f.purchases.length, 0, "global-limit opt-out is respected");
+  f.item.limitGlobalRound = 0; f.module.getBotMeta(1).nextBuyAt = 0;
+  f.tick(3);
+  assert.equal(f.purchases.length, 1);
+  assert.equal(f.purchases[0].length, 2, "normal purchase path, no free/admin bypass");
+  f.held({ materiaType: "heal", radius: 260 }); f.players[0].health = 40;
+  f.tick(5); assert.equal(f.casts.length, 1, "healing Materia used when needed");
+  f.players[0].health = 100;
+  f.tick(7); assert.equal(f.casts.length, 1, "healthy allies do not waste charges");
+}
+{
+  const f = await fixture();
+  const real = player(2, 2, false); f.players.push(real);
+  f.native("grenade_throw", { player: real, grenadeEnt: 88 });
+  f.emit("grenade_effect", { ownerId: 2, grenadeEnt: 88, affectedCount: 0 });
+  f.second(8); assert.equal(f.outcomes.length, 0, "missed throws cannot teach grenade spots");
+  f.native("grenade_throw", { player: real, grenadeEnt: 89 });
+  f.emit("grenade_effect", { ownerId: 2, grenadeEnt: 89, affectedCount: 2 });
+  f.second(10); assert.equal(f.outcomes.length, 0, "successful throw still requires survival");
+  f.second(15); assert.equal(f.outcomes.length, 1);
+  assert.equal(f.outcomes[0][1], "grenade");
+}
+{
+  const f = await fixture();
+  const position = { x: 300, y: 0, z: 36 };
+  f.reze.bots.getProgressionTargets = () => [{ kind: "button", bspIndex: 5, entId: 64, position, label: "gate" }];
+  f.reze.bots.getWorldSnapshot = () => ({ valid: true, doors: [], vehicles: [], teleports: [], breakables: [],
+    buttons: [{ bspIndex: 5, entId: 64, method: "shoot", isUsable: true, onCooldown: false }] });
+  const command = f.tick(1);
+  assert.equal(command.fire, true, "damage-activated buttons are shot, not repeatedly used");
+  assert.equal(command.targetEnt, 64);
+}
+console.log("PASS: perception, round lifecycle, grenade release, laser prediction, economy, Materia and outcome learning");

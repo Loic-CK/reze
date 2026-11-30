@@ -816,6 +816,7 @@ float GetBhopMaxSpeed();
 void SetNoJumpSlowdown(bool enabled);
 bool IsNoJumpSlowdown();
 void SetDoubleJumpPolicy(bool enabled, float boostZ = 275.0f, uint32_t allowedPlayerMask = 0xFFFFFFFFu, int maxAirJumps = 1);
+int GetPlayerAirJumpsUsed(int id);
 
 /// Non-Blocking Loopback UDP Telemetry (-> scripts/fastdl.py Live 2D Web Radar)
 void ConfigureTelemetry(bool enabled, const char* host, uint16_t port);
@@ -940,6 +941,60 @@ void Tick(double gameTime);
 // pumped every server frame from `plugin.cpp` MM_StartFrame)
 // ============================================================================
 
+namespace bot_telemetry {
+
+struct Config {
+    bool enabled = true;
+    bool influenceNav = true;
+    int maxNodes = 2500;
+    int maxEdges = 8000;
+    float sessionDecay = 0.985f;
+};
+
+enum class Outcome { Defend, Grenade, Denial, Hazard };
+
+struct TacticalHint {
+    bool valid = false;
+    Vec3 position{};
+    Vec3 aim{};
+    float defendWeight = 0.0f;
+    float grenadeWeight = 0.0f;
+    float denialWeight = 0.0f;
+    float griefPenalty = 0.0f;
+};
+
+struct Stats {
+    bool enabled = false;
+    bool loaded = false;
+    int nodes = 0;
+    int edges = 0;
+    int pending = 0;
+    uint64_t accepted = 0;
+    uint64_t rejected = 0;
+    uint64_t capacityDrops = 0;
+    uint64_t saved = 0;
+    std::string lastError;
+};
+
+bool Configure(const Config& config);
+void OnMapStart();
+void OnMapEnd();
+void Shutdown();
+void SetContext(int stage, bool active);
+void BeginRound();
+bool SetPlayerTrust(int playerId, float weight, bool rehabilitate = false);
+void InvalidatePlayer(int playerId);
+void ForgetPlayer(int playerId);
+// Called after movement, never from a worker. Eligibility is checked natively.
+void Capture(int playerId, double gameTime);
+void RecordOutcome(int playerId, Outcome kind, const Vec3& position, const Vec3& aim, bool success);
+TacticalHint GetTacticalHint(const Vec3& origin, int stage, bool isZombie);
+void Pump(double gameTime);
+void ResetMapGraph();
+Stats GetStats();
+
+} // namespace bot_telemetry
+
 namespace bots {
 
 enum class BotMoveMode : int {
@@ -1010,6 +1065,8 @@ struct BotState {
     bool inWater = false;
     bool crouching = false;
     bool firing = false;
+    bool commandExpired = true;
+    bool targetVisible = false;
     bool aimingOnTarget = false;
     float aimErrorDeg = 180.0f;
 };
@@ -1024,6 +1081,7 @@ bool SetProfile(int playerId, const BotProfileConfig& profile);
 bool SetCommand(int playerId, const BotCommand& cmd);
 bool GetState(int playerId, BotState& outState);
 void OnPlayerDisconnect(int playerId);
+void OnPlayerSpawn(int playerId);
 void OnMapEnd();
 void Tick(double gameTime);
 
@@ -1195,6 +1253,7 @@ struct NavQueryOptions {
     bool preferFlank = false;
     bool allowTeleports = true;
     bool allowVehicles = true;
+    bool allowDoubleJump = true;
     float botDps = 160.0f;
     int maxSubGoalDepth = 3;
     int currentGroundEnt = 0;
@@ -1215,8 +1274,23 @@ struct NavPlanResult {
     bool partial = false;
     float totalCost = 0.0f;
     std::vector<Vec3> waypoints;
+    // Incoming movement for each waypoint (the first is the approach from the query origin).
+    std::vector<NavEdgeKind> waypointKinds;
     std::vector<NavSubGoal> subGoals;
 };
+
+struct LearnedRoute {
+    Vec3 from{}, to{};
+    int stage = 0;
+    bool isZombie = false;
+    NavEdgeKind kind = NavEdgeKind::Walk;
+    float weight = 0.0f;
+    float hazard = 0.0f;
+    int rounds = 0;
+};
+
+// Main-thread, map-local replacement; at most 8000 anonymous evidence records.
+void SetLearnedRoutes(const std::vector<LearnedRoute>& routes);
 
 struct NavProgressionTarget {
     std::string kind; // "button" | "breakable" | "vehicle" | "objective"

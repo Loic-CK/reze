@@ -34,6 +34,9 @@ constexpr double kWeaponSwitchDebounceSec = 0.25;
 constexpr double kCrouchKbHoldSec = 0.45;
 constexpr double kStuckWindowSec = 1.20;
 constexpr double kUnstuckCooldownSec = 2.50;
+constexpr double kCommandTtlSec = 1.50;
+constexpr double kLastVisibleTtlSec = 0.75;
+constexpr double kJumpCooldownSec = 0.85;
 constexpr float kMoveInputMag = 400.0f;
 
 // GoldSrc constants (mirrored without HLSDK headers)
@@ -67,12 +70,19 @@ struct BotSlot {
 
     double accumSec = 0.0;
     double lastTickTime = 0.0;
+    double commandAt = -10.0;
+    Vec3 rideOffset{};
+    bool hasRideOffset = false;
 
     Vec3 curAngles{};
     Vec3 angleVel{};
     Vec3 lastTargetDir{1.0f, 0.0f, 0.0f};
     int lastTargetEnt = 0;
     double targetAcquiredAt = 0.0;
+    Vec3 lastVisiblePoint{};
+    double lastVisibleAt = -10.0;
+    bool targetVisible = false;
+    float targetDistance = 0.0f;
 
     Vec3 steerDir{1.0f, 0.0f, 0.0f};
     double nextSteerTime = 0.0;
@@ -86,6 +96,7 @@ struct BotSlot {
 
     double lastWeaponSwitchTime = -10.0;
     double jumpPressUntil = 0.0;
+    double nextJumpAt = 0.0;
     bool doubleJumpPending = false;
     bool doubleJumpReleasedInAir = false;
     double crouchKbUntil = 0.0;
@@ -103,11 +114,18 @@ struct BotSlot {
         state.managed = managed;
         accumSec = static_cast<double>(slotId) * (kBotStepSec / 16.0);
         lastTickTime = now;
+        commandAt = -10.0;
+        cmd = BotCommand{};
+        hasRideOffset = false;
         curAngles = {};
         angleVel = {};
         lastTargetDir = {1.0f, 0.0f, 0.0f};
         lastTargetEnt = 0;
         targetAcquiredAt = now;
+        lastVisiblePoint = {};
+        lastVisibleAt = -10.0;
+        targetVisible = false;
+        targetDistance = 0.0f;
         steerDir = {1.0f, 0.0f, 0.0f};
         nextSteerTime = 0.0;
         bypassSign = (slotId & 1) ? 1 : -1;
@@ -119,6 +137,7 @@ struct BotSlot {
         vaultUntil = 0.0;
         lastWeaponSwitchTime = -10.0;
         jumpPressUntil = 0.0;
+        nextJumpAt = now;
         doubleJumpPending = false;
         doubleJumpReleasedInAir = false;
         crouchKbUntil = 0.0;
@@ -136,9 +155,20 @@ std::array<BotSlot, kMaxPlayers + 1> g_slots{};
 double g_lastGlobalTick = 0.0;
 
 float WrapDeg(float deg) {
-    while (deg > 180.0f) deg -= 360.0f;
-    while (deg < -180.0f) deg += 360.0f;
-    return deg;
+    return std::isfinite(deg) ? std::remainder(deg, 360.0f) : 0.0f;
+}
+
+bool FinitePosition(const Vec3& p) {
+    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
+           std::fabs(p.x) <= 65536.0f && std::fabs(p.y) <= 65536.0f && std::fabs(p.z) <= 65536.0f;
+}
+
+bool ValidProfile(const BotProfileConfig& p) {
+    return std::isfinite(p.maxTurnRateDeg) && std::isfinite(p.aimSmoothness) &&
+           std::isfinite(p.aimNoiseDeg) && p.aimNoiseDeg >= 0.0f && p.aimNoiseDeg <= 45.0f &&
+           std::isfinite(p.reactionSec) && p.reactionSec >= 0.0f && p.reactionSec <= 5.0f &&
+           std::isfinite(p.burstDurationSec) && p.burstDurationSec >= 0.0f && p.burstDurationSec <= 10.0f &&
+           std::isfinite(p.burstPauseSec) && p.burstPauseSec >= 0.0f && p.burstPauseSec <= 10.0f;
 }
 
 Vec3 Normalize2D(const Vec3& v) {
@@ -181,6 +211,15 @@ void StepAimSpring(BotSlot& bot, int id, double now, float dt, const Vec3& eyePo
     Vec3 targetPoint{};
     bool hasAim = false;
     bool isCombatTarget = false;
+    const bool previouslyVisible = bot.targetVisible;
+    bot.targetVisible = false;
+    bot.targetDistance = 0.0f;
+    if (bot.lastTargetEnt != bot.cmd.targetEnt) {
+        bot.lastTargetEnt = bot.cmd.targetEnt;
+        bot.lastVisibleAt = -10.0;
+        bot.lastVisiblePoint = {};
+        bot.targetAcquiredAt = now;
+    }
 
     if (bot.cmd.targetEnt > 0) {
         if (bot.cmd.targetEnt <= kMaxPlayers) {
@@ -200,10 +239,35 @@ void StepAimSpring(BotSlot& bot, int id, double now, float dt, const Vec3& eyePo
         }
     }
 
-    if (!hasAim && bot.cmd.hasAimTarget) {
+    if (!hasAim && bot.cmd.targetEnt <= 0 && bot.cmd.hasAimTarget) {
         targetPoint = bot.cmd.aimTarget;
         hasAim = true;
         isCombatTarget = bot.cmd.fire;
+    }
+
+    if (hasAim && FinitePosition(targetPoint)) {
+        const auto tr = engine::TraceLine(eyePos, targetPoint, id, true);
+        bot.targetVisible = !tr.startSolid && !tr.allSolid &&
+            (tr.fraction >= 0.999f || (bot.cmd.targetEnt > 0 && tr.hitEnt == bot.cmd.targetEnt));
+        if (bot.targetVisible) {
+            if (!previouslyVisible) bot.targetAcquiredAt = now;
+            bot.lastVisiblePoint = targetPoint;
+            bot.lastVisibleAt = now;
+        } else {
+            hasAim = now - bot.lastVisibleAt <= kLastVisibleTtlSec;
+            targetPoint = bot.lastVisiblePoint;
+        }
+    } else {
+        hasAim = false;
+        bot.lastVisibleAt = -10.0;
+    }
+    if (now - bot.lastVisibleAt > kLastVisibleTtlSec) {
+        bot.lastVisiblePoint = {};
+    }
+    Vec3 trueAimAngles = bot.curAngles;
+    if (hasAim) {
+        bot.targetDistance = eyePos.distTo(targetPoint);
+        trueAimAngles = DirToViewAngles(targetPoint - eyePos);
     }
 
     Vec3 desiredAngles = bot.curAngles;
@@ -216,8 +280,7 @@ void StepAimSpring(BotSlot& bot, int id, double now, float dt, const Vec3& eyePo
         desiredAngles = DirToViewAngles(delta);
         const Vec3 dirNorm = delta.normalized();
         const float dirDot = bot.lastTargetDir.dot(dirNorm);
-        if (bot.cmd.targetEnt != bot.lastTargetEnt || dirDot < 0.90f) {
-            bot.lastTargetEnt = bot.cmd.targetEnt;
+        if (dirDot < 0.90f) {
             bot.lastTargetDir = dirNorm;
             if (isCombatTarget) {
                 bot.targetAcquiredAt = now;
@@ -260,9 +323,9 @@ void StepAimSpring(BotSlot& bot, int id, double now, float dt, const Vec3& eyePo
     stepAxis(bot.curAngles.y, bot.angleVel.y, errYaw, -180.0f, 180.0f, true);
     bot.curAngles.z = 0.0f;
 
-    const float remPitch = WrapDeg(desiredAngles.x - bot.curAngles.x);
-    const float remYaw = WrapDeg(desiredAngles.y - bot.curAngles.y);
-    outAimErrorDeg = std::sqrt(remPitch * remPitch + remYaw * remYaw);
+    const float remPitch = WrapDeg(trueAimAngles.x - bot.curAngles.x);
+    const float remYaw = WrapDeg(trueAimAngles.y - bot.curAngles.y);
+    outAimErrorDeg = hasAim ? std::hypot(remPitch, remYaw) : 180.0f;
 }
 
 bool IsSafeFloorAt(int id, const Vec3& origin, float floorZ, const Vec3& dir, float dist) {
@@ -344,7 +407,7 @@ void EvaluateWhiskerSteering(BotSlot& bot, int id, double now, const Vec3& origi
             {96.0f, true, true},   // tall double-jump ledge 65-78u
         };
         for (const auto& tier : kVaultTiers) {
-            if (tier.requiresDoubleJump && !bot.profile.allowDoubleJump) continue;
+            if (tier.requiresDoubleJump && !(bot.profile.allowDoubleJump && bot.cmd.doubleJump)) continue;
             const Vec3 vaultStart{origin.x, origin.y, floorZ + tier.zOff};
             const auto upTr = engine::TraceHull(crouchStart, vaultStart, 3 /* head_hull */, id, true);
             if (upTr.startSolid || upTr.allSolid || upTr.fraction < 0.95f) {
@@ -417,14 +480,10 @@ void EvaluateWhiskerSteering(BotSlot& bot, int id, double now, const Vec3& origi
         }
     }
 
-    bot.steerDir = Rotate2D(raw, kOffsetsDeg[bestIdx]);
+    bot.steerDir = safeFloor[bestIdx] ? Rotate2D(raw, kOffsetsDeg[bestIdx]) : Vec3{};
 }
 
-void ManageWeaponSelection(BotSlot& bot, int id, double now, int activeWeaponId, int activeWeaponEnt) {
-    if (now - bot.lastWeaponSwitchTime < kWeaponSwitchDebounceSec) {
-        return;
-    }
-
+bool ManageWeaponSelection(BotSlot& bot, int id, double now, int activeWeaponId) {
     std::string desiredClass;
     switch (bot.cmd.weaponPref) {
         case BotWeaponPref::Knife:
@@ -462,32 +521,44 @@ void ManageWeaponSelection(BotSlot& bot, int id, double now, int activeWeaponId,
     }
 
     if (desiredClass.empty()) {
-        return;
+        return false;
     }
 
     const int desiredId = engine::GetWeaponIdByName(desiredClass.c_str());
-    if (desiredId > 0 && desiredId != activeWeaponId) {
+    if (desiredId > 0 && desiredId != activeWeaponId &&
+        now - bot.lastWeaponSwitchTime >= kWeaponSwitchDebounceSec) {
         if (engine::SelectPlayerItem(id, desiredClass.c_str())) {
             bot.lastWeaponSwitchTime = now;
         }
     }
-    (void)activeWeaponEnt;
+    return desiredId > 0 && desiredId == activeWeaponId;
 }
 
 void StepBot(BotSlot& bot, int id, double now, float dt) {
     const uint8_t msec = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(std::lround(dt * 1000.0f)), 1, 100));
 
     if (!engine::IsPlayerConnected(id)) {
-        bot.state.alive = false;
+        bot = BotSlot{};
         return;
     }
 
     const bool alive = engine::IsPlayerAlive(id);
     if (!alive) {
-        bot.state.alive = false;
-        bot.wasAlive = false;
+        bot.resetRuntime(id, now);
         engine::RunPlayerMove(id, bot.curAngles, 0.0f, 0.0f, 0.0f, 0, 0, msec);
         return;
+    }
+
+    if (now < bot.commandAt || now - bot.commandAt > kCommandTtlSec) {
+        bot.cmd = BotCommand{};
+        bot.commandAt = -10.0;
+        bot.jumpPressUntil = 0.0;
+        bot.doubleJumpPending = false;
+        bot.crouchKbUntil = 0.0;
+        bot.lastVisibleAt = -10.0;
+        bot.lastVisiblePoint = {};
+        bot.targetVisible = false;
+        bot.hasRideOffset = false;
     }
 
     const Vec3 origin = engine::GetPlayerOrigin(id);
@@ -530,7 +601,7 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
         bot.vaultUntil = 0.0;
     }
 
-    ManageWeaponSelection(bot, id, now, activeWeaponId, activeWeaponEnt);
+    const bool selectedWeaponReady = ManageWeaponSelection(bot, id, now, activeWeaponId);
 
     // Determine effective locomotion mode
     BotMoveMode activeMode = bot.cmd.mode;
@@ -543,13 +614,18 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
     const bool ridingVehicle = (activeMode == BotMoveMode::RideEntity);
     Vec3 effectiveGoal = bot.cmd.moveGoal;
     bool hasEffectiveGoal = bot.cmd.hasMoveGoal;
-    if (ridingVehicle && !hasEffectiveGoal && bot.cmd.rideEnt > 0 && engine::IsValidEntity(bot.cmd.rideEnt)) {
+    if (ridingVehicle && bot.cmd.rideEnt > 0 && engine::IsValidEntity(bot.cmd.rideEnt)) {
         const Vec3 absMin = engine::GetEntityAbsMin(bot.cmd.rideEnt);
         const Vec3 absMax = engine::GetEntityAbsMax(bot.cmd.rideEnt);
-        if ((absMax - absMin).lengthSq() > 1.0f) {
+        if (bot.hasRideOffset) {
+            effectiveGoal = engine::GetEntityOrigin(bot.cmd.rideEnt) + bot.rideOffset;
+            hasEffectiveGoal = true;
+        } else if ((absMax - absMin).lengthSq() > 1.0f) {
             effectiveGoal = (absMin + absMax) * 0.5f;
             hasEffectiveGoal = true;
         }
+    } else if (ridingVehicle) {
+        hasEffectiveGoal = false;
     }
 
     bool wantsMove =
@@ -655,7 +731,7 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
     float upMove = 0.0f;
     uint16_t buttons = 0;
 
-    if (wantsMove && moveDir.length2D() > 0.05f) {
+    if (wantsMove && (moveDir.length2D() > 0.05f || onLadder || inWater)) {
         const float yawRad = bot.curAngles.y * kDeg2Rad;
         const float fx = std::cos(yawRad);
         const float fy = std::sin(yawRad);
@@ -686,7 +762,7 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
     }
 
     // Crouch rules: explicit command, vent crouch, stuck wiggle, mid-air duck-jump, or zombie knockback counterplay
-    bool crouch = bot.cmd.crouch || bot.autoVentCrouch;
+    bool crouch = bot.cmd.crouch || bot.autoVentCrouch || activeMode == BotMoveMode::CrouchVent;
     if (wantsMove && !ridingVehicle && !onLadder && !inWater && !onGround && hasEffectiveGoal) {
         const float dist2D = Vec3{effectiveGoal.x - origin.x, effectiveGoal.y - origin.y, 0.0f}.length2D();
         if (now < bot.vaultUntil || (effectiveGoal.z - origin.z > 20.0f && dist2D < 140.0f)) {
@@ -717,7 +793,9 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
 
         if (onGround) {
             bot.doubleJumpReleasedInAir = false;
-            if (wantTakeoffJump) {
+            if (now >= bot.jumpPressUntil) bot.doubleJumpPending = false;
+            if (wantTakeoffJump && now >= bot.nextJumpAt) {
+                bot.nextJumpAt = now + kJumpCooldownSec;
                 bot.jumpPressUntil = now + 0.10;
                 const bool highLedge =
                     wantsMove && hasEffectiveGoal &&
@@ -728,10 +806,13 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
                     bot.vaultAirborne = false;
                 }
                 bot.doubleJumpPending =
-                    ((bot.cmd.doubleJump || highLedge || bot.vaultHighBarrier) && bot.profile.allowDoubleJump);
+                    (bot.cmd.doubleJump && bot.profile.allowDoubleJump);
             }
         } else if (bot.doubleJumpPending) {
-            if (!bot.doubleJumpReleasedInAir) {
+            if (!bot.profile.allowDoubleJump || !bot.cmd.doubleJump) {
+                bot.doubleJumpPending = false;
+                bot.jumpPressUntil = 0.0;
+            } else if (!bot.doubleJumpReleasedInAir) {
                 // Must release IN_JUMP for at least one air frame so PM_Jump detects freshPress
                 bot.jumpPressUntil = 0.0;
                 bot.doubleJumpReleasedInAir = true;
@@ -768,13 +849,21 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
     if (!frozen && !wantsReload && (bot.cmd.fire || bot.cmd.altFire)) {
         const bool reactionReady = (now - bot.targetAcquiredAt) >= static_cast<double>(bot.profile.reactionSec);
         const bool isMeleeOrNade = IsKnifeWeapon(activeWeaponId) || IsGrenadeWeapon(activeWeaponId);
-        const float maxFireErr = isMeleeOrNade ? 38.0f : 22.0f;
-        const bool aimReady = !bot.cmd.hasAimTarget && bot.cmd.targetEnt <= 0 ? true : (aimErrorDeg <= maxFireErr);
+        const float maxFireErr = IsKnifeWeapon(activeWeaponId) ? 25.0f :
+            (IsGrenadeWeapon(activeWeaponId) ? 8.0f :
+             std::clamp(std::atan2(14.0f, std::max(1.0f, bot.targetDistance)) * kRad2Deg, 0.8f, 10.0f));
+        const bool hasTarget = bot.cmd.hasAimTarget || bot.cmd.targetEnt > 0;
+        const bool aimReady = hasTarget && bot.targetVisible && aimErrorDeg <= maxFireErr;
+        const int requestedNade = bot.cmd.weaponPref == BotWeaponPref::Grenade
+            ? engine::GetWeaponIdByName(bot.cmd.grenadeClass.c_str()) : 0;
+        const bool weaponReady = bot.cmd.weaponPref != BotWeaponPref::Grenade ||
+            (IsGrenadeWeapon(activeWeaponId) && activeWeaponId == requestedNade);
+        const bool meleeInRange = !IsKnifeWeapon(activeWeaponId) || bot.targetDistance <= 85.0f;
 
-        if (reactionReady && aimReady) {
+        if (reactionReady && aimReady && weaponReady && selectedWeaponReady && meleeInRange) {
             bool burstOn = true;
-            if (!isMeleeOrNade && bot.cmd.hasAimTarget) {
-                const float dist = origin.distTo(bot.cmd.aimTarget);
+            if (!isMeleeOrNade) {
+                const float dist = bot.targetDistance;
                 if (dist > 220.0f && bot.profile.burstPauseSec > 0.01f) {
                     const double period = std::max(0.15, static_cast<double>(bot.profile.burstDurationSec + bot.profile.burstPauseSec));
                     const double phase = std::fmod(std::max(0.0, now - bot.burstCycleStart), period);
@@ -782,8 +871,11 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
                 }
             }
             if (burstOn) {
-                if (bot.cmd.fire) buttons |= kInAttack;
-                if (bot.cmd.altFire) buttons |= kInAttack2;
+                if (IsKnifeWeapon(activeWeaponId) && bot.cmd.altFire) buttons |= kInAttack2;
+                else {
+                    if (bot.cmd.fire) buttons |= kInAttack;
+                    if (bot.cmd.altFire) buttons |= kInAttack2;
+                }
                 firingNow = true;
             }
         }
@@ -806,6 +898,8 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
     bot.state.inWater = inWater;
     bot.state.crouching = crouch;
     bot.state.firing = firingNow;
+    bot.state.commandExpired = bot.commandAt < 0.0;
+    bot.state.targetVisible = bot.targetVisible;
     bot.state.aimingOnTarget = (aimErrorDeg <= 12.0f);
     bot.state.aimErrorDeg = aimErrorDeg;
 }
@@ -813,7 +907,7 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
 } // namespace
 
 int Create(const std::string& name, CsTeam team, const BotProfileConfig& profile, bool respawnIfAllowed) {
-    if (name.empty()) return 0;
+    if (name.empty() || !ValidProfile(profile)) return 0;
     const int id = engine::CreateFakeClient(name.c_str(), team, respawnIfAllowed);
     if (id < 1 || id > kMaxPlayers) {
         return 0;
@@ -870,14 +964,42 @@ int CountManaged() {
 }
 
 bool SetProfile(int playerId, const BotProfileConfig& profile) {
-    if (!IsManaged(playerId)) return false;
+    if (!IsManaged(playerId) || !ValidProfile(profile)) return false;
     g_slots[playerId].profile = profile;
     return true;
 }
 
 bool SetCommand(int playerId, const BotCommand& cmd) {
     if (!IsManaged(playerId)) return false;
-    g_slots[playerId].cmd = cmd;
+    BotSlot& bot = g_slots[playerId];
+    const double now = engine::GetGameTime();
+    const bool valid = std::isfinite(now) && FinitePosition(cmd.moveGoal) && FinitePosition(cmd.aimTarget) &&
+        static_cast<int>(cmd.mode) >= 0 && static_cast<int>(cmd.mode) <= static_cast<int>(BotMoveMode::RideEntity) &&
+        static_cast<int>(cmd.weaponPref) >= 0 && static_cast<int>(cmd.weaponPref) <= static_cast<int>(BotWeaponPref::Grenade) &&
+        cmd.targetEnt >= 0 && cmd.targetEnt <= 8192 && cmd.rideEnt >= 0 && cmd.rideEnt <= 8192 &&
+        cmd.grenadeClass.size() <= 32 &&
+        (cmd.weaponPref != BotWeaponPref::Grenade ||
+         cmd.grenadeClass == "weapon_hegrenade" || cmd.grenadeClass == "weapon_flashbang" ||
+         cmd.grenadeClass == "weapon_smokegrenade");
+    if (!valid || !engine::IsPlayerConnected(playerId) || !engine::IsPlayerAlive(playerId)) {
+        bot.resetRuntime(playerId, std::isfinite(now) ? now : 0.0);
+        return false;
+    }
+    if (!bot.wasAlive) {
+        bot.resetRuntime(playerId, now);
+        bot.curAngles = engine::GetPlayerViewAngles(playerId);
+        bot.wasAlive = true;
+        bot.stuckAnchor = engine::GetPlayerOrigin(playerId);
+    }
+    if (cmd.mode != bot.cmd.mode || cmd.moveGoal.distTo(bot.cmd.moveGoal) > 64.0f) {
+        bot.nextSteerTime = 0.0;
+    }
+    if ((!bot.cmd.fire && !bot.cmd.altFire) && (cmd.fire || cmd.altFire)) bot.targetAcquiredAt = now;
+    bot.cmd = cmd;
+    bot.commandAt = now;
+    bot.hasRideOffset = cmd.mode == BotMoveMode::RideEntity && cmd.hasMoveGoal &&
+        cmd.rideEnt > 0 && engine::IsValidEntity(cmd.rideEnt);
+    if (bot.hasRideOffset) bot.rideOffset = cmd.moveGoal - engine::GetEntityOrigin(cmd.rideEnt);
     return true;
 }
 
@@ -890,21 +1012,31 @@ bool GetState(int playerId, BotState& outState) {
 
 void OnPlayerDisconnect(int playerId) {
     if (playerId >= 1 && playerId <= kMaxPlayers) {
-        g_slots[playerId].managed = false;
-        g_slots[playerId].state = BotState{};
+        g_slots[playerId] = BotSlot{};
+    }
+}
+
+void OnPlayerSpawn(int playerId) {
+    if (IsManaged(playerId)) {
+        g_slots[playerId].resetRuntime(playerId, engine::GetGameTime());
     }
 }
 
 void OnMapEnd() {
     for (int id = 1; id <= kMaxPlayers; ++id) {
-        g_slots[id].managed = false;
-        g_slots[id].state = BotState{};
+        g_slots[id] = BotSlot{};
     }
     g_lastGlobalTick = 0.0;
 }
 
 void Tick(double gameTime) {
+    if (!std::isfinite(gameTime)) return;
     if (g_lastGlobalTick <= 0.0 || gameTime < g_lastGlobalTick) {
+        if (gameTime < g_lastGlobalTick) {
+            for (int id = 1; id <= kMaxPlayers; ++id) {
+                if (g_slots[id].managed) g_slots[id].resetRuntime(id, gameTime);
+            }
+        }
         g_lastGlobalTick = gameTime;
         return;
     }

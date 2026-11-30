@@ -358,6 +358,7 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
     reze::internal::OnBridgeMapStart();
     reze::bot_world::OnMapStart();
     reze::bot_nav::BuildFromMap();
+    reze::bot_telemetry::OnMapStart();
 
     g_LastTick10Hz = gpGlobals ? static_cast<double>(gpGlobals->time) : 0.0;
     g_Tick10HzCounter = 0;
@@ -372,6 +373,7 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
 
 void MM_ServerDeactivate() {
     reze::events::OnMapEnd();
+    reze::bot_telemetry::OnMapEnd();
     reze::bots::OnMapEnd();
     reze::bot_nav::Clear();
     reze::bot_world::OnMapEnd();
@@ -417,6 +419,7 @@ void MM_StartFrame() {
         g_LastTick10Hz = now;
         reze::internal::OnBridgeTick10Hz(now);
         reze::bot_world::Poll(now);
+        reze::bot_telemetry::Pump(now);
         reze::events::OnFrameTick10Hz(now);
 
         ++g_Tick10HzCounter;
@@ -477,9 +480,16 @@ void MM_ClientDisconnect(edict_t* pEntity) {
 void MM_ClientDisconnect_Post(edict_t* pEntity) {
     const int id = GetEdictIndexSafe(pEntity);
     if (id >= 1 && id <= reze::kMaxPlayers) {
+        reze::bot_telemetry::ForgetPlayer(id);
         reze::bots::OnPlayerDisconnect(id);
         reze::internal::OnBridgePlayerDisconnect(id);
     }
+    RETURN_META(MRES_IGNORED);
+}
+
+void MM_CmdEnd_Post(const edict_t* pEntity) {
+    const int id = GetEdictIndexSafe(pEntity);
+    if (gpGlobals) reze::bot_telemetry::Capture(id, static_cast<double>(gpGlobals->time));
     RETURN_META(MRES_IGNORED);
 }
 
@@ -700,7 +710,7 @@ DLL_FUNCTIONS g_DllFuncTablePost = {
     nullptr,                // pfnRegisterEncoders
     nullptr,                // pfnGetWeaponData
     nullptr,                // pfnCmdStart
-    nullptr,                // pfnCmdEnd
+    MM_CmdEnd_Post,          // pfnCmdEnd (post-movement real-player learning)
     nullptr,                // pfnConnectionlessPacket
     nullptr,                // pfnGetHullBounds
     nullptr,                // pfnCreateInstancedBaselines
@@ -998,6 +1008,7 @@ int Meta_Detach(PLUG_LOADTIME now, PL_UNLOAD_REASON reason) {
 
     reze::vm::Shutdown();
     g_VmBooted = false;
+    reze::bot_telemetry::Shutdown();
     reze::bots::OnMapEnd();
     reze::bot_nav::Clear();
     reze::bot_world::OnMapEnd();

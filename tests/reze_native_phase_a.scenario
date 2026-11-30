@@ -1,12 +1,15 @@
 # ReZE Native (Phase A) Live Verification Scenario
-# Boots ze_jurassicpark4 on an isolated port with the PRODUCTION metamod plugins.ini
-# (reze_mm_i386.so + amxmodx_mm + YaPB — parallel AMXX mode). ReZE Native boots the
+# Boots ze_jurassicpark4 on an isolated port with an explicit test Metamod list.
+# (reze_mm_i386.so + amxmodx_mm — parallel AMXX mode). ReZE Native boots the
 # full standalone stack (reze_native_standalone defaults to 1) while AMX Mod X 1.10
-# + ReAPI + YaPB run alongside for third-party .amxx plugins.
+# + ReAPI run alongside for third-party .amxx plugins.
 
 MAP ze_jurassicpark4
 TIMEOUT 60
 PERFLOG_MAX_MS 1.0
+METAMOD_REPLACE
+LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+LOAD_METAMOD addons/amxmodx/dlls/amxmodx_mm_i386.so
 
 # Allow one-time cold disk precache from coexisting AMXX plugins; gameplay hot paths stay < 1.0ms.
 ALLOW_PERFLOG Function plugin_precache executed
@@ -15,18 +18,14 @@ ALLOW_PERFLOG Function plugin_precache executed
 WAIT_FOR Executing AMX Mod X Configuration File 25
 SLEEP 1
 
-# Verify Metamod-R loaded ReZE Native alongside AMXX and YaPB with zero bad loads
+# Verify ReZE Native alongside AMXX with zero bad loads.
 CMD meta list
 SLEEP 1
 CMD amxx plugins
 SLEEP 1
 
-# Spawn 3 YaPB bots so reze.players and reze.hide run against live connected bots
-CMD yb add
-SLEEP 1
-CMD yb add
-SLEEP 1
-CMD yb add
+# Native fake clients exercise player and hide interfaces.
+CMD reze_bot_quota 3
 WAIT_FOR entered the game 20
 SLEEP 2
 
@@ -58,7 +57,7 @@ CMD quit
 # Metamod isolation & coexistence assertions
 EXPECT ReZE Native[[:space:]]+RUN
 EXPECT AMX Mod X[[:space:]]+RUN
-EXPECT YaPB[[:space:]]+RUN
+EXPECT_NOT YaPB[[:space:]]+RUN
 EXPECT Mapchange to ze_jurassicpark4
 EXPECT_NOT bad load
 

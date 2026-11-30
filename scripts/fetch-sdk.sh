@@ -119,7 +119,8 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
 fi
 
 mkdir -p "$SDK_DIR"
-TMP_ROOT="$(mktemp -d /tmp/reze-fetch-sdk.XXXXXX)"
+TMP_ROOT="$SDK_DIR/.fetch-sdk-$$"
+mkdir "$TMP_ROOT"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 
 fetch_metamod_r() {

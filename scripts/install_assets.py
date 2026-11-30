@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import re
 import secrets
 import shutil
@@ -160,6 +161,10 @@ STOCK_WADS = {
     "xeno.wad",
 }
 STEAMID_RE = re.compile(r"^(STEAM|VALVE)_[0-5]:[01]:[0-9]+$")
+STEAMCMD_CDNS = {
+    "linux": "https://steamcdn-a.akamaihd.net/client",
+    "steamrt64": "https://client-update.steamstatic.com",
+}
 
 
 def log(msg: str) -> None:
@@ -359,6 +364,69 @@ def ensure_executable(path: str) -> None:
         os.chmod(path, st.st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
+def parse_steamcmd_manifest(text: str, channel: str = "linux") -> list[dict[str, str]]:
+    """Read only the known Linux SteamCMD packages from Valve's HTTPS manifest."""
+    if channel not in STEAMCMD_CDNS:
+        raise ValueError(f"Unsupported SteamCMD channel: {channel}")
+    packages = []
+    names = ("steamcmd_public_all", f"steamcmd_bins_{channel}",
+             f"steamcmd_siteserverui_{channel}", f"steamcmd_{channel}")
+    for package in names:
+        blocks = re.findall(rf'"{package}"\s*\{{([^{{}}]*)\}}', text)
+        if len(blocks) != 1:
+            raise ValueError(f"SteamCMD manifest missing or duplicating {package}")
+        fields = dict(re.findall(r'"([^"]+)"\s*"([^"]*)"', blocks[0]))
+        filename, digest = fields.get("file", ""), fields.get("sha2", "")
+        if not re.fullmatch(rf"{package}\.zip\.[0-9a-f]{{40}}", filename):
+            raise ValueError(f"Unsafe SteamCMD package filename: {filename!r}")
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError(f"Missing SHA-256 for SteamCMD package {package}")
+        packages.append({"filename": filename, "sha256": digest})
+    return packages
+
+
+def cmd_install_steamcmd(args: argparse.Namespace) -> int:
+    """Repair the obsolete 2017 bootstrapper using only Valve's HTTPS packages."""
+    steamcmd_dir = os.path.abspath(args.steamcmd_dir)
+    cache_dir = os.path.abspath(args.cache_dir)
+    os.makedirs(steamcmd_dir, exist_ok=True)
+    os.makedirs(cache_dir, exist_ok=True)
+    channel = "steamrt64" if platform.machine() == "x86_64" else "linux"
+    cdn = STEAMCMD_CDNS[channel]
+    binary_dir = "linux64" if channel == "steamrt64" else "linux32"
+    req = urllib.request.Request(f"{cdn}/steam_cmd_{channel}",
+                                 headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=45) as response:
+        manifest = response.read(256 * 1024).decode("utf-8")
+    packages = parse_steamcmd_manifest(manifest, channel)
+    with tempfile.TemporaryDirectory(prefix="steamcmd-", dir=cache_dir) as stage:
+        for package in packages:
+            archive = os.path.join(cache_dir, package["filename"])
+            log(f"Downloading official SteamCMD package {package['filename']}...")
+            if not download_file(f"{cdn}/{package['filename']}", archive, package["sha256"]):
+                raise RuntimeError(f"Official SteamCMD package unavailable: {package['filename']}")
+            safe_extract_zip(archive, stage)
+        for required in ("steamcmd.sh", f"{binary_dir}/steamcmd", f"{binary_dir}/steamclient.so"):
+            if not os.path.isfile(os.path.join(stage, required)):
+                raise RuntimeError(f"Official SteamCMD packages are missing {required}")
+        for root, _, files in os.walk(stage):
+            for name in files:
+                source = os.path.join(root, name)
+                target = ensure_safe_child(steamcmd_dir, os.path.relpath(source, stage))
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                if os.path.isfile(target):
+                    os.chmod(target, os.stat(target).st_mode | stat.S_IWUSR)
+                shutil.copy2(source, target)
+    ensure_executable(os.path.join(steamcmd_dir, "steamcmd.sh"))
+    ensure_executable(os.path.join(steamcmd_dir, binary_dir, "steamcmd"))
+    package_dir = os.path.join(steamcmd_dir, "package")
+    os.makedirs(package_dir, exist_ok=True)
+    with open(os.path.join(package_dir, f"steam_cmd_{channel}.installed"), "w", encoding="utf-8") as fh:
+        fh.write(manifest)
+    log("Repaired SteamCMD from Valve's HTTPS CDN with manifest SHA-256 verification.")
+    return 0
+
+
 def patch_yapb_cfg(cfg_path: str) -> None:
     """Keep fresh YaPB idle on boot so ReZE native bots or manual yb add control population."""
     if not os.path.isfile(cfg_path):
@@ -432,22 +500,21 @@ def cmd_install_stack(args: argparse.Namespace) -> int:
 
     safe_extract_zip(meta_zip, cstrike_dir, skip_fn=skip_meta)
 
-    # 4. YaPB
-    yapb_info = STACK_ARTIFACTS["yapb"]
-    yapb_txz = os.path.join(cache_dir, yapb_info["filename"])
-    log(f"Installing YaPB {yapb_info['version']}...")
-    download_file(yapb_info["url"], yapb_txz, yapb_info["sha256"])
-    yapb_cfg_path = os.path.join(cstrike_dir, "addons/yapb/conf/yapb.cfg")
-    yapb_cfg_exists = os.path.isfile(yapb_cfg_path)
+    # 4. Optional YaPB; native bots do not depend on this plugin or its graphs.
+    if args.with_yapb:
+        yapb_info = STACK_ARTIFACTS["yapb"]
+        yapb_txz = os.path.join(cache_dir, yapb_info["filename"])
+        log(f"Installing YaPB {yapb_info['version']}...")
+        download_file(yapb_info["url"], yapb_txz, yapb_info["sha256"])
+        yapb_cfg_path = os.path.join(cstrike_dir, "addons/yapb/conf/yapb.cfg")
+        yapb_cfg_exists = os.path.isfile(yapb_cfg_path)
 
-    def skip_yapb(rel: str) -> bool:
-        if rel == "addons/yapb/conf/yapb.cfg" and yapb_cfg_exists and not args.force_configs:
-            return True
-        return False
+        def skip_yapb(rel: str) -> bool:
+            return rel == "addons/yapb/conf/yapb.cfg" and yapb_cfg_exists and not args.force_configs
 
-    safe_extract_tar(yapb_txz, cstrike_dir, skip_fn=skip_yapb)
-    if not yapb_cfg_exists or args.force_configs:
-        patch_yapb_cfg(yapb_cfg_path)
+        safe_extract_tar(yapb_txz, cstrike_dir, skip_fn=skip_yapb)
+        if not yapb_cfg_exists or args.force_configs:
+            patch_yapb_cfg(yapb_cfg_path)
 
     # 5. Optional AMX Mod X + ReAPI
     if not args.no_amxx:
@@ -518,12 +585,12 @@ def extract_rar_archive(extractor: tuple[str, list[str]], archive_path: str, out
         )
 
 
-def assets_already_installed(cstrike_dir: str) -> bool:
+def assets_already_installed(cstrike_dir: str, with_yapb: bool = False) -> bool:
     bsp = os.path.join(cstrike_dir, "maps/ze_jurassicpark4.bsp")
     graph = os.path.join(cstrike_dir, "addons/yapb/data/graph/ze_jurassicpark4.graph")
     if not validate_goldsrc_bsp(bsp):
         return False
-    if not os.path.isfile(graph) or os.path.getsize(graph) == 0:
+    if with_yapb and (not os.path.isfile(graph) or os.path.getsize(graph) == 0):
         return False
     for model_name in REQUIRED_ZOMBIE_MODELS:
         mdl = os.path.join(cstrike_dir, f"models/player/{model_name}/{model_name}.mdl")
@@ -535,12 +602,16 @@ def assets_already_installed(cstrike_dir: str) -> bool:
     return True
 
 
-def install_assets_from_tarball(archive_path: str, cstrike_dir: str) -> None:
+def install_assets_from_tarball(archive_path: str, cstrike_dir: str, with_yapb: bool = False) -> None:
     log(f"Extracting custom assets bundle {os.path.basename(archive_path)}...")
     safe_extract_tar(
         archive_path,
         cstrike_dir,
-        skip_fn=lambda rel: rel.lower().endswith(".ztmp") or os.path.basename(rel).lower() == "thumbs.db",
+        skip_fn=lambda rel: (
+            rel.lower().endswith(".ztmp")
+            or os.path.basename(rel).lower() == "thumbs.db"
+            or (not with_yapb and rel.startswith("addons/yapb/"))
+        ),
     )
 
 
@@ -650,7 +721,17 @@ def cmd_install_assets(args: argparse.Namespace) -> int:
     os.makedirs(cstrike_dir, exist_ok=True)
     os.makedirs(cache_dir, exist_ok=True)
 
+    def ensure_optional_graph() -> None:
+        if not args.with_yapb:
+            return
+        graph_dest = os.path.join(cstrike_dir, "addons/yapb/data/graph/ze_jurassicpark4.graph")
+        if args.force or not os.path.isfile(graph_dest) or os.path.getsize(graph_dest) == 0:
+            log("Downloading optional YaPB graph for ze_jurassicpark4...")
+            if not download_file(JP4_GRAPH_ARTIFACT["url"], graph_dest, JP4_GRAPH_ARTIFACT["sha256"]):
+                raise RuntimeError("Optional YaPB graph download returned HTTP 404")
+
     if not args.force and assets_already_installed(cstrike_dir):
+        ensure_optional_graph()
         log("Custom zombie models, claw viewmodels, and ze_jurassicpark4 already present and valid.")
         return 0
 
@@ -659,8 +740,9 @@ def cmd_install_assets(args: argparse.Namespace) -> int:
         arc = os.path.abspath(args.assets_archive)
         if not os.path.isfile(arc):
             raise RuntimeError(f"Assets archive not found: {arc}")
-        install_assets_from_tarball(arc, cstrike_dir)
+        install_assets_from_tarball(arc, cstrike_dir, args.with_yapb)
         validate_installed_assets(cstrike_dir)
+        ensure_optional_graph()
         log("Installed custom assets from local archive.")
         return 0
 
@@ -671,8 +753,9 @@ def cmd_install_assets(args: argparse.Namespace) -> int:
         bundle_cache = os.path.join(cache_dir, os.path.basename(assets_url) or "reze-assets.tar.gz")
         try:
             if download_file(assets_url, bundle_cache, expected_sha256=assets_sha, retries=2, timeout=30):
-                install_assets_from_tarball(bundle_cache, cstrike_dir)
+                install_assets_from_tarball(bundle_cache, cstrike_dir, args.with_yapb)
                 validate_installed_assets(cstrike_dir)
+                ensure_optional_graph()
                 log("Installed custom assets from ReZE package bundle.")
                 return 0
             log("Pre-packed ReZE assets bundle not published yet (HTTP 404); falling back to upstream mirrors.")
@@ -680,10 +763,7 @@ def cmd_install_assets(args: argparse.Namespace) -> int:
             warn(f"Assets bundle unavailable ({exc}); falling back to upstream mirrors.")
 
     # Tier 3: Upstream public mirrors
-    graph_dest = os.path.join(cstrike_dir, "addons/yapb/data/graph/ze_jurassicpark4.graph")
-    if args.force or not os.path.isfile(graph_dest) or os.path.getsize(graph_dest) == 0:
-        log("Downloading YaPB graph for ze_jurassicpark4...")
-        download_file(JP4_GRAPH_ARTIFACT["url"], graph_dest, JP4_GRAPH_ARTIFACT["sha256"])
+    ensure_optional_graph()
 
     extractor = find_rar_extractor()
     if extractor is None:
@@ -972,12 +1052,13 @@ def cmd_configure_cstrike(args: argparse.Namespace) -> int:
     tpl_name = "plugins-metamod-native.ini" if args.no_amxx else "plugins-metamod-coexistence.ini"
     tpl_path = os.path.join(repo_root, "configs", tpl_name)
     needs_plugins_ini = args.force_configs or not os.path.isfile(plugins_ini)
-    if not needs_plugins_ini:
-        with open(plugins_ini, "r", encoding="utf-8", errors="replace") as fh:
-            if "reze_mm_i386.so" not in fh.read():
-                needs_plugins_ini = True
     if needs_plugins_ini:
         shutil.copy2(tpl_path, plugins_ini)
+        if args.with_yapb:
+            with open(plugins_ini, "a", encoding="utf-8") as fh:
+                fh.write("linux addons/yapb/bin/yapb.so\n")
+    else:
+        log("Preserving existing Metamod plugins.ini (use --force-configs to replace it).")
 
     # 4. server.cfg (preserve user edits unless missing or --force-configs)
     server_cfg = os.path.join(cstrike_dir, "server.cfg")
@@ -1075,17 +1156,23 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="ReZE server stack & asset installer helper")
     sub = p.add_subparsers(dest="command", required=True)
 
-    p_stack = sub.add_parser("install-stack", help="Install ReHLDS, ReGameDLL_CS, Metamod-R, YaPB, optional AMXX")
+    p_steam = sub.add_parser("install-steamcmd", help="Repair SteamCMD using Valve's verified HTTPS packages")
+    p_steam.add_argument("--steamcmd-dir", required=True)
+    p_steam.add_argument("--cache-dir", required=True)
+
+    p_stack = sub.add_parser("install-stack", help="Install ReHLDS, ReGameDLL_CS, Metamod-R, optional YaPB/AMXX")
     p_stack.add_argument("--hlds-dir", required=True)
     p_stack.add_argument("--cache-dir", required=True)
     p_stack.add_argument("--no-amxx", action="store_true")
     p_stack.add_argument("--force-configs", action="store_true")
+    p_stack.add_argument("--with-yapb", action="store_true")
 
     p_assets = sub.add_parser("install-assets", help="Install custom zombie models, claws, and ze_jurassicpark4")
     p_assets.add_argument("--cstrike-dir", required=True)
     p_assets.add_argument("--cache-dir", required=True)
     p_assets.add_argument("--assets-archive", default="")
     p_assets.add_argument("--force", action="store_true")
+    p_assets.add_argument("--with-yapb", action="store_true")
 
     p_pack = sub.add_parser("pack-assets", help="Bundle local custom assets into a portable .tar.gz")
     p_pack.add_argument("--cstrike-dir", required=True)
@@ -1097,6 +1184,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cfg.add_argument("--hlds-dir", required=True)
     p_cfg.add_argument("--no-amxx", action="store_true")
     p_cfg.add_argument("--force-configs", action="store_true")
+    p_cfg.add_argument("--with-yapb", action="store_true")
     p_cfg.add_argument("--admin-steamid", default="")
     p_cfg.add_argument("--public-ip", default="")
     p_cfg.add_argument("--fastdl-port", type=int, default=8080)
@@ -1111,6 +1199,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Iterable[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
+    if args.command == "install-steamcmd":
+        return cmd_install_steamcmd(args)
     if args.command == "install-stack":
         return cmd_install_stack(args)
     if args.command == "install-assets":

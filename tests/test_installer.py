@@ -38,6 +38,54 @@ def make_fake_bsp(size: int = 2048, version: int = 30) -> bytes:
 
 
 class InstallerTest(unittest.TestCase):
+    def test_steamcmd_prefers_available_64bit_client_and_preserves_override(self):
+        with open(INSTALL_SH, encoding="utf-8") as fh:
+            source = fh.read()
+        function = source[source.index("run_steamcmd() {"):source.index("install_steamcmd_and_hlds() {")]
+        with tempfile.TemporaryDirectory() as tmp:
+            wrapper = os.path.join(tmp, "steamcmd.sh")
+            with open(wrapper, "w", encoding="utf-8") as fh:
+                fh.write('#!/bin/bash\nprintf "%s\\n" "${STEAM_PLATFORM:-auto}" "$@"\n')
+            os.chmod(wrapper, 0o755)
+            env = {"PATH": os.environ["PATH"], "STEAMCMD_DIR": tmp}
+            command = ["bash", "-c", function + '\nuname() { echo x86_64; }\nrun_steamcmd +quit']
+            before = subprocess.run(command, env=env, capture_output=True, text=True, check=True)
+            self.assertEqual(before.stdout.splitlines(), ["auto", "+quit"])
+            os.makedirs(os.path.join(tmp, "linux64"))
+            binary = os.path.join(tmp, "linux64/steamcmd")
+            with open(binary, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/bash\n")
+            os.chmod(binary, 0o755)
+            after = subprocess.run(command, env=env, capture_output=True, text=True, check=True)
+            self.assertEqual(after.stdout.splitlines(), ["linux64", "+quit"])
+            override = subprocess.run(command, env={**env, "STEAM_PLATFORM": "linux32"},
+                                      capture_output=True, text=True, check=True)
+            self.assertEqual(override.stdout.splitlines(), ["linux32", "+quit"])
+
+    def test_steamcmd_manifest_accepts_only_expected_checksummed_packages(self):
+        packages = ("steamcmd_public_all", "steamcmd_bins_linux",
+                    "steamcmd_siteserverui_linux", "steamcmd_linux")
+        manifest = '"linux"\n{\n"version" "1792617903"\n'
+        for package in packages:
+            manifest += (
+                f'"{package}" {{ "file" "{package}.zip.{"a" * 40}" '
+                f'"size" "42" "sha2" "{"b" * 64}" }}\n'
+            )
+        manifest += "}\n"
+        entries = ia.parse_steamcmd_manifest(manifest)
+        self.assertEqual(len(entries), 4)
+        self.assertTrue(all(entry["sha256"] == "b" * 64 for entry in entries))
+        modern = manifest.replace("linux", "steamrt64")
+        self.assertEqual(len(ia.parse_steamcmd_manifest(modern, "steamrt64")), 4)
+        for bad in (
+            manifest.replace("steamcmd_bins_linux.zip.", "../steamcmd_bins_linux.zip."),
+            manifest.replace('"sha2"', '"missing_hash"', 1),
+            manifest.replace('"steamcmd_linux" {', '"unexpected" {'),
+        ):
+            with self.subTest(manifest=bad):
+                with self.assertRaises(ValueError):
+                    ia.parse_steamcmd_manifest(bad)
+
     def test_rar_extractor_prefers_libarchive_over_unar(self):
         with mock.patch.object(ia.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"):
             extractor = ia.find_rar_extractor()
@@ -88,6 +136,8 @@ needs_system_deps
             "--from-source",
             "--with-amxx",
             "--no-amxx",
+            "--with-yapb",
+            "--no-yapb",
             "--pack-assets",
             "--publish-assets",
             "--admin-steamid",
@@ -205,6 +255,7 @@ needs_system_deps
                 plugins_ini = fh.read()
             self.assertIn("addons/reze/dlls/reze_mm_i386.so", plugins_ini)
             self.assertIn("addons/amxmodx/dlls/amxmodx_mm_i386.so", plugins_ini)
+            self.assertNotIn("addons/yapb/bin/yapb.so", plugins_ini)
 
             server_cfg = os.path.join(cstrike_dir, "server.cfg")
             mode = stat.S_IMODE(os.stat(server_cfg).st_mode)
@@ -251,6 +302,7 @@ needs_system_deps
             with open(os.path.join(cstrike_dir, "addons/metamod/plugins.ini"), encoding="utf-8") as fh:
                 plugins_native = fh.read()
             self.assertNotIn("amxmodx_mm_i386.so", plugins_native)
+            self.assertNotIn("addons/yapb/bin/yapb.so", plugins_native)
             with open(server_cfg, encoding="utf-8") as fh:
                 reset_cfg = fh.read()
             self.assertNotIn("// operator-custom-marker", reset_cfg)
@@ -324,6 +376,7 @@ needs_system_deps
             self.assertTrue(ia.assets_already_installed(dst_cs))
             self.assertTrue(os.path.isfile(os.path.join(dst_cs, "models/player/reze_zm_fast/reze_zm_fastT.mdl")))
             self.assertTrue(os.path.isfile(os.path.join(dst_cs, "sound/ze_jurassickpark4/die.wav")))
+            self.assertFalse(os.path.exists(os.path.join(dst_cs, "addons/yapb")))
 
             # Idempotent re-run succeeds immediately
             rc = ia.main([
@@ -333,6 +386,62 @@ needs_system_deps
                 "--assets-archive", bundle,
             ])
             self.assertEqual(rc, 0)
+
+    def test_optional_yapb_stack_download_and_existing_config_preservation(self):
+        for with_yapb in (False, True):
+            with self.subTest(with_yapb=with_yapb), tempfile.TemporaryDirectory() as tmp:
+                cfg = os.path.join(tmp, "hlds/cstrike/addons/yapb/conf/yapb.cfg")
+                os.makedirs(os.path.dirname(cfg))
+                with open(cfg, "w", encoding="utf-8") as fh:
+                    fh.write('yb_quota "8"\n')
+                args = ["install-stack", "--hlds-dir", os.path.join(tmp, "hlds"),
+                        "--cache-dir", os.path.join(tmp, "cache"), "--no-amxx"]
+                if with_yapb:
+                    args.append("--with-yapb")
+                with mock.patch.object(ia, "download_file", return_value=True) as download, \
+                     mock.patch.object(ia, "safe_extract_zip"), \
+                     mock.patch.object(ia, "safe_extract_tar") as extract:
+                    self.assertEqual(ia.main(args), 0)
+                urls = [call.args[0] for call in download.call_args_list]
+                self.assertEqual(ia.STACK_ARTIFACTS["yapb"]["url"] in urls, with_yapb)
+                with open(cfg, encoding="utf-8") as fh:
+                    self.assertEqual(fh.read(), 'yb_quota "8"\n')
+                if with_yapb:
+                    self.assertTrue(extract.call_args.kwargs["skip_fn"]("addons/yapb/conf/yapb.cfg"))
+                else:
+                    extract.assert_not_called()
+
+    def test_existing_plugins_survive_bot_mode_changes_until_explicit_replace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "cstrike/addons/metamod/plugins.ini")
+            os.makedirs(os.path.dirname(path))
+            existing = "linux addons/operator/plugin.so\nlinux addons/yapb/bin/yapb.so\n"
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(existing)
+            args = ["configure-cstrike", "--repo-root", REPO_ROOT, "--hlds-dir", tmp,
+                    "--public-ip", "127.0.0.1", "--no-amxx"]
+            self.assertEqual(ia.main(args), 0)
+            with open(path, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), existing)
+            self.assertEqual(ia.main(args + ["--force-configs", "--with-yapb"]), 0)
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertEqual(text.count("linux addons/yapb/bin/yapb.so"), 1)
+            self.assertIn("linux addons/reze/dlls/reze_mm_i386.so", text)
+            self.assertEqual(ia.main(args + ["--force-configs"]), 0)
+            with open(path, encoding="utf-8") as fh:
+                self.assertNotIn("addons/yapb/bin/yapb.so", fh.read())
+
+    def test_native_assets_do_not_need_graph_but_opt_in_fetches_missing_graph(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = ["install-assets", "--cstrike-dir", os.path.join(tmp, "cstrike"),
+                    "--cache-dir", os.path.join(tmp, "cache")]
+            with mock.patch.object(ia, "assets_already_installed", return_value=True), \
+                 mock.patch.object(ia, "download_file", return_value=True) as download:
+                self.assertEqual(ia.main(args), 0)
+                download.assert_not_called()
+                self.assertEqual(ia.main(args + ["--with-yapb"]), 0)
+                self.assertEqual(download.call_args.args[0], ia.JP4_GRAPH_ARTIFACT["url"])
 
 
 if __name__ == "__main__":

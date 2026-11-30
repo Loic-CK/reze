@@ -169,7 +169,7 @@ function runStandaloneSuite() {
       assert(validStates.includes(st), `invalid state=${st}`);
 
       const bots = reze.players.all().filter((p) => p.bot);
-      assert(bots.length >= 2, `expected >= 2 YaPB bots, found ${bots.length}`);
+      assert(bots.length >= 2, `expected >= 2 bots, found ${bots.length}`);
 
       const counts = core.getCounts();
       const aliveTotal = counts.aliveHumans + counts.aliveZombies;
@@ -4006,6 +4006,7 @@ function runStandaloneSuite() {
   // --- native 60Hz bots motor & fake-client lifecycle setup ---
   let nativeTestBotId = 0;
   let nativeTestBotStartOrigin = null;
+  let nativeTestMotorTimer = 0;
   try {
     nativeTestBotId = reze.bots.create("RezeMotorTest", {
       team: reze.CsTeam.CT,
@@ -4023,14 +4024,18 @@ function runStandaloneSuite() {
       const bp = reze.players.byId(nativeTestBotId);
       if (bp && bp.alive) {
         nativeTestBotStartOrigin = { ...bp.origin };
-        reze.bots.setCommand(nativeTestBotId, {
+        const command = {
           mode: "run_to",
           moveGoal: { x: bp.origin.x + 260, y: bp.origin.y, z: bp.origin.z },
           hasMoveGoal: true,
           aimTarget: { x: bp.origin.x + 260, y: bp.origin.y + 80, z: bp.origin.z + 16 },
           hasAimTarget: true,
           sprintKnifeAllowed: true,
-        });
+        };
+        reze.bots.setCommand(nativeTestBotId, command);
+        nativeTestMotorTimer = reze.setInterval(() => {
+          if (reze.players.byId(nativeTestBotId)?.alive) reze.bots.setCommand(nativeTestBotId, command);
+        }, 250);
       }
     }
   } catch (err) {
@@ -4185,6 +4190,7 @@ function runStandaloneSuite() {
       fail("bots_native_lifecycle_and_motor", err instanceof Error ? err.message : String(err));
       failed += 1;
     } finally {
+      if (nativeTestMotorTimer) reze.clearTimer(nativeTestMotorTimer);
       if (nativeTestBotId > 0) {
         reze.bots.kick(nativeTestBotId, "selftest_done");
         nativeTestBotId = 0;

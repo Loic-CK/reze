@@ -60,6 +60,7 @@ add_library(reze_mm_i386 SHARED
     src/bot_engine.cpp
     src/bot_world.cpp
     src/bot_nav.cpp
+    src/bot_telemetry.cpp
     src/js_host.cpp
     src/js_bindings.cpp
 )

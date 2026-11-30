@@ -168,6 +168,7 @@ function grantZombieJumpBomb(id, notify = true) {
 }
 
 function detonateNapalm(ownerId, origin) {
+  let affected = 0;
   if (sprShockwave > 0) {
     reze.fx.beamCylinder(origin, gcfg.napalmRadius, sprShockwave, {
       lifeTenths: 5,
@@ -188,15 +189,18 @@ function detonateNapalm(ownerId, origin) {
     if (dist > gcfg.napalmRadius) continue;
 
     burnTicksLeft[p.id] = Math.max(1, Math.round(gcfg.napalmDuration));
+    affected += 1;
     burnAttacker[p.id] = ownerId;
     classes.addModifier(p.id, getStat("speed"), MOD_NAPALM, getOp("mul"), gcfg.napalmSlowMul, gcfg.napalmDuration, 5);
     if (!p.bot) {
       p.screenFade({ duration: 0.4, hold: 0.2, flags: 0, r: 255, g: 80, b: 10, alpha: 90 });
     }
   }
+  return affected;
 }
 
 function detonateFrost(origin) {
+  let affected = 0;
   if (sprShockwave > 0) {
     reze.fx.beamCylinder(origin, gcfg.frostRadius, sprShockwave, {
       lifeTenths: 5,
@@ -214,6 +218,7 @@ function detonateFrost(origin) {
     if (dist > gcfg.frostRadius) continue;
 
     setFrozen(p.id, 1);
+    affected += 1;
     p.flags = p.flags | FL_FROZEN;
 
     // AMXX (reze_addon_grenades.sma:536-546): frostSpeed <= 1.0 maps to a full freeze override of 1.0
@@ -228,6 +233,7 @@ function detonateFrost(origin) {
     if (!p.bot) {
       p.screenFade({ duration: 0.5, hold: gcfg.frostDuration, flags: 0, r: 40, g: 160, b: 255, alpha: 110 });
     }
+    return affected;
   }
 }
 
@@ -340,7 +346,9 @@ function registerGrenadesAndShop() {
     fuseTime: -1,
     detonateOnImpact: false,
     onExplode: (ev) => {
-      detonateNapalm(ev.owner ? ev.owner.id : 0, ev.origin);
+      const ownerId = ev.owner ? ev.owner.id : 0;
+      const affectedCount = detonateNapalm(ownerId, ev.origin);
+      core.emit("grenade_effect", { ownerId, grenadeEnt: ev.entId, affectedCount });
       ev.cancel();
     },
   });
@@ -354,7 +362,8 @@ function registerGrenadesAndShop() {
     fuseTime: -1,
     detonateOnImpact: false,
     onExplode: (ev) => {
-      detonateFrost(ev.origin);
+      const affectedCount = detonateFrost(ev.origin);
+      core.emit("grenade_effect", { ownerId: ev.owner ? ev.owner.id : 0, grenadeEnt: ev.entId, affectedCount });
       ev.cancel();
     },
   });

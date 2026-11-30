@@ -629,6 +629,8 @@ void Hook_CBasePlayer_Spawn(IReGameHook_CBasePlayer_Spawn* chain, CBasePlayer* p
     if (id >= 1 && id <= MaxClientsSafe() && pPlayer->pev->deadflag == DEAD_NO && pPlayer->pev->health > 0.0f) {
         if (pPlayer->m_iTeam == CT || pPlayer->m_iTeam == TERRORIST) {
             g_AirJumpsUsed[id] = 0;
+            reze::bots::OnPlayerSpawn(id);
+            reze::bot_telemetry::InvalidatePlayer(id);
             reze::events::OnPlayerSpawn(id);
         }
     }
@@ -3386,6 +3388,10 @@ void SetNoJumpSlowdown(bool enabled) {
 
 bool IsNoJumpSlowdown() {
     return g_NoJumpSlowdown;
+}
+
+int GetPlayerAirJumpsUsed(int id) {
+    return id >= 1 && id <= MaxClientsSafe() ? g_AirJumpsUsed[id] : 0;
 }
 
 void SetDoubleJumpPolicy(bool enabled, float boostZ, uint32_t allowedPlayerMask, int maxAirJumps) {

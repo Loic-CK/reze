@@ -33,6 +33,11 @@ reze_native_standalone "1"
 // Keep "0" on production servers; set "1" on test servers only.
 reze_enable_selftests "0"
 
+// --- Bots ----------------------------------------------------------------------
+// ReZE Native supplies bots; no external Metamod bot plugin is required.
+// Optional YaPB: install.sh --with-yapb (fresh quota is 0; existing configs survive).
+// Choose one population manager rather than setting competing automatic quotas.
+
 // --- Admins --------------------------------------------------------------------
 // Zero-AMXX admins are configured in addons/reze/configs/users.ini —
 // copy configs/users.ini.example there and edit (see its header comments).

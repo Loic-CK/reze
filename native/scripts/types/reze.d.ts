@@ -1140,6 +1140,8 @@ declare module "reze" {
     inWater: boolean;
     crouching: boolean;
     firing: boolean;
+    commandExpired: boolean;
+    targetVisible: boolean;
     aimingOnTarget: boolean;
     aimErrorDeg: number;
   }
@@ -1247,6 +1249,7 @@ declare module "reze" {
     preferFlank?: boolean;
     allowTeleports?: boolean;
     allowVehicles?: boolean;
+    allowDoubleJump?: boolean;
     botDps?: number;
     maxSubGoalDepth?: number;
     currentGroundEnt?: number;
@@ -1267,6 +1270,7 @@ declare module "reze" {
     partial: boolean;
     totalCost: number;
     waypoints: Vec3[];
+    waypointKinds: Array<"walk" | "jump" | "double_jump" | "crouch" | "ladder" | "swim" | "door" | "breakable" | "vehicle" | "teleport">;
     subGoals: BotNavSubGoal[];
   }
 
@@ -1312,6 +1316,16 @@ declare module "reze" {
     getProgressionTargets(): BotProgressionTarget[];
     pickRoamTarget(from: Vec3): Vec3;
     planSyntheticPath(entityText: string, modelBounds: BspModelBounds[], overrides: Record<string, unknown>, from: Vec3, to: Vec3, opts?: BotNavQueryOptions): BotNavPlanResult;
+    configureLearning(config: { enabled?: boolean; influenceNav?: boolean; maxNodes?: number; maxEdges?: number; sessionDecay?: number }): void;
+    setLearningContext(stage: number, active: boolean): void;
+    beginLearningRound(): void;
+    invalidatePlayerLearning(playerId: number): void;
+    /** Revocation survives automatic updates; only an explicit admin reset should rehabilitate. */
+    setPlayerTrust(playerId: number, weight: number, rehabilitate?: boolean): void;
+    recordOutcome(playerId: number, kind: "defend" | "grenade" | "denial" | "hazard", position: Vec3, aim: Vec3, success: boolean): void;
+    getTacticalHint(origin: Vec3, stage: number, isZombie: boolean): { position: Vec3; aim: Vec3; defendWeight: number; grenadeWeight: number; denialWeight: number; griefPenalty: number } | null;
+    resetMapGraph(): void;
+    getLearningStats(): { enabled: boolean; loaded: boolean; nodes: number; edges: number; pending: number; accepted: number; rejected: number; capacityDrops: number; saved: number; lastError: string };
   };
 
   // ==========================================================================

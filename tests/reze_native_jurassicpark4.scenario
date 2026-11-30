@@ -1,18 +1,17 @@
 # ReZE Native — 100% Standalone Verification Scenario (ze_jurassicpark4)
-# Runs ONLY reze_mm_i386.so + yapb.so (ZERO AMX Mod X, ZERO .amxx plugins!) via
+# Runs ONLY reze_mm_i386.so (ZERO external bots, ZERO AMX Mod X) via
 # METAMOD_REPLACE +localinfo mm_pluginsfile on ze_jurassicpark4.
 
 MAP ze_jurassicpark4
 TIMEOUT 100
 METAMOD_REPLACE
 LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
-LOAD_METAMOD addons/yapb/bin/yapb.so
 
 # Wait for ReHLDS + ReZE Native boot on ze_jurassicpark4
 WAIT_FOR Log file started 25
 SLEEP 1
 
-# Verify ONLY ReZE Native + YaPB are loaded (zero AMXX!)
+# Verify only ReZE Native is loaded.
 CMD meta list
 SLEEP 1
 
@@ -29,14 +28,8 @@ SLEEP 1
 CMD reze_bsp_dump
 SLEEP 1
 
-# Spawn 4 YaPB bots and verify they join cleanly on ze_jurassicpark4
-CMD yb add
-SLEEP 1
-CMD yb add
-SLEEP 1
-CMD yb add
-SLEEP 1
-CMD yb add
+# Fill four native bots and verify their standard join flow.
+CMD reze_bot_quota 4
 WAIT_FOR entered the game 20
 SLEEP 3
 
@@ -63,8 +56,8 @@ CMD quit
 # Standalone Metamod isolation assertions (ZERO AMXX!)
 EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
 EXPECT ReZE Native[[:space:]]+RUN
-EXPECT YaPB[[:space:]]+RUN
-EXPECT 2 plugins, 2 running
+EXPECT 1 plugins, 1 running
+EXPECT_NOT YaPB[[:space:]]+RUN
 EXPECT_NOT AMX Mod X[[:space:]]+RUN
 
 # Map & asset integrity assertions

@@ -29,7 +29,7 @@ A Zombie Escape engine for **ReHLDS CS 1.6** servers. Runs from one Metamod-R pl
 
 ### Option A — One-Command Fresh Server Setup (New Machine / Rapid Testing)
 
-Installs 32-bit OS dependencies (`apt`/`dnf`/`pacman`), SteamCMD AppID `90` (`steam_legacy`), ReHLDS, ReGameDLL_CS, Metamod-R, YaPB, optional AMX Mod X + ReAPI, ReZE Native, custom zombie/claw models, and `ze_jurassicpark4`, configures `server.cfg`/`plugins.ini`/`users.ini`, verifies boot on isolated port `27099`, and optionally starts the server:
+Installs 32-bit OS dependencies (`apt`/`dnf`/`pacman`), SteamCMD AppID `90` (`steam_legacy`), ReHLDS, ReGameDLL_CS, Metamod-R, optional AMX Mod X + ReAPI, ReZE Native (including bots), custom zombie/claw models, and `ze_jurassicpark4`, configures `server.cfg`/`plugins.ini`/`users.ini`, verifies boot on isolated port `27099`, and optionally starts the server:
 
 ```bash
 git clone https://gitlab.com/LoicCK/reze.git && cd reze
@@ -46,6 +46,7 @@ Useful flags:
 
 - `--prebuilt` — download the verified GitLab Release `reze_mm_i386.so` instead of compiling C++ locally
 - `--no-amxx` — pure zero-AMXX standalone stack
+- `--with-yapb` — explicitly install optional YaPB with idle quota; native bots need no external bot plugin or waypoint downloads. Existing plugin/config files survive unless `--force-configs` is also supplied.
 - `--admin-steamid STEAM_0:X:Y` — pre-register yourself as full admin in `addons/reze/configs/users.ini`
 - `--pack-assets` / `--assets-archive <file.tar.gz>` — bundle your exact local models/maps to move quickly between PCs
 
@@ -63,7 +64,7 @@ the checksum-verified archive can be reused without deleting its cache.
    ```ini
    linux addons/reze/dlls/reze_mm_i386.so
    ; linux addons/amxmodx/dlls/amxmodx_mm_i386.so  ; uncomment to keep existing .amxx plugins
-   linux addons/yapb/bin/yapb.so
+   ; linux addons/yapb/bin/yapb.so  ; only if you explicitly installed optional YaPB
    ```
 
    (or copy a tracked template from the extracted tarball: `cp configs/plugins-metamod-native.ini addons/metamod/plugins.ini`, run from `hlds/cstrike/`).
@@ -76,6 +77,24 @@ the checksum-verified archive can be reused without deleting its cache.
    ```
 
 5. Edit settings in `hlds/cstrike/addons/reze/configs/*.json` and run `reze_reload` in console to apply changes live (JS changes: `reze_js_reload`).
+
+### Linux build & test container (including Apple Silicon)
+
+Docker Desktop/Engine and Python 3 are required. The pinned Linux `amd64` image includes
+an i386 toolchain/runtime; everything is copied into a dedicated named volume, without
+mounting your live server, copying Git credentials, or publishing any ports:
+
+```bash
+./scripts/docker.sh image
+./scripts/docker.sh doctor
+./scripts/docker.sh verify       # provision assets, build/deploy, GitOps check, all 3 HLDS scenarios
+```
+
+Stage new source files before running (no commit needed), or pass `--include-untracked`
+before the command. Later iterations can use `./scripts/docker.sh test`; custom scenarios
+are accepted as `./scripts/docker.sh test tests/example.scenario`. See
+[container operations](docs/OPERATIONS.md#linux-development-container) for local asset
+bundles, logs, optional YaPB, and volume lifecycle.
 
 ## Commands
 

@@ -5,7 +5,7 @@ set -euo pipefail
 # ReZE Full-Stack Server & Asset Bootstrapper
 #
 # Installs system dependencies, SteamCMD AppID 90 (steam_legacy), ReHLDS,
-# ReGameDLL_CS, Metamod-R, YaPB, optional AMX Mod X + ReAPI, ReZE Native
+# ReGameDLL_CS, Metamod-R, optional YaPB and AMX Mod X + ReAPI, ReZE Native
 # (from source or prebuilt release), custom zombie/claw models, and
 # ze_jurassicpark4 onto any fresh Linux host.
 # ==============================================================================
@@ -59,6 +59,7 @@ ASSET_HELPER="$ROOT_DIR/scripts/install_assets.py"
 MODE="auto"            # auto | source | prebuilt
 START_MODE="ask"       # ask | yes | no
 WITH_AMXX=1
+WITH_YAPB=0
 WITH_MODELS=1
 INSTALL_DEPS="auto"    # auto | yes | no
 SKIP_STEAMCMD=0
@@ -81,7 +82,7 @@ usage() {
 Usage: scripts/install.sh [OPTIONS]
 
 Full-stack ReZE server installer (OS deps -> SteamCMD -> ReHLDS/ReGameDLL/
-Metamod-R/YaPB/AMXX -> ReZE Native -> custom models & ze_jurassicpark4 ->
+Metamod-R/optional YaPB/AMXX -> ReZE Native -> custom models & ze_jurassicpark4 ->
 config -> port-27099 smoke verification -> optional ./start.sh).
 
 Modes & Components:
@@ -90,6 +91,8 @@ Modes & Components:
   --prebuilt                     Alias for --mode prebuilt (download verified release .so)
   --with-amxx                    Install AMX Mod X 1.10 + ReAPI coexistence (default)
   --no-amxx                      Pure zero-AMXX standalone stack
+  --with-yapb                    Install optional YaPB (idle quota; native bots remain available)
+  --no-yapb                      Skip YaPB installation (default; preserves existing configs)
   --no-models, --no-custom-assets
                                  Skip custom zombie models / claw viewmodels / ze_jurassicpark4
   --assets-archive <file.tar.gz> Install custom models/map from a local tarball
@@ -142,6 +145,14 @@ while [[ $# -gt 0 ]]; do
             ;;
         --no-amxx)
             WITH_AMXX=0
+            shift
+            ;;
+        --with-yapb)
+            WITH_YAPB=1
+            shift
+            ;;
+        --no-yapb)
+            WITH_YAPB=0
             shift
             ;;
         --no-models|--no-custom-assets)
@@ -423,6 +434,20 @@ base_hlds_present() {
         && [[ -f "$CSTRIKE_DIR/maps/de_dust2.bsp" ]]
 }
 
+run_steamcmd() {
+    local platform="${STEAM_PLATFORM:-}"
+    # The current client ships both architectures. Its i386 Steam API can crash
+    # under Apple Silicon QEMU even though the i386 HLDS/toolchain probe succeeds.
+    if [[ -z "$platform" && "$(uname -m)" == "x86_64" && -x "$STEAMCMD_DIR/linux64/steamcmd" ]]; then
+        platform=linux64
+    fi
+    if [[ -n "$platform" ]]; then
+        STEAM_PLATFORM="$platform" "$STEAMCMD_DIR/steamcmd.sh" "$@"
+    else
+        "$STEAMCMD_DIR/steamcmd.sh" "$@"
+    fi
+}
+
 install_steamcmd_and_hlds() {
     if [[ "$SKIP_STEAMCMD" -eq 1 ]]; then
         if ! base_hlds_present; then
@@ -443,24 +468,37 @@ install_steamcmd_and_hlds() {
                 | tar -xz -C "$STEAMCMD_DIR"
         fi
         mkdir -p "$HLDS_DIR"
-        local attempt ok=0
+        local attempt ok=0 bootstrap_repaired=0
+        local bootstrap_log="$HOME/Steam/logs/bootstrap_log.txt"
+        mkdir -p "$CACHE_DIR"
         for attempt in 1 2 3 4 5; do
             echo "[install] SteamCMD AppID 90 attempt $attempt/5..."
-            if "$STEAMCMD_DIR/steamcmd.sh" \
+            if run_steamcmd \
                 +force_install_dir "$HLDS_DIR" \
                 +login anonymous \
                 +app_set_config 90 mod cstrike \
                 +app_update 90 -beta steam_legacy validate \
-                +quit; then
+                +quit 2>&1 | tee "$CACHE_DIR/steamcmd-output.log"; then
                 if base_hlds_present; then
                     ok=1
                     break
                 fi
             fi
+            if [[ "$bootstrap_repaired" -eq 0 && -f "$bootstrap_log" ]] && \
+                tail -20 "$bootstrap_log" | grep -q 'http error 404 (client-download.steampowered.com/client/steam_cmd_linux)'; then
+                echo "[install] Legacy SteamCMD bootstrap CDN returned HTTP 404; repairing from Valve's HTTPS CDN..."
+                python3 "$ASSET_HELPER" install-steamcmd \
+                    --steamcmd-dir "$STEAMCMD_DIR" --cache-dir "$CACHE_DIR"
+                bootstrap_repaired=1
+            fi
             sleep 3
         done
         if [[ "$ok" -ne 1 ]]; then
             echo "[install] ERROR: SteamCMD failed to install base HLDS AppID 90 into $HLDS_DIR" >&2
+            echo "[install] Diagnostics: $CACHE_DIR/steamcmd-output.log and $bootstrap_log" >&2
+            if [[ -f "$bootstrap_log" ]]; then
+                tail -12 "$bootstrap_log" >&2
+            fi
             exit 1
         fi
     fi
@@ -472,7 +510,7 @@ install_steamcmd_and_hlds() {
 }
 
 install_engine_stack() {
-    echo "[install] Stage 3/6: Layering ReHLDS, ReGameDLL_CS, Metamod-R, YaPB$([[ $WITH_AMXX -eq 1 ]] && echo ', AMX Mod X + ReAPI')..."
+    echo "[install] Stage 3/6: Layering ReHLDS, ReGameDLL_CS, Metamod-R (YaPB=$WITH_YAPB, AMXX=$WITH_AMXX)..."
     local stack_args=(
         install-stack
         --hlds-dir "$HLDS_DIR"
@@ -480,6 +518,9 @@ install_engine_stack() {
     )
     if [[ "$WITH_AMXX" -eq 0 ]]; then
         stack_args+=(--no-amxx)
+    fi
+    if [[ "$WITH_YAPB" -eq 1 ]]; then
+        stack_args+=(--with-yapb)
     fi
     if [[ "$FORCE_CONFIGS" -eq 1 ]]; then
         stack_args+=(--force-configs)
@@ -522,6 +563,9 @@ install_reze_native() {
     if [[ "$WITH_AMXX" -eq 0 ]]; then
         cfg_args+=(--no-amxx)
     fi
+    if [[ "$WITH_YAPB" -eq 1 ]]; then
+        cfg_args+=(--with-yapb)
+    fi
     if [[ "$FORCE_CONFIGS" -eq 1 ]]; then
         cfg_args+=(--force-configs)
     fi
@@ -551,12 +595,18 @@ install_custom_assets() {
     if [[ "$FORCE" -eq 1 ]]; then
         asset_args+=(--force)
     fi
+    if [[ "$WITH_YAPB" -eq 1 ]]; then
+        asset_args+=(--with-yapb)
+    fi
     python3 "$ASSET_HELPER" "${asset_args[@]}"
 
     # Re-run mapcycle sync if ze_jurassicpark4.bsp was newly installed
     local cfg_args=(configure-cstrike --repo-root "$ROOT_DIR" --hlds-dir "$HLDS_DIR")
     if [[ "$WITH_AMXX" -eq 0 ]]; then
         cfg_args+=(--no-amxx)
+    fi
+    if [[ "$WITH_YAPB" -eq 1 ]]; then
+        cfg_args+=(--with-yapb)
     fi
     python3 "$ASSET_HELPER" "${cfg_args[@]}"
 }
@@ -574,7 +624,7 @@ verify_installation() {
     fi
 
     local smoke_dir smoke_scenario
-    smoke_dir="$(mktemp -d /tmp/reze-install-smoke.XXXXXX)"
+    smoke_dir="$(python3 -c 'import sys, tempfile; print(tempfile.mkdtemp(prefix="smoke-", dir=sys.argv[1]))' "$CACHE_DIR")"
     smoke_scenario="$smoke_dir/smoke.scenario"
     cat > "$smoke_scenario" <<EOF
 MAP $verify_map
@@ -633,6 +683,7 @@ print_summary() {
     echo "  Server Root : $HLDS_DIR"
     echo "  Startup Map : $startup_map"
     echo "  AMX Mod X   : $([[ $WITH_AMXX -eq 1 ]] && echo 'enabled (coexistence)' || echo 'disabled (pure standalone)')"
+    echo "  Bots        : ReZE Native (optional YaPB requested: $WITH_YAPB; existing configs preserved)"
     echo "  Admins File : $CSTRIKE_DIR/addons/reze/configs/users.ini"
     echo "  Server Cfg  : $CSTRIKE_DIR/server.cfg"
     echo "  Start Cmd   : REZE_HLDS_ROOT=\"$HLDS_ROOT\" \"$ROOT_DIR/start.sh\""

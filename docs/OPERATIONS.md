@@ -17,11 +17,11 @@ and [GITOPS.md](GITOPS.md) — this manual cross-references them but does not re
 
 `./scripts/install.sh` (backed by `scripts/install_assets.py`) provisions a complete ReZE server from scratch on a new Linux machine (`apt`, `dnf`, or `pacman`) or re-layers engine binaries after a SteamCMD `validate`:
 
-1. **System packages**: installs 32-bit runtime libraries (`libc6:i386`, `libstdc++6:i386`), `unar` (for `.rar` map/model archives), and `g++-multilib` + `cmake` + `ninja-build` when building from source.
+1. **System packages**: installs 32-bit runtime libraries (`libc6:i386`, `libstdc++6:i386`), `libarchive-tools` (for `.rar` map/model archives), and `g++-multilib` + `cmake` + `ninja-build` when building from source.
 2. **SteamCMD + Base HLDS**: installs SteamCMD under `steamcmd/` and fetches AppID `90` (`-beta steam_legacy`, pre-25th-Anniversary `libsteam_api.so`). Skipped automatically if base HLDS is already present (override with `--update-hlds` or `--skip-steamcmd`).
-3. **Engine stack (SHA-256 verified)**: layers ReHLDS `3.15.0.896`, ReGameDLL_CS `5.30.0.814`, Metamod-R `1.3.0.149`, YaPB `4.4.957` (`yb_quota "0"`), and optional AMX Mod X `1.10.0-git5488` + ReAPI `5.29.0.358` (disable with `--no-amxx`).
+3. **Engine stack (SHA-256 verified)**: layers ReHLDS `3.15.0.896`, ReGameDLL_CS `5.30.0.814`, Metamod-R `1.3.0.149`, and optional AMX Mod X `1.10.0-git5488` + ReAPI `5.29.0.358` (disable with `--no-amxx`). ReZE Native supplies bots by default. YaPB `4.4.957` is downloaded only with `--with-yapb` (fresh `yb_quota "0"`); `--no-yapb` is the default and does not uninstall an existing YaPB.
 4. **ReZE Native**: compiles `reze_mm_i386.so` from source (`--from-source`, or default `--mode auto` when multilib C++ is available) or downloads the SHA-256 verified GitLab Release binary (`--prebuilt`), deploys via `scripts/deploy.sh --clean`, and configures `liblist.gam`, `plugins.ini`, `server.cfg` (`0600` with generated `rcon_password` and auto-detected LAN IP for `sv_downloadurl`), and `addons/reze/configs/users.ini` (`--admin-steamid`). Existing `server.cfg`, `users.ini`, `yapb.cfg`, and AMXX configs are preserved unless `--force-configs` is passed.
-5. **Custom models & `ze_jurassicpark4`**: installs `reze_zm_{classic,fast,tank,mother,nemesis}` player models, `models/reze/v_claw_{classic,fast,mother}.mdl`, `ze_jurassicpark4` BSP/models/sounds/skybox, and the YaPB `.graph` (from `--assets-archive`, published GitLab `reze-assets` package, or SHA-256 verified upstream mirrors). Validates every `.mdl` (`IDST` v10) and `.bsp` (v30).
+5. **Custom models & `ze_jurassicpark4`**: installs `reze_zm_{classic,fast,tank,mother,nemesis}` player models, `models/reze/v_claw_{classic,fast,mother}.mdl`, and `ze_jurassicpark4` BSP/models/sounds/skybox (from `--assets-archive`, published GitLab `reze-assets` package, or SHA-256 verified upstream mirrors). YaPB graph extraction/download is opt-in with `--with-yapb`; native asset validation does not require it. Validates every `.mdl` (`IDST` v10) and `.bsp` (v30).
 6. **Port-`27099` smoke check & boot**: verifies `ReZE Native RUN` on isolated port `27099` (`--full-tests` runs all 3 core scenarios; `--no-verify` skips) and boots `./start.sh` if `--start` is passed.
 
 Porting local assets between machines:
@@ -34,6 +34,90 @@ Porting local assets between machines:
 # On new PC: install using the exact local bundle
 ./scripts/install.sh --assets-archive /path/to/reze-assets-1.0.0.tar.gz --start
 ```
+
+Existing `addons/metamod/plugins.ini` is preserved, including installations without ReZE
+or with YaPB already loaded. Review it when migrating: `--with-yapb` installs the optional
+binary but does not silently rewrite an existing plugin list. Use `--force-configs` only
+when you intend to replace all installer-managed configs. On a fresh install the chosen
+template contains ReZE, optional AMXX, and YaPB only when explicitly requested.
+
+### Linux development container
+
+`scripts/docker.sh` uses Docker Desktop/Engine, Python 3, and the current Git checkout.
+The image is pinned to Debian Bullseye's manifest digest, retaining the release CI's
+glibc 2.31 baseline, with `gcc/g++-multilib`, i386 runtime libraries, CMake/Ninja, Git,
+rsync, Python, Node, shellcheck, libarchive and harness utilities. Debian packages come
+from its archive; SDK commits and engine artifact checksums remain pinned by the existing
+installer/fetcher. SteamCMD and public custom-asset downloads still need network access.
+
+```bash
+./scripts/docker.sh image
+./scripts/docker.sh doctor                # actually compiles AND executes an i386 ELF
+./scripts/docker.sh build                 # native build only; no SteamCMD/assets
+./scripts/docker.sh provision             # anonymous SteamCMD, engine stack, AMXX, maps/models
+./scripts/docker.sh test                  # rebuild/deploy + all 3 required port-27099 scenarios
+./scripts/docker.sh verify                # provision + build/deploy + GitOps + all 3 scenarios
+
+# Local asset bundles are copied into the volume, never mounted from the host:
+./scripts/docker.sh provision --assets-archive ./reze-assets-1.0.0.tar.gz
+./scripts/docker.sh provision --with-yapb  # optional plugin; existing configs still preserved
+./scripts/docker.sh test tests/reze_native_jurassicpark4.scenario
+./scripts/docker.sh --jobs 4 build
+```
+
+Every run forces `--platform linux/amd64`, including on Apple Silicon. Docker must support
+i386 execution inside that image; `doctor` gives a clear error if the backend only emulates
+64-bit executables. Enable x86 emulation in Docker Desktop or select a Linux x86_64 Docker
+context in that case. Missing Docker/daemon/image errors include the next setup step.
+
+SteamCMD troubleshooting:
+
+- Valve's original 2017 bootstrap tarball can fail before login with
+  `http error 404 (client-download.steampowered.com/client/steam_cmd_linux)`.
+  The installer detects that specific legacy-CDN failure and repairs SteamCMD
+  using Valve's HTTPS update manifest and SHA-256-verified official packages.
+  No third-party game redistributions or disabled TLS verification are used.
+- Current SteamCMD includes a 64-bit client. The installer prefers it on x86_64
+  when available, avoiding the i386 Steam API crash seen under Apple Silicon QEMU.
+  This does **not** change HLDS or the ReZE plugin from i386. An explicit
+  `STEAM_PLATFORM` setting is preserved.
+- Installer console output is retained at
+  `/workspace/state/build/installer-cache/steamcmd-output.log`; bootstrap diagnostics
+  are under `/workspace/state/home/Steam/logs/{bootstrap_log.txt,stderr.txt}`.
+  A successful tiny i386 `doctor` probe does not prove every i386 Steam client
+  binary is compatible with a given emulator.
+
+The image build context is **only** `scripts/docker/`; no source, runtime, credentials,
+or Steam assets are baked into the image. Each command streams a fresh source snapshot into
+a **named volume**, recreates an isolated Git index for hygiene checks, and uses the existing
+install/build/deploy/test scripts there. Current working contents of Git-indexed files are
+included (not just HEAD); stage newly created sources, or explicitly pass `--include-untracked`
+to include nonignored files in the source directories. Review those files before opting in.
+Deleted source files disappear on the next run. Host `.git`, environment secrets, SDK,
+build, SteamCMD and HLDS directories are never copied or mounted.
+
+The default volume name is a hash of the checkout path and is printed on each run.
+Override with `--volume reze-my-test` to keep an independent cache/runtime. Containers run
+as an unprivileged user with all capabilities dropped, no Docker socket, no host network
+or published ports; tests explicitly set `FASTDL=0` and port `27099`. Concurrent commands
+sharing a volume fail instead of racing over source/runtime state. Provisioning never
+starts a persistent server, and missing scenario maps fail instead of using stock-map fallback.
+
+Downloads, SDKs, build output and logs persist under `/workspace/state/` in the volume:
+`build/native/reze_mm_i386.so`, `hlds/`, `steamcmd/`, `sdk/`, and `logs/<scenario>/`.
+To export test evidence (replace the volume name with the printed value):
+
+```bash
+docker run --rm --platform linux/amd64 --network none --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --mount type=volume,source=reze-my-test,target=/workspace,readonly \
+  --entrypoint tar reze-dev:bullseye -C /workspace/state/logs -cf - . > ./reze-test-logs.tar
+```
+
+Do not remove a volume until its logs and any desired data are saved. Explicit cleanup is
+`docker volume rm reze-my-test` after all its commands finish; this destroys only that
+container's installation/cache. Container validation does not deploy a binary to the host
+or restart the live server. It is a development/test environment, not a production service.
 
 ### Live server launcher (`./start.sh`)
 
@@ -93,7 +177,6 @@ Metamod-R (`metamod_i386.so`, hooked via `liblist.gam`) loads plugins from
 ```ini
 linux addons/reze/dlls/reze_mm_i386.so       # ReZE Native engine (FIRST)
 linux addons/amxmodx/dlls/amxmodx_mm_i386.so # optional AMX Mod X for third-party .amxx plugins
-linux addons/yapb/bin/yapb.so                # bots
 ```
 
 - `reze_mm_i386.so` is listed **first on purpose**: at plugin attach it registers the
@@ -107,12 +190,13 @@ linux addons/yapb/bin/yapb.so                # bots
 
 ```ini
 linux addons/reze/dlls/reze_mm_i386.so
-linux addons/yapb/bin/yapb.so
 ```
 
 Deploy either template with, e.g.:
 `cp configs/plugins-metamod-coexistence.ini hlds/cstrike/addons/metamod/plugins.ini`
 (`scripts/deploy.sh` never modifies `plugins.ini` automatically).
+Both templates use ReZE Native bots. Add `linux addons/yapb/bin/yapb.so` only after
+explicitly installing optional YaPB; avoid competing automatic population quotas.
 
 ### `reze_native_standalone` cvar behavior
 
@@ -160,7 +244,7 @@ Deploy either template with, e.g.:
 | ReHLDS (engine) | `3.15.0.896` | `hlds/engine_i486.so`, `hlds/hlds_linux` |
 | ReGameDLL_CS | `5.30.0.814` | `hlds/cstrike/dlls/cs.so` |
 | Metamod-R | `1.3.0.149` | `hlds/cstrike/addons/metamod/metamod_i386.so`, hooked via `liblist.gam` |
-| YaPB (bots) | `4.4.957` | `hlds/cstrike/addons/yapb/bin/yapb.so`; `yb add` / `yb quota <n>`; starts idle with `yb_quota 0` |
+| YaPB (optional bots) | `4.4.957` | Explicit `--with-yapb`; `hlds/cstrike/addons/yapb/bin/yapb.so`; `yb add` / `yb quota <n>`; starts idle with `yb_quota 0` |
 | AMX Mod X (optional) | `1.10.0-git5488` | `hlds/cstrike/addons/amxmodx/` for third-party `.amxx` plugins |
 | ReAPI (optional) | `5.29.0.358` | ships with the AMX Mod X addon |
 
@@ -413,9 +497,11 @@ A scenario passes with **0 `[REZE_NATIVE_TEST] FAIL`** markers and **0 uncaught
 
 | Scenario | Purpose |
 | --- | --- |
-| `tests/reze_native_standalone.scenario` | Full standalone parity suite (`de_dust2`, `METAMOD_REPLACE` + reze + yapb only; selftests print `[REZE_NATIVE_TEST] PASS: …`) |
+| `tests/reze_native_standalone.scenario` | Full standalone parity suite (`de_dust2`, `METAMOD_REPLACE` + ReZE only, native bots; selftests print `[REZE_NATIVE_TEST] PASS: …`) |
 | `tests/reze_native_jurassicpark4.scenario` | `ze_jurassicpark4` map/cvar/entity checks, `reze_bsp_dump`, `reze_standalone_selftest`, `reze_js_reload`, `reze_native_status` |
 | `tests/reze_native_phase_a.scenario` | Phase A coexistence checks (AMXX + `reze_native_standalone 0`) |
+| `tests/reze_native_bots.scenario` | 15 native bots, round lifecycle, movement, JS reload and performance dump |
+| `tests/reze_native_bots_soak.scenario` | 31 native bots, bot-only learning isolation, JS reload and population drain |
 
 ### FastDL web UI unit tests (`tests/test_rpg_web_ui.py`)
 
