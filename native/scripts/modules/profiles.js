@@ -660,6 +660,12 @@ export function resolvePlayerProfile(p) {
   return profile;
 }
 
+/** Return an already-loaded profile for a slot without disk I/O or creation. */
+export function getLoadedProfile(playerId) {
+  const pid = slotToProfile.get(playerId);
+  return pid ? getCachedProfile(pid) : null;
+}
+
 /** Profile bound to a live player slot (resolving on demand), or null. */
 export function getProfileForPlayerId(playerId) {
   const pid = slotToProfile.get(playerId);
@@ -669,6 +675,7 @@ export function getProfileForPlayerId(playerId) {
   }
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot || p.hltv) return null;
+  if (reze.bots && typeof reze.bots.isManaged === "function" && reze.bots.isManaged(playerId)) return null;
   return resolvePlayerProfile(p);
 }
 

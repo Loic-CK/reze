@@ -124,10 +124,19 @@ let nameCursor = 0;
 let mapObjectives = [];
 let mapSpawns = [];
 let progressionTargets = [];
+const completedTargets = new Set();
+const buttonPressedUntil = new Map();
 
 // Per-slot metadata for managed bots (1..32)
 const botMeta = Array.from({ length: MAX_SLOTS + 1 }, () => null);
 const laserDodgeDecisions = new Map(); // `${id}:${laserId}` -> "dodge" | "miss"
+
+function targetKey(t) {
+  if (!t || !t.position) return "";
+  const rx = Math.round(t.position.x / 32);
+  const ry = Math.round(t.position.y / 32);
+  return `${t.kind || "objective"}:${Number.isInteger(t.bspIndex) ? t.bspIndex : -1}:${rx},${ry}`;
+}
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -290,6 +299,9 @@ function createDefaultMeta(tierOverride = "") {
     navWpIdx: 0,
     spawnOrigin: null,
     activeSubGoal: "",
+    blockedTargets: {},
+    activeTargetKey: "",
+    buttonUseStart: 0,
   };
 }
 
@@ -316,6 +328,8 @@ function cacheMapNavigationHints() {
   mapObjectives = [];
   mapSpawns = [];
   progressionTargets = [];
+  completedTargets.clear();
+  buttonPressedUntil.clear();
   const prof = mapprofile.ensureProfile();
   if (prof && Array.isArray(prof.stages)) {
     for (const st of prof.stages) {
@@ -563,7 +577,7 @@ function pickRoamPoint(botOrigin, meta, now) {
   return cand;
 }
 
-function buildWorldSnapshot() {
+function buildWorldSnapshot(now = reze.server.gameTime) {
   const aliveHumans = [];
   const aliveZombies = [];
   for (const p of reze.players.alive()) {
@@ -598,7 +612,25 @@ function buildWorldSnapshot() {
   if (progressionTargets.length === 0 && reze.bots && typeof reze.bots.getProgressionTargets === "function") {
     progressionTargets = reze.bots.getProgressionTargets() || [];
   }
-  const obj = selectHumanProgressionTarget(botWorld) || getCurrentObjectivePoint();
+
+  // Mark non-escape intermediate objectives completed once any alive human reaches them
+  if (aliveHumans.length > 0 && Array.isArray(progressionTargets) && progressionTargets.length > 0) {
+    for (const t of progressionTargets) {
+      if (!t || t.isEscape || t.kind !== "objective" || !t.position) continue;
+      const k = targetKey(t);
+      if (completedTargets.has(k)) continue;
+      for (const h of aliveHumans) {
+        const dXY = Math.hypot(h.origin.x - t.position.x, h.origin.y - t.position.y);
+        if (dXY <= 140 && Math.abs(h.origin.z - t.position.z) <= 96) {
+          completedTargets.add(k);
+          break;
+        }
+      }
+    }
+  }
+
+  const humanTargets = getCandidateHumanTargets(botWorld, now);
+  const obj = humanTargets[0] || getCurrentObjectivePoint();
   const escapeObj =
     mapObjectives.find((o) => o && o.isEscape) ||
     (mapObjectives.length > 0 ? mapObjectives[mapObjectives.length - 1] : null);
@@ -611,42 +643,100 @@ function buildWorldSnapshot() {
     botWorld,
     defend,
     obj,
+    humanTargets,
     escapeObj,
   };
 }
 
-function selectHumanProgressionTarget(botWorld) {
-  if (!Array.isArray(progressionTargets) || progressionTargets.length === 0) return null;
+function getCandidateHumanTargets(botWorld, now = reze.server.gameTime) {
+  const candidates = [];
+  if (Array.isArray(progressionTargets) && progressionTargets.length > 0) {
+    const brkByBsp = new Map();
+    const btnByBsp = new Map();
+    const vehByBsp = new Map();
+    if (botWorld && botWorld.valid) {
+      for (const b of botWorld.breakables || []) brkByBsp.set(b.bspIndex, b);
+      for (const btn of botWorld.buttons || []) btnByBsp.set(btn.bspIndex, btn);
+      for (const v of botWorld.vehicles || []) vehByBsp.set(v.bspIndex, v);
+    }
 
-  const brkByBsp = new Map();
-  const btnByBsp = new Map();
-  const vehByBsp = new Map();
-  if (botWorld && botWorld.valid) {
-    for (const b of botWorld.breakables || []) brkByBsp.set(b.bspIndex, b);
-    for (const btn of botWorld.buttons || []) btnByBsp.set(btn.bspIndex, btn);
-    for (const v of botWorld.vehicles || []) vehByBsp.set(v.bspIndex, v);
+    for (const t of progressionTargets) {
+      if (!t || !t.position) continue;
+      const key = targetKey(t);
+      if (t.kind === "breakable") {
+        const wb = brkByBsp.get(t.bspIndex);
+        if (wb && (wb.isBroken || wb.triggerOnly)) continue;
+        candidates.push({
+          key,
+          position: t.position,
+          classname: "func_breakable",
+          targetname: t.label,
+          isEscape: t.isEscape,
+        });
+        continue;
+      }
+      if (t.kind === "button") {
+        const wbtn = btnByBsp.get(t.bspIndex);
+        if (wbtn && (wbtn.onCooldown || !wbtn.isUsable)) continue;
+        if ((buttonPressedUntil.get(key) || 0) > now) continue;
+        candidates.push({
+          key,
+          position: t.position,
+          classname: "func_button",
+          targetname: t.label,
+          isEscape: t.isEscape,
+        });
+        continue;
+      }
+      if (t.kind === "vehicle") {
+        const wv = vehByBsp.get(t.bspIndex);
+        if (wv && wv.reachedDestination) continue;
+        candidates.push({
+          key,
+          position: wv ? wv.boardPoint : t.position,
+          classname: "func_tracktrain",
+          targetname: t.label,
+          isEscape: t.isEscape,
+        });
+        continue;
+      }
+      if (!t.isEscape && completedTargets.has(key)) continue;
+      candidates.push({
+        key,
+        position: t.position,
+        classname: "objective",
+        targetname: t.label,
+        isEscape: t.isEscape,
+      });
+    }
   }
 
-  for (const t of progressionTargets) {
-    if (t.kind === "breakable") {
-      const wb = brkByBsp.get(t.bspIndex);
-      if (wb && (wb.isBroken || wb.triggerOnly)) continue;
-      return { position: t.position, classname: "func_breakable", targetname: t.label, isEscape: t.isEscape };
+  if (candidates.length === 0) {
+    const curObj = getCurrentObjectivePoint();
+    if (curObj && curObj.position) {
+      candidates.push({
+        key: targetKey({ kind: "objective", bspIndex: -1, position: curObj.position }),
+        ...curObj,
+      });
+    } else if (Array.isArray(progressionTargets) && progressionTargets.length > 0) {
+      const last = progressionTargets[progressionTargets.length - 1];
+      if (last && last.position) {
+        candidates.push({
+          key: targetKey(last),
+          position: last.position,
+          classname: "objective",
+          targetname: last.label,
+          isEscape: last.isEscape,
+        });
+      }
     }
-    if (t.kind === "button") {
-      const wbtn = btnByBsp.get(t.bspIndex);
-      if (wbtn && wbtn.onCooldown) continue;
-      return { position: t.position, classname: "func_button", targetname: t.label, isEscape: t.isEscape };
-    }
-    if (t.kind === "vehicle") {
-      const wv = vehByBsp.get(t.bspIndex);
-      if (wv && wv.reachedDestination) continue;
-      return { position: wv ? wv.boardPoint : t.position, classname: "func_tracktrain", targetname: t.label, isEscape: t.isEscape };
-    }
-    return { position: t.position, classname: "objective", targetname: t.label, isEscape: t.isEscape };
   }
-  const last = progressionTargets[progressionTargets.length - 1];
-  return last ? { position: last.position, classname: "objective", targetname: last.label, isEscape: last.isEscape } : null;
+  return candidates;
+}
+
+function selectHumanProgressionTarget(botWorld, now = reze.server.gameTime) {
+  const candidates = getCandidateHumanTargets(botWorld, now);
+  return candidates[0] || null;
 }
 
 function pointInsideBox(p, bMin, bMax, margin = 20) {
@@ -704,7 +794,7 @@ function advanceAndPickWaypoint(meta, origin, waypoints, fallbackPos) {
     const nextWp = waypoints[idx + 1];
     const dCur = reze.vec.distance(origin, wp);
     const dNext = reze.vec.distance(origin, nextWp);
-    if (dNext + 32 < dCur && dCur < 180) {
+    if (dNext + 32 < dCur && dCur < 180 && Math.abs(nextWp.z - origin.z) <= 72) {
       idx += 1;
       continue;
     }
@@ -1047,20 +1137,33 @@ function planHumanBot(id, p, meta, tier, now, snap, bs) {
 
     // Backpedal along causal nav-graph toward objective or away from zombie
     if (snap.obj && reze.vec.distance(p.origin, snap.obj.position) > 96) {
-      const retreatPlan = getCachedNavPlan(
+      let retreatGoal = snap.obj.position;
+      let retreatPlan = getCachedNavPlan(
         meta,
         p.origin,
-        snap.obj.position,
+        retreatGoal,
         { stage, isZombie: false, currentGroundEnt: groundEnt },
         now,
         bs
       );
+      if (retreatPlan && retreatPlan.partial && bs && bs.stuckTime >= 2.0) {
+        meta.roamUntil = 0;
+        retreatGoal = pickRoamPoint(p.origin, meta, now);
+        retreatPlan = getCachedNavPlan(
+          meta,
+          p.origin,
+          retreatGoal,
+          { stage, isZombie: false, currentGroundEnt: groundEnt },
+          now,
+          bs
+        );
+      }
       cmd.mode = "backpedal_shoot";
       cmd.moveGoal = advanceAndPickWaypoint(
         meta,
         p.origin,
         retreatPlan ? retreatPlan.waypoints : null,
-        snap.obj.position
+        retreatGoal
       );
       cmd.hasMoveGoal = true;
       meta.activeSubGoal = "backpedal_nav";
@@ -1119,33 +1222,122 @@ function planHumanBot(id, p, meta, tier, now, snap, bs) {
     return cmd;
   }
 
-  // 6. Causal objective progression along stage-aware nav-graph
-  if (snap.obj) {
-    const objDist = reze.vec.distance(p.origin, snap.obj.position);
+  // 6. Reachability-aware causal objective progression & stuck recovery
+  if (!meta.blockedTargets || typeof meta.blockedTargets !== "object") {
+    meta.blockedTargets = {};
+  }
+  if (bs && bs.stuckTime >= 2.6 && meta.activeTargetKey) {
+    meta.blockedTargets[meta.activeTargetKey] = now + 10.0;
+    meta.navPlan = null;
+    meta.navGoalKey = "";
+    meta.activeTargetKey = "";
+  }
+
+  const candidateTargets =
+    Array.isArray(snap.humanTargets) && snap.humanTargets.length > 0
+      ? snap.humanTargets
+      : snap.obj
+        ? [{ key: targetKey({ kind: "objective", bspIndex: -1, position: snap.obj.position }), ...snap.obj }]
+        : [];
+
+  let chosenTarget = null;
+  let chosenPlan = null;
+  const triedPartial = [];
+  let attempts = 0;
+
+  for (const cand of candidateTargets) {
+    if (!cand || !cand.position) continue;
+    const key = cand.key || "";
+    if (key && (meta.blockedTargets[key] || 0) > now) continue;
+    if (attempts >= 3) break;
+    attempts += 1;
+
+    const d = reze.vec.distance(p.origin, cand.position);
+    if (d <= 85) {
+      chosenTarget = cand;
+      break;
+    }
+
+    const candPlan = getCachedNavPlan(
+      meta,
+      p.origin,
+      cand.position,
+      { stage, isZombie: false, currentGroundEnt: groundEnt },
+      now,
+      bs
+    );
+    if (candPlan && !candPlan.partial) {
+      chosenTarget = cand;
+      chosenPlan = candPlan;
+      break;
+    }
+    triedPartial.push(cand);
+  }
+
+  if (chosenTarget) {
+    meta.activeTargetKey = chosenTarget.key || "";
+    const objDist = reze.vec.distance(p.origin, chosenTarget.position);
     if (objDist > 85) {
-      const objPlan = getCachedNavPlan(
+      meta.buttonUseStart = 0;
+      applySubGoalToCommand(cmd, p, meta, chosenPlan, chosenTarget.position, false);
+      if (chosenTarget.classname === "func_button" && objDist < 120) {
+        cmd.use = true;
+        cmd.hasAimTarget = true;
+        cmd.aimTarget = chosenTarget.position;
+        meta.buttonUseStart = now;
+      }
+      return cmd;
+    }
+    if (chosenTarget.classname === "func_button") {
+      cmd.mode = "hold";
+      cmd.use = true;
+      cmd.hasAimTarget = true;
+      cmd.aimTarget = chosenTarget.position;
+      meta.activeSubGoal = "press_obj";
+      if (!meta.buttonUseStart) {
+        meta.buttonUseStart = now;
+      } else if (now - meta.buttonUseStart >= 1.5 && chosenTarget.key) {
+        buttonPressedUntil.set(chosenTarget.key, now + 25.0);
+        meta.buttonUseStart = 0;
+      }
+      return cmd;
+    }
+    meta.buttonUseStart = 0;
+  } else {
+    meta.buttonUseStart = 0;
+    meta.activeTargetKey = "";
+    for (const pt of triedPartial) {
+      if (pt && pt.key) {
+        meta.blockedTargets[pt.key] = now + 8.0;
+      }
+    }
+
+    // Try following a reachable teammate who is further along toward objective
+    const refPos = (snap.escapeObj && snap.escapeObj.position) || (snap.obj && snap.obj.position);
+    const allies = [];
+    for (const h of snap.aliveHumans) {
+      if (!h || h.id === id) continue;
+      if (reze.vec.distance(p.origin, h.origin) <= 140) continue;
+      const rank = refPos ? reze.vec.distance(h.origin, refPos) : reze.vec.distance(p.origin, h.origin);
+      allies.push({ h, rank });
+    }
+    allies.sort((a, b) => a.rank - b.rank);
+    const maxAllies = Math.min(3, allies.length);
+    for (let i = 0; i < maxAllies; i++) {
+      const ally = allies[i].h;
+      const allyPlan = getCachedNavPlan(
         meta,
         p.origin,
-        snap.obj.position,
+        ally.origin,
         { stage, isZombie: false, currentGroundEnt: groundEnt },
         now,
         bs
       );
-      applySubGoalToCommand(cmd, p, meta, objPlan, snap.obj.position, false);
-      if (snap.obj.classname === "func_button" && objDist < 120) {
-        cmd.use = true;
-        cmd.hasAimTarget = true;
-        cmd.aimTarget = snap.obj.position;
+      if (allyPlan && !allyPlan.partial) {
+        applySubGoalToCommand(cmd, p, meta, allyPlan, ally.origin, false);
+        meta.activeSubGoal = "follow_ally";
+        return cmd;
       }
-      return cmd;
-    }
-    if (snap.obj.classname === "func_button") {
-      cmd.mode = "hold";
-      cmd.use = true;
-      cmd.hasAimTarget = true;
-      cmd.aimTarget = snap.obj.position;
-      meta.activeSubGoal = "press_obj";
-      return cmd;
     }
   }
 
@@ -1252,13 +1444,66 @@ function planZombieBot(id, p, meta, tier, now, snap, bs) {
     bs
   );
 
+  // If primary target is unreachable across a cliff/pit and zombie is stuck, pick another reachable human or roam
+  let pursuitTarget = nearHuman;
+  let activeZmPlan = zmPlan;
+  if (zmPlan && zmPlan.partial && bs && bs.stuckTime >= 2.4) {
+    const altHumans = [];
+    for (const h of snap.aliveHumans) {
+      if (!h || h.id === nearHuman.id) continue;
+      altHumans.push({ h, dist: reze.vec.distance(p.origin, h.origin) });
+    }
+    altHumans.sort((a, b) => a.dist - b.dist);
+    let foundReachable = false;
+    const maxAlt = Math.min(3, altHumans.length);
+    for (let i = 0; i < maxAlt; i++) {
+      const alt = altHumans[i].h;
+      const altPlan = getCachedNavPlan(
+        meta,
+        p.origin,
+        alt.origin,
+        {
+          stage,
+          isZombie: true,
+          preferFlank: meta.zombieArch === "flanker",
+          allowTeleports: true,
+          botDps: 110,
+          currentGroundEnt: groundEnt,
+        },
+        now,
+        bs
+      );
+      if (altPlan && !altPlan.partial) {
+        pursuitTarget = alt;
+        activeZmPlan = altPlan;
+        foundReachable = true;
+        break;
+      }
+    }
+    if (!foundReachable) {
+      meta.roamUntil = 0;
+      const roamPt = pickRoamPoint(p.origin, meta, now);
+      const roamPlan = getCachedNavPlan(
+        meta,
+        p.origin,
+        roamPt,
+        { stage, isZombie: true, allowTeleports: true, botDps: 110, currentGroundEnt: groundEnt },
+        now,
+        bs
+      );
+      applySubGoalToCommand(cmd, p, meta, roamPlan, roamPt, true);
+      meta.activeSubGoal = "roam_unstick";
+      return cmd;
+    }
+  }
+
   const firstSg =
-    zmPlan && Array.isArray(zmPlan.subGoals) && zmPlan.subGoals.length > 0
-      ? zmPlan.subGoals[0]
+    activeZmPlan && Array.isArray(activeZmPlan.subGoals) && activeZmPlan.subGoals.length > 0
+      ? activeZmPlan.subGoals[0]
       : null;
 
   if (firstSg && firstSg.action !== "move_to") {
-    applySubGoalToCommand(cmd, p, meta, zmPlan, nearHuman.origin, true);
+    applySubGoalToCommand(cmd, p, meta, activeZmPlan, pursuitTarget.origin, true);
     return cmd;
   }
 
@@ -1266,24 +1511,24 @@ function planZombieBot(id, p, meta, tier, now, snap, bs) {
   let goal = advanceAndPickWaypoint(
     meta,
     p.origin,
-    zmPlan ? zmPlan.waypoints : null,
-    nearHuman.origin
+    activeZmPlan ? activeZmPlan.waypoints : null,
+    pursuitTarget.origin
   );
-  if (meta.zombieArch === "flanker" && hDist > 260 && goal === nearHuman.origin) {
-    const dir = reze.vec.normalize(reze.vec.sub(nearHuman.origin, p.origin));
+  if (meta.zombieArch === "flanker" && hDist > 260 && goal === pursuitTarget.origin) {
+    const dir = reze.vec.normalize(reze.vec.sub(pursuitTarget.origin, p.origin));
     const perp = { x: -dir.y * meta.flankSign, y: dir.x * meta.flankSign, z: 0 };
-    goal = reze.vec.add(nearHuman.origin, reze.vec.scale(perp, 110));
+    goal = reze.vec.add(pursuitTarget.origin, reze.vec.scale(perp, 110));
   }
 
   cmd.mode = "run_to";
   cmd.moveGoal = goal;
   cmd.hasMoveGoal = true;
-  cmd.targetEnt = nearHuman.id;
+  cmd.targetEnt = pursuitTarget.id;
   cmd.hasAimTarget = true;
-  cmd.aimTarget = nearHuman.origin;
+  cmd.aimTarget = pursuitTarget.origin;
   meta.activeSubGoal = "pursue";
 
-  if (nearHuman.origin.z - p.origin.z > 42 && hDist < 220) {
+  if (pursuitTarget.origin.z - p.origin.z > 42 && reze.vec.distance(p.origin, pursuitTarget.origin) < 220) {
     cmd.jump = true;
   }
 
@@ -1300,7 +1545,7 @@ function runStaggeredPlanner(now) {
   const managed = reze.bots.list();
   if (managed.length === 0) return;
 
-  const snap = buildWorldSnapshot();
+  const snap = buildWorldSnapshot(now);
   const inHold = core.isCountdownHold();
   const batch = Math.min(PLANNER_BATCH_SIZE, managed.length);
 
@@ -1568,6 +1813,8 @@ export function initBots() {
   reze.on("map_start", () => {
     botMeta.fill(null);
     laserDodgeDecisions.clear();
+    completedTargets.clear();
+    buttonPressedUntil.clear();
     roundSkipStartAt = 0;
     roundSkipFired = false;
     lastJoinTime = -10.0;
@@ -1595,11 +1842,16 @@ export function initBots() {
     roundSkipStartAt = 0;
     roundSkipFired = false;
     laserDodgeDecisions.clear();
+    completedTargets.clear();
+    buttonPressedUntil.clear();
     for (const id of hasBotsApi() ? reze.bots.list() : []) {
       if (botMeta[id]) {
         botMeta[id].spawnOrigin = null;
         botMeta[id].navPlan = null;
         botMeta[id].navWpIdx = 0;
+        botMeta[id].blockedTargets = {};
+        botMeta[id].activeTargetKey = "";
+        botMeta[id].buttonUseStart = 0;
       }
       applyZombieClassForBot(id, botMeta[id]);
     }

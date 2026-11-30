@@ -1732,8 +1732,8 @@ export function initRpg() {
       }
     }
     for (const p of reze.players.all()) {
-      if (!p.connected) continue;
-      const profile = profiles.getProfile(p.id);
+      if (!p.connected || p.bot || p.hltv) continue;
+      const profile = profiles.getLoadedProfile(p.id);
       if (profile) profiles.saveProfileNow(profile);
     }
   });

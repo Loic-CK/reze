@@ -265,8 +265,18 @@ void StepAimSpring(BotSlot& bot, int id, double now, float dt, const Vec3& eyePo
     outAimErrorDeg = std::sqrt(remPitch * remPitch + remYaw * remYaw);
 }
 
+bool IsSafeFloorAt(int id, const Vec3& origin, float floorZ, const Vec3& dir, float dist) {
+    const Vec3 probeTop{origin.x + dir.x * dist, origin.y + dir.y * dist, floorZ + 22.0f};
+    const auto tr = engine::TraceHull(probeTop, probeTop - Vec3{0.0f, 0.0f, 134.0f}, 3 /* head_hull */, id, true);
+    if (tr.startSolid || tr.allSolid || tr.fraction >= 1.0f) {
+        return false;
+    }
+    const float probeFloorZ = tr.endPos.z - 18.0f;
+    return (floorZ - probeFloorZ) <= 96.0f;
+}
+
 void EvaluateWhiskerSteering(BotSlot& bot, int id, double now, const Vec3& origin, const Vec3& goal,
-                             bool onGround, bool ducking) {
+                             bool onGround, bool ducking, bool inWater, bool onLadder) {
     Vec3 raw = Normalize2D(goal - origin);
     if (raw.length2D() <= 1e-4f) {
         bot.steerDir = {0.0f, 0.0f, 0.0f};
@@ -349,14 +359,42 @@ void EvaluateWhiskerSteering(BotSlot& bot, int id, double now, const Vec3& origi
         }
     }
 
-    if (fractions[0] >= 0.85f || bot.autoVentCrouch || bot.stepJumpNeeded) {
+    if (bot.autoVentCrouch || bot.stepJumpNeeded) {
         bot.steerDir = raw;
         return;
     }
 
+    const bool checkDropOff = onGround && !inWater && !onLadder && (goal.z >= floorZ - 56.0f);
+    const float dist2D = Vec3{goal.x - origin.x, goal.y - origin.y, 0.0f}.length2D();
+    if (fractions[0] >= 0.85f) {
+        if (!checkDropOff || dist2D <= 84.0f || IsSafeFloorAt(id, origin, floorZ, raw, 44.0f)) {
+            bot.steerDir = raw;
+            return;
+        }
+        // Straight ahead drops off a ledge: jump across if a landing exists across the gap.
+        if (IsSafeFloorAt(id, origin, floorZ, raw, 140.0f) ||
+            IsSafeFloorAt(id, origin, floorZ, raw, 210.0f)) {
+            bot.stepJumpNeeded = true;
+            bot.vaultHighBarrier = true;
+            bot.steerDir = raw;
+            return;
+        }
+    }
+
+    std::array<bool, 8> safeFloor{};
+    for (int i = 0; i < 8; ++i) {
+        if (!checkDropOff || fractions[i] <= 0.25f) {
+            safeFloor[i] = true;
+        } else {
+            const Vec3 dir = Rotate2D(raw, kOffsetsDeg[i]);
+            safeFloor[i] = IsSafeFloorAt(id, origin, floorZ, dir, std::min(52.0f, probeDist * fractions[i] * 0.85f));
+        }
+    }
+
     if (now >= bot.bypassUntil) {
-        const float rightScore = fractions[1] + fractions[3] + fractions[5];
-        const float leftScore = fractions[2] + fractions[4] + fractions[6];
+        auto eff = [&](int idx) -> float { return safeFloor[idx] ? fractions[idx] : fractions[idx] * 0.1f; };
+        const float rightScore = eff(1) + eff(3) + eff(5);
+        const float leftScore = eff(2) + eff(4) + eff(6);
         bot.bypassSign = (leftScore > rightScore) ? -1 : 1;
         bot.bypassUntil = now + kBypassHoldSec;
     }
@@ -371,7 +409,8 @@ void EvaluateWhiskerSteering(BotSlot& bot, int id, double now, const Vec3& origi
             const int sign = (kOffsetsDeg[i] > 0.0f) ? 1 : -1;
             sideBias = (sign == bot.bypassSign) ? 0.22f : -0.10f;
         }
-        const float score = fractions[i] * 1.4f + align * 0.65f + sideBias;
+        const float dropPenalty = safeFloor[i] ? 0.0f : 2.2f;
+        const float score = fractions[i] * 1.4f + align * 0.65f + sideBias - dropPenalty;
         if (score > bestScore) {
             bestScore = score;
             bestIdx = i;
@@ -537,7 +576,7 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
         bot.vaultAirborne = false;
         bot.vaultUntil = 0.0;
     } else if (wantsMove) {
-        EvaluateWhiskerSteering(bot, id, now, origin, effectiveGoal, onGround, ducking);
+        EvaluateWhiskerSteering(bot, id, now, origin, effectiveGoal, onGround, ducking, inWater, onLadder);
         if (!onLadder && !inWater && onGround && !bot.autoVentCrouch && !bot.stepJumpNeeded) {
             const float dist2D = Vec3{effectiveGoal.x - origin.x, effectiveGoal.y - origin.y, 0.0f}.length2D();
             if (effectiveGoal.z - origin.z > 24.0f && dist2D < 120.0f) {
@@ -588,7 +627,22 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
 
     Vec3 moveDir = bot.steerDir;
     if (!ridingVehicle && bot.stuckDuration >= 2.2 && moveDir.length2D() > 0.1f) {
-        moveDir = Rotate2D(moveDir, 70.0f * static_cast<float>(bot.stuckStrafeSign));
+        const float floorZ = origin.z - (ducking ? 18.0f : 36.0f);
+        const Vec3 dirPos = Rotate2D(moveDir, 75.0f);
+        const Vec3 dirNeg = Rotate2D(moveDir, -75.0f);
+        const auto trPos = engine::TraceHull(origin, origin + dirPos * 52.0f, 1, id, true);
+        const auto trNeg = engine::TraceHull(origin, origin + dirNeg * 52.0f, 1, id, true);
+        float scorePos = (trPos.startSolid || trPos.allSolid) ? 0.0f : trPos.fraction;
+        float scoreNeg = (trNeg.startSolid || trNeg.allSolid) ? 0.0f : trNeg.fraction;
+        if (onGround && !inWater && !onLadder) {
+            if (!IsSafeFloorAt(id, origin, floorZ, dirPos, 48.0f)) scorePos -= 1.5f;
+            if (!IsSafeFloorAt(id, origin, floorZ, dirNeg, 48.0f)) scoreNeg -= 1.5f;
+        }
+        if (std::fabs(scorePos - scoreNeg) > 0.08f) {
+            moveDir = (scorePos > scoreNeg) ? dirPos : dirNeg;
+        } else {
+            moveDir = Rotate2D(moveDir, 75.0f * static_cast<float>(bot.stuckStrafeSign));
+        }
     }
 
     // Update smooth 60 Hz aim spring
