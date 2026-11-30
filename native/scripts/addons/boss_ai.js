@@ -53,60 +53,60 @@ export const AI_STATES = {
 export const ARCHETYPES = {
   gargantua: {
     role: "bruiser",
-    standoffDist: 78,
-    meleeReach: 118,
-    meleeConeHalfDeg: 65,
-    meleeWindupSec: 0.35,
-    meleeRecoverySec: 0.65,
-    meleeCooldownSec: 1.5,
+    standoffDist: 68,
+    meleeReach: 138,
+    meleeConeHalfDeg: 78,
+    meleeWindupSec: 0.25,
+    meleeRecoverySec: 0.35,
+    meleeCooldownSec: 1.25,
     meleeKnockback: 380,
     orbitDir: 0,
     preferredRange: 80,
-    turnRateDeg: 240,
+    turnRateDeg: 300,
     staggerThresholdPct: 0.14,
   },
   controller: {
     role: "caster",
-    standoffDist: 210,
-    meleeReach: 102,
-    meleeConeHalfDeg: 60,
-    meleeWindupSec: 0.30,
-    meleeRecoverySec: 0.60,
-    meleeCooldownSec: 1.6,
+    standoffDist: 200,
+    meleeReach: 118,
+    meleeConeHalfDeg: 72,
+    meleeWindupSec: 0.24,
+    meleeRecoverySec: 0.35,
+    meleeCooldownSec: 1.35,
     meleeKnockback: 360,
     orbitDir: 1,
     preferredRange: 220,
     backoffDist: 115,
-    turnRateDeg: 320,
+    turnRateDeg: 360,
     staggerThresholdPct: 0.12,
   },
   agrunt: {
     role: "stalker",
-    standoffDist: 70,
-    meleeReach: 98,
-    meleeConeHalfDeg: 65,
-    meleeWindupSec: 0.25,
-    meleeRecoverySec: 0.55,
-    meleeCooldownSec: 1.3,
+    standoffDist: 62,
+    meleeReach: 118,
+    meleeConeHalfDeg: 78,
+    meleeWindupSec: 0.20,
+    meleeRecoverySec: 0.30,
+    meleeCooldownSec: 1.10,
     meleeKnockback: 320,
     orbitDir: 1,
     flankAngleDeg: 24,
     preferredRange: 72,
-    turnRateDeg: 300,
+    turnRateDeg: 360,
     staggerThresholdPct: 0.14,
   },
   gonarch: {
     role: "siege",
-    standoffDist: 88,
-    meleeReach: 128,
-    meleeConeHalfDeg: 70,
-    meleeWindupSec: 0.45,
-    meleeRecoverySec: 0.80,
-    meleeCooldownSec: 1.8,
+    standoffDist: 78,
+    meleeReach: 148,
+    meleeConeHalfDeg: 82,
+    meleeWindupSec: 0.32,
+    meleeRecoverySec: 0.45,
+    meleeCooldownSec: 1.45,
     meleeKnockback: 440,
     orbitDir: 0,
     preferredRange: 90,
-    turnRateDeg: 200,
+    turnRateDeg: 250,
     staggerThresholdPct: 0.18,
   },
 };
@@ -149,6 +149,83 @@ function ctxSound(ctx, boss, key) {
 
 function numOr(v, fallback) {
   return Number.isFinite(v) ? v : fallback;
+}
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+/**
+ * Predicts a short-horizon horizontal intercept point ahead of a moving
+ * target, clamped inside the arena leash and falling back to `target.origin`
+ * if blocked by placed arena walls.
+ */
+function predictInterceptPos(origin, target, bossSpeed, boss, maxLeadSec = 0.55, maxLeadDist = 150) {
+  const tOrig = target && target.origin ? target.origin : { x: 0, y: 0, z: 0 };
+  const vel = target && target.velocity ? target.velocity : null;
+  if (!vel) return tOrig;
+  const vx = Number(vel.x) || 0;
+  const vy = Number(vel.y) || 0;
+  if (Math.hypot(vx, vy) <= 10) return tOrig;
+
+  const dist = origin ? dist2d(origin, tOrig) : 0;
+  const leadT = clamp((dist / Math.max(160, bossSpeed || 200)) * 0.65, 0, maxLeadSec);
+  let lx = vx * leadT;
+  let ly = vy * leadT;
+  const leadLen = Math.hypot(lx, ly);
+  if (leadLen <= 1e-3) return tOrig;
+  if (leadLen > maxLeadDist) {
+    const s = maxLeadDist / leadLen;
+    lx *= s;
+    ly *= s;
+  }
+
+  let px = tOrig.x + lx;
+  let py = tOrig.y + ly;
+
+  if (boss && boss.arenaRadius > 0 && boss.origin) {
+    const maxR = boss.arenaRadius * 0.95;
+    const dx = px - boss.origin.x;
+    const dy = py - boss.origin.y;
+    const d = Math.hypot(dx, dy);
+    if (d > maxR && d > 1e-3) {
+      px = boss.origin.x + (dx / d) * maxR;
+      py = boss.origin.y + (dy / d) * maxR;
+    }
+  }
+
+  if (boss) {
+    const walls = extractArenaWalls(boss);
+    if (walls.length > 0) {
+      const segDx = px - tOrig.x;
+      const segDy = py - tOrig.y;
+      const segLen = Math.hypot(segDx, segDy);
+      if (segLen > 1e-3) {
+        const hitDist = raycastArenaWalls2D(tOrig, segDx, segDy, segLen, walls, computeBossBodyRadius(boss));
+        if (hitDist < segLen * 0.9) return tOrig;
+      }
+    }
+  }
+
+  return { x: px, y: py, z: tOrig.z };
+}
+
+/**
+ * Computes pursuit move speed, granting melee archetypes a catch-up surge
+ * when closing distance or chasing sprinting players.
+ */
+function computePursuitSpeed(boss, ai, arch, dist2dTarget, targetSpeed) {
+  const base = Number.isFinite(boss.moveSpeed) ? boss.moveSpeed : 200;
+  if (arch.role !== "caster" && dist2dTarget > arch.meleeReach * 1.1 && (targetSpeed > 90 || dist2dTarget > 180)) {
+    if (boss.enraged) {
+      return Math.min(420, Math.max(base * 1.28, 275));
+    }
+    if (ai && ai.phase === 2) {
+      return Math.min(420, Math.max(base * 1.25, 250));
+    }
+    return Math.min(420, Math.max(base * 1.22, arch.role === "siege" ? 215 : 235));
+  }
+  return base;
 }
 
 /**
@@ -599,32 +676,35 @@ export function selectBestAbility(boss, entPos, target, kit, now = reze.server.g
     losClear = Boolean(tr && tr.fraction >= 0.85);
   }
 
+  const arenaR = Math.max(380, Number(boss && boss.arenaRadius) || 380);
+  const slamMaxDist = boss && boss.enraged ? 350 : 290;
+  const vortexMaxDist = boss && boss.enraged ? 450 : 410;
+
   let bestKey = null;
   let bestScore = 0;
   for (const key of kit) {
     let score = 0;
     switch (key) {
       case "slam": {
-        // Best with >=1 eligible player within 260u (bonus per extra player);
-        // penalized when the nearest player is > 280u away.
-        const near = countWithin(260);
-        score = 60 + 40 * near;
-        if (nearest > 280) score *= 0.15;
+        // Only cast when at least 1 eligible player is inside shockwave range.
+        const near = countWithin(slamMaxDist);
+        if (near > 0) {
+          score = 75 + 40 * near + (dist <= 170 ? 20 : 0);
+        }
         break;
       }
       case "vortex": {
-        // Best when the caster (or >=2 players) are within 350u, or the
-        // target is kiting at 160-360u.
-        const within350 = countWithin(350);
-        const kiting = dist > 160 && dist < 360;
-        if (within350 >= 2 || (arch && arch.role === "caster" && within350 >= 1) || kiting) {
-          score = 70 + 15 * within350 + (kiting ? 25 : 0);
+        // Best when multiple players are nearby, caster is threatened, or target is kiting.
+        const within = countWithin(vortexMaxDist);
+        const kiting = dist >= 130 && dist <= 440;
+        if (within >= 2 || (arch && arch.role === "caster" && within >= 1) || kiting) {
+          score = 75 + 15 * within + (kiting ? 25 : 0);
         }
         break;
       }
       case "charge": {
-        // Requires dist in [130, 420] AND a clear lane — never charge into BSP or arena walls.
-        if (dist >= 130 && dist <= 420) {
+        // Gap closer along a clear lane — never charge straight through BSP or arena walls.
+        if (dist >= 130 && dist <= Math.max(650, arenaR * 1.5) && target && target.origin) {
           const tr = reze.entities.traceLine(
             { x: origin.x, y: origin.y, z: origin.z + 36 },
             { x: target.origin.x, y: target.origin.y, z: target.origin.z + 36 },
@@ -635,23 +715,25 @@ export function selectBestAbility(boss, entPos, target, kit, now = reze.server.g
           const dy = target.origin.y - origin.y;
           const bodyR = computeBossBodyRadius(boss);
           const arenaDist = raycastArenaWalls2D(origin, dx, dy, dist, extractArenaWalls(boss), bodyR);
-          if ((tr && tr.fraction < 0.85) || arenaDist < dist * 0.85) score = 0;
-          else score = 85;
+          const bspDist = tr ? tr.fraction * dist : dist;
+          const minClear = Math.min(dist * 0.85, Math.max(120, dist - 72));
+          if (arenaDist < 110 || bspDist < 110 || arenaDist < minClear || bspDist < minClear) score = 0;
+          else score = 90 + (dist > 220 ? 15 : 0) + (targetSpeed > 120 ? 15 : 0);
         }
         break;
       }
       case "laser_sweep": {
-        // Strong at mid-long range [140, 520] with clear LOS.
-        if (dist >= 140 && dist <= 520) {
-          score = losClear ? 85 : 12;
+        // Strong across mid-to-full-arena range with clear LOS.
+        if (dist >= 110 && dist <= Math.max(760, arenaR * 1.85)) {
+          score = (losClear ? 90 : 25) + (dist > 220 ? 15 : 0);
         }
         break;
       }
       case "plasma_orbs": {
-        // Strong at [150, 540] when the target is moving or LOS is mostly clear.
-        if (dist >= 150 && dist <= 540) {
-          score = 80 + (targetSpeed > 40 ? 15 : 0);
-          if (!losClear) score *= 0.4;
+        // Strong across mid-to-full-arena range, especially against moving targets.
+        if (dist >= 110 && dist <= Math.max(820, arenaR * 1.95)) {
+          score = 85 + (targetSpeed > 40 ? 20 : 0);
+          if (!losClear) score *= 0.45;
         }
         break;
       }
@@ -1026,10 +1108,11 @@ export function tickBossAi(boss, now, ctx) {
     ai.state = AI_STATES.ENGAGE;
   }
 
-  // Abilities own the boss while a telegraphed cast locks movement
+  // Abilities own the boss while a telegraphed cast locks movement; do not
+  // start a new cast mid-melee-windup so swings are never silently aborted.
   const ab =
     c.abilities && typeof c.abilities.tickBossAbilities === "function"
-      ? c.abilities.tickBossAbilities(boss, target, now)
+      ? c.abilities.tickBossAbilities(boss, target, now, { allowNewCast: ai.state !== AI_STATES.MELEE_WINDUP })
       : { movementLocked: false };
   if (ab && ab.movementLocked) {
     ai.state = AI_STATES.ABILITY_CAST;
@@ -1043,23 +1126,48 @@ export function tickBossAi(boss, now, ctx) {
     ai.state = AI_STATES.ENGAGE;
   }
 
+  const sendWindupMotorCmd = (liveTgt, aimYaw, leashNav) => {
+    const lungeSpeed = Math.min(420, Math.max((boss.moveSpeed || 200) * 1.1, 235));
+    if (liveTgt && dist2d(ent.origin, liveTgt.origin) > arch.standoffDist) {
+      setCmd({
+        mode: "move",
+        goal: { x: liveTgt.origin.x, y: liveTgt.origin.y, z: ent.origin.z },
+        facePos: liveTgt.origin,
+        hasFacePos: true,
+        animLocked: true,
+        desiredSpeed: lungeSpeed,
+        preferRun: true,
+        ...leashOf(leashNav),
+        maxTurnRateDeg: arch.turnRateDeg * 1.3,
+      });
+    } else {
+      setCmd({
+        mode: "hold",
+        facePos: faceAlong(aimYaw),
+        hasFacePos: true,
+        animLocked: true,
+        desiredSpeed: 0,
+        ...leashOf(leashNav),
+        maxTurnRateDeg: arch.turnRateDeg * 1.3,
+      });
+    }
+  };
+
   if (ai.state === AI_STATES.MELEE_WINDUP && ai.meleeState) {
     const ms = ai.meleeState;
-    setCmd({
-      mode: "hold",
-      facePos: faceAlong(ms.aimYaw),
-      hasFacePos: true,
-      animLocked: true,
-      desiredSpeed: 0,
-      ...leashOf(null),
-      maxTurnRateDeg: arch.turnRateDeg,
-    });
+    const candTgt = (ms.targetId > 0 ? reze.players.byId(ms.targetId) : null) || target;
+    const liveTgt = candTgt && isEligible(candTgt) ? candTgt : null;
+    if (liveTgt && now < ms.hitAt - 0.08) {
+      ms.aimYaw = (Math.atan2(liveTgt.origin.y - ent.origin.y, liveTgt.origin.x - ent.origin.x) * 180) / Math.PI;
+    }
+    sendWindupMotorCmd(liveTgt, ms.aimYaw, null);
 
     if (now >= ms.hitAt && !ms.hitDone) {
       ms.hitDone = true;
       executeMeleeCleave(boss, ent, arch, ms, now, c);
     }
     if (now >= ms.endAt) {
+      ai.meleeState = null;
       ai.state = AI_STATES.MELEE_RECOVERY;
     }
     return;
@@ -1069,6 +1177,8 @@ export function tickBossAi(boss, now, ctx) {
     if (now < ai.recoveryUntil) {
       setCmd({
         mode: "hold",
+        facePos: target ? target.origin : undefined,
+        hasFacePos: Boolean(target),
         animLocked: false,
         desiredSpeed: 0,
         ...leashOf(null),
@@ -1087,7 +1197,7 @@ export function tickBossAi(boss, now, ctx) {
   const zDiffTarget = target ? Math.abs(target.origin.z - ent.origin.z) : Infinity;
 
   // Melee trigger: close enough, aligned in z, off cooldown
-  if (target && now >= ai.meleeReadyAt && dist2dTarget <= arch.meleeReach * 0.92 && zDiffTarget <= 96) {
+  if (target && now >= ai.meleeReadyAt && dist2dTarget <= arch.meleeReach * 1.02 && zDiffTarget <= 96) {
     const aimYaw = (Math.atan2(target.origin.y - ent.origin.y, target.origin.x - ent.origin.x) * 180) / Math.PI;
     const hitAt = now + arch.meleeWindupSec;
     const endAt = hitAt + 0.1;
@@ -1098,15 +1208,7 @@ export function tickBossAi(boss, now, ctx) {
     if (typeof ent.setAnim === "function") ent.setAnim(preset.seq.attack, 1.2, true);
     reze.sound.emitAt(ent.origin, ctxSound(c, boss, "attack"), 0.7, 0.9, 0, 100);
     reze.fx.dlight(ent.origin, 18, preset.color, 6, 20);
-    setCmd({
-      mode: "hold",
-      facePos: faceAlong(aimYaw),
-      hasFacePos: true,
-      animLocked: true,
-      desiredSpeed: 0,
-      ...leashOf(nav),
-      maxTurnRateDeg: arch.turnRateDeg,
-    });
+    sendWindupMotorCmd(target, aimYaw, nav);
     return;
   }
 
@@ -1133,6 +1235,9 @@ export function tickBossAi(boss, now, ctx) {
   }
 
   if (target) {
+    const targetSpeed = target.velocity ? reze.vec.length(target.velocity) : 0;
+    const pursuitSpeed = computePursuitSpeed(boss, ai, arch, dist2dTarget, targetSpeed);
+
     if (arch.role === "caster") {
       if (dist2dTarget < arch.backoffDist) {
         // Too close — back away while facing the target
@@ -1149,9 +1254,10 @@ export function tickBossAi(boss, now, ctx) {
         cmd.facePos = target.origin;
       } else if (dist2dTarget > arch.preferredRange + 50) {
         // Too far — approach
+        const pred = predictInterceptPos(ent.origin, target, pursuitSpeed, boss);
         cmd.mode = "move";
-        cmd.goal = { x: target.origin.x, y: target.origin.y, z: ent.origin.z };
-        cmd.desiredSpeed = boss.moveSpeed;
+        cmd.goal = { x: pred.x, y: pred.y, z: ent.origin.z };
+        cmd.desiredSpeed = pursuitSpeed;
         cmd.preferRun = true;
         cmd.hasFacePos = true;
         cmd.facePos = target.origin;
@@ -1175,37 +1281,39 @@ export function tickBossAi(boss, now, ctx) {
         ai.flankSign = ai.flankSign >= 0 ? -1 : 1;
         ai.nextFlankFlipAt = now + 4.0;
       }
-      let goalX = target.origin.x;
-      let goalY = target.origin.y;
-      if (dist2dTarget > 140) {
-        // Aim at an offset point rotated by flankSign * flankAngleDeg around the target
-        const relX = ent.origin.x - target.origin.x;
-        const relY = ent.origin.y - target.origin.y;
+      const pred = predictInterceptPos(ent.origin, target, pursuitSpeed, boss);
+      let goalX = pred.x;
+      let goalY = pred.y;
+      if (dist2dTarget > 150) {
+        // Aim at an offset point rotated by flankSign * flankAngleDeg around the predicted intercept
+        const relX = ent.origin.x - pred.x;
+        const relY = ent.origin.y - pred.y;
         const rot = ai.flankSign * ((arch.flankAngleDeg || 24) * Math.PI) / 180;
         const cosR = Math.cos(rot);
         const sinR = Math.sin(rot);
-        goalX = target.origin.x + relX * cosR - relY * sinR;
-        goalY = target.origin.y + relX * sinR + relY * cosR;
+        goalX = pred.x + relX * cosR - relY * sinR;
+        goalY = pred.y + relX * sinR + relY * cosR;
       }
       cmd.mode = "move";
       cmd.goal = { x: goalX, y: goalY, z: ent.origin.z };
-      cmd.desiredSpeed = boss.moveSpeed;
-      cmd.preferRun = dist2dTarget > boss.arenaRadius * 0.45;
+      cmd.desiredSpeed = pursuitSpeed;
+      cmd.preferRun = dist2dTarget > 140;
       cmd.hasFacePos = true;
       cmd.facePos = target.origin;
     } else {
       // bruiser / siege: stop cleanly at standoff distance instead of walking
-      // on top of the player; otherwise chase (run when far across the arena)
+      // on top of the player; otherwise chase predicted intercept
       if (dist2dTarget <= arch.standoffDist) {
         cmd.mode = "idle";
         cmd.desiredSpeed = 0;
         cmd.hasFacePos = true;
         cmd.facePos = target.origin;
       } else {
+        const pred = predictInterceptPos(ent.origin, target, pursuitSpeed, boss);
         cmd.mode = "move";
-        cmd.goal = { x: target.origin.x, y: target.origin.y, z: ent.origin.z };
-        cmd.desiredSpeed = boss.moveSpeed;
-        cmd.preferRun = dist2dTarget > boss.arenaRadius * 0.45;
+        cmd.goal = { x: pred.x, y: pred.y, z: ent.origin.z };
+        cmd.desiredSpeed = pursuitSpeed;
+        cmd.preferRun = dist2dTarget > 150;
         cmd.hasFacePos = true;
         cmd.facePos = target.origin;
       }

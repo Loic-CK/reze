@@ -371,6 +371,14 @@ void EvaluateSteering(Boss& b, double gameTime) {
     const Vec3 goalDir = Normalize2D(cmd.goal - b.state.origin);
     const float whiskerDist = std::max(72.0f, cfg.bodyRadius + 44.0f);
 
+    if (b.state.stuckTime <= 0.8f && WhiskerDanger(b, goalDir, whiskerDist) < 0.1f) {
+        b.steerDir = goalDir;
+        b.bypassSign = 0;
+        b.lastSteerTime = gameTime;
+        b.steerDue = false;
+        return;
+    }
+
     float bestScore = -1e9f;
     int bestIdx = -1;
     bool anyForwardClear = false;
@@ -639,7 +647,7 @@ void ProcessBoss(Boss& b, double gameTime, float dt) {
     if (cmd.mode == MoveMode::Move) {
         const Vec3 curForward = ForwardFromYaw(st.yaw);
         const float align = std::clamp(curForward.x * b.steerDir.x + curForward.y * b.steerDir.y, -1.0f, 1.0f);
-        const float turnFactor = std::clamp(align * 0.5f + 0.5f, 0.25f, 1.0f);
+        const float turnFactor = std::clamp(align * 0.35f + 0.65f, 0.60f, 1.0f);
         const Vec3 desired = b.steerDir * (cmd.desiredSpeed * turnFactor);
         const float curSpeed = velXY.length2D();
         const float desSpeed = desired.length2D();

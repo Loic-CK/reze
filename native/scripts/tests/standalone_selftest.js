@@ -1814,7 +1814,9 @@ function runStandaloneSuite() {
         const nPreset = zoneEditor.nudgeSelectedZone(hb.id, "preset", 1);
         assert(nPreset && nPreset.preset === "controller", `preset nudge -> '${nPreset && nPreset.preset}' != 'controller'`);
         assert(
-          nPreset.baseHp === 4500 && nPreset.hpPerHuman === 600 && nPreset.moveSpeed === 210,
+          nPreset.baseHp === 4500 &&
+            nPreset.hpPerHuman === 600 &&
+            nPreset.moveSpeed === bosses.PRESETS.controller.moveSpeed,
           `preset cycle did not adopt controller stats (hp=${nPreset.baseHp} hph=${nPreset.hpPerHuman} speed=${nPreset.moveSpeed})`
         );
         const origRadius = zone.arenaRadius;
@@ -2490,6 +2492,99 @@ function runStandaloneSuite() {
           blockedCharge === null,
           `charge selected straight through placed arena wall (got ${blockedCharge})`
         );
+
+        // Regression (far-arena abilities + no empty-air slam):
+        // 1) slam must NOT score > 0 when no eligible player is within slam range.
+        const emptyAirOrigin = { x: hb.origin.x, y: hb.origin.y, z: hb.origin.z + 600 };
+        const emptyAirBoss = {
+          entId: boss2.entId,
+          presetKey: "gargantua",
+          preset: bosses.PRESETS.gargantua,
+          origin: emptyAirOrigin,
+          arenaRadius: 573,
+          enraged: false,
+          testMode: true,
+          structures: [],
+          gate: null,
+        };
+        const emptyAirSlam = bossAi.selectBestAbility(
+          emptyAirBoss,
+          emptyAirOrigin,
+          { id: hb.id, origin: { x: emptyAirOrigin.x + 530, y: emptyAirOrigin.y, z: emptyAirOrigin.z }, velocity: { x: 0, y: 0, z: 0 } },
+          ["slam"]
+        );
+        assert(emptyAirSlam === null, `slam selected on empty air at 530u (got ${emptyAirSlam})`);
+
+        // 2) On a 573u-radius arena at 530u along a clear BSP sightline, gap-closer /
+        // ranged abilities (charge / laser_sweep) must remain selectable, and charge
+        // must still be allowed when the target stands ~35u in front of a back wall.
+        let clearDir = null;
+        for (let k = 0; k < 16; k++) {
+          const ang = (k / 16) * Math.PI * 2;
+          const ux = Math.cos(ang);
+          const uy = Math.sin(ang);
+          const trOpen = reze.entities.traceLine(
+            { x: hb.origin.x, y: hb.origin.y, z: hb.origin.z + 36 },
+            { x: hb.origin.x + ux * 540, y: hb.origin.y + uy * 540, z: hb.origin.z + 36 },
+            boss2.entId,
+            true
+          );
+          if (trOpen && !trOpen.allSolid && trOpen.fraction >= 0.99) {
+            clearDir = { ux, uy };
+            break;
+          }
+        }
+        if (clearDir) {
+          const farArenaBoss = {
+            entId: boss2.entId,
+            presetKey: "gargantua",
+            preset: bosses.PRESETS.gargantua,
+            origin: hb.origin,
+            arenaRadius: 573,
+            enraged: false,
+            testMode: true,
+            structures: [],
+            gate: null,
+          };
+          const farTgt = {
+            id: hb.id,
+            origin: { x: hb.origin.x + clearDir.ux * 530, y: hb.origin.y + clearDir.uy * 530, z: hb.origin.z },
+            velocity: { x: 240, y: 0, z: 0 },
+          };
+          const farChoice = bossAi.selectBestAbility(farArenaBoss, hb.origin, farTgt, ["charge", "laser_sweep"]);
+          assert(
+            farChoice === "charge" || farChoice === "laser_sweep",
+            `expected charge/laser_sweep at 530u in 573u arena, got ${farChoice}`
+          );
+
+          const perpX = -clearDir.uy;
+          const perpY = clearDir.ux;
+          const wallCenterX = hb.origin.x + clearDir.ux * 300;
+          const wallCenterY = hb.origin.y + clearDir.uy * 300;
+          const backWallBoss = {
+            ...farArenaBoss,
+            structures: [
+              {
+                kind: "wall",
+                pointA: { x: wallCenterX - perpX * 160, y: wallCenterY - perpY * 160, z: wallFloorZ },
+                pointB: { x: wallCenterX + perpX * 160, y: wallCenterY + perpY * 160, z: wallFloorZ },
+                floorZ: wallFloorZ,
+                height: 140,
+                thickness: 28,
+              },
+            ],
+          };
+          const inFrontOfWallTgt = {
+            id: hb.id,
+            origin: { x: hb.origin.x + clearDir.ux * 245, y: hb.origin.y + clearDir.uy * 245, z: hb.origin.z },
+            velocity: { x: 0, y: 0, z: 0 },
+          };
+          const nearWallCharge = bossAi.selectBestAbility(backWallBoss, hb.origin, inFrontOfWallTgt, ["charge"]);
+          assert(
+            nearWallCharge === "charge",
+            `charge wrongly blocked when target is in front of back wall (got ${nearWallCharge})`
+          );
+        }
 
         // Unit: extractArenaWalls must convert BOTH placed structure walls and
         // the boss energy gate into collision walls, and must inflate the half

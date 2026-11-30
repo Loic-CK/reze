@@ -72,7 +72,7 @@ export const PRESETS = {
     seq: { idle: 2, walk: 4, run: 5, attack: 8, die: 14, stomp: 9, cast: 6, enrage: 7, flinch: 12 },
     baseHp: 6000,
     hpPerHuman: 700,
-    moveSpeed: 175,
+    moveSpeed: 225,
     meleeRange: 115,
     meleeDamage: 28,
     meleeKnockback: 420,
@@ -88,7 +88,7 @@ export const PRESETS = {
     seq: { idle: 15, walk: 16, run: 17, attack: 0, die: 18, stomp: 1, cast: 5, enrage: 2, flinch: 6 },
     baseHp: 4500,
     hpPerHuman: 600,
-    moveSpeed: 210,
+    moveSpeed: 225,
     meleeRange: 105,
     meleeDamage: 22,
     meleeKnockback: 380,
@@ -104,7 +104,7 @@ export const PRESETS = {
     seq: { idle: 0, walk: 2, run: 3, attack: 8, die: 24, stomp: 1, cast: 19, enrage: 1, flinch: 6 },
     baseHp: 4000,
     hpPerHuman: 550,
-    moveSpeed: 225,
+    moveSpeed: 250,
     meleeRange: 95,
     meleeDamage: 20,
     meleeKnockback: 340,
@@ -120,7 +120,7 @@ export const PRESETS = {
     seq: { idle: 0, walk: 2, run: 3, attack: 5, die: 4, stomp: 13, cast: 9, enrage: 13, flinch: 10 },
     baseHp: 8000,
     hpPerHuman: 850,
-    moveSpeed: 150,
+    moveSpeed: 205,
     meleeRange: 125,
     meleeDamage: 30,
     meleeKnockback: 480,
@@ -708,7 +708,7 @@ export function onTestZone(playerId, zone, onDone) {
     done();
     return;
   }
-  const boss = spawnBoss({ ...zone, testMode: true, baseHp: 1500, hpPerHuman: 0 });
+  const boss = spawnBoss({ ...zone, testMode: true, _allowTestAbilities: true, baseHp: 1500, hpPerHuman: 0 });
   if (!boss) {
     done();
     return;
@@ -1077,10 +1077,11 @@ export function spawnBoss(optsOrZone) {
     curHp: maxHp,
     state: "active", // "active" | "dying"
     enraged: false,
-    nextAbilityAt: reze.server.gameTime + 4.0,
+    nextAbilityAt: reze.server.gameTime + (testMode ? 1.5 : 3.2),
     abilityIndex: 0,
     damageByPlayer: new Map(), // playerId -> damage dealt
     testMode,
+    _allowTestAbilities: Boolean(o._allowTestAbilities),
     onDone: typeof o.onDone === "function" ? o.onDone : null,
     patrolMode,
     waypoints,
