@@ -25,8 +25,8 @@ gitops-hygiene:
     GIT_DEPTH: 20
     DEBIAN_FRONTEND: noninteractive
   before_script:
-    # shellcheck is installed so scripts/gitops-check.sh runs static shell lint in CI
-    - apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 git ca-certificates shellcheck
+    # shellcheck runs static shell lint in scripts/gitops-check.sh; g++ provides `c++` for C++20 bot unit tests
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 git ca-certificates shellcheck g++
   script:
     - ./scripts/gitops-check.sh --skip-build
     - python3 -m unittest discover -s tests -p "test_*.py" -v
