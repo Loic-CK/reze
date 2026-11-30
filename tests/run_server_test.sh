@@ -348,12 +348,12 @@ DEADLINE=$((START_EPOCH + EFFECTIVE_TIMEOUT))
 
 # Start server in its own session/process group so cleanup can never orphan hlds_linux
 if command -v setsid >/dev/null 2>&1; then
-    setsid env REZE_HLDS_ROOT="$HLDS_ROOT" PORT="$PORT" MAP="$EFFECTIVE_MAP" MAXPLAYERS="$MAXPLAYERS" TICRATE="$TICRATE" FASTDL="${FASTDL:-0}" \
+    setsid env REZE_HLDS_ROOT="$HLDS_ROOT" PORT="$PORT" MAP="$EFFECTIVE_MAP" MAXPLAYERS="$MAXPLAYERS" TICRATE="$TICRATE" FASTDL="${FASTDL:-0}" HLDS_LOG_ON=1 \
         "$START_SH" "${START_EXTRA_ARGS[@]}" < "$FIFO" > "$STDOUT_RAW" 2>&1 &
     SERVER_PID=$!
     SERVER_PGID="$SERVER_PID"
 else
-    env REZE_HLDS_ROOT="$HLDS_ROOT" PORT="$PORT" MAP="$EFFECTIVE_MAP" MAXPLAYERS="$MAXPLAYERS" TICRATE="$TICRATE" FASTDL="${FASTDL:-0}" \
+    env REZE_HLDS_ROOT="$HLDS_ROOT" PORT="$PORT" MAP="$EFFECTIVE_MAP" MAXPLAYERS="$MAXPLAYERS" TICRATE="$TICRATE" FASTDL="${FASTDL:-0}" HLDS_LOG_ON=1 \
         "$START_SH" "${START_EXTRA_ARGS[@]}" < "$FIFO" > "$STDOUT_RAW" 2>&1 &
     SERVER_PID=$!
 fi
@@ -540,14 +540,14 @@ check_fail() {
 # 1. Clean boot & clean shutdown
 # Note: hlds_run's `quit 0` prints "Server Quit" and intentionally ends with `kill -2 $$` (exit 130).
 CRASH_REGEX='Server Failed|Segmentation fault|core dumped|Aborted \(core dumped\)|FATAL ERROR|Sys_Error|SZ_GetSpace|ED_Alloc: no free edicts|Assertion .* failed|double free|stack smashing detected|terminate called|\[META\] ERROR: dll: (Failed query|Not loading) plugin'
+crash_line="$(grep -Ev '\[META\] ERROR: dll: Not loading plugin .*; already loaded \(status=running\)' "$STDOUT_CLEAN" | grep -Em1 "$CRASH_REGEX" || true)"
 if [[ $TIMED_OUT -ne 0 ]]; then
     check_fail "Server timed out (limit=${EFFECTIVE_TIMEOUT}s, elapsed=${ELAPSED}s)"
 elif [[ $WAIT_FAILURES -ne 0 ]]; then
     check_fail "$WAIT_FAILURES WAIT_FOR step(s) timed out"
 elif ! grep -q "Console initialized\." "$STDOUT_CLEAN"; then
     check_fail "Server failed to initialize console"
-elif grep -Eq "$CRASH_REGEX" "$STDOUT_CLEAN"; then
-    crash_line="$(grep -Em1 "$CRASH_REGEX" "$STDOUT_CLEAN")"
+elif [[ -n "$crash_line" ]]; then
     check_fail "Server crash/fatal error detected: $crash_line"
 elif [[ $SERVER_RC -eq 0 ]] || { [[ $SERVER_RC -eq 130 ]] && grep -q "Server Quit" "$STDOUT_CLEAN"; }; then
     check_pass "Server booted and shut down cleanly (rc=$SERVER_RC, elapsed=${ELAPSED}s)"

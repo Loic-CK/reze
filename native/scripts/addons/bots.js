@@ -510,15 +510,17 @@ function reconcilePopulation(now) {
     return;
   }
 
-  const currentBots = managedIds.length;
-  const maxAllowedBySlots = Math.max(0, reze.server.maxPlayers - realInGame - unmanagedBots - 1);
+  const quotaManagedIds = managedIds.filter((id) => !botMeta[id]?.externalControl);
+  const currentBots = quotaManagedIds.length;
+  const extBots = managedIds.length - currentBots;
+  const maxAllowedBySlots = Math.max(0, reze.server.maxPlayers - realInGame - unmanagedBots - extBots - 1);
 
   let desiredBots = 0;
   if (hasExplicitQuota) {
     desiredBots = clamp(quotaOverride, 0, Math.min(32, maxAllowedBySlots));
   } else {
     const targetTotal = targetTotalOverride >= 0 ? targetTotalOverride : botCfg.targetTotal;
-    const rawNeeded = Math.max(0, targetTotal - realInGame - unmanagedBots);
+    const rawNeeded = Math.max(0, targetTotal - realInGame - unmanagedBots - extBots);
     desiredBots = Math.min(maxAllowedBySlots, clamp(rawNeeded, botCfg.minBots, botCfg.maxBots));
   }
 
@@ -531,7 +533,7 @@ function reconcilePopulation(now) {
     }
   } else if (currentBots > desiredBots) {
     const obj = getCurrentObjectivePoint();
-    const victimId = pickBotToRemove(managedIds, obj ? obj.position : null);
+    const victimId = pickBotToRemove(quotaManagedIds, obj ? obj.position : null);
     if (victimId > 0) {
       reze.bots.kick(victimId, "Making room for players");
       botMeta[victimId] = null;
@@ -2057,6 +2059,8 @@ export function evaluateRoundSkip(now = reze.server.gameTime, players = null) {
     if (p.alive) {
       if (core.isHuman(p.id)) realHumansAlive += 1;
       else if (core.isZombie(p.id)) realZombiesAlive += 1;
+      else if (csTeam === reze.CsTeam.CT) realHumansAlive += 1;
+      else if (csTeam === reze.CsTeam.Terrorist) realZombiesAlive += 1;
     } else if (core.isPendingRespawn(p.id)) {
       realPendingRespawn += 1;
     }

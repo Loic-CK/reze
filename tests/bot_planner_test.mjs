@@ -213,4 +213,15 @@ async function fixture() {
   assert.equal(command.fire, true, "damage-activated buttons are shot, not repeatedly used");
   assert.equal(command.targetEnt, 64);
 }
-console.log("PASS: perception, round lifecycle, grenade release, laser prediction, economy, Materia and outcome learning");
+{
+  const f = await fixture();
+  f.players.push(player(2, 2));
+  f.managed.push(2);
+  f.module.setExternalControl(1, true);
+  f.settings.set("bots.fill.target_total", 1);
+  f.reload();
+  f.second(2);
+  assert.equal(f.managed.includes(1), true, "externally controlled bot must not be kicked by quota");
+  assert.equal(f.managed.includes(2), false, "unprotected quota bot is removed when over target_total");
+}
+console.log("PASS: perception, round lifecycle, grenade release, laser prediction, economy, Materia, externalControl and outcome learning");

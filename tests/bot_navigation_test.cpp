@@ -349,6 +349,19 @@ void causalSynthetic() {
     world.vehicles.push_back(vehicle);
     const auto boarding = PlanSyntheticPath(data, world, {860, 0, 36}, {2400, 0, 224});
     assert(boarding.valid && boarding.subGoals.front().action == NavActionKind::Board);
+    // Vehicle boardPoint at z=-12 (dz=-44 from z=32) must succeed in synthetic walk mode,
+    // while excessive drops (< -64u) are still rejected.
+    world.vehicles[0].boardPoint = {1000, 0, -12};
+    world.vehicles[0].safeDeckWorldMin = {950, -50, -48};
+    world.vehicles[0].safeDeckWorldMax = {1050, 50, 16};
+    const auto lowerBoard = PlanSyntheticPath(data, world, {860, 0, 32}, {2400, 0, 224});
+    assert(lowerBoard.valid && lowerBoard.subGoals.front().action == NavActionKind::Board);
+    world.vehicles[0].boardPoint = {1000, 0, -68};
+    const auto tooLowBoard = PlanSyntheticPath(data, world, {860, 0, 32}, {2400, 0, 224});
+    assert(!tooLowBoard.valid || tooLowBoard.subGoals.front().action != NavActionKind::Board);
+    world.vehicles[0].boardPoint = {1000, 0, 36};
+    world.vehicles[0].safeDeckWorldMin = {950, -50, 0};
+    world.vehicles[0].safeDeckWorldMax = {1050, 50, 64};
     NavQueryOptions aboard;
     aboard.currentGroundEnt = 80;
     const auto riding = PlanSyntheticPath(data, world, {1000, 0, 36}, {2400, 0, 224}, aboard);

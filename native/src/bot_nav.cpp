@@ -57,6 +57,7 @@ struct NavEdge {
     int linkedEntId = 0;
     std::array<int, 4> evidence{-1, -1, -1, -1};
     bool learned = false;
+    bool verifiedStatic = false;
 };
 
 struct WallAabb {
@@ -214,17 +215,27 @@ int AddNode(NavGraph& g,
     return id;
 }
 
-void AddEdge(NavGraph& g, int from, int to, NavEdgeKind kind, float baseCost, int linkedBspIndex, int linkedEntId) {
+void AddEdge(NavGraph& g,
+             int from,
+             int to,
+             NavEdgeKind kind,
+             float baseCost,
+             int linkedBspIndex,
+             int linkedEntId,
+             bool verifiedStatic = false) {
     if (from < 0 || to < 0 || from == to) return;
     if (static_cast<int>(g.edges.size()) >= kMaxEdges) return;
     for (int edgeIdx : g.adj[static_cast<size_t>(from)]) {
-        const NavEdge& existing = g.edges[static_cast<size_t>(edgeIdx)];
+        NavEdge& existing = g.edges[static_cast<size_t>(edgeIdx)];
         if (existing.to == to && existing.kind == kind && existing.linkedBspIndex == linkedBspIndex) {
+            if (verifiedStatic) existing.verifiedStatic = true;
             return;
         }
     }
     const int edgeId = static_cast<int>(g.edges.size());
-    g.edges.push_back(NavEdge{from, to, kind, std::max(1.0f, baseCost), linkedBspIndex, linkedEntId});
+    NavEdge edge{from, to, kind, std::max(1.0f, baseCost), linkedBspIndex, linkedEntId};
+    edge.verifiedStatic = verifiedStatic;
+    g.edges.push_back(edge);
     g.adj[static_cast<size_t>(from)].push_back(edgeId);
 }
 
@@ -308,6 +319,8 @@ bool HasContinuousFloor(const NavGraph& g, const Vec3& a, const Vec3& b, QueryBu
     const float dist = a.distTo(b);
     if (dist > 1024.0f) return false;
     const int steps = std::max(1, static_cast<int>(std::ceil(dist / 32.0f)));
+    const float minEndZ = std::min(a.z, b.z);
+    const float maxEndZ = std::max(a.z, b.z);
     float previousZ = a.z;
     for (int i = 0; i <= steps; ++i) {
         const float t = static_cast<float>(i) / static_cast<float>(steps);
@@ -322,8 +335,10 @@ bool HasContinuousFloor(const NavGraph& g, const Vec3& a, const Vec3& b, QueryBu
             return false;
         }
         const float floorZ = tr.endPos.z - offset.z;
-        if (std::fabs(floorZ - mid.z) > 24.0f ||
-            std::fabs(floorZ - previousZ) > 32.0f ||
+        if (floorZ > maxEndZ + 28.0f ||
+            floorZ < minEndZ - 48.0f ||
+            (floorZ - previousZ) > 26.0f ||
+            (previousZ - floorZ) > 64.0f ||
             InsideAnyAabb(tr.endPos - Vec3{0, 0, 32}, g.lethalHurts, 4.0f)) {
             return false;
         }
@@ -353,7 +368,7 @@ bool FeasibleMotion(const NavGraph& g, const bot_world::WorldSnapshot& world,
     const float d2 = (b - a).length2D();
     if (kind == NavEdgeKind::Walk || kind == NavEdgeKind::Crouch) {
         if (std::fabs(dz) > std::max(24.0f, d2 * 0.7f) || d2 > 1024.0f) return false;
-        if (!live) return std::fabs(dz) <= 24.0f; // No synthetic collision floors/ramp evidence.
+        if (!live) return dz <= 24.0f && dz >= -64.0f; // No synthetic collision floors/ramp evidence.
         if (kind == NavEdgeKind::Crouch) {
             // BSP/grid points use standing centers; captured ducked player origins
             // are already 18 units lower. Accept either only after a hull/floor check.
@@ -709,9 +724,9 @@ void FloodFillWalkableGrid(NavGraph& g,
                                     }
                                     if (v2 >= 0) {
                                         const float gapCost = uNode.pos.distTo(g.nodes[static_cast<size_t>(v2)].pos) + 80.0f;
-                                        AddEdge(g, u, v2, NavEdgeKind::Jump, gapCost, -1, 0);
+                                        AddEdge(g, u, v2, NavEdgeKind::Jump, gapCost, -1, 0, true);
                                         if (-farDz <= 48.0f) {
-                                            AddEdge(g, v2, u, NavEdgeKind::Jump, gapCost, -1, 0);
+                                            AddEdge(g, v2, u, NavEdgeKind::Jump, gapCost, -1, 0, true);
                                         }
                                     }
                                 }
@@ -751,11 +766,25 @@ void FloodFillWalkableGrid(NavGraph& g,
                     else if (needJump || (!isRampClimb && dz > 22.0f)) edgeKind = NavEdgeKind::Jump;
                 }
 
+                if (edgeKind == NavEdgeKind::Walk && !uInWater && !vInWater && !isRampClimb &&
+                    dz >= -80.0f && traceOps < traceBudget) {
+                    ++traceOps;
+                    const Vec3 mid = (uNode.pos + g.nodes[static_cast<size_t>(v)].pos) * 0.5f;
+                    const auto midDrop = engine::TraceHull(
+                        mid + Vec3{0.0f, 0.0f, 20.0f}, mid - Vec3{0.0f, 0.0f, 80.0f}, 1, 0, true);
+                    if (midDrop.startSolid || midDrop.allSolid || midDrop.fraction >= 1.0f ||
+                        midDrop.planeNormal.z < 0.65f ||
+                        InsideAnyAabb(midDrop.endPos - Vec3{0, 0, 32}, g.lethalHurts, 4.0f) ||
+                        InsideAnyAabb(midDrop.endPos, g.lethalHurts, 4.0f)) {
+                        continue;
+                    }
+                }
+
                 float cost = uNode.pos.distTo(g.nodes[static_cast<size_t>(v)].pos);
                 if (dz < -64.0f && !vInWater) {
                     cost += 350.0f;
                 }
-                AddEdge(g, u, v, edgeKind, cost, linkedBsp, linkedEnt);
+                AddEdge(g, u, v, edgeKind, cost, linkedBsp, linkedEnt, true);
                 if (dz >= -80.0f) {
                     cardOk[dIdx] = true;
                 }
@@ -768,7 +797,7 @@ void FloodFillWalkableGrid(NavGraph& g,
                         revKind = NavEdgeKind::Jump;
                     }
                     const float revCost = uNode.pos.distTo(g.nodes[static_cast<size_t>(v)].pos);
-                    AddEdge(g, v, u, revKind, revCost, linkedBsp, linkedEnt);
+                    AddEdge(g, v, u, revKind, revCost, linkedBsp, linkedEnt, true);
                 }
             }
 
@@ -860,12 +889,12 @@ void FloodFillWalkableGrid(NavGraph& g,
                 }
                 float dCost = uNode.pos.distTo(g.nodes[static_cast<size_t>(dv)].pos);
                 if (dDz < -64.0f && !vInWater) dCost += 350.0f;
-                AddEdge(g, u, dv, ek, dCost, lb, le);
+                AddEdge(g, u, dv, ek, dCost, lb, le, true);
                 if (-dDz <= 68.0f) {
                     NavEdgeKind revEk = ek;
                     if (ek == NavEdgeKind::Jump && dDz > 22.0f) revEk = NavEdgeKind::Walk;
                     else if (ek == NavEdgeKind::Walk && -dDz > 22.0f) revEk = NavEdgeKind::Jump;
-                    AddEdge(g, dv, u, revEk, uNode.pos.distTo(g.nodes[static_cast<size_t>(dv)].pos), lb, le);
+                    AddEdge(g, dv, u, revEk, uNode.pos.distTo(g.nodes[static_cast<size_t>(dv)].pos), lb, le, true);
                 }
             }
         }
@@ -917,7 +946,7 @@ void FloodFillWalkableGrid(NavGraph& g,
             int le = 0;
             ClassifySegment(g, world, uNode.pos, pD, false, unusedWall, ek, lb, le);
             if (ek == NavEdgeKind::Walk) {
-                AddEdge(g, u, dNode, NavEdgeKind::Walk, uNode.pos.distTo(pD), -1, 0);
+                AddEdge(g, u, dNode, NavEdgeKind::Walk, uNode.pos.distTo(pD), -1, 0, true);
             }
         }
     }
@@ -965,10 +994,10 @@ void FloodFillWalkableGrid(NavGraph& g,
             ClassifySegment(g, world, pA, pG, false, unusedWall, ek, lb, le);
             const bool gInWater = InsideAnyAabb(pG, g.waterBoxes, 24.0f);
             if ((pG.z - pA.z) <= 68.0f || aInWater) {
-                AddEdge(g, a, c.nid, ek, c.dist, lb, le);
+                AddEdge(g, a, c.nid, ek, c.dist, lb, le, true);
             }
             if ((pA.z - pG.z) <= 68.0f || gInWater) {
-                AddEdge(g, c.nid, a, ek, c.dist, lb, le);
+                AddEdge(g, c.nid, a, ek, c.dist, lb, le, true);
             }
             ++linked;
         }
@@ -1505,22 +1534,6 @@ float EvaluateEdgeCost(const NavGraph& g,
     }
 }
 
-NavEdge CurrentEdge(const NavGraph& g, const bot_world::WorldSnapshot& world, const NavEdge& edge) {
-    NavEdge result = edge;
-    if (edge.kind == NavEdgeKind::Vehicle || edge.kind == NavEdgeKind::Teleport) return result;
-    bool wall;
-    NavEdgeKind kind;
-    int bsp, ent;
-    ClassifySegment(g, world, g.nodes[edge.from].pos, g.nodes[edge.to].pos, false, wall, kind, bsp, ent);
-    if (wall) result.baseCost = kInfCost;
-    if (kind != NavEdgeKind::Walk) {
-        result.kind = kind;
-        result.linkedBspIndex = bsp;
-        result.linkedEntId = ent;
-    }
-    return result;
-}
-
 float EvidenceCost(const NavEdge& edge, float cost, const NavQueryOptions& opts) {
     bool eligible = !edge.learned;
     float weight = 0, hazard = 0;
@@ -1574,7 +1587,7 @@ void SmoothWalkWaypoints(const NavGraph& g,
     while (i < ioWaypoints.size()) {
         size_t bestJ = i;
         size_t maxLookahead = i;
-        while (maxLookahead + 1 < ioWaypoints.size() && maxLookahead < i + 8 &&
+        while (maxLookahead + 1 < ioWaypoints.size() && maxLookahead < i + 4 &&
                ioKinds[maxLookahead] == NavEdgeKind::Walk && ioKinds[maxLookahead + 1] == NavEdgeKind::Walk) {
             ++maxLookahead;
         }
@@ -1583,7 +1596,7 @@ void SmoothWalkWaypoints(const NavGraph& g,
             if (std::fabs(cand.z - cur.z) > 24.0f) continue;
             if (cur.distTo(cand) > 512.0f) continue;
 
-            if (budget.traces < 40) break;
+            if (budget.traces < 32) break;
             if (FeasibleMotion(g, world, cur, cand, NavEdgeKind::Walk, true, budget)) {
                 bestJ = j;
                 break;
@@ -1596,6 +1609,103 @@ void SmoothWalkWaypoints(const NavGraph& g,
     }
     ioWaypoints.swap(smoothed);
     ioKinds.swap(kinds);
+}
+
+struct BlockerBox {
+    Vec3 min{};
+    Vec3 max{};
+    Vec3 lo{};
+    Vec3 hi{};
+    float margin = 0.0f;
+    NavEdgeKind kind = NavEdgeKind::Walk;
+    int bspIndex = -1;
+    int entId = 0;
+    bool isWall = false;
+};
+
+struct ActiveBlockers {
+    std::vector<BlockerBox> boxes;
+    Vec3 allMin{};
+    Vec3 allMax{};
+    bool hasAny = false;
+};
+
+ActiveBlockers BuildActiveBlockers(const NavGraph& g, const bot_world::WorldSnapshot& world, bool useEngineTraces) {
+    ActiveBlockers ab;
+    auto pushBox = [&](const Vec3& min, const Vec3& max, float margin, NavEdgeKind kind, int bsp, int ent, bool isWall) {
+        const Vec3 lo{min.x - margin, min.y - margin, min.z - margin};
+        const Vec3 hi{max.x + margin, max.y + margin, max.z + margin};
+        if (!ab.hasAny) {
+            ab.allMin = lo;
+            ab.allMax = hi;
+            ab.hasAny = true;
+        } else {
+            ab.allMin.x = std::min(ab.allMin.x, lo.x);
+            ab.allMin.y = std::min(ab.allMin.y, lo.y);
+            ab.allMin.z = std::min(ab.allMin.z, lo.z);
+            ab.allMax.x = std::max(ab.allMax.x, hi.x);
+            ab.allMax.y = std::max(ab.allMax.y, hi.y);
+            ab.allMax.z = std::max(ab.allMax.z, hi.z);
+        }
+        ab.boxes.push_back(BlockerBox{min, max, lo, hi, margin, kind, bsp, ent, isWall});
+    };
+
+    if (!useEngineTraces) {
+        for (const auto& w : g.syntheticWalls) {
+            pushBox(w.min, w.max, 4.0f, NavEdgeKind::Walk, -1, 0, true);
+        }
+    }
+    for (const auto& d : world.doors) {
+        if (!d.isBlocking) continue;
+        pushBox(d.absMin, d.absMax, 8.0f, NavEdgeKind::Door, d.bspIndex, d.entId, false);
+    }
+    for (const auto& brk : world.breakables) {
+        if (brk.kind == BspBreakableKind::Boss) continue;
+        if (brk.kind == BspBreakableKind::DenialBridge) {
+            if (brk.isBroken) {
+                pushBox(brk.absMin, brk.absMax, 40.0f, NavEdgeKind::Walk, -1, 0, true);
+            }
+            continue;
+        }
+        if (brk.isBroken || !brk.isBlocking) continue;
+        pushBox(brk.absMin, brk.absMax, 8.0f, NavEdgeKind::Breakable, brk.bspIndex, brk.entId, false);
+    }
+    return ab;
+}
+
+NavEdge ResolveEdge(const ActiveBlockers& ab, const NavGraph& g, const NavEdge& edge) {
+    NavEdge result = edge;
+    if (!ab.hasAny || edge.kind == NavEdgeKind::Vehicle || edge.kind == NavEdgeKind::Teleport) {
+        return result;
+    }
+    const Vec3& a = g.nodes[static_cast<size_t>(edge.from)].pos;
+    const Vec3& b = g.nodes[static_cast<size_t>(edge.to)].pos;
+    const float segMinX = std::min(a.x, b.x), segMaxX = std::max(a.x, b.x);
+    const float segMinY = std::min(a.y, b.y), segMaxY = std::max(a.y, b.y);
+    const float segMinZ = std::min(a.z, b.z), segMaxZ = std::max(a.z, b.z);
+    if (segMaxX < ab.allMin.x || segMinX > ab.allMax.x ||
+        segMaxY < ab.allMin.y || segMinY > ab.allMax.y ||
+        segMaxZ < ab.allMin.z || segMinZ > ab.allMax.z) {
+        return result;
+    }
+    for (const auto& box : ab.boxes) {
+        if (segMaxX < box.lo.x || segMinX > box.hi.x ||
+            segMaxY < box.lo.y || segMinY > box.hi.y ||
+            segMaxZ < box.lo.z || segMinZ > box.hi.z) {
+            continue;
+        }
+        if (SegmentIntersectsAabb(a, b, box.min, box.max, box.margin)) {
+            if (box.isWall) {
+                result.baseCost = kInfCost;
+            } else {
+                result.kind = box.kind;
+                result.linkedBspIndex = box.bspIndex;
+                result.linkedEntId = box.entId;
+            }
+            return result;
+        }
+    }
+    return result;
 }
 
 NavPlanResult PlanPathInternal(const NavGraph& g,
@@ -1662,14 +1772,19 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
         });
 
         std::vector<EndpointCand> cands;
-        const size_t maxTest = std::min<size_t>(raw.size(), 16);
-        for (size_t idx = 0; idx < maxTest && cands.size() < 4; ++idx) {
+        const size_t maxTest = std::min<size_t>(raw.size(), useEngineTraces ? 8 : 16);
+        const size_t maxCands = useEngineTraces ? 2 : 4;
+        for (size_t idx = 0; idx < maxTest && cands.size() < maxCands; ++idx) {
             const int i = raw[idx].nodeId;
             const float d = raw[idx].dist;
             const Vec3& np = g.nodes[static_cast<size_t>(i)].pos;
             const Vec3& segA = isStart ? pt : np;
             const Vec3& segB = isStart ? np : pt;
+            const bool bothLadder = InsideAnyAabb(segA, g.ladders, 48.0f) && InsideAnyAabb(segB, g.ladders, 48.0f);
+            const bool bothWater = InsideAnyAabb(segA, g.waterBoxes, 24.0f) && InsideAnyAabb(segB, g.waterBoxes, 24.0f);
             for (NavEdgeKind kind : {NavEdgeKind::Walk, NavEdgeKind::Crouch, NavEdgeKind::Ladder, NavEdgeKind::Swim}) {
+                if (kind == NavEdgeKind::Ladder && !bothLadder) continue;
+                if (kind == NavEdgeKind::Swim && !bothWater) continue;
                 if (FeasibleMotion(g, world, segA, segB, kind, useEngineTraces, budget)) {
                     cands.push_back({i, d, kind, -1, 0});
                     break;
@@ -1691,6 +1806,19 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
     }
 
     if (startCands.empty() || budget.traces < 0) return res;
+
+    const ActiveBlockers activeBlockers = BuildActiveBlockers(g, world, useEngineTraces);
+    const bool hasActiveTeleport = opts.allowTeleports &&
+        std::any_of(world.teleports.begin(), world.teleports.end(), [](const auto& tp) {
+            return tp.isActive && tp.hasDestination;
+        });
+    const bool hasActiveVehicle = opts.allowVehicles &&
+        std::any_of(world.vehicles.begin(), world.vehicles.end(), [](const auto& v) {
+            return v.valid && !v.reachedDestination;
+        });
+    const float hScale = (!hasActiveTeleport && !hasActiveVehicle && !goalCands.empty())
+        ? (g_learnedRoutes.empty() ? 0.95f : 0.68f)
+        : 0.0f;
 
     std::unordered_map<int, EndpointCand> goalMap;
     for (const auto& gc : goalCands) {
@@ -1714,7 +1842,8 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
             gScore[static_cast<size_t>(sc.nodeId)] = sc.dist;
             parentNode[static_cast<size_t>(sc.nodeId)] = -1;
             parentEdge[static_cast<size_t>(sc.nodeId)] = -1;
-            open.push({sc.dist, sc.nodeId});
+            const float h = hScale > 0.0f ? hScale * g.nodes[static_cast<size_t>(sc.nodeId)].pos.distTo(to) : 0.0f;
+            open.push({sc.dist + h, sc.nodeId});
         }
     }
 
@@ -1748,9 +1877,10 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
         }
 
         for (int eid : g.adj[static_cast<size_t>(u)]) {
+            const NavEdge& raw = g.edges[static_cast<size_t>(eid)];
+            if (closed[static_cast<size_t>(raw.to)]) continue;
             if (budget.invalidEdges.count(eid)) continue;
-            const NavEdge e = CurrentEdge(g, world, g.edges[static_cast<size_t>(eid)]);
-            if (closed[static_cast<size_t>(e.to)]) continue;
+            const NavEdge e = ResolveEdge(activeBlockers, g, raw);
             if (visitedBsp.count(e.linkedBspIndex)) continue;
             const float ec = EvidenceCost(e, EvaluateEdgeCost(g, world, e, from, to, opts), opts);
             if (ec >= kInfCost * 0.5f) continue;
@@ -1760,7 +1890,8 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
                 gScore[static_cast<size_t>(e.to)] = candG;
                 parentNode[static_cast<size_t>(e.to)] = u;
                 parentEdge[static_cast<size_t>(e.to)] = eid;
-                open.push({candG, e.to});
+                const float h = hScale > 0.0f ? hScale * g.nodes[static_cast<size_t>(e.to)].pos.distTo(to) : 0.0f;
+                open.push({candG + h, e.to});
             }
         }
     }
@@ -1784,11 +1915,13 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
     std::reverse(nodeSeq.begin(), nodeSeq.end());
     std::reverse(edgeSeq.begin(), edgeSeq.end());
 
-    // Validate only the chosen route, not thousands of off-route hulls. Failed segments
+    // Validate only unverified/learned segments, not static flood-fill edges. Failed segments
     // are excluded from bounded replans, including all recursive causal queries.
     for (int eid : edgeSeq) {
-        const NavEdge e = CurrentEdge(g, world, g.edges[eid]);
+        const NavEdge& orig = g.edges[static_cast<size_t>(eid)];
+        const NavEdge e = ResolveEdge(activeBlockers, g, orig);
         if (e.kind == NavEdgeKind::Vehicle || e.kind == NavEdgeKind::Teleport) continue;
+        if (orig.verifiedStatic && e.kind == orig.kind) continue;
         NavEdgeKind kind = e.kind;
         if (kind == NavEdgeKind::Door || kind == NavEdgeKind::Breakable) {
             bool wall;
@@ -1816,7 +1949,7 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
     }
 
     for (size_t i = 0; i < edgeSeq.size(); ++i) {
-        const NavEdge e = CurrentEdge(g, world, g.edges[static_cast<size_t>(edgeSeq[i])]);
+        const NavEdge e = ResolveEdge(activeBlockers, g, g.edges[static_cast<size_t>(edgeSeq[i])]);
         const Vec3& destNodePos = g.nodes[static_cast<size_t>(e.to)].pos;
 
         if (e.kind == NavEdgeKind::Door) {
@@ -2130,7 +2263,7 @@ void SetLearnedRoutes(const std::vector<LearnedRoute>& routes) {
 
 NavPlanResult PlanPath(const Vec3& from, const Vec3& to, const NavQueryOptions& opts) {
     std::unordered_set<int> visitedBsp;
-    QueryBudget budget;
+    QueryBudget budget{512, 4000, 4, {}};
     return PlanPathInternal(g_graph, bot_world::GetSnapshot(), from, to, opts, true, 0, visitedBsp, budget);
 }
 

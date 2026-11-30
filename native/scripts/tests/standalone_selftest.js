@@ -268,34 +268,48 @@ function runStandaloneSuite() {
       const id = target.id;
 
       // Keep at least 1 other human alive so round does not end on infection!
-      const otherHumans = reze.players.alive().filter((p) => p.id !== id && core.isHuman(p.id));
-      assert(otherHumans.length >= 1, "need >= 2 alive humans so infection test does not end round");
+      let otherHumans = reze.players.alive().filter((p) => p.id !== id && core.isHuman(p.id));
+      let spareHumanizedId = 0;
+      if (otherHumans.length < 1) {
+        const spareZm = reze.players.alive().find((p) => p.id !== id && core.isZombie(p.id));
+        if (spareZm && core.humanize(spareZm.id, core.HumanReason.API, true)) {
+          spareHumanizedId = spareZm.id;
+          otherHumans = reze.players.alive().filter((p) => p.id !== id && core.isHuman(p.id));
+        }
+      }
+      try {
+        assert(otherHumans.length >= 1, "need >= 2 alive humans so infection test does not end round");
 
-      const infected = core.infect(id, 0, core.InfectReason.API, false, true);
-      assert(infected === true, "core.infect returned false");
-      assert(core.isZombie(id) === true, "isZombie false after infect");
-      assert(target.team === reze.CsTeam.Terrorist, `expected Terrorist team, got ${target.team}`);
-      assert(target.health >= 19000, `expected ~20000 zombie HP, got ${target.health}`);
-      assert(target.gravity > 0 && target.gravity <= 0.75, `expected high-jump zombie gravity <= 0.75, got ${target.gravity}`);
+        const infected = core.infect(id, 0, core.InfectReason.API, false, true);
+        assert(infected === true, "core.infect returned false");
+        assert(core.isZombie(id) === true, "isZombie false after infect");
+        assert(target.team === reze.CsTeam.Terrorist, `expected Terrorist team, got ${target.team}`);
+        assert(target.health >= 19000, `expected ~20000 zombie HP, got ${target.health}`);
+        assert(target.gravity > 0 && target.gravity <= 0.75, `expected high-jump zombie gravity <= 0.75, got ${target.gravity}`);
 
-      const smokeBind = combat.getPlayerGrenade(id, reze.GrenadeSlot.Smoke);
-      const smokeAmmo = target.getBpAmmo(CSW_SMOKEGRENADE);
-      assert(smokeBind === "jumpbomb", `expected free jumpbomb binding on zombie, got '${smokeBind}'`);
-      assert(smokeAmmo >= 1, `expected >= 1 smoke/jumpbomb ammo on zombie, got ${smokeAmmo}`);
+        const smokeBind = combat.getPlayerGrenade(id, reze.GrenadeSlot.Smoke);
+        const smokeAmmo = target.getBpAmmo(CSW_SMOKEGRENADE);
+        assert(smokeBind === "jumpbomb", `expected free jumpbomb binding on zombie, got '${smokeBind}'`);
+        assert(smokeAmmo >= 1, `expected >= 1 smoke/jumpbomb ammo on zombie, got ${smokeAmmo}`);
 
-      const zmCls = classes.getPlayerClass(id);
-      assert(zmCls && typeof zmCls === "object", "zombie has no active class");
-      const clawVModel = String(zmCls.clawVModel || zmCls.claw_vmodel || zmCls.viewmodel || "");
-      assert(clawVModel.startsWith("models/reze/v_claw_"), `expected zombie claw viewmodel, got '${clawVModel}'`);
+        const zmCls = classes.getPlayerClass(id);
+        assert(zmCls && typeof zmCls === "object", "zombie has no active class");
+        const clawVModel = String(zmCls.clawVModel || zmCls.claw_vmodel || zmCls.viewmodel || "");
+        assert(clawVModel.startsWith("models/reze/v_claw_"), `expected zombie claw viewmodel, got '${clawVModel}'`);
 
-      // Humanize back cleanly
-      const humanized = core.humanize(id, core.HumanReason.API, true);
-      assert(humanized === true, "core.humanize returned false");
-      assert(core.isHuman(id) === true, "isHuman false after humanize");
-      assert(target.team === reze.CsTeam.CT, `expected CT team after humanize, got ${target.team}`);
-      assert(target.armor === 0, `expected 0 armor after humanize, got ${target.armor}`);
+        // Humanize back cleanly
+        const humanized = core.humanize(id, core.HumanReason.API, true);
+        assert(humanized === true, "core.humanize returned false");
+        assert(core.isHuman(id) === true, "isHuman false after humanize");
+        assert(target.team === reze.CsTeam.CT, `expected CT team after humanize, got ${target.team}`);
+        assert(target.armor === 0, `expected 0 armor after humanize, got ${target.armor}`);
 
-      return `#${id} zmHp=${Math.round(20000)} grav<=0.75 jumpbomb=ok claw=${clawVModel} humanize=ok`;
+        return `#${id} zmHp=${Math.round(20000)} grav<=0.75 jumpbomb=ok claw=${clawVModel} humanize=ok`;
+      } finally {
+        if (spareHumanizedId > 0) {
+          core.infect(spareHumanizedId, 0, core.InfectReason.API, false, true);
+        }
+      }
     })
   );
 
@@ -2370,6 +2384,7 @@ function runStandaloneSuite() {
         );
 
         const spawnOrigin = { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z };
+        const bossFloorZ = Number.isFinite(boss.floorZ) ? boss.floorZ : spawnOrigin.z - 4;
 
         // Regression (wall-spawn/leash-warp): a hold command that OMITS
         // leashCenter must NOT warp the boss toward {0,0,0}.
@@ -2441,12 +2456,12 @@ function runStandaloneSuite() {
         assert(bosses.getBossAiState(boss.entId) === null, "getBossAiState not null after despawn");
 
         // Regression (arena-center resolution): second spawn inside a 4-wall
-        // box centered on the human bot (±160u ring, floorZ = hb.z - 36) — the
-        // boss must end up centered inside the arena wall ring, not stuck at
+        // box centered on the already-verified clear spawnOrigin (±160u ring) —
+        // the boss must end up centered inside the arena wall ring, not stuck at
         // a wall edge nor warped toward {0,0,0}.
-        const acx = hb.origin.x;
-        const acy = hb.origin.y;
-        const wallFloorZ = hb.origin.z - 36;
+        const acx = spawnOrigin.x;
+        const acy = spawnOrigin.y;
+        const wallFloorZ = bossFloorZ;
         const ring = 160;
         const wallStructures = [
           { kind: "wall", pointA: { x: acx - ring, y: acy - ring, z: wallFloorZ }, pointB: { x: acx + ring, y: acy - ring, z: wallFloorZ }, floorZ: wallFloorZ },
@@ -2458,16 +2473,16 @@ function runStandaloneSuite() {
           preset: "gargantua",
           baseHp: 1000,
           hpPerHuman: 0,
-          origin: { x: hb.origin.x + 24, y: hb.origin.y + 12, z: hb.origin.z },
+          origin: { x: acx + 24, y: acy + 12, z: wallFloorZ + 36 },
           floorZ: wallFloorZ,
           arenaRadius: 320,
           structures: wallStructures,
         });
         assert(boss2 && boss2.entId > 0, "wall-ring spawnBoss returned null/invalid boss");
-        const centerDist = Math.hypot(boss2.origin.x - hb.origin.x, boss2.origin.y - hb.origin.y);
+        const centerDist = Math.hypot(boss2.origin.x - acx, boss2.origin.y - acy);
         assert(
           centerDist <= 48,
-          `boss not centered inside arena wall ring (dist=${Math.round(centerDist)}u from hb.origin > 48u)`
+          `boss not centered inside arena wall ring (dist=${Math.round(centerDist)}u from spawnOrigin > 48u)`
         );
 
         // Regression (placed arena-wall awareness): extractArenaWalls + raycastArenaWalls2D
@@ -3386,7 +3401,7 @@ function runStandaloneSuite() {
     runSync("audit_hardening_regressions", () => {
       const stamp = String(Math.floor(reze.server.gameTime * 1000) % 1000000);
       const tmpId = `selftest_h6_${stamp}`;
-      const slot = 1;
+      const slot = (findAliveHumanBot() || reze.players.all()[0] || { id: 1 }).id;
       const tree = rpg.getTree("human");
       const hubId = tree.hubId;
 
@@ -3586,7 +3601,7 @@ function runStandaloneSuite() {
   record(
     runSync("menus_commands_and_mapvote", () => {
       const stamp = String(Math.floor(reze.server.gameTime * 1000) % 1000000);
-      const slot = 1;
+      const slot = (findAliveHumanBot() || reze.players.all()[0] || { id: 1 }).id;
       const details = [];
 
       // --- 1. economy setLevel + addXp (the admin menu / reze_setlevel path) ---
@@ -3729,13 +3744,13 @@ function runStandaloneSuite() {
       // --- 5. weapons auto-rebuy toggle (restored cleanly) ---
       assert(typeof weapons.isAutoRebuyEnabled === "function", "weapons.isAutoRebuyEnabled missing");
       assert(typeof weapons.toggleAutoRebuy === "function", "weapons.toggleAutoRebuy missing");
-      const autoBefore = Boolean(weapons.isAutoRebuyEnabled(1));
-      weapons.toggleAutoRebuy(1);
-      const autoAfter = Boolean(weapons.isAutoRebuyEnabled(1));
+      const autoBefore = Boolean(weapons.isAutoRebuyEnabled(slot));
+      weapons.toggleAutoRebuy(slot);
+      const autoAfter = Boolean(weapons.isAutoRebuyEnabled(slot));
       assert(autoAfter === !autoBefore, `toggleAutoRebuy did not flip state (${autoBefore} -> ${autoAfter})`);
-      weapons.toggleAutoRebuy(1);
+      weapons.toggleAutoRebuy(slot);
       assert(
-        Boolean(weapons.isAutoRebuyEnabled(1)) === autoBefore,
+        Boolean(weapons.isAutoRebuyEnabled(slot)) === autoBefore,
         "auto-rebuy state was not restored by the second toggle"
       );
       details.push(`autorebuy ${autoBefore} -> ${autoAfter} -> restored`);
@@ -3879,9 +3894,11 @@ function runStandaloneSuite() {
   // W11/W0-like, 6u protruding overlap): the boss must slide along the corner
   // joint without entering or crossing behind either diagonal wall ---
   let cornerBossEnt = null;
+  let cornerOrigin = null;
   const cornerWalls = [];
   try {
     const o = expTarget.origin;
+    cornerOrigin = { ...o };
     const fz = o.z - 36;
     // (o.x, o.y) sits cleanly on the inside of both walls: inward signed
     // distance ~104u (wall 1) and ~124u (wall 2), both > 60u.
@@ -4130,7 +4147,7 @@ function runStandaloneSuite() {
         st.origin && Number.isFinite(st.origin.x) && Number.isFinite(st.origin.y),
         `corner motor origin not finite (x=${st.origin && st.origin.x}, y=${st.origin && st.origin.y})`
       );
-      const o = expTarget.origin;
+      const o = cornerOrigin || expTarget.origin;
       for (const w of cornerWalls) {
         const abx = w.bx - w.ax;
         const aby = w.by - w.ay;

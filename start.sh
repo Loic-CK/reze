@@ -90,6 +90,11 @@ if [[ "$DEBUG" == "1" ]]; then
     DEBUG_ARGS=(-debug)
 fi
 
+LOG_ARGS=()
+if [[ "${HLDS_LOG_ON:-0}" == "1" ]]; then
+    LOG_ARGS=(+log on)
+fi
+
 cd "$HLDS_DIR"
 exec ./hlds_run \
     -game cstrike \
@@ -101,5 +106,6 @@ exec ./hlds_run \
     -port "$PORT" \
     +maxplayers "$MAXPLAYERS" \
     +sys_ticrate "$TICRATE" \
+    "${LOG_ARGS[@]}" \
     +map "$MAP" \
     "$@"

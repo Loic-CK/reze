@@ -112,13 +112,32 @@ bool g_active = false, g_dirty = false, g_navDirty = false, g_writable = true;
 double g_nextSave = 0;
 uint64_t g_session = 0;
 std::string g_path, g_bspPath;
-std::mutex g_mutex;
-std::condition_variable g_wake;
-std::deque<Job> g_jobs;
-std::deque<Result> g_results;
-std::unordered_map<std::string, uint64_t> g_epochs;
-std::thread g_worker;
-bool g_stopping = false;
+struct WorkerPool {
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::deque<Job> jobs;
+    std::deque<Result> results;
+    std::unordered_map<std::string, uint64_t> epochs;
+    bool stopping = false;
+    std::thread worker;
+
+    void stopAndJoin() {
+        {
+            std::lock_guard lock(mutex);
+            stopping = true;
+            wake.notify_one();
+        }
+        if (worker.joinable()) {
+            worker.join();
+        }
+    }
+
+    ~WorkerPool() {
+        stopAndJoin();
+    }
+};
+
+WorkerPool g_pool{};
 
 bool Finite(const Vec3& p) {
     return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
@@ -388,11 +407,11 @@ void Worker() {
     for (;;) {
         Job job;
         {
-            std::unique_lock lock(g_mutex);
-            g_wake.wait(lock, [] { return g_stopping || !g_jobs.empty(); });
-            if (g_jobs.empty() && g_stopping) return;
-            job = std::move(g_jobs.front());
-            g_jobs.pop_front();
+            std::unique_lock lock(g_pool.mutex);
+            g_pool.wake.wait(lock, [] { return g_pool.stopping || !g_pool.jobs.empty(); });
+            if (g_pool.jobs.empty() && g_pool.stopping) return;
+            job = std::move(g_pool.jobs.front());
+            g_pool.jobs.pop_front();
         }
         Result result{job.load, job.session, {}, {}};
         bool invalidData = false;
@@ -428,8 +447,8 @@ void Worker() {
                     throw std::runtime_error("bot graph checkpoint write failed");
                 }
                 // A reset invalidates even a save already in flight, before its rename.
-                std::lock_guard lock(g_mutex);
-                if (g_epochs[job.path] == job.epoch) std::filesystem::rename(tmp, job.path);
+                std::lock_guard lock(g_pool.mutex);
+                if (g_pool.epochs[job.path] == job.epoch) std::filesystem::rename(tmp, job.path);
                 else std::filesystem::remove(tmp);
             }
         } catch (const std::exception& e) {
@@ -453,37 +472,37 @@ void Worker() {
             }
         }
         {
-            std::lock_guard lock(g_mutex);
-            g_results.push_back(std::move(result));
+            std::lock_guard lock(g_pool.mutex);
+            g_pool.results.push_back(std::move(result));
         }
     }
 }
 
 void Queue(bool load) {
     if (g_path.empty() || (!load && !g_writable)) return;
-    std::lock_guard lock(g_mutex);
-    if (!g_worker.joinable()) {
-        g_stopping = false;
-        g_worker = std::thread(Worker);
+    std::lock_guard lock(g_pool.mutex);
+    if (!g_pool.worker.joinable()) {
+        g_pool.stopping = false;
+        g_pool.worker = std::thread(Worker);
     }
     if (!load) {
         // Coalesce checkpoints, but never discard another map's final checkpoint.
-        for (auto& job : g_jobs) {
-            if (!job.load && job.path == g_path && job.epoch == g_epochs[g_path]) {
+        for (auto& job : g_pool.jobs) {
+            if (!job.load && job.path == g_path && job.epoch == g_pool.epochs[g_path]) {
                 job.graph = g_graph;
                 g_dirty = false;
                 return;
             }
         }
     }
-    if (g_jobs.size() >= 8) {
+    if (g_pool.jobs.size() >= 8) {
         g_stats.lastError = "bot graph I/O queue full; checkpoint not queued";
         engine::LogError(g_stats.lastError.c_str());
         return;
     }
-    g_jobs.push_back(Job{load, g_session, g_epochs[g_path], g_path, g_bspPath, load ? Graph{} : g_graph});
+    g_pool.jobs.push_back(Job{load, g_session, g_pool.epochs[g_path], g_path, g_bspPath, load ? Graph{} : g_graph});
     if (!load) g_dirty = false;
-    g_wake.notify_one();
+    g_pool.wake.notify_one();
 }
 
 void Publish() {
@@ -549,12 +568,7 @@ void OnMapEnd() {
 
 void Shutdown() {
     OnMapEnd();
-    {
-        std::lock_guard lock(g_mutex);
-        g_stopping = true;
-        g_wake.notify_one();
-    }
-    if (g_worker.joinable()) g_worker.join();
+    g_pool.stopAndJoin();
     Pump(engine::GetGameTime());
 }
 
@@ -689,9 +703,11 @@ TacticalHint GetTacticalHint(const Vec3& origin, int stage, bool zombie) {
 
 void Pump(double now) {
     std::deque<Result> results;
+    bool stopping = false;
     {
-        std::lock_guard lock(g_mutex);
-        results.swap(g_results);
+        std::lock_guard lock(g_pool.mutex);
+        results.swap(g_pool.results);
+        stopping = g_pool.stopping;
     }
     for (auto& r : results) {
         if (!r.error.empty()) {
@@ -718,15 +734,15 @@ void Pump(double now) {
             g_dirty = true;
         }
     }
-    if (!g_stopping && now >= g_nextSave && g_dirty && g_stats.loaded) { Queue(false); g_nextSave = now + 60; }
+    if (!stopping && now >= g_nextSave && g_dirty && g_stats.loaded) { Queue(false); g_nextSave = now + 60; }
 }
 
 void ResetMapGraph() {
     {
-        std::lock_guard lock(g_mutex);
-        ++g_epochs[g_path];
+        std::lock_guard lock(g_pool.mutex);
+        ++g_pool.epochs[g_path];
         ++g_session;
-        std::erase_if(g_jobs, [](const Job& job) { return job.path == g_path; });
+        std::erase_if(g_pool.jobs, [](const Job& job) { return job.path == g_path; });
     }
     g_graph = {};
     g_graph.round = 1;
