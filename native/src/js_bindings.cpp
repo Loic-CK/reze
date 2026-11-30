@@ -3058,12 +3058,42 @@ JSValue Bots_getGraphStats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JS
     JS_SetPropertyStr(ctx, obj, "mapName", JS_NewString(ctx, st.mapName.c_str()));
     JS_SetPropertyStr(ctx, obj, "nodeCount", JS_NewInt32(ctx, st.nodeCount));
     JS_SetPropertyStr(ctx, obj, "edgeCount", JS_NewInt32(ctx, st.edgeCount));
+    JS_SetPropertyStr(ctx, obj, "gridNodes", JS_NewInt32(ctx, st.gridNodes));
+    JS_SetPropertyStr(ctx, obj, "spawnReachableNodes", JS_NewInt32(ctx, st.spawnReachableNodes));
+    JS_SetPropertyStr(ctx, obj, "reachMin", MakeVec3Object(ctx, st.reachMin));
+    JS_SetPropertyStr(ctx, obj, "reachMax", MakeVec3Object(ctx, st.reachMax));
     JS_SetPropertyStr(ctx, obj, "doorEdges", JS_NewInt32(ctx, st.doorEdges));
     JS_SetPropertyStr(ctx, obj, "breakableEdges", JS_NewInt32(ctx, st.breakableEdges));
     JS_SetPropertyStr(ctx, obj, "vehicleEdges", JS_NewInt32(ctx, st.vehicleEdges));
     JS_SetPropertyStr(ctx, obj, "teleportEdges", JS_NewInt32(ctx, st.teleportEdges));
     JS_SetPropertyStr(ctx, obj, "ladderEdges", JS_NewInt32(ctx, st.ladderEdges));
     return obj;
+}
+
+JSValue Bots_getProgressionTargets(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    const auto list = bot_nav::GetProgressionTargets();
+    JSValue arr = JS_NewArray(ctx);
+    for (size_t i = 0; i < list.size(); ++i) {
+        const auto& t = list[i];
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "kind", JS_NewString(ctx, t.kind.c_str()));
+        JS_SetPropertyStr(ctx, o, "bspIndex", JS_NewInt32(ctx, t.bspIndex));
+        JS_SetPropertyStr(ctx, o, "entId", JS_NewInt32(ctx, t.entId));
+        JS_SetPropertyStr(ctx, o, "position", MakeVec3Object(ctx, t.position));
+        JS_SetPropertyStr(ctx, o, "walkDistFromSpawn", JS_NewFloat64(ctx, t.walkDistFromSpawn));
+        JS_SetPropertyStr(ctx, o, "isEscape", JS_NewBool(ctx, t.isEscape));
+        JS_SetPropertyStr(ctx, o, "label", JS_NewString(ctx, t.label.c_str()));
+        JS_SetPropertyUint32(ctx, arr, static_cast<uint32_t>(i), o);
+    }
+    return arr;
+}
+
+JSValue Bots_pickRoamTarget(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 from{};
+    if (argc >= 1) {
+        ReadVec3Object(ctx, argv[0], from);
+    }
+    return MakeVec3Object(ctx, bot_nav::PickRoamTarget(from));
 }
 
 JSValue Bots_planSyntheticPath(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
@@ -3588,6 +3618,8 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, botsObj, "getWorldSnapshot", Bots_getWorldSnapshot, 0);
     SetMethod(ctx, botsObj, "planPath", Bots_planPath, 3);
     SetMethod(ctx, botsObj, "getGraphStats", Bots_getGraphStats, 0);
+    SetMethod(ctx, botsObj, "getProgressionTargets", Bots_getProgressionTargets, 0);
+    SetMethod(ctx, botsObj, "pickRoamTarget", Bots_pickRoamTarget, 1);
     SetMethod(ctx, botsObj, "planSyntheticPath", Bots_planSyntheticPath, 6);
     JS_SetModuleExport(ctx, m, "bots", botsObj);
 

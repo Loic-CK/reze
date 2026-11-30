@@ -54,7 +54,8 @@ EXPECT_NOT AMX Mod X[[:space:]]+RUN
 
 # Native 15-bot population, causal world & ZE round parity assertions
 EXPECT \[ReZE Bots\] enabled=true external=false managed=15 target_total=15
-EXPECT \[ReZE Bots World\] map=ze_jurassicpark4 valid=true doors=1 breakables=10 vehicles=2 teleports=0 buttons=[1-9][0-9]* nodes=[1-9][0-9]* edges=[1-9][0-9]*
+EXPECT \[ReZE Bots\].*travel_max=([3-9][0-9][0-9]|[1-9][0-9]{3,})
+EXPECT \[ReZE Bots World\] map=ze_jurassicpark4 valid=true doors=1 breakables=10 vehicles=2 teleports=0 buttons=[1-9][0-9]* nodes=[1-9][0-9]* edges=[1-9][0-9]* grid=[1-9][0-9]* reachable=[1-9][0-9]* prog=[1-9][0-9]*
 EXPECT vehicle #[0-9]+ name=rescate_jp escape=true
 EXPECT players :[[:space:]]+15 active
 EXPECT #[[:space:]]*[0-9]+ ".*" [0-9]+ BOT

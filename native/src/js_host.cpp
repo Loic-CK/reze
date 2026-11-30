@@ -81,7 +81,7 @@ constexpr size_t kVmMemoryLimitBytes = 64u * 1024u * 1024u;
 constexpr size_t kVmMaxStackBytes = 1u * 1024u * 1024u;
 constexpr double kCallbackWatchdogSec = 0.025;  // 25 ms per event/timer callback (allows durable fsync headroom)
 constexpr double kEventDispatchWatchdogSec = 0.080;  // 80 ms aggregate cap across all listeners per event
-constexpr double kReloadWatchdogSec = 0.250;    // 250 ms for full module graph init
+constexpr double kReloadWatchdogSec = 0.500;    // 500 ms for full module graph init (deepClone rpg.json)
 
 struct EventListener {
     uint64_t id = 0;

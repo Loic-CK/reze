@@ -470,6 +470,13 @@ void MM_ClientDisconnect(edict_t* pEntity) {
         g_HideMask[id] = 0u;
         reze::lasers::OnPlayerDisconnect(id);
         reze::events::OnPlayerDisconnect(id, "");
+    }
+    RETURN_META(MRES_IGNORED);
+}
+
+void MM_ClientDisconnect_Post(edict_t* pEntity) {
+    const int id = GetEdictIndexSafe(pEntity);
+    if (id >= 1 && id <= reze::kMaxPlayers) {
         reze::bots::OnPlayerDisconnect(id);
         reze::internal::OnBridgePlayerDisconnect(id);
     }
@@ -665,7 +672,7 @@ DLL_FUNCTIONS g_DllFuncTablePost = {
     nullptr,                // pfnRestoreGlobalState
     nullptr,                // pfnResetGlobalState
     nullptr,                // pfnClientConnect
-    nullptr,                // pfnClientDisconnect
+    MM_ClientDisconnect_Post, // pfnClientDisconnect (POST)
     nullptr,                // pfnClientKill
     nullptr,                // pfnClientPutInServer
     nullptr,                // pfnClientCommand

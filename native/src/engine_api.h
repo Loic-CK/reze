@@ -1218,10 +1218,24 @@ struct NavPlanResult {
     std::vector<NavSubGoal> subGoals;
 };
 
+struct NavProgressionTarget {
+    std::string kind; // "button" | "breakable" | "vehicle" | "objective"
+    int bspIndex = -1;
+    int entId = 0;
+    Vec3 position{};
+    float walkDistFromSpawn = 0.0f;
+    bool isEscape = false;
+    std::string label;
+};
+
 struct NavGraphStats {
     std::string mapName;
     int nodeCount = 0;
     int edgeCount = 0;
+    int gridNodes = 0;
+    int spawnReachableNodes = 0;
+    Vec3 reachMin{};
+    Vec3 reachMax{};
     int doorEdges = 0;
     int breakableEdges = 0;
     int vehicleEdges = 0;
@@ -1233,6 +1247,8 @@ void BuildFromMap();
 void Clear();
 NavPlanResult PlanPath(const Vec3& from, const Vec3& to, const NavQueryOptions& opts = {});
 NavGraphStats GetStats();
+std::vector<NavProgressionTarget> GetProgressionTargets();
+Vec3 PickRoamTarget(const Vec3& from);
 NavPlanResult PlanSyntheticPath(const BspMapData& bspData,
                                 const bot_world::WorldSnapshot& world,
                                 const Vec3& from,

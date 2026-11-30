@@ -1270,10 +1270,24 @@ declare module "reze" {
     subGoals: BotNavSubGoal[];
   }
 
+  export interface BotProgressionTarget {
+    kind: "button" | "breakable" | "vehicle" | "objective";
+    bspIndex: number;
+    entId: number;
+    position: Vec3;
+    walkDistFromSpawn: number;
+    isEscape: boolean;
+    label: string;
+  }
+
   export interface BotNavGraphStats {
     mapName: string;
     nodeCount: number;
     edgeCount: number;
+    gridNodes: number;
+    spawnReachableNodes: number;
+    reachMin: Vec3;
+    reachMax: Vec3;
     doorEdges: number;
     breakableEdges: number;
     vehicleEdges: number;
@@ -1295,6 +1309,8 @@ declare module "reze" {
     getWorldSnapshot(): BotWorldSnapshot;
     planPath(from: Vec3, to: Vec3, opts?: BotNavQueryOptions): BotNavPlanResult;
     getGraphStats(): BotNavGraphStats;
+    getProgressionTargets(): BotProgressionTarget[];
+    pickRoamTarget(from: Vec3): Vec3;
     planSyntheticPath(entityText: string, modelBounds: BspModelBounds[], overrides: Record<string, unknown>, from: Vec3, to: Vec3, opts?: BotNavQueryOptions): BotNavPlanResult;
   };
 

@@ -479,6 +479,12 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
         bot.stepJumpNeeded = false;
     } else if (wantsMove) {
         EvaluateWhiskerSteering(bot, id, now, origin, effectiveGoal);
+        if (!onLadder && !inWater && onGround && !bot.autoVentCrouch && !bot.stepJumpNeeded) {
+            const float dist2D = Vec3{effectiveGoal.x - origin.x, effectiveGoal.y - origin.y, 0.0f}.length2D();
+            if (effectiveGoal.z - origin.z > 24.0f && dist2D < 120.0f) {
+                bot.stepJumpNeeded = true;
+            }
+        }
     } else {
         bot.steerDir = {0.0f, 0.0f, 0.0f};
         bot.autoVentCrouch = false;
@@ -563,8 +569,14 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
         }
     }
 
-    // Crouch rules: explicit command, vent crouch, stuck wiggle, or zombie knockback counterplay
+    // Crouch rules: explicit command, vent crouch, stuck wiggle, mid-air duck-jump, or zombie knockback counterplay
     bool crouch = bot.cmd.crouch || bot.autoVentCrouch;
+    if (wantsMove && !ridingVehicle && !onLadder && !inWater && !onGround && hasEffectiveGoal) {
+        const float dist2D = Vec3{effectiveGoal.x - origin.x, effectiveGoal.y - origin.y, 0.0f}.length2D();
+        if (effectiveGoal.z - origin.z > 20.0f && dist2D < 140.0f) {
+            crouch = true;
+        }
+    }
     if (bot.cmd.crouchOnKnockback && bot.profile.allowCrouchOnKb && moveDir.length2D() > 0.1f) {
         const float pushDot = vel.x * moveDir.x + vel.y * moveDir.y;
         if (pushDot < -45.0f) {
@@ -591,7 +603,11 @@ void StepBot(BotSlot& bot, int id, double now, float dt) {
             bot.doubleJumpReleasedInAir = false;
             if (wantTakeoffJump) {
                 bot.jumpPressUntil = now + 0.10;
-                bot.doubleJumpPending = (bot.cmd.doubleJump && bot.profile.allowDoubleJump);
+                const bool highLedge =
+                    wantsMove && hasEffectiveGoal &&
+                    (effectiveGoal.z - origin.z > 44.0f) &&
+                    Vec3{effectiveGoal.x - origin.x, effectiveGoal.y - origin.y, 0.0f}.length2D() < 120.0f;
+                bot.doubleJumpPending = ((bot.cmd.doubleJump || highLedge) && bot.profile.allowDoubleJump);
             }
         } else if (bot.doubleJumpPending) {
             if (!bot.doubleJumpReleasedInAir) {
