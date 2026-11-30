@@ -45,7 +45,19 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
   1. Run `./scripts/gitops-check.sh --skip-build`.
   2. Stage intended files, commit (Conventional Commits, never `--no-verify`), and push `git push origin main` (no `VERSION` bump or release tag).
 
-## 4. Safety & Operations Guardrails
+## 4. Git Identity
+
+- **All commits and tags in this repository MUST use the identity `ReZE Dev <reze-dev@localhost>`** — never a personal or work identity.
+- Configure it repository-locally (never `--global`) before committing:
+
+  ```bash
+  git config user.name "ReZE Dev"
+  git config user.email "reze-dev@localhost"
+  ```
+
+- Verify with `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT` before committing. If an unpushed commit used a different identity, fix it with `git commit --amend --no-edit --reset-author`; never rewrite already-pushed history.
+
+## 5. Safety & Operations Guardrails
 
 - **Never bind, kill, or restart live server port `27015`** in scripts, commands, or tests. Automated HLDS tests must only use isolated port `27099`.
 - **Runtime Reload Guidance**:
