@@ -1726,6 +1726,9 @@ export function initBosses() {
   reloadBossZones();
 
   reze.on("map_start", () => {
+    despawnAllBosses();
+    firedZoneIds.clear();
+    clearZoneTriggers();
     precacheAssets();
     reloadBossZones();
   });
@@ -1744,6 +1747,7 @@ export function initBosses() {
   reze.on("map_end", cleanup);
   reze.on("before_reload", cleanup);
   core.on("round_start", () => {
+    despawnAllBosses();
     firedZoneIds.clear();
     rebuildZoneTriggers();
     recomputeZoneFlags();
