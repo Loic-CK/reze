@@ -1,0 +1,71 @@
+{
+  "enabled": true,
+  "defer_to_external_bots": true,
+  "fill": {
+    "target_total": 15,
+    "min_bots": 0,
+    "max_bots": 24,
+    "join_delay_sec": 1.0,
+    "kick_prefer_dead": true
+  },
+  "round_skip": {
+    "enabled": true,
+    "grace_seconds": 2.5
+  },
+  "skills": {
+    "casual": 0.25,
+    "regular": 0.50,
+    "veteran": 0.25
+  },
+  "archetypes": {
+    "human": {
+      "runner": 0.35,
+      "defender": 0.45,
+      "flex": 0.20
+    },
+    "zombie": {
+      "rusher": 0.45,
+      "flanker": 0.35,
+      "tank": 0.20
+    }
+  },
+  "learning": {
+    "enabled": true,
+    "max_nodes_per_map": 2500,
+    "max_edges_per_map": 8000,
+    "session_decay": 0.985,
+    "trusted_rpg_level": 15,
+    "trusted_weight": 2.0
+  },
+  "shop": {
+    "enabled": true,
+    "min_buy_delay_sec": 4.0,
+    "allow_global_limit_items": true
+  },
+  "names": [
+    "Vanguard",
+    "Cipher",
+    "Kestrel",
+    "Rook",
+    "Specter",
+    "Pulse",
+    "Nova",
+    "Beacon",
+    "Warden",
+    "Sable",
+    "Drift",
+    "Talon",
+    "Orion",
+    "Helix",
+    "Jolt",
+    "Flint",
+    "Echo",
+    "Aegis",
+    "Strider",
+    "Volt",
+    "Brimstone",
+    "Maverick",
+    "Cobalt",
+    "Vector"
+  ]
+}

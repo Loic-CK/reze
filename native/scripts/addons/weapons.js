@@ -85,6 +85,34 @@ const FALLBACK_SECONDARIES = [
 let initialized = false;
 let primaries = [];
 let secondaries = [];
+let botLoadoutProvider = null;
+
+export function setBotLoadoutProvider(fn) {
+  botLoadoutProvider = typeof fn === "function" ? fn : null;
+}
+
+function findWeaponIndexByKeys(list, preferredKeys) {
+  if (!Array.isArray(preferredKeys) || preferredKeys.length === 0 || list.length === 0) {
+    return -1;
+  }
+  const candidates = [];
+  for (const rawKey of preferredKeys) {
+    const k = String(rawKey || "").trim().toLowerCase();
+    if (!k) continue;
+    const idx = list.findIndex((w) => String(w.key || "").toLowerCase() === k);
+    if (idx >= 0) candidates.push(idx);
+  }
+  if (candidates.length === 0) return -1;
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
+export function equipBotLoadout(id, primaryKeys = null, secondaryKeys = null) {
+  let pIdx = findWeaponIndexByKeys(primaries, primaryKeys);
+  if (pIdx < 0) pIdx = Math.floor(Math.random() * Math.max(1, primaries.length));
+  let sIdx = findWeaponIndexByKeys(secondaries, secondaryKeys);
+  if (sIdx < 0) sIdx = Math.floor(Math.random() * Math.max(1, secondaries.length));
+  return equipLoadout(id, pIdx, sIdx);
+}
 
 // Cached config
 let infiniteBpAmmo = true;
@@ -364,9 +392,14 @@ export function initWeapons() {
     p.removeSlot(GRENADE_SLOT, true);
 
     if (p.bot) {
-      const pIdx = Math.floor(Math.random() * Math.max(1, primaries.length));
-      const sIdx = Math.floor(Math.random() * Math.max(1, secondaries.length));
-      equipLoadout(id, pIdx, sIdx);
+      if (botLoadoutProvider) {
+        const pref = botLoadoutProvider(id);
+        if (pref && typeof pref === "object") {
+          equipBotLoadout(id, pref.primaryKeys, pref.secondaryKeys);
+          return;
+        }
+      }
+      equipBotLoadout(id);
       return;
     }
 

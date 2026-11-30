@@ -740,9 +740,14 @@ function cancelBotModelTimers(id) {
   botModelTimers[id].length = 0;
 }
 
-// Bots (YaPB) get their model reset by the engine on spawn and the batched
+function isNativeManagedBot(id) {
+  return Boolean(reze.bots && typeof reze.bots.isManaged === "function" && reze.bots.isManaged(id));
+}
+
+// YaPB bots get their model reset by the engine on spawn and the batched
 // queue can be dropped across round transitions, so bot model changes are
-// applied synchronously. Humans keep the batched queue (SVC_BAD prevention).
+// applied synchronously. Native ReZE bots need no delayed reapply hack, while
+// humans keep the batched queue (SVC_BAD prevention).
 function applyModelForPlayer(p, model, updateIndex = false) {
   if (!p || !p.connected) return;
   cancelBotModelTimers(p.id);
@@ -757,7 +762,9 @@ function applyModelForPlayer(p, model, updateIndex = false) {
     p.setModel(m, false);
     recordAppliedModel(p.id, m);
     clearPendingModelQueueSlot(p.id);
-    scheduleBotModelReapply(p.id);
+    if (!isNativeManagedBot(p.id)) {
+      scheduleBotModelReapply(p.id);
+    }
   } else {
     enqueueModelSet(p.id, m, updateIndex);
   }
@@ -770,7 +777,9 @@ function resetModelForPlayer(p, updateIndex = false) {
     p.resetModel(false);
     recordAppliedModel(p.id, "");
     clearPendingModelQueueSlot(p.id);
-    scheduleBotModelReapply(p.id);
+    if (!isNativeManagedBot(p.id)) {
+      scheduleBotModelReapply(p.id);
+    }
   } else {
     enqueueModelReset(p.id, updateIndex);
   }

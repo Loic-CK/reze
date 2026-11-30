@@ -89,6 +89,6 @@ EXPECT func_breakable
 # Bot join & standalone self-test assertions
 EXPECT players :[[:space:]]+[1-9][0-9]* active
 EXPECT #[[:space:]]*[0-9]+ ".*" [0-9]+ BOT
-# (reze_standalone_selftest emits 85 PASS lines: 80 runSync cases + 5 async pass()
+# (reze_standalone_selftest emits 87 PASS lines: 81 runSync cases + 6 async pass()
 # calls in native/scripts/tests/standalone_selftest.js)
-REQUIRE_NATIVE_PASS_COUNT 85
+REQUIRE_NATIVE_PASS_COUNT 87

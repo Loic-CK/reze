@@ -955,6 +955,87 @@ declare module "reze" {
     pushNearby(entId: number, radius?: number, speed?: number): void;
   };
 
+  export type BotMoveMode =
+    | "idle"
+    | "run_to"
+    | "backpedal_shoot"
+    | "hold"
+    | "climb_ladder"
+    | "swim"
+    | "crouch_vent";
+
+  export type BotWeaponPref = "auto" | "primary" | "secondary" | "knife" | "grenade";
+
+  export interface BotProfileConfig {
+    maxTurnRateDeg?: number;
+    aimSmoothness?: number;
+    aimNoiseDeg?: number;
+    reactionSec?: number;
+    burstDurationSec?: number;
+    burstPauseSec?: number;
+    allowDoubleJump?: boolean;
+    allowCrouchOnKb?: boolean;
+    allowKnifeSprint?: boolean;
+  }
+
+  export interface BotCreateOptions {
+    team?: CsTeam;
+    respawn?: boolean;
+    profile?: BotProfileConfig;
+  }
+
+  export interface BotCommand {
+    mode?: BotMoveMode;
+    moveGoal?: Vec3;
+    hasMoveGoal?: boolean;
+    aimTarget?: Vec3;
+    hasAimTarget?: boolean;
+    targetEnt?: number;
+    fire?: boolean;
+    altFire?: boolean;
+    crouch?: boolean;
+    jump?: boolean;
+    doubleJump?: boolean;
+    use?: boolean;
+    reload?: boolean;
+    sprintKnifeAllowed?: boolean;
+    crouchOnKnockback?: boolean;
+    weaponPref?: BotWeaponPref;
+    grenadeClass?: string;
+  }
+
+  export interface BotState {
+    managed: boolean;
+    alive: boolean;
+    activeMode: BotMoveMode;
+    origin: Vec3;
+    velocity: Vec3;
+    viewAngles: Vec3;
+    speed2D: number;
+    stuckTime: number;
+    activeWeaponId: number;
+    onGround: boolean;
+    onLadder: boolean;
+    inWater: boolean;
+    crouching: boolean;
+    firing: boolean;
+    aimingOnTarget: boolean;
+    aimErrorDeg: number;
+  }
+
+  /** 60 Hz native autonomous bot lifecycle and steering/aiming motor. */
+  export const bots: {
+    create(name: string, opts?: BotCreateOptions): number;
+    kick(playerId: number, reason?: string): boolean;
+    kickAll(reason?: string): void;
+    isManaged(playerId: number): boolean;
+    list(): number[];
+    count(): number;
+    setProfile(playerId: number, profile: BotProfileConfig): boolean;
+    setCommand(playerId: number, cmd: BotCommand): boolean;
+    getState(playerId: number): BotState | null;
+  };
+
   // ==========================================================================
   // Timers, Persistent Hot-Reload State, KV Storage & Profiler
   // ==========================================================================

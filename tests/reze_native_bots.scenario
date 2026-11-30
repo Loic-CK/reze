@@ -1,0 +1,67 @@
+# ReZE Native — Phase 1 Autonomous Bot Verification Scenario (ze_jurassicpark4)
+# Runs ONLY reze_mm_i386.so (ZERO YaPB, ZERO AMX Mod X) via METAMOD_REPLACE.
+# Verifies:
+#   - Auto-fill to target_total=15 native fake-client bots
+#   - Full ZE round progression (WARMUP -> COUNTDOWN -> ACTIVE + Mother Zombie)
+#   - Live reze_js_reload preserves managed native bots cleanly
+#   - 15-bot frame-time performance dump
+
+MAP ze_jurassicpark4
+TIMEOUT 120
+METAMOD_REPLACE
+LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+
+# Wait for ReHLDS + ReZE Native boot
+WAIT_FOR Log file started 25
+SLEEP 1
+
+# Verify ONLY ReZE Native is loaded (zero YaPB, zero AMXX!)
+CMD meta list
+SLEEP 1
+
+# Wait for auto-fill (15 bots @ 1s join_delay_sec -> ~16-18s) + WARMUP + COUNTDOWN -> ACTIVE
+SLEEP 20
+CMD reze_bot_status
+CMD status
+SLEEP 15
+
+# Round should now be ACTIVE with Mother Zombie infection & bot movement
+CMD reze_bot_status
+CMD reze_status
+
+# Measure 15-bot 60Hz motor + 10Hz planner frame budget
+CMD reze_js_perf_reset
+SLEEP 5
+CMD stats
+CMD reze_js_perf_dump bots_15p
+SLEEP 1
+
+# Live JS hot-reload must keep all 15 managed native bots intact
+CMD reze_js_reload
+SLEEP 2
+CMD reze_bot_status
+CMD status
+SLEEP 1
+CMD quit
+
+# Zero-YaPB / Zero-AMXX isolation assertions
+EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
+EXPECT ReZE Native[[:space:]]+RUN
+EXPECT 1 plugins, 1 running
+EXPECT_NOT YaPB[[:space:]]+RUN
+EXPECT_NOT AMX Mod X[[:space:]]+RUN
+
+# Native 15-bot population & ZE round parity assertions
+EXPECT \[ReZE Bots\] enabled=true external=false managed=15 target_total=15
+EXPECT players :[[:space:]]+15 active
+EXPECT #[[:space:]]*[0-9]+ ".*" [0-9]+ BOT
+EXPECT State[[:space:]]*:[[:space:]]*ACTIVE
+EXPECT Class:Mother Zombie
+EXPECT REZE_PERF_BEGIN:bots_15p
+EXPECT REZE_PERF_END:bots_15p
+
+# Zero crashes / JS errors
+EXPECT_NOT FATAL ERROR
+EXPECT_NOT Sys_Error
+EXPECT_NOT ED_Alloc: no free edicts
+EXPECT_NOT \[ReZE-JS ERROR\]

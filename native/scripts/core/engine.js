@@ -936,6 +936,10 @@ export function isFirstZombieFrozen(id) {
   return id >= 1 && id <= 32 && firstZmFreezeUntil[id] > reze.server.gameTime;
 }
 
+export function isPendingRespawn(id) {
+  return id >= 1 && id <= 32 && respawnAt[id] > 0;
+}
+
 export function getCounts() {
   return { ...countsCache };
 }

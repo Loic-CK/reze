@@ -681,6 +681,16 @@ void SetDoubleJumpPolicy(bool enabled, float boostZ = 275.0f, uint32_t allowedPl
 void ConfigureTelemetry(bool enabled, const char* host, uint16_t port);
 bool SendTelemetryPacket(const char* payload, size_t len);
 
+// --- Fake Clients & Native Bot Engine Primitives ---
+int CreateFakeClient(const char* name, CsTeam team, bool respawnIfAllowed = false);
+bool KickClient(int id, const char* reason = "Removed");
+void RunPlayerMove(int id, const Vec3& viewAngles, float forwardMove, float sideMove, float upMove,
+                   uint16_t buttons, uint8_t impulse, uint8_t msec);
+bool SelectPlayerItem(int id, const char* classname);
+std::string GetPlayerSlotWeaponName(int id, int slot); // 1=primary, 2=secondary, 3=knife, 4=grenade
+int GetPlayerWaterLevel(int id);
+int GetPlayerGroundEntity(int id);
+
 } // namespace engine
 
 // ============================================================================
@@ -784,6 +794,97 @@ void ApplySpawnSeparation(int entId, float radius, float pushSpeed);
 void Tick(double gameTime);
 
 } // namespace boss_motor
+
+// ============================================================================
+// 60 Hz Native Bot Engine (implemented by `bot_engine.cpp`,
+// pumped every server frame from `plugin.cpp` MM_StartFrame)
+// ============================================================================
+
+namespace bots {
+
+enum class BotMoveMode : int {
+    Idle = 0,
+    RunTo = 1,
+    BackpedalShoot = 2,
+    Hold = 3,
+    ClimbLadder = 4,
+    Swim = 5,
+    CrouchVent = 6,
+};
+
+enum class BotWeaponPref : int {
+    Auto = 0,
+    Primary = 1,
+    Secondary = 2,
+    Knife = 3,
+    Grenade = 4,
+};
+
+struct BotProfileConfig {
+    float maxTurnRateDeg = 320.0f;
+    float aimSmoothness = 12.0f;
+    float aimNoiseDeg = 1.4f;
+    float reactionSec = 0.20f;
+    float burstDurationSec = 0.55f;
+    float burstPauseSec = 0.14f;
+    bool allowDoubleJump = true;
+    bool allowCrouchOnKb = true;
+    bool allowKnifeSprint = true;
+};
+
+struct BotCommand {
+    BotMoveMode mode = BotMoveMode::Idle;
+    Vec3 moveGoal{};
+    bool hasMoveGoal = false;
+    Vec3 aimTarget{};
+    bool hasAimTarget = false;
+    int targetEnt = 0;
+    bool fire = false;
+    bool altFire = false;
+    bool crouch = false;
+    bool jump = false;
+    bool doubleJump = false;
+    bool use = false;
+    bool reload = false;
+    bool sprintKnifeAllowed = true;
+    bool crouchOnKnockback = false;
+    BotWeaponPref weaponPref = BotWeaponPref::Auto;
+    std::string grenadeClass;
+};
+
+struct BotState {
+    bool managed = false;
+    bool alive = false;
+    BotMoveMode activeMode = BotMoveMode::Idle;
+    Vec3 origin{};
+    Vec3 velocity{};
+    Vec3 viewAngles{};
+    float speed2D = 0.0f;
+    float stuckTime = 0.0f;
+    int activeWeaponId = 0;
+    bool onGround = false;
+    bool onLadder = false;
+    bool inWater = false;
+    bool crouching = false;
+    bool firing = false;
+    bool aimingOnTarget = false;
+    float aimErrorDeg = 180.0f;
+};
+
+int Create(const std::string& name, CsTeam team, const BotProfileConfig& profile, bool respawnIfAllowed = false);
+bool Kick(int playerId, const char* reason = "Removed");
+void KickAll(const char* reason = "Cleanup");
+bool IsManaged(int playerId);
+std::vector<int> ListManaged();
+int CountManaged();
+bool SetProfile(int playerId, const BotProfileConfig& profile);
+bool SetCommand(int playerId, const BotCommand& cmd);
+bool GetState(int playerId, BotState& outState);
+void OnPlayerDisconnect(int playerId);
+void OnMapEnd();
+void Tick(double gameTime);
+
+} // namespace bots
 } // namespace reze
 
 // ============================================================================

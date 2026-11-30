@@ -32,6 +32,7 @@ import * as profiles from "../modules/profiles.js";
 import * as rpg from "../addons/rpg.js";
 import * as mapvote from "../addons/mapvote.js";
 import * as weapons from "../addons/weapons.js";
+import * as bots from "../addons/bots.js";
 
 const CSW_HEGRENADE = 4;
 const CSW_FLASHBANG = 25;
@@ -3938,6 +3939,84 @@ function runStandaloneSuite() {
     }
   }
 
+  // ==========================================================================
+  // 14. Autonomous Native Bots Config & Round-Skip Guard
+  // ==========================================================================
+
+  record(
+    runSync("bots_config_and_round_skip_guard", () => {
+      const dom = cfg.getDomain("bots");
+      assert(dom && typeof dom === "object", "bots config domain missing");
+      assert(dom.fill && dom.fill.target_total === 15, `unexpected target_total=${dom.fill && dom.fill.target_total}`);
+      const st = bots.getStatus();
+      assert(typeof st.enabled === "boolean" && st.roundSkipGraceSec >= 0.5, "invalid bots.getStatus()");
+
+      // Fake-player unit test for real-player round-skip guard:
+      // 1) Alive real zombie -> NEVER skip even after grace expires
+      const aliveZmRes = bots.evaluateRoundSkip(100.0, [
+        { id: 1, bot: false, hltv: false, team: reze.CsTeam.Terrorist, alive: true },
+        { id: 2, bot: true, hltv: false, team: reze.CsTeam.CT, alive: true },
+      ]);
+      assert(aliveZmRes.shouldSkip === false, "must not skip while real zombie is alive");
+      const aliveZmAfterGrace = bots.evaluateRoundSkip(110.0, [
+        { id: 1, bot: false, hltv: false, team: reze.CsTeam.Terrorist, alive: true },
+        { id: 2, bot: true, hltv: false, team: reze.CsTeam.CT, alive: true },
+      ]);
+      assert(aliveZmAfterGrace.shouldSkip === false, "must not skip after grace while real zombie is alive");
+
+      // 2) All real players dead (and not pending respawn) -> skip only after grace_seconds
+      const deadList = [
+        { id: 1, bot: false, hltv: false, team: reze.CsTeam.CT, alive: false },
+        { id: 2, bot: true, hltv: false, team: reze.CsTeam.CT, alive: true },
+      ];
+      const t0 = bots.evaluateRoundSkip(200.0, deadList);
+      assert(t0.shouldSkip === false, "must not skip immediately at t0");
+      const t1 = bots.evaluateRoundSkip(200.0 + st.roundSkipGraceSec + 0.1, deadList);
+      assert(t1.shouldSkip === true, "must skip once grace_seconds elapsed with all real players dead");
+
+      // Reset internal timer cleanly
+      bots.evaluateRoundSkip(205.0, []);
+      return `target=${dom.fill.target_total} grace=${st.roundSkipGraceSec}s`;
+    })
+  );
+
+  // --- native 60Hz bots motor & fake-client lifecycle setup ---
+  let nativeTestBotId = 0;
+  let nativeTestBotStartOrigin = null;
+  try {
+    nativeTestBotId = reze.bots.create("RezeMotorTest", {
+      team: reze.CsTeam.CT,
+      respawn: true,
+      profile: {
+        maxTurnRateDeg: 420,
+        aimSmoothness: 15,
+        aimNoiseDeg: 0,
+        reactionSec: 0.1,
+        allowKnifeSprint: true,
+      },
+    });
+    if (nativeTestBotId > 0) {
+      bots.setExternalControl(nativeTestBotId, true);
+      const bp = reze.players.byId(nativeTestBotId);
+      if (bp && bp.alive) {
+        nativeTestBotStartOrigin = { ...bp.origin };
+        reze.bots.setCommand(nativeTestBotId, {
+          mode: "run_to",
+          moveGoal: { x: bp.origin.x + 260, y: bp.origin.y, z: bp.origin.z },
+          hasMoveGoal: true,
+          aimTarget: { x: bp.origin.x + 260, y: bp.origin.y + 80, z: bp.origin.z + 16 },
+          hasAimTarget: true,
+          sprintKnifeAllowed: true,
+        });
+      }
+    }
+  } catch (err) {
+    if (nativeTestBotId > 0) {
+      reze.bots.kick(nativeTestBotId, "selftest_err");
+      nativeTestBotId = 0;
+    }
+  }
+
   reze.setTimeout(() => {
     if (typeof unsubExp === "function") unsubExp();
     if (typeof unsubSweep === "function") unsubSweep();
@@ -4056,6 +4135,36 @@ function runStandaloneSuite() {
       if (cornerBossEnt) {
         reze.bossMotor.unregister(cornerBossEnt.id);
         if (cornerBossEnt.valid) cornerBossEnt.remove();
+      }
+    }
+
+    // --- native 60Hz bots motor & fake-client lifecycle result ---
+    try {
+      assert(nativeTestBotId > 0, "reze.bots.create returned 0");
+      assert(reze.bots.isManaged(nativeTestBotId) === true, "nativeTestBotId not marked managed");
+      const pBot = reze.players.byId(nativeTestBotId);
+      assert(pBot && pBot.connected && pBot.bot === true, "nativeTestBotId missing or p.bot !== true");
+      const bs = reze.bots.getState(nativeTestBotId);
+      assert(bs && bs.managed === true, "reze.bots.getState returned inactive");
+      if (nativeTestBotStartOrigin && pBot.alive) {
+        const moved = reze.vec.distance(nativeTestBotStartOrigin, pBot.origin);
+        assert(
+          bs.activeMode === "run_to" || bs.speed2D > 1 || moved > 1 || core.isCountdownHold(),
+          `native bot did not tick (mode=${bs.activeMode} spd=${bs.speed2D.toFixed(1)} moved=${moved.toFixed(1)})`
+        );
+      }
+      pass(
+        "bots_native_lifecycle_and_motor",
+        `id=${nativeTestBotId} mode=${bs.activeMode} yaw=${Math.round(bs.viewAngles.y)}`
+      );
+      passed += 1;
+    } catch (err) {
+      fail("bots_native_lifecycle_and_motor", err instanceof Error ? err.message : String(err));
+      failed += 1;
+    } finally {
+      if (nativeTestBotId > 0) {
+        reze.bots.kick(nativeTestBotId, "selftest_done");
+        nativeTestBotId = 0;
       }
     }
 

@@ -120,6 +120,9 @@ std::array<uint32_t, reze::kMaxPlayers + 1> g_HideMask{};
 std::unordered_set<std::string> g_RegisteredSrvCmds;
 std::vector<std::unique_ptr<std::string>> g_SrvCmdStorage;
 
+// Tracks whether Metamod's MM_ClientPutInServer fired during native fake-client creation
+std::array<bool, reze::kMaxPlayers + 1> g_SawPutInServer{};
+
 int GetEdictIndexSafe(const edict_t* ent) {
     if (!ent || !g_engfuncs.pfnIndexOfEdict) return -1;
     return g_engfuncs.pfnIndexOfEdict(ent);
@@ -367,6 +370,7 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
 
 void MM_ServerDeactivate() {
     reze::events::OnMapEnd();
+    reze::bots::OnMapEnd();
     reze::internal::OnBridgeMapEnd();
     reze::lasers::ClearAll();
     reze::boss_motor::ClearAll();
@@ -378,6 +382,7 @@ void MM_ServerDeactivate() {
     g_HideRadius.fill(0.0f);
     g_HideRadiusSq.fill(0.0f);
     g_HideMask.fill(0u);
+    g_SawPutInServer.fill(false);
 
     reze::vm::RunIdleGC();
     RETURN_META(MRES_IGNORED);
@@ -397,6 +402,7 @@ void MM_StartFrame() {
     const auto lasersT0 = std::chrono::steady_clock::now();
     reze::lasers::Tick(now);
     reze::boss_motor::Tick(now);
+    reze::bots::Tick(now);
     const double lasersMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lasersT0).count();
 
     if (now < g_LastTick10Hz) {
@@ -436,6 +442,7 @@ BOOL MM_ClientConnect(edict_t* pEntity, const char* pszName, const char* pszAddr
 void MM_ClientPutInServer(edict_t* pEntity) {
     const int id = GetEdictIndexSafe(pEntity);
     if (id >= 1 && id <= reze::kMaxPlayers) {
+        g_SawPutInServer[id] = true;
         g_SemiclipTeam[id] = 0;
         g_HideMode[id] = reze::HideMode::Off;
         g_HideRadius[id] = 0.0f;
@@ -450,14 +457,16 @@ void MM_ClientPutInServer(edict_t* pEntity) {
 void MM_ClientDisconnect(edict_t* pEntity) {
     const int id = GetEdictIndexSafe(pEntity);
     if (id >= 1 && id <= reze::kMaxPlayers) {
+        g_SawPutInServer[id] = false;
         g_SemiclipTeam[id] = 0;
         g_HideMode[id] = reze::HideMode::Off;
         g_HideRadius[id] = 0.0f;
         g_HideRadiusSq[id] = 0.0f;
         g_HideMask[id] = 0u;
-        reze::internal::OnBridgePlayerDisconnect(id);
         reze::lasers::OnPlayerDisconnect(id);
         reze::events::OnPlayerDisconnect(id, "");
+        reze::bots::OnPlayerDisconnect(id);
+        reze::internal::OnBridgePlayerDisconnect(id);
     }
     RETURN_META(MRES_IGNORED);
 }
@@ -776,6 +785,40 @@ std::string RehldsGetPlayerIp(int id) {
     return "";
 }
 
+bool RehldsDropClient(int id, const char* reason) {
+    if (!g_RehldsSvs || !g_RehldsFuncs || !g_RehldsFuncs->DropClient ||
+        id < 1 || id > g_RehldsSvs->GetMaxClients()) {
+        return false;
+    }
+    IGameClient* cl = g_RehldsSvs->GetClient(id - 1);
+    if (!cl || (!cl->IsConnected() && !cl->IsActive() && !cl->IsFakeClient())) {
+        return false;
+    }
+    g_RehldsFuncs->DropClient(cl, false, "%s", (reason && reason[0]) ? reason : "Removed");
+    return true;
+}
+
+void BeginFakeClientCreate(int id) {
+    if (id >= 1 && id <= reze::kMaxPlayers) {
+        g_SawPutInServer[id] = false;
+    }
+}
+
+void OnFakeClientPutInServer(int id, const char* name) {
+    if (id < 1 || id > reze::kMaxPlayers) return;
+    if (!g_SawPutInServer[id]) {
+        g_SemiclipTeam[id] = 0;
+        g_HideMode[id] = reze::HideMode::Off;
+        g_HideRadius[id] = 0.0f;
+        g_HideRadiusSq[id] = 0.0f;
+        g_HideMask[id] = 0u;
+        reze::internal::OnBridgePlayerPutInServer(id);
+        (void)reze::events::OnPlayerConnect(id, name ? name : "", "127.0.0.1");
+        reze::events::OnPlayerPutInServer(id);
+    }
+    g_SawPutInServer[id] = false;
+}
+
 } // namespace reze::internal
 
 namespace reze::engine {
@@ -943,6 +986,7 @@ int Meta_Detach(PLUG_LOADTIME now, PL_UNLOAD_REASON reason) {
 
     reze::vm::Shutdown();
     g_VmBooted = false;
+    reze::bots::OnMapEnd();
     reze::bsp::Clear();
     reze::internal::ShutdownReGameHooks();
     ShutdownRehldsApi();

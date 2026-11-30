@@ -2457,6 +2457,188 @@ JSValue BossMotor_pushNearby(JSContext* ctx, JSValueConst /*tv*/, int argc, JSVa
 }
 
 // ============================================================================
+// `reze.bots` — 60 Hz native fake-client lifecycle & bot motor
+// ============================================================================
+
+bots::BotMoveMode ParseBotMoveMode(JSContext* ctx, JSValueConst val) {
+    const std::string s = ToStdString(ctx, val, "idle");
+    if (s == "run_to") return bots::BotMoveMode::RunTo;
+    if (s == "backpedal_shoot") return bots::BotMoveMode::BackpedalShoot;
+    if (s == "hold") return bots::BotMoveMode::Hold;
+    if (s == "climb_ladder") return bots::BotMoveMode::ClimbLadder;
+    if (s == "swim") return bots::BotMoveMode::Swim;
+    if (s == "crouch_vent") return bots::BotMoveMode::CrouchVent;
+    return bots::BotMoveMode::Idle;
+}
+
+const char* BotMoveModeToString(bots::BotMoveMode m) {
+    switch (m) {
+        case bots::BotMoveMode::RunTo: return "run_to";
+        case bots::BotMoveMode::BackpedalShoot: return "backpedal_shoot";
+        case bots::BotMoveMode::Hold: return "hold";
+        case bots::BotMoveMode::ClimbLadder: return "climb_ladder";
+        case bots::BotMoveMode::Swim: return "swim";
+        case bots::BotMoveMode::CrouchVent: return "crouch_vent";
+        case bots::BotMoveMode::Idle:
+        default: return "idle";
+    }
+}
+
+bots::BotWeaponPref ParseBotWeaponPref(JSContext* ctx, JSValueConst val) {
+    const std::string s = ToStdString(ctx, val, "auto");
+    if (s == "primary") return bots::BotWeaponPref::Primary;
+    if (s == "secondary") return bots::BotWeaponPref::Secondary;
+    if (s == "knife") return bots::BotWeaponPref::Knife;
+    if (s == "grenade") return bots::BotWeaponPref::Grenade;
+    return bots::BotWeaponPref::Auto;
+}
+
+void ReadBotProfileConfig(JSContext* ctx, JSValueConst o, bots::BotProfileConfig& p) {
+    if (!JS_IsObject(o)) return;
+    p.maxTurnRateDeg = static_cast<float>(GetPropDouble(ctx, o, "maxTurnRateDeg", p.maxTurnRateDeg));
+    p.aimSmoothness = static_cast<float>(GetPropDouble(ctx, o, "aimSmoothness", p.aimSmoothness));
+    p.aimNoiseDeg = static_cast<float>(GetPropDouble(ctx, o, "aimNoiseDeg", p.aimNoiseDeg));
+    p.reactionSec = static_cast<float>(GetPropDouble(ctx, o, "reactionSec", p.reactionSec));
+    p.burstDurationSec = static_cast<float>(GetPropDouble(ctx, o, "burstDurationSec", p.burstDurationSec));
+    p.burstPauseSec = static_cast<float>(GetPropDouble(ctx, o, "burstPauseSec", p.burstPauseSec));
+    p.allowDoubleJump = GetPropBool(ctx, o, "allowDoubleJump", p.allowDoubleJump);
+    p.allowCrouchOnKb = GetPropBool(ctx, o, "allowCrouchOnKb", p.allowCrouchOnKb);
+    p.allowKnifeSprint = GetPropBool(ctx, o, "allowKnifeSprint", p.allowKnifeSprint);
+}
+
+JSValue Bots_create(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_NewInt32(ctx, 0);
+    const std::string name = ToStdString(ctx, argv[0]);
+    if (name.empty()) return JS_NewInt32(ctx, 0);
+
+    CsTeam team = CsTeam::CT;
+    bool respawn = false;
+    bots::BotProfileConfig profile{};
+    if (argc >= 2 && JS_IsObject(argv[1])) {
+        JSValueConst o = argv[1];
+        const int rawTeam = GetPropInt(ctx, o, "team", static_cast<int>(CsTeam::CT));
+        if (rawTeam >= static_cast<int>(CsTeam::Unassigned) && rawTeam <= static_cast<int>(CsTeam::Spectator)) {
+            team = static_cast<CsTeam>(rawTeam);
+        }
+        respawn = GetPropBool(ctx, o, "respawn", false);
+        JSValue profVal = JS_GetPropertyStr(ctx, o, "profile");
+        if (JS_IsObject(profVal)) {
+            ReadBotProfileConfig(ctx, profVal, profile);
+        }
+        JS_FreeValue(ctx, profVal);
+    }
+    return JS_NewInt32(ctx, bots::Create(name, team, profile, respawn));
+}
+
+JSValue Bots_kick(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const int id = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const std::string reason = argc >= 2 ? ToStdString(ctx, argv[1], "Removed") : "Removed";
+    return JS_NewBool(ctx, bots::Kick(id, reason.c_str()));
+}
+
+JSValue Bots_kickAll(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const std::string reason = argc >= 1 ? ToStdString(ctx, argv[0], "Cleanup") : "Cleanup";
+    bots::KickAll(reason.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Bots_isManaged(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const int id = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    return JS_NewBool(ctx, bots::IsManaged(id));
+}
+
+JSValue Bots_list(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    const auto ids = bots::ListManaged();
+    JSValue arr = JS_NewArray(ctx);
+    for (size_t i = 0; i < ids.size(); ++i) {
+        JS_SetPropertyUint32(ctx, arr, static_cast<uint32_t>(i), JS_NewInt32(ctx, ids[i]));
+    }
+    return arr;
+}
+
+JSValue Bots_count(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    return JS_NewInt32(ctx, bots::CountManaged());
+}
+
+JSValue Bots_setProfile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const int id = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    bots::BotProfileConfig profile{};
+    if (argc >= 2 && JS_IsObject(argv[1])) {
+        ReadBotProfileConfig(ctx, argv[1], profile);
+    }
+    return JS_NewBool(ctx, bots::SetProfile(id, profile));
+}
+
+JSValue Bots_setCommand(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const int id = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    bots::BotCommand cmd{};
+    if (argc >= 2 && JS_IsObject(argv[1])) {
+        JSValueConst o = argv[1];
+        JSValue v = JS_GetPropertyStr(ctx, o, "mode");
+        cmd.mode = ParseBotMoveMode(ctx, v);
+        JS_FreeValue(ctx, v);
+
+        v = JS_GetPropertyStr(ctx, o, "moveGoal");
+        const bool hasMoveGoalProp = JS_IsObject(v);
+        if (hasMoveGoalProp) ReadVec3Object(ctx, v, cmd.moveGoal);
+        JS_FreeValue(ctx, v);
+        cmd.hasMoveGoal = GetPropBool(ctx, o, "hasMoveGoal", hasMoveGoalProp);
+
+        v = JS_GetPropertyStr(ctx, o, "aimTarget");
+        const bool hasAimTargetProp = JS_IsObject(v);
+        if (hasAimTargetProp) ReadVec3Object(ctx, v, cmd.aimTarget);
+        JS_FreeValue(ctx, v);
+        cmd.hasAimTarget = GetPropBool(ctx, o, "hasAimTarget", hasAimTargetProp);
+
+        cmd.targetEnt = GetPropInt(ctx, o, "targetEnt", 0);
+        cmd.fire = GetPropBool(ctx, o, "fire", false);
+        cmd.altFire = GetPropBool(ctx, o, "altFire", false);
+        cmd.crouch = GetPropBool(ctx, o, "crouch", false);
+        cmd.jump = GetPropBool(ctx, o, "jump", false);
+        cmd.doubleJump = GetPropBool(ctx, o, "doubleJump", false);
+        cmd.use = GetPropBool(ctx, o, "use", false);
+        cmd.reload = GetPropBool(ctx, o, "reload", false);
+        cmd.sprintKnifeAllowed = GetPropBool(ctx, o, "sprintKnifeAllowed", true);
+        cmd.crouchOnKnockback = GetPropBool(ctx, o, "crouchOnKnockback", false);
+
+        v = JS_GetPropertyStr(ctx, o, "weaponPref");
+        cmd.weaponPref = ParseBotWeaponPref(ctx, v);
+        JS_FreeValue(ctx, v);
+
+        v = JS_GetPropertyStr(ctx, o, "grenadeClass");
+        if (!JS_IsUndefined(v) && !JS_IsNull(v)) {
+            cmd.grenadeClass = ToStdString(ctx, v);
+        }
+        JS_FreeValue(ctx, v);
+    }
+    return JS_NewBool(ctx, bots::SetCommand(id, cmd));
+}
+
+JSValue Bots_getState(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const int id = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    bots::BotState st{};
+    if (!bots::GetState(id, st)) return JS_NULL;
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "managed", JS_NewBool(ctx, st.managed));
+    JS_SetPropertyStr(ctx, obj, "alive", JS_NewBool(ctx, st.alive));
+    JS_SetPropertyStr(ctx, obj, "activeMode", JS_NewString(ctx, BotMoveModeToString(st.activeMode)));
+    JS_SetPropertyStr(ctx, obj, "origin", MakeVec3Object(ctx, st.origin));
+    JS_SetPropertyStr(ctx, obj, "velocity", MakeVec3Object(ctx, st.velocity));
+    JS_SetPropertyStr(ctx, obj, "viewAngles", MakeVec3Object(ctx, st.viewAngles));
+    JS_SetPropertyStr(ctx, obj, "speed2D", JS_NewFloat64(ctx, st.speed2D));
+    JS_SetPropertyStr(ctx, obj, "stuckTime", JS_NewFloat64(ctx, st.stuckTime));
+    JS_SetPropertyStr(ctx, obj, "activeWeaponId", JS_NewInt32(ctx, st.activeWeaponId));
+    JS_SetPropertyStr(ctx, obj, "onGround", JS_NewBool(ctx, st.onGround));
+    JS_SetPropertyStr(ctx, obj, "onLadder", JS_NewBool(ctx, st.onLadder));
+    JS_SetPropertyStr(ctx, obj, "inWater", JS_NewBool(ctx, st.inWater));
+    JS_SetPropertyStr(ctx, obj, "crouching", JS_NewBool(ctx, st.crouching));
+    JS_SetPropertyStr(ctx, obj, "firing", JS_NewBool(ctx, st.firing));
+    JS_SetPropertyStr(ctx, obj, "aimingOnTarget", JS_NewBool(ctx, st.aimingOnTarget));
+    JS_SetPropertyStr(ctx, obj, "aimErrorDeg", JS_NewFloat64(ctx, st.aimErrorDeg));
+    return obj;
+}
+
+// ============================================================================
 // `reze.state`, `reze.storage`, `reze.perf`, `reze.vec`
 // ============================================================================
 
@@ -2651,7 +2833,7 @@ constexpr const char* kRezeExports[] = {
     "CsTeam", "ArmorType", "GiveType", "WinStatus", "GrenadeSlot",
     "players", "entities", "server", "cvar", "hud", "radar", "sound", "fx",
     "bsp", "hide", "semiclip", "physics",
-    "lighting", "lasers", "bossMotor",
+    "lighting", "lasers", "bossMotor", "bots",
     "state", "storage", "perf", "vec"
 };
 
@@ -2879,6 +3061,19 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, bossMotorObj, "getState", BossMotor_getState, 1);
     SetMethod(ctx, bossMotorObj, "pushNearby", BossMotor_pushNearby, 3);
     JS_SetModuleExport(ctx, m, "bossMotor", bossMotorObj);
+
+    // bots
+    JSValue botsObj = JS_NewObject(ctx);
+    SetMethod(ctx, botsObj, "create", Bots_create, 2);
+    SetMethod(ctx, botsObj, "kick", Bots_kick, 2);
+    SetMethod(ctx, botsObj, "kickAll", Bots_kickAll, 1);
+    SetMethod(ctx, botsObj, "isManaged", Bots_isManaged, 1);
+    SetMethod(ctx, botsObj, "list", Bots_list, 0);
+    SetMethod(ctx, botsObj, "count", Bots_count, 0);
+    SetMethod(ctx, botsObj, "setProfile", Bots_setProfile, 2);
+    SetMethod(ctx, botsObj, "setCommand", Bots_setCommand, 2);
+    SetMethod(ctx, botsObj, "getState", Bots_getState, 1);
+    JS_SetModuleExport(ctx, m, "bots", botsObj);
 
     // state
     JSValue stateObj = JS_NewObject(ctx);

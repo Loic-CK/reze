@@ -583,6 +583,41 @@ class ConfigAndSdkContractTests(unittest.TestCase):
         drift = member_drift(cpp_protos["InstallEntityPrototype"], dts_ifaces["Entity"])
         self.assertEqual(drift, [], "Entity prototype drift: %s" % drift)
 
+    # ------------------------------------------------------------------
+    # 5. bots.json schema integrity
+    # ------------------------------------------------------------------
+    def test_bots_config_schema(self):
+        bots = load_json("configs/reze/bots.json")
+        self.assertIsInstance(bots.get("enabled"), bool)
+        self.assertIsInstance(bots.get("defer_to_external_bots"), bool)
+
+        fill = bots.get("fill")
+        self.assertIsInstance(fill, dict)
+        self.assertIsInstance(fill.get("target_total"), int)
+        self.assertGreaterEqual(fill["target_total"], 0)
+        self.assertLessEqual(fill["target_total"], 32)
+        self.assertIsInstance(fill.get("min_bots"), int)
+        self.assertIsInstance(fill.get("max_bots"), int)
+        self.assertGreaterEqual(fill["max_bots"], fill["min_bots"])
+        self.assertTrue(is_finite_number(fill.get("join_delay_sec")) and fill["join_delay_sec"] > 0)
+
+        rs = bots.get("round_skip")
+        self.assertIsInstance(rs, dict)
+        self.assertIsInstance(rs.get("enabled"), bool)
+        self.assertTrue(is_finite_number(rs.get("grace_seconds")) and rs["grace_seconds"] >= 0)
+
+        skills = bots.get("skills")
+        self.assertIsInstance(skills, dict)
+        for tier in ("casual", "regular", "veteran"):
+            self.assertTrue(is_finite_number(skills.get(tier)) and skills[tier] >= 0,
+                            "bots.skills.%s must be >= 0" % tier)
+
+        names = bots.get("names")
+        self.assertIsInstance(names, list)
+        self.assertGreater(len(names), 0)
+        for n in names:
+            self.assertTrue(is_nonempty_str(n))
+
 
 if __name__ == "__main__":
     unittest.main()
