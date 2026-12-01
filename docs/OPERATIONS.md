@@ -155,14 +155,23 @@ without cloning the repository.
 Start it without cloning the repository:
 
 ```bash
+docker run -d --name reze --restart unless-stopped --platform linux/amd64 \
+  -p 27015:27099/udp -p 27015:27099/tcp \
+  registry.gitlab.com/loicck/reze/server:latest
+```
+
+No volume setup is required for a try-out. `/data` remains in the container's writable
+layer across stops/restarts, but is removed with the container. For production or
+in-place image upgrades, create `reze-data` and add `-v reze-data:/data`:
+
+```bash
 docker volume create reze-data
 docker run -d --name reze --restart unless-stopped --platform linux/amd64 \
-  -p 27099:27099/udp -p 27099:27099/tcp \
+  -p 27015:27099/udp -p 27015:27099/tcp \
   -v reze-data:/data \
   registry.gitlab.com/loicck/reze/server:latest
 ```
 
-The named volume persists the Steam installation, custom config, save data, and logs.
 First startup needs outbound HTTPS and can take several minutes while SteamCMD downloads
 HLDS AppID 90. ReZE, ReHLDS, ReGameDLL, Metamod-R, custom models and maps are
 already bundled in native standalone mode. Valve's game files are intentionally not copied into a registry image;

@@ -110,17 +110,20 @@ provision and run the server.
 ### One-command release image
 
 The GitLab release pipeline also publishes a registry image for server owners who do
-not want to clone or build ReZE:
+not want to clone or build ReZE. A disposable try-out needs only one command:
 
 ```bash
-docker volume create reze-data
 docker run -d --name reze --restart unless-stopped --platform linux/amd64 \
-  -e MAP=ze_jurassicpark4 -e PORT=27099 \
-  -p 27099:27099/udp -p 27099:27099/tcp \
-  -v reze-data:/data \
+  -p 27015:27099/udp -p 27015:27099/tcp \
   registry.gitlab.com/loicck/reze/server:latest
 docker logs -f reze
 ```
+
+Players connect to the conventional host port `27015`; HLDS keeps using the
+container's isolated `27099` port internally. Container restarts retain `/data`.
+For a permanent server, add `docker volume create reze-data` and
+`-v reze-data:/data` so data is also retained when the container is removed and
+recreated for an image update.
 
 The image already contains the tagged ReZE release, ReHLDS, ReGameDLL, Metamod-R,
 FastDL, maps, and models in native standalone mode. On its first start only, it downloads Valve
