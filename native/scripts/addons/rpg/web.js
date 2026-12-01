@@ -1,0 +1,475 @@
+/**
+ * RPG web bridge sessions, sanitized snapshots, MOTD handoff, and polling.
+ */
+import * as reze from "reze";
+import * as cfg from "../../core/config.js";
+import * as economy from "../../modules/economy.js";
+import * as profiles from "../../modules/profiles.js";
+import {
+  getFeatDefs,
+  getRpgConfig,
+  isRpgEnabled,
+  num,
+} from "./config.js";
+import { openRpgMenu } from "./menu.js";
+import {
+  allocateNode,
+  canRespecNow,
+  ensureProfileShape,
+  getFeatProgress,
+  refundNode,
+  respecApCost,
+  respecTree,
+  treeSnapshot,
+} from "./progression.js";
+
+const BRIDGE_DIR = "addons/reze/data/rpg_bridge";
+const SESSIONS_DIR = "addons/reze/data/rpg_bridge/sessions";
+const WEB_BASE_URL_FILE = `${BRIDGE_DIR}/web_base_url.txt`;
+const SESSION_TTL_SEC = 1800;
+
+const webSessions = new Map(); // token -> { token, playerId, profileId, expiresAt }
+const resSeenAt = new Map(); // res_<id>.json file name -> first-seen ms (M9)
+let lastSessionSweepMs = 0;
+// 10Hz sub-tick used to idle-throttle bridge directory scans when no web
+// sessions are live (scans at 1 Hz idle, full 10 Hz while sessions exist).
+let pollIdleSubTick = 0;
+let randomHexCounter = 0;
+
+/**
+ * CSPRNG hex string: `bytes` random bytes -> `2 * bytes` hex chars (M2).
+ * Uses the native `reze.server.randomHex` binding when the binary provides it;
+ * falls back to sha256 over high-entropy input so older binaries still work.
+ */
+function randomHex(bytes = 16) {
+  const n = Math.max(1, Math.floor(Number(bytes) || 16));
+  if (typeof reze.server.randomHex === "function") {
+    return String(reze.server.randomHex(n)).slice(0, n * 2);
+  }
+  randomHexCounter++;
+  return reze.server
+    .sha256(`${Date.now()}:${randomHexCounter}:${Math.random()}:${Math.random()}:${n}`)
+    .slice(0, n * 2);
+}
+
+/** HTML-escape for MOTD embedding (&, ", <, >). */
+function escapeHtml(s) {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function isLoopbackIp(rawIp) {
+  let s = String(rawIp || "").trim().toLowerCase();
+  if (!s) return false;
+  if (s === "loopback" || s === "localhost" || s === "::1") return true;
+  if (s.startsWith("[::1]")) return true;
+  const colonIdx = s.indexOf(":");
+  if (colonIdx > 0 && s.indexOf(":", colonIdx + 1) < 0) s = s.slice(0, colonIdx);
+  return s === "localhost" || s.startsWith("127.") || s === "::1";
+}
+
+function isPrivateHost(host) {
+  const h = String(host || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h) return true;
+  if (h === "localhost" || h === "::1" || h.startsWith("127.")) return true;
+  if (h.startsWith("10.") || h.startsWith("192.168.")) return true;
+  return /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+}
+
+function extractOrigin(rawUrl) {
+  const s = String(rawUrl || "").trim();
+  const m = s.match(/^(https?:\/\/[^/?#]+)/i);
+  return m ? m[1] : "";
+}
+
+function extractPort(origin) {
+  const m = String(origin || "").match(/^https?:\/\/(?:\[[^\]]+\]|[^:/]+):(\d+)/i);
+  return m ? m[1] : "";
+}
+
+function originHost(origin) {
+  const m = String(origin || "").match(/^https?:\/\/(\[[^\]]+\]|[^:/]+)/i);
+  return m ? m[1] : "";
+}
+
+function readLiveFastdlOrigin() {
+  try {
+    const raw = reze.server.readFile(WEB_BASE_URL_FILE);
+    return extractOrigin(raw);
+  } catch (_err) {
+    return "";
+  }
+}
+
+export function resolveWebBaseUrl(player = null) {
+  // The /rpg page is served by the FastDL sidecar itself — never by a static
+  // download CDN. Resolution order (first hit wins):
+  //   1. rpg.web.base_url from configs/reze/rpg.json — explicit operator
+  //      override for NAT/WAN deployments: put the sidecar behind a reverse
+  //      proxy and set base_url to its public HTTPS URL
+  //      (e.g. https://fastdl.example.com). Leave empty for LAN auto-detect.
+  //   2. The live FastDL origin (web_base_url.txt in the rpg_bridge dir),
+  //      written by the running sidecar on startup and every /healthz.
+  //   3. Loopback for players on the same machine as the game server.
+  //   4. The sv_downloadurl origin ONLY when its host is private/loopback
+  //      (i.e. the download URL is the sidecar itself). A public external
+  //      CDN must never be returned for /rpg: it serves game files only and
+  //      would 404 on /rpg.
+  const fromCfg = String(cfg.get("rpg.web.base_url", "") || "").trim().replace(/\/+$/, "");
+  if (fromCfg) return fromCfg;
+
+  const liveOrigin = readLiveFastdlOrigin();
+  if (liveOrigin) return liveOrigin;
+
+  const dlOrigin = extractOrigin(reze.server.getCvarString("sv_downloadurl"));
+
+  if (player && isLoopbackIp(player.ip)) {
+    const port = extractPort(dlOrigin) || "8080";
+    return `http://127.0.0.1:${port}`;
+  }
+  if (dlOrigin && isPrivateHost(originHost(dlOrigin))) return dlOrigin;
+  return "http://127.0.0.1:8080";
+}
+
+// Sanitized snapshot handed to the web UI. NEVER includes account secrets
+// (salt / passHash / tokenHashes) — only the public profile surface.
+export function buildWebSnapshot(playerId) {
+  const profile = profiles.getProfile(playerId);
+  if (!profile) return null;
+  ensureProfileShape(profile);
+  const rs = canRespecNow(playerId);
+  return {
+    playerId,
+    mapName: String(reze.server.mapName || ""),
+    respec: {
+      canRespecNow: rs.ok,
+      reason: rs.reason,
+      nodeCostAp: respecApCost(profile, "node"),
+      fullCostAp: respecApCost(profile, "full"),
+      freeUntilLevel: num(getRpgConfig().respec.free_until_level, 10),
+    },
+    profile: {
+      profileId: profile.profileId,
+      lastName: profile.lastName || "Player",
+      playtimeSec: num(profile.playtimeSec, 0),
+      accountLocked: profiles.isProfileLocked(profile),
+      username: (profile.account && profile.account.username) || "",
+      economy: {
+        credits: num(profile.economy.credits, 0),
+        xp: num(profile.economy.xp, 0),
+        level: num(profile.economy.level, 1),
+        nextLevelXp: typeof economy.getNextLevelXp === "function" ? economy.getNextLevelXp(playerId) : 100,
+      },
+      career: profile.career || {},
+      featsUnlocked: (profile.featsUnlocked || []).slice(),
+    },
+    human: treeSnapshot(profile, "human"),
+    zombie: treeSnapshot(profile, "zombie"),
+    feats: getFeatDefs().map((f) => ({ ...f, progress: getFeatProgress(profile, f.id) })),
+    leaderboard: {
+      level: profiles.getLeaderboard("level", 10),
+      escapes: profiles.getLeaderboard("escapes", 10),
+      infects: profiles.getLeaderboard("infects", 10),
+      bosses: profiles.getLeaderboard("bosses", 10),
+      damage: profiles.getLeaderboard("damage", 10),
+    },
+  };
+}
+
+function writeSessionFile(sess, snapshot) {
+  reze.server.writeFileAtomic(
+    `${SESSIONS_DIR}/${sess.token}.json`,
+    JSON.stringify({
+      token: sess.token,
+      playerId: sess.playerId,
+      profileId: sess.profileId,
+      expiresAt: sess.expiresAt,
+      snapshot,
+    }),
+    false
+  );
+}
+
+export function createWebSession(playerId) {
+  const profile = profiles.getProfile(playerId);
+  if (!profile) return null;
+  ensureProfileShape(profile);
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  // re-use a still-valid token for this (playerId, profileId) pair
+  let token = null;
+  for (const [t, s] of webSessions) {
+    if (s.playerId === playerId && s.profileId === profile.profileId && s.expiresAt > nowSec) {
+      token = t;
+      break;
+    }
+  }
+  if (!token) {
+    token = randomHex(16); // 32 hex chars, CSPRNG when the binary provides it
+  }
+  const expiresAt = nowSec + SESSION_TTL_SEC;
+  webSessions.set(token, { token, playerId, profileId: profile.profileId, expiresAt });
+
+  const p = reze.players.byId(playerId);
+  const snapshot = buildWebSnapshot(playerId);
+  writeSessionFile({ token, playerId, profileId: profile.profileId, expiresAt }, snapshot);
+  return { token, expiresAt, url: `${resolveWebBaseUrl(p)}/rpg?t=${token}`, snapshot };
+}
+
+function expireStaleWebSessions() {
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
+  for (const [t, s] of webSessions) {
+    if (s.expiresAt <= nowSec) {
+      webSessions.delete(t);
+      reze.server.deleteFile(`${SESSIONS_DIR}/${t}.json`);
+    }
+  }
+
+  // Sweep SESSIONS_DIR on disk: delete session files whose expiresAt has passed
+  // so orphaned post-crash session files (never registered in webSessions) are cleaned
+  let sessionFiles = [];
+  try {
+    sessionFiles = reze.server.listDir(SESSIONS_DIR) || [];
+  } catch (_err) {
+    sessionFiles = [];
+  }
+  for (const f of sessionFiles) {
+    if (!f.endsWith(".json")) continue;
+    const token = f.slice(0, -".json".length);
+    if (webSessions.has(token)) continue; // live session — handled above
+    let expired = true;
+    try {
+      const raw = reze.server.readFile(`${SESSIONS_DIR}/${f}`);
+      if (raw !== null) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.expiresAt === "number" && parsed.expiresAt > nowSec) {
+          expired = false;
+        }
+      }
+    } catch (_err) {
+      expired = true; // unreadable/corrupt orphan -> remove
+    }
+    if (expired) reze.server.deleteFile(`${SESSIONS_DIR}/${f}`);
+  }
+
+  // Sweep BRIDGE_DIR: delete res_*.json response files older than 30 s
+  let bridgeFiles = [];
+  try {
+    bridgeFiles = reze.server.listDir(BRIDGE_DIR) || [];
+  } catch (_err) {
+    bridgeFiles = [];
+  }
+  const seenNow = new Set();
+  for (const f of bridgeFiles) {
+    if (!f.startsWith("res_") || !f.endsWith(".json")) continue;
+    seenNow.add(f);
+    const firstSeen = resSeenAt.get(f);
+    if (firstSeen === undefined) {
+      resSeenAt.set(f, nowMs);
+    } else if (nowMs - firstSeen > 30000) {
+      reze.server.deleteFile(`${BRIDGE_DIR}/${f}`);
+      resSeenAt.delete(f);
+    }
+  }
+  // clean resSeenAt entries when their files disappear
+  for (const f of [...resSeenAt.keys()]) {
+    if (!seenNow.has(f)) resSeenAt.delete(f);
+  }
+}
+
+function cleanupWebSessionsForPlayer(playerId) {
+  for (const [t, s] of webSessions) {
+    if (s.playerId === playerId) {
+      webSessions.delete(t);
+      reze.server.deleteFile(`${SESSIONS_DIR}/${t}.json`);
+    }
+  }
+}
+
+function cleanupAllWebSessions() {
+  for (const [t] of webSessions) {
+    reze.server.deleteFile(`${SESSIONS_DIR}/${t}.json`);
+  }
+  webSessions.clear();
+}
+
+// MOTD launcher: opens the web Skill Tree in the player's MOTD window and
+// falls back to the in-game keyboard menu when the web bridge is disabled.
+export function openRpgMotd(playerId) {
+  const p = reze.players.byId(playerId);
+  if (!p || !p.connected || p.bot) return false;
+  if (!isRpgEnabled()) {
+    p.chat("^4[ReZE RPG]^1 The RPG system is currently disabled.");
+    return false;
+  }
+  if (Boolean(cfg.get("rpg.web.enabled", true)) && typeof p.showMotd === "function") {
+    const sess = createWebSession(playerId);
+    if (sess) {
+      const rawUrl = String(sess.url || "");
+      const safeUrl = escapeHtml(rawUrl); // HTML-escape &, ", <, > for MOTD embedding
+      const jsUrl = JSON.stringify(rawUrl).replace(/</g, "\\u003c"); // JS-string safe
+      const html =
+        `<!doctype html><html><head><meta http-equiv="refresh" content="0;url=${safeUrl}">` +
+        `<title>ReZE RPG</title></head>` +
+        `<body style="background:#090c12;color:#f0c050;font-family:sans-serif;text-align:center;padding-top:40px">` +
+        `<h3>Opening ReZE RPG Skill Tree...</h3>` +
+        `<p><a style="color:#6cf" href="${safeUrl}">Click here if not redirected</a></p>` +
+        `<p style="color:#8fa3c8;font-size:12px">${safeUrl}</p>` +
+        `<script>window.location.replace(${jsUrl});</script></body></html>`;
+      p.showMotd("ReZE RPG Skill Tree", html);
+      p.chat("^4[ReZE RPG]^1 Opened Skill Tree window. Use ^3/rpgmenu^1 for keyboard fallback.");
+      return true;
+    }
+  }
+  return openRpgMenu(playerId, "root", 0);
+}
+
+// Polls the bridge directory for `req_<id>.json` files from the web UI,
+// executes the action against the live session, and writes `res_<id>.json`.
+export function pollWebBridge() {
+  const tok = reze.perf.begin("rpg.pollWebBridge");
+  try {
+    const nowMs = Date.now();
+    if (nowMs - lastSessionSweepMs > 5000) {
+      lastSessionSweepMs = nowMs;
+      expireStaleWebSessions();
+    }
+
+    // Idle throttle: with no live web sessions, only scan the bridge dir at
+    // 1 Hz — crash-orphan request tokens still get an error response within
+    // <=1s (< the 2.5s fastdl.py timeout). Active sessions keep full 10 Hz.
+    pollIdleSubTick = (pollIdleSubTick + 1) % 10;
+    if (webSessions.size === 0 && pollIdleSubTick !== 1) return;
+
+    let entries = [];
+    try {
+      entries = reze.server.listDir(BRIDGE_DIR) || [];
+    } catch (_err) {
+      entries = [];
+    }
+
+    const reqRe = /^req_([a-zA-Z0-9_-]{8,48})\.json$/;
+    for (const entry of entries) {
+      const m = reqRe.exec(entry);
+      if (!m) continue;
+      const reqId = m[1];
+      const reqPath = `${BRIDGE_DIR}/${entry}`;
+      let raw = null;
+      try {
+        raw = reze.server.readFile(reqPath);
+      } catch (_err) {
+        raw = null;
+      }
+      reze.server.deleteFile(reqPath); // consume the request immediately
+      if (raw == null) continue;
+
+      let req = null;
+      try {
+        req = JSON.parse(raw);
+      } catch (_err) {
+        req = null;
+      }
+      const resPath = `${BRIDGE_DIR}/res_${reqId}.json`;
+      if (!req || typeof req !== "object") {
+        reze.server.writeFileAtomic(resPath, JSON.stringify({ ok: false, reason: "bad_request", snapshot: null }), false);
+        continue;
+      }
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const sess = webSessions.get(String(req.token || ""));
+      const slot = sess ? reze.players.byId(sess.playerId) : null;
+      if (!sess || sess.expiresAt <= nowSec || !slot || !slot.connected) {
+        reze.server.writeFileAtomic(
+          resPath,
+          JSON.stringify({ ok: false, reason: "invalid_or_expired_session", snapshot: null }),
+          false
+        );
+        continue;
+      }
+
+      const action = String(req.action || "");
+      const treeKey = String(req.treeKey || "human");
+      const nodeId = String(req.nodeId || "");
+      try {
+        let res = { ok: false, reason: "unknown_action" };
+        switch (action) {
+          case "allocate":
+          case "refund":
+          case "respec": {
+            // account-swap guard: the session must still point at the profile bound
+            // to this slot, otherwise a swapped account could write to the wrong profile
+            const curProf = profiles.getProfile(sess.playerId);
+            if (!curProf || (sess.profileId && curProf.profileId !== sess.profileId)) {
+              res = { ok: false, reason: "profile_mismatch" };
+              break;
+            }
+            if (action === "allocate") res = allocateNode(sess.playerId, treeKey, nodeId);
+            else if (action === "refund") res = refundNode(sess.playerId, treeKey, nodeId);
+            else res = respecTree(sess.playerId, treeKey);
+            break;
+          }
+          case "register": {
+            const pl = reze.players.byId(sess.playerId);
+            if (pl && pl.connected && !pl.bot && typeof profiles.registerAccount === "function") {
+              res = profiles.registerAccount(sess.playerId, req.username, req.password);
+            } else if (sess.profileId && typeof profiles.registerProfileAccount === "function") {
+              // bot / synthetic test slot: register directly on the bound profile
+              res = profiles.registerProfileAccount(sess.profileId, req.username, req.password);
+            }
+            break;
+          }
+          case "login": {
+            const pl = reze.players.byId(sess.playerId);
+            if (pl && pl.connected && !pl.bot && typeof profiles.loginAccount === "function") {
+              res = profiles.loginAccount(sess.playerId, req.username, req.password);
+              if (res && res.ok && res.profile && res.profile.profileId) sess.profileId = res.profile.profileId;
+            } else if (typeof profiles.verifyAccountLogin === "function") {
+              const v = profiles.verifyAccountLogin(req.username, req.password);
+              res = v && v.ok ? { ok: true, reason: "logged in" } : { ok: false, reason: (v && v.reason) || "login_failed" };
+              if (v && v.ok && v.profile && v.profile.profileId) sess.profileId = v.profile.profileId;
+            }
+            break;
+          }
+          case "refresh":
+            res = { ok: true, reason: "refreshed" };
+            break;
+          default:
+            res = { ok: false, reason: "unknown_action" };
+            break;
+        }
+
+        sess.expiresAt = nowSec + SESSION_TTL_SEC;
+        const snap = buildWebSnapshot(sess.playerId);
+        writeSessionFile(sess, snap);
+        reze.server.writeFileAtomic(
+          resPath,
+          JSON.stringify({ ok: Boolean(res && res.ok), reason: (res && res.reason) || "", snapshot: snap }),
+          false
+        );
+      } catch (err) {
+        reze.server.error(`[ReZE RPG] web bridge error (${reqId}): ${err}`);
+        reze.server.writeFileAtomic(
+          resPath,
+          JSON.stringify({ ok: false, reason: "internal_error", snapshot: null }),
+          false
+        );
+      }
+    }
+  } finally {
+    reze.perf.end(tok);
+  }
+}
+
+export function registerRpgWebListeners() {
+  reze.on("tick_10hz", pollWebBridge);
+  reze.on("player_disconnect", (ev) => {
+    if (ev && ev.playerId >= 1) cleanupWebSessionsForPlayer(ev.playerId);
+  });
+  reze.on("before_reload", () => {
+    cleanupAllWebSessions();
+  });
+}

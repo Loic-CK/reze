@@ -1,0 +1,352 @@
+import { flagsBitsToString } from "./player.js";
+
+export function createShopMenus({
+  reze,
+  core,
+  classes,
+  director,
+  econ,
+  state,
+  playerMatchesTeam,
+  isPlayerAdmin,
+  canChooseGuns,
+  getPlayerLimitKey,
+  getCooldownLeft,
+  buyItem,
+}) {
+  function showPaginatedMenu(player, title, entries, onPick, _page = 0) {
+    const menuItems = entries.map((e) => ({
+      id: e.id,
+      label: e.label,
+      enabled: e.enabled !== false,
+    }));
+
+    player.showMenu(
+      {
+        title,
+        items: menuItems,
+        exitOption: true,
+      },
+      (_idx, itemId) => {
+        if (itemId) onPick(itemId);
+      }
+    );
+  }
+
+  function passesAdminFlags(id, adminFlags) {
+    const checker = state.adminFlagsCheckerProvider;
+    return !checker || checker(id, adminFlags);
+  }
+
+  function openMenu(id, category = "all") {
+    const cat = String(category || "all").toLowerCase();
+    if (cat === "skill" || cat === "skills") return openSkillsMenu(id);
+    return openShopMenu(id);
+  }
+
+  function registerMainMenuAction(actionKey, handler) {
+    state.menuActionHandlers.set(String(actionKey), handler);
+  }
+
+  function openMoreMenu(id, includeUnstuck = false) {
+    const p = reze.players.byId(id);
+    if (!p || !p.connected || p.bot) return false;
+
+    const menuItems = [];
+    if (includeUnstuck) {
+      menuItems.push({ id: "unstuck", label: "\\wUnstuck (/unstuck)", enabled: true });
+    }
+    menuItems.push({ id: "leader", label: "\\wVote Leader / Controls (/vl)", enabled: true });
+    menuItems.push({ id: "prefs", label: "\\wPreferences & Visuals (/prefs)", enabled: true });
+    menuItems.push({ id: "mapvote", label: "\\wRTV / Nominate Map (/rtv)", enabled: true });
+    if (includeUnstuck) {
+      menuItems.push({
+        id: "bonustop",
+        label: "\\wMy RPG Bonuses & Top (/bonuses)",
+        enabled: true,
+      });
+    } else {
+      menuItems.push({ id: "bonuses", label: "\\wMy RPG Bonuses (/bonuses)", enabled: true });
+      menuItems.push({ id: "top", label: "\\wTop Players (/top)", enabled: true });
+    }
+    menuItems.push({ id: "help", label: "\\wHelp & Commands (/help)", enabled: true });
+    menuItems.push({ id: "back", label: "\\w<- Back to Main Menu", enabled: true });
+
+    p.showMenu(
+      {
+        title: "\\yReZE Team, Prefs & More",
+        items: menuItems,
+        exitOption: true,
+      },
+      (_idx, itemId) => {
+        switch (itemId) {
+          case "unstuck":
+            director.tryUnstuck(id);
+            break;
+          case "leader":
+            core.emit("open_leader_menu", { playerId: id });
+            break;
+          case "prefs": {
+            const fn = state.menuActionHandlers.get("hud");
+            if (fn) fn(id);
+            else core.emit("open_hud_menu", { playerId: id });
+            break;
+          }
+          case "mapvote":
+            core.emit("open_mapvote_menu", { playerId: id });
+            break;
+          case "bonuses":
+            core.emit("show_rpg_bonuses", { playerId: id });
+            break;
+          case "top":
+            core.emit("show_top_players", { playerId: id });
+            break;
+          case "bonustop":
+            core.emit("show_rpg_bonuses", { playerId: id });
+            core.emit("show_top_players", { playerId: id });
+            break;
+          case "help":
+            core.emit("open_help_menu", { playerId: id });
+            break;
+          case "back":
+            openMainMenu(id);
+            break;
+        }
+      }
+    );
+    return true;
+  }
+
+  function openMainMenu(id) {
+    const p = reze.players.byId(id);
+    if (!p || !p.connected || p.bot) return false;
+
+    const currency = econ.getCurrencyName();
+    const balance = econ.getCredits(id);
+    const level = econ.getLevel(id);
+    const xp = econ.getXp(id);
+    const nextXp = econ.getNextLevelXp(id);
+
+    const title = `\\yReZE Main Menu\\n\\wLevel \\y${level} \\d(XP: ${xp}/${nextXp}) \\w| \\y${balance} ${currency}`;
+
+    let gunsLabel;
+    let gunsEnabled;
+    if (!p.alive) {
+      gunsLabel = "Buy Guns \\d(Dead)";
+      gunsEnabled = false;
+    } else if (!core.isHuman(id)) {
+      gunsLabel = "Buy Guns \\d(Zombies Cannot Use)";
+      gunsEnabled = false;
+    } else if (canChooseGuns(id)) {
+      gunsLabel = "\\wBuy Guns";
+      gunsEnabled = true;
+    } else {
+      gunsLabel = "\\wBuy Guns \\d(Toggle Auto-Rebuy)";
+      gunsEnabled = true;
+    }
+
+    const rpgSpProvider = state.rpgSpProvider;
+    const sp = rpgSpProvider ? Math.max(0, Number(rpgSpProvider(id)) || 0) : 0;
+    const rpgLabel =
+      sp > 0 ? `\\yRPG Skill Tree \\y[${sp} SP]` : "\\yRPG Skill Tree & Profile";
+
+    const admin = isPlayerAdmin(id);
+    const menuItems = [
+      { id: "guns", label: gunsLabel, enabled: gunsEnabled },
+      { id: "shop", label: "\\wExtra Items (/shop)", enabled: true },
+      { id: "skills", label: "\\wActive Skills (/skills)", enabled: true },
+      { id: "classes", label: "\\wZombie Classes (/zclass)", enabled: true },
+      { id: "rpg", label: rpgLabel, enabled: true },
+    ];
+    if (admin) {
+      menuItems.push({ id: "more", label: "\\wTeam, Prefs & Unstuck", enabled: true });
+      menuItems.push({ id: "admin", label: "\\yAdmin Panel (/zeadmin)", enabled: true });
+    } else {
+      menuItems.push({ id: "unstuck", label: "\\wUnstuck (/unstuck)", enabled: true });
+      menuItems.push({ id: "more", label: "\\wTeam, Prefs & More", enabled: true });
+    }
+
+    p.showMenu(
+      {
+        title,
+        items: menuItems,
+        exitOption: true,
+      },
+      (_idx, action) => {
+        switch (action) {
+          case "guns": {
+            const fn = state.menuActionHandlers.get("guns");
+            if (fn) fn(id);
+            else core.emit("open_guns_menu", { playerId: id });
+            break;
+          }
+          case "shop":
+            openShopMenu(id);
+            break;
+          case "skills":
+            openSkillsMenu(id);
+            break;
+          case "classes":
+            classes.openClassMenu(id, core.Team.ZOMBIE);
+            break;
+          case "unstuck":
+            director.tryUnstuck(id);
+            break;
+          case "more":
+            openMoreMenu(id, admin);
+            break;
+          case "rpg":
+            core.emit("open_rpg_menu", { playerId: id });
+            break;
+          case "admin": {
+            const fn = state.menuActionHandlers.get("admin");
+            if (fn) fn(id);
+            else core.emit("open_admin_menu", { playerId: id });
+            break;
+          }
+        }
+      }
+    );
+    return true;
+  }
+
+  function openShopMenu(id, page = 0) {
+    return openCatalogMenu(id, false, page);
+  }
+
+  function openSkillsMenu(id, page = 0) {
+    return openCatalogMenu(id, true, page);
+  }
+
+  function openCatalogMenu(id, skillsOnly, page = 0) {
+    const p = reze.players.byId(id);
+    if (!p || !p.connected || p.bot) return false;
+
+    if (!state.shopEnabled) {
+      p.chat("^4[ReZE]^1 The shop is currently disabled.");
+      return false;
+    }
+    if (!p.alive) {
+      p.chat("^4[ReZE]^1 You must be alive to open the shop.");
+      return false;
+    }
+
+    const currency = econ.getCurrencyName();
+    const balance = econ.getCredits(id);
+    const pool = state.items.filter((item) => {
+      if (!item.enabled) return false;
+      if (skillsOnly && item.category !== "skill") return false;
+      if (!skillsOnly && item.category === "skill") return false;
+      return playerMatchesTeam(id, item.team);
+    });
+
+    if (pool.length === 0) {
+      p.chat(
+        skillsOnly
+          ? "^4[ReZE]^1 No active skills available for your team."
+          : "^4[ReZE]^1 No shop items available for your team."
+      );
+      return false;
+    }
+
+    const entries = pool.map((item) => {
+      const pKey = `${getPlayerLimitKey(id)}:${item.key}`;
+      const cd = getCooldownLeft(id, item.key);
+      let status = "";
+      let available = true;
+
+      if (item.adminOnly && !isPlayerAdmin(id)) {
+        status = "\\r[VIP]";
+        available = false;
+      } else if (item.adminFlags > 0 && !passesAdminFlags(id, item.adminFlags)) {
+        const reqFlags = flagsBitsToString(item.adminFlags);
+        status = reqFlags ? `\\r[Flags: ${reqFlags}]` : "\\r[VIP]";
+        available = false;
+      } else if (
+        item.limitGlobalRound > 0 &&
+        (state.globalRoundBuys.get(item.key) || 0) >= item.limitGlobalRound
+      ) {
+        status = "\\d[SOLD OUT]";
+        available = false;
+      } else if (
+        item.limitPerRound > 0 &&
+        (state.playerRoundBuys.get(pKey) || 0) >= item.limitPerRound
+      ) {
+        status = "\\d[ROUND MAX]";
+        available = false;
+      } else if (
+        item.limitPerMap > 0 &&
+        (state.playerMapBuys.get(pKey) || 0) >= item.limitPerMap
+      ) {
+        status = "\\d[MAP MAX]";
+        available = false;
+      } else if (cd > 0) {
+        status = `\\r[${Math.ceil(cd)}s]`;
+        available = false;
+      } else if (item.cost > 0 && balance < item.cost) {
+        status = `\\r[${item.cost} ${currency}]`;
+        available = false;
+      } else if (item.cost > 0) {
+        status = `\\y[${item.cost} ${currency}]`;
+      } else {
+        status = "\\y[FREE]";
+      }
+
+      if (available && item.adminFlags > 0) {
+        const reqFlags = flagsBitsToString(item.adminFlags);
+        if (reqFlags) status += ` \\y[Flags: ${reqFlags}]`;
+      }
+
+      const prefix = available ? "\\w" : "\\d";
+      const descPart = item.desc ? ` \\d- ${item.desc}` : "";
+      return {
+        id: item.key,
+        label: `${prefix}${item.name} ${status}${descPart}`,
+        enabled: available,
+      };
+    });
+
+    const title = skillsOnly
+      ? `\\yReZE Active Skills \\w| \\y${balance} ${currency}`
+      : `\\yReZE Shop \\w| \\y${balance} ${currency}`;
+
+    showPaginatedMenu(
+      p,
+      title,
+      entries,
+      (pickedKey) => {
+        buyItem(id, pickedKey, false);
+      },
+      page
+    );
+    return true;
+  }
+
+  function activateQuickSkill(id) {
+    const p = reze.players.byId(id);
+    if (!p || !p.alive) {
+      if (p) p.chat("^4[ReZE]^1 You must be alive to use active skills.");
+      return;
+    }
+
+    const eligible = state.items.filter(
+      (item) => item.enabled && item.category === "skill" && playerMatchesTeam(id, item.team)
+    );
+    if (eligible.length === 0) {
+      p.chat("^4[ReZE]^1 No active skills available for your team.");
+    } else if (eligible.length === 1) {
+      buyItem(id, eligible[0], false);
+    } else {
+      openSkillsMenu(id);
+    }
+  }
+
+  return {
+    openMenu,
+    registerMainMenuAction,
+    openMainMenu,
+    openShopMenu,
+    openSkillsMenu,
+    activateQuickSkill,
+  };
+}

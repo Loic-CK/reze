@@ -1,0 +1,223 @@
+"""Shared installer logging, validation, download, and archive operations."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import stat
+import struct
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from typing import Callable
+
+
+def log(msg: str) -> None:
+    print(f"[install] {msg}", flush=True)
+
+
+def warn(msg: str) -> None:
+    print(f"[install] WARN: {msg}", file=sys.stderr, flush=True)
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def strip_dot_slash(path: str) -> str:
+    norm = path.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm
+
+
+def ensure_safe_child(root_dir: str, rel_path: str) -> str:
+    """Resolve rel_path inside root_dir, rejecting path traversal."""
+    root_real = os.path.realpath(root_dir)
+    clean_rel = strip_dot_slash(rel_path).lstrip("/")
+    if not clean_rel:
+        raise ValueError(f"Empty archive member path: {rel_path!r}")
+    parts = clean_rel.split("/")
+    if ".." in parts:
+        raise ValueError(f"Unsafe archive member path: {rel_path!r}")
+    dest_real = os.path.realpath(os.path.join(root_real, clean_rel))
+    if dest_real != root_real and os.path.commonpath([root_real, dest_real]) != root_real:
+        raise ValueError(f"Unsafe archive member path: {rel_path!r}")
+    return dest_real
+
+
+def validate_goldsrc_mdl(path: str) -> bool:
+    """Return True if path is a valid GoldSrc StudioMDL v10 binary."""
+    if not os.path.isfile(path) or os.path.getsize(path) < 244:
+        return False
+    with open(path, "rb") as fh:
+        hdr = fh.read(8)
+    if len(hdr) < 8 or hdr[:4] != b"IDST":
+        return False
+    ver = struct.unpack_from("<I", hdr, 4)[0]
+    return ver == 10
+
+
+def patch_mdl_header_name(path: str, internal_name: str) -> None:
+    """Write null-padded 64-byte internal studiohdr_t.name at offset 8..72."""
+    raw_name = internal_name.encode("ascii", errors="ignore")[:63]
+    padded = raw_name.ljust(64, b"\x00")
+    with open(path, "r+b") as fh:
+        fh.seek(8)
+        fh.write(padded)
+
+
+def validate_goldsrc_bsp(path: str) -> bool:
+    """Return True if path is a valid GoldSrc BSP v30 file."""
+    if not os.path.isfile(path) or os.path.getsize(path) < 1024:
+        return False
+    with open(path, "rb") as fh:
+        hdr = fh.read(4)
+    if len(hdr) < 4:
+        return False
+    return struct.unpack_from("<I", hdr, 0)[0] == 30
+
+
+def download_file(
+    url: str,
+    dest_path: str,
+    expected_sha256: str = "",
+    retries: int = 3,
+    timeout: int = 45,
+    user_agent: str = "reze-installer/1.3.0",
+    sha256_fn: Callable[[str], str] | None = None,
+) -> bool:
+    """Download url to dest_path with cache & SHA-256 check. Returns False on 404."""
+    os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+    checksum = sha256_fn or sha256_file
+    if os.path.isfile(dest_path) and os.path.getsize(dest_path) > 0:
+        if not expected_sha256 or checksum(dest_path) == expected_sha256:
+            return True
+        os.remove(dest_path)
+
+    last_err: Exception | None = None
+    for attempt in range(1, retries + 1):
+        tmp_fd, tmp_path = tempfile.mkstemp(
+            dir=os.path.dirname(os.path.abspath(dest_path)),
+            prefix=".dl-",
+            suffix=".tmp",
+        )
+        os.close(tmp_fd)
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": user_agent})
+            with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp_path, "wb") as out:
+                shutil.copyfileobj(resp, out, 65536)
+            if os.path.getsize(tmp_path) == 0:
+                raise RuntimeError(f"Downloaded empty file from {url}")
+            if expected_sha256:
+                got = checksum(tmp_path)
+                if got != expected_sha256:
+                    raise RuntimeError(
+                        f"SHA-256 mismatch for {url}: expected {expected_sha256}, got {got}"
+                    )
+            os.replace(tmp_path, dest_path)
+            return True
+        except urllib.error.HTTPError as exc:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+            if exc.code == 404:
+                return False
+            last_err = exc
+        except Exception as exc:  # noqa: BLE001
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+            last_err = exc
+        if attempt < retries:
+            time.sleep(attempt)
+    raise RuntimeError(f"Failed downloading {url}: {last_err}")
+
+
+def safe_extract_zip(
+    archive_path: str,
+    dest_dir: str,
+    prefix: str = "",
+    skip_fn: Callable[[str], bool] | None = None,
+    safe_child_fn: Callable[[str, str], str] | None = None,
+) -> list[str]:
+    """Safely extract zip members matching prefix into dest_dir."""
+    extracted: list[str] = []
+    safe_child = safe_child_fn or ensure_safe_child
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        for info in zf.infolist():
+            name = info.filename.replace("\\", "/")
+            if info.is_dir() or name.endswith("/"):
+                continue
+            if prefix and not name.startswith(prefix):
+                continue
+            rel = name[len(prefix):] if prefix else name
+            rel = rel.lstrip("/")
+            if not rel or (skip_fn and skip_fn(rel)):
+                continue
+            target = safe_child(dest_dir, rel)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with zf.open(info, "r") as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            mode = (info.external_attr >> 16) & 0o777
+            if mode & 0o111:
+                os.chmod(target, mode | 0o755)
+            extracted.append(rel)
+    return extracted
+
+
+def safe_extract_tar(
+    archive_path: str,
+    dest_dir: str,
+    prefix: str = "",
+    skip_fn: Callable[[str], bool] | None = None,
+    safe_child_fn: Callable[[str, str], str] | None = None,
+    strip_fn: Callable[[str], str] | None = None,
+) -> list[str]:
+    """Safely extract tar (.tar.gz / .tar.xz) regular files into dest_dir."""
+    extracted: list[str] = []
+    safe_child = safe_child_fn or ensure_safe_child
+    strip = strip_fn or strip_dot_slash
+    with tarfile.open(archive_path, "r:*") as tf:
+        for member in tf.getmembers():
+            raw_name = strip(member.name)
+            is_dir_entry = member.isdir() or raw_name.endswith("/")
+            if not is_dir_entry and not member.isfile():
+                continue
+            name = raw_name.rstrip("/")
+            if prefix and not name.startswith(prefix.rstrip("/")):
+                continue
+            rel = name[len(prefix.rstrip("/")):] if prefix else name
+            rel = rel.lstrip("/")
+            if not rel or (skip_fn and skip_fn(rel)):
+                continue
+            target = safe_child(dest_dir, rel)
+            if is_dir_entry:
+                os.makedirs(target, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            src = tf.extractfile(member)
+            if src is None:
+                continue
+            with src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            if member.mode & 0o111:
+                os.chmod(target, 0o755)
+            extracted.append(rel)
+    return extracted
+
+
+def ensure_executable(path: str) -> None:
+    if os.path.isfile(path):
+        st = os.stat(path)
+        os.chmod(path, st.st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)

@@ -1,0 +1,131 @@
+import json
+import os
+import re
+import threading
+import time
+
+
+ALLOWED_TOP_DIRS = frozenset({"maps", "models", "sound", "sprites", "gfx", "overviews"})
+ALLOWED_EXTENSIONS = frozenset({
+    ".bsp", ".res", ".txt", ".wad", ".mdl",
+    ".wav", ".mp3", ".spr", ".tga", ".bmp",
+})
+
+# RPG web sessions are minted by the game server as 24-64 lowercase hex chars.
+TOKEN_RE = re.compile(r"^[0-9a-f]{24,64}$")
+
+# Session tokens carried in query strings must never land in access logs.
+_REDACT_TOKEN_RE = re.compile(r"([?&](?:t|token)=)[^&\s]+")
+
+RPG_ACTIONS = frozenset({"allocate", "refund", "respec", "register", "login", "refresh"})
+
+# Credential material that must never leave the server over HTTP.
+RPG_SENSITIVE_KEYS = frozenset({"salt", "passHash", "tokenHashes"})
+
+RPG_WEB_ASSETS = frozenset({
+    "core.js",
+    "state-api.js",
+    "tree-emblems.js",
+    "tree-paths.js",
+    "profile.js",
+    "tree-render.js",
+    "tree-interaction.js",
+    "tree-inspector.js",
+    "features.js",
+    "settings.js",
+    "chrome.css",
+    "skill-tree.css",
+    "panels.css",
+    "responsive.css",
+})
+
+
+def _sanitize_snapshot(snap):
+    """Recursively strip credential fields (salt/passHash/tokenHashes) from a snapshot."""
+    if isinstance(snap, dict):
+        return {k: _sanitize_snapshot(v) for k, v in snap.items() if k not in RPG_SENSITIVE_KEYS}
+    if isinstance(snap, list):
+        return [_sanitize_snapshot(v) for v in snap]
+    return snap
+
+
+def _load_valid_session(bridge_dir: str, token):
+    """Return the parsed session dict for a well-formed, unexpired token, else None."""
+    if not token or not TOKEN_RE.match(token):
+        return None
+    session_path = os.path.join(bridge_dir, "sessions", f"{token}.json")
+    try:
+        with open(session_path, "r", encoding="utf-8") as fh:
+            sess = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(sess, dict):
+        return None
+    try:
+        if float(sess.get("expiresAt", 0)) <= time.time():
+            return None
+    except (TypeError, ValueError):
+        return None
+    return sess
+
+
+def is_allowed_fastdl_relpath(rel: str) -> bool:
+    if not rel or "\\" in rel or "\x00" in rel:
+        return False
+
+    parts = rel.split("/")
+    for part in parts:
+        if not part or part in (".", "..") or part.startswith("."):
+            return False
+
+    lower_rel = rel.lower()
+    base_rel = lower_rel[:-4] if lower_rel.endswith(".bz2") else lower_rel
+    _, ext = os.path.splitext(base_rel)
+
+    if len(parts) == 1:
+        # Top-level cstrike/: ONLY allow *.wad (and *.wad.bz2)
+        return ext == ".wad"
+
+    top_dir = parts[0].lower()
+    if top_dir not in ALLOWED_TOP_DIRS:
+        return False
+
+    return ext in ALLOWED_EXTENSIONS
+
+
+def resolve_case_insensitive(base_dir: str, rel: str):
+    cur = base_dir
+    for part in rel.split("/"):
+        exact = os.path.join(cur, part)
+        if os.path.exists(exact):
+            cur = exact
+            continue
+        if not os.path.isdir(cur):
+            return None
+        part_lower = part.lower()
+        matches = [e for e in os.listdir(cur) if e.lower() == part_lower]
+        if not matches:
+            return None
+        cur = os.path.join(cur, matches[0])
+    return cur
+
+
+class _TokenBucket:
+    """Minimal thread-safe token bucket (capacity + refill tokens/sec)."""
+
+    def __init__(self, capacity: float, refill_per_sec: float):
+        self.capacity = float(capacity)
+        self.refill_per_sec = float(refill_per_sec)
+        self.tokens = float(capacity)
+        self.last = time.monotonic()
+        self.lock = threading.Lock()
+
+    def try_consume(self, n: float = 1.0) -> bool:
+        with self.lock:
+            now = time.monotonic()
+            self.tokens = min(self.capacity, self.tokens + (now - self.last) * self.refill_per_sec)
+            self.last = now
+            if self.tokens >= n:
+                self.tokens -= n
+                return True
+            return False

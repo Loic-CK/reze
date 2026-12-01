@@ -49,7 +49,24 @@ for f in "$FASTDL_PID_FILE" "$FASTDL_HASH_FILE" "$FASTDL_LOG"; do
 done
 
 current_hash() {
-    sha256sum "$FASTDL_PY" 2>/dev/null | awk '{print $1}' || stat -c %Y "$FASTDL_PY" 2>/dev/null || echo ""
+    local file
+    local -a files=("$FASTDL_PY")
+    if [[ -d "$ROOT_DIR/scripts/fastdl" ]]; then
+        for file in "$ROOT_DIR"/scripts/fastdl/*.py; do
+            [[ -f "$file" ]] || continue
+            files+=("$file")
+        done
+    fi
+
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "${files[@]}" 2>/dev/null | sha256sum | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "${files[@]}" 2>/dev/null | shasum -a 256 | awk '{print $1}'
+    else
+        for file in "${files[@]}"; do
+            stat -c '%n:%Y' "$file" 2>/dev/null || stat -f '%N:%m' "$file" 2>/dev/null || true
+        done | cksum | awk '{print $1}'
+    fi
 }
 
 is_running() {

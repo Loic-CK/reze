@@ -1,0 +1,403 @@
+#include "js_bindings/internal.h"
+
+namespace reze::vm_internal {
+
+JSValue Player_getId(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, GetPlayerId(tv)); }
+JSValue Player_getConnected(JSContext* ctx, JSValueConst tv) { return JS_NewBool(ctx, engine::IsPlayerConnected(GetPlayerId(tv))); }
+JSValue Player_getAlive(JSContext* ctx, JSValueConst tv) { return JS_NewBool(ctx, engine::IsPlayerAlive(GetPlayerId(tv))); }
+JSValue Player_getBot(JSContext* ctx, JSValueConst tv) { return JS_NewBool(ctx, engine::IsPlayerBot(GetPlayerId(tv))); }
+JSValue Player_getHltv(JSContext* ctx, JSValueConst tv) { return JS_NewBool(ctx, engine::IsPlayerHltv(GetPlayerId(tv))); }
+JSValue Player_getName(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetPlayerName(GetPlayerId(tv)).c_str()); }
+JSValue Player_getAuthId(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetPlayerAuthId(GetPlayerId(tv)).c_str()); }
+JSValue Player_getIp(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetPlayerIp(GetPlayerId(tv)).c_str()); }
+JSValue Player_getUserId(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerUserId(GetPlayerId(tv))); }
+
+JSValue Player_getInfoKey(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string key = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    return JS_NewString(ctx, engine::GetPlayerInfoKey(GetPlayerId(tv), key.c_str()).c_str());
+}
+
+JSValue Player_getTeam(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, static_cast<int>(engine::GetPlayerTeam(GetPlayerId(tv)))); }
+JSValue Player_setTeamProp(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    const int raw = ToInt32(ctx, val, -1);
+    // CsTeam valid range: Unassigned=0 .. Spectator=3
+    if (raw >= 0 && raw <= 3) {
+        engine::SetPlayerTeam(GetPlayerId(tv), static_cast<CsTeam>(raw));
+    }
+    return JS_UNDEFINED;
+}
+JSValue Player_getJoined(JSContext* ctx, JSValueConst tv) { return JS_NewBool(ctx, engine::IsPlayerJoined(GetPlayerId(tv))); }
+
+JSValue Player_getHealth(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerHealth(GetPlayerId(tv))); }
+JSValue Player_setHealth(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerHealth(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 100.0)));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getMaxHealth(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerMaxHealth(GetPlayerId(tv))); }
+JSValue Player_setMaxHealth(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerMaxHealth(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 100.0)));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getArmor(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerArmor(GetPlayerId(tv))); }
+JSValue Player_setArmorProp(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    const int amt = ToInt32(ctx, val, 0);
+    engine::SetPlayerArmor(GetPlayerId(tv), amt, amt > 0 ? ArmorType::Kevlar : ArmorType::None);
+    return JS_UNDEFINED;
+}
+JSValue Player_getArmorType(JSContext* ctx, JSValueConst tv) {
+    ArmorType t = ArmorType::None;
+    engine::GetPlayerArmor(GetPlayerId(tv), &t);
+    return JS_NewInt32(ctx, static_cast<int>(t));
+}
+
+JSValue Player_getFrags(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerFrags(GetPlayerId(tv))); }
+JSValue Player_setFrags(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerFrags(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 0.0)));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getDeaths(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerDeaths(GetPlayerId(tv))); }
+JSValue Player_setDeaths(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerDeaths(GetPlayerId(tv), ToInt32(ctx, val, 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getAccount(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerAccount(GetPlayerId(tv))); }
+JSValue Player_setAccount(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerAccount(GetPlayerId(tv), ToInt32(ctx, val, 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getOrigin(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetPlayerOrigin(GetPlayerId(tv))); }
+JSValue Player_setOrigin(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    Vec3 v{};
+    if (ReadVec3Object(ctx, val, v)) engine::SetPlayerOrigin(GetPlayerId(tv), v);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getVelocity(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetPlayerVelocity(GetPlayerId(tv))); }
+JSValue Player_setVelocity(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    Vec3 v{};
+    if (ReadVec3Object(ctx, val, v)) engine::SetPlayerVelocity(GetPlayerId(tv), v);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getViewAngles(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetPlayerViewAngles(GetPlayerId(tv))); }
+JSValue Player_setViewAngles(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    Vec3 v{};
+    if (ReadVec3Object(ctx, val, v)) engine::SetPlayerViewAngles(GetPlayerId(tv), v);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getViewOfs(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetPlayerViewOfs(GetPlayerId(tv))); }
+
+JSValue Player_getFlags(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerFlags(GetPlayerId(tv))); }
+JSValue Player_setFlags(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerFlags(GetPlayerId(tv), ToInt32(ctx, val, 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getButtons(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerButtons(GetPlayerId(tv))); }
+JSValue Player_getOldButtons(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerOldButtons(GetPlayerId(tv))); }
+
+JSValue Player_getMaxSpeed(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerMaxSpeed(GetPlayerId(tv))); }
+JSValue Player_setMaxSpeed(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerMaxSpeed(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 250.0)));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getGravity(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerGravity(GetPlayerId(tv))); }
+JSValue Player_setGravity(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerGravity(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 1.0)));
+    return JS_UNDEFINED;
+}
+JSValue Player_getNextAttack(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerNextAttack(GetPlayerId(tv))); }
+JSValue Player_setNextAttack(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerNextAttack(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 0.0)));
+    return JS_UNDEFINED;
+}
+JSValue Player_setFixangle(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    engine::SetPlayerFixangle(GetPlayerId(tv), argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getFov(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerFov(GetPlayerId(tv))); }
+JSValue Player_setFov(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    engine::SetPlayerFov(GetPlayerId(tv), ToInt32(ctx, val, 90));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_getActiveWeaponId(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerActiveWeaponId(GetPlayerId(tv))); }
+JSValue Player_getActiveWeaponEnt(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerActiveWeaponEnt(GetPlayerId(tv))); }
+
+JSValue Player_setTeam(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int rawTeam = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    // CsTeam valid range: Unassigned=0 .. Spectator=3
+    if (rawTeam < 0 || rawTeam > 3) return JS_FALSE;
+    const auto team = static_cast<CsTeam>(rawTeam);
+    const bool sendInfo = argc >= 2 ? ToBool(ctx, argv[1], true) : true;
+    const bool checkWin = argc >= 3 ? ToBool(ctx, argv[2], false) : false;
+    return JS_NewBool(ctx, engine::SetPlayerTeam(GetPlayerId(tv), team, sendInfo, checkWin));
+}
+
+JSValue Player_setArmor(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int armor = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    int rawType = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
+    // ArmorType valid range: None=0 .. VestHelm=2
+    if (rawType < 0) rawType = 0;
+    if (rawType > 2) rawType = 2;
+    engine::SetPlayerArmor(GetPlayerId(tv), armor, static_cast<ArmorType>(rawType));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_respawn(JSContext* ctx, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
+    return JS_NewBool(ctx, engine::RespawnPlayer(GetPlayerId(tv)));
+}
+
+JSValue Player_forceJoinTeam(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int rawTeam = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    // CsTeam valid range: Unassigned=0 .. Spectator=3
+    if (rawTeam < 0 || rawTeam > 3) return JS_FALSE;
+    const auto team = static_cast<CsTeam>(rawTeam);
+    const bool respawnIfAllowed = argc >= 2 ? ToBool(ctx, argv[1], false) : false;
+    return JS_NewBool(ctx, engine::ForceJoinPlayerTeam(GetPlayerId(tv), team, respawnIfAllowed));
+}
+
+JSValue Player_kill(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const bool silent = argc >= 1 ? ToBool(ctx, argv[0], true) : true;
+    return JS_NewBool(ctx, engine::KillPlayer(GetPlayerId(tv), silent));
+}
+
+JSValue Player_resetMaxSpeed(JSContext* /*ctx*/, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
+    engine::ResetPlayerMaxSpeed(GetPlayerId(tv));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_setModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string model = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    const bool upd = argc >= 2 ? ToBool(ctx, argv[1], false) : false;
+    return JS_NewBool(ctx, engine::SetPlayerModel(GetPlayerId(tv), model.c_str(), upd));
+}
+
+JSValue Player_resetModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const bool upd = argc >= 1 ? ToBool(ctx, argv[0], false) : false;
+    return JS_NewBool(ctx, engine::ResetPlayerModel(GetPlayerId(tv), upd));
+}
+
+JSValue Player_setViewModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string vm = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    engine::SetPlayerViewModel(GetPlayerId(tv), vm.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_setWeaponModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string pm = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    engine::SetPlayerWeaponModel(GetPlayerId(tv), pm.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_setRendering(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int fx = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const ColorRgb c = argc >= 2 ? ReadColorRgb(ctx, argv[1]) : ColorRgb{};
+    const int mode = argc >= 3 ? ToInt32(ctx, argv[2], 0) : 0;
+    const int amt = argc >= 4 ? ToInt32(ctx, argv[3], 255) : 255;
+    engine::SetPlayerRendering(GetPlayerId(tv), fx, c, mode, amt);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_setNightVision(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const bool hasNvg = argc >= 1 ? ToBool(ctx, argv[0], false) : false;
+    const bool enabled = argc >= 2 ? ToBool(ctx, argv[1], false) : false;
+    engine::SetPlayerNightVision(GetPlayerId(tv), hasNvg, enabled);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_giveItem(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string cls = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    const auto gt = static_cast<GiveType>(argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0);
+    return JS_NewInt32(ctx, engine::GiveItem(GetPlayerId(tv), cls.c_str(), gt));
+}
+
+JSValue Player_removeAllItems(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const bool removeSuit = argc >= 1 ? ToBool(ctx, argv[0], false) : false;
+    return JS_NewBool(ctx, engine::RemoveAllItems(GetPlayerId(tv), removeSuit));
+}
+
+JSValue Player_removeItem(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string cls = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    return JS_NewBool(ctx, engine::RemoveItemByName(GetPlayerId(tv), cls.c_str()));
+}
+
+JSValue Player_removeSlot(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int slot = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const bool removeAmmo = argc >= 2 ? ToBool(ctx, argv[1], true) : true;
+    return JS_NewBool(ctx, engine::RemoveItemsBySlot(GetPlayerId(tv), slot, removeAmmo));
+}
+
+JSValue Player_dropItem(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string cls = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    return JS_NewInt32(ctx, engine::DropItem(GetPlayerId(tv), cls.c_str()));
+}
+
+JSValue Player_hasItem(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string cls = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    return JS_NewBool(ctx, engine::HasItemByName(GetPlayerId(tv), cls.c_str()));
+}
+
+JSValue Player_getBpAmmo(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int wid = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    return JS_NewInt32(ctx, engine::GetWeaponBpAmmo(GetPlayerId(tv), wid));
+}
+
+JSValue Player_setBpAmmo(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int wid = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const int amt = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
+    engine::SetWeaponBpAmmo(GetPlayerId(tv), wid, amt);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_applyKnockback(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    Vec3 vel{};
+    if (argc >= 1) ReadVec3Object(ctx, argv[0], vel);
+    const int att = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
+    const float maxSpd = static_cast<float>(argc >= 3 ? ToDouble(ctx, argv[2], 900.0) : 900.0);
+    const float maxZ = static_cast<float>(argc >= 4 ? ToDouble(ctx, argv[3], 450.0) : 450.0);
+    engine::ApplyPlayerKnockback(GetPlayerId(tv), att, vel, maxSpd, maxZ);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_unstuck(JSContext* ctx, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
+    return JS_NewBool(ctx, engine::TryUnstuckPlayer(GetPlayerId(tv)));
+}
+
+JSValue Player_clientCommand(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string cmd = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    engine::ClientCommand(GetPlayerId(tv), cmd.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_chat(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    engine::SendChat(GetPlayerId(tv), msg.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_centerText(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    engine::SendCenterText(GetPlayerId(tv), msg.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_consolePrint(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    engine::SendConsolePrint(GetPlayerId(tv), msg.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_hud(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const HudParams p = argc >= 1 ? ReadHudParams(ctx, argv[0]) : HudParams{};
+    const std::string text = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
+    engine::SendHudMessage(GetPlayerId(tv), p, text.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_dhud(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const DhudParams p = argc >= 1 ? ReadDhudParams(ctx, argv[0]) : DhudParams{};
+    const std::string text = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
+    engine::SendDhudMessage(GetPlayerId(tv), p, text.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_barTime2(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int dur = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const float pct = static_cast<float>(argc >= 2 ? ToDouble(ctx, argv[1], 0.0) : 0.0);
+    engine::SendBarTime2(GetPlayerId(tv), dur, pct);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_scenarioIcon(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const bool active = argc >= 1 ? ToBool(ctx, argv[0], false) : false;
+    const std::string spr = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
+    const int alpha = argc >= 3 ? ToInt32(ctx, argv[2], 255) : 255;
+    const int rate = argc >= 4 ? ToInt32(ctx, argv[3], 0) : 0;
+    const int delay = argc >= 5 ? ToInt32(ctx, argv[4], 0) : 0;
+    engine::SendScenarioIcon(GetPlayerId(tv), active, spr.c_str(), alpha, rate, delay);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_screenFade(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const ScreenFadeParams p = argc >= 1 ? ReadScreenFadeParams(ctx, argv[0]) : ScreenFadeParams{};
+    engine::SendScreenFade(GetPlayerId(tv), p);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_screenShake(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const ScreenShakeParams p = argc >= 1 ? ReadScreenShakeParams(ctx, argv[0]) : ScreenShakeParams{};
+    engine::SendScreenShake(GetPlayerId(tv), p);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_statusText(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int line = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const std::string text = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
+    engine::SendStatusText(GetPlayerId(tv), line, text.c_str());
+    return JS_UNDEFINED;
+}
+
+JSValue Player_showMenu(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_NewInt32(ctx, 0);
+
+    MenuSpec spec{};
+    JSValue titleVal = JS_GetPropertyStr(ctx, argv[0], "title");
+    spec.title = ToStdString(ctx, titleVal);
+    JS_FreeValue(ctx, titleVal);
+
+    spec.timeoutSec = GetPropInt(ctx, argv[0], "timeoutSec", 30);
+    spec.exitOption = GetPropBool(ctx, argv[0], "exitOption", true);
+
+    JSValue itemsVal = JS_GetPropertyStr(ctx, argv[0], "items");
+    if (JS_IsArray(itemsVal)) {
+        JSValue lenVal = JS_GetPropertyStr(ctx, itemsVal, "length");
+        const uint32_t count = ToUint32(ctx, lenVal, 0);
+        JS_FreeValue(ctx, lenVal);
+
+        for (uint32_t i = 0; i < count; ++i) {
+            JSValue itemObj = JS_GetPropertyUint32(ctx, itemsVal, i);
+            if (JS_IsObject(itemObj)) {
+                MenuItemSpec mi{};
+                JSValue idV = JS_GetPropertyStr(ctx, itemObj, "id");
+                JSValue lblV = JS_GetPropertyStr(ctx, itemObj, "label");
+                mi.id = ToStdString(ctx, idV);
+                mi.label = ToStdString(ctx, lblV);
+                mi.enabled = GetPropBool(ctx, itemObj, "enabled", true);
+                JS_FreeValue(ctx, idV);
+                JS_FreeValue(ctx, lblV);
+                spec.items.push_back(std::move(mi));
+            }
+            JS_FreeValue(ctx, itemObj);
+        }
+    }
+    JS_FreeValue(ctx, itemsVal);
+
+    const int menuId = engine::ShowPlayerMenu(GetPlayerId(tv), spec);
+    if (menuId > 0 && argc >= 2 && JS_IsFunction(ctx, argv[1])) {
+        RegisterMenuCallback(ctx, menuId, argv[1]);
+    }
+    return JS_NewInt32(ctx, menuId);
+}
+
+JSValue Player_closeMenu(JSContext* /*ctx*/, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
+    engine::ClosePlayerMenu(GetPlayerId(tv));
+    return JS_UNDEFINED;
+}
+
+JSValue Player_showMotd(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const std::string title = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    const std::string content = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
+    const bool ok = engine::ShowPlayerMotd(GetPlayerId(tv), title.c_str(), content.c_str());
+    return JS_NewBool(ctx, ok);
+}
+
+} // namespace reze::vm_internal

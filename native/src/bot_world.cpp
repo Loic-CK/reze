@@ -8,9 +8,9 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cmath>
+#include <initializer_list>
 #include <string>
-#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace reze::bot_world {
@@ -23,6 +23,22 @@ constexpr int kToggleAtBottom = 1;
 constexpr int kToggleGoingUp = 2;
 constexpr int kToggleGoingDown = 3;
 
+constexpr float kMinimumBoundsLengthSq = 1.0f;
+constexpr float kMovingVelocityLengthSq = 4.0f;
+constexpr float kCandidateMatchRadius = 256.0f;
+constexpr float kBreakableTraceEndOffset = 260.0f;
+constexpr float kBreakableTraceLength = 256.0f;
+constexpr float kBreakableDenialDrop = 128.0f;
+constexpr float kDoorOpenDistance = 32.0f;
+constexpr float kStartOpenDoorClosedTolerance = 16.0f;
+constexpr float kVehicleMovingSpeed = 5.0f;
+constexpr float kVehicleDepartureDistance = 64.0f;
+constexpr float kVehicleDestinationTolerance = 180.0f;
+constexpr float kButtonCooldownSlack = 0.05f;
+
+// This is the sole owner of the live snapshot. Lifecycle callbacks, polling,
+// and consumers are engine-thread-confined; GetSnapshot() lends a read-only
+// view that callers must not retain across polling or lifecycle mutation.
 WorldSnapshot g_snapshot{};
 
 std::string ToLower(const std::string& s) {
@@ -56,7 +72,8 @@ struct LiveEntCandidate {
     bool claimed = false;
 };
 
-std::vector<LiveEntCandidate> CollectCandidates(const std::vector<const char*>& classnames) {
+std::vector<LiveEntCandidate> CollectCandidates(
+    std::initializer_list<const char*> classnames) {
     std::vector<LiveEntCandidate> out;
     for (const char* cls : classnames) {
         for (int ent : engine::FindEntitiesByClass(cls)) {
@@ -68,7 +85,9 @@ std::vector<LiveEntCandidate> CollectCandidates(const std::vector<const char*>& 
             const Vec3 absMin = engine::GetEntityAbsMin(ent);
             const Vec3 absMax = engine::GetEntityAbsMax(ent);
             const Vec3 orig = engine::GetEntityOrigin(ent);
-            c.center = ((absMax - absMin).lengthSq() > 1.0f) ? BoxCenter(absMin, absMax) : orig;
+            c.center = ((absMax - absMin).lengthSq() > kMinimumBoundsLengthSq)
+                ? BoxCenter(absMin, absMax)
+                : orig;
             out.push_back(std::move(c));
         }
     }
@@ -96,7 +115,7 @@ int MatchCandidate(std::vector<LiveEntCandidate>& cands,
         if (c.claimed) continue;
         if (!tnLower.empty() && c.targetnameLower != tnLower) continue;
         const float d = c.center.distTo(refPos);
-        if (d < bestDist && (!tnLower.empty() || d <= 256.0f)) {
+        if (d < bestDist && (!tnLower.empty() || d <= kCandidateMatchRadius)) {
             bestDist = d;
             bestIdx = static_cast<int>(i);
         }
@@ -148,12 +167,168 @@ void RefineBreakablesWithTraces(WorldSnapshot& snap) {
         if (size.z > 80.0f || std::max(size.x, size.y) < 72.0f) continue;
 
         const Vec3 start{b.center.x, b.center.y, b.absMin.z - 4.0f};
-        const Vec3 end{b.center.x, b.center.y, b.absMin.z - 260.0f};
+        const Vec3 end{b.center.x, b.center.y, b.absMin.z - kBreakableTraceEndOffset};
         const auto tr = engine::TraceLine(start, end, b.entId, true);
-        const float drop = tr.fraction * 256.0f;
-        if (!tr.startSolid && drop > 128.0f) {
+        const float drop = tr.fraction * kBreakableTraceLength;
+        if (!tr.startSolid && drop > kBreakableDenialDrop) {
             b.kind = BspBreakableKind::DenialBridge;
         }
+    }
+}
+
+void RefreshDoors(WorldSnapshot& snap) {
+    for (auto& d : snap.doors) {
+        if (d.entId <= 0 || !engine::IsValidEntity(d.entId)) {
+            d.isOpen = true;
+            d.isBlocking = false;
+            d.isMoving = false;
+            continue;
+        }
+
+        d.solid = engine::GetEntitySolid(d.entId);
+        const int effects = engine::GetEntityEffects(d.entId);
+        d.absMin = engine::GetEntityAbsMin(d.entId);
+        d.absMax = engine::GetEntityAbsMax(d.entId);
+        if ((d.absMax - d.absMin).lengthSq() > kMinimumBoundsLengthSq) {
+            d.center = BoxCenter(d.absMin, d.absMax);
+        }
+        d.velocity = engine::GetEntityVelocity(d.entId);
+        d.toggleState = engine::GetEntityToggleState(d.entId);
+
+        const bool nonSolid = (d.solid == 0) ||
+                              ((effects & kEfNoDraw) != 0) ||
+                              d.passable;
+        const float displaced = d.center.distTo(d.initialCenter);
+        d.isMoving = (d.velocity.lengthSq() > kMovingVelocityLengthSq) ||
+                     (d.toggleState == kToggleGoingUp) ||
+                     (d.toggleState == kToggleGoingDown);
+
+        if (nonSolid) {
+            d.isOpen = true;
+        } else if (!d.startOpen) {
+            d.isOpen = (d.toggleState == kToggleAtTop) ||
+                       (displaced >= kDoorOpenDistance);
+        } else {
+            // startOpen doors start at TS_AT_BOTTOM (open) and move to
+            // TS_AT_TOP (closed).
+            d.isOpen = (d.toggleState == kToggleAtBottom) ||
+                       (displaced < kStartOpenDoorClosedTolerance &&
+                        d.toggleState != kToggleAtTop &&
+                        !d.isMoving);
+        }
+        d.isBlocking = !d.isOpen && !d.passable;
+    }
+}
+
+void RefreshBreakables(WorldSnapshot& snap) {
+    for (auto& b : snap.breakables) {
+        if (b.entId <= 0 || !engine::IsValidEntity(b.entId)) {
+            b.isBroken = true;
+            b.isBlocking = false;
+            b.health = 0.0f;
+            b.solid = 0;
+            continue;
+        }
+
+        b.solid = engine::GetEntitySolid(b.entId);
+        const int effects = engine::GetEntityEffects(b.entId);
+        b.health = engine::GetEntityHealth(b.entId);
+        const int takeDmg = engine::GetEntityTakeDamage(b.entId);
+        b.absMin = engine::GetEntityAbsMin(b.entId);
+        b.absMax = engine::GetEntityAbsMax(b.entId);
+        if ((b.absMax - b.absMin).lengthSq() > kMinimumBoundsLengthSq) {
+            b.center = BoxCenter(b.absMin, b.absMax);
+        }
+
+        b.isBroken = (b.solid == 0) ||
+                     ((effects & kEfNoDraw) != 0) ||
+                     (!b.triggerOnly && (b.health <= 0.0f || takeDmg == 0));
+        b.isBlocking = !b.isBroken;
+    }
+}
+
+void RefreshVehicles(WorldSnapshot& snap) {
+    for (auto& v : snap.vehicles) {
+        if (v.entId <= 0 || !engine::IsValidEntity(v.entId)) {
+            v.valid = false;
+            v.isMoving = false;
+            continue;
+        }
+
+        v.valid = true;
+        v.absMin = engine::GetEntityAbsMin(v.entId);
+        v.absMax = engine::GetEntityAbsMax(v.entId);
+        const Vec3 rawOrigin = engine::GetEntityOrigin(v.entId);
+        v.liveOrigin = (rawOrigin.lengthSq() > kMinimumBoundsLengthSq)
+            ? rawOrigin
+            : BoxCenter(v.absMin, v.absMax);
+        v.velocity = engine::GetEntityVelocity(v.entId);
+        v.speed = v.velocity.length();
+        v.isMoving = v.speed > kVehicleMovingSpeed;
+        if (v.isMoving ||
+            v.liveOrigin.distTo(v.boardingOrigin) > kVehicleDepartureDistance) {
+            v.hasDeparted = true;
+        }
+
+        if (!v.waypoints.empty()) {
+            float bestWpDist = 1e9f;
+            int bestIdx = 0;
+            for (size_t i = 0; i < v.waypoints.size(); ++i) {
+                const float d = v.liveOrigin.distTo(v.waypoints[i].origin);
+                if (d < bestWpDist) {
+                    bestWpDist = d;
+                    bestIdx = static_cast<int>(i);
+                }
+            }
+            v.nearestWaypointIdx = bestIdx;
+        }
+
+        v.atStop = v.hasDeparted && !v.isMoving;
+        v.reachedDestination =
+            v.hasDeparted &&
+            !v.isMoving &&
+            v.liveOrigin.distTo(v.finalDestination) < kVehicleDestinationTolerance;
+        UpdateVehicleDerivedBounds(v);
+    }
+}
+
+void RefreshTeleports(WorldSnapshot& snap) {
+    for (auto& tp : snap.teleports) {
+        if (tp.entId <= 0 || !engine::IsValidEntity(tp.entId)) {
+            tp.isActive = false;
+            continue;
+        }
+
+        const int solid = engine::GetEntitySolid(tp.entId);
+        const int effects = engine::GetEntityEffects(tp.entId);
+        tp.absMin = engine::GetEntityAbsMin(tp.entId);
+        tp.absMax = engine::GetEntityAbsMax(tp.entId);
+        tp.isActive = tp.hasDestination &&
+                      solid != 0 &&
+                      (effects & kEfNoDraw) == 0;
+    }
+}
+
+void RefreshButtons(WorldSnapshot& snap) {
+    for (auto& btn : snap.buttons) {
+        if (btn.entId <= 0 || !engine::IsValidEntity(btn.entId)) {
+            btn.isUsable = false;
+            btn.onCooldown = true;
+            continue;
+        }
+
+        const int solid = engine::GetEntitySolid(btn.entId);
+        const int toggleState = engine::GetEntityToggleState(btn.entId);
+        const float ltime = engine::GetEntityLTime(btn.entId);
+        const float nextThink = engine::GetEntityNextThink(btn.entId);
+        btn.absMin = engine::GetEntityAbsMin(btn.entId);
+        btn.absMax = engine::GetEntityAbsMax(btn.entId);
+        btn.onCooldown = (toggleState == kToggleAtTop) ||
+                         (toggleState == kToggleGoingUp) ||
+                         (toggleState == kToggleGoingDown) ||
+                         (nextThink > ltime + kButtonCooldownSlack &&
+                          toggleState != kToggleAtBottom);
+        btn.isUsable = (solid != 0) && !btn.onCooldown;
     }
 }
 
@@ -301,132 +476,11 @@ void OnMapEnd() {
 void Poll(double gameTime) {
     if (!g_snapshot.valid) return;
     g_snapshot.pollTime = gameTime;
-
-    for (auto& d : g_snapshot.doors) {
-        if (d.entId <= 0 || !engine::IsValidEntity(d.entId)) {
-            d.isOpen = true;
-            d.isBlocking = false;
-            d.isMoving = false;
-            continue;
-        }
-        d.solid = engine::GetEntitySolid(d.entId);
-        const int effects = engine::GetEntityEffects(d.entId);
-        d.absMin = engine::GetEntityAbsMin(d.entId);
-        d.absMax = engine::GetEntityAbsMax(d.entId);
-        if ((d.absMax - d.absMin).lengthSq() > 1.0f) {
-            d.center = BoxCenter(d.absMin, d.absMax);
-        }
-        d.velocity = engine::GetEntityVelocity(d.entId);
-        d.toggleState = engine::GetEntityToggleState(d.entId);
-
-        const bool nonSolid = (d.solid == 0) || ((effects & kEfNoDraw) != 0) || d.passable;
-        const float displaced = d.center.distTo(d.initialCenter);
-        d.isMoving = (d.velocity.lengthSq() > 4.0f) ||
-                     (d.toggleState == kToggleGoingUp) ||
-                     (d.toggleState == kToggleGoingDown);
-
-        if (nonSolid) {
-            d.isOpen = true;
-        } else if (!d.startOpen) {
-            d.isOpen = (d.toggleState == kToggleAtTop) || (displaced >= 32.0f);
-        } else {
-            // startOpen doors start at TS_AT_BOTTOM (open) and move to TS_AT_TOP (closed)
-            d.isOpen = (d.toggleState == kToggleAtBottom) ||
-                       (displaced < 16.0f && d.toggleState != kToggleAtTop && !d.isMoving);
-        }
-        d.isBlocking = !d.isOpen && !d.passable;
-    }
-
-    for (auto& b : g_snapshot.breakables) {
-        if (b.entId <= 0 || !engine::IsValidEntity(b.entId)) {
-            b.isBroken = true;
-            b.isBlocking = false;
-            b.health = 0.0f;
-            b.solid = 0;
-            continue;
-        }
-        b.solid = engine::GetEntitySolid(b.entId);
-        const int effects = engine::GetEntityEffects(b.entId);
-        b.health = engine::GetEntityHealth(b.entId);
-        const int takeDmg = engine::GetEntityTakeDamage(b.entId);
-        b.absMin = engine::GetEntityAbsMin(b.entId);
-        b.absMax = engine::GetEntityAbsMax(b.entId);
-        if ((b.absMax - b.absMin).lengthSq() > 1.0f) {
-            b.center = BoxCenter(b.absMin, b.absMax);
-        }
-
-        b.isBroken = (b.solid == 0) || ((effects & kEfNoDraw) != 0) ||
-                     (!b.triggerOnly && (b.health <= 0.0f || takeDmg == 0));
-        b.isBlocking = !b.isBroken;
-    }
-
-    for (auto& v : g_snapshot.vehicles) {
-        if (v.entId <= 0 || !engine::IsValidEntity(v.entId)) {
-            v.valid = false;
-            v.isMoving = false;
-            continue;
-        }
-        v.valid = true;
-        v.absMin = engine::GetEntityAbsMin(v.entId);
-        v.absMax = engine::GetEntityAbsMax(v.entId);
-        const Vec3 rawOrigin = engine::GetEntityOrigin(v.entId);
-        v.liveOrigin = (rawOrigin.lengthSq() > 1.0f) ? rawOrigin : BoxCenter(v.absMin, v.absMax);
-        v.velocity = engine::GetEntityVelocity(v.entId);
-        v.speed = v.velocity.length();
-        v.isMoving = v.speed > 5.0f;
-        if (v.isMoving || v.liveOrigin.distTo(v.boardingOrigin) > 64.0f) {
-            v.hasDeparted = true;
-        }
-
-        if (!v.waypoints.empty()) {
-            float bestWpDist = 1e9f;
-            int bestIdx = 0;
-            for (size_t i = 0; i < v.waypoints.size(); ++i) {
-                const float d = v.liveOrigin.distTo(v.waypoints[i].origin);
-                if (d < bestWpDist) {
-                    bestWpDist = d;
-                    bestIdx = static_cast<int>(i);
-                }
-            }
-            v.nearestWaypointIdx = bestIdx;
-        }
-
-        v.atStop = v.hasDeparted && !v.isMoving;
-        v.reachedDestination =
-            v.hasDeparted && !v.isMoving && v.liveOrigin.distTo(v.finalDestination) < 180.0f;
-        UpdateVehicleDerivedBounds(v);
-    }
-
-    for (auto& tp : g_snapshot.teleports) {
-        if (tp.entId <= 0 || !engine::IsValidEntity(tp.entId)) {
-            tp.isActive = false;
-            continue;
-        }
-        const int solid = engine::GetEntitySolid(tp.entId);
-        const int effects = engine::GetEntityEffects(tp.entId);
-        tp.absMin = engine::GetEntityAbsMin(tp.entId);
-        tp.absMax = engine::GetEntityAbsMax(tp.entId);
-        tp.isActive = tp.hasDestination && solid != 0 && (effects & kEfNoDraw) == 0;
-    }
-
-    for (auto& btn : g_snapshot.buttons) {
-        if (btn.entId <= 0 || !engine::IsValidEntity(btn.entId)) {
-            btn.isUsable = false;
-            btn.onCooldown = true;
-            continue;
-        }
-        const int solid = engine::GetEntitySolid(btn.entId);
-        const int toggleState = engine::GetEntityToggleState(btn.entId);
-        const float ltime = engine::GetEntityLTime(btn.entId);
-        const float nextThink = engine::GetEntityNextThink(btn.entId);
-        btn.absMin = engine::GetEntityAbsMin(btn.entId);
-        btn.absMax = engine::GetEntityAbsMax(btn.entId);
-        btn.onCooldown = (toggleState == kToggleAtTop) ||
-                         (toggleState == kToggleGoingUp) ||
-                         (toggleState == kToggleGoingDown) ||
-                         (nextThink > ltime + 0.05f && toggleState != kToggleAtBottom);
-        btn.isUsable = (solid != 0) && !btn.onCooldown;
-    }
+    RefreshDoors(g_snapshot);
+    RefreshBreakables(g_snapshot);
+    RefreshVehicles(g_snapshot);
+    RefreshTeleports(g_snapshot);
+    RefreshButtons(g_snapshot);
 }
 
 const WorldSnapshot& GetSnapshot() {

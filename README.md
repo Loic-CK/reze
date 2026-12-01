@@ -107,6 +107,10 @@ Silicon and other ARM emulation currently cannot reliably initialize ReHLDS/Stea
 restart loop. On any Intel/AMD Windows, macOS, or Linux Docker host, the same commands
 provision and run the server.
 
+For the verified Docker/Rosetta/QEMU limitations and an explicitly unverified
+experimental x86_64 Colima workflow, see
+[Apple Silicon container notes](docs/APPLE_SILICON.md).
+
 ### One-command release image
 
 The GitLab release pipeline also publishes a registry image for server owners who do

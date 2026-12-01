@@ -1,0 +1,293 @@
+/**
+ * RPG career state plus gameplay/stat/reward lifecycle listeners.
+ */
+import * as reze from "reze";
+import * as core from "../../core/engine.js";
+import * as classes from "../../modules/classes.js";
+import * as profiles from "../../modules/profiles.js";
+import { num, resolveId } from "./config.js";
+import {
+  applyPlayerRpgStats,
+  combinedBonuses,
+  ensureProfileShape,
+  evaluateFeats,
+  getAvailableSp,
+  grantSpawnArmor,
+  printPlayerBonusesChat,
+} from "./progression.js";
+
+const roundInfects = new Map(); // playerId -> infects this round
+const lastDamageTakenAt = new Map(); // playerId -> gameTime of last damage taken
+const perkCooldowns = new Map(); // playerId -> { adrenalineReadyAt }
+
+export function registerRpgGameplayListeners() {
+    // External UI hook (e.g. web panel): print the player's bonuses in chat
+    core.on("show_rpg_bonuses", (ev) => {
+      if (ev && ev.playerId) printPlayerBonusesChat(ev.playerId);
+    });
+
+    // ---- career tracking -----------------------------------------------------
+    core.on("damage_dealt", (ev) => {
+      const attackerId = resolveId(ev.attackerId, ev.attacker);
+      const victimId = resolveId(ev.victimId, ev.victim);
+      if (victimId >= 1) lastDamageTakenAt.set(victimId, reze.server.gameTime);
+      const profile = profiles.getProfile(attackerId);
+      if (!profile) return;
+      ensureProfileShape(profile);
+      profile.career.totalDamage = num(profile.career.totalDamage, 0) + Math.max(0, num(ev.damage, 0));
+    });
+
+    core.on("player_killed_post", (ev) => {
+      const attackerId = resolveId(ev.attackerId, ev.attacker);
+      const profile = profiles.getProfile(attackerId);
+      if (!profile) return;
+      ensureProfileShape(profile);
+      profile.career.kills = num(profile.career.kills, 0) + 1;
+      if (ev.headshot) profile.career.headshots = num(profile.career.headshots, 0) + 1;
+      evaluateFeats(attackerId);
+    });
+
+    core.on("assist", (ev) => {
+      const assisterId = resolveId(ev.assisterId, ev.assister);
+      const profile = profiles.getProfile(assisterId);
+      if (!profile) return;
+      ensureProfileShape(profile);
+      profile.career.assists = num(profile.career.assists, 0) + 1;
+    });
+
+    core.on("infect_post", (ev) => {
+      const attackerId = resolveId(ev.attackerId, ev.attacker);
+      const victimId = resolveId(ev.victimId, ev.victim);
+      if (victimId >= 1) applyPlayerRpgStats(victimId); // victim is now a zombie
+      const profile = profiles.getProfile(attackerId);
+      if (!profile) return;
+      ensureProfileShape(profile);
+      profile.career.infects = num(profile.career.infects, 0) + 1;
+      const ri = (roundInfects.get(attackerId) || 0) + 1;
+      roundInfects.set(attackerId, ri);
+      if (ri > num(profile.career.bestRoundInfects, 0)) profile.career.bestRoundInfects = ri;
+      evaluateFeats(attackerId);
+    });
+
+    core.on("round_start", () => {
+      roundInfects.clear();
+      for (const p of reze.players.all()) {
+        if (p.connected) applyPlayerRpgStats(p.id);
+      }
+    });
+
+    core.on("round_end", (ev) => {
+      const reason = ev.reason;
+      if (reason === core.WinReason.HUMANS_ESCAPED || reason === "humans_escaped") {
+        const mapName = String(reze.server.mapName || "");
+        for (const p of reze.players.alive()) {
+          if (!core.isHuman(p.id)) continue;
+          const profile = profiles.getProfile(p.id);
+          if (!profile) continue;
+          ensureProfileShape(profile);
+          profile.career.escapes = num(profile.career.escapes, 0) + 1;
+          if (!profile.career.mapEscapes || typeof profile.career.mapEscapes !== "object") profile.career.mapEscapes = {};
+          profile.career.mapEscapes[mapName] = num(profile.career.mapEscapes[mapName], 0) + 1;
+          evaluateFeats(p.id);
+          profiles.saveProfileNow(profile);
+        }
+      }
+      for (const p of reze.players.all()) {
+        if (!p.connected || p.bot || p.hltv) continue;
+        const profile = profiles.getLoadedProfile(p.id);
+        if (profile) profiles.saveProfileNow(profile);
+      }
+    });
+
+    core.on("boss_damage_post", (ev) => {
+      const profile = profiles.getProfile(ev.attackerId);
+      if (!profile) return;
+      ensureProfileShape(profile);
+      profile.career.bossDamage = num(profile.career.bossDamage, 0) + Math.max(0, num(ev.damage, 0));
+    });
+
+    core.on("boss_defeated_participants", (ev) => {
+      for (const pid of ev.participants || []) {
+        const profile = profiles.getProfile(pid);
+        if (!profile) continue;
+        ensureProfileShape(profile);
+        profile.career.bossKills = num(profile.career.bossKills, 0) + 1;
+        if (!profile.career.bossKillsByPreset || typeof profile.career.bossKillsByPreset !== "object") {
+          profile.career.bossKillsByPreset = {};
+        }
+        const pk = String(ev.presetKey || "unknown");
+        profile.career.bossKillsByPreset[pk] = num(profile.career.bossKillsByPreset[pk], 0) + 1;
+        evaluateFeats(pid);
+        profiles.saveProfileNow(profile);
+      }
+    });
+
+    core.on("laser_survived", (ev) => {
+      const profile = profiles.getProfile(ev.playerId);
+      if (!profile) return;
+      ensureProfileShape(profile);
+      profile.career.laserSurvivals = num(profile.career.laserSurvivals, 0) + 1;
+      evaluateFeats(ev.playerId);
+    });
+
+    core.on("materia_cast", (ev) => {
+      const profile = profiles.getProfile(ev.playerId);
+      if (!profile) return;
+      ensureProfileShape(profile);
+      profile.career.materiaCasts = num(profile.career.materiaCasts, 0) + 1;
+      evaluateFeats(ev.playerId);
+    });
+
+    core.on("econ_level_up", (ev) => {
+      const profile = profiles.getProfile(ev.playerId);
+      if (!profile) return;
+      ensureProfileShape(profile);
+      const p = reze.players.byId(ev.playerId);
+      if (p && p.connected && !p.bot) {
+        p.chat(
+          `^4[ReZE RPG]^1 Level ^4${ev.newLevel}^1! You have ^4${getAvailableSp(profile, "human")}^1 human SP and ` +
+            `^4${getAvailableSp(profile, "zombie")}^1 zombie SP to spend. (/rpg)`
+        );
+      }
+      evaluateFeats(ev.playerId);
+      profiles.saveProfileNow(profile);
+    });
+
+    core.on("profile_loaded", (ev) => {
+      if (ev && ev.playerId >= 1) {
+        applyPlayerRpgStats(ev.playerId);
+        evaluateFeats(ev.playerId);
+      }
+    });
+
+    core.on("player_spawn_post", (ev) => {
+      const id = ev && ev.id ? ev.id : resolveId(ev && ev.playerId, ev && ev.player);
+      if (id >= 1) {
+        applyPlayerRpgStats(id);
+        grantSpawnArmor(id);
+      }
+    });
+
+    core.on("humanize_post", (ev) => {
+      if (ev && ev.id >= 1) {
+        applyPlayerRpgStats(ev.id);
+        if (ev.reason === core.HumanReason.SPAWN) grantSpawnArmor(ev.id);
+      }
+    });
+
+    // ---- unique keystone perks ------------------------------------------------
+    core.on("armor_absorbed", (ev) => {
+      const pid = resolveId(ev.victimId, ev.victim);
+      if (pid < 1 || !core.isHuman(pid)) return;
+      const profile = profiles.getProfile(pid);
+      if (!profile) return;
+      const { perks } = combinedBonuses(profile);
+      if (!perks.has("adrenaline_surge")) return;
+      const now = reze.server.gameTime;
+      let st = perkCooldowns.get(pid);
+      if (!st) {
+        st = { adrenalineReadyAt: 0 };
+        perkCooldowns.set(pid, st);
+      }
+      if (now < st.adrenalineReadyAt) return;
+      st.adrenalineReadyAt = now + 10.0;
+      classes.addModifier(pid, classes.Stat.SPEED, "rpg_adrenaline", "ADD", 45, 2.5, 50);
+    });
+
+    core.on("boss_damage_pre", (ev) => {
+      const profile = profiles.getProfile(ev.attackerId);
+      if (!profile) return;
+      const { stats } = combinedBonuses(profile);
+      const bossDmg = num(stats.boss_dmg, 0);
+      if (bossDmg > 0) {
+        ev.damage = num(ev.damage, 0) * (1 + bossDmg);
+      }
+    });
+
+    core.on("armor_drain_pre", (ev) => {
+      const profile = profiles.getProfile(ev.attackerId);
+      if (!profile) return;
+      const { stats } = combinedBonuses(profile);
+      const shred = num(stats.armor_shred, 0);
+      if (shred > 0) {
+        ev.drain = num(ev.drain, 0) * (1 + shred);
+      }
+    });
+
+    core.on("materia_cd_calc", (ev) => {
+      const profile = profiles.getProfile(ev.playerId);
+      if (!profile) return;
+      const red = num(combinedBonuses(profile).stats.materia_cd_red, 0);
+      if (red > 0) {
+        ev.effectiveCooldown = Math.max(2, num(ev.baseCooldown, 0) * (1 - Math.min(0.35, red)));
+      }
+    });
+
+    const REWARD_EXCLUDED_REASONS = new Set(["purchase", "admin", "rpg_respec", "selftest"]);
+    core.on("credits_change_pre", (ev) => {
+      if (!ev || !(num(ev.delta, 0) > 0)) return;
+      if (REWARD_EXCLUDED_REASONS.has(ev.reason)) return;
+      const profile = profiles.getProfile(ev.playerId);
+      if (!profile) return;
+      const mult = num(combinedBonuses(profile).stats.ap_mult, 0);
+      if (mult > 0) ev.delta = Math.floor(ev.delta * (1 + mult));
+    });
+
+    core.on("xp_change_pre", (ev) => {
+      if (!ev || !(num(ev.delta, 0) > 0)) return;
+      if (REWARD_EXCLUDED_REASONS.has(ev.reason)) return;
+      const profile = profiles.getProfile(ev.playerId);
+      if (!profile) return;
+      const mult = num(combinedBonuses(profile).stats.xp_mult, 0);
+      if (mult > 0) ev.delta = Math.floor(ev.delta * (1 + mult));
+    });
+
+    // regen_hps: 1 Hz heal for zombies out of combat for >= 4.0s
+    core.on("tick_1hz", () => {
+      const tok = reze.perf.begin("rpg.tick_1hz");
+      try {
+        const now = reze.server.gameTime;
+        // Iterate slots directly (no players.alive() array alloc) and bail fast
+        // on non-zombies before touching profiles/combinedBonuses.
+        const maxPlayers = Math.min(reze.server.maxPlayers, 32);
+        for (let id = 1; id <= maxPlayers; id++) {
+          const p = reze.players.byId(id);
+          if (!p || !p.connected || !p.alive || !core.isZombie(p.id)) continue;
+          const profile = profiles.getProfile(p.id);
+          if (!profile) continue;
+          const { stats } = combinedBonuses(profile);
+          const regen = num(stats.regen_hps, 0);
+          if (regen <= 0) continue;
+          if (now - num(lastDamageTakenAt.get(p.id), -1000) < 4.0) continue;
+          p.health = Math.min(p.maxHealth, p.health + regen);
+        }
+      } finally {
+        reze.perf.end(tok);
+      }
+    });
+
+    // blood_rush + plague_lord on infection (attacker side)
+    core.on("infect_post", (ev) => {
+      const attackerId = resolveId(ev.attackerId, ev.attacker);
+      if (attackerId < 1 || !core.isZombie(attackerId)) return;
+      const profile = profiles.getProfile(attackerId);
+      if (!profile) return;
+      const { perks } = combinedBonuses(profile);
+      if (perks.has("blood_rush")) {
+        classes.addModifier(attackerId, classes.Stat.SPEED, "rpg_blood_rush", "ADD", 40, 3.5, 50);
+        classes.addModifier(attackerId, classes.Stat.KNOCKBACK_TAKEN, "rpg_blood_rush", "MUL", 0.8, 3.5, 50);
+      }
+      if (perks.has("plague_lord")) {
+        const ap = reze.players.byId(attackerId);
+        if (!ap) return;
+        for (const other of reze.players.alive()) {
+          if (!core.isZombie(other.id) || other.id === attackerId) continue;
+          const dx = other.origin.x - ap.origin.x;
+          const dy = other.origin.y - ap.origin.y;
+          const dz = other.origin.z - ap.origin.z;
+          if (Math.sqrt(dx * dx + dy * dy + dz * dz) > 220) continue;
+          other.health = Math.min(other.maxHealth, other.health + 150);
+        }
+      }
+    });
+}

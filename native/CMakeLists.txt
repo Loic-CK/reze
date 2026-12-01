@@ -55,17 +55,48 @@ add_library(reze_mm_i386 SHARED
     src/plugin.cpp
     src/reapi_bridge.cpp
     src/bsp_parser.cpp
+    src/world/bsp_entity_parser.cpp
+    src/world/bsp_causal.cpp
     src/laser_engine.cpp
     src/boss_motor.cpp
+    src/world/boss_motion.cpp
     src/bot_engine.cpp
+    src/bots/bot_engine_steering.cpp
+    src/bots/bot_engine_weapons.cpp
+    src/bots/bot_engine_movement.cpp
     src/bot_world.cpp
     src/bot_nav.cpp
+    src/bots/bot_nav_state.cpp
+    src/bots/bot_nav_geometry.cpp
+    src/bots/bot_nav_grid.cpp
+    src/bots/bot_nav_graph.cpp
+    src/bots/bot_nav_planner.cpp
+    src/bots/bot_nav_behavior.cpp
     src/bot_telemetry.cpp
+    src/bots/bot_telemetry_learning.cpp
+    src/bots/bot_telemetry_persistence.cpp
     src/js_host.cpp
+    src/js/modules.cpp
+    src/js/storage.cpp
+    src/js/profiler.cpp
+    src/js/dispatch.cpp
+    src/js/events.cpp
     src/js_bindings.cpp
+    src/js_bindings/common.cpp
+    src/js_bindings/player.cpp
+    src/js_bindings/entity.cpp
+    src/js_bindings/events_world.cpp
+    src/js_bindings/server.cpp
+    src/js_bindings/effects.cpp
+    src/js_bindings/bsp.cpp
+    src/js_bindings/controls.cpp
+    src/js_bindings/boss.cpp
+    src/js_bindings/bots.cpp
+    src/js_bindings/state.cpp
 )
 
 target_compile_definitions(reze_mm_i386 PRIVATE REZE_VERSION="${REZE_VERSION}")
+target_compile_definitions(reze_mm_i386 PRIVATE REZE_BOT_SPLIT_BUILD)
 
 set_target_properties(reze_mm_i386 PROPERTIES
     PREFIX ""
@@ -94,7 +125,26 @@ set_source_files_properties(src/reapi_bridge.cpp PROPERTIES
     COMPILE_DEFINITIONS "REGAMEDLL_API;USE_QSTRING"
 )
 
-set_source_files_properties(src/js_host.cpp src/js_bindings.cpp PROPERTIES
+set_source_files_properties(
+    src/js_host.cpp
+    src/js/modules.cpp
+    src/js/storage.cpp
+    src/js/profiler.cpp
+    src/js/dispatch.cpp
+    src/js/events.cpp
+    src/js_bindings.cpp
+    src/js_bindings/common.cpp
+    src/js_bindings/player.cpp
+    src/js_bindings/entity.cpp
+    src/js_bindings/events_world.cpp
+    src/js_bindings/server.cpp
+    src/js_bindings/effects.cpp
+    src/js_bindings/bsp.cpp
+    src/js_bindings/controls.cpp
+    src/js_bindings/boss.cpp
+    src/js_bindings/bots.cpp
+    src/js_bindings/state.cpp
+    PROPERTIES
     COMPILE_OPTIONS
         "-isystem;${QJS_DIR}"
 )

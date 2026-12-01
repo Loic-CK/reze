@@ -1,12 +1,14 @@
 // ReZE Native — 60 Hz Swept Laser Engine (pure C++20, zero SDK headers)
 //
-// This translation unit deliberately includes ONLY "engine_api.h" and standard
-// C++20 headers: it never touches HLSDK / ReHLDS / ReGameDLL / Metamod /
-// QuickJS, so the swept-segment collision hot path compiles with zero macro
-// pollution and can be unit-tested in isolation. All engine interaction goes
-// through the frozen `reze::engine` / `reze::events` contract.
+// This translation unit deliberately includes only "engine_api.h", the private
+// header-only collision primitives, and standard C++20 headers: it never touches
+// HLSDK / ReHLDS / ReGameDLL / Metamod / QuickJS, so the swept-segment
+// collision hot path compiles with zero macro pollution and can be unit-tested
+// in isolation. All engine interaction goes through the frozen `reze::engine`
+// / `reze::events` contract.
 
 #include "engine_api.h"
+#include "world/laser_collision.h"
 
 #include <algorithm>
 #include <array>
@@ -22,11 +24,8 @@ namespace {
 constexpr int kMaxActiveLasers = 16;
 constexpr int kFlDucking = (1 << 14);
 
-// Canonical 1-based player slot bitmask: slot id (1..32) maps to bit (id - 1),
-// so slot 32 is bit 31 — never 1u << 32 (UB) and never 1u << id.
-inline uint32_t PlayerBit(int id) {
-    return (id >= 1 && id <= kMaxPlayers) ? (1u << static_cast<uint32_t>(id - 1)) : 0u;
-}
+using detail::PlayerBit;
+using detail::SegmentIntersectsAABB;
 
 struct ActiveLaser {
     LaserBeamSpec spec{};
@@ -63,32 +62,6 @@ struct HitEvent {
 std::vector<ActiveLaser> g_lasers;
 int g_nextLaserId = 0;
 double g_lastTickTime = 0.0;
-
-// Slab-method segment vs AABB test. Returns true and the entry parameter
-// (0..1 along the segment) when the segment intersects the box.
-bool SegmentIntersectsAABB(const Vec3& a, const Vec3& b, const Vec3& mins, const Vec3& maxs, float& outT) {
-    const Vec3 d = b - a;
-    const float* p = &a.x;
-    const float* dir = &d.x;
-    const float* mn = &mins.x;
-    const float* mx = &maxs.x;
-    float tMin = 0.0f;
-    float tMax = 1.0f;
-    for (int i = 0; i < 3; ++i) {
-        if (std::fabs(dir[i]) < 1e-8f) {
-            if (p[i] < mn[i] || p[i] > mx[i]) return false;
-        } else {
-            float t1 = (mn[i] - p[i]) / dir[i];
-            float t2 = (mx[i] - p[i]) / dir[i];
-            if (t1 > t2) std::swap(t1, t2);
-            if (t1 > tMin) tMin = t1;
-            if (t2 < tMax) tMax = t2;
-            if (tMin > tMax) return false;
-        }
-    }
-    outT = tMin;
-    return true;
-}
 
 // Kills any TE_BEAMENTS still attached to the laser's endcap anchors and
 // removes the anchor entities themselves, then resets the anchor state.

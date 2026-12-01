@@ -1,0 +1,12 @@
+/* ---------- responsive ---------- */
+@media (max-width: 980px) {
+  .tree-workspace { -webkit-box-orient: vertical; -webkit-flex-direction: column; flex-direction: column; height: auto; min-height: 0; }
+  /* px fallback first: CEF1 does not compute vh units reliably */
+  .canvas-stage { -webkit-box-flex: 0; -webkit-flex: none; flex: none; height: 420px; height: 62vh; min-height: 420px; }
+  .inspector { -webkit-box-flex: 0; width: auto; -webkit-flex: none; flex: none; overflow-y: visible; margin-left: 0; margin-top: 12px; }
+  .canvas-legend { max-width: 94%; max-width: calc(100% - 20px); }
+  .tree-search { width: 150px; }
+  .tree-search:focus { width: 180px; }
+  .acct-col { display: block; width: 100%; margin-right: 0; margin-bottom: 12px; }
+  .btn-refresh { margin-left: 0; }
+}

@@ -1,0 +1,198 @@
+// Private textual fragment included once by ../reapi_bridge.cpp.
+
+namespace reze::engine {
+
+// --- Weapons, Grenades & Ammo ---
+
+int GiveItem(int id, const char* classname, GiveType type) {
+    if (!classname || !classname[0]) return kInvalidEntity;
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer()) return kInvalidEntity;
+
+    if (type == GiveType::Replace || type == GiveType::DropAndReplace) {
+        if (g_ReGameApi) {
+            if (auto* slot = g_ReGameApi->GetWeaponSlot(classname)) {
+                if (type == GiveType::DropAndReplace && slot->slot == PRIMARY_WEAPON_SLOT) {
+                    pl->CSPlayer()->DropPrimary();
+                } else if (type == GiveType::DropAndReplace && slot->slot == PISTOL_SLOT) {
+                    pl->CSPlayer()->DropSecondary();
+                } else {
+                    RemoveItemsBySlot(id, static_cast<int>(slot->slot), false);
+                }
+            }
+        }
+    }
+
+    CBaseEntity* ent = pl->CSPlayer()->GiveNamedItemEx(classname);
+    return ent ? IndexOfEnt(ent) : kInvalidEntity;
+}
+
+bool RemoveAllItems(int id, bool removeSuit) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer()) return false;
+    pl->CSPlayer()->RemoveAllItems(removeSuit);
+    return true;
+}
+
+bool RemoveItemByName(int id, const char* classname) {
+    if (!classname || !classname[0]) return false;
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer()) return false;
+    return pl->CSPlayer()->RemovePlayerItemEx(classname, true);
+}
+
+bool RemoveItemsBySlot(int id, int slot, bool removeAmmo) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer() || slot < 0 || slot >= MAX_ITEM_TYPES) return false;
+    CBasePlayerItem* cur = pl->m_rgpPlayerItems[slot];
+    while (cur) {
+        CBasePlayerItem* next = cur->m_pNext;
+        const char* cls = (cur->pev && !cur->pev->classname.IsNull()) ? STRING(cur->pev->classname) : nullptr;
+        if (cls && cls[0]) {
+            pl->CSPlayer()->RemovePlayerItemEx(cls, removeAmmo);
+        }
+        cur = next;
+    }
+    return true;
+}
+
+int DropItem(int id, const char* classname) {
+    if (!classname || !classname[0]) return kInvalidEntity;
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer()) return kInvalidEntity;
+    CBaseEntity* box = pl->CSPlayer()->DropPlayerItem(classname);
+    return box ? IndexOfEnt(box) : kInvalidEntity;
+}
+
+bool HasItemByName(int id, const char* classname) {
+    if (!classname || !classname[0]) return false;
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer()) return false;
+    return pl->CSPlayer()->HasNamedPlayerItem(classname);
+}
+
+int GetWeaponBpAmmo(int id, int weaponId) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !g_ReGameApi) return 0;
+    const auto* info = g_ReGameApi->GetWeaponInfo(weaponId);
+    if (!info || info->ammoType < 0 || info->ammoType >= MAX_AMMO_SLOTS) return 0;
+    return pl->m_rgAmmo[info->ammoType];
+}
+
+void SetWeaponBpAmmo(int id, int weaponId, int amount) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !g_ReGameApi) return;
+    const auto* info = g_ReGameApi->GetWeaponInfo(weaponId);
+    if (!info || info->ammoType < 0 || info->ammoType >= MAX_AMMO_SLOTS) return;
+    pl->m_rgAmmo[info->ammoType] = std::max(0, amount);
+}
+
+int GetWeaponClip(int weaponEnt) {
+    CBasePlayerWeapon* wpn = WeaponOf(weaponEnt);
+    if (!wpn) return -1;
+    return wpn->m_iClip;
+}
+
+void SetWeaponClip(int weaponEnt, int clip) {
+    CBasePlayerWeapon* wpn = WeaponOf(weaponEnt);
+    if (!wpn) return;
+    wpn->m_iClip = std::max(0, clip);
+}
+
+int GetWeaponMaxBpAmmo(int weaponId) {
+    if (!g_ReGameApi) return 0;
+    const auto* info = g_ReGameApi->GetWeaponInfo(weaponId);
+    return info ? info->maxRounds : 0;
+}
+
+int GetWeaponMaxClip(int weaponId) {
+    if (!g_ReGameApi) return 0;
+    const auto* info = g_ReGameApi->GetWeaponInfo(weaponId);
+    return info ? info->gunClipSize : 0;
+}
+
+int GetWeaponIdByName(const char* classname) {
+    if (!classname || !g_ReGameApi) return 0;
+    const auto* info = g_ReGameApi->GetWeaponInfo(classname);
+    return info ? info->id : 0;
+}
+
+void SetPlayerViewModel(int id, const char* vmodel) {
+    if (edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr) {
+        e->v.viewmodel = (vmodel && vmodel[0] && g_engfuncs.pfnAllocString)
+            ? static_cast<QString::qstring_t>(g_engfuncs.pfnAllocString(vmodel))
+            : iStringNull;
+    }
+}
+
+void SetPlayerWeaponModel(int id, const char* pmodel) {
+    if (edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr) {
+        e->v.weaponmodel = (pmodel && pmodel[0] && g_engfuncs.pfnAllocString)
+            ? static_cast<QString::qstring_t>(g_engfuncs.pfnAllocString(pmodel))
+            : iStringNull;
+    }
+}
+
+// --- Models, Sounds & Precaching ---
+
+int PrecacheModel(const char* path) {
+    if (!path || !path[0] || !g_engfuncs.pfnPrecacheModel) return 0;
+    const int idx = g_engfuncs.pfnPrecacheModel(const_cast<char*>(path));
+    if (idx > 0) g_PrecachedModels.insert(path);
+    return idx;
+}
+
+int PrecacheSound(const char* path) {
+    if (!path || !path[0] || !g_engfuncs.pfnPrecacheSound) return 0;
+    return g_engfuncs.pfnPrecacheSound(const_cast<char*>(path));
+}
+
+bool SetPlayerModel(int id, const char* modelName, bool updateIndex) {
+    if (!modelName || !modelName[0]) return false;
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer()) return false;
+    pl->CSPlayer()->SetPlayerModelEx(modelName);
+    if (updateIndex) {
+        char path[128];
+        std::snprintf(path, sizeof(path), "models/player/%s/%s.mdl", modelName, modelName);
+        pl->CSPlayer()->SetNewPlayerModel(path);
+    }
+    return true;
+}
+
+bool ResetPlayerModel(int id, bool updateIndex) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer()) return false;
+    pl->CSPlayer()->m_szModel[0] = '\0';
+    pl->CSPlayer()->SetPlayerModel(pl->m_bHasC4);
+    if (updateIndex) {
+        pl->CSPlayer()->SetNewPlayerModel("models/player.mdl");
+    }
+    return true;
+}
+
+bool EmitSound(int ent, int recipient, int channel, const char* sample, float vol, float attn, int flags, int pitch) {
+    return reze::internal::RehldsEmitSound(ent, recipient, channel, sample, vol, attn, flags, pitch);
+}
+
+bool EmitSoundAt(const Vec3& origin, const char* sample, float vol, float attn, int flags, int pitch) {
+    if (!sample || !sample[0] || !g_engfuncs.pfnEmitAmbientSound) return false;
+    edict_t* world = EdictOf(0);
+    if (!world) return false;
+    float pos[3] = {origin.x, origin.y, origin.z};
+    g_engfuncs.pfnEmitAmbientSound(world, pos, sample, vol, attn, flags, pitch);
+    return true;
+}
+
+void SendAudio(int recipient, const char* sample, int pitch) {
+    if (!sample || !sample[0]) return;
+    if (!g_MsgIds.sendAudio) g_MsgIds.sendAudio = ResolveUserMsg("SendAudio");
+    if (!BeginMsgToTarget(recipient, g_MsgIds.sendAudio, false)) return;
+    g_engfuncs.pfnWriteByte(0);
+    g_engfuncs.pfnWriteString(sample);
+    g_engfuncs.pfnWriteShort(pitch);
+    g_engfuncs.pfnMessageEnd();
+}
+
+
+} // namespace reze::engine

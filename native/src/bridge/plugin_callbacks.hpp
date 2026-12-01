@@ -1,0 +1,394 @@
+// Private textual fragment included once by ../plugin.cpp.
+// Callback tables and hook ordering intentionally remain unchanged.
+
+namespace {
+
+// ============================================================================
+// Metamod-R DLL Callbacks
+// ============================================================================
+
+void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) {
+    (void)pEdictList;
+    (void)edictCount;
+    (void)clientMax;
+
+    ResolveDirectories();
+
+    const std::string mapName = reze::engine::GetMapName();
+    reze::bsp::LoadForCurrentMap(g_CstrikeDir, mapName);
+    reze::internal::OnBridgeMapStart();
+    reze::bot_world::OnMapStart();
+    reze::bot_nav::BuildFromMap();
+    reze::bot_telemetry::OnMapStart();
+
+    g_LastTick10Hz = gpGlobals ? static_cast<double>(gpGlobals->time) : 0.0;
+    g_Tick10HzCounter = 0;
+
+    if (!g_VmBooted) {
+        g_VmBooted = reze::vm::Init(g_ScriptsDir);
+    }
+
+    reze::events::OnMapStart(mapName.c_str());
+    RETURN_META(MRES_IGNORED);
+}
+
+void MM_ServerDeactivate() {
+    reze::events::OnMapEnd();
+    reze::bot_telemetry::OnMapEnd();
+    reze::bots::OnMapEnd();
+    reze::bot_nav::Clear();
+    reze::bot_world::OnMapEnd();
+    reze::internal::OnBridgeMapEnd();
+    reze::lasers::ClearAll();
+    reze::boss_motor::ClearAll();
+    reze::engine::ResetLightStyle();
+    reze::bsp::Clear();
+
+    g_SemiclipTeam.fill(0);
+    g_HideMode.fill(reze::HideMode::Off);
+    g_HideRadius.fill(0.0f);
+    g_HideRadiusSq.fill(0.0f);
+    g_HideMask.fill(0u);
+    g_SawPutInServer.fill(false);
+
+    reze::vm::RunIdleGC();
+    RETURN_META(MRES_IGNORED);
+}
+
+void MM_StartFrame() {
+    if (!gpGlobals) {
+        RETURN_META(MRES_IGNORED);
+    }
+
+    reze::vm::BeginFrame();
+    const auto tStart = std::chrono::steady_clock::now();
+
+    const double now = static_cast<double>(gpGlobals->time);
+    reze::vm::PumpFrame(now);
+
+    const auto lasersT0 = std::chrono::steady_clock::now();
+    reze::lasers::Tick(now);
+    reze::boss_motor::Tick(now);
+    reze::bots::Tick(now);
+    const double lasersMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lasersT0).count();
+
+    if (now < g_LastTick10Hz) {
+        g_LastTick10Hz = now;
+    }
+
+    if (now - g_LastTick10Hz >= 0.1) {
+        g_LastTick10Hz = now;
+        reze::internal::OnBridgeTick10Hz(now);
+        reze::bot_world::Poll(now);
+        reze::bot_telemetry::Pump(now);
+        reze::events::OnFrameTick10Hz(now);
+
+        ++g_Tick10HzCounter;
+        if (g_Tick10HzCounter >= 10) {
+            g_Tick10HzCounter = 0;
+            reze::events::OnFrameTick1Hz(now);
+        }
+    }
+
+    const double startFrameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tStart).count();
+    reze::vm::EndStartFrame(startFrameMs, lasersMs);
+
+    RETURN_META(MRES_IGNORED);
+}
+
+BOOL MM_ClientConnect(edict_t* pEntity, const char* pszName, const char* pszAddress, char szRejectReason[128]) {
+    (void)szRejectReason;
+    const int id = GetEdictIndexSafe(pEntity);
+    if (id >= 1 && id <= reze::kMaxPlayers) {
+        const auto res = reze::events::OnPlayerConnect(id, pszName ? pszName : "", pszAddress ? pszAddress : "");
+        if (res == reze::HookResult::Supercede) {
+            RETURN_META_VALUE(MRES_SUPERCEDE, FALSE);
+        }
+    }
+    RETURN_META_VALUE(MRES_IGNORED, TRUE);
+}
+
+void MM_ClientPutInServer(edict_t* pEntity) {
+    const int id = GetEdictIndexSafe(pEntity);
+    if (id >= 1 && id <= reze::kMaxPlayers) {
+        g_SawPutInServer[id] = true;
+        g_SemiclipTeam[id] = 0;
+        g_HideMode[id] = reze::HideMode::Off;
+        g_HideRadius[id] = 0.0f;
+        g_HideRadiusSq[id] = 0.0f;
+        g_HideMask[id] = 0u;
+        reze::internal::OnBridgePlayerPutInServer(id);
+        reze::events::OnPlayerPutInServer(id);
+    }
+    RETURN_META(MRES_IGNORED);
+}
+
+void MM_ClientDisconnect(edict_t* pEntity) {
+    const int id = GetEdictIndexSafe(pEntity);
+    if (id >= 1 && id <= reze::kMaxPlayers) {
+        g_SawPutInServer[id] = false;
+        g_SemiclipTeam[id] = 0;
+        g_HideMode[id] = reze::HideMode::Off;
+        g_HideRadius[id] = 0.0f;
+        g_HideRadiusSq[id] = 0.0f;
+        g_HideMask[id] = 0u;
+        reze::lasers::OnPlayerDisconnect(id);
+        reze::events::OnPlayerDisconnect(id, "");
+    }
+    RETURN_META(MRES_IGNORED);
+}
+
+void MM_ClientDisconnect_Post(edict_t* pEntity) {
+    const int id = GetEdictIndexSafe(pEntity);
+    if (id >= 1 && id <= reze::kMaxPlayers) {
+        reze::bot_telemetry::ForgetPlayer(id);
+        reze::bots::OnPlayerDisconnect(id);
+        reze::internal::OnBridgePlayerDisconnect(id);
+    }
+    RETURN_META(MRES_IGNORED);
+}
+
+void MM_CmdEnd_Post(const edict_t* pEntity) {
+    const int id = GetEdictIndexSafe(pEntity);
+    if (gpGlobals) reze::bot_telemetry::Capture(id, static_cast<double>(gpGlobals->time));
+    RETURN_META(MRES_IGNORED);
+}
+
+void MM_ClientCommand(edict_t* pEntity) {
+    const int id = GetEdictIndexSafe(pEntity);
+    if (id < 1 || id > reze::kMaxPlayers) {
+        RETURN_META(MRES_IGNORED);
+    }
+
+    const char* cmd = g_engfuncs.pfnCmd_Argv ? g_engfuncs.pfnCmd_Argv(0) : "";
+    const char* args = g_engfuncs.pfnCmd_Args ? g_engfuncs.pfnCmd_Args() : "";
+    if (!cmd) cmd = "";
+    if (!args) args = "";
+
+    // Intercept GoldSrc menuselect for native menus
+    if (std::strcmp(cmd, "menuselect") == 0 && g_engfuncs.pfnCmd_Argc && g_engfuncs.pfnCmd_Argc() >= 2) {
+        const int slot = std::atoi(g_engfuncs.pfnCmd_Argv(1));
+        if (reze::internal::HandlePlayerMenuChoice(id, slot)) {
+            RETURN_META(MRES_SUPERCEDE);
+        }
+    }
+
+    const auto res = reze::events::OnClientCommand(id, cmd, args);
+    if (res == reze::HookResult::Supercede || res == reze::HookResult::Handled) {
+        RETURN_META(MRES_SUPERCEDE);
+    }
+    RETURN_META(MRES_IGNORED);
+}
+
+// O(1) Network-Level `/hide`: skips entity_state_s packing before network write!
+int MM_AddToFullPack(struct entity_state_s* state, int e, edict_t* ent, edict_t* host,
+                     int hostflags, int player, unsigned char* pSet) {
+    (void)e;
+    (void)hostflags;
+    (void)pSet;
+
+    if (player && host && ent && host != ent) {
+        const int maxClients = gpGlobals ? gpGlobals->maxClients : reze::kMaxPlayers;
+        const int hostId = GetEdictIndexSafe(host);
+        const int entId = GetEdictIndexSafe(ent);
+
+        if (hostId >= 1 && hostId <= maxClients && entId >= 1 && entId <= maxClients) {
+            const uint32_t entBit = PlayerBit(entId);
+
+            const reze::HideMode mode = g_HideMode[hostId];
+            if (mode != reze::HideMode::Off && (g_HideMask[hostId] & entBit) != 0u) {
+                if (mode == reze::HideMode::Teammates) {
+                    RETURN_META_VALUE(MRES_SUPERCEDE, 0);
+                }
+                if (mode == reze::HideMode::Distance) {
+                    const float dx = host->v.origin.x - ent->v.origin.x;
+                    const float dy = host->v.origin.y - ent->v.origin.y;
+                    const float dz = host->v.origin.z - ent->v.origin.z;
+                    if ((dx * dx + dy * dy + dz * dz) <= g_HideRadiusSq[hostId]) {
+                        RETURN_META_VALUE(MRES_SUPERCEDE, 0);
+                    }
+                }
+            }
+        }
+    }
+
+    RETURN_META_VALUE(MRES_IGNORED, 1);
+}
+
+void MM_Use(edict_t* pentUsed, edict_t* pentOther) {
+    if (!pentUsed) {
+        RETURN_META(MRES_IGNORED);
+    }
+
+    // When the CBaseEntity::Use vtable hook is installed, the gamedll's
+    // DispatchUse (this pfnUse's target) calls Hook_CBaseEntity_Use through
+    // the vtable, which already fires OnGameText/OnEntityUse exactly once.
+    // Returning MRES_IGNORED here lets DispatchUse run (so the button still
+    // physically presses) without double-firing the JS `entity_use` event.
+    if (reze::internal::IsUseVtableHooked(pentUsed)) {
+        RETURN_META(MRES_IGNORED);
+    }
+
+    const int entIdx = GetEdictIndexSafe(pentUsed);
+    const int otherIdx = pentOther ? GetEdictIndexSafe(pentOther) : 0;
+    const char* cls = (pentUsed->v.classname != 0) ? STRING(pentUsed->v.classname) : "";
+
+    if (std::strcmp(cls, "game_text") == 0) {
+        const char* tname = (pentUsed->v.targetname != 0) ? STRING(pentUsed->v.targetname) : "";
+        const char* msg = (pentUsed->v.message != 0) ? STRING(pentUsed->v.message) : "";
+        reze::events::OnGameText(entIdx, otherIdx, tname, msg, 4.0f);
+    }
+
+    const auto res = reze::events::OnEntityUse(entIdx, otherIdx, otherIdx, 2 /* USE_TOGGLE */, 0.0f);
+    if (res == reze::HookResult::Supercede) {
+        RETURN_META(MRES_SUPERCEDE);
+    }
+    RETURN_META(MRES_IGNORED);
+}
+
+void MM_Touch(edict_t* pentTouched, edict_t* pentOther) {
+    if (!pentTouched || !pentOther) {
+        RETURN_META(MRES_IGNORED);
+    }
+
+    const int maxClients = gpGlobals ? gpGlobals->maxClients : reze::kMaxPlayers;
+    const int entIdx = GetEdictIndexSafe(pentTouched);
+    const int otherIdx = GetEdictIndexSafe(pentOther);
+
+    const bool isPlayerTouch = (entIdx > maxClients && otherIdx >= 1 && otherIdx <= maxClients);
+    const bool isGrenadeTouch =
+        (entIdx > maxClients && otherIdx >= 0 &&
+         pentTouched->v.classname != 0 &&
+         std::strcmp(STRING(pentTouched->v.classname), "grenade") == 0);
+
+    // Forward non-player trigger touches (player->entity) and all grenade touches
+    // (including worldspawn 0 and brush entities for impact detonation).
+    if (isPlayerTouch || isGrenadeTouch) {
+        const auto res = reze::events::OnEntityTouch(entIdx, otherIdx);
+        if (res == reze::HookResult::Supercede) {
+            RETURN_META(MRES_SUPERCEDE);
+        }
+    }
+
+    RETURN_META(MRES_IGNORED);
+}
+
+DLL_FUNCTIONS g_DllFuncTable = {
+    nullptr,              // pfnGameInit
+    nullptr,              // pfnSpawn
+    nullptr,              // pfnThink
+    MM_Use,               // pfnUse
+    MM_Touch,             // pfnTouch
+    nullptr,              // pfnBlocked
+    nullptr,              // pfnKeyValue
+    nullptr,              // pfnSave
+    nullptr,              // pfnRestore
+    nullptr,              // pfnSetAbsBox
+    nullptr,              // pfnSaveWriteFields
+    nullptr,              // pfnSaveReadFields
+    nullptr,              // pfnSaveGlobalState
+    nullptr,              // pfnRestoreGlobalState
+    nullptr,              // pfnResetGlobalState
+    MM_ClientConnect,     // pfnClientConnect
+    MM_ClientDisconnect,  // pfnClientDisconnect
+    nullptr,              // pfnClientKill
+    MM_ClientPutInServer, // pfnClientPutInServer
+    MM_ClientCommand,     // pfnClientCommand
+    nullptr,              // pfnClientUserInfoChanged
+    nullptr,              // pfnServerActivate (PRE unused; we use POST)
+    MM_ServerDeactivate,  // pfnServerDeactivate
+    nullptr,              // pfnPlayerPreThink
+    nullptr,              // pfnPlayerPostThink
+    MM_StartFrame,        // pfnStartFrame
+    nullptr,              // pfnParmsNewLevel
+    nullptr,              // pfnParmsChangeLevel
+    nullptr,              // pfnGetGameDescription
+    nullptr,              // pfnPlayerCustomization
+    nullptr,              // pfnSpectatorConnect
+    nullptr,              // pfnSpectatorDisconnect
+    nullptr,              // pfnSpectatorThink
+    nullptr,              // pfnSys_Error
+    nullptr,              // pfnPM_Move
+    nullptr,              // pfnPM_Init
+    nullptr,              // pfnPM_FindTextureType
+    nullptr,              // pfnSetupVisibility
+    nullptr,              // pfnUpdateClientData
+    MM_AddToFullPack,     // pfnAddToFullPack
+    nullptr,              // pfnCreateBaseline
+    nullptr,              // pfnRegisterEncoders
+    nullptr,              // pfnGetWeaponData
+    nullptr,              // pfnCmdStart
+    nullptr,              // pfnCmdEnd
+    nullptr,              // pfnConnectionlessPacket
+    nullptr,              // pfnGetHullBounds
+    nullptr,              // pfnCreateInstancedBaselines
+    nullptr,              // pfnInconsistentFile
+    nullptr               // pfnAllowLagCompensation
+};
+
+DLL_FUNCTIONS g_DllFuncTablePost = {
+    nullptr,                // pfnGameInit
+    nullptr,                // pfnSpawn
+    nullptr,                // pfnThink
+    nullptr,                // pfnUse
+    nullptr,                // pfnTouch
+    nullptr,                // pfnBlocked
+    nullptr,                // pfnKeyValue
+    nullptr,                // pfnSave
+    nullptr,                // pfnRestore
+    nullptr,                // pfnSetAbsBox
+    nullptr,                // pfnSaveWriteFields
+    nullptr,                // pfnSaveReadFields
+    nullptr,                // pfnSaveGlobalState
+    nullptr,                // pfnRestoreGlobalState
+    nullptr,                // pfnResetGlobalState
+    nullptr,                // pfnClientConnect
+    MM_ClientDisconnect_Post, // pfnClientDisconnect (POST)
+    nullptr,                // pfnClientKill
+    nullptr,                // pfnClientPutInServer
+    nullptr,                // pfnClientCommand
+    nullptr,                // pfnClientUserInfoChanged
+    MM_ServerActivate_Post, // pfnServerActivate (POST)
+    nullptr,                // pfnServerDeactivate
+    nullptr,                // pfnPlayerPreThink
+    nullptr,                // pfnPlayerPostThink
+    nullptr,                // pfnStartFrame
+    nullptr,                // pfnParmsNewLevel
+    nullptr,                // pfnParmsChangeLevel
+    nullptr,                // pfnGetGameDescription
+    nullptr,                // pfnPlayerCustomization
+    nullptr,                // pfnSpectatorConnect
+    nullptr,                // pfnSpectatorDisconnect
+    nullptr,                // pfnSpectatorThink
+    nullptr,                // pfnSys_Error
+    nullptr,                // pfnPM_Move
+    nullptr,                // pfnPM_Init
+    nullptr,                // pfnPM_FindTextureType
+    nullptr,                // pfnSetupVisibility
+    nullptr,                // pfnUpdateClientData
+    nullptr,                // pfnAddToFullPack
+    nullptr,                // pfnCreateBaseline
+    nullptr,                // pfnRegisterEncoders
+    nullptr,                // pfnGetWeaponData
+    nullptr,                // pfnCmdStart
+    MM_CmdEnd_Post,          // pfnCmdEnd (post-movement real-player learning)
+    nullptr,                // pfnConnectionlessPacket
+    nullptr,                // pfnGetHullBounds
+    nullptr,                // pfnCreateInstancedBaselines
+    nullptr,                // pfnInconsistentFile
+    nullptr                 // pfnAllowLagCompensation
+};
+
+META_FUNCTIONS g_MetaFunctionTable = {
+    nullptr,                 // pfnGetEntityAPI
+    nullptr,                 // pfnGetEntityAPI_Post
+    GetEntityAPI2,           // pfnGetEntityAPI2
+    GetEntityAPI2_Post,      // pfnGetEntityAPI2_Post
+    GetNewDLLFunctions,      // pfnGetNewDLLFunctions
+    nullptr,                 // pfnGetNewDLLFunctions_Post
+    GetEngineFunctions,      // pfnGetEngineFunctions
+    GetEngineFunctions_Post  // pfnGetEngineFunctions_Post
+};
+
+
+} // namespace

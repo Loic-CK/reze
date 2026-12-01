@@ -1,0 +1,42 @@
+import * as core from "../../core/engine.js";
+import { MAX_SLOTS, makeDefaultEffectiveStats } from "./shared.js";
+
+export const state = {
+  initialized: false,
+  canPrecache: true,
+  classFlagChecker: null,
+  classList: [],
+  classKeyToId: new Map(),
+  precachedModels: new Set(),
+  playerClassId: new Int32Array(MAX_SLOTS).fill(-1),
+  playerNextClass: Array.from({ length: MAX_SLOTS }, () => ({
+    [core.Team.HUMAN]: -1,
+    [core.Team.ZOMBIE]: -1,
+  })),
+  switchedThisRound: new Uint8Array(MAX_SLOTS),
+  playerModifiers: Array.from({ length: MAX_SLOTS }, () => []),
+  effectiveStats: Array.from({ length: MAX_SLOTS }, () => makeDefaultEffectiveStats()),
+  modelQueue: Array.from({ length: MAX_SLOTS }, () => ({
+    pending: false,
+    reset: false,
+    updateIndex: false,
+    model: "",
+  })),
+  modelQueueCursor: 1,
+  pendingModelCount: 0,
+  cvarCheckTick: 0,
+  appliedModel: Array.from({ length: MAX_SLOTS }, () => ""),
+  cfgModelBatchPerTick: 3,
+  cfgAllowMenu: true,
+  cfgDefaultHumanKey: "",
+  cfgDefaultZombieKey: "zm_classic",
+  cfgDefaultFirstZmKey: "zm_mother",
+  cfgDefaultBossKey: "zm_nemesis",
+  cfgHumanDoubleJump: true,
+  cfgDoubleJumpVel: 285.0,
+  cfgDoubleJumpMaxAir: 1,
+  cfgAirAccelerate: 100,
+  cfgFastBhop: true,
+  cfgNoJumpSlowdown: true,
+  cfgBhopMaxSpeed: 450.0,
+};

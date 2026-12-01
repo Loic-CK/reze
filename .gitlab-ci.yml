@@ -85,6 +85,7 @@ build-native-i386:
       cp -a configs/reze/. stage/addons/reze/configs/
       cp configs/plugins-metamod-native.ini configs/plugins-metamod-coexistence.ini stage/configs/
       cp scripts/fastdl.py scripts/fastdl.sh stage/scripts/
+      cp -a scripts/fastdl stage/scripts/
       cp -a scripts/web/. stage/scripts/web/
       cp VERSION stage/
       # v1.0.0 release artifacts bundled into the tarball
@@ -132,6 +133,12 @@ build-native-i386:
         - scripts/fetch-sdk.sh
         - scripts/fastdl.py
         - scripts/fastdl.sh
+        - scripts/fastdl/**/*
+        - scripts/install.sh
+        - scripts/install_assets.py
+        - scripts/install/**/*
+        - scripts/docker/production.Dockerfile
+        - scripts/docker/production-entrypoint.sh
         - scripts/web/**
 
 publish-server-image:
@@ -197,6 +204,7 @@ package-smoke:
         - configs/**
         - scripts/fastdl.py
         - scripts/fastdl.sh
+        - scripts/fastdl/**/*
         - scripts/web/**
   script:
     - |
@@ -210,6 +218,8 @@ package-smoke:
       test ! -e "$TMP/hlds/cstrike/addons/reze/scripts/tests" || { echo "ERROR: scripts/tests shipped in production bundle" >&2; exit 1; }
       test ! -e "$TMP/hlds/cstrike/addons/reze/scripts/types" || { echo "ERROR: scripts/types shipped in production bundle" >&2; exit 1; }
       test -f "$TMP/hlds/cstrike/scripts/fastdl.py" || { echo "ERROR: scripts/fastdl.py missing from bundle" >&2; exit 1; }
+      test -f "$TMP/hlds/cstrike/scripts/fastdl/fastdl_http.py" || { echo "ERROR: scripts/fastdl/ helpers missing from bundle" >&2; exit 1; }
+      test "$(find "$TMP/hlds/cstrike/scripts/web/rpg" -type f | wc -l)" -eq 14 || { echo "ERROR: modular /rpg assets missing from bundle" >&2; exit 1; }
     # Boot the FastDL sidecar from the extracted tarball layout (loopback only)
     - |
       python3 "$TMP/hlds/cstrike/scripts/fastdl.py" --port 18080 --bind 127.0.0.1 >"$TMP/fastdl.log" 2>&1 &
@@ -228,9 +238,12 @@ package-smoke:
       echo -n "/healthz -> " && curl -fsS http://127.0.0.1:18080/healthz && echo
       CODE="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/rpg)"
       echo "/rpg -> HTTP $CODE"
+      ASSET_CODE="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/rpg/assets/core.js)"
+      echo "/rpg/assets/core.js -> HTTP $ASSET_CODE"
       kill "$FASTDL_PID" 2>/dev/null || true
       wait "$FASTDL_PID" 2>/dev/null || true
       test "$CODE" = "200" || { echo "ERROR: /rpg did not return 200 (got $CODE)" >&2; exit 1; }
+      test "$ASSET_CODE" = "200" || { echo "ERROR: /rpg asset did not return 200 (got $ASSET_CODE)" >&2; exit 1; }
     # glibc baseline re-assertion on the shipped binary (sort -V compare: 2.4 < 2.31)
     - |
       MAX_GLIBC="$(readelf -V build/native/reze_mm_i386.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1 | cut -d_ -f2-)"

@@ -26,7 +26,12 @@ import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as hud from "../modules/hud.js";
 import * as zoneEditor from "../modules/zone_editor.js";
-import { canHurtPlayer, computeBossBodyRadius, extractArenaWalls, markPlayerHurt, raycastArenaWalls2D, selectBestAbility } from "./boss_ai.js";
+import { canHurtPlayer, markPlayerHurt, selectBestAbility } from "./boss_ai.js";
+import { startSlam, tickSlam } from "./boss_abilities/slam.js";
+import { startLaserSweep } from "./boss_abilities/laser_sweep.js";
+import { startVortex, tickVortex } from "./boss_abilities/vortex.js";
+import { ORB_TICK_DT, startPlasmaOrbs, tickOrbs } from "./boss_abilities/plasma_orbs.js";
+import { startCharge, tickCharge } from "./boss_abilities/charge.js";
 
 // ============================================================================
 // Constants & Stock Assets (100% vanilla CS 1.6 / HL assets, zero downloads)
@@ -39,11 +44,6 @@ const SPR_GLOW = "sprites/glow01.spr";
 const SND_FALLBACK = "buttons/blip1.wav";
 
 const RING_SEGMENTS = 12;
-const ORB_TICK_DT = 0.1; // 10 Hz
-const ORB_LIFETIME_SEC = 4.0;
-const ORB_HIT_RADIUS = 44;
-const ORB_HOMING_RANGE = 680;
-const ORB_HOMING_TURN_DEG_S = 115;
 
 export const ABILITY_KEYS = ["slam", "laser_sweep", "vortex", "plasma_orbs", "charge"];
 
@@ -67,6 +67,37 @@ const snd = {}; // resolved (fileExists-checked + precached) sound paths
 
 const bossStates = new Map(); // bossEntId -> per-boss ability state
 const bossLaserMeta = new Map(); // laserId -> { bossEntId, dmg, knockback, testMode, color }
+
+const abilityRuntime = {
+  SND_FALLBACK,
+  SPR_GLOW,
+  snd,
+  bossLaserMeta,
+  clamp,
+  getOrCreateState,
+  bossEntPos,
+  setBossAnim,
+  holdMotor,
+  releaseMotor,
+  isEligibleTarget,
+  applyAbilityDamage,
+  drawTelegraphRing,
+  nearestEligible,
+  computeLeadAim,
+  broadcastAbilityDhud,
+  get sprShockwave() {
+    return sprShockwave;
+  },
+  get sprLaserbeam() {
+    return sprLaserbeam;
+  },
+  get sprLgtning() {
+    return sprLgtning;
+  },
+  get sprGlow() {
+    return sprGlow;
+  },
+};
 
 // ============================================================================
 // Helpers
@@ -324,596 +355,15 @@ function scheduleNextAbility(boss, now) {
 }
 
 // ============================================================================
-// Ability: slam (radial shockwave — JUMP)
-// ============================================================================
-
-function startSlam(boss, target, now) {
-  const st = getOrCreateState(boss);
-  const pos = bossEntPos(boss);
-  const radius = boss.enraged ? 370 : 310;
-  boss.movementLocked = true;
-  setBossAnim(boss, boss.preset.seq.stomp ?? boss.preset.seq.attack, 1.2);
-  st.activeCast = {
-    key: "slam",
-    phase: "telegraph",
-    startedAt: now,
-    telegraphEnd: now + 0.70,
-    radius,
-  };
-  reze.sound.emitAt(pos, snd.slam || SND_FALLBACK, 1.0, 1.0, 0, 90);
-}
-
-function tickSlam(boss, st, cast, now) {
-  const pos = bossEntPos(boss);
-  const z = boss.floorZ + 8;
-
-  if (now < cast.telegraphEnd) {
-    holdMotor(boss);
-    const pulse = 0.75 + 0.25 * Math.sin(now * 20);
-    drawTelegraphRing(pos, z, cast.radius * pulse, { r: 255, g: 90, b: 30 });
-    reze.fx.dlight({ x: pos.x, y: pos.y, z: z + 8 }, 26, { r: 255, g: 80, b: 30 }, 3, 20);
-    broadcastAbilityDhud("BOSS SLAM — JUMP!", { r: 255, g: 70, b: 40 }, 0.22, 0.15);
-    return;
-  }
-
-  // Detonation
-  boss.movementLocked = false;
-  st.activeCast = null;
-  releaseMotor(boss);
-
-  if (sprShockwave > 0) {
-    reze.fx.beamCylinder({ x: pos.x, y: pos.y, z }, cast.radius, sprShockwave, {
-      lifeTenths: 12,
-      width: 18,
-      noise: 6,
-      color: { r: 255, g: 90, b: 30 },
-      brightness: 250,
-      speed: 14,
-    });
-    reze.fx.beamCylinder({ x: pos.x, y: pos.y, z }, cast.radius * 0.55, sprShockwave, {
-      lifeTenths: 16,
-      width: 12,
-      noise: 0,
-      color: { r: 255, g: 255, b: 255 },
-      brightness: 250,
-      speed: 10,
-    });
-  }
-  reze.fx.dlight({ x: pos.x, y: pos.y, z: z + 8 }, 40, { r: 255, g: 120, b: 40 }, 14, 24);
-  reze.fx.sparks({ x: pos.x, y: pos.y, z: z + 12 });
-  reze.sound.emitAt(pos, snd.slam || SND_FALLBACK, 1.0, 1.0, 0, 80);
-
-  const dmg = boss.enraged ? 38 : 32;
-  for (const p of reze.players.alive()) {
-    if (!isEligibleTarget(boss, p)) continue;
-    const dx = p.origin.x - pos.x;
-    const dy = p.origin.y - pos.y;
-    const d2d = Math.hypot(dx, dy);
-    if (d2d > cast.radius) continue;
-    if (p.origin.z - boss.floorZ >= 68) continue; // jumping cleanly clears the slam
-    const len = d2d || 1;
-    applyAbilityDamage(
-      boss,
-      p,
-      dmg,
-      { x: (dx / len) * 340, y: (dy / len) * 340, z: 320 },
-      { r: 255, g: 90, b: 30 }
-    );
-  }
-}
-
-// ============================================================================
-// Ability: laser_sweep (native swept beam — JUMP low / CROUCH high)
-// ============================================================================
-
-function spawnBossLaserWave(boss, target) {
-  if (!reze.lasers || typeof reze.lasers.spawn !== "function") return 0;
-  const st = getOrCreateState(boss);
-  const pos = bossEntPos(boss);
-
-  const aim = computeLeadAim(pos, target, boss, 0.45, 140);
-  const dirX = aim.dirX;
-  const dirY = aim.dirY;
-
-  const isHigh = Boolean(st.laserHighNext);
-  st.laserHighNext = !st.laserHighNext;
-  const z = isHigh ? boss.floorZ + 52 : boss.floorZ + 20;
-  const halfWidth = Math.min(340, Math.max(170, boss.arenaRadius * 0.65));
-  const startA = { x: pos.x - dirY * halfWidth, y: pos.y + dirX * halfWidth, z };
-  const startB = { x: pos.x + dirY * halfWidth, y: pos.y - dirX * halfWidth, z };
-  const speed = boss.enraged ? 480 : 400;
-  const durationSec = clamp((boss.arenaRadius * 2.1) / speed, 1.8, 3.0);
-  const color = isHigh ? { r: 255, g: 130, b: 40 } : { r: 255, g: 45, b: 65 };
-
-  const laserId = reze.lasers.spawn({
-    startA,
-    startB,
-    velocity: { x: dirX * speed, y: dirY * speed, z: 0 },
-    spriteIndex: sprLaserbeam,
-    width: isHigh ? 24 : 26,
-    noise: 2,
-    color,
-    brightness: 250,
-    endcapModel: SPR_GLOW,
-    endcapScale: boss.enraged ? 0.55 : 0.45,
-    coreSpriteIndex: sprLaserbeam,
-    coreWidth: isHigh ? 6 : 7,
-    crackleSpriteIndex: sprLgtning,
-    crackleWidth: 6,
-    crackleNoise: 20,
-    shockwaveSpriteIndex: sprShockwave,
-    enableDlight: true,
-    dlightRadius: 22,
-    enableSparks: true,
-    doubleRailOffsetZ: isHigh ? 18 : 0,
-    durationSec,
-    telegraphSec: 0.50,
-    radius: 20,
-    teamMask: Boolean(cfg.get("bosses.hit_zombies", false)) ? 3 : 1,
-    hitCooldownSec: 0,
-    tag: "boss_laser",
-  });
-
-  if (laserId > 0) {
-    st.lasers.add(laserId);
-    bossLaserMeta.set(laserId, {
-      bossEntId: boss.entId,
-      dmg: boss.enraged ? 42 : 34,
-      knockback: 380,
-      testMode: Boolean(boss.testMode),
-      color,
-    });
-  }
-
-  broadcastAbilityDhud(isHigh ? "BOSS LASER — CROUCH!" : "BOSS LASER — JUMP!", color, 0.22, 1.2);
-  reze.sound.emitAt(pos, snd.laser || SND_FALLBACK, 0.9, 1.0, 0, 110);
-  return laserId;
-}
-
-function startLaserSweep(boss, target, now) {
-  const st = getOrCreateState(boss);
-  // Fire the native swept laser synchronously on cast.
-  spawnBossLaserWave(boss, target);
-  boss.movementLocked = true;
-  st.activeCast = { key: "laser_sweep", phase: "cast", startedAt: now, poseEnd: now + 0.45 };
-  setBossAnim(boss, boss.preset.seq.attack ?? boss.preset.seq.idle, 1.0);
-  holdMotor(boss, target?.origin);
-
-  if (boss.enraged) {
-    const targetId = target ? target.id : 0;
-    const tid = reze.setTimeout(() => {
-      st.timers.delete(tid);
-      if (!boss || boss.state !== "active") return;
-      const ent = reze.entities.byId(boss.entId);
-      if (!ent || !ent.valid) return;
-      let liveTgt = targetId > 0 ? reze.players.byId(targetId) : null;
-      if (!isEligibleTarget(boss, liveTgt)) {
-        liveTgt = nearestEligible(boss, ent.origin, Math.max(800, boss.arenaRadius * 2.2));
-      }
-      spawnBossLaserWave(boss, liveTgt); // toggles height => opposite rail
-      broadcastAbilityDhud("ENRAGED LASER COMBO!", { r: 255, g: 60, b: 40 }, 0.22, 1.2);
-      reze.sound.emitAt(bossEntPos(boss), snd.laser || SND_FALLBACK, 0.9, 1.0, 0, 120);
-    }, 650);
-    st.timers.add(tid);
-  }
-}
-
-// ============================================================================
-// Ability: vortex (gravity pull / shock push — counter-strafe)
-// ============================================================================
-
-function startVortex(boss, target, now) {
-  const st = getOrCreateState(boss);
-  const pos = bossEntPos(boss);
-  const mode = st.nextVortexMode;
-  st.nextVortexMode = mode === "pull" ? "push" : "pull";
-  const radius = boss.enraged ? 460 : 400;
-  const color = mode === "pull" ? { r: 175, g: 70, b: 255 } : { r: 60, g: 220, b: 255 };
-  boss.movementLocked = true;
-  setBossAnim(boss, boss.preset.seq.cast ?? boss.preset.seq.attack, 1.0);
-  st.activeCast = {
-    key: "vortex",
-    mode,
-    phase: "telegraph",
-    startedAt: now,
-    telegraphEnd: now + 0.65,
-    activeEnd: now + 0.65 + 1.2,
-    radius,
-    color,
-    pushFired: false,
-  };
-  broadcastAbilityDhud(
-    mode === "pull" ? "GRAVITY PULL — HOLD BACK!" : "SHOCK PUSH — BRACE!",
-    color,
-    0.22,
-    1.0
-  );
-  reze.sound.emitAt(pos, snd.cast || SND_FALLBACK, 1.0, 1.0, 0, 100);
-}
-
-function tickVortex(boss, st, cast, now) {
-  const pos = bossEntPos(boss);
-  const z = boss.floorZ + 8;
-
-  if (now < cast.telegraphEnd) {
-    holdMotor(boss);
-    drawTelegraphRing(pos, z, cast.radius, cast.color);
-    reze.fx.dlight({ x: pos.x, y: pos.y, z: z + 8 }, 28, cast.color, 3, 20);
-    return;
-  }
-
-  if (now >= cast.activeEnd) {
-    // Final completion tick
-    if (cast.mode === "pull") {
-      const dmg = boss.enraged ? 32 : 26;
-      for (const p of reze.players.alive()) {
-        if (!isEligibleTarget(boss, p)) continue;
-        const dx = p.origin.x - pos.x;
-        const dy = p.origin.y - pos.y;
-        const d2d = Math.hypot(dx, dy);
-        if (d2d > 155) continue;
-        const len = d2d || 1;
-        applyAbilityDamage(
-          boss,
-          p,
-          dmg,
-          { x: (dx / len) * 380, y: (dy / len) * 380, z: 240 },
-          cast.color
-        );
-      }
-      if (sprShockwave > 0) {
-        reze.fx.beamCylinder({ x: pos.x, y: pos.y, z }, 155, sprShockwave, {
-          lifeTenths: 10,
-          width: 14,
-          noise: 4,
-          color: cast.color,
-          brightness: 245,
-          speed: 12,
-        });
-      }
-      reze.fx.sparks({ x: pos.x, y: pos.y, z: z + 8 });
-      reze.sound.emitAt(pos, snd.impact || SND_FALLBACK, 0.9, 1.0, 0, 90);
-    }
-    boss.movementLocked = false;
-    st.activeCast = null;
-    releaseMotor(boss);
-    return;
-  }
-
-  // Active phase (1.2s)
-  holdMotor(boss);
-  const progress = (now - cast.telegraphEnd) / 1.2;
-  if (cast.mode === "pull") {
-    drawTelegraphRing(pos, z, cast.radius * (1 - clamp(progress, 0, 1) * 0.5), cast.color);
-    const power = boss.enraged ? 280 : 230;
-    for (const p of reze.players.alive()) {
-      if (!isEligibleTarget(boss, p)) continue;
-      const dx = pos.x - p.origin.x;
-      const dy = pos.y - p.origin.y;
-      const d2d = Math.hypot(dx, dy);
-      // Never pull players already at the boss center (< 84u) — they stay put
-      if (d2d < 84 || d2d > cast.radius) continue;
-      const len = d2d || 1;
-      p.applyKnockback({ x: (dx / len) * power, y: (dy / len) * power, z: 20 }, boss.entId, 600, 200);
-    }
-  } else if (!cast.pushFired) {
-    cast.pushFired = true;
-    if (sprShockwave > 0) {
-      reze.fx.beamCylinder({ x: pos.x, y: pos.y, z }, cast.radius * 0.6, sprShockwave, {
-        lifeTenths: 12,
-        width: 16,
-        noise: 6,
-        color: cast.color,
-        brightness: 250,
-        speed: 14,
-      });
-    }
-    reze.fx.dlight({ x: pos.x, y: pos.y, z: z + 8 }, 34, cast.color, 12, 22);
-    reze.sound.emitAt(pos, snd.zap || SND_FALLBACK, 1.0, 1.0, 0, 95);
-    const dmg = boss.enraged ? 20 : 16;
-    const power = boss.enraged ? 500 : 420;
-    for (const p of reze.players.alive()) {
-      if (!isEligibleTarget(boss, p)) continue;
-      const dx = p.origin.x - pos.x;
-      const dy = p.origin.y - pos.y;
-      const d2d = Math.hypot(dx, dy);
-      if (d2d > cast.radius) continue;
-      const len = d2d || 1;
-      applyAbilityDamage(
-        boss,
-        p,
-        dmg,
-        { x: (dx / len) * power, y: (dy / len) * power, z: 240 },
-        cast.color
-      );
-    }
-  }
-}
-
-// ============================================================================
-// Ability: plasma_orbs (pure-JS homing orbs — SIDESTEP)
-// ============================================================================
-
-function startPlasmaOrbs(boss, target, now) {
-  const st = getOrCreateState(boss);
-  const pos = bossEntPos(boss);
-  const count = boss.enraged ? 4 : 3;
-  const spread = count >= 4 ? [-27, -9, 9, 27] : [-20, 0, 20];
-
-  const aim = computeLeadAim(pos, target, boss, 0.35, 120);
-  const baseYawDeg = (Math.atan2(aim.dirY, aim.dirX) * 180) / Math.PI;
-
-  const color = { r: 255, g: 150, b: 60 };
-  for (let i = 0; i < count; i++) {
-    const yaw = ((baseYawDeg + spread[i]) * Math.PI) / 180;
-    const dirX = Math.cos(yaw);
-    const dirY = Math.sin(yaw);
-    st.orbs.push({
-      pos: { x: pos.x + dirX * 40, y: pos.y + dirY * 40, z: pos.z + 24 },
-      dirX,
-      dirY,
-      speed: boss.enraged ? 440 : 380,
-      bornAt: now,
-      expiresAt: now + ORB_LIFETIME_SEC,
-      color,
-    });
-  }
-
-  boss.movementLocked = true; // brief 0.3s spinup; orbs already spawned synchronously
-  st.activeCast = { key: "plasma_orbs", phase: "spinup", startedAt: now, poseEnd: now + 0.3 };
-  setBossAnim(boss, boss.preset.seq.cast ?? boss.preset.seq.attack, 1.2);
-  holdMotor(boss, target?.origin);
-  broadcastAbilityDhud("BOSS ORBS — SIDESTEP!", color, 0.22, 0.8);
-  reze.sound.emitAt(pos, snd.cast || SND_FALLBACK, 1.0, 1.0, 0, 105);
-}
-
-function tickOrbs(boss, st, now) {
-  if (!st.orbs.length) return;
-  const dt = ORB_TICK_DT;
-  const remaining = [];
-
-  for (const orb of st.orbs) {
-    if (now >= orb.expiresAt) {
-      reze.fx.sparks(orb.pos);
-      reze.fx.dlight(orb.pos, 14, orb.color, 3, 18);
-      continue;
-    }
-
-    // Mild homing toward nearest eligible alive human within range
-    const tgt = nearestEligible(boss, orb.pos, ORB_HOMING_RANGE);
-    if (tgt) {
-      const desired = Math.atan2(tgt.origin.y - orb.pos.y, tgt.origin.x - orb.pos.x);
-      const cur = Math.atan2(orb.dirY, orb.dirX);
-      const diffDeg = ((desired - cur) * 180) / Math.PI;
-      const wrapped = ((diffDeg + 540) % 360) - 180;
-      const maxTurn = ORB_HOMING_TURN_DEG_S * dt;
-      const nextYaw = cur + (clamp(wrapped, -maxTurn, maxTurn) * Math.PI) / 180;
-      orb.dirX = Math.cos(nextYaw);
-      orb.dirY = Math.sin(nextYaw);
-    }
-
-    // Horizontal step + slight z-follow toward the target's chest (z + 24)
-    const targetZ = tgt ? tgt.origin.z + 24 : orb.pos.z;
-    const zStep = clamp(targetZ - orb.pos.z, -orb.speed * dt, orb.speed * dt);
-    const nextPos = {
-      x: orb.pos.x + orb.dirX * orb.speed * dt,
-      y: orb.pos.y + orb.dirY * orb.speed * dt,
-      z: orb.pos.z + zStep * 0.6,
-    };
-
-    // Wall check: explode on solid geometry
-    const tr = reze.entities.traceLine(orb.pos, nextPos, boss.entId, true);
-    if (tr && !tr.allSolid && tr.fraction < 1.0) {
-      reze.fx.sparks(tr.endPos);
-      reze.fx.dlight(tr.endPos, 16, orb.color, 4, 20);
-      reze.sound.emitAt(tr.endPos, snd.orb || SND_FALLBACK, 0.7, 1.0, 0, 100);
-      continue;
-    }
-
-    // Player hit check
-    let hit = false;
-    for (const p of reze.players.alive()) {
-      if (!isEligibleTarget(boss, p)) continue;
-      if (reze.vec.distance(orb.pos, p.origin) <= ORB_HIT_RADIUS || reze.vec.distance(nextPos, p.origin) <= ORB_HIT_RADIUS) {
-        const dx = p.origin.x - orb.pos.x;
-        const dy = p.origin.y - orb.pos.y;
-        const len = Math.hypot(dx, dy) || 1;
-        applyAbilityDamage(
-          boss,
-          p,
-          boss.enraged ? 26 : 22,
-          { x: (dx / len) * 300, y: (dy / len) * 300, z: 200 },
-          orb.color
-        );
-        reze.fx.sparks(nextPos);
-        reze.fx.dlight(nextPos, 18, orb.color, 5, 20);
-        reze.sound.emitAt(nextPos, snd.hit || SND_FALLBACK, 0.8, 1.1, 0, 110);
-        hit = true;
-        break;
-      }
-    }
-    if (hit) continue;
-
-    // Trail render
-    reze.fx.beamPoints(orb.pos, nextPos, sprLaserbeam, 2, 10, orb.color, 230, 4, 20);
-    reze.fx.tempSprite(nextPos, sprGlow, 5, 235);
-    reze.fx.dlight(nextPos, 18, orb.color, 3, 20);
-
-    orb.pos = nextPos;
-    remaining.push(orb);
-  }
-
-  st.orbs = remaining;
-}
-
-// ============================================================================
-// Ability: charge (telegraphed bull-rush dash — SIDESTEP)
-// ============================================================================
-
-function computeChargeLane(boss, pos, dirX, dirY) {
-  let laneLen = Math.min(boss.arenaRadius * 1.65, boss.enraged ? 580 : 480);
-  const chest = { x: pos.x, y: pos.y, z: pos.z + 32 };
-  const trLane = reze.entities.traceLine(
-    chest,
-    { x: chest.x + dirX * laneLen, y: chest.y + dirY * laneLen, z: chest.z },
-    boss.entId,
-    true
-  );
-  if (trLane && !trLane.allSolid && trLane.fraction < 1.0) {
-    laneLen = Math.max(80, Math.floor(laneLen * trLane.fraction));
-  }
-  const bodyR = computeBossBodyRadius(boss);
-  const arenaLaneDist = raycastArenaWalls2D(pos, dirX, dirY, laneLen, extractArenaWalls(boss), bodyR);
-  if (arenaLaneDist < laneLen) {
-    laneLen = Math.max(80, Math.floor(arenaLaneDist));
-  }
-  return laneLen;
-}
-
-function startCharge(boss, target, now) {
-  const st = getOrCreateState(boss);
-  const pos = bossEntPos(boss);
-
-  const aim = computeLeadAim(pos, target, boss, 0.40, 130);
-  const laneLen = computeChargeLane(boss, pos, aim.dirX, aim.dirY);
-  const dashSpeed = boss.enraged ? Math.max(540, boss.moveSpeed * 2.9) : Math.max(460, boss.moveSpeed * 2.6);
-  const dashDur = clamp(laneLen / dashSpeed + 0.15, 0.60, 1.15);
-  const telegraphEnd = now + 0.65;
-
-  boss.movementLocked = true;
-  setBossAnim(boss, boss.preset.seq.attack ?? boss.preset.seq.run, 1.2);
-  st.activeCast = {
-    key: "charge",
-    phase: "telegraph",
-    startedAt: now,
-    trackUntil: now + 0.30,
-    telegraphEnd,
-    dashEnd: telegraphEnd + dashDur,
-    dirX: aim.dirX,
-    dirY: aim.dirY,
-    laneLen,
-    dashSpeed,
-    targetId: target ? target.id : 0,
-    dashYaw: (Math.atan2(aim.dirY, aim.dirX) * 180) / Math.PI,
-    trampledIds: new Set(),
-  };
-  broadcastAbilityDhud("BOSS CHARGE — SIDESTEP!", { r: 255, g: 40, b: 40 }, 0.22, 1.0);
-  reze.sound.emitAt(pos, snd.cast || SND_FALLBACK, 1.0, 1.0, 0, 95);
-}
-
-function tickCharge(boss, st, cast, now, dt) {
-  const z = boss.floorZ + 8;
-
-  if (now < cast.telegraphEnd) {
-    const pos = bossEntPos(boss);
-    if (now < (cast.trackUntil ?? 0) && cast.targetId > 0) {
-      const liveTgt = reze.players.byId(cast.targetId);
-      if (isEligibleTarget(boss, liveTgt)) {
-        const aim = computeLeadAim(pos, liveTgt, boss, 0.30, 110);
-        cast.dirX = aim.dirX;
-        cast.dirY = aim.dirY;
-        cast.laneLen = computeChargeLane(boss, pos, aim.dirX, aim.dirY);
-        cast.dashYaw = (Math.atan2(aim.dirY, aim.dirX) * 180) / Math.PI;
-        cast.dashEnd = cast.telegraphEnd + clamp(cast.laneLen / cast.dashSpeed + 0.15, 0.60, 1.15);
-      }
-    }
-    holdMotor(boss, { x: pos.x + cast.dirX * 100, y: pos.y + cast.dirY * 100, z: pos.z });
-    const perpX = -cast.dirY;
-    const perpY = cast.dirX;
-    const railColor = { r: 255, g: 40, b: 40 };
-    for (const side of [-44, 44]) {
-      const a = { x: pos.x + perpX * side, y: pos.y + perpY * side, z };
-      const b = {
-        x: pos.x + cast.dirX * cast.laneLen + perpX * side,
-        y: pos.y + cast.dirY * cast.laneLen + perpY * side,
-        z,
-      };
-      reze.fx.beamPoints(a, b, sprLaserbeam, 4, 6, railColor, 240, 0, 0);
-    }
-    return;
-  }
-
-  if (now >= cast.dashEnd) {
-    boss.movementLocked = false;
-    st.activeCast = null;
-    releaseMotor(boss);
-    setBossAnim(boss, boss.preset.seq.idle, 1.0);
-    return;
-  }
-
-  // Dash phase: movement is owned by the native boss motor (Layer 1) — never
-  // mutate ent.origin directly here.
-  const ent = reze.entities.byId(boss.entId);
-  if (!ent || !ent.valid) {
-    boss.movementLocked = false;
-    st.activeCast = null;
-    releaseMotor(boss);
-    return;
-  }
-
-  reze.bossMotor?.setCommand(boss.entId, {
-    mode: "dash",
-    dashDir: { x: cast.dirX, y: cast.dirY, z: 0 },
-    desiredSpeed: cast.dashSpeed,
-    leashCenter: boss.origin,
-    leashRadius: boss.arenaRadius,
-    animLocked: true,
-  });
-  if (typeof ent.setAnim === "function") {
-    ent.setAnim(boss.preset.seq.run, 2.0, false);
-    boss.lastSeq = -1;
-  }
-
-  // Wall hit => abort the charge early into a flinch + impact FX
-  const ms = reze.bossMotor?.getState(boss.entId);
-  if (ms && ms.wallHit) {
-    boss.movementLocked = false;
-    st.activeCast = null;
-    releaseMotor(boss);
-    setBossAnim(boss, boss.preset.seq.flinch ?? boss.preset.seq.idle, 1.0);
-    reze.fx.sparks(ent.origin);
-    reze.fx.dlight(ent.origin, 30, { r: 255, g: 60, b: 40 }, 10, 24);
-    reze.sound.emitAt(ent.origin, snd.impact || SND_FALLBACK, 1.0, 1.0, 0, 95);
-    return;
-  }
-
-  reze.fx.dlight(ent.origin, 18, { r: 255, g: 60, b: 40 }, 3, 18);
-  reze.fx.sparks({ x: ent.origin.x, y: ent.origin.y, z: z + 8 });
-
-  // Trample: hit each eligible alive human within trampleRadius once per charge
-  const dmg = boss.enraged ? 44 : 36;
-  const trampleRadius = Math.max(76, computeBossBodyRadius(boss) + 38);
-  const perpX = -cast.dirY;
-  const perpY = cast.dirX;
-  for (const p of reze.players.alive()) {
-    if (!isEligibleTarget(boss, p)) continue;
-    if (cast.trampledIds.has(p.id)) continue;
-    const dx = p.origin.x - ent.origin.x;
-    const dy = p.origin.y - ent.origin.y;
-    if (Math.hypot(dx, dy) > trampleRadius) continue;
-    if (Math.abs(p.origin.z - ent.origin.z) > 84) continue;
-    cast.trampledIds.add(p.id);
-    const side = dx * perpX + dy * perpY >= 0 ? 1 : -1;
-    applyAbilityDamage(
-      boss,
-      p,
-      dmg,
-      { x: perpX * side * 460, y: perpY * side * 460, z: 280 },
-      { r: 255, g: 40, b: 40 }
-    );
-  }
-}
-
-// ============================================================================
 // Active-Cast Dispatch & Laser Pruning
 // ============================================================================
 
 function tickActiveCast(boss, st, target, now, dt) {
   const cast = st.activeCast;
   if (!cast) return;
-  if (cast.key === "slam") tickSlam(boss, st, cast, now);
-  else if (cast.key === "vortex") tickVortex(boss, st, cast, now);
-  else if (cast.key === "charge") tickCharge(boss, st, cast, now, dt);
+  if (cast.key === "slam") tickSlam(boss, st, cast, now, abilityRuntime);
+  else if (cast.key === "vortex") tickVortex(boss, st, cast, now, abilityRuntime);
+  else if (cast.key === "charge") tickCharge(boss, st, cast, now, dt, abilityRuntime);
   else if (cast.key === "laser_sweep" || cast.key === "plasma_orbs") {
     if (now >= (cast.poseEnd ?? now)) {
       boss.movementLocked = false;
@@ -1050,19 +500,19 @@ export function triggerBossAbility(boss, abilityKey, target = null) {
 
   switch (abilityKey) {
     case "slam":
-      startSlam(boss, target, now);
+      startSlam(boss, target, now, abilityRuntime);
       break;
     case "laser_sweep":
-      startLaserSweep(boss, target, now);
+      startLaserSweep(boss, target, now, abilityRuntime);
       break;
     case "vortex":
-      startVortex(boss, target, now);
+      startVortex(boss, target, now, abilityRuntime);
       break;
     case "plasma_orbs":
-      startPlasmaOrbs(boss, target, now);
+      startPlasmaOrbs(boss, target, now, abilityRuntime);
       break;
     case "charge":
-      startCharge(boss, target, now);
+      startCharge(boss, target, now, abilityRuntime);
       break;
     default:
       return false;
@@ -1084,7 +534,7 @@ export function tickBossAbilities(boss, target, now, opts = null) {
   const allowNewCast = !opts || opts.allowNewCast !== false;
 
   pruneExpiredLasers(st);
-  tickOrbs(boss, st, now);
+  tickOrbs(boss, st, now, abilityRuntime);
   if (st.activeCast) tickActiveCast(boss, st, target, now, dt);
 
   if (

@@ -13,6 +13,14 @@ import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as profiles from "./profiles.js";
+import { registerEconomyListeners } from "./economy/listeners.js";
+import {
+  CREDIT_REASON_LABELS,
+  calcLevelFromXp as calculateLevelFromXp,
+  cumulativeXpForLevel as cumulativeXpForTarget,
+  isValidPersistAuthId,
+  resolveSlotId,
+} from "./economy/model.js";
 
 let storageNs = "reze_economy"; // economy.vault_name (AMXX reze_economy.sma:160)
 
@@ -36,21 +44,6 @@ let rewardSurvive = 10;
 let rewardTrigger = 5;
 let rewardBossKill = 25;
 
-// AMXX GetCreditReasonLabel mapping (reze_economy.sma:724-742)
-const CREDIT_REASON_LABELS = {
-  damage: "Damage",
-  infect: "Infection",
-  kill: "Kill",
-  assist: "Assist",
-  escape: "Escape",
-  trigger: "Trigger",
-  survive: "Survival",
-  purchase: "Purchase",
-  admin: "Admin",
-  boss_kill: "Kill",
-  api: "Bonus",
-};
-
 // XP & Level config
 let xpDamageThreshold = 250;
 let xpDamage = 5;
@@ -66,51 +59,16 @@ let levelXpStep = 100;
 // Per-player runtime records: playerId -> { credits, xp, level, loaded, dirty, isBot, authId, dmgPool, xpDmgPool, lastTriggerReward }
 const records = new Map();
 
-function stripQuotes(s) {
-  const t = (s || "").trim();
-  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
-    return t.slice(1, -1).trim();
-  }
-  return t;
-}
-
-function isValidPersistAuthId(authId) {
-  if (!authId) return false;
-  const upper = authId.toUpperCase();
-  if (
-    upper === "STEAM_ID_PENDING" ||
-    upper === "STEAM_ID_LAN" ||
-    upper === "VALVE_ID_PENDING" ||
-    upper === "BOT" ||
-    upper === "HLTV"
-  ) {
-    return false;
-  }
-  return true;
-}
-
 /**
  * Cumulative XP required to reach `targetLevel` (1-indexed).
  * Level 1 = 0, Level 2 = 100, Level 3 = 300, Level 4 = 600, ...
  */
 function cumulativeXpForLevel(targetLevel) {
-  if (targetLevel <= 1) return 0;
-  let total = 0;
-  for (let lvl = 1; lvl < targetLevel; lvl++) {
-    total += baseLevelXp + (lvl - 1) * levelXpStep;
-  }
-  return total;
+  return cumulativeXpForTarget(targetLevel, baseLevelXp, levelXpStep);
 }
 
 function calcLevelFromXp(xp) {
-  const clampedXp = Math.max(0, Math.floor(xp));
-  let level = 1;
-  let needed = baseLevelXp;
-  while (clampedXp >= needed && level < 1000) {
-    level += 1;
-    needed += baseLevelXp + (level - 1) * levelXpStep;
-  }
-  return level;
+  return calculateLevelFromXp(xp, baseLevelXp, levelXpStep);
 }
 
 function loadEconomyConfig() {
@@ -155,17 +113,6 @@ function loadEconomyConfig() {
 
 function isValidSlotId(id) {
   return Number.isInteger(id) && id >= 1 && id <= reze.server.maxPlayers;
-}
-
-function resolveSlotId(primary, fallback = 0) {
-  const pick = (v) => {
-    if (typeof v === "number") return Number.isInteger(v) ? v : 0;
-    if (v && typeof v === "object" && typeof v.id === "number") {
-      return Number.isInteger(v.id) ? v.id : 0;
-    }
-    return 0;
-  };
-  return pick(primary) || pick(fallback) || 0;
 }
 
 function ensureRecord(id) {
@@ -503,17 +450,6 @@ export function setLevel(id, targetLevel, reason = "admin") {
   return { ok: true, level: rec.level, xp: rec.xp };
 }
 
-function showBalanceChat(player) {
-  if (!player || !player.connected) return;
-  const cr = getCredits(player.id);
-  const lvl = getLevel(player.id);
-  const xp = getXp(player.id);
-  const nextXp = getNextLevelXp(player.id);
-  player.chat(
-    `^4[ReZE]^1 ^3${currencyName}^1: ^4${cr}^1  |  ^3Level ${lvl}^1  |  XP: ^4${xp}/${nextXp}^1`
-  );
-}
-
 export function initEconomy() {
   if (initialized) return;
   initialized = true;
@@ -529,179 +465,42 @@ export function initEconomy() {
     ensureRecord(p.id);
   }
 
-  cfg.onReload(() => {
-    loadEconomyConfig();
-  });
-
-  reze.on("player_putinserver", (player) => {
-    records.delete(player.id);
-    ensureRecord(player.id);
-  });
-
-  reze.on("player_disconnect", (ev) => {
-    savePlayer(ev.playerId);
-    records.delete(ev.playerId);
-  });
-
-  reze.on("before_reload", () => {
-    saveAllPlayers();
-  });
-
-  reze.on("map_end", () => {
-    saveAllPlayers();
-  });
-
-  core.on("round_start", () => {
-    for (const rec of records.values()) {
-      rec.dmgPool = 0;
-      rec.xpDmgPool = 0;
-      rec.lastTriggerReward = 0; // AMXX resets trigger throttle per round (reze_economy.sma:413)
-    }
-  });
-
-  // Damage milestone rewards (Credits + XP)
-  core.on("damage_dealt", (ev) => {
-    const attackerId = resolveSlotId(ev.attackerId, ev.attacker);
-    const damage = Number(ev.damage || 0);
-    if (!isValidSlotId(attackerId) || damage <= 0) return;
-    const rec = ensureRecord(attackerId);
-    if (!rec) return;
-
-    if (damageThreshold > 0 && rewardDamage > 0) {
-      rec.dmgPool += damage;
-      const steps = Math.floor(rec.dmgPool / damageThreshold);
-      if (steps > 0) {
-        rec.dmgPool -= steps * damageThreshold;
-        addCredits(attackerId, steps * rewardDamage, "damage", false);
-      }
-    }
-
-    if (xpDamageThreshold > 0 && xpDamage > 0) {
-      rec.xpDmgPool += damage;
-      const xpSteps = Math.floor(rec.xpDmgPool / xpDamageThreshold);
-      if (xpSteps > 0) {
-        rec.xpDmgPool -= xpSteps * xpDamageThreshold;
-        addXp(attackerId, xpSteps * xpDamage, "damage");
-      }
-    }
-  });
-
-  // Assist rewards — AMXX grants CREDITS ONLY, no XP (reze_economy.sma:500-507)
-  core.on("assist", (ev) => {
-    const assisterId = resolveSlotId(ev.assisterId, ev.assister);
-    if (!isValidSlotId(assisterId)) return;
-    if (rewardAssist > 0) addCredits(assisterId, rewardAssist, "assist", true);
-  });
-
-  // Infection rewards — only CLAW & GRENADE infections pay (reze_economy.sma:459)
-  core.on("infect_post", (ev) => {
-    const reason = ev.reason ?? 0;
-    if (reason !== core.InfectReason.CLAW && reason !== core.InfectReason.GRENADE) return;
-    const attackerId = resolveSlotId(ev.attackerId, ev.attacker);
-    const victimId = resolveSlotId(ev.victimId, ev.victim);
-    if (!isValidSlotId(attackerId) || attackerId === victimId) return;
-    if (rewardInfect > 0) addCredits(attackerId, rewardInfect, "infect", true);
-    if (xpInfect > 0) addXp(attackerId, xpInfect, "infect");
-  });
-
-  // Kill rewards — AMXX requires ACTIVE state + different teams (reze_economy.sma:475-488)
-  core.on("player_killed_post", (ev) => {
-    if (core.getState() !== core.State.ACTIVE) return;
-    const attackerId = resolveSlotId(ev.attackerId, ev.attacker);
-    const victimId = resolveSlotId(ev.victimId, ev.victim);
-    if (!isValidSlotId(attackerId) || attackerId === victimId) return;
-    const attTeam = core.getTeam(attackerId);
-    const vicTeam = core.getTeam(victimId);
-    if (attTeam === core.Team.NONE || attTeam === vicTeam) return;
-    if (rewardKill > 0) addCredits(attackerId, rewardKill, "kill", true);
-    if (xpKill > 0) addXp(attackerId, xpKill, "kill");
-  });
-
-  // Trigger activation rewards — AMXX: ent > 0, activator alive, 2.0s throttle,
-  // flat rewardTrigger STACKED with any rule reward (reze_economy.sma:510-533 + reze_director.sma:1002)
-  core.on("trigger_activated", (ev) => {
-    if (rewardTrigger <= 0 && xpTrigger <= 0) return;
-    if (!(ev.entityId > 0)) return;
-    const activatorId = resolveSlotId(ev.activatorId, ev.activator);
-    if (!isValidSlotId(activatorId)) return;
-    const ap = reze.players.byId(activatorId);
-    if (!ap || !ap.connected || !ap.alive) return;
-    const rec = ensureRecord(activatorId);
-    if (!rec) return;
-    const now = reze.server.gameTime;
-    if (now - rec.lastTriggerReward < 2.0) return;
-    rec.lastTriggerReward = now;
-
-    const ruleReward = Number(ev.reward || 0);
-    const cr = rewardTrigger + ruleReward;
-    if (cr > 0) addCredits(activatorId, cr, "trigger", true);
-    if (xpTrigger > 0) addXp(activatorId, xpTrigger, "trigger");
-  });
-
-  // Boss kill rewards
-  core.on("boss_killed", (ev) => {
-    const killerId = resolveSlotId(ev.killerId, ev.killer);
-    if (isValidSlotId(killerId)) {
-      if (rewardBossKill > 0) addCredits(killerId, rewardBossKill, "boss_kill", true);
-      if (xpBossKill > 0) addXp(killerId, xpBossKill, "boss_kill");
-    }
-  });
-
-  // Round end survival / escape rewards + save
-  // AMXX: escape pays only on HUMANS_ESCAPED, survive only on HUMANS_SURVIVED (reze_economy.sma:553-568)
-  core.on("round_end", (ev) => {
-    const reason = ev.reason;
-    const isEscape = reason === core.WinReason.HUMANS_ESCAPED || reason === "humans_escaped";
-    const isSurvive = reason === core.WinReason.HUMANS_SURVIVED || reason === "humans_survived";
-
-    if (isEscape || isSurvive) {
-      for (const p of reze.players.alive()) {
-        if (!core.isHuman(p.id)) continue;
-        if (isEscape) {
-          if (rewardEscape > 0) addCredits(p.id, rewardEscape, "escape", true);
-          if (xpEscape > 0) addXp(p.id, xpEscape, "escape");
-        } else {
-          if (rewardSurvive > 0) addCredits(p.id, rewardSurvive, "survive", true);
-          if (xpSurvive > 0) addXp(p.id, xpSurvive, "survive");
-        }
-      }
-    }
-
-    saveAllPlayers();
-  });
-
-  // Chat & console commands
-  reze.on("client_command", (ev) => {
-    const cmd = (ev.command || "").toLowerCase();
-    if (cmd === "reze_credits") {
-      showBalanceChat(ev.player);
-      ev.cancel();
-      return;
-    }
-
-    if (cmd === "say" || cmd === "say_team") {
-      const text = stripQuotes(ev.args || "").toLowerCase();
-      if (
-        text === "/credits" ||
-        text === "!credits" ||
-        text === "/ammo" ||
-        text === "!ammo" ||
-        text === "/ap" ||
-        text === "!ap" ||
-        text === "/xp" ||
-        text === "!xp" ||
-        text === "/level" ||
-        text === "!level" ||
-        text === "/lvl" ||
-        text === "!lvl" ||
-        text === "/money" ||
-        text === "!money" ||
-        text === "/bal" ||
-        text === "!bal"
-      ) {
-        showBalanceChat(ev.player);
-        ev.cancel();
-      }
-    }
+  registerEconomyListeners({
+    reze,
+    cfg,
+    core,
+    records,
+    getConfig: () => ({
+      currencyName,
+      damageThreshold,
+      rewardDamage,
+      rewardInfect,
+      rewardKill,
+      rewardAssist,
+      rewardEscape,
+      rewardSurvive,
+      rewardTrigger,
+      rewardBossKill,
+      xpDamageThreshold,
+      xpDamage,
+      xpInfect,
+      xpKill,
+      xpEscape,
+      xpSurvive,
+      xpTrigger,
+      xpBossKill,
+    }),
+    loadEconomyConfig,
+    ensureRecord,
+    isValidSlotId,
+    resolveSlotId,
+    savePlayer,
+    saveAllPlayers,
+    addCredits,
+    addXp,
+    getCredits,
+    getLevel,
+    getXp,
+    getNextLevelXp,
   });
 }

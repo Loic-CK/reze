@@ -1,0 +1,51 @@
+import { SND_ALERT } from "./common.js";
+
+export function createLaserContext(dependencies) {
+  const { reze, cfg, core, mapprofile, director, econ, hud, admin, zoneEditor } = dependencies;
+
+  return {
+    reze,
+    cfg,
+    core,
+    mapprofile,
+    director,
+    econ,
+    hud,
+    admin,
+    zoneEditor,
+    state: {
+      initialized: false,
+      sprLaser: 0,
+      sprPlasmaHalo: 0,
+      sprLightning: 0,
+      sprEndcapGlow: 0,
+      sprShockwave: 0,
+      sndTelegraph: SND_ALERT,
+      sndAlert: SND_ALERT,
+      sndSpark: SND_ALERT,
+      gauntletActive: false,
+      intensity: "normal",
+      gauntletLabel: "",
+      startedAt: 0,
+      endsAt: 0,
+      durationSec: 0,
+      telegraphSec: 0.75,
+      wavesSpawned: 0,
+      wavesCompleted: 0,
+      waveCounter: 0,
+      lastWaveIdx: -1,
+      arena: null,
+      playerStats: new Map(),
+      waveHitBy: new Map(),
+      laserWave: new Map(),
+      activeTimers: new Set(),
+      mapZones: [],
+      firedZoneIds: new Set(),
+      zoneTriggerBoxes: new Map(),
+      pendingTriggerTimers: new Set(),
+      unfiredProxCount: 0,
+      hasBspZones: false,
+    },
+    modules: Object.create(null),
+  };
+}

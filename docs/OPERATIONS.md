@@ -74,6 +74,8 @@ Apple Silicon and ARM emulation are rejected because the Steam/ReHLDS i386 files
 module does not reliably initialize there. Select a native Linux x86_64 Docker context.
 `doctor` still verifies that the development backend can compile and execute a tiny i386
 ELF; this does not override the Steam runtime requirement.
+See [Apple Silicon container notes](APPLE_SILICON.md) for the verified Rosetta/QEMU
+boundary and the experimental full-system x86_64 VM option.
 
 `server` first refuses to mutate state while the named server container is running, then
 provisions/installs ReHLDS + ReGameDLL + AMXX, builds/deploys ReZE and launches a detached

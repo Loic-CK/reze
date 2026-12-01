@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 
-const source = fs.readFileSync(new URL("../native/scripts/addons/bots.js", import.meta.url), "utf8");
+const entryUrl = new URL("../native/scripts/addons/bots.js", import.meta.url);
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const vec = {
   distance, add: (a, b) => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }),
@@ -81,15 +81,46 @@ async function fixture() {
     "./materia.js": { getPlayerMateria: () => held, getActiveMateriaInstances: () => [],
       castPlayerMateria: (id) => { casts.push(id); return { ok: true }; } },
   };
+  const mockUrls = new Map(
+    Object.entries(imports).map(([specifier, mock]) => [
+      new URL(specifier, entryUrl).href,
+      mock,
+    ])
+  );
   const math = Object.create(Math); math.random = () => 0.5;
   const context = vm.createContext({ Math: math, console });
-  const module = new vm.SourceTextModule(source, { context });
-  await module.link((specifier) => {
-    const mock = imports[specifier];
-    assert.ok(mock, `unexpected import ${specifier}`);
-    return new vm.SyntheticModule(Object.keys(mock), function () {
+  const modules = new Map();
+  const mocks = new Map();
+  const synthetic = (url, mock) => {
+    if (mocks.has(url)) return mocks.get(url);
+    const module = new vm.SyntheticModule(Object.keys(mock), function () {
       for (const [name, value] of Object.entries(mock)) this.setExport(name, value);
-    }, { context });
+    }, { context, identifier: url });
+    mocks.set(url, module);
+    return module;
+  };
+  const sourceModule = (url) => {
+    const key = url.href;
+    if (modules.has(key)) return modules.get(key);
+    const module = new vm.SourceTextModule(fs.readFileSync(url, "utf8"), {
+      context,
+      identifier: key,
+    });
+    modules.set(key, module);
+    return module;
+  };
+  const module = sourceModule(entryUrl);
+  await module.link((specifier, referencingModule) => {
+    const url = specifier === "reze"
+      ? specifier
+      : new URL(specifier, referencingModule.identifier);
+    const mock = specifier === "reze"
+      ? imports.reze
+      : mockUrls.get(url.href);
+    if (mock) return synthetic(String(url), mock);
+    assert.ok(specifier.startsWith(".") && String(url.pathname).includes("/addons/bots/"),
+      `unexpected import ${specifier}`);
+    return sourceModule(url);
   });
   await module.evaluate();
   module.namespace.initBots();

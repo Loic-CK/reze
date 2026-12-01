@@ -31,6 +31,37 @@ import fastdl  # noqa: E402
 
 VALID_TOKEN = "a1b2c3d4e5f6a7b8c9d0e1f2"  # 24 lowercase hex chars
 EXPIRED_TOKEN = "b1b2c3d4e5f6a7b8c9d0e1f2"
+RPG_WEB_DIR = os.path.join(REPO_ROOT, "scripts", "web")
+RPG_ASSET_DIR = os.path.join(RPG_WEB_DIR, "rpg")
+RPG_CSS_ASSETS = ("chrome.css", "skill-tree.css", "panels.css", "responsive.css")
+RPG_JS_ASSETS = (
+    "core.js",
+    "state-api.js",
+    "tree-emblems.js",
+    "tree-paths.js",
+    "profile.js",
+    "tree-render.js",
+    "tree-interaction.js",
+    "tree-inspector.js",
+    "features.js",
+    "settings.js",
+)
+RPG_ASSETS = RPG_CSS_ASSETS + RPG_JS_ASSETS
+RPG_CSS_PATHS = [os.path.join(RPG_WEB_DIR, "rpg_tree.css")] + [
+    os.path.join(RPG_ASSET_DIR, name) for name in RPG_CSS_ASSETS
+]
+RPG_JS_PATHS = [os.path.join(RPG_WEB_DIR, "rpg_tree.js")] + [
+    os.path.join(RPG_ASSET_DIR, name) for name in RPG_JS_ASSETS
+]
+
+
+def read_rpg_sources(paths):
+    sources = []
+    for path in paths:
+        with open(path, "r", encoding="utf-8") as fh:
+            sources.append(fh.read())
+    return "\n".join(sources)
+
 
 SENSITIVE_SNAPSHOT = {
     "playerId": "test-player",
@@ -203,16 +234,28 @@ class FastDLWebUITest(unittest.TestCase):
             self.assertEqual(headers.get("Cache-Control"), "no-store")
             self.assertIn(b"<svg", data)
             self.assertIn(b'viewBox="0 0 1000 1000"', data)
-            # PoE markers: sector labels + node kinds + tabs.
-            for marker in (b"FIREPOWER", b"VANGUARD", b"JUGGERNAUT", b"PLAGUE",
-                           b"keystone", b"Human Tree", b"Zombie Tree",
+            # HTML owns the tabs; authored RPG modules own sector/node metadata.
+            for marker in (b"Human Tree", b"Zombie Tree", b"keystone",
                            b"Feats", b"Leaderboard", b"Account"):
                 self.assertIn(marker, data, marker)
-            # Zero external dependencies.
+            # No third-party dependencies; all local assets are explicit and served.
             self.assertNotIn(b"http://", data.replace(b"http://www.w3.org/2000/svg", b""))
             self.assertNotIn(b"https://", data)
-            self.assertNotIn(b"<script src", data)
-            self.assertNotIn(b"<link ", data)
+        self.assertEqual(set(fastdl.RPG_WEB_ASSETS), set(RPG_ASSETS))
+        authored = []
+        for name in RPG_ASSETS:
+            status, headers, data = self.request("GET", f"/rpg/assets/{name}")
+            self.assertEqual(status, 200, name)
+            self.assertIn(
+                "application/javascript" if name.endswith(".js") else "text/css",
+                headers.get("Content-Type", ""),
+            )
+            with open(os.path.join(RPG_ASSET_DIR, name), "rb") as fh:
+                self.assertEqual(data, fh.read(), name)
+            authored.append(data)
+        authored_data = b"\n".join(authored)
+        for marker in (b"FIREPOWER", b"VANGUARD", b"JUGGERNAUT", b"PLAGUE"):
+            self.assertIn(marker, authored_data, marker)
 
     def test_state_requires_valid_session(self):
         # Missing token.
@@ -341,6 +384,8 @@ class FastDLWebUITest(unittest.TestCase):
         self.assertNotIn("/* __INLINE_CSS__ */", html)
         self.assertNotIn("/* __INLINE_JS__ */", html)
 
+        js_src = read_rpg_sources(RPG_JS_PATHS)
+        all_ui_src = html + "\n" + js_src
         # Every stat key configured in configs/reze/rpg.json should have metadata in STAT_META
         with open(os.path.join(REPO_ROOT, "configs", "reze", "rpg.json"), "r", encoding="utf-8") as fh:
             rpg_cfg = json.load(fh)
@@ -350,7 +395,7 @@ class FastDLWebUITest(unittest.TestCase):
                 stat_keys.update(node.get("stats", {}).keys())
         self.assertGreater(len(stat_keys), 0)
         for skey in sorted(stat_keys):
-            self.assertIn(skey, html, f"missing stat key {skey!r} in rpg_tree UI")
+            self.assertIn(skey, all_ui_src, f"missing stat key {skey!r} in rpg_tree UI")
 
         # UI/UX features & snapshot wiring fixes present
         for marker in (
@@ -365,16 +410,14 @@ class FastDLWebUITest(unittest.TestCase):
             "canvas-legend",
             "lbl-toggle",
         ):
-            self.assertIn(marker, html, marker)
+            self.assertIn(marker, all_ui_src, marker)
 
         # Strict XSS-safe DOM builders (zero innerHTML) & valid JS syntax
-        js_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.js")
-        with open(js_path, "r", encoding="utf-8") as fh:
-            js_src = fh.read()
         self.assertNotIn(".innerHTML", js_src)
         self.assertNotIn("innerHTML", js_src)
-        chk = subprocess.run(["node", "--check", js_path], capture_output=True, text=True)
-        self.assertEqual(chk.returncode, 0, chk.stderr)
+        for js_path in RPG_JS_PATHS:
+            chk = subprocess.run(["node", "--check", js_path], capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 0, f"{js_path}: {chk.stderr}")
 
     def test_rpg_page_cef1_crash_safety(self):
         # CEF1 (the Chromium build embedded in the CS 1.6 client) hard-crashes
@@ -386,18 +429,16 @@ class FastDLWebUITest(unittest.TestCase):
         self.assertEqual(status, 200)
         html = raw.decode("utf-8")
 
-        css_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.css")
-        js_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.js")
-        with open(css_path, "r", encoding="utf-8") as fh:
-            css_src = fh.read()
-        with open(js_path, "r", encoding="utf-8") as fh:
-            js_src = fh.read()
-        # The served page inlines both assets verbatim.
-        self.assertIn(css_src, html)
-        self.assertIn(js_src, html)
+        css_src = read_rpg_sources(RPG_CSS_PATHS)
+        js_src = read_rpg_sources(RPG_JS_PATHS)
+        # The legacy entry points remain inlined; component assets are served above.
+        with open(RPG_CSS_PATHS[0], "r", encoding="utf-8") as fh:
+            self.assertIn(fh.read(), html)
+        with open(RPG_JS_PATHS[0], "r", encoding="utf-8") as fh:
+            self.assertIn(fh.read(), html)
 
         # --- Zero SVG filter crash triggers in the served HTML and JS ---
-        for src, name in ((html, "served html"), (js_src, "rpg_tree.js")):
+        for src, name in ((html, "served html"), (js_src, "RPG scripts")):
             self.assertNotIn("<filter", src, name)
             self.assertNotIn('svgEl("filter"', src, name)
             self.assertNotIn("svgEl('filter'", src, name)
@@ -420,7 +461,7 @@ class FastDLWebUITest(unittest.TestCase):
             r"(?:^|[;{]\s*)(?:-webkit-)?(?:backdrop-)?filter\s*:",
             re.MULTILINE | re.IGNORECASE)
         filter_trans_re = re.compile(r"transition\s*:[^;]*\bfilter\b", re.IGNORECASE)
-        for src, name in ((css_src, "rpg_tree.css"), (html_css, "served <style>")):
+        for src, name in ((css_src, "RPG styles"), (html_css, "served <style>")):
             m = filter_decl_re.search(src)
             self.assertIsNone(m, f"CSS filter/backdrop-filter declaration in {name}: "
                                  f"{m.group(0).strip()!r}" if m else name)
@@ -439,11 +480,11 @@ class FastDLWebUITest(unittest.TestCase):
         #     translucent <circle> fills and the CSS .canvas-stage paints the
         #     backdrop, so CEF1 never evaluates an SVG gradient shader and no
         #     per-tree <defs> ID collisions are possible at all. ---
-        for src, name in ((js_src, "rpg_tree.js"), (html, "served html")):
+        for src, name in ((js_src, "RPG scripts"), (html, "served html")):
             self.assertNotIn("radialGradient", src, name)
             self.assertNotIn("linearGradient", src, name)
             self.assertNotIn("url(#", src, name)
-        self.assertNotIn("<defs", js_src, "rpg_tree.js must not emit a <defs> block")
+        self.assertNotIn("<defs", js_src, "RPG scripts must not emit a <defs> block")
         self.assertNotIn("makeGlow(", js_src)
 
     def test_rpg_page_multipath_and_drag_perf(self):
@@ -452,14 +493,12 @@ class FastDLWebUITest(unittest.TestCase):
         status, _headers, raw = self.request("GET", "/rpg?t=test")
         self.assertEqual(status, 200)
         html = raw.decode("utf-8")
-        js_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.js")
-        css_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.css")
-        with open(js_path, "r", encoding="utf-8") as fh:
-            js_src = fh.read()
-        with open(css_path, "r", encoding="utf-8") as fh:
-            css_src = fh.read()
-        self.assertIn(js_src, html)
-        self.assertIn(css_src, html)
+        js_src = read_rpg_sources(RPG_JS_PATHS)
+        css_src = read_rpg_sources(RPG_CSS_PATHS)
+        with open(RPG_JS_PATHS[0], "r", encoding="utf-8") as fh:
+            self.assertIn(fh.read(), html)
+        with open(RPG_CSS_PATHS[0], "r", encoding="utf-8") as fh:
+            self.assertIn(fh.read(), html)
 
         # --- 1. All-minimum-paths BFS helper + its UI wiring ---
         self.assertIn("function bfsAllMinPaths(key, targetId)", js_src)
@@ -508,8 +547,9 @@ class FastDLWebUITest(unittest.TestCase):
         self.assertIsNone(re.search(r"\bconst\s", js_src), "const keyword in rpg_tree.js")
         self.assertNotIn("`", js_src, "template literal in rpg_tree.js")
         self.assertNotIn("innerHTML", js_src)
-        chk = subprocess.run(["node", "--check", js_path], capture_output=True, text=True)
-        self.assertEqual(chk.returncode, 0, chk.stderr)
+        for js_path in RPG_JS_PATHS:
+            chk = subprocess.run(["node", "--check", js_path], capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 0, f"{js_path}: {chk.stderr}")
 
         # --- 5. Functional check of bfsAllMinPaths on a diamond graph ---
         # a(allocated) -> b -> d and a -> c -> d are both 2-hop minimum routes;
@@ -554,10 +594,14 @@ console.log(JSON.stringify({
 }));
 '''
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as fh:
+            fh.write(js_src)
+            combined_js_path = fh.name
+        self.addCleanup(os.unlink, combined_js_path)
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as fh:
             fh.write(harness)
             harness_path = fh.name
         self.addCleanup(os.unlink, harness_path)
-        run = subprocess.run(["node", harness_path, js_path], capture_output=True, text=True)
+        run = subprocess.run(["node", harness_path, combined_js_path], capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stderr)
         out = json.loads(run.stdout)
         # Both 2-hop routes are collected, with every edge/node on either route.
@@ -579,13 +623,13 @@ console.log(JSON.stringify({
         status, _headers, raw = self.request("GET", "/rpg?t=test")
         self.assertEqual(status, 200)
         html = raw.decode("utf-8")
+        js_src = read_rpg_sources(RPG_JS_PATHS)
+        css_src = read_rpg_sources(RPG_CSS_PATHS)
         for marker in ("drawEmblem", "socket-well", "edge-groove", "altar-band", "bevel-hi"):
-            self.assertIn(marker, html, marker)
+            self.assertIn(marker, html + "\n" + js_src + "\n" + css_src, marker)
         # The theme must stay CEF1/ES5 safe: no gradients, defs or filters.
-        js_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.js")
-        with open(js_path, "r", encoding="utf-8") as fh:
-            js_src = fh.read()
-        self.assertIn(js_src, html)
+        with open(RPG_JS_PATHS[0], "r", encoding="utf-8") as fh:
+            self.assertIn(fh.read(), html)
         for banned in ("<defs", "radialGradient", "linearGradient", "url(#", "makeGlow("):
             self.assertNotIn(banned, js_src)
 
@@ -598,14 +642,12 @@ console.log(JSON.stringify({
         status, _headers, raw = self.request("GET", "/rpg?t=test")
         self.assertEqual(status, 200)
         html = raw.decode("utf-8")
-        js_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.js")
-        css_path = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.css")
-        with open(js_path, "r", encoding="utf-8") as fh:
-            js_src = fh.read()
-        with open(css_path, "r", encoding="utf-8") as fh:
-            css_src = fh.read()
-        self.assertIn(js_src, html)
-        self.assertIn(css_src, html)
+        js_src = read_rpg_sources(RPG_JS_PATHS)
+        css_src = read_rpg_sources(RPG_CSS_PATHS)
+        with open(RPG_JS_PATHS[0], "r", encoding="utf-8") as fh:
+            self.assertIn(fh.read(), html)
+        with open(RPG_CSS_PATHS[0], "r", encoding="utf-8") as fh:
+            self.assertIn(fh.read(), html)
 
         # --- 1. showTab preserves theme classes + switches body mode class ---
         self.assertIn('var ACTIVE_TAB = "human";', js_src)
@@ -664,8 +706,9 @@ console.log(JSON.stringify({
         self.assertIsNone(re.search(r"\bconst\s", js_src), "const keyword in rpg_tree.js")
         self.assertNotIn("`", js_src, "template literal in rpg_tree.js")
         self.assertNotIn("innerHTML", js_src)
-        chk = subprocess.run(["node", "--check", js_path], capture_output=True, text=True)
-        self.assertEqual(chk.returncode, 0, chk.stderr)
+        for js_path in RPG_JS_PATHS:
+            chk = subprocess.run(["node", "--check", js_path], capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 0, f"{js_path}: {chk.stderr}")
 
     def test_web_base_url_written_and_blocked_from_fastdl(self):
         base_file = os.path.join(self.bridge, "web_base_url.txt")

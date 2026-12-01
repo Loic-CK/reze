@@ -22,6 +22,9 @@ RUN sed -i 's|deb.debian.org|archive.debian.org|g; s|security.debian.org|archive
 
 COPY --chown=reze:reze start.sh VERSION /opt/reze/
 COPY --chown=reze:reze scripts/install_assets.py scripts/fastdl.py scripts/fastdl.sh /opt/reze/scripts/
+COPY --chown=reze:reze scripts/install/ /opt/reze/scripts/install/
+COPY --chown=reze:reze scripts/fastdl/ /opt/reze/scripts/fastdl/
+COPY --chown=reze:reze scripts/web/ /opt/reze/scripts/web/
 COPY --chown=reze:reze configs/plugins-metamod-native.ini configs/plugins-metamod-coexistence.ini \
      configs/users.ini.example configs/server.cfg.example /opt/reze/configs/
 COPY --chown=reze:reze scripts/docker/production-entrypoint.sh /usr/local/bin/reze-entrypoint
