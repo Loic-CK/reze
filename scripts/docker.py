@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated Linux/i386 build and HLDS validation; never mounts the host runtime."""
+"""Build, test, and run ReZE without mounting the host checkout or runtime."""
 
 from __future__ import annotations
 
@@ -12,10 +12,13 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
+from urllib.parse import urlparse
 
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_IMAGE = "reze-dev:bullseye"
+DEFAULT_SERVER_IMAGE = "reze-server:bullseye"
 DEFAULT_SCENARIOS = (
     "tests/reze_native_standalone.scenario",
     "tests/reze_native_jurassicpark4.scenario",
@@ -45,7 +48,7 @@ def source_paths(root: Path, include_untracked: bool) -> list[str]:
             continue
         full = root / path
         if not full.exists():
-            continue  # Include working-tree deletions in the next snapshot.
+            continue
         if full.is_symlink() or root.resolve() not in full.resolve().parents:
             raise ValueError(f"Source symlinks are not supported: {name}")
         if full.is_file():
@@ -78,6 +81,21 @@ def require_docker() -> None:
                            f"your Docker context.\n{result.stderr.strip()}")
 
 
+def docker_platform() -> tuple[str, str]:
+    result = subprocess.run(["docker", "info", "--format", "{{.OSType}}/{{.Architecture}}"],
+                            capture_output=True, text=True, timeout=30, check=False)
+    value = result.stdout.strip().lower()
+    if result.returncode or not value.startswith("linux/"):
+        raise RuntimeError("The Docker daemon is unavailable or is not a Linux container engine.")
+    arch = value.removeprefix("linux/")
+    if arch in {"x86_64", "amd64"}:
+        return "linux/amd64", "server-amd64"
+    raise RuntimeError(
+        f"Unsupported Docker architecture {arch!r}. ReHLDS's Steam i386 filesystem module "
+        "is not reliable under ARM emulation. Select a native Linux x86_64 Docker context."
+    )
+
+
 def run_arguments(args: argparse.Namespace, action: str, extra: list[str]) -> list[str]:
     return [
         "docker", "run", "--rm", "--init", "-i", "--platform", "linux/amd64",
@@ -89,38 +107,195 @@ def run_arguments(args: argparse.Namespace, action: str, extra: list[str]) -> li
     ]
 
 
+def server_container_name(volume: str) -> str:
+    return f"{volume}-server"
+
+
+def container_running(name: str) -> tuple[bool, bool]:
+    result = subprocess.run(
+        ["docker", "inspect", "--format", "{{.State.Running}}", name],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    if result.returncode:
+        return False, False
+    return True, result.stdout.strip() == "true"
+
+
+def runtime_arguments(args: argparse.Namespace, platform: str) -> list[str]:
+    command = [
+        "docker", "run", "--detach", "--init", "--platform", platform,
+        "--name", server_container_name(args.volume), "--restart", "unless-stopped",
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--mount", f"type=volume,source={args.volume},target=/workspace",
+        "--publish", f"{args.game_port}:{args.game_port}/udp",
+        "--publish", f"{args.game_port}:{args.game_port}/tcp",
+        "--env", f"MAP={args.map}", "--env", f"PORT={args.game_port}",
+        "--env", f"MAXPLAYERS={args.maxplayers}", "--env", f"TICRATE={args.ticrate}",
+        "--env", f"FASTDL={'1' if args.fastdl_url else '0'}",
+    ]
+    if args.fastdl_url:
+        command += [
+            "--publish", f"{args.fastdl_port}:{args.fastdl_port}/tcp",
+            "--env", f"FASTDL_PORT={args.fastdl_port}",
+            "--env", f"FASTDL_URL={args.fastdl_url}",
+        ]
+    command.append(args.runtime_image)
+    return command
+
+
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(
-        description="Build/test ReZE in Linux amd64 with i386 support, without host runtime mounts.",
-        epilog="Source snapshots use current contents of Git-indexed files; stage new sources or "
-               "opt into --include-untracked. No ports are published. Commands sharing a volume "
-               "cannot run concurrently. Downloads, builds and logs persist in that volume.",
+        description="Build, test, and run ReZE in isolated Linux containers.",
+        epilog="Development and the persistent server use linux/amd64. ReHLDS runs natively "
+               "on x86_64 Docker engines; ARM emulation is rejected because Steam's i386 "
+               "filesystem module is not stable there. Source snapshots never mount the host "
+               "checkout; state and logs persist in a named Docker volume.",
     )
     result.add_argument("--image", default=DEFAULT_IMAGE)
+    result.add_argument("--runtime-image", default=DEFAULT_SERVER_IMAGE)
     result.add_argument("--volume", default=default_volume(ROOT))
     result.add_argument("--jobs", type=int, default=2, help="native build parallelism (default: 2)")
     result.add_argument("--include-untracked", action="store_true",
                         help="also snapshot nonignored files under the source directories")
     commands = result.add_subparsers(dest="command", required=True)
-    commands.add_parser("image", help="build the pinned Linux development image")
-    commands.add_parser("doctor", help="verify the image can compile and execute i386 code")
+    commands.add_parser("image", help="build development and host-compatible server images")
+    commands.add_parser("doctor", help="verify the development image can execute i386 code")
     commands.add_parser("build", help="fetch pinned SDKs and build the current native sources")
     commands.add_parser("check", help="run GitOps checks without a native rebuild")
-    for name in ("provision", "verify"):
-        command = commands.add_parser(
-            name, help="install isolated HLDS/assets" if name == "provision"
-            else "provision, rebuild/deploy, check and run all three required scenarios")
+    for name in ("prepare", "provision", "verify"):
+        command = commands.add_parser(name, help=(
+            "prepare the persistent server state (internal; prefer 'server')" if name == "prepare"
+            else "install isolated HLDS/assets" if name == "provision"
+            else "provision, rebuild/deploy, check and run all required scenarios"))
         command.add_argument("--assets-archive", default="", help="copy a local custom-assets bundle")
         command.add_argument("--with-yapb", action="store_true")
-        if name == "provision":
+        if name in {"provision"}:
             command.add_argument("--no-amxx", action="store_true")
             command.add_argument("--no-models", action="store_true")
-        command.add_argument("--force-configs", action="store_true",
-                             help="replace configs in the isolated volume only")
+        command.add_argument("--force-configs", action="store_true")
         command.add_argument("--update-hlds", action="store_true")
     test = commands.add_parser("test", help="rebuild/deploy and run scenarios (all three by default)")
     test.add_argument("scenarios", nargs="*", default=list(DEFAULT_SCENARIOS))
+    server = commands.add_parser(
+        "server", help="provision, build and launch the persistent ReZE server container")
+    server.add_argument("--assets-archive", default="", help="copy a local custom-assets bundle")
+    server.add_argument("--with-yapb", action="store_true")
+    server.add_argument("--force-configs", action="store_true")
+    server.add_argument("--update-hlds", action="store_true")
+    server.add_argument("--game-port", type=int, default=27099,
+                        help="host/container game port (27015 is intentionally rejected)")
+    server.add_argument("--map", default="ze_jurassicpark4")
+    server.add_argument("--maxplayers", type=int, default=32)
+    server.add_argument("--ticrate", type=int, default=1000)
+    server.add_argument("--fastdl-url", default="",
+                        help="public HTTP(S) base URL; FastDL remains off without it")
+    server.add_argument("--fastdl-port", type=int, default=8080)
+    commands.add_parser("stop", help="stop the persistent server without deleting its state")
+    logs = commands.add_parser("logs", help="print persistent server container logs")
+    logs.add_argument("--follow", action="store_true")
+    logs.add_argument("--tail", type=int, default=200)
     return result
+
+
+def build_images(args: argparse.Namespace) -> int:
+    dev_build = [
+        "docker", "build", "--quiet", "--platform", "linux/amd64",
+        "--target", "dev", "--tag", args.image, str(ROOT / "scripts/docker"),
+    ]
+    server_build = [
+        "docker", "build", "--quiet", "--platform", "linux/amd64",
+        "--target", "server-amd64", "--tag", args.runtime_image, str(ROOT / "scripts/docker"),
+    ]
+    if subprocess.call(dev_build):
+        return 1
+    return subprocess.call(server_build)
+
+
+def run_dev(args: argparse.Namespace, action: str, extra: list[str]) -> int:
+    with subprocess.Popen(run_arguments(args, action, extra), stdin=subprocess.PIPE) as process:
+        try:
+            if action != "doctor":
+                write_snapshot(ROOT, process.stdin, args.include_untracked,
+                               getattr(args, "assets_archive", ""))
+        finally:
+            process.stdin.close()
+        return process.wait()
+
+
+def validate_server_options(args: argparse.Namespace) -> None:
+    if args.game_port < 1 or args.game_port > 65535:
+        raise ValueError("--game-port must be in 1..65535")
+    if args.game_port == 27015:
+        raise ValueError("Port 27015 is reserved for the live host server; choose another game port.")
+    if args.maxplayers < 2 or args.maxplayers > 32:
+        raise ValueError("--maxplayers must be in 2..32")
+    if args.ticrate < 100 or args.ticrate > 2000:
+        raise ValueError("--ticrate must be in 100..2000")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", args.map):
+        raise ValueError("--map may contain only letters, digits, underscore and hyphen")
+    if args.fastdl_url:
+        parsed = urlparse(args.fastdl_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("--fastdl-url must be an absolute http:// or https:// URL")
+        if any(c.isspace() or c in {'"', "'"} for c in args.fastdl_url):
+            raise ValueError("--fastdl-url cannot contain whitespace or quotes")
+        if args.fastdl_port < 1 or args.fastdl_port > 65535:
+            raise ValueError("--fastdl-port must be in 1..65535")
+        if args.fastdl_port == args.game_port:
+            raise ValueError("--fastdl-port and --game-port must be different")
+
+
+def server_logs(name: str) -> str:
+    result = subprocess.run(["docker", "logs", "--tail", "120", name],
+                            capture_output=True, text=True, check=False)
+    return result.stdout + result.stderr
+
+
+def start_server(args: argparse.Namespace, platform: str) -> int:
+    name = server_container_name(args.volume)
+    exists, running = container_running(name)
+    if running:
+        raise RuntimeError(
+            f"Server container {name} is already running. Use ./scripts/docker.sh stop or "
+            "./scripts/docker.sh logs --follow."
+        )
+    extra = []
+    for option in ("with_yapb", "force_configs", "update_hlds"):
+        if getattr(args, option, False):
+            extra.append("--" + option.replace("_", "-"))
+    if args.assets_archive:
+        extra += ["--assets-archive", "/workspace/input/assets.tar.gz"]
+    prepare_status = run_dev(args, "prepare", extra)
+    if prepare_status:
+        return prepare_status
+    if exists:
+        subprocess.run(["docker", "rm", name], check=True, timeout=30)
+    result = subprocess.run(runtime_arguments(args, platform), capture_output=True, text=True,
+                            check=False, timeout=30)
+    if result.returncode:
+        print((result.stdout + result.stderr).strip(), file=sys.stderr)
+        return result.returncode
+
+    print(f"[docker] Started {name}; waiting for stable HLDS startup...", flush=True)
+    deadline = time.monotonic() + 25
+    saw_engine = False
+    while time.monotonic() < deadline:
+        time.sleep(1)
+        exists, running = container_running(name)
+        logs = server_logs(name)
+        saw_engine = saw_engine or ("ReGameDLL version:" in logs and "Metamod-r v" in logs)
+        if exists and not running:
+            print(f"[docker] Server exited during startup. Logs follow:\n{logs}", file=sys.stderr)
+            return 1
+        if saw_engine and time.monotonic() >= deadline - 8:
+            print(f"[docker] Server is running: {name}", flush=True)
+            print("[docker] Logs: ./scripts/docker.sh logs --follow", flush=True)
+            print("[docker] Stop: ./scripts/docker.sh stop", flush=True)
+            return 0
+    print(f"[docker] Server did not reach a stable ReZE/HLDS startup:\n{server_logs(name)}",
+          file=sys.stderr)
+    subprocess.run(["docker", "stop", name], capture_output=True, check=False, timeout=30)
+    return 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -131,8 +306,46 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("--jobs must be positive")
     if not args.image or args.image.startswith("-"):
         raise ValueError("--image must be a Docker image reference")
+    if not args.runtime_image or args.runtime_image.startswith("-"):
+        raise ValueError("--runtime-image must be a Docker image reference")
+    if args.command == "server":
+        validate_server_options(args)
+    if args.command == "test":
+        for scenario in args.scenarios or list(DEFAULT_SCENARIOS):
+            path = Path(scenario)
+            if (not path.parts or path.is_absolute() or ".." in path.parts or path.parts[0] != "tests"
+                    or path.suffix != ".scenario" or not (ROOT / path).is_file()):
+                raise ValueError(f"Expected an existing tests/*.scenario path, got: {scenario}")
+
+    require_docker()
+    if args.command in {"stop", "logs"}:
+        name = server_container_name(args.volume)
+        exists, _ = container_running(name)
+        if not exists:
+            raise RuntimeError(f"Server container {name} does not exist.")
+        if args.command == "stop":
+            return subprocess.call(["docker", "stop", name])
+        command = ["docker", "logs", "--tail", str(args.tail)]
+        if args.follow:
+            command.append("--follow")
+        command.append(name)
+        return subprocess.call(command)
+    if args.command == "image":
+        return build_images(args)
+    if args.command == "server":
+        platform, _ = docker_platform()
+        image = subprocess.run(["docker", "image", "inspect", args.runtime_image],
+                               capture_output=True, check=False)
+        if image.returncode:
+            raise RuntimeError(
+                f"Runtime image {args.runtime_image!r} is missing. Run ./scripts/docker.sh image first."
+            )
+        print(f"[docker] server platform={platform}; game_port={args.game_port}; "
+              f"volume={args.volume}; source is not host-mounted", flush=True)
+        return start_server(args, platform)
+
     extra = []
-    if args.command in ("provision", "verify"):
+    if args.command in ("prepare", "provision", "verify"):
         for name in ("with_yapb", "no_amxx", "no_models", "force_configs", "update_hlds"):
             if getattr(args, name, False):
                 extra.append("--" + name.replace("_", "-"))
@@ -140,28 +353,13 @@ def main(argv: list[str] | None = None) -> int:
             extra += ["--assets-archive", "/workspace/input/assets.tar.gz"]
     elif args.command == "test":
         extra = args.scenarios or list(DEFAULT_SCENARIOS)
-        for scenario in extra:
-            path = Path(scenario)
-            if (not path.parts or path.is_absolute() or ".." in path.parts or path.parts[0] != "tests"
-                    or path.suffix != ".scenario" or not (ROOT / path).is_file()):
-                raise ValueError(f"Expected an existing tests/*.scenario path, got: {scenario}")
-    require_docker()
-    if args.command == "image":
-        return subprocess.call(["docker", "build", "--quiet", "--platform", "linux/amd64", "--tag",
-                                args.image, str(ROOT / "scripts/docker")])
+
     image = subprocess.run(["docker", "image", "inspect", args.image], capture_output=True, check=False)
     if image.returncode:
         raise RuntimeError(f"Image {args.image!r} is missing. Run ./scripts/docker.sh image first.")
-    print(f"[docker] image={args.image} volume={args.volume} platform=linux/amd64; no published ports",
-          flush=True)
-    with subprocess.Popen(run_arguments(args, args.command, extra), stdin=subprocess.PIPE) as process:
-        try:
-            if args.command != "doctor":
-                write_snapshot(ROOT, process.stdin, args.include_untracked,
-                               getattr(args, "assets_archive", ""))
-        finally:
-            process.stdin.close()
-        returncode = process.wait()
+    print(f"[docker] image={args.image} volume={args.volume} platform=linux/amd64; "
+          "dev/test has no published ports", flush=True)
+    returncode = run_dev(args, args.command, extra)
     if returncode:
         print(f"[docker] Failed; retained state/logs in volume {args.volume}. If its runner is "
               "already active, wait for it rather than starting a concurrent run.", file=sys.stderr)

@@ -57,6 +57,9 @@ installer/fetcher. SteamCMD and public custom-asset downloads still need network
 ./scripts/docker.sh provision             # anonymous SteamCMD, engine stack, AMXX, maps/models
 ./scripts/docker.sh test                  # rebuild/deploy + all 3 required port-27099 scenarios
 ./scripts/docker.sh verify                # provision + build/deploy + GitOps + all 3 scenarios
+./scripts/docker.sh server --game-port 27123
+./scripts/docker.sh logs --follow
+./scripts/docker.sh stop
 
 # Local asset bundles are copied into the volume, never mounted from the host:
 ./scripts/docker.sh provision --assets-archive ./reze-assets-1.0.0.tar.gz
@@ -65,10 +68,29 @@ installer/fetcher. SteamCMD and public custom-asset downloads still need network
 ./scripts/docker.sh --jobs 4 build
 ```
 
-Every run forces `--platform linux/amd64`, including on Apple Silicon. Docker must support
-i386 execution inside that image; `doctor` gives a clear error if the backend only emulates
-64-bit executables. Enable x86 emulation in Docker Desktop or select a Linux x86_64 Docker
-context in that case. Missing Docker/daemon/image errors include the next setup step.
+Every run uses `--platform linux/amd64`. Build/test commands can be emulated to validate
+compilation, but the persistent server requires a **native x86_64 Docker daemon**.
+Apple Silicon and ARM emulation are rejected because the Steam/ReHLDS i386 filesystem
+module does not reliably initialize there. Select a native Linux x86_64 Docker context.
+`doctor` still verifies that the development backend can compile and execute a tiny i386
+ELF; this does not override the Steam runtime requirement.
+
+`server` first refuses to mutate state while the named server container is running, then
+provisions/installs ReHLDS + ReGameDLL + AMXX, builds/deploys ReZE and launches a detached
+container with a restart policy. Both the UDP and TCP portions of `--game-port` are
+published. Port `27015` is rejected to avoid colliding with the repository's live-host
+workflow. Existing state, game files and logs persist in the named volume.
+
+FastDL is opt-in to avoid advertising a container-private address:
+
+```bash
+./scripts/docker.sh server --game-port 27123 \
+  --fastdl-url https://reze.example.net/cstrike/ --fastdl-port 8080
+```
+
+The URL must be externally reachable and point through the host/firewall to the published
+FastDL port. Docker logs include HLDS output; `logs --follow` and `stop` address the same
+stable container name. Stop it before `server` prepares a new source snapshot.
 
 SteamCMD troubleshooting:
 
@@ -99,7 +121,8 @@ build, SteamCMD and HLDS directories are never copied or mounted.
 The default volume name is a hash of the checkout path and is printed on each run.
 Override with `--volume reze-my-test` to keep an independent cache/runtime. Containers run
 as an unprivileged user with all capabilities dropped, no Docker socket, no host network
-or published ports; tests explicitly set `FASTDL=0` and port `27099`. Concurrent commands
+or published ports; the `server` command is the explicit exception and publishes only the
+requested game/FastDL ports. Tests explicitly set `FASTDL=0` and port `27099`. Concurrent commands
 sharing a volume fail instead of racing over source/runtime state. Provisioning never
 starts a persistent server, and missing scenario maps fail instead of using stock-map fallback.
 

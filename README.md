@@ -78,16 +78,21 @@ the checksum-verified archive can be reused without deleting its cache.
 
 5. Edit settings in `hlds/cstrike/addons/reze/configs/*.json` and run `reze_reload` in console to apply changes live (JS changes: `reze_js_reload`).
 
-### Linux build & test container (including Apple Silicon)
+### Reproducible Linux build and server containers (x86_64)
 
-Docker Desktop/Engine and Python 3 are required. The pinned Linux `amd64` image includes
-an i386 toolchain/runtime; everything is copied into a dedicated named volume, without
-mounting your live server, copying Git credentials, or publishing any ports:
+Docker Desktop/Engine on an x86_64 engine and Python 3 are required. The pinned Linux
+`amd64` images include an i386 toolchain/runtime and a persistent ReHLDS server
+runtime. Everything is copied into a dedicated named volume, without mounting your
+live server or copying Git credentials:
 
 ```bash
 ./scripts/docker.sh image
 ./scripts/docker.sh doctor
 ./scripts/docker.sh verify       # provision assets, build/deploy, GitOps check, all 3 HLDS scenarios
+
+./scripts/docker.sh server --game-port 27123
+./scripts/docker.sh logs --follow
+./scripts/docker.sh stop
 ```
 
 Stage new source files before running (no commit needed), or pass `--include-untracked`
@@ -95,6 +100,12 @@ before the command. Later iterations can use `./scripts/docker.sh test`; custom 
 are accepted as `./scripts/docker.sh test tests/example.scenario`. See
 [container operations](docs/OPERATIONS.md#linux-development-container) for local asset
 bundles, logs, optional YaPB, and volume lifecycle.
+
+The production command deliberately requires a native x86_64 Docker context. Apple
+Silicon and other ARM emulation currently cannot reliably initialize ReHLDS/Steam's
+32-bit filesystem interface; the CLI exits with that diagnosis instead of entering a
+restart loop. On any Intel/AMD Windows, macOS, or Linux Docker host, the same commands
+provision and run the server.
 
 ## Commands
 

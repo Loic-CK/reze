@@ -5,7 +5,7 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 RUN apt-get update -qq \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qemu-user
 
-FROM debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd
+FROM debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd AS dev
 
 RUN sed -i 's|deb.debian.org|archive.debian.org|g; s|security.debian.org|archive.debian.org|g' /etc/apt/sources.list \
     && dpkg --add-architecture i386 \
@@ -35,3 +35,31 @@ ENV HOME=/workspace/state/home \
     PYTHONDONTWRITEBYTECODE=1
 ENTRYPOINT ["/usr/local/bin/reze-container"]
 CMD ["doctor"]
+
+# Network-facing runtime. ReHLDS and Steam are i386 and run natively on an
+# x86_64 Docker engine. ARM emulation is rejected because Steam's filesystem
+# module currently exits during interface initialization.
+FROM debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd AS server-base
+
+RUN sed -i 's|deb.debian.org|archive.debian.org|g; s|security.debian.org|archive.debian.org|g' /etc/apt/sources.list \
+    && dpkg --add-architecture i386 \
+    && apt-get -o Acquire::Check-Valid-Until=false update -qq \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+        bash ca-certificates curl libc6:i386 libgcc-s1:i386 libstdc++6:i386 \
+        python3 procps iproute2 util-linux \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 1000 --create-home reze \
+    && mkdir -p /workspace/state /workspace/source \
+    && chown -R reze:reze /workspace
+
+COPY server-entrypoint.sh /usr/local/bin/reze-server
+RUN chmod 755 /usr/local/bin/reze-server
+
+FROM server-base AS server-amd64
+USER reze
+WORKDIR /workspace
+ENV HOME=/workspace/state/home \
+    TMPDIR=/workspace/state/scratch \
+    REZE_HLDS_ROOT=/workspace/state \
+    PYTHONDONTWRITEBYTECODE=1
+ENTRYPOINT ["/usr/local/bin/reze-server"]

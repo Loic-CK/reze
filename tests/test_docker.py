@@ -114,13 +114,50 @@ class DockerTest(unittest.TestCase):
 
     def test_image_context_is_only_container_support_directory(self):
         with mock.patch.object(docker, "require_docker"), \
+             mock.patch.object(docker, "docker_platform",
+                               return_value=("linux/amd64", "server-amd64")), \
              mock.patch.object(docker.subprocess, "call", return_value=0) as call:
             self.assertEqual(docker.main(["image"]), 0)
-            self.assertEqual(call.call_args.args[0][-1], str(ROOT / "scripts/docker"))
-            self.assertIn("linux/amd64", call.call_args.args[0])
+            self.assertEqual(call.call_count, 2)
+            commands = [item.args[0] for item in call.call_args_list]
+            self.assertEqual(commands[0][-1], str(ROOT / "scripts/docker"))
+            self.assertIn("linux/amd64", commands[0])
+            self.assertIn("server-amd64", commands[1])
+            self.assertIn("linux/amd64", commands[1])
+
+    def test_server_runtime_publishes_only_requested_ports(self):
+        args = docker.parser().parse_args([
+            "--volume", "reze-test", "server", "--game-port", "27123",
+            "--fastdl-url", "https://play.example/cstrike/", "--fastdl-port", "8088",
+        ])
+        command = docker.runtime_arguments(args, "linux/amd64")
+        self.assertIn("27123:27123/udp", command)
+        self.assertIn("27123:27123/tcp", command)
+        self.assertIn("8088:8088/tcp", command)
+        self.assertIn("FASTDL_URL=https://play.example/cstrike/", command)
+        self.assertIn("no-new-privileges", command)
+        self.assertNotIn("--network=host", command)
+        self.assertNotIn("27015", " ".join(command))
+
+    def test_server_rejects_live_port_and_private_fastdl_url(self):
+        for command in (
+            ["server", "--game-port", "27015"],
+            ["server", "--fastdl-url", "play.example"],
+            ["server", "--game-port", "8080", "--fastdl-url", "https://play.example"],
+        ):
+            args = docker.parser().parse_args(command)
+            with self.assertRaises(ValueError):
+                docker.validate_server_options(args)
+
+    def test_docker_platform_rejects_arm_emulation(self):
+        with mock.patch.object(docker.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 0, "linux/aarch64\n", "")):
+            with self.assertRaisesRegex(RuntimeError, "filesystem module"):
+                docker.docker_platform()
 
     def test_container_entrypoint_shell_syntax(self):
         subprocess.run(["bash", "-n", str(ROOT / "scripts/docker/entrypoint.sh")], check=True)
+        subprocess.run(["bash", "-n", str(ROOT / "scripts/docker/server-entrypoint.sh")], check=True)
 
 
 if __name__ == "__main__":

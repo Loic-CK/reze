@@ -4,7 +4,7 @@ set -euo pipefail
 action="${1:-doctor}"
 shift || true
 case "$action" in
-    doctor|build|check|provision|test|verify) ;;
+    doctor|build|check|prepare|provision|test|verify) ;;
     *) echo "[docker] ERROR: unsupported action: $action" >&2; exit 2 ;;
 esac
 
@@ -70,6 +70,11 @@ case "$action" in
         ./scripts/build-native.sh --release
         ;;
     check) ./scripts/gitops-check.sh --skip-build ;;
+    prepare)
+        provision "$@"
+        deploy
+        ./scripts/gitops-check.sh
+        ;;
     provision) provision "$@" ;;
     test)
         deploy

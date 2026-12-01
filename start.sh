@@ -76,7 +76,7 @@ resolve_fastdl_url() {
         else
             bind="127.0.0.1"
         fi
-    elif [[ "$bind" == *:* && "$bind" != \[*\] ]]; then
+    elif [[ "$bind" == *:* && "${bind:0:1}" != "[" ]]; then
         bind="[${bind}]"
     fi
     printf 'http://%s:%s/cstrike/\n' "$bind" "$fport"
