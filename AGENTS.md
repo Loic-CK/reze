@@ -29,7 +29,21 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
   6. Push branch and tag to `origin` via `git push origin main --follow-tags`.
 - **Naming policy**: Refer to the engine consistently as **ReZE** or **ReZE Native** — never use `"v2"` branding; track versions strictly via `X.Y.Z`.
 
-## 3. Mandatory Build -> Check -> Deploy -> Verify -> Tag -> Push Loop
+## 3. AI Context Budget & Large-File Refactoring
+
+- **Keep hand-authored implementation and test files small.** Target **500-700 lines per file**. A file must not exceed **1,000 lines** unless it is an explicitly listed exception below.
+- **No line-count-driven slicing.** Split by cohesive responsibility (API, state, lifecycle, validation, rendering, persistence, tests), preserve existing entrypoints with a small facade, and keep public exports/import paths unchanged.
+- Before editing an existing file, check its line count. When a touched file is over **700 lines**, the task must either split it or document in the final handoff why a split is unsafe for that change. A touched file over **1,000 lines** must be split in the same change; do not keep growing it.
+- New code must go into focused sibling files rather than extending an already large facade. Prefer one owned subsystem per sub-agent and give concurrent agents non-overlapping file sets.
+- Do not hide oversized code in generated bundles, textual `#include` fragments, or barrel facades that merely move the context cost to another file. Extract modules must be independently readable and, where applicable, independently compilable/importable.
+- These data/contract files are intentionally exempt from the executable/test-file ceiling; keep their schemas/APIs stable unless the task explicitly requires a breaking change:
+  - `configs/reze/rpg.json`
+  - `native/scripts/types/reze.d.ts`
+  - `native/src/engine_api.h`
+- A new exemption requires a short justification in this section of `AGENTS.md`. Never add a blanket exception for an entire directory.
+- For refactor-only tasks, use the existing public entrypoint as a compatibility facade and verify export parity, import resolution, behavior-sensitive tests, and the normal GitOps gates before accepting the split.
+
+## 4. Mandatory Build -> Check -> Deploy -> Verify -> Tag -> Push Loop
 
 **Never leave completed, verified work uncommitted or unpushed.**
 
@@ -45,7 +59,7 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
   1. Run `./scripts/gitops-check.sh --skip-build`.
   2. Stage intended files, commit (Conventional Commits, never `--no-verify`), and push `git push origin main` (no `VERSION` bump or release tag).
 
-## 4. Git Identity
+## 5. Git Identity
 
 - **All commits and tags in this repository MUST use the identity `ReZE Dev <reze-dev@localhost>`** — never a personal or work identity.
 - Configure it repository-locally (never `--global`) before committing:
@@ -57,7 +71,7 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
 
 - Verify with `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT` before committing. If an unpushed commit used a different identity, fix it with `git commit --amend --no-edit --reset-author`; never rewrite already-pushed history.
 
-## 5. Safety & Operations Guardrails
+## 6. Safety & Operations Guardrails
 
 - **Never bind, kill, or restart live server port `27015`** in scripts, commands, or tests. Automated HLDS tests must only use isolated port `27099`.
 - **Runtime Reload Guidance**:
