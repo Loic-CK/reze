@@ -130,8 +130,8 @@ FastDL, maps, and models in native standalone mode. On its first start only, it 
 HLDS AppID 90 from SteamCMD into the persistent `/data` volume. This network download
 cannot legally be redistributed inside the image, and is skipped on later starts.
 Pulling a newer `:latest` updates managed code/binaries while preserving owner-edited
-server, plugin, and ReZE configuration. Between releases, `:edge` follows tested
-`main` builds and is intended for deployment testing rather than production.
+server, plugin, and ReZE configuration. `:latest` and `:edge` both follow the latest
+tested `main` build; published SemVer tags remain immutable for pinned deployments.
 
 ## Commands
 

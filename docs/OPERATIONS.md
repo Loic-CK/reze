@@ -148,9 +148,8 @@ registry.gitlab.com/loicck/reze/server:latest
 registry.gitlab.com/loicck/reze/server:edge
 ```
 
-`:latest` moves only with a SemVer release. `:edge` is also published from `main`
-after its package smoke test so a native x86_64 host can validate the next release
-without cloning the repository.
+`:latest` and `:edge` both move from `main` only after its package smoke test, while
+SemVer tags remain immutable for pinned production deployment.
 
 Start it without cloning the repository:
 

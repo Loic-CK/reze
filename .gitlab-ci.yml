@@ -168,10 +168,8 @@ publish-server-image:
         -f scripts/docker/production.Dockerfile \
         -t "${CI_REGISTRY_IMAGE}/server:${IMAGE_VERSION}" .
       docker push "${CI_REGISTRY_IMAGE}/server:${IMAGE_VERSION}"
-      if [ -n "${CI_COMMIT_TAG:-}" ]; then
-        docker tag "${CI_REGISTRY_IMAGE}/server:${IMAGE_VERSION}" "${CI_REGISTRY_IMAGE}/server:latest"
-        docker push "${CI_REGISTRY_IMAGE}/server:latest"
-      fi
+      docker tag "${CI_REGISTRY_IMAGE}/server:${IMAGE_VERSION}" "${CI_REGISTRY_IMAGE}/server:latest"
+      docker push "${CI_REGISTRY_IMAGE}/server:latest"
 
 # Fresh-install smoke test of the release tarball: extract it into a temp
 # hlds/cstrike/ layout (exactly what the release notes tell admins to do),
