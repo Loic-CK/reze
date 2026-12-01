@@ -159,6 +159,22 @@ class DockerTest(unittest.TestCase):
         subprocess.run(["bash", "-n", str(ROOT / "scripts/docker/entrypoint.sh")], check=True)
         subprocess.run(["bash", "-n", str(ROOT / "scripts/docker/server-entrypoint.sh")], check=True)
 
+    def test_production_image_is_release_driven_and_first_run_bootstraps_steam(self):
+        dockerfile = (ROOT / "scripts/docker/production.Dockerfile").read_text()
+        entrypoint = (ROOT / "scripts/docker/production-entrypoint.sh").read_text()
+        ci = (ROOT / ".gitlab-ci.yml").read_text()
+        self.assertIn("build/docker/reze-native.tar.gz", dockerfile)
+        self.assertIn("build/docker/reze-assets.tar.gz", dockerfile)
+        self.assertIn("install-stack", dockerfile)
+        self.assertIn("install-assets", dockerfile)
+        self.assertIn("--no-amxx", dockerfile)
+        self.assertNotIn("+app_update 90", dockerfile)
+        self.assertIn("+app_update 90 -beta steam_legacy validate", entrypoint)
+        self.assertIn('server:latest', ci)
+        self.assertIn("publish-server-image:", ci)
+        subprocess.run(["bash", "-n", str(ROOT / "scripts/docker/production-entrypoint.sh")],
+                       check=True)
+
 
 if __name__ == "__main__":
     unittest.main()

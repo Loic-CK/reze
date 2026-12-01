@@ -120,6 +120,7 @@ build-native-i386:
     expire_in: 7 days
   rules:
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - changes:
         - VERSION
         - .gitlab-ci.yml
@@ -132,6 +133,45 @@ build-native-i386:
         - scripts/fastdl.py
         - scripts/fastdl.sh
         - scripts/web/**
+
+publish-server-image:
+  stage: release
+  image: docker:27-cli
+  services:
+    - docker:27-dind
+  timeout: 35m
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+  needs:
+    - job: build-native-i386
+      artifacts: true
+    - job: package-smoke
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  before_script:
+    - apk add --no-cache curl
+    - echo "$CI_JOB_TOKEN" | docker login -u gitlab-ci-token --password-stdin "$CI_REGISTRY"
+  script:
+    - mkdir -p build/docker
+    - cp "$(find build/release -maxdepth 1 -name 'reze-native-*.tar.gz' | head -1)" build/docker/reze-native.tar.gz
+    - |
+      ASSET_BASE="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/reze-assets/1.0.0"
+      curl --fail --silent --show-error --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "${ASSET_BASE}/reze-assets-1.0.0.tar.gz" -o build/docker/reze-assets.tar.gz
+      curl --fail --silent --show-error --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "${ASSET_BASE}/reze-assets-1.0.0.tar.gz.sha256" -o build/docker/reze-assets.tar.gz.sha256
+      awk '{print $1 "  build/docker/reze-assets.tar.gz"}' build/docker/reze-assets.tar.gz.sha256 > build/docker/reze-assets.sha256
+      sha256sum -c build/docker/reze-assets.sha256
+    - |
+      IMAGE_VERSION="${CI_COMMIT_TAG:-edge}"
+      docker build --platform linux/amd64 --build-arg "REZE_TAG=${IMAGE_VERSION}" \
+        -f scripts/docker/production.Dockerfile \
+        -t "${CI_REGISTRY_IMAGE}/server:${IMAGE_VERSION}" .
+      docker push "${CI_REGISTRY_IMAGE}/server:${IMAGE_VERSION}"
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        docker tag "${CI_REGISTRY_IMAGE}/server:${IMAGE_VERSION}" "${CI_REGISTRY_IMAGE}/server:latest"
+        docker push "${CI_REGISTRY_IMAGE}/server:latest"
+      fi
 
 # Fresh-install smoke test of the release tarball: extract it into a temp
 # hlds/cstrike/ layout (exactly what the release notes tell admins to do),
@@ -151,6 +191,7 @@ package-smoke:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 curl ca-certificates binutils
   rules:
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - changes:
         - VERSION
         - .gitlab-ci.yml
@@ -236,6 +277,12 @@ release-gitlab:
     - |
       {
         cat release_notes.md
+        echo ""
+        echo "### Container"
+        echo ""
+        echo 'Pull-and-run image: `'"${CI_REGISTRY_IMAGE}"'/server:'"${CI_COMMIT_TAG}"'` (or `:latest`).'
+        echo 'The image bundles ReZE, ReHLDS, ReGameDLL, Metamod-R, maps and models in native standalone mode.'
+        echo 'HLDS AppID 90 downloads from Steam anonymously on first start because Valve game files are not redistributed.'
         echo ""
         echo "### Quick Install"
         echo ""

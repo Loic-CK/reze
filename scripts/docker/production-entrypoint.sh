@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DATA_DIR="${REZE_DATA_DIR:-/data}"
+SEED_DIR="${REZE_SEED_DIR:-/opt/reze-seed}"
+HLDS_DIR="$DATA_DIR/hlds"
+CSTRIKE_DIR="$HLDS_DIR/cstrike"
+STEAMCMD_DIR="$DATA_DIR/steamcmd"
+CACHE_DIR="$DATA_DIR/cache"
+VERSION="$(tr -d ' \t\r\n' < /opt/reze/VERSION)"
+MARKER="$DATA_DIR/.reze-seeded-version"
+
+export HOME="$DATA_DIR/home"
+export TMPDIR="$DATA_DIR/tmp"
+export REZE_HLDS_ROOT="$DATA_DIR"
+mkdir -p "$HOME" "$TMPDIR" "$CACHE_DIR" "$STEAMCMD_DIR" "$HLDS_DIR"
+
+base_hlds_present() {
+    [[ -x "$HLDS_DIR/hlds_run" ]] \
+        && [[ -f "$HLDS_DIR/libsteam_api.so" ]] \
+        && [[ -f "$HLDS_DIR/valve/halflife.wad" ]] \
+        && [[ -f "$CSTRIKE_DIR/cstrike.wad" ]] \
+        && [[ -f "$CSTRIKE_DIR/maps/de_dust2.bsp" ]]
+}
+
+run_steamcmd() {
+    local platform="${STEAM_PLATFORM:-}"
+    if [[ -z "$platform" && -x "$STEAMCMD_DIR/linux64/steamcmd" ]]; then
+        platform=linux64
+    fi
+    if [[ -n "$platform" ]]; then
+        STEAM_PLATFORM="$platform" "$STEAMCMD_DIR/steamcmd.sh" "$@"
+    else
+        "$STEAMCMD_DIR/steamcmd.sh" "$@"
+    fi
+}
+
+install_hlds() {
+    if base_hlds_present && [[ "${REZE_UPDATE_HLDS:-0}" != "1" ]]; then
+        echo "[reze-image] Reusing persisted HLDS AppID 90 installation."
+        return
+    fi
+    if [[ ! -x "$STEAMCMD_DIR/steamcmd.sh" ]]; then
+        echo "[reze-image] Installing SteamCMD (official Valve bootstrap)."
+        curl -fsSL "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz" \
+            | tar -xz -C "$STEAMCMD_DIR"
+    fi
+
+    local attempt=1 repaired=0 ok=0
+    while (( attempt <= 5 )); do
+        echo "[reze-image] SteamCMD AppID 90 attempt ${attempt}/5..."
+        if run_steamcmd \
+            +force_install_dir "$HLDS_DIR" \
+            +login anonymous \
+            +app_set_config 90 mod cstrike \
+            +app_update 90 -beta steam_legacy validate \
+            +quit 2>&1 | tee "$CACHE_DIR/steamcmd-output.log"; then
+            if base_hlds_present; then ok=1; break; fi
+        fi
+        if (( repaired == 0 )) \
+            && tail -20 "$HOME/Steam/logs/bootstrap_log.txt" 2>/dev/null \
+                | grep -q 'http error 404 (client-download.steampowered.com/client/steam_cmd_linux)'; then
+            echo "[reze-image] Repairing obsolete SteamCMD bootstrap from Valve's HTTPS CDN."
+            python3 /opt/reze/scripts/install_assets.py install-steamcmd \
+                --steamcmd-dir "$STEAMCMD_DIR" --cache-dir "$CACHE_DIR"
+            repaired=1
+        fi
+        sleep 3
+        ((attempt += 1))
+    done
+    if (( ok != 1 )); then
+        echo "[reze-image] ERROR: SteamCMD could not install HLDS AppID 90." >&2
+        echo "[reze-image] Diagnostics: $CACHE_DIR/steamcmd-output.log and $HOME/Steam/logs/" >&2
+        return 1
+    fi
+}
+
+seed_reze() {
+    local previous=""
+    [[ -r "$MARKER" ]] && previous="$(tr -d ' \t\r\n' < "$MARKER")"
+    if [[ "$previous" != "$VERSION" || "${REZE_UPDATE_HLDS:-0}" == "1" ]]; then
+        echo "[reze-image] Applying bundled ReZE ${VERSION} server stack."
+        if [[ -z "$previous" ]]; then
+            rsync -a "$SEED_DIR/hlds/" "$HLDS_DIR/"
+        else
+            # Update managed binaries/code/assets while preserving owner-edited
+            # server, plugin and player-admin configuration.
+            rsync -a \
+                --exclude="/cstrike/server.cfg" \
+                --exclude="/cstrike/addons/metamod/plugins.ini" \
+                --exclude="/cstrike/addons/reze/configs/" \
+                "$SEED_DIR/hlds/" "$HLDS_DIR/"
+        fi
+        printf '%s\n' "$VERSION" > "$MARKER"
+    fi
+
+    if [[ ! -f "$CSTRIKE_DIR/server.cfg" ]]; then
+        cp /opt/reze/configs/server.cfg.example "$CSTRIKE_DIR/server.cfg"
+        sed -i '/sv_downloadurl/d' "$CSTRIKE_DIR/server.cfg"
+        chmod 600 "$CSTRIKE_DIR/server.cfg"
+    fi
+    if [[ -f "$HLDS_DIR/steamclient.so" && ! -e "$HOME/.steam/sdk32/steamclient.so" ]]; then
+        mkdir -p "$HOME/.steam/sdk32"
+        ln -s "$HLDS_DIR/steamclient.so" "$HOME/.steam/sdk32/steamclient.so"
+    fi
+}
+
+install_hlds
+seed_reze
+echo "[reze-image] ReZE ${VERSION} ready. Data is persisted under $DATA_DIR."
+exec /opt/reze/start.sh "$@"

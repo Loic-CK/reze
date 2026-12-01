@@ -107,6 +107,29 @@ Silicon and other ARM emulation currently cannot reliably initialize ReHLDS/Stea
 restart loop. On any Intel/AMD Windows, macOS, or Linux Docker host, the same commands
 provision and run the server.
 
+### One-command release image
+
+The GitLab release pipeline also publishes a registry image for server owners who do
+not want to clone or build ReZE:
+
+```bash
+docker volume create reze-data
+docker run -d --name reze --restart unless-stopped --platform linux/amd64 \
+  -e MAP=ze_jurassicpark4 -e PORT=27099 \
+  -p 27099:27099/udp -p 27099:27099/tcp \
+  -v reze-data:/data \
+  registry.gitlab.com/loicck/reze/server:latest
+docker logs -f reze
+```
+
+The image already contains the tagged ReZE release, ReHLDS, ReGameDLL, Metamod-R,
+FastDL, maps, and models in native standalone mode. On its first start only, it downloads Valve
+HLDS AppID 90 from SteamCMD into the persistent `/data` volume. This network download
+cannot legally be redistributed inside the image, and is skipped on later starts.
+Pulling a newer `:latest` updates managed code/binaries while preserving owner-edited
+server, plugin, and ReZE configuration. Between releases, `:edge` follows tested
+`main` builds and is intended for deployment testing rather than production.
+
 ## Commands
 
 All commands are typed in chat (`say`/`say_team`, `/` or `!` prefix) or the server console/RCON.

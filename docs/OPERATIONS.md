@@ -137,6 +137,57 @@ docker run --rm --platform linux/amd64 --network none --cap-drop ALL \
   --entrypoint tar reze-dev:bullseye -C /workspace/state/logs -cf - . > ./reze-test-logs.tar
 ```
 
+### Published release image
+
+Each GitLab SemVer tag runs `publish-server-image` after the release bundle passes its
+package smoke test. It publishes both the immutable tag and `latest`:
+
+```text
+registry.gitlab.com/loicck/reze/server:vX.Y.Z
+registry.gitlab.com/loicck/reze/server:latest
+registry.gitlab.com/loicck/reze/server:edge
+```
+
+`:latest` moves only with a SemVer release. `:edge` is also published from `main`
+after its package smoke test so a native x86_64 host can validate the next release
+without cloning the repository.
+
+Start it without cloning the repository:
+
+```bash
+docker volume create reze-data
+docker run -d --name reze --restart unless-stopped --platform linux/amd64 \
+  -p 27099:27099/udp -p 27099:27099/tcp \
+  -v reze-data:/data \
+  registry.gitlab.com/loicck/reze/server:latest
+```
+
+The named volume persists the Steam installation, custom config, save data, and logs.
+First startup needs outbound HTTPS and can take several minutes while SteamCMD downloads
+HLDS AppID 90. ReZE, ReHLDS, ReGameDLL, Metamod-R, custom models and maps are
+already bundled in native standalone mode. Valve's game files are intentionally not copied into a registry image;
+they are fetched anonymously by the server owner on first launch.
+
+Common options:
+
+```bash
+# Public FastDL (the URL must be externally reachable through your reverse proxy/firewall)
+-e FASTDL=1 -e FASTDL_URL=https://reze.example/cstrike/ -e FASTDL_PORT=8080 \
+  -p 8080:8080/tcp
+
+# Revalidate the persisted base HLDS installation with SteamCMD
+-e REZE_UPDATE_HLDS=1
+
+# Supply a different map/port/capacity
+-e MAP=de_dust2 -e PORT=27016 -e MAXPLAYERS=24 -e TICRATE=1000
+```
+
+Do not use an ARM-emulated Docker daemon. The image is `linux/amd64`; Steam's 32-bit
+filesystem interface is not stable under ARM userspace emulation. Docker's healthcheck
+tracks `hlds_linux`, while `docker logs -f reze` shows provisioning and server output.
+Pull a newer image and recreate the container to update; the `/data` volume is retained,
+and managed binaries/scripts/assets update while existing owner-edited configs remain.
+
 Do not remove a volume until its logs and any desired data are saved. Explicit cleanup is
 `docker volume rm reze-my-test` after all its commands finish; this destroys only that
 container's installation/cache. Container validation does not deploy a binary to the host
