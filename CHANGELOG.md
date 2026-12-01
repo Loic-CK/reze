@@ -12,6 +12,28 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+### Documentation
+
+- Enforce AI-context file-size limits, complete changelog coverage, and native
+  x86_64 SSH validation from Apple Silicon in `AGENTS.md`.
+
+## [1.4.4] - 2026-12-01
+
+### Changed
+
+- Refactored the oversized native C++, JavaScript, web, installer, FastDL, and
+  test entrypoints into focused modules while preserving public facades, exports,
+  imports, command behavior, and runtime contracts.
+- Split `standalone_selftest.js` and `analyze_stress.py`; modularized RPG web
+  assets; updated package/image producers and test linkers for the new layout.
+- Added Apple Silicon research and documented why authoritative ReHLDS runtime
+  verification requires native x86_64 Linux.
+
+### Fixed
+
+- Preserved packaging completeness for extracted FastDL and installer helpers,
+  including release bundles, Docker production images, and `/rpg/assets/*`.
+
 ## [1.3.0] - 2026-11-30
 
 ### Added

@@ -28,6 +28,8 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
   5. Create an annotated Git tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
   6. Push branch and tag to `origin` via `git push origin main --follow-tags`.
 - **Naming policy**: Refer to the engine consistently as **ReZE** or **ReZE Native** — never use `"v2"` branding; track versions strictly via `X.Y.Z`.
+- **Mandatory changelog coverage**: Every task that changes runtime behavior, gameplay, config, native/JS APIs, scripts, packaging, build/test infrastructure, developer tooling, or user-visible documentation MUST update [`CHANGELOG.md`](CHANGELOG.md) before it is committed. Add the entry under `Unreleased` using `Added`, `Changed`, `Fixed`, `Performance`, `Security`, or `Documentation`; move/rename entries into the release section when `VERSION` is bumped. Pure typo/rule-only/CI-only edits may be exempt, but agents must state the exemption explicitly in the final handoff.
+- Do not rely on `git log` or GitLab release generation to compensate for a missing changelog entry. A release may not be tagged while `VERSION` lacks a corresponding user-readable `CHANGELOG.md` section; inspect and update the changelog as part of every version bump.
 
 ## 3. AI Context Budget & Large-File Refactoring
 
@@ -43,7 +45,23 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
 - A new exemption requires a short justification in this section of `AGENTS.md`. Never add a blanket exception for an entire directory.
 - For refactor-only tasks, use the existing public entrypoint as a compatibility facade and verify export parity, import resolution, behavior-sensitive tests, and the normal GitOps gates before accepting the split.
 
-## 4. Mandatory Build -> Check -> Deploy -> Verify -> Tag -> Push Loop
+## 4. macOS Validation Through Native x86_64 Linux
+
+- Apple Silicon Docker/Rosetta is valid for compilation and static checks, but **is not authoritative for HLDS runtime validation**. i386 Steam/ReHLDS binaries execute through QEMU user-mode and can fail or miss timing bugs that do not reproduce on native x86_64.
+- For the required HLDS scenarios from macOS, use an explicitly provided x86_64 Linux SSH runner. Configure a dedicated passwordless SSH key (never store or paste its private key); route Cloudflare Access hosts with:
+
+  ```bash
+  ssh -i ~/.ssh/reze_copilot_agent -o IdentitiesOnly=yes \
+    -o 'ProxyCommand=cloudflared access ssh --hostname %h' \
+    <user>@<host>
+  ```
+
+- Treat the remote checkout as user-owned. Transfer the verified source to a separate disposable checkout (archive/rsync), initialize/stage it only as needed by the repository Docker scripts, and do not reset, clean, branch-switch, commit, tag, or push the user's existing checkout.
+- Run the repository-owned Linux path on the x86_64 host (`./scripts/docker.sh image` once, then `./scripts/docker.sh --include-untracked verify`, or the three documented isolated port-`27099` scenarios). Never use or publish live host port `27015`.
+- A Colima/Lima full-system x86_64 VM is only an experimental fallback: document QEMU timing skew and do not use it as the final authority. Native x86_64 execution is required to declare the three HLDS scenarios passed.
+- If SSH/runner access is unavailable, stop and preserve the worktree/checkpoint; report runtime validation as blocked rather than claiming a passing release.
+
+## 5. Mandatory Build -> Check -> Deploy -> Verify -> Tag -> Push Loop
 
 **Never leave completed, verified work uncommitted or unpushed.**
 
@@ -59,7 +77,7 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
   1. Run `./scripts/gitops-check.sh --skip-build`.
   2. Stage intended files, commit (Conventional Commits, never `--no-verify`), and push `git push origin main` (no `VERSION` bump or release tag).
 
-## 5. Git Identity
+## 6. Git Identity
 
 - **All commits and tags in this repository MUST use the identity `ReZE Dev <reze-dev@localhost>`** — never a personal or work identity.
 - Configure it repository-locally (never `--global`) before committing:
@@ -71,7 +89,7 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
 
 - Verify with `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT` before committing. If an unpushed commit used a different identity, fix it with `git commit --amend --no-edit --reset-author`; never rewrite already-pushed history.
 
-## 6. Safety & Operations Guardrails
+## 7. Safety & Operations Guardrails
 
 - **Never bind, kill, or restart live server port `27015`** in scripts, commands, or tests. Automated HLDS tests must only use isolated port `27099`.
 - **Runtime Reload Guidance**:
