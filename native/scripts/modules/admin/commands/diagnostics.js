@@ -7,7 +7,7 @@ import * as econ from "../../economy.js";
 import * as shop from "../../shop.js";
 import * as mapprofile from "../../mapprofile.js";
 import { isAdmin, getRequiredConfigFlag } from "../permissions.js";
-import { stripQuotes } from "../args.js";
+import { stripQuotes } from "../../../core/utils.js";
 import { clamp, getStateName, outPrint, padLeft, padRight, safeClassName, safePlayerStat } from "../common.js";
 
 const DEFAULT_DUMP_CLASSES = [

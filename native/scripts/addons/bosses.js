@@ -41,6 +41,17 @@ import * as hud from "../modules/hud.js";
 import * as admin from "../modules/admin.js";
 import * as zoneEditor from "../modules/zone_editor.js";
 import * as director from "../modules/director.js";
+import {
+  broadcastDhud as sharedBroadcastDhud,
+  centroidOf,
+  clamp,
+  numOrUndef,
+  outPrint,
+  precacheSoundSafe as sharedPrecacheSoundSafe,
+  stripQuotes,
+  toVec3,
+  tokenizeArgs,
+} from "../core/utils.js";
 import * as abilities from "./boss_abilities.js";
 import * as bossAi from "./boss_ai.js";
 import * as objectives from "./boss_objectives.js";
@@ -150,80 +161,6 @@ const HP_BAR_WIDTH = 10;
 
 const state = createBossState();
 
-function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-function stripQuotes(s) {
-  const t = String(s || "").trim();
-  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
-    return t.slice(1, -1).trim();
-  }
-  return t;
-}
-
-function tokenizeArgs(raw) {
-  const tokens = [];
-  const s = String(raw || "");
-  let i = 0;
-  while (i < s.length) {
-    while (i < s.length && /\s/.test(s[i])) i++;
-    if (i >= s.length) break;
-    if (s[i] === '"') {
-      i++;
-      const start = i;
-      while (i < s.length && s[i] !== '"') i++;
-      tokens.push(s.slice(start, i));
-      if (i < s.length) i++;
-    } else {
-      const start = i;
-      while (i < s.length && !/\s/.test(s[i])) i++;
-      tokens.push(s.slice(start, i));
-    }
-  }
-  return tokens;
-}
-
-function numOrUndef(...vals) {
-  for (const v of vals) {
-    if (typeof v === "number" && Number.isFinite(v)) return v;
-    if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) return Number(v);
-  }
-  return undefined;
-}
-
-function toVec3(v) {
-  if (!v) return null;
-  if (Array.isArray(v)) {
-    if (v.length >= 3 && v.slice(0, 3).every((n) => typeof n === "number" && Number.isFinite(n))) {
-      return { x: v[0], y: v[1], z: v[2] };
-    }
-    return null;
-  }
-  if (
-    typeof v === "object" &&
-    typeof v.x === "number" && Number.isFinite(v.x) &&
-    typeof v.y === "number" && Number.isFinite(v.y) &&
-    typeof v.z === "number" && Number.isFinite(v.z)
-  ) {
-    return { x: v.x, y: v.y, z: v.z };
-  }
-  return null;
-}
-
-function centroidOf(points) {
-  if (!points || points.length === 0) return null;
-  let x = 0;
-  let y = 0;
-  let z = 0;
-  for (const p of points) {
-    x += p.x;
-    y += p.y;
-    z += p.z;
-  }
-  return { x: x / points.length, y: y / points.length, z: z / points.length };
-}
-
 function fmtInt(n) {
   const s = String(Math.max(0, Math.round(Number(n) || 0)));
   let out = "";
@@ -253,21 +190,12 @@ function isTriggerStateAllowed(player = null) {
   return false;
 }
 
-function outPrint(actorId, line) {
-  if (actorId === 0) {
-    reze.server.print(`${line}\n`);
-  } else {
-    const p = reze.players.byId(actorId);
-    if (p && p.connected) {
-      p.consolePrint(`${line}\n`);
-    }
-  }
+function precacheSoundSafe(path) {
+  return sharedPrecacheSoundSafe(path, SND_FALLBACK);
 }
 
-function precacheSoundSafe(path) {
-  const chosen = reze.server.fileExists(path) ? path : SND_FALLBACK;
-  reze.server.precacheSound(chosen);
-  return chosen;
+function broadcastDhud(text, color, holdTime = 2.5, y = 0.25) {
+  sharedBroadcastDhud(text, color, y, holdTime, (p) => hud.isHudEnabled(p.id), 0.05, 0.3);
 }
 
 function precacheAssets() {
@@ -291,16 +219,7 @@ function precacheAssets() {
   }
 }
 
-function broadcastDhud(text, color, holdTime = 2.5, y = 0.25) {
-  for (const p of reze.players.all()) {
-    if (!p.connected || p.bot || p.hltv) continue;
-    if (!hud.isHudEnabled(p.id)) continue;
-    p.dhud(
-      { r: color.r, g: color.g, b: color.b, x: -1.0, y, holdTime, fadeIn: 0.05, fadeOut: 0.3 },
-      text
-    );
-  }
-}
+// precacheAssets & broadcastDhud follow
 
 let lifecycleApi = null;
 const zonesApi = createBossZoneModule({

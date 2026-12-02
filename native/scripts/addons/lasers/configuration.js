@@ -13,6 +13,7 @@ import {
   clamp,
   centroidOf,
   numOrUndef,
+  probeCorridorHalfWidth,
   toForwardVec,
   toVec3,
 } from "./common.js";
@@ -104,24 +105,14 @@ export function createConfigurationModule(ctx) {
         ovHasHalfWidth ? ZONE_MAX_HALF_WIDTH : MAX_HALF_WIDTH
       );
     } else {
-      const probeFrom = { x: ax, y: ay, z: floorZ + 40 };
-      const trLeft = ctx.reze.entities.traceLine(
-        probeFrom,
-        { x: ax - right.x * PROBE_DISTANCE, y: ay - right.y * PROBE_DISTANCE, z: floorZ + 40 },
-        0,
-        true
+      halfWidth = probeCorridorHalfWidth(
+        ctx.reze,
+        { x: ax, y: ay, z: floorZ + 40 },
+        right,
+        MIN_HALF_WIDTH,
+        MAX_HALF_WIDTH,
+        PROBE_DISTANCE
       );
-      const trRight = ctx.reze.entities.traceLine(
-        probeFrom,
-        { x: ax + right.x * PROBE_DISTANCE, y: ay + right.y * PROBE_DISTANCE, z: floorZ + 40 },
-        0,
-        true
-      );
-      const leftDist =
-        trLeft && !trLeft.allSolid && trLeft.fraction < 1.0 ? trLeft.fraction * PROBE_DISTANCE : PROBE_DISTANCE;
-      const rightDist =
-        trRight && !trRight.allSolid && trRight.fraction < 1.0 ? trRight.fraction * PROBE_DISTANCE : PROBE_DISTANCE;
-      halfWidth = Math.max(MIN_HALF_WIDTH, Math.min(MAX_HALF_WIDTH, Math.min(leftDist, rightDist) - 16));
     }
 
     const ovHasSweep = ov.sweepDistance !== undefined || ov.sweep_distance !== undefined;
@@ -256,21 +247,7 @@ export function createConfigurationModule(ctx) {
       y: ep.y + forward.y * (sweepDistance * 0.5),
       z: floorZ + 40,
     };
-    const trLeft = ctx.reze.entities.traceLine(
-      mid,
-      { x: mid.x - right.x * 480, y: mid.y - right.y * 480, z: floorZ + 40 },
-      0,
-      true
-    );
-    const trRight = ctx.reze.entities.traceLine(
-      mid,
-      { x: mid.x + right.x * 480, y: mid.y + right.y * 480, z: floorZ + 40 },
-      0,
-      true
-    );
-    const leftDist = trLeft && !trLeft.allSolid && trLeft.fraction < 1.0 ? trLeft.fraction * 480 : 480;
-    const rightDist = trRight && !trRight.allSolid && trRight.fraction < 1.0 ? trRight.fraction * 480 : 480;
-    const halfWidth = clamp(Math.min(leftDist, rightDist) - 16, 120, 480);
+    const halfWidth = probeCorridorHalfWidth(ctx.reze, mid, right, 120, 480, 480);
 
     return {
       id: "zone_" + (existingCount + 1),

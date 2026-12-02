@@ -4,18 +4,8 @@ import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
 import * as zoneEditor from "../../modules/zone_editor.js";
-import { angleDeltaDeg } from "./geometry.js";
+import { angleDeltaDeg, ctxSound } from "./geometry.js";
 import { canHurtPlayer, markPlayerHurt } from "./state.js";
-
-function ctxSound(ctx, boss, key) {
-  const s = ctx && ctx.sounds;
-  if (s) {
-    if (typeof s[key] === "string" && s[key]) return s[key];
-    const pk = boss && boss.presetKey;
-    if (pk && s[pk] && typeof s[pk][key] === "string" && s[pk][key]) return s[pk][key];
-  }
-  return (ctx && ctx.fallbackSound) || "buttons/blip1.wav";
-}
 
 export function executeMeleeCleave(boss, ent, arch, meleeState, now, ctx) {
   const preset = boss.preset;

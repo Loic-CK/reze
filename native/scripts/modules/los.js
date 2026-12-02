@@ -43,6 +43,7 @@
  *   losInfo(from: Vec3, to: Vec3, opts?): { blocked: boolean, dist: number, samples: number, blockedAt: Vec3 | null }
  */
 import * as reze from "reze";
+import { getEyePos } from "../core/utils.js";
 import * as cfg from "../core/config.js";
 
 /**
@@ -61,11 +62,7 @@ export function isEnabled() {
 export function eyeOf(p) {
   const pl = typeof p === "number" ? reze.players.byId(p) : p;
   if (!pl) return null;
-  return {
-    x: pl.origin.x + pl.viewOfs.x,
-    y: pl.origin.y + pl.viewOfs.y,
-    z: pl.origin.z + pl.viewOfs.z
-  };
+  return getEyePos(pl);
 }
 
 /**

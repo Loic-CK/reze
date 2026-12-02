@@ -1,17 +1,10 @@
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
 import * as classes from "../classes.js";
+import { clamp, outPrint } from "../../core/utils.js";
 
-export function outPrint(actorId, line) {
-  if (actorId === 0) {
-    reze.server.print(`${line}\n`);
-  } else {
-    const p = reze.players.byId(actorId);
-    if (p && p.connected) {
-      p.consolePrint(`${line}\n`);
-    }
-  }
-}
+export { clamp, outPrint };
+export const godModeSlots = new Set();
 
 export function getActorName(actorId) {
   if (actorId === 0) return "SERVER";
@@ -45,10 +38,6 @@ export function padRight(str, width) {
 export function padLeft(str, width) {
   const s = String(str ?? "");
   return s.length >= width ? s : " ".repeat(width - s.length) + s;
-}
-
-export function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
 }
 
 export function safeClassName(id) {

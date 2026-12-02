@@ -1,6 +1,5 @@
-export function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
+import { clamp, stripQuotes } from "../../core/utils.js";
+export { clamp, stripQuotes };
 
 export function parseRgb(arr, fallback) {
   if (Array.isArray(arr) && arr.length >= 3) {
@@ -16,14 +15,6 @@ export function parseRgb(arr, fallback) {
 export function buildSegmentedBar(segments, ratio) {
   const filled = clamp(Math.round(clamp(ratio, 0, 1) * segments), 0, segments);
   return "#".repeat(filled) + "-".repeat(segments - filled);
-}
-
-export function stripQuotes(s) {
-  const t = String(s || "").trim();
-  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
-    return t.slice(1, -1).trim();
-  }
-  return t;
 }
 
 export function resolveRoleBadge(id, core) {

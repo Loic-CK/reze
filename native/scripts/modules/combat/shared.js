@@ -1,13 +1,34 @@
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
+import {
+  CSW_FLASHBANG as WEAPON_FLASHBANG,
+  CSW_HEGRENADE as WEAPON_HEGRENADE,
+  CSW_NONE as WEAPON_NONE,
+  CSW_SMOKEGRENADE as WEAPON_SMOKEGRENADE,
+  DMG_BLAST,
+  DMG_GRENADE,
+  FL_DUCKING,
+  FL_FROZEN,
+  FL_ONGROUND,
+  MAX_SLOTS,
+  MAX_WEAPONS,
+} from "../../core/constants.js";
+import { clamp } from "../../core/utils.js";
 
-export const MAX_SLOTS = 33;
-export const MAX_WEAPONS = 32;
-export const FL_ONGROUND = 1 << 9;
-export const FL_FROZEN = 1 << 12;
-export const FL_DUCKING = 1 << 14;
-export const DMG_BLAST = 1 << 6;
-export const DMG_GRENADE = 1 << 24;
+export {
+  DMG_BLAST,
+  DMG_GRENADE,
+  FL_DUCKING,
+  FL_FROZEN,
+  FL_ONGROUND,
+  MAX_SLOTS,
+  MAX_WEAPONS,
+  WEAPON_FLASHBANG,
+  WEAPON_HEGRENADE,
+  WEAPON_NONE,
+  WEAPON_SMOKEGRENADE,
+  clamp,
+};
 export const HITGROUP_GENERIC = 0;
 export const HITGROUP_HEAD = 1;
 export const HITGROUP_CHEST = 2;
@@ -16,10 +37,6 @@ export const HITGROUP_LEFTARM = 4;
 export const HITGROUP_RIGHTARM = 5;
 export const HITGROUP_LEFTLEG = 6;
 export const HITGROUP_RIGHTLEG = 7;
-export const WEAPON_NONE = 0;
-export const WEAPON_HEGRENADE = 4;
-export const WEAPON_SMOKEGRENADE = 9;
-export const WEAPON_FLASHBANG = 25;
 export const DEFAULT_TRAIL_SPRITE = "sprites/laserbeam.spr";
 export const ARMOR_HIT_SOUND = "player/bhit_kevlar-1.wav";
 
@@ -28,10 +45,6 @@ export const SLOT_WEAPON_MAP = {
   [1]: { classname: "weapon_flashbang", weaponId: WEAPON_FLASHBANG },
   [2]: { classname: "weapon_smokegrenade", weaponId: WEAPON_SMOKEGRENADE },
 };
-
-export function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 export function isValidPlayerId(id) {
   return Number.isInteger(id) && id >= 1 && id <= reze.server.maxPlayers && id < MAX_SLOTS;

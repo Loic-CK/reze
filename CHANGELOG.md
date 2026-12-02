@@ -12,6 +12,15 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.4.6] - 2026-12-02
+
+### Changed
+
+- Extracted shared JS utilities (`native/scripts/core/utils.js`) and engine constants (`native/scripts/core/constants.js`) and replaced duplicated `clamp`, `stripQuotes`, `tokenizeArgs`, `numOrUndef`, `toVec3`, `centroidOf`, `outPrint`, `flagsBitsToString`, `isValidAuthId`, `probeFloor`, `getEyePos`, `getAimPoint`, `broadcastDhud`, `precacheSoundSafe`, and GoldSrc bitmask/weapon constants across core, modules, and addons.
+- Deduplicated `clearPlayerGrenades` and identical kill branches in `modules/combat/damage.js`, `ctxSound` in `addons/boss_ai/`, laser corridor wall-probes in `addons/lasers/`, and replaced the `hudRuntime` getter/setter proxy in `modules/hud.js` with plain properties.
+- Consolidated micro-files in `modules/stagehud/`, `modules/admin/`, and `modules/zone_editor/` without changing public exports.
+- Split oversized `addons/escalation.js` (857 lines) and `addons/radar_pings.js` (734 lines) into focused submodules under `addons/escalation/` and `addons/radar_pings/` behind compatibility facades.
+
 ### Fixed
 
 - Fixed a race condition in `tests/test_rpg_web_ui.py` `start_responder()` where a `req_*.json` file could be answered twice before `fastdl_http.py` unlinked it.

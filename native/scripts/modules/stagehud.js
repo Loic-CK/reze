@@ -35,45 +35,71 @@ import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as director from "./director.js";
 import { isHudEnabled } from "./hud.js";
-import {
-  formatNextStage,
-  formatProgressBar,
-  formatStageLine,
-} from "./stagehud/formatters.js";
 
 let initialized = false;
 
-function cfgBool(key, fallback) {
-  return Boolean(cfg.get(key, fallback));
+export function formatProgressBar(remaining, total, width) {
+  const w = Math.max(0, Math.floor(Number(width) || 0));
+  const rem = Number(remaining);
+  const tot = Number(total);
+
+  let filled = 0;
+  let secs = 0;
+  if (tot > 0 && Number.isFinite(rem)) {
+    filled = Math.round((rem / tot) * w);
+    filled = Math.max(0, Math.min(w, filled));
+    secs = Math.max(0, Math.ceil(rem));
+  }
+
+  const empty = w - filled;
+  return "[" + "#".repeat(filled) + "-".repeat(empty) + "] " + secs + "s";
 }
 
-function cfgNum(key, fallback) {
-  const v = Number(cfg.get(key, fallback));
-  return Number.isFinite(v) ? v : fallback;
+export function formatStageLine(stage, total, stageName) {
+  const s = Math.max(1, Math.floor(Number(stage) || 1));
+  const t = Math.floor(Number(total) || 0);
+  const name = String(stageName || "").trim();
+  const base = t > 0 ? `STAGE ${s}/${t}` : `STAGE ${s}`;
+  return name ? `${base} - ${name}` : base;
+}
+
+export function formatNextStage(profile, currentStage) {
+  if (!profile || !Array.isArray(profile.stages) || profile.stages.length === 0) return "";
+  const cur = Number(currentStage) || 0;
+  const stages = profile.stages
+    .slice()
+    .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+  for (const st of stages) {
+    if ((Number(st.order) || 0) > cur) {
+      const label = String(st.label || st.targetname || "").trim();
+      return label ? `NEXT: ${label}` : "";
+    }
+  }
+  return "";
 }
 
 export function isEnabled() {
-  return cfgBool("stage_hud.enabled", true);
+  return cfg.getBool("stage_hud.enabled", true);
 }
 
 function showBanner() {
-  return cfgBool("stage_hud.show_banner", true);
+  return cfg.getBool("stage_hud.show_banner", true);
 }
 
 function showStageLine() {
-  return cfgBool("stage_hud.show_stage_line", true);
+  return cfg.getBool("stage_hud.show_stage_line", true);
 }
 
 function showNext() {
-  return cfgBool("stage_hud.show_next", true);
+  return cfg.getBool("stage_hud.show_next", true);
 }
 
 function showDefendBar() {
-  return cfgBool("stage_hud.show_defend_bar", true);
+  return cfg.getBool("stage_hud.show_defend_bar", true);
 }
 
 function barWidth() {
-  return Math.max(1, Math.floor(cfgNum("stage_hud.bar_width", 16)));
+  return Math.max(1, Math.floor(cfg.getFloat("stage_hud.bar_width", 16)));
 }
 
 // Stage flow is opt-in: only owner-configured stages (map JSON rules) count.
@@ -81,8 +107,6 @@ function barWidth() {
 function stageFlow() {
   return director.getStageFlow() || { total: 0, stages: [] };
 }
-
-export { formatNextStage, formatProgressBar, formatStageLine };
 
 // ============================================================================
 // State snapshot

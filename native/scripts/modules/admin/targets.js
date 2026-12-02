@@ -1,6 +1,6 @@
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
-import { stripQuotes } from "./args.js";
+import { stripQuotes } from "../../core/utils.js";
 import { outPrint } from "./common.js";
 
 export function resolveTargetPlayer(actorId, arg, onlyAlive = false) {

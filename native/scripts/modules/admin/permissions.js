@@ -2,7 +2,7 @@
 
 import * as reze from "reze";
 import * as cfg from "../../core/config.js";
-import { tokenizeArgs } from "./args.js";
+import { tokenizeArgs } from "../../core/utils.js";
 
 let adminSteamIds = new Set();
 let usersIniBySteam = new Map(); // UPPER STEAMID -> array of entries { identity, flags, password, noPassCheck, caseSensitive }

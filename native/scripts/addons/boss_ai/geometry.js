@@ -1,5 +1,19 @@
 /** Pursuit, collision-radius, and placed-arena geometry helpers. */
 
+import { clamp } from "../../core/utils.js";
+
+export { clamp };
+
+export function ctxSound(ctx, boss, key) {
+  const s = ctx && ctx.sounds;
+  if (s) {
+    if (typeof s[key] === "string" && s[key]) return s[key];
+    const pk = boss && boss.presetKey;
+    if (pk && s[pk] && typeof s[pk][key] === "string" && s[pk][key]) return s[pk][key];
+  }
+  return (ctx && ctx.fallbackSound) || "buttons/blip1.wav";
+}
+
 export function dist2d(a, b) {
   const dx = a.x - b.x;
   const dy = a.y - b.y;
@@ -12,10 +26,6 @@ export function angleDeltaDeg(a, b) {
 
 export function numOr(v, fallback) {
   return Number.isFinite(v) ? v : fallback;
-}
-
-export function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
 }
 
 /**

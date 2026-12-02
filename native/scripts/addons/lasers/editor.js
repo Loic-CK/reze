@@ -171,24 +171,13 @@ export function createEditorModule(ctx) {
             z: z.floorZ + 40,
           };
           const r = { x: -z.forward.y, y: z.forward.x, z: 0 };
-          const trL = reze.entities.traceLine(
+          z.halfWidth = common.probeCorridorHalfWidth(
+            reze,
             mid,
-            { x: mid.x - r.x * 480, y: mid.y - r.y * 480, z: z.floorZ + 40 },
-            0,
-            true
-          );
-          const trR = reze.entities.traceLine(
-            mid,
-            { x: mid.x + r.x * 480, y: mid.y + r.y * 480, z: z.floorZ + 40 },
-            0,
-            true
-          );
-          const lDist = trL && !trL.allSolid && trL.fraction < 1.0 ? trL.fraction * 480 : 480;
-          const rDist = trR && !trR.allSolid && trR.fraction < 1.0 ? trR.fraction * 480 : 480;
-          z.halfWidth = common.clamp(
-            Math.min(lDist, rDist) - 16,
+            r,
             common.ZONE_MIN_HALF_WIDTH,
-            common.ZONE_MAX_HALF_WIDTH
+            common.ZONE_MAX_HALF_WIDTH,
+            480
           );
         }
         break;

@@ -1,6 +1,5 @@
 import * as reze from "reze";
-import { getAdapter } from "./registry.js";
-import { zoneEditorState } from "./state.js";
+import { getAdapter, zoneEditorState } from "./state.js";
 
 export function resolveMap(mapName) {
   return String(mapName || reze.server.mapName || "").trim();

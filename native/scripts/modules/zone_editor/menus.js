@@ -10,8 +10,6 @@ import {
   setDraftEndAndBuild,
 } from "./sessions.js";
 import { bspEntityPos, encodeBspSource, formatBspSource } from "./bsp.js";
-import { clamp, fmtPos, sameZoneId, selectedZoneOf } from "./helpers.js";
-import { getAdapter } from "./registry.js";
 import {
   EXPORT_CHUNK_CHARS,
   MENU_PAGE_SIZE,
@@ -19,6 +17,11 @@ import {
   MOVETYPE_WALK,
   TRIGGER_BSP_CLASSES,
   YAW_SNAP_STEPS,
+  clamp,
+  fmtPos,
+  getAdapter,
+  sameZoneId,
+  selectedZoneOf,
   zoneEditorState,
 } from "./state.js";
 import { exportZonesJson } from "./storage.js";

@@ -1,4 +1,6 @@
 import * as reze from "reze";
+import { clamp, stripQuotes } from "../../core/utils.js";
+export { clamp, stripQuotes };
 import * as core from "../../core/engine.js";
 
 export const Stat = Object.freeze({
@@ -60,10 +62,6 @@ const STAT_ALIASES = {
   health: "max_health",
   hp: "max_health",
 };
-
-export function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 export function isValidPlayerId(id) {
   return Number.isInteger(id) && id >= 1 && id <= reze.server.maxPlayers && id < MAX_SLOTS;
@@ -171,12 +169,4 @@ export function getClassBaseStat(cls, stat) {
     default:
       return 1.0;
   }
-}
-
-export function stripQuotes(s) {
-  const t = String(s || "").trim();
-  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
-    return t.slice(1, -1).trim();
-  }
-  return t;
 }

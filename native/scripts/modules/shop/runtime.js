@@ -1,10 +1,4 @@
-function stripQuotes(s) {
-  const t = (s || "").trim();
-  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
-    return t.slice(1, -1).trim();
-  }
-  return t;
-}
+import { stripQuotes } from "../../core/utils.js";
 
 export function createShopRuntime({
   state,

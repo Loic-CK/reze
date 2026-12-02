@@ -1,37 +1,9 @@
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
+import { clamp, numOrUndef, toVec3 } from "../../core/utils.js";
 import { effectState } from "./state.js";
 
-export function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-export function numOrUndef(...vals) {
-  for (const v of vals) {
-    if (typeof v === "number" && Number.isFinite(v)) return v;
-    if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) return Number(v);
-  }
-  return undefined;
-}
-
-export function toVec3(v) {
-  if (!v) return null;
-  if (Array.isArray(v)) {
-    if (v.length >= 3 && v.slice(0, 3).every((n) => typeof n === "number" && Number.isFinite(n))) {
-      return { x: v[0], y: v[1], z: v[2] };
-    }
-    return null;
-  }
-  if (
-    typeof v === "object" &&
-    typeof v.x === "number" && Number.isFinite(v.x) &&
-    typeof v.y === "number" && Number.isFinite(v.y) &&
-    typeof v.z === "number" && Number.isFinite(v.z)
-  ) {
-    return { x: v.x, y: v.y, z: v.z };
-  }
-  return null;
-}
+export { clamp, numOrUndef, toVec3 };
 
 export function aliveHumans() {
   return reze.players.alive().filter((p) => p.connected && core.isHuman(p.id));

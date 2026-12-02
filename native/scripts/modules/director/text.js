@@ -5,13 +5,7 @@ const DEFEND_CONTEXT_WORDS = [
 ];
 const STAGE_PREFIX_WORDS = ["stage", "level", "lvl", "act", "part", "round", "phase"];
 
-export function stripQuotes(s) {
-  const t = (s || "").trim();
-  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
-    return t.slice(1, -1).trim();
-  }
-  return t;
-}
+export { stripQuotes } from "../../core/utils.js";
 
 function isPrecededByStageWord(lower, numStart) {
   let end = numStart - 1;

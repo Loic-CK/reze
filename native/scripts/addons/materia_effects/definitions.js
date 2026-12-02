@@ -1,3 +1,7 @@
+import { FL_FROZEN, RENDER_FX_GLOWSHELL, RENDER_FX_NONE, RENDER_NORMAL } from "../../core/constants.js";
+
+export { FL_FROZEN, RENDER_FX_GLOWSHELL, RENDER_FX_NONE, RENDER_NORMAL };
+
 export const SPR_LASERBEAM = "sprites/laserbeam.spr";
 export const SPR_SHOCKWAVE = "sprites/shockwave.spr";
 export const SPR_GLOW = "sprites/glow01.spr";
@@ -7,11 +11,6 @@ export const SND_PICKUP = "items/gunpickup2.wav";
 export const SND_FLAME = "ambience/flameburst1.wav";
 export const SND_BLIP = "buttons/blip1.wav";
 export const SND_BEAM = "debris/beamstart7.wav";
-
-export const FL_FROZEN = 1 << 12;
-export const RENDER_FX_NONE = 0;
-export const RENDER_FX_GLOWSHELL = 19;
-export const RENDER_NORMAL = 0;
 
 export const WALL_WIDTH = 160;
 export const WALL_THICK = 28;

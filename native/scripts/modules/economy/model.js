@@ -1,3 +1,6 @@
+import { isValidAuthId as isValidPersistAuthId, stripQuotes } from "../../core/utils.js";
+export { isValidPersistAuthId, stripQuotes };
+
 export const CREDIT_REASON_LABELS = {
   damage: "Damage",
   infect: "Infection",
@@ -11,29 +14,6 @@ export const CREDIT_REASON_LABELS = {
   boss_kill: "Kill",
   api: "Bonus",
 };
-
-export function stripQuotes(s) {
-  const t = (s || "").trim();
-  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
-    return t.slice(1, -1).trim();
-  }
-  return t;
-}
-
-export function isValidPersistAuthId(authId) {
-  if (!authId) return false;
-  const upper = authId.toUpperCase();
-  if (
-    upper === "STEAM_ID_PENDING" ||
-    upper === "STEAM_ID_LAN" ||
-    upper === "VALVE_ID_PENDING" ||
-    upper === "BOT" ||
-    upper === "HLTV"
-  ) {
-    return false;
-  }
-  return true;
-}
 
 export function cumulativeXpForLevel(targetLevel, baseLevelXp, levelXpStep) {
   if (targetLevel <= 1) return 0;

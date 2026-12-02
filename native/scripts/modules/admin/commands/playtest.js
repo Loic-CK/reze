@@ -4,10 +4,9 @@ import * as director from "../../director.js";
 import * as econ from "../../economy.js";
 import * as rpg from "../../../addons/rpg.js";
 import { isAdmin, getRequiredConfigFlag } from "../permissions.js";
-import { stripQuotes } from "../args.js";
-import { getActorName, outPrint } from "../common.js";
+import { stripQuotes } from "../../../core/utils.js";
+import { getActorName, godModeSlots, outPrint } from "../common.js";
 import { resolveSingleTarget, resolveTargets } from "../targets.js";
-import { godModeSlots } from "../state.js";
 
 export function cmdGiveXp(actorId, args) {
   if (!isAdmin(actorId)) {

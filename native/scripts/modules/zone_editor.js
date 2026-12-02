@@ -13,13 +13,13 @@ export {
   matchesBspSource,
   resolveBspSourceInfo,
 } from "./zone_editor/bsp.js";
-export { enterEditor } from "./zone_editor/controller.js";
 export { initZoneEditor } from "./zone_editor/lifecycle.js";
-export { getRegisteredZoneTypes, registerZoneType } from "./zone_editor/registry.js";
+export { getRegisteredZoneTypes, registerZoneType } from "./zone_editor/state.js";
 export { scheduleWireframeSlice } from "./zone_editor/rendering.js";
 export {
   bindAimedBspSource,
   deleteZone,
+  enterEditor,
   exitEditor,
   getAimOrFeetPos,
   getEditorSession,

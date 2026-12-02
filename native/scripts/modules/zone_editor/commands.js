@@ -1,8 +1,7 @@
 import { isAdmin } from "../admin/permissions.js";
-import { enterEditor } from "./controller.js";
 import { openEditorMenu, printExportToPlayer } from "./menus.js";
-import { exitEditor, getEditorSession, isEditing } from "./sessions.js";
-import { stripQuotes } from "./helpers.js";
+import { enterEditor, exitEditor, getEditorSession, isEditing } from "./sessions.js";
+import { stripQuotes } from "./state.js";
 
 // ============================================================================
 // Commands

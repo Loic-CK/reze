@@ -1,10 +1,5 @@
-export function flagsBitsToString(bits) {
-  let s = "";
-  for (let i = 0; i < 26; i++) {
-    if (bits & (1 << i)) s += String.fromCharCode(97 + i);
-  }
-  return s;
-}
+import { flagsBitsToString, isValidAuthId } from "../../core/utils.js";
+export { flagsBitsToString };
 
 export function createShopPlayerAccess({ reze, cfg, core, profiles, state }) {
   function playerMatchesTeam(id, teamMask) {
@@ -35,14 +30,7 @@ export function createShopPlayerAccess({ reze, cfg, core, profiles, state }) {
     if (!p || p.bot || p.hltv) return `slot:${playerId}`;
     const prof = profiles.getProfile(playerId);
     if (prof && prof.profileId) return `profile:${prof.profileId}`;
-    if (
-      p.connected &&
-      p.authId &&
-      p.authId !== "BOT" &&
-      p.authId !== "HLTV" &&
-      p.authId !== "STEAM_ID_PENDING" &&
-      p.authId !== "VALVE_ID_PENDING"
-    ) {
+    if (p.connected && isValidAuthId(p.authId)) {
       return p.authId;
     }
     return `slot:${playerId}`;

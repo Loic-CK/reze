@@ -2,7 +2,7 @@ import * as reze from "reze";
 import * as cfg from "../../../core/config.js";
 import * as core from "../../../core/engine.js";
 import { isAdmin, getRequiredConfigFlag } from "../permissions.js";
-import { stripQuotes } from "../args.js";
+import { stripQuotes } from "../../../core/utils.js";
 import { getActorName, outPrint, padRight } from "../common.js";
 import { resolveModeArg, resolveTargetPlayer } from "../targets.js";
 

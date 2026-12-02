@@ -2,7 +2,7 @@ import * as reze from "reze";
 import * as core from "../../core/engine.js";
 import * as classes from "../classes.js";
 import { processKnockbackV2 } from "./knockback.js";
-import { state } from "./state.js";
+import { clearPlayerGrenades, state } from "./state.js";
 import {
   ARMOR_HIT_SOUND,
   MAX_SLOTS,
@@ -164,26 +164,10 @@ export function handlePlayerTakeDamage(ev) {
             Number.isFinite(baseDmg) ? baseDmg : ev.damage
           );
 
-    if (state.bossKillsHuman && core.isBoss(attacker.id)) {
-      ev.damage = scaledDmg;
-      if (scaledDmg > 0.0) {
-        state.roundDamage[attacker.id] += scaledDmg;
-        state.damageTo[attacker.id][victim.id] += scaledDmg;
-        core.emit("damage_dealt", {
-          victimId: victim.id,
-          attackerId: attacker.id,
-          victim,
-          attacker,
-          weaponId: resolveAttackWeapon(attacker, ev.inflictor, ev.damageBits),
-          damage: scaledDmg,
-          hitgroup: ev.hitgroup,
-          damageBits: ev.damageBits,
-        });
-      }
-      return;
-    }
-
-    if (state.lastHumanKill && core.getCounts().aliveHumans <= 1) {
+    if (
+      (state.bossKillsHuman && core.isBoss(attacker.id)) ||
+      (state.lastHumanKill && core.getCounts().aliveHumans <= 1)
+    ) {
       ev.damage = scaledDmg;
       if (scaledDmg > 0.0) {
         state.roundDamage[attacker.id] += scaledDmg;
@@ -376,11 +360,4 @@ export function handlePlayerKilledPost({ victim, attacker }) {
   for (let i = 1; i < MAX_SLOTS; i++) {
     state.damageTo[i][victimId] = 0.0;
   }
-}
-
-function clearPlayerGrenades(id) {
-  if (id < 1 || id >= MAX_SLOTS) return;
-  state.playerGrenades[id][0] = -1;
-  state.playerGrenades[id][1] = -1;
-  state.playerGrenades[id][2] = -1;
 }

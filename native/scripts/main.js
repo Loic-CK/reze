@@ -12,6 +12,7 @@
  *    the legacy ReZE .amxx manifest stays retired so the engines never double-run.
  */
 import * as reze from "reze";
+import { stripQuotes } from "./core/utils.js";
 import * as cfg from "./core/config.js";
 import * as core from "./core/engine.js";
 import * as classes from "./modules/classes.js";
@@ -376,14 +377,6 @@ function cyclePlayerHide(player, argStr) {
       "^4[ReZE]^1 Teammate Hide: ^3ALL TEAMMATES^1 — maximum FPS boost active!"
     );
   }
-}
-
-function stripQuotes(s) {
-  const trimmed = (s || "").trim();
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return trimmed.slice(1, -1).trim();
-  }
-  return trimmed;
 }
 
 // ============================================================================

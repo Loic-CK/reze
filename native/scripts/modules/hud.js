@@ -63,10 +63,6 @@ const playerHudCompact = new Array(MAX_SLOTS + 1).fill(false);
 
 // Dynamic round state for smooth bars & throttled banners
 let tick10HzCounter = 0;
-let defendTotal = 0.0;
-let lastInfectBanner = 0.0;
-let lastWarmupDhudSec = -1;
-let shownWarmupRestarting = false;
 
 // Cached HUD recipient list — rebuilt only on connect/disconnect, init, or a
 // sim-flag change, so the steady-state 10Hz tick avoids a players.all().filter()
@@ -82,12 +78,6 @@ let hudRecipientsSim = false;
 const lastSpeedSent = new Int16Array(MAX_SLOTS + 1).fill(-1);
 const speedFreshTicks = new Uint8Array(MAX_SLOTS + 1);
 let speedometerEnabledCount = MAX_SLOTS; // playerSpeedometer[] defaults to all-ON
-
-// Shared per-cycle HUD snapshot: computed once per stride cycle in
-// renderAllHuds (subTick 0) and reused for subTick 1..stride-1, so the
-// round-wide getters run once per cycle instead of once per sub-tick.
-// Invalidated by loadHudConfig() and the map/round/defend/boss/reload events.
-let cachedHudCycle = null;
 
 const hudRuntime = {
   reze,
@@ -139,36 +129,11 @@ const hudRuntime = {
   get currencyName() {
     return currencyName;
   },
-  get defendTotal() {
-    return defendTotal;
-  },
-  set defendTotal(value) {
-    defendTotal = value;
-  },
-  get lastInfectBanner() {
-    return lastInfectBanner;
-  },
-  set lastInfectBanner(value) {
-    lastInfectBanner = value;
-  },
-  get lastWarmupDhudSec() {
-    return lastWarmupDhudSec;
-  },
-  set lastWarmupDhudSec(value) {
-    lastWarmupDhudSec = value;
-  },
-  get shownWarmupRestarting() {
-    return shownWarmupRestarting;
-  },
-  set shownWarmupRestarting(value) {
-    shownWarmupRestarting = value;
-  },
-  get cachedHudCycle() {
-    return cachedHudCycle;
-  },
-  set cachedHudCycle(value) {
-    cachedHudCycle = value;
-  },
+  defendTotal: 0.0,
+  lastInfectBanner: 0.0,
+  lastWarmupDhudSec: -1,
+  shownWarmupRestarting: false,
+  cachedHudCycle: null,
 };
 
 // ============================================================================
@@ -195,7 +160,7 @@ function loadHudConfig() {
   currencyName = cur && String(cur).trim() ? String(cur) : "Ammo Points";
 
   // Config (incl. currency name / colors) changed — drop the stale snapshot.
-  cachedHudCycle = null;
+  hudRuntime.cachedHudCycle = null;
 }
 
 function savePrefsToState() {
@@ -475,11 +440,11 @@ export function initHud() {
   core.on("state_changed", eventHandlers.onStateChanged);
 
   reze.on("map_start", () => {
-    cachedHudCycle = null;
+    hudRuntime.cachedHudCycle = null;
   });
 
   reze.on("before_reload", () => {
-    cachedHudCycle = null;
+    hudRuntime.cachedHudCycle = null;
   });
 
   core.on("round_start", eventHandlers.onRoundStart);

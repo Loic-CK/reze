@@ -4,10 +4,10 @@ import * as reze from "reze";
 import * as core from "../core/engine.js";
 import * as classes from "./classes.js";
 import * as shop from "./shop.js";
+import { flagsBitsToString, stripQuotes, tokenizeArgs } from "../core/utils.js";
 import { hasAllFlags, initAdminPermissions, isAdmin } from "./admin/permissions.js";
-import { stripQuotes, tokenizeArgs } from "./admin/args.js";
-import { godModeSlots } from "./admin/state.js";
-import { openAdminMenu as openMenu } from "./admin/menus.js";
+import { godModeSlots } from "./admin/common.js";
+import { openAdminMenu } from "./admin/menus.js";
 import { cmdHumanize, cmdInfect, cmdMode, cmdReload, cmdRespawn } from "./admin/commands/core.js";
 import { cmdEntDump, cmdStatus } from "./admin/commands/diagnostics.js";
 import {
@@ -29,19 +29,7 @@ import {
 
 let initialized = false;
 
-function classesFlagsBitsToString(bits) {
-  let s = "";
-  for (let i = 0; i < 26; i++) {
-    if (bits & (1 << i)) s += String.fromCharCode(97 + i);
-  }
-  return s;
-}
-
-export { hasAllFlags, isAdmin };
-
-export function openAdminMenu(id) {
-  return openMenu(id);
-}
+export { hasAllFlags, isAdmin, openAdminMenu };
 
 function cmdMap(args) {
   const mapName = String((args && args[0]) || "").trim().toLowerCase();
@@ -66,7 +54,7 @@ export function initAdmin() {
 
   // Wire into Unified M Main Menu (`modules/shop.js`)
   shop.setAdminChecker(isAdmin);
-  shop.setAdminFlagsChecker((id, bits) => hasAllFlags(id, classesFlagsBitsToString(bits)));
+  shop.setAdminFlagsChecker((id, bits) => hasAllFlags(id, flagsBitsToString(bits)));
   classes.setClassFlagChecker(hasAllFlags);
   shop.registerMainMenuAction("admin", openAdminMenu);
   core.on("open_admin_menu", (ev) => {

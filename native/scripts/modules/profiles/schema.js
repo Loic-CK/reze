@@ -1,17 +1,12 @@
+import { isValidAuthId, stripQuotes } from "../../core/utils.js";
+export { isValidAuthId, stripQuotes };
+
 export const PROFILE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 export const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,24}$/;
 export const MAX_TOKEN_HASHES = 5;
 
 export function nowSec() {
   return Math.floor(Date.now() / 1000);
-}
-
-export function stripQuotes(s) {
-  const t = (s || "").trim();
-  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
-    return t.slice(1, -1).trim();
-  }
-  return t;
 }
 
 export function normName(name) {
@@ -29,22 +24,6 @@ export function isSafeProfileId(id) {
 export function sanitizeProfileId(raw) {
   const cleaned = String(raw || "").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
   return cleaned.length > 0 ? cleaned : null;
-}
-
-export function isValidAuthId(authId) {
-  if (!authId) return false;
-  const upper = String(authId).toUpperCase();
-  if (
-    upper === "STEAM_ID_PENDING" ||
-    upper === "STEAM_ID_LAN" ||
-    upper === "VALVE_ID_PENDING" ||
-    upper === "VALVE_ID_LAN" ||
-    upper === "BOT" ||
-    upper === "HLTV"
-  ) {
-    return false;
-  }
-  return true;
 }
 
 export function unionArrays(a, b) {

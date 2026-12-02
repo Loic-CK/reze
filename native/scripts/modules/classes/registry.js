@@ -1,6 +1,7 @@
 import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
+import { flagsBitsToString } from "../../core/utils.js";
 import { state } from "./state.js";
 import {
   ZOMBIE_ALLOWED_WEAPONS,
@@ -44,14 +45,6 @@ function parseFlagsToBits(flags) {
     if (c >= 97 && c <= 122) bits |= 1 << (c - 97);
   }
   return bits >>> 0;
-}
-
-function flagsBitsToString(bits) {
-  let s = "";
-  for (let i = 0; i < 26; i++) {
-    if (bits & (1 << i)) s += String.fromCharCode(97 + i);
-  }
-  return s;
 }
 
 export function canPlayerUseClass(id, cls) {

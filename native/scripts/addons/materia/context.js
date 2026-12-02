@@ -1,5 +1,17 @@
-import * as reze from "reze";
+import { RENDER_FX_GLOWSHELL, RENDER_FX_NONE, RENDER_NORMAL } from "../../core/constants.js";
+import { clamp, numOrUndef, outPrint, stripQuotes, toVec3 } from "../../core/utils.js";
 import { MATERIA_PRESETS } from "../materia_effects.js";
+
+export {
+  RENDER_FX_GLOWSHELL,
+  RENDER_FX_NONE,
+  RENDER_NORMAL,
+  clamp,
+  numOrUndef,
+  outPrint,
+  stripQuotes,
+  toVec3,
+};
 
 export const IN_USE = 32;
 export const IN_ATTACK = 1;
@@ -14,10 +26,6 @@ export const ZONE_MAX_RADIUS = 420;
 export const PICKUP_MIN_RADIUS = 24;
 export const PICKUP_MAX_RADIUS = 128;
 export const TEAMS = ["human", "zombie", "any"];
-
-export const RENDER_FX_NONE = 0;
-export const RENDER_FX_GLOWSHELL = 19;
-export const RENDER_NORMAL = 0;
 
 export const SND_PICKUP = "items/gunpickup2.wav";
 export const SND_CAST = "buttons/bell1.wav";
@@ -38,54 +46,6 @@ export const materiaContext = {
   hadRadarInstances: false,
 };
 
-export function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-export function stripQuotes(s) {
-  const t = String(s || "").trim();
-  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
-    return t.slice(1, -1).trim();
-  }
-  return t;
-}
-
-export function numOrUndef(...vals) {
-  for (const v of vals) {
-    if (typeof v === "number" && Number.isFinite(v)) return v;
-    if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) return Number(v);
-  }
-  return undefined;
-}
-
-export function toVec3(v) {
-  if (!v) return null;
-  if (Array.isArray(v)) {
-    if (v.length >= 3 && v.slice(0, 3).every((n) => typeof n === "number" && Number.isFinite(n))) {
-      return { x: v[0], y: v[1], z: v[2] };
-    }
-    return null;
-  }
-  if (
-    typeof v === "object" &&
-    typeof v.x === "number" && Number.isFinite(v.x) &&
-    typeof v.y === "number" && Number.isFinite(v.y) &&
-    typeof v.z === "number" && Number.isFinite(v.z)
-  ) {
-    return { x: v.x, y: v.y, z: v.z };
-  }
-  return null;
-}
-
 export function presetOf(type) {
   return MATERIA_PRESETS[String(type || "").toLowerCase()] || null;
-}
-
-export function outPrint(actorId, line) {
-  if (actorId === 0) {
-    reze.server.print(`${line}\n`);
-  } else {
-    const p = reze.players.byId(actorId);
-    if (p && p.connected) p.consolePrint(`${line}\n`);
-  }
 }

@@ -1,9 +1,15 @@
 import * as reze from "reze";
 import { resolveBspSourceInfo } from "./bsp.js";
-import { fmtPos, sameZoneId, selectedZoneOf } from "./helpers.js";
-import { getAdapter } from "./registry.js";
 import { getAimOrFeetPos } from "./sessions.js";
-import { MAX_BEAMS_PER_TICK, MAX_LIVE_SEGMENTS, zoneEditorState } from "./state.js";
+import {
+  MAX_BEAMS_PER_TICK,
+  MAX_LIVE_SEGMENTS,
+  fmtPos,
+  getAdapter,
+  sameZoneId,
+  selectedZoneOf,
+  zoneEditorState,
+} from "./state.js";
 
 // ============================================================================
 // Live 10 Hz Private 3D Wireframe + HUD (prioritized time-sliced beam budget)

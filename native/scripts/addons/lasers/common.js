@@ -1,3 +1,15 @@
+import {
+  centroidOf,
+  clamp,
+  numOrUndef,
+  outPrint as sharedOutPrint,
+  stripQuotes,
+  toVec3,
+  tokenizeArgs,
+} from "../../core/utils.js";
+
+export { centroidOf, clamp, numOrUndef, stripQuotes, toVec3, tokenizeArgs };
+
 export const SPR_LASERBEAM = "sprites/laserbeam.spr";
 export const SPR_PLASMA_HALO = "sprites/zbeam4.spr";
 export const SPR_LIGHTNING = "sprites/lgtning.spr";
@@ -29,40 +41,6 @@ export const ZONE_MIN_DURATION = 3;
 export const ZONE_MAX_DURATION = 35;
 export const ZONE_MAX_TRIGGER_DELAY = 30;
 
-export function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-export function numOrUndef(...vals) {
-  for (const v of vals) {
-    if (typeof v === "number" && Number.isFinite(v)) return v;
-    if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) return Number(v);
-  }
-  return undefined;
-}
-
-export function toVec3(v) {
-  if (!v) return null;
-  if (Array.isArray(v)) {
-    if (v.length >= 3 && v.slice(0, 3).every((n) => typeof n === "number" && Number.isFinite(n))) {
-      return { x: v[0], y: v[1], z: v[2] };
-    }
-    return null;
-  }
-  if (
-    typeof v === "object" &&
-    typeof v.x === "number" &&
-    Number.isFinite(v.x) &&
-    typeof v.y === "number" &&
-    Number.isFinite(v.y) &&
-    typeof v.z === "number" &&
-    Number.isFinite(v.z)
-  ) {
-    return { x: v.x, y: v.y, z: v.z };
-  }
-  return null;
-}
-
 export function toForwardVec(v) {
   let x;
   let y;
@@ -83,49 +61,6 @@ export function toForwardVec(v) {
   return { x: x / len, y: y / len, z: 0 };
 }
 
-export function centroidOf(points) {
-  if (!points || points.length === 0) return null;
-  let x = 0;
-  let y = 0;
-  let z = 0;
-  for (const p of points) {
-    x += p.x;
-    y += p.y;
-    z += p.z;
-  }
-  return { x: x / points.length, y: y / points.length, z: z / points.length };
-}
-
-export function stripQuotes(s) {
-  const t = String(s || "").trim();
-  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
-    return t.slice(1, -1).trim();
-  }
-  return t;
-}
-
-export function tokenizeArgs(raw) {
-  const tokens = [];
-  const s = String(raw || "");
-  let i = 0;
-  while (i < s.length) {
-    while (i < s.length && /\s/.test(s[i])) i++;
-    if (i >= s.length) break;
-    if (s[i] === '"') {
-      i++;
-      const start = i;
-      while (i < s.length && s[i] !== '"') i++;
-      tokens.push(s.slice(start, i));
-      if (i < s.length) i++;
-    } else {
-      const start = i;
-      while (i < s.length && !/\s/.test(s[i])) i++;
-      tokens.push(s.slice(start, i));
-    }
-  }
-  return tokens;
-}
-
 export function hasLasersApi(reze) {
   return Boolean(reze.lasers && typeof reze.lasers.spawn === "function");
 }
@@ -137,13 +72,26 @@ export function isTriggerStateAllowed(core, player = null) {
   return false;
 }
 
-export function outPrint(reze, actorId, line) {
-  if (actorId === 0) {
-    reze.server.print(`${line}\n`);
-  } else {
-    const p = reze.players.byId(actorId);
-    if (p && p.connected) {
-      p.consolePrint(`${line}\n`);
-    }
-  }
+export function outPrint(_reze, actorId, line) {
+  sharedOutPrint(actorId, line);
+}
+
+export function probeCorridorHalfWidth(reze, origin, right, minHw, maxHw, probeDist = PROBE_DISTANCE) {
+  const trLeft = reze.entities.traceLine(
+    origin,
+    { x: origin.x - right.x * probeDist, y: origin.y - right.y * probeDist, z: origin.z },
+    0,
+    true
+  );
+  const trRight = reze.entities.traceLine(
+    origin,
+    { x: origin.x + right.x * probeDist, y: origin.y + right.y * probeDist, z: origin.z },
+    0,
+    true
+  );
+  const leftDist =
+    trLeft && !trLeft.allSolid && trLeft.fraction < 1.0 ? trLeft.fraction * probeDist : probeDist;
+  const rightDist =
+    trRight && !trRight.allSolid && trRight.fraction < 1.0 ? trRight.fraction * probeDist : probeDist;
+  return clamp(Math.min(leftDist, rightDist) - 16, minHw, maxHw);
 }
