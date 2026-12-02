@@ -71,16 +71,28 @@ Compiles `native/src/*.cpp` + static QuickJS-ng into `build/native/reze_mm_i386.
 ./scripts/build-native.sh --release    # Configure CMAKE_BUILD_TYPE=Release
 ```
 
-On macOS/Apple Silicon, build the isolated Linux image first:
-`./scripts/docker.sh image && ./scripts/docker.sh doctor`. Then use
-`./scripts/docker.sh build` for a native build or `./scripts/docker.sh verify` for the
-complete provision → build/deploy → check → three-scenario verification loop.
-These commands copy current Git-indexed source into a dedicated Docker named volume;
-stage new sources (or explicitly use `--include-untracked`) before validation. They never
-mount or deploy to the host's runtime and publish no ports. The image uses the release
-CI's glibc 2.31 baseline. See [container operations](OPERATIONS.md#linux-development-container)
-for caching, asset bundles and log retrieval. `REZE_BUILD_JOBS` limits native build
-parallelism; the container wrapper defaults to two jobs.
+On macOS/Apple Silicon, use the repository wrapper for functional development:
+
+```bash
+./scripts/mac-dev.sh setup
+./scripts/mac-dev.sh test
+./scripts/mac-dev.sh server
+./scripts/mac-dev.sh shutdown
+```
+
+`mac-dev.sh` cross-compiles in an ARM64 Docker container, verifies a Git source-tree
+fingerprint, transfers the i386 `.so` into an isolated accelerated x86_64 Lima
+Docker volume, and runs the repository-owned tests/server without changing the
+global Docker context. Stage new sources or set `REZE_MAC_INCLUDE_UNTRACKED=1`.
+`REZE_BUILD_JOBS` controls cross-build parallelism.
+
+The accelerated guest is not authoritative for release timing. Before certifying a
+release, run `./scripts/docker.sh --include-untracked verify` on a native x86_64
+Linux Docker host. These container workflows copy Git-indexed source into dedicated
+named volumes; they never mount or deploy to the host runtime by default and publish
+ports only through the explicit server command. See
+[Apple Silicon development](OPERATIONS.md#apple-silicon-development) and
+[container operations](OPERATIONS.md#linux-development-container).
 
 ### Step 2: Hygiene & Static Checks (`scripts/gitops-check.sh`)
 Validates repository invariants before deploying, committing, or pushing:

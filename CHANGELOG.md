@@ -45,6 +45,9 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 - Documented the verified local Apple Silicon workflow, including Hybrid
   Hypervisor setup, persistent Docker volumes, cross-build fingerprinting, and
   the requirement to keep native x86_64 as the authoritative release gate.
+- Updated `AGENTS.md` and GitOps policy to require `scripts/mac-dev.sh` for
+  Apple Silicon functional development while preserving native x86_64 release
+  certification.
 
 ## [1.7.3] - 2026-12-02
 

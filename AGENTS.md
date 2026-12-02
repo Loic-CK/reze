@@ -45,9 +45,22 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
 - A new exemption requires a short justification in this section of `AGENTS.md`. Never add a blanket exception for an entire directory.
 - For refactor-only tasks, use the existing public entrypoint as a compatibility facade and verify export parity, import resolution, behavior-sensitive tests, and the normal GitOps gates before accepting the split.
 
-## 4. macOS Validation Through Native x86_64 Linux
+## 4. macOS Local Development and Native x86_64 Validation
 
-- Apple Silicon Docker/Rosetta is valid for compilation and static checks, but **is not authoritative for HLDS runtime validation**. i386 Steam/ReHLDS binaries execute through QEMU user-mode and can fail or miss timing bugs that do not reproduce on native x86_64.
+- On Apple Silicon, use `./scripts/mac-dev.sh` for the functional local loop:
+  `setup` once, then `test`, `server`, `logs --follow`, `stop`, and `shutdown`.
+  It uses an ARM64 i386 cross-compiler for fast local builds and transfers only
+  a source-fingerprinted `.so` into an isolated accelerated x86_64 Lima VM.
+- `scripts/mac-dev.sh` must never switch the global Docker context. It may use
+  scoped `DOCKER_CONTEXT` only, and must reject an existing context/profile that
+  does not point to the expected isolated Lima socket or has host mounts.
+- Apple Silicon Docker/Rosetta remains valid for compilation and static checks,
+  but the default Docker Desktop i386 path executes through QEMU user-mode and is
+  **not authoritative for HLDS runtime validation**.
+- The accelerated Lima path is functional development, not performance
+  certification. It uses an explicit watchdog scale, pins HLDS to one guest
+  vCPU, and keeps every scenario/assertion unchanged. Failures must not be
+  retried, suppressed, or reported as native.
 - For the required HLDS scenarios from macOS, use an explicitly provided x86_64 Linux SSH runner. Configure a dedicated passwordless SSH key (never store or paste its private key); route Cloudflare Access hosts with:
 
   ```bash
@@ -58,7 +71,9 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
 
 - Treat the remote checkout as user-owned. Transfer the verified source to a separate disposable checkout (archive/rsync), initialize/stage it only as needed by the repository Docker scripts, and do not reset, clean, branch-switch, commit, tag, or push the user's existing checkout.
 - Run the repository-owned Linux path on the x86_64 host (`./scripts/docker.sh image` once, then `./scripts/docker.sh --include-untracked verify`, or the three documented isolated port-`27099` scenarios). Never use or publish live host port `27015`.
-- A Colima/Lima full-system x86_64 VM is only an experimental fallback: document QEMU timing skew and do not use it as the final authority. Native x86_64 execution is required to declare the three HLDS scenarios passed.
+- The `mac-dev` Lima/Hybrid Hypervisor guest is the repository-supported local
+  functional workflow, but native x86_64 execution is still required to declare
+  performance results or the three release HLDS scenarios authoritative.
 - If SSH/runner access is unavailable, stop and preserve the worktree/checkpoint; report runtime validation as blocked rather than claiming a passing release.
 
 ## 5. Mandatory Build -> Check -> Deploy -> Verify -> Tag -> Push Loop
