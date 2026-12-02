@@ -268,16 +268,23 @@ def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
         if not os.path.isfile(arc):
             raise RuntimeError(f"Assets archive not found: {arc}")
         api.install_assets_from_tarball(arc, cstrike_dir, args.with_yapb)
-        api.validate_installed_assets(cstrike_dir)
+        if not api.core_assets_installed(cstrike_dir, args.with_yapb):
+            raise RuntimeError(
+                f"Assets archive does not contain valid core ReZE assets: {arc}"
+            )
         ensure_optional_graph()
-        api.log("Installed custom assets from local archive.")
-        return 0
+        if api.assets_already_installed(cstrike_dir, args.with_yapb):
+            api.log("Installed custom assets from local archive.")
+            return 0
+        api.log(
+            "Installed core assets from local archive; downloading missing ZE maps."
+        )
 
     assets_url = os.environ.get(
         "REZE_ASSETS_URL", api.DEFAULT_ASSETS_URL
     ).strip()
     assets_sha = os.environ.get("REZE_ASSETS_SHA256", "").strip()
-    if assets_url:
+    if not args.assets_archive and assets_url:
         bundle_cache = os.path.join(
             cache_dir, os.path.basename(assets_url) or "reze-assets.tar.gz"
         )
@@ -310,12 +317,17 @@ def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
 
     extractor = api.find_rar_extractor()
     if extractor is None:
-        api.warn(
+        message = (
             "No RAR extractor (7z, bsdtar, unrar, or unar) installed; skipping "
             "GameBanana map/model downloads. Install 'p7zip-full' or "
             "'libarchive-tools', or pass --assets-archive <bundle.tar.gz>. Server will "
             "still start using stock CS models / de_dust2 fallback."
         )
+        if args.assets_archive:
+            raise RuntimeError(
+                f"{message} The supplied archive is missing required ZE maps."
+            )
+        api.warn(message)
         return 0
 
     if not api.core_assets_installed(cstrike_dir, args.with_yapb):

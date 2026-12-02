@@ -12,6 +12,14 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-02
+
+### Fixed
+
+- Keep legacy `reze-assets` bundles usable when new ZE maps are added: local
+  and packaged core assets are retained while missing map archives are fetched
+  and validated separately, allowing the production Docker image job to build.
+
 ## [1.7.0] - 2026-12-02
 
 ### Added

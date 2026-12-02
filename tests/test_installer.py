@@ -508,6 +508,66 @@ needs_system_deps
             install_model.assert_not_called()
             install_claws.assert_not_called()
 
+    def test_legacy_local_bundle_supplements_missing_maps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cstrike_dir = os.path.join(tmp, "cstrike")
+            for model_name in ia.REQUIRED_ZOMBIE_MODELS:
+                path = os.path.join(
+                    cstrike_dir, "models/player", model_name, f"{model_name}.mdl"
+                )
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as fh:
+                    fh.write(make_fake_mdl(f"{model_name}.mdl"))
+            for rel_claw in ia.REQUIRED_CLAW_MODELS:
+                path = os.path.join(cstrike_dir, rel_claw)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as fh:
+                    fh.write(make_fake_mdl(rel_claw))
+            os.makedirs(os.path.join(cstrike_dir, "maps"), exist_ok=True)
+            with open(os.path.join(cstrike_dir, "maps/ze_jurassicpark4.bsp"), "wb") as fh:
+                fh.write(make_fake_bsp())
+            archive = os.path.join(tmp, "legacy-assets.tar.gz")
+            with tarfile.open(archive, "w:gz"):
+                pass
+            installed = []
+
+            def install_map(_extractor, archive_path, destination):
+                map_name = os.path.splitext(os.path.basename(archive_path))[0]
+                installed.append(map_name)
+                with open(os.path.join(destination, f"maps/{map_name}.bsp"), "wb") as fh:
+                    fh.write(make_fake_bsp())
+
+            args = [
+                "install-assets",
+                "--cstrike-dir", cstrike_dir,
+                "--cache-dir", os.path.join(tmp, "cache"),
+                "--assets-archive", archive,
+            ]
+            with mock.patch.object(ia, "install_assets_from_tarball"), \
+                 mock.patch.object(ia, "find_rar_extractor", return_value=("unar", [])), \
+                 mock.patch.object(ia, "download_file", return_value=True), \
+                 mock.patch.object(ia, "install_map_from_rar", side_effect=install_map):
+                self.assertEqual(ia.main(args), 0)
+            self.assertEqual(installed, ["ze_parkour_fabi", "ze_potc_fabi"])
+
+    def test_legacy_local_bundle_requires_extractor_for_missing_maps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = os.path.join(tmp, "legacy-assets.tar.gz")
+            with tarfile.open(archive, "w:gz"):
+                pass
+            args = [
+                "install-assets",
+                "--cstrike-dir", os.path.join(tmp, "cstrike"),
+                "--cache-dir", os.path.join(tmp, "cache"),
+                "--assets-archive", archive,
+            ]
+            with mock.patch.object(ia, "assets_already_installed", return_value=False), \
+                 mock.patch.object(ia, "core_assets_installed", return_value=True), \
+                 mock.patch.object(ia, "install_assets_from_tarball"), \
+                 mock.patch.object(ia, "find_rar_extractor", return_value=None):
+                with self.assertRaisesRegex(RuntimeError, "missing required ZE maps"):
+                    ia.main(args)
+
 
 if __name__ == "__main__":
     unittest.main()
