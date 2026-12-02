@@ -47,6 +47,45 @@ with `sudo apt-get update && sudo apt-get install -y libarchive-tools`, update R
 rerun the same install command. The installer prefers `bsdtar`; the checksum-verified archive
 can be reused without deleting its cache.
 
+### Apple Silicon development
+
+`scripts/mac-dev.sh` is the supported functional-development loop for Apple
+Silicon. It never switches the active global Docker context.
+
+```bash
+./scripts/mac-dev.sh setup      # one-time Hybrid Hypervisor + VM + HLDS provision
+./scripts/mac-dev.sh test       # ARM cross-build, import, all HLDS scenarios
+./scripts/mac-dev.sh test tests/reze_native_phase_a.scenario
+./scripts/mac-dev.sh server     # isolated persistent server on 27123
+./scripts/mac-dev.sh logs --follow
+./scripts/mac-dev.sh shutdown
+```
+
+The build and runtime are deliberately separate:
+
+* Docker Desktop runs an ARM64 `reze-cross:bullseye` image with Debian's
+  `i686-linux-gnu` GCC/G++ toolchain. It produces an i386 ELF without executing
+  or emulating it.
+* Lima runs a persistent x86_64 guest accelerated by the pinned experimental
+  Hybrid Hypervisor. Its Docker daemon executes ReHLDS, Steam, and the ReZE
+  binary with a real ia32-capable guest kernel.
+* The wrapper streams only `reze_mm_i386.so` and `reze-source-tree.txt` between
+  the two Docker volumes. `test --no-native-build` fails rather than accepting a
+  binary whose recorded Git tree differs from the current source snapshot.
+* Emulated tests use `REZE_JS_WATCHDOG_SCALE=16`; normal production and native
+  x86_64 tests keep scale `1`. This changes wall-time safety margins only and
+  does not rewrite profiler milliseconds or certify timing.
+* The emulated test runner pins HLDS to one guest vCPU. Every scenario runs once
+  with its original assertions; failures are never retried or suppressed.
+
+The VM has no host directory mounts. SteamCMD, maps, SDKs, build products, and logs
+persist inside its Docker volume. `shutdown` stops the VM; rerunning `start`,
+`test`, or `server` restarts it.
+
+This path is for edit/build/run feedback. Native Linux x86_64 remains mandatory
+for release and performance claims. Full details and current limitations are in
+[Apple Silicon notes](APPLE_SILICON.md).
+
 ### Linux development container
 
 `scripts/docker.sh` uses Docker Desktop/Engine, Python 3, and the current Git checkout.

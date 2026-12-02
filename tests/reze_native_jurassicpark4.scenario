@@ -9,6 +9,8 @@ LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
 
 # Wait for ReHLDS + ReZE Native boot on ze_jurassicpark4
 WAIT_FOR Log file started 25
+WAIT_FOR Started map "ze_jurassicpark4" 25
+WAIT_FOR World triggered "Round_Start" 20
 SLEEP 1
 
 # Verify only ReZE Native is loaded.

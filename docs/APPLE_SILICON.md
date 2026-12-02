@@ -1,10 +1,15 @@
 # Running the ReZE Docker Stack on Apple Silicon (macOS arm64)
 
-Research note, not an operations contract. It answers one question: **is there an
-existing, supported way to run the ReZE container verification / server stack on an
-Apple Silicon Mac?** Short answer: **no. Native x86_64 remains required.** There is no
-Docker Desktop setting, Apple virtualization mode, or upstream ReHLDS/SteamCMD
-workaround that makes the 32-bit (i386) Steam/ReHLDS runtime work on an arm64 host.
+This document separates two requirements: **functional local development** and
+**authoritative release validation**. Docker Desktop remains unable to run the i386
+Steam/HLDS runtime because i386 ELF binaries go to qemu-user while Rosetta handles
+only x86_64. A full x86_64 system VM avoids that boundary.
+
+ReZE now provides a verified experimental functional workflow on Apple M-series:
+`scripts/mac-dev.sh` cross-compiles the i386 plugin on ARM64 Docker, then deploys it
+to an accelerated x86_64 Lima VM. The VM ran Steam/HLDS/ReGameDLL and all Phase A
+native assertions. Strict performance/release gates still require native Linux
+x86_64 because translated timing is not authoritative.
 
 Scope: facts verified on Docker Desktop 4.101.0 (released 2026-11-30, Engine 29.10.1,
 Apple VZ backend) on an Apple M4 / macOS 27.2.1, against ReHLDS `master` (commit
@@ -20,12 +25,13 @@ image), [../README.md](../README.md) (x86_64 container sections), [GITOPS.md](GI
 
 | Question | Answer |
 |---|---|
-| Supported Apple-Silicon path for i386 ReHLDS/ReGameDLL? | None documented by Docker, Apple, ReHLDS or Valve. |
+| Functional local path for i386 ReHLDS/ReGameDLL? | **Lima x86_64 with Hybrid Hypervisor**, managed by `scripts/mac-dev.sh` (experimental). |
 | Does Rosetta (Docker Desktop's "Use Rosetta" toggle) help? | **No.** Rosetta for Linux only translates x86_64 (ELF64). i386 (ELF32) is handed to QEMU user-mode. |
 | Does Docker VMM help? | **No.** It does not support Rosetta at all (amd64 slower still). |
 | Upstream workaround for the SIGSEGV? | **None.** Same crash is open upstream (ReHLDS #1166) with no maintainer response. |
-| Safe automated macOS path? | **No.** Use a native x86_64 Docker daemon (Linux/Intel/AMD host, remote x86_64 Docker context, or CI runner). |
-| Optional experiment? | Full x86_64 **system** VM (Colima/Lima/UTM, QEMU TCG) exposed as an x86_64 Docker context. `UNVERIFIED` for Steam/HLDS, very slow, not recommended for CI. |
+| Authoritative release/performance path? | Native Linux x86_64 Docker daemon, remote runner, or CI. |
+| Plain Colima/Lima QEMU TCG? | Compatible in principle, but measured too slow for ReZE's 25/80/500 ms watchdogs. |
+| Lima Hybrid Hypervisor? | Verified for functional development; source-built and experimental. |
 
 ---
 
@@ -177,10 +183,38 @@ guests.
   falling back to QEMU user-mode. `UNVERIFIED` beyond that.
   <https://docs.podman.io/en/latest/markdown/podman-machine-init.1.html>
 
-`UNVERIFIED` (deliberately not installed here, since it changes the user's Docker
-contexts): whether SteamCMD + `steamclient.so` + HLDS (`+sys_ticrate 1000`) actually run
-correctly and fast enough inside a TCG x86_64 VM. Treat it as an experiment, not a
-supported path.
+### Verified accelerated local workflow
+
+`scripts/mac-dev.sh` installs a pinned build of
+[lima-hybrid-hypervisor](https://github.com/lima-vm/lima-hybrid-hypervisor) under
+`~/.cache/reze/hybrid`. It creates an x86_64 `reze-x86-hybrid` Lima profile without
+host mounts and uses only scoped Docker contexts.
+
+```bash
+./scripts/mac-dev.sh setup
+./scripts/mac-dev.sh test
+./scripts/mac-dev.sh server
+./scripts/mac-dev.sh logs --follow
+./scripts/mac-dev.sh shutdown
+```
+
+The C++ plugin is compiled in an ARM64 Docker container with Debian's
+`i686-linux-gnu` cross toolchain. The wrapper streams only
+`reze_mm_i386.so` plus a Git source-tree fingerprint into the x86 VM's separate
+Docker volume. A prebuilt test refuses to run if that fingerprint differs from the
+current source snapshot.
+
+On the Apple M4 test host, a full cross-build took about 22 seconds and a warm
+no-op `phase_a` loop took about 23-29 seconds. HLDS booted, Steam connected, all
+nine required native assertions passed, and a persistent TCP+UDP server was
+published on port `27123`. The wrapper sets a local-only 16x watchdog scale and
+pins HLDS to one guest vCPU because translated callbacks occasionally exceed the
+production 25 ms deadline. Scenarios and assertions are unchanged and run once;
+an emulated timing failure remains a failure.
+
+Hybrid Hypervisor is experimental, source-built, and not upstream QEMU. Keep the
+profile isolated, pin the commit through `scripts/mac-dev.sh`, and do not use this
+guest to certify timing, performance, or release readiness.
 
 Other emulators (Box86/Box64/FEX, exagear) are custom emulators; upstream reports show
 them failing on ReHLDS (#1130), and they are out of scope.
@@ -189,24 +223,11 @@ them failing on ReHLDS (#1130), and they are out of scope.
 
 ## 6. Recommendation
 
-1. **Keep native x86_64 as the only supported verification/server target.** Official
-   verification: a Linux x86_64 host or Docker daemon (also a remote x86_64 Docker
-   context, a cloud VM, or CI runner). Nothing in Docker Desktop, Apple's
-   Virtualization framework or upstream changes that.
-2. **Narrowest repo change: documentation.** Add a short Apple-Silicon note to
-   `docs/OPERATIONS.md` / `README.md` pointing here, stating that Rosetta/Docker VMM do
-   not help because i386 always goes through `qemu-i386`. Docs-only: no `VERSION` bump or
-   tag per `AGENTS.md`; run `./scripts/gitops-check.sh --skip-build`.
-3. **Optional follow-up (code, coordinator's decision, not applied):** make the late
-   failure early. `docker.py`'s `doctor` (and ideally `verify`/`test`) could read
-   `docker info` Architecture and, when it is `aarch64`/`arm64`, print: "i386 binaries
-   run under QEMU user-mode even with Rosetta; ReHLDS/Steam will SIGSEGV; use an
-   x86_64 Docker context." A hard fail for `verify`/`test` with an explicit opt-out env
-   var for experiments mirrors what `server` already does. The in-container i386 gcc
-   probe cannot detect this, because a trivial ELF32 runs fine under qemu-i386.
-4. **Do not build** a custom emulator, shim for `steamclient.so`, or Docker VM wrapper.
-   A wrapper that automatically spins up a Colima x86_64 VM would be unverified, slow,
-   and would mutate user Docker contexts; at most document the manual commands above.
+1. **Use `scripts/mac-dev.sh` for daily functional development on Apple Silicon.**
+2. **Use Docker Desktop's ARM cross-compiler path for C++ builds.** It avoids Rosetta.
+3. **Keep the development watchdog scale local.** Production and native x86_64
+   validation retain the 25 ms / 80 ms / 500 ms limits.
+4. **Keep native Linux x86_64 as the release/performance authority.**
 
 ## 7. Sources
 

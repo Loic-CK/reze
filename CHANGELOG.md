@@ -12,6 +12,40 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-02
+
+### Added
+
+- Added `scripts/mac-dev.sh` for a complete Apple Silicon development loop using
+  an isolated, accelerated x86_64 Lima VM and a separate ARM64 i386
+  cross-compiler. The wrapper builds, fingerprints, transfers, deploys, tests,
+  and runs ReZE without changing the user's active Docker context.
+- Added Docker `cross-image`, `cross-build`, `deploy`, prebuilt-test, and
+  no-prepare server paths for fast cross-machine artifact transfer.
+- Updated the pre-commit hook to use the ARM64 i386 cross-build on macOS instead
+  of attempting a host-native Linux C++ build.
+
+### Changed
+
+- Development containers now keep one `RelWithDebInfo` CMake configuration
+  across provision, deploy, test, and server preparation so those actions no
+  longer invalidate each other's object files.
+- Added the explicit development-only `REZE_JS_WATCHDOG_SCALE` environment
+  override, with strict 1..16 validation and production default `1`, for
+  translated x86 runtimes.
+
+### Performance
+
+- A native ARM64 container can now cross-compile `reze_mm_i386.so` without
+  Rosetta or executing i386 code; the verified full build took about 22 seconds
+  and warm no-op builds took about 4 seconds.
+
+### Documentation
+
+- Documented the verified local Apple Silicon workflow, including Hybrid
+  Hypervisor setup, persistent Docker volumes, cross-build fingerprinting, and
+  the requirement to keep native x86_64 as the authoritative release gate.
+
 ## [1.7.3] - 2026-12-02
 
 ### Fixed

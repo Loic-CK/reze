@@ -21,6 +21,7 @@ FASTDL_URL="${FASTDL_URL:-}"
 # -debug is opt-in (DEBUG=1): it attaches gdb and leaves an unrotated
 # debug.log, which is unwanted in unattended production.
 DEBUG="${DEBUG:-0}"
+TASKSET_CPUS="${REZE_TASKSET_CPUS:-}"
 
 resolve_fastdl_url() {
     local url="${FASTDL_URL}"
@@ -132,7 +133,15 @@ if [[ "${HLDS_LOG_ON:-0}" == "1" ]]; then
 fi
 
 cd "$HLDS_DIR"
-exec ./hlds_run \
+HLDS_COMMAND=(./hlds_run)
+if [[ -n "$TASKSET_CPUS" ]]; then
+    if ! command -v taskset >/dev/null 2>&1; then
+        echo "[start] ERROR: REZE_TASKSET_CPUS requires taskset." >&2
+        exit 2
+    fi
+    HLDS_COMMAND=(taskset -c "$TASKSET_CPUS" ./hlds_run)
+fi
+exec "${HLDS_COMMAND[@]}" \
     -game cstrike \
     -strictportbind \
     -norestart \

@@ -8,6 +8,13 @@ ROOT_DIR="$(git rev-parse --show-toplevel)"
 
 # If any ReZE Native C++ sources, CMake files, or VERSION are staged, enforce the C++20 build
 if git diff --cached --name-only --diff-filter=ACMR | grep -Eq '^(native/(CMakeLists\.txt|src/.*\.(cpp|cc|c|h|hpp))|VERSION)$'; then
-    echo "[pre-commit] Native sources or VERSION staged; running C++20 build check..."
-    "$ROOT_DIR/scripts/build-native.sh"
+    if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]]; then
+        echo "[pre-commit] Native sources or VERSION staged; running ARM64 i386 cross-build check..."
+        local_context="${REZE_MAC_BUILD_CONTEXT:-desktop-linux}"
+        DOCKER_CONTEXT="$local_context" "$ROOT_DIR/scripts/docker.sh" cross-image
+        DOCKER_CONTEXT="$local_context" "$ROOT_DIR/scripts/docker.sh" --jobs "${REZE_BUILD_JOBS:-6}" cross-build
+    else
+        echo "[pre-commit] Native sources or VERSION staged; running C++20 build check..."
+        "$ROOT_DIR/scripts/build-native.sh"
+    fi
 fi

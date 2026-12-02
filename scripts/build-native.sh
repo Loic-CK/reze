@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NATIVE_SRC_DIR="$ROOT_DIR/native"
 BUILD_DIR="$ROOT_DIR/build/native"
-BUILD_TYPE="RelWithDebInfo"
+BUILD_TYPE="${REZE_BUILD_TYPE:-RelWithDebInfo}"
 CLEAN=0
 
 # shellcheck source=scripts/lib/paths.sh
@@ -50,6 +50,14 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+case "$BUILD_TYPE" in
+    Debug|Release|RelWithDebInfo) ;;
+    *)
+        echo "[build-native] ERROR: REZE_BUILD_TYPE must be Debug, Release, or RelWithDebInfo." >&2
+        exit 2
+        ;;
+esac
 
 if [[ ! -f "$NATIVE_SRC_DIR/CMakeLists.txt" ]]; then
     echo "[build-native] ERROR: $NATIVE_SRC_DIR/CMakeLists.txt not found." >&2

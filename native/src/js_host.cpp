@@ -2,6 +2,8 @@
 
 #include <chrono>
 #include <cctype>
+#include <cerrno>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -32,6 +34,30 @@ int g_inJsDispatch = 0;
 bool g_reloadPending = false;
 double g_lastFrameTime = 0.0;
 std::unordered_map<std::string, std::string> g_hotState;
+
+double ReadWatchdogScale() {
+    static const double scale = [] {
+        const char* raw = std::getenv("REZE_JS_WATCHDOG_SCALE");
+        if (!raw || !*raw) return 1.0;
+
+        char* end = nullptr;
+        errno = 0;
+        const long value = std::strtol(raw, &end, 10);
+        if (errno || !end || *end != '\0' || value < 1 || value > 16) {
+            engine::LogError(
+                "[ReZE Native] Ignoring invalid REZE_JS_WATCHDOG_SCALE; expected integer 1..16.");
+            return 1.0;
+        }
+        if (value > 1) {
+            char message[128];
+            std::snprintf(message, sizeof(message),
+                          "[ReZE Native] Development JS watchdog scale active: %ldx.", value);
+            engine::LogInfo(message);
+        }
+        return static_cast<double>(value);
+    }();
+    return scale;
+}
 
 } // namespace
 
@@ -201,7 +227,7 @@ WatchdogGuard::WatchdogGuard(double timeoutSec) {
     prevDeadline_ = g_watchdog.deadlineSec;
     prevTripped_ = g_watchdog.tripped;
 
-    const double newDeadline = NowMonotonicSec() + timeoutSec;
+    const double newDeadline = NowMonotonicSec() + timeoutSec * ReadWatchdogScale();
     if (!prevActive_ || newDeadline < g_watchdog.deadlineSec) {
         g_watchdog.deadlineSec = newDeadline;
     }

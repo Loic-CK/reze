@@ -121,6 +121,37 @@ See [Fresh-machine setup](docs/OPERATIONS.md#fresh-machine-setup-scriptsinstalls
 </details>
 
 <details>
+<summary><strong>Apple Silicon Developer Workflow — Fast Local Build, Test & Server</strong></summary>
+
+<br />
+
+Docker Desktop can compile ReZE, but cannot reliably run its 32-bit Steam/HLDS
+runtime. On Apple Silicon, use the repository wrapper to combine:
+
+1. an ARM64-native i686 cross-compiler in Docker Desktop;
+2. a persistent accelerated x86_64 Lima/Hybrid-Hypervisor VM for HLDS.
+
+```bash
+./scripts/mac-dev.sh setup
+./scripts/mac-dev.sh test
+./scripts/mac-dev.sh server
+./scripts/mac-dev.sh logs --follow
+./scripts/mac-dev.sh shutdown
+```
+
+`setup` pins and builds the experimental Hybrid Hypervisor under
+`~/.cache/reze/`, creates `reze-x86-hybrid`, and provisions Steam/HLDS once.
+Subsequent `test` calls cross-compile only changed C++ and transfer a
+source-fingerprinted `.so` into the persistent x86 Docker volume. The wrapper
+never changes the active global Docker context.
+
+This path is for functional development. Final release/performance verification
+still runs on native Linux x86_64. See [Apple Silicon notes](docs/APPLE_SILICON.md)
+and [container operations](docs/OPERATIONS.md#apple-silicon-development).
+
+</details>
+
+<details>
 <summary><strong>Developer Workflow — Reproducible Linux Build & Test Containers (<code>./scripts/docker.sh</code>)</strong></summary>
 
 <br />
@@ -137,7 +168,10 @@ Requires Docker on a native **x86_64** engine and Python 3. Runs inside an isola
 ./scripts/docker.sh stop
 ```
 
-Stage new files before running (no commit needed) or pass `--include-untracked` before the subcommand. See [Linux development container](docs/OPERATIONS.md#linux-development-container) for asset bundles and volume management, and [Apple Silicon container notes](docs/APPLE_SILICON.md) for ARM/Rosetta limits.
+Stage new files before running (no commit needed) or pass `--include-untracked`
+before the subcommand. See [Linux development container](docs/OPERATIONS.md#linux-development-container)
+for asset bundles and volume management, and [Apple Silicon notes](docs/APPLE_SILICON.md)
+for ARM/Rosetta limits and the accelerated local workflow.
 
 </details>
 

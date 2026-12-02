@@ -19,7 +19,11 @@ install_reze_native() {
 
     if [[ "$effective_mode" == "source" ]]; then
         "$ROOT_DIR/scripts/fetch-sdk.sh"
-        "$ROOT_DIR/scripts/build-native.sh" --release
+        if [[ -n "${REZE_BUILD_TYPE:-}" ]]; then
+            "$ROOT_DIR/scripts/build-native.sh"
+        else
+            "$ROOT_DIR/scripts/build-native.sh" --release
+        fi
     else
         python3 "$ASSET_HELPER" install-prebuilt-reze \
             --repo-root "$ROOT_DIR" \

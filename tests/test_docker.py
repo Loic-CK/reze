@@ -27,6 +27,11 @@ class DockerTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("provision", result.stdout)
         self.assertIn("verify", result.stdout)
+        self.assertIn("cross-build", result.stdout)
+        result = subprocess.run([str(ROOT / "scripts/mac-dev.sh"), "help"],
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("No command switches the global Docker context", result.stdout)
 
     def test_missing_cli_and_daemon_have_actionable_errors(self):
         with mock.patch.object(docker.shutil, "which", return_value=None):
@@ -48,6 +53,24 @@ class DockerTest(unittest.TestCase):
         self.assertIn("ALL", command)
         for unsafe in ("--privileged", "--network=host", "-p", "--publish", "-v", "/var/run/docker.sock"):
             self.assertNotIn(unsafe, command)
+
+    def test_cross_build_is_arm64_and_uses_isolated_volume(self):
+        args = docker.parser().parse_args([
+            "--volume", "reze-test", "--cross-image", "reze-cross:test", "cross-build",
+        ])
+        command = docker.run_arguments(
+            args, "cross-build", [], "linux/arm64", args.cross_image, "reze-test-cross")
+        self.assertEqual(command[command.index("--platform") + 1], "linux/arm64")
+        self.assertIn("reze-cross:test", command)
+        self.assertIn("type=volume,source=reze-test-cross,target=/workspace", command)
+        self.assertNotIn("type=volume,source=reze-test,target=/workspace", command)
+
+    def test_watchdog_scale_is_forwarded_only_when_explicit(self):
+        args = docker.parser().parse_args(["--watchdog-scale", "4", "test"])
+        command = docker.run_arguments(args, "test", list(docker.DEFAULT_SCENARIOS))
+        self.assertIn("REZE_JS_WATCHDOG_SCALE=4", command)
+        with self.assertRaisesRegex(ValueError, "1..16"):
+            docker.main(["--watchdog-scale", "17", "volume"])
 
     def test_volume_paths_and_scenario_options_are_rejected_before_docker(self):
         for args in (["--volume", "/host/runtime", "build"], ["--jobs", "0", "build"],
@@ -139,6 +162,12 @@ class DockerTest(unittest.TestCase):
         self.assertNotIn("--network=host", command)
         self.assertNotIn("27015", " ".join(command))
 
+        scaled = docker.parser().parse_args([
+            "--watchdog-scale", "4", "server", "--game-port", "27123",
+        ])
+        self.assertIn("REZE_JS_WATCHDOG_SCALE=4",
+                      docker.runtime_arguments(scaled, "linux/amd64"))
+
     def test_server_rejects_live_port_and_private_fastdl_url(self):
         for command in (
             ["server", "--game-port", "27015"],
@@ -155,9 +184,48 @@ class DockerTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "filesystem module"):
                 docker.docker_platform()
 
+    def test_prebuilt_commands_preserve_no_build_contract(self):
+        args = docker.parser().parse_args([
+            "test", "--no-native-build", "tests/reze_native_phase_a.scenario",
+        ])
+        image = subprocess.CompletedProcess([], 0)
+        process = mock.MagicMock()
+        process.wait.return_value = 0
+        process.__enter__.return_value = process
+        with mock.patch.object(docker, "require_docker"), \
+             mock.patch.object(docker.subprocess, "run", return_value=image), \
+             mock.patch.object(docker.subprocess, "Popen", return_value=process) as run, \
+             mock.patch.object(docker, "write_snapshot"):
+            self.assertEqual(docker.main([
+                "test", "--no-native-build", "tests/reze_native_phase_a.scenario",
+            ]), 0)
+        command = run.call_args.args[0]
+        self.assertEqual(command[-2:], ["--no-native-build", "tests/reze_native_phase_a.scenario"])
+
+        parsed = docker.parser().parse_args(["server", "--no-prepare", "--game-port", "27123"])
+        self.assertTrue(parsed.no_prepare)
+        with mock.patch.object(docker, "container_running", return_value=(False, False)), \
+             mock.patch.object(docker, "run_dev", return_value=0) as run_dev, \
+             mock.patch.object(docker.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 0, "id\n", "")), \
+             mock.patch.object(docker, "server_logs", return_value=(
+                       "ReGameDLL version: 5.30\nMetamod-r v1.3\n")):
+            with mock.patch.object(docker.time, "monotonic",
+                                   side_effect=[0, 1, 25, 25, 25]):
+                self.assertEqual(docker.start_server(parsed, "linux/amd64"), 0)
+        run_dev.assert_called_once_with(parsed, "deploy", [])
+
     def test_container_entrypoint_shell_syntax(self):
         subprocess.run(["bash", "-n", str(ROOT / "scripts/docker/entrypoint.sh")], check=True)
         subprocess.run(["bash", "-n", str(ROOT / "scripts/docker/server-entrypoint.sh")], check=True)
+        subprocess.run(["bash", "-n", str(ROOT / "scripts/mac-dev.sh")], check=True)
+        dockerfile = (ROOT / "scripts/docker/Dockerfile").read_text()
+        entrypoint = (ROOT / "scripts/docker/entrypoint.sh").read_text()
+        self.assertIn("AS cross", dockerfile)
+        self.assertIn("g++-i686-linux-gnu", dockerfile)
+        self.assertIn('REZE_BUILD_TYPE=RelWithDebInfo', dockerfile)
+        self.assertIn("reze-source-tree.txt", entrypoint)
+        self.assertIn("require_prebuilt_tree", entrypoint)
 
     def test_production_image_is_release_driven_and_first_run_bootstraps_steam(self):
         dockerfile = (ROOT / "scripts/docker/production.Dockerfile").read_text()

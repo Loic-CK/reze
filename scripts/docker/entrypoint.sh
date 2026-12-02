@@ -4,7 +4,7 @@ set -euo pipefail
 action="${1:-doctor}"
 shift || true
 case "$action" in
-    doctor|build|check|prepare|provision|test|verify) ;;
+    doctor|build|check|cross-build|deploy|prepare|provision|test|verify) ;;
     *) echo "[docker] ERROR: unsupported action: $action" >&2; exit 2 ;;
 esac
 
@@ -12,14 +12,16 @@ mkdir -p state/home state/scratch state/build state/logs
 export CMAKE_BUILD_PARALLEL_LEVEL="${REZE_BUILD_JOBS:-2}"
 export MAKEFLAGS="-j${REZE_BUILD_JOBS:-2}"
 
-# Running this probe catches Docker backends that emulate amd64 but not i386.
-printf 'int main(void) { return 0; }\n' | gcc -m32 -x c - -o state/scratch/i386-probe
-if ! state/scratch/i386-probe; then
-    echo "[docker] ERROR: this Docker backend cannot execute i386 ELF binaries." >&2
-    echo "[docker] Enable x86 emulation in Docker Desktop, or use a Linux x86_64 Docker context." >&2
-    exit 1
+if [[ "$action" != "cross-build" ]]; then
+    # Running this probe catches Docker backends that emulate amd64 but not i386.
+    printf 'int main(void) { return 0; }\n' | gcc -m32 -x c - -o state/scratch/i386-probe
+    if ! state/scratch/i386-probe; then
+        echo "[docker] ERROR: this Docker backend cannot execute i386 ELF binaries." >&2
+        echo "[docker] Enable x86 emulation in Docker Desktop, or use a Linux x86_64 Docker context." >&2
+        exit 1
+    fi
+    rm state/scratch/i386-probe
 fi
-rm state/scratch/i386-probe
 if [[ "$action" == doctor ]]; then
     echo "[docker] OK: Linux amd64 toolchain and i386 execution; no host ports published."
     exit 0
@@ -37,9 +39,35 @@ provision() {
     ./scripts/install.sh --from-source --no-deps --no-start --no-verify --yes "$@"
 }
 
-deploy() {
+deploy_built() {
     ./scripts/fetch-sdk.sh
     ./scripts/deploy.sh --build-native --clean
+}
+
+record_prebuilt_tree() {
+    git write-tree > build/native/reze-source-tree.txt
+}
+
+require_prebuilt_tree() {
+    local expected actual
+    if [[ ! -f "build/native/reze_mm_i386.so" ||
+          ! -f "build/native/reze-source-tree.txt" ]]; then
+        echo "[docker] ERROR: prebuilt ReZE artifact and source fingerprint are missing." >&2
+        echo "[docker] Run ./scripts/mac-dev.sh build (or build on the fast local cross-compiler) first." >&2
+        exit 1
+    fi
+    expected="$(tr -d '\r\n' < build/native/reze-source-tree.txt)"
+    actual="$(git write-tree)"
+    if [[ "$expected" != "$actual" ]]; then
+        echo "[docker] ERROR: prebuilt ReZE artifact is stale." >&2
+        echo "[docker] Expected source tree $expected, current source tree is $actual." >&2
+        exit 1
+    fi
+}
+
+deploy_prebuilt() {
+    require_prebuilt_tree
+    ./scripts/deploy.sh --clean
 }
 
 run_tests() {
@@ -59,30 +87,42 @@ run_tests() {
             fi
         done < "$scenario"
         name="$(basename "$scenario" .scenario)"
+        local log_dir="/workspace/state/logs/$name"
         FASTDL=0 PORT=27099 ./tests/run_server_test.sh --port 27099 \
-            --log-dir "/workspace/state/logs/$name" "$scenario"
+            --log-dir "$log_dir" "$scenario"
     done
 }
 
 case "$action" in
+    cross-build)
+        ./scripts/fetch-sdk.sh
+        ./scripts/build-native.sh
+        record_prebuilt_tree
+        ;;
     build)
         ./scripts/fetch-sdk.sh
         ./scripts/build-native.sh --release
         ;;
     check) ./scripts/gitops-check.sh --skip-build ;;
+    deploy) deploy_prebuilt ;;
     prepare)
         provision "$@"
-        deploy
+        deploy_built
         ./scripts/gitops-check.sh
         ;;
     provision) provision "$@" ;;
     test)
-        deploy
+        if [[ "${1:-}" == "--no-native-build" ]]; then
+            shift
+            deploy_prebuilt
+        else
+            deploy_built
+        fi
         run_tests "$@"
         ;;
     verify)
         provision "$@"
-        deploy
+        deploy_built
         ./scripts/gitops-check.sh
         run_tests
         ;;
