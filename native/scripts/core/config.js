@@ -132,21 +132,6 @@ export function loadConfig() {
         }
       }
     }
-
-    // Optional shop.json merged into items domain AND under root "shop" key
-    // (AMXX reze_config.sma merges shop.json under both "items" and "shop")
-    const shopObj = readJsonFile(`${dir}/shop.json`);
-    if (isPlainObject(shopObj)) {
-      mergedDomains.items = deepMerge(mergedDomains.items, shopObj);
-      mergedRoot.items = deepMerge(
-        isPlainObject(mergedRoot.items) ? mergedRoot.items : {},
-        shopObj
-      );
-      mergedRoot.shop = deepMerge(
-        isPlainObject(mergedRoot.shop) ? mergedRoot.shop : {},
-        shopObj
-      );
-    }
   }
 
   // 2. Prefix overrides: maps/prefixes/<prefix>.json and <prefix>_.json

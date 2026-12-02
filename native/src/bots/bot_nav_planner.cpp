@@ -292,8 +292,6 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
         int nodeId;
         float dist;
         NavEdgeKind kind;
-        int linkedBsp;
-        int linkedEnt;
     };
     auto gatherEndpointCands = [&](const Vec3& pt, bool isStart, float maxRad) {
         struct RawCand {
@@ -338,7 +336,7 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
                 if (kind == NavEdgeKind::Ladder && !bothLadder) continue;
                 if (kind == NavEdgeKind::Swim && !bothWater) continue;
                 if (FeasibleMotion(g, world, segA, segB, kind, useEngineTraces, budget)) {
-                    cands.push_back({i, d, kind, -1, 0});
+                    cands.push_back({i, d, kind});
                     break;
                 }
             }

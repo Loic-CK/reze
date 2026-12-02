@@ -818,10 +818,6 @@ bool IsNoJumpSlowdown();
 void SetDoubleJumpPolicy(bool enabled, float boostZ = 275.0f, uint32_t allowedPlayerMask = 0xFFFFFFFFu, int maxAirJumps = 1);
 int GetPlayerAirJumpsUsed(int id);
 
-/// Non-Blocking Loopback UDP Telemetry (-> scripts/fastdl.py Live 2D Web Radar)
-void ConfigureTelemetry(bool enabled, const char* host, uint16_t port);
-bool SendTelemetryPacket(const char* payload, size_t len);
-
 // --- Fake Clients & Native Bot Engine Primitives ---
 int CreateFakeClient(const char* name, CsTeam team, bool respawnIfAllowed = false);
 bool KickClient(int id, const char* reason = "Removed");

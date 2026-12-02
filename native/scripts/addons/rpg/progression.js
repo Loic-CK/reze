@@ -458,7 +458,6 @@ const BONUS_STAT_LABELS = {
   armor_shred: "Armor shred",
   regen_hps: "Regen",
   materia_cd_red: "Materia CD",
-  infect_power: "Infect",
 };
 const PERCENT_BONUS_STATS = new Set([
   "damage_dealt",
@@ -472,7 +471,6 @@ const PERCENT_BONUS_STATS = new Set([
   "boss_dmg",
   "armor_shred",
   "materia_cd_red",
-  "infect_power",
 ]);
 
 function formatBonusStats(stats) {

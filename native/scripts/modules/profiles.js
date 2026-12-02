@@ -93,23 +93,6 @@ export { makeDefaultProfile };
 // Index (_index.json)
 // ============================================================================
 
-function loadIndex() {
-  const raw = reze.server.readFile(INDEX_FILE);
-  if (raw === null) return;
-  try {
-    const parsed = JSON.parse(raw);
-    if (!isPlainObject(parsed)) return;
-    index = {
-      byAuthId: isPlainObject(parsed.byAuthId) ? parsed.byAuthId : {},
-      byUsername: isPlainObject(parsed.byUsername) ? parsed.byUsername : {},
-      byTokenHash: isPlainObject(parsed.byTokenHash) ? parsed.byTokenHash : {},
-      byLanName: isPlainObject(parsed.byLanName) ? parsed.byLanName : {},
-    };
-  } catch (err) {
-    reze.server.error(`[ReZE Profiles] Corrupt index file; rebuilding (${err})`);
-  }
-}
-
 function saveIndex() {
   reze.server.writeFileAtomic(INDEX_FILE, JSON.stringify(index, null, 2), true);
   indexDirty = false;
@@ -741,7 +724,6 @@ export function initProfiles() {
   if (initialized) return;
   initialized = true;
 
-  loadIndex();
   rebuildIndex();
   registerProfileRuntime({
     reze,

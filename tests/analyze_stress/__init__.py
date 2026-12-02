@@ -1,12 +1,6 @@
 """ReZE Native stress-test telemetry analyzer compatibility facade."""
 
-import argparse
-import json
-import math
-import os
-import re
 import sys
-from collections import OrderedDict
 
 from .cli import build_arg_parser, main
 from .correlation import _normalize_timed_entry, merge_entries

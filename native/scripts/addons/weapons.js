@@ -21,7 +21,6 @@ const PRIMARY_SLOT = 1;
 const SECONDARY_SLOT = 2;
 
 const CSW_HEGRENADE = 4;
-const CSW_SMOKEGRENADE = 9;
 const CSW_FLASHBANG = 25;
 const CSW_P228 = 1;
 const MATERIA_PISTOL = "weapon_p228";

@@ -44,11 +44,7 @@ function restoreGrenadeBindings() {
       }
     }
   }
-  if (typeof reze.state.delete === "function") {
-    reze.state.delete("combat.playerGrenadeBinds");
-  } else {
-    reze.state.del("combat.playerGrenadeBinds");
-  }
+  reze.state.del("combat.playerGrenadeBinds");
 }
 
 export function initCombat() {

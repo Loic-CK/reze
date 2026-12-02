@@ -3,7 +3,6 @@ import {
   bindAimedBspSource,
   deleteZone,
   exitEditor,
-  getAimOrFeetPos,
   nudgeSelectedZone,
   runCustomAction,
   selectZone,

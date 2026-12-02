@@ -66,7 +66,6 @@ struct FramePerfState {
     double maxLasersMs = 0.0;
     // Current (in-progress) frame accumulators
     double curFrameJsMs = 0.0;
-    uint32_t curFrameJsCalls = 0;
     double curStartFrameMs = 0.0;
     double curLasersMs = 0.0;
     // Spike buckets
@@ -142,7 +141,6 @@ void RecordEvent(const char* eventName, double elapsedMs, size_t listenerCount,
     event.samples.push(elapsedMs);
     if (attributeToFrame) {
         State().framePerf.curFrameJsMs += elapsedMs;
-        if (countAsFrameCall) ++State().framePerf.curFrameJsCalls;
     }
 }
 
@@ -466,7 +464,6 @@ void BeginFrame() {
         js_host::profiler::State().framePerf.lasersSamples.push(lzMs);
     }
     js_host::profiler::State().framePerf.curFrameJsMs = 0.0;
-    js_host::profiler::State().framePerf.curFrameJsCalls = 0;
     js_host::profiler::State().framePerf.curStartFrameMs = 0.0;
     js_host::profiler::State().framePerf.curLasersMs = 0.0;
     js_host::profiler::State().framePerf.prevFrameStartSec = nowSec;

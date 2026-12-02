@@ -20,7 +20,6 @@ import {
   setGameState,
   recalcCounts,
   clearAllFirstZmFreezes,
-  applyCountdownHoldPlayer,
   applyCountdownHoldAll,
   releaseCountdownHoldAll,
   applyHumanDefaults,
@@ -500,7 +499,6 @@ export function registerMode(spec) {
     weight: Math.max(0, Number(spec.weight ?? 100)),
     allowRespawn: spec.allowRespawn !== false,
     allowShop: spec.allowShop !== false,
-    onStart: typeof spec.onStart === "function" ? spec.onStart : null,
   };
 
   if (live.modeByKey.has(key)) {

@@ -394,11 +394,9 @@ export function cacheMapSpawns() {
 // Live Snapshot Persistence (survives mid-round `reze_js_reload`)
 // ============================================================================
 
-// `reze.state` is the hot-reload-safe JSON store; the native binding exposes
-// `del` (spec alias `delete` is used when present).
+// `reze.state` is the hot-reload-safe JSON store.
 export function deleteLiveSnapshotKey() {
-  if (typeof reze.state.delete === "function") reze.state.delete("core.liveSnapshot");
-  else reze.state.del("core.liveSnapshot");
+  reze.state.del("core.liveSnapshot");
 }
 
 export function saveLiveSnapshot() {

@@ -128,7 +128,7 @@ export function getMateriaZoneSummaryLines(z) {
   ];
 }
 
-export function nudgeMateriaZone(z, field, delta, aimPos = null) {
+export function nudgeMateriaZone(z, field, delta) {
   if (!z) return null;
   const d = Number(delta);
   const step = Number.isFinite(d) ? d : 1;
@@ -148,7 +148,7 @@ export function nudgeMateriaZone(z, field, delta, aimPos = null) {
       break;
     }
     case "radius":
-      z.radius = clamp((z.radius || 160) + step * (Math.abs(step) === 16 ? 1 : 1) * (Number.isFinite(d) ? d : 16), 32, 1024);
+      z.radius = clamp((z.radius || 160) + (Number.isFinite(d) ? d : 16), 32, 1024);
       break;
     case "cooldown":
       z.cooldown = clamp((z.cooldown || 30) + (Number.isFinite(d) ? d : 5), 5, 300);

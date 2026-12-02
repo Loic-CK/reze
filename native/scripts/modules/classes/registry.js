@@ -3,7 +3,6 @@ import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
 import { state } from "./state.js";
 import {
-  MAX_SLOTS,
   ZOMBIE_ALLOWED_WEAPONS,
   clamp,
   isValidPlayerId,

@@ -110,7 +110,6 @@ export function tickCharge(boss, st, cast, now, dt, rt) {
   });
   if (typeof ent.setAnim === "function") {
     ent.setAnim(boss.preset.seq.run, 2.0, false);
-    boss.lastSeq = -1;
   }
 
   const ms = reze.bossMotor?.getState(boss.entId);

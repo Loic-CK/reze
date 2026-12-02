@@ -8,26 +8,11 @@ implementation is split into cohesive modules under scripts/install/.
 from __future__ import annotations
 
 import argparse
-import glob
-import hashlib
-import io
-import json
 import os
-import platform
 import re
-import secrets
 import shutil
-import socket
-import stat
-import struct
 import subprocess
 import sys
-import tarfile
-import tempfile
-import time
-import urllib.error
-import urllib.request
-import zipfile
 from typing import Callable, Iterable
 
 if __package__:

@@ -67,7 +67,6 @@ void OnBridgePlayerPutInServer(int id);
 void OnBridgePlayerDisconnect(int id);
 void OnBridgeTick10Hz(double gameTime);
 bool HandlePlayerMenuChoice(int id, int slot);
-bool IsUseVtableHooked(edict_t* ent);
 } // namespace reze::internal
 
 // ============================================================================

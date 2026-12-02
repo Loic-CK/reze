@@ -16,7 +16,6 @@ export const HITGROUP_LEFTARM = 4;
 export const HITGROUP_RIGHTARM = 5;
 export const HITGROUP_LEFTLEG = 6;
 export const HITGROUP_RIGHTLEG = 7;
-export const HITGROUP_SHIELD = 8;
 export const WEAPON_NONE = 0;
 export const WEAPON_HEGRENADE = 4;
 export const WEAPON_SMOKEGRENADE = 9;

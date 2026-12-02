@@ -8,7 +8,7 @@ export const SND_FLAME = "ambience/flameburst1.wav";
 export const SND_BLIP = "buttons/blip1.wav";
 export const SND_BEAM = "debris/beamstart7.wav";
 
-export const FL_FROZEN = 1 << 6;
+export const FL_FROZEN = 1 << 12;
 export const RENDER_FX_NONE = 0;
 export const RENDER_FX_GLOWSHELL = 19;
 export const RENDER_NORMAL = 0;

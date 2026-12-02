@@ -835,7 +835,7 @@ declare module "reze" {
   };
 
   // ==========================================================================
-  // Native C++ Superpowers: BSP Graph, Network /hide, Semiclip, Physics, UDP
+  // Native C++ Superpowers: BSP Graph, Network /hide, Semiclip, Physics
   // ==========================================================================
 
   export interface BspTargetLink {

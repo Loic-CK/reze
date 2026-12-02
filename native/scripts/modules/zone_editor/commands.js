@@ -3,7 +3,6 @@ import { enterEditor } from "./controller.js";
 import { openEditorMenu, printExportToPlayer } from "./menus.js";
 import { exitEditor, getEditorSession, isEditing } from "./sessions.js";
 import { stripQuotes } from "./helpers.js";
-import { zoneEditorState } from "./state.js";
 
 // ============================================================================
 // Commands

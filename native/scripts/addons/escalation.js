@@ -49,7 +49,6 @@ import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as classes from "../modules/classes.js";
-import * as director from "../modules/director.js";
 import * as mapprofile from "../modules/mapprofile.js";
 import * as econ from "../modules/economy.js";
 import * as hud from "../modules/hud.js";

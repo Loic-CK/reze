@@ -4,7 +4,6 @@ import * as director from "../../modules/director.js";
 import {
   CSW_FLASHBANG,
   CSW_HEGRENADE,
-  state,
   targetKey,
 } from "./runtime.js";
 import {
@@ -336,13 +335,10 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
       return cmd;
     }
     if (objDist > 85) {
-      meta.buttonUseStart = 0;
       applySubGoalToCommand(cmd, p, meta, chosenPlan, chosenTarget.position, false);
       if (chosenTarget.classname === "func_button" && objDist < 120) {
-        cmd.use = objDist <= 74 && hasSight(p, chosenTarget.position) && Math.floor(now * 4) % 2 === 0;
         cmd.hasAimTarget = true;
         cmd.aimTarget = chosenTarget.position;
-        meta.buttonUseStart = now;
       }
       return cmd;
     }
@@ -570,18 +566,13 @@ export function planZombieBot(id, p, meta, tier, now, snap, bs) {
     return cmd;
   }
 
-  // 3. Direct / flank pursuit along nav waypoints
-  let goal = advanceAndPickWaypoint(
+  // 3. Direct pursuit along nav waypoints
+  const goal = advanceAndPickWaypoint(
     meta,
     p.origin,
     activeZmPlan ? activeZmPlan.waypoints : null,
     pursuitTarget.origin
   );
-  if (meta.zombieArch === "flanker" && hDist > 260 && goal === pursuitTarget.origin) {
-    const dir = reze.vec.normalize(reze.vec.sub(pursuitTarget.origin, p.origin));
-    const perp = { x: -dir.y * meta.flankSign, y: dir.x * meta.flankSign, z: 0 };
-    goal = reze.vec.add(pursuitTarget.origin, reze.vec.scale(perp, 110));
-  }
 
   cmd.mode = "run_to";
   cmd.moveGoal = goal;

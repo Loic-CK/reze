@@ -40,8 +40,6 @@ void MM_ServerDeactivate() {
     reze::bot_world::OnMapEnd();
     reze::internal::OnBridgeMapEnd();
     reze::lasers::ClearAll();
-    reze::boss_motor::ClearAll();
-    reze::engine::ResetLightStyle();
     reze::bsp::Clear();
 
     g_SemiclipTeam.fill(0);
@@ -51,7 +49,6 @@ void MM_ServerDeactivate() {
     g_HideMask.fill(0u);
     g_SawPutInServer.fill(false);
 
-    reze::vm::RunIdleGC();
     RETURN_META(MRES_IGNORED);
 }
 

@@ -1,5 +1,5 @@
 import * as reze from "reze";
-import { TRIGGER_BSP_CLASSES, zoneEditorState } from "./state.js";
+import { TRIGGER_BSP_CLASSES } from "./state.js";
 
 // ============================================================================
 // Universal BSP Source Helpers (named targetname OR @ent: encoded unnamed brush)

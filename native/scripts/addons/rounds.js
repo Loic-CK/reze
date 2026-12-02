@@ -60,34 +60,6 @@ function pickFreshSubset(players, count) {
   return chosen;
 }
 
-function pickFarthestSubset(players, count) {
-  if (players.length <= count) return players.slice();
-  const chosen = [];
-  const pool = players.slice();
-
-  // First pick random
-  const firstIdx = Math.floor(Math.random() * pool.length);
-  chosen.push(pool.splice(firstIdx, 1)[0]);
-
-  while (chosen.length < count && pool.length > 0) {
-    let bestIdx = 0;
-    let bestMinDist = -1;
-    for (let i = 0; i < pool.length; i++) {
-      let minDist = Infinity;
-      for (const c of chosen) {
-        const d = reze.vec.distance(pool[i].origin, c.origin);
-        if (d < minDist) minDist = d;
-      }
-      if (minDist > bestMinDist) {
-        bestMinDist = minDist;
-        bestIdx = i;
-      }
-    }
-    chosen.push(pool.splice(bestIdx, 1)[0]);
-  }
-  return chosen;
-}
-
 function startMultiInfection() {
   const humans = reze.players.alive().filter((p) => core.isHuman(p.id));
   if (humans.length <= 1) return;
@@ -101,9 +73,8 @@ function startMultiInfection() {
   want = Math.max(minFirst, Math.min(want, maxFirst));
   if (want >= humans.length) want = Math.max(1, humans.length - 1);
 
-  // Fresh-candidate first pick, then farthest-spread among the rest (AMXX behavior)
   const freshPicks = pickFreshSubset(humans, Math.min(want, humans.length));
-  const picks = pickFarthestSubset(freshPicks.length > 0 ? freshPicks : humans, want);
+  const picks = freshPicks.length > 0 ? freshPicks : humans.slice(0, want);
 
   for (const p of picks) {
     if (core.infect(p.id, 0, core.InfectReason.FIRST_ZOMBIE, true, false)) {

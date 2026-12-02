@@ -46,7 +46,6 @@ struct UserMsgIds {
     int deathMsg = 0;
     int sendAudio = 0;
     int teamInfo = 0;
-    int scoreInfo = 0;
     int armorType = 0;
     int screenShake = 0;
     int hostagePos = 0;
@@ -57,13 +56,6 @@ struct UserMsgIds {
     int serverName = 0;
 };
 UserMsgIds g_MsgIds{};
-
-// Cached global light-style patterns (index 0 defaults to "m" = normal lighting)
-std::array<std::string, 64> g_LightStyles = [] {
-    std::array<std::string, 64> styles{};
-    styles[0] = "m";
-    return styles;
-}();
 
 // ============================================================================
 // Safe Entity / Player Access Helpers (YaPB pre-init safe!)
@@ -350,7 +342,6 @@ void RefreshUserMsgIds() {
     g_MsgIds.deathMsg   = ResolveUserMsg("DeathMsg");
     g_MsgIds.sendAudio  = ResolveUserMsg("SendAudio");
     g_MsgIds.teamInfo   = ResolveUserMsg("TeamInfo");
-    g_MsgIds.scoreInfo  = ResolveUserMsg("ScoreInfo");
     g_MsgIds.armorType  = ResolveUserMsg("ArmorType");
     g_MsgIds.screenShake = ResolveUserMsg("ScreenShake");
     g_MsgIds.hostagePos = ResolveUserMsg("HostagePos");

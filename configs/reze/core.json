@@ -118,8 +118,7 @@
     },
     "grenades": {
       "block_human_flash": true,
-      "trail_sprite": "sprites/laserbeam.spr",
-      "ring_sprite": "sprites/shockwave.spr"
+      "trail_sprite": "sprites/laserbeam.spr"
     }
   },
   "grenades": {
@@ -283,13 +282,7 @@
     "ping_duration": 6.0
   },
   "materia": {
-    "enabled": true,
-    "entwatch_hud": true,
-    "radar_markers": true,
-    "use_key_activate": true,
-    "drop_on_death": true,
-    "announce_pickup": true,
-    "announce_cast": true
+    "use_key_activate": true
   },
   "leader": {
     "vote_ratio": 0.4

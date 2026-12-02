@@ -163,7 +163,7 @@ fi
 # ------------------------------------------------------------------------------
 shopt -s nullglob
 SHELL_SCRIPTS=()
-for s in "$ROOT_DIR"/scripts/*.sh "$ROOT_DIR"/.githooks/* "$ROOT_DIR"/start.sh "$ROOT_DIR"/update.sh "$ROOT_DIR"/tests/*.sh; do
+for s in "$ROOT_DIR"/scripts/*.sh "$ROOT_DIR"/scripts/install/*.sh "$ROOT_DIR"/scripts/docker/*.sh "$ROOT_DIR"/.githooks/* "$ROOT_DIR"/start.sh "$ROOT_DIR"/update.sh "$ROOT_DIR"/tests/*.sh; do
     [[ -f "$s" ]] && SHELL_SCRIPTS+=("$s")
 done
 
@@ -275,7 +275,7 @@ if [[ "$STAGED_ONLY" -eq 1 ]]; then
         fi
     done
 else
-    for pf in "$ROOT_DIR"/scripts/*.py "$ROOT_DIR"/tests/*.py; do
+    for pf in "$ROOT_DIR"/scripts/*.py "$ROOT_DIR"/scripts/install/*.py "$ROOT_DIR"/scripts/fastdl/*.py "$ROOT_DIR"/tests/*.py "$ROOT_DIR"/tests/analyze_stress/*.py; do
         [[ -f "$pf" ]] && PY_FILES+=("$pf")
     done
 fi

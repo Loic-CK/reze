@@ -261,8 +261,6 @@ JSValue Fx_dlight(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* a
 JSValue Fx_tempSprite(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Fx_sparks(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue MakeBspEntityObject(JSContext* ctx, const BspEntityInfo& e);
-JSValue MakeBspActivatorArray(JSContext* ctx, const std::vector<BspActivatorLink>& list);
-JSValue MakeIntArray(JSContext* ctx, const std::vector<int>& vals);
 JSValue MakeBspCausalObject(JSContext* ctx, const BspCausalGraph& c);
 JSValue MakeBspObjectiveObject(JSContext* ctx, const BspObjectiveInfo& o);
 JSValue MakeBspMapDataObject(JSContext* ctx, const BspMapData& data);

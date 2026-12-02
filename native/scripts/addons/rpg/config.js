@@ -107,7 +107,7 @@ function buildFallbackTree(treeKey) {
           : { boss_dmg: 0.04, damage_dealt: 0.02 };
       case "plague":
         return big
-          ? { hp_mult: 0.1, damage_dealt: 0.05, infect_power: 0.1 }
+          ? { hp_mult: 0.1, damage_dealt: 0.05 }
           : { hp_mult: 0.03, damage_dealt: 0.02 };
       default:
         return {};
@@ -154,11 +154,6 @@ function buildFallbackTree(treeKey) {
           node.stats = { armor_shred: 0.35, damage_dealt: 0.1 };
           node.reqLevel = 20;
           node.name = "Acid Claws Keystone";
-        } else if (isHuman) {
-          node.perk = "adrenaline_surge";
-          node.stats = { speed: 15 };
-          node.reqLevel = 20;
-          node.name = "Adrenaline Surge Keystone";
         }
       }
       addNode(node);

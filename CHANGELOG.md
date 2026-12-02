@@ -12,10 +12,21 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
-### Documentation
+## [1.4.5] - 2026-12-02
 
-- Enforce AI-context file-size limits, complete changelog coverage, and native
-  x86_64 SSH validation from Apple Silicon in `AGENTS.md`.
+### Fixed
+
+- Fixed Frost Materia setting `FL_GODMODE` (`1 << 6`) instead of `FL_FROZEN` (`1 << 12`) in `materia_effects/definitions.js`.
+- Fixed `detonateFrost` in `grenades.js` returning early inside the loop after freezing only the first zombie.
+- Fixed Materia READY chat notification condition in `materia/pickup.js` and `nudgeMateriaZone` radius step calculation in `materia/zone.js`.
+- Fixed `OnBossDamage` in `native/src/js/events.cpp` to validate player attacker bounds (`1..kMaxPlayers`) before wrapping as `Player`.
+- Removed redundant double `ClearAll()`, `ResetLightStyle()`, and `RunIdleGC()` calls in `MM_ServerDeactivate`.
+- Fixed `scripts/gitops-check.sh` to validate `.sh` and `.py` files in `scripts/install/`, `scripts/docker/`, `scripts/fastdl/`, and `tests/analyze_stress/`.
+
+### Changed
+
+- Removed dead/unreachable JS & C++ code, wasted `loadIndex()` boot read in `profiles.js`, legacy `shop.json` / `reze.state.delete` shims, unused `mapprofile.d.ts`, unused `emulator` Docker stage, unimplemented telemetry declarations in `engine_api.h`, unread `core.json` keys, and unused imports across JS and Python.
+- Enforce AI-context file-size limits, complete changelog coverage, and native x86_64 SSH validation from Apple Silicon in `AGENTS.md`.
 
 ## [1.4.4] - 2026-12-01
 

@@ -263,7 +263,6 @@ void SetLightStyle(int style, const char* pattern) {
     const int s = std::clamp(style, 0, 63);
     char sanitized[64];
     SanitizeLightStyle(pattern, sanitized);
-    g_LightStyles[s] = sanitized;
     if (g_engfuncs.pfnLightStyle) {
         g_engfuncs.pfnLightStyle(s, sanitized);
     }

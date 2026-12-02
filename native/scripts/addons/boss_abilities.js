@@ -151,7 +151,6 @@ function setBossAnim(boss, seq, framerate = 1.0) {
   const ent = reze.entities.byId(boss.entId);
   if (ent && ent.valid && typeof ent.setAnim === "function" && Number.isFinite(seq)) {
     ent.setAnim(seq, framerate, true);
-    boss.lastSeq = -1; // force the AI tick to re-pick walk/run/idle when the ability ends
   }
 }
 
@@ -441,7 +440,6 @@ export function onBossEnrageCheck(boss) {
     ent.setRendering(19, { r: 255, g: 55, b: 30 }, 0, 20);
     if (typeof ent.setAnim === "function") {
       ent.setAnim(boss.preset.seq.enrage ?? boss.preset.seq.attack, 1.4);
-      boss.lastSeq = -1;
     }
   }
   if (sprShockwave > 0) {

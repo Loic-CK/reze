@@ -282,8 +282,6 @@ class Graph:
             return None
         if mod.has_default:
             return True
-        for spec in mod.star_from:  # `export * from` does NOT re-export default
-            continue
         return False
 
     def check(self):

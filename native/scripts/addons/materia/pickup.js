@@ -158,15 +158,8 @@ export function onTick10Hz(now) {
           const prev = (materiaContext.lastButtons.get(id) || 0) & IN_USE;
           const prevOld = (p.oldButtons & IN_USE) !== 0;
           const lastUse = materiaContext.lastEntityUseAt.get(id) || 0;
-          if (pressed && !prev && !prevOld && now - lastUse >= 0.25) {
-            if (getPlayerMateria(id)) {
-              castPlayerMateria(id);
-            } else {
-              const inst = nearestWorldInstance(p);
-              if (inst && canPickup(id, inst, now)) {
-                attachInstanceToPlayer(inst, p);
-              }
-            }
+          if (pressed && !prev && !prevOld && now - lastUse >= 0.25 && getPlayerMateria(id)) {
+            castPlayerMateria(id);
           }
         }
       }
@@ -206,22 +199,20 @@ export function onTick1Hz(now) {
   }
   materiaContext.hadRadarInstances = true;
 
-  if (materiaContext.activeInstances.length > 0) {
-    const lines = formatEntWatchLines(now);
-    if (lines.length > 0) {
-      const text = `Materia:\n${lines.join("\n")}`;
-      for (const p of reze.players.all()) {
-        if (!p.connected || p.bot || p.hltv) continue;
-        if (!isEntWatchEnabledFor(p.id)) continue;
-        try {
-          reze.hud.dhud(
-            p.id,
-            { x: 0.015, y: 0.24, r: 165, g: 235, b: 255, holdTime: 1.15 },
-            text
-          );
-        } catch (_err) {
-          // ignore
-        }
+  const lines = formatEntWatchLines(now);
+  if (lines.length > 0) {
+    const text = `Materia:\n${lines.join("\n")}`;
+    for (const p of reze.players.all()) {
+      if (!p.connected || p.bot || p.hltv) continue;
+      if (!isEntWatchEnabledFor(p.id)) continue;
+      try {
+        reze.hud.dhud(
+          p.id,
+          { x: 0.015, y: 0.24, r: 165, g: 235, b: 255, holdTime: 1.15 },
+          text
+        );
+      } catch (_err) {
+        // ignore
       }
     }
   }
@@ -251,7 +242,7 @@ export function onTick1Hz(now) {
     const cp = reze.players.byId(inst.ownerId);
     if (!cp || !cp.connected || !cp.alive || cp.bot || cp.hltv) continue;
     const cdLeft = inst.cooldown - (now - inst.lastCastAt);
-    if (cdLeft <= 0 && now - inst.lastCastAt > 0 && now - inst.lastCastAt < 1.5) {
+    if (inst.lastCastAt > 0 && cdLeft <= 0 && cdLeft > -1.5) {
       cp.chat(`^4[ReZE]^1 Your ^3${inst.label} Materia^1 [${inst.code}] is ^3READY^1 — /use to cast!`);
     }
   }

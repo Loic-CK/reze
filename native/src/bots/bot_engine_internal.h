@@ -56,7 +56,6 @@ struct BotSlot {
     BotState state{};
 
     double accumSec = 0.0;
-    double lastTickTime = 0.0;
     double commandAt = -10.0;
     Vec3 rideOffset{};
     bool hasRideOffset = false;
@@ -100,7 +99,6 @@ struct BotSlot {
         state = BotState{};
         state.managed = managed;
         accumSec = static_cast<double>(slotId) * (kBotStepSec / 16.0);
-        lastTickTime = now;
         commandAt = -10.0;
         cmd = BotCommand{};
         hasRideOffset = false;

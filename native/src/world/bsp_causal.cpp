@@ -127,11 +127,8 @@ bool IsActionableActivatorClass(const BspEntityInfo& ent, const std::string& low
 void ExtractCausalGraph(std::vector<BspEntityInfo>& entities, BspCausalGraph& outCausal) {
     std::unordered_map<std::string, std::vector<size_t>> byTargetName;
     byTargetName.reserve(entities.size());
-    std::unordered_map<int, size_t> byBspIndex;
-    byBspIndex.reserve(entities.size());
 
     for (size_t i = 0; i < entities.size(); ++i) {
-        byBspIndex[entities[i].bspIndex] = i;
         if (!entities[i].targetname.empty()) {
             byTargetName[ToLower(entities[i].targetname)].push_back(i);
         }

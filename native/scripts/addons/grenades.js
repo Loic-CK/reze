@@ -233,8 +233,8 @@ function detonateFrost(origin) {
     if (!p.bot) {
       p.screenFade({ duration: 0.5, hold: gcfg.frostDuration, flags: 0, r: 40, g: 160, b: 255, alpha: 110 });
     }
-    return affected;
   }
+  return affected;
 }
 
 function detonateFlare(origin) {
