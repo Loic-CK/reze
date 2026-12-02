@@ -174,6 +174,7 @@ class FastDLWebUITest(unittest.TestCase):
     def start_responder(self, snapshot):
         """Background thread emulating the game server: req_*.json -> res_<reqId>.json."""
         stop = threading.Event()
+        seen = set()
 
         def loop():
             while not stop.is_set():
@@ -187,6 +188,9 @@ class FastDLWebUITest(unittest.TestCase):
                             except (OSError, ValueError):
                                 continue
                             req_id = req.get("reqId", "")
+                            if not req_id or req_id in seen:
+                                continue
+                            seen.add(req_id)
                             res = {"ok": True, "reqId": req_id, "action": req.get("action"),
                                    "snapshot": snapshot}
                             res_path = os.path.join(self.bridge, f"res_{req_id}.json")

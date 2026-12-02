@@ -12,6 +12,10 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed a race condition in `tests/test_rpg_web_ui.py` `start_responder()` where a `req_*.json` file could be answered twice before `fastdl_http.py` unlinked it.
+
 ## [1.4.5] - 2026-12-02
 
 ### Fixed
