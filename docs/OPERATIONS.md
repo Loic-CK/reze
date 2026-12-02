@@ -41,6 +41,12 @@ binary but does not silently rewrite an existing plugin list. Use `--force-confi
 when you intend to replace all installer-managed configs. On a fresh install the chosen
 template contains ReZE, optional AMXX, and YaPB only when explicitly requested.
 
+**Ubuntu/WSL archive extraction note:** If an older installer fails on `zombified_leet.rar`
+with `unar: Attempted to read more data than was available`, install libarchive's extractor
+with `sudo apt-get update && sudo apt-get install -y libarchive-tools`, update ReZE, and
+rerun the same install command. The installer prefers `bsdtar`; the checksum-verified archive
+can be reused without deleting its cache.
+
 ### Linux development container
 
 `scripts/docker.sh` uses Docker Desktop/Engine, Python 3, and the current Git checkout.

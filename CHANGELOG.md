@@ -12,6 +12,10 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+### Documentation
+
+- Redesigned `README.md` with a brand-aligned SVG hero banner (`docs/assets/banner.svg`), concise Quick Start sections with collapsible advanced install/dev guides, a Mermaid architecture diagram, a scannable essential commands table, and a complete documentation index; moved the Ubuntu/WSL `unar` troubleshooting note into `docs/OPERATIONS.md`.
+
 ## [1.4.8] - 2026-12-02
 
 ### Changed

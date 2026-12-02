@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" fill="none" role="img" aria-label="ReZE — Zombie Escape Engine for CS 1.6 ReHLDS">
+  <defs>
+    <!-- Radial amber hero glow matching reze-website -->
+    <radialGradient id="heroGlow" cx="50%" cy="0%" r="72%" fx="50%" fy="0%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.18" />
+      <stop offset="55%" stop-color="#F59E0B" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#0A0B0D" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Subtle corner emerald ambient glow -->
+    <radialGradient id="emeraldGlow" cx="88%" cy="85%" r="45%">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#0A0B0D" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Top accent hairline gradient -->
+    <linearGradient id="topBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0" />
+      <stop offset="25%" stop-color="#F59E0B" stop-opacity="0.7" />
+      <stop offset="50%" stop-color="#FBBF24" stop-opacity="1" />
+      <stop offset="75%" stop-color="#F59E0B" stop-opacity="0.7" />
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0" />
+    </linearGradient>
+
+    <!-- Subtle laser sweep accent -->
+    <linearGradient id="laserLine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0" />
+      <stop offset="50%" stop-color="#F59E0B" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#FBBF24" stop-opacity="0" />
+    </linearGradient>
+
+    <!-- Fine architectural grid -->
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#FFFFFF" stroke-opacity="0.035" stroke-width="1" />
+    </pattern>
+
+    <!-- Clip rounded card -->
+    <clipPath id="cardClip">
+      <rect x="1" y="1" width="1198" height="318" rx="18" />
+    </clipPath>
+  </defs>
+
+  <!-- Base rounded card -->
+  <g clip-path="url(#cardClip)">
+    <rect x="0" y="0" width="1200" height="320" fill="#0A0B0D" />
+    <rect x="0" y="0" width="1200" height="320" fill="url(#grid)" />
+    <rect x="0" y="0" width="1200" height="320" fill="url(#heroGlow)" />
+    <rect x="0" y="0" width="1200" height="320" fill="url(#emeraldGlow)" />
+
+    <!-- Subtle top amber progress/accent line -->
+    <rect x="0" y="0" width="1200" height="3" fill="url(#topBar)" />
+
+    <!-- Decorative right-side geometric telegraph / laser motif -->
+    <g opacity="0.55">
+      <line x1="780" y1="78" x2="1150" y2="78" stroke="url(#laserLine)" stroke-width="1.5" />
+      <line x1="840" y1="106" x2="1170" y2="106" stroke="url(#laserLine)" stroke-width="1" opacity="0.6" />
+      <line x1="810" y1="224" x2="1160" y2="224" stroke="url(#laserLine)" stroke-width="1" opacity="0.5" />
+      <!-- Faint watermark ZE emblem on far right -->
+      <g transform="translate(955, 62) scale(3.1)" opacity="0.055">
+        <path d="M6 13H34V21L17 43H34V51H6V43L23 21H6V13Z" fill="#F4F4F5" />
+        <rect x="39" y="13" width="19" height="8" fill="#F59E0B" />
+        <path d="M34 28H55V36H28L34 28Z" fill="#F59E0B" />
+        <rect x="39" y="43" width="19" height="8" fill="#F59E0B" />
+      </g>
+    </g>
+
+    <!-- Eyebrow status pill -->
+    <g transform="translate(72, 46)">
+      <rect x="0" y="0" width="322" height="30" rx="15" fill="#121418" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1" />
+      <circle cx="18" cy="15" r="4.5" fill="#34D399" />
+      <text x="33" y="19.5" fill="#A1A1AA" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" letter-spacing="0.8">
+        CS 1.6 ReHLDS · ZOMBIE ESCAPE ENGINE
+      </text>
+    </g>
+
+    <!-- Official ReZE Logo Mark + Wordmark -->
+    <g transform="translate(72, 98)">
+      <!-- Emblem container -->
+      <rect x="0" y="0" width="88" height="88" rx="18" fill="#121418" stroke="#F59E0B" stroke-opacity="0.35" stroke-width="1.5" />
+      <g transform="translate(12, 12)">
+        <path d="M6 13H34V21L17 43H34V51H6V43L23 21H6V13Z" fill="#F4F4F5" />
+        <rect x="39" y="13" width="19" height="8" fill="#F59E0B" />
+        <path d="M34 28H55V36H28L34 28Z" fill="#F59E0B" />
+        <rect x="39" y="43" width="19" height="8" fill="#F59E0B" />
+      </g>
+
+      <!-- Title -->
+      <text x="112" y="54" font-family="'Space Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="60" font-weight="700" letter-spacing="-1.8">
+        <tspan fill="#F4F4F5">Re</tspan><tspan fill="#F59E0B">ZE</tspan>
+      </text>
+
+      <!-- Subtitle -->
+      <text x="114" y="84" fill="#A1A1AA" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18.5" font-weight="400">
+        One Metamod plugin. Smooth 32-player holds. Zero-restart live tuning.
+      </text>
+    </g>
+
+    <!-- Bottom proof-point pills -->
+    <g transform="translate(72, 234)" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="500">
+      <!-- Pill 1 -->
+      <rect x="0" y="0" width="234" height="38" rx="8" fill="#171A20" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="1" />
+      <circle cx="18" cy="19" r="3.5" fill="#F59E0B" />
+      <text x="31" y="23.5" fill="#F4F4F5">1 Plugin / Zero AMXX</text>
+
+      <!-- Pill 2 -->
+      <rect x="248" y="0" width="218" height="38" rx="8" fill="#171A20" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="1" />
+      <circle cx="266" cy="19" r="3.5" fill="#34D399" />
+      <text x="279" y="23.5" fill="#F4F4F5">C++20 + QuickJS-ng</text>
+
+      <!-- Pill 3 -->
+      <rect x="480" y="0" width="284" height="38" rx="8" fill="#171A20" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="1" />
+      <circle cx="498" cy="19" r="3.5" fill="#FBBF24" />
+      <text x="511" y="23.5" fill="#F4F4F5">3D Boss / Laser / Materia</text>
+
+      <!-- Pill 4 -->
+      <rect x="778" y="0" width="234" height="38" rx="8" fill="#171A20" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="1" />
+      <circle cx="796" cy="19" r="3.5" fill="#34D399" />
+      <text x="809" y="23.5" fill="#F4F4F5">Native Bots + /rpg UI</text>
+    </g>
+  </g>
+
+  <!-- Crisp outer border -->
+  <rect x="1" y="1" width="1198" height="318" rx="18" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5" />
+</svg>
