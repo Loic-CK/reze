@@ -4,11 +4,11 @@ import * as core from "../../core/engine.js";
 import { stripQuotes } from "../../core/utils.js";
 import * as admin from "../../modules/admin.js";
 import * as classes from "../../modules/classes.js";
+import * as hud from "../../modules/hud.js";
 import {
   advanceStage,
   handleDefendStart,
   recordRoundResult,
-  renderStageHud,
   setEscalationStage,
 } from "./campaign.js";
 import {
@@ -110,6 +110,18 @@ function cmdEscalation(actorId, args) {
 export function initEscalation() {
   if (escState.initialized) return;
   escState.initialized = true;
+
+  hud.registerEscalationSummaryProvider(() => {
+    if (!isEnabled()) return null;
+    const meta = getStageMeta();
+    return {
+      stage: escState.currentStage,
+      maxStage: MAX_STAGE,
+      name: meta.name,
+      eclipseStep: escState.currentStage === Stage.BLACKOUT ? escState.eclipseStep : -1,
+      color: meta.color,
+    };
+  });
 
   escState.mapName = String(reze.server.mapName || "");
   restoreState();
@@ -228,8 +240,6 @@ export function initEscalation() {
         pulseLightning(now);
       }
     }
-
-    renderStageHud();
   });
 
   reze.registerCommand("reze_escalation", (args) => cmdEscalation(0, args));

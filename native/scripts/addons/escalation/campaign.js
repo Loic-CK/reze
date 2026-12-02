@@ -28,7 +28,7 @@ function announceStageChange(prev, next, reason) {
   const meta = getStageMeta(next);
   const c = meta.color;
   broadcastStageDhud(
-    { r: c.r, g: c.g, b: c.b, x: -1, y: 0.22, holdTime: 3.5, fadeIn: 0.1, fadeOut: 0.5 },
+    { r: c.r, g: c.g, b: c.b, holdTime: 3.5, fadeIn: 0.1, fadeOut: 0.5 },
     `ESCALATION STAGE ${next}/${MAX_STAGE}\n${meta.name}${reason && reason !== "api" ? `  (${reason})` : ""}`
   );
   reze.hud.chat(
@@ -143,7 +143,7 @@ export function recordRoundResult(winReason) {
     persistState();
 
     broadcastStageDhud(
-      { r: 255, g: 215, b: 40, x: -1, y: 0.22, holdTime: 4.5, fadeIn: 0.1, fadeOut: 0.6 },
+      { r: 255, g: 215, b: 40, holdTime: 4.5, fadeIn: 0.1, fadeOut: 0.6 },
       `CAMPAIGN CLEARED!\nCATACLYSM survived — ${escState.mapName} cleared x${escState.clearsThisMap}!`
     );
     reze.hud.chat(
@@ -171,7 +171,7 @@ export function recordRoundResult(winReason) {
 
       const meta = getStageMeta();
       broadcastStageDhud(
-        { r: 255, g: 90, b: 60, x: -1, y: 0.22, holdTime: 3.5, fadeIn: 0.1, fadeOut: 0.5 },
+        { r: 255, g: 90, b: 60, holdTime: 3.5, fadeIn: 0.1, fadeOut: 0.5 },
         `WIPE PROTECTION\nStage ${prevStage} -> ${droppedTo} — ${meta.name}`
       );
       reze.hud.chat(
@@ -186,19 +186,4 @@ export function recordRoundResult(winReason) {
   }
 
   return { prevStage, newStage: escState.currentStage, clearedCampaign: false, droppedOnWipe: false };
-}
-
-export function renderStageHud() {
-  if (!isEnabled()) return;
-  const meta = getStageMeta();
-  const c = meta.color;
-  let text = `ESCALATION ${escState.currentStage}/${MAX_STAGE} — ${meta.name}`;
-  if (escState.currentStage === Stage.BLACKOUT) {
-    text += `  [eclipse ${escState.eclipseStep + 1}/3]`;
-  }
-  text += `\nWipes ${escState.consecutiveWipes}/${getFallbackWipes()}  |  Map clears ${escState.clearsThisMap} (total ${escState.totalMapClears})`;
-  broadcastStageDhud(
-    { r: c.r, g: c.g, b: c.b, x: -1, y: 0.22, holdTime: 1.2, fadeIn: 0.05, fadeOut: 0.15 },
-    text
-  );
 }

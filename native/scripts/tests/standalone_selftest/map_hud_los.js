@@ -411,31 +411,36 @@ export function runMapHudLosTests(runner) {
   );
 
   record(
-    runSync("hud priority banner preemption & toast", () => {
+    runSync("hud strict 2-lane zero-overlap banners & toast", () => {
       const hb = findAliveHumanBot();
       assert(hb !== null, "no alive human bot");
       const prevSim = reze.state.get("reze.stress.simulateHumanBots");
       reze.state.set("reze.stress.simulateHumanBots", true);
       try {
         hud.setHudPreset(hb.id, "standard", false);
+        const e1 = hud.showBanner(hb.id, "EVENT A", {
+          priority: hud.BannerPriority.ROUND,
+          holdTime: 2.0,
+        });
+        assert(e1 === 1, `expected eventLane shown=1, got ${e1}`);
+        const e2 = hud.showBanner(hb.id, "EVENT B", {
+          priority: hud.BannerPriority.OBJECTIVE,
+          holdTime: 2.0,
+        });
+        assert(e2 === 0, `expected eventLane busy lock (0), got ${e2}`);
         const s1 = hud.showBanner(hb.id, "SURVIVAL TELEGRAPH", {
           priority: hud.BannerPriority.SURVIVAL,
           holdTime: 2.0,
         });
-        assert(s1 === 1, `expected survival banner shown=1, got ${s1}`);
-        const cLow = hud.showBanner(hb.id, "LEADER CALLOUT", {
-          priority: hud.BannerPriority.CALLOUT,
-          holdTime: 2.0,
-        });
-        assert(cLow === 0, `expected lower-priority callout preempted (0), got ${cLow}`);
-        const sHigh = hud.showBanner(hb.id, "SURVIVAL OVERRIDE", {
+        assert(s1 === 1, `expected independent survivalLane shown=1, got ${s1}`);
+        const s2 = hud.showBanner(hb.id, "SURVIVAL SECOND", {
           priority: hud.BannerPriority.SURVIVAL,
           holdTime: 0.5,
         });
-        assert(sHigh === 1, `expected equal-priority survival override=1, got ${sHigh}`);
+        assert(s2 === 0, `expected survivalLane busy lock (0), got ${s2}`);
         const tCount = hud.showToast(hb.id, "LEVEL UP TOAST", 0.5);
         assert(tCount === 1, `expected toast count=1, got ${tCount}`);
-        return "preemption & toast ok";
+        return "2-lane zero-overlap & toast ok";
       } finally {
         if (prevSim === undefined) reze.state.del("reze.stress.simulateHumanBots");
         else reze.state.set("reze.stress.simulateHumanBots", prevSim);

@@ -12,6 +12,19 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-02
+
+### Fixed
+
+- **GitLab CI Native Bundle Packaging (`.gitlab-ci.yml`)**:
+  - Installed missing `python3` in `build-native-i386` (`debian:bullseye-slim`) so `scripts/generate_hud_sprites.py` succeeds during CI staging.
+  - Added `scripts/generate_hud_sprites.py` to `package-smoke` change rules and asserted presence of `sprites/reze_boss_hp.spr` and `sprites/reze_dmg_digits.spr` inside release tarballs.
+- **Zero-Overlap HUD & DHUD Lane Arbitration (`addons/escalation/`, `modules/hud*.js`)**:
+  - Removed Escalation's legacy 1 Hz `renderStageHud` DHUD loop and integrated compact Escalation stage status into the unified CH 2 top objective bar (`y=0.02`).
+  - Moved Warmup and Infection Countdowns from per-second DHUDs into instant-overwrite CH 2 top bar (keeping only a 1-shot `GO! RUN!` release banner) and demoted the `FIRST_ZOMBIE` alert to a `StatusText` toast.
+  - Replaced single-slot DHUD emission with strict 2-lane lifetime locking (Event lane `y=0.16`, Survival lane `y=0.30`, locked for full `fadeIn + holdTime + fadeOut`) with automatic `StatusText` fallback so two DHUD banners never overlap.
+  - Synced `player.account` alongside `player.money()` so ReGameDLL spawn events no longer snap the native `$` counter back to `$800`.
+
 ## [1.5.0] - 2026-12-02
 
 ### Added

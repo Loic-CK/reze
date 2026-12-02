@@ -133,5 +133,5 @@ EXPECT_NATIVE_PASS materia_effects_wall_wind_heal_and_drop
 EXPECT_NATIVE_PASS bots_config_and_round_skip_guard
 EXPECT_NATIVE_PASS bots_native_lifecycle_and_motor
 EXPECT_NATIVE_PASS hud presets & speedometer default off
-EXPECT_NATIVE_PASS hud priority banner preemption & toast
+EXPECT_NATIVE_PASS hud strict 2-lane zero-overlap banners & toast
 EXPECT_NATIVE_PASS worldUi native API precache, boss bar & damage pool

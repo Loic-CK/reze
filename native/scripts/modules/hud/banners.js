@@ -9,6 +9,8 @@ export const BannerPriority = Object.freeze({
 });
 
 const STATUS_ICON_OFFSETS = ["dmg_bio", "dmg_heat", "dmg_cold", "rescue", "suit_full"];
+const EVENT_LANE_Y = 0.16;
+const SURVIVAL_LANE_Y = 0.30;
 
 function resolveRecipients(reze, target, sim) {
   if (target > 0) {
@@ -27,7 +29,8 @@ function resolveRecipients(reze, target, sim) {
 
 export function resetPlayerWidgets(runtime, id) {
   const { reze } = runtime;
-  runtime.activeBanner[id] = { priority: 0, expiresAt: 0 };
+  runtime.eventBannerLane[id] = { priority: 0, clearAt: 0 };
+  runtime.survivalBannerLane[id] = { priority: 0, clearAt: 0 };
   if (runtime.toastTimers[id]) {
     reze.clearTimer(runtime.toastTimers[id]);
     runtime.toastTimers[id] = 0;
@@ -127,6 +130,10 @@ export function syncPlayerMoney(runtime, player, credits, flash = false, force =
   const id = player.id;
   if (!force && runtime.lastMoneySent[id] === val) return;
   runtime.lastMoneySent[id] = val;
+  const clampedAccount = Math.min(val, 16000);
+  if (player.account !== clampedAccount) {
+    player.account = clampedAccount;
+  }
   player.money(val, Boolean(flash));
 }
 
@@ -140,22 +147,29 @@ export function showBanner(runtime, target, text, opts = {}) {
   const holdTime = clamp(Number(opts.holdTime) || 2.5, 0.25, 10.0);
   const fadeIn = clamp(Number(opts.fadeIn ?? 0.08), 0, 2.0);
   const fadeOut = clamp(Number(opts.fadeOut ?? 0.35), 0, 2.0);
-  const y = Number.isFinite(opts.y) ? opts.y : 0.2;
+  const isSurvival = priority >= BannerPriority.SURVIVAL;
+  const laneTable = isSurvival ? runtime.survivalBannerLane : runtime.eventBannerLane;
+  const y = isSurvival ? SURVIVAL_LANE_Y : EVENT_LANE_Y;
+  const totalLifetime = fadeIn + holdTime + fadeOut + 0.05;
   const now = runtime.reze.server.gameTime;
 
   let shown = 0;
   for (const p of resolveRecipients(runtime.reze, target, sim)) {
     const pref = runtime.slotPrefs[p.id];
     if (!pref || pref.preset === HudPreset.OFF) continue;
-    if (pref.preset === HudPreset.MINIMAL && priority < BannerPriority.SURVIVAL) continue;
-    if (pref.preset === HudPreset.STANDARD && !pref.banners && priority < BannerPriority.SURVIVAL) continue;
+    if (pref.preset === HudPreset.MINIMAL && !isSurvival) continue;
+    if (pref.preset === HudPreset.STANDARD && !pref.banners && !isSurvival) continue;
 
-    const cur = runtime.activeBanner[p.id];
-    if (cur && now < cur.expiresAt && priority < cur.priority) {
+    const cur = laneTable[p.id];
+    if (cur && now < cur.clearAt) {
+      if (priority >= cur.priority && opts.toastFallback !== false) {
+        const flat = String(text).replace(/\s*\n+\s*/g, " — ");
+        showToast(runtime, p.id, flat, Math.min(holdTime, 2.5));
+      }
       continue;
     }
 
-    runtime.activeBanner[p.id] = { priority, expiresAt: now + holdTime };
+    laneTable[p.id] = { priority, clearAt: now + totalLifetime };
     p.dhud({ r, g, b, x: -1.0, y, holdTime, fadeIn, fadeOut }, text);
     shown++;
   }
@@ -164,7 +178,8 @@ export function showBanner(runtime, target, text, opts = {}) {
 
 export function clearAllBanners(runtime) {
   for (let i = 1; i <= runtime.maxSlots; i++) {
-    runtime.activeBanner[i] = { priority: 0, expiresAt: 0 };
+    runtime.eventBannerLane[i] = { priority: 0, clearAt: 0 };
+    runtime.survivalBannerLane[i] = { priority: 0, clearAt: 0 };
   }
 }
 

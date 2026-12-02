@@ -6,9 +6,7 @@ import {
 } from "./format.js";
 import { HudPreset } from "./preferences.js";
 import {
-  BannerPriority,
   clearNativeWidgetsForPlayer,
-  showBanner,
   syncDefendBarTime,
   syncPlayerMoney,
   syncPlayerStatusIcons,
@@ -64,6 +62,18 @@ function resolveActiveBossSummary(runtime) {
       if (b && b.active && b.hp > 0 && b.maxHp > 0) {
         return b;
       }
+    } catch (_err) {
+      // ignore provider failure
+    }
+  }
+  return null;
+}
+
+function resolveEscalationSummary(runtime) {
+  for (const fn of runtime.escalationSummaryProviders) {
+    try {
+      const esc = fn();
+      if (esc && esc.stage > 0) return esc;
     } catch (_err) {
       // ignore provider failure
     }
@@ -178,24 +188,20 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
     const aliveZombies = counts.aliveZombies;
 
     let warmupLine = "";
+    let countdownLine = "";
+    let baseColor = null;
     if (state === core.State.WARMUP) {
       const warmupSec = Math.ceil(core.getStateTimeLeft());
-      if (warmupSec > 0) {
-        warmupLine = `WARMUP — Restart in ${warmupSec}s`;
-        if (runtime.showDhud && warmupSec !== runtime.lastWarmupDhudSec) {
-          runtime.lastWarmupDhudSec = warmupSec;
-          const wr = warmupSec <= 3 ? 80 : 255;
-          const wg = warmupSec <= 3 ? 255 : 200;
-          const wb = warmupSec <= 3 ? 130 : 50;
-          showBanner(
-            runtime,
-            0,
-            `WARMUP — Game restarting in ${warmupSec} ${warmupSec === 1 ? "second" : "seconds"}...`,
-            { priority: BannerPriority.ROUND, r: wr, g: wg, b: wb, holdTime: 1.05, fadeIn: 0.05, fadeOut: 0.15 }
-          );
-        }
+      warmupLine = warmupSec > 0 ? `WARMUP — Restart in ${warmupSec}s` : "WARMUP COMPLETE — Restarting...";
+      baseColor = warmupSec <= 3 ? [80, 255, 130] : [255, 210, 75];
+    } else if (runtime.countdownState && runtime.countdownState.active && runtime.countdownState.secondsLeft > 0) {
+      const sec = runtime.countdownState.secondsLeft;
+      if (runtime.freezeUntilSeconds > 0 && sec > runtime.freezeUntilSeconds) {
+        countdownLine = `GET READY (${sec - runtime.freezeUntilSeconds}s)  |  INFECTION IN ${sec}s`;
+        baseColor = [80, 215, 255];
       } else {
-        warmupLine = "WARMUP COMPLETE — Restarting...";
+        countdownLine = `INFECTION IN ${sec}s`;
+        baseColor = sec <= 3 ? [255, 70, 60] : sec <= 6 ? [255, 205, 55] : [90, 235, 130];
       }
     }
 
@@ -204,6 +210,7 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
     const stage = director.getStage();
     const stageName = director.getStageName();
     const flow = queryStageFlowSafe(director);
+    const esc = resolveEscalationSummary(runtime);
 
     const stageHudEnabled = Boolean(cfg.getBool("stage_hud.enabled", true));
     const showStageLine = Boolean(cfg.getBool("stage_hud.show_stage_line", true));
@@ -229,15 +236,28 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
     const objLines = [];
     if (warmupLine) {
       objLines.push(warmupLine);
-    } else if (stageHudEnabled && showStageLine && flow.total > 0) {
-      const namePart = String(stageName || "").trim();
-      let line1 = `STAGE ${Math.max(1, stage)}/${flow.total}`;
-      if (namePart) line1 += ` - ${namePart}`;
-      if (showNextStage) {
-        const nxt = formatNextStageLabel(flow, stage);
-        if (nxt) line1 += `   ${nxt}`;
+    } else if (countdownLine) {
+      objLines.push(countdownLine);
+    } else {
+      let escTag = "";
+      if (esc) {
+        escTag = `ESC ${esc.stage}/${esc.maxStage} ${esc.name}`;
+        if (esc.eclipseStep >= 0) escTag += ` [${esc.eclipseStep + 1}/3]`;
       }
-      objLines.push(line1);
+      if (stageHudEnabled && showStageLine && flow.total > 0) {
+        const namePart = String(stageName || "").trim();
+        let line1 = `STAGE ${Math.max(1, stage)}/${flow.total}`;
+        if (namePart) line1 += ` - ${namePart}`;
+        if (escTag) {
+          line1 += `  |  ${escTag}`;
+        } else if (showNextStage) {
+          const nxt = formatNextStageLabel(flow, stage);
+          if (nxt) line1 += `   ${nxt}`;
+        }
+        objLines.push(line1);
+      } else if (escTag) {
+        objLines.push(escTag);
+      }
     }
 
     const objLine2Parts = [];
@@ -252,7 +272,7 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
       objLines.push(objLine2Parts.join("  |  "));
     }
 
-    let objColor = [150, 205, 255];
+    let objColor = baseColor || [150, 205, 255];
     if (boss && boss.enraged) {
       objColor = [255, 70, 50];
     } else if (defending && defendLeft <= 5.0) {
@@ -271,6 +291,7 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
       defending,
       defendLeft,
       defendTotal,
+      isWarmupOrCountdown: Boolean(warmupLine || countdownLine),
       topObjectiveText: objLines.join("\n"),
       topObjectiveColor: objColor,
     };
@@ -298,7 +319,7 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
     const isMinimal = pref.preset === HudPreset.MINIMAL;
 
     // CH 2: Unified Top Objective Bar
-    if (snap.topObjectiveText && (!isMinimal || defending)) {
+    if (snap.topObjectiveText && (!isMinimal || defending || snap.isWarmupOrCountdown)) {
       const [tr, tg, tb] = snap.topObjectiveColor;
       p.hud(
         {
@@ -306,7 +327,7 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
           g: tg,
           b: tb,
           x: -1.0,
-          y: 0.03,
+          y: 0.02,
           holdTime,
           fadeIn: 0,
           fadeOut: 0.05,

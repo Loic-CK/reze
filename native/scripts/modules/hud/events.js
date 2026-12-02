@@ -53,87 +53,56 @@ export function createHudEventHandlers(runtime) {
           fadeOut: 0.3,
         });
       }
+      if (ev.newState !== core.State.COUNTDOWN) {
+        runtime.countdownState = { active: false, secondsLeft: 0 };
+      }
       if (ev.newState === core.State.WARMUP) {
-        runtime.lastWarmupDhudSec = -1;
         runtime.shownWarmupRestarting = false;
       }
+      runtime.refreshNow?.();
     },
 
     onRoundStart() {
       runtime.defendTotal = 0.0;
       runtime.lastInfectBanner = 0.0;
-      runtime.lastWarmupDhudSec = -1;
       runtime.shownWarmupRestarting = false;
-      runtime.cachedHudCycle = null;
+      runtime.countdownState = { active: false, secondsLeft: 0 };
       clearAllBanners(runtime);
       syncDefendBarTime(runtime, reze.players.all(), false, 0, 0, false);
+      runtime.refreshNow?.();
     },
 
     onCountdownTick(ev) {
       if (!ev) return;
       const sec = Math.max(0, Math.round(Number(ev.secondsLeft) || 0));
-
-      if (runtime.freezeUntilSeconds > 0 && sec > runtime.freezeUntilSeconds) {
-        const moveIn = sec - runtime.freezeUntilSeconds;
-        showBanner(runtime, 0, `GET READY — MOVE IN ${moveIn}s\nINFECTION IN ${sec}s`, {
-          priority: BannerPriority.ROUND,
-          r: 80,
-          g: 210,
-          b: 255,
-          holdTime: 1.0,
-          fadeIn: 0.05,
-          fadeOut: 0.15,
-        });
-        return;
-      }
+      runtime.countdownState = { active: sec > 0, secondsLeft: sec };
+      runtime.refreshNow?.();
 
       if (runtime.freezeUntilSeconds > 0 && sec === runtime.freezeUntilSeconds) {
-        showBanner(runtime, 0, `GO! RUN!\nINFECTION IN ${sec}...`, {
+        showBanner(runtime, 0, "GO! RUN!", {
           priority: BannerPriority.ROUND,
           r: 80,
           g: 255,
           b: 120,
-          holdTime: 1.05,
+          holdTime: 1.0,
           fadeIn: 0.05,
-          fadeOut: 0.15,
+          fadeOut: 0.2,
         });
-        return;
       }
-
-      let r = 80;
-      let g = 220;
-      let b = 120;
-      if (sec <= 3) {
-        r = 255;
-        g = 60;
-        b = 60;
-      } else if (sec <= 6) {
-        r = 255;
-        g = 200;
-        b = 50;
-      }
-
-      showBanner(runtime, 0, `INFECTION IN ${sec}...`, {
-        priority: BannerPriority.ROUND,
-        r,
-        g,
-        b,
-        holdTime: 1.0,
-        fadeIn: 0.05,
-        fadeOut: 0.15,
-      });
     },
 
     onModeStart(ev) {
+      runtime.countdownState = { active: false, secondsLeft: 0 };
+      runtime.refreshNow?.();
       const modeName = ev && ev.mode && ev.mode.name ? ev.mode.name : "Zombie Escape";
       showBanner(runtime, 0, `[ ${modeName} ]\nZOMBIES HAVE BEEN RELEASED!`, {
         priority: BannerPriority.ROUND,
         r: 255,
         g: 80,
         b: 40,
-        holdTime: 3.5,
-        fadeIn: 0.1,
-        fadeOut: 0.5,
+        holdTime: 2.4,
+        fadeIn: 0.08,
+        fadeOut: 0.3,
       });
     },
 
@@ -147,15 +116,7 @@ export function createHudEventHandlers(runtime) {
         const now = reze.server.gameTime;
         if (now - runtime.lastInfectBanner >= runtime.infectThrottle) {
           runtime.lastInfectBanner = now;
-          showBanner(runtime, 0, `${victimName} IS THE FIRST ZOMBIE!`, {
-            priority: BannerPriority.ROUND,
-            r: 220,
-            g: 40,
-            b: 40,
-            holdTime: 2.5,
-            fadeIn: 0.1,
-            fadeOut: 0.4,
-          });
+          showToast(runtime, 0, `${victimName} IS THE FIRST ZOMBIE!`, 3.0);
         }
         return;
       }
@@ -200,6 +161,7 @@ export function createHudEventHandlers(runtime) {
         fadeIn: 0.1,
         fadeOut: 0.4,
       });
+      runtime.refreshNow?.();
     },
 
     onDefendEnd(ev) {
@@ -216,6 +178,7 @@ export function createHudEventHandlers(runtime) {
         fadeIn: 0.1,
         fadeOut: 0.4,
       });
+      runtime.refreshNow?.();
     },
 
     onBossSpawn(ev) {

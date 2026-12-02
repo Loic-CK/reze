@@ -3,13 +3,13 @@
  *
  * Strict 4-channel HUD ownership:
  *  - Ch. 1 (`x=0.02, y=0.86`): Compact Player Status strip (Role/Class, Zombie HP >255, Lv/XP%, H vs Z)
- *  - Ch. 2 (`x=-1.0, y=0.03`): Unified Top Objective Bar (Stage + Defend + Boss summary)
+ *  - Ch. 2 (`x=-1.0, y=0.02`): Unified Top Objective Bar (Warmup / Infection Countdown / Stage + Escalation + Defend + Boss — instant channel overwrite, zero DHUD spam)
  *  - Ch. 3 (`x=0.015, y=0.28`): EntWatch Materia panel (yields cleanly to Zone Editor while editing)
  *  - Ch. 4 (`x=-1.0, y=0.78`): Opt-in 10 Hz Bhop Speedometer (OFF by default)
  *
  * Plus:
- *  - Single Priority DHUD Banner Slot (`y=0.20`, Survival > Objective > Round > Callout)
- *  - Native `Money` (Ammo Points synced to `$`), `StatusIcon` badges, `BarTime2` arbiter, `StatusText` toasts
+ *  - Strict 2-Lane DHUD Banners: Event Lane (`y=0.16`, `CALLOUT`/`ROUND`/`OBJECTIVE`) and Survival Lane (`y=0.30`, `SURVIVAL`), with non-overlapping `clearAt` locks
+ *  - Native `Money` (Ammo Points synced to `$` + `player.account`), `StatusIcon` badges, `BarTime2` arbiter, `StatusText` toasts
  *  - 3 Presets (`standard`, `minimal`, `off`) & interactive `/hudmenu`
  */
 
@@ -98,7 +98,8 @@ const hudRuntime = {
   slotPrefs,
   lastSpeedSent,
   speedFreshTicks,
-  activeBanner: Array.from({ length: MAX_SLOTS + 1 }, () => ({ priority: 0, expiresAt: 0 })),
+  eventBannerLane: Array.from({ length: MAX_SLOTS + 1 }, () => ({ priority: 0, clearAt: 0 })),
+  survivalBannerLane: Array.from({ length: MAX_SLOTS + 1 }, () => ({ priority: 0, clearAt: 0 })),
   toastTimers: new Int32Array(MAX_SLOTS + 1),
   personalBarUntil: new Float64Array(MAX_SLOTS + 1),
   lastDefendBarSent: new Array(MAX_SLOTS + 1).fill(false),
@@ -107,8 +108,11 @@ const hudRuntime = {
   hadTopObjective: new Array(MAX_SLOTS + 1).fill(false),
   hadEntWatch: new Array(MAX_SLOTS + 1).fill(false),
   bossSummaryProviders: [],
+  escalationSummaryProviders: [],
   statusEffectProviders: [],
   zoneEditorChecks: [],
+  countdownState: { active: false, secondsLeft: 0 },
+  refreshNow: null,
   get speedometerEnabledCount() {
     return speedometerEnabledCount;
   },
@@ -141,12 +145,31 @@ const hudRuntime = {
   },
   defendTotal: 0.0,
   lastInfectBanner: 0.0,
-  lastWarmupDhudSec: -1,
   shownWarmupRestarting: false,
   cachedHudCycle: null,
 };
 
 const simHumanBots = () => reze.state.get("reze.stress.simulateHumanBots") === true;
+
+function getActiveHudRecipients() {
+  const sim = simHumanBots();
+  if (hudRecipientsDirty || sim !== hudRecipientsSim) {
+    hudRecipients = reze.players.all().filter((p) => p.connected && !p.hltv && (!p.bot || sim));
+    hudRecipientsDirty = false;
+    hudRecipientsSim = sim;
+  }
+  return { humans: hudRecipients, sim };
+}
+
+function refreshHudNow() {
+  hudRuntime.cachedHudCycle = null;
+  if (!initialized || !hudEnabled) return;
+  const { humans, sim } = getActiveHudRecipients();
+  if (humans.length === 0) return;
+  renderAllHuds(hudRuntime, humans, sim, 0, 1);
+}
+
+hudRuntime.refreshNow = refreshHudNow;
 
 function loadHudConfig() {
   hudEnabled = Boolean(cfg.get("hud.enabled", true));
@@ -196,6 +219,12 @@ function isZoneEditorActiveFor(id) {
 export function registerBossSummaryProvider(fn) {
   if (typeof fn === "function" && !hudRuntime.bossSummaryProviders.includes(fn)) {
     hudRuntime.bossSummaryProviders.push(fn);
+  }
+}
+
+export function registerEscalationSummaryProvider(fn) {
+  if (typeof fn === "function" && !hudRuntime.escalationSummaryProviders.includes(fn)) {
+    hudRuntime.escalationSummaryProviders.push(fn);
   }
 }
 
@@ -513,10 +542,12 @@ export function initHud() {
 
   reze.on("map_start", () => {
     hudRuntime.cachedHudCycle = null;
+    hudRuntime.countdownState = { active: false, secondsLeft: 0 };
   });
 
   reze.on("before_reload", () => {
     hudRuntime.cachedHudCycle = null;
+    hudRuntime.countdownState = { active: false, secondsLeft: 0 };
     for (let i = 1; i <= MAX_SLOTS; i++) {
       if (hudRuntime.toastTimers[i]) {
         reze.clearTimer(hudRuntime.toastTimers[i]);
@@ -541,13 +572,7 @@ export function initHud() {
     try {
       if (!hudEnabled) return;
 
-      const sim = simHumanBots();
-      if (hudRecipientsDirty || sim !== hudRecipientsSim) {
-        hudRecipients = reze.players.all().filter((p) => p.connected && !p.hltv && (!p.bot || sim));
-        hudRecipientsDirty = false;
-        hudRecipientsSim = sim;
-      }
-      const humans = hudRecipients;
+      const { humans, sim } = getActiveHudRecipients();
       if (humans.length === 0) return;
 
       renderSpeedometers(hudRuntime, humans, sim);
