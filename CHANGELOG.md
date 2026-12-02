@@ -12,6 +12,14 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-12-02
+
+### Fixed
+
+- Human bots no longer follow active human-controlled players when an objective
+  route is temporarily unavailable; they return to independent roaming while
+  retaining bot-to-bot regrouping and zombie pursuit behavior.
+
 ## [1.7.2] - 2026-12-02
 
 ### Fixed

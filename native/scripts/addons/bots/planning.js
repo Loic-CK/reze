@@ -386,12 +386,13 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
       }
     }
 
-    // Try following a reachable teammate who is further along toward objective
+    // Try following a reachable bot teammate who is further along toward objective.
+    // Human-controlled players must never become bot follow targets.
     const refPos = (snap.escapeObj && snap.escapeObj.position) || (snap.obj && snap.obj.position);
     const allies = [];
     for (const h of snap.aliveHumans) {
       if (!h || h.id === id) continue;
-      if (!refPos || (!h.bot && director.getAfkTime(h.id) >= 4)) continue;
+      if (!refPos || !h.bot) continue;
       if (reze.vec.distance(p.origin, h.origin) <= 140) continue;
       const rank = reze.vec.distance(h.origin, refPos);
       allies.push({ h, rank });

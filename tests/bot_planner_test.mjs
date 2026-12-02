@@ -207,6 +207,31 @@ async function fixture() {
 }
 {
   const f = await fixture();
+  const activeHuman = player(2, 2, false);
+  activeHuman.origin = { x: 400, y: 0, z: 36 };
+  f.players.push(activeHuman);
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "objective", bspIndex: 8, position: { x: 1000, y: 0, z: 36 }, label: "exit",
+  }];
+  f.reze.bots.planPath = (_from, to) => ({
+    valid: to.x < 1000,
+    partial: to.x >= 1000,
+    totalCost: 400,
+    waypoints: to.x < 1000 ? [to] : [],
+    waypointKinds: to.x < 1000 ? ["walk"] : [],
+    subGoals: [],
+  });
+  f.native("map_start", {});
+  const command = f.tick(1);
+  assert.notEqual(f.module.getBotMeta(1).activeSubGoal, "follow_ally",
+    "bots roam independently when an objective route is temporarily unavailable");
+  assert.equal(f.module.getBotMeta(1).activeSubGoal, "roam",
+    "bots return to autonomous roaming instead of following an active human");
+  assert.notEqual(command.moveGoal?.x, activeHuman.origin.x,
+    "active human players are not used as fallback movement targets");
+}
+{
+  const f = await fixture();
   f.players[0].team = 1;
   const human = player(2, 2); human.origin.x = 400; f.players.push(human);
   f.reze.bots.planPath = () => ({ valid: true, partial: false, totalCost: 400,
