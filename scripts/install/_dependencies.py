@@ -91,9 +91,8 @@ def extract_rar_archive(
         )
     if failures:
         hint = (
-            " Install 7-Zip (Debian/Ubuntu/WSL: sudo apt-get install p7zip-full) "
-            "and rerun the installer; unar cannot decode some valid RAR archives."
-            if kind == "unar" else ""
+            " Install the RAR fallback (Debian/Ubuntu/WSL: "
+            "sudo apt-get install -y unar) and rerun the installer."
         )
         raise RuntimeError(
             f"Failed extracting {os.path.basename(archive_path)} with "

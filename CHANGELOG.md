@@ -12,6 +12,14 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.7.2] - 2026-12-02
+
+### Fixed
+
+- Require `unar` alongside the primary RAR extractor during installation, so
+  archives using filters unsupported by legacy 7-Zip trigger dependency
+  installation instead of failing later during map extraction.
+
 ## [1.7.1] - 2026-12-02
 
 ### Fixed

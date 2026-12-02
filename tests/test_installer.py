@@ -104,7 +104,7 @@ class InstallerTest(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.object(ia.subprocess, "run", return_value=failure):
-                with self.assertRaisesRegex(RuntimeError, "p7zip-full"):
+                with self.assertRaisesRegex(RuntimeError, "apt-get install -y unar"):
                     ia.extract_rar_archive(("unar", []), "zombified_leet.rar", tmp)
 
     def test_unsupported_7zip_archive_falls_back_to_unar(self):
@@ -128,6 +128,26 @@ class InstallerTest(unittest.TestCase):
             ["bash", "-c", functions + """
 command() {
     [[ "$*" != "-v 7z" && "$*" != "-v 7za" && "$*" != "-v bsdtar" && "$*" != "-v unrar" ]]
+}
+has_32bit_loader() { return 0; }
+has_multilib_cxx() { return 0; }
+WITH_MODELS=1
+ASSETS_ARCHIVE=""
+MODE=prebuilt
+needs_system_deps
+"""],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_7zip_without_unar_requires_system_dependencies(self):
+        with open(INSTALL_SH, encoding="utf-8") as fh:
+            source = fh.read()
+        functions = source[source.index("has_rar_extractor() {"):source.index("install_system_deps() {")]
+        res = subprocess.run(
+            ["bash", "-c", functions + """
+command() {
+    [[ "$*" == "-v 7z" ]]
 }
 has_32bit_loader() { return 0; }
 has_multilib_cxx() { return 0; }

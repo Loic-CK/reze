@@ -106,8 +106,9 @@ handle_asset_pack_mode
 # Keep this public compatibility grouping in the entrypoint. External tests and
 # operators can extract and source its exact marker blocks without loading helpers.
 has_rar_extractor() {
-    command -v 7z >/dev/null 2>&1 || command -v 7za >/dev/null 2>&1 ||
-        command -v bsdtar >/dev/null 2>&1 || command -v unrar >/dev/null 2>&1
+    command -v unar >/dev/null 2>&1 &&
+        { command -v 7z >/dev/null 2>&1 || command -v 7za >/dev/null 2>&1 ||
+          command -v bsdtar >/dev/null 2>&1 || command -v unrar >/dev/null 2>&1; }
 }
 
 needs_system_deps() {
