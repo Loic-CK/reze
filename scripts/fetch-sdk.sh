@@ -3,29 +3,10 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-resolve_sdk_root() {
-    if [[ -n "${REZE_SDK_ROOT:-}" ]]; then
-        printf '%s\n' "$REZE_SDK_ROOT"
-        return 0
-    fi
-    if [[ -d "$ROOT_DIR/sdk" ]]; then
-        printf '%s\n' "$ROOT_DIR/sdk"
-        return 0
-    fi
-    local git_common main_root
-    if git_common="$(git -C "$ROOT_DIR" rev-parse --git-common-dir 2>/dev/null)"; then
-        if [[ "$git_common" = /* ]]; then
-            main_root="$(cd "$git_common/.." && pwd)"
-        else
-            main_root="$(cd "$ROOT_DIR/$git_common/.." && pwd)"
-        fi
-        printf '%s\n' "$main_root/sdk"
-        return 0
-    fi
-    printf '%s\n' "$ROOT_DIR/sdk"
-}
+# shellcheck source=scripts/lib/paths.sh
+source "$ROOT_DIR/scripts/lib/paths.sh"
 
-SDK_DIR="$(resolve_sdk_root)"
+SDK_DIR="$(resolve_sdk_root create)"
 FORCE=0
 CHECK_ONLY=0
 

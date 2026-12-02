@@ -12,16 +12,18 @@ FASTDL_PORT="${FASTDL_PORT:-8080}"
 # Explicit cstrike/ override (honored by fastdl.py via --cstrike-dir too).
 CSTRIKE_DIR_ENV="${CSTRIKE_DIR:-}"
 
-# Resolve the cstrike/ directory: explicit $CSTRIKE_DIR first, then the repo
-# layout ($ROOT_DIR/hlds/cstrike), then the extracted-tarball layout where this
-# script sits at <cstrike>/scripts/fastdl.sh (addons/reze under $ROOT_DIR).
+# Resolve the cstrike/ directory: explicit $CSTRIKE_DIR first, then REZE_HLDS_ROOT
+# / repo layout ($HLDS_ROOT/hlds/cstrike), then the extracted-tarball layout
+# where this script sits at <cstrike>/scripts/fastdl.sh (addons/reze under $ROOT_DIR).
 resolve_cstrike_dir() {
     if [[ -n "$CSTRIKE_DIR_ENV" ]]; then
         printf '%s\n' "$CSTRIKE_DIR_ENV"
-    elif [[ -d "$ROOT_DIR/hlds/cstrike" ]]; then
-        printf '%s\n' "$ROOT_DIR/hlds/cstrike"
     elif [[ -d "$ROOT_DIR/addons/reze" ]]; then
         printf '%s\n' "$ROOT_DIR"
+    elif [[ -f "$ROOT_DIR/scripts/lib/paths.sh" ]]; then
+        # shellcheck source=scripts/lib/paths.sh
+        source "$ROOT_DIR/scripts/lib/paths.sh"
+        printf '%s/hlds/cstrike\n' "$(resolve_hlds_root)"
     else
         printf '%s\n' "$ROOT_DIR/hlds/cstrike"
     fi

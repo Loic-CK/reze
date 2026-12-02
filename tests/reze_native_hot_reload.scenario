@@ -1,17 +1,16 @@
 # ReZE Native — Hot-Reload Robustness Scenario (10x reze_js_reload, one mid-round)
-# Standalone mode (METAMOD_REPLACE): ONLY reze_mm_i386.so + yapb.so are loaded
-# (ZERO AMX Mod X) via +localinfo mm_pluginsfile, production plugins.ini untouched.
+# Standalone mode (METAMOD_REPLACE): ONLY reze_mm_i386.so is loaded
+# (ZERO external bots, ZERO AMX Mod X) via +localinfo mm_pluginsfile, production plugins.ini untouched.
 #
 # Fires reze_js_reload 10 times with waits in between — once while a round is
-# mid-flight with live bots — and asserts the JS runtime survives every reload:
-# reze_native_status still answers afterwards and zero [ReZE-JS ERROR] lines are
-# produced (the harness fails the run on any uncaught JS error).
+# mid-flight with live native bots — and asserts the JS runtime survives every
+# reload: reze_native_status still answers afterwards and zero [ReZE-JS ERROR]
+# lines are produced (the harness fails the run on any uncaught JS error).
 
 MAP de_dust2
 TIMEOUT 240
 METAMOD_REPLACE
 LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
-LOAD_METAMOD addons/yapb/bin/yapb.so
 
 # Wait for ReHLDS + ReZE Native boot (server.cfg executes `log on`)
 WAIT_FOR Log file started 25
@@ -19,10 +18,8 @@ SLEEP 1
 CMD meta list
 SLEEP 1
 
-# Spawn 2 YaPB bots and let the round go mid-round (WARMUP -> COUNTDOWN)
-CMD yb add
-SLEEP 1
-CMD yb add
+# Spawn 2 native bots and let the round go mid-round (WARMUP -> COUNTDOWN)
+CMD reze_bot_quota 2
 WAIT_FOR entered the game 20
 SLEEP 15
 CMD reze_native_status
@@ -64,8 +61,7 @@ CMD quit
 # Standalone Metamod isolation assertions (ZERO AMXX!)
 EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
 EXPECT ReZE Native[[:space:]]+RUN
-EXPECT YaPB[[:space:]]+RUN
-EXPECT 2 plugins, 2 running
+EXPECT 1 plugins, 1 running
 EXPECT_NOT AMX Mod X[[:space:]]+RUN
 
 # reze_native_status answered after the reloads (status banner printed)

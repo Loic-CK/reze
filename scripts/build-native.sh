@@ -7,29 +7,8 @@ BUILD_DIR="$ROOT_DIR/build/native"
 BUILD_TYPE="RelWithDebInfo"
 CLEAN=0
 
-resolve_sdk_root() {
-    if [[ -n "${REZE_SDK_ROOT:-}" && -d "${REZE_SDK_ROOT}" ]]; then
-        realpath "$REZE_SDK_ROOT"
-        return 0
-    fi
-    if [[ -d "$ROOT_DIR/sdk" ]]; then
-        printf '%s\n' "$ROOT_DIR/sdk"
-        return 0
-    fi
-    local git_common main_root
-    if git_common="$(git -C "$ROOT_DIR" rev-parse --git-common-dir 2>/dev/null)"; then
-        if [[ "$git_common" = /* ]]; then
-            main_root="$(cd "$git_common/.." && pwd)"
-        else
-            main_root="$(cd "$ROOT_DIR/$git_common/.." && pwd)"
-        fi
-        if [[ -d "$main_root/sdk" ]]; then
-            printf '%s\n' "$main_root/sdk"
-            return 0
-        fi
-    fi
-    printf '%s\n' "$ROOT_DIR/sdk"
-}
+# shellcheck source=scripts/lib/paths.sh
+source "$ROOT_DIR/scripts/lib/paths.sh"
 
 usage() {
     cat <<'EOF'

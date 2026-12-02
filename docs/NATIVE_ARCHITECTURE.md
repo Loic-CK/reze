@@ -2,7 +2,7 @@
 
 **Target Stack**: ReHLDS `3.15.0.896` (`IRehldsApi` v`3.15`) + ReGameDLL_CS `5.30.0.814` (`IReGameApi` v`5.30`, ABI-compatible with `5.3+`) + Metamod-R `1.3.0.149` + Linux 32-bit x86 (`-m32`, `ELF 32-bit LSB shared object, Intel 80386`)  
 **Embedded Scripting Runtime**: **QuickJS-ng** (ES2023 JavaScript + checked-in TypeScript `reze.d.ts`, statically linked pure C11)  
-**Coexistence**: Runs cleanly alongside `amxmodx_mm_i386.so` and `yapb.so` for zero-downtime incremental migration.
+**Coexistence**: Runs cleanly alongside `amxmodx_mm_i386.so` (and optional `yapb.so`) for zero-downtime incremental migration.
 
 ---
 
@@ -106,15 +106,22 @@ native/
 │   ├── js_bindings.cpp           # "reze" ES module bindings
 │   ├── bsp_parser.cpp            # GoldSrc BSP v30 entity-graph & brush centroid parser
 │   ├── boss_motor.cpp            # Native 60 Hz boss movement motor (process-global registry)
-│   └── laser_engine.cpp          # Native 60 Hz swept laser collision engine (process-global registry)
+│   ├── laser_engine.cpp          # Native 60 Hz swept laser collision engine (process-global registry)
+│   ├── bot_*.cpp                 # Native bot driver, motor, world, and action state machine
+│   ├── bots/                     # Native bot navigation graph, geometry, planner, and learning
+│   ├── bridge/                   # Metamod-R, ReHLDS, and ReGameDLL hookchain translation units
+│   ├── js/                       # QuickJS VM lifecycle, timers, storage, profiler, events
+│   ├── js_bindings/              # "reze" ES-module native binding groups
+│   └── world/                    # BSP lump/entity parsers and swept laser collision helpers
 └── scripts/                      # ES2023 JavaScript (hot-reloadable — NO C++ rebuild needed!)
     ├── main.js                   # Entrypoint & module initialization order
-    ├── core/                     # config.js, engine.js
-    ├── modules/                  # classes.js, combat.js, director.js, economy.js, shop.js, hud.js,
-    │                             # admin.js, los.js, mapprofile.js, stagehud.js
-    ├── addons/                   # rounds.js, grenades.js, weapons.js, items.js, leader.js
-    ├── tests/                    # native_selftest.js, standalone_selftest.js
-    └── types/                    # reze.d.ts (single source of truth), mapprofile.d.ts
+    ├── core/                     # config.js, engine.js, utils.js, constants.js (+ sub-modules)
+    ├── modules/                  # classes, combat, director, economy, profiles, hud,
+    │                             # admin, los, mapprofile, stagehud, zone_editor
+    ├── addons/                   # rounds, grenades, weapons, items, leader, bots, bosses,
+    │                             # lasers, materia, escalation, radar_pings, rpg, mapvote
+    ├── tests/                    # native_selftest.js, standalone_selftest.js, stress_driver.js
+    └── types/                    # reze.d.ts (single source of truth)
 ```
 QuickJS-ng headers/sources are **not** vendored under `native/` — they live under **`sdk/quickjs-ng/`**
 (gitignored, fetched by `scripts/fetch-sdk.sh`; CMake picks them up via `REZE_SDK_DIR` / `REZE_SDK_ROOT`).
@@ -180,17 +187,17 @@ rules — the `MapProfile` schema lives in **`native/scripts/types/mapprofile.d.
 
 ```text
 map_start event
-  → modules/mapprofile.js initMapProfiler() handler (mapprofile.js:366) → profileCurrentMap() (:289)
+  → modules/mapprofile.js initMapProfiler() → profileCurrentMap()
       buildProfile() over reze.bsp.getMapData() (BSP v30 entity graph, ~0.25 ms)
-      → cache in reze.state "mapprofile" + persist reze.storage "maps"/<map> (namespace :32)
-  → modules/director.js map_start handler (director.js:826) → loadDirectorConfig() (:83) fallback merge
-      toTriggerRules()/toBossRules() fill gaps per targetname — map JSON always wins (:150-182);
-      toEscapeZones() only when configs/reze/maps/<map>.json defines no escape_zones (:233-238)
-  → handleMapTrigger() (director.js:374) matches button/trigger activations by targetname
+      → cache in reze.state "mapprofile" + persist reze.storage "maps"/<map>
+  → modules/director.js map_start handler → loadDirectorConfig() fallback merge
+      toTriggerRules()/toBossRules() fill gaps per targetname — map JSON always wins;
+      toEscapeZones() only when configs/reze/maps/<map>.json defines no escape_zones
+  → handleMapTrigger() matches button/trigger activations by targetname
 ```
 
-`main.js` registers the `reze_map_profile [rebuild] [json]` console command (`main.js:382`) and
-`admin.js` prints the profile balance line in the status output (`admin.js:602`).
+`main.js` registers the `reze_map_profile [rebuild] [json]` console command and
+`admin.js` prints the profile balance line in the status output.
 
 Stage-flow HUD (`modules/stagehud.js`, init after `hud.initHud()` in `main.js`):
 `stage_changed` / `defend_start` / `defend_end` events + `tick_1hz` → `stagehud.js` render tick →
@@ -235,7 +242,6 @@ Software LOS (`modules/los.js`):
 ; Metamod-R plugins configuration
 linux addons/reze/dlls/reze_mm_i386.so
 linux addons/amxmodx/dlls/amxmodx_mm_i386.so
-linux addons/yapb/bin/yapb.so
 ```
 - **Zero Collisions During Coexistence**:
   - ReZE Native registers its own server commands (`reze_js_reload`, `reze_native_status`, `reze_js_perf_dump`, `reze_js_perf_reset`, plus JS-side `reze_bsp_dump`, `reze_map_profile`, …) while AMXX plugins remain active; `reze_native_standalone "1"` (default) boots the full native stack regardless.
@@ -246,7 +252,7 @@ linux addons/yapb/bin/yapb.so
 
 ## 6. Build, Deployment & Verification Integration
 
-- `scripts/build-native.sh`: runs CMake `-m32` build into `build/native/reze_mm_i386.so`, reading SemVer `X.Y.Z` from `VERSION`, validates `file` reports `ELF 32-bit LSB shared object, Intel 80386`, and verifies zero undefined non-glibc/engine symbols (`ldd` / `nm -u`).
+- `scripts/build-native.sh`: runs CMake `-m32` build into `build/native/reze_mm_i386.so`, reading SemVer `X.Y.Z` from `VERSION`, and validates `file` reports `ELF 32-bit LSB shared object, Intel 80386` (CI additionally verifies `<= GLIBC_2.31` via `readelf -V`).
 - `scripts/deploy.sh` (AMXX-optional; `--build-native` rebuilds first): deploys `reze_mm_i386.so` → `hlds/cstrike/addons/reze/dlls/`, `native/scripts/` → `hlds/cstrike/addons/reze/scripts/`, and `configs/reze/` → `hlds/cstrike/addons/reze/configs/` (plus the AMXX tree when `addons/amxmodx/` is present).
 - `.gitignore`: ignores `/hlds/`, `/sdk/`, `/steamcmd/`, `/build/`, and binary outputs (`*.so`, `*.o`, `*.a`, `*.amxx`, …) while tracking `native/CMakeLists.txt`, `native/src/`, `native/scripts/`, `configs/`, and `scripts/` (QuickJS-ng sources are fetched into the gitignored `sdk/quickjs-ng/` by `scripts/fetch-sdk.sh`).
 - `tests/run_server_test.sh`: verifies `meta list` shows `ReZE Native` in `RUN` state, `reze_native_status`, `reze_bsp_dump`, `reze_js_reload` (both valid reload and intentional syntax-error rollback!), and clean `quit` with zero crashes or leaks.

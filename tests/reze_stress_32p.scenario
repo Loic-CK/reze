@@ -1,7 +1,7 @@
 # ReZE Native — Automated 32-Player HLDS Stress-Test Scenario (ze_jurassicpark4)
-# Standalone mode (METAMOD_REPLACE): ONLY reze_mm_i386.so + yapb.so are loaded
-# (ZERO AMX Mod X, ZERO .amxx plugins) via +localinfo mm_pluginsfile, so the
-# production metamod/plugins.ini is untouched.
+# Standalone mode (METAMOD_REPLACE): ONLY reze_mm_i386.so is loaded
+# (ZERO external bots, ZERO AMX Mod X, ZERO .amxx plugins) via +localinfo
+# mm_pluginsfile, so the production metamod/plugins.ini is untouched.
 #
 # Five perf-measured phases, each framed by reze_js_perf_reset ->
 # reze_js_perf_dump <tag> so tests/analyze_stress.py can parse the
@@ -16,19 +16,11 @@ MAP ze_jurassicpark4
 TIMEOUT 240
 METAMOD_REPLACE
 LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
-LOAD_METAMOD addons/yapb/bin/yapb.so
 
 # Wait for ReHLDS + ReZE Native boot on ze_jurassicpark4 (server.cfg: log on)
 WAIT_FOR Log file started 25
 SLEEP 2
 CMD meta list
-
-# YaPB fast bot spawning (fill quota almost immediately, keep it topped up)
-CMD yb_join_delay 0
-CMD yb_quota_adding_interval 0.1
-CMD yb_quota_maintain_interval 0.4
-CMD yb_join_after_player 0
-CMD yb_quota_mode normal
 
 # ---------------------------------------------------------------------------
 # Phase 1: idle_0p — empty-server baseline (1 human = the rcon/console client)
@@ -44,7 +36,7 @@ SLEEP 1
 # ---------------------------------------------------------------------------
 # Phase 2: bots_16p — half-full server, measure steady-state frame/JS cost
 # ---------------------------------------------------------------------------
-CMD yb_quota 16
+CMD reze_bot_quota 16
 SLEEP 5
 CMD reze_js_perf_reset
 SLEEP 4
@@ -65,7 +57,7 @@ CMD set reze_enable_selftests 1
 CMD reze_enable_selftests 1
 CMD reze_js_reload
 SLEEP 2
-CMD yb_quota 30
+CMD reze_bot_quota 30
 SLEEP 6
 CMD reze_stress_storm human_hud on
 CMD reze_stress_storm combat
@@ -111,7 +103,7 @@ SLEEP 1
 # Cleanup & exit
 # ---------------------------------------------------------------------------
 CMD reze_stress_storm stop
-CMD yb_quota 0
+CMD reze_bot_quota 0
 SLEEP 1
 CMD status
 CMD quit

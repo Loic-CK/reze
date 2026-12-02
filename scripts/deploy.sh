@@ -3,29 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-resolve_hlds_root() {
-    if [[ -n "${REZE_HLDS_ROOT:-}" && -d "${REZE_HLDS_ROOT}/hlds" ]]; then
-        realpath "$REZE_HLDS_ROOT"
-        return 0
-    fi
-    if [[ -d "$ROOT_DIR/hlds" ]]; then
-        printf '%s\n' "$ROOT_DIR"
-        return 0
-    fi
-    local git_common main_root
-    if git_common="$(git -C "$ROOT_DIR" rev-parse --git-common-dir 2>/dev/null)"; then
-        if [[ "$git_common" = /* ]]; then
-            main_root="$(cd "$git_common/.." && pwd)"
-        else
-            main_root="$(cd "$ROOT_DIR/$git_common/.." && pwd)"
-        fi
-        if [[ -d "$main_root/hlds" ]]; then
-            printf '%s\n' "$main_root"
-            return 0
-        fi
-    fi
-    printf '%s\n' "$ROOT_DIR"
-}
+# shellcheck source=scripts/lib/paths.sh
+source "$ROOT_DIR/scripts/lib/paths.sh"
 
 HLDS_ROOT="$(resolve_hlds_root)"
 BUILD_NATIVE_SO="$ROOT_DIR/build/native/reze_mm_i386.so"

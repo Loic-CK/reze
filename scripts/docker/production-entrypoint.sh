@@ -95,9 +95,8 @@ seed_reze() {
     fi
 
     if [[ ! -f "$CSTRIKE_DIR/server.cfg" ]]; then
-        cp /opt/reze/configs/server.cfg.example "$CSTRIKE_DIR/server.cfg"
-        sed -i '/sv_downloadurl/d' "$CSTRIKE_DIR/server.cfg"
-        chmod 600 "$CSTRIKE_DIR/server.cfg"
+        python3 /opt/reze/scripts/install_assets.py configure-cstrike \
+            --repo-root /opt/reze --hlds-dir "$HLDS_DIR" --no-amxx
     fi
     if [[ -f "$HLDS_DIR/steamclient.so" && ! -e "$HOME/.steam/sdk32/steamclient.so" ]]; then
         mkdir -p "$HOME/.steam/sdk32"

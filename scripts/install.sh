@@ -95,7 +95,7 @@ HLDS_ROOT_ARG="${REZE_HLDS_ROOT:-}"
 
 parse_cli_args "$@"
 
-HLDS_ROOT="$(resolve_hlds_root)"
+HLDS_ROOT="$(resolve_hlds_root "$HLDS_ROOT_ARG")"
 HLDS_DIR="$HLDS_ROOT/hlds"
 CSTRIKE_DIR="$HLDS_DIR/cstrike"
 STEAMCMD_DIR="$HLDS_ROOT/steamcmd"

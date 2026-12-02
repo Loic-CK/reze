@@ -19,35 +19,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 START_SH="$ROOT_DIR/start.sh"
 
-resolve_hlds_root() {
-    if [[ -n "${REZE_HLDS_ROOT:-}" && -d "${REZE_HLDS_ROOT}/hlds" ]]; then
-        realpath "$REZE_HLDS_ROOT"
-        return 0
-    fi
-    if [[ -d "$ROOT_DIR/hlds" ]]; then
-        printf '%s\n' "$ROOT_DIR"
-        return 0
-    fi
-    local git_common main_root
-    if git_common="$(git -C "$ROOT_DIR" rev-parse --git-common-dir 2>/dev/null)"; then
-        if [[ "$git_common" = /* ]]; then
-            main_root="$(cd "$git_common/.." && pwd)"
-        else
-            main_root="$(cd "$ROOT_DIR/$git_common/.." && pwd)"
-        fi
-        if [[ -d "$main_root/hlds" ]]; then
-            printf '%s\n' "$main_root"
-            return 0
-        fi
-    fi
-    printf '%s\n' "$ROOT_DIR"
-}
+# shellcheck source=scripts/lib/paths.sh
+source "$ROOT_DIR/scripts/lib/paths.sh"
 
 HLDS_ROOT="$(resolve_hlds_root)"
 AMXX_LOGS_DIR="$HLDS_ROOT/hlds/cstrike/addons/amxmodx/logs"
-AMXX_CONFIGS_DIR="$HLDS_ROOT/hlds/cstrike/addons/amxmodx/configs"
 METAMOD_DIR="$HLDS_ROOT/hlds/cstrike/addons/metamod"
-TEMP_PLUGINS_INI=""
 TEMP_METAMOD_INI=""
 TEMP_METAMOD_REL=""
 
@@ -70,7 +47,6 @@ VERBOSE=0
 SCENARIO_FILE=""
 METAMOD_REPLACE=0
 declare -a ADHOC_CMDS=()
-declare -a EXTRA_PLUGINS=()
 declare -a EXTRA_METAMOD=()
 
 usage() {
@@ -84,7 +60,6 @@ Options:
   --perf-ms <ms>       Fail on amx_perflog_ms spikes >= <ms> (0 to warn only; default: 1.0)
   --log-dir <dir>      Copy captured stdout and AMXX log deltas into <dir>
   --keep-logs          Keep temporary working directory even when test passes
-  --load-plugin <spec> Temporarily load an extra AMXX plugin via plugins-reze-test.ini
   --load-metamod <so>  Temporarily load a Metamod plugin via +localinfo mm_pluginsfile
   --metamod-replace    Use ONLY LOAD_METAMOD plugins (do not merge production plugins.ini)
   --cmd <command>      Add an ad-hoc console command (repeatable, when no scenario file is given)
@@ -95,7 +70,6 @@ Scenario Directives:
   MAP <mapname>
   TIMEOUT <seconds>
   PERFLOG_MAX_MS <float>
-  LOAD_PLUGIN <plugin.amxx [debug]>
   LOAD_METAMOD <[linux] addons/.../plugin.so>
   METAMOD_REPLACE                 Load ONLY LOAD_METAMOD plugins (standalone / zero AMXX)
   WAIT_FOR <ere_regex> [timeout_sec]
@@ -103,8 +77,6 @@ Scenario Directives:
   CMD <console command>
   EXPECT <ere_regex>
   EXPECT_NOT <ere_regex>
-  EXPECT_PASS <ere_regex>         Matches "[REZE_TEST] PASS:.*<regex>"
-  REQUIRE_PASS_COUNT <n>          Requires at least <n> "[REZE_TEST] PASS:" lines
   EXPECT_NATIVE_PASS <ere_regex>  Matches "[REZE_NATIVE_TEST] PASS:.*<regex>"
   REQUIRE_NATIVE_PASS_COUNT <n>   Requires at least <n> "[REZE_NATIVE_TEST] PASS:" lines
   ALLOW_PERFLOG <ere_regex>       Ignore matching perflog line(s)
@@ -120,7 +92,6 @@ while [[ $# -gt 0 ]]; do
         --perf-ms)     CLI_PERF_MS="$2"; shift 2 ;;
         --log-dir)     LOG_DIR="$2"; shift 2 ;;
         --keep-logs)   KEEP_LOGS=1; shift ;;
-        --load-plugin)     EXTRA_PLUGINS+=("$2"); shift 2 ;;
         --load-metamod)    EXTRA_METAMOD+=("$2"); shift 2 ;;
         --metamod-replace) METAMOD_REPLACE=1; shift ;;
         --cmd)             ADHOC_CMDS+=("$2"); shift 2 ;;
@@ -164,11 +135,9 @@ fi
 declare -a ACTIONS=()
 declare -a EXPECTS=()
 declare -a EXPECT_NOTS=()
-declare -a EXPECT_PASSES=()
 declare -a EXPECT_NATIVE_PASSES=()
 declare -a ALLOW_PERFLOGS=()
 declare -a ALLOW_JS_ERRORS=()
-REQUIRE_PASS_COUNT=0
 REQUIRE_NATIVE_PASS_COUNT=0
 SCENARIO_HAS_QUIT=0
 
@@ -194,7 +163,6 @@ if [[ -n "$SCENARIO_FILE" ]]; then
             MAP)                SCENARIO_MAP="$arg" ;;
             TIMEOUT)            SCENARIO_TIMEOUT="$arg" ;;
             PERFLOG_MAX_MS)     SCENARIO_PERF_MS="$arg" ;;
-            LOAD_PLUGIN)               EXTRA_PLUGINS+=("$arg") ;;
             LOAD_METAMOD)              EXTRA_METAMOD+=("$arg") ;;
             METAMOD_REPLACE|ONLY_METAMOD) METAMOD_REPLACE=1 ;;
             WAIT_FOR|SLEEP|CMD)
@@ -205,8 +173,6 @@ if [[ -n "$SCENARIO_FILE" ]]; then
                 ;;
             EXPECT)                    EXPECTS+=("$arg") ;;
             EXPECT_NOT)                EXPECT_NOTS+=("$arg") ;;
-            EXPECT_PASS)               EXPECT_PASSES+=("$arg") ;;
-            REQUIRE_PASS_COUNT)        REQUIRE_PASS_COUNT="$arg" ;;
             EXPECT_NATIVE_PASS)        EXPECT_NATIVE_PASSES+=("$arg") ;;
             REQUIRE_NATIVE_PASS_COUNT) REQUIRE_NATIVE_PASS_COUNT="$arg" ;;
             ALLOW_PERFLOG)             ALLOW_PERFLOGS+=("$arg") ;;
@@ -218,7 +184,7 @@ if [[ -n "$SCENARIO_FILE" ]]; then
         esac
     done < "$SCENARIO_FILE"
 else
-    ACTIONS+=("WAIT_FOR"$'\t'"Executing AMX Mod X Configuration File 20")
+    ACTIONS+=("WAIT_FOR"$'\t'"Log file started 25")
     ACTIONS+=("SLEEP"$'\t'"1")
     for c in "${ADHOC_CMDS[@]}"; do
         ACTIONS+=("CMD"$'\t'"$c")
@@ -268,9 +234,6 @@ cleanup() {
         kill_server_group
         wait "$SERVER_PID" 2>/dev/null || true
     fi
-    if [[ -n "$TEMP_PLUGINS_INI" && -f "$TEMP_PLUGINS_INI" ]]; then
-        rm -f "$TEMP_PLUGINS_INI"
-    fi
     if [[ -n "$TEMP_METAMOD_INI" && -f "$TEMP_METAMOD_INI" ]]; then
         rm -f "$TEMP_METAMOD_INI"
     fi
@@ -302,15 +265,6 @@ fi
 SCENARIO_LABEL="${SCENARIO_FILE:-ad-hoc}"
 echo "=== ReZE Server Test: $SCENARIO_LABEL ==="
 echo "[harness] map=$EFFECTIVE_MAP port=$PORT timeout=${EFFECTIVE_TIMEOUT}s perf_max=${EFFECTIVE_PERF_MS}ms"
-
-if (( ${#EXTRA_PLUGINS[@]} > 0 )); then
-    TEMP_PLUGINS_INI="$AMXX_CONFIGS_DIR/plugins-reze-test.ini"
-    {
-        echo "; Temporary test plugins managed by tests/run_server_test.sh"
-        printf '%s\n' "${EXTRA_PLUGINS[@]}"
-    } > "$TEMP_PLUGINS_INI"
-    echo "[harness] temporary plugins ini: $TEMP_PLUGINS_INI (${#EXTRA_PLUGINS[@]} plugin(s))"
-fi
 
 declare -a START_EXTRA_ARGS=()
 if (( ${#EXTRA_METAMOD[@]} > 0 || METAMOD_REPLACE == 1 )); then
@@ -641,40 +595,7 @@ else
     fi
 fi
 
-# 5. [REZE_TEST] markers (AMXX self-test; skipped when standalone unless explicitly required)
-if [[ $METAMOD_REPLACE -eq 0 || $REQUIRE_PASS_COUNT -gt 0 || ${#EXPECT_PASSES[@]} -gt 0 ]]; then
-    reze_fail_lines="$(grep -E '\[REZE_TEST\] FAIL:' "$STDOUT_CLEAN" "$AMXX_DELTA" 2>/dev/null || true)"
-    reze_pass_lines="$(grep -E '\[REZE_TEST\] PASS:' "$STDOUT_CLEAN" "$AMXX_DELTA" 2>/dev/null || true)"
-    reze_pass_count=0
-    if [[ -n "$reze_pass_lines" ]]; then
-        reze_pass_count="$(printf '%s\n' "$reze_pass_lines" | wc -l)"
-    fi
-
-    if [[ -n "$reze_fail_lines" ]]; then
-        check_fail "[REZE_TEST] FAIL marker(s) reported"
-        printf '%s\n' "$reze_fail_lines" >&2
-    else
-        check_pass "Zero [REZE_TEST] FAIL markers (PASS count=$reze_pass_count)"
-    fi
-
-    if (( REQUIRE_PASS_COUNT > 0 )); then
-        if (( reze_pass_count >= REQUIRE_PASS_COUNT )); then
-            check_pass "REQUIRE_PASS_COUNT met ($reze_pass_count >= $REQUIRE_PASS_COUNT)"
-        else
-            check_fail "REQUIRE_PASS_COUNT not met ($reze_pass_count < $REQUIRE_PASS_COUNT)"
-        fi
-    fi
-
-    for ep in "${EXPECT_PASSES[@]}"; do
-        if printf '%s\n' "$reze_pass_lines" | grep -Eq -- "\[REZE_TEST\] PASS:.*$ep"; then
-            check_pass "EXPECT_PASS /$ep/"
-        else
-            check_fail "Missing EXPECT_PASS /[REZE_TEST] PASS:.*$ep/"
-        fi
-    done
-fi
-
-# 5b. [REZE_NATIVE_TEST] & [ReZE-JS ERROR] markers
+# 5. [REZE_NATIVE_TEST] & [ReZE-JS ERROR] markers
 native_fail_lines="$(grep -E '\[REZE_NATIVE_TEST\] FAIL:' "$STDOUT_CLEAN" 2>/dev/null || true)"
 native_pass_lines="$(grep -E '\[REZE_NATIVE_TEST\] PASS:' "$STDOUT_CLEAN" 2>/dev/null || true)"
 native_pass_count=0

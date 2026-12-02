@@ -327,24 +327,9 @@ if [[ "$SKIP_BUILD" -eq 1 ]]; then
     info "Skipped build checks (--skip-build)"
 else
     if [[ -f "$ROOT_DIR/native/CMakeLists.txt" ]]; then
-        NATIVE_SDK_ROOT=""
-        if [[ -n "${REZE_SDK_ROOT:-}" && -d "${REZE_SDK_ROOT}" ]]; then
-            NATIVE_SDK_ROOT="$(realpath "${REZE_SDK_ROOT}")"
-        elif [[ -d "$ROOT_DIR/sdk" ]]; then
-            NATIVE_SDK_ROOT="$ROOT_DIR/sdk"
-        else
-            git_common="$(git rev-parse --git-common-dir 2>/dev/null || true)"
-            if [[ -n "$git_common" ]]; then
-                if [[ "$git_common" = /* ]]; then
-                    native_main_root="$(cd "$git_common/.." && pwd)"
-                else
-                    native_main_root="$(cd "$ROOT_DIR/$git_common/.." && pwd)"
-                fi
-                if [[ -d "$native_main_root/sdk" ]]; then
-                    NATIVE_SDK_ROOT="$native_main_root/sdk"
-                fi
-            fi
-        fi
+        # shellcheck source=scripts/lib/paths.sh
+        source "$ROOT_DIR/scripts/lib/paths.sh"
+        NATIVE_SDK_ROOT="$(resolve_sdk_root)"
         if [[ -n "$NATIVE_SDK_ROOT" && -f "$NATIVE_SDK_ROOT/quickjs-ng/quickjs.c" ]]; then
             if "$ROOT_DIR/scripts/build-native.sh"; then
                 pass "ReZE Native C++20 build check"

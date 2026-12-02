@@ -35,30 +35,11 @@ input { font: inherit; }
 .theme-human .tree-search:focus { border-color: #e8b45a; box-shadow: 0 0 0 2px rgba(232, 180, 90, 0.3); }
 .theme-human .chip.active { color: #e8b45a; border-color: #e8b45a; background: rgba(232, 180, 90, 0.22); }
 .theme-human .sector-jump:hover { color: #f2c96b; border-color: #d7aa54; }
-.theme-human .sector-label:hover { fill: #f2c96b; }
-.theme-human .edge.next { stroke: #d9a54c; }
-.theme-human .node.allocatable .shape { stroke: #e8b45a; }
-.theme-human .node.allocatable .outer-ring { stroke: #e8b45a; }
-.theme-human .node.allocatable .glyph { stroke: #e8b45a; }
-.theme-human .node.hovered .outer-ring { stroke: #f2c96b; }
-.theme-human .insp-icon svg { stroke: #e8b45a; }
 .theme-human .tree-tooltip .tt-status { color: #e8b45a; }
-.theme-human .state-pill.allocatable { color: #e8b45a; border-color: #e8b45a; }
-.theme-human .node.allocated .shape { fill: #f2c96b; }
-.theme-human .node.allocated .outer-ring { stroke: #f2c96b; }
-.theme-human .state-pill.allocated { color: #f2c96b; border-color: #f2c96b; background: rgba(242, 201, 107, 0.18); }
 .theme-zombie .tree-search:focus { border-color: #9be64c; box-shadow: 0 0 0 2px rgba(155, 230, 76, 0.28); }
 .theme-zombie .chip.active { color: #9be64c; border-color: #9be64c; background: rgba(155, 230, 76, 0.2); }
 .theme-zombie .sector-jump:hover { color: #ff7266; border-color: #a52620; }
-.theme-zombie .sector-label:hover { fill: #9be64c; }
-.theme-zombie .edge.next { stroke: #9be64c; }
-.theme-zombie .node.allocatable .shape { stroke: #9be64c; }
-.theme-zombie .node.allocatable .outer-ring { stroke: #9be64c; }
-.theme-zombie .node.allocatable .glyph { stroke: #9be64c; }
-.theme-zombie .node.hovered .outer-ring { stroke: #ff7266; }
 .theme-zombie .insp-icon svg { stroke: #ff7266; }
 .theme-zombie .tree-tooltip .tt-status { color: #ff7266; }
 .theme-zombie .state-pill.allocatable { color: #9be64c; border-color: #9be64c; }
-.theme-zombie .node.allocated .shape { fill: #d63830; }
-.theme-zombie .node.allocated .outer-ring { stroke: #ff6b60; }
 .theme-zombie .state-pill.allocated { color: #ff7266; border-color: #ff7266; background: rgba(165, 38, 32, 0.25); }

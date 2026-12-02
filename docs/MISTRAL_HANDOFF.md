@@ -10,7 +10,7 @@ ReZE Native is a **standalone zero-AMXX game engine** (AMX Mod X may still be lo
 
 ### 1.1 Native C++20 Metamod-R engine (`native/src/` → `build/native/reze_mm_i386.so`)
 - **Stack**: ReHLDS `3.15.0.896` (`IRehldsApi` v`3.15`) + ReGameDLL_CS `5.30.0.814` (`IReGameApi` v`5.30`) + Metamod-R `1.3.0.149` + QuickJS-ng (pure C, statically linked; links only `libc`/`libm`).
-- **Source files**: `plugin.cpp` (Metamod entry, server commands, tick pump), `reapi_bridge.cpp` (ReHLDS/ReGameDLL hookchains & primitives), `js_host.cpp` (QuickJS VM, atomic reload, watchdog), `js_bindings.cpp` (`"reze"` ES-module bindings), `bsp_parser.cpp` (GoldSrc BSP v30 parser), `boss_motor.cpp` + `laser_engine.cpp` (native 60 Hz actors), `engine_api.h`.
+- **Source files**: `plugin.cpp` (Metamod entry, server commands, tick pump), `reapi_bridge.cpp` (ReHLDS/ReGameDLL hookchains & primitives), `js_host.cpp` (QuickJS VM, atomic reload, watchdog), `js_bindings.cpp` (`"reze"` ES-module bindings), `bsp_parser.cpp` (GoldSrc BSP v30 parser), `boss_motor.cpp` + `laser_engine.cpp` + `bot_*.cpp` (native 60 Hz actors & bots), `engine_api.h`, and modular subdirectories `bots/`, `bridge/`, `js/`, `js_bindings/`, `world/`.
 - **C++ hot paths**: `SV_AllowPhysent` O(1) semiclip, network-level `/hide` via `pfnAddToFullPack` PRE bitmask, BSP parser (~0.25 ms), 60 Hz boss motor / laser engine, fast-bhop & double-jump physics.
 - **Server commands registered in C++** (`plugin.cpp`): `reze_js_reload` (alias `reze_scripts_reload`), `reze_native_status`, `reze_js_perf_dump`, `reze_js_perf_reset`. JS registers more via `reze.registerCommand` (`reze_bsp_dump`, `reze_map_profile`, admin commands, …).
 - **Watchdog** (`js_host.cpp`): any single JS callback is interrupted after **25 ms** (`kCallbackWatchdogSec = 0.025`); one event's aggregate dispatch across all listeners is capped at **80 ms** (`kEventDispatchWatchdogSec = 0.080`); full module-graph init on reload gets **250 ms** (`kReloadWatchdogSec = 0.250`).
@@ -21,11 +21,11 @@ All modules are auto-wired in `native/scripts/main.js` (STANDALONE by default vi
 
 - **Core**: `core/config.js` (cascading JSON + `reze_reload`), `core/engine.js` (round state machine, infection, modes)
 - **Modules**: `classes.js`, `combat.js`, `director.js`, `economy.js`, `profiles.js`, `shop.js`, `hud.js`, `admin.js`, `los.js`, `mapprofile.js`, `stagehud.js`, `zone_editor.js`
-- **Addons**: `rounds.js`, `grenades.js`, `weapons.js`, `items.js`, `leader.js`, `lasers.js`, `bosses.js` (+ `boss_ai.js`, `boss_abilities.js`, `boss_objectives.js`), `materia.js` + `materia_effects.js` (**shipped**), `escalation.js`, `radar_pings.js`, `rpg.js`, `mapvote.js`
+- **Addons**: `rounds.js`, `grenades.js`, `weapons.js`, `items.js`, `leader.js`, `bots.js`, `lasers.js`, `bosses/` (`boss_ai.js`, `boss_abilities.js`, `boss_objectives.js`, …), `materia.js` + `materia/` + `materia_effects/` (**shipped**), `escalation/`, `radar_pings/`, `rpg/`, `mapvote.js`
 - **Tests**: `tests/native_selftest.js`, `tests/standalone_selftest.js`, `tests/stress_driver.js` — gated behind the `reze_enable_selftests` cvar (default `"0"`), loaded via dynamic `import()` in `main.js`; excluded from release tarballs.
 
 ### 1.3 Production setup
-`hlds/cstrike/addons/metamod/plugins.ini` — tracked templates `configs/plugins-metamod-native.ini` (pure zero-AMXX: reze + yapb) and `configs/plugins-metamod-coexistence.ini` (reze first + amxmodx + yapb). Deploy with `cp configs/plugins-metamod-*.ini hlds/cstrike/addons/metamod/plugins.ini` (run from `hlds/cstrike/`) plus `./scripts/deploy.sh --clean`, then `./start.sh`.
+`hlds/cstrike/addons/metamod/plugins.ini` — tracked templates `configs/plugins-metamod-native.ini` (pure zero-AMXX: ReZE Native only; native bots are built-in) and `configs/plugins-metamod-coexistence.ini` (ReZE Native first + optional third-party AMX Mod X). Deploy from the repo root with `cp configs/plugins-metamod-native.ini hlds/cstrike/addons/metamod/plugins.ini` plus `./scripts/deploy.sh --clean`, then `./start.sh`.
 
 ---
 
@@ -41,10 +41,10 @@ All modules are auto-wired in `native/scripts/main.js` (STANDALONE by default vi
 │   └── scripts/            # ES2023 JS game logic (hot-reloadable)
 │       ├── types/reze.d.ts # single source of truth for the "reze" API
 │       ├── main.js  core/  modules/  addons/  tests/
-├── configs/reze/           # cascading JSON configs (core, classes, weapons, items, rpg, maps/)
-├── scripts/                # build-native.sh, deploy.sh, gitops-check.sh, fastdl.py/sh, fetch-sdk.sh
-├── tests/                  # run_server_test.sh + *.scenario + python unit tests
-├── docs/                   # OPERATIONS.md, GITOPS.md, NATIVE_ARCHITECTURE.md, MODDING_GUIDE.md, MISTRAL_HANDOFF.md
+├── configs/reze/           # cascading JSON configs (core, classes, weapons, items, rpg, bots, maps/)
+├── scripts/                # build-native.sh, deploy.sh, gitops-check.sh, install.sh, docker.sh, fastdl.py/sh, fetch-sdk.sh
+├── tests/                  # run_server_test.sh + *.scenario + python/C++ unit tests
+├── docs/                   # OPERATIONS.md, GITOPS.md, NATIVE_ARCHITECTURE.md, BOT_ARCHITECTURE.md, MODDING_GUIDE.md, MISTRAL_HANDOFF.md
 └── hlds/                   # runtime server (gitignored — NEVER edit directly; use deploy.sh)
 ```
 
@@ -100,7 +100,8 @@ Always read `native/scripts/types/reze.d.ts` before writing JS. Import with `imp
 
 - **Materia engine — SHIPPED**: `native/scripts/addons/materia.js` + `materia_effects.js` (pickupable items, `/materiaedit`, EntWatch HUD). No further work needed there.
 - **UDP telemetry / web radar — REMOVED in v1.0.0**: the `reze.telemetry` export and the `fastdl.py` `/radar` SSE stream are gone; do not re-add them. The FastDL sidecar (`scripts/fastdl.py/sh`) now serves static `/cstrike/` downloads, `/healthz`, and the `/rpg` web UI only.
-- **Open ideas** (not implemented): BSP auto-objective 3D waypoints, speedrun timers/ghost playback, adaptive balancer, bot steering, legacy ZP config importer (`scripts/migrate.py`). Implement one at a time, wiring each addon in `native/scripts/main.js`.
+- **Native Bot Engine — SHIPPED**: `native/src/bot_*.cpp`, `native/src/bots/`, `native/scripts/addons/bots.js`, and `configs/reze/bots.json`.
+- **Open ideas** (not implemented): BSP auto-objective 3D waypoints, speedrun timers/ghost playback, adaptive balancer, legacy ZP config importer (`scripts/migrate.py`). Implement one at a time, wiring each addon in `native/scripts/main.js`.
 
 ---
 

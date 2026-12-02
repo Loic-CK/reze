@@ -401,13 +401,13 @@ Notable modules:
 │   └── scripts/                # ES2023 JS game logic (hot-reloadable — no C++ rebuild needed)
 │       ├── main.js  core/  modules/  addons/  tests/  types/reze.d.ts
 ├── configs/
-│   ├── plugins-metamod-coexistence.ini   # production parallel mode (reze + amxmodx + yapb)
-│   ├── plugins-metamod-native.ini        # pure zero-AMXX standalone (reze + yapb)
+│   ├── plugins-metamod-coexistence.ini   # production parallel mode (reze + amxmodx)
+│   ├── plugins-metamod-native.ini        # pure zero-AMXX standalone (reze)
 │   └── reze/                   # cascading JSON game configs: core, classes, weapons, items, maps/
 ├── scripts/                    # build-native.sh, deploy.sh, gitops-check.sh, fastdl.py/sh, fetch-sdk.sh
 ├── tests/                      # run_server_test.sh + *.scenario
 ├── docs/                       # OPERATIONS.md (this file), GITOPS.md, NATIVE_ARCHITECTURE.md,
-│                               # MISTRAL_HANDOFF.md, ARCHITECTURE.md, MODDING_GUIDE.md
+│                               # BOT_ARCHITECTURE.md, MISTRAL_HANDOFF.md, MODDING_GUIDE.md
 ├── start.sh                    # live server launcher (port 27015)
 ├── update.sh                   # base HLDS update via SteamCMD (AppID 90, steam_legacy)
 └── hlds/                       # runtime server — gitignored, managed only via deploy.sh
@@ -607,6 +607,5 @@ python3 -m unittest discover -s tests -p "test_rpg_web_ui.py" -v
 - `docs/GITOPS.md` — deploy layout, SemVer policy, GitLab CI, git hygiene rules
 - `docs/NATIVE_ARCHITECTURE.md` — ReZE Native architecture & C++/JS bridge overview
 - `docs/MISTRAL_HANDOFF.md` — start here for AI agents: current state, dev loop, `reze` SDK gotchas
-- `docs/ARCHITECTURE.md` — redirect to `NATIVE_ARCHITECTURE.md` (the old AMXX architecture doc is retired)
 - `docs/MODDING_GUIDE.md` — JSON config cascade & QuickJS ES2023 addon guide
 - [../AGENTS.md](../AGENTS.md) — mandatory project rules (GitOps, SemVer, push policy)

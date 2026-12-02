@@ -1,6 +1,6 @@
 # ReZE Native — Multi-Mapchange Soak Scenario (de_dust2 -> de_inferno -> de_nuke -> de_dust2)
-# Standalone mode (METAMOD_REPLACE): ONLY reze_mm_i386.so + yapb.so are loaded
-# (ZERO AMX Mod X) via +localinfo mm_pluginsfile, production plugins.ini untouched.
+# Standalone mode (METAMOD_REPLACE): ONLY reze_mm_i386.so is loaded
+# (ZERO external bots, ZERO AMX Mod X) via +localinfo mm_pluginsfile, production plugins.ini untouched.
 #
 # Verifies 3+ consecutive map changes: each transition must run
 # ServerDeactivate -> ServerActivate, re-parse the new BSP, keep the JS runtime
@@ -11,7 +11,6 @@ MAP de_dust2
 TIMEOUT 180
 METAMOD_REPLACE
 LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
-LOAD_METAMOD addons/yapb/bin/yapb.so
 
 # Wait for ReHLDS + ReZE Native boot (server.cfg executes `log on`)
 WAIT_FOR Log file started 25
@@ -19,10 +18,8 @@ SLEEP 1
 CMD meta list
 SLEEP 1
 
-# Spawn 2 YaPB bots and let the round start so entities/timers exist mid-round
-CMD yb add
-SLEEP 1
-CMD yb add
+# Spawn 2 native bots and let the round start so entities/timers exist mid-round
+CMD reze_bot_quota 2
 WAIT_FOR entered the game 20
 SLEEP 12
 CMD reze_native_status
@@ -61,8 +58,7 @@ CMD quit
 # Standalone Metamod isolation assertions (ZERO AMXX!)
 EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
 EXPECT ReZE Native[[:space:]]+RUN
-EXPECT YaPB[[:space:]]+RUN
-EXPECT 2 plugins, 2 running
+EXPECT 1 plugins, 1 running
 EXPECT_NOT AMX Mod X[[:space:]]+RUN
 
 # Every map change actually happened

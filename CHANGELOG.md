@@ -12,6 +12,19 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.4.8] - 2026-12-02
+
+### Changed
+
+- Extracted shared `resolve_hlds_root` and `resolve_sdk_root` bash helpers into `scripts/lib/paths.sh`, deduplicating path resolution across `start.sh`, `scripts/deploy.sh`, `scripts/install/provision.sh`, `scripts/build-native.sh`, `scripts/fetch-sdk.sh`, `scripts/gitops-check.sh`, `scripts/fastdl.sh`, and `tests/run_server_test.sh`.
+- Unified production Docker `server.cfg` generation in `scripts/docker/production-entrypoint.sh` using `install_assets.py configure-cstrike` (matching `scripts/install/_config.py`) and included `scripts/lib/` in `scripts/docker/production.Dockerfile`.
+- Migrated `tests/reze_native_hot_reload.scenario`, `tests/reze_native_multimap.scenario`, and `tests/reze_stress_32p.scenario` from YaPB to native `reze_bot_quota` bots, and removed retired AMXX test directives (`LOAD_PLUGIN`, `EXPECT_PASS`, `REQUIRE_PASS_COUNT`) from `tests/run_server_test.sh`.
+- Removed redundant theme rules from `scripts/web/rpg_tree.css` already defined in `scripts/web/rpg/skill-tree.css` and `panels.css`.
+
+### Documentation
+
+- Removed obsolete `docs/V1_RELEASE_CHECKLIST.md` and `docs/ARCHITECTURE.md` redirect stub, and updated `docs/MISTRAL_HANDOFF.md`, `docs/NATIVE_ARCHITECTURE.md`, and `docs/OPERATIONS.md` to match the current native bot, C++, and JS module layout.
+
 ## [1.4.7] - 2026-12-02
 
 ### Changed
