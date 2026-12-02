@@ -17,7 +17,8 @@ function player(id, team = 2, bot = true) {
   return { id, team, bot, hltv: false, alive: true, connected: true, name: `P${id}`,
     origin: { x: 0, y: 0, z: 36 }, velocity: { x: 0, y: 0, z: 0 },
     viewOfs: { x: 0, y: 0, z: 17 }, viewAngles: { x: 0, y: 0, z: 0 },
-    flags: 512, health: 100, maxHealth: 100, activeWeaponId: 22, ammo: new Map(), inventory: new Set(),
+    flags: 512, health: 100, maxHealth: 100, armor: 100, activeWeaponId: 22,
+    ammo: new Map(), inventory: new Set(),
     getBpAmmo(id) { return this.ammo.get(id) || 0; },
     hasItem(name) { return this.inventory.has(name); }, centerText() {},
   };
@@ -26,8 +27,10 @@ function player(id, team = 2, bot = true) {
 async function fixture() {
   const handlers = new Map(), native = new Map(), commands = new Map(), serverCommands = new Map();
   const settings = new Map(), reloads = [], outcomes = [], purchases = [], casts = [], errors = [];
+  const loadoutSwitches = [];
   const players = [player(1)], managed = [1], store = new Map();
-  let now = 0, state = 3, visible = true, held = null, lasers = [];
+  let now = 0, state = 3, visible = true, held = null, lasers = [], loadoutProvider = null;
+  let activeBosses = [];
   const State = { WAITING: 0, WARMUP: 1, COUNTDOWN: 2, ACTIVE: 3, ROUND_END: 4 };
   const byId = (id) => players.find((p) => p.id === id) || null;
   const on = (map) => (name, fn) => { if (!map.has(name)) map.set(name, []); map.get(name).push(fn); };
@@ -40,7 +43,9 @@ async function fixture() {
     state: { get: (k) => store.get(k), set: (k, v) => store.set(k, v), del: (k) => store.delete(k) },
     bsp: { getMapData: () => ({ valid: false }) },
     entities: { traceLine: (_a, b, _id) => ({ fraction: visible ? 1 : 0.2, startSolid: false, allSolid: false, hitEnt: 0, endPos: b }),
-      byId: () => null },
+      byId: (id) => id === 80 && activeBosses.length
+        ? { valid: true, origin: { x: 700, y: 0, z: 60 }, health: 5000 }
+        : null },
     lasers: { list: () => lasers }, hud: { chat() {} }, fx: { beamPointsTo() {} },
     server: { get gameTime() { return now; }, maxPlayers: 32,
       getCvarString: () => "", print() {}, log() {}, error: (x) => errors.push(x), precacheModel: () => 1 },
@@ -72,8 +77,11 @@ async function fixture() {
     "../modules/classes.js": { findClass: () => null, setNextClass() {} },
     "../modules/director.js": { getStage: () => 1, getBossState: () => null, getDefendState: () => null, getAfkTime: () => 0 },
     "../modules/mapprofile.js": { ensureProfile: () => ({ stages: [] }) },
-    "./weapons.js": { setBotLoadoutProvider() {} },
-    "./bosses.js": { getActiveBosses: () => [] },
+    "./weapons.js": {
+      setBotLoadoutProvider(fn) { loadoutProvider = fn; },
+      switchBotLoadout(...args) { loadoutSwitches.push(args); return true; },
+    },
+    "./bosses.js": { getActiveBosses: () => activeBosses },
     "./boss_abilities.js": { getBossAbilityState: () => null },
     "../modules/shop.js": { findItem: () => item, getPlayerPurchases: () => 0,
       buyItem: (...args) => { purchases.push(args); return true; } },
@@ -126,12 +134,15 @@ async function fixture() {
   module.namespace.initBots();
   const tick = (time) => { now = time; emit(handlers, "tick_10hz", { gameTime: time }); return commands.get(1); };
   return { reze, core, players, motor, commands, outcomes, purchases, casts, errors, settings, managed, item,
+    loadoutSwitches,
     module: module.namespace, tick,
     native: (name, ev) => emit(native, name, ev),
     emit: (name, ev) => emit(handlers, name, ev),
     reload: () => reloads.forEach((cb) => cb()),
     second(time) { now = time; emit(handlers, "tick_1hz", { gameTime: time }); },
     sight(value) { visible = value; }, held(value) { held = value; }, lasers(value) { lasers = value; },
+    bosses(value) { activeBosses = value; },
+    loadoutProvider(id = 1) { return loadoutProvider ? loadoutProvider(id) : null; },
   };
 }
 
@@ -255,4 +266,83 @@ async function fixture() {
   assert.equal(f.managed.includes(1), true, "externally controlled bot must not be kicked by quota");
   assert.equal(f.managed.includes(2), false, "unprotected quota bot is removed when over target_total");
 }
-console.log("PASS: perception, round lifecycle, grenade release, laser prediction, economy, Materia, externalControl and outcome learning");
+{
+  const f = await fixture();
+  f.tick(0.1);
+  f.module.getBotMeta(1).tier = "casual";
+  const enemy = player(2, 1);
+  enemy.origin.x = 300;
+  enemy.flags = 0;
+  enemy.velocity.z = 120;
+  const elevatedHuman = player(3, 2, false);
+  elevatedHuman.origin = { x: 450, y: 0, z: 180 };
+  f.players.push(enemy, elevatedHuman);
+  assert.equal(f.tick(1).fire, false, "all skill tiers honor anti-boost safety");
+}
+{
+  const f = await fixture();
+  f.tick(0.1);
+  f.module.getBotMeta(1).humanArch = "defender";
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "objective", bspIndex: 1, position: { x: 1500, y: 0, z: 36 }, label: "escape",
+    isEscape: true,
+  }];
+  f.reze.bots.getWorldSnapshot = () => ({
+    valid: true, buttons: [], doors: [], vehicles: [], teleports: [],
+    breakables: [{
+      entId: 41, bspIndex: 4, kind: "denial_bridge", isBroken: false, triggerOnly: false,
+      center: { x: 500, y: 0, z: 36 },
+      absMin: { x: 450, y: -100, z: 0 }, absMax: { x: 550, y: 100, z: 80 },
+      targetname: "bridge",
+    }],
+  });
+  for (let id = 2; id <= 12; id++) {
+    const h = player(id, 2);
+    h.origin.x = 1000 + id;
+    f.players.push(h);
+  }
+  const zombie = player(20, 1);
+  zombie.origin.x = 950;
+  f.players.push(zombie);
+  f.reze.bots.planPath = (from, to) => ({
+    valid: true, partial: false,
+    totalCost: from.x >= 450 && from.x <= 550 ? 800 : 100,
+    waypoints: [to], waypointKinds: ["walk"], subGoals: [],
+  });
+  f.tick(1);
+  assert.notEqual(f.module.getBotMeta(1).activeSubGoal, "deny:bridge",
+    "large crews are assessed within the query budget");
+  const command = f.tick(2);
+  assert.equal(command.fire, true, "bridge denial completes over bounded planner ticks");
+  assert.equal(f.module.getBotMeta(1).activeSubGoal, "deny:bridge");
+}
+{
+  const f = await fixture();
+  assert.notEqual(f.loadoutProvider().primaryKeys[0], "awp", "ordinary rounds keep archetype loadouts");
+  f.bosses([{ state: "active", entId: 80, curHp: 5000 }]);
+  assert.equal(f.loadoutProvider().primaryKeys[0], "awp", "boss spawn selects long-range damage");
+  f.tick(1);
+  assert.equal(f.loadoutSwitches.at(-1)[1][0], "awp", "active boss stages switch the existing bot loadout");
+  f.bosses([]);
+  f.tick(2);
+  assert.notEqual(f.loadoutSwitches.at(-1)[1][0], "awp", "boss completion restores the archetype loadout");
+}
+{
+  const f = await fixture();
+  f.tick(0.1);
+  for (const id of [2, 3]) {
+    const z = player(id, 1);
+    z.origin.x = 300 + id;
+    f.players.push(z);
+  }
+  f.players[0].armor = 10;
+  f.module.getBotMeta(1).nextBuyAt = 0;
+  f.tick(1);
+  assert.equal(f.purchases.at(-1)[1], "anti_armor", "shop utility prioritizes missing infection armor");
+  f.held({ materiaType: "heal", radius: 260 });
+  f.players[0].health = 68;
+  f.module.getBotMeta(1).nextMateriaAt = 0;
+  f.tick(2);
+  assert.equal(f.casts.length, 0, "heal Materia respects the 65% threshold");
+}
+console.log("PASS: perception, lifecycle, safety, navigation, loadouts, economy, Materia and learning");

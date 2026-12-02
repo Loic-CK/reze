@@ -92,6 +92,17 @@ void Publish() {
                 int(edge.rounds),
             });
         }
+        constexpr size_t kMaxPublishedRoutes = 256;
+        if (routes.size() > kMaxPublishedRoutes) {
+            const auto middle = routes.begin() + static_cast<std::ptrdiff_t>(kMaxPublishedRoutes);
+            std::nth_element(routes.begin(), middle, routes.end(),
+                             [](const bot_nav::LearnedRoute& a, const bot_nav::LearnedRoute& b) {
+                                 if (a.weight != b.weight) return a.weight > b.weight;
+                                 if (a.rounds != b.rounds) return a.rounds > b.rounds;
+                                 return a.hazard < b.hazard;
+                             });
+            routes.resize(kMaxPublishedRoutes);
+        }
     }
     bot_nav::SetLearnedRoutes(routes);
     state.navDirty = false;

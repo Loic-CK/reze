@@ -12,6 +12,33 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-02
+
+### Added
+
+- Completed autonomous bot learning and tactical integration with bounded
+  real-player telemetry publication, graph reset/debug administration, and
+  conservative stage/team-specific tactical hints.
+- Added boss-stage loadout adaptation and contextual shop/Materia utility for
+  anti-armor, grenades, knockback, healing, ammo, wind, walls, frost, and fire.
+
+### Changed
+
+- Bridge-denial safety assessment now completes incrementally across planner
+  ticks, preserving the ten-query navigation budget with large human crews.
+- Boss loadout changes preserve grenade and Materia state instead of refreshing
+  round-limited consumables.
+
+### Fixed
+
+- Applied anti-boost fire safety to every bot skill tier.
+- Capped each learned-navigation publication at the documented 256 strongest
+  route segments.
+- Preserve shop cooldown and purchase ledgers across QuickJS hot reloads so
+  legitimate bot purchases cannot be mistaken for untracked armor or repeat.
+- Make the native build script compatible with macOS Bash 3.2 when Ninja is
+  not installed.
+
 ## [1.5.1] - 2026-12-02
 
 ### Fixed

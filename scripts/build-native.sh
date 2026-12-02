@@ -67,16 +67,16 @@ if [[ "$CLEAN" -eq 1 ]]; then
     rm -rf "$BUILD_DIR"
 fi
 
-GENERATOR_ARGS=()
-if command -v ninja >/dev/null 2>&1; then
-    GENERATOR_ARGS=(-G Ninja)
-fi
-
 echo "==> Configuring ReZE Native ($BUILD_TYPE, SDK=$SDK_DIR)..."
-cmake -S "$NATIVE_SRC_DIR" -B "$BUILD_DIR" \
-    "${GENERATOR_ARGS[@]}" \
-    -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
-    -DREZE_SDK_DIR="$SDK_DIR"
+if command -v ninja >/dev/null 2>&1; then
+    cmake -S "$NATIVE_SRC_DIR" -B "$BUILD_DIR" -G Ninja \
+        -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+        -DREZE_SDK_DIR="$SDK_DIR"
+else
+    cmake -S "$NATIVE_SRC_DIR" -B "$BUILD_DIR" \
+        -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+        -DREZE_SDK_DIR="$SDK_DIR"
+fi
 
 echo "==> Building reze_mm_i386.so..."
 PARALLEL_ARGS=(--parallel)

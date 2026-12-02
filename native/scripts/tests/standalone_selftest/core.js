@@ -82,12 +82,16 @@ export function runCoreTests(runner) {
 
   record(
     runSync("standalone_core_humans_zero_armor", () => {
-      const aliveHumans = reze.players.alive().filter((p) => core.isHuman(p.id));
-      assert(aliveHumans.length > 0, "no alive humans found to inspect armor");
-      for (const h of aliveHumans) {
-        assert(h.armor === 0, `human #${h.id} (${h.name}) has non-zero armor=${h.armor} (CS buyzone leak!)`);
+      const aliveRealHumans = reze.players.alive().filter(
+        (p) => core.isHuman(p.id) && !p.bot && !p.hltv
+      );
+      for (const h of aliveRealHumans) {
+        assert(
+          h.armor === 0,
+          `human #${h.id} (${h.name}) has unexplained armor=${h.armor} (CS buyzone leak!)`
+        );
       }
-      return `checked=${aliveHumans.length} all armor=0`;
+      return `real humans=${aliveRealHumans.length} armor=0; bot armor is economy-managed`;
     })
   );
 
@@ -450,25 +454,21 @@ export function runCoreTests(runner) {
 
       // Test shop_buy_pre veto
       const unsubVeto = core.on("shop_buy_pre", (ev) => {
-        if (ev.playerId === id && ev.key === "anti_armor") ev.cancel();
+        if (ev.playerId === id && ev.key === "low_grav") ev.cancel();
       });
-      const vetoRes = shop.buyItem(id, "anti_armor", false);
+      const vetoRes = shop.buyItem(id, "low_grav", false);
       if (typeof unsubVeto === "function") unsubVeto();
       assert(vetoRes === false, "buyItem succeeded despite shop_buy_pre veto");
       assert(econ.getCredits(id) === crBefore, "credits deducted on vetoed purchase");
 
-      // Execute real purchase of anti_armor (grants 100 armor + deducts cost)
-      const bought = shop.buyItem(id, "anti_armor", false);
-      assert(bought === true, "buyItem('anti_armor') failed");
+      // Execute a real purchase unrelated to autonomous bot utility.
+      const bought = shop.buyItem(id, "low_grav", false);
+      assert(bought === true, "buyItem('low_grav') failed");
       assert(econ.getCredits(id) < crBefore, "credits not deducted after buyItem");
-      assert(h.armor === 100, `expected armor=100 after anti_armor, got ${h.armor}`);
 
-      // Immediate second purchase should be blocked (cooldown or already 100 armor)
-      const second = shop.buyItem(id, "anti_armor", false);
-      assert(second === false, "second immediate anti_armor purchase should have been blocked");
-
-      // Restore 0 armor cleanly so human bot returns to baseline
-      h.setArmor(0, reze.ArmorType.None);
+      // Immediate second purchase should be blocked by cooldown.
+      const second = shop.buyItem(id, "low_grav", false);
+      assert(second === false, "second immediate low_grav purchase should have been blocked");
 
       return `registered=${allShop.length} required=9/9 buy+veto+cap=ok`;
     })

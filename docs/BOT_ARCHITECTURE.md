@@ -1,12 +1,12 @@
 # ReZE Native — Autonomous Zombie Escape Bot Architecture
 
-**Status**: Implemented foundation and tactical/learning modules; gameplay validation required per map
+**Status**: Phases 1-4 implemented; authoritative native x86_64 gameplay and performance validation remains map-specific
 **Target Runtime**: ReZE Native (`reze_mm_i386.so`, Metamod-R + ReHLDS + ReGameDLL_CS + QuickJS-ng)  
 **Related Docs**: [NATIVE_ARCHITECTURE.md](NATIVE_ARCHITECTURE.md) · [MODDING_GUIDE.md](MODDING_GUIDE.md) · [OPERATIONS.md](OPERATIONS.md)
 
 ---
 
-## Implementation contract (1.4.0)
+## Implementation contract (1.6.0)
 
 The four phases below describe the design goals, not a guarantee that every
 third-party map is solvable or that the performance targets have been measured.
@@ -41,6 +41,10 @@ may stop rather than run into a drop or strand real teammates.
 - Bridge denial compares route costs and rejects unknown routes or stranded
   real players. Departure waits for the real human crew; brush interactions
   honor touch/use/damage activation rather than assuming a timed press worked.
+  Route checks are spread across planner ticks while the ten-query tick budget
+  remains enforced.
+- Boss loadout changes replace firearm slots without refilling grenades or
+  round-limited inventory.
 
 Focused behavior checks:
 
@@ -393,5 +397,5 @@ On a brand-new map with **0 recorded rounds**, bots do not sit idle:
 |---|---|---|
 | **Phase 1: Native Bot Core & Playable MVP** | `bot_engine.cpp` (fake-client lifecycle, 60 Hz `pfnRunPlayerMove`, smooth aim, knife-sprint, backpedal-shoot, ladders/water, double-jump, crouch-on-KB) + `addons/bots.js` (auto-fill to `15`, skill tiers, archetypes, real-round parity, boss/laser dodging, real-player round-skip guard) + `configs/reze/bots.json`. | Standalone, `ze_jurassicpark4`, and 15-bot frame-time stress test (zero YaPB dependency). |
 | **Phase 2: Causal Map Understanding** | Extended `bsp_parser.cpp` (reverse causal links, vehicles/tracks, denial bridges, zombie TPs) + `bot_world.cpp` (live 10 Hz brush polling) + `bot_nav.cpp` (dynamic A* + `BREAK`/`PRESS`/`BOARD`/`TELEPORT` sub-goals). | `ze_jurassicpark4` progression/vehicle/gate scenarios + synthetic BSP causal tests. |
-| **Phase 3: Local Telemetry & Self-Learning** | `bot_telemetry.cpp` (`pfnCmdStart` ring buffer, anti-grief team-delta scoring, veteran trust weights, stage-keyed graph quantization, async atomic `.rzn` persistence) + `reze_bot_debug` beam overlay & admin commands. | Poisoning-rejection unit tests, graph persistence across map changes, and real-player trace integration tests. |
-| **Phase 4: Polish & Meta Depth** | Contextual shop & Materia utility scoring, adaptive weapon selection by stage/boss, anti-boost-grief tuning, and live playtest balancing. | Full regression + 32-slot soak & perf report validation. |
+| **Phase 3: Local Telemetry & Self-Learning** | Implemented: post-`pfnCmdEnd` ring-buffer capture, delayed survival, anti-grief scoring, veteran trust weights, stage/team quantization, bounded publication and async atomic `.rzn` persistence, plus debug/admin commands. | Unit coverage includes bot exclusion, poisoning rejection, movement kinds, publication, reset, persistence, corruption, quarantine and I/O retention. Real-player trace gameplay remains a native playtest gate. |
+| **Phase 4: Polish & Meta Depth** | Implemented: contextual shop/Materia utility, stage/boss loadout switching, anti-boost protection, and incremental denial assessment. Live balance remains data-driven. | Focused regressions and 32-slot soak coverage are implemented; full map balance and native-Linux performance still require the documented playtest runner. |

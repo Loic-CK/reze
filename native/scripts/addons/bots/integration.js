@@ -3,8 +3,10 @@ import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
 import * as director from "../../modules/director.js";
 import * as economy from "../../modules/economy.js";
+import * as bosses from "../bosses.js";
 import * as weapons from "../weapons.js";
 import {
+  BOSS_LOADOUT,
   HUMAN_LOADOUTS,
   MAX_SLOTS,
   PLANNER_BATCH_SIZE,
@@ -20,6 +22,36 @@ import * as botEconomy from "./economy.js";
 import * as lifecycle from "./lifecycle.js";
 import * as objectives from "./objectives.js";
 import * as planning from "./planning.js";
+
+function hasActiveBossFight() {
+  const active = bosses.getActiveBosses();
+  if (Array.isArray(active) && active.some((boss) => boss?.state === "active" && boss.entId > 0)) {
+    return true;
+  }
+  const bossState = director.getBossState();
+  return Boolean(bossState?.active && bossState.ent > 0);
+}
+
+function preferredHumanLoadout(meta, bossActive = false) {
+  const loadout = bossActive
+    ? BOSS_LOADOUT
+    : HUMAN_LOADOUTS[meta?.humanArch] || HUMAN_LOADOUTS.flex;
+  return {
+    kind: bossActive ? "boss" : meta?.humanArch || "flex",
+    primaryKeys: loadout.primaryKeys,
+    secondaryKeys: loadout.secondaryKeys,
+  };
+}
+
+function syncAdaptiveLoadout(id, meta, bossActive) {
+  if (bossActive || meta.loadoutKind === "boss") {
+    const preferred = preferredHumanLoadout(meta, bossActive);
+    if (meta.loadoutKind !== preferred.kind &&
+        weapons.switchBotLoadout(id, preferred.primaryKeys, preferred.secondaryKeys)) {
+      meta.loadoutKind = preferred.kind;
+    }
+  }
+}
 
 export function runStaggeredPlanner(now) {
   if (!hasBotsApi() || !state.botCfg.enabled) return;
@@ -55,6 +87,7 @@ export function runStaggeredPlanner(now) {
     }
     const tier = SKILL_PROFILES[meta.tier] || SKILL_PROFILES.regular;
     const bs = reze.bots.getState(id);
+    if (core.isHuman(id)) syncAdaptiveLoadout(id, meta, snap.activeBossList.length > 0);
     if (now >= meta.nextHintAt) {
       meta.tacticalHint = reze.bots.getTacticalHint(p.origin, director.getStage(), core.isZombie(id));
       meta.nextHintAt = now + 2;
@@ -137,6 +170,7 @@ export function installLearningHooks() {
   reze.on("player_putinserver", setAutomaticTrust);
   core.on("econ_level_up", (ev) => setAutomaticTrust(reze.players.byId(ev.playerId ?? ev.id)));
   core.on("stage_changed", () => {
+    objectives.clearBridgeSafetyCache();
     state.pendingOutcomes.clear();
     state.realThrows.clear();
     for (const meta of state.botMeta) if (meta) { meta.navPlan = null; meta.contacts = []; }
@@ -233,6 +267,7 @@ export function handleConsoleCommands() {
   });
   reze.registerCommand("reze_bot_graph_reset", () => {
     reze.bots.resetMapGraph();
+    objectives.clearBridgeSafetyCache();
     state.pendingOutcomes.clear();
     state.realThrows.clear();
     reze.server.print("[ReZE Bots] Current map's learned graph reset; BSP navigation retained.");
@@ -372,8 +407,9 @@ export function initBots() {
 
   weapons.setBotLoadoutProvider((id) => {
     const meta = state.botMeta[id];
-    if (!meta) return HUMAN_LOADOUTS.flex;
-    return HUMAN_LOADOUTS[meta.humanArch] || HUMAN_LOADOUTS.flex;
+    const selected = preferredHumanLoadout(meta, hasActiveBossFight());
+    if (meta) meta.loadoutKind = selected.kind;
+    return selected;
   });
 
   handleConsoleCommands();
@@ -388,6 +424,7 @@ export function initBots() {
   });
 
   reze.on("map_start", () => {
+    objectives.clearBridgeSafetyCache();
     state.botMeta.fill(null);
     state.laserDodgeDecisions.clear();
     state.completedTargets.clear();
@@ -426,6 +463,7 @@ export function initBots() {
   });
 
   core.on("round_start_pre", () => {
+    objectives.clearBridgeSafetyCache();
     lifecycle.stopAllCommands();
     reze.bots.beginLearningRound();
     state.realThrows.clear();

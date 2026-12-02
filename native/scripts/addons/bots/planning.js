@@ -91,7 +91,7 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
         cmd.hasAimTarget = true;
         cmd.aimTarget = nearZm.origin;
         cmd.fire =
-          meta.tier === "casual" || canFireAntiBoostCheck(p.origin, nearZm, snap.aliveHumans);
+          canFireAntiBoostCheck(p.origin, nearZm, snap.aliveHumans);
       }
       return cmd;
     }
@@ -117,8 +117,7 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
         cmd.aimTarget = nearZm.origin;
         cmd.weaponPref = "primary";
         cmd.sprintKnifeAllowed = false;
-        cmd.fire =
-          meta.tier === "casual" || canFireAntiBoostCheck(p.origin, nearZm, snap.aliveHumans);
+        cmd.fire = canFireAntiBoostCheck(p.origin, nearZm, snap.aliveHumans);
         meta.activeSubGoal = `board_combat:${escapeVeh.targetname || "vehicle"}`;
       } else {
         applySubGoalToCommand(cmd, p, meta, vehPlan, escapeVeh.boardPoint, false);
@@ -142,8 +141,7 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
     cmd.aimTarget = nearZm.origin;
     cmd.sprintKnifeAllowed = false;
 
-    const allowFire =
-      meta.tier === "casual" || canFireAntiBoostCheck(p.origin, nearZm, snap.aliveHumans);
+    const allowFire = canFireAntiBoostCheck(p.origin, nearZm, snap.aliveHumans);
 
     // Occasional grenade throw into clustered/close zombies
     if (

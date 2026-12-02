@@ -45,6 +45,34 @@ Object.assign(context, createShopMenus(context));
 
 const runtime = createShopRuntime(context);
 
+function saveHotReloadState() {
+  reze.state.set("shop.runtime", {
+    nextUseTime: [...state.nextUseTime],
+    playerRoundBuys: [...state.playerRoundBuys],
+    playerMapBuys: [...state.playerMapBuys],
+    globalRoundBuys: [...state.globalRoundBuys],
+  });
+}
+
+function restoreHotReloadState() {
+  const saved = reze.state.get("shop.runtime");
+  if (typeof reze.state.del === "function") reze.state.del("shop.runtime");
+  if (!saved || typeof saved !== "object") return;
+
+  const restoreMap = (target, entries) => {
+    if (!Array.isArray(entries)) return;
+    for (const entry of entries) {
+      if (!Array.isArray(entry) || entry.length !== 2 ||
+          typeof entry[0] !== "string" || !Number.isFinite(entry[1])) continue;
+      target.set(entry[0], entry[1]);
+    }
+  };
+  restoreMap(state.nextUseTime, saved.nextUseTime);
+  restoreMap(state.playerRoundBuys, saved.playerRoundBuys);
+  restoreMap(state.playerMapBuys, saved.playerMapBuys);
+  restoreMap(state.globalRoundBuys, saved.globalRoundBuys);
+}
+
 export function buyItem(playerId, keyOrItem, free = false) {
   return context.buyItem(playerId, keyOrItem, free);
 }
@@ -146,6 +174,7 @@ export function initShop() {
   state.initialized = true;
 
   context.loadShopConfigAndOverrides();
+  restoreHotReloadState();
 
   cfg.onReload(() => {
     context.loadShopConfigAndOverrides();
@@ -163,4 +192,5 @@ export function initShop() {
   reze.on("player_disconnect", runtime.onPlayerDisconnect);
 
   reze.on("client_command", runtime.onClientCommand);
+  reze.on("before_reload", saveHotReloadState);
 }

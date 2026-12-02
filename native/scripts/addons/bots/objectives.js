@@ -6,7 +6,15 @@ import * as mapprofile from "../../modules/mapprofile.js";
 import * as bosses from "../bosses.js";
 import { clamp, state, targetKey } from "./runtime.js";
 
+const bridgeSafetyCache = new Map();
+const kBridgeSafetyCacheTtl = 2.0;
+
+export function clearBridgeSafetyCache() {
+  bridgeSafetyCache.clear();
+}
+
 export function cacheMapNavigationHints() {
+  clearBridgeSafetyCache();
   state.mapObjectives = [];
   state.mapSpawns = [];
   state.progressionTargets = [];
@@ -490,20 +498,84 @@ export function evaluateSafeTacticalDenial(p, meta, snap) {
 export function assessBridgeSafety(bridge, snap, requiredRatio) {
   const goal = (snap.escapeObj || snap.obj)?.position;
   if (!goal || snap.aliveHumans.length === 0) return null;
-  if (state.navQueriesLeft < snap.aliveHumans.length + 1) return null;
-  state.navQueriesLeft -= snap.aliveHumans.length + 1;
   const opts = { stage: director.getStage(), isZombie: false };
-  const bridgePlan = reze.bots.planPath(bridge.center, goal, opts);
-  if (!bridgePlan.valid || bridgePlan.partial) return null;
+  const stage = opts.stage;
+  const key = [
+    bridge.entId || bridge.bspIndex || 0,
+    stage,
+    Math.round(goal.x / 64),
+    Math.round(goal.y / 64),
+    Math.round(goal.z / 64),
+  ].join(":");
+  const now = reze.server.gameTime;
+
+  for (const [cachedKey, cached] of bridgeSafetyCache) {
+    if (now - cached.usedAt > 4) bridgeSafetyCache.delete(cachedKey);
+  }
+  let assessment = bridgeSafetyCache.get(key);
+  if (!assessment) {
+    assessment = {
+      bridgeCost: null,
+      bridgeKnown: false,
+      bridgeCheckedAt: -1,
+      generation: 0,
+      players: new Map(),
+      usedAt: now,
+    };
+    bridgeSafetyCache.set(key, assessment);
+  }
+  assessment.usedAt = now;
+  if (now - assessment.bridgeCheckedAt > kBridgeSafetyCacheTtl) {
+    assessment.bridgeCost = null;
+  }
+
+  if (state.navQueriesLeft <= 0 && assessment.bridgeCost === null) return null;
+  if (assessment.bridgeCost === null) {
+    state.navQueriesLeft -= 1;
+    const bridgePlan = reze.bots.planPath(bridge.center, goal, opts);
+    assessment.bridgeKnown = Boolean(bridgePlan.valid && !bridgePlan.partial);
+    assessment.bridgeCost = assessment.bridgeKnown ? bridgePlan.totalCost : -1;
+    assessment.bridgeCheckedAt = now;
+    assessment.generation += 1;
+    assessment.players.clear();
+  }
+  if (!assessment.bridgeKnown || !Number.isFinite(assessment.bridgeCost)) return null;
+
   let safe = 0;
+  let complete = true;
   for (const h of snap.aliveHumans) {
     if (pointInsideBox(h.origin, bridge.absMin, bridge.absMax, 48)) return false;
-    const path = reze.bots.planPath(h.origin, goal, opts);
-    if (!path.valid || path.partial) return null;
-    const ahead = path.totalCost + 96 < bridgePlan.totalCost;
-    if (ahead) safe += 1;
+
+    const positionKey = [
+      Math.round(h.origin.x / 48),
+      Math.round(h.origin.y / 48),
+      Math.round(h.origin.z / 32),
+    ].join(":");
+    let playerRoute = assessment.players.get(h.id);
+    if (!playerRoute || playerRoute.generation !== assessment.generation ||
+        playerRoute.positionKey !== positionKey ||
+        now - playerRoute.checkedAt > kBridgeSafetyCacheTtl) {
+      if (state.navQueriesLeft <= 0) {
+        complete = false;
+        continue;
+      }
+      state.navQueriesLeft -= 1;
+      const path = reze.bots.planPath(h.origin, goal, opts);
+      playerRoute = {
+        positionKey,
+        generation: assessment.generation,
+        checkedAt: now,
+        known: Boolean(path.valid && !path.partial),
+        ahead: Boolean(path.valid && !path.partial &&
+          path.totalCost + 96 < assessment.bridgeCost),
+      };
+      assessment.players.set(h.id, playerRoute);
+    }
+    if (!playerRoute.known) return null;
+    if (playerRoute.ahead) safe += 1;
     else if (!h.bot) return false;
   }
+  if (!complete) return null;
   return safe / snap.aliveHumans.length >= requiredRatio;
 }
 

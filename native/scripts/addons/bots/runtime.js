@@ -62,6 +62,11 @@ export const HUMAN_LOADOUTS = Object.freeze({
   }),
 });
 
+export const BOSS_LOADOUT = Object.freeze({
+  primaryKeys: Object.freeze(["awp", "m249", "m4a1", "p90"]),
+  secondaryKeys: Object.freeze(["deagle", "fiveseven"]),
+});
+
 export const DEFAULT_NAMES = [
   "Vanguard", "Cipher", "Kestrel", "Rook", "Specter", "Pulse",
   "Nova", "Beacon", "Warden", "Sable", "Drift", "Talon",
@@ -186,6 +191,7 @@ export function createDefaultMeta(tierOverride = "") {
     nextMateriaAt: 0,
     nextHintAt: 0,
     tacticalHint: null,
+    loadoutKind: "",
   };
 }
 

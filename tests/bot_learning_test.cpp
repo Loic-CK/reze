@@ -1,4 +1,5 @@
 #include "engine_api.h"
+#include "bots/bot_telemetry_internal.h"
 
 #include <cassert>
 #include <chrono>
@@ -227,5 +228,29 @@ int main(int argc, char** argv) {
     assert(std::filesystem::exists(path));
     assert(std::filesystem::file_size(path) == originalSize);
     assert(!std::filesystem::exists(path + ".rejected"));
+
+    ResetMapGraph();
+    auto& graph = reze::bot_telemetry::detail::g_state.graph;
+    graph = {};
+    graph.round = 2;
+    for (int i = 0; i < 301; ++i) {
+        graph.nodes.push_back({
+            {static_cast<float>(i * 64), 0, 36}, {}, 1, false,
+            0, 0, 0, 0, 0
+        });
+    }
+    for (int i = 0; i < 300; ++i) {
+        graph.edges.push_back({
+            static_cast<uint32_t>(i),
+            static_cast<uint32_t>(i + 1),
+            reze::bot_nav::NavEdgeKind::Walk,
+            2.0f,
+            2,
+            2,
+        });
+    }
+    reze::bot_telemetry::detail::Reindex();
+    assert(Configure(Config{}));
+    assert(published.size() == 256);
     std::cout << "PASS: real-only capture, survival, movement types, bounded publication, revocation, compaction and safe persistence\n";
 }

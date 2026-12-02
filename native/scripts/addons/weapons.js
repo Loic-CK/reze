@@ -187,7 +187,7 @@ function giveWeaponWithAmmo(p, entry) {
   }
 }
 
-function equipLoadout(id, primaryIdx, secondaryIdx) {
+function equipWeaponSlots(id, primaryIdx, secondaryIdx) {
   const p = reze.players.byId(id);
   if (!p || !p.alive || !core.isHuman(id)) return false;
 
@@ -206,6 +206,14 @@ function equipLoadout(id, primaryIdx, secondaryIdx) {
     if (matEnt > 0) reze.entities.setWeaponClip(matEnt, 0);
     p.setBpAmmo(CSW_P228, 0);
   }
+
+  return { p, pEntry, sEntry };
+}
+
+function equipLoadout(id, primaryIdx, secondaryIdx) {
+  const equipped = equipWeaponSlots(id, primaryIdx, secondaryIdx);
+  if (!equipped) return false;
+  const { p, pEntry, sEntry } = equipped;
 
   // Clear grenade slot first, then bind Fire (napalm) + Frost and grant EXACTLY 1 of each.
   // Use GiveType.Append (not Replace) so Flashbang never strips HE in shared GRENADE_SLOT.
@@ -230,6 +238,16 @@ function equipLoadout(id, primaryIdx, secondaryIdx) {
   if (!p.bot) {
     p.chat(`^4[ReZE]^1 Equipped ^3${pEntry.name}^1 + ^3${sEntry.name}^1 + ^41 Fire^1 & ^41 Frost^1 Nade!`);
   }
+  return true;
+}
+
+export function switchBotLoadout(id, primaryKeys = null, secondaryKeys = null) {
+  const pIdx = findWeaponIndexByKeys(primaries, primaryKeys);
+  const sIdx = findWeaponIndexByKeys(secondaries, secondaryKeys);
+  if (pIdx < 0 || sIdx < 0) return false;
+  if (!equipWeaponSlots(id, pIdx, sIdx)) return false;
+  savedPrimary[id] = pIdx;
+  savedSecondary[id] = sIdx;
   return true;
 }
 
