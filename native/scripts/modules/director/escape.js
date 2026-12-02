@@ -89,7 +89,15 @@ export function createEscapeController({ reze, core }) {
       reze.hud.chat(0, `^4[ReZE]^1 Escape triggered! ^4Humans win!`);
     }
 
-    return core.endRound(reze.WinStatus.CTs, core.WinReason.HUMANS_ESCAPED);
+    const ended = core.endRound(reze.WinStatus.CTs, core.WinReason.HUMANS_ESCAPED);
+    if (ended) {
+      for (const player of reze.players.alive()) {
+        if (player && player.alive && player.connected && core.isZombie(player.id)) {
+          player.kill(true);
+        }
+      }
+    }
+    return ended;
   }
 
   return {

@@ -157,6 +157,25 @@ void dynamicGates() {
     world.doors[0].isBlocking = false;
     r = PlanPath({0, 0, 36}, {200, 0, 36});
     assert(r.valid && !r.partial && r.subGoals.front().action == NavActionKind::MoveTo);
+
+    reset({{0, 0, 36}, {200, 0, 36}});
+    bot_world::WorldBreakable barrier;
+    barrier.bspIndex = 9;
+    barrier.entId = 90;
+    barrier.absMin = {80, -16, 0};
+    barrier.absMax = {120, 16, 72};
+    barrier.center = {100, 0, 36};
+    barrier.health = 100;
+    barrier.isBlocking = true;
+    world.breakables.push_back(barrier);
+    g_graph.breakableByBsp[9] = 0;
+    edge(0, 1, NavEdgeKind::Breakable, -1, 9);
+    r = PlanPath({0, 0, 36}, {200, 0, 36});
+    assert(r.valid && r.subGoals.front().action == NavActionKind::Break);
+    world.breakables[0].isBroken = true;
+    world.breakables[0].isBlocking = false;
+    r = PlanPath({0, 0, 36}, {200, 0, 36});
+    assert(r.valid && !r.partial && r.subGoals.front().action == NavActionKind::MoveTo);
 }
 void teleportCosts() {
     reset({{0, 0, 36}, {0, 500, 36}, {1800, 0, 36}, {2000, 0, 36}, {1000, 0, 36}});

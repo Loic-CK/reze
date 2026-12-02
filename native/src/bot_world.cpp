@@ -466,6 +466,18 @@ void OnMapEnd() {
     g_snapshot = WorldSnapshot{};
 }
 
+void OnBreakableKilled(int entId) {
+    if (entId <= 0) return;
+    for (auto& b : g_snapshot.breakables) {
+        if (b.entId != entId) continue;
+        b.isBroken = true;
+        b.isBlocking = false;
+        b.health = 0.0f;
+        b.solid = 0;
+        return;
+    }
+}
+
 void Poll(double gameTime) {
     if (!g_snapshot.valid) return;
     g_snapshot.pollTime = gameTime;

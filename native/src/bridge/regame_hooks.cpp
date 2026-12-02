@@ -373,6 +373,7 @@ void EmitExplosionBreakableEvents(const std::vector<PendingBreakableDamage>& sna
         float damage = item.preHp - postHp;
         reze::events::OnEntityBreakableDamage(item.entIdx, inflictor, attacker, damage, damageBits);
         if (postHp <= 0.0f) {
+            reze::bot_world::OnBreakableKilled(item.entIdx);
             reze::events::OnEntityBreakableKilled(item.entIdx, attacker);
         }
     }
@@ -491,6 +492,7 @@ void Hook_ApplyMultiDamage(IReGameHook_ApplyMultiDamage* chain, entvars_t* pevIn
         }
         edict_t* postE = EdictOf(batch[i].entIdx);
         if (!postE || postE->v.health <= 0.0f || postE->v.deadflag != DEAD_NO || (postE->v.flags & FL_KILLME) != 0) {
+            reze::bot_world::OnBreakableKilled(batch[i].entIdx);
             reze::events::OnEntityBreakableKilled(batch[i].entIdx, attacker);
         }
     }

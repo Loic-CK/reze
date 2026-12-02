@@ -1288,6 +1288,7 @@ struct WorldSnapshot {
 void OnMapStart();
 void OnRoundStart();
 void OnMapEnd();
+void OnBreakableKilled(int entId);
 void Poll(double gameTime);
 const WorldSnapshot& GetSnapshot();
 WorldSnapshot BuildInitialFromBsp(const BspMapData& bspData);

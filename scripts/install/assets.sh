@@ -21,7 +21,7 @@ install_custom_assets() {
         echo "[install] Stage 5/6: Skipping custom models and maps (--no-models)."
         return 0
     fi
-    echo "[install] Stage 5/6: Installing custom zombie models, claw viewmodels & ze_jurassicpark4..."
+    echo "[install] Stage 5/6: Installing custom zombie models, claw viewmodels & ZE maps..."
     local asset_args=(
         install-assets
         --cstrike-dir "$CSTRIKE_DIR"
@@ -38,7 +38,7 @@ install_custom_assets() {
     fi
     python3 "$ASSET_HELPER" "${asset_args[@]}"
 
-    # Re-run mapcycle sync if ze_jurassicpark4.bsp was newly installed
+    # Re-run mapcycle sync for every installed ze_*.bsp.
     local cfg_args=(configure-cstrike --repo-root "$ROOT_DIR" --hlds-dir "$HLDS_DIR")
     if [[ "$WITH_AMXX" -eq 0 ]]; then
         cfg_args+=(--no-amxx)

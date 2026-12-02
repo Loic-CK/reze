@@ -106,7 +106,8 @@ handle_asset_pack_mode
 # Keep this public compatibility grouping in the entrypoint. External tests and
 # operators can extract and source its exact marker blocks without loading helpers.
 has_rar_extractor() {
-    command -v bsdtar >/dev/null 2>&1 || command -v unrar >/dev/null 2>&1
+    command -v 7z >/dev/null 2>&1 || command -v 7za >/dev/null 2>&1 ||
+        command -v bsdtar >/dev/null 2>&1 || command -v unrar >/dev/null 2>&1
 }
 
 needs_system_deps() {
@@ -148,7 +149,7 @@ install_system_deps() {
             file
         )
         if [[ "$WITH_MODELS" -eq 1 && -z "$ASSETS_ARCHIVE" ]]; then
-            pkgs+=(libarchive-tools)
+            pkgs+=(p7zip-full unar libarchive-tools)
         fi
         if [[ "$MODE" == "source" || "$MODE" == "auto" ]]; then
             pkgs+=(g++-multilib gcc-multilib cmake ninja-build)
@@ -173,7 +174,7 @@ install_system_deps() {
             file
         )
         if [[ "$WITH_MODELS" -eq 1 && -z "$ASSETS_ARCHIVE" ]]; then
-            pkgs+=(bsdtar)
+            pkgs+=(p7zip unar bsdtar)
         fi
         if [[ "$MODE" == "source" || "$MODE" == "auto" ]]; then
             pkgs+=(gcc-c++ glibc-devel.i686 libstdc++-devel.i686 cmake ninja-build)
@@ -193,14 +194,14 @@ install_system_deps() {
             file
         )
         if [[ "$WITH_MODELS" -eq 1 && -z "$ASSETS_ARCHIVE" ]]; then
-            pkgs+=(libarchive)
+            pkgs+=(p7zip unarchiver libarchive)
         fi
         if [[ "$MODE" == "source" || "$MODE" == "auto" ]]; then
             pkgs+=(gcc cmake ninja)
         fi
         run_as_root pacman -Sy --noconfirm --needed "${pkgs[@]}"
     else
-        echo "[install] WARN: Unsupported package manager; ensure 32-bit glibc/libstdc++, curl, python3, tar, rsync, bsdtar, and build tools are installed." >&2
+        echo "[install] WARN: Unsupported package manager; ensure 32-bit glibc/libstdc++, curl, python3, tar, rsync, 7z/bsdtar, and build tools are installed." >&2
     fi
 }
 

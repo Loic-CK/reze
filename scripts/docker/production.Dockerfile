@@ -13,7 +13,7 @@ RUN sed -i 's|deb.debian.org|archive.debian.org|g; s|security.debian.org|archive
     && apt-get -o Acquire::Check-Valid-Until=false update -qq \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
         bash ca-certificates curl libc6:i386 libgcc-s1:i386 libstdc++6:i386 \
-        libarchive-tools python3 rsync procps iproute2 util-linux \
+        p7zip-full unar libarchive-tools python3 rsync procps iproute2 util-linux \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --create-home reze \
     && mkdir -p /data /opt/reze/scripts /opt/reze/configs \

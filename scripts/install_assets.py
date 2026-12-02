@@ -94,6 +94,16 @@ UPSTREAM_ASSET_ARCHIVES = {
         "url": "https://gamebanana.com/dl/292479",
         "sha256": "98cbce0f76d9e520fc9607d1bcf1efa052c09709a22e0f2c947a2a3314446ce3",
     },
+    "ze_parkour_fabi": {
+        "filename": "ze_parkour_fabi.rar",
+        "url": "https://gamebanana.com/dl/293755",
+        "sha256": "df6656d22475b74c0c6f8faaa7804b660c5e0697e6294fbadd93671192759b28",
+    },
+    "ze_potc_fabi": {
+        "filename": "ze_potc_fabi.rar",
+        "url": "https://gamebanana.com/dl/285880",
+        "sha256": "5715c3aac7b6ce937dc653af371929e9ab8644ced75eb2e6b9bca98f0fe26303",
+    },
     "reze_zm_classic": {
         "filename": "hl_zm_for_cs.rar",
         "url": "https://gamebanana.com/dl/980056",
@@ -130,6 +140,12 @@ UPSTREAM_ASSET_ARCHIVES = {
         "sha256": "94c1ceccc1298c0590b4229853f0774e46ca9f9ec76df995ba2dab01ee268add",
     },
 }
+
+REQUIRED_MAPS = (
+    "ze_jurassicpark4",
+    "ze_parkour_fabi",
+    "ze_potc_fabi",
+)
 
 REQUIRED_ZOMBIE_MODELS = [
     "reze_zm_classic",
@@ -291,6 +307,14 @@ def assets_already_installed(
     )
 
 
+def core_assets_installed(
+    cstrike_dir: str, with_yapb: bool = False
+) -> bool:
+    return _assets.core_assets_installed(
+        cstrike_dir, with_yapb, _facade_api()
+    )
+
+
 def install_assets_from_tarball(
     archive_path: str, cstrike_dir: str, with_yapb: bool = False
 ) -> None:
@@ -326,6 +350,14 @@ def install_jp4_from_rar(
     extractor: tuple[str, list[str]], archive_path: str, cstrike_dir: str
 ) -> None:
     return _assets.install_jp4_from_rar(
+        extractor, archive_path, cstrike_dir, _facade_api()
+    )
+
+
+def install_map_from_rar(
+    extractor: tuple[str, list[str]], archive_path: str, cstrike_dir: str
+) -> None:
+    return _assets.install_map_from_rar(
         extractor, archive_path, cstrike_dir, _facade_api()
     )
 

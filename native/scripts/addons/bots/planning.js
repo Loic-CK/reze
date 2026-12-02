@@ -296,7 +296,11 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
     attempts += 1;
 
     const d = reze.vec.distance(p.origin, cand.position);
-    if (d <= 85) {
+    const nearbyBreakableWithoutSight =
+      cand.classname === "func_breakable" &&
+      d <= 85 &&
+      !hasSight(p, cand.position, cand.entId || 0);
+    if (d <= 85 && !nearbyBreakableWithoutSight) {
       chosenTarget = cand;
       break;
     }
@@ -320,6 +324,23 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
   if (chosenTarget) {
     meta.activeTargetKey = chosenTarget.key || "";
     const objDist = reze.vec.distance(p.origin, chosenTarget.position);
+    if (chosenTarget.classname === "func_breakable") {
+      if (objDist <= 420 && hasSight(p, chosenTarget.position, chosenTarget.entId || 0)) {
+        cmd.mode = "hold";
+        cmd.hasAimTarget = true;
+        cmd.aimTarget = chosenTarget.position;
+        cmd.targetEnt = chosenTarget.entId || 0;
+        cmd.weaponPref = "primary";
+        cmd.sprintKnifeAllowed = false;
+        cmd.fire = true;
+        meta.activeSubGoal = "break_progression";
+        return cmd;
+      }
+      if (chosenPlan) {
+        applySubGoalToCommand(cmd, p, meta, chosenPlan, chosenTarget.position, false);
+        return cmd;
+      }
+    }
     if (chosenTarget.classname === "func_button" && chosenTarget.activationMethod === "shoot" &&
         objDist <= 450 && hasSight(p, chosenTarget.position, chosenTarget.entId)) {
       cmd.mode = "hold";
@@ -370,14 +391,17 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
     const allies = [];
     for (const h of snap.aliveHumans) {
       if (!h || h.id === id) continue;
+      if (!refPos || (!h.bot && director.getAfkTime(h.id) >= 4)) continue;
       if (reze.vec.distance(p.origin, h.origin) <= 140) continue;
-      const rank = refPos ? reze.vec.distance(h.origin, refPos) : reze.vec.distance(p.origin, h.origin);
+      const rank = reze.vec.distance(h.origin, refPos);
       allies.push({ h, rank });
     }
+    const ownRank = refPos ? reze.vec.distance(p.origin, refPos) : 0;
     allies.sort((a, b) => a.rank - b.rank);
     const maxAllies = Math.min(3, allies.length);
     for (let i = 0; i < maxAllies; i++) {
       const ally = allies[i].h;
+      if (allies[i].rank > ownRank - 64) continue;
       const allyPlan = getCachedNavPlan(
         meta,
         p.origin,

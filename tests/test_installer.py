@@ -86,7 +86,7 @@ class InstallerTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ia.parse_steamcmd_manifest(bad)
 
-    def test_rar_extractor_prefers_libarchive_over_unar(self):
+    def test_rar_extractor_prefers_7zip_over_libarchive(self):
         with mock.patch.object(ia.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"):
             extractor = ia.find_rar_extractor()
         with tempfile.TemporaryDirectory() as tmp:
@@ -95,7 +95,7 @@ class InstallerTest(unittest.TestCase):
                 ia.extract_rar_archive(extractor, "zombified_leet.rar", tmp)
             self.assertEqual(
                 run.call_args.args[0],
-                ["bsdtar", "-xf", "zombified_leet.rar", "-C", tmp],
+                ["7z", "x", "-y", "zombified_leet.rar", f"-o{tmp}"],
             )
 
     def test_unar_failure_explains_recovery(self):
@@ -104,8 +104,21 @@ class InstallerTest(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.object(ia.subprocess, "run", return_value=failure):
-                with self.assertRaisesRegex(RuntimeError, "libarchive-tools"):
+                with self.assertRaisesRegex(RuntimeError, "p7zip-full"):
                     ia.extract_rar_archive(("unar", []), "zombified_leet.rar", tmp)
+
+    def test_unsupported_7zip_archive_falls_back_to_unar(self):
+        results = [
+            subprocess.CompletedProcess([], 2, "", "ERROR: Unsupported Method"),
+            subprocess.CompletedProcess([], 0, "", ""),
+        ]
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(ia.shutil, "which", side_effect=lambda name:
+                               f"/usr/bin/{name}" if name == "unar" else None), \
+             mock.patch.object(ia.subprocess, "run", side_effect=results) as run:
+            ia.extract_rar_archive(("7z", []), "ze_parkour_fabi.rar", tmp)
+        self.assertEqual(run.call_args_list[0].args[0][0], "7z")
+        self.assertEqual(run.call_args_list[1].args[0][0], "unar")
 
     def test_unar_only_requires_system_dependencies(self):
         with open(INSTALL_SH, encoding="utf-8") as fh:
@@ -114,7 +127,7 @@ class InstallerTest(unittest.TestCase):
         res = subprocess.run(
             ["bash", "-c", functions + """
 command() {
-    [[ "$*" != "-v bsdtar" && "$*" != "-v unrar" ]]
+    [[ "$*" != "-v 7z" && "$*" != "-v 7za" && "$*" != "-v bsdtar" && "$*" != "-v unrar" ]]
 }
 has_32bit_loader() { return 0; }
 has_multilib_cxx() { return 0; }
@@ -219,8 +232,9 @@ needs_system_deps
             os.makedirs(os.path.join(cstrike_dir, "maps"), exist_ok=True)
             with open(os.path.join(cstrike_dir, "liblist.gam"), "w", encoding="utf-8") as fh:
                 fh.write('game "Counter-Strike"\ngamedll_linux "dlls/cs.so"\n')
-            with open(os.path.join(cstrike_dir, "maps/ze_jurassicpark4.bsp"), "wb") as fh:
-                fh.write(make_fake_bsp())
+            for map_name in ia.REQUIRED_MAPS:
+                with open(os.path.join(cstrike_dir, f"maps/{map_name}.bsp"), "wb") as fh:
+                    fh.write(make_fake_bsp())
 
             # AMXX modules.ini uncommenting
             amxx_cfg = os.path.join(cstrike_dir, "addons/amxmodx/configs")
@@ -287,7 +301,8 @@ needs_system_deps
 
             with open(os.path.join(cstrike_dir, "mapcycle.txt"), encoding="utf-8") as fh:
                 mc_lines = [ln.strip() for ln in fh.read().splitlines() if ln.strip()]
-            self.assertEqual(mc_lines.count("ze_jurassicpark4"), 1)
+            for map_name in ia.REQUIRED_MAPS:
+                self.assertEqual(mc_lines.count(map_name), 1)
 
             # --no-amxx + --force-configs switches plugins.ini and resets server.cfg
             rc = ia.main([
@@ -333,8 +348,9 @@ needs_system_deps
                     fh.write(make_fake_mdl(claw))
 
             os.makedirs(os.path.join(src_cs, "maps"), exist_ok=True)
-            with open(os.path.join(src_cs, "maps/ze_jurassicpark4.bsp"), "wb") as fh:
-                fh.write(make_fake_bsp())
+            for map_name in ia.REQUIRED_MAPS:
+                with open(os.path.join(src_cs, f"maps/{map_name}.bsp"), "wb") as fh:
+                    fh.write(make_fake_bsp())
             with open(os.path.join(src_cs, "maps/ze_jurassicpark4.res"), "w", encoding="utf-8") as fh:
                 fh.write("cstrike.wad\nmodels/ze_jurassicpark4/bb_rex.mdl\nsound/ze_jurassickpark4/die.wav\n")
 
@@ -359,6 +375,8 @@ needs_system_deps
             with tarfile.open(bundle, "r:gz") as tf:
                 names = set(tf.getnames())
             self.assertIn("maps/ze_jurassicpark4.bsp", names)
+            self.assertIn("maps/ze_parkour_fabi.bsp", names)
+            self.assertIn("maps/ze_potc_fabi.bsp", names)
             self.assertIn("models/player/reze_zm_fast/reze_zm_fastT.mdl", names)
             self.assertIn("models/reze/v_claw_mother.mdl", names)
             self.assertNotIn("models/player/reze_zm_fast/reze_zm_fast.mdl.ztmp", names)
@@ -376,6 +394,8 @@ needs_system_deps
             self.assertTrue(ia.assets_already_installed(dst_cs))
             self.assertTrue(os.path.isfile(os.path.join(dst_cs, "models/player/reze_zm_fast/reze_zm_fastT.mdl")))
             self.assertTrue(os.path.isfile(os.path.join(dst_cs, "sound/ze_jurassickpark4/die.wav")))
+            self.assertTrue(os.path.isfile(os.path.join(dst_cs, "maps/ze_parkour_fabi.bsp")))
+            self.assertTrue(os.path.isfile(os.path.join(dst_cs, "maps/ze_potc_fabi.bsp")))
             self.assertFalse(os.path.exists(os.path.join(dst_cs, "addons/yapb")))
 
             # Idempotent re-run succeeds immediately
@@ -442,6 +462,51 @@ needs_system_deps
                 download.assert_not_called()
                 self.assertEqual(ia.main(args + ["--with-yapb"]), 0)
                 self.assertEqual(download.call_args.args[0], ia.JP4_GRAPH_ARTIFACT["url"])
+
+    def test_missing_maps_reuse_valid_core_assets_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cstrike_dir = os.path.join(tmp, "cstrike")
+            for model_name in ia.REQUIRED_ZOMBIE_MODELS:
+                path = os.path.join(
+                    cstrike_dir, "models/player", model_name, f"{model_name}.mdl"
+                )
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as fh:
+                    fh.write(make_fake_mdl(f"{model_name}.mdl"))
+            for rel_claw in ia.REQUIRED_CLAW_MODELS:
+                path = os.path.join(cstrike_dir, rel_claw)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as fh:
+                    fh.write(make_fake_mdl(rel_claw))
+            os.makedirs(os.path.join(cstrike_dir, "maps"), exist_ok=True)
+            with open(os.path.join(cstrike_dir, "maps/ze_jurassicpark4.bsp"), "wb") as fh:
+                fh.write(make_fake_bsp())
+
+            installed = []
+
+            def install_map(_extractor, archive_path, destination):
+                map_name = os.path.splitext(os.path.basename(archive_path))[0]
+                installed.append(map_name)
+                with open(os.path.join(destination, f"maps/{map_name}.bsp"), "wb") as fh:
+                    fh.write(make_fake_bsp())
+
+            args = [
+                "install-assets",
+                "--cstrike-dir", cstrike_dir,
+                "--cache-dir", os.path.join(tmp, "cache"),
+            ]
+            with mock.patch.dict(os.environ, {"REZE_ASSETS_URL": ""}), \
+                 mock.patch.object(ia, "find_rar_extractor", return_value=("bsdtar", [])), \
+                 mock.patch.object(ia, "download_file", return_value=True) as download, \
+                 mock.patch.object(ia, "install_map_from_rar", side_effect=install_map), \
+                 mock.patch.object(ia, "install_player_model_from_rar") as install_model, \
+                 mock.patch.object(ia, "install_claws_from_rar") as install_claws:
+                self.assertEqual(ia.main(args), 0)
+            self.assertEqual(installed, ["ze_parkour_fabi", "ze_potc_fabi"])
+            self.assertNotIn(ia.UPSTREAM_ASSET_ARCHIVES["jp4"]["url"],
+                             [call.args[0] for call in download.call_args_list])
+            install_model.assert_not_called()
+            install_claws.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -12,19 +12,20 @@ import urllib.request
 from types import ModuleType
 
 
-def assets_already_installed(
+def core_assets_installed(
     cstrike_dir: str,
     with_yapb: bool = False,
     api: ModuleType | None = None,
 ) -> bool:
     if api is None:
         raise TypeError("api is required")
-    bsp = os.path.join(cstrike_dir, "maps/ze_jurassicpark4.bsp")
+    if not api.validate_goldsrc_bsp(
+        os.path.join(cstrike_dir, "maps/ze_jurassicpark4.bsp")
+    ):
+        return False
     graph = os.path.join(
         cstrike_dir, "addons/yapb/data/graph/ze_jurassicpark4.graph"
     )
-    if not api.validate_goldsrc_bsp(bsp):
-        return False
     if with_yapb and (not os.path.isfile(graph) or os.path.getsize(graph) == 0):
         return False
     for model_name in api.REQUIRED_ZOMBIE_MODELS:
@@ -33,8 +34,25 @@ def assets_already_installed(
         )
         if not api.validate_goldsrc_mdl(mdl):
             return False
-    for rel_claw in api.REQUIRED_CLAW_MODELS:
-        if not api.validate_goldsrc_mdl(os.path.join(cstrike_dir, rel_claw)):
+    return all(
+        api.validate_goldsrc_mdl(os.path.join(cstrike_dir, rel_claw))
+        for rel_claw in api.REQUIRED_CLAW_MODELS
+    )
+
+
+def assets_already_installed(
+    cstrike_dir: str,
+    with_yapb: bool = False,
+    api: ModuleType | None = None,
+) -> bool:
+    if api is None:
+        raise TypeError("api is required")
+    if not api.core_assets_installed(cstrike_dir, with_yapb):
+        return False
+    for map_name in api.REQUIRED_MAPS:
+        if not api.validate_goldsrc_bsp(
+            os.path.join(cstrike_dir, f"maps/{map_name}.bsp")
+        ):
             return False
     return True
 
@@ -141,7 +159,7 @@ def install_claws_from_rar(
             api.patch_mdl_header_name(dest_claw, rel_claw)
 
 
-def install_jp4_from_rar(
+def install_map_from_rar(
     extractor: tuple[str, list[str]],
     archive_path: str,
     cstrike_dir: str,
@@ -149,11 +167,16 @@ def install_jp4_from_rar(
 ) -> None:
     if api is None:
         raise TypeError("api is required")
-    with tempfile.TemporaryDirectory(prefix="reze-jp4-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="reze-map-") as tmp:
         api.extract_rar_archive(extractor, archive_path, tmp)
         src_root = os.path.join(tmp, "cstrike")
         if not os.path.isdir(src_root):
-            src_root = tmp
+            roots = sorted(
+                path
+                for path in glob.glob(os.path.join(tmp, "**", "cstrike"), recursive=True)
+                if os.path.isdir(path)
+            )
+            src_root = roots[0] if roots else tmp
         for root, _, files in os.walk(src_root):
             for fname in files:
                 lower = fname.lower()
@@ -163,12 +186,12 @@ def install_jp4_from_rar(
                 rel = os.path.relpath(src_file, src_root)
                 if lower.endswith(".mdl") and not api.validate_goldsrc_mdl(src_file):
                     raise RuntimeError(
-                        "Corrupt MDL extracted from ze_jurassicpark4 archive: "
+                        "Corrupt MDL extracted from map archive: "
                         f"{rel}"
                     )
                 if lower.endswith(".bsp") and not api.validate_goldsrc_bsp(src_file):
                     raise RuntimeError(
-                        "Corrupt BSP extracted from ze_jurassicpark4 archive: "
+                        "Corrupt BSP extracted from map archive: "
                         f"{rel}"
                     )
                 dest_file = api.ensure_safe_child(cstrike_dir, rel)
@@ -176,14 +199,24 @@ def install_jp4_from_rar(
                 shutil.copy2(src_file, dest_file)
 
 
+def install_jp4_from_rar(
+    extractor: tuple[str, list[str]],
+    archive_path: str,
+    cstrike_dir: str,
+    api: ModuleType | None = None,
+) -> None:
+    install_map_from_rar(extractor, archive_path, cstrike_dir, api)
+
+
 def validate_installed_assets(
     cstrike_dir: str, api: ModuleType | None = None
 ) -> None:
     if api is None:
         raise TypeError("api is required")
-    bsp = os.path.join(cstrike_dir, "maps/ze_jurassicpark4.bsp")
-    if not api.validate_goldsrc_bsp(bsp):
-        raise RuntimeError(f"Invalid or missing ze_jurassicpark4.bsp at {bsp}")
+    for map_name in api.REQUIRED_MAPS:
+        bsp = os.path.join(cstrike_dir, f"maps/{map_name}.bsp")
+        if not api.validate_goldsrc_bsp(bsp):
+            raise RuntimeError(f"Invalid or missing {map_name}.bsp at {bsp}")
     for model_name in api.REQUIRED_ZOMBIE_MODELS:
         mdl = os.path.join(
             cstrike_dir, f"models/player/{model_name}/{model_name}.mdl"
@@ -225,7 +258,7 @@ def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
     if not args.force and api.assets_already_installed(cstrike_dir):
         ensure_optional_graph()
         api.log(
-            "Custom zombie models, claw viewmodels, and ze_jurassicpark4 "
+            "Custom zombie models, claw viewmodels, and ZE maps "
             "already present and valid."
         )
         return 0
@@ -278,42 +311,57 @@ def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
     extractor = api.find_rar_extractor()
     if extractor is None:
         api.warn(
-            "No RAR extractor (unar, bsdtar, or unrar) installed; skipping "
-            "GameBanana map/model downloads. Install 'libarchive-tools' "
-            "(bsdtar) or pass --assets-archive <bundle.tar.gz>. Server will "
+            "No RAR extractor (7z, bsdtar, unrar, or unar) installed; skipping "
+            "GameBanana map/model downloads. Install 'p7zip-full' or "
+            "'libarchive-tools', or pass --assets-archive <bundle.tar.gz>. Server will "
             "still start using stock CS models / de_dust2 fallback."
         )
         return 0
 
-    api.log(
-        "Downloading custom zombie models & ze_jurassicpark4 "
-        f"(extractor={extractor[0]})..."
-    )
-    jp4_arc = os.path.join(
-        cache_dir, api.UPSTREAM_ASSET_ARCHIVES["jp4"]["filename"]
-    )
-    api.download_file(
-        api.UPSTREAM_ASSET_ARCHIVES["jp4"]["url"],
-        jp4_arc,
-        api.UPSTREAM_ASSET_ARCHIVES["jp4"]["sha256"],
-    )
-    api.install_jp4_from_rar(extractor, jp4_arc, cstrike_dir)
-
-    for key in api.REQUIRED_ZOMBIE_MODELS:
-        spec = api.UPSTREAM_ASSET_ARCHIVES[key]
-        arc = os.path.join(cache_dir, spec["filename"])
-        api.download_file(spec["url"], arc, spec["sha256"])
-        api.install_player_model_from_rar(
-            extractor, arc, cstrike_dir, spec["player_model"]
+    if not api.core_assets_installed(cstrike_dir, args.with_yapb):
+        api.log(
+            "Downloading custom zombie models and core ZE map "
+            f"(extractor={extractor[0]})..."
         )
+        jp4_arc = os.path.join(
+            cache_dir, api.UPSTREAM_ASSET_ARCHIVES["jp4"]["filename"]
+        )
+        api.download_file(
+            api.UPSTREAM_ASSET_ARCHIVES["jp4"]["url"],
+            jp4_arc,
+            api.UPSTREAM_ASSET_ARCHIVES["jp4"]["sha256"],
+        )
+        api.install_map_from_rar(extractor, jp4_arc, cstrike_dir)
 
-    claw_spec = api.UPSTREAM_ASSET_ARCHIVES["v_claw"]
-    claw_arc = os.path.join(cache_dir, claw_spec["filename"])
-    api.download_file(claw_spec["url"], claw_arc, claw_spec["sha256"])
-    api.install_claws_from_rar(extractor, claw_arc, cstrike_dir)
+    for map_name in api.REQUIRED_MAPS:
+        if map_name == "ze_jurassicpark4":
+            continue
+        if api.validate_goldsrc_bsp(
+            os.path.join(cstrike_dir, f"maps/{map_name}.bsp")
+        ):
+            continue
+        spec = api.UPSTREAM_ASSET_ARCHIVES[map_name]
+        map_arc = os.path.join(cache_dir, spec["filename"])
+        api.log(f"Downloading custom map {map_name}...")
+        api.download_file(spec["url"], map_arc, spec["sha256"])
+        api.install_map_from_rar(extractor, map_arc, cstrike_dir)
+
+    if not api.core_assets_installed(cstrike_dir, args.with_yapb):
+        for key in api.REQUIRED_ZOMBIE_MODELS:
+            spec = api.UPSTREAM_ASSET_ARCHIVES[key]
+            arc = os.path.join(cache_dir, spec["filename"])
+            api.download_file(spec["url"], arc, spec["sha256"])
+            api.install_player_model_from_rar(
+                extractor, arc, cstrike_dir, spec["player_model"]
+            )
+
+        claw_spec = api.UPSTREAM_ASSET_ARCHIVES["v_claw"]
+        claw_arc = os.path.join(cache_dir, claw_spec["filename"])
+        api.download_file(claw_spec["url"], claw_arc, claw_spec["sha256"])
+        api.install_claws_from_rar(extractor, claw_arc, cstrike_dir)
 
     api.validate_installed_assets(cstrike_dir)
-    api.log("Custom models and ze_jurassicpark4 installed and validated.")
+    api.log("Custom models and ZE maps installed and validated.")
     return 0
 
 

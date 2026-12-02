@@ -43,7 +43,11 @@ def ensure_amxx_module_enabled(modules_ini: str, module_name: str) -> None:
 
 
 def find_rar_extractor() -> tuple[str, list[str]] | None:
-    """Prefer libarchive: unar cannot decode some checksum-verified model archives."""
+    """Prefer 7-Zip; older libarchive builds cannot decode all valid RAR filters."""
+    if shutil.which("7z"):
+        return ("7z", ["7z", "x", "-y"])
+    if shutil.which("7za"):
+        return ("7za", ["7za", "x", "-y"])
     if shutil.which("bsdtar"):
         return ("bsdtar", ["bsdtar", "-xf"])
     if shutil.which("unrar"):
@@ -58,20 +62,40 @@ def extract_rar_archive(
 ) -> None:
     os.makedirs(out_dir, exist_ok=True)
     kind, _ = extractor
-    if kind == "unar":
-        cmd = ["unar", "-q", "-force-overwrite", "-o", out_dir, archive_path]
-    elif kind == "bsdtar":
-        cmd = ["bsdtar", "-xf", archive_path, "-C", out_dir]
-    else:
-        cmd = ["unrar", "x", "-y", "-o+", archive_path, out_dir + os.sep]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if res.returncode != 0:
+
+    def command(name: str) -> list[str]:
+        if name == "unar":
+            return ["unar", "-q", "-force-overwrite", "-o", out_dir, archive_path]
+        if name == "bsdtar":
+            return ["bsdtar", "-xf", archive_path, "-C", out_dir]
+        if name in ("7z", "7za"):
+            return [name, "x", "-y", archive_path, f"-o{out_dir}"]
+        return ["unrar", "x", "-y", "-o+", archive_path, out_dir + os.sep]
+
+    candidates = [kind]
+    if kind in ("7z", "7za", "bsdtar"):
+        candidates.extend(
+            name
+            for name in ("unar", "unrar", "bsdtar", "7z", "7za")
+            if name != kind and shutil.which(name)
+        )
+    failures = []
+    for candidate in candidates:
+        res = subprocess.run(
+            command(candidate), capture_output=True, text=True, check=False
+        )
+        if res.returncode == 0:
+            return
+        failures.append(
+            f"{candidate} rc={res.returncode}: {res.stderr.strip()}"
+        )
+    if failures:
         hint = (
-            " Install bsdtar (Debian/Ubuntu/WSL: sudo apt-get install libarchive-tools) "
+            " Install 7-Zip (Debian/Ubuntu/WSL: sudo apt-get install p7zip-full) "
             "and rerun the installer; unar cannot decode some valid RAR archives."
             if kind == "unar" else ""
         )
         raise RuntimeError(
-            f"{kind} failed extracting {os.path.basename(archive_path)} (rc={res.returncode}): "
-            f"{res.stderr.strip()}{hint}"
+            f"Failed extracting {os.path.basename(archive_path)} with "
+            f"{', '.join(failures)}{hint}"
         )

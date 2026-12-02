@@ -223,6 +223,19 @@ void EvaluateWhiskerSteering(BotSlot& bot, int id, double now, const Vec3& origi
             bot.steerDir = raw;
             return;
         }
+        for (const float correction : {14.0f, -14.0f, 10.0f, -10.0f}) {
+            const Vec3 dir = Rotate2D(raw, correction);
+            const auto corridorTr = engine::TraceHull(
+                hullStart, hullStart + dir * probeDist, 1, id, true);
+            const bool corridorClear = !corridorTr.startSolid &&
+                !corridorTr.allSolid && corridorTr.fraction >= 0.85f;
+            if (corridorClear &&
+                IsSafeFloorAt(id, origin, floorZ, dir, 28.0f) &&
+                IsSafeFloorAt(id, origin, floorZ, dir, 52.0f)) {
+                bot.steerDir = dir;
+                return;
+            }
+        }
         if (IsSafeFloorAt(id, origin, floorZ, raw, 140.0f) ||
             IsSafeFloorAt(id, origin, floorZ, raw, 210.0f)) {
             bot.stepJumpNeeded = true;

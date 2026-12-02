@@ -10,6 +10,7 @@ namespace {
 double timeNow = 1;
 bool connected = true, alive = true, hidden = false, selectionSucceeds = false;
 bool floorAhead = true;
+bool narrowBridge = false;
 Vec3 origin{0, 0, 36}, velocity{}, target{500, 0, 48}, entityOrigin{0, 0, 0};
 int weapon = 19, flags = 1 << 9, clip = 30, moveType = 3, waterLevel = 0;
 uint16_t lastButtons = 0;
@@ -69,6 +70,9 @@ TraceLineResult TraceHull(const Vec3& a, const Vec3& b, int hull, int, bool) {
     tr.fraction = 1;
     tr.endPos = b;
     const float floor = hull == 3 ? 18 : 36;
+    if (narrowBridge && b.z < a.z && std::fabs(b.y) > 4.0f) {
+        return tr;
+    }
     if (b.z < a.z && b.z < floor && (floorAhead || a.length2D() < 20)) {
         tr.fraction = 0.5f;
         tr.endPos.z = floor;
@@ -109,6 +113,7 @@ void reset() {
     lastButtons = 0;
     hidden = selectionSucceeds = false;
     floorAhead = true;
+    narrowBridge = false;
     assert(Create("test", CsTeam::CT, profile(), true) == 1);
     Tick(timeNow);
 }
@@ -302,6 +307,18 @@ void unsafeSteeringStops() {
     advance(0.2);
     assert(lastForward == 0 && lastSide == 0);
 }
+
+void narrowBridgeSteeringRecenters() {
+    reset();
+    narrowBridge = true;
+    BotCommand cmd;
+    cmd.mode = BotMoveMode::RunTo;
+    cmd.hasMoveGoal = true;
+    cmd.moveGoal = {500, 140, 36};
+    assert(SetCommand(1, cmd));
+    advance(0.2);
+    assert(lastSide != 0);
+}
 }
 int main() {
     lifecycleAndValidation();
@@ -309,5 +326,6 @@ int main() {
     weaponsAndRelease();
     jumpsAndVehicles();
     unsafeSteeringStops();
+    narrowBridgeSteeringRecenters();
     std::cout << "motor: TTL/lifecycle, finite input, LOS/reaction, weapon/release, jump/ride passed\n";
 }

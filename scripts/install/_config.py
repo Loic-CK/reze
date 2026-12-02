@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import os
 import re
 import secrets
@@ -198,14 +199,22 @@ def cmd_configure_cstrike(args: argparse.Namespace, api: ModuleType) -> int:
             f"Registered admin SteamID in {users_ini}: {args.admin_steamid}"
         )
 
-    if os.path.isfile(os.path.join(cstrike_dir, "maps/ze_jurassicpark4.bsp")):
+    installed_maps = sorted(
+        os.path.splitext(os.path.basename(path))[0]
+        for path in glob.glob(os.path.join(cstrike_dir, "maps/ze_*.bsp"))
+    )
+    if installed_maps:
         mapcycle = os.path.join(cstrike_dir, "mapcycle.txt")
         lines: list[str] = []
         if os.path.isfile(mapcycle):
             with open(mapcycle, "r", encoding="utf-8", errors="replace") as fh:
                 lines = [ln.strip() for ln in fh.read().splitlines() if ln.strip()]
-        if "ze_jurassicpark4" not in lines:
-            lines.insert(0, "ze_jurassicpark4")
+        changed = False
+        for map_name in installed_maps:
+            if map_name not in lines:
+                lines.append(map_name)
+                changed = True
+        if changed:
             with open(mapcycle, "w", encoding="utf-8") as fh:
                 fh.write("\n".join(lines) + "\n")
 

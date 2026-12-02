@@ -12,6 +12,27 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-02
+
+### Added
+
+- Added `ze_parkour_fabi` and `ze_potc_fabi` to the verified asset installer
+  and automatically synchronize every installed `ze_*.bsp` map into the
+  server mapcycle.
+
+### Fixed
+
+- Human bots now continue map progression while a real player is AFK, only
+  follow allies that are meaningfully closer to the objective, and retain
+  attack or approach routes for required breakable barriers.
+- Added fine-angle narrow-bridge recentering to bot steering so thin routes
+  are not rejected as open air by coarse floor probes.
+- Destroyed breakables now invalidate the bot-world blocker immediately,
+  allowing navigation through player-opened passages without waiting for the
+  next world poll.
+- Escape wins now kill every remaining zombie player, including managed bots,
+  after round resolution so the final nuke leaves no zombie bots alive.
+
 ### Documentation
 
 - Removed the standalone bot architecture and obsolete model-specific developer

@@ -11,7 +11,7 @@ RUN sed -i 's|deb.debian.org|archive.debian.org|g; s|security.debian.org|archive
         g++-multilib gcc-multilib cmake ninja-build binutils \
         libc6:i386 libstdc++6:i386 libgcc-s1:i386 \
         ca-certificates curl git rsync file python3 shellcheck \
-        tar xz-utils unzip libarchive-tools procps iproute2 util-linux gdb \
+        tar xz-utils unzip p7zip-full unar libarchive-tools procps iproute2 util-linux gdb \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --create-home reze \
     && mkdir -p /workspace \

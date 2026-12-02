@@ -31,6 +31,7 @@ async function fixture() {
   const players = [player(1)], managed = [1], store = new Map();
   let now = 0, state = 3, visible = true, held = null, lasers = [], loadoutProvider = null;
   let activeBosses = [];
+  const afkTimes = new Map();
   const State = { WAITING: 0, WARMUP: 1, COUNTDOWN: 2, ACTIVE: 3, ROUND_END: 4 };
   const byId = (id) => players.find((p) => p.id === id) || null;
   const on = (map) => (name, fn) => { if (!map.has(name)) map.set(name, []); map.get(name).push(fn); };
@@ -75,7 +76,8 @@ async function fixture() {
       getDomain: () => ({}), onReload: (cb) => reloads.push(cb) },
     "../core/engine.js": core,
     "../modules/classes.js": { findClass: () => null, setNextClass() {} },
-    "../modules/director.js": { getStage: () => 1, getBossState: () => null, getDefendState: () => null, getAfkTime: () => 0 },
+    "../modules/director.js": { getStage: () => 1, getBossState: () => null, getDefendState: () => null,
+      getAfkTime: (id) => afkTimes.get(id) || 0 },
     "../modules/mapprofile.js": { ensureProfile: () => ({ stages: [] }) },
     "./weapons.js": {
       setBotLoadoutProvider(fn) { loadoutProvider = fn; },
@@ -141,11 +143,68 @@ async function fixture() {
     reload: () => reloads.forEach((cb) => cb()),
     second(time) { now = time; emit(handlers, "tick_1hz", { gameTime: time }); },
     sight(value) { visible = value; }, held(value) { held = value; }, lasers(value) { lasers = value; },
+    afk(id, value) { afkTimes.set(id, value); },
     bosses(value) { activeBosses = value; },
     loadoutProvider(id = 1) { return loadoutProvider ? loadoutProvider(id) : null; },
   };
 }
 
+{
+  const f = await fixture();
+  const position = { x: 60, y: 0, z: 36 };
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "breakable", bspIndex: 6, entId: 66, position, label: "progress_door",
+  }];
+  f.reze.bots.getWorldSnapshot = () => ({
+    valid: true, doors: [], vehicles: [], teleports: [], buttons: [],
+    breakables: [{
+      entId: 66, bspIndex: 6, kind: "obstacle", isBroken: false, triggerOnly: false,
+      center: position, absMin: { x: 48, y: -24, z: 0 }, absMax: { x: 72, y: 24, z: 72 },
+      targetname: "progress_door",
+    }],
+  });
+  f.reze.bots.planPath = () => ({ valid: false, partial: false, waypoints: [], subGoals: [] });
+  const command = f.tick(1);
+  assert.equal(command.targetEnt, 66, "a nearby progression breakable remains the active attack target");
+  assert.equal(command.fire, true, "nearby breakable barriers are destroyed instead of becoming roam targets");
+}
+{
+  const f = await fixture();
+  const position = { x: 60, y: 0, z: 36 };
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "breakable", bspIndex: 7, entId: 67, position, label: "occluded_door",
+  }];
+  f.reze.bots.getWorldSnapshot = () => ({
+    valid: true, doors: [], vehicles: [], teleports: [], buttons: [],
+    breakables: [{
+      entId: 67, bspIndex: 7, kind: "obstacle", isBroken: false, triggerOnly: false,
+      center: position, absMin: { x: 48, y: -24, z: 0 }, absMax: { x: 72, y: 24, z: 72 },
+      targetname: "occluded_door",
+    }],
+  });
+  f.sight(false);
+  f.reze.bots.planPath = () => ({
+    valid: true, partial: false, totalCost: 80, waypoints: [{ x: 40, y: 0, z: 36 }],
+    waypointKinds: ["walk"], subGoals: [{
+      action: "break", position, entId: 67, label: "occluded_door",
+    }],
+  });
+  const command = f.tick(1);
+  assert.equal(command.mode, "run_to", "an occluded nearby breakable is approached");
+  assert.equal(f.module.getBotMeta(1).activeSubGoal, "break:occluded_door");
+}
+{
+  const f = await fixture();
+  const afkHuman = player(2, 2, false);
+  afkHuman.origin = { x: 180, y: 0, z: 36 };
+  f.players.push(afkHuman);
+  f.afk(afkHuman.id, 30);
+  const command = f.tick(1);
+  assert.notEqual(f.module.getBotMeta(1).activeSubGoal, "follow_ally",
+    "bots do not abandon map progression to trail an AFK human");
+  assert.notEqual(command.moveGoal?.x, afkHuman.origin.x,
+    "the AFK human is not used as a movement target");
+}
 {
   const f = await fixture();
   f.players[0].team = 1;

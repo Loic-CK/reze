@@ -7,7 +7,7 @@ usage() {
 Usage: scripts/install.sh [OPTIONS]
 
 Full-stack ReZE server installer (OS deps -> SteamCMD -> ReHLDS/ReGameDLL/
-Metamod-R/optional YaPB/AMXX -> ReZE Native -> custom models & ze_jurassicpark4 ->
+Metamod-R/optional YaPB/AMXX -> ReZE Native -> custom models & ZE maps ->
 config -> port-27099 smoke verification -> optional ./start.sh).
 
 Modes & Components:
@@ -19,7 +19,7 @@ Modes & Components:
   --with-yapb                    Install optional YaPB (idle quota; native bots remain available)
   --no-yapb                      Skip YaPB installation (default; preserves existing configs)
   --no-models, --no-custom-assets
-                                 Skip custom zombie models / claw viewmodels / ze_jurassicpark4
+                                 Skip custom zombie models, claw viewmodels, and ZE maps
   --assets-archive <file.tar.gz> Install custom models/map from a local tarball
   --admin-steamid <STEAM_0:X:Y>  Add full-access admin to addons/reze/configs/users.ini
   --public-ip <ip>               Override IP written into server.cfg sv_downloadurl

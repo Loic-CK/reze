@@ -181,6 +181,7 @@ export function getCandidateHumanTargets(botWorld, now = reze.server.gameTime) {
           key,
           position: t.position,
           classname: "func_breakable",
+          entId: wb?.entId || t.entId || 0,
           targetname: t.label,
           isEscape: t.isEscape,
         });
