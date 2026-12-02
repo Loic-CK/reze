@@ -153,7 +153,7 @@ flowchart LR
     FastDL["FastDL Sidecar (Assets + /rpg UI)"] <--> VM
 ```
 
-Hot-path physics, semiclip, swept laser hit detection, native bot steering, and BSP parsing stay in **C++20**, while game modes, classes, shop items, RPG progression, and 3D editors run in a watchdog-guarded **QuickJS-ng** VM (`25 ms` per callback / `80 ms` per event) with atomic mid-round hot-reload. See [Native Architecture](docs/NATIVE_ARCHITECTURE.md) and [Bot Architecture](docs/BOT_ARCHITECTURE.md) for internals.
+Hot-path physics, semiclip, swept laser hit detection, native bot steering, and BSP parsing stay in **C++20**, while game modes, classes, shop items, RPG progression, and 3D editors run in a watchdog-guarded **QuickJS-ng** VM (`25 ms` per callback / `80 ms` per event) with atomic mid-round hot-reload. See [Native Architecture](docs/NATIVE_ARCHITECTURE.md) for internals.
 
 ---
 
@@ -206,10 +206,8 @@ See the complete player, editor, and RCON command list in [Command Reference](do
 | [Server Setup & Operations](docs/OPERATIONS.md) | `./scripts/install.sh`, `./start.sh`, Docker workflows, SteamCMD, C++ build, cvars, and test harness |
 | [Modding & Config Guide](docs/MODDING_GUIDE.md) | Cascading JSON configs, onboarding `ze_` maps, custom classes/weapons/addons, and full command reference |
 | [Native Architecture](docs/NATIVE_ARCHITECTURE.md) | C++20 Metamod-R host, ReHLDS/ReGameDLL hooks, QuickJS-ng bridge, BSP parser, and 60 Hz subsystems |
-| [Bot Architecture](docs/BOT_ARCHITECTURE.md) | Native `reze_bot_quota` bot engine, navigation, combat, and escape behavior |
 | [GitOps & Releases](docs/GITOPS.md) | SemVer `VERSION`, `./scripts/deploy.sh`, CI pipelines, and repository layout |
 | [Apple Silicon Notes](docs/APPLE_SILICON.md) | Verified Docker/Rosetta/QEMU boundaries and native x86_64 validation workflow |
-| [Developer Handoff](docs/MISTRAL_HANDOFF.md) | Full `reze` JS SDK reference, patterns, and runtime gotchas |
 | [Changelog](CHANGELOG.md) | Release history and notable changes |
 
 ---

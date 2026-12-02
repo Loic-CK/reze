@@ -12,6 +12,11 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+### Documentation
+
+- Removed the standalone bot architecture and obsolete model-specific developer
+  handoff documents, along with their documentation links.
+
 ## [1.6.0] - 2026-12-02
 
 ### Added
