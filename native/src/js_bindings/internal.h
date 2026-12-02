@@ -129,6 +129,8 @@ JSValue Player_hud(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv
 JSValue Player_dhud(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Player_barTime2(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Player_scenarioIcon(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
+JSValue Player_statusIcon(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
+JSValue Player_money(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Player_screenFade(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Player_screenShake(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Player_statusText(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
@@ -239,6 +241,8 @@ JSValue Hud_hud(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* arg
 JSValue Hud_dhud(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Hud_barTime2(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Hud_scenarioIcon(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue Hud_statusIcon(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue Hud_money(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Hud_screenFade(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Hud_screenShake(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Hud_statusText(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
@@ -260,6 +264,14 @@ JSValue Fx_killBeam(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst*
 JSValue Fx_dlight(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Fx_tempSprite(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Fx_sparks(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue WorldUi_precache(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
+JSValue WorldUi_setBossBar(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue WorldUi_removeBossBar(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue WorldUi_recordBossDamage(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue WorldUi_setPlayerEnabled(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue WorldUi_isPlayerEnabled(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue WorldUi_clear(JSContext* /*ctx*/, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
+JSValue WorldUi_stats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
 JSValue MakeBspEntityObject(JSContext* ctx, const BspEntityInfo& e);
 JSValue MakeBspCausalObject(JSContext* ctx, const BspCausalGraph& c);
 JSValue MakeBspObjectiveObject(JSContext* ctx, const BspObjectiveInfo& o);

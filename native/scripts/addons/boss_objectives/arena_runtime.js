@@ -362,7 +362,7 @@ export function shatterBossGate(gate) {
   }
   reze.fx.dlight(mid, 56, { r: 255, g: 140, b: 50 }, 24, 32);
   reze.sound.emitAt(mid, objectiveState.sndUnlock, 1.0, 1.0, 0, 120);
-  broadcastDhud("BARRIER SHATTERED — PATH UNLOCKED!", { r: 90, g: 255, b: 130 }, 0.28, 3.0);
+  broadcastDhud("BARRIER SHATTERED — PATH UNLOCKED!", { r: 90, g: 255, b: 130 }, 3.0);
 }
 
 export function teleportPlayersToPoint(players, tpPoint, fadeColor) {
@@ -505,21 +505,15 @@ export function tickBossObjectives(now = reze.server.gameTime) {
           const lastWarn = lock.lastWarnAt.get(p.id) || -999;
           if (now - lastWarn >= 1.2) {
             lock.lastWarnAt.set(p.id, now);
-            if (hud.isHudEnabled(p.id)) {
-              p.dhud(
-                {
-                  r: 255,
-                  g: 70,
-                  b: 40,
-                  x: -1.0,
-                  y: 0.32,
-                  holdTime: 1.0,
-                  fadeIn: 0.05,
-                  fadeOut: 0.2,
-                },
-                "BARRIER LOCKED — DEFEAT THE BOSS TO PASS!"
-              );
-            }
+            hud.showBanner(p.id, "BARRIER LOCKED — DEFEAT THE BOSS TO PASS!", {
+              priority: hud.BannerPriority.SURVIVAL,
+              r: 255,
+              g: 70,
+              b: 40,
+              holdTime: 1.0,
+              fadeIn: 0.05,
+              fadeOut: 0.2,
+            });
           }
         }
       }

@@ -24,7 +24,7 @@ export function holdMapTriggerForZone(zone, ent, activatorId = 0) {
     objectiveState.heldEntityIds.add(ent.id);
   }
   reze.hud.chat(0, "^4[ReZE]^1 ^3MAP TIMER HELD!^1 Defeat the boss to resume the escape!");
-  broadcastDhud("TIMER HELD — DEFEAT THE BOSS FIRST!", { r: 255, g: 180, b: 40 }, 0.28, 3.0);
+  broadcastDhud("TIMER HELD — DEFEAT THE BOSS FIRST!", { r: 255, g: 180, b: 40 }, 3.0);
   return true;
 }
 

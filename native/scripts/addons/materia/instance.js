@@ -1,5 +1,6 @@
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
+import * as hud from "../../modules/hud.js";
 import {
   MATERIA_PRESETS,
   castMateriaEffect,
@@ -218,7 +219,7 @@ export function castPlayerMateria(playerId, originOverride = null) {
 
   const res = castMateriaEffect(playerId, inst, originOverride);
   try {
-    p.barTime2(effectiveCd, 100);
+    hud.setPersonalBarTime(playerId, effectiveCd, 100);
   } catch (_err) {
     // ignore
   }
@@ -284,7 +285,7 @@ export function dropPlayerMateria(playerId, opts = {}) {
   }
 
   try {
-    p.barTime2(0);
+    hud.clearPersonalBarTime(playerId);
   } catch (_err) {
     // ignore
   }

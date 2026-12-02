@@ -2,6 +2,7 @@ export function createBossRuntimeModule({
   reze,
   cfg,
   core,
+  hud,
   admin,
   zoneEditor,
   objectives,
@@ -208,6 +209,23 @@ export function createBossRuntimeModule({
     precacheAssets();
     abilities.initBossAbilities();
     objectives.initBossObjectives();
+
+    if (hud && typeof hud.registerBossSummaryProvider === "function") {
+      hud.registerBossSummaryProvider(() => {
+        for (const boss of state.activeBosses.values()) {
+          if (boss.state === "active" && boss.curHp > 0 && boss.maxHp > 0) {
+            return {
+              active: true,
+              name: boss.preset.name,
+              hp: boss.curHp,
+              maxHp: boss.maxHp,
+              enraged: boss.enraged === true,
+            };
+          }
+        }
+        return null;
+      });
+    }
 
     zoneEditor.registerZoneType("boss", {
       label: "Boss Arena",

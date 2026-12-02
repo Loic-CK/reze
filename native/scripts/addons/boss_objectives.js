@@ -143,7 +143,7 @@ export function activateBossObjectives(boss) {
       0,
       "^4[ReZE]^1 ^3ENERGY BARRIER^1 active — the way out is sealed until the boss falls!"
     );
-    broadcastDhud("ENERGY BARRIER ACTIVE — DEFEAT THE BOSS TO PASS!", { r: 255, g: 90, b: 40 }, 0.28, 3.0);
+    broadcastDhud("ENERGY BARRIER ACTIVE — DEFEAT THE BOSS TO PASS!", { r: 255, g: 90, b: 40 }, 3.0);
   }
 
   if (!boss.testMode) {
@@ -198,7 +198,7 @@ export function onBossDefeatedObjectives(boss, killerId = 0) {
 
   if (consumeAndReplayHeldTrigger(boss.zoneId)) {
     reze.hud.chat(0, "^4[ReZE]^1 ^3BOSS DEFEATED — ESCAPE TIMER RESUMED!^1");
-    broadcastDhud("BOSS DEFEATED — ESCAPE TIMER RESUMED!", { r: 90, g: 255, b: 130 }, 0.32, 3.0);
+    broadcastDhud("BOSS DEFEATED — ESCAPE TIMER RESUMED!", { r: 90, g: 255, b: 130 }, 3.0);
   }
 
   core.emit("boss_defeated", {
@@ -255,7 +255,7 @@ export function initBossObjectives() {
     if (now - objectiveState.lastEscapeWarnAt < 2.0) return;
     objectiveState.lastEscapeWarnAt = now;
     reze.hud.chat(0, "^4[ReZE]^1 ^3ESCAPE LOCKED^1 — a boss energy barrier blocks the way. Defeat the boss!");
-    broadcastDhud("ESCAPE LOCKED — DEFEAT THE BOSS TO PASS!", { r: 255, g: 70, b: 40 }, 0.30, 1.8);
+    broadcastDhud("ESCAPE LOCKED — DEFEAT THE BOSS TO PASS!", { r: 255, g: 70, b: 40 }, 1.8, hud.BannerPriority.SURVIVAL);
   });
 
   core.on("map_trigger_pre", handleMapTriggerPre);

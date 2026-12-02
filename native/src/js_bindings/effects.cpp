@@ -46,6 +46,27 @@ JSValue Hud_scenarioIcon(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueC
     return JS_UNDEFINED;
 }
 
+JSValue Hud_statusIcon(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 3) {
+        engine::SendStatusIcon(ToInt32(ctx, argv[0], 0),
+                               ToInt32(ctx, argv[1], 0),
+                               ToStdString(ctx, argv[2]).c_str(),
+                               argc >= 4 ? ToInt32(ctx, argv[3], 255) : 255,
+                               argc >= 5 ? ToInt32(ctx, argv[4], 255) : 255,
+                               argc >= 6 ? ToInt32(ctx, argv[5], 255) : 255);
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue Hud_money(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) {
+        engine::SendMoney(ToInt32(ctx, argv[0], 0),
+                          ToInt32(ctx, argv[1], 0),
+                          argc >= 3 ? ToBool(ctx, argv[2], false) : false);
+    }
+    return JS_UNDEFINED;
+}
+
 JSValue Hud_screenFade(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     if (argc >= 2) engine::SendScreenFade(ToInt32(ctx, argv[0], 0), ReadScreenFadeParams(ctx, argv[1]));
     return JS_UNDEFINED;
@@ -260,5 +281,62 @@ JSValue Fx_sparks(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* a
     return JS_UNDEFINED;
 }
 
+JSValue WorldUi_precache(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    return JS_NewBool(ctx, world_ui::Precache());
+}
+
+JSValue WorldUi_setBossBar(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 origin{};
+    if (argc < 3 || !ReadVec3Object(ctx, argv[1], origin)) return JS_FALSE;
+    const int bossEntId = ToInt32(ctx, argv[0], 0);
+    const float ratio = static_cast<float>(ToDouble(ctx, argv[2], 1.0));
+    const float zOffset = static_cast<float>(argc >= 4 ? ToDouble(ctx, argv[3], 110.0) : 110.0);
+    const float scale = static_cast<float>(argc >= 5 ? ToDouble(ctx, argv[4], 0.45) : 0.45);
+    return JS_NewBool(ctx, world_ui::SetBossBar(bossEntId, origin, ratio, zOffset, scale));
+}
+
+JSValue WorldUi_removeBossBar(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 1) world_ui::RemoveBossBar(ToInt32(ctx, argv[0], 0));
+    return JS_UNDEFINED;
+}
+
+JSValue WorldUi_recordBossDamage(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    Vec3 origin{};
+    if (argc >= 3 && ReadVec3Object(ctx, argv[1], origin)) {
+        const int bossEntId = ToInt32(ctx, argv[0], 0);
+        const float dmg = static_cast<float>(ToDouble(ctx, argv[2], 0.0));
+        const bool crit = argc >= 4 ? ToBool(ctx, argv[3], false) : false;
+        world_ui::RecordBossDamage(bossEntId, origin, dmg, crit);
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue WorldUi_setPlayerEnabled(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (argc >= 2) {
+        world_ui::SetPlayerEnabled(ToInt32(ctx, argv[0], 0), ToBool(ctx, argv[1], true));
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue WorldUi_isPlayerEnabled(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const int id = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    return JS_NewBool(ctx, world_ui::IsPlayerEnabled(id));
+}
+
+JSValue WorldUi_clear(JSContext* /*ctx*/, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    world_ui::ClearAll();
+    return JS_UNDEFINED;
+}
+
+JSValue WorldUi_stats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    const auto st = world_ui::GetStats();
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "activeBars", JS_NewInt32(ctx, st.activeBars));
+    JS_SetPropertyStr(ctx, obj, "activePopups", JS_NewInt32(ctx, st.activePopups));
+    JS_SetPropertyStr(ctx, obj, "hpSpriteReady", JS_NewBool(ctx, st.hpSpriteReady));
+    JS_SetPropertyStr(ctx, obj, "dmgSpriteReady", JS_NewBool(ctx, st.dmgSpriteReady));
+    JS_SetPropertyStr(ctx, obj, "spritesReady", JS_NewBool(ctx, st.hpSpriteReady && st.dmgSpriteReady));
+    return obj;
+}
 
 } // namespace reze::vm_internal

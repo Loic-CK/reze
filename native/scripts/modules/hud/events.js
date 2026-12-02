@@ -1,18 +1,37 @@
 import { getSafePlayerName } from "./format.js";
+import {
+  BannerPriority,
+  clearAllBanners,
+  showBanner,
+  showToast,
+  syncDefendBarTime,
+  syncPlayerMoney,
+} from "./banners.js";
 
 export function createHudEventHandlers(runtime) {
   const { reze, core } = runtime;
 
   return {
     onEconomyLevelUp(ev) {
-      if (!runtime.hudEnabled || !runtime.showDhud || !ev) return;
-      const id = ev.playerId;
-      const p = reze.players.byId(id);
+      if (!ev || !ev.playerId) return;
+      showToast(runtime, ev.playerId, `LEVEL UP! Reached Level ${ev.newLevel}`, 3.0);
+    },
+
+    onCreditsChanged(ev) {
+      if (!ev || !ev.playerId) return;
+      const p = reze.players.byId(ev.playerId);
       if (!p || !p.connected || p.bot || p.hltv) return;
-      p.dhud(
-        { r: 255, g: 215, b: 40, x: -1.0, y: 0.28, holdTime: 3.2, fadeIn: 0.08, fadeOut: 0.4 },
-        `LEVEL UP!\nYou reached Level ${ev.newLevel}!`
-      );
+      syncPlayerMoney(runtime, p, ev.newAmount, ev.delta !== 0, false);
+    },
+
+    onPlayerSpawn(p) {
+      if (!p || !p.connected || p.bot || p.hltv) return;
+      const pid = p.id;
+      reze.setTimeout(() => {
+        const cur = reze.players.byId(pid);
+        if (!cur || !cur.connected || cur.bot || cur.hltv) return;
+        syncPlayerMoney(runtime, cur, runtime.econ.getCredits(pid), false, true);
+      }, 60);
     },
 
     onStateChanged(ev) {
@@ -21,16 +40,18 @@ export function createHudEventHandlers(runtime) {
         ev.oldState === core.State.WARMUP &&
         ev.newState !== core.State.WARMUP &&
         ev.newState !== core.State.WAITING &&
-        !runtime.shownWarmupRestarting &&
-        runtime.hudEnabled &&
-        runtime.showDhud
+        !runtime.shownWarmupRestarting
       ) {
         runtime.shownWarmupRestarting = true;
-        reze.hud.dhud(
-          0,
-          { r: 80, g: 255, b: 130, x: -1.0, y: 0.24, holdTime: 2.0, fadeIn: 0.05, fadeOut: 0.3 },
-          "WARMUP COMPLETE\nRestarting round..."
-        );
+        showBanner(runtime, 0, "WARMUP COMPLETE\nRestarting round...", {
+          priority: BannerPriority.ROUND,
+          r: 80,
+          g: 255,
+          b: 130,
+          holdTime: 2.0,
+          fadeIn: 0.05,
+          fadeOut: 0.3,
+        });
       }
       if (ev.newState === core.State.WARMUP) {
         runtime.lastWarmupDhudSec = -1;
@@ -44,28 +65,38 @@ export function createHudEventHandlers(runtime) {
       runtime.lastWarmupDhudSec = -1;
       runtime.shownWarmupRestarting = false;
       runtime.cachedHudCycle = null;
+      clearAllBanners(runtime);
+      syncDefendBarTime(runtime, reze.players.all(), false, 0, 0, false);
     },
 
     onCountdownTick(ev) {
-      if (!runtime.hudEnabled || !runtime.showDhud || !ev) return;
+      if (!ev) return;
       const sec = Math.max(0, Math.round(Number(ev.secondsLeft) || 0));
 
       if (runtime.freezeUntilSeconds > 0 && sec > runtime.freezeUntilSeconds) {
         const moveIn = sec - runtime.freezeUntilSeconds;
-        reze.hud.dhud(
-          0,
-          { r: 80, g: 210, b: 255, x: -1.0, y: 0.24, holdTime: 1.0, fadeIn: 0.05, fadeOut: 0.15 },
-          `GET READY — MOVE IN ${moveIn}s\nINFECTION IN ${sec}s`
-        );
+        showBanner(runtime, 0, `GET READY — MOVE IN ${moveIn}s\nINFECTION IN ${sec}s`, {
+          priority: BannerPriority.ROUND,
+          r: 80,
+          g: 210,
+          b: 255,
+          holdTime: 1.0,
+          fadeIn: 0.05,
+          fadeOut: 0.15,
+        });
         return;
       }
 
       if (runtime.freezeUntilSeconds > 0 && sec === runtime.freezeUntilSeconds) {
-        reze.hud.dhud(
-          0,
-          { r: 80, g: 255, b: 120, x: -1.0, y: 0.24, holdTime: 1.05, fadeIn: 0.05, fadeOut: 0.15 },
-          `GO! RUN!\nINFECTION IN ${sec}...`
-        );
+        showBanner(runtime, 0, `GO! RUN!\nINFECTION IN ${sec}...`, {
+          priority: BannerPriority.ROUND,
+          r: 80,
+          g: 255,
+          b: 120,
+          holdTime: 1.05,
+          fadeIn: 0.05,
+          fadeOut: 0.15,
+        });
         return;
       }
 
@@ -82,25 +113,32 @@ export function createHudEventHandlers(runtime) {
         b = 50;
       }
 
-      reze.hud.dhud(
-        0,
-        { r, g, b, x: -1.0, y: 0.24, holdTime: 1.0, fadeIn: 0.05, fadeOut: 0.15 },
-        `INFECTION IN ${sec}...`
-      );
+      showBanner(runtime, 0, `INFECTION IN ${sec}...`, {
+        priority: BannerPriority.ROUND,
+        r,
+        g,
+        b,
+        holdTime: 1.0,
+        fadeIn: 0.05,
+        fadeOut: 0.15,
+      });
     },
 
     onModeStart(ev) {
-      if (!runtime.hudEnabled || !runtime.showDhud) return;
       const modeName = ev && ev.mode && ev.mode.name ? ev.mode.name : "Zombie Escape";
-      reze.hud.dhud(
-        0,
-        { r: 255, g: 80, b: 40, x: -1.0, y: 0.22, holdTime: 3.5, fadeIn: 0.1, fadeOut: 0.5 },
-        `[ ${modeName} ]\nZOMBIES HAVE BEEN RELEASED!`
-      );
+      showBanner(runtime, 0, `[ ${modeName} ]\nZOMBIES HAVE BEEN RELEASED!`, {
+        priority: BannerPriority.ROUND,
+        r: 255,
+        g: 80,
+        b: 40,
+        holdTime: 3.5,
+        fadeIn: 0.1,
+        fadeOut: 0.5,
+      });
     },
 
     onInfectPost(ev) {
-      if (!runtime.hudEnabled || !runtime.showDhud || !ev) return;
+      if (!ev) return;
       const victimId = ev.victim;
       const attackerId = ev.attacker || 0;
       const victimName = getSafePlayerName(victimId, reze);
@@ -109,31 +147,32 @@ export function createHudEventHandlers(runtime) {
         const now = reze.server.gameTime;
         if (now - runtime.lastInfectBanner >= runtime.infectThrottle) {
           runtime.lastInfectBanner = now;
-          reze.hud.dhud(
-            0,
-            { r: 220, g: 40, b: 40, x: -1.0, y: 0.30, holdTime: 2.5, fadeIn: 0.1, fadeOut: 0.4 },
-            `${victimName} IS THE FIRST ZOMBIE!`
-          );
+          showBanner(runtime, 0, `${victimName} IS THE FIRST ZOMBIE!`, {
+            priority: BannerPriority.ROUND,
+            r: 220,
+            g: 40,
+            b: 40,
+            holdTime: 2.5,
+            fadeIn: 0.1,
+            fadeOut: 0.4,
+          });
         }
         return;
       }
 
       if (attackerId >= 1 && attackerId <= runtime.maxSlots && attackerId !== victimId) {
-        const victim = reze.players.byId(victimId);
         const attacker = reze.players.byId(attackerId);
         if (attacker && attacker.connected) {
-          if (victim && victim.connected && !victim.bot && !victim.hltv) {
-            victim.dhud(
-              { r: 230, g: 40, b: 40, x: -1.0, y: 0.32, holdTime: 2.0, fadeIn: 0.05, fadeOut: 0.3 },
-              `INFECTED BY ${attacker.name}!`
-            );
-          }
-          if (!attacker.bot && !attacker.hltv) {
-            attacker.dhud(
-              { r: 80, g: 255, b: 80, x: -1.0, y: 0.32, holdTime: 1.5, fadeIn: 0.05, fadeOut: 0.25 },
-              `YOU INFECTED ${victimName}!`
-            );
-          }
+          showBanner(runtime, victimId, `INFECTED BY ${attacker.name}!`, {
+            priority: BannerPriority.SURVIVAL,
+            r: 230,
+            g: 40,
+            b: 40,
+            holdTime: 2.0,
+            fadeIn: 0.05,
+            fadeOut: 0.3,
+          });
+          showToast(runtime, attackerId, `Infected ${victimName}!`, 2.0);
         }
       }
     },
@@ -143,42 +182,61 @@ export function createHudEventHandlers(runtime) {
       runtime.cachedHudCycle = null;
       const dur = Number(ev.duration) || 1;
       runtime.defendTotal = dur > 0 ? dur : 1.0;
-      if (!runtime.hudEnabled || !runtime.showDhud) return;
       const label = ev.label || "DEFEND";
-      reze.hud.dhud(
-        0,
-        { r: 255, g: 210, b: 40, x: -1.0, y: 0.16, holdTime: 2.5, fadeIn: 0.1, fadeOut: 0.4 },
-        `>> ${label} (${Math.ceil(dur)}s) <<`
+      syncDefendBarTime(
+        runtime,
+        reze.players.all(),
+        Boolean(runtime.cfg.getBool("stage_hud.show_defend_bar", true)),
+        dur,
+        runtime.defendTotal,
+        true
       );
+      showBanner(runtime, 0, `>> ${label} (${Math.ceil(dur)}s) <<`, {
+        priority: BannerPriority.OBJECTIVE,
+        r: 255,
+        g: 210,
+        b: 40,
+        holdTime: 2.5,
+        fadeIn: 0.1,
+        fadeOut: 0.4,
+      });
     },
 
     onDefendEnd(ev) {
       runtime.defendTotal = 0.0;
       runtime.cachedHudCycle = null;
-      if (!runtime.hudEnabled || !runtime.showDhud) return;
+      syncDefendBarTime(runtime, reze.players.all(), false, 0, 0, false);
       const label = ev && ev.label ? ev.label : "DEFEND";
-      reze.hud.dhud(
-        0,
-        { r: 80, g: 255, b: 120, x: -1.0, y: 0.16, holdTime: 2.5, fadeIn: 0.1, fadeOut: 0.4 },
-        `${label} COMPLETE — FALL BACK!`
-      );
+      showBanner(runtime, 0, `${label} COMPLETE — FALL BACK!`, {
+        priority: BannerPriority.OBJECTIVE,
+        r: 80,
+        g: 255,
+        b: 120,
+        holdTime: 2.5,
+        fadeIn: 0.1,
+        fadeOut: 0.4,
+      });
     },
 
     onBossSpawn(ev) {
       runtime.cachedHudCycle = null;
-      if (!runtime.hudEnabled || !runtime.showDhud || !ev) return;
+      if (!ev) return;
       const name = ev.name || "Boss";
       const maxHp = Math.round(Number(ev.maxHp) || 0);
-      reze.hud.dhud(
-        0,
-        { r: 255, g: 50, b: 90, x: -1.0, y: 0.20, holdTime: 3.5, fadeIn: 0.1, fadeOut: 0.5 },
-        `BOSS APPEARED: ${name} (${maxHp} HP)`
-      );
+      showBanner(runtime, 0, `BOSS APPEARED: ${name} (${maxHp} HP)`, {
+        priority: BannerPriority.OBJECTIVE,
+        r: 255,
+        g: 50,
+        b: 90,
+        holdTime: 3.5,
+        fadeIn: 0.1,
+        fadeOut: 0.5,
+      });
     },
 
     onBossKilled(ev) {
       runtime.cachedHudCycle = null;
-      if (!runtime.hudEnabled || !runtime.showDhud || !ev) return;
+      if (!ev) return;
       const name = ev.name || "Boss";
       const killerId = ev.killerId || 0;
       const killer = killerId > 0 ? reze.players.byId(killerId) : null;
@@ -186,67 +244,64 @@ export function createHudEventHandlers(runtime) {
         killer && killer.connected
           ? `BOSS DEFEATED: ${name} (slain by ${killer.name})`
           : `BOSS DEFEATED: ${name}!`;
-      reze.hud.dhud(
-        0,
-        { r: 90, g: 255, b: 130, x: -1.0, y: 0.20, holdTime: 3.5, fadeIn: 0.1, fadeOut: 0.5 },
-        msg
-      );
+      showBanner(runtime, 0, msg, {
+        priority: BannerPriority.OBJECTIVE,
+        r: 90,
+        g: 255,
+        b: 130,
+        holdTime: 3.5,
+        fadeIn: 0.1,
+        fadeOut: 0.5,
+      });
     },
 
     onEscapeTriggered(ev) {
-      if (!runtime.hudEnabled || !runtime.showDhud) return;
       const actId = ev ? ev.activatorId || 0 : 0;
       const act = actId > 0 ? reze.players.byId(actId) : null;
       const msg =
         act && act.connected ? `ESCAPE TRIGGERED BY ${act.name}!` : "HUMANS HAVE ESCAPED!";
-      reze.hud.dhud(
-        0,
-        { r: 60, g: 200, b: 255, x: -1.0, y: 0.24, holdTime: 3.5, fadeIn: 0.1, fadeOut: 0.5 },
-        msg
-      );
+      showBanner(runtime, 0, msg, {
+        priority: BannerPriority.ROUND,
+        r: 60,
+        g: 200,
+        b: 255,
+        holdTime: 3.5,
+        fadeIn: 0.1,
+        fadeOut: 0.5,
+      });
     },
 
     onRoundEnd(ev) {
       runtime.defendTotal = 0.0;
       runtime.cachedHudCycle = null;
-      if (!runtime.hudEnabled || !runtime.showDhud) return;
+      syncDefendBarTime(runtime, reze.players.all(), false, 0, 0, false);
 
       const reason = ev ? ev.reason : core.WinReason.DRAW;
       switch (reason) {
         case core.WinReason.HUMANS_ESCAPED:
-          reze.hud.dhud(
-            0,
-            { r: 60, g: 210, b: 255, x: -1.0, y: 0.26, holdTime: 4.5, fadeIn: 0.1, fadeOut: 0.6 },
-            "HUMANS ESCAPED!"
-          );
+          showBanner(runtime, 0, "HUMANS ESCAPED!", {
+            priority: BannerPriority.ROUND, r: 60, g: 210, b: 255, holdTime: 4.5, fadeIn: 0.1, fadeOut: 0.6,
+          });
           break;
         case core.WinReason.HUMANS_SURVIVED:
-          reze.hud.dhud(
-            0,
-            { r: 80, g: 230, b: 160, x: -1.0, y: 0.26, holdTime: 4.5, fadeIn: 0.1, fadeOut: 0.6 },
-            "HUMANS SURVIVED THE HORDE!"
-          );
+          showBanner(runtime, 0, "HUMANS SURVIVED THE HORDE!", {
+            priority: BannerPriority.ROUND, r: 80, g: 230, b: 160, holdTime: 4.5, fadeIn: 0.1, fadeOut: 0.6,
+          });
           break;
         case core.WinReason.HUMANS_ELIMINATED_ZM:
-          reze.hud.dhud(
-            0,
-            { r: 80, g: 220, b: 255, x: -1.0, y: 0.26, holdTime: 4.5, fadeIn: 0.1, fadeOut: 0.6 },
-            "ALL ZOMBIES ELIMINATED!"
-          );
+          showBanner(runtime, 0, "ALL ZOMBIES ELIMINATED!", {
+            priority: BannerPriority.ROUND, r: 80, g: 220, b: 255, holdTime: 4.5, fadeIn: 0.1, fadeOut: 0.6,
+          });
           break;
         case core.WinReason.ZOMBIES_INFECTED_ALL:
-          reze.hud.dhud(
-            0,
-            { r: 255, g: 50, b: 50, x: -1.0, y: 0.26, holdTime: 4.5, fadeIn: 0.1, fadeOut: 0.6 },
-            "ZOMBIES TOOK OVER THE WORLD!"
-          );
+          showBanner(runtime, 0, "ZOMBIES TOOK OVER THE WORLD!", {
+            priority: BannerPriority.ROUND, r: 255, g: 50, b: 50, holdTime: 4.5, fadeIn: 0.1, fadeOut: 0.6,
+          });
           break;
         default:
-          reze.hud.dhud(
-            0,
-            { r: 200, g: 200, b: 200, x: -1.0, y: 0.26, holdTime: 3.5, fadeIn: 0.1, fadeOut: 0.5 },
-            "ROUND DRAW"
-          );
+          showBanner(runtime, 0, "ROUND DRAW", {
+            priority: BannerPriority.ROUND, r: 200, g: 200, b: 200, holdTime: 3.5, fadeIn: 0.1, fadeOut: 0.5,
+          });
           break;
       }
     },

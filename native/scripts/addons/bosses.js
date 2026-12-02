@@ -42,7 +42,6 @@ import * as admin from "../modules/admin.js";
 import * as zoneEditor from "../modules/zone_editor.js";
 import * as director from "../modules/director.js";
 import {
-  broadcastDhud as sharedBroadcastDhud,
   centroidOf,
   clamp,
   numOrUndef,
@@ -157,7 +156,6 @@ const SPAWN_AHEAD_DIST = 260;
 const KILL_DESTROY_DELAY_MS = 2500;
 const TEST_BOSS_TIMEOUT_MS = 12000;
 const RING_SEGMENTS = 12;
-const HP_BAR_WIDTH = 10;
 
 const state = createBossState();
 
@@ -194,8 +192,16 @@ function precacheSoundSafe(path) {
   return sharedPrecacheSoundSafe(path, SND_FALLBACK);
 }
 
-function broadcastDhud(text, color, holdTime = 2.5, y = 0.25) {
-  sharedBroadcastDhud(text, color, y, holdTime, (p) => hud.isHudEnabled(p.id), 0.05, 0.3);
+function broadcastDhud(text, color, holdTime = 2.5, priority = hud.BannerPriority.OBJECTIVE) {
+  hud.showBanner(0, text, {
+    priority,
+    r: color?.r ?? 255,
+    g: color?.g ?? 255,
+    b: color?.b ?? 255,
+    holdTime,
+    fadeIn: 0.05,
+    fadeOut: 0.3,
+  });
 }
 
 function precacheAssets() {
@@ -205,6 +211,9 @@ function precacheAssets() {
   state.sprXenFlare = reze.server.precacheModel(SPR_XEN_FLARE);
   state.sprXenBeam = reze.server.precacheModel(SPR_XEN_BEAM);
   state.sprLgtning = reze.server.precacheModel(SPR_LGTNING);
+  if (reze.worldUi && typeof reze.worldUi.precache === "function") {
+    reze.worldUi.precache();
+  }
   reze.server.precacheSound(SND_XEN_OPEN);
   reze.server.precacheSound(SND_XEN_CHARGE);
   reze.server.precacheSound(SND_XEN_ARRIVE);
@@ -275,7 +284,6 @@ lifecycleApi = createBossLifecycleModule({
   DEFAULT_ARENA_RADIUS,
   SPAWN_AHEAD_DIST,
   KILL_DESTROY_DELAY_MS,
-  HP_BAR_WIDTH,
   SND_FALLBACK,
   SND_XEN_OPEN,
   SND_XEN_CHARGE,
@@ -295,6 +303,7 @@ const runtimeApi = createBossRuntimeModule({
   reze,
   cfg,
   core,
+  hud,
   admin,
   zoneEditor,
   objectives,

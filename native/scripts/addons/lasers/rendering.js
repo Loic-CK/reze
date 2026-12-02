@@ -32,15 +32,16 @@ export function createRenderingModule(ctx) {
     state.sndSpark = precacheSoundSafe(SND_SPARK, SND_ALERT);
   }
 
-  function broadcastDhud(text, color, holdTime = 2.5) {
-    for (const p of reze.players.all()) {
-      if (!p.connected || p.bot || p.hltv) continue;
-      if (!hud.isHudEnabled(p.id)) continue;
-      p.dhud(
-        { r: color.r, g: color.g, b: color.b, x: -1.0, y: 0.25, holdTime, fadeIn: 0.05, fadeOut: 0.3 },
-        text
-      );
-    }
+  function broadcastDhud(text, color, holdTime = 2.5, priority = hud.BannerPriority.SURVIVAL) {
+    hud.showBanner(0, text, {
+      priority,
+      r: color?.r ?? 255,
+      g: color?.g ?? 255,
+      b: color?.b ?? 255,
+      holdTime,
+      fadeIn: 0.05,
+      fadeOut: 0.3,
+    });
   }
 
   function announcePrompt(text, color) {

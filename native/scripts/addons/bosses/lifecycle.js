@@ -18,7 +18,6 @@ export function createBossLifecycleModule({
   DEFAULT_ARENA_RADIUS,
   SPAWN_AHEAD_DIST,
   KILL_DESTROY_DELAY_MS,
-  HP_BAR_WIDTH,
   SND_FALLBACK,
   SND_XEN_OPEN,
   SND_XEN_CHARGE,
@@ -348,6 +347,14 @@ export function createBossLifecycleModule({
     const hitPos = ent && ent.valid ? ent.origin : boss.origin;
     reze.fx.sparks(hitPos);
     reze.fx.dlight(hitPos, 14, boss.preset.color, 4, 20);
+    if (reze.worldUi && typeof reze.worldUi.recordBossDamage === "function") {
+      const dmgPos = {
+        x: hitPos.x,
+        y: hitPos.y,
+        z: hitPos.z + Math.max(24, (boss.preset?.maxs?.z ?? 80) * 0.55),
+      };
+      reze.worldUi.recordBossDamage(entId, dmgPos, finalDmg, finalDmg >= 120);
+    }
 
     if (boss.curHp <= 0) {
       boss.curHp = 0;
@@ -464,6 +471,9 @@ export function createBossLifecycleModule({
   }
 
   function destroyBossEntity(entId) {
+    if (reze.worldUi && typeof reze.worldUi.removeBossBar === "function") {
+      reze.worldUi.removeBossBar(entId);
+    }
     if (reze.entities && typeof reze.entities.destroyBoss === "function") {
       reze.entities.destroyBoss(entId);
     } else {
@@ -501,6 +511,9 @@ export function createBossLifecycleModule({
       despawnBoss(boss);
     }
     activeBosses.clear();
+    if (reze.worldUi && typeof reze.worldUi.clear === "function") {
+      reze.worldUi.clear();
+    }
   }
 
   function triggerBossAbility(bossOrEntId, abilityKey, target = null) {
@@ -537,6 +550,9 @@ export function createBossLifecycleModule({
   function tickBoss(boss, now) {
     const ent = reze.entities.byId(boss.entId);
     if (!ent || !ent.valid) {
+      if (reze.worldUi && typeof reze.worldUi.removeBossBar === "function") {
+        reze.worldUi.removeBossBar(boss.entId);
+      }
       abilities.cleanupBossAbilities(boss.entId);
       objectives.releaseBossObjectives(boss.entId);
       bossAi.cleanupBossAiState(boss.entId);
@@ -550,26 +566,10 @@ export function createBossLifecycleModule({
       fallbackSound: SND_FALLBACK,
       xenFx: boss.xenFx,
     });
-  }
-
-  function formatHpBar(cur, max, width = HP_BAR_WIDTH) {
-    const w = clamp(Math.round(width), 4, 24);
-    const ratio = max > 0 ? clamp(cur / max, 0, 1) : 0;
-    const filled = Math.round(ratio * w);
-    return "[" + "█".repeat(filled) + "░".repeat(w - filled) + "]";
-  }
-
-  function broadcastBossHpBars() {
-    if (activeBosses.size === 0) return;
-    for (const boss of activeBosses.values()) {
-      if (boss.state !== "active") continue;
-      const enraged = boss.enraged === true;
-      const color = enraged ? { r: 255, g: 55, b: 35 } : boss.preset.color;
-      const pct = Math.round((boss.curHp / boss.maxHp) * 100);
-      const line =
-        `[ ${enraged ? "ENRAGED " : ""}BOSS: ${boss.preset.name} ] ${formatHpBar(boss.curHp, boss.maxHp)} ${pct}% ` +
-        `(${fmtInt(boss.curHp)} / ${fmtInt(boss.maxHp)} HP)`;
-      broadcastDhud(line, color, 0.55, 0.12);
+    if (reze.worldUi && typeof reze.worldUi.setBossBar === "function" && boss.maxHp > 0) {
+      const ratio = clamp(boss.curHp / boss.maxHp, 0, 1);
+      const zOffset = Math.max(48, (boss.preset?.maxs?.z ?? 96) + 18);
+      reze.worldUi.setBossBar(boss.entId, ent.origin, ratio, zOffset, 0.45);
     }
   }
 
@@ -583,9 +583,6 @@ export function createBossLifecycleModule({
         for (const boss of [...activeBosses.values()]) {
           if (boss.state === "active") tickBoss(boss, now);
         }
-      }
-      if (state.tickCounter % 5 === 0) {
-        broadcastBossHpBars();
       }
     } finally {
       reze.perf.end(tok);

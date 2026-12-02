@@ -41,7 +41,6 @@ export const materiaContext = {
   prevAttackHeld: new Set(),
   grantingWeapon: new Set(),
   lastEntityUseAt: new Map(),
-  entWatchPrefs: new Map(),
   boxEntToInstance: new Map(),
   hadRadarInstances: false,
 };

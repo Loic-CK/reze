@@ -238,6 +238,17 @@ if [[ -d "$SRC_NATIVE_SCRIPTS" ]]; then
     NATIVE_SCRIPTS_SYNCED="$(find "$SRC_NATIVE_SCRIPTS" -type f ! -name '.gitkeep' | wc -l | tr -d ' ')"
 fi
 
+SPRITES_STATUS="skipped"
+if [[ -f "$ROOT_DIR/scripts/generate_hud_sprites.py" ]]; then
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "[deploy][dry-run] Would run: python3 $ROOT_DIR/scripts/generate_hud_sprites.py $CSTRIKE_DIR/sprites"
+        SPRITES_STATUS="dry-run"
+    else
+        python3 "$ROOT_DIR/scripts/generate_hud_sprites.py" "$CSTRIKE_DIR/sprites"
+        SPRITES_STATUS="generated"
+    fi
+fi
+
 echo "[deploy] Reconcile complete (dry-run=$DRY_RUN, clean=$CLEAN, amxx=$HAS_AMXX):"
 if [[ "$HAS_AMXX" -eq 1 ]]; then
     echo "  - AMXX    : $PLUGINS_REMOVED stale reze plugin(s) removed | manifest=$MANIFEST_STATUS"
@@ -248,3 +259,4 @@ else
 fi
 echo "  - Configs : $NATIVE_CONFIGS_SYNCED file(s) -> addons/reze/configs/"
 echo "  - Native  : reze_mm_i386.so ($NATIVE_SO_STATUS), $NATIVE_SCRIPTS_SYNCED script file(s) -> addons/reze/scripts/"
+echo "  - Sprites : HUD/3D Boss UI sprites ($SPRITES_STATUS -> cstrike/sprites/)"

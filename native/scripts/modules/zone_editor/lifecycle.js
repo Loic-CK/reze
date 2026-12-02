@@ -1,5 +1,6 @@
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
+import * as hud from "../hud.js";
 import { onClientCommand } from "./commands.js";
 import { onRenderTick } from "./rendering.js";
 import { exitEditor, isEditing } from "./sessions.js";
@@ -39,6 +40,8 @@ function clearAllSessions() {
 export function initZoneEditor() {
   if (zoneEditorState.initialized) return;
   zoneEditorState.initialized = true;
+
+  hud.registerZoneEditorCheck(isEditing);
 
   zoneEditorState.sprWireframe = reze.server.precacheModel(SPR_WIREFRAME);
   reze.on("map_start", () => {

@@ -71,6 +71,8 @@ void InstallPlayerPrototype(JSContext* ctx) {
     SetMethod(ctx, proto, "dhud", Player_dhud, 2);
     SetMethod(ctx, proto, "barTime2", Player_barTime2, 2);
     SetMethod(ctx, proto, "scenarioIcon", Player_scenarioIcon, 5);
+    SetMethod(ctx, proto, "statusIcon", Player_statusIcon, 5);
+    SetMethod(ctx, proto, "money", Player_money, 2);
     SetMethod(ctx, proto, "screenFade", Player_screenFade, 1);
     SetMethod(ctx, proto, "screenShake", Player_screenShake, 1);
     SetMethod(ctx, proto, "statusText", Player_statusText, 2);
@@ -117,7 +119,7 @@ constexpr const char* kRezeExports[] = {
     "on", "off", "registerCommand", "registerServerCommand",
     "setTimeout", "setInterval", "clearTimer",
     "CsTeam", "ArmorType", "GiveType", "WinStatus", "GrenadeSlot",
-    "players", "entities", "server", "cvar", "hud", "radar", "sound", "fx",
+    "players", "entities", "server", "cvar", "hud", "radar", "sound", "fx", "worldUi",
     "bsp", "hide", "semiclip", "physics",
     "lighting", "lasers", "bossMotor", "bots",
     "state", "storage", "perf", "vec"
@@ -252,6 +254,8 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, hud, "dhud", Hud_dhud, 3);
     SetMethod(ctx, hud, "barTime2", Hud_barTime2, 3);
     SetMethod(ctx, hud, "scenarioIcon", Hud_scenarioIcon, 6);
+    SetMethod(ctx, hud, "statusIcon", Hud_statusIcon, 6);
+    SetMethod(ctx, hud, "money", Hud_money, 3);
     SetMethod(ctx, hud, "screenFade", Hud_screenFade, 2);
     SetMethod(ctx, hud, "screenShake", Hud_screenShake, 2);
     SetMethod(ctx, hud, "statusText", Hud_statusText, 3);
@@ -286,6 +290,18 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, fx, "tempSprite", Fx_tempSprite, 4);
     SetMethod(ctx, fx, "sparks", Fx_sparks, 1);
     JS_SetModuleExport(ctx, m, "fx", fx);
+
+    // worldUi
+    JSValue worldUiObj = JS_NewObject(ctx);
+    SetMethod(ctx, worldUiObj, "precache", WorldUi_precache, 0);
+    SetMethod(ctx, worldUiObj, "setBossBar", WorldUi_setBossBar, 5);
+    SetMethod(ctx, worldUiObj, "removeBossBar", WorldUi_removeBossBar, 1);
+    SetMethod(ctx, worldUiObj, "recordBossDamage", WorldUi_recordBossDamage, 4);
+    SetMethod(ctx, worldUiObj, "setPlayerEnabled", WorldUi_setPlayerEnabled, 2);
+    SetMethod(ctx, worldUiObj, "isPlayerEnabled", WorldUi_isPlayerEnabled, 1);
+    SetMethod(ctx, worldUiObj, "clear", WorldUi_clear, 0);
+    SetMethod(ctx, worldUiObj, "stats", WorldUi_stats, 0);
+    JS_SetModuleExport(ctx, m, "worldUi", worldUiObj);
 
     // bsp
     JSValue bspObj = JS_NewObject(ctx);

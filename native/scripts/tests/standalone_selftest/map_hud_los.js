@@ -2,6 +2,7 @@ import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as items from "../../addons/items.js";
 import * as director from "../../modules/director.js";
+import * as hud from "../../modules/hud.js";
 import * as los from "../../modules/los.js";
 import * as mapprofile from "../../modules/mapprofile.js";
 import * as stagehud from "../../modules/stagehud.js";
@@ -378,6 +379,93 @@ export function runMapHudLosTests(runner) {
         return `picked=${got}`;
       })
     )
+  );
+
+  // ==========================================================================
+  // 8d. Centralized Hybrid HUD & 3D Boss UI (modules/hud.js + reze.worldUi)
+  // ==========================================================================
+
+  record(
+    runSync("hud presets & speedometer default off", () => {
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot");
+      const initial = hud.getPlayerHudPrefs(hb.id);
+      assert(initial.preset === "standard", `expected standard preset, got ${initial.preset}`);
+      assert(initial.speed === false, `expected speedometer OFF by default, got ${initial.speed}`);
+      assert(hud.isHudEnabled(hb.id) === true, "expected HUD enabled on standard");
+      assert(reze.worldUi.isPlayerEnabled(hb.id) === true, "expected worldUi enabled on standard");
+
+      hud.setHudPreset(hb.id, "minimal", false);
+      assert(hud.getHudPreset(hb.id) === "minimal", "failed to switch to minimal");
+      assert(hud.isHudEnabled(hb.id) === true, "minimal should keep HUD enabled");
+
+      hud.setHudPreset(hb.id, "off", false);
+      assert(hud.isHudEnabled(hb.id) === false, "off preset must disable HUD");
+      assert(reze.worldUi.isPlayerEnabled(hb.id) === false, "off preset must disable worldUi");
+
+      hud.setHudPreset(hb.id, "standard", false);
+      assert(hud.isHudEnabled(hb.id) === true, "restore standard failed");
+      assert(reze.worldUi.isPlayerEnabled(hb.id) === true, "restore worldUi failed");
+      return "standard -> minimal -> off -> standard ok";
+    })
+  );
+
+  record(
+    runSync("hud priority banner preemption & toast", () => {
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot");
+      const prevSim = reze.state.get("reze.stress.simulateHumanBots");
+      reze.state.set("reze.stress.simulateHumanBots", true);
+      try {
+        hud.setHudPreset(hb.id, "standard", false);
+        const s1 = hud.showBanner(hb.id, "SURVIVAL TELEGRAPH", {
+          priority: hud.BannerPriority.SURVIVAL,
+          holdTime: 2.0,
+        });
+        assert(s1 === 1, `expected survival banner shown=1, got ${s1}`);
+        const cLow = hud.showBanner(hb.id, "LEADER CALLOUT", {
+          priority: hud.BannerPriority.CALLOUT,
+          holdTime: 2.0,
+        });
+        assert(cLow === 0, `expected lower-priority callout preempted (0), got ${cLow}`);
+        const sHigh = hud.showBanner(hb.id, "SURVIVAL OVERRIDE", {
+          priority: hud.BannerPriority.SURVIVAL,
+          holdTime: 0.5,
+        });
+        assert(sHigh === 1, `expected equal-priority survival override=1, got ${sHigh}`);
+        const tCount = hud.showToast(hb.id, "LEVEL UP TOAST", 0.5);
+        assert(tCount === 1, `expected toast count=1, got ${tCount}`);
+        return "preemption & toast ok";
+      } finally {
+        if (prevSim === undefined) reze.state.del("reze.stress.simulateHumanBots");
+        else reze.state.set("reze.stress.simulateHumanBots", prevSim);
+      }
+    })
+  );
+
+  record(
+    runSync("worldUi native API precache, boss bar & damage pool", () => {
+      const hb = findAliveHumanBot();
+      assert(hb !== null, "no alive human bot");
+      const ok = reze.worldUi.precache();
+      const st = reze.worldUi.stats();
+      assert(ok === true && st.spritesReady === true, `worldUi sprites not ready: ${JSON.stringify(st)}`);
+      const target = reze.entities.create("info_target");
+      assert(target && target.valid, "failed to create test info_target");
+      try {
+        const setOk = reze.worldUi.setBossBar(target.id, hb.origin, 0.5, 96, 0.45);
+        assert(setOk === true, "setBossBar returned false");
+        const midStats = reze.worldUi.stats();
+        assert(midStats.activeBars >= 1, `expected activeBars>=1, got ${midStats.activeBars}`);
+        reze.worldUi.recordBossDamage(target.id, hb.origin, 420, true);
+        reze.worldUi.removeBossBar(target.id);
+        reze.worldUi.clear();
+        reze.worldUi.precache();
+        return `hp=${st.hpSpriteReady} dmg=${st.dmgSpriteReady} barOk=${setOk}`;
+      } finally {
+        if (target && target.valid) target.remove();
+      }
+    })
   );
 
 }

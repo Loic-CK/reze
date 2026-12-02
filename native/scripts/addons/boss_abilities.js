@@ -130,16 +130,17 @@ export function precacheAbilityAssets() {
   snd.fallback = resolveSound(SND_FALLBACK);
 }
 
-/** Filtered DHUD broadcast (skips disconnected/bot/HLTV and HUD-disabled). */
-function broadcastAbilityDhud(text, color, y = 0.22, holdTime = 1.0) {
-  for (const p of reze.players.all()) {
-    if (!p.connected || p.bot || p.hltv) continue;
-    if (!hud.isHudEnabled(p.id)) continue;
-    p.dhud(
-      { r: color.r, g: color.g, b: color.b, x: -1.0, y, holdTime, fadeIn: 0.05, fadeOut: 0.25 },
-      text
-    );
-  }
+/** Filtered priority survival banner broadcast. */
+function broadcastAbilityDhud(text, color, _y = 0.22, holdTime = 1.0) {
+  hud.showBanner(0, text, {
+    priority: hud.BannerPriority.SURVIVAL,
+    r: color?.r ?? 255,
+    g: color?.g ?? 255,
+    b: color?.b ?? 255,
+    holdTime,
+    fadeIn: 0.05,
+    fadeOut: 0.25,
+  });
 }
 
 function bossEntPos(boss) {

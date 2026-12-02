@@ -12,6 +12,16 @@ export function parseRgb(arr, fallback) {
   return fallback;
 }
 
+export function fmtInt(n) {
+  const s = String(Math.max(0, Math.round(Number(n) || 0)));
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 === 0) out += ",";
+    out += s[i];
+  }
+  return out;
+}
+
 export function buildSegmentedBar(segments, ratio) {
   const filled = clamp(Math.round(clamp(ratio, 0, 1) * segments), 0, segments);
   return "#".repeat(filled) + "-".repeat(segments - filled);

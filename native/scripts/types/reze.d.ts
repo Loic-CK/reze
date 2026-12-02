@@ -519,6 +519,8 @@ declare module "reze" {
     dhud(opts: DhudOptions, text: string): void;
     barTime2(durationSec: number, startPercent?: number): void;
     scenarioIcon(active: boolean, sprite: string, alpha?: number, flashRate?: number, flashDelay?: number): void;
+    statusIcon(status: number, sprite: string, r?: number, g?: number, b?: number): void;
+    money(amount: number, flash?: boolean): void;
     screenFade(opts: ScreenFadeOptions): void;
     screenShake(opts?: ScreenShakeOptions): void;
     statusText(line: number, text: string): void;
@@ -768,6 +770,8 @@ declare module "reze" {
     dhud(target: number, opts: DhudOptions, text: string): void;
     barTime2(target: number, durationSec: number, startPercent?: number): void;
     scenarioIcon(target: number, active: boolean, sprite: string, alpha?: number, flashRate?: number, flashDelay?: number): void;
+    statusIcon(target: number, status: number, sprite: string, r?: number, g?: number, b?: number): void;
+    money(target: number, amount: number, flash?: boolean): void;
     screenFade(target: number, opts: ScreenFadeOptions): void;
     screenShake(target: number, opts: ScreenShakeOptions): void;
     statusText(target: number, line: number, text: string): void;
@@ -832,6 +836,26 @@ declare module "reze" {
     dlight(origin: Vec3, radius: number, color: ColorRgb, lifeTenths: number, decayRate?: number): void;
     tempSprite(origin: Vec3, spriteIndex: number, scaleTenths?: number, brightness?: number): void;
     sparks(origin: Vec3): void;
+  };
+
+  export interface WorldUiStats {
+    activeBars: number;
+    activePopups: number;
+    hpSpriteReady: boolean;
+    dmgSpriteReady: boolean;
+    spritesReady: boolean;
+  }
+
+  /** Native 3D world-space Boss HP bar & globally-aggregated damage numbers. */
+  export const worldUi: {
+    precache(): boolean;
+    setBossBar(bossEntId: number, origin: Vec3, ratio: number, zOffset?: number, scale?: number): boolean;
+    removeBossBar(bossEntId: number): void;
+    recordBossDamage(bossEntId: number, origin: Vec3, damage: number, critical?: boolean): void;
+    setPlayerEnabled(playerId: number, enabled: boolean): void;
+    isPlayerEnabled(playerId: number): boolean;
+    clear(): void;
+    stats(): WorldUiStats;
   };
 
   // ==========================================================================

@@ -75,7 +75,7 @@ build-native-i386:
         exit 1
       fi
     - |
-      mkdir -p build/release stage/addons/reze/dlls stage/addons/reze/scripts stage/addons/reze/configs stage/configs stage/scripts/web stage/licenses
+      mkdir -p build/release stage/addons/reze/dlls stage/addons/reze/scripts stage/addons/reze/configs stage/configs stage/scripts/web stage/licenses stage/sprites
       cp build/native/reze_mm_i386.so stage/addons/reze/dlls/
       # Production bundle: copy native/scripts but EXCLUDE the self-test/stress
       # drivers and the .d.ts type definitions (selftests are gated behind the
@@ -87,6 +87,7 @@ build-native-i386:
       cp scripts/fastdl.py scripts/fastdl.sh stage/scripts/
       cp -a scripts/fastdl stage/scripts/
       cp -a scripts/web/. stage/scripts/web/
+      python3 scripts/generate_hud_sprites.py stage/sprites
       cp VERSION stage/
       # v1.0.0 release artifacts bundled into the tarball
       for f in LICENSE CHANGELOG.md; do
@@ -131,6 +132,7 @@ build-native-i386:
         - configs/**
         - scripts/build-native.sh
         - scripts/fetch-sdk.sh
+        - scripts/generate_hud_sprites.py
         - scripts/fastdl.py
         - scripts/fastdl.sh
         - scripts/fastdl/**/*

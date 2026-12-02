@@ -17,6 +17,7 @@ import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as director from "../modules/director.js";
 import * as admin from "../modules/admin.js";
+import * as hud from "../modules/hud.js";
 
 const RENDER_FX_GLOWSHELL = 19;
 const RENDER_NORMAL = 0;
@@ -171,14 +172,18 @@ function activateMarker(id, pos, type) {
   const label = MARKER_LABELS[type];
   const leaderName = reze.players.byId(id)?.name || "Leader";
 
-  // Notify all HUMANS with DHUD banner + chat (AMXX ActivateMarker, reze_addon_leader.sma:722-757)
+  // Notify all HUMANS with priority callout banner + chat
   for (const h of reze.players.all()) {
     if (h.bot || h.hltv || !core.isHuman(h.id)) continue;
-    reze.hud.dhud(
-      h.id,
-      { r: color.r, g: color.g, b: color.b, x: -1.0, y: 0.28, holdTime: 2.5, fadeIn: 0.05, fadeOut: 0.35 },
-      `[ LEADER: ${label} ]`
-    );
+    hud.showBanner(h.id, `[ LEADER: ${label} ]`, {
+      priority: hud.BannerPriority.CALLOUT,
+      r: color.r,
+      g: color.g,
+      b: color.b,
+      holdTime: 2.5,
+      fadeIn: 0.05,
+      fadeOut: 0.35,
+    });
     h.chat(`^4[LEADER ${leaderName}]^1 >> ^3${label}^1 <<`);
   }
 }

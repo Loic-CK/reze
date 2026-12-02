@@ -464,6 +464,46 @@ void UpdateBeamAnchor(int ent, const Vec3& origin, const Vec3& velocity, float s
     e->v.rendercolor = Vector(static_cast<float>(color.r), static_cast<float>(color.g), static_cast<float>(color.b));
 }
 
+int CreateWorldSprite(const char* modelPath, const Vec3& origin, float scale, int renderMode, int renderAmt, ColorRgb color, float frame) {
+    if (!g_BridgeServerActive || !modelPath || !modelPath[0]) return kInvalidEntity;
+    if (g_PrecachedModels.find(modelPath) == g_PrecachedModels.end()) return kInvalidEntity;
+    const int ent = CreateEntity("info_target");
+    if (ent <= 0) return kInvalidEntity;
+    edict_t* e = EdictOf(ent);
+    if (!e) return kInvalidEntity;
+    e->v.solid = SOLID_NOT;
+    e->v.movetype = MOVETYPE_NOCLIP;
+    e->v.takedamage = DAMAGE_NO;
+    if (g_engfuncs.pfnSetModel) g_engfuncs.pfnSetModel(e, modelPath);
+    e->v.scale = std::clamp(scale, 0.05f, 4.0f);
+    e->v.rendermode = renderMode;
+    e->v.renderfx = kRenderFxNone;
+    e->v.renderamt = static_cast<float>(std::clamp(renderAmt, 0, 255));
+    e->v.rendercolor = Vector(static_cast<float>(color.r), static_cast<float>(color.g), static_cast<float>(color.b));
+    e->v.frame = frame;
+    e->v.framerate = 0.0f;
+    e->v.effects = 0;
+    SetEntityBounds(ent, Vec3{-8.0f, -8.0f, -8.0f}, Vec3{8.0f, 8.0f, 8.0f});
+    SetEntityOrigin(ent, origin);
+    return ent;
+}
+
+void UpdateWorldSprite(int ent, const Vec3& origin, float frame, float scale, int renderAmt, ColorRgb color, bool visible) {
+    if (!g_BridgeServerActive) return;
+    edict_t* e = EdictOf(ent);
+    if (!e) return;
+    SetEntityOrigin(ent, origin);
+    e->v.frame = frame;
+    e->v.scale = std::clamp(scale, 0.05f, 4.0f);
+    e->v.renderamt = static_cast<float>(std::clamp(renderAmt, 0, 255));
+    e->v.rendercolor = Vector(static_cast<float>(color.r), static_cast<float>(color.g), static_cast<float>(color.b));
+    if (visible) {
+        e->v.effects &= ~EF_NODRAW;
+    } else {
+        e->v.effects |= EF_NODRAW;
+    }
+}
+
 std::vector<int> FindEntitiesByClass(const char* classname) {
     std::vector<int> result;
     if (!classname || !classname[0] || !g_engfuncs.pfnFindEntityByString) return result;

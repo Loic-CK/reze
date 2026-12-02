@@ -215,28 +215,3 @@ export function precacheSoundSafe(path, fallback = "") {
   reze.server.precacheSound(chosen);
   return chosen;
 }
-
-/**
- * Broadcast a DHUD message to all connected non-bot, non-HLTV players matching `filterFn`.
- */
-export function broadcastDhud(text, color, y = 0.22, holdTime = 1.15, filterFn = null, fadeIn = 0.05, fadeOut = 0.3) {
-  const spec = {
-    x: -1.0,
-    y,
-    r: color?.r ?? 255,
-    g: color?.g ?? 255,
-    b: color?.b ?? 255,
-    holdTime,
-    fadeIn,
-    fadeOut,
-  };
-  for (const p of reze.players.all()) {
-    if (!p.connected || p.bot || p.hltv) continue;
-    if (filterFn && !filterFn(p)) continue;
-    try {
-      p.dhud(spec, text);
-    } catch (_err) {
-      // ignore transient disconnect
-    }
-  }
-}

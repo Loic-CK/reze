@@ -327,6 +327,23 @@ JSValue Player_scenarioIcon(JSContext* ctx, JSValueConst tv, int argc, JSValueCo
     return JS_UNDEFINED;
 }
 
+JSValue Player_statusIcon(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int status = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const std::string spr = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
+    const int r = argc >= 3 ? ToInt32(ctx, argv[2], 255) : 255;
+    const int g = argc >= 4 ? ToInt32(ctx, argv[3], 255) : 255;
+    const int b = argc >= 5 ? ToInt32(ctx, argv[4], 255) : 255;
+    engine::SendStatusIcon(GetPlayerId(tv), status, spr.c_str(), r, g, b);
+    return JS_UNDEFINED;
+}
+
+JSValue Player_money(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    const int amount = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const bool flash = argc >= 2 ? ToBool(ctx, argv[1], false) : false;
+    engine::SendMoney(GetPlayerId(tv), amount, flash);
+    return JS_UNDEFINED;
+}
+
 JSValue Player_screenFade(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
     const ScreenFadeParams p = argc >= 1 ? ReadScreenFadeParams(ctx, argv[0]) : ScreenFadeParams{};
     engine::SendScreenFade(GetPlayerId(tv), p);

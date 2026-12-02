@@ -1,17 +1,16 @@
 /**
- * ReZE Native — HUD, DHUD Banners & 10Hz Bhop Speedometer (`modules/hud.js`)
+ * ReZE Native — Centralized Hybrid HUD, Priority Banners & Native Widgets (`modules/hud.js`)
  *
- * Native implementation:
- *  - Persistent Status HUD (Full / Compact / Free Spectator) on GoldSrc channel 1:
- *    Role badge & Class, HP/AP, Ammo Points, Level & XP progress bar, Humans vs Zombies,
- *    Round State / Warmup restart timer / Mode name, Stage, and Team Leader badge.
- *  - Defend Timer progress bar (channel 2) & Boss HP progress bar (channel 3).
- *  - Toggleable 10Hz Bhop Speedometer (channel 4) with 4 velocity color tiers
- *    (<260 white, 260-339 cyan, 340-419 bright green, >=420 gold) for alive & spectators.
- *  - Event-driven DHUD banners: Warmup countdown & completion, Countdown freeze hold
- *    ("GET READY — MOVE IN Xs" -> "GO! RUN!"), Mode start, First-Zombie & Infection,
- *    Defend start/end, Boss spawn/defeat, Escape, Round End, and gold Level Up.
- *  - Interactive HUD Preferences menu (`/hudmenu`, `reze_hudmenu`, and M Main Menu).
+ * Strict 4-channel HUD ownership:
+ *  - Ch. 1 (`x=0.02, y=0.86`): Compact Player Status strip (Role/Class, Zombie HP >255, Lv/XP%, H vs Z)
+ *  - Ch. 2 (`x=-1.0, y=0.03`): Unified Top Objective Bar (Stage + Defend + Boss summary)
+ *  - Ch. 3 (`x=0.015, y=0.28`): EntWatch Materia panel (yields cleanly to Zone Editor while editing)
+ *  - Ch. 4 (`x=-1.0, y=0.78`): Opt-in 10 Hz Bhop Speedometer (OFF by default)
+ *
+ * Plus:
+ *  - Single Priority DHUD Banner Slot (`y=0.20`, Survival > Objective > Round > Callout)
+ *  - Native `Money` (Ammo Points synced to `$`), `StatusIcon` badges, `BarTime2` arbiter, `StatusText` toasts
+ *  - 3 Presets (`standard`, `minimal`, `off`) & interactive `/hudmenu`
  */
 
 import * as reze from "reze";
@@ -21,26 +20,42 @@ import * as classes from "./classes.js";
 import * as director from "./director.js";
 import * as econ from "./economy.js";
 import * as shop from "./shop.js";
-import { isEntWatchEnabledFor, setEntWatchEnabledFor } from "../addons/materia.js";
 import { isAutoRebuyEnabled, toggleAutoRebuy } from "../addons/weapons.js";
 import { clamp, parseRgb, stripQuotes } from "./hud/format.js";
 import {
+  HudPreset,
+  createDefaultPrefs,
+  createSlotPrefsTable,
+  normalizePreset,
+  recomputeSpeedCount,
   restorePreferencesFromState,
   savePreferencesToState,
-  setSpeedometerPreference,
+  syncWorldUiForSlot,
 } from "./hud/preferences.js";
-import { renderAllHuds, renderSpeedometers } from "./hud/renderers.js";
+import {
+  BannerPriority,
+  clearNativeWidgetsForPlayer,
+  clearPersonalBarTime as clearPersonalBarTimeImpl,
+  resetPlayerWidgets,
+  setPersonalBarTime as setPersonalBarTimeImpl,
+  showBanner as showBannerImpl,
+  showToast as showToastImpl,
+} from "./hud/banners.js";
+import {
+  clearChannelForPlayer,
+  renderAllHuds,
+  renderSpeedometers,
+} from "./hud/renderers.js";
 import { createHudEventHandlers } from "./hud/events.js";
 
+export { BannerPriority, HudPreset };
+
 const MAX_SLOTS = 32;
-const HUD_BAR_SEGMENTS = 14;
-const HUD_XP_BAR_SEGMENTS = 10;
 const HUD_THROTTLE_INFECT = 1.5;
 
-// Dedicated GoldSrc HUD channels (1..4) — zero channel collisions!
 const CH_STATUS = 1;
-const CH_DEFEND = 2;
-const CH_BOSS = 3;
+const CH_OBJECTIVE = 2;
+const CH_ENTWATCH = 3;
 const CH_SPEED = 4;
 
 let initialized = false;
@@ -56,28 +71,16 @@ let colorHuman = [90, 200, 255];
 let colorZombie = [255, 90, 70];
 let currencyName = "Ammo Points";
 
-// Per-player preferences (1-based slots 1..32, preserved across hot-reload)
-const playerHudOn = new Array(MAX_SLOTS + 1).fill(true);
-const playerSpeedometer = new Array(MAX_SLOTS + 1).fill(true);
-const playerHudCompact = new Array(MAX_SLOTS + 1).fill(false);
-
-// Dynamic round state for smooth bars & throttled banners
+const slotPrefs = createSlotPrefsTable(MAX_SLOTS);
 let tick10HzCounter = 0;
 
-// Cached HUD recipient list — rebuilt only on connect/disconnect, init, or a
-// sim-flag change, so the steady-state 10Hz tick avoids a players.all().filter()
-// allocation every tick.
 let hudRecipients = [];
 let hudRecipientsDirty = true;
 let hudRecipientsSim = false;
 
-// Delta-throttled speedometer state: last speed sent per slot & how many
-// consecutive ticks that speed has been re-skipped. speedometerEnabledCount
-// tracks how many slots have the speedometer pref ON (upper bound incl. empty
-// slots) so renderSpeedometers can early-out in O(1) when nobody wants it.
 const lastSpeedSent = new Int16Array(MAX_SLOTS + 1).fill(-1);
 const speedFreshTicks = new Uint8Array(MAX_SLOTS + 1);
-let speedometerEnabledCount = MAX_SLOTS; // playerSpeedometer[] defaults to all-ON
+let speedometerEnabledCount = 0;
 
 const hudRuntime = {
   reze,
@@ -87,18 +90,25 @@ const hudRuntime = {
   director,
   econ,
   maxSlots: MAX_SLOTS,
-  hudBarSegments: HUD_BAR_SEGMENTS,
-  hudXpBarSegments: HUD_XP_BAR_SEGMENTS,
   infectThrottle: HUD_THROTTLE_INFECT,
   statusChannel: CH_STATUS,
-  defendChannel: CH_DEFEND,
-  bossChannel: CH_BOSS,
+  objectiveChannel: CH_OBJECTIVE,
+  entwatchChannel: CH_ENTWATCH,
   speedChannel: CH_SPEED,
-  playerHudOn,
-  playerSpeedometer,
-  playerHudCompact,
+  slotPrefs,
   lastSpeedSent,
   speedFreshTicks,
+  activeBanner: Array.from({ length: MAX_SLOTS + 1 }, () => ({ priority: 0, expiresAt: 0 })),
+  toastTimers: new Int32Array(MAX_SLOTS + 1),
+  personalBarUntil: new Float64Array(MAX_SLOTS + 1),
+  lastDefendBarSent: new Array(MAX_SLOTS + 1).fill(false),
+  lastMoneySent: new Int32Array(MAX_SLOTS + 1).fill(-1),
+  sentStatusIcons: Array.from({ length: MAX_SLOTS + 1 }, () => new Map()),
+  hadTopObjective: new Array(MAX_SLOTS + 1).fill(false),
+  hadEntWatch: new Array(MAX_SLOTS + 1).fill(false),
+  bossSummaryProviders: [],
+  statusEffectProviders: [],
+  zoneEditorChecks: [],
   get speedometerEnabledCount() {
     return speedometerEnabledCount;
   },
@@ -136,12 +146,6 @@ const hudRuntime = {
   cachedHudCycle: null,
 };
 
-// ============================================================================
-// Helpers
-// ============================================================================
-
-// Stress-driver flag: when true, connected bots are treated as HUD recipients
-// (default-ON) so the full HUD formatting path is exercised for them too.
 const simHumanBots = () => reze.state.get("reze.stress.simulateHumanBots") === true;
 
 function loadHudConfig() {
@@ -150,7 +154,6 @@ function loadHudConfig() {
   showDhud = Boolean(cfg.get("hud.show_dhud", true));
   showDefendBar = Boolean(cfg.get("hud.show_defend_bar", true));
   showBossBar = Boolean(cfg.get("hud.show_boss_bar", true));
-  // Canonical key only: round.freeze_until_seconds (core.* shadow removed at the v1.0.0 freeze)
   const rawFreezeUntil = Number(cfg.get("round.freeze_until_seconds", 10));
   freezeUntilSeconds = Number.isFinite(rawFreezeUntil) ? Math.max(0, Math.round(rawFreezeUntil)) : 10;
   colorHuman = parseRgb(cfg.get("hud.color_human", null), [90, 200, 255]);
@@ -158,106 +161,224 @@ function loadHudConfig() {
 
   const cur = econ.getCurrencyName();
   currencyName = cur && String(cur).trim() ? String(cur) : "Ammo Points";
-
-  // Config (incl. currency name / colors) changed — drop the stale snapshot.
   hudRuntime.cachedHudCycle = null;
 }
 
 function savePrefsToState() {
-  savePreferencesToState(reze, MAX_SLOTS, playerHudOn, playerSpeedometer, playerHudCompact);
+  savePreferencesToState(reze, MAX_SLOTS, slotPrefs);
 }
 
 function restorePrefsFromState() {
-  speedometerEnabledCount = restorePreferencesFromState(
-    reze,
-    MAX_SLOTS,
-    playerHudOn,
-    playerSpeedometer,
-    playerHudCompact
-  );
+  speedometerEnabledCount = restorePreferencesFromState(reze, MAX_SLOTS, slotPrefs);
 }
 
-// Sets the speedometer pref for a slot, keeping speedometerEnabledCount in sync
-// and resetting the delta-throttle state so the new value is always sent fresh.
-function setSpeedometerPref(id, on) {
-  speedometerEnabledCount = setSpeedometerPreference(
-    id,
-    on,
-    MAX_SLOTS,
-    playerSpeedometer,
-    speedometerEnabledCount,
-    lastSpeedSent,
-    speedFreshTicks
-  );
+function updateSpeedCountAndReset(id) {
+  speedometerEnabledCount = recomputeSpeedCount(MAX_SLOTS, slotPrefs);
+  lastSpeedSent[id] = -1;
+  speedFreshTicks[id] = 0;
 }
 
-function clearHudChannel(player, channel) {
-  if (!player || !player.connected || player.bot || player.hltv) return;
-  player.hud(
-    { r: 0, g: 0, b: 0, x: 0, y: 0, holdTime: 0.01, fadeIn: 0, fadeOut: 0, channel },
-    " "
-  );
+function isZoneEditorActiveFor(id) {
+  for (const fn of hudRuntime.zoneEditorChecks) {
+    try {
+      if (fn(id)) return true;
+    } catch (_err) {
+      // ignore
+    }
+  }
+  return false;
 }
-
-// Rendering is implemented in injected, cycle-free helpers in hud/renderers.js.
 
 // ============================================================================
-// Player Toggles & HUD Preferences Menu
+// Public Coordinator API (Used by modules & addons)
 // ============================================================================
 
-// Per-player /hud gate shared with stagehud.js: global hud.enabled AND the
-// player's own toggle for a valid slot.
+export function registerBossSummaryProvider(fn) {
+  if (typeof fn === "function" && !hudRuntime.bossSummaryProviders.includes(fn)) {
+    hudRuntime.bossSummaryProviders.push(fn);
+  }
+}
+
+export function registerStatusEffectProvider(fn) {
+  if (typeof fn === "function" && !hudRuntime.statusEffectProviders.includes(fn)) {
+    hudRuntime.statusEffectProviders.push(fn);
+  }
+}
+
+export function registerZoneEditorCheck(fn) {
+  if (typeof fn === "function" && !hudRuntime.zoneEditorChecks.includes(fn)) {
+    hudRuntime.zoneEditorChecks.push(fn);
+  }
+}
+
+export function showBanner(target, text, opts = {}) {
+  return showBannerImpl(hudRuntime, target, text, opts);
+}
+
+export function showToast(target, text, durationSec = 2.5) {
+  return showToastImpl(hudRuntime, target, text, durationSec);
+}
+
+export function setPersonalBarTime(playerId, durationSec, startPercent = 100) {
+  setPersonalBarTimeImpl(hudRuntime, playerId, durationSec, startPercent);
+}
+
+export function clearPersonalBarTime(playerId) {
+  clearPersonalBarTimeImpl(hudRuntime, playerId);
+}
+
+export function renderEntWatch(playerId, text) {
+  const p = reze.players.byId(playerId);
+  if (!p || !p.connected || p.bot || p.hltv) return false;
+  const pref = slotPrefs[playerId];
+  const allow =
+    hudEnabled &&
+    pref &&
+    pref.preset === HudPreset.STANDARD &&
+    pref.entwatch &&
+    !isZoneEditorActiveFor(playerId);
+  if (!allow) {
+    clearEntWatch(playerId);
+    return false;
+  }
+  p.hud(
+    {
+      r: 165,
+      g: 235,
+      b: 255,
+      x: 0.015,
+      y: 0.28,
+      holdTime: 1.15,
+      fadeIn: 0,
+      fadeOut: 0.05,
+      channel: CH_ENTWATCH,
+    },
+    text
+  );
+  hudRuntime.hadEntWatch[playerId] = true;
+  return true;
+}
+
+export function clearEntWatch(playerId) {
+  if (!hudRuntime.hadEntWatch[playerId]) return;
+  hudRuntime.hadEntWatch[playerId] = false;
+  const p = reze.players.byId(playerId);
+  if (p && p.connected && !p.bot && !p.hltv && !isZoneEditorActiveFor(playerId)) {
+    clearChannelForPlayer(p, CH_ENTWATCH);
+  }
+}
+
+// ============================================================================
+// Player Toggles, Presets & HUD Preferences Menu
+// ============================================================================
+
 export function isHudEnabled(id) {
-  return Boolean(hudEnabled && id >= 1 && id <= MAX_SLOTS && playerHudOn[id]);
+  return Boolean(hudEnabled && id >= 1 && id <= MAX_SLOTS && slotPrefs[id]?.preset !== HudPreset.OFF);
+}
+
+export function getHudPreset(id) {
+  if (id < 1 || id > MAX_SLOTS) return HudPreset.STANDARD;
+  return slotPrefs[id]?.preset || HudPreset.STANDARD;
+}
+
+export function getPlayerHudPrefs(id) {
+  if (id < 1 || id > MAX_SLOTS) return createDefaultPrefs();
+  return { ...slotPrefs[id] };
+}
+
+export function setHudPreset(id, preset, notify = false) {
+  if (id < 1 || id > MAX_SLOTS) return HudPreset.STANDARD;
+  const pref = slotPrefs[id];
+  const next = normalizePreset(preset);
+  if (next !== HudPreset.OFF) {
+    pref.lastActivePreset = next;
+  }
+  pref.preset = next;
+  updateSpeedCountAndReset(id);
+  syncWorldUiForSlot(reze, id, pref);
+
+  const p = reze.players.byId(id);
+  if (p && p.connected) {
+    if (next === HudPreset.OFF) {
+      clearChannelForPlayer(p, CH_STATUS);
+      clearChannelForPlayer(p, CH_OBJECTIVE);
+      clearChannelForPlayer(p, CH_ENTWATCH);
+      clearChannelForPlayer(p, CH_SPEED);
+      clearNativeWidgetsForPlayer(hudRuntime, p);
+    } else if (next === HudPreset.MINIMAL) {
+      clearChannelForPlayer(p, CH_ENTWATCH);
+      clearNativeWidgetsForPlayer(hudRuntime, p);
+    }
+    if (notify) {
+      p.chat(`^4[ReZE]^1 HUD preset set to ^3${next.toUpperCase()}^1. Type ^4/hudmenu^1 to customize.`);
+    }
+  }
+  savePrefsToState();
+  return next;
 }
 
 export function toggleHud(id) {
   const p = reze.players.byId(id);
-  if (!p || !p.connected) return false;
-
-  playerHudOn[id] = !playerHudOn[id];
-  if (!playerHudOn[id]) {
-    clearHudChannel(p, CH_STATUS);
-    clearHudChannel(p, CH_DEFEND);
-    clearHudChannel(p, CH_BOSS);
-    clearHudChannel(p, CH_SPEED);
-  }
-  savePrefsToState();
-
-  p.chat(
-    `^4[ReZE]^1 HUD is now ^3${playerHudOn[id] ? "ON" : "OFF"}^1. Type ^4/hudmode^1 to switch Full/Compact.`
-  );
-  return playerHudOn[id];
+  if (!p || !p.connected || id < 1 || id > MAX_SLOTS) return false;
+  const pref = slotPrefs[id];
+  const target =
+    pref.preset === HudPreset.OFF
+      ? pref.lastActivePreset || HudPreset.STANDARD
+      : HudPreset.OFF;
+  setHudPreset(id, target, true);
+  return target !== HudPreset.OFF;
 }
 
 export function toggleHudMode(id) {
   const p = reze.players.byId(id);
-  if (!p || !p.connected) return false;
-
-  playerHudCompact[id] = !playerHudCompact[id];
-  if (!playerHudOn[id]) {
-    playerHudOn[id] = true;
-  }
-  savePrefsToState();
-
-  p.chat(`^4[ReZE]^1 HUD style set to ^3${playerHudCompact[id] ? "Compact" : "Full"}^1.`);
-  return playerHudCompact[id];
+  if (!p || !p.connected || id < 1 || id > MAX_SLOTS) return false;
+  const pref = slotPrefs[id];
+  const target = pref.preset === HudPreset.MINIMAL ? HudPreset.STANDARD : HudPreset.MINIMAL;
+  setHudPreset(id, target, true);
+  return target === HudPreset.MINIMAL;
 }
 
 export function toggleSpeedometer(id) {
   const p = reze.players.byId(id);
-  if (!p || !p.connected) return false;
-
-  setSpeedometerPref(id, !playerSpeedometer[id]);
-  if (!playerSpeedometer[id]) {
-    clearHudChannel(p, CH_SPEED);
+  if (!p || !p.connected || id < 1 || id > MAX_SLOTS) return false;
+  const pref = slotPrefs[id];
+  pref.speed = !pref.speed;
+  if (!pref.speed) {
+    clearChannelForPlayer(p, CH_SPEED);
   }
+  updateSpeedCountAndReset(id);
   savePrefsToState();
+  p.chat(`^4[ReZE]^1 Bhop Speedometer is now ^3${pref.speed ? "ON" : "OFF"}^1.`);
+  return pref.speed;
+}
 
-  p.chat(
-    `^4[ReZE]^1 Bhop Speedometer is now ^3${playerSpeedometer[id] ? "ON" : "OFF"}^1.`
-  );
-  return playerSpeedometer[id];
+export function isEntWatchEnabledFor(id) {
+  if (id < 1 || id > MAX_SLOTS) return true;
+  return Boolean(slotPrefs[id]?.entwatch);
+}
+
+export function setEntWatchEnabledFor(id, enabled) {
+  if (id < 1 || id > MAX_SLOTS) return false;
+  slotPrefs[id].entwatch = Boolean(enabled);
+  if (!slotPrefs[id].entwatch) clearEntWatch(id);
+  savePrefsToState();
+  return slotPrefs[id].entwatch;
+}
+
+export function toggleBanners(id) {
+  if (id < 1 || id > MAX_SLOTS) return false;
+  slotPrefs[id].banners = !slotPrefs[id].banners;
+  savePrefsToState();
+  return slotPrefs[id].banners;
+}
+
+export function toggleBoss3d(id) {
+  if (id < 1 || id > MAX_SLOTS) return false;
+  const pref = slotPrefs[id];
+  pref.boss3d = !pref.boss3d;
+  syncWorldUiForSlot(reze, id, pref);
+  savePrefsToState();
+  return pref.boss3d;
 }
 
 function hideModeLabel(id) {
@@ -267,65 +388,51 @@ function hideModeLabel(id) {
   return `\\yNearby (${Math.round(hm.radius || 0)}u)`;
 }
 
-// Unified Preferences & Visuals — 7 items, always 1 single page.
+function presetMenuLabel(preset) {
+  if (preset === HudPreset.OFF) return "\\rOff";
+  if (preset === HudPreset.MINIMAL) return "\\yMinimal";
+  return "\\yStandard";
+}
+
+function cyclePreset(id) {
+  const cur = getHudPreset(id);
+  if (cur === HudPreset.STANDARD) return setHudPreset(id, HudPreset.MINIMAL, false);
+  if (cur === HudPreset.MINIMAL) return setHudPreset(id, HudPreset.OFF, false);
+  return setHudPreset(id, HudPreset.STANDARD, false);
+}
+
+// Unified Preferences & Visuals — 8 items, fits cleanly across 2 menu pages.
 export function openHudMenu(id) {
   const p = reze.players.byId(id);
   if (!p || !p.connected || p.bot) return false;
+  const pref = slotPrefs[id];
 
   const items = [
-    {
-      id: "toggle",
-      label: `Status HUD: ${playerHudOn[id] ? "\\yEnabled" : "\\rDisabled"}`,
-      enabled: true,
-    },
-    {
-      id: "style",
-      label: `Layout Mode: \\y${playerHudCompact[id] ? "Compact" : "Full"}`,
-      enabled: true,
-    },
-    {
-      id: "speed",
-      label: `Bhop Speedometer: ${playerSpeedometer[id] ? "\\yEnabled" : "\\rDisabled"}`,
-      enabled: true,
-    },
-    {
-      id: "hide",
-      label: `Hide Teammates: ${hideModeLabel(id)}`,
-      enabled: true,
-    },
-    {
-      id: "entwatch",
-      label: `EntWatch HUD: ${isEntWatchEnabledFor(id) ? "\\yEnabled" : "\\rDisabled"}`,
-      enabled: true,
-    },
-    {
-      id: "autorebuy",
-      label: `Weapon Auto-Rebuy: ${isAutoRebuyEnabled(id) ? "\\yEnabled" : "\\rDisabled"}`,
-      enabled: true,
-    },
+    { id: "preset", label: `HUD Preset: ${presetMenuLabel(pref.preset)}`, enabled: true },
+    { id: "speed", label: `Bhop Speedometer: ${pref.speed ? "\\yEnabled" : "\\rDisabled"}`, enabled: true },
+    { id: "entwatch", label: `EntWatch HUD: ${pref.entwatch ? "\\yEnabled" : "\\rDisabled"}`, enabled: true },
+    { id: "banners", label: `Event Banners: ${pref.banners ? "\\yEnabled" : "\\rDisabled"}`, enabled: true },
+    { id: "boss3d", label: `3D Boss UI: ${pref.boss3d ? "\\yEnabled" : "\\rDisabled"}`, enabled: true },
+    { id: "hide", label: `Hide Teammates: ${hideModeLabel(id)}`, enabled: true },
+    { id: "autorebuy", label: `Weapon Auto-Rebuy: ${isAutoRebuyEnabled(id) ? "\\yEnabled" : "\\rDisabled"}`, enabled: true },
     { id: "back", label: "\\w<- Back to Main Menu", enabled: true },
   ];
 
   p.showMenu(
-    {
-      title: "ReZE Preferences & Visuals",
-      items,
-      timeoutSec: 30,
-      exitOption: true,
-    },
+    { title: "ReZE Preferences & Visuals", items, timeoutSec: 30, exitOption: true },
     (_idx, actionId) => {
       if (!actionId) return;
       if (actionId === "back") {
         core.emit("open_main_menu", { playerId: id });
         return;
       }
-      if (actionId === "toggle") toggleHud(id);
-      else if (actionId === "style") toggleHudMode(id);
+      if (actionId === "preset") cyclePreset(id);
       else if (actionId === "speed") toggleSpeedometer(id);
-      else if (actionId === "hide") core.emit("toggle_hide_mode", { playerId: id });
       else if (actionId === "entwatch") setEntWatchEnabledFor(id, !isEntWatchEnabledFor(id));
+      else if (actionId === "banners") toggleBanners(id);
+      else if (actionId === "boss3d") toggleBoss3d(id);
+      else if (actionId === "hide") core.emit("toggle_hide_mode", { playerId: id });
       else if (actionId === "autorebuy") toggleAutoRebuy(id);
-      // Re-open so the refreshed state is visible immediately
       openHudMenu(id);
     }
   );
@@ -351,92 +458,57 @@ export function initHud() {
     loadHudConfig();
   });
 
-  // Wire into Unified M Main Menu (`modules/shop.js`)
   shop.registerMainMenuAction("hud", openHudMenu);
   core.on("open_hud_menu", (ev) => {
     if (ev && ev.playerId) openHudMenu(ev.playerId);
   });
 
-  // Player lifecycle
   reze.on("player_putinserver", (p) => {
-    playerHudOn[p.id] = true;
-    setSpeedometerPref(p.id, true);
-    playerHudCompact[p.id] = false;
+    slotPrefs[p.id] = createDefaultPrefs();
+    resetPlayerWidgets(hudRuntime, p.id);
+    updateSpeedCountAndReset(p.id);
+    syncWorldUiForSlot(reze, p.id, slotPrefs[p.id]);
     hudRecipientsDirty = true;
   });
 
   reze.on("player_disconnect", (ev) => {
     const id = ev.playerId;
     if (id >= 1 && id <= MAX_SLOTS) {
-      playerHudOn[id] = false;
-      setSpeedometerPref(id, false);
-      playerHudCompact[id] = false;
+      slotPrefs[id] = createDefaultPrefs();
+      resetPlayerWidgets(hudRuntime, id);
+      updateSpeedCountAndReset(id);
     }
     hudRecipientsDirty = true;
   });
 
-  // Chat & console client commands
   reze.on("client_command", (ev) => {
     const p = ev.player;
     if (!p || !p.connected || p.bot) return;
 
     const cmd = (ev.command || "").toLowerCase();
-    if (cmd === "reze_hud") {
-      toggleHud(p.id);
-      ev.cancel();
-      return;
-    }
-    if (cmd === "reze_hudmode") {
-      toggleHudMode(p.id);
-      ev.cancel();
-      return;
-    }
-    if (cmd === "reze_speed") {
-      toggleSpeedometer(p.id);
-      ev.cancel();
-      return;
-    }
-    if (cmd === "reze_hudmenu") {
-      openHudMenu(p.id);
-      ev.cancel();
-      return;
-    }
-
-    if (cmd === "reze_prefs") {
-      openHudMenu(p.id);
-      ev.cancel();
-      return;
-    }
+    if (cmd === "reze_hud") { toggleHud(p.id); ev.cancel(); return; }
+    if (cmd === "reze_hudmode") { toggleHudMode(p.id); ev.cancel(); return; }
+    if (cmd === "reze_speed") { toggleSpeedometer(p.id); ev.cancel(); return; }
+    if (cmd === "reze_hudmenu" || cmd === "reze_prefs") { openHudMenu(p.id); ev.cancel(); return; }
 
     if (cmd === "say" || cmd === "say_team") {
       const msg = stripQuotes(ev.args).toLowerCase();
       if (msg === "/hud" || msg === "!hud") {
-        toggleHud(p.id);
-        ev.cancel();
+        toggleHud(p.id); ev.cancel();
       } else if (msg === "/hudmode" || msg === "!hudmode") {
-        toggleHudMode(p.id);
-        ev.cancel();
-      } else if (
-        msg === "/speed" ||
-        msg === "!speed" ||
-        msg === "/speedometer" ||
-        msg === "!speedometer"
-      ) {
-        toggleSpeedometer(p.id);
-        ev.cancel();
-      } else if (msg === "/hudmenu" || msg === "!hudmenu") {
-        openHudMenu(p.id);
-        ev.cancel();
-      } else if (msg === "/prefs" || msg === "!prefs") {
-        openHudMenu(p.id);
-        ev.cancel();
+        toggleHudMode(p.id); ev.cancel();
+      } else if (msg === "/speed" || msg === "!speed" || msg === "/speedometer" || msg === "!speedometer") {
+        toggleSpeedometer(p.id); ev.cancel();
+      } else if (msg === "/hudmenu" || msg === "!hudmenu" || msg === "/prefs" || msg === "!prefs") {
+        openHudMenu(p.id); ev.cancel();
       }
     }
   });
 
-  // Event-driven DHUD banners
   const eventHandlers = createHudEventHandlers(hudRuntime);
   core.on("econ_level_up", eventHandlers.onEconomyLevelUp);
+  core.on("credits_changed", eventHandlers.onCreditsChanged);
+  reze.on("player_spawn", eventHandlers.onPlayerSpawn);
   core.on("state_changed", eventHandlers.onStateChanged);
 
   reze.on("map_start", () => {
@@ -445,6 +517,12 @@ export function initHud() {
 
   reze.on("before_reload", () => {
     hudRuntime.cachedHudCycle = null;
+    for (let i = 1; i <= MAX_SLOTS; i++) {
+      if (hudRuntime.toastTimers[i]) {
+        reze.clearTimer(hudRuntime.toastTimers[i]);
+        hudRuntime.toastTimers[i] = 0;
+      }
+    }
   });
 
   core.on("round_start", eventHandlers.onRoundStart);
@@ -458,15 +536,12 @@ export function initHud() {
   core.on("escape_triggered", eventHandlers.onEscapeTriggered);
   core.on("round_end", eventHandlers.onRoundEnd);
 
-  // Master 10Hz HUD tick (drives 10Hz speedometer + strided 2Hz/1Hz main HUD)
   reze.on("tick_10hz", () => {
     const tok = reze.perf.begin("hud.tick_10hz");
     try {
       if (!hudEnabled) return;
 
       const sim = simHumanBots();
-      // Rebuild the cached recipient list only on connect/disconnect, init, or
-      // a sim-flag change — steady-state ticks reuse the array as-is.
       if (hudRecipientsDirty || sim !== hudRecipientsSim) {
         hudRecipients = reze.players.all().filter((p) => p.connected && !p.hltv && (!p.bot || sim));
         hudRecipientsDirty = false;
@@ -477,8 +552,6 @@ export function initHud() {
 
       renderSpeedometers(hudRuntime, humans, sim);
 
-      // Stagger the main HUD render across 10Hz sub-ticks: advance the
-      // sub-tick counter EVERY tick and let renderAllHuds pick its slice.
       const stride = refreshHz >= 2 ? 5 : 10;
       const subTick = tick10HzCounter;
       tick10HzCounter = (tick10HzCounter + 1) % stride;

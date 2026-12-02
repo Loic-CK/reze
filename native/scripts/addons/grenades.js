@@ -15,6 +15,7 @@ import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as classes from "../modules/classes.js";
 import * as combat from "../modules/combat.js";
+import * as hud from "../modules/hud.js";
 import * as shop from "../modules/shop.js";
 
 const MOD_NAPALM = "napalm_burn";
@@ -123,6 +124,10 @@ function precacheAssets() {
 
 export function isFrozen(id) {
   return Boolean(id >= 1 && id <= 32 && playerFrozen[id]);
+}
+
+export function isBurning(id) {
+  return Boolean(id >= 1 && id <= 32 && burnTicksLeft[id] > 0);
 }
 
 function clearPlayerStatus(id, resetVisual) {
@@ -489,6 +494,11 @@ export function initGrenades() {
   precacheAssets();
   loadGrenadeConfig();
   registerGrenadesAndShop();
+
+  hud.registerStatusEffectProvider((id) => ({
+    burning: isBurning(id),
+    frozen: isFrozen(id),
+  }));
 
   cfg.onReload(loadGrenadeConfig);
   reze.on("map_start", () => {

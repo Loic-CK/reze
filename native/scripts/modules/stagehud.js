@@ -1,25 +1,10 @@
 /**
  * ReZE Native — Stage-Flow HUD (`modules/stagehud.js`)
  *
- * The "flow" layer on top of `modules/hud.js`'s per-player inline text: a
- * broadcast stage line (current stage + next stage), a defend countdown
- * progress bar, and a one-shot center banner on stage transitions. All output
- * goes through broadcast `reze.hud.dhud` (target 0 = all players) at 1 Hz plus
- * core-event-driven banners.
- *
- * Stage flow is OPT-IN per map: the stage line / banner / NEXT hint only appear
- * when the server owner defines stages in the map JSON
- * (`director.triggers.rules[].stage` / `stage_name`). The zero-config BSP map
- * profile never assigns stages (its rules carry stage=0), so on maps without
- * hand-written stages no stage UI is shown — only the defend bar remains.
- *
- * Config (all under `stage_hud.*` in core.json, defaults):
- *   enabled=true, show_banner=true, show_stage_line=true, show_next=true,
- *   show_defend_bar=true, bar_width=16, y_stage_line=0.10, y_defend_bar=0.16,
- *   y_banner=0.30, banner_hold=3.0
- *
- * Listeners are registered even when disabled so a config toggle + reze_reload
- * works without re-init; the renderers just no-op while `enabled=false`.
+ * Publishes stage-change banners to `modules/hud.js`'s centralized priority
+ * banner slot while preserving the pinned stage-formatting & state snapshot
+ * contract. Live persistent rendering of the stage line and defend countdown
+ * is owned by `modules/hud.js` (CH 2 Unified Top Objective Bar + native `BarTime2`).
  *
  * PINNED EXPORT CONTRACT (other modules import these exact signatures):
  *   initStageHud(): void
@@ -34,7 +19,7 @@ import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as director from "./director.js";
-import { isHudEnabled } from "./hud.js";
+import { BannerPriority, showBanner } from "./hud.js";
 
 let initialized = false;
 
@@ -82,28 +67,15 @@ export function isEnabled() {
   return cfg.getBool("stage_hud.enabled", true);
 }
 
-function showBanner() {
+function showBannerEnabled() {
   return cfg.getBool("stage_hud.show_banner", true);
 }
 
-function showStageLine() {
-  return cfg.getBool("stage_hud.show_stage_line", true);
+function cfgNum(key, fallback) {
+  const v = cfg.getFloat(key, fallback);
+  return Number.isFinite(v) ? v : fallback;
 }
 
-function showNext() {
-  return cfg.getBool("stage_hud.show_next", true);
-}
-
-function showDefendBar() {
-  return cfg.getBool("stage_hud.show_defend_bar", true);
-}
-
-function barWidth() {
-  return Math.max(1, Math.floor(cfg.getFloat("stage_hud.bar_width", 16)));
-}
-
-// Stage flow is opt-in: only owner-configured stages (map JSON rules) count.
-// The BSP map profile never drives the stage HUD (its rules carry stage=0).
 function stageFlow() {
   return director.getStageFlow() || { total: 0, stages: [] };
 }
@@ -128,22 +100,8 @@ export function getStageHudState() {
 }
 
 // ============================================================================
-// Renderers
+// Event Banner
 // ============================================================================
-
-// Per-player DHUD instead of broadcast target 0: skips bots/HLTV and honors
-// each player's /hud toggle (hud.js isHudEnabled) so toggled-off players get
-// no stage line, defend bar, or banner.
-function broadcastDhudFiltered(params, text) {
-  // Stress-driver flag: when true, connected bots are included as DHUD
-  // recipients (treated as HUD-enabled) so their render path is exercised.
-  const sim = reze.state.get("reze.stress.simulateHumanBots") === true;
-  for (const p of reze.players.all()) {
-    if (p && p.connected && !p.hltv && (!p.bot || sim) && (isHudEnabled(p.id) || (sim && p.bot))) {
-      p.dhud(params, text);
-    }
-  }
-}
 
 function broadcastStageBanner(ev) {
   const line = formatStageLine(
@@ -151,70 +109,16 @@ function broadcastStageBanner(ev) {
     (ev && ev.totalStages) || 0,
     ev && ev.stageName
   );
-  broadcastDhudFiltered(
-    {
-      r: 255,
-      g: 170,
-      b: 40,
-      x: -1,
-      y: cfgNum("stage_hud.y_banner", 0.3),
-      holdTime: cfgNum("stage_hud.banner_hold", 3.0),
-      fadeIn: 0.1,
-      fadeOut: 0.5,
-    },
-    line
-  );
+  showBanner(0, line, {
+    priority: BannerPriority.ROUND,
+    r: 255,
+    g: 170,
+    b: 40,
+    holdTime: cfgNum("stage_hud.banner_hold", 3.0),
+    fadeIn: 0.1,
+    fadeOut: 0.5,
+  });
   reze.hud.chat(0, `^4[ReZE]^1 ${line}`);
-}
-
-function renderTick() {
-  if (!isEnabled()) return;
-
-  const stage = director.getStage();
-  const flow = stageFlow();
-
-  // Stage line only when the server owner configured stages for this map
-  // (map JSON rules with stage > 0) — never from the BSP profile alone.
-  if (showStageLine() && flow.total > 0) {
-    let text = formatStageLine(stage, flow.total, director.getStageName());
-    if (showNext()) {
-      const next = formatNextStage(flow, stage);
-      if (next) text += "   " + next;
-    }
-    broadcastDhudFiltered(
-      {
-        r: 150,
-        g: 200,
-        b: 255,
-        x: -1,
-        y: cfgNum("stage_hud.y_stage_line", 0.1),
-        holdTime: 1.2,
-        fadeIn: 0.05,
-        fadeOut: 0.15,
-      },
-      text
-    );
-  }
-
-  if (showDefendBar()) {
-    const d = director.getDefendState();
-    if (d && d.active) {
-      // Countdown refresh: rebroadcast every 1 Hz tick while the defend runs
-      broadcastDhudFiltered(
-        {
-          r: 255,
-          g: 180,
-          b: 40,
-          x: -1,
-          y: cfgNum("stage_hud.y_defend_bar", 0.16),
-          holdTime: 1.2,
-          fadeIn: 0.05,
-          fadeOut: 0.15,
-        },
-        `${d.label || "DEFEND"} ${formatProgressBar(d.remaining, d.total, barWidth())}`
-      );
-    }
-  }
 }
 
 // ============================================================================
@@ -226,16 +130,7 @@ export function initStageHud() {
   initialized = true;
 
   core.on("stage_changed", (ev) => {
-    if (!isEnabled() || !showBanner()) return;
+    if (!isEnabled() || !showBannerEnabled()) return;
     broadcastStageBanner(ev);
-  });
-
-  reze.on("tick_1hz", () => {
-    const tok = reze.perf.begin("stagehud.tick_1hz");
-    try {
-      renderTick();
-    } finally {
-      reze.perf.end(tok);
-    }
   });
 }

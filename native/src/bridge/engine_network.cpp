@@ -180,6 +180,29 @@ void SendScenarioIcon(int target, bool active, const char* sprite, int alpha, in
     g_engfuncs.pfnMessageEnd();
 }
 
+void SendStatusIcon(int target, int status, const char* sprite, int r, int g, int b) {
+    if (!sprite || !sprite[0]) return;
+    if (!g_MsgIds.statusIcon) g_MsgIds.statusIcon = ResolveUserMsg("StatusIcon");
+    if (!BeginMsgToTarget(target, g_MsgIds.statusIcon, true)) return;
+    const int st = std::clamp(status, 0, 2);
+    g_engfuncs.pfnWriteByte(st);
+    g_engfuncs.pfnWriteString(TruncateWireText(sprite, 64).c_str());
+    if (st != 0) {
+        g_engfuncs.pfnWriteByte(std::clamp(r, 0, 255));
+        g_engfuncs.pfnWriteByte(std::clamp(g, 0, 255));
+        g_engfuncs.pfnWriteByte(std::clamp(b, 0, 255));
+    }
+    g_engfuncs.pfnMessageEnd();
+}
+
+void SendMoney(int target, int amount, bool flash) {
+    if (!g_MsgIds.money) g_MsgIds.money = ResolveUserMsg("Money");
+    if (!BeginMsgToTarget(target, g_MsgIds.money, true)) return;
+    g_engfuncs.pfnWriteLong(std::clamp(amount, 0, 999999));
+    g_engfuncs.pfnWriteByte(flash ? 1 : 0);
+    g_engfuncs.pfnMessageEnd();
+}
+
 void SendScreenFade(int target, const ScreenFadeParams& p) {
     if (!g_MsgIds.screenFade) g_MsgIds.screenFade = ResolveUserMsg("ScreenFade");
     if (!BeginMsgToTarget(target, g_MsgIds.screenFade, false)) return;

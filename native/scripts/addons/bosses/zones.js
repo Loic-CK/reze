@@ -457,7 +457,7 @@ export function createBossZoneModule({
     }
     const secs = Math.round(delayMs / 1000);
     director.startDefend("BOSS INCOMING", secs, activatorId);
-    broadcastDhud(`BOSS INCOMING IN ${secs}s!`, { r: 255, g: 185, b: 40 }, 3.0, 0.24);
+    broadcastDhud(`BOSS INCOMING IN ${secs}s!`, { r: 255, g: 185, b: 40 }, 3.0);
     reze.hud.chat(0, `^4[ReZE]^1 Boss ^3${(PRESETS[z.preset] || PRESETS.gargantua).name}^1 arrives in ^3${secs}s^1!`);
     const tid = reze.setTimeout(() => {
       pendingTriggerTimers.delete(tid);

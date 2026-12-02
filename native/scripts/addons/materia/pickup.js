@@ -2,6 +2,12 @@ import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
 import * as zoneEditor from "../../modules/zone_editor.js";
+import {
+  clearEntWatch,
+  isEntWatchEnabledFor,
+  renderEntWatch,
+  setEntWatchEnabledFor,
+} from "../../modules/hud.js";
 import { tickMateriaEffects10Hz } from "../materia_effects.js";
 import {
   materiaContext,
@@ -21,14 +27,7 @@ import {
   getPlayerMateria,
 } from "./instance.js";
 
-export function isEntWatchEnabledFor(playerId) {
-  return materiaContext.entWatchPrefs.get(Number(playerId)) !== false;
-}
-
-export function setEntWatchEnabledFor(playerId, enabled) {
-  materiaContext.entWatchPrefs.set(Number(playerId), Boolean(enabled));
-  return isEntWatchEnabledFor(playerId);
-}
+export { isEntWatchEnabledFor, setEntWatchEnabledFor };
 
 export function formatEntWatchLines(now = reze.server.gameTime) {
   const lines = [];
@@ -186,6 +185,7 @@ export function onTick1Hz(now) {
       materiaContext.hadRadarInstances = false;
       for (const p of reze.players.all()) {
         if (!p.connected || p.bot || p.hltv) continue;
+        clearEntWatch(p.id);
         for (let idx = 0; idx < RADAR_SLOT_COUNT; idx++) {
           try {
             reze.radar.hostageKill(p.id, RADAR_SLOT_BASE + idx);
@@ -201,19 +201,16 @@ export function onTick1Hz(now) {
 
   const lines = formatEntWatchLines(now);
   if (lines.length > 0) {
-    const text = `Materia:\n${lines.join("\n")}`;
+    const capped = lines.slice(0, 4);
+    const text = `Materia:\n${capped.join("\n")}`;
     for (const p of reze.players.all()) {
       if (!p.connected || p.bot || p.hltv) continue;
-      if (!isEntWatchEnabledFor(p.id)) continue;
-      try {
-        reze.hud.dhud(
-          p.id,
-          { x: 0.015, y: 0.24, r: 165, g: 235, b: 255, holdTime: 1.15 },
-          text
-        );
-      } catch (_err) {
-        // ignore
-      }
+      renderEntWatch(p.id, text);
+    }
+  } else {
+    for (const p of reze.players.all()) {
+      if (!p.connected || p.bot || p.hltv) continue;
+      clearEntWatch(p.id);
     }
   }
 

@@ -16,11 +16,15 @@ import {
 } from "./state.js";
 
 export function broadcastStageDhud(opts, text) {
-  for (const p of reze.players.all()) {
-    if (p && p.connected && !p.bot && !p.hltv && hud.isHudEnabled(p.id)) {
-      p.dhud(opts, text);
-    }
-  }
+  hud.showBanner(0, text, {
+    priority: hud.BannerPriority.ROUND,
+    r: opts?.r ?? 255,
+    g: opts?.g ?? 255,
+    b: opts?.b ?? 255,
+    holdTime: opts?.holdTime ?? 2.5,
+    fadeIn: opts?.fadeIn ?? 0.08,
+    fadeOut: opts?.fadeOut ?? 0.35,
+  });
 }
 
 export function syncModifiersFor(pid) {

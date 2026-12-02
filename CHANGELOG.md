@@ -12,9 +12,27 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-02
+
+### Added
+
+- **Hybrid HUD & Priority Banner Architecture (`modules/hud.js`, `modules/hud/banners.js`, `modules/hud/preferences.js`, `modules/hud/renderers.js`)**:
+  - Strict zero-overlap 4-channel layout: compact bottom-left Player Status strip on Channel 1 (`y=0.86`, displaying real Zombie/high HP only when `>255`, level/XP%, and `H vs Z`), Unified Top Objective Bar on Channel 2 (`y=0.03`, combining Stage, Defend timer, and Boss summary), EntWatch Materia panel on Channel 3 (`y=0.28`, yielding to Zone Editor), and opt-in Bhop Speedometer on Channel 4 (`y=0.78`, OFF by default).
+  - Single centralized Priority DHUD Banner slot (`y=0.20`) with preemption (`SURVIVAL` > `OBJECTIVE` > `ROUND` > `CALLOUT`), eliminating competing `hud()`/`dhud()` calls across `stagehud.js`, `bosses.js`, `boss_abilities.js`, `boss_objectives`, `lasers`, `leader.js`, `escalation`, and `radar_pings`.
+  - Native CS 1.6 HUD bindings (`StatusIcon` and `Money` usermsgs) and JS coordinator features: Ammo Points synced to the native `$` counter, `StatusIcon` left-margin tactical badges (`dmg_bio`, `dmg_heat`, `dmg_cold`, `rescue`, `suit_full`), `BarTime2` defend/Materia cooldown arbiter, and auto-clearing `StatusText` personal toasts (Level Up, infections, radar pings, Materia deploy hints).
+  - Three player HUD presets (`Standard`, `Minimal`, `Off`) and per-feature toggles (`Speedometer`, `EntWatch`, `Event Banners`, `3D Boss UI`, `Hide Teammates`, `Auto-Rebuy`) in `/hudmenu`.
+- **Native 3D World-Space Boss UI (`native/src/world_ui.cpp`, `reze.worldUi`, `scripts/generate_hud_sprites.py`)**:
+  - Procedural GoldSrc `IDSP` v2 sprite generator producing `sprites/reze_boss_hp.spr` (`64x16`, 21-frame framed Boss HP bar) and `sprites/reze_dmg_digits.spr` (`16x16`, 12-frame additive damage font) during deploy and CI packaging.
+  - Pooled 3D floating Boss HP bar above active bosses and globally-aggregated `0.25s`-bucketed rising 3D damage popups with per-viewer camera-right billboarding (`MM_AddToFullPack_Post`) and O(1) per-player visibility toggling (`MM_AddToFullPack`).
+
+### Changed
+
+- Streamlined `modules/stagehud.js` into a stage-change banner publisher feeding the unified top objective bar while preserving its pinned public API exports.
+- Removed obsolete `broadcastDhud` helper from `native/scripts/core/utils.js` and retired unused `stage_hud` coordinate keys (`y_stage_line`, `y_defend_bar`, `y_banner`, `bar_width`) from `configs/reze/core.json`.
+
 ### Documentation
 
-- Redesigned `README.md` with a brand-aligned SVG hero banner (`docs/assets/banner.svg`), concise Quick Start sections with collapsible advanced install/dev guides, a Mermaid architecture diagram, a scannable essential commands table, and a complete documentation index; moved the Ubuntu/WSL `unar` troubleshooting note into `docs/OPERATIONS.md`.
+- Redesigned `README.md` with a brand banner, scannable layout, Mermaid architecture diagram, and updated `docs/NATIVE_ARCHITECTURE.md` to document the centralized Hybrid HUD, `reze.worldUi`, and `StatusIcon`/`Money` native bindings.
 
 ## [1.4.8] - 2026-12-02
 

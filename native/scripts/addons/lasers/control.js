@@ -207,7 +207,8 @@ export function createControlModule(ctx) {
       ctx.modules.rendering.broadcastDhud(
         `TOP DODGER: ${t.name} (${t.dodged} dodges)`,
         { r: 255, g: 215, b: 40 },
-        3.0
+        3.0,
+        ctx.hud.BannerPriority.ROUND
       );
     }
   }

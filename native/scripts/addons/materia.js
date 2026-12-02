@@ -10,11 +10,13 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import * as hud from "../modules/hud.js";
 import * as zoneEditor from "../modules/zone_editor.js";
 import { precacheEffectAssets } from "./materia_effects.js";
 import { materiaContext } from "./materia/context.js";
 import * as editor from "./materia/zone.js";
 import * as lifecycle from "./materia/lifecycle.js";
+import { getPlayerMateria } from "./materia/instance.js";
 import { registerMateriaCommandsAndEvents } from "./materia/commands_events.js";
 
 export {
@@ -110,6 +112,18 @@ export function initMateria() {
   });
 
   registerMateriaCommandsAndEvents();
+
+  hud.registerStatusEffectProvider((playerId) => {
+    const inst = getPlayerMateria(playerId);
+    if (!inst) return null;
+    let status = "ready";
+    if (inst.maxUses > 0 && inst.usesLeft <= 0) {
+      status = "empty";
+    } else if (inst.cooldown - (reze.server.gameTime - inst.lastCastAt) > 0) {
+      status = "cooldown";
+    }
+    return { materia: { status } };
+  });
 
   reze.server.log("[ReZE Materia] Addon initialized (7 materia types, zone adapter 'materia').");
 }

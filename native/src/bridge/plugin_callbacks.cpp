@@ -41,6 +41,7 @@ void MM_ServerDeactivate() {
     reze::bot_world::OnMapEnd();
     reze::internal::OnBridgeMapEnd();
     reze::lasers::ClearAll();
+    reze::world_ui::ClearAll();
     reze::bsp::Clear();
 
     g_SemiclipTeam.fill(0);
@@ -66,6 +67,7 @@ void MM_StartFrame() {
 
     const auto lasersT0 = std::chrono::steady_clock::now();
     reze::lasers::Tick(now);
+    reze::world_ui::Tick(now);
     reze::boss_motor::Tick(now);
     reze::bots::Tick(now);
     const double lasersMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lasersT0).count();
@@ -131,6 +133,7 @@ void MM_ClientDisconnect(edict_t* pEntity) {
         g_HideRadiusSq[id] = 0.0f;
         g_HideMask[id] = 0u;
         reze::lasers::OnPlayerDisconnect(id);
+        reze::world_ui::OnPlayerDisconnect(id);
         reze::events::OnPlayerDisconnect(id, "");
     }
     RETURN_META(MRES_IGNORED);
@@ -178,12 +181,22 @@ void MM_ClientCommand(edict_t* pEntity) {
     RETURN_META(MRES_IGNORED);
 }
 
-// O(1) Network-Level `/hide`: skips entity_state_s packing before network write!
+// O(1) Network-Level `/hide` + 3D World UI visibility filtering
 int MM_AddToFullPack(struct entity_state_s* state, int e, edict_t* ent, edict_t* host,
                      int hostflags, int player, unsigned char* pSet) {
     (void)e;
     (void)hostflags;
     (void)pSet;
+
+    if (!player && host && ent) {
+        const int maxClients = gpGlobals ? gpGlobals->maxClients : reze::kMaxPlayers;
+        const int hostId = GetEdictIndexSafe(host);
+        const int entId = GetEdictIndexSafe(ent);
+        if (entId > maxClients && hostId >= 1 && hostId <= maxClients &&
+            reze::world_ui::ShouldHideForHost(entId, hostId)) {
+            RETURN_META_VALUE(MRES_SUPERCEDE, 0);
+        }
+    }
 
     if (player && host && ent && host != ent) {
         const int maxClients = gpGlobals ? gpGlobals->maxClients : reze::kMaxPlayers;
@@ -205,6 +218,37 @@ int MM_AddToFullPack(struct entity_state_s* state, int e, edict_t* ent, edict_t*
                     if ((dx * dx + dy * dy + dz * dz) <= g_HideRadiusSq[hostId]) {
                         RETURN_META_VALUE(MRES_SUPERCEDE, 0);
                     }
+                }
+            }
+        }
+    }
+
+    RETURN_META_VALUE(MRES_IGNORED, 1);
+}
+
+// Per-viewer camera-right horizontal billboarding for multi-digit 3D damage popups
+int MM_AddToFullPack_Post(struct entity_state_s* state, int e, edict_t* ent, edict_t* host,
+                          int hostflags, int player, unsigned char* pSet) {
+    (void)e;
+    (void)hostflags;
+    (void)pSet;
+
+    if (!player && host && ent && state && gpMetaGlobals) {
+        const int origRet = (META_RESULT_STATUS == MRES_SUPERCEDE && gpMetaGlobals->override_ret)
+            ? META_RESULT_OVERRIDE_RET(int)
+            : (gpMetaGlobals->orig_ret ? META_RESULT_ORIG_RET(int) : 0);
+        if (origRet != 0) {
+            const int entIdx = GetEdictIndexSafe(ent);
+            float rightOffset = 0.0f;
+            if (entIdx > 0 && reze::world_ui::GetDigitBillboardOffset(entIdx, rightOffset) && rightOffset != 0.0f) {
+                const float dx = state->origin[0] - host->v.origin.x;
+                const float dy = state->origin[1] - host->v.origin.y;
+                const float len = std::hypot(dx, dy);
+                if (len > 1.0f) {
+                    const float rx = dy / len;
+                    const float ry = -dx / len;
+                    state->origin[0] += rx * rightOffset;
+                    state->origin[1] += ry * rightOffset;
                 }
             }
         }
@@ -364,7 +408,7 @@ DLL_FUNCTIONS g_DllFuncTablePost = {
     nullptr,                // pfnPM_FindTextureType
     nullptr,                // pfnSetupVisibility
     nullptr,                // pfnUpdateClientData
-    nullptr,                // pfnAddToFullPack
+    MM_AddToFullPack_Post,  // pfnAddToFullPack
     nullptr,                // pfnCreateBaseline
     nullptr,                // pfnRegisterEncoders
     nullptr,                // pfnGetWeaponData

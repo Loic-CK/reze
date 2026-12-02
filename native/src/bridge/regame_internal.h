@@ -96,6 +96,8 @@ struct UserMsgIds {
     int showMenu = 0;
     int barTime2 = 0;
     int scenario = 0;
+    int statusIcon = 0;
+    int money = 0;
     int screenFade = 0;
     int statusText = 0;
     int deathMsg = 0;

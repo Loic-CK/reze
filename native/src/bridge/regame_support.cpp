@@ -144,6 +144,8 @@ void RefreshUserMsgIds() {
     g_MsgIds.showMenu   = ResolveUserMsg("ShowMenu");
     g_MsgIds.barTime2   = ResolveUserMsg("BarTime2");
     g_MsgIds.scenario   = ResolveUserMsg("Scenario");
+    g_MsgIds.statusIcon = ResolveUserMsg("StatusIcon");
+    g_MsgIds.money      = ResolveUserMsg("Money");
     g_MsgIds.screenFade = ResolveUserMsg("ScreenFade");
     g_MsgIds.statusText = ResolveUserMsg("StatusText");
     g_MsgIds.deathMsg   = ResolveUserMsg("DeathMsg");

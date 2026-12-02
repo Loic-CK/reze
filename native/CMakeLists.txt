@@ -70,6 +70,7 @@ add_library(reze_mm_i386 SHARED
     src/world/bsp_entity_parser.cpp
     src/world/bsp_causal.cpp
     src/laser_engine.cpp
+    src/world_ui.cpp
     src/boss_motor.cpp
     src/world/boss_motion.cpp
     src/bot_engine.cpp

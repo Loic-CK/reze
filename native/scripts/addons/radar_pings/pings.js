@@ -73,22 +73,7 @@ function notifyPing(p, ping) {
     if (!m.connected || m.bot || m.hltv) continue;
     if (core.getTeam(m.id) !== ping.team) continue;
     reze.hud.chat(m.id, `^4[PING]^1 ^3${p.name}^1: ^4${ping.label}^1 (${dist}u)`);
-    if (hud.isHudEnabled(m.id)) {
-      reze.hud.dhud(
-        m.id,
-        {
-          r: ping.color.r,
-          g: ping.color.g,
-          b: ping.color.b,
-          x: -1.0,
-          y: 0.34,
-          holdTime: 2.5,
-          fadeIn: 0.05,
-          fadeOut: 0.3,
-        },
-        `[PING] ${ping.label}`
-      );
-    }
+    hud.showToast(m.id, `[PING] ${p.name}: ${ping.label} (${dist}u)`, 2.5);
   }
 }
 

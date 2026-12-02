@@ -162,10 +162,24 @@ QuickJS-ng headers/sources are **not** vendored under `native/` — they live un
      clearTimer(id: number): void;
      players: { all(): Player[]; alive(): Player[]; byId(id: number): Player | null };
      hud: {
-       send(target: number, opts: HudOpts, text: string): void;
+       chat(target: number, text: string): void;
+       hud(target: number, opts: HudOpts, text: string): void;
        dhud(target: number, opts: DhudOpts, text: string): void;
-       barTime2(target: number, durationSec: number, startPct: number): void;
-       scenario(target: number, active: boolean, sprite: string, alpha?: number): void;
+       barTime2(target: number, durationSec: number, startPct?: number): void;
+       scenarioIcon(target: number, active: boolean, sprite: string, alpha?: number): void;
+       statusIcon(target: number, status: number, sprite: string, r?: number, g?: number, b?: number): void;
+       money(target: number, amount: number, flash?: boolean): void;
+       statusText(target: number, line: number, text: string): void;
+     };
+     worldUi: {
+       precache(): boolean;
+       setBossBar(bossEntId: number, origin: Vec3, ratio: number, zOffset?: number, scale?: number): boolean;
+       removeBossBar(bossEntId: number): void;
+       recordBossDamage(bossEntId: number, origin: Vec3, damage: number, critical?: boolean): void;
+       setPlayerEnabled(playerId: number, enabled: boolean): void;
+       isPlayerEnabled(playerId: number): boolean;
+       clear(): void;
+       stats(): WorldUiStats;
      };
      hide: { setMode(playerId: number, mode: "off" | "teammates" | "distance", radius?: number): void };
      semiclip: { setEnabled(enabled: boolean, humansOnly?: boolean): void };
@@ -199,10 +213,8 @@ map_start event
 `main.js` registers the `reze_map_profile [rebuild] [json]` console command and
 `admin.js` prints the profile balance line in the status output.
 
-Stage-flow HUD (`modules/stagehud.js`, init after `hud.initHud()` in `main.js`):
-`stage_changed` / `defend_start` / `defend_end` events + `tick_1hz` → `stagehud.js` render tick →
-`reze.hud.dhud` broadcasts (defend countdown bar always; stage line + `NEXT:` hint + stage-change
-banner only when the map JSON defines stages — `director.getStageFlow()`, never the BSP profile).
+Hybrid HUD & Stage Flow (`modules/hud.js` + `modules/stagehud.js`):
+`modules/hud.js` owns a zero-overlap 4-channel HUD layout (Ch. 1 Player Status, Ch. 2 Unified Top Objective Bar, Ch. 3 EntWatch, Ch. 4 opt-in Speedometer), a single priority-preempted DHUD banner slot (`SURVIVAL > OBJECTIVE > ROUND > CALLOUT`), native CS 1.6 widgets (`Money` synced to Ammo Points, `StatusIcon` tactical badges, `BarTime2` defend/Materia arbiter, auto-clearing `StatusText` toasts), and 3 presets (`Standard`, `Minimal`, `Off`). `modules/stagehud.js` publishes `stage_changed` banners through `hud.showBanner()` when the map JSON defines stages (`director.getStageFlow()`, never the BSP profile). Arena bosses pair with `reze.worldUi` for a floating 3D HP bar (`reze_boss_hp.spr`) and 0.25s-aggregated 3D damage popups (`reze_dmg_digits.spr`).
 
 Software LOS (`modules/los.js`):
 `los.eyeOf()` / `los.hasLOS()` / `losInfo()` — segment sampling over

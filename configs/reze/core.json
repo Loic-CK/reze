@@ -227,10 +227,6 @@
     "show_stage_line": true,
     "show_next": true,
     "show_defend_bar": true,
-    "bar_width": 16,
-    "y_stage_line": 0.10,
-    "y_defend_bar": 0.16,
-    "y_banner": 0.30,
     "banner_hold": 3.0
   },
   "los": {

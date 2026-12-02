@@ -1,6 +1,7 @@
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
 import * as admin from "../../modules/admin.js";
+import * as hud from "../../modules/hud.js";
 import * as zoneEditor from "../../modules/zone_editor.js";
 import {
   MATERIA_TYPES,
@@ -319,7 +320,11 @@ function onWeaponDeploy(ev) {
         : cdLeft > 0
           ? `${Math.ceil(cdLeft)}s cooldown`
           : "READY";
-    p.centerText(`^3${inst.label} Materia^1 [${inst.code}] — ${status}\nLeft-Click / E: Cast | G: Throw`);
+    hud.showToast(
+      p.id,
+      `${inst.label} Materia [${inst.code}] — ${status} (LMB/E: Cast | G: Throw)`,
+      3.0
+    );
   }
 }
 

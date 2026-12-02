@@ -724,6 +724,8 @@ void SendHudMessage(int target, const HudParams& params, const char* text);
 void SendDhudMessage(int target, const DhudParams& params, const char* text);
 void SendBarTime2(int target, int durationSec, float startPercent = 0.0f);
 void SendScenarioIcon(int target, bool active, const char* sprite, int alpha = 255, int flashRate = 0, int flashDelay = 0);
+void SendStatusIcon(int target, int status, const char* sprite, int r = 255, int g = 255, int b = 255);
+void SendMoney(int target, int amount, bool flash = false);
 void SendScreenFade(int target, const ScreenFadeParams& params);
 void SendStatusText(int target, int line, const char* text);
 void SendDeathMessage(int killer, int victim, bool headshot, const char* weaponName);
@@ -767,6 +769,8 @@ void SendKillBeam(int ent);
 // `spriteModel` must have been precached via PrecacheModel on this map.
 int CreateBeamAnchor(const Vec3& origin, const char* spriteModel, ColorRgb color, float scale, int renderAmt);
 void UpdateBeamAnchor(int ent, const Vec3& origin, const Vec3& velocity, float scale, int renderAmt, ColorRgb color);
+int CreateWorldSprite(const char* modelPath, const Vec3& origin, float scale, int renderMode, int renderAmt, ColorRgb color, float frame = 0.0f);
+void UpdateWorldSprite(int ent, const Vec3& origin, float frame, float scale, int renderAmt, ColorRgb color, bool visible);
 void SendDLight(const Vec3& origin, uint8_t radius, ColorRgb color, uint8_t lifeTenths, uint8_t decayRate);
 void SendTempSprite(const Vec3& origin, int spriteIndex, uint8_t scaleTenths, uint8_t brightness);
 void SendSparks(const Vec3& origin);
@@ -894,6 +898,35 @@ void Tick(double gameTime);
 void OnPlayerDisconnect(int playerId);
 
 } // namespace lasers
+
+// ============================================================================
+// 3D World-Space Boss UI Pool (implemented by `world_ui.cpp`,
+// pumped every server frame from `plugin_callbacks.cpp` MM_StartFrame)
+// ============================================================================
+
+namespace world_ui {
+
+struct WorldUiStats {
+    int activeBars = 0;
+    int activePopups = 0;
+    bool hpSpriteReady = false;
+    bool dmgSpriteReady = false;
+};
+
+bool Precache();
+bool SetBossBar(int bossEntId, const Vec3& origin, float ratio, float zOffset = 110.0f, float scale = 0.45f);
+void RemoveBossBar(int bossEntId);
+void RecordBossDamage(int bossEntId, const Vec3& origin, float damage, bool critical = false);
+void SetPlayerEnabled(int playerId, bool enabled);
+bool IsPlayerEnabled(int playerId);
+void OnPlayerDisconnect(int playerId);
+void Tick(double gameTime);
+void ClearAll();
+bool ShouldHideForHost(int entIdx, int hostId);
+bool GetDigitBillboardOffset(int entIdx, float& outRightOffset);
+WorldUiStats GetStats();
+
+} // namespace world_ui
 
 // ============================================================================
 // 60 Hz Native Boss Motor (implemented by `boss_motor.cpp`,
