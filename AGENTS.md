@@ -67,7 +67,7 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
 
 - **For shippable runtime/code/config/script tasks**:
   1. Bump `VERSION` (`X.Y.Z`) autonomously per Section 2.
-  2. Syntax check JS (`node --input-type=module --check < <file.js>`), deploy (`./scripts/deploy.sh --build-native --clean`), and run `./scripts/gitops-check.sh`.
+  2. Audit `git diff` for dead code, duplication, and unused imports (Section 8), syntax check JS (`node --input-type=module --check < <file.js>`), deploy (`./scripts/deploy.sh --build-native --clean`), run `./scripts/gitops-check.sh`, and run unit tests (`python3 -m unittest discover -s tests -p "test_*.py"`).
   3. Run all 3 isolated HLDS tests on port `27099`:
      - `FASTDL=0 ./tests/run_server_test.sh tests/reze_native_standalone.scenario`
      - `FASTDL=0 ./tests/run_server_test.sh tests/reze_native_jurassicpark4.scenario`
@@ -95,3 +95,23 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
 - **Runtime Reload Guidance**:
   - Whenever `native/src/*` C++ files changed, explicitly inform the user that `./start.sh` must be restarted once to load the updated `reze_mm_i386.so`.
   - Whenever only JS/JSON changed alongside a `VERSION` bump, note that JS/JSON changes hot-reload live immediately via `reze_js_reload` / `reze_reload`, while restarting `./start.sh` loads the updated `VERSION` string in `reze_mm_i386.so`.
+
+## 8. Code Hygiene, Deduplication & Dead-Code Prevention
+
+- **Reuse canonical shared modules — never copy-paste helpers or constants:**
+  - **JavaScript**: Import shared utilities from `native/scripts/core/utils.js` and engine constants (`FL_*`, `CSW_*`, `IN_*`, `RENDER_FX_*`, etc.) from `native/scripts/core/constants.js`. **NEVER** redefine GoldSrc bitmasks, weapon IDs, or common vector/arg/HUD/player helpers locally inside modules or addons.
+  - **C++**: Place shared cross-subsystem helpers in `reze::util::*` (`native/src/engine_api.h`), VM internals in `native/src/js/host_internal.h`, BSP helpers in `native/src/world/bsp_parser_internal.h`, and bridge internals in `native/src/bridge/{plugin,regame}_internal.h`.
+  - **Shell & Docker**: Source `scripts/lib/paths.sh` (`resolve_hlds_root`, `resolve_sdk_root`) rather than duplicating path discovery. Generate `server.cfg` exclusively via `scripts/install/_config.py` (`install_assets.py configure-cstrike`) — never maintain divergent config templates across installers and Docker images.
+  - **Web UI CSS**: Keep component and theme overrides in `scripts/web/rpg/*.css`; do not duplicate them in `scripts/web/rpg_tree.css`.
+  - When non-trivial logic is needed in 2+ places, extract it into a shared helper in the same change instead of duplicating it.
+- **Zero dead code, unused imports, or orphaned leftovers:**
+  - Delete unused `import` / `#include` statements, unreachable branches, unused functions/variables, empty placeholder files, and unimplemented stubs in the same commit. Do not leave commented-out code or speculative helpers "for later."
+  - When refactoring, replacing, or removing a subsystem, remove superseded files, legacy AMXX/YaPB/pre-refactor shims, pass-through wrappers, and unused Dockerfile stages in the same change unless an explicit external contract requires backward compatibility.
+- **Config key discipline (`configs/reze/*.json`):**
+  - Every config key MUST have an active runtime reader (or an explicit `_doc_*` / `_legacy` annotation).
+  - Each setting must live at **one** canonical config path — never add keys that are silently shadowed by another JSON file or section.
+- **Test, lint & documentation parity:**
+  - New or updated HLDS scenarios must target the default zero-AMXX standalone stack (`reze_mm_i386.so` + native `reze_bot_quota` bots) unless explicitly testing AMXX coexistence.
+  - Ensure any newly added subdirectories under `scripts/`, `native/scripts/`, or `tests/` are checked by `./scripts/gitops-check.sh`.
+  - Update affected `docs/` in the same change when moving/removing files or subsystems; avoid brittle hard-coded line numbers in docs, and remove retired checklists or redirect stubs instead of leaving them stale.
+- **Mandatory pre-commit self-audit:** Before committing, inspect `git diff` specifically for duplicated helpers/constants, unused imports/variables, shadowed/unread config keys, leftover shims, and stale doc references.
