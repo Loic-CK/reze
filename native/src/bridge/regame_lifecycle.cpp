@@ -1,8 +1,6 @@
-// Private textual fragment included once by ../reapi_bridge.cpp.
+#include "bridge/regame_internal.h"
 
-// ============================================================================
-// Internal Lifecycle Bridge (called by plugin.cpp)
-// ============================================================================
+using namespace reze::regame_bridge;
 
 namespace reze::internal {
 

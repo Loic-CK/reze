@@ -171,7 +171,9 @@ JSValue Server_readFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCo
     return JS_NewStringLen(ctx, content.c_str(), content.size());
 }
 
-JSValue Server_writeFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+namespace {
+
+JSValue WriteFileImpl(JSContext* ctx, int argc, JSValueConst* argv, bool keepBackup) {
     if (argc < 2) return JS_FALSE;
     std::filesystem::path full;
     if (!ResolveSafeWritePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
@@ -180,14 +182,11 @@ JSValue Server_writeFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueC
     if (std::filesystem::is_directory(full, ec)) return JS_FALSE;
     std::filesystem::create_directories(full.parent_path(), ec);
 
-    // Write to a .tmp sibling (0600, O_NOFOLLOW) and rename over the target so
-    // readers never observe a partially written file. Fast path: no fsync.
     const std::string content = ToStdString(ctx, argv[1]);
     const std::string tmpPath = full.string() + ".tmp";
 
     const int fd = ::open(tmpPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
     if (fd < 0) return JS_FALSE;
-    // In case the .tmp already existed from a prior crash under another mode.
     ::chmod(tmpPath.c_str(), 0600);
 
     const char* data = content.data();
@@ -207,11 +206,22 @@ JSValue Server_writeFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueC
         data += n;
         remaining -= static_cast<size_t>(n);
     }
+    if (keepBackup) ::fsync(fd);
     ::close(fd);
     if (!writeOk) {
         std::error_code uec;
         std::filesystem::remove(tmpPath, uec);
         return JS_FALSE;
+    }
+
+    if (keepBackup) {
+        std::error_code bec;
+        if (std::filesystem::is_regular_file(full, bec) &&
+            std::filesystem::file_size(full, bec) > 0) {
+            std::filesystem::copy_file(full, full.string() + ".bak",
+                                       std::filesystem::copy_options::overwrite_existing, bec);
+            ::chmod((full.string() + ".bak").c_str(), 0600);
+        }
     }
 
     std::error_code rec;
@@ -221,7 +231,25 @@ JSValue Server_writeFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueC
         std::filesystem::remove(tmpPath, uec);
         return JS_FALSE;
     }
+
+    if (keepBackup) {
+#ifdef O_DIRECTORY
+        const int dfd = ::open(full.parent_path().c_str(), O_RDONLY | O_DIRECTORY);
+#else
+        const int dfd = ::open(full.parent_path().c_str(), O_RDONLY);
+#endif
+        if (dfd >= 0) {
+            ::fsync(dfd);
+            ::close(dfd);
+        }
+    }
     return JS_TRUE;
+}
+
+} // namespace
+
+JSValue Server_writeFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    return WriteFileImpl(ctx, argc, argv, false);
 }
 
 JSValue Server_fileExists(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
@@ -337,78 +365,8 @@ std::string HashPasswordHex(const std::string& password, const std::string& salt
 // ============================================================================
 
 JSValue Server_writeFileAtomic(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
-    if (argc < 2) return JS_FALSE;
-    std::filesystem::path full;
-    if (!ResolveSafeWritePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
-    std::error_code ec;
-    if (std::filesystem::is_symlink(full, ec)) return JS_FALSE;
-    if (std::filesystem::is_directory(full, ec)) return JS_FALSE;
-    std::filesystem::create_directories(full.parent_path(), ec);
-
-    const std::string content = ToStdString(ctx, argv[1]);
     const bool keepBackup = argc < 3 ? true : (JS_ToBool(ctx, argv[2]) != 0);
-    const std::string tmpPath = full.string() + ".tmp";
-
-    const int fd = ::open(tmpPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
-    if (fd < 0) return JS_FALSE;
-    // In case the .tmp already existed from a prior crash under another mode.
-    ::chmod(tmpPath.c_str(), 0600);
-
-    const char* data = content.data();
-    size_t remaining = content.size();
-    bool writeOk = true;
-    while (remaining > 0) {
-        const ssize_t n = ::write(fd, data, remaining);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            writeOk = false;
-            break;
-        }
-        if (n == 0) {
-            writeOk = false;
-            break;
-        }
-        data += n;
-        remaining -= static_cast<size_t>(n);
-    }
-    if (keepBackup) ::fsync(fd);
-    ::close(fd);
-    if (!writeOk) {
-        std::error_code uec;
-        std::filesystem::remove(tmpPath, uec);
-        return JS_FALSE;
-    }
-
-    if (keepBackup) {
-        std::error_code bec;
-        if (std::filesystem::is_regular_file(full, bec) &&
-            std::filesystem::file_size(full, bec) > 0) {
-            std::filesystem::copy_file(full, full.string() + ".bak",
-                                       std::filesystem::copy_options::overwrite_existing, bec);
-            ::chmod((full.string() + ".bak").c_str(), 0600);
-        }
-    }
-
-    std::error_code rec;
-    std::filesystem::rename(tmpPath, full, rec);
-    if (rec) {
-        std::error_code uec;
-        std::filesystem::remove(tmpPath, uec);
-        return JS_FALSE;
-    }
-
-    if (keepBackup) {
-#ifdef O_DIRECTORY
-        const int dfd = ::open(full.parent_path().c_str(), O_RDONLY | O_DIRECTORY);
-#else
-        const int dfd = ::open(full.parent_path().c_str(), O_RDONLY);
-#endif
-        if (dfd >= 0) {
-            ::fsync(dfd);
-            ::close(dfd);
-        }
-    }
-    return JS_TRUE;
+    return WriteFileImpl(ctx, argc, argv, keepBackup);
 }
 
 JSValue Server_listDir(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {

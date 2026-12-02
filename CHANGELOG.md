@@ -12,7 +12,12 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
-## [1.4.6] - 2026-12-02
+## [1.4.7] - 2026-12-02
+
+### Changed
+
+- Converted all 12 `native/src/bridge/*.hpp` textual `#include` fragments into standalone `.cpp` translation units in `native/CMakeLists.txt` backed by `bridge/plugin_internal.h` and `bridge/regame_internal.h` (`AGENTS.md` §3 compliance), and removed empty `bot_nav.cpp` from the CMake build.
+- Deduplicated shared C++ helpers (`reze::util::ToLower`, `PlayerBit`, `SegmentIntersectsAabb` in `engine_api.h`, `EscapeJsonKey` and `ClearPendingException` in `js/host_internal.h`, `ParseVec3` and `LooksLikeEscapeKeyword` in `world/bsp_parser_internal.h`, `WriteFileImpl` in `js_bindings/server.cpp`, floor-probe helper in `boss_motor.cpp`, `ApplyGrenadeThrowHook` in `bridge/regame_hooks.cpp`, and `WriteBeamPointsMsg` in `bridge/engine_network.cpp`).
 
 ### Changed
 

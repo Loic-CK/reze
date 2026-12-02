@@ -1,8 +1,7 @@
-// Private textual fragment included once by ../plugin.cpp.
+#include "bridge/plugin_internal.h"
 
-// ============================================================================
-// ReHLDS Helpers & O(1) Semiclip / Network /hide Implementations
-// ============================================================================
+using reze::util::PlayerBit;
+using namespace reze::plugin_bridge;
 
 namespace reze::internal {
 

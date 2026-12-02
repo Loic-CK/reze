@@ -12,10 +12,13 @@
  *   world / broadcast / none unless documented otherwise.
  */
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -56,6 +59,51 @@ struct Vec3 {
         return {x / len, y / len, z / len};
     }
 };
+
+namespace util {
+
+inline std::string ToLower(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        out.push_back(static_cast<char>(std::tolower(c)));
+    }
+    return out;
+}
+
+inline uint32_t PlayerBit(int id) {
+    return (id >= 1 && id <= kMaxPlayers) ? (1u << static_cast<uint32_t>(id - 1)) : 0u;
+}
+
+inline bool SegmentIntersectsAabb(const Vec3& a, const Vec3& b, const Vec3& bMin, const Vec3& bMax,
+                                  float margin = 0.0f, float* outT = nullptr) {
+    const Vec3 lo{bMin.x - margin, bMin.y - margin, bMin.z - margin};
+    const Vec3 hi{bMax.x + margin, bMax.y + margin, bMax.z + margin};
+    const Vec3 d = b - a;
+    float tMin = 0.0f;
+    float tMax = 1.0f;
+    const float aArr[3] = {a.x, a.y, a.z};
+    const float dArr[3] = {d.x, d.y, d.z};
+    const float loArr[3] = {lo.x, lo.y, lo.z};
+    const float hiArr[3] = {hi.x, hi.y, hi.z};
+    for (int i = 0; i < 3; ++i) {
+        if (std::fabs(dArr[i]) < 1e-8f) {
+            if (aArr[i] < loArr[i] || aArr[i] > hiArr[i]) return false;
+        } else {
+            const float invD = 1.0f / dArr[i];
+            float t1 = (loArr[i] - aArr[i]) * invD;
+            float t2 = (hiArr[i] - aArr[i]) * invD;
+            if (t1 > t2) std::swap(t1, t2);
+            tMin = std::max(tMin, t1);
+            tMax = std::min(tMax, t2);
+            if (tMin > tMax) return false;
+        }
+    }
+    if (outT) *outT = tMin;
+    return true;
+}
+
+} // namespace util
 
 enum class HookResult : int {
     Continue = 0,

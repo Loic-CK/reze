@@ -41,14 +41,7 @@ constexpr float kButtonCooldownSlack = 0.05f;
 // view that callers must not retain across polling or lifecycle mutation.
 WorldSnapshot g_snapshot{};
 
-std::string ToLower(const std::string& s) {
-    std::string out;
-    out.reserve(s.size());
-    for (unsigned char c : s) {
-        out.push_back(static_cast<char>(std::tolower(c)));
-    }
-    return out;
-}
+using reze::util::ToLower;
 
 Vec3 BoxCenter(const Vec3& lo, const Vec3& hi) {
     return (lo + hi) * 0.5f;

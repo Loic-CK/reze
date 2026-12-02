@@ -44,6 +44,8 @@ void StateClear();
 std::string StorageLoadJson(const std::string& ns, const std::string& key, bool& outFound);
 bool StorageSaveJson(const std::string& ns, const std::string& key, const std::string& jsonStr);
 bool StorageRemove(const std::string& ns, const std::string& key);
+std::string EscapeJsonKey(const std::string& s);
+void ClearPendingException(JSContext* ctx);
 
 double PerfNowMs();
 int PerfBegin(const std::string& label);

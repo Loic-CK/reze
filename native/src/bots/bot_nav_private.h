@@ -120,7 +120,7 @@ extern std::vector<LearnedRoute> g_learnedRoutes;
 extern uint32_t g_roamSeed;
 
 bool FinitePoint(const Vec3& p);
-std::string ToLower(const std::string& s);
+using reze::util::ToLower;
 int64_t MakeGridKey(int gx, int gy, int gz);
 int QuantizeCoord(float v, float step);
 bool PointInsideAabb(const Vec3& p, const Vec3& bMin, const Vec3& bMax, float margin = 0.0f);

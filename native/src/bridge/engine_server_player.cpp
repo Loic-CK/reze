@@ -1,8 +1,6 @@
-// Private textual fragment included once by ../reapi_bridge.cpp.
+#include "bridge/regame_internal.h"
 
-// ============================================================================
-// Script -> Engine Primitives (`reze::engine::*`)
-// ============================================================================
+using namespace reze::regame_bridge;
 
 namespace reze::engine {
 

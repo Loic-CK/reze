@@ -1,7 +1,8 @@
-// Private textual fragment included once by ../plugin.cpp.
-// Callback tables and hook ordering intentionally remain unchanged.
+#include "bridge/plugin_internal.h"
 
-namespace {
+using reze::util::PlayerBit;
+
+namespace reze::plugin_bridge {
 
 // ============================================================================
 // Metamod-R DLL Callbacks
@@ -381,11 +382,11 @@ META_FUNCTIONS g_MetaFunctionTable = {
     nullptr,                 // pfnGetEntityAPI_Post
     GetEntityAPI2,           // pfnGetEntityAPI2
     GetEntityAPI2_Post,      // pfnGetEntityAPI2_Post
-    GetNewDLLFunctions,      // pfnGetNewDLLFunctions
+    nullptr,                 // pfnGetNewDLLFunctions
     nullptr,                 // pfnGetNewDLLFunctions_Post
-    GetEngineFunctions,      // pfnGetEngineFunctions
-    GetEngineFunctions_Post  // pfnGetEngineFunctions_Post
+    nullptr,                 // pfnGetEngineFunctions
+    nullptr                  // pfnGetEngineFunctions_Post
 };
 
 
-} // namespace
+} // namespace reze::plugin_bridge

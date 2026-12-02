@@ -1,7 +1,6 @@
-// Private textual fragment included once by ../plugin.cpp.
-// State and helper linkage intentionally remains translation-unit local.
+#include "bridge/plugin_internal.h"
 
-namespace {
+namespace reze::plugin_bridge {
 
 IRehldsApi* g_RehldsApi = nullptr;
 const RehldsFuncs_t* g_RehldsFuncs = nullptr;
@@ -18,14 +17,14 @@ std::string g_ScriptsDir;
 // Set to "0" to opt back into Phase A coexistence mode.
 // Registered at attach; note server.cfg/command line execute after the VM boots,
 // so the registered default is what counts at boot.
-static cvar_t g_CvarNativeStandalone = {
+cvar_t g_CvarNativeStandalone = {
     "reze_native_standalone", const_cast<char*>("1"), 1, 0.0f, nullptr,
 };
 
 // reze_enable_selftests: defaults to "0" — the test/stress harnesses under
 // native/scripts/tests/ are excluded from production release tarballs and are
 // only dynamically imported by main.js when this cvar is "1" (debug/QA runs).
-static cvar_t g_CvarEnableSelftests = {
+cvar_t g_CvarEnableSelftests = {
     "reze_enable_selftests", const_cast<char*>("0"), 0, 0.0f, nullptr,
 };
 
@@ -57,11 +56,7 @@ int GetEdictIndexSafe(const edict_t* ent) {
 
 // Canonical 32-slot player bitmask: slot id (1..32) maps to bit (id - 1),
 // so slot 32 is bit 31 — never 1u << 32 (UB) and never skipped.
-inline uint32_t PlayerBit(int id) {
-    return (id >= 1 && id <= reze::kMaxPlayers)
-               ? (1u << static_cast<uint32_t>(id - 1))
-               : 0u;
-}
+using reze::util::PlayerBit;
 
 // Canonical semiclip team: 0 = none/spectator, 1 = human, 2 = zombie.
 // Normalizes g_SemiclipTeam (already 1=human, 2=zombie) and the ReGameDLL
@@ -270,4 +265,4 @@ void SrvCmd_PerfReset() {
 }
 
 
-} // namespace
+} // namespace reze::plugin_bridge

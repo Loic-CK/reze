@@ -533,19 +533,16 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
                         visitedBsp.insert(d.bspIndex).second) {
                         if (const auto* act = PickBestActivator(g, world, from, d.activators, visitedBsp)) {
                             const auto* btn = FindWorldButton(g, world, act->activatorBspIndex);
-                            const int btnEnt = btn ? btn->entId : 0;
                             NavPlanResult sub = PlanPathInternal(
                                 g, world, from, act->activatorPos, opts, useEngineTraces, depth + 1, visitedBsp, budget);
                             if (!sub.valid || sub.partial) return sub;
                             res.waypoints = std::move(sub.waypoints);
                             res.waypointKinds = std::move(sub.waypointKinds);
                             for (const auto& sg : sub.subGoals) {
-                                if (sg.action != NavActionKind::MoveTo) {
-                                    res.subGoals.push_back(sg);
-                                }
+                                if (sg.action != NavActionKind::MoveTo) res.subGoals.push_back(sg);
                             }
                             res.subGoals.push_back(NavSubGoal{
-                                NavActionKind::Press, btnEnt, act->activatorBspIndex, act->activatorPos,
+                                NavActionKind::Press, btn ? btn->entId : 0, act->activatorBspIndex, act->activatorPos,
                                 act->method, act->totalDelaySec,
                                 act->activatorTargetname.empty() ? act->activatorClassname : act->activatorTargetname
                             });

@@ -11,14 +11,7 @@ namespace reze::bsp::detail {
 
 namespace {
 
-std::string ToLower(const std::string& s) {
-    std::string out;
-    out.reserve(s.size());
-    for (unsigned char c : s) {
-        out.push_back(static_cast<char>(std::tolower(c)));
-    }
-    return out;
-}
+using reze::util::ToLower;
 
 std::string Trim(const std::string& s) {
     size_t start = 0;
@@ -30,20 +23,6 @@ std::string Trim(const std::string& s) {
         --end;
     }
     return s.substr(start, end - start);
-}
-
-Vec3 ParseVec3(const std::string& val) {
-    Vec3 out{};
-    const char* p = val.c_str();
-    char* end = nullptr;
-    out.x = std::strtof(p, &end);
-    if (end && *end != '\0') {
-        out.y = std::strtof(end, &end);
-        if (end && *end != '\0') {
-            out.z = std::strtof(end, nullptr);
-        }
-    }
-    return out;
 }
 
 bool IsStandardMultiManagerKey(const std::string& lowerKey) {
@@ -162,18 +141,6 @@ float ExtractDefendSecondsFromText(const std::string& text) {
         }
     }
     return 0.0f;
-}
-
-bool LooksLikeEscapeKeyword(const std::string& text) {
-    const std::string lower = ToLower(text);
-    return lower.find("escape") != std::string::npos ||
-           lower.find("nuke") != std::string::npos ||
-           lower.find("heli") != std::string::npos ||
-           lower.find("chopper") != std::string::npos ||
-           lower.find("boat") != std::string::npos ||
-           lower.find("extract") != std::string::npos ||
-           lower.find("final") != std::string::npos ||
-           lower.find("win") != std::string::npos;
 }
 
 std::string CleanLabel(const std::string& in) {

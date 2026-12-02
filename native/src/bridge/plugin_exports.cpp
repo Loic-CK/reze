@@ -1,8 +1,6 @@
-// Private textual fragment included once by ../plugin.cpp.
+#include "bridge/plugin_internal.h"
 
-// ============================================================================
-// Metamod-R C Exports
-// ============================================================================
+using namespace reze::plugin_bridge;
 
 extern "C" {
 
@@ -100,39 +98,6 @@ int GetEntityAPI2_Post(DLL_FUNCTIONS* pFunctionTable, int* interfaceVersion) {
         return FALSE;
     }
     std::memcpy(pFunctionTable, &g_DllFuncTablePost, sizeof(DLL_FUNCTIONS));
-    return TRUE;
-}
-
-__attribute__((visibility("default")))
-int GetNewDLLFunctions(NEW_DLL_FUNCTIONS* pNewFunctionTable, int* interfaceVersion) {
-    if (!pNewFunctionTable || !interfaceVersion) return FALSE;
-    if (*interfaceVersion != NEW_DLL_FUNCTIONS_VERSION) {
-        *interfaceVersion = NEW_DLL_FUNCTIONS_VERSION;
-        return FALSE;
-    }
-    std::memset(pNewFunctionTable, 0, sizeof(NEW_DLL_FUNCTIONS));
-    return TRUE;
-}
-
-__attribute__((visibility("default")))
-int GetEngineFunctions(enginefuncs_t* pengfuncsFromEngine, int* interfaceVersion) {
-    if (!pengfuncsFromEngine || !interfaceVersion) return FALSE;
-    if (*interfaceVersion != ENGINE_INTERFACE_VERSION) {
-        *interfaceVersion = ENGINE_INTERFACE_VERSION;
-        return FALSE;
-    }
-    std::memset(pengfuncsFromEngine, 0, sizeof(enginefuncs_t));
-    return TRUE;
-}
-
-__attribute__((visibility("default")))
-int GetEngineFunctions_Post(enginefuncs_t* pengfuncsFromEngine, int* interfaceVersion) {
-    if (!pengfuncsFromEngine || !interfaceVersion) return FALSE;
-    if (*interfaceVersion != ENGINE_INTERFACE_VERSION) {
-        *interfaceVersion = ENGINE_INTERFACE_VERSION;
-        return FALSE;
-    }
-    std::memset(pengfuncsFromEngine, 0, sizeof(enginefuncs_t));
     return TRUE;
 }
 

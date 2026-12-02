@@ -1,7 +1,6 @@
-// Private textual fragment included once by ../reapi_bridge.cpp.
-// Hook bodies and execution order intentionally remain unchanged.
+#include "bridge/regame_internal.h"
 
-namespace {
+namespace reze::regame_bridge {
 
 // ============================================================================
 // ReGameDLL 5.30 Hookchain Handlers
@@ -43,12 +42,7 @@ BOOL Hook_CSGameRules_FPlayerCanRespawn(IReGameHook_CSGameRules_FPlayerCanRespaw
 
 // Set while a script-initiated reze::engine::EndRound is inside
 // TerminateRound, so Hook_RoundEnd does not fire OnRoundEnd a second time.
-static bool g_inScriptEndRound = false;
-struct ScopedFlag {
-    bool& flag;
-    explicit ScopedFlag(bool& f) : flag(f) { flag = true; }
-    ~ScopedFlag() { flag = false; }
-};
+bool g_inScriptEndRound = false;
 
 bool Hook_RoundEnd(IReGameHook_RoundEnd* chain, int status, ScenarioEventEndRound event, float tmDelay) {
     const auto winStatus = static_cast<reze::WinStatus>(status);
@@ -502,45 +496,34 @@ void Hook_ApplyMultiDamage(IReGameHook_ApplyMultiDamage* chain, entvars_t* pevIn
     }
 }
 
+void ApplyGrenadeThrowHook(entvars_t* pevOwner, CGrenade* gren, reze::GrenadeSlot slot, float time) {
+    if (!gren || !gren->pev) return;
+    const int owner = (pevOwner && pevOwner->pContainingEntity) ? IndexOf(pevOwner->pContainingEntity) : 0;
+    float fuse = time;
+    const auto res = reze::events::OnGrenadeThrow(owner, IndexOfEnt(gren), slot, fuse);
+    if (gpGlobals && fuse >= 0.0f && (res == reze::HookResult::Handled || std::fabs(fuse - time) > 1e-4f)) {
+        gren->pev->dmgtime = gpGlobals->time + fuse;
+    }
+}
+
 CGrenade* Hook_ThrowHeGrenade(IReGameHook_ThrowHeGrenade* chain, entvars_t* pevOwner, Vector& vecStart,
                               Vector& vecVelocity, float time, int iTeam, unsigned short usEvent) {
     CGrenade* gren = chain->callNext(pevOwner, vecStart, vecVelocity, time, iTeam, usEvent);
-    if (gren && gren->pev) {
-        const int owner = (pevOwner && pevOwner->pContainingEntity) ? IndexOf(pevOwner->pContainingEntity) : 0;
-        float fuse = time;
-        const auto res = reze::events::OnGrenadeThrow(owner, IndexOfEnt(gren), reze::GrenadeSlot::HE, fuse);
-        if (gpGlobals && fuse >= 0.0f && (res == reze::HookResult::Handled || std::fabs(fuse - time) > 1e-4f)) {
-            gren->pev->dmgtime = gpGlobals->time + fuse;
-        }
-    }
+    ApplyGrenadeThrowHook(pevOwner, gren, reze::GrenadeSlot::HE, time);
     return gren;
 }
 
 CGrenade* Hook_ThrowFlashbang(IReGameHook_ThrowFlashbang* chain, entvars_t* pevOwner, Vector& vecStart,
                               Vector& vecVelocity, float time) {
     CGrenade* gren = chain->callNext(pevOwner, vecStart, vecVelocity, time);
-    if (gren && gren->pev) {
-        const int owner = (pevOwner && pevOwner->pContainingEntity) ? IndexOf(pevOwner->pContainingEntity) : 0;
-        float fuse = time;
-        const auto res = reze::events::OnGrenadeThrow(owner, IndexOfEnt(gren), reze::GrenadeSlot::Flash, fuse);
-        if (gpGlobals && fuse >= 0.0f && (res == reze::HookResult::Handled || std::fabs(fuse - time) > 1e-4f)) {
-            gren->pev->dmgtime = gpGlobals->time + fuse;
-        }
-    }
+    ApplyGrenadeThrowHook(pevOwner, gren, reze::GrenadeSlot::Flash, time);
     return gren;
 }
 
 CGrenade* Hook_ThrowSmokeGrenade(IReGameHook_ThrowSmokeGrenade* chain, entvars_t* pevOwner, Vector& vecStart,
                                  Vector& vecVelocity, float time, unsigned short usEvent) {
     CGrenade* gren = chain->callNext(pevOwner, vecStart, vecVelocity, time, usEvent);
-    if (gren && gren->pev) {
-        const int owner = (pevOwner && pevOwner->pContainingEntity) ? IndexOf(pevOwner->pContainingEntity) : 0;
-        float fuse = time;
-        const auto res = reze::events::OnGrenadeThrow(owner, IndexOfEnt(gren), reze::GrenadeSlot::Smoke, fuse);
-        if (gpGlobals && fuse >= 0.0f && (res == reze::HookResult::Handled || std::fabs(fuse - time) > 1e-4f)) {
-            gren->pev->dmgtime = gpGlobals->time + fuse;
-        }
-    }
+    ApplyGrenadeThrowHook(pevOwner, gren, reze::GrenadeSlot::Smoke, time);
     return gren;
 }
 
@@ -591,4 +574,4 @@ void Hook_CGrenade_ExplodeSmokeGrenade(IReGameHook_CGrenade_ExplodeSmokeGrenade*
 }
 
 
-} // namespace
+} // namespace reze::regame_bridge

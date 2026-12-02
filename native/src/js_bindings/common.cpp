@@ -181,10 +181,7 @@ ScreenShakeParams ReadScreenShakeParams(JSContext* ctx, JSValueConst obj) {
 }
 
 std::string LowerStr(const std::string& s) {
-    std::string out;
-    out.reserve(s.size());
-    for (unsigned char c : s) out.push_back(static_cast<char>(std::tolower(c)));
-    return out;
+    return reze::util::ToLower(s);
 }
 
 int GetPlayerId(JSValueConst thisVal) {

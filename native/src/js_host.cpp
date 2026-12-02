@@ -43,12 +43,7 @@ double NowMonotonicSec() {
 }
 
 std::string ToLowerStr(const std::string& s) {
-    std::string out;
-    out.reserve(s.size());
-    for (unsigned char c : s) {
-        out.push_back(static_cast<char>(std::tolower(c)));
-    }
-    return out;
+    return reze::util::ToLower(s);
 }
 
 
@@ -67,8 +62,7 @@ VmContextState* GetCtxState(JSContext* ctx) {
 }
 
 void ClearPendingException(JSContext* ctx) {
-    JSValue exc = JS_GetException(ctx);
-    JS_FreeValue(ctx, exc);
+    reze::vm_internal::ClearPendingException(ctx);
 }
 
 std::string FormatJsException(JSContext* ctx) {

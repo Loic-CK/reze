@@ -53,7 +53,19 @@ target_compile_options(quickjs_ng PRIVATE
 # ---------------------------------------------------------------------------
 add_library(reze_mm_i386 SHARED
     src/plugin.cpp
+    src/bridge/plugin_host_state.cpp
+    src/bridge/plugin_callbacks.cpp
+    src/bridge/plugin_rehlds_bridge.cpp
+    src/bridge/plugin_exports.cpp
     src/reapi_bridge.cpp
+    src/bridge/regame_support.cpp
+    src/bridge/regame_hooks.cpp
+    src/bridge/regame_lifecycle.cpp
+    src/bridge/engine_server_player.cpp
+    src/bridge/engine_items.cpp
+    src/bridge/engine_network.cpp
+    src/bridge/engine_entities.cpp
+    src/bridge/engine_movement.cpp
     src/bsp_parser.cpp
     src/world/bsp_entity_parser.cpp
     src/world/bsp_causal.cpp
@@ -65,7 +77,6 @@ add_library(reze_mm_i386 SHARED
     src/bots/bot_engine_weapons.cpp
     src/bots/bot_engine_movement.cpp
     src/bot_world.cpp
-    src/bot_nav.cpp
     src/bots/bot_nav_state.cpp
     src/bots/bot_nav_geometry.cpp
     src/bots/bot_nav_grid.cpp
@@ -114,12 +125,28 @@ target_include_directories(reze_mm_i386 PRIVATE
 # Isolate ReHLDS headers (plugin.cpp) from ReGameDLL headers (reapi_bridge.cpp)
 # because both SDKs ship distinct hookchains.h templates. Use -isystem for
 # third-party SDK dirs so external headers don't pollute -Wall -Wextra.
-set_source_files_properties(src/plugin.cpp PROPERTIES
+set_source_files_properties(
+    src/plugin.cpp
+    src/bridge/plugin_host_state.cpp
+    src/bridge/plugin_callbacks.cpp
+    src/bridge/plugin_rehlds_bridge.cpp
+    src/bridge/plugin_exports.cpp
+    PROPERTIES
     COMPILE_OPTIONS
         "-isystem;${METAMOD_DIR};-isystem;${REHLDS_DIR}/common;-isystem;${REHLDS_DIR}/dlls;-isystem;${REHLDS_DIR}/engine;-isystem;${REHLDS_DIR}/pm_shared;-isystem;${REHLDS_DIR}/public/rehlds;-isystem;${REHLDS_DIR}/public"
 )
 
-set_source_files_properties(src/reapi_bridge.cpp PROPERTIES
+set_source_files_properties(
+    src/reapi_bridge.cpp
+    src/bridge/regame_support.cpp
+    src/bridge/regame_hooks.cpp
+    src/bridge/regame_lifecycle.cpp
+    src/bridge/engine_server_player.cpp
+    src/bridge/engine_items.cpp
+    src/bridge/engine_network.cpp
+    src/bridge/engine_entities.cpp
+    src/bridge/engine_movement.cpp
+    PROPERTIES
     COMPILE_OPTIONS
         "-isystem;${METAMOD_DIR};-isystem;${REGAME_DIR};-isystem;${REGAME_DIR}/public/regamedll;-isystem;${REGAME_DIR}/public;-isystem;${REGAME_DIR}/common;-isystem;${REGAME_DIR}/dlls;-isystem;${REGAME_DIR}/engine;-isystem;${REGAME_DIR}/pm_shared;-isystem;${REGAME_DIR}/game_shared"
     COMPILE_DEFINITIONS "REGAMEDLL_API;USE_QSTRING"

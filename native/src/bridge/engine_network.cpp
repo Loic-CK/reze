@@ -1,4 +1,6 @@
-// Private textual fragment included once by ../reapi_bridge.cpp.
+#include "bridge/regame_internal.h"
+
+using namespace reze::regame_bridge;
 
 namespace reze::engine {
 
@@ -416,11 +418,11 @@ void SendBeamFollow(int ent, int spriteIndex, int lifeTenths, int width, ColorRg
     g_engfuncs.pfnMessageEnd();
 }
 
-void SendBeamPoints(const Vec3& start, const Vec3& end, int spriteIndex, int lifeTenths, int width,
-                    int noise, ColorRgb color, int brightness, int speed) {
-    if (!g_engfuncs.pfnMessageBegin) return;
-    float pos[3] = {start.x, start.y, start.z};
-    g_engfuncs.pfnMessageBegin(MSG_PVS, SVC_TEMPENTITY, pos, nullptr);
+void WriteBeamPointsMsg(int msgDest, const float* pvsOrigin, edict_t* targetEdict,
+                        const Vec3& start, const Vec3& end, int spriteIndex, int lifeTenths,
+                        int width, int noise, ColorRgb color, int brightness, int speed) {
+    if (!g_BridgeServerActive || !g_engfuncs.pfnMessageBegin || spriteIndex <= 0) return;
+    g_engfuncs.pfnMessageBegin(msgDest, SVC_TEMPENTITY, pvsOrigin, targetEdict);
     g_engfuncs.pfnWriteByte(TE_BEAMPOINTS);
     g_engfuncs.pfnWriteCoord(start.x);
     g_engfuncs.pfnWriteCoord(start.y);
@@ -431,38 +433,6 @@ void SendBeamPoints(const Vec3& start, const Vec3& end, int spriteIndex, int lif
     g_engfuncs.pfnWriteShort(spriteIndex);
     g_engfuncs.pfnWriteByte(0);
     g_engfuncs.pfnWriteByte(10);
-    g_engfuncs.pfnWriteByte(lifeTenths);
-    g_engfuncs.pfnWriteByte(width);
-    g_engfuncs.pfnWriteByte(noise);
-    g_engfuncs.pfnWriteByte(color.r);
-    g_engfuncs.pfnWriteByte(color.g);
-    g_engfuncs.pfnWriteByte(color.b);
-    g_engfuncs.pfnWriteByte(brightness);
-    g_engfuncs.pfnWriteByte(speed);
-    g_engfuncs.pfnMessageEnd();
-}
-
-void SendBeamPointsTo(int target, const Vec3& start, const Vec3& end, int spriteIndex, int lifeTenths,
-                      int width, int noise, ColorRgb color, int brightness, int speed) {
-    if (!g_BridgeServerActive || !g_engfuncs.pfnMessageBegin || spriteIndex <= 0) return;
-    if (target == 0) {
-        SendBeamPoints(start, end, spriteIndex, lifeTenths, width, noise, color, brightness, speed);
-        return;
-    }
-    if (!IsPlayerConnected(target) || IsPlayerBot(target) || IsPlayerHltv(target)) return;
-    edict_t* e = EdictOf(target);
-    if (!e || !e->pvPrivateData) return;
-    g_engfuncs.pfnMessageBegin(MSG_ONE_UNRELIABLE, SVC_TEMPENTITY, nullptr, e);
-    g_engfuncs.pfnWriteByte(TE_BEAMPOINTS);
-    g_engfuncs.pfnWriteCoord(start.x);
-    g_engfuncs.pfnWriteCoord(start.y);
-    g_engfuncs.pfnWriteCoord(start.z);
-    g_engfuncs.pfnWriteCoord(end.x);
-    g_engfuncs.pfnWriteCoord(end.y);
-    g_engfuncs.pfnWriteCoord(end.z);
-    g_engfuncs.pfnWriteShort(spriteIndex);
-    g_engfuncs.pfnWriteByte(0); // startFrame
-    g_engfuncs.pfnWriteByte(10); // frameRate
     g_engfuncs.pfnWriteByte(std::clamp(lifeTenths, 1, 255));
     g_engfuncs.pfnWriteByte(std::clamp(width, 1, 255));
     g_engfuncs.pfnWriteByte(std::clamp(noise, 0, 255));
@@ -472,6 +442,24 @@ void SendBeamPointsTo(int target, const Vec3& start, const Vec3& end, int sprite
     g_engfuncs.pfnWriteByte(std::clamp(brightness, 0, 255));
     g_engfuncs.pfnWriteByte(std::clamp(speed, 0, 255));
     g_engfuncs.pfnMessageEnd();
+}
+
+void SendBeamPoints(const Vec3& start, const Vec3& end, int spriteIndex, int lifeTenths, int width,
+                    int noise, ColorRgb color, int brightness, int speed) {
+    float pos[3] = {start.x, start.y, start.z};
+    WriteBeamPointsMsg(MSG_PVS, pos, nullptr, start, end, spriteIndex, lifeTenths, width, noise, color, brightness, speed);
+}
+
+void SendBeamPointsTo(int target, const Vec3& start, const Vec3& end, int spriteIndex, int lifeTenths,
+                      int width, int noise, ColorRgb color, int brightness, int speed) {
+    if (target == 0) {
+        SendBeamPoints(start, end, spriteIndex, lifeTenths, width, noise, color, brightness, speed);
+        return;
+    }
+    if (!IsPlayerConnected(target) || IsPlayerBot(target) || IsPlayerHltv(target)) return;
+    edict_t* e = EdictOf(target);
+    if (!e || !e->pvPrivateData) return;
+    WriteBeamPointsMsg(MSG_ONE_UNRELIABLE, nullptr, e, start, end, spriteIndex, lifeTenths, width, noise, color, brightness, speed);
 }
 
 void SendBeamEnts(int startEnt, int endEnt, int spriteIndex, int lifeTenths, int width,

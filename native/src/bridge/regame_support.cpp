@@ -1,7 +1,6 @@
-// Private textual fragment included once by ../reapi_bridge.cpp.
-// ReGameDLL state/helpers intentionally remain translation-unit local.
+#include "bridge/regame_internal.h"
 
-namespace {
+namespace reze::regame_bridge {
 
 // ============================================================================
 // ReGameDLL API Handles & State
@@ -24,118 +23,15 @@ std::array<int, reze::kMaxPlayers + 1> g_AirJumpsUsed{};
 std::array<bool, reze::kMaxPlayers + 1> g_PlayerIsBot{};
 
 // Native GoldSrc menu state per player
-struct ActivePlayerMenu {
-    bool active = false;
-    int menuId = 0;
-    reze::MenuSpec spec;
-    int page = 0;
-    double expireTime = 0.0;
-};
 std::array<ActivePlayerMenu, reze::kMaxPlayers + 1> g_PlayerMenus{};
 int g_NextMenuId = 1;
 
 // Cached UserMessage IDs (refreshed on map start)
-struct UserMsgIds {
-    int sayText = 0;
-    int textMsg = 0;
-    int showMenu = 0;
-    int barTime2 = 0;
-    int scenario = 0;
-    int screenFade = 0;
-    int statusText = 0;
-    int deathMsg = 0;
-    int sendAudio = 0;
-    int teamInfo = 0;
-    int armorType = 0;
-    int screenShake = 0;
-    int hostagePos = 0;
-    int hostageK = 0;
-    int bombDrop = 0;
-    int bombPickup = 0;
-    int motd = 0;
-    int serverName = 0;
-};
 UserMsgIds g_MsgIds{};
 
 // ============================================================================
 // Safe Entity / Player Access Helpers (YaPB pre-init safe!)
 // ============================================================================
-
-inline int MaxClientsSafe() {
-    return gpGlobals ? std::min(gpGlobals->maxClients, reze::kMaxPlayers) : reze::kMaxPlayers;
-}
-
-inline edict_t* EdictOf(int idx) {
-    if (idx < 0 || !g_engfuncs.pfnPEntityOfEntIndex) return nullptr;
-    edict_t* e = g_engfuncs.pfnPEntityOfEntIndex(idx);
-    if (!e || e->free) return nullptr;
-    return e;
-}
-
-inline int IndexOf(const edict_t* e) {
-    if (!e || !g_engfuncs.pfnIndexOfEdict) return -1;
-    return g_engfuncs.pfnIndexOfEdict(e);
-}
-
-inline int IndexOfEnt(CBaseEntity* pEnt) {
-    if (!pEnt || !pEnt->pev) return -1;
-    edict_t* e = pEnt->pev->pContainingEntity;
-    return IndexOf(e);
-}
-
-inline CBasePlayer* GetBasePlayerSafe(int id) {
-    if (id < 1 || id > MaxClientsSafe()) return nullptr;
-    edict_t* e = EdictOf(id);
-    if (!e || !e->pvPrivateData) return nullptr;
-    return reinterpret_cast<CBasePlayer*>(e->pvPrivateData);
-}
-
-inline CBaseEntity* GetBaseEntitySafe(int ent) {
-    edict_t* e = EdictOf(ent);
-    if (!e || !e->pvPrivateData) return nullptr;
-    return reinterpret_cast<CBaseEntity*>(e->pvPrivateData);
-}
-
-// Validates that an entity index really is a CBasePlayerWeapon before casting.
-// CBaseEntity has no IsWeapon() in the ReGameDLL SDK (only CBasePlayerItem does),
-// so the "weapon_" classname prefix is the safe discriminator: every player weapon
-// uses a weapon_* classname, while weaponbox/shield do not ("weaponbox"[6] == 'x').
-inline CBasePlayerWeapon* WeaponOf(int weaponEnt) {
-    edict_t* e = EdictOf(weaponEnt);
-    if (!e || !e->pvPrivateData || e->v.classname.IsNull()) return nullptr;
-    const char* cls = STRING(e->v.classname);
-    if (!cls || std::strncmp(cls, "weapon_", 7) != 0) return nullptr;
-    CBaseEntity* ent = GetBaseEntitySafe(weaponEnt);
-    if (!ent) return nullptr;
-    return static_cast<CBasePlayerWeapon*>(ent);
-}
-
-// ReGameDLL has no CBreakable::TakeDamage hookchain, so multi-damage weapons
-// (rifles, pistols, multi-pellet shotguns, knife) reach func_breakable through
-// ClearMultiDamage -> AddMultiDamage* -> ApplyMultiDamage instead.
-inline bool IsFuncBreakable(edict_t* e) {
-    return e && !e->free && !e->v.classname.IsNull() &&
-           std::strcmp(STRING(e->v.classname), "func_breakable") == 0;
-}
-
-// Defined with the other bridge state next to g_PrecachedModels below.
-extern std::unordered_set<int> g_NativeBossEnts;
-
-// Native boss entities (engine::CreateBossEntity) are shootable info_target
-// edicts whose index is registered in g_NativeBossEnts.
-inline bool IsNativeBossEnt(edict_t* e) {
-    return e && !e->free && g_NativeBossEnts.find(IndexOf(e)) != g_NativeBossEnts.end();
-}
-
-// ============================================================================
-// CBaseEntity::Use Vtable Hook
-// ============================================================================
-// ReGameDLL's DispatchUse / CBasePlayer::PlayerUse / FireTargets invoke
-// CBaseEntity::Use(...) through the entity's C++ vtable, which bypasses
-// DLL_FUNCTIONS::pfnUse (MM_Use) entirely — so a +USE press on a func_button
-// never fired the JS `entity_use` event. Patching the vtable slot makes the
-// event fire on every use path exactly once (MM_Use returns MRES_IGNORED for
-// hooked entities so DispatchUse -> Hook_CBaseEntity_Use is the single path).
 
 using OrigUseFn = void (*)(CBaseEntity* self, CBaseEntity* pActivator, CBaseEntity* pCaller, USE_TYPE useType, float value);
 
@@ -144,21 +40,7 @@ size_t g_UseVtableSlot = 0;
 
 // memcpy-based fn<->void* conversion: avoids conditionally-supported
 // function-pointer/object-pointer casts (clean under -Wall -Wextra -pedantic).
-template <typename F>
-inline void* FnToVoid(F f) {
-    void* p = nullptr;
-    static_assert(sizeof(p) == sizeof(f), "function pointer size mismatch");
-    std::memcpy(&p, &f, sizeof(p));
-    return p;
-}
-
-template <typename F>
-inline F VoidToFn(void* p) {
-    F f = nullptr;
-    static_assert(sizeof(p) == sizeof(f), "function pointer size mismatch");
-    std::memcpy(&f, &p, sizeof(f));
-    return f;
-}
+// Vtable slot & page protection helpers follow
 
 // Itanium C++ ABI: a pointer-to-virtual-member is { ptr, adj } where
 // ptr = vtable_byte_offset + 1 (low bit set) => slot = (ptr - 1) / sizeof(void*).
@@ -248,82 +130,7 @@ void Hook_CBaseEntity_Use(CBaseEntity* self, CBaseEntity* pActivator, CBaseEntit
 // Pending func_breakable multi-damage accumulated between ClearMultiDamage and
 // ApplyMultiDamage (one entry per hit breakable; shotgun pellets and knife
 // swipes land here several times before the batch is applied).
-struct PendingBreakableDamage {
-    int entIdx = 0;
-    float preHp = 0.0f;
-    float totalDamage = 0.0f;
-    int inflictor = 0;
-    int bitsDamageType = 0;
-    bool isBoss = false;
-};
 std::vector<PendingBreakableDamage> g_PendingBreakables;
-
-inline CHalfLifeMultiplay* GetGameRulesSafe() {
-    if (!g_ReGameApi) return nullptr;
-    return reinterpret_cast<CHalfLifeMultiplay*>(g_ReGameApi->GetGameRules());
-}
-
-inline reze::Vec3 ToVec3(const Vector& v) {
-    return {v.x, v.y, v.z};
-}
-
-inline reze::Vec3 ToVec3(const float v[3]) {
-    return {v[0], v[1], v[2]};
-}
-
-inline Vector FromVec3(const reze::Vec3& v) {
-    return Vector(v.x, v.y, v.z);
-}
-
-inline uint16_t PackU16(float value, float scale) {
-    int out = static_cast<int>(value * scale);
-    if (out < 0) out = 0;
-    if (out > 0xFFFF) out = 0xFFFF;
-    return static_cast<uint16_t>(out);
-}
-
-inline int16_t PackS16(float value, float scale) {
-    int out = static_cast<int>(value * scale);
-    if (out < -32768) out = -32768;
-    if (out > 32767) out = 32767;
-    return static_cast<int16_t>(out);
-}
-
-// Light-style patterns are single lowercase a..z strings on the wire; anything
-// else is dropped, uppercase is folded, and an empty result falls back to "m".
-static void SanitizeLightStyle(const char* pattern, char out[64]) {
-    size_t o = 0;
-    if (pattern) {
-        for (size_t i = 0; pattern[i] != '\0' && o + 1 < 64; ++i) {
-            char c = pattern[i];
-            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-            if (c >= 'a' && c <= 'z') out[o++] = c;
-        }
-    }
-    if (o == 0) {
-        out[o++] = 'm';
-    }
-    out[o] = '\0';
-}
-
-// Length of the next wire-safe chunk of `s` starting at `offset`, capped at
-// `maxBytes`. If the cap would land inside a multi-byte UTF-8 sequence (the
-// byte at the cut point is a continuation byte, 0x80-0xBF), back off up to 3
-// bytes so a character is never split across two chunks; malformed input that
-// would back off to zero falls back to the raw byte cap.
-static size_t Utf8ChunkLen(const std::string& s, size_t offset, size_t maxBytes) {
-    size_t len = std::min(maxBytes, s.size() - offset);
-    if (offset + len < s.size()) {
-        size_t backoff = 0;
-        while (len > 0 && backoff < 3 &&
-               (static_cast<unsigned char>(s[offset + len]) & 0xC0) == 0x80) {
-            --len;
-            ++backoff;
-        }
-        if (len == 0) len = std::min(maxBytes, s.size() - offset);
-    }
-    return len;
-}
 
 int ResolveUserMsg(const char* name) {
     if (!gpMetaUtilFuncs || !gpMetaUtilFuncs->pfnGetUserMsgID) return 0;
@@ -352,7 +159,7 @@ void RefreshUserMsgIds() {
     g_MsgIds.serverName = ResolveUserMsg("ServerName");
 }
 
-bool BeginMsgToTarget(int target, int msgId, bool reliable = true) {
+bool BeginMsgToTarget(int target, int msgId, bool reliable) {
     if (msgId <= 0 || !g_engfuncs.pfnMessageBegin) return false;
     if (target == 0) {
         g_engfuncs.pfnMessageBegin(reliable ? MSG_ALL : MSG_BROADCAST, msgId, nullptr, nullptr);
@@ -456,7 +263,6 @@ std::unordered_set<std::string> g_PrecachedModels;
 // Shootable native boss entities (info_target with a huge HP buffer) are tracked
 // by edict index so damage hooks route them to OnBossDamage instead of the
 // func_breakable events and never let the engine deduct/remove them.
-constexpr float kNativeBossHealthBuffer = 1000000.0f;
 std::unordered_set<int> g_NativeBossEnts;
 
 char* InternEngineString(const std::string& s) {
@@ -479,4 +285,4 @@ char* InternEngineString(const std::string& s) {
 }
 
 
-} // namespace
+} // namespace reze::regame_bridge

@@ -279,21 +279,25 @@ void ProcessBoss(Boss& b, double gameTime, float dt) {
     }
 
     // --- Ground tracking / hover Z ---
-    float velZ = st.velocity.z;
-    if (cfg.hoverZ > 0.0f) {
+    auto probeFloorZ = [&]() -> float {
         const float probeTopOffset = std::max(0.0f, 36.0f + cfg.minsZ) + cfg.stepHeight + 8.0f;
         const Vec3 probeStart{newOrigin.x, newOrigin.y, newOrigin.z + probeTopOffset};
         const float probeDist = probeTopOffset + 512.0f;
         auto trf = engine::TraceHull(probeStart, probeStart + Vec3{0.0f, 0.0f, -probeDist}, 1, entId, true);
-        float floorZ = st.floorZ;
         if (!trf.startSolid && !trf.allSolid && trf.fraction < 1.0f) {
-            floorZ = trf.endPos.z - 36.0f; // human_hull endPos is the CENTER; floor surface = center - 36
-        } else if (trf.startSolid || trf.allSolid) {
-            // Point-trace fallback from just above the boss feet (no -36 offset).
+            return trf.endPos.z - 36.0f; // human_hull endPos is CENTER; floor = center - 36
+        }
+        if (trf.startSolid || trf.allSolid) {
             const Vec3 lineStart{newOrigin.x, newOrigin.y, newOrigin.z + cfg.stepHeight + 16.0f};
             const auto tl = engine::TraceLine(lineStart, lineStart + Vec3{0.0f, 0.0f, -512.0f}, entId, true);
-            if (!tl.startSolid && !tl.allSolid && tl.fraction < 1.0f) floorZ = tl.endPos.z;
+            if (!tl.startSolid && !tl.allSolid && tl.fraction < 1.0f) return tl.endPos.z;
         }
+        return st.floorZ;
+    };
+
+    float velZ = st.velocity.z;
+    if (cfg.hoverZ > 0.0f) {
+        const float floorZ = probeFloorZ();
         st.floorZ = floorZ;
         float targetZ = floorZ + cfg.hoverZ +
                         std::sin(static_cast<float>(gameTime) * cfg.hoverBobFreq) * cfg.hoverBobAmp;
@@ -307,19 +311,7 @@ void ProcessBoss(Boss& b, double gameTime, float dt) {
         velZ = 0.0f;
         st.onGround = false;
     } else {
-        // Ground boss: probe the floor from above the current Z down past 512.
-        const float probeTopOffset = std::max(0.0f, 36.0f + cfg.minsZ) + cfg.stepHeight + 8.0f;
-        const Vec3 probeStart{newOrigin.x, newOrigin.y, newOrigin.z + probeTopOffset};
-        const float probeDist = probeTopOffset + 512.0f;
-        auto trf = engine::TraceHull(probeStart, probeStart + Vec3{0.0f, 0.0f, -probeDist}, 1, entId, true);
-        if (!trf.startSolid && !trf.allSolid && trf.fraction < 1.0f) {
-            st.floorZ = trf.endPos.z - 36.0f; // human_hull endPos is the CENTER; floor surface = center - 36
-        } else if (trf.startSolid || trf.allSolid) {
-            // Point-trace fallback from just above the boss feet (no -36 offset).
-            const Vec3 lineStart{newOrigin.x, newOrigin.y, newOrigin.z + cfg.stepHeight + 16.0f};
-            const auto tl = engine::TraceLine(lineStart, lineStart + Vec3{0.0f, 0.0f, -512.0f}, entId, true);
-            if (!tl.startSolid && !tl.allSolid && tl.fraction < 1.0f) st.floorZ = tl.endPos.z;
-        }
+        st.floorZ = probeFloorZ();
         const float floorTarget = st.floorZ + 2.0f;
         if (std::fabs(newOrigin.z - floorTarget) <= cfg.stepHeight + 8.0f) {
             // Snap/smooth onto the floor.

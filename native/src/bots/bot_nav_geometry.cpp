@@ -13,14 +13,7 @@ bool FinitePoint(const Vec3& p) {
            std::fabs(p.x) <= 65536.0f && std::fabs(p.y) <= 65536.0f && std::fabs(p.z) <= 65536.0f;
 }
 
-std::string ToLower(const std::string& s) {
-    std::string out;
-    out.reserve(s.size());
-    for (unsigned char c : s) {
-        out.push_back(static_cast<char>(std::tolower(c)));
-    }
-    return out;
-}
+using reze::util::ToLower;
 
 int64_t MakeGridKey(int gx, int gy, int gz) {
     const uint64_t ux = static_cast<uint64_t>(gx + 1024) & 0xFFFFFu;
@@ -47,35 +40,7 @@ bool InsideAnyAabb(const Vec3& p, const std::vector<WallAabb>& boxes, float marg
 }
 
 bool SegmentIntersectsAabb(const Vec3& a, const Vec3& b, const Vec3& bMin, const Vec3& bMax, float margin) {
-    const Vec3 lo{bMin.x - margin, bMin.y - margin, bMin.z - margin};
-    const Vec3 hi{bMax.x + margin, bMax.y + margin, bMax.z + margin};
-    const Vec3 d = b - a;
-    float tMin = 0.0f;
-    float tMax = 1.0f;
-
-    const float aArr[3] = {a.x, a.y, a.z};
-    const float dArr[3] = {d.x, d.y, d.z};
-    const float loArr[3] = {lo.x, lo.y, lo.z};
-    const float hiArr[3] = {hi.x, hi.y, hi.z};
-
-    for (int axis = 0; axis < 3; ++axis) {
-        if (std::fabs(dArr[axis]) < 1e-6f) {
-            if (aArr[axis] < loArr[axis] || aArr[axis] > hiArr[axis]) {
-                return false;
-            }
-        } else {
-            const float invD = 1.0f / dArr[axis];
-            float t1 = (loArr[axis] - aArr[axis]) * invD;
-            float t2 = (hiArr[axis] - aArr[axis]) * invD;
-            if (t1 > t2) std::swap(t1, t2);
-            tMin = std::max(tMin, t1);
-            tMax = std::min(tMax, t2);
-            if (tMin > tMax) {
-                return false;
-            }
-        }
-    }
-    return true;
+    return reze::util::SegmentIntersectsAabb(a, b, bMin, bMax, margin);
 }
 
 int AddNode(NavGraph& g,
