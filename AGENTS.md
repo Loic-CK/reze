@@ -59,8 +59,11 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
   **not authoritative for HLDS runtime validation**.
 - The accelerated Lima path is functional development, not performance
   certification. It uses an explicit watchdog scale, pins HLDS to one guest
-  vCPU, and keeps every scenario/assertion unchanged. Failures must not be
-  retried, suppressed, or reported as native.
+  vCPU, and may apply `EMULATION_TIME_SCALE` only to wall-clock scheduling.
+  Correctness assertions remain mandatory; watchdog trips, JS errors, and
+  crashes still fail. Default performance warnings must not override explicit
+  scenario/CLI limits. Failures must not be retried, suppressed, or reported as
+  native.
 - For the required HLDS scenarios from macOS, use an explicitly provided x86_64 Linux SSH runner. Configure a dedicated passwordless SSH key (never store or paste its private key); route Cloudflare Access hosts with:
 
   ```bash
