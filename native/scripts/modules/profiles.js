@@ -23,6 +23,7 @@ import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as econ from "./economy.js";
 import { createProfileAccountApi } from "./profiles/auth.js";
+import { createLeaderboardStore } from "./profiles/leaderboard.js";
 import { registerProfileRuntime } from "./profiles/runtime.js";
 import {
   isPlainObject,
@@ -55,11 +56,14 @@ let indexDirty = false;
 
 // Dirty tracking: profileIds with unsaved in-memory mutations (H3)
 const dirtyProfiles = new Set();
-// In-memory leaderboard index (profileId -> stats entry), fed on load/save/rebuild (H4)
-const leaderboardIndex = new Map();
-// 15 s TTL cache for getLeaderboard results (invalidated on save/delete)
-let leaderboardCache = null;
-const LEADERBOARD_CACHE_TTL_MS = 15000;
+const leaderboardStore = createLeaderboardStore({
+  ttlMs: 15000,
+  listProfileIds: () => (reze.server.listDir(PROFILES_DIR) || [])
+    .filter((file) => file.endsWith(".json") && file !== "_index.json")
+    .map((file) => file.slice(0, -".json".length))
+    .filter(isSafeProfileId),
+  loadProfile: (profileId) => loadProfileFile(profileId, false),
+});
 // Cap for the offline profile LRU cache (`profiles` Map, insertion order = LRU order)
 const MAX_CACHED_PROFILES = 128;
 let evictingProfiles = false;
@@ -131,7 +135,7 @@ function indexProfile(profile) {
 /** Scan the profiles dir, rebuild all 4 lookup maps from disk, persist index. */
 export function rebuildIndex() {
   index = { byAuthId: {}, byUsername: {}, byTokenHash: {}, byLanName: {} };
-  leaderboardIndex.clear();
+  leaderboardStore.clear();
   let count = 0;
   const files = reze.server.listDir(PROFILES_DIR) || [];
   for (const f of files) {
@@ -147,7 +151,6 @@ export function rebuildIndex() {
   // keep already-cached (live) profiles in the leaderboard index as well
   for (const cached of profiles.values()) indexLeaderboardEntry(cached);
   saveIndex();
-  leaderboardCache = null;
   return { count };
 }
 
@@ -162,17 +165,7 @@ export function markDirty(profileId) {
 
 /** Refresh the in-memory leaderboard entry for a profile. */
 function indexLeaderboardEntry(profile) {
-  if (!profile || !isSafeProfileId(profile.profileId)) return;
-  leaderboardIndex.set(profile.profileId, {
-    profileId: profile.profileId,
-    name: profile.lastName || profile.profileId,
-    level: Number(profile.economy && profile.economy.level) || 1,
-    xp: Number(profile.economy && profile.economy.xp) || 0,
-    escapes: Number(profile.career && profile.career.escapes) || 0,
-    infects: Number(profile.career && profile.career.infects) || 0,
-    bossKills: Number(profile.career && profile.career.bossKills) || 0,
-    totalDamage: Number(profile.career && profile.career.totalDamage) || 0,
-  });
+  if (profile && isSafeProfileId(profile.profileId)) leaderboardStore.index(profile);
 }
 
 /** Cache read with LRU touch (delete + re-insert => most-recently-used). */
@@ -294,7 +287,6 @@ export function saveProfileNow(profile) {
     indexProfile(profile);
     indexLeaderboardEntry(profile);
     dirtyProfiles.delete(profile.profileId);
-    leaderboardCache = null;
     if (indexDirty) saveIndex();
   }
   return ok;
@@ -333,8 +325,7 @@ export function deleteProfileById(profileId) {
   reze.server.deleteFile(`${profilePath(profileId)}.bak`);
   profiles.delete(profileId);
   dirtyProfiles.delete(profileId);
-  leaderboardIndex.delete(profileId);
-  leaderboardCache = null;
+  leaderboardStore.remove(profileId);
   for (const id of [...slotToProfile.keys()]) {
     if (slotToProfile.get(id) === profileId) slotToProfile.delete(id);
   }
@@ -663,53 +654,9 @@ export function backupAllProfiles() {
   return { ok: failed === 0, count, backupDir };
 }
 
-const LEADERBOARD_METRICS = {
-  level: "level",
-  xp: "xp",
-  escapes: "escapes",
-  infects: "infects",
-  bosses: "bossKills",
-  bossKills: "bossKills",
-  damage: "totalDamage",
-};
-
-/**
- * In-memory TTL leaderboard (H4): sorts from `leaderboardIndex` (fed on
- * load/save/rebuild) so `/top` spam never triggers disk `listDir` scans.
- * Results are cached for 15 s and invalidated whenever saveProfileNow or
- * deleteProfileById runs. If the index is empty (cold start), one fallback
- * disk scan populates it WITHOUT retaining profiles in the `profiles` LRU map.
- */
+/** Query the in-memory leaderboard index without pinning cold profiles in the LRU. */
 export function getLeaderboard(metric = "level", limit = 10) {
-  const key = LEADERBOARD_METRICS[String(metric || "").toLowerCase()] || "level";
-  const lim = Math.max(1, Math.floor(Number(limit) || 10));
-  const nowMs = Date.now();
-  if (
-    leaderboardCache &&
-    leaderboardCache.key === key &&
-    leaderboardCache.limit === lim &&
-    nowMs - leaderboardCache.at < LEADERBOARD_CACHE_TTL_MS
-  ) {
-    return leaderboardCache.result;
-  }
-  if (leaderboardIndex.size === 0) {
-    // one-time fallback scan: populate leaderboardIndex from disk, do NOT pin in `profiles`
-    const files = reze.server.listDir(PROFILES_DIR) || [];
-    for (const f of files) {
-      if (!f.endsWith(".json") || f === "_index.json") continue;
-      const pid = f.slice(0, -".json".length);
-      if (!isSafeProfileId(pid) || leaderboardIndex.has(pid)) continue;
-      loadProfileFile(pid, false);
-    }
-  }
-  const entries = [];
-  for (const e of leaderboardIndex.values()) {
-    entries.push({ ...e });
-  }
-  entries.sort((a, b) => (b[key] || 0) - (a[key] || 0) || b.xp - a.xp || a.name.localeCompare(b.name));
-  const result = entries.slice(0, lim);
-  leaderboardCache = { at: nowMs, key, limit: lim, result };
-  return result;
+  return leaderboardStore.query(metric, limit);
 }
 
 export function isProfileLocked(profile) {

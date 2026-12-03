@@ -1,3 +1,4 @@
+import hashlib
 import http.server
 import json
 import os
@@ -282,23 +283,39 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         try:
-            st = os.stat(real_target)
             fh = open(real_target, "rb")
         except OSError:
             self._send_empty(404, b"404 Not Found\n")
             return
 
-        content_type = (
-            "application/javascript; charset=utf-8"
-            if rel.endswith(".js")
-            else "text/css; charset=utf-8"
-        )
         with fh:
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: fh.read(65536), b""):
+                digest.update(chunk)
+            fh.seek(0)
+            size = os.fstat(fh.fileno()).st_size
+            content_type = (
+                "application/javascript; charset=utf-8"
+                if rel.endswith(".js")
+                else "text/css; charset=utf-8"
+            )
+            etag = f'"{digest.hexdigest()}"'
+            cache_control = "public, max-age=0, must-revalidate"
+            if self.headers.get("If-None-Match") == etag:
+                try:
+                    self.send_response(304)
+                    self.send_header("ETag", etag)
+                    self.send_header("Cache-Control", cache_control)
+                    self.end_headers()
+                except self.CONN_ERRORS:
+                    self.close_connection = True
+                return
             try:
                 self.send_response(200)
                 self.send_header("Content-Type", content_type)
-                self.send_header("Content-Length", str(st.st_size))
-                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(size))
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", cache_control)
                 self.send_header("Connection", "close")
                 self.end_headers()
                 if self.command != "HEAD":

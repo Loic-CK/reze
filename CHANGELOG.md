@@ -12,12 +12,23 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-03
+
 ### Fixed
 
 - GitLab no longer runs native compilation, package smoke testing, or server image
   publication for docs-only and CI-only commits. The three production jobs now use
   one aligned trigger list, preventing both wasted main-branch builds and pipelines
   with missing artifact dependencies.
+
+### Performance
+
+- RPG snapshots now cache leaderboard results independently by metric and limit,
+  avoiding five repeated full-index sorts each time a player refreshes or changes
+  skill points.
+- The web skill-tree keeps hidden Feats and Leaderboard panels dirty instead of
+  rebuilding them on every state refresh, and FastDL revalidates unchanged RPG
+  JavaScript/CSS assets with ETags so repeat page opens avoid the asset body.
 
 ## [1.8.1] - 2026-12-03
 

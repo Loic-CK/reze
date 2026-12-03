@@ -1,6 +1,7 @@
 "use strict";
 
 function renderFeats() {
+  DIRTY_PANEL.feats = false;
   var p = profile();
   var c = p.career || {};
   var tiles = $("career-tiles");
@@ -87,6 +88,7 @@ function lbValue(metric, e) {
   return Number(e[metric] || 0);
 }
 function renderLeaderboard() {
+  DIRTY_PANEL.lb = false;
   var toggle = $("lb-toggle");
   if (toggle) {
     clear(toggle);

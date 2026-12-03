@@ -22,6 +22,12 @@ function showTab(name) {
     renderInspector(name);
     DIRTY_TREE[name] = false;
   }
+  if (name === "feats" && DIRTY_PANEL.feats && STATE) {
+    renderFeats();
+  }
+  if (name === "lb" && DIRTY_PANEL.lb && STATE) {
+    renderLeaderboard();
+  }
 }
 
 /* ---------- Tree toolbar controls (bound to markup already in the page) ---------- */
@@ -206,6 +212,8 @@ function wireCanvas(key) {
 function renderAll() {
   DIRTY_TREE.human = true;
   DIRTY_TREE.zombie = true;
+  DIRTY_PANEL.feats = true;
+  DIRTY_PANEL.lb = true;
   renderHeader();
   // Only the visible tree rebuilds now; the hidden one stays dirty and is
   // rendered lazily on the next showTab() switch.
@@ -216,8 +224,8 @@ function renderAll() {
       DIRTY_TREE[KEYS[i]] = false;
     }
   }
-  renderFeats();
-  renderLeaderboard();
+  if (ACTIVE_TAB === "feats") renderFeats();
+  if (ACTIVE_TAB === "lb") renderLeaderboard();
 }
 
 /* ---------- Init ---------- */

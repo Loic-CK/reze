@@ -36,6 +36,7 @@ var FEAT_FILTER = "all";
    first switch instead of both trees rebuilding on every state refresh. */
 var ACTIVE_TAB = "human";
 var DIRTY_TREE = { human: true, zombie: true };
+var DIRTY_PANEL = { feats: true, lb: true };
 
 var SECTOR_LABELS = {
   human: ["FIREPOWER", "VANGUARD", "ACROBAT", "ARCANIST"],
