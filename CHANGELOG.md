@@ -12,6 +12,10 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+### Fixed
+
+- GitLab CI `gitops-hygiene` job now installs `g++-multilib` so the 32-bit `ez_compat` C++ ABI unit test compiles and runs on `node:22-bookworm-slim`, and `native/ez_compat/**/*` is included in production CI change triggers.
+
 ## [1.9.1] - 2026-12-03
 
 ### Fixed
