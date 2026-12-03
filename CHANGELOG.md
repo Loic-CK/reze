@@ -28,6 +28,9 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 - Added a focused `ze_jurassicpark4` traversal scenario that verifies 6–8 of
   8 isolated human bots reach a safe dry progression point in the 30-second
   active-round window, without relying on bot collisions or queue waits.
+- Apple Silicon unit validation now defers the Linux AMXX ABI executable check
+  to the native i386 cross-build path instead of attempting a host-architecture
+  link.
 
 ## [1.9.0] - 2026-12-03
 

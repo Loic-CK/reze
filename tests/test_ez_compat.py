@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -160,6 +161,8 @@ class EzCompatTest(unittest.TestCase):
             self.assertIn(f"public {xvar}", src)
 
     def test_cpp_host_and_amxx_module_abi(self):
+        if sys.platform == "darwin":
+            self.skipTest("32-bit Linux AMXX ABI binaries are validated by mac-dev cross-build")
         with tempfile.TemporaryDirectory() as tmp:
             exe = os.path.join(tmp, "ez_compat_host_test")
             cmd = [
