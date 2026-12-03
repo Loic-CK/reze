@@ -180,7 +180,7 @@ Vec3 PickRoamTarget(const Vec3& from) {
                 }
                 const Vec3& pV = g_graph.nodes[static_cast<size_t>(e.to)].pos;
                 const float dz = pV.z - pU.z;
-                const bool vInWater = InsideAnyAabb(pV, g_graph.waterBoxes, 32.0f);
+                const bool vInWater = IsWaterPoint(g_graph, pV);
                 if (dz < -96.0f && !vInWater) continue;
 
                 visited.insert(e.to);

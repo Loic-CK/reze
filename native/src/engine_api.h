@@ -879,6 +879,7 @@ bool SelectPlayerItem(int id, const char* classname);
 std::string GetPlayerSlotWeaponName(int id, int slot); // 1=primary, 2=secondary, 3=knife, 4=grenade
 int GetPlayerWaterLevel(int id);
 int GetPlayerGroundEntity(int id);
+int GetPointContents(const Vec3& point);
 
 } // namespace engine
 
@@ -1120,6 +1121,7 @@ struct BotCommand {
     bool doubleJump = false;
     bool use = false;
     bool reload = false;
+    bool narrowTraversal = false;
     bool sprintKnifeAllowed = true;
     bool crouchOnKnockback = false;
     BotWeaponPref weaponPref = BotWeaponPref::Auto;
@@ -1329,6 +1331,7 @@ struct NavQueryOptions {
     int stage = 0;
     bool isZombie = false;
     bool preferFlank = false;
+    bool preferWaterEdges = false;
     bool allowTeleports = true;
     bool allowVehicles = true;
     bool allowDoubleJump = true;
@@ -1354,6 +1357,7 @@ struct NavPlanResult {
     std::vector<Vec3> waypoints;
     // Incoming movement for each waypoint (the first is the approach from the query origin).
     std::vector<NavEdgeKind> waypointKinds;
+    std::vector<bool> waypointNarrow;
     std::vector<NavSubGoal> subGoals;
 };
 

@@ -24,6 +24,31 @@ import {
   requestGrenade,
 } from "./combat.js";
 
+function refreshStuckRoute(meta, bs, now) {
+  if (!bs || bs.stuckTime < 2.0 || meta.narrowSegment || now < meta.stuckRecoveryAt) return;
+  meta.navPlan = null;
+  meta.navGoalKey = "";
+  meta.navWpIdx = 0;
+  meta.lastRouteReplanAt = now;
+  meta.stuckRecoveryAt = now + 1.5;
+  meta.activeSubGoal = "route_replan";
+}
+
+function progressRank(origin, target) {
+  return Math.hypot(origin.x - target.x, origin.y - target.y) +
+    Math.abs(origin.z - target.z) * 4;
+}
+
+function canContinueWaterRoute(meta, bs) {
+  const kind = meta.navPlan?.waypointKinds?.[meta.navWpIdx || 0];
+  return Boolean(bs?.inWater || bs?.activeMode === "swim" || (meta.waterRouteActive && kind === "swim"));
+}
+
+function dropsBelowRouteLevel(plan, target, tolerance = 192) {
+  return Array.isArray(plan?.waypoints) &&
+    plan.waypoints.some((waypoint) => waypoint.z < target.z - tolerance);
+}
+
 export function planHumanBot(id, p, meta, tier, now, snap, bs) {
   const cmd = {
     mode: "idle",
@@ -46,6 +71,32 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
 
   const stage = director.getStage();
   const groundEnt = bs ? bs.groundEntity : 0;
+  refreshStuckRoute(meta, bs, now);
+  const currentTarget = snap.humanTargets?.find((target) => target.key === meta.activeTargetKey);
+  if (currentTarget?.position && meta.activeTargetKey &&
+      p.origin.z > -700 && Math.abs(p.origin.z - currentTarget.position.z) <= 192 &&
+      !(bs?.inWater || bs?.activeMode === "swim")) {
+    const previous = state.safeProgressAnchors.get(meta.activeTargetKey);
+    if (!previous ||
+        progressRank(p.origin, currentTarget.position) + 64 <
+          progressRank(previous, currentTarget.position)) {
+      state.safeProgressAnchors.set(meta.activeTargetKey, { ...p.origin });
+      state.lastSafeProgressAnchor = { ...p.origin };
+      state.lastSafeProgressTarget = meta.activeTargetKey;
+    }
+  }
+  if (meta.lastSafeTargetKey && meta.lastSafeWaypoint &&
+      meta.lastSafeCrossingTarget !== meta.lastSafeTargetKey &&
+      p.origin.z > -700 &&
+      (
+        reze.vec.distance(p.origin, meta.lastSafeWaypoint) <= 128 ||
+        (currentTarget?.position &&
+          progressRank(p.origin, currentTarget.position) + 128 <
+            progressRank(meta.lastSafeWaypoint, currentTarget.position))
+      )) {
+    meta.progressionInteractions += 1;
+    meta.lastSafeCrossingTarget = meta.lastSafeTargetKey;
+  }
 
   // 1. Immediate laser survival
   const laserAvoid = evaluateSweptLaserAvoidance(id, p, tier, snap.activeLasers);
@@ -139,8 +190,9 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
   }
 
   // 3. Nearest zombie threat check
-  const threatRange =
-    meta.humanArch === "defender" ? 860 : meta.humanArch === "flex" ? 680 : 500;
+  const threatRange = meta.activeTargetKey
+    ? (meta.humanArch === "defender" ? 220 : meta.humanArch === "flex" ? 180 : 140)
+    : (meta.humanArch === "defender" ? 860 : meta.humanArch === "flex" ? 680 : 500);
 
   if (nearZm && zmDist <= threatRange) {
     cmd.targetEnt = nearZm.id;
@@ -188,7 +240,7 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
         now,
         bs
       );
-      if (retreatPlan && retreatPlan.partial && bs && bs.stuckTime >= 2.0) {
+      if (!meta.narrowSegment && retreatPlan && retreatPlan.partial && bs && bs.stuckTime >= 2.0) {
         meta.roamUntil = 0;
         retreatGoal = pickRoamPoint(p.origin, meta, now);
         retreatPlan = getCachedNavPlan(
@@ -293,11 +345,8 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
   if (!meta.blockedTargets || typeof meta.blockedTargets !== "object") {
     meta.blockedTargets = {};
   }
-  if (bs && bs.stuckTime >= 2.6 && meta.activeTargetKey) {
-    meta.blockedTargets[meta.activeTargetKey] = now + 10.0;
-    meta.navPlan = null;
-    meta.navGoalKey = "";
-    meta.activeTargetKey = "";
+  for (const key of Object.keys(meta.blockedTargets)) {
+    if ((meta.blockedTargets[key] || 0) <= now) delete meta.blockedTargets[key];
   }
 
   const candidateTargets =
@@ -307,22 +356,125 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
         ? [{ key: targetKey({ kind: "objective", bspIndex: -1, position: snap.obj.position }), ...snap.obj }]
         : [];
 
+  if (meta.activeTargetKey && candidateTargets.some((t) => t.key === meta.activeTargetKey)) {
+    const ownTarget = candidateTargets.find((t) => t.key === meta.activeTargetKey);
+    const ownProgressIndex = state.progressionTargets.findIndex(
+      (candidate) => targetKey(candidate) === meta.activeTargetKey
+    );
+    const ownRank = ownTarget ? progressRank(p.origin, ownTarget.position) : Number.POSITIVE_INFINITY;
+    const sharedAnchor = state.safeProgressAnchors.get(meta.activeTargetKey) ||
+      (state.lastSafeProgressTarget === meta.activeTargetKey
+        ? state.lastSafeProgressAnchor
+        : null);
+    if (ownTarget && sharedAnchor &&
+        p.origin.z > -700 &&
+        reze.vec.distance(p.origin, sharedAnchor) > 180 &&
+        progressRank(sharedAnchor, ownTarget.position) + 256 < ownRank) {
+      const anchorPlan = getCachedNavPlan(
+        meta,
+        p.origin,
+        sharedAnchor,
+        {
+          stage,
+          isZombie: false,
+          currentGroundEnt: groundEnt,
+          targetKey: `shared_safe_anchor:${meta.activeTargetKey}`,
+          preferWaterEdges: true,
+        },
+        now,
+        bs
+      );
+      if (anchorPlan?.valid && !dropsBelowRouteLevel(anchorPlan, sharedAnchor)) {
+        applySubGoalToCommand(cmd, p, meta, anchorPlan, sharedAnchor, false);
+        meta.activeSubGoal = "follow_safe_anchor";
+        return cmd;
+      }
+    }
+    const leaders = snap.aliveHumans
+      .filter((ally) => {
+        const allyMeta = state.botMeta[ally.id];
+        if (!ally?.bot || ally.id === id || !allyMeta?.activeTargetKey) return false;
+        const allyProgressIndex = state.progressionTargets.findIndex(
+          (candidate) => targetKey(candidate) === allyMeta.activeTargetKey
+        );
+        if (allyMeta.activeTargetKey !== meta.activeTargetKey &&
+            !(ownProgressIndex >= 0 && allyProgressIndex > ownProgressIndex)) return false;
+        return reze.vec.distance(ally.origin, p.origin) > 256 &&
+          progressRank(ally.origin, ownTarget.position) + 320 < ownRank;
+      })
+      .sort((a, b) =>
+        progressRank(a.origin, ownTarget.position) -
+        progressRank(b.origin, ownTarget.position));
+    for (const leader of leaders.slice(0, 2)) {
+      const leaderPlan = getCachedNavPlan(
+        meta,
+        p.origin,
+        leader.origin,
+        {
+          stage,
+          isZombie: false,
+          currentGroundEnt: groundEnt,
+          targetKey: `progress_leader:${leader.id}:${meta.activeTargetKey}`,
+          preferWaterEdges: true,
+        },
+        now,
+        bs
+      );
+      if (!leaderPlan?.valid || leaderPlan.waypoints.length === 0) continue;
+      if (dropsBelowRouteLevel(leaderPlan, leader.origin)) continue;
+      const leaderFrontier = leaderPlan.waypoints[leaderPlan.waypoints.length - 1];
+      if (reze.vec.distance(leaderFrontier, p.origin) < 96) continue;
+      applySubGoalToCommand(cmd, p, meta, leaderPlan, leader.origin, false);
+      meta.activeSubGoal = `follow_progress:${leader.id}`;
+      return cmd;
+    }
+  }
+
   let chosenTarget = null;
   let chosenPlan = null;
+  let frontierTarget = null;
+  let frontierPlan = null;
+  let frontierDistance = Number.POSITIVE_INFINITY;
   const triedPartial = [];
   let attempts = 0;
 
   for (const cand of candidateTargets) {
     if (!cand || !cand.position) continue;
     const key = cand.key || "";
-    if (key && (meta.blockedTargets[key] || 0) > now) continue;
+    const activeWaterExit = Boolean(
+      (bs?.inWater || bs?.activeMode === "swim" || meta.waterRouteActive) &&
+      meta.activeTargetKey === key &&
+      cand.position.z > p.origin.z + 48
+    );
+    if (!activeWaterExit && key && (meta.blockedTargets[key] || 0) > now) continue;
     if (attempts >= 3) break;
     attempts += 1;
+
+    if (key && meta.activeTargetKey === key &&
+        meta.lastDryTargetKey === key && meta.lastDryWaypoint &&
+        reze.vec.distance(p.origin, meta.lastDryWaypoint) > 128 &&
+        Math.abs(cand.position.z - p.origin.z) > 192) {
+      chosenTarget = cand;
+      chosenPlan = {
+        valid: true,
+        partial: true,
+        totalCost: reze.vec.distance(p.origin, meta.lastDryWaypoint),
+        waypoints: [{ ...meta.lastDryWaypoint }],
+        waypointKinds: [bs?.inWater || bs?.activeMode === "swim" ? "swim" : "walk"],
+        waypointNarrow: [false],
+        subGoals: [],
+        dryRecovery: true,
+      };
+      meta.navPlan = chosenPlan;
+      meta.navGoalKey = key;
+      meta.navWpIdx = 0;
+      break;
+    }
 
     const d = reze.vec.distance(p.origin, cand.position);
     const visibleBreakable =
       cand.classname === "func_breakable" &&
-      d <= 420 &&
+      d <= 960 &&
       hasSight(p, cand.position, cand.entId || 0);
     const visibleShootButton =
       cand.classname === "func_button" &&
@@ -342,24 +494,57 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
       meta,
       p.origin,
       cand.position,
-      { stage, isZombie: false, currentGroundEnt: groundEnt, targetKey: key },
+      {
+        stage,
+        isZombie: false,
+        currentGroundEnt: groundEnt,
+        targetKey: key,
+        preferWaterEdges: true,
+      },
       now,
       bs
     );
+    if (dropsBelowRouteLevel(candPlan, cand.position)) {
+      if (!meta.navQueryDeferred) triedPartial.push(cand);
+      continue;
+    }
     if (candPlan?.valid && !candPlan.partial) {
       chosenTarget = cand;
       chosenPlan = candPlan;
       break;
     }
+    if (candPlan?.valid && candPlan.partial && Array.isArray(candPlan.waypoints) &&
+        candPlan.waypoints.length > 0) {
+      const frontier = candPlan.waypoints[candPlan.waypoints.length - 1];
+      const remaining = reze.vec.distance(frontier, cand.position);
+      const verticalGap = Math.abs(frontier.z - cand.position.z);
+      if (verticalGap <= 192 && remaining + 64 < d && remaining < frontierDistance) {
+        frontierTarget = cand;
+        frontierPlan = candPlan;
+        frontierDistance = remaining;
+      }
+    }
     if (!meta.navQueryDeferred) triedPartial.push(cand);
     else break;
+  }
+  if (!chosenTarget && frontierTarget && frontierPlan) {
+    chosenTarget = frontierTarget;
+    chosenPlan = frontierPlan;
   }
 
   if (chosenTarget) {
     meta.activeTargetKey = chosenTarget.key || "";
+    meta.routeRetainUntil = 0;
+    const progressingFrontier = Boolean(chosenPlan?.partial);
     const objDist = reze.vec.distance(p.origin, chosenTarget.position);
+    if (chosenPlan?.dryRecovery) {
+      applySubGoalToCommand(cmd, p, meta, chosenPlan, chosenTarget.position, false);
+      meta.activeSubGoal = "recover_dry_route";
+      meta.waterRouteActive = bs?.inWater || bs?.activeMode === "swim";
+      return cmd;
+    }
     if (chosenTarget.classname === "func_breakable") {
-      if (objDist <= 420 && hasSight(p, chosenTarget.position, chosenTarget.entId || 0)) {
+      if (objDist <= 960 && hasSight(p, chosenTarget.position, chosenTarget.entId || 0)) {
         cmd.mode = "hold";
         cmd.hasAimTarget = true;
         cmd.aimTarget = chosenTarget.position;
@@ -367,11 +552,26 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
         cmd.weaponPref = "primary";
         cmd.sprintKnifeAllowed = false;
         cmd.fire = true;
+        if (p.origin.z > -700 && meta.lastInteractionTarget !== chosenTarget.key) {
+          meta.progressionInteractions += 1;
+          meta.lastInteractionTarget = chosenTarget.key;
+        }
         meta.activeSubGoal = "break_progression";
         return cmd;
       }
       if (chosenPlan) {
         applySubGoalToCommand(cmd, p, meta, chosenPlan, chosenTarget.position, false);
+        if (progressingFrontier &&
+            canContinueWaterRoute(meta, bs) &&
+            chosenTarget.position.z > p.origin.z + 48) {
+          cmd.mode = "swim";
+          cmd.moveGoal = chosenTarget.position;
+          cmd.hasMoveGoal = true;
+            meta.waterRouteActive = true;
+          meta.activeSubGoal = "water_exit_frontier";
+          return cmd;
+        }
+        if (progressingFrontier) meta.activeSubGoal = "progress_frontier";
         return cmd;
       }
     }
@@ -380,7 +580,7 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
       cmd.mode = "hold";
       cmd.hasAimTarget = true;
       cmd.aimTarget = chosenTarget.position;
-      cmd.targetEnt = chosenTarget.entId;
+      cmd.targetEnt = chosenTarget.entId || 0;
       cmd.weaponPref = "primary";
       cmd.sprintKnifeAllowed = false;
       cmd.fire = true;
@@ -389,6 +589,17 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
     }
     if (objDist > 85) {
       applySubGoalToCommand(cmd, p, meta, chosenPlan, chosenTarget.position, false);
+      if (progressingFrontier &&
+          canContinueWaterRoute(meta, bs) &&
+          chosenTarget.position.z > p.origin.z + 48) {
+        cmd.mode = "swim";
+        cmd.moveGoal = chosenTarget.position;
+        cmd.hasMoveGoal = true;
+        meta.waterRouteActive = true;
+        meta.activeSubGoal = "water_exit_frontier";
+        return cmd;
+      }
+      if (progressingFrontier) meta.activeSubGoal = "progress_frontier";
       if (chosenTarget.classname === "func_button" && objDist < 120) {
         cmd.hasAimTarget = true;
         cmd.aimTarget = chosenTarget.position;
@@ -410,17 +621,110 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
       cmd.hasAimTarget = true;
       cmd.aimTarget = chosenTarget.position;
       meta.activeSubGoal = "press_obj";
+      if (cmd.use && meta.lastInteractionTarget !== chosenTarget.key) {
+        meta.progressionInteractions += 1;
+        meta.lastInteractionTarget = chosenTarget.key;
+      }
       return cmd;
     }
     meta.buttonUseStart = 0;
   } else {
+    const retainedTarget = candidateTargets.find((candidate) =>
+      candidate.key === meta.activeTargetKey
+    );
     meta.buttonUseStart = 0;
-    meta.activeTargetKey = "";
     for (const pt of triedPartial) {
-      if (pt && pt.key) {
+      if (pt === frontierTarget) continue;
+      if (pt && pt.key && pt.key !== meta.activeTargetKey) {
         meta.blockedTargets[pt.key] = now + 8.0;
       }
     }
+
+    const targetAnchor = state.safeProgressAnchors.get(meta.activeTargetKey);
+    const safeAnchor = targetAnchor ||
+      (state.lastSafeProgressAnchor && state.lastSafeProgressTarget
+        ? state.lastSafeProgressAnchor
+        : null);
+    if (retainedTarget && safeAnchor &&
+        (bs?.inWater || bs?.activeMode === "swim" || p.origin.z < -700) &&
+        reze.vec.distance(p.origin, safeAnchor) > 128) {
+      const anchorPlan = getCachedNavPlan(
+        meta,
+        p.origin,
+        safeAnchor,
+        {
+          stage,
+          isZombie: false,
+          currentGroundEnt: groundEnt,
+          targetKey: `safe_anchor:${retainedTarget.key}`,
+          preferWaterEdges: true,
+        },
+        now,
+        bs
+      );
+      if (anchorPlan?.valid && !dropsBelowRouteLevel(anchorPlan, safeAnchor, 192)) {
+        applySubGoalToCommand(cmd, p, meta, anchorPlan, safeAnchor, false);
+        meta.activeTargetKey = retainedTarget.key;
+        meta.activeSubGoal = "recover_safe_anchor";
+        meta.waterRouteActive = true;
+        return cmd;
+      }
+      cmd.mode = "swim";
+      cmd.moveGoal = { ...safeAnchor };
+      cmd.hasMoveGoal = true;
+      cmd.sprintKnifeAllowed = false;
+      meta.activeTargetKey = retainedTarget.key;
+      meta.activeSubGoal = "recover_safe_anchor";
+      meta.waterRouteActive = true;
+      return cmd;
+    }
+
+    if (retainedTarget && meta.lastDryTargetKey === retainedTarget.key &&
+        meta.lastDryWaypoint && bs &&
+        Math.abs(retainedTarget.position.z - p.origin.z) > 192 &&
+        reze.vec.distance(p.origin, meta.lastDryWaypoint) > 128) {
+      cmd.mode = bs.inWater || bs.activeMode === "swim" ? "swim" : "run_to";
+      cmd.moveGoal = { ...meta.lastDryWaypoint };
+      cmd.hasMoveGoal = true;
+      cmd.sprintKnifeAllowed = false;
+      meta.activeTargetKey = retainedTarget.key;
+      meta.activeSubGoal = "recover_dry_route";
+      meta.waterRouteActive = cmd.mode === "swim";
+      return cmd;
+    }
+
+    if (retainedTarget &&
+        Math.abs(retainedTarget.position.z - p.origin.z) <= 128 &&
+        reze.vec.distance(retainedTarget.position, p.origin) > 85) {
+      const toward = meta.lastRouteTargetKey === retainedTarget.key && meta.lastRouteDirection
+        ? meta.lastRouteDirection
+        : reze.vec.normalize(reze.vec.sub(retainedTarget.position, p.origin));
+      cmd.mode = "run_to";
+      cmd.moveGoal = reze.vec.add(p.origin, reze.vec.scale(toward, 256));
+      cmd.hasMoveGoal = true;
+      cmd.sprintKnifeAllowed = false;
+      meta.activeTargetKey = retainedTarget.key;
+      meta.activeSubGoal = "progress_gap";
+      return cmd;
+    }
+
+    if (retainedTarget) {
+      if (!meta.routeRetainUntil) meta.routeRetainUntil = now + 8;
+      if (now >= meta.routeRetainUntil) {
+        if (retainedTarget.key) meta.blockedTargets[retainedTarget.key] = now + 8;
+        meta.activeTargetKey = "";
+        meta.routeRetainUntil = 0;
+      } else {
+        meta.activeTargetKey = retainedTarget.key;
+        meta.activeSubGoal = "await_progress_route";
+        cmd.mode = "hold";
+        cmd.hasMoveGoal = false;
+        cmd.hasAimTarget = false;
+        cmd.fire = false;
+        return cmd;
+      }
+    }
+    meta.activeTargetKey = "";
 
     // Try following a reachable bot teammate who is further along toward objective.
     // Human-controlled players must never become bot follow targets.
@@ -430,10 +734,10 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
       if (!h || h.id === id) continue;
       if (!refPos || !h.bot) continue;
       if (reze.vec.distance(p.origin, h.origin) <= 140) continue;
-      const rank = reze.vec.distance(h.origin, refPos);
+      const rank = progressRank(h.origin, refPos);
       allies.push({ h, rank });
     }
-    const ownRank = refPos ? reze.vec.distance(p.origin, refPos) : 0;
+    const ownRank = refPos ? progressRank(p.origin, refPos) : 0;
     allies.sort((a, b) => a.rank - b.rank);
     const maxAllies = Math.min(3, allies.length);
     for (let i = 0; i < maxAllies; i++) {
@@ -452,7 +756,8 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
         now,
         bs
       );
-      if (allyPlan?.valid && !allyPlan.partial) {
+      if (allyPlan?.valid && !allyPlan.partial &&
+          !dropsBelowRouteLevel(allyPlan, ally.origin)) {
         applySubGoalToCommand(cmd, p, meta, allyPlan, ally.origin, false);
         meta.activeSubGoal = "follow_ally";
         return cmd;
@@ -508,6 +813,7 @@ export function planZombieBot(id, p, meta, tier, now, snap, bs) {
     weaponPref: "knife",
     grenadeClass: "",
   };
+  refreshStuckRoute(meta, bs, now);
 
   if (core.isFirstZombieFrozen(id)) {
     cmd.mode = "hold";
@@ -568,6 +874,7 @@ export function planZombieBot(id, p, meta, tier, now, snap, bs) {
       isZombie: true,
       preferFlank: meta.zombieArch === "flanker",
       allowTeleports: true,
+      preferWaterEdges: true,
       botDps: 110,
       currentGroundEnt: groundEnt,
       targetKey: `human:${nearHuman.id}`,
@@ -579,7 +886,7 @@ export function planZombieBot(id, p, meta, tier, now, snap, bs) {
   // If primary target is unreachable across a cliff/pit and zombie is stuck, pick another reachable human or roam
   let pursuitTarget = nearHuman;
   let activeZmPlan = zmPlan;
-  if (zmPlan && zmPlan.partial && bs && bs.stuckTime >= 2.4) {
+  if (!meta.narrowSegment && zmPlan && zmPlan.partial && bs && bs.stuckTime >= 2.4) {
     const altHumans = [];
     for (const h of snap.enemyHumans) {
       if (!h || h.id === nearHuman.id) continue;

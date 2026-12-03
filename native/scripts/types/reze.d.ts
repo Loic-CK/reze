@@ -1144,6 +1144,7 @@ declare module "reze" {
     doubleJump?: boolean;
     use?: boolean;
     reload?: boolean;
+    narrowTraversal?: boolean;
     sprintKnifeAllowed?: boolean;
     crouchOnKnockback?: boolean;
     weaponPref?: BotWeaponPref;
@@ -1273,6 +1274,7 @@ declare module "reze" {
     stage?: number;
     isZombie?: boolean;
     preferFlank?: boolean;
+    preferWaterEdges?: boolean;
     allowTeleports?: boolean;
     allowVehicles?: boolean;
     allowDoubleJump?: boolean;
@@ -1297,6 +1299,7 @@ declare module "reze" {
     totalCost: number;
     waypoints: Vec3[];
     waypointKinds: Array<"walk" | "jump" | "double_jump" | "crouch" | "ladder" | "swim" | "door" | "breakable" | "vehicle" | "teleport">;
+    waypointNarrow: boolean[];
     subGoals: BotNavSubGoal[];
   }
 

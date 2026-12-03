@@ -215,6 +215,36 @@ export function getCandidateHumanTargets(botWorld, now = reze.server.gameTime) {
         });
         continue;
       }
+      const matchingBreakable = brkByBsp.get(t.bspIndex);
+      if (matchingBreakable &&
+          !matchingBreakable.isBroken &&
+          !matchingBreakable.triggerOnly) {
+        candidates.push({
+          key,
+          position: t.position,
+          classname: "func_breakable",
+          entId: matchingBreakable.entId || t.entId || 0,
+          targetname: t.label,
+          isEscape: t.isEscape,
+        });
+        continue;
+      }
+      const matchingButton = btnByBsp.get(t.bspIndex);
+      if (matchingButton &&
+          !matchingButton.onCooldown &&
+          matchingButton.isUsable &&
+          matchingButton.method === "shoot") {
+        candidates.push({
+          key,
+          position: t.position,
+          classname: "func_button",
+          activationMethod: "shoot",
+          entId: matchingButton.entId || t.entId || 0,
+          targetname: t.label,
+          isEscape: t.isEscape,
+        });
+        continue;
+      }
       if (!t.isEscape && state.completedTargets.has(key)) continue;
       candidates.push({
         key,
@@ -267,7 +297,11 @@ export function pointInsideBox(p, bMin, bMax, margin = 20) {
 
 export function getCachedNavPlan(meta, from, to, opts, now, bs) {
   if (!reze.bots || typeof reze.bots.planPath !== "function") return null;
-  opts = { ...opts, allowDoubleJump: !opts.isZombie && Boolean(cfg.get("movement.human_double_jump", true)) };
+  opts = {
+    ...opts,
+    preferWaterEdges: opts.preferWaterEdges === true,
+    allowDoubleJump: !opts.isZombie && Boolean(cfg.get("movement.human_double_jump", true)),
+  };
   const gx = Math.round(to.x / 64);
   const gy = Math.round(to.y / 64);
   const gz = Math.round(to.z / 64);
@@ -280,6 +314,7 @@ export function getCachedNavPlan(meta, from, to, opts, now, bs) {
     opts.allowTeleports ? 1 : 0,
     opts.allowVehicles ? 1 : 0,
     opts.allowDoubleJump ? 1 : 0,
+    opts.preferWaterEdges ? 1 : 0,
     Math.round(opts.botDps || 160),
     opts.maxSubGoalDepth ?? 3,
     opts.currentGroundEnt || 0,
@@ -312,11 +347,91 @@ export function getCachedNavPlan(meta, from, to, opts, now, bs) {
   state.navQueriesLeft -= 1;
   meta.navQueryDeferred = false;
   const plan = reze.bots.planPath(from, to, opts);
+  if (plan?.valid && Array.isArray(plan.waypoints) && plan.waypoints.length > 0) {
+    const last = plan.waypoints[plan.waypoints.length - 1];
+    const before = plan.waypoints.length > 1
+      ? plan.waypoints[plan.waypoints.length - 2]
+      : from;
+    const direction = reze.vec.normalize(reze.vec.sub(last, before));
+    meta.lastRouteTargetKey = String(opts.targetKey || "");
+    meta.lastRouteDirection = { ...direction };
+    const kinds = Array.isArray(plan.waypointKinds) ? plan.waypointKinds : [];
+    for (let i = plan.waypoints.length - 1; i >= 0; i--) {
+      if (Math.abs(plan.waypoints[i].z - to.z) > 192) continue;
+      if (meta.lastDryWaypoint &&
+          meta.lastDryTargetKey === String(opts.targetKey || "") &&
+          plan.waypoints[i].z < meta.lastDryWaypoint.z - 32) continue;
+      meta.lastDryTargetKey = String(opts.targetKey || "");
+      meta.lastDryWaypoint = { ...plan.waypoints[i] };
+      break;
+    }
+    for (let i = plan.waypoints.length - 1; i >= 0; i--) {
+      if (kinds[i] === "swim") continue;
+      if (Math.abs(plan.waypoints[i].z - to.z) > 192) continue;
+      meta.lastSafeTargetKey = String(opts.targetKey || "");
+      meta.lastSafeWaypoint = { ...plan.waypoints[i] };
+      break;
+    }
+  }
   meta.navPlan = plan;
   meta.navPlanAt = now;
   meta.navGoalKey = goalKey;
   meta.navWpIdx = 0;
   return plan;
+}
+
+function currentNarrowSegment(meta) {
+  const plan = meta?.navPlan;
+  const flags = plan?.waypointNarrow;
+  const waypoints = plan?.waypoints;
+  if (!Array.isArray(flags) || !Array.isArray(waypoints) || flags.length < waypoints.length) return null;
+  const idx = clamp(meta.navWpIdx || 0, 0, waypoints.length - 1);
+  if (!flags[idx]) return null;
+  let first = idx;
+  let last = idx;
+  while (first > 0 && flags[first - 1]) first -= 1;
+  while (last + 1 < waypoints.length && flags[last + 1]) last += 1;
+  const a = waypoints[first];
+  const b = waypoints[last];
+  if (!a || !b) return null;
+  return {
+    key: [a, b].map((p) =>
+      `${Math.round(p.x / 8)},${Math.round(p.y / 8)},${Math.round(p.z / 8)}`).join(">"),
+    exitIndex: last,
+  };
+}
+
+export function coordinateNarrowCrossings(managed, now) {
+  for (const id of managed) {
+    const meta = state.botMeta[id];
+    const p = reze.players.byId(id);
+    if (!meta || !p?.connected || !p.alive || meta.externalControl) continue;
+    if (meta.lastCommand && meta.lastCommand.hasMoveGoal === false) {
+      meta.narrowSegment = "";
+      meta.narrowLeader = 0;
+      meta.narrowExitIndex = -1;
+      meta.narrowGoalKey = "";
+      continue;
+    }
+    const segment = currentNarrowSegment(meta);
+    if (!segment) {
+      if (meta.narrowSegment &&
+          meta.narrowGoalKey === meta.navGoalKey &&
+          meta.navWpIdx > meta.narrowExitIndex) {
+        meta.narrowSegmentsCrossed = (meta.narrowSegmentsCrossed || 0) + 1;
+        if (meta.firstNarrowCrossedAt < 0) meta.firstNarrowCrossedAt = now;
+      }
+      meta.narrowSegment = "";
+      meta.narrowLeader = 0;
+      meta.narrowExitIndex = -1;
+      meta.narrowGoalKey = "";
+      continue;
+    }
+    meta.narrowSegment = segment.key;
+    meta.narrowLeader = id;
+    meta.narrowExitIndex = segment.exitIndex;
+    meta.narrowGoalKey = meta.navGoalKey;
+  }
 }
 
 export function advanceAndPickWaypoint(meta, origin, waypoints, fallbackPos) {
@@ -329,9 +444,11 @@ export function advanceAndPickWaypoint(meta, origin, waypoints, fallbackPos) {
     const kind = meta.navPlan?.waypointKinds?.[idx] || "walk";
     const nextKind = meta.navPlan?.waypointKinds?.[idx + 1] || "walk";
     const transition = kind !== "walk" || nextKind !== "walk";
+    const swimTransition = kind === "swim" || nextKind === "swim";
     const distXY = Math.hypot(wp.x - origin.x, wp.y - origin.y);
     const dz = Math.abs(wp.z - origin.z);
-    if (distXY <= (transition ? 24 : 72) && dz <= (transition ? 24 : 96)) {
+    if (distXY <= (transition ? 24 : 72) &&
+        dz <= (swimTransition ? 56 : transition ? 24 : 96)) {
       idx += 1;
       continue;
     }
@@ -472,6 +589,16 @@ export function applyTraversal(cmd, meta, p) {
   const wp = meta.navPlan.waypoints[meta.navWpIdx];
   if (!wp || reze.vec.distance(wp, cmd.moveGoal) > 1) return;
   const kind = meta.navPlan.waypointKinds[meta.navWpIdx];
+  if (kind === "swim" ||
+      meta.navPlan.waypointKinds.slice(meta.navWpIdx, meta.navWpIdx + 4).includes("swim")) {
+    meta.waterRouteActive = true;
+  }
+  const narrow = meta.navPlan.waypointNarrow?.[meta.navWpIdx] === true;
+  const nextNarrow = meta.navPlan.waypointNarrow?.[(meta.navWpIdx || 0) + 1] === true;
+  cmd.narrowTraversal = narrow || nextNarrow;
+  if (cmd.narrowTraversal) {
+    cmd.sprintKnifeAllowed = false;
+  }
   if (kind === "crouch") { cmd.crouch = true; cmd.mode = "crouch_vent"; }
   else if (kind === "ladder") cmd.mode = "climb_ladder";
   else if (kind === "swim") cmd.mode = "swim";

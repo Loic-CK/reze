@@ -6,6 +6,12 @@ namespace reze::engine {
 
 // --- Entities & Spatial / Unstuck ---
 
+int GetPointContents(const Vec3& point) {
+    if (!g_engfuncs.pfnPointContents) return 0;
+    const float pos[3] = {point.x, point.y, point.z};
+    return g_engfuncs.pfnPointContents(pos);
+}
+
 bool IsValidEntity(int ent) {
     return EdictOf(ent) != nullptr;
 }

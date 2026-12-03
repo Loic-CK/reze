@@ -16,10 +16,11 @@ MovementInput SynthesizeMovementInput(BotSlot& bot, double now, const MovementCo
             input.forwardMove = kMoveInputMag;
             input.buttons |= kInForward;
         } else {
+            const float moveScale = bot.cmd.narrowTraversal ? 0.85f : 1.0f;
             const float fDot = context.moveDir.x * fx + context.moveDir.y * fy;
             const float rDot = context.moveDir.x * rx + context.moveDir.y * ry;
-            input.forwardMove = fDot * kMoveInputMag;
-            input.sideMove = rDot * kMoveInputMag;
+            input.forwardMove = fDot * kMoveInputMag * moveScale;
+            input.sideMove = rDot * kMoveInputMag * moveScale;
             if (input.forwardMove > 40.0f) input.buttons |= kInForward;
             else if (input.forwardMove < -40.0f) input.buttons |= kInBack;
             if (input.sideMove > 40.0f) input.buttons |= kInMoveRight;
@@ -35,7 +36,8 @@ MovementInput SynthesizeMovementInput(BotSlot& bot, double now, const MovementCo
         }
     }
 
-    bool crouch = bot.cmd.crouch || bot.autoVentCrouch || context.activeMode == BotMoveMode::CrouchVent;
+    bool crouch = bot.cmd.crouch || bot.autoVentCrouch ||
+        context.activeMode == BotMoveMode::CrouchVent;
     if (context.wantsMove && !context.ridingVehicle && !context.onLadder && !context.inWater &&
         !context.onGround && context.hasEffectiveGoal) {
         const float dist2D = Vec3{

@@ -39,6 +39,7 @@ struct NavNode {
     bool isPortal = false;
     bool isGrid = false;
     bool isSpawn = false;
+    bool isNarrow = false;
     int gx = 0;
     int gy = 0;
     int gz = 0;
@@ -125,6 +126,9 @@ int64_t MakeGridKey(int gx, int gy, int gz);
 int QuantizeCoord(float v, float step);
 bool PointInsideAabb(const Vec3& p, const Vec3& bMin, const Vec3& bMax, float margin = 0.0f);
 bool InsideAnyAabb(const Vec3& p, const std::vector<WallAabb>& boxes, float margin = 8.0f);
+bool IsWaterPoint(const NavGraph& g, const Vec3& p);
+bool IsStrictWaterPoint(const NavGraph& g, const Vec3& p);
+bool IsWaterSegment(const NavGraph& g, const Vec3& a, const Vec3& b);
 bool SegmentIntersectsAabb(const Vec3& a, const Vec3& b, const Vec3& bMin, const Vec3& bMax, float margin = 6.0f);
 int AddNode(NavGraph& g, const Vec3& pos, int stage, bool isPortal, int linkedBspIndex,
             float dedupRadius, bool isGrid = false, bool isSpawn = false,
@@ -168,7 +172,8 @@ const BspActivatorLink* PickBestActivator(const NavGraph& g,
                                           const std::unordered_set<int>& visitedBsp);
 void SmoothWalkWaypoints(const NavGraph& g, const bot_world::WorldSnapshot& world,
                          const Vec3& from, std::vector<Vec3>& ioWaypoints,
-                         std::vector<NavEdgeKind>& ioKinds, QueryBudget& budget);
+                         std::vector<NavEdgeKind>& ioKinds, std::vector<bool>& ioNarrow,
+                         QueryBudget& budget);
 ActiveBlockers BuildActiveBlockers(const NavGraph& g,
                                    const bot_world::WorldSnapshot& world,
                                    bool useEngineTraces);

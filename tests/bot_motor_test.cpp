@@ -11,6 +11,7 @@ double timeNow = 1;
 bool connected = true, alive = true, hidden = false, selectionSucceeds = false;
 bool floorAhead = true;
 bool narrowBridge = false;
+bool waterExitRight = false;
 Vec3 origin{0, 0, 36}, velocity{}, target{500, 0, 48}, entityOrigin{0, 0, 0};
 int weapon = 19, flags = 1 << 9, clip = 30, moveType = 3, waterLevel = 0;
 uint16_t lastButtons = 0;
@@ -73,6 +74,10 @@ TraceLineResult TraceHull(const Vec3& a, const Vec3& b, int hull, int, bool) {
     if (narrowBridge && b.z < a.z && std::fabs(b.y) > 4.0f) {
         return tr;
     }
+    if (waterExitRight && b.z > a.z + 160.0f) {
+        tr.fraction = std::fabs(a.y - 82.0f) < 32.0f ? 1.0f : 0.25f;
+        tr.endPos = a + (b - a) * tr.fraction;
+    }
     if (b.z < a.z && b.z < floor && (floorAhead || a.length2D() < 20)) {
         tr.fraction = 0.5f;
         tr.endPos.z = floor;
@@ -114,6 +119,7 @@ void reset() {
     hidden = selectionSucceeds = false;
     floorAhead = true;
     narrowBridge = false;
+    waterExitRight = false;
     assert(Create("test", CsTeam::CT, profile(), true) == 1);
     Tick(timeNow);
 }
@@ -201,6 +207,22 @@ void visibilityAndReaction() {
     assert(SetCommand(1, combat()));
     advance(0.1);
     assert(lastButtons & 1);
+
+    reset();
+    BotCommand brush;
+    brush.mode = BotMoveMode::Hold;
+    brush.targetEnt = 40;
+    brush.hasAimTarget = true;
+    brush.aimTarget = {500, 0, 48};
+    brush.fire = true;
+    entityOrigin = {};
+    auto fast = profile();
+    fast.reactionSec = 0;
+    assert(SetProfile(1, fast));
+    assert(SetCommand(1, brush));
+    advance(0.4);
+    assert(lastButtons & 1);
+    assert(std::fabs(angles.y) < 2.0f);
 }
 void weaponsAndRelease() {
     reset();
@@ -331,6 +353,39 @@ void narrowBridgeSteeringRecenters() {
     advance(0.2);
     assert(lastSide != 0);
 }
+void narrowTraversalUsesSafeMotorInput() {
+    reset();
+    BotCommand normal;
+    normal.mode = BotMoveMode::RunTo;
+    normal.hasMoveGoal = true;
+    normal.moveGoal = {500, 0, 36};
+    assert(SetCommand(1, normal));
+    advance(0.2);
+    const float normalSpeed = std::hypot(lastForward, lastSide);
+    assert(normalSpeed > 300.0f);
+    assert(!(lastButtons & (1 << 2)));
+
+    reset();
+    BotCommand narrow = normal;
+    narrow.narrowTraversal = true;
+    assert(SetCommand(1, narrow));
+    advance(0.2);
+    assert(!(lastButtons & (1 << 2)));
+    assert(std::hypot(lastForward, lastSide) < normalSpeed * 0.90f);
+}
+void submergedExitSearchSteersSideways() {
+    reset();
+    waterLevel = 3;
+    waterExitRight = true;
+    BotCommand cmd;
+    cmd.mode = BotMoveMode::Swim;
+    cmd.hasMoveGoal = true;
+    cmd.moveGoal = {500, 0, 300};
+    assert(SetCommand(1, cmd));
+    advance(1.5);
+    assert(std::fabs(lastSide) > 40.0f);
+    assert(lastUp > 0.0f);
+}
 }
 int main() {
     lifecycleAndValidation();
@@ -340,5 +395,7 @@ int main() {
     unsafeSteeringStops();
     unsafeLowerGoalStops();
     narrowBridgeSteeringRecenters();
-    std::cout << "motor: TTL/lifecycle, finite input, LOS/reaction, weapon/release, jump/ride, ledge safety passed\n";
+    narrowTraversalUsesSafeMotorInput();
+    submergedExitSearchSteersSideways();
+    std::cout << "motor: TTL/lifecycle, finite input, LOS/reaction, weapon/release, jump/ride, ledge/narrow safety passed\n";
 }

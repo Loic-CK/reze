@@ -28,6 +28,17 @@ void FloodFillWalkableGrid(NavGraph& g,
         }
         return -1;
     };
+    auto findVerticalGridNode = [&](int gx, int gy, float z) -> int {
+        const int gz = QuantizeCoord(z, kZBucket);
+        for (int dzb = -1; dzb <= 1; ++dzb) {
+            auto it = gridBuckets.find(MakeGridKey(gx, gy, gz + dzb));
+            if (it == gridBuckets.end()) continue;
+            for (int nid : it->second) {
+                if (std::fabs(g.nodes[static_cast<size_t>(nid)].pos.z - z) <= 8.0f) return nid;
+            }
+        }
+        return -1;
+    };
 
     auto trySeedGridNode = [&](const Vec3& rawPos) -> int {
         if (g.gridNodes >= kMaxFloodNodes || static_cast<int>(g.nodes.size()) >= kMaxNodes) {
@@ -60,6 +71,7 @@ void FloodFillWalkableGrid(NavGraph& g,
     static constexpr int kDirs[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     std::vector<int> gridNodeIds;
     gridNodeIds.reserve(kMaxFloodNodes);
+    int verticalSwimNodes = 0;
 
     auto runBfs = [&](int nodeBudget, int traceBudget) {
         while (!bfs.empty() && g.gridNodes < nodeBudget && traceOps < traceBudget) {
@@ -68,7 +80,7 @@ void FloodFillWalkableGrid(NavGraph& g,
             gridNodeIds.push_back(u);
 
             const NavNode uNode = g.nodes[static_cast<size_t>(u)];
-            bool uInWater = false;
+            bool uInWater = IsWaterPoint(g, uNode.pos);
             float uWaterMaxZ = uNode.pos.z;
             for (const auto& wb : g.waterBoxes) {
                 if (PointInsideAabb(uNode.pos, wb.min, wb.max, 32.0f)) {
@@ -93,6 +105,7 @@ void FloodFillWalkableGrid(NavGraph& g,
                 bool needJump = false;
                 bool needCrouch = false;
                 bool isRampClimb = false;
+                bool landNarrow = false;
                 Vec3 endTop{};
                 bool cleared = false;
 
@@ -201,11 +214,11 @@ void FloodFillWalkableGrid(NavGraph& g,
                 }
                 float dz = landValid ? (landPos.z - uNode.pos.z) : -1000.0f;
 
-                // Narrow-bridge lateral nudge: if aligned drop missed a narrow beam/catwalk into a pit,
-                // test straight continuation (for already-nudged nodes) and +-48u perpendicular offsets.
-                if ((!landValid || dz < -80.0f) && !isRampClimb && traceOps + 2 <= traceBudget) {
+                // Bounded adaptive floor probes recover narrow paths that a 128u center misses.
+                if ((!landValid || dz < -80.0f || uInWater) &&
+                    !isRampClimb && traceOps + 2 <= traceBudget) {
                     struct CandXY { float x; float y; };
-                    std::array<CandXY, 3> cands{};
+                    std::array<CandXY, 16> cands{};
                     int nCands = 0;
                     const float gridBaseX = static_cast<float>(uNode.gx) * kGridStep;
                     const float gridBaseY = static_cast<float>(uNode.gy) * kGridStep;
@@ -215,8 +228,18 @@ void FloodFillWalkableGrid(NavGraph& g,
                             uNode.pos.y + static_cast<float>(dir[1]) * kGridStep
                         };
                     }
-                    cands[nCands++] = {nx - static_cast<float>(dir[1]) * 48.0f, ny + static_cast<float>(dir[0]) * 48.0f};
-                    cands[nCands++] = {nx + static_cast<float>(dir[1]) * 48.0f, ny - static_cast<float>(dir[0]) * 48.0f};
+                    for (float offset : {16.0f, 32.0f, 48.0f, 64.0f, 80.0f, 96.0f}) {
+                        cands[nCands++] = {nx - static_cast<float>(dir[1]) * offset,
+                                           ny + static_cast<float>(dir[0]) * offset};
+                        cands[nCands++] = {nx + static_cast<float>(dir[1]) * offset,
+                                           ny - static_cast<float>(dir[0]) * offset};
+                    }
+                    for (float retreat : {32.0f, 64.0f, 96.0f}) {
+                        cands[nCands++] = {
+                            nx - static_cast<float>(dir[0]) * retreat,
+                            ny - static_cast<float>(dir[1]) * retreat
+                        };
+                    }
 
                     for (int ci = 0; ci < nCands; ++ci) {
                         if (traceOps + 2 > traceBudget) break;
@@ -236,15 +259,26 @@ void FloodFillWalkableGrid(NavGraph& g,
                             continue;
                         }
                         ++traceOps;
-                        const auto pathTr = engine::TraceHull(
+                        auto pathTr = engine::TraceHull(
                             uNode.pos + Vec3{0.0f, 0.0f, 12.0f},
                             candPos + Vec3{0.0f, 0.0f, 12.0f}, 1, 0, true);
-                        if (!pathTr.startSolid && !pathTr.allSolid && pathTr.fraction >= 0.94f) {
+                        bool pathClear = !pathTr.startSolid && !pathTr.allSolid &&
+                            pathTr.fraction >= 0.94f;
+                        if (!pathClear && candDz > 22.0f && traceOps < traceBudget) {
+                            ++traceOps;
+                            pathTr = engine::TraceHull(
+                                uNode.pos + Vec3{0.0f, 0.0f, 52.0f},
+                                candPos + Vec3{0.0f, 0.0f, 6.0f}, 3, 0, true);
+                            pathClear = !pathTr.startSolid && !pathTr.allSolid &&
+                                pathTr.fraction >= 0.90f;
+                        }
+                        if (pathClear) {
                             landPos = candPos;
                             landValid = true;
                             dz = candDz;
                             needJump = (candDz > 22.0f);
                             needCrouch = false;
+                            landNarrow = true;
                             break;
                         }
                     }
@@ -299,8 +333,9 @@ void FloodFillWalkableGrid(NavGraph& g,
 
                 if (!landValid) continue;
 
-                const bool vInWater = InsideAnyAabb(landPos, g.waterBoxes, 32.0f);
-                const float maxClimb = isRampClimb ? 116.0f : (uInWater ? 180.0f : (needCrouch ? 24.0f : (needJump ? 68.0f : 42.0f)));
+                const bool vInWater = IsWaterPoint(g, landPos);
+                const float maxClimb = isRampClimb ? 116.0f :
+                    (uInWater ? 84.0f : (needCrouch ? 24.0f : (needJump ? 68.0f : 42.0f)));
                 const float minDrop = vInWater ? -850.0f : -64.0f;
                 if (dz > maxClimb || dz < minDrop) continue;
 
@@ -315,6 +350,9 @@ void FloodFillWalkableGrid(NavGraph& g,
                     gridBuckets[MakeGridKey(ngx, ngy, ngz)].push_back(v);
                     bfs.push(v);
                 }
+                if (landNarrow && !uInWater && !vInWater) {
+                    g.nodes[static_cast<size_t>(v)].isNarrow = true;
+                }
 
                 bool unusedWall = false;
                 NavEdgeKind edgeKind = NavEdgeKind::Walk;
@@ -323,11 +361,40 @@ void FloodFillWalkableGrid(NavGraph& g,
                 ClassifySegment(g, world, uNode.pos, g.nodes[static_cast<size_t>(v)].pos, false,
                                 unusedWall, edgeKind, linkedBsp, linkedEnt);
                 if (edgeKind == NavEdgeKind::Walk) {
-                    if (uInWater || vInWater) edgeKind = NavEdgeKind::Swim;
+                    const bool strictUWater = IsStrictWaterPoint(g, uNode.pos);
+                    const bool strictVWater = IsStrictWaterPoint(
+                        g, g.nodes[static_cast<size_t>(v)].pos);
+                    if (strictUWater && strictVWater) edgeKind = NavEdgeKind::Swim;
                     else if (needCrouch) edgeKind = NavEdgeKind::Crouch;
-                    else if (needJump || (!isRampClimb && dz > 22.0f)) edgeKind = NavEdgeKind::Jump;
+                    else if (needJump || (!isRampClimb && dz > 22.0f)) {
+                        edgeKind = dz > 44.0f ? NavEdgeKind::DoubleJump : NavEdgeKind::Jump;
+                    } else if (strictUWater || strictVWater) {
+                        edgeKind = NavEdgeKind::Swim;
+                    }
                 }
-
+                if (edgeKind == NavEdgeKind::Walk && !g.nodes[static_cast<size_t>(v)].isNarrow &&
+                    traceOps + 2 <= traceBudget) {
+                    const Vec3& vPos = g.nodes[static_cast<size_t>(v)].pos;
+                    const Vec3 perpendicular{
+                        static_cast<float>(-dir[1]),
+                        static_cast<float>(dir[0]),
+                        0.0f
+                    };
+                    for (const float side : {-40.0f, 40.0f}) {
+                        ++traceOps;
+                        const Vec3 probe = vPos + perpendicular * side + Vec3{0.0f, 0.0f, 20.0f};
+                        const auto floorTr = engine::TraceHull(
+                            probe, probe - Vec3{0.0f, 0.0f, 72.0f}, 3, 0, true);
+                        const Vec3 floorPos = floorTr.endPos + Vec3{0.0f, 0.0f, 18.0f};
+                        if (floorTr.startSolid || floorTr.allSolid || floorTr.fraction >= 1.0f ||
+                            floorTr.planeNormal.z < 0.65f ||
+                            std::fabs(floorPos.z - vPos.z) > 32.0f ||
+                            InsideAnyAabb(floorPos, g.lethalHurts, 4.0f)) {
+                            g.nodes[static_cast<size_t>(v)].isNarrow = true;
+                            break;
+                        }
+                    }
+                }
                 bool continuousWalk = true;
                 if (edgeKind == NavEdgeKind::Walk && !uInWater && !vInWater && !isRampClimb) {
                     const Vec3& end = g.nodes[static_cast<size_t>(v)].pos;
@@ -364,13 +431,45 @@ void FloodFillWalkableGrid(NavGraph& g,
                 const float revMaxClimb = isRampClimb ? 116.0f : (vInWater ? 180.0f : (needCrouch ? 24.0f : 68.0f));
                 if (-dz <= revMaxClimb) {
                     NavEdgeKind revKind = edgeKind;
-                    if (edgeKind == NavEdgeKind::Jump && dz > 22.0f) {
+                    if ((edgeKind == NavEdgeKind::Jump || edgeKind == NavEdgeKind::DoubleJump) &&
+                        dz > 22.0f) {
                         revKind = NavEdgeKind::Walk;
                     } else if (!isRampClimb && edgeKind == NavEdgeKind::Walk && -dz > 22.0f) {
                         revKind = NavEdgeKind::Jump;
                     }
                     const float revCost = uNode.pos.distTo(g.nodes[static_cast<size_t>(v)].pos);
                     AddEdge(g, v, u, revKind, revCost, linkedBsp, linkedEnt, true);
+                }
+            }
+
+            const int waterColumn = std::abs(uNode.gx * 31 + uNode.gy) % 4;
+            if (waterColumn == 0 && verticalSwimNodes < 256 &&
+                IsWaterPoint(g, uNode.pos) && traceOps + 1 <= traceBudget &&
+                g.gridNodes < nodeBudget &&
+                static_cast<int>(g.nodes.size()) < kMaxNodes) {
+                const Vec3 swimUp = uNode.pos + Vec3{0.0f, 0.0f, 32.0f};
+                if (IsWaterPoint(g, swimUp)) {
+                    ++traceOps;
+                    const auto up = engine::TraceHull(
+                        uNode.pos + Vec3{0.0f, 0.0f, 2.0f},
+                        swimUp + Vec3{0.0f, 0.0f, 2.0f}, 3, 0, true);
+                    if (!up.startSolid && !up.allSolid && up.fraction >= 0.96f) {
+                        int vUp = findVerticalGridNode(uNode.gx, uNode.gy, swimUp.z);
+                        if (vUp < 0) {
+                            const int ngz = QuantizeCoord(swimUp.z, kZBucket);
+                            vUp = AddNode(g, swimUp, 0, false, -1, 0.0f, true, false,
+                                          uNode.gx, uNode.gy, ngz);
+                            if (vUp >= 0) {
+                                gridBuckets[MakeGridKey(uNode.gx, uNode.gy, ngz)].push_back(vUp);
+                                bfs.push(vUp);
+                                ++verticalSwimNodes;
+                            }
+                        }
+                        if (vUp >= 0 && vUp != u) {
+                            AddEdge(g, u, vUp, NavEdgeKind::Swim, 32.0f, -1, 0, true);
+                            AddEdge(g, vUp, u, NavEdgeKind::Swim, 32.0f, -1, 0, true);
+                        }
+                    }
                 }
             }
 
@@ -435,7 +534,7 @@ void FloodFillWalkableGrid(NavGraph& g,
                 if (dHull == 3) dLand.z += 18.0f;
                 if (InsideAnyAabb(dLand, g.lethalHurts, 4.0f)) continue;
 
-                const bool vInWater = InsideAnyAabb(dLand, g.waterBoxes, 32.0f);
+                const bool vInWater = IsWaterPoint(g, dLand);
                 const float dDz = dLand.z - uNode.pos.z;
                 const float maxDClimb = dJump ? 68.0f : 42.0f;
                 const float minDDrop = vInWater ? -850.0f : -64.0f;
@@ -527,7 +626,7 @@ void FloodFillWalkableGrid(NavGraph& g,
     // Link semantic anchors (spawns, portals, buttons, objectives) to nearest visible grid nodes
     for (int a = 0; a < anchorCount; ++a) {
         const Vec3 pA = g.nodes[static_cast<size_t>(a)].pos;
-        const bool aInWater = InsideAnyAabb(pA, g.waterBoxes, 24.0f);
+        const bool aInWater = IsWaterPoint(g, pA);
         struct GridCand {
             int nid;
             float dist;
@@ -565,7 +664,7 @@ void FloodFillWalkableGrid(NavGraph& g,
             int lb = -1;
             int le = 0;
             ClassifySegment(g, world, pA, pG, false, unusedWall, ek, lb, le);
-            const bool gInWater = InsideAnyAabb(pG, g.waterBoxes, 24.0f);
+            const bool gInWater = IsWaterPoint(g, pG);
             const float gridToAnchor = pA.z - pG.z;
             const float anchorToGrid = pG.z - pA.z;
             NavEdgeKind anchorToGridKind = ek;

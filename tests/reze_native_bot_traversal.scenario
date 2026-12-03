@@ -1,0 +1,44 @@
+# ReZE Native — bot traversal diagnostics (ze_jurassicpark4)
+# Functional macOS run; native x86_64 timing still remains authoritative.
+MAP ze_jurassicpark4
+TIMEOUT 180
+EMULATION_TIME_SCALE 1
+METAMOD_REPLACE
+LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+
+WAIT_FOR Log file started 25
+WAIT_FOR Started map "ze_jurassicpark4" 25
+WAIT_FOR World triggered "Round_Start" 20
+CMD reze_bot_graph_reset
+CMD reze_bot_quota 8
+SLEEP 25
+CMD reze_status
+CMD reze_human 1
+CMD reze_human 2
+CMD reze_human 3
+CMD reze_human 4
+CMD reze_human 5
+CMD reze_human 6
+CMD reze_human 7
+CMD reze_human 8
+WAIT_FOR entered the game 30
+SLEEP 2
+CMD reze_bot_world
+CMD reze_bot_status
+SLEEP 2
+CMD reze_bot_status
+SLEEP 6
+CMD reze_bot_status
+SLEEP 10
+CMD reze_bot_status
+SLEEP 10
+CMD reze_bot_status
+CMD quit
+
+EXPECT \[ReZE Bots World\] map=ze_jurassicpark4 valid=true
+EXPECT \[ReZE Bots\] enabled=true .*managed=8 target_total=15 quota=8
+EXPECT State[[:space:]]*:[[:space:]]*ACTIVE
+EXPECT progressed=[6-8]
+EXPECT_NOT \[ReZE-JS ERROR\]
+EXPECT_NOT FATAL ERROR
+EXPECT_NOT Sys_Error

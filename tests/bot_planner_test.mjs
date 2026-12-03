@@ -166,8 +166,31 @@ async function fixture(watchdogScale = 1) {
   });
   f.reze.bots.planPath = () => ({ valid: false, partial: false, waypoints: [], subGoals: [] });
   const command = f.tick(1);
-  assert.equal(command.targetEnt, 66, "a nearby progression breakable remains the active attack target");
+  assert.equal(command.targetEnt, 66, "breakables retain the entity ID for surface-hit visibility");
   assert.equal(command.fire, true, "nearby breakable barriers are destroyed instead of becoming roam targets");
+  assert.equal(f.module.getBotMeta(1).progressionInteractions, 1,
+    "a safe-height interaction counts as real progression");
+}
+{
+  const f = await fixture();
+  const position = { x: 600, y: 0, z: 36 };
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "objective", bspIndex: 112, entId: 70, position, label: "duplicate_objective",
+  }];
+  f.reze.bots.getWorldSnapshot = () => ({
+    valid: true, doors: [], vehicles: [], teleports: [], buttons: [],
+    breakables: [{
+      entId: 70, bspIndex: 112, kind: "obstacle", isBroken: false, triggerOnly: false,
+      center: position, absMin: { x: 588, y: -24, z: 0 }, absMax: { x: 612, y: 24, z: 72 },
+      targetname: "duplicate_objective",
+    }],
+  });
+  const command = f.tick(1);
+  assert.equal(command.targetEnt, 70,
+    "an objective duplicated by a live breakable keeps entity-hit visibility");
+  assert.equal(command.fire, true,
+    "a visible progression breakable is fired at long range from a safe plank");
+  assert.ok(distance(f.players[0].origin, position) < 960);
 }
 {
   const f = await fixture();
@@ -185,7 +208,7 @@ async function fixture(watchdogScale = 1) {
   });
   f.reze.bots.planPath = () => ({ valid: false, partial: false, waypoints: [], subGoals: [] });
   const command = f.tick(1);
-  assert.equal(command.targetEnt, 61, "visible blockers are engaged without a complete walk route");
+  assert.equal(command.targetEnt, 61, "visible blockers retain entity-hit visibility");
   assert.equal(command.fire, true);
 }
 {
@@ -340,6 +363,170 @@ async function fixture(watchdogScale = 1) {
   const deferred = f.module.getBotMeta(1);
   assert.equal(Object.keys(deferred.blockedTargets).length, 0,
     "planner budget exhaustion is not recorded as objective unreachability");
+}
+{
+  const f = await fixture();
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "objective", bspIndex: 103, position: { x: 1200, y: 0, z: 36 }, label: "frontier",
+  }];
+  f.reze.bots.planPath = () => ({
+    valid: true, partial: true, totalCost: 500,
+    waypoints: [{ x: 600, y: 0, z: 36 }],
+    waypointKinds: ["walk"], waypointNarrow: [false], subGoals: [],
+  });
+  const command = f.tick(1);
+  const meta = f.module.getBotMeta(1);
+  assert.equal(command.hasMoveGoal, true, "a partial route is useful when it advances toward progression");
+  assert.equal(meta.activeSubGoal, "progress_frontier");
+  assert.equal(meta.activeTargetKey, "objective:103:38,0");
+  assert.equal(Object.keys(meta.blockedTargets).length, 0,
+    "the usable frontier is not marked as unreachable");
+}
+{
+  const f = await fixture();
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "objective", bspIndex: 110, position: { x: 1200, y: 0, z: -588 }, label: "bad_pool",
+  }];
+  f.reze.bots.planPath = () => ({
+    valid: true, partial: true, totalCost: 500,
+    waypoints: [{ x: 800, y: 0, z: -988 }],
+    waypointKinds: ["swim"], waypointNarrow: [false], subGoals: [],
+  });
+  const command = f.tick(1);
+  assert.notEqual(f.module.getBotMeta(1).activeSubGoal, "progress_frontier",
+    "a partial frontier in a 400-unit-deeper pool is not accepted as progression");
+  assert.notEqual(f.module.getBotMeta(1).activeTargetKey, "objective:110:38,0",
+    "the bad pool target is not retained as active progression");
+}
+{
+  const f = await fixture();
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "objective", bspIndex: 114, position: { x: 1200, y: 0, z: -588 }, label: "deep_full_route",
+  }];
+  f.reze.bots.planPath = () => ({
+    valid: true, partial: false, totalCost: 500,
+    waypoints: [{ x: 400, y: 0, z: -988 }, { x: 1200, y: 0, z: -588 }],
+    waypointKinds: ["swim", "walk"], waypointNarrow: [false, false], subGoals: [],
+  });
+  const command = f.tick(1);
+  assert.notEqual(f.module.getBotMeta(1).activeSubGoal, "progress_frontier",
+    "a full route through a deeper pool is not accepted");
+  assert.equal(f.module.getBotMeta(1).activeTargetKey, "",
+    "a never-started bad route does not become active progression");
+}
+{
+  const f = await fixture();
+  const target = { x: 1200, y: 0, z: -588 };
+  const safe = { x: 800, y: 0, z: -540 };
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "objective", bspIndex: 111, position: target, label: "dry_recovery",
+  }];
+  f.tick(0.1);
+  f.players[0].origin.z = -988;
+  f.motor.inWater = true;
+  f.module.getBotMeta(1).activeTargetKey = "objective:111:38,0";
+  f.module.getBotMeta(1).lastDryTargetKey = "objective:111:38,0";
+  f.module.getBotMeta(1).lastDryWaypoint = safe;
+  f.reze.bots.planPath = () => ({
+    valid: true, partial: true, totalCost: 500,
+    waypoints: [{ x: 600, y: 0, z: -988 }],
+    waypointKinds: ["swim"], waypointNarrow: [false], subGoals: [],
+  });
+  const command = f.tick(1);
+  assert.equal(f.module.getBotMeta(1).activeSubGoal, "recover_dry_route");
+  assert.equal(command.mode, "swim");
+  assert.equal(command.moveGoal.x, safe.x);
+  assert.equal(command.moveGoal.y, safe.y);
+  assert.equal(command.moveGoal.z, safe.z);
+}
+{
+  const f = await fixture();
+  const target = { x: 1200, y: 0, z: 36 };
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "objective", bspIndex: 109, position: target, label: "same_level_gap",
+  }];
+  f.tick(0.1);
+  f.module.getBotMeta(1).activeTargetKey = "objective:109:38,0";
+  f.module.getBotMeta(1).lastRouteTargetKey = "objective:109:38,0";
+  f.module.getBotMeta(1).lastRouteDirection = { x: 0, y: 1, z: 0 };
+  f.reze.bots.planPath = () => ({
+    valid: false, partial: false, totalCost: 0,
+    waypoints: [], waypointKinds: [], subGoals: [],
+  });
+  const command = f.tick(1);
+  assert.equal(f.module.getBotMeta(1).activeSubGoal, "progress_gap");
+  assert.equal(command.mode, "run_to");
+  assert.ok(distance(command.moveGoal, f.players[0].origin) <= 256.1,
+    "same-level missing graph gaps use bounded local movement");
+  assert.equal(command.moveGoal.y, 256,
+    "missing graph gaps continue the successful route tangent rather than cutting to the objective");
+}
+{
+  const f = await fixture();
+  const target = { x: 1200, y: 0, z: -588 };
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "objective", bspIndex: 113, position: target, label: "retention_timeout",
+  }];
+  f.reze.bots.planPath = () => ({
+    valid: true, partial: true, totalCost: 500,
+    waypoints: [{ x: 800, y: 0, z: -988 }],
+    waypointKinds: ["swim"], waypointNarrow: [false], subGoals: [],
+  });
+  f.tick(0.1);
+  const meta = f.module.getBotMeta(1);
+  meta.activeTargetKey = "objective:113:38,0";
+  f.tick(1);
+  assert.equal(meta.activeSubGoal, "await_progress_route");
+  f.tick(10);
+  assert.notEqual(meta.activeTargetKey, "objective:113:38,0",
+    "an unusable retained target expires instead of holding forever");
+}
+{
+  const f = await fixture();
+  f.tick(0.1);
+  const meta = f.module.getBotMeta(1);
+  meta.waterRouteActive = true;
+  meta.navPlan = { waypoints: [], waypointKinds: [], waypointNarrow: [] };
+  f.tick(1);
+  assert.equal(meta.waterRouteActive, false,
+    "leaving dry terrain clears stale water-route state");
+}
+{
+  const f = await fixture();
+  f.motor.inWater = true;
+  f.players[0].origin.z = -300;
+  const target = { x: 1200, y: 0, z: -240 };
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "objective", bspIndex: 104, position: target, label: "surface_exit",
+  }];
+  f.reze.bots.planPath = () => ({
+    valid: true, partial: true, totalCost: 500,
+    waypoints: [{ x: 600, y: 0, z: -300 }],
+    waypointKinds: ["swim"], waypointNarrow: [false], subGoals: [],
+  });
+  const command = f.tick(1);
+  assert.equal(command.mode, "swim");
+  assert.deepEqual(command.moveGoal, target,
+    "a submerged frontier continues toward the elevated objective");
+  assert.equal(f.module.getBotMeta(1).activeSubGoal, "water_exit_frontier");
+}
+{
+  const f = await fixture();
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "objective", bspIndex: 106, position: { x: 1200, y: 0, z: 36 }, label: "swim_steps",
+  }];
+  f.reze.bots.planPath = () => ({
+    valid: true, partial: false, totalCost: 500,
+    waypoints: [
+      { x: 0, y: 0, z: -32 },
+      { x: 100, y: 0, z: -24 },
+    ],
+    waypointKinds: ["swim", "walk"], waypointNarrow: [false, false], subGoals: [],
+  });
+  f.players[0].origin.z = -64;
+  const command = f.tick(1);
+  assert.equal(command.moveGoal.x, 100,
+    "swim transitions advance once within the bot-body vertical tolerance");
 }
 {
   const f = await fixture();
@@ -509,5 +696,132 @@ async function fixture(watchdogScale = 1) {
   assert.equal(f.module.getBotMeta(plannedId).lastCommandAt, 2,
     "waiting bots renew cached commands before the native TTL expires");
   assert.notEqual(f.module.getBotMeta(plannedId).lastCommandAt, firstCommandAt);
+}
+{
+  const f = await fixture();
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "objective", bspIndex: 107, position: { x: 1200, y: 0, z: 36 }, label: "escape_run",
+  }];
+  f.tick(0.1);
+  const enemy = player(2, 1); enemy.origin.x = 700; f.players.push(enemy);
+  const command = f.tick(1);
+  assert.equal(command.hasMoveGoal, true,
+    "a distant zombie does not preempt traversal progression");
+  assert.notEqual(f.module.getBotMeta(1).activeSubGoal, "backpedal_nav");
+}
+{
+  const f = await fixture();
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "objective", bspIndex: 108, position: { x: 1200, y: 0, z: 36 }, label: "leader_route",
+  }];
+  const leader = player(2, 2);
+  leader.origin.x = 900;
+  f.players.push(leader);
+  f.managed.push(2);
+  f.tick(0.1);
+  const targetKey = "objective:108:38,0";
+  f.module.getBotMeta(1).activeTargetKey = targetKey;
+  f.module.getBotMeta(2).activeTargetKey = targetKey;
+  f.reze.bots.planPath = (_from, to) => ({
+    valid: true, partial: true, totalCost: 300,
+    waypoints: [to], waypointKinds: ["walk"], waypointNarrow: [false], subGoals: [],
+  });
+  f.tick(1);
+  assert.ok(
+    f.module.getBotMeta(1).activeSubGoal === "follow_progress:2" ||
+      f.module.getBotMeta(1).activeSubGoal === "follow_safe_anchor",
+    "lagging bots inherit an advanced teammate or its shared safe anchor",
+  );
+  assert.equal(f.commands.get(1).moveGoal.x, 900,
+    "lagging bots inherit a materially advanced bot's proven route");
+
+  const fallen = player(3, 2);
+  fallen.origin = { x: 1150, y: 0, z: -900 };
+  f.players.push(fallen);
+  f.managed.push(3);
+  f.tick(1.5);
+  f.module.getBotMeta(1).activeTargetKey = targetKey;
+  f.module.getBotMeta(3).activeTargetKey = targetKey;
+  f.tick(2);
+  assert.notEqual(f.module.getBotMeta(1).activeSubGoal, "follow_progress:3",
+    "a vertically displaced bot is not treated as a progression leader");
+
+  f.reze.bots.getProgressionTargets = () => [
+    { kind: "objective", bspIndex: 108, position: { x: 1200, y: 0, z: 36 }, label: "leader_route" },
+    { kind: "breakable", bspIndex: 1081, position: { x: 1400, y: 0, z: 36 }, label: "next_stage" },
+  ];
+  f.module.getBotMeta(2).activeTargetKey = "breakable:1081:44,0";
+  f.tick(3);
+  assert.ok(
+    f.module.getBotMeta(1).activeSubGoal === "follow_progress:2" ||
+      f.module.getBotMeta(1).activeSubGoal === "follow_safe_anchor",
+    "a lagging bot follows a teammate or safe anchor that already advanced to a later route",
+  );
+}
+{
+  const f = await fixture();
+  for (const id of [2, 3]) {
+    const bot = player(id, 2);
+    bot.origin.x = id * 2;
+    f.players.push(bot);
+    f.managed.push(id);
+  }
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "objective", bspIndex: 101, position: { x: 800, y: 0, z: 36 }, label: "narrow_exit",
+  }];
+  f.reze.bots.planPath = (_from, to) => ({
+    valid: true, partial: false, totalCost: 400,
+    waypoints: [{ x: 120, y: 0, z: 36 }, to],
+    waypointKinds: ["walk", "walk"],
+    waypointNarrow: [true, true],
+    subGoals: [],
+  });
+  f.native("map_start", {});
+  f.tick(1);
+  for (const id of [1, 2, 3]) {
+    assert.equal(f.commands.get(id).hasMoveGoal, true, "collisionless bots all continue across narrow terrain");
+    assert.equal(f.commands.get(id).narrowTraversal, true,
+    "narrow path metadata reaches the native motor as an explicit command");
+  }
+  assert.equal(f.module.getBotMeta(2).narrowLeader, 2);
+}
+{
+  const f = await fixture();
+  f.tick(0.1);
+  const meta = f.module.getBotMeta(1);
+  meta.navPlan = {
+    waypoints: [{ x: 120, y: 0, z: 36 }],
+    waypointKinds: ["walk"], waypointNarrow: [true],
+  };
+  meta.navWpIdx = 0;
+  meta.lastCommand = { mode: "hold", hasMoveGoal: false };
+  f.tick(1);
+  assert.equal(meta.narrowSegment, "");
+}
+{
+  const f = await fixture();
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "objective", bspIndex: 102, position: { x: 900, y: 0, z: 36 }, label: "ordinary_route",
+  }];
+  let plans = 0;
+  f.reze.bots.planPath = (_from, to) => {
+    plans += 1;
+    return {
+      valid: true, partial: false, totalCost: 300,
+      waypoints: [to], waypointKinds: ["walk"], subGoals: [],
+    };
+  };
+  f.native("map_start", {});
+  f.tick(1);
+  const before = plans;
+  f.motor.stuckTime = 2.1;
+  f.tick(2.2);
+  const meta = f.module.getBotMeta(1);
+  assert.ok(plans > before, "ordinary stuck progress clears and replans the route near two seconds");
+  assert.equal(Object.keys(meta.blockedTargets).length, 0,
+    "a locally stuck route does not immediately mark the objective unreachable");
+  assert.equal(meta.activeTargetKey, "objective:102:28,0",
+    "ordinary-route recovery retains the active objective");
+  assert.ok(meta.lastRouteReplanAt >= 2.2 - 1e-9, "recovery records the route replanning diagnostic");
 }
 console.log("PASS: perception, lifecycle, safety, navigation, loadouts, economy, Materia and learning");

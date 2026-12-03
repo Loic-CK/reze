@@ -93,13 +93,14 @@ float EvaluateEdgeCost(const NavGraph& g,
         }
         case NavEdgeKind::Walk:
             return opts.preferFlank ? (edge.baseCost * 1.15f) : edge.baseCost;
+        case NavEdgeKind::Swim:
+            return opts.preferWaterEdges ? edge.baseCost * 0.72f : edge.baseCost;
         case NavEdgeKind::Jump:
         case NavEdgeKind::Crouch:
             return edge.baseCost + 18.0f;
         case NavEdgeKind::DoubleJump:
             return opts.allowDoubleJump ? edge.baseCost + 36.0f : kInfCost;
         case NavEdgeKind::Ladder:
-        case NavEdgeKind::Swim:
         default:
             return edge.baseCost;
     }
@@ -147,11 +148,13 @@ void SmoothWalkWaypoints(const NavGraph& g,
                          const Vec3& from,
                          std::vector<Vec3>& ioWaypoints,
                          std::vector<NavEdgeKind>& ioKinds,
+                         std::vector<bool>& ioNarrow,
                          QueryBudget& budget) {
     if (ioWaypoints.size() < 3) return;
     std::vector<Vec3> smoothed;
     smoothed.reserve(ioWaypoints.size());
     std::vector<NavEdgeKind> kinds;
+    std::vector<bool> narrow;
 
     Vec3 cur = from;
     size_t i = 0;
@@ -159,6 +162,8 @@ void SmoothWalkWaypoints(const NavGraph& g,
         size_t bestJ = i;
         size_t maxLookahead = i;
         while (maxLookahead + 1 < ioWaypoints.size() && maxLookahead < i + 4 &&
+               !ioNarrow[maxLookahead] &&
+               !ioNarrow[maxLookahead + 1] &&
                ioKinds[maxLookahead] == NavEdgeKind::Walk && ioKinds[maxLookahead + 1] == NavEdgeKind::Walk) {
             ++maxLookahead;
         }
@@ -175,11 +180,13 @@ void SmoothWalkWaypoints(const NavGraph& g,
         }
         smoothed.push_back(ioWaypoints[bestJ]);
         kinds.push_back(ioKinds[bestJ]);
+        narrow.push_back(ioNarrow[bestJ]);
         cur = ioWaypoints[bestJ];
         i = bestJ + 1;
     }
     ioWaypoints.swap(smoothed);
     ioKinds.swap(kinds);
+    ioNarrow.swap(narrow);
 }
 
 ActiveBlockers BuildActiveBlockers(const NavGraph& g, const bot_world::WorldSnapshot& world, bool useEngineTraces) {
@@ -281,6 +288,7 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
         res.totalCost = directDist;
         res.waypoints.push_back(to);
         res.waypointKinds.push_back(NavEdgeKind::Walk);
+        res.waypointNarrow.push_back(false);
         res.subGoals.push_back({NavActionKind::MoveTo, 0, -1, to, BspActivationMethod::Use, directDist, "direct"});
         return res;
     }
@@ -308,7 +316,7 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
             const float d = isStart ? pt.distTo(np) : np.distTo(pt);
             if (d > maxRad) continue;
             if (useEngineTraces && !(InsideAnyAabb(pt, g.ladders, 48) && InsideAnyAabb(np, g.ladders, 48)) &&
-                !(InsideAnyAabb(pt, g.waterBoxes, 24) && InsideAnyAabb(np, g.waterBoxes, 24))) {
+                !(IsWaterPoint(g, pt) && IsWaterPoint(g, np))) {
                 if (isStart) {
                     if (np.z - pt.z > 64.0f || pt.z - np.z > 112.0f) continue;
                 } else {
@@ -331,8 +339,10 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
             const Vec3& segA = isStart ? pt : np;
             const Vec3& segB = isStart ? np : pt;
             const bool bothLadder = InsideAnyAabb(segA, g.ladders, 48.0f) && InsideAnyAabb(segB, g.ladders, 48.0f);
-            const bool bothWater = InsideAnyAabb(segA, g.waterBoxes, 24.0f) && InsideAnyAabb(segB, g.waterBoxes, 24.0f);
-            for (NavEdgeKind kind : {NavEdgeKind::Walk, NavEdgeKind::Crouch, NavEdgeKind::Ladder, NavEdgeKind::Swim}) {
+            const bool bothWater = IsWaterSegment(g, segA, segB);
+            for (NavEdgeKind kind : {bothWater ? NavEdgeKind::Swim : NavEdgeKind::Walk,
+                                     NavEdgeKind::Crouch, NavEdgeKind::Ladder,
+                                     bothWater ? NavEdgeKind::Walk : NavEdgeKind::Swim}) {
                 if (kind == NavEdgeKind::Ladder && !bothLadder) continue;
                 if (kind == NavEdgeKind::Swim && !bothWater) continue;
                 if (FeasibleMotion(g, world, segA, segB, kind, useEngineTraces, budget)) {
@@ -367,7 +377,7 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
             return v.valid && !v.reachedDestination;
         });
     const float hScale = (!hasActiveTeleport && !hasActiveVehicle && !goalCands.empty())
-        ? (g_learnedRoutes.empty() ? 0.95f : 0.68f)
+        ? (opts.preferWaterEdges ? 0.65f : (g_learnedRoutes.empty() ? 0.95f : 0.68f))
         : 0.0f;
 
     std::unordered_map<int, EndpointCand> goalMap;
@@ -488,7 +498,8 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
     res.valid = true;
     res.totalCost = bestGoalTotalCost;
     auto smooth = [&] {
-        if (useEngineTraces) SmoothWalkWaypoints(g, world, from, res.waypoints, res.waypointKinds, budget);
+        if (useEngineTraces) SmoothWalkWaypoints(g, world, from, res.waypoints, res.waypointKinds,
+                                                 res.waypointNarrow, budget);
     };
 
     if (!nodeSeq.empty()) {
@@ -496,6 +507,7 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
         auto start = std::find_if(startCands.begin(), startCands.end(),
                                  [&](const EndpointCand& candidate) { return candidate.nodeId == nodeSeq[0]; });
         res.waypointKinds.push_back(start != startCands.end() ? start->kind : NavEdgeKind::Walk);
+        res.waypointNarrow.push_back(g.nodes[static_cast<size_t>(nodeSeq[0])].isNarrow);
     }
 
     for (size_t i = 0; i < edgeSeq.size(); ++i) {
@@ -538,6 +550,7 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
                             if (!sub.valid || sub.partial) return sub;
                             res.waypoints = std::move(sub.waypoints);
                             res.waypointKinds = std::move(sub.waypointKinds);
+                            res.waypointNarrow = std::move(sub.waypointNarrow);
                             for (const auto& sg : sub.subGoals) {
                                 if (sg.action != NavActionKind::MoveTo) res.subGoals.push_back(sg);
                             }
@@ -582,6 +595,7 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
                             if (!sub.valid || sub.partial) return sub;
                             res.waypoints = std::move(sub.waypoints);
                             res.waypointKinds = std::move(sub.waypointKinds);
+                            res.waypointNarrow = std::move(sub.waypointNarrow);
                             for (const auto& sg : sub.subGoals) {
                                 if (sg.action != NavActionKind::MoveTo) {
                                     res.subGoals.push_back(sg);
@@ -662,11 +676,13 @@ NavPlanResult PlanPathInternal(const NavGraph& g,
 
         res.waypoints.push_back(destNodePos);
         res.waypointKinds.push_back(e.kind);
+        res.waypointNarrow.push_back(g.nodes[static_cast<size_t>(e.to)].isNarrow);
     }
 
     if (!res.partial) {
         res.waypoints.push_back(to);
         res.waypointKinds.push_back(goalMap.at(bestGoalNode).kind);
+        res.waypointNarrow.push_back(g.nodes[static_cast<size_t>(bestGoalNode)].isNarrow);
     }
     smooth();
     res.subGoals.push_back(NavSubGoal{

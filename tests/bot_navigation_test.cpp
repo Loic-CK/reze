@@ -13,9 +13,11 @@ BspMapData bspData;
 bool cliff = false;
 bool wall = false;
 bool vent = false;
+bool narrowCliff = false;
 int traceCount = 0;
 float raisedFloor = 0;
 std::function<bool(const Vec3&, const Vec3&)> blocked;
+std::function<int(const Vec3&)> pointContents;
 }
 
 namespace reze::bsp {
@@ -49,6 +51,7 @@ TraceLineResult TraceHull(const Vec3& a, const Vec3& b, int hull, int, bool) {
         return tr;
     }
     if (std::fabs(a.x - b.x) < 0.01f && std::fabs(a.y - b.y) < 0.01f && b.z < a.z) {
+        if (narrowCliff && a.x > 112 && a.x < 144 && std::fabs(a.y) < 8) return tr;
         if (cliff && a.x > 48 && a.x < 152) return tr;
         if (a.z >= floor && b.z < floor) {
             tr.fraction = (a.z - floor) / (a.z - b.z);
@@ -57,6 +60,9 @@ TraceLineResult TraceHull(const Vec3& a, const Vec3& b, int hull, int, bool) {
         }
     }
     return tr;
+}
+int GetPointContents(const Vec3& point) {
+    return pointContents ? pointContents(point) : 0;
 }
 }
 
@@ -67,8 +73,9 @@ void reset(std::initializer_list<Vec3> points) {
     world.valid = true;
     bspData = {};
     bspData.valid = true;
-    cliff = wall = vent = false;
+    cliff = wall = vent = narrowCliff = false;
     blocked = {};
+    pointContents = {};
     traceCount = 0;
     raisedFloor = 0;
     g_graph.built = true;
@@ -135,6 +142,7 @@ void movementKinds() {
     g_graph.ladders.push_back({{-16, -16, 0}, {16, 16, 320}});
     r = PlanPath({0, 0, 140}, {0, 0, 300});
     assert(r.valid && !r.partial && hasKind(r, NavEdgeKind::Ladder));
+
 }
 void unsafeGridDescents() {
     reset({});
@@ -149,6 +157,80 @@ void unsafeGridDescents() {
             InsideAnyAabb(g_graph.nodes[static_cast<size_t>(edge.to)].pos, g_graph.waterBoxes, 32.0f);
         assert(entersWater || drop >= -64.0f);
     }
+}
+void waterAndNarrowRoutes() {
+        reset({{0, 0, 36}, {180, 0, 36}});
+        pointContents = [](const Vec3& p) {
+            return p.x >= 0 && p.x <= 180 ? -3 : 0;
+        };
+        edge(0, 1, NavEdgeKind::Swim);
+        auto r = PlanPath({0, 0, 36}, {180, 0, 36});
+        assert(r.valid && hasKind(r, NavEdgeKind::Swim));
+
+        reset({{0, 0, 36}, {180, 0, 36}});
+        g_graph.waterBoxes.push_back({{-24, -48, -32}, {204, 48, 80}});
+        edge(0, 1, NavEdgeKind::Swim);
+        r = PlanPath({0, 0, 36}, {180, 0, 36});
+        assert(r.valid && hasKind(r, NavEdgeKind::Swim));
+
+        reset({{0, 0, 36}, {180, 0, 36}});
+        pointContents = [](const Vec3&) { return -4; };
+        edge(0, 1, NavEdgeKind::Swim);
+        r = PlanPath({0, 0, 36}, {180, 0, 36});
+        assert(!hasKind(r, NavEdgeKind::Swim));
+        QueryBudget lavaBudget;
+        assert(!FeasibleMotion(g_graph, world, {0, 0, 36}, {180, 0, 36},
+                               NavEdgeKind::Swim, true, lavaBudget));
+
+        reset({{0, 0, 36}, {180, 0, 36}});
+        pointContents = [](const Vec3& p) {
+            return p.z < 0 ? -3 : 0;
+        };
+        edge(0, 1, NavEdgeKind::Walk);
+        r = PlanPath({0, 0, 36}, {180, 0, 36});
+        assert(r.valid && hasKind(r, NavEdgeKind::Walk));
+
+        reset({});
+        AddNode(g_graph, {0, 0, 36}, 0, false, -1, 0.0f, false, true);
+        g_graph.baseNodes = 1;
+        pointContents = [](const Vec3& p) {
+            return std::fabs(p.x) <= 256 && std::fabs(p.y) <= 256 &&
+                p.z >= 0 && p.z <= 292 ? -3 : 0;
+        };
+        FloodFillWalkableGrid(g_graph, world, 1);
+        assert(std::any_of(g_graph.nodes.begin(), g_graph.nodes.end(),
+                           [](const NavNode& n) { return n.isGrid && n.pos.z >= 64; }));
+        assert(std::any_of(g_graph.edges.begin(), g_graph.edges.end(),
+                           [](const NavEdge& e) { return e.kind == NavEdgeKind::Swim; }));
+
+        reset({});
+        AddNode(g_graph, {0, 0, 36}, 0, false, -1, 0.0f, false, true);
+        g_graph.baseNodes = 1;
+        narrowCliff = true;
+        FloodFillWalkableGrid(g_graph, world, 1);
+        const auto narrow = std::find_if(g_graph.nodes.begin(), g_graph.nodes.end(),
+                                         [](const NavNode& n) {
+            return n.isGrid && n.isNarrow && n.pos.x > 112 && n.pos.x < 144 &&
+                   std::fabs(n.pos.y) >= 8;
+        });
+        assert(narrow != g_graph.nodes.end());
+        r = PlanPath({0, 0, 36}, narrow->pos);
+        assert(r.valid);
+        assert(r.waypoints.size() == r.waypointKinds.size());
+        assert(r.waypoints.size() == r.waypointNarrow.size());
+        assert(std::any_of(r.waypointNarrow.begin(), r.waypointNarrow.end(),
+                           [](bool value) { return value; }));
+
+        reset({});
+        std::vector<Vec3> points{{0, 0, 36}, {120, 0, 36}, {240, 0, 36}};
+        std::vector<NavEdgeKind> kinds{NavEdgeKind::Walk, NavEdgeKind::Walk, NavEdgeKind::Walk};
+        std::vector<bool> narrowFlags{false, true, false};
+        QueryBudget budget;
+        SmoothWalkWaypoints(g_graph, world, {-32, 0, 36}, points, kinds, narrowFlags, budget);
+        assert(std::find_if(points.begin(), points.end(), [](const Vec3& p) {
+            return std::fabs(p.x - 120.0f) < 0.1f;
+        }) != points.end());
+        assert(std::any_of(narrowFlags.begin(), narrowFlags.end(), [](bool value) { return value; }));
 }
 void preserveDistinctProgressionTargets() {
     reset({});
@@ -429,6 +511,7 @@ int main() {
     invalidAndCliffs();
     movementKinds();
     unsafeGridDescents();
+    waterAndNarrowRoutes();
     preserveDistinctProgressionTargets();
     dynamicGates();
     teleportCosts();

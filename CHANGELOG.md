@@ -12,6 +12,23 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.8.3] - 2026-12-03
+
+### Fixed
+
+- Native bots now distinguish safe water from damaging liquid, discover bounded
+  vertical water layers and narrow raised corridors, and route onto water exits
+  without falling into deep-pool shortcuts.
+- Bot progression now retains useful partial frontiers, shares verified safe
+  anchors, rejects routes that dive below the progression level, and recovers
+  from route gaps without abandoning the active objective.
+- Breakables and shootable progression targets use direct point aim with the
+  live entity for visibility, so bots continue to fire after reaching a safe
+  plank or firing position instead of expiring on stale entity geometry.
+- Added a focused `ze_jurassicpark4` traversal scenario that verifies 6–8 of
+  8 isolated human bots reach a safe dry progression point in the 30-second
+  active-round window, without relying on bot collisions or queue waits.
+
 ## [1.8.2] - 2026-12-03
 
 ### Fixed

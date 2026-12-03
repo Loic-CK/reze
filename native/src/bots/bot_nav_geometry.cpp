@@ -39,6 +39,22 @@ bool InsideAnyAabb(const Vec3& p, const std::vector<WallAabb>& boxes, float marg
     return false;
 }
 
+bool IsStrictWaterPoint(const NavGraph& g, const Vec3& p) {
+    if (InsideAnyAabb(p, g.waterBoxes, 24.0f)) return true;
+    const int contents = engine::GetPointContents(p);
+    return contents == -3;
+}
+
+bool IsWaterPoint(const NavGraph& g, const Vec3& p) {
+    if (IsStrictWaterPoint(g, p)) return true;
+    const int floorContents = engine::GetPointContents(p - Vec3{0.0f, 0.0f, 36.0f});
+    return floorContents == -3;
+}
+
+bool IsWaterSegment(const NavGraph& g, const Vec3& a, const Vec3& b) {
+    return IsWaterPoint(g, a) && IsWaterPoint(g, (a + b) * 0.5f) && IsWaterPoint(g, b);
+}
+
 bool SegmentIntersectsAabb(const Vec3& a, const Vec3& b, const Vec3& bMin, const Vec3& bMax, float margin) {
     return reze::util::SegmentIntersectsAabb(a, b, bMin, bMax, margin);
 }
@@ -196,7 +212,7 @@ bool HasContinuousFloor(const NavGraph& g, const Vec3& a, const Vec3& b, QueryBu
     for (int i = 0; i <= steps; ++i) {
         const float t = static_cast<float>(i) / static_cast<float>(steps);
         const Vec3 mid = a + (b - a) * t;
-        if (InsideAnyAabb(mid, g.waterBoxes, 24.0f)) continue;
+        if (IsWaterPoint(g, mid)) continue;
         if (budget && --budget->traces < 0) return false;
         const Vec3 offset = crouched ? Vec3{0, 0, crouchOffset} : Vec3{};
         const auto tr = engine::TraceHull(
@@ -265,9 +281,7 @@ bool FeasibleMotion(const NavGraph& g, const bot_world::WorldSnapshot& world,
         return inLadder && d2 <= 128.0f && (!live || ClearHull(a, b, 3, budget));
     }
     if (kind == NavEdgeKind::Swim) {
-        const Vec3 mid = (a + b) * 0.5f;
-        return d2 <= 512 && InsideAnyAabb(a, g.waterBoxes, 24) &&
-               InsideAnyAabb(b, g.waterBoxes, 24) && InsideAnyAabb(mid, g.waterBoxes, 24) &&
+        return d2 <= 512 && IsWaterSegment(g, a, b) &&
                (!live || ClearHull(a, b, 3, budget));
     }
     if (kind != NavEdgeKind::Jump && kind != NavEdgeKind::DoubleJump) return false;

@@ -27,15 +27,20 @@ void StepAimSpring(BotSlot& bot, int id, double now, float dt, const Vec3& eyePo
                 isCombatTarget = true;
             }
         } else if (engine::IsValidEntity(bot.cmd.targetEnt)) {
-            const Vec3 mins = engine::GetEntityMins(bot.cmd.targetEnt);
-            const Vec3 maxs = engine::GetEntityMaxs(bot.cmd.targetEnt);
-            targetPoint = engine::GetEntityOrigin(bot.cmd.targetEnt) + Vec3{0.0f, 0.0f, (mins.z + maxs.z) * 0.5f};
+            if (bot.cmd.hasAimTarget && FinitePosition(bot.cmd.aimTarget)) {
+                targetPoint = bot.cmd.aimTarget;
+            } else {
+                const Vec3 mins = engine::GetEntityMins(bot.cmd.targetEnt);
+                const Vec3 maxs = engine::GetEntityMaxs(bot.cmd.targetEnt);
+                targetPoint = engine::GetEntityOrigin(bot.cmd.targetEnt) +
+                    Vec3{0.0f, 0.0f, (mins.z + maxs.z) * 0.5f};
+            }
             hasAim = true;
             isCombatTarget = true;
         }
     }
 
-    if (!hasAim && bot.cmd.targetEnt <= 0 && bot.cmd.hasAimTarget) {
+    if (!hasAim && bot.cmd.hasAimTarget) {
         targetPoint = bot.cmd.aimTarget;
         hasAim = true;
         isCombatTarget = bot.cmd.fire;
@@ -162,6 +167,31 @@ void EvaluateWhiskerSteering(BotSlot& bot, int id, double now, const Vec3& origi
     const Vec3 crouchStart{origin.x, origin.y, floorZ + 20.0f};
     const float probeDist = 84.0f;
 
+    if (inWater && goal.z - origin.z > 48.0f && bot.stuckDuration >= 0.8f) {
+        static constexpr float kWaterExitOffsets[8] = {
+            0.0f, 28.0f, -28.0f, 58.0f, -58.0f, 92.0f, -92.0f, 145.0f
+        };
+        float bestScore = -1.0f;
+        Vec3 bestDir{};
+        for (const float offset : kWaterExitOffsets) {
+            const Vec3 dir = Rotate2D(raw, offset);
+            const Vec3 candidate = origin + dir * 96.0f;
+            const auto lateral = engine::TraceHull(origin, candidate, 3, id, true);
+            if (lateral.startSolid || lateral.allSolid || lateral.fraction < 0.80f) continue;
+            const auto up = engine::TraceHull(candidate, candidate + Vec3{0.0f, 0.0f, 192.0f}, 3, id, true);
+            if (up.startSolid || up.allSolid) continue;
+            const float score = up.fraction * 2.0f + lateral.fraction;
+            if (score > bestScore) {
+                bestScore = score;
+                bestDir = dir;
+            }
+        }
+        if (bestScore > 0.0f) {
+            bot.steerDir = bestDir;
+            return;
+        }
+    }
+
     static constexpr float kOffsetsDeg[8] = {0.0f, 28.0f, -28.0f, 58.0f, -58.0f, 92.0f, -92.0f, 145.0f};
     std::array<float, 8> fractions{};
     for (int i = 0; i < 8; ++i) {
@@ -218,6 +248,21 @@ void EvaluateWhiskerSteering(BotSlot& bot, int id, double now, const Vec3& origi
 
     const bool checkDropOff = onGround && !inWater && !onLadder;
     const float dist2D = Vec3{goal.x - origin.x, goal.y - origin.y, 0.0f}.length2D();
+    if (bot.cmd.narrowTraversal && checkDropOff) {
+        const Vec3 left = Vec3{-raw.y, raw.x, 0.0f};
+        const bool safeLeft = IsSafeFloorAt(id, origin, floorZ, left, 40.0f);
+        const bool safeRight = IsSafeFloorAt(id, origin, floorZ, left * -1.0f, 40.0f);
+        if (safeLeft != safeRight) {
+            const float correction = safeLeft ? 24.0f : -24.0f;
+            const Vec3 centered = Rotate2D(raw, correction);
+            const auto corridor = engine::TraceHull(
+                hullStart, hullStart + centered * probeDist, 3, id, true);
+            if (!corridor.startSolid && !corridor.allSolid && corridor.fraction >= 0.85f) {
+                bot.steerDir = centered;
+                return;
+            }
+        }
+    }
     if (fractions[0] >= 0.85f) {
         if (!checkDropOff || dist2D <= 16.0f || IsSafeFloorAt(id, origin, floorZ, raw, 44.0f)) {
             bot.steerDir = raw;

@@ -152,6 +152,12 @@ export function runStaggeredPlanner(now) {
     }
     const tier = SKILL_PROFILES[meta.tier] || SKILL_PROFILES.regular;
     const bs = reze.bots.getState(id);
+    const nearbyKinds = meta.navPlan?.waypointKinds?.slice(
+      meta.navWpIdx || 0, (meta.navWpIdx || 0) + 4
+    ) || [];
+    if (!bs?.inWater && bs?.activeMode !== "swim" && !nearbyKinds.includes("swim")) {
+      meta.waterRouteActive = false;
+    }
     if (core.isHuman(id)) syncAdaptiveLoadout(id, meta, snap.activeBossList.length > 0);
     if (now >= meta.nextHintAt) {
       meta.tacticalHint = reze.bots.getTacticalHint(p.origin, director.getStage(), core.isZombie(id));
@@ -187,6 +193,7 @@ export function runStaggeredPlanner(now) {
     if (plannerNowMs() >= state.plannerDeadlineMs) break;
   }
 
+  objectives.coordinateNarrowCrossings(managed, now);
   renewWaitingCommands(managed, planned, inHold, now);
   state.plannerCursor = (state.plannerCursor + considered) % managed.length;
   state.plannerDeadlineMs = 0;
@@ -413,21 +420,43 @@ export function handleConsoleCommands() {
       }
     }
     const travelAvg = travelCnt > 0 ? Math.round(travelSum / travelCnt) : 0;
+    const narrowCrossed = st.managedIds.filter(
+      (id) => (state.botMeta[id]?.narrowSegmentsCrossed || 0) > 0
+    ).length;
+    const progressed = st.managedIds.filter(
+      (id) => (state.botMeta[id]?.progressionInteractions || 0) > 0
+    ).length;
     reze.server.print(
       `[ReZE Bots] enabled=${st.enabled} external=${st.externalBotPlugin} ` +
         `managed=${st.managedCount} target_total=${st.targetTotal} quota=${st.quotaOverride} ` +
         `round_skip=${st.roundSkipEnabled}(${st.roundSkipGraceSec}s) ` +
-        `travel_avg=${travelAvg} travel_max=${Math.round(travelMax)}`
+        `travel_avg=${travelAvg} travel_max=${Math.round(travelMax)} ` +
+        `narrow_crossed=${narrowCrossed} progressed=${progressed}`
     );
     for (const id of st.managedIds) {
       const p = reze.players.byId(id);
       const m = state.botMeta[id] || {};
       const bs = reze.bots.getState(id);
       const trav = p && p.alive && m.spawnOrigin ? Math.round(reze.vec.distance(m.spawnOrigin, p.origin)) : 0;
+      const wpIndex = Math.min(m.navWpIdx || 0, Math.max(0, (m.navPlan?.waypoints?.length || 1) - 1));
+      const nextWp = m.navPlan?.waypoints?.[wpIndex];
+      const nextKind = m.navPlan?.waypointKinds?.[wpIndex] || "-";
       reze.server.print(
         `  #${id} ${(p ? p.name : "?").padEnd(16)} team=${p ? p.team : 0} alive=${p && p.alive ? 1 : 0} ` +
           `tier=${m.tier || "?"} arch=${m.humanArch || "?"}/${m.zombieArch || "?"} ` +
-          `mode=${bs ? bs.activeMode : "?"} spd=${bs ? Math.round(bs.speed2D) : 0} trav=${trav} goal=${m.activeSubGoal || "-"}`
+          `mode=${bs ? bs.activeMode : "?"} spd=${bs ? Math.round(bs.speed2D) : 0} trav=${trav} ` +
+          `pos=${p ? `${Math.round(p.origin.x)},${Math.round(p.origin.y)},${Math.round(p.origin.z)}` : "?"} ` +
+          `target=${m.activeTargetKey || "-"} cross=${m.narrowSegmentsCrossed || 0} ` +
+          `goal=${m.activeSubGoal || "-"} ` +
+          `narrow=${m.narrowSegment ? `active#${m.narrowLeader}` : "-"} ` +
+          `wp=${m.navWpIdx || 0}/${m.navPlan?.waypoints?.length || 0}:` +
+          `${nextWp ? `${Math.round(nextWp.x)},${Math.round(nextWp.y)},${Math.round(nextWp.z)}` : "-"}` +
+          `/${nextKind} stuck=${bs ? bs.stuckTime.toFixed(1) : "0.0"} ` +
+          `cmd=${m.lastCommand
+            ? `${m.lastCommand.targetEnt || 0}/${m.lastCommand.hasAimTarget ? 1 : 0}/${m.lastCommand.fire ? 1 : 0}/${m.lastCommand.weaponPref || "-"}`
+            : "-"} ` +
+          `fire=${bs?.firing ? 1 : 0} vis=${bs?.targetVisible ? 1 : 0} aim=${bs ? bs.aimErrorDeg.toFixed(1) : "-"} ` +
+          `replan=${m.lastRouteReplanAt >= 0 ? m.lastRouteReplanAt.toFixed(1) : "-"}`
       );
     }
   });
@@ -460,6 +489,17 @@ export function handleConsoleCommands() {
       reze.server.print(
         `  vehicle #${v.entId} name=${v.targetname || "-"} escape=${v.isEscapeVehicle} ` +
           `departed=${v.hasDeparted} moving=${v.isMoving} dist=${Math.round(v.totalTravelDist)}`
+      );
+    }
+    for (let i = 0; i < state.progressionTargets.length; i++) {
+      const target = state.progressionTargets[i];
+      if (!target?.position) continue;
+      const p = target.position;
+      reze.server.print(
+        `  progression #${i + 1} kind=${target.kind} bsp=${target.bspIndex} ` +
+          `pos=${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)} ` +
+          `spawn_dist=${Math.round(target.walkDistFromSpawn || 0)} escape=${target.isEscape ? 1 : 0} ` +
+          `label=${target.label || "-"}`
       );
     }
   });
@@ -505,6 +545,9 @@ export function initBots() {
     state.botMeta.fill(null);
     state.laserDodgeDecisions.clear();
     state.completedTargets.clear();
+    state.safeProgressAnchors.clear();
+    state.lastSafeProgressAnchor = null;
+    state.lastSafeProgressTarget = "";
     state.buttonPressedUntil.clear();
     state.roundSkipStartAt = 0;
     state.roundSkipFired = false;
@@ -550,6 +593,9 @@ export function initBots() {
     state.roundSkipFired = false;
     state.laserDodgeDecisions.clear();
     state.completedTargets.clear();
+    state.safeProgressAnchors.clear();
+    state.lastSafeProgressAnchor = null;
+    state.lastSafeProgressTarget = "";
     state.buttonPressedUntil.clear();
     for (const id of hasBotsApi() ? reze.bots.list() : []) {
       if (state.botMeta[id]) {
@@ -558,6 +604,17 @@ export function initBots() {
         state.botMeta[id].navWpIdx = 0;
         state.botMeta[id].blockedTargets = {};
         state.botMeta[id].activeTargetKey = "";
+        state.botMeta[id].narrowSegment = "";
+        state.botMeta[id].narrowLeader = 0;
+        state.botMeta[id].narrowExitIndex = -1;
+        state.botMeta[id].narrowGoalKey = "";
+        state.botMeta[id].narrowSegmentsCrossed = 0;
+        state.botMeta[id].firstNarrowCrossedAt = -1;
+        state.botMeta[id].waterRouteActive = false;
+        state.botMeta[id].routeRetainUntil = 0;
+        state.botMeta[id].progressionInteractions = 0;
+        state.botMeta[id].lastInteractionTarget = "";
+        state.botMeta[id].lastSafeCrossingTarget = "";
         state.botMeta[id].buttonUseStart = 0;
         state.botMeta[id].lastCommand = null;
         state.botMeta[id].lastCommandAt = -10;

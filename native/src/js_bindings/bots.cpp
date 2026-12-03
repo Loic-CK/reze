@@ -143,6 +143,7 @@ JSValue Bots_setCommand(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCo
         cmd.doubleJump = GetPropBool(ctx, o, "doubleJump", false);
         cmd.use = GetPropBool(ctx, o, "use", false);
         cmd.reload = GetPropBool(ctx, o, "reload", false);
+        cmd.narrowTraversal = GetPropBool(ctx, o, "narrowTraversal", false);
         cmd.sprintKnifeAllowed = GetPropBool(ctx, o, "sprintKnifeAllowed", true);
         cmd.crouchOnKnockback = GetPropBool(ctx, o, "crouchOnKnockback", false);
 
@@ -339,6 +340,12 @@ JSValue MakeNavPlanObject(JSContext* ctx, const bot_nav::NavPlanResult& plan) {
                             JS_NewString(ctx, kind >= 0 && kind < 10 ? kinds[kind] : "walk"));
     }
     JS_SetPropertyStr(ctx, root, "waypointKinds", moves);
+    JSValue narrow = JS_NewArray(ctx);
+    for (size_t i = 0; i < plan.waypointNarrow.size(); ++i) {
+        JS_SetPropertyUint32(ctx, narrow, static_cast<uint32_t>(i),
+                            JS_NewBool(ctx, plan.waypointNarrow[i]));
+    }
+    JS_SetPropertyStr(ctx, root, "waypointNarrow", narrow);
 
     JSValue sgs = JS_NewArray(ctx);
     for (size_t i = 0; i < plan.subGoals.size(); ++i) {
@@ -362,6 +369,7 @@ void ReadNavQueryOptions(JSContext* ctx, JSValueConst o, bot_nav::NavQueryOption
     opts.stage = GetPropInt(ctx, o, "stage", opts.stage);
     opts.isZombie = GetPropBool(ctx, o, "isZombie", opts.isZombie);
     opts.preferFlank = GetPropBool(ctx, o, "preferFlank", opts.preferFlank);
+    opts.preferWaterEdges = GetPropBool(ctx, o, "preferWaterEdges", opts.preferWaterEdges);
     opts.allowTeleports = GetPropBool(ctx, o, "allowTeleports", opts.allowTeleports);
     opts.allowVehicles = GetPropBool(ctx, o, "allowVehicles", opts.allowVehicles);
     opts.allowDoubleJump = GetPropBool(ctx, o, "allowDoubleJump", opts.allowDoubleJump);
