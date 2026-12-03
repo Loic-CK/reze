@@ -308,6 +308,18 @@ void unsafeSteeringStops() {
     assert(lastForward == 0 && lastSide == 0);
 }
 
+void unsafeLowerGoalStops() {
+    reset();
+    floorAhead = false;
+    BotCommand cmd;
+    cmd.mode = BotMoveMode::RunTo;
+    cmd.hasMoveGoal = true;
+    cmd.moveGoal = {500, 0, -100};
+    assert(SetCommand(1, cmd));
+    advance(0.2);
+    assert(lastForward == 0 && lastSide == 0);
+}
+
 void narrowBridgeSteeringRecenters() {
     reset();
     narrowBridge = true;
@@ -326,6 +338,7 @@ int main() {
     weaponsAndRelease();
     jumpsAndVehicles();
     unsafeSteeringStops();
+    unsafeLowerGoalStops();
     narrowBridgeSteeringRecenters();
-    std::cout << "motor: TTL/lifecycle, finite input, LOS/reaction, weapon/release, jump/ride passed\n";
+    std::cout << "motor: TTL/lifecycle, finite input, LOS/reaction, weapon/release, jump/ride, ledge safety passed\n";
 }

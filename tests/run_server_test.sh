@@ -81,6 +81,7 @@ Scenario Directives:
   REQUIRE_NATIVE_PASS_COUNT <n>   Requires at least <n> "[REZE_NATIVE_TEST] PASS:" lines
   ALLOW_PERFLOG <ere_regex>       Ignore matching perflog line(s)
   ALLOW_JS_ERROR <ere_regex>      Ignore matching "[ReZE-JS ERROR]" line(s)
+  EMULATION_TIME_SCALE <factor>  Multiply sleeps/timeouts only in scaled runtimes
 EOF
 }
 
@@ -140,6 +141,7 @@ declare -a ALLOW_PERFLOGS=()
 declare -a ALLOW_JS_ERRORS=()
 REQUIRE_NATIVE_PASS_COUNT=0
 SCENARIO_HAS_QUIT=0
+SCENARIO_EMULATION_TIME_SCALE="1"
 
 if [[ -n "$SCENARIO_FILE" ]]; then
     line_no=0
@@ -175,6 +177,7 @@ if [[ -n "$SCENARIO_FILE" ]]; then
             EXPECT_NOT)                EXPECT_NOTS+=("$arg") ;;
             EXPECT_NATIVE_PASS)        EXPECT_NATIVE_PASSES+=("$arg") ;;
             REQUIRE_NATIVE_PASS_COUNT) REQUIRE_NATIVE_PASS_COUNT="$arg" ;;
+            EMULATION_TIME_SCALE)      SCENARIO_EMULATION_TIME_SCALE="$arg" ;;
             ALLOW_PERFLOG)             ALLOW_PERFLOGS+=("$arg") ;;
             ALLOW_JS_ERROR)            ALLOW_JS_ERRORS+=("$arg") ;;
             *)
@@ -194,8 +197,30 @@ else
 fi
 
 EFFECTIVE_MAP="${CLI_MAP:-${SCENARIO_MAP:-$DEFAULT_MAP}}"
-EFFECTIVE_TIMEOUT="${CLI_TIMEOUT:-${SCENARIO_TIMEOUT:-$DEFAULT_TIMEOUT}}"
-EFFECTIVE_PERF_MS="${CLI_PERF_MS:-${SCENARIO_PERF_MS:-$DEFAULT_PERF_MS}}"
+if ! [[ "$SCENARIO_EMULATION_TIME_SCALE" =~ ^([0-9]+([.][0-9]+)?)$ ]] ||
+   awk -v n="$SCENARIO_EMULATION_TIME_SCALE" 'BEGIN { exit !(n < 1) }'; then
+    echo "ERROR: EMULATION_TIME_SCALE must be >= 1" >&2
+    exit 2
+fi
+if [[ "${REZE_JS_WATCHDOG_SCALE:-1}" =~ ^[0-9]+$ ]] &&
+   (( REZE_JS_WATCHDOG_SCALE > 1 )); then
+    EFFECTIVE_TIME_SCALE="$SCENARIO_EMULATION_TIME_SCALE"
+else
+    EFFECTIVE_TIME_SCALE="1"
+fi
+BASE_TIMEOUT="${CLI_TIMEOUT:-${SCENARIO_TIMEOUT:-$DEFAULT_TIMEOUT}}"
+EFFECTIVE_TIMEOUT="$(awk -v n="$BASE_TIMEOUT" -v scale="$EFFECTIVE_TIME_SCALE" \
+    'BEGIN { printf "%d", (n * scale) + 0.9999 }')"
+if [[ -n "$CLI_PERF_MS" ]]; then
+    EFFECTIVE_PERF_MS="$CLI_PERF_MS"
+elif [[ -n "$SCENARIO_PERF_MS" ]]; then
+    EFFECTIVE_PERF_MS="$SCENARIO_PERF_MS"
+elif [[ "${REZE_JS_WATCHDOG_SCALE:-1}" =~ ^[0-9]+$ ]] &&
+     (( REZE_JS_WATCHDOG_SCALE > 1 )); then
+    EFFECTIVE_PERF_MS="0"
+else
+    EFFECTIVE_PERF_MS="$DEFAULT_PERF_MS"
+fi
 
 WORK_DIR="$(mktemp -d -t reze-test.XXXXXX)"
 FIFO="$WORK_DIR/stdin.fifo"
@@ -264,7 +289,7 @@ fi
 
 SCENARIO_LABEL="${SCENARIO_FILE:-ad-hoc}"
 echo "=== ReZE Server Test: $SCENARIO_LABEL ==="
-echo "[harness] map=$EFFECTIVE_MAP port=$PORT timeout=${EFFECTIVE_TIMEOUT}s perf_max=${EFFECTIVE_PERF_MS}ms"
+echo "[harness] map=$EFFECTIVE_MAP port=$PORT timeout=${EFFECTIVE_TIMEOUT}s perf_max=${EFFECTIVE_PERF_MS}ms time_scale=${EFFECTIVE_TIME_SCALE}x"
 
 declare -a START_EXTRA_ARGS=()
 if (( ${#EXTRA_METAMOD[@]} > 0 || METAMOD_REPLACE == 1 )); then
@@ -322,7 +347,10 @@ EARLY_EXIT=0
 wait_for_pattern() {
     local pattern="$1"
     local step_timeout="$2"
-    local step_deadline=$(( $(date +%s) + step_timeout ))
+    local scaled_timeout
+    scaled_timeout="$(awk -v n="$step_timeout" -v scale="$EFFECTIVE_TIME_SCALE" \
+        'BEGIN { printf "%d", (n * scale) + 0.9999 }')"
+    local step_deadline=$(( $(date +%s) + scaled_timeout ))
     if (( step_deadline > DEADLINE )); then
         step_deadline=$DEADLINE
     fi
@@ -351,10 +379,13 @@ wait_for_pattern() {
 
 sleep_checked() {
     local duration="$1"
-    [[ $VERBOSE -eq 1 ]] && echo "[harness] SLEEP ${duration}s"
+    local scaled_duration
+    scaled_duration="$(awk -v n="$duration" -v scale="$EFFECTIVE_TIME_SCALE" \
+        'BEGIN { printf "%.3f", n * scale }')"
+    [[ $VERBOSE -eq 1 ]] && echo "[harness] SLEEP ${scaled_duration}s (scenario=${duration}s scale=${EFFECTIVE_TIME_SCALE})"
     # Break long sleeps into 0.5s increments so we detect early exit or overall deadline promptly
     local remaining_ms
-    remaining_ms="$(awk -v d="$duration" 'BEGIN { printf "%d", (d * 1000) + 0.5 }')"
+    remaining_ms="$(awk -v d="$scaled_duration" 'BEGIN { printf "%d", (d * 1000) + 0.5 }')"
     while (( remaining_ms > 0 )); do
         if ! kill -0 "$SERVER_PID" 2>/dev/null; then
             EARLY_EXIT=1

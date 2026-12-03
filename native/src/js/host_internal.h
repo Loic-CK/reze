@@ -70,6 +70,8 @@ inline constexpr double kCallbackWatchdogSec = 0.025;
 inline constexpr double kEventDispatchWatchdogSec = 0.080;
 inline constexpr double kReloadWatchdogSec = 0.500;
 
+double GetWatchdogScale();
+
 struct EventListener {
     uint64_t id = 0;
     JSValue fn = JS_UNDEFINED;

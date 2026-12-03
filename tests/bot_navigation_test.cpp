@@ -136,6 +136,44 @@ void movementKinds() {
     r = PlanPath({0, 0, 140}, {0, 0, 300});
     assert(r.valid && !r.partial && hasKind(r, NavEdgeKind::Ladder));
 }
+void unsafeGridDescents() {
+    reset({});
+    AddNode(g_graph, {0, 0, 36}, 0, false, -1, 0.0f, false, true);
+    raisedFloor = -160.0f;
+    FloodFillWalkableGrid(g_graph, world, 1);
+    for (const auto& edge : g_graph.edges) {
+        if (edge.kind != NavEdgeKind::Walk && edge.kind != NavEdgeKind::Crouch) continue;
+        const float drop = g_graph.nodes[static_cast<size_t>(edge.to)].pos.z -
+            g_graph.nodes[static_cast<size_t>(edge.from)].pos.z;
+        const bool entersWater =
+            InsideAnyAabb(g_graph.nodes[static_cast<size_t>(edge.to)].pos, g_graph.waterBoxes, 32.0f);
+        assert(entersWater || drop >= -64.0f);
+    }
+}
+void preserveDistinctProgressionTargets() {
+    reset({});
+    AddNode(g_graph, {0, 0, 36}, 0, false, -1, 0.0f, false, true);
+    g_graph.baseNodes = g_graph.nodes.size();
+    bot_world::WorldButton button;
+    button.bspIndex = 1;
+    button.entId = 81;
+    button.position = {48, 0, 36};
+    button.targetname = "gate_button";
+    bot_world::WorldBreakable breakable;
+    breakable.bspIndex = 2;
+    breakable.entId = 82;
+    breakable.center = {72, 0, 36};
+    breakable.targetname = "gate_wall";
+    breakable.kind = BspBreakableKind::Obstacle;
+    world.buttons.push_back(button);
+    world.breakables.push_back(breakable);
+    ComputeSpawnDistances(g_graph, bspData, world);
+    assert(g_graph.progressionTargets.size() >= 2);
+    assert(std::any_of(g_graph.progressionTargets.begin(), g_graph.progressionTargets.end(),
+                       [](const NavProgressionTarget& t) { return t.kind == "button" && t.entId == 81; }));
+    assert(std::any_of(g_graph.progressionTargets.begin(), g_graph.progressionTargets.end(),
+                       [](const NavProgressionTarget& t) { return t.kind == "breakable" && t.entId == 82; }));
+}
 void dynamicGates() {
     reset({{0, 0, 36}, {200, 0, 36}});
     edge(0, 1);
@@ -390,9 +428,11 @@ void causalSynthetic() {
 int main() {
     invalidAndCliffs();
     movementKinds();
+    unsafeGridDescents();
+    preserveDistinctProgressionTargets();
     dynamicGates();
     teleportCosts();
     learnedRoutes();
     causalSynthetic();
-    std::cout << "navigation: invalid/cliff, metadata, gates, teleport cost, learning, causal chain passed\n";
+    std::cout << "navigation: safety, metadata, gates, teleport cost, learning, causal chain passed\n";
 }

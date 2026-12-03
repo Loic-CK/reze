@@ -153,11 +153,11 @@ void ComputeSpawnDistances(NavGraph& g, const BspMapData& bspData, const bot_wor
 
     for (const auto& t : raw) {
         bool duplicate = false;
-        for (auto& existing : g.progressionTargets) {
-            if (existing.position.distTo(t.position) <= 140.0f) {
-                if (kindPriority(t.kind) > kindPriority(existing.kind)) {
-                    existing = t;
-                }
+        for (const auto& existing : g.progressionTargets) {
+            const bool sameEntity =
+                existing.kind == t.kind &&
+                existing.bspIndex == t.bspIndex;
+            if (sameEntity && existing.position.distTo(t.position) <= 140.0f) {
                 duplicate = true;
                 break;
             }

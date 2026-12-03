@@ -34,6 +34,8 @@ export function runAsyncRuntimeTests(runner) {
 
   classes.addModifier(expId, "speed", "selftest_ttl", "mul", 1.3, 0.35, 5);
   const boosted = classes.getStat(expId, "speed");
+  const watchdogScale = Number(reze.server.vmStats().watchdogScale) || 1;
+  const asyncResultWindowMs = watchdogScale > 1 ? 2500 : 700;
 
   // --- worldspawn grenade touch end-to-end (real HLDS physics path) ---
   // Spawn a real "grenade" above the human bot's feet; the floor (~36u below
@@ -321,7 +323,10 @@ export function runAsyncRuntimeTests(runner) {
       fail("standalone_classes_async_modifier_expiry", `modifier did not apply (${expBase} -> ${boosted})`);
       counts.failed += 1;
     } else if (!expiredEventFired) {
-      fail("standalone_classes_async_modifier_expiry", "modifier_expired event did not fire within 700ms");
+      fail(
+        "standalone_classes_async_modifier_expiry",
+        `modifier_expired event did not fire within ${asyncResultWindowMs}ms`
+      );
       counts.failed += 1;
     } else if (Math.abs(afterExp - expBase) > 1.0) {
       fail("standalone_classes_async_modifier_expiry", `speed did not revert (${afterExp} != ${expBase})`);
@@ -666,5 +671,5 @@ export function runAsyncRuntimeTests(runner) {
     }
 
     reze.server.print(`[REZE_NATIVE_TEST] STANDALONE SUMMARY: ${counts.passed} passed, ${counts.failed} failed`);
-  }, 700);
+  }, asyncResultWindowMs);
 }

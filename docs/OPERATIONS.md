@@ -75,8 +75,14 @@ The build and runtime are deliberately separate:
 * Emulated tests use `REZE_JS_WATCHDOG_SCALE=16`; normal production and native
   x86_64 tests keep scale `1`. This changes wall-time safety margins only and
   does not rewrite profiler milliseconds or certify timing.
-* The emulated test runner pins HLDS to one guest vCPU. Every scenario runs once
-  with its original assertions; failures are never retried or suppressed.
+* The emulated test runner pins HLDS to one guest vCPU. Bot planners start at
+  one bot per 10 Hz callback and adapt their batch upward only while measured
+  callback time remains low. Timing-only assertions use an emulation grace
+  window; correctness assertions, crashes, JS errors, and watchdog trips still
+  fail the run.
+* Default `amx_perflog` timing budgets become diagnostic in scaled runtimes.
+  CLI and scenario-level `PERFLOG_MAX_MS` values remain authoritative. Every
+  scenario runs once; failures are never retried or suppressed.
 
 The VM has no host directory mounts. SteamCMD, maps, SDKs, build products, and logs
 persist inside its Docker volume. `shutdown` stops the VM; rerunning `start`,
@@ -598,6 +604,7 @@ FASTDL=0 ./tests/run_server_test.sh tests/<scenario>.scenario
 | `MAP <mapname>` | Map to load |
 | `TIMEOUT <seconds>` | Overall test timeout |
 | `PERFLOG_MAX_MS <float>` | Fail on perflog spikes >= `<ms>` (0 = warn only; default 1.0) |
+| `EMULATION_TIME_SCALE <factor>` | Multiply sleeps, wait limits, and timeout only while `REZE_JS_WATCHDOG_SCALE > 1` |
 | `LOAD_PLUGIN <plugin.amxx [debug]>` | Temporarily load an extra AMXX plugin via `plugins-reze-test.ini` |
 | `LOAD_METAMOD <[linux] addons/.../plugin.so>` | Temporarily load a Metamod plugin via `+localinfo mm_pluginsfile` |
 | `METAMOD_REPLACE` | Load ONLY the `LOAD_METAMOD` plugins (standalone / zero-AMXX); production `plugins.ini` is untouched (uses a temporary `plugins-reze-test-*.ini`) |

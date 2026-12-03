@@ -114,7 +114,11 @@ export function planEquipment(p, meta, snap, now, cmd) {
     if (snap.aliveHumans.some((h) => !h.bot && reze.vec.distance(h.origin, inst.origin) < state.botCfg.materiaYieldRadius)) continue;
     if (!hasSight(p, inst.origin, inst.boxEntId || 0)) continue;
     const path = getCachedNavPlan(meta, p.origin, inst.origin,
-      { stage: director.getStage(), isZombie: false }, now, null);
+      {
+        stage: director.getStage(),
+        isZombie: false,
+        targetKey: `materia:${inst.id || inst.entId || ""}`,
+      }, now, null);
     if (path?.valid && !path.partial) {
       applySubGoalToCommand(cmd, p, meta, path, inst.origin, false);
       meta.activeSubGoal = "collect_materia";

@@ -40,7 +40,7 @@ CMD reze_native_selftest
 WAIT_FOR \[REZE_NATIVE_TEST\] PASS:.*async_timer 12
 SLEEP 1
 CMD reze_standalone_selftest
-SLEEP 3
+WAIT_FOR \[REZE_NATIVE_TEST\] STANDALONE SUMMARY 15
 
 # Verify live mid-round QuickJS-ng atomic hot-reload
 CMD reze_js_reload

@@ -271,8 +271,26 @@ export function getCachedNavPlan(meta, from, to, opts, now, bs) {
   const gx = Math.round(to.x / 64);
   const gy = Math.round(to.y / 64);
   const gz = Math.round(to.z / 64);
-  const goalKey = `${opts.isZombie ? "Z" : "H"}:${opts.stage || 0}:${gx},${gy},${gz}:${opts.preferFlank ? 1 : 0}`;
+  const target = String(opts.targetKey || "route");
+  const goalKey = [
+    opts.isZombie ? "Z" : "H",
+    opts.stage || 0,
+    gx, gy, gz,
+    opts.preferFlank ? 1 : 0,
+    opts.allowTeleports ? 1 : 0,
+    opts.allowVehicles ? 1 : 0,
+    opts.allowDoubleJump ? 1 : 0,
+    Math.round(opts.botDps || 160),
+    opts.maxSubGoalDepth ?? 3,
+    opts.currentGroundEnt || 0,
+    target,
+  ].join(":");
   const stuck = bs && bs.stuckTime >= 1.2;
+  const plannerNow = Number(reze.server.realTime);
+  const deadlineReached =
+    Number.isFinite(plannerNow) &&
+    state.plannerDeadlineMs > 0 &&
+    plannerNow * 1000 >= state.plannerDeadlineMs;
 
   const wps = meta.navPlan && Array.isArray(meta.navPlan.waypoints) ? meta.navPlan.waypoints : [];
   const nearEnd = wps.length > 0 && meta.navWpIdx >= wps.length - 1;
@@ -283,13 +301,16 @@ export function getCachedNavPlan(meta, from, to, opts, now, bs) {
     meta.navGoalKey === goalKey &&
     now - meta.navPlanAt < 1.0
   ) {
+    meta.navQueryDeferred = false;
     return meta.navPlan;
   }
 
-  if (state.navQueriesLeft <= 0) {
+  if (state.navQueriesLeft <= 0 || deadlineReached) {
+    meta.navQueryDeferred = true;
     return meta.navGoalKey === goalKey && now - meta.navPlanAt < 1.5 ? meta.navPlan : null;
   }
   state.navQueriesLeft -= 1;
+  meta.navQueryDeferred = false;
   const plan = reze.bots.planPath(from, to, opts);
   meta.navPlan = plan;
   meta.navPlanAt = now;
@@ -405,6 +426,12 @@ export function applySubGoalToCommand(cmd, p, meta, plan, fallbackGoal, isZombie
       cmd.hasAimTarget = true;
       cmd.aimTarget = sg.position;
       cmd.use = Math.floor(reze.server.gameTime * 4) % 2 === 0;
+      if (cmd.use) {
+        state.buttonPressedUntil.set(
+          targetKey({ kind: "button", bspIndex: sg.bspIndex, position: sg.position }),
+          reze.server.gameTime + 1.5
+        );
+      }
     } else {
       cmd.mode = "run_to";
       cmd.moveGoal = advanceAndPickWaypoint(meta, p.origin, plan.waypoints, sg.position);

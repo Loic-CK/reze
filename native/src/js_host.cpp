@@ -63,6 +63,10 @@ double ReadWatchdogScale() {
 
 namespace js_host {
 
+double GetWatchdogScale() {
+    return ReadWatchdogScale();
+}
+
 double NowMonotonicSec() {
     using clock = std::chrono::steady_clock;
     return std::chrono::duration<double>(clock::now().time_since_epoch()).count();

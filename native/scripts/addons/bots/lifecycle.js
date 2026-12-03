@@ -390,6 +390,8 @@ export function stopAllCommands() {
     if (state.botMeta[id]) {
       state.botMeta[id].grenade = null;
       state.botMeta[id].contacts = [];
+      state.botMeta[id].lastCommand = null;
+      state.botMeta[id].lastCommandAt = -10;
     }
   }
 }
@@ -410,6 +412,8 @@ export function invalidateLearning(id) {
     meta.grenade = null;
     meta.contacts = [];
     meta.navPlan = null;
+    meta.lastCommand = null;
+    meta.lastCommandAt = -10;
     meta.spawnOrigin = null;
     meta.nextBuyAt =
       reze.server.gameTime + state.botCfg.buyDelay + Math.random() * 8;

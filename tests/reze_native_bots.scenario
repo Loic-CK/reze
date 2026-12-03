@@ -8,6 +8,9 @@
 
 MAP ze_jurassicpark4
 TIMEOUT 120
+# Game time advances substantially slower in translated Apple Silicon guests.
+# Native x86_64 ignores this; Mac functional validation uses 5x wall-clock waits.
+EMULATION_TIME_SCALE 5
 METAMOD_REPLACE
 LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
 

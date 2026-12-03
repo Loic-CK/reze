@@ -207,10 +207,13 @@ current source snapshot.
 On the Apple M4 test host, a full cross-build took about 22 seconds and a warm
 no-op `phase_a` loop took about 23-29 seconds. HLDS booted, Steam connected, all
 nine required native assertions passed, and a persistent TCP+UDP server was
-published on port `27123`. The wrapper sets a local-only 16x watchdog scale and
-pins HLDS to one guest vCPU because translated callbacks occasionally exceed the
-production 25 ms deadline. Scenarios and assertions are unchanged and run once;
-an emulated timing failure remains a failure.
+published on port `27123`. The wrapper sets a local-only 16x watchdog scale and pins HLDS to one guest vCPU
+because translated callbacks occasionally exceed the production 25 ms deadline.
+Bot planning adapts to the measured callback cost: scaled runtimes start with one
+bot per 10 Hz planner pass and only increase the batch while callback time stays
+low. Async self-tests use a longer result window, but still require the same event,
+state transition, or collision. Default performance-threshold warnings do not
+override explicit scenario/CLI thresholds.
 
 Hybrid Hypervisor is experimental, source-built, and not upstream QEMU. Keep the
 profile isolated, pin the commit through `scripts/mac-dev.sh`, and do not use this
@@ -226,7 +229,7 @@ them failing on ReHLDS (#1130), and they are out of scope.
 1. **Use `scripts/mac-dev.sh` for daily functional development on Apple Silicon.**
 2. **Use Docker Desktop's ARM cross-compiler path for C++ builds.** It avoids Rosetta.
 3. **Keep the development watchdog scale local.** Production and native x86_64
-   validation retain the 25 ms / 80 ms / 500 ms limits.
+   validation retain the 25 ms / 80 ms / 500 ms limits and strict timing budgets.
 4. **Keep native Linux x86_64 as the release/performance authority.**
 
 ## 7. Sources

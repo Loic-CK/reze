@@ -112,6 +112,10 @@ export const state = {
   debugSprite: 0,
   lastWorldSnapshot: null,
   navQueriesLeft: 0,
+  plannerBatch: PLANNER_BATCH_SIZE,
+  plannerDurationEmaMs: 0,
+  plannerDeadlineMs: 0,
+  watchdogScale: 1,
 };
 
 export function targetKey(t) {
@@ -179,6 +183,9 @@ export function createDefaultMeta(tierOverride = "") {
     navPlanAt: -10.0,
     navGoalKey: "",
     navWpIdx: 0,
+    navQueryDeferred: false,
+    lastCommand: null,
+    lastCommandAt: -10,
     spawnOrigin: null,
     activeSubGoal: "",
     blockedTargets: {},

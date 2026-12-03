@@ -6,6 +6,7 @@
 
 MAP ze_jurassicpark4
 TIMEOUT 60
+EMULATION_TIME_SCALE 2
 PERFLOG_MAX_MS 1.0
 METAMOD_REPLACE
 LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so

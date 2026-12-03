@@ -53,6 +53,60 @@ function syncAdaptiveLoadout(id, meta, bossActive) {
   }
 }
 
+function plannerNowMs() {
+  const realTime = Number(reze.server.realTime);
+  return Number.isFinite(realTime) ? realTime * 1000 : Date.now();
+}
+
+function updatePlannerBackpressure(startedAt, maxBatch) {
+  const elapsedMs = Math.max(0, plannerNowMs() - startedAt);
+  state.plannerDurationEmaMs = state.plannerDurationEmaMs > 0
+    ? state.plannerDurationEmaMs * 0.7 + elapsedMs * 0.3
+    : elapsedMs;
+  const emulated = state.watchdogScale > 1;
+  const pressureMs = emulated ? 180 : 12;
+  const recoveryMs = emulated ? 60 : 4;
+  if (state.plannerDurationEmaMs > pressureMs) {
+    state.plannerBatch = Math.max(1, state.plannerBatch - 1);
+  } else if (state.plannerDurationEmaMs < recoveryMs) {
+    state.plannerBatch = Math.min(maxBatch, state.plannerBatch + 1);
+  }
+}
+
+function rememberCommand(id, meta, cmd, now) {
+  meta.lastCommand = {
+    ...cmd,
+    moveGoal: cmd.moveGoal ? { ...cmd.moveGoal } : cmd.moveGoal,
+    aimTarget: cmd.aimTarget ? { ...cmd.aimTarget } : cmd.aimTarget,
+  };
+  meta.lastCommandAt = now;
+  reze.bots.setCommand(id, cmd);
+}
+
+function renewWaitingCommands(managed, planned, inHold, now) {
+  for (const id of managed) {
+    if (planned.has(id)) continue;
+    const meta = state.botMeta[id];
+    if (!meta || meta.externalControl || now - meta.lastCommandAt < 0.75) continue;
+    const p = reze.players.byId(id);
+    if (!p?.connected || !p.alive) continue;
+    const cmd = inHold
+      ? {
+          mode: "hold",
+          fire: false,
+          altFire: false,
+          use: false,
+          hasMoveGoal: false,
+          hasAimTarget: false,
+          jump: false,
+          doubleJump: false,
+        }
+      : meta.lastCommand;
+    if (!cmd) continue;
+    rememberCommand(id, meta, cmd, now);
+  }
+}
+
 export function runStaggeredPlanner(now) {
   if (!hasBotsApi() || !state.botCfg.enabled) return;
   const st = core.getState();
@@ -64,13 +118,20 @@ export function runStaggeredPlanner(now) {
   const managed = reze.bots.list();
   if (managed.length === 0) return;
 
+  const startedAt = plannerNowMs();
   const snap = objectives.buildWorldSnapshot(now);
   state.lastWorldSnapshot = snap;
   state.navQueriesLeft = 10;
   const inHold = core.isCountdownHold();
-  const batch = Math.min(PLANNER_BATCH_SIZE, managed.length);
+  const emulated = state.watchdogScale > 1;
+  const maxBatch = emulated ? Math.min(3, PLANNER_BATCH_SIZE) : PLANNER_BATCH_SIZE;
+  const batch = Math.min(clamp(state.plannerBatch, 1, maxBatch), managed.length);
+  state.plannerDeadlineMs = startedAt + (emulated ? 250 : 12);
+  let considered = 0;
+  const planned = new Set();
 
   for (let i = 0; i < batch; i++) {
+    considered += 1;
     const idx = (state.plannerCursor + i) % managed.length;
     const id = managed[idx];
     const p = reze.players.byId(id);
@@ -81,7 +142,11 @@ export function runStaggeredPlanner(now) {
       meta = createDefaultMeta();
       state.botMeta[id] = meta;
     }
-    if (meta.externalControl) continue;
+    if (meta.externalControl) {
+      planned.add(id);
+      continue;
+    }
+    planned.add(id);
     if (!meta.spawnOrigin) {
       meta.spawnOrigin = { ...p.origin };
     }
@@ -118,10 +183,14 @@ export function runStaggeredPlanner(now) {
       cmd.jump = cmd.doubleJump = false;
       meta.grenade = null;
     }
-    reze.bots.setCommand(id, cmd);
+    rememberCommand(id, meta, cmd, now);
+    if (plannerNowMs() >= state.plannerDeadlineMs) break;
   }
 
-  state.plannerCursor = (state.plannerCursor + batch) % managed.length;
+  renewWaitingCommands(managed, planned, inHold, now);
+  state.plannerCursor = (state.plannerCursor + considered) % managed.length;
+  state.plannerDeadlineMs = 0;
+  updatePlannerBackpressure(startedAt, maxBatch);
 }
 
 export function setAutomaticTrust(p) {
@@ -401,6 +470,14 @@ export function initBots() {
   state.initialized = true;
 
   lifecycle.loadBotsConfig();
+  const vmStats = typeof reze.server.vmStats === "function"
+    ? reze.server.vmStats()
+    : null;
+  state.watchdogScale = Number.isFinite(vmStats?.watchdogScale)
+    ? clamp(Number(vmStats.watchdogScale), 1, 64)
+    : 1;
+  state.plannerBatch = state.watchdogScale > 1 ? 1 : PLANNER_BATCH_SIZE;
+  state.plannerDurationEmaMs = 0;
   cfg.onReload(lifecycle.loadBotsConfig);
   objectives.cacheMapNavigationHints();
   lifecycle.restoreHotReloadState();
@@ -482,6 +559,8 @@ export function initBots() {
         state.botMeta[id].blockedTargets = {};
         state.botMeta[id].activeTargetKey = "";
         state.botMeta[id].buttonUseStart = 0;
+        state.botMeta[id].lastCommand = null;
+        state.botMeta[id].lastCommandAt = -10;
       }
       lifecycle.applyZombieClassForBot(id, state.botMeta[id]);
     }

@@ -691,6 +691,8 @@ declare module "reze" {
     eventsDispatched: number;
     exceptionsCaught: number;
     watchdogTrips: number;
+    /** Wall-time multiplier for development runtimes; production is always 1. */
+    watchdogScale: number;
     lastReloadMs: number;
     peakEventMs: number;
     activeTimers: number;

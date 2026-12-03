@@ -12,6 +12,28 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-03
+
+### Fixed
+
+- Native bots no longer treat large non-water drops as verified walking
+  routes: grid and semantic links reject unsafe descents, while the 60 Hz motor
+  continues checking ledge safety even when the next route point is lower.
+- Required breakables within line of sight are now attacked even when a full
+  walk plan is temporarily unavailable, and adjacent buttons/breakables remain
+  distinct progression targets instead of being collapsed into one action.
+- Bot route caches now include objective identity and traversal options,
+  preventing co-located interactions from reusing each other's plans. Planner
+  query-budget exhaustion is no longer recorded as proof that an objective is
+  unreachable.
+- Bot planning now backpressures under slow runtimes, starting at one bot per
+  callback in development-emulated VMs and reducing batch size on measured
+  planner pressure. Cached commands are renewed before the native 1.5-second
+  TTL so throttled replanning never stops a bot. Apple Silicon HLDS self-tests
+  now separate functional correctness deadlines from native x86_64 performance
+  certification, while long-running scenarios can opt into emulation-only
+  time scaling.
+
 ## [1.8.0] - 2026-12-02
 
 ### Added

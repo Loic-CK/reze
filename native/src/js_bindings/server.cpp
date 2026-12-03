@@ -42,6 +42,7 @@ JSValue MakeVmStatsObject(JSContext* ctx) {
     JS_SetPropertyStr(ctx, obj, "eventsDispatched", JS_NewFloat64(ctx, static_cast<double>(st.eventsDispatched)));
     JS_SetPropertyStr(ctx, obj, "exceptionsCaught", JS_NewFloat64(ctx, static_cast<double>(st.exceptionsCaught)));
     JS_SetPropertyStr(ctx, obj, "watchdogTrips", JS_NewFloat64(ctx, static_cast<double>(st.watchdogTrips)));
+    JS_SetPropertyStr(ctx, obj, "watchdogScale", JS_NewFloat64(ctx, js_host::GetWatchdogScale()));
     JS_SetPropertyStr(ctx, obj, "lastReloadMs", JS_NewFloat64(ctx, st.lastReloadMs));
     JS_SetPropertyStr(ctx, obj, "peakEventMs", JS_NewFloat64(ctx, st.peakEventMs));
     JS_SetPropertyStr(ctx, obj, "activeTimers", JS_NewUint32(ctx, static_cast<uint32_t>(st.activeTimers)));

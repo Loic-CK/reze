@@ -24,7 +24,7 @@ function player(id, team = 2, bot = true) {
   };
 }
 
-async function fixture() {
+async function fixture(watchdogScale = 1) {
   const handlers = new Map(), native = new Map(), commands = new Map(), serverCommands = new Map();
   const settings = new Map(), reloads = [], outcomes = [], purchases = [], casts = [], errors = [];
   const loadoutSwitches = [];
@@ -48,7 +48,8 @@ async function fixture() {
         ? { valid: true, origin: { x: 700, y: 0, z: 60 }, health: 5000 }
         : null },
     lasers: { list: () => lasers }, hud: { chat() {} }, fx: { beamPointsTo() {} },
-    server: { get gameTime() { return now; }, maxPlayers: 32,
+    server: { get gameTime() { return now; }, get realTime() { return now; }, maxPlayers: 32,
+      vmStats: () => ({ watchdogScale }),
       getCvarString: () => "", print() {}, log() {}, error: (x) => errors.push(x), precacheModel: () => 1 },
     bots: { list: () => managed.slice(), create: () => 0, kick(id) {
       managed.splice(managed.indexOf(id), 1); return true;
@@ -170,6 +171,50 @@ async function fixture() {
 }
 {
   const f = await fixture();
+  const position = { x: 300, y: 0, z: 36 };
+  f.reze.bots.getProgressionTargets = () => [{
+    kind: "breakable", bspIndex: 61, entId: 61, position, label: "visible_progress_door",
+  }];
+  f.reze.bots.getWorldSnapshot = () => ({
+    valid: true, doors: [], vehicles: [], teleports: [], buttons: [],
+    breakables: [{
+      entId: 61, bspIndex: 61, kind: "obstacle", isBroken: false, triggerOnly: false,
+      center: position, absMin: { x: 288, y: -24, z: 0 }, absMax: { x: 312, y: 24, z: 72 },
+      targetname: "visible_progress_door",
+    }],
+  });
+  f.reze.bots.planPath = () => ({ valid: false, partial: false, waypoints: [], subGoals: [] });
+  const command = f.tick(1);
+  assert.equal(command.targetEnt, 61, "visible blockers are engaged without a complete walk route");
+  assert.equal(command.fire, true);
+}
+{
+  const f = await fixture();
+  const position = { x: 700, y: 4, z: 36 };
+  f.reze.bots.getProgressionTargets = () => [
+    { kind: "breakable", bspIndex: 71, entId: 71, position, label: "blocked_a" },
+    { kind: "breakable", bspIndex: 72, entId: 72, position, label: "blocked_b" },
+  ];
+  f.reze.bots.getWorldSnapshot = () => ({
+    valid: true, doors: [], vehicles: [], teleports: [], buttons: [],
+    breakables: [
+      { entId: 71, bspIndex: 71, kind: "obstacle", isBroken: false, triggerOnly: false,
+        center: position, absMin: { x: 688, y: -8, z: 0 }, absMax: { x: 712, y: 16, z: 72 } },
+      { entId: 72, bspIndex: 72, kind: "obstacle", isBroken: false, triggerOnly: false,
+        center: position, absMin: { x: 688, y: -8, z: 0 }, absMax: { x: 712, y: 16, z: 72 } },
+    ],
+  });
+  f.sight(false);
+  f.reze.bots.planPath = (_from, _to, opts) => opts.targetKey === "breakable:72:22,0"
+    ? { valid: true, partial: false, totalCost: 700, waypoints: [position],
+      waypointKinds: ["walk"], subGoals: [] }
+    : { valid: false, partial: false, waypoints: [], subGoals: [] };
+  f.tick(1);
+  assert.equal(f.module.getBotMeta(1).activeTargetKey, "breakable:72:22,0",
+    "same-cell interactions do not alias cached plans");
+}
+{
+  const f = await fixture();
   const position = { x: 60, y: 0, z: 36 };
   f.reze.bots.getProgressionTargets = () => [{
     kind: "breakable", bspIndex: 7, entId: 67, position, label: "occluded_door",
@@ -276,6 +321,25 @@ async function fixture() {
   assert.equal(command.targetEnt, 0, "remembered enemies are not live entity targets");
   assert.equal(command.moveGoal.x, 400, "pursuit uses last-seen location, not hidden movement");
   assert.equal(command.fire, false);
+}
+{
+  const f = await fixture();
+  for (let id = 2; id <= 5; id++) {
+    const bot = player(id, 2);
+    bot.origin.x = id * 4;
+    f.players.push(bot);
+    f.managed.push(id);
+  }
+  f.reze.bots.getProgressionTargets = () => [
+    { kind: "objective", bspIndex: 91, position: { x: 900, y: 0, z: 36 }, label: "first" },
+    { kind: "objective", bspIndex: 92, position: { x: 1200, y: 0, z: 36 }, label: "second" },
+    { kind: "objective", bspIndex: 93, position: { x: 1500, y: 0, z: 36 }, label: "third" },
+  ];
+  f.reze.bots.planPath = () => ({ valid: false, partial: false, waypoints: [], subGoals: [] });
+  f.tick(1);
+  const deferred = f.module.getBotMeta(1);
+  assert.equal(Object.keys(deferred.blockedTargets).length, 0,
+    "planner budget exhaustion is not recorded as objective unreachability");
 }
 {
   const f = await fixture();
@@ -428,5 +492,22 @@ async function fixture() {
   f.module.getBotMeta(1).nextMateriaAt = 0;
   f.tick(2);
   assert.equal(f.casts.length, 0, "heal Materia respects the 65% threshold");
+}
+{
+  const f = await fixture(16);
+  for (let id = 2; id <= 6; id++) {
+    const bot = player(id, 2);
+    f.players.push(bot);
+    f.managed.push(id);
+  }
+  f.tick(1);
+  assert.equal(f.commands.size, 1,
+    "scaled runtimes start with one bot planner decision per callback");
+  const plannedId = f.commands.keys().next().value;
+  const firstCommandAt = f.module.getBotMeta(plannedId).lastCommandAt;
+  f.tick(2);
+  assert.equal(f.module.getBotMeta(plannedId).lastCommandAt, 2,
+    "waiting bots renew cached commands before the native TTL expires");
+  assert.notEqual(f.module.getBotMeta(plannedId).lastCommandAt, firstCommandAt);
 }
 console.log("PASS: perception, lifecycle, safety, navigation, loadouts, economy, Materia and learning");

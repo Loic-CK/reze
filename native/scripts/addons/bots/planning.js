@@ -4,6 +4,7 @@ import * as director from "../../modules/director.js";
 import {
   CSW_FLASHBANG,
   CSW_HEGRENADE,
+  state,
   targetKey,
 } from "./runtime.js";
 import {
@@ -103,7 +104,13 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
         meta,
         p.origin,
         escapeVeh.boardPoint,
-        { stage, isZombie: false, allowVehicles: true, currentGroundEnt: groundEnt },
+        {
+          stage,
+          isZombie: false,
+          allowVehicles: true,
+          currentGroundEnt: groundEnt,
+          targetKey: `vehicle:${escapeVeh.entId || 0}`,
+        },
         now,
         bs
       );
@@ -172,7 +179,12 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
         meta,
         p.origin,
         retreatGoal,
-        { stage, isZombie: false, currentGroundEnt: groundEnt },
+        {
+          stage,
+          isZombie: false,
+          currentGroundEnt: groundEnt,
+          targetKey: "retreat:objective",
+        },
         now,
         bs
       );
@@ -183,7 +195,12 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
           meta,
           p.origin,
           retreatGoal,
-          { stage, isZombie: false, currentGroundEnt: groundEnt },
+          {
+            stage,
+            isZombie: false,
+            currentGroundEnt: groundEnt,
+            targetKey: "retreat:roam",
+          },
           now,
           bs
         );
@@ -252,7 +269,14 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
   const hint = meta.tacticalHint;
   if (snap.defend?.active && meta.humanArch !== "runner" && hint?.defendWeight >= 2 &&
       reze.vec.distance(p.origin, hint.position) < 400) {
-    const path = getCachedNavPlan(meta, p.origin, hint.position, { stage, isZombie: false }, now, bs);
+    const path = getCachedNavPlan(
+      meta,
+      p.origin,
+      hint.position,
+      { stage, isZombie: false, targetKey: "defend:learned" },
+      now,
+      bs
+    );
     if (path?.valid && !path.partial) {
       applySubGoalToCommand(cmd, p, meta, path, hint.position, false);
       if (reze.vec.distance(p.origin, hint.position) < 64) { cmd.mode = "hold"; cmd.hasMoveGoal = false; }
@@ -296,11 +320,20 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
     attempts += 1;
 
     const d = reze.vec.distance(p.origin, cand.position);
+    const visibleBreakable =
+      cand.classname === "func_breakable" &&
+      d <= 420 &&
+      hasSight(p, cand.position, cand.entId || 0);
+    const visibleShootButton =
+      cand.classname === "func_button" &&
+      cand.activationMethod === "shoot" &&
+      d <= 450 &&
+      hasSight(p, cand.position, cand.entId || 0);
     const nearbyBreakableWithoutSight =
       cand.classname === "func_breakable" &&
       d <= 85 &&
       !hasSight(p, cand.position, cand.entId || 0);
-    if (d <= 85 && !nearbyBreakableWithoutSight) {
+    if (visibleBreakable || visibleShootButton || (d <= 85 && !nearbyBreakableWithoutSight)) {
       chosenTarget = cand;
       break;
     }
@@ -309,7 +342,7 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
       meta,
       p.origin,
       cand.position,
-      { stage, isZombie: false, currentGroundEnt: groundEnt },
+      { stage, isZombie: false, currentGroundEnt: groundEnt, targetKey: key },
       now,
       bs
     );
@@ -318,7 +351,8 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
       chosenPlan = candPlan;
       break;
     }
-    triedPartial.push(cand);
+    if (!meta.navQueryDeferred) triedPartial.push(cand);
+    else break;
   }
 
   if (chosenTarget) {
@@ -370,7 +404,9 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
         return cmd;
       }
       cmd.mode = "hold";
-      cmd.use = objDist <= 74 && hasSight(p, chosenTarget.position, chosenTarget.entId) && Math.floor(now * 4) % 2 === 0;
+      cmd.use = objDist <= 74 && hasSight(p, chosenTarget.position, chosenTarget.entId) &&
+        Math.floor(now * 4) % 2 === 0;
+      if (cmd.use) state.buttonPressedUntil.set(chosenTarget.key, now + 1.5);
       cmd.hasAimTarget = true;
       cmd.aimTarget = chosenTarget.position;
       meta.activeSubGoal = "press_obj";
@@ -407,7 +443,12 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
         meta,
         p.origin,
         ally.origin,
-        { stage, isZombie: false, currentGroundEnt: groundEnt },
+        {
+          stage,
+          isZombie: false,
+          currentGroundEnt: groundEnt,
+          targetKey: `ally:${ally.id}`,
+        },
         now,
         bs
       );
@@ -434,7 +475,12 @@ export function planHumanBot(id, p, meta, tier, now, snap, bs) {
     meta,
     p.origin,
     roamPt,
-    { stage, isZombie: false, currentGroundEnt: groundEnt },
+    {
+      stage,
+      isZombie: false,
+      currentGroundEnt: groundEnt,
+      targetKey: "roam:human",
+    },
     now,
     bs
   );
@@ -478,7 +524,14 @@ export function planZombieBot(id, p, meta, tier, now, snap, bs) {
   const { item: nearHuman, dist: hDist } = findNearestEntity(p.origin, snap.enemyHumans);
   if (!nearHuman) {
     const goal = pickRoamPoint(p.origin, meta, now);
-    const path = getCachedNavPlan(meta, p.origin, goal, { stage: director.getStage(), isZombie: true }, now, bs);
+    const path = getCachedNavPlan(
+      meta,
+      p.origin,
+      goal,
+      { stage: director.getStage(), isZombie: true, targetKey: "roam:zombie" },
+      now,
+      bs
+    );
     applySubGoalToCommand(cmd, p, meta, path, goal, true);
     meta.activeSubGoal = "roam";
     return cmd;
@@ -517,6 +570,7 @@ export function planZombieBot(id, p, meta, tier, now, snap, bs) {
       allowTeleports: true,
       botDps: 110,
       currentGroundEnt: groundEnt,
+      targetKey: `human:${nearHuman.id}`,
     },
     now,
     bs
@@ -547,6 +601,7 @@ export function planZombieBot(id, p, meta, tier, now, snap, bs) {
           allowTeleports: true,
           botDps: 110,
           currentGroundEnt: groundEnt,
+          targetKey: `human:${alt.id}`,
         },
         now,
         bs
@@ -565,7 +620,14 @@ export function planZombieBot(id, p, meta, tier, now, snap, bs) {
         meta,
         p.origin,
         roamPt,
-        { stage, isZombie: true, allowTeleports: true, botDps: 110, currentGroundEnt: groundEnt },
+        {
+          stage,
+          isZombie: true,
+          allowTeleports: true,
+          botDps: 110,
+          currentGroundEnt: groundEnt,
+          targetKey: "roam:zombie",
+        },
         now,
         bs
       );

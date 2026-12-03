@@ -4,6 +4,7 @@
 
 MAP ze_jurassicpark4
 TIMEOUT 100
+EMULATION_TIME_SCALE 5
 METAMOD_REPLACE
 LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
 
@@ -46,7 +47,7 @@ SLEEP 2
 CMD reze_status
 SLEEP 1
 CMD reze_standalone_selftest
-SLEEP 3
+WAIT_FOR \[REZE_NATIVE_TEST\] STANDALONE SUMMARY 15
 CMD reze_js_reload
 SLEEP 1
 CMD reze_native_status

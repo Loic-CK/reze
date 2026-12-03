@@ -216,10 +216,10 @@ void EvaluateWhiskerSteering(BotSlot& bot, int id, double now, const Vec3& origi
         return;
     }
 
-    const bool checkDropOff = onGround && !inWater && !onLadder && (goal.z >= floorZ - 56.0f);
+    const bool checkDropOff = onGround && !inWater && !onLadder;
     const float dist2D = Vec3{goal.x - origin.x, goal.y - origin.y, 0.0f}.length2D();
     if (fractions[0] >= 0.85f) {
-        if (!checkDropOff || dist2D <= 84.0f || IsSafeFloorAt(id, origin, floorZ, raw, 44.0f)) {
+        if (!checkDropOff || dist2D <= 16.0f || IsSafeFloorAt(id, origin, floorZ, raw, 44.0f)) {
             bot.steerDir = raw;
             return;
         }
