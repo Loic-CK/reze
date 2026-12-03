@@ -122,14 +122,13 @@ build-native-i386:
     expire_in: 7 days
   rules:
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - changes:
+    - changes: &production_changes
         - VERSION
-        - .gitlab-ci.yml
         - native/CMakeLists.txt
         - native/src/**/*
         - native/scripts/**
         - configs/**
+        - start.sh
         - scripts/build-native.sh
         - scripts/fetch-sdk.sh
         - scripts/generate_hud_sprites.py
@@ -139,6 +138,7 @@ build-native-i386:
         - scripts/install.sh
         - scripts/install_assets.py
         - scripts/install/**/*
+        - scripts/lib/**/*
         - scripts/docker/production.Dockerfile
         - scripts/docker/production-entrypoint.sh
         - scripts/web/**
@@ -159,6 +159,7 @@ publish-server-image:
   rules:
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes: *production_changes
   before_script:
     - apk add --no-cache curl
     - echo "$CI_JOB_TOKEN" | docker login -u gitlab-ci-token --password-stdin "$CI_REGISTRY"
@@ -198,17 +199,7 @@ package-smoke:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 curl ca-certificates binutils
   rules:
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - changes:
-        - VERSION
-        - .gitlab-ci.yml
-        - native/scripts/**
-        - configs/**
-        - scripts/generate_hud_sprites.py
-        - scripts/fastdl.py
-        - scripts/fastdl.sh
-        - scripts/fastdl/**/*
-        - scripts/web/**
+    - changes: *production_changes
   script:
     - |
       BUNDLE="$(find build/release -maxdepth 1 -name 'reze-native-*.tar.gz' | head -1)"

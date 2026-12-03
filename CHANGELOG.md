@@ -12,6 +12,13 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+### Fixed
+
+- GitLab no longer runs native compilation, package smoke testing, or server image
+  publication for docs-only and CI-only commits. The three production jobs now use
+  one aligned trigger list, preventing both wasted main-branch builds and pipelines
+  with missing artifact dependencies.
+
 ## [1.8.1] - 2026-12-03
 
 ### Fixed

@@ -527,7 +527,9 @@ Rules:
 - GitLab CI (`.gitlab-ci.yml`): `lint` (`gitops-hygiene`, runs `gitops-check.sh --skip-build`),
   `build` (`build-native-i386`, packages `reze-native-<ref>.tar.gz` + `SHA256SUMS.txt`),
   `secret-detection` (GitLab Secret Detection template), and `release` (`release-gitlab`,
-  automatic on `vX.Y.Z` tags, publishes under Deploy → Releases).
+  automatic on `vX.Y.Z` tags, publishes under Deploy → Releases). The native build,
+  package smoke test, and server-image publication use the same production-input path
+  filter, so docs-only and CI-only commits do not consume the heavy pipeline jobs.
 - Runtime reload guidance: after C++ changes the server must be restarted once (`./start.sh`)
   to load the new `reze_mm_i386.so`; JS/JSON-only changes hot-reload live via
   `reze_js_reload` / `reze_reload`, while restarting `./start.sh` loads the updated `VERSION`
