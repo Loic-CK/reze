@@ -1,6 +1,6 @@
 # ReZE — Server Owner & Modding Guide
 
-Welcome to **ReZE**, a Zombie Escape engine for CS 1.6 built natively on **ReHLDS + ReGameDLL_CS + Metamod-R**. The whole game runs from one Metamod plugin (`reze_mm_i386.so`) that embeds a **QuickJS-ng ES2023** script engine — there is no legacy scripting-plugin stack to install or juggle. AMX Mod X can still be loaded in parallel purely for your own third-party `.amxx` plugins.
+Welcome to **ReZE**, a Zombie Escape engine for CS 1.6 built natively on **ReHLDS + ReGameDLL_CS + Metamod-R**. The whole game runs from one Metamod plugin (`reze_mm_i386.so`) that embeds a **QuickJS-ng ES2023** script engine — there is no legacy core-plugin stack to install or juggle. AMX Mod X can still be loaded in parallel for your own third-party `.amxx` plugins, including **drop-in bidirectional compatibility for Escapers-Zone Zombie Escape 1.x & Rebuild 1.x Extra Items and Extra Gameplay plugins** via `reze_ez_amxx_i386.so` (see [ESCAPERS_ZONE_COMPAT.md](ESCAPERS_ZONE_COMPAT.md)).
 
 Modding ReZE means editing **JSON configs** (`configs/reze/*.json`) and, for gameplay code, writing **ES2023 JavaScript addons** typed against `native/scripts/types/reze.d.ts`.
 
@@ -67,7 +67,7 @@ cfg.onReload((revision) => { /* re-cache primitives here */ });
 
 | File | Contents |
 |---|---|
-| `core.json` | Engine core: round timers (`round.countdown_seconds`, `round.freeze_until_seconds`), combat/knockback, director, economy, shop, hud, admin, `stage_hud`, `los`, map profiler |
+| `core.json` | Engine core: round timers (`round.countdown_seconds`, `round.freeze_until_seconds`), combat/knockback, director, economy, shop, hud, admin, `ez_compat`, `stage_hud`, `los`, map profiler |
 | `classes.json` | Zombie class definitions (`"zombies": [...]`; `"humans": []` — humans have no class menu) |
 | `weapons.json` | Human loadout menu (`/guns`) and per-weapon knockback powers |
 | `items.json` | Shop extra-item / active-skill overrides (cost, cooldown, limits) by item key |

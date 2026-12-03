@@ -70,24 +70,6 @@ export function processKnockbackV2(victim, attacker, weaponId, damage, hitgroup)
     kbDealt *
     kbTaken;
 
-  const preEv = core.emit("knockback_pre", {
-    victimId: victim.id,
-    attackerId: attacker.id,
-    victim,
-    attacker,
-    weaponId,
-    hitgroup,
-    force,
-    cancelled: false,
-    cancel() {
-      this.cancelled = true;
-    },
-  });
-
-  if (!preEv || preEv.cancelled) return;
-  force = Number(preEv.force);
-  if (!Number.isFinite(force) || force <= 0.0) return;
-
   const tr = state.lastTrace[victim.id];
   let dir;
   if (tr.attackerId === attacker.id && reze.server.gameTime - tr.time <= 0.05) {
@@ -96,6 +78,47 @@ export function processKnockbackV2(victim, attacker, weaponId, damage, hitgroup)
     dir = reze.vec.sub(vicOrigin, attOrigin);
   }
 
+  const normDir = reze.vec.normalize(dir);
   const zBoost = (flags & FL_ONGROUND) !== 0 ? state.kbZBoost : 0.0;
+  const initialVel = {
+    x: normDir.x * force,
+    y: normDir.y * force,
+    z: normDir.z * force + zBoost,
+  };
+
+  const preEv = core.emit("knockback_pre", {
+    victimId: victim.id,
+    attackerId: attacker.id,
+    victim,
+    attacker,
+    weaponId,
+    hitgroup,
+    force,
+    velocity: { ...initialVel },
+    velocityOverridden: false,
+    cancelled: false,
+    cancel() {
+      this.cancelled = true;
+    },
+  });
+
+  if (!preEv || preEv.cancelled) return;
+  if (preEv.velocityOverridden && preEv.velocity) {
+    victim.applyKnockback(
+      {
+        x: Number(preEv.velocity.x) || 0,
+        y: Number(preEv.velocity.y) || 0,
+        z: Number(preEv.velocity.z) || 0,
+      },
+      attacker.id,
+      state.kbMaxVelocity,
+      state.kbMaxZVel
+    );
+    return;
+  }
+
+  force = Number(preEv.force);
+  if (!Number.isFinite(force) || force <= 0.0) return;
+
   applyKnockback(victim.id, attacker.id, force, dir, zBoost);
 }

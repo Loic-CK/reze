@@ -180,6 +180,15 @@ void DestroyContextState(VmContextState* state) {
         }
         state->menuCallbacks.clear();
 
+        if (!JS_IsUndefined(state->ezActionHandler)) {
+            JS_FreeValue(ctx, state->ezActionHandler);
+            state->ezActionHandler = JS_UNDEFINED;
+        }
+        if (!JS_IsUndefined(state->ezRegistryHandler)) {
+            JS_FreeValue(ctx, state->ezRegistryHandler);
+            state->ezRegistryHandler = JS_UNDEFINED;
+        }
+
         JS_SetContextOpaque(ctx, nullptr);
         JS_FreeContext(ctx);
         state->ctx = nullptr;

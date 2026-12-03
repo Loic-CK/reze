@@ -588,6 +588,53 @@ needs_system_deps
                 with self.assertRaisesRegex(RuntimeError, "missing required ZE maps"):
                     ia.main(args)
 
+    def test_pack_and_collect_ez_extra_item_assets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src_cs = os.path.join(tmp, "src/cstrike")
+            sample_files = {
+                "models/zombie_escape/v_laserminigun.mdl": make_fake_mdl("v_laserminigun.mdl"),
+                "models/CSO/v_buffm4.mdl": make_fake_mdl("v_buffm4.mdl"),
+                "sound/weapons/laserminigun-1.wav": b"RIFFdemo",
+                "sound/weapons/CSO/m4a1buff-1.wav": b"RIFFdemo",
+                "sprites/laserminigun_charge_1.spr": b"IDSPdemo",
+                "sprites/CSO/ef_buffm4_mflash.spr": b"IDSPdemo",
+                "sprites/weapon_laserminigun.txt": b"weapon",
+                "sprites/weapon_buffm4_lz.txt": b"weapon",
+                "addons/amxmodx/plugins/ze_extra_vip_laser_minigun.amxx": b"AMXX",
+                "addons/amxmodx/plugins/ze_extra_buffm4.amxx": b"AMXX",
+            }
+            for rel, payload in sample_files.items():
+                dest = os.path.join(src_cs, rel)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with open(dest, "wb") as fh:
+                    fh.write(payload)
+
+            packed = set(ia.collect_pack_files(src_cs))
+            for rel in sample_files:
+                self.assertIn(rel, packed)
+
+            bundle = os.path.join(tmp, "ez-assets.tar.gz")
+            self.assertEqual(
+                ia.main(["pack-assets", "--cstrike-dir", src_cs, "--output", bundle]), 0
+            )
+
+            # Without AMXX: models/sounds/sprites extract, addons/amxmodx is skipped
+            no_amxx_cs = os.path.join(tmp, "no_amxx/cstrike")
+            os.makedirs(no_amxx_cs)
+            ia.install_assets_from_tarball(bundle, no_amxx_cs)
+            self.assertTrue(os.path.isfile(os.path.join(no_amxx_cs, "models/CSO/v_buffm4.mdl")))
+            self.assertFalse(os.path.exists(os.path.join(no_amxx_cs, "addons/amxmodx")))
+
+            # With AMXX: plugins extract too
+            amxx_cs = os.path.join(tmp, "with_amxx/cstrike")
+            os.makedirs(os.path.join(amxx_cs, "addons/amxmodx"))
+            ia.install_assets_from_tarball(bundle, amxx_cs)
+            self.assertTrue(
+                os.path.isfile(
+                    os.path.join(amxx_cs, "addons/amxmodx/plugins/ze_extra_buffm4.amxx")
+                )
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -418,6 +418,28 @@ export function addXp(id, amount, reason = "") {
   return rec.xp;
 }
 
+export function setXp(id, targetXp, reason = "api") {
+  if (!isValidSlotId(id)) return false;
+  const rec = ensureRecord(id);
+  if (!rec) return false;
+  const oldLevel = rec.level;
+  rec.xp = Math.max(0, Math.floor(Number(targetXp) || 0));
+  rec.level = calcLevelFromXp(rec.xp);
+  rec.dirty = true;
+  rec.loaded = true;
+  if (rec.level > oldLevel) {
+    core.emit("econ_level_up", {
+      playerId: id,
+      newLevel: rec.level,
+      oldLevel,
+      xp: rec.xp,
+      reason,
+    });
+    savePlayer(id);
+  }
+  return true;
+}
+
 /**
  * Admin/backend helper: force a player's level (and matching XP) directly.
  * Emits `econ_level_up` on increase, persists immediately and notifies the

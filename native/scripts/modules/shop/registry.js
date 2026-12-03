@@ -17,6 +17,7 @@ export function createShopRegistry({ cfg, state }) {
     item.limitPerRound = item.defLimitPerRound;
     item.limitPerMap = item.defLimitPerMap;
     item.limitGlobalRound = item.defLimitGlobalRound;
+    item.minLevel = item.defMinLevel || 0;
     item.enabled = item.defEnabled;
     item.aliases = [...item.defAliases];
 
@@ -140,10 +141,12 @@ export function createShopRegistry({ cfg, state }) {
         0,
         Math.floor(Number(spec.limitGlobalRound ?? spec.limit_global_round ?? 0))
       ),
+      defMinLevel: Math.max(0, Math.floor(Number(spec.minLevel ?? spec.min_level ?? 0))),
       defEnabled: spec.enabled !== false,
       defAliases,
       canBuy: typeof spec.canBuy === "function" ? spec.canBuy : null,
       onBuy: typeof spec.onBuy === "function" ? spec.onBuy : null,
+      menuState: typeof spec.menuState === "function" ? spec.menuState : null,
       name: "",
       desc: "",
       cost: 0,
@@ -151,6 +154,7 @@ export function createShopRegistry({ cfg, state }) {
       limitPerRound: 0,
       limitPerMap: 0,
       limitGlobalRound: 0,
+      minLevel: 0,
       enabled: true,
       aliases: [],
     };
@@ -219,6 +223,35 @@ export function createShopRegistry({ cfg, state }) {
       : false;
   }
 
+  function updateItemMeta(key, patch) {
+    const item = state.byKey.get(String(key || "").trim().toLowerCase());
+    if (!item || !patch || typeof patch !== "object") return false;
+    if (typeof patch.name === "string" && patch.name) {
+      item.defName = patch.name;
+      item.name = patch.name;
+    }
+    if (typeof patch.cost === "number" && Number.isFinite(patch.cost)) {
+      item.defCost = Math.max(0, Math.floor(patch.cost));
+      item.cost = item.defCost;
+    }
+    if (typeof patch.limitPerRound === "number" && Number.isFinite(patch.limitPerRound)) {
+      item.defLimitPerRound = Math.max(0, Math.floor(patch.limitPerRound));
+      item.limitPerRound = item.defLimitPerRound;
+    }
+    if (typeof patch.limitGlobalRound === "number" && Number.isFinite(patch.limitGlobalRound)) {
+      item.defLimitGlobalRound = Math.max(0, Math.floor(patch.limitGlobalRound));
+      item.limitGlobalRound = item.defLimitGlobalRound;
+    }
+    if (typeof patch.minLevel === "number" && Number.isFinite(patch.minLevel)) {
+      item.defMinLevel = Math.max(0, Math.floor(patch.minLevel));
+      item.minLevel = item.defMinLevel;
+    }
+    if (typeof patch.adminFlags === "number" && Number.isFinite(patch.adminFlags)) {
+      item.adminFlags = patch.adminFlags >>> 0;
+    }
+    return true;
+  }
+
   return {
     loadShopConfigAndOverrides,
     findItemByKeyOrAlias,
@@ -234,5 +267,6 @@ export function createShopRegistry({ cfg, state }) {
     setItemCost,
     setItemEnabled,
     isItemEnabled,
+    updateItemMeta,
   };
 }

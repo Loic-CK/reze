@@ -66,6 +66,7 @@ add_library(reze_mm_i386 SHARED
     src/bridge/engine_network.cpp
     src/bridge/engine_entities.cpp
     src/bridge/engine_movement.cpp
+    src/bridge/ez_compat_host.cpp
     src/bsp_parser.cpp
     src/world/bsp_entity_parser.cpp
     src/world/bsp_causal.cpp
@@ -105,6 +106,7 @@ add_library(reze_mm_i386 SHARED
     src/js_bindings/boss.cpp
     src/js_bindings/bots.cpp
     src/js_bindings/state.cpp
+    src/js_bindings/ez_compat.cpp
 )
 
 target_compile_definitions(reze_mm_i386 PRIVATE REZE_VERSION="${REZE_VERSION}")
@@ -172,6 +174,7 @@ set_source_files_properties(
     src/js_bindings/boss.cpp
     src/js_bindings/bots.cpp
     src/js_bindings/state.cpp
+    src/js_bindings/ez_compat.cpp
     PROPERTIES
     COMPILE_OPTIONS
         "-isystem;${QJS_DIR}"
@@ -212,4 +215,62 @@ target_link_libraries(reze_mm_i386 PRIVATE
     m
     dl
     pthread
+)
+
+# ---------------------------------------------------------------------------
+# ReZE Escapers-Zone AMX Mod X Compatibility Module (reze_ez_amxx_i386.so)
+# Loaded by AMX Mod X in coexistence mode to bridge Escapers-Zone extra items
+# and extra gameplay plugins synchronously to reze_mm_i386.so.
+# ---------------------------------------------------------------------------
+add_library(reze_ez_amxx_i386 SHARED
+    ez_compat/module_main.cpp
+    ez_compat/forwards.cpp
+    ez_compat/natives_core.cpp
+    ez_compat/natives_items.cpp
+    ez_compat/natives_classes.cpp
+    ez_compat/natives_legacy.cpp
+)
+
+target_compile_definitions(reze_ez_amxx_i386 PRIVATE REZE_VERSION="${REZE_VERSION}")
+
+set_target_properties(reze_ez_amxx_i386 PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "reze_ez_amxx_i386"
+    SUFFIX ".so"
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+)
+
+target_include_directories(reze_ez_amxx_i386 PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/ez_compat"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+
+target_compile_options(reze_ez_amxx_i386 PRIVATE
+    -m32
+    -fPIC
+    -std=c++20
+    -Wall
+    -Wextra
+    -Wno-unknown-pragmas
+    -Wno-unused-parameter
+    -fvisibility=hidden
+    -fstack-protector-strong
+    $<$<CONFIG:Release>:-D_FORTIFY_SOURCE=2>
+)
+
+target_link_options(reze_ez_amxx_i386 PRIVATE
+    -m32
+    -static-libstdc++
+    -static-libgcc
+    -Wl,--exclude-libs,ALL
+    -Wl,--no-undefined
+    -Wl,-z,relro,-z,now
+    -Wl,-z,noexecstack
+    $<$<CONFIG:Release>:-s>
+)
+
+target_link_libraries(reze_ez_amxx_i386 PRIVATE
+    dl
 )

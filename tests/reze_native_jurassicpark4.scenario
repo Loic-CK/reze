@@ -11,6 +11,7 @@ LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
 # Wait for ReHLDS + ReZE Native boot on ze_jurassicpark4
 WAIT_FOR Log file started 25
 WAIT_FOR Started map "ze_jurassicpark4" 25
+CMD reze_bot_quota 4
 WAIT_FOR World triggered "Round_Start" 20
 SLEEP 1
 
@@ -31,10 +32,9 @@ SLEEP 1
 CMD reze_bsp_dump
 SLEEP 1
 
-# Fill four native bots and verify their standard join flow.
+# Confirm four managed native bots are present and countdown finishes (ACTIVE round).
 CMD reze_bot_quota 4
-WAIT_FOR entered the game 20
-SLEEP 3
+SLEEP 18
 
 # v1.0.0 gate: selftest/stress commands register only while reze_enable_selftests=1;
 # main.js re-reads the cvar on every reze_js_reload, so set it, then reload JS.

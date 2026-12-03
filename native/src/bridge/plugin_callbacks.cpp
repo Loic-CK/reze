@@ -1,4 +1,5 @@
 #include "bridge/plugin_internal.h"
+#include "bridge/ez_compat_host.h"
 
 using reze::util::PlayerBit;
 
@@ -35,6 +36,7 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
 
 void MM_ServerDeactivate() {
     reze::events::OnMapEnd();
+    reze::ez_compat::OnMapEnd();
     reze::bot_telemetry::OnMapEnd();
     reze::bots::OnMapEnd();
     reze::bot_nav::Clear();
@@ -118,6 +120,7 @@ void MM_ClientPutInServer(edict_t* pEntity) {
         g_HideRadiusSq[id] = 0.0f;
         g_HideMask[id] = 0u;
         reze::internal::OnBridgePlayerPutInServer(id);
+        reze::ez_compat::OnPlayerPutInServer(id);
         reze::events::OnPlayerPutInServer(id);
     }
     RETURN_META(MRES_IGNORED);
@@ -134,6 +137,7 @@ void MM_ClientDisconnect(edict_t* pEntity) {
         g_HideMask[id] = 0u;
         reze::lasers::OnPlayerDisconnect(id);
         reze::world_ui::OnPlayerDisconnect(id);
+        reze::ez_compat::OnPlayerDisconnect(id);
         reze::events::OnPlayerDisconnect(id, "");
     }
     RETURN_META(MRES_IGNORED);

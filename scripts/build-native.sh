@@ -86,7 +86,7 @@ else
         -DREZE_SDK_DIR="$SDK_DIR"
 fi
 
-echo "==> Building reze_mm_i386.so..."
+echo "==> Building reze_mm_i386.so and reze_ez_amxx_i386.so..."
 PARALLEL_ARGS=(--parallel)
 if [[ -n "${REZE_BUILD_JOBS:-}" ]]; then
     if [[ ! "$REZE_BUILD_JOBS" =~ ^[1-9][0-9]*$ ]]; then
@@ -97,16 +97,17 @@ if [[ -n "${REZE_BUILD_JOBS:-}" ]]; then
 fi
 cmake --build "$BUILD_DIR" "${PARALLEL_ARGS[@]}"
 
-OUT_SO="$BUILD_DIR/reze_mm_i386.so"
-if [[ ! -f "$OUT_SO" ]]; then
-    echo "[build-native] ERROR: Expected output binary missing: $OUT_SO" >&2
-    exit 1
-fi
+for OUT_SO in "$BUILD_DIR/reze_mm_i386.so" "$BUILD_DIR/reze_ez_amxx_i386.so"; do
+    if [[ ! -f "$OUT_SO" ]]; then
+        echo "[build-native] ERROR: Expected output binary missing: $OUT_SO" >&2
+        exit 1
+    fi
 
-FILE_INFO="$(file "$OUT_SO")"
-echo "[build-native] Built: $FILE_INFO"
-if ! grep -Eq 'ELF 32-bit LSB shared object.*(80386|i386)' <<< "$FILE_INFO"; then
-    echo "[build-native] ERROR: Output is not a 32-bit i386 ELF shared object!" >&2
-    exit 1
-fi
-ls -lh "$OUT_SO"
+    FILE_INFO="$(file "$OUT_SO")"
+    echo "[build-native] Built: $FILE_INFO"
+    if ! grep -Eq 'ELF 32-bit LSB shared object.*(80386|i386)' <<< "$FILE_INFO"; then
+        echo "[build-native] ERROR: Output is not a 32-bit i386 ELF shared object: $OUT_SO" >&2
+        exit 1
+    fi
+    ls -lh "$OUT_SO"
+done

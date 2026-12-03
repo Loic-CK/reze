@@ -297,5 +297,19 @@
     "max_vote_options": 5,
     "change_delay_sec": 4,
     "maps": []
+  },
+  "ez_compat": {
+    "enabled": true,
+    "sync_coins_to_credits": true,
+    "sync_levels_to_economy": true,
+    "expose_items_in_shop": true,
+    "ranks": [
+      { "min_level": 1, "name": "Survivor" },
+      { "min_level": 5, "name": "Runner" },
+      { "min_level": 10, "name": "Escaper" },
+      { "min_level": 20, "name": "Veteran" },
+      { "min_level": 35, "name": "Elite" },
+      { "min_level": 50, "name": "Legend" }
+    ]
   }
 }

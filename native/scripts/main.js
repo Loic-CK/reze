@@ -39,6 +39,7 @@ import * as escalation from "./addons/escalation.js";
 import * as radarPings from "./addons/radar_pings.js";
 import * as mapvote from "./addons/mapvote.js";
 import * as bots from "./addons/bots.js";
+import * as ezCompat from "./addons/ez_compat.js";
 
 const HIDE_NEARBY_RADIUS = 256;
 
@@ -603,6 +604,7 @@ if (runtimeMode.standalone) {
   radarPings.initRadarPings();
   mapvote.initMapVote();
   bots.initBots();
+  ezCompat.initEzCompat();
   if (selftestsEnabled) {
     const { initStandaloneSelfTest } = await import("./tests/standalone_selftest.js");
     const { initStressDriver } = await import("./tests/stress_driver.js");

@@ -14,8 +14,9 @@
 
 <p>
   <strong>A modern Zombie Escape engine for CS 1.6 ReHLDS servers.</strong><br />
-  Replace 25 fragile <code>.amxx</code> files with one Metamod-R plugin (<code>reze_mm_i386.so</code>),<br />
-  in-game 3D map editors, built-in native bots, and zero-restart live reloads.
+  Replace 25 fragile core <code>.amxx</code> files with one Metamod-R plugin (<code>reze_mm_i386.so</code>),<br />
+  in-game 3D map editors, built-in native bots, zero-restart live reloads —<br />
+  <strong>and drop-in compatibility with Escapers-Zone ZE 1.x &amp; Rebuild 1.x Extra Items and Gameplay plugins.</strong>
 </p>
 
 <p>
@@ -43,7 +44,8 @@
 | **Full ZE Kit + `/rpg` Web UI** | Ships complete out of the box: customizable zombie classes (`classes.json`), custom knockback, 5 grenades (Napalm, Frost, Flare, Infect, Jump), 7 Materia + EntWatch HUD, Ammo Points & XP, Vote-Leader (`/vl`), minimap `/ping`, Escalation mode, Bhop speedometer, and a persistent RPG Skill Tree served via the FastDL `/rpg` web UI. |
 | **Built-In Native Bots** | Fill servers out of the box via `reze_bot_quota` — no external bot plugin or waypoint downloads required. |
 | **Auto Map Profiling** | Automatically detects buttons, breakables, and defend timers whenever any `ze_` map loads. |
-| **Standalone or Parallel AMXX** | Run 100% zero-AMXX standalone, or keep AMX Mod X loaded underneath so your existing VIP, ban, admin, and rank `.amxx` plugins keep working untouched. |
+| **Escapers-Zone Drop-In Compatibility** | Keep your existing **Extra Items** (custom weapons, VIP guns, gadgets) and **Extra Gameplay** plugins (classes, gamemodes, rewards, effects) from **both Classic ZE 1.x and ZE Rebuild 1.x at the same time** via `reze_ez_amxx_i386.so` — items appear straight in ReZE's `/shop`, share Ammo Points & XP/Levels, and use native weapon model hooks with zero `.sma` rewrites. See the [Escapers-Zone Compatibility Guide](docs/ESCAPERS_ZONE_COMPAT.md). |
+| **Standalone or Parallel AMXX** | Run 100% zero-AMXX standalone for maximum lean speed, or keep AMX Mod X loaded alongside ReZE for Escapers-Zone plugins plus your existing VIP, ban, admin, and rank `.amxx` plugins. |
 
 ---
 
@@ -183,11 +185,13 @@ for ARM/Rosetta limits and the accelerated local workflow.
 flowchart LR
     HLDS["ReHLDS + ReGameDLL_CS · Metamod-R"] --> Native["reze_mm_i386.so (C++20): Semiclip · Lasers · Bots · BSP"]
     Native <--> VM["QuickJS-ng (ES2023): Gameplay · 3D Editors · RPG"]
+    EZ["Escapers-Zone .amxx (ZE 1.x & Rebuild 1.x)"] <--> EZBridge["reze_ez_amxx_i386.so (Optional AMXX Bridge)"]
+    EZBridge <--> Native
     JSON["configs/reze/*.json (reze_reload)"] --> VM
     FastDL["FastDL Sidecar (Assets + /rpg UI)"] <--> VM
 ```
 
-Hot-path physics, semiclip, swept laser hit detection, native bot steering, and BSP parsing stay in **C++20**, while game modes, classes, shop items, RPG progression, and 3D editors run in a watchdog-guarded **QuickJS-ng** VM (`25 ms` per callback / `80 ms` per event) with atomic mid-round hot-reload. See [Native Architecture](docs/NATIVE_ARCHITECTURE.md) for internals.
+Hot-path physics, semiclip, swept laser hit detection, native bot steering, and BSP parsing stay in **C++20**, while game modes, classes, shop items, RPG progression, and 3D editors run in a watchdog-guarded **QuickJS-ng** VM (`25 ms` per callback / `80 ms` per event) with atomic mid-round hot-reload. When AMX Mod X is loaded in parallel, the optional `reze_ez_amxx_i386.so` module exposes **185+ Escapers-Zone natives, 36 forwards, 21 libraries, and 14 XVars** synchronously over a same-process C ABI — with zero overhead when AMXX is not loaded. See [Native Architecture](docs/NATIVE_ARCHITECTURE.md) and [Escapers-Zone Compatibility](docs/ESCAPERS_ZONE_COMPAT.md).
 
 ---
 
@@ -200,6 +204,7 @@ Hot-path physics, semiclip, swept laser hit detection, native bot steering, and 
 | **Bosses & Lasers** | Live `/bossedit` & `/laseredit` | Hammer entities / custom `.sma` | Hammer entities / `.sma` |
 | **Live Reload** | Mid-round JSON & atomic JS reload | `.ini`/cvars; recompile `.sma` for code | Edit & recompile `.sma` |
 | **Scripting** | ES2023 JS + watchdog | Pawn (`Array`/`Trie`, native calls) | Pawn + Orpheu |
+| **Escapers-Zone Plugins** | **Both** Classic ZE 1.x & Rebuild 1.x `.amxx` simultaneously (`reze_ez_amxx_i386.so`) | Classic ZE 1.x or Rebuild 1.x only (incompatible APIs) | Legacy addons only |
 | **Bots & Addons** | Built-in native bots; optional parallel AMXX | External bots (YaPB) + MySQL/AMXX addons | Legacy addons |
 
 <details>
@@ -238,6 +243,7 @@ See the complete player, editor, and RCON command list in [Command Reference](do
 | Guide | What's Inside |
 | :--- | :--- |
 | [Server Setup & Operations](docs/OPERATIONS.md) | `./scripts/install.sh`, `./start.sh`, Docker workflows, SteamCMD, C++ build, cvars, and test harness |
+| [Escapers-Zone Compatibility](docs/ESCAPERS_ZONE_COMPAT.md) | Run Classic ZE 1.x & ZE Rebuild 1.x Extra Items & Extra Gameplay `.amxx` plugins natively on ReZE |
 | [Modding & Config Guide](docs/MODDING_GUIDE.md) | Cascading JSON configs, onboarding `ze_` maps, custom classes/weapons/addons, and full command reference |
 | [Native Architecture](docs/NATIVE_ARCHITECTURE.md) | C++20 Metamod-R host, ReHLDS/ReGameDLL hooks, QuickJS-ng bridge, BSP parser, and 60 Hz subsystems |
 | [GitOps & Releases](docs/GITOPS.md) | SemVer `VERSION`, `./scripts/deploy.sh`, CI pipelines, and repository layout |

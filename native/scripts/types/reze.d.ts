@@ -1411,6 +1411,89 @@ declare module "reze" {
     normalize(a: Vec3): Vec3;
   };
 
+  export interface EzItemRecord {
+    id: number;
+    name: string;
+    cost: number;
+    limit: number;
+    level: number;
+    globalLimit: number;
+    vipFlags: number;
+  }
+
+  export interface EzHumanClassRecord {
+    id: number;
+    name: string;
+    desc: string;
+    model: string;
+    health: number;
+    armor: number;
+    speedFactor: boolean;
+    speed: number;
+    gravity: number;
+    level: number;
+  }
+
+  export interface EzZombieClassRecord {
+    id: number;
+    name: string;
+    desc: string;
+    model: string;
+    melee: string;
+    health: number;
+    speed: number;
+    gravity: number;
+    knockback: number;
+    level: number;
+  }
+
+  export interface EzGamemodesSnapshot {
+    list: string[];
+    defaultId: number;
+    currentId: number;
+    nextId: number;
+  }
+
+  export interface EzAmbienceTrack {
+    id: number;
+    modeName: string;
+    soundPath: string;
+    lengthSec: number;
+  }
+
+  export interface EzXVarsPatch {
+    roundNum?: number;
+    roundTime?: number;
+    fixSpawn?: number;
+    gameStarted?: number;
+    gameChosen?: number;
+    respawnAsZombie?: number;
+    updateAvailable?: number;
+    blockInfectEff?: number;
+    sky3dEnt?: number;
+    freezeZombie?: number;
+    weaponsDisabled?: number;
+    itemsDisabled?: number;
+  }
+
+  /** Escapers-Zone Zombie Escape AMX Mod X compatibility bridge. */
+  export const ezCompat: {
+    isAttached(): boolean;
+    setActionHandler(fn: ((kind: string, op: string, p1: number, p2: number, p3: number, f1: number, s1: string) => number | string) | null): void;
+    setRegistryHandler(fn: ((kind: string, id: number) => void) | null): void;
+    getItems(): EzItemRecord[];
+    getHumanClasses(): EzHumanClassRecord[];
+    getZombieClasses(): EzZombieClassRecord[];
+    getGamemodes(): EzGamemodesSnapshot;
+    setGamemodeState(currentId: number, nextId: number): void;
+    getAmbience(): EzAmbienceTrack[];
+    syncXVars(patch: EzXVarsPatch): void;
+    setWeaponModel(playerId: number, weaponId: number, isWorldModel: boolean, model: string): boolean;
+    removeWeaponModel(playerId: number, weaponId: number, isWorldModel: boolean): boolean;
+    consumeMenuText(kind?: number): string;
+    fireForward(name: string, ...args: unknown[]): number | { result: number; velocity?: Vec3; sound?: string; menuText?: string };
+  };
+
   /** Global `console` installed on globalThis by the native host (log/info/warn/error). */
   declare global {
     const console: {
