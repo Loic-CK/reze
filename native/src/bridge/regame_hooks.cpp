@@ -1,4 +1,5 @@
 #include "bridge/regame_internal.h"
+#include "bridge/ez_compat_host.h"
 
 namespace reze::regame_bridge {
 
@@ -290,7 +291,8 @@ BOOL Hook_CBasePlayerWeapon_DefaultDeploy(IReGameHook_CBasePlayerWeapon_DefaultD
         if (res == reze::HookResult::Supercede) {
             return FALSE;
         }
-        if (res == reze::HookResult::Handled || vm != origVm || wm != origWm) {
+        const bool ezOverridden = reze::ez_compat::ApplyWeaponModelOverrides(id, pWeapon->m_iId, vm, wm);
+        if (res == reze::HookResult::Handled || ezOverridden || vm != origVm || wm != origWm) {
             // vm/wm are stack-local std::string buffers; intern overrides via
             // pfnAllocString so callNext receives engine-pool pointers.
             char* nextVm = (vm != origVm) ? InternEngineString(vm) : szViewModel;

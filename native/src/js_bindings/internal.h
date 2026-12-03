@@ -358,5 +358,19 @@ JSValue Vec_length(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* 
 JSValue Vec_length2D(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Vec_distance(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Vec_normalize(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue EzCompat_isAttached(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
+JSValue EzCompat_setActionHandler(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue EzCompat_setRegistryHandler(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue EzCompat_getItems(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
+JSValue EzCompat_getHumanClasses(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
+JSValue EzCompat_getZombieClasses(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
+JSValue EzCompat_getGamemodes(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
+JSValue EzCompat_setGamemodeState(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue EzCompat_getAmbience(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
+JSValue EzCompat_syncXVars(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue EzCompat_setWeaponModel(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue EzCompat_removeWeaponModel(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue EzCompat_consumeMenuText(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue EzCompat_fireForward(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 
 } // namespace reze::vm_internal

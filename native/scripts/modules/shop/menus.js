@@ -249,11 +249,22 @@ export function createShopMenus({
       return false;
     }
 
-    const entries = pool.map((item) => {
+    const entries = [];
+    const playerLevel = econ.getLevel(id);
+    for (const item of pool) {
+      let extraText = "";
+      let extUnavailable = false;
+      if (typeof item.menuState === "function") {
+        const ms = item.menuState(id);
+        if (ms && ms.status === "hidden") continue;
+        if (ms && ms.status === "unavailable") extUnavailable = true;
+        if (ms && typeof ms.extraText === "string" && ms.extraText) extraText = ` ${ms.extraText}`;
+      }
+
       const pKey = `${getPlayerLimitKey(id)}:${item.key}`;
       const cd = getCooldownLeft(id, item.key);
       let status = "";
-      let available = true;
+      let available = !extUnavailable;
 
       if (item.adminOnly && !isPlayerAdmin(id)) {
         status = "\\r[VIP]";
@@ -261,6 +272,9 @@ export function createShopMenus({
       } else if (item.adminFlags > 0 && !passesAdminFlags(id, item.adminFlags)) {
         const reqFlags = flagsBitsToString(item.adminFlags);
         status = reqFlags ? `\\r[Flags: ${reqFlags}]` : "\\r[VIP]";
+        available = false;
+      } else if (item.minLevel > 0 && playerLevel < item.minLevel) {
+        status = `\\r[Lv.${item.minLevel}]`;
         available = false;
       } else if (
         item.limitGlobalRound > 0 &&
@@ -299,12 +313,21 @@ export function createShopMenus({
 
       const prefix = available ? "\\w" : "\\d";
       const descPart = item.desc ? ` \\d- ${item.desc}` : "";
-      return {
+      entries.push({
         id: item.key,
-        label: `${prefix}${item.name} ${status}${descPart}`,
+        label: `${prefix}${item.name} ${status}${extraText}${descPart}`,
         enabled: available,
-      };
-    });
+      });
+    }
+
+    if (entries.length === 0) {
+      p.chat(
+        skillsOnly
+          ? "^4[ReZE]^1 No active skills available for your team."
+          : "^4[ReZE]^1 No shop items available for your team."
+      );
+      return false;
+    }
 
     const title = skillsOnly
       ? `\\yReZE Active Skills \\w| \\y${balance} ${currency}`

@@ -134,18 +134,23 @@ export function selectClassicFirstZombies() {
   target = Math.max(live.settings.firstZombieMin, Math.min(target, Math.min(live.settings.firstZombieMax, totalAlive - 1)));
 
   let infected = 0;
+  const appeared = [];
   const pickFrom = (arr) => {
     while (infected < target && arr.length > 0) {
       const idx = Math.floor(Math.random() * arr.length);
       const id = arr.splice(idx, 1)[0];
       if (infect(id, 0, InfectReason.FIRST_ZOMBIE, true, false)) {
         infected += 1;
+        appeared.push(id);
       }
     }
   };
 
   pickFrom(fresh);
   pickFrom(fallback);
+  if (appeared.length > 0) {
+    emit("zombie_appear", { zombies: appeared });
+  }
 }
 
 export function beginActiveRound() {

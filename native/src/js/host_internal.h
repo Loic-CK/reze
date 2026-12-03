@@ -94,6 +94,8 @@ struct VmContextState {
     std::unordered_map<std::string, JSValue> serverCommands;
     std::vector<TimerEntry> timers;
     std::unordered_map<int, JSValue> menuCallbacks;
+    JSValue ezActionHandler = JS_UNDEFINED;
+    JSValue ezRegistryHandler = JS_UNDEFINED;
 };
 
 class WatchdogGuard {

@@ -262,6 +262,12 @@ export function isAutoRebuyEnabled(id) {
   return Boolean(autoRebuy[id]);
 }
 
+export function setAutoRebuyEnabled(id, enabled) {
+  if (id < 1 || id > 32) return false;
+  autoRebuy[id] = enabled ? 1 : 0;
+  return true;
+}
+
 export function toggleAutoRebuy(id) {
   autoRebuy[id] = autoRebuy[id] ? 0 : 1;
   const p = reze.players.byId(id);
@@ -322,16 +328,16 @@ function openSecondaryMenu(id) {
   );
 }
 
-export function openGunsMenu(id) {
+export function openGunsMenu(id, skipChecks = false) {
   const p = reze.players.byId(id);
   if (!p || !p.connected || p.bot) return false;
-  if (!p.alive || !core.isHuman(id)) {
+  if (!skipChecks && (!p.alive || !core.isHuman(id))) {
     p.chat("^4[ReZE]^1 Only alive Humans can choose weapons.");
     return false;
   }
   // AMXX Cmd_GunsMenu (reze_addon_weapons.sma:313-345): /guns while already equipped
   // TOGGLES Auto-Rebuy instead of refusing
-  if (oneEquipPerRound && equippedThisRound[id]) {
+  if (!skipChecks && oneEquipPerRound && equippedThisRound[id]) {
     if (hasSelectedOnce[id] && savedPrimary[id] >= 0 && savedSecondary[id] >= 0) {
       autoRebuy[id] = autoRebuy[id] ? 0 : 1;
       p.chat(

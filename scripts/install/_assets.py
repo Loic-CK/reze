@@ -65,6 +65,7 @@ def install_assets_from_tarball(
 ) -> None:
     if api is None:
         raise TypeError("api is required")
+    has_amxx = os.path.isdir(os.path.join(cstrike_dir, "addons/amxmodx"))
     api.log(f"Extracting custom assets bundle {os.path.basename(archive_path)}...")
     api.safe_extract_tar(
         archive_path,
@@ -73,6 +74,7 @@ def install_assets_from_tarball(
             rel.lower().endswith(".ztmp")
             or os.path.basename(rel).lower() == "thumbs.db"
             or (not with_yapb and rel.startswith("addons/yapb/"))
+            or (not has_amxx and rel.startswith("addons/amxmodx/"))
         ),
     )
 
@@ -255,8 +257,15 @@ def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
             ):
                 raise RuntimeError("Optional YaPB graph download returned HTTP 404")
 
+    def ensure_ez_items() -> None:
+        if getattr(args, "with_ez_items", False) or os.path.isdir(
+            os.path.join(cstrike_dir, "addons/amxmodx")
+        ):
+            api.install_ez_extra_items(cstrike_dir, cache_dir, force=args.force)
+
     if not args.force and api.assets_already_installed(cstrike_dir):
         ensure_optional_graph()
+        ensure_ez_items()
         api.log(
             "Custom zombie models, claw viewmodels, and ZE maps "
             "already present and valid."
@@ -274,6 +283,7 @@ def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
             )
         ensure_optional_graph()
         if api.assets_already_installed(cstrike_dir, args.with_yapb):
+            ensure_ez_items()
             api.log("Installed custom assets from local archive.")
             return 0
         api.log(
@@ -301,6 +311,7 @@ def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
                 )
                 api.validate_installed_assets(cstrike_dir)
                 ensure_optional_graph()
+                ensure_ez_items()
                 api.log("Installed custom assets from ReZE package bundle.")
                 return 0
             api.log(
@@ -373,6 +384,7 @@ def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
         api.install_claws_from_rar(extractor, claw_arc, cstrike_dir)
 
     api.validate_installed_assets(cstrike_dir)
+    ensure_ez_items()
     api.log("Custom models and ZE maps installed and validated.")
     return 0
 
@@ -393,6 +405,7 @@ def collect_pack_files(
         "gfx/env/clear*.tga",
         "addons/yapb/data/graph/ze_*.graph",
         "addons/yapb/data/train/ze_*.*",
+        *api.EZ_PACK_PATTERNS,
     ]
     for pattern in patterns:
         for abs_path in glob.glob(os.path.join(cstrike_dir, pattern)):

@@ -1,4 +1,5 @@
 #include "bridge/plugin_internal.h"
+#include "bridge/ez_compat_host.h"
 
 using namespace reze::plugin_bridge;
 
@@ -64,6 +65,7 @@ int Meta_Detach(PLUG_LOADTIME now, PL_UNLOAD_REASON reason) {
     (void)reason;
 
     reze::vm::Shutdown();
+    reze::ez_compat::Shutdown();
     g_VmBooted = false;
     reze::bot_telemetry::Shutdown();
     reze::bots::OnMapEnd();

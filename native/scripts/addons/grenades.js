@@ -13,6 +13,14 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import {
+  CSW_FLASHBANG,
+  CSW_HEGRENADE,
+  CSW_SMOKEGRENADE,
+  FL_FROZEN,
+  RENDER_FX_GLOWSHELL,
+  RENDER_NORMAL,
+} from "../core/constants.js";
 import * as classes from "../modules/classes.js";
 import * as combat from "../modules/combat.js";
 import * as hud from "../modules/hud.js";
@@ -21,12 +29,6 @@ import * as shop from "../modules/shop.js";
 const MOD_NAPALM = "napalm_burn";
 const MOD_FROST = "frost_nade";
 const DMG_BURN = 1 << 3;
-const FL_FROZEN = 1 << 12; // 4096
-const RENDER_FX_GLOWSHELL = 19;
-const RENDER_NORMAL = 0;
-const CSW_HEGRENADE = 4;
-const CSW_SMOKEGRENADE = 9;
-const CSW_FLASHBANG = 25;
 
 let initialized = false;
 let sprShockwave = 0;
@@ -130,6 +132,100 @@ export function isBurning(id) {
   return Boolean(id >= 1 && id <= 32 && burnTicksLeft[id] > 0);
 }
 
+export function freezePlayer(id, durationSec = 0) {
+  if (id < 1 || id > 32) return false;
+  const p = reze.players.byId(id);
+  if (!p || !p.alive) return false;
+  if (playerFrozen[id]) return false;
+
+  const pre = core.emit("frost_freeze_pre", {
+    id,
+    cancelled: false,
+    cancel() {
+      this.cancelled = true;
+    },
+  });
+  if (pre && pre.cancelled) return false;
+
+  const dur = durationSec > 0 ? Math.max(0.1, Number(durationSec)) : gcfg.frostDuration;
+  setFrozen(id, 1);
+  p.flags = p.flags | FL_FROZEN;
+  const speedOverride = gcfg.frostSpeed <= 1.0 ? 1.0 : gcfg.frostSpeed;
+  classes.addModifier(id, getStat("speed"), MOD_FROST, getOp("override"), speedOverride, dur, 100);
+  const vel = p.velocity;
+  p.velocity = { x: vel.x * 0.1, y: vel.y * 0.1, z: vel.z };
+  p.setRendering(RENDER_FX_GLOWSHELL, { r: 60, g: 190, b: 255 }, RENDER_NORMAL, 24);
+  if (!p.bot) {
+    p.screenFade({ duration: 0.5, hold: dur, flags: 0, r: 40, g: 160, b: 255, alpha: 110 });
+  }
+  return true;
+}
+
+export function unfreezePlayer(id, resetVisual = true) {
+  if (id < 1 || id > 32 || !playerFrozen[id]) return false;
+  const pre = core.emit("frost_freeze_end_pre", {
+    id,
+    cancelled: false,
+    cancel() {
+      this.cancelled = true;
+    },
+  });
+  if (pre && pre.cancelled) return false;
+  setFrozen(id, 0);
+  classes.removeModifier(id, getStat("speed"), MOD_FROST);
+  const p = reze.players.byId(id);
+  if (p && p.connected) {
+    if (!core.isFirstZombieFrozen(id)) {
+      p.flags = p.flags & ~FL_FROZEN;
+    }
+    p.resetMaxSpeed();
+    if (resetVisual) {
+      p.setRendering(0, { r: 255, g: 255, b: 255 }, RENDER_NORMAL, 255);
+    }
+  }
+  return true;
+}
+
+export function burnPlayer(id, durationSec = 0, attackerId = 0) {
+  if (id < 1 || id > 32) return false;
+  const p = reze.players.byId(id);
+  if (!p || !p.alive) return false;
+
+  const pre = core.emit("fire_burn_pre", {
+    id,
+    cancelled: false,
+    cancel() {
+      this.cancelled = true;
+    },
+  });
+  if (pre && pre.cancelled) return false;
+
+  const dur = durationSec > 0 ? Math.max(0.1, Number(durationSec)) : gcfg.napalmDuration;
+  burnTicksLeft[id] = Math.max(1, Math.round(dur));
+  burnAttacker[id] = attackerId || 0;
+  classes.addModifier(id, getStat("speed"), MOD_NAPALM, getOp("mul"), gcfg.napalmSlowMul, dur, 5);
+  if (!p.bot) {
+    p.screenFade({ duration: 0.4, hold: 0.2, flags: 0, r: 255, g: 80, b: 10, alpha: 90 });
+  }
+  return true;
+}
+
+export function extinguishPlayer(id) {
+  if (id < 1 || id > 32 || burnTicksLeft[id] <= 0) return false;
+  const pre = core.emit("fire_burn_end_pre", {
+    id,
+    cancelled: false,
+    cancel() {
+      this.cancelled = true;
+    },
+  });
+  if (pre && pre.cancelled) return false;
+  burnTicksLeft[id] = 0;
+  burnAttacker[id] = 0;
+  classes.removeModifier(id, getStat("speed"), MOD_NAPALM);
+  return true;
+}
+
 function clearPlayerStatus(id, resetVisual) {
   burnTicksLeft[id] = 0;
   burnAttacker[id] = 0;
@@ -193,12 +289,8 @@ function detonateNapalm(ownerId, origin) {
     const dist = reze.vec.distance(origin, p.origin);
     if (dist > gcfg.napalmRadius) continue;
 
-    burnTicksLeft[p.id] = Math.max(1, Math.round(gcfg.napalmDuration));
-    affected += 1;
-    burnAttacker[p.id] = ownerId;
-    classes.addModifier(p.id, getStat("speed"), MOD_NAPALM, getOp("mul"), gcfg.napalmSlowMul, gcfg.napalmDuration, 5);
-    if (!p.bot) {
-      p.screenFade({ duration: 0.4, hold: 0.2, flags: 0, r: 255, g: 80, b: 10, alpha: 90 });
+    if (burnPlayer(p.id, gcfg.napalmDuration, ownerId)) {
+      affected += 1;
     }
   }
   return affected;
@@ -222,21 +314,8 @@ function detonateFrost(origin) {
     const dist = reze.vec.distance(origin, p.origin);
     if (dist > gcfg.frostRadius) continue;
 
-    setFrozen(p.id, 1);
-    affected += 1;
-    p.flags = p.flags | FL_FROZEN;
-
-    // AMXX (reze_addon_grenades.sma:536-546): frostSpeed <= 1.0 maps to a full freeze override of 1.0
-    const speedOverride = gcfg.frostSpeed <= 1.0 ? 1.0 : gcfg.frostSpeed;
-    classes.addModifier(p.id, getStat("speed"), MOD_FROST, getOp("override"), speedOverride, gcfg.frostDuration, 100);
-
-    // Stop horizontal momentum cleanly: keep 10% of horizontal velocity (AMXX :548-553)
-    const vel = p.velocity;
-    p.velocity = { x: vel.x * 0.1, y: vel.y * 0.1, z: vel.z };
-
-    p.setRendering(RENDER_FX_GLOWSHELL, { r: 60, g: 190, b: 255 }, RENDER_NORMAL, 24);
-    if (!p.bot) {
-      p.screenFade({ duration: 0.5, hold: gcfg.frostDuration, flags: 0, r: 40, g: 160, b: 255, alpha: 110 });
+    if (freezePlayer(p.id, gcfg.frostDuration)) {
+      affected += 1;
     }
   }
   return affected;
@@ -354,6 +433,7 @@ function registerGrenadesAndShop() {
       const ownerId = ev.owner ? ev.owner.id : 0;
       const affectedCount = detonateNapalm(ownerId, ev.origin);
       core.emit("grenade_effect", { ownerId, grenadeEnt: ev.entId, affectedCount });
+      core.emit("grenade_exploded", { entId: ev.entId, nadeType: 1, origin: ev.origin });
       ev.cancel();
     },
   });
@@ -369,6 +449,7 @@ function registerGrenadesAndShop() {
     onExplode: (ev) => {
       const affectedCount = detonateFrost(ev.origin);
       core.emit("grenade_effect", { ownerId: ev.owner ? ev.owner.id : 0, grenadeEnt: ev.entId, affectedCount });
+      core.emit("grenade_exploded", { entId: ev.entId, nadeType: 0, origin: ev.origin });
       ev.cancel();
     },
   });
@@ -383,6 +464,7 @@ function registerGrenadesAndShop() {
     detonateOnImpact: true,
     onExplode: (ev) => {
       detonateFlare(ev.origin);
+      core.emit("grenade_exploded", { entId: ev.entId, nadeType: 2, origin: ev.origin });
       ev.cancel();
     },
   });
@@ -595,16 +677,12 @@ export function initGrenades() {
 
   core.on("modifier_expired", (ev) => {
     if (ev.sourceKey === MOD_FROST && playerFrozen[ev.id]) {
-      setFrozen(ev.id, 0);
-      const p = reze.players.byId(ev.id);
-      if (p && p.connected) {
-        if (!core.isFirstZombieFrozen(ev.id)) {
-          p.flags = p.flags & ~FL_FROZEN;
+      if (unfreezePlayer(ev.id, true)) {
+        const p = reze.players.byId(ev.id);
+        if (p && p.connected) {
+          // AMXX plays the frost shatter sound on unfreeze (reze_addon_grenades.sma:345-360)
+          reze.sound.emit(p.id, 0, 3, SND_FROST, 0.9, 0.8, 0, 100);
         }
-        p.resetMaxSpeed();
-        p.setRendering(0, { r: 255, g: 255, b: 255 }, RENDER_NORMAL, 255);
-        // AMXX plays the frost shatter sound on unfreeze (reze_addon_grenades.sma:345-360)
-        reze.sound.emit(p.id, 0, 3, SND_FROST, 0.9, 0.8, 0, 100);
       }
     }
   });
@@ -622,6 +700,20 @@ export function initGrenades() {
       }
 
       burnTicksLeft[id] -= 1;
+      if (burnTicksLeft[id] <= 0) {
+        const endPre = core.emit("fire_burn_end_pre", {
+          id,
+          cancelled: false,
+          cancel() {
+            this.cancelled = true;
+          },
+        });
+        if (endPre && endPre.cancelled) {
+          burnTicksLeft[id] = 1;
+        } else {
+          classes.removeModifier(id, getStat("speed"), MOD_NAPALM);
+        }
+      }
       const newHp = p.health - gcfg.napalmDps;
       if (newHp > 1.0) {
         p.health = newHp;

@@ -125,18 +125,21 @@ export function applyPlayerClassInternal(id, preserveHpRatio = false) {
 export function assignAndApplyClassForRole(id, team, role) {
   if (team !== core.Team.HUMAN && team !== core.Team.ZOMBIE) return;
   if (team === core.Team.HUMAN) {
-    state.playerClassId[id] = -1;
-    recomputeStats(id, true);
-    const p = reze.players.byId(id);
-    if (p && p.connected && p.alive) {
-      p.maxHealth = state.effectiveStats[id].max_health;
-      p.health = state.effectiveStats[id].max_health;
-      p.setArmor(0, 0);
-      p.gravity = state.effectiveStats[id].gravity;
-      if (!core.isCountdownHold()) p.resetMaxSpeed();
-      resetModelForPlayer(p, false);
+    const hasHumanClasses = state.classList.some((c) => c.team === core.Team.HUMAN);
+    if (!hasHumanClasses) {
+      state.playerClassId[id] = -1;
+      recomputeStats(id, true);
+      const p = reze.players.byId(id);
+      if (p && p.connected && p.alive) {
+        p.maxHealth = state.effectiveStats[id].max_health;
+        p.health = state.effectiveStats[id].max_health;
+        p.setArmor(0, 0);
+        p.gravity = state.effectiveStats[id].gravity;
+        if (!core.isCountdownHold()) p.resetMaxSpeed();
+        resetModelForPlayer(p, false);
+      }
+      return;
     }
-    return;
   }
   const cid = resolveClassForPlayer(id, team, role);
   if (cid === -1) {
@@ -206,7 +209,7 @@ export function applyClass(id) {
   return applyPlayerClassInternal(id, true);
 }
 
-export function openClassMenu(id, _team = null) {
+export function openClassMenu(id, team = null) {
   if (!isValidPlayerId(id)) return;
   const p = reze.players.byId(id);
   if (!p || !p.connected || p.bot) return;
@@ -216,8 +219,8 @@ export function openClassMenu(id, _team = null) {
     return;
   }
 
-  const targetTeam = core.Team.ZOMBIE;
-  const targetRole = core.Role.ZOMBIE;
+  const targetTeam = team === core.Team.HUMAN ? core.Team.HUMAN : core.Team.ZOMBIE;
+  const targetRole = targetTeam === core.Team.HUMAN ? core.Role.HUMAN : core.Role.ZOMBIE;
   const items = [];
 
   for (const cls of state.classList) {

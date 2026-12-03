@@ -122,7 +122,7 @@ constexpr const char* kRezeExports[] = {
     "players", "entities", "server", "cvar", "hud", "radar", "sound", "fx", "worldUi",
     "bsp", "hide", "semiclip", "physics",
     "lighting", "lasers", "bossMotor", "bots",
-    "state", "storage", "perf", "vec"
+    "state", "storage", "perf", "vec", "ezCompat"
 };
 
 int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
@@ -435,6 +435,24 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, vecObj, "distance", Vec_distance, 2);
     SetMethod(ctx, vecObj, "normalize", Vec_normalize, 1);
     JS_SetModuleExport(ctx, m, "vec", vecObj);
+
+    // ezCompat (Escapers-Zone AMX Mod X compatibility bridge)
+    JSValue ezCompatObj = JS_NewObject(ctx);
+    SetMethod(ctx, ezCompatObj, "isAttached", EzCompat_isAttached, 0);
+    SetMethod(ctx, ezCompatObj, "setActionHandler", EzCompat_setActionHandler, 1);
+    SetMethod(ctx, ezCompatObj, "setRegistryHandler", EzCompat_setRegistryHandler, 1);
+    SetMethod(ctx, ezCompatObj, "getItems", EzCompat_getItems, 0);
+    SetMethod(ctx, ezCompatObj, "getHumanClasses", EzCompat_getHumanClasses, 0);
+    SetMethod(ctx, ezCompatObj, "getZombieClasses", EzCompat_getZombieClasses, 0);
+    SetMethod(ctx, ezCompatObj, "getGamemodes", EzCompat_getGamemodes, 0);
+    SetMethod(ctx, ezCompatObj, "setGamemodeState", EzCompat_setGamemodeState, 2);
+    SetMethod(ctx, ezCompatObj, "getAmbience", EzCompat_getAmbience, 0);
+    SetMethod(ctx, ezCompatObj, "syncXVars", EzCompat_syncXVars, 1);
+    SetMethod(ctx, ezCompatObj, "setWeaponModel", EzCompat_setWeaponModel, 4);
+    SetMethod(ctx, ezCompatObj, "removeWeaponModel", EzCompat_removeWeaponModel, 3);
+    SetMethod(ctx, ezCompatObj, "consumeMenuText", EzCompat_consumeMenuText, 1);
+    SetMethod(ctx, ezCompatObj, "fireForward", EzCompat_fireForward, 1);
+    JS_SetModuleExport(ctx, m, "ezCompat", ezCompatObj);
 
     return 0;
 }

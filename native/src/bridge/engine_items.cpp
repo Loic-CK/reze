@@ -1,4 +1,5 @@
 #include "bridge/regame_internal.h"
+#include "bridge/ez_compat_host.h"
 
 using namespace reze::regame_bridge;
 
@@ -196,5 +197,26 @@ void SendAudio(int recipient, const char* sample, int pitch) {
     g_engfuncs.pfnMessageEnd();
 }
 
-
 } // namespace reze::engine
+
+namespace reze::ez_compat {
+
+void ApplyImmediateWeaponModel(int playerId, int weaponId, bool isWorldModel, const char* model, bool remove) {
+    CBasePlayer* pl = GetBasePlayerSafe(playerId);
+    if (!pl || !pl->pev || pl->pev->deadflag != DEAD_NO || pl->pev->health <= 0.0f) return;
+    CBasePlayerItem* active = pl->m_pActiveItem;
+    if (!active || active->m_iId != weaponId) return;
+
+    if (remove) {
+        active->Deploy();
+        return;
+    }
+
+    if (isWorldModel) {
+        reze::engine::SetPlayerWeaponModel(playerId, model ? model : "");
+    } else {
+        reze::engine::SetPlayerViewModel(playerId, model ? model : "");
+    }
+}
+
+} // namespace reze::ez_compat

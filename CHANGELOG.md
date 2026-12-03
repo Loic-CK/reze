@@ -12,6 +12,26 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-03
+
+### Added
+
+- **Escapers-Zone Zombie Escape Compatibility Bridge (ZE 1.x & Rebuild 1.x)**:
+  - Added the C++20 AMX Mod X compatibility module (`reze_ez_amxx_i386.so`) and same-process C ABI host (`Reze_GetEzCompatHost` in `reze_mm_i386.so`) so third-party **Escapers-Zone Extra Items** and **Extra Gameplay** plugins from both **Classic ZE 1.x** (`zombie_escape.inc`, `cs_weap_models_api.inc`, `ze_vip.inc`) and **ZE Rebuild 1.x** (`z0h1r-LK/Zombie_Escape`) run simultaneously on ReZE with zero overhead when AMXX is not loaded.
+  - Implemented 185+ Escapers-Zone natives, 36 forwards, 21 AMXX libraries, and the companion `configs/amxx/reze_ez_xvars.sma` plugin publishing all 14 `x_*` XVars.
+  - Added `reze.ezCompat` QuickJS-ng bindings (`native/scripts/types/reze.d.ts`) and `native/scripts/addons/ez_compat.js` integrating EZ extra items directly into ReZE's `/shop` (including `ze_select_item_pre`, dynamic menu text, level/VIP flags, and per-round/global limits), syncing coins to ReZE Ammo Points, syncing XP/levels to ReZE Economy, supporting Human (`/hclass`) and Zombie (`/zclass`) classes, Nemesis/Survivor roles, custom gamemodes, ambience sounds, and native `DefaultDeploy` custom `v_*` / `p_*` weapon models.
+  - Added the `ez_compat` configuration section in `configs/reze/core.json` (`enabled`, `sync_coins_to_credits`, `sync_levels_to_economy`, `expose_items_in_shop`, `ranks`).
+  - Added `scripts/install/_ez_items.py` and `scripts/install_assets.py install-ez-items` integrating two reference Escapers-Zone extra items — **Laser Minigun** (Classic ZE 1.x) and **M4A1 Dark Knight** (Rebuild 1.x) — into the SHA-256-verified asset installer and `--pack-assets` bundle.
+  - Added C++ ABI and Python unit test coverage in `tests/ez_compat_host_test.cpp`, `tests/test_ez_compat.py`, and `tests/test_installer.py`.
+
+### Changed
+
+- Updated `scripts/build-native.sh` and `scripts/deploy.sh` to build, deploy, and enable `reze_ez_amxx_i386.so`, compile `reze_ez_xvars.sma` via `amxxpc` (with `LD_LIBRARY_PATH` configured for `amxxpc32.so`), and protect `reze_ez_xvars.amxx` during `--clean`.
+
+### Documentation
+
+- Added [docs/ESCAPERS_ZONE_COMPAT.md](docs/ESCAPERS_ZONE_COMPAT.md) and highlighted Escapers-Zone ZE 1.x & Rebuild 1.x compatibility across `README.md`, `docs/MODDING_GUIDE.md`, and `docs/OPERATIONS.md`.
+
 ## [1.8.2] - 2026-12-03
 
 ### Fixed

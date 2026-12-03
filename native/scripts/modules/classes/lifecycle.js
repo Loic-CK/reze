@@ -236,6 +236,11 @@ export function initClasses() {
       ev.cancel();
       return;
     }
+    if (cmd === "reze_hclass") {
+      openClassMenu(p.id, core.Team.HUMAN);
+      ev.cancel();
+      return;
+    }
 
     if (cmd === "say" || cmd === "say_team") {
       const text = stripQuotes(ev.args).toLowerCase();
@@ -244,6 +249,9 @@ export function initClasses() {
         ev.cancel();
       } else if (text === "/zclass" || text === "!zclass") {
         openClassMenu(p.id, core.Team.ZOMBIE);
+        ev.cancel();
+      } else if (text === "/hclass" || text === "!hclass") {
+        openClassMenu(p.id, core.Team.HUMAN);
         ev.cancel();
       }
     }

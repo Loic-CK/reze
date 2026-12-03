@@ -381,7 +381,8 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
     }
 
     const tid = target.id;
-    const clsName = resolveClassName(tid, core, classes);
+    const classOverride = runtime.playerClassOverrides ? runtime.playerClassOverrides[tid] : null;
+    const clsName = (classOverride && classOverride.name) || resolveClassName(tid, core, classes);
     const hp = Math.max(0, Math.round(target.health));
     const level = Math.max(1, econ.getLevel(tid));
     const xp = econ.getXp(tid);
@@ -391,7 +392,9 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
     const isZm = core.isZombie(tid);
 
     let [r, g, b] = runtime.colorHuman;
-    if (isZm) {
+    if (classOverride && Array.isArray(classOverride.rgb) && classOverride.rgb.length === 3) {
+      [r, g, b] = classOverride.rgb;
+    } else if (isZm) {
       [r, g, b] = runtime.colorZombie;
     } else if (isTargetLeader) {
       r = 255;

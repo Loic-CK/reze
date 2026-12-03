@@ -16,12 +16,12 @@ import sys
 from typing import Callable, Iterable
 
 if __package__:
-    from .install import _assets, _common, _config, _dependencies, _provision
+    from .install import _assets, _common, _config, _dependencies, _ez_items, _provision
 else:
     SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
     if SCRIPT_DIR not in sys.path:
         sys.path.insert(0, SCRIPT_DIR)
-    from install import _assets, _common, _config, _dependencies, _provision
+    from install import _assets, _common, _config, _dependencies, _ez_items, _provision
 
 
 USER_AGENT = "reze-installer/1.3.0"
@@ -140,6 +140,41 @@ UPSTREAM_ASSET_ARCHIVES = {
         "sha256": "94c1ceccc1298c0590b4229853f0774e46ca9f9ec76df995ba2dab01ee268add",
     },
 }
+
+EZ_REBUILD_HEADERS_ARCHIVE = {
+    "filename": "zombie_escape_headers-3c8056dae036.tar.gz",
+    "url": "https://github.com/z0h1r-LK/Zombie_Escape/archive/3c8056dae03623961a98af28089e6743780a4c68.tar.gz",
+    "sha256": "c3d291040477900b86e6468dd3768d7e6c20be8c3ccbd418fb0834c3a2c139db",
+}
+
+EZ_EXTRA_ITEM_ARCHIVES = {
+    "ez_laser_minigun": {
+        "filename": "ez_laser_minigun.zip",
+        "url": "https://escapers-zone.net/download/file.php?id=309",
+        "sha256": "67186209ce902465ce6d0d5a00563aea6635569523ed36be3b32242b32e0f422",
+        "plugin": "ze_extra_vip_laser_minigun.amxx",
+        "required_models": [
+            "models/zombie_escape/v_laserminigun.mdl",
+            "models/zombie_escape/p_laserminiguna.mdl",
+            "models/zombie_escape/p_laserminigunb.mdl",
+            "models/zombie_escape/w_laserminigun.mdl",
+        ],
+    },
+    "ez_m4_dark_knight": {
+        "filename": "ez_m4_dark_knight.7z",
+        "url": "https://escapers-zone.net/download/file.php?id=1386",
+        "sha256": "3044ab23be38afab1b3ea2d7800ca3d1164c474895fd46f10580ec80eb502c18",
+        "plugin": "ze_extra_buffm4.amxx",
+        "source_sma": "ze_extra_buffm4.sma",
+        "required_models": [
+            "models/CSO/v_buffm4.mdl",
+            "models/CSO/p_buffm4.mdl",
+            "models/CSO/w_buffm4.mdl",
+        ],
+    },
+}
+
+EZ_PACK_PATTERNS = _ez_items.EZ_PACK_PATTERNS
 
 REQUIRED_MAPS = (
     "ze_jurassicpark4",
@@ -370,6 +405,22 @@ def cmd_install_assets(args: argparse.Namespace) -> int:
     return _assets.cmd_install_assets(args, _facade_api())
 
 
+def ez_extra_items_installed(cstrike_dir: str) -> bool:
+    return _ez_items.ez_extra_items_installed(cstrike_dir, _facade_api())
+
+
+def install_ez_extra_items(
+    cstrike_dir: str, cache_dir: str, force: bool = False
+) -> None:
+    return _ez_items.install_ez_extra_items(
+        cstrike_dir, cache_dir, _facade_api(), force=force
+    )
+
+
+def cmd_install_ez_items(args: argparse.Namespace) -> int:
+    return _ez_items.cmd_install_ez_items(args, _facade_api())
+
+
 def collect_pack_files(cstrike_dir: str) -> list[str]:
     return _assets.collect_pack_files(cstrike_dir, _facade_api())
 
@@ -435,6 +486,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_assets.add_argument("--assets-archive", default="")
     p_assets.add_argument("--force", action="store_true")
     p_assets.add_argument("--with-yapb", action="store_true")
+    p_assets.add_argument("--with-ez-items", action="store_true")
+
+    p_ez = sub.add_parser("install-ez-items", help="Install Escapers-Zone extra items (Laser Minigun + M4A1 Dark Knight)")
+    p_ez.add_argument("--cstrike-dir", required=True)
+    p_ez.add_argument("--cache-dir", required=True)
+    p_ez.add_argument("--force", action="store_true")
 
     p_pack = sub.add_parser("pack-assets", help="Bundle local custom assets into a portable .tar.gz")
     p_pack.add_argument("--cstrike-dir", required=True)
@@ -467,6 +524,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         return cmd_install_stack(args)
     if args.command == "install-assets":
         return cmd_install_assets(args)
+    if args.command == "install-ez-items":
+        return cmd_install_ez_items(args)
     if args.command == "pack-assets":
         return cmd_pack_assets(args)
     if args.command == "configure-cstrike":

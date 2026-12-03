@@ -141,6 +141,10 @@ export function isItemEnabled(itemIndex) {
   return context.isItemEnabled(itemIndex);
 }
 
+export function updateItemMeta(key, patch) {
+  return context.updateItemMeta(key, patch);
+}
+
 export function getCooldownLeft(playerId, key) {
   return context.getCooldownLeft(playerId, key);
 }

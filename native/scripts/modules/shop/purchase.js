@@ -67,6 +67,13 @@ export function createShopPurchase({
       }
     }
 
+    if (item.minLevel > 0 && econ.getLevel(playerId) < item.minLevel) {
+      p.chat(
+        `^4[ReZE]^1 ^3${item.name}^1 requires ^4Level ${item.minLevel}^1 (you are Level ${econ.getLevel(playerId)}).`
+      );
+      return false;
+    }
+
     const gKey = item.key;
     const ownerKey = getPlayerLimitKey(playerId);
     const pKey = `${ownerKey}:${gKey}`;

@@ -111,6 +111,7 @@ const hudRuntime = {
   escalationSummaryProviders: [],
   statusEffectProviders: [],
   zoneEditorChecks: [],
+  playerClassOverrides: new Array(MAX_SLOTS + 1).fill(null),
   countdownState: { active: false, secondsLeft: 0 },
   refreshNow: null,
   get speedometerEnabledCount() {
@@ -468,6 +469,25 @@ export function openHudMenu(id) {
   return true;
 }
 
+export function setPlayerClassOverride(id, className, rgb = null) {
+  if (id < 1 || id > MAX_SLOTS) return false;
+  const name = String(className || "").trim();
+  if (!name) {
+    hudRuntime.playerClassOverrides[id] = null;
+    return true;
+  }
+  const color = Array.isArray(rgb) && rgb.length === 3
+    ? [clamp(Number(rgb[0]) || 0, 0, 255), clamp(Number(rgb[1]) || 0, 0, 255), clamp(Number(rgb[2]) || 0, 0, 255)]
+    : null;
+  hudRuntime.playerClassOverrides[id] = { name, rgb: color };
+  return true;
+}
+
+export function clearPlayerClassOverride(id) {
+  if (id < 1 || id > MAX_SLOTS) return;
+  hudRuntime.playerClassOverrides[id] = null;
+}
+
 // ============================================================================
 // Initialization & Hook Registration
 // ============================================================================
@@ -504,6 +524,7 @@ export function initHud() {
     const id = ev.playerId;
     if (id >= 1 && id <= MAX_SLOTS) {
       slotPrefs[id] = createDefaultPrefs();
+      hudRuntime.playerClassOverrides[id] = null;
       resetPlayerWidgets(hudRuntime, id);
       updateSpeedCountAndReset(id);
     }
@@ -543,6 +564,7 @@ export function initHud() {
   reze.on("map_start", () => {
     hudRuntime.cachedHudCycle = null;
     hudRuntime.countdownState = { active: false, secondsLeft: 0 };
+    hudRuntime.playerClassOverrides.fill(null);
   });
 
   reze.on("before_reload", () => {

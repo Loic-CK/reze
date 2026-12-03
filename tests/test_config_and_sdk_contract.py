@@ -43,7 +43,7 @@ EXPECTED_CORE_SECTIONS = [
     "core", "round", "modes", "movement", "infection", "weapons", "classes",
     "combat", "grenades", "director", "economy", "shop", "hud", "stage_hud",
     "los", "lasers", "bosses", "escalation", "radar_pings", "materia",
-    "leader", "admin", "mapvote",
+    "leader", "admin", "mapvote", "ez_compat",
 ]
 
 NODE_KINDS = {"hub", "core", "notable", "keystone"}

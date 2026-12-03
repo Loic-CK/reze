@@ -512,6 +512,9 @@ export function initCore() {
             unfreezePlayer(p);
             if (p.alive) p.chat("^4[ReZE]^1 You are unfrozen — hunt the Humans!");
           }
+          if (live.firstZmFreezeCount === 0) {
+            emit("zombie_release", {});
+          }
         }
 
         if (live.respawnAt[id] > 0 && now >= live.respawnAt[id]) {

@@ -8,9 +8,12 @@ source "$ROOT_DIR/scripts/lib/paths.sh"
 
 HLDS_ROOT="$(resolve_hlds_root)"
 BUILD_NATIVE_SO="$ROOT_DIR/build/native/reze_mm_i386.so"
+BUILD_EZ_AMXX_SO="$ROOT_DIR/build/native/reze_ez_amxx_i386.so"
 CSTRIKE_DIR="$HLDS_ROOT/hlds/cstrike"
 AMXX_DIR="$CSTRIKE_DIR/addons/amxmodx"
 DEPLOY_PLUGINS_DIR="$AMXX_DIR/plugins"
+DEPLOY_MODULES_DIR="$AMXX_DIR/modules"
+DEPLOY_SCRIPTING_DIR="$AMXX_DIR/scripting"
 DEPLOY_CONFIGS_DIR="$AMXX_DIR/configs"
 DEPLOY_REZE_CONFIGS_DIR="$DEPLOY_CONFIGS_DIR/reze"
 DEPLOY_LANG_DIR="$AMXX_DIR/data/lang"
@@ -18,6 +21,7 @@ DEPLOY_REZE_NATIVE_DIR="$CSTRIKE_DIR/addons/reze"
 DEPLOY_REZE_NATIVE_CONFIGS_DIR="$DEPLOY_REZE_NATIVE_DIR/configs"
 
 SRC_CONFIGS_REZE="$ROOT_DIR/configs/reze"
+SRC_AMXX_XVARS_SMA="$ROOT_DIR/configs/amxx/reze_ez_xvars.sma"
 SRC_NATIVE_SCRIPTS="$ROOT_DIR/native/scripts"
 
 RUN_BUILD_NATIVE=0
@@ -181,6 +185,8 @@ PLUGINS_REMOVED=0
 CONFIGS_SYNCED=0
 MANIFEST_STATUS="absent"
 LANG_REMOVED=0
+EZ_MODULE_STATUS="not-built"
+EZ_XVARS_STATUS="skipped"
 
 if [[ "$HAS_AMXX" -eq 1 ]]; then
     shopt -s nullglob
@@ -188,10 +194,51 @@ if [[ "$HAS_AMXX" -eq 1 ]]; then
     if [[ "$CLEAN" -eq 1 && -d "$DEPLOY_PLUGINS_DIR" ]]; then
         for deployed in "$DEPLOY_PLUGINS_DIR"/reze_*.amxx; do
             base="$(basename "$deployed")"
+            if [[ "$base" == "reze_ez_xvars.amxx" ]]; then
+                continue
+            fi
             echo "[deploy] Removing retired plugin: $base"
             run_cmd rm -f "$deployed"
             PLUGINS_REMOVED=$((PLUGINS_REMOVED + 1))
         done
+    fi
+
+    if [[ -f "$BUILD_EZ_AMXX_SO" ]]; then
+        run_cmd mkdir -p "$DEPLOY_MODULES_DIR"
+        run_cmd install -m 0755 "$BUILD_EZ_AMXX_SO" "$DEPLOY_MODULES_DIR/reze_ez_amxx_i386.so"
+        EZ_MODULE_STATUS="deployed"
+        MODULES_INI="$DEPLOY_CONFIGS_DIR/modules.ini"
+        if [[ -f "$MODULES_INI" ]] && ! grep -Eq '^[[:space:]]*reze_ez([[:space:]]|$)' "$MODULES_INI"; then
+            if [[ "$DRY_RUN" -eq 1 ]]; then
+                echo "[deploy][dry-run] Would append 'reze_ez' to $MODULES_INI"
+            else
+                printf '\nreze_ez\n' >> "$MODULES_INI"
+            fi
+        fi
+    fi
+
+    if [[ -f "$SRC_AMXX_XVARS_SMA" ]]; then
+        run_cmd mkdir -p "$DEPLOY_SCRIPTING_DIR" "$DEPLOY_PLUGINS_DIR"
+        run_cmd install -m 0644 "$SRC_AMXX_XVARS_SMA" "$DEPLOY_SCRIPTING_DIR/reze_ez_xvars.sma"
+        EZ_XVARS_STATUS="source-copied"
+        AMXXPC_BIN=""
+        if [[ -x "$DEPLOY_SCRIPTING_DIR/amxxpc" ]]; then
+            AMXXPC_BIN="$DEPLOY_SCRIPTING_DIR/amxxpc"
+        elif command -v amxxpc >/dev/null 2>&1; then
+            AMXXPC_BIN="$(command -v amxxpc)"
+        fi
+        if [[ -n "$AMXXPC_BIN" ]]; then
+            AMXXPC_DIR="$(dirname "$AMXXPC_BIN")"
+            if [[ "$DRY_RUN" -eq 1 ]]; then
+                echo "[deploy][dry-run] Would compile reze_ez_xvars.sma via $AMXXPC_BIN"
+                EZ_XVARS_STATUS="dry-run"
+            elif LD_LIBRARY_PATH="$AMXXPC_DIR:${LD_LIBRARY_PATH:-}" "$AMXXPC_BIN" \
+                -i"$DEPLOY_SCRIPTING_DIR/include" \
+                "$DEPLOY_SCRIPTING_DIR/reze_ez_xvars.sma" \
+                -o"$DEPLOY_PLUGINS_DIR/reze_ez_xvars.amxx" >/dev/null 2>&1; then
+                EZ_XVARS_STATUS="compiled"
+            fi
+        fi
     fi
 
     if [[ -d "$SRC_CONFIGS_REZE" ]]; then
@@ -251,7 +298,7 @@ fi
 
 echo "[deploy] Reconcile complete (dry-run=$DRY_RUN, clean=$CLEAN, amxx=$HAS_AMXX):"
 if [[ "$HAS_AMXX" -eq 1 ]]; then
-    echo "  - AMXX    : $PLUGINS_REMOVED stale reze plugin(s) removed | manifest=$MANIFEST_STATUS"
+    echo "  - AMXX    : $PLUGINS_REMOVED stale reze plugin(s) removed | manifest=$MANIFEST_STATUS | reze_ez=$EZ_MODULE_STATUS | xvars=$EZ_XVARS_STATUS"
     echo "  - Configs : $CONFIGS_SYNCED file(s) -> amxmodx/configs/reze/"
     echo "  - Lang    : $LANG_REMOVED stale reze*.txt removed"
 else
