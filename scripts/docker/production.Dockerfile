@@ -8,7 +8,11 @@ LABEL org.opencontainers.image.title="ReZE dedicated server" \
       org.opencontainers.image.version="${REZE_TAG}" \
       org.opencontainers.image.source="https://gitlab.com/LoicCK/reze"
 
-RUN sed -i 's|deb.debian.org|archive.debian.org|g; s|security.debian.org|archive.debian.org|g' /etc/apt/sources.list \
+ADD --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12 \
+    https://curl.se/ca/cacert.pem /etc/ssl/certs/ca-certificates.crt
+
+RUN chmod 0644 /etc/ssl/certs/ca-certificates.crt \
+    && sed -i 's|http://deb\.debian\.org|https://archive.debian.org|g; s|http://security\.debian\.org|https://archive.debian.org|g' /etc/apt/sources.list \
     && dpkg --add-architecture i386 \
     && apt-get -o Acquire::Check-Valid-Until=false update -qq \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \

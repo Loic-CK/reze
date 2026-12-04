@@ -726,7 +726,15 @@ needs_system_deps
 
             # With AMXX: plugins extract too
             amxx_cs = os.path.join(tmp, "with_amxx/cstrike")
-            os.makedirs(os.path.join(amxx_cs, "addons/amxmodx"))
+            os.makedirs(os.path.join(amxx_cs, "addons/amxmodx/dlls"))
+            with open(
+                os.path.join(
+                    amxx_cs,
+                    "addons/amxmodx/dlls/amxmodx_mm_i386.so",
+                ),
+                "wb",
+            ) as fh:
+                fh.write(b"SO")
             ia.install_assets_from_tarball(bundle, amxx_cs)
             self.assertTrue(
                 os.path.isfile(

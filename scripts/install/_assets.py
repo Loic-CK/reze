@@ -65,7 +65,10 @@ def install_assets_from_tarball(
 ) -> None:
     if api is None:
         raise TypeError("api is required")
-    has_amxx = os.path.isdir(os.path.join(cstrike_dir, "addons/amxmodx"))
+    amxx_root = os.path.join(cstrike_dir, "addons/amxmodx")
+    has_amxx = os.path.isfile(
+        os.path.join(amxx_root, "dlls/amxmodx_mm_i386.so")
+    )
     api.log(f"Extracting custom assets bundle {os.path.basename(archive_path)}...")
     api.safe_extract_tar(
         archive_path,
@@ -260,8 +263,12 @@ def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
                 )
 
     def ensure_ez_items() -> None:
-        if getattr(args, "with_ez_items", False) or os.path.isdir(
-            os.path.join(cstrike_dir, "addons/amxmodx")
+        amxx_compiler = os.path.join(
+            cstrike_dir,
+            "addons/amxmodx/scripting/amxxpc",
+        )
+        if getattr(args, "with_ez_items", False) or os.path.isfile(
+            amxx_compiler
         ):
             api.install_ez_extra_items(cstrike_dir, cache_dir, force=args.force)
 

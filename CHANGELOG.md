@@ -12,6 +12,16 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-04
+
+### Fixed
+
+- Docker images bootstrap a checksum-pinned CA bundle and fetch archived
+  Bullseye and i386 packages over HTTPS so GitLab's `publish-server-image` job
+  does not fail on the EOL archive mirror.
+- AMXX-only Escapers-Zone compilation is skipped when the production
+  zero-AMXX image has no `amxmodx_mm_i386.so` and `amxxpc`.
+
 ## [2.0.0] - 2026-12-04
 
 ### Changed
