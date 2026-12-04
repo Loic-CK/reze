@@ -1,0 +1,180 @@
+"""Contract and behavior tests for the GCP Cloud Build CI migration."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class TestGcpCiConfig(unittest.TestCase):
+    def test_gitlab_ci_disables_shared_runner_pipelines(self):
+        text = (ROOT / ".gitlab-ci.yml").read_text(encoding="utf-8")
+        self.assertIn("workflow:", text)
+        self.assertIn("when: never", text)
+        self.assertNotIn("docker:27-dind", text)
+
+    def test_cloudbuild_branch_pipeline_is_free_tier_and_secretless(self):
+        text = (ROOT / "cloudbuild.yaml").read_text(encoding="utf-8")
+        self.assertIn("logging: CLOUD_LOGGING_ONLY", text)
+        self.assertNotIn("machineType:", text)
+        self.assertNotIn("availableSecrets:", text)
+        self.assertNotIn("secretEnv:", text)
+        self.assertIn("id: 'check-skip'", text)
+        self.assertIn("id: 'hygiene-and-tests'", text)
+        self.assertIn("id: 'build-native'", text)
+        self.assertIn("id: 'package-smoke'", text)
+        self.assertIn("ci-lint:bookworm", text)
+        self.assertIn("ci-native:bullseye", text)
+        # Hygiene and native build run concurrently after check-skip.
+        self.assertEqual(text.count("waitFor: ['check-skip']"), 2)
+
+    def test_cloudbuild_release_pipeline_publishes_packages_image_and_release(self):
+        text = (ROOT / "cloudbuild.release.yaml").read_text(encoding="utf-8")
+        self.assertIn("logging: CLOUD_LOGGING_ONLY", text)
+        self.assertNotIn("machineType:", text)
+        self.assertIn("availableSecrets:", text)
+        self.assertIn("BUILDKIT_INLINE_CACHE=1", text)
+        self.assertIn("--cache-from", text)
+        self.assertIn("DOCKER_BUILDKIT=1", text)
+        for step_id in (
+            "hygiene-and-tests",
+            "build-native",
+            "fetch-assets",
+            "package-smoke",
+            "upload-packages",
+            "publish-server-image",
+            "release-gitlab",
+        ):
+            self.assertIn(f"id: '{step_id}'", text)
+        # Wave 1 steps start immediately in parallel.
+        self.assertEqual(text.count("waitFor: ['-']"), 3)
+
+    def test_ci_builder_dockerfile_preserves_glibc_231_and_prebakes_sdk(self):
+        text = (ROOT / "scripts/docker/ci-builder.Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("FROM node:22-bookworm-slim AS ci-lint", text)
+        self.assertIn("FROM debian:bullseye-slim AS ci-native", text)
+        self.assertIn("REZE_SDK_ROOT=/opt/reze-sdk", text)
+        self.assertIn(".fetch-sdk.sha256", text)
+
+    def test_gcp_ci_setup_dry_run_emits_expected_triggers(self):
+        proc = subprocess.run(
+            [
+                str(ROOT / "scripts/gcp-ci-setup.sh"),
+                "--project", "reze-demo-123",
+                "--region", "us-central1",
+                "--connection", "gitlab-main",
+                "--repo", "reze",
+                "--dry-run",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        out = proc.stdout
+        self.assertIn("cloudbuild.googleapis.com", out)
+        self.assertIn("secretmanager.googleapis.com", out)
+        self.assertIn("reze-ci-main", out)
+        self.assertIn("reze-release-tag", out)
+        self.assertIn("reze-ci-images", out)
+        self.assertIn("--build-config=cloudbuild.yaml", out)
+        self.assertIn("--build-config=cloudbuild.release.yaml", out)
+        self.assertIn("--build-config=cloudbuild.ci-builder.yaml", out)
+
+    def test_release_notes_renderer_extracts_matching_changelog_section(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            changelog = Path(tmp) / "CHANGELOG.md"
+            out_file = Path(tmp) / "notes.md"
+            changelog.write_text(
+                "# Changelog\n\n"
+                "## [Unreleased]\n\n"
+                "## [2.0.8] - 2026-12-04\n\n"
+                "### Fixed\n\n"
+                "- Example fix entry.\n\n"
+                "## [2.0.7] - 2026-12-04\n\n"
+                "- Older entry.\n",
+                encoding="utf-8",
+            )
+            subprocess.run(
+                [
+                    str(ROOT / "scripts/ci/release-gitlab.sh"),
+                    "render-notes",
+                    "v2.0.8",
+                    str(out_file),
+                    str(changelog),
+                ],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            rendered = out_file.read_text(encoding="utf-8")
+            self.assertIn("Example fix entry.", rendered)
+            self.assertNotIn("Older entry.", rendered)
+            self.assertIn("registry.gitlab.com/loicck/reze/server:v2.0.8", rendered)
+            self.assertIn("reze-native-v2.0.8.tar.gz", rendered)
+
+    def test_branch_skip_logic_handles_docs_prod_and_release_tags(self):
+        script_src = ROOT / "scripts/ci/should-skip-branch-build.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "scripts/ci").mkdir(parents=True)
+            shutil.copy2(script_src, repo / "scripts/ci/should-skip-branch-build.sh")
+            env = {
+                **os.environ,
+                "REZE_CI_CHECK_GITLAB_TAGS": "0",
+                "GIT_AUTHOR_NAME": "ReZE Dev",
+                "GIT_AUTHOR_EMAIL": "reze-dev@localhost",
+                "GIT_COMMITTER_NAME": "ReZE Dev",
+                "GIT_COMMITTER_EMAIL": "reze-dev@localhost",
+            }
+            git = lambda *args: subprocess.run(
+                ["git", *args], cwd=repo, env=env, check=True, capture_output=True, text=True
+            )
+            run_skip = lambda: subprocess.run(
+                [str(repo / "scripts/ci/should-skip-branch-build.sh")],
+                cwd=repo,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            git("init", "-q")
+            (repo / "README.md").write_text("init\n", encoding="utf-8")
+            git("add", "README.md")
+            git("commit", "-q", "-m", "chore: init")
+
+            # 1. Docs-only commit -> skips native build, keeps lint/tests.
+            (repo / "docs").mkdir()
+            (repo / "docs/NOTE.md").write_text("docs change\n", encoding="utf-8")
+            git("add", "docs/NOTE.md")
+            git("commit", "-q", "-m", "docs: add note")
+            run_skip()
+            self.assertFalse((repo / ".ci-skip-all").exists())
+            self.assertTrue((repo / ".ci-skip-native").exists())
+
+            # 2. Production file commit -> runs full CI (neither marker set).
+            (repo / "native/src").mkdir(parents=True)
+            (repo / "native/src/demo.cpp").write_text("// code\n", encoding="utf-8")
+            git("add", "native/src/demo.cpp")
+            git("commit", "-q", "-m", "fix(native): touch cpp")
+            run_skip()
+            self.assertFalse((repo / ".ci-skip-all").exists())
+            self.assertFalse((repo / ".ci-skip-native").exists())
+
+            # 3. Annotated release tag on HEAD -> skips duplicate branch build completely.
+            git("tag", "-a", "v2.0.99", "-m", "Release v2.0.99")
+            run_skip()
+            self.assertTrue((repo / ".ci-skip-all").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

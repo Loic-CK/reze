@@ -1,0 +1,79 @@
+# GCP Cloud Build — Branch / MR verification pipeline (Always Free e2-standard-2).
+#
+# Optimizations:
+#   - Uses pre-baked CI images (ci-lint:bookworm, ci-native:bullseye) with zero apt-get
+#     and pre-fetched SDKs (/opt/reze-sdk).
+#   - Skips duplicate execution when COMMIT_SHA already carries a vX.Y.Z release tag
+#     (handled by cloudbuild.release.yaml on `git push origin main --follow-tags`).
+#   - Skips native C++ compilation & tarball smoke on docs/CI-only commits while still
+#     running gitops-check and Python/JS unit tests.
+#   - Parallel DAG: hygiene-and-tests runs concurrently with build-native.
+#   - Zero secrets required (safe for public repositories and external MRs).
+
+substitutions:
+  _REGISTRY_IMAGE: 'registry.gitlab.com/loicck/reze'
+  _GITLAB_PROJECT_ENCODED: 'LoicCK%2Freze'
+
+steps:
+  - id: 'check-skip'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    entrypoint: 'bash'
+    env:
+      - 'COMMIT_SHA=$COMMIT_SHA'
+      - 'GITLAB_PROJECT_ENCODED=${_GITLAB_PROJECT_ENCODED}'
+    args:
+      - 'scripts/ci/should-skip-branch-build.sh'
+
+  - id: 'hygiene-and-tests'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    waitFor: ['check-skip']
+    entrypoint: 'bash'
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        if [[ -f .ci-skip-all ]]; then
+          echo "[cloudbuild] Skipping hygiene-and-tests (covered by release tag pipeline)."
+          exit 0
+        fi
+        ./scripts/gitops-check.sh --skip-build
+        python3 -m unittest discover -s tests -p "test_*.py" -v
+
+  - id: 'build-native'
+    name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
+    waitFor: ['check-skip']
+    entrypoint: 'bash'
+    env:
+      - 'SHORT_SHA=$SHORT_SHA'
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        if [[ -f .ci-skip-all || -f .ci-skip-native ]]; then
+          echo "[cloudbuild] Skipping build-native."
+          exit 0
+        fi
+        ./scripts/ci/build-and-package.sh "$SHORT_SHA"
+
+  - id: 'package-smoke'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    waitFor: ['build-native']
+    entrypoint: 'bash'
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        if [[ -f .ci-skip-all || -f .ci-skip-native ]]; then
+          echo "[cloudbuild] Skipping package-smoke."
+          exit 0
+        fi
+        ./scripts/ci/package-smoke.sh
+
+timeout: '900s'
+
+options:
+  # Default machine type (omitted) uses e2-standard-2 (2,500 Always Free min/month).
+  logging: CLOUD_LOGGING_ONLY

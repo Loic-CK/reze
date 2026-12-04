@@ -24,29 +24,37 @@ RUN chmod 0644 /etc/ssl/certs/ca-certificates.crt \
         /opt/reze-seed/hlds/cstrike /tmp/reze-release \
     && chown -R reze:reze /data /opt/reze /opt/reze-seed
 
-COPY --chown=reze:reze start.sh VERSION /opt/reze/
-COPY --chown=reze:reze scripts/install_assets.py scripts/fastdl.py scripts/fastdl.sh /opt/reze/scripts/
-COPY --chown=reze:reze scripts/lib/ /opt/reze/scripts/lib/
+# Stable layer: install-stack + reze-assets rarely change between releases, so
+# placing them before VERSION and reze-native.tar.gz lets BuildKit reuse this
+# layer across releases via --cache-from.
+COPY --chown=reze:reze scripts/install_assets.py /opt/reze/scripts/
 COPY --chown=reze:reze scripts/install/ /opt/reze/scripts/install/
+COPY --chown=reze:reze build/docker/reze-assets.tar.gz /tmp/reze-assets/reze-assets.tar.gz
+
+RUN python3 /opt/reze/scripts/install_assets.py install-stack \
+        --hlds-dir /opt/reze-seed/hlds --cache-dir /opt/reze-seed/cache --no-amxx \
+    && python3 /opt/reze/scripts/install_assets.py install-assets \
+        --cstrike-dir /opt/reze-seed/hlds/cstrike --cache-dir /opt/reze-seed/cache \
+        --assets-archive /tmp/reze-assets/reze-assets.tar.gz \
+    && rm -rf /tmp/reze-assets /opt/reze-seed/cache
+
+# Volatile release layer: changes on every ReZE release (fast ~2s rebuild).
+COPY --chown=reze:reze start.sh VERSION /opt/reze/
+COPY --chown=reze:reze scripts/fastdl.py scripts/fastdl.sh /opt/reze/scripts/
+COPY --chown=reze:reze scripts/lib/ /opt/reze/scripts/lib/
 COPY --chown=reze:reze scripts/fastdl/ /opt/reze/scripts/fastdl/
 COPY --chown=reze:reze scripts/web/ /opt/reze/scripts/web/
 COPY --chown=reze:reze configs/plugins-metamod-native.ini configs/plugins-metamod-coexistence.ini \
      configs/users.ini.example configs/server.cfg.example /opt/reze/configs/
 COPY --chown=reze:reze scripts/docker/production-entrypoint.sh /usr/local/bin/reze-entrypoint
 COPY --chown=reze:reze build/docker/reze-native.tar.gz /tmp/reze-release/reze-native.tar.gz
-COPY --chown=reze:reze build/docker/reze-assets.tar.gz /tmp/reze-release/reze-assets.tar.gz
 
 RUN chmod 755 /usr/local/bin/reze-entrypoint /opt/reze/start.sh /opt/reze/scripts/fastdl.sh \
     && tar -xzf /tmp/reze-release/reze-native.tar.gz -C /opt/reze-seed/hlds/cstrike \
-    && python3 /opt/reze/scripts/install_assets.py install-stack \
-        --hlds-dir /opt/reze-seed/hlds --cache-dir /opt/reze-seed/cache --no-amxx \
-    && python3 /opt/reze/scripts/install_assets.py install-assets \
-        --cstrike-dir /opt/reze-seed/hlds/cstrike --cache-dir /opt/reze-seed/cache \
-        --assets-archive /tmp/reze-release/reze-assets.tar.gz \
     && python3 /opt/reze/scripts/install_assets.py configure-cstrike \
         --repo-root /opt/reze --hlds-dir /opt/reze-seed/hlds --no-amxx --public-ip 127.0.0.1 \
     && rm -f /opt/reze-seed/hlds/cstrike/server.cfg \
-    && rm -rf /tmp/reze-release /opt/reze-seed/cache
+    && rm -rf /tmp/reze-release
 
 ENV HOME=/data/home \
     TMPDIR=/data/tmp \

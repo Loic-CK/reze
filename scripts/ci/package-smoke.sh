@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Fresh-install smoke test of the staged release tarball:
+#   - verifies SHA256SUMS.txt
+#   - extracts into a temporary hlds/cstrike/ layout
+#   - asserts dev-only scripts/tests and scripts/types are excluded
+#   - asserts FastDL sidecar, modular /rpg web assets, and HUD sprites exist
+#   - boots fastdl.py on loopback and checks /healthz, /rpg, /rpg/assets/core.js
+#   - re-asserts max GLIBC_* <= 2.31 on reze_mm_i386.so
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT_DIR"
+
+BUNDLE="$(find build/release -maxdepth 1 -name 'reze-native-*.tar.gz' | head -1)"
+if [[ -z "$BUNDLE" ]]; then
+    echo "[ci-smoke] ERROR: no reze-native-*.tar.gz in build/release" >&2
+    exit 1
+fi
+echo "[ci-smoke] Smoke-testing bundle: $BUNDLE"
+
+(cd build/release && sha256sum -c SHA256SUMS.txt --ignore-missing)
+
+TMP="$(mktemp -d)"
+FASTDL_PID=""
+cleanup() {
+    if [[ -n "$FASTDL_PID" ]]; then
+        kill "$FASTDL_PID" 2>/dev/null || true
+        wait "$FASTDL_PID" 2>/dev/null || true
+    fi
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+mkdir -p "$TMP/hlds/cstrike"
+tar -xzf "$BUNDLE" -C "$TMP/hlds/cstrike"
+
+test ! -e "$TMP/hlds/cstrike/addons/reze/scripts/tests" || {
+    echo "[ci-smoke] ERROR: scripts/tests shipped in production bundle" >&2
+    exit 1
+}
+test ! -e "$TMP/hlds/cstrike/addons/reze/scripts/types" || {
+    echo "[ci-smoke] ERROR: scripts/types shipped in production bundle" >&2
+    exit 1
+}
+test -f "$TMP/hlds/cstrike/scripts/fastdl.py" || {
+    echo "[ci-smoke] ERROR: scripts/fastdl.py missing from bundle" >&2
+    exit 1
+}
+test -f "$TMP/hlds/cstrike/scripts/fastdl/fastdl_http.py" || {
+    echo "[ci-smoke] ERROR: scripts/fastdl/ helpers missing from bundle" >&2
+    exit 1
+}
+RPG_COUNT="$(find "$TMP/hlds/cstrike/scripts/web/rpg" -type f | wc -l | tr -d ' ')"
+test "$RPG_COUNT" -eq 14 || {
+    echo "[ci-smoke] ERROR: expected 14 modular /rpg assets, found $RPG_COUNT" >&2
+    exit 1
+}
+test -f "$TMP/hlds/cstrike/sprites/reze_boss_hp.spr" || {
+    echo "[ci-smoke] ERROR: sprites/reze_boss_hp.spr missing from bundle" >&2
+    exit 1
+}
+test -f "$TMP/hlds/cstrike/sprites/reze_dmg_digits.spr" || {
+    echo "[ci-smoke] ERROR: sprites/reze_dmg_digits.spr missing from bundle" >&2
+    exit 1
+}
+
+python3 "$TMP/hlds/cstrike/scripts/fastdl.py" --port 18080 --bind 127.0.0.1 >"$TMP/fastdl.log" 2>&1 &
+FASTDL_PID=$!
+
+ok=0
+for _ in $(seq 1 20); do
+    if curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1; then
+        ok=1
+        break
+    fi
+    sleep 0.5
+done
+if [[ "$ok" != "1" ]]; then
+    echo "[ci-smoke] ERROR: fastdl.py /healthz not ready on 127.0.0.1:18080" >&2
+    cat "$TMP/fastdl.log" >&2
+    exit 1
+fi
+
+echo -n "[ci-smoke] /healthz -> "
+curl -fsS http://127.0.0.1:18080/healthz
+echo
+CODE="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/rpg)"
+echo "[ci-smoke] /rpg -> HTTP $CODE"
+ASSET_CODE="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/rpg/assets/core.js)"
+echo "[ci-smoke] /rpg/assets/core.js -> HTTP $ASSET_CODE"
+
+test "$CODE" = "200" || {
+    echo "[ci-smoke] ERROR: /rpg did not return 200 (got $CODE)" >&2
+    exit 1
+}
+test "$ASSET_CODE" = "200" || {
+    echo "[ci-smoke] ERROR: /rpg asset did not return 200 (got $ASSET_CODE)" >&2
+    exit 1
+}
+
+./scripts/ci/check-glibc.sh build/native/reze_mm_i386.so 2.31
+echo "[ci-smoke] ALL SMOKE CHECKS PASSED."

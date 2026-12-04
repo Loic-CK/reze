@@ -1,0 +1,132 @@
+# GCP Cloud Build — Release pipeline for vX.Y.Z tags (Always Free e2-standard-2).
+#
+# Publishes:
+#   1. Generic Package Registry artifacts (reze-native-<tag>.tar.gz, .sha256,
+#      reze_mm_i386.so, SHA256SUMS.txt) on GitLab.
+#   2. Production container image (registry.gitlab.com/loicck/reze/server:<tag>
+#      and :latest) using BuildKit inline registry layer caching.
+#   3. GitLab Release entry populated from CHANGELOG.md with asset links.
+#
+# Prerequisite: Secret Manager secret `${_GITLAB_TOKEN_SECRET}` holding a GitLab
+# Project Access Token with scopes: api, read_registry, write_registry.
+
+substitutions:
+  _REGISTRY_IMAGE: 'registry.gitlab.com/loicck/reze'
+  _GITLAB_PROJECT_ENCODED: 'LoicCK%2Freze'
+  _GITLAB_REGISTRY_USER: 'oauth2'
+  _GITLAB_TOKEN_SECRET: 'gitlab-ci-token'
+
+availableSecrets:
+  secretManager:
+    - versionName: 'projects/$PROJECT_ID/secrets/${_GITLAB_TOKEN_SECRET}/versions/latest'
+      env: 'GITLAB_TOKEN'
+
+steps:
+  # Wave 1 (parallel): hygiene + unit tests, native i386 release build, and
+  # downloading reze-assets-1.0.0.tar.gz for the production server image.
+  - id: 'hygiene-and-tests'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    waitFor: ['-']
+    entrypoint: 'bash'
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        ./scripts/gitops-check.sh --skip-build
+        python3 -m unittest discover -s tests -p "test_*.py" -v
+
+  - id: 'build-native'
+    name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
+    waitFor: ['-']
+    entrypoint: 'bash'
+    env:
+      - 'TAG_NAME=$TAG_NAME'
+      - 'SHORT_SHA=$SHORT_SHA'
+    args:
+      - 'scripts/ci/build-and-package.sh'
+      - '$TAG_NAME'
+
+  - id: 'fetch-assets'
+    name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
+    waitFor: ['-']
+    entrypoint: 'bash'
+    env:
+      - 'GITLAB_PROJECT_ENCODED=${_GITLAB_PROJECT_ENCODED}'
+    secretEnv: ['GITLAB_TOKEN']
+    args:
+      - 'scripts/ci/release-gitlab.sh'
+      - 'fetch-assets'
+
+  # Wave 2: smoke-test the staged release tarball before publishing anything.
+  - id: 'package-smoke'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    waitFor: ['build-native']
+    entrypoint: 'bash'
+    args:
+      - 'scripts/ci/package-smoke.sh'
+
+  # Wave 3 (parallel): upload Generic Package artifacts and publish container image.
+  - id: 'upload-packages'
+    name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
+    waitFor: ['hygiene-and-tests', 'package-smoke']
+    entrypoint: 'bash'
+    env:
+      - 'TAG_NAME=$TAG_NAME'
+      - 'GITLAB_PROJECT_ENCODED=${_GITLAB_PROJECT_ENCODED}'
+    secretEnv: ['GITLAB_TOKEN']
+    args:
+      - 'scripts/ci/release-gitlab.sh'
+      - 'upload-packages'
+      - '$TAG_NAME'
+
+  - id: 'publish-server-image'
+    name: 'gcr.io/cloud-builders/docker'
+    waitFor: ['hygiene-and-tests', 'package-smoke', 'fetch-assets']
+    entrypoint: 'bash'
+    env:
+      - 'DOCKER_BUILDKIT=1'
+      - 'TAG_NAME=$TAG_NAME'
+      - 'REGISTRY_IMAGE=${_REGISTRY_IMAGE}'
+      - 'GITLAB_REGISTRY_USER=${_GITLAB_REGISTRY_USER}'
+    secretEnv: ['GITLAB_TOKEN']
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        mkdir -p build/docker
+        cp "build/release/reze-native-$${TAG_NAME}.tar.gz" build/docker/reze-native.tar.gz
+        printf '%s' "$$GITLAB_TOKEN" | docker login -u "$$GITLAB_REGISTRY_USER" --password-stdin registry.gitlab.com
+        docker build \
+          --platform linux/amd64 \
+          --build-arg "REZE_TAG=$${TAG_NAME}" \
+          --build-arg BUILDKIT_INLINE_CACHE=1 \
+          --cache-from "$${REGISTRY_IMAGE}/server:latest" \
+          -f scripts/docker/production.Dockerfile \
+          -t "$${REGISTRY_IMAGE}/server:$${TAG_NAME}" \
+          -t "$${REGISTRY_IMAGE}/server:latest" \
+          .
+        docker push "$${REGISTRY_IMAGE}/server:$${TAG_NAME}"
+        docker push "$${REGISTRY_IMAGE}/server:latest"
+
+  # Wave 4: create/update the GitLab Release once packages and image are live.
+  - id: 'release-gitlab'
+    name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
+    waitFor: ['upload-packages', 'publish-server-image']
+    entrypoint: 'bash'
+    env:
+      - 'TAG_NAME=$TAG_NAME'
+      - 'GITLAB_PROJECT_ENCODED=${_GITLAB_PROJECT_ENCODED}'
+      - 'GITLAB_REGISTRY_IMAGE=${_REGISTRY_IMAGE}'
+    secretEnv: ['GITLAB_TOKEN']
+    args:
+      - 'scripts/ci/release-gitlab.sh'
+      - 'create-release'
+      - '$TAG_NAME'
+
+timeout: '1800s'
+
+options:
+  # Default machine type (omitted) uses e2-standard-2 (2,500 Always Free min/month).
+  logging: CLOUD_LOGGING_ONLY

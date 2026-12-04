@@ -443,7 +443,8 @@ Notable modules:
 ├── VERSION                     # Single source of truth for SemVer X.Y.Z
 ├── AGENTS.md                   # Project & GitOps rules (SemVer, checks, mandatory push)
 ├── README.md                   # Server-owner-facing overview
-├── .gitlab-ci.yml              # GitLab CI pipeline (GitOps lint, native i386 build, Secret Detection, Releases)
+├── .gitlab-ci.yml              # Disables GitLab shared-runner pipelines (CI runs on GCP Cloud Build)
+├── cloudbuild*.yaml            # GCP Cloud Build pipelines (branch CI, vX.Y.Z release, CI builder images)
 ├── .githooks/                  # Shared pre-commit hook (core.hooksPath = .githooks)
 ├── .gitignore                  # hlds/, build/, sdk/, steamcmd/, *.so, *.amxx, …
 ├── native/
@@ -519,18 +520,18 @@ Rules:
   PATCH `X.Y.Z+1` for fixes/perf. For shippable changes, bump `VERSION`, redeploy with
   `--build-native --clean`, re-run the gate and tests, commit with the bump, tag `vX.Y.Z`, push.
   **Docs-only / CI-only / rule-only changes** (`README.md`, `docs/**`, `AGENTS.md`,
-  `.gitlab-ci.yml`) must **NOT** bump `VERSION`, rebuild the `.so`, or cut a release tag —
+  `.gitlab-ci.yml`, `cloudbuild*.yaml`) must **NOT** bump `VERSION`, rebuild the `.so`, or cut a release tag —
   matching [../AGENTS.md](../AGENTS.md) §2 and [GITOPS.md](GITOPS.md) §2.
 - Conventional Commits on `main`; types `feat fix perf refactor test docs chore build ci`.
 - Never stage `hlds/`, `build/`, `sdk/`, `*.so`, `*.amxx`, or unrelated untracked files.
 - Never `--no-verify` (`.githooks/pre-commit` must run; `core.hooksPath` is `.githooks`).
 - Never force-push `main`, never push temporary worker branches.
-- GitLab CI (`.gitlab-ci.yml`): `lint` (`gitops-hygiene`, runs `gitops-check.sh --skip-build`),
-  `build` (`build-native-i386`, packages `reze-native-<ref>.tar.gz` + `SHA256SUMS.txt`),
-  `secret-detection` (GitLab Secret Detection template), and `release` (`release-gitlab`,
-  automatic on `vX.Y.Z` tags, publishes under Deploy → Releases). The native build,
-  package smoke test, and server-image publication use the same production-input path
-  filter, so docs-only and CI-only commits do not consume the heavy pipeline jobs.
+- GCP Cloud Build CI (`cloudbuild.yaml`, `cloudbuild.release.yaml`, `cloudbuild.ci-builder.yaml`;
+  setup in [GCP_CI.md](GCP_CI.md)): runs on the Always Free `e2-standard-2` pool with pre-baked
+  `ci-lint:bookworm` / `ci-native:bullseye` images, skips duplicate branch builds on tagged
+  release pushes and skips native builds on docs/CI-only commits, builds cached production server
+  images (`server:<tag>` and `:latest`), and publishes Generic Packages and Releases back to
+  GitLab. GitLab shared runners are disabled in `.gitlab-ci.yml` (`when: never`).
 - Runtime reload guidance: after C++ changes the server must be restarted once (`./start.sh`)
   to load the new `reze_mm_i386.so`; JS/JSON-only changes hot-reload live via
   `reze_js_reload` / `reze_reload`, while restarting `./start.sh` loads the updated `VERSION`

@@ -230,7 +230,7 @@ class DockerTest(unittest.TestCase):
     def test_production_image_is_release_driven_and_first_run_bootstraps_steam(self):
         dockerfile = (ROOT / "scripts/docker/production.Dockerfile").read_text()
         entrypoint = (ROOT / "scripts/docker/production-entrypoint.sh").read_text()
-        ci = (ROOT / ".gitlab-ci.yml").read_text()
+        ci = (ROOT / "cloudbuild.release.yaml").read_text()
         self.assertIn("build/docker/reze-native.tar.gz", dockerfile)
         self.assertIn("build/docker/reze-assets.tar.gz", dockerfile)
         self.assertIn("install-stack", dockerfile)
@@ -244,7 +244,12 @@ class DockerTest(unittest.TestCase):
         )
         self.assertNotIn('if [[ ! -f "$CSTRIKE_DIR/server.cfg" ]]; then', entrypoint)
         self.assertIn('server:latest', ci)
-        self.assertIn("publish-server-image:", ci)
+        self.assertIn("publish-server-image", ci)
+        # Stable install-stack/install-assets layer must precede volatile reze-native.tar.gz
+        self.assertLess(
+            dockerfile.index("install-assets"),
+            dockerfile.index("build/docker/reze-native.tar.gz"),
+        )
         subprocess.run(["bash", "-n", str(ROOT / "scripts/docker/production-entrypoint.sh")],
                        check=True)
 

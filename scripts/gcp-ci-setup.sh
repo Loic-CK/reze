@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# One-time setup helper for ReZE CI on Google Cloud Build (Always Free tier).
+#
+# Configures:
+#   1. Required GCP APIs (cloudbuild.googleapis.com, secretmanager.googleapis.com)
+#   2. Secret Manager secret for the GitLab Project Access Token + IAM binding
+#   3. Initial build & push of pre-baked CI images (ci-lint:bookworm, ci-native:bullseye)
+#   4. Three 2nd-gen GitLab Cloud Build triggers:
+#        - reze-ci-main     (^main$ -> cloudbuild.yaml)
+#        - reze-release-tag (^v[0-9]+\.[0-9]+\.[0-9]+$ -> cloudbuild.release.yaml)
+#        - reze-ci-images   (^main$ on ci-builder/fetch-sdk changes -> cloudbuild.ci-builder.yaml)
+#
+# Prerequisite: Connect your GitLab.com repository once in Cloud Build (2nd gen):
+#   Cloud Console -> Cloud Build -> Repositories (2nd gen) -> Link GitLab host & repo.
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+PROJECT_ID="${GCP_PROJECT_ID:-}"
+REGION="${GCP_REGION:-us-central1}"
+CONNECTION="${GCP_GITLAB_CONNECTION:-gitlab}"
+REPO_NAME="${GCP_GITLAB_REPO:-reze}"
+SECRET_NAME="${GCP_GITLAB_SECRET:-gitlab-ci-token}"
+SERVICE_ACCOUNT="${GCP_BUILD_SERVICE_ACCOUNT:-}"
+GITLAB_TOKEN_FILE=""
+SKIP_IMAGE_BUILD=0
+SKIP_TRIGGERS=0
+DRY_RUN=0
+
+usage() {
+    cat <<'EOF'
+Usage: scripts/gcp-ci-setup.sh --project PROJECT_ID [OPTIONS]
+
+Bootstrap ReZE CI on Google Cloud Build (Always Free e2-standard-2 pool).
+
+Required:
+  --project ID              GCP project ID (or set GCP_PROJECT_ID)
+
+Options:
+  --region REGION           Cloud Build region (default: us-central1)
+  --connection NAME         2nd-gen GitLab connection name (default: gitlab)
+  --repo NAME               2nd-gen linked repository name (default: reze)
+  --secret-name NAME        Secret Manager secret name (default: gitlab-ci-token)
+  --gitlab-token-file PATH  Read GitLab Project Access Token from file (scopes: api, read_registry, write_registry)
+  --service-account EMAIL   Optional dedicated Cloud Build service account email
+  --skip-image-build        Skip building & pushing ci-lint/ci-native images now
+  --skip-triggers           Skip creating Cloud Build triggers
+  --dry-run                 Print gcloud commands without executing them
+  -h, --help                Show this help message
+EOF
+}
+
+fail() {
+    echo "[gcp-ci-setup] ERROR: $*" >&2
+    exit 2
+}
+
+run_cmd() {
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        printf '  '
+        printf '%q ' "$@"
+        printf '\n'
+    else
+        "$@"
+    fi
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --project)
+            [[ $# -ge 2 ]] || fail "--project requires a value"
+            PROJECT_ID="$2"
+            shift 2
+            ;;
+        --region)
+            [[ $# -ge 2 ]] || fail "--region requires a value"
+            REGION="$2"
+            shift 2
+            ;;
+        --connection)
+            [[ $# -ge 2 ]] || fail "--connection requires a value"
+            CONNECTION="$2"
+            shift 2
+            ;;
+        --repo)
+            [[ $# -ge 2 ]] || fail "--repo requires a value"
+            REPO_NAME="$2"
+            shift 2
+            ;;
+        --secret-name)
+            [[ $# -ge 2 ]] || fail "--secret-name requires a value"
+            SECRET_NAME="$2"
+            shift 2
+            ;;
+        --gitlab-token-file)
+            [[ $# -ge 2 ]] || fail "--gitlab-token-file requires a value"
+            GITLAB_TOKEN_FILE="$2"
+            shift 2
+            ;;
+        --service-account)
+            [[ $# -ge 2 ]] || fail "--service-account requires a value"
+            SERVICE_ACCOUNT="$2"
+            shift 2
+            ;;
+        --skip-image-build)
+            SKIP_IMAGE_BUILD=1
+            shift
+            ;;
+        --skip-triggers)
+            SKIP_TRIGGERS=1
+            shift
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            fail "Unknown option: $1"
+            ;;
+    esac
+done
+
+[[ -n "$PROJECT_ID" ]] || fail "--project PROJECT_ID is required"
+if [[ "$DRY_RUN" -eq 0 ]]; then
+    command -v gcloud >/dev/null 2>&1 || fail "gcloud CLI is required (https://cloud.google.com/sdk/docs/install)"
+fi
+if [[ -n "$GITLAB_TOKEN_FILE" && ! -r "$GITLAB_TOKEN_FILE" ]]; then
+    fail "Cannot read --gitlab-token-file: $GITLAB_TOKEN_FILE"
+fi
+
+REPO_RESOURCE="projects/${PROJECT_ID}/locations/${REGION}/connections/${CONNECTION}/repositories/${REPO_NAME}"
+
+echo "==> 1. Enabling Cloud Build and Secret Manager APIs on project ${PROJECT_ID}"
+run_cmd gcloud services enable \
+    cloudbuild.googleapis.com \
+    secretmanager.googleapis.com \
+    --project="$PROJECT_ID"
+
+if [[ -z "$SERVICE_ACCOUNT" ]]; then
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        PROJECT_NUMBER="<PROJECT_NUMBER>"
+    else
+        PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+    fi
+    # Newer GCP projects default Cloud Build triggers to the Compute Engine default SA;
+    # grant access to both the legacy Cloud Build SA and Compute Engine default SA
+    # unless a custom --service-account is explicitly supplied.
+    IAM_MEMBERS=(
+        "serviceAccount:${PROJECT_NUMBER}@cloudbuild.gserviceaccount.com"
+        "serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+    )
+    TRIGGER_SA_ARGS=()
+else
+    IAM_MEMBERS=("serviceAccount:${SERVICE_ACCOUNT}")
+    TRIGGER_SA_ARGS=("--service-account=projects/${PROJECT_ID}/serviceAccounts/${SERVICE_ACCOUNT}")
+fi
+
+echo "==> 2. Configuring Secret Manager secret '${SECRET_NAME}'"
+if [[ "$DRY_RUN" -eq 1 ]]; then
+    run_cmd gcloud secrets create "$SECRET_NAME" --replication-policy=automatic --project="$PROJECT_ID"
+    if [[ -n "$GITLAB_TOKEN_FILE" ]]; then
+        run_cmd gcloud secrets versions add "$SECRET_NAME" --data-file="$GITLAB_TOKEN_FILE" --project="$PROJECT_ID"
+    fi
+else
+    if ! gcloud secrets describe "$SECRET_NAME" --project="$PROJECT_ID" >/dev/null 2>&1; then
+        gcloud secrets create "$SECRET_NAME" --replication-policy=automatic --project="$PROJECT_ID"
+    fi
+    if [[ -n "$GITLAB_TOKEN_FILE" ]]; then
+        gcloud secrets versions add "$SECRET_NAME" --data-file="$GITLAB_TOKEN_FILE" --project="$PROJECT_ID"
+    else
+        echo "[gcp-ci-setup] Note: --gitlab-token-file not supplied; ensure '${SECRET_NAME}' has an enabled secret version."
+    fi
+fi
+
+for member in "${IAM_MEMBERS[@]}"; do
+    run_cmd gcloud secrets add-iam-policy-binding "$SECRET_NAME" \
+        --member="$member" \
+        --role="roles/secretmanager.secretAccessor" \
+        --project="$PROJECT_ID"
+done
+
+if [[ "$SKIP_IMAGE_BUILD" -eq 0 ]]; then
+    echo "==> 3. Building and pushing pre-baked CI images (ci-lint:bookworm, ci-native:bullseye)"
+    run_cmd gcloud builds submit \
+        --project="$PROJECT_ID" \
+        --region="$REGION" \
+        --config="cloudbuild.ci-builder.yaml" \
+        --substitutions="_GITLAB_TOKEN_SECRET=${SECRET_NAME}" \
+        .
+fi
+
+if [[ "$SKIP_TRIGGERS" -eq 0 ]]; then
+    echo "==> 4. Creating 2nd-gen GitLab Cloud Build triggers for ${REPO_RESOURCE}"
+    run_cmd gcloud builds triggers create gitlab \
+        --project="$PROJECT_ID" \
+        --region="$REGION" \
+        --name="reze-ci-main" \
+        --description="ReZE branch CI (hygiene, unit tests, i386 build, package smoke)" \
+        --repository="$REPO_RESOURCE" \
+        --branch-pattern="^main$" \
+        --build-config="cloudbuild.yaml" \
+        "${TRIGGER_SA_ARGS[@]}"
+
+    run_cmd gcloud builds triggers create gitlab \
+        --project="$PROJECT_ID" \
+        --region="$REGION" \
+        --name="reze-release-tag" \
+        --description="ReZE vX.Y.Z release (Generic Packages, server image, GitLab Release)" \
+        --repository="$REPO_RESOURCE" \
+        --tag-pattern="^v[0-9]+\.[0-9]+\.[0-9]+$" \
+        --build-config="cloudbuild.release.yaml" \
+        --substitutions="_GITLAB_TOKEN_SECRET=${SECRET_NAME}" \
+        "${TRIGGER_SA_ARGS[@]}"
+
+    run_cmd gcloud builds triggers create gitlab \
+        --project="$PROJECT_ID" \
+        --region="$REGION" \
+        --name="reze-ci-images" \
+        --description="Refresh pre-baked ci-lint & ci-native images when Dockerfile or fetch-sdk changes" \
+        --repository="$REPO_RESOURCE" \
+        --branch-pattern="^main$" \
+        --included-files="scripts/docker/ci-builder.Dockerfile,scripts/fetch-sdk.sh" \
+        --build-config="cloudbuild.ci-builder.yaml" \
+        --substitutions="_GITLAB_TOKEN_SECRET=${SECRET_NAME}" \
+        "${TRIGGER_SA_ARGS[@]}"
+fi
+
+echo "[gcp-ci-setup] Done."

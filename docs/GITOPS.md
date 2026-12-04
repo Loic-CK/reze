@@ -12,7 +12,7 @@ ReZE enforces a strict boundary between **Git-tracked source code** and the **un
 | --- | --- |
 | `VERSION` — Single source of truth for SemVer `X.Y.Z` | `hlds/` — Live HLDS/ReHLDS/AMXX binaries, maps, logs, vaults |
 | `AGENTS.md` — Mandatory project rules (GitOps, SemVer `X.Y.Z`, push policy) | `steamcmd/` — SteamCMD installation |
-| `.gitlab-ci.yml` — GitLab free-tier CI (hygiene lint, i386 build, Secret Detection) | `sdk/` — External SDK headers incl. `sdk/quickjs-ng/` (fetched by `scripts/fetch-sdk.sh`) |
+| `cloudbuild*.yaml`, `.gitlab-ci.yml` — GCP Cloud Build CI/CD (`cloudbuild.yaml`, `cloudbuild.release.yaml`, `cloudbuild.ci-builder.yaml`); GitLab shared runners disabled | `sdk/` — External SDK headers incl. `sdk/quickjs-ng/` (fetched by `scripts/fetch-sdk.sh`) |
 | `native/CMakeLists.txt`, `native/src/` — Native C++20 engine (`plugin.cpp`, `reapi_bridge.cpp`, `js_host.cpp`, `js_bindings.cpp`, `bsp_parser.cpp`, `boss_motor.cpp`, `laser_engine.cpp`, `engine_api.h`) | `build/` — Compiled artifacts (`build/native/reze_mm_i386.so`) |
 | `native/scripts/` — Hot-reloadable ES2023 game logic (`main.js`, `core/`, `modules/`, `addons/`, `tests/`, `types/reze.d.ts`) | `*.amxx`, `*.so`, `*.bsp`, `*.wad`, `*.mdl`, `*.log`, `*.vault` |
 | `configs/reze/` — Cascading JSON game configs (`core.json`, `classes.json`, `weapons.json`, `items.json`, `maps/`, `maps/prefixes/`) | |
@@ -31,7 +31,7 @@ ReZE enforces a strict boundary between **Git-tracked source code** and the **un
 ### SemVer `X.Y.Z`
 - Root `VERSION` holds the release version in strict `MAJOR.MINOR.PATCH` format, starting from baseline `0.0.1`.
 - `native/CMakeLists.txt` reads `VERSION`, validates `^[0-9]+\.[0-9]+\.[0-9]+$`, and defines `REZE_VERSION` for `reze::kNativeVersion` (`reze.server.version` and `meta list`).
-- **Agent-owned autonomous bumps**: On shippable runtime/code/config/script tasks (`native/`, `configs/`, `scripts/`, `start.sh`), the agent autonomously bumps `MAJOR` (`X+1.0.0`), `MINOR` (`X.Y+1.0`), or `PATCH` (`X.Y.Z+1`), updates `VERSION`, rebuilds `reze_mm_i386.so`, and creates the annotated tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`. Docs-only, CI-only, and rule-only commits (`README.md`, `docs/**`, `AGENTS.md`, `.gitlab-ci.yml`) do **not** bump `VERSION` or create release tags.
+- **Agent-owned autonomous bumps**: On shippable runtime/code/config/script tasks (`native/`, `configs/`, `scripts/`, `start.sh`), the agent autonomously bumps `MAJOR` (`X+1.0.0`), `MINOR` (`X.Y+1.0`), or `PATCH` (`X.Y.Z+1`), updates `VERSION`, rebuilds `reze_mm_i386.so`, and creates the annotated tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`. Docs-only, CI-only, and rule-only commits (`README.md`, `docs/**`, `AGENTS.md`, `.gitlab-ci.yml`, `cloudbuild*.yaml`) do **not** bump `VERSION` or create release tags.
 
 ### Branch Strategy & Remote Push
 - **Remote `origin`**: `git@gitlab.com:LoicCK/reze.git`.
@@ -123,12 +123,11 @@ FASTDL=0 ./tests/run_server_test.sh tests/reze_native_phase_a.scenario
 
 Verify zero `[REZE_NATIVE_TEST] FAIL` markers and zero uncaught `[ReZE-JS ERROR]` exceptions.
 
-### Step 5: GitLab CI & Releases (`.gitlab-ci.yml`)
-`.gitlab-ci.yml` runs on GitLab free tier (`interruptible: true`, `workflow` dedup):
-1. `lint` (`gitops-hygiene`): runs `./scripts/gitops-check.sh --skip-build`.
-2. `build` (`build-native-i386`): fetches SDKs (cached by `scripts/fetch-sdk.sh`), builds `build/native/reze_mm_i386.so`, and packages `reze-native-<ref>.tar.gz` + `SHA256SUMS.txt`; on `vX.Y.Z` tags it also uploads them to the project's Generic Package Registry. Heavy build, smoke-test, and image-publication jobs run for tags or production input changes (`VERSION`, `native/`, runtime `configs/`, `start.sh`, and production build/install/Docker/Web/FastDL scripts). Docs-only and CI-only commits skip the native build, package smoke test, and image publication cleanly.
-3. `secret-detection` (`secret_detection`): includes GitLab's `Security/Secret-Detection.gitlab-ci.yml` template.
-4. `release` (`release-gitlab`): runs automatically on `vX.Y.Z` tags via `registry.gitlab.com/gitlab-org/cli:latest` and publishes the release + asset download links under GitLab's **Deploy → Releases** tab.
+### Step 5: GCP Cloud Build CI & GitLab Releases (`cloudbuild*.yaml`)
+CI runs on **Google Cloud Build** (Always Free `e2-standard-2` pool, 2,500 build-minutes/month; GitLab shared runners are disabled in `.gitlab-ci.yml` via `workflow: rules: - when: never`). See [GCP_CI.md](GCP_CI.md) for setup:
+1. **Branch / MR CI (`cloudbuild.yaml`)**: uses pre-baked `ci-lint:bookworm` and `ci-native:bullseye` images (with pre-fetched `/opt/reze-sdk`) to run `gitops-check.sh --skip-build` + `unittest` in parallel with `scripts/ci/build-and-package.sh` + `scripts/ci/package-smoke.sh`. Automatically skips duplicate branch runs when `HEAD` already carries a `vX.Y.Z` tag and skips native builds on docs/CI-only commits.
+2. **Release CI (`cloudbuild.release.yaml`, on `vX.Y.Z` tags)**: runs hygiene, i386 glibc-2.31 build, asset download (`reze-assets-1.0.0.tar.gz`), and tarball smoke test; uploads release artifacts to GitLab's Generic Package Registry; builds and pushes `registry.gitlab.com/loicck/reze/server:<tag>` and `:latest` using BuildKit inline layer caching; and creates/updates the GitLab Release under **Deploy → Releases**.
+3. **CI builder image refresh (`cloudbuild.ci-builder.yaml`)**: rebuilds `ci-lint:bookworm` and `ci-native:bullseye` only when `scripts/docker/ci-builder.Dockerfile` or `scripts/fetch-sdk.sh` changes.
 
 ---
 

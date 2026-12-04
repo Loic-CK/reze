@@ -163,7 +163,7 @@ fi
 # ------------------------------------------------------------------------------
 shopt -s nullglob
 SHELL_SCRIPTS=()
-for s in "$ROOT_DIR"/scripts/*.sh "$ROOT_DIR"/scripts/install/*.sh "$ROOT_DIR"/scripts/docker/*.sh "$ROOT_DIR"/.githooks/* "$ROOT_DIR"/start.sh "$ROOT_DIR"/update.sh "$ROOT_DIR"/tests/*.sh; do
+for s in "$ROOT_DIR"/scripts/*.sh "$ROOT_DIR"/scripts/ci/*.sh "$ROOT_DIR"/scripts/install/*.sh "$ROOT_DIR"/scripts/docker/*.sh "$ROOT_DIR"/.githooks/* "$ROOT_DIR"/start.sh "$ROOT_DIR"/update.sh "$ROOT_DIR"/tests/*.sh; do
     [[ -f "$s" ]] && SHELL_SCRIPTS+=("$s")
 done
 

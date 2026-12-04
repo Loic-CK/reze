@@ -5,7 +5,7 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
 ## 1. Source of Truth vs. Runtime Boundary
 
 - **NEVER edit files inside `hlds/`, `build/`, `sdk/`, or `steamcmd/` directly.** Those directories are gitignored runtime/artifact/vendor state.
-- **ONLY edit Git-tracked sources:** `native/`, `configs/`, `scripts/`, `tests/`, `docs/`, `VERSION`, `AGENTS.md`, `README.md`, `start.sh`, `update.sh`, `.gitlab-ci.yml`, `.githooks/`.
+- **ONLY edit Git-tracked sources:** `native/`, `configs/`, `scripts/`, `tests/`, `docs/`, `VERSION`, `AGENTS.md`, `README.md`, `start.sh`, `update.sh`, `.gitlab-ci.yml`, `cloudbuild*.yaml`, `.githooks/`.
 - Reconcile `hlds/` exclusively via `./scripts/deploy.sh`:
   - After C++ edits (`native/CMakeLists.txt`, `native/src/*`) or `VERSION` bumps: `./scripts/deploy.sh --build-native --clean`
   - After JS or JSON config edits only (if `VERSION` did not bump): `./scripts/deploy.sh --clean`
@@ -19,7 +19,7 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
     - **MAJOR (`X+1.0.0` — Version / Breaking Release)**: Breaking changes to the `reze` JS SDK (`native/scripts/types/reze.d.ts`), config schemas (`configs/reze/*.json`), or native ABI, or an explicit `1.0.0` stability milestone.
     - **MINOR (`X.Y+1.0` — Release / Feature)**: Backward-compatible new features, addons, gameplay systems, editor/boss/zone capabilities, or engine primitives (`feat(...)`).
     - **PATCH (`X.Y.Z+1` — Patch)**: Bug fixes, balance/tuning adjustments, performance improvements, or internal refactors (`fix(...)`, `perf(...)`, `refactor(...)`).
-  - **Docs-only / CI-only / rule-only changes (`README.md`, `docs/**`, `AGENTS.md`, `.gitlab-ci.yml`)**: Do **NOT** bump `VERSION`, do **NOT** rebuild `reze_mm_i386.so`, and do **NOT** cut a new `vX.Y.Z` release tag — keep GitLab Releases clean and skip heavy CI C++ builds.
+  - **Docs-only / CI-only / rule-only changes (`README.md`, `docs/**`, `AGENTS.md`, `.gitlab-ci.yml`, `cloudbuild*.yaml`)**: Do **NOT** bump `VERSION`, do **NOT** rebuild `reze_mm_i386.so`, and do **NOT** cut a new `vX.Y.Z` release tag — keep GitLab Releases clean and skip heavy CI C++ builds.
 - **Mandatory Release Steps Whenever `VERSION` Bumps**:
   1. Update [`VERSION`](VERSION) to the new `X.Y.Z`.
   2. Rebuild & deploy with `./scripts/deploy.sh --build-native --clean` so `reze_mm_i386.so` embeds the new `REZE_VERSION`.

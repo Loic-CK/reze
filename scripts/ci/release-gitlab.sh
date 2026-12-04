@@ -1,0 +1,242 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# GitLab Package Registry + Releases integration for GCP Cloud Build.
+#
+# Subcommands:
+#   fetch-assets      Download and verify reze-assets-1.0.0.tar.gz into build/docker/
+#   upload-packages   Upload build/release/* artifacts for TAG_NAME to Generic Packages
+#   render-notes      Generate release_description.md from CHANGELOG.md for TAG_NAME
+#   create-release    Create or update the GitLab Release for TAG_NAME via API v4
+#
+# Environment:
+#   GITLAB_API_URL          Default: https://gitlab.com/api/v4
+#   GITLAB_PROJECT_ENCODED  Default: LoicCK%2Freze
+#   GITLAB_REGISTRY_IMAGE   Default: registry.gitlab.com/loicck/reze
+#   GITLAB_TOKEN            GitLab Project Access Token (scopes: api, read_registry, write_registry)
+#   TAG_NAME                Release tag (e.g. v2.0.9)
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT_DIR"
+
+GITLAB_API_URL="${GITLAB_API_URL:-https://gitlab.com/api/v4}"
+GITLAB_PROJECT_ENCODED="${GITLAB_PROJECT_ENCODED:-LoicCK%2Freze}"
+GITLAB_REGISTRY_IMAGE="${GITLAB_REGISTRY_IMAGE:-registry.gitlab.com/loicck/reze}"
+ASSETS_VERSION="${REZE_ASSETS_VERSION:-1.0.0}"
+
+require_token() {
+    if [[ -z "${GITLAB_TOKEN:-}" ]]; then
+        echo "[release-gitlab] ERROR: GITLAB_TOKEN is required for this command" >&2
+        exit 1
+    fi
+}
+
+require_tag() {
+    local tag="${1:-${TAG_NAME:-}}"
+    if [[ -z "$tag" || ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "[release-gitlab] ERROR: Valid SemVer tag vX.Y.Z required (got '${tag}')" >&2
+        exit 1
+    fi
+    printf '%s\n' "$tag"
+}
+
+cmd_fetch_assets() {
+    mkdir -p build/docker
+    local asset_base="${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/packages/generic/reze-assets/${ASSETS_VERSION}"
+    local curl_auth=()
+    if [[ -n "${GITLAB_TOKEN:-}" ]]; then
+        curl_auth=(-H "PRIVATE-TOKEN: ${GITLAB_TOKEN}")
+    fi
+
+    echo "[release-gitlab] Downloading reze-assets-${ASSETS_VERSION}.tar.gz ..."
+    curl --fail --silent --show-error "${curl_auth[@]}" \
+        "${asset_base}/reze-assets-${ASSETS_VERSION}.tar.gz" \
+        -o build/docker/reze-assets.tar.gz
+    curl --fail --silent --show-error "${curl_auth[@]}" \
+        "${asset_base}/reze-assets-${ASSETS_VERSION}.tar.gz.sha256" \
+        -o build/docker/reze-assets.tar.gz.sha256
+
+    awk '{print $1 "  build/docker/reze-assets.tar.gz"}' \
+        build/docker/reze-assets.tar.gz.sha256 > build/docker/reze-assets.sha256
+    sha256sum -c build/docker/reze-assets.sha256
+}
+
+cmd_upload_packages() {
+    require_token
+    local tag
+    tag="$(require_tag "${1:-}")"
+    local bundle="reze-native-${tag}.tar.gz"
+    local pkg_url="${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/packages/generic/reze-native/${tag}"
+
+    for artifact in "${bundle}" "${bundle}.sha256" "reze_mm_i386.so" "SHA256SUMS.txt"; do
+        if [[ ! -f "build/release/${artifact}" ]]; then
+            echo "[release-gitlab] ERROR: missing build/release/${artifact}" >&2
+            exit 1
+        fi
+        echo "[release-gitlab] Uploading ${artifact} -> ${pkg_url}/${artifact}"
+        curl --fail --silent --show-error \
+            --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+            --upload-file "build/release/${artifact}" \
+            "${pkg_url}/${artifact}"
+    done
+}
+
+cmd_render_notes() {
+    local tag
+    tag="$(require_tag "${1:-}")"
+    local out_file="${2:-build/release/release_description.md}"
+    local changelog="${3:-CHANGELOG.md}"
+    mkdir -p "$(dirname "$out_file")"
+
+    local notes_tmp
+    notes_tmp="$(mktemp)"
+    trap 'rm -f "$notes_tmp"' RETURN
+
+    if [[ -f "$changelog" ]]; then
+        # Match both "## [v1.0.0]" and "## [1.0.0]" header styles.
+        awk -v h1="## [${tag}]" -v h2="## [${tag#v}]" '
+            !found && (index($0, h1) == 1 || index($0, h2) == 1) { found = 1 }
+            found && /^## \[/ && index($0, h1) != 1 && index($0, h2) != 1 { exit }
+            found { print }
+        ' "$changelog" > "$notes_tmp"
+    else
+        : > "$notes_tmp"
+    fi
+
+    if [[ ! -s "$notes_tmp" ]]; then
+        echo "_No CHANGELOG.md entry for ${tag} yet — see CHANGELOG.md._" > "$notes_tmp"
+    fi
+
+    {
+        cat "$notes_tmp"
+        echo ""
+        echo "### Container"
+        echo ""
+        echo 'Pull-and-run image: `'"${GITLAB_REGISTRY_IMAGE}"'/server:'"${tag}"'` (or `:latest`).'
+        echo 'The image bundles ReZE, ReHLDS, ReGameDLL, Metamod-R, maps and models in native standalone mode.'
+        echo 'HLDS AppID 90 downloads from Steam anonymously on first start because Valve game files are not redistributed.'
+        echo ""
+        echo "### Quick Install"
+        echo ""
+        echo '1. Extract `reze-native-'"${tag}"'.tar.gz` into `hlds/cstrike/`.'
+        echo '2. Ensure `linux addons/reze/dlls/reze_mm_i386.so` is listed in `hlds/cstrike/addons/metamod/plugins.ini`.'
+        echo '3. Optional, for the `/rpg` Skill Tree web UI: start the FastDL sidecar with `./scripts/fastdl.sh start` (or `python3 scripts/fastdl.py`).'
+        echo '4. Verify checksums with `sha256sum -c SHA256SUMS.txt --ignore-missing` (a standalone `reze-native-'"${tag}"'.tar.gz.sha256` file is also published).'
+    } > "$out_file"
+
+    echo "[release-gitlab] Rendered ${out_file} ($(wc -l < "$out_file" | tr -d ' ') lines)"
+}
+
+cmd_create_release() {
+    require_token
+    local tag
+    tag="$(require_tag "${1:-}")"
+    local desc_file="build/release/release_description.md"
+    cmd_render_notes "$tag" "$desc_file"
+
+    local payload_file
+    payload_file="$(mktemp)"
+    local resp_file
+    resp_file="$(mktemp)"
+    trap 'rm -f "$payload_file" "$resp_file"' RETURN
+
+    local pkg_url="${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/packages/generic/reze-native/${tag}"
+
+    python3 - "$tag" "$desc_file" "$pkg_url" "$payload_file" <<'PY'
+import json, pathlib, sys
+
+tag, desc_path, pkg_url, out_path = sys.argv[1:5]
+description = pathlib.Path(desc_path).read_text(encoding="utf-8")
+payload = {
+    "name": f"ReZE Native {tag}",
+    "tag_name": tag,
+    "description": description,
+    "assets": {
+        "links": [
+            {
+                "name": f"reze-native-{tag}.tar.gz (Full Bundle: .so + JS + Configs + FastDL/RPG Web UI)",
+                "url": f"{pkg_url}/reze-native-{tag}.tar.gz",
+                "link_type": "package",
+            },
+            {
+                "name": f"reze-native-{tag}.tar.gz.sha256 (single-file checksum)",
+                "url": f"{pkg_url}/reze-native-{tag}.tar.gz.sha256",
+                "link_type": "other",
+            },
+            {
+                "name": "reze_mm_i386.so (32-bit Metamod-R Binary)",
+                "url": f"{pkg_url}/reze_mm_i386.so",
+                "link_type": "other",
+            },
+            {
+                "name": "SHA256SUMS.txt",
+                "url": f"{pkg_url}/SHA256SUMS.txt",
+                "link_type": "other",
+            },
+        ]
+    },
+}
+pathlib.Path(out_path).write_text(json.dumps(payload), encoding="utf-8")
+PY
+
+    local releases_url="${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/releases"
+    local http_code
+    http_code="$(curl -sS -o "$resp_file" -w '%{http_code}' \
+        -X POST \
+        -H "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+        -H "Content-Type: application/json" \
+        --data-binary "@${payload_file}" \
+        "$releases_url")"
+
+    if [[ "$http_code" == "201" || "$http_code" == "200" ]]; then
+        echo "[release-gitlab] Created GitLab Release ${tag} (HTTP ${http_code})"
+        return 0
+    fi
+
+    if [[ "$http_code" == "409" ]]; then
+        echo "[release-gitlab] Release ${tag} already exists; updating description..."
+        local update_file
+        update_file="$(mktemp)"
+        python3 - "$tag" "$desc_file" "$update_file" <<'PY'
+import json, pathlib, sys
+tag, desc_path, out_path = sys.argv[1:4]
+payload = {
+    "name": f"ReZE Native {tag}",
+    "description": pathlib.Path(desc_path).read_text(encoding="utf-8"),
+}
+pathlib.Path(out_path).write_text(json.dumps(payload), encoding="utf-8")
+PY
+        local put_code
+        put_code="$(curl -sS -o "$resp_file" -w '%{http_code}' \
+            -X PUT \
+            -H "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+            -H "Content-Type: application/json" \
+            --data-binary "@${update_file}" \
+            "${releases_url}/${tag}")"
+        rm -f "$update_file"
+        if [[ "$put_code" == "200" ]]; then
+            echo "[release-gitlab] Updated GitLab Release ${tag} (HTTP ${put_code})"
+            return 0
+        fi
+        echo "[release-gitlab] ERROR: PUT release failed (HTTP ${put_code}):" >&2
+        cat "$resp_file" >&2
+        exit 1
+    fi
+
+    echo "[release-gitlab] ERROR: POST release failed (HTTP ${http_code}):" >&2
+    cat "$resp_file" >&2
+    exit 1
+}
+
+CMD="${1:-}"
+shift || true
+
+case "$CMD" in
+    fetch-assets)    cmd_fetch_assets "$@" ;;
+    upload-packages) cmd_upload_packages "$@" ;;
+    render-notes)    cmd_render_notes "$@" ;;
+    create-release)  cmd_create_release "$@" ;;
+    *)
+        echo "Usage: $0 {fetch-assets|upload-packages|render-notes|create-release} [args...]" >&2
+        exit 2
+        ;;
+esac

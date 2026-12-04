@@ -1,0 +1,59 @@
+# GCP Cloud Build — Pre-baked CI builder images refresh (Always Free e2-standard-2).
+#
+# Triggered only when scripts/docker/ci-builder.Dockerfile or scripts/fetch-sdk.sh
+# changes (or run manually via `gcloud builds submit --config cloudbuild.ci-builder.yaml`).
+# Publishes:
+#   - registry.gitlab.com/loicck/reze/ci-lint:bookworm
+#   - registry.gitlab.com/loicck/reze/ci-native:bullseye
+
+substitutions:
+  _REGISTRY_IMAGE: 'registry.gitlab.com/loicck/reze'
+  _GITLAB_REGISTRY_USER: 'oauth2'
+  _GITLAB_TOKEN_SECRET: 'gitlab-ci-token'
+
+availableSecrets:
+  secretManager:
+    - versionName: 'projects/$PROJECT_ID/secrets/${_GITLAB_TOKEN_SECRET}/versions/latest'
+      env: 'GITLAB_TOKEN'
+
+steps:
+  - id: 'build-and-push-ci-images'
+    name: 'gcr.io/cloud-builders/docker'
+    entrypoint: 'bash'
+    env:
+      - 'DOCKER_BUILDKIT=1'
+      - 'REGISTRY_IMAGE=${_REGISTRY_IMAGE}'
+      - 'GITLAB_REGISTRY_USER=${_GITLAB_REGISTRY_USER}'
+    secretEnv: ['GITLAB_TOKEN']
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        printf '%s' "$$GITLAB_TOKEN" | docker login -u "$$GITLAB_REGISTRY_USER" --password-stdin registry.gitlab.com
+
+        docker build \
+          --platform linux/amd64 \
+          --target ci-lint \
+          --build-arg BUILDKIT_INLINE_CACHE=1 \
+          --cache-from "$${REGISTRY_IMAGE}/ci-lint:bookworm" \
+          -f scripts/docker/ci-builder.Dockerfile \
+          -t "$${REGISTRY_IMAGE}/ci-lint:bookworm" \
+          .
+        docker push "$${REGISTRY_IMAGE}/ci-lint:bookworm"
+
+        docker build \
+          --platform linux/amd64 \
+          --target ci-native \
+          --build-arg BUILDKIT_INLINE_CACHE=1 \
+          --cache-from "$${REGISTRY_IMAGE}/ci-native:bullseye" \
+          -f scripts/docker/ci-builder.Dockerfile \
+          -t "$${REGISTRY_IMAGE}/ci-native:bullseye" \
+          .
+        docker push "$${REGISTRY_IMAGE}/ci-native:bullseye"
+
+timeout: '1200s'
+
+options:
+  # Default machine type (omitted) uses e2-standard-2 (2,500 Always Free min/month).
+  logging: CLOUD_LOGGING_ONLY

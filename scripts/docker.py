@@ -27,6 +27,7 @@ DEFAULT_SCENARIOS = (
 )
 SOURCE_DIRS = {"native", "configs", "scripts", "tests", "docs", ".githooks"}
 SOURCE_FILES = {"VERSION", "AGENTS.md", "README.md", "start.sh", "update.sh", ".gitlab-ci.yml",
+                "cloudbuild.yaml", "cloudbuild.release.yaml", "cloudbuild.ci-builder.yaml",
                 ".gitignore", "LICENSE", "CHANGELOG.md"}
 
 

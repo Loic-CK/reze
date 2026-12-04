@@ -12,6 +12,31 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [2.0.9] - 2026-12-04
+
+### Changed
+
+- Migrated CI/CD execution from GitLab shared runners to Google Cloud Build
+  (Always Free `e2-standard-2` pool) via `cloudbuild.yaml`,
+  `cloudbuild.release.yaml`, `cloudbuild.ci-builder.yaml`, and modular helpers
+  under `scripts/ci/`, while disabling GitLab shared-runner pipelines in
+  `.gitlab-ci.yml` (`workflow: rules: - when: never`) so GitLab compute minutes
+  are no longer consumed.
+- Added pre-baked CI toolchain images (`scripts/docker/ci-builder.Dockerfile`:
+  `ci-lint:bookworm` and glibc-2.31 `ci-native:bullseye` with pre-fetched
+  `/opt/reze-sdk`) and a one-time GCP bootstrap script (`scripts/gcp-ci-setup.sh`,
+  documented in `docs/GCP_CI.md`).
+
+### Performance
+
+- Reordered `scripts/docker/production.Dockerfile` layers so `install-stack`
+  and `install-assets` precede `VERSION` and `reze-native.tar.gz`, enabling
+  BuildKit inline registry layer caching (`--cache-from ...:latest`) across
+  releases.
+- Eliminated duplicate branch+tag builds on `git push origin main --follow-tags`,
+  skipped native C++ builds on docs/CI-only branch commits, and parallelized
+  hygiene, native build, and asset fetch steps in Cloud Build.
+
 ## [2.0.8] - 2026-12-04
 
 ### Fixed
