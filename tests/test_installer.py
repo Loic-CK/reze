@@ -518,6 +518,20 @@ needs_system_deps
             )
             self.assertIn("CustomCSDMSpawnPoint = view_spawn", text)
 
+    def test_fresh_yapb_cfg_uses_fifteen_player_baseline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = os.path.join(tmp, "yapb.cfg")
+            with open(cfg, "w", encoding="utf-8") as fh:
+                fh.write(
+                    'yb_quota "0"\n'
+                    'yb_join_after_player "1"\n'
+                )
+            ia.patch_yapb_cfg(cfg)
+            with open(cfg, encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertIn('yb_quota "15"', text)
+            self.assertIn('yb_join_after_player "0"', text)
+
     def test_existing_plugins_are_preserved_and_yapb_entry_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "cstrike/addons/metamod/plugins.ini")

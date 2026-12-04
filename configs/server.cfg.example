@@ -34,9 +34,9 @@ reze_native_standalone "1"
 reze_enable_selftests "0"
 
 // --- Bots ----------------------------------------------------------------------
-// ReZE Native supplies bots; no external Metamod bot plugin is required.
 // YaPB is installer-managed by default; use --no-yapb to opt out. Existing configs survive.
-// Choose one population manager rather than setting competing automatic quotas.
+// ReZE keeps base population at 15: real players + YaPB bots = 15.
+// Configure this target in addons/reze/configs/bots.json (`target_total`).
 
 // --- Admins --------------------------------------------------------------------
 // Zero-AMXX admins are configured in addons/reze/configs/users.ini —

@@ -9,12 +9,12 @@ import subprocess
 
 
 def patch_yapb_cfg(cfg_path: str) -> None:
-    """Set a deterministic active population for a fresh YaPB configuration."""
+    """Set a fresh YaPB baseline quota; ReZE adjusts bots to keep 15 players total."""
     if not os.path.isfile(cfg_path):
         return
     with open(cfg_path, "r", encoding="utf-8", errors="replace") as fh:
         text = fh.read()
-    text = re.sub(r'(?m)^yb_quota\s+"[^"]*"', 'yb_quota "9"', text)
+    text = re.sub(r'(?m)^yb_quota\s+"[^"]*"', 'yb_quota "15"', text)
     text = re.sub(r'(?m)^yb_join_after_player\s+"[^"]*"', 'yb_join_after_player "0"', text)
     with open(cfg_path, "w", encoding="utf-8") as fh:
         fh.write(text)

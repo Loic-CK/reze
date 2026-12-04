@@ -12,6 +12,13 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-04
+
+### Fixed
+
+- Fresh YaPB installs now start from a 15-player base quota; ReZE continuously
+  adjusts the bot count so real players plus YaPB bots remain 15.
+
 ## [2.0.1] - 2026-12-04
 
 ### Fixed
