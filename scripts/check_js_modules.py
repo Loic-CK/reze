@@ -91,6 +91,7 @@ def strip_comments(src):
 
 
 def line_of(src, pos):
+    """Return the one-based line number containing the source offset ``pos``."""
     return src.count("\n", 0, pos) + 1
 
 
@@ -211,6 +212,7 @@ class Module:
 
 
 def split_top_level_commas(text):
+    """Split comma-separated declarations without splitting nested delimiters."""
     parts, depth, cur = [], 0, []
     for ch in text:
         if ch in "([{":
@@ -328,6 +330,7 @@ class Graph:
 
 
 def main(argv):
+    """Validate the ES-module graph under ``argv[1]`` and return a CLI status code."""
     root = argv[1] if len(argv) > 1 else os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "native", "scripts")
     if not os.path.isdir(root):

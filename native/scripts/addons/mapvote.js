@@ -106,6 +106,11 @@ function formatDuration(totalSec) {
 // Map Pool Discovery
 // ============================================================================
 
+/**
+ * Discover and deduplicate valid BSP names from config, `mapcycle.txt`, and
+ * AMXX `maps.ini`, in source order. Falls back to the current map when none
+ * validate. The result preserves original token casing.
+ */
 export function getAvailableMaps() {
   const sources = [];
   const cfgMaps = cfg.get("mapvote.maps", []);
@@ -151,10 +156,17 @@ export function getAvailableMaps() {
 // Exported API
 // ============================================================================
 
+/**
+ * Return the persisted winner of the most recent map vote, or an empty string.
+ */
 export function getNextMap() {
   return String(reze.state.get("mapvote.nextMap") || "");
 }
 
+/**
+ * Snapshot RTV vote progress, required client count, and anti-rush delay.
+ * Needed votes scale from currently connected non-bot clients.
+ */
 export function getRtvStatus() {
   let humanCount = 0;
   for (const p of reze.players.all()) {
@@ -166,6 +178,11 @@ export function getRtvStatus() {
   return { active: voteActive, votes: rtvVotes.size, needed, delayRemainingSec };
 }
 
+/**
+ * Cast one connected non-bot client's RTV vote, respecting enablement, active
+ * votes, and the post-map delay. Reaching the threshold starts a map vote.
+ * @returns Whether this call added a new RTV vote.
+ */
 export function castRtv(playerId) {
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot || p.hltv) return false;
@@ -226,6 +243,11 @@ function doNominate(playerId, mapName) {
   return true;
 }
 
+/**
+ * Nominate one exact or uniquely matching pool map. Ambiguous queries open a
+ * picker; an empty query opens the full nomination menu and returns `false`.
+ * @returns `true` when a nomination or picker action was accepted.
+ */
 export function nominateMap(playerId, query) {
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot || p.hltv) return false;
@@ -316,6 +338,10 @@ function openMapPickerMenu(playerId, maps, title, page, onPick) {
   return true;
 }
 
+/**
+ * Open a paginated nomination picker excluding the current map.
+ * Returns whether the menu was shown.
+ */
 export function openNominateMenu(playerId, page = 0) {
   const current = currentMapLower();
   const maps = getAvailableMaps().filter((m) => m.toLowerCase() !== current);
@@ -348,6 +374,10 @@ function openVoteMenu(playerId) {
   );
 }
 
+/**
+ * Open the RTV, nomination, map-info, and main-menu hub for a connected non-bot.
+ * Returns whether the menu was shown.
+ */
 export function openMapVoteHub(playerId) {
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot) return false;
@@ -381,6 +411,12 @@ export function openMapVoteHub(playerId) {
 // Vote Lifecycle
 // ============================================================================
 
+/**
+ * Start a timed vote from nominations and random pool entries. Mutates vote
+ * state, opens menus, and schedules tallying/change; `forcedByAdmin` only
+ * changes the public announcement.
+ * @returns Whether a vote was started.
+ */
 export function startMapVote(forcedByAdmin = false) {
   if (!enabled) return false;
   if (voteActive || changingMap) return false;
@@ -504,6 +540,10 @@ function printMapInfo(playerId) {
 // Initialization
 // ============================================================================
 
+/**
+ * Load map-vote configuration and register map, player, menu, command, and chat
+ * lifecycle handlers. Repeated calls are no-ops.
+ */
 export function initMapVote() {
   if (initialized) return;
   initialized = true;

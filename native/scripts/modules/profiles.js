@@ -319,6 +319,10 @@ function findProfileByKey(key) {
   return null;
 }
 
+/**
+ * Delete a safe profile ID, including disk backups, cache, lookup entries, and
+ * live-slot bindings. Returns `false` for an unsafe or malformed ID.
+ */
 export function deleteProfileById(profileId) {
   if (!isSafeProfileId(profileId)) return false;
   reze.server.deleteFile(profilePath(profileId));
@@ -488,6 +492,7 @@ export function getProfileForPlayerId(playerId) {
   return resolvePlayerProfile(p);
 }
 
+/** Backward-compatible alias for `getProfileForPlayerId`. */
 export { getProfileForPlayerId as getProfile };
 
 /** Load a profile by id from cache/disk (no creation), or null. */
@@ -536,26 +541,51 @@ const accountApi = createProfileAccountApi({
     core.emit("profile_loaded", { playerId, profileId }),
 });
 
+/**
+ * Create or replace account credentials on a profile by ID. The success result
+ * includes the profile and raw auto-login token; invalid input returns a reason.
+ */
 export function registerProfileAccount(profileId, username, password) {
   return accountApi.registerProfileAccount(profileId, username, password);
 }
 
+/**
+ * Verify an account password without binding a player. Success includes the
+ * resolved profile; failures deliberately use non-specific credential reasons.
+ */
 export function verifyAccountLogin(username, password) {
   return accountApi.verifyAccountLogin(username, password);
 }
 
+/**
+ * Register credentials for the connected non-bot player's resolved profile and
+ * install a fresh client auto-login token. Returns an `{ ok, reason }` result.
+ */
 export function registerAccount(playerId, username, password) {
   return accountApi.registerAccount(playerId, username, password);
 }
 
+/**
+ * Authenticate and rebind a connected player, rotate the auto-login token,
+ * reload economy state, and emit `profile_loaded`. Failed attempts are
+ * rate-limited by slot and IP.
+ */
 export function loginAccount(playerId, username, password) {
   return accountApi.loginAccount(playerId, username, password);
 }
 
+/**
+ * Replace an account password and revoke all existing auto-login tokens.
+ * Returns an `{ ok, reason }` result.
+ */
 export function resetPassword(username, newPassword) {
   return accountApi.resetPassword(username, newPassword);
 }
 
+/**
+ * Change the bound player's password after verification, rotate auto-login
+ * credentials, and save the profile. Returns an `{ ok, reason }` result.
+ */
 export function changePassword(playerId, oldPassword, newPassword) {
   return accountApi.changePassword(playerId, oldPassword, newPassword);
 }
@@ -659,6 +689,10 @@ export function getLeaderboard(metric = "level", limit = 10) {
   return leaderboardStore.query(metric, limit);
 }
 
+/**
+ * Return whether a profile has both a username and password hash, meaning it
+ * requires authenticated account access.
+ */
 export function isProfileLocked(profile) {
   return Boolean(profile && profile.account && profile.account.username && profile.account.passHash);
 }
@@ -667,6 +701,10 @@ export function isProfileLocked(profile) {
 // Init
 // ============================================================================
 
+/**
+ * Rebuild indexes and register profile, persistence, account, command, and
+ * economy-integration listeners. Repeated calls are no-ops.
+ */
 export function initProfiles() {
   if (initialized) return;
   initialized = true;

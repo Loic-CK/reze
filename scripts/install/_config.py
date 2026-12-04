@@ -13,6 +13,7 @@ from types import ModuleType
 
 
 def detect_primary_ipv4() -> str:
+    """Return the outbound primary IPv4 address without sending packets, or loopback."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.connect(("1.1.1.1", 80))
@@ -27,6 +28,7 @@ def detect_primary_ipv4() -> str:
 
 
 def patch_liblist_gam(liblist_path: str) -> None:
+    """Ensure ``liblist.gam`` uses Metamod on Linux and reserves 1800 edicts."""
     lines: list[str] = []
     if os.path.isfile(liblist_path):
         with open(liblist_path, "r", encoding="utf-8", errors="replace") as fh:
@@ -62,6 +64,7 @@ def patch_liblist_gam(liblist_path: str) -> None:
 
 
 def ensure_admin_steamid(users_ini: str, steamid: str, steamid_re) -> None:
+    """Append a fully privileged admin entry unless the validated SteamID already exists."""
     sid = steamid.strip()
     if not steamid_re.match(sid):
         raise ValueError(
@@ -85,6 +88,7 @@ def ensure_admin_steamid(users_ini: str, steamid: str, steamid_re) -> None:
 
 
 def write_server_cfg(cfg_path: str, public_ip: str, fastdl_port: int) -> None:
+    """Create a mode-0600 ReZE server configuration with a fresh RCON password."""
     rcon_pw = secrets.token_urlsafe(18)
     content = (
         "// Counter-Strike 1.6 ReHLDS + ReGameDLL_CS + ReZE Server Configuration\n"
@@ -179,6 +183,7 @@ def _merge_metamod_plugins(
 
 
 def cmd_configure_cstrike(args: argparse.Namespace, api: ModuleType) -> int:
+    """Idempotently configure a Counter-Strike tree and return zero on completion."""
     repo_root = os.path.abspath(args.repo_root)
     hlds_dir = os.path.abspath(args.hlds_dir)
     cstrike_dir = os.path.join(hlds_dir, "cstrike")

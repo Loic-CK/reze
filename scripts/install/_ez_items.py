@@ -243,5 +243,6 @@ def install_ez_extra_items(
 
 
 def cmd_install_ez_items(args: argparse.Namespace, api: ModuleType) -> int:
+    """Install required Escapers-Zone items and return zero on completion."""
     install_ez_extra_items(args.cstrike_dir, args.cache_dir, api, force=args.force)
     return 0

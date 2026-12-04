@@ -97,6 +97,11 @@ function applyLayer(mergedRoot, mergedDomains, obj) {
   }
 }
 
+/**
+ * Rebuild the effective configuration from base, domain, prefix, map, and
+ * map-local layers. Publishes the merged root and refreshes domain caches.
+ * @returns The mutable root configuration object used internally by this module.
+ */
 export function loadConfig() {
   const mergedRoot = {};
   const mergedDomains = {
@@ -165,6 +170,11 @@ export function loadConfig() {
   return rootConfig;
 }
 
+/**
+ * Reload every configuration layer, advance the revision, and notify listeners.
+ * Listener failures are logged without interrupting the remaining listeners.
+ * @returns The new configuration revision.
+ */
 export function reloadConfig() {
   loadConfig();
   revision += 1;
@@ -195,11 +205,20 @@ function resolvePath(obj, dotPath) {
   return { found: true, value: cur };
 }
 
+/**
+ * Test whether a dot-delimited path exists in the effective root config.
+ * @param dotPath Path such as `economy.rewards.kill`.
+ * @returns `true` when the path resolves, even when its value is undefined.
+ */
 export function has(dotPath) {
   if (!loaded) loadConfig();
   return resolvePath(rootConfig, dotPath).found;
 }
 
+/**
+ * Read a dot-delimited config value, returning `fallback` when absent.
+ * Object and array values are deep-cloned so callers cannot mutate cached config.
+ */
 export function get(dotPath, fallback = undefined) {
   if (!loaded) loadConfig();
   const res = resolvePath(rootConfig, dotPath);
@@ -212,6 +231,10 @@ export function get(dotPath, fallback = undefined) {
   return res.value;
 }
 
+/**
+ * Return a deep-cloned named domain (`classes`, `weapons`, `items`, `rpg`, or
+ * `bots`); `core` returns the entire root, and unknown domains return `{}`.
+ */
 export function getDomain(domain) {
   if (!loaded) loadConfig();
   const key = String(domain || "").toLowerCase();
@@ -225,6 +248,9 @@ export function getDomain(domain) {
   return res.found ? deepClone(res.value) : {};
 }
 
+/**
+ * Return the current configuration revision, loading config first if needed.
+ */
 export function getRevision() {
   if (!loaded) loadConfig();
   return revision;
@@ -232,26 +258,43 @@ export function getRevision() {
 
 // Typed getters with type-checked fallback (parity with AMXX reze_cfg_get_int/float/bool/string:
 // a value of the wrong JSON type falls back to the default instead of being coerced)
+/**
+ * Read a finite numeric config value as a truncated integer.
+ * @returns `fallback` unless the stored value is a number.
+ */
 export function getInt(dotPath, fallback = 0) {
   const v = get(dotPath, undefined);
   return typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : fallback;
 }
 
+/**
+ * Read a finite numeric config value as a float without coercing other JSON types.
+ */
 export function getFloat(dotPath, fallback = 0.0) {
   const v = get(dotPath, undefined);
   return typeof v === "number" && Number.isFinite(v) ? v : fallback;
 }
 
+/**
+ * Read a boolean config value without coercing strings or numbers.
+ */
 export function getBool(dotPath, fallback = false) {
   const v = get(dotPath, undefined);
   return typeof v === "boolean" ? v : fallback;
 }
 
+/**
+ * Read a string config value without coercing other JSON types.
+ */
 export function getString(dotPath, fallback = "") {
   const v = get(dotPath, undefined);
   return typeof v === "string" ? v : fallback;
 }
 
+/**
+ * Register a callback invoked with the new revision after each reload.
+ * @returns An idempotent unsubscribe function; invalid callbacks return a no-op.
+ */
 export function onReload(fn) {
   if (typeof fn !== "function") return () => {};
   reloadListeners.add(fn);

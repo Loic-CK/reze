@@ -53,6 +53,11 @@ def _write_pid_file(pid_file: str, pid: int) -> None:
 
 
 def daemonize(pid_file: str, log_file: str):
+    """Fork into the background and detach the child from the invoking process.
+
+    The parent writes its child PID when requested and exits without returning.
+    The child returns after redirecting standard streams to the log or null.
+    """
     pid = os.fork()
     if pid > 0:
         if pid_file:

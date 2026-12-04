@@ -61,6 +61,10 @@ export {
   formatEntWatchLines,
 } from "./materia/pickup.js";
 
+/**
+ * Initialize the materia zone adapter, shared lifecycle state, events, HUD
+ * provider, and persistence hooks. Repeated calls are no-ops.
+ */
 export function initMateria() {
   if (materiaContext.initialized) return;
   materiaContext.initialized = true;

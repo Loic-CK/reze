@@ -80,6 +80,10 @@ export {
 
 let initialized = false;
 
+/**
+ * Load RPG configuration and register progression, menu, web bridge, command,
+ * and shop-SP providers. Repeated calls are no-ops.
+ */
 export function initRpg() {
   if (initialized) return;
   initialized = true;

@@ -46,6 +46,10 @@ function cmdMap(args) {
   }, 0);
 }
 
+/**
+ * Initialize permissions, menu integrations, god mode, and server/client
+ * command handlers. Repeated calls are no-ops.
+ */
 export function initAdmin() {
   if (initialized) return;
   initialized = true;

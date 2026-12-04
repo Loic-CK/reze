@@ -32,10 +32,12 @@ SOURCE_FILES = {"VERSION", "AGENTS.md", "README.md", "start.sh", "update.sh", ".
 
 
 def default_volume(root: Path) -> str:
+    """Return the stable Docker volume name derived from the repository path."""
     return "reze-dev-" + hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:12]
 
 
 def source_paths(root: Path, include_untracked: bool) -> list[str]:
+    """Return safe tracked source paths, optionally including nonignored untracked files."""
     command = ["git", "-C", str(root), "ls-files", "-z", "--cached"]
     if include_untracked:
         command += ["--others", "--exclude-standard"]
@@ -59,6 +61,7 @@ def source_paths(root: Path, include_untracked: bool) -> list[str]:
 
 
 def write_snapshot(root: Path, output, include_untracked: bool, assets_archive: str = "") -> None:
+    """Stream a source snapshot tar to ``output``, rejecting unsafe or missing inputs."""
     paths = source_paths(root, include_untracked)
     required = {"VERSION", "scripts/deploy.sh", "scripts/install.sh"}
     if not required.issubset(paths):
@@ -74,6 +77,7 @@ def write_snapshot(root: Path, output, include_untracked: bool, assets_archive: 
 
 
 def require_docker() -> None:
+    """Raise ``RuntimeError`` unless the Docker CLI and daemon are available."""
     if shutil.which("docker") is None:
         raise RuntimeError("Docker CLI not found. Install Docker Desktop (macOS) or Docker Engine (Linux).")
     result = subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"],
@@ -84,6 +88,7 @@ def require_docker() -> None:
 
 
 def docker_platform() -> tuple[str, str]:
+    """Return the supported runtime platform and Docker target for a native x86_64 engine."""
     result = subprocess.run(["docker", "info", "--format", "{{.OSType}}/{{.Architecture}}"],
                             capture_output=True, text=True, timeout=30, check=False)
     value = result.stdout.strip().lower()
@@ -100,6 +105,7 @@ def docker_platform() -> tuple[str, str]:
 
 def run_arguments(args: argparse.Namespace, action: str, extra: list[str],
                   platform: str = "linux/amd64", image: str = "", volume: str = "") -> list[str]:
+    """Build a hardened ``docker run`` command for an isolated helper container."""
     selected_image = image or args.image
     selected_volume = volume or args.volume
     command = [
@@ -119,10 +125,12 @@ def run_arguments(args: argparse.Namespace, action: str, extra: list[str],
 
 
 def server_container_name(volume: str) -> str:
+    """Return the persistent server container name for ``volume``."""
     return f"{volume}-server"
 
 
 def container_running(name: str) -> tuple[bool, bool]:
+    """Return whether a container exists and whether it is currently running."""
     result = subprocess.run(
         ["docker", "inspect", "--format", "{{.State.Running}}", name],
         capture_output=True, text=True, timeout=30, check=False,
@@ -133,6 +141,7 @@ def container_running(name: str) -> tuple[bool, bool]:
 
 
 def runtime_arguments(args: argparse.Namespace, platform: str) -> list[str]:
+    """Build the Docker command for the persistent isolated server container."""
     command = [
         "docker", "run", "--detach", "--init", "--platform", platform,
         "--name", server_container_name(args.volume), "--restart", "unless-stopped",
@@ -160,6 +169,7 @@ def runtime_arguments(args: argparse.Namespace, platform: str) -> list[str]:
 
 
 def parser() -> argparse.ArgumentParser:
+    """Return the command-line parser for isolated build and runtime operations."""
     result = argparse.ArgumentParser(
         description="Build, test, and run ReZE in isolated Linux containers.",
         epilog="Development and the persistent server use linux/amd64. ReHLDS runs natively "
@@ -225,6 +235,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 def build_images(args: argparse.Namespace) -> int:
+    """Build the development and x86_64 server images and return Docker's status."""
     dev_build = [
         "docker", "build", "--quiet", "--platform", "linux/amd64",
         "--target", "dev", "--tag", args.image, str(ROOT / "scripts/docker"),
@@ -238,6 +249,7 @@ def build_images(args: argparse.Namespace) -> int:
     return subprocess.call(server_build)
 
 def build_cross_image(args: argparse.Namespace) -> int:
+    """Build the ARM64 cross-compiler image and return Docker's status."""
     return subprocess.call([
         "docker", "build", "--quiet", "--platform", "linux/arm64",
         "--target", "cross", "--tag", args.cross_image, str(ROOT / "scripts/docker"),
@@ -245,6 +257,7 @@ def build_cross_image(args: argparse.Namespace) -> int:
 
 def run_dev(args: argparse.Namespace, action: str, extra: list[str],
             platform: str = "linux/amd64", image: str = "", volume: str = "") -> int:
+    """Run a snapshot-backed helper action and return the container's exit status."""
     with subprocess.Popen(run_arguments(args, action, extra, platform, image, volume),
                           stdin=subprocess.PIPE) as process:
         try:
@@ -257,6 +270,7 @@ def run_dev(args: argparse.Namespace, action: str, extra: list[str],
 
 
 def validate_server_options(args: argparse.Namespace) -> None:
+    """Validate server networking and gameplay options, raising ``ValueError`` on misuse."""
     if args.game_port < 1 or args.game_port > 65535:
         raise ValueError("--game-port must be in 1..65535")
     if args.game_port == 27015:
@@ -280,12 +294,14 @@ def validate_server_options(args: argparse.Namespace) -> None:
 
 
 def server_logs(name: str) -> str:
+    """Return combined stdout and stderr from the server container's recent logs."""
     result = subprocess.run(["docker", "logs", "--tail", "120", name],
                             capture_output=True, text=True, check=False)
     return result.stdout + result.stderr
 
 
 def start_server(args: argparse.Namespace, platform: str) -> int:
+    """Prepare and start the persistent server, returning zero only after stable startup."""
     name = server_container_name(args.volume)
     exists, running = container_running(name)
     if running:
@@ -336,6 +352,7 @@ def start_server(args: argparse.Namespace, platform: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse command-line arguments, perform the requested operation, and return its status."""
     args = parser().parse_args(argv)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.volume):
         raise ValueError("--volume must be a Docker named volume, not a host path")

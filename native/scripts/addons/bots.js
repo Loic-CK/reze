@@ -410,6 +410,10 @@ function followingCount() {
   return count;
 }
 
+/**
+ * Return a live snapshot of native bot backend availability, quota, goals, and
+ * movement diagnostics. Availability is probed on each call when possible.
+ */
 export function getStatus() {
   let version = "unavailable";
   if (checkAvailable()) {
@@ -477,6 +481,10 @@ function commandQuota(args = []) {
   reconcileQuota();
 }
 
+/**
+ * Initialize bot quota/behavior state, restore a hot-reload quota override, and
+ * register console plus round/tick lifecycle handlers before reconciling immediately.
+ */
 export function initBots() {
   assigned = new Set();
   baselineOrigins = new Map();

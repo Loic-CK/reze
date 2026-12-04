@@ -17,6 +17,7 @@ def core_assets_installed(
     with_yapb: bool = False,
     api: ModuleType | None = None,
 ) -> bool:
+    """Return whether the required core ZE map, models, claws, and optional graph are valid."""
     if api is None:
         raise TypeError("api is required")
     if not api.validate_goldsrc_bsp(
@@ -45,6 +46,7 @@ def assets_already_installed(
     with_yapb: bool = False,
     api: ModuleType | None = None,
 ) -> bool:
+    """Return whether every required map and core custom asset is installed and valid."""
     if api is None:
         raise TypeError("api is required")
     if not api.core_assets_installed(cstrike_dir, with_yapb):
@@ -63,6 +65,7 @@ def install_assets_from_tarball(
     with_yapb: bool = False,
     api: ModuleType | None = None,
 ) -> None:
+    """Safely install a local asset bundle, filtering unavailable optional subsystems."""
     if api is None:
         raise TypeError("api is required")
     amxx_root = os.path.join(cstrike_dir, "addons/amxmodx")
@@ -107,6 +110,7 @@ def install_player_model_from_rar(
     target_name: str,
     api: ModuleType | None = None,
 ) -> None:
+    """Extract, validate, rename, and install one player model plus its split texture model."""
     if api is None:
         raise TypeError("api is required")
     with tempfile.TemporaryDirectory(prefix=f"reze-{target_name}-") as tmp:
@@ -144,6 +148,7 @@ def install_claws_from_rar(
     cstrike_dir: str,
     api: ModuleType | None = None,
 ) -> None:
+    """Install a validated RAR model as each required claw viewmodel variant."""
     if api is None:
         raise TypeError("api is required")
     with tempfile.TemporaryDirectory(prefix="reze-claw-") as tmp:
@@ -170,6 +175,7 @@ def install_map_from_rar(
     cstrike_dir: str,
     api: ModuleType | None = None,
 ) -> None:
+    """Extract and safely install all files from a map RAR, rejecting invalid GoldSrc assets."""
     if api is None:
         raise TypeError("api is required")
     with tempfile.TemporaryDirectory(prefix="reze-map-") as tmp:
@@ -210,12 +216,14 @@ def install_jp4_from_rar(
     cstrike_dir: str,
     api: ModuleType | None = None,
 ) -> None:
+    """Install the Jurassic Park 4 map archive through the generic map installer."""
     install_map_from_rar(extractor, archive_path, cstrike_dir, api)
 
 
 def validate_installed_assets(
     cstrike_dir: str, api: ModuleType | None = None
 ) -> None:
+    """Raise ``RuntimeError`` if any required map, player model, or claw is invalid or missing."""
     if api is None:
         raise TypeError("api is required")
     for map_name in api.REQUIRED_MAPS:
@@ -235,6 +243,7 @@ def validate_installed_assets(
 
 
 def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
+    """Install required custom assets with bundle and mirror fallbacks, returning zero on completion."""
     cstrike_dir = os.path.abspath(args.cstrike_dir)
     cache_dir = os.path.abspath(args.cache_dir)
     os.makedirs(cstrike_dir, exist_ok=True)
@@ -452,6 +461,7 @@ def collect_pack_files(
 def upload_gitlab_package_file(
     url: str, file_path: str, token: str, user_agent: str
 ) -> None:
+    """Upload one file to a GitLab package URL, raising on a non-success HTTP status."""
     with open(file_path, "rb") as fh:
         data = fh.read()
     req = urllib.request.Request(
@@ -470,6 +480,7 @@ def upload_gitlab_package_file(
 
 
 def cmd_pack_assets(args: argparse.Namespace, api: ModuleType) -> int:
+    """Pack installed custom assets, write their checksum, and optionally publish both files."""
     cstrike_dir = os.path.abspath(args.cstrike_dir)
     out_path = os.path.abspath(args.output)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)

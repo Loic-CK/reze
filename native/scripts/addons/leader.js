@@ -299,6 +299,10 @@ function openLeaderMenu(id) {
   );
 }
 
+/**
+ * Open the leader-control menu for the current leader or the election menu for
+ * any other slot.
+ */
 export function openLeaderOrVoteMenu(id) {
   if (director.getLeader() === id) openLeaderMenu(id);
   else openVoteMenu(id);
@@ -340,6 +344,10 @@ function cmdSetLeader(actorId, args) {
   reze.server.print(`[ReZE Leader] Assigned ${target.name} (#${target.id}) as Human Leader.`);
 }
 
+/**
+ * Load leader configuration and register voting, marker, glow, defend, command,
+ * and lifecycle handlers. Repeated calls are no-ops.
+ */
 export function initLeader() {
   if (initialized) return;
   initialized = true;

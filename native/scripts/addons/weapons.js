@@ -86,6 +86,10 @@ let primaries = [];
 let secondaries = [];
 let botLoadoutProvider = null;
 
+/**
+ * Set the callback used to supply bot primary/secondary preference-key arrays.
+ * Passing a non-function clears the provider and restores random loadouts.
+ */
 export function setBotLoadoutProvider(fn) {
   botLoadoutProvider = typeof fn === "function" ? fn : null;
 }
@@ -105,6 +109,10 @@ function findWeaponIndexByKeys(list, preferredKeys) {
   return candidates[Math.floor(Math.random() * candidates.length)];
 }
 
+/**
+ * Choose one configured primary and secondary for a bot, preferring supplied
+ * valid keys and falling back to random catalog entries. Returns equip success.
+ */
 export function equipBotLoadout(id, primaryKeys = null, secondaryKeys = null) {
   let pIdx = findWeaponIndexByKeys(primaries, primaryKeys);
   if (pIdx < 0) pIdx = Math.floor(Math.random() * Math.max(1, primaries.length));
@@ -241,6 +249,10 @@ function equipLoadout(id, primaryIdx, secondaryIdx) {
   return true;
 }
 
+/**
+ * Replace a live human's primary and secondary slots from explicit valid keys
+ * without rebinding grenades. Both keys must resolve; returns equip success.
+ */
 export function switchBotLoadout(id, primaryKeys = null, secondaryKeys = null) {
   const pIdx = findWeaponIndexByKeys(primaries, primaryKeys);
   const sIdx = findWeaponIndexByKeys(secondaries, secondaryKeys);
@@ -251,6 +263,10 @@ export function switchBotLoadout(id, primaryKeys = null, secondaryKeys = null) {
   return true;
 }
 
+/**
+ * Return whether a slot is an alive human currently permitted to choose a
+ * loadout, including the one-equip-per-round restriction.
+ */
 export function canChooseGuns(id) {
   const p = reze.players.byId(id);
   if (!p || !p.alive || !core.isHuman(id)) return false;
@@ -258,16 +274,24 @@ export function canChooseGuns(id) {
   return true;
 }
 
+/** Return the slot's persisted-in-session auto-rebuy preference. */
 export function isAutoRebuyEnabled(id) {
   return Boolean(autoRebuy[id]);
 }
 
+/**
+ * Set a valid slot's auto-rebuy preference and return whether the slot was valid.
+ */
 export function setAutoRebuyEnabled(id, enabled) {
   if (id < 1 || id > 32) return false;
   autoRebuy[id] = enabled ? 1 : 0;
   return true;
 }
 
+/**
+ * Toggle a slot's auto-rebuy preference, notify the connected player, and
+ * return the resulting enabled state.
+ */
 export function toggleAutoRebuy(id) {
   autoRebuy[id] = autoRebuy[id] ? 0 : 1;
   const p = reze.players.byId(id);
@@ -328,6 +352,11 @@ function openSecondaryMenu(id) {
   );
 }
 
+/**
+ * Open the weapon-loadout flow for a connected non-bot. Normal checks require
+ * an alive human and may toggle auto-rebuy instead after a round's first equip.
+ * Returns `true` only when a menu was opened.
+ */
 export function openGunsMenu(id, skipChecks = false) {
   const p = reze.players.byId(id);
   if (!p || !p.connected || p.bot) return false;
@@ -387,6 +416,10 @@ export function openGunsMenu(id, skipChecks = false) {
   return true;
 }
 
+/**
+ * Load weapon catalogs and register shop, spawn, reload, humanize, and command
+ * handlers. Repeated calls are no-ops.
+ */
 export function initWeapons() {
   if (initialized) return;
   initialized = true;

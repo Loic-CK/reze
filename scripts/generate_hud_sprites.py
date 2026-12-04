@@ -292,6 +292,7 @@ def build_damage_digits_sprite():
 
 
 def generate_sprites(output_dir):
+    """Write both generated HUD sprites below ``output_dir`` and return path-size pairs."""
     os.makedirs(output_dir, exist_ok=True)
     targets = {
         "reze_boss_hp.spr": build_boss_hp_sprite(),
@@ -307,6 +308,7 @@ def generate_sprites(output_dir):
 
 
 def main(argv):
+    """Generate sprites from a one-path CLI invocation and return an exit status."""
     if len(argv) != 2 or argv[1] in ("-h", "--help"):
         print("Usage: generate_hud_sprites.py <output_sprites_dir>", file=sys.stderr)
         return 2 if len(argv) != 2 else 0

@@ -23,6 +23,10 @@ import { BannerPriority, showBanner } from "./hud.js";
 
 let initialized = false;
 
+/**
+ * Format a bounded `#`/`-` progress bar and rounded-up remaining seconds.
+ * Invalid or non-positive totals produce an empty-bar shape with `0s`.
+ */
 export function formatProgressBar(remaining, total, width) {
   const w = Math.max(0, Math.floor(Number(width) || 0));
   const rem = Number(remaining);
@@ -40,6 +44,10 @@ export function formatProgressBar(remaining, total, width) {
   return "[" + "#".repeat(filled) + "-".repeat(empty) + "] " + secs + "s";
 }
 
+/**
+ * Format a normalized `STAGE current/total` line, omitting the total and/or
+ * trimmed name when they are unavailable.
+ */
 export function formatStageLine(stage, total, stageName) {
   const s = Math.max(1, Math.floor(Number(stage) || 1));
   const t = Math.floor(Number(total) || 0);
@@ -48,6 +56,10 @@ export function formatStageLine(stage, total, stageName) {
   return name ? `${base} - ${name}` : base;
 }
 
+/**
+ * Return `NEXT: <label>` for the first stage ordered after `currentStage`.
+ * Invalid profiles and stages without a label produce an empty string.
+ */
 export function formatNextStage(profile, currentStage) {
   if (!profile || !Array.isArray(profile.stages) || profile.stages.length === 0) return "";
   const cur = Number(currentStage) || 0;
@@ -63,6 +75,7 @@ export function formatNextStage(profile, currentStage) {
   return "";
 }
 
+/** Return whether the stage HUD is enabled in configuration. */
 export function isEnabled() {
   return cfg.getBool("stage_hud.enabled", true);
 }
@@ -84,6 +97,10 @@ function stageFlow() {
 // State snapshot
 // ============================================================================
 
+/**
+ * Build the HUD-ready snapshot of stage, defend, and next-stage state.
+ * This reads live director state on every call and does not mutate it.
+ */
 export function getStageHudState() {
   const d = director.getDefendState() || {};
   const flow = stageFlow();
@@ -125,6 +142,9 @@ function broadcastStageBanner(ev) {
 // Init
 // ============================================================================
 
+/**
+ * Register the centralized stage-change banner listener. Repeated calls are no-ops.
+ */
 export function initStageHud() {
   if (initialized) return;
   initialized = true;

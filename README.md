@@ -64,7 +64,7 @@ docker run -d --name reze --restart unless-stopped --platform linux/amd64 \
 docker logs -f reze
 ```
 
-> Players connect on standard port `27015` (mapped to the container's isolated `27099`). On first boot only, the container downloads Valve HLDS AppID `90` via SteamCMD into `/data`; subsequent restarts skip the download. `:latest` and `:edge` track `main` while preserving owner-edited configs; pin a SemVer tag (e.g., `:1.4.8`) for immutable deployments.
+> Players connect on standard port `27015` (mapped to the container's isolated `27099`). On first boot only, the container downloads Valve HLDS AppID `90` via SteamCMD into `/data`; subsequent restarts skip the download. `:latest` advances only after a successful release-tag build; pin the full `vX.Y.Z` image tag (for example, `:v2.0.9`) for immutable deployments.
 
 For a disposable test instance that follows the newest published `:latest`
 image, use the updater instead of typing `pull`, `rm`, and `run` every time:
@@ -72,7 +72,7 @@ image, use the updater instead of typing `pull`, `rm`, and `run` every time:
 ```bash
 ./scripts/update-test-server.sh
 ./scripts/update-test-server.sh --map ze_jurassicpark4 --maxplayers 16
-./scripts/update-test-server.sh --tag v2.0.7
+./scripts/update-test-server.sh --tag v2.0.9
 docker logs -f reze-test
 ```
 

@@ -100,7 +100,11 @@ def ensure_amxx_module_enabled(modules_ini: str, module_name: str) -> None:
 
 
 def find_rar_extractor() -> tuple[str, list[str]] | None:
-    """Prefer 7-Zip; older libarchive builds cannot decode all valid RAR filters."""
+    """Return the preferred extractor name and command prefix, or ``None``.
+
+    7-Zip is preferred because older libarchive builds cannot decode every
+    valid RAR filter.
+    """
     if shutil.which("7z"):
         return ("7z", ["7z", "x", "-y"])
     if shutil.which("7za"):
@@ -117,6 +121,7 @@ def find_rar_extractor() -> tuple[str, list[str]] | None:
 def extract_rar_archive(
     extractor: tuple[str, list[str]], archive_path: str, out_dir: str
 ) -> None:
+    """Extract a RAR-like archive, trying supported extractor fallbacks before raising."""
     os.makedirs(out_dir, exist_ok=True)
     kind, _ = extractor
 

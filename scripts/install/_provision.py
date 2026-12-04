@@ -105,6 +105,7 @@ def cmd_install_steamcmd(args: argparse.Namespace, api: ModuleType) -> int:
 
 
 def cmd_install_stack(args: argparse.Namespace, api: ModuleType) -> int:
+    """Install the pinned GoldSrc stack with optional YaPB and AMXX, preserving selected configs."""
     hlds_dir = os.path.abspath(args.hlds_dir)
     cstrike_dir = os.path.join(hlds_dir, "cstrike")
     cache_dir = os.path.abspath(args.cache_dir)
@@ -215,6 +216,7 @@ def cmd_install_stack(args: argparse.Namespace, api: ModuleType) -> int:
 
 
 def parse_sha256sums(text: str) -> dict[str, str]:
+    """Return checksum entries keyed by the basename in each valid SHA256SUMS line."""
     sums: dict[str, str] = {}
     for line in text.splitlines():
         parts = line.strip().split()
@@ -224,6 +226,7 @@ def parse_sha256sums(text: str) -> dict[str, str]:
 
 
 def cmd_install_prebuilt_reze(args: argparse.Namespace, api: ModuleType) -> int:
+    """Install the verified prebuilt native library for ``VERSION``, with release fallback."""
     repo_root = os.path.abspath(args.repo_root)
     cache_dir = os.path.abspath(args.cache_dir)
     os.makedirs(cache_dir, exist_ok=True)

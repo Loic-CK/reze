@@ -70,6 +70,7 @@ def _load_valid_session(bridge_dir: str, token):
 
 
 def is_allowed_fastdl_relpath(rel: str) -> bool:
+    """Return whether a relative path is an allowed GoldSrc FastDL asset path."""
     if not rel or "\\" in rel or "\x00" in rel:
         return False
 
@@ -94,6 +95,7 @@ def is_allowed_fastdl_relpath(rel: str) -> bool:
 
 
 def resolve_case_insensitive(base_dir: str, rel: str):
+    """Resolve ``rel`` below ``base_dir`` case-insensitively, or return ``None``."""
     cur = base_dir
     for part in rel.split("/"):
         exact = os.path.join(cur, part)

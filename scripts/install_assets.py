@@ -232,34 +232,42 @@ def _facade_api():
 
 
 def log(msg: str) -> None:
+    """Write a flushed installer status message to standard output."""
     return _common.log(msg)
 
 
 def warn(msg: str) -> None:
+    """Write a flushed installer warning to standard error."""
     return _common.warn(msg)
 
 
 def sha256_file(path: str) -> str:
+    """Return the lowercase SHA-256 hex digest of ``path``."""
     return _common.sha256_file(path)
 
 
 def strip_dot_slash(path: str) -> str:
+    """Return ``path`` with normalized separators and no leading ``./`` components."""
     return _common.strip_dot_slash(path)
 
 
 def ensure_safe_child(root_dir: str, rel_path: str) -> str:
+    """Resolve a relative path below a root, raising ``ValueError`` on traversal."""
     return _common.ensure_safe_child(root_dir, rel_path)
 
 
 def validate_goldsrc_mdl(path: str) -> bool:
+    """Return whether ``path`` has the expected GoldSrc StudioMDL v10 header."""
     return _common.validate_goldsrc_mdl(path)
 
 
 def patch_mdl_header_name(path: str, internal_name: str) -> None:
+    """Write a null-padded internal model name into the GoldSrc model header."""
     return _common.patch_mdl_header_name(path, internal_name)
 
 
 def validate_goldsrc_bsp(path: str) -> bool:
+    """Return whether ``path`` has the minimum size and GoldSrc BSP v30 header."""
     return _common.validate_goldsrc_bsp(path)
 
 
@@ -270,6 +278,11 @@ def download_file(
     retries: int = 3,
     timeout: int = 45,
 ) -> bool:
+    """Download and optionally verify a file, returning ``False`` only on HTTP 404.
+
+    A valid cached file is reused; other failures raise after the configured
+    retries, and checksum mismatches are never accepted.
+    """
     return _common.download_file(
         url, dest_path, expected_sha256, retries, timeout, USER_AGENT, sha256_file
     )
@@ -281,6 +294,11 @@ def safe_extract_zip(
     prefix: str = "",
     skip_fn: Callable[[str], bool] | None = None,
 ) -> list[str]:
+    """Extract safe ZIP files below a destination and return their relative paths.
+
+    ``prefix`` and ``skip_fn`` select entries, while the facade's safe-child
+    validator rejects path traversal.
+    """
     return _common.safe_extract_zip(
         archive_path, dest_dir, prefix, skip_fn, ensure_safe_child
     )
@@ -292,6 +310,11 @@ def safe_extract_tar(
     prefix: str = "",
     skip_fn: Callable[[str], bool] | None = None,
 ) -> list[str]:
+    """Extract safe TAR files and directories and return extracted relative files.
+
+    Matching ``prefix`` and ``skip_fn`` are honored, while non-regular file
+    members are ignored and path traversal is rejected.
+    """
     return _common.safe_extract_tar(
         archive_path,
         dest_dir,
@@ -303,48 +326,58 @@ def safe_extract_tar(
 
 
 def ensure_executable(path: str) -> None:
+    """Add execute permissions for all users when ``path`` is an existing file."""
     return _common.ensure_executable(path)
 
 
 def parse_steamcmd_manifest(
     text: str, channel: str = "linux"
 ) -> list[dict[str, str]]:
+    """Parse and validate the required SteamCMD package records for a known channel."""
     return _provision.parse_steamcmd_manifest(text, channel, STEAMCMD_CDNS)
 
 
 def cmd_install_steamcmd(args: argparse.Namespace) -> int:
+    """Repair the installed SteamCMD tree from verified Valve packages and return its status."""
     return _provision.cmd_install_steamcmd(args, _facade_api())
 
 
 def patch_yapb_cfg(cfg_path: str, preserve_quota: bool = False) -> None:
+    """Apply the ReZE YaPB baseline, optionally preserving the existing bot quota."""
     return _dependencies.patch_yapb_cfg(cfg_path, preserve_quota=preserve_quota)
 
 
 def patch_yapb_custom_cfg(cfg_path: str) -> None:
+    """Enable ReZE zombie-mode detection and unlocked think FPS in YaPB's custom config."""
     return _dependencies.patch_yapb_custom_cfg(cfg_path)
 
 
 def ensure_amxx_module_enabled(modules_ini: str, module_name: str) -> None:
+    """Ensure an AMXX module has exactly one active entry in ``modules.ini``."""
     return _dependencies.ensure_amxx_module_enabled(modules_ini, module_name)
 
 
 def cmd_install_stack(args: argparse.Namespace) -> int:
+    """Install the configured ReHLDS, game, Metamod, and optional module stack."""
     return _provision.cmd_install_stack(args, _facade_api())
 
 
 def find_rar_extractor() -> tuple[str, list[str]] | None:
+    """Return the preferred available archive extractor command, or ``None``."""
     return _dependencies.find_rar_extractor()
 
 
 def extract_rar_archive(
     extractor: tuple[str, list[str]], archive_path: str, out_dir: str
 ) -> None:
+    """Extract an archive, trying compatible installed fallback extractors before raising."""
     return _dependencies.extract_rar_archive(extractor, archive_path, out_dir)
 
 
 def assets_already_installed(
     cstrike_dir: str, with_yapb: bool = False
 ) -> bool:
+    """Return whether all required custom maps and core assets are installed and valid."""
     return _assets.assets_already_installed(
         cstrike_dir, with_yapb, _facade_api()
     )
@@ -353,6 +386,7 @@ def assets_already_installed(
 def core_assets_installed(
     cstrike_dir: str, with_yapb: bool = False
 ) -> bool:
+    """Return whether the core ZE assets and requested optional graph are valid."""
     return _assets.core_assets_installed(
         cstrike_dir, with_yapb, _facade_api()
     )
@@ -361,12 +395,14 @@ def core_assets_installed(
 def install_assets_from_tarball(
     archive_path: str, cstrike_dir: str, with_yapb: bool = False
 ) -> None:
+    """Install a local assets archive while filtering unavailable YaPB and AMXX trees."""
     return _assets.install_assets_from_tarball(
         archive_path, cstrike_dir, with_yapb, _facade_api()
     )
 
 
 def choose_primary_mdl(candidates: list[str]) -> str:
+    """Choose the primary MDL, preferring non-texture companions and conventional paths."""
     return _assets.choose_primary_mdl(candidates)
 
 
@@ -376,6 +412,7 @@ def install_player_model_from_rar(
     cstrike_dir: str,
     target_name: str,
 ) -> None:
+    """Install a validated player model and its optional split texture companion."""
     return _assets.install_player_model_from_rar(
         extractor, archive_path, cstrike_dir, target_name, _facade_api()
     )
@@ -384,6 +421,7 @@ def install_player_model_from_rar(
 def install_claws_from_rar(
     extractor: tuple[str, list[str]], archive_path: str, cstrike_dir: str
 ) -> None:
+    """Install one validated archive model as each required claw viewmodel."""
     return _assets.install_claws_from_rar(
         extractor, archive_path, cstrike_dir, _facade_api()
     )
@@ -392,6 +430,7 @@ def install_claws_from_rar(
 def install_jp4_from_rar(
     extractor: tuple[str, list[str]], archive_path: str, cstrike_dir: str
 ) -> None:
+    """Install the Jurassic Park 4 map archive into the Counter-Strike tree."""
     return _assets.install_jp4_from_rar(
         extractor, archive_path, cstrike_dir, _facade_api()
     )
@@ -400,80 +439,97 @@ def install_jp4_from_rar(
 def install_map_from_rar(
     extractor: tuple[str, list[str]], archive_path: str, cstrike_dir: str
 ) -> None:
+    """Safely install validated map archive files into a Counter-Strike tree."""
     return _assets.install_map_from_rar(
         extractor, archive_path, cstrike_dir, _facade_api()
     )
 
 
 def validate_installed_assets(cstrike_dir: str) -> None:
+    """Raise ``RuntimeError`` unless every required custom asset is valid."""
     return _assets.validate_installed_assets(cstrike_dir, _facade_api())
 
 
 def cmd_install_assets(args: argparse.Namespace) -> int:
+    """Install custom assets using configured local, bundle, or upstream sources."""
     return _assets.cmd_install_assets(args, _facade_api())
 
 
 def ez_extra_items_installed(cstrike_dir: str) -> bool:
+    """Return whether all Escapers-Zone extra item assets and required plugins are valid."""
     return _ez_items.ez_extra_items_installed(cstrike_dir, _facade_api())
 
 
 def install_ez_extra_items(
     cstrike_dir: str, cache_dir: str, force: bool = False
 ) -> None:
+    """Install, compile, enable, and validate Escapers-Zone extra items."""
     return _ez_items.install_ez_extra_items(
         cstrike_dir, cache_dir, _facade_api(), force=force
     )
 
 
 def cmd_install_ez_items(args: argparse.Namespace) -> int:
+    """Install Escapers-Zone extra items according to CLI arguments."""
     return _ez_items.cmd_install_ez_items(args, _facade_api())
 
 
 def collect_pack_files(cstrike_dir: str) -> list[str]:
+    """Return safe relative custom-asset paths to include in a portable bundle."""
     return _assets.collect_pack_files(cstrike_dir, _facade_api())
 
 
 def upload_gitlab_package_file(url: str, file_path: str, token: str) -> None:
+    """Upload a file to GitLab's package registry using the facade's user agent."""
     return _assets.upload_gitlab_package_file(
         url, file_path, token, USER_AGENT
     )
 
 
 def cmd_pack_assets(args: argparse.Namespace) -> int:
+    """Create, checksum, and optionally publish the portable custom-assets bundle."""
     return _assets.cmd_pack_assets(args, _facade_api())
 
 
 def detect_primary_ipv4() -> str:
+    """Return the primary outbound IPv4 address, or loopback when unavailable."""
     return _config.detect_primary_ipv4()
 
 
 def patch_liblist_gam(liblist_path: str) -> None:
+    """Ensure ``liblist.gam`` loads Metamod on Linux and sets the edict capacity."""
     return _config.patch_liblist_gam(liblist_path)
 
 
 def ensure_admin_steamid(users_ini: str, steamid: str) -> None:
+    """Add a validated SteamID as a fully privileged admin if it is not present."""
     return _config.ensure_admin_steamid(users_ini, steamid, STEAMID_RE)
 
 
 def write_server_cfg(
     cfg_path: str, public_ip: str, fastdl_port: int
 ) -> None:
+    """Write a mode-0600 ReZE server configuration with a fresh RCON password."""
     return _config.write_server_cfg(cfg_path, public_ip, fastdl_port)
 
 
 def cmd_configure_cstrike(args: argparse.Namespace) -> int:
+    """Configure a Counter-Strike tree idempotently from the facade CLI arguments."""
     return _config.cmd_configure_cstrike(args, _facade_api())
 
 
 def parse_sha256sums(text: str) -> dict[str, str]:
+    """Return SHA256SUMS checksums indexed by source basename."""
     return _provision.parse_sha256sums(text)
 
 
 def cmd_install_prebuilt_reze(args: argparse.Namespace) -> int:
+    """Install a checksum-verified prebuilt native library matching ``VERSION``."""
     return _provision.cmd_install_prebuilt_reze(args, _facade_api())
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build and return the installer CLI parser with all supported subcommands."""
     p = argparse.ArgumentParser(description="ReZE server stack & asset installer helper")
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -533,6 +589,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Iterable[str] | None = None) -> int:
+    """Dispatch installer CLI arguments to a subcommand and return its integer status."""
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.command == "install-steamcmd":

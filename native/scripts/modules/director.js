@@ -169,40 +169,72 @@ function rebuildEscapeZones() {
 // Public Exported API
 // ============================================================================
 
+/**
+ * Start or replace the active defend objective; the controller emits lifecycle
+ * events and attributes the activation to `activatorId`.
+ */
 export function startDefend(label, seconds, activatorId = 0) {
   defendController.start(label, seconds, activatorId);
 }
 
+/**
+ * Stop the active defend objective. `completed` controls the completion state
+ * emitted to listeners.
+ */
 export function stopDefend(completed = true) {
   defendController.stop(completed);
 }
 
+/**
+ * Return the defend controller's live state snapshot for HUD and addon consumers.
+ */
 export function getDefendState() {
   return defendController.getState();
 }
 
+/**
+ * Set or replace the director boss state with explicit health values.
+ * @returns Whether a positive entity/player ID was accepted.
+ */
 export function setBoss(name, entOrId, hp, maxHp = hp, hpPerHuman = 0) {
   return bossTracker.set(name, entOrId, hp, maxHp, hpPerHuman);
 }
 
 // AMXX reze_director_register_boss / ActivateAndScaleBoss (reze_director.sma:1300-1369):
 // register with base_hp + hp_per_human, scaled immediately against alive humans
+/**
+ * Register a boss and scale its maximum health from the alive-human count.
+ * @returns Whether a positive entity/player ID was accepted.
+ */
 export function registerBoss(entOrId, name, baseHp, hpPerHuman = 0) {
   return bossTracker.register(entOrId, name, baseHp, hpPerHuman);
 }
 
+/**
+ * Clear one tracked boss, or all bosses when `entId` is zero.
+ */
 export function clearBoss(entId = 0) {
   bossTracker.clear(entId);
 }
 
+/**
+ * Return the current boss tracker summary; callers receive the tracker-owned
+ * snapshot rather than a new persistent object contract.
+ */
 export function getBossState() {
   return bossTracker.getState();
 }
 
+/**
+ * Return the persisted current stage number (minimum 1).
+ */
 export function getStage() {
   return currentStage;
 }
 
+/**
+ * Return the current display name for the stage.
+ */
 export function getStageName() {
   return currentStageName;
 }
@@ -232,6 +264,10 @@ export function getStageFlow() {
   };
 }
 
+/**
+ * Set and persist the current stage. A changed numeric stage emits
+ * `stage_changed`; the name defaults to `Stage <number>`.
+ */
 export function setStage(stage, name = "") {
   const next = Math.max(1, Math.floor(Number(stage) || 1));
   const old = currentStage;
@@ -251,6 +287,10 @@ export function setStage(stage, name = "") {
   }
 }
 
+/**
+ * Return the current leader slot, invalidating it first when the player is no
+ * longer connected, alive, and human.
+ */
 export function getLeader() {
   if (leaderId > 0) {
     const p = reze.players.byId(leaderId);
@@ -262,6 +302,10 @@ export function getLeader() {
   return leaderId;
 }
 
+/**
+ * Assign a leader after validating a positive slot as a connected, alive human.
+ * Slot 0 always clears the leader. Returns whether the assignment was accepted.
+ */
 export function setLeader(id) {
   const next = Number(id) || 0;
   if (next > 0) {
@@ -281,10 +325,16 @@ export function setLeader(id) {
   return true;
 }
 
+/**
+ * Return the effective native semiclip mode: `off`, `humans`, or `all`.
+ */
 export function getSemiclipMode() {
   return semiclipEnabled ? semiclipMode : "off";
 }
 
+/**
+ * Apply a semiclip mode immediately. Unknown non-off values normalize to `all`.
+ */
 export function setSemiclipMode(mode) {
   const m = String(mode || "off").toLowerCase();
   if (m === "off" || m === "none") {
@@ -300,6 +350,10 @@ export function setSemiclipMode(mode) {
   applySemiclipMode();
 }
 
+/**
+ * Attempt `/unstuck` for a connected alive player, enforcing configuration and
+ * per-player cooldown and sending status chat. Returns whether the player moved.
+ */
 export function tryUnstuck(id) {
   const p = reze.players.byId(id);
   if (!p || !p.connected) return false;
@@ -331,6 +385,10 @@ export function tryUnstuck(id) {
 }
 
 // AMXX reze_director_unstuck_player: cooldown-free unstuck (reze_director.sma:1957)
+/**
+ * Native API helper that attempts one unstuck move without chat or cooldown.
+ * Returns `false` for invalid, disconnected, or dead players.
+ */
 export function unstuckPlayer(id) {
   const p = reze.players.byId(id);
   if (!p || !p.connected || !p.alive) return false;
@@ -338,11 +396,19 @@ export function unstuckPlayer(id) {
 }
 
 // AMXX reze_director_create_escape_zone (reze_director.sma:1905-1917)
+/**
+ * Create a runtime trigger-box escape zone and return its valid entity ID, or
+ * `0` if the native entity could not be created.
+ */
 export function createEscapeZone(mins, maxs, label = "ESCAPE") {
   return escapeController.create(mins, maxs, label);
 }
 
 // AMXX reze_director_announce_trigger (reze_director.sma:1785-1817)
+/**
+ * Broadcast a sanitized manual trigger activation, optionally start a defend
+ * timer, and emit `trigger_activated` with the resolved activator.
+ */
 export function announceTrigger(activatorId, text, defendSecs = 0) {
   const label = sanitizeDefendLabel(text || "TRIGGER");
   const p = activatorId >= 1 ? reze.players.byId(activatorId) : null;
@@ -364,15 +430,26 @@ export function announceTrigger(activatorId, text, defendSecs = 0) {
 }
 
 // AMXX reze_director_get_afk_time (reze_director.sma:1965)
+/**
+ * Return the currently accumulated AFK seconds for a slot, or zero if untracked.
+ */
 export function getAfkTime(id) {
   const st = afkState.get(id);
   return st ? st.seconds : 0;
 }
 
+/**
+ * Trigger the escape-win lifecycle for `activatorId` through the shared
+ * controller. Returns the controller's acceptance result.
+ */
 export function triggerEscapeWin(activatorId = 0) {
   return escapeController.triggerWin(activatorId);
 }
 
+/**
+ * Initialize director state, restore hot-reload values, and register map,
+ * config, player, command, and round lifecycle handlers. Repeated calls are no-ops.
+ */
 export function initDirector() {
   if (initialized) return;
   initialized = true;

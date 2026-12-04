@@ -8,6 +8,7 @@ from fastdl_process import _write_pid_file, configure_logging, daemonize
 
 
 def main():
+    """Run the FastDL HTTP sidecar until shutdown; exit with status 1 for a missing tree."""
     parser = argparse.ArgumentParser(description="ReZE Local HTTP FastDL Sidecar")
     parser.add_argument("--bind", default=os.environ.get("FASTDL_BIND", "0.0.0.0"), help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=int(os.environ.get("FASTDL_PORT", "8080")), help="Listen port (default: 8080)")

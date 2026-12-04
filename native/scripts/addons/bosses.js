@@ -228,8 +228,8 @@ function precacheAssets() {
   }
 }
 
-// precacheAssets & broadcastDhud follow
-
+// Zones receive lifecycle callbacks before the lifecycle API exists, avoiding a
+// creation cycle; every callback resolves this mutable reference at call time.
 let lifecycleApi = null;
 const zonesApi = createBossZoneModule({
   reze,
@@ -322,118 +322,195 @@ const runtimeApi = createBossRuntimeModule({
   lifecycle: lifecycleApi,
 });
 
+/**
+ * Normalize a stored boss zone with bounded geometry, preset, trigger, and HP
+ * defaults. Returns the normalized zone.
+ */
 export function normalizeBossZone(raw, idx = 0) {
   return zonesApi.normalizeBossZone(raw, idx);
 }
 
+/**
+ * Build a boss arena from a spawn point and radius-edge point, deriving floor
+ * height and applying optional preset/editor metadata.
+ */
 export function createBossZoneFromTwoPoints(spawnPos, edgePos, opts = {}) {
   return zonesApi.createBossZoneFromTwoPoints(spawnPos, edgePos, opts);
 }
 
+/** Return a shallow copy of the currently loaded boss-zone list. */
 export function getBossZones() {
   return zonesApi.getBossZones();
 }
 
+/** Return the loaded boss zone with `zoneId`, or `null`. */
 export function getZoneById(zoneId) {
   return zonesApi.getZoneById(zoneId);
 }
 
+/** Serialize loaded zones as the config-shaped `{ bosses: { zones } }` JSON. */
 export function exportBossZonesJson() {
   return zonesApi.exportBossZonesJson();
 }
 
+/**
+ * Reload and normalize boss zones from Zone Studio or config, then rebuild
+ * proximity trigger entities. Returns the active zone list.
+ */
 export function reloadBossZones() {
   return zonesApi.reloadBossZones();
 }
 
+/**
+ * Draw one boss arena's ring, spawn, and selection wireframe for Zone Studio,
+ * using a custom line callback or the supplied beam sprite.
+ */
 export function renderBossZoneWireframe(playerId, zone, sprBeam, selected, drawLine) {
   return zonesApi.renderBossZoneWireframe(playerId, zone, sprBeam, selected, drawLine);
 }
 
+/**
+ * Mutate one normalized zone through a supported editor field/delta operation.
+ * Returns the zone, or `null` for invalid input.
+ */
 export function nudgeBossZone(zone, field, delta) {
   return zonesApi.nudgeBossZone(zone, field, delta);
 }
 
+/**
+ * Return Zone Studio menu actions for preset, arena, floor, speed, HP, and
+ * hover-height fine tuning.
+ */
 export function getFineTuneItems(zone, session) {
   return zonesApi.getFineTuneItems(zone, session);
 }
 
+/**
+ * Return Zone Studio menu actions for trigger mode, BSP source, delays,
+ * intensity, and boss presentation settings.
+ */
 export function getSettingsItems(zone, session) {
   return zonesApi.getSettingsItems(zone, session);
 }
 
+/**
+ * Spawn a reduced non-lethal test boss for the zone and invoke `onDone` when the
+ * test ends or cannot start.
+ */
 export function onTestZone(playerId, zone, onDone) {
   return zonesApi.onTestZone(playerId, zone, onDone);
 }
 
+/**
+ * Poll armed proximity zones for eligible alive players and schedule matching
+ * boss spawns. `opts.ignoreState` may bypass normal round-state checks.
+ */
 export function checkProximityBoxTriggers(opts = {}) {
   return zonesApi.checkProximityBoxTriggers(opts);
 }
 
+/** Return whether the arena boss addon is enabled by configuration. */
 export function isEnabled() {
   return lifecycleApi.isEnabled();
 }
 
+/** Return the active boss record for an entity ID, or `null`. */
 export function getBoss(entId) {
   return lifecycleApi.getBoss(entId);
 }
 
+/** Return a snapshot array of every tracked active or dying boss record. */
 export function getActiveBosses() {
   return lifecycleApi.getActiveBosses();
 }
 
+/** Return whether at least one boss record is currently in its active state. */
 export function isAnyBossActive() {
   return lifecycleApi.isAnyBossActive();
 }
 
+/**
+ * Spawn and register a configured boss from options or a zone-like object.
+ * Returns the boss record, or `null` when disabled, unsupported, or invalid.
+ */
 export function spawnBoss(optsOrZone) {
   return lifecycleApi.spawnBoss(optsOrZone);
 }
 
+/**
+ * Spawn a boss ahead of a connected player's current aim using optional
+ * overrides. Returns the boss record, or `null` on failure.
+ */
 export function spawnBossAtPlayer(playerId, opts = {}) {
   return lifecycleApi.spawnBossAtPlayer(playerId, opts);
 }
 
+/**
+ * Apply guarded boss damage, track the attacker contribution, and trigger death
+ * at zero HP. Returns the current remaining HP (or zero if not found).
+ */
 export function damageBoss(entId, attackerId, rawDamage) {
   return lifecycleApi.damageBoss(entId, attackerId, rawDamage);
 }
 
+/**
+ * Begin a boss's death sequence, award participants, emit events, and schedule
+ * entity cleanup. Repeated calls on a dying/invalid boss are no-ops.
+ */
 export function killBoss(boss, killerId) {
   return lifecycleApi.killBoss(boss, killerId);
 }
 
+/**
+ * Immediately remove every tracked boss and clear associated AI, ability,
+ * objective, and world-UI state.
+ */
 export function despawnAllBosses() {
   return lifecycleApi.despawnAllBosses();
 }
 
+/**
+ * Trigger a named ability for a boss record or entity ID.
+ * Returns the ability controller's acceptance result.
+ */
 export function triggerBossAbility(bossOrEntId, abilityKey, target = null) {
   return lifecycleApi.triggerBossAbility(bossOrEntId, abilityKey, target);
 }
 
+/** Return the boss ability controller snapshot for an entity ID. */
 export function getBossAbilityState(entId) {
   return lifecycleApi.getBossAbilityState(entId);
 }
 
+/** Return a read-only AI state snapshot for an entity ID. */
 export function getBossAiState(entId) {
   return lifecycleApi.getBossAiState(entId);
 }
 
+/** Return whether active boss objective locks currently prevent escape. */
 export function isEscapeLockedByBoss() {
   return lifecycleApi.isEscapeLockedByBoss();
 }
 
+/** Return the number of active boss locks on escape objectives. */
 export function getActiveBossLockCount() {
   return lifecycleApi.getActiveBossLockCount();
 }
 
+/** Return the number of active spawned boss objective structures. */
 export function getActiveBossStructureCount() {
   return lifecycleApi.getActiveBossStructureCount();
 }
 
+/** Return the number of trigger sources currently held for boss objectives. */
 export function getHeldTriggerCount() {
   return lifecycleApi.getHeldTriggerCount();
 }
 
+/**
+ * Initialize assets, abilities, objectives, zones, runtime event handlers, and
+ * commands. Repeated calls are handled as no-ops by the lifecycle state.
+ */
 export function initBosses() {
   return runtimeApi.initBosses();
 }

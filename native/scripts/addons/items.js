@@ -286,6 +286,10 @@ export function pickDropSkill(pid) {
   return null;
 }
 
+/**
+ * Precache item assets, register the shop catalog, and install item lifecycle,
+ * status, and drop-key handlers. Repeated calls are no-ops.
+ */
 export function initItems() {
   if (initialized) return;
   initialized = true;

@@ -221,10 +221,17 @@ function saveAllPlayers() {
 // Public Exported API
 // ============================================================================
 
+/**
+ * Return the configured display name for the currency.
+ */
 export function getCurrencyName() {
   return currencyName;
 }
 
+/**
+ * Return the slot's current credit balance, loading persistent state on first
+ * access. Invalid or disconnected slots return zero.
+ */
 export function getCredits(id) {
   if (!isValidSlotId(id)) return 0;
   const rec = ensureRecord(id);
@@ -232,6 +239,10 @@ export function getCredits(id) {
   return rec.credits;
 }
 
+/**
+ * Test whether a valid slot can pay `cost`. Negative costs are rejected, while
+ * a zero cost succeeds even before a player record is loaded.
+ */
 export function canAfford(id, cost) {
   // AMXX CanAffordInternal (reze_economy.sma:788-797): cost < 0 -> false, cost == 0 -> true
   if (!isValidSlotId(id) || cost < 0) return false;
@@ -239,6 +250,12 @@ export function canAfford(id, cost) {
   return getCredits(id) >= cost;
 }
 
+/**
+ * Apply a signed integer credit delta through the cancellable
+ * `credits_change_pre` hook, clamp it to configured bounds, and emit
+ * `credits_changed`. Optionally notify a connected non-bot.
+ * @returns The resulting balance, or zero for an invalid slot.
+ */
 export function addCredits(id, amount, reason = "api", notify = false) {
   if (!isValidSlotId(id)) return 0;
   const rec = ensureRecord(id);
@@ -288,6 +305,10 @@ export function addCredits(id, amount, reason = "api", notify = false) {
   return rec.credits;
 }
 
+/**
+ * Atomically spend a non-negative integer cost when affordable.
+ * Returns `false` if validation, affordability, or the credit hook rejects it.
+ */
 export function takeCredits(id, cost, reason = "purchase") {
   const amt = Math.floor(Number(cost) || 0);
   if (amt < 0) return false; // AMXX TakeCreditsInternal (reze_economy.sma:690-693)
@@ -301,6 +322,10 @@ export function takeCredits(id, cost, reason = "purchase") {
 }
 
 // AMXX reze_econ_set_credits / reze_econ_is_loaded / reze_econ_save_player / reze_econ_save_all
+/**
+ * Force a slot's balance to an integer within configured bounds and mark it
+ * dirty. Emits `credits_changed` on actual changes and returns success.
+ */
 export function setCredits(id, amount, reason = "admin") {
   if (!isValidSlotId(id)) return false;
   const rec = ensureRecord(id);
@@ -321,11 +346,18 @@ export function setCredits(id, amount, reason = "admin") {
   return true;
 }
 
+/**
+ * Return whether a runtime economy record exists and has completed loading.
+ */
 export function isLoaded(id) {
   const rec = records.get(id);
   return Boolean(rec && rec.loaded);
 }
 
+/**
+ * `savePlayer(id)` saves one dirty, persistable record and returns success;
+ * `saveAllPlayers()` attempts each currently loaded dirty player record.
+ */
 export { savePlayer, saveAllPlayers };
 
 /**
@@ -349,6 +381,10 @@ export function reloadPlayerFromStorage(id) {
   return true;
 }
 
+/**
+ * Return a slot's XP, loading persistent state on first access. Invalid slots
+ * return zero.
+ */
 export function getXp(id) {
   if (!isValidSlotId(id)) return 0;
   const rec = ensureRecord(id);
@@ -356,6 +392,10 @@ export function getXp(id) {
   return rec.xp;
 }
 
+/**
+ * Return a slot's derived level, loading persistent state on first access.
+ * Invalid slots return level 1.
+ */
 export function getLevel(id) {
   if (!isValidSlotId(id)) return 1;
   const rec = ensureRecord(id);
@@ -363,11 +403,19 @@ export function getLevel(id) {
   return rec.level;
 }
 
+/**
+ * Return the cumulative XP threshold required for the slot's next level.
+ */
 export function getNextLevelXp(id) {
   const lvl = getLevel(id);
   return cumulativeXpForLevel(lvl + 1);
 }
 
+/**
+ * Apply an integer signed XP delta through the cancellable, modifiable
+ * `xp_change_pre` hook. Level-ups are emitted and persisted immediately.
+ * @returns The resulting XP, or zero for an invalid slot.
+ */
 export function addXp(id, amount, reason = "") {
   if (!isValidSlotId(id)) return 0;
   const delta = Math.floor(Number(amount) || 0);
@@ -418,6 +466,10 @@ export function addXp(id, amount, reason = "") {
   return rec.xp;
 }
 
+/**
+ * Force non-negative XP, recompute the level, and persist immediately on a
+ * level increase. Returns whether the player record was accepted.
+ */
 export function setXp(id, targetXp, reason = "api") {
   if (!isValidSlotId(id)) return false;
   const rec = ensureRecord(id);
@@ -472,6 +524,10 @@ export function setLevel(id, targetLevel, reason = "admin") {
   return { ok: true, level: rec.level, xp: rec.xp };
 }
 
+/**
+ * Initialize profiles, load config, hydrate connected slots, and register all
+ * economy event and command listeners. Repeated calls are no-ops.
+ */
 export function initEconomy() {
   if (initialized) return;
   initialized = true;

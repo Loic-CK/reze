@@ -38,6 +38,8 @@ const state = {
 };
 
 const context = { reze, cfg, core, classes, director, econ, profiles, state };
+// Later factories close over methods installed by earlier factories; keep this
+// registry -> access -> purchase -> menu order stable for the facade API.
 Object.assign(context, createShopRegistry(context));
 Object.assign(context, createShopPlayerAccess(context));
 Object.assign(context, createShopPurchase(context));
@@ -73,106 +75,188 @@ function restoreHotReloadState() {
   restoreMap(state.globalRoundBuys, saved.globalRoundBuys);
 }
 
+/**
+ * Purchase a registered item by key or object for a connected player.
+ * Enforces state, team, access, limits, cooldown, and affordability; `free`
+ * bypasses state/mode and cost checks but still applies item-side constraints.
+ * @returns `true` when purchase hooks and accounting complete.
+ */
 export function buyItem(playerId, keyOrItem, free = false) {
   return context.buyItem(playerId, keyOrItem, free);
 }
 
+/**
+ * Register or replace an item keyed case-insensitively by `spec.key`.
+ * Throws when the key is absent and returns the normalized registry entry.
+ */
 export function registerItem(spec) {
   return context.registerItem(spec);
 }
 
+/**
+ * Register an item specification in the `skill` category.
+ * Returns the normalized registry entry.
+ */
 export function registerSkill(spec) {
   return context.registerSkill(spec);
 }
 
+/** Return a new array containing all registered non-skill items. */
 export function getItems() {
   return context.getItems();
 }
 
+/** Return a new array containing all registered skill items. */
 export function getSkills() {
   return context.getSkills();
 }
 
+/**
+ * Set the callback used by menus to decide whether a slot can choose guns.
+ * Passing a non-function clears the provider.
+ */
 export function setCanChooseGunsProvider(fn) {
   return context.setCanChooseGunsProvider(fn);
 }
 
+/**
+ * Set the callback used for broad admin-only shop access.
+ * Passing a non-function restores the built-in Steam-ID fallback.
+ */
 export function setAdminChecker(fn) {
   return context.setAdminChecker(fn);
 }
 
+/**
+ * Set the callback used for item-specific admin flag checks.
+ * Passing a non-function clears flag-based custom validation.
+ */
 export function setAdminFlagsChecker(fn) {
   return context.setAdminFlagsChecker(fn);
 }
 
+/**
+ * Set the callback used to display a player's available RPG skill points.
+ * Passing a non-function clears the provider.
+ */
 export function setRpgSpProvider(fn) {
   return context.setRpgSpProvider(fn);
 }
 
+/**
+ * Find an enabled or disabled registry entry by key or alias, ignoring case and
+ * optional command prefixes. Returns `null` when no entry matches.
+ */
 export function findItem(query) {
   return context.findItem(query);
 }
 
+/** Return the total number of registered items and skills. */
 export function getItemCount() {
   return context.getItemCount();
 }
 
+/** Return an item's registry key by zero-based index, or `""` when out of range. */
 export function getItemKey(itemIndex) {
   return context.getItemKey(itemIndex);
 }
 
+/** Return an item's display name by zero-based index, or `""` when out of range. */
 export function getItemName(itemIndex) {
   return context.getItemName(itemIndex);
 }
 
+/** Return an item's current cost by zero-based index, or `0` when out of range. */
 export function getItemCost(itemIndex) {
   return context.getItemCost(itemIndex);
 }
 
+/**
+ * Set a registry entry's runtime cost to a non-negative integer.
+ * Returns whether the zero-based index existed.
+ */
 export function setItemCost(itemIndex, newCost) {
   return context.setItemCost(itemIndex, newCost);
 }
 
+/**
+ * Enable or disable a registry entry by zero-based index.
+ * Returns whether the index existed.
+ */
 export function setItemEnabled(itemIndex, enabled) {
   return context.setItemEnabled(itemIndex, enabled);
 }
 
+/** Return whether an indexed registry entry is enabled; invalid indexes are disabled. */
 export function isItemEnabled(itemIndex) {
   return context.isItemEnabled(itemIndex);
 }
 
+/**
+ * Apply supported default/runtime metadata updates by item key. Supported fields
+ * are name, cost, round/global limits, minimum level, and admin flags.
+ * @returns Whether the key and patch were valid.
+ */
 export function updateItemMeta(key, patch) {
   return context.updateItemMeta(key, patch);
 }
 
+/**
+ * Return the remaining cooldown in seconds for a player's/profile's item key.
+ */
 export function getCooldownLeft(playerId, key) {
   return context.getCooldownLeft(playerId, key);
 }
 
+/**
+ * Return a player's purchase count for the current round, or for the map when
+ * `perMap` is true. Unknown items return zero.
+ */
 export function getPlayerPurchases(playerId, keyOrItem, perMap = false) {
   return context.getPlayerPurchases(playerId, keyOrItem, perMap);
 }
 
+/**
+ * Open the skill catalog when `category` is `skill`/`skills`, otherwise the
+ * normal shop. Returns whether a menu was shown.
+ */
 export function openMenu(id, category = "all") {
   return context.openMenu(id, category);
 }
 
+/**
+ * Register a handler for an extension action in the unified main menu.
+ * The key is coerced to a string; `handler` is invoked only on menu selection.
+ */
 export function registerMainMenuAction(actionKey, handler) {
   return context.registerMainMenuAction(actionKey, handler);
 }
 
+/** Open the unified main menu for a connected non-bot slot; returns success. */
 export function openMainMenu(id) {
   return context.openMainMenu(id);
 }
 
+/**
+ * Open the purchasable item catalog for an alive connected non-bot.
+ * `page` is forwarded to the menu adapter. Returns whether a menu was shown.
+ */
 export function openShopMenu(id, page = 0) {
   return context.openShopMenu(id, page);
 }
 
+/**
+ * Open the active-skill catalog for an alive connected non-bot.
+ * `page` is forwarded to the menu adapter. Returns whether a menu was shown.
+ */
 export function openSkillsMenu(id, page = 0) {
   return context.openSkillsMenu(id, page);
 }
 
+/**
+ * Load shop configuration, restore hot-reload counters, and register config,
+ * menu, round, and command listeners. Repeated calls are no-ops.
+ */
 export function initShop() {
   if (state.initialized) return;
   state.initialized = true;

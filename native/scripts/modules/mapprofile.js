@@ -47,6 +47,7 @@ const ESCAPE_FALLBACK_RADIUS_Z = 64;
 const BOSS_MIN_HEALTH = 3000; // func_breakable at/above this HP is a boss candidate
 const BOSS_NAME_RE = /boss/i;
 
+/** Return whether zero-config map profiling is enabled. */
 export function isEnabled() {
   return Boolean(cfg.get("map_profiler.enabled", true));
 }

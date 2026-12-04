@@ -18,14 +18,17 @@ from typing import Callable
 
 
 def log(msg: str) -> None:
+    """Write a flushed installer status message to standard output."""
     print(f"[install] {msg}", flush=True)
 
 
 def warn(msg: str) -> None:
+    """Write a flushed installer warning to standard error."""
     print(f"[install] WARN: {msg}", file=sys.stderr, flush=True)
 
 
 def sha256_file(path: str) -> str:
+    """Return the lowercase SHA-256 hex digest of a file read in chunks."""
     h = hashlib.sha256()
     with open(path, "rb") as fh:
         while True:
@@ -37,6 +40,7 @@ def sha256_file(path: str) -> str:
 
 
 def strip_dot_slash(path: str) -> str:
+    """Normalize separators and remove repeated leading ``./`` components."""
     norm = path.replace("\\", "/")
     while norm.startswith("./"):
         norm = norm[2:]
@@ -59,7 +63,7 @@ def ensure_safe_child(root_dir: str, rel_path: str) -> str:
 
 
 def validate_goldsrc_mdl(path: str) -> bool:
-    """Return True if path is a valid GoldSrc StudioMDL v10 binary."""
+    """Return whether ``path`` has the expected GoldSrc StudioMDL v10 header."""
     if not os.path.isfile(path) or os.path.getsize(path) < 244:
         return False
     with open(path, "rb") as fh:
@@ -80,7 +84,7 @@ def patch_mdl_header_name(path: str, internal_name: str) -> None:
 
 
 def validate_goldsrc_bsp(path: str) -> bool:
-    """Return True if path is a valid GoldSrc BSP v30 file."""
+    """Return whether ``path`` has the minimum size and GoldSrc BSP v30 header."""
     if not os.path.isfile(path) or os.path.getsize(path) < 1024:
         return False
     with open(path, "rb") as fh:
@@ -99,7 +103,11 @@ def download_file(
     user_agent: str = "reze-installer/1.3.0",
     sha256_fn: Callable[[str], str] | None = None,
 ) -> bool:
-    """Download url to dest_path with cache & SHA-256 check. Returns False on 404."""
+    """Download and optionally verify a file, returning ``False`` only on HTTP 404.
+
+    A valid existing file is reused. Other failures are retried and ultimately
+    raise ``RuntimeError``; a checksum mismatch is never accepted.
+    """
     os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
     checksum = sha256_fn or sha256_file
     if os.path.isfile(dest_path) and os.path.getsize(dest_path) > 0:
@@ -151,7 +159,11 @@ def safe_extract_zip(
     skip_fn: Callable[[str], bool] | None = None,
     safe_child_fn: Callable[[str, str], str] | None = None,
 ) -> list[str]:
-    """Safely extract zip members matching prefix into dest_dir."""
+    """Extract non-directory ZIP members below ``dest_dir`` and return relative paths.
+
+    Only entries matching ``prefix`` and not rejected by ``skip_fn`` are written.
+    Archive paths are validated by ``safe_child_fn`` before extraction.
+    """
     extracted: list[str] = []
     safe_child = safe_child_fn or ensure_safe_child
     with zipfile.ZipFile(archive_path, "r") as zf:
@@ -184,7 +196,11 @@ def safe_extract_tar(
     safe_child_fn: Callable[[str, str], str] | None = None,
     strip_fn: Callable[[str], str] | None = None,
 ) -> list[str]:
-    """Safely extract tar (.tar.gz / .tar.xz) regular files into dest_dir."""
+    """Extract safe TAR files and directories below ``dest_dir`` in relative order.
+
+    Non-regular files are ignored. Files matching ``prefix`` and not rejected
+    by ``skip_fn`` are returned after their destination passes ``safe_child_fn``.
+    """
     extracted: list[str] = []
     safe_child = safe_child_fn or ensure_safe_child
     strip = strip_fn or strip_dot_slash
@@ -218,6 +234,7 @@ def safe_extract_tar(
 
 
 def ensure_executable(path: str) -> None:
+    """Add execute permissions for all users when ``path`` names a file."""
     if os.path.isfile(path):
         st = os.stat(path)
         os.chmod(path, st.st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)

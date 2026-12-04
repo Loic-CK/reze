@@ -124,14 +124,21 @@ function precacheAssets() {
   reze.server.precacheSound(SND_FLARE);
 }
 
+/** Return whether a valid slot is currently tracked as frost-frozen. */
 export function isFrozen(id) {
   return Boolean(id >= 1 && id <= 32 && playerFrozen[id]);
 }
 
+/** Return whether a valid slot has remaining napalm burn ticks. */
 export function isBurning(id) {
   return Boolean(id >= 1 && id <= 32 && burnTicksLeft[id] > 0);
 }
 
+/**
+ * Freeze an alive player for an explicit duration or the configured frost
+ * duration. The cancellable pre-hook may veto; applying twice is rejected.
+ * @returns Whether movement, rendering, and freeze state were applied.
+ */
 export function freezePlayer(id, durationSec = 0) {
   if (id < 1 || id > 32) return false;
   const p = reze.players.byId(id);
@@ -161,6 +168,11 @@ export function freezePlayer(id, durationSec = 0) {
   return true;
 }
 
+/**
+ * End an active frost freeze after the cancellable pre-hook. Optionally reset
+ * rendering while preserving the first-zombie freeze flag owned by core.
+ * @returns Whether the player was unfrozen.
+ */
 export function unfreezePlayer(id, resetVisual = true) {
   if (id < 1 || id > 32 || !playerFrozen[id]) return false;
   const pre = core.emit("frost_freeze_end_pre", {
@@ -186,6 +198,11 @@ export function unfreezePlayer(id, resetVisual = true) {
   return true;
 }
 
+/**
+ * Start or refresh napalm burn damage and a speed modifier on an alive player.
+ * The cancellable pre-hook may veto; `attackerId` receives damage attribution.
+ * @returns Whether burning was applied.
+ */
 export function burnPlayer(id, durationSec = 0, attackerId = 0) {
   if (id < 1 || id > 32) return false;
   const p = reze.players.byId(id);
@@ -210,6 +227,10 @@ export function burnPlayer(id, durationSec = 0, attackerId = 0) {
   return true;
 }
 
+/**
+ * End an active burn after its cancellable pre-hook and remove the slow modifier.
+ * @returns Whether the player was burning and the action was accepted.
+ */
 export function extinguishPlayer(id) {
   if (id < 1 || id > 32 || burnTicksLeft[id] <= 0) return false;
   const pre = core.emit("fire_burn_end_pre", {
@@ -569,6 +590,10 @@ function registerGrenadesAndShop() {
   });
 }
 
+/**
+ * Precache grenade assets, register grenade/shop bindings, and install status,
+ * movement, lifecycle, and damage-tick handlers. Repeated calls are no-ops.
+ */
 export function initGrenades() {
   if (initialized) return;
   initialized = true;

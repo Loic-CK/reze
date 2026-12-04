@@ -17,10 +17,18 @@ import { syncAllEzGamemodes } from "./ez_compat/gamemodes.js";
 import { handleEzAction } from "./ez_compat/actions.js";
 import { registerEzEventForwarders } from "./ez_compat/events.js";
 
+/**
+ * Return whether compat is enabled and the native Escapers-Zone bridge is
+ * currently attached.
+ */
 export function isActive() {
   return Boolean(ezState.enabled && reze.ezCompat && reze.ezCompat.isAttached());
 }
 
+/**
+ * Resynchronize item, class, and game-mode registries from the attached host.
+ * Disabled configurations and missing native bridges are ignored.
+ */
 export function syncAllFromHost() {
   if (!ezState.enabled || !reze.ezCompat) return;
   syncAllEzItems();
@@ -49,6 +57,10 @@ function handleRegistryChange(kind, id) {
   }
 }
 
+/**
+ * Load compatibility configuration and install native registry, action, and
+ * event handlers when the bridge exists. Repeated calls are no-ops.
+ */
 export function initEzCompat() {
   if (ezState.initialized) return;
   ezState.initialized = true;

@@ -198,6 +198,10 @@ function registerAllModes() {
   });
 }
 
+/**
+ * Register the classic and optional special round modes and their lifecycle
+ * handlers. Repeated calls are no-ops.
+ */
 export function initRounds() {
   if (initialized) return;
   initialized = true;

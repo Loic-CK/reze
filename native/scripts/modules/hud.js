@@ -217,46 +217,83 @@ function isZoneEditorActiveFor(id) {
 // Public Coordinator API (Used by modules & addons)
 // ============================================================================
 
+/**
+ * Register a unique callback that contributes boss summary data to the objective HUD.
+ * Invalid or duplicate providers are ignored.
+ */
 export function registerBossSummaryProvider(fn) {
   if (typeof fn === "function" && !hudRuntime.bossSummaryProviders.includes(fn)) {
     hudRuntime.bossSummaryProviders.push(fn);
   }
 }
 
+/**
+ * Register a unique callback that contributes escalation state to the objective HUD.
+ * Invalid or duplicate providers are ignored.
+ */
 export function registerEscalationSummaryProvider(fn) {
   if (typeof fn === "function" && !hudRuntime.escalationSummaryProviders.includes(fn)) {
     hudRuntime.escalationSummaryProviders.push(fn);
   }
 }
 
+/**
+ * Register a unique callback returning per-player status effects for status icons.
+ * Invalid or duplicate providers are ignored.
+ */
 export function registerStatusEffectProvider(fn) {
   if (typeof fn === "function" && !hudRuntime.statusEffectProviders.includes(fn)) {
     hudRuntime.statusEffectProviders.push(fn);
   }
 }
 
+/**
+ * Register a unique callback used to suppress player HUD channels while that
+ * player's zone editor owns the screen.
+ */
 export function registerZoneEditorCheck(fn) {
   if (typeof fn === "function" && !hudRuntime.zoneEditorChecks.includes(fn)) {
     hudRuntime.zoneEditorChecks.push(fn);
   }
 }
 
+/**
+ * Show a priority DHUD banner for one player (`target > 0`) or all eligible
+ * recipients (`target <= 0`). Returns the number of banners actually shown;
+ * lower HUD presets and lane arbitration may suppress delivery.
+ */
 export function showBanner(target, text, opts = {}) {
   return showBannerImpl(hudRuntime, target, text, opts);
 }
 
+/**
+ * Replace a player's (or all players') native status-text line for a bounded
+ * duration. Returns the number of recipients updated.
+ */
 export function showToast(target, text, durationSec = 2.5) {
   return showToastImpl(hudRuntime, target, text, durationSec);
 }
 
+/**
+ * Give a connected human a temporary native `BarTime2`, reserving that bar from
+ * the normal defend display. A non-positive duration clears the reservation.
+ */
 export function setPersonalBarTime(playerId, durationSec, startPercent = 100) {
   setPersonalBarTimeImpl(hudRuntime, playerId, durationSec, startPercent);
 }
 
+/**
+ * Release a personal bar reservation, restoring the active defend bar when
+ * applicable or clearing the native bar otherwise.
+ */
 export function clearPersonalBarTime(playerId) {
   clearPersonalBarTimeImpl(hudRuntime, playerId);
 }
 
+/**
+ * Render one EntWatch text frame for an eligible standard-HUD recipient.
+ * Returns `false` and clears the channel when preferences or zone editing block it.
+ */
 export function renderEntWatch(playerId, text) {
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot || p.hltv) return false;
@@ -289,6 +326,10 @@ export function renderEntWatch(playerId, text) {
   return true;
 }
 
+/**
+ * Clear the remembered EntWatch channel for a slot, unless zone editing still
+ * owns that player's display.
+ */
 export function clearEntWatch(playerId) {
   if (!hudRuntime.hadEntWatch[playerId]) return;
   hudRuntime.hadEntWatch[playerId] = false;
@@ -302,20 +343,33 @@ export function clearEntWatch(playerId) {
 // Player Toggles, Presets & HUD Preferences Menu
 // ============================================================================
 
+/**
+ * Return whether the global HUD and the slot's non-off preset are active.
+ */
 export function isHudEnabled(id) {
   return Boolean(hudEnabled && id >= 1 && id <= MAX_SLOTS && slotPrefs[id]?.preset !== HudPreset.OFF);
 }
 
+/**
+ * Return a slot's normalized HUD preset; invalid slots default to `standard`.
+ */
 export function getHudPreset(id) {
   if (id < 1 || id > MAX_SLOTS) return HudPreset.STANDARD;
   return slotPrefs[id]?.preset || HudPreset.STANDARD;
 }
 
+/**
+ * Return a copy of a slot's HUD preferences, or fresh defaults for an invalid slot.
+ */
 export function getPlayerHudPrefs(id) {
   if (id < 1 || id > MAX_SLOTS) return createDefaultPrefs();
   return { ...slotPrefs[id] };
 }
 
+/**
+ * Normalize and persist a slot's HUD preset, clear widgets that are no longer
+ * allowed, and optionally notify the player. Returns the applied preset.
+ */
 export function setHudPreset(id, preset, notify = false) {
   if (id < 1 || id > MAX_SLOTS) return HudPreset.STANDARD;
   const pref = slotPrefs[id];
@@ -347,6 +401,10 @@ export function setHudPreset(id, preset, notify = false) {
   return next;
 }
 
+/**
+ * Toggle a connected player's HUD between off and the last active preset.
+ * Returns the resulting enabled state.
+ */
 export function toggleHud(id) {
   const p = reze.players.byId(id);
   if (!p || !p.connected || id < 1 || id > MAX_SLOTS) return false;
@@ -359,6 +417,10 @@ export function toggleHud(id) {
   return target !== HudPreset.OFF;
 }
 
+/**
+ * Toggle a connected player's preset between `minimal` and `standard`.
+ * Returns `true` when minimal mode is now active.
+ */
 export function toggleHudMode(id) {
   const p = reze.players.byId(id);
   if (!p || !p.connected || id < 1 || id > MAX_SLOTS) return false;
@@ -368,6 +430,10 @@ export function toggleHudMode(id) {
   return target === HudPreset.MINIMAL;
 }
 
+/**
+ * Toggle and persist a connected player's speedometer preference, notifying
+ * them in chat. Returns the resulting enabled state.
+ */
 export function toggleSpeedometer(id) {
   const p = reze.players.byId(id);
   if (!p || !p.connected || id < 1 || id > MAX_SLOTS) return false;
@@ -382,11 +448,18 @@ export function toggleSpeedometer(id) {
   return pref.speed;
 }
 
+/**
+ * Return a slot's EntWatch preference; invalid slots default to enabled.
+ */
 export function isEntWatchEnabledFor(id) {
   if (id < 1 || id > MAX_SLOTS) return true;
   return Boolean(slotPrefs[id]?.entwatch);
 }
 
+/**
+ * Set and persist a slot's EntWatch preference, clearing its channel when
+ * disabled. Returns the resulting state, or `false` for an invalid slot.
+ */
 export function setEntWatchEnabledFor(id, enabled) {
   if (id < 1 || id > MAX_SLOTS) return false;
   slotPrefs[id].entwatch = Boolean(enabled);
@@ -395,6 +468,10 @@ export function setEntWatchEnabledFor(id, enabled) {
   return slotPrefs[id].entwatch;
 }
 
+/**
+ * Toggle and persist a slot's event-banner preference.
+ * Returns the resulting state, or `false` for an invalid slot.
+ */
 export function toggleBanners(id) {
   if (id < 1 || id > MAX_SLOTS) return false;
   slotPrefs[id].banners = !slotPrefs[id].banners;
@@ -402,6 +479,10 @@ export function toggleBanners(id) {
   return slotPrefs[id].banners;
 }
 
+/**
+ * Toggle and persist the slot's 3D boss UI preference, synchronizing native
+ * world UI immediately. Returns the resulting state.
+ */
 export function toggleBoss3d(id) {
   if (id < 1 || id > MAX_SLOTS) return false;
   const pref = slotPrefs[id];
@@ -432,6 +513,10 @@ function cyclePreset(id) {
 }
 
 // Unified Preferences & Visuals — 8 items, fits cleanly across 2 menu pages.
+/**
+ * Open the preferences-and-visuals menu for a connected non-bot player.
+ * Returns whether the menu was shown.
+ */
 export function openHudMenu(id) {
   const p = reze.players.byId(id);
   if (!p || !p.connected || p.bot) return false;
@@ -469,6 +554,10 @@ export function openHudMenu(id) {
   return true;
 }
 
+/**
+ * Override the class label and optional RGB rendered for a slot. An empty name
+ * clears the override. Returns `false` only for an invalid slot.
+ */
 export function setPlayerClassOverride(id, className, rgb = null) {
   if (id < 1 || id > MAX_SLOTS) return false;
   const name = String(className || "").trim();
@@ -483,6 +572,9 @@ export function setPlayerClassOverride(id, className, rgb = null) {
   return true;
 }
 
+/**
+ * Clear a slot's class-display override. Invalid slots are ignored.
+ */
 export function clearPlayerClassOverride(id) {
   if (id < 1 || id > MAX_SLOTS) return;
   hudRuntime.playerClassOverrides[id] = null;
@@ -492,6 +584,10 @@ export function clearPlayerClassOverride(id) {
 // Initialization & Hook Registration
 // ============================================================================
 
+/**
+ * Load HUD configuration and preferences, then register menu, lifecycle, and
+ * scheduled rendering handlers. Repeated calls are no-ops.
+ */
 export function initHud() {
   if (initialized) return;
   initialized = true;

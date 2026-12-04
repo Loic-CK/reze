@@ -199,11 +199,11 @@ package smoke test. It publishes both the immutable tag and `latest`:
 ```text
 registry.gitlab.com/loicck/reze/server:vX.Y.Z
 registry.gitlab.com/loicck/reze/server:latest
-registry.gitlab.com/loicck/reze/server:edge
 ```
 
-`:latest` and `:edge` both move from `main` only after its package smoke test, while
-SemVer tags remain immutable for pinned production deployment.
+`:latest` moves only after a release-tag build passes the package smoke test and
+publishes successfully. The `vX.Y.Z` tags remain immutable for pinned production
+deployment.
 
 Start it without cloning the repository:
 

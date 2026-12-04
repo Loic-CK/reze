@@ -12,6 +12,14 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+### Documentation
+
+- Added JSDoc contracts for the public QuickJS module facades and docstrings for
+  shipped Python tooling, including lifecycle and factory-ordering comments for
+  non-obvious invariants.
+- Updated the release-container examples to match the current `vX.Y.Z` registry
+  tags and removed the unpublished `:edge` image reference.
+
 ## [2.0.9] - 2026-12-04
 
 ### Changed
