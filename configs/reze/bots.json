@@ -5,8 +5,13 @@
     "follow_percent": 0,
     "max_followers": 0,
     "preferred_personality": "rusher",
+    "difficulty": 3,
     "camping_allowed": false,
     "walking_allowed": false,
-    "think_fps": 60
+    "team_semiclip": true,
+    "think_fps": 60,
+    "human_speed_multiplier": 1.15,
+    "press_escape_buttons": true,
+    "button_use_radius": 96.0
   }
 }

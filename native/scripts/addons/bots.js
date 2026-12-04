@@ -7,6 +7,7 @@ const MAX_BOTS = 31;
 const UNAVAILABLE_LOG_INTERVAL_SEC = 30;
 const QUOTA_OVERRIDE_STATE = "bots.yapb.quota_override";
 const TASK_FOLLOW_USER = 3;
+const BUTTON_USE_COOLDOWN_SEC = 1.5;
 const TASK_NAMES = Object.freeze([
   "Normal",
   "Pause",
@@ -28,6 +29,7 @@ let assigned = new Set();
 let lastUnavailableLog = -Infinity;
 let baselineOrigins = new Map();
 let retiringBots = new Set();
+let lastButtonAttempts = new Map();
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -57,6 +59,11 @@ function config() {
         "bots.behavior.preferred_personality",
         behavior.preferred_personality ?? "rusher"
       )).toLowerCase(),
+      difficulty: Math.trunc(clamp(
+        Number(cfg.get("bots.behavior.difficulty", behavior.difficulty ?? 3)),
+        0,
+        4
+      )),
       campingAllowed: Boolean(cfg.get(
         "bots.behavior.camping_allowed",
         behavior.camping_allowed ?? false
@@ -65,13 +72,39 @@ function config() {
         "bots.behavior.walking_allowed",
         behavior.walking_allowed ?? false
       )),
+      teamSemiclip: Boolean(cfg.get(
+        "bots.behavior.team_semiclip",
+        behavior.team_semiclip ?? true
+      )),
       thinkFps: Math.trunc(clamp(
         Number(cfg.get("bots.behavior.think_fps", behavior.think_fps ?? 60)),
         10,
         90
       )),
+      pressEscapeButtons: Boolean(cfg.get(
+        "bots.behavior.press_escape_buttons",
+        behavior.press_escape_buttons ?? true
+      )),
+      buttonUseRadius: clamp(
+        Number(cfg.get("bots.behavior.button_use_radius", behavior.button_use_radius ?? 96.0)),
+        48.0,
+        160.0
+      ),
     },
   };
+}
+
+function personalityId(name) {
+  switch (name) {
+    case "normal":
+      return 0;
+    case "rusher":
+      return 1;
+    case "careful":
+      return 2;
+    default:
+      return -1;
+  }
 }
 
 function checkAvailable() {
@@ -122,8 +155,16 @@ function syncBehavior() {
   const floats = [
     ["yb_user_follow_percent", behavior.followPercent],
     ["yb_user_max_followers", behavior.maxFollowers],
+    ["yb_difficulty", behavior.difficulty],
+    ["yb_difficulty_auto", 0],
+    ["yb_difficulty_lock", 0],
+    ["yb_dont_shoot", 0],
+    ["yb_ignore_enemies", 0],
+    ["yb_ignore_enemies_after_spawn_time", 0],
+    ["yb_stab_close_enemies", 1],
     ["yb_camping_allowed", behavior.campingAllowed ? 1 : 0],
     ["yb_walking_allowed", behavior.walkingAllowed ? 1 : 0],
+    ["yb_has_team_semiclip", behavior.teamSemiclip ? 1 : 0],
     ["yb_think_fps", behavior.thinkFps],
   ];
   for (const [name, expected] of floats) {
@@ -131,6 +172,17 @@ function syncBehavior() {
   }
   if (stringValue("yb_preferred_personality") !== behavior.personality) {
     setString("yb_preferred_personality", behavior.personality);
+  }
+  const personality = personalityId(behavior.personality);
+  for (const id of reze.bots.list?.() || []) {
+    const state = reze.bots.getState?.(id);
+    if (!state) continue;
+    if (Number(state.difficulty) !== behavior.difficulty) {
+      reze.bots.setDifficulty?.(id, behavior.difficulty);
+    }
+    if (personality >= 0 && Number(state.personality) !== personality) {
+      reze.bots.setPersonality?.(id, personality);
+    }
   }
   return true;
 }
@@ -172,20 +224,76 @@ function reconcileQuota() {
   return true;
 }
 
-function stageTarget() {
-  const flow = director.getStageFlow?.();
-  if (!flow || !Array.isArray(flow.stages) || flow.stages.length === 0) return null;
-  const stage = Number(director.getStage?.() ?? 1);
-  const rule = flow.stages.find((entry) => Number(entry.order) === stage);
-  const targetname = String(rule?.targetname || "").trim();
-  if (!targetname) return null;
+function targetForName(targetname) {
+  const name = String(targetname || "").trim();
+  if (!name) return null;
   const entities = typeof reze.bsp?.getEntities === "function" ? reze.bsp.getEntities() : [];
   const entity = entities.find((candidate) =>
-    String(candidate?.targetname || "").trim().toLowerCase() === targetname.toLowerCase()
+    String(candidate?.targetname || "").trim().toLowerCase() === name.toLowerCase()
   );
   const position = entity?.centroid || entity?.origin;
   if (!position) return null;
-  return { targetname, origin: { ...position } };
+  return {
+    targetname: String(entity.targetname || name),
+    classname: String(entity.classname || ""),
+    bspIndex: Number(entity.bspIndex) || 0,
+    origin: { ...position },
+  };
+}
+
+function fallbackEscapeButtonTarget() {
+  if (
+    typeof reze.bsp?.getObjectives !== "function" ||
+    typeof reze.bsp?.getCausalGraph !== "function"
+  ) {
+    return null;
+  }
+  const graph = reze.bsp.getCausalGraph();
+  const buttons = Array.isArray(graph?.buttons) ? graph.buttons : [];
+  const objectives = reze.bsp.getObjectives();
+  const matches = [];
+  for (const objective of Array.isArray(objectives) ? objectives : []) {
+    if (!objective?.isEscape) continue;
+    for (const button of buttons) {
+      if (
+        button?.method === "use" &&
+        (
+          (
+            Array.isArray(button.targetBspIndices) &&
+            button.targetBspIndices.some((index) => Number(index) === Number(objective.bspIndex))
+          ) ||
+          Number(button.bspIndex) === Number(objective.bspIndex) ||
+          (
+            String(button.targetname || "").toLowerCase() ===
+            String(objective.targetname || "").toLowerCase() &&
+            String(button.targetname || "").length > 0
+          )
+        )
+      ) {
+        matches.push({ objective, button });
+      }
+    }
+  }
+  if (matches.length !== 1) return null;
+  const { objective, button } = matches[0];
+  const position = button.position || objective.position;
+  if (!position) return null;
+  return {
+    targetname: String(button.targetname || objective.targetname || ""),
+    classname: String(button.classname || objective.classname || "func_button"),
+    bspIndex: Number(button.bspIndex) || Number(objective.bspIndex) || 0,
+    origin: { ...position },
+  };
+}
+
+function stageTarget() {
+  const flow = director.getStageFlow?.();
+  if (flow && Array.isArray(flow.stages) && flow.stages.length > 0) {
+    const stage = Number(director.getStage?.() ?? 1);
+    const rule = flow.stages.find((entry) => Number(entry.order) === stage);
+    return targetForName(rule?.targetname);
+  }
+  return fallbackEscapeButtonTarget();
 }
 
 function assignStageGoals() {
@@ -211,6 +319,62 @@ function updateMovementMetrics() {
     if (!baselineOrigins.has(id)) {
       baselineOrigins.set(id, { ...state.origin });
     }
+  }
+}
+
+function findLiveButton(target) {
+  if (
+    !target?.targetname ||
+    !String(target.classname).toLowerCase().startsWith("func_button") ||
+    typeof reze.entities?.findByClass !== "function"
+  ) {
+    return null;
+  }
+  const live = reze.entities.findByClass("func_button").filter((entity) =>
+    String(entity?.targetname || "").toLowerCase() === target.targetname.toLowerCase()
+  );
+  return live.length === 1 ? live[0] : null;
+}
+
+function pressActiveEscapeButton() {
+  if (!checkAvailable() || !config().behavior.pressEscapeButtons) return;
+  const target = stageTarget();
+  const button = findLiveButton(target);
+  if (!target || !button?.valid) return;
+  const now = Number(reze.server.gameTime) || 0;
+  const radius = config().behavior.buttonUseRadius;
+  const radiusSquared = radius * radius;
+
+  for (const id of reze.bots.list?.() || []) {
+    const player = reze.players.byId(id);
+    if (
+      !player?.connected ||
+      !player.alive ||
+      player.hltv ||
+      core.isZombie?.(id) ||
+      (typeof reze.bots.isBot === "function" && !reze.bots.isBot(id))
+    ) {
+      continue;
+    }
+    const dx = player.origin.x - target.origin.x;
+    const dy = player.origin.y - target.origin.y;
+    const dz = player.origin.z - target.origin.z;
+    if (dx * dx + dy * dy + dz * dz > radiusSquared) continue;
+
+    const eye = {
+      x: player.origin.x,
+      y: player.origin.y,
+      z: player.origin.z + (Number(player.viewOfs?.z) || 28),
+    };
+    const trace = reze.entities.traceLine?.(eye, target.origin, id, false);
+    if (!trace || trace.startSolid || trace.allSolid ||
+        (trace.hitEnt !== button.id && Number(trace.fraction) < 0.99)) {
+      continue;
+    }
+    const key = `${roundKey}:${director.getStage?.() ?? 0}:${button.id}:${id}`;
+    if (now - (lastButtonAttempts.get(key) ?? -Infinity) < BUTTON_USE_COOLDOWN_SEC) continue;
+    lastButtonAttempts.set(key, now);
+    reze.entities.useEntity(button.id, id);
   }
 }
 
@@ -290,7 +454,9 @@ function commandDiagnostic() {
     reze.server.print(
       `  #${id} ${(player?.name || "?").padEnd(16)} ` +
       `team=${player?.team ?? "?"} alive=${state.alive ? 1 : 0} ` +
-      `task=${task} goal=${state.goal} node=${state.node} stuck=${Number(state.stuckTime || 0).toFixed(1)}`
+      `task=${task} goal=${state.goal} node=${state.node} ` +
+      `difficulty=${state.difficulty} personality=${state.personality} ` +
+      `enemy=${state.enemy} stuck=${Number(state.stuckTime || 0).toFixed(1)}`
     );
   }
 }
@@ -312,6 +478,7 @@ function commandQuota(args = []) {
 export function initBots() {
   assigned = new Set();
   baselineOrigins = new Map();
+  lastButtonAttempts = new Map();
   roundKey += 1;
   const savedOverride = reze.state?.get?.(QUOTA_OVERRIDE_STATE);
   quotaOverride =
@@ -329,6 +496,7 @@ export function initBots() {
     roundKey += 1;
     assigned.clear();
     baselineOrigins.clear();
+    lastButtonAttempts.clear();
   });
   core.on("round_start", () => {
     syncBehavior();
@@ -338,6 +506,7 @@ export function initBots() {
     updateMovementMetrics();
   });
   core.on("stage_changed", () => assignStageGoals());
+  core.on("tick_10hz", () => pressActiveEscapeButton());
   core.on("tick_1hz", () => {
     syncBehavior();
     retireFollowingBots();

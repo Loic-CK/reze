@@ -106,10 +106,26 @@ JSValue GetState(JSContext* ctx, int argc, JSValueConst* argv) {
     JS_SetPropertyStr(ctx, result, "goal", JS_NewInt32(ctx, state.goal));
     JS_SetPropertyStr(ctx, result, "task", JS_NewInt32(ctx, state.task));
     JS_SetPropertyStr(ctx, result, "taskData", JS_NewInt32(ctx, state.taskData));
+    JS_SetPropertyStr(ctx, result, "difficulty", JS_NewInt32(ctx, state.difficulty));
+    JS_SetPropertyStr(ctx, result, "personality", JS_NewInt32(ctx, state.personality));
     JS_SetPropertyStr(ctx, result, "enemy", JS_NewInt32(ctx, state.enemy));
     JS_SetPropertyStr(ctx, result, "weapon", JS_NewInt32(ctx, state.weapon));
     JS_SetPropertyStr(ctx, result, "stuckTime", JS_NewFloat64(ctx, state.stuckTime));
     return result;
+}
+
+JSValue SetDifficulty(JSContext* ctx, int argc, JSValueConst* argv) {
+    int entity = 0;
+    if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
+    const int difficulty = argc >= 2 ? ToInt32(ctx, argv[1], -1) : -1;
+    return JS_NewBool(ctx, yapb::SetDifficulty(entity, difficulty));
+}
+
+JSValue SetPersonality(JSContext* ctx, int argc, JSValueConst* argv) {
+    int entity = 0;
+    if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
+    const int personality = argc >= 2 ? ToInt32(ctx, argv[1], -1) : -1;
+    return JS_NewBool(ctx, yapb::SetPersonality(entity, personality));
 }
 
 } // namespace
@@ -156,6 +172,14 @@ JSValue Bots_setQuota(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 
 JSValue Bots_setGoal(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return SetGoal(ctx, argc, argv);
+}
+
+JSValue Bots_setDifficulty(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return SetDifficulty(ctx, argc, argv);
+}
+
+JSValue Bots_setPersonality(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return SetPersonality(ctx, argc, argv);
 }
 
 JSValue Bots_getState(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {

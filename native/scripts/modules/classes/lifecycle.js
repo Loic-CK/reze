@@ -168,7 +168,11 @@ export function initClasses() {
     if (core.isCountdownHold()) return;
 
     const effSpeed = state.effectiveStats[p.id].speed;
-    ev.maxSpeed = effSpeed > 0.0 ? effSpeed : 1.0;
+    const speed = effSpeed > 0.0 ? effSpeed : 1.0;
+    const botMultiplier = p.bot && core.isHuman(p.id)
+      ? state.cfgBotHumanSpeedMultiplier
+      : 1.0;
+    ev.maxSpeed = Math.min(900.0, speed * botMultiplier);
     p.gravity = state.effectiveStats[p.id].gravity;
   });
 

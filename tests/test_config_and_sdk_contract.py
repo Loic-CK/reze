@@ -586,7 +586,10 @@ class ConfigAndSdkContractTests(unittest.TestCase):
         # BSP causal map and external YaPB bot declarations in reze.d.ts
         with open(REZE_DTS, "r", encoding="utf-8") as fh:
             dts_raw = fh.read()
-        for expected in ("getCausalGraph", "backend():", "available():", "setQuota", "setGoal"):
+        for expected in (
+            "getCausalGraph", "backend():", "available():", "setQuota",
+            "setGoal", "setDifficulty", "setPersonality",
+        ):
             self.assertIn(expected, dts_raw, "reze.d.ts missing bot/backend symbol %s" % expected)
 
     # ------------------------------------------------------------------
@@ -598,6 +601,12 @@ class ConfigAndSdkContractTests(unittest.TestCase):
         self.assertIsInstance(bots.get("target_total"), int)
         self.assertGreaterEqual(bots["target_total"], 0)
         self.assertLessEqual(bots["target_total"], 32)
+        behavior = bots.get("behavior")
+        self.assertIsInstance(behavior, dict)
+        self.assertGreaterEqual(behavior.get("difficulty"), 0)
+        self.assertLessEqual(behavior.get("difficulty"), 4)
+        self.assertGreater(behavior.get("human_speed_multiplier"), 1.0)
+        self.assertTrue(behavior.get("press_escape_buttons"))
 
 
 if __name__ == "__main__":

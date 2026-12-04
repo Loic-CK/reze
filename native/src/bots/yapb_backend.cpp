@@ -95,6 +95,8 @@ bool GetState(int entity, BotState& state) {
     state.goal = g_api->GetBotGoal(entity);
     state.task = g_api->GetBotTask(entity);
     state.taskData = g_api->GetBotTaskData(entity);
+    state.difficulty = g_api->GetBotDifficulty(entity);
+    state.personality = g_api->GetBotPersonality(entity);
     state.enemy = g_api->GetBotEnemy(entity);
     state.weapon = g_api->GetBotWeapon(entity);
     state.stuckTime = g_api->GetBotStuckTime(entity);
@@ -124,6 +126,14 @@ bool SetGoal(int entity, const Vec3& goal) {
     float origin[3] = {goal.x, goal.y, goal.z};
     g_api->SetBotGoalOrigin(entity, origin);
     return true;
+}
+
+bool SetDifficulty(int entity, int difficulty) {
+    return IsBot(entity) && g_api->SetBotDifficulty(entity, difficulty);
+}
+
+bool SetPersonality(int entity, int personality) {
+    return IsBot(entity) && g_api->SetBotPersonality(entity, personality);
 }
 
 } // namespace reze::yapb

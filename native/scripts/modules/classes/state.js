@@ -39,4 +39,5 @@ export const state = {
   cfgFastBhop: true,
   cfgNoJumpSlowdown: true,
   cfgBhopMaxSpeed: 450.0,
+  cfgBotHumanSpeedMultiplier: 1.15,
 };

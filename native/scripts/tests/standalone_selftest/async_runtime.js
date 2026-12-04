@@ -216,7 +216,10 @@ export function runAsyncRuntimeTests(runner) {
       runSync("bots_yapb_backend_contract", () => {
         assert(reze.bots.backend() === "yapb", `unexpected backend=${reze.bots.backend()}`);
         assert(typeof reze.bots.version() === "string", "version() must return a string");
-        for (const name of ["list", "count", "isBot", "add", "kick", "quota", "setQuota", "setGoal", "getState"]) {
+        for (const name of [
+          "list", "count", "isBot", "add", "kick", "quota", "setQuota",
+          "setGoal", "setDifficulty", "setPersonality", "getState",
+        ]) {
           assert(typeof reze.bots[name] === "function", `reze.bots.${name} missing`);
         }
         const ids = reze.bots.list();

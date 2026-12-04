@@ -321,6 +321,8 @@ JSValue Bots_kick(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv)
 JSValue Bots_quota(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_setQuota(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_setGoal(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
+JSValue Bots_setDifficulty(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
+JSValue Bots_setPersonality(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_getState(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue State_get(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue State_set(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);

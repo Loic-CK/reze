@@ -15,6 +15,8 @@ struct BotState {
     int goal = -1;
     int task = 0;
     int taskData = -1;
+    int difficulty = -1;
+    int personality = -1;
     int enemy = 0;
     int weapon = 0;
     float stuckTime = 0.0f;
@@ -32,5 +34,7 @@ bool Kick(int entity);
 bool SetQuota(int count);
 int GetQuota();
 bool SetGoal(int entity, const Vec3& goal);
+bool SetDifficulty(int entity, int difficulty);
+bool SetPersonality(int entity, int personality);
 
 } // namespace reze::yapb

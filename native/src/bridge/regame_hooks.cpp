@@ -223,6 +223,7 @@ void Hook_PM_Jump(IReGameHook_PM_Jump* chain) {
     const bool bhopBlocked = hardFrozen || speedLocked;
     const bool freshPress = (pm->oldbuttons & IN_JUMP) == 0;
     const bool onGround = (pm->onground != -1);
+    const bool bot = validPlayer && reze::engine::IsPlayerBot(id);
 
     float preSpeedXY = 0.0f;
     if (validPlayer && !hardFrozen && !pm->dead && pm->movetype == MOVETYPE_WALK) {
@@ -236,7 +237,9 @@ void Hook_PM_Jump(IReGameHook_PM_Jump* chain) {
                     preSpeedXY = std::sqrt(pm->velocity[0] * pm->velocity[0] + pm->velocity[1] * pm->velocity[1]);
                 }
             }
-        } else if (g_DoubleJumpEnabled && freshPress && pm->waterlevel < 2 &&
+        } else if (g_DoubleJumpEnabled &&
+                   (freshPress || (bot && pm->velocity[2] > 0.0f && pm->velocity[2] <= 80.0f)) &&
+                   pm->waterlevel < 2 &&
                    ((g_DoubleJumpAllowedMask & (1u << static_cast<uint32_t>(id - 1))) != 0u) && g_AirJumpsUsed[id] < g_DoubleJumpMaxAir) {
             pm->velocity[2] = g_DoubleJumpBoostZ;
             pm->flFallVelocity = 0.0f;

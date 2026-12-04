@@ -379,6 +379,8 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, botsObj, "quota", Bots_quota, 0);
     SetMethod(ctx, botsObj, "setQuota", Bots_setQuota, 1);
     SetMethod(ctx, botsObj, "setGoal", Bots_setGoal, 2);
+    SetMethod(ctx, botsObj, "setDifficulty", Bots_setDifficulty, 2);
+    SetMethod(ctx, botsObj, "setPersonality", Bots_setPersonality, 2);
     SetMethod(ctx, botsObj, "getState", Bots_getState, 1);
     JS_SetModuleExport(ctx, m, "bots", botsObj);
 

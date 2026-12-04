@@ -316,8 +316,8 @@ def cmd_install_steamcmd(args: argparse.Namespace) -> int:
     return _provision.cmd_install_steamcmd(args, _facade_api())
 
 
-def patch_yapb_cfg(cfg_path: str) -> None:
-    return _dependencies.patch_yapb_cfg(cfg_path)
+def patch_yapb_cfg(cfg_path: str, preserve_quota: bool = False) -> None:
+    return _dependencies.patch_yapb_cfg(cfg_path, preserve_quota=preserve_quota)
 
 
 def patch_yapb_custom_cfg(cfg_path: str) -> None:

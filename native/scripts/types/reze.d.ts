@@ -1107,6 +1107,8 @@ declare module "reze" {
     goal: number;
     task: number;
     taskData: number;
+    difficulty: number;
+    personality: number;
     enemy: number;
     weapon: number;
     stuckTime: number;
@@ -1125,6 +1127,8 @@ declare module "reze" {
     quota(): number;
     setQuota(count: number): boolean | void;
     setGoal(playerId: number, origin: Vec3): boolean | void;
+    setDifficulty(playerId: number, difficulty: number): boolean;
+    setPersonality(playerId: number, personality: number): boolean;
     getState(playerId: number): BotState | null;
   };
 

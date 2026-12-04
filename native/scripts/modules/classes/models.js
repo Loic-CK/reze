@@ -97,10 +97,6 @@ export function cancelBotModelTimers(id) {
   botModelTimers[id].length = 0;
 }
 
-function isBotPlayer(id) {
-  return Boolean(reze.bots && typeof reze.bots.isBot === "function" && reze.bots.isBot(id));
-}
-
 export function applyModelForPlayer(p, model, updateIndex = false) {
   if (!p || !p.connected) return;
   cancelBotModelTimers(p.id);
@@ -113,9 +109,7 @@ export function applyModelForPlayer(p, model, updateIndex = false) {
     p.setModel(m, false);
     recordAppliedModel(p.id, m);
     clearPendingModelQueueSlot(p.id);
-    if (!isBotPlayer(p.id)) {
-      scheduleBotModelReapply(p.id);
-    }
+    scheduleBotModelReapply(p.id);
   } else {
     enqueueModelSet(p.id, m, updateIndex);
   }
@@ -128,15 +122,13 @@ export function resetModelForPlayer(p, updateIndex = false) {
     p.resetModel(false);
     recordAppliedModel(p.id, "");
     clearPendingModelQueueSlot(p.id);
-    if (!isBotPlayer(p.id)) {
-      scheduleBotModelReapply(p.id);
-    }
+    scheduleBotModelReapply(p.id);
   } else {
     enqueueModelReset(p.id, updateIndex);
   }
 }
 
-const BOT_MODEL_REAPPLY_DELAYS_MS = [250, 1000];
+const BOT_MODEL_REAPPLY_DELAYS_MS = [250, 1000, 3000];
 
 function scheduleBotModelReapply(id) {
   if (!isValidPlayerId(id)) return;

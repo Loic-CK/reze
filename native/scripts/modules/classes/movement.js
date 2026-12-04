@@ -67,6 +67,11 @@ export function refreshConfigSettings() {
     0.0,
     Number(cfg.get("movement.bhop_max_speed", 450.0)) || 0.0
   );
+  state.cfgBotHumanSpeedMultiplier = clamp(
+    Number(cfg.get("bots.behavior.human_speed_multiplier", 1.15)) || 1.15,
+    1.0,
+    2.0
+  );
 
   applyMovementPolicy();
 }

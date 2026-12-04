@@ -8,20 +8,29 @@ import shutil
 import subprocess
 
 
-def patch_yapb_cfg(cfg_path: str) -> None:
+def patch_yapb_cfg(cfg_path: str, preserve_quota: bool = False) -> None:
     """Set a fresh YaPB baseline quota; ReZE adjusts bots to keep 15 players total."""
     if not os.path.isfile(cfg_path):
         return
     with open(cfg_path, "r", encoding="utf-8", errors="replace") as fh:
         text = fh.read()
-    text = re.sub(r'(?m)^yb_quota\s+"[^"]*"', 'yb_quota "15"', text)
-    text = re.sub(r'(?m)^yb_join_after_player\s+"[^"]*"', 'yb_join_after_player "0"', text)
+    if not preserve_quota:
+        text = re.sub(r'(?m)^yb_quota\s+"[^"]*"', 'yb_quota "15"', text)
+        text = re.sub(r'(?m)^yb_join_after_player\s+"[^"]*"', 'yb_join_after_player "0"', text)
     replacements = {
         "yb_user_follow_percent": "0",
         "yb_user_max_followers": "0",
         "yb_preferred_personality": "rusher",
+        "yb_difficulty": "3",
+        "yb_difficulty_auto": "0",
+        "yb_difficulty_lock": "0",
+        "yb_dont_shoot": "0",
+        "yb_ignore_enemies": "0",
+        "yb_ignore_enemies_after_spawn_time": "0",
+        "yb_stab_close_enemies": "1",
         "yb_camping_allowed": "0",
         "yb_walking_allowed": "0",
+        "yb_has_team_semiclip": "1",
         "yb_think_fps": "60.0",
     }
     for name, value in replacements.items():

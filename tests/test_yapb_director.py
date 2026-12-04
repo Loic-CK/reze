@@ -1,9 +1,13 @@
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import install_assets as ia  # noqa: E402
 
 
 class YapbDirectorTest(unittest.TestCase):
@@ -19,6 +23,27 @@ class YapbDirectorTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("PASS: YaPB director", result.stdout)
+
+    def test_yapb_runtime_config_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "yapb.cfg"
+            cfg.write_text('yb_quota "8"\nyb_join_after_player "1"\n', encoding="utf-8")
+            ia.patch_yapb_cfg(str(cfg), preserve_quota=True)
+            text = cfg.read_text(encoding="utf-8")
+        self.assertIn('yb_quota "8"', text)
+        self.assertIn('yb_join_after_player "1"', text)
+        for expected in (
+            'yb_preferred_personality "rusher"',
+            'yb_difficulty "3"',
+            'yb_difficulty_auto "0"',
+            'yb_difficulty_lock "0"',
+            'yb_dont_shoot "0"',
+            'yb_ignore_enemies "0"',
+            'yb_ignore_enemies_after_spawn_time "0"',
+            'yb_stab_close_enemies "1"',
+            'yb_has_team_semiclip "1"',
+        ):
+            self.assertIn(expected, text)
 
 
 if __name__ == "__main__":

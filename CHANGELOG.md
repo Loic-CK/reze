@@ -12,6 +12,22 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [2.0.6] - 2026-12-04
+
+### Fixed
+
+- Human YaPB bots now use the ReZE double jump after YaPB releases or omits the
+  second jump-button edge, move 15% faster than the base human class speed, and
+  retain their assigned Zombie Escape models after YaPB spawn processing.
+- ReZE now enforces combat-capable YaPB settings on every live bot, including
+  rusher personality, difficulty, enemy targeting, firing, and close knife
+  attacks, so human bots shoot and zombie bots can infect.
+- Human YaPB bots now route to owner-configured stage buttons and press a
+  reachable, visible `func_button`; on maps without a configured stage, ReZE
+  only assists when the BSP identifies one unambiguous use-activated escape
+  button. YaPB runtime config is reconciled on deploy so zombie-mode detection
+  also works for existing installations.
+
 ## [2.0.5] - 2026-12-04
 
 ### Fixed

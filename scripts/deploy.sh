@@ -19,6 +19,8 @@ DEPLOY_REZE_CONFIGS_DIR="$DEPLOY_CONFIGS_DIR/reze"
 DEPLOY_LANG_DIR="$AMXX_DIR/data/lang"
 DEPLOY_REZE_NATIVE_DIR="$CSTRIKE_DIR/addons/reze"
 DEPLOY_REZE_NATIVE_CONFIGS_DIR="$DEPLOY_REZE_NATIVE_DIR/configs"
+YAPB_CFG="$CSTRIKE_DIR/addons/yapb/conf/yapb.cfg"
+YAPB_CUSTOM_CFG="$CSTRIKE_DIR/addons/yapb/conf/custom.cfg"
 
 SRC_CONFIGS_REZE="$ROOT_DIR/configs/reze"
 SRC_AMXX_XVARS_SMA="$ROOT_DIR/configs/amxx/reze_ez_xvars.sma"
@@ -285,6 +287,26 @@ if [[ -d "$SRC_NATIVE_SCRIPTS" ]]; then
     NATIVE_SCRIPTS_SYNCED="$(find "$SRC_NATIVE_SCRIPTS" -type f ! -name '.gitkeep' | wc -l | tr -d ' ')"
 fi
 
+YAPB_CONFIG_STATUS="absent"
+if [[ -f "$YAPB_CFG" || -f "$YAPB_CUSTOM_CFG" ]]; then
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "[deploy][dry-run] Would enforce ReZE YaPB behavior and zombie-mode config"
+        YAPB_CONFIG_STATUS="dry-run"
+    else
+        ROOT_DIR="$ROOT_DIR" python3 - "$YAPB_CFG" "$YAPB_CUSTOM_CFG" <<'PY'
+import os
+import sys
+
+sys.path.insert(0, os.environ["ROOT_DIR"])
+from scripts.install._dependencies import patch_yapb_cfg, patch_yapb_custom_cfg
+
+patch_yapb_cfg(sys.argv[1], preserve_quota=True)
+patch_yapb_custom_cfg(sys.argv[2])
+PY
+        YAPB_CONFIG_STATUS="reconciled"
+    fi
+fi
+
 SPRITES_STATUS="skipped"
 if [[ -f "$ROOT_DIR/scripts/generate_hud_sprites.py" ]]; then
     if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -306,4 +328,5 @@ else
 fi
 echo "  - Configs : $NATIVE_CONFIGS_SYNCED file(s) -> addons/reze/configs/"
 echo "  - Native  : reze_mm_i386.so ($NATIVE_SO_STATUS), $NATIVE_SCRIPTS_SYNCED script file(s) -> addons/reze/scripts/"
+echo "  - YaPB    : behavior/custom config ($YAPB_CONFIG_STATUS)"
 echo "  - Sprites : HUD/3D Boss UI sprites ($SPRITES_STATUS -> cstrike/sprites/)"

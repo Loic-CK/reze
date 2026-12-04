@@ -9,18 +9,35 @@ async function fixture({
   targetTotal = 15,
   maxPlayers = 32,
   taskById = {},
+  stageFlow = {
+    total: 2,
+    stages: [{ order: 2, targetname: "gate_two" }],
+  },
+  objectives = [],
+  causalButtons = [],
 } = {}) {
   const handlers = new Map();
   const commands = new Map();
   const errors = [];
   const goals = [];
   const kicks = [];
+  const uses = [];
+  const difficultySets = [];
+  const personalitySets = [];
   const taskCounts = taskById;
   const cvars = new Map([
     ["yb_user_follow_percent", 20],
     ["yb_user_max_followers", 1],
+    ["yb_difficulty", 1],
+    ["yb_difficulty_auto", 1],
+    ["yb_difficulty_lock", 1],
+    ["yb_dont_shoot", 1],
+    ["yb_ignore_enemies", 1],
+    ["yb_ignore_enemies_after_spawn_time", 5],
+    ["yb_stab_close_enemies", 0],
     ["yb_camping_allowed", 1],
     ["yb_walking_allowed", 1],
+    ["yb_has_team_semiclip", 0],
     ["yb_think_fps", 40],
     ["yb_preferred_personality", "normal"],
   ]);
@@ -44,10 +61,14 @@ async function fixture({
     quota: () => quota,
     setQuota: (value) => { quota = value; return true; },
     setGoal: (id, origin) => { goals.push({ id, origin: { ...origin } }); return true; },
+    setDifficulty: (id, difficulty) => { difficultySets.push({ id, difficulty }); return true; },
+    setPersonality: (id, personality) => { personalitySets.push({ id, personality }); return true; },
     getState: (id) => ({
       alive: id === 1 || id === 2,
       origin: { x: id * 100, y: 0, z: 0 },
       task: taskCounts[id] ?? 0,
+      difficulty: 1,
+      personality: 0,
       stuckTime: 0,
     }),
   };
@@ -59,13 +80,38 @@ async function fixture({
     },
     bsp: {
       getEntities: () => [{
+        bspIndex: 7,
+        classname: "func_button",
         targetname: "gate_two",
         centroid: { x: 100, y: 200, z: 36 },
         origin: { x: 0, y: 0, z: 0 },
       }],
+      getObjectives: () => objectives,
+      getCausalGraph: () => ({ buttons: causalButtons }),
+    },
+    entities: {
+      findByClass: (classname) => classname === "func_button" ? [{
+        id: 40,
+        valid: true,
+        classname,
+        targetname: "gate_two",
+      }] : [],
+      traceLine: () => ({
+        endPos: { x: 0, y: 0, z: 0 },
+        planeNormal: { x: 0, y: 0, z: 1 },
+        fraction: 1,
+        hitEnt: 40,
+        allSolid: false,
+        startSolid: false,
+      }),
+      useEntity: (entityId, activatorId) => {
+        uses.push({ entityId, activatorId });
+        return true;
+      },
     },
     server: {
       realTime: 100,
+      gameTime: 100,
       maxPlayers,
       print() {},
       error: (message) => errors.push(message),
@@ -98,10 +144,7 @@ async function fixture({
   };
   const director = {
     getStage: () => stage,
-    getStageFlow: () => ({
-      total: 2,
-      stages: [{ order: 2, targetname: "gate_two" }],
-    }),
+    getStageFlow: () => stageFlow,
   };
   const mocks = new Map([
     [new URL("reze", entryUrl).href, reze],
@@ -141,7 +184,21 @@ async function fixture({
   const emit = (name) => {
     for (const callback of handlers.get(name) || []) callback({});
   };
-  return { source, players, goals, kicks, errors, commands, state, cvars, get quota() { return quota; }, emit };
+  return {
+    source,
+    players,
+    goals,
+    kicks,
+    uses,
+    difficultySets,
+    personalitySets,
+    errors,
+    commands,
+    state,
+    cvars,
+    get quota() { return quota; },
+    emit,
+  };
 }
 
 {
@@ -155,9 +212,25 @@ async function fixture({
   assert.equal(f.cvars.get("yb_user_follow_percent"), 0);
   assert.equal(f.cvars.get("yb_user_max_followers"), 0);
   assert.equal(f.cvars.get("yb_preferred_personality"), "rusher");
+  assert.equal(f.cvars.get("yb_difficulty"), 3);
+  assert.equal(f.cvars.get("yb_difficulty_auto"), 0);
+  assert.equal(f.cvars.get("yb_difficulty_lock"), 0);
+  assert.equal(f.cvars.get("yb_dont_shoot"), 0);
+  assert.equal(f.cvars.get("yb_ignore_enemies"), 0);
+  assert.equal(f.cvars.get("yb_ignore_enemies_after_spawn_time"), 0);
+  assert.equal(f.cvars.get("yb_stab_close_enemies"), 1);
   assert.equal(f.cvars.get("yb_camping_allowed"), 0);
   assert.equal(f.cvars.get("yb_walking_allowed"), 0);
+  assert.equal(f.cvars.get("yb_has_team_semiclip"), 1);
   assert.equal(f.cvars.get("yb_think_fps"), 60);
+  assert.deepEqual(f.difficultySets, [
+    { id: 1, difficulty: 3 },
+    { id: 2, difficulty: 3 },
+  ]);
+  assert.deepEqual(f.personalitySets, [
+    { id: 1, personality: 1 },
+    { id: 2, personality: 1 },
+  ]);
 }
 
 {
@@ -212,6 +285,61 @@ async function fixture({
 }
 
 {
+  const f = await fixture();
+  f.players[0].origin = { x: 130, y: 200, z: 36 };
+  f.players[0].viewOfs = { x: 0, y: 0, z: 28 };
+  f.emit("tick_10hz");
+  f.emit("tick_10hz");
+  assert.deepEqual(
+    f.uses,
+    [{ entityId: 40, activatorId: 1 }],
+    "a visible nearby active-stage button is used once before retry cooldown"
+  );
+}
+
+{
+  const f = await fixture({
+    stageFlow: { total: 0, stages: [] },
+    objectives: [
+      { bspIndex: 12, classname: "trigger_once", targetname: "exit_trigger", position: { x: 10, y: 10, z: 10 }, isEscape: true },
+    ],
+    causalButtons: [
+      {
+        bspIndex: 8,
+        targetname: "exit_button",
+        classname: "func_button",
+        position: { x: 30, y: 40, z: 50 },
+        method: "use",
+        targetBspIndices: [12],
+      },
+    ],
+  });
+  f.emit("stage_changed");
+  assert.deepEqual(
+    f.goals,
+    [{ id: 1, origin: { x: 30, y: 40, z: 50 } }],
+    "a unique causal escape-button link is used as the fallback objective"
+  );
+}
+
+{
+  const f = await fixture({
+    stageFlow: { total: 0, stages: [] },
+    objectives: [
+      { bspIndex: 10, classname: "func_button", targetname: "exit_a", position: { x: 10, y: 10, z: 10 }, isEscape: true },
+      { bspIndex: 11, classname: "func_button", targetname: "exit_b", position: { x: 20, y: 20, z: 20 }, isEscape: true },
+    ],
+    causalButtons: [
+      { bspIndex: 10, targetname: "exit_a", classname: "func_button", position: { x: 10, y: 10, z: 10 }, method: "use" },
+      { bspIndex: 11, targetname: "exit_b", classname: "func_button", position: { x: 20, y: 20, z: 20 }, method: "use" },
+    ],
+  });
+  f.emit("tick_10hz");
+  assert.equal(f.goals.length, 0, "ambiguous escape buttons do not become fallback goals");
+  assert.equal(f.uses.length, 0, "ambiguous escape buttons are never assisted");
+}
+
+{
   const f = await fixture({ taskById: { 1: 3, 2: 2 } });
   f.emit("tick_1hz");
   assert.deepEqual(f.kicks, [1], "active FollowUser tasks are retired");
@@ -219,4 +347,4 @@ async function fixture({
   assert.deepEqual(f.kicks, [1], "a retiring bot is only kicked once");
 }
 
-console.log("PASS: YaPB director quota, availability, goals, and facade contract");
+console.log("PASS: YaPB director quota, combat, goals, buttons, and facade contract");
