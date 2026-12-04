@@ -19,6 +19,6 @@
     armor_shred: { label: "Armor Shred", fmt: "pct", lowerIsBetter: false, icon: "claw" }
   };
   window.STAT_META = STAT_META;
-  if (window.addEventListener) window.addEventListener("load", init);
-  else if (window.attachEvent) window.attachEvent("onload", init);
+  if (window.addEventListener) window.addEventListener("load", function () { init(); });
+  else if (window.attachEvent) window.attachEvent("onload", function () { init(); });
 })();

@@ -1,6 +1,7 @@
 "use strict";
 
 function showTab(name) {
+  if (name === ACTIVE_TAB) return;
   ACTIVE_TAB = name;
   for (var i = 0; i < TABS.length; i++) {
     var pane = $("tab-" + TABS[i]);

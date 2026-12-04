@@ -14,6 +14,17 @@ import fastdl  # noqa: E402
 
 
 class PerformanceRegressionTests(unittest.TestCase):
+    def test_timer_pump_avoids_repeated_scans_and_shift_compaction(self):
+        pump = (ROOT / "native/src/js_host.cpp").read_text(encoding="utf-8")
+        dispatch = (ROOT / "native/src/js/dispatch.cpp").read_text(encoding="utf-8")
+        self.assertIn("std::vector<size_t> dueIndices;", pump)
+        self.assertIn("for (const size_t index : dueIndices)", pump)
+        self.assertNotIn("for (uint32_t tid : dueIds)", pump)
+        self.assertNotIn("it = vec.erase(it)", pump)
+        self.assertIn("vec[liveCount] = vec[i];", pump)
+        self.assertIn("const double nowSec = js_host::NowMonotonicSec();", dispatch)
+        self.assertNotIn("LastFrameTime()", dispatch)
+
     def test_leaderboard_query_cache(self):
         node = shutil.which("node")
         self.assertIsNotNone(node, "Node.js is required for leaderboard tests")
@@ -42,6 +53,18 @@ class PerformanceRegressionTests(unittest.TestCase):
         self.assertNotIn("\n  renderFeats();\n  renderLeaderboard();", settings)
         self.assertIn("DIRTY_PANEL.feats = false;", features)
         self.assertIn("DIRTY_PANEL.lb = false;", features)
+        self.assertIn("if (name === ACTIVE_TAB) return;", settings)
+
+    def test_rpg_bridge_polling_and_assets_are_throttled(self):
+        web = (ROOT / "native/scripts/addons/rpg/web.js").read_text(encoding="utf-8")
+        html = (ROOT / "scripts/web/rpg_tree.html").read_text(encoding="utf-8")
+        entrypoint = (ROOT / "scripts/web/rpg_tree.js").read_text(encoding="utf-8")
+        self.assertIn("const ACTIVE_BRIDGE_POLL_INTERVAL_MS = 250;", web)
+        self.assertIn("const IDLE_BRIDGE_POLL_INTERVAL_MS = 1000;", web)
+        self.assertNotIn("pollIdleSubTick", web)
+        self.assertIn('reze.on("tick_10hz", pollWebBridgeOnTick);', web)
+        self.assertIn('<script defer src="/rpg/assets/core.js"></script>', html)
+        self.assertIn('window.addEventListener("load", function () { init(); })', entrypoint)
 
     def test_rpg_assets_support_conditional_revalidation(self):
         with tempfile.TemporaryDirectory(prefix="reze-fastdl-cache-") as cstrike:

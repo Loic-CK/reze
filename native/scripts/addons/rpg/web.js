@@ -27,13 +27,13 @@ const BRIDGE_DIR = "addons/reze/data/rpg_bridge";
 const SESSIONS_DIR = "addons/reze/data/rpg_bridge/sessions";
 const WEB_BASE_URL_FILE = `${BRIDGE_DIR}/web_base_url.txt`;
 const SESSION_TTL_SEC = 1800;
+const ACTIVE_BRIDGE_POLL_INTERVAL_MS = 250;
+const IDLE_BRIDGE_POLL_INTERVAL_MS = 1000;
 
 const webSessions = new Map(); // token -> { token, playerId, profileId, expiresAt }
 const resSeenAt = new Map(); // res_<id>.json file name -> first-seen ms (M9)
 let lastSessionSweepMs = 0;
-// 10Hz sub-tick used to idle-throttle bridge directory scans when no web
-// sessions are live (scans at 1 Hz idle, full 10 Hz while sessions exist).
-let pollIdleSubTick = 0;
+let lastBridgePollMs = 0;
 let randomHexCounter = 0;
 
 /**
@@ -339,12 +339,6 @@ export function pollWebBridge() {
       expireStaleWebSessions();
     }
 
-    // Idle throttle: with no live web sessions, only scan the bridge dir at
-    // 1 Hz — crash-orphan request tokens still get an error response within
-    // <=1s (< the 2.5s fastdl.py timeout). Active sessions keep full 10 Hz.
-    pollIdleSubTick = (pollIdleSubTick + 1) % 10;
-    if (webSessions.size === 0 && pollIdleSubTick !== 1) return;
-
     let entries = [];
     try {
       entries = reze.server.listDir(BRIDGE_DIR) || [];
@@ -464,8 +458,20 @@ export function pollWebBridge() {
   }
 }
 
+function pollWebBridgeOnTick() {
+  // Directory scans are synchronous on the game frame. Keep direct callers
+  // immediate while rate-limiting the recurring 10 Hz event listener.
+  const nowMs = Date.now();
+  const pollIntervalMs = webSessions.size > 0
+    ? ACTIVE_BRIDGE_POLL_INTERVAL_MS
+    : IDLE_BRIDGE_POLL_INTERVAL_MS;
+  if (lastBridgePollMs > 0 && nowMs - lastBridgePollMs < pollIntervalMs) return;
+  lastBridgePollMs = nowMs;
+  pollWebBridge();
+}
+
 export function registerRpgWebListeners() {
-  reze.on("tick_10hz", pollWebBridge);
+  reze.on("tick_10hz", pollWebBridgeOnTick);
   reze.on("player_disconnect", (ev) => {
     if (ev && ev.playerId >= 1) cleanupWebSessionsForPlayer(ev.playerId);
   });

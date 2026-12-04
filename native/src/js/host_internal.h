@@ -134,7 +134,6 @@ void DestroyContextState(VmContextState* state);
 VmContextState* GetCtxState(JSContext* ctx);
 VmContextState* ActiveContextState();
 JSRuntime* ActiveRuntime();
-double LastFrameTime();
 int JsDispatchDepth();
 void RecordEventDispatch(double elapsedMs);
 void ResetDispatchPeak();

@@ -427,9 +427,10 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
 
             res_path = os.path.join(bridge_dir, f"res_{req_id}.json")
             timeout = getattr(self.server, "rpg_rpc_timeout", 2.5)
-            deadline = time.time() + timeout
+            deadline = time.monotonic() + timeout
+            poll_delay = 0.01
             result = None
-            while time.time() < deadline:
+            while time.monotonic() < deadline:
                 if os.path.exists(res_path):
                     try:
                         with open(res_path, "r", encoding="utf-8") as fh:
@@ -439,7 +440,8 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
                     except (OSError, ValueError):
                         # Partial write by the game server; keep polling.
                         pass
-                time.sleep(0.025)
+                time.sleep(poll_delay)
+                poll_delay = min(0.05, poll_delay * 2)
 
             if result is not None:
                 if isinstance(result, dict):

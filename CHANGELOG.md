@@ -20,6 +20,18 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 - Updated the release-container examples to match the current `vX.Y.Z` registry
   tags and removed the unpublished `:edge` image reference.
 
+## [2.0.10] - 2026-12-04
+
+### Performance
+
+- Made QuickJS timer dispatch and cancelled-timer compaction linear in the
+  timer count instead of repeatedly rescanning and shifting the timer vector.
+- Reduced synchronous RPG bridge directory scans from 10 Hz to 4 Hz with live
+  sessions, added bounded response-poll backoff, and skipped redundant same-tab
+  rendering.
+- Deferred ordered RPG web asset execution so browser parsing and script
+  downloads no longer block each other during page startup.
+
 ## [2.0.9] - 2026-12-04
 
 ### Changed

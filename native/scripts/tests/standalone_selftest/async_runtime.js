@@ -39,6 +39,32 @@ export function runAsyncRuntimeTests(runner) {
   const watchdogScale = Number(reze.server.vmStats().watchdogScale) || 1;
   const asyncResultWindowMs = watchdogScale > 1 ? 2500 : 700;
 
+  // Timer callbacks may cancel later work and append enough timers to force a
+  // vector reallocation.
+  const appendedTimerTotal = 64;
+  let timerMutatorFired = false;
+  let timerCancelledCallbackFired = false;
+  let timerCallbackInSameFrame = false;
+  let appendedTimersFired = 0;
+  let timerToCancel = 0;
+  let timerMutatorFrameTime = 0;
+  reze.setTimeout(() => {
+    timerMutatorFired = true;
+    timerMutatorFrameTime = reze.server.gameTime;
+    reze.clearTimer(timerToCancel);
+    for (let i = 0; i < appendedTimerTotal; i++) {
+      reze.setTimeout(() => {
+        if (reze.server.gameTime === timerMutatorFrameTime) {
+          timerCallbackInSameFrame = true;
+        }
+        appendedTimersFired += 1;
+      }, 0);
+    }
+  }, 1);
+  timerToCancel = reze.setTimeout(() => {
+    timerCancelledCallbackFired = true;
+  }, 1);
+
   // --- worldspawn grenade touch end-to-end (real HLDS physics path) ---
   // Spawn a real "grenade" above the human bot's feet; the floor (~36u below
   // origin.z) is hit in <0.1s at velocity.z=-800, so within the 700ms window
@@ -245,6 +271,23 @@ export function runAsyncRuntimeTests(runner) {
     if (typeof unsubSweep === "function") unsubSweep();
     if (sweepLaserId > 0) reze.lasers.remove(sweepLaserId);
     const afterExp = classes.getStat(expId, "speed");
+    try {
+      assert(timerMutatorFired, "timer mutator callback did not fire");
+      assert(!timerCancelledCallbackFired, "cancelled timer callback fired");
+      assert(!timerCallbackInSameFrame, "new timer fired during its originating game frame");
+      assert(
+        appendedTimersFired === appendedTimerTotal,
+        `only ${appendedTimersFired}/${appendedTimerTotal} appended timers fired`
+      );
+      pass(
+        "native_timer_mutation_contract",
+        `cancelled=skipped appended=${appendedTimersFired}`
+      );
+      counts.passed += 1;
+    } catch (err) {
+      fail("native_timer_mutation_contract", err instanceof Error ? err.message : String(err));
+      counts.failed += 1;
+    }
     if (boosted <= expBase + 10) {
       fail("standalone_classes_async_modifier_expiry", `modifier did not apply (${expBase} -> ${boosted})`);
       counts.failed += 1;

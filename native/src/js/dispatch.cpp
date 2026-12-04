@@ -231,7 +231,7 @@ uint32_t AddTimer(JSContext* ctx, JSValue fn, double delayMs, bool repeat) {
     if (!state) return 0;
 
     const double delaySec = std::max(0.0, delayMs / 1000.0);
-    const double nowSec = js_host::LastFrameTime() > 0.0 ? js_host::LastFrameTime() : js_host::NowMonotonicSec();
+    const double nowSec = js_host::NowMonotonicSec();
 
     js_host::TimerEntry t{};
     t.id = state->nextTimerId++;

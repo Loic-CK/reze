@@ -32,7 +32,6 @@ vm::VmStats g_stats{};
 WatchdogState g_watchdog{};
 int g_inJsDispatch = 0;
 bool g_reloadPending = false;
-double g_lastFrameTime = 0.0;
 std::unordered_map<std::string, std::string> g_hotState;
 
 double ReadWatchdogScale() {
@@ -282,10 +281,6 @@ JSRuntime* ActiveRuntime() {
     return g_rt;
 }
 
-double LastFrameTime() {
-    return g_lastFrameTime;
-}
-
 int JsDispatchDepth() {
     return g_inJsDispatch;
 }
@@ -347,7 +342,6 @@ bool Init(const std::string& scriptsDir) {
     g_scriptsDir = scriptsDir;
     g_stats = VmStats{};
     g_stats.scriptsDir = scriptsDir;
-    g_lastFrameTime = NowMonotonicSec();
     storage::Initialize(g_scriptsDir);
 
     g_rt = JS_NewRuntime();
@@ -549,32 +543,30 @@ void PumpFrame(double gameTime) {
     if (!g_active || !g_active->ctx) return;
 
     const double nowSec = NowMonotonicSec();
-    g_lastFrameTime = nowSec;
 
     // 1. Pump due timers safely (callbacks may add or cancel timers)
     if (!g_active->timers.empty()) {
-        std::vector<uint32_t> dueIds;
-        for (const auto& t : g_active->timers) {
+        std::vector<size_t> dueIndices;
+        for (size_t i = 0; i < g_active->timers.size(); ++i) {
+            const auto& t = g_active->timers[i];
             if (!t.cancelled && nowSec >= t.nextFireSec) {
-                dueIds.push_back(t.id);
+                dueIndices.push_back(i);
             }
         }
 
         JSContext* ctx = g_active->ctx;
         const double timersT0 = NowMonotonicSec();
-        for (uint32_t tid : dueIds) {
+        for (const size_t index : dueIndices) {
             if (!g_active || g_active->ctx != ctx) break; // reloaded mid-callback
 
             JSValue fnCopy = JS_UNDEFINED;
-            for (auto& t : g_active->timers) {
-                if (t.id == tid && !t.cancelled) {
-                    fnCopy = JS_DupValue(ctx, t.fn);
-                    if (t.repeat) {
-                        t.nextFireSec = nowSec + t.intervalSec;
-                    } else {
-                        t.cancelled = true;
-                    }
-                    break;
+            auto& timer = g_active->timers[index];
+            if (!timer.cancelled) {
+                fnCopy = JS_DupValue(ctx, timer.fn);
+                if (timer.repeat) {
+                    timer.nextFireSec = nowSec + timer.intervalSec;
+                } else {
+                    timer.cancelled = true;
                 }
             }
 
@@ -596,22 +588,26 @@ void PumpFrame(double gameTime) {
         // Prune cancelled timers
         if (g_active && g_active->ctx == ctx) {
             auto& vec = g_active->timers;
-            for (auto it = vec.begin(); it != vec.end();) {
-                if (it->cancelled) {
-                    JS_FreeValue(ctx, it->fn);
-                    it = vec.erase(it);
+            size_t liveCount = 0;
+            for (size_t i = 0; i < vec.size(); ++i) {
+                if (vec[i].cancelled) {
+                    JS_FreeValue(ctx, vec[i].fn);
                 } else {
-                    ++it;
+                    if (liveCount != i) {
+                        vec[liveCount] = vec[i];
+                    }
+                    ++liveCount;
                 }
             }
+            vec.resize(liveCount);
         }
 
         // PumpFrame runs outside any DispatchRaw, so timer time is attributed
         // directly to the current frame's JS accumulator — but only when at
         // least one timer actually fired.
-        if (!dueIds.empty()) {
+        if (!dueIndices.empty()) {
             const double timersMs = (NowMonotonicSec() - timersT0) * 1000.0;
-            profiler::RecordEvent("timer", timersMs, dueIds.size(), true, false);
+            profiler::RecordEvent("timer", timersMs, dueIndices.size(), true, false);
         }
     }
 
