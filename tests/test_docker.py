@@ -238,6 +238,11 @@ class DockerTest(unittest.TestCase):
         self.assertIn("--no-amxx", dockerfile)
         self.assertNotIn("+app_update 90", dockerfile)
         self.assertIn("+app_update 90 -beta steam_legacy validate", entrypoint)
+        self.assertIn(
+            "python3 /opt/reze/scripts/install_assets.py configure-cstrike",
+            entrypoint,
+        )
+        self.assertNotIn('if [[ ! -f "$CSTRIKE_DIR/server.cfg" ]]; then', entrypoint)
         self.assertIn('server:latest', ci)
         self.assertIn("publish-server-image:", ci)
         subprocess.run(["bash", "-n", str(ROOT / "scripts/docker/production-entrypoint.sh")],

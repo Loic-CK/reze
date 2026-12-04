@@ -12,6 +12,14 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-04
+
+### Fixed
+
+- Production container upgrades now merge required Metamod plugin entries on
+  every startup, so volumes created before YaPB ownership gain `yapb.so`
+  without replacing owner-edited `plugins.ini`.
+
 ## [2.0.2] - 2026-12-04
 
 ### Fixed

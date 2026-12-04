@@ -94,10 +94,11 @@ seed_reze() {
         printf '%s\n' "$VERSION" > "$MARKER"
     fi
 
-    if [[ ! -f "$CSTRIKE_DIR/server.cfg" ]]; then
-        python3 /opt/reze/scripts/install_assets.py configure-cstrike \
-            --repo-root /opt/reze --hlds-dir "$HLDS_DIR" --no-amxx
-    fi
+    # Existing volumes preserve owner config, but upgrades must still merge
+    # required managed plugin entries. In particular, pre-YaPB volumes may
+    # already have plugins.ini without yapb.so.
+    python3 /opt/reze/scripts/install_assets.py configure-cstrike \
+        --repo-root /opt/reze --hlds-dir "$HLDS_DIR" --no-amxx
     if [[ -f "$HLDS_DIR/steamclient.so" && ! -e "$HOME/.steam/sdk32/steamclient.so" ]]; then
         mkdir -p "$HOME/.steam/sdk32"
         ln -s "$HLDS_DIR/steamclient.so" "$HOME/.steam/sdk32/steamclient.so"
