@@ -179,6 +179,33 @@ needs_system_deps
         ):
             self.assertIn(flag, res.stdout)
 
+    def test_install_cli_enables_yapb_by_default_and_supports_opt_out(self):
+        cli_path = os.path.join(SCRIPTS_DIR, "install/cli.sh")
+        res = subprocess.run(
+            [
+                "bash",
+                "-c",
+                f'source "{cli_path}"; MODE=auto; WITH_YAPB=0; parse_cli_args; '
+                'printf "%s" "$WITH_YAPB"',
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(res.stdout, "1")
+        res = subprocess.run(
+            [
+                "bash",
+                "-c",
+                f'source "{cli_path}"; MODE=auto; WITH_YAPB=1; '
+                'parse_cli_args --no-yapb; printf "%s" "$WITH_YAPB"',
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(res.stdout, "0")
+
     def test_mdl_and_bsp_validation_and_header_patch(self):
         with tempfile.TemporaryDirectory() as tmp:
             good_mdl = os.path.join(tmp, "good.mdl")
@@ -289,7 +316,7 @@ needs_system_deps
                 plugins_ini = fh.read()
             self.assertIn("addons/reze/dlls/reze_mm_i386.so", plugins_ini)
             self.assertIn("addons/amxmodx/dlls/amxmodx_mm_i386.so", plugins_ini)
-            self.assertNotIn("addons/yapb/bin/yapb.so", plugins_ini)
+            self.assertIn("addons/yapb/bin/yapb.so", plugins_ini)
 
             server_cfg = os.path.join(cstrike_dir, "server.cfg")
             mode = stat.S_IMODE(os.stat(server_cfg).st_mode)
@@ -336,8 +363,8 @@ needs_system_deps
             self.assertEqual(rc, 0)
             with open(os.path.join(cstrike_dir, "addons/metamod/plugins.ini"), encoding="utf-8") as fh:
                 plugins_native = fh.read()
-            self.assertNotIn("amxmodx_mm_i386.so", plugins_native)
-            self.assertNotIn("addons/yapb/bin/yapb.so", plugins_native)
+            self.assertIn("amxmodx_mm_i386.so", plugins_native)
+            self.assertIn("addons/yapb/bin/yapb.so", plugins_native)
             with open(server_cfg, encoding="utf-8") as fh:
                 reset_cfg = fh.read()
             self.assertNotIn("// operator-custom-marker", reset_cfg)
@@ -409,6 +436,7 @@ needs_system_deps
                 "--cstrike-dir", dst_cs,
                 "--cache-dir", cache_dir,
                 "--assets-archive", bundle,
+                "--no-yapb",
             ])
             self.assertEqual(rc, 0)
             self.assertTrue(ia.assets_already_installed(dst_cs))
@@ -424,10 +452,11 @@ needs_system_deps
                 "--cstrike-dir", dst_cs,
                 "--cache-dir", cache_dir,
                 "--assets-archive", bundle,
+                "--no-yapb",
             ])
             self.assertEqual(rc, 0)
 
-    def test_optional_yapb_stack_download_and_existing_config_preservation(self):
+    def test_yapb_stack_default_opt_out_and_existing_config_preservation(self):
         for with_yapb in (False, True):
             with self.subTest(with_yapb=with_yapb), tempfile.TemporaryDirectory() as tmp:
                 cfg = os.path.join(tmp, "hlds/cstrike/addons/yapb/conf/yapb.cfg")
@@ -438,6 +467,8 @@ needs_system_deps
                         "--cache-dir", os.path.join(tmp, "cache"), "--no-amxx"]
                 if with_yapb:
                     args.append("--with-yapb")
+                else:
+                    args.append("--no-yapb")
                 with mock.patch.object(ia, "download_file", return_value=True) as download, \
                      mock.patch.object(ia, "safe_extract_zip"), \
                      mock.patch.object(ia, "safe_extract_tar") as extract:
@@ -451,7 +482,43 @@ needs_system_deps
                 else:
                     extract.assert_not_called()
 
-    def test_existing_plugins_survive_bot_mode_changes_until_explicit_replace(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(ia, "download_file", return_value=True) as download, \
+             mock.patch.object(ia, "safe_extract_zip"), \
+             mock.patch.object(ia, "safe_extract_tar"):
+            self.assertEqual(ia.main([
+                "install-stack", "--hlds-dir", os.path.join(tmp, "hlds"),
+                "--cache-dir", os.path.join(tmp, "cache"), "--no-amxx",
+            ]), 0)
+        self.assertIn(
+            ia.STACK_ARTIFACTS["yapb"]["url"],
+            [call.args[0] for call in download.call_args_list],
+        )
+
+    def test_yapb_custom_cfg_enables_reze_zombie_detection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            custom = os.path.join(tmp, "custom.cfg")
+            with open(custom, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "Mods {\n"
+                    "  ZMDetectCvar = zp_delay,zp_on\n"
+                    "  CustomCSDMSpawnPoint = view_spawn\n"
+                    "}\n"
+                )
+            ia.patch_yapb_custom_cfg(custom)
+            ia.patch_yapb_custom_cfg(custom)
+            with open(custom, encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertEqual(
+                text.count("reze_native_standalone"), 1
+            )
+            self.assertIn(
+                "ZMDetectCvar = zp_delay,zp_on,reze_native_standalone",
+                text,
+            )
+            self.assertIn("CustomCSDMSpawnPoint = view_spawn", text)
+
+    def test_existing_plugins_are_preserved_and_yapb_entry_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "cstrike/addons/metamod/plugins.ini")
             os.makedirs(os.path.dirname(path))
@@ -463,14 +530,17 @@ needs_system_deps
             self.assertEqual(ia.main(args), 0)
             with open(path, encoding="utf-8") as fh:
                 self.assertEqual(fh.read(), existing)
-            self.assertEqual(ia.main(args + ["--force-configs", "--with-yapb"]), 0)
+            self.assertEqual(ia.main(args + ["--force-configs"]), 0)
             with open(path, encoding="utf-8") as fh:
                 text = fh.read()
             self.assertEqual(text.count("linux addons/yapb/bin/yapb.so"), 1)
             self.assertIn("linux addons/reze/dlls/reze_mm_i386.so", text)
-            self.assertEqual(ia.main(args + ["--force-configs"]), 0)
+            self.assertIn("linux addons/operator/plugin.so", text)
+            self.assertEqual(ia.main(args + ["--force-configs", "--no-yapb"]), 0)
             with open(path, encoding="utf-8") as fh:
-                self.assertNotIn("addons/yapb/bin/yapb.so", fh.read())
+                text = fh.read()
+            self.assertIn("linux addons/yapb/bin/yapb.so", text)
+            self.assertIn("linux addons/operator/plugin.so", text)
 
     def test_native_assets_do_not_need_graph_but_opt_in_fetches_missing_graph(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -479,9 +549,36 @@ needs_system_deps
             with mock.patch.object(ia, "assets_already_installed", return_value=True), \
                  mock.patch.object(ia, "download_file", return_value=True) as download:
                 self.assertEqual(ia.main(args), 0)
+                self.assertEqual(download.call_args.args[0], ia.JP4_GRAPH_ARTIFACT["url"])
+                download.reset_mock()
+                self.assertEqual(ia.main(args + ["--no-yapb"]), 0)
                 download.assert_not_called()
                 self.assertEqual(ia.main(args + ["--with-yapb"]), 0)
                 self.assertEqual(download.call_args.args[0], ia.JP4_GRAPH_ARTIFACT["url"])
+
+    def test_yapb_and_graph_sources_are_immutable_and_licensed(self):
+        self.assertEqual(ia.STACK_ARTIFACTS["yapb"]["version"], "4.8.1432")
+        self.assertEqual(
+            ia.STACK_ARTIFACTS["yapb"]["url"],
+            "https://github.com/yapb/yapb/releases/download/continuous/"
+            "yapb-4.8.1432-linux.tar.xz",
+        )
+        self.assertEqual(
+            ia.STACK_ARTIFACTS["yapb"]["sha256"],
+            "643ea6950352b28816ed87eb5c9d67976a0adfd24b07b2dc81bca6e505401945",
+        )
+        self.assertEqual(
+            ia.STACK_ARTIFACTS["yapb"]["source_commit"],
+            "ba0859654e4e5b35b07873f61373858a4bd28909",
+        )
+        graph = ia.JP4_GRAPH_ARTIFACT
+        self.assertIn(graph["source_commit"], graph["url"])
+        self.assertEqual(
+            graph["sha256"],
+            "c6cc16c9e062fe286faf52b7289b7f65f913f31a96494597f49c81047cca17df",
+        )
+        self.assertEqual(graph["credit"], "Ark | Mysticpawn")
+        self.assertEqual(graph["license"], "CC BY-SA 4.0")
 
     def test_missing_maps_reuse_valid_core_assets_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -514,6 +611,7 @@ needs_system_deps
                 "install-assets",
                 "--cstrike-dir", cstrike_dir,
                 "--cache-dir", os.path.join(tmp, "cache"),
+                "--no-yapb",
             ]
             with mock.patch.dict(os.environ, {"REZE_ASSETS_URL": ""}), \
                  mock.patch.object(ia, "find_rar_extractor", return_value=("bsdtar", [])), \
@@ -562,6 +660,7 @@ needs_system_deps
                 "--cstrike-dir", cstrike_dir,
                 "--cache-dir", os.path.join(tmp, "cache"),
                 "--assets-archive", archive,
+                "--no-yapb",
             ]
             with mock.patch.object(ia, "install_assets_from_tarball"), \
                  mock.patch.object(ia, "find_rar_extractor", return_value=("unar", [])), \

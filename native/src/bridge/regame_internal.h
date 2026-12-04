@@ -57,9 +57,6 @@ double RehldsGetRealTime();
 bool RehldsEmitSound(int ent, int recipient, int channel, const char* sample,
                      float vol, float attn, int flags, int pitch);
 std::string RehldsGetPlayerIp(int id);
-bool RehldsDropClient(int id, const char* reason);
-void BeginFakeClientCreate(int id);
-void OnFakeClientPutInServer(int id, const char* name);
 void GetReGameApiVersion(int& major, int& minor);
 } // namespace reze::internal
 

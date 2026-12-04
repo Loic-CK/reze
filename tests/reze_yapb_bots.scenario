@@ -1,0 +1,26 @@
+# Focused YaPB backend ownership, quota, and reload contract.
+MAP de_dust2
+TIMEOUT 100
+METAMOD_REPLACE
+LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+LOAD_METAMOD addons/yapb/bin/yapb.so
+WAIT_FOR Log file started 25
+CMD meta list
+CMD reze_bot_status
+CMD reze_bot_quota 4
+SLEEP 20
+CMD reze_bot_status
+CMD status
+CMD reze_js_reload
+SLEEP 3
+CMD reze_bot_status
+CMD quit
+EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
+EXPECT ReZE Native[[:space:]]+RUN
+EXPECT YaPB[[:space:]]+RUN
+EXPECT 2 plugins, 2 running
+EXPECT \[ReZE YaPB\] backend=yapb available=true .*bots=[1-4] quota=4/
+EXPECT players :[[:space:]]+[1-9][0-9]* active
+EXPECT_NOT \[ReZE-JS ERROR\]
+EXPECT_NOT FATAL ERROR
+EXPECT_NOT Sys_Error

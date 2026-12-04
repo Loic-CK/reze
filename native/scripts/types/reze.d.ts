@@ -1099,265 +1099,35 @@ declare module "reze" {
     pushNearby(entId: number, radius?: number, speed?: number): void;
   };
 
-  export type BotMoveMode =
-    | "idle"
-    | "run_to"
-    | "backpedal_shoot"
-    | "hold"
-    | "climb_ladder"
-    | "swim"
-    | "crouch_vent"
-    | "ride_entity";
-
-  export type BotWeaponPref = "auto" | "primary" | "secondary" | "knife" | "grenade";
-
-  export interface BotProfileConfig {
-    maxTurnRateDeg?: number;
-    aimSmoothness?: number;
-    aimNoiseDeg?: number;
-    reactionSec?: number;
-    burstDurationSec?: number;
-    burstPauseSec?: number;
-    allowDoubleJump?: boolean;
-    allowCrouchOnKb?: boolean;
-    allowKnifeSprint?: boolean;
-  }
-
-  export interface BotCreateOptions {
-    team?: CsTeam;
-    respawn?: boolean;
-    profile?: BotProfileConfig;
-  }
-
-  export interface BotCommand {
-    mode?: BotMoveMode;
-    moveGoal?: Vec3;
-    hasMoveGoal?: boolean;
-    aimTarget?: Vec3;
-    hasAimTarget?: boolean;
-    targetEnt?: number;
-    rideEnt?: number;
-    fire?: boolean;
-    altFire?: boolean;
-    crouch?: boolean;
-    jump?: boolean;
-    doubleJump?: boolean;
-    use?: boolean;
-    reload?: boolean;
-    narrowTraversal?: boolean;
-    sprintKnifeAllowed?: boolean;
-    crouchOnKnockback?: boolean;
-    weaponPref?: BotWeaponPref;
-    grenadeClass?: string;
-  }
-
   export interface BotState {
-    managed: boolean;
+    available: boolean;
     alive: boolean;
-    activeMode: BotMoveMode;
     origin: Vec3;
-    velocity: Vec3;
-    viewAngles: Vec3;
-    speed2D: number;
+    node: number;
+    goal: number;
+    task: number;
+    taskData: number;
+    enemy: number;
+    weapon: number;
     stuckTime: number;
-    activeWeaponId: number;
-    groundEntity: number;
-    onGround: boolean;
-    onLadder: boolean;
-    inWater: boolean;
-    crouching: boolean;
-    firing: boolean;
-    commandExpired: boolean;
-    targetVisible: boolean;
-    aimingOnTarget: boolean;
-    aimErrorDeg: number;
   }
 
-  export type BotNavActionKind =
-    | "move_to"
-    | "break"
-    | "press"
-    | "board"
-    | "ride"
-    | "teleport"
-    | "wait_open";
-
-  export interface BotWorldSnapshot {
-    mapName: string;
-    pollTime: number;
-    valid: boolean;
-    doors: Array<{
-      bspIndex: number;
-      entId: number;
-      classname: string;
-      targetname: string;
-      center: Vec3;
-      absMin: Vec3;
-      absMax: Vec3;
-      solid: number;
-      toggleState: number;
-      startOpen: boolean;
-      toggleable: boolean;
-      useOnly: boolean;
-      passable: boolean;
-      isOpen: boolean;
-      isBlocking: boolean;
-      isMoving: boolean;
-      activators: BspActivatorLink[];
-    }>;
-    breakables: Array<{
-      bspIndex: number;
-      entId: number;
-      targetname: string;
-      center: Vec3;
-      absMin: Vec3;
-      absMax: Vec3;
-      health: number;
-      maxHealth: number;
-      solid: number;
-      triggerOnly: boolean;
-      kind: BspBreakableKind;
-      isBroken: boolean;
-      isBlocking: boolean;
-      activators: BspActivatorLink[];
-    }>;
-    vehicles: Array<{
-      bspIndex: number;
-      entId: number;
-      classname: string;
-      targetname: string;
-      boardingOrigin: Vec3;
-      finalDestination: Vec3;
-      liveOrigin: Vec3;
-      velocity: Vec3;
-      safeDeckWorldMin: Vec3;
-      safeDeckWorldMax: Vec3;
-      boardPoint: Vec3;
-      speed: number;
-      totalTravelDist: number;
-      isEscapeVehicle: boolean;
-      valid: boolean;
-      isMoving: boolean;
-      hasDeparted: boolean;
-      atStop: boolean;
-      reachedDestination: boolean;
-      nearestWaypointIdx: number;
-      activators: BspActivatorLink[];
-    }>;
-    teleports: Array<{
-      triggerBspIndex: number;
-      entId: number;
-      targetname: string;
-      destName: string;
-      triggerOrigin: Vec3;
-      destOrigin: Vec3;
-      hasDestination: boolean;
-      isActive: boolean;
-    }>;
-    buttons: Array<{
-      bspIndex: number;
-      entId: number;
-      classname: string;
-      targetname: string;
-      target: string;
-      position: Vec3;
-      method: BspActivationMethod;
-      waitSec: number;
-      delaySec: number;
-      onCooldown: boolean;
-      isUsable: boolean;
-      targetBspIndices: number[];
-    }>;
-  }
-
-  export interface BotNavQueryOptions {
-    stage?: number;
-    isZombie?: boolean;
-    preferFlank?: boolean;
-    preferWaterEdges?: boolean;
-    allowTeleports?: boolean;
-    allowVehicles?: boolean;
-    allowDoubleJump?: boolean;
-    botDps?: number;
-    maxSubGoalDepth?: number;
-    currentGroundEnt?: number;
-  }
-
-  export interface BotNavSubGoal {
-    action: BotNavActionKind;
-    entId: number;
-    bspIndex: number;
-    position: Vec3;
-    activationMethod: BspActivationMethod;
-    estimatedCost: number;
-    label: string;
-  }
-
-  export interface BotNavPlanResult {
-    valid: boolean;
-    partial: boolean;
-    totalCost: number;
-    waypoints: Vec3[];
-    waypointKinds: Array<"walk" | "jump" | "double_jump" | "crouch" | "ladder" | "swim" | "door" | "breakable" | "vehicle" | "teleport">;
-    waypointNarrow: boolean[];
-    subGoals: BotNavSubGoal[];
-  }
-
-  export interface BotProgressionTarget {
-    kind: "button" | "breakable" | "vehicle" | "objective";
-    bspIndex: number;
-    entId: number;
-    position: Vec3;
-    walkDistFromSpawn: number;
-    isEscape: boolean;
-    label: string;
-  }
-
-  export interface BotNavGraphStats {
-    mapName: string;
-    nodeCount: number;
-    edgeCount: number;
-    gridNodes: number;
-    spawnReachableNodes: number;
-    reachMin: Vec3;
-    reachMax: Vec3;
-    doorEdges: number;
-    breakableEdges: number;
-    vehicleEdges: number;
-    teleportEdges: number;
-    ladderEdges: number;
-  }
-
-  /** 60 Hz native autonomous bot lifecycle and steering/aiming motor. */
+  /** Thin interface to the external YaPB adapter. */
   export const bots: {
-    create(name: string, opts?: BotCreateOptions): number;
-    kick(playerId: number, reason?: string): boolean;
-    kickAll(reason?: string): void;
-    isManaged(playerId: number): boolean;
+    backend(): "yapb" | "unavailable";
+    available(): boolean;
+    version(): string;
     list(): number[];
     count(): number;
-    setProfile(playerId: number, profile: BotProfileConfig): boolean;
-    setCommand(playerId: number, cmd: BotCommand): boolean;
+    isBot(playerId: number): boolean;
+    add(queue?: boolean): boolean;
+    kick(playerId: number, reason?: string): boolean;
+    quota(): number;
+    setQuota(count: number): boolean | void;
+    setGoal(playerId: number, origin: Vec3): boolean | void;
     getState(playerId: number): BotState | null;
-    getWorldSnapshot(): BotWorldSnapshot;
-    planPath(from: Vec3, to: Vec3, opts?: BotNavQueryOptions): BotNavPlanResult;
-    getGraphStats(): BotNavGraphStats;
-    getProgressionTargets(): BotProgressionTarget[];
-    pickRoamTarget(from: Vec3): Vec3;
-    planSyntheticPath(entityText: string, modelBounds: BspModelBounds[], overrides: Record<string, unknown>, from: Vec3, to: Vec3, opts?: BotNavQueryOptions): BotNavPlanResult;
-    configureLearning(config: { enabled?: boolean; influenceNav?: boolean; maxNodes?: number; maxEdges?: number; sessionDecay?: number }): void;
-    setLearningContext(stage: number, active: boolean): void;
-    beginLearningRound(): void;
-    invalidatePlayerLearning(playerId: number): void;
-    /** Revocation survives automatic updates; only an explicit admin reset should rehabilitate. */
-    setPlayerTrust(playerId: number, weight: number, rehabilitate?: boolean): void;
-    recordOutcome(playerId: number, kind: "defend" | "grenade" | "denial" | "hazard", position: Vec3, aim: Vec3, success: boolean): void;
-    getTacticalHint(origin: Vec3, stage: number, isZombie: boolean): { position: Vec3; aim: Vec3; defendWeight: number; grenadeWeight: number; denialWeight: number; griefPenalty: number } | null;
-    resetMapGraph(): void;
-    getLearningStats(): { enabled: boolean; loaded: boolean; nodes: number; edges: number; pending: number; accepted: number; rejected: number; capacityDrops: number; saved: number; lastError: string };
   };
 
-  // ==========================================================================
   // Timers, Persistent Hot-Reload State, KV Storage & Profiler
   // ==========================================================================
 

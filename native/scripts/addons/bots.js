@@ -1,17 +1,235 @@
-/**
- * ReZE Native — Autonomous Zombie Escape Bot Planner facade.
- *
- * Bot behavior lives in the focused helpers under `addons/bots/`; this module
- * preserves the public import path and export surface used by the engine.
- */
+import * as reze from "reze";
+import * as cfg from "../core/config.js";
+import * as core from "../core/engine.js";
+import * as director from "../modules/director.js";
 
-export {
-  addBot,
-  evaluateRoundSkip,
-  getBotMeta,
-  getStatus,
-  kickBots,
-  setExternalControl,
-  shouldDeferToExternalBots,
-} from "./bots/lifecycle.js";
-export { initBots } from "./bots/integration.js";
+const MAX_BOTS = 31;
+const UNAVAILABLE_LOG_INTERVAL_SEC = 30;
+const QUOTA_OVERRIDE_STATE = "bots.yapb.quota_override";
+
+let available = false;
+let quotaOverride = null;
+let roundKey = 0;
+let assigned = new Set();
+let lastUnavailableLog = -Infinity;
+let baselineOrigins = new Map();
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function config() {
+  const domain = cfg.getDomain?.("bots") || {};
+  const target = Number(cfg.get("bots.target_total", domain.target_total ?? 15));
+  return {
+    backend: String(cfg.get("bots.backend", domain.backend ?? "yapb")).toLowerCase(),
+    targetTotal: Number.isFinite(target) ? Math.trunc(clamp(target, 0, 32)) : 15,
+  };
+}
+
+function checkAvailable() {
+  try {
+    available = Boolean(
+      config().backend === "yapb" &&
+      reze.bots &&
+      typeof reze.bots.available === "function" &&
+      reze.bots.available()
+    );
+  } catch {
+    available = false;
+  }
+  return available;
+}
+
+function realPlayers() {
+  return reze.players.all().filter((player) =>
+    player?.connected && !player.hltv && !player.bot && !reze.bots?.isBot?.(player.id)
+  ).length;
+}
+
+function desiredQuota() {
+  const maximum = Math.max(
+    0,
+    Math.min(MAX_BOTS, Number(reze.server.maxPlayers || 32) - realPlayers() - 1)
+  );
+  const target = quotaOverride ?? Math.max(0, config().targetTotal - realPlayers());
+  return Math.trunc(clamp(Number(target) || 0, 0, maximum));
+}
+
+function logUnavailable() {
+  const now = Number(reze.server.realTime) || 0;
+  if (now - lastUnavailableLog < UNAVAILABLE_LOG_INTERVAL_SEC) return;
+  lastUnavailableLog = now;
+  reze.server.error("[ReZE YaPB] YaPB backend unavailable; bot quota/director control disabled.");
+}
+
+function reconcileQuota() {
+  if (!checkAvailable()) {
+    logUnavailable();
+    return false;
+  }
+  const wanted = desiredQuota();
+  let current = -1;
+  try {
+    current = Number(reze.bots.quota());
+  } catch {
+    logUnavailable();
+    return false;
+  }
+  if (!Number.isFinite(current) || current !== wanted) reze.bots.setQuota(wanted);
+  return true;
+}
+
+function stageTarget() {
+  const flow = director.getStageFlow?.();
+  if (!flow || !Array.isArray(flow.stages) || flow.stages.length === 0) return null;
+  const stage = Number(director.getStage?.() ?? 1);
+  const rule = flow.stages.find((entry) => Number(entry.order) === stage);
+  const targetname = String(rule?.targetname || "").trim();
+  if (!targetname) return null;
+  const entities = typeof reze.bsp?.getEntities === "function" ? reze.bsp.getEntities() : [];
+  const entity = entities.find((candidate) =>
+    String(candidate?.targetname || "").trim().toLowerCase() === targetname.toLowerCase()
+  );
+  const position = entity?.centroid || entity?.origin;
+  if (!position) return null;
+  return { targetname, origin: { ...position } };
+}
+
+function assignStageGoals() {
+  if (!checkAvailable() || typeof reze.bots.setGoal !== "function") return;
+  const target = stageTarget();
+  if (!target) return;
+  for (const id of reze.bots.list?.() || []) {
+    const player = reze.players.byId(id);
+    if (!player?.connected || !player.alive || player.hltv || core.isZombie?.(id)) continue;
+    if (typeof reze.bots.isBot === "function" && !reze.bots.isBot(id)) continue;
+    const key = `${roundKey}:${target.targetname}:${id}`;
+    if (assigned.has(key)) continue;
+    reze.bots.setGoal(id, target.origin);
+    assigned.add(key);
+  }
+}
+
+function updateMovementMetrics() {
+  if (!checkAvailable()) return;
+  for (const id of reze.bots.list?.() || []) {
+    const state = reze.bots.getState?.(id);
+    if (!state?.alive || !state.origin) continue;
+    if (!baselineOrigins.has(id)) {
+      baselineOrigins.set(id, { ...state.origin });
+    }
+  }
+}
+
+function movementMetrics() {
+  let moved = 0;
+  let maxTravel = 0;
+  let stuck = 0;
+  if (!available) return { moved, maxTravel, stuck };
+  for (const id of reze.bots.list?.() || []) {
+    const state = reze.bots.getState?.(id);
+    const baseline = baselineOrigins.get(id);
+    if (!state?.alive || !state.origin || !baseline) continue;
+    const travel = Math.hypot(
+      state.origin.x - baseline.x,
+      state.origin.y - baseline.y,
+      state.origin.z - baseline.z
+    );
+    if (travel >= 128) moved += 1;
+    maxTravel = Math.max(maxTravel, travel);
+    if ((state.stuckTime || 0) >= 5) stuck += 1;
+  }
+  return { moved, maxTravel, stuck };
+}
+
+export function getStatus() {
+  let version = "unavailable";
+  if (checkAvailable()) {
+    try {
+      version = String(reze.bots.version?.() || "unknown");
+    } catch {
+      version = "unknown";
+    }
+  }
+  const metrics = movementMetrics();
+  return {
+    available,
+    backend: config().backend,
+    version,
+    quota: available ? Number(reze.bots.quota?.() ?? 0) : 0,
+    bots: available ? Number(reze.bots.count?.() ?? reze.bots.list?.()?.length ?? 0) : 0,
+    targetTotal: config().targetTotal,
+    desiredQuota: desiredQuota(),
+    moved: metrics.moved,
+    travelMax: Math.round(metrics.maxTravel),
+    stuck: metrics.stuck,
+  };
+}
+
+function commandStatus() {
+  const status = getStatus();
+  reze.server.print(
+    `[ReZE YaPB] backend=${status.backend} available=${status.available} version=${status.version} ` +
+    `bots=${status.bots} quota=${status.quota}/${status.desiredQuota} ` +
+    `target_total=${status.targetTotal} moved=${status.moved} ` +
+    `travel_max=${status.travelMax} stuck=${status.stuck}`
+  );
+}
+
+function commandQuota(args = []) {
+  if (args.length === 0) {
+    reze.server.print(`[ReZE YaPB] quota=${getStatus().quota} desired=${getStatus().desiredQuota}`);
+    return;
+  }
+  const value = Number(args[0]);
+  if (!Number.isFinite(value) || value < -1) {
+    reze.server.print("[ReZE YaPB] Usage: reze_bot_quota [-1|count]");
+    return;
+  }
+  quotaOverride = value === -1 ? null : Math.trunc(value);
+  reconcileQuota();
+}
+
+export function initBots() {
+  assigned = new Set();
+  baselineOrigins = new Map();
+  roundKey += 1;
+  const savedOverride = reze.state?.get?.(QUOTA_OVERRIDE_STATE);
+  quotaOverride =
+    Number.isInteger(savedOverride) && savedOverride >= 0
+      ? savedOverride
+      : null;
+  reze.state?.del?.(QUOTA_OVERRIDE_STATE);
+  checkAvailable();
+
+  reze.registerCommand("reze_bot_status", commandStatus);
+  reze.registerCommand("reze_bot_diagnostic", commandStatus);
+  reze.registerCommand("reze_bot_quota", commandQuota);
+
+  core.on("round_start_pre", () => {
+    roundKey += 1;
+    assigned.clear();
+    baselineOrigins.clear();
+  });
+  core.on("round_start", () => {
+    reconcileQuota();
+    assignStageGoals();
+    updateMovementMetrics();
+  });
+  core.on("stage_changed", () => assignStageGoals());
+  core.on("tick_1hz", () => {
+    reconcileQuota();
+    assignStageGoals();
+    updateMovementMetrics();
+  });
+  reze.on?.("before_reload", () => {
+    reze.state?.set?.(
+      QUOTA_OVERRIDE_STATE,
+      quotaOverride
+    );
+  });
+
+  reconcileQuota();
+  updateMovementMetrics();
+}

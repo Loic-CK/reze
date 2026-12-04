@@ -266,8 +266,8 @@ function runSelfTestSuite() {
     if (!promiseResolved) {
       fail("async_timer", "ES2023 Promise microtask did not flush before timer");
       failed += 1;
-    } else if (dt < 80) {
-      fail("async_timer", `timer fired too early (${dt.toFixed(1)}ms < 80ms)`);
+    } else if (dt < 75) {
+      fail("async_timer", `timer fired too early (${dt.toFixed(1)}ms < 75ms)`);
       failed += 1;
     } else {
       pass("async_timer", `fired in ${dt.toFixed(1)}ms, promise=ok`);

@@ -97,8 +97,8 @@ export function cancelBotModelTimers(id) {
   botModelTimers[id].length = 0;
 }
 
-function isNativeManagedBot(id) {
-  return Boolean(reze.bots && typeof reze.bots.isManaged === "function" && reze.bots.isManaged(id));
+function isBotPlayer(id) {
+  return Boolean(reze.bots && typeof reze.bots.isBot === "function" && reze.bots.isBot(id));
 }
 
 export function applyModelForPlayer(p, model, updateIndex = false) {
@@ -113,7 +113,7 @@ export function applyModelForPlayer(p, model, updateIndex = false) {
     p.setModel(m, false);
     recordAppliedModel(p.id, m);
     clearPendingModelQueueSlot(p.id);
-    if (!isNativeManagedBot(p.id)) {
+    if (!isBotPlayer(p.id)) {
       scheduleBotModelReapply(p.id);
     }
   } else {
@@ -128,7 +128,7 @@ export function resetModelForPlayer(p, updateIndex = false) {
     p.resetModel(false);
     recordAppliedModel(p.id, "");
     clearPendingModelQueueSlot(p.id);
-    if (!isNativeManagedBot(p.id)) {
+    if (!isBotPlayer(p.id)) {
       scheduleBotModelReapply(p.id);
     }
   } else {

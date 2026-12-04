@@ -1,0 +1,29 @@
+# YaPB 4.8 Zombie Escape movement and controller-ownership smoke test.
+MAP ze_jurassicpark4
+TIMEOUT 180
+EMULATION_TIME_SCALE 1
+METAMOD_REPLACE
+LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+LOAD_METAMOD addons/yapb/bin/yapb.so
+
+WAIT_FOR Log file started 25
+WAIT_FOR Started map "ze_jurassicpark4" 25
+CMD meta list
+CMD reze_bot_quota 8
+WAIT_FOR entered the game 30
+SLEEP 5
+CMD reze_bot_diagnostic
+SLEEP 30
+CMD reze_bot_diagnostic
+SLEEP 30
+CMD reze_bot_status
+CMD quit
+
+EXPECT ReZE Native[[:space:]]+RUN
+EXPECT YaPB[[:space:]]+RUN
+EXPECT 2 plugins, 2 running
+EXPECT \[ReZE YaPB\] backend=yapb available=true .*bots=8 quota=8/
+EXPECT \[ReZE YaPB\].*moved=[4-8].*travel_max=([3-9][0-9][0-9]|[1-9][0-9]{3,})
+EXPECT_NOT \[ReZE-JS ERROR\]
+EXPECT_NOT FATAL ERROR
+EXPECT_NOT Sys_Error

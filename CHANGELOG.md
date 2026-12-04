@@ -12,9 +12,43 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-04
+
+### Changed
+
+- Replaced the ReZE-owned fake-client motor and generic BSP planner with pinned
+  YaPB 4.8.1432. Fresh installs now enable YaPB by default, while ReZE keeps a
+  thin quota/status adapter and assigns owner-configured ZE stage goals.
+- YaPB's zombie-mode detector now includes the ReZE native cvar, so its infected
+  team behavior is enabled when ReZE runs.
+- Added isolated YaPB ownership, no-YaPB fallback, and Zombie Escape movement
+  scenarios; eight YaPB bots traversed `ze_jurassicpark4` with no stuck bot and
+  a maximum displacement over 4,000 units.
+- The `reze.bots` JavaScript contract is now intentionally limited to YaPB
+  availability, population, quota, goal, and state operations; movement,
+  navigation, telemetry learning, and tactical world snapshots were removed.
+
+### Removed
+
+- Removed the native bot motor, trace-derived navigation grid/planner, live bot
+  world tracker, human-route learning graph, profile/archetype planner, and their
+  legacy unit/scenario coverage.
+- Replaced the old `bots.json` schema with the breaking
+  `{ backend: "yapb", target_total }` contract.
+
+### Documentation
+
+- Added a 2026 bot architecture audit covering current implementation gaps, modern GoldSrc bot alternatives, and a measurement-first YaPB hybrid migration recommendation.
+- Updated server setup, architecture, installer, graph attribution, and test
+  documentation for the YaPB-owned bot stack.
+
 ### Fixed
 
 - GitLab CI `gitops-hygiene` job now installs `g++-multilib` so the 32-bit `ez_compat` C++ ABI unit test compiles and runs on `node:22-bookworm-slim`, and `native/ez_compat/**/*` is included in production CI change triggers.
+- The server test harness defaults `REZE_JS_WATCHDOG_SCALE` to production value
+  `1`, allowing native Linux x86_64 Docker verification without the macOS wrapper.
+- Async swept-laser self-tests temporarily freeze their selected YaPB bot, so
+  the moving external bot cannot invalidate collision geometry.
 
 ## [1.9.1] - 2026-12-03
 

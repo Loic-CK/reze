@@ -484,7 +484,7 @@ export function getProfileForPlayerId(playerId) {
   }
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot || p.hltv) return null;
-  if (reze.bots && typeof reze.bots.isManaged === "function" && reze.bots.isManaged(playerId)) return null;
+  if (reze.bots && typeof reze.bots.isBot === "function" && reze.bots.isBot(playerId)) return null;
   return resolvePlayerProfile(p);
 }
 

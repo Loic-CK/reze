@@ -249,13 +249,15 @@ def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
             or not os.path.isfile(graph_dest)
             or os.path.getsize(graph_dest) == 0
         ):
-            api.log("Downloading optional YaPB graph for ze_jurassicpark4...")
+            api.log("Downloading YaPB graph for ze_jurassicpark4...")
             if not api.download_file(
                 api.JP4_GRAPH_ARTIFACT["url"],
                 graph_dest,
                 api.JP4_GRAPH_ARTIFACT["sha256"],
             ):
-                raise RuntimeError("Optional YaPB graph download returned HTTP 404")
+                raise RuntimeError(
+                    f"YaPB graph is unavailable at {api.JP4_GRAPH_ARTIFACT['url']}"
+                )
 
     def ensure_ez_items() -> None:
         if getattr(args, "with_ez_items", False) or os.path.isdir(

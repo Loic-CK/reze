@@ -57,10 +57,11 @@ STACK_ARTIFACTS = {
         "sha256": "ede7f59c4e0220afe8c02aa348a130cce527f87d36ffdb674e37a501ce57be94",
     },
     "yapb": {
-        "version": "4.4.957",
-        "filename": "yapb-4.4.957-linux.tar.xz",
-        "url": "https://github.com/yapb/yapb/releases/download/4.4.957/yapb-4.4.957-linux.tar.xz",
-        "sha256": "8c095ac89b9b2ccc70a66a71d608e1a570b5268c57c6083ced8c06161533a4b1",
+        "version": "4.8.1432",
+        "filename": "yapb-4.8.1432-linux.tar.xz",
+        "url": "https://github.com/yapb/yapb/releases/download/continuous/yapb-4.8.1432-linux.tar.xz",
+        "sha256": "643ea6950352b28816ed87eb5c9d67976a0adfd24b07b2dc81bca6e505401945",
+        "source_commit": "ba0859654e4e5b35b07873f61373858a4bd28909",
     },
     "reapi": {
         "version": "5.29.0.358",
@@ -84,8 +85,11 @@ STACK_ARTIFACTS = {
 
 JP4_GRAPH_ARTIFACT = {
     "filename": "ze_jurassicpark4.graph",
-    "url": "https://raw.githubusercontent.com/yapb/graph/master/graph/ze_jurassicpark4.graph",
+    "url": "https://raw.githubusercontent.com/yapb/graph/43cc56c584e7678ad7e62c0d13e1697b26474397/graph/ze_jurassicpark4.graph",
     "sha256": "c6cc16c9e062fe286faf52b7289b7f65f913f31a96494597f49c81047cca17df",
+    "source_commit": "43cc56c584e7678ad7e62c0d13e1697b26474397",
+    "credit": "Ark | Mysticpawn",
+    "license": "CC BY-SA 4.0",
 }
 
 UPSTREAM_ASSET_ARCHIVES = {
@@ -316,6 +320,10 @@ def patch_yapb_cfg(cfg_path: str) -> None:
     return _dependencies.patch_yapb_cfg(cfg_path)
 
 
+def patch_yapb_custom_cfg(cfg_path: str) -> None:
+    return _dependencies.patch_yapb_custom_cfg(cfg_path)
+
+
 def ensure_amxx_module_enabled(modules_ini: str, module_name: str) -> None:
     return _dependencies.ensure_amxx_module_enabled(modules_ini, module_name)
 
@@ -473,19 +481,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_steam.add_argument("--steamcmd-dir", required=True)
     p_steam.add_argument("--cache-dir", required=True)
 
-    p_stack = sub.add_parser("install-stack", help="Install ReHLDS, ReGameDLL_CS, Metamod-R, optional YaPB/AMXX")
+    p_stack = sub.add_parser("install-stack", help="Install ReHLDS, ReGameDLL_CS, Metamod-R, YaPB/AMXX")
     p_stack.add_argument("--hlds-dir", required=True)
     p_stack.add_argument("--cache-dir", required=True)
     p_stack.add_argument("--no-amxx", action="store_true")
     p_stack.add_argument("--force-configs", action="store_true")
-    p_stack.add_argument("--with-yapb", action="store_true")
+    yapb_stack = p_stack.add_mutually_exclusive_group()
+    yapb_stack.add_argument("--with-yapb", dest="with_yapb", action="store_true")
+    yapb_stack.add_argument("--no-yapb", dest="with_yapb", action="store_false")
+    p_stack.set_defaults(with_yapb=True)
 
     p_assets = sub.add_parser("install-assets", help="Install custom zombie models, claws, and ze_jurassicpark4")
     p_assets.add_argument("--cstrike-dir", required=True)
     p_assets.add_argument("--cache-dir", required=True)
     p_assets.add_argument("--assets-archive", default="")
     p_assets.add_argument("--force", action="store_true")
-    p_assets.add_argument("--with-yapb", action="store_true")
+    yapb_assets = p_assets.add_mutually_exclusive_group()
+    yapb_assets.add_argument("--with-yapb", dest="with_yapb", action="store_true")
+    yapb_assets.add_argument("--no-yapb", dest="with_yapb", action="store_false")
+    p_assets.set_defaults(with_yapb=True)
     p_assets.add_argument("--with-ez-items", action="store_true")
 
     p_ez = sub.add_parser("install-ez-items", help="Install Escapers-Zone extra items (Laser Minigun + M4A1 Dark Knight)")
@@ -503,7 +517,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_cfg.add_argument("--hlds-dir", required=True)
     p_cfg.add_argument("--no-amxx", action="store_true")
     p_cfg.add_argument("--force-configs", action="store_true")
-    p_cfg.add_argument("--with-yapb", action="store_true")
+    yapb_cfg = p_cfg.add_mutually_exclusive_group()
+    yapb_cfg.add_argument("--with-yapb", dest="with_yapb", action="store_true")
+    yapb_cfg.add_argument("--no-yapb", dest="with_yapb", action="store_false")
+    p_cfg.set_defaults(with_yapb=True)
     p_cfg.add_argument("--admin-steamid", default="")
     p_cfg.add_argument("--public-ip", default="")
     p_cfg.add_argument("--fastdl-port", type=int, default=8080)

@@ -74,20 +74,7 @@ add_library(reze_mm_i386 SHARED
     src/world_ui.cpp
     src/boss_motor.cpp
     src/world/boss_motion.cpp
-    src/bot_engine.cpp
-    src/bots/bot_engine_steering.cpp
-    src/bots/bot_engine_weapons.cpp
-    src/bots/bot_engine_movement.cpp
-    src/bot_world.cpp
-    src/bots/bot_nav_state.cpp
-    src/bots/bot_nav_geometry.cpp
-    src/bots/bot_nav_grid.cpp
-    src/bots/bot_nav_graph.cpp
-    src/bots/bot_nav_planner.cpp
-    src/bots/bot_nav_behavior.cpp
-    src/bot_telemetry.cpp
-    src/bots/bot_telemetry_learning.cpp
-    src/bots/bot_telemetry_persistence.cpp
+    src/bots/yapb_backend.cpp
     src/js_host.cpp
     src/js/modules.cpp
     src/js/storage.cpp
@@ -110,8 +97,6 @@ add_library(reze_mm_i386 SHARED
 )
 
 target_compile_definitions(reze_mm_i386 PRIVATE REZE_VERSION="${REZE_VERSION}")
-target_compile_definitions(reze_mm_i386 PRIVATE REZE_BOT_SPLIT_BUILD)
-
 set_target_properties(reze_mm_i386 PROPERTIES
     PREFIX ""
     OUTPUT_NAME "reze_mm_i386"

@@ -15,7 +15,6 @@ void Hook_CSGameRules_RestartRound(IReGameHook_CSGameRules_RestartRound* chain) 
     g_AirJumpsUsed.fill(0);
     reze::events::OnRoundStartPre(completeReset);
     chain->callNext();
-    reze::bot_world::OnRoundStart();
     reze::events::OnRoundStart(completeReset);
 }
 
@@ -70,8 +69,6 @@ void Hook_CBasePlayer_Spawn(IReGameHook_CBasePlayer_Spawn* chain, CBasePlayer* p
     if (id >= 1 && id <= MaxClientsSafe() && pPlayer->pev->deadflag == DEAD_NO && pPlayer->pev->health > 0.0f) {
         if (pPlayer->m_iTeam == CT || pPlayer->m_iTeam == TERRORIST) {
             g_AirJumpsUsed[id] = 0;
-            reze::bots::OnPlayerSpawn(id);
-            reze::bot_telemetry::InvalidatePlayer(id);
             reze::events::OnPlayerSpawn(id);
         }
     }
@@ -375,7 +372,6 @@ void EmitExplosionBreakableEvents(const std::vector<PendingBreakableDamage>& sna
         float damage = item.preHp - postHp;
         reze::events::OnEntityBreakableDamage(item.entIdx, inflictor, attacker, damage, damageBits);
         if (postHp <= 0.0f) {
-            reze::bot_world::OnBreakableKilled(item.entIdx);
             reze::events::OnEntityBreakableKilled(item.entIdx, attacker);
         }
     }
@@ -494,7 +490,6 @@ void Hook_ApplyMultiDamage(IReGameHook_ApplyMultiDamage* chain, entvars_t* pevIn
         }
         edict_t* postE = EdictOf(batch[i].entIdx);
         if (!postE || postE->v.health <= 0.0f || postE->v.deadflag != DEAD_NO || (postE->v.flags & FL_KILLME) != 0) {
-            reze::bot_world::OnBreakableKilled(batch[i].entIdx);
             reze::events::OnEntityBreakableKilled(batch[i].entIdx, attacker);
         }
     }

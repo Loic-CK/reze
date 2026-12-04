@@ -138,6 +138,46 @@ def write_server_cfg(cfg_path: str, public_ip: str, fastdl_port: int) -> None:
         fh.write(content)
 
 
+def _merge_metamod_plugins(
+    template: str, existing: str, with_yapb: bool
+) -> str:
+    yapb_entry = "linux addons/yapb/bin/yapb.so"
+    base_lines = template.splitlines()
+    existing_lines = existing.splitlines()
+    output: list[str] = []
+    seen: set[str] = set()
+
+    def append(line: str) -> None:
+        stripped = line.strip()
+        if not stripped or stripped.startswith((";", "//")):
+            output.append(line)
+            return
+        key = " ".join(stripped.lower().split())
+        if key not in seen:
+            output.append(line)
+            seen.add(key)
+
+    for line in base_lines:
+        if line.strip() == yapb_entry:
+            continue
+        append(line)
+    for line in existing_lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith((";", "//")):
+            continue
+        if (
+            stripped == "linux addons/reze/dlls/reze_mm_i386.so"
+            and any(
+                candidate.strip() == stripped for candidate in output
+            )
+        ):
+            continue
+        append(line)
+    if with_yapb:
+        append(yapb_entry)
+    return "\n".join(output) + "\n"
+
+
 def cmd_configure_cstrike(args: argparse.Namespace, api: ModuleType) -> int:
     repo_root = os.path.abspath(args.repo_root)
     hlds_dir = os.path.abspath(args.hlds_dir)
@@ -164,17 +204,22 @@ def cmd_configure_cstrike(args: argparse.Namespace, api: ModuleType) -> int:
         else "plugins-metamod-coexistence.ini"
     )
     tpl_path = os.path.join(repo_root, "configs", tpl_name)
-    needs_plugins_ini = args.force_configs or not os.path.isfile(plugins_ini)
-    if needs_plugins_ini:
-        shutil.copy2(tpl_path, plugins_ini)
-        if args.with_yapb:
-            with open(plugins_ini, "a", encoding="utf-8") as fh:
-                fh.write("linux addons/yapb/bin/yapb.so\n")
+    with open(tpl_path, "r", encoding="utf-8") as fh:
+        template = fh.read()
+    existing = ""
+    if os.path.isfile(plugins_ini):
+        with open(plugins_ini, "r", encoding="utf-8", errors="replace") as fh:
+            existing = fh.read()
+    if args.force_configs or not existing:
+        with open(plugins_ini, "w", encoding="utf-8") as fh:
+            fh.write(_merge_metamod_plugins(template, existing, args.with_yapb))
     else:
-        api.log(
-            "Preserving existing Metamod plugins.ini "
-            "(use --force-configs to replace it)."
-        )
+        merged = _merge_metamod_plugins(existing, "", args.with_yapb)
+        if merged != existing:
+            with open(plugins_ini, "w", encoding="utf-8") as fh:
+                fh.write(merged)
+        else:
+            api.log("Preserving existing Metamod plugins.ini.")
 
     server_cfg = os.path.join(cstrike_dir, "server.cfg")
     if args.force_configs or not os.path.isfile(server_cfg):

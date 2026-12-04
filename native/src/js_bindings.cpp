@@ -368,30 +368,18 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
 
     // bots
     JSValue botsObj = JS_NewObject(ctx);
-    SetMethod(ctx, botsObj, "create", Bots_create, 2);
-    SetMethod(ctx, botsObj, "kick", Bots_kick, 2);
-    SetMethod(ctx, botsObj, "kickAll", Bots_kickAll, 1);
-    SetMethod(ctx, botsObj, "isManaged", Bots_isManaged, 1);
+    SetMethod(ctx, botsObj, "backend", Bots_getBackend, 0);
+    SetMethod(ctx, botsObj, "available", Bots_getAvailable, 0);
+    SetMethod(ctx, botsObj, "version", Bots_getVersion, 0);
     SetMethod(ctx, botsObj, "list", Bots_list, 0);
     SetMethod(ctx, botsObj, "count", Bots_count, 0);
-    SetMethod(ctx, botsObj, "setProfile", Bots_setProfile, 2);
-    SetMethod(ctx, botsObj, "setCommand", Bots_setCommand, 2);
+    SetMethod(ctx, botsObj, "isBot", Bots_isBot, 1);
+    SetMethod(ctx, botsObj, "add", Bots_add, 1);
+    SetMethod(ctx, botsObj, "kick", Bots_kick, 1);
+    SetMethod(ctx, botsObj, "quota", Bots_quota, 0);
+    SetMethod(ctx, botsObj, "setQuota", Bots_setQuota, 1);
+    SetMethod(ctx, botsObj, "setGoal", Bots_setGoal, 2);
     SetMethod(ctx, botsObj, "getState", Bots_getState, 1);
-    SetMethod(ctx, botsObj, "getWorldSnapshot", Bots_getWorldSnapshot, 0);
-    SetMethod(ctx, botsObj, "planPath", Bots_planPath, 3);
-    SetMethod(ctx, botsObj, "getGraphStats", Bots_getGraphStats, 0);
-    SetMethod(ctx, botsObj, "getProgressionTargets", Bots_getProgressionTargets, 0);
-    SetMethod(ctx, botsObj, "pickRoamTarget", Bots_pickRoamTarget, 1);
-    SetMethod(ctx, botsObj, "planSyntheticPath", Bots_planSyntheticPath, 6);
-    SetMethod(ctx, botsObj, "configureLearning", Bots_configureLearning, 1);
-    SetMethod(ctx, botsObj, "setLearningContext", Bots_setLearningContext, 2);
-    SetMethod(ctx, botsObj, "beginLearningRound", Bots_beginLearningRound, 0);
-    SetMethod(ctx, botsObj, "invalidatePlayerLearning", Bots_invalidatePlayerLearning, 1);
-    SetMethod(ctx, botsObj, "setPlayerTrust", Bots_setPlayerTrust, 2);
-    SetMethod(ctx, botsObj, "recordOutcome", Bots_recordOutcome, 5);
-    SetMethod(ctx, botsObj, "getTacticalHint", Bots_getTacticalHint, 3);
-    SetMethod(ctx, botsObj, "resetMapGraph", Bots_resetMapGraph, 0);
-    SetMethod(ctx, botsObj, "getLearningStats", Bots_getLearningStats, 0);
     JS_SetModuleExport(ctx, m, "bots", botsObj);
 
     // state

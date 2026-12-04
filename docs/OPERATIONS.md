@@ -19,9 +19,9 @@ and [GITOPS.md](GITOPS.md) — this manual cross-references them but does not re
 
 1. **System packages**: installs 32-bit runtime libraries (`libc6:i386`, `libstdc++6:i386`), `p7zip-full` + `unar` + `libarchive-tools` (with RAR extractor fallback), and `g++-multilib` + `cmake` + `ninja-build` when building from source.
 2. **SteamCMD + Base HLDS**: installs SteamCMD under `steamcmd/` and fetches AppID `90` (`-beta steam_legacy`, pre-25th-Anniversary `libsteam_api.so`). Skipped automatically if base HLDS is already present (override with `--update-hlds` or `--skip-steamcmd`).
-3. **Engine stack (SHA-256 verified)**: layers ReHLDS `3.15.0.896`, ReGameDLL_CS `5.30.0.814`, Metamod-R `1.3.0.149`, and optional AMX Mod X `1.10.0-git5488` + ReAPI `5.29.0.358` (disable with `--no-amxx`). ReZE Native supplies bots by default. YaPB `4.4.957` is downloaded only with `--with-yapb` (fresh `yb_quota "0"`); `--no-yapb` is the default and does not uninstall an existing YaPB.
-4. **ReZE Native**: compiles `reze_mm_i386.so` and the optional Escapers-Zone AMXX compatibility bridge (`reze_ez_amxx_i386.so`, see [ESCAPERS_ZONE_COMPAT.md](ESCAPERS_ZONE_COMPAT.md)) from source (`--from-source`, or default `--mode auto` when multilib C++ is available) or downloads the SHA-256 verified GitLab Release binary (`--prebuilt`), deploys via `scripts/deploy.sh --clean` (automatically enabling `reze_ez` and compiling `reze_ez_xvars.amxx` when AMXX is present), and configures `liblist.gam`, `plugins.ini`, `server.cfg` (`0600` with generated `rcon_password` and auto-detected LAN IP for `sv_downloadurl`), and `addons/reze/configs/users.ini` (`--admin-steamid`). Existing `server.cfg`, `users.ini`, `yapb.cfg`, and AMXX configs are preserved unless `--force-configs` is passed.
-5. **Custom models, ZE maps & Escapers-Zone extra items**: installs `reze_zm_{classic,fast,tank,mother,nemesis}` player models, `models/reze/v_claw_{classic,fast,mother}.mdl`, and the `ze_jurassicpark4`, `ze_parkour_fabi`, and `ze_potc_fabi` map assets (from `--assets-archive`, published GitLab `reze-assets` package, or SHA-256 verified upstream mirrors), plus bundled Escapers-Zone extra item assets & plugins when AMX Mod X is enabled (`install-ez-items` / included in `--pack-assets`). Installed ZE maps are synchronized into `mapcycle.txt`. YaPB graph extraction/download is opt-in with `--with-yapb`; native asset validation does not require it. Validates every `.mdl` (`IDST` v10) and `.bsp` (v30).
+3. **Engine stack (SHA-256 verified)**: layers ReHLDS `3.15.0.896`, ReGameDLL_CS `5.30.0.814`, Metamod-R `1.3.0.149`, YaPB `4.8.1432` (source `ba0859654e4e5b35b07873f61373858a4bd28909`), and optional AMX Mod X `1.10.0-git5488` + ReAPI `5.29.0.358` (disable with `--no-amxx`). Fresh installs enable YaPB by default; `--with-yapb` remains accepted and `--no-yapb` skips provisioning without removing an existing YaPB install or registration. ReZE adds `reze_native_standalone` to YaPB's `ZMDetectCvar` list so YaPB uses its infected-team behavior.
+4. **ReZE Native**: compiles `reze_mm_i386.so` and the optional Escapers-Zone AMXX compatibility bridge (`reze_ez_amxx_i386.so`, see [ESCAPERS_ZONE_COMPAT.md](ESCAPERS_ZONE_COMPAT.md)) from source (`--from-source`, or default `--mode auto` when multilib C++ is available) or downloads the SHA-256 verified GitLab Release binary (`--prebuilt`), deploys via `scripts/deploy.sh --clean` (automatically enabling `reze_ez` and compiling `reze_ez_xvars.amxx` when AMXX is present), and configures `liblist.gam`, `plugins.ini`, `server.cfg` (`0600` with generated `rcon_password` and auto-detected LAN IP for `sv_downloadurl`), and `addons/reze/configs/users.ini` (`--admin-steamid`). Existing `server.cfg`, `users.ini`, `yapb.cfg`, and AMXX configs are preserved; Metamod entries are merged and deduplicated while unrelated plugin entries survive `--force-configs`.
+5. **Custom models, ZE maps & Escapers-Zone extra items**: installs `reze_zm_{classic,fast,tank,mother,nemesis}` player models, `models/reze/v_claw_{classic,fast,mother}.mdl`, and the `ze_jurassicpark4`, `ze_parkour_fabi`, and `ze_potc_fabi` map assets (from `--assets-archive`, published GitLab `reze-assets` package, or SHA-256 verified upstream mirrors), plus bundled Escapers-Zone extra item assets & plugins when AMX Mod X is enabled (`install-ez-items` / included in `--pack-assets`). Installed ZE maps are synchronized into `mapcycle.txt`. YaPB graph downloads use immutable commit `43cc56c584e7678ad7e62c0d13e1697b26474397`, SHA-256 `c6cc16c9e062fe286faf52b7289b7f65f913f31a96494597f49c81047cca17df`, and credit **Ark | Mysticpawn**, CC BY-SA 4.0. Validates every `.mdl` (`IDST` v10) and `.bsp` (v30).
 6. **Port-`27099` smoke check & boot**: verifies `ReZE Native RUN` on isolated port `27099` (`--full-tests` runs all 3 core scenarios; `--no-verify` skips) and boots `./start.sh` if `--start` is passed.
 
 Porting local assets between machines:
@@ -35,11 +35,11 @@ Porting local assets between machines:
 ./scripts/install.sh --assets-archive /path/to/reze-assets-1.0.0.tar.gz --start
 ```
 
-Existing `addons/metamod/plugins.ini` is preserved, including installations without ReZE
-or with YaPB already loaded. Review it when migrating: `--with-yapb` installs the optional
-binary but does not silently rewrite an existing plugin list. Use `--force-configs` only
-when you intend to replace all installer-managed configs. On a fresh install the chosen
-template contains ReZE, optional AMXX, and YaPB only when explicitly requested.
+Existing `addons/metamod/plugins.ini` is merged safely: the installer adds one YaPB entry,
+deduplicates it on reruns, and preserves operator-owned plugin entries. `--force-configs`
+regenerates managed server configuration but still preserves custom Metamod/AMXX entries
+and `yapb.cfg`. `--no-yapb` skips this installation step and never purges an existing
+installation; a fresh install uses the chosen template plus YaPB by default.
 
 **Ubuntu/WSL archive extraction note:** If an older installer fails on `zombified_leet.rar`
 with `unar: Attempted to read more data than was available`, install libarchive's extractor
@@ -114,7 +114,8 @@ installer/fetcher. SteamCMD and public custom-asset downloads still need network
 
 # Local asset bundles are copied into the volume, never mounted from the host:
 ./scripts/docker.sh provision --assets-archive ./reze-assets-1.0.0.tar.gz
-./scripts/docker.sh provision --with-yapb  # optional plugin; existing configs still preserved
+./scripts/docker.sh provision             # includes YaPB by default; configs preserved
+./scripts/docker.sh provision --no-yapb   # explicit opt-out; existing YaPB is not purged
 ./scripts/docker.sh test tests/reze_native_jurassicpark4.scenario
 ./scripts/docker.sh --jobs 4 build
 ```
@@ -330,8 +331,8 @@ linux addons/reze/dlls/reze_mm_i386.so
 Deploy either template with, e.g.:
 `cp configs/plugins-metamod-coexistence.ini hlds/cstrike/addons/metamod/plugins.ini`
 (`scripts/deploy.sh` never modifies `plugins.ini` automatically).
-Both templates use ReZE Native bots. Add `linux addons/yapb/bin/yapb.so` only after
-explicitly installing optional YaPB; avoid competing automatic population quotas.
+Fresh installer runs dynamically add and deduplicate
+`linux addons/yapb/bin/yapb.so`. The static templates intentionally remain conditional.
 
 ### `reze_native_standalone` cvar behavior
 
@@ -379,7 +380,7 @@ explicitly installing optional YaPB; avoid competing automatic population quotas
 | ReHLDS (engine) | `3.15.0.896` | `hlds/engine_i486.so`, `hlds/hlds_linux` |
 | ReGameDLL_CS | `5.30.0.814` | `hlds/cstrike/dlls/cs.so` |
 | Metamod-R | `1.3.0.149` | `hlds/cstrike/addons/metamod/metamod_i386.so`, hooked via `liblist.gam` |
-| YaPB (optional bots) | `4.4.957` | Explicit `--with-yapb`; `hlds/cstrike/addons/yapb/bin/yapb.so`; `yb add` / `yb quota <n>`; starts idle with `yb_quota 0` |
+| YaPB (bots) | `4.8.1432` | Default install (`--no-yapb` opts out); source commit `ba0859654e4e5b35b07873f61373858a4bd28909`; `hlds/cstrike/addons/yapb/bin/yapb.so` |
 | AMX Mod X (optional) | `1.10.0-git5488` | `hlds/cstrike/addons/amxmodx/` for third-party `.amxx` plugins |
 | ReAPI (optional) | `5.29.0.358` | ships with the AMX Mod X addon |
 
@@ -635,11 +636,12 @@ A scenario passes with **0 `[REZE_NATIVE_TEST] FAIL`** markers and **0 uncaught
 
 | Scenario | Purpose |
 | --- | --- |
-| `tests/reze_native_standalone.scenario` | Full standalone parity suite (`de_dust2`, `METAMOD_REPLACE` + ReZE only, native bots; selftests print `[REZE_NATIVE_TEST] PASS: …`) |
+| `tests/reze_native_standalone.scenario` | Full standalone parity suite (`de_dust2`, `METAMOD_REPLACE` + ReZE + YaPB; selftests print `[REZE_NATIVE_TEST] PASS: …`) |
 | `tests/reze_native_jurassicpark4.scenario` | `ze_jurassicpark4` map/cvar/entity checks, `reze_bsp_dump`, `reze_standalone_selftest`, `reze_js_reload`, `reze_native_status` |
 | `tests/reze_native_phase_a.scenario` | Phase A coexistence checks (AMXX + `reze_native_standalone 0`) |
-| `tests/reze_native_bots.scenario` | 15 native bots, round lifecycle, movement, JS reload and performance dump |
-| `tests/reze_native_bots_soak.scenario` | 31 native bots, bot-only learning isolation, JS reload and population drain |
+| `tests/reze_yapb_bots.scenario` | YaPB ownership, quota, population, and ReZE hot-reload contract |
+| `tests/reze_yapb_ze.scenario` | Eight-bot `ze_jurassicpark4` traversal, movement, stuck, and ownership smoke test |
+| `tests/reze_without_yapb.scenario` | Explicit no-YaPB boot and unavailable-backend fallback |
 
 ### FastDL web UI unit tests (`tests/test_rpg_web_ui.py`)
 

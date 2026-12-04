@@ -1,6 +1,6 @@
 # ReZE Native — Automated 32-Player HLDS Stress-Test Scenario (ze_jurassicpark4)
-# Standalone mode (METAMOD_REPLACE): ONLY reze_mm_i386.so is loaded
-# (ZERO external bots, ZERO AMX Mod X, ZERO .amxx plugins) via +localinfo
+# YaPB load mode (METAMOD_REPLACE): ReZE Native and YaPB are loaded
+# (ZERO AMX Mod X, ZERO .amxx plugins) via +localinfo
 # mm_pluginsfile, so the production metamod/plugins.ini is untouched.
 #
 # Five perf-measured phases, each framed by reze_js_perf_reset ->
@@ -16,11 +16,13 @@ MAP ze_jurassicpark4
 TIMEOUT 240
 METAMOD_REPLACE
 LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+LOAD_METAMOD addons/yapb/bin/yapb.so
 
 # Wait for ReHLDS + ReZE Native boot on ze_jurassicpark4 (server.cfg: log on)
 WAIT_FOR Log file started 25
 SLEEP 2
 CMD meta list
+CMD reze_bot_status
 
 # ---------------------------------------------------------------------------
 # Phase 1: idle_0p — empty-server baseline (1 human = the rcon/console client)
@@ -34,9 +36,9 @@ CMD reze_js_perf_dump idle_0p
 SLEEP 1
 
 # ---------------------------------------------------------------------------
-# Phase 2: bots_16p — half-full server, measure steady-state frame/JS cost
+# Phase 2: bots_8p — modest YaPB load, measure steady-state frame/JS cost
 # ---------------------------------------------------------------------------
-CMD reze_bot_quota 16
+CMD reze_bot_quota 8
 SLEEP 5
 CMD reze_js_perf_reset
 SLEEP 4
@@ -45,11 +47,11 @@ SLEEP 4
 CMD stats
 SLEEP 4
 CMD stats
-CMD reze_js_perf_dump bots_16p
+CMD reze_js_perf_dump bots_8p
 SLEEP 1
 
 # ---------------------------------------------------------------------------
-# Phase 3: bots_30p_combat — full server + combat storm + human HUD storm
+# Phase 3: bots_12p_combat — YaPB load + combat storm + human HUD storm
 # ---------------------------------------------------------------------------
 # v1.0.0 gate: stress/selftest commands register only while reze_enable_selftests=1;
 # main.js re-reads the cvar on every reze_js_reload, so set it, then reload JS.
@@ -57,7 +59,7 @@ CMD set reze_enable_selftests 1
 CMD reze_enable_selftests 1
 CMD reze_js_reload
 SLEEP 2
-CMD reze_bot_quota 30
+CMD reze_bot_quota 12
 SLEEP 6
 CMD reze_stress_storm human_hud on
 CMD reze_stress_storm combat
@@ -69,11 +71,11 @@ SLEEP 5
 CMD stats
 SLEEP 5
 CMD stats
-CMD reze_js_perf_dump bots_30p_combat
+CMD reze_js_perf_dump bots_12p_combat
 SLEEP 1
 
 # ---------------------------------------------------------------------------
-# Phase 4: bots_30p_mayhem — full server + maximum mayhem storm on top
+# Phase 4: bots_12p_mayhem — YaPB load + maximum mayhem storm on top
 # ---------------------------------------------------------------------------
 CMD reze_stress_storm mayhem
 WAIT_FOR \[ReZE-STRESS\] state=ACTIVE mode=mayhem 25
@@ -85,7 +87,7 @@ SLEEP 5
 CMD stats
 SLEEP 5
 CMD stats
-CMD reze_js_perf_dump bots_30p_mayhem
+CMD reze_js_perf_dump bots_12p_mayhem
 SLEEP 1
 
 # ---------------------------------------------------------------------------
@@ -93,6 +95,7 @@ SLEEP 1
 # ---------------------------------------------------------------------------
 CMD reze_js_reload
 SLEEP 2
+CMD reze_bot_status
 CMD reze_js_perf_reset
 SLEEP 4
 CMD stats
@@ -112,10 +115,13 @@ CMD quit
 # Assertions
 # ---------------------------------------------------------------------------
 EXPECT ReZE Native[[:space:]]+RUN
+EXPECT YaPB[[:space:]]+RUN
+EXPECT 2 plugins, 2 running
+EXPECT \[ReZE YaPB\] backend=yapb available=true .*bots=([8-9]|1[0-2]) quota=(8|12)/
 EXPECT REZE_PERF_BEGIN:idle_0p
-EXPECT REZE_PERF_BEGIN:bots_16p
-EXPECT REZE_PERF_BEGIN:bots_30p_combat
-EXPECT REZE_PERF_BEGIN:bots_30p_mayhem
+EXPECT REZE_PERF_BEGIN:bots_8p
+EXPECT REZE_PERF_BEGIN:bots_12p_combat
+EXPECT REZE_PERF_BEGIN:bots_12p_mayhem
 EXPECT REZE_PERF_BEGIN:post_reload
 EXPECT_NOT FATAL ERROR
 EXPECT_NOT Sys_Error

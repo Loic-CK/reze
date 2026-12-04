@@ -35,6 +35,8 @@ install_custom_assets() {
     fi
     if [[ "$WITH_YAPB" -eq 1 ]]; then
         asset_args+=(--with-yapb)
+    else
+        asset_args+=(--no-yapb)
     fi
     python3 "$ASSET_HELPER" "${asset_args[@]}"
 
@@ -45,6 +47,8 @@ install_custom_assets() {
     fi
     if [[ "$WITH_YAPB" -eq 1 ]]; then
         cfg_args+=(--with-yapb)
+    else
+        cfg_args+=(--no-yapb)
     fi
     python3 "$ASSET_HELPER" "${cfg_args[@]}"
 }

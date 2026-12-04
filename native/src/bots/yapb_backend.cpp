@@ -1,0 +1,129 @@
+#include "bots/yapb_backend.h"
+
+#include "bots/yapb_module.h"
+
+#include <dlfcn.h>
+
+#include <array>
+#include <string>
+#include <utility>
+
+namespace reze::yapb {
+namespace {
+
+using GetBotApiFn = bot::IBotModule* (*)(int);
+
+void* g_handle = nullptr;
+bot::IBotModule* g_api = nullptr;
+std::string g_version;
+
+bool ValidEntity(int entity) {
+    return entity >= 1 && entity <= kMaxPlayers;
+}
+
+} // namespace
+
+bool Load(const std::string& cstrikeDir) {
+    Shutdown();
+
+    const std::string path = cstrikeDir + "/addons/yapb/bin/yapb.so";
+    g_handle = dlopen(path.c_str(), RTLD_NOW | RTLD_NOLOAD);
+    if (!g_handle) return false;
+
+    dlerror();
+    void* symbol = dlsym(g_handle, "GetBotAPI");
+    if (dlerror() || !symbol) {
+        Shutdown();
+        return false;
+    }
+
+    GetBotApiFn getApi;
+    static_assert(sizeof(getApi) == sizeof(symbol));
+    __builtin_memcpy(&getApi, &symbol, sizeof(getApi));
+    g_api = getApi(bot::kBotModuleVersion);
+    if (!g_api || g_api->GetApiVersion() != bot::kBotModuleVersion) {
+        Shutdown();
+        return false;
+    }
+
+    g_version = g_api->GetBotVersion() ? g_api->GetBotVersion() : "";
+    return true;
+}
+
+void Shutdown() {
+    g_api = nullptr;
+    g_version.clear();
+    if (g_handle) {
+        dlclose(g_handle);
+        g_handle = nullptr;
+    }
+}
+
+bool Available() {
+    return g_api != nullptr;
+}
+
+std::string Version() {
+    return g_version;
+}
+
+std::vector<int> List() {
+    std::vector<int> entities;
+    if (!g_api) return entities;
+    for (int entity = 1; entity <= kMaxPlayers; ++entity) {
+        if (g_api->IsBot(entity)) entities.push_back(entity);
+    }
+    return entities;
+}
+
+bool IsBot(int entity) {
+    return g_api && ValidEntity(entity) && g_api->IsBot(entity);
+}
+
+bool GetState(int entity, BotState& state) {
+    if (!IsBot(entity)) {
+        state = {};
+        return false;
+    }
+
+    state.available = true;
+    state.alive = g_api->IsBotAlive(entity);
+    if (float* origin = g_api->GetBotOrigin(entity)) {
+        state.origin = {origin[0], origin[1], origin[2]};
+    }
+    state.node = g_api->GetCurrentNodeId(entity);
+    state.goal = g_api->GetBotGoal(entity);
+    state.task = g_api->GetBotTask(entity);
+    state.taskData = g_api->GetBotTaskData(entity);
+    state.enemy = g_api->GetBotEnemy(entity);
+    state.weapon = g_api->GetBotWeapon(entity);
+    state.stuckTime = g_api->GetBotStuckTime(entity);
+    return true;
+}
+
+bool AddBot(bool queue) {
+    if (!g_api) return false;
+    if (!queue) return SetQuota(GetQuota() + 1);
+    return g_api->AddBot("", -1, -1, 0);
+}
+
+bool Kick(int entity) {
+    return IsBot(entity) && g_api->KickBot(entity, false, true);
+}
+
+bool SetQuota(int count) {
+    return g_api && count >= 0 && count <= kMaxPlayers && g_api->SetQuota(count);
+}
+
+int GetQuota() {
+    return g_api ? g_api->GetQuota() : 0;
+}
+
+bool SetGoal(int entity, const Vec3& goal) {
+    if (!IsBot(entity)) return false;
+    float origin[3] = {goal.x, goal.y, goal.z};
+    g_api->SetBotGoalOrigin(entity, origin);
+    return true;
+}
+
+} // namespace reze::yapb

@@ -2,7 +2,7 @@
 
 **Target Stack**: ReHLDS `3.15.0.896` (`IRehldsApi` v`3.15`) + ReGameDLL_CS `5.30.0.814` (`IReGameApi` v`5.30`, ABI-compatible with `5.3+`) + Metamod-R `1.3.0.149` + Linux 32-bit x86 (`-m32`, `ELF 32-bit LSB shared object, Intel 80386`)  
 **Embedded Scripting Runtime**: **QuickJS-ng** (ES2023 JavaScript + checked-in TypeScript `reze.d.ts`, statically linked pure C11)  
-**Coexistence**: Runs cleanly alongside `amxmodx_mm_i386.so` (and optional `yapb.so`) for zero-downtime incremental migration.
+**Coexistence**: Runs alongside pinned `yapb.so` 4.8.1432 for bot ownership and optional `amxmodx_mm_i386.so` for third-party Pawn plugins.
 
 ---
 
@@ -107,8 +107,7 @@ native/
 │   ├── bsp_parser.cpp            # GoldSrc BSP v30 entity-graph & brush centroid parser
 │   ├── boss_motor.cpp            # Native 60 Hz boss movement motor (process-global registry)
 │   ├── laser_engine.cpp          # Native 60 Hz swept laser collision engine (process-global registry)
-│   ├── bot_*.cpp                 # Native bot driver, motor, world, and action state machine
-│   ├── bots/                     # Native bot navigation graph, geometry, planner, and learning
+│   ├── bots/                     # Pinned YaPB IBotModule 3.6 adapter and vendored API header
 │   ├── bridge/                   # Metamod-R, ReHLDS, and ReGameDLL hookchain translation units
 │   ├── js/                       # QuickJS VM lifecycle, timers, storage, profiler, events
 │   ├── js_bindings/              # "reze" ES-module native binding groups
@@ -118,7 +117,7 @@ native/
     ├── core/                     # config.js, engine.js, utils.js, constants.js (+ sub-modules)
     ├── modules/                  # classes, combat, director, economy, profiles, hud,
     │                             # admin, los, mapprofile, stagehud, zone_editor
-    ├── addons/                   # rounds, grenades, weapons, items, leader, bots, bosses,
+    ├── addons/                   # rounds, grenades, weapons, items, leader, YaPB director, bosses,
     │                             # lasers, materia, escalation, radar_pings, rpg, mapvote
     ├── tests/                    # native_selftest.js, standalone_selftest.js, stress_driver.js
     └── types/                    # reze.d.ts (single source of truth)

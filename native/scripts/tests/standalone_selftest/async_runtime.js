@@ -1,10 +1,8 @@
 import * as reze from "reze";
-import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
 import * as classes from "../../modules/classes.js";
 import * as combat from "../../modules/combat.js";
 import * as bosses from "../../addons/bosses.js";
-import * as bots from "../../addons/bots.js";
 
 export function runAsyncRuntimeTests(runner) {
   const { counts, record, runSync, pass, fail, assert, findAliveHumanBot } = runner;
@@ -23,6 +21,10 @@ export function runAsyncRuntimeTests(runner) {
 
   const expId = expTarget.id;
   const expBase = classes.getStat(expId, "speed");
+  const originalExpFlags = expTarget.flags;
+  const originalExpVelocity = { ...expTarget.velocity };
+  expTarget.flags = originalExpFlags | (1 << 12);
+  expTarget.velocity = { x: 0, y: 0, z: 0 };
   let expiredEventFired = false;
   const unsubExp = core.on("modifier_expired", (ev) => {
     const pid = ev.id ?? ev.playerId ?? 0;
@@ -208,113 +210,34 @@ export function runAsyncRuntimeTests(runner) {
     }
   }
 
-  // ==========================================================================
-  // 14. Autonomous Native Bots Config & Round-Skip Guard
-  // ==========================================================================
-
-  record(
-    runSync("bots_config_and_round_skip_guard", () => {
-      const dom = cfg.getDomain("bots");
-      assert(dom && typeof dom === "object", "bots config domain missing");
-      assert(dom.fill && dom.fill.target_total === 15, `unexpected target_total=${dom.fill && dom.fill.target_total}`);
-      const st = bots.getStatus();
-      assert(typeof st.enabled === "boolean" && st.roundSkipGraceSec >= 0.5, "invalid bots.getStatus()");
-
-      // Fake-player unit test for real-player round-skip guard:
-      // 1) Alive real zombie -> NEVER skip even after grace expires
-      const aliveZmRes = bots.evaluateRoundSkip(100.0, [
-        { id: 1, bot: false, hltv: false, team: reze.CsTeam.Terrorist, alive: true },
-        { id: 2, bot: true, hltv: false, team: reze.CsTeam.CT, alive: true },
-      ]);
-      assert(aliveZmRes.shouldSkip === false, "must not skip while real zombie is alive");
-      const aliveZmAfterGrace = bots.evaluateRoundSkip(110.0, [
-        { id: 1, bot: false, hltv: false, team: reze.CsTeam.Terrorist, alive: true },
-        { id: 2, bot: true, hltv: false, team: reze.CsTeam.CT, alive: true },
-      ]);
-      assert(aliveZmAfterGrace.shouldSkip === false, "must not skip after grace while real zombie is alive");
-
-      // 2) All real players dead (and not pending respawn) -> skip only after grace_seconds
-      const deadList = [
-        { id: 1, bot: false, hltv: false, team: reze.CsTeam.CT, alive: false },
-        { id: 2, bot: true, hltv: false, team: reze.CsTeam.CT, alive: true },
-      ];
-      const t0 = bots.evaluateRoundSkip(200.0, deadList);
-      assert(t0.shouldSkip === false, "must not skip immediately at t0");
-      const t1 = bots.evaluateRoundSkip(200.0 + st.roundSkipGraceSec + 0.1, deadList);
-      assert(t1.shouldSkip === true, "must skip once grace_seconds elapsed with all real players dead");
-
-      // Reset internal timer cleanly
-      bots.evaluateRoundSkip(205.0, []);
-
-      // External bot deferral guard (dormant YaPB yb_quota=0 must auto-fill when real player joins)
-      assert(
-        bots.shouldDeferToExternalBots(1, 0, true, 0) === false,
-        "must not defer when real player joins and YaPB is dormant (yb_quota=0, 0 unmanaged bots)"
-      );
-      assert(
-        bots.shouldDeferToExternalBots(0, 0, true, 0) === true,
-        "must defer at 0 real players when YaPB is loaded"
-      );
-      assert(
-        bots.shouldDeferToExternalBots(1, 0, true, 4) === true,
-        "must defer when YaPB yb_quota > 0"
-      );
-      assert(
-        bots.shouldDeferToExternalBots(1, 2, true, 0) === true,
-        "must defer when unmanaged YaPB bots are connected"
-      );
-      assert(
-        bots.shouldDeferToExternalBots(0, 0, false, 0) === false,
-        "must never defer when YaPB is not loaded"
-      );
-
-      return `target=${dom.fill.target_total} grace=${st.roundSkipGraceSec}s`;
-    })
-  );
-
-  // --- native 60Hz bots motor & fake-client lifecycle setup ---
-  let nativeTestBotId = 0;
-  let nativeTestBotStartOrigin = null;
-  let nativeTestMotorTimer = 0;
-  try {
-    nativeTestBotId = reze.bots.create("RezeMotorTest", {
-      team: reze.CsTeam.CT,
-      respawn: true,
-      profile: {
-        maxTurnRateDeg: 420,
-        aimSmoothness: 15,
-        aimNoiseDeg: 0,
-        reactionSec: 0.1,
-        allowKnifeSprint: true,
-      },
-    });
-    if (nativeTestBotId > 0) {
-      bots.setExternalControl(nativeTestBotId, true);
-      const bp = reze.players.byId(nativeTestBotId);
-      if (bp && bp.alive) {
-        nativeTestBotStartOrigin = { ...bp.origin };
-        const command = {
-          mode: "run_to",
-          moveGoal: { x: bp.origin.x + 260, y: bp.origin.y, z: bp.origin.z },
-          hasMoveGoal: true,
-          aimTarget: { x: bp.origin.x + 260, y: bp.origin.y + 80, z: bp.origin.z + 16 },
-          hasAimTarget: true,
-          sprintKnifeAllowed: true,
-        };
-        reze.bots.setCommand(nativeTestBotId, command);
-        nativeTestMotorTimer = reze.setInterval(() => {
-          if (reze.players.byId(nativeTestBotId)?.alive) reze.bots.setCommand(nativeTestBotId, command);
-        }, 250);
-      }
-    }
-  } catch (err) {
-    if (nativeTestBotId > 0) {
-      reze.bots.kick(nativeTestBotId, "selftest_err");
-      nativeTestBotId = 0;
-    }
+  // Contract checks run only when the external backend is actually installed.
+  if (reze.bots.available() === true) {
+    record(
+      runSync("bots_yapb_backend_contract", () => {
+        assert(reze.bots.backend() === "yapb", `unexpected backend=${reze.bots.backend()}`);
+        assert(typeof reze.bots.version() === "string", "version() must return a string");
+        for (const name of ["list", "count", "isBot", "add", "kick", "quota", "setQuota", "setGoal", "getState"]) {
+          assert(typeof reze.bots[name] === "function", `reze.bots.${name} missing`);
+        }
+        const ids = reze.bots.list();
+        const count = reze.bots.count();
+        assert(Array.isArray(ids), "list() must return an array");
+        assert(count >= 0 && count <= ids.length, `count=${count} list.length=${ids.length}`);
+        for (const id of ids) {
+          assert(reze.bots.isBot(id) === true, `list() returned non-bot id=${id}`);
+          assert(reze.bots.getState(id) !== null, `getState(${id}) returned null`);
+        }
+        return `backend=yapb count=${count} quota=${reze.bots.quota()}`;
+      })
+    );
   }
 
   reze.setTimeout(() => {
+    const currentTarget = reze.players.byId(expId);
+    if (currentTarget?.connected) {
+      currentTarget.flags = originalExpFlags;
+      currentTarget.velocity = originalExpVelocity;
+    }
     if (typeof unsubExp === "function") unsubExp();
     if (typeof unsubSweep === "function") unsubSweep();
     if (sweepLaserId > 0) reze.lasers.remove(sweepLaserId);
@@ -436,238 +359,6 @@ export function runAsyncRuntimeTests(runner) {
         reze.bossMotor.unregister(cornerBossEnt.id);
         if (cornerBossEnt.valid) cornerBossEnt.remove();
       }
-    }
-
-    // --- native 60Hz bots motor & fake-client lifecycle result ---
-    try {
-      assert(nativeTestBotId > 0, "reze.bots.create returned 0");
-      assert(reze.bots.isManaged(nativeTestBotId) === true, "nativeTestBotId not marked managed");
-      const pBot = reze.players.byId(nativeTestBotId);
-      assert(pBot && pBot.connected && pBot.bot === true, "nativeTestBotId missing or p.bot !== true");
-      const bs = reze.bots.getState(nativeTestBotId);
-      assert(bs && bs.managed === true, "reze.bots.getState returned inactive");
-      if (nativeTestBotStartOrigin && pBot.alive) {
-        const moved = reze.vec.distance(nativeTestBotStartOrigin, pBot.origin);
-        assert(
-          bs.activeMode === "run_to" || bs.speed2D > 1 || moved > 1 || core.isCountdownHold(),
-          `native bot did not tick (mode=${bs.activeMode} spd=${bs.speed2D.toFixed(1)} moved=${moved.toFixed(1)})`
-        );
-      }
-      pass(
-        "bots_native_lifecycle_and_motor",
-        `id=${nativeTestBotId} mode=${bs.activeMode} yaw=${Math.round(bs.viewAngles.y)}`
-      );
-      counts.passed += 1;
-    } catch (err) {
-      fail("bots_native_lifecycle_and_motor", err instanceof Error ? err.message : String(err));
-      counts.failed += 1;
-    } finally {
-      if (nativeTestMotorTimer) reze.clearTimer(nativeTestMotorTimer);
-      if (nativeTestBotId > 0) {
-        reze.bots.kick(nativeTestBotId, "selftest_done");
-        nativeTestBotId = 0;
-      }
-    }
-
-    // --- Phase 2: Causal BSP DAG & Dynamic A* Precondition Solver ---
-    try {
-      assert(typeof reze.bsp.getCausalGraph === "function", "missing reze.bsp.getCausalGraph");
-      assert(typeof reze.bsp.parseSynthetic === "function", "missing reze.bsp.parseSynthetic");
-      assert(typeof reze.bots.getWorldSnapshot === "function", "missing reze.bots.getWorldSnapshot");
-      assert(typeof reze.bots.planPath === "function", "missing reze.bots.planPath");
-      assert(typeof reze.bots.getGraphStats === "function", "missing reze.bots.getGraphStats");
-      assert(typeof reze.bots.planSyntheticPath === "function", "missing reze.bots.planSyntheticPath");
-
-      // 1. Recursive causal chain: gate_zm blocked -> btn_zm_open behind intact vent_zm
-      const synBounds1 = [
-        { mins: { x: -4096, y: -4096, z: -512 }, maxs: { x: 4096, y: 4096, z: 512 } }, // *0 world
-        { mins: { x: 280, y: -64, z: 0 }, maxs: { x: 320, y: 64, z: 128 } },           // *1 gate_zm
-        { mins: { x: 80, y: 240, z: 0 }, maxs: { x: 160, y: 280, z: 96 } },            // *2 vent_zm (thin along Y)
-        { mins: { x: 160, y: 420, z: 32 }, maxs: { x: 192, y: 452, z: 64 } },          // *3 btn_zm_open
-        { mins: { x: 280, y: 64, z: 0 }, maxs: { x: 320, y: 600, z: 128 } },           // *4 dividing wall north
-        { mins: { x: 280, y: -600, z: 0 }, maxs: { x: 320, y: -64, z: 128 } },         // *5 dividing wall south
-        { mins: { x: -200, y: 240, z: 0 }, maxs: { x: 80, y: 280, z: 128 } },          // *6 vent wall west
-        { mins: { x: 160, y: 240, z: 0 }, maxs: { x: 280, y: 280, z: 128 } },          // *7 vent wall east
-      ];
-      const synEnts1 = [
-        `{"classname" "info_player_start" "origin" "64 0 32"}`,
-        `{"classname" "info_target" "targetname" "goal_pt" "origin" "520 0 32"}`,
-        `{"classname" "func_door" "targetname" "gate_zm" "model" "*1"}`,
-        `{"classname" "func_breakable" "targetname" "vent_zm" "health" "100" "model" "*2"}`,
-        `{"classname" "func_button" "targetname" "btn_zm_open" "target" "gate_zm" "model" "*3"}`,
-        `{"classname" "func_wall" "model" "*4"}`,
-        `{"classname" "func_wall" "model" "*5"}`,
-        `{"classname" "func_wall" "model" "*6"}`,
-        `{"classname" "func_wall" "model" "*7"}`,
-      ].join("\n");
-
-      const recPlan = reze.bots.planSyntheticPath(
-        synEnts1,
-        synBounds1,
-        {},
-        { x: 64, y: 0, z: 32 },
-        { x: 520, y: 0, z: 32 },
-        { isZombie: true }
-      );
-      assert(recPlan.valid && !recPlan.partial, "recursive chain plan failed");
-      assert(recPlan.subGoals.length >= 2, `expected >= 2 subGoals, got ${recPlan.subGoals.length}`);
-      assert(
-        recPlan.subGoals[0].action === "break" && recPlan.subGoals[0].label === "vent_zm",
-        `expected subGoal[0]=break:vent_zm, got ${recPlan.subGoals[0].action}:${recPlan.subGoals[0].label}`
-      );
-      assert(
-        recPlan.subGoals[1].action === "press" && recPlan.subGoals[1].label === "btn_zm_open",
-        `expected subGoal[1]=press:btn_zm_open, got ${recPlan.subGoals[1].action}:${recPlan.subGoals[1].label}`
-      );
-
-      // 2. Open detour vs closed gate cost comparison
-      const synBounds2 = [
-        { mins: { x: -4096, y: -4096, z: -512 }, maxs: { x: 4096, y: 4096, z: 512 } },
-        { mins: { x: 280, y: -64, z: 0 }, maxs: { x: 320, y: 64, z: 128 } },     // *1 main_gate
-        { mins: { x: -400, y: -400, z: 32 }, maxs: { x: -368, y: -368, z: 64 } }, // *2 far_btn
-        { mins: { x: 280, y: 64, z: 0 }, maxs: { x: 320, y: 180, z: 128 } },      // *3 wall between gate & detour
-        { mins: { x: 280, y: -400, z: 0 }, maxs: { x: 320, y: -64, z: 128 } },    // *4 south wall
-      ];
-      const synEnts2 = [
-        `{"classname" "info_player_start" "origin" "64 0 32"}`,
-        `{"classname" "info_target" "targetname" "detour_a" "origin" "140 240 32"}`,
-        `{"classname" "info_target" "targetname" "detour_b" "origin" "420 240 32"}`,
-        `{"classname" "info_target" "targetname" "goal_2" "origin" "520 0 32"}`,
-        `{"classname" "func_door" "targetname" "main_gate" "model" "*1"}`,
-        `{"classname" "func_button" "targetname" "far_btn" "target" "main_gate" "model" "*2"}`,
-        `{"classname" "func_wall" "model" "*3"}`,
-        `{"classname" "func_wall" "model" "*4"}`,
-      ].join("\n");
-      const detourPlan = reze.bots.planSyntheticPath(
-        synEnts2,
-        synBounds2,
-        {},
-        { x: 64, y: 0, z: 32 },
-        { x: 520, y: 0, z: 32 },
-        { isZombie: false }
-      );
-      assert(detourPlan.valid && !detourPlan.partial, "detour plan failed");
-      assert(
-        detourPlan.subGoals[0].action === "move_to",
-        `expected open detour move_to, got ${detourPlan.subGoals[0].action}`
-      );
-
-      // 3. Trigger-only breakable (SF_BREAK_TRIGGER_ONLY=1) routes to activator button
-      const synBounds3 = [
-        { mins: { x: -4096, y: -4096, z: -512 }, maxs: { x: 4096, y: 4096, z: 512 } },
-        { mins: { x: 280, y: -64, z: 0 }, maxs: { x: 320, y: 64, z: 128 } },   // *1 glass_wall
-        { mins: { x: 100, y: 120, z: 32 }, maxs: { x: 132, y: 152, z: 64 } }, // *2 trig_btn
-        { mins: { x: 280, y: 64, z: 0 }, maxs: { x: 320, y: 500, z: 128 } },   // *3 wall N
-        { mins: { x: 280, y: -500, z: 0 }, maxs: { x: 320, y: -64, z: 128 } }, // *4 wall S
-      ];
-      const synEnts3 = [
-        `{"classname" "info_player_start" "origin" "64 0 32"}`,
-        `{"classname" "info_target" "targetname" "goal_3" "origin" "520 0 32"}`,
-        `{"classname" "func_breakable" "targetname" "glass_wall" "health" "1" "spawnflags" "1" "model" "*1"}`,
-        `{"classname" "func_button" "targetname" "trig_btn" "target" "glass_wall" "model" "*2"}`,
-        `{"classname" "func_wall" "model" "*3"}`,
-        `{"classname" "func_wall" "model" "*4"}`,
-      ].join("\n");
-      const trigBrkPlan = reze.bots.planSyntheticPath(
-        synEnts3,
-        synBounds3,
-        {},
-        { x: 64, y: 0, z: 32 },
-        { x: 520, y: 0, z: 32 },
-        { isZombie: false }
-      );
-      assert(trigBrkPlan.valid && !trigBrkPlan.partial, "trigger-only breakable plan failed");
-      assert(
-        trigBrkPlan.subGoals[0].action === "press" && trigBrkPlan.subGoals[0].label === "trig_btn",
-        `expected press:trig_btn, got ${trigBrkPlan.subGoals[0].action}:${trigBrkPlan.subGoals[0].label}`
-      );
-
-      // 4. Denial bridge vs obstacle vs boss classification + 5. Escape vehicle + rotor hurt clipping
-      const synBounds4 = [
-        { mins: { x: -4096, y: -4096, z: -512 }, maxs: { x: 4096, y: 4096, z: 512 } },
-        { mins: { x: 100, y: -60, z: 0 }, maxs: { x: 300, y: 60, z: 16 } },    // *1 bridge_a
-        { mins: { x: 80, y: -80, z: -300 }, maxs: { x: 320, y: 80, z: -180 } }, // *2 hurt pit
-        { mins: { x: -96, y: -96, z: -48 }, maxs: { x: 96, y: 96, z: 112 } },   // *3 heli_esc
-        { mins: { x: 900, y: -120, z: 72 }, maxs: { x: 1100, y: 120, z: 120 } },// *4 rotor hurt at top
-        { mins: { x: 400, y: -40, z: 0 }, maxs: { x: 440, y: 40, z: 96 } },     // *5 boss_brk
-      ];
-      const synEnts4 = [
-        `{"classname" "func_breakable" "targetname" "bridge_a" "health" "150" "model" "*1"}`,
-        `{"classname" "trigger_hurt" "dmg" "500" "model" "*2"}`,
-        `{"classname" "func_tracktrain" "targetname" "heli_esc" "origin" "1000 0 0" "target" "hp1" "speed" "200" "model" "*3"}`,
-        `{"classname" "trigger_hurt" "targetname" "heli_rotor" "dmg" "200" "model" "*4"}`,
-        `{"classname" "path_track" "targetname" "hp1" "origin" "1000 0 0" "target" "hp2"}`,
-        `{"classname" "path_track" "targetname" "hp2" "origin" "2400 0 200"}`,
-        `{"classname" "func_breakable" "targetname" "boss_cube" "health" "5000" "model" "*5"}`,
-      ].join("\n");
-      const parsed4 = reze.bsp.parseSynthetic(synEnts4, synBounds4, "syn4");
-      assert(parsed4.valid, "parseSynthetic failed");
-      const brkMap = new Map(parsed4.causal.breakables.map((b) => [b.targetname, b]));
-      assert(brkMap.get("bridge_a")?.kind === "denial_bridge", "bridge_a not classified as denial_bridge");
-      assert(brkMap.get("boss_cube")?.kind === "boss", "boss_cube not classified as boss");
-      assert(parsed4.causal.vehicles.length === 1, "expected 1 vehicle");
-      const heli = parsed4.causal.vehicles[0];
-      assert(heli.isEscapeVehicle === true, "heli_esc should be escape vehicle");
-      assert(heli.safeDeckMaxs.z <= 64.1, `rotor hurt should clip safeDeckMaxs.z <= 64, got ${heli.safeDeckMaxs.z}`);
-
-      const vehPlan = reze.bots.planSyntheticPath(
-        synEnts4,
-        synBounds4,
-        {},
-        { x: 860, y: 0, z: 32 },
-        { x: 2400, y: 0, z: 224 },
-        { isZombie: false, allowVehicles: true }
-      );
-      assert(vehPlan.valid && vehPlan.subGoals.length >= 1, "vehicle plan failed");
-      assert(
-        vehPlan.subGoals[0].action === "board",
-        `expected board subGoal, got ${vehPlan.subGoals[0].action}`
-      );
-
-      // 6. Zombie forward teleport shortcut (>1200u) vs inactive teleport
-      const synBounds5 = [
-        { mins: { x: -4096, y: -4096, z: -512 }, maxs: { x: 4096, y: 4096, z: 512 } },
-        { mins: { x: 120, y: -48, z: 0 }, maxs: { x: 180, y: 48, z: 96 } }, // *1 tp_trig
-      ];
-      const synEnts5 = [
-        `{"classname" "info_player_deathmatch" "origin" "0 0 32"}`,
-        `{"classname" "trigger_teleport" "targetname" "zm_tp" "target" "tp_dest" "model" "*1"}`,
-        `{"classname" "info_teleport_destination" "targetname" "tp_dest" "origin" "1700 0 32"}`,
-        `{"classname" "info_target" "targetname" "human_front" "origin" "1900 0 32"}`,
-      ].join("\n");
-      const tpActivePlan = reze.bots.planSyntheticPath(
-        synEnts5,
-        synBounds5,
-        { teleports: { zm_tp: { isActive: true } } },
-        { x: 0, y: 0, z: 32 },
-        { x: 1900, y: 0, z: 32 },
-        { isZombie: true, allowTeleports: true }
-      );
-      assert(
-        tpActivePlan.valid && tpActivePlan.subGoals[0].action === "teleport",
-        `expected teleport subGoal, got ${tpActivePlan.subGoals[0]?.action}`
-      );
-      const tpOffPlan = reze.bots.planSyntheticPath(
-        synEnts5,
-        synBounds5,
-        { teleports: { zm_tp: { isActive: false } } },
-        { x: 0, y: 0, z: 32 },
-        { x: 1900, y: 0, z: 32 },
-        { isZombie: true, allowTeleports: true }
-      );
-      assert(
-        tpOffPlan.subGoals[0]?.action !== "teleport",
-        "inactive teleport must not emit teleport subGoal"
-      );
-
-      pass(
-        "bots_phase2_causal_and_nav",
-        `recursive=2sg detour=ok trig=ok heli_z=${Math.round(heli.safeDeckMaxs.z)} tp=ok`
-      );
-      counts.passed += 1;
-    } catch (err) {
-      fail("bots_phase2_causal_and_nav", err instanceof Error ? err.message : String(err));
-      counts.failed += 1;
     }
 
     reze.server.print(`[REZE_NATIVE_TEST] STANDALONE SUMMARY: ${counts.passed} passed, ${counts.failed} failed`);

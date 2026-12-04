@@ -73,7 +73,7 @@ print_summary() {
     echo "  Server Root : $HLDS_DIR"
     echo "  Startup Map : $startup_map"
     echo "  AMX Mod X   : $([[ $WITH_AMXX -eq 1 ]] && echo 'enabled (coexistence)' || echo 'disabled (pure standalone)')"
-    echo "  Bots        : ReZE Native (optional YaPB requested: $WITH_YAPB; existing configs preserved)"
+    echo "  Bots        : YaPB (requested: $WITH_YAPB; existing configs preserved)"
     echo "  Admins File : $CSTRIKE_DIR/addons/reze/configs/users.ini"
     echo "  Server Cfg  : $CSTRIKE_DIR/server.cfg"
     echo "  Start Cmd   : REZE_HLDS_ROOT=\"$HLDS_ROOT\" \"$ROOT_DIR/start.sh\""

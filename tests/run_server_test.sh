@@ -197,12 +197,13 @@ else
 fi
 
 EFFECTIVE_MAP="${CLI_MAP:-${SCENARIO_MAP:-$DEFAULT_MAP}}"
+REZE_JS_WATCHDOG_SCALE="${REZE_JS_WATCHDOG_SCALE:-1}"
 if ! [[ "$SCENARIO_EMULATION_TIME_SCALE" =~ ^([0-9]+([.][0-9]+)?)$ ]] ||
    awk -v n="$SCENARIO_EMULATION_TIME_SCALE" 'BEGIN { exit !(n < 1) }'; then
     echo "ERROR: EMULATION_TIME_SCALE must be >= 1" >&2
     exit 2
 fi
-if [[ "${REZE_JS_WATCHDOG_SCALE:-1}" =~ ^[0-9]+$ ]] &&
+if [[ "$REZE_JS_WATCHDOG_SCALE" =~ ^[0-9]+$ ]] &&
    (( REZE_JS_WATCHDOG_SCALE > 1 )); then
     EFFECTIVE_TIME_SCALE="$SCENARIO_EMULATION_TIME_SCALE"
 else

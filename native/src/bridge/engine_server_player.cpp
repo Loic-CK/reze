@@ -1,4 +1,5 @@
 #include "bridge/regame_internal.h"
+#include "bots/yapb_backend.h"
 
 using namespace reze::regame_bridge;
 
@@ -157,7 +158,7 @@ bool IsPlayerBot(int id) {
         g_PlayerIsBot[id] = true;
         return true;
     }
-    if (g_PlayerIsBot[id] || reze::bots::IsManaged(id)) {
+    if (g_PlayerIsBot[id] || reze::yapb::IsBot(id)) {
         g_PlayerIsBot[id] = true;
         return true;
     }

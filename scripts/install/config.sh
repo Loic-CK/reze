@@ -42,6 +42,8 @@ install_reze_native() {
     fi
     if [[ "$WITH_YAPB" -eq 1 ]]; then
         cfg_args+=(--with-yapb)
+    else
+        cfg_args+=(--no-yapb)
     fi
     if [[ "$FORCE_CONFIGS" -eq 1 ]]; then
         cfg_args+=(--force-configs)

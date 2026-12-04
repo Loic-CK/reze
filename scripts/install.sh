@@ -6,7 +6,7 @@ set -euo pipefail
 # ReZE Full-Stack Server & Asset Bootstrapper
 #
 # Installs system dependencies, SteamCMD AppID 90 (steam_legacy), ReHLDS,
-# ReGameDLL_CS, Metamod-R, optional YaPB and AMX Mod X + ReAPI, ReZE Native
+# ReGameDLL_CS, Metamod-R, YaPB and optional AMX Mod X + ReAPI, ReZE Native
 # (from source or prebuilt release), custom zombie/claw models, and
 # ze_jurassicpark4 onto any fresh Linux host.
 # ==============================================================================

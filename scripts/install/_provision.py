@@ -152,18 +152,23 @@ def cmd_install_stack(args: argparse.Namespace, api: ModuleType) -> int:
         api.log(f"Installing YaPB {yapb_info['version']}...")
         api.download_file(yapb_info["url"], yapb_txz, yapb_info["sha256"])
         yapb_cfg_path = os.path.join(cstrike_dir, "addons/yapb/conf/yapb.cfg")
+        yapb_custom_path = os.path.join(
+            cstrike_dir, "addons/yapb/conf/custom.cfg"
+        )
         yapb_cfg_exists = os.path.isfile(yapb_cfg_path)
+        yapb_custom_exists = os.path.isfile(yapb_custom_path)
 
         def skip_yapb(rel: str) -> bool:
             return (
-                rel == "addons/yapb/conf/yapb.cfg"
-                and yapb_cfg_exists
-                and not args.force_configs
+                rel == "addons/yapb/conf/yapb.cfg" and yapb_cfg_exists
+            ) or (
+                rel == "addons/yapb/conf/custom.cfg" and yapb_custom_exists
             )
 
         api.safe_extract_tar(yapb_txz, cstrike_dir, skip_fn=skip_yapb)
-        if not yapb_cfg_exists or args.force_configs:
+        if not yapb_cfg_exists:
             api.patch_yapb_cfg(yapb_cfg_path)
+        api.patch_yapb_custom_cfg(yapb_custom_path)
 
     if not args.no_amxx:
         amxx_dir = os.path.join(cstrike_dir, "addons/amxmodx")

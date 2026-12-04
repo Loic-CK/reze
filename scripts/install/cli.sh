@@ -7,7 +7,7 @@ usage() {
 Usage: scripts/install.sh [OPTIONS]
 
 Full-stack ReZE server installer (OS deps -> SteamCMD -> ReHLDS/ReGameDLL/
-Metamod-R/optional YaPB/AMXX -> ReZE Native -> custom models & ZE maps ->
+Metamod-R/YaPB/optional AMXX -> ReZE Native -> custom models & ZE maps ->
 config -> port-27099 smoke verification -> optional ./start.sh).
 
 Modes & Components:
@@ -16,8 +16,8 @@ Modes & Components:
   --prebuilt                     Alias for --mode prebuilt (download verified release .so)
   --with-amxx                    Install AMX Mod X 1.10 + ReAPI coexistence (default)
   --no-amxx                      Pure zero-AMXX standalone stack
-  --with-yapb                    Install optional YaPB (idle quota; native bots remain available)
-  --no-yapb                      Skip YaPB installation (default; preserves existing configs)
+  --with-yapb                    Install YaPB bots (default)
+  --no-yapb                      Skip YaPB installation; preserve any existing install
   --no-models, --no-custom-assets
                                  Skip custom zombie models, claw viewmodels, and ZE maps
   --assets-archive <file.tar.gz> Install custom models/map from a local tarball
@@ -50,6 +50,8 @@ EOF
 }
 
 parse_cli_args() {
+    # YaPB is enabled for fresh installs; explicit CLI flags below still override it.
+    WITH_YAPB=1
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --mode)

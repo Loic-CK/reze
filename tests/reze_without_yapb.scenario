@@ -1,0 +1,21 @@
+# ReZE Native fallback boot with YaPB intentionally absent.
+MAP de_dust2
+TIMEOUT 60
+METAMOD_REPLACE
+LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+WAIT_FOR Log file started 25
+SLEEP 1
+CMD meta list
+CMD reze_bot_status
+CMD reze_bot_quota 3
+SLEEP 2
+CMD reze_status
+CMD quit
+EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
+EXPECT ReZE Native[[:space:]]+RUN
+EXPECT 1 plugins, 1 running
+EXPECT_NOT YaPB[[:space:]]+RUN
+EXPECT \[ReZE YaPB\] backend=yapb available=false .*bots=0 quota=0/
+EXPECT_NOT FATAL ERROR
+EXPECT_NOT Sys_Error
+EXPECT_NOT \[ReZE-JS ERROR\]

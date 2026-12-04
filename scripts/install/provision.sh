@@ -24,6 +24,8 @@ install_engine_stack() {
     fi
     if [[ "$WITH_YAPB" -eq 1 ]]; then
         stack_args+=(--with-yapb)
+    else
+        stack_args+=(--no-yapb)
     fi
     if [[ "$FORCE_CONFIGS" -eq 1 ]]; then
         stack_args+=(--force-configs)

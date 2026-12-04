@@ -1,5 +1,6 @@
 #include "bridge/plugin_internal.h"
 #include "bridge/ez_compat_host.h"
+#include "bots/yapb_backend.h"
 
 using namespace reze::plugin_bridge;
 
@@ -67,10 +68,7 @@ int Meta_Detach(PLUG_LOADTIME now, PL_UNLOAD_REASON reason) {
     reze::vm::Shutdown();
     reze::ez_compat::Shutdown();
     g_VmBooted = false;
-    reze::bot_telemetry::Shutdown();
-    reze::bots::OnMapEnd();
-    reze::bot_nav::Clear();
-    reze::bot_world::OnMapEnd();
+    reze::yapb::Shutdown();
     reze::bsp::Clear();
     reze::internal::ShutdownReGameHooks();
     ShutdownRehldsApi();

@@ -1,5 +1,5 @@
 # ReZE Native — 100% Standalone Verification Scenario (ze_jurassicpark4)
-# Runs ONLY reze_mm_i386.so (ZERO external bots, ZERO AMX Mod X) via
+# Runs ReZE Native with YaPB (no AMX Mod X) via
 # METAMOD_REPLACE +localinfo mm_pluginsfile on ze_jurassicpark4.
 
 MAP ze_jurassicpark4
@@ -7,6 +7,7 @@ TIMEOUT 100
 EMULATION_TIME_SCALE 5
 METAMOD_REPLACE
 LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+LOAD_METAMOD addons/yapb/bin/yapb.so
 
 # Wait for ReHLDS + ReZE Native boot on ze_jurassicpark4
 WAIT_FOR Log file started 25
@@ -15,7 +16,7 @@ CMD reze_bot_quota 4
 WAIT_FOR World triggered "Round_Start" 20
 SLEEP 1
 
-# Verify only ReZE Native is loaded.
+# Verify ReZE Native and YaPB are loaded.
 CMD meta list
 SLEEP 1
 
@@ -32,7 +33,7 @@ SLEEP 1
 CMD reze_bsp_dump
 SLEEP 1
 
-# Confirm four managed native bots are present and countdown finishes (ACTIVE round).
+# Confirm four YaPB bots are present and countdown finishes (ACTIVE round).
 CMD reze_bot_quota 4
 SLEEP 18
 
@@ -45,6 +46,7 @@ SLEEP 2
 
 # Verify engine status, standalone self-tests, live JS hot-reload, and clean exit
 CMD reze_status
+CMD reze_bot_status
 SLEEP 1
 CMD reze_standalone_selftest
 WAIT_FOR \[REZE_NATIVE_TEST\] STANDALONE SUMMARY 15
@@ -59,8 +61,8 @@ CMD quit
 # Standalone Metamod isolation assertions (ZERO AMXX!)
 EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
 EXPECT ReZE Native[[:space:]]+RUN
-EXPECT 1 plugins, 1 running
-EXPECT_NOT YaPB[[:space:]]+RUN
+EXPECT 2 plugins, 2 running
+EXPECT YaPB[[:space:]]+RUN
 EXPECT_NOT AMX Mod X[[:space:]]+RUN
 
 # Map & asset integrity assertions
@@ -85,6 +87,7 @@ EXPECT func_breakable
 # Bot join & standalone self-test assertions
 EXPECT players :[[:space:]]+[1-9][0-9]* active
 EXPECT #[[:space:]]*[0-9]+ ".*" [0-9]+ BOT
-# (reze_standalone_selftest emits 87 PASS lines: 81 runSync cases + 6 async pass()
+EXPECT \[ReZE YaPB\] backend=yapb available=true .*bots=[1-9][0-9]* quota=[1-9][0-9]*/
+# (YaPB-enabled standalone suite emits 85 PASS lines: 79 runSync cases + 6 async pass()
 # calls in native/scripts/tests/standalone_selftest.js)
-REQUIRE_NATIVE_PASS_COUNT 87
+REQUIRE_NATIVE_PASS_COUNT 85

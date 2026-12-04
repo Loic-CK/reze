@@ -1,24 +1,27 @@
 # ReZE Native — 100% Standalone Parity Verification Scenario (de_dust2)
-# Runs ONLY reze_mm_i386.so (ZERO external bots, ZERO AMX Mod X) via
+# Runs ReZE Native with YaPB (no AMX Mod X) via
 # METAMOD_REPLACE +localinfo mm_pluginsfile (production metamod/plugins.ini untouched).
 
 MAP de_dust2
 TIMEOUT 100
 METAMOD_REPLACE
 LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+LOAD_METAMOD addons/yapb/bin/yapb.so
 
 # Wait for ReHLDS + ReZE Native boot (server.cfg executes `log on`)
 WAIT_FOR Log file started 25
 SLEEP 1
 
-# Verify only ReZE Native is loaded.
+# Verify ReZE Native and YaPB are loaded.
 CMD meta list
 SLEEP 1
 
-# Fill four managed bots and allow WAITING -> WARMUP -> COUNTDOWN -> ACTIVE.
+# Fill four YaPB bots and allow WAITING -> WARMUP -> COUNTDOWN -> ACTIVE.
+CMD reze_bot_status
 CMD reze_bot_quota 4
 WAIT_FOR entered the game 20
 SLEEP 28
+CMD reze_bot_status
 
 # Inspect ReZE Native standalone engine status, config hot-reload, and entity dump
 CMD reze_status
@@ -54,18 +57,19 @@ CMD quit
 # Standalone Metamod isolation assertions (ZERO AMXX!)
 EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
 EXPECT ReZE Native[[:space:]]+RUN
-EXPECT 1 plugins, 1 running
-EXPECT_NOT YaPB[[:space:]]+RUN
+EXPECT 2 plugins, 2 running
+EXPECT YaPB[[:space:]]+RUN
 EXPECT_NOT AMX Mod X[[:space:]]+RUN
 EXPECT map[[:space:]]*:[[:space:]]*de_dust2
 
 # Bot join & standalone gameplay assertions
 EXPECT players :[[:space:]]+4 active
 EXPECT #[[:space:]]*[0-9]+ ".*" [0-9]+ BOT
+EXPECT \[ReZE YaPB\] backend=yapb available=true .*bots=[1-9][0-9]* quota=[1-9][0-9]*/
 
 # Full standalone parity self-test assertions (60 EXPECT_NATIVE_PASS lines below;
 # native_selftest emits 9, standalone_selftest emits 87 -> 96 total PASS lines)
-REQUIRE_NATIVE_PASS_COUNT 60
+REQUIRE_NATIVE_PASS_COUNT 58
 EXPECT_NATIVE_PASS es2023_and_vec
 EXPECT_NATIVE_PASS server_and_cvars
 EXPECT_NATIVE_PASS bsp_entity_graph
@@ -130,8 +134,7 @@ EXPECT_NATIVE_PASS boss_motor_dash_arena_wall_stop
 EXPECT_NATIVE_PASS boss_motor_diagonal_corner_slide
 EXPECT_NATIVE_PASS materia_studio_place_save_and_entwatch
 EXPECT_NATIVE_PASS materia_effects_wall_wind_heal_and_drop
-EXPECT_NATIVE_PASS bots_config_and_round_skip_guard
-EXPECT_NATIVE_PASS bots_native_lifecycle_and_motor
+EXPECT_NATIVE_PASS bots_yapb_backend_contract
 EXPECT_NATIVE_PASS hud presets & speedometer default off
 EXPECT_NATIVE_PASS hud strict 2-lane zero-overlap banners & toast
 EXPECT_NATIVE_PASS worldUi native API precache, boss bar & damage pool

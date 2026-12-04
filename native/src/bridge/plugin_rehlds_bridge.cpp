@@ -75,40 +75,6 @@ std::string RehldsGetPlayerIp(int id) {
     return "";
 }
 
-bool RehldsDropClient(int id, const char* reason) {
-    if (!g_RehldsSvs || !g_RehldsFuncs || !g_RehldsFuncs->DropClient ||
-        id < 1 || id > g_RehldsSvs->GetMaxClients()) {
-        return false;
-    }
-    IGameClient* cl = g_RehldsSvs->GetClient(id - 1);
-    if (!cl || (!cl->IsConnected() && !cl->IsActive() && !cl->IsFakeClient())) {
-        return false;
-    }
-    g_RehldsFuncs->DropClient(cl, false, "%s", (reason && reason[0]) ? reason : "Removed");
-    return true;
-}
-
-void BeginFakeClientCreate(int id) {
-    if (id >= 1 && id <= reze::kMaxPlayers) {
-        g_SawPutInServer[id] = false;
-    }
-}
-
-void OnFakeClientPutInServer(int id, const char* name) {
-    if (id < 1 || id > reze::kMaxPlayers) return;
-    if (!g_SawPutInServer[id]) {
-        g_SemiclipTeam[id] = 0;
-        g_HideMode[id] = reze::HideMode::Off;
-        g_HideRadius[id] = 0.0f;
-        g_HideRadiusSq[id] = 0.0f;
-        g_HideMask[id] = 0u;
-        reze::internal::OnBridgePlayerPutInServer(id);
-        (void)reze::events::OnPlayerConnect(id, name ? name : "", "127.0.0.1");
-        reze::events::OnPlayerPutInServer(id);
-    }
-    g_SawPutInServer[id] = false;
-}
-
 } // namespace reze::internal
 
 namespace reze::engine {

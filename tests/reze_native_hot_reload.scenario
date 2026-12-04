@@ -1,9 +1,9 @@
 # ReZE Native — Hot-Reload Robustness Scenario (10x reze_js_reload, one mid-round)
-# Standalone mode (METAMOD_REPLACE): ONLY reze_mm_i386.so is loaded
-# (ZERO external bots, ZERO AMX Mod X) via +localinfo mm_pluginsfile, production plugins.ini untouched.
+# Standalone mode (METAMOD_REPLACE): ReZE Native and YaPB are loaded
+# (ZERO AMX Mod X or .amxx plugins) via +localinfo mm_pluginsfile, production plugins.ini untouched.
 #
 # Fires reze_js_reload 10 times with waits in between — once while a round is
-# mid-flight with live native bots — and asserts the JS runtime survives every
+# mid-flight with live YaPB bots — and asserts the JS runtime survives every
 # reload: reze_native_status still answers afterwards and zero [ReZE-JS ERROR]
 # lines are produced (the harness fails the run on any uncaught JS error).
 
@@ -11,6 +11,7 @@ MAP de_dust2
 TIMEOUT 240
 METAMOD_REPLACE
 LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+LOAD_METAMOD addons/yapb/bin/yapb.so
 
 # Wait for ReHLDS + ReZE Native boot (server.cfg executes `log on`)
 WAIT_FOR Log file started 25
@@ -18,8 +19,10 @@ SLEEP 1
 CMD meta list
 SLEEP 1
 
-# Spawn 2 native bots and let the round go mid-round (WARMUP -> COUNTDOWN)
+# Spawn 2 YaPB bots and let the round go mid-round (WARMUP -> COUNTDOWN)
 CMD reze_bot_quota 2
+SLEEP 3
+CMD reze_bot_status
 WAIT_FOR entered the game 20
 SLEEP 15
 CMD reze_native_status
@@ -61,13 +64,16 @@ CMD quit
 # Standalone Metamod isolation assertions (ZERO AMXX!)
 EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
 EXPECT ReZE Native[[:space:]]+RUN
-EXPECT 1 plugins, 1 running
+EXPECT 2 plugins, 2 running
+EXPECT YaPB[[:space:]]+RUN
 EXPECT_NOT AMX Mod X[[:space:]]+RUN
 
 # reze_native_status answered after the reloads (status banner printed)
 EXPECT map[[:space:]]*:[[:space:]]*de_dust2
 EXPECT ReZE Native Status
 EXPECT players :[[:space:]]+[0-9]+ active
+
+EXPECT \[ReZE YaPB\] backend=yapb available=true .*bots=[1-9][0-9]* quota=[1-9][0-9]*/
 
 # Zero crashes / JS errors across 10+ hot reloads
 EXPECT_NOT FATAL ERROR

@@ -9,13 +9,39 @@ import subprocess
 
 
 def patch_yapb_cfg(cfg_path: str) -> None:
-    """Keep fresh YaPB idle on boot so ReZE native bots or manual yb add control population."""
+    """Set a deterministic active population for a fresh YaPB configuration."""
     if not os.path.isfile(cfg_path):
         return
     with open(cfg_path, "r", encoding="utf-8", errors="replace") as fh:
         text = fh.read()
-    text = re.sub(r'(?m)^yb_quota\s+"[^"]*"', 'yb_quota "0"', text)
+    text = re.sub(r'(?m)^yb_quota\s+"[^"]*"', 'yb_quota "9"', text)
     text = re.sub(r'(?m)^yb_join_after_player\s+"[^"]*"', 'yb_join_after_player "0"', text)
+    with open(cfg_path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def patch_yapb_custom_cfg(cfg_path: str) -> None:
+    """Teach YaPB to detect ReZE's registered zombie-mode cvar."""
+    if not os.path.isfile(cfg_path):
+        return
+    with open(cfg_path, "r", encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    match = re.search(r"(?mi)^(\s*)ZMDetectCvar\s*=\s*(.*?)\s*$", text)
+    if not match:
+        addition = "\nZMDetectCvar = zp_delay,zp_on,reze_native_standalone\n"
+        text = text.rstrip() + addition
+    else:
+        values = [
+            value.strip()
+            for value in match.group(2).split(",")
+            if value.strip()
+        ]
+        if "reze_native_standalone" not in values:
+            values.append("reze_native_standalone")
+        replacement = (
+            f"{match.group(1)}ZMDetectCvar = " + ",".join(values)
+        )
+        text = text[: match.start()] + replacement + text[match.end() :]
     with open(cfg_path, "w", encoding="utf-8") as fh:
         fh.write(text)
 
