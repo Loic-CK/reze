@@ -6,6 +6,20 @@ import * as director from "../modules/director.js";
 const MAX_BOTS = 31;
 const UNAVAILABLE_LOG_INTERVAL_SEC = 30;
 const QUOTA_OVERRIDE_STATE = "bots.yapb.quota_override";
+const TASK_FOLLOW_USER = 3;
+const TASK_NAMES = Object.freeze([
+  "Normal",
+  "Pause",
+  "MoveTo",
+  "FollowUser",
+  "PickupItem",
+  "Camp",
+  "PlantBomb",
+  "DefuseBomb",
+  "Attack",
+  "Hunt",
+  "SeekCover",
+]);
 
 let available = false;
 let quotaOverride = null;
@@ -13,6 +27,7 @@ let roundKey = 0;
 let assigned = new Set();
 let lastUnavailableLog = -Infinity;
 let baselineOrigins = new Map();
+let retiringBots = new Set();
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -120,6 +135,26 @@ function syncBehavior() {
   return true;
 }
 
+function retireFollowingBots() {
+  if (!checkAvailable() || typeof reze.bots.getState !== "function") return 0;
+  const alive = new Set(reze.bots.list?.() || []);
+  for (const id of retiringBots) {
+    if (!alive.has(id)) retiringBots.delete(id);
+  }
+  let retired = 0;
+  for (const id of alive) {
+    if (retiringBots.has(id) || core.isZombie?.(id)) continue;
+    const state = reze.bots.getState(id);
+    if (state?.task !== TASK_FOLLOW_USER) continue;
+    if (reze.bots.kick?.(id, "Clearing persisted follow task")) {
+      retiringBots.add(id);
+      retired += 1;
+      assigned.delete(`${roundKey}:*:${id}`);
+    }
+  }
+  return retired;
+}
+
 function reconcileQuota() {
   if (!checkAvailable()) {
     logUnavailable();
@@ -200,6 +235,15 @@ function movementMetrics() {
   return { moved, maxTravel, stuck };
 }
 
+function followingCount() {
+  if (!available || typeof reze.bots.getState !== "function") return 0;
+  let count = 0;
+  for (const id of reze.bots.list?.() || []) {
+    if (!core.isZombie?.(id) && reze.bots.getState(id)?.task === TASK_FOLLOW_USER) count += 1;
+  }
+  return count;
+}
+
 export function getStatus() {
   let version = "unavailable";
   if (checkAvailable()) {
@@ -221,6 +265,7 @@ export function getStatus() {
     moved: metrics.moved,
     travelMax: Math.round(metrics.maxTravel),
     stuck: metrics.stuck,
+    following: followingCount(),
   };
 }
 
@@ -230,8 +275,24 @@ function commandStatus() {
     `[ReZE YaPB] backend=${status.backend} available=${status.available} version=${status.version} ` +
     `bots=${status.bots} quota=${status.quota}/${status.desiredQuota} ` +
     `target_total=${status.targetTotal} moved=${status.moved} ` +
-    `travel_max=${status.travelMax} stuck=${status.stuck}`
+    `travel_max=${status.travelMax} stuck=${status.stuck} following=${status.following}`
   );
+}
+
+function commandDiagnostic() {
+  commandStatus();
+  if (!checkAvailable()) return;
+  for (const id of reze.bots.list?.() || []) {
+    const player = reze.players.byId(id);
+    const state = reze.bots.getState?.(id);
+    if (!state) continue;
+    const task = TASK_NAMES[state.task] || `Task${state.task}`;
+    reze.server.print(
+      `  #${id} ${(player?.name || "?").padEnd(16)} ` +
+      `team=${player?.team ?? "?"} alive=${state.alive ? 1 : 0} ` +
+      `task=${task} goal=${state.goal} node=${state.node} stuck=${Number(state.stuckTime || 0).toFixed(1)}`
+    );
+  }
 }
 
 function commandQuota(args = []) {
@@ -261,7 +322,7 @@ export function initBots() {
   checkAvailable();
 
   reze.registerCommand("reze_bot_status", commandStatus);
-  reze.registerCommand("reze_bot_diagnostic", commandStatus);
+  reze.registerCommand("reze_bot_diagnostic", commandDiagnostic);
   reze.registerCommand("reze_bot_quota", commandQuota);
 
   core.on("round_start_pre", () => {
@@ -271,6 +332,7 @@ export function initBots() {
   });
   core.on("round_start", () => {
     syncBehavior();
+    retireFollowingBots();
     reconcileQuota();
     assignStageGoals();
     updateMovementMetrics();
@@ -278,6 +340,7 @@ export function initBots() {
   core.on("stage_changed", () => assignStageGoals());
   core.on("tick_1hz", () => {
     syncBehavior();
+    retireFollowingBots();
     reconcileQuota();
     assignStageGoals();
     updateMovementMetrics();

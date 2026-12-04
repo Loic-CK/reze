@@ -12,6 +12,16 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [2.0.5] - 2026-12-04
+
+### Fixed
+
+- ReZE now retires active YaPB `FollowUser` tasks. Disabling follower CVARs
+  prevents future tasks, but cannot cancel a task already held by YaPB; the
+  affected bot is replaced and the population quota is restored immediately.
+- `reze_bot_status` now reports the active follower count and
+  `reze_bot_diagnostic` prints each bot's YaPB task, goal, and node.
+
 ## [2.0.4] - 2026-12-04
 
 ### Fixed

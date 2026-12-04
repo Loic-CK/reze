@@ -4,11 +4,18 @@ import vm from "node:vm";
 
 const entryUrl = new URL("../native/scripts/addons/bots.js", import.meta.url);
 
-async function fixture({ available = true, targetTotal = 15, maxPlayers = 32 } = {}) {
+async function fixture({
+  available = true,
+  targetTotal = 15,
+  maxPlayers = 32,
+  taskById = {},
+} = {}) {
   const handlers = new Map();
   const commands = new Map();
   const errors = [];
   const goals = [];
+  const kicks = [];
+  const taskCounts = taskById;
   const cvars = new Map([
     ["yb_user_follow_percent", 20],
     ["yb_user_max_followers", 1],
@@ -33,13 +40,14 @@ async function fixture({ available = true, targetTotal = 15, maxPlayers = 32 } =
     count: () => 2,
     isBot: (id) => id === 1 || id === 2,
     add: () => 0,
-    kick: () => true,
+    kick: (id) => { kicks.push(id); return true; },
     quota: () => quota,
     setQuota: (value) => { quota = value; return true; },
     setGoal: (id, origin) => { goals.push({ id, origin: { ...origin } }); return true; },
     getState: (id) => ({
       alive: id === 1 || id === 2,
       origin: { x: id * 100, y: 0, z: 0 },
+      task: taskCounts[id] ?? 0,
       stuckTime: 0,
     }),
   };
@@ -133,7 +141,7 @@ async function fixture({ available = true, targetTotal = 15, maxPlayers = 32 } =
   const emit = (name) => {
     for (const callback of handlers.get(name) || []) callback({});
   };
-  return { source, players, goals, errors, commands, state, cvars, get quota() { return quota; }, emit };
+  return { source, players, goals, kicks, errors, commands, state, cvars, get quota() { return quota; }, emit };
 }
 
 {
@@ -201,6 +209,14 @@ async function fixture({ available = true, targetTotal = 15, maxPlayers = 32 } =
   f.emit("stage_changed");
   assert.equal(f.goals.some((goal) => goal.id === 2), false, "zombies are never overridden");
   assert.deepEqual(Object.keys(f.source.namespace).sort(), ["getStatus", "initBots"]);
+}
+
+{
+  const f = await fixture({ taskById: { 1: 3, 2: 2 } });
+  f.emit("tick_1hz");
+  assert.deepEqual(f.kicks, [1], "active FollowUser tasks are retired");
+  f.emit("tick_1hz");
+  assert.deepEqual(f.kicks, [1], "a retiring bot is only kicked once");
 }
 
 console.log("PASS: YaPB director quota, availability, goals, and facade contract");
