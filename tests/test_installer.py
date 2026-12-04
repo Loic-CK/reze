@@ -512,10 +512,12 @@ needs_system_deps
             self.assertEqual(
                 text.count("reze_native_standalone"), 1
             )
+            self.assertEqual(text.count("UnlockThinkFPS"), 1)
             self.assertIn(
                 "ZMDetectCvar = zp_delay,zp_on,reze_native_standalone",
                 text,
             )
+            self.assertIn("UnlockThinkFPS = yes", text)
             self.assertIn("CustomCSDMSpawnPoint = view_spawn", text)
 
     def test_fresh_yapb_cfg_uses_fifteen_player_baseline(self):
@@ -531,6 +533,12 @@ needs_system_deps
                 text = fh.read()
             self.assertIn('yb_quota "15"', text)
             self.assertIn('yb_join_after_player "0"', text)
+            self.assertIn('yb_user_follow_percent "0"', text)
+            self.assertIn('yb_user_max_followers "0"', text)
+            self.assertIn('yb_preferred_personality "rusher"', text)
+            self.assertIn('yb_camping_allowed "0"', text)
+            self.assertIn('yb_walking_allowed "0"', text)
+            self.assertIn('yb_think_fps "60.0"', text)
 
     def test_existing_plugins_are_preserved_and_yapb_entry_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:

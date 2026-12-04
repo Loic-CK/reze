@@ -9,6 +9,14 @@ async function fixture({ available = true, targetTotal = 15, maxPlayers = 32 } =
   const commands = new Map();
   const errors = [];
   const goals = [];
+  const cvars = new Map([
+    ["yb_user_follow_percent", 20],
+    ["yb_user_max_followers", 1],
+    ["yb_camping_allowed", 1],
+    ["yb_walking_allowed", 1],
+    ["yb_think_fps", 40],
+    ["yb_preferred_personality", "normal"],
+  ]);
   const state = new Map();
   let quota = 0;
   let stage = 2;
@@ -53,6 +61,10 @@ async function fixture({ available = true, targetTotal = 15, maxPlayers = 32 } =
       maxPlayers,
       print() {},
       error: (message) => errors.push(message),
+      getCvarFloat: (name) => Number(cvars.get(name) ?? 0),
+      getCvarString: (name) => String(cvars.get(name) ?? ""),
+      setCvarFloat: (name, value) => cvars.set(name, value),
+      setCvarString: (name, value) => cvars.set(name, value),
     },
     registerCommand: (name, callback) => commands.set(name, callback),
     state: {
@@ -121,7 +133,7 @@ async function fixture({ available = true, targetTotal = 15, maxPlayers = 32 } =
   const emit = (name) => {
     for (const callback of handlers.get(name) || []) callback({});
   };
-  return { source, players, goals, errors, commands, state, get quota() { return quota; }, emit };
+  return { source, players, goals, errors, commands, state, cvars, get quota() { return quota; }, emit };
 }
 
 {
@@ -132,6 +144,12 @@ async function fixture({ available = true, targetTotal = 15, maxPlayers = 32 } =
     "reze_bot_diagnostic",
     "reze_bot_quota",
   ]);
+  assert.equal(f.cvars.get("yb_user_follow_percent"), 0);
+  assert.equal(f.cvars.get("yb_user_max_followers"), 0);
+  assert.equal(f.cvars.get("yb_preferred_personality"), "rusher");
+  assert.equal(f.cvars.get("yb_camping_allowed"), 0);
+  assert.equal(f.cvars.get("yb_walking_allowed"), 0);
+  assert.equal(f.cvars.get("yb_think_fps"), 60);
 }
 
 {

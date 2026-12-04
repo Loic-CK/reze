@@ -1,4 +1,12 @@
 {
   "backend": "yapb",
-  "target_total": 15
+  "target_total": 15,
+  "behavior": {
+    "follow_percent": 0,
+    "max_followers": 0,
+    "preferred_personality": "rusher",
+    "camping_allowed": false,
+    "walking_allowed": false,
+    "think_fps": 60
+  }
 }

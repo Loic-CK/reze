@@ -12,6 +12,14 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-12-04
+
+### Fixed
+
+- YaPB behavior now enforces independent human escape play: no automatic human
+  following, rusher personality, no camping or cautious walking, and 60 Hz bot
+  thinking.
+
 ## [2.0.3] - 2026-12-04
 
 ### Fixed

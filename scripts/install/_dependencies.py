@@ -16,6 +16,21 @@ def patch_yapb_cfg(cfg_path: str) -> None:
         text = fh.read()
     text = re.sub(r'(?m)^yb_quota\s+"[^"]*"', 'yb_quota "15"', text)
     text = re.sub(r'(?m)^yb_join_after_player\s+"[^"]*"', 'yb_join_after_player "0"', text)
+    replacements = {
+        "yb_user_follow_percent": "0",
+        "yb_user_max_followers": "0",
+        "yb_preferred_personality": "rusher",
+        "yb_camping_allowed": "0",
+        "yb_walking_allowed": "0",
+        "yb_think_fps": "60.0",
+    }
+    for name, value in replacements.items():
+        updated, count = re.subn(
+            rf'(?m)^{re.escape(name)}\s+"[^"]*"',
+            f'{name} "{value}"',
+            text,
+        )
+        text = updated if count else text.rstrip() + f'\n{name} "{value}"\n'
     with open(cfg_path, "w", encoding="utf-8") as fh:
         fh.write(text)
 
@@ -42,6 +57,13 @@ def patch_yapb_custom_cfg(cfg_path: str) -> None:
             f"{match.group(1)}ZMDetectCvar = " + ",".join(values)
         )
         text = text[: match.start()] + replacement + text[match.end() :]
+    text = re.sub(
+        r"(?mi)^(\s*)UnlockThinkFPS\s*=\s*\S+\s*$",
+        r"\1UnlockThinkFPS = yes",
+        text,
+    )
+    if not re.search(r"(?mi)^\s*UnlockThinkFPS\s*=", text):
+        text = text.rstrip() + "\nUnlockThinkFPS = yes\n"
     with open(cfg_path, "w", encoding="utf-8") as fh:
         fh.write(text)
 

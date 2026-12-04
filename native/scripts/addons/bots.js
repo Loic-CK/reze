@@ -21,9 +21,41 @@ function clamp(value, min, max) {
 function config() {
   const domain = cfg.getDomain?.("bots") || {};
   const target = Number(cfg.get("bots.target_total", domain.target_total ?? 15));
+  const behavior = domain.behavior && typeof domain.behavior === "object"
+    ? domain.behavior
+    : {};
   return {
     backend: String(cfg.get("bots.backend", domain.backend ?? "yapb")).toLowerCase(),
     targetTotal: Number.isFinite(target) ? Math.trunc(clamp(target, 0, 32)) : 15,
+    behavior: {
+      followPercent: Math.trunc(clamp(
+        Number(cfg.get("bots.behavior.follow_percent", behavior.follow_percent ?? 0)),
+        0,
+        100
+      )),
+      maxFollowers: Math.trunc(clamp(
+        Number(cfg.get("bots.behavior.max_followers", behavior.max_followers ?? 0)),
+        0,
+        8
+      )),
+      personality: String(cfg.get(
+        "bots.behavior.preferred_personality",
+        behavior.preferred_personality ?? "rusher"
+      )).toLowerCase(),
+      campingAllowed: Boolean(cfg.get(
+        "bots.behavior.camping_allowed",
+        behavior.camping_allowed ?? false
+      )),
+      walkingAllowed: Boolean(cfg.get(
+        "bots.behavior.walking_allowed",
+        behavior.walking_allowed ?? false
+      )),
+      thinkFps: Math.trunc(clamp(
+        Number(cfg.get("bots.behavior.think_fps", behavior.think_fps ?? 60)),
+        10,
+        90
+      )),
+    },
   };
 }
 
@@ -61,6 +93,31 @@ function logUnavailable() {
   if (now - lastUnavailableLog < UNAVAILABLE_LOG_INTERVAL_SEC) return;
   lastUnavailableLog = now;
   reze.server.error("[ReZE YaPB] YaPB backend unavailable; bot quota/director control disabled.");
+}
+
+function syncBehavior() {
+  if (!checkAvailable()) return false;
+  const behavior = config().behavior;
+  const floatValue = reze.server.getCvarFloat?.bind(reze.server);
+  const stringValue = reze.server.getCvarString?.bind(reze.server);
+  const setFloat = reze.server.setCvarFloat?.bind(reze.server);
+  const setString = reze.server.setCvarString?.bind(reze.server);
+  if (!floatValue || !stringValue || !setFloat || !setString) return false;
+
+  const floats = [
+    ["yb_user_follow_percent", behavior.followPercent],
+    ["yb_user_max_followers", behavior.maxFollowers],
+    ["yb_camping_allowed", behavior.campingAllowed ? 1 : 0],
+    ["yb_walking_allowed", behavior.walkingAllowed ? 1 : 0],
+    ["yb_think_fps", behavior.thinkFps],
+  ];
+  for (const [name, expected] of floats) {
+    if (floatValue(name) !== expected) setFloat(name, expected);
+  }
+  if (stringValue("yb_preferred_personality") !== behavior.personality) {
+    setString("yb_preferred_personality", behavior.personality);
+  }
+  return true;
 }
 
 function reconcileQuota() {
@@ -213,12 +270,14 @@ export function initBots() {
     baselineOrigins.clear();
   });
   core.on("round_start", () => {
+    syncBehavior();
     reconcileQuota();
     assignStageGoals();
     updateMovementMetrics();
   });
   core.on("stage_changed", () => assignStageGoals());
   core.on("tick_1hz", () => {
+    syncBehavior();
     reconcileQuota();
     assignStageGoals();
     updateMovementMetrics();
@@ -230,6 +289,7 @@ export function initBots() {
     );
   });
 
+  syncBehavior();
   reconcileQuota();
   updateMovementMetrics();
 }
