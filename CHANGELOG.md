@@ -12,6 +12,14 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [2.0.7] - 2026-12-04
+
+### Added
+
+- Added `scripts/update-test-server.sh` to pull the newest release image,
+  replace only a named test container, retain its `/data` volume, and refuse
+  unsafe live port `27015` bindings.
+
 ## [2.0.6] - 2026-12-04
 
 ### Fixed

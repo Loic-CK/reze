@@ -66,6 +66,21 @@ docker logs -f reze
 
 > Players connect on standard port `27015` (mapped to the container's isolated `27099`). On first boot only, the container downloads Valve HLDS AppID `90` via SteamCMD into `/data`; subsequent restarts skip the download. `:latest` and `:edge` track `main` while preserving owner-edited configs; pin a SemVer tag (e.g., `:1.4.8`) for immutable deployments.
 
+For a disposable test instance that follows the newest published `:latest`
+image, use the updater instead of typing `pull`, `rm`, and `run` every time:
+
+```bash
+./scripts/update-test-server.sh
+./scripts/update-test-server.sh --map ze_jurassicpark4 --maxplayers 16
+./scripts/update-test-server.sh --tag v2.0.7
+docker logs -f reze-test
+```
+
+It replaces only the `reze-test` container and keeps `reze-test-data:/data`
+between updates. The default host port is isolated `27099`; port `27015` is
+explicitly refused. Use `--name`, `--port`, `--volume`, `--env-file`, or
+`--image` for another test instance, and `--dry-run` to preview the commands.
+
 ### Option 2 — Native Linux Fresh Server (`install.sh`)
 
 Provisions 32-bit OS packages (`apt`/`dnf`/`pacman`), SteamCMD AppID `90` (`steam_legacy`), ReHLDS, ReGameDLL_CS, Metamod-R, ReZE Native, custom models, and the `ze_jurassicpark4`, `ze_parkour_fabi`, and `ze_potc_fabi` maps, verifies boot on isolated port `27099`, and starts the server:
