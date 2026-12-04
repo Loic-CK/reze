@@ -12,6 +12,14 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [2.0.8] - 2026-12-04
+
+### Fixed
+
+- YaPB human bots now discover and activate rotating escape buttons
+  (`func_rot_button`) as well as standard `func_button` entities, while the map
+  director processes both button classes consistently.
+
 ## [2.0.7] - 2026-12-04
 
 ### Added

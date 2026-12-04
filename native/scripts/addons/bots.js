@@ -1,6 +1,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import { INTERACTIVE_BUTTON_CLASSNAMES } from "../core/constants.js";
 import * as director from "../modules/director.js";
 
 const MAX_BOTS = 31;
@@ -323,14 +324,15 @@ function updateMovementMetrics() {
 }
 
 function findLiveButton(target) {
+  const classname = String(target?.classname || "").toLowerCase();
   if (
     !target?.targetname ||
-    !String(target.classname).toLowerCase().startsWith("func_button") ||
+    !INTERACTIVE_BUTTON_CLASSNAMES.includes(classname) ||
     typeof reze.entities?.findByClass !== "function"
   ) {
     return null;
   }
-  const live = reze.entities.findByClass("func_button").filter((entity) =>
+  const live = reze.entities.findByClass(classname).filter((entity) =>
     String(entity?.targetname || "").toLowerCase() === target.targetname.toLowerCase()
   );
   return live.length === 1 ? live[0] : null;

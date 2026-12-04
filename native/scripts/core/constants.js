@@ -4,6 +4,10 @@
 
 export const MAX_SLOTS = 33;
 export const MAX_WEAPONS = 32;
+export const INTERACTIVE_BUTTON_CLASSNAMES = Object.freeze([
+  "func_button",
+  "func_rot_button",
+]);
 
 // Entity flags (`edict->v.flags`)
 export const FL_ONGROUND = 1 << 9;

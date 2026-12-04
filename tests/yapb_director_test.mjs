@@ -9,6 +9,7 @@ async function fixture({
   targetTotal = 15,
   maxPlayers = 32,
   taskById = {},
+  buttonClassname = "func_button",
   stageFlow = {
     total: 2,
     stages: [{ order: 2, targetname: "gate_two" }],
@@ -81,7 +82,7 @@ async function fixture({
     bsp: {
       getEntities: () => [{
         bspIndex: 7,
-        classname: "func_button",
+        classname: buttonClassname,
         targetname: "gate_two",
         centroid: { x: 100, y: 200, z: 36 },
         origin: { x: 0, y: 0, z: 0 },
@@ -90,7 +91,7 @@ async function fixture({
       getCausalGraph: () => ({ buttons: causalButtons }),
     },
     entities: {
-      findByClass: (classname) => classname === "func_button" ? [{
+      findByClass: (classname) => classname === buttonClassname ? [{
         id: 40,
         valid: true,
         classname,
@@ -201,6 +202,133 @@ async function fixture({
   };
 }
 
+async function directorEventFixture() {
+  const directorUrl = new URL("../native/scripts/modules/director.js", import.meta.url);
+  const handlers = new Map();
+  const emitted = [];
+  const savedState = new Map();
+  const player = {
+    id: 1,
+    name: "bot-1",
+    connected: true,
+    alive: true,
+    hltv: false,
+    bot: true,
+  };
+  const reze = {
+    server: {
+      gameTime: 100,
+      roundElapsed: 0,
+      maxPlayers: 32,
+    },
+    state: {
+      get: (key) => savedState.get(key),
+      set: (key, value) => savedState.set(key, value),
+    },
+    players: {
+      all: () => [player],
+      alive: () => [player],
+      byId: (id) => id === player.id ? player : null,
+    },
+    bsp: {
+      getMapData: () => ({
+        valid: true,
+        objectives: [{
+          targetname: "gate_two",
+          label: "Gate Two",
+          defendSeconds: 0,
+          isEscape: true,
+        }],
+      }),
+    },
+    entities: {
+      byId: () => null,
+      createTriggerBox: () => null,
+      findByClass: () => [],
+    },
+    semiclip: {
+      setMode() {},
+      setPlayerTeam() {},
+    },
+    hud: {
+      chat() {},
+    },
+    WinStatus: { CTs: 2 },
+    on: (name, callback) => {
+      if (!handlers.has(name)) handlers.set(name, []);
+      handlers.get(name).push(callback);
+    },
+  };
+  const cfg = {
+    get: (_path, fallback) => fallback,
+    onReload() {},
+  };
+  const core = {
+    Team: { HUMAN: 1, ZOMBIE: 2 },
+    State: { ACTIVE: "active" },
+    WinReason: { HUMANS_ESCAPED: "humans_escaped" },
+    InfectReason: { LATE_JOIN: "late_join" },
+    on() {},
+    emit: (name, event) => emitted.push({ name, event }),
+    getTeam: () => core.Team.HUMAN,
+    getState: () => core.State.ACTIVE,
+    getCounts: () => ({ aliveHumans: 1, aliveZombies: 0 }),
+    isHuman: () => true,
+    isZombie: () => false,
+    endRound: () => true,
+  };
+  const mapprofile = {
+    ensureProfile: () => null,
+    toTriggerRules: () => [],
+    toBossRules: () => [],
+    toEscapeZones: () => [],
+    profileCurrentMap() {},
+  };
+  const context = vm.createContext({ console });
+  const modules = new Map();
+  const synthetic = (url, exports) => {
+    if (modules.has(url)) return modules.get(url);
+    const module = new vm.SyntheticModule(Object.keys(exports), function () {
+      for (const [name, value] of Object.entries(exports)) this.setExport(name, value);
+    }, { context, identifier: url });
+    modules.set(url, module);
+    return module;
+  };
+  const load = (specifier, referring) => {
+    if (specifier === "reze") return synthetic("reze", reze);
+    const url = new URL(specifier, referring.identifier);
+    const mocks = new Map([
+      [new URL("../core/config.js", directorUrl).href, cfg],
+      [new URL("../core/engine.js", directorUrl).href, core],
+      [new URL("./mapprofile.js", directorUrl).href, mapprofile],
+    ]);
+    const mock = mocks.get(url.href);
+    if (mock) return synthetic(url.href, mock);
+    const module = new vm.SourceTextModule(fs.readFileSync(url, "utf8"), {
+      context,
+      identifier: url.href,
+      initializeImportMeta() {},
+    });
+    modules.set(url.href, module);
+    return module;
+  };
+  const source = new vm.SourceTextModule(fs.readFileSync(directorUrl, "utf8"), {
+    context,
+    identifier: directorUrl.href,
+  });
+  await source.link(load);
+  await source.evaluate();
+  source.namespace.initDirector();
+  return {
+    emitted,
+    emitEntityUse(entity) {
+      for (const callback of handlers.get("entity_use") || []) {
+        callback({ entity, activator: player.id, cancelled: false });
+      }
+    },
+  };
+}
+
 {
   const f = await fixture({ targetTotal: 15 });
   assert.equal(f.quota, 14, "quota targets total players minus real players");
@@ -294,6 +422,33 @@ async function fixture({
     f.uses,
     [{ entityId: 40, activatorId: 1 }],
     "a visible nearby active-stage button is used once before retry cooldown"
+  );
+}
+
+{
+  const f = await fixture({ buttonClassname: "func_rot_button" });
+  f.players[0].origin = { x: 130, y: 200, z: 36 };
+  f.players[0].viewOfs = { x: 0, y: 0, z: 28 };
+  f.emit("tick_10hz");
+  assert.deepEqual(
+    f.uses,
+    [{ entityId: 40, activatorId: 1 }],
+    "a rotating escape button is usable by a nearby human bot"
+  );
+}
+
+{
+  const f = await directorEventFixture();
+  f.emitEntityUse({
+    id: 40,
+    valid: true,
+    classname: "func_rot_button",
+    targetname: "gate_two",
+  });
+  assert.equal(
+    f.emitted.filter(({ name }) => name === "escape_triggered").length,
+    1,
+    "the real director processes rotating-button escape events"
   );
 }
 

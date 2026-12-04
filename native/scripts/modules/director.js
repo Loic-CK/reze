@@ -12,6 +12,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import { INTERACTIVE_BUTTON_CLASSNAMES } from "../core/constants.js";
 import * as mapprofile from "./mapprofile.js";
 import { createBossTracker } from "./director/boss.js";
 import { readDirectorConfig } from "./director/config.js";
@@ -501,7 +502,7 @@ export function initDirector() {
   reze.on("entity_use", (ev) => {
     if (!ev || ev.cancelled) return;
     if (!ev.entity || !ev.entity.valid) return;
-    if (ev.entity.classname === "func_button") {
+    if (INTERACTIVE_BUTTON_CLASSNAMES.includes(String(ev.entity.classname).toLowerCase())) {
       triggerProcessor.handle(ev.entity, ev.activator, "button");
     }
   });
