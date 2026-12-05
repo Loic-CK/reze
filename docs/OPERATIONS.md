@@ -146,6 +146,14 @@ The URL must be externally reachable and point through the host/firewall to the 
 FastDL port. Docker logs include HLDS output; `logs --follow` and `stop` address the same
 stable container name. Stop it before `server` prepares a new source snapshot.
 
+The RPG web UI is separate from static FastDL downloads: it binds loopback by default
+and refuses public plaintext HTTP. For WAN/NAT access, place the sidecar behind a TLS
+reverse proxy, set `rpg.web.base_url` to its `https://` origin, and set
+`FASTDL_PUBLIC_URL` to the same origin. The proxy must send
+`X-Forwarded-Proto: https` and preserve the public `Host` header. Do not expose
+the unencrypted FastDL listener directly; static `sv_downloadurl` files do not carry
+RPG account credentials but the `/rpg` and `/api/rpg/*` routes do.
+
 SteamCMD troubleshooting:
 
 - Valve's original 2017 bootstrap tarball can fail before login with
@@ -286,6 +294,9 @@ or restart the live server. It is a development/test environment, not a producti
 | `TICRATE` | `1000` | Passed via `+sys_ticrate` |
 | `IP` | `0.0.0.0` | Passed via `+ip` |
 | `FASTDL` | `1` | `1` = also start the fastdl web server (`scripts/fastdl.sh start`) before the game server |
+| `FASTDL_BIND` | `127.0.0.1` | Listener address; keep loopback unless traffic is restricted to a trusted TLS reverse proxy |
+| `FASTDL_PUBLIC_URL` | empty | Public HTTPS origin for the RPG web UI; requires a same-origin TLS reverse proxy |
+| `FASTDL_TRUSTED_PROXIES` | loopback CIDRs | Comma-separated proxy IP/CIDR list allowed to set HTTPS forwarding headers |
 
 Extra arguments are forwarded to `hlds_run` via `"$@"`.
 

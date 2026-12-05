@@ -271,7 +271,7 @@ export function runRpgMenuTests(runner) {
       assert(hb.showMotd("Title", "<b>hi</b>") === false, "showMotd on a bot must return false");
 
       // --- web base url resolution ---
-      const baseUrl = rpg.resolveWebBaseUrl();
+      const baseUrl = rpg.resolveWebBaseUrl({ ip: "127.0.0.1" });
       assert(typeof baseUrl === "string" && baseUrl.startsWith("http"), `resolveWebBaseUrl must return an http(s) URL, got '${baseUrl}'`);
 
       const bridgeDir = "addons/reze/data/rpg_bridge";
@@ -295,7 +295,7 @@ export function runRpgMenuTests(runner) {
         // --- create a web session: token + url + persisted snapshot file ---
         sess = rpg.createWebSession(id);
         assert(sess && typeof sess.token === "string" && sess.token.length === 32, "createWebSession did not return a 32-char token");
-        assert(typeof sess.url === "string" && sess.url.includes("/rpg?t="), `session url missing /rpg?t= (${sess && sess.url})`);
+        assert(typeof sess.url === "string" && sess.url.includes("/rpg#t="), `session url missing /rpg#t= (${sess && sess.url})`);
 
         const sessPath = `${sessionsDir}/${sess.token}.json`;
         tempFiles.push(sessPath);

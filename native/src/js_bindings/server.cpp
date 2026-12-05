@@ -265,12 +265,14 @@ JSValue Server_fileExists(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValue
 // Pure C++20 SHA-256 + salted iterated password hashing (no external crypto)
 // ============================================================================
 
+using Sha256State = std::array<uint32_t, 8>;
+
 uint32_t Sha256Rotr(uint32_t x, uint32_t n) {
     return (x >> n) | (x << (32 - n));
 }
 
-std::array<uint8_t, 32> Sha256Raw(const std::string& input) {
-    static const uint32_t k[64] = {
+void Sha256Transform(Sha256State& h, const uint8_t* block) {
+    static constexpr std::array<uint32_t, 64> k{
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
         0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
         0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
@@ -280,8 +282,50 @@ std::array<uint8_t, 32> Sha256Raw(const std::string& input) {
         0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
         0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
     };
-    uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-                     0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+    uint32_t w[64];
+    for (int i = 0; i < 16; ++i) {
+        const size_t base = static_cast<size_t>(i) * 4;
+        w[i] = (static_cast<uint32_t>(block[base + 0]) << 24) |
+               (static_cast<uint32_t>(block[base + 1]) << 16) |
+               (static_cast<uint32_t>(block[base + 2]) << 8) |
+               static_cast<uint32_t>(block[base + 3]);
+    }
+    for (int i = 16; i < 64; ++i) {
+        const uint32_t s0 = Sha256Rotr(w[i - 15], 7) ^ Sha256Rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        const uint32_t s1 = Sha256Rotr(w[i - 2], 17) ^ Sha256Rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+    uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+    for (int i = 0; i < 64; ++i) {
+        const uint32_t s1 = Sha256Rotr(e, 6) ^ Sha256Rotr(e, 11) ^ Sha256Rotr(e, 25);
+        const uint32_t ch = (e & f) ^ (~e & g);
+        const uint32_t t1 = hh + s1 + ch + k[i] + w[i];
+        const uint32_t s0 = Sha256Rotr(a, 2) ^ Sha256Rotr(a, 13) ^ Sha256Rotr(a, 22);
+        const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        const uint32_t t2 = s0 + maj;
+        hh = g; g = f; f = e; e = d + t1;
+        d = c; c = b; b = a; a = t1 + t2;
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+    h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+}
+
+std::array<uint8_t, 32> Sha256Digest(const Sha256State& h) {
+    std::array<uint8_t, 32> out{};
+    for (int i = 0; i < 8; ++i) {
+        const size_t base = static_cast<size_t>(i) * 4;
+        out[base + 0] = static_cast<uint8_t>(h[i] >> 24);
+        out[base + 1] = static_cast<uint8_t>(h[i] >> 16);
+        out[base + 2] = static_cast<uint8_t>(h[i] >> 8);
+        out[base + 3] = static_cast<uint8_t>(h[i]);
+    }
+    return out;
+}
+
+std::array<uint8_t, 32> Sha256Raw(const std::string& input) {
+    Sha256State h{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+                  0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
 
     std::vector<uint8_t> msg(input.begin(), input.end());
     const uint64_t bitLen = static_cast<uint64_t>(input.size()) * 8ULL;
@@ -292,44 +336,9 @@ std::array<uint8_t, 32> Sha256Raw(const std::string& input) {
     }
 
     for (size_t off = 0; off < msg.size(); off += 64) {
-        uint32_t w[64];
-        for (int i = 0; i < 16; ++i) {
-            const size_t base = off + static_cast<size_t>(i) * 4;
-            w[i] = (static_cast<uint32_t>(msg[base + 0]) << 24) |
-                   (static_cast<uint32_t>(msg[base + 1]) << 16) |
-                   (static_cast<uint32_t>(msg[base + 2]) << 8) |
-                   (static_cast<uint32_t>(msg[base + 3]));
-        }
-        for (int i = 16; i < 64; ++i) {
-            const uint32_t s0 = Sha256Rotr(w[i - 15], 7) ^ Sha256Rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-            const uint32_t s1 = Sha256Rotr(w[i - 2], 17) ^ Sha256Rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-        }
-        uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
-        uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
-        for (int i = 0; i < 64; ++i) {
-            const uint32_t s1 = Sha256Rotr(e, 6) ^ Sha256Rotr(e, 11) ^ Sha256Rotr(e, 25);
-            const uint32_t ch = (e & f) ^ (~e & g);
-            const uint32_t t1 = hh + s1 + ch + k[i] + w[i];
-            const uint32_t s0 = Sha256Rotr(a, 2) ^ Sha256Rotr(a, 13) ^ Sha256Rotr(a, 22);
-            const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
-            const uint32_t t2 = s0 + maj;
-            hh = g; g = f; f = e; e = d + t1;
-            d = c; c = b; b = a; a = t1 + t2;
-        }
-        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
-        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+        Sha256Transform(h, msg.data() + off);
     }
-
-    std::array<uint8_t, 32> out{};
-    for (int i = 0; i < 8; ++i) {
-        const size_t base = static_cast<size_t>(i) * 4;
-        out[base + 0] = static_cast<uint8_t>(h[i] >> 24);
-        out[base + 1] = static_cast<uint8_t>(h[i] >> 16);
-        out[base + 2] = static_cast<uint8_t>(h[i] >> 8);
-        out[base + 3] = static_cast<uint8_t>(h[i]);
-    }
-    return out;
+    return Sha256Digest(h);
 }
 
 std::string ToLowerHex(const uint8_t* data, size_t len) {
@@ -359,6 +368,100 @@ std::string HashPasswordHex(const std::string& password, const std::string& salt
         digest = Sha256Raw(round);
     }
     return ToLowerHex(digest.data(), digest.size());
+}
+
+std::array<uint8_t, 32> Sha256AfterPrefix(
+    const Sha256State& prefix,
+    const uint8_t* data,
+    size_t length,
+    size_t prefixLength = 64
+) {
+    Sha256State state = prefix;
+    const size_t totalLength = length;
+    while (length >= 64) {
+        Sha256Transform(state, data);
+        data += 64;
+        length -= 64;
+    }
+
+    std::array<uint8_t, 64> tail{};
+    std::copy_n(data, length, tail.begin());
+    tail[length] = 0x80;
+    const uint64_t bitLength = static_cast<uint64_t>(prefixLength + totalLength) * 8;
+    if (length < 56) {
+        for (int i = 0; i < 8; ++i) {
+            tail[63 - i] = static_cast<uint8_t>(bitLength >> (i * 8));
+        }
+        Sha256Transform(state, tail.data());
+    } else {
+        Sha256Transform(state, tail.data());
+        tail.fill(0);
+        for (int i = 0; i < 8; ++i) {
+            tail[63 - i] = static_cast<uint8_t>(bitLength >> (i * 8));
+        }
+        Sha256Transform(state, tail.data());
+    }
+    return Sha256Digest(state);
+}
+
+struct HmacSha256Context {
+    Sha256State inner;
+    Sha256State outer;
+};
+
+HmacSha256Context MakeHmacSha256Context(const std::string& key) {
+    std::array<uint8_t, 64> keyBlock{};
+    if (key.size() > keyBlock.size()) {
+        const auto keyDigest = Sha256Raw(key);
+        std::copy(keyDigest.begin(), keyDigest.end(), keyBlock.begin());
+    } else {
+        std::copy(key.begin(), key.end(), keyBlock.begin());
+    }
+
+    std::array<uint8_t, 64> innerKey{};
+    std::array<uint8_t, 64> outerKey{};
+    for (size_t i = 0; i < keyBlock.size(); ++i) {
+        innerKey[i] = keyBlock[i] ^ 0x36;
+        outerKey[i] = keyBlock[i] ^ 0x5c;
+    }
+    HmacSha256Context ctx{
+        {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+         0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19},
+        {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+         0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19},
+    };
+    Sha256Transform(ctx.inner, innerKey.data());
+    Sha256Transform(ctx.outer, outerKey.data());
+    return ctx;
+}
+
+std::array<uint8_t, 32> HmacSha256Raw(
+    const HmacSha256Context& ctx,
+    const uint8_t* data,
+    size_t length
+) {
+    const auto innerDigest = Sha256AfterPrefix(ctx.inner, data, length);
+    return Sha256AfterPrefix(ctx.outer, innerDigest.data(), innerDigest.size());
+}
+
+std::string HashPasswordPbkdf2Hex(const std::string& password, const std::string& salt, int iterations) {
+    if (iterations < 1) iterations = 1;
+    if (iterations > 1000000) iterations = 1000000;
+
+    std::string initial(salt);
+    initial.append("\0\0\0\1", 4);
+    const auto hmac = MakeHmacSha256Context(password);
+    auto u = HmacSha256Raw(
+        hmac,
+        reinterpret_cast<const uint8_t*>(initial.data()),
+        initial.size()
+    );
+    std::array<uint8_t, 32> result = u;
+    for (int i = 1; i < iterations; ++i) {
+        u = HmacSha256Raw(hmac, u.data(), u.size());
+        for (size_t j = 0; j < result.size(); ++j) result[j] ^= u[j];
+    }
+    return ToLowerHex(result.data(), result.size());
 }
 
 // ============================================================================
@@ -418,6 +521,13 @@ JSValue Server_hashPassword(JSContext* ctx, JSValueConst /*tv*/, int argc, JSVal
     const std::string salt = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
     const int iterations = argc >= 3 ? ToInt32(ctx, argv[2], 2000) : 2000;
     return JS_NewString(ctx, HashPasswordHex(password, salt, iterations).c_str());
+}
+
+JSValue Server_hashPasswordPbkdf2(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const std::string password = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    const std::string salt = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
+    const int iterations = argc >= 3 ? ToInt32(ctx, argv[2], 200000) : 200000;
+    return JS_NewString(ctx, HashPasswordPbkdf2Hex(password, salt, iterations).c_str());
 }
 
 JSValue Server_randomHex(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {

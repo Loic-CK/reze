@@ -234,6 +234,7 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, server, "deleteFile", Server_deleteFile, 1);
     SetMethod(ctx, server, "sha256", Server_sha256, 1);
     SetMethod(ctx, server, "hashPassword", Server_hashPassword, 3);
+    SetMethod(ctx, server, "hashPasswordPbkdf2", Server_hashPasswordPbkdf2, 3);
     SetMethod(ctx, server, "randomHex", Server_randomHex, 1);
     SetMethod(ctx, server, "vmStats", Server_vmStats, 0);
     JS_SetModuleExport(ctx, m, "server", server);

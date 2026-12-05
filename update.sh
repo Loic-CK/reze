@@ -6,8 +6,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STEAMCMD="$ROOT_DIR/steamcmd/steamcmd.sh"
 if [[ ! -f "$STEAMCMD" ]]; then
     echo "[update] ERROR: SteamCMD launcher not found: $STEAMCMD" >&2
-    echo "[update]        Install SteamCMD into $ROOT_DIR/steamcmd/ first, e.g.:" >&2
-    echo "[update]          mkdir -p \"$ROOT_DIR/steamcmd\" && curl -sqL 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz' | tar -xz -C \"$ROOT_DIR/steamcmd\"" >&2
+    echo "[update]        Install SteamCMD with the SHA-256 manifest verifier:" >&2
+    echo "[update]          python3 \"$ROOT_DIR/scripts/install_assets.py\" install-steamcmd --steamcmd-dir \"$ROOT_DIR/steamcmd\" --cache-dir \"$ROOT_DIR/build/cache\"" >&2
     exit 1
 fi
 

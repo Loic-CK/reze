@@ -193,6 +193,15 @@ export function runMateriaProfilesTests(runner) {
       const h1 = reze.server.sha256("reze-selftest");
       assert(typeof h1 === "string" && /^[0-9a-f]{64}$/i.test(h1), `sha256 not 64-hex (got ${h1})`);
       assert(reze.server.sha256("reze-selftest") === h1, "sha256 not deterministic");
+      assert(
+        typeof reze.server.hashPasswordPbkdf2 === "function",
+        "reze.server.hashPasswordPbkdf2 missing"
+      );
+      assert(
+        reze.server.hashPasswordPbkdf2("password", "salt", 2) ===
+          "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43",
+        "hashPasswordPbkdf2 does not match the PBKDF2-HMAC-SHA-256 test vector"
+      );
       if (typeof profiles.hashPassword === "function") {
         const hp = profiles.hashPassword("pw", "salt");
         assert(typeof hp === "string" && hp.length >= 32, "hashPassword produced a weak hash");
@@ -306,14 +315,34 @@ export function runMateriaProfilesTests(runner) {
         const pw = "pw-123456";
         const reg = profiles.registerProfileAccount(PROF_A, u1, pw);
         assert(reg !== false && !(reg && reg.ok === false), `registerProfileAccount failed: ${JSON.stringify(reg)}`);
+        assert(profA.account.kdf === "pbkdf2-sha256", "registration did not select PBKDF2");
+        assert(
+          profiles.registerProfileAccount(PROF_A, `${u1}_2`, "pw-7654321").ok === false,
+          "registerProfileAccount replaced an existing locked account"
+        );
+        profA.account.kdf = "";
+        profA.account.iterations = 0;
+        profA.account.salt = "legacy-selftest-salt";
+        profA.account.passHash = reze.server.hashPassword(pw, profA.account.salt, 2000);
+        profiles.saveProfileNow(profA);
         const bad = profiles.verifyAccountLogin(u1, "definitely-wrong-password");
         assert(bad === false || (bad && bad.ok === false), "verifyAccountLogin accepted a wrong password");
-        const good = profiles.verifyAccountLogin(u1, pw);
-        assert(good && good !== false && !(good.ok === false), "verifyAccountLogin rejected the correct password");
+        const migrated = profiles.verifyAccountLogin(u1, pw);
+        assert(
+          migrated && migrated.ok &&
+            migrated.profile.account.kdf === "pbkdf2-sha256" &&
+            migrated.profile.account.iterations >= 100000,
+          "legacy password hash was not migrated after successful login"
+        );
+        const migratedHash = migrated.profile.account.passHash;
         const rs = profiles.resetPassword(u1, "pw-654321");
         assert(rs === true || (rs && rs.ok !== false), "resetPassword failed");
-        const good2 = profiles.verifyAccountLogin(u1, "pw-654321");
-        assert(good2 && good2 !== false && !(good2.ok === false), "verifyAccountLogin after resetPassword failed");
+        assert(
+          profA.account.kdf === "pbkdf2-sha256" &&
+            profA.account.iterations >= 100000 &&
+            profA.account.passHash !== migratedHash,
+          "resetPassword did not replace the migrated PBKDF2 hash"
+        );
 
         // --- merge + leaderboard + full backup ---
         const merged = profiles.mergeProfiles(PROF_A, PROF_B);

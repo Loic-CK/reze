@@ -30,6 +30,11 @@ resolve_fastdl_url() {
         printf '%s\n' "$url"
         return 0
     fi
+    if [[ -n "${FASTDL_PUBLIC_URL:-}" ]]; then
+        url="${FASTDL_PUBLIC_URL%/}/"
+        printf '%s/cstrike/\n' "$url"
+        return 0
+    fi
     if [[ "$FASTDL_STARTED" != "1" ]]; then
         return 0
     fi
@@ -46,7 +51,7 @@ resolve_fastdl_url() {
         fi
     fi
 
-    local bind="${FASTDL_BIND:-0.0.0.0}"
+    local bind="${FASTDL_BIND:-127.0.0.1}"
     local fport="${FASTDL_PORT:-8080}"
     if [[ -z "$bind" || "$bind" == "0.0.0.0" || "$bind" == "::" ]]; then
         if command -v python3 >/dev/null 2>&1; then

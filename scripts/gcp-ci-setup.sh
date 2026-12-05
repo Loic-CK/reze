@@ -204,7 +204,7 @@ if [[ "$SKIP_TRIGGERS" -eq 0 ]]; then
         --repository="$REPO_RESOURCE" \
         --branch-pattern="^main$" \
         --build-config="cloudbuild.yaml" \
-        "${TRIGGER_SA_ARGS[@]}"
+        ${TRIGGER_SA_ARGS[@]+"${TRIGGER_SA_ARGS[@]}"}
 
     run_cmd gcloud builds triggers create gitlab \
         --project="$PROJECT_ID" \
@@ -215,7 +215,7 @@ if [[ "$SKIP_TRIGGERS" -eq 0 ]]; then
         --tag-pattern="^v[0-9]+\.[0-9]+\.[0-9]+$" \
         --build-config="cloudbuild.release.yaml" \
         --substitutions="_GITLAB_TOKEN_SECRET=${SECRET_NAME}" \
-        "${TRIGGER_SA_ARGS[@]}"
+        ${TRIGGER_SA_ARGS[@]+"${TRIGGER_SA_ARGS[@]}"}
 
     run_cmd gcloud builds triggers create gitlab \
         --project="$PROJECT_ID" \
@@ -227,7 +227,7 @@ if [[ "$SKIP_TRIGGERS" -eq 0 ]]; then
         --included-files="scripts/docker/ci-builder.Dockerfile,scripts/fetch-sdk.sh" \
         --build-config="cloudbuild.ci-builder.yaml" \
         --substitutions="_GITLAB_TOKEN_SECRET=${SECRET_NAME}" \
-        "${TRIGGER_SA_ARGS[@]}"
+        ${TRIGGER_SA_ARGS[@]+"${TRIGGER_SA_ARGS[@]}"}
 fi
 
 echo "[gcp-ci-setup] Done."

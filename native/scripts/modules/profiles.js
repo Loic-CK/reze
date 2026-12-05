@@ -73,7 +73,7 @@ function autoLoginKey() {
 }
 
 function allowLanNameFallback() {
-  return Boolean(cfg.get("rpg.identity.allow_lan_name_fallback", true));
+  return Boolean(cfg.get("rpg.identity.allow_lan_name_fallback", false));
 }
 
 function minPasswordLen() {
@@ -81,6 +81,14 @@ function minPasswordLen() {
   // weaken password requirements below 6 characters.
   const v = Math.floor(Number(cfg.get("rpg.identity.min_password_len", 6)));
   return Number.isFinite(v) ? Math.max(6, v) : 6;
+}
+
+function lanIdentityKey(name, ip) {
+  const normalizedName = normName(name);
+  const normalizedIp = String(ip || "").trim().toLowerCase();
+  return normalizedName && normalizedIp
+    ? reze.server.sha256(`${normalizedName}:${normalizedIp}`)
+    : "";
 }
 
 function econVaultName() {
@@ -391,6 +399,7 @@ export function resolvePlayerProfile(p) {
     typeof p.getInfoKey === "function" ? String(p.getInfoKey(autoKey) || "").trim() : "";
   const authId = String(p.authId || "").trim();
   const lanNorm = normName(p.name);
+  const lanKey = lanIdentityKey(p.name, p.ip);
 
   let profile = null;
 
@@ -407,11 +416,34 @@ export function resolvePlayerProfile(p) {
     if (pid) profile = createOrLoadProfileById(pid, p.name);
   }
 
-  // 3. LAN name fallback — ONLY for clients without a valid Steam/VALVE authId,
-  //    so authenticated players never inherit or link onto another user's LAN profile
-  if (!profile && !isValidAuthId(authId) && allowLanNameFallback() && lanNorm) {
-    const pid = index.byLanName[lanNorm];
-    if (pid) profile = createOrLoadProfileById(pid, p.name);
+  // 3. LAN compound identity. The current name+IP hash remains deterministic
+  //    even when legacy nickname fallback is disabled. Locked profiles are
+  //    never eligible for a LAN-only bind.
+  if (!profile && !isValidAuthId(authId) && lanKey) {
+    const compoundPid = `lan_${lanKey.slice(0, 12)}`;
+    let candidate =
+      getCachedProfile(compoundPid) ||
+      (reze.server.fileExists(profilePath(compoundPid))
+        ? loadProfileFile(compoundPid)
+        : null);
+    let pid = candidate
+      ? compoundPid
+      : allowLanNameFallback()
+        ? index.byLanName[lanNorm] || index.byLanName[lanKey]
+        : null;
+    if (pid) {
+      candidate = candidate || createOrLoadProfileById(pid, p.name);
+      if (
+        candidate &&
+        !(candidate.account && candidate.account.username && candidate.account.passHash)
+      ) {
+        profile = candidate;
+        if (candidate.lanName !== lanKey) {
+          candidate.lanName = lanKey;
+          saveProfileNow(candidate);
+        }
+      }
+    }
   }
 
   // 4. Brand-new profile: migrate any higher legacy economy values, bind authId/lanName
@@ -450,7 +482,7 @@ export function resolvePlayerProfile(p) {
       profile.authIds.push(authId);
     }
     if (allowLanNameFallback() && lanNorm) {
-      profile.lanName = lanNorm;
+      profile.lanName = lanKey;
     }
     cacheProfile(profileId, profile);
     saveProfileNow(profile);
@@ -628,6 +660,8 @@ export function mergeProfiles(fromKey, toKey) {
       username: from.account.username,
       salt: from.account.salt,
       passHash: from.account.passHash,
+      kdf: from.account.kdf || "",
+      iterations: Number(from.account.iterations) || 0,
       tokenHashes: (from.account.tokenHashes || []).slice(),
     };
     index.byUsername[normName(from.account.username)] = to.profileId;

@@ -11,47 +11,18 @@ set -euo pipefail
 # ze_jurassicpark4 onto any fresh Linux host.
 # ==============================================================================
 
-REZE_REPO_URL="${REZE_REPO_URL:-https://gitlab.com/LoicCK/reze.git}"
-REZE_INSTALL_DIR="${REZE_INSTALL_DIR:-$PWD/reze}"
-
 SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
 SCRIPT_DIR=""
 if [[ -n "$SCRIPT_SOURCE" && -f "$SCRIPT_SOURCE" ]]; then
     SCRIPT_DIR="$(cd -- "$(dirname -- "$SCRIPT_SOURCE")" && pwd -P)"
 fi
 
-# Standalone `curl | bash` bootstrap: clone repo first and re-exec scripts/install.sh
+# The installer must execute from a reviewed, versioned checkout. It never
+# clones or executes mutable main-branch content when invoked through stdin.
 if [[ -z "$SCRIPT_DIR" || ! -f "$SCRIPT_DIR/../VERSION" || ! -x "$SCRIPT_DIR/deploy.sh" ]]; then
-    run_pkg_root() {
-        if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
-            "$@"
-        elif command -v sudo >/dev/null 2>&1; then
-            sudo "$@"
-        else
-            echo "[install] ERROR: root or sudo is required to install git/ca-certificates." >&2
-            exit 1
-        fi
-    }
-    if ! command -v git >/dev/null 2>&1; then
-        if command -v apt-get >/dev/null 2>&1; then
-            run_pkg_root apt-get update -qq
-            run_pkg_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates curl
-        elif command -v dnf >/dev/null 2>&1; then
-            run_pkg_root dnf install -y -q git ca-certificates curl
-        elif command -v pacman >/dev/null 2>&1; then
-            run_pkg_root pacman -Sy --noconfirm --needed git ca-certificates curl
-        else
-            echo "[install] ERROR: 'git' is required to clone $REZE_REPO_URL" >&2
-            exit 1
-        fi
-    fi
-    if [[ ! -d "$REZE_INSTALL_DIR/.git" ]]; then
-        echo "[install] Cloning ReZE into $REZE_INSTALL_DIR ..."
-        git clone "$REZE_REPO_URL" "$REZE_INSTALL_DIR"
-    else
-        echo "[install] Using existing ReZE repository at $REZE_INSTALL_DIR"
-    fi
-    exec "$REZE_INSTALL_DIR/scripts/install.sh" "$@"
+    echo "[install] ERROR: run scripts/install.sh from a reviewed checkout." >&2
+    echo "[install] Clone an immutable release tag instead of piping mutable main-branch code to a shell." >&2
+    exit 1
 fi
 
 ROOT_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
@@ -236,8 +207,9 @@ install_steamcmd_and_hlds() {
         echo "[install] Stage 2/6: Installing SteamCMD + HLDS AppID 90 (-beta steam_legacy)..."
         if [[ ! -x "$STEAMCMD_DIR/steamcmd.sh" ]]; then
             mkdir -p "$STEAMCMD_DIR"
-            curl -fsSL "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz" \
-                | tar -xz -C "$STEAMCMD_DIR"
+            python3 "$ASSET_HELPER" install-steamcmd \
+                --steamcmd-dir "$STEAMCMD_DIR" \
+                --cache-dir "$CACHE_DIR"
         fi
         mkdir -p "$HLDS_DIR"
         local attempt ok=0 bootstrap_repaired=0

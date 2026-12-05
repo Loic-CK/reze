@@ -95,6 +95,18 @@ function originHost(origin) {
   return m ? m[1] : "";
 }
 
+function isSecureWebOrigin(origin, player) {
+  const value = String(origin || "").trim();
+  if (/^https:\/\//i.test(value)) return true;
+  const host = originHost(value);
+  return Boolean(
+    /^http:\/\//i.test(value) &&
+    player &&
+    isLoopbackIp(player.ip) &&
+    (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]")
+  );
+}
+
 function readLiveFastdlOrigin() {
   try {
     const raw = reze.server.readFile(WEB_BASE_URL_FILE);
@@ -119,10 +131,10 @@ export function resolveWebBaseUrl(player = null) {
   //      CDN must never be returned for /rpg: it serves game files only and
   //      would 404 on /rpg.
   const fromCfg = String(cfg.get("rpg.web.base_url", "") || "").trim().replace(/\/+$/, "");
-  if (fromCfg) return fromCfg;
+  if (isSecureWebOrigin(fromCfg, player)) return fromCfg;
 
   const liveOrigin = readLiveFastdlOrigin();
-  if (liveOrigin) return liveOrigin;
+  if (isSecureWebOrigin(liveOrigin, player)) return liveOrigin;
 
   const dlOrigin = extractOrigin(reze.server.getCvarString("sv_downloadurl"));
 
@@ -130,8 +142,13 @@ export function resolveWebBaseUrl(player = null) {
     const port = extractPort(dlOrigin) || "8080";
     return `http://127.0.0.1:${port}`;
   }
-  if (dlOrigin && isPrivateHost(originHost(dlOrigin))) return dlOrigin;
-  return "http://127.0.0.1:8080";
+  if (
+    isPrivateHost(originHost(dlOrigin)) &&
+    isSecureWebOrigin(dlOrigin, player)
+  ) {
+    return dlOrigin;
+  }
+  return player && isLoopbackIp(player.ip) ? "http://127.0.0.1:8080" : "";
 }
 
 // Sanitized snapshot handed to the web UI. NEVER includes account secrets
@@ -198,6 +215,10 @@ export function createWebSession(playerId) {
   if (!profile) return null;
   ensureProfileShape(profile);
   const nowSec = Math.floor(Date.now() / 1000);
+  const p = reze.players.byId(playerId);
+  const webPlayer = p && p.bot ? { ip: "127.0.0.1" } : p;
+  const baseUrl = resolveWebBaseUrl(webPlayer);
+  if (!baseUrl) return null;
 
   // re-use a still-valid token for this (playerId, profileId) pair
   let token = null;
@@ -213,10 +234,9 @@ export function createWebSession(playerId) {
   const expiresAt = nowSec + SESSION_TTL_SEC;
   webSessions.set(token, { token, playerId, profileId: profile.profileId, expiresAt });
 
-  const p = reze.players.byId(playerId);
   const snapshot = buildWebSnapshot(playerId);
   writeSessionFile({ token, playerId, profileId: profile.profileId, expiresAt }, snapshot);
-  return { token, expiresAt, url: `${resolveWebBaseUrl(p)}/rpg?t=${token}`, snapshot };
+  return { token, expiresAt, url: `${baseUrl}/rpg#t=${token}`, snapshot };
 }
 
 function expireStaleWebSessions() {

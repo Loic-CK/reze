@@ -135,8 +135,9 @@ class FastDLWebUITest(unittest.TestCase):
         finally:
             conn.close()
 
-    def get_json(self, path):
-        status, headers, data = self.request("GET", path)
+    def get_json(self, path, token=None):
+        headers = {"Authorization": "Bearer " + token} if token else None
+        status, headers, data = self.request("GET", path, headers=headers)
         return status, headers, json.loads(data.decode("utf-8"))
 
     def post_json(self, path, obj, raw_body=None):
@@ -267,25 +268,25 @@ class FastDLWebUITest(unittest.TestCase):
         self.assertEqual(status, 401)
         self.assertEqual(body, {"ok": False, "reason": "invalid_or_expired_session"})
         # Malformed token (not hex / too short).
-        status, _h, body = self.get_json("/api/rpg/state?t=zzzz")
+        status, _h, body = self.get_json("/api/rpg/state", token="zzzz")
         self.assertEqual(status, 401)
         self.assertFalse(body["ok"])
         # Path-traversal-looking token is rejected by the regex before any file read.
-        status, _h, body = self.get_json("/api/rpg/state?t=" + "../" * 8 + "abc")
+        status, _h, body = self.get_json("/api/rpg/state", token="../" * 8 + "abc")
         self.assertEqual(status, 401)
         self.assertFalse(body["ok"])
         # Well-formed but unknown token.
-        status, _h, body = self.get_json("/api/rpg/state?t=" + "c" * 24)
+        status, _h, body = self.get_json("/api/rpg/state", token="c" * 24)
         self.assertEqual(status, 401)
         # Expired session.
         self.write_session(EXPIRED_TOKEN, expires_in=-60)
-        status, _h, body = self.get_json(f"/api/rpg/state?t={EXPIRED_TOKEN}")
+        status, _h, body = self.get_json("/api/rpg/state", token=EXPIRED_TOKEN)
         self.assertEqual(status, 401)
         self.assertEqual(body["reason"], "invalid_or_expired_session")
 
     def test_state_valid_token_and_sanitized(self):
         self.write_session(VALID_TOKEN)
-        status, headers, body = self.get_json(f"/api/rpg/state?t={VALID_TOKEN}")
+        status, headers, body = self.get_json("/api/rpg/state", token=VALID_TOKEN)
         self.assertEqual(status, 200)
         self.assertEqual(headers.get("Cache-Control"), "no-store")
         self.assertTrue(body["ok"])
@@ -296,6 +297,48 @@ class FastDLWebUITest(unittest.TestCase):
         raw = json.dumps(body)
         for secret in ("SALTSECRET", "HASHSECRET", "TOKENSECRET", "NESTEDSECRET"):
             self.assertNotIn(secret, raw)
+
+    def test_rpg_sensitive_routes_reject_plaintext_public_access(self):
+        original_origin = self.server.public_origin
+        original_trusted = self.server.trusted_proxy_networks
+        self.server.public_origin = "https://rpg.example.test"
+        try:
+            status, _headers, body = self.request(
+                "GET",
+                "/api/rpg/state",
+                headers={"Host": "rpg.example.test"},
+            )
+            self.assertEqual(status, 426)
+            self.assertEqual(json.loads(body), {"ok": False, "reason": "https_required"})
+
+            self.server.trusted_proxy_networks = []
+            status, _headers, body = self.request(
+                "GET",
+                "/api/rpg/state",
+                headers={
+                    "Host": "rpg.example.test",
+                    "X-Forwarded-Proto": "https",
+                },
+            )
+            self.assertEqual(status, 426)
+            self.assertEqual(json.loads(body)["reason"], "https_required")
+
+            self.server.trusted_proxy_networks = original_trusted
+            status, headers, body = self.request(
+                "GET",
+                "/api/rpg/state",
+                headers={
+                    "Host": "rpg.example.test",
+                    "X-Forwarded-Proto": "https",
+                    "Authorization": f"Bearer {VALID_TOKEN}",
+                },
+            )
+            self.assertEqual(status, 401)
+            self.assertEqual(json.loads(body)["reason"], "invalid_or_expired_session")
+            self.assertIn("max-age=31536000", headers.get("Strict-Transport-Security", ""))
+        finally:
+            self.server.public_origin = original_origin
+            self.server.trusted_proxy_networks = original_trusted
 
     def test_action_roundtrip_cleans_bridge(self):
         self.write_session(VALID_TOKEN)
@@ -390,6 +433,21 @@ class FastDLWebUITest(unittest.TestCase):
 
         js_src = read_rpg_sources(RPG_JS_PATHS)
         all_ui_src = html + "\n" + js_src
+        self.assertIn("Authorization\", \"Bearer \" + authToken", js_src)
+        self.assertIn("window.location.hash", js_src)
+        self.assertNotIn("/api/rpg/state?t=", js_src)
+        self.assertNotIn("token: TOKEN", js_src)
+        with open(
+            os.path.join(REPO_ROOT, "native", "scripts", "addons", "rpg", "web.js"),
+            "r",
+            encoding="utf-8",
+        ) as fh:
+            web_bridge = fh.read()
+        self.assertIn(
+            "isPrivateHost(originHost(dlOrigin))",
+            web_bridge,
+            "sv_downloadurl must not redirect RPG sessions to a public CDN",
+        )
         # Every stat key configured in configs/reze/rpg.json should have metadata in STAT_META
         with open(os.path.join(REPO_ROOT, "configs", "reze", "rpg.json"), "r", encoding="utf-8") as fh:
             rpg_cfg = json.load(fh)
@@ -762,7 +820,11 @@ console.log(JSON.stringify({
 
         fastdl.FastDLRequestHandler.log_message = capture
         try:
-            status, _h, _body = self.request("GET", f"/api/rpg/state?t={VALID_TOKEN}")
+            status, _h, _body = self.request(
+                "GET",
+                f"/api/rpg/state?t={VALID_TOKEN}",
+                headers={"Authorization": f"Bearer {VALID_TOKEN}"},
+            )
         finally:
             fastdl.FastDLRequestHandler.log_message = original
         self.assertEqual(status, 200)

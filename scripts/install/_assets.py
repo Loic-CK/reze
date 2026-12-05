@@ -12,6 +12,59 @@ import urllib.request
 from types import ModuleType
 
 
+ASSET_BUNDLE_EXTENSIONS = {
+    "maps": {".bsp", ".res", ".txt"},
+    "models": {".mdl", ".tga"},
+    "sound": {".wav", ".mp3"},
+    "sprites": {".spr", ".txt", ".tga"},
+    "gfx": {".tga", ".bmp"},
+    "overviews": {".bmp", ".tga", ".txt"},
+}
+
+
+def is_allowed_asset_bundle_path(rel: str) -> bool:
+    """Return whether a bundle member is a non-executable game asset."""
+    normalized = str(rel or "").replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    parts = normalized.split("/")
+    if (
+        not normalized
+        or normalized.startswith("/")
+        or any(not part or part in (".", "..") or part.startswith(".") for part in parts)
+    ):
+        return False
+    lower = normalized.lower()
+    extension = os.path.splitext(lower)[1]
+    top = parts[0].lower()
+    if top in ASSET_BUNDLE_EXTENSIONS:
+        return extension in ASSET_BUNDLE_EXTENSIONS[top]
+    if lower.startswith("addons/yapb/data/graph/"):
+        return len(parts) == 5 and extension == ".graph"
+    if lower.startswith("addons/yapb/data/train/"):
+        return len(parts) == 5 and extension in {".dat", ".json", ".txt"}
+    return False
+
+
+def validate_asset_bundle_members(archive_path: str) -> list[str]:
+    """Reject links, devices, configs, scripts, plugins, and native binaries."""
+    accepted: list[str] = []
+    with tarfile.open(archive_path, "r:*") as tf:
+        for member in tf.getmembers():
+            rel = member.name.replace("\\", "/")
+            while rel.startswith("./"):
+                rel = rel[2:]
+            rel = rel.rstrip("/")
+            if not rel:
+                continue
+            if member.isdir():
+                continue
+            if not member.isfile() or not is_allowed_asset_bundle_path(rel):
+                raise RuntimeError(f"Disallowed asset bundle member: {member.name}")
+            accepted.append(rel)
+    return accepted
+
+
 def core_assets_installed(
     cstrike_dir: str,
     with_yapb: bool = False,
@@ -68,10 +121,7 @@ def install_assets_from_tarball(
     """Safely install a local asset bundle, filtering unavailable optional subsystems."""
     if api is None:
         raise TypeError("api is required")
-    amxx_root = os.path.join(cstrike_dir, "addons/amxmodx")
-    has_amxx = os.path.isfile(
-        os.path.join(amxx_root, "dlls/amxmodx_mm_i386.so")
-    )
+    validate_asset_bundle_members(archive_path)
     api.log(f"Extracting custom assets bundle {os.path.basename(archive_path)}...")
     api.safe_extract_tar(
         archive_path,
@@ -80,7 +130,7 @@ def install_assets_from_tarball(
             rel.lower().endswith(".ztmp")
             or os.path.basename(rel).lower() == "thumbs.db"
             or (not with_yapb and rel.startswith("addons/yapb/"))
-            or (not has_amxx and rel.startswith("addons/amxmodx/"))
+            or not is_allowed_asset_bundle_path(rel)
         ),
     )
 
@@ -312,6 +362,13 @@ def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
         "REZE_ASSETS_URL", api.DEFAULT_ASSETS_URL
     ).strip()
     assets_sha = os.environ.get("REZE_ASSETS_SHA256", "").strip()
+    if assets_url == api.DEFAULT_ASSETS_URL and not assets_sha:
+        assets_sha = api.DEFAULT_ASSETS_SHA256
+    if assets_url and not args.assets_archive and not assets_sha:
+        raise RuntimeError(
+            "REZE_ASSETS_SHA256 is required when REZE_ASSETS_URL overrides "
+            "the pinned default bundle"
+        )
     if not args.assets_archive and assets_url:
         bundle_cache = os.path.join(
             cache_dir, os.path.basename(assets_url) or "reze-assets.tar.gz"
@@ -455,6 +512,7 @@ def collect_pack_files(
         for rel in sorted(rels)
         if not rel.lower().endswith(".ztmp")
         and os.path.basename(rel).lower() != "thumbs.db"
+        and is_allowed_asset_bundle_path(rel)
     ]
 
 

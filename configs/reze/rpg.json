@@ -11,10 +11,11 @@
   "web": {
     "enabled": true,
     "base_url": "",
-    "_doc_web": "set base_url to the public HTTPS URL of the FastDL sidecar for NAT/WAN deployments (sidecar behind a reverse proxy), e.g. https://fastdl.example.com — leave empty for LAN auto-detect"
+    "_doc_web": "Set base_url to the public HTTPS origin of the FastDL sidecar for NAT/WAN deployments. Keep FastDL loopback-only behind a TLS reverse proxy; insecure public HTTP is rejected for /rpg and API requests."
   },
   "identity": {
-    "allow_lan_name_fallback": true,
+    "allow_lan_name_fallback": false,
+    "_doc_lan_fallback": "Keep disabled on internet-facing servers. When enabled, fallback matches only unlocked profiles and never replaces account credentials.",
     "auto_login_setinfo_key": "_reze_tok",
     "min_password_len": 6
   },

@@ -1,5 +1,6 @@
 import hashlib
 import http.server
+import ipaddress
 import json
 import os
 import secrets
@@ -12,7 +13,6 @@ import time
 import urllib.parse
 
 from fastdl_config import (
-    _detect_lan_ip,
     _rpg_bridge_dir,
     _secure_dir,
     web_css_path,
@@ -82,14 +82,68 @@ class BoundedThreadingMixIn(socketserver.ThreadingMixIn):
 class FastDLServer(BoundedThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
 
-    def __init__(self, server_address, handler_class, cstrike_dir: str, socket_timeout: float = 15.0):
+    def __init__(
+        self,
+        server_address,
+        handler_class,
+        cstrike_dir: str,
+        socket_timeout: float = 15.0,
+        public_origin: str = "",
+    ):
         self.cstrike_dir = os.path.realpath(cstrike_dir)
         self.socket_timeout = socket_timeout
+        configured_origin = ""
+        config_path = os.path.join(
+            self.cstrike_dir, "addons", "reze", "configs", "rpg.json"
+        )
+        try:
+            with open(config_path, "r", encoding="utf-8") as fh:
+                config = json.load(fh)
+            configured_origin = str(
+                config.get("web", {}).get("base_url", "") or ""
+            ).strip()
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, AttributeError) as exc:
+            raise ValueError(f"Invalid FastDL RPG config at {config_path}: {exc}") from exc
+        self.public_origin = (
+            str(public_origin or "").strip().rstrip("/")
+            or configured_origin.rstrip("/")
+        )
+        trusted = os.environ.get(
+            "FASTDL_TRUSTED_PROXIES",
+            "127.0.0.0/8,::1/128",
+        )
+        try:
+            self.trusted_proxy_networks = [
+                ipaddress.ip_network(item.strip(), strict=False)
+                for item in trusted.split(",")
+                if item.strip()
+            ]
+        except ValueError as exc:
+            raise ValueError("FASTDL_TRUSTED_PROXIES contains an invalid CIDR") from exc
+        if self.public_origin:
+            parsed = urllib.parse.urlparse(self.public_origin)
+            if (
+                parsed.scheme.lower() != "https"
+                or not parsed.netloc
+                or parsed.path not in ("", "/")
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError(
+                    "FastDL public origin must be an absolute HTTPS origin"
+                )
         self.rpg_rpc_timeout = 2.5
         # Cap concurrent /api/rpg/action bridge round-trips (M11).
         self.action_semaphore = threading.BoundedSemaphore(16)
-        # Per-IP token bucket on POST /api/rpg/action (default 12 req/min).
-        self.action_rate_per_min = float(os.environ.get("FASTDL_ACTION_RATE_PER_MIN", "12"))
+        # Per-client discovery cap plus a tighter per-session action budget.
+        self.action_rate_per_min = float(
+            os.environ.get("FASTDL_ACTION_RATE_PER_MIN", "120")
+        )
+        self.session_action_rate_per_min = float(
+            os.environ.get("FASTDL_SESSION_ACTION_RATE_PER_MIN", "12")
+        )
         self._rate_lock = threading.Lock()
         self._rate_buckets = {}  # client IP -> _TokenBucket
         # Per-session cap on in-flight actions, tied to the 16 action slots:
@@ -106,11 +160,16 @@ class FastDLServer(BoundedThreadingMixIn, http.server.HTTPServer):
         super().__init__(server_address, handler_class)
         self.refresh_web_base_url()
 
-    def action_rate_limited(self, client_ip: str) -> bool:
-        """True when client_ip has exhausted its POST /api/rpg/action budget."""
-        refill = self.action_rate_per_min / 60.0
+    def action_rate_limited(self, key: str, rate_per_min=None) -> bool:
+        """True when a client or session has exhausted its POST action budget."""
+        rate = (
+            self.action_rate_per_min
+            if rate_per_min is None
+            else rate_per_min
+        )
+        refill = rate / 60.0
         with self._rate_lock:
-            bucket = self._rate_buckets.get(client_ip)
+            bucket = self._rate_buckets.get(key)
             if bucket is None:
                 if len(self._rate_buckets) > 4096:
                     now = time.monotonic()
@@ -118,8 +177,8 @@ class FastDLServer(BoundedThreadingMixIn, http.server.HTTPServer):
                         ip: b for ip, b in self._rate_buckets.items()
                         if now - b.last < 120.0
                     }
-                bucket = _TokenBucket(self.action_rate_per_min, refill)
-                self._rate_buckets[client_ip] = bucket
+                bucket = _TokenBucket(rate, refill)
+                self._rate_buckets[key] = bucket
             return not bucket.try_consume()
 
     def session_inflight_acquire(self, token: str) -> bool:
@@ -139,13 +198,16 @@ class FastDLServer(BoundedThreadingMixIn, http.server.HTTPServer):
                 self._session_inflight[token] = n - 1
 
     def refresh_web_base_url(self) -> str:
-        """Publish FastDL's active HTTP origin for the in-game /rpg MOTD launcher."""
+        """Publish the configured RPG origin, or the loopback development origin."""
         host, port = self.server_address[0], int(self.server_address[1])
-        if not host or host in ("0.0.0.0", "::"):
-            host = _detect_lan_ip()
-        elif ":" in host and not host.startswith("["):
-            host = f"[{host}]"
-        url = f"http://{host}:{port}"
+        if self.public_origin:
+            url = self.public_origin
+        else:
+            if not host or host in ("0.0.0.0", "::"):
+                host = "127.0.0.1"
+            elif ":" in host and not host.startswith("["):
+                host = f"[{host}]"
+            url = f"http://{host}:{port}"
         bridge_dir = _rpg_bridge_dir(self.cstrike_dir)
         target = os.path.join(bridge_dir, "web_base_url.txt")
         # Avoid churn/race on /healthz: skip the rewrite when the URL is
@@ -182,6 +244,11 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
+        if self._is_secure_rpg_request():
+            self.send_header(
+                "Strict-Transport-Security",
+                "max-age=31536000; includeSubDomains",
+            )
 
     def setup(self):
         # Apply the per-connection timeout BEFORE super().setup():
@@ -193,6 +260,74 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             self.request.settimeout(self.timeout)
         except OSError:
             pass
+
+    def _peer_address(self):
+        try:
+            return ipaddress.ip_address(self.client_address[0])
+        except (AttributeError, ValueError):
+            return None
+
+    def _peer_is_loopback(self) -> bool:
+        peer = self._peer_address()
+        return bool(peer and peer.is_loopback)
+
+    def _peer_is_trusted_proxy(self) -> bool:
+        peer = self._peer_address()
+        return bool(
+            peer
+            and any(peer.version == net.version and peer in net
+                    for net in self.server.trusted_proxy_networks)
+        )
+
+    def _rpg_client_ip(self) -> str:
+        if self._peer_is_trusted_proxy():
+            forwarded = str(self.headers.get("X-Forwarded-For") or "").split(",", 1)[0]
+            try:
+                return str(ipaddress.ip_address(forwarded.strip()))
+            except ValueError:
+                pass
+        peer = self._peer_address()
+        return str(peer) if peer else ""
+
+    def _host_name(self) -> str:
+        raw = str(self.headers.get("Host") or "").strip()
+        if not raw:
+            return ""
+        try:
+            return (urllib.parse.urlsplit(f"//{raw}").hostname or "").lower()
+        except ValueError:
+            return ""
+
+    def _is_secure_rpg_request(self) -> bool:
+        if self._peer_is_loopback() and self._host_name() in ("localhost", "127.0.0.1", "::1"):
+            return True
+        if not self.server.public_origin:
+            return False
+        forwarded = str(self.headers.get("X-Forwarded-Proto") or "").split(",", 1)[0]
+        public = urllib.parse.urlparse(self.server.public_origin)
+        public_host = (public.hostname or "").lower()
+        return (
+            self._peer_is_trusted_proxy()
+            and forwarded.strip().lower() == "https"
+            and self._host_name() == public_host
+        )
+
+    def _require_secure_rpg_request(self) -> bool:
+        if self._is_secure_rpg_request():
+            return True
+        self._send_json(
+            426,
+            {"ok": False, "reason": "https_required"},
+            cache_control="no-store",
+        )
+        return False
+
+    def _bearer_token(self) -> str:
+        auth = str(self.headers.get("Authorization") or "").strip()
+        scheme, separator, token = auth.partition(" ")
+        if not separator or scheme.lower() != "bearer":
+            return ""
+        return token.strip()
 
     def handle(self):
         # Slowloris-style slow-header clients hit the socket timeout while
@@ -324,8 +459,7 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
                 self.close_connection = True
 
     def _handle_rpg_state(self):
-        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        token = (query.get("t") or [""])[0]
+        token = self._bearer_token()
         bridge_dir = _rpg_bridge_dir(self.server.cstrike_dir)
         sess = _load_valid_session(bridge_dir, token)
         if sess is None:
@@ -364,17 +498,24 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(400, {"ok": False, "reason": "invalid_json"})
             return
 
-        # Per-IP rate limit: one client cannot exhaust the action pool.
-        client_ip = self.client_address[0] if self.client_address else ""
-        if self.server.action_rate_limited(client_ip):
+        # Global per-client cap also bounds invalid-token discovery attempts.
+        # Only a trusted proxy may supply X-Forwarded-For.
+        client_ip = self._rpg_client_ip()
+        if self.server.action_rate_limited(f"client:{client_ip}"):
             self._send_json(429, {"ok": False, "reason": "rate_limited"})
             return
 
-        token = str(body.get("token") or "")
+        token = self._bearer_token() or str(body.get("token") or "")
         bridge_dir = _rpg_bridge_dir(self.server.cstrike_dir)
         sess = _load_valid_session(bridge_dir, token)
         if sess is None:
             self._send_json(401, {"ok": False, "reason": "invalid_or_expired_session"})
+            return
+        if self.server.action_rate_limited(
+            f"session:{token}",
+            self.server.session_action_rate_per_min,
+        ):
+            self._send_json(429, {"ok": False, "reason": "rate_limited"})
             return
 
         action = str(body.get("action") or "")
@@ -473,14 +614,20 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path in ("/rpg", "/rpg/"):
+            if not self._require_secure_rpg_request():
+                return
             self._handle_rpg_page()
             return
 
         if path.startswith("/rpg/assets/"):
+            if not self._require_secure_rpg_request():
+                return
             self._handle_rpg_asset(path[len("/rpg/assets/"):])
             return
 
         if path == "/api/rpg/state":
+            if not self._require_secure_rpg_request():
+                return
             self._handle_rpg_state()
             return
 
@@ -546,6 +693,8 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.unquote(raw_path)
         if path != "/api/rpg/action":
             self._send_json(404, {"ok": False, "reason": "not_found"})
+            return
+        if not self._require_secure_rpg_request():
             return
         self._handle_rpg_action()
 

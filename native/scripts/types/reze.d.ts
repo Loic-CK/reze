@@ -759,6 +759,8 @@ declare module "reze" {
     sha256(text: string): string;
     /** Salted iterated SHA-256 password hash (iterations clamped to [1, 20000], default 2000), lowercase hex. */
     hashPassword(password: string, salt: string, iterations?: number): string;
+    /** PBKDF2-HMAC-SHA-256 password hash (iterations clamped to [1, 1000000], default 200000), lowercase hex. */
+    hashPasswordPbkdf2(password: string, salt: string, iterations?: number): string;
     /** OS CSPRNG bytes (getrandom(2) with /dev/urandom fallback) as lowercase hex; `bytes` clamped to [1, 64], default 16. */
     randomHex(bytes?: number): string;
     fileExists(relPath: string): boolean;

@@ -15,6 +15,27 @@ export TMPDIR="$DATA_DIR/tmp"
 export REZE_HLDS_ROOT="$DATA_DIR"
 mkdir -p "$HOME" "$TMPDIR" "$CACHE_DIR" "$STEAMCMD_DIR" "$HLDS_DIR"
 
+if [[ -n "${FASTDL_PUBLIC_URL:-}" && -z "${FASTDL_TRUSTED_PROXIES:-}" ]]; then
+    FASTDL_TRUSTED_PROXIES="$(
+        python3 - <<'PY'
+import socket
+import struct
+
+with open("/proc/net/route", "r", encoding="ascii") as fh:
+    for line in fh.read().splitlines()[1:]:
+        fields = line.split()
+        if len(fields) < 3 or fields[1] != "00000000":
+            continue
+        gateway = socket.inet_ntoa(struct.pack("<L", int(fields[2], 16)))
+        print(f"127.0.0.0/8,::1/128,{gateway}/32")
+        break
+    else:
+        raise SystemExit("cannot determine container gateway")
+PY
+    )"
+    export FASTDL_TRUSTED_PROXIES
+fi
+
 base_hlds_present() {
     [[ -x "$HLDS_DIR/hlds_run" ]] \
         && [[ -f "$HLDS_DIR/libsteam_api.so" ]] \
@@ -41,9 +62,10 @@ install_hlds() {
         return
     fi
     if [[ ! -x "$STEAMCMD_DIR/steamcmd.sh" ]]; then
-        echo "[reze-image] Installing SteamCMD (official Valve bootstrap)."
-        curl -fsSL "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz" \
-            | tar -xz -C "$STEAMCMD_DIR"
+        echo "[reze-image] Installing SteamCMD from Valve's SHA-256 manifest."
+        python3 /opt/reze/scripts/install_assets.py install-steamcmd \
+            --steamcmd-dir "$STEAMCMD_DIR" \
+            --cache-dir "$CACHE_DIR"
     fi
 
     local attempt=1 repaired=0 ok=0

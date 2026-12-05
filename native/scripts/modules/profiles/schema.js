@@ -44,7 +44,14 @@ export function makeDefaultProfile(profileId, name = "") {
     createdAt: now,
     lastSeenAt: now,
     playtimeSec: 0,
-    account: { username: "", salt: "", passHash: "", tokenHashes: [] },
+    account: {
+      username: "",
+      salt: "",
+      passHash: "",
+      kdf: "",
+      iterations: 0,
+      tokenHashes: [],
+    },
     economy: { credits: 20, xp: 0, level: 1 },
     rpg: {
       humanAllocated: ["h_start"],

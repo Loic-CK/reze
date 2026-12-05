@@ -272,6 +272,29 @@ needs_system_deps
             ia.safe_extract_tar(quirky_tar, quirky_out)
             self.assertTrue(os.path.isdir(os.path.join(quirky_out, "addons/yapb/data/train")))
 
+    def test_asset_bundle_rejects_executable_and_config_members(self):
+        for member_name in (
+            "addons/metamod/dlls/evil.so",
+            "addons/amxmodx/plugins/evil.amxx",
+            "cstrike/server.cfg",
+            "scripts/persist.py",
+        ):
+            with self.subTest(member=member_name), tempfile.TemporaryDirectory() as tmp:
+                archive = os.path.join(tmp, "bundle.tar.gz")
+                with tarfile.open(archive, "w:gz") as tf:
+                    payload = b"malicious"
+                    info = tarfile.TarInfo(member_name)
+                    info.size = len(payload)
+                    tf.addfile(info, io.BytesIO(payload))
+                with self.assertRaisesRegex(RuntimeError, "Disallowed asset bundle member"):
+                    ia.install_assets_from_tarball(
+                        archive,
+                        os.path.join(tmp, "cstrike"),
+                    )
+
+    def test_default_asset_bundle_has_pinned_digest(self):
+        self.assertRegex(ia.DEFAULT_ASSETS_SHA256, r"^[0-9a-f]{64}$")
+
     def test_configure_cstrike_idempotency_and_modes(self):
         with tempfile.TemporaryDirectory() as tmp:
             hlds_dir = os.path.join(tmp, "hlds")
@@ -731,8 +754,21 @@ needs_system_deps
                     fh.write(payload)
 
             packed = set(ia.collect_pack_files(src_cs))
-            for rel in sample_files:
+            allowed = {
+                rel
+                for rel in sample_files
+                if not rel.startswith("addons/amxmodx/")
+            }
+            for rel in allowed:
                 self.assertIn(rel, packed)
+            self.assertNotIn(
+                "addons/amxmodx/plugins/ze_extra_vip_laser_minigun.amxx",
+                packed,
+            )
+            self.assertNotIn(
+                "addons/amxmodx/plugins/ze_extra_buffm4.amxx",
+                packed,
+            )
 
             bundle = os.path.join(tmp, "ez-assets.tar.gz")
             self.assertEqual(
@@ -759,7 +795,10 @@ needs_system_deps
                 fh.write(b"SO")
             ia.install_assets_from_tarball(bundle, amxx_cs)
             self.assertTrue(
-                os.path.isfile(
+                os.path.isfile(os.path.join(amxx_cs, "models/CSO/v_buffm4.mdl"))
+            )
+            self.assertFalse(
+                os.path.exists(
                     os.path.join(amxx_cs, "addons/amxmodx/plugins/ze_extra_buffm4.amxx")
                 )
             )

@@ -2,6 +2,8 @@ import { MAX_TOKEN_HASHES, USERNAME_RE, isValidAuthId, normName } from "./schema
 
 const LOGIN_MAX_FAILS = 5;
 const LOGIN_LOCK_SEC = 30;
+const PASSWORD_KDF = "pbkdf2-sha256";
+const PASSWORD_ITERATIONS = 100000;
 
 export function createProfileAccountApi({
   reze,
@@ -59,10 +61,51 @@ export function createProfileAccountApi({
     loginAttempts.set(key, rec);
   }
 
+  function passwordHashesEqual(actual, expected) {
+    const left = String(actual || "");
+    const right = String(expected || "");
+    let diff = left.length ^ right.length;
+    const length = Math.max(left.length, right.length);
+    for (let i = 0; i < length; i++) {
+      diff |= (left.charCodeAt(i) || 0) ^ (right.charCodeAt(i) || 0);
+    }
+    return diff === 0;
+  }
+
+  function setAccountPassword(account, password) {
+    const salt = randomHex(16);
+    account.salt = salt;
+    account.passHash = reze.server.hashPasswordPbkdf2(
+      String(password || ""),
+      salt,
+      PASSWORD_ITERATIONS
+    );
+    account.kdf = PASSWORD_KDF;
+    account.iterations = PASSWORD_ITERATIONS;
+  }
+
+  function verifyAccountPassword(account, password) {
+    const pass = String(password || "");
+    if (account.kdf === PASSWORD_KDF) {
+      const iterations = Math.floor(Number(account.iterations) || PASSWORD_ITERATIONS);
+      return passwordHashesEqual(
+        reze.server.hashPasswordPbkdf2(pass, account.salt, iterations),
+        account.passHash
+      );
+    }
+    return passwordHashesEqual(
+      reze.server.hashPassword(pass, account.salt, 2000),
+      account.passHash
+    );
+  }
+
   function registerProfileAccount(profileId, username, password) {
     if (!isSafeProfileId(profileId)) return { ok: false, reason: "invalid profileId" };
     const profile = createOrLoadProfileById(profileId);
     if (!profile) return { ok: false, reason: "profile not found" };
+    if (profile.account && profile.account.username && profile.account.passHash) {
+      return { ok: false, reason: "account already registered" };
+    }
 
     const uname = String(username || "").trim();
     if (!USERNAME_RE.test(uname)) {
@@ -81,8 +124,7 @@ export function createProfileAccountApi({
       return { ok: false, reason: `password too short (min ${minLen} chars)` };
     }
 
-    const salt = randomHex(12);
-    const passHash = reze.server.hashPassword(pass, salt, 2000);
+    setAccountPassword(profile.account, pass);
     const rawTok = randomHex(16);
     const tokHash = reze.server.sha256(rawTok);
 
@@ -93,8 +135,6 @@ export function createProfileAccountApi({
     }
 
     profile.account.username = uname;
-    profile.account.salt = salt;
-    profile.account.passHash = passHash;
     profile.account.tokenHashes = [tokHash, ...(profile.account.tokenHashes || [])].slice(
       0,
       MAX_TOKEN_HASHES
@@ -119,8 +159,14 @@ export function createProfileAccountApi({
     if (!profile.account.username || !profile.account.salt || !profile.account.passHash) {
       return { ok: false, reason: "invalid username or password" };
     }
-    const check = reze.server.hashPassword(String(password || ""), profile.account.salt, 2000);
-    if (check !== profile.account.passHash) return { ok: false, reason: "invalid username or password" };
+    if (!verifyAccountPassword(profile.account, password)) {
+      return { ok: false, reason: "invalid username or password" };
+    }
+    if (profile.account.kdf !== PASSWORD_KDF) {
+      setAccountPassword(profile.account, password);
+      markDirty(profile.profileId);
+      saveProfileNow(profile);
+    }
     return { ok: true, reason: "verified", profile };
   }
 
@@ -206,9 +252,7 @@ export function createProfileAccountApi({
       return { ok: false, reason: `password too short (min ${minLen} chars)` };
     }
 
-    const salt = randomHex(12);
-    profile.account.salt = salt;
-    profile.account.passHash = reze.server.hashPassword(pass, salt, 2000);
+    setAccountPassword(profile.account, pass);
     for (const t of profile.account.tokenHashes || []) {
       if (index.byTokenHash[t] === pid) {
         delete index.byTokenHash[t];
@@ -239,8 +283,7 @@ export function createProfileAccountApi({
     ) {
       return { ok: false, reason: "no_account" };
     }
-    const check = reze.server.hashPassword(String(oldPassword || ""), profile.account.salt, 2000);
-    if (check !== profile.account.passHash) {
+    if (!verifyAccountPassword(profile.account, oldPassword)) {
       return { ok: false, reason: "invalid_password" };
     }
     const pass = String(newPassword || "");
@@ -248,9 +291,7 @@ export function createProfileAccountApi({
       return { ok: false, reason: `password_too_short_min_${minPasswordLen()}` };
     }
 
-    const salt = randomHex(12);
-    profile.account.salt = salt;
-    profile.account.passHash = reze.server.hashPassword(pass, salt, 2000);
+    setAccountPassword(profile.account, pass);
     const rawTok = randomHex(16);
     const tokHash = reze.server.sha256(rawTok);
     profile.account.tokenHashes = [tokHash, ...(profile.account.tokenHashes || [])].slice(

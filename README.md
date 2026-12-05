@@ -86,15 +86,13 @@ explicitly refused. Use `--name`, `--port`, `--volume`, `--env-file`, or
 Provisions 32-bit OS packages (`apt`/`dnf`/`pacman`), SteamCMD AppID `90` (`steam_legacy`), ReHLDS, ReGameDLL_CS, Metamod-R, ReZE Native, custom models, and the `ze_jurassicpark4`, `ze_parkour_fabi`, and `ze_potc_fabi` maps, verifies boot on isolated port `27099`, and starts the server:
 
 ```bash
-git clone https://gitlab.com/LoicCK/reze.git && cd reze
+git clone --branch v2.0.11 --depth 1 https://gitlab.com/LoicCK/reze.git reze
+cd reze
 ./scripts/install.sh --start
 ```
 
-Or bootstrap directly on a fresh Linux host:
-
-```bash
-curl -fsSL https://gitlab.com/LoicCK/reze/-/raw/main/scripts/install.sh | bash -s -- --start
-```
+Always execute `install.sh` from an immutable release tag; piping mutable
+`main`-branch content directly into a shell is intentionally unsupported.
 
 | Common Flag | Effect |
 | :--- | :--- |

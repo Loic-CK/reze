@@ -159,11 +159,22 @@ def runtime_arguments(args: argparse.Namespace, platform: str) -> list[str]:
             "--env", "REZE_TASKSET_CPUS=0",
         ]
     if args.fastdl_url:
+        parsed_fastdl_url = urlparse(args.fastdl_url)
+        public_origin = (
+            f"{parsed_fastdl_url.scheme}://{parsed_fastdl_url.netloc}"
+            if parsed_fastdl_url.scheme == "https"
+            else ""
+        )
         command += [
             "--publish", f"{args.fastdl_port}:{args.fastdl_port}/tcp",
             "--env", f"FASTDL_PORT={args.fastdl_port}",
             "--env", f"FASTDL_URL={args.fastdl_url}",
+            "--env", "FASTDL_BIND=0.0.0.0",
         ]
+        if public_origin:
+            command += [
+                "--env", f"FASTDL_PUBLIC_URL={public_origin}",
+            ]
     command.append(args.runtime_image)
     return command
 

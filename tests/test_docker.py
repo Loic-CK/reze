@@ -158,6 +158,12 @@ class DockerTest(unittest.TestCase):
         self.assertIn("27123:27123/tcp", command)
         self.assertIn("8088:8088/tcp", command)
         self.assertIn("FASTDL_URL=https://play.example/cstrike/", command)
+        self.assertIn("FASTDL_BIND=0.0.0.0", command)
+        self.assertIn("FASTDL_PUBLIC_URL=https://play.example", command)
+        self.assertFalse(any(
+            item.startswith("FASTDL_TRUSTED_PROXIES=")
+            for item in command
+        ))
         self.assertIn("no-new-privileges", command)
         self.assertNotIn("--network=host", command)
         self.assertNotIn("27015", " ".join(command))

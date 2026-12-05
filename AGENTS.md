@@ -73,6 +73,12 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
   ```
 
 - Treat the remote checkout as user-owned. Transfer the verified source to a separate disposable checkout (archive/rsync), initialize/stage it only as needed by the repository Docker scripts, and do not reset, clean, branch-switch, commit, tag, or push the user's existing checkout.
+- When creating a transfer archive on macOS, always suppress AppleDouble
+  metadata: use `git ls-files -z | COPYFILE_DISABLE=1 tar --disable-copyfile
+  --null -T - -czf <archive>` (or rsync with `._*` excluded). Before staging or
+  running checks on the remote checkout, verify with `find . -name '._*' -print`
+  and remove every AppleDouble file found; never initialize or commit one of
+  these `._*` sidecars because it will be detected as binary tracked content.
 - Run the repository-owned Linux path on the x86_64 host (`./scripts/docker.sh image` once, then `./scripts/docker.sh --include-untracked verify`, or the three documented isolated port-`27099` scenarios). Never use or publish live host port `27015`.
 - The `mac-dev` Lima/Hybrid Hypervisor guest is the repository-supported local
   functional workflow, but native x86_64 execution is still required to declare

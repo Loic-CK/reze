@@ -32,6 +32,9 @@ DEFAULT_ASSETS_URL = (
     f"/packages/generic/reze-assets/{DEFAULT_ASSETS_VERSION}"
     f"/reze-assets-{DEFAULT_ASSETS_VERSION}.tar.gz"
 )
+DEFAULT_ASSETS_SHA256 = (
+    "a5f3b162830ff8a1fbe7dbf81aa4f3ad6302a6561a4c94b9ab9d84da07dcfd94"
+)
 DEFAULT_ASSETS_PACKAGE_BASE = (
     f"https://gitlab.com/api/v4/projects/{DEFAULT_GITLAB_PROJECT_ID}"
     f"/packages/generic/reze-assets/{DEFAULT_ASSETS_VERSION}"

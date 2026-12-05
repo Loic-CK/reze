@@ -12,6 +12,8 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [2.0.11] - 2026-12-04
+
 ### Documentation
 
 - Added JSDoc contracts for the public QuickJS module facades and docstrings for
@@ -19,6 +21,27 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
   non-obvious invariants.
 - Updated the release-container examples to match the current `vX.Y.Z` registry
   tags and removed the unpublished `:edge` image reference.
+- Documented the TLS reverse-proxy requirement for the RPG web UI and removed
+  mutable `main`-branch installer execution.
+
+### Security
+
+- Disabled nickname-only profile fallback by default, bound opt-in LAN recovery
+  to name+IP identities, and prevented re-registration from overwriting locked
+  profile accounts.
+- Migrated profile password storage to versioned PBKDF2-HMAC-SHA-256 with
+  automatic rehashing of legacy hashes after a successful login.
+- Kept the RPG API and credential UI loopback-only by default, requiring a
+  configured HTTPS origin for public access and moving session bearer tokens out
+  of query strings and into the URL fragment and authorization header.
+- Pinned the published ReZE asset bundle SHA-256, rejected executable/config
+  archive members, and replaced mutable SteamCMD/bootstrap downloads with the
+  manifest-verified provisioning path.
+
+### Fixed
+
+- Fixed the GCP CI bootstrap dry-run on macOS shells so an empty optional
+  service-account array no longer aborts trigger generation under `set -u`.
 
 ## [2.0.10] - 2026-12-04
 

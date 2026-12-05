@@ -1,9 +1,10 @@
 "use strict";
 
-function api(method, url, body, cb) {
+function api(method, url, body, cb, authToken) {
   var x = new XMLHttpRequest();
   x.open(method, url, true);
   if (body) x.setRequestHeader("Content-Type", "application/json");
+  if (authToken) x.setRequestHeader("Authorization", "Bearer " + authToken);
   // Bound every request so a hung/stalled server can never leave a busy
   // flag stuck: timeout and network errors complete the callback exactly
   // once with status 0.
@@ -84,13 +85,15 @@ function allocObj(n, field) {
 /* ---------- Actions ---------- */
 (function () {
   var TOKEN = "";
-  var m = /[?&]t=([^&]*)/.exec(window.location.search || "");
+  var m = /(?:^|&)t=([^&]*)/.exec((window.location.hash || "").replace(/^#/, ""));
   if (m) { try { TOKEN = decodeURIComponent(m[1]); } catch (e) { TOKEN = m[1]; } }
+  if (TOKEN && window.history && window.history.replaceState) {
+    window.history.replaceState(null, "", window.location.pathname);
+  }
 
   function doAction(action, treeKey, nodeId, creds, done) {
     creds = creds || {};
     api("POST", "/api/rpg/action", {
-      token: TOKEN,
       action: action,
       treeKey: treeKey || "",
       nodeId: nodeId || "",
@@ -104,7 +107,7 @@ function allocObj(n, field) {
         toast("Failed: " + (j && j.reason ? j.reason : "HTTP " + st), true);
       }
       if (done) done();
-    });
+    }, TOKEN);
   }
   function quickAction(key, n) {
     var ui = UI[key];
@@ -122,17 +125,17 @@ function allocObj(n, field) {
   }
   function loadState() {
     if (!TOKEN) {
-      fatal("No session token in URL (?t=...). Open this page through the in-game /rpg link.");
+      fatal("No session token in URL (#t=...). Open this page through the in-game /rpg link.");
       return;
     }
-    api("GET", "/api/rpg/state?t=" + encodeURIComponent(TOKEN), null, function (st, j) {
+    api("GET", "/api/rpg/state", null, function (st, j) {
       if (st === 200 && j && j.ok) {
         STATE = j.snapshot || {};
         renderAll();
       } else {
         fatal("Session invalid or expired (" + (j && j.reason ? j.reason : "HTTP " + st) + "). Re-open /rpg in game.");
       }
-    });
+    }, TOKEN);
   }
 
   window.doAction = doAction;

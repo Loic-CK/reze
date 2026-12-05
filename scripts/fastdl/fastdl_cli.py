@@ -10,8 +10,13 @@ from fastdl_process import _write_pid_file, configure_logging, daemonize
 def main():
     """Run the FastDL HTTP sidecar until shutdown; exit with status 1 for a missing tree."""
     parser = argparse.ArgumentParser(description="ReZE Local HTTP FastDL Sidecar")
-    parser.add_argument("--bind", default=os.environ.get("FASTDL_BIND", "0.0.0.0"), help="Bind address (default: 0.0.0.0)")
+    parser.add_argument("--bind", default=os.environ.get("FASTDL_BIND", "127.0.0.1"), help="Bind address (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=int(os.environ.get("FASTDL_PORT", "8080")), help="Listen port (default: 8080)")
+    parser.add_argument(
+        "--public-origin",
+        default=os.environ.get("FASTDL_PUBLIC_URL", ""),
+        help="Public HTTPS origin for an operator-managed TLS reverse proxy",
+    )
     parser.add_argument("--cstrike-dir", default=None,
                         help="Path to hlds/cstrike directory (default: auto-detect; honors CSTRIKE_DIR / REZE_HLDS_ROOT env vars)")
     parser.add_argument("--timeout", type=float, default=float(os.environ.get("FASTDL_TIMEOUT", "15.0")), help="Per-connection socket timeout in seconds (default: FASTDL_TIMEOUT env or 15.0)")
@@ -36,14 +41,26 @@ def main():
     if args.log_file:
         configure_logging(args.log_file)
 
-    server = FastDLServer((args.bind, args.port), FastDLRequestHandler, cstrike_dir, socket_timeout=args.timeout)
+    try:
+        server = FastDLServer(
+            (args.bind, args.port),
+            FastDLRequestHandler,
+            cstrike_dir,
+            socket_timeout=args.timeout,
+            public_origin=args.public_origin,
+        )
+    except ValueError as exc:
+        print(f"[fastdl] ERROR: {exc}", file=sys.stderr)
+        sys.exit(2)
 
     if args.daemon:
         daemonize(args.pid_file, args.log_file)
     elif args.pid_file:
         _write_pid_file(args.pid_file, os.getpid())
 
-    print(f"[fastdl] Serving {server.cstrike_dir} at http://{args.bind}:{args.port}/cstrike/ (pid={os.getpid()})")
+    published = server.refresh_web_base_url()
+    print(f"[fastdl] Serving {server.cstrike_dir} at http://{args.bind}:{args.port}/cstrike/ "
+          f"(RPG origin {published}, pid={os.getpid()})")
     sys.stdout.flush()
 
     try:

@@ -6,8 +6,9 @@ umask 077
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FASTDL_PY="$ROOT_DIR/scripts/fastdl.py"
 
-FASTDL_BIND="${FASTDL_BIND:-0.0.0.0}"
+FASTDL_BIND="${FASTDL_BIND:-127.0.0.1}"
 FASTDL_PORT="${FASTDL_PORT:-8080}"
+FASTDL_PUBLIC_URL="${FASTDL_PUBLIC_URL:-}"
 
 # Explicit cstrike/ override (honored by fastdl.py via --cstrike-dir too).
 CSTRIKE_DIR_ENV="${CSTRIKE_DIR:-}"
@@ -140,9 +141,14 @@ cmd_start() {
     if [[ -n "$CSTRIKE_DIR_ENV" ]]; then
         cstrike_arg=(--cstrike-dir "$CSTRIKE_DIR_ENV")
     fi
+    local public_origin_arg=()
+    if [[ -n "$FASTDL_PUBLIC_URL" ]]; then
+        public_origin_arg=(--public-origin "$FASTDL_PUBLIC_URL")
+    fi
     python3 "$FASTDL_PY" \
         --bind "$FASTDL_BIND" \
         --port "$FASTDL_PORT" \
+        "${public_origin_arg[@]}" \
         ${cstrike_arg[@]+"${cstrike_arg[@]}"} \
         --daemon \
         --pid-file "$FASTDL_PID_FILE" \
