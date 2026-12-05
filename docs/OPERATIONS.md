@@ -370,7 +370,9 @@ Fresh installer runs dynamically add and deduplicate
 - `native/CMakeLists.txt` reads `VERSION` at configure time, validates
   `^[0-9]+\.[0-9]+\.[0-9]+$`, and injects `REZE_VERSION` into `reze_mm_i386.so` — exposed via
   `reze.server.version` and `meta list`.
-- Releases are published as annotated Git tags: `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
+- Releases are cut intentionally in batches (when explicitly requested) as annotated Git tags:
+  `git tag -a vX.Y.Z -m "Release vX.Y.Z"`, while routine commits accumulate under
+  [`../CHANGELOG.md`](../CHANGELOG.md) `## [Unreleased]`.
 - Naming policy: refer to the engine as **ReZE** or **ReZE Native** — no legacy major-version
   branding; versions are tracked strictly via `X.Y.Z`.
 
@@ -514,11 +516,13 @@ FASTDL=0 ./tests/run_server_test.sh tests/reze_native_jurassicpark4.scenario
 FASTDL=0 ./tests/run_server_test.sh tests/reze_native_phase_a.scenario
 #    pass criteria: 0 "[REZE_NATIVE_TEST] FAIL" and 0 uncaught "[ReZE-JS ERROR]" exceptions
 
-# 6. Commit (Conventional Commits, never --no-verify), tag on release, push
+# 6. Commit (Conventional Commits, never --no-verify), push (tag only on explicit release)
 git add -- <only the task's intended tracked files>
 git commit -m "<type>(<scope>): <imperative summary>"   # feat(native): …, fix(bosses): …, chore(release): …
-git tag -a vX.Y.Z -m "Release vX.Y.Z"                   # on every SemVer bump
-git push origin main --follow-tags                      # origin = git@gitlab.com:LoicCK/reze.git
+git push origin main                                    # routine verified commits
+# Only when explicitly cutting a batched release:
+# git tag -a vX.Y.Z -m "Release vX.Y.Z"
+# git push origin main --follow-tags                    # origin = git@gitlab.com:LoicCK/reze.git
 
 # 7. On a running server, hot-reload JS/JSON mid-round (no restart)
 #    console: reze_js_reload   (native JS modules)   /   reze_reload   (JSON configs)
@@ -526,13 +530,13 @@ git push origin main --follow-tags                      # origin = git@gitlab.co
 
 Rules:
 
-- **SemVer bump on shippable runtime changes only** (agent-owned, autonomous): MAJOR `X+1.0.0`
-  for breaking SDK/config/ABI changes, MINOR `X.Y+1.0` for backward-compatible features,
-  PATCH `X.Y.Z+1` for fixes/perf. For shippable changes, bump `VERSION`, redeploy with
-  `--build-native --clean`, re-run the gate and tests, commit with the bump, tag `vX.Y.Z`, push.
-  **Docs-only / CI-only / rule-only changes** (`README.md`, `docs/**`, `AGENTS.md`,
-  `.gitlab-ci.yml`, `cloudbuild*.yaml`) must **NOT** bump `VERSION`, rebuild the `.so`, or cut a release tag —
-  matching [../AGENTS.md](../AGENTS.md) §2 and [GITOPS.md](GITOPS.md) §2.
+- **Batched, user-triggered releases only**: Do **NOT** bump `VERSION` or cut `vX.Y.Z` tags
+  on routine commits. Accumulate notable changes under `CHANGELOG.md` `## [Unreleased]` and
+  push to `main`. Cut a release (MAJOR `X+1.0.0`, MINOR `X.Y+1.0`, or PATCH `X.Y.Z+1`) only
+  when explicitly requested by the maintainer: promote `[Unreleased]` in `CHANGELOG.md`, bump
+  `VERSION`, redeploy with `--build-native --clean`, re-run the gate and tests, commit
+  `chore(release): vX.Y.Z`, tag `vX.Y.Z`, and push `--follow-tags` — matching
+  [../AGENTS.md](../AGENTS.md) §2 and [GITOPS.md](GITOPS.md) §2.
 - Conventional Commits on `main`; types `feat fix perf refactor test docs chore build ci`.
 - Never stage `hlds/`, `build/`, `sdk/`, `*.so`, `*.amxx`, or unrelated untracked files.
 - Never `--no-verify` (`.githooks/pre-commit` must run; `core.hooksPath` is `.githooks`).
@@ -543,10 +547,10 @@ Rules:
   release pushes and skips native builds on docs/CI-only commits, builds cached production server
   images (`server:<tag>` and `:latest`), and publishes Generic Packages and Releases back to
   GitLab. GitLab shared runners are disabled in `.gitlab-ci.yml` (`when: never`).
-- Runtime reload guidance: after C++ changes the server must be restarted once (`./start.sh`)
-  to load the new `reze_mm_i386.so`; JS/JSON-only changes hot-reload live via
-  `reze_js_reload` / `reze_reload`, while restarting `./start.sh` loads the updated `VERSION`
-  string embedded in `reze_mm_i386.so`.
+- Runtime reload guidance: after C++ changes (or an explicit release `VERSION` bump), the
+  server must be restarted once (`./start.sh`) to load the updated `reze_mm_i386.so`;
+  JS/JSON-only changes hot-reload live via `reze_js_reload` / `reze_reload` with no
+  `./start.sh` restart required.
 
 ---
 

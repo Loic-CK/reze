@@ -14,22 +14,23 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
 
 - **Strict `X.Y.Z` SemVer (`MAJOR.MINOR.PATCH`) starting from `0.0.1`**:
   - Root [`VERSION`](VERSION) is the single source of truth (no `v` prefix, no pre-release suffix on `main`). `native/CMakeLists.txt` reads `VERSION` at configure time and injects `REZE_VERSION` into `reze_mm_i386.so` (`reze.server.version` and `meta list`).
-- **When to Bump vs. Skip Bump**:
-  - **Shippable runtime/product changes (`native/`, `configs/`, `scripts/`, `start.sh`)**: The agent **MUST autonomously decide** and apply the SemVer bump in [`VERSION`](VERSION) before committing and pushing:
-    - **MAJOR (`X+1.0.0` — Version / Breaking Release)**: Breaking changes to the `reze` JS SDK (`native/scripts/types/reze.d.ts`), config schemas (`configs/reze/*.json`), or native ABI, or an explicit `1.0.0` stability milestone.
+- **Batched, User-Triggered Releases Only**:
+  - **Routine commits (all code, gameplay, config, script, test, docs, and CI tasks)**: Do **NOT** bump `VERSION`, do **NOT** cut a `vX.Y.Z` tag, and do **NOT** rebuild `reze_mm_i386.so` unless `native/CMakeLists.txt` or `native/src/*` changed. Record notable changes under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) and push directly to `main`.
+  - **Explicit release cuts (only when requested by the user — e.g., weekly, milestone, or urgent hotfix)**: Choose the SemVer bump based on all accumulated `## [Unreleased]` changes since the previous tag:
+    - **MAJOR (`X+1.0.0` — Version / Breaking Release)**: Breaking changes to the `reze` JS SDK (`native/scripts/types/reze.d.ts`), config schemas (`configs/reze/*.json`), or native ABI, or an explicit stability milestone.
     - **MINOR (`X.Y+1.0` — Release / Feature)**: Backward-compatible new features, addons, gameplay systems, editor/boss/zone capabilities, or engine primitives (`feat(...)`).
-    - **PATCH (`X.Y.Z+1` — Patch)**: Bug fixes, balance/tuning adjustments, performance improvements, or internal refactors (`fix(...)`, `perf(...)`, `refactor(...)`).
-  - **Docs-only / CI-only / rule-only changes (`README.md`, `docs/**`, `AGENTS.md`, `.gitlab-ci.yml`, `cloudbuild*.yaml`)**: Do **NOT** bump `VERSION`, do **NOT** rebuild `reze_mm_i386.so`, and do **NOT** cut a new `vX.Y.Z` release tag — keep GitLab Releases clean and skip heavy CI C++ builds.
-- **Mandatory Release Steps Whenever `VERSION` Bumps**:
-  1. Update [`VERSION`](VERSION) to the new `X.Y.Z`.
-  2. Rebuild & deploy with `./scripts/deploy.sh --build-native --clean` so `reze_mm_i386.so` embeds the new `REZE_VERSION`.
-  3. Run `./scripts/gitops-check.sh` and required isolated port-`27099` HLDS tests.
-  4. Commit the task changes together with `VERSION` (Conventional Commits, never `--no-verify`).
-  5. Create an annotated Git tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
-  6. Push branch and tag to `origin` via `git push origin main --follow-tags`.
+    - **PATCH (`X.Y.Z+1` — Patch)**: Bug fixes, security fixes, balance/tuning adjustments, performance improvements, or internal refactors (`fix(...)`, `perf(...)`, `refactor(...)`).
+- **Mandatory Release Steps (Only When Explicitly Cutting a Release)**:
+  1. Promote `## [Unreleased]` entries in [`CHANGELOG.md`](CHANGELOG.md) into a dated `## [X.Y.Z] - YYYY-MM-DD` section (leaving an empty `## [Unreleased]` heading above it). Never tag a release while `VERSION` lacks a matching user-readable `CHANGELOG.md` section.
+  2. Update [`VERSION`](VERSION) to the new `X.Y.Z`.
+  3. Rebuild & deploy with `./scripts/deploy.sh --build-native --clean` so `reze_mm_i386.so` embeds the new `REZE_VERSION`.
+  4. Run `./scripts/gitops-check.sh`, unit tests (`python3 -m unittest discover -s tests -p "test_*.py"`), and all 3 isolated port-`27099` HLDS tests.
+  5. Commit the release (`chore(release): vX.Y.Z`, never `--no-verify`).
+  6. Create an annotated Git tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
+  7. Push branch and tag to `origin` via `git push origin main --follow-tags`.
 - **Naming policy**: Refer to the engine consistently as **ReZE** or **ReZE Native** — never use `"v2"` branding; track versions strictly via `X.Y.Z`.
-- **Mandatory changelog coverage**: Every task that changes runtime behavior, gameplay, config, native/JS APIs, scripts, packaging, build/test infrastructure, developer tooling, or user-visible documentation MUST update [`CHANGELOG.md`](CHANGELOG.md) before it is committed. Add the entry under `Unreleased` using `Added`, `Changed`, `Fixed`, `Performance`, `Security`, or `Documentation`; move/rename entries into the release section when `VERSION` is bumped. Pure typo/rule-only/CI-only edits may be exempt, but agents must state the exemption explicitly in the final handoff.
-- Do not rely on `git log` or GitLab release generation to compensate for a missing changelog entry. A release may not be tagged while `VERSION` lacks a corresponding user-readable `CHANGELOG.md` section; inspect and update the changelog as part of every version bump.
+- **Mandatory changelog coverage**: Every regular task that changes runtime behavior, gameplay, config, native/JS APIs, scripts, packaging, build/test infrastructure, developer tooling, or user-visible documentation MUST update [`CHANGELOG.md`](CHANGELOG.md) before it is committed. Add the entry under `## [Unreleased]` using `Added`, `Changed`, `Fixed`, `Performance`, `Security`, or `Documentation`; explicit release cuts promote `## [Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD`. Pure typo/rule-only/CI-only edits may be exempt, but agents must state the exemption explicitly in the final handoff.
+- Do not rely on `git log` or GitLab release generation to compensate for a missing changelog entry. A release may not be tagged while `VERSION` lacks a corresponding user-readable `CHANGELOG.md` section; inspect and update the changelog as part of every release cut.
 
 ## 3. AI Context Budget & Large-File Refactoring
 
@@ -85,18 +86,20 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
   performance results or the three release HLDS scenarios authoritative.
 - If SSH/runner access is unavailable, stop and preserve the worktree/checkpoint; report runtime validation as blocked rather than claiming a passing release.
 
-## 5. Mandatory Build -> Check -> Deploy -> Verify -> Tag -> Push Loop
+## 5. Mandatory Build -> Check -> Deploy -> Verify -> Push Loop
 
 **Never leave completed, verified work uncommitted or unpushed.**
 
-- **For shippable runtime/code/config/script tasks**:
-  1. Bump `VERSION` (`X.Y.Z`) autonomously per Section 2.
-  2. Audit `git diff` for dead code, duplication, and unused imports (Section 8), syntax check JS (`node --input-type=module --check < <file.js>`), deploy (`./scripts/deploy.sh --build-native --clean`), run `./scripts/gitops-check.sh`, and run unit tests (`python3 -m unittest discover -s tests -p "test_*.py"`).
+- **For routine runtime/code/config/script tasks (no release cut)**:
+  1. Update [`CHANGELOG.md`](CHANGELOG.md) under `## [Unreleased]` (do **NOT** bump `VERSION` or create a `vX.Y.Z` tag).
+  2. Audit `git diff` for dead code, duplication, and unused imports (Section 8), syntax check JS (`node --input-type=module --check < <file.js>`), deploy (`./scripts/deploy.sh --build-native --clean` if `native/CMakeLists.txt` or `native/src/*` changed, otherwise `./scripts/deploy.sh --clean`), run `./scripts/gitops-check.sh` (or `./scripts/gitops-check.sh --skip-build` if no C++ changed), and run unit tests (`python3 -m unittest discover -s tests -p "test_*.py"`).
   3. Run all 3 isolated HLDS tests on port `27099`:
      - `FASTDL=0 ./tests/run_server_test.sh tests/reze_native_standalone.scenario`
      - `FASTDL=0 ./tests/run_server_test.sh tests/reze_native_jurassicpark4.scenario`
      - `FASTDL=0 ./tests/run_server_test.sh tests/reze_native_phase_a.scenario`
-  4. Stage intended files, commit (Conventional Commits, never `--no-verify`), tag `vX.Y.Z`, and push `git push origin main --follow-tags`.
+  4. Stage intended files, commit (Conventional Commits, never `--no-verify`), and push `git push origin main`.
+- **For explicit release cuts (only when requested by the user)**:
+  - Follow the Mandatory Release Steps in Section 2 (`CHANGELOG.md` promotion, `VERSION` bump, `./scripts/deploy.sh --build-native --clean`, `./scripts/gitops-check.sh`, unit tests, all 3 isolated port-`27099` HLDS tests, `chore(release): vX.Y.Z` commit, `git tag -a vX.Y.Z -m "Release vX.Y.Z"`, `git push origin main --follow-tags`).
 - **For docs-only / CI-only / rule-only tasks**:
   1. Run `./scripts/gitops-check.sh --skip-build`.
   2. Stage intended files, commit (Conventional Commits, never `--no-verify`), and push `git push origin main` (no `VERSION` bump or release tag).
@@ -117,8 +120,8 @@ Every agent and contributor operating in this repository MUST follow the ReZE Gi
 
 - **Never bind, kill, or restart live server port `27015`** in scripts, commands, or tests. Automated HLDS tests must only use isolated port `27099`.
 - **Runtime Reload Guidance**:
-  - Whenever `native/src/*` C++ files changed, explicitly inform the user that `./start.sh` must be restarted once to load the updated `reze_mm_i386.so`.
-  - Whenever only JS/JSON changed alongside a `VERSION` bump, note that JS/JSON changes hot-reload live immediately via `reze_js_reload` / `reze_reload`, while restarting `./start.sh` loads the updated `VERSION` string in `reze_mm_i386.so`.
+  - Whenever `native/src/*` C++ files changed (or `VERSION` was bumped during an explicit release cut), explicitly inform the user that `./start.sh` must be restarted once to load the updated `reze_mm_i386.so`.
+  - Whenever only JS/JSON changed (no `VERSION` bump), note that JS/JSON changes hot-reload live immediately via `reze_js_reload` / `reze_reload` with no `./start.sh` restart required.
 
 ## 8. Code Hygiene, Deduplication & Dead-Code Prevention
 

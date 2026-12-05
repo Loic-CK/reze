@@ -31,12 +31,12 @@ ReZE enforces a strict boundary between **Git-tracked source code** and the **un
 ### SemVer `X.Y.Z`
 - Root `VERSION` holds the release version in strict `MAJOR.MINOR.PATCH` format, starting from baseline `0.0.1`.
 - `native/CMakeLists.txt` reads `VERSION`, validates `^[0-9]+\.[0-9]+\.[0-9]+$`, and defines `REZE_VERSION` for `reze::kNativeVersion` (`reze.server.version` and `meta list`).
-- **Agent-owned autonomous bumps**: On shippable runtime/code/config/script tasks (`native/`, `configs/`, `scripts/`, `start.sh`), the agent autonomously bumps `MAJOR` (`X+1.0.0`), `MINOR` (`X.Y+1.0`), or `PATCH` (`X.Y.Z+1`), updates `VERSION`, rebuilds `reze_mm_i386.so`, and creates the annotated tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`. Docs-only, CI-only, and rule-only commits (`README.md`, `docs/**`, `AGENTS.md`, `.gitlab-ci.yml`, `cloudbuild*.yaml`) do **not** bump `VERSION` or create release tags.
+- **Batched, explicit releases**: Routine runtime, config, script, docs, and CI commits push to `main` without bumping `VERSION` or cutting a release tag; notable changes accumulate under `## [Unreleased]` in `CHANGELOG.md`. Releases (`CHANGELOG.md` promotion, `VERSION` bump, `reze_mm_i386.so` rebuild, and annotated tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`) are cut intentionally in batches (weekly, milestone, or urgent hotfix) when explicitly requested by the maintainer.
 
 ### Branch Strategy & Remote Push
 - **Remote `origin`**: `git@gitlab.com:LoicCK/reze.git`.
 - **`main`**: Always green, buildable with zero warnings, and passing `scripts/gitops-check.sh` and port-`27099` HLDS tests.
-- **Mandatory push**: Every completed, verified commit (and any `vX.Y.Z` release tag) on `main` must be pushed via `git push origin main --follow-tags`. Never force-push `main`.
+- **Mandatory push**: Every completed, verified routine commit on `main` must be pushed via `git push origin main`. Explicit `vX.Y.Z` release cuts push both branch and tag via `git push origin main --follow-tags`. Never force-push `main`.
 - **Short-lived feature branches**: Create a branch from `main` for larger work (`feat/<scope>`, `fix/<scope>`, `refactor/<scope>`, `docs/<scope>`, `test/<scope>`, `chore/<scope>`).
 
 ### Conventional Commits
