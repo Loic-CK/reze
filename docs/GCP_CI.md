@@ -11,7 +11,7 @@ GitLab shared-runner pipelines are explicitly disabled in [`.gitlab-ci.yml`](../
 | Config | Trigger | Purpose | Key Optimizations |
 | --- | --- | --- | --- |
 | [`cloudbuild.yaml`](../cloudbuild.yaml) | Push to `^main$` (and MRs) | Hygiene, unit tests, i386 release build, tarball smoke test | Zero secrets needed; skips duplicate run when `HEAD` already has a `vX.Y.Z` tag; skips native build on docs/CI-only commits; runs lint & C++ build in parallel |
-| [`cloudbuild.release.yaml`](../cloudbuild.release.yaml) | Tag `^v[0-9]+\.[0-9]+\.[0-9]+$` | Full verification, Generic Package upload, `server:<tag>` & `:latest` push, GitLab Release | Parallel Wave 1 (`hygiene-and-tests` \|\| `build-native` \|\| `fetch-assets`); BuildKit inline layer cache (`--cache-from ...:latest`) with stable `install-stack` + `reze-assets` layers before volatile `reze-native.tar.gz` |
+| [`cloudbuild.release.yaml`](../cloudbuild.release.yaml) | Stable, `beta.N`, or `rc.N` SemVer tag | Full verification, Generic Package upload, immutable image, matching release channel, GitLab Release | Parallel Wave 1 (`hygiene-and-tests` \|\| `build-native` \|\| `fetch-assets`); BuildKit inline cache uses `:latest`, `:beta`, or `:rc` for the matching channel |
 | [`cloudbuild.ci-builder.yaml`](../cloudbuild.ci-builder.yaml) | Push to `^main$` touching `scripts/docker/ci-builder.Dockerfile` or `scripts/fetch-sdk.sh` | Rebuilds `ci-lint:bookworm` and `ci-native:bullseye` images | Eliminates repeated `apt-get install` and GitHub SDK clones (`/opt/reze-sdk` pre-baked) from every build |
 
 ### Modular Helper Scripts (`scripts/ci/`)
@@ -20,6 +20,10 @@ GitLab shared-runner pipelines are explicitly disabled in [`.gitlab-ci.yml`](../
 - `scripts/ci/build-and-package.sh`: reuses `/opt/reze-sdk` when `scripts/fetch-sdk.sh` hash matches, builds 32-bit `reze_mm_i386.so` on Debian Bullseye (glibc 2.31), checks `GLIBC_* <= 2.31`, and stages `build/release/`.
 - `scripts/ci/package-smoke.sh`: validates `SHA256SUMS.txt`, extracts tarball into a fresh `hlds/cstrike/` layout, checks FastDL `/healthz` + `/rpg`, and re-asserts `GLIBC_* <= 2.31`.
 - `scripts/ci/release-gitlab.sh`: downloads `reze-assets-1.0.0.tar.gz`, uploads Generic Package artifacts, renders `CHANGELOG.md` notes, and creates/updates the GitLab Release via REST API v4.
+
+Prerelease tags such as `v3.0.0-beta.1` publish `server:v3.0.0-beta.1` and
+advance `server:beta`; they never advance `server:latest`. Stable `vX.Y.Z` tags
+continue to publish the immutable tag and advance `:latest`.
 
 ---
 

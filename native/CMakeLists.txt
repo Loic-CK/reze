@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.18)
 project(reze_native LANGUAGES C CXX)
 
-# Single source of truth for SemVer X.Y.Z
+# Single source of truth for stable or beta/rc SemVer
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" REZE_VERSION_RAW)
 string(STRIP "${REZE_VERSION_RAW}" REZE_VERSION)
-if(NOT REZE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
-    message(FATAL_ERROR "Invalid SemVer in VERSION ('${REZE_VERSION}'); expected MAJOR.MINOR.PATCH (e.g. 0.0.1)")
+if(NOT REZE_VERSION MATCHES "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(beta|rc)\\.(0|[1-9][0-9]*))?$")
+    message(FATAL_ERROR "Invalid SemVer in VERSION ('${REZE_VERSION}'); expected X.Y.Z, X.Y.Z-beta.N, or X.Y.Z-rc.N")
 endif()
 message(STATUS "ReZE Native version: ${REZE_VERSION}")
 
@@ -76,6 +76,7 @@ add_library(reze_mm_i386 SHARED
     src/world/boss_motion.cpp
     src/bots/yapb_backend.cpp
     src/js_host.cpp
+    src/js/state.cpp
     src/js/modules.cpp
     src/js/storage.cpp
     src/js/profiler.cpp
@@ -142,6 +143,7 @@ set_source_files_properties(
 
 set_source_files_properties(
     src/js_host.cpp
+    src/js/state.cpp
     src/js/modules.cpp
     src/js/storage.cpp
     src/js/profiler.cpp

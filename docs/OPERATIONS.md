@@ -201,17 +201,19 @@ docker run --rm --platform linux/amd64 --network none --cap-drop ALL \
 
 ### Published release image
 
-Each GitLab SemVer tag runs `publish-server-image` after the release bundle passes its
-package smoke test. It publishes both the immutable tag and `latest`:
+Each GitLab stable or prerelease SemVer tag runs `publish-server-image` after the
+release bundle passes its package smoke test. It publishes the immutable tag and
+the matching moving channel:
 
 ```text
-registry.gitlab.com/loicck/reze/server:vX.Y.Z
-registry.gitlab.com/loicck/reze/server:latest
+stable: registry.gitlab.com/loicck/reze/server:vX.Y.Z            -> :latest
+beta:   registry.gitlab.com/loicck/reze/server:vX.Y.Z-beta.N     -> :beta
+rc:     registry.gitlab.com/loicck/reze/server:vX.Y.Z-rc.N       -> :rc
 ```
 
-`:latest` moves only after a release-tag build passes the package smoke test and
-publishes successfully. The `vX.Y.Z` tags remain immutable for pinned production
-deployment.
+Channel tags move only after the corresponding release-tag build passes package
+smoke. Prereleases never advance `:latest`; immutable full tags are recommended
+for production and reproducible playtesting.
 
 Start it without cloning the repository:
 
@@ -365,16 +367,18 @@ Fresh installer runs dynamically add and deduplicate
 
 ### SemVer versioning
 
-- Root [`../VERSION`](../VERSION) is the **single source of truth**, strict
-  `MAJOR.MINOR.PATCH` (`X.Y.Z`), no `v` prefix, no pre-release suffix on `main`.
+- Root [`../VERSION`](../VERSION) is the **single source of truth**, accepting
+  `X.Y.Z`, `X.Y.Z-beta.N`, or `X.Y.Z-rc.N`, without a `v` prefix.
 - `native/CMakeLists.txt` reads `VERSION` at configure time, validates
-  `^[0-9]+\.[0-9]+\.[0-9]+$`, and injects `REZE_VERSION` into `reze_mm_i386.so` — exposed via
-  `reze.server.version` and `meta list`.
+  that grammar, and injects `REZE_VERSION` into `reze_mm_i386.so` — exposed via
+  `reze.server.version` and `meta list`. Numeric identifiers with leading zeroes
+  are rejected.
 - Releases are cut intentionally in batches (when explicitly requested) as annotated Git tags:
-  `git tag -a vX.Y.Z -m "Release vX.Y.Z"`, while routine commits accumulate under
+  `git tag -a v3.0.0-beta.1 -m "Release v3.0.0-beta.1"` (or a stable/RC
+  equivalent), while routine commits accumulate under
   [`../CHANGELOG.md`](../CHANGELOG.md) `## [Unreleased]`.
 - Naming policy: refer to the engine as **ReZE** or **ReZE Native** — no legacy major-version
-  branding; versions are tracked strictly via `X.Y.Z`.
+  branding; versions are tracked through the exact `VERSION` value.
 
 ### Server root boundary
 
@@ -453,11 +457,11 @@ Notable modules:
 ## 4. Repository Layout
 
 ```text
-├── VERSION                     # Single source of truth for SemVer X.Y.Z
+├── VERSION                     # Stable or beta/rc SemVer source of truth
 ├── AGENTS.md                   # Project & GitOps rules (SemVer, checks, mandatory push)
 ├── README.md                   # Server-owner-facing overview
 ├── .gitlab-ci.yml              # Disables GitLab shared-runner pipelines (CI runs on GCP Cloud Build)
-├── cloudbuild*.yaml            # GCP Cloud Build pipelines (branch CI, vX.Y.Z release, CI builder images)
+├── cloudbuild*.yaml            # GCP Cloud Build pipelines (branch CI, stable/prerelease, CI images)
 ├── .githooks/                  # Shared pre-commit hook (core.hooksPath = .githooks)
 ├── .gitignore                  # hlds/, build/, sdk/, steamcmd/, *.so, *.amxx, …
 ├── native/
@@ -521,7 +525,7 @@ git add -- <only the task's intended tracked files>
 git commit -m "<type>(<scope>): <imperative summary>"   # feat(native): …, fix(bosses): …, chore(release): …
 git push origin main                                    # routine verified commits
 # Only when explicitly cutting a batched release:
-# git tag -a vX.Y.Z -m "Release vX.Y.Z"
+# git tag -a v3.0.0-beta.1 -m "Release v3.0.0-beta.1"
 # git push origin main --follow-tags                    # origin = git@gitlab.com:LoicCK/reze.git
 
 # 7. On a running server, hot-reload JS/JSON mid-round (no restart)
@@ -530,12 +534,12 @@ git push origin main                                    # routine verified commi
 
 Rules:
 
-- **Batched, user-triggered releases only**: Do **NOT** bump `VERSION` or cut `vX.Y.Z` tags
+- **Batched, user-triggered releases only**: Do **NOT** bump `VERSION` or cut release tags
   on routine commits. Accumulate notable changes under `CHANGELOG.md` `## [Unreleased]` and
   push to `main`. Cut a release (MAJOR `X+1.0.0`, MINOR `X.Y+1.0`, or PATCH `X.Y.Z+1`) only
   when explicitly requested by the maintainer: promote `[Unreleased]` in `CHANGELOG.md`, bump
   `VERSION`, redeploy with `--build-native --clean`, re-run the gate and tests, commit
-  `chore(release): vX.Y.Z`, tag `vX.Y.Z`, and push `--follow-tags` — matching
+  `chore(release): v<version>`, tag the same value, and push `--follow-tags` — matching
   [../AGENTS.md](../AGENTS.md) §2 and [GITOPS.md](GITOPS.md) §2.
 - Conventional Commits on `main`; types `feat fix perf refactor test docs chore build ci`.
 - Never stage `hlds/`, `build/`, `sdk/`, `*.so`, `*.amxx`, or unrelated untracked files.
@@ -545,7 +549,7 @@ Rules:
   setup in [GCP_CI.md](GCP_CI.md)): runs on the Always Free `e2-standard-2` pool with pre-baked
   `ci-lint:bookworm` / `ci-native:bullseye` images, skips duplicate branch builds on tagged
   release pushes and skips native builds on docs/CI-only commits, builds cached production server
-  images (`server:<tag>` and `:latest`), and publishes Generic Packages and Releases back to
+  images (`server:<tag>` plus `:latest`, `:beta`, or `:rc`), and publishes Generic Packages and Releases back to
   GitLab. GitLab shared runners are disabled in `.gitlab-ci.yml` (`when: never`).
 - Runtime reload guidance: after C++ changes (or an explicit release `VERSION` bump), the
   server must be restarted once (`./start.sh`) to load the updated `reze_mm_i386.so`;

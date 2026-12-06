@@ -19,6 +19,7 @@ JSValue Player_getInfoKey(JSContext* ctx, JSValueConst tv, int argc, JSValueCons
 
 JSValue Player_getTeam(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, static_cast<int>(engine::GetPlayerTeam(GetPlayerId(tv)))); }
 JSValue Player_setTeamProp(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const int raw = ToInt32(ctx, val, -1);
     // CsTeam valid range: Unassigned=0 .. Spectator=3
     if (raw >= 0 && raw <= 3) {
@@ -30,18 +31,21 @@ JSValue Player_getJoined(JSContext* ctx, JSValueConst tv) { return JS_NewBool(ct
 
 JSValue Player_getHealth(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerHealth(GetPlayerId(tv))); }
 JSValue Player_setHealth(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     engine::SetPlayerHealth(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 100.0)));
     return JS_UNDEFINED;
 }
 
 JSValue Player_getMaxHealth(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerMaxHealth(GetPlayerId(tv))); }
 JSValue Player_setMaxHealth(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     engine::SetPlayerMaxHealth(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 100.0)));
     return JS_UNDEFINED;
 }
 
 JSValue Player_getArmor(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerArmor(GetPlayerId(tv))); }
 JSValue Player_setArmorProp(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const int amt = ToInt32(ctx, val, 0);
     engine::SetPlayerArmor(GetPlayerId(tv), amt, amt > 0 ? ArmorType::Kevlar : ArmorType::None);
     return JS_UNDEFINED;
@@ -54,24 +58,28 @@ JSValue Player_getArmorType(JSContext* ctx, JSValueConst tv) {
 
 JSValue Player_getFrags(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerFrags(GetPlayerId(tv))); }
 JSValue Player_setFrags(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     engine::SetPlayerFrags(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 0.0)));
     return JS_UNDEFINED;
 }
 
 JSValue Player_getDeaths(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerDeaths(GetPlayerId(tv))); }
 JSValue Player_setDeaths(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     engine::SetPlayerDeaths(GetPlayerId(tv), ToInt32(ctx, val, 0));
     return JS_UNDEFINED;
 }
 
 JSValue Player_getAccount(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerAccount(GetPlayerId(tv))); }
 JSValue Player_setAccount(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     engine::SetPlayerAccount(GetPlayerId(tv), ToInt32(ctx, val, 0));
     return JS_UNDEFINED;
 }
 
 JSValue Player_getOrigin(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetPlayerOrigin(GetPlayerId(tv))); }
 JSValue Player_setOrigin(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     Vec3 v{};
     if (ReadVec3Object(ctx, val, v)) engine::SetPlayerOrigin(GetPlayerId(tv), v);
     return JS_UNDEFINED;
@@ -79,6 +87,7 @@ JSValue Player_setOrigin(JSContext* ctx, JSValueConst tv, JSValueConst val) {
 
 JSValue Player_getVelocity(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetPlayerVelocity(GetPlayerId(tv))); }
 JSValue Player_setVelocity(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     Vec3 v{};
     if (ReadVec3Object(ctx, val, v)) engine::SetPlayerVelocity(GetPlayerId(tv), v);
     return JS_UNDEFINED;
@@ -86,6 +95,7 @@ JSValue Player_setVelocity(JSContext* ctx, JSValueConst tv, JSValueConst val) {
 
 JSValue Player_getViewAngles(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetPlayerViewAngles(GetPlayerId(tv))); }
 JSValue Player_setViewAngles(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     Vec3 v{};
     if (ReadVec3Object(ctx, val, v)) engine::SetPlayerViewAngles(GetPlayerId(tv), v);
     return JS_UNDEFINED;
@@ -95,6 +105,7 @@ JSValue Player_getViewOfs(JSContext* ctx, JSValueConst tv) { return MakeVec3Obje
 
 JSValue Player_getFlags(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerFlags(GetPlayerId(tv))); }
 JSValue Player_setFlags(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     engine::SetPlayerFlags(GetPlayerId(tv), ToInt32(ctx, val, 0));
     return JS_UNDEFINED;
 }
@@ -104,27 +115,32 @@ JSValue Player_getOldButtons(JSContext* ctx, JSValueConst tv) { return JS_NewInt
 
 JSValue Player_getMaxSpeed(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerMaxSpeed(GetPlayerId(tv))); }
 JSValue Player_setMaxSpeed(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     engine::SetPlayerMaxSpeed(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 250.0)));
     return JS_UNDEFINED;
 }
 
 JSValue Player_getGravity(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerGravity(GetPlayerId(tv))); }
 JSValue Player_setGravity(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     engine::SetPlayerGravity(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 1.0)));
     return JS_UNDEFINED;
 }
 JSValue Player_getNextAttack(JSContext* ctx, JSValueConst tv) { return JS_NewFloat64(ctx, engine::GetPlayerNextAttack(GetPlayerId(tv))); }
 JSValue Player_setNextAttack(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     engine::SetPlayerNextAttack(GetPlayerId(tv), static_cast<float>(ToDouble(ctx, val, 0.0)));
     return JS_UNDEFINED;
 }
 JSValue Player_setFixangle(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     engine::SetPlayerFixangle(GetPlayerId(tv), argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0);
     return JS_UNDEFINED;
 }
 
 JSValue Player_getFov(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerFov(GetPlayerId(tv))); }
 JSValue Player_setFov(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     engine::SetPlayerFov(GetPlayerId(tv), ToInt32(ctx, val, 90));
     return JS_UNDEFINED;
 }
@@ -133,6 +149,7 @@ JSValue Player_getActiveWeaponId(JSContext* ctx, JSValueConst tv) { return JS_Ne
 JSValue Player_getActiveWeaponEnt(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetPlayerActiveWeaponEnt(GetPlayerId(tv))); }
 
 JSValue Player_setTeam(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const int rawTeam = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
     // CsTeam valid range: Unassigned=0 .. Spectator=3
     if (rawTeam < 0 || rawTeam > 3) return JS_FALSE;
@@ -143,6 +160,7 @@ JSValue Player_setTeam(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* 
 }
 
 JSValue Player_setArmor(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const int armor = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
     int rawType = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
     // ArmorType valid range: None=0 .. VestHelm=2
@@ -153,10 +171,12 @@ JSValue Player_setArmor(JSContext* ctx, JSValueConst tv, int argc, JSValueConst*
 }
 
 JSValue Player_respawn(JSContext* ctx, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     return JS_NewBool(ctx, engine::RespawnPlayer(GetPlayerId(tv)));
 }
 
 JSValue Player_forceJoinTeam(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const int rawTeam = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
     // CsTeam valid range: Unassigned=0 .. Spectator=3
     if (rawTeam < 0 || rawTeam > 3) return JS_FALSE;
@@ -166,39 +186,46 @@ JSValue Player_forceJoinTeam(JSContext* ctx, JSValueConst tv, int argc, JSValueC
 }
 
 JSValue Player_kill(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const bool silent = argc >= 1 ? ToBool(ctx, argv[0], true) : true;
     return JS_NewBool(ctx, engine::KillPlayer(GetPlayerId(tv), silent));
 }
 
-JSValue Player_resetMaxSpeed(JSContext* /*ctx*/, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
+JSValue Player_resetMaxSpeed(JSContext* ctx, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     engine::ResetPlayerMaxSpeed(GetPlayerId(tv));
     return JS_UNDEFINED;
 }
 
 JSValue Player_setModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const std::string model = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     const bool upd = argc >= 2 ? ToBool(ctx, argv[1], false) : false;
     return JS_NewBool(ctx, engine::SetPlayerModel(GetPlayerId(tv), model.c_str(), upd));
 }
 
 JSValue Player_resetModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const bool upd = argc >= 1 ? ToBool(ctx, argv[0], false) : false;
     return JS_NewBool(ctx, engine::ResetPlayerModel(GetPlayerId(tv), upd));
 }
 
 JSValue Player_setViewModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const std::string vm = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     engine::SetPlayerViewModel(GetPlayerId(tv), vm.c_str());
     return JS_UNDEFINED;
 }
 
 JSValue Player_setWeaponModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const std::string pm = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     engine::SetPlayerWeaponModel(GetPlayerId(tv), pm.c_str());
     return JS_UNDEFINED;
 }
 
 JSValue Player_setRendering(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const int fx = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
     const ColorRgb c = argc >= 2 ? ReadColorRgb(ctx, argv[1]) : ColorRgb{};
     const int mode = argc >= 3 ? ToInt32(ctx, argv[2], 0) : 0;
@@ -208,6 +235,7 @@ JSValue Player_setRendering(JSContext* ctx, JSValueConst tv, int argc, JSValueCo
 }
 
 JSValue Player_setNightVision(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const bool hasNvg = argc >= 1 ? ToBool(ctx, argv[0], false) : false;
     const bool enabled = argc >= 2 ? ToBool(ctx, argv[1], false) : false;
     engine::SetPlayerNightVision(GetPlayerId(tv), hasNvg, enabled);
@@ -215,28 +243,33 @@ JSValue Player_setNightVision(JSContext* ctx, JSValueConst tv, int argc, JSValue
 }
 
 JSValue Player_giveItem(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const std::string cls = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     const auto gt = static_cast<GiveType>(argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0);
     return JS_NewInt32(ctx, engine::GiveItem(GetPlayerId(tv), cls.c_str(), gt));
 }
 
 JSValue Player_removeAllItems(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const bool removeSuit = argc >= 1 ? ToBool(ctx, argv[0], false) : false;
     return JS_NewBool(ctx, engine::RemoveAllItems(GetPlayerId(tv), removeSuit));
 }
 
 JSValue Player_removeItem(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const std::string cls = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     return JS_NewBool(ctx, engine::RemoveItemByName(GetPlayerId(tv), cls.c_str()));
 }
 
 JSValue Player_removeSlot(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const int slot = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
     const bool removeAmmo = argc >= 2 ? ToBool(ctx, argv[1], true) : true;
     return JS_NewBool(ctx, engine::RemoveItemsBySlot(GetPlayerId(tv), slot, removeAmmo));
 }
 
 JSValue Player_dropItem(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const std::string cls = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     return JS_NewInt32(ctx, engine::DropItem(GetPlayerId(tv), cls.c_str()));
 }
@@ -252,6 +285,7 @@ JSValue Player_getBpAmmo(JSContext* ctx, JSValueConst tv, int argc, JSValueConst
 }
 
 JSValue Player_setBpAmmo(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const int wid = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
     const int amt = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
     engine::SetWeaponBpAmmo(GetPlayerId(tv), wid, amt);
@@ -259,6 +293,7 @@ JSValue Player_setBpAmmo(JSContext* ctx, JSValueConst tv, int argc, JSValueConst
 }
 
 JSValue Player_applyKnockback(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     Vec3 vel{};
     if (argc >= 1) ReadVec3Object(ctx, argv[0], vel);
     const int att = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
@@ -269,34 +304,40 @@ JSValue Player_applyKnockback(JSContext* ctx, JSValueConst tv, int argc, JSValue
 }
 
 JSValue Player_unstuck(JSContext* ctx, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     return JS_NewBool(ctx, engine::TryUnstuckPlayer(GetPlayerId(tv)));
 }
 
 JSValue Player_clientCommand(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player command");
     const std::string cmd = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     engine::ClientCommand(GetPlayerId(tv), cmd.c_str());
     return JS_UNDEFINED;
 }
 
 JSValue Player_chat(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player chat");
     const std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     engine::SendChat(GetPlayerId(tv), msg.c_str());
     return JS_UNDEFINED;
 }
 
 JSValue Player_centerText(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
     const std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     engine::SendCenterText(GetPlayerId(tv), msg.c_str());
     return JS_UNDEFINED;
 }
 
 JSValue Player_consolePrint(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
     const std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     engine::SendConsolePrint(GetPlayerId(tv), msg.c_str());
     return JS_UNDEFINED;
 }
 
 JSValue Player_hud(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
     const HudParams p = argc >= 1 ? ReadHudParams(ctx, argv[0]) : HudParams{};
     const std::string text = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
     engine::SendHudMessage(GetPlayerId(tv), p, text.c_str());
@@ -304,6 +345,7 @@ JSValue Player_hud(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv
 }
 
 JSValue Player_dhud(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
     const DhudParams p = argc >= 1 ? ReadDhudParams(ctx, argv[0]) : DhudParams{};
     const std::string text = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
     engine::SendDhudMessage(GetPlayerId(tv), p, text.c_str());
@@ -311,6 +353,7 @@ JSValue Player_dhud(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* arg
 }
 
 JSValue Player_barTime2(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
     const int dur = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
     const float pct = static_cast<float>(argc >= 2 ? ToDouble(ctx, argv[1], 0.0) : 0.0);
     engine::SendBarTime2(GetPlayerId(tv), dur, pct);
@@ -318,6 +361,7 @@ JSValue Player_barTime2(JSContext* ctx, JSValueConst tv, int argc, JSValueConst*
 }
 
 JSValue Player_scenarioIcon(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
     const bool active = argc >= 1 ? ToBool(ctx, argv[0], false) : false;
     const std::string spr = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
     const int alpha = argc >= 3 ? ToInt32(ctx, argv[2], 255) : 255;
@@ -328,6 +372,7 @@ JSValue Player_scenarioIcon(JSContext* ctx, JSValueConst tv, int argc, JSValueCo
 }
 
 JSValue Player_statusIcon(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
     const int status = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
     const std::string spr = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
     const int r = argc >= 3 ? ToInt32(ctx, argv[2], 255) : 255;
@@ -338,6 +383,7 @@ JSValue Player_statusIcon(JSContext* ctx, JSValueConst tv, int argc, JSValueCons
 }
 
 JSValue Player_money(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
     const int amount = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
     const bool flash = argc >= 2 ? ToBool(ctx, argv[1], false) : false;
     engine::SendMoney(GetPlayerId(tv), amount, flash);
@@ -345,18 +391,21 @@ JSValue Player_money(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* ar
 }
 
 JSValue Player_screenFade(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
     const ScreenFadeParams p = argc >= 1 ? ReadScreenFadeParams(ctx, argv[0]) : ScreenFadeParams{};
     engine::SendScreenFade(GetPlayerId(tv), p);
     return JS_UNDEFINED;
 }
 
 JSValue Player_screenShake(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
     const ScreenShakeParams p = argc >= 1 ? ReadScreenShakeParams(ctx, argv[0]) : ScreenShakeParams{};
     engine::SendScreenShake(GetPlayerId(tv), p);
     return JS_UNDEFINED;
 }
 
 JSValue Player_statusText(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
     const int line = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
     const std::string text = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
     engine::SendStatusText(GetPlayerId(tv), line, text.c_str());
@@ -364,6 +413,7 @@ JSValue Player_statusText(JSContext* ctx, JSValueConst tv, int argc, JSValueCons
 }
 
 JSValue Player_showMenu(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
     if (argc < 1 || !JS_IsObject(argv[0])) return JS_NewInt32(ctx, 0);
 
     MenuSpec spec{};
@@ -411,6 +461,7 @@ JSValue Player_closeMenu(JSContext* /*ctx*/, JSValueConst tv, int /*argc*/, JSVa
 }
 
 JSValue Player_showMotd(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
     const std::string title = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     const std::string content = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
     const bool ok = engine::ShowPlayerMotd(GetPlayerId(tv), title.c_str(), content.c_str());

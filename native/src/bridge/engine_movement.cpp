@@ -38,4 +38,20 @@ void SetDoubleJumpPolicy(bool enabled, float boostZ, uint32_t allowedPlayerMask,
     g_DoubleJumpMaxAir = maxAirJumps >= 0 ? maxAirJumps : 1;
 }
 
+bool IsDoubleJumpEnabled() {
+    return g_DoubleJumpEnabled;
+}
+
+float GetDoubleJumpBoostZ() {
+    return g_DoubleJumpBoostZ;
+}
+
+uint32_t GetDoubleJumpAllowedMask() {
+    return g_DoubleJumpAllowedMask;
+}
+
+int GetDoubleJumpMaxAirJumps() {
+    return g_DoubleJumpMaxAir;
+}
+
 } // namespace reze::engine

@@ -1,10 +1,10 @@
-# GCP Cloud Build — Release pipeline for vX.Y.Z tags (Always Free e2-standard-2).
+# GCP Cloud Build — Release pipeline for stable, beta, and rc tags.
 #
 # Publishes:
 #   1. Generic Package Registry artifacts (reze-native-<tag>.tar.gz, .sha256,
 #      reze_mm_i386.so, SHA256SUMS.txt) on GitLab.
-#   2. Production container image (registry.gitlab.com/loicck/reze/server:<tag>
-#      and :latest) using BuildKit inline registry layer caching.
+#   2. Production container image (immutable <tag> plus :latest for stable or
+#      :beta/:rc for prereleases) using BuildKit inline registry layer caching.
 #   3. GitLab Release entry populated from CHANGELOG.md with asset links.
 #
 # Prerequisite: Secret Manager secret `${_GITLAB_TOKEN_SECRET}` holding a GitLab
@@ -98,17 +98,27 @@ steps:
         mkdir -p build/docker
         cp "build/release/reze-native-$${TAG_NAME}.tar.gz" build/docker/reze-native.tar.gz
         printf '%s' "$$GITLAB_TOKEN" | docker login -u "$$GITLAB_REGISTRY_USER" --password-stdin registry.gitlab.com
+        if docker manifest inspect "$${REGISTRY_IMAGE}/server:$${TAG_NAME}" >/dev/null 2>&1; then
+          echo "ERROR: immutable release image tag already exists: $${TAG_NAME}" >&2
+          exit 1
+        fi
+        if [[ "$$TAG_NAME" == *-* ]]; then
+          CHANNEL_TAG="$${TAG_NAME#*-}"
+          CHANNEL_TAG="$${CHANNEL_TAG%%.*}"
+        else
+          CHANNEL_TAG=latest
+        fi
         docker build \
           --platform linux/amd64 \
           --build-arg "REZE_TAG=$${TAG_NAME}" \
           --build-arg BUILDKIT_INLINE_CACHE=1 \
-          --cache-from "$${REGISTRY_IMAGE}/server:latest" \
+          --cache-from "$${REGISTRY_IMAGE}/server:$${CHANNEL_TAG}" \
           -f scripts/docker/production.Dockerfile \
           -t "$${REGISTRY_IMAGE}/server:$${TAG_NAME}" \
-          -t "$${REGISTRY_IMAGE}/server:latest" \
+          -t "$${REGISTRY_IMAGE}/server:$${CHANNEL_TAG}" \
           .
         docker push "$${REGISTRY_IMAGE}/server:$${TAG_NAME}"
-        docker push "$${REGISTRY_IMAGE}/server:latest"
+        docker push "$${REGISTRY_IMAGE}/server:$${CHANNEL_TAG}"
 
   # Wave 4: create/update the GitLab Release once packages and image are live.
   - id: 'release-gitlab'

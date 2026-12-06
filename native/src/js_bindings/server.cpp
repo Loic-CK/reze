@@ -61,17 +61,23 @@ JSValue Server_vmStats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValu
 JSValue Server_print(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     if (msg.empty() || msg.back() != '\n') msg.push_back('\n');
-    engine::ServerPrint(msg.c_str());
+    js_host::EmitJsOutput(ctx, js_host::JsOutputKind::ServerPrint, msg);
     return JS_UNDEFINED;
 }
 
 JSValue Server_command(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) {
+        return RejectReloadCandidateMutation(ctx, "server.command");
+    }
     const std::string cmd = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     engine::ServerCommand(cmd.c_str());
     return JS_UNDEFINED;
 }
 
 JSValue Server_changeMap(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) {
+        return RejectReloadCandidateMutation(ctx, "server.changeMap");
+    }
     if (argc >= 1) {
         const std::string map = ToStdString(ctx, argv[0]);
         std::string landmark;
@@ -88,14 +94,14 @@ JSValue Server_changeMap(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueC
 JSValue Server_log(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     if (msg.empty() || msg.back() != '\n') msg.push_back('\n');
-    engine::LogInfo(msg.c_str());
+    js_host::EmitJsOutput(ctx, js_host::JsOutputKind::LogInfo, msg);
     return JS_UNDEFINED;
 }
 
 JSValue Server_error(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     std::string msg = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     if (msg.empty() || msg.back() != '\n') msg.push_back('\n');
-    engine::LogError(msg.c_str());
+    js_host::EmitJsOutput(ctx, js_host::JsOutputKind::LogError, msg);
     return JS_UNDEFINED;
 }
 
@@ -112,6 +118,7 @@ JSValue Server_getCvarString(JSContext* ctx, JSValueConst /*tv*/, int argc, JSVa
 JSValue Server_setCvarFloat(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     if (argc >= 2) {
         const std::string name = ToStdString(ctx, argv[0]);
+        RecordCvarMutation(name);
         engine::SetCvarFloat(name.c_str(), static_cast<float>(ToDouble(ctx, argv[1], 0.0)));
     }
     return JS_UNDEFINED;
@@ -121,12 +128,16 @@ JSValue Server_setCvarString(JSContext* ctx, JSValueConst /*tv*/, int argc, JSVa
     if (argc >= 2) {
         const std::string name = ToStdString(ctx, argv[0]);
         const std::string val = ToStdString(ctx, argv[1]);
+        RecordCvarMutation(name);
         engine::SetCvarString(name.c_str(), val.c_str());
     }
     return JS_UNDEFINED;
 }
 
 JSValue Server_endRound(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) {
+        return RejectReloadCandidateMutation(ctx, "server.endRound");
+    }
     const int rawStatus = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
     // WinStatus valid range: None=0 .. Draw=3
     if (rawStatus < 0 || rawStatus > 3) return JS_FALSE;
@@ -181,6 +192,7 @@ JSValue WriteFileImpl(JSContext* ctx, int argc, JSValueConst* argv, bool keepBac
     std::error_code ec;
     if (std::filesystem::is_symlink(full, ec)) return JS_FALSE;
     if (std::filesystem::is_directory(full, ec)) return JS_FALSE;
+    RecordFileMutation(full);
     std::filesystem::create_directories(full.parent_path(), ec);
 
     const std::string content = ToStdString(ctx, argv[1]);
@@ -219,9 +231,11 @@ JSValue WriteFileImpl(JSContext* ctx, int argc, JSValueConst* argv, bool keepBac
         std::error_code bec;
         if (std::filesystem::is_regular_file(full, bec) &&
             std::filesystem::file_size(full, bec) > 0) {
-            std::filesystem::copy_file(full, full.string() + ".bak",
+            const std::filesystem::path backupPath = full.string() + ".bak";
+            RecordFileMutation(backupPath);
+            std::filesystem::copy_file(full, backupPath,
                                        std::filesystem::copy_options::overwrite_existing, bec);
-            ::chmod((full.string() + ".bak").c_str(), 0600);
+            ::chmod(backupPath.c_str(), 0600);
         }
     }
 
@@ -507,6 +521,7 @@ JSValue Server_deleteFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValue
     if (!ResolveSafeWritePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
     std::error_code ec;
     if (!std::filesystem::exists(full, ec) || std::filesystem::is_directory(full, ec)) return JS_FALSE;
+    RecordFileMutation(full);
     const bool removed = std::filesystem::remove(full, ec);
     return JS_NewBool(ctx, removed);
 }

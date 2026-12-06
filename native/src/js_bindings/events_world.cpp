@@ -125,6 +125,7 @@ JSValue Entities_create(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCo
     const std::string cls = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     const int ent = engine::CreateEntity(cls.c_str());
     if (ent <= 0) return JS_NULL;
+    OwnEntity(ctx, ent);
     return WrapEntity(ctx, ent);
 }
 
@@ -136,6 +137,7 @@ JSValue Entities_createTriggerBox(JSContext* ctx, JSValueConst /*tv*/, int argc,
     const std::string tname = argc >= 3 ? ToStdString(ctx, argv[2], "reze_trigger") : "reze_trigger";
     const int ent = engine::CreateTriggerBox(mins, maxs, tname.c_str());
     if (ent <= 0) return JS_NULL;
+    OwnEntity(ctx, ent);
     return WrapEntity(ctx, ent);
 }
 
@@ -148,16 +150,19 @@ JSValue Entities_createSolidBox(JSContext* ctx, JSValueConst /*tv*/, int argc, J
     const std::string tname = argc >= 4 ? ToStdString(ctx, argv[3], "reze_solid_box") : "reze_solid_box";
     const int ent = engine::CreateSolidBox(mins, maxs, model.c_str(), tname.c_str());
     if (ent <= 0) return JS_NULL;
+    OwnEntity(ctx, ent);
     return WrapEntity(ctx, ent);
 }
 
 JSValue Entities_useEntity(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "entity use");
     const int ent = argc >= 1 ? ToInt32(ctx, argv[0], -1) : -1;
     const int activator = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
     return JS_NewBool(ctx, engine::UseEntity(ent, activator));
 }
 
 JSValue Entities_fireTargets(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "entity target firing");
     const std::string tname = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
     const int activator = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
     return JS_NewInt32(ctx, engine::FireTargets(tname.c_str(), activator));
@@ -213,11 +218,17 @@ JSValue Entities_createBoss(JSContext* ctx, JSValueConst /*tv*/, int argc, JSVal
     const int ent = engine::CreateBossEntity(origin, model.c_str(), mins, maxs,
                                              sequence, framerate, scale, color, renderFx, renderAmt);
     if (ent <= 0) return JS_NULL;
+    OwnEntity(ctx, ent);
     return WrapEntity(ctx, ent);
 }
 
 JSValue Entities_destroyBoss(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
-    engine::DestroyBossEntity(argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0);
+    const int entityId = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    if (IsReloadCandidateForeignEntity(ctx, entityId)) {
+        return RejectReloadCandidateMutation(ctx, "boss destruction");
+    }
+    engine::DestroyBossEntity(entityId);
+    ReleaseOwnedEntity(ctx, entityId);
     return JS_UNDEFINED;
 }
 

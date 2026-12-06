@@ -9,7 +9,7 @@ set -euo pipefail
 #   3. Initial build & push of pre-baked CI images (ci-lint:bookworm, ci-native:bullseye)
 #   4. Three 2nd-gen GitLab Cloud Build triggers:
 #        - reze-ci-main     (^main$ -> cloudbuild.yaml)
-#        - reze-release-tag (^v[0-9]+\.[0-9]+\.[0-9]+$ -> cloudbuild.release.yaml)
+#        - reze-release-tag (^vX.Y.Z(-beta.N|-rc.N)?$ -> cloudbuild.release.yaml)
 #        - reze-ci-images   (^main$ on ci-builder/fetch-sdk changes -> cloudbuild.ci-builder.yaml)
 #
 # Prerequisite: Connect your GitLab.com repository once in Cloud Build (2nd gen):
@@ -210,9 +210,9 @@ if [[ "$SKIP_TRIGGERS" -eq 0 ]]; then
         --project="$PROJECT_ID" \
         --region="$REGION" \
         --name="reze-release-tag" \
-        --description="ReZE vX.Y.Z release (Generic Packages, server image, GitLab Release)" \
+        --description="ReZE stable/beta/rc release (Generic Packages, server image, GitLab Release)" \
         --repository="$REPO_RESOURCE" \
-        --tag-pattern="^v[0-9]+\.[0-9]+\.[0-9]+$" \
+        --tag-pattern="^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(beta|rc)\.(0|[1-9][0-9]*))?$" \
         --build-config="cloudbuild.release.yaml" \
         --substitutions="_GITLAB_TOKEN_SECRET=${SECRET_NAME}" \
         ${TRIGGER_SA_ARGS[@]+"${TRIGGER_SA_ARGS[@]}"}

@@ -1,6 +1,7 @@
 #include "js/host_internal.h"
 
 #include <algorithm>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -55,12 +56,17 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
     // the current frame's JS accumulator (anti-double-counting).
     const bool isOutermost = (JsDispatchDepth() == 1);
     const double t0 = NowMonotonicSec();
-    WatchdogGuard eventWd(kEventDispatchWatchdogSec);
+    const bool isMapStart = std::strcmp(eventName, "map_start") == 0;
+    const double eventWatchdogSec =
+        isMapStart ? kReloadWatchdogSec : kEventDispatchWatchdogSec;
+    WatchdogGuard eventWd(eventWatchdogSec);
     for (size_t i = 0; i < listenerCount; ++i) {
         JSValue fn = fns[i];
         if (!ActiveContextState() || ActiveContextState()->ctx != ctx) break;
         if (eventWd.Tripped()) break; // aggregate per-event budget exhausted
-        WatchdogGuard wd(kCallbackWatchdogSec);
+        const double callbackWatchdogSec =
+            isMapStart ? kReloadWatchdogSec : kCallbackWatchdogSec;
+        WatchdogGuard wd(callbackWatchdogSec);
         if (wd.Tripped() || eventWd.Tripped()) break; // outer watchdog already tripped
         JSValue ret = JS_Call(ctx, fn, JS_UNDEFINED, argc, argv);
         if (JS_IsException(ret)) {

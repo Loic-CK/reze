@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Decide whether a branch CI build (cloudbuild.yaml) can skip redundant work:
-#   1. If COMMIT_SHA already has a vX.Y.Z release tag pointing to it, writes
+#   1. If COMMIT_SHA already has a stable, beta, or rc release tag, writes
 #      .ci-skip-all because cloudbuild.release.yaml runs the full pipeline for
 #      that exact commit (eliminates duplicate branch+tag builds on
 #      `git push origin main --follow-tags`).
@@ -23,7 +23,7 @@ CHECK_GITLAB_API="${REZE_CI_CHECK_GITLAB_TAGS:-1}"
 
 # 1. Check local git tags pointing at HEAD first.
 if [[ -n "$COMMIT_SHA" ]]; then
-    LOCAL_TAG="$(git tag --points-at "$COMMIT_SHA" 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)"
+    LOCAL_TAG="$(git tag --points-at "$COMMIT_SHA" 2>/dev/null | grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(beta|rc)\.(0|[1-9][0-9]*))?$' | head -1 || true)"
     if [[ -n "$LOCAL_TAG" ]]; then
         echo "[ci-skip] Commit $COMMIT_SHA is tagged $LOCAL_TAG (handled by cloudbuild.release.yaml); skipping duplicate branch build."
         touch .ci-skip-all
@@ -47,7 +47,7 @@ except Exception:
     sys.exit(0)
 for item in refs if isinstance(refs, list) else []:
     name = str(item.get("name", ""))
-    if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", name):
+    if re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(beta|rc)\.(0|[1-9][0-9]*))?", name):
         print(name)
         break
 PY

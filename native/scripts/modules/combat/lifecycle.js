@@ -83,7 +83,7 @@ export function initCombat() {
     }
   });
 
-  reze.on("before_reload", snapshotGrenadeBindings);
+  reze.on("prepare_reload", snapshotGrenadeBindings);
   reze.on("after_reload", restoreGrenadeBindings);
 
   core.on("player_spawn_post", handlePlayerSpawnPost);

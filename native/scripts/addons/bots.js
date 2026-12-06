@@ -524,7 +524,7 @@ export function initBots() {
     assignStageGoals();
     updateMovementMetrics();
   });
-  reze.on?.("before_reload", () => {
+  reze.on?.("prepare_reload", () => {
     reze.state?.set?.(
       QUOTA_OVERRIDE_STATE,
       quotaOverride

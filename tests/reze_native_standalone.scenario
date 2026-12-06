@@ -38,6 +38,16 @@ CMD reze_enable_selftests 1
 CMD reze_js_reload
 SLEEP 2
 
+# Reject a candidate after full initialization and verify rollback of the old
+# context, hot state, storage, cvars, and candidate-owned entities.
+CMD reze_reload_rollback_probe arm
+CMD reze_js_reload
+SLEEP 1
+CMD reze_reload_rollback_probe check
+CMD reze_reload_rollback_probe clear
+CMD reze_js_reload
+SLEEP 2
+
 # Run Phase A + Full Standalone Parity self-test suites
 CMD reze_native_selftest
 WAIT_FOR \[REZE_NATIVE_TEST\] PASS:.*async_timer 12
@@ -66,6 +76,9 @@ EXPECT map[[:space:]]*:[[:space:]]*de_dust2
 EXPECT players :[[:space:]]+4 active
 EXPECT #[[:space:]]*[0-9]+ ".*" [0-9]+ BOT
 EXPECT \[ReZE YaPB\] backend=yapb available=true .*bots=[1-9][0-9]* quota=[1-9][0-9]*/
+EXPECT \[ReZE Native\] QuickJS-ng reload FAILED .*candidate rejected after initialization
+EXPECT_NATIVE_PASS reload_rollback_context
+ALLOW_JS_ERROR Reload aborted .*candidate rejected after initialization
 
 # Full standalone parity self-test assertions (60 EXPECT_NATIVE_PASS lines below;
 # native_selftest emits 9, standalone_selftest emits 87 -> 96 total PASS lines)

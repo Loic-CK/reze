@@ -44,7 +44,7 @@ export function registerEconomyListeners({
     records.delete(ev.playerId);
   });
 
-  reze.on("before_reload", () => {
+  reze.on("prepare_reload", () => {
     saveAllPlayers();
   });
 

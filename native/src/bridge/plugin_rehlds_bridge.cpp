@@ -121,6 +121,11 @@ void SetSemiclipTeam(int playerId, int logicalTeam) {
     }
 }
 
+int GetSemiclipTeam(int playerId) {
+    if (playerId < 1 || playerId > kMaxPlayers) return 0;
+    return g_SemiclipTeam[playerId];
+}
+
 void SetPlayerHideMode(int playerId, HideMode mode, float radius) {
     if (playerId < 1 || playerId > kMaxPlayers) return;
     g_HideMode[playerId] = mode;

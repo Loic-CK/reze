@@ -10,6 +10,13 @@ REF_NAME="${1:-${TAG_NAME:-${SHORT_SHA:-}}}"
 if [[ -z "$REF_NAME" ]]; then
     REF_NAME="$(git rev-parse --short HEAD)"
 fi
+if [[ "$REF_NAME" == v* ]]; then
+    VERSION_VALUE="$(tr -d '[:space:]' < VERSION)"
+    if [[ "$REF_NAME" != "v${VERSION_VALUE}" ]]; then
+        echo "[ci-build] ERROR: release tag ${REF_NAME} does not match VERSION ${VERSION_VALUE}" >&2
+        exit 1
+    fi
+fi
 
 PREBAKED_SDK="${REZE_PREBAKED_SDK_DIR:-/opt/reze-sdk}"
 FETCH_SHA="$(sha256sum scripts/fetch-sdk.sh | awk '{print $1}')"

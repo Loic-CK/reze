@@ -17,6 +17,10 @@ bool g_storageLoaded = false;
 bool g_storageDirty = false;
 double g_lastStorageFlushSec = -1.0;
 std::unordered_map<std::string, std::unordered_map<std::string, std::string>> g_storageData;
+bool g_reloadTransactionActive = false;
+bool g_storageDirtySnapshot = false;
+double g_lastStorageFlushSnapshot = -1.0;
+std::unordered_map<std::string, std::unordered_map<std::string, std::string>> g_storageSnapshot;
 
 std::filesystem::path GetStorageFilePath() {
     namespace fs = std::filesystem;
@@ -272,10 +276,32 @@ void Flush(bool force) {
 }
 
 void ClearForShutdown() {
+    g_storageSnapshot.clear();
+    g_reloadTransactionActive = false;
     g_storageData.clear();
     g_storageLoaded = false;
     g_storageDirty = false;
     g_lastStorageFlushSec = -1.0;
+}
+
+void BeginReloadTransaction() {
+    g_reloadTransactionActive = true;
+    g_storageSnapshot = g_storageData;
+    g_storageDirtySnapshot = g_storageDirty;
+    g_lastStorageFlushSnapshot = g_lastStorageFlushSec;
+}
+
+void CommitReloadTransaction() {
+    g_reloadTransactionActive = false;
+    g_storageSnapshot.clear();
+}
+
+void RollbackReloadTransaction() {
+    if (!g_reloadTransactionActive) return;
+    g_storageData = std::move(g_storageSnapshot);
+    g_storageDirty = g_storageDirtySnapshot;
+    g_lastStorageFlushSec = g_lastStorageFlushSnapshot;
+    g_reloadTransactionActive = false;
 }
 
 std::string BridgeLoadJson(const std::string& ns, const std::string& key, bool& outFound) {

@@ -613,6 +613,21 @@ if (runtimeMode.standalone) {
   }
 }
 
+if (selftestsEnabled && reze.state.get("reze.test.reloadRollbackProbe") === true) {
+  reze.entities.createTriggerBox(
+    { x: -16, y: -16, z: -4096 },
+    { x: 16, y: 16, z: -4080 },
+    "reze_reload_rollback_probe"
+  );
+  reze.server.setCvarFloat("sv_maxspeed", 123);
+  reze.physics.setFastBhop(!reze.physics.isFastBhop(), 123);
+  reze.physics.setNoJumpSlowdown(!reze.physics.isNoJumpSlowdown());
+  reze.semiclip.setMode(reze.semiclip.getMode() === "off" ? "all" : "off");
+  reze.storage.save("reze_test", "reload_rollback", "candidate");
+  reze.server.writeFile("addons/reze/data/reload_rollback_probe.txt", "candidate");
+  throw new Error("[ReZE reload rollback probe] candidate rejected after initialization");
+}
+
 logStartupSummary(
   bootInfo.reloadCount > 0
     ? `Hot-Reload #${bootInfo.reloadCount}`

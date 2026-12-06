@@ -19,7 +19,7 @@ Validates ReZE repository hygiene and GitOps invariants:
      every relative import/export specifier in native/scripts/**/*.js must resolve to a
      real file and every named/default import must match an actual export of the target
   5. Python syntax check in scripts/*.py + tests/*.py (ast.parse, no __pycache__ side effects)
-  6. SemVer X.Y.Z validation on VERSION file
+  6. Stable or beta/rc SemVer validation on VERSION file
   7. Clean build: scripts/build-native.sh (ReZE Native C++20 / QuickJS-ng, when SDK is present)
 
 Options:
@@ -306,17 +306,17 @@ PY
 fi
 
 # ------------------------------------------------------------------------------
-# 6. SemVer X.Y.Z validation on VERSION file
+# 6. Stable or beta/rc SemVer validation on VERSION file
 # ------------------------------------------------------------------------------
 VERSION_FILE="$ROOT_DIR/VERSION"
 if [[ ! -f "$VERSION_FILE" ]]; then
-    fail "Missing VERSION file at repo root (expected SemVer X.Y.Z)"
+    fail "Missing VERSION file at repo root (expected SemVer X.Y.Z[-beta.N|-rc.N])"
 else
     VERSION_VAL="$(tr -d ' \t\r\n' < "$VERSION_FILE")"
-    if [[ "$VERSION_VAL" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$(wc -l < "$VERSION_FILE" | tr -d ' ')" -le 1 ]]; then
+    if [[ "$VERSION_VAL" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(beta|rc)\.(0|[1-9][0-9]*))?$ ]] && [[ "$(wc -l < "$VERSION_FILE" | tr -d ' ')" -le 1 ]]; then
         pass "SemVer check (VERSION=$VERSION_VAL)"
     else
-        fail "VERSION must contain a single X.Y.Z SemVer line (got '$VERSION_VAL')"
+        fail "VERSION must contain one X.Y.Z, X.Y.Z-beta.N, or X.Y.Z-rc.N SemVer line (got '$VERSION_VAL')"
     fi
 fi
 

@@ -398,7 +398,7 @@ async function directorEventFixture() {
 {
   const f = await fixture({ targetTotal: 15 });
   f.commands.get("reze_bot_quota")(["4"]);
-  f.emit("reze:before_reload");
+  f.emit("reze:prepare_reload");
   assert.equal(f.state.get("bots.yapb.quota_override"), 4, "manual quota is saved before reload");
   f.source.namespace.initBots();
   assert.equal(f.quota, 4, "manual quota is restored after reload");

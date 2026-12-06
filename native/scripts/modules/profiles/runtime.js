@@ -195,7 +195,7 @@ export function registerProfileRuntime({
     flushAllProfiles(0);
   });
 
-  reze.on("before_reload", () => {
+  reze.on("prepare_reload", () => {
     flushAllProfiles(0);
   });
 

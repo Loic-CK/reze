@@ -280,5 +280,5 @@ export function initShop() {
   reze.on("player_disconnect", runtime.onPlayerDisconnect);
 
   reze.on("client_command", runtime.onClientCommand);
-  reze.on("before_reload", saveHotReloadState);
+  reze.on("prepare_reload", saveHotReloadState);
 }

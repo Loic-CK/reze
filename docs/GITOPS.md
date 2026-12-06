@@ -10,7 +10,7 @@ ReZE enforces a strict boundary between **Git-tracked source code** and the **un
 
 | Tracked in Git (Declarative Desired State) | Ignored in Git (Ephemeral / Runtime State) |
 | --- | --- |
-| `VERSION` — Single source of truth for SemVer `X.Y.Z` | `hlds/` — Live HLDS/ReHLDS/AMXX binaries, maps, logs, vaults |
+| `VERSION` — Single source of truth for stable or prerelease SemVer | `hlds/` — Live HLDS/ReHLDS/AMXX binaries, maps, logs, vaults |
 | `AGENTS.md` — Mandatory project rules (GitOps, SemVer `X.Y.Z`, push policy) | `steamcmd/` — SteamCMD installation |
 | `cloudbuild*.yaml`, `.gitlab-ci.yml` — GCP Cloud Build CI/CD (`cloudbuild.yaml`, `cloudbuild.release.yaml`, `cloudbuild.ci-builder.yaml`); GitLab shared runners disabled | `sdk/` — External SDK headers incl. `sdk/quickjs-ng/` (fetched by `scripts/fetch-sdk.sh`) |
 | `native/CMakeLists.txt`, `native/src/` — Native C++20 engine (`plugin.cpp`, `reapi_bridge.cpp`, `js_host.cpp`, `js_bindings.cpp`, `bsp_parser.cpp`, `boss_motor.cpp`, `laser_engine.cpp`, `engine_api.h`) | `build/` — Compiled artifacts (`build/native/reze_mm_i386.so`) |
@@ -26,11 +26,16 @@ ReZE enforces a strict boundary between **Git-tracked source code** and the **un
 
 ---
 
-## 2. SemVer Versioning (`X.Y.Z`), Branching & Push Workflow
+## 2. SemVer Versioning, Branching & Push Workflow
 
-### SemVer `X.Y.Z`
-- Root `VERSION` holds the release version in strict `MAJOR.MINOR.PATCH` format, starting from baseline `0.0.1`.
-- `native/CMakeLists.txt` reads `VERSION`, validates `^[0-9]+\.[0-9]+\.[0-9]+$`, and defines `REZE_VERSION` for `reze::kNativeVersion` (`reze.server.version` and `meta list`).
+### Stable and prerelease SemVer
+
+- Root `VERSION` holds strict `X.Y.Z`, `X.Y.Z-beta.N`, or `X.Y.Z-rc.N`;
+  numeric identifiers cannot contain leading zeroes.
+- `native/CMakeLists.txt` validates this grammar and defines `REZE_VERSION` for
+  `reze::kNativeVersion` (`reze.server.version` and `meta list`).
+- Stable tags update `server:latest`. Beta and RC tags update only `server:beta`
+  or `server:rc`; they never advance `:latest`.
 - **Batched, explicit releases**: Routine runtime, config, script, docs, and CI commits push to `main` without bumping `VERSION` or cutting a release tag; notable changes accumulate under `## [Unreleased]` in `CHANGELOG.md`. Releases (`CHANGELOG.md` promotion, `VERSION` bump, `reze_mm_i386.so` rebuild, and annotated tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`) are cut intentionally in batches (weekly, milestone, or urgent hotfix) when explicitly requested by the maintainer.
 
 ### Branch Strategy & Remote Push
@@ -56,7 +61,12 @@ Enable the repository's shared pre-commit hook (already configured):
 git config core.hooksPath .githooks
 ```
 
-`.githooks/pre-commit` runs `scripts/gitops-check.sh --staged --skip-build` (blocks binaries/forbidden paths, validates `VERSION` SemVer `X.Y.Z`, `configs/**/*.json`, shell syntax via `bash -n` + shellcheck, ES-module JS syntax under `native/scripts/`, and Python `ast.parse`), and runs `scripts/build-native.sh` when `native/CMakeLists.txt`, `native/src/**/*.{cpp,cc,c,h,hpp}`, or `VERSION` are staged.
+`.githooks/pre-commit` runs `scripts/gitops-check.sh --staged --skip-build`
+(blocks binaries/forbidden paths, validates stable/beta/RC `VERSION`,
+`configs/**/*.json`, shell syntax via `bash -n` + shellcheck, ES-module JS
+syntax under `native/scripts/`, and Python `ast.parse`), and runs
+`scripts/build-native.sh` when `native/CMakeLists.txt`,
+`native/src/**/*.{cpp,cc,c,h,hpp}`, or `VERSION` are staged.
 
 ---
 
@@ -125,8 +135,19 @@ Verify zero `[REZE_NATIVE_TEST] FAIL` markers and zero uncaught `[ReZE-JS ERROR]
 
 ### Step 5: GCP Cloud Build CI & GitLab Releases (`cloudbuild*.yaml`)
 CI runs on **Google Cloud Build** (Always Free `e2-standard-2` pool, 2,500 build-minutes/month; GitLab shared runners are disabled in `.gitlab-ci.yml` via `workflow: rules: - when: never`). See [GCP_CI.md](GCP_CI.md) for setup:
-1. **Branch / MR CI (`cloudbuild.yaml`)**: uses pre-baked `ci-lint:bookworm` and `ci-native:bullseye` images (with pre-fetched `/opt/reze-sdk`) to run `gitops-check.sh --skip-build` + `unittest` in parallel with `scripts/ci/build-and-package.sh` + `scripts/ci/package-smoke.sh`. Automatically skips duplicate branch runs when `HEAD` already carries a `vX.Y.Z` tag and skips native builds on docs/CI-only commits.
-2. **Release CI (`cloudbuild.release.yaml`, on `vX.Y.Z` tags)**: runs hygiene, i386 glibc-2.31 build, asset download (`reze-assets-1.0.0.tar.gz`), and tarball smoke test; uploads release artifacts to GitLab's Generic Package Registry; builds and pushes `registry.gitlab.com/loicck/reze/server:<tag>` and `:latest` using BuildKit inline layer caching; and creates/updates the GitLab Release under **Deploy → Releases**.
+1. **Branch / MR CI (`cloudbuild.yaml`)**: uses pre-baked `ci-lint:bookworm`
+   and `ci-native:bullseye` images (with pre-fetched `/opt/reze-sdk`) to run
+   `gitops-check.sh --skip-build` + `unittest` in parallel with
+   `scripts/ci/build-and-package.sh` + `scripts/ci/package-smoke.sh`.
+   Automatically skips duplicate branch runs when `HEAD` already carries a
+   stable, beta, or RC release tag and skips native builds on docs/CI-only
+   commits.
+2. **Release CI (`cloudbuild.release.yaml`, on stable/beta/rc tags)**: runs
+   hygiene, i386 glibc-2.31 build, asset download
+   (`reze-assets-1.0.0.tar.gz`), and tarball smoke test; uploads release
+   artifacts to GitLab's Generic Package Registry; builds and pushes the
+   immutable `server:<tag>` plus the matching channel (`:latest`, `:beta`, or
+   `:rc`); and creates/updates the GitLab Release under **Deploy → Releases**.
 3. **CI builder image refresh (`cloudbuild.ci-builder.yaml`)**: rebuilds `ci-lint:bookworm` and `ci-native:bullseye` only when `scripts/docker/ci-builder.Dockerfile` or `scripts/fetch-sdk.sh` changes.
 
 ---

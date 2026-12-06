@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import platform
 import re
@@ -226,7 +225,7 @@ def parse_sha256sums(text: str) -> dict[str, str]:
 
 
 def cmd_install_prebuilt_reze(args: argparse.Namespace, api: ModuleType) -> int:
-    """Install the verified prebuilt native library for ``VERSION``, with release fallback."""
+    """Install the verified prebuilt native library for the exact checkout VERSION."""
     repo_root = os.path.abspath(args.repo_root)
     cache_dir = os.path.abspath(args.cache_dir)
     os.makedirs(cache_dir, exist_ok=True)
@@ -242,28 +241,10 @@ def cmd_install_prebuilt_reze(args: argparse.Namespace, api: ModuleType) -> int:
     if not api.download_file(
         f"{pkg_base}/{tag}/SHA256SUMS.txt", sums_path, retries=2, timeout=20
     ):
-        rel_api = (
-            f"https://gitlab.com/api/v4/projects/{api.DEFAULT_GITLAB_PROJECT_ID}"
-            "/releases?per_page=1"
+        raise RuntimeError(
+            f"Prebuilt ReZE Native artifacts missing for exact checkout tag {tag}; "
+            "build from source or select that immutable release tag"
         )
-        req = urllib.request.Request(
-            rel_api, headers={"User-Agent": api.USER_AGENT}
-        )
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            releases = json.loads(resp.read().decode("utf-8"))
-        if not releases:
-            raise RuntimeError(
-                "No published GitLab releases found for prebuilt ReZE Native binary"
-            )
-        tag = releases[0]["tag_name"]
-        sums_path = os.path.join(cache_dir, f"SHA256SUMS-{tag}.txt")
-        if not api.download_file(
-            f"{pkg_base}/{tag}/SHA256SUMS.txt",
-            sums_path,
-            retries=2,
-            timeout=20,
-        ):
-            raise RuntimeError(f"SHA256SUMS.txt missing for release {tag}")
 
     with open(sums_path, "r", encoding="utf-8") as fh:
         sums = api.parse_sha256sums(fh.read())

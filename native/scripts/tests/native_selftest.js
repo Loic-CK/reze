@@ -281,4 +281,81 @@ function runSelfTestSuite() {
 
 export function registerNativeSelfTest() {
   reze.registerCommand("reze_native_selftest", runSelfTestSuite);
+  reze.registerCommand("reze_reload_rollback_probe", (args = []) => {
+    const action = String(args[0] || "").toLowerCase();
+    if (action === "arm") {
+      reze.state.set("reze.test.reloadRollbackProbe", true);
+      reze.state.set("reze.test.reloadRollbackBoots", reze.state.get("reze.bootCount") || 1);
+      reze.state.set("reze.test.reloadRollbackReloads", reze.state.get("reze.reloadCount") || 0);
+      reze.state.set("reze.test.reloadRollbackMaxspeed", reze.server.getCvarFloat("sv_maxspeed"));
+      reze.state.set("reze.test.reloadRollbackFastBhop", reze.physics.isFastBhop());
+      reze.state.set(
+        "reze.test.reloadRollbackNoJumpSlowdown",
+        reze.physics.isNoJumpSlowdown()
+      );
+      reze.state.set("reze.test.reloadRollbackSemiclip", reze.semiclip.getMode());
+      reze.storage.save("reze_test", "reload_rollback", "baseline");
+      reze.server.writeFile("addons/reze/data/reload_rollback_probe.txt", "baseline");
+      reze.server.print("[REZE_NATIVE_TEST] reload rollback probe armed");
+      return;
+    }
+    if (action === "clear") {
+      for (const key of [
+        "reze.test.reloadRollbackProbe",
+        "reze.test.reloadRollbackBoots",
+        "reze.test.reloadRollbackReloads",
+        "reze.test.reloadRollbackMaxspeed",
+        "reze.test.reloadRollbackFastBhop",
+        "reze.test.reloadRollbackNoJumpSlowdown",
+        "reze.test.reloadRollbackSemiclip",
+      ]) {
+        reze.state.del(key);
+      }
+      reze.storage.remove("reze_test", "reload_rollback");
+      reze.server.deleteFile("addons/reze/data/reload_rollback_probe.txt");
+      reze.server.print("[REZE_NATIVE_TEST] reload rollback probe cleared");
+      return;
+    }
+
+    const probeEntities = reze.entities
+      .findByClass("info_target")
+      .filter((entity) => entity && entity.valid && entity.targetname === "reze_reload_rollback_probe")
+      .length;
+    const bootsRestored =
+      (reze.state.get("reze.bootCount") || 1) ===
+      (reze.state.get("reze.test.reloadRollbackBoots") || 1);
+    const reloadsRestored =
+      (reze.state.get("reze.reloadCount") || 0) ===
+      (reze.state.get("reze.test.reloadRollbackReloads") || 0);
+    const maxspeedRestored =
+      reze.server.getCvarFloat("sv_maxspeed") ===
+      reze.state.get("reze.test.reloadRollbackMaxspeed");
+    const storageRestored =
+      reze.storage.load("reze_test", "reload_rollback") === "baseline";
+    const fileRestored =
+      reze.server.readFile("addons/reze/data/reload_rollback_probe.txt") === "baseline";
+    const physicsRestored =
+      reze.physics.isFastBhop() ===
+        reze.state.get("reze.test.reloadRollbackFastBhop") &&
+      reze.physics.isNoJumpSlowdown() ===
+        reze.state.get("reze.test.reloadRollbackNoJumpSlowdown") &&
+      reze.semiclip.getMode() ===
+        reze.state.get("reze.test.reloadRollbackSemiclip");
+    const markerPreserved = reze.state.get("reze.test.reloadRollbackProbe") === true;
+    const restored =
+      probeEntities === 0 &&
+      bootsRestored &&
+      reloadsRestored &&
+      maxspeedRestored &&
+      storageRestored &&
+      fileRestored &&
+      physicsRestored &&
+      markerPreserved;
+    reze.server.print(
+      `[REZE_NATIVE_TEST] ${restored ? "PASS" : "FAIL"}: reload_rollback_context ` +
+        `probeEntities=${probeEntities} boots=${bootsRestored} reloads=${reloadsRestored} ` +
+        `cvar=${maxspeedRestored} storage=${storageRestored} file=${fileRestored} ` +
+        `physics=${physicsRestored} marker=${markerPreserved}`
+    );
+  });
 }

@@ -3,7 +3,7 @@
 # Optimizations:
 #   - Uses pre-baked CI images (ci-lint:bookworm, ci-native:bullseye) with zero apt-get
 #     and pre-fetched SDKs (/opt/reze-sdk).
-#   - Skips duplicate execution when COMMIT_SHA already carries a vX.Y.Z release tag
+#   - Skips duplicate execution when COMMIT_SHA carries a stable/beta/rc release tag
 #     (handled by cloudbuild.release.yaml on `git push origin main --follow-tags`).
 #   - Skips native C++ compilation & tarball smoke on docs/CI-only commits while still
 #     running gitops-check and Python/JS unit tests.

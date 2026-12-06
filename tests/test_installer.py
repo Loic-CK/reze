@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 import unittest
 import zipfile
+from types import SimpleNamespace
 from unittest import mock
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,6 +39,28 @@ def make_fake_bsp(size: int = 2048, version: int = 30) -> bytes:
 
 
 class InstallerTest(unittest.TestCase):
+    def test_prebuilt_install_requires_exact_checkout_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "VERSION"), "w", encoding="utf-8") as fh:
+                fh.write("3.0.0-beta.1\n")
+            cache_dir = os.path.join(tmp, "cache")
+            api = mock.Mock()
+            api.DEFAULT_GITLAB_PROJECT_ID = "project"
+            api.download_file.return_value = False
+
+            with self.assertRaisesRegex(
+                RuntimeError, "exact checkout tag v3\\.0\\.0-beta\\.1"
+            ):
+                ia._provision.cmd_install_prebuilt_reze(
+                    SimpleNamespace(repo_root=tmp, cache_dir=cache_dir), api
+                )
+
+            self.assertEqual(api.download_file.call_count, 1)
+            self.assertIn(
+                "/v3.0.0-beta.1/SHA256SUMS.txt",
+                api.download_file.call_args.args[0],
+            )
+
     def test_steamcmd_prefers_available_64bit_client_and_preserves_override(self):
         with open(INSTALL_SH, encoding="utf-8") as fh:
             source = fh.read()

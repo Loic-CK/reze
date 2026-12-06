@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace reze::vm_internal {
@@ -40,10 +41,20 @@ void StateSetJson(const std::string& key, const std::string& jsonStr);
 bool StateDelete(const std::string& key);
 bool StateHas(const std::string& key);
 void StateClear();
+bool IsReloadCandidate(JSContext* ctx);
+bool IsReloadCandidateForeignEntity(JSContext* ctx, int entityId);
+JSValue RejectReloadCandidateMutation(JSContext* ctx, const char* operation);
+void RecordFileMutation(const std::filesystem::path& path);
+void BeginReloadTransaction();
+void CommitReloadTransaction();
+void RollbackReloadTransaction();
+void RecordCvarMutation(const std::string& name);
 
 std::string StorageLoadJson(const std::string& ns, const std::string& key, bool& outFound);
 bool StorageSaveJson(const std::string& ns, const std::string& key, const std::string& jsonStr);
 bool StorageRemove(const std::string& ns, const std::string& key);
+void OwnEntity(JSContext* ctx, int entityId);
+void ReleaseOwnedEntity(JSContext* ctx, int entityId);
 std::string EscapeJsonKey(const std::string& s);
 void ClearPendingException(JSContext* ctx);
 
@@ -69,6 +80,7 @@ namespace reze::js_host {
 inline constexpr double kCallbackWatchdogSec = 0.025;
 inline constexpr double kEventDispatchWatchdogSec = 0.080;
 inline constexpr double kReloadWatchdogSec = 0.500;
+inline constexpr double kSelftestWatchdogSec = 10.0;
 
 double GetWatchdogScale();
 
@@ -86,6 +98,17 @@ struct TimerEntry {
     JSValue fn = JS_UNDEFINED;
 };
 
+enum class JsOutputKind {
+    ServerPrint,
+    LogInfo,
+    LogError,
+};
+
+struct PendingJsOutput {
+    JsOutputKind kind = JsOutputKind::ServerPrint;
+    std::string message;
+};
+
 struct VmContextState {
     JSContext* ctx = nullptr;
     uint64_t nextListenerId = 1;
@@ -94,6 +117,8 @@ struct VmContextState {
     std::unordered_map<std::string, JSValue> serverCommands;
     std::vector<TimerEntry> timers;
     std::unordered_map<int, JSValue> menuCallbacks;
+    std::unordered_set<int> ownedEntities;
+    std::vector<PendingJsOutput> pendingOutput;
     JSValue ezActionHandler = JS_UNDEFINED;
     JSValue ezRegistryHandler = JS_UNDEFINED;
 };
@@ -107,6 +132,7 @@ public:
     WatchdogGuard& operator=(const WatchdogGuard&) = delete;
 
     bool Tripped() const;
+    void Expire();
 
 private:
     bool prevActive_ = false;
@@ -130,6 +156,8 @@ std::string FormatJsException(JSContext* ctx);
 void ReportException(JSContext* ctx, const char* contextTag);
 void DrainPendingJobs(JSContext* ctx);
 void DestroyContextState(VmContextState* state);
+void EmitJsOutput(JSContext* ctx, JsOutputKind kind, const std::string& message);
+void FlushJsOutput(VmContextState* state);
 
 VmContextState* GetCtxState(JSContext* ctx);
 VmContextState* ActiveContextState();
@@ -151,6 +179,9 @@ void Initialize(const std::string& scriptsDir);
 void EnsureLoaded(JSContext* ctx);
 void Flush(bool force = false);
 void ClearForShutdown();
+void BeginReloadTransaction();
+void CommitReloadTransaction();
+void RollbackReloadTransaction();
 
 } // namespace storage
 

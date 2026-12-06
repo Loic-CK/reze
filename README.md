@@ -60,19 +60,19 @@ docker volume create reze-data
 docker run -d --name reze --restart unless-stopped --platform linux/amd64 \
   -p 27015:27099/udp -p 27015:27099/tcp \
   -v reze-data:/data \
-  registry.gitlab.com/loicck/reze/server:latest
+  registry.gitlab.com/loicck/reze/server:beta
 docker logs -f reze
 ```
 
-> Players connect on standard port `27015` (mapped to the container's isolated `27099`). On first boot only, the container downloads Valve HLDS AppID `90` via SteamCMD into `/data`; subsequent restarts skip the download. `:latest` advances only after a successful release-tag build; pin the full `vX.Y.Z` image tag (for example, `:v2.0.9`) for immutable deployments.
+> Players connect on standard port `27015` (mapped to the container's isolated `27099`). On first boot only, the container downloads Valve HLDS AppID `90` via SteamCMD into `/data`; subsequent restarts skip the download. ReZE is currently on the `3.0.0` beta line: `:beta` moves only to beta builds, while `:latest` remains stable-only. Pin the full prerelease tag (for example, `:v3.0.0-beta.1`) for reproducible playtesting.
 
-For a disposable test instance that follows the newest published `:latest`
+For a disposable test instance that follows the newest published `:beta`
 image, use the updater instead of typing `pull`, `rm`, and `run` every time:
 
 ```bash
-./scripts/update-test-server.sh
-./scripts/update-test-server.sh --map ze_jurassicpark4 --maxplayers 16
-./scripts/update-test-server.sh --tag v2.0.9
+./scripts/update-test-server.sh --tag beta
+./scripts/update-test-server.sh --tag beta --map ze_jurassicpark4 --maxplayers 16
+./scripts/update-test-server.sh --tag v3.0.0-beta.1
 docker logs -f reze-test
 ```
 
@@ -86,7 +86,7 @@ explicitly refused. Use `--name`, `--port`, `--volume`, `--env-file`, or
 Provisions 32-bit OS packages (`apt`/`dnf`/`pacman`), SteamCMD AppID `90` (`steam_legacy`), ReHLDS, ReGameDLL_CS, Metamod-R, ReZE Native, custom models, and the `ze_jurassicpark4`, `ze_parkour_fabi`, and `ze_potc_fabi` maps, verifies boot on isolated port `27099`, and starts the server:
 
 ```bash
-git clone --branch v2.0.11 --depth 1 https://gitlab.com/LoicCK/reze.git reze
+git clone --branch v3.0.0-beta.1 --depth 1 https://gitlab.com/LoicCK/reze.git reze
 cd reze
 ./scripts/install.sh --start
 ```

@@ -853,6 +853,7 @@ TraceLineResult TraceHull(const Vec3& start, const Vec3& end, int hullType = 1, 
 void SetSemiclipMode(SemiclipMode mode);
 SemiclipMode GetSemiclipMode();
 void SetSemiclipTeam(int playerId, int logicalTeam); // 0=none, 1=human, 2=zombie
+int GetSemiclipTeam(int playerId); // 0=none, 1=human, 2=zombie
 
 /// O(1) Metamod pfnAddToFullPack Network `/hide` (bit i = hide player slot i)
 void SetPlayerHideMode(int playerId, HideMode mode, float radius = 0.0f);
@@ -868,6 +869,10 @@ float GetBhopMaxSpeed();
 void SetNoJumpSlowdown(bool enabled);
 bool IsNoJumpSlowdown();
 void SetDoubleJumpPolicy(bool enabled, float boostZ = 275.0f, uint32_t allowedPlayerMask = 0xFFFFFFFFu, int maxAirJumps = 1);
+bool IsDoubleJumpEnabled();
+float GetDoubleJumpBoostZ();
+uint32_t GetDoubleJumpAllowedMask();
+int GetDoubleJumpMaxAirJumps();
 int GetPlayerAirJumpsUsed(int id);
 
 int GetPointContents(const Vec3& point);

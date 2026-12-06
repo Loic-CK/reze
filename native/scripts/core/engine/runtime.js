@@ -62,7 +62,7 @@ export function initCore() {
   restoreLiveSnapshot();
 
   // Persist live match/player state so a mid-round `reze_js_reload` can restore it
-  reze.on("before_reload", () => {
+  reze.on("prepare_reload", () => {
     saveLiveSnapshot();
   });
 

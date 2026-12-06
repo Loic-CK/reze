@@ -249,7 +249,8 @@ class DockerTest(unittest.TestCase):
             entrypoint,
         )
         self.assertNotIn('if [[ ! -f "$CSTRIKE_DIR/server.cfg" ]]; then', entrypoint)
-        self.assertIn('server:latest', ci)
+        self.assertIn('server:$${CHANNEL_TAG}', ci)
+        self.assertIn('CHANNEL_TAG=latest', ci)
         self.assertIn("publish-server-image", ci)
         # Stable install-stack/install-assets layer must precede volatile reze-native.tar.gz
         self.assertLess(

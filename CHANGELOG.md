@@ -4,13 +4,33 @@ All notable changes to ReZE are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
-(version `X.Y.Z` in the root `VERSION` file, tags as `vX.Y.Z`).
+(stable version `X.Y.Z`, beta `X.Y.Z-beta.N`, or release candidate
+`X.Y.Z-rc.N` in `VERSION`; release tags use the same value with a `v` prefix).
 
 Release entries are generated from `git log` per release tag and grouped by the
 conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 `perf` → Performance, `docs` → Documentation, `chore` → Chores).
 
 ## [Unreleased]
+
+## [3.0.0-beta.1] - 2026-12-06
+
+### Changed
+
+- Moved active development to the SemVer prerelease line
+  `3.0.0-beta.1`, with `:beta` as the moving test channel and `:latest`
+  reserved for stable releases.
+- Updated release and installer tooling to require exact checkout artifacts so
+  a beta install cannot silently fall back to a different release.
+
+### Fixed
+
+- Prevented native x86_64 startup and opt-in selftest workloads from being
+  incorrectly interrupted by gameplay callback/event watchdog budgets, while
+  retaining the tighter limits for normal callbacks and events.
+- Made QuickJS hot-reload transactional: candidate initialization now preserves
+  the live context on failure and rolls back hot state, persistent storage and
+  files, cvar mutations, candidate-owned entities, and buffered startup output.
 
 ## [2.0.11] - 2026-12-04
 

@@ -139,10 +139,20 @@ QuickJS-ng headers/sources are **not** vendored under `native/` — they live un
 3. **True Mid-Round Atomic Hot-Reload (`reze_js_reload`, alias `reze_scripts_reload`)**:
    - Persistent round/player state lives either in native C++ structs (team/role/hide/timers) or in `reze.state` (a lightweight C++ key-value JSON store surviving reloads).
    - On `reze_js_reload`:
-     1. Spin up a **candidate `JSContext`** (in `< 0.5 ms`) with fresh module loader (`reze.import` / ES `import`).
-     2. Evaluate `native/scripts/main.js` and its imports against a staged event/timer registry.
-     3. If **any** syntax or init exception occurs → destroy candidate context, print full stacktrace, and **keep the previous live context running uninterrupted!**
-     4. If clean → fire `before_reload` on old context, atomically swap `activeCtx = candidateCtx`, destroy old context, run `JS_RunGC(rt)`, and fire `after_reload`!
+     1. Fire `prepare_reload` on the active context so save-only state and
+        storage snapshots are available to the replacement.
+     2. Spin up a **candidate `JSContext`** with a fresh module loader
+        (`reze.import` / ES `import`) and staged context-owned entities/output.
+     3. Evaluate `native/scripts/main.js` and its imports against staged
+        event/timer registries while hot state, storage, files, cvars, and
+        native movement/semiclip policies are transactionally journaled.
+     4. If **any** syntax or init exception occurs → restore those journals,
+        remove candidate-owned entities, discard candidate output, print the
+        full stacktrace, and **keep the previous live context running
+        uninterrupted**.
+     5. If clean → fire `before_reload` on the old context for teardown,
+        atomically swap `activeCtx = candidateCtx`, destroy the old context,
+        run `JS_RunGC(rt)`, flush candidate output, and fire `after_reload`.
 4. **Typed JavaScript / TypeScript API (`reze.*`)**:
    ```ts
    // Preview of native/scripts/types/reze.d.ts
@@ -263,7 +273,11 @@ linux addons/amxmodx/dlls/amxmodx_mm_i386.so
 
 ## 6. Build, Deployment & Verification Integration
 
-- `scripts/build-native.sh`: runs CMake `-m32` build into `build/native/reze_mm_i386.so`, reading SemVer `X.Y.Z` from `VERSION`, and validates `file` reports `ELF 32-bit LSB shared object, Intel 80386` (CI additionally verifies `<= GLIBC_2.31` via `readelf -V`).
+- `scripts/build-native.sh`: runs CMake `-m32` build into
+  `build/native/reze_mm_i386.so`, reading stable or beta/RC SemVer from
+  `VERSION`, and validates `file` reports
+  `ELF 32-bit LSB shared object, Intel 80386` (CI additionally verifies
+  `<= GLIBC_2.31` via `readelf -V`).
 - `scripts/deploy.sh` (AMXX-optional; `--build-native` rebuilds first): deploys `reze_mm_i386.so` → `hlds/cstrike/addons/reze/dlls/`, `native/scripts/` → `hlds/cstrike/addons/reze/scripts/`, and `configs/reze/` → `hlds/cstrike/addons/reze/configs/` (plus the AMXX tree when `addons/amxmodx/` is present).
 - `.gitignore`: ignores `/hlds/`, `/sdk/`, `/steamcmd/`, `/build/`, and binary outputs (`*.so`, `*.o`, `*.a`, `*.amxx`, …) while tracking `native/CMakeLists.txt`, `native/src/`, `native/scripts/`, `configs/`, and `scripts/` (QuickJS-ng sources are fetched into the gitignored `sdk/quickjs-ng/` by `scripts/fetch-sdk.sh`).
 - `tests/run_server_test.sh`: verifies `meta list` shows `ReZE Native` in `RUN` state, `reze_native_status`, `reze_bsp_dump`, `reze_js_reload` (both valid reload and intentional syntax-error rollback!), and clean `quit` with zero crashes or leaks.

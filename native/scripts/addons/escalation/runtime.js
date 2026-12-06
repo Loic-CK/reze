@@ -158,8 +158,11 @@ export function initEscalation() {
     destroyBarricades();
   });
 
-  reze.on("before_reload", () => {
+  reze.on("prepare_reload", () => {
     persistState();
+  });
+
+  reze.on("before_reload", () => {
     cancelLightningRestore();
     destroyBarricades();
   });

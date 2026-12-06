@@ -43,6 +43,13 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn("BUILDKIT_INLINE_CACHE=1", text)
         self.assertIn("--cache-from", text)
         self.assertIn("DOCKER_BUILDKIT=1", text)
+        self.assertIn("immutable release image tag already exists", text)
+        self.assertIn('release tag ${REF_NAME} does not match VERSION', (
+            ROOT / "scripts/ci/build-and-package.sh"
+        ).read_text(encoding="utf-8"))
+        self.assertIn('CHANNEL_TAG=latest', text)
+        self.assertIn('CHANNEL_TAG="$${CHANNEL_TAG%%.*}"', text)
+        self.assertIn('server:$${CHANNEL_TAG}', text)
         for step_id in (
             "hygiene-and-tests",
             "build-native",
@@ -62,6 +69,16 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn("FROM debian:bullseye-slim AS ci-native", text)
         self.assertIn("REZE_SDK_ROOT=/opt/reze-sdk", text)
         self.assertIn(".fetch-sdk.sha256", text)
+
+    def test_release_build_rejects_tag_version_mismatch(self):
+        failed = subprocess.run(
+            [str(ROOT / "scripts/ci/build-and-package.sh"), "v9.9.9"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("does not match VERSION 3.0.0-beta.1", failed.stderr)
 
     def test_gcp_ci_setup_dry_run_emits_expected_triggers(self):
         proc = subprocess.run(
@@ -87,6 +104,9 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn("--build-config=cloudbuild.yaml", out)
         self.assertIn("--build-config=cloudbuild.release.yaml", out)
         self.assertIn("--build-config=cloudbuild.ci-builder.yaml", out)
+        self.assertIn("beta", out)
+        self.assertIn("rc", out)
+        self.assertIn("[1-9", out)
 
     def test_release_notes_renderer_extracts_matching_changelog_section(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -120,6 +140,68 @@ class TestGcpCiConfig(unittest.TestCase):
             self.assertNotIn("Older entry.", rendered)
             self.assertIn("registry.gitlab.com/loicck/reze/server:v2.0.8", rendered)
             self.assertIn("reze-native-v2.0.8.tar.gz", rendered)
+            self.assertIn("or `:latest`", rendered)
+
+    def test_release_notes_renderer_labels_beta_channel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            changelog = Path(tmp) / "CHANGELOG.md"
+            out_file = Path(tmp) / "notes.md"
+            changelog.write_text(
+                "# Changelog\n\n"
+                "## [Unreleased]\n\n"
+                "## [3.0.0-beta.1] - 2026-12-06\n\n"
+                "### Changed\n\n"
+                "- Beta release.\n",
+                encoding="utf-8",
+            )
+            subprocess.run(
+                [
+                    str(ROOT / "scripts/ci/release-gitlab.sh"),
+                    "render-notes",
+                    "v3.0.0-beta.1",
+                    str(out_file),
+                    str(changelog),
+                ],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            rendered = out_file.read_text(encoding="utf-8")
+            self.assertIn("Beta release.", rendered)
+            self.assertIn("server:v3.0.0-beta.1", rendered)
+            self.assertIn("or `:beta`", rendered)
+            self.assertNotIn("or `:latest`", rendered)
+
+            beta_zero = subprocess.run(
+                [
+                    str(ROOT / "scripts/ci/release-gitlab.sh"),
+                    "render-notes",
+                    "v3.0.0-beta.0",
+                    str(out_file),
+                    str(changelog),
+                ],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(beta_zero.returncode, 0)
+
+            for invalid in ("v3.0.0-beta.01", "v03.0.0-beta.1", "v3.0.0-beta."):
+                failed = subprocess.run(
+                    [
+                        str(ROOT / "scripts/ci/release-gitlab.sh"),
+                        "render-notes",
+                        invalid,
+                        str(out_file),
+                        str(changelog),
+                    ],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(failed.returncode, 0, invalid)
 
     def test_branch_skip_logic_handles_docs_prod_and_release_tags(self):
         script_src = ROOT / "scripts/ci/should-skip-branch-build.sh"
@@ -172,6 +254,13 @@ class TestGcpCiConfig(unittest.TestCase):
 
             # 3. Annotated release tag on HEAD -> skips duplicate branch build completely.
             git("tag", "-a", "v2.0.99", "-m", "Release v2.0.99")
+            run_skip()
+            self.assertTrue((repo / ".ci-skip-all").exists())
+
+            # 4. Prerelease tags are release tags too.
+            git("commit", "--allow-empty", "-q", "-m", "chore: beta release")
+            git("tag", "-a", "v3.0.0-beta.1", "-m", "Beta v3.0.0-beta.1")
+            (repo / ".ci-skip-all").unlink(missing_ok=True)
             run_skip()
             self.assertTrue((repo / ".ci-skip-all").exists())
 

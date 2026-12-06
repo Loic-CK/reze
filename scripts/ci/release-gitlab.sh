@@ -32,8 +32,8 @@ require_token() {
 
 require_tag() {
     local tag="${1:-${TAG_NAME:-}}"
-    if [[ -z "$tag" || ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        echo "[release-gitlab] ERROR: Valid SemVer tag vX.Y.Z required (got '${tag}')" >&2
+    if [[ -z "$tag" || ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(beta|rc)\.(0|[1-9][0-9]*))?$ ]]; then
+        echo "[release-gitlab] ERROR: Valid SemVer tag vX.Y.Z[-beta.N|-rc.N] required (got '${tag}')" >&2
         exit 1
     fi
     printf '%s\n' "$tag"
@@ -111,7 +111,12 @@ cmd_render_notes() {
         echo ""
         echo "### Container"
         echo ""
-        echo 'Pull-and-run image: `'"${GITLAB_REGISTRY_IMAGE}"'/server:'"${tag}"'` (or `:latest`).'
+        local channel_tag="latest"
+        if [[ "$tag" == *-* ]]; then
+            channel_tag="${tag#*-}"
+            channel_tag="${channel_tag%%.*}"
+        fi
+        echo 'Pull-and-run image: `'"${GITLAB_REGISTRY_IMAGE}"'/server:'"${tag}"'` (or `:'"${channel_tag}"'`).'
         echo 'The image bundles ReZE, ReHLDS, ReGameDLL, Metamod-R, maps and models in native standalone mode.'
         echo 'HLDS AppID 90 downloads from Steam anonymously on first start because Valve game files are not redistributed.'
         echo ""

@@ -32,7 +32,6 @@ vm::VmStats g_stats{};
 WatchdogState g_watchdog{};
 int g_inJsDispatch = 0;
 bool g_reloadPending = false;
-std::unordered_map<std::string, std::string> g_hotState;
 
 double ReadWatchdogScale() {
     static const double scale = [] {
@@ -157,6 +156,16 @@ void DestroyContextState(VmContextState* state) {
     JSContext* ctx = state->ctx;
 
     if (ctx) {
+        for (const int entityId : state->ownedEntities) {
+            if (!engine::IsValidEntity(entityId)) continue;
+            if (engine::IsBossEntity(entityId)) {
+                engine::DestroyBossEntity(entityId);
+            } else {
+                engine::RemoveEntity(entityId);
+            }
+        }
+        state->ownedEntities.clear();
+
         for (auto& [name, vec] : state->listeners) {
             for (auto& l : vec) {
                 JS_FreeValue(ctx, l.fn);
@@ -210,11 +219,7 @@ JSValue JsConsolePrint(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSVal
         }
     }
     line.push_back('\n');
-    if (magic == 1) {
-        engine::LogError(line.c_str());
-    } else {
-        engine::ServerPrint(line.c_str());
-    }
+    EmitJsOutput(ctx, magic == 1 ? JsOutputKind::LogError : JsOutputKind::ServerPrint, line);
     return JS_UNDEFINED;
 }
 
@@ -264,6 +269,10 @@ bool WatchdogGuard::Tripped() const {
     return g_watchdog.tripped;
 }
 
+void WatchdogGuard::Expire() {
+    g_watchdog.deadlineSec = NowMonotonicSec() - 1.0;
+}
+
 JsDispatchGuard::JsDispatchGuard() {
     ++g_inJsDispatch;
 }
@@ -297,38 +306,6 @@ void ResetDispatchPeak() {
 }
 
 } // namespace js_host
-
-namespace vm_internal {
-
-std::string StateGetJson(const std::string& key, bool& outFound) {
-    auto it = g_hotState.find(key);
-    if (it == g_hotState.end()) {
-        outFound = false;
-        return {};
-    }
-    outFound = true;
-    return it->second;
-}
-
-void StateSetJson(const std::string& key, const std::string& jsonStr) {
-    g_hotState[key] = jsonStr;
-}
-
-bool StateDelete(const std::string& key) {
-    return g_hotState.erase(key) > 0;
-}
-
-bool StateHas(const std::string& key) {
-    return g_hotState.find(key) != g_hotState.end();
-}
-
-void StateClear() {
-    g_hotState.clear();
-}
-
-
-
-} // namespace reze::vm_internal
 
 namespace vm {
 
@@ -386,7 +363,8 @@ void Shutdown() {
     }
 
     profiler::ClearForShutdown();
-    g_hotState.clear();
+    vm_internal::RollbackReloadTransaction();
+    vm_internal::StateClear();
     storage::ClearForShutdown();
     modules::ClearForShutdown();
     g_stats.initialized = false;
@@ -423,19 +401,19 @@ bool Reload(std::string* outError) {
     ss << file.rdbuf();
     const std::string source = ss.str();
 
-    // Fire before_reload on the OLD active context BEFORE the candidate context
-    // is created/evaluated, so teardown (boss/laser cleanup, timer stops) runs
-    // while the old context is still the live one. If the candidate below fails,
-    // the old context is preserved as-is (failure path unchanged).
     const bool wasActive = (g_active != nullptr);
     if (wasActive) {
-        dispatch::DispatchRaw(g_active, "before_reload", 0, nullptr);
+        dispatch::DispatchRaw(g_active, "prepare_reload", 0, nullptr);
+        vm_internal::BeginReloadTransaction();
+        storage::BeginReloadTransaction();
     }
 
     auto* candidate = new VmContextState();
     candidate->ctx = JS_NewContext(g_rt);
     if (!candidate->ctx) {
         delete candidate;
+        storage::RollbackReloadTransaction();
+        vm_internal::RollbackReloadTransaction();
         const std::string err = "JS_NewContext() failed";
         g_stats.lastError = err;
         if (outError) *outError = err;
@@ -448,6 +426,8 @@ bool Reload(std::string* outError) {
     if (!vm_internal::RegisterRezeModule(candidate->ctx, "reze")) {
         const std::string err = "Failed to register built-in 'reze' ES module";
         DestroyContextState(candidate);
+        storage::RollbackReloadTransaction();
+        vm_internal::RollbackReloadTransaction();
         g_stats.lastError = err;
         if (outError) *outError = err;
         return false;
@@ -466,19 +446,50 @@ bool Reload(std::string* outError) {
             ok = false;
             errMsg = FormatJsException(candidate->ctx);
         } else {
-            JS_FreeValue(candidate->ctx, evalRes);
-            // Execute any top-level promise jobs
             JSContext* jobCtx = nullptr;
-            int guard = 0;
-            while (guard++ < 1024) {
+            bool drained = false;
+            for (int guard = 0; guard < 1024; ++guard) {
                 const int rc = JS_ExecutePendingJob(g_rt, &jobCtx);
-                if (rc == 0) break;
+                if (rc == 0) {
+                    drained = true;
+                    break;
+                }
                 if (rc < 0) {
                     ok = false;
                     errMsg = FormatJsException(jobCtx ? jobCtx : candidate->ctx);
                     break;
                 }
             }
+            if (ok && !drained) {
+                ok = false;
+                errMsg = "Script reload exceeded pending-job limit";
+                wd.Expire();
+                for (int guard = 0; guard < 4096 && JS_IsJobPending(g_rt); ++guard) {
+                    JSContext* discardedCtx = nullptr;
+                    if (JS_ExecutePendingJob(g_rt, &discardedCtx) < 0) {
+                        ClearPendingException(discardedCtx ? discardedCtx : candidate->ctx);
+                    }
+                }
+                if (JS_IsJobPending(g_rt)) {
+                    errMsg += "; candidate jobs could not be drained";
+                }
+            }
+            if (ok && JS_IsPromise(evalRes)) {
+                const auto promiseState = JS_PromiseState(candidate->ctx, evalRes);
+                if (promiseState == JS_PROMISE_REJECTED) {
+                    JS_Throw(candidate->ctx, JS_PromiseResult(candidate->ctx, evalRes));
+                    errMsg = FormatJsException(candidate->ctx);
+                    ok = false;
+                    JS_PromiseMarkAsHandled(candidate->ctx, evalRes);
+                } else if (promiseState == JS_PROMISE_PENDING) {
+                    ok = false;
+                    errMsg = "Script reload module promise remained pending";
+                } else if (promiseState == JS_PROMISE_NOT_A_PROMISE) {
+                    ok = false;
+                    errMsg = "Script reload returned an invalid module promise";
+                }
+            }
+            JS_FreeValue(candidate->ctx, evalRes);
         }
         if (wd.Tripped() && ok) {
             ok = false;
@@ -492,12 +503,17 @@ bool Reload(std::string* outError) {
         if (outError) *outError = errMsg;
         std::string logMsg = "[ReZE-JS ERROR] Reload aborted (previous context preserved): " + errMsg + "\n";
         engine::LogError(logMsg.c_str());
+        storage::RollbackReloadTransaction();
+        vm_internal::RollbackReloadTransaction();
         DestroyContextState(candidate);
         JS_RunGC(g_rt);
         return false;
     }
 
-    // Candidate succeeded! Swap atomically.
+    if (wasActive) {
+        dispatch::DispatchRaw(g_active, "before_reload", 0, nullptr);
+    }
+
     VmContextState* oldState = g_active;
     g_active = candidate;
 
@@ -520,12 +536,18 @@ bool Reload(std::string* outError) {
     }
     g_stats.lastReloadMs = (NowMonotonicSec() - t0) * 1000.0;
     g_stats.lastError.clear();
+    FlushJsOutput(candidate);
 
     // Notify after_reload on the newly active context
     if (wasActive && dispatch::HasListeners(g_active, "after_reload")) {
         JSValue arg = JS_NewUint32(g_active->ctx, g_stats.reloadCount);
         dispatch::DispatchRaw(g_active, "after_reload", 1, &arg);
         JS_FreeValue(g_active->ctx, arg);
+    }
+
+    if (wasActive) {
+        storage::CommitReloadTransaction();
+        vm_internal::CommitReloadTransaction();
     }
 
     return true;
