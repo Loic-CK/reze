@@ -13,6 +13,13 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+### Documentation
+
+- Redesigned `README.md` and `docs/assets/banner.svg` to align with the
+  `reze.lolocloud.xyz` website layout, proof points, before/after comparison,
+  capabilities breakdown, 104-node RPG Skill Tree keystones, and Quick Start
+  guides while preserving `sync-docs.mjs` compatibility.
+
 ### Fixed
 
 - Removed duplicate prerelease-publishing steps (and the unescaped `$REF_NAME`
