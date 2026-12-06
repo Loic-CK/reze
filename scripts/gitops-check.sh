@@ -192,14 +192,14 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 4. JS syntax check: ES modules (native/scripts/**/*.js) plus the FastDL web
-#    UI scripts (scripts/web/*.js, checked cleanly with plain `node --check`)
+# 4. JS syntax check: ES modules (native/scripts/**/*.js + scripts/modder/*.mjs)
+#    plus the FastDL web UI scripts (scripts/web/*.js, checked with `node --check`)
 # ------------------------------------------------------------------------------
 JS_FILES=()
 WEB_JS_FILES=()
 if [[ "$STAGED_ONLY" -eq 1 ]]; then
     for f in "${FILES_TO_AUDIT[@]}"; do
-        if [[ "$f" =~ ^native/scripts/.*\.js$ ]]; then
+        if [[ "$f" =~ ^native/scripts/.*\.js$ ]] || [[ "$f" =~ ^scripts/modder/.*\.m?js$ ]]; then
             JS_FILES+=("$f")
         elif [[ "$f" =~ ^scripts/web/.*\.js$ ]]; then
             WEB_JS_FILES+=("$f")
@@ -210,6 +210,11 @@ else
         while IFS= read -r jf; do
             JS_FILES+=("$jf")
         done < <(find "$ROOT_DIR/native/scripts" -type f -name '*.js' | LC_ALL=C sort)
+    fi
+    if [[ -d "$ROOT_DIR/scripts/modder" ]]; then
+        while IFS= read -r mjf; do
+            JS_FILES+=("$mjf")
+        done < <(find "$ROOT_DIR/scripts/modder" -type f \( -name '*.js' -o -name '*.mjs' \) | LC_ALL=C sort)
     fi
     if [[ -d "$ROOT_DIR/scripts/web" ]]; then
         while IFS= read -r wjf; do
@@ -275,7 +280,7 @@ if [[ "$STAGED_ONLY" -eq 1 ]]; then
         fi
     done
 else
-    for pf in "$ROOT_DIR"/scripts/*.py "$ROOT_DIR"/scripts/install/*.py "$ROOT_DIR"/scripts/fastdl/*.py "$ROOT_DIR"/tests/*.py "$ROOT_DIR"/tests/analyze_stress/*.py; do
+    for pf in "$ROOT_DIR"/scripts/*.py "$ROOT_DIR"/scripts/install/*.py "$ROOT_DIR"/scripts/fastdl/*.py "$ROOT_DIR"/scripts/modder/*.py "$ROOT_DIR"/tests/*.py "$ROOT_DIR"/tests/analyze_stress/*.py; do
         [[ -f "$pf" ]] && PY_FILES+=("$pf")
     done
 fi

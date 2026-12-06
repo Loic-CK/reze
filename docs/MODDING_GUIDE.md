@@ -2,19 +2,25 @@
 
 Welcome to **ReZE**, a Zombie Escape engine for CS 1.6 built natively on **ReHLDS + ReGameDLL_CS + Metamod-R**. The whole game runs from one Metamod plugin (`reze_mm_i386.so`) that embeds a **QuickJS-ng ES2023** script engine — there is no legacy core-plugin stack to install or juggle. AMX Mod X can still be loaded in parallel for your own third-party `.amxx` plugins, including **drop-in bidirectional compatibility for Escapers-Zone Zombie Escape 1.x & Rebuild 1.x Extra Items and Extra Gameplay plugins** via `reze_ez_amxx_i386.so` (see [ESCAPERS_ZONE_COMPAT.md](ESCAPERS_ZONE_COMPAT.md)).
 
-Modding ReZE means editing **JSON configs** (`configs/reze/*.json`) and, for gameplay code, writing **ES2023 JavaScript addons** typed against `native/scripts/types/reze.d.ts`.
+Modding ReZE means editing **JSON configs** (`configs/reze/*.json`, backed by Draft-07 JSON Schemas under `configs/schemas/*.schema.json`) and, for gameplay code, writing **upgrade-safe ES2023 plugins** under `native/scripts/custom/` using the curated **`"reze/sdk"`** facade (`native/scripts/types/reze-sdk.d.ts` + `native/scripts/types/reze.d.ts`). For copy-pasteable recipes and AI agent conventions, see [MODDING_COOKBOOK.md](MODDING_COOKBOOK.md) and [`native/scripts/custom/AGENTS.md`](../native/scripts/custom/AGENTS.md).
 
 ---
 
-## 1. Quickstart (Deploy, Configure, Validate)
+## 1. Quickstart (Deploy, Scaffold, Validate)
 
 Everything is deployed declaratively into the live server with `scripts/deploy.sh` (never edit `hlds/` directly):
 
 ```bash
+# Scaffold an upgrade-safe custom plugin, starter config, and offline test
+./scripts/reze-mod.sh new my_plugin --template basic
+
+# Static checks (syntax, QuickJS traps, ES module graph, JSON schemas) + <100ms offline tests
+./scripts/reze-mod.sh check && ./scripts/reze-mod.sh test
+
 # Build the native plugin and reconcile hlds/cstrike/addons/reze/ (after C++ or VERSION changes)
 ./scripts/deploy.sh --build-native --clean
 
-# After JS/JSON-only edits (hot-reloadable on a live server, but this syncs them to disk)
+# After JS/JSON-only edits (hot-reloadable on a live server, or use `./scripts/reze-mod.sh watch --deploy`)
 ./scripts/deploy.sh --clean
 
 # Hygiene gate (also runs as the git pre-commit hook)
@@ -24,14 +30,17 @@ Everything is deployed declaratively into the live server with `scripts/deploy.s
 On a live server, apply changes **without restarting**:
 
 ```text
-reze_reload       # re-merge all JSON config layers (fires config-reloaded listeners)
-reze_js_reload    # atomically hot-swap the JS module graph (rollback on any error)
+reze_reload          # re-merge all JSON config layers (fires config-reloaded listeners)
+reze_js_reload       # atomically hot-swap the JS module graph (rollback on any error)
+reze_plugins         # inspect custom plugin discovery, dependencies, and status
+reze_precache_status # inspect GoldSrc precache window and blocked late calls
 ```
 
 Server-local files that must survive `./scripts/deploy.sh --clean`:
-`addons/reze/configs/users.ini` (zero-AMXX admins — see `configs/users.ini.example`) and
-`addons/reze/configs/maps/*.local.json` (per-server map overrides) are protected from
-`--clean` deletion.
+`addons/reze/configs/users.ini` (zero-AMXX admins — see `configs/users.ini.example`),
+per-server `*.local.json` overlays (`addons/reze/configs/*.local.json` and `maps/*.local.json`),
+and owner `custom/` trees (`addons/reze/scripts/custom/` and `addons/reze/configs/custom/`)
+are all protected from `--clean` deletion.
 
 ---
 
@@ -44,10 +53,12 @@ Server-local files that must survive `./scripts/deploy.sh --clean`:
 Prototype-pollution keys (`__proto__`, `constructor`, `prototype`) are stripped during merge.
 
 1. `core.json` — global defaults (`round`, `combat`, `director`, `economy`, `shop`, `hud`, `admin`, `stage_hud`, `los`, …)
-2. Domain files — `classes.json`, `weapons.json`, `items.json`, `rpg.json`
-3. `maps/prefixes/<prefix>.json` **and** `maps/prefixes/<prefix>_.json` — prefix overrides (e.g. `ze_.json` for all `ze_*` maps; the prefix is the map name up to the first `_`)
-4. `maps/<mapname>.json` — per-map overrides (e.g. `as_oilrig.json`)
-5. `maps/<mapname>.local.json` — **server-local overrides that win over everything** (protected from `deploy.sh --clean`; use for your server's private tweaks)
+2. Domain files — `classes.json`, `weapons.json`, `items.json`, `rpg.json`, `bots.json`, `map.json`
+3. `<domain>.local.json` — server-local root/domain overlays (e.g. `core.local.json`, `rpg.local.json`; protected from `deploy.sh --clean`)
+4. `custom/<name>.json` followed by `custom/<name>.local.json` — custom plugin configs mounted under `custom.<name>.*` (also protected from `deploy.sh --clean`)
+5. `maps/prefixes/<prefix>.json` **and** `maps/prefixes/<prefix>_.json` — prefix overrides (e.g. `ze_.json` for all `ze_*` maps; the prefix is the map name up to the first `_`)
+6. `maps/<mapname>.json` — per-map overrides (e.g. `as_oilrig.json`)
+7. `maps/<mapname>.local.json` — **server-local overrides that win over everything** (protected from `deploy.sh --clean`; use for your server's private tweaks)
 
 Configs are searched under `addons/reze/configs/` (and `addons/amxmodx/configs/reze/` first
 when AMX Mod X is present, so old AMXX-deployed configs still layer underneath).
@@ -160,119 +171,113 @@ custom assets never crash. Players pick classes with `/zclass`; admins can force
 
 ---
 
-## 4. Writing a QuickJS ES2023 Addon
+## 4. Writing Custom QuickJS ES2023 Plugins
 
 Gameplay code lives in ES2023 modules under `native/scripts/` (hot-reloadable — **no C++
-rebuild** needed). The [generated modder API reference](REZE_API.md) summarizes the
-embedded QuickJS interface, and [`reze-api.json`](reze-api.json) exposes the same
-information to editor tooling. The TypeScript declaration
-**`native/scripts/types/reze.d.ts`** remains the source of truth. Import the SDK with:
+rebuild** needed). Server owners and third-party modders should place plugins in the
+upgrade-safe **`native/scripts/custom/`** directory and import from **`"reze/sdk"`**
+(typed in `native/scripts/types/reze-sdk.d.ts`, wired via root `jsconfig.json`).
 
-```js
-import * as reze from "reze";
-```
+For raw low-level engine bindings, see the [generated modder API reference](REZE_API.md),
+[`reze-api.json`](reze-api.json), and **`native/scripts/types/reze.d.ts`**. For full
+recipes, see [MODDING_COOKBOOK.md](MODDING_COOKBOOK.md).
 
 Rules of the embedded runtime:
 
-- ES2023 built-ins + `"reze"` + relative `./`/`../` module imports only. **No `node:*`
-  imports, no npm packages, no `fs`/`path`/`net`.** Use `reze.server.readFile` /
-  `writeFile` / `fileExists` (paths are restricted to `addons/reze/data/`) and
-  `reze.storage` for persistence.
+- ES2023 built-ins + `"reze/sdk"` + `"reze"` + relative `./`/`../` module imports only. **No
+  `node:*` imports, no npm packages, no `fs`/`path`/`net`, no bare global `setTimeout`/`setInterval`.**
+  Use `ctx.setTimeout` / `ctx.setInterval`, `reze.server.readFile` / `writeFile` / `fileExists`
+  (restricted to `addons/reze/data/`), and `ctx.storage` (`reze.storage`) for persistence.
 - The **watchdog** interrupts any single JS callback after **25 ms** and any single event
   dispatch after **80 ms** aggregate — never run heavy loops or disk I/O inside hot events
-  like `player_take_damage`; cache config in `cfg.onReload(...)` and flush on round end.
+  like `player_take_damage`; cache config in `ctx.config.onReload(...)` and flush on round end.
 - Module-level `let` state resets on `reze_js_reload`. Persist across reloads with
-  `reze.state.set/get(...)`, and subscribe to `reze.on("before_reload", ...)` /
-  `reze.on("after_reload", ...)`.
-- A JS exception can never crash HLDS: every C++ → JS entry has an exception barrier that
-  logs `[ReZE-JS ERROR]` and returns a safe default.
+  `ctx.state.set/get(...)` or implement `snapshot(ctx)` / `restore(ctx)`.
+- Declare custom models, sounds, and generic files with `assets.declare(...)` so GoldSrc-safe
+  fallbacks and late-precache guards prevent server crashes during `reze_js_reload`.
+- A JS exception can never crash HLDS: every C++ → JS entry and every custom plugin `setup(ctx)`
+  is isolated and logs `[ReZE-JS ERROR]` / `[ReZE Plugins]`.
 
-### 4.1 Example addon
+### 4.1 Upgrade-safe custom plugin example (`custom/`)
 
-Create `native/scripts/addons/my_addon.js` and import + init it in `native/scripts/main.js`:
+Scaffold a new plugin with `./scripts/reze-mod.sh new adrenaline_boost --template shop-item`,
+or create `native/scripts/custom/adrenaline_boost.js` directly (auto-discovered, no edits to
+`main.js` needed; configure ordering/disable lists in optional `custom/plugins.json`):
 
 ```js
-// native/scripts/addons/my_addon.js
-import * as reze from "reze";
-import * as cfg from "../core/config.js";
-import * as core from "../core/engine.js";
-import * as classes from "../modules/classes.js";
-import * as shop from "../modules/shop.js";
+// native/scripts/custom/adrenaline_boost.js
+import { definePlugin, config, shop, classes } from "reze/sdk";
 
-let speedBoost = 1.25;
-
-export function initMyAddon() {
-  // Re-read config on every reze_reload
-  const apply = () => { speedBoost = Number(cfg.get("my_addon.speed_boost", 1.25)); };
-  apply();
-  cfg.onReload(apply);
-
-  // React to engine events (full list in reze.d.ts EventMap)
-  reze.on("player_spawn", (p) => {
-    if (!p || !core.isZombie(p.id)) return;
-    // Composable keyed stat modifier — stacks with class/frost/rage buffs
-    classes.addModifier(p.id, classes.Stat.SPEED, "my_addon_spawn", classes.ModOp.MUL, speedBoost, 6.0);
-  });
-
-  // Server / RCON console command: reze_mycmd <args...>
-  reze.registerCommand("reze_mycmd", (args) => {
-    reze.server.print(`[my_addon] called with: ${args.join(" ")}`);
-  });
-
-  // Register a shop active skill (bought via /shop, /skills, or /skill <key>)
-  shop.registerSkill({
-    key: "adrenaline",
-    name: "Adrenaline Shot",
-    desc: "+35% speed for 5s",
-    cost: 15,
-    team: "human",
-    cooldown: 30.0,
-    limitPerRound: 2,
-    onBuy: (pid) => {
-      classes.addModifier(pid, classes.Stat.SPEED, "adrenaline", classes.ModOp.MUL, 1.35, 5.0);
+export default definePlugin({
+  id: "adrenaline_boost",
+  version: "1.0.0",
+  description: "Temporary zombie spawn buff & human adrenaline shop skill",
+  configSchema: {
+    type: "object",
+    properties: {
+      enabled: config.rules.boolean(),
+      speedBoost: config.rules.positiveNumber(),
     },
-  });
-}
+  },
+  setup(ctx) {
+    let speedBoost = ctx.config.getFloat("speedBoost", 1.25);
+    ctx.config.onReload(() => {
+      speedBoost = ctx.config.getFloat("speedBoost", 1.25);
+    });
+
+    // React to engine events via ctx.on so reloads auto-unsubscribe
+    ctx.on("player_spawn", (p) => {
+      if (!p || !ctx.config.getBool("enabled", true)) return;
+      classes.addModifier(p.id, classes.Stat.SPEED, "my_addon_spawn", classes.ModOp.MUL, speedBoost, 6.0);
+    });
+
+    // Unified command (works from /mycmd, console, and RCON)
+    ctx.registerCommand({
+      id: "adrenaline_boost.cmd",
+      chat: "mycmd",
+      console: "reze_mycmd",
+      server: true,
+      description: "Inspect custom speed boost multiplier",
+      handler(cmd) {
+        cmd.reply(`[adrenaline_boost] speedBoost=${speedBoost}`);
+      },
+    });
+
+    // Register a shop active skill (bought via /shop, /skills, or /skill adrenaline)
+    shop.registerSkill({
+      key: "adrenaline",
+      name: "Adrenaline Shot",
+      desc: "+35% speed for 5s",
+      cost: 15,
+      team: "human",
+      cooldown: 30.0,
+      limitPerRound: 2,
+      onBuy: (pid) => {
+        classes.addModifier(pid, classes.Stat.SPEED, "adrenaline", classes.ModOp.MUL, 1.35, 5.0);
+      },
+    });
+  },
+});
 ```
 
-Then in `native/scripts/main.js`:
-
-```js
-import * as myAddon from "./addons/my_addon.js";
-
-// Add this to lifecycleModules after its dependencies are registered:
-{
-  id: "my-addon",
-  dependencies: ["classes", "shop"],
-  initialize: myAddon.initMyAddon,
-}
-```
-
-Lifecycle definitions can also provide `snapshot`, `restore`, and `cleanup`
-functions when the addon owns reload-sensitive state or resources. Use
-`reze_js_lifecycle` on a running server to inspect dependency order and module
-state. Regenerate and verify the API reference with:
+Validate, test offline without starting HLDS, and deploy:
 
 ```bash
-python3 scripts/generate_reze_api.py
-python3 scripts/generate_reze_api.py --check
+./scripts/reze-mod.sh check          # syntax, QuickJS traps, ES module graph, JSON schemas
+./scripts/reze-mod.sh test           # runs tests/custom/*.test.mjs (<100 ms)
+./scripts/deploy.sh --clean          # sync JS & configs to hlds/ (protects custom/ & *.local.json)
+# in server console: reze_plugins, reze_reload, reze_js_reload
 ```
 
-Syntax-check your module before deploying:
+> Note for core engine contributors: built-in modules under `native/scripts/addons/` still register in `native/scripts/main.js` (`lifecycleModules`) and can be inspected with `reze_js_lifecycle`. Regenerate API/schema artifacts when modifying core surfaces:
+> `python3 scripts/generate_reze_api.py --check && python3 scripts/generate_config_schemas.py --check`.
 
-```bash
-node --input-type=module --check < native/scripts/addons/my_addon.js
-./scripts/deploy.sh --clean        # sync JS to hlds/
-# in server console: reze_js_reload  (or just edit + reze_js_reload on a live server)
-```
+### 4.2 Curated SDK surfaces (`"reze/sdk"` & `reze-sdk.d.ts`)
 
-### 4.2 Useful engine surfaces (all typed in `reze.d.ts`)
-
-- **Events**: `reze.on("round_start" | "player_spawn" | "player_take_damage" | "grenade_explode" | "client_command" | …, fn)` — cancellable events expose `ev.cancel()` / `ev.cancelled`.
-- **Players**: `reze.players.all()/alive()/byId(id)`; `Player` has `team`, `health`, `origin`, `giveItem()`, `applyKnockback()`, `chat()`, `dhud()`, `showMenu(spec, cb)`, …
-- **Entities**: `reze.entities.create/findByClass/findInSphere/traceLine/isHullVacant`, `reze.bsp.getMapData()`.
-- **Server**: `reze.server.print/command/getCvarString/changeMap/endRound/readFile/writeFile/vmStats`, timers `reze.setTimeout/setInterval/clearTimer`.
-- **Core engine (JS)**: `core/engine.js` (`infect`, `humanize`, `endRound`, `registerMode`, `on`/`emit`), `modules/combat.js` (`registerGrenade`, `applyKnockback`), `modules/director.js` (defend timers, bosses, escape zones), `modules/economy.js` (credits/XP), `modules/shop.js` (`registerItem`/`registerSkill`), `modules/classes.js` (`registerClass`, `addModifier`, `Stat`, `ModOp`).
+- **`definePlugin` & scoped `ctx`**: `ctx.on`, `ctx.onCore`, `ctx.setTimeout`/`setInterval`, `ctx.registerCommand`, `ctx.config`, `ctx.state`, `ctx.storage`, `ctx.playerState`, `ctx.registerCleanup`.
+- **`commands` & `assets`**: unified `/cmd` + console + server commands with cooldowns/permissions; GoldSrc-safe `assets.declare({ models, sounds, generic })` and `assets.stats()`.
+- **Gameplay modules**: `core` (`infect`, `humanize`, `endRound`, `registerMode`), `combat` (`registerGrenade`, `applyKnockback`), `director` (defend timers, bosses, escape zones), `economy`, `shop` (`registerItem`/`registerSkill`, menu hooks), `classes` (`registerClass`, `addModifier`), `profiles` (`registerExtension`), `hud` (`showBanner`, status providers), `admin`, `bosses` (`registerBossPreset`/`registerBossAbility`), `materia` (`registerMateriaType`).
+- **Low-level native bridge (`reze`)**: `reze.on(...)`, `reze.players`, `reze.entities`, `reze.bsp.getMapData()`, `reze.server`, `reze.hud`, `reze.fx`, `reze.vec`.
 
 ---
 
@@ -305,6 +310,8 @@ node --input-type=module --check < native/scripts/addons/my_addon.js
 | `reze_native_status` | Native engine status |
 | `reze_status` | Full engine diagnostics (state, mode, players, config revision) |
 | `reze_js_lifecycle` | JS lifecycle initialization order, dependencies, reload state, and errors |
+| `reze_plugins` | Custom `custom/` plugin status, dependencies, and errors |
+| `reze_precache_status` | GoldSrc precache window state, counts, deferred assets, and late blocks |
 | `reze_js_perf_dump` / `reze_js_perf_reset` | JS micro-profiler snapshot / reset |
 | `reze_bsp_dump` | Dump parsed BSP entity graph |
 | `reze_map_profile [rebuild\|json]` | Show / rebuild / JSON-dump the map profile |

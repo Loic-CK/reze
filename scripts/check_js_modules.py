@@ -249,7 +249,7 @@ class Graph:
     def __init__(self, root):
         self.root = os.path.abspath(root)
         self.modules = {}
-        for dirpath, dirnames, filenames in os.walk(self.root):
+        for dirpath, dirnames, filenames in os.walk(self.root, followlinks=True):
             dirnames.sort()
             for fn in sorted(filenames):
                 if fn.endswith(".js"):

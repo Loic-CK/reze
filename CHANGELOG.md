@@ -42,6 +42,12 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
   configuration.
 - Added Draft-07 JSON Schema generation for all configuration domains and plugin
   manifests (`scripts/generate_config_schemas.py` -> `configs/schemas/*.schema.json`).
+- Added a zero-dependency Node.js offline test runtime (`scripts/modder/loader.mjs`,
+  `mock_reze.mjs`, `register.mjs`, `testing.mjs`) for `<100ms` custom plugin
+  testing and `hotReload()` simulation without HLDS.
+- Added the `scripts/reze-mod.sh` (`scripts/reze_mod.py`) Modder CLI supporting
+  `new`, `check` (syntax, QuickJS trap audit, ES module graph, Draft-07 config
+  validation), `test`, `list`, and `watch`.
 
 ### Changed
 
@@ -52,6 +58,9 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ### Documentation
 
+- Added `docs/MODDING_COOKBOOK.md` and `native/scripts/custom/AGENTS.md`, and
+  updated `docs/MODDING_GUIDE.md` for `custom/`, `"reze/sdk"`, `reze-mod.sh`,
+  and offline plugin testing.
 - Redesigned `README.md` and `docs/assets/banner.svg` with six compact
   subsection SVG banners (`docs/assets/banner-*.svg`) and a streamlined,
   table-light layout aligned with `reze.lolocloud.xyz` while preserving
