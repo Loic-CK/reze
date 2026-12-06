@@ -361,6 +361,117 @@ class TestGcpCiConfig(unittest.TestCase):
             server.server_close()
             thread.join(timeout=2)
 
+    def test_gcp_ci_setup_updates_existing_triggers_idempotently(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            bin_dir = tmp_dir / "bin"
+            bin_dir.mkdir()
+            log_path = tmp_dir / "gcloud_calls.jsonl"
+            imported_path = tmp_dir / "imported_trigger.json"
+            fake_gcloud = bin_dir / "gcloud"
+            fake_gcloud.write_text(
+                """#!/usr/bin/env python3
+import json
+import os
+import pathlib
+import sys
+
+args = sys.argv[1:]
+with open(os.environ["FAKE_GCLOUD_LOG"], "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(args) + "\\n")
+
+if args[:2] == ["projects", "describe"]:
+    print("123456")
+    sys.exit(0)
+
+if args[:3] == ["builds", "triggers", "describe"]:
+    trigger_name = args[3]
+    if trigger_name == "reze-release-tag":
+        print(json.dumps({
+            "id": "d8544c4f-3fc9-45af-9428-e11f919b68a8",
+            "name": "reze-release-tag",
+            "description": "Old release description",
+            "filename": "cloudbuild.release.yaml",
+            "createTime": "2026-12-04T15:05:13.734787952Z",
+            "resourceName": "projects/reze-demo-123/locations/us-central1/triggers/d8544c4f-3fc9-45af-9428-e11f919b68a8",
+            "serviceAccount": "projects/reze-demo-123/serviceAccounts/reze-ci@reze-demo-123.iam.gserviceaccount.com",
+            "repositoryEventConfig": {
+                "repository": "projects/reze-demo-123/locations/us-central1/connections/gitlab-main/repositories/reze",
+                "repositoryType": "GITLAB_ENTERPRISE",
+                "push": {"tag": "^v[0-9]+\\\\.[0-9]+\\\\.[0-9]+$"},
+            },
+            "substitutions": {"_GITLAB_TOKEN_SECRET": "gitlab-ci-token"},
+        }))
+        sys.exit(0)
+    sys.exit(1)
+
+if args[:3] == ["builds", "triggers", "import"]:
+    for arg in args[3:]:
+        if arg.startswith("--source="):
+            src = pathlib.Path(arg.split("=", 1)[1])
+            pathlib.Path(os.environ["FAKE_GCLOUD_IMPORTED"]).write_text(
+                src.read_text(encoding="utf-8"), encoding="utf-8"
+            )
+    sys.exit(0)
+
+sys.exit(0)
+""",
+                encoding="utf-8",
+            )
+            fake_gcloud.chmod(0o755)
+
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+                "FAKE_GCLOUD_LOG": str(log_path),
+                "FAKE_GCLOUD_IMPORTED": str(imported_path),
+            }
+            proc = subprocess.run(
+                [
+                    str(ROOT / "scripts/gcp-ci-setup.sh"),
+                    "--project", "reze-demo-123",
+                    "--region", "us-central1",
+                    "--connection", "gitlab-main",
+                    "--repo", "reze",
+                    "--skip-image-build",
+                ],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("Creating or updating 2nd-gen GitLab Cloud Build triggers", proc.stdout)
+
+            calls = [
+                json.loads(line)
+                for line in log_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            create_calls = [c for c in calls if c[:4] == ["builds", "triggers", "create", "gitlab"]]
+            import_calls = [c for c in calls if c[:3] == ["builds", "triggers", "import"]]
+
+            created_names = [
+                next((a.split("=", 1)[1] for a in c if a.startswith("--name=")), None)
+                for c in create_calls
+            ]
+            self.assertEqual(created_names, ["reze-ci-main", "reze-ci-images"])
+            self.assertEqual(len(import_calls), 1)
+
+            imported = json.loads(imported_path.read_text(encoding="utf-8"))
+            self.assertEqual(imported["id"], "d8544c4f-3fc9-45af-9428-e11f919b68a8")
+            self.assertEqual(imported["name"], "reze-release-tag")
+            self.assertEqual(
+                imported["serviceAccount"],
+                "projects/reze-demo-123/serviceAccounts/reze-ci@reze-demo-123.iam.gserviceaccount.com",
+            )
+            self.assertEqual(imported["filename"], "cloudbuild.release.yaml")
+            self.assertEqual(imported["repositoryEventConfig"]["repositoryType"], "GITLAB_ENTERPRISE")
+            self.assertIn("beta|rc", imported["repositoryEventConfig"]["push"]["tag"])
+            self.assertEqual(imported["substitutions"]["_GITLAB_TOKEN_SECRET"], "gitlab-ci-token")
+            self.assertNotIn("createTime", imported)
+            self.assertNotIn("resourceName", imported)
+
 
 if __name__ == "__main__":
     unittest.main()

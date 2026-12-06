@@ -13,6 +13,12 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+### Changed
+
+- Updated `scripts/gcp-ci-setup.sh` so re-running setup reconciles existing
+  2nd-gen GitLab Cloud Build triggers in place via `gcloud builds triggers import`
+  instead of failing on duplicate creation.
+
 ### Fixed
 
 - Updated `scripts/ci/should-skip-branch-build.sh` to read GitLab API JSON

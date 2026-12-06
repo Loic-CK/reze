@@ -66,6 +66,111 @@ run_cmd() {
     fi
 }
 
+upsert_gitlab_trigger() {
+    local trigger_name="$1"
+    shift
+
+    if [[ "$DRY_RUN" -eq 0 ]]; then
+        local existing_json import_json
+        existing_json="$(mktemp)"
+        import_json="$(mktemp)"
+        if gcloud builds triggers describe "$trigger_name" \
+            --project="$PROJECT_ID" \
+            --region="$REGION" \
+            --format=json >"$existing_json" 2>/dev/null && [[ -s "$existing_json" ]]; then
+            local description="" repository="" branch_pattern="" tag_pattern=""
+            local included_files="" build_config="" substitutions="" service_account=""
+            local arg
+            for arg in "$@"; do
+                case "$arg" in
+                    --description=*) description="${arg#--description=}" ;;
+                    --repository=*) repository="${arg#--repository=}" ;;
+                    --branch-pattern=*) branch_pattern="${arg#--branch-pattern=}" ;;
+                    --tag-pattern=*) tag_pattern="${arg#--tag-pattern=}" ;;
+                    --included-files=*) included_files="${arg#--included-files=}" ;;
+                    --build-config=*) build_config="${arg#--build-config=}" ;;
+                    --substitutions=*) substitutions="${arg#--substitutions=}" ;;
+                    --service-account=*) service_account="${arg#--service-account=}" ;;
+                esac
+            done
+
+            python3 - "$existing_json" "$import_json" "$trigger_name" "$description" "$repository" \
+                "$branch_pattern" "$tag_pattern" "$included_files" "$build_config" \
+                "$substitutions" "$service_account" <<'PY'
+import json
+import pathlib
+import sys
+
+(
+    existing_path,
+    import_path,
+    trigger_name,
+    description,
+    repository,
+    branch_pattern,
+    tag_pattern,
+    included_files,
+    build_config,
+    substitutions,
+    service_account,
+) = sys.argv[1:12]
+
+data = json.loads(pathlib.Path(existing_path).read_text(encoding="utf-8"))
+data.pop("createTime", None)
+data.pop("resourceName", None)
+data["name"] = trigger_name
+data["description"] = description
+data["filename"] = build_config
+
+repo_event = data.get("repositoryEventConfig")
+if not isinstance(repo_event, dict):
+    repo_event = {}
+repo_event["repository"] = repository
+repo_event.pop("pullRequest", None)
+if branch_pattern:
+    repo_event["push"] = {"branch": branch_pattern}
+elif tag_pattern:
+    repo_event["push"] = {"tag": tag_pattern}
+data["repositoryEventConfig"] = repo_event
+
+if included_files:
+    data["includedFiles"] = [item for item in included_files.split(",") if item]
+else:
+    data.pop("includedFiles", None)
+
+if substitutions:
+    subs = data.get("substitutions")
+    if not isinstance(subs, dict):
+        subs = {}
+    for pair in substitutions.split(","):
+        if "=" in pair:
+            key, val = pair.split("=", 1)
+            subs[key] = val
+    data["substitutions"] = subs
+
+if service_account:
+    data["serviceAccount"] = service_account
+
+pathlib.Path(import_path).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+PY
+            gcloud builds triggers import \
+                --source="$import_json" \
+                --project="$PROJECT_ID" \
+                --region="$REGION" \
+                --quiet
+            rm -f "$existing_json" "$import_json"
+            return 0
+        fi
+        rm -f "$existing_json" "$import_json"
+    fi
+
+    run_cmd gcloud builds triggers create gitlab \
+        --project="$PROJECT_ID" \
+        --region="$REGION" \
+        --name="$trigger_name" \
+        "$@"
+}
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --project)
@@ -195,21 +300,15 @@ if [[ "$SKIP_IMAGE_BUILD" -eq 0 ]]; then
 fi
 
 if [[ "$SKIP_TRIGGERS" -eq 0 ]]; then
-    echo "==> 4. Creating 2nd-gen GitLab Cloud Build triggers for ${REPO_RESOURCE}"
-    run_cmd gcloud builds triggers create gitlab \
-        --project="$PROJECT_ID" \
-        --region="$REGION" \
-        --name="reze-ci-main" \
+    echo "==> 4. Creating or updating 2nd-gen GitLab Cloud Build triggers for ${REPO_RESOURCE}"
+    upsert_gitlab_trigger "reze-ci-main" \
         --description="ReZE branch CI (hygiene, unit tests, i386 build, package smoke)" \
         --repository="$REPO_RESOURCE" \
         --branch-pattern="^main$" \
         --build-config="cloudbuild.yaml" \
         ${TRIGGER_SA_ARGS[@]+"${TRIGGER_SA_ARGS[@]}"}
 
-    run_cmd gcloud builds triggers create gitlab \
-        --project="$PROJECT_ID" \
-        --region="$REGION" \
-        --name="reze-release-tag" \
+    upsert_gitlab_trigger "reze-release-tag" \
         --description="ReZE stable/beta/rc release (Generic Packages, server image, GitLab Release)" \
         --repository="$REPO_RESOURCE" \
         --tag-pattern="^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(beta|rc)\.(0|[1-9][0-9]*))?$" \
@@ -217,10 +316,7 @@ if [[ "$SKIP_TRIGGERS" -eq 0 ]]; then
         --substitutions="_GITLAB_TOKEN_SECRET=${SECRET_NAME}" \
         ${TRIGGER_SA_ARGS[@]+"${TRIGGER_SA_ARGS[@]}"}
 
-    run_cmd gcloud builds triggers create gitlab \
-        --project="$PROJECT_ID" \
-        --region="$REGION" \
-        --name="reze-ci-images" \
+    upsert_gitlab_trigger "reze-ci-images" \
         --description="Refresh pre-baked ci-lint & ci-native images when Dockerfile or fetch-sdk changes" \
         --repository="$REPO_RESOURCE" \
         --branch-pattern="^main$" \
