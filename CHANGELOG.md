@@ -13,6 +13,14 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+### Fixed
+
+- Removed duplicate prerelease-publishing steps (and the unescaped `$REF_NAME`
+  Cloud Build substitution collision in `build-native`) from `cloudbuild.yaml`,
+  restoring `reze-ci-main` as a secretless branch verification pipeline while
+  leaving `reze-release-tag` (`cloudbuild.release.yaml`) as the sole release
+  publisher for stable, `beta`, and `rc` tags.
+
 ## [3.0.0-beta.1] - 2026-12-06
 
 ### Added

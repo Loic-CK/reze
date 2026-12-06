@@ -1,11 +1,9 @@
-# GCP Cloud Build — Main verification and prerelease publication pipeline.
+# GCP Cloud Build — Branch / MR verification pipeline (Always Free e2-standard-2).
 #
 # Optimizations:
 #   - Uses pre-baked CI images (ci-lint:bookworm, ci-native:bullseye) with zero apt-get
 #     and pre-fetched SDKs (/opt/reze-sdk).
 #   - Verifies the current VERSION line already has its matching release tag.
-#   - Publishes a beta/RC release only when its exact tag points at COMMIT_SHA;
-#     later ordinary commits cannot republish an older prerelease.
 #   - Skips native C++ compilation & tarball smoke on docs/CI-only commits while still
 #     running gitops-check and Python/JS unit tests.
 #   - Parallel DAG: hygiene-and-tests runs concurrently with build-native.
@@ -14,13 +12,6 @@
 substitutions:
   _REGISTRY_IMAGE: 'registry.gitlab.com/loicck/reze'
   _GITLAB_PROJECT_ENCODED: 'LoicCK%2Freze'
-  _GITLAB_REGISTRY_USER: 'oauth2'
-  _GITLAB_TOKEN_SECRET: 'gitlab-ci-token'
-
-availableSecrets:
-  secretManager:
-    - versionName: 'projects/$PROJECT_ID/secrets/${_GITLAB_TOKEN_SECRET}/versions/latest'
-      env: 'GITLAB_TOKEN'
 
 steps:
   - id: 'check-release-line'
@@ -64,15 +55,11 @@ steps:
       - 'pipefail'
       - '-c'
       - |
-        if [[ -f .ci-skip-native && ! -s .ci-release-tag ]]; then
+        if [[ -f .ci-skip-native ]]; then
           echo "[cloudbuild] Skipping build-native."
           exit 0
         fi
-        REF_NAME="$SHORT_SHA"
-        if [[ -s .ci-release-tag ]]; then
-          REF_NAME="$(tr -d '[:space:]' < .ci-release-tag)"
-        fi
-        ./scripts/ci/build-and-package.sh "$REF_NAME"
+        ./scripts/ci/build-and-package.sh "$$SHORT_SHA"
 
   - id: 'package-smoke'
     name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
@@ -83,111 +70,11 @@ steps:
       - 'pipefail'
       - '-c'
       - |
-        if [[ -f .ci-skip-native && ! -s .ci-release-tag ]]; then
+        if [[ -f .ci-skip-native ]]; then
           echo "[cloudbuild] Skipping package-smoke."
           exit 0
         fi
         ./scripts/ci/package-smoke.sh
-
-  # Prerelease fallback: the main trigger is always present even when a
-  # 2nd-gen tag filter was not reconciled for beta/RC tags.
-  - id: 'fetch-release-assets'
-    name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
-    waitFor: ['check-skip']
-    entrypoint: 'bash'
-    env:
-      - 'GITLAB_PROJECT_ENCODED=${_GITLAB_PROJECT_ENCODED}'
-    secretEnv: ['GITLAB_TOKEN']
-    args:
-      - '-euo'
-      - 'pipefail'
-      - '-c'
-      - |
-        if [[ ! -s .ci-release-tag ]]; then exit 0; fi
-        ./scripts/ci/release-gitlab.sh fetch-assets
-
-  - id: 'verify-prerelease-tag'
-    name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
-    waitFor: ['check-skip']
-    entrypoint: 'bash'
-    env:
-      - 'GITLAB_PROJECT_ENCODED=${_GITLAB_PROJECT_ENCODED}'
-    secretEnv: ['GITLAB_TOKEN']
-    args:
-      - '-euo'
-      - 'pipefail'
-      - '-c'
-      - |
-        if [[ ! -s .ci-release-tag ]]; then exit 0; fi
-        ./scripts/ci/release-gitlab.sh verify-release-tag "$(cat .ci-release-tag)"
-
-  - id: 'upload-prerelease'
-    name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
-    waitFor: ['hygiene-and-tests', 'package-smoke', 'verify-prerelease-tag']
-    entrypoint: 'bash'
-    env:
-      - 'GITLAB_PROJECT_ENCODED=${_GITLAB_PROJECT_ENCODED}'
-    secretEnv: ['GITLAB_TOKEN']
-    args:
-      - '-euo'
-      - 'pipefail'
-      - '-c'
-      - |
-        if [[ ! -s .ci-release-tag ]]; then exit 0; fi
-        ./scripts/ci/release-gitlab.sh upload-packages "$(cat .ci-release-tag)"
-
-  - id: 'publish-prerelease-image'
-    name: 'gcr.io/cloud-builders/docker'
-    waitFor: ['hygiene-and-tests', 'package-smoke', 'fetch-release-assets', 'verify-prerelease-tag']
-    entrypoint: 'bash'
-    env:
-      - 'DOCKER_BUILDKIT=1'
-      - 'REGISTRY_IMAGE=${_REGISTRY_IMAGE}'
-      - 'GITLAB_REGISTRY_USER=${_GITLAB_REGISTRY_USER}'
-    secretEnv: ['GITLAB_TOKEN']
-    args:
-      - '-euo'
-      - 'pipefail'
-      - '-c'
-      - |
-        if [[ ! -s .ci-release-tag ]]; then exit 0; fi
-        TAG_NAME="$(cat .ci-release-tag)"
-        CHANNEL_TAG="$${TAG_NAME#*-}"
-        CHANNEL_TAG="$${CHANNEL_TAG%%.*}"
-        mkdir -p build/docker
-        cp "build/release/reze-native-$${TAG_NAME}.tar.gz" build/docker/reze-native.tar.gz
-        printf '%s' "$$GITLAB_TOKEN" | docker login -u "$$GITLAB_REGISTRY_USER" --password-stdin registry.gitlab.com
-        if docker manifest inspect "$${REGISTRY_IMAGE}/server:$${TAG_NAME}" >/dev/null 2>&1; then
-          echo "ERROR: immutable prerelease image tag already exists: $${TAG_NAME}" >&2
-          exit 1
-        fi
-        docker build \
-          --platform linux/amd64 \
-          --build-arg "REZE_TAG=$${TAG_NAME}" \
-          --build-arg BUILDKIT_INLINE_CACHE=1 \
-          --cache-from "$${REGISTRY_IMAGE}/server:$${CHANNEL_TAG}" \
-          -f scripts/docker/production.Dockerfile \
-          -t "$${REGISTRY_IMAGE}/server:$${TAG_NAME}" \
-          -t "$${REGISTRY_IMAGE}/server:$${CHANNEL_TAG}" \
-          .
-        docker push "$${REGISTRY_IMAGE}/server:$${TAG_NAME}"
-        docker push "$${REGISTRY_IMAGE}/server:$${CHANNEL_TAG}"
-
-  - id: 'release-prerelease-gitlab'
-    name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
-    waitFor: ['upload-prerelease', 'publish-prerelease-image']
-    entrypoint: 'bash'
-    env:
-      - 'GITLAB_PROJECT_ENCODED=${_GITLAB_PROJECT_ENCODED}'
-      - 'GITLAB_REGISTRY_IMAGE=${_REGISTRY_IMAGE}'
-    secretEnv: ['GITLAB_TOKEN']
-    args:
-      - '-euo'
-      - 'pipefail'
-      - '-c'
-      - |
-        if [[ ! -s .ci-release-tag ]]; then exit 0; fi
-        ./scripts/ci/release-gitlab.sh create-release "$(cat .ci-release-tag)"
 
 timeout: '900s'
 
