@@ -13,6 +13,7 @@
  */
 import * as reze from "reze";
 import { stripQuotes } from "./core/utils.js";
+import { createLifecycleRegistry } from "./core/lifecycle.js";
 import * as cfg from "./core/config.js";
 import * as core from "./core/engine.js";
 import * as classes from "./modules/classes.js";
@@ -65,6 +66,13 @@ function detectStandaloneMode() {
 }
 
 const runtimeMode = detectStandaloneMode();
+const stackLifecycle = createLifecycleRegistry({
+  onDiagnostic({ module, phase, detail }) {
+    if (phase.endsWith("-error")) {
+      reze.server.error(`[ReZE-JS] Lifecycle ${module} ${phase}: ${detail}`);
+    }
+  },
+});
 
 // Opt-in test/stress harnesses: native/scripts/tests/ is excluded from
 // production release tarballs, and main.js only imports it dynamically when
@@ -128,6 +136,20 @@ function logStartupSummary(reason) {
         `difficulty=${balance.difficultyScore ?? 0}`
     );
   }
+}
+
+function handleLifecycleStatus() {
+  const snapshot = stackLifecycle.diagnostics();
+  reze.server.print("=============== ReZE JS Lifecycle ===============");
+  reze.server.print(`Order: ${snapshot.initializationOrder.join(" -> ") || "(none)"}`);
+  for (const module of snapshot.modules) {
+    const state = module.initialized ? "ready" : "inactive";
+    const deps = module.dependencies.join(",") || "-";
+    const restore = module.restored ? " restored" : "";
+    const error = module.error ? ` error=${module.error}` : "";
+    reze.server.print(`${module.id}: ${state}${restore} deps=${deps}${error}`);
+  }
+  reze.server.print("=================================================");
 }
 
 // ============================================================================
@@ -461,6 +483,7 @@ const bootInfo = getBootState();
 reze.registerCommand("reze_native_status", handleNativeStatus);
 reze.registerCommand("reze_bsp_dump", handleBspDump);
 reze.registerCommand("reze_map_profile", handleMapProfile);
+reze.registerCommand("reze_js_lifecycle", handleLifecycleStatus);
 
 reze.on("client_command", (ev) => {
   const cmd = (ev.command || "").toLowerCase();
@@ -579,38 +602,115 @@ if (selftestsEnabled) {
 // Phase B full ReZE Native stack — active in STANDALONE mode (zero AMXX)
 if (runtimeMode.standalone) {
   cfg.loadConfig();
-  core.initCore();
-  classes.initClasses();
-  combat.initCombat();
-  mapprofile.initMapProfiler();
-  director.initDirector();
-  profiles.initProfiles();
-  economy.initEconomy();
-  shop.initShop();
-  hud.initHud();
-  stagehud.initStageHud();
-  admin.initAdmin();
-  rounds.initRounds();
-  grenades.initGrenades();
-  weapons.initWeapons();
-  items.initItems();
-  leader.initLeader();
-  zoneEditor.initZoneEditor();
-  lasers.initLasers();
-  bosses.initBosses();
-  materia.initMateria();
-  rpg.initRpg();
-  escalation.initEscalation();
-  radarPings.initRadarPings();
-  mapvote.initMapVote();
-  bots.initBots();
-  ezCompat.initEzCompat();
-  if (selftestsEnabled) {
-    const { initStandaloneSelfTest } = await import("./tests/standalone_selftest.js");
-    const { initStressDriver } = await import("./tests/stress_driver.js");
-    initStandaloneSelfTest();
-    initStressDriver();
+
+  const lifecycleModules = [
+    {
+      id: "core",
+      dependencies: [],
+      initialize: core.initCore,
+      snapshot: core.snapshotCoreLifecycle,
+      restore: core.restoreCoreLifecycle,
+    },
+    { id: "classes", dependencies: ["core"], initialize: classes.initClasses },
+    {
+      id: "combat",
+      dependencies: ["core"],
+      initialize: combat.initCombat,
+      snapshot: combat.snapshotCombatLifecycle,
+      restore: combat.restoreCombatLifecycle,
+    },
+    { id: "mapprofile", dependencies: ["core"], initialize: mapprofile.initMapProfiler },
+    {
+      id: "director",
+      dependencies: ["core", "mapprofile"],
+      initialize: director.initDirector,
+    },
+    {
+      id: "profiles",
+      dependencies: ["core"],
+      initialize: profiles.initProfiles,
+      snapshot: () => profiles.flushAllProfiles(0),
+    },
+    {
+      id: "economy",
+      dependencies: ["core", "profiles"],
+      initialize: economy.initEconomy,
+      snapshot: economy.saveAllPlayers,
+    },
+    {
+      id: "shop",
+      dependencies: ["classes", "director", "economy", "profiles"],
+      initialize: shop.initShop,
+      snapshot: shop.snapshotShopLifecycle,
+      restore: shop.restoreShopLifecycle,
+    },
+    { id: "hud", dependencies: ["core"], initialize: hud.initHud },
+    {
+      id: "stagehud",
+      dependencies: ["core", "director"],
+      initialize: stagehud.initStageHud,
+    },
+    { id: "admin", dependencies: ["core"], initialize: admin.initAdmin },
+    { id: "rounds", dependencies: ["core"], initialize: rounds.initRounds },
+    {
+      id: "grenades",
+      dependencies: ["combat", "shop"],
+      initialize: grenades.initGrenades,
+    },
+    {
+      id: "weapons",
+      dependencies: ["classes", "combat", "shop"],
+      initialize: weapons.initWeapons,
+    },
+    { id: "items", dependencies: ["shop"], initialize: items.initItems },
+    { id: "leader", dependencies: ["core", "shop"], initialize: leader.initLeader },
+    {
+      id: "zone-editor",
+      dependencies: ["core", "mapprofile"],
+      initialize: zoneEditor.initZoneEditor,
+    },
+    { id: "lasers", dependencies: ["core"], initialize: lasers.initLasers },
+    { id: "bosses", dependencies: ["core"], initialize: bosses.initBosses },
+    { id: "materia", dependencies: ["core"], initialize: materia.initMateria },
+    {
+      id: "rpg",
+      dependencies: ["core", "classes", "profiles", "shop"],
+      initialize: rpg.initRpg,
+      cleanup: rpg.cleanupRpgWebSessions,
+    },
+    {
+      id: "escalation",
+      dependencies: ["core", "director"],
+      initialize: escalation.initEscalation,
+    },
+    {
+      id: "radar-pings",
+      dependencies: ["core"],
+      initialize: radarPings.initRadarPings,
+    },
+    { id: "mapvote", dependencies: ["core"], initialize: mapvote.initMapVote },
+    { id: "bots", dependencies: ["core"], initialize: bots.initBots },
+    { id: "ez-compat", dependencies: ["core"], initialize: ezCompat.initEzCompat },
+  ];
+
+  for (const definition of lifecycleModules) stackLifecycle.register(definition);
+
+  try {
+    stackLifecycle.initializeAll();
+    if (selftestsEnabled) {
+      const { initStandaloneSelfTest } = await import("./tests/standalone_selftest.js");
+      const { initStressDriver } = await import("./tests/stress_driver.js");
+      initStandaloneSelfTest();
+      initStressDriver();
+    }
+  } catch (error) {
+    stackLifecycle.cleanupAll();
+    throw error;
   }
+
+  reze.on("prepare_reload", () => stackLifecycle.snapshotAll());
+  reze.on("before_reload", () => stackLifecycle.cleanupAll());
+  reze.on("after_reload", () => stackLifecycle.restoreAll());
 }
 
 if (selftestsEnabled && reze.state.get("reze.test.reloadRollbackProbe") === true) {

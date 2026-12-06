@@ -4,6 +4,7 @@ set -euo pipefail
 # GitLab Package Registry + Releases integration for GCP Cloud Build.
 #
 # Subcommands:
+#   verify-release-tag Verify TAG_NAME is an annotated GitLab release tag
 #   fetch-assets      Download and verify reze-assets-1.0.0.tar.gz into build/docker/
 #   upload-packages   Upload build/release/* artifacts for TAG_NAME to Generic Packages
 #   render-notes      Generate release_description.md from CHANGELOG.md for TAG_NAME
@@ -37,6 +38,44 @@ require_tag() {
         exit 1
     fi
     printf '%s\n' "$tag"
+}
+
+cmd_verify_release_tag() {
+    require_token
+    local tag
+    tag="$(require_tag "${1:-}")"
+    local encoded_tag
+    encoded_tag="$(python3 - "$tag" <<'PY'
+import sys
+from urllib.parse import quote
+
+print(quote(sys.argv[1], safe=""))
+PY
+)"
+    local response
+    response="$(mktemp)"
+    trap 'rm -f "$response"' RETURN
+    local tag_url="${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/repository/tags/${encoded_tag}"
+    curl --fail --silent --show-error \
+        -H "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+        "$tag_url" \
+        -o "$response"
+    python3 - "$tag" "$response" <<'PY'
+import json
+import sys
+
+tag, path = sys.argv[1:3]
+with open(path, encoding="utf-8") as fh:
+    data = json.load(fh)
+message = data.get("message")
+target = data.get("target")
+commit = (data.get("commit") or {}).get("id")
+if data.get("name") != tag:
+    raise SystemExit(f"[release-gitlab] ERROR: unexpected tag metadata for {tag}")
+if not isinstance(message, str) or not message.strip() or not target or target == commit:
+    raise SystemExit(f"[release-gitlab] ERROR: release tag {tag} is not annotated")
+PY
+    echo "[release-gitlab] Verified annotated GitLab release tag ${tag}."
 }
 
 cmd_fetch_assets() {
@@ -236,6 +275,7 @@ CMD="${1:-}"
 shift || true
 
 case "$CMD" in
+    verify-release-tag) cmd_verify_release_tag "$@" ;;
     fetch-assets)    cmd_fetch_assets "$@" ;;
     upload-packages) cmd_upload_packages "$@" ;;
     render-notes)    cmd_render_notes "$@" ;;

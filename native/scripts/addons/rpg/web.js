@@ -310,7 +310,7 @@ function cleanupWebSessionsForPlayer(playerId) {
   }
 }
 
-function cleanupAllWebSessions() {
+export function cleanupRpgWebSessions() {
   for (const [t] of webSessions) {
     reze.server.deleteFile(`${SESSIONS_DIR}/${t}.json`);
   }
@@ -494,8 +494,5 @@ export function registerRpgWebListeners() {
   reze.on("tick_10hz", pollWebBridgeOnTick);
   reze.on("player_disconnect", (ev) => {
     if (ev && ev.playerId >= 1) cleanupWebSessionsForPlayer(ev.playerId);
-  });
-  reze.on("before_reload", () => {
-    cleanupAllWebSessions();
   });
 }

@@ -22,7 +22,7 @@ import {
 import { resetPlayerCombatState, state } from "./state.js";
 import { MAX_SLOTS } from "./shared.js";
 
-function snapshotGrenadeBindings() {
+export function snapshotCombatLifecycle() {
   reze.state.set(
     "combat.playerGrenadeBinds",
     state.playerGrenades.map((row) =>
@@ -33,7 +33,7 @@ function snapshotGrenadeBindings() {
   );
 }
 
-function restoreGrenadeBindings() {
+export function restoreCombatLifecycle() {
   const snap = reze.state.get("combat.playerGrenadeBinds");
   if (Array.isArray(snap)) {
     for (let id = 0; id < MAX_SLOTS && id < snap.length; id++) {
@@ -82,9 +82,6 @@ export function initCombat() {
       resetPlayerCombatState(id, false);
     }
   });
-
-  reze.on("prepare_reload", snapshotGrenadeBindings);
-  reze.on("after_reload", restoreGrenadeBindings);
 
   core.on("player_spawn_post", handlePlayerSpawnPost);
   core.on("infect_pre", handleInfectPre);

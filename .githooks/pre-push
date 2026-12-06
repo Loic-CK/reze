@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+REMOTE_NAME="${1:-origin}"
+
+SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(beta|rc)\.(0|[1-9][0-9]*))?$'
+PUSH_PLAN="$(mktemp)"
+trap 'rm -f "$PUSH_PLAN"' EXIT
+cat > "$PUSH_PLAN"
+
+main_local=""
+main_remote=""
+declare -a pushed_tag_names=()
+declare -a pushed_tag_commits=()
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [[ -n "${local_ref:-}" ]] || continue
+
+    if [[ "$remote_ref" == "refs/heads/main" && ! "$local_sha" =~ ^0+$ ]]; then
+        main_local="$local_sha"
+        main_remote="$remote_sha"
+    fi
+
+    [[ "$remote_ref" == refs/tags/* ]] || continue
+    [[ ! "$local_sha" =~ ^0+$ ]] || continue
+
+    tag="${remote_ref#refs/tags/}"
+    if [[ "$tag" == v* && "${tag#v}" =~ $SEMVER_RE ]]; then
+        if [[ "$(git cat-file -t "$local_sha" 2>/dev/null || true)" != "tag" ]]; then
+            echo "[pre-push] ERROR: release tag ${tag} must be annotated." >&2
+            exit 1
+        fi
+        version="$(git show "${local_sha}^{commit}:VERSION" 2>/dev/null | tr -d '[:space:]' || true)"
+        if [[ "$version" != "${tag#v}" ]]; then
+            echo "[pre-push] ERROR: release tag ${tag} points to VERSION '${version:-<missing>}'." >&2
+            echo "[pre-push] Expected tag: v${version}" >&2
+            echo "[pre-push] Delete only the unpushed local tag and recreate it at the correct release commit." >&2
+            exit 1
+        fi
+        pushed_tag_names+=("$tag")
+        pushed_tag_commits+=("$(git rev-parse "${local_sha}^{commit}")")
+    elif [[ "$tag" =~ ^v[0-9] ]]; then
+        echo "[pre-push] ERROR: release-like tag '${tag}' is not valid SemVer." >&2
+        exit 1
+    fi
+done < "$PUSH_PLAN"
+
+if [[ -n "$main_local" && -n "$main_remote" && ! "$main_remote" =~ ^0+$ ]]; then
+    if ! git cat-file -e "${main_remote}^{commit}" 2>/dev/null; then
+        echo "[pre-push] ERROR: remote main commit is unavailable locally; fetch before pushing a release." >&2
+        exit 1
+    fi
+    if ! git diff --quiet "$main_remote" "$main_local" -- VERSION; then
+        version="$(git show "${main_local}:VERSION" | tr -d '[:space:]')"
+        if [[ ! "$version" =~ $SEMVER_RE ]]; then
+            echo "[pre-push] ERROR: VERSION '${version}' is not valid release SemVer." >&2
+            exit 1
+        fi
+        expected_tag="v${version}"
+        found=0
+        for i in "${!pushed_tag_names[@]}"; do
+            if [[ "${pushed_tag_names[$i]}" == "$expected_tag" ]]; then
+                if [[ "${pushed_tag_commits[$i]:-}" != "$main_local" ]]; then
+                    echo "[pre-push] ERROR: ${expected_tag} must point to the main commit being pushed." >&2
+                    exit 1
+                fi
+                found=1
+                break
+            fi
+        done
+        if [[ "$found" -eq 0 ]]; then
+            remote_tag_refs="$(
+                git ls-remote --tags "$REMOTE_NAME" \
+                    "refs/tags/${expected_tag}^{}" 2>/dev/null || true
+            )"
+            remote_tag_commit="$(
+                awk '$2 == "refs/tags/'"${expected_tag}"'^{}" { print $1 }' \
+                    <<< "$remote_tag_refs"
+            )"
+            if [[ "$remote_tag_commit" == "$main_local" ]]; then
+                echo "[pre-push] Matching annotated release tag ${expected_tag} is already remote."
+                found=1
+            elif [[ -n "$remote_tag_commit" ]]; then
+                echo "[pre-push] ERROR: remote ${expected_tag} points to a different commit." >&2
+                exit 1
+            fi
+        fi
+        if [[ "$found" -eq 0 ]]; then
+            echo "[pre-push] ERROR: this push changes VERSION to ${version} without pushing ${expected_tag}." >&2
+            echo "[pre-push] Create the annotated tag and push main plus the tag with --follow-tags." >&2
+            exit 1
+        fi
+    fi
+fi

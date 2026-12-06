@@ -387,6 +387,8 @@ declare module "reze" {
     map_end: () => void;
     tick_10hz: (gameTime: number) => void;
     tick_1hz: (gameTime: number) => void;
+    /** Runs before a candidate reload context is created so persistent state can be captured. */
+    prepare_reload: () => void;
     before_reload: () => void;
     after_reload: (reloadCount: number) => void;
     round_start_pre: (ev: RoundStartEvent) => void;

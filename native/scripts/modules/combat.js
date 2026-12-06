@@ -29,4 +29,8 @@ export {
   trackImpactGrenade,
   isImpactGrenadeTracked,
 } from "./combat/grenades.js";
-export { initCombat } from "./combat/lifecycle.js";
+export {
+  initCombat,
+  snapshotCombatLifecycle,
+  restoreCombatLifecycle,
+} from "./combat/lifecycle.js";

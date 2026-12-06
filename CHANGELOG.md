@@ -13,23 +13,25 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [3.0.0-beta.1] - 2026-12-06
+
+### Added
+
+- Added a generated, deterministic modder API manifest and Markdown reference:
+  `docs/reze-api.json` and `docs/REZE_API.md`.
+- Added `tests/run_fastdl_bridge_test.sh`, which exercises the live
+  FastDL → QuickJS → RPG → HTTP bridge against an isolated HLDS runtime.
+
 ### Changed
 
+- Added effective-configuration validation with source-file diagnostics and
+  stronger C++/TypeScript binding contract checks while preserving extension
+  keys and fallback behavior for invalid known settings.
+- Centralized core JavaScript module ordering and reload state transitions in a
+  lightweight lifecycle registry, including `reze_js_lifecycle` diagnostics.
 - Updated `scripts/gcp-ci-setup.sh` so re-running setup reconciles existing
   2nd-gen GitLab Cloud Build triggers in place via `gcloud builds triggers import`
   instead of failing on duplicate creation.
-
-### Fixed
-
-- Updated `scripts/ci/should-skip-branch-build.sh` to read GitLab API JSON
-  responses from a temporary file instead of passing them via CLI arguments,
-  preventing `Argument list too long` failures on large commits in shallow
-  Cloud Build clones.
-
-## [3.0.0-beta.1] - 2026-12-06
-
-### Changed
-
 - Moved active development to the SemVer prerelease line
   `3.0.0-beta.1`, with `:beta` as the moving test channel and `:latest`
   reserved for stable releases.
@@ -38,6 +40,16 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ### Fixed
 
+- Prevented branch CI from silently skipping verification for tagged commits,
+  added GitLab tag existence checks to Cloud Build, and added a pre-push guard
+  requiring annotated release tags to match the target commit's `VERSION`.
+- Updated `scripts/ci/should-skip-branch-build.sh` to read GitLab API JSON
+  responses from a temporary file instead of passing them via CLI arguments,
+  preventing `Argument list too long` failures on large commits in shallow
+  Cloud Build clones.
+- Stabilized the native boss-dash arena-wall self-test by keeping its virtual
+  wall vertically above and below moving test players, preventing false passes
+  under the wall during jump or bhop movement.
 - Prevented native x86_64 startup and opt-in selftest workloads from being
   incorrectly interrupted by gameplay callback/event watchdog budgets, while
   retaining the tighter limits for normal callbacks and events.

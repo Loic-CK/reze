@@ -52,4 +52,8 @@ export {
   endRound,
 } from "./engine/gameplay.js";
 
-export { initCore } from "./engine/runtime.js";
+export {
+  initCore,
+  snapshotCoreLifecycle,
+  restoreCoreLifecycle,
+} from "./engine/runtime.js";

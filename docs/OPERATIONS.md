@@ -360,6 +360,7 @@ Fresh installer runs dynamically add and deduplicate
 - `meta list` — must show `ReZE Native RUN — reze_mm_i386.so` with a version matching `VERSION`
 - `reze_status` — ReZE Native engine status (config, entities, reload state)
 - `reze_native_status` — native standalone engine status
+- `reze_js_lifecycle` — dependency order and snapshot/restore state for JS modules
 
 ---
 
@@ -434,7 +435,7 @@ native/scripts/
 │                    # los.js, mapprofile.js, shop.js, stagehud.js, zone_editor.js
 ├── addons/
 ├── tests/
-└── types/           # reze.d.ts (single source of truth for the `reze` API), mapprofile.d.ts
+└── types/           # reze.d.ts (single source of truth for the `reze` API)
 ```
 
 Notable modules:

@@ -30,6 +30,10 @@ details that already have a canonical home belong in the linked documentation.
   config, API, script, packaging, infrastructure, tooling, or user-visible
   documentation changes. Pure rule-only or typo-only edits are exempt, but state
   the exemption in the handoff.
+- Ordinary commits never trigger or create a release. After roughly four
+  substantial user-visible or operational commits, or one cross-cutting
+  milestone, ask the maintainer whether to cut the active beta; do not bump,
+  tag, or publish a release unless they explicitly approve it.
 - Cut a release only when the maintainer explicitly requests it:
   - A beta cut advances the active prerelease, normally
     `X.Y.Z-beta.N` to `X.Y.Z-beta.N+1`.

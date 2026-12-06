@@ -195,10 +195,6 @@ export function registerProfileRuntime({
     flushAllProfiles(0);
   });
 
-  reze.on("prepare_reload", () => {
-    flushAllProfiles(0);
-  });
-
   let tickCount = 0;
   core.on("tick_1hz", () => {
     tickCount++;

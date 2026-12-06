@@ -59,12 +59,6 @@ export function initCore() {
   precacheCoreSounds();
   applyTeamPolicyCvars();
   cacheMapSpawns();
-  restoreLiveSnapshot();
-
-  // Persist live match/player state so a mid-round `reze_js_reload` can restore it
-  reze.on("prepare_reload", () => {
-    saveLiveSnapshot();
-  });
 
   cfg.onReload(() => {
     refreshCoreConfig();
@@ -586,4 +580,12 @@ export function initCore() {
   });
 
   reze.server.log(`[ReZE Core] Native JS Core initialized (config rev ${cfg.getRevision()}).`);
+}
+
+export function snapshotCoreLifecycle() {
+  saveLiveSnapshot();
+}
+
+export function restoreCoreLifecycle() {
+  restoreLiveSnapshot();
 }

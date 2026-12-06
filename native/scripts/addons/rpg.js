@@ -45,6 +45,7 @@ import {
   pollWebBridge,
   registerRpgWebListeners,
   resolveWebBaseUrl,
+  cleanupRpgWebSessions,
 } from "./rpg/web.js";
 
 export {
@@ -79,6 +80,8 @@ export {
 };
 
 let initialized = false;
+
+export { cleanupRpgWebSessions };
 
 /**
  * Load RPG configuration and register progression, menu, web bridge, command,

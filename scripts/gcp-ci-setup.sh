@@ -118,6 +118,7 @@ import sys
 data = json.loads(pathlib.Path(existing_path).read_text(encoding="utf-8"))
 data.pop("createTime", None)
 data.pop("resourceName", None)
+data.pop("disabled", None)
 data["name"] = trigger_name
 data["description"] = description
 data["filename"] = build_config

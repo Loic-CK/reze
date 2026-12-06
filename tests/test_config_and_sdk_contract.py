@@ -27,6 +27,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import unittest
 from collections import deque
 
@@ -146,18 +147,28 @@ def parse_cpp_module(cpp_path):
         mv = re.match(r"JSValue (\w+) = JS_NewObject\(ctx\);", line)
         if mv:
             cur_var = mv.group(1)
-            cur = {"methods": set(), "props": {}, "enum": {}}
+            cur = {
+                "methods": set(), "method_arities": {},
+                "method_callbacks": {}, "props": {}, "prop_callbacks": {},
+                "enum": {},
+            }
             continue
         if cur_var is None:
             continue
-        mm = re.match(r"SetMethod\(ctx, %s, \"(\w+)\"" % cur_var, line)
+        mm = re.match(
+            r"SetMethod\(ctx, %s, \"(\w+)\",\s*(\w+),\s*(-?\d+)\)" % cur_var,
+            line,
+        )
         if mm:
             cur["methods"].add(mm.group(1))
+            cur["method_callbacks"][mm.group(1)] = mm.group(2)
+            cur["method_arities"][mm.group(1)] = int(mm.group(3))
             continue
         mg = re.match(
             r"SetGetterSetter\(ctx, %s, \"(\w+)\",\s*(\w+),\s*(\w+)\)" % cur_var, line)
         if mg:
             cur["props"][mg.group(1)] = mg.group(3) != "nullptr"
+            cur["prop_callbacks"][mg.group(1)] = mg.group(2)
             continue
         me = re.match(
             r"JS_SetPropertyStr\(ctx, %s, \"(\w+)\",\s*JS_NewInt32\(ctx, (-?\d+)\)\)" % cur_var,
@@ -178,16 +189,25 @@ def parse_cpp_module(cpp_path):
             raise AssertionError("%s not found in js_bindings.cpp" % fn)
         pbody = extract_braced_block(src, mi.end() - 1)
         methods, props = set(), {}
+        method_arities, method_callbacks, prop_callbacks = {}, {}, {}
         for line in pbody.splitlines():
             line = line.strip()
-            mm = re.match(r"SetMethod\(ctx, proto, \"(\w+)\"", line)
+            mm = re.match(r"SetMethod\(ctx, proto, \"(\w+)\",\s*(\w+),\s*(-?\d+)\)", line)
             if mm:
                 methods.add(mm.group(1))
+                method_callbacks[mm.group(1)] = mm.group(2)
+                method_arities[mm.group(1)] = int(mm.group(3))
                 continue
             mg = re.match(r"SetGetterSetter\(ctx, proto, \"(\w+)\",\s*(\w+),\s*(\w+)\)", line)
             if mg:
                 props[mg.group(1)] = mg.group(3) != "nullptr"
-        protos[fn] = {"methods": methods, "props": props}
+                prop_callbacks[mg.group(1)] = mg.group(2)
+        protos[fn] = {
+            "methods": methods, "props": props,
+            "method_arities": method_arities,
+            "method_callbacks": method_callbacks,
+            "prop_callbacks": prop_callbacks,
+        }
 
     return kreze_exports, module_exports, namespaces, protos
 
@@ -215,6 +235,44 @@ def parse_ts_members(block_body):
                     props[mp.group(2)] = bool(mp.group(1))
         depth += line.count("{") - line.count("}")
     return methods, props
+
+
+def split_top_level_csv(text):
+    """Split a parameter list without splitting callback/object parameter types."""
+    if not text.strip():
+        return []
+    parts, start, depth = [], 0, 0
+    for idx, char in enumerate(text):
+        if char in "({[<":
+            depth += 1
+        elif char in ")}]>":
+            depth = max(0, depth - 1)
+        elif char == "," and depth == 0:
+            parts.append(text[start:idx].strip())
+            start = idx + 1
+    parts.append(text[start:].strip())
+    return [part for part in parts if part]
+
+
+def parse_ts_signatures(block_body):
+    """Return method -> {arity, required, return_type} for depth-0 methods."""
+    methods = {}
+    pattern = re.compile(
+        r"(?m)^\s*(\w+)\s*(?:<[^>]*>)?\s*\((.*?)\)\s*:\s*([^;\n]+);",
+        flags=re.S,
+    )
+    for match in pattern.finditer(block_body):
+        params = split_top_level_csv(match.group(2))
+        methods[match.group(1)] = {
+            "arity": len(params),
+            "required": sum(
+                1 for param in params
+                if "?" not in param.split(":", 1)[0] and
+                not param.lstrip().startswith("...")
+            ),
+            "return_type": match.group(3).strip(),
+        }
+    return methods
 
 
 def parse_dts_module(dts_path):
@@ -256,6 +314,79 @@ def parse_dts_module(dts_path):
 
     runtime_exports = functions | set(const_namespaces) | set(enums)
     return runtime_exports, const_namespaces, enums, ifaces
+
+
+def parse_dts_contracts(dts_path):
+    """Parse arity and return types for functions, namespaces, and interfaces."""
+    with open(dts_path, "r", encoding="utf-8") as fh:
+        raw = fh.read()
+    src = strip_comments(raw)
+    module = extract_braced_block(src, re.search(r'declare module "reze" \{', src).end() - 1)
+
+    contracts = {}
+    for match in re.finditer(
+        r"export function (\w+)\s*(?:<[^>]*>)?\s*\(([^;]*)\)\s*:\s*([^;]+);",
+        module,
+    ):
+        params = split_top_level_csv(match.group(2))
+        contracts[("module", match.group(1))] = {
+            "arity": len(params),
+            "required": sum(
+                1 for param in params
+                if "?" not in param.split(":", 1)[0] and
+                not param.lstrip().startswith("...")
+            ),
+            "return_type": match.group(3).strip(),
+        }
+
+    for match in re.finditer(r"export const (\w+): \{", module):
+        for method, signature in parse_ts_signatures(
+            extract_braced_block(module, match.end() - 1)
+        ).items():
+            contracts[(match.group(1), method)] = signature
+    for owner in ("Player", "Entity"):
+        match = re.search(r"export interface %s \{" % owner, module)
+        for method, signature in parse_ts_signatures(
+            extract_braced_block(module, match.end() - 1)
+        ).items():
+            contracts[(owner, method)] = signature
+    return contracts
+
+
+def parse_cpp_callback_types():
+    """Infer primitive return categories from directly returning JS callbacks."""
+    sources = []
+    bindings_dir = os.path.join(REPO_ROOT, "native", "src", "js_bindings")
+    for filename in sorted(os.listdir(bindings_dir)):
+        if filename.endswith(".cpp"):
+            with open(os.path.join(bindings_dir, filename), "r", encoding="utf-8") as fh:
+                sources.append(strip_comments(fh.read()))
+
+    result = {}
+    for source in sources:
+        for match in re.finditer(r"\bJSValue\s+(\w+)\s*\(", source):
+            try:
+                body = extract_braced_block(source, source.find("{", match.end()))
+            except ValueError:
+                continue
+            categories = set()
+            if re.search(r"\breturn\b[^;]*\bJS_NewString(?:Len)?\s*\(", body):
+                categories.add("string")
+            if re.search(
+                r"\breturn\b[^;]*\bJS_New(?:Int(?:8|16|32)|Uint32|Float64)\s*\(",
+                body,
+            ):
+                categories.add("number")
+            if re.search(
+                r"\breturn\b[^;]*(?:\bJS_NewBool\s*\(|\bJS_TRUE\b|\bJS_FALSE\b)",
+                body,
+            ):
+                categories.add("boolean")
+            if re.search(r"\breturn\s+JS_UNDEFINED\b", body):
+                categories.add("void")
+            if categories:
+                result[match.group(1)] = categories
+    return result
 
 
 def member_drift(cpp_side, dts_side):
@@ -306,6 +437,115 @@ class ConfigAndSdkContractTests(unittest.TestCase):
                     data, dict,
                     "%s: top-level JSON value must be an object, got %s"
                     % (rel, type(data).__name__))
+
+    def test_effective_config_validation_uses_overlays_and_preserves_extensions(self):
+        """The validator must inspect the final layered value, not each file."""
+        layers = [
+            {"core": {"min_players": 2}},
+            {"core": {"min_players": 4}},
+            {"core": {"min_players": 6}},
+            {"core": {"min_players": 8}},
+            {"core": {"min_players": "invalid"}},
+        ]
+        effective = {}
+        origins = {}
+
+        def merge(target, source, origin, path=""):
+            for key, value in source.items():
+                setting = "%s.%s" % (path, key) if path else key
+                if isinstance(value, dict) and isinstance(target.get(key), dict):
+                    merge(target[key], value, origin, setting)
+                else:
+                    target[key] = json.loads(json.dumps(value))
+                    origins[setting] = origin
+
+        for index, layer in enumerate(layers):
+            merge(
+                effective, layer,
+                ("base", "domain", "prefix", "map", "local")[index],
+            )
+        effective["plugin_extension"] = {"custom_limit": "unbounded"}
+
+        program = r"""
+          import { validateEffectiveConfig } from
+            "./native/scripts/core/config_validation.js";
+          let input = "";
+          for await (const chunk of process.stdin) input += chunk;
+          const payload = JSON.parse(input);
+          const result = validateEffectiveConfig(payload.config, payload.origins);
+          process.stdout.write(JSON.stringify(result));
+        """
+        completed = subprocess.run(
+            ["node", "--input-type=module", "-e", program],
+            cwd=REPO_ROOT,
+            input=json.dumps({"config": effective, "origins": origins}),
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        result = json.loads(completed.stdout)
+        self.assertEqual(
+            result["config"]["plugin_extension"],
+            {"custom_limit": "unbounded"},
+            "unknown extension-owned keys must survive validation",
+        )
+        self.assertNotIn(
+            "min_players", result["config"]["core"],
+            "an invalid final value must be removed so typed consumers use fallback",
+        )
+        matching = [
+            diagnostic for diagnostic in result["diagnostics"]
+            if diagnostic["path"] == "core.min_players"
+        ]
+        self.assertEqual(len(matching), 1)
+        self.assertEqual(matching[0]["file"], "local")
+
+    def test_checked_in_config_is_valid_as_effective_configuration(self):
+        core = load_json("configs/reze/core.json")
+        origins = {}
+        for domain in ("classes", "weapons", "items", "rpg", "bots"):
+            core[domain] = load_json("configs/reze/%s.json" % domain)
+            origins[domain] = "configs/reze/%s.json" % domain
+        program = r"""
+          import { validateEffectiveConfig } from
+            "./native/scripts/core/config_validation.js";
+          let input = "";
+          for await (const chunk of process.stdin) input += chunk;
+          const payload = JSON.parse(input);
+          process.stdout.write(JSON.stringify(
+            validateEffectiveConfig(payload.config, payload.origins).diagnostics
+          ));
+        """
+        completed = subprocess.run(
+            ["node", "--input-type=module", "-e", program],
+            cwd=REPO_ROOT,
+            input=json.dumps({"config": core, "origins": origins}),
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(json.loads(completed.stdout), [])
+
+    def test_runtime_config_load_validates_after_all_layers(self):
+        config_js = os.path.join(
+            REPO_ROOT, "native", "scripts", "core", "config.js"
+        )
+        with open(config_js, "r", encoding="utf-8") as fh:
+            source = fh.read()
+        validation_call = source.index(
+            "validateEffectiveConfig(mergedRoot, origins)"
+        )
+        prefix_layer = source.index("maps/prefixes/${prefix}.json")
+        map_layer = source.index("maps/${mapName}.json")
+        local_layer = source.index("maps/${mapName}.local.json")
+        self.assertLess(prefix_layer, map_layer)
+        self.assertLess(map_layer, local_layer)
+        self.assertLess(local_layer, validation_call,
+                        "effective validation must run after prefix/map/local overlays")
 
     # ------------------------------------------------------------------
     # 2. core / classes / items / weapons schema
@@ -591,6 +831,69 @@ class ConfigAndSdkContractTests(unittest.TestCase):
             "setGoal", "setDifficulty", "setPersonality",
         ):
             self.assertIn(expected, dts_raw, "reze.d.ts missing bot/backend symbol %s" % expected)
+
+    def test_cpp_native_arity_and_primitive_returns_match_dts(self):
+        _kreze, _exports, namespaces, protos = parse_cpp_module(JS_BINDINGS_CPP)
+        contracts = parse_dts_contracts(REZE_DTS)
+        cpp_callback_types = parse_cpp_callback_types()
+
+        owners = {
+            name: namespace
+            for name, namespace in namespaces.items()
+            if not namespace["enum"]
+        }
+        owners["Player"] = protos["InstallPlayerPrototype"]
+        owners["Entity"] = protos["InstallEntityPrototype"]
+        enum_type_names = {
+            "CsTeam", "ArmorType", "GiveType", "WinStatus", "GrenadeSlot",
+        }
+        string_aliases = {"SemiclipMode", "HideMode"}
+
+        for owner, cpp_side in sorted(owners.items()):
+            for method, cpp_arity in sorted(cpp_side["method_arities"].items()):
+                with self.subTest(owner=owner, method=method, contract="arity"):
+                    signature = contracts.get((owner, method))
+                    self.assertIsNotNone(signature, "missing TypeScript signature")
+                if signature is None:
+                    continue
+                with self.subTest(owner=owner, method=method, contract="arity-values"):
+                    self.assertLessEqual(
+                        signature["required"], cpp_arity,
+                        "C++ advertised arity is too small for required TS parameters",
+                    )
+                    self.assertLessEqual(
+                        cpp_arity, signature["arity"],
+                        "C++ advertised arity exceeds declared TS parameters",
+                    )
+
+                callback = cpp_side["method_callbacks"][method]
+                inferred = cpp_callback_types.get(callback)
+                if not inferred or len(inferred) != 1:
+                    continue
+                signature_return = signature["return_type"].replace(" ", "")
+                dts_types = set(signature_return.split("|"))
+                dts_types.discard("null")
+                dts_types.discard("undefined")
+                dts_types = {
+                    (
+                        "number" if type_name in enum_type_names
+                        else "string" if (
+                            type_name in string_aliases or
+                            type_name.startswith('"') or type_name.startswith("'")
+                        )
+                        else type_name
+                    )
+                    for type_name in dts_types
+                }
+                if not dts_types & {"void", "boolean", "number", "string"}:
+                    continue
+                with self.subTest(owner=owner, method=method, contract="return"):
+                    self.assertIn(
+                        inferred.pop(),
+                        dts_types,
+                        "C++ callback %s has a primitive return type absent from %s"
+                        % (callback, signature["return_type"]),
+                    )
 
     # ------------------------------------------------------------------
     # 5. bots.json schema integrity

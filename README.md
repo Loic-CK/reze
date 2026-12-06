@@ -248,7 +248,7 @@ Chat commands work in `say` / `say_team` with `/` or `!` prefix.
 | **Materia** | `2` + Click (or `E`) · `G` · `/entwatch` | Cast equipped Materia, throw/drop Materia, EntWatch HUD |
 | **3D Editors (Admin)** | `/bossedit` · `/laseredit` · `/materiaedit` · `/zones` · `/zeadmin` | Live in-game boss, laser, Materia, zone & admin studios |
 | **Live Reload (RCON)** | `reze_reload` · `reze_js_reload` | Hot-reload JSON configs or atomically swap JS mid-round |
-| **Diagnostics (RCON)** | `reze_status` · `reze_native_status` · `reze_map_profile` · `reze_js_perf_dump` | Engine health, BSP profile, and JS micro-profiler snapshot |
+| **Diagnostics (RCON)** | `reze_status` · `reze_native_status` · `reze_js_lifecycle` · `reze_map_profile` · `reze_js_perf_dump` | Engine health, module lifecycle, BSP profile, and JS micro-profiler snapshots |
 
 See the complete player, editor, and RCON command list in [Command Reference](docs/MODDING_GUIDE.md#5-command-reference).
 
@@ -261,6 +261,7 @@ See the complete player, editor, and RCON command list in [Command Reference](do
 | [Server Setup & Operations](docs/OPERATIONS.md) | `./scripts/install.sh`, `./start.sh`, Docker workflows, SteamCMD, C++ build, cvars, and test harness |
 | [Escapers-Zone Compatibility](docs/ESCAPERS_ZONE_COMPAT.md) | Run Classic ZE 1.x & ZE Rebuild 1.x Extra Items & Extra Gameplay `.amxx` plugins natively on ReZE |
 | [Modding & Config Guide](docs/MODDING_GUIDE.md) | Cascading JSON configs, onboarding `ze_` maps, custom classes/weapons/addons, and full command reference |
+| [Modder API Reference](docs/REZE_API.md) | Generated QuickJS namespaces, methods, events, player/entity interfaces, mutability, and machine-readable JSON manifest |
 | [Native Architecture](docs/NATIVE_ARCHITECTURE.md) | C++20 Metamod-R host, ReHLDS/ReGameDLL hooks, QuickJS-ng bridge, BSP parser, and 60 Hz subsystems |
 | [Bot Architecture Audit](docs/BOT_RESEARCH_2026.md) | Current bot implementation diagnosis, 2026 alternatives, and the recommended YaPB hybrid spike |
 | [GitOps & Releases](docs/GITOPS.md) | SemVer `VERSION`, `./scripts/deploy.sh`, CI pipelines, and repository layout |

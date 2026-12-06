@@ -15,6 +15,7 @@
  */
 
 import * as reze from "reze";
+import { validateEffectiveConfig } from "./config_validation.js";
 
 const CONFIG_DIRS = [
   "addons/amxmodx/configs/reze",
@@ -33,6 +34,7 @@ let domainConfigs = {
 };
 let revision = 0;
 let loaded = false;
+let diagnostics = [];
 const reloadListeners = new Set();
 
 function isPlainObject(val) {
@@ -53,19 +55,32 @@ function deepClone(val) {
   return out;
 }
 
-function deepMerge(target, source) {
+function deepMerge(target, source, origins, sourceFile, basePath = "") {
   if (!isPlainObject(source)) return target;
   const out = isPlainObject(target) ? target : {};
   for (const key of Object.keys(source)) {
     if (FORBIDDEN_MERGE_KEYS.has(key)) continue;
+    const path = basePath ? `${basePath}.${key}` : key;
     const srcVal = source[key];
     if (isPlainObject(srcVal) && isPlainObject(out[key])) {
-      out[key] = deepMerge(out[key], srcVal);
+      out[key] = deepMerge(out[key], srcVal, origins, sourceFile, path);
     } else {
       out[key] = deepClone(srcVal);
+      recordDescendantOrigins(origins, path, srcVal, sourceFile);
     }
   }
   return out;
+}
+
+function recordDescendantOrigins(origins, path, value, sourceFile) {
+  origins.set(path, sourceFile);
+  if (Array.isArray(value)) return;
+  if (!isPlainObject(value)) return;
+  for (const key of Object.keys(value)) {
+    if (!FORBIDDEN_MERGE_KEYS.has(key)) {
+      recordDescendantOrigins(origins, `${path}.${key}`, value[key], sourceFile);
+    }
+  }
 }
 
 function readJsonFile(relPath) {
@@ -73,8 +88,26 @@ function readJsonFile(relPath) {
   const raw = reze.server.readFile(relPath);
   if (raw === null || raw.trim() === "") return null;
   try {
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (!isPlainObject(parsed)) {
+      const message = `${relPath}: top-level JSON value must be an object; layer ignored`;
+      diagnostics.push({
+        path: "",
+        file: relPath,
+        code: "invalid-config-layer",
+        message,
+      });
+      reze.server.error(`[ReZE Config] ${message}`);
+      return null;
+    }
+    return parsed;
   } catch (err) {
+    diagnostics.push({
+      path: "",
+      file: relPath,
+      code: "json-parse-error",
+      message: `${relPath}: JSON parse error: ${err}`,
+    });
     reze.server.error(`[ReZE Config] JSON parse error in ${relPath}: ${err}`);
     return null;
   }
@@ -87,14 +120,9 @@ function extractMapPrefix(mapName) {
   return lower.slice(0, idx);
 }
 
-function applyLayer(mergedRoot, mergedDomains, obj) {
+function applyLayer(mergedRoot, obj, origins, sourceFile) {
   if (!isPlainObject(obj)) return;
-  deepMerge(mergedRoot, obj);
-  for (const domain of DOMAINS) {
-    if (isPlainObject(obj[domain])) {
-      mergedDomains[domain] = deepMerge(mergedDomains[domain], obj[domain]);
-    }
-  }
+  deepMerge(mergedRoot, obj, origins, sourceFile);
 }
 
 /**
@@ -103,14 +131,9 @@ function applyLayer(mergedRoot, mergedDomains, obj) {
  * @returns The mutable root configuration object used internally by this module.
  */
 export function loadConfig() {
+  diagnostics = [];
+  const origins = new Map();
   const mergedRoot = {};
-  const mergedDomains = {
-    classes: {},
-    weapons: {},
-    items: {},
-    rpg: {},
-    bots: {},
-  };
 
   const mapName = String(reze.server.mapName || "").toLowerCase();
   const prefix = extractMapPrefix(mapName);
@@ -119,22 +142,20 @@ export function loadConfig() {
   for (const dir of CONFIG_DIRS) {
     const coreObj = readJsonFile(`${dir}/core.json`);
     if (coreObj) {
-      applyLayer(mergedRoot, mergedDomains, coreObj);
+      applyLayer(mergedRoot, coreObj, origins, `${dir}/core.json`);
     }
 
     for (const domain of DOMAINS) {
       const domObj = readJsonFile(`${dir}/${domain}.json`);
       if (domObj) {
-        if (isPlainObject(domObj)) {
-          mergedDomains[domain] = deepMerge(mergedDomains[domain], domObj);
-          mergedRoot[domain] = deepMerge(
-            isPlainObject(mergedRoot[domain]) ? mergedRoot[domain] : {},
-            domObj
-          );
-        } else {
-          mergedDomains[domain] = deepClone(domObj);
-          mergedRoot[domain] = deepClone(domObj);
-        }
+        const sourceFile = `${dir}/${domain}.json`;
+        mergedRoot[domain] = deepMerge(
+          isPlainObject(mergedRoot[domain]) ? mergedRoot[domain] : {},
+          domObj,
+          origins,
+          sourceFile,
+          domain
+        );
       }
     }
   }
@@ -143,10 +164,20 @@ export function loadConfig() {
   if (prefix) {
     for (const dir of CONFIG_DIRS) {
       const p1 = readJsonFile(`${dir}/maps/prefixes/${prefix}.json`);
-      if (p1) applyLayer(mergedRoot, mergedDomains, p1);
+      if (p1) {
+        applyLayer(
+          mergedRoot, p1, origins,
+          `${dir}/maps/prefixes/${prefix}.json`
+        );
+      }
 
       const p2 = readJsonFile(`${dir}/maps/prefixes/${prefix}_.json`);
-      if (p2) applyLayer(mergedRoot, mergedDomains, p2);
+      if (p2) {
+        applyLayer(
+          mergedRoot, p2, origins,
+          `${dir}/maps/prefixes/${prefix}_.json`
+        );
+      }
     }
   }
 
@@ -155,15 +186,32 @@ export function loadConfig() {
   if (mapName) {
     for (const dir of CONFIG_DIRS) {
       const mObj = readJsonFile(`${dir}/maps/${mapName}.json`);
-      if (mObj) applyLayer(mergedRoot, mergedDomains, mObj);
+      if (mObj) {
+        applyLayer(mergedRoot, mObj, origins, `${dir}/maps/${mapName}.json`);
+      }
 
       const localObj = readJsonFile(`${dir}/maps/${mapName}.local.json`);
-      if (localObj) applyLayer(mergedRoot, mergedDomains, localObj);
+      if (localObj) {
+        applyLayer(
+          mergedRoot, localObj, origins,
+          `${dir}/maps/${mapName}.local.json`
+        );
+      }
     }
   }
 
-  rootConfig = mergedRoot;
-  domainConfigs = mergedDomains;
+  const validation = validateEffectiveConfig(mergedRoot, origins);
+  diagnostics.push(...validation.diagnostics);
+  rootConfig = validation.config;
+  for (const domain of DOMAINS) {
+    domainConfigs[domain] = isPlainObject(rootConfig[domain])
+      ? rootConfig[domain]
+      : {};
+  }
+  for (const diagnostic of validation.diagnostics) {
+    const origin = diagnostic.file ? ` in ${diagnostic.file}` : "";
+    reze.server.error(`[ReZE Config] ${diagnostic.message}${origin}`);
+  }
   loaded = true;
   if (revision === 0) revision = 1;
 
@@ -254,6 +302,15 @@ export function getDomain(domain) {
 export function getRevision() {
   if (!loaded) loadConfig();
   return revision;
+}
+
+/**
+ * Return diagnostics produced while loading and validating the current
+ * effective configuration. Returned entries are safe for callers to retain.
+ */
+export function getDiagnostics() {
+  if (!loaded) loadConfig();
+  return diagnostics.map((diagnostic) => ({ ...diagnostic }));
 }
 
 // Typed getters with type-checked fallback (parity with AMXX reze_cfg_get_int/float/bool/string:

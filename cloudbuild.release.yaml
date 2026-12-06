@@ -58,6 +58,19 @@ steps:
       - 'scripts/ci/release-gitlab.sh'
       - 'fetch-assets'
 
+  - id: 'verify-release-tag'
+    name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
+    waitFor: ['-']
+    entrypoint: 'bash'
+    env:
+      - 'TAG_NAME=$TAG_NAME'
+      - 'GITLAB_PROJECT_ENCODED=${_GITLAB_PROJECT_ENCODED}'
+    secretEnv: ['GITLAB_TOKEN']
+    args:
+      - 'scripts/ci/release-gitlab.sh'
+      - 'verify-release-tag'
+      - '$TAG_NAME'
+
   # Wave 2: smoke-test the staged release tarball before publishing anything.
   - id: 'package-smoke'
     name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
@@ -69,7 +82,7 @@ steps:
   # Wave 3 (parallel): upload Generic Package artifacts and publish container image.
   - id: 'upload-packages'
     name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
-    waitFor: ['hygiene-and-tests', 'package-smoke']
+    waitFor: ['hygiene-and-tests', 'package-smoke', 'verify-release-tag']
     entrypoint: 'bash'
     env:
       - 'TAG_NAME=$TAG_NAME'
@@ -82,7 +95,7 @@ steps:
 
   - id: 'publish-server-image'
     name: 'gcr.io/cloud-builders/docker'
-    waitFor: ['hygiene-and-tests', 'package-smoke', 'fetch-assets']
+    waitFor: ['hygiene-and-tests', 'package-smoke', 'fetch-assets', 'verify-release-tag']
     entrypoint: 'bash'
     env:
       - 'DOCKER_BUILDKIT=1'

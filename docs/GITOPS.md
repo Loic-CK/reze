@@ -37,6 +37,10 @@ ReZE enforces a strict boundary between **Git-tracked source code** and the **un
 - Stable tags update `server:latest`. Beta and RC tags update only `server:beta`
   or `server:rc`; they never advance `:latest`.
 - **Batched, explicit releases**: Routine runtime, config, script, docs, and CI commits push to `main` without bumping `VERSION` or cutting a release tag; notable changes accumulate under `## [Unreleased]` in `CHANGELOG.md`. Releases (`CHANGELOG.md` promotion, `VERSION` bump, `reze_mm_i386.so` rebuild, and annotated tag `git tag -a vX.Y.Z -m "Release vX.Y.Z"`) are cut intentionally in batches (weekly, milestone, or urgent hotfix) when explicitly requested by the maintainer.
+- **Release prompt cadence**: The coding agent should ask after roughly four
+  substantial user-visible or operational commits, or after one cross-cutting
+  milestone, whether the maintainer wants a release. Ordinary commits must never
+  create, bump, tag, or publish one automatically.
 
 ### Branch Strategy & Remote Push
 - **Remote `origin`**: `git@gitlab.com:LoicCK/reze.git`.
@@ -67,6 +71,9 @@ git config core.hooksPath .githooks
 syntax under `native/scripts/`, and Python `ast.parse`), and runs
 `scripts/build-native.sh` when `native/CMakeLists.txt`,
 `native/src/**/*.{cpp,cc,c,h,hpp}`, or `VERSION` are staged.
+`.githooks/pre-push` rejects invalid or lightweight release tags and requires a
+`VERSION` change to be pushed with the matching annotated tag. Tags are never
+created by the hook.
 
 ---
 

@@ -525,16 +525,13 @@ export function setLevel(id, targetLevel, reason = "admin") {
 }
 
 /**
- * Initialize profiles, load config, hydrate connected slots, and register all
- * economy event and command listeners. Repeated calls are no-ops.
+ * Load config, hydrate connected slots, and register all economy event and
+ * command listeners. The lifecycle dependency on profiles is owned by main.
+ * Repeated calls are no-ops.
  */
 export function initEconomy() {
   if (initialized) return;
   initialized = true;
-
-  // Profile storage hooks (econ_load_pre / econ_save_pre) must be registered
-  // before any ensureRecord() call below so they win over reze.storage.
-  profiles.initProfiles();
 
   loadEconomyConfig();
 

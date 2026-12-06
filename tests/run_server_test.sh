@@ -3,16 +3,9 @@
 # Boots ./start.sh on an isolated port, executes a test scenario (or ad-hoc commands),
 # captures server stdout + AMXX log/error/perflog deltas, and evaluates assertions.
 #
-# NOTE (v1.0.0 checklist §4): a live FastDL<->HLDS RPG bridge scenario
-# (tests/reze_fastdl_bridge.scenario) is NOT implementable with the current
-# scenario DSL. The harness can only send console CMDs and grep the server's
-# stdout — it has no HTTP client directive, and a bridge test would need to
-# curl the sidecar's /api/rpg/state, drive web_base_url.txt / req_*.json /
-# res_*.json round-trips, and manage the FastDL sidecar lifecycle (start.sh
-# launches it via FASTDL=1 on the shared FASTDL port) on an isolated port.
-# The extracted-tarball FastDL boot + /healthz + /rpg endpoints are covered by
-# the CI `package-smoke` job instead (it curls 127.0.0.1:18080 after extracting
-# reze-native-*.tar.gz into a temp hlds/cstrike/).
+# The scenario DSL intentionally remains console-only. The live
+# FastDL -> req file -> QuickJS -> RPG -> res file -> HTTP test has its own
+# lifecycle in tests/run_fastdl_bridge_test.sh.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

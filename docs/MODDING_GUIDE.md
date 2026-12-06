@@ -163,8 +163,10 @@ custom assets never crash. Players pick classes with `/zclass`; admins can force
 ## 4. Writing a QuickJS ES2023 Addon
 
 Gameplay code lives in ES2023 modules under `native/scripts/` (hot-reloadable — **no C++
-rebuild** needed). The single source of truth for the API is the TypeScript declaration
-**`native/scripts/types/reze.d.ts`** — always read it before writing code. Import the SDK with:
+rebuild** needed). The [generated modder API reference](REZE_API.md) summarizes the
+embedded QuickJS interface, and [`reze-api.json`](reze-api.json) exposes the same
+information to editor tooling. The TypeScript declaration
+**`native/scripts/types/reze.d.ts`** remains the source of truth. Import the SDK with:
 
 ```js
 import * as reze from "reze";
@@ -237,8 +239,23 @@ Then in `native/scripts/main.js`:
 
 ```js
 import * as myAddon from "./addons/my_addon.js";
-// ...inside the boot sequence, next to the other addon inits:
-myAddon.initMyAddon();
+
+// Add this to lifecycleModules after its dependencies are registered:
+{
+  id: "my-addon",
+  dependencies: ["classes", "shop"],
+  initialize: myAddon.initMyAddon,
+}
+```
+
+Lifecycle definitions can also provide `snapshot`, `restore`, and `cleanup`
+functions when the addon owns reload-sensitive state or resources. Use
+`reze_js_lifecycle` on a running server to inspect dependency order and module
+state. Regenerate and verify the API reference with:
+
+```bash
+python3 scripts/generate_reze_api.py
+python3 scripts/generate_reze_api.py --check
 ```
 
 Syntax-check your module before deploying:
@@ -287,6 +304,7 @@ node --input-type=module --check < native/scripts/addons/my_addon.js
 | `reze_js_reload` (alias `reze_scripts_reload`) | Atomic JS hot-reload with rollback |
 | `reze_native_status` | Native engine status |
 | `reze_status` | Full engine diagnostics (state, mode, players, config revision) |
+| `reze_js_lifecycle` | JS lifecycle initialization order, dependencies, reload state, and errors |
 | `reze_js_perf_dump` / `reze_js_perf_reset` | JS micro-profiler snapshot / reset |
 | `reze_bsp_dump` | Dump parsed BSP entity graph |
 | `reze_map_profile [rebuild\|json]` | Show / rebuild / JSON-dump the map profile |

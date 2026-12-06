@@ -9,8 +9,8 @@
  *    economy (credits/xp/level), rpg allocations, career stats, feats
  *  - Hybrid auto-login on join: `setinfo` token -> authId (Steam/VALVE) -> LAN name fallback
  *  - Legacy `reze.storage` economy migration on first bind of a new profile
- *  - Economy hook integration via `econ_load_pre` / `econ_save_pre`
- *    (registered from `initProfiles()`, which `initEconomy()` calls first)
+ *  - Economy hook integration via `econ_load_pre` / `econ_save_pre`;
+ *    lifecycle ordering initializes profiles before economy
  *  - Account APIs: register / login / reset password / merge profiles
  *  - Leaderboards, full-server backups, 1 Hz playtime tracking
  *  - Emits `profile_loaded`

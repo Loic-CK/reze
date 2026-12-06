@@ -129,7 +129,7 @@ QuickJS-ng headers/sources are **not** vendored under `native/` — they live un
 `plugin.cpp` exports the exact C symbols required by Metamod-R (`extern "C" __attribute__((visibility("default")))`):
 - `GiveFnptrsToDll(enginefuncs_t *pengfuncsFromEngine, globalvars_t *pGlobals)`
 - `Meta_Query(const char *interfaceVersion, plugin_info_t **plinfo, mutil_funcs_t *pMetaUtilFuncs)`
-- `Meta_Attach(PLUG_LOADTIME now, META_FUNCTIONS *pFunctionTable, meta_globals_t *pMGlobals, gamedll_funcs_t *pGamedllFuncs)` — acquires `IRehldsApi` & `IReGameApi`, registers hookchains, boots `VmHost`, registers the C++ server commands `reze_js_reload` (alias `reze_scripts_reload`), `reze_native_status`, `reze_js_perf_dump`, `reze_js_perf_reset` (`native/src/plugin.cpp`); JS additionally registers `reze_bsp_dump` and `reze_map_profile` via `reze.registerCommand` in `main.js`.
+- `Meta_Attach(PLUG_LOADTIME now, META_FUNCTIONS *pFunctionTable, meta_globals_t *pMGlobals, gamedll_funcs_t *pGamedllFuncs)` — acquires `IRehldsApi` & `IReGameApi`, registers hookchains, boots `VmHost`, registers the C++ server commands `reze_js_reload` (alias `reze_scripts_reload`), `reze_native_status`, `reze_js_perf_dump`, `reze_js_perf_reset` (`native/src/plugin.cpp`); JS additionally registers `reze_bsp_dump`, `reze_map_profile`, and `reze_js_lifecycle` via `reze.registerCommand` in `main.js`.
 - `Meta_Detach(PLUG_LOADTIME now, PL_UNLOAD_REASON reason)` — **strictly unregisters every ReHLDS/ReGameDLL hookchain and `IMessageManager` hook** and frees the QuickJS `JSContext` & `JSRuntime` cleanly (safe across `meta unload` and server `quit`). Note that `Plugin_info.unloadable` is **`PT_NEVER`**: HLDS `pfnAddServerCommand` has no unregister, so command callbacks would dangle after the `.so` is unloaded — the plugin must never actually be unloaded, but the hook unregistration above is still done rigorously.
 - `GetEntityAPI2`, `GetEntityAPI2_Post`, `GetEngineFunctions`, `GetEngineFunctions_Post`, `GetNewDLLFunctions` (zero unused hooks registered — `nullptr` slots incur zero Metamod dispatch cost!).
 
@@ -205,8 +205,11 @@ QuickJS-ng headers/sources are **not** vendored under `native/` — they live un
 `native/scripts/main.js` boots the ES2023 modules in `native/scripts/` (`core/config.js`,
 `core/engine.js`, `modules/classes.js`, `modules/combat.js`, `modules/director.js`,
 `modules/economy.js`, `modules/shop.js`, `modules/hud.js`, `modules/admin.js`,
-`modules/mapprofile.js`, `modules/stagehud.js`, `modules/los.js`). The map profiler turns the C++ BSP parse into zero-config game
-rules — the `MapProfile` schema lives in **`native/scripts/types/mapprofile.d.ts`**:
+`modules/mapprofile.js`, `modules/stagehud.js`, `modules/los.js`). The main
+entrypoint declares these modules in the `core/lifecycle.js` registry so
+dependency order and reload snapshot/restore behavior are explicit. The map
+profiler turns the C++ BSP parse into zero-config game rules; its contract is
+defined by the exports in `modules/mapprofile.js`:
 
 ```text
 map_start event

@@ -47,7 +47,7 @@ Object.assign(context, createShopMenus(context));
 
 const runtime = createShopRuntime(context);
 
-function saveHotReloadState() {
+export function snapshotShopLifecycle() {
   reze.state.set("shop.runtime", {
     nextUseTime: [...state.nextUseTime],
     playerRoundBuys: [...state.playerRoundBuys],
@@ -56,7 +56,7 @@ function saveHotReloadState() {
   });
 }
 
-function restoreHotReloadState() {
+export function restoreShopLifecycle() {
   const saved = reze.state.get("shop.runtime");
   if (typeof reze.state.del === "function") reze.state.del("shop.runtime");
   if (!saved || typeof saved !== "object") return;
@@ -254,15 +254,15 @@ export function openSkillsMenu(id, page = 0) {
 }
 
 /**
- * Load shop configuration, restore hot-reload counters, and register config,
- * menu, round, and command listeners. Repeated calls are no-ops.
+ * Load shop configuration and register config, menu, round, and command
+ * listeners. Repeated calls are no-ops. Lifecycle state restoration is
+ * coordinated separately by the top-level registry.
  */
 export function initShop() {
   if (state.initialized) return;
   state.initialized = true;
 
   context.loadShopConfigAndOverrides();
-  restoreHotReloadState();
 
   cfg.onReload(() => {
     context.loadShopConfigAndOverrides();
@@ -280,5 +280,4 @@ export function initShop() {
   reze.on("player_disconnect", runtime.onPlayerDisconnect);
 
   reze.on("client_command", runtime.onClientCommand);
-  reze.on("prepare_reload", saveHotReloadState);
 }

@@ -146,8 +146,12 @@ export function runAsyncRuntimeTests(runner) {
             ay: o.y - dashRing,
             bx: o.x + dashRing,
             by: o.y + dashRing,
-            minZ: fz - 16,
-            maxZ: fz + 140,
+            // This regression checks 2D dash-vs-wall stopping. Keep the
+            // virtual wall vertically invariant when the target bot is
+            // jumping or bhopping so gravity cannot turn the test into a
+            // false "pass under wall" failure.
+            minZ: fz - 1024,
+            maxZ: fz + 1024,
             halfThickness: 14,
           },
         ],

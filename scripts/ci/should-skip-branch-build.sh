@@ -2,11 +2,7 @@
 set -euo pipefail
 
 # Decide whether a branch CI build (cloudbuild.yaml) can skip redundant work:
-#   1. If COMMIT_SHA already has a stable, beta, or rc release tag, writes
-#      .ci-skip-all because cloudbuild.release.yaml runs the full pipeline for
-#      that exact commit (eliminates duplicate branch+tag builds on
-#      `git push origin main --follow-tags`).
-#   2. If HEAD~1 is available and no production inputs changed, writes
+#   If HEAD~1 is available and no production inputs changed, writes
 #      .ci-skip-native so docs/CI-only commits skip C++ compilation & smoke
 #      while still running gitops-check and Python/JS unit tests.
 #
@@ -14,7 +10,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-rm -f .ci-skip-all .ci-skip-native
+rm -f .ci-skip-native
 
 API_TMP=""
 cleanup() {
@@ -42,42 +38,7 @@ GITLAB_API_URL="${GITLAB_API_URL:-https://gitlab.com/api/v4}"
 GITLAB_PROJECT_ENCODED="${GITLAB_PROJECT_ENCODED:-LoicCK%2Freze}"
 CHECK_GITLAB_API="${REZE_CI_CHECK_GITLAB_TAGS:-1}"
 
-# 1. Check local git tags pointing at HEAD first.
-if [[ -n "$COMMIT_SHA" ]]; then
-    LOCAL_TAG="$(git tag --points-at "$COMMIT_SHA" 2>/dev/null | grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(beta|rc)\.(0|[1-9][0-9]*))?$' | head -1 || true)"
-    if [[ -n "$LOCAL_TAG" ]]; then
-        echo "[ci-skip] Commit $COMMIT_SHA is tagged $LOCAL_TAG (handled by cloudbuild.release.yaml); skipping duplicate branch build."
-        touch .ci-skip-all
-        exit 0
-    fi
-fi
-
-# 2. Check GitLab commit tag refs (works anonymously on public repos, or with GITLAB_TOKEN).
-if [[ "$CHECK_GITLAB_API" == "1" && -n "$COMMIT_SHA" ]] && command -v curl >/dev/null 2>&1; then
-    if fetch_gitlab_api_json "${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/repository/commits/${COMMIT_SHA}/refs?type=tag"; then
-        REMOTE_TAG="$(python3 - "$API_TMP" <<'PY'
-import json, re, sys
-try:
-    with open(sys.argv[1], encoding="utf-8") as fh:
-        refs = json.load(fh)
-except Exception:
-    sys.exit(0)
-for item in refs if isinstance(refs, list) else []:
-    name = str(item.get("name", ""))
-    if re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(beta|rc)\.(0|[1-9][0-9]*))?", name):
-        print(name)
-        break
-PY
-)"
-        if [[ -n "$REMOTE_TAG" ]]; then
-            echo "[ci-skip] Commit $COMMIT_SHA has release tag $REMOTE_TAG on GitLab (handled by cloudbuild.release.yaml); skipping duplicate branch build."
-            touch .ci-skip-all
-            exit 0
-        fi
-    fi
-fi
-
-# 3. Check if any production input changed in HEAD (docs/CI-only optimization).
+# Check if any production input changed in HEAD (docs/CI-only optimization).
 #    Prefer local git diff when HEAD~1 exists; on shallow Cloud Build clones
 #    (--depth=1), fall back to the GitLab commit diff API (works anonymously on
 #    public repositories or with GITLAB_TOKEN).

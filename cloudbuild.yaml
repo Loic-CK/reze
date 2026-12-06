@@ -3,8 +3,7 @@
 # Optimizations:
 #   - Uses pre-baked CI images (ci-lint:bookworm, ci-native:bullseye) with zero apt-get
 #     and pre-fetched SDKs (/opt/reze-sdk).
-#   - Skips duplicate execution when COMMIT_SHA carries a stable/beta/rc release tag
-#     (handled by cloudbuild.release.yaml on `git push origin main --follow-tags`).
+#   - Verifies the current VERSION line already has its matching release tag.
 #   - Skips native C++ compilation & tarball smoke on docs/CI-only commits while still
 #     running gitops-check and Python/JS unit tests.
 #   - Parallel DAG: hygiene-and-tests runs concurrently with build-native.
@@ -15,8 +14,17 @@ substitutions:
   _GITLAB_PROJECT_ENCODED: 'LoicCK%2Freze'
 
 steps:
+  - id: 'check-release-line'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    entrypoint: 'bash'
+    env:
+      - 'GITLAB_PROJECT_ENCODED=${_GITLAB_PROJECT_ENCODED}'
+    args:
+      - 'scripts/ci/check-release-line.sh'
+
   - id: 'check-skip'
     name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    waitFor: ['check-release-line']
     entrypoint: 'bash'
     env:
       - 'COMMIT_SHA=$COMMIT_SHA'
@@ -33,10 +41,6 @@ steps:
       - 'pipefail'
       - '-c'
       - |
-        if [[ -f .ci-skip-all ]]; then
-          echo "[cloudbuild] Skipping hygiene-and-tests (covered by release tag pipeline)."
-          exit 0
-        fi
         ./scripts/gitops-check.sh --skip-build
         python3 -m unittest discover -s tests -p "test_*.py" -v
 
@@ -51,7 +55,7 @@ steps:
       - 'pipefail'
       - '-c'
       - |
-        if [[ -f .ci-skip-all || -f .ci-skip-native ]]; then
+        if [[ -f .ci-skip-native ]]; then
           echo "[cloudbuild] Skipping build-native."
           exit 0
         fi
@@ -66,7 +70,7 @@ steps:
       - 'pipefail'
       - '-c'
       - |
-        if [[ -f .ci-skip-all || -f .ci-skip-native ]]; then
+        if [[ -f .ci-skip-native ]]; then
           echo "[cloudbuild] Skipping package-smoke."
           exit 0
         fi
