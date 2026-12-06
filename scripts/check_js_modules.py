@@ -229,8 +229,11 @@ def split_top_level_commas(text):
     return parts
 
 
-def resolve_specifier(spec, from_dir):
-    """Resolve a relative specifier to a file path, or None for bare specifiers."""
+def resolve_specifier(spec, from_dir, root_dir=None):
+    """Resolve a relative specifier or `reze/sdk` to a file path, or None for native specifiers."""
+    if spec == "reze/sdk" and root_dir:
+        cand = os.path.normpath(os.path.join(root_dir, "sdk", "index.js"))
+        return cand
     if not spec.startswith("./") and not spec.startswith("../"):
         return None
     base = os.path.normpath(os.path.join(from_dir, spec))
@@ -268,7 +271,7 @@ class Graph:
         self._visiting.add(path)
         names = set(mod.exports)
         for spec in mod.star_from:
-            target = resolve_specifier(spec, os.path.dirname(path))
+            target = resolve_specifier(spec, os.path.dirname(path), self.root)
             if target and target in self.modules:
                 sub = self.exports_of(target)
                 if sub:
@@ -295,7 +298,7 @@ class Graph:
             from_dir = os.path.dirname(path)
             for lineno, spec, default_name, named, is_star in mod.imports:
                 total_imports += 1
-                target = resolve_specifier(spec, from_dir)
+                target = resolve_specifier(spec, from_dir, self.root)
                 if target is None:
                     continue  # bare specifier (e.g. native "reze" module)
                 if target not in self.modules:
@@ -314,7 +317,7 @@ class Graph:
                                       % (rel, lineno, name, spec, os.path.relpath(target, self.root),
                                          ", ".join(sorted(exports))[:200] or "<none>"))
             for lineno, spec, named, is_star in mod.reexports:
-                target = resolve_specifier(spec, from_dir)
+                target = resolve_specifier(spec, from_dir, self.root)
                 if target is None:
                     continue
                 if target not in self.modules:

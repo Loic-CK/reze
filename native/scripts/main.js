@@ -16,6 +16,7 @@ import { stripQuotes } from "./core/utils.js";
 import { createLifecycleRegistry } from "./core/lifecycle.js";
 import * as cfg from "./core/config.js";
 import * as commands from "./core/commands.js";
+import * as assets from "./core/assets.js";
 import * as plugins from "./core/plugins.js";
 import * as core from "./core/engine.js";
 import * as classes from "./modules/classes.js";
@@ -638,6 +639,12 @@ if (runtimeMode.standalone) {
       dependencies: ["core"],
       initialize: commands.initCommands,
       cleanup: commands.cleanupCommands,
+    },
+    {
+      id: "assets",
+      dependencies: ["core", "commands"],
+      initialize: assets.initAssets,
+      cleanup: assets.cleanupAssets,
     },
     { id: "classes", dependencies: ["core"], initialize: classes.initClasses },
     {

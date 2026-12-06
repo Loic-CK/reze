@@ -225,6 +225,9 @@ JSValue Server_setCvarString(JSContext* ctx, JSValueConst /*tv*/, int argc, JSVa
 JSValue Server_endRound(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_precacheModel(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_precacheSound(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue Server_precacheGeneric(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue Server_isPrecacheOpen(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
+JSValue Server_precacheStats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
 JSValue Server_radiusDamage(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_readFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_writeFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);

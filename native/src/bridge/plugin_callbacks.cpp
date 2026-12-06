@@ -30,6 +30,7 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
     }
 
     reze::events::OnMapStart(mapName.c_str());
+    reze::internal::CloseBridgePrecacheWindow();
     RETURN_META(MRES_IGNORED);
 }
 

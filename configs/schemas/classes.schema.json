@@ -1,0 +1,190 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ReZE Zombie Classes Configuration",
+  "type": "object",
+  "properties": {
+    "model_batch_per_tick": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
+    },
+    "allow_menu": {
+      "type": "boolean"
+    },
+    "default_human": {
+      "type": "string"
+    },
+    "default_zombie": {
+      "type": "string"
+    },
+    "default_first_zombie": {
+      "type": "string"
+    },
+    "default_boss": {
+      "type": "string"
+    },
+    "humans": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "desc": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string",
+            "enum": [
+              "human",
+              "zombie"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1
+          },
+          "health": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "armor": {
+            "type": "number",
+            "minimum": 0
+          },
+          "speed": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "gravity": {
+            "type": "number",
+            "minimum": 0
+          },
+          "knockback_res": {
+            "type": "number",
+            "minimum": 0
+          },
+          "damage_mult": {
+            "type": "number",
+            "minimum": 0
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "claw_vmodel": {
+            "type": "string"
+          },
+          "claw_pmodel": {
+            "type": "string"
+          },
+          "flags": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "team",
+          "role",
+          "health",
+          "armor",
+          "speed",
+          "gravity",
+          "knockback_res",
+          "damage_mult",
+          "model"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "zombies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "desc": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string",
+            "enum": [
+              "human",
+              "zombie"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1
+          },
+          "health": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "armor": {
+            "type": "number",
+            "minimum": 0
+          },
+          "speed": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "gravity": {
+            "type": "number",
+            "minimum": 0
+          },
+          "knockback_res": {
+            "type": "number",
+            "minimum": 0
+          },
+          "damage_mult": {
+            "type": "number",
+            "minimum": 0
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "claw_vmodel": {
+            "type": "string"
+          },
+          "claw_pmodel": {
+            "type": "string"
+          },
+          "flags": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "team",
+          "role",
+          "health",
+          "armor",
+          "speed",
+          "gravity",
+          "knockback_res",
+          "damage_mult",
+          "model"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

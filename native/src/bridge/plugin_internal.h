@@ -44,6 +44,7 @@ bool InitReGameHooks(void* gameDllSymbol);
 void ShutdownReGameHooks();
 void GetReGameApiVersion(int& major, int& minor);
 void OnBridgeMapStart();
+void CloseBridgePrecacheWindow();
 void OnBridgeMapEnd();
 void OnBridgePlayerPutInServer(int id);
 void OnBridgePlayerDisconnect(int id);

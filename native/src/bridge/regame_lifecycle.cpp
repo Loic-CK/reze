@@ -250,13 +250,22 @@ void OnBridgeMapStart() {
     g_AirJumpsUsed.fill(0);
     g_PlayerIsBot.fill(false);
     g_BridgeServerActive = true;
+    g_PrecacheOpen = true;
     g_PrecachedModels.clear();
+    g_PrecachedModelIndices.clear();
+    g_PrecachedSoundIndices.clear();
+    g_PrecachedGenericIndices.clear();
+    g_LatePrecacheBlocked = 0;
     for (int id = 1; id <= reze::kMaxPlayers; ++id) {
         CloseMenuSlotSilent(id);
     }
     // All map entities exist now: patch the CBaseEntity::Use vtable slots of
     // interactive/map-trigger classes so +USE / FireTargets reach JS.
     InstallEntityUseHooks();
+}
+
+void CloseBridgePrecacheWindow() {
+    g_PrecacheOpen = false;
 }
 
 void OnBridgeMapEnd() {
@@ -267,7 +276,12 @@ void OnBridgeMapEnd() {
     g_AirJumpsUsed.fill(0);
     g_PlayerIsBot.fill(false);
     g_BridgeServerActive = false;
+    g_PrecacheOpen = false;
     g_PrecachedModels.clear();
+    g_PrecachedModelIndices.clear();
+    g_PrecachedSoundIndices.clear();
+    g_PrecachedGenericIndices.clear();
+    g_LatePrecacheBlocked = 0;
     for (int id = 1; id <= reze::kMaxPlayers; ++id) {
         CloseMenuSlotSilent(id);
     }

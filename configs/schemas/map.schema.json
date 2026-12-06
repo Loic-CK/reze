@@ -1,0 +1,1543 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ReZE Map / Prefix / Local Configuration Overlay",
+  "type": "object",
+  "properties": {
+    "core": {
+      "type": "object",
+      "properties": {
+        "min_players": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "warmup_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "round_end_delay": {
+          "type": "number",
+          "minimum": 0
+        },
+        "first_zombie_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "first_zombie_min": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "first_zombie_max": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "default_human_hp": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "default_human_armor": {
+          "type": "number",
+          "minimum": 0
+        },
+        "default_zombie_hp": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "default_first_zombie_hp": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "countdown_sounds": {
+          "type": "boolean"
+        },
+        "auto_join_team": {
+          "type": "boolean"
+        },
+        "block_team_change": {
+          "type": "boolean"
+        },
+        "disable_cs_buyzone": {
+          "type": "boolean"
+        },
+        "zombie_respawn": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "delay": {
+              "type": "number",
+              "minimum": 0
+            },
+            "infect_dead_humans": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": true
+        },
+        "sounds": {
+          "type": "object",
+          "properties": {
+            "infect": {
+              "type": "string"
+            },
+            "humanize": {
+              "type": "string"
+            },
+            "countdown_blip": {
+              "type": "string"
+            },
+            "escape_win": {
+              "type": "string"
+            },
+            "zombie_win": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "round": {
+      "type": "object",
+      "properties": {
+        "countdown_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "freeze_until_seconds": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "modes": {
+      "type": "object",
+      "properties": {
+        "special_enabled": {
+          "type": "boolean"
+        },
+        "classic": {
+          "type": "object",
+          "properties": {
+            "first_zombie_ratio": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "min_first": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_first": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": true
+        },
+        "multi": {
+          "type": "object",
+          "properties": {
+            "first_zombie_ratio": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "min_first": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_first": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": true
+        },
+        "nemesis": {
+          "type": "object",
+          "properties": {
+            "base_hp": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "hp_per_human": {
+              "type": "number",
+              "minimum": 0
+            },
+            "speed_mul": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "gravity_mul": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "kb_mul": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": true
+        },
+        "lowgrav": {
+          "type": "object",
+          "properties": {
+            "gravity_scale": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "speed_mul": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "movement": {
+      "type": "object",
+      "properties": {
+        "human_double_jump": {
+          "type": "boolean"
+        },
+        "double_jump_velocity": {
+          "type": "number"
+        },
+        "double_jump_max_air": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "air_accelerate": {
+          "type": "number",
+          "minimum": 0
+        },
+        "fast_bhop": {
+          "type": "boolean"
+        },
+        "no_jump_slowdown": {
+          "type": "boolean"
+        },
+        "bhop_max_speed": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "infection": {
+      "type": "object",
+      "properties": {
+        "first_zombie_spawn_mode": {
+          "type": "string",
+          "minLength": 1
+        },
+        "first_zombie_freeze_seconds": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "weapons": {
+      "type": "object",
+      "properties": {
+        "infinite_clip": {
+          "type": "boolean"
+        },
+        "infinite_bpammo": {
+          "type": "boolean"
+        },
+        "auto_open_menu": {
+          "type": "boolean"
+        },
+        "primary": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "weapon": {
+                "type": "string",
+                "pattern": "^weapon_"
+              },
+              "bpammo": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "knockback": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "secondary": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "weapon": {
+                "type": "string",
+                "pattern": "^weapon_"
+              },
+              "bpammo": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "knockback": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "knockback": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "classes": {
+      "type": "object",
+      "properties": {
+        "model_batch_per_tick": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "allow_menu": {
+          "type": "boolean"
+        },
+        "default_human": {
+          "type": "string"
+        },
+        "default_zombie": {
+          "type": "string"
+        },
+        "default_first_zombie": {
+          "type": "string"
+        },
+        "default_boss": {
+          "type": "string"
+        },
+        "humans": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "desc": {
+                "type": "string"
+              },
+              "team": {
+                "type": "string",
+                "enum": [
+                  "human",
+                  "zombie"
+                ]
+              },
+              "role": {
+                "type": "string",
+                "minLength": 1
+              },
+              "health": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "armor": {
+                "type": "number",
+                "minimum": 0
+              },
+              "speed": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "gravity": {
+                "type": "number",
+                "minimum": 0
+              },
+              "knockback_res": {
+                "type": "number",
+                "minimum": 0
+              },
+              "damage_mult": {
+                "type": "number",
+                "minimum": 0
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1
+              },
+              "claw_vmodel": {
+                "type": "string"
+              },
+              "claw_pmodel": {
+                "type": "string"
+              },
+              "flags": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "zombies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "desc": {
+                "type": "string"
+              },
+              "team": {
+                "type": "string",
+                "enum": [
+                  "human",
+                  "zombie"
+                ]
+              },
+              "role": {
+                "type": "string",
+                "minLength": 1
+              },
+              "health": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "armor": {
+                "type": "number",
+                "minimum": 0
+              },
+              "speed": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "gravity": {
+                "type": "number",
+                "minimum": 0
+              },
+              "knockback_res": {
+                "type": "number",
+                "minimum": 0
+              },
+              "damage_mult": {
+                "type": "number",
+                "minimum": 0
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1
+              },
+              "claw_vmodel": {
+                "type": "string"
+              },
+              "claw_pmodel": {
+                "type": "string"
+              },
+              "flags": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "items": {
+      "type": "object",
+      "properties": {
+        "overrides": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "cost": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cooldown": {
+                "type": "number",
+                "minimum": 0
+              },
+              "limit_per_round": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "limit_per_map": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "limit_global_round": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "combat": {
+      "type": "object",
+      "properties": {
+        "block_friendly_fire": {
+          "type": "boolean"
+        },
+        "block_pre_active_damage": {
+          "type": "boolean"
+        },
+        "knockback": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "base_scale": {
+              "type": "number",
+              "minimum": 0
+            },
+            "reference_damage": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "duck_mult": {
+              "type": "number",
+              "minimum": 0
+            },
+            "airborne_mult": {
+              "type": "number",
+              "minimum": 0
+            },
+            "falloff_min_dist": {
+              "type": "number",
+              "minimum": 0
+            },
+            "falloff_max_dist": {
+              "type": "number",
+              "minimum": 0
+            },
+            "falloff_min_mult": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "z_boost": {
+              "type": "number"
+            },
+            "max_velocity": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "max_z_velocity": {
+              "type": "number",
+              "minimum": 0
+            },
+            "pain_shock": {
+              "type": "number",
+              "minimum": 0
+            },
+            "weapons": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "hitgroup": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          },
+          "additionalProperties": true
+        },
+        "infection": {
+          "type": "object",
+          "properties": {
+            "armor_protects": {
+              "type": "boolean"
+            },
+            "armor_drain_mult": {
+              "type": "number",
+              "minimum": 0
+            },
+            "armor_drain_per_hit": {
+              "type": "number",
+              "minimum": 0
+            },
+            "boss_kills_human": {
+              "type": "boolean"
+            },
+            "last_human_kill": {
+              "type": "boolean"
+            },
+            "spawn_grace": {
+              "type": "number",
+              "minimum": 0
+            },
+            "humanize_grace": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": true
+        },
+        "assist": {
+          "type": "object",
+          "properties": {
+            "min_ratio": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "additionalProperties": true
+        },
+        "grenades": {
+          "type": "object",
+          "properties": {
+            "block_human_flash": {
+              "type": "boolean"
+            },
+            "trail_sprite": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "grenades": {
+      "type": "object",
+      "properties": {
+        "give_on_spawn": {
+          "type": "boolean"
+        },
+        "zombie_free_jumpbomb": {
+          "type": "boolean"
+        },
+        "napalm": {
+          "type": "object",
+          "properties": {
+            "radius": {
+              "type": "number",
+              "minimum": 0
+            },
+            "duration": {
+              "type": "number",
+              "minimum": 0
+            },
+            "dps": {
+              "type": "number",
+              "minimum": 0
+            },
+            "slow_mul": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": true
+        },
+        "frost": {
+          "type": "object",
+          "properties": {
+            "radius": {
+              "type": "number",
+              "minimum": 0
+            },
+            "duration": {
+              "type": "number",
+              "minimum": 0
+            },
+            "speed": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": true
+        },
+        "flare": {
+          "type": "object",
+          "properties": {
+            "duration": {
+              "type": "number",
+              "minimum": 0
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": true
+        },
+        "infect_bomb": {
+          "type": "object",
+          "properties": {
+            "radius": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": true
+        },
+        "jumpbomb": {
+          "type": "object",
+          "properties": {
+            "radius": {
+              "type": "number",
+              "minimum": 0
+            },
+            "up_vel": {
+              "type": "number"
+            },
+            "push_vel": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "director": {
+      "type": "object",
+      "properties": {
+        "semiclip": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "off",
+                "humans",
+                "all"
+              ]
+            },
+            "humans_only": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": true
+        },
+        "unstuck": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "cooldown": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": true
+        },
+        "late_join": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "grace_seconds": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": true
+        },
+        "afk": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "seconds": {
+              "type": "number",
+              "minimum": 0
+            },
+            "action": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "triggers": {
+          "type": "object",
+          "properties": {
+            "announce_buttons": {
+              "type": "boolean"
+            },
+            "button_cooldown": {
+              "type": "number",
+              "minimum": 0
+            },
+            "auto_parse_game_text": {
+              "type": "boolean"
+            },
+            "rules": {
+              "type": "array"
+            }
+          },
+          "additionalProperties": true
+        },
+        "defend": {
+          "type": "object",
+          "properties": {
+            "default_label": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "bosses": {
+          "type": "array"
+        },
+        "escape_zones": {
+          "type": "array"
+        }
+      },
+      "additionalProperties": true
+    },
+    "economy": {
+      "type": "object",
+      "properties": {
+        "currency_name": {
+          "type": "string"
+        },
+        "starting_credits": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_credits": {
+          "type": "number",
+          "minimum": 0
+        },
+        "vault_name": {
+          "type": "string"
+        },
+        "save_enabled": {
+          "type": "boolean"
+        },
+        "notify_rewards": {
+          "type": "boolean"
+        },
+        "damage_threshold": {
+          "type": "number",
+          "minimum": 0
+        },
+        "damage": {
+          "type": "number",
+          "minimum": 0
+        },
+        "rewards": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "xp": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "shop": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "allow_during_countdown": {
+          "type": "boolean"
+        },
+        "allow_during_active": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "hud": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "refresh_hz": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "show_dhud": {
+          "type": "boolean"
+        },
+        "show_defend_bar": {
+          "type": "boolean"
+        },
+        "show_boss_bar": {
+          "type": "boolean"
+        },
+        "color_human": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "color_zombie": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "additionalProperties": true
+    },
+    "stage_hud": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "show_banner": {
+          "type": "boolean"
+        },
+        "show_stage_line": {
+          "type": "boolean"
+        },
+        "show_next": {
+          "type": "boolean"
+        },
+        "show_defend_bar": {
+          "type": "boolean"
+        },
+        "banner_hold": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "los": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "sample_step": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "test_duck_hull": {
+          "type": "boolean"
+        },
+        "test_stand_hull": {
+          "type": "boolean"
+        },
+        "max_dist": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "lasers": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "duration_normal": {
+          "type": "number",
+          "minimum": 0
+        },
+        "duration_cataclysm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "telegraph_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "damage_normal": {
+          "type": "number",
+          "minimum": 0
+        },
+        "damage_cataclysm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "hit_zombies": {
+          "type": "boolean"
+        },
+        "dodge_reward_ap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dodge_reward_xp": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "bosses": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "hit_zombies": {
+          "type": "boolean"
+        },
+        "hurt_grace_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "spawn_intro_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "ability_cooldown_sec": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "kill_reward_ap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kill_reward_xp": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "top_damager_bonus_ap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "top_damager_bonus_xp": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "zones": {
+          "type": "array"
+        }
+      },
+      "additionalProperties": true
+    },
+    "escalation": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "auto_lasers": {
+          "type": "boolean"
+        },
+        "fallback_wipes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reset_after_clear": {
+          "type": "boolean"
+        },
+        "clear_bonus_ap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clear_bonus_xp": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lightning_enabled": {
+          "type": "boolean"
+        },
+        "barricades": {
+          "type": "array"
+        }
+      },
+      "additionalProperties": true
+    },
+    "radar_pings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "objective_radar": {
+          "type": "boolean"
+        },
+        "alert_radar": {
+          "type": "boolean"
+        },
+        "blood_scent": {
+          "type": "boolean"
+        },
+        "ping_cooldown": {
+          "type": "number",
+          "minimum": 0
+        },
+        "ping_duration": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "materia": {
+      "type": "object",
+      "properties": {
+        "use_key_activate": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "leader": {
+      "type": "object",
+      "properties": {
+        "vote_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "additionalProperties": true
+    },
+    "admin": {
+      "type": "object",
+      "properties": {
+        "flag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "config_flag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "flag_general": {
+          "type": "string"
+        },
+        "steamids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "admins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allow_local_host": {
+          "type": "boolean"
+        },
+        "password_field": {
+          "type": "string"
+        },
+        "allow_name_no_password": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "mapvote": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "rtv_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "rtv_min_players": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rtv_delay_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "vote_duration_sec": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "max_nominations": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_vote_options": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "change_delay_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "maps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "ez_compat": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "sync_coins_to_credits": {
+          "type": "boolean"
+        },
+        "sync_levels_to_economy": {
+          "type": "boolean"
+        },
+        "expose_items_in_shop": {
+          "type": "boolean"
+        },
+        "ranks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "min_level": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "bots": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "target_total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "behavior": {
+          "type": "object",
+          "properties": {
+            "follow_percent": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max_followers": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "preferred_personality": {
+              "type": "string"
+            },
+            "difficulty": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4
+            },
+            "camping_allowed": {
+              "type": "boolean"
+            },
+            "walking_allowed": {
+              "type": "boolean"
+            },
+            "team_semiclip": {
+              "type": "boolean"
+            },
+            "think_fps": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "human_speed_multiplier": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "press_escape_buttons": {
+              "type": "boolean"
+            },
+            "button_use_radius": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "rpg": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "sp_per_level": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "feat_bonus_sp": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "respec": {
+          "type": "object",
+          "properties": {
+            "free_until_level": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "node_cost_ap": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "full_reset_cost_ap": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "allow_mid_round": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": true
+        },
+        "web": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "base_url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "identity": {
+          "type": "object",
+          "properties": {
+            "allow_lan_name_fallback": {
+              "type": "boolean"
+            },
+            "auto_login_setinfo_key": {
+              "type": "string"
+            },
+            "min_password_len": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": true
+        },
+        "caps": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "feats": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "trees": {
+          "type": "object",
+          "properties": {
+            "human": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "hub",
+                      "core",
+                      "notable",
+                      "keystone"
+                    ]
+                  },
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "cost": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "reqLevel": {
+                    "type": "number",
+                    "minimum": 1
+                  },
+                  "edges": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "stats": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "number"
+                    }
+                  },
+                  "reqFeat": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": true
+              }
+            },
+            "zombie": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "hub",
+                      "core",
+                      "notable",
+                      "keystone"
+                    ]
+                  },
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "cost": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "reqLevel": {
+                    "type": "number",
+                    "minimum": 1
+                  },
+                  "edges": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "stats": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "number"
+                    }
+                  },
+                  "reqFeat": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

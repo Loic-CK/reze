@@ -260,7 +260,12 @@ std::unordered_map<std::string, QString::qstring_t> g_InternedModelStrings;
 // must never be called with a model that was not precached on the current map,
 // so CreateBeamAnchor refuses any model missing from this set.
 bool g_BridgeServerActive = false;
+bool g_PrecacheOpen = false;
 std::unordered_set<std::string> g_PrecachedModels;
+std::unordered_map<std::string, int> g_PrecachedModelIndices;
+std::unordered_map<std::string, int> g_PrecachedSoundIndices;
+std::unordered_map<std::string, int> g_PrecachedGenericIndices;
+uint32_t g_LatePrecacheBlocked = 0;
 
 // Shootable native boss entities (info_target with a huge HP buffer) are tracked
 // by edict index so damage hooks route them to OnBossDamage instead of the

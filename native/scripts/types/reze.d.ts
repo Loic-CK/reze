@@ -705,6 +705,18 @@ declare module "reze" {
     qjsVersion: string;
   }
 
+  /** GoldSrc precache budget and window status returned by `server.precacheStats()`. */
+  export interface PrecacheStats {
+    open: boolean;
+    models: number;
+    sounds: number;
+    generic: number;
+    maxModels: number;
+    maxSounds: number;
+    maxGeneric: number;
+    lateBlocked: number;
+  }
+
   export const server: {
     readonly version: string;
     readonly mapName: string;
@@ -735,6 +747,9 @@ declare module "reze" {
     endRound(status: WinStatus, scenarioEvent: number, delay: number, message?: string, sound?: string): boolean;
     precacheModel(path: string): number;
     precacheSound(path: string): number;
+    precacheGeneric(path: string): number;
+    isPrecacheOpen(): boolean;
+    precacheStats(): PrecacheStats;
     radiusDamage(origin: Vec3, inflictor: number, attacker: number, damage: number, radius: number, damageBits: number): void;
     readFile(relPath: string): string | null;
     /**

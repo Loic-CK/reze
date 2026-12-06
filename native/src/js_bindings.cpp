@@ -225,6 +225,9 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, server, "endRound", Server_endRound, 5);
     SetMethod(ctx, server, "precacheModel", Server_precacheModel, 1);
     SetMethod(ctx, server, "precacheSound", Server_precacheSound, 1);
+    SetMethod(ctx, server, "precacheGeneric", Server_precacheGeneric, 1);
+    SetMethod(ctx, server, "isPrecacheOpen", Server_isPrecacheOpen, 0);
+    SetMethod(ctx, server, "precacheStats", Server_precacheStats, 0);
     SetMethod(ctx, server, "radiusDamage", Server_radiusDamage, 6);
     SetMethod(ctx, server, "readFile", Server_readFile, 1);
     SetMethod(ctx, server, "writeFile", Server_writeFile, 2);

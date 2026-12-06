@@ -1,0 +1,62 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ReZE Bots Configuration",
+  "type": "object",
+  "properties": {
+    "backend": {
+      "type": "string"
+    },
+    "target_total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 32
+    },
+    "behavior": {
+      "type": "object",
+      "properties": {
+        "follow_percent": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_followers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "preferred_personality": {
+          "type": "string"
+        },
+        "difficulty": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "camping_allowed": {
+          "type": "boolean"
+        },
+        "walking_allowed": {
+          "type": "boolean"
+        },
+        "team_semiclip": {
+          "type": "boolean"
+        },
+        "think_fps": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "human_speed_multiplier": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "press_escape_buttons": {
+          "type": "boolean"
+        },
+        "button_use_radius": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

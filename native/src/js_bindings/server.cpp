@@ -159,6 +159,29 @@ JSValue Server_precacheSound(JSContext* ctx, JSValueConst /*tv*/, int argc, JSVa
     return JS_NewInt32(ctx, engine::PrecacheSound(path.c_str()));
 }
 
+JSValue Server_precacheGeneric(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    const std::string path = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    return JS_NewInt32(ctx, engine::PrecacheGeneric(path.c_str()));
+}
+
+JSValue Server_isPrecacheOpen(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    return JS_NewBool(ctx, engine::IsPrecacheOpen());
+}
+
+JSValue Server_precacheStats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    const engine::PrecacheStats st = engine::GetPrecacheStats();
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "open", JS_NewBool(ctx, st.open));
+    JS_SetPropertyStr(ctx, obj, "models", JS_NewInt32(ctx, st.models));
+    JS_SetPropertyStr(ctx, obj, "sounds", JS_NewInt32(ctx, st.sounds));
+    JS_SetPropertyStr(ctx, obj, "generic", JS_NewInt32(ctx, st.generic));
+    JS_SetPropertyStr(ctx, obj, "maxModels", JS_NewInt32(ctx, st.maxModels));
+    JS_SetPropertyStr(ctx, obj, "maxSounds", JS_NewInt32(ctx, st.maxSounds));
+    JS_SetPropertyStr(ctx, obj, "maxGeneric", JS_NewInt32(ctx, st.maxGeneric));
+    JS_SetPropertyStr(ctx, obj, "lateBlocked", JS_NewUint32(ctx, st.lateBlocked));
+    return obj;
+}
+
 JSValue Server_radiusDamage(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     Vec3 origin{};
     if (argc < 6 || !ReadVec3Object(ctx, argv[0], origin)) return JS_UNDEFINED;

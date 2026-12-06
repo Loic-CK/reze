@@ -127,7 +127,12 @@ extern std::vector<PendingBreakableDamage> g_PendingBreakables;
 
 extern std::unordered_map<std::string, QString::qstring_t> g_InternedModelStrings;
 extern bool g_BridgeServerActive;
+extern bool g_PrecacheOpen;
 extern std::unordered_set<std::string> g_PrecachedModels;
+extern std::unordered_map<std::string, int> g_PrecachedModelIndices;
+extern std::unordered_map<std::string, int> g_PrecachedSoundIndices;
+extern std::unordered_map<std::string, int> g_PrecachedGenericIndices;
+extern uint32_t g_LatePrecacheBlocked;
 constexpr float kNativeBossHealthBuffer = 1000000.0f;
 extern std::unordered_set<int> g_NativeBossEnts;
 extern bool g_inScriptEndRound;

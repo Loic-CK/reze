@@ -41,7 +41,7 @@ reze.on("player_take_damage", (event) => {
 - Namespaces: 22
 - Enumerations: 5
 - Events: 41 (41 typed, 0 source-only)
-- Interfaces and records: 72
+- Interfaces and records: 73
 
 ## Top-level functions
 
@@ -318,6 +318,9 @@ CS 1.6 radar protocol bindings. All messages are sent unreliable (MSG_BROADCAST 
 | method | `endRound(status: WinStatus, scenarioEvent: number, delay: number, message?: string, sound?: string): boolean` |  |
 | method | `precacheModel(path: string): number` |  |
 | method | `precacheSound(path: string): number` |  |
+| method | `precacheGeneric(path: string): number` |  |
+| method | `isPrecacheOpen(): boolean` |  |
+| method | `precacheStats(): PrecacheStats` |  |
 | method | `radiusDamage(origin: Vec3, inflictor: number, attacker: number, damage: number, radius: number, damageBits: number): void` |  |
 | method | `readFile(relPath: string): string | null` |  |
 | method | `writeFile(relPath: string, content: string): boolean` | Writes are restricted to `addons/reze/data/` under the cstrike dir; paths escaping it are rejected, and symlinked targets are refused. The content is written to a `<file>.tmp` sibling (mode 0600, `O_NOFOLLOW`) and atomically renamed over the target; no `fsync` is performed (non-durable fast path). |
@@ -1374,6 +1377,19 @@ Cancellable: **no**. Native mutable fields: none.
 | property | `timeoutSec?: number` |  |
 | property | `exitOption?: boolean` |  |
 
+### `PrecacheStats`
+
+| Kind | Member | Description |
+|---|---|---|
+| property | `open: boolean` |  |
+| property | `models: number` |  |
+| property | `sounds: number` |  |
+| property | `generic: number` |  |
+| property | `maxModels: number` |  |
+| property | `maxSounds: number` |  |
+| property | `maxGeneric: number` |  |
+| property | `lateBlocked: number` |  |
+
 ### `ScreenFadeOptions`
 
 | Kind | Member | Description |
@@ -1557,6 +1573,14 @@ import * as weapons from "./addons/weapons.js";
 ```
 
 Exports: `canChooseGuns`, `equipBotLoadout`, `initWeapons`, `isAutoRebuyEnabled`, `openGunsMenu`, `setAutoRebuyEnabled`, `setBotLoadoutProvider`, `switchBotLoadout`, `toggleAutoRebuy`
+
+### `native/scripts/core/assets.js`
+
+```js
+import * as assets from "./core/assets.js";
+```
+
+Exports: `cleanupAssets`, `declareAssets`, `getPendingAssets`, `getPrecacheStats`, `initAssets`, `precacheGeneric`, `precacheModel`, `precacheSound`
 
 ### `native/scripts/core/commands.js`
 

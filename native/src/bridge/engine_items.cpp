@@ -140,14 +140,77 @@ void SetPlayerWeaponModel(int id, const char* pmodel) {
 
 int PrecacheModel(const char* path) {
     if (!path || !path[0] || !g_engfuncs.pfnPrecacheModel) return 0;
+    const auto it = g_PrecachedModelIndices.find(path);
+    if (it != g_PrecachedModelIndices.end()) return it->second;
+    if (!g_PrecacheOpen) {
+        ++g_LatePrecacheBlocked;
+        char msg[320];
+        std::snprintf(msg, sizeof(msg),
+                      "[ReZE Precache] Late precacheModel('%s') skipped (map already active; change map to precache new assets).",
+                      path);
+        LogInfo(msg);
+        return 0;
+    }
     const int idx = g_engfuncs.pfnPrecacheModel(const_cast<char*>(path));
-    if (idx > 0) g_PrecachedModels.insert(path);
+    if (idx > 0) {
+        g_PrecachedModels.insert(path);
+        g_PrecachedModelIndices.emplace(path, idx);
+    }
     return idx;
 }
 
 int PrecacheSound(const char* path) {
     if (!path || !path[0] || !g_engfuncs.pfnPrecacheSound) return 0;
-    return g_engfuncs.pfnPrecacheSound(const_cast<char*>(path));
+    const auto it = g_PrecachedSoundIndices.find(path);
+    if (it != g_PrecachedSoundIndices.end()) return it->second;
+    if (!g_PrecacheOpen) {
+        ++g_LatePrecacheBlocked;
+        char msg[320];
+        std::snprintf(msg, sizeof(msg),
+                      "[ReZE Precache] Late precacheSound('%s') skipped (map already active; change map to precache new assets).",
+                      path);
+        LogInfo(msg);
+        return 0;
+    }
+    const int idx = g_engfuncs.pfnPrecacheSound(const_cast<char*>(path));
+    if (idx > 0) {
+        g_PrecachedSoundIndices.emplace(path, idx);
+    }
+    return idx;
+}
+
+int PrecacheGeneric(const char* path) {
+    if (!path || !path[0] || !g_engfuncs.pfnPrecacheGeneric) return 0;
+    const auto it = g_PrecachedGenericIndices.find(path);
+    if (it != g_PrecachedGenericIndices.end()) return it->second;
+    if (!g_PrecacheOpen) {
+        ++g_LatePrecacheBlocked;
+        char msg[320];
+        std::snprintf(msg, sizeof(msg),
+                      "[ReZE Precache] Late precacheGeneric('%s') skipped (map already active; change map to precache new assets).",
+                      path);
+        LogInfo(msg);
+        return 0;
+    }
+    const int idx = g_engfuncs.pfnPrecacheGeneric(const_cast<char*>(path));
+    if (idx > 0) {
+        g_PrecachedGenericIndices.emplace(path, idx);
+    }
+    return idx;
+}
+
+bool IsPrecacheOpen() {
+    return g_PrecacheOpen;
+}
+
+PrecacheStats GetPrecacheStats() {
+    PrecacheStats st;
+    st.open = g_PrecacheOpen;
+    st.models = static_cast<int>(g_PrecachedModelIndices.size());
+    st.sounds = static_cast<int>(g_PrecachedSoundIndices.size());
+    st.generic = static_cast<int>(g_PrecachedGenericIndices.size());
+    st.lateBlocked = g_LatePrecacheBlocked;
+    return st;
 }
 
 bool SetPlayerModel(int id, const char* modelName, bool updateIndex) {

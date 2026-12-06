@@ -33,6 +33,15 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
   `setExtension` / `updateExtension`, `bosses.registerBossPreset`,
   `boss_abilities.registerBossAbility`, `materia.registerMateriaType`, and
   `hud.registerStatusSegmentProvider`.
+- Added GoldSrc-safe asset precaching (`reze.server.precacheGeneric`,
+  `isPrecacheOpen`, `precacheStats`, late-precache guard, plus
+  `native/scripts/core/assets.js` `declareAssets` and `reze_precache_status`).
+- Added the curated, typed modder SDK barrel `"reze/sdk"`
+  (`native/scripts/sdk/index.js`), TypeScript definitions
+  (`native/scripts/types/reze-sdk.d.ts`), and root `jsconfig.json` editor
+  configuration.
+- Added Draft-07 JSON Schema generation for all configuration domains and plugin
+  manifests (`scripts/generate_config_schemas.py` -> `configs/schemas/*.schema.json`).
 
 ### Changed
 

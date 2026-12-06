@@ -1,0 +1,218 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ReZE RPG Skill Tree Configuration",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "sp_per_level": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "feat_bonus_sp": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "respec": {
+      "type": "object",
+      "properties": {
+        "free_until_level": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "node_cost_ap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "full_reset_cost_ap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "allow_mid_round": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "web": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "base_url": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "identity": {
+      "type": "object",
+      "properties": {
+        "allow_lan_name_fallback": {
+          "type": "boolean"
+        },
+        "auto_login_setinfo_key": {
+          "type": "string"
+        },
+        "min_password_len": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": true
+    },
+    "caps": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    },
+    "feats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "trees": {
+      "type": "object",
+      "properties": {
+        "human": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "hub",
+                  "core",
+                  "notable",
+                  "keystone"
+                ]
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "cost": {
+                "type": "number",
+                "minimum": 0
+              },
+              "reqLevel": {
+                "type": "number",
+                "minimum": 1
+              },
+              "edges": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "stats": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "number"
+                }
+              },
+              "reqFeat": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "x",
+              "y",
+              "cost",
+              "edges",
+              "stats"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "zombie": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "hub",
+                  "core",
+                  "notable",
+                  "keystone"
+                ]
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "cost": {
+                "type": "number",
+                "minimum": 0
+              },
+              "reqLevel": {
+                "type": "number",
+                "minimum": 1
+              },
+              "edges": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "stats": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "number"
+                }
+              },
+              "reqFeat": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "x",
+              "y",
+              "cost",
+              "edges",
+              "stats"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

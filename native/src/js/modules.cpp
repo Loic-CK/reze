@@ -58,7 +58,9 @@ char* ModuleNormalize(JSContext* ctx, const char* baseName, const char* moduleNa
     const fs::path root = fs::path(GetModuleState().scriptsDir).lexically_normal();
     fs::path resolved;
 
-    if (moduleName[0] == '.') {
+    if (std::strcmp(moduleName, "reze/sdk") == 0) {
+        resolved = (root / "sdk" / "index.js").lexically_normal();
+    } else if (moduleName[0] == '.') {
         fs::path basePath = (baseName && baseName[0] != '\0') ? fs::path(baseName) : (root / "main.js");
         if (basePath.is_relative()) {
             basePath = root / basePath;

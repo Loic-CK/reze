@@ -708,8 +708,22 @@ void SetPlayerViewModel(int id, const char* vmodel);
 void SetPlayerWeaponModel(int id, const char* pmodel);
 
 // --- Models, Sounds & Precaching ---
+struct PrecacheStats {
+    bool open = false;
+    int models = 0;
+    int sounds = 0;
+    int generic = 0;
+    int maxModels = 512;
+    int maxSounds = 512;
+    int maxGeneric = 512;
+    uint32_t lateBlocked = 0;
+};
+
 int PrecacheModel(const char* path);
 int PrecacheSound(const char* path);
+int PrecacheGeneric(const char* path);
+bool IsPrecacheOpen();
+PrecacheStats GetPrecacheStats();
 bool SetPlayerModel(int id, const char* modelName, bool updateIndex = false);
 bool ResetPlayerModel(int id, bool updateIndex = false);
 bool EmitSound(int ent, int recipient, int channel, const char* sample, float vol = 1.0f, float attn = 0.8f, int flags = 0, int pitch = 100);

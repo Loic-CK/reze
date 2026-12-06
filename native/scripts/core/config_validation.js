@@ -504,6 +504,21 @@ export function clearCustomConfigSchemas() {
   customSchemas.clear();
 }
 
+function serializeRule(rule) {
+  if (rule === null || typeof rule !== "object") return rule;
+  if (rule instanceof RegExp) return rule.source;
+  if (Array.isArray(rule)) return rule.map(serializeRule);
+  const out = {};
+  for (const key of Object.keys(rule)) {
+    out[key] = serializeRule(rule[key]);
+  }
+  return out;
+}
+
+export function getConfigSchemaDefinition() {
+  return serializeRule(schema);
+}
+
 export function validateEffectiveConfig(config, origins = new Map()) {
   const effective = clone(config);
   const diagnostics = [];

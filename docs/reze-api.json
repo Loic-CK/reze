@@ -3085,6 +3085,40 @@
           },
           {
             "kind": "method",
+            "name": "precacheGeneric",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "path",
+                "type": "string",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "number",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "isPrecacheOpen",
+            "description": "",
+            "optional": false,
+            "parameters": [],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "precacheStats",
+            "description": "",
+            "optional": false,
+            "parameters": [],
+            "returns": "PrecacheStats",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
             "name": "radiusDamage",
             "description": "",
             "optional": false,
@@ -9539,6 +9573,77 @@
         ]
       },
       {
+        "name": "PrecacheStats",
+        "description": "GoldSrc precache budget and window status returned by `server.precacheStats()`.",
+        "extends": [],
+        "members": [
+          {
+            "kind": "property",
+            "name": "open",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "models",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "sounds",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "generic",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "maxModels",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "maxSounds",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "maxGeneric",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "lateBlocked",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          }
+        ]
+      },
+      {
         "name": "RoundEndEvent",
         "description": "",
         "extends": [
@@ -11973,6 +12078,7 @@
         "native/scripts/addons/materia.js",
         "native/scripts/addons/radar_pings/runtime.js",
         "native/scripts/addons/rounds.js",
+        "native/scripts/core/assets.js",
         "native/scripts/core/engine/runtime.js",
         "native/scripts/main.js",
         "native/scripts/modules/classes/lifecycle.js",
@@ -12993,6 +13099,22 @@
         "toggleAutoRebuy"
       ],
       "description": "ReZE Native — Human Weapon Loadout Addon (`addons/weapons.js`) Native implementation: - Loads primary & secondary presets from `weapons.json` (with safe fallbacks) - Reload-only infinite reserve backpack ammo (`infinite_bpammo: true`, `infinite_clip: false`) - Zero phantom first-spawn \"Previous\" loadout (only shown after player actually picks once) - Integrates with Unified `M` Main Menu (`shop.setCanChooseGunsProvider` + `\"guns\"` action) - Grants EXACTLY 1 Fire (`weapon_hegrenade` -> \"napalm\") + 1 Frost (`weapon_flashbang` -> \"frost\") right after choosing guns (manual pick, previous loadout, auto-rebuy, or bot auto-equip)"
+    },
+    {
+      "importAlias": "assets",
+      "path": "native/scripts/core/assets.js",
+      "import": "import * as assets from \"./core/assets.js\";",
+      "exports": [
+        "cleanupAssets",
+        "declareAssets",
+        "getPendingAssets",
+        "getPrecacheStats",
+        "initAssets",
+        "precacheGeneric",
+        "precacheModel",
+        "precacheSound"
+      ],
+      "description": "ReZE Native — GoldSrc-Safe Asset Precaching Helper (`core/assets.js`) Wraps `reze.server.precacheModel/Sound/Generic` with fallback resolution, mid-map late-precache deferral tracking (resolved automatically on next `map_start`), and `reze_precache_status` diagnostics."
     },
     {
       "importAlias": "commands",

@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ReZE Custom Plugins Manifest",
+  "type": "object",
+  "properties": {
+    "autoDiscover": {
+      "type": "boolean",
+      "description": "Auto-discover custom *.js and */index.js plugins in custom/."
+    },
+    "order": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Preferred load priority order by plugin id or specifier."
+    },
+    "disabled": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Plugin ids or specifiers to skip during startup."
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Explicit plugin file or directory entries under custom/."
+    }
+  },
+  "additionalProperties": false
+}

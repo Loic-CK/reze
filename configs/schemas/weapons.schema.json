@@ -1,0 +1,96 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ReZE Weapons Configuration",
+  "type": "object",
+  "properties": {
+    "infinite_clip": {
+      "type": "boolean"
+    },
+    "infinite_bpammo": {
+      "type": "boolean"
+    },
+    "auto_open_menu": {
+      "type": "boolean"
+    },
+    "primary": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "weapon": {
+            "type": "string",
+            "pattern": "^weapon_"
+          },
+          "bpammo": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "knockback": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "weapon",
+          "bpammo",
+          "knockback"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "secondary": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "weapon": {
+            "type": "string",
+            "pattern": "^weapon_"
+          },
+          "bpammo": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "knockback": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "weapon",
+          "bpammo",
+          "knockback"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "knockback": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    }
+  },
+  "additionalProperties": true
+}
