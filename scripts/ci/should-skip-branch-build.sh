@@ -16,6 +16,27 @@ cd "$ROOT_DIR"
 
 rm -f .ci-skip-all .ci-skip-native
 
+API_TMP=""
+cleanup() {
+    if [[ -n "$API_TMP" ]]; then
+        rm -f "$API_TMP"
+    fi
+}
+trap cleanup EXIT
+
+fetch_gitlab_api_json() {
+    local url="$1"
+    if [[ -z "$API_TMP" ]]; then
+        API_TMP="$(mktemp)"
+    fi
+    : > "$API_TMP"
+    local curl_args=(-fsS --max-time 8)
+    if [[ -n "${GITLAB_TOKEN:-}" ]]; then
+        curl_args+=(-H "PRIVATE-TOKEN: ${GITLAB_TOKEN}")
+    fi
+    curl "${curl_args[@]}" -o "$API_TMP" "$url" 2>/dev/null && [[ -s "$API_TMP" ]]
+}
+
 COMMIT_SHA="${1:-${COMMIT_SHA:-$(git rev-parse HEAD 2>/dev/null || true)}}"
 GITLAB_API_URL="${GITLAB_API_URL:-https://gitlab.com/api/v4}"
 GITLAB_PROJECT_ENCODED="${GITLAB_PROJECT_ENCODED:-LoicCK%2Freze}"
@@ -33,16 +54,12 @@ fi
 
 # 2. Check GitLab commit tag refs (works anonymously on public repos, or with GITLAB_TOKEN).
 if [[ "$CHECK_GITLAB_API" == "1" && -n "$COMMIT_SHA" ]] && command -v curl >/dev/null 2>&1; then
-    CURL_ARGS=(-fsS --max-time 8)
-    if [[ -n "${GITLAB_TOKEN:-}" ]]; then
-        CURL_ARGS+=(-H "PRIVATE-TOKEN: ${GITLAB_TOKEN}")
-    fi
-    REFS_JSON="$(curl "${CURL_ARGS[@]}" "${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/repository/commits/${COMMIT_SHA}/refs?type=tag" 2>/dev/null || true)"
-    if [[ -n "$REFS_JSON" ]]; then
-        REMOTE_TAG="$(python3 - "$REFS_JSON" <<'PY'
+    if fetch_gitlab_api_json "${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/repository/commits/${COMMIT_SHA}/refs?type=tag"; then
+        REMOTE_TAG="$(python3 - "$API_TMP" <<'PY'
 import json, re, sys
 try:
-    refs = json.loads(sys.argv[1])
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        refs = json.load(fh)
 except Exception:
     sys.exit(0)
 for item in refs if isinstance(refs, list) else []:
@@ -68,16 +85,12 @@ CHANGED_FILES=""
 if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
     CHANGED_FILES="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)"
 elif [[ "$CHECK_GITLAB_API" == "1" && -n "$COMMIT_SHA" ]] && command -v curl >/dev/null 2>&1; then
-    CURL_ARGS=(-fsS --max-time 8)
-    if [[ -n "${GITLAB_TOKEN:-}" ]]; then
-        CURL_ARGS+=(-H "PRIVATE-TOKEN: ${GITLAB_TOKEN}")
-    fi
-    DIFF_JSON="$(curl "${CURL_ARGS[@]}" "${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/repository/commits/${COMMIT_SHA}/diff?per_page=100" 2>/dev/null || true)"
-    if [[ -n "$DIFF_JSON" ]]; then
-        CHANGED_FILES="$(python3 - "$DIFF_JSON" <<'PY'
+    if fetch_gitlab_api_json "${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/repository/commits/${COMMIT_SHA}/diff?per_page=100"; then
+        CHANGED_FILES="$(python3 - "$API_TMP" <<'PY'
 import json, sys
 try:
-    items = json.loads(sys.argv[1])
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        items = json.load(fh)
 except Exception:
     sys.exit(0)
 if not isinstance(items, list) or len(items) >= 100:

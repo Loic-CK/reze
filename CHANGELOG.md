@@ -13,6 +13,13 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+### Fixed
+
+- Updated `scripts/ci/should-skip-branch-build.sh` to read GitLab API JSON
+  responses from a temporary file instead of passing them via CLI arguments,
+  preventing `Argument list too long` failures on large commits in shallow
+  Cloud Build clones.
+
 ## [3.0.0-beta.1] - 2026-12-06
 
 ### Changed

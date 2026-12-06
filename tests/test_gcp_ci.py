@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import http.server
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 
 
@@ -263,6 +266,100 @@ class TestGcpCiConfig(unittest.TestCase):
             (repo / ".ci-skip-all").unlink(missing_ok=True)
             run_skip()
             self.assertTrue((repo / ".ci-skip-all").exists())
+
+    def test_branch_skip_logic_handles_large_gitlab_diff_on_shallow_clone(self):
+        script_src = ROOT / "scripts/ci/should-skip-branch-build.sh"
+        large_patch = "+" + ("x" * 220_000) + "\n"
+        diff_payload: list[dict[str, str]] = []
+
+        class MockGitLabHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                if self.path.endswith("/refs?type=tag"):
+                    body = b"[]"
+                elif "/diff" in self.path:
+                    body = json.dumps(diff_payload).encode("utf-8")
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):  # noqa: A002
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), MockGitLabHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / "scripts/ci").mkdir(parents=True)
+                shutil.copy2(script_src, repo / "scripts/ci/should-skip-branch-build.sh")
+                env = {
+                    **os.environ,
+                    "GITLAB_API_URL": f"http://127.0.0.1:{port}",
+                    "REZE_CI_CHECK_GITLAB_TAGS": "1",
+                    "GIT_AUTHOR_NAME": "ReZE Dev",
+                    "GIT_AUTHOR_EMAIL": "reze-dev@localhost",
+                    "GIT_COMMITTER_NAME": "ReZE Dev",
+                    "GIT_COMMITTER_EMAIL": "reze-dev@localhost",
+                }
+                subprocess.run(["git", "init", "-q"], cwd=repo, env=env, check=True)
+                (repo / "README.md").write_text("shallow\n", encoding="utf-8")
+                subprocess.run(["git", "add", "README.md"], cwd=repo, env=env, check=True)
+                subprocess.run(
+                    ["git", "commit", "-q", "-m", "chore: shallow commit"],
+                    cwd=repo,
+                    env=env,
+                    check=True,
+                )
+
+                # 1. >200 KiB docs-only diff exceeds Linux MAX_ARG_STRLEN (128 KiB).
+                diff_payload[:] = [
+                    {
+                        "old_path": "docs/NOTE.md",
+                        "new_path": "docs/NOTE.md",
+                        "diff": large_patch,
+                    }
+                ]
+                proc = subprocess.run(
+                    [str(repo / "scripts/ci/should-skip-branch-build.sh")],
+                    cwd=repo,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertFalse((repo / ".ci-skip-all").exists())
+                self.assertTrue((repo / ".ci-skip-native").exists())
+
+                # 2. >200 KiB production-file diff runs full CI without skipping native.
+                diff_payload[:] = [
+                    {
+                        "old_path": "native/src/js_host.cpp",
+                        "new_path": "native/src/js_host.cpp",
+                        "diff": large_patch,
+                    }
+                ]
+                proc = subprocess.run(
+                    [str(repo / "scripts/ci/should-skip-branch-build.sh")],
+                    cwd=repo,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertFalse((repo / ".ci-skip-all").exists())
+                self.assertFalse((repo / ".ci-skip-native").exists())
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
 
 
 if __name__ == "__main__":
