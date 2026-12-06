@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 145" width="1200" height="145" fill="none" role="img" aria-label="Why Server Owners Switch — Run a Zombie Escape server without the headaches">
+  <defs>
+    <radialGradient id="swGlow" cx="25%" cy="0%" r="70%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#0A0B0D" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="swTopBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0" />
+      <stop offset="35%" stop-color="#F59E0B" stop-opacity="0.85" />
+      <stop offset="65%" stop-color="#FBBF24" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="swLaser" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0" />
+      <stop offset="50%" stop-color="#F59E0B" stop-opacity="0.4" />
+      <stop offset="100%" stop-color="#FBBF24" stop-opacity="0" />
+    </linearGradient>
+    <pattern id="swGrid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#FFFFFF" stroke-opacity="0.035" stroke-width="1" />
+    </pattern>
+    <clipPath id="swClip">
+      <rect x="1" y="1" width="1198" height="143" rx="16" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#swClip)">
+    <rect x="0" y="0" width="1200" height="145" fill="#0A0B0D" />
+    <rect x="0" y="0" width="1200" height="145" fill="url(#swGrid)" />
+    <rect x="0" y="0" width="1200" height="145" fill="url(#swGlow)" />
+    <rect x="0" y="0" width="1200" height="3" fill="url(#swTopBar)" />
+    <line x1="620" y1="26" x2="1152" y2="26" stroke="url(#swLaser)" stroke-width="1" opacity="0.45" />
+
+    <!-- Eyebrow pill -->
+    <g transform="translate(48, 22)">
+      <rect x="0" y="0" width="248" height="26" rx="13" fill="#121418" stroke="#F59E0B" stroke-opacity="0.35" stroke-width="1" />
+      <circle cx="16" cy="13" r="3.5" fill="#F59E0B" />
+      <text x="28" y="17" fill="#FBBF24" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" letter-spacing="0.8">
+        WHY SERVER OWNERS SWITCH
+      </text>
+    </g>
+
+    <!-- Headline + Subtitle -->
+    <text x="48" y="82" font-family="'Space Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="29" font-weight="700" letter-spacing="-0.6">
+      <tspan fill="#F4F4F5">Run a Zombie Escape server </tspan><tspan fill="#FBBF24">without the headaches.</tspan>
+    </text>
+    <text x="48" y="112" fill="#A1A1AA" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400">
+      Stop babysitting 25+ .amxx load orders, Valve Hammer edits, and server restarts.
+    </text>
+
+    <!-- Right-side contrast badge stack -->
+    <g transform="translate(836, 34)" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="500">
+      <rect x="0" y="0" width="316" height="34" rx="9" fill="#121418" stroke="#F87171" stroke-opacity="0.3" stroke-width="1" />
+      <text x="16" y="21.5" fill="#F87171" font-weight="700">×</text>
+      <text x="34" y="21.5" fill="#A1A1AA">25+ .amxx · Hammer · Restarts</text>
+
+      <rect x="0" y="44" width="316" height="34" rx="9" fill="#171A20" stroke="#34D399" stroke-opacity="0.35" stroke-width="1" />
+      <text x="16" y="65.5" fill="#34D399" font-weight="700">✓</text>
+      <text x="34" y="65.5" fill="#F4F4F5">1 .so · Live 3D · 0 Restarts</text>
+    </g>
+  </g>
+
+  <rect x="1" y="1" width="1198" height="143" rx="16" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5" />
+</svg>

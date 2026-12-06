@@ -15,10 +15,10 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ### Documentation
 
-- Redesigned `README.md` and `docs/assets/banner.svg` to align with the
-  `reze.lolocloud.xyz` website layout, proof points, before/after comparison,
-  capabilities breakdown, 104-node RPG Skill Tree keystones, and Quick Start
-  guides while preserving `sync-docs.mjs` compatibility.
+- Redesigned `README.md` and `docs/assets/banner.svg` with six compact
+  subsection SVG banners (`docs/assets/banner-*.svg`) and a streamlined,
+  table-light layout aligned with `reze.lolocloud.xyz` while preserving
+  `sync-docs.mjs` compatibility.
 
 ### Fixed
 

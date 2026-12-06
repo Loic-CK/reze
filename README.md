@@ -25,9 +25,9 @@
   <a href="https://reze.lolocloud.xyz"><strong>Website</strong></a> ·
   <a href="https://gitlab.com/LoicCK/reze/-/releases"><strong>Releases</strong></a> ·
   <a href="#quick-start">Quick Start</a> ·
-  <a href="#why-server-owners-switch">Why Switch</a> ·
-  <a href="#everything-you-need-to-keep-32-slots-full">Features</a> ·
-  <a href="#104-node-rpg-skill-tree">RPG Skill Tree</a> ·
+  <a href="#why-switch">Why Switch</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#rpg-skill-tree">RPG Skill Tree</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#essential-commands">Commands</a> ·
   <a href="#documentation">Docs</a> ·
@@ -42,19 +42,22 @@
 
 ---
 
-## Why Server Owners Switch
+## Why Switch
 
-Run a Zombie Escape server without the headaches — stop babysitting plugin load orders and server restarts every time you want to tune your gameplay.
+<p align="center">
+  <img src="docs/assets/banner-switch.svg" alt="Why Server Owners Switch — Run a Zombie Escape server without the headaches" width="100%" />
+</p>
 
-| The Usual AMXX Setup | With ReZE |
-| :--- | :--- |
-| × Juggling 25+ core `.amxx` files and fragile load orders | ✓ One Metamod-R plugin (`reze_mm_i386.so`) — standalone or alongside AMXX |
-| × 32-player final holds lagging out or choking frames | ✓ Smooth 32-player holds with C++ semiclip, `/hide`, and managed YaPB bots |
-| × Opening Valve Hammer just to add a boss, laser gauntlet, or Materia | ✓ Fly around in-game to place moving bosses, 60 Hz lasers, and Materia live |
-| × Recompiling `.sma` files and restarting the server to tweak knockback | ✓ Edit readable JSON configs and apply changes mid-round with zero kicks |
-| × Choosing between Classic ZE 1.x and Rebuild 1.x extra-item plugins | ✓ Run Classic ZE 1.x &amp; ZE Rebuild 1.x AMXX plugins together via `reze_ez_amxx_i386.so` |
+- **One native plugin, not 25+ `.amxx` files** — Replace fragile Pawn load orders with `reze_mm_i386.so`, standalone or alongside AMX Mod X.
+- **Smooth 32-player holds** — C++20 `SV_AllowPhysent` semiclip, packet-level `/hide`, and managed YaPB bots keep server FPS rock-solid.
+- **Zero Hammer work** — Fly around any live map to place moving bosses, 60 Hz laser gauntlets, and Materia crystals in-game.
+- **Zero-restart live tuning** — Edit readable JSON configs (`reze_reload`) or swap ES2023 gameplay modules (`reze_js_reload`) mid-round with zero kicks.
+- **Run both Escapers-Zone eras together** — Keep Classic ZE 1.x and ZE Rebuild 1.x Extra Items &amp; Gameplay `.amxx` plugins running simultaneously via `reze_ez_amxx_i386.so`.
 
-### ReZE vs. Other CS 1.6 ZE Stacks
+<details>
+<summary><strong>Compare ReZE vs. ReAPI AMXX (raheem-cs) &amp; Classic Dias ZE</strong></summary>
+
+<br />
 
 | Capability | **ReZE Native** | **ReAPI AMXX** (`raheem-cs`) | **Classic Dias ZE** |
 | :--- | :--- | :--- | :--- |
@@ -67,9 +70,7 @@ Run a Zombie Escape server without the headaches — stop babysitting plugin loa
 | **Player Progression** | Built-in 104-node RPG Skill Tree + 18 Feats + `/rpg` UI | External XP/level plugins &amp; custom DB | External addons |
 | **New `ze_*` Map Setup** | ~0.25 ms BSP v30 auto-profiler + per-map JSON | Manual map config &amp; button timing files | Manual config files per map |
 
-<details>
-<summary>References &amp; Sources</summary>
-
+**References &amp; Sources:**
 1. `raheem-cs/Zombie-Escape` (`plugins-zombie_escape.ini`, MySQL coins, ReAPI modular AMXX addons) — https://github.com/raheem-cs/Zombie-Escape · https://github.com/s1lentq/reapi
 2. Native HLDS/Metamod/QuickJS-ng stack — https://github.com/rehlds/ReHLDS · https://github.com/s1lentq/ReGameDLL_CS · https://github.com/theAsmodai/metamod-r · https://github.com/quickjs-ng/quickjs
 3. Native Metamod semiclip removing `AddToFullPack` — https://github.com/s1lentq/resemiclip
@@ -79,55 +80,51 @@ Run a Zombie Escape server without the headaches — stop babysitting plugin loa
 
 ---
 
-## Everything You Need to Keep 32 Slots Full
+## Features
 
-Designed from day one for server stability, fast map setup, and deep gameplay your regulars love.
+<p align="center">
+  <img src="docs/assets/banner-features.svg" alt="Everything you need to keep 32 slots full" width="100%" />
+</p>
 
-| Core Capability | What You Get | Highlight |
-| :--- | :--- | :--- |
-| **Customize Any Map Without Hammer** | Fly straight into your live server with `/bossedit`, `/laseredit`, and `/materiaedit`. Place moving shootable bosses with 3D HP bars &amp; rising damage popups, 60 Hz laser gauntlets, and Materia pickups — live with zero Hammer work. | Saved per map in clean JSON |
-| **Lag-Free 32-Player Holds &amp; Managed Bots** | Native C++ teammate semiclip, packet-level `/hide`, fast-bhop, double-jump, and swept laser hits keep server FPS rock-solid — paired with pinned YaPB 4.8.1432 bots configured for ZE escapes and automatic quota (`reze_bot_quota`). | No extra semiclip or hide plugins needed |
-| **Complete ZE Kit Out of the Box** | Ships ready on day one: 5 customizable Zombie classes, 5 custom grenades, 7 Materia with HUD Channel 3 EntWatch, 4-channel Hybrid HUD, Vote-Leader (`/vl`), minimap `/ping`, `/rtv` map voting, Escalation mode, and a 104-node RPG Skill Tree. | Everything players expect on day one |
-| **Keep Your Escapers-Zone &amp; AMXX Plugins** | Run 100% standalone with zero AMXX, or load AMX Mod X alongside ReZE: the optional `reze_ez_amxx_i386.so` bridge runs Classic ZE 1.x and ZE Rebuild 1.x Extra Items &amp; Gameplay plugins simultaneously with zero `.sma` rewrites. See [Escapers-Zone Compatibility](docs/ESCAPERS_ZONE_COMPAT.md). | 185+ EZ natives · 36 forwards · 21 libraries · 14 XVars |
+- **Customize Any Map Without Hammer** — Fly straight into your live server with `/bossedit`, `/laseredit`, and `/materiaedit` to place shootable bosses with 3D HP bars &amp; rising damage popups, 60 Hz swept laser gauntlets, and Materia pickups — saved per map in clean JSON.
+- **Lag-Free 32-Player Holds &amp; Managed Bots** — Native C++ teammate semiclip, packet-level `/hide`, fast-bhop, double-jump, and swept laser hits pair with pinned YaPB 4.8.1432 bots configured for ZE escapes and automatic `reze_bot_quota`.
+- **Complete ZE Kit Out of the Box** — 5 customizable Zombie classes (`classes.json`), 5 custom grenades, 7 Materia with HUD Channel 3 EntWatch, 4-channel Hybrid HUD, Vote-Leader (`/vl`), minimap `/ping`, `/rtv` map voting, Escalation mode, and a 104-node RPG Skill Tree.
+- **Keep Your Escapers-Zone &amp; AMXX Plugins** — Run 100% standalone with zero AMXX, or load AMX Mod X alongside ReZE: `reze_ez_amxx_i386.so` exposes **185+ EZ natives, 36 forwards, 21 libraries, and 14 XVars** to run Classic ZE 1.x and Rebuild 1.x plugins together with zero `.sma` rewrites. See [Escapers-Zone Compatibility](docs/ESCAPERS_ZONE_COMPAT.md).
 
 <details>
-<summary><strong>Explore Included Studios, Bosses, Materia, Zombie Classes &amp; Grenades</strong></summary>
+<summary><strong>Browse Included Studios, Bosses, Materia, Zombie Classes &amp; Grenades</strong></summary>
 
 <br />
 
-#### 3D In-Game Studios &amp; Boss Presets
-
-| Studio / Boss | Details | Specs |
-| :--- | :--- | :--- |
-| `/bossedit` — Boss Arena Studio | Moving shootable bosses, 3D floating HP bars &amp; damage popups, patrol routes, temporary walls, telegraphed AoE abilities | Enrage at &le;35% HP · Auto HP scale per human |
-| `/laseredit` — 60 Hz Laser Studio | Emitter + endpoint swept laser corridors bound to holds, map triggers, or proximity zones | Low, High, Diagonal, Stagger · 0.75s telegraph |
-| `/materiaedit` — Materia Studio | Placeable elemental Materia crystals with Slot 2 pistol + Channel 3 EntWatch + radar icons | 7 elemental Materia · Custom cooldowns &amp; radii |
-| **Gargantua** (`models/garg.mdl`) | Radial Shockwave Slam, Swept Boss Laser, Bull-Rush Charge (+ Enrage &le;35% HP) | `6,000 + 700/human` HP · `225 u/s` |
-| **Xen Overlord** (`models/controller.mdl`) | Hovering (56u), Gravity Pull/Push Vortex, Homing Plasma Orbs, Swept Boss Laser | `4,500 + 600/human` HP · `225 u/s` |
-| **Alien Ravager** (`models/agrunt.mdl`) | Fast rusher, Bull-Rush Charge, Homing Plasma Orbs, Radial Shockwave Slam | `4,000 + 550/human` HP · `250 u/s` |
-| **Gonarch Matriarch** (`models/big_mom.mdl`) | High-HP siege tank, Radial Shockwave Slam, Shock Push/Pull Vortex, Homing Plasma Orbs | `8,000 + 850/human` HP · `205 u/s` |
-
-#### Seven Elemental Materia (Slot 2 Pistol · Cast `2` + Click or `E` · Drop `G`)
-
-| Materia | Cooldown · Radius · Duration | Effect |
-| :--- | :--- | :--- |
-| **Heal Materia** | `55s` · `260u` · `5s` | Restores human HP/armor and grants a brief speed boost in a pulsing emerald aura |
-| **Wind Materia** | `50s` · `340u` · Instant | Unleashes a high-impulse radial gale blast pushing pursuing zombies away |
-| **Gravity Materia** | `60s` · `260u` · `5s` | Pulls and slows infected inside a singularity vortex projected ahead of the carrier |
-| **Earth Wall Materia** | `65s` · `160u` · `7s` | Erects a temporary physical barricade wall blocking zombie rush lanes |
-| **Frost Materia** | `55s` · `280u` · `4s` | Flash-freezes infected inside the zone with cryo shockwave rings |
-| **Fire Materia** | `50s` · `260u` · `4s` | Detonates an incendiary blast followed by burn waves that shred push momentum |
-| **Ammo Materia** | `55s` · `240u` · `7s` | Continuously replenishes magazine &amp; reserve ammo for nearby holding humans |
-
-#### Five Zombie Strains (`classes.json`) &amp; Five Custom Grenades
-
-| Zombie Strain | Role | Speed / Gravity / KB Res / DMG | Grenade (Slot / Team) | Specs |
-| :--- | :--- | :--- | :--- | :--- |
-| **Classic Zombie** (`zm_classic`) | Zombie | `260` · `0.62x` · `1.0x` · `1.0x` | **Napalm Grenade** (Human · HE) | `240u` · `20 DPS / 5s` · `0.80x` slow |
-| **Fast Zombie** (`zm_fast`) | Zombie | `290` · `0.58x` · `1.15x` · `1.0x` | **Frost Grenade** (Human · Flash) | `240u` · `3s` full freeze shockwave |
-| **Tank Zombie** (`zm_heavy`) | Zombie | `235` · `0.68x` · `0.65x` · `1.15x` | **Flare** (Human · Smoke) | `30s` duration · `42u` dynamic light |
-| **Mother Zombie** (`zm_mother`) | First Zombie | `270` · `0.60x` · `0.80x` · `1.1x` | **Infection Bomb** (Zombie · HE Shop) | `220u` blast · `25 AP` · `2/map` limit |
-| **Nemesis** (`zm_nemesis`) | Boss Role | `285` · `0.60x` · `0.45x` · `2.5x` | **Jump Bomb** (Zombie · Smoke / `/jb`) | `240u` · `410 up_vel` · `480 push_vel` |
+- **3D In-Game Studios**
+  - `/bossedit` — Moving shootable bosses, 3D floating HP bars &amp; damage popups, patrol routes, temporary walls, telegraphed AoE abilities, automatic HP scaling per alive human, enrage at &le;35% HP.
+  - `/laseredit` — Drop emitter + endpoint corridors for Low, High, Diagonal &amp; Stagger waves with 0.75s warning telegraphs and non-lethal preview mode.
+  - `/materiaedit` — Place pickupable elemental Materia crystals with Slot 2 pistol controls, Channel 3 EntWatch HUD, and minimap radar icons.
+- **4 Boss Presets**
+  - **Gargantua** (`models/garg.mdl`) — `6,000 + 700/human` HP · `225 u/s` · Radial Shockwave Slam, Swept Boss Laser, Bull-Rush Charge (+ Enrage &le;35% HP).
+  - **Xen Overlord** (`models/controller.mdl`) — `4,500 + 600/human` HP · `225 u/s` · Hovering (56u), Gravity Pull/Push Vortex, Homing Plasma Orbs, Swept Boss Laser.
+  - **Alien Ravager** (`models/agrunt.mdl`) — `4,000 + 550/human` HP · `250 u/s` · Fast rusher, Bull-Rush Charge, Homing Plasma Orbs, Radial Shockwave Slam.
+  - **Gonarch Matriarch** (`models/big_mom.mdl`) — `8,000 + 850/human` HP · `205 u/s` · High-HP siege tank, Radial Shockwave Slam, Shock Push/Pull Vortex, Homing Plasma Orbs.
+- **7 Elemental Materia** *(Slot 2 · Cast `2` + Click or `E` · Drop `G`)*
+  - **Heal** (`55s` CD · `260u` · `5s`) — Restores human HP/armor and grants a brief speed boost in a pulsing emerald aura.
+  - **Wind** (`50s` CD · `340u` · Instant) — Unleashes a high-impulse radial gale blast pushing pursuing zombies away.
+  - **Gravity** (`60s` CD · `260u` · `5s`) — Pulls and slows infected inside a singularity vortex projected ahead of the carrier.
+  - **Earth Wall** (`65s` CD · `160u` · `7s`) — Erects a temporary physical barricade wall blocking zombie rush lanes.
+  - **Frost** (`55s` CD · `280u` · `4s`) — Flash-freezes infected inside the zone with cryo shockwave rings.
+  - **Fire** (`50s` CD · `260u` · `4s`) — Detonates an incendiary blast followed by burn waves that shred zombie push momentum.
+  - **Ammo** (`55s` CD · `240u` · `7s`) — Continuously replenishes magazine &amp; reserve ammo for nearby holding humans.
+- **5 Zombie Strains** *(`20,000` base HP default in `classes.json`)*
+  - **Classic** (`zm_classic`) — `260` speed · `0.62x` gravity · `1.0x` KB res · `1.0x` DMG.
+  - **Fast** (`zm_fast`) — `290` speed · `0.58x` gravity · `1.15x` KB res · `1.0x` DMG.
+  - **Tank** (`zm_heavy`) — `235` speed · `0.68x` gravity · `0.65x` KB res · `1.15x` DMG.
+  - **Mother Zombie** (`zm_mother`, First Zombie) — `270` speed · `0.60x` gravity · `0.80x` KB res · `1.1x` DMG.
+  - **Nemesis** (`zm_nemesis`, Boss Role) — `285` speed · `0.60x` gravity · `0.45x` KB res · `2.5x` DMG.
+- **5 Custom Grenades**
+  - **Napalm** (Human · HE) — `240u` radius · `20 DPS` for `5s` · `0.80x` slow.
+  - **Frost** (Human · Flash) — `240u` radius · `3s` full freeze shockwave.
+  - **Flare** (Human · Smoke) — `30s` duration · `42u` dynamic light core.
+  - **Infection Bomb** (Zombie · HE Shop) — `220u` AoE blast · `25 AP` · `2/map` limit.
+  - **Jump Bomb** (Zombie · Smoke / `/jb`) — `240u` radius · `410 up_vel` · `480 push_vel` (1x free on infection).
 
 </details>
 
@@ -135,18 +132,22 @@ Browse interactive catalogs and generate `plugins.ini` + `core.json` presets on 
 
 ---
 
-## 104-Node RPG Skill Tree
+## RPG Skill Tree
 
-Players earn Skill Points from round escapes, boss kills, laser dodges, and infections — unlocking dual Human &amp; Zombie skill webs (**52 Human Nodes** · **52 Zombie Nodes** · **15 Keystones** · **18 Career Feats**) via `/rpg` or the companion FastDL `/rpg` web UI.
+<p align="center">
+  <img src="docs/assets/banner-rpg.svg" alt="A 104-node RPG Skill Tree built right into CS 1.6" width="100%" />
+</p>
 
-| Side &amp; Sectors | Featured Keystone | Required Career Feat | Effect |
-| :--- | :--- | :--- | :--- |
-| **Human** (`Firepower · Vanguard · Acrobat · Arcanist`) | **Boss Slayer** (`firepower`) | *Gargantua Slayer* | +25% boss damage, +10% Materia cooldown reduction |
-| **Human** (`Firepower · Vanguard · Acrobat · Arcanist`) | **Fortress** (`vanguard`) | *Undying* | +15 max HP, +25 spawn armor, -6 move speed |
-| **Human** (`Firepower · Vanguard · Acrobat · Arcanist`) | **Air Mastery** (`acrobat`) | *Laser Dancer* | -8% gravity (lighter), +5 move speed |
-| **Zombie** (`Juggernaut · Colossus · Apex · Plague`) | **Blood Rush** (`juggernaut`) | *Patient Zero* | On human infect: +40 move speed and -20% knockback taken for 3.5s |
-| **Zombie** (`Juggernaut · Colossus · Apex · Plague`) | **Titan Anchor** (`colossus`) | *Plague Incarnate* | -10% knockback taken, +10% max HP, -5 move speed |
-| **Zombie** (`Juggernaut · Colossus · Apex · Plague`) | **Plague Lord** (`plague`) | *Epidemic* | On human infect: heal nearby zombies within 220u for +150 HP |
+Players earn Skill Points from round escapes, boss kills, laser dodges, and infections — unlocking dual Human &amp; Zombie skill webs via `/rpg` or the companion FastDL `/rpg` web UI.
+
+- **Human Keystones** *(Sectors: Firepower · Vanguard · Acrobat · Arcanist)*
+  - **Boss Slayer** (`firepower` · Feat: *Gargantua Slayer*) — +25% boss damage, +10% Materia cooldown reduction.
+  - **Fortress** (`vanguard` · Feat: *Undying*) — +15 max HP, +25 spawn armor, -6 move speed.
+  - **Air Mastery** (`acrobat` · Feat: *Laser Dancer*) — -8% gravity (lighter), +5 move speed.
+- **Zombie Keystones** *(Sectors: Juggernaut · Colossus · Apex · Plague)*
+  - **Blood Rush** (`juggernaut` · Feat: *Patient Zero*) — On human infect: +40 move speed and -20% knockback taken for 3.5s.
+  - **Titan Anchor** (`colossus` · Feat: *Plague Incarnate*) — -10% knockback taken, +10% max HP, -5 move speed.
+  - **Plague Lord** (`plague` · Feat: *Epidemic*) — On human infect: heal nearby zombies within 220u for +150 HP.
 
 Simulate levels 1–50, shortest-path SP costs, and shareable builds in the **[104-Node Interactive Skill Planner](https://reze.lolocloud.xyz/features#rpg-skill-tree)**, or customize node caps in `configs/reze/rpg.json` via the [Modding &amp; Config Guide](docs/MODDING_GUIDE.md).
 
@@ -154,9 +155,9 @@ Simulate levels 1–50, shortest-path SP costs, and shareable builds in the **[1
 
 ## Quick Start
 
-| 1. Linux `x86_64` Host | 2. Open UDP/TCP `27015` | 3. Ready Out of the Box |
-| :--- | :--- | :--- |
-| Any `$5/mo` Ubuntu/Debian VPS or Docker host. macOS &amp; Windows are dev-only; join from your CS 1.6 Steam client. | Required in your VPS firewall so players can connect via `connect <IP>:27015`. | Docker &amp; `install.sh` auto-fetch Valve HLDS AppID `90`, ReHLDS, YaPB bots, and 3 `ze_*` maps. |
+<p align="center">
+  <img src="docs/assets/banner-quickstart.svg" alt="Quick Start — Live on your server in minutes" width="100%" />
+</p>
 
 ### Option 1 — Docker Release Image (Fastest)
 
@@ -173,7 +174,7 @@ docker logs -f reze
 
 > Players connect on standard port `27015` (mapped to the container's isolated `27099`). On first boot only, the container downloads Valve HLDS AppID `90` via SteamCMD into `/data`; subsequent restarts skip the download. ReZE is currently on the `3.0.0` beta line: `:beta` moves only to beta builds, while `:latest` remains stable-only. Pin the full prerelease tag (for example, `:v3.0.0-beta.1`) for reproducible playtesting.
 
-For a disposable test instance that follows the newest published `:beta` image, use the updater instead of typing `pull`, `rm`, and `run` every time:
+For a disposable test instance following `:beta` on isolated port `27099` (`27015` is explicitly refused), use `./scripts/update-test-server.sh`:
 
 ```bash
 ./scripts/update-test-server.sh --tag beta
@@ -182,11 +183,9 @@ For a disposable test instance that follows the newest published `:beta` image, 
 docker logs -f reze-test
 ```
 
-It replaces only the `reze-test` container and keeps `reze-test-data:/data` between updates. The default host port is isolated `27099`; port `27015` is explicitly refused. Use `--name`, `--port`, `--volume`, `--env-file`, or `--image` for another test instance, and `--dry-run` to preview the commands.
-
 ### Option 2 — Native Linux VPS Script (`install.sh`)
 
-Provisions 32-bit OS packages (`apt`/`dnf`/`pacman`), SteamCMD AppID `90` (`steam_legacy`), ReHLDS, ReGameDLL_CS, Metamod-R, ReZE Native, custom models, and the `ze_jurassicpark4`, `ze_parkour_fabi`, and `ze_potc_fabi` maps, verifies boot on isolated port `27099`, and starts the server:
+Provisions 32-bit OS packages (`apt`/`dnf`/`pacman`), SteamCMD AppID `90` (`steam_legacy`), ReHLDS, ReGameDLL_CS, Metamod-R, ReZE Native, YaPB, custom models, and the `ze_jurassicpark4`, `ze_parkour_fabi`, and `ze_potc_fabi` maps, verifies boot on isolated port `27099`, and starts the server:
 
 ```bash
 git clone --branch v3.0.0-beta.1 --depth 1 https://gitlab.com/LoicCK/reze.git reze
@@ -196,22 +195,14 @@ cd reze
 
 Always execute `install.sh` from an immutable release tag; piping mutable `main`-branch content directly into a shell is intentionally unsupported.
 
-| Common Flag | Effect |
-| :--- | :--- |
-| `--prebuilt` | Download the verified GitLab Release `reze_mm_i386.so` instead of compiling C++ locally |
-| `--no-amxx` | Pure zero-AMXX standalone stack |
-| `--with-yapb` | Install YaPB (accepted explicitly; enabled by default) |
-| `--no-yapb` | Skip YaPB installation without removing an existing install |
-| `--admin-steamid STEAM_0:X:Y` | Pre-register yourself as full admin in `addons/reze/configs/users.ini` |
-| `--pack-assets` / `--assets-archive <file>` | Bundle or restore local models and maps when moving between machines |
-
-See [Fresh-machine setup](docs/OPERATIONS.md#fresh-machine-setup-scriptsinstallsh) for full installer options and Ubuntu/WSL archive troubleshooting.
+- **Common flags:** `--prebuilt` (fetch GitLab Release `reze_mm_i386.so` instead of local C++ build) · `--no-amxx` (pure standalone) · `--with-yapb` / `--no-yapb` (YaPB enabled by default) · `--admin-steamid STEAM_0:X:Y` (write `addons/reze/configs/users.ini`) · `--pack-assets` / `--assets-archive <file>` (bundle/restore local models &amp; maps).
+- See [Fresh-machine setup](docs/OPERATIONS.md#fresh-machine-setup-scriptsinstallsh) for full installer options and Ubuntu/WSL archive troubleshooting.
 
 ### After Install — Connect &amp; Become Admin
 
-| 1. Open VPS Firewall | 2. Join in CS 1.6 Console (`~`) | 3. Admin &amp; Bot Quota |
-| :--- | :--- | :--- |
-| `sudo ufw allow 27015/udp && sudo ufw allow 27015/tcp` | `connect <YOUR_SERVER_IP>:27015` | Type `status` in CS 1.6 console for `STEAM_0:X:Y`, add to `addons/reze/configs/users.ini`, and tune `reze_bot_quota` in `server.cfg`. |
+1. **Open VPS firewall:** `sudo ufw allow 27015/udp && sudo ufw allow 27015/tcp`
+2. **Join in CS 1.6 console (`~`):** `connect <YOUR_SERVER_IP>:27015`
+3. **Admin &amp; bot quota:** Type `status` in CS 1.6 console for `STEAM_0:X:Y`, add it to `addons/reze/configs/users.ini`, and tune `reze_bot_quota` in `server.cfg`.
 
 <details>
 <summary><strong>Option 3 — Manual Release Tarball (Existing ReHLDS Server)</strong></summary>
@@ -295,7 +286,9 @@ Stage new files before running (no commit needed) or pass `--include-untracked` 
 
 ## Architecture
 
-***C++ owns the hot loop. JavaScript owns the rules.***
+<p align="center">
+  <img src="docs/assets/banner-architecture.svg" alt="System Architecture — C++ owns the hot loop, JavaScript owns the rules" width="100%" />
+</p>
 
 ```mermaid
 flowchart LR
@@ -309,54 +302,45 @@ flowchart LR
     FastDL["FastDL Sidecar (Assets + /rpg UI)"] <--> VM
 ```
 
-| Native C++20 Hot Paths (`-m32 -O2` · Nanosecond Cost) | Embedded QuickJS-ng VM (`libqjs.a` · Microsecond Cost) |
-| :--- | :--- |
-| `SV_AllowPhysent` — O(1) team semiclip bitmask | `VmHost` — Atomic hot-reload (&lt; 2 ms swap) + error rollback |
-| `MM_AddToFullPack` — Network-level `/hide` &amp; 3D boss UI culling | `Watchdog` — 25 ms per callback / 80 ms per event dispatch |
-| `PM_Jump` — Fast-bhop (`fuser2 = 0`) &amp; double jump | `reze.d.ts` — Typed ES2023 bindings &amp; cancellable event bus |
-| `MM_StartFrame` — 60 Hz lasers, boss motor, world UI &amp; JS timers | `modules/*` — Director, Shop, Hybrid HUD, MapProfile, Profiles |
-| `bsp_parser.cpp` — GoldSrc BSP v30 DAG parser (~0.25 ms) | `addons/*` — Bosses, Lasers, Materia, Bots, EZ Compat, RPG |
-| `yapb_backend` / `ez_compat` — YaPB `IBotModule` 3.6 &amp; C ABI AMXX host | `reze.state` — Persistent C++ KV store surviving hot reloads |
+- **Native C++20 Hot Paths (`-m32 -O2` · Nanosecond Cost):** `SV_AllowPhysent` O(1) team semiclip bitmask, `MM_AddToFullPack` packet-level `/hide` &amp; 3D boss UI culling, `PM_Jump` fast-bhop (`fuser2 = 0`) &amp; double jump, `MM_StartFrame` 60 Hz swept lasers &amp; boss motor, GoldSrc BSP v30 DAG auto-profiler (`~0.25 ms`), and YaPB `IBotModule` 3.6 + same-process C ABI AMXX host (`185+` natives, `36` forwards, `21` libraries, `14` XVars).
+- **Embedded QuickJS-ng VM (`libqjs.a` · Microsecond Cost):** Atomic `VmHost` hot-reload (`< 2 ms` swap + error rollback), `25 ms` per-callback / `80 ms` per-event watchdog, typed `reze.d.ts` ES2023 event bus, persistent `reze.state` KV store, plus `modules/*` and `addons/*` (Director, Shop, Hybrid HUD, MapProfile, Bosses, Lasers, Materia, Bots, EZ Compat, RPG).
 
-When AMX Mod X is loaded in parallel, `reze_ez_amxx_i386.so` exposes **185+ Escapers-Zone natives, 36 forwards, 21 libraries, and 14 XVars** synchronously over a same-process C ABI — with zero overhead when AMXX is not loaded. See [Native Architecture](docs/NATIVE_ARCHITECTURE.md), [Escapers-Zone Compatibility](docs/ESCAPERS_ZONE_COMPAT.md), and [reze.lolocloud.xyz/architecture](https://reze.lolocloud.xyz/architecture).
+See [Native Architecture](docs/NATIVE_ARCHITECTURE.md), [Escapers-Zone Compatibility](docs/ESCAPERS_ZONE_COMPAT.md), and [reze.lolocloud.xyz/architecture](https://reze.lolocloud.xyz/architecture).
 
 ---
 
 ## Essential Commands
 
-Chat commands work in `say` / `say_team` with `/` or `!` prefix.
+<p align="center">
+  <img src="docs/assets/banner-commands.svg" alt="Essential Commands — Player, 3D Studio and RCON commands" width="100%" />
+</p>
 
-| Scope | Commands | Purpose |
-| :--- | :--- | :--- |
-| **Menus &amp; Loadout** | `M` · `/ze` · `/class` · `/guns` · `/shop` | Main menu, zombie/human classes (`/zclass`, `/hclass`), weapons, Extra Items &amp; skills |
-| **RPG &amp; Economy** | `/rpg` · `/tree` · `/feats` · `/ap` · `/xp` · `/profile` · `/top` | 104-node RPG Skill Tree, Career Feats, Ammo Points, XP, accounts &amp; leaderboard |
-| **Team &amp; Map Flow** | `/vl` · `/mark` · `/ping` · `/rtv` · `/nominate` | Vote-Leader, leader markers, minimap ping, map voting |
-| **Player QoL** | `/hide` · `/hud` · `/hudmenu` · `/speed` · `/unstuck` · `/help` | Packet-level teammate `/hide`, HUD presets, Bhop speedometer, unstuck |
-| **Materia** | `2` + Click (or `E`) · `/use` · `/cast` · `G` · `/dropmateria` · `/entwatch` | Cast equipped Materia, throw/drop Materia, Channel 3 EntWatch HUD |
-| **3D Editors (Admin)** | `/bossedit` · `/laseredit` · `/materiaedit` · `/zones` · `/zeadmin` | Live in-game boss, laser, Materia, zone &amp; admin studios |
-| **Live Reload (RCON)** | `reze_reload` · `reze_js_reload` | Hot-reload cascading JSON configs or atomically swap JS mid-round |
-| **Diagnostics &amp; Bots (RCON)** | `reze_status` · `reze_native_status` · `reze_bot_quota` · `reze_bot_status` · `reze_js_lifecycle` · `reze_map_profile` · `reze_js_perf_dump` | Engine health, YaPB bot quota, JS lifecycle, BSP profile, and micro-profiler snapshots |
+- **Menus &amp; Loadout:** `M` · `/ze` · `/class` · `/guns` · `/shop` — Main menu, zombie/human classes (`/zclass`, `/hclass`), weapons, Extra Items &amp; skills.
+- **RPG &amp; Economy:** `/rpg` · `/tree` · `/feats` · `/ap` · `/xp` · `/profile` · `/top` — 104-node RPG Skill Tree, Career Feats, Ammo Points, XP, accounts &amp; leaderboard.
+- **Team &amp; Map Flow:** `/vl` · `/mark` · `/ping` · `/rtv` · `/nominate` — Vote-Leader, leader world markers, minimap callout ping, map voting.
+- **Player QoL:** `/hide` · `/hud` · `/hudmenu` · `/speed` · `/unstuck` · `/help` — Packet-level teammate `/hide`, HUD presets, Bhop speedometer, hull unstuck.
+- **Materia:** `2` + Click (or `E`) · `/use` · `/cast` · `G` · `/dropmateria` · `/entwatch` — Cast carried Materia, throw/drop pickup, toggle Channel 3 EntWatch HUD.
+- **3D Editors (Admin):** `/bossedit` · `/laseredit` · `/materiaedit` · `/zones` · `/zeadmin` — Live in-game boss, laser, Materia, zone &amp; admin studios.
+- **Live Reload (RCON):** `reze_reload` · `reze_js_reload` — Hot-reload cascading JSON configs or atomically swap ES2023 JS mid-round.
+- **Diagnostics &amp; Bots (RCON):** `reze_status` · `reze_native_status` · `reze_bot_quota` · `reze_bot_status` · `reze_js_lifecycle` · `reze_map_profile` · `reze_js_perf_dump` — Engine health, YaPB quota, module lifecycle, BSP profile, and micro-profiler snapshots.
 
-See the complete player, editor, and RCON command list in [Command Reference](docs/MODDING_GUIDE.md#5-command-reference) and the searchable [Command Explorer](https://reze.lolocloud.xyz/features#commands).
+See the complete list in [Command Reference](docs/MODDING_GUIDE.md#5-command-reference) and the searchable [Command Explorer](https://reze.lolocloud.xyz/features#commands).
 
 ---
 
 ## Documentation
 
-| Guide | What's Inside |
-| :--- | :--- |
-| [Server Setup &amp; Operations](docs/OPERATIONS.md) | `./scripts/install.sh`, `./start.sh`, Docker workflows, SteamCMD, C++ build, cvars, and test harness |
-| [Escapers-Zone Compatibility](docs/ESCAPERS_ZONE_COMPAT.md) | Run Classic ZE 1.x &amp; ZE Rebuild 1.x Extra Items &amp; Extra Gameplay `.amxx` plugins natively on ReZE |
-| [Modding &amp; Config Guide](docs/MODDING_GUIDE.md) | Cascading JSON configs, onboarding `ze_` maps, custom classes/weapons/addons, and full command reference |
-| [Modder API Reference](docs/REZE_API.md) | Generated QuickJS namespaces, methods, events, player/entity interfaces, mutability, and `docs/reze-api.json` |
-| [Native Architecture](docs/NATIVE_ARCHITECTURE.md) | C++20 Metamod-R host, ReHLDS/ReGameDLL hooks, QuickJS-ng bridge, BSP parser, and 60 Hz subsystems |
-| [Bot Architecture Audit](docs/BOT_RESEARCH_2026.md) | Bot architecture diagnosis, alternatives, and the pinned YaPB adapter design |
-| [GitOps &amp; Releases](docs/GITOPS.md) | SemVer `VERSION`, `./scripts/deploy.sh`, CI pipelines, and repository layout |
-| [GCP Cloud Build CI/CD](docs/GCP_CI.md) | Cloud Build verification and release pipeline architecture |
-| [Apple Silicon Notes](docs/APPLE_SILICON.md) | Verified Docker/Rosetta/QEMU boundaries and native `x86_64` validation workflow |
-| [Changelog](CHANGELOG.md) | Release history and notable changes |
-
-Interactive web guides &amp; tools: [First-Time Server Guide](https://reze.lolocloud.xyz/docs/first-server) · [AMXX Migration Guide](https://reze.lolocloud.xyz/docs/migration-amxx) · [Config Generator](https://reze.lolocloud.xyz/features#config-builder) · [104-Node RPG Planner](https://reze.lolocloud.xyz/features#rpg-skill-tree)
+- [Server Setup &amp; Operations](docs/OPERATIONS.md) — `./scripts/install.sh`, `./start.sh`, Docker workflows, SteamCMD, C++ build, cvars, and test harness
+- [Escapers-Zone Compatibility](docs/ESCAPERS_ZONE_COMPAT.md) — Run Classic ZE 1.x &amp; ZE Rebuild 1.x Extra Items &amp; Extra Gameplay `.amxx` plugins natively on ReZE
+- [Modding &amp; Config Guide](docs/MODDING_GUIDE.md) — Cascading JSON configs, onboarding `ze_` maps, custom classes/weapons/addons, and full command reference
+- [Modder API Reference](docs/REZE_API.md) — Generated QuickJS namespaces, methods, events, player/entity interfaces, and `docs/reze-api.json`
+- [Native Architecture](docs/NATIVE_ARCHITECTURE.md) — C++20 Metamod-R host, ReHLDS/ReGameDLL hooks, QuickJS-ng bridge, BSP parser, and 60 Hz subsystems
+- [Bot Architecture Audit](docs/BOT_RESEARCH_2026.md) — Bot architecture diagnosis, alternatives, and the pinned YaPB adapter design
+- [GitOps &amp; Releases](docs/GITOPS.md) — SemVer `VERSION`, `./scripts/deploy.sh`, CI pipelines, and repository layout
+- [GCP Cloud Build CI/CD](docs/GCP_CI.md) — Cloud Build verification and release pipeline architecture
+- [Apple Silicon Notes](docs/APPLE_SILICON.md) — Verified Docker/Rosetta/QEMU boundaries and native `x86_64` validation workflow
+- [Changelog](CHANGELOG.md) — Release history and notable changes
+- **Interactive Web Guides &amp; Tools:** [First-Time Server Guide](https://reze.lolocloud.xyz/docs/first-server) · [AMXX Migration Guide](https://reze.lolocloud.xyz/docs/migration-amxx) · [Config Generator](https://reze.lolocloud.xyz/features#config-builder) · [104-Node RPG Planner](https://reze.lolocloud.xyz/features#rpg-skill-tree)
 
 ---
 

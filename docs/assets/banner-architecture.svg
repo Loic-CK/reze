@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 155" width="1200" height="155" fill="none" role="img" aria-label="System Architecture — C++ owns the hot loop, JavaScript owns the rules">
+  <defs>
+    <radialGradient id="arGlow" cx="25%" cy="0%" r="68%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#0A0B0D" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="arAmberGlow" cx="85%" cy="85%" r="50%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.11" />
+      <stop offset="100%" stop-color="#0A0B0D" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="arTopBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0" />
+      <stop offset="35%" stop-color="#38BDF8" stop-opacity="0.85" />
+      <stop offset="70%" stop-color="#F59E0B" stop-opacity="0.85" />
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="arLaser" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0" />
+      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.4" />
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0" />
+    </linearGradient>
+    <pattern id="arGrid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#FFFFFF" stroke-opacity="0.035" stroke-width="1" />
+    </pattern>
+    <clipPath id="arClip">
+      <rect x="1" y="1" width="1198" height="153" rx="16" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#arClip)">
+    <rect x="0" y="0" width="1200" height="155" fill="#0A0B0D" />
+    <rect x="0" y="0" width="1200" height="155" fill="url(#arGrid)" />
+    <rect x="0" y="0" width="1200" height="155" fill="url(#arGlow)" />
+    <rect x="0" y="0" width="1200" height="155" fill="url(#arAmberGlow)" />
+    <rect x="0" y="0" width="1200" height="3" fill="url(#arTopBar)" />
+    <line x1="760" y1="34" x2="1152" y2="34" stroke="url(#arLaser)" stroke-width="1" opacity="0.45" />
+
+    <!-- Eyebrow pill -->
+    <g transform="translate(48, 22)">
+      <rect x="0" y="0" width="336" height="26" rx="13" fill="#121418" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="1" />
+      <circle cx="16" cy="13" r="3.5" fill="#38BDF8" />
+      <text x="28" y="17" fill="#38BDF8" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" letter-spacing="0.8">
+        SYSTEM ARCHITECTURE · METAMOD-R 1.3.0.149
+      </text>
+    </g>
+
+    <!-- Headline -->
+    <text x="48" y="74" font-family="'Space Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="28" font-weight="700" letter-spacing="-0.5">
+      <tspan fill="#F4F4F5">C++ owns the hot loop. </tspan><tspan fill="#FBBF24">JavaScript owns the rules.</tspan>
+    </text>
+
+    <!-- Bottom 2 layer pills -->
+    <g transform="translate(48, 96)" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="500">
+      <rect x="0" y="0" width="544" height="38" rx="9" fill="#171A20" stroke="#38BDF8" stroke-opacity="0.3" stroke-width="1" />
+      <circle cx="18" cy="19" r="3.5" fill="#38BDF8" />
+      <text x="32" y="23.5" fill="#F4F4F5">C++20 Hot Paths (-m32 -O2) · 1000 Hz · Nanosecond cost</text>
+
+      <rect x="560" y="0" width="544" height="38" rx="9" fill="#171A20" stroke="#F59E0B" stroke-opacity="0.35" stroke-width="1" />
+      <circle cx="578" cy="19" r="3.5" fill="#F59E0B" />
+      <text x="592" y="23.5" fill="#F4F4F5">QuickJS-ng VM (ES2023) · 25ms/80ms Watchdog · &lt;2ms Swap</text>
+    </g>
+  </g>
+
+  <rect x="1" y="1" width="1198" height="153" rx="16" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5" />
+</svg>
