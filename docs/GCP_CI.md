@@ -10,8 +10,8 @@ GitLab shared-runner pipelines are explicitly disabled in [`.gitlab-ci.yml`](../
 
 | Config | Trigger | Purpose | Key Optimizations |
 | --- | --- | --- | --- |
-| [`cloudbuild.yaml`](../cloudbuild.yaml) | Push to `^main$` (and MRs) | Hygiene, unit tests, i386 release build, tarball smoke test | Zero secrets needed; skips duplicate run when `HEAD` already has a `vX.Y.Z` tag; skips native build on docs/CI-only commits; runs lint & C++ build in parallel |
-| [`cloudbuild.release.yaml`](../cloudbuild.release.yaml) | Stable, `beta.N`, or `rc.N` SemVer tag | Full verification, Generic Package upload, immutable image, matching release channel, GitLab Release | Parallel Wave 1 (`hygiene-and-tests` \|\| `build-native` \|\| `fetch-assets`); BuildKit inline cache uses `:latest`, `:beta`, or `:rc` for the matching channel |
+| [`cloudbuild.yaml`](../cloudbuild.yaml) | Push to `^main$` (and MRs) | Hygiene, unit tests, i386 build, tarball smoke; publishes only an exact beta/RC tag on `HEAD` | The existing main trigger provides prerelease publication without depending on a separately reconciled tag filter; ordinary later commits do not republish an ancestor tag |
+| [`cloudbuild.release.yaml`](../cloudbuild.release.yaml) | Stable SemVer tag | Full verification, Generic Package upload, immutable image, `:latest`, GitLab Release | Tag-triggered stable path; it remains capable of an explicitly manual prerelease build |
 | [`cloudbuild.ci-builder.yaml`](../cloudbuild.ci-builder.yaml) | Push to `^main$` touching `scripts/docker/ci-builder.Dockerfile` or `scripts/fetch-sdk.sh` | Rebuilds `ci-lint:bookworm` and `ci-native:bullseye` images | Eliminates repeated `apt-get install` and GitHub SDK clones (`/opt/reze-sdk` pre-baked) from every build |
 
 ### Modular Helper Scripts (`scripts/ci/`)
@@ -19,8 +19,10 @@ GitLab shared-runner pipelines are explicitly disabled in [`.gitlab-ci.yml`](../
 - `scripts/ci/check-release-line.sh`: verifies that the current `VERSION` has a
   matching annotated/local or GitLab tag, so a missing release tag fails branch
   CI instead of silently producing no release build.
-- `scripts/ci/should-skip-branch-build.sh`: skips only native builds for
-  docs/CI-only commits; tagged commits still run hygiene and unit checks.
+- `scripts/ci/should-skip-branch-build.sh`: skips native builds for docs-only
+  commits and writes `.ci-release-tag` only when the current beta/RC `VERSION`
+  tag points exactly at the build commit. This marker enables the conditional
+  release waves in the main pipeline.
 - `scripts/ci/build-and-package.sh`: reuses `/opt/reze-sdk` when `scripts/fetch-sdk.sh` hash matches, builds 32-bit `reze_mm_i386.so` on Debian Bullseye (glibc 2.31), checks `GLIBC_* <= 2.31`, and stages `build/release/`.
 - `scripts/ci/package-smoke.sh`: validates `SHA256SUMS.txt`, extracts tarball into a fresh `hlds/cstrike/` layout, checks FastDL `/healthz` + `/rpg`, and re-asserts `GLIBC_* <= 2.31`.
 - `scripts/ci/release-gitlab.sh`: downloads `reze-assets-1.0.0.tar.gz`, uploads Generic Package artifacts, renders `CHANGELOG.md` notes, and creates/updates the GitLab Release via REST API v4.
@@ -89,8 +91,10 @@ What this does:
 Whenever the release-tag regex, build config, or token secret changes, rerun this
 command to reconcile the existing triggers in place. Reconciliation also
 re-enables managed triggers that were previously disabled. Verify the final
-`reze-release-tag` event filter accepts `vX.Y.Z`, `vX.Y.Z-beta.N`, and
-`vX.Y.Z-rc.N` before pushing a release.
+`reze-release-tag` event filter accepts stable `vX.Y.Z` tags. Beta and RC tags
+are published by the continuously active main trigger when the annotated tag
+points exactly at the pushed commit, so an unreconciled prerelease tag filter
+cannot suppress them.
 
 ---
 

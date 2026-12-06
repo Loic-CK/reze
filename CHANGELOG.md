@@ -41,8 +41,9 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 ### Fixed
 
 - Prevented branch CI from silently skipping verification for tagged commits,
-  added GitLab tag existence checks to Cloud Build, and added a pre-push guard
-  requiring annotated release tags to match the target commit's `VERSION`.
+  made the main pipeline publish only an exact beta/RC tag on `HEAD`, added
+  GitLab tag existence checks, and added a pre-push guard requiring annotated
+  release tags to match the target commit's `VERSION`.
 - Updated `scripts/ci/should-skip-branch-build.sh` to read GitLab API JSON
   responses from a temporary file instead of passing them via CLI arguments,
   preventing `Argument list too long` failures on large commits in shallow

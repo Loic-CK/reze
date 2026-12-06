@@ -10,7 +10,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-rm -f .ci-skip-native
+rm -f .ci-skip-native .ci-release-tag
 
 API_TMP=""
 cleanup() {
@@ -37,6 +37,47 @@ COMMIT_SHA="${1:-${COMMIT_SHA:-$(git rev-parse HEAD 2>/dev/null || true)}}"
 GITLAB_API_URL="${GITLAB_API_URL:-https://gitlab.com/api/v4}"
 GITLAB_PROJECT_ENCODED="${GITLAB_PROJECT_ENCODED:-LoicCK%2Freze}"
 CHECK_GITLAB_API="${REZE_CI_CHECK_GITLAB_TAGS:-1}"
+
+# Beta/RC publication is driven by the always-on main branch trigger. Detecting
+# only a release tag that points exactly at COMMIT_SHA ensures ordinary commits
+# cannot republish an older prerelease when it is an ancestor.
+VERSION_VALUE=""
+if [[ -f VERSION ]]; then
+    VERSION_VALUE="$(tr -d '[:space:]' < VERSION)"
+fi
+EXPECTED_PRERELEASE_TAG=""
+if [[ "$VERSION_VALUE" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-(beta|rc)\.(0|[1-9][0-9]*)$ ]]; then
+    EXPECTED_PRERELEASE_TAG="v${VERSION_VALUE}"
+fi
+
+if [[ -n "$EXPECTED_PRERELEASE_TAG" && -n "$COMMIT_SHA" ]]; then
+    DIRECT_TAG="$(git tag --points-at "$COMMIT_SHA" 2>/dev/null |
+        grep -Fx "$EXPECTED_PRERELEASE_TAG" | head -1 || true)"
+    if [[ -n "$DIRECT_TAG" ]]; then
+        printf '%s\n' "$EXPECTED_PRERELEASE_TAG" > .ci-release-tag
+        echo "[ci-skip] Exact prerelease tag ${EXPECTED_PRERELEASE_TAG} is on COMMIT_SHA; main CI will publish it."
+    elif [[ "$CHECK_GITLAB_API" == "1" ]] && command -v curl >/dev/null 2>&1; then
+        if fetch_gitlab_api_json "${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/repository/commits/${COMMIT_SHA}/refs?type=tag"; then
+            DIRECT_TAG="$(python3 - "$API_TMP" "$EXPECTED_PRERELEASE_TAG" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        refs = json.load(fh)
+except Exception:
+    sys.exit(0)
+for item in refs if isinstance(refs, list) else []:
+    if str(item.get("name", "")) == sys.argv[2]:
+        print(sys.argv[2])
+        break
+PY
+)"
+            if [[ -n "$DIRECT_TAG" ]]; then
+                printf '%s\n' "$EXPECTED_PRERELEASE_TAG" > .ci-release-tag
+                echo "[ci-skip] GitLab reports exact prerelease tag ${EXPECTED_PRERELEASE_TAG} on COMMIT_SHA; main CI will publish it."
+            fi
+        fi
+    fi
+fi
 
 # Check if any production input changed in HEAD (docs/CI-only optimization).
 #    Prefer local git diff when HEAD~1 exists; on shallow Cloud Build clones

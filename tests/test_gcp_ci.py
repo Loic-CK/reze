@@ -25,21 +25,30 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn("when: never", text)
         self.assertNotIn("docker:27-dind", text)
 
-    def test_cloudbuild_branch_pipeline_is_free_tier_and_secretless(self):
+    def test_cloudbuild_branch_pipeline_is_free_tier_and_publishes_exact_prerelease_tags(self):
         text = (ROOT / "cloudbuild.yaml").read_text(encoding="utf-8")
         self.assertIn("logging: CLOUD_LOGGING_ONLY", text)
         self.assertNotIn("machineType:", text)
-        self.assertNotIn("availableSecrets:", text)
-        self.assertNotIn("secretEnv:", text)
+        self.assertIn("availableSecrets:", text)
+        self.assertIn("GITLAB_TOKEN", text)
         self.assertIn("id: 'check-skip'", text)
         self.assertIn("id: 'check-release-line'", text)
         self.assertIn("id: 'hygiene-and-tests'", text)
         self.assertIn("id: 'build-native'", text)
         self.assertIn("id: 'package-smoke'", text)
+        self.assertIn("id: 'verify-prerelease-tag'", text)
+        self.assertIn("id: 'upload-prerelease'", text)
+        self.assertIn("id: 'publish-prerelease-image'", text)
+        self.assertIn("id: 'release-prerelease-gitlab'", text)
+        self.assertIn("if [[ ! -s .ci-release-tag ]]; then exit 0; fi", text)
+        self.assertEqual(
+            text.count("if [[ -f .ci-skip-native && ! -s .ci-release-tag ]]; then"),
+            2,
+        )
         self.assertIn("ci-lint:bookworm", text)
         self.assertIn("ci-native:bullseye", text)
         # Hygiene and native build run concurrently after check-skip.
-        self.assertEqual(text.count("waitFor: ['check-skip']"), 2)
+        self.assertEqual(text.count("waitFor: ['check-skip']"), 4)
         self.assertNotIn(".ci-skip-all", text)
 
     def test_cloudbuild_release_pipeline_publishes_packages_image_and_release(self):
@@ -112,8 +121,7 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn("--build-config=cloudbuild.yaml", out)
         self.assertIn("--build-config=cloudbuild.release.yaml", out)
         self.assertIn("--build-config=cloudbuild.ci-builder.yaml", out)
-        self.assertIn("beta", out)
-        self.assertIn("rc", out)
+        self.assertNotIn("beta|rc", out)
         self.assertIn("[1-9", out)
 
     def test_release_notes_renderer_extracts_matching_changelog_section(self):
@@ -267,12 +275,24 @@ class TestGcpCiConfig(unittest.TestCase):
             self.assertFalse((repo / ".ci-skip-all").exists())
             self.assertFalse((repo / ".ci-skip-native").exists())
 
-            # 4. A prerelease tag must not suppress branch checks either.
-            git("commit", "--allow-empty", "-q", "-m", "chore: beta release")
+            # 4. An exact prerelease tag marks the head for publication without
+            # suppressing branch checks.
+            (repo / "VERSION").write_text("3.0.0-beta.1\n", encoding="utf-8")
+            git("add", "VERSION")
+            git("commit", "-q", "-m", "chore: beta release")
             git("tag", "-a", "v3.0.0-beta.1", "-m", "Beta v3.0.0-beta.1")
             run_skip()
             self.assertFalse((repo / ".ci-skip-all").exists())
             self.assertFalse((repo / ".ci-skip-native").exists())
+            self.assertEqual(
+                (repo / ".ci-release-tag").read_text(encoding="utf-8").strip(),
+                "v3.0.0-beta.1",
+            )
+
+            # 5. A later ordinary commit cannot reuse the ancestor prerelease tag.
+            git("commit", "--allow-empty", "-q", "-m", "docs: routine change")
+            run_skip()
+            self.assertFalse((repo / ".ci-release-tag").exists())
 
     def test_branch_skip_logic_handles_large_gitlab_diff_on_shallow_clone(self):
         script_src = ROOT / "scripts/ci/should-skip-branch-build.sh"
@@ -475,7 +495,7 @@ sys.exit(0)
             )
             self.assertEqual(imported["filename"], "cloudbuild.release.yaml")
             self.assertEqual(imported["repositoryEventConfig"]["repositoryType"], "GITLAB_ENTERPRISE")
-            self.assertIn("beta|rc", imported["repositoryEventConfig"]["push"]["tag"])
+            self.assertNotIn("beta|rc", imported["repositoryEventConfig"]["push"]["tag"])
             self.assertEqual(imported["substitutions"]["_GITLAB_TOKEN_SECRET"], "gitlab-ci-token")
             self.assertNotIn("disabled", imported)
             self.assertNotIn("createTime", imported)
@@ -501,13 +521,13 @@ sys.exit(0)
         )
         for tag in (
             "v3.0.0",
-            "v3.0.0-beta.0",
-            "v3.0.0-beta.12",
-            "v3.0.0-rc.1",
         ):
             self.assertIsNotNone(re.fullmatch(pattern, tag), tag)
         for tag in (
             "3.0.0",
+            "v3.0.0-beta.0",
+            "v3.0.0-beta.12",
+            "v3.0.0-rc.1",
             "v03.0.0",
             "v3.0.0-beta",
             "v3.0.0-beta.01",
@@ -537,6 +557,7 @@ sys.exit(0)
         env = {
             **os.environ,
             "GITLAB_API_URL": f"http://127.0.0.1:{server.server_address[1]}",
+            "REZE_RELEASE_LINE_IGNORE_LOCAL": "1",
         }
         try:
             missing = subprocess.run(

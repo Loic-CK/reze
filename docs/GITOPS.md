@@ -41,6 +41,10 @@ ReZE enforces a strict boundary between **Git-tracked source code** and the **un
   substantial user-visible or operational commits, or after one cross-cutting
   milestone, whether the maintainer wants a release. Ordinary commits must never
   create, bump, tag, or publish one automatically.
+- **Prerelease delivery**: Beta and RC tags are published from the main Cloud
+  Build trigger only when the exact annotated tag points at the pushed `HEAD`;
+  later routine commits do not republish the ancestor tag. Stable tags continue
+  through the dedicated stable tag trigger.
 
 ### Branch Strategy & Remote Push
 - **Remote `origin`**: `git@gitlab.com:LoicCK/reze.git`.
@@ -142,19 +146,14 @@ Verify zero `[REZE_NATIVE_TEST] FAIL` markers and zero uncaught `[ReZE-JS ERROR]
 
 ### Step 5: GCP Cloud Build CI & GitLab Releases (`cloudbuild*.yaml`)
 CI runs on **Google Cloud Build** (Always Free `e2-standard-2` pool, 2,500 build-minutes/month; GitLab shared runners are disabled in `.gitlab-ci.yml` via `workflow: rules: - when: never`). See [GCP_CI.md](GCP_CI.md) for setup:
-1. **Branch / MR CI (`cloudbuild.yaml`)**: uses pre-baked `ci-lint:bookworm`
-   and `ci-native:bullseye` images (with pre-fetched `/opt/reze-sdk`) to run
-   `gitops-check.sh --skip-build` + `unittest` in parallel with
-   `scripts/ci/build-and-package.sh` + `scripts/ci/package-smoke.sh`.
-   Automatically skips duplicate branch runs when `HEAD` already carries a
-   stable, beta, or RC release tag and skips native builds on docs/CI-only
-   commits.
-2. **Release CI (`cloudbuild.release.yaml`, on stable/beta/rc tags)**: runs
-   hygiene, i386 glibc-2.31 build, asset download
-   (`reze-assets-1.0.0.tar.gz`), and tarball smoke test; uploads release
-   artifacts to GitLab's Generic Package Registry; builds and pushes the
-   immutable `server:<tag>` plus the matching channel (`:latest`, `:beta`, or
-   `:rc`); and creates/updates the GitLab Release under **Deploy → Releases**.
+1. **Branch / MR CI (`cloudbuild.yaml`)**: always runs hygiene and unit checks
+   while skipping native builds only for docs/CI-only commits. On `main`, an
+   exact beta/RC tag on the current commit also enables the conditional release
+   waves; later routine commits cannot republish that ancestor tag.
+2. **Stable release CI (`cloudbuild.release.yaml`, on stable tags)**: runs
+   hygiene, the i386 glibc-2.31 build, asset download, tarball smoke test,
+   Generic Package upload, immutable `server:<tag>` plus `:latest`, and the
+   GitLab Release. The config can still be run manually for a prerelease.
 3. **CI builder image refresh (`cloudbuild.ci-builder.yaml`)**: rebuilds `ci-lint:bookworm` and `ci-native:bullseye` only when `scripts/docker/ci-builder.Dockerfile` or `scripts/fetch-sdk.sh` changes.
 
 ---

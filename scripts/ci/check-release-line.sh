@@ -16,7 +16,8 @@ if [[ ! "$VERSION_VALUE" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-
 fi
 
 EXPECTED_TAG="v${VERSION_VALUE}"
-if git rev-parse -q --verify "refs/tags/${EXPECTED_TAG}^{commit}" >/dev/null 2>&1; then
+if [[ "${REZE_RELEASE_LINE_IGNORE_LOCAL:-0}" != "1" ]] &&
+   git rev-parse -q --verify "refs/tags/${EXPECTED_TAG}^{commit}" >/dev/null 2>&1; then
     if [[ "$(git cat-file -t "refs/tags/${EXPECTED_TAG}")" == "tag" ]]; then
         echo "[release-line] Found local annotated release tag ${EXPECTED_TAG}."
         exit 0
