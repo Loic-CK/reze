@@ -111,6 +111,7 @@ seed_reze() {
                 --exclude="/cstrike/server.cfg" \
                 --exclude="/cstrike/addons/metamod/plugins.ini" \
                 --exclude="/cstrike/addons/reze/configs/" \
+                --exclude="/cstrike/addons/reze/scripts/custom/" \
                 "$SEED_DIR/hlds/" "$HLDS_DIR/"
         fi
         printf '%s\n' "$VERSION" > "$MARKER"

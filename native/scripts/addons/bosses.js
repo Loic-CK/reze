@@ -140,6 +140,64 @@ export const PRESETS = {
 
 export const PRESET_KEYS = Object.keys(PRESETS);
 
+/**
+ * Register a custom boss preset (adds to `PRESETS` and `PRESET_KEYS`, and
+ * optionally binds an ability kit in `PRESET_ABILITIES`). Returns `unregister()`.
+ */
+export function registerBossPreset(key, presetDef) {
+  const k = String(key || "").trim().toLowerCase();
+  if (!k) throw new TypeError("registerBossPreset(key, presetDef) requires a non-empty key");
+  if (!presetDef || typeof presetDef !== "object") {
+    throw new TypeError(`Boss preset '${k}' requires a definition object`);
+  }
+  const model = String(presetDef.model || "").trim();
+  const name = String(presetDef.name || k).trim() || k;
+  if (!model) throw new TypeError(`Boss preset '${k}' requires a model path`);
+
+  const normalized = {
+    name,
+    model,
+    mins: presetDef.mins || { x: -36, y: -36, z: 0 },
+    maxs: presetDef.maxs || { x: 36, y: 36, z: 96 },
+    hoverZ: Number(presetDef.hoverZ) || 0,
+    seq: {
+      idle: 0,
+      walk: 1,
+      run: 2,
+      attack: 3,
+      die: 4,
+      ...(presetDef.seq && typeof presetDef.seq === "object" ? presetDef.seq : {}),
+    },
+    baseHp: Math.max(100, Number(presetDef.baseHp) || 5000),
+    hpPerHuman: Math.max(0, Number(presetDef.hpPerHuman) || 600),
+    moveSpeed: Math.max(50, Number(presetDef.moveSpeed) || 220),
+    meleeRange: Math.max(32, Number(presetDef.meleeRange) || 110),
+    meleeDamage: Math.max(1, Number(presetDef.meleeDamage) || 25),
+    meleeKnockback: Math.max(0, Number(presetDef.meleeKnockback) || 380),
+    color: presetDef.color || { r: 255, g: 120, b: 60 },
+    sounds: {
+      spawn: presetDef.sounds?.spawn || SND_FALLBACK,
+      attack: presetDef.sounds?.attack || SND_FALLBACK,
+      die: presetDef.sounds?.die || SND_FALLBACK,
+    },
+  };
+
+  PRESETS[k] = normalized;
+  if (!PRESET_KEYS.includes(k)) PRESET_KEYS.push(k);
+  if (Array.isArray(presetDef.abilities)) {
+    abilities.PRESET_ABILITIES[k] = presetDef.abilities.map((a) => String(a || "").trim()).filter(Boolean);
+  }
+
+  return () => {
+    if (PRESETS[k] === normalized) {
+      delete PRESETS[k];
+      const idx = PRESET_KEYS.indexOf(k);
+      if (idx >= 0) PRESET_KEYS.splice(idx, 1);
+      delete abilities.PRESET_ABILITIES[k];
+    }
+  };
+}
+
 const TRIGGER_MODES = ["proximity_box", "bsp_trigger", "final_hold", "manual"];
 export { TRIGGER_MODES };
 const ZONE_MIN_RADIUS = 160;
@@ -476,6 +534,8 @@ export function despawnAllBosses() {
 export function triggerBossAbility(bossOrEntId, abilityKey, target = null) {
   return lifecycleApi.triggerBossAbility(bossOrEntId, abilityKey, target);
 }
+
+export { registerBossAbility, getAbilityKeys } from "./boss_abilities.js";
 
 /** Return the boss ability controller snapshot for an entity ID. */
 export function getBossAbilityState(entId) {

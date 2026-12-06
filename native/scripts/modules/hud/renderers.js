@@ -102,6 +102,25 @@ function collectStatusEffects(runtime, playerId) {
   return out;
 }
 
+function collectStatusSegments(runtime, playerId) {
+  const providers = runtime.statusSegmentProviders;
+  if (!Array.isArray(providers) || providers.length === 0) return "";
+  const parts = [];
+  for (const fn of providers) {
+    if (parts.length >= 3) break;
+    try {
+      const seg = fn(playerId);
+      if (typeof seg === "string") {
+        const trimmed = seg.trim();
+        if (trimmed) parts.push(trimmed.slice(0, 24));
+      }
+    } catch (_err) {
+      // ignore provider failure
+    }
+  }
+  return parts.join("  |  ");
+}
+
 export function clearChannelForPlayer(player, channel) {
   if (!player || !player.connected || player.bot || player.hltv) return;
   player.hud(
@@ -408,7 +427,10 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
         ? "[LEADER] "
         : "";
     const hpSegment = isZm || hp > 255 ? `  |  HP: ${fmtInt(hp)}` : "";
-    const statusLine = `${prefix}${clsName}${hpSegment}  |  Lv.${level} (${xpPct}%)  |  H:${aliveHumans} Z:${aliveZombies}`;
+    const extraSegments = collectStatusSegments(runtime, tid);
+    const extraSuffix = extraSegments ? `  |  ${extraSegments}` : "";
+    const rawStatusLine = `${prefix}${clsName}${hpSegment}  |  Lv.${level} (${xpPct}%)  |  H:${aliveHumans} Z:${aliveZombies}${extraSuffix}`;
+    const statusLine = rawStatusLine.length > 120 ? rawStatusLine.slice(0, 120) : rawStatusLine;
 
     p.hud(
       {

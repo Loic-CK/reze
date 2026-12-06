@@ -13,6 +13,34 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+### Added
+
+- Added an upgrade-safe custom plugin loader (`native/scripts/core/plugins.js`)
+  with `definePlugin`, `addons/reze/scripts/custom/` auto-discovery and
+  optional `plugins.json` manifests, topological dependency ordering, per-plugin
+  fault isolation, scoped `ctx` lifecycle/storage/playerState helpers, and
+  `reze_plugins` diagnostics.
+- Added a unified command registry (`native/scripts/core/commands.js`) across
+  chat (`/cmd`, `!cmd`), client console, and server/RCON triggers with
+  permission, team, alive, and cooldown guards plus automatic `/help` discovery.
+- Added global local config overlays (`core.local.json`, `<domain>.local.json`),
+  custom plugin config loading (`configs/reze/custom/<name>.json` +
+  `.local.json`), and runtime custom schema registration in
+  `core/config_validation.js`.
+- Opened modder extension seams across core modules and addons:
+  `shop.registerMainMenuItem` / `shop.registerMoreMenuItem`,
+  `admin.registerAdminMenuItem`, `profiles.registerExtension` / `getExtension` /
+  `setExtension` / `updateExtension`, `bosses.registerBossPreset`,
+  `boss_abilities.registerBossAbility`, `materia.registerMateriaType`, and
+  `hud.registerStatusSegmentProvider`.
+
+### Changed
+
+- Widened `reze.server.listDir` read-only directory listing in the C++ VM host
+  to `addons/reze/{data,scripts,configs}/` and `addons/amxmodx/configs/reze/`.
+- Protected `custom/` directories and root `*.local.json` overlays in
+  `scripts/deploy.sh --clean` and `scripts/docker/production-entrypoint.sh`.
+
 ### Documentation
 
 - Redesigned `README.md` and `docs/assets/banner.svg` with six compact

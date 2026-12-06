@@ -3198,7 +3198,7 @@
           {
             "kind": "method",
             "name": "listDir",
-            "description": "Lists entries of a directory inside `addons/reze/data/` (or the data dir itself), sorted ascending; missing dirs yield `[]`.",
+            "description": "Lists entries of a directory inside `addons/reze/{data,scripts,configs}/` or `addons/amxmodx/configs/reze/` (or those root dirs themselves), sorted ascending; missing or disallowed dirs yield `[]`.",
             "optional": false,
             "parameters": [
               {
@@ -11617,6 +11617,7 @@
         "native/scripts/addons/radar_pings/runtime.js",
         "native/scripts/addons/rpg/menu.js",
         "native/scripts/addons/weapons.js",
+        "native/scripts/core/commands.js",
         "native/scripts/core/engine/runtime.js",
         "native/scripts/main.js",
         "native/scripts/modules/admin.js",
@@ -12129,6 +12130,7 @@
         "native/scripts/addons/rounds.js",
         "native/scripts/addons/rpg/web.js",
         "native/scripts/addons/weapons.js",
+        "native/scripts/core/commands.js",
         "native/scripts/core/engine/runtime.js",
         "native/scripts/main.js",
         "native/scripts/modules/admin.js",
@@ -12723,6 +12725,7 @@
         "damageBoss",
         "despawnAllBosses",
         "exportBossZonesJson",
+        "getAbilityKeys",
         "getActiveBossLockCount",
         "getActiveBossStructureCount",
         "getActiveBosses",
@@ -12742,6 +12745,8 @@
         "normalizeBossZone",
         "nudgeBossZone",
         "onTestZone",
+        "registerBossAbility",
+        "registerBossPreset",
         "reloadBossZones",
         "renderBossZoneWireframe",
         "spawnBoss",
@@ -12885,8 +12890,10 @@
         "getActiveWallCount",
         "getMateriaCustomMenuItems",
         "getMateriaFineTuneItems",
+        "getMateriaPreset",
         "getMateriaSettingsItems",
         "getMateriaSpawns",
+        "getMateriaTypes",
         "getMateriaZoneSummaryLines",
         "getPlayerMateria",
         "giveMateriaToPlayer",
@@ -12896,6 +12903,7 @@
         "nudgeMateriaZone",
         "onMateriaCustomMenuAction",
         "onMateriaTestZone",
+        "registerMateriaType",
         "reloadMateriaSpawns",
         "renderMateriaZoneWireframe",
         "setEntWatchEnabledFor",
@@ -12987,6 +12995,21 @@
       "description": "ReZE Native — Human Weapon Loadout Addon (`addons/weapons.js`) Native implementation: - Loads primary & secondary presets from `weapons.json` (with safe fallbacks) - Reload-only infinite reserve backpack ammo (`infinite_bpammo: true`, `infinite_clip: false`) - Zero phantom first-spawn \"Previous\" loadout (only shown after player actually picks once) - Integrates with Unified `M` Main Menu (`shop.setCanChooseGunsProvider` + `\"guns\"` action) - Grants EXACTLY 1 Fire (`weapon_hegrenade` -> \"napalm\") + 1 Frost (`weapon_flashbang` -> \"frost\") right after choosing guns (manual pick, previous loadout, auto-rebuy, or bot auto-equip)"
     },
     {
+      "importAlias": "commands",
+      "path": "native/scripts/core/commands.js",
+      "import": "import * as commands from \"./core/commands.js\";",
+      "exports": [
+        "cleanupCommands",
+        "getHelpEntries",
+        "initCommands",
+        "listCommands",
+        "registerCommand",
+        "setAdminChecker",
+        "unregisterCommand"
+      ],
+      "description": "ReZE Native — Unified Chat, Client-Console & Server Command Registry (`core/commands.js`) Centralizes command parsing, permission/team/alive/cooldown checks, collision diagnostics, and `/help` discovery so modules and custom plugins do not have to manually hook `client_command` or hand-parse `say` / `say_team`."
+    },
+    {
       "importAlias": "cfg",
       "path": "native/scripts/core/config.js",
       "import": "import * as cfg from \"./core/config.js\";",
@@ -13002,7 +13025,9 @@
         "has",
         "loadConfig",
         "onReload",
-        "reloadConfig"
+        "registerSchema",
+        "reloadConfig",
+        "unregisterSchema"
       ],
       "description": "ReZE Native — Cascading JSON Configuration Engine (`core/config.js`) Layer merge order (objects deep-merge; arrays & primitives replace): 1. core.json + named domain files (classes.json, weapons.json, items.json, optional shop.json) 2. maps/prefixes/<prefix>.json & maps/prefixes/<prefix>_.json (e.g. ze.json / ze_.json) 3. maps/<mapname>.json 4. maps/<mapname>.local.json — server-local overrides, win over every other layer (protected from `scripts/deploy.sh --clean`; never commit these) Config directories (CONFIG_DIRS below) are searched in order and later dirs overlay earlier ones at every layer: `addons/amxmodx/configs/reze/` first (AMXX coexistence), then `addons/reze/configs/` (native standalone). The dual-dir loading is kept on purpose so both AMXX-deployed configs and native-only configs work seamlessly."
     },
@@ -13059,6 +13084,24 @@
       "description": "ReZE Native — Core engine facade. All callers continue importing `core/engine.js`; cohesive responsibilities are implemented under `core/engine/`."
     },
     {
+      "importAlias": "plugins",
+      "path": "native/scripts/core/plugins.js",
+      "import": "import * as plugins from \"./core/plugins.js\";",
+      "exports": [
+        "cleanupCustomPlugins",
+        "createPluginContext",
+        "definePlugin",
+        "discoverCustomPlugins",
+        "getPlugin",
+        "listPlugins",
+        "loadCustomPlugins",
+        "registerPluginsCommand",
+        "restoreCustomPlugins",
+        "snapshotCustomPlugins"
+      ],
+      "description": "Define and validate a custom plugin descriptor."
+    },
+    {
       "importAlias": "admin",
       "path": "native/scripts/modules/admin.js",
       "import": "import * as admin from \"./modules/admin.js\";",
@@ -13066,7 +13109,8 @@
         "hasAllFlags",
         "initAdmin",
         "isAdmin",
-        "openAdminMenu"
+        "openAdminMenu",
+        "registerAdminMenuItem"
       ],
       "description": "ReZE admin facade: public API plus command/event orchestration."
     },
@@ -13205,6 +13249,7 @@
         "registerBossSummaryProvider",
         "registerEscalationSummaryProvider",
         "registerStatusEffectProvider",
+        "registerStatusSegmentProvider",
         "registerZoneEditorCheck",
         "renderEntWatch",
         "setEntWatchEnabledFor",
@@ -13252,6 +13297,7 @@
         "createOrLoadProfileById",
         "deleteProfileById",
         "flushAllProfiles",
+        "getExtension",
         "getLeaderboard",
         "getLoadedProfile",
         "getProfile",
@@ -13266,10 +13312,13 @@
         "mergeProfiles",
         "rebuildIndex",
         "registerAccount",
+        "registerExtension",
         "registerProfileAccount",
         "resetPassword",
         "resolvePlayerProfile",
         "saveProfileNow",
+        "setExtension",
+        "updateExtension",
         "verifyAccountLogin"
       ],
       "description": "ReZE Native — Player Profiles, Hybrid Account Auth & Auto-Login (`modules/profiles.js`) Native implementation: - Crash-proof per-player profile store under `addons/reze/data/profiles/` (atomic writes via `reze.server.writeFileAtomic` with `.bak` rotation, corrupt-file quarantine + `.bak` recovery on read) - Unified Schema v1 profile: authIds, account (username/salt/passHash/tokenHashes), economy (credits/xp/level), rpg allocations, career stats, feats - Hybrid auto-login on join: `setinfo` token -> authId (Steam/VALVE) -> LAN name fallback - Legacy `reze.storage` economy migration on first bind of a new profile - Economy hook integration via `econ_load_pre` / `econ_save_pre`; lifecycle ordering initializes profiles before economy - Account APIs: register / login / reset password / merge profiles - Leaderboards, full-server backups, 1 Hz playtime tracking - Emits `profile_loaded` - Server commands: `reze_profile_backup`, `reze_profile_resetpass`, `reze_profile_merge`, `reze_profile_inspect` - Chat commands: `/register`, `/login`, `/profile [player]`, `/top [metric]`"
@@ -13297,6 +13346,8 @@
         "openSkillsMenu",
         "registerItem",
         "registerMainMenuAction",
+        "registerMainMenuItem",
+        "registerMoreMenuItem",
         "registerSkill",
         "restoreShopLifecycle",
         "setAdminChecker",

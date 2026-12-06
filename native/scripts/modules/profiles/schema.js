@@ -1,4 +1,5 @@
 import { isValidAuthId, stripQuotes } from "../../core/utils.js";
+import { applyExtensionDefaults } from "./extensions.js";
 export { isValidAuthId, stripQuotes };
 
 export const PROFILE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -75,6 +76,7 @@ export function makeDefaultProfile(profileId, name = "") {
       laserSurvivals: 0,
     },
     featsUnlocked: [],
+    extensions: {},
   };
 }
 
@@ -103,6 +105,7 @@ export function normalizeProfile(raw, profileId) {
   const out = deepMerge(base, raw);
   out.profileId = profileId;
   out.schemaVersion = 1;
+  applyExtensionDefaults(out);
   return out;
 }
 

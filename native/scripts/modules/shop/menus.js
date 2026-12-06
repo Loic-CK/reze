@@ -48,6 +48,92 @@ export function createShopMenus({
     state.menuActionHandlers.set(String(actionKey), handler);
   }
 
+  function registerCustomMenuItem(targetList, spec) {
+    if (!spec || typeof spec !== "object") {
+      throw new TypeError("Menu item spec must be an object");
+    }
+    const id = String(spec.id || "").trim();
+    const label = String(spec.label || "").trim();
+    if (!id) throw new TypeError("Menu item spec requires a non-empty id");
+    if (!label) throw new TypeError(`Menu item '${id}' requires a non-empty label`);
+    if (typeof spec.onSelect !== "function") {
+      throw new TypeError(`Menu item '${id}' requires an onSelect(playerId) function`);
+    }
+
+    const existingIdx = targetList.findIndex((item) => item.id === id);
+    if (existingIdx >= 0) targetList.splice(existingIdx, 1);
+
+    const entry = {
+      id,
+      label,
+      order: Number.isFinite(Number(spec.order)) ? Number(spec.order) : 100,
+      visible: spec.visible,
+      enabled: spec.enabled,
+      onSelect: spec.onSelect,
+    };
+    targetList.push(entry);
+    targetList.sort((a, b) => a.order - b.order);
+
+    return () => {
+      const idx = targetList.indexOf(entry);
+      if (idx >= 0) targetList.splice(idx, 1);
+    };
+  }
+
+  function registerMainMenuItem(spec) {
+    return registerCustomMenuItem(state.customMainMenuItems, spec);
+  }
+
+  function registerMoreMenuItem(spec) {
+    return registerCustomMenuItem(state.customMoreMenuItems, spec);
+  }
+
+  function appendCustomMenuItems(menuItems, sourceList, playerId) {
+    for (const entry of sourceList) {
+      let isVisible = true;
+      if (typeof entry.visible === "function") {
+        try {
+          isVisible = Boolean(entry.visible(playerId));
+        } catch {
+          isVisible = false;
+        }
+      } else if (entry.visible === false) {
+        isVisible = false;
+      }
+      if (!isVisible) continue;
+
+      let isEnabled = true;
+      if (typeof entry.enabled === "function") {
+        try {
+          isEnabled = Boolean(entry.enabled(playerId));
+        } catch {
+          isEnabled = false;
+        }
+      } else if (entry.enabled === false) {
+        isEnabled = false;
+      }
+
+      menuItems.push({
+        id: `custom:${entry.id}`,
+        label: entry.label,
+        enabled: isEnabled,
+      });
+    }
+  }
+
+  function invokeCustomMenuItem(sourceList, rawAction, playerId) {
+    if (!rawAction || !rawAction.startsWith("custom:")) return false;
+    const itemId = rawAction.slice(7);
+    const entry = sourceList.find((item) => item.id === itemId);
+    if (!entry) return false;
+    try {
+      entry.onSelect(playerId);
+    } catch (err) {
+      reze.server.error(`[ReZE Shop] Custom menu item '${itemId}' error: ${err}`);
+    }
+    return true;
+  }
+
   function openMoreMenu(id, includeUnstuck = false) {
     const p = reze.players.byId(id);
     if (!p || !p.connected || p.bot) return false;
@@ -69,6 +155,7 @@ export function createShopMenus({
       menuItems.push({ id: "bonuses", label: "\\wMy RPG Bonuses (/bonuses)", enabled: true });
       menuItems.push({ id: "top", label: "\\wTop Players (/top)", enabled: true });
     }
+    appendCustomMenuItems(menuItems, state.customMoreMenuItems, id);
     menuItems.push({ id: "help", label: "\\wHelp & Commands (/help)", enabled: true });
     menuItems.push({ id: "back", label: "\\w<- Back to Main Menu", enabled: true });
 
@@ -79,6 +166,7 @@ export function createShopMenus({
         exitOption: true,
       },
       (_idx, itemId) => {
+        if (invokeCustomMenuItem(state.customMoreMenuItems, itemId, id)) return;
         switch (itemId) {
           case "unstuck":
             director.tryUnstuck(id);
@@ -165,6 +253,7 @@ export function createShopMenus({
       menuItems.push({ id: "unstuck", label: "\\wUnstuck (/unstuck)", enabled: true });
       menuItems.push({ id: "more", label: "\\wTeam, Prefs & More", enabled: true });
     }
+    appendCustomMenuItems(menuItems, state.customMainMenuItems, id);
 
     p.showMenu(
       {
@@ -173,6 +262,7 @@ export function createShopMenus({
         exitOption: true,
       },
       (_idx, action) => {
+        if (invokeCustomMenuItem(state.customMainMenuItems, action, id)) return;
         switch (action) {
           case "guns": {
             const fn = state.menuActionHandlers.get("guns");
@@ -367,6 +457,8 @@ export function createShopMenus({
   return {
     openMenu,
     registerMainMenuAction,
+    registerMainMenuItem,
+    registerMoreMenuItem,
     openMainMenu,
     openShopMenu,
     openSkillsMenu,

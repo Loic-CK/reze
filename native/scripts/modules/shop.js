@@ -35,6 +35,8 @@ const state = {
   adminFlagsCheckerProvider: null,
   rpgSpProvider: null,
   menuActionHandlers: new Map(),
+  customMainMenuItems: [],
+  customMoreMenuItems: [],
 };
 
 const context = { reze, cfg, core, classes, director, econ, profiles, state };
@@ -230,6 +232,22 @@ export function openMenu(id, category = "all") {
  */
 export function registerMainMenuAction(actionKey, handler) {
   return context.registerMainMenuAction(actionKey, handler);
+}
+
+/**
+ * Append a custom item to the unified `M` Main Menu.
+ * Returns an idempotent `unregister()` callback.
+ */
+export function registerMainMenuItem(spec) {
+  return context.registerMainMenuItem(spec);
+}
+
+/**
+ * Append a custom item to the "Team, Prefs & More" submenu.
+ * Returns an idempotent `unregister()` callback.
+ */
+export function registerMoreMenuItem(spec) {
+  return context.registerMoreMenuItem(spec);
 }
 
 /** Open the unified main menu for a connected non-bot slot; returns success. */

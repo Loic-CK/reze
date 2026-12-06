@@ -9,7 +9,12 @@ import * as lasers from "../../addons/lasers.js";
 import * as materia from "../../addons/materia.js";
 import * as escalation from "../../addons/escalation.js";
 import * as mapvote from "../../addons/mapvote.js";
-import { isAdmin } from "./permissions.js";
+import { isAdmin, hasAllFlags } from "./permissions.js";
+import {
+  getCustomAdminItems,
+  invokeCustomAdminItem,
+  openCustomAdminSubmenu,
+} from "./custom_menu.js";
 import { clamp } from "./common.js";
 import { cmdReload } from "./commands/core.js";
 import { cmdStatus } from "./commands/diagnostics.js";
@@ -230,12 +235,14 @@ function openPlayersMenu(adminId) {
     { id: "respawn_z", label: "Respawn Zombie", enabled: true },
     { id: "leader", label: "Assign / Clear Leader", enabled: true },
     { id: "slay", label: "Slay Player", enabled: true },
+    ...getCustomAdminItems("players", adminId, hasAllFlags),
     menuBackItem(),
   ];
   p.showMenu(
     { title: "Players & Teams", items, timeoutSec: 30, exitOption: true },
     (_idx, action) => {
       if (!action) return;
+      if (invokeCustomAdminItem(action, adminId)) return;
       if (action === "back") {
         openAdminMenu(adminId);
         return;
@@ -325,12 +332,14 @@ function openEconomyMenu(adminId) {
     { id: "give_ap_2500", label: "Give +2,500 AP", enabled: true },
     { id: "set_level", label: "Set Level (10 / 25 / 50)", enabled: true },
     { id: "rpg_admin", label: "Bonus SP / Respec / Feats", enabled: true },
+    ...getCustomAdminItems("economy", adminId, hasAllFlags),
     menuBackItem(),
   ];
   p.showMenu(
     { title: "Economy & RPG", items, timeoutSec: 30, exitOption: true },
     (_idx, action) => {
       if (!action) return;
+      if (invokeCustomAdminItem(action, adminId)) return;
       if (action === "back") {
         openAdminMenu(adminId);
         return;
@@ -439,12 +448,14 @@ function openRoundMenu(adminId) {
     { id: "restart", label: "Restart Round (1s)", enabled: true },
     { id: "escalation", label: "Escalation Stage (+1 / Reset)", enabled: true },
     { id: "semiclip", label: "Semiclip: All / Humans / OFF", enabled: true },
+    ...getCustomAdminItems("round", adminId, hasAllFlags),
     menuBackItem(),
   ];
   p.showMenu(
     { title: "Round & Modes", items, timeoutSec: 30, exitOption: true },
     (_idx, action) => {
       if (!action) return;
+      if (invokeCustomAdminItem(action, adminId)) return;
       switch (action) {
         case "mode":
           openModePicker(adminId);
@@ -532,12 +543,14 @@ function openEventsMenu(adminId) {
     { id: "laser_here", label: "Start Lasers Here", enabled: true },
     { id: "laser_stop", label: "Stop Active Lasers", enabled: true },
     { id: "materia_give", label: "Give Materia to Player", enabled: true },
+    ...getCustomAdminItems("events", adminId, hasAllFlags),
     menuBackItem(),
   ];
   p.showMenu(
     { title: "Live Events & Spawns", items, timeoutSec: 30, exitOption: true },
     (_idx, action) => {
       if (!action) return;
+      if (invokeCustomAdminItem(action, adminId)) return;
       if (action === "back") {
         openAdminMenu(adminId);
         return;
@@ -631,12 +644,14 @@ function openServerMenu(adminId) {
     { id: "mapvote", label: "Start Map Vote Now", enabled: true },
     { id: "reload", label: "Hot-Reload Configs", enabled: true },
     { id: "status", label: "Print Engine Status", enabled: true },
+    ...getCustomAdminItems("server", adminId, hasAllFlags),
     menuBackItem(),
   ];
   p.showMenu(
     { title: "Server & Map", items, timeoutSec: 30, exitOption: true },
     (_idx, action) => {
       if (!action) return;
+      if (invokeCustomAdminItem(action, adminId)) return;
       switch (action) {
         case "map_pool":
           openMapPoolMenu(adminId, 0);
@@ -683,7 +698,8 @@ export function openAdminMenu(id) {
     return false;
   }
 
-  // 7-category single-page root menu: 6 categories + "<- Back to Main Menu"
+  // 7-category single-page root menu: 6 categories + optional Custom Tools + "<- Back to Main Menu"
+  const customRootItems = getCustomAdminItems("custom", id, hasAllFlags);
   const items = [
     { id: "players", label: "\\yPlayers & Teams", enabled: true },
     { id: "economy", label: "\\yEconomy & RPG", enabled: true },
@@ -691,8 +707,11 @@ export function openAdminMenu(id) {
     { id: "studios", label: "\\y3D Map Studios", enabled: true },
     { id: "events", label: "\\yLive Events & Spawns", enabled: true },
     { id: "server", label: "\\yServer & Map", enabled: true },
-    { id: "back_main", label: "\\r<- Back to Main Menu", enabled: true },
   ];
+  if (customRootItems.length > 0) {
+    items.push({ id: "custom", label: "\\yCustom Tools", enabled: true });
+  }
+  items.push({ id: "back_main", label: "\\r<- Back to Main Menu", enabled: true });
 
   p.showMenu(
     { title: "ReZE Admin Menu", items, timeoutSec: 30, exitOption: true },
@@ -716,6 +735,9 @@ export function openAdminMenu(id) {
           break;
         case "server":
           openServerMenu(id);
+          break;
+        case "custom":
+          openCustomAdminSubmenu(id, hasAllFlags, () => openAdminMenu(id));
           break;
         case "back_main":
           core.emit("open_main_menu", { playerId: id });

@@ -460,6 +460,50 @@ function originFor(path, origins) {
   return undefined;
 }
 
+const customSchemas = new Map();
+
+export function getSchemaRuleBuilders() {
+  return {
+    number,
+    integer,
+    boolean,
+    string,
+    object,
+    record,
+    array,
+    positiveNumber,
+    nonNegativeNumber,
+    nonNegativeInteger,
+    probability,
+  };
+}
+
+export function registerConfigSchema(namespace, rule) {
+  const ns = String(namespace || "").trim();
+  if (!ns || FORBIDDEN_KEYS.has(ns)) {
+    throw new TypeError("Config schema namespace must be a safe non-empty string");
+  }
+  if (!isPlainObject(rule)) {
+    throw new TypeError(`Config schema for '${ns}' must be an object`);
+  }
+  const normalizedRule = rule.type ? rule : object(rule);
+  customSchemas.set(ns, normalizedRule);
+  return () => {
+    if (customSchemas.get(ns) === normalizedRule) {
+      customSchemas.delete(ns);
+    }
+  };
+}
+
+export function unregisterConfigSchema(namespace) {
+  const ns = String(namespace || "").trim();
+  return ns ? customSchemas.delete(ns) : false;
+}
+
+export function clearCustomConfigSchemas() {
+  customSchemas.clear();
+}
+
 export function validateEffectiveConfig(config, origins = new Map()) {
   const effective = clone(config);
   const diagnostics = [];
@@ -550,5 +594,23 @@ export function validateEffectiveConfig(config, origins = new Map()) {
   }
 
   const sanitized = validate(effective, schema, "");
-  return { config: sanitized || {}, diagnostics };
+  const resultConfig = sanitized || {};
+
+  for (const [namespace, rule] of customSchemas.entries()) {
+    if (isPlainObject(resultConfig.custom) && namespace in resultConfig.custom) {
+      const validated = validate(
+        resultConfig.custom[namespace],
+        rule,
+        `custom.${namespace}`
+      );
+      if (validated === undefined) delete resultConfig.custom[namespace];
+      else resultConfig.custom[namespace] = validated;
+    } else if (namespace in resultConfig) {
+      const validated = validate(resultConfig[namespace], rule, namespace);
+      if (validated === undefined) delete resultConfig[namespace];
+      else resultConfig[namespace] = validated;
+    }
+  }
+
+  return { config: resultConfig, diagnostics };
 }

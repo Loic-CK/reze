@@ -110,6 +110,7 @@ const hudRuntime = {
   bossSummaryProviders: [],
   escalationSummaryProviders: [],
   statusEffectProviders: [],
+  statusSegmentProviders: [],
   zoneEditorChecks: [],
   playerClassOverrides: new Array(MAX_SLOTS + 1).fill(null),
   countdownState: { active: false, secondsLeft: 0 },
@@ -255,6 +256,21 @@ export function registerZoneEditorCheck(fn) {
   if (typeof fn === "function" && !hudRuntime.zoneEditorChecks.includes(fn)) {
     hudRuntime.zoneEditorChecks.push(fn);
   }
+}
+
+/**
+ * Register a callback `(playerId) => string | null` appending short custom
+ * status segments to CH 1 (player status strip). Returns `unregister()`.
+ */
+export function registerStatusSegmentProvider(fn) {
+  if (typeof fn !== "function") return () => {};
+  if (!hudRuntime.statusSegmentProviders.includes(fn)) {
+    hudRuntime.statusSegmentProviders.push(fn);
+  }
+  return () => {
+    const idx = hudRuntime.statusSegmentProviders.indexOf(fn);
+    if (idx >= 0) hudRuntime.statusSegmentProviders.splice(idx, 1);
+  };
 }
 
 /**

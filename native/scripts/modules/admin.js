@@ -1,12 +1,14 @@
 /** ReZE admin facade: public API plus command/event orchestration. */
 
 import * as reze from "reze";
+import * as commands from "../core/commands.js";
 import * as core from "../core/engine.js";
 import * as classes from "./classes.js";
 import * as shop from "./shop.js";
 import { flagsBitsToString, stripQuotes, tokenizeArgs } from "../core/utils.js";
 import { hasAllFlags, initAdminPermissions, isAdmin } from "./admin/permissions.js";
 import { godModeSlots } from "./admin/common.js";
+import { registerAdminMenuItem } from "./admin/custom_menu.js";
 import { openAdminMenu } from "./admin/menus.js";
 import { cmdHumanize, cmdInfect, cmdMode, cmdReload, cmdRespawn } from "./admin/commands/core.js";
 import { cmdEntDump, cmdStatus } from "./admin/commands/diagnostics.js";
@@ -29,7 +31,7 @@ import {
 
 let initialized = false;
 
-export { hasAllFlags, isAdmin, openAdminMenu };
+export { hasAllFlags, isAdmin, openAdminMenu, registerAdminMenuItem };
 
 function cmdMap(args) {
   const mapName = String((args && args[0]) || "").trim().toLowerCase();
@@ -55,6 +57,7 @@ export function initAdmin() {
   initialized = true;
 
   initAdminPermissions();
+  commands.setAdminChecker(isAdmin, hasAllFlags);
 
   // Wire into Unified M Main Menu (`modules/shop.js`)
   shop.setAdminChecker(isAdmin);

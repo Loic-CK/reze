@@ -72,6 +72,7 @@ std::vector<std::string> BuildPerfProbeLines();
 
 bool ResolveSafeRelativePath(const std::string& relPath, std::filesystem::path& outFull);
 bool ResolveSafeWritePath(const std::string& relPath, std::filesystem::path& outFull);
+bool ResolveSafeListPath(const std::string& relPath, std::filesystem::path& outFull);
 
 } // namespace reze::vm_internal
 

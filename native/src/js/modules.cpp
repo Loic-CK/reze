@@ -1,5 +1,6 @@
 #include "js/host_internal.h"
 
+#include <array>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -172,6 +173,34 @@ bool ResolveSafeWritePath(const std::string& relPath, std::filesystem::path& out
     return true;
 }
 
-
+bool ResolveSafeListPath(const std::string& relPath, std::filesystem::path& outFull) {
+    namespace fs = std::filesystem;
+    if (relPath.empty() || relPath.find('\0') != std::string::npos) {
+        return false;
+    }
+    if (relPath[0] == '/' || relPath[0] == '\\' || fs::path(relPath).is_absolute()) {
+        return false;
+    }
+    const fs::path base = GetBaseCstrikePath();
+    const fs::path candidate = base / relPath;
+    const std::array<fs::path, 4> allowedRoots = {
+        base / "addons" / "reze" / "data",
+        base / "addons" / "reze" / "scripts",
+        base / "addons" / "reze" / "configs",
+        base / "addons" / "amxmodx" / "configs" / "reze",
+    };
+    bool allowed = false;
+    for (const auto& root : allowedRoots) {
+        if (IsPathInsideDir(candidate, root)) {
+            allowed = true;
+            break;
+        }
+    }
+    if (!allowed) {
+        return false;
+    }
+    outFull = NormalizePathForContainment(candidate);
+    return true;
+}
 
 } // namespace reze::vm_internal

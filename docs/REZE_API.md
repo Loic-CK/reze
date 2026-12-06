@@ -322,7 +322,7 @@ CS 1.6 radar protocol bindings. All messages are sent unreliable (MSG_BROADCAST 
 | method | `readFile(relPath: string): string | null` |  |
 | method | `writeFile(relPath: string, content: string): boolean` | Writes are restricted to `addons/reze/data/` under the cstrike dir; paths escaping it are rejected, and symlinked targets are refused. The content is written to a `<file>.tmp` sibling (mode 0600, `O_NOFOLLOW`) and atomically renamed over the target; no `fsync` is performed (non-durable fast path). |
 | method | `writeFileAtomic(relPath: string, content: string, keepBackup?: boolean): boolean` | Atomic write restricted to `addons/reze/data/`; symlinked targets are refused. Writes to a `<file>.tmp` sibling (mode 0600, `O_NOFOLLOW`), then renames over the target. With `keepBackup = true` (default) the write is durable: the tmp file is `fsync()`ed, an existing non-empty target is first copied to `<file>.bak`, and the parent directory is `fsync()`ed after the rename. With `keepBackup = false` it is an ephemeral non-fsynced fast path intended for transient IPC files. |
-| method | `listDir(relPath: string): string[]` | Lists entries of a directory inside `addons/reze/data/` (or the data dir itself), sorted ascending; missing dirs yield `[]`. |
+| method | `listDir(relPath: string): string[]` | Lists entries of a directory inside `addons/reze/{data,scripts,configs}/` or `addons/amxmodx/configs/reze/` (or those root dirs themselves), sorted ascending; missing or disallowed dirs yield `[]`. |
 | method | `deleteFile(relPath: string): boolean` | Deletes a file inside `addons/reze/data/`; returns false for missing paths and directories. |
 | method | `sha256(text: string): string` | Lowercase hex SHA-256 of `text`. |
 | method | `hashPassword(password: string, salt: string, iterations?: number): string` | Salted iterated SHA-256 password hash (iterations clamped to [1, 20000], default 2000), lowercase hex. |
@@ -1452,7 +1452,7 @@ These source-derived modules are the ReZE gameplay facades loaded by `main.js`. 
 import * as bosses from "./addons/bosses.js";
 ```
 
-Exports: `PRESETS`, `PRESET_KEYS`, `TRIGGER_MODES`, `checkProximityBoxTriggers`, `createBossZoneFromTwoPoints`, `damageBoss`, `despawnAllBosses`, `exportBossZonesJson`, `getActiveBossLockCount`, `getActiveBossStructureCount`, `getActiveBosses`, `getBoss`, `getBossAbilityState`, `getBossAiState`, `getBossZones`, `getFineTuneItems`, `getHeldTriggerCount`, `getSettingsItems`, `getZoneById`, `initBosses`, `isAnyBossActive`, `isEnabled`, `isEscapeLockedByBoss`, `killBoss`, `normalizeBossZone`, `nudgeBossZone`, `onTestZone`, `reloadBossZones`, `renderBossZoneWireframe`, `spawnBoss`, `spawnBossAtPlayer`, `triggerBossAbility`
+Exports: `PRESETS`, `PRESET_KEYS`, `TRIGGER_MODES`, `checkProximityBoxTriggers`, `createBossZoneFromTwoPoints`, `damageBoss`, `despawnAllBosses`, `exportBossZonesJson`, `getAbilityKeys`, `getActiveBossLockCount`, `getActiveBossStructureCount`, `getActiveBosses`, `getBoss`, `getBossAbilityState`, `getBossAiState`, `getBossZones`, `getFineTuneItems`, `getHeldTriggerCount`, `getSettingsItems`, `getZoneById`, `initBosses`, `isAnyBossActive`, `isEnabled`, `isEscapeLockedByBoss`, `killBoss`, `normalizeBossZone`, `nudgeBossZone`, `onTestZone`, `registerBossAbility`, `registerBossPreset`, `reloadBossZones`, `renderBossZoneWireframe`, `spawnBoss`, `spawnBossAtPlayer`, `triggerBossAbility`
 
 ### `native/scripts/addons/bots.js`
 
@@ -1524,7 +1524,7 @@ Exports: `castRtv`, `getAvailableMaps`, `getNextMap`, `getRtvStatus`, `initMapVo
 import * as materia from "./addons/materia.js";
 ```
 
-Exports: `MATERIA_PRESETS`, `MATERIA_TYPES`, `castPlayerMateria`, `clearRoundMateria`, `createMateriaZoneFromTwoPoints`, `dropPlayerMateria`, `formatEntWatchLines`, `getActiveEffectCounts`, `getActiveMateriaInstances`, `getActiveWallCount`, `getMateriaCustomMenuItems`, `getMateriaFineTuneItems`, `getMateriaSettingsItems`, `getMateriaSpawns`, `getMateriaZoneSummaryLines`, `getPlayerMateria`, `giveMateriaToPlayer`, `initMateria`, `isEntWatchEnabledFor`, `normalizeMateriaZone`, `nudgeMateriaZone`, `onMateriaCustomMenuAction`, `onMateriaTestZone`, `reloadMateriaSpawns`, `renderMateriaZoneWireframe`, `setEntWatchEnabledFor`, `spawnMateriaAt`, `spawnRoundMateria`
+Exports: `MATERIA_PRESETS`, `MATERIA_TYPES`, `castPlayerMateria`, `clearRoundMateria`, `createMateriaZoneFromTwoPoints`, `dropPlayerMateria`, `formatEntWatchLines`, `getActiveEffectCounts`, `getActiveMateriaInstances`, `getActiveWallCount`, `getMateriaCustomMenuItems`, `getMateriaFineTuneItems`, `getMateriaPreset`, `getMateriaSettingsItems`, `getMateriaSpawns`, `getMateriaTypes`, `getMateriaZoneSummaryLines`, `getPlayerMateria`, `giveMateriaToPlayer`, `initMateria`, `isEntWatchEnabledFor`, `normalizeMateriaZone`, `nudgeMateriaZone`, `onMateriaCustomMenuAction`, `onMateriaTestZone`, `registerMateriaType`, `reloadMateriaSpawns`, `renderMateriaZoneWireframe`, `setEntWatchEnabledFor`, `spawnMateriaAt`, `spawnRoundMateria`
 
 ### `native/scripts/addons/radar_pings.js`
 
@@ -1558,13 +1558,21 @@ import * as weapons from "./addons/weapons.js";
 
 Exports: `canChooseGuns`, `equipBotLoadout`, `initWeapons`, `isAutoRebuyEnabled`, `openGunsMenu`, `setAutoRebuyEnabled`, `setBotLoadoutProvider`, `switchBotLoadout`, `toggleAutoRebuy`
 
+### `native/scripts/core/commands.js`
+
+```js
+import * as commands from "./core/commands.js";
+```
+
+Exports: `cleanupCommands`, `getHelpEntries`, `initCommands`, `listCommands`, `registerCommand`, `setAdminChecker`, `unregisterCommand`
+
 ### `native/scripts/core/config.js`
 
 ```js
 import * as cfg from "./core/config.js";
 ```
 
-Exports: `get`, `getBool`, `getDiagnostics`, `getDomain`, `getFloat`, `getInt`, `getRevision`, `getString`, `has`, `loadConfig`, `onReload`, `reloadConfig`
+Exports: `get`, `getBool`, `getDiagnostics`, `getDomain`, `getFloat`, `getInt`, `getRevision`, `getString`, `has`, `loadConfig`, `onReload`, `registerSchema`, `reloadConfig`, `unregisterSchema`
 
 ### `native/scripts/core/engine.js`
 
@@ -1574,13 +1582,21 @@ import * as core from "./core/engine.js";
 
 Exports: `HumanReason`, `InfectReason`, `Role`, `State`, `Team`, `WinReason`, `emit`, `endRound`, `findMode`, `getCounts`, `getCurrentMode`, `getModeCount`, `getModeKey`, `getModeName`, `getModes`, `getNextMode`, `getRole`, `getRoundElapsed`, `getRoundNumber`, `getState`, `getStateTimeLeft`, `getTeam`, `humanize`, `infect`, `initCore`, `isBoss`, `isCountdownHold`, `isFirstZombie`, `isFirstZombieFrozen`, `isHero`, `isHuman`, `isModeRespawnAllowed`, `isModeShopAllowed`, `isPendingRespawn`, `isZombie`, `on`, `registerMode`, `respawn`, `restoreCoreLifecycle`, `setNextMode`, `setOpenMainMenuHandler`, `setRole`, `setSpectator`, `snapshotCoreLifecycle`
 
+### `native/scripts/core/plugins.js`
+
+```js
+import * as plugins from "./core/plugins.js";
+```
+
+Exports: `cleanupCustomPlugins`, `createPluginContext`, `definePlugin`, `discoverCustomPlugins`, `getPlugin`, `listPlugins`, `loadCustomPlugins`, `registerPluginsCommand`, `restoreCustomPlugins`, `snapshotCustomPlugins`
+
 ### `native/scripts/modules/admin.js`
 
 ```js
 import * as admin from "./modules/admin.js";
 ```
 
-Exports: `hasAllFlags`, `initAdmin`, `isAdmin`, `openAdminMenu`
+Exports: `hasAllFlags`, `initAdmin`, `isAdmin`, `openAdminMenu`, `registerAdminMenuItem`
 
 ### `native/scripts/modules/classes.js`
 
@@ -1620,7 +1636,7 @@ Exports: `addCredits`, `addXp`, `canAfford`, `getCredits`, `getCurrencyName`, `g
 import * as hud from "./modules/hud.js";
 ```
 
-Exports: `BannerPriority`, `HudPreset`, `clearEntWatch`, `clearPersonalBarTime`, `clearPlayerClassOverride`, `getHudPreset`, `getPlayerHudPrefs`, `initHud`, `isEntWatchEnabledFor`, `isHudEnabled`, `openHudMenu`, `registerBossSummaryProvider`, `registerEscalationSummaryProvider`, `registerStatusEffectProvider`, `registerZoneEditorCheck`, `renderEntWatch`, `setEntWatchEnabledFor`, `setHudPreset`, `setPersonalBarTime`, `setPlayerClassOverride`, `showBanner`, `showToast`, `toggleBanners`, `toggleBoss3d`, `toggleHud`, `toggleHudMode`, `toggleSpeedometer`
+Exports: `BannerPriority`, `HudPreset`, `clearEntWatch`, `clearPersonalBarTime`, `clearPlayerClassOverride`, `getHudPreset`, `getPlayerHudPrefs`, `initHud`, `isEntWatchEnabledFor`, `isHudEnabled`, `openHudMenu`, `registerBossSummaryProvider`, `registerEscalationSummaryProvider`, `registerStatusEffectProvider`, `registerStatusSegmentProvider`, `registerZoneEditorCheck`, `renderEntWatch`, `setEntWatchEnabledFor`, `setHudPreset`, `setPersonalBarTime`, `setPlayerClassOverride`, `showBanner`, `showToast`, `toggleBanners`, `toggleBoss3d`, `toggleHud`, `toggleHudMode`, `toggleSpeedometer`
 
 ### `native/scripts/modules/mapprofile.js`
 
@@ -1636,7 +1652,7 @@ Exports: `SCHEMA_VERSION`, `STORAGE_NAMESPACE`, `buildProfile`, `ensureProfile`,
 import * as profiles from "./modules/profiles.js";
 ```
 
-Exports: `backupAllProfiles`, `bindProfileForTest`, `changePassword`, `createOrLoadProfileById`, `deleteProfileById`, `flushAllProfiles`, `getLeaderboard`, `getLoadedProfile`, `getProfile`, `getProfileById`, `getProfileForPlayerId`, `initProfiles`, `isProfileLocked`, `loadProfileFile`, `loginAccount`, `makeDefaultProfile`, `markDirty`, `mergeProfiles`, `rebuildIndex`, `registerAccount`, `registerProfileAccount`, `resetPassword`, `resolvePlayerProfile`, `saveProfileNow`, `verifyAccountLogin`
+Exports: `backupAllProfiles`, `bindProfileForTest`, `changePassword`, `createOrLoadProfileById`, `deleteProfileById`, `flushAllProfiles`, `getExtension`, `getLeaderboard`, `getLoadedProfile`, `getProfile`, `getProfileById`, `getProfileForPlayerId`, `initProfiles`, `isProfileLocked`, `loadProfileFile`, `loginAccount`, `makeDefaultProfile`, `markDirty`, `mergeProfiles`, `rebuildIndex`, `registerAccount`, `registerExtension`, `registerProfileAccount`, `resetPassword`, `resolvePlayerProfile`, `saveProfileNow`, `setExtension`, `updateExtension`, `verifyAccountLogin`
 
 ### `native/scripts/modules/shop.js`
 
@@ -1644,7 +1660,7 @@ Exports: `backupAllProfiles`, `bindProfileForTest`, `changePassword`, `createOrL
 import * as shop from "./modules/shop.js";
 ```
 
-Exports: `buyItem`, `findItem`, `getCooldownLeft`, `getItemCost`, `getItemCount`, `getItemKey`, `getItemName`, `getItems`, `getPlayerPurchases`, `getSkills`, `initShop`, `isItemEnabled`, `openMainMenu`, `openMenu`, `openShopMenu`, `openSkillsMenu`, `registerItem`, `registerMainMenuAction`, `registerSkill`, `restoreShopLifecycle`, `setAdminChecker`, `setAdminFlagsChecker`, `setCanChooseGunsProvider`, `setItemCost`, `setItemEnabled`, `setRpgSpProvider`, `snapshotShopLifecycle`, `updateItemMeta`
+Exports: `buyItem`, `findItem`, `getCooldownLeft`, `getItemCost`, `getItemCount`, `getItemKey`, `getItemName`, `getItems`, `getPlayerPurchases`, `getSkills`, `initShop`, `isItemEnabled`, `openMainMenu`, `openMenu`, `openShopMenu`, `openSkillsMenu`, `registerItem`, `registerMainMenuAction`, `registerMainMenuItem`, `registerMoreMenuItem`, `registerSkill`, `restoreShopLifecycle`, `setAdminChecker`, `setAdminFlagsChecker`, `setCanChooseGunsProvider`, `setItemCost`, `setItemEnabled`, `setRpgSpProvider`, `snapshotShopLifecycle`, `updateItemMeta`
 
 ### `native/scripts/modules/stagehud.js`
 

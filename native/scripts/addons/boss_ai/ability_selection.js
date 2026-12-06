@@ -15,7 +15,7 @@ import { getInternalBossAiState } from "./state.js";
  * returns `null` when every ability scores <= 0. Updates the AI's
  * lastAbility bookkeeping on selection.
  */
-export function selectBestAbility(boss, entPos, target, kit, now = reze.server.gameTime) {
+export function selectBestAbility(boss, entPos, target, kit, now = reze.server.gameTime, customAbilities = null) {
   if (!Array.isArray(kit) || kit.length === 0) return null;
   const ai = boss ? getInternalBossAiState(boss.entId) : null;
   const arch = boss ? getArch(boss) : null;
@@ -114,8 +114,22 @@ export function selectBestAbility(boss, entPos, target, kit, now = reze.server.g
         }
         break;
       }
-      default:
-        score = 0;
+      default: {
+        const custom = customAbilities && typeof customAbilities.get === "function" ? customAbilities.get(key) : null;
+        if (custom) {
+          if (typeof custom.score === "function") {
+            try {
+              score = Number(custom.score({ boss, origin, target, dist, targetSpeed, losClear, elig, countWithin, arenaR })) || 0;
+            } catch {
+              score = 0;
+            }
+          } else {
+            score = elig.length > 0 ? 70 : 0;
+          }
+        } else {
+          score = 0;
+        }
+      }
     }
 
     if (score <= 0) continue; // disqualified abilities never receive jitter

@@ -51,9 +51,11 @@ When hlds/cstrike/addons/amxmodx is present (optional third-party AMXX coexisten
 Options:
   --build-native  Run scripts/build-native.sh before deploying
   --clean         Remove stale deployed reze_* plugins, plugins-reze.ini, reze*.txt lang files, and extra synced files.
-                  Server-local files are PROTECTED and always survive --clean:
+                  Server-local files and custom folders are PROTECTED and always survive --clean:
                     users.ini            per-server admin flags (addons/*/configs/reze/users.ini)
+                    *.local.json         per-server global config overlays (e.g. core.local.json)
                     maps/*.local.json    per-server map overrides (loaded after maps/<map>.json)
+                    custom/              owner custom scripts & configs (addons/reze/{scripts,configs}/custom/)
   --dry-run       Show what would be deployed/removed without modifying hlds/
   -h, --help      Show this help message
 EOF
@@ -115,11 +117,15 @@ run_cmd() {
 
 # sync_tree <src_dir> <dst_dir>: rsync (or install fallback) a whole directory
 # tree, honoring --clean (--delete), --dry-run, and ignoring .gitkeep files.
-# Under --clean, server-local files are PROTECTED from deletion:
+# Under --clean, server-local files and custom dirs are PROTECTED from deletion:
 #   users.ini          per-server admin flags
+#   *.local.json       per-server root config overlays (core.local.json, etc.)
 #   maps/*.local.json  per-server map overrides (loaded after maps/<map>.json)
+#   custom/***         owner custom scripts & configs
 PROTECTED_USERS_INI="users.ini"
-PROTECTED_LOCAL_MAPS="maps/*.local.json"
+PROTECTED_LOCAL_ROOT="/*.local.json"
+PROTECTED_LOCAL_MAPS="/maps/*.local.json"
+PROTECTED_CUSTOM="/custom/***"
 
 # is_protected_rel <rel>: true if a dst-relative path must survive --clean
 # (mirrors the rsync "protect" filter patterns above)
@@ -129,9 +135,16 @@ is_protected_rel() {
         users.ini|*/users.ini)
             return 0
             ;;
-        maps/*.local.json)
-            # rsync "*" does not cross "/": only direct children of maps/
-            [[ "$rel" != maps/*/* ]] && return 0
+        *.local.json)
+            if [[ "$rel" != */* ]]; then
+                return 0
+            fi
+            if [[ "$rel" == maps/*.local.json && "$rel" != maps/*/* ]]; then
+                return 0
+            fi
+            ;;
+        custom|custom/*)
+            return 0
             ;;
     esac
     return 1
@@ -144,8 +157,13 @@ sync_tree() {
     if [[ "$CLEAN" -eq 1 ]]; then
         opts+=(--delete)
         # 'protect' filters shield matching files from --delete, so server-local
-        # files present only in dst survive a --clean reconcile
-        opts+=(--filter="protect $PROTECTED_USERS_INI" --filter="protect $PROTECTED_LOCAL_MAPS")
+        # files and custom/ dirs present only in dst survive a --clean reconcile
+        opts+=(
+            --filter="protect $PROTECTED_USERS_INI"
+            --filter="protect $PROTECTED_LOCAL_ROOT"
+            --filter="protect $PROTECTED_LOCAL_MAPS"
+            --filter="protect $PROTECTED_CUSTOM"
+        )
     fi
     if [[ "$DRY_RUN" -eq 1 ]]; then
         opts+=(--dry-run --itemize-changes)
@@ -167,9 +185,9 @@ sync_tree() {
             if [[ "$DRY_RUN" -eq 1 ]]; then
                 while IFS= read -r d; do
                     echo "[deploy][dry-run] rmdir $d"
-                done < <(find "$dst" -depth -mindepth 1 -type d -empty)
+                done < <(find "$dst" -depth -mindepth 1 -type d -empty ! -path "$dst/custom" ! -path "$dst/custom/*")
             else
-                find "$dst" -depth -mindepth 1 -type d -empty -delete
+                find "$dst" -depth -mindepth 1 -type d -empty ! -path "$dst/custom" ! -path "$dst/custom/*" -delete
             fi
         fi
         while IFS= read -r src_file; do

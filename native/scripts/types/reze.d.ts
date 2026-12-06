@@ -753,7 +753,7 @@ declare module "reze" {
      * for transient IPC files.
      */
     writeFileAtomic(relPath: string, content: string, keepBackup?: boolean): boolean;
-    /** Lists entries of a directory inside `addons/reze/data/` (or the data dir itself), sorted ascending; missing dirs yield `[]`. */
+    /** Lists entries of a directory inside `addons/reze/{data,scripts,configs}/` or `addons/amxmodx/configs/reze/` (or those root dirs themselves), sorted ascending; missing or disallowed dirs yield `[]`. */
     listDir(relPath: string): string[];
     /** Deletes a file inside `addons/reze/data/`; returns false for missing paths and directories. */
     deleteFile(relPath: string): boolean;

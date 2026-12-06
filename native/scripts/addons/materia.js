@@ -22,6 +22,9 @@ import { registerMateriaCommandsAndEvents } from "./materia/commands_events.js";
 export {
   MATERIA_TYPES,
   MATERIA_PRESETS,
+  getMateriaTypes,
+  getMateriaPreset,
+  registerMateriaType,
   getActiveWallCount,
   getActiveEffectCounts,
 } from "./materia_effects.js";

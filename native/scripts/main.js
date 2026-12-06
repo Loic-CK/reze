@@ -15,6 +15,8 @@ import * as reze from "reze";
 import { stripQuotes } from "./core/utils.js";
 import { createLifecycleRegistry } from "./core/lifecycle.js";
 import * as cfg from "./core/config.js";
+import * as commands from "./core/commands.js";
+import * as plugins from "./core/plugins.js";
 import * as core from "./core/engine.js";
 import * as classes from "./modules/classes.js";
 import * as combat from "./modules/combat.js";
@@ -449,16 +451,22 @@ function openHelpMenu(playerId) {
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot) return;
 
+  const customEntries = commands.getHelpEntries("custom").filter((e) => e.chat.length > 0);
+  const items = [
+    { id: "combat", label: "\\wCombat, Guns & Shop", enabled: true },
+    { id: "rpg", label: "\\wRPG, Feats & Profile", enabled: true },
+    { id: "team", label: "\\wTeam, Map & RTV", enabled: true },
+    { id: "prefs", label: "\\wPreferences & Visuals", enabled: true },
+  ];
+  if (customEntries.length > 0) {
+    items.push({ id: "custom", label: "\\yCustom Commands", enabled: true });
+  }
+  items.push({ id: "back", label: "\\r<- Back to Main Menu", enabled: true });
+
   p.showMenu(
     {
       title: "\\yReZE Help — Command Categories",
-      items: [
-        { id: "combat", label: "\\wCombat, Guns & Shop", enabled: true },
-        { id: "rpg", label: "\\wRPG, Feats & Profile", enabled: true },
-        { id: "team", label: "\\wTeam, Map & RTV", enabled: true },
-        { id: "prefs", label: "\\wPreferences & Visuals", enabled: true },
-        { id: "back", label: "\\r<- Back to Main Menu", enabled: true },
-      ],
+      items,
       exitOption: true,
     },
     (_i, itemId) => {
@@ -469,6 +477,20 @@ function openHelpMenu(playerId) {
       const lines = HELP_CATEGORIES[itemId];
       if (lines) {
         for (const line of lines) p.chat(line);
+      }
+      const registered = commands.getHelpEntries(itemId).filter((e) => e.chat.length > 0);
+      if (registered.length > 0) {
+        const isAdm = admin.isAdmin(playerId);
+        const visible = registered.filter(
+          (e) =>
+            (!e.adminOnly || isAdm) &&
+            (!e.adminFlags || admin.hasAllFlags(playerId, e.adminFlags))
+        );
+        for (const entry of visible.slice(0, 6)) {
+          const trigger = `/${entry.chat[0]}`;
+          const desc = entry.description ? ` - ${entry.description}` : "";
+          p.chat(`^3${trigger}^1${desc}`);
+        }
       }
     }
   );
@@ -611,6 +633,12 @@ if (runtimeMode.standalone) {
       snapshot: core.snapshotCoreLifecycle,
       restore: core.restoreCoreLifecycle,
     },
+    {
+      id: "commands",
+      dependencies: ["core"],
+      initialize: commands.initCommands,
+      cleanup: commands.cleanupCommands,
+    },
     { id: "classes", dependencies: ["core"], initialize: classes.initClasses },
     {
       id: "combat",
@@ -697,6 +725,10 @@ if (runtimeMode.standalone) {
 
   try {
     stackLifecycle.initializeAll();
+    plugins.registerPluginsCommand();
+    await plugins.loadCustomPlugins({
+      builtInIds: lifecycleModules.map((m) => m.id),
+    });
     if (selftestsEnabled) {
       const { initStandaloneSelfTest } = await import("./tests/standalone_selftest.js");
       const { initStressDriver } = await import("./tests/stress_driver.js");
@@ -704,13 +736,23 @@ if (runtimeMode.standalone) {
       initStressDriver();
     }
   } catch (error) {
+    plugins.cleanupCustomPlugins();
     stackLifecycle.cleanupAll();
     throw error;
   }
 
-  reze.on("prepare_reload", () => stackLifecycle.snapshotAll());
-  reze.on("before_reload", () => stackLifecycle.cleanupAll());
-  reze.on("after_reload", () => stackLifecycle.restoreAll());
+  reze.on("prepare_reload", () => {
+    plugins.snapshotCustomPlugins();
+    stackLifecycle.snapshotAll();
+  });
+  reze.on("before_reload", () => {
+    plugins.cleanupCustomPlugins();
+    stackLifecycle.cleanupAll();
+  });
+  reze.on("after_reload", () => {
+    stackLifecycle.restoreAll();
+    plugins.restoreCustomPlugins();
+  });
 }
 
 if (selftestsEnabled && reze.state.get("reze.test.reloadRollbackProbe") === true) {

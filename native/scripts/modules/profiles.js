@@ -23,6 +23,13 @@ import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as econ from "./economy.js";
 import { createProfileAccountApi } from "./profiles/auth.js";
+import {
+  getExtensionData,
+  mergeProfileExtensions,
+  registerExtension,
+  setExtensionData,
+  updateExtensionData,
+} from "./profiles/extensions.js";
 import { createLeaderboardStore } from "./profiles/leaderboard.js";
 import { registerProfileRuntime } from "./profiles/runtime.js";
 import {
@@ -99,7 +106,32 @@ function profilePath(profileId) {
   return `${PROFILES_DIR}/${profileId}.json`;
 }
 
-export { makeDefaultProfile };
+export { makeDefaultProfile, registerExtension };
+
+function resolveTargetProfile(playerIdOrProfile) {
+  if (typeof playerIdOrProfile === "number") {
+    return getProfileForPlayerId(playerIdOrProfile);
+  }
+  return isPlainObject(playerIdOrProfile) ? playerIdOrProfile : null;
+}
+
+/** Read (and initialize defaults for) a registered extension namespace on a player or profile. */
+export function getExtension(playerIdOrProfile, namespace) {
+  const profile = resolveTargetProfile(playerIdOrProfile);
+  return profile ? getExtensionData(profile, namespace) : null;
+}
+
+/** Replace a profile extension namespace value and mark the profile dirty for persistence. */
+export function setExtension(playerIdOrProfile, namespace, value) {
+  const profile = resolveTargetProfile(playerIdOrProfile);
+  return profile ? setExtensionData(profile, namespace, value, markDirty) : false;
+}
+
+/** Patch or transform a profile extension namespace and mark the profile dirty. */
+export function updateExtension(playerIdOrProfile, namespace, updaterOrPatch) {
+  const profile = resolveTargetProfile(playerIdOrProfile);
+  return profile ? updateExtensionData(profile, namespace, updaterOrPatch, markDirty) : null;
+}
 
 // ============================================================================
 // Index (_index.json)
@@ -643,6 +675,7 @@ export function mergeProfiles(fromKey, toKey) {
 
   to.featsUnlocked = unionArrays(to.featsUnlocked, from.featsUnlocked);
   mergeCareerInto(to.career, from.career);
+  mergeProfileExtensions(to, from);
 
   for (const a of from.authIds || []) {
     if (!to.authIds.includes(a)) {

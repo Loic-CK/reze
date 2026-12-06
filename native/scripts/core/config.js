@@ -15,7 +15,11 @@
  */
 
 import * as reze from "reze";
-import { validateEffectiveConfig } from "./config_validation.js";
+import {
+  registerConfigSchema,
+  unregisterConfigSchema,
+  validateEffectiveConfig,
+} from "./config_validation.js";
 
 const CONFIG_DIRS = [
   "addons/amxmodx/configs/reze",
@@ -23,6 +27,7 @@ const CONFIG_DIRS = [
 ];
 
 const DOMAINS = ["classes", "weapons", "items", "rpg", "bots"];
+const SAFE_CUSTOM_CONFIG_RE = /^[a-zA-Z0-9_-]+(?:\.local)?\.json$/;
 
 let rootConfig = {};
 let domainConfigs = {
@@ -156,6 +161,58 @@ export function loadConfig() {
           sourceFile,
           domain
         );
+      }
+    }
+
+    // 1b. Global local overlays: core.local.json and <domain>.local.json
+    const coreLocalObj = readJsonFile(`${dir}/core.local.json`);
+    if (coreLocalObj) {
+      applyLayer(mergedRoot, coreLocalObj, origins, `${dir}/core.local.json`);
+    }
+
+    for (const domain of DOMAINS) {
+      const domLocalObj = readJsonFile(`${dir}/${domain}.local.json`);
+      if (domLocalObj) {
+        const sourceFile = `${dir}/${domain}.local.json`;
+        mergedRoot[domain] = deepMerge(
+          isPlainObject(mergedRoot[domain]) ? mergedRoot[domain] : {},
+          domLocalObj,
+          origins,
+          sourceFile,
+          domain
+        );
+      }
+    }
+
+    // 1c. Custom plugin configs: custom/<name>.json then custom/<name>.local.json
+    if (typeof reze.server?.listDir === "function") {
+      const customDir = `${dir}/custom`;
+      const entries = (reze.server.listDir(customDir) || [])
+        .filter((name) => typeof name === "string" && SAFE_CUSTOM_CONFIG_RE.test(name))
+        .sort();
+      const baseFiles = entries.filter((name) => !name.endsWith(".local.json"));
+      const localFiles = entries.filter((name) => name.endsWith(".local.json"));
+
+      const mergeCustomConfig = (fileName, baseName) => {
+        if (FORBIDDEN_MERGE_KEYS.has(baseName)) return;
+        const sourceFile = `${customDir}/${fileName}`;
+        const obj = readJsonFile(sourceFile);
+        if (!obj) return;
+        if (!isPlainObject(mergedRoot.custom)) mergedRoot.custom = {};
+        mergedRoot.custom[baseName] = deepMerge(
+          isPlainObject(mergedRoot.custom[baseName]) ? mergedRoot.custom[baseName] : {},
+          obj,
+          origins,
+          sourceFile,
+          `custom.${baseName}`
+        );
+      };
+
+      for (const fileName of baseFiles) {
+        mergeCustomConfig(fileName, fileName.slice(0, -".json".length));
+      }
+      for (const fileName of localFiles) {
+        mergeCustomConfig(fileName, fileName.slice(0, -".local.json".length));
       }
     }
   }
@@ -358,4 +415,19 @@ export function onReload(fn) {
   return () => {
     reloadListeners.delete(fn);
   };
+}
+
+/**
+ * Register a validation schema for a custom config namespace (typically under `custom.<namespace>`).
+ * Returns an idempotent unregister callback.
+ */
+export function registerSchema(namespace, rule) {
+  return registerConfigSchema(namespace, rule);
+}
+
+/**
+ * Unregister a previously registered custom config schema by namespace.
+ */
+export function unregisterSchema(namespace) {
+  return unregisterConfigSchema(namespace);
 }

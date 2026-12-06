@@ -54,6 +54,61 @@ export const PRESET_ABILITIES = {
   gonarch: ["slam", "vortex", "plasma_orbs"],
 };
 
+const customAbilities = new Map();
+
+/** Return all built-in and custom registered ability keys. */
+export function getAbilityKeys() {
+  return [...ABILITY_KEYS, ...customAbilities.keys()];
+}
+
+/**
+ * Register a custom boss ability (`{ start, tick?, cleanup?, score?, presets? }`).
+ * Returns an idempotent `unregister()` callback.
+ */
+export function registerBossAbility(key, def) {
+  const k = String(key || "").trim().toLowerCase();
+  if (!k) throw new TypeError("registerBossAbility(key, def) requires a non-empty key");
+  if (ABILITY_KEYS.includes(k)) {
+    throw new Error(`Cannot overwrite built-in boss ability '${k}'`);
+  }
+  if (!def || typeof def.start !== "function") {
+    throw new TypeError(`Boss ability '${k}' requires a start(boss, target, now, rt) function`);
+  }
+
+  const addedPresets = [];
+  if (Array.isArray(def.presets)) {
+    for (const pKey of def.presets) {
+      const pk = String(pKey || "").trim().toLowerCase();
+      if (pk && Array.isArray(PRESET_ABILITIES[pk]) && !PRESET_ABILITIES[pk].includes(k)) {
+        PRESET_ABILITIES[pk].push(k);
+        addedPresets.push(pk);
+      }
+    }
+  }
+
+  const entry = {
+    key: k,
+    start: def.start,
+    tick: typeof def.tick === "function" ? def.tick : null,
+    cleanup: typeof def.cleanup === "function" ? def.cleanup : null,
+    score: typeof def.score === "function" ? def.score : null,
+  };
+  customAbilities.set(k, entry);
+
+  return () => {
+    if (customAbilities.get(k) === entry) {
+      customAbilities.delete(k);
+      for (const pk of addedPresets) {
+        const kit = PRESET_ABILITIES[pk];
+        if (Array.isArray(kit)) {
+          const idx = kit.indexOf(k);
+          if (idx >= 0) kit.splice(idx, 1);
+        }
+      }
+    }
+  };
+}
+
 // ============================================================================
 // Module State
 // ============================================================================
@@ -370,6 +425,15 @@ function tickActiveCast(boss, st, target, now, dt) {
       st.activeCast = null;
       releaseMotor(boss);
     }
+  } else {
+    const custom = customAbilities.get(cast.key);
+    if (custom && custom.tick) {
+      custom.tick(boss, st, cast, now, dt, abilityRuntime);
+    } else if (now >= (cast.poseEnd ?? now)) {
+      boss.movementLocked = false;
+      st.activeCast = null;
+      releaseMotor(boss);
+    }
   }
 }
 
@@ -486,7 +550,9 @@ export function onBossEnrageCheck(boss) {
  */
 export function triggerBossAbility(boss, abilityKey, target = null) {
   if (!boss || boss.state !== "active") return false;
-  if (!ABILITY_KEYS.includes(abilityKey)) return false;
+  const isBuiltIn = ABILITY_KEYS.includes(abilityKey);
+  const custom = isBuiltIn ? null : customAbilities.get(abilityKey);
+  if (!isBuiltIn && !custom) return false;
 
   const st = getOrCreateState(boss);
   const now = reze.server.gameTime;
@@ -495,6 +561,12 @@ export function triggerBossAbility(boss, abilityKey, target = null) {
   if (st.activeCast) {
     boss.movementLocked = false;
     st.activeCast = null;
+  }
+
+  if (custom) {
+    custom.start(boss, target, now, abilityRuntime);
+    scheduleNextAbility(boss, now);
+    return true;
   }
 
   switch (abilityKey) {
@@ -545,8 +617,8 @@ export function tickBossAbilities(boss, target, now, opts = null) {
   ) {
     const pos = bossEntPos(boss);
     if (reze.vec.distance(pos, target.origin) <= Math.max(700, boss.arenaRadius * 2.1)) {
-      const kit = PRESET_ABILITIES[boss.presetKey] || ABILITY_KEYS;
-      const chosen = selectBestAbility(boss, pos, target, kit, now);
+      const kit = PRESET_ABILITIES[boss.presetKey] || getAbilityKeys();
+      const chosen = selectBestAbility(boss, pos, target, kit, now, customAbilities);
       if (chosen && triggerBossAbility(boss, chosen, target)) {
         scheduleNextAbility(boss, now);
       }
@@ -560,6 +632,15 @@ export function tickBossAbilities(boss, target, now, opts = null) {
 export function cleanupBossAbilities(bossEntId) {
   const st = bossStates.get(bossEntId);
   if (st) {
+    for (const custom of customAbilities.values()) {
+      if (custom.cleanup) {
+        try {
+          custom.cleanup(bossEntId, st, abilityRuntime);
+        } catch (err) {
+          reze.server.error(`[ReZE Bosses] Custom ability '${custom.key}' cleanup error: ${err}`);
+        }
+      }
+    }
     for (const tid of st.timers) reze.clearTimer(tid);
     st.timers.clear();
     for (const lid of st.lasers) {

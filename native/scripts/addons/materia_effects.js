@@ -17,6 +17,11 @@ import {
   SPR_GLOW,
   SPR_LASERBEAM,
   SPR_SHOCKWAVE,
+  getCustomMateriaHandler,
+  getCustomMateriaHandlers,
+  getMateriaPreset,
+  getMateriaTypes,
+  registerCustomMateria,
 } from "./materia_effects/definitions.js";
 import { castAmmo, castHeal, tickAuras } from "./materia_effects/human_effects.js";
 import { castGravity, castWind, clearAllVortices, tickVortices } from "./materia_effects/force_effects.js";
@@ -33,7 +38,13 @@ import { effectState } from "./materia_effects/state.js";
 import { clamp, numOrUndef, toVec3 } from "./materia_effects/shared.js";
 import { castWall, clearAllWalls, tickWalls } from "./materia_effects/walls.js";
 
-export { MATERIA_TYPES, MATERIA_PRESETS };
+export {
+  MATERIA_TYPES,
+  MATERIA_PRESETS,
+  getMateriaTypes,
+  getMateriaPreset,
+  registerCustomMateria as registerMateriaType,
+};
 
 export function precacheEffectAssets() {
   effectState.spriteIds.laser = reze.server.precacheModel(SPR_LASERBEAM);
@@ -79,8 +90,25 @@ export function castMateriaEffect(casterId, itemSpec, originOverride = null) {
       return castFire(casterId, spec, origin, radius, duration);
     case "ammo":
       return castAmmo(casterId, spec, origin, radius, duration);
-    default:
+    default: {
+      const custom = getCustomMateriaHandler(rawType);
+      if (custom) {
+        const res = custom.onCast({
+          casterId,
+          spec,
+          itemSpec,
+          origin,
+          radius,
+          duration,
+          reze,
+          effectState,
+        });
+        return res && typeof res === "object"
+          ? res
+          : { ok: true, summary: `${spec.name} cast`, affectedCount: 0 };
+      }
       return { ok: false, summary: `Unhandled materia type '${rawType}'`, affectedCount: 0 };
+    }
   }
 }
 
@@ -93,11 +121,28 @@ export function tickMateriaEffects10Hz(now) {
   tickVortices(now);
   tickBurns(now);
   tickFreezes(now);
+
+  for (const custom of getCustomMateriaHandlers().values()) {
+    if (!custom.onTick) continue;
+    try {
+      custom.onTick(now, { reze, effectState });
+    } catch (err) {
+      reze.server.error(`[ReZE Materia] Custom '${custom.key}' tick error: ${err}`);
+    }
+  }
 }
 
 /** Clears Frost / Fire / Heal state on one player (death, infect, disconnect). */
 export function clearPlayerEffectState(playerId) {
   clearPlayerHazardState(playerId);
+  for (const custom of getCustomMateriaHandlers().values()) {
+    if (!custom.onClearPlayer) continue;
+    try {
+      custom.onClearPlayer(playerId, { reze, effectState });
+    } catch (err) {
+      reze.server.error(`[ReZE Materia] Custom '${custom.key}' clearPlayer error: ${err}`);
+    }
+  }
 }
 
 /** Removes every active effect: walls, vortices, auras, burns, freezes. */
@@ -107,6 +152,14 @@ export function clearAllMateriaEffects() {
   effectState.activeAuras.length = 0;
   clearAllBurns();
   clearAllFreezes();
+  for (const custom of getCustomMateriaHandlers().values()) {
+    if (!custom.onClearAll) continue;
+    try {
+      custom.onClearAll({ reze, effectState });
+    } catch (err) {
+      reze.server.error(`[ReZE Materia] Custom '${custom.key}' clearAll error: ${err}`);
+    }
+  }
 }
 
 export function getActiveWallCount() {

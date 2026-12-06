@@ -492,12 +492,8 @@ JSValue Server_listDir(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCon
     if (argc < 1) return arr;
     const std::string rel = ToStdString(ctx, argv[0]);
     std::filesystem::path full;
-    if (!ResolveSafeWritePath(rel, full)) {
-        if (rel == "addons/reze/data" || rel == "addons/reze/data/") {
-            if (!ResolveSafeRelativePath(rel, full)) return arr;
-        } else {
-            return arr;
-        }
+    if (!ResolveSafeListPath(rel, full)) {
+        return arr;
     }
     std::error_code ec;
     if (!std::filesystem::is_directory(full, ec)) return arr;
