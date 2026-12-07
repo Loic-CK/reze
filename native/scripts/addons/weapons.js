@@ -119,6 +119,16 @@ export function equipBotLoadout(id, primaryKeys = null, secondaryKeys = null) {
   return equipLoadout(id, pIdx, sIdx);
 }
 
+function equipBotFromProvider(id) {
+  if (botLoadoutProvider) {
+    const pref = botLoadoutProvider(id);
+    if (pref && typeof pref === "object") {
+      return equipBotLoadout(id, pref.primaryKeys, pref.secondaryKeys);
+    }
+  }
+  return equipBotLoadout(id);
+}
+
 // Cached config
 let infiniteBpAmmo = true;
 let infiniteClip = false;
@@ -446,14 +456,7 @@ export function initWeapons() {
     p.removeSlot(GRENADE_SLOT, true);
 
     if (p.bot) {
-      if (botLoadoutProvider) {
-        const pref = botLoadoutProvider(id);
-        if (pref && typeof pref === "object") {
-          equipBotLoadout(id, pref.primaryKeys, pref.secondaryKeys);
-          return;
-        }
-      }
-      equipBotLoadout(id);
+      equipBotFromProvider(id);
       return;
     }
 
@@ -530,7 +533,9 @@ export function initWeapons() {
     const p = reze.players.byId(id);
     if (!p || !p.alive) return;
     equippedThisRound[id] = 0;
-    if (!p.bot) {
+    if (p.bot) {
+      equipBotFromProvider(id);
+    } else {
       openGunsMenu(id);
     }
   });

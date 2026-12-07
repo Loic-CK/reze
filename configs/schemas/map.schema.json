@@ -1336,6 +1336,32 @@
             "button_use_radius": {
               "type": "number",
               "minimum": 0
+            },
+            "chat_mode": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "manual",
+                "off"
+              ]
+            },
+            "radio_mode": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2
+            },
+            "bot_buy": {
+              "type": "boolean"
+            },
+            "check_darkness": {
+              "type": "boolean"
+            },
+            "path_smooth": {
+              "type": "boolean"
+            },
+            "breakable_health_limit": {
+              "type": "number",
+              "minimum": 0
             }
           },
           "additionalProperties": true

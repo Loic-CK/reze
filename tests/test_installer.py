@@ -585,6 +585,12 @@ needs_system_deps
             self.assertIn('yb_camping_allowed "0"', text)
             self.assertIn('yb_walking_allowed "0"', text)
             self.assertIn('yb_think_fps "60.0"', text)
+            self.assertIn('yb_botbuy "0"', text)
+            self.assertIn('yb_economics_rounds "0"', text)
+            self.assertIn('yb_radio_mode "0"', text)
+            self.assertIn('yb_check_darkness "0"', text)
+            self.assertIn('yb_path_astar_post_smooth "1"', text)
+            self.assertIn('yb_breakable_health_limit "2000.0"', text)
 
     def test_existing_plugins_are_preserved_and_yapb_entry_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:

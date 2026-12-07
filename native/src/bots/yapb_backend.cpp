@@ -99,6 +99,12 @@ bool GetState(int entity, BotState& state) {
     state.personality = g_api->GetBotPersonality(entity);
     state.enemy = g_api->GetBotEnemy(entity);
     state.weapon = g_api->GetBotWeapon(entity);
+    state.clip = g_api->GetBotAmmoInClip(entity);
+    state.pathLength = g_api->GetBotPathLength(entity);
+    state.stuck = g_api->IsBotStuck(entity);
+    state.camping = g_api->IsBotCamping(entity);
+    state.moving = g_api->IsBotMovement(entity);
+    state.enemyReachable = g_api->IsBotEnemyReachable(entity);
     state.stuckTime = g_api->GetBotStuckTime(entity);
     return true;
 }
@@ -109,8 +115,8 @@ bool AddBot(bool queue) {
     return g_api->AddBot("", -1, -1, 0);
 }
 
-bool Kick(int entity) {
-    return IsBot(entity) && g_api->KickBot(entity, false, true);
+bool Kick(int entity, bool silent, bool reduceQuota) {
+    return IsBot(entity) && g_api->KickBot(entity, silent, reduceQuota);
 }
 
 bool SetQuota(int count) {
@@ -128,12 +134,116 @@ bool SetGoal(int entity, const Vec3& goal) {
     return true;
 }
 
+bool SetGoalNode(int entity, int node) {
+    if (!IsBot(entity) || !g_api->HasGraph() || !g_api->IsNodeValid(node)) return false;
+    g_api->SetBotGoal(entity, node);
+    return true;
+}
+
+bool SetMovement(int entity, bool move) {
+    if (!IsBot(entity)) return false;
+    g_api->SetBotMovement(entity, move);
+    return true;
+}
+
+bool SetLookAt(int entity, const Vec3* origin) {
+    if (!IsBot(entity)) return false;
+    float target[3] = {
+        origin ? origin->x : 0.0f,
+        origin ? origin->y : 0.0f,
+        origin ? origin->z : 0.0f,
+    };
+    g_api->SetBotLookAt(entity, target);
+    return true;
+}
+
+int GetPathNode(int entity, int offset) {
+    if (!IsBot(entity) || offset < 0) return -1;
+    return g_api->GetBotPathNode(entity, offset);
+}
+
 bool SetDifficulty(int entity, int difficulty) {
     return IsBot(entity) && g_api->SetBotDifficulty(entity, difficulty);
 }
 
 bool SetPersonality(int entity, int personality) {
     return IsBot(entity) && g_api->SetBotPersonality(entity, personality);
+}
+
+bool HasGraph() {
+    return g_api && g_api->HasGraph();
+}
+
+int GetNodeCount() {
+    return g_api ? g_api->GetNodeCount() : 0;
+}
+
+int FindNearestNode(const Vec3& origin, float maxDistance) {
+    if (!g_api || !g_api->HasGraph()) return -1;
+    float pos[3] = {origin.x, origin.y, origin.z};
+    return maxDistance > 0.0f ? g_api->FindNearestNode(pos, maxDistance) : g_api->GetNearestNode(pos);
+}
+
+bool GetNodeOrigin(int node, Vec3& out) {
+    if (!g_api || !g_api->HasGraph() || !g_api->IsNodeValid(node)) return false;
+    float* origin = g_api->GetNodeOrigin(node);
+    if (!origin) return false;
+    out = {origin[0], origin[1], origin[2]};
+    return true;
+}
+
+int GetNodeFlags(int node) {
+    if (!g_api || !g_api->HasGraph() || !g_api->IsNodeValid(node)) return 0;
+    return g_api->GetNodeFlags(node);
+}
+
+bool IsNodeReachable(int srcNode, int destNode) {
+    if (!g_api || !g_api->HasGraph() || !g_api->IsNodeValid(srcNode) || !g_api->IsNodeValid(destNode)) {
+        return false;
+    }
+    return g_api->IsNodeReachable(srcNode, destNode);
+}
+
+float GetNodeDistance(int srcNode, int destNode) {
+    if (!g_api || !g_api->HasGraph() || !g_api->IsNodeValid(srcNode) || !g_api->IsNodeValid(destNode)) {
+        return -1.0f;
+    }
+    return g_api->GetNodeDistance(srcNode, destNode);
+}
+
+bool SetChatMode(int entity, const std::string& mode) {
+    if (!IsBot(entity)) return false;
+    bot::IBotChatAPI* chat = g_api->GetChatAPI();
+    if (!chat) return false;
+    bot::BotChatMode parsed = bot::BotChatMode::Invalid;
+    if (mode == "auto") parsed = bot::BotChatMode::Auto;
+    else if (mode == "manual") parsed = bot::BotChatMode::Manual;
+    else if (mode == "off") parsed = bot::BotChatMode::Off;
+    else return false;
+    return chat->SetBotChatMode(entity, parsed);
+}
+
+std::string GetChatMode(int entity) {
+    if (!IsBot(entity)) return "invalid";
+    bot::IBotChatAPI* chat = g_api->GetChatAPI();
+    if (!chat) return "invalid";
+    switch (chat->GetBotChatMode(entity)) {
+        case bot::BotChatMode::Auto:
+            return "auto";
+        case bot::BotChatMode::Manual:
+            return "manual";
+        case bot::BotChatMode::Off:
+            return "off";
+        default:
+            return "invalid";
+    }
+}
+
+bool SendChat(int entity, const std::string& message, bool teamOnly, bool force) {
+    if (!IsBot(entity) || message.empty()) return false;
+    bot::IBotChatAPI* chat = g_api->GetChatAPI();
+    if (!chat) return false;
+    return chat->SendBotChat(entity, message.c_str(), teamOnly, force);
 }
 
 } // namespace reze::yapb

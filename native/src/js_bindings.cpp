@@ -383,9 +383,23 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, botsObj, "quota", Bots_quota, 0);
     SetMethod(ctx, botsObj, "setQuota", Bots_setQuota, 1);
     SetMethod(ctx, botsObj, "setGoal", Bots_setGoal, 2);
+    SetMethod(ctx, botsObj, "setGoalNode", Bots_setGoalNode, 2);
+    SetMethod(ctx, botsObj, "setMovement", Bots_setMovement, 2);
+    SetMethod(ctx, botsObj, "setLookAt", Bots_setLookAt, 2);
+    SetMethod(ctx, botsObj, "getPathNode", Bots_getPathNode, 2);
     SetMethod(ctx, botsObj, "setDifficulty", Bots_setDifficulty, 2);
     SetMethod(ctx, botsObj, "setPersonality", Bots_setPersonality, 2);
     SetMethod(ctx, botsObj, "getState", Bots_getState, 1);
+    SetMethod(ctx, botsObj, "hasGraph", Bots_hasGraph, 0);
+    SetMethod(ctx, botsObj, "nodeCount", Bots_nodeCount, 0);
+    SetMethod(ctx, botsObj, "findNearestNode", Bots_findNearestNode, 2);
+    SetMethod(ctx, botsObj, "getNodeOrigin", Bots_getNodeOrigin, 1);
+    SetMethod(ctx, botsObj, "getNodeFlags", Bots_getNodeFlags, 1);
+    SetMethod(ctx, botsObj, "isNodeReachable", Bots_isNodeReachable, 2);
+    SetMethod(ctx, botsObj, "getNodeDistance", Bots_getNodeDistance, 2);
+    SetMethod(ctx, botsObj, "setChatMode", Bots_setChatMode, 2);
+    SetMethod(ctx, botsObj, "getChatMode", Bots_getChatMode, 1);
+    SetMethod(ctx, botsObj, "sendChat", Bots_sendChat, 4);
     JS_SetModuleExport(ctx, m, "bots", botsObj);
 
     // state

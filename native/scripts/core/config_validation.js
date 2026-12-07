@@ -365,6 +365,12 @@ const schema = object({
       human_speed_multiplier: positiveNumber(),
       press_escape_buttons: boolean(),
       button_use_radius: nonNegativeNumber(),
+      chat_mode: string({ oneOf: ["auto", "manual", "off"] }),
+      radio_mode: integer({ min: 0, max: 2 }),
+      bot_buy: boolean(),
+      check_darkness: boolean(),
+      path_smooth: boolean(),
+      breakable_health_limit: nonNegativeNumber(),
     }),
   }),
   rpg: object({

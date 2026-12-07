@@ -10,6 +10,7 @@ async function fixture({
   maxPlayers = 32,
   taskById = {},
   buttonClassname = "func_button",
+  countdownHold = false,
   stageFlow = {
     total: 2,
     stages: [{ order: 2, targetname: "gate_two" }],
@@ -22,9 +23,14 @@ async function fixture({
   const errors = [];
   const goals = [];
   const kicks = [];
+  const kickOptions = [];
   const uses = [];
   const difficultySets = [];
   const personalitySets = [];
+  const chatModeSets = [];
+  const chatModes = new Map([[1, "auto"], [2, "auto"]]);
+  let findByClassCalls = 0;
+  let hold = countdownHold;
   const taskCounts = taskById;
   const cvars = new Map([
     ["yb_user_follow_percent", 20],
@@ -41,6 +47,12 @@ async function fixture({
     ["yb_has_team_semiclip", 0],
     ["yb_think_fps", 40],
     ["yb_preferred_personality", "normal"],
+    ["yb_botbuy", 1],
+    ["yb_economics_rounds", 1],
+    ["yb_radio_mode", 2],
+    ["yb_check_darkness", 1],
+    ["yb_path_astar_post_smooth", 0],
+    ["yb_breakable_health_limit", 500],
   ]);
   const state = new Map();
   let quota = 0;
@@ -58,18 +70,47 @@ async function fixture({
     count: () => 2,
     isBot: (id) => id === 1 || id === 2,
     add: () => 0,
-    kick: (id) => { kicks.push(id); return true; },
+    kick: (id, opts) => {
+      kicks.push(id);
+      kickOptions.push({
+        id,
+        opts: opts && typeof opts === "object"
+          ? { silent: Boolean(opts.silent), reduceQuota: Boolean(opts.reduceQuota) }
+          : opts,
+      });
+      return true;
+    },
     quota: () => quota,
     setQuota: (value) => { quota = value; return true; },
     setGoal: (id, origin) => { goals.push({ id, origin: { ...origin } }); return true; },
+    setGoalNode: () => true,
+    setMovement: () => true,
+    setLookAt: () => true,
+    getPathNode: () => -1,
     setDifficulty: (id, difficulty) => { difficultySets.push({ id, difficulty }); return true; },
     setPersonality: (id, personality) => { personalitySets.push({ id, personality }); return true; },
+    hasGraph: () => true,
+    nodeCount: () => 128,
+    findNearestNode: () => 0,
+    getNodeOrigin: () => ({ x: 0, y: 0, z: 0 }),
+    getNodeFlags: () => 0,
+    isNodeReachable: () => true,
+    getNodeDistance: () => 64,
+    getChatMode: (id) => chatModes.get(id) || "invalid",
+    setChatMode: (id, mode) => {
+      chatModes.set(id, mode);
+      chatModeSets.push({ id, mode });
+      return true;
+    },
+    sendChat: () => true,
     getState: (id) => ({
       alive: id === 1 || id === 2,
       origin: { x: id * 100, y: 0, z: 0 },
       task: taskCounts[id] ?? 0,
       difficulty: 1,
       personality: 0,
+      moving: true,
+      pathLength: 3,
       stuckTime: 0,
     }),
   };
@@ -91,12 +132,15 @@ async function fixture({
       getCausalGraph: () => ({ buttons: causalButtons }),
     },
     entities: {
-      findByClass: (classname) => classname === buttonClassname ? [{
-        id: 40,
-        valid: true,
-        classname,
-        targetname: "gate_two",
-      }] : [],
+      findByClass: (classname) => {
+        findByClassCalls += 1;
+        return classname === buttonClassname ? [{
+          id: 40,
+          valid: true,
+          classname,
+          targetname: "gate_two",
+        }] : [];
+      },
       traceLine: () => ({
         endPos: { x: 0, y: 0, z: 0 },
         planeNormal: { x: 0, y: 0, z: 1 },
@@ -138,6 +182,7 @@ async function fixture({
   };
   const core = {
     isZombie: (id) => id === 2,
+    isCountdownHold: () => hold,
     on: (name, callback) => {
       if (!handlers.has(name)) handlers.set(name, []);
       handlers.get(name).push(callback);
@@ -183,21 +228,25 @@ async function fixture({
   await source.link(load);
   await source.evaluate();
   source.namespace.initBots();
-  const emit = (name) => {
-    for (const callback of handlers.get(name) || []) callback({});
+  const emit = (name, payload = {}) => {
+    for (const callback of handlers.get(name) || []) callback(payload);
   };
   return {
     source,
     players,
     goals,
     kicks,
+    kickOptions,
     uses,
     difficultySets,
     personalitySets,
+    chatModeSets,
     errors,
     commands,
     state,
     cvars,
+    get findByClassCalls() { return findByClassCalls; },
+    setCountdownHold(value) { hold = Boolean(value); },
     get quota() { return quota; },
     emit,
   };
@@ -352,6 +401,12 @@ async function directorEventFixture() {
   assert.equal(f.cvars.get("yb_walking_allowed"), 0);
   assert.equal(f.cvars.get("yb_has_team_semiclip"), 1);
   assert.equal(f.cvars.get("yb_think_fps"), 60);
+  assert.equal(f.cvars.get("yb_botbuy"), 0);
+  assert.equal(f.cvars.get("yb_economics_rounds"), 0);
+  assert.equal(f.cvars.get("yb_radio_mode"), 0);
+  assert.equal(f.cvars.get("yb_check_darkness"), 0);
+  assert.equal(f.cvars.get("yb_path_astar_post_smooth"), 1);
+  assert.equal(f.cvars.get("yb_breakable_health_limit"), 2000);
   assert.deepEqual(f.difficultySets, [
     { id: 1, difficulty: 3 },
     { id: 2, difficulty: 3 },
@@ -359,6 +414,10 @@ async function directorEventFixture() {
   assert.deepEqual(f.personalitySets, [
     { id: 1, personality: 1 },
     { id: 2, personality: 1 },
+  ]);
+  assert.deepEqual(f.chatModeSets, [
+    { id: 1, mode: "manual" },
+    { id: 2, mode: "manual" },
   ]);
 }
 
@@ -497,10 +556,37 @@ async function directorEventFixture() {
 
 {
   const f = await fixture({ taskById: { 1: 3, 2: 2 } });
+  const goalsBefore = f.goals.length;
   f.emit("tick_1hz");
-  assert.deepEqual(f.kicks, [1], "active FollowUser tasks are retired");
+  assert.deepEqual(f.kicks, [], "first FollowUser tick re-assigns goal before kicking");
+  assert.equal(f.goals.length, goalsBefore + 1, "first FollowUser tick re-assigns stage goal");
+  f.emit("tick_1hz");
+  assert.deepEqual(f.kicks, [1], "persisted FollowUser task is silent-kicked on second tick");
+  assert.deepEqual(
+    f.kickOptions,
+    [{ id: 1, opts: { silent: true, reduceQuota: false } }],
+    "FollowUser kick is silent and preserves quota"
+  );
   f.emit("tick_1hz");
   assert.deepEqual(f.kicks, [1], "a retiring bot is only kicked once");
+}
+
+{
+  const f = await fixture({ countdownHold: true });
+  f.players[0].origin = { x: 130, y: 200, z: 36 };
+  f.players[0].viewOfs = { x: 0, y: 0, z: 28 };
+  f.emit("round_start");
+  f.emit("tick_10hz");
+  assert.equal(f.goals.length, 0, "goals are withheld during countdown hold");
+  assert.equal(f.uses.length, 0, "buttons are not pressed during countdown hold");
+
+  f.setCountdownHold(false);
+  f.emit("countdown_tick");
+  f.emit("tick_10hz");
+  f.emit("tick_10hz");
+  assert.equal(f.goals.length, 1, "goals assign once countdown hold releases");
+  assert.equal(f.uses.length, 1, "button is usable once countdown hold releases");
+  assert.equal(f.findByClassCalls, 1, "live stage button lookup is cached across 10Hz ticks");
 }
 
 console.log("PASS: YaPB director quota, combat, goals, buttons, and facade contract");

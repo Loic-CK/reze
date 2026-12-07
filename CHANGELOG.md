@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Expanded `reze.bots` native YaPB bindings with navigation graph inspection,
+  node-goal/movement/look-at controls, extended `BotState` diagnostics, silent
+  non-quota-reducing kick options, and `IBotChatAPI` (`setChatMode`,
+  `getChatMode`, `sendChat`).
+- Tuned YaPB Zombie Escape defaults (`yb_botbuy 0`, `yb_economics_rounds 0`,
+  `yb_radio_mode 0`, `yb_check_darkness 0`, `yb_path_astar_post_smooth 1`,
+  `yb_breakable_health_limit 2000.0`, and `"manual"` bot chat mode) across
+  `configs/reze/bots.json`, `addons/bots.js`, and installer patching.
+- Fixed `FollowUser` bot retirement (re-assigns goal once before silent-kicking
+  without reducing quota and clears per-bot assignment state cleanly), fixed
+  humanized bot weapon re-equip in `addons/weapons.js`, cached active stage/button
+  lookups off the 10Hz tick, and withheld bot goals/button presses during
+  countdown holds.
+
 - Updated `.githooks/pre-commit` to automatically regenerate and stage
   `docs/reze-api.json` and `docs/REZE_API.md` via
   `scripts/generate_reze_api.py` whenever ReZE QuickJS API inputs are staged

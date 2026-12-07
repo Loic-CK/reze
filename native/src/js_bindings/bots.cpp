@@ -17,6 +17,17 @@ bool RequireEntity(JSContext* ctx, int argc, JSValueConst* argv, int& entity) {
     return true;
 }
 
+bool RequireInteger(JSContext* ctx, JSValueConst val, const char* errMsg, int& out) {
+    double numeric = 0.0;
+    if (!JS_IsNumber(val) || JS_ToFloat64(ctx, &numeric, val) < 0 ||
+        !std::isfinite(numeric) || std::trunc(numeric) != numeric) {
+        JS_ThrowTypeError(ctx, "%s", errMsg);
+        return false;
+    }
+    out = static_cast<int>(numeric);
+    return true;
+}
+
 JSValue GetBackend(JSContext* ctx) {
     return JS_NewString(ctx, yapb::Available() ? "yapb" : "unavailable");
 }
@@ -61,7 +72,13 @@ JSValue Add(JSContext* ctx, int argc, JSValueConst* argv) {
 JSValue Kick(JSContext* ctx, int argc, JSValueConst* argv) {
     int entity = 0;
     if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
-    return JS_NewBool(ctx, yapb::Kick(entity));
+    bool silent = false;
+    bool reduceQuota = true;
+    if (argc >= 2 && JS_IsObject(argv[1])) {
+        silent = GetPropBool(ctx, argv[1], "silent", false);
+        reduceQuota = GetPropBool(ctx, argv[1], "reduceQuota", true);
+    }
+    return JS_NewBool(ctx, yapb::Kick(entity, silent, reduceQuota));
 }
 
 JSValue GetQuota(JSContext* ctx) {
@@ -110,6 +127,12 @@ JSValue GetState(JSContext* ctx, int argc, JSValueConst* argv) {
     JS_SetPropertyStr(ctx, result, "personality", JS_NewInt32(ctx, state.personality));
     JS_SetPropertyStr(ctx, result, "enemy", JS_NewInt32(ctx, state.enemy));
     JS_SetPropertyStr(ctx, result, "weapon", JS_NewInt32(ctx, state.weapon));
+    JS_SetPropertyStr(ctx, result, "clip", JS_NewInt32(ctx, state.clip));
+    JS_SetPropertyStr(ctx, result, "pathLength", JS_NewInt32(ctx, state.pathLength));
+    JS_SetPropertyStr(ctx, result, "stuck", JS_NewBool(ctx, state.stuck));
+    JS_SetPropertyStr(ctx, result, "camping", JS_NewBool(ctx, state.camping));
+    JS_SetPropertyStr(ctx, result, "moving", JS_NewBool(ctx, state.moving));
+    JS_SetPropertyStr(ctx, result, "enemyReachable", JS_NewBool(ctx, state.enemyReachable));
     JS_SetPropertyStr(ctx, result, "stuckTime", JS_NewFloat64(ctx, state.stuckTime));
     return result;
 }
@@ -126,6 +149,147 @@ JSValue SetPersonality(JSContext* ctx, int argc, JSValueConst* argv) {
     if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
     const int personality = argc >= 2 ? ToInt32(ctx, argv[1], -1) : -1;
     return JS_NewBool(ctx, yapb::SetPersonality(entity, personality));
+}
+
+JSValue HasGraph(JSContext* ctx) {
+    return JS_NewBool(ctx, yapb::HasGraph());
+}
+
+JSValue NodeCount(JSContext* ctx) {
+    return JS_NewInt32(ctx, yapb::GetNodeCount());
+}
+
+JSValue FindNearestNode(JSContext* ctx, int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsObject(argv[0])) {
+        return JS_ThrowTypeError(ctx, "origin must be a vector object");
+    }
+    Vec3 origin{};
+    if (!ReadVec3Object(ctx, argv[0], origin)) {
+        return JS_ThrowTypeError(ctx, "origin must contain numeric x, y, and z");
+    }
+    float maxDistance = 0.0f;
+    if (argc >= 2 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1])) {
+        const double d = ToDouble(ctx, argv[1], -1.0);
+        if (!std::isfinite(d) || d < 0.0) {
+            return JS_ThrowRangeError(ctx, "maxDistance must be a non-negative number");
+        }
+        maxDistance = static_cast<float>(d);
+    }
+    return JS_NewInt32(ctx, yapb::FindNearestNode(origin, maxDistance));
+}
+
+JSValue GetNodeOrigin(JSContext* ctx, int argc, JSValueConst* argv) {
+    int node = -1;
+    if (argc < 1 || !RequireInteger(ctx, argv[0], "node must be an integer", node)) {
+        return JS_EXCEPTION;
+    }
+    Vec3 origin{};
+    if (!yapb::GetNodeOrigin(node, origin)) return JS_NULL;
+    return MakeVec3Object(ctx, origin);
+}
+
+JSValue GetNodeFlags(JSContext* ctx, int argc, JSValueConst* argv) {
+    int node = -1;
+    if (argc < 1 || !RequireInteger(ctx, argv[0], "node must be an integer", node)) {
+        return JS_EXCEPTION;
+    }
+    return JS_NewInt32(ctx, yapb::GetNodeFlags(node));
+}
+
+JSValue IsNodeReachable(JSContext* ctx, int argc, JSValueConst* argv) {
+    int src = -1;
+    int dest = -1;
+    if (argc < 2 ||
+        !RequireInteger(ctx, argv[0], "srcNode must be an integer", src) ||
+        !RequireInteger(ctx, argv[1], "destNode must be an integer", dest)) {
+        return JS_EXCEPTION;
+    }
+    return JS_NewBool(ctx, yapb::IsNodeReachable(src, dest));
+}
+
+JSValue GetNodeDistance(JSContext* ctx, int argc, JSValueConst* argv) {
+    int src = -1;
+    int dest = -1;
+    if (argc < 2 ||
+        !RequireInteger(ctx, argv[0], "srcNode must be an integer", src) ||
+        !RequireInteger(ctx, argv[1], "destNode must be an integer", dest)) {
+        return JS_EXCEPTION;
+    }
+    return JS_NewFloat64(ctx, yapb::GetNodeDistance(src, dest));
+}
+
+JSValue SetGoalNode(JSContext* ctx, int argc, JSValueConst* argv) {
+    int entity = 0;
+    if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
+    int node = -1;
+    if (argc < 2 || !RequireInteger(ctx, argv[1], "node must be an integer", node)) {
+        return JS_EXCEPTION;
+    }
+    return JS_NewBool(ctx, yapb::SetGoalNode(entity, node));
+}
+
+JSValue SetMovement(JSContext* ctx, int argc, JSValueConst* argv) {
+    int entity = 0;
+    if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
+    if (argc < 2 || !JS_IsBool(argv[1])) {
+        return JS_ThrowTypeError(ctx, "enabled must be a boolean");
+    }
+    return JS_NewBool(ctx, yapb::SetMovement(entity, JS_ToBool(ctx, argv[1]) > 0));
+}
+
+JSValue SetLookAt(JSContext* ctx, int argc, JSValueConst* argv) {
+    int entity = 0;
+    if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
+    if (argc < 2 || JS_IsNull(argv[1]) || JS_IsUndefined(argv[1])) {
+        return JS_NewBool(ctx, yapb::SetLookAt(entity, nullptr));
+    }
+    if (!JS_IsObject(argv[1])) {
+        return JS_ThrowTypeError(ctx, "origin must be a vector object or null");
+    }
+    Vec3 origin{};
+    if (!ReadVec3Object(ctx, argv[1], origin)) {
+        return JS_ThrowTypeError(ctx, "origin must contain numeric x, y, and z");
+    }
+    return JS_NewBool(ctx, yapb::SetLookAt(entity, &origin));
+}
+
+JSValue GetPathNode(JSContext* ctx, int argc, JSValueConst* argv) {
+    int entity = 0;
+    if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
+    int offset = 0;
+    if (argc < 2 || !RequireInteger(ctx, argv[1], "offset must be an integer", offset)) {
+        return JS_EXCEPTION;
+    }
+    return JS_NewInt32(ctx, yapb::GetPathNode(entity, offset));
+}
+
+JSValue SetChatMode(JSContext* ctx, int argc, JSValueConst* argv) {
+    int entity = 0;
+    if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
+    if (argc < 2 || !JS_IsString(argv[1])) {
+        return JS_ThrowTypeError(ctx, "mode must be a string ('auto', 'manual', or 'off')");
+    }
+    const std::string mode = ToStdString(ctx, argv[1]);
+    return JS_NewBool(ctx, yapb::SetChatMode(entity, mode));
+}
+
+JSValue GetChatMode(JSContext* ctx, int argc, JSValueConst* argv) {
+    int entity = 0;
+    if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
+    const std::string mode = yapb::GetChatMode(entity);
+    return JS_NewString(ctx, mode.c_str());
+}
+
+JSValue SendChat(JSContext* ctx, int argc, JSValueConst* argv) {
+    int entity = 0;
+    if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
+    if (argc < 2 || !JS_IsString(argv[1])) {
+        return JS_ThrowTypeError(ctx, "message must be a string");
+    }
+    const std::string message = ToStdString(ctx, argv[1]);
+    const bool teamOnly = argc >= 3 ? ToBool(ctx, argv[2], false) : false;
+    const bool force = argc >= 4 ? ToBool(ctx, argv[3], false) : false;
+    return JS_NewBool(ctx, yapb::SendChat(entity, message, teamOnly, force));
 }
 
 } // namespace
@@ -174,6 +338,22 @@ JSValue Bots_setGoal(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
     return SetGoal(ctx, argc, argv);
 }
 
+JSValue Bots_setGoalNode(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return SetGoalNode(ctx, argc, argv);
+}
+
+JSValue Bots_setMovement(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return SetMovement(ctx, argc, argv);
+}
+
+JSValue Bots_setLookAt(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return SetLookAt(ctx, argc, argv);
+}
+
+JSValue Bots_getPathNode(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return GetPathNode(ctx, argc, argv);
+}
+
 JSValue Bots_setDifficulty(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return SetDifficulty(ctx, argc, argv);
 }
@@ -184,6 +364,46 @@ JSValue Bots_setPersonality(JSContext* ctx, JSValueConst, int argc, JSValueConst
 
 JSValue Bots_getState(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return GetState(ctx, argc, argv);
+}
+
+JSValue Bots_hasGraph(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    return HasGraph(ctx);
+}
+
+JSValue Bots_nodeCount(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    return NodeCount(ctx);
+}
+
+JSValue Bots_findNearestNode(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return FindNearestNode(ctx, argc, argv);
+}
+
+JSValue Bots_getNodeOrigin(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return GetNodeOrigin(ctx, argc, argv);
+}
+
+JSValue Bots_getNodeFlags(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return GetNodeFlags(ctx, argc, argv);
+}
+
+JSValue Bots_isNodeReachable(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return IsNodeReachable(ctx, argc, argv);
+}
+
+JSValue Bots_getNodeDistance(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return GetNodeDistance(ctx, argc, argv);
+}
+
+JSValue Bots_setChatMode(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return SetChatMode(ctx, argc, argv);
+}
+
+JSValue Bots_getChatMode(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return GetChatMode(ctx, argc, argv);
+}
+
+JSValue Bots_sendChat(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return SendChat(ctx, argc, argv);
 }
 
 } // namespace reze::vm_internal

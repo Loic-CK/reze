@@ -12,6 +12,12 @@
     "think_fps": 60,
     "human_speed_multiplier": 1.15,
     "press_escape_buttons": true,
-    "button_use_radius": 96.0
+    "button_use_radius": 96.0,
+    "chat_mode": "manual",
+    "radio_mode": 0,
+    "bot_buy": false,
+    "check_darkness": false,
+    "path_smooth": true,
+    "breakable_health_limit": 2000.0
   }
 }

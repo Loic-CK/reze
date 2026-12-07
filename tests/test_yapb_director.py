@@ -42,6 +42,12 @@ class YapbDirectorTest(unittest.TestCase):
             'yb_ignore_enemies_after_spawn_time "0"',
             'yb_stab_close_enemies "1"',
             'yb_has_team_semiclip "1"',
+            'yb_botbuy "0"',
+            'yb_economics_rounds "0"',
+            'yb_radio_mode "0"',
+            'yb_check_darkness "0"',
+            'yb_path_astar_post_smooth "1"',
+            'yb_breakable_health_limit "2000.0"',
         ):
             self.assertIn(expected, text)
 

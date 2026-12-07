@@ -27,11 +27,40 @@ const TASK_NAMES = Object.freeze([
 let available = false;
 let quotaOverride = null;
 let roundKey = 0;
-let assigned = new Set();
+let assigned = new Map();
 let lastUnavailableLog = -Infinity;
 let baselineOrigins = new Map();
 let retiringBots = new Set();
+let followTicks = new Map();
 let lastButtonAttempts = new Map();
+let cachedStageKey = null;
+let cachedTarget = null;
+let cachedButton = null;
+let cachedButtonResolvedKey = null;
+let warnedMissingGraph = false;
+
+function invalidateTargetCache() {
+  cachedStageKey = null;
+  cachedTarget = null;
+  cachedButton = null;
+  cachedButtonResolvedKey = null;
+}
+
+function clearBotState(id) {
+  assigned.delete(id);
+  baselineOrigins.delete(id);
+  followTicks.delete(id);
+  retiringBots.delete(id);
+}
+
+function isMovementHeld() {
+  return Boolean(core.isCountdownHold?.());
+}
+
+function normalizeChatMode(raw) {
+  const mode = String(raw || "manual").toLowerCase();
+  return mode === "auto" || mode === "manual" || mode === "off" ? mode : "manual";
+}
 
 function config() {
   const domain = cfg.getDomain?.("bots") || {};
@@ -39,55 +68,35 @@ function config() {
   const behavior = domain.behavior && typeof domain.behavior === "object"
     ? domain.behavior
     : {};
+  const boolOpt = (key, fallback) =>
+    Boolean(cfg.get(`bots.behavior.${key}`, behavior[key] ?? fallback));
+  const intOpt = (key, fallback, min, max) =>
+    Math.trunc(clamp(Number(cfg.get(`bots.behavior.${key}`, behavior[key] ?? fallback)), min, max));
+  const numOpt = (key, fallback, min, max) =>
+    clamp(Number(cfg.get(`bots.behavior.${key}`, behavior[key] ?? fallback)), min, max);
+  const strOpt = (key, fallback) =>
+    String(cfg.get(`bots.behavior.${key}`, behavior[key] ?? fallback));
+
   return {
     backend: String(cfg.get("bots.backend", domain.backend ?? "yapb")).toLowerCase(),
     targetTotal: Number.isFinite(target) ? Math.trunc(clamp(target, 0, 32)) : 15,
     behavior: {
-      followPercent: Math.trunc(clamp(
-        Number(cfg.get("bots.behavior.follow_percent", behavior.follow_percent ?? 0)),
-        0,
-        100
-      )),
-      maxFollowers: Math.trunc(clamp(
-        Number(cfg.get("bots.behavior.max_followers", behavior.max_followers ?? 0)),
-        0,
-        8
-      )),
-      personality: String(cfg.get(
-        "bots.behavior.preferred_personality",
-        behavior.preferred_personality ?? "rusher"
-      )).toLowerCase(),
-      difficulty: Math.trunc(clamp(
-        Number(cfg.get("bots.behavior.difficulty", behavior.difficulty ?? 3)),
-        0,
-        4
-      )),
-      campingAllowed: Boolean(cfg.get(
-        "bots.behavior.camping_allowed",
-        behavior.camping_allowed ?? false
-      )),
-      walkingAllowed: Boolean(cfg.get(
-        "bots.behavior.walking_allowed",
-        behavior.walking_allowed ?? false
-      )),
-      teamSemiclip: Boolean(cfg.get(
-        "bots.behavior.team_semiclip",
-        behavior.team_semiclip ?? true
-      )),
-      thinkFps: Math.trunc(clamp(
-        Number(cfg.get("bots.behavior.think_fps", behavior.think_fps ?? 60)),
-        10,
-        90
-      )),
-      pressEscapeButtons: Boolean(cfg.get(
-        "bots.behavior.press_escape_buttons",
-        behavior.press_escape_buttons ?? true
-      )),
-      buttonUseRadius: clamp(
-        Number(cfg.get("bots.behavior.button_use_radius", behavior.button_use_radius ?? 96.0)),
-        48.0,
-        160.0
-      ),
+      followPercent: intOpt("follow_percent", 0, 0, 100),
+      maxFollowers: intOpt("max_followers", 0, 0, 8),
+      personality: strOpt("preferred_personality", "rusher").toLowerCase(),
+      difficulty: intOpt("difficulty", 3, 0, 4),
+      campingAllowed: boolOpt("camping_allowed", false),
+      walkingAllowed: boolOpt("walking_allowed", false),
+      teamSemiclip: boolOpt("team_semiclip", true),
+      thinkFps: intOpt("think_fps", 60, 10, 90),
+      pressEscapeButtons: boolOpt("press_escape_buttons", true),
+      buttonUseRadius: numOpt("button_use_radius", 96.0, 48.0, 160.0),
+      chatMode: normalizeChatMode(strOpt("chat_mode", "manual")),
+      radioMode: intOpt("radio_mode", 0, 0, 2),
+      botBuy: boolOpt("bot_buy", false),
+      checkDarkness: boolOpt("check_darkness", false),
+      pathSmooth: boolOpt("path_smooth", true),
+      breakableHealthLimit: numOpt("breakable_health_limit", 2000.0, 0.0, 100000.0),
     },
   };
 }
@@ -164,6 +173,12 @@ function syncBehavior() {
     ["yb_walking_allowed", behavior.walkingAllowed ? 1 : 0],
     ["yb_has_team_semiclip", behavior.teamSemiclip ? 1 : 0],
     ["yb_think_fps", behavior.thinkFps],
+    ["yb_botbuy", behavior.botBuy ? 1 : 0],
+    ["yb_economics_rounds", behavior.botBuy ? 1 : 0],
+    ["yb_radio_mode", behavior.radioMode],
+    ["yb_check_darkness", behavior.checkDarkness ? 1 : 0],
+    ["yb_path_astar_post_smooth", behavior.pathSmooth ? 1 : 0],
+    ["yb_breakable_health_limit", behavior.breakableHealthLimit],
   ];
   for (const [name, expected] of floats) {
     if (floatValue(name) !== expected) setFloat(name, expected);
@@ -172,6 +187,9 @@ function syncBehavior() {
     setString("yb_preferred_personality", behavior.personality);
   }
   const personality = personalityId(behavior.personality);
+  const hasChatApi =
+    typeof reze.bots.getChatMode === "function" &&
+    typeof reze.bots.setChatMode === "function";
   for (const id of reze.bots.list?.() || []) {
     const state = reze.bots.getState?.(id);
     if (!state) continue;
@@ -181,6 +199,13 @@ function syncBehavior() {
     if (personality >= 0 && Number(state.personality) !== personality) {
       reze.bots.setPersonality?.(id, personality);
     }
+    if (hasChatApi && reze.bots.getChatMode(id) !== behavior.chatMode) {
+      reze.bots.setChatMode(id, behavior.chatMode);
+    }
+  }
+  if (!warnedMissingGraph && typeof reze.bots.hasGraph === "function" && !reze.bots.hasGraph()) {
+    warnedMissingGraph = true;
+    reze.server.print?.("[ReZE YaPB] Warning: no navigation graph (.graph) loaded for this map.");
   }
   return true;
 }
@@ -191,15 +216,38 @@ function retireFollowingBots() {
   for (const id of retiringBots) {
     if (!alive.has(id)) retiringBots.delete(id);
   }
+  for (const id of followTicks.keys()) {
+    if (!alive.has(id)) followTicks.delete(id);
+  }
   let retired = 0;
   for (const id of alive) {
-    if (retiringBots.has(id) || core.isZombie?.(id)) continue;
+    if (retiringBots.has(id) || core.isZombie?.(id)) {
+      followTicks.delete(id);
+      continue;
+    }
     const state = reze.bots.getState(id);
-    if (state?.task !== TASK_FOLLOW_USER) continue;
-    if (reze.bots.kick?.(id, "Clearing persisted follow task")) {
+    if (state?.task !== TASK_FOLLOW_USER) {
+      followTicks.delete(id);
+      continue;
+    }
+    const ticks = (followTicks.get(id) || 0) + 1;
+    followTicks.set(id, ticks);
+    if (ticks === 1) {
+      assigned.delete(id);
+      if (!isMovementHeld()) {
+        const target = resolveStageTarget();
+        if (target && typeof reze.bots.setGoal === "function") {
+          reze.bots.setGoal(id, target.origin);
+          assigned.set(id, `${roundKey}:${target.targetname}`);
+        }
+      }
+      continue;
+    }
+    if (reze.bots.kick?.(id, { silent: true, reduceQuota: false })) {
       retiringBots.add(id);
       retired += 1;
-      assigned.delete(`${roundKey}:*:${id}`);
+      assigned.delete(id);
+      followTicks.delete(id);
     }
   }
   return retired;
@@ -294,18 +342,40 @@ function stageTarget() {
   return fallbackEscapeButtonTarget();
 }
 
+function resolveStageTarget() {
+  const flow = director.getStageFlow?.();
+  const hasFlow = Boolean(flow && Array.isArray(flow.stages) && flow.stages.length > 0);
+  const stage = hasFlow ? Number(director.getStage?.() ?? 1) : 0;
+  const key = `${roundKey}:${stage}:${hasFlow ? "flow" : "fallback"}`;
+  if (cachedStageKey === key) return cachedTarget;
+  cachedStageKey = key;
+  cachedTarget = stageTarget();
+  cachedButton = null;
+  cachedButtonResolvedKey = null;
+  return cachedTarget;
+}
+
+function resolveLiveButton(target) {
+  if (!target?.targetname) return null;
+  if (cachedButton?.valid) return cachedButton;
+  if (cachedButtonResolvedKey === cachedStageKey && cachedButton === null) return null;
+  cachedButton = findLiveButton(target);
+  cachedButtonResolvedKey = cachedStageKey;
+  return cachedButton;
+}
+
 function assignStageGoals() {
-  if (!checkAvailable() || typeof reze.bots.setGoal !== "function") return;
-  const target = stageTarget();
+  if (!checkAvailable() || typeof reze.bots.setGoal !== "function" || isMovementHeld()) return;
+  const target = resolveStageTarget();
   if (!target) return;
+  const key = `${roundKey}:${target.targetname}`;
   for (const id of reze.bots.list?.() || []) {
     const player = reze.players.byId(id);
     if (!player?.connected || !player.alive || player.hltv || core.isZombie?.(id)) continue;
     if (typeof reze.bots.isBot === "function" && !reze.bots.isBot(id)) continue;
-    const key = `${roundKey}:${target.targetname}:${id}`;
-    if (assigned.has(key)) continue;
+    if (assigned.get(id) === key) continue;
     reze.bots.setGoal(id, target.origin);
-    assigned.add(key);
+    assigned.set(id, key);
   }
 }
 
@@ -336,10 +406,15 @@ function findLiveButton(target) {
 }
 
 function pressActiveEscapeButton() {
-  if (!checkAvailable() || !config().behavior.pressEscapeButtons) return;
-  const target = stageTarget();
-  const button = findLiveButton(target);
+  if (!checkAvailable() || !config().behavior.pressEscapeButtons || isMovementHeld()) return;
+  const target = resolveStageTarget();
+  const button = resolveLiveButton(target);
   if (!target || !button?.valid) return;
+  const liveOrigin = button.origin;
+  const buttonOrigin =
+    liveOrigin && (liveOrigin.x !== 0 || liveOrigin.y !== 0 || liveOrigin.z !== 0)
+      ? liveOrigin
+      : target.origin;
   const now = Number(reze.server.gameTime) || 0;
   const radius = config().behavior.buttonUseRadius;
   const radiusSquared = radius * radius;
@@ -355,9 +430,9 @@ function pressActiveEscapeButton() {
     ) {
       continue;
     }
-    const dx = player.origin.x - target.origin.x;
-    const dy = player.origin.y - target.origin.y;
-    const dz = player.origin.z - target.origin.z;
+    const dx = player.origin.x - buttonOrigin.x;
+    const dy = player.origin.y - buttonOrigin.y;
+    const dz = player.origin.z - buttonOrigin.z;
     if (dx * dx + dy * dy + dz * dz > radiusSquared) continue;
 
     const eye = {
@@ -365,7 +440,7 @@ function pressActiveEscapeButton() {
       y: player.origin.y,
       z: player.origin.z + (Number(player.viewOfs?.z) || 28),
     };
-    const trace = reze.entities.traceLine?.(eye, target.origin, id, false);
+    const trace = reze.entities.traceLine?.(eye, buttonOrigin, id, false);
     if (!trace || trace.startSolid || trace.allSolid ||
         (trace.hitEnt !== button.id && Number(trace.fraction) < 0.99)) {
       continue;
@@ -421,6 +496,12 @@ export function getStatus() {
     }
   }
   const metrics = movementMetrics();
+  const hasGraph = available && typeof reze.bots.hasGraph === "function"
+    ? Boolean(reze.bots.hasGraph())
+    : false;
+  const nodeCount = available && typeof reze.bots.nodeCount === "function"
+    ? Number(reze.bots.nodeCount() ?? 0)
+    : 0;
   return {
     available,
     backend: config().backend,
@@ -433,6 +514,8 @@ export function getStatus() {
     travelMax: Math.round(metrics.maxTravel),
     stuck: metrics.stuck,
     following: followingCount(),
+    hasGraph,
+    nodeCount,
   };
 }
 
@@ -442,7 +525,8 @@ function commandStatus() {
     `[ReZE YaPB] backend=${status.backend} available=${status.available} version=${status.version} ` +
     `bots=${status.bots} quota=${status.quota}/${status.desiredQuota} ` +
     `target_total=${status.targetTotal} moved=${status.moved} ` +
-    `travel_max=${status.travelMax} stuck=${status.stuck} following=${status.following}`
+    `travel_max=${status.travelMax} stuck=${status.stuck} following=${status.following} ` +
+    `graph=${status.hasGraph ? 1 : 0}(${status.nodeCount})`
   );
 }
 
@@ -454,12 +538,14 @@ function commandDiagnostic() {
     const state = reze.bots.getState?.(id);
     if (!state) continue;
     const task = TASK_NAMES[state.task] || `Task${state.task}`;
+    const chatMode = typeof reze.bots.getChatMode === "function" ? reze.bots.getChatMode(id) : "n/a";
     reze.server.print(
       `  #${id} ${(player?.name || "?").padEnd(16)} ` +
       `team=${player?.team ?? "?"} alive=${state.alive ? 1 : 0} ` +
       `task=${task} goal=${state.goal} node=${state.node} ` +
       `difficulty=${state.difficulty} personality=${state.personality} ` +
-      `enemy=${state.enemy} stuck=${Number(state.stuckTime || 0).toFixed(1)}`
+      `enemy=${state.enemy} stuck=${Number(state.stuckTime || 0).toFixed(1)} ` +
+      `moving=${state.moving !== false ? 1 : 0} pathLen=${Number(state.pathLength || 0)} chat=${chatMode}`
     );
   }
 }
@@ -483,9 +569,12 @@ function commandQuota(args = []) {
  * register console plus round/tick lifecycle handlers before reconciling immediately.
  */
 export function initBots() {
-  assigned = new Set();
+  assigned = new Map();
   baselineOrigins = new Map();
+  followTicks = new Map();
   lastButtonAttempts = new Map();
+  warnedMissingGraph = false;
+  invalidateTargetCache();
   roundKey += 1;
   const savedOverride = reze.state?.get?.(QUOTA_OVERRIDE_STATE);
   quotaOverride =
@@ -499,11 +588,25 @@ export function initBots() {
   reze.registerCommand("reze_bot_diagnostic", commandDiagnostic);
   reze.registerCommand("reze_bot_quota", commandQuota);
 
+  cfg.onReload?.(() => {
+    invalidateTargetCache();
+  });
+  reze.on?.("map_start", () => {
+    warnedMissingGraph = false;
+    invalidateTargetCache();
+  });
+  reze.on?.("player_disconnect", (ev) => {
+    const id = ev?.playerId ?? 0;
+    if (id > 0) clearBotState(id);
+  });
+
   core.on("round_start_pre", () => {
     roundKey += 1;
     assigned.clear();
     baselineOrigins.clear();
+    followTicks.clear();
     lastButtonAttempts.clear();
+    invalidateTargetCache();
   });
   core.on("round_start", () => {
     syncBehavior();
@@ -512,7 +615,28 @@ export function initBots() {
     assignStageGoals();
     updateMovementMetrics();
   });
-  core.on("stage_changed", () => assignStageGoals());
+  core.on("countdown_tick", () => {
+    if (!isMovementHeld()) assignStageGoals();
+  });
+  core.on("stage_changed", () => {
+    invalidateTargetCache();
+    assignStageGoals();
+  });
+  core.on("infect_post", (ev) => {
+    const id = ev?.victim ?? ev?.victimId ?? 0;
+    if (id > 0) clearBotState(id);
+  });
+  core.on("humanize_post", (ev) => {
+    const id = ev?.id ?? ev?.playerId ?? 0;
+    if (id > 0) {
+      clearBotState(id);
+      assignStageGoals();
+    }
+  });
+  core.on("player_killed_post", (ev) => {
+    const id = ev?.victim ?? ev?.victimId ?? 0;
+    if (id > 0) clearBotState(id);
+  });
   core.on("tick_10hz", () => pressActiveEscapeButton());
   core.on("tick_1hz", () => {
     syncBehavior();

@@ -1118,6 +1118,13 @@ declare module "reze" {
     pushNearby(entId: number, radius?: number, speed?: number): void;
   };
 
+  export type BotChatMode = "auto" | "manual" | "off" | "invalid";
+
+  export interface BotKickOptions {
+    silent?: boolean;
+    reduceQuota?: boolean;
+  }
+
   export interface BotState {
     available: boolean;
     alive: boolean;
@@ -1130,6 +1137,12 @@ declare module "reze" {
     personality: number;
     enemy: number;
     weapon: number;
+    clip: number;
+    pathLength: number;
+    stuck: boolean;
+    camping: boolean;
+    moving: boolean;
+    enemyReachable: boolean;
     stuckTime: number;
   }
 
@@ -1142,13 +1155,27 @@ declare module "reze" {
     count(): number;
     isBot(playerId: number): boolean;
     add(queue?: boolean): boolean;
-    kick(playerId: number, reason?: string): boolean;
+    kick(playerId: number, reasonOrOptions?: string | BotKickOptions): boolean;
     quota(): number;
     setQuota(count: number): boolean | void;
     setGoal(playerId: number, origin: Vec3): boolean | void;
+    setGoalNode(playerId: number, node: number): boolean;
+    setMovement(playerId: number, enabled: boolean): boolean;
+    setLookAt(playerId: number, origin: Vec3 | null): boolean;
+    getPathNode(playerId: number, offset: number): number;
     setDifficulty(playerId: number, difficulty: number): boolean;
     setPersonality(playerId: number, personality: number): boolean;
     getState(playerId: number): BotState | null;
+    hasGraph(): boolean;
+    nodeCount(): number;
+    findNearestNode(origin: Vec3, maxDistance?: number): number;
+    getNodeOrigin(node: number): Vec3 | null;
+    getNodeFlags(node: number): number;
+    isNodeReachable(srcNode: number, destNode: number): boolean;
+    getNodeDistance(srcNode: number, destNode: number): number;
+    setChatMode(playerId: number, mode: Exclude<BotChatMode, "invalid">): boolean;
+    getChatMode(playerId: number): BotChatMode;
+    sendChat(playerId: number, message: string, teamOnly?: boolean, force?: boolean): boolean;
   };
 
   // Timers, Persistent Hot-Reload State, KV Storage & Profiler

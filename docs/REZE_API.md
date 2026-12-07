@@ -39,7 +39,7 @@ reze.on("player_take_damage", (event) => {
 - Namespaces: 22
 - Enumerations: 5
 - Events: 41 (41 typed, 0 source-only)
-- Interfaces and records: 73
+- Interfaces and records: 74
 
 ## Top-level functions
 
@@ -79,13 +79,27 @@ Thin interface to the external YaPB adapter.
 | method | `count(): number` |
 | method | `isBot(playerId: number): boolean` |
 | method | `add(queue?: boolean): boolean` |
-| method | `kick(playerId: number, reason?: string): boolean` |
+| method | `kick(playerId: number, reasonOrOptions?: string | BotKickOptions): boolean` |
 | method | `quota(): number` |
 | method | `setQuota(count: number): boolean | void` |
 | method | `setGoal(playerId: number, origin: Vec3): boolean | void` |
+| method | `setGoalNode(playerId: number, node: number): boolean` |
+| method | `setMovement(playerId: number, enabled: boolean): boolean` |
+| method | `setLookAt(playerId: number, origin: Vec3 | null): boolean` |
+| method | `getPathNode(playerId: number, offset: number): number` |
 | method | `setDifficulty(playerId: number, difficulty: number): boolean` |
 | method | `setPersonality(playerId: number, personality: number): boolean` |
 | method | `getState(playerId: number): BotState | null` |
+| method | `hasGraph(): boolean` |
+| method | `nodeCount(): number` |
+| method | `findNearestNode(origin: Vec3, maxDistance?: number): number` |
+| method | `getNodeOrigin(node: number): Vec3 | null` |
+| method | `getNodeFlags(node: number): number` |
+| method | `isNodeReachable(srcNode: number, destNode: number): boolean` |
+| method | `getNodeDistance(srcNode: number, destNode: number): number` |
+| method | `setChatMode(playerId: number, mode: Exclude<BotChatMode, "invalid">): boolean` |
+| method | `getChatMode(playerId: number): BotChatMode` |
+| method | `sendChat(playerId: number, message: string, teamOnly?: boolean, force?: boolean): boolean` |
 
 ### `reze.bsp`
 
@@ -875,6 +889,7 @@ Cancellable: **no**. Native mutable fields: none.
 ## Type catalog
 
 - **type `BossMoveMode`** = `"idle" | "move" | "hold" | "dash"`
+- **type `BotChatMode`** = `"auto" | "manual" | "off" | "invalid"`
 - **type `BspActivationMethod`** = `"use" | "shoot" | "touch" | "trigger"`
 - **type `BspBreakableKind`** = `"obstacle" | "denial_bridge" | "boss"`
 - **type `HideMode`** = `"off" | "teammates" | "distance"`
@@ -964,6 +979,13 @@ Cancellable: **no**. Native mutable fields: none.
 | property | `wallNormal: Vec3` |
 | property | `stuckTime: number` |
 
+### `BotKickOptions`
+
+| Kind | Member |
+|---|---|
+| property | `silent?: boolean` |
+| property | `reduceQuota?: boolean` |
+
 ### `BotState`
 
 | Kind | Member |
@@ -979,6 +1001,12 @@ Cancellable: **no**. Native mutable fields: none.
 | property | `personality: number` |
 | property | `enemy: number` |
 | property | `weapon: number` |
+| property | `clip: number` |
+| property | `pathLength: number` |
+| property | `stuck: boolean` |
+| property | `camping: boolean` |
+| property | `moving: boolean` |
+| property | `enemyReachable: boolean` |
 | property | `stuckTime: number` |
 
 ### `BspActivatorLink`

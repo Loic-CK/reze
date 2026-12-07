@@ -248,19 +248,30 @@ export function runAsyncRuntimeTests(runner) {
         assert(typeof reze.bots.version() === "string", "version() must return a string");
         for (const name of [
           "list", "count", "isBot", "add", "kick", "quota", "setQuota",
-          "setGoal", "setDifficulty", "setPersonality", "getState",
+          "setGoal", "setGoalNode", "setMovement", "setLookAt", "getPathNode",
+          "setDifficulty", "setPersonality", "getState", "hasGraph", "nodeCount",
+          "findNearestNode", "getNodeOrigin", "getNodeFlags", "isNodeReachable",
+          "getNodeDistance", "setChatMode", "getChatMode", "sendChat",
         ]) {
           assert(typeof reze.bots[name] === "function", `reze.bots.${name} missing`);
         }
+        assert(typeof reze.bots.hasGraph() === "boolean", "hasGraph() must return a boolean");
+        assert(typeof reze.bots.nodeCount() === "number", "nodeCount() must return a number");
         const ids = reze.bots.list();
         const count = reze.bots.count();
         assert(Array.isArray(ids), "list() must return an array");
         assert(count >= 0 && count <= ids.length, `count=${count} list.length=${ids.length}`);
         for (const id of ids) {
           assert(reze.bots.isBot(id) === true, `list() returned non-bot id=${id}`);
-          assert(reze.bots.getState(id) !== null, `getState(${id}) returned null`);
+          const st = reze.bots.getState(id);
+          assert(st !== null, `getState(${id}) returned null`);
+          assert(typeof st.stuck === "boolean", `getState(${id}).stuck must be boolean`);
+          assert(typeof st.moving === "boolean", `getState(${id}).moving must be boolean`);
+          assert(typeof st.pathLength === "number", `getState(${id}).pathLength must be number`);
+          assert(typeof st.clip === "number", `getState(${id}).clip must be number`);
+          assert(typeof reze.bots.getChatMode(id) === "string", `getChatMode(${id}) must return string`);
         }
-        return `backend=yapb count=${count} quota=${reze.bots.quota()}`;
+        return `backend=yapb count=${count} quota=${reze.bots.quota()} graph=${reze.bots.hasGraph()}`;
       })
     );
   }

@@ -32,6 +32,12 @@ def patch_yapb_cfg(cfg_path: str, preserve_quota: bool = False) -> None:
         "yb_walking_allowed": "0",
         "yb_has_team_semiclip": "1",
         "yb_think_fps": "60.0",
+        "yb_botbuy": "0",
+        "yb_economics_rounds": "0",
+        "yb_radio_mode": "0",
+        "yb_check_darkness": "0",
+        "yb_path_astar_post_smooth": "1",
+        "yb_breakable_health_limit": "2000.0",
     }
     for name, value in replacements.items():
         updated, count = re.subn(

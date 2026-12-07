@@ -403,8 +403,8 @@
                 "rest": false
               },
               {
-                "name": "reason",
-                "type": "string",
+                "name": "reasonOrOptions",
+                "type": "string | BotKickOptions",
                 "optional": true,
                 "rest": false
               }
@@ -457,6 +457,94 @@
               }
             ],
             "returns": "boolean | void",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "setGoalNode",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "playerId",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "node",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "setMovement",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "playerId",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "enabled",
+                "type": "boolean",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "setLookAt",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "playerId",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "origin",
+                "type": "Vec3 | null",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "getPathNode",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "playerId",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "offset",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "number",
             "typeParameters": null
           },
           {
@@ -517,6 +605,194 @@
               }
             ],
             "returns": "BotState | null",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "hasGraph",
+            "description": "",
+            "optional": false,
+            "parameters": [],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "nodeCount",
+            "description": "",
+            "optional": false,
+            "parameters": [],
+            "returns": "number",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "findNearestNode",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "origin",
+                "type": "Vec3",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "maxDistance",
+                "type": "number",
+                "optional": true,
+                "rest": false
+              }
+            ],
+            "returns": "number",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "getNodeOrigin",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "node",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "Vec3 | null",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "getNodeFlags",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "node",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "number",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "isNodeReachable",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "srcNode",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "destNode",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "getNodeDistance",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "srcNode",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "destNode",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "number",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "setChatMode",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "playerId",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "mode",
+                "type": "Exclude<BotChatMode, \"invalid\">",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "getChatMode",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "playerId",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "BotChatMode",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "sendChat",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "playerId",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "message",
+                "type": "string",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "teamOnly",
+                "type": "boolean",
+                "optional": true,
+                "rest": false
+              },
+              {
+                "name": "force",
+                "type": "boolean",
+                "optional": true,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
             "typeParameters": null
           }
         ]
@@ -4766,6 +5042,29 @@
         ]
       },
       {
+        "name": "BotKickOptions",
+        "description": "",
+        "extends": [],
+        "members": [
+          {
+            "kind": "property",
+            "name": "silent",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "reduceQuota",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "boolean"
+          }
+        ]
+      },
+      {
         "name": "BotState",
         "description": "",
         "extends": [],
@@ -4857,6 +5156,54 @@
             "readonly": false,
             "optional": false,
             "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "clip",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "pathLength",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "stuck",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "camping",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "moving",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "enemyReachable",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "boolean"
           },
           {
             "kind": "property",
@@ -10148,6 +10495,11 @@
         "name": "BossMoveMode",
         "description": "",
         "type": "\"idle\" | \"move\" | \"hold\" | \"dash\""
+      },
+      {
+        "name": "BotChatMode",
+        "description": "",
+        "type": "\"auto\" | \"manual\" | \"off\" | \"invalid\""
       },
       {
         "name": "BspActivationMethod",
