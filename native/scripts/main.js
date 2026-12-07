@@ -719,7 +719,7 @@ if (runtimeMode.standalone) {
       initialize: radarPings.initRadarPings,
     },
     { id: "mapvote", dependencies: ["core"], initialize: mapvote.initMapVote },
-    { id: "bots", dependencies: ["core", "director", "weapons"], initialize: bots.initBots },
+    { id: "bots", dependencies: ["core", "director", "weapons", "bosses"], initialize: bots.initBots },
     { id: "ez-compat", dependencies: ["core"], initialize: ezCompat.initEzCompat },
   ];
 

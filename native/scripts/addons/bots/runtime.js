@@ -4,8 +4,10 @@ import { INTERACTIVE_BUTTON_CLASSNAMES } from "../../core/constants.js";
 import * as core from "../../core/engine.js";
 import { clamp } from "../../core/utils.js";
 import * as director from "../../modules/director.js";
+import * as bosses from "../bosses.js";
 import * as weapons from "../weapons.js";
 import { MAX_BOTS, TASK_FOLLOW_USER, TASK_NAMES, readConfig, syncBehavior } from "./config.js";
+import { createHazards } from "./hazards.js";
 import { createProgression } from "./progression.js";
 import { createTactics } from "./tactics.js";
 
@@ -22,6 +24,7 @@ let followTicks = new Map();
 let warnedMissingGraph = false;
 let progression = null;
 let tactics = null;
+let hazards = null;
 
 function isMovementHeld() {
   return Boolean(core.isCountdownHold?.());
@@ -67,6 +70,7 @@ function clearBotState(id) {
   baselineOrigins.delete(id);
   followTicks.delete(id);
   retiringBots.delete(id);
+  hazards?.onBotCleared(id);
   tactics?.onBotCleared(id);
 }
 
@@ -91,6 +95,7 @@ function runSyncBehavior() {
   if (!checkAvailable()) return false;
   return syncBehavior(readConfig(), {
     getDesiredPersonality: (id, def) => tactics?.getDesiredPersonality(id, def) ?? def,
+    breakableHealthLimitOverride: hazards?.getBreakableBossLimit?.() ?? 0,
     onMissingGraph: () => {
       if (warnedMissingGraph) return;
       warnedMissingGraph = true;
@@ -205,6 +210,7 @@ export function getStatus() {
     hasGraph,
     nodeCount,
     phase: tactics ? tactics.getPhase() : "RUSH",
+    recoveries: hazards ? hazards.getRecoveryCount() : 0,
   };
 }
 
@@ -215,7 +221,7 @@ function commandStatus() {
     `bots=${status.bots} quota=${status.quota}/${status.desiredQuota} ` +
     `target_total=${status.targetTotal} moved=${status.moved} ` +
     `travel_max=${status.travelMax} stuck=${status.stuck} following=${status.following} ` +
-    `graph=${status.hasGraph ? 1 : 0}(${status.nodeCount}) phase=${status.phase}`
+    `graph=${status.hasGraph ? 1 : 0}(${status.nodeCount}) phase=${status.phase} rec=${status.recoveries}`
   );
 }
 
@@ -273,6 +279,7 @@ export function initBots() {
 
   progression = createProgression({ reze, cfg, core, director, isMovementHeld, getConfig: readConfig });
   tactics = createTactics({ reze, core, director, weapons, progression, isMovementHeld, getConfig: readConfig });
+  hazards = createHazards({ reze, core, director, bosses, progression, tactics, isMovementHeld, getConfig: readConfig });
   checkAvailable();
 
   reze.registerCommand("reze_bot_status", commandStatus);
@@ -283,6 +290,7 @@ export function initBots() {
   reze.on?.("map_start", () => {
     warnedMissingGraph = false;
     progression.resetRound();
+    hazards.onRoundStartPre();
     tactics.onRoundStartPre();
   });
   reze.on?.("player_disconnect", (ev) => {
@@ -305,6 +313,7 @@ export function initBots() {
     baselineOrigins.clear();
     followTicks.clear();
     progression.resetRound();
+    hazards.onRoundStartPre();
     tactics.onRoundStartPre();
   });
   core.on("round_start", () => {
@@ -357,13 +366,17 @@ export function initBots() {
     if (id > 0) clearBotState(id);
   });
   core.on("tick_10hz", () => {
-    if (checkAvailable()) progression.pressActiveButton(roundKey);
+    if (!checkAvailable()) return;
+    hazards.tick10Hz();
+    progression.pressActiveButton(roundKey);
   });
   core.on("tick_1hz", () => {
-    runSyncBehavior();
+    if (checkAvailable()) hazards.tick1Hz(roundKey);
     retireFollowingBots();
-    reconcileQuota();
     runTacticalTicks();
+    runSyncBehavior();
+    reconcileQuota();
+    if (checkAvailable()) hazards.tickStuckRecovery(roundKey);
     updateMovementMetrics();
   });
   reze.on?.("prepare_reload", () => {

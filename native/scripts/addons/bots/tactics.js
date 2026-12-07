@@ -29,6 +29,7 @@ export function createTactics({
 }) {
   const botRoles = new Map();
   const botModes = new Map();
+  const overrideModes = new Map();
   const assignedTargets = new Map();
   const lookOverrides = new Set();
   let activeMarker = null;
@@ -76,6 +77,7 @@ export function createTactics({
     for (const id of [...lookOverrides]) clearLookOverride(id);
     botRoles.clear();
     botModes.clear();
+    overrideModes.clear();
     assignedTargets.clear();
     activeMarker = null;
     squadPhase = "RUSH";
@@ -85,6 +87,7 @@ export function createTactics({
   function onBotCleared(id) {
     botRoles.delete(id);
     botModes.delete(id);
+    overrideModes.delete(id);
     assignedTargets.delete(id);
     clearLookOverride(id);
   }
@@ -198,6 +201,7 @@ export function createTactics({
     }
 
     for (const { id, player } of humanBots) {
+      if (overrideModes.has(id)) continue;
       if (!tactics.enabled) {
         clearLookOverride(id);
         botModes.set(id, "RUSH");
@@ -332,7 +336,10 @@ export function createTactics({
 
   function getDesiredPersonality(id, defaultPersonality) {
     if (core.isZombie?.(id)) return PERSONALITY_RUSHER;
-    if (getConfig().tactics.enabled && botModes.get(id) === "DEFEND") return PERSONALITY_CAREFUL;
+    const mode = overrideModes.get(id) || botModes.get(id);
+    if (getConfig().tactics.enabled && (mode === "DEFEND" || mode === "BOARD")) {
+      return PERSONALITY_CAREFUL;
+    }
     return defaultPersonality;
   }
 
@@ -386,10 +393,12 @@ export function createTactics({
     tickZombies,
     forceReassignBot,
     getDesiredPersonality,
+    setBotOverrideMode: (id, mode) => { overrideModes.set(id, mode); },
+    clearBotOverrideModes: () => { overrideModes.clear(); },
     getPhase: () => squadPhase,
     getBotDiagnostic: (id) => ({
       role: botRoles.get(id) || (core.isZombie?.(id) ? "zombie" : "vanguard"),
-      mode: botModes.get(id) || "RUSH",
+      mode: overrideModes.get(id) || botModes.get(id) || "RUSH",
     }),
   };
 }

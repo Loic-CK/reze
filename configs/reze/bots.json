@@ -29,5 +29,15 @@
     "obey_leader_markers": true,
     "callout_cooldown_sec": 12.0,
     "use_role_loadouts": true
+  },
+  "hazards": {
+    "stuck_recovery": true,
+    "stuck_reroute_sec": 2.5,
+    "stuck_unstuck_sec": 5.0,
+    "vehicle_boarding": true,
+    "boss_combat": true,
+    "boss_burst_damage": 22,
+    "laser_dodge": true,
+    "laser_dodge_chance": 0.85
   }
 }

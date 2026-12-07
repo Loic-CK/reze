@@ -45,6 +45,7 @@ export function readConfig() {
   const target = Number(cfg.get("bots.target_total", domain.target_total ?? 15));
   const behavior = domain.behavior && typeof domain.behavior === "object" ? domain.behavior : {};
   const tactics = domain.tactics && typeof domain.tactics === "object" ? domain.tactics : {};
+  const hazards = domain.hazards && typeof domain.hazards === "object" ? domain.hazards : {};
 
   const boolOpt = (section, key, obj, fallback) =>
     Boolean(cfg.get(`bots.${section}.${key}`, obj[key] ?? fallback));
@@ -86,11 +87,28 @@ export function readConfig() {
       calloutCooldownSec: numOpt("tactics", "callout_cooldown_sec", tactics, 12.0, 0.0, 120.0),
       useRoleLoadouts: boolOpt("tactics", "use_role_loadouts", tactics, true),
     },
+    hazards: {
+      stuckRecovery: boolOpt("hazards", "stuck_recovery", hazards, true),
+      stuckRerouteSec: numOpt("hazards", "stuck_reroute_sec", hazards, 2.5, 0.5, 30.0),
+      stuckUnstuckSec: numOpt("hazards", "stuck_unstuck_sec", hazards, 5.0, 1.0, 60.0),
+      vehicleBoarding: boolOpt("hazards", "vehicle_boarding", hazards, true),
+      bossCombat: boolOpt("hazards", "boss_combat", hazards, true),
+      bossBurstDamage: numOpt("hazards", "boss_burst_damage", hazards, 22, 0, 500),
+      laserDodge: boolOpt("hazards", "laser_dodge", hazards, true),
+      laserDodgeChance: numOpt("hazards", "laser_dodge_chance", hazards, 0.85, 0.0, 1.0),
+    },
   };
 }
 
-export function syncBehavior(cfgSnapshot, { getDesiredPersonality, onMissingGraph } = {}) {
+export function syncBehavior(
+  cfgSnapshot,
+  { getDesiredPersonality, onMissingGraph, breakableHealthLimitOverride = 0 } = {}
+) {
   const behavior = cfgSnapshot.behavior;
+  const effectiveBreakableLimit = Math.max(
+    behavior.breakableHealthLimit,
+    Number(breakableHealthLimitOverride) || 0
+  );
   const floatValue = reze.server.getCvarFloat?.bind(reze.server);
   const stringValue = reze.server.getCvarString?.bind(reze.server);
   const setFloat = reze.server.setCvarFloat?.bind(reze.server);
@@ -116,7 +134,7 @@ export function syncBehavior(cfgSnapshot, { getDesiredPersonality, onMissingGrap
     ["yb_radio_mode", behavior.radioMode],
     ["yb_check_darkness", behavior.checkDarkness ? 1 : 0],
     ["yb_path_astar_post_smooth", behavior.pathSmooth ? 1 : 0],
-    ["yb_breakable_health_limit", behavior.breakableHealthLimit],
+    ["yb_breakable_health_limit", effectiveBreakableLimit],
   ];
   for (const [name, expected] of floats) {
     if (floatValue(name) !== expected) setFloat(name, expected);

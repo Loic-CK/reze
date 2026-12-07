@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   manual team callouts, `addons/leader.js` marker obedience (`leader_marker` /
   `leader_marker_cleared`), periodic goal re-assertion, and a Zombie Horde
   director with catch-up teleport routing.
+- Added Phase 3 bot hazards and combat support (`native/scripts/addons/bots/hazards.js`
+  and `bots.hazards` config/schema): two-tier stuck recovery (reroute + jump
+  nudge, then `unstuckPlayer`), escape-vehicle boarding and safe-deck staying,
+  boss targeting/standoff/scripted burst contribution plus dynamic
+  `yb_breakable_health_limit` elevation for map breakable bosses, and
+  laser-gauntlet jump/duck dodging.
 
 - Updated `.githooks/pre-commit` to automatically regenerate and stage
   `docs/reze-api.json` and `docs/REZE_API.md` via

@@ -117,6 +117,41 @@
         }
       },
       "additionalProperties": true
+    },
+    "hazards": {
+      "type": "object",
+      "properties": {
+        "stuck_recovery": {
+          "type": "boolean"
+        },
+        "stuck_reroute_sec": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "stuck_unstuck_sec": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "vehicle_boarding": {
+          "type": "boolean"
+        },
+        "boss_combat": {
+          "type": "boolean"
+        },
+        "boss_burst_damage": {
+          "type": "number",
+          "minimum": 0
+        },
+        "laser_dodge": {
+          "type": "boolean"
+        },
+        "laser_dodge_chance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "additionalProperties": true
     }
   },
   "additionalProperties": true

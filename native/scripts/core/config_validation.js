@@ -382,6 +382,16 @@ const schema = object({
       callout_cooldown_sec: nonNegativeNumber(),
       use_role_loadouts: boolean(),
     }),
+    hazards: object({
+      stuck_recovery: boolean(),
+      stuck_reroute_sec: positiveNumber(),
+      stuck_unstuck_sec: positiveNumber(),
+      vehicle_boarding: boolean(),
+      boss_combat: boolean(),
+      boss_burst_damage: nonNegativeNumber(),
+      laser_dodge: boolean(),
+      laser_dodge_chance: probability(),
+    }),
   }),
   rpg: object({
     enabled: boolean(),

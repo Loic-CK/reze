@@ -25,6 +25,12 @@ async function fixture({
   customBotIds = null,
   stateOverrides = {},
   tacticsOverrides = {},
+  hazardsOverrides = {},
+  bossState = { active: false, ent: 0, name: "", hp: 0, maxHp: 0 },
+  scriptedBosses = {},
+  extraEntities = {},
+  activeLasers = [],
+  hullVacant = true,
 } = {}) {
   const handlers = new Map();
   const commands = new Map();
@@ -35,6 +41,9 @@ async function fixture({
   const uses = [];
   const lookAts = [];
   const chats = [];
+  const unstucks = [];
+  const bossDamages = [];
+  const sparks = [];
   const difficultySets = [];
   const personalitySets = [];
   const chatModeSets = [];
@@ -44,6 +53,8 @@ async function fixture({
   let loadoutProvider = null;
   let currentGameTime = 100;
   let curDefend = { ...defendState };
+  let curBoss = { ...bossState };
+  let curLasers = activeLasers;
   let curGameState = "active";
   const taskCounts = taskById;
   const cvars = new Map([
@@ -166,14 +177,14 @@ async function fixture({
       }),
     },
     entities: {
+      byId: (id) => extraEntities[id] || null,
+      isHullVacant: () => hullVacant,
       findByClass: (classname) => {
         findByClassCalls += 1;
-        return classname === buttonClassname ? [{
-          id: 40,
-          valid: true,
-          classname,
-          targetname: "gate_two",
-        }] : [];
+        if (classname === buttonClassname) {
+          return [{ id: 40, valid: true, classname, targetname: "gate_two" }];
+        }
+        return Object.values(extraEntities).filter((e) => e?.classname === classname);
       },
       traceLine: () => ({
         endPos: { x: 0, y: 0, z: 0 },
@@ -187,6 +198,12 @@ async function fixture({
         uses.push({ entityId, activatorId });
         return true;
       },
+    },
+    lasers: {
+      list: () => curLasers,
+    },
+    fx: {
+      sparks: (pos) => sparks.push({ ...pos }),
     },
     server: {
       realTime: 100,
@@ -217,9 +234,18 @@ async function fixture({
         const k = path.slice("bots.tactics.".length);
         if (k in tacticsOverrides) return tacticsOverrides[k];
       }
+      if (path.startsWith("bots.hazards.")) {
+        const k = path.slice("bots.hazards.".length);
+        if (k in hazardsOverrides) return hazardsOverrides[k];
+      }
       return fallback;
     },
-    getDomain: () => ({ backend: "yapb", target_total: targetTotal, tactics: tacticsOverrides }),
+    getDomain: () => ({
+      backend: "yapb",
+      target_total: targetTotal,
+      tactics: tacticsOverrides,
+      hazards: hazardsOverrides,
+    }),
   };
   const core = {
     State: { WAITING: "waiting", ACTIVE: "active" },
@@ -238,15 +264,28 @@ async function fixture({
     getStage: () => stage,
     getStageFlow: () => stageFlow,
     getDefendState: () => curDefend,
+    getBossState: () => curBoss,
+    unstuckPlayer: (id) => {
+      unstucks.push(id);
+      return true;
+    },
   };
   const weapons = {
     setBotLoadoutProvider: (fn) => { loadoutProvider = fn; },
+  };
+  const bosses = {
+    getBoss: (entId) => scriptedBosses[entId] || null,
+    damageBoss: (entId, attackerId, dmg) => {
+      bossDamages.push({ entId, attackerId, dmg });
+      return 100;
+    },
   };
   const mocks = new Map([
     [new URL("../core/config.js", entryUrl).href, cfg],
     [new URL("../core/engine.js", entryUrl).href, core],
     [new URL("../modules/director.js", entryUrl).href, director],
     [new URL("../addons/weapons.js", entryUrl).href, weapons],
+    [new URL("../addons/bosses.js", entryUrl).href, bosses],
   ]);
   const context = vm.createContext({ console });
   const modules = new Map();
@@ -291,6 +330,9 @@ async function fixture({
     uses,
     lookAts,
     chats,
+    unstucks,
+    bossDamages,
+    sparks,
     difficultySets,
     personalitySets,
     chatModeSets,
@@ -303,6 +345,8 @@ async function fixture({
     get findByClassCalls() { return findByClassCalls; },
     setCountdownHold(value) { hold = Boolean(value); },
     setDefendState(next) { curDefend = { ...next }; },
+    setBossState(next) { curBoss = { ...next }; },
+    setLasers(next) { curLasers = next; },
     setGameState(next) { curGameState = next; },
     setGameTime(t) { currentGameTime = t; },
     get quota() { return quota; },
@@ -805,6 +849,136 @@ async function directorEventFixture() {
   f.stateOverrides[1].goal = 99;
   f.emit("tick_1hz");
   assert.equal(f.goals.length, initialCount + 1, "drifted goal is re-asserted after cooldown");
+}
+
+{
+  // Stuck recovery: Tier 1 reroute+jump, Tier 2 unstuckPlayer, skip defending bots
+  const f = await fixture({
+    customBotIds: [1, 2],
+    customPlayers: [
+      { id: 1, connected: true, alive: true, bot: true, hltv: false, team: 2, origin: { x: 0, y: 0, z: 0 }, flags: 1 << 9, velocity: { x: 0, y: 0, z: 0 } },
+      { id: 2, connected: true, alive: true, bot: true, hltv: false, team: 2, origin: { x: 20, y: 0, z: 0 }, flags: 1 << 9, velocity: { x: 0, y: 0, z: 0 } },
+    ],
+    stateOverrides: {
+      1: { origin: { x: 0, y: 0, z: 0 }, stuckTime: 3.0, moving: true },
+      2: { origin: { x: 20, y: 0, z: 0 }, stuckTime: 6.0, moving: true },
+    },
+  });
+  f.emit("tick_1hz");
+  assert.ok(f.players[0].velocity.z >= 220, "Tier 1 stuck recovery nudges grounded bot upward");
+  assert.deepEqual(f.unstucks, [2], "Tier 2 stuck recovery calls unstuckPlayer");
+  assert.ok(f.source.namespace.getStatus().recoveries >= 2, "recoveries metric increments");
+
+  // Defending bot is skipped by stuck recovery
+  f.setDefendState({ active: true, label: "HOLD", remaining: 15, total: 15 });
+  f.emit("defend_start");
+  f.setGameTime(120);
+  f.stateOverrides[2].stuckTime = 6.0;
+  f.emit("tick_1hz");
+  assert.deepEqual(f.unstucks, [2], "defending bot is not falsely unstuck");
+}
+
+{
+  // Escape vehicle boarding & safe-deck staying
+  const f = await fixture({
+    stageFlow: { total: 0, stages: [] },
+    customBotIds: [1, 2],
+    customPlayers: [
+      { id: 1, connected: true, alive: true, bot: true, hltv: false, team: 2, origin: { x: 900, y: 0, z: 36 } },
+      { id: 2, connected: true, alive: true, bot: true, hltv: false, team: 2, origin: { x: 1005, y: 5, z: 36 } },
+    ],
+    stateOverrides: {
+      1: { origin: { x: 900, y: 0, z: 36 }, personality: 1 },
+      2: { origin: { x: 1005, y: 5, z: 36 }, personality: 1 },
+    },
+    causalVehicles: [
+      {
+        bspIndex: 70,
+        classname: "func_tracktrain",
+        targetname: "heli",
+        isEscapeVehicle: true,
+        boardingOrigin: { x: 1000, y: 0, z: 0 },
+        safeDeckMins: { x: -64, y: -64, z: 8 },
+        safeDeckMaxs: { x: 64, y: 64, z: 80 },
+        activators: [],
+      },
+    ],
+  });
+  f.emit("tick_1hz");
+  assert.ok(
+    f.goals.some((g) => g.id === 1 && g.origin.x === 1000 && g.origin.y === 0),
+    "nearby human bot boards active escape vehicle"
+  );
+  assert.ok(
+    f.personalitySets.some((p) => p.id === 2 && p.personality === 2),
+    "bot on safe deck switches to careful BOARD mode"
+  );
+}
+
+{
+  // Boss combat: scripted burst damage + dynamic breakable health limit elevation
+  const f = await fixture({
+    customBotIds: [1],
+    customPlayers: [
+      { id: 1, connected: true, alive: true, bot: true, hltv: false, team: 2, origin: { x: 100, y: 0, z: 36 }, viewOfs: { x: 0, y: 0, z: 28 } },
+    ],
+    stateOverrides: { 1: { origin: { x: 100, y: 0, z: 36 }, weapon: 22, clip: 30 } },
+    extraEntities: {
+      88: { id: 88, valid: true, classname: "info_target", targetname: "boss_garg", origin: { x: 500, y: 0, z: 36 } },
+      89: { id: 89, valid: true, classname: "func_breakable", targetname: "wall_boss", origin: { x: 500, y: 0, z: 36 } },
+    },
+    scriptedBosses: { 88: { entId: 88 } },
+    bossState: { active: true, ent: 88, name: "boss_garg", hp: 4000, maxHp: 4000 },
+  });
+  f.emit("tick_1hz");
+  f.emit("tick_10hz");
+  assert.ok(
+    f.lookAts.some((l) => l.id === 1 && l.origin && l.origin.x === 500),
+    "bot aims at active scripted boss"
+  );
+  assert.deepEqual(
+    f.bossDamages,
+    [{ entId: 88, attackerId: 1, dmg: 22 }],
+    "engaging bot fires scripted boss burst"
+  );
+
+  // Switch to map func_breakable boss -> yb_breakable_health_limit elevated, then restored
+  f.setBossState({ active: true, ent: 89, name: "wall_boss", hp: 5000, maxHp: 5000 });
+  f.emit("tick_1hz");
+  assert.equal(f.cvars.get("yb_breakable_health_limit"), 6000, "breakable boss elevates yb_breakable_health_limit");
+  f.setBossState({ active: false, ent: 0, name: "", hp: 0, maxHp: 0 });
+  f.emit("tick_1hz");
+  assert.equal(f.cvars.get("yb_breakable_health_limit"), 2000, "yb_breakable_health_limit restores after boss");
+}
+
+{
+  // Laser gauntlet dodging: low beam jump + high beam duck and restore
+  const f = await fixture({
+    customBotIds: [1, 2],
+    customPlayers: [
+      { id: 1, connected: true, alive: true, bot: true, hltv: false, team: 2, origin: { x: 150, y: 0, z: 36 }, flags: 1 << 9, velocity: { x: 0, y: 0, z: 0 } },
+      { id: 2, connected: true, alive: true, bot: true, hltv: false, team: 2, origin: { x: 150, y: 0, z: 36 }, flags: 1 << 9, velocity: { x: 0, y: 0, z: 0 } },
+    ],
+    hazardsOverrides: { laser_dodge_chance: 1.0 },
+    activeLasers: [
+      { id: 101, tag: "low", active: true, curA: { x: 100, y: -100, z: 20 }, curB: { x: 100, y: 100, z: 20 }, velocity: { x: 340, y: 0, z: 0 } },
+    ],
+  });
+  f.emit("tick_10hz");
+  assert.ok(f.players[0].velocity.z >= 270, "low laser triggers jump reaction");
+
+  f.setLasers([
+    { id: 102, tag: "high", active: true, curA: { x: 100, y: -100, z: 52 }, curB: { x: 100, y: 100, z: 52 }, velocity: { x: 340, y: 0, z: 0 } },
+  ]);
+  f.emit("tick_10hz");
+  assert.ok((f.players[1].flags & (1 << 14)) !== 0, "high laser triggers ducking");
+  assert.equal(f.players[1].origin.z, 18, "duck lowers player origin by 18u");
+
+  f.setLasers([]);
+  f.setGameTime(101);
+  f.emit("tick_10hz");
+  assert.equal(f.players[1].flags & (1 << 14), 0, "duck flag clears after laser dodge window");
+  assert.equal(f.players[1].origin.z, 36, "origin.z restores after duck expiry");
 }
 
 console.log("PASS: YaPB director quota, combat, goals, buttons, and facade contract");
