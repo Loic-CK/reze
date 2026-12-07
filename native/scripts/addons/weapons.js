@@ -13,6 +13,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import { CSW_FLASHBANG, CSW_HEGRENADE, CSW_P228 } from "../core/constants.js";
 import * as combat from "../modules/combat.js";
 import * as shop from "../modules/shop.js";
 
@@ -20,9 +21,6 @@ const GRENADE_SLOT = 4;
 const PRIMARY_SLOT = 1;
 const SECONDARY_SLOT = 2;
 
-const CSW_HEGRENADE = 4;
-const CSW_FLASHBANG = 25;
-const CSW_P228 = 1;
 const MATERIA_PISTOL = "weapon_p228";
 
 const FALLBACK_WEAPON_IDS = Object.freeze({

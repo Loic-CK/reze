@@ -13,7 +13,7 @@ import {
   MAX_SLOTS,
   MAX_WEAPONS,
 } from "../../core/constants.js";
-import { clamp } from "../../core/utils.js";
+import { clamp, isValidPlayerId } from "../../core/utils.js";
 
 export {
   DMG_BLAST,
@@ -28,6 +28,7 @@ export {
   WEAPON_NONE,
   WEAPON_SMOKEGRENADE,
   clamp,
+  isValidPlayerId,
 };
 export const HITGROUP_GENERIC = 0;
 export const HITGROUP_HEAD = 1;
@@ -45,10 +46,6 @@ export const SLOT_WEAPON_MAP = {
   [1]: { classname: "weapon_flashbang", weaponId: WEAPON_FLASHBANG },
   [2]: { classname: "weapon_smokegrenade", weaponId: WEAPON_SMOKEGRENADE },
 };
-
-export function isValidPlayerId(id) {
-  return Number.isInteger(id) && id >= 1 && id <= reze.server.maxPlayers && id < MAX_SLOTS;
-}
 
 export function normalizeSlot(slot) {
   if (typeof slot === "number" && slot >= 0 && slot <= 2) return slot;

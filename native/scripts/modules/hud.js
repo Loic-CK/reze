@@ -16,6 +16,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import { MAX_SLOTS } from "../core/constants.js";
 import * as classes from "./classes.js";
 import * as director from "./director.js";
 import * as econ from "./economy.js";
@@ -50,7 +51,7 @@ import { createHudEventHandlers } from "./hud/events.js";
 
 export { BannerPriority, HudPreset };
 
-const MAX_SLOTS = 32;
+const MAX_PLAYER_SLOTS = MAX_SLOTS - 1;
 const HUD_THROTTLE_INFECT = 1.5;
 
 const CH_STATUS = 1;
@@ -71,15 +72,15 @@ let colorHuman = [90, 200, 255];
 let colorZombie = [255, 90, 70];
 let currencyName = "Ammo Points";
 
-const slotPrefs = createSlotPrefsTable(MAX_SLOTS);
+const slotPrefs = createSlotPrefsTable(MAX_PLAYER_SLOTS);
 let tick10HzCounter = 0;
 
 let hudRecipients = [];
 let hudRecipientsDirty = true;
 let hudRecipientsSim = false;
 
-const lastSpeedSent = new Int16Array(MAX_SLOTS + 1).fill(-1);
-const speedFreshTicks = new Uint8Array(MAX_SLOTS + 1);
+const lastSpeedSent = new Int16Array(MAX_PLAYER_SLOTS + 1).fill(-1);
+const speedFreshTicks = new Uint8Array(MAX_PLAYER_SLOTS + 1);
 let speedometerEnabledCount = 0;
 
 const hudRuntime = {
@@ -89,7 +90,7 @@ const hudRuntime = {
   classes,
   director,
   econ,
-  maxSlots: MAX_SLOTS,
+  maxSlots: MAX_PLAYER_SLOTS,
   infectThrottle: HUD_THROTTLE_INFECT,
   statusChannel: CH_STATUS,
   objectiveChannel: CH_OBJECTIVE,
@@ -98,21 +99,21 @@ const hudRuntime = {
   slotPrefs,
   lastSpeedSent,
   speedFreshTicks,
-  eventBannerLane: Array.from({ length: MAX_SLOTS + 1 }, () => ({ priority: 0, clearAt: 0 })),
-  survivalBannerLane: Array.from({ length: MAX_SLOTS + 1 }, () => ({ priority: 0, clearAt: 0 })),
-  toastTimers: new Int32Array(MAX_SLOTS + 1),
-  personalBarUntil: new Float64Array(MAX_SLOTS + 1),
-  lastDefendBarSent: new Array(MAX_SLOTS + 1).fill(false),
-  lastMoneySent: new Int32Array(MAX_SLOTS + 1).fill(-1),
-  sentStatusIcons: Array.from({ length: MAX_SLOTS + 1 }, () => new Map()),
-  hadTopObjective: new Array(MAX_SLOTS + 1).fill(false),
-  hadEntWatch: new Array(MAX_SLOTS + 1).fill(false),
+  eventBannerLane: Array.from({ length: MAX_PLAYER_SLOTS + 1 }, () => ({ priority: 0, clearAt: 0 })),
+  survivalBannerLane: Array.from({ length: MAX_PLAYER_SLOTS + 1 }, () => ({ priority: 0, clearAt: 0 })),
+  toastTimers: new Int32Array(MAX_PLAYER_SLOTS + 1),
+  personalBarUntil: new Float64Array(MAX_PLAYER_SLOTS + 1),
+  lastDefendBarSent: new Array(MAX_PLAYER_SLOTS + 1).fill(false),
+  lastMoneySent: new Int32Array(MAX_PLAYER_SLOTS + 1).fill(-1),
+  sentStatusIcons: Array.from({ length: MAX_PLAYER_SLOTS + 1 }, () => new Map()),
+  hadTopObjective: new Array(MAX_PLAYER_SLOTS + 1).fill(false),
+  hadEntWatch: new Array(MAX_PLAYER_SLOTS + 1).fill(false),
   bossSummaryProviders: [],
   escalationSummaryProviders: [],
   statusEffectProviders: [],
   statusSegmentProviders: [],
   zoneEditorChecks: [],
-  playerClassOverrides: new Array(MAX_SLOTS + 1).fill(null),
+  playerClassOverrides: new Array(MAX_PLAYER_SLOTS + 1).fill(null),
   countdownState: { active: false, secondsLeft: 0 },
   refreshNow: null,
   get speedometerEnabledCount() {
@@ -190,15 +191,15 @@ function loadHudConfig() {
 }
 
 function savePrefsToState() {
-  savePreferencesToState(reze, MAX_SLOTS, slotPrefs);
+  savePreferencesToState(reze, MAX_PLAYER_SLOTS, slotPrefs);
 }
 
 function restorePrefsFromState() {
-  speedometerEnabledCount = restorePreferencesFromState(reze, MAX_SLOTS, slotPrefs);
+  speedometerEnabledCount = restorePreferencesFromState(reze, MAX_PLAYER_SLOTS, slotPrefs);
 }
 
 function updateSpeedCountAndReset(id) {
-  speedometerEnabledCount = recomputeSpeedCount(MAX_SLOTS, slotPrefs);
+  speedometerEnabledCount = recomputeSpeedCount(MAX_PLAYER_SLOTS, slotPrefs);
   lastSpeedSent[id] = -1;
   speedFreshTicks[id] = 0;
 }
@@ -363,14 +364,14 @@ export function clearEntWatch(playerId) {
  * Return whether the global HUD and the slot's non-off preset are active.
  */
 export function isHudEnabled(id) {
-  return Boolean(hudEnabled && id >= 1 && id <= MAX_SLOTS && slotPrefs[id]?.preset !== HudPreset.OFF);
+  return Boolean(hudEnabled && id >= 1 && id <= MAX_PLAYER_SLOTS && slotPrefs[id]?.preset !== HudPreset.OFF);
 }
 
 /**
  * Return a slot's normalized HUD preset; invalid slots default to `standard`.
  */
 export function getHudPreset(id) {
-  if (id < 1 || id > MAX_SLOTS) return HudPreset.STANDARD;
+  if (id < 1 || id > MAX_PLAYER_SLOTS) return HudPreset.STANDARD;
   return slotPrefs[id]?.preset || HudPreset.STANDARD;
 }
 
@@ -378,7 +379,7 @@ export function getHudPreset(id) {
  * Return a copy of a slot's HUD preferences, or fresh defaults for an invalid slot.
  */
 export function getPlayerHudPrefs(id) {
-  if (id < 1 || id > MAX_SLOTS) return createDefaultPrefs();
+  if (id < 1 || id > MAX_PLAYER_SLOTS) return createDefaultPrefs();
   return { ...slotPrefs[id] };
 }
 
@@ -387,7 +388,7 @@ export function getPlayerHudPrefs(id) {
  * allowed, and optionally notify the player. Returns the applied preset.
  */
 export function setHudPreset(id, preset, notify = false) {
-  if (id < 1 || id > MAX_SLOTS) return HudPreset.STANDARD;
+  if (id < 1 || id > MAX_PLAYER_SLOTS) return HudPreset.STANDARD;
   const pref = slotPrefs[id];
   const next = normalizePreset(preset);
   if (next !== HudPreset.OFF) {
@@ -423,7 +424,7 @@ export function setHudPreset(id, preset, notify = false) {
  */
 export function toggleHud(id) {
   const p = reze.players.byId(id);
-  if (!p || !p.connected || id < 1 || id > MAX_SLOTS) return false;
+  if (!p || !p.connected || id < 1 || id > MAX_PLAYER_SLOTS) return false;
   const pref = slotPrefs[id];
   const target =
     pref.preset === HudPreset.OFF
@@ -439,7 +440,7 @@ export function toggleHud(id) {
  */
 export function toggleHudMode(id) {
   const p = reze.players.byId(id);
-  if (!p || !p.connected || id < 1 || id > MAX_SLOTS) return false;
+  if (!p || !p.connected || id < 1 || id > MAX_PLAYER_SLOTS) return false;
   const pref = slotPrefs[id];
   const target = pref.preset === HudPreset.MINIMAL ? HudPreset.STANDARD : HudPreset.MINIMAL;
   setHudPreset(id, target, true);
@@ -452,7 +453,7 @@ export function toggleHudMode(id) {
  */
 export function toggleSpeedometer(id) {
   const p = reze.players.byId(id);
-  if (!p || !p.connected || id < 1 || id > MAX_SLOTS) return false;
+  if (!p || !p.connected || id < 1 || id > MAX_PLAYER_SLOTS) return false;
   const pref = slotPrefs[id];
   pref.speed = !pref.speed;
   if (!pref.speed) {
@@ -468,7 +469,7 @@ export function toggleSpeedometer(id) {
  * Return a slot's EntWatch preference; invalid slots default to enabled.
  */
 export function isEntWatchEnabledFor(id) {
-  if (id < 1 || id > MAX_SLOTS) return true;
+  if (id < 1 || id > MAX_PLAYER_SLOTS) return true;
   return Boolean(slotPrefs[id]?.entwatch);
 }
 
@@ -477,7 +478,7 @@ export function isEntWatchEnabledFor(id) {
  * disabled. Returns the resulting state, or `false` for an invalid slot.
  */
 export function setEntWatchEnabledFor(id, enabled) {
-  if (id < 1 || id > MAX_SLOTS) return false;
+  if (id < 1 || id > MAX_PLAYER_SLOTS) return false;
   slotPrefs[id].entwatch = Boolean(enabled);
   if (!slotPrefs[id].entwatch) clearEntWatch(id);
   savePrefsToState();
@@ -489,7 +490,7 @@ export function setEntWatchEnabledFor(id, enabled) {
  * Returns the resulting state, or `false` for an invalid slot.
  */
 export function toggleBanners(id) {
-  if (id < 1 || id > MAX_SLOTS) return false;
+  if (id < 1 || id > MAX_PLAYER_SLOTS) return false;
   slotPrefs[id].banners = !slotPrefs[id].banners;
   savePrefsToState();
   return slotPrefs[id].banners;
@@ -500,7 +501,7 @@ export function toggleBanners(id) {
  * world UI immediately. Returns the resulting state.
  */
 export function toggleBoss3d(id) {
-  if (id < 1 || id > MAX_SLOTS) return false;
+  if (id < 1 || id > MAX_PLAYER_SLOTS) return false;
   const pref = slotPrefs[id];
   pref.boss3d = !pref.boss3d;
   syncWorldUiForSlot(reze, id, pref);
@@ -575,7 +576,7 @@ export function openHudMenu(id) {
  * clears the override. Returns `false` only for an invalid slot.
  */
 export function setPlayerClassOverride(id, className, rgb = null) {
-  if (id < 1 || id > MAX_SLOTS) return false;
+  if (id < 1 || id > MAX_PLAYER_SLOTS) return false;
   const name = String(className || "").trim();
   if (!name) {
     hudRuntime.playerClassOverrides[id] = null;
@@ -592,7 +593,7 @@ export function setPlayerClassOverride(id, className, rgb = null) {
  * Clear a slot's class-display override. Invalid slots are ignored.
  */
 export function clearPlayerClassOverride(id) {
-  if (id < 1 || id > MAX_SLOTS) return;
+  if (id < 1 || id > MAX_PLAYER_SLOTS) return;
   hudRuntime.playerClassOverrides[id] = null;
 }
 
@@ -634,7 +635,7 @@ export function initHud() {
 
   reze.on("player_disconnect", (ev) => {
     const id = ev.playerId;
-    if (id >= 1 && id <= MAX_SLOTS) {
+    if (id >= 1 && id <= MAX_PLAYER_SLOTS) {
       slotPrefs[id] = createDefaultPrefs();
       hudRuntime.playerClassOverrides[id] = null;
       resetPlayerWidgets(hudRuntime, id);
@@ -682,7 +683,7 @@ export function initHud() {
   reze.on("before_reload", () => {
     hudRuntime.cachedHudCycle = null;
     hudRuntime.countdownState = { active: false, secondsLeft: 0 };
-    for (let i = 1; i <= MAX_SLOTS; i++) {
+    for (let i = 1; i <= MAX_PLAYER_SLOTS; i++) {
       if (hudRuntime.toastTimers[i]) {
         reze.clearTimer(hudRuntime.toastTimers[i]);
         hudRuntime.toastTimers[i] = 0;

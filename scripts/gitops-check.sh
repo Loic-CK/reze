@@ -14,7 +14,8 @@ Validates ReZE repository hygiene and GitOps invariants:
   1. No tracked (or staged) binary/runtime/oversized files
   2. Valid JSON syntax in configs/**/*.json
   3. Shell syntax check (bash -n, plus shellcheck if installed)
-  4. JS syntax check: ES modules in native/scripts/**/*.js and plain scripts in scripts/web/*.js (node --check)
+  4. JS syntax check: ES modules in native/scripts/**/*.js, scripts/modder/*.{js,mjs},
+     and tests/*.{js,mjs}, plus plain scripts in scripts/web/*.js (node --check)
   4b. Cross-file JS ES-module import/export graph validation (scripts/check_js_modules.py):
      every relative import/export specifier in native/scripts/**/*.js must resolve to a
      real file and every named/default import must match an actual export of the target
@@ -163,7 +164,7 @@ fi
 # ------------------------------------------------------------------------------
 shopt -s nullglob
 SHELL_SCRIPTS=()
-for s in "$ROOT_DIR"/scripts/*.sh "$ROOT_DIR"/scripts/ci/*.sh "$ROOT_DIR"/scripts/install/*.sh "$ROOT_DIR"/scripts/docker/*.sh "$ROOT_DIR"/.githooks/* "$ROOT_DIR"/start.sh "$ROOT_DIR"/update.sh "$ROOT_DIR"/tests/*.sh; do
+for s in "$ROOT_DIR"/scripts/*.sh "$ROOT_DIR"/scripts/lib/*.sh "$ROOT_DIR"/scripts/ci/*.sh "$ROOT_DIR"/scripts/install/*.sh "$ROOT_DIR"/scripts/docker/*.sh "$ROOT_DIR"/.githooks/* "$ROOT_DIR"/start.sh "$ROOT_DIR"/update.sh "$ROOT_DIR"/tests/*.sh; do
     [[ -f "$s" ]] && SHELL_SCRIPTS+=("$s")
 done
 
@@ -192,14 +193,14 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 4. JS syntax check: ES modules (native/scripts/**/*.js + scripts/modder/*.mjs)
-#    plus the FastDL web UI scripts (scripts/web/*.js, checked with `node --check`)
+# 4. JS syntax check: ES modules (native/scripts/**/*.js, scripts/modder/*.{js,mjs},
+#    and tests/*.{js,mjs}) plus the FastDL web UI scripts (scripts/web/*.js)
 # ------------------------------------------------------------------------------
 JS_FILES=()
 WEB_JS_FILES=()
 if [[ "$STAGED_ONLY" -eq 1 ]]; then
     for f in "${FILES_TO_AUDIT[@]}"; do
-        if [[ "$f" =~ ^native/scripts/.*\.js$ ]] || [[ "$f" =~ ^scripts/modder/.*\.m?js$ ]]; then
+        if [[ "$f" =~ ^native/scripts/.*\.js$ ]] || [[ "$f" =~ ^scripts/modder/.*\.m?js$ ]] || { [[ "$f" =~ ^tests/.*\.m?js$ ]] && [[ ! "$f" =~ ^tests/(\.tmp|artifacts)/ ]]; }; then
             JS_FILES+=("$f")
         elif [[ "$f" =~ ^scripts/web/.*\.js$ ]]; then
             WEB_JS_FILES+=("$f")
@@ -216,6 +217,11 @@ else
             JS_FILES+=("$mjf")
         done < <(find "$ROOT_DIR/scripts/modder" -type f \( -name '*.js' -o -name '*.mjs' \) | LC_ALL=C sort)
     fi
+    if [[ -d "$ROOT_DIR/tests" ]]; then
+        while IFS= read -r tjf; do
+            JS_FILES+=("$tjf")
+        done < <(find "$ROOT_DIR/tests" -type f \( -name '*.js' -o -name '*.mjs' \) ! -path "$ROOT_DIR/tests/.tmp/*" ! -path "$ROOT_DIR/tests/artifacts/*" | LC_ALL=C sort)
+    fi
     if [[ -d "$ROOT_DIR/scripts/web" ]]; then
         while IFS= read -r wjf; do
             WEB_JS_FILES+=("$wjf")
@@ -226,7 +232,7 @@ fi
 if command -v node >/dev/null 2>&1; then
     TOTAL_JS=$(( ${#JS_FILES[@]} + ${#WEB_JS_FILES[@]} ))
     if [[ "$TOTAL_JS" -eq 0 ]]; then
-        pass "JS syntax check (no .js files under native/scripts/ or scripts/web/)"
+        pass "JS syntax check (no .js/.mjs files found)"
     else
         JS_ERRORS=0
         if [[ ${#JS_FILES[@]} -gt 0 ]]; then
@@ -246,7 +252,7 @@ if command -v node >/dev/null 2>&1; then
             done
         fi
         if [[ "$JS_ERRORS" -eq 0 ]]; then
-            pass "JS syntax check ($TOTAL_JS file(s) valid: native/scripts/ ES modules + scripts/web/ scripts)"
+            pass "JS syntax check ($TOTAL_JS file(s) valid: ES modules in native/scripts/, scripts/modder/, tests/ + scripts/web/ scripts)"
         else
             fail "JS syntax check ($JS_ERRORS of $TOTAL_JS file(s) invalid)"
         fi

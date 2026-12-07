@@ -1,15 +1,12 @@
 import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
+import { CSW_FLASHBANG, CSW_HEGRENADE, CSW_SMOKEGRENADE } from "../../core/constants.js";
 import * as classes from "../../modules/classes.js";
 import * as combat from "../../modules/combat.js";
 import * as director from "../../modules/director.js";
 import * as econ from "../../modules/economy.js";
 import * as shop from "../../modules/shop.js";
-
-const CSW_HEGRENADE = 4;
-const CSW_FLASHBANG = 25;
-const CSW_SMOKEGRENADE = 9;
 
 export function runCoreTests(runner) {
   const {

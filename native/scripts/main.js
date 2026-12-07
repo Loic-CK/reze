@@ -12,7 +12,7 @@
  *    the legacy ReZE .amxx manifest stays retired so the engines never double-run.
  */
 import * as reze from "reze";
-import { stripQuotes } from "./core/utils.js";
+import { fmtVec3, stripQuotes } from "./core/utils.js";
 import { createLifecycleRegistry } from "./core/lifecycle.js";
 import * as cfg from "./core/config.js";
 import * as commands from "./core/commands.js";
@@ -87,11 +87,6 @@ const modeLabel = runtimeMode.standalone
     ? `STANDALONE (full native engine; AMXX ${runtimeMode.amxxVersion} loaded in parallel)`
     : "STANDALONE (zero AMXX)"
   : `COEXISTENCE (AMXX ${runtimeMode.amxxVersion} detected)`;
-
-function fmtVec3(v) {
-  if (!v) return "(0, 0, 0)";
-  return `(${Math.round(v.x)}, ${Math.round(v.y)}, ${Math.round(v.z)})`;
-}
 
 function getBootState() {
   let bootCount = reze.state.get("reze.bootCount");
@@ -214,7 +209,7 @@ function handleNativeStatus() {
       const hideStr =
         hm.mode === "distance" ? `distance(${Math.round(hm.radius)}u)` : hm.mode;
       reze.server.print(
-        `  #${String(p.id).padEnd(2)} ${p.name.padEnd(20)} team=${p.team} alive=${p.alive ? 1 : 0} bot=${p.bot ? 1 : 0} hp=${Math.round(p.health)} hide=${hideStr} pos=${fmtVec3(p.origin)}`
+        `  #${String(p.id).padEnd(2)} ${p.name.padEnd(20)} team=${p.team} alive=${p.alive ? 1 : 0} bot=${p.bot ? 1 : 0} hp=${Math.round(p.health)} hide=${hideStr} pos=(${fmtVec3(p.origin)})`
       );
     }
   }
@@ -272,7 +267,7 @@ function handleBspDump(args) {
     }
 
     reze.server.print(
-      `  [${String(ent.bspIndex).padStart(3)}] ${ent.classname.padEnd(18)} tn=${(ent.targetname || "-").padEnd(20)} tgt=${(ent.target || "-").padEnd(18)} pos=${fmtVec3(pos)}${extra}`
+      `  [${String(ent.bspIndex).padStart(3)}] ${ent.classname.padEnd(18)} tn=${(ent.targetname || "-").padEnd(20)} tgt=${(ent.target || "-").padEnd(18)} pos=(${fmtVec3(pos)})${extra}`
     );
     matched += 1;
   }
@@ -286,7 +281,7 @@ function handleBspDump(args) {
       if (obj.defendSeconds > 0) flags.push(`defend=${obj.defendSeconds}s`);
       if (obj.isEscape) flags.push("ESCAPE");
       reze.server.print(
-        `  #${obj.order} [${obj.classname}] tn=${obj.targetname || "-"} label="${obj.label}" pos=${fmtVec3(obj.position)}${flags.length ? " (" + flags.join(", ") + ")" : ""}`
+        `  #${obj.order} [${obj.classname}] tn=${obj.targetname || "-"} label="${obj.label}" pos=(${fmtVec3(obj.position)})${flags.length ? " (" + flags.join(", ") + ")" : ""}`
       );
     }
   }
@@ -337,7 +332,7 @@ function handleMapProfile(args) {
       if (s.isEscape) flags.push("ESCAPE");
       reze.server.print(
         `  #${s.order} [${s.classname}] tn=${s.targetname || "-"} label="${s.label}" ` +
-          `pos=${fmtVec3(s.position)}${flags.length ? " (" + flags.join(", ") + ")" : ""}`
+          `pos=(${fmtVec3(s.position)})${flags.length ? " (" + flags.join(", ") + ")" : ""}`
       );
     }
   }
@@ -346,7 +341,7 @@ function handleMapProfile(args) {
     reze.server.print(`--- Boss Candidates (${bosses.length}) ---`);
     for (const b of bosses) {
       reze.server.print(
-        `  [${b.bspIndex}] tn=${b.targetname || "-"} hp=${Math.round(b.health)} pos=${fmtVec3(b.centroid)}`
+        `  [${b.bspIndex}] tn=${b.targetname || "-"} hp=${Math.round(b.health)} pos=(${fmtVec3(b.centroid)})`
       );
     }
   }

@@ -19,27 +19,32 @@ export function numOrUndef(...vals) {
   return undefined;
 }
 
+function finiteCoord(v) {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "string" && v.trim() !== "") {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
 /**
  * Normalize `{x, y, z}` or `[x, y, z]` into a finite Vec3, or `null`.
  */
 export function toVec3(v) {
   if (!v) return null;
   if (Array.isArray(v)) {
-    if (v.length >= 3 && v.slice(0, 3).every((n) => typeof n === "number" && Number.isFinite(n))) {
-      return { x: v[0], y: v[1], z: v[2] };
-    }
-    return null;
+    if (v.length < 3) return null;
+    const x = finiteCoord(v[0]);
+    const y = finiteCoord(v[1]);
+    const z = finiteCoord(v[2]);
+    return x !== null && y !== null && z !== null ? { x, y, z } : null;
   }
-  if (
-    typeof v === "object" &&
-    typeof v.x === "number" &&
-    typeof v.y === "number" &&
-    typeof v.z === "number" &&
-    Number.isFinite(v.x) &&
-    Number.isFinite(v.y) &&
-    Number.isFinite(v.z)
-  ) {
-    return { x: v.x, y: v.y, z: v.z };
+  if (typeof v === "object") {
+    const x = finiteCoord(v.x);
+    const y = finiteCoord(v.y);
+    const z = finiteCoord(v.z);
+    return x !== null && y !== null && z !== null ? { x, y, z } : null;
   }
   return null;
 }
@@ -81,10 +86,15 @@ export function tokenizeArgs(raw) {
 }
 
 /**
- * Return true when `id` is an integer player slot in `[1, MAX_SLOTS - 1]`.
+ * Return true when `id` is an integer player slot in `[1, min(maxPlayers, MAX_SLOTS - 1)]`.
  */
 export function isValidPlayerId(id) {
-  return Number.isInteger(id) && id >= 1 && id < MAX_SLOTS;
+  const maxPlayers = reze.server?.maxPlayers;
+  const upper =
+    typeof maxPlayers === "number" && maxPlayers > 0
+      ? Math.min(maxPlayers, MAX_SLOTS - 1)
+      : MAX_SLOTS - 1;
+  return Number.isInteger(id) && id >= 1 && id <= upper;
 }
 
 /**

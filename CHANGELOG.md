@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `--website-hook-file` support in `scripts/gcp-ci-setup.sh` to rebuild
   `reze-website` via Cloudflare Workers Deploy Hooks when docs, RPG config, or
   SDK types change on `main`.
+- Expanded `scripts/gitops-check.sh` to validate `scripts/lib/*.sh` and
+  `tests/*.{js,mjs}`, added `._*` to `.gitignore`, and deduplicated shared
+  JavaScript helpers and engine constants onto
+  `native/scripts/core/{utils,constants}.js`.
 
 ### Documentation
 

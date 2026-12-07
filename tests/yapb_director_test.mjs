@@ -148,7 +148,6 @@ async function fixture({
     getStageFlow: () => stageFlow,
   };
   const mocks = new Map([
-    [new URL("reze", entryUrl).href, reze],
     [new URL("../core/config.js", entryUrl).href, cfg],
     [new URL("../core/engine.js", entryUrl).href, core],
     [new URL("../modules/director.js", entryUrl).href, director],
@@ -164,7 +163,9 @@ async function fixture({
     return module;
   };
   const load = (specifier, referring) => {
+    if (specifier === "reze") return synthetic("reze", reze);
     const url = new URL(specifier, referring.identifier);
+    if (modules.has(url.href)) return modules.get(url.href);
     const mock = mocks.get(url.href);
     if (mock) return synthetic(url.href, mock);
     const module = new vm.SourceTextModule(fs.readFileSync(url, "utf8"), {

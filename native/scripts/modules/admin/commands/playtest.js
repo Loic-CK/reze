@@ -1,5 +1,6 @@
 import * as reze from "reze";
 import * as core from "../../../core/engine.js";
+import { MOVETYPE_NOCLIP, MOVETYPE_WALK } from "../../../core/constants.js";
 import * as director from "../../director.js";
 import * as econ from "../../economy.js";
 import * as rpg from "../../../addons/rpg.js";
@@ -247,9 +248,6 @@ export function cmdSlay(actorId, args) {
   reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${getActorName(actorId)}^1 slayed ^3${target.name}^1.`);
   outPrint(actorId, `[ReZE] Slayed ${target.name}.`);
 }
-
-const MOVETYPE_WALK = 3;
-const MOVETYPE_NOCLIP = 8;
 
 export function cmdNoclip(actorId, args) {
   if (!isAdmin(actorId)) {

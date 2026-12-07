@@ -1,6 +1,7 @@
 import * as reze from "reze";
-import { clamp, stripQuotes } from "../../core/utils.js";
-export { clamp, stripQuotes };
+import { MAX_SLOTS } from "../../core/constants.js";
+import { clamp, isValidPlayerId, stripQuotes } from "../../core/utils.js";
+export { MAX_SLOTS, clamp, isValidPlayerId, stripQuotes };
 import * as core from "../../core/engine.js";
 
 export const Stat = Object.freeze({
@@ -23,7 +24,6 @@ export const ModOp = Object.freeze({
   OVERRIDE: "OVERRIDE",
 });
 
-export const MAX_SLOTS = 33;
 export const WEAPON_KNIFE = 29;
 export const ZOMBIE_ALLOWED_ITEMS = new Set([4, 9, 25, 29, 31]);
 export const ZOMBIE_ALLOWED_WEAPONS = new Set([29, 4, 25, 9]);
@@ -62,10 +62,6 @@ const STAT_ALIASES = {
   health: "max_health",
   hp: "max_health",
 };
-
-export function isValidPlayerId(id) {
-  return Number.isInteger(id) && id >= 1 && id <= reze.server.maxPlayers && id < MAX_SLOTS;
-}
 
 export function normalizeStat(stat) {
   if (typeof stat === "number") {

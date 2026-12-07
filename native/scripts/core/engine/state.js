@@ -13,6 +13,10 @@
 
 import * as reze from "reze";
 import * as cfg from "../config.js";
+import { FL_DUCKING, FL_FROZEN } from "../constants.js";
+import { makeCancellable } from "../utils.js";
+
+export { makeCancellable };
 
 // ============================================================================
 // Public Enums & Constants
@@ -67,9 +71,7 @@ export const WinReason = Object.freeze({
   DRAW: 5,
 });
 
-// Engine constants (GoldSrc const.h: FL_FROZEN = 1 << 12 = 4096, FL_DUCKING = 1 << 14 = 16384)
-const FL_FROZEN = 1 << 12;
-const FL_DUCKING = 1 << 14;
+// Engine constants
 export const ITEM_TYPE_BUYING = 0;
 const MAX_MAP_SPAWNS = 64;
 export const MENU_CHOOSE_CT = 2; // ReGameDLL MenuChooseTeam: MenuChoose_T=1, MenuChoose_CT=2
@@ -136,17 +138,6 @@ export function emit(event, payload = {}) {
     }
   }
   return payload;
-}
-
-export function makeCancellable(extra = {}) {
-  const ev = {
-    ...extra,
-    cancelled: false,
-    cancel() {
-      this.cancelled = true;
-    },
-  };
-  return ev;
 }
 
 // ============================================================================

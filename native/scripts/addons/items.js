@@ -12,6 +12,13 @@
 
 import * as reze from "reze";
 import * as core from "../core/engine.js";
+import {
+  CSW_FLASHBANG,
+  CSW_HEGRENADE,
+  RENDER_FX_GLOWSHELL,
+  RENDER_FX_NONE,
+  RENDER_NORMAL,
+} from "../core/constants.js";
 import * as classes from "../modules/classes.js";
 import * as combat from "../modules/combat.js";
 import * as shop from "../modules/shop.js";
@@ -25,13 +32,8 @@ const SND_PICKUP = "items/gunpickup2.wav";
 const SND_POWERUP = "buttons/bell1.wav";
 const SND_MADNESS = "ambience/flameburst1.wav";
 
-const RENDER_FX_NONE = 0;
-const RENDER_FX_GLOWSHELL = 19;
-const RENDER_NORMAL = 0;
 const CHAN_VOICE = 2;
 const CHAN_ITEM = 3;
-const CSW_HEGRENADE = 4;
-const CSW_FLASHBANG = 25;
 const VOL_NORM = 1.0;
 const ATTN_NORM = 0.8;
 const HP_SURGE_AMOUNT = 4000.0;

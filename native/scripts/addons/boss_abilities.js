@@ -24,6 +24,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import { clamp, precacheSoundSafe } from "../core/utils.js";
 import * as hud from "../modules/hud.js";
 import * as zoneEditor from "../modules/zone_editor.js";
 import { canHurtPlayer, markPlayerHurt, selectBestAbility } from "./boss_ai.js";
@@ -158,14 +159,8 @@ const abilityRuntime = {
 // Helpers
 // ============================================================================
 
-function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
 function resolveSound(path) {
-  const p = reze.server.fileExists(path) ? path : SND_FALLBACK;
-  reze.server.precacheSound(p);
-  return p;
+  return precacheSoundSafe(path, SND_FALLBACK);
 }
 
 /** Precaches all ability sprites unconditionally and sounds with fallback. */

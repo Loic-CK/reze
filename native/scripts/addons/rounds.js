@@ -16,13 +16,12 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import { RENDER_FX_GLOWSHELL, RENDER_NORMAL } from "../core/constants.js";
 import * as classes from "../modules/classes.js";
 import * as director from "../modules/director.js";
 
 const MOD_NEMESIS = "mode_nemesis";
 const MOD_LOWGRAV = "mode_lowgrav";
-const RENDER_FX_GLOWSHELL = 19;
-const RENDER_NORMAL = 0;
 
 let initialized = false;
 let specialEnabled = false;

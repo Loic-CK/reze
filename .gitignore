@@ -76,6 +76,7 @@ crash*.dmp
 
 # OS & editor files
 .DS_Store
+._*
 Thumbs.db
 .vscode/
 .idea/

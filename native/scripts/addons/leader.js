@@ -15,12 +15,12 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import { RENDER_FX_GLOWSHELL, RENDER_NORMAL } from "../core/constants.js";
+import { getAimPoint as sharedGetAimPoint } from "../core/utils.js";
 import * as director from "../modules/director.js";
 import * as admin from "../modules/admin.js";
 import * as hud from "../modules/hud.js";
 
-const RENDER_FX_GLOWSHELL = 19;
-const RENDER_NORMAL = 0;
 const MARKER_DURATION = 12.0;
 const MARKER_COOLDOWN = 3.0;
 const SND_PING = "buttons/bell1.wav";
@@ -134,25 +134,6 @@ function openVoteMenu(id) {
   );
 }
 
-// Crosshair aim point (AMXX get_user_origin(id, Origin_AimEndEyes) + 8z)
-// Raycast via reze.entities.traceLine so the marker lands on the world/entity
-// surface hit by the crosshair instead of 8192 units out in the void.
-function getAimPoint(p) {
-  const eye = {
-    x: p.origin.x + (p.viewOfs ? p.viewOfs.x : 0),
-    y: p.origin.y + (p.viewOfs ? p.viewOfs.y : 0),
-    z: p.origin.z + (p.viewOfs ? p.viewOfs.z : 0),
-  };
-  const pitch = (p.viewAngles.x * Math.PI) / 180.0;
-  const yaw = (p.viewAngles.y * Math.PI) / 180.0;
-  const cosP = Math.cos(pitch);
-  const fwd = { x: Math.cos(yaw) * cosP, y: Math.sin(yaw) * cosP, z: -Math.sin(pitch) };
-  const end = { x: eye.x + fwd.x * 8192, y: eye.y + fwd.y * 8192, z: eye.z + fwd.z * 8192 };
-  const tr = reze.entities.traceLine(eye, end, p.id, false);
-  const hit = tr && tr.endPos ? tr.endPos : end;
-  return { x: hit.x, y: hit.y, z: hit.z + 8 };
-}
-
 function activateMarker(id, pos, type) {
   marker.active = true;
   marker.type = type;
@@ -205,7 +186,7 @@ function placeMarker(id, type, atAim) {
   lastMarkerTime = now;
 
   const typeIdx = type === "fallback" ? 1 : type === "follow" ? 2 : 0;
-  const pos = atAim ? getAimPoint(p) : { ...p.origin };
+  const pos = atAim ? (sharedGetAimPoint(p, 8192, 8) || { ...p.origin }) : { ...p.origin };
   activateMarker(id, pos, typeIdx);
 }
 

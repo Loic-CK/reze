@@ -20,6 +20,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import { stripQuotes } from "../core/utils.js";
 
 // ============================================================================
 // Constants
@@ -73,14 +74,6 @@ let initialized = false;
 // ============================================================================
 // Helpers
 // ============================================================================
-
-function stripQuotes(s) {
-  const trimmed = (s || "").trim();
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return trimmed.slice(1, -1).trim();
-  }
-  return trimmed;
-}
 
 function currentMapLower() {
   return String(reze.server.mapName || "").toLowerCase();

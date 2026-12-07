@@ -1,3 +1,6 @@
+import { clamp, toVec3 } from "../../core/utils.js";
+export { clamp, toVec3 };
+
 export const PATROL_MODES = ["arena", "patrol_loop", "patrol_pingpong", "push_corridor"];
 export const MAX_WAYPOINTS = 12;
 export const DEFAULT_GATE_HEIGHT = 144;
@@ -15,32 +18,9 @@ export const MIN_STRUCT_THICKNESS = 16;
 export const MAX_STRUCT_THICKNESS = 64;
 export const MIN_STRUCT_SPAN = 16;
 
-export function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
 function num(v, dflt) {
   const n = Number(v);
   return Number.isFinite(n) ? n : dflt;
-}
-
-export function toVec3(v) {
-  if (!v) return null;
-  if (Array.isArray(v) && v.length >= 3) {
-    const x = Number(v[0]);
-    const y = Number(v[1]);
-    const z = Number(v[2]);
-    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) return { x, y, z };
-    return null;
-  }
-  if (typeof v === "object") {
-    const x = Number(v.x);
-    const y = Number(v.y);
-    const z = Number(v.z);
-    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) return { x, y, z };
-    return null;
-  }
-  return null;
 }
 
 export function dist2d(a, b) {

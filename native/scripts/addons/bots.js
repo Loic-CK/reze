@@ -2,6 +2,7 @@ import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import { INTERACTIVE_BUTTON_CLASSNAMES } from "../core/constants.js";
+import { clamp } from "../core/utils.js";
 import * as director from "../modules/director.js";
 
 const MAX_BOTS = 31;
@@ -31,10 +32,6 @@ let lastUnavailableLog = -Infinity;
 let baselineOrigins = new Map();
 let retiringBots = new Set();
 let lastButtonAttempts = new Map();
-
-function clamp(value, min, max) {
-  return Math.min(max, Math.max(min, value));
-}
 
 function config() {
   const domain = cfg.getDomain?.("bots") || {};

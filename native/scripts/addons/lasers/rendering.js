@@ -1,3 +1,4 @@
+import { precacheSoundSafe } from "../../core/utils.js";
 import {
   BEAM_DEFS,
   CATACLYSM_CYCLE,
@@ -14,12 +15,6 @@ import {
 
 export function createRenderingModule(ctx) {
   const { reze, cfg, core, hud, state } = ctx;
-
-  function precacheSoundSafe(path, fallback) {
-    const chosen = reze.server.fileExists(path) ? path : fallback;
-    reze.server.precacheSound(chosen);
-    return chosen;
-  }
 
   function precacheAssets() {
     state.sprLaser = reze.server.precacheModel(SPR_LASERBEAM);
