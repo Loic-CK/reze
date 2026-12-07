@@ -99,6 +99,7 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn(".fetch-sdk.sha256", text)
 
     def test_release_build_rejects_tag_version_mismatch(self):
+        version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
         failed = subprocess.run(
             [str(ROOT / "scripts/ci/build-and-package.sh"), "v9.9.9"],
             cwd=ROOT,
@@ -106,7 +107,7 @@ class TestGcpCiConfig(unittest.TestCase):
             text=True,
         )
         self.assertNotEqual(failed.returncode, 0)
-        self.assertIn("does not match VERSION 3.0.0-beta.1", failed.stderr)
+        self.assertIn(f"does not match VERSION {version}", failed.stderr)
 
     def test_gcp_ci_setup_dry_run_emits_expected_triggers(self):
         proc = subprocess.run(
@@ -564,6 +565,8 @@ sys.exit(0)
             "REZE_RELEASE_LINE_IGNORE_LOCAL": "1",
         }
         try:
+            version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+            tag = f"v{version}"
             missing = subprocess.run(
                 [str(ROOT / "scripts/ci/check-release-line.sh")],
                 cwd=ROOT,
@@ -572,14 +575,14 @@ sys.exit(0)
                 text=True,
             )
             self.assertNotEqual(missing.returncode, 0)
-            self.assertIn("GitLab tag v3.0.0-beta.1 was not pushed", missing.stderr)
+            self.assertIn(f"GitLab tag {tag} was not pushed", missing.stderr)
 
             TagHandler.status_code = 200
             TagHandler.payload = (
-                b'{"name":"v3.0.0-beta.1","target":"tag-object",'
-                b'"message":"Release v3.0.0-beta.1",'
-                b'"commit":{"id":"commit-object"}}'
-            )
+                f'{{"name":"{tag}","target":"tag-object",'
+                f'"message":"Release {tag}",'
+                f'"commit":{{"id":"commit-object"}}}}'
+            ).encode("utf-8")
             found = subprocess.run(
                 [str(ROOT / "scripts/ci/check-release-line.sh")],
                 cwd=ROOT,
@@ -588,12 +591,12 @@ sys.exit(0)
                 text=True,
                 check=True,
             )
-            self.assertIn("GitLab annotated release tag v3.0.0-beta.1 exists", found.stdout)
+            self.assertIn(f"GitLab annotated release tag {tag} exists", found.stdout)
 
             TagHandler.payload = (
-                b'{"name":"v3.0.0-beta.1","target":"commit-object",'
-                b'"message":null,"commit":{"id":"commit-object"}}'
-            )
+                f'{{"name":"{tag}","target":"commit-object",'
+                f'"message":null,"commit":{{"id":"commit-object"}}}}'
+            ).encode("utf-8")
             lightweight = subprocess.run(
                 [str(ROOT / "scripts/ci/check-release-line.sh")],
                 cwd=ROOT,
