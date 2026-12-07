@@ -17,9 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (blocking partial-staging mismatches).
 - Simplified `scripts/generate_reze_api.py` Markdown output to omit empty
   `Description` columns and render facade exports compactly.
+- Added `cloudbuild.website-sync.yaml`, `scripts/ci/trigger-website-sync.sh`,
+  and `--website-hook-file` support in `scripts/gcp-ci-setup.sh` to rebuild
+  `reze-website` via Cloudflare Workers Deploy Hooks when docs, RPG config, or
+  SDK types change on `main`.
 
 ### Documentation
 
+- Centralized `docs/FIRST_SERVER.md` and `docs/MIGRATION_AMXX.md` in `reze`
+  (cross-referenced from `README.md`), and linked `docs/REZE_API.md` from
+  `docs/MODDING_COOKBOOK.md`.
 - Streamlined `README.md` and `docs/*.md` (`OPERATIONS.md`, `GITOPS.md`,
   `NATIVE_ARCHITECTURE.md`, `MODDING_GUIDE.md`, `APPLE_SILICON.md`,
   `GCP_CI.md`, `ESCAPERS_ZONE_COMPAT.md`, `REZE_API.md`) to remove cross-file

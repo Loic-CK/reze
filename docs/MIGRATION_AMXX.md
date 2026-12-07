@@ -1,0 +1,104 @@
+# Migrating from AMXX & Escapers-Zone
+
+Drop ReZE onto an existing ReHLDS + AMX Mod X server (Pterodactyl, TCAdmin, or bare Linux VPS) without rebuilding your community stack from scratch.
+
+> [!TIP]
+> **Stage safely on port `27099`:** Copy your `cstrike/` folder to a staging server with `-port 27099`, test your `.amxx` plugins and knockback first, and leave `:27015` untouched. Generate matching `plugins.ini`, `modules.ini`, and `core.json` snippets in the [Server Configurator](https://reze.lolocloud.xyz/features#config-builder).
+
+---
+
+## 1. Panel / SFTP Drop-In (Pterodactyl, TCAdmin & Shared Hosts)
+
+Docker and root SSH are optional.
+
+1. Download `reze-native-vX.Y.Z.tar.gz` from [GitLab Releases](https://gitlab.com/LoicCK/reze/-/releases) and extract it into `cstrike/`.
+2. Load **ReZE first** in `addons/metamod/plugins.ini`, above ReUnion and AMX Mod X:
+   ```ini
+   linux addons/reze/dlls/reze_mm_i386.so
+   ; linux addons/reunion/reunion_mm_i386.so        ; Dual-protocol 47/48 (if used)
+   linux addons/amxmodx/dlls/amxmodx_mm_i386.so     ; VIP, bans, or Escapers-Zone addons
+   ; linux addons/yapb/bin/yapb.so                  ; Optional managed YaPB bots
+   ```
+3. To keep **Escapers-Zone Extra Items or Gameplay `.amxx` plugins**:
+   - Add `reze_ez` to `addons/amxmodx/configs/modules.ini` (`addons/amxmodx/modules/reze_ez_amxx_i386.so`).
+   - Disable legacy EZ core plugins (`ze_core.amxx`, `ze_items_manager.amxx`, `ze_classes_humans.amxx`, `ze_classes_zombies.amxx`, `ze_coins_system.amxx`, `ze_xp_system.amxx`) so ReZE owns the core loop. See [Escapers-Zone Compatibility](ESCAPERS_ZONE_COMPAT.md).
+4. Keep `reze_native_standalone "1"` (default).
+
+> [!NOTE]
+> **Keep `reze_native_standalone "1"` during normal AMXX coexistence.** Mode `1` runs the native C++20/QuickJS engine alongside AMXX (`reze_ez_amxx_i386.so` + your `.amxx` plugins); `0` is a legacy Phase A flag only.
+
+---
+
+## 2. ReUnion (Dual Protocol 47/48) & Non-Steam Players
+
+- **Load order:** `reze_mm_i386.so` → `reunion_mm_i386.so` → `amxmodx_mm_i386.so`.
+- **Profile binding:** Profiles bind by `AuthId` (SteamID or ReUnion ID). Players whose Non-Steam ID changes across reinstalls or VPNs can lock progress with `/register <user> <pass>` and `/login <user> <pass>` (**PBKDF2-HMAC-SHA-256**, 100k iterations, brute-force lockouts, multi-AuthID binding).
+- **Security default:** Passwordless nickname-only fallback is **disabled** by default so players cannot spoof nicknames to steal RPG trees or Ammo Points.
+
+---
+
+## 3. Existing AMXX Plugin Coexistence
+
+| Existing AMXX System | Status | Notes |
+| --- | --- | --- |
+| **Bans & Gag** (`FreshBans`, `AmxBans`, `Advanced Gag`) | Compatible | Runs unchanged in parallel AMXX. |
+| **Admin list (`users.ini`)** | Shared | ReZE reads both `addons/amxmodx/configs/users.ini` and `addons/reze/configs/users.ini`. |
+| **Map voting** (`Galileo`, `MapChooser Extended`) | Configurable | Set `"mapvote": { "enabled": false }` in `core.json` + `reze_reload` to disable ReZE `/rtv` & `/nominate`. ReZE registers `amx_map` when active. |
+| **VIP & chat plugins** | Compatible | Test `/shop`, `/rpg`, and `/class` if a chat plugin swallows `say`. |
+| **Escapers-Zone addons** | Native bridge | ZE 1.x + Rebuild 1.x run simultaneously via `reze_ez_amxx_i386.so`. |
+| **Per-map `.cfg` files** | Standard HLDS | HLDS executes `maps/<map>.cfg`; put ReZE overrides in `addons/reze/configs/maps/<map>.json` (`reze_reload`). |
+
+---
+
+## 4. Admin Flag Mapping (`/zeadmin` & 3D Studios)
+
+`addons/reze/configs/core.json` defaults to:
+
+```json
+"admin": {
+  "flag": "e",
+  "config_flag": "h"
+}
+```
+
+Flag **`l`** (`ADMIN_RCON`) acts as a super-flag across all admin menus.
+
+> [!WARNING]
+> **Audit flag `e` (`ADMIN_SLAY`) before going live.** Junior moderators often hold `e` in AMXX. To restrict `/zeadmin`, `/bossedit`, `/laseredit`, `/materiaedit`, and `/zones` to senior admins, set `"flag": "l"` (or `"d"` / `"h"`) and run `reze_reload`.
+
+ReZE ignores passwordless name-only `users.ini` entries (`"e"` flag on a nickname) by default; authorize admins by **SteamID** (`"ce"`) or passworded `_pw`.
+
+---
+
+## 5. Knockback & Weapon Tuning (`core.json` + `weapons.json`)
+
+Edit JSON and run `reze_reload` mid-round—no `.sma` recompiles:
+
+```json
+// addons/reze/configs/core.json -> "combat"."knockback" (defaults)
+{
+  "enabled": true,
+  "base_scale": 140.0,
+  "reference_damage": 25.0,
+  "duck_mult": 0.75,
+  "airborne_mult": 1.20,
+  "falloff_min_dist": 200.0,
+  "falloff_max_dist": 1400.0,
+  "falloff_min_mult": 0.35,
+  "z_boost": 18.0,
+  "max_velocity": 900.0,
+  "max_z_velocity": 420.0,
+  "pain_shock": 0.85,
+  "hitgroup": { "generic": 1.00, "head": 1.35, "chest": 1.00, "stomach": 1.00, "arms": 0.85, "legs": 0.75 }
+}
+```
+
+Tune per-weapon knockback in `addons/reze/configs/weapons.json` (`knockback`, `bpammo`) and zombie `knockback_res` in `addons/reze/configs/classes.json` (`1.0` Classic, `1.15` Fast, `0.65` Tank, `0.80` Mother, `0.45` Nemesis).
+
+---
+
+## 6. Storage, External FastDL & the 512 Precache Budget
+
+- **No SQL required:** Profiles (AP, XP, RPG nodes, Feats, PBKDF2 hashes) save as per-player JSON under `addons/reze/data/profiles/` with `_index.json` and snapshots in `profiles_backups/`. (External SQL / automated nVault XP migration is not built-in.)
+- **Existing FastDL:** Keep your plain-`http://` Nginx/Apache/CDN `sv_downloadurl` for maps, models, sprites, and sounds. `scripts/fastdl.py` is only needed if you host the optional `/rpg` web UI (behind an HTTPS reverse proxy).
+- **512 GoldSrc precache limit:** When pairing prop-heavy `ze_*` maps with 10+ Escapers-Zone custom weapons (`cs_weap_models_api`), check `reze_precache_status` and trim unused claw models or disable unused bosses/Materia per map in `configs/reze/maps/<map>.json`.

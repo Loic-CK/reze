@@ -1,0 +1,28 @@
+# GCP Cloud Build — Trigger reze-website rebuild when docs or site data change on main.
+#
+# Runs on Always Free e2-standard-2 with CLOUD_LOGGING_ONLY.
+# Prerequisite: Secret Manager secret `${_WEBSITE_DEPLOY_HOOK_SECRET}` holding the
+# Cloudflare Workers Builds Deploy Hook URL for reze-website.
+
+substitutions:
+  _REGISTRY_IMAGE: 'registry.gitlab.com/loicck/reze'
+  _WEBSITE_DEPLOY_HOOK_SECRET: 'cf-website-deploy-hook'
+
+availableSecrets:
+  secretManager:
+    - versionName: 'projects/$PROJECT_ID/secrets/${_WEBSITE_DEPLOY_HOOK_SECRET}/versions/latest'
+      env: 'CF_WEBSITE_DEPLOY_HOOK'
+
+steps:
+  - id: 'trigger-website-build'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    entrypoint: 'bash'
+    secretEnv: ['CF_WEBSITE_DEPLOY_HOOK']
+    args:
+      - 'scripts/ci/trigger-website-sync.sh'
+
+timeout: '120s'
+
+options:
+  # Default machine type (omitted) uses e2-standard-2 (2,500 Always Free min/month).
+  logging: CLOUD_LOGGING_ONLY

@@ -11,6 +11,7 @@ ReZE runs CI/CD on **Google Cloud Build** (2,500 Always Free build-minutes/month
 | [`cloudbuild.yaml`](../cloudbuild.yaml) | Push to `^main$` / MRs | Secretless verification: `gitops-check.sh --skip-build`, `unittest`, i386 build, tarball smoke test (skips native build on docs/CI-only commits) |
 | [`cloudbuild.release.yaml`](../cloudbuild.release.yaml) | `vX.Y.Z`, `-beta.N`, `-rc.N` tags | Full check + i386 glibc-2.31 build + asset fetch + GitLab Generic Package upload + `server:<tag>` & channel (`:latest`/`:beta`/`:rc`) push + GitLab Release |
 | [`cloudbuild.ci-builder.yaml`](../cloudbuild.ci-builder.yaml) | Changes to `ci-builder.Dockerfile` or `fetch-sdk.sh` on `main` | Rebuilds `ci-lint:bookworm` and `ci-native:bullseye` with pre-baked `/opt/reze-sdk` |
+| [`cloudbuild.website-sync.yaml`](../cloudbuild.website-sync.yaml) | Changes to `README.md`, `docs/**`, `CHANGELOG.md`, `rpg.json`, or `reze.d.ts` on `main` | Fires the Cloudflare Workers Deploy Hook (`cf-website-deploy-hook`) to rebuild `reze.lolocloud.xyz` |
 
 Helper scripts in `scripts/ci/`:
 - `check-release-line.sh` — verifies `VERSION` has a matching release tag.
@@ -18,6 +19,7 @@ Helper scripts in `scripts/ci/`:
 - `build-and-package.sh` — builds i386 `.so` on Bullseye (asserts `GLIBC_* <= 2.31`) and stages `build/release/`.
 - `package-smoke.sh` — checks `SHA256SUMS.txt`, extracts tarball, tests FastDL `/healthz` + `/rpg`, and re-checks `GLIBC_*`.
 - `release-gitlab.sh` — fetches `reze-assets-1.0.0.tar.gz`, uploads Generic Packages, renders `CHANGELOG.md` notes, and publishes the GitLab Release.
+- `trigger-website-sync.sh` — sends an authenticated-by-URL `POST` to `CF_WEBSITE_DEPLOY_HOOK` without logging the secret.
 
 ---
 
@@ -43,6 +45,14 @@ Helper scripts in `scripts/ci/`:
    rm -f /tmp/reze-gitlab-token
    ```
    Rerun this command to reconcile triggers in place whenever configs or the token change.
+4. **Enable automatic `reze-website` sync (optional):** Create a Deploy Hook in Cloudflare (**Workers & Pages → `reze-website` → Settings → Builds → Deploy Hooks**), save the URL to a `chmod 600` temp file, and run:
+   ```bash
+   ./scripts/gcp-ci-setup.sh \
+     --project YOUR_GCP_PROJECT_ID --region us-central1 \
+     --connection gitlab --repo reze \
+     --website-hook-file /tmp/reze-cf-hook --skip-image-build
+   rm -f /tmp/reze-cf-hook
+   ```
 
 ---
 
@@ -51,4 +61,4 @@ Helper scripts in `scripts/ci/`:
 - **Default pool only:** Omit `options.machineType` (stays on `e2-standard-2`, 2,500 free min/month).
 - **No GCS log buckets:** All configs set `options.logging: CLOUD_LOGGING_ONLY`.
 - **No GCP Artifact Registry storage:** Images store in `registry.gitlab.com/loicck/reze`.
-- **Minimal Secret Manager:** Only 1 active secret (`gitlab-ci-token`). Set a `$1` GCP billing budget alert.
+- **Minimal Secret Manager:** Active secrets (`gitlab-ci-token` and optional `cf-website-deploy-hook`) stay within the Always Free tier (6 active versions / 10,000 accesses/month). Set a `$1` GCP billing budget alert.

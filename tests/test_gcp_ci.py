@@ -48,7 +48,12 @@ class TestGcpCiConfig(unittest.TestCase):
         builtin_subs = ("REF_NAME", "BRANCH_NAME", "TAG_NAME", "SHORT_SHA", "COMMIT_SHA")
         block_re = re.compile(r"(?m)^(?P<indent>\s*)-\s*\|\s*\n(?P<body>(?:(?P=indent)\s+.*\n|\s*\n)*)")
         assign_re = re.compile(r"(?m)^\s*([A-Za-z_][A-Za-z0-9_]*)=")
-        for name in ("cloudbuild.yaml", "cloudbuild.release.yaml", "cloudbuild.ci-builder.yaml"):
+        for name in (
+            "cloudbuild.yaml",
+            "cloudbuild.release.yaml",
+            "cloudbuild.ci-builder.yaml",
+            "cloudbuild.website-sync.yaml",
+        ):
             text = (ROOT / name).read_text(encoding="utf-8")
             for match in block_re.finditer(text):
                 body = match.group("body")
@@ -769,6 +774,104 @@ sys.exit(0)
             )
             self.assertNotEqual(invalid.returncode, 0)
             self.assertIn("must be annotated", invalid.stderr)
+
+    def test_cloudbuild_website_sync_is_free_tier_and_uses_secret(self):
+        text = (ROOT / "cloudbuild.website-sync.yaml").read_text(encoding="utf-8")
+        self.assertIn("logging: CLOUD_LOGGING_ONLY", text)
+        self.assertNotIn("machineType:", text)
+        self.assertIn("cf-website-deploy-hook", text)
+        self.assertIn("CF_WEBSITE_DEPLOY_HOOK", text)
+        self.assertIn("scripts/ci/trigger-website-sync.sh", text)
+
+    def test_gcp_ci_setup_dry_run_emits_website_sync_when_enabled(self):
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8") as fh:
+            fh.write("https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/demo\n")
+            fh.flush()
+            proc = subprocess.run(
+                [
+                    str(ROOT / "scripts/gcp-ci-setup.sh"),
+                    "--project", "reze-demo-123",
+                    "--region", "us-central1",
+                    "--connection", "gitlab-main",
+                    "--repo", "reze",
+                    "--website-hook-file", fh.name,
+                    "--dry-run",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        out = proc.stdout
+        self.assertIn("cf-website-deploy-hook", out)
+        self.assertIn("reze-website-sync", out)
+        self.assertIn("--build-config=cloudbuild.website-sync.yaml", out)
+        self.assertIn("--included-files=README.md", out)
+        self.assertIn("configs/reze/rpg.json", out)
+
+    def test_trigger_website_sync_posts_without_leaking_hook_url(self):
+        recorded = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                recorded.append(self.path)
+                if self.path == "/fail":
+                    body = json.dumps({"success": False, "errors": ["bad hook"]}).encode("utf-8")
+                else:
+                    body = json.dumps({
+                        "success": True,
+                        "result": {"build_uuid": "build-1234"},
+                    }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):
+                return
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            secret_token = "secret-hook-token-value"
+            ok_url = f"http://127.0.0.1:{port}/{secret_token}"
+            env = {
+                **os.environ,
+                "CF_WEBSITE_DEPLOY_HOOK": ok_url,
+                "REZE_ALLOW_TEST_HOOK_URL": "1",
+            }
+            ok = subprocess.run(
+                [str(ROOT / "scripts/ci/trigger-website-sync.sh")],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("build_uuid=build-1234", ok.stdout)
+            self.assertNotIn(secret_token, ok.stdout + ok.stderr)
+            self.assertEqual(recorded, [f"/{secret_token}"])
+
+            fail_env = {
+                **os.environ,
+                "CF_WEBSITE_DEPLOY_HOOK": f"http://127.0.0.1:{port}/fail",
+                "REZE_ALLOW_TEST_HOOK_URL": "1",
+            }
+            rejected = subprocess.run(
+                [str(ROOT / "scripts/ci/trigger-website-sync.sh")],
+                cwd=ROOT,
+                env=fail_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("rejected", rejected.stderr)
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

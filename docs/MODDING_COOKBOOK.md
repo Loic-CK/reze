@@ -2,6 +2,8 @@
 
 Ten copy-pasteable ES2023 recipes built on the upgrade-safe `native/scripts/custom/`
 plugin loader and the curated `"reze/sdk"` facade (`native/scripts/types/reze-sdk.d.ts`).
+For low-level `"reze"` bindings, events, and interfaces, see the
+[Modder API Reference](REZE_API.md) and [Modding & Config Guide](MODDING_GUIDE.md).
 
 Quickstart:
 

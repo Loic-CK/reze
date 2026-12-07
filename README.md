@@ -139,7 +139,9 @@ Full list in [Command Reference](docs/MODDING_GUIDE.md#command-reference) and th
 
 ## Documentation
 
-- **Web Portal & Tools:** [reze.lolocloud.xyz](https://reze.lolocloud.xyz) · [First-Time Server Guide](https://reze.lolocloud.xyz/docs/first-server) · [AMXX Migration Guide](https://reze.lolocloud.xyz/docs/migration-amxx) · [Config Builder](https://reze.lolocloud.xyz/features#config-builder) · [RPG Planner](https://reze.lolocloud.xyz/features#rpg-skill-tree)
+- **Web Portal & Tools:** [reze.lolocloud.xyz](https://reze.lolocloud.xyz) · [Config Builder](https://reze.lolocloud.xyz/features#config-builder) · [RPG Planner](https://reze.lolocloud.xyz/features#rpg-skill-tree) · [Command Explorer](https://reze.lolocloud.xyz/features#commands)
+- [First-Time Server Guide](docs/FIRST_SERVER.md) — Step-by-step VPS, Docker, port `27015`, admin, bots, and FastDL walkthrough
+- [AMXX Migration Guide](docs/MIGRATION_AMXX.md) — SFTP/Pterodactyl drop-in, ReUnion 47/48, admin flags, knockback, and 512 precache tips
 - [Server Setup & Operations](docs/OPERATIONS.md) — `install.sh`, `start.sh`, Docker, SteamCMD, cvars, and port-`27099` test harness
 - [Escapers-Zone Compatibility](docs/ESCAPERS_ZONE_COMPAT.md) — Native bridge for Classic ZE 1.x & Rebuild 1.x `.amxx` plugins
 - [Modding & Config Guide](docs/MODDING_GUIDE.md) — Cascading JSON configs, map onboarding, `"reze/sdk"`, and command reference

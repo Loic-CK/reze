@@ -7,10 +7,11 @@ set -euo pipefail
 #   1. Required GCP APIs (cloudbuild.googleapis.com, secretmanager.googleapis.com)
 #   2. Secret Manager secret for the GitLab Project Access Token + IAM binding
 #   3. Initial build & push of pre-baked CI images (ci-lint:bookworm, ci-native:bullseye)
-#   4. Three 2nd-gen GitLab Cloud Build triggers:
+#   4. 2nd-gen GitLab Cloud Build triggers:
 #        - reze-ci-main     (^main$ -> cloudbuild.yaml)
 #        - reze-release-tag (^vX.Y.Z(-beta.N|-rc.N)?$ -> cloudbuild.release.yaml)
 #        - reze-ci-images   (^main$ on ci-builder/fetch-sdk changes -> cloudbuild.ci-builder.yaml)
+#        - reze-website-sync (^main$ on docs/RPG/SDK changes -> cloudbuild.website-sync.yaml, when enabled)
 #
 # Prerequisite: Connect your GitLab.com repository once in Cloud Build (2nd gen):
 #   Cloud Console -> Cloud Build -> Repositories (2nd gen) -> Link GitLab host & repo.
@@ -22,8 +23,11 @@ REGION="${GCP_REGION:-us-central1}"
 CONNECTION="${GCP_GITLAB_CONNECTION:-gitlab}"
 REPO_NAME="${GCP_GITLAB_REPO:-reze}"
 SECRET_NAME="${GCP_GITLAB_SECRET:-gitlab-ci-token}"
+WEBSITE_HOOK_SECRET="${GCP_WEBSITE_HOOK_SECRET:-cf-website-deploy-hook}"
 SERVICE_ACCOUNT="${GCP_BUILD_SERVICE_ACCOUNT:-}"
 GITLAB_TOKEN_FILE=""
+WEBSITE_HOOK_FILE=""
+ENABLE_WEBSITE_SYNC=0
 SKIP_IMAGE_BUILD=0
 SKIP_TRIGGERS=0
 DRY_RUN=0
@@ -35,19 +39,22 @@ Usage: scripts/gcp-ci-setup.sh --project PROJECT_ID [OPTIONS]
 Bootstrap ReZE CI on Google Cloud Build (Always Free e2-standard-2 pool).
 
 Required:
-  --project ID              GCP project ID (or set GCP_PROJECT_ID)
+  --project ID                GCP project ID (or set GCP_PROJECT_ID)
 
 Options:
-  --region REGION           Cloud Build region (default: us-central1)
-  --connection NAME         2nd-gen GitLab connection name (default: gitlab)
-  --repo NAME               2nd-gen linked repository name (default: reze)
-  --secret-name NAME        Secret Manager secret name (default: gitlab-ci-token)
-  --gitlab-token-file PATH  Read GitLab Project Access Token from file (scopes: api, read_registry, write_registry)
-  --service-account EMAIL   Optional dedicated Cloud Build service account email
-  --skip-image-build        Skip building & pushing ci-lint/ci-native images now
-  --skip-triggers           Skip creating Cloud Build triggers
-  --dry-run                 Print gcloud commands without executing them
-  -h, --help                Show this help message
+  --region REGION             Cloud Build region (default: us-central1)
+  --connection NAME           2nd-gen GitLab connection name (default: gitlab)
+  --repo NAME                 2nd-gen linked repository name (default: reze)
+  --secret-name NAME          Secret Manager secret name (default: gitlab-ci-token)
+  --gitlab-token-file PATH    Read GitLab Project Access Token from file (scopes: api, read_registry, write_registry)
+  --website-hook-secret NAME  Secret Manager secret for Cloudflare Deploy Hook (default: cf-website-deploy-hook)
+  --website-hook-file PATH    Read Cloudflare Workers Deploy Hook URL from file (enables reze-website-sync trigger)
+  --enable-website-sync       Create/reconcile reze-website-sync trigger using existing --website-hook-secret
+  --service-account EMAIL     Optional dedicated Cloud Build service account email
+  --skip-image-build          Skip building & pushing ci-lint/ci-native images now
+  --skip-triggers             Skip creating Cloud Build triggers
+  --dry-run                   Print gcloud commands without executing them
+  -h, --help                  Show this help message
 EOF
 }
 
@@ -204,6 +211,21 @@ while [[ $# -gt 0 ]]; do
             GITLAB_TOKEN_FILE="$2"
             shift 2
             ;;
+        --website-hook-secret)
+            [[ $# -ge 2 ]] || fail "--website-hook-secret requires a value"
+            WEBSITE_HOOK_SECRET="$2"
+            shift 2
+            ;;
+        --website-hook-file)
+            [[ $# -ge 2 ]] || fail "--website-hook-file requires a value"
+            WEBSITE_HOOK_FILE="$2"
+            ENABLE_WEBSITE_SYNC=1
+            shift 2
+            ;;
+        --enable-website-sync)
+            ENABLE_WEBSITE_SYNC=1
+            shift
+            ;;
         --service-account)
             [[ $# -ge 2 ]] || fail "--service-account requires a value"
             SERVICE_ACCOUNT="$2"
@@ -237,6 +259,9 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
 fi
 if [[ -n "$GITLAB_TOKEN_FILE" && ! -r "$GITLAB_TOKEN_FILE" ]]; then
     fail "Cannot read --gitlab-token-file: $GITLAB_TOKEN_FILE"
+fi
+if [[ -n "$WEBSITE_HOOK_FILE" && ! -r "$WEBSITE_HOOK_FILE" ]]; then
+    fail "Cannot read --website-hook-file: $WEBSITE_HOOK_FILE"
 fi
 
 REPO_RESOURCE="projects/${PROJECT_ID}/locations/${REGION}/connections/${CONNECTION}/repositories/${REPO_NAME}"
@@ -290,6 +315,32 @@ for member in "${IAM_MEMBERS[@]}"; do
         --project="$PROJECT_ID"
 done
 
+if [[ "$ENABLE_WEBSITE_SYNC" -eq 1 ]]; then
+    echo "==> 2b. Configuring Secret Manager secret '${WEBSITE_HOOK_SECRET}' for website sync"
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        run_cmd gcloud secrets create "$WEBSITE_HOOK_SECRET" --replication-policy=automatic --project="$PROJECT_ID"
+        if [[ -n "$WEBSITE_HOOK_FILE" ]]; then
+            run_cmd gcloud secrets versions add "$WEBSITE_HOOK_SECRET" --data-file="$WEBSITE_HOOK_FILE" --project="$PROJECT_ID"
+        fi
+    else
+        if ! gcloud secrets describe "$WEBSITE_HOOK_SECRET" --project="$PROJECT_ID" >/dev/null 2>&1; then
+            gcloud secrets create "$WEBSITE_HOOK_SECRET" --replication-policy=automatic --project="$PROJECT_ID"
+        fi
+        if [[ -n "$WEBSITE_HOOK_FILE" ]]; then
+            gcloud secrets versions add "$WEBSITE_HOOK_SECRET" --data-file="$WEBSITE_HOOK_FILE" --project="$PROJECT_ID"
+        else
+            echo "[gcp-ci-setup] Note: --website-hook-file not supplied; ensure '${WEBSITE_HOOK_SECRET}' has an enabled secret version."
+        fi
+    fi
+
+    for member in "${IAM_MEMBERS[@]}"; do
+        run_cmd gcloud secrets add-iam-policy-binding "$WEBSITE_HOOK_SECRET" \
+            --member="$member" \
+            --role="roles/secretmanager.secretAccessor" \
+            --project="$PROJECT_ID"
+    done
+fi
+
 if [[ "$SKIP_IMAGE_BUILD" -eq 0 ]]; then
     echo "==> 3. Building and pushing pre-baked CI images (ci-lint:bookworm, ci-native:bullseye)"
     run_cmd gcloud builds submit \
@@ -325,6 +376,17 @@ if [[ "$SKIP_TRIGGERS" -eq 0 ]]; then
         --build-config="cloudbuild.ci-builder.yaml" \
         --substitutions="_GITLAB_TOKEN_SECRET=${SECRET_NAME}" \
         ${TRIGGER_SA_ARGS[@]+"${TRIGGER_SA_ARGS[@]}"}
+
+    if [[ "$ENABLE_WEBSITE_SYNC" -eq 1 ]]; then
+        upsert_gitlab_trigger "reze-website-sync" \
+            --description="Trigger reze-website Cloudflare Workers rebuild on docs, RPG config, or SDK type updates" \
+            --repository="$REPO_RESOURCE" \
+            --branch-pattern="^main$" \
+            --included-files="README.md,docs/**,CHANGELOG.md,configs/reze/rpg.json,native/scripts/types/reze.d.ts" \
+            --build-config="cloudbuild.website-sync.yaml" \
+            --substitutions="_WEBSITE_DEPLOY_HOOK_SECRET=${WEBSITE_HOOK_SECRET}" \
+            ${TRIGGER_SA_ARGS[@]+"${TRIGGER_SA_ARGS[@]}"}
+    fi
 fi
 
 echo "[gcp-ci-setup] Done."
