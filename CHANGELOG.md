@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 (stable version `X.Y.Z`, beta `X.Y.Z-beta.N`, or release candidate
 `X.Y.Z-rc.N` in `VERSION`; release tags use the same value with a `v` prefix).
 
-Release entries are generated from `git log` per release tag and grouped by the
-conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
-`perf` → Performance, `docs` → Documentation, `chore` → Chores).
-
 ## [Unreleased]
 
 ### Changed
@@ -19,6 +15,18 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
   `docs/reze-api.json` and `docs/REZE_API.md` via
   `scripts/generate_reze_api.py` whenever ReZE QuickJS API inputs are staged
   (blocking partial-staging mismatches).
+- Simplified `scripts/generate_reze_api.py` Markdown output to omit empty
+  `Description` columns and render facade exports compactly.
+
+### Documentation
+
+- Streamlined `README.md` and `docs/*.md` (`OPERATIONS.md`, `GITOPS.md`,
+  `NATIVE_ARCHITECTURE.md`, `MODDING_GUIDE.md`, `APPLE_SILICON.md`,
+  `GCP_CI.md`, `ESCAPERS_ZONE_COMPAT.md`, `REZE_API.md`) to remove cross-file
+  duplication, fix drifted snippets/tags, and route readers to
+  `reze.lolocloud.xyz`.
+- Removed obsolete `docs/BOT_RESEARCH_2026.md` and unused `README.md`
+  subsection SVG banners (`docs/assets/banner-*.svg`).
 
 ## [3.0.0-beta.2] - 2026-12-07
 

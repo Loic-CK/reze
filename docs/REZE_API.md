@@ -2,9 +2,7 @@
 
 > Generated file. Run `python3 scripts/generate_reze_api.py`; verify with `python3 scripts/generate_reze_api.py --check`.
 
-This document describes the **embedded, in-process QuickJS module** exposed to ReZE scripts. It is OpenAPI-like in purpose, but it is **not an HTTP or REST API**: no network transport, URLs, or request status codes are involved.
-
-The companion machine-readable `docs/reze-api.json` manifest is the stable exploration surface for tooling. Runtime method signatures and types remain defined by `native/scripts/types/reze.d.ts`.
+Embedded QuickJS module (`"reze"`). Types: `native/scripts/types/reze.d.ts`; machine manifest: `docs/reze-api.json`.
 
 ## Import and use
 
@@ -59,108 +57,102 @@ reze.on("player_take_damage", (event) => {
 
 60 Hz native boss movement motor (context steering + swept hull moves).
 
-| Kind | Member | Description |
-|---|---|---|
-| method | `register(entId: number, config: BossMotorConfig): boolean` |  |
-| method | `unregister(entId: number): void` |  |
-| method | `clear(): void` |  |
-| method | `setCommand(entId: number, cmd: BossMotorCommand): boolean` |  |
-| method | `getState(entId: number): BossMotorState | null` |  |
-| method | `pushNearby(entId: number, radius?: number, speed?: number): void` |  |
+| Kind | Member |
+|---|---|
+| method | `register(entId: number, config: BossMotorConfig): boolean` |
+| method | `unregister(entId: number): void` |
+| method | `clear(): void` |
+| method | `setCommand(entId: number, cmd: BossMotorCommand): boolean` |
+| method | `getState(entId: number): BossMotorState | null` |
+| method | `pushNearby(entId: number, radius?: number, speed?: number): void` |
 
 ### `reze.bots`
 
 Thin interface to the external YaPB adapter.
 
-| Kind | Member | Description |
-|---|---|---|
-| method | `backend(): "yapb" | "unavailable"` |  |
-| method | `available(): boolean` |  |
-| method | `version(): string` |  |
-| method | `list(): number[]` |  |
-| method | `count(): number` |  |
-| method | `isBot(playerId: number): boolean` |  |
-| method | `add(queue?: boolean): boolean` |  |
-| method | `kick(playerId: number, reason?: string): boolean` |  |
-| method | `quota(): number` |  |
-| method | `setQuota(count: number): boolean | void` |  |
-| method | `setGoal(playerId: number, origin: Vec3): boolean | void` |  |
-| method | `setDifficulty(playerId: number, difficulty: number): boolean` |  |
-| method | `setPersonality(playerId: number, personality: number): boolean` |  |
-| method | `getState(playerId: number): BotState | null` |  |
+| Kind | Member |
+|---|---|
+| method | `backend(): "yapb" | "unavailable"` |
+| method | `available(): boolean` |
+| method | `version(): string` |
+| method | `list(): number[]` |
+| method | `count(): number` |
+| method | `isBot(playerId: number): boolean` |
+| method | `add(queue?: boolean): boolean` |
+| method | `kick(playerId: number, reason?: string): boolean` |
+| method | `quota(): number` |
+| method | `setQuota(count: number): boolean | void` |
+| method | `setGoal(playerId: number, origin: Vec3): boolean | void` |
+| method | `setDifficulty(playerId: number, difficulty: number): boolean` |
+| method | `setPersonality(playerId: number, personality: number): boolean` |
+| method | `getState(playerId: number): BotState | null` |
 
 ### `reze.bsp`
 
-
-
-| Kind | Member | Description |
-|---|---|---|
-| method | `getMapData(): BspMapData` |  |
-| method | `getEntities(classname?: string): BspEntityInfo[]` |  |
-| method | `getObjectives(): BspObjectiveInfo[]` |  |
-| method | `getCausalGraph(): BspCausalGraph` |  |
-| method | `parseSynthetic(entityText: string, modelBounds?: BspModelBounds[], mapName?: string): BspMapData` |  |
+| Kind | Member |
+|---|---|
+| method | `getMapData(): BspMapData` |
+| method | `getEntities(classname?: string): BspEntityInfo[]` |
+| method | `getObjectives(): BspObjectiveInfo[]` |
+| method | `getCausalGraph(): BspCausalGraph` |
+| method | `parseSynthetic(entityText: string, modelBounds?: BspModelBounds[], mapName?: string): BspMapData` |
 
 ### `reze.cvar`
 
 Cvar convenience alias for `server.getCvarFloat/getCvarString/setCvarFloat/setCvarString`.
 
-| Kind | Member | Description |
-|---|---|---|
-| method | `getFloat(name: string): number` |  |
-| method | `getString(name: string): string` |  |
-| method | `setFloat(name: string, value: number): void` |  |
-| method | `setString(name: string, value: string): void` |  |
+| Kind | Member |
+|---|---|
+| method | `getFloat(name: string): number` |
+| method | `getString(name: string): string` |
+| method | `setFloat(name: string, value: number): void` |
+| method | `setString(name: string, value: string): void` |
 
 ### `reze.entities`
 
-
-
-| Kind | Member | Description |
-|---|---|---|
-| method | `byId(ent: number): Entity | null` |  |
-| method | `create(classname: string): Entity | null` |  |
-| method | `createTriggerBox(mins: Vec3, maxs: Vec3, targetname?: string): Entity | null` |  |
-| method | `createSolidBox(mins: Vec3, maxs: Vec3, modelPath?: string, targetname?: string): Entity | null` |  |
-| method | `useEntity(entId: number, activatorId?: number): boolean` |  |
-| method | `fireTargets(targetname: string, activatorId?: number): number` |  |
-| method | `createBoss(spec: BossEntitySpec): Entity | null` |  |
-| method | `destroyBoss(entId: number): void` |  |
-| method | `findByClass(classname: string): Entity[]` |  |
-| method | `findInSphere(origin: Vec3, radius: number): Entity[]` |  |
-| method | `isHullVacant(origin: Vec3, ducked?: boolean, ignoreEnt?: number): boolean` |  |
-| method | `traceLine(start: Vec3, end: Vec3, ignoreEnt?: number, ignoreMonsters?: boolean): TraceLineResult | null` |  |
-| method | `traceHull(start: Vec3, end: Vec3, hullType?: number, ignoreEnt?: number, ignoreMonsters?: boolean): TraceLineResult | null` |  |
-| method | `getWeaponClip(weaponEnt: number): number` |  |
-| method | `setWeaponClip(weaponEnt: number, clip: number): void` |  |
-| method | `getWeaponMaxBpAmmo(weaponId: number): number` |  |
-| method | `getWeaponMaxClip(weaponId: number): number` |  |
-| method | `getWeaponIdByName(classname: string): number` |  |
+| Kind | Member |
+|---|---|
+| method | `byId(ent: number): Entity | null` |
+| method | `create(classname: string): Entity | null` |
+| method | `createTriggerBox(mins: Vec3, maxs: Vec3, targetname?: string): Entity | null` |
+| method | `createSolidBox(mins: Vec3, maxs: Vec3, modelPath?: string, targetname?: string): Entity | null` |
+| method | `useEntity(entId: number, activatorId?: number): boolean` |
+| method | `fireTargets(targetname: string, activatorId?: number): number` |
+| method | `createBoss(spec: BossEntitySpec): Entity | null` |
+| method | `destroyBoss(entId: number): void` |
+| method | `findByClass(classname: string): Entity[]` |
+| method | `findInSphere(origin: Vec3, radius: number): Entity[]` |
+| method | `isHullVacant(origin: Vec3, ducked?: boolean, ignoreEnt?: number): boolean` |
+| method | `traceLine(start: Vec3, end: Vec3, ignoreEnt?: number, ignoreMonsters?: boolean): TraceLineResult | null` |
+| method | `traceHull(start: Vec3, end: Vec3, hullType?: number, ignoreEnt?: number, ignoreMonsters?: boolean): TraceLineResult | null` |
+| method | `getWeaponClip(weaponEnt: number): number` |
+| method | `setWeaponClip(weaponEnt: number, clip: number): void` |
+| method | `getWeaponMaxBpAmmo(weaponId: number): number` |
+| method | `getWeaponMaxClip(weaponId: number): number` |
+| method | `getWeaponIdByName(classname: string): number` |
 
 ### `reze.ezCompat`
 
 Escapers-Zone Zombie Escape AMX Mod X compatibility bridge.
 
-| Kind | Member | Description |
-|---|---|---|
-| method | `isAttached(): boolean` |  |
-| method | `setActionHandler(fn: ((kind: string, op: string, p1: number, p2: number, p3: number, f1: number, s1: string) => number | string) | null): void` |  |
-| method | `setRegistryHandler(fn: ((kind: string, id: number) => void) | null): void` |  |
-| method | `getItems(): EzItemRecord[]` |  |
-| method | `getHumanClasses(): EzHumanClassRecord[]` |  |
-| method | `getZombieClasses(): EzZombieClassRecord[]` |  |
-| method | `getGamemodes(): EzGamemodesSnapshot` |  |
-| method | `setGamemodeState(currentId: number, nextId: number): void` |  |
-| method | `getAmbience(): EzAmbienceTrack[]` |  |
-| method | `syncXVars(patch: EzXVarsPatch): void` |  |
-| method | `setWeaponModel(playerId: number, weaponId: number, isWorldModel: boolean, model: string): boolean` |  |
-| method | `removeWeaponModel(playerId: number, weaponId: number, isWorldModel: boolean): boolean` |  |
-| method | `consumeMenuText(kind?: number): string` |  |
-| method | `fireForward(name: string, ...args: unknown[]): number | { result: number; velocity?: Vec3; sound?: string; menuText?: string }` |  |
+| Kind | Member |
+|---|---|
+| method | `isAttached(): boolean` |
+| method | `setActionHandler(fn: ((kind: string, op: string, p1: number, p2: number, p3: number, f1: number, s1: string) => number | string) | null): void` |
+| method | `setRegistryHandler(fn: ((kind: string, id: number) => void) | null): void` |
+| method | `getItems(): EzItemRecord[]` |
+| method | `getHumanClasses(): EzHumanClassRecord[]` |
+| method | `getZombieClasses(): EzZombieClassRecord[]` |
+| method | `getGamemodes(): EzGamemodesSnapshot` |
+| method | `setGamemodeState(currentId: number, nextId: number): void` |
+| method | `getAmbience(): EzAmbienceTrack[]` |
+| method | `syncXVars(patch: EzXVarsPatch): void` |
+| method | `setWeaponModel(playerId: number, weaponId: number, isWorldModel: boolean, model: string): boolean` |
+| method | `removeWeaponModel(playerId: number, weaponId: number, isWorldModel: boolean): boolean` |
+| method | `consumeMenuText(kind?: number): string` |
+| method | `fireForward(name: string, ...args: unknown[]): number | { result: number; velocity?: Vec3; sound?: string; menuText?: string }` |
 
 ### `reze.fx`
-
-
 
 | Kind | Member | Description |
 |---|---|---|
@@ -176,8 +168,6 @@ Escapers-Zone Zombie Escape AMX Mod X compatibility bridge.
 
 ### `reze.hide`
 
-
-
 | Kind | Member | Description |
 |---|---|---|
 | method | `setMode(playerId: number, mode: HideMode, radius?: number): void` |  |
@@ -190,26 +180,22 @@ Escapers-Zone Zombie Escape AMX Mod X compatibility bridge.
 
 ### `reze.hud`
 
-
-
-| Kind | Member | Description |
-|---|---|---|
-| method | `chat(target: number, text: string): void` |  |
-| method | `centerText(target: number, text: string): void` |  |
-| method | `hud(target: number, opts: HudOptions, text: string): void` |  |
-| method | `dhud(target: number, opts: DhudOptions, text: string): void` |  |
-| method | `barTime2(target: number, durationSec: number, startPercent?: number): void` |  |
-| method | `scenarioIcon(target: number, active: boolean, sprite: string, alpha?: number, flashRate?: number, flashDelay?: number): void` |  |
-| method | `statusIcon(target: number, status: number, sprite: string, r?: number, g?: number, b?: number): void` |  |
-| method | `money(target: number, amount: number, flash?: boolean): void` |  |
-| method | `screenFade(target: number, opts: ScreenFadeOptions): void` |  |
-| method | `screenShake(target: number, opts: ScreenShakeOptions): void` |  |
-| method | `statusText(target: number, line: number, text: string): void` |  |
-| method | `deathMessage(killer: number, victim: number, headshot: boolean, weaponName: string): void` |  |
+| Kind | Member |
+|---|---|
+| method | `chat(target: number, text: string): void` |
+| method | `centerText(target: number, text: string): void` |
+| method | `hud(target: number, opts: HudOptions, text: string): void` |
+| method | `dhud(target: number, opts: DhudOptions, text: string): void` |
+| method | `barTime2(target: number, durationSec: number, startPercent?: number): void` |
+| method | `scenarioIcon(target: number, active: boolean, sprite: string, alpha?: number, flashRate?: number, flashDelay?: number): void` |
+| method | `statusIcon(target: number, status: number, sprite: string, r?: number, g?: number, b?: number): void` |
+| method | `money(target: number, amount: number, flash?: boolean): void` |
+| method | `screenFade(target: number, opts: ScreenFadeOptions): void` |
+| method | `screenShake(target: number, opts: ScreenShakeOptions): void` |
+| method | `statusText(target: number, line: number, text: string): void` |
+| method | `deathMessage(killer: number, victim: number, headshot: boolean, weaponName: string): void` |
 
 ### `reze.lasers`
-
-
 
 | Kind | Member | Description |
 |---|---|---|
@@ -221,8 +207,6 @@ Escapers-Zone Zombie Escape AMX Mod X compatibility bridge.
 
 ### `reze.lighting`
 
-
-
 | Kind | Member | Description |
 |---|---|---|
 | method | `setGlobal(pattern: string, style?: number): void` | Sets a global light style (pattern is sanitized to lowercase a..z). |
@@ -230,8 +214,6 @@ Escapers-Zone Zombie Escape AMX Mod X compatibility bridge.
 | method | `reset(): void` | Resets light style 0 to "m" (normal lighting). |
 
 ### `reze.perf`
-
-
 
 | Kind | Member | Description |
 |---|---|---|
@@ -245,8 +227,6 @@ Escapers-Zone Zombie Escape AMX Mod X compatibility bridge.
 
 ### `reze.physics`
 
-
-
 | Kind | Member | Description |
 |---|---|---|
 | method | `setFastBhop(enabled: boolean, maxSpeed?: number): void` |  |
@@ -258,14 +238,12 @@ Escapers-Zone Zombie Escape AMX Mod X compatibility bridge.
 
 ### `reze.players`
 
-
-
-| Kind | Member | Description |
-|---|---|---|
-| method | `all(): Player[]` |  |
-| method | `alive(): Player[]` |  |
-| method | `byId(id: number): Player | null` |  |
-| method | `count(): number` |  |
+| Kind | Member |
+|---|---|
+| method | `all(): Player[]` |
+| method | `alive(): Player[]` |
+| method | `byId(id: number): Player | null` |
+| method | `count(): number` |
 
 ### `reze.radar`
 
@@ -281,8 +259,6 @@ CS 1.6 radar protocol bindings. All messages are sent unreliable (MSG_BROADCAST 
 
 ### `reze.semiclip`
 
-
-
 | Kind | Member | Description |
 |---|---|---|
 | method | `setMode(mode: SemiclipMode): void` |  |
@@ -290,8 +266,6 @@ CS 1.6 radar protocol bindings. All messages are sent unreliable (MSG_BROADCAST 
 | method | `setPlayerTeam(playerId: number, logicalTeam: number): void` | logicalTeam: 0=none, 1=human, 2=zombie |
 
 ### `reze.server`
-
-
 
 | Kind | Member | Description |
 |---|---|---|
@@ -336,8 +310,6 @@ CS 1.6 radar protocol bindings. All messages are sent unreliable (MSG_BROADCAST 
 
 ### `reze.sound`
 
-
-
 | Kind | Member | Description |
 |---|---|---|
 | method | `emit(ent: number, recipient: number, channel: number, sample: string, vol?: number, attn?: number, flags?: number, pitch?: number): boolean` |  |
@@ -348,13 +320,13 @@ CS 1.6 radar protocol bindings. All messages are sent unreliable (MSG_BROADCAST 
 
 In-memory JSON state store preserved across `reze_scripts_reload`.
 
-| Kind | Member | Description |
-|---|---|---|
-| method | `get<T = unknown>(key: string): T | undefined` |  |
-| method | `set<T = unknown>(key: string, value: T): void` |  |
-| method | `del(key: string): boolean` |  |
-| method | `has(key: string): boolean` |  |
-| method | `clear(): void` |  |
+| Kind | Member |
+|---|---|
+| method | `get<T = unknown>(key: string): T | undefined` |
+| method | `set<T = unknown>(key: string, value: T): void` |
+| method | `del(key: string): boolean` |
+| method | `has(key: string): boolean` |
+| method | `clear(): void` |
 
 ### `reze.storage`
 
@@ -371,33 +343,31 @@ Disk-backed JSON key-value store (under `hlds/cstrike/addons/reze/data/`).
 
 ### `reze.vec`
 
-
-
-| Kind | Member | Description |
-|---|---|---|
-| method | `add(a: Vec3, b: Vec3): Vec3` |  |
-| method | `sub(a: Vec3, b: Vec3): Vec3` |  |
-| method | `scale(a: Vec3, s: number): Vec3` |  |
-| method | `dot(a: Vec3, b: Vec3): number` |  |
-| method | `length(a: Vec3): number` |  |
-| method | `length2D(a: Vec3): number` |  |
-| method | `distance(a: Vec3, b: Vec3): number` |  |
-| method | `normalize(a: Vec3): Vec3` |  |
+| Kind | Member |
+|---|---|
+| method | `add(a: Vec3, b: Vec3): Vec3` |
+| method | `sub(a: Vec3, b: Vec3): Vec3` |
+| method | `scale(a: Vec3, s: number): Vec3` |
+| method | `dot(a: Vec3, b: Vec3): number` |
+| method | `length(a: Vec3): number` |
+| method | `length2D(a: Vec3): number` |
+| method | `distance(a: Vec3, b: Vec3): number` |
+| method | `normalize(a: Vec3): Vec3` |
 
 ### `reze.worldUi`
 
 Native 3D world-space Boss HP bar & globally-aggregated damage numbers.
 
-| Kind | Member | Description |
-|---|---|---|
-| method | `precache(): boolean` |  |
-| method | `setBossBar(bossEntId: number, origin: Vec3, ratio: number, zOffset?: number, scale?: number): boolean` |  |
-| method | `removeBossBar(bossEntId: number): void` |  |
-| method | `recordBossDamage(bossEntId: number, origin: Vec3, damage: number, critical?: boolean): void` |  |
-| method | `setPlayerEnabled(playerId: number, enabled: boolean): void` |  |
-| method | `isPlayerEnabled(playerId: number): boolean` |  |
-| method | `clear(): void` |  |
-| method | `stats(): WorldUiStats` |  |
+| Kind | Member |
+|---|---|
+| method | `precache(): boolean` |
+| method | `setBossBar(bossEntId: number, origin: Vec3, ratio: number, zOffset?: number, scale?: number): boolean` |
+| method | `removeBossBar(bossEntId: number): void` |
+| method | `recordBossDamage(bossEntId: number, origin: Vec3, damage: number, critical?: boolean): void` |
+| method | `setPlayerEnabled(playerId: number, enabled: boolean): void` |
+| method | `isPlayerEnabled(playerId: number): boolean` |
+| method | `clear(): void` |
+| method | `stats(): WorldUiStats` |
 
 ## Enumerations
 
@@ -490,32 +460,32 @@ These are native opaque handles, not serializable records. Identity and engine-o
 
 ### `Entity`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `readonly id: number` |  |
-| property | `readonly valid: boolean` |  |
-| property | `readonly classname: string` |  |
-| property | `readonly targetname: string` |  |
-| property | `readonly target: string` |  |
-| property | `readonly message: string` |  |
-| property | `origin: Vec3` |  |
-| property | `velocity: Vec3` |  |
-| property | `angles: Vec3` |  |
-| property | `readonly mins: Vec3` |  |
-| property | `readonly maxs: Vec3` |  |
-| property | `health: number` |  |
-| property | `maxHealth: number` |  |
-| property | `owner: number` |  |
-| property | `solid: number` |  |
-| property | `moveType: number` |  |
-| method | `setBounds(mins: Vec3, maxs: Vec3): void` |  |
-| method | `getIntUser(slot: 1 | 2 | 3 | 4): number` |  |
-| method | `setIntUser(slot: 1 | 2 | 3 | 4, value: number): void` |  |
-| method | `setNextThink(gameTime: number): void` |  |
-| method | `setRendering(fx: number, color: ColorRgb, mode: number, amount: number): void` |  |
-| method | `setAnim(sequence: number, framerate?: number, forceRestart?: boolean): void` |  |
-| property | `dmgtime: number` |  |
-| method | `remove(): void` |  |
+| Kind | Member |
+|---|---|
+| property | `readonly id: number` |
+| property | `readonly valid: boolean` |
+| property | `readonly classname: string` |
+| property | `readonly targetname: string` |
+| property | `readonly target: string` |
+| property | `readonly message: string` |
+| property | `origin: Vec3` |
+| property | `velocity: Vec3` |
+| property | `angles: Vec3` |
+| property | `readonly mins: Vec3` |
+| property | `readonly maxs: Vec3` |
+| property | `health: number` |
+| property | `maxHealth: number` |
+| property | `owner: number` |
+| property | `solid: number` |
+| property | `moveType: number` |
+| method | `setBounds(mins: Vec3, maxs: Vec3): void` |
+| method | `getIntUser(slot: 1 | 2 | 3 | 4): number` |
+| method | `setIntUser(slot: 1 | 2 | 3 | 4, value: number): void` |
+| method | `setNextThink(gameTime: number): void` |
+| method | `setRendering(fx: number, color: ColorRgb, mode: number, amount: number): void` |
+| method | `setAnim(sequence: number, framerate?: number, forceRestart?: boolean): void` |
+| property | `dmgtime: number` |
+| method | `remove(): void` |
 
 ## Events
 
@@ -569,338 +539,338 @@ These are native opaque handles, not serializable records. Identity and engine-o
 
 Cancellable: **yes**. Native mutable fields: `damage`.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `entity: Entity` |  |
-| property | `inflictor: number` |  |
-| property | `attacker: Player | null` |  |
-| property | `damage: number` |  |
-| property | `damageBits: number` |  |
+| Kind | Member |
+|---|---|
+| property | `entity: Entity` |
+| property | `inflictor: number` |
+| property | `attacker: Player | null` |
+| property | `damage: number` |
+| property | `damageBits: number` |
 
 #### `can_have_player_item` → `CanHavePlayerItemEvent`
 
 Cancellable: **yes**. Native mutable fields: `canHave`.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `player: Player` |  |
-| property | `itemId: number` |  |
-| property | `canHave: boolean` |  |
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `itemId: number` |
+| property | `canHave: boolean` |
 
 #### `check_win_conditions` → `CancellableEvent`
 
 Cancellable: **yes**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `readonly cancelled: boolean` |  |
-| method | `cancel(): void` |  |
+| Kind | Member |
+|---|---|
+| property | `readonly cancelled: boolean` |
+| method | `cancel(): void` |
 
 #### `choose_team` → `ChooseTeamEvent`
 
 Cancellable: **yes**. Native mutable fields: `slot`.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `player: Player` |  |
-| property | `slot: number` |  |
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `slot: number` |
 
 #### `client_command` → `ClientCommandEvent`
 
 Cancellable: **yes**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `player: Player` |  |
-| property | `command: string` |  |
-| property | `args: string` |  |
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `command: string` |
+| property | `args: string` |
 
 #### `entity_breakable_damage` → `BreakableDamageEvent`
 
 Cancellable: **yes**. Native mutable fields: `damage`.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `entity: Entity` |  |
-| property | `inflictor: number` |  |
-| property | `attacker: Player | null` |  |
-| property | `damage: number` |  |
-| property | `damageBits: number` |  |
+| Kind | Member |
+|---|---|
+| property | `entity: Entity` |
+| property | `inflictor: number` |
+| property | `attacker: Player | null` |
+| property | `damage: number` |
+| property | `damageBits: number` |
 
 #### `entity_breakable_killed` → `BreakableKilledEvent`
 
 Cancellable: **no**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `entity: Entity` |  |
-| property | `attacker: Player | null` |  |
+| Kind | Member |
+|---|---|
+| property | `entity: Entity` |
+| property | `attacker: Player | null` |
 
 #### `entity_touch` → `EntityTouchEvent`
 
 Cancellable: **yes**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `entity: Entity` |  |
-| property | `other: number` |  |
+| Kind | Member |
+|---|---|
+| property | `entity: Entity` |
+| property | `other: number` |
 
 #### `entity_use` → `EntityUseEvent`
 
 Cancellable: **yes**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `entity: Entity` |  |
-| property | `caller: number` |  |
-| property | `activator: number` |  |
-| property | `useType: number` |  |
-| property | `value: number` |  |
+| Kind | Member |
+|---|---|
+| property | `entity: Entity` |
+| property | `caller: number` |
+| property | `activator: number` |
+| property | `useType: number` |
+| property | `value: number` |
 
 #### `game_text` → `GameTextEvent`
 
 Cancellable: **no**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `entity: Entity` |  |
-| property | `activator: number` |  |
-| property | `targetname: string` |  |
-| property | `message: string` |  |
-| property | `holdTime: number` |  |
+| Kind | Member |
+|---|---|
+| property | `entity: Entity` |
+| property | `activator: number` |
+| property | `targetname: string` |
+| property | `message: string` |
+| property | `holdTime: number` |
 
 #### `grenade_explode` → `GrenadeExplodeEvent`
 
 Cancellable: **yes**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `owner: Player | null` |  |
-| property | `grenadeEnt: number` |  |
-| property | `slot: GrenadeSlot` |  |
-| property | `origin: Vec3` |  |
+| Kind | Member |
+|---|---|
+| property | `owner: Player | null` |
+| property | `grenadeEnt: number` |
+| property | `slot: GrenadeSlot` |
+| property | `origin: Vec3` |
 
 #### `grenade_throw` → `GrenadeThrowEvent`
 
 Cancellable: **yes**. Native mutable fields: `fuseTime`.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `player: Player` |  |
-| property | `grenadeEnt: number` |  |
-| property | `slot: GrenadeSlot` |  |
-| property | `fuseTime: number` |  |
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `grenadeEnt: number` |
+| property | `slot: GrenadeSlot` |
+| property | `fuseTime: number` |
 
 #### `has_restrict_item` → `HasRestrictItemEvent`
 
 Cancellable: **yes**. Native mutable fields: `restricted`.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `player: Player` |  |
-| property | `itemId: number` |  |
-| property | `restType: number` |  |
-| property | `restricted: boolean` |  |
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `itemId: number` |
+| property | `restType: number` |
+| property | `restricted: boolean` |
 
 #### `laser_hit` → `LaserHitEvent`
 
 Cancellable: **no**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `laserId: number` |  |
-| property | `tag: string` |  |
-| property | `player: Player` |  |
-| property | `hitPos: Vec3` |  |
-| property | `velocity: Vec3` |  |
-| property | `ducking: boolean` |  |
+| Kind | Member |
+|---|---|
+| property | `laserId: number` |
+| property | `tag: string` |
+| property | `player: Player` |
+| property | `hitPos: Vec3` |
+| property | `velocity: Vec3` |
+| property | `ducking: boolean` |
 
 #### `menu_response` → `MenuResponseEvent`
 
 Cancellable: **no**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `player: Player` |  |
-| property | `menuId: number` |  |
-| property | `itemIndex: number` |  |
-| property | `itemId: string` |  |
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `menuId: number` |
+| property | `itemIndex: number` |
+| property | `itemId: string` |
 
 #### `player_blind` → `PlayerBlindEvent`
 
 Cancellable: **yes**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `player: Player` |  |
-| property | `untilTime: number` |  |
-| property | `holdTime: number` |  |
-| property | `fadeTime: number` |  |
-| property | `alpha: number` |  |
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `untilTime: number` |
+| property | `holdTime: number` |
+| property | `fadeTime: number` |
+| property | `alpha: number` |
 
 #### `player_can_respawn` → `PlayerCanRespawnEvent`
 
 Cancellable: **yes**. Native mutable fields: `canRespawn`.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `player: Player` |  |
-| property | `canRespawn: boolean` |  |
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `canRespawn: boolean` |
 
 #### `player_connect` → `PlayerConnectEvent`
 
 Cancellable: **yes**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `playerId: number` |  |
-| property | `name: string` |  |
-| property | `ip: string` |  |
+| Kind | Member |
+|---|---|
+| property | `playerId: number` |
+| property | `name: string` |
+| property | `ip: string` |
 
 #### `player_disconnect` → `PlayerDisconnectEvent`
 
 Cancellable: **no**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `playerId: number` |  |
-| property | `reason: string` |  |
+| Kind | Member |
+|---|---|
+| property | `playerId: number` |
+| property | `reason: string` |
 
 #### `player_jump_post` → `PlayerJumpPostEvent`
 
 Cancellable: **no**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `player: Player` |  |
-| property | `velocity: Vec3` |  |
-| property | `flags: number` |  |
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `velocity: Vec3` |
+| property | `flags: number` |
 
 #### `player_jump_pre` → `PlayerJumpPreEvent`
 
 Cancellable: **yes**. Native mutable fields: `velocity`.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `player: Player` |  |
-| property | `velocity: Vec3` |  |
-| property | `flags: number` |  |
-| property | `oldButtons: number` |  |
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `velocity: Vec3` |
+| property | `flags: number` |
+| property | `oldButtons: number` |
 
 #### `player_killed` → `PlayerKilledEvent`
 
 Cancellable: **no**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `victim: Player` |  |
-| property | `attacker: Player | null` |  |
-| property | `inflictor: number` |  |
-| property | `gibMode: number` |  |
-| property | `headshot: boolean` |  |
+| Kind | Member |
+|---|---|
+| property | `victim: Player` |
+| property | `attacker: Player | null` |
+| property | `inflictor: number` |
+| property | `gibMode: number` |
+| property | `headshot: boolean` |
 
 #### `player_reset_maxspeed` → `PlayerResetMaxSpeedEvent`
 
 Cancellable: **yes**. Native mutable fields: `maxSpeed`.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `player: Player` |  |
-| property | `maxSpeed: number` |  |
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `maxSpeed: number` |
 
 #### `player_take_damage` → `PlayerTakeDamageEvent`
 
 Cancellable: **yes**. Native mutable fields: `damage`.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `victim: Player` |  |
-| property | `inflictor: number` |  |
-| property | `attacker: Player | null` |  |
-| property | `damage: number` |  |
-| property | `damageBits: number` |  |
-| property | `hitgroup: number` |  |
+| Kind | Member |
+|---|---|
+| property | `victim: Player` |
+| property | `inflictor: number` |
+| property | `attacker: Player | null` |
+| property | `damage: number` |
+| property | `damageBits: number` |
+| property | `hitgroup: number` |
 
 #### `player_take_damage_impulse` → `PlayerTakeDamageImpulseEvent`
 
 Cancellable: **yes**. Native mutable fields: `knockbackForce`, `velModifier`.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `victim: Player` |  |
-| property | `attacker: Player | null` |  |
-| property | `knockbackForce: number` |  |
-| property | `velModifier: number` |  |
+| Kind | Member |
+|---|---|
+| property | `victim: Player` |
+| property | `attacker: Player | null` |
+| property | `knockbackForce: number` |
+| property | `velModifier: number` |
 
 #### `player_trace_attack` → `PlayerTraceAttackEvent`
 
 Cancellable: **yes**. Native mutable fields: `damage`, `dir`.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `victim: Player` |  |
-| property | `attacker: Player | null` |  |
-| property | `damage: number` |  |
-| property | `dir: Vec3` |  |
-| property | `hitgroup: number` |  |
-| property | `damageBits: number` |  |
+| Kind | Member |
+|---|---|
+| property | `victim: Player` |
+| property | `attacker: Player | null` |
+| property | `damage: number` |
+| property | `dir: Vec3` |
+| property | `hitgroup: number` |
+| property | `damageBits: number` |
 
 #### `round_end` → `RoundEndEvent`
 
 Cancellable: **yes**. Native mutable fields: `delay`.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `status: WinStatus` |  |
-| property | `scenarioEvent: number` |  |
-| property | `delay: number` |  |
+| Kind | Member |
+|---|---|
+| property | `status: WinStatus` |
+| property | `scenarioEvent: number` |
+| property | `delay: number` |
 
 #### `round_start` → `RoundStartEvent`
 
 Cancellable: **no**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `completeReset: boolean` |  |
+| Kind | Member |
+|---|---|
+| property | `completeReset: boolean` |
 
 #### `round_start_pre` → `RoundStartEvent`
 
 Cancellable: **no**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `completeReset: boolean` |  |
+| Kind | Member |
+|---|---|
+| property | `completeReset: boolean` |
 
 #### `show_vgui_menu` → `ShowVguiMenuEvent`
 
 Cancellable: **yes**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `player: Player` |  |
-| property | `menuId: number` |  |
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `menuId: number` |
 
 #### `weapon_deploy` → `WeaponDeployEvent`
 
 Cancellable: **yes**. Native mutable fields: `viewModel`, `weaponModel`.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `player: Player` |  |
-| property | `weaponEnt: number` |  |
-| property | `weaponId: number` |  |
-| property | `viewModel: string` |  |
-| property | `weaponModel: string` |  |
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `weaponEnt: number` |
+| property | `weaponId: number` |
+| property | `viewModel: string` |
+| property | `weaponModel: string` |
 
 #### `weapon_reload` → `WeaponReloadEvent`
 
 Cancellable: **no**. Native mutable fields: none.
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `player: Player` |  |
-| property | `weaponEnt: number` |  |
-| property | `weaponId: number` |  |
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `weaponEnt: number` |
+| property | `weaponId: number` |
 
 ## Type catalog
 
@@ -912,389 +882,389 @@ Cancellable: **no**. Native mutable fields: none.
 
 ### `BossArenaWall`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `ax: number` |  |
-| property | `ay: number` |  |
-| property | `bx: number` |  |
-| property | `by: number` |  |
-| property | `minZ?: number` |  |
-| property | `maxZ?: number` |  |
-| property | `halfThickness?: number` |  |
+| Kind | Member |
+|---|---|
+| property | `ax: number` |
+| property | `ay: number` |
+| property | `bx: number` |
+| property | `by: number` |
+| property | `minZ?: number` |
+| property | `maxZ?: number` |
+| property | `halfThickness?: number` |
 
 ### `BossEntitySpec`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `origin: Vec3` |  |
-| property | `model: string` |  |
-| property | `mins?: Vec3` |  |
-| property | `maxs?: Vec3` |  |
-| property | `sequence?: number` |  |
-| property | `framerate?: number` |  |
-| property | `scale?: number` |  |
-| property | `color?: ColorRgb` |  |
-| property | `renderFx?: number` |  |
-| property | `renderAmt?: number` |  |
+| Kind | Member |
+|---|---|
+| property | `origin: Vec3` |
+| property | `model: string` |
+| property | `mins?: Vec3` |
+| property | `maxs?: Vec3` |
+| property | `sequence?: number` |
+| property | `framerate?: number` |
+| property | `scale?: number` |
+| property | `color?: ColorRgb` |
+| property | `renderFx?: number` |
+| property | `renderAmt?: number` |
 
 ### `BossMotorCommand`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `mode?: BossMoveMode` |  |
-| property | `goal?: Vec3` |  |
-| property | `facePos?: Vec3` |  |
-| property | `hasFacePos?: boolean` |  |
-| property | `dashDir?: Vec3` |  |
-| property | `desiredSpeed?: number` |  |
-| property | `maxTurnRateDeg?: number` |  |
-| property | `leashCenter?: Vec3` |  |
-| property | `leashRadius?: number` |  |
-| property | `animLocked?: boolean` |  |
-| property | `allowDrop?: boolean` |  |
-| property | `preferRun?: boolean` |  |
+| Kind | Member |
+|---|---|
+| property | `mode?: BossMoveMode` |
+| property | `goal?: Vec3` |
+| property | `facePos?: Vec3` |
+| property | `hasFacePos?: boolean` |
+| property | `dashDir?: Vec3` |
+| property | `desiredSpeed?: number` |
+| property | `maxTurnRateDeg?: number` |
+| property | `leashCenter?: Vec3` |
+| property | `leashRadius?: number` |
+| property | `animLocked?: boolean` |
+| property | `allowDrop?: boolean` |
+| property | `preferRun?: boolean` |
 
 ### `BossMotorConfig`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `bodyRadius?: number` |  |
-| property | `minsZ?: number` |  |
-| property | `maxsZ?: number` |  |
-| property | `hoverZ?: number` |  |
-| property | `hoverBobAmp?: number` |  |
-| property | `hoverBobFreq?: number` |  |
-| property | `initialFloorZ?: number` |  |
-| property | `stepHeight?: number` |  |
-| property | `maxSafeDrop?: number` |  |
-| property | `accel?: number` |  |
-| property | `decel?: number` |  |
-| property | `turnRateDeg?: number` |  |
-| property | `nominalWalkSpeed?: number` |  |
-| property | `nominalRunSpeed?: number` |  |
-| property | `seqIdle?: number` |  |
-| property | `seqWalk?: number` |  |
-| property | `seqRun?: number` |  |
-| property | `separationEnabled?: boolean` |  |
-| property | `walls?: BossArenaWall[]` |  |
+| Kind | Member |
+|---|---|
+| property | `bodyRadius?: number` |
+| property | `minsZ?: number` |
+| property | `maxsZ?: number` |
+| property | `hoverZ?: number` |
+| property | `hoverBobAmp?: number` |
+| property | `hoverBobFreq?: number` |
+| property | `initialFloorZ?: number` |
+| property | `stepHeight?: number` |
+| property | `maxSafeDrop?: number` |
+| property | `accel?: number` |
+| property | `decel?: number` |
+| property | `turnRateDeg?: number` |
+| property | `nominalWalkSpeed?: number` |
+| property | `nominalRunSpeed?: number` |
+| property | `seqIdle?: number` |
+| property | `seqWalk?: number` |
+| property | `seqRun?: number` |
+| property | `separationEnabled?: boolean` |
+| property | `walls?: BossArenaWall[]` |
 
 ### `BossMotorState`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `active: boolean` |  |
-| property | `origin: Vec3` |  |
-| property | `velocity: Vec3` |  |
-| property | `speed2D: number` |  |
-| property | `yaw: number` |  |
-| property | `floorZ: number` |  |
-| property | `onGround: boolean` |  |
-| property | `wallBlocked: boolean` |  |
-| property | `wallHit: boolean` |  |
-| property | `wallNormal: Vec3` |  |
-| property | `stuckTime: number` |  |
+| Kind | Member |
+|---|---|
+| property | `active: boolean` |
+| property | `origin: Vec3` |
+| property | `velocity: Vec3` |
+| property | `speed2D: number` |
+| property | `yaw: number` |
+| property | `floorZ: number` |
+| property | `onGround: boolean` |
+| property | `wallBlocked: boolean` |
+| property | `wallHit: boolean` |
+| property | `wallNormal: Vec3` |
+| property | `stuckTime: number` |
 
 ### `BotState`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `available: boolean` |  |
-| property | `alive: boolean` |  |
-| property | `origin: Vec3` |  |
-| property | `node: number` |  |
-| property | `goal: number` |  |
-| property | `task: number` |  |
-| property | `taskData: number` |  |
-| property | `difficulty: number` |  |
-| property | `personality: number` |  |
-| property | `enemy: number` |  |
-| property | `weapon: number` |  |
-| property | `stuckTime: number` |  |
+| Kind | Member |
+|---|---|
+| property | `available: boolean` |
+| property | `alive: boolean` |
+| property | `origin: Vec3` |
+| property | `node: number` |
+| property | `goal: number` |
+| property | `task: number` |
+| property | `taskData: number` |
+| property | `difficulty: number` |
+| property | `personality: number` |
+| property | `enemy: number` |
+| property | `weapon: number` |
+| property | `stuckTime: number` |
 
 ### `BspActivatorLink`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `activatorBspIndex: number` |  |
-| property | `activatorClassname: string` |  |
-| property | `activatorTargetname: string` |  |
-| property | `activatorPos: Vec3` |  |
-| property | `method: BspActivationMethod` |  |
-| property | `totalDelaySec: number` |  |
-| property | `waitSec: number` |  |
-| property | `depth: number` |  |
+| Kind | Member |
+|---|---|
+| property | `activatorBspIndex: number` |
+| property | `activatorClassname: string` |
+| property | `activatorTargetname: string` |
+| property | `activatorPos: Vec3` |
+| property | `method: BspActivationMethod` |
+| property | `totalDelaySec: number` |
+| property | `waitSec: number` |
+| property | `depth: number` |
 
 ### `BspBreakableInfo`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `bspIndex: number` |  |
-| property | `targetname: string` |  |
-| property | `model: string` |  |
-| property | `centroid: Vec3` |  |
-| property | `mins: Vec3` |  |
-| property | `maxs: Vec3` |  |
-| property | `health: number` |  |
-| property | `triggerOnly: boolean` |  |
-| property | `kind: BspBreakableKind` |  |
-| property | `activators: BspActivatorLink[]` |  |
+| Kind | Member |
+|---|---|
+| property | `bspIndex: number` |
+| property | `targetname: string` |
+| property | `model: string` |
+| property | `centroid: Vec3` |
+| property | `mins: Vec3` |
+| property | `maxs: Vec3` |
+| property | `health: number` |
+| property | `triggerOnly: boolean` |
+| property | `kind: BspBreakableKind` |
+| property | `activators: BspActivatorLink[]` |
 
 ### `BspButtonInfo`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `bspIndex: number` |  |
-| property | `classname: string` |  |
-| property | `targetname: string` |  |
-| property | `target: string` |  |
-| property | `model: string` |  |
-| property | `position: Vec3` |  |
-| property | `mins: Vec3` |  |
-| property | `maxs: Vec3` |  |
-| property | `method: BspActivationMethod` |  |
-| property | `waitSec: number` |  |
-| property | `delaySec: number` |  |
-| property | `targetBspIndices: number[]` |  |
+| Kind | Member |
+|---|---|
+| property | `bspIndex: number` |
+| property | `classname: string` |
+| property | `targetname: string` |
+| property | `target: string` |
+| property | `model: string` |
+| property | `position: Vec3` |
+| property | `mins: Vec3` |
+| property | `maxs: Vec3` |
+| property | `method: BspActivationMethod` |
+| property | `waitSec: number` |
+| property | `delaySec: number` |
+| property | `targetBspIndices: number[]` |
 
 ### `BspCausalGraph`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `doors: BspDoorInfo[]` |  |
-| property | `breakables: BspBreakableInfo[]` |  |
-| property | `vehicles: BspVehicleInfo[]` |  |
-| property | `teleports: BspTeleportInfo[]` |  |
-| property | `buttons: BspButtonInfo[]` |  |
+| Kind | Member |
+|---|---|
+| property | `doors: BspDoorInfo[]` |
+| property | `breakables: BspBreakableInfo[]` |
+| property | `vehicles: BspVehicleInfo[]` |
+| property | `teleports: BspTeleportInfo[]` |
+| property | `buttons: BspButtonInfo[]` |
 
 ### `BspDoorInfo`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `bspIndex: number` |  |
-| property | `classname: string` |  |
-| property | `targetname: string` |  |
-| property | `model: string` |  |
-| property | `centroid: Vec3` |  |
-| property | `mins: Vec3` |  |
-| property | `maxs: Vec3` |  |
-| property | `startOpen: boolean` |  |
-| property | `toggleable: boolean` |  |
-| property | `useOnly: boolean` |  |
-| property | `passable: boolean` |  |
-| property | `waitSec: number` |  |
-| property | `activators: BspActivatorLink[]` |  |
+| Kind | Member |
+|---|---|
+| property | `bspIndex: number` |
+| property | `classname: string` |
+| property | `targetname: string` |
+| property | `model: string` |
+| property | `centroid: Vec3` |
+| property | `mins: Vec3` |
+| property | `maxs: Vec3` |
+| property | `startOpen: boolean` |
+| property | `toggleable: boolean` |
+| property | `useOnly: boolean` |
+| property | `passable: boolean` |
+| property | `waitSec: number` |
+| property | `activators: BspActivatorLink[]` |
 
 ### `BspEntityInfo`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `bspIndex: number` |  |
-| property | `classname: string` |  |
-| property | `targetname: string` |  |
-| property | `target: string` |  |
-| property | `message: string` |  |
-| property | `model: string` |  |
-| property | `spawnflags: number` |  |
-| property | `wait: number` |  |
-| property | `delay: number` |  |
-| property | `health: number` |  |
-| property | `origin: Vec3` |  |
-| property | `mins: Vec3` |  |
-| property | `maxs: Vec3` |  |
-| property | `centroid: Vec3` |  |
-| property | `hasBrushBounds: boolean` |  |
-| property | `outputs: BspTargetLink[]` |  |
-| property | `reverseActivators: number[]` |  |
-| property | `props: Record<string, string>` |  |
+| Kind | Member |
+|---|---|
+| property | `bspIndex: number` |
+| property | `classname: string` |
+| property | `targetname: string` |
+| property | `target: string` |
+| property | `message: string` |
+| property | `model: string` |
+| property | `spawnflags: number` |
+| property | `wait: number` |
+| property | `delay: number` |
+| property | `health: number` |
+| property | `origin: Vec3` |
+| property | `mins: Vec3` |
+| property | `maxs: Vec3` |
+| property | `centroid: Vec3` |
+| property | `hasBrushBounds: boolean` |
+| property | `outputs: BspTargetLink[]` |
+| property | `reverseActivators: number[]` |
+| property | `props: Record<string, string>` |
 
 ### `BspMapData`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `mapName: string` |  |
-| property | `bspPath: string` |  |
-| property | `valid: boolean` |  |
-| property | `bspVersion: number` |  |
-| property | `parseTimeMs: number` |  |
-| property | `entities: BspEntityInfo[]` |  |
-| property | `objectives: BspObjectiveInfo[]` |  |
-| property | `causal: BspCausalGraph` |  |
+| Kind | Member |
+|---|---|
+| property | `mapName: string` |
+| property | `bspPath: string` |
+| property | `valid: boolean` |
+| property | `bspVersion: number` |
+| property | `parseTimeMs: number` |
+| property | `entities: BspEntityInfo[]` |
+| property | `objectives: BspObjectiveInfo[]` |
+| property | `causal: BspCausalGraph` |
 
 ### `BspModelBounds`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `mins: Vec3` |  |
-| property | `maxs: Vec3` |  |
-| property | `origin?: Vec3` |  |
+| Kind | Member |
+|---|---|
+| property | `mins: Vec3` |
+| property | `maxs: Vec3` |
+| property | `origin?: Vec3` |
 
 ### `BspObjectiveInfo`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `bspIndex: number` |  |
-| property | `classname: string` |  |
-| property | `targetname: string` |  |
-| property | `label: string` |  |
-| property | `position: Vec3` |  |
-| property | `defendSeconds: number` |  |
-| property | `isEscape: boolean` |  |
-| property | `order: number` |  |
+| Kind | Member |
+|---|---|
+| property | `bspIndex: number` |
+| property | `classname: string` |
+| property | `targetname: string` |
+| property | `label: string` |
+| property | `position: Vec3` |
+| property | `defendSeconds: number` |
+| property | `isEscape: boolean` |
+| property | `order: number` |
 
 ### `BspTargetLink`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `target: string` |  |
-| property | `delaySec: number` |  |
+| Kind | Member |
+|---|---|
+| property | `target: string` |
+| property | `delaySec: number` |
 
 ### `BspTeleportInfo`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `triggerBspIndex: number` |  |
-| property | `targetname: string` |  |
-| property | `destName: string` |  |
-| property | `model: string` |  |
-| property | `triggerOrigin: Vec3` |  |
-| property | `triggerMins: Vec3` |  |
-| property | `triggerMaxs: Vec3` |  |
-| property | `destOrigin: Vec3` |  |
-| property | `destAngles: Vec3` |  |
-| property | `hasDestination: boolean` |  |
-| property | `startsDisabled: boolean` |  |
-| property | `activators: BspActivatorLink[]` |  |
+| Kind | Member |
+|---|---|
+| property | `triggerBspIndex: number` |
+| property | `targetname: string` |
+| property | `destName: string` |
+| property | `model: string` |
+| property | `triggerOrigin: Vec3` |
+| property | `triggerMins: Vec3` |
+| property | `triggerMaxs: Vec3` |
+| property | `destOrigin: Vec3` |
+| property | `destAngles: Vec3` |
+| property | `hasDestination: boolean` |
+| property | `startsDisabled: boolean` |
+| property | `activators: BspActivatorLink[]` |
 
 ### `BspVehicleInfo`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `bspIndex: number` |  |
-| property | `classname: string` |  |
-| property | `targetname: string` |  |
-| property | `model: string` |  |
-| property | `boardingOrigin: Vec3` |  |
-| property | `finalDestination: Vec3` |  |
-| property | `mins: Vec3` |  |
-| property | `maxs: Vec3` |  |
-| property | `safeDeckMins: Vec3` |  |
-| property | `safeDeckMaxs: Vec3` |  |
-| property | `speed: number` |  |
-| property | `totalTravelDist: number` |  |
-| property | `isEscapeVehicle: boolean` |  |
-| property | `waypoints: BspVehicleWaypoint[]` |  |
-| property | `activators: BspActivatorLink[]` |  |
+| Kind | Member |
+|---|---|
+| property | `bspIndex: number` |
+| property | `classname: string` |
+| property | `targetname: string` |
+| property | `model: string` |
+| property | `boardingOrigin: Vec3` |
+| property | `finalDestination: Vec3` |
+| property | `mins: Vec3` |
+| property | `maxs: Vec3` |
+| property | `safeDeckMins: Vec3` |
+| property | `safeDeckMaxs: Vec3` |
+| property | `speed: number` |
+| property | `totalTravelDist: number` |
+| property | `isEscapeVehicle: boolean` |
+| property | `waypoints: BspVehicleWaypoint[]` |
+| property | `activators: BspActivatorLink[]` |
 
 ### `BspVehicleWaypoint`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `bspIndex: number` |  |
-| property | `targetname: string` |  |
-| property | `origin: Vec3` |  |
-| property | `speed: number` |  |
-| property | `fireTarget: string` |  |
-| property | `isStop: boolean` |  |
+| Kind | Member |
+|---|---|
+| property | `bspIndex: number` |
+| property | `targetname: string` |
+| property | `origin: Vec3` |
+| property | `speed: number` |
+| property | `fireTarget: string` |
+| property | `isStop: boolean` |
 
 ### `ColorRgb`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `r: number` |  |
-| property | `g: number` |  |
-| property | `b: number` |  |
+| Kind | Member |
+|---|---|
+| property | `r: number` |
+| property | `g: number` |
+| property | `b: number` |
 
 ### `DhudOptions`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `r?: number` |  |
-| property | `g?: number` |  |
-| property | `b?: number` |  |
-| property | `x?: number` |  |
-| property | `y?: number` |  |
-| property | `effects?: number` |  |
-| property | `fxTime?: number` |  |
-| property | `holdTime?: number` |  |
-| property | `fadeIn?: number` |  |
-| property | `fadeOut?: number` |  |
+| Kind | Member |
+|---|---|
+| property | `r?: number` |
+| property | `g?: number` |
+| property | `b?: number` |
+| property | `x?: number` |
+| property | `y?: number` |
+| property | `effects?: number` |
+| property | `fxTime?: number` |
+| property | `holdTime?: number` |
+| property | `fadeIn?: number` |
+| property | `fadeOut?: number` |
 
 ### `EzAmbienceTrack`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `id: number` |  |
-| property | `modeName: string` |  |
-| property | `soundPath: string` |  |
-| property | `lengthSec: number` |  |
+| Kind | Member |
+|---|---|
+| property | `id: number` |
+| property | `modeName: string` |
+| property | `soundPath: string` |
+| property | `lengthSec: number` |
 
 ### `EzGamemodesSnapshot`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `list: string[]` |  |
-| property | `defaultId: number` |  |
-| property | `currentId: number` |  |
-| property | `nextId: number` |  |
+| Kind | Member |
+|---|---|
+| property | `list: string[]` |
+| property | `defaultId: number` |
+| property | `currentId: number` |
+| property | `nextId: number` |
 
 ### `EzHumanClassRecord`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `id: number` |  |
-| property | `name: string` |  |
-| property | `desc: string` |  |
-| property | `model: string` |  |
-| property | `health: number` |  |
-| property | `armor: number` |  |
-| property | `speedFactor: boolean` |  |
-| property | `speed: number` |  |
-| property | `gravity: number` |  |
-| property | `level: number` |  |
+| Kind | Member |
+|---|---|
+| property | `id: number` |
+| property | `name: string` |
+| property | `desc: string` |
+| property | `model: string` |
+| property | `health: number` |
+| property | `armor: number` |
+| property | `speedFactor: boolean` |
+| property | `speed: number` |
+| property | `gravity: number` |
+| property | `level: number` |
 
 ### `EzItemRecord`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `id: number` |  |
-| property | `name: string` |  |
-| property | `cost: number` |  |
-| property | `limit: number` |  |
-| property | `level: number` |  |
-| property | `globalLimit: number` |  |
-| property | `vipFlags: number` |  |
+| Kind | Member |
+|---|---|
+| property | `id: number` |
+| property | `name: string` |
+| property | `cost: number` |
+| property | `limit: number` |
+| property | `level: number` |
+| property | `globalLimit: number` |
+| property | `vipFlags: number` |
 
 ### `EzXVarsPatch`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `roundNum?: number` |  |
-| property | `roundTime?: number` |  |
-| property | `fixSpawn?: number` |  |
-| property | `gameStarted?: number` |  |
-| property | `gameChosen?: number` |  |
-| property | `respawnAsZombie?: number` |  |
-| property | `updateAvailable?: number` |  |
-| property | `blockInfectEff?: number` |  |
-| property | `sky3dEnt?: number` |  |
-| property | `freezeZombie?: number` |  |
-| property | `weaponsDisabled?: number` |  |
-| property | `itemsDisabled?: number` |  |
+| Kind | Member |
+|---|---|
+| property | `roundNum?: number` |
+| property | `roundTime?: number` |
+| property | `fixSpawn?: number` |
+| property | `gameStarted?: number` |
+| property | `gameChosen?: number` |
+| property | `respawnAsZombie?: number` |
+| property | `updateAvailable?: number` |
+| property | `blockInfectEff?: number` |
+| property | `sky3dEnt?: number` |
+| property | `freezeZombie?: number` |
+| property | `weaponsDisabled?: number` |
+| property | `itemsDisabled?: number` |
 
 ### `EzZombieClassRecord`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `id: number` |  |
-| property | `name: string` |  |
-| property | `desc: string` |  |
-| property | `model: string` |  |
-| property | `melee: string` |  |
-| property | `health: number` |  |
-| property | `speed: number` |  |
-| property | `gravity: number` |  |
-| property | `knockback: number` |  |
-| property | `level: number` |  |
+| Kind | Member |
+|---|---|
+| property | `id: number` |
+| property | `name: string` |
+| property | `desc: string` |
+| property | `model: string` |
+| property | `melee: string` |
+| property | `health: number` |
+| property | `speed: number` |
+| property | `gravity: number` |
+| property | `knockback: number` |
+| property | `level: number` |
 
 ### `HudOptions`
 
@@ -1314,20 +1284,20 @@ Cancellable: **no**. Native mutable fields: none.
 
 ### `LaserBeamInfo`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `id: number` |  |
-| property | `tag: string` |  |
-| property | `startA: Vec3` |  |
-| property | `startB: Vec3` |  |
-| property | `curA: Vec3` |  |
-| property | `curB: Vec3` |  |
-| property | `velocity: Vec3` |  |
-| property | `elapsedSec: number` |  |
-| property | `telegraphSec: number` |  |
-| property | `durationSec: number` |  |
-| property | `active: boolean` |  |
-| property | `color: ColorRgb` |  |
+| Kind | Member |
+|---|---|
+| property | `id: number` |
+| property | `tag: string` |
+| property | `startA: Vec3` |
+| property | `startB: Vec3` |
+| property | `curA: Vec3` |
+| property | `curB: Vec3` |
+| property | `velocity: Vec3` |
+| property | `elapsedSec: number` |
+| property | `telegraphSec: number` |
+| property | `durationSec: number` |
+| property | `active: boolean` |
+| property | `color: ColorRgb` |
 
 ### `LaserBeamSpec`
 
@@ -1362,72 +1332,72 @@ Cancellable: **no**. Native mutable fields: none.
 
 ### `MenuItemSpec`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `id: string` |  |
-| property | `label: string` |  |
-| property | `enabled?: boolean` |  |
+| Kind | Member |
+|---|---|
+| property | `id: string` |
+| property | `label: string` |
+| property | `enabled?: boolean` |
 
 ### `MenuSpec`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `title: string` |  |
-| property | `items: MenuItemSpec[]` |  |
-| property | `timeoutSec?: number` |  |
-| property | `exitOption?: boolean` |  |
+| Kind | Member |
+|---|---|
+| property | `title: string` |
+| property | `items: MenuItemSpec[]` |
+| property | `timeoutSec?: number` |
+| property | `exitOption?: boolean` |
 
 ### `PrecacheStats`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `open: boolean` |  |
-| property | `models: number` |  |
-| property | `sounds: number` |  |
-| property | `generic: number` |  |
-| property | `maxModels: number` |  |
-| property | `maxSounds: number` |  |
-| property | `maxGeneric: number` |  |
-| property | `lateBlocked: number` |  |
+| Kind | Member |
+|---|---|
+| property | `open: boolean` |
+| property | `models: number` |
+| property | `sounds: number` |
+| property | `generic: number` |
+| property | `maxModels: number` |
+| property | `maxSounds: number` |
+| property | `maxGeneric: number` |
+| property | `lateBlocked: number` |
 
 ### `ScreenFadeOptions`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `duration?: number` |  |
-| property | `hold?: number` |  |
-| property | `flags?: number` |  |
-| property | `r?: number` |  |
-| property | `g?: number` |  |
-| property | `b?: number` |  |
-| property | `alpha?: number` |  |
+| Kind | Member |
+|---|---|
+| property | `duration?: number` |
+| property | `hold?: number` |
+| property | `flags?: number` |
+| property | `r?: number` |
+| property | `g?: number` |
+| property | `b?: number` |
+| property | `alpha?: number` |
 
 ### `ScreenShakeOptions`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `amplitude?: number` |  |
-| property | `duration?: number` |  |
-| property | `frequency?: number` |  |
+| Kind | Member |
+|---|---|
+| property | `amplitude?: number` |
+| property | `duration?: number` |
+| property | `frequency?: number` |
 
 ### `TraceLineResult`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `endPos: Vec3` |  |
-| property | `planeNormal: Vec3` |  |
-| property | `fraction: number` |  |
-| property | `hitEnt: number` |  |
-| property | `allSolid: boolean` |  |
-| property | `startSolid: boolean` |  |
+| Kind | Member |
+|---|---|
+| property | `endPos: Vec3` |
+| property | `planeNormal: Vec3` |
+| property | `fraction: number` |
+| property | `hitEnt: number` |
+| property | `allSolid: boolean` |
+| property | `startSolid: boolean` |
 
 ### `Vec3`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `x: number` |  |
-| property | `y: number` |  |
-| property | `z: number` |  |
+| Kind | Member |
+|---|---|
+| property | `x: number` |
+| property | `y: number` |
+| property | `z: number` |
 
 ### `VmStats`
 
@@ -1450,257 +1420,48 @@ Cancellable: **no**. Native mutable fields: none.
 
 ### `WorldUiStats`
 
-| Kind | Member | Description |
-|---|---|---|
-| property | `activeBars: number` |  |
-| property | `activePopups: number` |  |
-| property | `hpSpriteReady: boolean` |  |
-| property | `dmgSpriteReady: boolean` |  |
-| property | `spritesReady: boolean` |  |
+| Kind | Member |
+|---|---|
+| property | `activeBars: number` |
+| property | `activePopups: number` |
+| property | `hpSpriteReady: boolean` |
+| property | `dmgSpriteReady: boolean` |
+| property | `spritesReady: boolean` |
 
 ## JS facade modules loaded by the entrypoint
 
-These source-derived modules are the ReZE gameplay facades loaded by `main.js`. They are regular ES modules, distinct from the injected built-in `"reze"` module. The export list is useful for discovery; their full TypeScript contracts are not yet generated.
-
-### `native/scripts/addons/bosses.js`
-
-```js
-import * as bosses from "./addons/bosses.js";
-```
-
-Exports: `PRESETS`, `PRESET_KEYS`, `TRIGGER_MODES`, `checkProximityBoxTriggers`, `createBossZoneFromTwoPoints`, `damageBoss`, `despawnAllBosses`, `exportBossZonesJson`, `getAbilityKeys`, `getActiveBossLockCount`, `getActiveBossStructureCount`, `getActiveBosses`, `getBoss`, `getBossAbilityState`, `getBossAiState`, `getBossZones`, `getFineTuneItems`, `getHeldTriggerCount`, `getSettingsItems`, `getZoneById`, `initBosses`, `isAnyBossActive`, `isEnabled`, `isEscapeLockedByBoss`, `killBoss`, `normalizeBossZone`, `nudgeBossZone`, `onTestZone`, `registerBossAbility`, `registerBossPreset`, `reloadBossZones`, `renderBossZoneWireframe`, `spawnBoss`, `spawnBossAtPlayer`, `triggerBossAbility`
-
-### `native/scripts/addons/bots.js`
-
-```js
-import * as bots from "./addons/bots.js";
-```
-
-Exports: `getStatus`, `initBots`
-
-### `native/scripts/addons/escalation.js`
-
-```js
-import * as escalation from "./addons/escalation.js";
-```
-
-Exports: `Stage`, `advanceStage`, `applyStageLighting`, `getEscalationState`, `getStageMeta`, `initEscalation`, `isEnabled`, `isFinalHoldDefend`, `recordRoundResult`, `setEscalationStage`
-
-### `native/scripts/addons/ez_compat.js`
-
-```js
-import * as ezCompat from "./addons/ez_compat.js";
-```
-
-Exports: `initEzCompat`, `isActive`, `syncAllFromHost`
-
-### `native/scripts/addons/grenades.js`
-
-```js
-import * as grenades from "./addons/grenades.js";
-```
-
-Exports: `burnPlayer`, `extinguishPlayer`, `freezePlayer`, `initGrenades`, `isBurning`, `isFrozen`, `unfreezePlayer`
-
-### `native/scripts/addons/items.js`
-
-```js
-import * as items from "./addons/items.js";
-```
-
-Exports: `initItems`, `pickDropSkill`
-
-### `native/scripts/addons/lasers.js`
-
-```js
-import * as lasers from "./addons/lasers.js";
-```
-
-Exports: `calibrateArena`, `checkProximityBoxTriggers`, `createLaserZoneFromTwoPoints`, `exportMapZonesJson`, `getGauntletState`, `getMapZones`, `getTopDodgers`, `getZoneById`, `initLasers`, `isEnabled`, `isGauntletActive`, `normalizeLaserZone`, `nudgeLaserZone`, `reloadMapZones`, `renderLaserZoneWireframe`, `startGauntlet`, `startGauntletAtPlayer`, `stopGauntlet`, `testLaserZone`
-
-### `native/scripts/addons/leader.js`
-
-```js
-import * as leader from "./addons/leader.js";
-```
-
-Exports: `initLeader`, `openLeaderOrVoteMenu`
-
-### `native/scripts/addons/mapvote.js`
-
-```js
-import * as mapvote from "./addons/mapvote.js";
-```
-
-Exports: `castRtv`, `getAvailableMaps`, `getNextMap`, `getRtvStatus`, `initMapVote`, `nominateMap`, `openMapVoteHub`, `openNominateMenu`, `startMapVote`
-
-### `native/scripts/addons/materia.js`
-
-```js
-import * as materia from "./addons/materia.js";
-```
-
-Exports: `MATERIA_PRESETS`, `MATERIA_TYPES`, `castPlayerMateria`, `clearRoundMateria`, `createMateriaZoneFromTwoPoints`, `dropPlayerMateria`, `formatEntWatchLines`, `getActiveEffectCounts`, `getActiveMateriaInstances`, `getActiveWallCount`, `getMateriaCustomMenuItems`, `getMateriaFineTuneItems`, `getMateriaPreset`, `getMateriaSettingsItems`, `getMateriaSpawns`, `getMateriaTypes`, `getMateriaZoneSummaryLines`, `getPlayerMateria`, `giveMateriaToPlayer`, `initMateria`, `isEntWatchEnabledFor`, `normalizeMateriaZone`, `nudgeMateriaZone`, `onMateriaCustomMenuAction`, `onMateriaTestZone`, `registerMateriaType`, `reloadMateriaSpawns`, `renderMateriaZoneWireframe`, `setEntWatchEnabledFor`, `spawnMateriaAt`, `spawnRoundMateria`
-
-### `native/scripts/addons/radar_pings.js`
-
-```js
-import * as radarPings from "./addons/radar_pings.js";
-```
-
-Exports: `PingKind`, `clearPings`, `createPing`, `findBloodScentTarget`, `getActivePings`, `getRadarState`, `initRadarPings`, `isEnabled`, `isPlayerRadarEnabled`, `togglePlayerRadar`
-
-### `native/scripts/addons/rounds.js`
-
-```js
-import * as rounds from "./addons/rounds.js";
-```
-
-Exports: `initRounds`
-
-### `native/scripts/addons/rpg.js`
-
-```js
-import * as rpg from "./addons/rpg.js";
-```
-
-Exports: `adminRespecPlayer`, `adminUnlockFeat`, `allocateNode`, `applyPlayerRpgStats`, `buildWebSnapshot`, `canAllocateNode`, `canRefundNode`, `canRespecNow`, `cleanupRpgWebSessions`, `computeTreeBonuses`, `createWebSession`, `evaluateFeats`, `getAvailableSp`, `getFeatDefs`, `getFeatProgress`, `getRpgConfig`, `getRpgSnapshot`, `getTotalAvailableSp`, `getTree`, `grantBonusSp`, `initRpg`, `isFeatSatisfied`, `isRpgEnabled`, `openRpgMenu`, `openRpgMotd`, `pollWebBridge`, `printPlayerBonusesChat`, `refundNode`, `resolveWebBaseUrl`, `respecTree`
-
-### `native/scripts/addons/weapons.js`
-
-```js
-import * as weapons from "./addons/weapons.js";
-```
-
-Exports: `canChooseGuns`, `equipBotLoadout`, `initWeapons`, `isAutoRebuyEnabled`, `openGunsMenu`, `setAutoRebuyEnabled`, `setBotLoadoutProvider`, `switchBotLoadout`, `toggleAutoRebuy`
-
-### `native/scripts/core/assets.js`
-
-```js
-import * as assets from "./core/assets.js";
-```
-
-Exports: `cleanupAssets`, `declareAssets`, `getPendingAssets`, `getPrecacheStats`, `initAssets`, `precacheGeneric`, `precacheModel`, `precacheSound`
-
-### `native/scripts/core/commands.js`
-
-```js
-import * as commands from "./core/commands.js";
-```
-
-Exports: `cleanupCommands`, `getHelpEntries`, `initCommands`, `listCommands`, `registerCommand`, `setAdminChecker`, `unregisterCommand`
-
-### `native/scripts/core/config.js`
-
-```js
-import * as cfg from "./core/config.js";
-```
-
-Exports: `get`, `getBool`, `getDiagnostics`, `getDomain`, `getFloat`, `getInt`, `getRevision`, `getString`, `has`, `loadConfig`, `onReload`, `registerSchema`, `reloadConfig`, `unregisterSchema`
-
-### `native/scripts/core/engine.js`
-
-```js
-import * as core from "./core/engine.js";
-```
-
-Exports: `HumanReason`, `InfectReason`, `Role`, `State`, `Team`, `WinReason`, `emit`, `endRound`, `findMode`, `getCounts`, `getCurrentMode`, `getModeCount`, `getModeKey`, `getModeName`, `getModes`, `getNextMode`, `getRole`, `getRoundElapsed`, `getRoundNumber`, `getState`, `getStateTimeLeft`, `getTeam`, `humanize`, `infect`, `initCore`, `isBoss`, `isCountdownHold`, `isFirstZombie`, `isFirstZombieFrozen`, `isHero`, `isHuman`, `isModeRespawnAllowed`, `isModeShopAllowed`, `isPendingRespawn`, `isZombie`, `on`, `registerMode`, `respawn`, `restoreCoreLifecycle`, `setNextMode`, `setOpenMainMenuHandler`, `setRole`, `setSpectator`, `snapshotCoreLifecycle`
-
-### `native/scripts/core/plugins.js`
-
-```js
-import * as plugins from "./core/plugins.js";
-```
-
-Exports: `cleanupCustomPlugins`, `createPluginContext`, `definePlugin`, `discoverCustomPlugins`, `getPlugin`, `listPlugins`, `loadCustomPlugins`, `registerPluginsCommand`, `restoreCustomPlugins`, `snapshotCustomPlugins`
-
-### `native/scripts/modules/admin.js`
-
-```js
-import * as admin from "./modules/admin.js";
-```
-
-Exports: `hasAllFlags`, `initAdmin`, `isAdmin`, `openAdminMenu`, `registerAdminMenuItem`
-
-### `native/scripts/modules/classes.js`
-
-```js
-import * as classes from "./modules/classes.js";
-```
-
-Exports: `ModOp`, `Stat`, `addModifier`, `applyClass`, `canPlayerUseClass`, `clearModifiers`, `enqueueModelReset`, `enqueueModelSet`, `findClass`, `getAppliedModel`, `getClasses`, `getNextClass`, `getPlayerClass`, `getStat`, `hasModifier`, `initClasses`, `onCanHavePlayerItem`, `openClassMenu`, `recomputeStats`, `registerClass`, `removeModifier`, `setClassFlagChecker`, `setNextClass`, `setPlayerClass`
-
-### `native/scripts/modules/combat.js`
-
-```js
-import * as combat from "./modules/combat.js";
-```
-
-Exports: `applyKnockback`, `findGrenade`, `getAssister`, `getDamageTo`, `getEntityGrenade`, `getPlayerGrenade`, `getRoundDamage`, `getTopDamager`, `getWeaponKb`, `giveGrenade`, `hasGrace`, `initCombat`, `isImpactGrenadeTracked`, `onPlayerBlind`, `registerGrenade`, `restoreCombatLifecycle`, `setGrace`, `setPlayerGrenade`, `setWeaponKb`, `snapshotCombatLifecycle`, `trackImpactGrenade`
-
-### `native/scripts/modules/director.js`
-
-```js
-import * as director from "./modules/director.js";
-```
-
-Exports: `announceTrigger`, `clearBoss`, `createEscapeZone`, `getAfkTime`, `getBossState`, `getDefendState`, `getLeader`, `getSemiclipMode`, `getStage`, `getStageFlow`, `getStageName`, `initDirector`, `registerBoss`, `setBoss`, `setLeader`, `setSemiclipMode`, `setStage`, `startDefend`, `stopDefend`, `triggerEscapeWin`, `tryUnstuck`, `unstuckPlayer`
-
-### `native/scripts/modules/economy.js`
-
-```js
-import * as economy from "./modules/economy.js";
-```
-
-Exports: `addCredits`, `addXp`, `canAfford`, `getCredits`, `getCurrencyName`, `getLevel`, `getNextLevelXp`, `getXp`, `initEconomy`, `isLoaded`, `reloadPlayerFromStorage`, `saveAllPlayers`, `savePlayer`, `setCredits`, `setLevel`, `setXp`, `takeCredits`
-
-### `native/scripts/modules/hud.js`
-
-```js
-import * as hud from "./modules/hud.js";
-```
-
-Exports: `BannerPriority`, `HudPreset`, `clearEntWatch`, `clearPersonalBarTime`, `clearPlayerClassOverride`, `getHudPreset`, `getPlayerHudPrefs`, `initHud`, `isEntWatchEnabledFor`, `isHudEnabled`, `openHudMenu`, `registerBossSummaryProvider`, `registerEscalationSummaryProvider`, `registerStatusEffectProvider`, `registerStatusSegmentProvider`, `registerZoneEditorCheck`, `renderEntWatch`, `setEntWatchEnabledFor`, `setHudPreset`, `setPersonalBarTime`, `setPlayerClassOverride`, `showBanner`, `showToast`, `toggleBanners`, `toggleBoss3d`, `toggleHud`, `toggleHudMode`, `toggleSpeedometer`
-
-### `native/scripts/modules/mapprofile.js`
-
-```js
-import * as mapprofile from "./modules/mapprofile.js";
-```
-
-Exports: `SCHEMA_VERSION`, `STORAGE_NAMESPACE`, `buildProfile`, `ensureProfile`, `getBalance`, `getProfile`, `initMapProfiler`, `isEnabled`, `profileCurrentMap`, `toBossRules`, `toEscapeZones`, `toTriggerRules`
-
-### `native/scripts/modules/profiles.js`
-
-```js
-import * as profiles from "./modules/profiles.js";
-```
-
-Exports: `backupAllProfiles`, `bindProfileForTest`, `changePassword`, `createOrLoadProfileById`, `deleteProfileById`, `flushAllProfiles`, `getExtension`, `getLeaderboard`, `getLoadedProfile`, `getProfile`, `getProfileById`, `getProfileForPlayerId`, `initProfiles`, `isProfileLocked`, `loadProfileFile`, `loginAccount`, `makeDefaultProfile`, `markDirty`, `mergeProfiles`, `rebuildIndex`, `registerAccount`, `registerExtension`, `registerProfileAccount`, `resetPassword`, `resolvePlayerProfile`, `saveProfileNow`, `setExtension`, `updateExtension`, `verifyAccountLogin`
-
-### `native/scripts/modules/shop.js`
-
-```js
-import * as shop from "./modules/shop.js";
-```
-
-Exports: `buyItem`, `findItem`, `getCooldownLeft`, `getItemCost`, `getItemCount`, `getItemKey`, `getItemName`, `getItems`, `getPlayerPurchases`, `getSkills`, `initShop`, `isItemEnabled`, `openMainMenu`, `openMenu`, `openShopMenu`, `openSkillsMenu`, `registerItem`, `registerMainMenuAction`, `registerMainMenuItem`, `registerMoreMenuItem`, `registerSkill`, `restoreShopLifecycle`, `setAdminChecker`, `setAdminFlagsChecker`, `setCanChooseGunsProvider`, `setItemCost`, `setItemEnabled`, `setRpgSpProvider`, `snapshotShopLifecycle`, `updateItemMeta`
-
-### `native/scripts/modules/stagehud.js`
-
-```js
-import * as stagehud from "./modules/stagehud.js";
-```
-
-Exports: `formatNextStage`, `formatProgressBar`, `formatStageLine`, `getStageHudState`, `initStageHud`, `isEnabled`
-
-### `native/scripts/modules/zone_editor.js`
-
-```js
-import * as zoneEditor from "./modules/zone_editor.js";
-```
-
-Exports: `bindAimedBspSource`, `clearZones`, `deleteZone`, `encodeBspSource`, `enterEditor`, `exitEditor`, `exportZonesJson`, `findAimedOrNearbyBspEntity`, `formatBspSource`, `getAimOrFeetPos`, `getEditorSession`, `getRegisteredZoneTypes`, `initZoneEditor`, `isEditing`, `loadZones`, `matchesBspSource`, `nudgeSelectedZone`, `registerZoneType`, `resolveBspSourceInfo`, `runCustomAction`, `saveZones`, `scheduleWireframeSlice`, `selectZone`, `setDraftEmitter`, `setDraftEndAndBuild`
+Gameplay facades loaded by `main.js` (relative ES modules, distinct from built-in `"reze"`):
+
+- `native/scripts/addons/bosses.js` — `import * as bosses from "./addons/bosses.js";` (exports: `PRESETS`, `PRESET_KEYS`, `TRIGGER_MODES`, `checkProximityBoxTriggers`, `createBossZoneFromTwoPoints`, `damageBoss`, `despawnAllBosses`, `exportBossZonesJson`, `getAbilityKeys`, `getActiveBossLockCount`, `getActiveBossStructureCount`, `getActiveBosses`, `getBoss`, `getBossAbilityState`, `getBossAiState`, `getBossZones`, `getFineTuneItems`, `getHeldTriggerCount`, `getSettingsItems`, `getZoneById`, `initBosses`, `isAnyBossActive`, `isEnabled`, `isEscapeLockedByBoss`, `killBoss`, `normalizeBossZone`, `nudgeBossZone`, `onTestZone`, `registerBossAbility`, `registerBossPreset`, `reloadBossZones`, `renderBossZoneWireframe`, `spawnBoss`, `spawnBossAtPlayer`, `triggerBossAbility`)
+- `native/scripts/addons/bots.js` — `import * as bots from "./addons/bots.js";` (exports: `getStatus`, `initBots`)
+- `native/scripts/addons/escalation.js` — `import * as escalation from "./addons/escalation.js";` (exports: `Stage`, `advanceStage`, `applyStageLighting`, `getEscalationState`, `getStageMeta`, `initEscalation`, `isEnabled`, `isFinalHoldDefend`, `recordRoundResult`, `setEscalationStage`)
+- `native/scripts/addons/ez_compat.js` — `import * as ezCompat from "./addons/ez_compat.js";` (exports: `initEzCompat`, `isActive`, `syncAllFromHost`)
+- `native/scripts/addons/grenades.js` — `import * as grenades from "./addons/grenades.js";` (exports: `burnPlayer`, `extinguishPlayer`, `freezePlayer`, `initGrenades`, `isBurning`, `isFrozen`, `unfreezePlayer`)
+- `native/scripts/addons/items.js` — `import * as items from "./addons/items.js";` (exports: `initItems`, `pickDropSkill`)
+- `native/scripts/addons/lasers.js` — `import * as lasers from "./addons/lasers.js";` (exports: `calibrateArena`, `checkProximityBoxTriggers`, `createLaserZoneFromTwoPoints`, `exportMapZonesJson`, `getGauntletState`, `getMapZones`, `getTopDodgers`, `getZoneById`, `initLasers`, `isEnabled`, `isGauntletActive`, `normalizeLaserZone`, `nudgeLaserZone`, `reloadMapZones`, `renderLaserZoneWireframe`, `startGauntlet`, `startGauntletAtPlayer`, `stopGauntlet`, `testLaserZone`)
+- `native/scripts/addons/leader.js` — `import * as leader from "./addons/leader.js";` (exports: `initLeader`, `openLeaderOrVoteMenu`)
+- `native/scripts/addons/mapvote.js` — `import * as mapvote from "./addons/mapvote.js";` (exports: `castRtv`, `getAvailableMaps`, `getNextMap`, `getRtvStatus`, `initMapVote`, `nominateMap`, `openMapVoteHub`, `openNominateMenu`, `startMapVote`)
+- `native/scripts/addons/materia.js` — `import * as materia from "./addons/materia.js";` (exports: `MATERIA_PRESETS`, `MATERIA_TYPES`, `castPlayerMateria`, `clearRoundMateria`, `createMateriaZoneFromTwoPoints`, `dropPlayerMateria`, `formatEntWatchLines`, `getActiveEffectCounts`, `getActiveMateriaInstances`, `getActiveWallCount`, `getMateriaCustomMenuItems`, `getMateriaFineTuneItems`, `getMateriaPreset`, `getMateriaSettingsItems`, `getMateriaSpawns`, `getMateriaTypes`, `getMateriaZoneSummaryLines`, `getPlayerMateria`, `giveMateriaToPlayer`, `initMateria`, `isEntWatchEnabledFor`, `normalizeMateriaZone`, `nudgeMateriaZone`, `onMateriaCustomMenuAction`, `onMateriaTestZone`, `registerMateriaType`, `reloadMateriaSpawns`, `renderMateriaZoneWireframe`, `setEntWatchEnabledFor`, `spawnMateriaAt`, `spawnRoundMateria`)
+- `native/scripts/addons/radar_pings.js` — `import * as radarPings from "./addons/radar_pings.js";` (exports: `PingKind`, `clearPings`, `createPing`, `findBloodScentTarget`, `getActivePings`, `getRadarState`, `initRadarPings`, `isEnabled`, `isPlayerRadarEnabled`, `togglePlayerRadar`)
+- `native/scripts/addons/rounds.js` — `import * as rounds from "./addons/rounds.js";` (exports: `initRounds`)
+- `native/scripts/addons/rpg.js` — `import * as rpg from "./addons/rpg.js";` (exports: `adminRespecPlayer`, `adminUnlockFeat`, `allocateNode`, `applyPlayerRpgStats`, `buildWebSnapshot`, `canAllocateNode`, `canRefundNode`, `canRespecNow`, `cleanupRpgWebSessions`, `computeTreeBonuses`, `createWebSession`, `evaluateFeats`, `getAvailableSp`, `getFeatDefs`, `getFeatProgress`, `getRpgConfig`, `getRpgSnapshot`, `getTotalAvailableSp`, `getTree`, `grantBonusSp`, `initRpg`, `isFeatSatisfied`, `isRpgEnabled`, `openRpgMenu`, `openRpgMotd`, `pollWebBridge`, `printPlayerBonusesChat`, `refundNode`, `resolveWebBaseUrl`, `respecTree`)
+- `native/scripts/addons/weapons.js` — `import * as weapons from "./addons/weapons.js";` (exports: `canChooseGuns`, `equipBotLoadout`, `initWeapons`, `isAutoRebuyEnabled`, `openGunsMenu`, `setAutoRebuyEnabled`, `setBotLoadoutProvider`, `switchBotLoadout`, `toggleAutoRebuy`)
+- `native/scripts/core/assets.js` — `import * as assets from "./core/assets.js";` (exports: `cleanupAssets`, `declareAssets`, `getPendingAssets`, `getPrecacheStats`, `initAssets`, `precacheGeneric`, `precacheModel`, `precacheSound`)
+- `native/scripts/core/commands.js` — `import * as commands from "./core/commands.js";` (exports: `cleanupCommands`, `getHelpEntries`, `initCommands`, `listCommands`, `registerCommand`, `setAdminChecker`, `unregisterCommand`)
+- `native/scripts/core/config.js` — `import * as cfg from "./core/config.js";` (exports: `get`, `getBool`, `getDiagnostics`, `getDomain`, `getFloat`, `getInt`, `getRevision`, `getString`, `has`, `loadConfig`, `onReload`, `registerSchema`, `reloadConfig`, `unregisterSchema`)
+- `native/scripts/core/engine.js` — `import * as core from "./core/engine.js";` (exports: `HumanReason`, `InfectReason`, `Role`, `State`, `Team`, `WinReason`, `emit`, `endRound`, `findMode`, `getCounts`, `getCurrentMode`, `getModeCount`, `getModeKey`, `getModeName`, `getModes`, `getNextMode`, `getRole`, `getRoundElapsed`, `getRoundNumber`, `getState`, `getStateTimeLeft`, `getTeam`, `humanize`, `infect`, `initCore`, `isBoss`, `isCountdownHold`, `isFirstZombie`, `isFirstZombieFrozen`, `isHero`, `isHuman`, `isModeRespawnAllowed`, `isModeShopAllowed`, `isPendingRespawn`, `isZombie`, `on`, `registerMode`, `respawn`, `restoreCoreLifecycle`, `setNextMode`, `setOpenMainMenuHandler`, `setRole`, `setSpectator`, `snapshotCoreLifecycle`)
+- `native/scripts/core/plugins.js` — `import * as plugins from "./core/plugins.js";` (exports: `cleanupCustomPlugins`, `createPluginContext`, `definePlugin`, `discoverCustomPlugins`, `getPlugin`, `listPlugins`, `loadCustomPlugins`, `registerPluginsCommand`, `restoreCustomPlugins`, `snapshotCustomPlugins`)
+- `native/scripts/modules/admin.js` — `import * as admin from "./modules/admin.js";` (exports: `hasAllFlags`, `initAdmin`, `isAdmin`, `openAdminMenu`, `registerAdminMenuItem`)
+- `native/scripts/modules/classes.js` — `import * as classes from "./modules/classes.js";` (exports: `ModOp`, `Stat`, `addModifier`, `applyClass`, `canPlayerUseClass`, `clearModifiers`, `enqueueModelReset`, `enqueueModelSet`, `findClass`, `getAppliedModel`, `getClasses`, `getNextClass`, `getPlayerClass`, `getStat`, `hasModifier`, `initClasses`, `onCanHavePlayerItem`, `openClassMenu`, `recomputeStats`, `registerClass`, `removeModifier`, `setClassFlagChecker`, `setNextClass`, `setPlayerClass`)
+- `native/scripts/modules/combat.js` — `import * as combat from "./modules/combat.js";` (exports: `applyKnockback`, `findGrenade`, `getAssister`, `getDamageTo`, `getEntityGrenade`, `getPlayerGrenade`, `getRoundDamage`, `getTopDamager`, `getWeaponKb`, `giveGrenade`, `hasGrace`, `initCombat`, `isImpactGrenadeTracked`, `onPlayerBlind`, `registerGrenade`, `restoreCombatLifecycle`, `setGrace`, `setPlayerGrenade`, `setWeaponKb`, `snapshotCombatLifecycle`, `trackImpactGrenade`)
+- `native/scripts/modules/director.js` — `import * as director from "./modules/director.js";` (exports: `announceTrigger`, `clearBoss`, `createEscapeZone`, `getAfkTime`, `getBossState`, `getDefendState`, `getLeader`, `getSemiclipMode`, `getStage`, `getStageFlow`, `getStageName`, `initDirector`, `registerBoss`, `setBoss`, `setLeader`, `setSemiclipMode`, `setStage`, `startDefend`, `stopDefend`, `triggerEscapeWin`, `tryUnstuck`, `unstuckPlayer`)
+- `native/scripts/modules/economy.js` — `import * as economy from "./modules/economy.js";` (exports: `addCredits`, `addXp`, `canAfford`, `getCredits`, `getCurrencyName`, `getLevel`, `getNextLevelXp`, `getXp`, `initEconomy`, `isLoaded`, `reloadPlayerFromStorage`, `saveAllPlayers`, `savePlayer`, `setCredits`, `setLevel`, `setXp`, `takeCredits`)
+- `native/scripts/modules/hud.js` — `import * as hud from "./modules/hud.js";` (exports: `BannerPriority`, `HudPreset`, `clearEntWatch`, `clearPersonalBarTime`, `clearPlayerClassOverride`, `getHudPreset`, `getPlayerHudPrefs`, `initHud`, `isEntWatchEnabledFor`, `isHudEnabled`, `openHudMenu`, `registerBossSummaryProvider`, `registerEscalationSummaryProvider`, `registerStatusEffectProvider`, `registerStatusSegmentProvider`, `registerZoneEditorCheck`, `renderEntWatch`, `setEntWatchEnabledFor`, `setHudPreset`, `setPersonalBarTime`, `setPlayerClassOverride`, `showBanner`, `showToast`, `toggleBanners`, `toggleBoss3d`, `toggleHud`, `toggleHudMode`, `toggleSpeedometer`)
+- `native/scripts/modules/mapprofile.js` — `import * as mapprofile from "./modules/mapprofile.js";` (exports: `SCHEMA_VERSION`, `STORAGE_NAMESPACE`, `buildProfile`, `ensureProfile`, `getBalance`, `getProfile`, `initMapProfiler`, `isEnabled`, `profileCurrentMap`, `toBossRules`, `toEscapeZones`, `toTriggerRules`)
+- `native/scripts/modules/profiles.js` — `import * as profiles from "./modules/profiles.js";` (exports: `backupAllProfiles`, `bindProfileForTest`, `changePassword`, `createOrLoadProfileById`, `deleteProfileById`, `flushAllProfiles`, `getExtension`, `getLeaderboard`, `getLoadedProfile`, `getProfile`, `getProfileById`, `getProfileForPlayerId`, `initProfiles`, `isProfileLocked`, `loadProfileFile`, `loginAccount`, `makeDefaultProfile`, `markDirty`, `mergeProfiles`, `rebuildIndex`, `registerAccount`, `registerExtension`, `registerProfileAccount`, `resetPassword`, `resolvePlayerProfile`, `saveProfileNow`, `setExtension`, `updateExtension`, `verifyAccountLogin`)
+- `native/scripts/modules/shop.js` — `import * as shop from "./modules/shop.js";` (exports: `buyItem`, `findItem`, `getCooldownLeft`, `getItemCost`, `getItemCount`, `getItemKey`, `getItemName`, `getItems`, `getPlayerPurchases`, `getSkills`, `initShop`, `isItemEnabled`, `openMainMenu`, `openMenu`, `openShopMenu`, `openSkillsMenu`, `registerItem`, `registerMainMenuAction`, `registerMainMenuItem`, `registerMoreMenuItem`, `registerSkill`, `restoreShopLifecycle`, `setAdminChecker`, `setAdminFlagsChecker`, `setCanChooseGunsProvider`, `setItemCost`, `setItemEnabled`, `setRpgSpProvider`, `snapshotShopLifecycle`, `updateItemMeta`)
+- `native/scripts/modules/stagehud.js` — `import * as stagehud from "./modules/stagehud.js";` (exports: `formatNextStage`, `formatProgressBar`, `formatStageLine`, `getStageHudState`, `initStageHud`, `isEnabled`)
+- `native/scripts/modules/zone_editor.js` — `import * as zoneEditor from "./modules/zone_editor.js";` (exports: `bindAimedBspSource`, `clearZones`, `deleteZone`, `encodeBspSource`, `enterEditor`, `exitEditor`, `exportZonesJson`, `findAimedOrNearbyBspEntity`, `formatBspSource`, `getAimOrFeetPos`, `getEditorSession`, `getRegisteredZoneTypes`, `initZoneEditor`, `isEditing`, `loadZones`, `matchesBspSource`, `nudgeSelectedZone`, `registerZoneType`, `resolveBspSourceInfo`, `runCustomAction`, `saveZones`, `scheduleWireframeSlice`, `selectZone`, `setDraftEmitter`, `setDraftEndAndBuild`)
 
 ## Binding consistency and source gaps
 
@@ -1710,12 +1471,3 @@ Binding coverage compares the C++ export/member declarations with the TypeScript
 - Declaration-only exports: none
 
 - **missing-map-profile-types** (`types/mapprofile.d.ts`): modules/mapprofile.js references this declaration file, but it is not present; MapProfile facade types are therefore not available to generated API documentation.
-
-## Regeneration and drift checking
-
-```sh
-python3 scripts/generate_reze_api.py
-python3 scripts/generate_reze_api.py --check
-```
-
-`--check` performs no writes and exits non-zero when either generated artifact is missing or differs from deterministic output.

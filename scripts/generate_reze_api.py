@@ -39,15 +39,25 @@ def member_summary(member: dict[str, Any]) -> str:
 
 
 def render_member_table(members: list[dict[str, Any]]) -> list[str]:
+    has_desc = any((member.get("description") or "").strip() for member in members)
+    if has_desc:
+        lines = [
+            "| Kind | Member | Description |",
+            "|---|---|---|",
+        ]
+        for member in members:
+            description = (member.get("description") or "").replace("|", "\\|")
+            lines.append(
+                f"| {member['kind']} | {code(member_summary(member))} | {description} |"
+            )
+        return lines
+
     lines = [
-        "| Kind | Member | Description |",
-        "|---|---|---|",
+        "| Kind | Member |",
+        "|---|---|",
     ]
     for member in members:
-        description = (member.get("description") or "").replace("|", "\\|")
-        lines.append(
-            f"| {member['kind']} | {code(member_summary(member))} | {description} |"
-        )
+        lines.append(f"| {member['kind']} | {code(member_summary(member))} |")
     return lines
 
 
@@ -58,14 +68,8 @@ def render_markdown(manifest: dict[str, Any]) -> str:
         "> Generated file. Run `python3 scripts/generate_reze_api.py`; verify with "
         "`python3 scripts/generate_reze_api.py --check`.",
         "",
-        "This document describes the **embedded, in-process QuickJS module** "
-        "exposed to ReZE scripts. It is OpenAPI-like in purpose, but it is "
-        "**not an HTTP or REST API**: no network transport, URLs, or request "
-        "status codes are involved.",
-        "",
-        "The companion machine-readable `docs/reze-api.json` manifest is the "
-        "stable exploration surface for tooling. Runtime method signatures and "
-        "types remain defined by `native/scripts/types/reze.d.ts`.",
+        'Embedded QuickJS module (`"reze"`). Types: `native/scripts/types/reze.d.ts`; '
+        "machine manifest: `docs/reze-api.json`.",
         "",
         "## Import and use",
         "",
@@ -122,12 +126,10 @@ def render_markdown(manifest: dict[str, Any]) -> str:
         lines.append(f"- {code(signature)}{suffix}")
     lines.extend(["", "## Namespaces and runtime objects", ""])
     for namespace in manifest["module"]["namespaces"]:
-        lines.extend([
-            f"### `reze.{namespace['name']}`",
-            "",
-            namespace.get("description", ""),
-            "",
-        ])
+        lines.extend([f"### `reze.{namespace['name']}`", ""])
+        desc = (namespace.get("description") or "").strip()
+        if desc:
+            lines.extend([desc, ""])
         lines.extend(render_member_table(namespace["members"]))
         lines.append("")
     lines.extend(["## Enumerations", ""])
@@ -201,24 +203,15 @@ def render_markdown(manifest: dict[str, Any]) -> str:
     lines.extend([
         "## JS facade modules loaded by the entrypoint",
         "",
-        "These source-derived modules are the ReZE gameplay facades loaded by "
-        "`main.js`. They are regular ES modules, distinct from the injected "
-        'built-in `"reze"` module. The export list is useful for discovery; '
-        "their full TypeScript contracts are not yet generated.",
+        "Gameplay facades loaded by `main.js` (relative ES modules, distinct from built-in `\"reze\"`):",
         "",
     ])
     for facade in manifest["facades"]:
-        lines.extend([
-            f"### `{facade['path']}`",
-            "",
-            "```js",
-            facade["import"],
-            "```",
-            "",
-            "Exports: " + (", ".join(code(name) for name in facade["exports"]) or "none"),
-            "",
-        ])
-    lines.extend(["## Binding consistency and source gaps", ""])
+        exports = ", ".join(code(name) for name in facade["exports"]) or "none"
+        lines.append(
+            f"- {code(facade['path'])} — {code(facade['import'])} (exports: {exports})"
+        )
+    lines.extend(["", "## Binding consistency and source gaps", ""])
     lines.append(
         "Binding coverage compares the C++ export/member declarations with the "
         "TypeScript contract at generation time."
@@ -238,18 +231,6 @@ def render_markdown(manifest: dict[str, Any]) -> str:
             )
     else:
         lines.append("- No known source gaps were detected.")
-    lines.extend([
-        "",
-        "## Regeneration and drift checking",
-        "",
-        "```sh",
-        "python3 scripts/generate_reze_api.py",
-        "python3 scripts/generate_reze_api.py --check",
-        "```",
-        "",
-        "`--check` performs no writes and exits non-zero when either generated "
-        "artifact is missing or differs from deterministic output.",
-    ])
     return "\n".join(lines) + "\n"
 
 
