@@ -24,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   humanized bot weapon re-equip in `addons/weapons.js`, cached active stage/button
   lookups off the 10Hz tick, and withheld bot goals/button presses during
   countdown holds.
+- Modularized `native/scripts/addons/bots.js` into `addons/bots/{config,progression,tactics,runtime}.js`
+  and added Phase 2 Zombie Escape tactics (`bots.tactics` config/schema):
+  zero-config causal progression (intermediate doors/defend buttons, escape
+  triggers, and vehicles), Vanguard/Defender role loadouts and `DEFEND` ->
+  `FALLBACK` state machine with `setLookAt` threat orientation and throttled
+  manual team callouts, `addons/leader.js` marker obedience (`leader_marker` /
+  `leader_marker_cleared`), periodic goal re-assertion, and a Zombie Horde
+  director with catch-up teleport routing.
 
 - Updated `.githooks/pre-commit` to automatically regenerate and stage
   `docs/reze-api.json` and `docs/REZE_API.md` via

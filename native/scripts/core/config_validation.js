@@ -372,6 +372,16 @@ const schema = object({
       path_smooth: boolean(),
       breakable_health_limit: nonNegativeNumber(),
     }),
+    tactics: object({
+      enabled: boolean(),
+      defender_ratio: probability(),
+      fallback_lead_sec: nonNegativeNumber(),
+      goal_reassert_sec: positiveNumber(),
+      zombie_director: boolean(),
+      obey_leader_markers: boolean(),
+      callout_cooldown_sec: nonNegativeNumber(),
+      use_role_loadouts: boolean(),
+    }),
   }),
   rpg: object({
     enabled: boolean(),

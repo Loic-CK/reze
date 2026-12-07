@@ -82,6 +82,41 @@
         }
       },
       "additionalProperties": true
+    },
+    "tactics": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "defender_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "fallback_lead_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "goal_reassert_sec": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "zombie_director": {
+          "type": "boolean"
+        },
+        "obey_leader_markers": {
+          "type": "boolean"
+        },
+        "callout_cooldown_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "use_role_loadouts": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
     }
   },
   "additionalProperties": true

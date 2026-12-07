@@ -19,5 +19,15 @@
     "check_darkness": false,
     "path_smooth": true,
     "breakable_health_limit": 2000.0
+  },
+  "tactics": {
+    "enabled": true,
+    "defender_ratio": 0.4,
+    "fallback_lead_sec": 4.0,
+    "goal_reassert_sec": 2.0,
+    "zombie_director": true,
+    "obey_leader_markers": true,
+    "callout_cooldown_sec": 12.0,
+    "use_role_loadouts": true
   }
 }

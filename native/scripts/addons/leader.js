@@ -134,11 +134,25 @@ function openVoteMenu(id) {
   );
 }
 
+function clearActiveMarker() {
+  if (!marker.active) return;
+  marker.active = false;
+  core.emit("leader_marker_cleared", {});
+}
+
 function activateMarker(id, pos, type) {
   marker.active = true;
   marker.type = type;
   marker.pos = { ...pos };
   marker.expire = reze.server.gameTime + MARKER_DURATION;
+
+  const markerKind = type === 1 ? "fallback" : type === 2 ? "follow" : "defend";
+  core.emit("leader_marker", {
+    leaderId: id,
+    type: markerKind,
+    pos: { ...pos },
+    expire: marker.expire,
+  });
 
   const color = MARKER_COLORS[type];
   if (sprShockwave > 0) {
@@ -193,7 +207,7 @@ function placeMarker(id, type, atAim) {
 function clearLeader(announce) {
   const old = director.getLeader();
   director.setLeader(0);
-  marker.active = false;
+  clearActiveMarker();
   if (announce && old > 0) {
     reze.hud.chat(0, "^4[ReZE]^1 Team Leader slot is now open. Type ^4/voteleader^1 to elect a new leader.");
   }
@@ -355,7 +369,7 @@ export function initLeader() {
 
   core.on("round_start", () => {
     resetVotes();
-    marker.active = false;
+    clearActiveMarker();
     lastDefendCalloutSec = -1;
     // Keep existing leader if still connected & human; otherwise clear (AMXX :172-181)
     const cur = director.getLeader();
@@ -378,7 +392,7 @@ export function initLeader() {
 
   // director.js clears leaderId and emits "leader_lost" on infect/kill/disconnect
   core.on("leader_lost", (ev) => {
-    marker.active = false;
+    clearActiveMarker();
     if (ev && ev.reason === "infected") {
       reze.hud.chat(
         0,
@@ -454,7 +468,7 @@ export function initLeader() {
     // 2. Persistent world marker (AMXX :294-318)
     if (marker.active) {
       if (now >= marker.expire) {
-        marker.active = false;
+        clearActiveMarker();
       } else {
         const color = MARKER_COLORS[marker.type];
         const pos = marker.pos;

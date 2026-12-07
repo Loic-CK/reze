@@ -1,0 +1,154 @@
+import * as reze from "reze";
+import * as cfg from "../../core/config.js";
+import { clamp } from "../../core/utils.js";
+
+export const MAX_BOTS = 31;
+export const TASK_FOLLOW_USER = 3;
+export const PERSONALITY_NORMAL = 0;
+export const PERSONALITY_RUSHER = 1;
+export const PERSONALITY_CAREFUL = 2;
+
+export const TASK_NAMES = Object.freeze([
+  "Normal",
+  "Pause",
+  "MoveTo",
+  "FollowUser",
+  "PickupItem",
+  "Camp",
+  "PlantBomb",
+  "DefuseBomb",
+  "Attack",
+  "Hunt",
+  "SeekCover",
+]);
+
+export function personalityId(name) {
+  switch (name) {
+    case "normal":
+      return PERSONALITY_NORMAL;
+    case "rusher":
+      return PERSONALITY_RUSHER;
+    case "careful":
+      return PERSONALITY_CAREFUL;
+    default:
+      return -1;
+  }
+}
+
+function normalizeChatMode(raw) {
+  const mode = String(raw || "manual").toLowerCase();
+  return mode === "auto" || mode === "manual" || mode === "off" ? mode : "manual";
+}
+
+export function readConfig() {
+  const domain = cfg.getDomain?.("bots") || {};
+  const target = Number(cfg.get("bots.target_total", domain.target_total ?? 15));
+  const behavior = domain.behavior && typeof domain.behavior === "object" ? domain.behavior : {};
+  const tactics = domain.tactics && typeof domain.tactics === "object" ? domain.tactics : {};
+
+  const boolOpt = (section, key, obj, fallback) =>
+    Boolean(cfg.get(`bots.${section}.${key}`, obj[key] ?? fallback));
+  const intOpt = (section, key, obj, fallback, min, max) =>
+    Math.trunc(clamp(Number(cfg.get(`bots.${section}.${key}`, obj[key] ?? fallback)), min, max));
+  const numOpt = (section, key, obj, fallback, min, max) =>
+    clamp(Number(cfg.get(`bots.${section}.${key}`, obj[key] ?? fallback)), min, max);
+  const strOpt = (section, key, obj, fallback) =>
+    String(cfg.get(`bots.${section}.${key}`, obj[key] ?? fallback));
+
+  return {
+    backend: String(cfg.get("bots.backend", domain.backend ?? "yapb")).toLowerCase(),
+    targetTotal: Number.isFinite(target) ? Math.trunc(clamp(target, 0, 32)) : 15,
+    behavior: {
+      followPercent: intOpt("behavior", "follow_percent", behavior, 0, 0, 100),
+      maxFollowers: intOpt("behavior", "max_followers", behavior, 0, 0, 8),
+      personality: strOpt("behavior", "preferred_personality", behavior, "rusher").toLowerCase(),
+      difficulty: intOpt("behavior", "difficulty", behavior, 3, 0, 4),
+      campingAllowed: boolOpt("behavior", "camping_allowed", behavior, false),
+      walkingAllowed: boolOpt("behavior", "walking_allowed", behavior, false),
+      teamSemiclip: boolOpt("behavior", "team_semiclip", behavior, true),
+      thinkFps: intOpt("behavior", "think_fps", behavior, 60, 10, 90),
+      pressEscapeButtons: boolOpt("behavior", "press_escape_buttons", behavior, true),
+      buttonUseRadius: numOpt("behavior", "button_use_radius", behavior, 96.0, 48.0, 160.0),
+      chatMode: normalizeChatMode(strOpt("behavior", "chat_mode", behavior, "manual")),
+      radioMode: intOpt("behavior", "radio_mode", behavior, 0, 0, 2),
+      botBuy: boolOpt("behavior", "bot_buy", behavior, false),
+      checkDarkness: boolOpt("behavior", "check_darkness", behavior, false),
+      pathSmooth: boolOpt("behavior", "path_smooth", behavior, true),
+      breakableHealthLimit: numOpt("behavior", "breakable_health_limit", behavior, 2000.0, 0.0, 100000.0),
+    },
+    tactics: {
+      enabled: boolOpt("tactics", "enabled", tactics, true),
+      defenderRatio: numOpt("tactics", "defender_ratio", tactics, 0.4, 0.0, 1.0),
+      fallbackLeadSec: numOpt("tactics", "fallback_lead_sec", tactics, 4.0, 0.0, 30.0),
+      goalReassertSec: numOpt("tactics", "goal_reassert_sec", tactics, 2.0, 0.5, 30.0),
+      zombieDirector: boolOpt("tactics", "zombie_director", tactics, true),
+      obeyLeaderMarkers: boolOpt("tactics", "obey_leader_markers", tactics, true),
+      calloutCooldownSec: numOpt("tactics", "callout_cooldown_sec", tactics, 12.0, 0.0, 120.0),
+      useRoleLoadouts: boolOpt("tactics", "use_role_loadouts", tactics, true),
+    },
+  };
+}
+
+export function syncBehavior(cfgSnapshot, { getDesiredPersonality, onMissingGraph } = {}) {
+  const behavior = cfgSnapshot.behavior;
+  const floatValue = reze.server.getCvarFloat?.bind(reze.server);
+  const stringValue = reze.server.getCvarString?.bind(reze.server);
+  const setFloat = reze.server.setCvarFloat?.bind(reze.server);
+  const setString = reze.server.setCvarString?.bind(reze.server);
+  if (!floatValue || !stringValue || !setFloat || !setString) return false;
+
+  const floats = [
+    ["yb_user_follow_percent", behavior.followPercent],
+    ["yb_user_max_followers", behavior.maxFollowers],
+    ["yb_difficulty", behavior.difficulty],
+    ["yb_difficulty_auto", 0],
+    ["yb_difficulty_lock", 0],
+    ["yb_dont_shoot", 0],
+    ["yb_ignore_enemies", 0],
+    ["yb_ignore_enemies_after_spawn_time", 0],
+    ["yb_stab_close_enemies", 1],
+    ["yb_camping_allowed", behavior.campingAllowed ? 1 : 0],
+    ["yb_walking_allowed", behavior.walkingAllowed ? 1 : 0],
+    ["yb_has_team_semiclip", behavior.teamSemiclip ? 1 : 0],
+    ["yb_think_fps", behavior.thinkFps],
+    ["yb_botbuy", behavior.botBuy ? 1 : 0],
+    ["yb_economics_rounds", behavior.botBuy ? 1 : 0],
+    ["yb_radio_mode", behavior.radioMode],
+    ["yb_check_darkness", behavior.checkDarkness ? 1 : 0],
+    ["yb_path_astar_post_smooth", behavior.pathSmooth ? 1 : 0],
+    ["yb_breakable_health_limit", behavior.breakableHealthLimit],
+  ];
+  for (const [name, expected] of floats) {
+    if (floatValue(name) !== expected) setFloat(name, expected);
+  }
+  if (stringValue("yb_preferred_personality") !== behavior.personality) {
+    setString("yb_preferred_personality", behavior.personality);
+  }
+
+  const defaultPersonality = personalityId(behavior.personality);
+  const hasChatApi =
+    typeof reze.bots.getChatMode === "function" &&
+    typeof reze.bots.setChatMode === "function";
+
+  for (const id of reze.bots.list?.() || []) {
+    const state = reze.bots.getState?.(id);
+    if (!state) continue;
+    if (Number(state.difficulty) !== behavior.difficulty) {
+      reze.bots.setDifficulty?.(id, behavior.difficulty);
+    }
+    const desiredPersonality = getDesiredPersonality
+      ? getDesiredPersonality(id, defaultPersonality)
+      : defaultPersonality;
+    if (desiredPersonality >= 0 && Number(state.personality) !== desiredPersonality) {
+      reze.bots.setPersonality?.(id, desiredPersonality);
+    }
+    if (hasChatApi && reze.bots.getChatMode(id) !== behavior.chatMode) {
+      reze.bots.setChatMode(id, behavior.chatMode);
+    }
+  }
+
+  if (typeof reze.bots.hasGraph === "function" && !reze.bots.hasGraph()) {
+    onMissingGraph?.();
+  }
+  return true;
+}

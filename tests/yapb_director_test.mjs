@@ -17,6 +17,14 @@ async function fixture({
   },
   objectives = [],
   causalButtons = [],
+  causalDoors = [],
+  causalTeleports = [],
+  causalVehicles = [],
+  defendState = { active: false, label: "", remaining: 0, total: 0 },
+  customPlayers = null,
+  customBotIds = null,
+  stateOverrides = {},
+  tacticsOverrides = {},
 } = {}) {
   const handlers = new Map();
   const commands = new Map();
@@ -25,12 +33,18 @@ async function fixture({
   const kicks = [];
   const kickOptions = [];
   const uses = [];
+  const lookAts = [];
+  const chats = [];
   const difficultySets = [];
   const personalitySets = [];
   const chatModeSets = [];
-  const chatModes = new Map([[1, "auto"], [2, "auto"]]);
+  const chatModes = new Map();
   let findByClassCalls = 0;
   let hold = countdownHold;
+  let loadoutProvider = null;
+  let currentGameTime = 100;
+  let curDefend = { ...defendState };
+  let curGameState = "active";
   const taskCounts = taskById;
   const cvars = new Map([
     ["yb_user_follow_percent", 20],
@@ -57,18 +71,20 @@ async function fixture({
   const state = new Map();
   let quota = 0;
   let stage = 2;
-  const players = [
+  const players = customPlayers || [
     { id: 1, connected: true, alive: true, bot: true, hltv: false, team: 2 },
     { id: 2, connected: true, alive: true, bot: true, hltv: false, team: 1 },
     { id: 3, connected: true, alive: true, bot: false, hltv: false, team: 2 },
     { id: 4, connected: true, alive: true, bot: false, hltv: true, team: 2 },
   ];
+  const botIds = customBotIds || [1, 2];
+  for (const id of botIds) chatModes.set(id, "auto");
   const bots = {
     available: () => available,
     version: () => "4.5.0",
-    list: () => [1, 2],
-    count: () => 2,
-    isBot: (id) => id === 1 || id === 2,
+    list: () => botIds,
+    count: () => botIds.length,
+    isBot: (id) => botIds.includes(id),
     add: () => 0,
     kick: (id, opts) => {
       kicks.push(id);
@@ -85,7 +101,10 @@ async function fixture({
     setGoal: (id, origin) => { goals.push({ id, origin: { ...origin } }); return true; },
     setGoalNode: () => true,
     setMovement: () => true,
-    setLookAt: () => true,
+    setLookAt: (id, origin) => {
+      lookAts.push({ id, origin: origin ? { ...origin } : null });
+      return true;
+    },
     getPathNode: () => -1,
     setDifficulty: (id, difficulty) => { difficultySets.push({ id, difficulty }); return true; },
     setPersonality: (id, personality) => { personalitySets.push({ id, personality }); return true; },
@@ -102,17 +121,27 @@ async function fixture({
       chatModeSets.push({ id, mode });
       return true;
     },
-    sendChat: () => true,
-    getState: (id) => ({
-      alive: id === 1 || id === 2,
-      origin: { x: id * 100, y: 0, z: 0 },
-      task: taskCounts[id] ?? 0,
-      difficulty: 1,
-      personality: 0,
-      moving: true,
-      pathLength: 3,
-      stuckTime: 0,
-    }),
+    sendChat: (id, message, teamOnly, force) => {
+      chats.push({ id, message, teamOnly, force });
+      return true;
+    },
+    getState: (id) => {
+      const ov = stateOverrides[id] || {};
+      return {
+        alive: botIds.includes(id),
+        origin: { x: id * 100, y: 0, z: 0 },
+        goal: -1,
+        task: taskCounts[id] ?? 0,
+        difficulty: 1,
+        personality: 0,
+        enemy: 0,
+        enemyReachable: false,
+        moving: true,
+        pathLength: 3,
+        stuckTime: 0,
+        ...ov,
+      };
+    },
   };
   const reze = {
     bots,
@@ -129,7 +158,12 @@ async function fixture({
         origin: { x: 0, y: 0, z: 0 },
       }],
       getObjectives: () => objectives,
-      getCausalGraph: () => ({ buttons: causalButtons }),
+      getCausalGraph: () => ({
+        buttons: causalButtons,
+        doors: causalDoors,
+        teleports: causalTeleports,
+        vehicles: causalVehicles,
+      }),
     },
     entities: {
       findByClass: (classname) => {
@@ -156,7 +190,7 @@ async function fixture({
     },
     server: {
       realTime: 100,
-      gameTime: 100,
+      get gameTime() { return currentGameTime; },
       maxPlayers,
       print() {},
       error: (message) => errors.push(message),
@@ -177,11 +211,23 @@ async function fixture({
     },
   };
   const cfg = {
-    get: (path, fallback) => path === "bots.target_total" ? targetTotal : fallback,
-    getDomain: () => ({ backend: "yapb", target_total: targetTotal }),
+    get: (path, fallback) => {
+      if (path === "bots.target_total") return targetTotal;
+      if (path.startsWith("bots.tactics.")) {
+        const k = path.slice("bots.tactics.".length);
+        if (k in tacticsOverrides) return tacticsOverrides[k];
+      }
+      return fallback;
+    },
+    getDomain: () => ({ backend: "yapb", target_total: targetTotal, tactics: tacticsOverrides }),
   };
   const core = {
-    isZombie: (id) => id === 2,
+    State: { WAITING: "waiting", ACTIVE: "active" },
+    getState: () => curGameState,
+    isZombie: (id) => {
+      const p = players.find((pl) => pl.id === id);
+      return p ? p.team === 1 : id === 2;
+    },
     isCountdownHold: () => hold,
     on: (name, callback) => {
       if (!handlers.has(name)) handlers.set(name, []);
@@ -191,11 +237,16 @@ async function fixture({
   const director = {
     getStage: () => stage,
     getStageFlow: () => stageFlow,
+    getDefendState: () => curDefend,
+  };
+  const weapons = {
+    setBotLoadoutProvider: (fn) => { loadoutProvider = fn; },
   };
   const mocks = new Map([
     [new URL("../core/config.js", entryUrl).href, cfg],
     [new URL("../core/engine.js", entryUrl).href, core],
     [new URL("../modules/director.js", entryUrl).href, director],
+    [new URL("../addons/weapons.js", entryUrl).href, weapons],
   ]);
   const context = vm.createContext({ console });
   const modules = new Map();
@@ -238,6 +289,8 @@ async function fixture({
     kicks,
     kickOptions,
     uses,
+    lookAts,
+    chats,
     difficultySets,
     personalitySets,
     chatModeSets,
@@ -245,8 +298,13 @@ async function fixture({
     commands,
     state,
     cvars,
+    stateOverrides,
+    get loadoutProvider() { return loadoutProvider; },
     get findByClassCalls() { return findByClassCalls; },
     setCountdownHold(value) { hold = Boolean(value); },
+    setDefendState(next) { curDefend = { ...next }; },
+    setGameState(next) { curGameState = next; },
+    setGameTime(t) { currentGameTime = t; },
     get quota() { return quota; },
     emit,
   };
@@ -587,6 +645,166 @@ async function directorEventFixture() {
   assert.equal(f.goals.length, 1, "goals assign once countdown hold releases");
   assert.equal(f.uses.length, 1, "button is usable once countdown hold releases");
   assert.equal(f.findByClassCalls, 1, "live stage button lookup is cached across 10Hz ticks");
+}
+
+{
+  // Role loadout provider + multi-step causal progression
+  const f = await fixture({
+    stageFlow: { total: 0, stages: [] },
+    customBotIds: [1, 2, 3],
+    customPlayers: [
+      { id: 1, connected: true, alive: true, bot: true, hltv: false, team: 2, origin: { x: 0, y: 0, z: 0 } },
+      { id: 2, connected: true, alive: true, bot: true, hltv: false, team: 2, origin: { x: 50, y: 0, z: 0 } },
+      { id: 3, connected: true, alive: true, bot: true, hltv: false, team: 1, origin: { x: 2000, y: 0, z: 0 } },
+    ],
+    objectives: [
+      { bspIndex: 20, classname: "func_button", targetname: "door_btn", position: { x: 400, y: 0, z: 0 }, defendSeconds: 15, isEscape: false, order: 1 },
+      { bspIndex: 30, classname: "trigger_once", targetname: "escape_trig", position: { x: 1200, y: 0, z: 0 }, isEscape: true, order: 2 },
+    ],
+    causalDoors: [
+      { bspIndex: 21, targetname: "door_1", startOpen: false },
+    ],
+    causalButtons: [
+      { bspIndex: 20, targetname: "door_btn", classname: "func_button", position: { x: 400, y: 0, z: 0 }, method: "use", targetBspIndices: [21] },
+      { bspIndex: 29, targetname: "escape_btn", classname: "func_button", position: { x: 1100, y: 0, z: 0 }, method: "use", targetBspIndices: [30] },
+    ],
+  });
+  assert.equal(typeof f.loadoutProvider, "function", "bot loadout provider is registered");
+  f.emit("round_start");
+  assert.ok(
+    f.goals.some((g) => g.id === 1 && g.origin.x === 400),
+    "intermediate door button is targeted before escape button"
+  );
+  const p1 = f.loadoutProvider(1);
+  const p2 = f.loadoutProvider(2);
+  assert.ok(p1.primaryKeys.includes("mp5") || p2.primaryKeys.includes("m249"), "bots receive role loadouts");
+
+  f.emit("trigger_activated", { targetname: "door_btn", entityId: 99 });
+  assert.ok(
+    f.goals.some((g) => g.id === 1 && g.origin.x === 1100),
+    "activating intermediate button advances progression to escape button"
+  );
+}
+
+{
+  // Defend -> Fallback tactical loop + careful personality + setLookAt + callouts
+  const f = await fixture({
+    customBotIds: [1, 2, 3],
+    customPlayers: [
+      { id: 1, connected: true, alive: true, bot: true, hltv: false, team: 2, origin: { x: 100, y: 200, z: 36 } },
+      { id: 2, connected: true, alive: true, bot: true, hltv: false, team: 2, origin: { x: 120, y: 200, z: 36 } },
+      { id: 3, connected: true, alive: true, bot: true, hltv: false, team: 1, origin: { x: 600, y: 200, z: 36 } },
+    ],
+    stateOverrides: {
+      1: { personality: 1, enemy: 0 },
+      2: { personality: 1, enemy: 0 },
+      3: { personality: 1, enemy: 0 },
+    },
+  });
+  f.emit("round_start_pre");
+  f.emit("round_start");
+  f.setDefendState({ active: true, label: "HOLD", remaining: 15, total: 15 });
+  f.emit("defend_start", { duration: 15, label: "HOLD" });
+  f.emit("tick_1hz");
+  assert.ok(
+    f.lookAts.some((entry) => entry.origin && entry.origin.x === 600),
+    "defending bots orient toward approaching zombie"
+  );
+  assert.ok(
+    f.personalitySets.some((entry) => entry.personality === 2),
+    "defending bots switch to careful personality"
+  );
+  assert.ok(
+    f.chats.some((c) => c.message.includes("Hold here")),
+    "defend start sends team callout"
+  );
+
+  f.setGameTime(115);
+  f.setDefendState({ active: true, label: "HOLD", remaining: 2, total: 15 });
+  f.emit("tick_1hz");
+  assert.ok(
+    f.lookAts.some((entry) => entry.origin === null),
+    "fallback lead time clears lookAt override"
+  );
+  assert.ok(
+    f.chats.some((c) => c.message.includes("Fall back")),
+    "fallback transition emits fall back callout"
+  );
+}
+
+{
+  // Leader marker overrides and clear
+  const f = await fixture({
+    customBotIds: [1],
+    customPlayers: [
+      { id: 1, connected: true, alive: true, bot: true, hltv: false, team: 2, origin: { x: 0, y: 0, z: 0 } },
+      { id: 9, connected: true, alive: true, bot: false, hltv: false, team: 2, origin: { x: 777, y: 888, z: 0 } },
+    ],
+  });
+  f.emit("leader_marker", { leaderId: 9, type: "fallback", pos: { x: 555, y: 666, z: 0 }, expire: 200 });
+  assert.ok(
+    f.goals.some((g) => g.id === 1 && g.origin.x === 555 && g.origin.y === 666),
+    "leader fallback marker directs human bots to marker position"
+  );
+  f.emit("leader_marker_cleared");
+  assert.ok(
+    f.goals.some((g) => g.id === 1 && g.origin.x === 100 && g.origin.y === 200),
+    "clearing leader marker restores stage progression goal"
+  );
+}
+
+{
+  // Zombie horde director: catch-up teleport vs direct hunt vs reachable enemy skip
+  const f = await fixture({
+    customBotIds: [2, 3],
+    customPlayers: [
+      { id: 1, connected: true, alive: true, bot: false, hltv: false, team: 2, origin: { x: 2000, y: 0, z: 0 } },
+      { id: 2, connected: true, alive: true, bot: true, hltv: false, team: 1, origin: { x: 0, y: 0, z: 0 } },
+      { id: 3, connected: true, alive: true, bot: true, hltv: false, team: 1, origin: { x: 1950, y: 0, z: 0 } },
+    ],
+    stateOverrides: {
+      2: { origin: { x: 0, y: 0, z: 0 }, enemy: 0, enemyReachable: false },
+      3: { origin: { x: 1950, y: 0, z: 0 }, enemy: 1, enemyReachable: true },
+    },
+    causalTeleports: [
+      {
+        triggerBspIndex: 55,
+        hasDestination: true,
+        startsDisabled: false,
+        triggerOrigin: { x: 150, y: 0, z: 0 },
+        destOrigin: { x: 1850, y: 0, z: 0 },
+        activators: [],
+      },
+    ],
+  });
+  f.setGameState("active");
+  f.emit("tick_1hz");
+  assert.ok(
+    f.goals.some((g) => g.id === 2 && g.origin.x === 150),
+    "lagging zombie uses active catch-up teleport"
+  );
+  assert.equal(
+    f.goals.some((g) => g.id === 3),
+    false,
+    "zombie with reachable enemy is not overridden"
+  );
+}
+
+{
+  // Periodic goal re-assertion when goal drifts past goalReassertSec
+  const f = await fixture({
+    customBotIds: [1],
+    customPlayers: [
+      { id: 1, connected: true, alive: true, bot: true, hltv: false, team: 2, origin: { x: 0, y: 0, z: 0 } },
+    ],
+    stateOverrides: { 1: { origin: { x: 0, y: 0, z: 0 }, goal: 5, pathLength: 4 } },
+  });
+  f.emit("round_start");
+  const initialCount = f.goals.length;
+  f.setGameTime(105);
+  f.stateOverrides[1].goal = 99;
+  f.emit("tick_1hz");
+  assert.equal(f.goals.length, initialCount + 1, "drifted goal is re-asserted after cooldown");
 }
 
 console.log("PASS: YaPB director quota, combat, goals, buttons, and facade contract");

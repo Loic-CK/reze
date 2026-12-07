@@ -1,0 +1,376 @@
+import * as reze from "reze";
+import * as cfg from "../../core/config.js";
+import { INTERACTIVE_BUTTON_CLASSNAMES } from "../../core/constants.js";
+import * as core from "../../core/engine.js";
+import { clamp } from "../../core/utils.js";
+import * as director from "../../modules/director.js";
+import * as weapons from "../weapons.js";
+import { MAX_BOTS, TASK_FOLLOW_USER, TASK_NAMES, readConfig, syncBehavior } from "./config.js";
+import { createProgression } from "./progression.js";
+import { createTactics } from "./tactics.js";
+
+const UNAVAILABLE_LOG_INTERVAL_SEC = 30;
+const QUOTA_OVERRIDE_STATE = "bots.yapb.quota_override";
+
+let available = false;
+let quotaOverride = null;
+let roundKey = 0;
+let lastUnavailableLog = -Infinity;
+let baselineOrigins = new Map();
+let retiringBots = new Set();
+let followTicks = new Map();
+let warnedMissingGraph = false;
+let progression = null;
+let tactics = null;
+
+function isMovementHeld() {
+  return Boolean(core.isCountdownHold?.());
+}
+
+function checkAvailable() {
+  try {
+    available = Boolean(
+      readConfig().backend === "yapb" &&
+      reze.bots &&
+      typeof reze.bots.available === "function" &&
+      reze.bots.available()
+    );
+  } catch {
+    available = false;
+  }
+  return available;
+}
+
+function realPlayers() {
+  return reze.players.all().filter((player) =>
+    player?.connected && !player.hltv && !player.bot && !reze.bots?.isBot?.(player.id)
+  ).length;
+}
+
+function desiredQuota() {
+  const maximum = Math.max(
+    0,
+    Math.min(MAX_BOTS, Number(reze.server.maxPlayers || 32) - realPlayers() - 1)
+  );
+  const target = quotaOverride ?? Math.max(0, readConfig().targetTotal - realPlayers());
+  return Math.trunc(clamp(Number(target) || 0, 0, maximum));
+}
+
+function logUnavailable() {
+  const now = Number(reze.server.realTime) || 0;
+  if (now - lastUnavailableLog < UNAVAILABLE_LOG_INTERVAL_SEC) return;
+  lastUnavailableLog = now;
+  reze.server.error("[ReZE YaPB] YaPB backend unavailable; bot quota/director control disabled.");
+}
+
+function clearBotState(id) {
+  baselineOrigins.delete(id);
+  followTicks.delete(id);
+  retiringBots.delete(id);
+  tactics?.onBotCleared(id);
+}
+
+function reconcileQuota() {
+  if (!checkAvailable()) {
+    logUnavailable();
+    return false;
+  }
+  const wanted = desiredQuota();
+  let current = -1;
+  try {
+    current = Number(reze.bots.quota());
+  } catch {
+    logUnavailable();
+    return false;
+  }
+  if (!Number.isFinite(current) || current !== wanted) reze.bots.setQuota(wanted);
+  return true;
+}
+
+function runSyncBehavior() {
+  if (!checkAvailable()) return false;
+  return syncBehavior(readConfig(), {
+    getDesiredPersonality: (id, def) => tactics?.getDesiredPersonality(id, def) ?? def,
+    onMissingGraph: () => {
+      if (warnedMissingGraph) return;
+      warnedMissingGraph = true;
+      reze.server.print?.("[ReZE YaPB] Warning: no navigation graph (.graph) loaded for this map.");
+    },
+  });
+}
+
+function retireFollowingBots() {
+  if (!checkAvailable() || typeof reze.bots.getState !== "function") return 0;
+  const alive = new Set(reze.bots.list?.() || []);
+  for (const id of retiringBots) {
+    if (!alive.has(id)) retiringBots.delete(id);
+  }
+  for (const id of followTicks.keys()) {
+    if (!alive.has(id)) followTicks.delete(id);
+  }
+  let retired = 0;
+  for (const id of alive) {
+    if (retiringBots.has(id) || core.isZombie?.(id)) {
+      followTicks.delete(id);
+      continue;
+    }
+    const state = reze.bots.getState(id);
+    if (state?.task !== TASK_FOLLOW_USER) {
+      followTicks.delete(id);
+      continue;
+    }
+    const ticks = (followTicks.get(id) || 0) + 1;
+    followTicks.set(id, ticks);
+    if (ticks === 1) {
+      tactics?.forceReassignBot(id, roundKey);
+      continue;
+    }
+    if (reze.bots.kick?.(id, { silent: true, reduceQuota: false })) {
+      retiringBots.add(id);
+      retired += 1;
+      followTicks.delete(id);
+      tactics?.onBotCleared(id);
+    }
+  }
+  return retired;
+}
+
+function updateMovementMetrics() {
+  if (!checkAvailable()) return;
+  for (const id of reze.bots.list?.() || []) {
+    const state = reze.bots.getState?.(id);
+    if (!state?.alive || !state.origin) continue;
+    if (!baselineOrigins.has(id)) baselineOrigins.set(id, { ...state.origin });
+  }
+}
+
+function movementMetrics() {
+  let moved = 0;
+  let maxTravel = 0;
+  let stuck = 0;
+  if (!available) return { moved, maxTravel, stuck };
+  for (const id of reze.bots.list?.() || []) {
+    const state = reze.bots.getState?.(id);
+    const baseline = baselineOrigins.get(id);
+    if (!state?.alive || !state.origin || !baseline) continue;
+    const travel = Math.hypot(
+      state.origin.x - baseline.x,
+      state.origin.y - baseline.y,
+      state.origin.z - baseline.z
+    );
+    if (travel >= 128) moved += 1;
+    maxTravel = Math.max(maxTravel, travel);
+    if ((state.stuckTime || 0) >= 5) stuck += 1;
+  }
+  return { moved, maxTravel, stuck };
+}
+
+function followingCount() {
+  if (!available || typeof reze.bots.getState !== "function") return 0;
+  let count = 0;
+  for (const id of reze.bots.list?.() || []) {
+    if (!core.isZombie?.(id) && reze.bots.getState(id)?.task === TASK_FOLLOW_USER) count += 1;
+  }
+  return count;
+}
+
+export function getStatus() {
+  let version = "unavailable";
+  if (checkAvailable()) {
+    try {
+      version = String(reze.bots.version?.() || "unknown");
+    } catch {
+      version = "unknown";
+    }
+  }
+  const metrics = movementMetrics();
+  const hasGraph = available && typeof reze.bots.hasGraph === "function"
+    ? Boolean(reze.bots.hasGraph())
+    : false;
+  const nodeCount = available && typeof reze.bots.nodeCount === "function"
+    ? Number(reze.bots.nodeCount() ?? 0)
+    : 0;
+  return {
+    available,
+    backend: readConfig().backend,
+    version,
+    quota: available ? Number(reze.bots.quota?.() ?? 0) : 0,
+    bots: available ? Number(reze.bots.count?.() ?? reze.bots.list?.()?.length ?? 0) : 0,
+    targetTotal: readConfig().targetTotal,
+    desiredQuota: desiredQuota(),
+    moved: metrics.moved,
+    travelMax: Math.round(metrics.maxTravel),
+    stuck: metrics.stuck,
+    following: followingCount(),
+    hasGraph,
+    nodeCount,
+    phase: tactics ? tactics.getPhase() : "RUSH",
+  };
+}
+
+function commandStatus() {
+  const status = getStatus();
+  reze.server.print(
+    `[ReZE YaPB] backend=${status.backend} available=${status.available} version=${status.version} ` +
+    `bots=${status.bots} quota=${status.quota}/${status.desiredQuota} ` +
+    `target_total=${status.targetTotal} moved=${status.moved} ` +
+    `travel_max=${status.travelMax} stuck=${status.stuck} following=${status.following} ` +
+    `graph=${status.hasGraph ? 1 : 0}(${status.nodeCount}) phase=${status.phase}`
+  );
+}
+
+function commandDiagnostic() {
+  commandStatus();
+  if (!checkAvailable()) return;
+  for (const id of reze.bots.list?.() || []) {
+    const player = reze.players.byId(id);
+    const state = reze.bots.getState?.(id);
+    if (!state) continue;
+    const task = TASK_NAMES[state.task] || `Task${state.task}`;
+    const chatMode = typeof reze.bots.getChatMode === "function" ? reze.bots.getChatMode(id) : "n/a";
+    const diag = tactics ? tactics.getBotDiagnostic(id) : { role: "-", mode: "-" };
+    reze.server.print(
+      `  #${id} ${(player?.name || "?").padEnd(16)} ` +
+      `team=${player?.team ?? "?"} alive=${state.alive ? 1 : 0} ` +
+      `role=${diag.role} mode=${diag.mode} ` +
+      `task=${task} goal=${state.goal} node=${state.node} ` +
+      `difficulty=${state.difficulty} personality=${state.personality} ` +
+      `enemy=${state.enemy} stuck=${Number(state.stuckTime || 0).toFixed(1)} ` +
+      `moving=${state.moving !== false ? 1 : 0} pathLen=${Number(state.pathLength || 0)} chat=${chatMode}`
+    );
+  }
+}
+
+function commandQuota(args = []) {
+  if (args.length === 0) {
+    reze.server.print(`[ReZE YaPB] quota=${getStatus().quota} desired=${getStatus().desiredQuota}`);
+    return;
+  }
+  const value = Number(args[0]);
+  if (!Number.isFinite(value) || value < -1) {
+    reze.server.print("[ReZE YaPB] Usage: reze_bot_quota [-1|count]");
+    return;
+  }
+  quotaOverride = value === -1 ? null : Math.trunc(value);
+  reconcileQuota();
+}
+
+function runTacticalTicks() {
+  if (!checkAvailable()) return;
+  tactics.tickHumans(roundKey, false);
+  tactics.tickZombies(roundKey);
+}
+
+export function initBots() {
+  baselineOrigins = new Map();
+  followTicks = new Map();
+  retiringBots = new Set();
+  warnedMissingGraph = false;
+  roundKey += 1;
+  const savedOverride = reze.state?.get?.(QUOTA_OVERRIDE_STATE);
+  quotaOverride = Number.isInteger(savedOverride) && savedOverride >= 0 ? savedOverride : null;
+  reze.state?.del?.(QUOTA_OVERRIDE_STATE);
+
+  progression = createProgression({ reze, cfg, core, director, isMovementHeld, getConfig: readConfig });
+  tactics = createTactics({ reze, core, director, weapons, progression, isMovementHeld, getConfig: readConfig });
+  checkAvailable();
+
+  reze.registerCommand("reze_bot_status", commandStatus);
+  reze.registerCommand("reze_bot_diagnostic", commandDiagnostic);
+  reze.registerCommand("reze_bot_quota", commandQuota);
+
+  cfg.onReload?.(() => progression.invalidateCache());
+  reze.on?.("map_start", () => {
+    warnedMissingGraph = false;
+    progression.resetRound();
+    tactics.onRoundStartPre();
+  });
+  reze.on?.("player_disconnect", (ev) => {
+    const id = ev?.playerId ?? 0;
+    if (id > 0) clearBotState(id);
+  });
+  reze.on?.("entity_use", (ev) => {
+    if (!ev || ev.cancelled || !ev.entity?.valid) return;
+    const cls = String(ev.entity.classname || "").toLowerCase();
+    if (!INTERACTIVE_BUTTON_CLASSNAMES.includes(cls)) return;
+    progression.markActivated({
+      targetname: ev.entity.targetname,
+      entityId: ev.entity.id,
+      origin: ev.entity.origin,
+    });
+  });
+
+  core.on("round_start_pre", () => {
+    roundKey += 1;
+    baselineOrigins.clear();
+    followTicks.clear();
+    progression.resetRound();
+    tactics.onRoundStartPre();
+  });
+  core.on("round_start", () => {
+    runSyncBehavior();
+    retireFollowingBots();
+    reconcileQuota();
+    runTacticalTicks();
+    updateMovementMetrics();
+  });
+  core.on("countdown_tick", () => {
+    if (!isMovementHeld()) tactics.tickHumans(roundKey, false);
+  });
+  core.on("stage_changed", () => {
+    progression.invalidateCache();
+    if (checkAvailable()) tactics.tickHumans(roundKey, true);
+  });
+  core.on("trigger_activated", (ev) => {
+    progression.markActivated({
+      targetname: ev?.targetname,
+      entityId: ev?.entityId,
+    });
+    if (checkAvailable()) tactics.tickHumans(roundKey, true);
+  });
+  core.on("defend_start", () => {
+    if (checkAvailable()) tactics.onDefendStart(roundKey);
+  });
+  core.on("defend_end", () => {
+    if (checkAvailable()) tactics.onDefendEnd(roundKey);
+  });
+  core.on("leader_marker", (ev) => {
+    if (checkAvailable()) tactics.onLeaderMarker(ev, roundKey);
+  });
+  core.on("leader_marker_cleared", () => {
+    tactics.onLeaderMarkerCleared();
+    if (checkAvailable()) tactics.tickHumans(roundKey, true);
+  });
+  core.on("infect_post", (ev) => {
+    const id = ev?.victim ?? ev?.victimId ?? 0;
+    if (id > 0) clearBotState(id);
+  });
+  core.on("humanize_post", (ev) => {
+    const id = ev?.id ?? ev?.playerId ?? 0;
+    if (id > 0) {
+      clearBotState(id);
+      if (checkAvailable()) tactics.tickHumans(roundKey, false);
+    }
+  });
+  core.on("player_killed_post", (ev) => {
+    const id = ev?.victim ?? ev?.victimId ?? 0;
+    if (id > 0) clearBotState(id);
+  });
+  core.on("tick_10hz", () => {
+    if (checkAvailable()) progression.pressActiveButton(roundKey);
+  });
+  core.on("tick_1hz", () => {
+    runSyncBehavior();
+    retireFollowingBots();
+    reconcileQuota();
+    runTacticalTicks();
+    updateMovementMetrics();
+  });
+  reze.on?.("prepare_reload", () => {
+    reze.state?.set?.(QUOTA_OVERRIDE_STATE, quotaOverride);
+  });
+
+  runSyncBehavior();
+  reconcileQuota();
+  updateMovementMetrics();
+}
