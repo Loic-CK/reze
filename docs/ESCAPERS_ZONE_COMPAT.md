@@ -2,6 +2,9 @@
 
 `reze_ez_amxx_i386.so` provides bidirectional AMX Mod X compatibility for third-party **Escapers-Zone Zombie Escape** Extra Items and Extra Gameplay `.amxx` plugins. Both **Classic Zombie Escape 1.x** (`zombie_escape.inc` + `cs_weap_models_api.inc`) and **ZE Rebuild 1.x** ([`z0h1r-LK/Zombie_Escape`](https://github.com/z0h1r-LK/Zombie_Escape)) run simultaneously without `.sma` rewrites.
 
+> [!NOTE]
+> **Optional legacy migration bridge:** ReZE is an independent standalone C++20 + ES2023 Zombie Escape engine—not an Escapers-Zone fork. `reze_ez_amxx_i386.so` is an optional bridge for servers transitioning from legacy AMXX plugins and adds zero overhead when omitted.
+
 ---
 
 ## Architecture

@@ -108,10 +108,10 @@
         <rect x="0" y="0" width="252" height="82" rx="12" fill="#121418" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="1" />
         <circle cx="20" cy="27" r="4" fill="#F59E0B" />
         <text x="33" y="32.5" fill="#F4F4F5" font-family="'Space Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700">
-          1 core .so
+          1 native .so
         </text>
         <text x="16" y="58" fill="#A1A1AA" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="400">
-          Replaces 25 core .amxx files
+          Not AMXX — zero Pawn core
         </text>
       </g>
 
@@ -132,10 +132,10 @@
         <rect x="0" y="0" width="252" height="82" rx="12" fill="#121418" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="1" />
         <circle cx="20" cy="27" r="4" fill="#FBBF24" />
         <text x="33" y="32.5" fill="#F4F4F5" font-family="'Space Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700">
-          EZ 1.x + Rebuild
+          C++20 + ES2023
         </text>
         <text x="16" y="58" fill="#A1A1AA" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="400">
-          Drop-in Escapers-Zone AMXX bridge
+          3D studios, 104-node RPG &amp; ZE bots
         </text>
       </g>
 

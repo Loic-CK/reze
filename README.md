@@ -15,8 +15,8 @@
 <h3>Native Zombie Escape engine for CS 1.6 ReHLDS.</h3>
 
 <p>
-  One C++20 Metamod-R plugin (<code>reze_mm_i386.so</code>) + QuickJS-ng ES2023 scripts.<br />
-  In-game 3D boss, laser, and Materia editors, 104-node RPG Skill Tree, YaPB bots, and drop-in Escapers-Zone AMXX compatibility.
+  Not AMXX. Not an Escapers-Zone fork. One C++20 Metamod-R engine (<code>reze_mm_i386.so</code>) + QuickJS-ng ES2023 modules.<br />
+  Built for 32/32 holds, live 3D boss/laser/Materia studios, a 104-node RPG Skill Tree, smart ZE bots, and zero-restart JS modding.
 </p>
 
 <p>
@@ -93,11 +93,12 @@ For contributor container workflows, see [Linux Dev Container](docs/OPERATIONS.m
 
 ## Why ReZE
 
-- **One native plugin:** Replace 25+ fragile `.amxx` core scripts with `reze_mm_i386.so` (`standalone` or alongside AMXX).
-- **32-slot performance:** C++20 `SV_AllowPhysent` semiclip, packet-level `/hide`, and YaPB `4.8.1432` bots keep frame times flat.
-- **In-game 3D studios:** Place bosses, 60 Hz swept lasers, and Materia crystals live with `/bossedit`, `/laseredit`, and `/materiaedit`.
-- **Zero-restart tuning:** Reload JSON configs (`reze_reload`) or swap ES2023 gameplay modules (`reze_js_reload`) mid-round.
-- **Escapers-Zone AMXX bridge:** Run Classic ZE 1.x and ZE Rebuild 1.x plugins simultaneously via `reze_ez_amxx_i386.so`. See [Escapers-Zone Compatibility](docs/ESCAPERS_ZONE_COMPAT.md).
+- **Not AMXX, one native engine:** Replace 25+ fragile `.amxx` core scripts with one C++20 Metamod-R binary (`reze_mm_i386.so`) — zero Pawn required.
+- **32-slot performance & smart ZE bots:** C++20 `SV_AllowPhysent` semiclip, packet-level `/hide`, and map-agnostic YaPB `4.8.1432` ZE bots keep frame times flat and seed empty lobbies.
+- **In-game 3D studios:** Place bosses, 60 Hz swept lasers, and Materia crystals live with `/bossedit`, `/laseredit`, and `/materiaedit` — no Hammer compiles.
+- **Zero-restart ES2023 modding:** Reload JSON configs (`reze_reload`) or swap ES2023 gameplay modules (`reze_js_reload`) mid-round with TypeScript types (`reze.d.ts`).
+
+> **Migrating from legacy AMXX?** ReZE runs 100% standalone, with an optional migration bridge ([`reze_ez_amxx_i386.so`](docs/ESCAPERS_ZONE_COMPAT.md)) if you want to keep legacy Escapers-Zone ZE 1.x or Rebuild 1.x `.amxx` extra items during transition.
 
 Browse bosses, Materia, classes, grenades, and interactive tools on **[reze.lolocloud.xyz/features](https://reze.lolocloud.xyz/features)**.
 
@@ -111,7 +112,7 @@ flowchart LR
     HLDS --> YaPB["yapb.so 4.8.1432: Navigation · Combat · Bot Motor"]
     Native <--> YaPB
     Native <--> VM["QuickJS-ng (ES2023): Gameplay · 3D Editors · RPG"]
-    EZ["Escapers-Zone .amxx (ZE 1.x & Rebuild 1.x)"] <--> EZBridge["reze_ez_amxx_i386.so (Optional AMXX Bridge)"]
+    EZ["Optional Legacy .amxx (EZ 1.x / Rebuild)"] <--> EZBridge["reze_ez_amxx_i386.so (Optional Migration Bridge)"]
     EZBridge <--> Native
     JSON["configs/reze/*.json (reze_reload)"] --> VM
     FastDL["FastDL Sidecar (Assets + /rpg UI)"] <--> VM
@@ -141,13 +142,13 @@ Full list in [Command Reference](docs/MODDING_GUIDE.md#command-reference) and th
 
 - **Web Portal & Tools:** [reze.lolocloud.xyz](https://reze.lolocloud.xyz) · [Config Builder](https://reze.lolocloud.xyz/features#config-builder) · [RPG Planner](https://reze.lolocloud.xyz/features#rpg-skill-tree) · [Command Explorer](https://reze.lolocloud.xyz/features#commands)
 - [First-Time Server Guide](docs/FIRST_SERVER.md) — Step-by-step VPS, Docker, port `27015`, admin, bots, and FastDL walkthrough
-- [AMXX Migration Guide](docs/MIGRATION_AMXX.md) — SFTP/Pterodactyl drop-in, ReUnion 47/48, admin flags, knockback, and 512 precache tips
 - [Server Setup & Operations](docs/OPERATIONS.md) — `install.sh`, `start.sh`, Docker, SteamCMD, cvars, and port-`27099` test harness
-- [Escapers-Zone Compatibility](docs/ESCAPERS_ZONE_COMPAT.md) — Native bridge for Classic ZE 1.x & Rebuild 1.x `.amxx` plugins
 - [Modding & Config Guide](docs/MODDING_GUIDE.md) — Cascading JSON configs, map onboarding, `"reze/sdk"`, and command reference
 - [Modding Cookbook](docs/MODDING_COOKBOOK.md) — Ten copy-paste ES2023 recipes for `native/scripts/custom/`
 - [Modder API Reference](docs/REZE_API.md) — Generated QuickJS namespaces, events, and types (`docs/reze-api.json`)
 - [Native Architecture](docs/NATIVE_ARCHITECTURE.md) — C++20 Metamod-R host, hooks, QuickJS-ng VM, BSP parser, and 60 Hz subsystems
+- [AMXX Migration Guide](docs/MIGRATION_AMXX.md) — SFTP/Pterodactyl drop-in, ReUnion 47/48, admin flags, knockback, and 512 precache tips
+- [Optional Legacy EZ AMXX Bridge](docs/ESCAPERS_ZONE_COMPAT.md) — Optional migration bridge for Classic ZE 1.x & Rebuild 1.x `.amxx` plugins
 - [GitOps & Releases](docs/GITOPS.md) — Repository boundary, SemVer `VERSION`, hooks, build/deploy loop, and releases
 - [GCP Cloud Build CI/CD](docs/GCP_CI.md) — Cloud Build verification and release pipelines
 - [Apple Silicon Notes](docs/APPLE_SILICON.md) — Lima Hybrid Hypervisor workflow and native `x86_64` authority boundary

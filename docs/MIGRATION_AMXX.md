@@ -1,6 +1,6 @@
-# Migrating from AMXX & Escapers-Zone
+# Migrating from Legacy AMXX Servers
 
-Drop ReZE onto an existing ReHLDS + AMX Mod X server (Pterodactyl, TCAdmin, or bare Linux VPS) without rebuilding your community stack from scratch.
+Drop ReZE onto an existing ReHLDS + AMX Mod X server (custom AMXX, Escapers-Zone, Pterodactyl, TCAdmin, or bare Linux VPS) without rebuilding your community stack from scratch.
 
 > [!TIP]
 > **Stage safely on port `27099`:** Copy your `cstrike/` folder to a staging server with `-port 27099`, test your `.amxx` plugins and knockback first, and leave `:27015` untouched. Generate matching `plugins.ini`, `modules.ini`, and `core.json` snippets in the [Server Configurator](https://reze.lolocloud.xyz/features#config-builder).

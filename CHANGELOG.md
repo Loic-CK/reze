@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Reframed ReZE positioning across `README.md`, `docs/assets/banner.svg`,
+  `docs/MIGRATION_AMXX.md`, and `docs/ESCAPERS_ZONE_COMPAT.md` to lead as an
+  independent C++20 + QuickJS-ng ES2023 Zombie Escape engine (`Not AMXX. Not
+  an Escapers-Zone fork.`) while placing `reze_ez_amxx_i386.so` clearly as an
+  optional legacy migration bridge.
 - Implemented map-agnostic escape vehicle and helicopter boarding for YaPB bots
   (`native/src/world/bsp_causal.cpp`, `native/src/bridge/regame_hooks.cpp`,
   `native/scripts/addons/bots/{vehicles,progression,tactics,hazards,runtime}.js`):
