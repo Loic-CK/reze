@@ -39,7 +39,7 @@ reze.on("player_take_damage", (event) => {
 - Namespaces: 22
 - Enumerations: 5
 - Events: 42 (42 typed, 0 source-only)
-- Interfaces and records: 75
+- Interfaces and records: 76
 
 ## Top-level functions
 
@@ -311,6 +311,8 @@ CS 1.6 radar protocol bindings. All messages are sent unreliable (MSG_BROADCAST 
 | method | `isPrecacheOpen(): boolean` |  |
 | method | `precacheStats(): PrecacheStats` |  |
 | method | `reloadPrecacheRules(): boolean` |  |
+| method | `stripperStats(): StripperStats` |  |
+| method | `reloadStripperRules(): boolean` |  |
 | method | `radiusDamage(origin: Vec3, inflictor: number, attacker: number, damage: number, radius: number, damageBits: number): void` |  |
 | method | `readFile(relPath: string): string | null` |  |
 | method | `writeFile(relPath: string, content: string): boolean` | Writes are restricted to `addons/reze/data/` under the cstrike dir; paths escaping it are rejected, and symlinked targets are refused. The content is written to a `<file>.tmp` sibling (mode 0600, `O_NOFOLLOW`) and atomically renamed over the target; no `fsync` is performed (non-durable fast path). |
@@ -1439,6 +1441,20 @@ Cancellable: **no**. Native mutable fields: none.
 | property | `duration?: number` |
 | property | `frequency?: number` |
 
+### `StripperStats`
+
+| Kind | Member |
+|---|---|
+| property | `enabled: boolean` |
+| property | `patched: boolean` |
+| property | `mapName: string` |
+| property | `filterRules: number` |
+| property | `modifyRules: number` |
+| property | `addRules: number` |
+| property | `filteredCount: number` |
+| property | `modifiedCount: number` |
+| property | `addedCount: number` |
+
 ### `TraceLineResult`
 
 | Kind | Member |
@@ -1505,6 +1521,7 @@ Gameplay facades loaded by `main.js` (relative ES modules, distinct from built-i
 - `native/scripts/addons/radar_pings.js` — `import * as radarPings from "./addons/radar_pings.js";` (exports: `PingKind`, `clearPings`, `createPing`, `findBloodScentTarget`, `getActivePings`, `getRadarState`, `initRadarPings`, `isEnabled`, `isPlayerRadarEnabled`, `togglePlayerRadar`)
 - `native/scripts/addons/rounds.js` — `import * as rounds from "./addons/rounds.js";` (exports: `initRounds`)
 - `native/scripts/addons/rpg.js` — `import * as rpg from "./addons/rpg.js";` (exports: `adminRespecPlayer`, `adminUnlockFeat`, `allocateNode`, `applyPlayerRpgStats`, `buildWebSnapshot`, `canAllocateNode`, `canRefundNode`, `canRespecNow`, `cleanupRpgWebSessions`, `computeTreeBonuses`, `createWebSession`, `evaluateFeats`, `getAvailableSp`, `getFeatDefs`, `getFeatProgress`, `getRpgConfig`, `getRpgSnapshot`, `getTotalAvailableSp`, `getTree`, `grantBonusSp`, `initRpg`, `isFeatSatisfied`, `isRpgEnabled`, `openRpgMenu`, `openRpgMotd`, `pollWebBridge`, `printPlayerBonusesChat`, `refundNode`, `resolveWebBaseUrl`, `respecTree`)
+- `native/scripts/addons/stripper.js` — `import * as stripper from "./addons/stripper.js";` (exports: `buildFilterSnippet`, `buildModifySnippet`, `cleanupStripper`, `getStripperStats`, `initStripper`, `inspectEntities`)
 - `native/scripts/addons/weapons.js` — `import * as weapons from "./addons/weapons.js";` (exports: `canChooseGuns`, `equipBotLoadout`, `initWeapons`, `isAutoRebuyEnabled`, `openGunsMenu`, `setAutoRebuyEnabled`, `setBotLoadoutProvider`, `switchBotLoadout`, `toggleAutoRebuy`)
 - `native/scripts/core/assets.js` — `import * as assets from "./core/assets.js";` (exports: `cleanupAssets`, `declareAssets`, `getPendingAssets`, `getPrecacheStats`, `initAssets`, `precacheGeneric`, `precacheModel`, `precacheSound`)
 - `native/scripts/core/commands.js` — `import * as commands from "./core/commands.js";` (exports: `cleanupCommands`, `getHelpEntries`, `initCommands`, `listCommands`, `registerCommand`, `setAdminChecker`, `unregisterCommand`)

@@ -1,11 +1,9 @@
 #include "world/unprecacher.h"
+#include "world/mini_json.h"
 
+#include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstdio>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -15,257 +13,13 @@
 namespace reze::unprecacher {
 namespace {
 
-constexpr int kMaxJsonDepth = 64;
-
-enum class JsonType {
-    Null,
-    Bool,
-    Number,
-    String,
-    Array,
-    Object,
-};
-
-struct JsonValue {
-    JsonType type = JsonType::Null;
-    bool boolVal = false;
-    std::string strVal;
-    std::vector<JsonValue> arrVal;
-    std::vector<std::pair<std::string, JsonValue>> objVal;
-
-    const JsonValue* Find(std::string_view key) const {
-        for (const auto& [k, v] : objVal) {
-            if (k == key) return &v;
-        }
-        return nullptr;
-    }
-};
-
-void AppendUtf8(uint32_t cp, std::string& out) {
-    if (cp <= 0x7Fu) {
-        out.push_back(static_cast<char>(cp));
-    } else if (cp <= 0x7FFu) {
-        out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
-        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-    } else if (cp <= 0xFFFFu) {
-        out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
-        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-    } else if (cp <= 0x10FFFFu) {
-        out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
-        out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
-        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-    }
-}
-
-class JsonParser {
-public:
-    explicit JsonParser(std::string_view src) : src_(src) {
-        if (src_.size() >= 3 &&
-            static_cast<unsigned char>(src_[0]) == 0xEF &&
-            static_cast<unsigned char>(src_[1]) == 0xBB &&
-            static_cast<unsigned char>(src_[2]) == 0xBF) {
-            pos_ = 3;
-        }
-    }
-
-    bool ParseRoot(JsonValue& out, std::string& err) {
-        SkipWs();
-        if (!ParseValue(out, 0, err)) return false;
-        SkipWs();
-        return (pos_ == src_.size()) || Fail(err, "trailing characters after JSON root");
-    }
-
-private:
-    std::string_view src_;
-    size_t pos_ = 0;
-
-    static bool Fail(std::string& err, const char* msg) {
-        err = msg;
-        return false;
-    }
-
-    void SkipWs() {
-        while (pos_ < src_.size()) {
-            const char c = src_[pos_];
-            if (c != ' ' && c != '\t' && c != '\r' && c != '\n') break;
-            ++pos_;
-        }
-    }
-
-    bool MatchLiteral(std::string_view lit) {
-        if (src_.substr(pos_, lit.size()) != lit) return false;
-        pos_ += lit.size();
-        return true;
-    }
-
-    bool ConsumeDigits() {
-        const size_t start = pos_;
-        while (pos_ < src_.size() && std::isdigit(static_cast<unsigned char>(src_[pos_]))) {
-            ++pos_;
-        }
-        return pos_ > start;
-    }
-
-    bool ParseHex4(uint32_t& out) {
-        if (pos_ + 4 > src_.size()) return false;
-        uint32_t val = 0;
-        for (int i = 0; i < 4; ++i) {
-            const char c = src_[pos_++];
-            val <<= 4;
-            if (c >= '0' && c <= '9') val |= static_cast<uint32_t>(c - '0');
-            else if (c >= 'a' && c <= 'f') val |= static_cast<uint32_t>(c - 'a' + 10);
-            else if (c >= 'A' && c <= 'F') val |= static_cast<uint32_t>(c - 'A' + 10);
-            else return false;
-        }
-        out = val;
-        return true;
-    }
-
-    bool ParseString(std::string& out, std::string& err) {
-        if (pos_ >= src_.size() || src_[pos_] != '"') return Fail(err, "expected string");
-        ++pos_;
-        out.clear();
-        while (pos_ < src_.size()) {
-            const unsigned char uc = static_cast<unsigned char>(src_[pos_++]);
-            if (uc == '"') return true;
-            if (uc < 0x20u) return Fail(err, "unescaped control char in string");
-            if (uc != '\\') {
-                out.push_back(static_cast<char>(uc));
-                continue;
-            }
-            if (pos_ >= src_.size()) return Fail(err, "unterminated escape in string");
-            const char esc = src_[pos_++];
-            switch (esc) {
-                case '"': out.push_back('"'); break;
-                case '\\': out.push_back('\\'); break;
-                case '/': out.push_back('/'); break;
-                case 'b': out.push_back('\b'); break;
-                case 'f': out.push_back('\f'); break;
-                case 'n': out.push_back('\n'); break;
-                case 'r': out.push_back('\r'); break;
-                case 't': out.push_back('\t'); break;
-                case 'u': {
-                    uint32_t cp = 0;
-                    if (!ParseHex4(cp)) return Fail(err, "invalid \\u escape");
-                    if (cp >= 0xD800u && cp <= 0xDBFFu && src_.substr(pos_, 2) == "\\u") {
-                        const size_t saved = pos_;
-                        pos_ += 2;
-                        uint32_t low = 0;
-                        if (ParseHex4(low) && low >= 0xDC00u && low <= 0xDFFFu) {
-                            cp = 0x10000u + (((cp - 0xD800u) << 10) | (low - 0xDC00u));
-                        } else {
-                            pos_ = saved;
-                        }
-                    }
-                    AppendUtf8(cp, out);
-                    break;
-                }
-                default: return Fail(err, "unknown escape sequence");
-            }
-        }
-        return Fail(err, "unterminated string");
-    }
-
-    bool ParseNumber(std::string& err) {
-        if (pos_ < src_.size() && src_[pos_] == '-') ++pos_;
-        if (pos_ >= src_.size()) return Fail(err, "invalid number");
-        if (src_[pos_] == '0') {
-            ++pos_;
-        } else if (src_[pos_] >= '1' && src_[pos_] <= '9') {
-            ConsumeDigits();
-        } else {
-            return Fail(err, "invalid number");
-        }
-        if (pos_ < src_.size() && src_[pos_] == '.') {
-            ++pos_;
-            if (!ConsumeDigits()) return Fail(err, "invalid fraction in number");
-        }
-        if (pos_ < src_.size() && (src_[pos_] == 'e' || src_[pos_] == 'E')) {
-            ++pos_;
-            if (pos_ < src_.size() && (src_[pos_] == '+' || src_[pos_] == '-')) ++pos_;
-            if (!ConsumeDigits()) return Fail(err, "invalid exponent in number");
-        }
-        return true;
-    }
-
-    bool ParseArray(JsonValue& out, int depth, std::string& err) {
-        if (depth >= kMaxJsonDepth) return Fail(err, "JSON max nesting depth exceeded");
-        ++pos_;
-        out.type = JsonType::Array;
-        out.arrVal.clear();
-        SkipWs();
-        if (pos_ < src_.size() && src_[pos_] == ']') { ++pos_; return true; }
-        while (pos_ < src_.size()) {
-            JsonValue elem;
-            if (!ParseValue(elem, depth + 1, err)) return false;
-            out.arrVal.push_back(std::move(elem));
-            SkipWs();
-            if (pos_ < src_.size() && src_[pos_] == ',') { ++pos_; SkipWs(); continue; }
-            if (pos_ < src_.size() && src_[pos_] == ']') { ++pos_; return true; }
-            return Fail(err, "expected ',' or ']' in array");
-        }
-        return Fail(err, "unterminated array");
-    }
-
-    bool ParseObject(JsonValue& out, int depth, std::string& err) {
-        if (depth >= kMaxJsonDepth) return Fail(err, "JSON max nesting depth exceeded");
-        ++pos_;
-        out.type = JsonType::Object;
-        out.objVal.clear();
-        SkipWs();
-        if (pos_ < src_.size() && src_[pos_] == '}') { ++pos_; return true; }
-        while (pos_ < src_.size()) {
-            std::string key;
-            if (!ParseString(key, err)) return false;
-            SkipWs();
-            if (pos_ >= src_.size() || src_[pos_] != ':') return Fail(err, "expected ':' after object key");
-            ++pos_;
-            JsonValue val;
-            if (!ParseValue(val, depth + 1, err)) return false;
-            out.objVal.emplace_back(std::move(key), std::move(val));
-            SkipWs();
-            if (pos_ < src_.size() && src_[pos_] == ',') { ++pos_; SkipWs(); continue; }
-            if (pos_ < src_.size() && src_[pos_] == '}') { ++pos_; return true; }
-            return Fail(err, "expected ',' or '}' in object");
-        }
-        return Fail(err, "unterminated object");
-    }
-
-    bool ParseValue(JsonValue& out, int depth, std::string& err) {
-        SkipWs();
-        if (pos_ >= src_.size()) return Fail(err, "unexpected end of JSON");
-        const char c = src_[pos_];
-        if (c == '{') return ParseObject(out, depth, err);
-        if (c == '[') return ParseArray(out, depth, err);
-        if (c == '"') { out.type = JsonType::String; return ParseString(out.strVal, err); }
-        if (MatchLiteral("true")) { out.type = JsonType::Bool; out.boolVal = true; return true; }
-        if (MatchLiteral("false")) { out.type = JsonType::Bool; out.boolVal = false; return true; }
-        if (MatchLiteral("null")) { out.type = JsonType::Null; return true; }
-        if (c == '-' || (c >= '0' && c <= '9')) { out.type = JsonType::Number; return ParseNumber(err); }
-        return Fail(err, "unexpected token in JSON");
-    }
-};
-
-std::string NormalizeSlashes(std::string_view raw, bool lowercase) {
-    std::string out;
-    out.reserve(raw.size());
-    for (unsigned char c : raw) {
-        if (c == '\\') out.push_back('/');
-        else out.push_back(lowercase ? static_cast<char>(std::tolower(c)) : static_cast<char>(c));
-    }
-    while (out.size() >= 2 && out[0] == '.' && out[1] == '/') out.erase(0, 2);
-    return out;
-}
+using reze::json::JsonType;
+using reze::json::JsonValue;
+using reze::json::NormalizeSlashes;
 
 bool StartsWithSoundPrefix(std::string_view s) {
-    if (s.size() < 6 || s[5] != '/') return false;
-    static constexpr char kSound[6] = "sound";
-    for (size_t i = 0; i < 5; ++i) {
-        if (std::tolower(static_cast<unsigned char>(s[i])) != kSound[i]) return false;
-    }
-    return true;
+    return s.size() >= 6 && s[5] == '/' &&
+           reze::json::EqualsIgnoreCaseAscii(s.substr(0, 5), "sound");
 }
 
 std::string StripSoundPrefix(std::string_view s) {
@@ -276,26 +30,6 @@ std::string NormalizeReplacement(std::string_view raw, AssetKind kind) {
     std::string out = NormalizeSlashes(raw, false);
     if (kind == AssetKind::Sound && StartsWithSoundPrefix(out)) out.erase(0, 6);
     return out;
-}
-
-bool WildcardMatch(std::string_view pat, std::string_view str) {
-    size_t p = 0, s = 0, starIdx = std::string_view::npos, matchIdx = 0;
-    while (s < str.size()) {
-        if (p < pat.size() && pat[p] == str[s]) {
-            ++p;
-            ++s;
-        } else if (p < pat.size() && pat[p] == '*') {
-            starIdx = p++;
-            matchIdx = s;
-        } else if (starIdx != std::string_view::npos) {
-            p = starIdx + 1;
-            s = ++matchIdx;
-        } else {
-            return false;
-        }
-    }
-    while (p < pat.size() && pat[p] == '*') ++p;
-    return p == pat.size();
 }
 
 bool IsProtectedAsset(AssetKind kind, std::string_view normPath) {
@@ -420,32 +154,18 @@ void MergePrecacheObject(RuleSet& dst, const JsonValue& obj) {
 }
 
 bool LoadLayerFile(const std::filesystem::path& filePath, bool nestedPrecacheKey, RuleSet& dst) {
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(filePath, ec)) return true;
-    std::ifstream in(filePath, std::ios::binary);
-    if (!in.is_open()) return true;
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    const std::string raw = ss.str();
-    if (raw.find_first_not_of(" \t\r\n") == std::string::npos) return true;
-
     JsonValue root;
+    bool present = false;
     std::string err;
-    JsonParser parser(raw);
-    if (!parser.ParseRoot(root, err)) {
+    if (!reze::json::LoadJsonObjectFile(filePath, root, present, err)) {
         char buf[512];
-        std::snprintf(buf, sizeof(buf), "[ReZE Unprecacher] Failed to parse '%s': %s",
+        std::snprintf(buf, sizeof(buf), "[ReZE Unprecacher] Failed to load '%s': %s",
                       filePath.string().c_str(), err.c_str());
         reze::engine::LogError(buf);
         return false;
     }
-    if (root.type != JsonType::Object) {
-        char buf[512];
-        std::snprintf(buf, sizeof(buf), "[ReZE Unprecacher] Top-level JSON in '%s' must be an object.",
-                      filePath.string().c_str());
-        reze::engine::LogError(buf);
-        return false;
-    }
+    if (!present) return true;
+
     if (nestedPrecacheKey) {
         if (const JsonValue* sub = root.Find("precache"); sub && sub->type == JsonType::Object) {
             MergePrecacheObject(dst, *sub);
@@ -459,36 +179,14 @@ bool LoadLayerFile(const std::filesystem::path& filePath, bool nestedPrecacheKey
 bool LoadAllRules(const std::string& cstrikeDir, const std::string& mapName) {
     RuleSet next;
     next.Reset();
-    bool allOk = true;
-    if (!cstrikeDir.empty()) {
-        const std::filesystem::path baseDir(cstrikeDir);
-        const std::array<std::filesystem::path, 2> cfgDirs = {
-            baseDir / "addons" / "amxmodx" / "configs" / "reze",
-            baseDir / "addons" / "reze" / "configs",
-        };
-        for (const auto& dir : cfgDirs) {
-            allOk = LoadLayerFile(dir / "precache.json", false, next) && allOk;
-            allOk = LoadLayerFile(dir / "precache.local.json", false, next) && allOk;
-        }
-        const std::string mapLower = reze::util::ToLower(mapName);
-        const size_t underPos = mapLower.find('_');
-        const std::string prefix = (underPos != std::string::npos && underPos > 0) ? mapLower.substr(0, underPos) : "";
-        if (!prefix.empty()) {
-            for (const auto& dir : cfgDirs) {
-                allOk = LoadLayerFile(dir / "maps" / "prefixes" / (prefix + ".json"), true, next) && allOk;
-                allOk = LoadLayerFile(dir / "maps" / "prefixes" / (prefix + "_.json"), true, next) && allOk;
-            }
-        }
-        if (!mapLower.empty()) {
-            for (const auto& dir : cfgDirs) {
-                allOk = LoadLayerFile(dir / "maps" / (mapLower + ".json"), true, next) && allOk;
-                allOk = LoadLayerFile(dir / "maps" / (mapLower + ".local.json"), true, next) && allOk;
-            }
-        }
-    }
+    const bool allOk = reze::json::ForEachConfigLayer(
+        cstrikeDir, "precache", mapName,
+        [&](const std::filesystem::path& filePath, bool nestedPrecacheKey) {
+            return LoadLayerFile(filePath, nestedPrecacheKey, next);
+        });
     g_State.rules = std::move(next);
     g_State.loadedCstrikeDir = cstrikeDir;
-    g_State.loadedMap = reze::util::ToLower(mapName);
+    g_State.loadedMap = reze::json::ToLowerAscii(mapName);
     g_State.dirty = false;
     return allOk;
 }
@@ -498,14 +196,14 @@ const std::string* FindReplacement(const AssetRules& ar, std::string_view matchK
         return &it->second;
     }
     for (const auto& [pat, target] : ar.wildcardReplaces) {
-        if (WildcardMatch(pat, matchKey)) return &target;
+        if (reze::json::GlobMatch(pat, matchKey)) return &target;
     }
     return nullptr;
 }
 
 bool MatchesBlock(const AssetRules& ar, std::string_view matchKey) {
     for (const auto& pat : ar.blockPatterns) {
-        if (WildcardMatch(pat, matchKey)) return true;
+        if (reze::json::GlobMatch(pat, matchKey)) return true;
     }
     return false;
 }
@@ -513,7 +211,7 @@ bool MatchesBlock(const AssetRules& ar, std::string_view matchKey) {
 } // namespace
 
 void EnsureLoaded(const std::string& cstrikeDir, const std::string& mapName) {
-    const std::string mapLower = reze::util::ToLower(mapName);
+    const std::string mapLower = reze::json::ToLowerAscii(mapName);
     if (!g_State.dirty && g_State.loadedCstrikeDir == cstrikeDir && g_State.loadedMap == mapLower) {
         return;
     }

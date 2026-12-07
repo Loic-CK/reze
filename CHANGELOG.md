@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Native "Stripper for GoldSrc" JSON Map Entity Patcher
+  (`native/src/world/stripper.{h,cpp}`, `native/src/world/mini_json.{h,cpp}`,
+  `configs/reze/stripper.json`, `native/scripts/addons/stripper.js`):
+  - Hooks ReHLDS `Mod_LoadBrushModel` to patch BSP `LUMP_ENTITIES` at map load
+    from cascading JSON layers (`stripper.json`, `maps/prefixes/*.json`,
+    `maps/<map>.json`, `maps/<map>.local.json`) using `filter`, `modify`
+    (`delete`/`replace`/`insert` preserving `multi_manager` duplicate keys),
+    and `add` rules without recompiling `.bsp` files.
+  - Feeds the patched entity lump into `bsp_parser.cpp` so `reze.bsp` and YaPB
+    causal progression see patched triggers, and enforces safety guards for
+    `worldspawn`, `player`, `classname`, and BSP lump sanitization.
+  - Added `reze.server.stripperStats()`, `reze.server.reloadStripperRules()`,
+    SDK `stripper` helpers, and admin/RCON commands `reze_stripper_status`,
+    `reze_stripper_inspect`, and `reze_stripper_export`.
 - Built-in C++20 Unprecacher (`native/src/world/unprecacher.{h,cpp}`,
   `configs/reze/precache.json`, Metamod `GetEngineFunctions` precache hooks):
   - Supports cascading `block_models`/`block_sounds`/`block_generic` and

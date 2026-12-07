@@ -330,6 +330,20 @@ export function createRezeMock(options = {}) {
         };
       },
       reloadPrecacheRules() { return true; },
+      stripperStats() {
+        return {
+          enabled: true,
+          patched: false,
+          mapName,
+          filterRules: 0,
+          modifyRules: 0,
+          addRules: 0,
+          filteredCount: 0,
+          modifiedCount: 0,
+          addedCount: 0,
+        };
+      },
+      reloadStripperRules() { return true; },
       getCvarString(name) { return String(cvars.get(name) ?? ""); },
       getCvarFloat(name) { return Number(cvars.get(name) ?? 0) || 0; },
       getCvarInt(name) { return Math.trunc(Number(cvars.get(name) ?? 0) || 0); },

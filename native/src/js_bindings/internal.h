@@ -236,6 +236,8 @@ JSValue Server_precacheGeneric(JSContext* ctx, JSValueConst /*tv*/, int argc, JS
 JSValue Server_isPrecacheOpen(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
 JSValue Server_precacheStats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
 JSValue Server_reloadPrecacheRules(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
+JSValue Server_stripperStats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
+JSValue Server_reloadStripperRules(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
 JSValue Server_radiusDamage(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_readFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_writeFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);

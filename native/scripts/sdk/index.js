@@ -36,6 +36,7 @@ import * as adminMod from "../modules/admin.js";
 import * as bossesMod from "../addons/bosses.js";
 import * as materiaMod from "../addons/materia.js";
 import * as customWeaponsMod from "../addons/custom_weapons.js";
+import * as stripperMod from "../addons/stripper.js";
 
 export const SDK_VERSION = "1.0.0";
 
@@ -312,6 +313,13 @@ export const customWeapons = Object.freeze({
   unequipSkin: customWeaponsMod.unequipSkin,
   getEquippedSkin: customWeaponsMod.getEquippedSkin,
   openSkinsMenu: customWeaponsMod.openSkinsMenu,
+});
+
+export const stripper = Object.freeze({
+  getStats: stripperMod.getStripperStats,
+  inspectEntities: stripperMod.inspectEntities,
+  buildFilterSnippet: stripperMod.buildFilterSnippet,
+  buildModifySnippet: stripperMod.buildModifySnippet,
 });
 
 export const utils = Object.freeze({

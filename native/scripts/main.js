@@ -45,6 +45,7 @@ import * as radarPings from "./addons/radar_pings.js";
 import * as mapvote from "./addons/mapvote.js";
 import * as bots from "./addons/bots.js";
 import * as ezCompat from "./addons/ez_compat.js";
+import * as stripper from "./addons/stripper.js";
 
 const HIDE_NEARBY_RADIUS = 256;
 
@@ -641,6 +642,12 @@ if (runtimeMode.standalone) {
       dependencies: ["core", "commands"],
       initialize: assets.initAssets,
       cleanup: assets.cleanupAssets,
+    },
+    {
+      id: "stripper",
+      dependencies: ["core", "commands"],
+      initialize: stripper.initStripper,
+      cleanup: stripper.cleanupStripper,
     },
     { id: "classes", dependencies: ["core"], initialize: classes.initClasses },
     {

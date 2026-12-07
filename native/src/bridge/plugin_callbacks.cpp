@@ -1,6 +1,7 @@
 #include "bridge/plugin_internal.h"
 #include "bridge/ez_compat_host.h"
 #include "bots/yapb_backend.h"
+#include "world/stripper.h"
 #include "world/unprecacher.h"
 
 #include <utility>
@@ -22,6 +23,7 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
 
     const std::string mapName = reze::engine::GetMapName();
     reze::unprecacher::EnsureLoaded(g_CstrikeDir, mapName);
+    reze::stripper::EnsureLoaded(g_CstrikeDir, mapName);
     reze::bsp::LoadForCurrentMap(g_CstrikeDir, mapName);
     reze::internal::OnBridgeMapStart();
     reze::yapb::Load(g_CstrikeDir);
@@ -47,6 +49,7 @@ void MM_ServerDeactivate() {
     reze::world_ui::ClearAll();
     reze::bsp::Clear();
     reze::unprecacher::ResetMapTracking();
+    reze::stripper::ResetMapState();
 
     g_SemiclipTeam.fill(0);
     g_HideMode.fill(reze::HideMode::Off);
@@ -493,3 +496,22 @@ META_FUNCTIONS g_MetaFunctionTable = {
 
 
 } // namespace reze::plugin_bridge
+
+namespace reze::engine {
+
+StripperStats GetStripperStats() {
+    const std::string cstrikeDir = GetCstrikeDir();
+    const std::string mapName = GetMapName();
+    reze::stripper::EnsureLoaded(cstrikeDir, mapName);
+    StripperStats st = reze::stripper::GetStats();
+    if (st.mapName.empty()) {
+        st.mapName = mapName;
+    }
+    return st;
+}
+
+bool ReloadStripperRules() {
+    return reze::stripper::ReloadRules(GetCstrikeDir(), GetMapName());
+}
+
+} // namespace reze::engine

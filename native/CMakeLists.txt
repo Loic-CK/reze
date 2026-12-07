@@ -71,6 +71,8 @@ add_library(reze_mm_i386 SHARED
     src/bsp_parser.cpp
     src/world/bsp_entity_parser.cpp
     src/world/bsp_causal.cpp
+    src/world/mini_json.cpp
+    src/world/stripper.cpp
     src/world/unprecacher.cpp
     src/laser_engine.cpp
     src/world_ui.cpp

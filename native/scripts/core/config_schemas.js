@@ -107,6 +107,21 @@ const precacheSchema = object({
   replace_generic: record(string()),
 });
 
+const stripperModifyEntrySchema = object({
+  match: { ...record(string()), required: true },
+  delete: array(string({ nonEmpty: true })),
+  replace: record(string()),
+  insert: record(string()),
+});
+
+const stripperSchema = object({
+  enabled: boolean(),
+  log_actions: boolean(),
+  filter: array(record(string())),
+  modify: array(stripperModifyEntrySchema),
+  add: array(record(string())),
+});
+
 export const rootConfigSchema = object({
   core: object({
     min_players: integer({ min: 1 }),
@@ -463,4 +478,5 @@ export const rootConfigSchema = object({
     }),
   }),
   precache: precacheSchema,
+  stripper: stripperSchema,
 });

@@ -234,6 +234,8 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, server, "isPrecacheOpen", Server_isPrecacheOpen, 0);
     SetMethod(ctx, server, "precacheStats", Server_precacheStats, 0);
     SetMethod(ctx, server, "reloadPrecacheRules", Server_reloadPrecacheRules, 0);
+    SetMethod(ctx, server, "stripperStats", Server_stripperStats, 0);
+    SetMethod(ctx, server, "reloadStripperRules", Server_reloadStripperRules, 0);
     SetMethod(ctx, server, "radiusDamage", Server_radiusDamage, 6);
     SetMethod(ctx, server, "readFile", Server_readFile, 1);
     SetMethod(ctx, server, "writeFile", Server_writeFile, 2);

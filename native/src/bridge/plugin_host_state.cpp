@@ -1,4 +1,8 @@
 #include "bridge/plugin_internal.h"
+#include "world/mini_json.h"
+#include "world/stripper.h"
+
+#include <string_view>
 
 namespace reze::plugin_bridge {
 
@@ -107,6 +111,44 @@ bool Hook_SV_AllowPhysent(IRehldsHook_SV_AllowPhysent* chain, edict_t* check, ed
     return chain->callNext(check, sv_player);
 }
 
+// ReHLDS Mod_LoadBrushModel BSP LUMP_ENTITIES Stripper hook
+void Hook_Mod_LoadBrushModel(IRehldsHook_Mod_LoadBrushModel* chain, model_t* mod, void* buffer) {
+    chain->callNext(mod, buffer);
+
+    if (!mod || !mod->entities || !mod->name[0]) {
+        return;
+    }
+
+    const std::string normName = reze::json::NormalizeSlashes(mod->name, false);
+    const std::string_view svName(normName);
+    if (svName.size() <= 9 ||
+        !reze::json::EqualsIgnoreCaseAscii(svName.substr(0, 5), "maps/") ||
+        !reze::json::EqualsIgnoreCaseAscii(svName.substr(svName.size() - 4), ".bsp")) {
+        return;
+    }
+
+    const std::string mapName(svName.substr(5, svName.size() - 9));
+    if (mapName.empty() ||
+        mapName.find('/') != std::string::npos ||
+        mapName.find("..") != std::string::npos) {
+        return;
+    }
+
+    if (g_CstrikeDir.empty()) {
+        ResolveDirectories();
+    }
+
+    if (char* patched = reze::stripper::ApplyToEntityLump(g_CstrikeDir, mapName, mod->entities)) {
+        mod->entities = patched;
+        const auto st = reze::stripper::GetStats();
+        char buf[256];
+        std::snprintf(buf, sizeof(buf),
+                      "[ReZE Stripper] Patched %s (filtered=%u, modified=%u, added=%u).",
+                      mapName.c_str(), st.filteredCount, st.modifiedCount, st.addedCount);
+        reze::engine::LogInfo(buf);
+    }
+}
+
 bool InitRehldsApi() {
     void* hEngine = dlopen("engine_i486.so", RTLD_NOW | RTLD_NOLOAD);
     if (!hEngine) {
@@ -147,6 +189,9 @@ bool InitRehldsApi() {
 
     if (g_RehldsHookchains) {
         g_RehldsHookchains->SV_AllowPhysent()->registerHook(&Hook_SV_AllowPhysent);
+        if (auto* brushReg = g_RehldsHookchains->Mod_LoadBrushModel()) {
+            brushReg->registerHook(&Hook_Mod_LoadBrushModel);
+        }
         g_RehldsHooked = true;
     }
 
@@ -158,9 +203,13 @@ bool InitRehldsApi() {
 
 void ShutdownRehldsApi() {
     if (g_RehldsHooked && g_RehldsHookchains) {
+        if (auto* brushReg = g_RehldsHookchains->Mod_LoadBrushModel()) {
+            brushReg->unregisterHook(&Hook_Mod_LoadBrushModel);
+        }
         g_RehldsHookchains->SV_AllowPhysent()->unregisterHook(&Hook_SV_AllowPhysent);
         g_RehldsHooked = false;
     }
+    reze::stripper::ResetMapState();
     g_RehldsApi = nullptr;
     g_RehldsFuncs = nullptr;
     g_RehldsHookchains = nullptr;

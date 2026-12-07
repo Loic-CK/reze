@@ -752,6 +752,21 @@ int PrecacheGeneric(const char* path);
 bool IsPrecacheOpen();
 PrecacheStats GetPrecacheStats();
 bool ReloadPrecacheRules();
+
+struct StripperStats {
+    bool enabled = true;
+    bool patched = false;
+    std::string mapName;
+    int filterRules = 0;
+    int modifyRules = 0;
+    int addRules = 0;
+    uint32_t filteredCount = 0;
+    uint32_t modifiedCount = 0;
+    uint32_t addedCount = 0;
+};
+
+StripperStats GetStripperStats();
+bool ReloadStripperRules();
 bool SetPlayerModel(int id, const char* modelName, bool updateIndex = false);
 bool ResetPlayerModel(int id, bool updateIndex = false);
 std::string GetPlayerModel(int id);

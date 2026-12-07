@@ -619,6 +619,40 @@ declare module "reze/sdk" {
     openSkinsMenu(playerId: number): boolean;
   };
 
+  export interface StripperStats {
+    enabled: boolean;
+    patched: boolean;
+    mapName: string;
+    filterRules: number;
+    modifyRules: number;
+    addRules: number;
+    filteredCount: number;
+    modifiedCount: number;
+    addedCount: number;
+  }
+
+  export interface StripperModifyRule {
+    match: Record<string, string>;
+    replace: Record<string, string>;
+    delete: string[];
+    insert: Record<string, string>;
+  }
+
+  export interface StripperModifyOverrides {
+    match?: Record<string, unknown>;
+    replace?: Record<string, unknown>;
+    delete?: string[];
+    insert?: Record<string, unknown>;
+    [key: string]: unknown;
+  }
+
+  export const stripper: {
+    getStats(): StripperStats;
+    inspectEntities(query?: string, limit?: number): reze.BspEntityInfo[];
+    buildFilterSnippet(entity: Partial<reze.BspEntityInfo> | Record<string, unknown>): { filter: Array<Record<string, string>> };
+    buildModifySnippet(entity: Partial<reze.BspEntityInfo> | Record<string, unknown>, overrides?: StripperModifyOverrides): { modify: StripperModifyRule[] };
+  };
+
   export const utils: {
     clamp(v: number, lo: number, hi: number): number;
     numOrUndef(...vals: unknown[]): number | undefined;

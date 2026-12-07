@@ -1,5 +1,6 @@
 #include "engine_api.h"
 #include "world/bsp_parser_internal.h"
+#include "world/stripper.h"
 
 #include <chrono>
 #include <cstdint>
@@ -104,11 +105,16 @@ BspMapData ParseFile(const std::string& bspPath, const std::string& mapName) {
         return data;
     }
 
-    std::string entityText(static_cast<size_t>(entLump.length), '\0');
-    if (entLump.length > 0) {
-        file.seekg(entLump.offset, std::ios::beg);
-        if (!file.read(entityText.data(), entLump.length)) {
-            return data;
+    std::string entityText;
+    if (const std::string* patchedEntities = reze::stripper::GetPatchedEntityLump(mapName)) {
+        entityText = *patchedEntities;
+    } else {
+        entityText.assign(static_cast<size_t>(entLump.length), '\0');
+        if (entLump.length > 0) {
+            file.seekg(entLump.offset, std::ios::beg);
+            if (!file.read(entityText.data(), entLump.length)) {
+                return data;
+            }
         }
     }
 

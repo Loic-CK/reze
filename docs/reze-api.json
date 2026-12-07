@@ -3426,6 +3426,24 @@
           },
           {
             "kind": "method",
+            "name": "stripperStats",
+            "description": "",
+            "optional": false,
+            "parameters": [],
+            "returns": "StripperStats",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "reloadStripperRules",
+            "description": "",
+            "optional": false,
+            "parameters": [],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
             "name": "radiusDamage",
             "description": "",
             "optional": false,
@@ -10339,6 +10357,85 @@
         ]
       },
       {
+        "name": "StripperStats",
+        "description": "Native GoldSrc BSP entity Stripper status returned by `server.stripperStats()`.",
+        "extends": [],
+        "members": [
+          {
+            "kind": "property",
+            "name": "enabled",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "patched",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "mapName",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "string"
+          },
+          {
+            "kind": "property",
+            "name": "filterRules",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "modifyRules",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "addRules",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "filteredCount",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "modifiedCount",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "addedCount",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          }
+        ]
+      },
+      {
         "name": "TraceLineResult",
         "description": "",
         "extends": [],
@@ -13784,6 +13881,20 @@
         "respecTree"
       ],
       "description": "ReZE Native — RPG public facade and lifecycle orchestrator. Importers continue to consume `addons/rpg.js`; implementation state and behavior live in focused modules below this facade."
+    },
+    {
+      "importAlias": "stripper",
+      "path": "native/scripts/addons/stripper.js",
+      "import": "import * as stripper from \"./addons/stripper.js\";",
+      "exports": [
+        "buildFilterSnippet",
+        "buildModifySnippet",
+        "cleanupStripper",
+        "getStripperStats",
+        "initStripper",
+        "inspectEntities"
+      ],
+      "description": "ReZE Native — Stripper Admin & Authoring Tools (`addons/stripper.js`) Provides BSP entity inspection, Stripper rule snippet generation (`filter` / `modify`), native rule/patch telemetry (`getStripperStats`), and unified admin/RCON console commands (`reze_stripper_status`, `reze_stripper_inspect`, `reze_stripper_export`)."
     },
     {
       "importAlias": "weapons",

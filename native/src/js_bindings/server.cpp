@@ -197,6 +197,25 @@ JSValue Server_reloadPrecacheRules(JSContext* ctx, JSValueConst /*tv*/, int /*ar
     return JS_NewBool(ctx, engine::ReloadPrecacheRules());
 }
 
+JSValue Server_stripperStats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    const engine::StripperStats st = engine::GetStripperStats();
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "enabled", JS_NewBool(ctx, st.enabled));
+    JS_SetPropertyStr(ctx, obj, "patched", JS_NewBool(ctx, st.patched));
+    JS_SetPropertyStr(ctx, obj, "mapName", JS_NewString(ctx, st.mapName.c_str()));
+    JS_SetPropertyStr(ctx, obj, "filterRules", JS_NewInt32(ctx, st.filterRules));
+    JS_SetPropertyStr(ctx, obj, "modifyRules", JS_NewInt32(ctx, st.modifyRules));
+    JS_SetPropertyStr(ctx, obj, "addRules", JS_NewInt32(ctx, st.addRules));
+    JS_SetPropertyStr(ctx, obj, "filteredCount", JS_NewUint32(ctx, st.filteredCount));
+    JS_SetPropertyStr(ctx, obj, "modifiedCount", JS_NewUint32(ctx, st.modifiedCount));
+    JS_SetPropertyStr(ctx, obj, "addedCount", JS_NewUint32(ctx, st.addedCount));
+    return obj;
+}
+
+JSValue Server_reloadStripperRules(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    return JS_NewBool(ctx, engine::ReloadStripperRules());
+}
+
 JSValue Server_radiusDamage(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     Vec3 origin{};
     if (argc < 6 || !ReadVec3Object(ctx, argv[0], origin)) return JS_UNDEFINED;

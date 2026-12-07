@@ -742,6 +742,19 @@ declare module "reze" {
     replacedGeneric: number;
   }
 
+  /** Native GoldSrc BSP entity Stripper status returned by `server.stripperStats()`. */
+  export interface StripperStats {
+    enabled: boolean;
+    patched: boolean;
+    mapName: string;
+    filterRules: number;
+    modifyRules: number;
+    addRules: number;
+    filteredCount: number;
+    modifiedCount: number;
+    addedCount: number;
+  }
+
   export const server: {
     readonly version: string;
     readonly mapName: string;
@@ -776,6 +789,8 @@ declare module "reze" {
     isPrecacheOpen(): boolean;
     precacheStats(): PrecacheStats;
     reloadPrecacheRules(): boolean;
+    stripperStats(): StripperStats;
+    reloadStripperRules(): boolean;
     radiusDamage(origin: Vec3, inflictor: number, attacker: number, damage: number, radius: number, damageBits: number): void;
     readFile(relPath: string): string | null;
     /**

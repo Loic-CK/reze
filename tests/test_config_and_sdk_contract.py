@@ -185,10 +185,11 @@ class ConfigAndSdkContractTests(unittest.TestCase):
         for domain in ("classes", "weapons", "items", "rpg", "bots"):
             core[domain] = load_json("configs/reze/%s.json" % domain)
             origins[domain] = "configs/reze/%s.json" % domain
-        precache_path = os.path.join(REPO_ROOT, "configs", "reze", "precache.json")
-        if os.path.isfile(precache_path):
-            core["precache"] = load_json("configs/reze/precache.json")
-            origins["precache"] = "configs/reze/precache.json"
+        for opt_domain in ("precache", "stripper"):
+            opt_path = os.path.join(REPO_ROOT, "configs", "reze", "%s.json" % opt_domain)
+            if os.path.isfile(opt_path):
+                core[opt_domain] = load_json("configs/reze/%s.json" % opt_domain)
+                origins[opt_domain] = "configs/reze/%s.json" % opt_domain
         program = r"""
           import { validateEffectiveConfig } from
             "./native/scripts/core/config_validation.js";
@@ -393,6 +394,29 @@ class ConfigAndSdkContractTests(unittest.TestCase):
                 self.assertGreaterEqual(sk["min_level"], 0)
                 self.assertIsInstance(sk.get("enabled"), bool)
 
+    def _validate_ok_and_bad(self, payload):
+        program = r"""
+          import { validateEffectiveConfig } from
+            "./native/scripts/core/config_validation.js";
+          let input = "";
+          for await (const chunk of process.stdin) input += chunk;
+          const payload = JSON.parse(input);
+          const ok = validateEffectiveConfig(payload.valid, {});
+          const bad = validateEffectiveConfig(payload.invalid, {});
+          process.stdout.write(JSON.stringify({ ok, bad }));
+        """
+        completed = subprocess.run(
+            ["node", "--input-type=module", "-e", program],
+            cwd=REPO_ROOT,
+            input=json.dumps(payload),
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        return json.loads(completed.stdout)
+
     def test_precache_domain_validation_contract(self):
         payload = {
             "valid": {
@@ -415,27 +439,7 @@ class ConfigAndSdkContractTests(unittest.TestCase):
                 }
             },
         }
-        program = r"""
-          import { validateEffectiveConfig } from
-            "./native/scripts/core/config_validation.js";
-          let input = "";
-          for await (const chunk of process.stdin) input += chunk;
-          const payload = JSON.parse(input);
-          const ok = validateEffectiveConfig(payload.valid, {});
-          const bad = validateEffectiveConfig(payload.invalid, {});
-          process.stdout.write(JSON.stringify({ ok, bad }));
-        """
-        completed = subprocess.run(
-            ["node", "--input-type=module", "-e", program],
-            cwd=REPO_ROOT,
-            input=json.dumps(payload),
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
-        )
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        res = json.loads(completed.stdout)
+        res = self._validate_ok_and_bad(payload)
         self.assertEqual(res["ok"]["diagnostics"], [])
         self.assertEqual(res["ok"]["config"]["precache"]["enabled"], True)
         self.assertEqual(res["ok"]["config"]["precache"]["block_models"], ["models/unused.mdl"])
@@ -443,6 +447,58 @@ class ConfigAndSdkContractTests(unittest.TestCase):
         self.assertIn("precache.enabled", paths)
         self.assertIn("precache.block_models.0", paths)
         self.assertIn("precache.replace_models.models/a.mdl", paths)
+
+    def test_stripper_domain_validation_contract(self):
+        stripper_path = os.path.join(REPO_ROOT, "configs", "reze", "stripper.json")
+        if os.path.isfile(stripper_path):
+            checked_in = load_json("configs/reze/stripper.json")
+            self.assertIsInstance(checked_in.get("enabled"), bool)
+            self.assertIsInstance(checked_in.get("log_actions"), bool)
+            for key in ("filter", "modify", "add"):
+                self.assertIsInstance(checked_in.get(key), list)
+
+        payload = {
+            "valid": {
+                "stripper": {
+                    "enabled": True,
+                    "log_actions": False,
+                    "filter": [{"classname": "env_beam", "targetname": "old_beam"}],
+                    "modify": [
+                        {
+                            "match": {"classname": "func_button", "targetname": "btn_gate"},
+                            "delete": ["message"],
+                            "replace": {"wait": "10"},
+                            "insert": {"delay": "2"},
+                        }
+                    ],
+                    "add": [{"classname": "info_player_start", "origin": "0 0 64"}],
+                }
+            },
+            "invalid": {
+                "stripper": {
+                    "enabled": "yes",
+                    "filter": [{"classname": 123}],
+                    "modify": [
+                        {"replace": {"wait": "5"}},
+                        {"match": {"classname": "func_door"}, "delete": [""]},
+                    ],
+                    "add": [{"origin": 42}],
+                }
+            },
+        }
+        res = self._validate_ok_and_bad(payload)
+        self.assertEqual(res["ok"]["diagnostics"], [])
+        self.assertEqual(res["ok"]["config"]["stripper"]["enabled"], True)
+        self.assertEqual(
+            res["ok"]["config"]["stripper"]["filter"],
+            [{"classname": "env_beam", "targetname": "old_beam"}],
+        )
+        paths = {d["path"] for d in res["bad"]["diagnostics"]}
+        self.assertIn("stripper.enabled", paths)
+        self.assertIn("stripper.filter.0.classname", paths)
+        self.assertIn("stripper.modify.0.match", paths)
+        self.assertIn("stripper.modify.1.delete.0", paths)
+        self.assertIn("stripper.add.0.origin", paths)
 
     # ------------------------------------------------------------------
     # 3. rpg.json skill-tree graph + caps integrity
