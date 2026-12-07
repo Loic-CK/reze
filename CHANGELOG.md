@@ -13,6 +13,8 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+## [3.0.0-beta.2] - 2026-12-07
+
 ### Added
 
 - Added an upgrade-safe custom plugin loader (`native/scripts/core/plugins.js`)
