@@ -11,6 +11,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Retention & Community Loops (`configs/reze/retention.json`,
+  `native/scripts/addons/retention.js`,
+  `native/scripts/addons/retention/{quests,happy_hour}.js`,
+  `native/scripts/addons/discord_bridge.js`, `scripts/fastdl/fastdl_webhooks.py`):
+  - **Daily & Weekly Quests:** Deterministic UTC daily/ISO-weekly quest
+    selection across `escapes`, `damage_dealt`, `infections`, `triggers`, and
+    `boss_kills`, persistent `retention_quests` profile tracking, automatic AP/XP
+    payouts (`quest_completed` event), and `/quests` (`/daily`, `/challenges`).
+  - **Scheduled Free-VIP & Happy-Hour Engine:** Evaluates timezone-offset and
+    overnight-wrapping schedules, scales XP/AP gains via `xp_change_pre` and
+    `credits_change_pre`, grants allowlisted VIP flags (`bopqrst`) safely via
+    `admin.registerDynamicFlagProvider` (never elevating admin/RCON flags), and
+    exposes `/vipstatus` and `reze_happyhour_status`.
+  - **Built-In Discord Webhook Bridge:** Queues `map_start`, `escape_win`,
+    `boss_kill`, `happy_hour`, and `admin_alert` embeds atomically via FastDL's
+    `WebhookBridgeWorker` daemon thread (reading webhook URLs strictly from
+    `REZE_DISCORD_WEBHOOK_URL` or `webhook.secret.json`, with HTTPS/Discord host
+    validation, token redaction in logs, HTTP 429 backoff, dead-letter queue,
+    and `reze_discord_test`).
 - Native "Stripper for GoldSrc" JSON Map Entity Patcher
   (`native/src/world/stripper.{h,cpp}`, `native/src/world/mini_json.{h,cpp}`,
   `configs/reze/stripper.json`, `native/scripts/addons/stripper.js`):

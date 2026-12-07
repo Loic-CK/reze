@@ -1937,6 +1937,218 @@
         }
       },
       "additionalProperties": true
+    },
+    "retention": {
+      "type": "object",
+      "properties": {
+        "quests": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "daily_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "weekly_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "notify_progress": {
+              "type": "boolean"
+            },
+            "daily_pool": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "metric": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "target": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "reward_ap": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "reward_xp": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "metric",
+                  "target"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "weekly_pool": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "metric": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "target": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "reward_ap": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "reward_xp": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "metric",
+                  "target"
+                ],
+                "additionalProperties": true
+              }
+            }
+          },
+          "additionalProperties": true
+        },
+        "happy_hour": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "timezone_offset_hours": {
+              "type": "number",
+              "minimum": -12,
+              "maximum": 14
+            },
+            "announce": {
+              "type": "boolean"
+            },
+            "windows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "days": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 6
+                    }
+                  },
+                  "start_hour": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 24
+                  },
+                  "end_hour": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 24
+                  },
+                  "free_vip_flags": {
+                    "type": "string"
+                  },
+                  "xp_mult": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "ap_mult": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": true
+              }
+            }
+          },
+          "additionalProperties": true
+        },
+        "discord": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "server_name": {
+              "type": "string"
+            },
+            "events": {
+              "type": "object",
+              "properties": {
+                "map_start": {
+                  "type": "boolean"
+                },
+                "escape_win": {
+                  "type": "boolean"
+                },
+                "boss_kill": {
+                  "type": "boolean"
+                },
+                "happy_hour": {
+                  "type": "boolean"
+                },
+                "admin_alert": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": true
+            },
+            "cooldown_seconds": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max_queue_files": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
     }
   },
   "additionalProperties": true

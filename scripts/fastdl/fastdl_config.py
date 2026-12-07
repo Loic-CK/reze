@@ -16,6 +16,10 @@ def _rpg_bridge_dir(cstrike_dir: str) -> str:
     return os.path.join(cstrike_dir, "addons", "reze", "data", "rpg_bridge")
 
 
+def _webhook_bridge_dir(cstrike_dir: str) -> str:
+    return os.path.join(cstrike_dir, "addons", "reze", "data", "webhook_bridge")
+
+
 def _secure_dir(path: str) -> None:
     """Best-effort owner-only (0700) permissions on a sensitive bridge directory."""
     try:

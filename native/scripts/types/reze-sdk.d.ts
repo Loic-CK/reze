@@ -653,6 +653,25 @@ declare module "reze/sdk" {
     buildModifySnippet(entity: Partial<reze.BspEntityInfo> | Record<string, unknown>, overrides?: StripperModifyOverrides): { modify: StripperModifyRule[] };
   };
 
+  export interface DiscordEventPayload {
+    title?: string; description?: string; color?: number; timestamp?: string;
+    fields?: Array<{ name: string; value: string; inline?: boolean }>; footer?: string | { text: string };
+  }
+  export interface DiscordBridgeStatus {
+    enabled: boolean; serverName: string; events: Record<string, boolean>;
+    cooldownSeconds: number; maxQueueFiles: number; queuedCount: number; sentCount: number; droppedCount: number;
+  }
+  export const retention: {
+    getActiveQuests(nowMs?: number): Record<string, unknown>;
+    getPlayerQuestProgress(playerId: number, nowMs?: number): Record<string, unknown> | null;
+    getHappyHourState(nowMs?: number): Record<string, unknown>;
+    evaluateHappyHourAt(nowMs?: number): Record<string, unknown>;
+  };
+  export const discord: {
+    sendEvent(eventType: string, payload?: DiscordEventPayload, options?: { bypassCooldown?: boolean; bypassEventToggle?: boolean; nowSec?: number }): { ok: boolean; reason?: string; file?: string; path?: string; queuedCount?: number; eventType?: string; retryAfter?: number };
+    getBridgeStatus(): DiscordBridgeStatus;
+  };
+
   export const utils: {
     clamp(v: number, lo: number, hi: number): number;
     numOrUndef(...vals: unknown[]): number | undefined;

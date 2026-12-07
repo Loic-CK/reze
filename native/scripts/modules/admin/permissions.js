@@ -14,6 +14,55 @@ let allowLocalHost = false;
 let passwordField = "_pw";
 let allowNameNoPassword = false; // admin.allow_name_no_password (cached in loadAdminConfig)
 
+/**
+ * Only non-privileged VIP/reservation flags may be supplied dynamically (e.g.
+ * Free-VIP Happy Hour). Admin/RCON/ban/config flags (`a,c,d,e,f,g,h,i,j,k,l,m,n`)
+ * are strictly excluded so a dynamic provider can never escalate to admin.
+ */
+export const SAFE_DYNAMIC_VIP_FLAGS = "bopqrst";
+const SAFE_DYNAMIC_VIP_FLAG_SET = new Set(SAFE_DYNAMIC_VIP_FLAGS);
+const dynamicFlagProviders = new Map();
+
+export function filterSafeDynamicFlags(rawFlags) {
+  const s = String(rawFlags || "").trim().toLowerCase();
+  if (!s) return "";
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (SAFE_DYNAMIC_VIP_FLAG_SET.has(ch) && !out.includes(ch)) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+/**
+ * Register a dynamic VIP flag provider `fn(playerId, player) -> string`.
+ * Returned flags are strictly filtered to `SAFE_DYNAMIC_VIP_FLAGS`.
+ * Returns an idempotent `unregister()` callback.
+ */
+export function registerDynamicFlagProvider(key, fn) {
+  const k = String(key || "").trim();
+  if (!k) {
+    throw new TypeError("registerDynamicFlagProvider(key, fn) requires a non-empty key");
+  }
+  if (typeof fn !== "function") {
+    throw new TypeError(`registerDynamicFlagProvider('${k}', fn) requires a function`);
+  }
+  dynamicFlagProviders.set(k, fn);
+  return () => {
+    if (dynamicFlagProviders.get(k) === fn) {
+      dynamicFlagProviders.delete(k);
+    }
+  };
+}
+
+/** Remove a previously registered dynamic VIP flag provider by key. */
+export function unregisterDynamicFlagProvider(key) {
+  const k = String(key || "").trim();
+  return k ? dynamicFlagProviders.delete(k) : false;
+}
+
 // ============================================================================
 // Admin Authorization & Output Helpers
 // ============================================================================
@@ -154,6 +203,42 @@ function getUserFlagString(id) {
   return "";
 }
 
+function getDynamicUserFlagString(id) {
+  if (dynamicFlagProviders.size === 0) return "";
+  const p = reze.players.byId(id);
+  if (!p || !p.connected || p.bot || p.hltv) return "";
+  let combined = "";
+  for (const [key, provider] of dynamicFlagProviders.entries()) {
+    try {
+      const filtered = filterSafeDynamicFlags(provider(id, p));
+      for (let i = 0; i < filtered.length; i++) {
+        if (!combined.includes(filtered[i])) combined += filtered[i];
+      }
+    } catch (err) {
+      reze.server?.error?.(`[ReZE Admin] Dynamic flag provider '${key}' error: ${err}`);
+    }
+  }
+  return combined;
+}
+
+/**
+ * Return the effective flag string for a connected non-bot, non-HLTV player by
+ * combining static `users.ini` flags with allowlisted dynamic VIP flags
+ * (`SAFE_DYNAMIC_VIP_FLAGS`). Returns `""` for bots, HLTV, or disconnected slots.
+ */
+export function getEffectiveUserFlags(id) {
+  const p = reze.players.byId(id);
+  if (!p || !p.connected || p.bot || p.hltv) return "";
+  const base = getUserFlagString(id);
+  const dynamic = getDynamicUserFlagString(id);
+  if (!dynamic) return base;
+  let merged = base;
+  for (let i = 0; i < dynamic.length; i++) {
+    if (!merged.includes(dynamic[i])) merged += dynamic[i];
+  }
+  return merged;
+}
+
 // AMXX semantics for restricted classes: (get_user_flags(id) & flags) == flags (ALL bits required)
 export function hasAllFlags(id, reqFlags) {
   if (id === 0) return true; // Server / RCON console
@@ -162,21 +247,31 @@ export function hasAllFlags(id, reqFlags) {
   if (!p || !p.connected || p.bot || p.hltv) return false;
   const auth = String(p.authId || "").trim().toUpperCase();
   if (auth && adminSteamIds.has(auth)) return true;
-  const userFlags = getUserFlagString(id);
-  if (!userFlags) {
-    if (allowLocalHost) {
-      const ip = String(p.ip || "").split(":")[0].trim().toLowerCase();
-      if (ip === "127.0.0.1" || ip === "loopback" || ip === "::1") return true;
-    }
-    return false;
+
+  const baseFlags = getUserFlagString(id);
+  const userFlags = getEffectiveUserFlags(id);
+  if (!baseFlags && allowLocalHost) {
+    const ip = String(p.ip || "").split(":")[0].trim().toLowerCase();
+    if (ip === "127.0.0.1" || ip === "loopback" || ip === "::1") return true;
   }
-  if (userFlags.includes("l")) return true; // RCON super-flag
-  for (let i = 0; i < reqFlags.length; i++) {
-    if (!userFlags.includes(reqFlags[i])) return false;
+  if (!userFlags) return false;
+  if (userFlags.includes("l")) return true; // RCON super-flag (never granted dynamically)
+  const needed = String(reqFlags).toLowerCase();
+  for (let i = 0; i < needed.length; i++) {
+    if (!userFlags.includes(needed[i])) return false;
   }
   return true;
 }
 
+/**
+ * Check whether a slot holds admin access.
+ *
+ * Security guarantee: dynamic VIP flag providers (`SAFE_DYNAMIC_VIP_FLAGS`) are
+ * NEVER honored for general admin checks (`reqFlag` omitted/null) even if
+ * `admin.flag` is misconfigured to a VIP flag such as `"t"`. Dynamic flags are
+ * only evaluated when `reqFlag` is explicitly provided and only for flags inside
+ * `SAFE_DYNAMIC_VIP_FLAGS`.
+ */
 export function isAdmin(id, reqFlag = null) {
   if (id === 0) return true; // Server / RCON console always has full access
   const p = reze.players.byId(id);
@@ -185,9 +280,18 @@ export function isAdmin(id, reqFlag = null) {
   const auth = String(p.authId || "").trim().toUpperCase();
   if (auth && adminSteamIds.has(auth)) return true;
 
-  const needed = reqFlag || requiredAdminFlag;
-  const userFlags = getUserFlagString(id);
-  if (userFlags && flagsMatch(userFlags, needed)) return true;
+  const explicitFlag = typeof reqFlag === "string" ? reqFlag.trim().toLowerCase() : "";
+  const needed = explicitFlag || requiredAdminFlag;
+  const baseFlags = getUserFlagString(id);
+  if (baseFlags && flagsMatch(baseFlags, needed)) return true;
+
+  if (explicitFlag) {
+    const safeReq = filterSafeDynamicFlags(explicitFlag);
+    if (safeReq) {
+      const dynamicFlags = getDynamicUserFlagString(id);
+      if (dynamicFlags && flagsMatch(dynamicFlags, safeReq)) return true;
+    }
+  }
 
   if (allowLocalHost) {
     const ip = String(p.ip || "").split(":")[0].trim().toLowerCase();

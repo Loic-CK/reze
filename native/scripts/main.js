@@ -46,6 +46,8 @@ import * as mapvote from "./addons/mapvote.js";
 import * as bots from "./addons/bots.js";
 import * as ezCompat from "./addons/ez_compat.js";
 import * as stripper from "./addons/stripper.js";
+import * as retention from "./addons/retention.js";
+import * as discordBridge from "./addons/discord_bridge.js";
 
 const HIDE_NEARBY_RADIUS = 256;
 
@@ -750,6 +752,20 @@ if (runtimeMode.standalone) {
     { id: "mapvote", dependencies: ["core"], initialize: mapvote.initMapVote },
     { id: "bots", dependencies: ["core", "director", "weapons", "bosses"], initialize: bots.initBots },
     { id: "ez-compat", dependencies: ["core"], initialize: ezCompat.initEzCompat },
+    {
+      id: "retention",
+      dependencies: ["core", "commands", "profiles", "economy", "admin"],
+      initialize: retention.initRetention,
+      snapshot: retention.snapshotRetention,
+      restore: retention.restoreRetention,
+      cleanup: retention.cleanupRetention,
+    },
+    {
+      id: "discordBridge",
+      dependencies: ["core", "commands", "retention"],
+      initialize: discordBridge.initDiscordBridge,
+      cleanup: discordBridge.cleanupDiscordBridge,
+    },
   ];
 
   for (const definition of lifecycleModules) stackLifecycle.register(definition);

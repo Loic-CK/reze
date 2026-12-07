@@ -1,0 +1,116 @@
+{
+  "quests": {
+    "enabled": true,
+    "daily_count": 3,
+    "weekly_count": 2,
+    "notify_progress": true,
+    "daily_pool": [
+      {
+        "id": "daily_escape_1",
+        "name": "Escape Runner",
+        "metric": "escapes",
+        "target": 2,
+        "reward_ap": 20,
+        "reward_xp": 60
+      },
+      {
+        "id": "daily_damage_1",
+        "name": "Zombie Slayer",
+        "metric": "damage_dealt",
+        "target": 5000,
+        "reward_ap": 15,
+        "reward_xp": 50
+      },
+      {
+        "id": "daily_infect_1",
+        "name": "Outbreak Starter",
+        "metric": "infections",
+        "target": 5,
+        "reward_ap": 15,
+        "reward_xp": 50
+      },
+      {
+        "id": "daily_trigger_1",
+        "name": "Point Man",
+        "metric": "triggers",
+        "target": 3,
+        "reward_ap": 15,
+        "reward_xp": 45
+      },
+      {
+        "id": "daily_boss_1",
+        "name": "Boss Hunter",
+        "metric": "boss_kills",
+        "target": 1,
+        "reward_ap": 30,
+        "reward_xp": 90
+      }
+    ],
+    "weekly_pool": [
+      {
+        "id": "weekly_escape_1",
+        "name": "Weekly Escaper",
+        "metric": "escapes",
+        "target": 10,
+        "reward_ap": 80,
+        "reward_xp": 250
+      },
+      {
+        "id": "weekly_damage_1",
+        "name": "Weekly Firepower",
+        "metric": "damage_dealt",
+        "target": 50000,
+        "reward_ap": 75,
+        "reward_xp": 220
+      },
+      {
+        "id": "weekly_boss_1",
+        "name": "Weekly Titan Slayer",
+        "metric": "boss_kills",
+        "target": 5,
+        "reward_ap": 100,
+        "reward_xp": 300
+      }
+    ]
+  },
+  "happy_hour": {
+    "enabled": true,
+    "timezone_offset_hours": 0,
+    "announce": true,
+    "windows": [
+      {
+        "id": "night_free_vip",
+        "name": "Night Free-VIP",
+        "days": [0, 1, 2, 3, 4, 5, 6],
+        "start_hour": 22,
+        "end_hour": 8,
+        "free_vip_flags": "t",
+        "xp_mult": 1.25,
+        "ap_mult": 1.25
+      },
+      {
+        "id": "weekend_boost",
+        "name": "Weekend XP & AP Boost",
+        "days": [0, 6],
+        "start_hour": 0,
+        "end_hour": 24,
+        "free_vip_flags": "",
+        "xp_mult": 1.5,
+        "ap_mult": 1.25
+      }
+    ]
+  },
+  "discord": {
+    "enabled": false,
+    "server_name": "ReZE Zombie Escape",
+    "events": {
+      "map_start": true,
+      "escape_win": true,
+      "boss_kill": true,
+      "happy_hour": true,
+      "admin_alert": true
+    },
+    "cooldown_seconds": 5,
+    "max_queue_files": 200
+  }
+}

@@ -6,7 +6,16 @@ import * as core from "../core/engine.js";
 import * as classes from "./classes.js";
 import * as shop from "./shop.js";
 import { flagsBitsToString, stripQuotes, tokenizeArgs } from "../core/utils.js";
-import { hasAllFlags, initAdminPermissions, isAdmin } from "./admin/permissions.js";
+import {
+  SAFE_DYNAMIC_VIP_FLAGS,
+  filterSafeDynamicFlags,
+  getEffectiveUserFlags,
+  hasAllFlags,
+  initAdminPermissions,
+  isAdmin,
+  registerDynamicFlagProvider,
+  unregisterDynamicFlagProvider,
+} from "./admin/permissions.js";
 import { godModeSlots } from "./admin/common.js";
 import { registerAdminMenuItem } from "./admin/custom_menu.js";
 import { openAdminMenu } from "./admin/menus.js";
@@ -31,7 +40,17 @@ import {
 
 let initialized = false;
 
-export { hasAllFlags, isAdmin, openAdminMenu, registerAdminMenuItem };
+export {
+  SAFE_DYNAMIC_VIP_FLAGS,
+  filterSafeDynamicFlags,
+  getEffectiveUserFlags,
+  hasAllFlags,
+  isAdmin,
+  openAdminMenu,
+  registerAdminMenuItem,
+  registerDynamicFlagProvider,
+  unregisterDynamicFlagProvider,
+};
 
 function cmdMap(args) {
   const mapName = String((args && args[0]) || "").trim().toLowerCase();

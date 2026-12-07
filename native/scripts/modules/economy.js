@@ -270,12 +270,13 @@ export function addCredits(id, amount, reason = "api", notify = false) {
     },
   };
   core.emit("credits_change_pre", ev);
-  if (ev.cancelled || ev.delta === 0) {
+  const finalDelta = Math.floor(Number(ev.delta) || 0);
+  if (ev.cancelled || finalDelta === 0) {
     return rec.credits;
   }
 
   const oldVal = rec.credits;
-  const nextVal = Math.max(0, Math.min(maxCredits, oldVal + ev.delta));
+  const nextVal = Math.max(0, Math.min(maxCredits, oldVal + finalDelta));
   const appliedDelta = nextVal - oldVal;
   rec.credits = nextVal;
   if (nextVal !== oldVal) {
@@ -414,9 +415,10 @@ export function getNextLevelXp(id) {
 /**
  * Apply an integer signed XP delta through the cancellable, modifiable
  * `xp_change_pre` hook. Level-ups are emitted and persisted immediately.
+ * Optionally notify a connected non-bot in chat.
  * @returns The resulting XP, or zero for an invalid slot.
  */
-export function addXp(id, amount, reason = "") {
+export function addXp(id, amount, reason = "api", notify = false) {
   if (!isValidSlotId(id)) return 0;
   const delta = Math.floor(Number(amount) || 0);
   const rec = ensureRecord(id);
@@ -437,10 +439,24 @@ export function addXp(id, amount, reason = "") {
   const finalDelta = Math.floor(Number(xpEv.delta) || 0);
   if (finalDelta === 0) return rec.xp;
 
+  const oldXp = rec.xp;
   const oldLevel = rec.level;
   rec.xp = Math.max(0, rec.xp + finalDelta);
+  const appliedDelta = rec.xp - oldXp;
   rec.level = calcLevelFromXp(rec.xp);
   rec.dirty = true;
+
+  if (notify && notifyRewards && appliedDelta !== 0) {
+    const p = reze.players.byId(id);
+    if (p && p.connected && !p.bot) {
+      const label = CREDIT_REASON_LABELS[reason] || "Bonus";
+      if (appliedDelta > 0) {
+        p.chat(`^4[ReZE]^1 +^4${appliedDelta}^1 XP (${label}) | XP: ^4${rec.xp}/${getNextLevelXp(id)}^1`);
+      } else {
+        p.chat(`^4[ReZE]^1 ^3${appliedDelta}^1 XP (${label}) | XP: ^4${rec.xp}/${getNextLevelXp(id)}^1`);
+      }
+    }
+  }
 
   if (rec.level > oldLevel) {
     const p = reze.players.byId(id);

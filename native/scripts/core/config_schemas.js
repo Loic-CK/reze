@@ -122,6 +122,56 @@ const stripperSchema = object({
   add: array(record(string())),
 });
 
+const questPoolEntrySchema = object({
+  id: string({ nonEmpty: true, required: true }),
+  name: string({ nonEmpty: true, required: true }),
+  metric: string({ nonEmpty: true, required: true }),
+  target: { ...positiveNumber(), required: true },
+  reward_ap: nonNegativeNumber(),
+  reward_xp: nonNegativeNumber(),
+});
+
+const happyHourWindowSchema = object({
+  id: string({ nonEmpty: true, required: true }),
+  name: string({ nonEmpty: true, required: true }),
+  days: array(integer({ min: 0, max: 6 })),
+  start_hour: number({ min: 0, max: 24 }),
+  end_hour: number({ min: 0, max: 24 }),
+  free_vip_flags: string(),
+  xp_mult: positiveNumber(),
+  ap_mult: positiveNumber(),
+});
+
+const retentionSchema = object({
+  quests: object({
+    enabled: boolean(),
+    daily_count: nonNegativeInteger(),
+    weekly_count: nonNegativeInteger(),
+    notify_progress: boolean(),
+    daily_pool: array(questPoolEntrySchema),
+    weekly_pool: array(questPoolEntrySchema),
+  }),
+  happy_hour: object({
+    enabled: boolean(),
+    timezone_offset_hours: number({ min: -12, max: 14 }),
+    announce: boolean(),
+    windows: array(happyHourWindowSchema),
+  }),
+  discord: object({
+    enabled: boolean(),
+    server_name: string(),
+    events: object({
+      map_start: boolean(),
+      escape_win: boolean(),
+      boss_kill: boolean(),
+      happy_hour: boolean(),
+      admin_alert: boolean(),
+    }),
+    cooldown_seconds: nonNegativeNumber(),
+    max_queue_files: integer({ min: 1 }),
+  }),
+});
+
 export const rootConfigSchema = object({
   core: object({
     min_players: integer({ min: 1 }),
@@ -479,4 +529,5 @@ export const rootConfigSchema = object({
   }),
   precache: precacheSchema,
   stripper: stripperSchema,
+  retention: retentionSchema,
 });

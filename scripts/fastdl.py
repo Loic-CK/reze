@@ -17,6 +17,7 @@ from fastdl_config import (  # noqa: E402
     _detect_lan_ip,
     _rpg_bridge_dir,
     _secure_dir,
+    _webhook_bridge_dir,
     _WEB_DIR,
     resolve_default_cstrike_dir,
     web_css_path,
@@ -49,6 +50,13 @@ from fastdl_http import (  # noqa: E402
     BoundedThreadingMixIn,
     FastDLRequestHandler,
     FastDLServer,
+)
+from fastdl_webhooks import (  # noqa: E402
+    WebhookBridgeWorker,
+    format_discord_payload,
+    redact_webhook_secrets,
+    resolve_webhook_url,
+    validate_discord_webhook_url,
 )
 from fastdl_cli import main  # noqa: E402
 

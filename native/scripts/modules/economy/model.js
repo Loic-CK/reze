@@ -12,6 +12,8 @@ export const CREDIT_REASON_LABELS = {
   purchase: "Purchase",
   admin: "Admin",
   boss_kill: "Kill",
+  quest: "Quest Reward",
+  happy_hour: "Happy Hour",
   api: "Bonus",
 };
 

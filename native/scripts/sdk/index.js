@@ -37,6 +37,8 @@ import * as bossesMod from "../addons/bosses.js";
 import * as materiaMod from "../addons/materia.js";
 import * as customWeaponsMod from "../addons/custom_weapons.js";
 import * as stripperMod from "../addons/stripper.js";
+import * as retentionMod from "../addons/retention.js";
+import * as discordBridgeMod from "../addons/discord_bridge.js";
 
 export const SDK_VERSION = "1.0.0";
 
@@ -320,6 +322,18 @@ export const stripper = Object.freeze({
   inspectEntities: stripperMod.inspectEntities,
   buildFilterSnippet: stripperMod.buildFilterSnippet,
   buildModifySnippet: stripperMod.buildModifySnippet,
+});
+
+export const retention = Object.freeze({
+  getActiveQuests: retentionMod.getActiveQuests,
+  getPlayerQuestProgress: retentionMod.getPlayerQuestProgress,
+  getHappyHourState: retentionMod.getHappyHourState,
+  evaluateHappyHourAt: retentionMod.evaluateHappyHourAt,
+});
+
+export const discord = Object.freeze({
+  sendEvent: discordBridgeMod.sendDiscordEvent,
+  getBridgeStatus: discordBridgeMod.getDiscordBridgeStatus,
 });
 
 export const utils = Object.freeze({

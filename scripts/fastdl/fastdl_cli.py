@@ -5,6 +5,7 @@ import sys
 from fastdl_config import CSTRIKE_DIR_TRIED, resolve_default_cstrike_dir
 from fastdl_http import FastDLRequestHandler, FastDLServer
 from fastdl_process import _write_pid_file, configure_logging, daemonize
+from fastdl_webhooks import WebhookBridgeWorker
 
 
 def main():
@@ -63,9 +64,13 @@ def main():
           f"(RPG origin {published}, pid={os.getpid()})")
     sys.stdout.flush()
 
+    webhook_worker = WebhookBridgeWorker(server.cstrike_dir)
+
     try:
+        webhook_worker.start()
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        webhook_worker.stop(timeout=2.0)
         server.server_close()

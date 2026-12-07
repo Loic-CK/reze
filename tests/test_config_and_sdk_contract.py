@@ -185,7 +185,7 @@ class ConfigAndSdkContractTests(unittest.TestCase):
         for domain in ("classes", "weapons", "items", "rpg", "bots"):
             core[domain] = load_json("configs/reze/%s.json" % domain)
             origins[domain] = "configs/reze/%s.json" % domain
-        for opt_domain in ("precache", "stripper"):
+        for opt_domain in ("precache", "stripper", "retention"):
             opt_path = os.path.join(REPO_ROOT, "configs", "reze", "%s.json" % opt_domain)
             if os.path.isfile(opt_path):
                 core[opt_domain] = load_json("configs/reze/%s.json" % opt_domain)
@@ -499,6 +499,51 @@ class ConfigAndSdkContractTests(unittest.TestCase):
         self.assertIn("stripper.modify.0.match", paths)
         self.assertIn("stripper.modify.1.delete.0", paths)
         self.assertIn("stripper.add.0.origin", paths)
+
+    def test_retention_domain_validation_contract(self):
+        retention_path = os.path.join(REPO_ROOT, "configs", "reze", "retention.json")
+        if os.path.isfile(retention_path):
+            checked_in = load_json("configs/reze/retention.json")
+            self.assertIn("quests", checked_in)
+            self.assertIn("happy_hour", checked_in)
+            self.assertIn("discord", checked_in)
+
+        payload = {
+            "valid": {
+                "retention": {
+                    "quests": {
+                        "enabled": True, "daily_count": 3, "weekly_count": 2, "notify_progress": True,
+                        "daily_pool": [{"id": "q1", "name": "Q1", "metric": "escapes", "target": 2, "reward_ap": 10, "reward_xp": 20}],
+                        "weekly_pool": [],
+                    },
+                    "happy_hour": {
+                        "enabled": True, "timezone_offset_hours": 0, "announce": True,
+                        "windows": [{"id": "w1", "name": "W1", "days": [0, 6], "start_hour": 0, "end_hour": 24, "free_vip_flags": "t", "xp_mult": 1.5, "ap_mult": 1.25}],
+                    },
+                    "discord": {
+                        "enabled": False, "server_name": "ReZE ZE",
+                        "events": {"map_start": True, "escape_win": True, "boss_kill": True, "happy_hour": True, "admin_alert": True},
+                        "cooldown_seconds": 5, "max_queue_files": 200,
+                    },
+                }
+            },
+            "invalid": {
+                "retention": {
+                    "quests": {"enabled": "yes", "daily_pool": [{"name": "missing id"}]},
+                    "happy_hour": {"timezone_offset_hours": 99, "windows": [{"id": "w1", "name": "W1", "days": [9]}]},
+                    "discord": {"enabled": "no", "events": {"map_start": 1}, "cooldown_seconds": -5, "max_queue_files": 0},
+                }
+            },
+        }
+        res = self._validate_ok_and_bad(payload)
+        self.assertEqual(res["ok"]["diagnostics"], [])
+        paths = {d["path"] for d in res["bad"]["diagnostics"]}
+        self.assertIn("retention.quests.enabled", paths)
+        self.assertIn("retention.happy_hour.timezone_offset_hours", paths)
+        self.assertIn("retention.discord.enabled", paths)
+        self.assertIn("retention.discord.events.map_start", paths)
+        self.assertIn("retention.discord.cooldown_seconds", paths)
+        self.assertIn("retention.discord.max_queue_files", paths)
 
     # ------------------------------------------------------------------
     # 3. rpg.json skill-tree graph + caps integrity

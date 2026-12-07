@@ -12802,6 +12802,7 @@
         "native/scripts/addons/boss_objectives.js",
         "native/scripts/addons/bosses/runtime.js",
         "native/scripts/addons/custom_weapons/runtime.js",
+        "native/scripts/addons/discord_bridge.js",
         "native/scripts/addons/escalation/runtime.js",
         "native/scripts/addons/ez_compat.js",
         "native/scripts/addons/grenades.js",
@@ -12968,6 +12969,7 @@
         "native/scripts/addons/mapvote.js",
         "native/scripts/addons/materia/commands_events.js",
         "native/scripts/addons/radar_pings/runtime.js",
+        "native/scripts/addons/retention/quests.js",
         "native/scripts/addons/rounds.js",
         "native/scripts/addons/rpg/web.js",
         "native/scripts/addons/weapons.js",
@@ -13671,6 +13673,18 @@
       "description": "ReZE Native — Custom Weapons, Alt-Fire & Submodel Skins (`addons/custom_weapons.js`) Public facade for custom weapon registration/ownership, alt-fire abilities, persistent weapon skins (`/skins`, `/skin`), and hot-reload lifecycle hooks."
     },
     {
+      "importAlias": "discordBridge",
+      "path": "native/scripts/addons/discord_bridge.js",
+      "import": "import * as discordBridge from \"./addons/discord_bridge.js\";",
+      "exports": [
+        "cleanupDiscordBridge",
+        "getDiscordBridgeStatus",
+        "initDiscordBridge",
+        "sendDiscordEvent"
+      ],
+      "description": "ReZE Native — Discord Webhook Outbox Bridge (`addons/discord_bridge.js`) Enqueues atomic JSON event files into `addons/reze/data/webhook_bridge/outbox/` for asynchronous delivery by the Python FastDL sidecar (`WebhookBridgeWorker`). Keeps all network I/O and webhook secrets out of the QuickJS game thread."
+    },
+    {
       "importAlias": "escalation",
       "path": "native/scripts/addons/escalation.js",
       "import": "import * as escalation from \"./addons/escalation.js\";",
@@ -13834,6 +13848,26 @@
         "togglePlayerRadar"
       ],
       "description": "ReZE Native — Minimap Radar Hijack & 1-Key 3D Tactical Pings (`addons/radar_pings.js`) Compatibility facade over `./radar_pings/` submodules."
+    },
+    {
+      "importAlias": "retention",
+      "path": "native/scripts/addons/retention.js",
+      "import": "import * as retention from \"./addons/retention.js\";",
+      "exports": [
+        "cleanupRetention",
+        "evaluateHappyHourAt",
+        "getActiveQuests",
+        "getHappyHourState",
+        "getIsoWeekKey",
+        "getPlayerQuestProgress",
+        "getUtcDateKey",
+        "initRetention",
+        "openQuestsMenu",
+        "restoreRetention",
+        "setClockForTesting",
+        "snapshotRetention"
+      ],
+      "description": "Initialize Daily/Weekly Quests and Happy-Hour Free-VIP subsystems."
     },
     {
       "importAlias": "rounds",
@@ -14041,11 +14075,16 @@
       "path": "native/scripts/modules/admin.js",
       "import": "import * as admin from \"./modules/admin.js\";",
       "exports": [
+        "SAFE_DYNAMIC_VIP_FLAGS",
+        "filterSafeDynamicFlags",
+        "getEffectiveUserFlags",
         "hasAllFlags",
         "initAdmin",
         "isAdmin",
         "openAdminMenu",
-        "registerAdminMenuItem"
+        "registerAdminMenuItem",
+        "registerDynamicFlagProvider",
+        "unregisterDynamicFlagProvider"
       ],
       "description": "ReZE admin facade: public API plus command/event orchestration."
     },
