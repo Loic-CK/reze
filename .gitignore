@@ -81,3 +81,6 @@ Thumbs.db
 .idea/
 __pycache__/
 *.pyc
+
+# Local maintainer / agent configuration (never committed)
+AGENTS.local.md

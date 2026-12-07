@@ -111,12 +111,14 @@ Use the smallest applicable loop:
   Cloudflare service-token values. Read required secrets from the maintainer's
   local Keychain only. If access cannot be established, stop and report the
   validation as blocked.
-- For remote SSH validation, use the maintainer's locally configured SSH host
-  alias and non-interactive authentication (`BatchMode=yes`), loading any
+- For remote SSH validation, read the local gitignored `AGENTS.local.md` (if
+  present) for maintainer-specific SSH host, user, key path, and Keychain
+  service names. Otherwise use the maintainer's locally configured SSH host
+  alias with non-interactive authentication (`BatchMode=yes`), loading any
   required tunnel or access tokens from the local Keychain rather than tracked
   files, command logs, environment files, or session artifacts. Never commit
-  personal usernames, SSH hostnames, key paths, or token identifiers to
-  repository files.
+  `AGENTS.local.md` or any personal usernames, SSH hostnames, key paths, or
+  token identifiers to repository files.
 - For remote x86_64 validation, use a separate disposable checkout. Never
   reset, clean, switch branches, commit, tag, or push in the maintainer's
   existing remote checkout.
