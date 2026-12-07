@@ -11,6 +11,7 @@ import { createHazards } from "./hazards.js";
 import { createNavigation } from "./navigation.js";
 import { createProgression } from "./progression.js";
 import { createTactics } from "./tactics.js";
+import { createVehicles } from "./vehicles.js";
 
 const UNAVAILABLE_LOG_INTERVAL_SEC = 30;
 const QUOTA_OVERRIDE_STATE = "bots.yapb.quota_override";
@@ -25,6 +26,7 @@ let followTicks = new Map();
 let warnedMissingGraph = false;
 let progression = null;
 let tactics = null;
+let vehicles = null;
 let navigation = null;
 let hazards = null;
 
@@ -73,6 +75,7 @@ function clearBotState(id) {
   followTicks.delete(id);
   retiringBots.delete(id);
   hazards?.onBotCleared(id);
+  vehicles?.onBotCleared(id);
   navigation?.onBotCleared(id);
   tactics?.onBotCleared(id);
 }
@@ -293,8 +296,19 @@ export function initBots() {
 
   progression = createProgression({ reze, cfg, core, director, isMovementHeld, getConfig: readConfig });
   tactics = createTactics({ reze, core, director, weapons, progression, isMovementHeld, getConfig: readConfig });
+  vehicles = createVehicles({ reze, core, progression, tactics, isMovementHeld, getConfig: readConfig });
   navigation = createNavigation({ reze, core, progression, tactics, isMovementHeld, getConfig: readConfig });
-  hazards = createHazards({ reze, core, director, bosses, progression, tactics, isMovementHeld, getConfig: readConfig });
+  hazards = createHazards({
+    reze,
+    core,
+    director,
+    bosses,
+    progression,
+    tactics,
+    isBoarding: (id) => vehicles.isBoarding(id),
+    isMovementHeld,
+    getConfig: readConfig,
+  });
   checkAvailable();
 
   reze.registerCommand("reze_bot_status", commandStatus);
@@ -306,6 +320,7 @@ export function initBots() {
     warnedMissingGraph = false;
     progression.resetRound();
     hazards.onRoundStartPre();
+    vehicles.onRoundStartPre();
     navigation.onRoundStartPre();
     tactics.onRoundStartPre();
   });
@@ -338,6 +353,7 @@ export function initBots() {
     followTicks.clear();
     progression.resetRound();
     hazards.onRoundStartPre();
+    vehicles.onRoundStartPre();
     navigation.onRoundStartPre();
     tactics.onRoundStartPre();
   });
@@ -402,11 +418,13 @@ export function initBots() {
   core.on("tick_10hz", () => {
     if (!checkAvailable()) return;
     hazards.tick10Hz();
+    vehicles.tick10Hz();
     navigation.tick10Hz(roundKey);
     progression.pressActiveButton(roundKey);
   });
   core.on("tick_1hz", () => {
     if (checkAvailable()) {
+      vehicles.tick1Hz(roundKey);
       hazards.tick1Hz(roundKey);
       navigation.tick1Hz(roundKey);
     }

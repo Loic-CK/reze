@@ -9,7 +9,6 @@ const BOSS_ENGAGE_RANGE = 950;
 const BOSS_MIN_DIST = 260;
 const BOSS_MAX_DIST = 720;
 const ZOMBIE_BOSS_THREAT_DIST = 550;
-const VEHICLE_BOARD_RANGE = 700;
 const LASER_DUCK_HOLD_SEC = 0.4;
 const LEDGE_OFFSETS = [
   [36, 0],
@@ -62,14 +61,13 @@ export function createHazards({
   bosses,
   progression,
   tactics,
+  isBoarding = () => false,
   isMovementHeld,
   getConfig,
 }) {
   const lastRerouteTime = new Map();
   const lastUnstuckTime = new Map();
   const lastBossFire = new Map();
-  const vehicleCache = new Map();
-  const boardingBots = new Set();
   const duckedByHazards = new Map();
   const dodgedLasers = new Map();
   const bossMoveGoals = new Map();
@@ -109,8 +107,6 @@ export function createHazards({
     lastRerouteTime.clear();
     lastUnstuckTime.clear();
     lastBossFire.clear();
-    vehicleCache.clear();
-    boardingBots.clear();
     dodgedLasers.clear();
     bossMoveGoals.clear();
     activeBreakableBossLimit = 0;
@@ -126,98 +122,6 @@ export function createHazards({
     lastRerouteTime.delete(id);
     lastUnstuckTime.delete(id);
     lastBossFire.delete(id);
-    boardingBots.delete(id);
-  }
-
-  function resolveLiveVehicle(v) {
-    const cached = vehicleCache.get(v.bspIndex);
-    if (cached?.valid) return cached;
-    if (typeof reze.entities?.findByClass !== "function" || !v.classname) return null;
-    const list = reze.entities.findByClass(v.classname);
-    const match = list.find((ent) =>
-      ent?.valid &&
-      ((v.targetname && String(ent.targetname || "").toLowerCase() === v.targetname.toLowerCase()) ||
-        (v.model && ent.model === v.model))
-    ) || null;
-    if (match) vehicleCache.set(v.bspIndex, match);
-    return match;
-  }
-
-  function tickVehicles(roundKey, zombies) {
-    boardingBots.clear();
-    if (!getConfig().hazards.vehicleBoarding || isMovementHeld()) return;
-
-    const graph =
-      progression.getCausalGraph?.() ??
-      (typeof reze.bsp?.getCausalGraph === "function" ? reze.bsp.getCausalGraph() : null);
-    const vehicles = Array.isArray(graph?.vehicles)
-      ? graph.vehicles.filter((v) => v?.isEscapeVehicle && v.safeDeckMins && v.safeDeckMaxs)
-      : [];
-    if (vehicles.length === 0) return;
-
-    const activeTarget = progression.getActiveTarget(roundKey);
-    const humanBots = [];
-    for (const id of reze.bots.list?.() || []) {
-      const p = reze.players?.byId?.(id);
-      if (!p?.connected || !p.alive || p.hltv || core.isZombie?.(id) || !p.origin) continue;
-      if (typeof reze.bots.isBot === "function" && !reze.bots.isBot(id)) continue;
-      humanBots.push({ id, player: p });
-    }
-    if (humanBots.length === 0) return;
-
-    for (const v of vehicles) {
-      const liveEnt = resolveLiveVehicle(v);
-      const worldOrg = isNonZeroVec(liveEnt?.origin) ? liveEnt.origin : v.boardingOrigin;
-      if (!worldOrg) continue;
-
-      const deckMin = {
-        x: worldOrg.x + Number(v.safeDeckMins.x),
-        y: worldOrg.y + Number(v.safeDeckMins.y),
-        z: worldOrg.z + Number(v.safeDeckMins.z),
-      };
-      const deckMax = {
-        x: worldOrg.x + Number(v.safeDeckMaxs.x),
-        y: worldOrg.y + Number(v.safeDeckMaxs.y),
-        z: worldOrg.z + Number(v.safeDeckMaxs.z),
-      };
-      const deckCenter = {
-        x: (deckMin.x + deckMax.x) * 0.5,
-        y: (deckMin.y + deckMax.y) * 0.5,
-        z: deckMin.z + 18,
-      };
-
-      const isActive =
-        (Array.isArray(v.activators) && v.activators.some((act) => progression.isActivated(act))) ||
-        dist3D(worldOrg, v.boardingOrigin) > 24 ||
-        Boolean(
-          activeTarget &&
-          ((activeTarget.bspIndex > 0 && activeTarget.bspIndex === v.bspIndex) ||
-            (v.targetname && activeTarget.targetname?.toLowerCase() === v.targetname.toLowerCase()))
-        );
-
-      for (const { id, player } of humanBots) {
-        const o = player.origin;
-        const onDeck =
-          o.x >= deckMin.x && o.x <= deckMax.x &&
-          o.y >= deckMin.y && o.y <= deckMax.y &&
-          o.z >= deckMin.z - 12 && o.z <= deckMax.z + 12;
-
-        if (onDeck) {
-          boardingBots.add(id);
-          tactics.setBotOverrideMode(id, "BOARD");
-          if (Math.hypot(o.x - deckCenter.x, o.y - deckCenter.y) > 40) {
-            reze.bots.setGoal?.(id, deckCenter);
-          }
-          continue;
-        }
-
-        if (isActive && dist3D(o, deckCenter) <= VEHICLE_BOARD_RANGE && nearestDist(o, zombies) > 180) {
-          boardingBots.add(id);
-          tactics.setBotOverrideMode(id, "BOARD");
-          reze.bots.setGoal?.(id, deckCenter);
-        }
-      }
-    }
   }
 
   function resolveActiveBoss(maxPlayers) {
@@ -331,7 +235,7 @@ export function createHazards({
 
         const now = Number(reze.server?.gameTime) || 0;
         for (const id of reze.bots.list?.() || []) {
-          if (boardingBots.has(id) || core.isZombie?.(id)) continue;
+          if (isBoarding(id) || core.isZombie?.(id)) continue;
           const p = reze.players?.byId?.(id);
           if (!p?.connected || !p.alive || p.hltv || !p.origin) continue;
           if (typeof reze.bots.isBot === "function" && !reze.bots.isBot(id)) continue;
@@ -482,7 +386,7 @@ export function createHazards({
 
     const bots = [];
     for (const id of reze.bots.list?.() || []) {
-      if (boardingBots.has(id) || core.isZombie?.(id)) continue;
+      if (isBoarding(id) || core.isZombie?.(id)) continue;
       const p = reze.players?.byId?.(id);
       if (!p?.connected || !p.alive || p.hltv || !p.origin) continue;
       if (typeof reze.bots.isBot === "function" && !reze.bots.isBot(id)) continue;
@@ -645,9 +549,8 @@ export function createHazards({
   }
 
   function tick1Hz(roundKey) {
-    tactics.clearBotOverrideModes(["BOARD", "BOSS"]);
+    tactics.clearBotOverrideModes(["BOSS"]);
     const zombies = getLiveZombies(reze, core);
-    tickVehicles(roundKey, zombies);
     tickBosses(zombies);
   }
 

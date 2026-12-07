@@ -11,6 +11,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Implemented map-agnostic escape vehicle and helicopter boarding for YaPB bots
+  (`native/src/world/bsp_causal.cpp`, `native/src/bridge/regame_hooks.cpp`,
+  `native/scripts/addons/bots/{vehicles,progression,tactics,hazards,runtime}.js`):
+  - Fixed `bsp_causal.cpp` vehicle safe-deck calculation to ignore map-wide nuke
+    `trigger_hurt` volumes (`safeDeckMins`/`safeDeckMaxs`), and added defensive
+    bounds fallback in `addons/bots/vehicles.js`.
+  - Added `addons/bots/vehicles.js` to hold staging humans safely on the pad
+    before vehicle arrival, probe hollow cabin interiors, floor heights, and
+    open side doorways in vehicle-local yaw-rotated coordinates, route around
+    solid fuselage walls and out from under overhangs, board using native
+    `Hook_PM_Move` crouch-jump assist even when chased by zombies, and hold
+    bots staggered inside moving cabins after takeoff.
+  - Updated `addons/bots/progression.js` (`escapeFallbackTarget` &
+    `pressActiveButton`) to advance escape targets from remote summon buttons to
+    nearby vehicle boarding waypoints with single-use-per-tick protection, and
+    updated `addons/bots/tactics.js` (`issueGoal`) for staging-wait goal
+    retention.
 - Fixed bot and zombie skins staying stuck on base CT `sas`/`urban` models
   (`native/src/bridge/{engine_items,engine_server_player,regame_internal}.*`,
   `native/scripts/modules/classes/selection.js`, `Player.model`):

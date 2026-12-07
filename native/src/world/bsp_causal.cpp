@@ -393,11 +393,17 @@ void ExtractCausalGraph(std::vector<BspEntityInfo>& entities, BspCausalGraph& ou
                     ContainsAnyKeyword(ent.targetname, {"heli", "rescate", "chopper"});
                 if (!overlaps && !sharesHeliName) continue;
 
+                const Vec3 hvSize = hv.max - hv.min;
                 const float hurtLocalMinZ = hv.min.z - veh.boardingOrigin.z;
                 const float hurtLocalMaxZ = hv.max.z - veh.boardingOrigin.z;
-                if (hurtLocalMinZ >= midLocalZ) {
+                // Ignore map-wide nuke / end-of-round volumes or hurts enclosing the entire vehicle vertically.
+                if ((hvSize.x > 1600.0f && hvSize.y > 1600.0f) ||
+                    (hurtLocalMinZ < ent.mins.z && hurtLocalMaxZ > ent.maxs.z)) {
+                    continue;
+                }
+                if (hurtLocalMinZ >= midLocalZ && hurtLocalMinZ <= ent.maxs.z + 64.0f) {
                     veh.safeDeckMaxs.z = std::min(veh.safeDeckMaxs.z, hurtLocalMinZ - 8.0f);
-                } else {
+                } else if (hurtLocalMaxZ <= midLocalZ && hurtLocalMaxZ >= ent.mins.z - 64.0f) {
                     veh.safeDeckMins.z = std::max(veh.safeDeckMins.z, hurtLocalMaxZ + 8.0f);
                 }
             }

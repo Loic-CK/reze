@@ -111,20 +111,23 @@ export function createTactics({
     return sent;
   }
 
-  function issueGoal(id, origin, key, now, force = false) {
+  function issueGoal(id, origin, key, now, force = false, urgentReassert = false) {
     if (!origin || typeof reze.bots.setGoal !== "function") return false;
     const tactics = getConfig().tactics;
     const prev = assignedTargets.get(id);
     if (!force && prev && prev.key === key) {
       if (!tactics.enabled) return false;
-      if (now - prev.time < tactics.goalReassertSec) return false;
       const state = reze.bots.getState?.(id);
-      if ((Number(state?.enemy) || 0) > 0) return false;
-      const dist = state?.origin ? distance(state.origin, origin) : 0;
+      const enemyId = Number(state?.enemy) || 0;
       const goalVal = Number(state?.goal ?? -1);
       const drifted = prev.lastGoalId >= 0 && goalVal !== prev.lastGoalId;
-      const stalled = dist > 200 && (Number(state?.pathLength ?? -1) === 0 || Number(state?.task ?? -1) === 0);
-      if (!drifted && !stalled) return false;
+      const taskVal = Number(state?.task ?? -1);
+      const urgent = urgentReassert && enemyId <= 0 && (drifted || taskVal === 0);
+      if (!urgent && now - prev.time < tactics.goalReassertSec) return false;
+      if (enemyId > 0) return false;
+      const dist = state?.origin ? distance(state.origin, origin) : 0;
+      const stalled = dist > 200 && (Number(state?.pathLength ?? -1) === 0 || taskVal === 0);
+      if (!drifted && !stalled && !(urgentReassert && taskVal === 0)) return false;
     }
     reze.bots.setGoal(id, origin);
     const afterGoal = Number(reze.bots.getState?.(id)?.goal ?? -1);
@@ -254,7 +257,7 @@ export function createTactics({
       } else if (plan.marker?.type === "follow") {
         goalKey = `${roundKey}:mfollow:${plan.marker.leaderId}`;
       }
-      if (goalOrigin) issueGoal(id, goalOrigin, goalKey, now, force);
+      if (goalOrigin) issueGoal(id, goalOrigin, goalKey, now, force, Boolean(target?.stagingWait));
     }
   }
 

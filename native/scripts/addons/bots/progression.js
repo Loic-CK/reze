@@ -322,12 +322,34 @@ export function createProgression({ reze, cfg, core, director, isMovementHeld, g
       );
       if (summonButtons.length === 1) {
         const summonBtn = summonButtons[0];
+        if (!isActivated(summonBtn)) {
+          return makeButtonTarget(summonBtn);
+        }
         const summonedFar =
-          isActivated(summonBtn) &&
           summonBtn.position &&
           distSq(summonBtn.position, v.boardingOrigin) > 700 * 700;
-        if (!isActivated(summonBtn) || summonedFar) {
-          return makeButtonTarget(summonBtn);
+        if (summonedFar) {
+          const wps = Array.isArray(v.waypoints) ? v.waypoints : [];
+          const slowMax = Math.max(25, Number(v.speed || 100) * 0.5);
+          const nearWps = wps
+            .filter((wp) => wp?.origin && distSq(wp.origin, summonBtn.position) <= 2000 * 2000)
+            .sort((a, b) => distSq(a.origin, summonBtn.position) - distSq(b.origin, summonBtn.position));
+          const slowWp = nearWps.find((wp) => Number(wp.speed) > 0 && Number(wp.speed) < slowMax);
+          const boardingWp =
+            slowWp ||
+            nearWps.find((wp) => distSq(wp.origin, summonBtn.position) <= 1600 * 1600) ||
+            null;
+          if (!boardingWp) {
+            return makeButtonTarget(summonBtn);
+          }
+          return {
+            targetname: String(v.targetname || ""),
+            model: String(v.model || ""),
+            classname: String(v.classname || "func_tracktrain"),
+            bspIndex: Number(v.bspIndex) || 0,
+            origin: { ...boardingWp.origin },
+            stagingWait: true,
+          };
         }
       }
       return {
@@ -519,6 +541,7 @@ export function createProgression({ reze, cfg, core, director, isMovementHeld, g
       if (now - (lastButtonAttempts.get(key) ?? -Infinity) < BUTTON_USE_COOLDOWN_SEC) continue;
       lastButtonAttempts.set(key, now);
       reze.entities.useEntity(button.id, id);
+      break;
     }
   }
 

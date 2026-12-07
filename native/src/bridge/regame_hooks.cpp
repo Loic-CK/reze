@@ -249,8 +249,8 @@ void Hook_PM_Move(IReGameHook_PM_Move* chain, playermove_t* pm, int server) {
             pm->cmd.forwardmove = 0.0f;
             pm->cmd.sidemove = 0.0f;
             pm->cmd.upmove = 0.0f;
-            pm->cmd.buttons &=
-                ~(IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_JUMP | IN_USE | IN_ATTACK | IN_ATTACK2 | IN_RELOAD);
+            pm->cmd.buttons &= ~(IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_JUMP | IN_DUCK | IN_USE |
+                                 IN_ATTACK | IN_ATTACK2 | IN_RELOAD);
 
             const double t = gpGlobals ? static_cast<double>(gpGlobals->time) : 0.0;
             if (ov.hasMoveGoal) {
@@ -286,10 +286,15 @@ void Hook_PM_Move(IReGameHook_PM_Move* chain, playermove_t* pm, int server) {
                     else if (pm->cmd.forwardmove < -20.0f) pm->cmd.buttons |= IN_BACK;
                     if (pm->cmd.sidemove > 20.0f) pm->cmd.buttons |= IN_MOVERIGHT;
                     else if (pm->cmd.sidemove < -20.0f) pm->cmd.buttons |= IN_MOVELEFT;
-                    if (!ov.fire && pm->movetype == MOVETYPE_WALK && pm->onground != -1 &&
-                        ov.moveGoal.z > pm->origin[2] + 24.0f &&
-                        std::hypot(pm->velocity[0], pm->velocity[1]) < 25.0f && std::fmod(t, 0.6) < 0.12) {
-                        pm->cmd.buttons |= IN_JUMP;
+                    if (!ov.fire && pm->movetype == MOVETYPE_WALK) {
+                        const float hVel = std::hypot(pm->velocity[0], pm->velocity[1]);
+                        if (pm->onground != -1 && ov.moveGoal.z > pm->origin[2] + 20.0f &&
+                            (hVel < 160.0f || (md < 180.0f && ov.moveGoal.z > pm->origin[2] + 40.0f)) &&
+                            std::fmod(t, 0.35) < 0.12) {
+                            pm->cmd.buttons |= IN_JUMP;
+                        } else if (pm->onground == -1 && ov.moveGoal.z > pm->origin[2] + 12.0f) {
+                            pm->cmd.buttons |= IN_DUCK;
+                        }
                     }
                 }
             }
