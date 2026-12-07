@@ -56,10 +56,10 @@ First boot downloads Valve HLDS AppID `90` via SteamCMD into `/data`. `:beta` tr
 
 ### Native Linux VPS (`install.sh`)
 
-Run `install.sh` from a release tag to install 32-bit OS libs, SteamCMD AppID `90`, ReHLDS, ReGameDLL_CS, Metamod-R, ReZE Native, YaPB, models, and starter ZE maps:
+Clone the repo and run `install.sh` to install 32-bit OS libs, SteamCMD AppID `90`, ReHLDS, ReGameDLL_CS, Metamod-R, ReZE Native, YaPB, models, and starter ZE maps:
 
 ```bash
-git clone --branch v3.0.0-beta.2 --depth 1 https://gitlab.com/LoicCK/reze.git reze
+git clone --depth 1 https://gitlab.com/LoicCK/reze.git reze
 cd reze
 ./scripts/install.sh --start
 ```
