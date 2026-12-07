@@ -167,6 +167,17 @@ export function getPrecacheStats() {
     maxSounds: 512,
     maxGeneric: 512,
     lateBlocked: 0,
+    engineModels: declaredModels.size,
+    engineSounds: declaredSounds.size,
+    engineGeneric: declaredGeneric.size,
+    unprecacherEnabled: false,
+    unprecacherRules: 0,
+    blockedModels: 0,
+    blockedSounds: 0,
+    blockedGeneric: 0,
+    replacedModels: 0,
+    replacedSounds: 0,
+    replacedGeneric: 0,
   };
 }
 
@@ -201,14 +212,52 @@ export function initAssets() {
     description: "Show GoldSrc precache budget usage and deferred assets",
     helpCategory: "custom",
     handler({ reply }) {
-      const st = getPrecacheStats();
+      const st = getPrecacheStats() || {};
       const pending = getPendingAssets();
+      const maxModels = st.maxModels ?? 512;
+      const maxSounds = st.maxSounds ?? 512;
+      const maxGeneric = st.maxGeneric ?? 512;
+      const hasEngineTotals =
+        Number.isFinite(st.engineModels) ||
+        Number.isFinite(st.engineSounds) ||
+        Number.isFinite(st.engineGeneric);
+      const hasUnprecacher =
+        typeof st.unprecacherEnabled === "boolean" ||
+        Number.isFinite(st.unprecacherRules) ||
+        Number.isFinite(st.blockedModels) ||
+        Number.isFinite(st.blockedSounds) ||
+        Number.isFinite(st.blockedGeneric) ||
+        Number.isFinite(st.replacedModels) ||
+        Number.isFinite(st.replacedSounds) ||
+        Number.isFinite(st.replacedGeneric);
+
       reply("=============== ReZE Precache Status ===============");
       reply(`Window       : ${st.open ? "OPEN" : "CLOSED (map active)"}`);
       reply(
-        `Budget       : models=${st.models}/${st.maxModels} sounds=${st.sounds}/${st.maxSounds} generic=${st.generic}/${st.maxGeneric}`
+        `Budget       : models=${st.models ?? 0}/${maxModels} sounds=${st.sounds ?? 0}/${maxSounds} generic=${st.generic ?? 0}/${maxGeneric}`
       );
-      reply(`Late blocked : ${st.lateBlocked} | Pending next map: ${pending.length}`);
+      if (hasEngineTotals) {
+        const engModels = Number.isFinite(st.engineModels) ? st.engineModels : 0;
+        const engSounds = Number.isFinite(st.engineSounds) ? st.engineSounds : 0;
+        const engGeneric = Number.isFinite(st.engineGeneric) ? st.engineGeneric : 0;
+        reply(
+          `Engine Total : models=${engModels}/${maxModels} sounds=${engSounds}/${maxSounds} generic=${engGeneric}/${maxGeneric}`
+        );
+      }
+      if (hasUnprecacher) {
+        const status = st.unprecacherEnabled ? "ON" : "OFF";
+        const rules = Number.isFinite(st.unprecacherRules) ? st.unprecacherRules : 0;
+        const bm = Number.isFinite(st.blockedModels) ? st.blockedModels : 0;
+        const bs = Number.isFinite(st.blockedSounds) ? st.blockedSounds : 0;
+        const bg = Number.isFinite(st.blockedGeneric) ? st.blockedGeneric : 0;
+        const rm = Number.isFinite(st.replacedModels) ? st.replacedModels : 0;
+        const rs = Number.isFinite(st.replacedSounds) ? st.replacedSounds : 0;
+        const rg = Number.isFinite(st.replacedGeneric) ? st.replacedGeneric : 0;
+        reply(
+          `Unprecacher  : ${status} (rules=${rules}) | blocked: m=${bm} s=${bs} g=${bg} | replaced: m=${rm} s=${rs} g=${rg}`
+        );
+      }
+      reply(`Late blocked : ${st.lateBlocked ?? 0} | Pending next map: ${pending.length}`);
       for (const item of pending) {
         reply(`  [deferred ${item.kind}] ${item.path}`);
       }

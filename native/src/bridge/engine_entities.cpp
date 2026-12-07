@@ -233,6 +233,24 @@ int GetEntityTakeDamage(int ent) {
     return e ? static_cast<int>(e->v.takedamage) : 0;
 }
 
+int GetEntityBody(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? e->v.body : 0;
+}
+
+void SetEntityBody(int ent, int body) {
+    if (edict_t* e = EdictOf(ent)) e->v.body = body;
+}
+
+int GetEntitySkin(int ent) {
+    edict_t* e = EdictOf(ent);
+    return e ? e->v.skin : 0;
+}
+
+void SetEntitySkin(int ent, int skin) {
+    if (edict_t* e = EdictOf(ent)) e->v.skin = skin;
+}
+
 int CreateEntity(const char* classname) {
     if (!classname || !classname[0] || !g_engfuncs.pfnAllocString) return kInvalidEntity;
     const string_t cls = g_engfuncs.pfnAllocString(classname);

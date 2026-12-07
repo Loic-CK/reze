@@ -179,7 +179,22 @@ JSValue Server_precacheStats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, 
     JS_SetPropertyStr(ctx, obj, "maxSounds", JS_NewInt32(ctx, st.maxSounds));
     JS_SetPropertyStr(ctx, obj, "maxGeneric", JS_NewInt32(ctx, st.maxGeneric));
     JS_SetPropertyStr(ctx, obj, "lateBlocked", JS_NewUint32(ctx, st.lateBlocked));
+    JS_SetPropertyStr(ctx, obj, "engineModels", JS_NewInt32(ctx, st.engineModels));
+    JS_SetPropertyStr(ctx, obj, "engineSounds", JS_NewInt32(ctx, st.engineSounds));
+    JS_SetPropertyStr(ctx, obj, "engineGeneric", JS_NewInt32(ctx, st.engineGeneric));
+    JS_SetPropertyStr(ctx, obj, "unprecacherEnabled", JS_NewBool(ctx, st.unprecacherEnabled));
+    JS_SetPropertyStr(ctx, obj, "unprecacherRules", JS_NewInt32(ctx, st.unprecacherRules));
+    JS_SetPropertyStr(ctx, obj, "blockedModels", JS_NewUint32(ctx, st.blockedModels));
+    JS_SetPropertyStr(ctx, obj, "blockedSounds", JS_NewUint32(ctx, st.blockedSounds));
+    JS_SetPropertyStr(ctx, obj, "blockedGeneric", JS_NewUint32(ctx, st.blockedGeneric));
+    JS_SetPropertyStr(ctx, obj, "replacedModels", JS_NewUint32(ctx, st.replacedModels));
+    JS_SetPropertyStr(ctx, obj, "replacedSounds", JS_NewUint32(ctx, st.replacedSounds));
+    JS_SetPropertyStr(ctx, obj, "replacedGeneric", JS_NewUint32(ctx, st.replacedGeneric));
     return obj;
+}
+
+JSValue Server_reloadPrecacheRules(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    return JS_NewBool(ctx, engine::ReloadPrecacheRules());
 }
 
 JSValue Server_radiusDamage(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {

@@ -3417,6 +3417,15 @@
           },
           {
             "kind": "method",
+            "name": "reloadPrecacheRules",
+            "description": "",
+            "optional": false,
+            "parameters": [],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
             "name": "radiusDamage",
             "description": "",
             "optional": false,
@@ -6881,6 +6890,22 @@
             "type": "number"
           },
           {
+            "kind": "property",
+            "name": "body",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "skin",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
             "kind": "method",
             "name": "remove",
             "description": "",
@@ -7169,6 +7194,14 @@
             "readonly": false,
             "optional": false,
             "type": "(ev: WeaponReloadEvent) => void"
+          },
+          {
+            "kind": "property",
+            "name": "weapon_alt_fire",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "(ev: WeaponAltFireEvent) => void"
           },
           {
             "kind": "property",
@@ -8928,6 +8961,28 @@
           },
           {
             "kind": "method",
+            "name": "sendWeaponAnim",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "anim",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "body",
+                "type": "number",
+                "optional": true,
+                "rest": false
+              }
+            ],
+            "returns": "void",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
             "name": "setRendering",
             "description": "",
             "optional": false,
@@ -10025,6 +10080,94 @@
             "readonly": false,
             "optional": false,
             "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "engineModels",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "engineSounds",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "engineGeneric",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "unprecacherEnabled",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "unprecacherRules",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "blockedModels",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "blockedSounds",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "blockedGeneric",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "replacedModels",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "replacedSounds",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "replacedGeneric",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
           }
         ]
       },
@@ -10401,6 +10544,39 @@
         ]
       },
       {
+        "name": "WeaponAltFireEvent",
+        "description": "",
+        "extends": [
+          "CancellableEvent"
+        ],
+        "members": [
+          {
+            "kind": "property",
+            "name": "player",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "Player"
+          },
+          {
+            "kind": "property",
+            "name": "weaponEnt",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "weaponId",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          }
+        ]
+      },
+      {
         "name": "WeaponDeployEvent",
         "description": "",
         "extends": [
@@ -10446,6 +10622,22 @@
             "readonly": false,
             "optional": false,
             "type": "string"
+          },
+          {
+            "kind": "property",
+            "name": "viewBody",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "skin",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
           }
         ]
       },
@@ -11017,6 +11209,28 @@
               "name": "pmodel",
               "type": "string",
               "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "void",
+          "typeParameters": null
+        },
+        {
+          "kind": "method",
+          "name": "sendWeaponAnim",
+          "description": "",
+          "optional": false,
+          "parameters": [
+            {
+              "name": "anim",
+              "type": "number",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "body",
+              "type": "number",
+              "optional": true,
               "rest": false
             }
           ],
@@ -11913,6 +12127,22 @@
           "type": "number"
         },
         {
+          "kind": "property",
+          "name": "body",
+          "description": "",
+          "readonly": false,
+          "optional": false,
+          "type": "number"
+        },
+        {
+          "kind": "property",
+          "name": "skin",
+          "description": "",
+          "readonly": false,
+          "optional": false,
+          "type": "number"
+        },
+        {
           "kind": "method",
           "name": "remove",
           "description": "",
@@ -12474,6 +12704,7 @@
         "native/scripts/addons/boss_abilities.js",
         "native/scripts/addons/boss_objectives.js",
         "native/scripts/addons/bosses/runtime.js",
+        "native/scripts/addons/custom_weapons/runtime.js",
         "native/scripts/addons/escalation/runtime.js",
         "native/scripts/addons/ez_compat.js",
         "native/scripts/addons/grenades.js",
@@ -12632,6 +12863,7 @@
       "nativeMutableFields": [],
       "nativeSource": "native/src/js/events.cpp",
       "usedBy": [
+        "native/scripts/addons/custom_weapons/runtime.js",
         "native/scripts/addons/ez_compat/events.js",
         "native/scripts/addons/grenades.js",
         "native/scripts/addons/items.js",
@@ -13155,6 +13387,34 @@
       ]
     },
     {
+      "name": "weapon_alt_fire",
+      "description": "",
+      "typed": true,
+      "handlerType": "(ev: WeaponAltFireEvent) => void",
+      "parameters": [
+        {
+          "name": "ev",
+          "type": "WeaponAltFireEvent",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "payloadType": "WeaponAltFireEvent",
+      "cancellable": true,
+      "declarationCancellable": true,
+      "nativeCancellable": true,
+      "declaredWritableFields": [
+        "player",
+        "weaponEnt",
+        "weaponId"
+      ],
+      "nativeMutableFields": [],
+      "nativeSource": "native/src/js/events.cpp",
+      "usedBy": [
+        "native/scripts/addons/custom_weapons/runtime.js"
+      ]
+    },
+    {
       "name": "weapon_deploy",
       "description": "",
       "typed": true,
@@ -13173,17 +13433,22 @@
       "nativeCancellable": true,
       "declaredWritableFields": [
         "player",
+        "skin",
+        "viewBody",
         "viewModel",
         "weaponEnt",
         "weaponId",
         "weaponModel"
       ],
       "nativeMutableFields": [
+        "skin",
+        "viewBody",
         "viewModel",
         "weaponModel"
       ],
       "nativeSource": "native/src/js/events.cpp",
       "usedBy": [
+        "native/scripts/addons/custom_weapons/runtime.js",
         "native/scripts/addons/materia/commands_events.js",
         "native/scripts/addons/weapons.js",
         "native/scripts/modules/classes/lifecycle.js"
@@ -13219,8 +13484,8 @@
     }
   ],
   "eventSummary": {
-    "total": 41,
-    "typed": 41,
+    "total": 42,
+    "typed": 42,
     "sourceOnly": 0
   },
   "facades": [
@@ -13276,6 +13541,37 @@
         "initBots"
       ],
       "description": ""
+    },
+    {
+      "importAlias": "customWeapons",
+      "path": "native/scripts/addons/custom_weapons.js",
+      "import": "import * as customWeapons from \"./addons/custom_weapons.js\";",
+      "exports": [
+        "canUseSkin",
+        "cleanupCustomWeapons",
+        "clearPlayerWeapons",
+        "equipSkin",
+        "findCustomWeapon",
+        "findSkin",
+        "getAltFireCooldownLeft",
+        "getAltFireKeys",
+        "getCustomWeapons",
+        "getEquippedSkin",
+        "getPlayerCustomWeapon",
+        "getPlayerCustomWeapons",
+        "getSkins",
+        "giveCustomWeapon",
+        "initCustomWeapons",
+        "openSkinsMenu",
+        "registerAltFire",
+        "registerSkin",
+        "registerWeapon",
+        "restoreCustomWeaponsLifecycle",
+        "snapshotCustomWeaponsLifecycle",
+        "syncCustomWeaponsShop",
+        "unequipSkin"
+      ],
+      "description": "ReZE Native — Custom Weapons, Alt-Fire & Submodel Skins (`addons/custom_weapons.js`) Public facade for custom weapon registration/ownership, alt-fire abilities, persistent weapon skins (`/skins`, `/skin`), and hot-reload lifecycle hooks."
     },
     {
       "importAlias": "escalation",

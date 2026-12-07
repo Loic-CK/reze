@@ -37,6 +37,7 @@ extern plugin_info_t Plugin_info;
 extern "C" {
 int GetEntityAPI2(DLL_FUNCTIONS* pFunctionTable, int* interfaceVersion);
 int GetEntityAPI2_Post(DLL_FUNCTIONS* pFunctionTable, int* interfaceVersion);
+int GetEngineFunctions(enginefuncs_t* pengfuncsFromEngine, int* interfaceVersion);
 }
 
 namespace reze::internal {
@@ -85,6 +86,7 @@ extern std::array<bool, reze::kMaxPlayers + 1> g_SawPutInServer;
 
 extern DLL_FUNCTIONS g_DllFuncTable;
 extern DLL_FUNCTIONS g_DllFuncTablePost;
+extern enginefuncs_t g_EngFuncTable;
 extern META_FUNCTIONS g_MetaFunctionTable;
 
 int GetEdictIndexSafe(const edict_t* ent);

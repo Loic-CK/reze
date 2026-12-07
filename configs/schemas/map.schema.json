@@ -320,6 +320,112 @@
             "type": "number",
             "exclusiveMinimum": 0
           }
+        },
+        "custom_weapons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "base_weapon": {
+                "type": "string",
+                "pattern": "^weapon_"
+              },
+              "damage_mult": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "knockback_mult": {
+                "type": "number",
+                "minimum": 0
+              },
+              "bpammo": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cost": {
+                "type": "number",
+                "minimum": 0
+              },
+              "alt_fire": {
+                "type": "string"
+              },
+              "alt_cooldown": {
+                "type": "number",
+                "minimum": 0
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "view_model": {
+                "type": "string"
+              },
+              "world_model": {
+                "type": "string"
+              },
+              "view_body": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "skin": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "skins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "weapon": {
+                "type": "string",
+                "pattern": "^weapon_"
+              },
+              "view_model": {
+                "type": "string"
+              },
+              "world_model": {
+                "type": "string"
+              },
+              "view_body": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "skin": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "vip_only": {
+                "type": "boolean"
+              },
+              "min_level": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": true
+          }
         }
       },
       "additionalProperties": true
@@ -1630,6 +1736,54 @@
             }
           },
           "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "precache": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "log_actions": {
+          "type": "boolean"
+        },
+        "block_models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "block_sounds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "block_generic": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "replace_models": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "replace_sounds": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "replace_generic": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": true

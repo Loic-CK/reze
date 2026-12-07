@@ -555,8 +555,12 @@ HookResult OnPlayerJumpPre(int playerId, Vec3& ioVelocity, int flags, int oldBut
 void OnPlayerJumpPost(int playerId, const Vec3& velocity, int flags);
 
 // Weapons & Grenades
-HookResult OnWeaponDeploy(int playerId, int weaponEnt, int weaponId, std::string& ioViewModel, std::string& ioWeaponModel);
+HookResult OnWeaponDeploy(int playerId, int weaponEnt, int weaponId,
+                          std::string& ioViewModel, std::string& ioWeaponModel,
+                          int& ioViewBody, int& ioSkin);
 void OnWeaponReload(int playerId, int weaponEnt, int weaponId);
+bool HasWeaponAltFireListeners();
+HookResult OnWeaponAltFire(int playerId, int weaponEnt, int weaponId);
 HookResult OnGrenadeThrow(int playerId, int grenadeEnt, GrenadeSlot slot, float& ioFuseTime);
 HookResult OnGrenadeExplode(int ownerId, int grenadeEnt, GrenadeSlot slot, const Vec3& origin);
 
@@ -717,6 +721,7 @@ int GetWeaponMaxClip(int weaponId); // WI_GUN_CLIP_SIZE
 int GetWeaponIdByName(const char* classname);
 void SetPlayerViewModel(int id, const char* vmodel);
 void SetPlayerWeaponModel(int id, const char* pmodel);
+void SendWeaponAnim(int playerId, int anim, int body = 0);
 
 // --- Models, Sounds & Precaching ---
 struct PrecacheStats {
@@ -728,6 +733,17 @@ struct PrecacheStats {
     int maxSounds = 512;
     int maxGeneric = 512;
     uint32_t lateBlocked = 0;
+    int engineModels = 0;
+    int engineSounds = 0;
+    int engineGeneric = 0;
+    bool unprecacherEnabled = true;
+    int unprecacherRules = 0;
+    uint32_t blockedModels = 0;
+    uint32_t blockedSounds = 0;
+    uint32_t blockedGeneric = 0;
+    uint32_t replacedModels = 0;
+    uint32_t replacedSounds = 0;
+    uint32_t replacedGeneric = 0;
 };
 
 int PrecacheModel(const char* path);
@@ -735,6 +751,7 @@ int PrecacheSound(const char* path);
 int PrecacheGeneric(const char* path);
 bool IsPrecacheOpen();
 PrecacheStats GetPrecacheStats();
+bool ReloadPrecacheRules();
 bool SetPlayerModel(int id, const char* modelName, bool updateIndex = false);
 bool ResetPlayerModel(int id, bool updateIndex = false);
 std::string GetPlayerModel(int id);
@@ -839,6 +856,10 @@ int GetEntityToggleState(int ent);
 float GetEntityNextThink(int ent);
 float GetEntityLTime(int ent);
 int GetEntityTakeDamage(int ent);
+int GetEntityBody(int ent);
+void SetEntityBody(int ent, int body);
+int GetEntitySkin(int ent);
+void SetEntitySkin(int ent, int skin);
 
 int CreateEntity(const char* classname);
 int CreateTriggerBox(const Vec3& mins, const Vec3& maxs, const char* targetname);

@@ -138,5 +138,69 @@
     "weapon_ak47": 1.30,
     "weapon_knife": 1.80,
     "weapon_p90": 1.35
-  }
+  },
+  "custom_weapons": [
+    {
+      "key": "cryo_p90",
+      "name": "Cryo P90",
+      "base_weapon": "weapon_p90",
+      "damage_mult": 1.10,
+      "knockback_mult": 1.30,
+      "bpammo": 220,
+      "cost": 25,
+      "alt_fire": "frost_burst",
+      "alt_cooldown": 12.0,
+      "enabled": true,
+      "view_model": "",
+      "world_model": "",
+      "view_body": 0,
+      "skin": 0
+    },
+    {
+      "key": "vulcan_m249",
+      "name": "Vulcan M249",
+      "base_weapon": "weapon_m249",
+      "damage_mult": 1.20,
+      "knockback_mult": 1.25,
+      "bpammo": 250,
+      "cost": 35,
+      "alt_fire": "incendiary_burst",
+      "alt_cooldown": 15.0,
+      "enabled": true,
+      "view_model": "",
+      "world_model": "",
+      "view_body": 0,
+      "skin": 0
+    },
+    {
+      "key": "thunder_deagle",
+      "name": "Thunder Deagle",
+      "base_weapon": "weapon_deagle",
+      "damage_mult": 1.25,
+      "knockback_mult": 1.40,
+      "bpammo": 84,
+      "cost": 20,
+      "alt_fire": "shockwave_push",
+      "alt_cooldown": 10.0,
+      "enabled": true,
+      "view_model": "",
+      "world_model": "",
+      "view_body": 0,
+      "skin": 0
+    }
+  ],
+  "skins": [
+    {
+      "key": "knife_default",
+      "name": "Default Combat Knife",
+      "weapon": "weapon_knife",
+      "view_model": "",
+      "world_model": "",
+      "view_body": 0,
+      "skin": 0,
+      "vip_only": false,
+      "min_level": 0,
+      "enabled": true
+    }
+  ]
 }

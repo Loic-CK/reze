@@ -228,6 +228,14 @@ JSValue Player_setWeaponModel(JSContext* ctx, JSValueConst tv, int argc, JSValue
     return JS_UNDEFINED;
 }
 
+JSValue Player_sendWeaponAnim(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
+    const int anim = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;
+    const int body = argc >= 2 ? ToInt32(ctx, argv[1], 0) : 0;
+    engine::SendWeaponAnim(GetPlayerId(tv), anim, body);
+    return JS_UNDEFINED;
+}
+
 JSValue Player_setRendering(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
     if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const int fx = argc >= 1 ? ToInt32(ctx, argv[0], 0) : 0;

@@ -555,6 +555,70 @@ declare module "reze/sdk" {
     getActiveMateriaInstances(): Array<Record<string, unknown>>;
   };
 
+  export interface CustomWeaponSpec {
+    key: string;
+    name: string;
+    base_weapon?: string;
+    baseWeapon?: string;
+    damage_mult?: number;
+    damageMult?: number;
+    knockback_mult?: number;
+    knockbackMult?: number;
+    bpammo?: number;
+    cost?: number;
+    alt_fire?: string;
+    altFire?: string;
+    alt_cooldown?: number;
+    altCooldown?: number;
+    enabled?: boolean;
+    view_model?: string;
+    viewModel?: string;
+    world_model?: string;
+    worldModel?: string;
+    view_body?: number;
+    viewBody?: number;
+    skin?: number;
+  }
+
+  export interface WeaponSkinSpec {
+    key: string;
+    name: string;
+    weapon: string;
+    view_model?: string;
+    viewModel?: string;
+    world_model?: string;
+    worldModel?: string;
+    view_body?: number;
+    viewBody?: number;
+    skin?: number;
+    vip_only?: boolean;
+    vipOnly?: boolean;
+    min_level?: number;
+    minLevel?: number;
+    enabled?: boolean;
+  }
+
+  export const customWeapons: {
+    registerWeapon(spec: CustomWeaponSpec): Record<string, unknown>;
+    getWeapons(): Array<Record<string, unknown>>;
+    findWeapon(key: string): Record<string, unknown> | null;
+    giveWeapon(playerId: number, key: string, opts?: Record<string, unknown>): boolean;
+    getPlayerWeapon(playerId: number, weaponId?: number): Record<string, unknown> | null;
+    getPlayerWeapons(playerId: number): Array<Record<string, unknown>>;
+    clearPlayerWeapons(playerId: number): void;
+    registerAltFire(name: string, fn: (ctx: Record<string, unknown>) => unknown): Unsubscribe;
+    getAltFireKeys(): string[];
+    getAltFireCooldownLeft(playerId: number, weaponKey: string): number;
+    registerSkin(spec: WeaponSkinSpec): Record<string, unknown>;
+    getSkins(weaponOrId?: string | number): Array<Record<string, unknown>>;
+    findSkin(key: string): Record<string, unknown> | null;
+    canUseSkin(playerId: number, skinOrKey: string | Record<string, unknown>): { ok: boolean; reason?: string; requiredLevel?: number; level?: number };
+    equipSkin(playerId: number, key: string): { ok: boolean; reason?: string; skin?: Record<string, unknown> };
+    unequipSkin(playerId: number, weaponOrId: string | number): boolean;
+    getEquippedSkin(playerId: number, weaponOrId: string | number): Record<string, unknown> | null;
+    openSkinsMenu(playerId: number): boolean;
+  };
+
   export const utils: {
     clamp(v: number, lo: number, hi: number): number;
     numOrUndef(...vals: unknown[]): number | undefined;

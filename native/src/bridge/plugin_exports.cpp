@@ -101,4 +101,15 @@ int GetEntityAPI2_Post(DLL_FUNCTIONS* pFunctionTable, int* interfaceVersion) {
     return TRUE;
 }
 
+__attribute__((visibility("default")))
+int GetEngineFunctions(enginefuncs_t* pengfuncsFromEngine, int* interfaceVersion) {
+    if (!pengfuncsFromEngine || !interfaceVersion) return FALSE;
+    if (*interfaceVersion != ENGINE_INTERFACE_VERSION) {
+        *interfaceVersion = ENGINE_INTERFACE_VERSION;
+        return FALSE;
+    }
+    std::memcpy(pengfuncsFromEngine, &g_EngFuncTable, sizeof(enginefuncs_t));
+    return TRUE;
+}
+
 } // extern "C"

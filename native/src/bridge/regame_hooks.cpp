@@ -3,6 +3,8 @@
 
 namespace reze::regame_bridge {
 
+std::array<bool, reze::kMaxPlayers + 1> g_PrevAttack2Pressed{};
+
 // ============================================================================
 // ReGameDLL 5.30 Hookchain Handlers
 // ============================================================================
@@ -13,6 +15,7 @@ void Hook_CSGameRules_RestartRound(IReGameHook_CSGameRules_RestartRound* chain) 
         completeReset = gr->m_bCompleteReset;
     }
     g_AirJumpsUsed.fill(0);
+    g_PrevAttack2Pressed.fill(false);
     reze::engine::ClearAllBotCombatOverrides();
     reze::events::OnRoundStartPre(completeReset);
     chain->callNext();
@@ -70,6 +73,7 @@ void Hook_CBasePlayer_Spawn(IReGameHook_CBasePlayer_Spawn* chain, CBasePlayer* p
     if (id >= 1 && id <= MaxClientsSafe() && pPlayer->pev->deadflag == DEAD_NO && pPlayer->pev->health > 0.0f) {
         if (pPlayer->m_iTeam == CT || pPlayer->m_iTeam == TERRORIST) {
             g_AirJumpsUsed[id] = 0;
+            g_PrevAttack2Pressed[id] = false;
             reze::events::OnPlayerSpawn(id);
         }
     }
@@ -83,6 +87,7 @@ void Hook_CBasePlayer_Killed(IReGameHook_CBasePlayer_Killed* chain, CBasePlayer*
     const bool headshot = (pPlayer->m_LastHitGroup == HITGROUP_HEAD);
     if (victim >= 1 && victim <= MaxClientsSafe()) {
         g_AirJumpsUsed[victim] = 0;
+        g_PrevAttack2Pressed[victim] = false;
         g_BotCombatOverrides[victim] = {};
         reze::events::OnPlayerKilled(victim, attacker, attacker, iGib, headshot);
     }
@@ -322,6 +327,25 @@ void Hook_PM_Move(IReGameHook_PM_Move* chain, playermove_t* pm, int server) {
             }
             if (e) e->v.button = pm->cmd.buttons;
         }
+
+        const bool aliveNow = !pm->dead && !pm->spectator && reze::engine::IsPlayerAlive(id);
+        const bool attack2Now = aliveNow && ((pm->cmd.buttons & IN_ATTACK2) != 0);
+        const bool attack2Rising = attack2Now && ((pm->oldbuttons & IN_ATTACK2) == 0) && !g_PrevAttack2Pressed[id];
+        g_PrevAttack2Pressed[id] = attack2Now;
+        if (attack2Rising && reze::events::HasWeaponAltFireListeners()) {
+            CBasePlayer* pl = GetBasePlayerSafe(id);
+            CBasePlayerItem* active = pl ? pl->m_pActiveItem : nullptr;
+            if (active) {
+                const int weaponEnt = IndexOfEnt(active);
+                const int weaponId = active->m_iId;
+                if (reze::events::OnWeaponAltFire(id, weaponEnt, weaponId) == reze::HookResult::Supercede) {
+                    pm->cmd.buttons &= ~IN_ATTACK2;
+                    if (edict_t* e = EdictOf(id)) {
+                        e->v.button &= ~IN_ATTACK2;
+                    }
+                }
+            }
+        }
     }
     chain->callNext(pm, server);
 }
@@ -394,52 +418,6 @@ void Hook_PM_Jump(IReGameHook_PM_Jump* chain) {
     if (validPlayer) {
         reze::events::OnPlayerJumpPost(id, ToVec3(pm->velocity), pm->flags);
     }
-}
-
-BOOL Hook_CBasePlayerWeapon_DefaultDeploy(IReGameHook_CBasePlayerWeapon_DefaultDeploy* chain,
-                                          CBasePlayerWeapon* pWeapon, char* szViewModel,
-                                          char* szWeaponModel, int iAnim, char* szAnimExt, int skiplocal) {
-    if (pWeapon && pWeapon->m_pPlayer) {
-        const int id = IndexOfEnt(pWeapon->m_pPlayer);
-        const int weapEnt = IndexOfEnt(pWeapon);
-        const std::string origVm = szViewModel ? szViewModel : "";
-        const std::string origWm = szWeaponModel ? szWeaponModel : "";
-        std::string vm = origVm;
-        std::string wm = origWm;
-        const auto res = reze::events::OnWeaponDeploy(id, weapEnt, pWeapon->m_iId, vm, wm);
-        if (res == reze::HookResult::Supercede) {
-            return FALSE;
-        }
-        const bool ezOverridden = reze::ez_compat::ApplyWeaponModelOverrides(id, pWeapon->m_iId, vm, wm);
-        if (res == reze::HookResult::Handled || ezOverridden || vm != origVm || wm != origWm) {
-            // vm/wm are stack-local std::string buffers; intern overrides via
-            // pfnAllocString so callNext receives engine-pool pointers.
-            char* nextVm = (vm != origVm) ? InternEngineString(vm) : szViewModel;
-            char* nextWm = (wm != origWm) ? InternEngineString(wm) : szWeaponModel;
-            return chain->callNext(pWeapon, nextVm, nextWm, iAnim, szAnimExt, skiplocal);
-        }
-    }
-    return chain->callNext(pWeapon, szViewModel, szWeaponModel, iAnim, szAnimExt, skiplocal);
-}
-
-int Hook_CBasePlayerWeapon_DefaultReload(IReGameHook_CBasePlayerWeapon_DefaultReload* chain,
-                                         CBasePlayerWeapon* pWeapon, int iClipSize, int iAnim, float fDelay) {
-    const int ret = chain->callNext(pWeapon, iClipSize, iAnim, fDelay);
-    if (ret && pWeapon && pWeapon->m_pPlayer) {
-        reze::events::OnWeaponReload(IndexOfEnt(pWeapon->m_pPlayer), IndexOfEnt(pWeapon), pWeapon->m_iId);
-    }
-    return ret;
-}
-
-bool Hook_CBasePlayerWeapon_DefaultShotgunReload(IReGameHook_CBasePlayerWeapon_DefaultShotgunReload* chain,
-                                                 CBasePlayerWeapon* pWeapon, int iShellId, int iMaxClip,
-                                                 float fDelay, float fDelay2,
-                                                 const char* pszReloadSound1, const char* pszReloadSound2) {
-    const bool ret = chain->callNext(pWeapon, iShellId, iMaxClip, fDelay, fDelay2, pszReloadSound1, pszReloadSound2);
-    if (ret && pWeapon && pWeapon->m_pPlayer) {
-        reze::events::OnWeaponReload(IndexOfEnt(pWeapon->m_pPlayer), IndexOfEnt(pWeapon), pWeapon->m_iId);
-    }
-    return ret;
 }
 
 // Snapshot every live func_breakable whose bbox center is within radius + 512

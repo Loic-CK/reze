@@ -1,5 +1,6 @@
 #include "bridge/regame_internal.h"
 #include "bridge/ez_compat_host.h"
+#include "world/unprecacher.h"
 
 using namespace reze::regame_bridge;
 
@@ -136,67 +137,76 @@ void SetPlayerWeaponModel(int id, const char* pmodel) {
     }
 }
 
+void SendWeaponAnim(int playerId, int anim, int body) {
+    if (!IsPlayerConnected(playerId) || IsPlayerBot(playerId) || IsPlayerHltv(playerId)) {
+        return;
+    }
+    edict_t* e = EdictOf(playerId);
+    if (!e || (e->v.flags & FL_FAKECLIENT) != 0) return;
+    if (!g_engfuncs.pfnMessageBegin || !g_engfuncs.pfnWriteByte || !g_engfuncs.pfnMessageEnd) return;
+    constexpr int kSvcWeaponAnim = 35;
+    g_engfuncs.pfnMessageBegin(MSG_ONE, kSvcWeaponAnim, nullptr, e);
+    g_engfuncs.pfnWriteByte(std::clamp(anim, 0, 255));
+    g_engfuncs.pfnWriteByte(std::clamp(body, 0, 255));
+    g_engfuncs.pfnMessageEnd();
+}
+
 // --- Models, Sounds & Precaching ---
 
-int PrecacheModel(const char* path) {
-    if (!path || !path[0] || !g_engfuncs.pfnPrecacheModel) return 0;
-    const auto it = g_PrecachedModelIndices.find(path);
-    if (it != g_PrecachedModelIndices.end()) return it->second;
+static int PrecacheAssetImpl(
+    const char* path,
+    reze::unprecacher::AssetKind kind,
+    const char* kindName,
+    int (*engineFn)(const char*),
+    std::unordered_map<std::string, int>& indexMap,
+    std::unordered_set<std::string>* precachedModelSet) {
+    if (!path || !path[0] || !engineFn) return 0;
+    const auto it = indexMap.find(path);
+    if (it != indexMap.end()) return it->second;
     if (!g_PrecacheOpen) {
         ++g_LatePrecacheBlocked;
         char msg[320];
         std::snprintf(msg, sizeof(msg),
-                      "[ReZE Precache] Late precacheModel('%s') skipped (map already active; change map to precache new assets).",
-                      path);
+                      "[ReZE Precache] Late precache%s('%s') skipped (map already active; change map to precache new assets).",
+                      kindName, path);
         LogInfo(msg);
         return 0;
     }
-    const int idx = g_engfuncs.pfnPrecacheModel(const_cast<char*>(path));
+
+    const char* replacement = nullptr;
+    const auto action = reze::unprecacher::Evaluate(kind, GetCstrikeDir(), GetMapName(), path, replacement);
+    if (action == reze::unprecacher::Action::Block) {
+        return 0;
+    }
+    const char* targetPath = (action == reze::unprecacher::Action::Replace && replacement && replacement[0])
+        ? InternEngineString(replacement)
+        : path;
+    const int idx = engineFn(targetPath);
     if (idx > 0) {
-        g_PrecachedModels.insert(path);
-        g_PrecachedModelIndices.emplace(path, idx);
+        if (precachedModelSet) {
+            precachedModelSet->insert(targetPath);
+        }
+        indexMap.emplace(path, idx);
+        if (targetPath != path) {
+            indexMap.emplace(targetPath, idx);
+        }
     }
     return idx;
+}
+
+int PrecacheModel(const char* path) {
+    return PrecacheAssetImpl(path, reze::unprecacher::AssetKind::Model, "Model",
+                             g_engfuncs.pfnPrecacheModel, g_PrecachedModelIndices, &g_PrecachedModels);
 }
 
 int PrecacheSound(const char* path) {
-    if (!path || !path[0] || !g_engfuncs.pfnPrecacheSound) return 0;
-    const auto it = g_PrecachedSoundIndices.find(path);
-    if (it != g_PrecachedSoundIndices.end()) return it->second;
-    if (!g_PrecacheOpen) {
-        ++g_LatePrecacheBlocked;
-        char msg[320];
-        std::snprintf(msg, sizeof(msg),
-                      "[ReZE Precache] Late precacheSound('%s') skipped (map already active; change map to precache new assets).",
-                      path);
-        LogInfo(msg);
-        return 0;
-    }
-    const int idx = g_engfuncs.pfnPrecacheSound(const_cast<char*>(path));
-    if (idx > 0) {
-        g_PrecachedSoundIndices.emplace(path, idx);
-    }
-    return idx;
+    return PrecacheAssetImpl(path, reze::unprecacher::AssetKind::Sound, "Sound",
+                             g_engfuncs.pfnPrecacheSound, g_PrecachedSoundIndices, nullptr);
 }
 
 int PrecacheGeneric(const char* path) {
-    if (!path || !path[0] || !g_engfuncs.pfnPrecacheGeneric) return 0;
-    const auto it = g_PrecachedGenericIndices.find(path);
-    if (it != g_PrecachedGenericIndices.end()) return it->second;
-    if (!g_PrecacheOpen) {
-        ++g_LatePrecacheBlocked;
-        char msg[320];
-        std::snprintf(msg, sizeof(msg),
-                      "[ReZE Precache] Late precacheGeneric('%s') skipped (map already active; change map to precache new assets).",
-                      path);
-        LogInfo(msg);
-        return 0;
-    }
-    const int idx = g_engfuncs.pfnPrecacheGeneric(const_cast<char*>(path));
-    if (idx > 0) {
-        g_PrecachedGenericIndices.emplace(path, idx);
-    }
-    return idx;
+    return PrecacheAssetImpl(path, reze::unprecacher::AssetKind::Generic, "Generic",
+                             g_engfuncs.pfnPrecacheGeneric, g_PrecachedGenericIndices, nullptr);
 }
 
 bool IsPrecacheOpen() {
@@ -204,13 +214,30 @@ bool IsPrecacheOpen() {
 }
 
 PrecacheStats GetPrecacheStats() {
+    reze::unprecacher::EnsureLoaded(GetCstrikeDir(), GetMapName());
+    const auto u = reze::unprecacher::GetStats();
     PrecacheStats st;
     st.open = g_PrecacheOpen;
     st.models = static_cast<int>(g_PrecachedModelIndices.size());
     st.sounds = static_cast<int>(g_PrecachedSoundIndices.size());
     st.generic = static_cast<int>(g_PrecachedGenericIndices.size());
     st.lateBlocked = g_LatePrecacheBlocked;
+    st.engineModels = u.engineModels;
+    st.engineSounds = u.engineSounds;
+    st.engineGeneric = u.engineGeneric;
+    st.unprecacherEnabled = u.enabled;
+    st.unprecacherRules = u.ruleCount;
+    st.blockedModels = u.blockedModels;
+    st.blockedSounds = u.blockedSounds;
+    st.blockedGeneric = u.blockedGeneric;
+    st.replacedModels = u.replacedModels;
+    st.replacedSounds = u.replacedSounds;
+    st.replacedGeneric = u.replacedGeneric;
     return st;
+}
+
+bool ReloadPrecacheRules() {
+    return reze::unprecacher::ReloadRules(GetCstrikeDir(), GetMapName());
 }
 
 bool SetPlayerModel(int id, const char* modelName, bool updateIndex) {

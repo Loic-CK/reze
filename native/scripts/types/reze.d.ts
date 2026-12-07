@@ -265,9 +265,17 @@ declare module "reze" {
     weaponId: number;
     viewModel: string;
     weaponModel: string;
+    viewBody: number;
+    skin: number;
   }
 
   export interface WeaponReloadEvent {
+    player: Player;
+    weaponEnt: number;
+    weaponId: number;
+  }
+
+  export interface WeaponAltFireEvent extends CancellableEvent {
     player: Player;
     weaponEnt: number;
     weaponId: number;
@@ -409,6 +417,7 @@ declare module "reze" {
     player_jump_post: (ev: PlayerJumpPostEvent) => void;
     weapon_deploy: (ev: WeaponDeployEvent) => void;
     weapon_reload: (ev: WeaponReloadEvent) => void;
+    weapon_alt_fire: (ev: WeaponAltFireEvent) => void;
     grenade_throw: (ev: GrenadeThrowEvent) => void;
     grenade_explode: (ev: GrenadeExplodeEvent) => void;
     client_command: (ev: ClientCommandEvent) => void;
@@ -498,6 +507,7 @@ declare module "reze" {
     resetModel(updateIndex?: boolean): boolean;
     setViewModel(vmodel: string): void;
     setWeaponModel(pmodel: string): void;
+    sendWeaponAnim(anim: number, body?: number): void;
     setRendering(fx: number, color: ColorRgb, mode: number, amount: number): void;
     setNightVision(hasNvg: boolean, enabled: boolean): void;
 
@@ -564,6 +574,8 @@ declare module "reze" {
     setRendering(fx: number, color: ColorRgb, mode: number, amount: number): void;
     setAnim(sequence: number, framerate?: number, forceRestart?: boolean): void;
     dmgtime: number;
+    body: number;
+    skin: number;
     remove(): void;
   }
 
@@ -717,6 +729,17 @@ declare module "reze" {
     maxSounds: number;
     maxGeneric: number;
     lateBlocked: number;
+    engineModels: number;
+    engineSounds: number;
+    engineGeneric: number;
+    unprecacherEnabled: boolean;
+    unprecacherRules: number;
+    blockedModels: number;
+    blockedSounds: number;
+    blockedGeneric: number;
+    replacedModels: number;
+    replacedSounds: number;
+    replacedGeneric: number;
   }
 
   export const server: {
@@ -752,6 +775,7 @@ declare module "reze" {
     precacheGeneric(path: string): number;
     isPrecacheOpen(): boolean;
     precacheStats(): PrecacheStats;
+    reloadPrecacheRules(): boolean;
     radiusDamage(origin: Vec3, inflictor: number, attacker: number, damage: number, radius: number, damageBits: number): void;
     readFile(relPath: string): string | null;
     /**

@@ -38,8 +38,8 @@ reze.on("player_take_damage", (event) => {
 - Runtime exports: 34
 - Namespaces: 22
 - Enumerations: 5
-- Events: 41 (41 typed, 0 source-only)
-- Interfaces and records: 74
+- Events: 42 (42 typed, 0 source-only)
+- Interfaces and records: 75
 
 ## Top-level functions
 
@@ -310,6 +310,7 @@ CS 1.6 radar protocol bindings. All messages are sent unreliable (MSG_BROADCAST 
 | method | `precacheGeneric(path: string): number` |  |
 | method | `isPrecacheOpen(): boolean` |  |
 | method | `precacheStats(): PrecacheStats` |  |
+| method | `reloadPrecacheRules(): boolean` |  |
 | method | `radiusDamage(origin: Vec3, inflictor: number, attacker: number, damage: number, radius: number, damageBits: number): void` |  |
 | method | `readFile(relPath: string): string | null` |  |
 | method | `writeFile(relPath: string, content: string): boolean` | Writes are restricted to `addons/reze/data/` under the cstrike dir; paths escaping it are rejected, and symlinked targets are refused. The content is written to a `<file>.tmp` sibling (mode 0600, `O_NOFOLLOW`) and atomically renamed over the target; no `fsync` is performed (non-durable fast path). |
@@ -444,6 +445,7 @@ These are native opaque handles, not serializable records. Identity and engine-o
 | method | `resetModel(updateIndex?: boolean): boolean` |  |
 | method | `setViewModel(vmodel: string): void` |  |
 | method | `setWeaponModel(pmodel: string): void` |  |
+| method | `sendWeaponAnim(anim: number, body?: number): void` |  |
 | method | `setRendering(fx: number, color: ColorRgb, mode: number, amount: number): void` |  |
 | method | `setNightVision(hasNvg: boolean, enabled: boolean): void` |  |
 | method | `giveItem(classname: string, type?: GiveType): number` |  |
@@ -502,6 +504,8 @@ These are native opaque handles, not serializable records. Identity and engine-o
 | method | `setRendering(fx: number, color: ColorRgb, mode: number, amount: number): void` |
 | method | `setAnim(sequence: number, framerate?: number, forceRestart?: boolean): void` |
 | property | `dmgtime: number` |
+| property | `body: number` |
+| property | `skin: number` |
 | method | `remove(): void` |
 
 ## Events
@@ -547,7 +551,8 @@ These are native opaque handles, not serializable records. Identity and engine-o
 | `show_vgui_menu` | yes | — | `(ev: ShowVguiMenuEvent) => void` |
 | `tick_10hz` | no | — | `(gameTime: number) => void` |
 | `tick_1hz` | no | — | `(gameTime: number) => void` |
-| `weapon_deploy` | yes | `viewModel`, `weaponModel` | `(ev: WeaponDeployEvent) => void` |
+| `weapon_alt_fire` | yes | — | `(ev: WeaponAltFireEvent) => void` |
+| `weapon_deploy` | yes | `skin`, `viewBody`, `viewModel`, `weaponModel` | `(ev: WeaponDeployEvent) => void` |
 | `weapon_reload` | no | — | `(ev: WeaponReloadEvent) => void` |
 
 ### Event payload definitions
@@ -867,9 +872,19 @@ Cancellable: **yes**. Native mutable fields: none.
 | property | `player: Player` |
 | property | `menuId: number` |
 
+#### `weapon_alt_fire` → `WeaponAltFireEvent`
+
+Cancellable: **yes**. Native mutable fields: none.
+
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `weaponEnt: number` |
+| property | `weaponId: number` |
+
 #### `weapon_deploy` → `WeaponDeployEvent`
 
-Cancellable: **yes**. Native mutable fields: `viewModel`, `weaponModel`.
+Cancellable: **yes**. Native mutable fields: `skin`, `viewBody`, `viewModel`, `weaponModel`.
 
 | Kind | Member |
 |---|---|
@@ -878,6 +893,8 @@ Cancellable: **yes**. Native mutable fields: `viewModel`, `weaponModel`.
 | property | `weaponId: number` |
 | property | `viewModel: string` |
 | property | `weaponModel: string` |
+| property | `viewBody: number` |
+| property | `skin: number` |
 
 #### `weapon_reload` → `WeaponReloadEvent`
 
@@ -1390,6 +1407,17 @@ Cancellable: **no**. Native mutable fields: none.
 | property | `maxSounds: number` |
 | property | `maxGeneric: number` |
 | property | `lateBlocked: number` |
+| property | `engineModels: number` |
+| property | `engineSounds: number` |
+| property | `engineGeneric: number` |
+| property | `unprecacherEnabled: boolean` |
+| property | `unprecacherRules: number` |
+| property | `blockedModels: number` |
+| property | `blockedSounds: number` |
+| property | `blockedGeneric: number` |
+| property | `replacedModels: number` |
+| property | `replacedSounds: number` |
+| property | `replacedGeneric: number` |
 
 ### `ScreenFadeOptions`
 
@@ -1465,6 +1493,7 @@ Gameplay facades loaded by `main.js` (relative ES modules, distinct from built-i
 
 - `native/scripts/addons/bosses.js` — `import * as bosses from "./addons/bosses.js";` (exports: `PRESETS`, `PRESET_KEYS`, `TRIGGER_MODES`, `checkProximityBoxTriggers`, `createBossZoneFromTwoPoints`, `damageBoss`, `despawnAllBosses`, `exportBossZonesJson`, `getAbilityKeys`, `getActiveBossLockCount`, `getActiveBossStructureCount`, `getActiveBosses`, `getBoss`, `getBossAbilityState`, `getBossAiState`, `getBossZones`, `getFineTuneItems`, `getHeldTriggerCount`, `getSettingsItems`, `getZoneById`, `initBosses`, `isAnyBossActive`, `isEnabled`, `isEscapeLockedByBoss`, `killBoss`, `normalizeBossZone`, `nudgeBossZone`, `onTestZone`, `registerBossAbility`, `registerBossPreset`, `reloadBossZones`, `renderBossZoneWireframe`, `spawnBoss`, `spawnBossAtPlayer`, `triggerBossAbility`)
 - `native/scripts/addons/bots.js` — `import * as bots from "./addons/bots.js";` (exports: `getStatus`, `initBots`)
+- `native/scripts/addons/custom_weapons.js` — `import * as customWeapons from "./addons/custom_weapons.js";` (exports: `canUseSkin`, `cleanupCustomWeapons`, `clearPlayerWeapons`, `equipSkin`, `findCustomWeapon`, `findSkin`, `getAltFireCooldownLeft`, `getAltFireKeys`, `getCustomWeapons`, `getEquippedSkin`, `getPlayerCustomWeapon`, `getPlayerCustomWeapons`, `getSkins`, `giveCustomWeapon`, `initCustomWeapons`, `openSkinsMenu`, `registerAltFire`, `registerSkin`, `registerWeapon`, `restoreCustomWeaponsLifecycle`, `snapshotCustomWeaponsLifecycle`, `syncCustomWeaponsShop`, `unequipSkin`)
 - `native/scripts/addons/escalation.js` — `import * as escalation from "./addons/escalation.js";` (exports: `Stage`, `advanceStage`, `applyStageLighting`, `getEscalationState`, `getStageMeta`, `initEscalation`, `isEnabled`, `isFinalHoldDefend`, `recordRoundResult`, `setEscalationStage`)
 - `native/scripts/addons/ez_compat.js` — `import * as ezCompat from "./addons/ez_compat.js";` (exports: `initEzCompat`, `isActive`, `syncAllFromHost`)
 - `native/scripts/addons/grenades.js` — `import * as grenades from "./addons/grenades.js";` (exports: `burnPlayer`, `extinguishPlayer`, `freezePlayer`, `initGrenades`, `isBurning`, `isFrozen`, `unfreezePlayer`)

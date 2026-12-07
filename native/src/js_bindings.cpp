@@ -51,6 +51,7 @@ void InstallPlayerPrototype(JSContext* ctx) {
     SetMethod(ctx, proto, "resetModel", Player_resetModel, 1);
     SetMethod(ctx, proto, "setViewModel", Player_setViewModel, 1);
     SetMethod(ctx, proto, "setWeaponModel", Player_setWeaponModel, 1);
+    SetMethod(ctx, proto, "sendWeaponAnim", Player_sendWeaponAnim, 2);
     SetMethod(ctx, proto, "setRendering", Player_setRendering, 4);
     SetMethod(ctx, proto, "setNightVision", Player_setNightVision, 2);
     SetMethod(ctx, proto, "giveItem", Player_giveItem, 2);
@@ -112,6 +113,8 @@ void InstallEntityPrototype(JSContext* ctx) {
     SetMethod(ctx, proto, "setRendering", Entity_setRendering, 4);
     SetMethod(ctx, proto, "setAnim", Entity_setAnim, 3);
     SetGetterSetter(ctx, proto, "dmgtime", Entity_getDmgtime, Entity_setDmgtime);
+    SetGetterSetter(ctx, proto, "body", Entity_getBody, Entity_setBody);
+    SetGetterSetter(ctx, proto, "skin", Entity_getSkin, Entity_setSkin);
     SetMethod(ctx, proto, "remove", Entity_remove, 0);
 
     JS_SetClassProto(ctx, EntityClassId(), proto);
@@ -230,6 +233,7 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, server, "precacheGeneric", Server_precacheGeneric, 1);
     SetMethod(ctx, server, "isPrecacheOpen", Server_isPrecacheOpen, 0);
     SetMethod(ctx, server, "precacheStats", Server_precacheStats, 0);
+    SetMethod(ctx, server, "reloadPrecacheRules", Server_reloadPrecacheRules, 0);
     SetMethod(ctx, server, "radiusDamage", Server_radiusDamage, 6);
     SetMethod(ctx, server, "readFile", Server_readFile, 1);
     SetMethod(ctx, server, "writeFile", Server_writeFile, 2);

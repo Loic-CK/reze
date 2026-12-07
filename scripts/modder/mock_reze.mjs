@@ -35,6 +35,7 @@ export function createMockPlayer(opts = {}) {
     model: String(opts.model ?? ""),
     viewModel: "",
     weaponModel: "",
+    weaponAnims: [],
     chatLog: [],
     consoleLog: [],
     hudLog: [],
@@ -120,6 +121,9 @@ export function createMockPlayer(opts = {}) {
     },
     setWeaponModel(mdl) {
       this.weaponModel = String(mdl || "");
+    },
+    sendWeaponAnim(anim, body = 0) {
+      this.weaponAnims.push({ anim: Number(anim) || 0, body: Number(body) || 0 });
     },
     playSound(path) {
       this.sounds.push(String(path));
@@ -308,9 +312,24 @@ export function createRezeMock(options = {}) {
           models: modelMap.size,
           sounds: soundMap.size,
           generic: genericMap.size,
+          maxModels: 512,
+          maxSounds: 512,
+          maxGeneric: 512,
           lateBlocked: lateBlocked.length,
+          engineModels: modelMap.size,
+          engineSounds: soundMap.size,
+          engineGeneric: genericMap.size,
+          unprecacherEnabled: true,
+          unprecacherRules: 0,
+          blockedModels: 0,
+          blockedSounds: 0,
+          blockedGeneric: 0,
+          replacedModels: 0,
+          replacedSounds: 0,
+          replacedGeneric: 0,
         };
       },
+      reloadPrecacheRules() { return true; },
       getCvarString(name) { return String(cvars.get(name) ?? ""); },
       getCvarFloat(name) { return Number(cvars.get(name) ?? 0) || 0; },
       getCvarInt(name) { return Math.trunc(Number(cvars.get(name) ?? 0) || 0); },
@@ -359,6 +378,8 @@ export function createRezeMock(options = {}) {
           targetname: "",
           model: "",
           origin: [0, 0, 0],
+          body: 0,
+          skin: 0,
           valid: true,
         };
         entitiesList.push(ent);

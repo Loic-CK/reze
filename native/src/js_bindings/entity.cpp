@@ -137,4 +137,18 @@ JSValue Entity_setDmgtime(JSContext* ctx, JSValueConst tv, JSValueConst val) {
     return JS_UNDEFINED;
 }
 
+JSValue Entity_getBody(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetEntityBody(GetEntityId(tv))); }
+JSValue Entity_setBody(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidateForeignEntity(ctx, GetEntityId(tv))) return RejectReloadCandidateMutation(ctx, "entity mutation");
+    engine::SetEntityBody(GetEntityId(tv), ToInt32(ctx, val, 0));
+    return JS_UNDEFINED;
+}
+
+JSValue Entity_getSkin(JSContext* ctx, JSValueConst tv) { return JS_NewInt32(ctx, engine::GetEntitySkin(GetEntityId(tv))); }
+JSValue Entity_setSkin(JSContext* ctx, JSValueConst tv, JSValueConst val) {
+    if (IsReloadCandidateForeignEntity(ctx, GetEntityId(tv))) return RejectReloadCandidateMutation(ctx, "entity mutation");
+    engine::SetEntitySkin(GetEntityId(tv), ToInt32(ctx, val, 0));
+    return JS_UNDEFINED;
+}
+
 } // namespace reze::vm_internal

@@ -1,6 +1,9 @@
 #include "bridge/plugin_internal.h"
 #include "bridge/ez_compat_host.h"
 #include "bots/yapb_backend.h"
+#include "world/unprecacher.h"
+
+#include <utility>
 
 using reze::util::PlayerBit;
 
@@ -18,6 +21,7 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
     ResolveDirectories();
 
     const std::string mapName = reze::engine::GetMapName();
+    reze::unprecacher::EnsureLoaded(g_CstrikeDir, mapName);
     reze::bsp::LoadForCurrentMap(g_CstrikeDir, mapName);
     reze::internal::OnBridgeMapStart();
     reze::yapb::Load(g_CstrikeDir);
@@ -42,6 +46,7 @@ void MM_ServerDeactivate() {
     reze::lasers::ClearAll();
     reze::world_ui::ClearAll();
     reze::bsp::Clear();
+    reze::unprecacher::ResetMapTracking();
 
     g_SemiclipTeam.fill(0);
     g_HideMode.fill(reze::HideMode::Off);
@@ -417,6 +422,64 @@ DLL_FUNCTIONS g_DllFuncTablePost = {
     nullptr                 // pfnAllowLagCompensation
 };
 
+static std::pair<META_RES, int> HandlePrecacheHook(
+    reze::unprecacher::AssetKind kind,
+    const char* s,
+    int (*engineFn)(const char*)) {
+    if (!s || !s[0]) {
+        return {MRES_IGNORED, 0};
+    }
+    if (g_CstrikeDir.empty()) {
+        ResolveDirectories();
+    }
+    const char* mapName = (gpGlobals && gpGlobals->mapname != 0 && gpGlobals->pStringBase)
+        ? STRING(gpGlobals->mapname)
+        : "";
+    const char* replacement = nullptr;
+    const auto action = reze::unprecacher::Evaluate(kind, g_CstrikeDir, mapName, s, replacement);
+    if (action == reze::unprecacher::Action::Block) {
+        return {MRES_SUPERCEDE, 0};
+    }
+    if (action == reze::unprecacher::Action::Replace && replacement && replacement[0]) {
+        const char* engineStr = replacement;
+        if (gpGlobals && gpGlobals->pStringBase && g_engfuncs.pfnAllocString && g_engfuncs.pfnSzFromIndex) {
+            const int strIdx = g_engfuncs.pfnAllocString(replacement);
+            if (strIdx != 0) {
+                const char* pooled = g_engfuncs.pfnSzFromIndex(strIdx);
+                if (pooled && pooled[0]) engineStr = pooled;
+            }
+        }
+        const int idx = engineFn ? engineFn(engineStr) : 0;
+        return {MRES_SUPERCEDE, idx};
+    }
+    return {MRES_IGNORED, 0};
+}
+
+int MM_PrecacheModel(const char* s) {
+    const auto [mres, ret] = HandlePrecacheHook(reze::unprecacher::AssetKind::Model, s, g_engfuncs.pfnPrecacheModel);
+    RETURN_META_VALUE(mres, ret);
+}
+
+int MM_PrecacheSound(const char* s) {
+    const auto [mres, ret] = HandlePrecacheHook(reze::unprecacher::AssetKind::Sound, s, g_engfuncs.pfnPrecacheSound);
+    RETURN_META_VALUE(mres, ret);
+}
+
+int MM_PrecacheGeneric(const char* s) {
+    const auto [mres, ret] = HandlePrecacheHook(reze::unprecacher::AssetKind::Generic, s, g_engfuncs.pfnPrecacheGeneric);
+    RETURN_META_VALUE(mres, ret);
+}
+
+static enginefuncs_t MakeEngFuncTable() {
+    enginefuncs_t t{};
+    t.pfnPrecacheModel = MM_PrecacheModel;
+    t.pfnPrecacheSound = MM_PrecacheSound;
+    t.pfnPrecacheGeneric = MM_PrecacheGeneric;
+    return t;
+}
+
+enginefuncs_t g_EngFuncTable = MakeEngFuncTable();
+
 META_FUNCTIONS g_MetaFunctionTable = {
     nullptr,                 // pfnGetEntityAPI
     nullptr,                 // pfnGetEntityAPI_Post
@@ -424,7 +487,7 @@ META_FUNCTIONS g_MetaFunctionTable = {
     GetEntityAPI2_Post,      // pfnGetEntityAPI2_Post
     nullptr,                 // pfnGetNewDLLFunctions
     nullptr,                 // pfnGetNewDLLFunctions_Post
-    nullptr,                 // pfnGetEngineFunctions
+    GetEngineFunctions,      // pfnGetEngineFunctions
     nullptr                  // pfnGetEngineFunctions_Post
 };
 

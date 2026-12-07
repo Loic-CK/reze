@@ -241,7 +241,9 @@ void OnPlayerJumpPost(int playerId, const Vec3& velocity, int flags) {
     JS_FreeValue(ctx, ev);
 }
 
-HookResult OnWeaponDeploy(int playerId, int weaponEnt, int weaponId, std::string& ioViewModel, std::string& ioWeaponModel) {
+HookResult OnWeaponDeploy(int playerId, int weaponEnt, int weaponId,
+                          std::string& ioViewModel, std::string& ioWeaponModel,
+                          int& ioViewBody, int& ioSkin) {
     if (!HasListeners(ActiveContextState(), "weapon_deploy")) return HookResult::Continue;
     JSContext* ctx = ActiveContextState()->ctx;
     JSValue ev = MakeCancellableObject(ctx);
@@ -250,9 +252,13 @@ HookResult OnWeaponDeploy(int playerId, int weaponEnt, int weaponId, std::string
     JS_SetPropertyStr(ctx, ev, "weaponId", JS_NewInt32(ctx, weaponId));
     JS_SetPropertyStr(ctx, ev, "viewModel", JS_NewString(ctx, ioViewModel.c_str()));
     JS_SetPropertyStr(ctx, ev, "weaponModel", JS_NewString(ctx, ioWeaponModel.c_str()));
+    JS_SetPropertyStr(ctx, ev, "viewBody", JS_NewInt32(ctx, ioViewBody));
+    JS_SetPropertyStr(ctx, ev, "skin", JS_NewInt32(ctx, ioSkin));
     DispatchRaw(ActiveContextState(), "weapon_deploy", 1, &ev);
     ReadStringProp(ctx, ev, "viewModel", ioViewModel);
     ReadStringProp(ctx, ev, "weaponModel", ioWeaponModel);
+    ReadIntProp(ctx, ev, "viewBody", ioViewBody);
+    ReadIntProp(ctx, ev, "skin", ioSkin);
     const HookResult res = ReadCancelledResult(ctx, ev);
     JS_FreeValue(ctx, ev);
     return res;
@@ -267,6 +273,23 @@ void OnWeaponReload(int playerId, int weaponEnt, int weaponId) {
     JS_SetPropertyStr(ctx, ev, "weaponId", JS_NewInt32(ctx, weaponId));
     DispatchRaw(ActiveContextState(), "weapon_reload", 1, &ev);
     JS_FreeValue(ctx, ev);
+}
+
+bool HasWeaponAltFireListeners() {
+    return HasListeners(ActiveContextState(), "weapon_alt_fire");
+}
+
+HookResult OnWeaponAltFire(int playerId, int weaponEnt, int weaponId) {
+    if (!HasListeners(ActiveContextState(), "weapon_alt_fire")) return HookResult::Continue;
+    JSContext* ctx = ActiveContextState()->ctx;
+    JSValue ev = MakeCancellableObject(ctx);
+    JS_SetPropertyStr(ctx, ev, "player", vm_internal::WrapPlayer(ctx, playerId));
+    JS_SetPropertyStr(ctx, ev, "weaponEnt", JS_NewInt32(ctx, weaponEnt));
+    JS_SetPropertyStr(ctx, ev, "weaponId", JS_NewInt32(ctx, weaponId));
+    DispatchRaw(ActiveContextState(), "weapon_alt_fire", 1, &ev);
+    const HookResult res = ReadCancelledResult(ctx, ev);
+    JS_FreeValue(ctx, ev);
+    return res;
 }
 
 HookResult OnGrenadeThrow(int playerId, int grenadeEnt, GrenadeSlot slot, float& ioFuseTime) {

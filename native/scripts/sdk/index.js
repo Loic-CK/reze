@@ -35,6 +35,7 @@ import * as directorMod from "../modules/director.js";
 import * as adminMod from "../modules/admin.js";
 import * as bossesMod from "../addons/bosses.js";
 import * as materiaMod from "../addons/materia.js";
+import * as customWeaponsMod from "../addons/custom_weapons.js";
 
 export const SDK_VERSION = "1.0.0";
 
@@ -290,6 +291,27 @@ export const materia = Object.freeze({
   dropPlayerMateria: materiaMod.dropPlayerMateria,
   spawnMateriaAt: materiaMod.spawnMateriaAt,
   getActiveMateriaInstances: materiaMod.getActiveMateriaInstances,
+});
+
+export const customWeapons = Object.freeze({
+  registerWeapon: customWeaponsMod.registerWeapon,
+  getWeapons: customWeaponsMod.getCustomWeapons,
+  findWeapon: customWeaponsMod.findCustomWeapon,
+  giveWeapon: customWeaponsMod.giveCustomWeapon,
+  getPlayerWeapon: customWeaponsMod.getPlayerCustomWeapon,
+  getPlayerWeapons: customWeaponsMod.getPlayerCustomWeapons,
+  clearPlayerWeapons: customWeaponsMod.clearPlayerWeapons,
+  registerAltFire: customWeaponsMod.registerAltFire,
+  getAltFireKeys: customWeaponsMod.getAltFireKeys,
+  getAltFireCooldownLeft: customWeaponsMod.getAltFireCooldownLeft,
+  registerSkin: customWeaponsMod.registerSkin,
+  getSkins: customWeaponsMod.getSkins,
+  findSkin: customWeaponsMod.findSkin,
+  canUseSkin: customWeaponsMod.canUseSkin,
+  equipSkin: customWeaponsMod.equipSkin,
+  unequipSkin: customWeaponsMod.unequipSkin,
+  getEquippedSkin: customWeaponsMod.getEquippedSkin,
+  openSkinsMenu: customWeaponsMod.openSkinsMenu,
 });
 
 export const utils = Object.freeze({

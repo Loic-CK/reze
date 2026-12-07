@@ -1,0 +1,10 @@
+{
+  "enabled": true,
+  "log_actions": false,
+  "block_models": [],
+  "block_sounds": [],
+  "block_generic": [],
+  "replace_models": {},
+  "replace_sounds": {},
+  "replace_generic": {}
+}

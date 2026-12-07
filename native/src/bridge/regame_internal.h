@@ -75,6 +75,7 @@ extern float g_DoubleJumpBoostZ;
 extern uint32_t g_DoubleJumpAllowedMask;
 extern int g_DoubleJumpMaxAir;
 extern std::array<int, reze::kMaxPlayers + 1> g_AirJumpsUsed;
+extern std::array<bool, reze::kMaxPlayers + 1> g_PrevAttack2Pressed;
 extern std::array<bool, reze::kMaxPlayers + 1> g_PlayerIsBot;
 extern std::array<reze::engine::BotCombatOverride, reze::kMaxPlayers + 1> g_BotCombatOverrides;
 
@@ -327,6 +328,8 @@ int Hook_CBasePlayerWeapon_DefaultReload(IReGameHook_CBasePlayerWeapon_DefaultRe
 bool Hook_CBasePlayerWeapon_DefaultShotgunReload(IReGameHook_CBasePlayerWeapon_DefaultShotgunReload* chain,
                                                  CBasePlayerWeapon* pWeapon, int iAnim, int iStartAnim,
                                                  float fDelay, float fStartDelay, const char* pszReloadSound1, const char* pszReloadSound2);
+void Hook_CBasePlayerWeapon_SendWeaponAnim(IReGameHook_CBasePlayerWeapon_SendWeaponAnim* chain,
+                                           CBasePlayerWeapon* pWeapon, int iAnim, int skiplocal);
 void Hook_ClearMultiDamage(IReGameHook_ClearMultiDamage* chain);
 void Hook_AddMultiDamage(IReGameHook_AddMultiDamage* chain, entvars_t* pevInflictor, CBaseEntity* pEntity, float flDamage, int bitsDamageType);
 void Hook_ApplyMultiDamage(IReGameHook_ApplyMultiDamage* chain, entvars_t* pevInflictor, entvars_t* pevAttacker);

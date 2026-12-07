@@ -60,6 +60,7 @@ add_library(reze_mm_i386 SHARED
     src/reapi_bridge.cpp
     src/bridge/regame_support.cpp
     src/bridge/regame_hooks.cpp
+    src/bridge/regame_weapons.cpp
     src/bridge/regame_lifecycle.cpp
     src/bridge/engine_server_player.cpp
     src/bridge/engine_items.cpp
@@ -70,6 +71,7 @@ add_library(reze_mm_i386 SHARED
     src/bsp_parser.cpp
     src/world/bsp_entity_parser.cpp
     src/world/bsp_causal.cpp
+    src/world/unprecacher.cpp
     src/laser_engine.cpp
     src/world_ui.cpp
     src/boss_motor.cpp
@@ -129,6 +131,7 @@ set_source_files_properties(
     src/reapi_bridge.cpp
     src/bridge/regame_support.cpp
     src/bridge/regame_hooks.cpp
+    src/bridge/regame_weapons.cpp
     src/bridge/regame_lifecycle.cpp
     src/bridge/engine_server_player.cpp
     src/bridge/engine_items.cpp

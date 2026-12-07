@@ -110,6 +110,7 @@ JSValue Player_setModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst*
 JSValue Player_resetModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Player_setViewModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Player_setWeaponModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
+JSValue Player_sendWeaponAnim(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Player_setRendering(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Player_setNightVision(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Player_giveItem(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
@@ -172,6 +173,10 @@ JSValue Entity_setRendering(JSContext* ctx, JSValueConst tv, int argc, JSValueCo
 JSValue Entity_setAnim(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Entity_getDmgtime(JSContext* ctx, JSValueConst tv);
 JSValue Entity_setDmgtime(JSContext* ctx, JSValueConst tv, JSValueConst val);
+JSValue Entity_getBody(JSContext* ctx, JSValueConst tv);
+JSValue Entity_setBody(JSContext* ctx, JSValueConst tv, JSValueConst val);
+JSValue Entity_getSkin(JSContext* ctx, JSValueConst tv);
+JSValue Entity_setSkin(JSContext* ctx, JSValueConst tv, JSValueConst val);
 JSValue JsUnsubscribe(JSContext* ctx, JSValueConst /*thisVal*/, int /*argc*/, JSValueConst* /*argv*/,
                       int /*magic*/, JSValue* funcData);
 JSValue JsOn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv);
@@ -230,6 +235,7 @@ JSValue Server_precacheSound(JSContext* ctx, JSValueConst /*tv*/, int argc, JSVa
 JSValue Server_precacheGeneric(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_isPrecacheOpen(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
 JSValue Server_precacheStats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
+JSValue Server_reloadPrecacheRules(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
 JSValue Server_radiusDamage(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_readFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_writeFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);

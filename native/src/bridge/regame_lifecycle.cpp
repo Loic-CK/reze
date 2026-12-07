@@ -70,6 +70,7 @@ bool InitReGameHooks(void* gameDllSymbol) {
         g_ReGameHookchains->CBasePlayerWeapon_DefaultDeploy()->registerHook(&Hook_CBasePlayerWeapon_DefaultDeploy);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultReload()->registerHook(&Hook_CBasePlayerWeapon_DefaultReload);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultShotgunReload()->registerHook(&Hook_CBasePlayerWeapon_DefaultShotgunReload);
+        g_ReGameHookchains->CBasePlayerWeapon_SendWeaponAnim()->registerHook(&Hook_CBasePlayerWeapon_SendWeaponAnim);
         g_ReGameHookchains->ClearMultiDamage()->registerHook(&Hook_ClearMultiDamage);
         g_ReGameHookchains->AddMultiDamage()->registerHook(&Hook_AddMultiDamage);
         g_ReGameHookchains->ApplyMultiDamage()->registerHook(&Hook_ApplyMultiDamage);
@@ -83,7 +84,7 @@ bool InitReGameHooks(void* gameDllSymbol) {
     }
 
     char buf[160];
-    std::snprintf(buf, sizeof(buf), "[ReZE Native] Acquired ReGameDLL API v%d.%d (29 hookchains active).", major, minor);
+    std::snprintf(buf, sizeof(buf), "[ReZE Native] Acquired ReGameDLL API v%d.%d (30 hookchains active).", major, minor);
     reze::engine::LogInfo(buf);
     return true;
 }
@@ -216,6 +217,7 @@ void ShutdownReGameHooks() {
         g_ReGameHookchains->CBasePlayerWeapon_DefaultDeploy()->unregisterHook(&Hook_CBasePlayerWeapon_DefaultDeploy);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultReload()->unregisterHook(&Hook_CBasePlayerWeapon_DefaultReload);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultShotgunReload()->unregisterHook(&Hook_CBasePlayerWeapon_DefaultShotgunReload);
+        g_ReGameHookchains->CBasePlayerWeapon_SendWeaponAnim()->unregisterHook(&Hook_CBasePlayerWeapon_SendWeaponAnim);
         g_ReGameHookchains->ClearMultiDamage()->unregisterHook(&Hook_ClearMultiDamage);
         g_ReGameHookchains->AddMultiDamage()->unregisterHook(&Hook_AddMultiDamage);
         g_ReGameHookchains->ApplyMultiDamage()->unregisterHook(&Hook_ApplyMultiDamage);
@@ -250,6 +252,7 @@ void OnBridgeMapStart() {
     g_PendingBreakables.clear();
     g_NativeBossEnts.clear();
     g_AirJumpsUsed.fill(0);
+    g_PrevAttack2Pressed.fill(false);
     g_PlayerIsBot.fill(false);
     reze::engine::ClearAllBotCombatOverrides();
     g_BridgeServerActive = true;
@@ -277,6 +280,7 @@ void OnBridgeMapEnd() {
     g_PendingBreakables.clear();
     g_NativeBossEnts.clear();
     g_AirJumpsUsed.fill(0);
+    g_PrevAttack2Pressed.fill(false);
     g_PlayerIsBot.fill(false);
     reze::engine::ClearAllBotCombatOverrides();
     g_BridgeServerActive = false;
@@ -295,6 +299,7 @@ void OnBridgeMapEnd() {
 void OnBridgePlayerPutInServer(int id) {
     if (id >= 1 && id <= reze::kMaxPlayers) {
         g_AirJumpsUsed[id] = 0;
+        g_PrevAttack2Pressed[id] = false;
         g_PlayerIsBot[id] = false;
         g_BotCombatOverrides[id] = {};
         (void)reze::engine::IsPlayerBot(id);
@@ -304,6 +309,7 @@ void OnBridgePlayerPutInServer(int id) {
 void OnBridgePlayerDisconnect(int id) {
     if (id >= 1 && id <= reze::kMaxPlayers) {
         g_AirJumpsUsed[id] = 0;
+        g_PrevAttack2Pressed[id] = false;
         g_PlayerIsBot[id] = false;
         g_BotCombatOverrides[id] = {};
         CloseMenuSlotSilent(id);

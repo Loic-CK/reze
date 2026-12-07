@@ -90,6 +90,36 @@ function scaleCombatDamage(attackerId, victimId, damage) {
   return Math.max(0.0, damage * dealt * taken);
 }
 
+function resolveScaledDamagePre(
+  victim,
+  attacker,
+  rawDamage,
+  hitgroup,
+  damageBits,
+  weaponId = undefined
+) {
+  const payload = {
+    victimId: victim.id,
+    attackerId: attacker.id,
+    victim,
+    attacker,
+    damage: rawDamage,
+    rawOverride: false,
+    hitgroup,
+    damageBits,
+  };
+  if (weaponId !== undefined) payload.weaponId = weaponId;
+  const dmgPre = core.emit("damage_pre", payload);
+  const baseDmg = dmgPre ? Number(dmgPre.damage) : Number(rawDamage);
+  return dmgPre && dmgPre.rawOverride
+    ? Math.max(0.0, Number.isFinite(baseDmg) ? baseDmg : 0.0)
+    : scaleCombatDamage(
+        attacker.id,
+        victim.id,
+        Number.isFinite(baseDmg) ? baseDmg : rawDamage
+      );
+}
+
 export function handlePlayerTraceAttack(ev) {
   if (!ev.victim || !ev.attacker) return;
   const vid = ev.victim.id;
@@ -144,25 +174,13 @@ export function handlePlayerTakeDamage(ev) {
       return;
     }
 
-    const dmgPre = core.emit("damage_pre", {
-      victimId: victim.id,
-      attackerId: attacker.id,
+    const scaledDmg = resolveScaledDamagePre(
       victim,
       attacker,
-      damage: ev.damage,
-      rawOverride: false,
-      hitgroup: ev.hitgroup,
-      damageBits: ev.damageBits,
-    });
-    const baseDmg = dmgPre ? Number(dmgPre.damage) : Number(ev.damage);
-    const scaledDmg =
-      dmgPre && dmgPre.rawOverride
-        ? Math.max(0.0, Number.isFinite(baseDmg) ? baseDmg : 0.0)
-        : scaleCombatDamage(
-            attacker.id,
-            victim.id,
-            Number.isFinite(baseDmg) ? baseDmg : ev.damage
-          );
+      ev.damage,
+      ev.hitgroup,
+      ev.damageBits
+    );
 
     if (
       (state.bossKillsHuman && core.isBoss(attacker.id)) ||
@@ -247,11 +265,18 @@ export function handlePlayerTakeDamage(ev) {
   }
 
   if (attackerTeam === core.Team.HUMAN && victimTeam === core.Team.ZOMBIE) {
-    const scaledDmg = scaleCombatDamage(attacker.id, victim.id, ev.damage);
+    const weaponId = resolveAttackWeapon(attacker, ev.inflictor, ev.damageBits);
+    const scaledDmg = resolveScaledDamagePre(
+      victim,
+      attacker,
+      ev.damage,
+      ev.hitgroup,
+      ev.damageBits,
+      weaponId
+    );
     ev.damage = scaledDmg;
 
     if (scaledDmg > 0.0) {
-      const weaponId = resolveAttackWeapon(attacker, ev.inflictor, ev.damageBits);
       state.roundDamage[attacker.id] += scaledDmg;
       state.damageTo[attacker.id][victim.id] += scaledDmg;
 

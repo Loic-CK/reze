@@ -34,6 +34,7 @@ import * as zoneEditor from "./modules/zone_editor.js";
 import * as rounds from "./addons/rounds.js";
 import * as grenades from "./addons/grenades.js";
 import * as weapons from "./addons/weapons.js";
+import * as customWeapons from "./addons/custom_weapons.js";
 import * as items from "./addons/items.js";
 import * as leader from "./addons/leader.js";
 import * as lasers from "./addons/lasers.js";
@@ -691,6 +692,27 @@ if (runtimeMode.standalone) {
       id: "weapons",
       dependencies: ["classes", "combat", "shop"],
       initialize: weapons.initWeapons,
+    },
+    {
+      id: "customWeapons",
+      dependencies: [
+        "core",
+        "commands",
+        "assets",
+        "classes",
+        "combat",
+        "shop",
+        "profiles",
+        "economy",
+        "weapons",
+        "admin",
+        "grenades",
+        "materia",
+      ],
+      initialize: customWeapons.initCustomWeapons,
+      snapshot: customWeapons.snapshotCustomWeaponsLifecycle,
+      restore: customWeapons.restoreCustomWeaponsLifecycle,
+      cleanup: customWeapons.cleanupCustomWeapons,
     },
     { id: "items", dependencies: ["shop"], initialize: items.initItems },
     { id: "leader", dependencies: ["core", "shop"], initialize: leader.initLeader },

@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Built-in C++20 Unprecacher (`native/src/world/unprecacher.{h,cpp}`,
+  `configs/reze/precache.json`, Metamod `GetEngineFunctions` precache hooks):
+  - Supports cascading `block_models`/`block_sounds`/`block_generic` and
+    `replace_*` rules (including `*` globs, `sound/` prefix normalization, and
+    per-map `"precache"` overlays) with safety guards for BSP inline `*<N>`
+    models, map `.bsp`, and critical core assets.
+  - Extended `reze.server.precacheStats()` and `reze_precache_status` with
+    engine-wide `engineModels`/`engineSounds`/`engineGeneric` counts and
+    unprecacher blocked/replaced metrics, plus `reze.server.reloadPrecacheRules()`.
+- Data-driven Custom Weapons, Alt-Fire & Submodel Skin System
+  (`configs/reze/weapons.json`, `native/scripts/addons/custom_weapons.js`,
+  `native/scripts/addons/custom_weapons/{registry,altfire,skins,runtime}.js`,
+  `native/scripts/sdk/index.js`):
+  - Added native `Entity.body`/`Entity.skin` properties, `Player.sendWeaponAnim(anim, body)`
+    (`SVC_WEAPONANIM`), `Hook_CBasePlayerWeapon_SendWeaponAnim` submodel sync,
+    `viewBody`/`skin` overrides on `weapon_deploy`, and rising-edge `IN_ATTACK2`
+    `weapon_alt_fire` event, plus `damage_pre` emission for Human -> Zombie hits.
+  - Ships 3 starter custom weapons (`cryo_p90`, `vulcan_m249`, `thunder_deagle`)
+    with built-in `frost_burst`, `incendiary_burst`, and `shockwave_push`
+    alt-fire abilities, shop integration (`cw_<key>`), and `/skins` (`/skin`)
+    persistent submodel/model cosmetics (`weapon_skins` profile extension).
+
 ### Changed
 
 - Reframed ReZE positioning across `README.md`, `docs/assets/banner.svg`,
