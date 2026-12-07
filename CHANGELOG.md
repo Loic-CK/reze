@@ -13,6 +13,13 @@ conventional-commit prefix used in history (`feat` → Added, `fix` → Fixed,
 
 ## [Unreleased]
 
+### Changed
+
+- Updated `.githooks/pre-commit` to automatically regenerate and stage
+  `docs/reze-api.json` and `docs/REZE_API.md` via
+  `scripts/generate_reze_api.py` whenever ReZE QuickJS API inputs are staged
+  (blocking partial-staging mismatches).
+
 ## [3.0.0-beta.2] - 2026-12-07
 
 ### Added

@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 
@@ -136,6 +137,159 @@ class RezeApiGeneratorTest(unittest.TestCase):
             stderr=subprocess.PIPE,
             check=False,
         )
+
+
+class PreCommitRezeApiHookTest(unittest.TestCase):
+    _GIT_ENV_STRIP = (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+    )
+    _FIXTURE_FILES = (
+        ".githooks/pre-commit",
+        "VERSION",
+        "scripts/gitops-check.sh",
+        "scripts/check_js_modules.py",
+        "scripts/generate_reze_api.py",
+        "scripts/reze_api_manifest.py",
+        "scripts/reze_api_parser.py",
+        "native/src/js_bindings.cpp",
+        "native/src/js_host.cpp",
+        "native/src/js/events.cpp",
+        "docs/reze-api.json",
+        "docs/REZE_API.md",
+        "README.md",
+    )
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self._tmp.name)
+        for rel in self._FIXTURE_FILES:
+            src = REPO_ROOT / rel
+            dst = self.repo / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+        shutil.copytree(REPO_ROOT / "native/scripts", self.repo / "native/scripts")
+
+        self._git("init", check=True)
+        self._git("config", "user.name", "ReZE Dev", check=True)
+        self._git("config", "user.email", "reze-dev@localhost", check=True)
+        self._git("add", "-A", check=True)
+        self._git("commit", "-m", "chore: initial fixture", check=True)
+        self._git("config", "core.hooksPath", ".githooks", check=True)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _git(self, *args, check=False):
+        env = {k: v for k, v in os.environ.items() if k not in self._GIT_ENV_STRIP}
+        return subprocess.run(
+            ["git", *args],
+            cwd=self.repo,
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=check,
+        )
+
+    def test_regenerates_and_stages_api_docs_on_input_commit(self):
+        dts_path = self.repo / "native/scripts/types/reze.d.ts"
+        dts_text = dts_path.read_text(encoding="utf-8")
+        marker = "/** X coordinate for pre-commit test. */"
+        updated = dts_text.replace(
+            "  export interface Vec3 {\n    x: number;",
+            f"  export interface Vec3 {{\n    {marker}\n    x: number;",
+            1,
+        )
+        self.assertNotEqual(updated, dts_text)
+        dts_path.write_text(updated, encoding="utf-8")
+
+        self._git("add", "native/scripts/types/reze.d.ts", check=True)
+        commit = self._git("commit", "-m", "test: update dts doc")
+        self.assertEqual(commit.returncode, 0, commit.stdout + commit.stderr)
+
+        committed = self._git(
+            "show", "--name-only", "--format=", "HEAD", check=True
+        ).stdout.splitlines()
+        self.assertEqual(
+            set(committed),
+            {
+                "native/scripts/types/reze.d.ts",
+                "docs/reze-api.json",
+                "docs/REZE_API.md",
+            },
+        )
+        api_json = (self.repo / "docs/reze-api.json").read_text(encoding="utf-8")
+        self.assertIn("X coordinate for pre-commit test.", api_json)
+
+        check_res = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(self.repo / "scripts/generate_reze_api.py"),
+                "--root",
+                str(self.repo),
+                "--check",
+            ],
+            cwd=self.repo,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        self.assertEqual(check_res.returncode, 0, check_res.stdout + check_res.stderr)
+        status = self._git("status", "--porcelain", check=True).stdout.strip()
+        self.assertEqual(status, "")
+
+    def test_blocks_commit_when_unstaged_api_input_changes_exist(self):
+        dts_path = self.repo / "native/scripts/types/reze.d.ts"
+        dts_path.write_text(
+            dts_path.read_text(encoding="utf-8") + "\n// staged comment\n",
+            encoding="utf-8",
+        )
+        self._git("add", "native/scripts/types/reze.d.ts", check=True)
+
+        main_path = self.repo / "native/scripts/main.js"
+        main_path.write_text(
+            main_path.read_text(encoding="utf-8") + "\n// unstaged comment\n",
+            encoding="utf-8",
+        )
+
+        commit = self._git("commit", "-m", "test: partial staging")
+        self.assertNotEqual(commit.returncode, 0)
+        self.assertIn(
+            "Unstaged or untracked changes exist in ReZE API inputs",
+            commit.stderr,
+        )
+        self.assertEqual(
+            self._git("diff", "--", "docs/reze-api.json", check=True).stdout, ""
+        )
+        self.assertEqual(
+            self._git("diff", "--cached", "--", "docs/reze-api.json", check=True).stdout,
+            "",
+        )
+
+    def test_skips_api_regeneration_for_unrelated_commits(self):
+        main_path = self.repo / "native/scripts/main.js"
+        main_path.write_text(
+            main_path.read_text(encoding="utf-8") + "\n// unstaged comment\n",
+            encoding="utf-8",
+        )
+        readme_path = self.repo / "README.md"
+        readme_path.write_text(
+            readme_path.read_text(encoding="utf-8") + "\n<!-- touch -->\n",
+            encoding="utf-8",
+        )
+        self._git("add", "README.md", check=True)
+        commit = self._git("commit", "-m", "docs: touch readme")
+        self.assertEqual(commit.returncode, 0, commit.stdout + commit.stderr)
+
+        committed = self._git(
+            "show", "--name-only", "--format=", "HEAD", check=True
+        ).stdout.splitlines()
+        self.assertEqual(committed, ["README.md"])
 
 
 if __name__ == "__main__":

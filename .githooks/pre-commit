@@ -2,6 +2,23 @@
 set -euo pipefail
 
 ROOT_DIR="$(git rev-parse --show-toplevel)"
+cd "$ROOT_DIR"
+
+# Regenerate and stage ReZE API reference docs when API inputs or generated outputs are staged
+REZE_API_INPUT_RE='^(native/scripts/types/reze\.d\.ts|native/scripts/.*\.js|native/src/(js_bindings|js_host)\.cpp|native/src/js/events\.cpp|scripts/(generate_reze_api|reze_api_manifest|reze_api_parser)\.py|docs/(reze-api\.json|REZE_API\.md))$'
+staged_files="$(git diff --cached --name-only)"
+if grep -Eq "$REZE_API_INPUT_RE" <<< "$staged_files"; then
+    unstaged_files="$(git diff --name-only)"
+    untracked_scripts="$(git ls-files --others --exclude-standard -- native/scripts)"
+    if grep -Eq "$REZE_API_INPUT_RE" <<< "$unstaged_files" || grep -Eq '\.js$' <<< "$untracked_scripts"; then
+        echo "[pre-commit] ERROR: Unstaged or untracked changes exist in ReZE API inputs or generated docs." >&2
+        echo "[pre-commit] Stage or stash them before committing so docs/reze-api.json and docs/REZE_API.md match the commit." >&2
+        exit 1
+    fi
+    echo "[pre-commit] ReZE API inputs staged; regenerating docs/reze-api.json and docs/REZE_API.md..."
+    python3 -B "$ROOT_DIR/scripts/generate_reze_api.py"
+    git add -- docs/reze-api.json docs/REZE_API.md
+fi
 
 # Run fast staged hygiene, SemVer VERSION, JSON, shell, JS (native/scripts), and Python checks
 "$ROOT_DIR/scripts/gitops-check.sh" --staged --skip-build

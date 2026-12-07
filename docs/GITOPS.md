@@ -68,7 +68,11 @@ Enable the repository's shared pre-commit hook (already configured):
 git config core.hooksPath .githooks
 ```
 
-`.githooks/pre-commit` runs `scripts/gitops-check.sh --staged --skip-build`
+`.githooks/pre-commit` automatically regenerates and stages `docs/reze-api.json`
+and `docs/REZE_API.md` via `scripts/generate_reze_api.py` whenever ReZE QuickJS
+API inputs (or those generated docs) are staged, failing fast if unstaged or
+untracked edits exist in those API inputs so generated docs never mix
+uncommitted changes. It then runs `scripts/gitops-check.sh --staged --skip-build`
 (blocks binaries/forbidden paths, validates stable/beta/RC `VERSION`,
 `configs/**/*.json`, shell syntax via `bash -n` + shellcheck, ES-module JS
 syntax under `native/scripts/`, and Python `ast.parse`), and runs
