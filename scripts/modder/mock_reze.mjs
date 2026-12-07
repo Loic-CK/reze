@@ -32,6 +32,7 @@ export function createMockPlayer(opts = {}) {
     flags: Number(opts.flags ?? 0),
     activeWeapon: String(opts.activeWeapon ?? "weapon_m4a1"),
     adminFlags: String(opts.adminFlags ?? ""),
+    model: String(opts.model ?? ""),
     viewModel: "",
     weaponModel: "",
     chatLog: [],
@@ -105,6 +106,14 @@ export function createMockPlayer(opts = {}) {
     },
     setTeam(team) {
       this.team = Number(team);
+    },
+    setModel(mdl) {
+      this.model = String(mdl || "");
+      return Boolean(this.model);
+    },
+    resetModel() {
+      this.model = "";
+      return true;
     },
     setViewModel(mdl) {
       this.viewModel = String(mdl || "");
@@ -348,6 +357,7 @@ export function createRezeMock(options = {}) {
           id: nextEntityId++,
           classname: String(classname || "info_target"),
           targetname: "",
+          model: "",
           origin: [0, 0, 0],
           valid: true,
         };
@@ -430,6 +440,7 @@ export function createRezeMock(options = {}) {
       setGoalNode() { return false; },
       setMovement() { return false; },
       setLookAt() { return false; },
+      setCombatOverride() { return false; },
       getPathNode() { return -1; },
       setDifficulty() { return false; },
       setPersonality() { return false; },

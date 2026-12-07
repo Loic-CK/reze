@@ -35,6 +35,8 @@ export function initBossAiState(boss, now = reze.server.gameTime, xenFx = null) 
     introEndAt: now + (boss.testMode ? 0.4 : Number(cfg.get("bosses.spawn_intro_sec", 2.2)) || 2.2),
     targetId: 0,
     targetLockedUntil: 0,
+    recentTargetUntil: new Map(), // playerId -> timestamp when recent-target cooldown ends
+    targetSwitchPending: false,
     threatByPlayer: new Map(), // playerId -> threat
     hurtGraceByPlayer: new Map(), // playerId -> lastHurtAt
     burstSamples: [], // { t, dmg } rolling 2.0s stagger window

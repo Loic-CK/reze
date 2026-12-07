@@ -8,6 +8,7 @@ import * as bosses from "../bosses.js";
 import * as weapons from "../weapons.js";
 import { MAX_BOTS, TASK_FOLLOW_USER, TASK_NAMES, readConfig, syncBehavior } from "./config.js";
 import { createHazards } from "./hazards.js";
+import { createNavigation } from "./navigation.js";
 import { createProgression } from "./progression.js";
 import { createTactics } from "./tactics.js";
 
@@ -24,6 +25,7 @@ let followTicks = new Map();
 let warnedMissingGraph = false;
 let progression = null;
 let tactics = null;
+let navigation = null;
 let hazards = null;
 
 function isMovementHeld() {
@@ -71,6 +73,7 @@ function clearBotState(id) {
   followTicks.delete(id);
   retiringBots.delete(id);
   hazards?.onBotCleared(id);
+  navigation?.onBotCleared(id);
   tactics?.onBotCleared(id);
 }
 
@@ -91,16 +94,22 @@ function reconcileQuota() {
   return true;
 }
 
-function runSyncBehavior() {
+function runSyncBehavior({ checkGraph = true } = {}) {
   if (!checkAvailable()) return false;
+  const shouldWarnGraph =
+    checkGraph &&
+    (Number(reze.bots.count?.() ?? 0) > 0 || Number(reze.server?.gameTime ?? 0) > 1);
   return syncBehavior(readConfig(), {
     getDesiredPersonality: (id, def) => tactics?.getDesiredPersonality(id, def) ?? def,
     breakableHealthLimitOverride: hazards?.getBreakableBossLimit?.() ?? 0,
-    onMissingGraph: () => {
-      if (warnedMissingGraph) return;
-      warnedMissingGraph = true;
-      reze.server.print?.("[ReZE YaPB] Warning: no navigation graph (.graph) loaded for this map.");
-    },
+    ignoreEnemiesOverride: hazards?.shouldIgnoreEnemies?.() ?? false,
+    onMissingGraph: shouldWarnGraph
+      ? () => {
+          if (warnedMissingGraph) return;
+          warnedMissingGraph = true;
+          reze.server.print?.("[ReZE YaPB] Warning: no navigation graph (.graph) loaded for this map.");
+        }
+      : undefined,
   });
 }
 
@@ -210,18 +219,23 @@ export function getStatus() {
     hasGraph,
     nodeCount,
     phase: tactics ? tactics.getPhase() : "RUSH",
-    recoveries: hazards ? hazards.getRecoveryCount() : 0,
+    recoveries: (hazards ? hazards.getRecoveryCount() : 0) + (navigation ? navigation.getRecoveryCount() : 0),
   };
 }
 
 function commandStatus() {
   const status = getStatus();
+  const target = progression?.getActiveTarget?.(roundKey);
+  const tgtLabel = target
+    ? target.targetname || target.target || target.model || (target.bspIndex ? `#${target.bspIndex}` : "-")
+    : "-";
   reze.server.print(
     `[ReZE YaPB] backend=${status.backend} available=${status.available} version=${status.version} ` +
     `bots=${status.bots} quota=${status.quota}/${status.desiredQuota} ` +
     `target_total=${status.targetTotal} moved=${status.moved} ` +
     `travel_max=${status.travelMax} stuck=${status.stuck} following=${status.following} ` +
-    `graph=${status.hasGraph ? 1 : 0}(${status.nodeCount}) phase=${status.phase} rec=${status.recoveries}`
+    `graph=${status.hasGraph ? 1 : 0}(${status.nodeCount}) phase=${status.phase} rec=${status.recoveries} ` +
+    `tgt=${tgtLabel}`
   );
 }
 
@@ -279,6 +293,7 @@ export function initBots() {
 
   progression = createProgression({ reze, cfg, core, director, isMovementHeld, getConfig: readConfig });
   tactics = createTactics({ reze, core, director, weapons, progression, isMovementHeld, getConfig: readConfig });
+  navigation = createNavigation({ reze, core, progression, tactics, isMovementHeld, getConfig: readConfig });
   hazards = createHazards({ reze, core, director, bosses, progression, tactics, isMovementHeld, getConfig: readConfig });
   checkAvailable();
 
@@ -291,6 +306,7 @@ export function initBots() {
     warnedMissingGraph = false;
     progression.resetRound();
     hazards.onRoundStartPre();
+    navigation.onRoundStartPre();
     tactics.onRoundStartPre();
   });
   reze.on?.("player_disconnect", (ev) => {
@@ -303,9 +319,17 @@ export function initBots() {
     if (!INTERACTIVE_BUTTON_CLASSNAMES.includes(cls)) return;
     progression.markActivated({
       targetname: ev.entity.targetname,
+      target: ev.entity.target,
+      model: ev.entity.model,
       entityId: ev.entity.id,
       origin: ev.entity.origin,
     });
+  });
+  reze.on?.("entity_breakable_damage", (ev) => {
+    if (checkAvailable()) hazards.onBreakableDamage(ev);
+  });
+  reze.on?.("entity_breakable_killed", (ev) => {
+    if (checkAvailable()) navigation.onBreakableKilled(ev);
   });
 
   core.on("round_start_pre", () => {
@@ -314,6 +338,7 @@ export function initBots() {
     followTicks.clear();
     progression.resetRound();
     hazards.onRoundStartPre();
+    navigation.onRoundStartPre();
     tactics.onRoundStartPre();
   });
   core.on("round_start", () => {
@@ -365,13 +390,26 @@ export function initBots() {
     const id = ev?.victim ?? ev?.victimId ?? 0;
     if (id > 0) clearBotState(id);
   });
+  const onBossLifecycleChange = () => {
+    if (!checkAvailable()) return;
+    hazards.tick1Hz(roundKey);
+    runSyncBehavior();
+  };
+  core.on("boss_spawned", onBossLifecycleChange);
+  core.on("boss_defeated", onBossLifecycleChange);
+  core.on("boss_spawn", onBossLifecycleChange);
+  core.on("boss_killed", onBossLifecycleChange);
   core.on("tick_10hz", () => {
     if (!checkAvailable()) return;
     hazards.tick10Hz();
+    navigation.tick10Hz(roundKey);
     progression.pressActiveButton(roundKey);
   });
   core.on("tick_1hz", () => {
-    if (checkAvailable()) hazards.tick1Hz(roundKey);
+    if (checkAvailable()) {
+      hazards.tick1Hz(roundKey);
+      navigation.tick1Hz(roundKey);
+    }
     retireFollowingBots();
     runTacticalTicks();
     runSyncBehavior();
@@ -383,7 +421,7 @@ export function initBots() {
     reze.state?.set?.(QUOTA_OVERRIDE_STATE, quotaOverride);
   });
 
-  runSyncBehavior();
+  runSyncBehavior({ checkGraph: false });
   reconcileQuota();
   updateMovementMetrics();
 }

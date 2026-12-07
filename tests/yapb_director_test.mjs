@@ -76,8 +76,9 @@ async function fixture({
     ["yb_economics_rounds", 1],
     ["yb_radio_mode", 2],
     ["yb_check_darkness", 1],
-    ["yb_path_astar_post_smooth", 0],
-    ["yb_breakable_health_limit", 500],
+    ["yb_path_astar_post_smooth", 1],
+    ["yb_breakable_health_limit", 1500],
+    ["yb_freeze_bots", 1],
   ]);
   const state = new Map();
   let quota = 0;
@@ -186,10 +187,10 @@ async function fixture({
         }
         return Object.values(extraEntities).filter((e) => e?.classname === classname);
       },
-      traceLine: () => ({
+      traceLine: (start, end) => ({
         endPos: { x: 0, y: 0, z: 0 },
         planeNormal: { x: 0, y: 0, z: 1 },
-        fraction: 1,
+        fraction: start && end && start.x === end.x && start.y === end.y && start.z - end.z === 64 ? 0.56 : 1,
         hitEnt: 40,
         allSolid: false,
         startSolid: false,
@@ -507,8 +508,9 @@ async function directorEventFixture() {
   assert.equal(f.cvars.get("yb_economics_rounds"), 0);
   assert.equal(f.cvars.get("yb_radio_mode"), 0);
   assert.equal(f.cvars.get("yb_check_darkness"), 0);
-  assert.equal(f.cvars.get("yb_path_astar_post_smooth"), 1);
-  assert.equal(f.cvars.get("yb_breakable_health_limit"), 2000);
+  assert.equal(f.cvars.get("yb_path_astar_post_smooth"), 0);
+  assert.equal(f.cvars.get("yb_breakable_health_limit"), 500);
+  assert.equal(f.cvars.get("yb_freeze_bots"), 0);
   assert.deepEqual(f.difficultySets, [
     { id: 1, difficulty: 3 },
     { id: 2, difficulty: 3 },
@@ -948,7 +950,7 @@ async function directorEventFixture() {
   assert.equal(f.cvars.get("yb_breakable_health_limit"), 6000, "breakable boss elevates yb_breakable_health_limit");
   f.setBossState({ active: false, ent: 0, name: "", hp: 0, maxHp: 0 });
   f.emit("tick_1hz");
-  assert.equal(f.cvars.get("yb_breakable_health_limit"), 2000, "yb_breakable_health_limit restores after boss");
+  assert.equal(f.cvars.get("yb_breakable_health_limit"), 500, "yb_breakable_health_limit restores after boss");
 }
 
 {

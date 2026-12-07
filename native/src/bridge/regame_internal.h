@@ -76,6 +76,7 @@ extern uint32_t g_DoubleJumpAllowedMask;
 extern int g_DoubleJumpMaxAir;
 extern std::array<int, reze::kMaxPlayers + 1> g_AirJumpsUsed;
 extern std::array<bool, reze::kMaxPlayers + 1> g_PlayerIsBot;
+extern std::array<reze::engine::BotCombatOverride, reze::kMaxPlayers + 1> g_BotCombatOverrides;
 
 struct ActivePlayerMenu {
     bool active = false;
@@ -279,6 +280,20 @@ bool BeginMsgToTarget(int target, int msgId, bool reliable = true);
 void SendMenuPage(int target, ActivePlayerMenu& m);
 void CloseMenuSlotSilent(int id);
 char* InternEngineString(const std::string& s);
+inline void AssignVariedDefaultModel(CBasePlayer* pl, int id) {
+    if (!pl || id < 1) return;
+    static constexpr ModelName kCtModels[] = {MODEL_URBAN, MODEL_GSG9, MODEL_GIGN, MODEL_SAS};
+    static constexpr ModelName kTModels[] = {MODEL_TERROR, MODEL_LEET, MODEL_ARCTIC, MODEL_GUERILLA};
+    const int idx = (id - 1) % 4;
+    const bool isBot = reze::engine::IsPlayerBot(id);
+    if (pl->m_iTeam == CT) {
+        const bool validCt = std::find(std::begin(kCtModels), std::end(kCtModels), pl->m_iModelName) != std::end(kCtModels);
+        if (isBot || !validCt) pl->m_iModelName = kCtModels[idx];
+    } else if (pl->m_iTeam == TERRORIST) {
+        const bool validT = std::find(std::begin(kTModels), std::end(kTModels), pl->m_iModelName) != std::end(kTModels);
+        if (isBot || !validT) pl->m_iModelName = kTModels[idx];
+    }
+}
 
 // ReGameDLL hookchain handlers (defined in regame_hooks.cpp, registered in regame_lifecycle.cpp)
 void Hook_CSGameRules_RestartRound(IReGameHook_CSGameRules_RestartRound* chain);
@@ -303,6 +318,7 @@ BOOL Hook_CSGameRules_CanHavePlayerItem(IReGameHook_CSGameRules_CanHavePlayerIte
 void Hook_CBasePlayer_Blind(IReGameHook_CBasePlayer_Blind* chain, CBasePlayer* pPlayer,
                             float holdTime, float fadeTime, float fadeAlpha, int color);
 void Hook_PM_Jump(IReGameHook_PM_Jump* chain);
+void Hook_PM_Move(IReGameHook_PM_Move* chain, playermove_t* ppmove, int server);
 BOOL Hook_CBasePlayerWeapon_DefaultDeploy(IReGameHook_CBasePlayerWeapon_DefaultDeploy* chain,
                                           CBasePlayerWeapon* pWeapon, char* szViewModel, char* szWeaponModel,
                                           int iAnim, char* szAnimExt, int skiplocal);

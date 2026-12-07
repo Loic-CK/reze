@@ -21,6 +21,7 @@ uint32_t g_DoubleJumpAllowedMask = 0xFFFFFFFFu;
 int g_DoubleJumpMaxAir = 1;
 std::array<int, reze::kMaxPlayers + 1> g_AirJumpsUsed{};
 std::array<bool, reze::kMaxPlayers + 1> g_PlayerIsBot{};
+std::array<reze::engine::BotCombatOverride, reze::kMaxPlayers + 1> g_BotCombatOverrides{};
 
 // Native GoldSrc menu state per player
 std::array<ActivePlayerMenu, reze::kMaxPlayers + 1> g_PlayerMenus{};

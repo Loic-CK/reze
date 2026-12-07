@@ -687,6 +687,17 @@ int GetPlayerActiveWeaponId(int id);
 int GetPlayerActiveWeaponEnt(int id);
 void ClientCommand(int id, const char* cmd);
 
+struct BotCombatOverride {
+    bool active = false;
+    Vec3 aimPos{};
+    bool hasMoveGoal = false;
+    Vec3 moveGoal{};
+    bool fire = false;
+    double expiresAt = 0.0;
+};
+bool SetBotCombatOverride(int id, const BotCombatOverride* spec);
+void ClearAllBotCombatOverrides();
+
 void ExecuteRadiusDamage(const Vec3& origin, int inflictor, int attacker, float damage, float radius, int damageBits);
 void ApplyPlayerKnockback(int victim, int attacker, const Vec3& deltaVel, float maxSpeed = 900.0f, float maxZ = 450.0f);
 
@@ -726,6 +737,7 @@ bool IsPrecacheOpen();
 PrecacheStats GetPrecacheStats();
 bool SetPlayerModel(int id, const char* modelName, bool updateIndex = false);
 bool ResetPlayerModel(int id, bool updateIndex = false);
+std::string GetPlayerModel(int id);
 bool EmitSound(int ent, int recipient, int channel, const char* sample, float vol = 1.0f, float attn = 0.8f, int flags = 0, int pitch = 100);
 bool EmitSoundAt(const Vec3& origin, const char* sample, float vol = 1.0f, float attn = 0.8f, int flags = 0, int pitch = 100);
 void SendAudio(int recipient, const char* sample, int pitch = 100);

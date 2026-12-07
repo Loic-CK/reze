@@ -218,6 +218,7 @@ bool SetPlayerModel(int id, const char* modelName, bool updateIndex) {
     CBasePlayer* pl = GetBasePlayerSafe(id);
     if (!pl || !pl->CSPlayer()) return false;
     pl->CSPlayer()->SetPlayerModelEx(modelName);
+    pl->CSPlayer()->SetPlayerModel(pl->m_bHasC4);
     if (updateIndex) {
         char path[128];
         std::snprintf(path, sizeof(path), "models/player/%s/%s.mdl", modelName, modelName);
@@ -229,12 +230,21 @@ bool SetPlayerModel(int id, const char* modelName, bool updateIndex) {
 bool ResetPlayerModel(int id, bool updateIndex) {
     CBasePlayer* pl = GetBasePlayerSafe(id);
     if (!pl || !pl->CSPlayer()) return false;
+    AssignVariedDefaultModel(pl, id);
     pl->CSPlayer()->m_szModel[0] = '\0';
     pl->CSPlayer()->SetPlayerModel(pl->m_bHasC4);
     if (updateIndex) {
         pl->CSPlayer()->SetNewPlayerModel("models/player.mdl");
     }
     return true;
+}
+
+std::string GetPlayerModel(int id) {
+    edict_t* e = IsPlayerValid(id) ? EdictOf(id) : nullptr;
+    if (!e || !g_engfuncs.pfnGetInfoKeyBuffer || !g_engfuncs.pfnInfoKeyValue) return {};
+    char* buf = g_engfuncs.pfnGetInfoKeyBuffer(e);
+    const char* val = buf ? g_engfuncs.pfnInfoKeyValue(buf, "model") : nullptr;
+    return val ? std::string(val) : std::string();
 }
 
 bool EmitSound(int ent, int recipient, int channel, const char* sample, float vol, float attn, int flags, int pitch) {

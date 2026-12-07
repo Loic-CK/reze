@@ -9,6 +9,12 @@ import { computePursuitSpeed, ctxSound, dist2d, numOr, predictInterceptPos } fro
 import { cleanupBossAiState, getInternalBossAiState } from "./state.js";
 import { executeMeleeCleave } from "./melee.js";
 
+const TARGET_FOCUS_MIN_SEC = 3.5;
+const TARGET_FOCUS_SPAN_SEC = 2.0;
+const TARGET_RECENT_COOLDOWN_SEC = 10.0;
+const TARGET_RECENT_WEIGHT = 0.35;
+const TARGET_THREAT_CAP = 260;
+
 /**
  * Advances one boss's AI by one tick. `ctx` = { abilities, sounds,
  * sprShockwave, fallbackSound } — `abilities.tickBossAbilities(boss, target,
@@ -54,22 +60,30 @@ export function tickBossAi(boss, now, ctx) {
     else ai.threatByPlayer.set(pid, decayed);
   }
 
-  // ---- Target selection (threat + proximity + LOS + hysteresis) ----
+  // ---- Target selection (humans + human bots, capped threat, weighted rolling) ----
   const isEligible = (p) =>
-    Boolean(p && p.connected && p.alive && core.isHuman(p.id) && (boss.testMode || !zoneEditor.isEditing(p.id)));
+    Boolean(
+      p &&
+      p.connected &&
+      p.alive &&
+      !p.hltv &&
+      core.isHuman(p.id) &&
+      (boss.testMode || !zoneEditor.isEditing(p.id))
+    );
 
-  let target = null;
-  let best = null;
-  let bestScore = -Infinity;
-  let curScore = -Infinity;
-  const cur = ai.targetId > 0 ? reze.players.byId(ai.targetId) : null;
-  const curValid = Boolean(cur && isEligible(cur));
+  if (!ai.recentTargetUntil) ai.recentTargetUntil = new Map();
+  for (const [pid, until] of ai.recentTargetUntil) {
+    if (until <= now) ai.recentTargetUntil.delete(pid);
+  }
 
+  const arenaGateRadius = Math.max((Number(boss.arenaRadius) || 420) + 180, 600);
+  const candidates = [];
   for (const p of reze.players.alive()) {
     if (!isEligible(p)) continue;
     const dist = reze.vec.distance(p.origin, ent.origin);
+    const dist2 = dist2d(p.origin, ent.origin);
     let hasLOS = false;
-    if (dist2d(p.origin, ent.origin) <= 1600) {
+    if (dist2 <= 1600) {
       const tr = reze.entities.traceLine(
         { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z + 36 },
         { x: p.origin.x, y: p.origin.y, z: p.origin.z + 24 },
@@ -78,32 +92,68 @@ export function tickBossAi(boss, now, ctx) {
       );
       hasLOS = Boolean(tr && tr.fraction >= 0.85);
     }
+    const inArena = dist2 <= arenaGateRadius;
     const threat = ai.threatByPlayer.get(p.id) || 0;
-    const score =
-      (threat + (600 / (dist + 60)) * 220) * (hasLOS ? 1.5 : 0.7) * (p.id === ai.targetId ? 1.35 : 1.0);
-    if (score > bestScore) {
-      bestScore = score;
-      best = p;
-    }
-    if (cur && p.id === cur.id) curScore = score;
+    const threatWeight = Math.min(TARGET_THREAT_CAP, Math.sqrt(Math.max(0, threat)) * 9);
+    const proxWeight = (600 / (dist + 60)) * 220;
+    const baseScore =
+      (threatWeight + proxWeight) * (hasLOS ? 1.45 : 0.65) * (inArena ? 1.25 : 0.5);
+    candidates.push({ player: p, dist, hasLOS, inArena, baseScore });
   }
 
-  if (curValid) {
-    target = cur;
-    if (best && best.id !== cur.id && (bestScore > curScore * 1.5 || now >= ai.targetLockedUntil)) {
-      // New target dominates (>1.5x) or the lock expired — switch
-      target = best;
-      ai.targetId = best.id;
-      ai.targetLockedUntil = now + 1.5;
-    } else if (now >= ai.targetLockedUntil) {
-      ai.targetLockedUntil = now + 1.5; // re-lock the current target
+  const pickWeightedTarget = (pool, excludeId) => {
+    const other = excludeId > 0 ? pool.filter((c) => c.player.id !== excludeId) : pool;
+    const basePool = other.length > 0 ? other : pool;
+    const activePool = basePool.filter((c) => c.inArena || c.hasLOS);
+    const drawPool = activePool.length > 0 ? activePool : basePool;
+
+    let totalWeight = 0;
+    const weights = drawPool.map((c) => {
+      const recentMult = (ai.recentTargetUntil.get(c.player.id) || 0) > now ? TARGET_RECENT_WEIGHT : 1.0;
+      const w = Math.max(10, c.baseScore) * recentMult;
+      totalWeight += w;
+      return w;
+    });
+
+    let roll = Math.random() * totalWeight;
+    for (let i = 0; i < drawPool.length; i++) {
+      roll -= weights[i];
+      if (roll <= 0) return drawPool[i];
     }
-  } else if (best) {
-    target = best;
-    ai.targetId = best.id;
-    ai.targetLockedUntil = now + 1.5;
-  } else {
+    return drawPool[drawPool.length - 1];
+  };
+
+  const commitTarget = (nextPlayer, prevId) => {
+    if (prevId > 0 && prevId !== nextPlayer.id) {
+      ai.recentTargetUntil.set(prevId, now + TARGET_RECENT_COOLDOWN_SEC);
+    }
+    ai.targetId = nextPlayer.id;
+    ai.targetLockedUntil = now + TARGET_FOCUS_MIN_SEC + Math.random() * TARGET_FOCUS_SPAN_SEC;
+    ai.targetSwitchPending = false;
+  };
+
+  let target = null;
+  const cur = ai.targetId > 0 ? reze.players.byId(ai.targetId) : null;
+  const curValid = Boolean(cur && isEligible(cur));
+
+  if (candidates.length === 0) {
     ai.targetId = 0;
+  } else if (!curValid) {
+    const picked = pickWeightedTarget(candidates, ai.targetId);
+    target = picked.player;
+    commitTarget(target, ai.targetId);
+  } else if (candidates.length === 1) {
+    target = cur;
+    if (now >= ai.targetLockedUntil) ai.targetLockedUntil = now + TARGET_FOCUS_MIN_SEC;
+  } else {
+    const canRoll = ai.state !== AI_STATES.MELEE_WINDUP && ai.state !== AI_STATES.ABILITY_CAST;
+    if (canRoll && (now >= ai.targetLockedUntil || ai.targetSwitchPending)) {
+      const picked = pickWeightedTarget(candidates, cur.id);
+      target = picked.player;
+      commitTarget(target, cur.id);
+    } else {
+      target = cur;
+    }
   }
 
   const setCmd = (cmd) => {
@@ -283,6 +333,7 @@ export function tickBossAi(boss, now, ctx) {
     // Prevent an instant melee + ability two-shot right after a cast
     ai.meleeReadyAt = Math.max(ai.meleeReadyAt, now + 0.85);
     ai.state = AI_STATES.ENGAGE;
+    ai.targetSwitchPending = true;
   }
 
   const sendWindupMotorCmd = (liveTgt, aimYaw, leashNav) => {

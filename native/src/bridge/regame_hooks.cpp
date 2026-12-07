@@ -13,6 +13,7 @@ void Hook_CSGameRules_RestartRound(IReGameHook_CSGameRules_RestartRound* chain) 
         completeReset = gr->m_bCompleteReset;
     }
     g_AirJumpsUsed.fill(0);
+    reze::engine::ClearAllBotCombatOverrides();
     reze::events::OnRoundStartPre(completeReset);
     chain->callNext();
     reze::events::OnRoundStart(completeReset);
@@ -82,6 +83,7 @@ void Hook_CBasePlayer_Killed(IReGameHook_CBasePlayer_Killed* chain, CBasePlayer*
     const bool headshot = (pPlayer->m_LastHitGroup == HITGROUP_HEAD);
     if (victim >= 1 && victim <= MaxClientsSafe()) {
         g_AirJumpsUsed[victim] = 0;
+        g_BotCombatOverrides[victim] = {};
         reze::events::OnPlayerKilled(victim, attacker, attacker, iGib, headshot);
     }
 }
@@ -205,6 +207,118 @@ void Hook_CBasePlayer_Blind(IReGameHook_CBasePlayer_Blind* chain, CBasePlayer* p
         }
     }
     chain->callNext(pPlayer, flUntilTime, flHoldTime, flFadeTime, iAlpha);
+}
+
+void Hook_PM_Move(IReGameHook_PM_Move* chain, playermove_t* pm, int server) {
+    if (!pm || !server) {
+        chain->callNext(pm, server);
+        return;
+    }
+    const int id = pm->player_index + 1;
+    if (id >= 1 && id <= MaxClientsSafe()) {
+        auto& ov = g_BotCombatOverrides[id];
+        if (ov.active && gpGlobals && gpGlobals->time > ov.expiresAt) {
+            ov = {};
+        }
+        if (ov.active && !pm->dead && (pm->movetype == MOVETYPE_WALK || pm->movetype == MOVETYPE_FLY) &&
+            reze::engine::IsPlayerBot(id)) {
+            edict_t* e = EdictOf(id);
+            const float eyeX = pm->origin[0] + pm->view_ofs[0];
+            const float eyeY = pm->origin[1] + pm->view_ofs[1];
+            const float eyeZ = pm->origin[2] + pm->view_ofs[2];
+            const float dx = ov.aimPos.x - eyeX;
+            const float dy = ov.aimPos.y - eyeY;
+            const float dz = ov.aimPos.z - eyeZ;
+            const float horiz = std::hypot(dx, dy);
+            constexpr float kRad2Deg = 57.2957795f;
+            constexpr float kDeg2Rad = 0.0174532925f;
+            const float yaw = std::atan2(dy, dx) * kRad2Deg;
+            const float pitch = std::clamp(-std::atan2(dz, std::max(1.0f, horiz)) * kRad2Deg, -85.0f, 85.0f);
+
+            pm->angles[0] = pitch;
+            pm->angles[1] = yaw;
+            pm->angles[2] = 0.0f;
+            pm->cmd.viewangles[0] = pitch;
+            pm->cmd.viewangles[1] = yaw;
+            pm->cmd.viewangles[2] = 0.0f;
+            if (e) {
+                e->v.v_angle = Vector(pitch, yaw, 0.0f);
+                e->v.angles = Vector(-pitch / 3.0f, yaw, 0.0f);
+            }
+
+            pm->cmd.forwardmove = 0.0f;
+            pm->cmd.sidemove = 0.0f;
+            pm->cmd.upmove = 0.0f;
+            pm->cmd.buttons &=
+                ~(IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_JUMP | IN_USE | IN_ATTACK | IN_ATTACK2 | IN_RELOAD);
+
+            const double t = gpGlobals ? static_cast<double>(gpGlobals->time) : 0.0;
+            if (ov.hasMoveGoal) {
+                const float mdx = ov.moveGoal.x - pm->origin[0];
+                const float mdy = ov.moveGoal.y - pm->origin[1];
+                const float md = std::hypot(mdx, mdy);
+                const float yawRad = yaw * kDeg2Rad;
+                const float fwdX = std::cos(yawRad);
+                const float fwdY = std::sin(yawRad);
+                const float rightX = fwdY;
+                const float rightY = -fwdX;
+                const float speed = std::clamp(pm->maxspeed > 1.0f ? pm->maxspeed : 240.0f, 80.0f, 320.0f);
+
+                if (pm->movetype == MOVETYPE_FLY && !ov.fire && ov.moveGoal.z > pm->origin[2] + 8.0f) {
+                    pm->cmd.forwardmove = speed;
+                    pm->cmd.buttons |= IN_FORWARD;
+                    if (md > 6.0f) {
+                        const float sideDot = (mdx * rightX + mdy * rightY) / md;
+                        if (sideDot > 0.15f) {
+                            pm->cmd.sidemove = sideDot * speed * 0.5f;
+                            pm->cmd.buttons |= IN_MOVERIGHT;
+                        } else if (sideDot < -0.15f) {
+                            pm->cmd.sidemove = sideDot * speed * 0.5f;
+                            pm->cmd.buttons |= IN_MOVELEFT;
+                        }
+                    }
+                } else if (md > (ov.fire ? 28.0f : 12.0f)) {
+                    const float mx = mdx / md;
+                    const float my = mdy / md;
+                    pm->cmd.forwardmove = (mx * fwdX + my * fwdY) * speed;
+                    pm->cmd.sidemove = (mx * rightX + my * rightY) * speed;
+                    if (pm->cmd.forwardmove > 20.0f) pm->cmd.buttons |= IN_FORWARD;
+                    else if (pm->cmd.forwardmove < -20.0f) pm->cmd.buttons |= IN_BACK;
+                    if (pm->cmd.sidemove > 20.0f) pm->cmd.buttons |= IN_MOVERIGHT;
+                    else if (pm->cmd.sidemove < -20.0f) pm->cmd.buttons |= IN_MOVELEFT;
+                    if (!ov.fire && pm->movetype == MOVETYPE_WALK && pm->onground != -1 &&
+                        ov.moveGoal.z > pm->origin[2] + 24.0f &&
+                        std::hypot(pm->velocity[0], pm->velocity[1]) < 25.0f && std::fmod(t, 0.6) < 0.12) {
+                        pm->cmd.buttons |= IN_JUMP;
+                    }
+                }
+            }
+
+            if (ov.fire) {
+                CBasePlayer* pl = GetBasePlayerSafe(id);
+                CBasePlayerWeapon* active =
+                    (pl && pl->m_pActiveItem) ? static_cast<CBasePlayerWeapon*>(pl->m_pActiveItem) : nullptr;
+                const bool isFirearm = active &&
+                                       active->m_iId != WEAPON_KNIFE &&
+                                       active->m_iId != WEAPON_HEGRENADE &&
+                                       active->m_iId != WEAPON_FLASHBANG &&
+                                       active->m_iId != WEAPON_SMOKEGRENADE &&
+                                       active->m_iId != WEAPON_C4;
+                if (isFirearm) {
+                    if (active->m_iClip == 0) {
+                        pm->cmd.buttons |= IN_RELOAD;
+                    } else {
+                        const bool triggerDown = active->IsPistol()
+                            ? (std::fmod(t + id * 0.07, 0.24) < 0.12)
+                            : (std::fmod(t + id * 0.13, 0.75) < 0.60);
+                        if (triggerDown) pm->cmd.buttons |= IN_ATTACK;
+                    }
+                }
+            }
+            if (e) e->v.button = pm->cmd.buttons;
+        }
+    }
+    chain->callNext(pm, server);
 }
 
 void Hook_PM_Jump(IReGameHook_PM_Jump* chain) {

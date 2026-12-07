@@ -69,13 +69,13 @@ export function readConfig() {
       teamSemiclip: boolOpt("behavior", "team_semiclip", behavior, true),
       thinkFps: intOpt("behavior", "think_fps", behavior, 60, 10, 90),
       pressEscapeButtons: boolOpt("behavior", "press_escape_buttons", behavior, true),
-      buttonUseRadius: numOpt("behavior", "button_use_radius", behavior, 96.0, 48.0, 160.0),
+      buttonUseRadius: numOpt("behavior", "button_use_radius", behavior, 128.0, 48.0, 160.0),
       chatMode: normalizeChatMode(strOpt("behavior", "chat_mode", behavior, "manual")),
       radioMode: intOpt("behavior", "radio_mode", behavior, 0, 0, 2),
       botBuy: boolOpt("behavior", "bot_buy", behavior, false),
       checkDarkness: boolOpt("behavior", "check_darkness", behavior, false),
-      pathSmooth: boolOpt("behavior", "path_smooth", behavior, true),
-      breakableHealthLimit: numOpt("behavior", "breakable_health_limit", behavior, 2000.0, 0.0, 100000.0),
+      pathSmooth: boolOpt("behavior", "path_smooth", behavior, false),
+      breakableHealthLimit: numOpt("behavior", "breakable_health_limit", behavior, 500.0, 0.0, 100000.0),
     },
     tactics: {
       enabled: boolOpt("tactics", "enabled", tactics, true),
@@ -102,7 +102,12 @@ export function readConfig() {
 
 export function syncBehavior(
   cfgSnapshot,
-  { getDesiredPersonality, onMissingGraph, breakableHealthLimitOverride = 0 } = {}
+  {
+    getDesiredPersonality,
+    onMissingGraph,
+    breakableHealthLimitOverride = 0,
+    ignoreEnemiesOverride = false,
+  } = {}
 ) {
   const behavior = cfgSnapshot.behavior;
   const effectiveBreakableLimit = Math.max(
@@ -122,7 +127,7 @@ export function syncBehavior(
     ["yb_difficulty_auto", 0],
     ["yb_difficulty_lock", 0],
     ["yb_dont_shoot", 0],
-    ["yb_ignore_enemies", 0],
+    ["yb_ignore_enemies", ignoreEnemiesOverride ? 1 : 0],
     ["yb_ignore_enemies_after_spawn_time", 0],
     ["yb_stab_close_enemies", 1],
     ["yb_camping_allowed", behavior.campingAllowed ? 1 : 0],
@@ -135,6 +140,7 @@ export function syncBehavior(
     ["yb_check_darkness", behavior.checkDarkness ? 1 : 0],
     ["yb_path_astar_post_smooth", behavior.pathSmooth ? 1 : 0],
     ["yb_breakable_health_limit", effectiveBreakableLimit],
+    ["yb_freeze_bots", 0],
   ];
   for (const [name, expected] of floats) {
     if (floatValue(name) !== expected) setFloat(name, expected);

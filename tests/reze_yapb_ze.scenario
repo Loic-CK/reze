@@ -24,6 +24,7 @@ CMD yb_camping_allowed
 CMD yb_walking_allowed
 CMD yb_has_team_semiclip
 CMD yb_think_fps
+CMD yb_freeze_bots
 CMD reze_bot_diagnostic
 SLEEP 30
 CMD reze_bot_diagnostic
@@ -46,8 +47,10 @@ EXPECT "yb_camping_allowed" is "0"
 EXPECT "yb_walking_allowed" is "0"
 EXPECT "yb_has_team_semiclip" is "1"
 EXPECT "yb_think_fps" is "60(\.0)?"
+EXPECT "yb_freeze_bots" is "0"
 EXPECT \[ReZE YaPB\] backend=yapb available=true .*bots=8 quota=8/
 EXPECT \[ReZE YaPB\].*moved=[4-8].*travel_max=([3-9][0-9][0-9]|[1-9][0-9]{3,}).*following=0
+EXPECT_NOT configuration is from an outdated bot version
 EXPECT_NOT \[ReZE-JS ERROR\]
 EXPECT_NOT FATAL ERROR
 EXPECT_NOT Sys_Error

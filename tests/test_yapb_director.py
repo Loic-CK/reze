@@ -24,6 +24,32 @@ class YapbDirectorTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("PASS: YaPB director", result.stdout)
 
+    def test_yapb_combat_safety_contract(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required for YaPB combat safety tests")
+        result = subprocess.run(
+            [node, "--no-warnings", "--experimental-vm-modules", "tests/yapb_combat_safety_test.mjs"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS: YaPB combat safety", result.stdout)
+
+    def test_yapb_navigation_contract(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required for YaPB navigation tests")
+        result = subprocess.run(
+            [node, "--no-warnings", "--experimental-vm-modules", "tests/yapb_navigation_test.mjs"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS: YaPB navigation", result.stdout)
+
     def test_yapb_runtime_config_contract(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = Path(tmp) / "yapb.cfg"
@@ -46,8 +72,9 @@ class YapbDirectorTest(unittest.TestCase):
             'yb_economics_rounds "0"',
             'yb_radio_mode "0"',
             'yb_check_darkness "0"',
-            'yb_path_astar_post_smooth "1"',
-            'yb_breakable_health_limit "2000.0"',
+            'yb_path_astar_post_smooth "0"',
+            'yb_breakable_health_limit "500.0"',
+            'yb_freeze_bots "0"',
         ):
             self.assertIn(expected, text)
 

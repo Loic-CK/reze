@@ -36,8 +36,9 @@ def patch_yapb_cfg(cfg_path: str, preserve_quota: bool = False) -> None:
         "yb_economics_rounds": "0",
         "yb_radio_mode": "0",
         "yb_check_darkness": "0",
-        "yb_path_astar_post_smooth": "1",
-        "yb_breakable_health_limit": "2000.0",
+        "yb_path_astar_post_smooth": "0",
+        "yb_breakable_health_limit": "500.0",
+        "yb_freeze_bots": "0",
     }
     for name, value in replacements.items():
         updated, count = re.subn(
@@ -50,12 +51,28 @@ def patch_yapb_cfg(cfg_path: str, preserve_quota: bool = False) -> None:
         fh.write(text)
 
 
+def _upgrade_yapb_custom_version(text: str) -> str:
+    """Bump legacy custom.cfg @version headers below 4.8 so YaPB 4.8 loads them."""
+    def replace_version(match: re.Match[str]) -> str:
+        major, minor = int(match.group(2)), int(match.group(3))
+        if (major, minor) >= (4, 8):
+            return match.group(0)
+        return f"{match.group(1)}4.8{match.group(4)}"
+
+    return re.sub(
+        r"(?mi)^([;/#\s]*@version:\s*)(\d+)\.(\d+)([ \t]*)$",
+        replace_version,
+        text,
+    )
+
+
 def patch_yapb_custom_cfg(cfg_path: str) -> None:
     """Teach YaPB to detect ReZE's registered zombie-mode cvar."""
     if not os.path.isfile(cfg_path):
         return
     with open(cfg_path, "r", encoding="utf-8", errors="replace") as fh:
         text = fh.read()
+    text = _upgrade_yapb_custom_version(text)
     match = re.search(r"(?mi)^(\s*)ZMDetectCvar\s*=\s*(.*?)\s*$", text)
     if not match:
         addition = "\nZMDetectCvar = zp_delay,zp_on,reze_native_standalone\n"

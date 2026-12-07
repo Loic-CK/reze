@@ -136,6 +136,10 @@ export function runItemsFxTests(runner) {
       classes.setPlayerClass(b.id, cls.key, true);
       const applied = classes.getAppliedModel(b.id);
       assert(applied === cls.model, `bot applied model '${applied}' != class model '${cls.model}'`);
+      assert(
+        b.model === cls.model,
+        `engine player userinfo model '${b.model}' != class model '${cls.model}'`
+      );
       const nowCls = classes.getPlayerClass(b.id);
       assert(nowCls && nowCls.key === cls.key, `player class key '${nowCls && nowCls.key}' != '${cls.key}'`);
       const newMax = Math.round(b.maxHealth);
@@ -145,6 +149,13 @@ export function runItemsFxTests(runner) {
       );
       if (prevCls && prevCls.key !== cls.key) {
         classes.setPlayerClass(b.id, prevCls.key, true);
+        assert(b.model === prevCls.model, `restored model '${b.model}' != '${prevCls.model}'`);
+      } else {
+        b.resetModel(false);
+        assert(
+          ["urban", "gsg9", "gign", "sas"].includes(b.model),
+          `reset CT bot model '${b.model}' not a valid varied CT skin`
+        );
       }
       return `bot=${b.id} class=${cls.key} model=${applied} maxHealth=${newMax}`;
     })

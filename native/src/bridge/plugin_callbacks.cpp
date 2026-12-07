@@ -131,6 +131,7 @@ void MM_ClientDisconnect(edict_t* pEntity) {
         g_HideMask[id] = 0u;
         reze::lasers::OnPlayerDisconnect(id);
         reze::world_ui::OnPlayerDisconnect(id);
+        reze::engine::SetBotCombatOverride(id, nullptr);
         reze::ez_compat::OnPlayerDisconnect(id);
         reze::events::OnPlayerDisconnect(id, "");
     }

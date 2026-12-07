@@ -206,7 +206,10 @@ export function initCore() {
   });
 
   reze.on("check_win_conditions", (ev) => {
-    if (live.endingByCore || !reze.server.gameStarted) {
+    if (live.endingByCore) {
+      return;
+    }
+    if (!reze.server.gameStarted && live.gameState === State.WAITING) {
       return;
     }
     ev.cancel();

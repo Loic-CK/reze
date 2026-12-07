@@ -566,6 +566,41 @@ needs_system_deps
             self.assertIn("UnlockThinkFPS = yes", text)
             self.assertIn("CustomCSDMSpawnPoint = view_spawn", text)
 
+    def test_yapb_custom_cfg_upgrades_legacy_version_to_4_8(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            legacy = os.path.join(tmp, "custom_legacy.cfg")
+            with open(legacy, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "; @package: YaPB\n"
+                    "; @version: 4.4\n"
+                    "ZMDetectCvar = zp_delay,zp_on\n"
+                )
+            ia.patch_yapb_custom_cfg(legacy)
+            with open(legacy, encoding="utf-8") as fh:
+                upgraded = fh.read()
+            self.assertIn("; @version: 4.8", upgraded)
+            self.assertNotIn("@version: 4.4", upgraded)
+            self.assertIn("reze_native_standalone", upgraded)
+            self.assertIn("UnlockThinkFPS = yes", upgraded)
+
+            current = os.path.join(tmp, "custom_v48.cfg")
+            with open(current, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "// @package: YaPB\n"
+                    "// @version: 4.8\n"
+                    "Mods {\n"
+                    "  ZMDetectCvar = zp_delay,zp_on,reze_native_standalone\n"
+                    "}\n"
+                    "Features {\n"
+                    "  UnlockThinkFPS = yes\n"
+                    "}\n"
+                )
+            with open(current, encoding="utf-8") as fh:
+                before = fh.read()
+            ia.patch_yapb_custom_cfg(current)
+            with open(current, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), before)
+
     def test_fresh_yapb_cfg_uses_fifteen_player_baseline(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = os.path.join(tmp, "yapb.cfg")
@@ -573,6 +608,7 @@ needs_system_deps
                 fh.write(
                     'yb_quota "0"\n'
                     'yb_join_after_player "1"\n'
+                    'yb_freeze_bots "1"\n'
                 )
             ia.patch_yapb_cfg(cfg)
             with open(cfg, encoding="utf-8") as fh:
@@ -589,8 +625,9 @@ needs_system_deps
             self.assertIn('yb_economics_rounds "0"', text)
             self.assertIn('yb_radio_mode "0"', text)
             self.assertIn('yb_check_darkness "0"', text)
-            self.assertIn('yb_path_astar_post_smooth "1"', text)
-            self.assertIn('yb_breakable_health_limit "2000.0"', text)
+            self.assertIn('yb_path_astar_post_smooth "0"', text)
+            self.assertIn('yb_breakable_health_limit "500.0"', text)
+            self.assertIn('yb_freeze_bots "0"', text)
 
     def test_existing_plugins_are_preserved_and_yapb_entry_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:

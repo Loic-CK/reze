@@ -486,6 +486,7 @@ declare module "reze" {
     fov: number;
     readonly activeWeaponId: number;
     readonly activeWeaponEnt: number;
+    readonly model: string;
 
     setTeam(team: CsTeam, sendTeamInfo?: boolean, checkWinConditions?: boolean): boolean;
     setArmor(armor: number, type: ArmorType): void;
@@ -542,6 +543,7 @@ declare module "reze" {
     readonly classname: string;
     readonly targetname: string;
     readonly target: string;
+    readonly model: string;
     readonly message: string;
 
     origin: Vec3;
@@ -1162,6 +1164,7 @@ declare module "reze" {
     setGoalNode(playerId: number, node: number): boolean;
     setMovement(playerId: number, enabled: boolean): boolean;
     setLookAt(playerId: number, origin: Vec3 | null): boolean;
+    setCombatOverride(playerId: number, spec: { aimPos: Vec3; moveGoal?: Vec3; fire?: boolean; ttlSec?: number } | null): boolean;
     getPathNode(playerId: number, offset: number): number;
     setDifficulty(playerId: number, difficulty: number): boolean;
     setPersonality(playerId: number, personality: number): boolean;

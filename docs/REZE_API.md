@@ -86,6 +86,7 @@ Thin interface to the external YaPB adapter.
 | method | `setGoalNode(playerId: number, node: number): boolean` |
 | method | `setMovement(playerId: number, enabled: boolean): boolean` |
 | method | `setLookAt(playerId: number, origin: Vec3 | null): boolean` |
+| method | `setCombatOverride(playerId: number, spec: { aimPos: Vec3; moveGoal?: Vec3; fire?: boolean; ttlSec?: number } | null): boolean` |
 | method | `getPathNode(playerId: number, offset: number): number` |
 | method | `setDifficulty(playerId: number, difficulty: number): boolean` |
 | method | `setPersonality(playerId: number, personality: number): boolean` |
@@ -432,6 +433,7 @@ These are native opaque handles, not serializable records. Identity and engine-o
 | property | `fov: number` |  |
 | property | `readonly activeWeaponId: number` |  |
 | property | `readonly activeWeaponEnt: number` |  |
+| property | `readonly model: string` |  |
 | method | `setTeam(team: CsTeam, sendTeamInfo?: boolean, checkWinConditions?: boolean): boolean` |  |
 | method | `setArmor(armor: number, type: ArmorType): void` |  |
 | method | `respawn(): boolean` |  |
@@ -481,6 +483,7 @@ These are native opaque handles, not serializable records. Identity and engine-o
 | property | `readonly classname: string` |
 | property | `readonly targetname: string` |
 | property | `readonly target: string` |
+| property | `readonly model: string` |
 | property | `readonly message: string` |
 | property | `origin: Vec3` |
 | property | `velocity: Vec3` |

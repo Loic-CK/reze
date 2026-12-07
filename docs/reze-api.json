@@ -527,6 +527,28 @@
           },
           {
             "kind": "method",
+            "name": "setCombatOverride",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "playerId",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "spec",
+                "type": "{ aimPos: Vec3; moveGoal?: Vec3; fire?: boolean; ttlSec?: number } | null",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
             "name": "getPathNode",
             "description": "",
             "optional": false,
@@ -6618,6 +6640,14 @@
           },
           {
             "kind": "property",
+            "name": "model",
+            "description": "",
+            "readonly": true,
+            "optional": false,
+            "type": "string"
+          },
+          {
+            "kind": "property",
             "name": "message",
             "description": "",
             "readonly": true,
@@ -8713,6 +8743,14 @@
             "type": "number"
           },
           {
+            "kind": "property",
+            "name": "model",
+            "description": "",
+            "readonly": true,
+            "optional": false,
+            "type": "string"
+          },
+          {
             "kind": "method",
             "name": "setTeam",
             "description": "",
@@ -10802,6 +10840,14 @@
           "type": "number"
         },
         {
+          "kind": "property",
+          "name": "model",
+          "description": "",
+          "readonly": true,
+          "optional": false,
+          "type": "string"
+        },
+        {
           "kind": "method",
           "name": "setTeam",
           "description": "",
@@ -11619,6 +11665,14 @@
         {
           "kind": "property",
           "name": "target",
+          "description": "",
+          "readonly": true,
+          "optional": false,
+          "type": "string"
+        },
+        {
+          "kind": "property",
+          "name": "model",
           "description": "",
           "readonly": true,
           "optional": false,

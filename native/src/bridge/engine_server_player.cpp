@@ -223,19 +223,26 @@ bool SetPlayerTeam(int id, CsTeam team, bool sendTeamInfo, bool checkWinConditio
     if (!pl) return false;
     pl->m_iTeam = static_cast<TeamName>(team);
     if (sendTeamInfo) {
-        if (!g_MsgIds.teamInfo) g_MsgIds.teamInfo = ResolveUserMsg("TeamInfo");
-        if (g_MsgIds.teamInfo) {
-            const char* teamStr = "UNASSIGNED";
-            switch (team) {
-                case CsTeam::Terrorist: teamStr = "TERRORIST"; break;
-                case CsTeam::CT:        teamStr = "CT"; break;
-                case CsTeam::Spectator: teamStr = "SPECTATOR"; break;
-                default:                teamStr = "UNASSIGNED"; break;
-            }
-            if (BeginMsgToTarget(0, g_MsgIds.teamInfo, true)) {
-                g_engfuncs.pfnWriteByte(id);
-                g_engfuncs.pfnWriteString(teamStr);
-                g_engfuncs.pfnMessageEnd();
+        if (auto* cs = pl->CSPlayer()) {
+            // TeamChangeUpdate emits TeamInfo through cs.so's Metamod-hooked
+            // g_engfuncs so sibling plugins (YaPB) observe team changes and
+            // refresh ZM/human classification, instead of bypassing Metamod.
+            cs->TeamChangeUpdate();
+        } else {
+            if (!g_MsgIds.teamInfo) g_MsgIds.teamInfo = ResolveUserMsg("TeamInfo");
+            if (g_MsgIds.teamInfo) {
+                const char* teamStr = "UNASSIGNED";
+                switch (team) {
+                    case CsTeam::Terrorist: teamStr = "TERRORIST"; break;
+                    case CsTeam::CT:        teamStr = "CT"; break;
+                    case CsTeam::Spectator: teamStr = "SPECTATOR"; break;
+                    default:                teamStr = "UNASSIGNED"; break;
+                }
+                if (BeginMsgToTarget(0, g_MsgIds.teamInfo, true)) {
+                    g_engfuncs.pfnWriteByte(id);
+                    g_engfuncs.pfnWriteString(teamStr);
+                    g_engfuncs.pfnMessageEnd();
+                }
             }
         }
     }
@@ -265,11 +272,8 @@ bool ForceJoinPlayerTeam(int id, CsTeam team, bool respawnIfAllowed) {
     pl->m_iJoiningState = JOINED;
     pl->m_iMenu = Menu_OFF;
     pl->m_bTeamChanged = false;
-    if (team == CsTeam::CT && pl->m_iModelName == MODEL_UNASSIGNED) {
-        pl->m_iModelName = MODEL_URBAN;
-    } else if (team == CsTeam::Terrorist && pl->m_iModelName == MODEL_UNASSIGNED) {
-        pl->m_iModelName = MODEL_TERROR;
-    }
+    pl->m_iTeam = static_cast<TeamName>(team);
+    AssignVariedDefaultModel(pl, id);
     SetPlayerTeam(id, team, true, false);
     if (respawnIfAllowed && (team == CsTeam::CT || team == CsTeam::Terrorist) &&
         !IsPlayerAlive(id)) {
@@ -533,6 +537,46 @@ void ClientCommand(int id, const char* cmd) {
     if (e) {
         g_engfuncs.pfnClientCommand(e, "%s\n", cmd);
     }
+}
+
+void ClearAllBotCombatOverrides() {
+    g_BotCombatOverrides.fill({});
+}
+
+static bool IsNonFirearmWeapon(int weaponId) {
+    return weaponId == WEAPON_KNIFE || weaponId == WEAPON_HEGRENADE ||
+           weaponId == WEAPON_FLASHBANG || weaponId == WEAPON_SMOKEGRENADE || weaponId == WEAPON_C4;
+}
+
+bool SetBotCombatOverride(int id, const BotCombatOverride* spec) {
+    if (id < 1 || id > MaxClientsSafe()) return false;
+    if (!spec || !spec->active) {
+        g_BotCombatOverrides[id] = {};
+        return true;
+    }
+    if (!IsPlayerBot(id) || !IsPlayerConnected(id) || !IsPlayerAlive(id)) {
+        g_BotCombatOverrides[id] = {};
+        return false;
+    }
+    g_BotCombatOverrides[id] = *spec;
+    g_BotCombatOverrides[id].active = true;
+
+    if (spec->fire) {
+        CBasePlayer* pl = GetBasePlayerSafe(id);
+        if (pl && pl->CSPlayer()) {
+            CBasePlayerWeapon* active =
+                pl->m_pActiveItem ? static_cast<CBasePlayerWeapon*>(pl->m_pActiveItem) : nullptr;
+            if (!active || IsNonFirearmWeapon(active->m_iId)) {
+                CBasePlayerItem* pick = pl->m_rgpPlayerItems[PRIMARY_WEAPON_SLOT]
+                                            ? pl->m_rgpPlayerItems[PRIMARY_WEAPON_SLOT]
+                                            : pl->m_rgpPlayerItems[PISTOL_SLOT];
+                if (pick) {
+                    pl->CSPlayer()->SwitchWeapon(pick);
+                }
+            }
+        }
+    }
+    return true;
 }
 
 void ExecuteRadiusDamage(const Vec3& origin, int inflictor, int attacker, float damage, float radius, int damageBits) {

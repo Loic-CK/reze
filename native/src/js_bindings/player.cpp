@@ -197,6 +197,10 @@ JSValue Player_resetMaxSpeed(JSContext* ctx, JSValueConst tv, int /*argc*/, JSVa
     return JS_UNDEFINED;
 }
 
+JSValue Player_getModel(JSContext* ctx, JSValueConst tv) {
+    return JS_NewString(ctx, engine::GetPlayerModel(GetPlayerId(tv)).c_str());
+}
+
 JSValue Player_setModel(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
     if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player mutation");
     const std::string model = argc >= 1 ? ToStdString(ctx, argv[0]) : "";

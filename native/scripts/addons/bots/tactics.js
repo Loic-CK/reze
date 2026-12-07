@@ -7,6 +7,12 @@ const DEFEND_VANGUARD_JOIN_RANGE = 450;
 const MARKER_FALLBACK_ARRIVAL = 180;
 const TELEPORT_TRIGGER_MIN_HUMAN_DIST = 900;
 const TELEPORT_MIN_GAIN = 350;
+const ZOMBIE_PIT_DROP_Z = 200;
+
+function computeMedianZ(players) {
+  const zs = players.map((p) => Number(p.origin.z) || 0).sort((a, b) => a - b);
+  return zs.length > 0 ? zs[Math.floor(zs.length / 2)] : 0;
+}
 
 function distance(a, b) {
   if (!a || !b) return Infinity;
@@ -113,6 +119,7 @@ export function createTactics({
       if (!tactics.enabled) return false;
       if (now - prev.time < tactics.goalReassertSec) return false;
       const state = reze.bots.getState?.(id);
+      if ((Number(state?.enemy) || 0) > 0) return false;
       const dist = state?.origin ? distance(state.origin, origin) : 0;
       const goalVal = Number(state?.goal ?? -1);
       const drifted = prev.lastGoalId >= 0 && goalVal !== prev.lastGoalId;
@@ -262,15 +269,53 @@ export function createTactics({
     const humans = getLivePlayers(reze).filter((p) => !core.isZombie?.(p.id) && p.origin);
     if (humans.length === 0) return;
 
+    const medianZ = computeMedianZ(humans);
+    const mainPackRaw = humans.filter((h) => h.origin.z >= medianZ - ZOMBIE_PIT_DROP_Z);
+    const mainPackHumans = mainPackRaw.length > 0 ? mainPackRaw : humans;
+
     let hx = 0;
     let hy = 0;
     let hz = 0;
-    for (const h of humans) {
+    for (const h of mainPackHumans) {
       hx += h.origin.x;
       hy += h.origin.y;
       hz += h.origin.z;
     }
-    const packCentroid = { x: hx / humans.length, y: hy / humans.length, z: hz / humans.length };
+    const packCentroid = {
+      x: hx / mainPackHumans.length,
+      y: hy / mainPackHumans.length,
+      z: hz / mainPackHumans.length,
+    };
+
+    const escapeTarget = progression.getActiveTarget?.(roundKey) || null;
+    const humanTrapSet = new Set();
+    if (
+      escapeTarget?.origin &&
+      typeof reze.bots.hasGraph === "function" &&
+      reze.bots.hasGraph() &&
+      typeof reze.bots.findNearestNode === "function" &&
+      typeof reze.bots.isNodeReachable === "function"
+    ) {
+      const escapeNode = reze.bots.findNearestNode(escapeTarget.origin, 256);
+      if (escapeNode >= 0) {
+        for (const h of humans) {
+          const hNode = reze.bots.findNearestNode(h.origin, 192);
+          if (hNode >= 0 && !reze.bots.isNodeReachable(hNode, escapeNode)) {
+            humanTrapSet.add(h.id);
+          }
+        }
+      }
+    }
+
+    let medianEscapeDist = Infinity;
+    if (escapeTarget?.origin) {
+      const escDists = mainPackHumans
+        .map((h) => distance(h.origin, escapeTarget.origin))
+        .sort((a, b) => a - b);
+      if (escDists.length > 0) medianEscapeDist = escDists[Math.floor(escDists.length / 2)];
+    }
+
+    const assignedStragglers = new Map();
     const teleports = progression.getActiveCatchupTeleports();
     const now = Number(reze.server?.gameTime) || 0;
 
@@ -278,15 +323,44 @@ export function createTactics({
       if (!core.isZombie?.(id)) continue;
       const state = reze.bots.getState?.(id);
       if (!state?.alive || !state.origin) continue;
+      if (overrideModes.has(id)) continue;
       clearLookOverride(id);
 
-      if ((Number(state.enemy) || 0) > 0 && state.enemyReachable) {
+      const safeHumans = humans.filter(
+        (h) => h.origin.z >= state.origin.z - ZOMBIE_PIT_DROP_Z && !humanTrapSet.has(h.id)
+      );
+      const pool = safeHumans.length > 0 ? safeHumans : humans;
+
+      const enemyId = Number(state.enemy) || 0;
+      const enemyPlayer = enemyId > 0 ? reze.players?.byId?.(enemyId) : null;
+      const enemyIsPitDrop = Boolean(
+        safeHumans.length > 0 &&
+          enemyPlayer?.origin &&
+          (enemyPlayer.origin.z < state.origin.z - ZOMBIE_PIT_DROP_Z || humanTrapSet.has(enemyId))
+      );
+      const { dist: nearAnyDist } = nearestEntity(state.origin, humans);
+      const enemyNear = Boolean(
+        (enemyPlayer?.origin && distance(state.origin, enemyPlayer.origin) <= 320) ||
+          nearAnyDist <= 320
+      );
+      if (enemyId > 0 && !enemyIsPitDrop && (state.enemyReachable || enemyNear)) {
         botModes.set(id, "HUNT");
         continue;
       }
 
-      const { entity: nearHuman, dist: nearHumanDist } = nearestEntity(state.origin, humans);
+      let chooseFrom = pool;
+      if (pool.length >= 2) {
+        const preferred = pool.filter(
+          (h) =>
+            (assignedStragglers.get(h.id) || 0) === 0 ||
+            (escapeTarget?.origin && distance(h.origin, escapeTarget.origin) <= medianEscapeDist)
+        );
+        if (preferred.length > 0) chooseFrom = preferred;
+      }
+
+      const { entity: nearHuman, dist: nearHumanDist } = nearestEntity(state.origin, chooseFrom);
       if (!nearHuman) continue;
+      assignedStragglers.set(nearHuman.id, (assignedStragglers.get(nearHuman.id) || 0) + 1);
 
       let chosenTeleport = null;
       if (nearHumanDist > TELEPORT_TRIGGER_MIN_HUMAN_DIST && teleports.length > 0) {
@@ -310,11 +384,17 @@ export function createTactics({
           chosenTeleport.triggerOrigin,
           `${roundKey}:zm:tp:${chosenTeleport.triggerBspIndex}`,
           now,
-          false
+          enemyIsPitDrop
         );
       } else {
         botModes.set(id, "HUNT");
-        issueGoal(id, nearHuman.origin, `${roundKey}:zm:hunt:${nearHuman.id}`, now, false);
+        issueGoal(
+          id,
+          nearHuman.origin,
+          `${roundKey}:zm:hunt:${nearHuman.id}`,
+          now,
+          enemyIsPitDrop
+        );
       }
     }
   }
@@ -394,7 +474,17 @@ export function createTactics({
     forceReassignBot,
     getDesiredPersonality,
     setBotOverrideMode: (id, mode) => { overrideModes.set(id, mode); },
-    clearBotOverrideModes: () => { overrideModes.clear(); },
+    hasOverrideMode: (id) => overrideModes.has(id),
+    clearBotOverrideMode: (id) => { overrideModes.delete(id); },
+    clearBotOverrideModes: (modes = null) => {
+      if (!Array.isArray(modes)) {
+        overrideModes.clear();
+        return;
+      }
+      for (const [id, m] of overrideModes.entries()) {
+        if (modes.includes(m)) overrideModes.delete(id);
+      }
+    },
     getPhase: () => squadPhase,
     getBotDiagnostic: (id) => ({
       role: botRoles.get(id) || (core.isZombie?.(id) ? "zombie" : "vanguard"),

@@ -39,6 +39,7 @@ void InstallPlayerPrototype(JSContext* ctx) {
     SetGetterSetter(ctx, proto, "fov", Player_getFov, Player_setFov);
     SetGetterSetter(ctx, proto, "activeWeaponId", Player_getActiveWeaponId, nullptr);
     SetGetterSetter(ctx, proto, "activeWeaponEnt", Player_getActiveWeaponEnt, nullptr);
+    SetGetterSetter(ctx, proto, "model", Player_getModel, nullptr);
 
     SetMethod(ctx, proto, "setTeam", Player_setTeam, 3);
     SetMethod(ctx, proto, "setArmor", Player_setArmor, 2);
@@ -91,6 +92,7 @@ void InstallEntityPrototype(JSContext* ctx) {
     SetGetterSetter(ctx, proto, "classname", Entity_getClassname, nullptr);
     SetGetterSetter(ctx, proto, "targetname", Entity_getTargetname, nullptr);
     SetGetterSetter(ctx, proto, "target", Entity_getTarget, nullptr);
+    SetGetterSetter(ctx, proto, "model", Entity_getModel, nullptr);
     SetGetterSetter(ctx, proto, "message", Entity_getMessage, nullptr);
     SetGetterSetter(ctx, proto, "origin", Entity_getOrigin, Entity_setOrigin);
     SetGetterSetter(ctx, proto, "velocity", Entity_getVelocity, Entity_setVelocity);
@@ -386,6 +388,7 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, botsObj, "setGoalNode", Bots_setGoalNode, 2);
     SetMethod(ctx, botsObj, "setMovement", Bots_setMovement, 2);
     SetMethod(ctx, botsObj, "setLookAt", Bots_setLookAt, 2);
+    SetMethod(ctx, botsObj, "setCombatOverride", Bots_setCombatOverride, 2);
     SetMethod(ctx, botsObj, "getPathNode", Bots_getPathNode, 2);
     SetMethod(ctx, botsObj, "setDifficulty", Bots_setDifficulty, 2);
     SetMethod(ctx, botsObj, "setPersonality", Bots_setPersonality, 2);

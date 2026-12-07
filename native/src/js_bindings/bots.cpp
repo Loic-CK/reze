@@ -350,6 +350,40 @@ JSValue Bots_setLookAt(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     return SetLookAt(ctx, argc, argv);
 }
 
+JSValue Bots_setCombatOverride(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    int entity = 0;
+    if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
+    if (argc < 2 || JS_IsNull(argv[1]) || JS_IsUndefined(argv[1])) {
+        return JS_NewBool(ctx, engine::SetBotCombatOverride(entity, nullptr));
+    }
+    if (!JS_IsObject(argv[1])) {
+        return JS_ThrowTypeError(ctx, "combat override spec must be an object or null");
+    }
+    JSValueConst spec = argv[1];
+    engine::BotCombatOverride ov{};
+    ov.active = true;
+    JSValue aimVal = JS_GetPropertyStr(ctx, spec, "aimPos");
+    const bool okAim = JS_IsObject(aimVal) && ReadVec3Object(ctx, aimVal, ov.aimPos);
+    JS_FreeValue(ctx, aimVal);
+    if (!okAim) {
+        return JS_ThrowTypeError(ctx, "spec.aimPos must contain numeric x, y, and z");
+    }
+    JSValue goalVal = JS_GetPropertyStr(ctx, spec, "moveGoal");
+    if (JS_IsObject(goalVal)) {
+        if (!ReadVec3Object(ctx, goalVal, ov.moveGoal)) {
+            JS_FreeValue(ctx, goalVal);
+            return JS_ThrowTypeError(ctx, "spec.moveGoal must contain numeric x, y, and z");
+        }
+        ov.hasMoveGoal = true;
+    }
+    JS_FreeValue(ctx, goalVal);
+    ov.fire = GetPropBool(ctx, spec, "fire", true);
+    const double rawTtl = GetPropDouble(ctx, spec, "ttlSec", 1.5);
+    const double ttlSec = std::clamp(std::isfinite(rawTtl) ? rawTtl : 1.5, 0.2, 5.0);
+    ov.expiresAt = engine::GetGameTime() + ttlSec;
+    return JS_NewBool(ctx, engine::SetBotCombatOverride(entity, &ov));
+}
+
 JSValue Bots_getPathNode(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return GetPathNode(ctx, argc, argv);
 }

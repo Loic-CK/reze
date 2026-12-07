@@ -65,6 +65,7 @@ bool InitReGameHooks(void* gameDllSymbol) {
         g_ReGameHookchains->CBasePlayer_HasRestrictItem()->registerHook(&Hook_CBasePlayer_HasRestrictItem);
         g_ReGameHookchains->CSGameRules_CanHavePlayerItem()->registerHook(&Hook_CSGameRules_CanHavePlayerItem);
         g_ReGameHookchains->CBasePlayer_Blind()->registerHook(&Hook_CBasePlayer_Blind);
+        g_ReGameHookchains->PM_Move()->registerHook(&Hook_PM_Move);
         g_ReGameHookchains->PM_Jump()->registerHook(&Hook_PM_Jump);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultDeploy()->registerHook(&Hook_CBasePlayerWeapon_DefaultDeploy);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultReload()->registerHook(&Hook_CBasePlayerWeapon_DefaultReload);
@@ -82,7 +83,7 @@ bool InitReGameHooks(void* gameDllSymbol) {
     }
 
     char buf[160];
-    std::snprintf(buf, sizeof(buf), "[ReZE Native] Acquired ReGameDLL API v%d.%d (28 hookchains active).", major, minor);
+    std::snprintf(buf, sizeof(buf), "[ReZE Native] Acquired ReGameDLL API v%d.%d (29 hookchains active).", major, minor);
     reze::engine::LogInfo(buf);
     return true;
 }
@@ -210,6 +211,7 @@ void ShutdownReGameHooks() {
         g_ReGameHookchains->CBasePlayer_HasRestrictItem()->unregisterHook(&Hook_CBasePlayer_HasRestrictItem);
         g_ReGameHookchains->CSGameRules_CanHavePlayerItem()->unregisterHook(&Hook_CSGameRules_CanHavePlayerItem);
         g_ReGameHookchains->CBasePlayer_Blind()->unregisterHook(&Hook_CBasePlayer_Blind);
+        g_ReGameHookchains->PM_Move()->unregisterHook(&Hook_PM_Move);
         g_ReGameHookchains->PM_Jump()->unregisterHook(&Hook_PM_Jump);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultDeploy()->unregisterHook(&Hook_CBasePlayerWeapon_DefaultDeploy);
         g_ReGameHookchains->CBasePlayerWeapon_DefaultReload()->unregisterHook(&Hook_CBasePlayerWeapon_DefaultReload);
@@ -249,6 +251,7 @@ void OnBridgeMapStart() {
     g_NativeBossEnts.clear();
     g_AirJumpsUsed.fill(0);
     g_PlayerIsBot.fill(false);
+    reze::engine::ClearAllBotCombatOverrides();
     g_BridgeServerActive = true;
     g_PrecacheOpen = true;
     g_PrecachedModels.clear();
@@ -275,6 +278,7 @@ void OnBridgeMapEnd() {
     g_NativeBossEnts.clear();
     g_AirJumpsUsed.fill(0);
     g_PlayerIsBot.fill(false);
+    reze::engine::ClearAllBotCombatOverrides();
     g_BridgeServerActive = false;
     g_PrecacheOpen = false;
     g_PrecachedModels.clear();
@@ -292,6 +296,7 @@ void OnBridgePlayerPutInServer(int id) {
     if (id >= 1 && id <= reze::kMaxPlayers) {
         g_AirJumpsUsed[id] = 0;
         g_PlayerIsBot[id] = false;
+        g_BotCombatOverrides[id] = {};
         (void)reze::engine::IsPlayerBot(id);
     }
 }
@@ -300,6 +305,7 @@ void OnBridgePlayerDisconnect(int id) {
     if (id >= 1 && id <= reze::kMaxPlayers) {
         g_AirJumpsUsed[id] = 0;
         g_PlayerIsBot[id] = false;
+        g_BotCombatOverrides[id] = {};
         CloseMenuSlotSilent(id);
     }
 }

@@ -7,6 +7,7 @@ JSValue Entity_getValid(JSContext* ctx, JSValueConst tv) { return JS_NewBool(ctx
 JSValue Entity_getClassname(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetEntityClassname(GetEntityId(tv)).c_str()); }
 JSValue Entity_getTargetname(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetEntityTargetname(GetEntityId(tv)).c_str()); }
 JSValue Entity_getTarget(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetEntityTarget(GetEntityId(tv)).c_str()); }
+JSValue Entity_getModel(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetEntityModel(GetEntityId(tv)).c_str()); }
 JSValue Entity_getMessage(JSContext* ctx, JSValueConst tv) { return JS_NewString(ctx, engine::GetEntityMessage(GetEntityId(tv)).c_str()); }
 
 JSValue Entity_getOrigin(JSContext* ctx, JSValueConst tv) { return MakeVec3Object(ctx, engine::GetEntityOrigin(GetEntityId(tv))); }

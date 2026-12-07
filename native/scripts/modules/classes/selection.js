@@ -32,6 +32,21 @@ function resolveClassForPlayer(id, team, role) {
     return prefId;
   }
 
+  const player = reze.players.byId(id);
+  if (
+    player &&
+    player.bot &&
+    ((team === core.Team.ZOMBIE && role === core.Role.ZOMBIE) ||
+      (team === core.Team.HUMAN && role === core.Role.HUMAN))
+  ) {
+    const pool = state.classList.filter(
+      (c) => c.team === team && c.role === role && canPlayerUseClass(id, c)
+    );
+    if (pool.length > 1) {
+      return pool[Math.floor(Math.random() * pool.length)].id;
+    }
+  }
+
   const defaultKey =
     team === core.Team.HUMAN ? state.cfgDefaultHumanKey : state.cfgDefaultZombieKey;
   const defKeyId = state.classKeyToId.get(defaultKey);

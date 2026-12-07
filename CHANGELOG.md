@@ -11,6 +11,84 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Fixed bot and zombie skins staying stuck on base CT `sas`/`urban` models
+  (`native/src/bridge/{engine_items,engine_server_player,regame_internal}.*`,
+  `native/scripts/modules/classes/selection.js`, `Player.model`):
+  - Fixed `SetPlayerModel()` to call `CCSPlayer::SetPlayerModel(pl->m_bHasC4)`
+    after `SetPlayerModelEx(modelName)` so `userinfo["model"]` updates and
+    broadcasts immediately on mid-round infection or class switches.
+  - Varied default human/T skins (`urban`, `gsg9`, `gign`, `sas` / `terror`,
+    `leet`, `arctic`, `guerilla`) in `ResetPlayerModel()` and
+    `ForceJoinPlayerTeam()`, varied regular bot zombie class assignment across
+    all usable zombie classes (`zm_classic`, `zm_fast`, `zm_heavy`), and exposed
+    read-only `Player.model`.
+- Added unified pit-ladder climb-out and broken walkable bridge avoidance for
+  YaPB bots (`native/src/bridge/{engine_server_player,regame_hooks}.cpp`,
+  `addons/bots/{navigation,bridge_detour,hazards,tactics,runtime}.js`):
+  - Extended `Hook_PM_Move` (`reze.bots.setCombatOverride`) to support
+    non-firing (`fire: false`) `MOVETYPE_WALK` / `MOVETYPE_FLY` navigation and
+    ladder climbing without forcing firearm swaps, reloads, or gunfire.
+  - Added `addons/bots/navigation.js` and `addons/bots/bridge_detour.js` to
+    auto-probe `func_ladder` open faces and top exits from BSP bounds, steer
+    pit-trapped human and zombie bots around obstacles to pit ladders, climb
+    past top ledges before releasing back to YaPB, and detour/edge-guard bots
+    away from destroyed walkable `func_breakable` bridges.
+- Fixed boss-arena focus and gunfire for human YaPB bots
+  (`native/src/bridge/{engine_server_player,regame_hooks,regame_lifecycle}.cpp`,
+  `native/src/js_bindings/bots.cpp`, `addons/bots/{config,hazards,runtime}.js`):
+  - Added `reze.bots.setCombatOverride(playerId, spec | null)` enforced in
+    `Hook_PM_Move` so bots engaged in a boss fight keep a firearm equipped,
+    aim cleanly at the boss, reload on empty clip, fire real CS 1.6 weapon
+    bursts/bullets, and kite inside the boss arena without YaPB routing them
+    back to out-of-arena graph nodes.
+  - Detect active scripted bosses directly via `bosses.getActiveBosses()` even
+    when `director.getBossState()` is idle, subscribe immediately to boss spawn
+    and defeat events, allow boss LOS traces hitting the boss entity's own
+    bbox (`ignoreMonsters = true`), track boss chest origins at 10 Hz, and
+    dynamically toggle `yb_ignore_enemies` while no zombies threaten humans
+    or the arena.
+- Fixed `check_win_conditions` in `core/engine/runtime.js` to block vanilla
+  `CheckWinConditions()` / `Game_Commencing` resets once the state machine
+  leaves `WAITING`, preventing abrupt round restarts on non-infection deaths.
+- Updated Boss AI target selection (`addons/boss_ai/{state,fsm}.js`) so bosses
+  target human bots alongside real human players with diminishing-returns
+  threat weighting and roll across different targets when each focus window
+  expires or after finishing an ability cast.
+- Exposed read-only `Entity.model` in native QuickJS bindings (`entity.cpp` /
+  `js_bindings.cpp` / `reze.d.ts` / `mock_reze.mjs`), raised default
+  `bots.behavior.button_use_radius` to `128.0`, and hardened
+  `addons/bots/progression.js` (`pressActiveButton` uses `ignoreMonsters = true`
+  and button AABB surface distance, with `findLiveButton` falling back to
+  `target` + centroid proximity) so bots reliably press unnamed brush escape
+  buttons at the end of maps like `ze_jurassicpark4`.
+- Upgraded Zombie Horde director in `addons/bots/tactics.js`: filtered out
+  pit-fallen human stragglers (`> 200` units below or unreachable from escape)
+  while upper-pack humans remain alive, prevented zombies from dogpiling a
+  single lagging straggler, and routed pit-trapped zombies (`pathLength === 0` or
+  `stuckTime >= 2.0`) to climb nearby `func_ladder` entities.
+- Fixed bot escape progression with unnamed brush buttons, toggle doors, and
+  multiple vehicles (`addons/bots/{progression,runtime}.js`): skipped
+  `SF_DOOR_TOGGLE` (`spawnflags & 32`) defensive gates and optional side trams
+  in `intermediateButtonTarget()`, prioritized escape-named vehicles (`rescate` /
+  `escape` / `heli`) and routed to their summon button until nearby boarding
+  range, matched/pressed unnamed buttons via BSP `model`, propagated activation
+  across shared `targetBspIndices`, and surfaced active `tgt=` in
+  `reze_bot_status`.
+- Fixed bot plank traversal, breakable bridge sabotage, and team combat on YaPB
+  servers: routed `SetPlayerTeam()` `TeamInfo` updates through ReGameDLL
+  `CCSPlayer::TeamChangeUpdate()` so Metamod/YaPB observe CT/Terrorist team
+  changes and engage enemies; reverted `yb_path_astar_post_smooth` to `0` and
+  `yb_breakable_health_limit` to `500.0`; protected horizontal walkable
+  `func_breakable` planks from human-bot gunfire; guarded `issueGoal()`,
+  zombie combat, and stuck recovery against interrupting active fights or
+  jumping near narrow ledge drop-offs.
+- Fixed `"Bots do not move"` on local/deployed YaPB servers: enforced
+  `yb_freeze_bots "0"` in `patch_yapb_cfg()` and `syncBehavior()`, upgraded
+  outdated `custom.cfg` `@version` headers below `4.8` in
+  `patch_yapb_custom_cfg()` so YaPB 4.8 loads `ZMDetectCvar` and
+  `UnlockThinkFPS`, deferred the missing-graph warning past initial boot in
+  `addons/bots/runtime.js`, and cached per-round BSP causal graph, entities,
+  and objectives in `addons/bots/progression.js`.
 - Expanded `reze.bots` native YaPB bindings with navigation graph inspection,
   node-goal/movement/look-at controls, extended `BotState` diagnostics, silent
   non-quota-reducing kick options, and `IBotChatAPI` (`setChatMode`,
