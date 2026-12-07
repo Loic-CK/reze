@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace reze {
@@ -586,6 +587,9 @@ void OnGameText(int ent, int activator, const char* targetname, const char* mess
 // Swept Laser Engine
 void OnLaserHit(int laserId, const char* tag, int playerId, const Vec3& hitPos, const Vec3& velocity, bool ducking);
 
+// NextClient Progressive Enhancement
+void OnNextClientReady(int playerId, const char* version, bool verified, const char* platform);
+
 } // namespace events
 
 // ============================================================================
@@ -938,6 +942,55 @@ int GetDoubleJumpMaxAirJumps();
 int GetPlayerAirJumpsUsed(int id);
 
 int GetPointContents(const Vec3& point);
+
+// --- NextClient Progressive Enhancement (optional wire layer) ---
+struct NextClientInfo {
+    bool active = false;
+    bool verified = false;
+    std::string version;
+    int major = 0;
+    int minor = 0;
+    int patch = 0;
+    std::string platform;
+};
+
+struct NextClientHudSprite {
+    int channel = 0;
+    std::string sprite;
+    uint8_t r = 255;
+    uint8_t g = 255;
+    uint8_t b = 255;
+    uint8_t alpha = 255;
+    int frame = 0;
+    float frameRate = 0.0f;
+    float inTime = 0.0f;
+    float holdTime = 2.0f;
+    float outTime = 0.0f;
+    float x = 0.5f;
+    float y = 0.5f;
+    int rectLeft = 0;
+    int rectTop = 0;
+    int rectRight = 0;
+    int rectBottom = 0;
+    float scaleX = 1.0f;
+    float scaleY = 1.0f;
+    int renderMode = 5;
+};
+
+struct NextClientStats {
+    int activeClients = 0;
+    int sandboxCvarMsgId = 0;
+    int hudSpriteMsgId = 0;
+    int privateAssets = 0;
+};
+
+bool IsNextClient(int id);
+NextClientInfo GetNextClientInfo(int id);
+bool SendSandboxCvars(int playerId, const std::vector<std::pair<std::string, std::string>>& cvars);
+bool SendHudSprite(int playerId, const NextClientHudSprite& spec);
+bool ClearHudSprite(int playerId, int channel);
+bool RegisterNextClientAsset(const char* origPath, const char* nclPath, bool replace = false);
+NextClientStats GetNextClientStats();
 
 } // namespace engine
 

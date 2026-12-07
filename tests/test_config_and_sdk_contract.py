@@ -185,7 +185,7 @@ class ConfigAndSdkContractTests(unittest.TestCase):
         for domain in ("classes", "weapons", "items", "rpg", "bots"):
             core[domain] = load_json("configs/reze/%s.json" % domain)
             origins[domain] = "configs/reze/%s.json" % domain
-        for opt_domain in ("precache", "stripper", "retention"):
+        for opt_domain in ("precache", "stripper", "retention", "nextclient"):
             opt_path = os.path.join(REPO_ROOT, "configs", "reze", "%s.json" % opt_domain)
             if os.path.isfile(opt_path):
                 core[opt_domain] = load_json("configs/reze/%s.json" % opt_domain)
@@ -544,6 +544,60 @@ class ConfigAndSdkContractTests(unittest.TestCase):
         self.assertIn("retention.discord.events.map_start", paths)
         self.assertIn("retention.discord.cooldown_seconds", paths)
         self.assertIn("retention.discord.max_queue_files", paths)
+
+    def test_nextclient_domain_validation_contract(self):
+        nextclient_path = os.path.join(REPO_ROOT, "configs", "reze", "nextclient.json")
+        if os.path.isfile(nextclient_path):
+            checked_in = load_json("configs/reze/nextclient.json")
+            self.assertIsInstance(checked_in.get("enabled"), bool)
+            self.assertIsInstance(checked_in.get("welcome_message"), bool)
+            self.assertTrue(is_finite_number(checked_in.get("bonus_xp_mult")) and checked_in["bonus_xp_mult"] >= 0)
+            self.assertIsInstance(checked_in.get("cvar_sandbox"), dict)
+            self.assertIsInstance(checked_in.get("boss_hud_sprite"), dict)
+            self.assertIsInstance(checked_in.get("materia_hud_sprite"), dict)
+            self.assertIsInstance(checked_in.get("private_assets"), list)
+
+        payload = {
+            "valid": {
+                "nextclient": {
+                    "enabled": True,
+                    "welcome_message": True,
+                    "bonus_xp_mult": 1.15,
+                    "cvar_sandbox": {"cl_minmodels": "0"},
+                    "boss_hud_sprite": {
+                        "enabled": True, "channel": 1, "sprite": "sprites/reze_boss_hp.spr",
+                        "x": 0.5, "y": 0.12, "scale_x": 1.0, "scale_y": 1.0, "alpha": 230, "render_mode": 5,
+                    },
+                    "materia_hud_sprite": {
+                        "enabled": False, "channel": 2, "sprite": "sprites/reze_materia_hud.spr",
+                        "x": 0.03, "y": 0.32, "scale_x": 0.8, "scale_y": 0.8, "alpha": 210, "render_mode": 5,
+                    },
+                    "private_assets": [
+                        {"path": "sprites/reze_boss_hp.spr", "ncl_path": "sprites/nextclient/hp.spr", "replace": True},
+                    ],
+                }
+            },
+            "invalid": {
+                "nextclient": {
+                    "enabled": "yes",
+                    "bonus_xp_mult": -0.5,
+                    "cvar_sandbox": {"cl_minmodels": 0},
+                    "boss_hud_sprite": {"channel": -1, "alpha": 300, "render_mode": 9},
+                    "private_assets": [{"path": "", "replace": True}],
+                }
+            },
+        }
+        res = self._validate_ok_and_bad(payload)
+        self.assertEqual(res["ok"]["diagnostics"], [])
+        paths = {d["path"] for d in res["bad"]["diagnostics"]}
+        self.assertIn("nextclient.enabled", paths)
+        self.assertIn("nextclient.bonus_xp_mult", paths)
+        self.assertIn("nextclient.cvar_sandbox.cl_minmodels", paths)
+        self.assertIn("nextclient.boss_hud_sprite.channel", paths)
+        self.assertIn("nextclient.boss_hud_sprite.alpha", paths)
+        self.assertIn("nextclient.boss_hud_sprite.render_mode", paths)
+        self.assertIn("nextclient.private_assets.0.path", paths)
+        self.assertIn("nextclient.private_assets.0.ncl_path", paths)
 
     # ------------------------------------------------------------------
     # 3. rpg.json skill-tree graph + caps integrity

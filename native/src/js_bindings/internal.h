@@ -139,6 +139,10 @@ JSValue Player_statusText(JSContext* ctx, JSValueConst tv, int argc, JSValueCons
 JSValue Player_showMenu(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Player_closeMenu(JSContext* /*ctx*/, JSValueConst tv, int /*argc*/, JSValueConst* /*argv*/);
 JSValue Player_showMotd(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
+JSValue Player_getNextClient(JSContext* ctx, JSValueConst tv);
+JSValue Player_setSandboxCvars(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
+JSValue Player_sendHudSprite(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
+JSValue Player_clearHudSprite(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Entity_getId(JSContext* ctx, JSValueConst tv);
 JSValue Entity_getValid(JSContext* ctx, JSValueConst tv);
 JSValue Entity_getClassname(JSContext* ctx, JSValueConst tv);
@@ -249,6 +253,8 @@ JSValue Server_sha256(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCons
 JSValue Server_hashPassword(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_hashPasswordPbkdf2(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_randomHex(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue Server_registerNextClientAsset(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue Server_nextClientStats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);
 JSValue Hud_chat(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Hud_centerText(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Hud_hud(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);

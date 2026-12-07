@@ -593,4 +593,16 @@ void OnLaserHit(int laserId, const char* tag, int playerId, const Vec3& hitPos, 
     JS_FreeValue(ctx, ev);
 }
 
+void OnNextClientReady(int playerId, const char* version, bool verified, const char* platform) {
+    if (!HasListeners(ActiveContextState(), "nextclient_ready")) return;
+    JSContext* ctx = ActiveContextState()->ctx;
+    JSValue ev = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, ev, "player", vm_internal::WrapPlayer(ctx, playerId));
+    JS_SetPropertyStr(ctx, ev, "version", JS_NewString(ctx, version ? version : ""));
+    JS_SetPropertyStr(ctx, ev, "verified", JS_NewBool(ctx, verified));
+    JS_SetPropertyStr(ctx, ev, "platform", JS_NewString(ctx, platform ? platform : ""));
+    DispatchRaw(ActiveContextState(), "nextclient_ready", 1, &ev);
+    JS_FreeValue(ctx, ev);
+}
+
 } // namespace reze::events

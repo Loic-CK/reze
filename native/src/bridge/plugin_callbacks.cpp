@@ -1,5 +1,6 @@
 #include "bridge/plugin_internal.h"
 #include "bridge/ez_compat_host.h"
+#include "bridge/nextclient.h"
 #include "bots/yapb_backend.h"
 #include "world/stripper.h"
 #include "world/unprecacher.h"
@@ -26,6 +27,7 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
     reze::stripper::EnsureLoaded(g_CstrikeDir, mapName);
     reze::bsp::LoadForCurrentMap(g_CstrikeDir, mapName);
     reze::internal::OnBridgeMapStart();
+    reze::nextclient::OnServerActivate();
     reze::yapb::Load(g_CstrikeDir);
 
     g_LastTick10Hz = gpGlobals ? static_cast<double>(gpGlobals->time) : 0.0;
@@ -42,6 +44,7 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
 
 void MM_ServerDeactivate() {
     reze::events::OnMapEnd();
+    reze::nextclient::OnServerDeactivate();
     reze::ez_compat::OnMapEnd();
     reze::yapb::Shutdown();
     reze::internal::OnBridgeMapEnd();
@@ -146,9 +149,18 @@ void MM_ClientDisconnect(edict_t* pEntity) {
     RETURN_META(MRES_IGNORED);
 }
 
+void MM_ClientPutInServer_Post(edict_t* pEntity) {
+    const int id = GetEdictIndexSafe(pEntity);
+    if (id >= 1 && id <= reze::kMaxPlayers) {
+        reze::nextclient::OnClientPutInServer(id);
+    }
+    RETURN_META(MRES_IGNORED);
+}
+
 void MM_ClientDisconnect_Post(edict_t* pEntity) {
     const int id = GetEdictIndexSafe(pEntity);
     if (id >= 1 && id <= reze::kMaxPlayers) {
+        reze::nextclient::OnClientDisconnect(id);
         reze::internal::OnBridgePlayerDisconnect(id);
     }
     RETURN_META(MRES_IGNORED);
@@ -391,7 +403,7 @@ DLL_FUNCTIONS g_DllFuncTablePost = {
     nullptr,                // pfnClientConnect
     MM_ClientDisconnect_Post, // pfnClientDisconnect (POST)
     nullptr,                // pfnClientKill
-    nullptr,                // pfnClientPutInServer
+    MM_ClientPutInServer_Post, // pfnClientPutInServer (POST)
     nullptr,                // pfnClientCommand
     nullptr,                // pfnClientUserInfoChanged
     MM_ServerActivate_Post, // pfnServerActivate (POST)

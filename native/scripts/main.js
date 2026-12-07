@@ -48,6 +48,7 @@ import * as ezCompat from "./addons/ez_compat.js";
 import * as stripper from "./addons/stripper.js";
 import * as retention from "./addons/retention.js";
 import * as discordBridge from "./addons/discord_bridge.js";
+import * as nextclient from "./addons/nextclient.js";
 
 const HIDE_NEARBY_RADIUS = 256;
 
@@ -765,6 +766,12 @@ if (runtimeMode.standalone) {
       dependencies: ["core", "commands", "retention"],
       initialize: discordBridge.initDiscordBridge,
       cleanup: discordBridge.cleanupDiscordBridge,
+    },
+    {
+      id: "nextclient",
+      dependencies: ["core", "commands", "economy"],
+      initialize: nextclient.initNextClient,
+      cleanup: nextclient.cleanupNextClient,
     },
   ];
 

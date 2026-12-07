@@ -11,6 +11,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Optional NextClient Progressive Enhancement Layer
+  (`native/src/bridge/nextclient.{h,cpp}`, `configs/reze/nextclient.json`,
+  `native/scripts/addons/nextclient.js`,
+  `native/scripts/addons/nextclient/helpers.js`):
+  - Implements wire-compatible NextClient detection (`clc_ncl_message`, `nclm`
+    and legacy `ncla` framing via `HandleNetCommand`, plus userinfo fallback)
+    and emits `nextclient_ready` once detected and in-server, while keeping
+    100% vanilla client parity.
+  - Exposes `Player.nextClient`, `Player.setSandboxCvars(map)`,
+    `Player.sendHudSprite(spec)`, `Player.clearHudSprite(channel)`,
+    `reze.server.registerNextClientAsset(origPath, nclPath, replace)`,
+    `reze.server.nextClientStats()`, and curated `sdk.nextclient` helpers.
+  - Writes private precache manifest `gfx/reze_ncl_precache.txt` (`SVC_STUFFTEXT`
+    notification for NextClient `>= 2.4.0`), applies sandboxed cvars, renders
+    optional screen-space Boss HP bar & Materia HUD sprites, supports optional
+    `bonus_xp_mult` via `xp_change_pre`, and adds admin command
+    `reze_nextclient_status`.
 - Retention & Community Loops (`configs/reze/retention.json`,
   `native/scripts/addons/retention.js`,
   `native/scripts/addons/retention/{quests,happy_hour}.js`,

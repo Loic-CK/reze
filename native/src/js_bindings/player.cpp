@@ -480,4 +480,82 @@ JSValue Player_showMotd(JSContext* ctx, JSValueConst tv, int argc, JSValueConst*
     return JS_NewBool(ctx, ok);
 }
 
+JSValue Player_getNextClient(JSContext* ctx, JSValueConst tv) {
+    const engine::NextClientInfo info = engine::GetNextClientInfo(GetPlayerId(tv));
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "active", JS_NewBool(ctx, info.active));
+    JS_SetPropertyStr(ctx, obj, "verified", JS_NewBool(ctx, info.verified));
+    JS_SetPropertyStr(ctx, obj, "version", JS_NewString(ctx, info.version.c_str()));
+    JS_SetPropertyStr(ctx, obj, "major", JS_NewInt32(ctx, info.major));
+    JS_SetPropertyStr(ctx, obj, "minor", JS_NewInt32(ctx, info.minor));
+    JS_SetPropertyStr(ctx, obj, "patch", JS_NewInt32(ctx, info.patch));
+    JS_SetPropertyStr(ctx, obj, "platform", JS_NewString(ctx, info.platform.c_str()));
+    return obj;
+}
+
+JSValue Player_setSandboxCvars(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
+    if (argc < 1 || !JS_IsObject(argv[0]) || JS_IsArray(argv[0])) return JS_FALSE;
+
+    JSPropertyEnum* props = nullptr;
+    uint32_t propCount = 0;
+    if (JS_GetOwnPropertyNames(ctx, &props, &propCount, argv[0],
+                               JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) != 0) {
+        ClearPendingException(ctx);
+        return JS_FALSE;
+    }
+
+    std::vector<std::pair<std::string, std::string>> cvars;
+    cvars.reserve(propCount);
+    for (uint32_t i = 0; i < propCount; ++i) {
+        const char* key = JS_AtomToCString(ctx, props[i].atom);
+        JSValue val = JS_GetProperty(ctx, argv[0], props[i].atom);
+        if (key && !JS_IsException(val)) {
+            cvars.emplace_back(key, ToStdString(ctx, val));
+        } else {
+            ClearPendingException(ctx);
+        }
+        if (key) JS_FreeCString(ctx, key);
+        JS_FreeValue(ctx, val);
+    }
+    JS_FreePropertyEnum(ctx, props, propCount);
+    return JS_NewBool(ctx, engine::SendSandboxCvars(GetPlayerId(tv), cvars));
+}
+
+JSValue Player_sendHudSprite(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_FALSE;
+
+    engine::NextClientHudSprite spec{};
+    spec.channel = GetPropInt(ctx, argv[0], "channel", spec.channel);
+    JSValue sprVal = JS_GetPropertyStr(ctx, argv[0], "sprite");
+    spec.sprite = ToStdString(ctx, sprVal);
+    JS_FreeValue(ctx, sprVal);
+    spec.r = ClampByte(GetPropInt(ctx, argv[0], "r", spec.r));
+    spec.g = ClampByte(GetPropInt(ctx, argv[0], "g", spec.g));
+    spec.b = ClampByte(GetPropInt(ctx, argv[0], "b", spec.b));
+    spec.alpha = ClampByte(GetPropInt(ctx, argv[0], "alpha", spec.alpha));
+    spec.frame = GetPropInt(ctx, argv[0], "frame", spec.frame);
+    spec.frameRate = static_cast<float>(GetPropDouble(ctx, argv[0], "frameRate", spec.frameRate));
+    spec.inTime = static_cast<float>(GetPropDouble(ctx, argv[0], "inTime", spec.inTime));
+    spec.holdTime = static_cast<float>(GetPropDouble(ctx, argv[0], "holdTime", spec.holdTime));
+    spec.outTime = static_cast<float>(GetPropDouble(ctx, argv[0], "outTime", spec.outTime));
+    spec.x = static_cast<float>(GetPropDouble(ctx, argv[0], "x", spec.x));
+    spec.y = static_cast<float>(GetPropDouble(ctx, argv[0], "y", spec.y));
+    spec.rectLeft = GetPropInt(ctx, argv[0], "rectLeft", spec.rectLeft);
+    spec.rectTop = GetPropInt(ctx, argv[0], "rectTop", spec.rectTop);
+    spec.rectRight = GetPropInt(ctx, argv[0], "rectRight", spec.rectRight);
+    spec.rectBottom = GetPropInt(ctx, argv[0], "rectBottom", spec.rectBottom);
+    spec.scaleX = static_cast<float>(GetPropDouble(ctx, argv[0], "scaleX", spec.scaleX));
+    spec.scaleY = static_cast<float>(GetPropDouble(ctx, argv[0], "scaleY", spec.scaleY));
+    spec.renderMode = ClampByte(GetPropInt(ctx, argv[0], "renderMode", spec.renderMode));
+    return JS_NewBool(ctx, engine::SendHudSprite(GetPlayerId(tv), spec));
+}
+
+JSValue Player_clearHudSprite(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) return RejectReloadCandidateMutation(ctx, "player UI");
+    const int channel = argc >= 1 ? ToInt32(ctx, argv[0], -1) : -1;
+    return JS_NewBool(ctx, engine::ClearHudSprite(GetPlayerId(tv), channel));
+}
+
 } // namespace reze::vm_internal

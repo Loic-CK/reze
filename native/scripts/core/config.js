@@ -26,7 +26,17 @@ const CONFIG_DIRS = [
   "addons/reze/configs",
 ];
 
-const DOMAINS = ["classes", "weapons", "items", "rpg", "bots", "precache", "stripper", "retention"];
+const DOMAINS = [
+  "classes",
+  "weapons",
+  "items",
+  "rpg",
+  "bots",
+  "precache",
+  "stripper",
+  "retention",
+  "nextclient",
+];
 const SAFE_CUSTOM_CONFIG_RE = /^[a-zA-Z0-9_-]+(?:\.local)?\.json$/;
 
 let rootConfig = {};
@@ -39,6 +49,7 @@ let domainConfigs = {
   precache: {},
   stripper: {},
   retention: {},
+  nextclient: {},
 };
 let revision = 0;
 let loaded = false;
@@ -353,8 +364,8 @@ export function get(dotPath, fallback = undefined) {
 
 /**
  * Return a deep-cloned named domain (`classes`, `weapons`, `items`, `rpg`,
- * `bots`, `precache`, `stripper`, or `retention`); `core` returns the entire
- * root, and unknown domains return `{}`.
+ * `bots`, `precache`, `stripper`, `retention`, or `nextclient`); `core` returns
+ * the entire root, and unknown domains return `{}`.
  */
 export function getDomain(domain) {
   if (!loaded) loadConfig();

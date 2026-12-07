@@ -172,6 +172,34 @@ const retentionSchema = object({
   }),
 });
 
+const nextclientHudSpriteSchema = object({
+  enabled: boolean(),
+  channel: nonNegativeInteger(),
+  sprite: string(),
+  x: number(),
+  y: number(),
+  scale_x: nonNegativeNumber(),
+  scale_y: nonNegativeNumber(),
+  alpha: number({ min: 0, max: 255 }),
+  render_mode: integer({ min: 0, max: 5 }),
+});
+
+const nextclientPrivateAssetSchema = object({
+  path: string({ nonEmpty: true, required: true }),
+  ncl_path: string({ nonEmpty: true, required: true }),
+  replace: boolean(),
+});
+
+const nextclientSchema = object({
+  enabled: boolean(),
+  welcome_message: boolean(),
+  bonus_xp_mult: nonNegativeNumber(),
+  cvar_sandbox: record(string()),
+  boss_hud_sprite: nextclientHudSpriteSchema,
+  materia_hud_sprite: nextclientHudSpriteSchema,
+  private_assets: array(nextclientPrivateAssetSchema),
+});
+
 export const rootConfigSchema = object({
   core: object({
     min_players: integer({ min: 1 }),
@@ -530,4 +558,5 @@ export const rootConfigSchema = object({
   precache: precacheSchema,
   stripper: stripperSchema,
   retention: retentionSchema,
+  nextclient: nextclientSchema,
 });

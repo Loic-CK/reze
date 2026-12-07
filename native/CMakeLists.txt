@@ -57,6 +57,7 @@ add_library(reze_mm_i386 SHARED
     src/bridge/plugin_callbacks.cpp
     src/bridge/plugin_rehlds_bridge.cpp
     src/bridge/plugin_exports.cpp
+    src/bridge/nextclient.cpp
     src/reapi_bridge.cpp
     src/bridge/regame_support.cpp
     src/bridge/regame_hooks.cpp
@@ -124,6 +125,7 @@ set_source_files_properties(
     src/bridge/plugin_callbacks.cpp
     src/bridge/plugin_rehlds_bridge.cpp
     src/bridge/plugin_exports.cpp
+    src/bridge/nextclient.cpp
     PROPERTIES
     COMPILE_OPTIONS
         "-isystem;${METAMOD_DIR};-isystem;${REHLDS_DIR}/common;-isystem;${REHLDS_DIR}/dlls;-isystem;${REHLDS_DIR}/engine;-isystem;${REHLDS_DIR}/pm_shared;-isystem;${REHLDS_DIR}/public/rehlds;-isystem;${REHLDS_DIR}/public"

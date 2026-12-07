@@ -238,6 +238,7 @@ declare module "reze/sdk" {
     profile_loaded: { playerId: number; profileId: string };
     trigger_activated: { targetname: string; label: string; playerId: number; stage?: number };
     boss_killed: { entId: number; killerId: number; presetKey: string };
+    nextclient_connected: { playerId: number; version: string; verified: boolean; platform: string };
     [eventName: string]: unknown;
   }
 
@@ -670,6 +671,27 @@ declare module "reze/sdk" {
   export const discord: {
     sendEvent(eventType: string, payload?: DiscordEventPayload, options?: { bypassCooldown?: boolean; bypassEventToggle?: boolean; nowSec?: number }): { ok: boolean; reason?: string; file?: string; path?: string; queuedCount?: number; eventType?: string; retryAfter?: number };
     getBridgeStatus(): DiscordBridgeStatus;
+  };
+  export interface NextClientInfo {
+    playerId: number; name: string; active: boolean; version: string; verified: boolean; platform: string;
+  }
+  export interface NextClientHudSpriteSpec {
+    channel: number; sprite: string; x?: number; y?: number; scaleX?: number; scaleY?: number;
+    r?: number; g?: number; b?: number; color?: reze.ColorRgb; alpha?: number; renderMode?: number;
+  }
+  export interface NextClientStats {
+    enabled: boolean; welcomeMessage: boolean; bonusXpMult: number; activeCount: number;
+    players: Array<{ id: number; name: string; version: string; verified: boolean; platform: string }>;
+    privateAssetsConfigured: number; privateAssetsRegistered: number; sandboxCvarCount: number;
+    cvarSandbox: Record<string, string>; userMsgIds: Record<string, number>; native: Record<string, unknown> | null;
+  }
+  export const nextclient: {
+    isNextClient(playerId: number): boolean;
+    getClientInfo(playerId: number): NextClientInfo | null;
+    setSandboxCvars(playerId: number, cvars: Record<string, string>): boolean;
+    sendHudSprite(playerId: number, spec: NextClientHudSpriteSpec): boolean;
+    clearHudSprite(playerId: number, channel: number): boolean;
+    getStats(): NextClientStats;
   };
 
   export const utils: {

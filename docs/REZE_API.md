@@ -38,8 +38,8 @@ reze.on("player_take_damage", (event) => {
 - Runtime exports: 34
 - Namespaces: 22
 - Enumerations: 5
-- Events: 42 (42 typed, 0 source-only)
-- Interfaces and records: 76
+- Events: 43 (43 typed, 0 source-only)
+- Interfaces and records: 80
 
 ## Top-level functions
 
@@ -325,6 +325,8 @@ CS 1.6 radar protocol bindings. All messages are sent unreliable (MSG_BROADCAST 
 | method | `randomHex(bytes?: number): string` | OS CSPRNG bytes (getrandom(2) with /dev/urandom fallback) as lowercase hex; `bytes` clamped to [1, 64], default 16. |
 | method | `fileExists(relPath: string): boolean` |  |
 | method | `vmStats(): VmStats` |  |
+| method | `registerNextClientAsset(origPath: string, nclPath: string, replace?: boolean): boolean` |  |
+| method | `nextClientStats(): NextClientStats` |  |
 
 ### `reze.sound`
 
@@ -477,6 +479,10 @@ These are native opaque handles, not serializable records. Identity and engine-o
 | method | `showMenu(spec: MenuSpec, onSelect?: (itemIndex: number, itemId: string) => void): number` |  |
 | method | `showMotd(title: string, content: string): boolean` | Shows the CS 1.6 MOTD window (VGUI MOTD) to this player: optional ServerName `title` + HTML `content` chunked natively (1536 bytes max). Returns false for bots, HLTV and disconnected players. |
 | method | `closeMenu(): void` |  |
+| property | `readonly nextClient: NextClientInfo` |  |
+| method | `setSandboxCvars(cvars: Record<string, string>): boolean` |  |
+| method | `sendHudSprite(spec: NextClientHudSprite): boolean` |  |
+| method | `clearHudSprite(channel: number): boolean` |  |
 
 ### `Entity`
 
@@ -533,6 +539,7 @@ These are native opaque handles, not serializable records. Identity and engine-o
 | `map_end` | no | — | `() => void` |
 | `map_start` | no | — | `(mapName: string) => void` |
 | `menu_response` | no | — | `(ev: MenuResponseEvent) => void` |
+| `nextclient_ready` | no | — | `(ev: NextClientReadyEvent) => void` |
 | `player_blind` | yes | — | `(ev: PlayerBlindEvent) => void` |
 | `player_can_respawn` | yes | `canRespawn` | `(ev: PlayerCanRespawnEvent) => void` |
 | `player_connect` | yes | — | `(ev: PlayerConnectEvent) => void` |
@@ -719,6 +726,17 @@ Cancellable: **no**. Native mutable fields: none.
 | property | `menuId: number` |
 | property | `itemIndex: number` |
 | property | `itemId: string` |
+
+#### `nextclient_ready` → `NextClientReadyEvent`
+
+Cancellable: **no**. Native mutable fields: none.
+
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `version: string` |
+| property | `verified: boolean` |
+| property | `platform: string` |
 
 #### `player_blind` → `PlayerBlindEvent`
 
@@ -1397,6 +1415,52 @@ Cancellable: **no**. Native mutable fields: none.
 | property | `timeoutSec?: number` |
 | property | `exitOption?: boolean` |
 
+### `NextClientHudSprite`
+
+| Kind | Member |
+|---|---|
+| property | `channel: number` |
+| property | `sprite: string` |
+| property | `r?: number` |
+| property | `g?: number` |
+| property | `b?: number` |
+| property | `alpha?: number` |
+| property | `frame?: number` |
+| property | `frameRate?: number` |
+| property | `inTime?: number` |
+| property | `holdTime?: number` |
+| property | `outTime?: number` |
+| property | `x?: number` |
+| property | `y?: number` |
+| property | `rectLeft?: number` |
+| property | `rectTop?: number` |
+| property | `rectRight?: number` |
+| property | `rectBottom?: number` |
+| property | `scaleX?: number` |
+| property | `scaleY?: number` |
+| property | `renderMode?: number` |
+
+### `NextClientInfo`
+
+| Kind | Member |
+|---|---|
+| property | `readonly active: boolean` |
+| property | `readonly verified: boolean` |
+| property | `readonly version: string` |
+| property | `readonly major: number` |
+| property | `readonly minor: number` |
+| property | `readonly patch: number` |
+| property | `readonly platform: string` |
+
+### `NextClientStats`
+
+| Kind | Member |
+|---|---|
+| property | `activeClients: number` |
+| property | `sandboxCvarMsgId: number` |
+| property | `hudSpriteMsgId: number` |
+| property | `privateAssets: number` |
+
 ### `PrecacheStats`
 
 | Kind | Member |
@@ -1519,6 +1583,7 @@ Gameplay facades loaded by `main.js` (relative ES modules, distinct from built-i
 - `native/scripts/addons/leader.js` — `import * as leader from "./addons/leader.js";` (exports: `initLeader`, `openLeaderOrVoteMenu`)
 - `native/scripts/addons/mapvote.js` — `import * as mapvote from "./addons/mapvote.js";` (exports: `castRtv`, `getAvailableMaps`, `getNextMap`, `getRtvStatus`, `initMapVote`, `nominateMap`, `openMapVoteHub`, `openNominateMenu`, `startMapVote`)
 - `native/scripts/addons/materia.js` — `import * as materia from "./addons/materia.js";` (exports: `MATERIA_PRESETS`, `MATERIA_TYPES`, `castPlayerMateria`, `clearRoundMateria`, `createMateriaZoneFromTwoPoints`, `dropPlayerMateria`, `formatEntWatchLines`, `getActiveEffectCounts`, `getActiveMateriaInstances`, `getActiveWallCount`, `getMateriaCustomMenuItems`, `getMateriaFineTuneItems`, `getMateriaPreset`, `getMateriaSettingsItems`, `getMateriaSpawns`, `getMateriaTypes`, `getMateriaZoneSummaryLines`, `getPlayerMateria`, `giveMateriaToPlayer`, `initMateria`, `isEntWatchEnabledFor`, `normalizeMateriaZone`, `nudgeMateriaZone`, `onMateriaCustomMenuAction`, `onMateriaTestZone`, `registerMateriaType`, `reloadMateriaSpawns`, `renderMateriaZoneWireframe`, `setEntWatchEnabledFor`, `spawnMateriaAt`, `spawnRoundMateria`)
+- `native/scripts/addons/nextclient.js` — `import * as nextclient from "./addons/nextclient.js";` (exports: `cleanupNextClient`, `clearHudSprite`, `getClientInfo`, `getNextClientStats`, `initNextClient`, `isNextClient`, `sendHudSprite`, `setSandboxCvars`)
 - `native/scripts/addons/radar_pings.js` — `import * as radarPings from "./addons/radar_pings.js";` (exports: `PingKind`, `clearPings`, `createPing`, `findBloodScentTarget`, `getActivePings`, `getRadarState`, `initRadarPings`, `isEnabled`, `isPlayerRadarEnabled`, `togglePlayerRadar`)
 - `native/scripts/addons/retention.js` — `import * as retention from "./addons/retention.js";` (exports: `cleanupRetention`, `evaluateHappyHourAt`, `getActiveQuests`, `getHappyHourState`, `getIsoWeekKey`, `getPlayerQuestProgress`, `getUtcDateKey`, `initRetention`, `openQuestsMenu`, `restoreRetention`, `setClockForTesting`, `snapshotRetention`)
 - `native/scripts/addons/rounds.js` — `import * as rounds from "./addons/rounds.js";` (exports: `initRounds`)

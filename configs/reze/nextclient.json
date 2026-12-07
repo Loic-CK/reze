@@ -1,0 +1,29 @@
+{
+  "enabled": true,
+  "welcome_message": true,
+  "bonus_xp_mult": 1.0,
+  "cvar_sandbox": {},
+  "boss_hud_sprite": {
+    "enabled": true,
+    "channel": 1,
+    "sprite": "sprites/reze_boss_hp.spr",
+    "x": 0.5,
+    "y": 0.08,
+    "scale_x": 1.0,
+    "scale_y": 1.0,
+    "alpha": 220,
+    "render_mode": 5
+  },
+  "materia_hud_sprite": {
+    "enabled": true,
+    "channel": 2,
+    "sprite": "sprites/glow01.spr",
+    "x": 0.92,
+    "y": 0.72,
+    "scale_x": 0.6,
+    "scale_y": 0.6,
+    "alpha": 210,
+    "render_mode": 5
+  },
+  "private_assets": []
+}

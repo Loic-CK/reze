@@ -39,6 +39,7 @@ import * as customWeaponsMod from "../addons/custom_weapons.js";
 import * as stripperMod from "../addons/stripper.js";
 import * as retentionMod from "../addons/retention.js";
 import * as discordBridgeMod from "../addons/discord_bridge.js";
+import * as nextclientMod from "../addons/nextclient.js";
 
 export const SDK_VERSION = "1.0.0";
 
@@ -334,6 +335,15 @@ export const retention = Object.freeze({
 export const discord = Object.freeze({
   sendEvent: discordBridgeMod.sendDiscordEvent,
   getBridgeStatus: discordBridgeMod.getDiscordBridgeStatus,
+});
+
+export const nextclient = Object.freeze({
+  isNextClient: nextclientMod.isNextClient,
+  getClientInfo: nextclientMod.getClientInfo,
+  setSandboxCvars: nextclientMod.setSandboxCvars,
+  sendHudSprite: nextclientMod.sendHudSprite,
+  clearHudSprite: nextclientMod.clearHudSprite,
+  getStats: nextclientMod.getNextClientStats,
 });
 
 export const utils = Object.freeze({

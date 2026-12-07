@@ -1,4 +1,5 @@
 #include "bridge/plugin_internal.h"
+#include "bridge/nextclient.h"
 #include "world/mini_json.h"
 #include "world/stripper.h"
 
@@ -192,6 +193,7 @@ bool InitRehldsApi() {
         if (auto* brushReg = g_RehldsHookchains->Mod_LoadBrushModel()) {
             brushReg->registerHook(&Hook_Mod_LoadBrushModel);
         }
+        reze::nextclient::Init(g_RehldsHookchains, g_RehldsFuncs);
         g_RehldsHooked = true;
     }
 
@@ -203,6 +205,7 @@ bool InitRehldsApi() {
 
 void ShutdownRehldsApi() {
     if (g_RehldsHooked && g_RehldsHookchains) {
+        reze::nextclient::Shutdown(g_RehldsHookchains);
         if (auto* brushReg = g_RehldsHookchains->Mod_LoadBrushModel()) {
             brushReg->unregisterHook(&Hook_Mod_LoadBrushModel);
         }

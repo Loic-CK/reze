@@ -2149,6 +2149,132 @@
         }
       },
       "additionalProperties": true
+    },
+    "nextclient": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "welcome_message": {
+          "type": "boolean"
+        },
+        "bonus_xp_mult": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cvar_sandbox": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "boss_hud_sprite": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "channel": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sprite": {
+              "type": "string"
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "scale_x": {
+              "type": "number",
+              "minimum": 0
+            },
+            "scale_y": {
+              "type": "number",
+              "minimum": 0
+            },
+            "alpha": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "render_mode": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            }
+          },
+          "additionalProperties": true
+        },
+        "materia_hud_sprite": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "channel": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sprite": {
+              "type": "string"
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "scale_x": {
+              "type": "number",
+              "minimum": 0
+            },
+            "scale_y": {
+              "type": "number",
+              "minimum": 0
+            },
+            "alpha": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "render_mode": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            }
+          },
+          "additionalProperties": true
+        },
+        "private_assets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ncl_path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "replace": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "ncl_path"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
     }
   },
   "additionalProperties": true

@@ -81,6 +81,10 @@ void InstallPlayerPrototype(JSContext* ctx) {
     SetMethod(ctx, proto, "showMenu", Player_showMenu, 2);
     SetMethod(ctx, proto, "showMotd", Player_showMotd, 2);
     SetMethod(ctx, proto, "closeMenu", Player_closeMenu, 0);
+    SetGetterSetter(ctx, proto, "nextClient", Player_getNextClient, nullptr);
+    SetMethod(ctx, proto, "setSandboxCvars", Player_setSandboxCvars, 1);
+    SetMethod(ctx, proto, "sendHudSprite", Player_sendHudSprite, 1);
+    SetMethod(ctx, proto, "clearHudSprite", Player_clearHudSprite, 1);
 
     JS_SetClassProto(ctx, PlayerClassId(), proto);
 }
@@ -248,6 +252,8 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, server, "hashPasswordPbkdf2", Server_hashPasswordPbkdf2, 3);
     SetMethod(ctx, server, "randomHex", Server_randomHex, 1);
     SetMethod(ctx, server, "vmStats", Server_vmStats, 0);
+    SetMethod(ctx, server, "registerNextClientAsset", Server_registerNextClientAsset, 3);
+    SetMethod(ctx, server, "nextClientStats", Server_nextClientStats, 0);
     JS_SetModuleExport(ctx, m, "server", server);
 
     // cvar convenience alias

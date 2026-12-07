@@ -9,6 +9,41 @@ export const GiveType = { Append: 0, Replace: 1, DropAndReplace: 2 };
 export const WinStatus = { None: 0, CTs: 1, Terrorists: 2, Draw: 3 };
 export const GrenadeSlot = { HE: 0, Flash: 1, Smoke: 2 };
 
+function parseSemVer(version) {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version || ""));
+  return m
+    ? { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) }
+    : { major: 0, minor: 0, patch: 0 };
+}
+
+function normalizeNextClient(spec) {
+  if (!spec || typeof spec !== "object") {
+    return { active: false, verified: false, version: "", major: 0, minor: 0, patch: 0, platform: "" };
+  }
+  const active = Boolean(spec.active ?? false);
+  const verified = Boolean(spec.verified ?? false);
+  const version = String(spec.version ?? (active ? "2.4.0" : ""));
+  const parsed = parseSemVer(version);
+  return {
+    active,
+    verified,
+    version,
+    major: spec.major !== undefined ? Number(spec.major) : parsed.major,
+    minor: spec.minor !== undefined ? Number(spec.minor) : parsed.minor,
+    patch: spec.patch !== undefined ? Number(spec.patch) : parsed.patch,
+    platform: String(spec.platform ?? ""),
+  };
+}
+
+function isValidRelativeAssetPath(relPath) {
+  if (typeof relPath !== "string" || relPath.length === 0) return false;
+  if (relPath.startsWith("/") || relPath.endsWith("/")) return false;
+  if (relPath.includes("\\") || relPath.includes("..") || relPath.includes(":")) return false;
+  if (/[\0\r\n]/.test(relPath)) return false;
+  if (relPath === "." || relPath.startsWith("./") || relPath.includes("/./")) return false;
+  return true;
+}
+
 export function createMockPlayer(opts = {}) {
   const id = Number(opts.id ?? 1);
   const player = {
@@ -20,6 +55,7 @@ export function createMockPlayer(opts = {}) {
     alive: opts.alive !== undefined ? Boolean(opts.alive) : true,
     connected: opts.connected !== undefined ? Boolean(opts.connected) : true,
     bot: Boolean(opts.bot ?? false),
+    hltv: Boolean(opts.hltv ?? false),
     health: Number(opts.health ?? 100),
     maxHealth: Number(opts.maxHealth ?? 100),
     armor: Number(opts.armor ?? 0),
@@ -43,6 +79,11 @@ export function createMockPlayer(opts = {}) {
     givenItems: [],
     sounds: [],
     knockbacks: [],
+    nextClient: normalizeNextClient(opts.nextClient),
+    sandboxCvars: {},
+    sandboxCvarLog: [],
+    hudSprites: new Map(),
+    hudSpriteLog: [],
     get isBot() {
       return this.bot;
     },
@@ -133,6 +174,36 @@ export function createMockPlayer(opts = {}) {
     getAdminFlags() {
       return this.adminFlags;
     },
+    setSandboxCvars(cvars) {
+      if (!this.connected || this.bot || this.hltv || !this.nextClient?.active) return false;
+      if (!cvars || typeof cvars !== "object" || Array.isArray(cvars)) return false;
+      const batch = {};
+      for (const [k, v] of Object.entries(cvars)) {
+        const strVal = String(v ?? "");
+        this.sandboxCvars[k] = strVal;
+        batch[k] = strVal;
+      }
+      this.sandboxCvarLog.push(batch);
+      return true;
+    },
+    sendHudSprite(spec) {
+      if (!this.connected || this.bot || this.hltv || !this.nextClient?.active) return false;
+      if (!spec || typeof spec !== "object" || !spec.sprite) return false;
+      const channel = Number(spec.channel ?? 0);
+      if (!Number.isFinite(channel) || channel < 0 || channel > 255) return false;
+      const entry = { ...spec, channel, sprite: String(spec.sprite) };
+      this.hudSprites.set(channel, entry);
+      this.hudSpriteLog.push({ op: "send", channel, spec: entry });
+      return true;
+    },
+    clearHudSprite(channel) {
+      if (!this.connected || this.bot || this.hltv || !this.nextClient?.active) return false;
+      const ch = Number(channel);
+      if (!Number.isFinite(ch) || ch < 0 || ch > 255) return false;
+      this.hudSprites.delete(ch);
+      this.hudSpriteLog.push({ op: "clear", channel: ch });
+      return true;
+    },
   };
   return player;
 }
@@ -156,6 +227,9 @@ export function createRezeMock(options = {}) {
   const soundMap = new Map();
   const genericMap = new Map();
   const lateBlocked = [];
+  const nextClientAssets = [];
+  const sandboxCvarMsgId = Number(options.sandboxCvarMsgId ?? 101);
+  const hudSpriteMsgId = Number(options.hudSpriteMsgId ?? 102);
 
   let nextTimerId = 1;
   let nextEntityId = 100;
@@ -206,6 +280,26 @@ export function createRezeMock(options = {}) {
     _precachedSounds: soundMap,
     _precachedGeneric: genericMap,
     _lateBlocked: lateBlocked,
+    _nextClientAssets: nextClientAssets,
+    _setPlayerNextClient(playerOrId, spec = {}) {
+      const p = typeof playerOrId === "number" ? mock.players.byId(playerOrId) : playerOrId;
+      if (!p) return null;
+      p.nextClient = normalizeNextClient(spec);
+      return p.nextClient;
+    },
+    _emitNextClientReady(playerOrId, opts2 = {}) {
+      const p = typeof playerOrId === "number" ? mock.players.byId(playerOrId) : playerOrId;
+      if (!p) return null;
+      p.nextClient = normalizeNextClient({ ...(p.nextClient || {}), ...opts2, active: opts2.active ?? true });
+      const ev = {
+        player: p,
+        version: p.nextClient.version,
+        verified: p.nextClient.verified,
+        platform: p.nextClient.platform,
+      };
+      mock.emit("nextclient_ready", ev);
+      return ev;
+    },
     get _gameTime() {
       return gameTime;
     },
@@ -354,6 +448,23 @@ export function createRezeMock(options = {}) {
         return {
           listeners: [...listeners.values()].reduce((s, a) => s + a.length, 0),
           timers: timers.size,
+        };
+      },
+      registerNextClientAsset(origPath, nclPath, replace = false) {
+        if (!isValidRelativeAssetPath(origPath) || !isValidRelativeAssetPath(nclPath)) return false;
+        if (files.has(nclPath) && String(files.get(nclPath)).length === 0) return false;
+        const idx = nextClientAssets.findIndex((a) => a.origPath === origPath && a.nclPath === nclPath);
+        const rec = { origPath, nclPath, replace: Boolean(replace) };
+        if (idx >= 0) nextClientAssets[idx] = rec;
+        else nextClientAssets.push(rec);
+        return true;
+      },
+      nextClientStats() {
+        return {
+          activeClients: playerList.filter((p) => p.connected && !p.bot && !p.hltv && p.nextClient?.active).length,
+          sandboxCvarMsgId,
+          hudSpriteMsgId,
+          privateAssets: nextClientAssets.length,
         };
       },
     },

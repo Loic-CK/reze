@@ -390,6 +390,53 @@ declare module "reze" {
     ducking: boolean;
   }
 
+  export interface NextClientInfo {
+    readonly active: boolean;
+    readonly verified: boolean;
+    readonly version: string;
+    readonly major: number;
+    readonly minor: number;
+    readonly patch: number;
+    readonly platform: string;
+  }
+
+  export interface NextClientHudSprite {
+    channel: number;
+    sprite: string;
+    r?: number;
+    g?: number;
+    b?: number;
+    alpha?: number;
+    frame?: number;
+    frameRate?: number;
+    inTime?: number;
+    holdTime?: number;
+    outTime?: number;
+    x?: number;
+    y?: number;
+    rectLeft?: number;
+    rectTop?: number;
+    rectRight?: number;
+    rectBottom?: number;
+    scaleX?: number;
+    scaleY?: number;
+    renderMode?: number;
+  }
+
+  export interface NextClientStats {
+    activeClients: number;
+    sandboxCvarMsgId: number;
+    hudSpriteMsgId: number;
+    privateAssets: number;
+  }
+
+  export interface NextClientReadyEvent {
+    player: Player;
+    version: string;
+    verified: boolean;
+    platform: string;
+  }
+
   export interface EventMap {
     map_start: (mapName: string) => void;
     map_end: () => void;
@@ -434,6 +481,7 @@ declare module "reze" {
     game_text: (ev: GameTextEvent) => void;
     menu_response: (ev: MenuResponseEvent) => void;
     laser_hit: (ev: LaserHitEvent) => void;
+    nextclient_ready: (ev: NextClientReadyEvent) => void;
   }
 
   /** Subscribe to an engine event; returns an unsubscribe function. */
@@ -545,6 +593,10 @@ declare module "reze" {
      */
     showMotd(title: string, content: string): boolean;
     closeMenu(): void;
+    readonly nextClient: NextClientInfo;
+    setSandboxCvars(cvars: Record<string, string>): boolean;
+    sendHudSprite(spec: NextClientHudSprite): boolean;
+    clearHudSprite(channel: number): boolean;
   }
 
   export interface Entity {
@@ -823,6 +875,8 @@ declare module "reze" {
     randomHex(bytes?: number): string;
     fileExists(relPath: string): boolean;
     vmStats(): VmStats;
+    registerNextClientAsset(origPath: string, nclPath: string, replace?: boolean): boolean;
+    nextClientStats(): NextClientStats;
   };
 
   export const hud: {

@@ -649,5 +649,25 @@ JSValue Server_randomHex(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueC
     return JS_NewString(ctx, ToLowerHex(buf.data(), static_cast<size_t>(bytes)).c_str());
 }
 
+JSValue Server_registerNextClientAsset(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    if (IsReloadCandidate(ctx)) {
+        return RejectReloadCandidateMutation(ctx, "server.registerNextClientAsset");
+    }
+    if (argc < 2) return JS_FALSE;
+    const std::string origPath = ToStdString(ctx, argv[0]);
+    const std::string nclPath = ToStdString(ctx, argv[1]);
+    const bool replace = argc >= 3 ? ToBool(ctx, argv[2], false) : false;
+    return JS_NewBool(ctx, engine::RegisterNextClientAsset(origPath.c_str(), nclPath.c_str(), replace));
+}
+
+JSValue Server_nextClientStats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    const engine::NextClientStats st = engine::GetNextClientStats();
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "activeClients", JS_NewInt32(ctx, st.activeClients));
+    JS_SetPropertyStr(ctx, obj, "sandboxCvarMsgId", JS_NewInt32(ctx, st.sandboxCvarMsgId));
+    JS_SetPropertyStr(ctx, obj, "hudSpriteMsgId", JS_NewInt32(ctx, st.hudSpriteMsgId));
+    JS_SetPropertyStr(ctx, obj, "privateAssets", JS_NewInt32(ctx, st.privateAssets));
+    return obj;
+}
 
 } // namespace reze::vm_internal

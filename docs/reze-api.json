@@ -3698,6 +3698,43 @@
             "parameters": [],
             "returns": "VmStats",
             "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "registerNextClientAsset",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "origPath",
+                "type": "string",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "nclPath",
+                "type": "string",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "replace",
+                "type": "boolean",
+                "optional": true,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "nextClientStats",
+            "description": "",
+            "optional": false,
+            "parameters": [],
+            "returns": "NextClientStats",
+            "typeParameters": null
           }
         ]
       },
@@ -7348,6 +7385,14 @@
             "readonly": false,
             "optional": false,
             "type": "(ev: LaserHitEvent) => void"
+          },
+          {
+            "kind": "property",
+            "name": "nextclient_ready",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "(ev: NextClientReadyEvent) => void"
           }
         ]
       },
@@ -8517,6 +8562,314 @@
         ]
       },
       {
+        "name": "NextClientHudSprite",
+        "description": "",
+        "extends": [],
+        "members": [
+          {
+            "kind": "property",
+            "name": "channel",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "sprite",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "string"
+          },
+          {
+            "kind": "property",
+            "name": "r",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "g",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "b",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "alpha",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "frame",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "frameRate",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "inTime",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "holdTime",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "outTime",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "x",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "y",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "rectLeft",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "rectTop",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "rectRight",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "rectBottom",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "scaleX",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "scaleY",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "renderMode",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          }
+        ]
+      },
+      {
+        "name": "NextClientInfo",
+        "description": "",
+        "extends": [],
+        "members": [
+          {
+            "kind": "property",
+            "name": "active",
+            "description": "",
+            "readonly": true,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "verified",
+            "description": "",
+            "readonly": true,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "version",
+            "description": "",
+            "readonly": true,
+            "optional": false,
+            "type": "string"
+          },
+          {
+            "kind": "property",
+            "name": "major",
+            "description": "",
+            "readonly": true,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "minor",
+            "description": "",
+            "readonly": true,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "patch",
+            "description": "",
+            "readonly": true,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "platform",
+            "description": "",
+            "readonly": true,
+            "optional": false,
+            "type": "string"
+          }
+        ]
+      },
+      {
+        "name": "NextClientReadyEvent",
+        "description": "",
+        "extends": [],
+        "members": [
+          {
+            "kind": "property",
+            "name": "player",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "Player"
+          },
+          {
+            "kind": "property",
+            "name": "version",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "string"
+          },
+          {
+            "kind": "property",
+            "name": "verified",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "platform",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "string"
+          }
+        ]
+      },
+      {
+        "name": "NextClientStats",
+        "description": "",
+        "extends": [],
+        "members": [
+          {
+            "kind": "property",
+            "name": "activeClients",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "sandboxCvarMsgId",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "hudSpriteMsgId",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "privateAssets",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          }
+        ]
+      },
+      {
         "name": "Player",
         "description": "",
         "extends": [],
@@ -9597,6 +9950,62 @@
             "optional": false,
             "parameters": [],
             "returns": "void",
+            "typeParameters": null
+          },
+          {
+            "kind": "property",
+            "name": "nextClient",
+            "description": "",
+            "readonly": true,
+            "optional": false,
+            "type": "NextClientInfo"
+          },
+          {
+            "kind": "method",
+            "name": "setSandboxCvars",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "cvars",
+                "type": "Record<string, string>",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "sendHudSprite",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "spec",
+                "type": "NextClientHudSprite",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "clearHudSprite",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "channel",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
             "typeParameters": null
           }
         ]
@@ -11933,6 +12342,62 @@
           "parameters": [],
           "returns": "void",
           "typeParameters": null
+        },
+        {
+          "kind": "property",
+          "name": "nextClient",
+          "description": "",
+          "readonly": true,
+          "optional": false,
+          "type": "NextClientInfo"
+        },
+        {
+          "kind": "method",
+          "name": "setSandboxCvars",
+          "description": "",
+          "optional": false,
+          "parameters": [
+            {
+              "name": "cvars",
+              "type": "Record<string, string>",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "typeParameters": null
+        },
+        {
+          "kind": "method",
+          "name": "sendHudSprite",
+          "description": "",
+          "optional": false,
+          "parameters": [
+            {
+              "name": "spec",
+              "type": "NextClientHudSprite",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "typeParameters": null
+        },
+        {
+          "kind": "method",
+          "name": "clearHudSprite",
+          "description": "",
+          "optional": false,
+          "parameters": [
+            {
+              "name": "channel",
+              "type": "number",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "typeParameters": null
         }
       ]
     },
@@ -12771,6 +13236,7 @@
         "native/scripts/addons/escalation/runtime.js",
         "native/scripts/addons/lasers/lifecycle.js",
         "native/scripts/addons/materia.js",
+        "native/scripts/addons/nextclient.js",
         "native/scripts/addons/radar_pings/runtime.js",
         "native/scripts/modules/economy/listeners.js",
         "native/scripts/modules/profiles/runtime.js",
@@ -12811,6 +13277,7 @@
         "native/scripts/addons/leader.js",
         "native/scripts/addons/mapvote.js",
         "native/scripts/addons/materia.js",
+        "native/scripts/addons/nextclient.js",
         "native/scripts/addons/radar_pings/runtime.js",
         "native/scripts/addons/rounds.js",
         "native/scripts/core/assets.js",
@@ -12851,6 +13318,35 @@
       "nativeMutableFields": [],
       "nativeSource": "native/src/js/events.cpp",
       "usedBy": []
+    },
+    {
+      "name": "nextclient_ready",
+      "description": "",
+      "typed": true,
+      "handlerType": "(ev: NextClientReadyEvent) => void",
+      "parameters": [
+        {
+          "name": "ev",
+          "type": "NextClientReadyEvent",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "payloadType": "NextClientReadyEvent",
+      "cancellable": false,
+      "declarationCancellable": false,
+      "nativeCancellable": false,
+      "declaredWritableFields": [
+        "platform",
+        "player",
+        "verified",
+        "version"
+      ],
+      "nativeMutableFields": [],
+      "nativeSource": "native/src/js/events.cpp",
+      "usedBy": [
+        "native/scripts/addons/nextclient.js"
+      ]
     },
     {
       "name": "player_blind",
@@ -12968,6 +13464,7 @@
         "native/scripts/addons/leader.js",
         "native/scripts/addons/mapvote.js",
         "native/scripts/addons/materia/commands_events.js",
+        "native/scripts/addons/nextclient.js",
         "native/scripts/addons/radar_pings/runtime.js",
         "native/scripts/addons/retention/quests.js",
         "native/scripts/addons/rounds.js",
@@ -13114,6 +13611,7 @@
       "usedBy": [
         "native/scripts/addons/escalation/runtime.js",
         "native/scripts/addons/ez_compat/events.js",
+        "native/scripts/addons/nextclient.js",
         "native/scripts/addons/weapons.js",
         "native/scripts/core/engine/runtime.js",
         "native/scripts/modules/classes/lifecycle.js",
@@ -13583,8 +14081,8 @@
     }
   ],
   "eventSummary": {
-    "total": 42,
-    "typed": 42,
+    "total": 43,
+    "typed": 43,
     "sourceOnly": 0
   },
   "facades": [
@@ -13830,6 +14328,22 @@
         "spawnRoundMateria"
       ],
       "description": "ReZE Native — Materia Pickup Addon (`addons/materia.js`) Public facade and initialization orchestrator for materia zone editing, instance ownership/lifecycle, pickup and EntWatch processing, and command and event integration. Runtime state is shared through materia/context.js; callers retain this stable import path."
+    },
+    {
+      "importAlias": "nextclient",
+      "path": "native/scripts/addons/nextclient.js",
+      "import": "import * as nextclient from \"./addons/nextclient.js\";",
+      "exports": [
+        "cleanupNextClient",
+        "clearHudSprite",
+        "getClientInfo",
+        "getNextClientStats",
+        "initNextClient",
+        "isNextClient",
+        "sendHudSprite",
+        "setSandboxCvars"
+      ],
+      "description": "ReZE Native — Optional NextClient Progressive Enhancement Layer (`addons/nextclient.js`) Enhances verified/active NextClient players without ever altering vanilla client behavior or gameplay parity: - Private asset registration (`reze.server.registerNextClientAsset`) on init & `map_start` - Cvar sandbox application (`player.setSandboxCvars`) & optional welcome notice on `nextclient_ready` - Screen-space Boss HP bar HUD sprite (`boss_hud_sprite`) with HP color gradient - Screen-space Materia carrier indicator HUD sprite (`materia_hud_sprite`) - Optional gameplay XP multiplier (`bonus_xp_mult > 1.0`) via `xp_change_pre` - Admin status command `reze_nextclient_status` & curated public/SDK API"
     },
     {
       "importAlias": "radarPings",
