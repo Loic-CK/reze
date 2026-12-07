@@ -151,6 +151,7 @@ class PreCommitRezeApiHookTest(unittest.TestCase):
         "VERSION",
         "scripts/gitops-check.sh",
         "scripts/check_js_modules.py",
+        "scripts/check_repo_hygiene.py",
         "scripts/generate_reze_api.py",
         "scripts/reze_api_manifest.py",
         "scripts/reze_api_parser.py",

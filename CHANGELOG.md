@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tests/*.{js,mjs}`, added `._*` to `.gitignore`, and deduplicated shared
   JavaScript helpers and engine constants onto
   `native/scripts/core/{utils,constants}.js`.
+- Added `scripts/check_repo_hygiene.py` and switched `scripts/gitops-check.sh`
+  to recursive `.sh`/`.py`/`.mjs` discovery so `AGENTS.md` §6 rules (canonical
+  JS helper/constant reuse and the 1,000-line ceiling / 700-line staged watch)
+  are enforced automatically on every commit and CI run.
 
 ### Documentation
 

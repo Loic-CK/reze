@@ -14,12 +14,15 @@ Validates ReZE repository hygiene and GitOps invariants:
   1. No tracked (or staged) binary/runtime/oversized files
   2. Valid JSON syntax in configs/**/*.json
   3. Shell syntax check (bash -n, plus shellcheck if installed)
-  4. JS syntax check: ES modules in native/scripts/**/*.js, scripts/modder/*.{js,mjs},
-     and tests/*.{js,mjs}, plus plain scripts in scripts/web/*.js (node --check)
+  4. JS syntax check: ES modules in native/scripts/**/*.js, scripts/**/*.mjs,
+     scripts/modder/**/*.{js,mjs}, and tests/**/*.{js,mjs}, plus plain scripts in
+     scripts/web/*.js (node --check)
   4b. Cross-file JS ES-module import/export graph validation (scripts/check_js_modules.py):
      every relative import/export specifier in native/scripts/**/*.js must resolve to a
      real file and every named/default import must match an actual export of the target
-  5. Python syntax check in scripts/*.py + tests/*.py (ast.parse, no __pycache__ side effects)
+  5. Python syntax check recursively in scripts/ and tests/ (ast.parse, no __pycache__ side effects)
+  5b. Repo hygiene check (scripts/check_repo_hygiene.py): canonical JS helper/constant
+      deduplication and AGENTS.md §6 file-size limits (1000-line ceiling, 700-line watch)
   6. Stable or beta/rc SemVer validation on VERSION file
   7. Clean build: scripts/build-native.sh (ReZE Native C++20 / QuickJS-ng, when SDK is present)
 
@@ -164,9 +167,17 @@ fi
 # ------------------------------------------------------------------------------
 shopt -s nullglob
 SHELL_SCRIPTS=()
-for s in "$ROOT_DIR"/scripts/*.sh "$ROOT_DIR"/scripts/lib/*.sh "$ROOT_DIR"/scripts/ci/*.sh "$ROOT_DIR"/scripts/install/*.sh "$ROOT_DIR"/scripts/docker/*.sh "$ROOT_DIR"/.githooks/* "$ROOT_DIR"/start.sh "$ROOT_DIR"/update.sh "$ROOT_DIR"/tests/*.sh; do
+while IFS= read -r s; do
     [[ -f "$s" ]] && SHELL_SCRIPTS+=("$s")
-done
+done < <(
+    {
+        [[ -d "$ROOT_DIR/scripts" ]] && find "$ROOT_DIR/scripts" -type f -name '*.sh'
+        [[ -d "$ROOT_DIR/tests" ]] && find "$ROOT_DIR/tests" -type f -name '*.sh' ! -path "$ROOT_DIR/tests/.tmp/*" ! -path "$ROOT_DIR/tests/artifacts/*"
+        for extra in "$ROOT_DIR"/.githooks/* "$ROOT_DIR"/start.sh "$ROOT_DIR"/update.sh; do
+            [[ -f "$extra" ]] && printf '%s\n' "$extra"
+        done
+    } | LC_ALL=C sort -u
+)
 
 SHELL_ERRORS=0
 for s in "${SHELL_SCRIPTS[@]}"; do
@@ -193,35 +204,31 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 4. JS syntax check: ES modules (native/scripts/**/*.js, scripts/modder/*.{js,mjs},
-#    and tests/*.{js,mjs}) plus the FastDL web UI scripts (scripts/web/*.js)
+# 4. JS syntax check: ES modules (native/scripts/**/*.js, scripts/**/*.mjs,
+#    scripts/modder/**/*.{js,mjs}, tests/**/*.{js,mjs}) plus FastDL web UI
+#    plain scripts (scripts/web/**/*.js)
 # ------------------------------------------------------------------------------
 JS_FILES=()
 WEB_JS_FILES=()
 if [[ "$STAGED_ONLY" -eq 1 ]]; then
     for f in "${FILES_TO_AUDIT[@]}"; do
-        if [[ "$f" =~ ^native/scripts/.*\.js$ ]] || [[ "$f" =~ ^scripts/modder/.*\.m?js$ ]] || { [[ "$f" =~ ^tests/.*\.m?js$ ]] && [[ ! "$f" =~ ^tests/(\.tmp|artifacts)/ ]]; }; then
+        if [[ "$f" =~ ^native/scripts/.*\.js$ ]] || [[ "$f" =~ ^scripts/modder/.*\.m?js$ ]] || { [[ "$f" =~ ^scripts/.*\.mjs$ ]] && [[ ! "$f" =~ ^scripts/web/ ]]; } || { [[ "$f" =~ ^tests/.*\.m?js$ ]] && [[ ! "$f" =~ ^tests/(\.tmp|artifacts)/ ]]; }; then
             JS_FILES+=("$f")
         elif [[ "$f" =~ ^scripts/web/.*\.js$ ]]; then
             WEB_JS_FILES+=("$f")
         fi
     done
 else
-    if [[ -d "$ROOT_DIR/native/scripts" ]]; then
-        while IFS= read -r jf; do
-            JS_FILES+=("$jf")
-        done < <(find "$ROOT_DIR/native/scripts" -type f -name '*.js' | LC_ALL=C sort)
-    fi
-    if [[ -d "$ROOT_DIR/scripts/modder" ]]; then
-        while IFS= read -r mjf; do
-            JS_FILES+=("$mjf")
-        done < <(find "$ROOT_DIR/scripts/modder" -type f \( -name '*.js' -o -name '*.mjs' \) | LC_ALL=C sort)
-    fi
-    if [[ -d "$ROOT_DIR/tests" ]]; then
-        while IFS= read -r tjf; do
-            JS_FILES+=("$tjf")
-        done < <(find "$ROOT_DIR/tests" -type f \( -name '*.js' -o -name '*.mjs' \) ! -path "$ROOT_DIR/tests/.tmp/*" ! -path "$ROOT_DIR/tests/artifacts/*" | LC_ALL=C sort)
-    fi
+    while IFS= read -r jf; do
+        JS_FILES+=("$jf")
+    done < <(
+        {
+            [[ -d "$ROOT_DIR/native/scripts" ]] && find "$ROOT_DIR/native/scripts" -type f -name '*.js'
+            [[ -d "$ROOT_DIR/scripts/modder" ]] && find "$ROOT_DIR/scripts/modder" -type f -name '*.js'
+            [[ -d "$ROOT_DIR/scripts" ]] && find "$ROOT_DIR/scripts" -type f -name '*.mjs' ! -path "$ROOT_DIR/scripts/web/*"
+            [[ -d "$ROOT_DIR/tests" ]] && find "$ROOT_DIR/tests" -type f \( -name '*.js' -o -name '*.mjs' \) ! -path "$ROOT_DIR/tests/.tmp/*" ! -path "$ROOT_DIR/tests/artifacts/*"
+        } | LC_ALL=C sort -u
+    )
     if [[ -d "$ROOT_DIR/scripts/web" ]]; then
         while IFS= read -r wjf; do
             WEB_JS_FILES+=("$wjf")
@@ -252,7 +259,7 @@ if command -v node >/dev/null 2>&1; then
             done
         fi
         if [[ "$JS_ERRORS" -eq 0 ]]; then
-            pass "JS syntax check ($TOTAL_JS file(s) valid: ES modules in native/scripts/, scripts/modder/, tests/ + scripts/web/ scripts)"
+            pass "JS syntax check ($TOTAL_JS file(s) valid: ES modules in native/scripts/, scripts/, tests/ + scripts/web/ scripts)"
         else
             fail "JS syntax check ($JS_ERRORS of $TOTAL_JS file(s) invalid)"
         fi
@@ -267,7 +274,7 @@ fi
 #     specifier and verify named/default imports against the target's exports.
 # ------------------------------------------------------------------------------
 if [[ -d "$ROOT_DIR/native/scripts" ]]; then
-    if python3 "$ROOT_DIR/scripts/check_js_modules.py" "$ROOT_DIR/native/scripts"; then
+    if python3 -B "$ROOT_DIR/scripts/check_js_modules.py" "$ROOT_DIR/native/scripts"; then
         pass "JS ES-module import/export graph validation (native/scripts)"
     else
         fail "JS ES-module import/export graph validation failed (see [FAIL] lines above)"
@@ -275,8 +282,8 @@ if [[ -d "$ROOT_DIR/native/scripts" ]]; then
 fi
 
 # ------------------------------------------------------------------------------
-# 5. Python syntax check (scripts/*.py + tests/*.py) via ast.parse (never
-#    py_compile, so no untracked __pycache__/*.pyc artifacts are created)
+# 5. Python syntax check recursively in scripts/ + tests/ via ast.parse
+#    (never py_compile, so no untracked __pycache__/*.pyc artifacts are created)
 # ------------------------------------------------------------------------------
 PY_FILES=()
 if [[ "$STAGED_ONLY" -eq 1 ]]; then
@@ -286,9 +293,14 @@ if [[ "$STAGED_ONLY" -eq 1 ]]; then
         fi
     done
 else
-    for pf in "$ROOT_DIR"/scripts/*.py "$ROOT_DIR"/scripts/install/*.py "$ROOT_DIR"/scripts/fastdl/*.py "$ROOT_DIR"/scripts/modder/*.py "$ROOT_DIR"/tests/*.py "$ROOT_DIR"/tests/analyze_stress/*.py; do
-        [[ -f "$pf" ]] && PY_FILES+=("$pf")
-    done
+    while IFS= read -r pf; do
+        PY_FILES+=("$pf")
+    done < <(
+        {
+            [[ -d "$ROOT_DIR/scripts" ]] && find "$ROOT_DIR/scripts" -type f -name '*.py' ! -path '*/__pycache__/*'
+            [[ -d "$ROOT_DIR/tests" ]] && find "$ROOT_DIR/tests" -type f -name '*.py' ! -path "$ROOT_DIR/tests/.tmp/*" ! -path "$ROOT_DIR/tests/artifacts/*" ! -path '*/__pycache__/*'
+        } | LC_ALL=C sort -u
+    )
 fi
 
 if [[ ${#PY_FILES[@]} -eq 0 ]]; then
@@ -313,6 +325,27 @@ PY
         pass "Python syntax check (${#PY_FILES[@]} file(s) valid)"
     else
         fail "Python syntax check (invalid .py file(s), see above)"
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 5b. Repository hygiene check (AGENTS.md §6: canonical JS symbols & file size)
+# ------------------------------------------------------------------------------
+if [[ -f "$ROOT_DIR/scripts/check_repo_hygiene.py" ]]; then
+    if [[ "$STAGED_ONLY" -eq 1 ]]; then
+        if [[ ${#FILES_TO_AUDIT[@]} -eq 0 ]]; then
+            pass "Repository hygiene check (no staged files)"
+        elif python3 -B "$ROOT_DIR/scripts/check_repo_hygiene.py" --root "$ROOT_DIR" --files "${FILES_TO_AUDIT[@]}"; then
+            pass "Repository hygiene check (${#FILES_TO_AUDIT[@]} staged file(s))"
+        else
+            fail "Repository hygiene check failed (see [FAIL] lines above)"
+        fi
+    else
+        if python3 -B "$ROOT_DIR/scripts/check_repo_hygiene.py" --root "$ROOT_DIR"; then
+            pass "Repository hygiene check"
+        else
+            fail "Repository hygiene check failed (see [FAIL] lines above)"
+        fi
     fi
 fi
 
