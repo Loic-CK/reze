@@ -111,29 +111,12 @@ Use the smallest applicable loop:
   Cloudflare service-token values. Read required secrets from the maintainer's
   local Keychain only. If access cannot be established, stop and report the
   validation as blocked.
-- For `banana.lolocloud.xyz`, load the Cloudflare Access service token from the
-  maintainer's macOS Keychain and use non-interactive SSH:
-
-  ```bash
-  export TUNNEL_SERVICE_TOKEN_ID="$(
-    security find-generic-password \
-      -a loicck -s reze-cloudflare-access-client-id -w
-  )"
-  export TUNNEL_SERVICE_TOKEN_SECRET="$(
-    security find-generic-password \
-      -a loicck -s reze-cloudflare-access-client-secret -w
-  )"
-  ssh -i ~/.ssh/reze_copilot_agent -o IdentitiesOnly=yes -o BatchMode=yes \
-    -o 'ProxyCommand=cloudflared access ssh --hostname %h' \
-    loicck@banana.lolocloud.xyz
-  ```
-
-  The two generic-password services are the only authorized storage for these
-  values. Never put the Client ID or Client Secret in tracked files, command
-  logs, environment files, or session artifacts. If `cloudflared` reports a bad
-  handshake, verify that the SSH Access application has an enabled
-  **Service Auth** policy assigned to the `reze-copilot-ssh` token; do not
-  switch to a token embedded in the request or repository.
+- For remote SSH validation, use the maintainer's locally configured SSH host
+  alias and non-interactive authentication (`BatchMode=yes`), loading any
+  required tunnel or access tokens from the local Keychain rather than tracked
+  files, command logs, environment files, or session artifacts. Never commit
+  personal usernames, SSH hostnames, key paths, or token identifiers to
+  repository files.
 - For remote x86_64 validation, use a separate disposable checkout. Never
   reset, clean, switch branches, commit, tag, or push in the maintainer's
   existing remote checkout.
