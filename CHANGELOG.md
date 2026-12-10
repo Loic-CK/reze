@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Made the FastDL HTTP sidecar (`scripts/fastdl.sh`,
+  `scripts/fastdl/fastdl_cli.py`, `scripts/fastdl/fastdl_server.py`,
+  `scripts/fastdl/fastdl_http.py`, `scripts/fastdl/fastdl_security.py`)
+  accessible from any computer by default (`FASTDL_BIND=0.0.0.0`) while keeping
+  `/rpg` and `/api/rpg/*` restricted to loopback or a trusted HTTPS reverse
+  proxy, normalizing IPv4-mapped IPv6 peers, bounding FastDL path length/depth,
+  and enforcing a per-IP concurrent connection cap (`FASTDL_MAX_CONNECTIONS_PER_IP=8`);
+  fixed `start.sh` `resolve_fastdl_url` (`FASTDL_PUBLIC_URL` double-slash and
+  `web_base_url.txt` shadowing) and `server.cfg` override warnings, and stopped
+  freezing a transient LAN IP in `scripts/install/_config.py` and
+  `configs/server.cfg.example`.
+
 ### Added
 
 - Optional NextClient Progressive Enhancement Layer

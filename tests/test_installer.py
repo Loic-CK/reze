@@ -416,6 +416,26 @@ needs_system_deps
             self.assertNotIn("// operator-custom-marker", reset_cfg)
             self.assertIn('sv_downloadurl "http://192.168.1.99:8080/cstrike/"', reset_cfg)
 
+            # Without --public-ip, sv_downloadurl stays commented so start.sh auto-detects it
+            rc = ia.main([
+                "configure-cstrike",
+                "--repo-root", REPO_ROOT,
+                "--hlds-dir", hlds_dir,
+                "--no-amxx",
+                "--force-configs",
+            ])
+            self.assertEqual(rc, 0)
+            with open(server_cfg, encoding="utf-8") as fh:
+                auto_cfg = fh.read()
+            self.assertIn('// sv_downloadurl "http://YOUR_PUBLIC_IP_OR_HOSTNAME:8080/cstrike/"', auto_cfg)
+            self.assertFalse(
+                any(
+                    ln.lstrip().startswith("sv_downloadurl ")
+                    for ln in auto_cfg.splitlines()
+                ),
+                "server.cfg without --public-ip must not hardcode an uncommented sv_downloadurl",
+            )
+
             # Invalid SteamID rejected
             with self.assertRaises(ValueError):
                 ia.ensure_admin_steamid(users_ini, "not_a_steamid")

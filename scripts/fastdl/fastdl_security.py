@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import os
 import re
@@ -10,6 +11,8 @@ ALLOWED_EXTENSIONS = frozenset({
     ".bsp", ".res", ".txt", ".wad", ".mdl",
     ".wav", ".mp3", ".spr", ".tga", ".bmp",
 })
+MAX_FASTDL_RELPATH_LEN = 256
+MAX_FASTDL_PATH_PARTS = 8
 
 # RPG web sessions are minted by the game server as 24-64 lowercase hex chars.
 TOKEN_RE = re.compile(r"^[0-9a-f]{24,64}$")
@@ -71,10 +74,12 @@ def _load_valid_session(bridge_dir: str, token):
 
 def is_allowed_fastdl_relpath(rel: str) -> bool:
     """Return whether a relative path is an allowed GoldSrc FastDL asset path."""
-    if not rel or "\\" in rel or "\x00" in rel:
+    if not rel or len(rel) > MAX_FASTDL_RELPATH_LEN or "\\" in rel or "\x00" in rel:
         return False
 
     parts = rel.split("/")
+    if len(parts) > MAX_FASTDL_PATH_PARTS:
+        return False
     for part in parts:
         if not part or part in (".", "..") or part.startswith("."):
             return False
@@ -92,6 +97,17 @@ def is_allowed_fastdl_relpath(rel: str) -> bool:
         return False
 
     return ext in ALLOWED_EXTENSIONS
+
+
+def normalize_peer_ip(raw_ip):
+    """Parse ``raw_ip`` and unwrap IPv4-mapped IPv6 addresses, or return ``None``."""
+    try:
+        addr = ipaddress.ip_address(raw_ip)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        return addr.ipv4_mapped
+    return addr
 
 
 def resolve_case_insensitive(base_dir: str, rel: str):

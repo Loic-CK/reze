@@ -11,7 +11,11 @@ from fastdl_webhooks import WebhookBridgeWorker
 def main():
     """Run the FastDL HTTP sidecar until shutdown; exit with status 1 for a missing tree."""
     parser = argparse.ArgumentParser(description="ReZE Local HTTP FastDL Sidecar")
-    parser.add_argument("--bind", default=os.environ.get("FASTDL_BIND", "127.0.0.1"), help="Bind address (default: 127.0.0.1)")
+    parser.add_argument(
+        "--bind",
+        default=os.environ.get("FASTDL_BIND", "0.0.0.0"),
+        help="Bind address for FastDL assets (default: 0.0.0.0; /rpg stays loopback/HTTPS-only)",
+    )
     parser.add_argument("--port", type=int, default=int(os.environ.get("FASTDL_PORT", "8080")), help="Listen port (default: 8080)")
     parser.add_argument(
         "--public-origin",

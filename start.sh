@@ -31,7 +31,7 @@ resolve_fastdl_url() {
         return 0
     fi
     if [[ -n "${FASTDL_PUBLIC_URL:-}" ]]; then
-        url="${FASTDL_PUBLIC_URL%/}/"
+        url="${FASTDL_PUBLIC_URL%/}"
         printf '%s/cstrike/\n' "$url"
         return 0
     fi
@@ -45,13 +45,13 @@ resolve_fastdl_url() {
         IFS= read -r origin < "$base_file" || true
         origin="${origin//$'\r'/}"
         origin="${origin%/}"
-        if [[ -n "$origin" ]]; then
+        if [[ "$origin" == https://* ]]; then
             printf '%s/cstrike/\n' "$origin"
             return 0
         fi
     fi
 
-    local bind="${FASTDL_BIND:-127.0.0.1}"
+    local bind="${FASTDL_BIND:-0.0.0.0}"
     local fport="${FASTDL_PORT:-8080}"
     if [[ -z "$bind" || "$bind" == "0.0.0.0" || "$bind" == "::" ]]; then
         if command -v python3 >/dev/null 2>&1; then
@@ -85,8 +85,13 @@ if [[ -n "$RESOLVED_FASTDL_URL" ]]; then
         # tokenizer from treating `//` in `http://` as a console comment.
         FASTDL_ARGS=(+sv_allowdownload 1 +sv_downloadurl "\"${RESOLVED_FASTDL_URL}\"")
         echo "[start] FastDL: sv_downloadurl=${RESOLVED_FASTDL_URL} (override via server.cfg or FASTDL_URL)"
-        if [[ -r "$CSTRIKE_DIR/server.cfg" ]] && grep -qE '^[[:space:]]*sv_downloadurl[[:space:]].*YOUR_PUBLIC_IP_OR_HOSTNAME' "$CSTRIKE_DIR/server.cfg"; then
-            echo "[start] WARNING: $CSTRIKE_DIR/server.cfg still has placeholder YOUR_PUBLIC_IP_OR_HOSTNAME in sv_downloadurl, which will override the auto-detected URL" >&2
+        if [[ -r "$CSTRIKE_DIR/server.cfg" ]]; then
+            cfg_dl_line="$(grep -E '^[[:space:]]*sv_downloadurl[[:space:]]+' "$CSTRIKE_DIR/server.cfg" | tail -n 1 || true)"
+            if [[ "$cfg_dl_line" == *YOUR_PUBLIC_IP_OR_HOSTNAME* ]]; then
+                echo "[start] WARNING: $CSTRIKE_DIR/server.cfg still has placeholder YOUR_PUBLIC_IP_OR_HOSTNAME in sv_downloadurl, which will override the auto-detected URL" >&2
+            elif [[ -n "$cfg_dl_line" && "$cfg_dl_line" != *"$RESOLVED_FASTDL_URL"* ]]; then
+                echo "[start] WARNING: $CSTRIKE_DIR/server.cfg sets '$cfg_dl_line', overriding auto-detected sv_downloadurl=${RESOLVED_FASTDL_URL} (comment it out to follow host IP or FASTDL_URL)" >&2
+            fi
         fi
     fi
 fi

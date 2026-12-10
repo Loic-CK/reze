@@ -6,7 +6,7 @@ umask 077
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FASTDL_PY="$ROOT_DIR/scripts/fastdl.py"
 
-FASTDL_BIND="${FASTDL_BIND:-127.0.0.1}"
+FASTDL_BIND="${FASTDL_BIND:-0.0.0.0}"
 FASTDL_PORT="${FASTDL_PORT:-8080}"
 FASTDL_PUBLIC_URL="${FASTDL_PUBLIC_URL:-}"
 
@@ -52,7 +52,7 @@ for f in "$FASTDL_PID_FILE" "$FASTDL_HASH_FILE" "$FASTDL_LOG"; do
 done
 
 current_hash() {
-    local file
+    local file config_spec
     local -a files=("$FASTDL_PY")
     if [[ -d "$ROOT_DIR/scripts/fastdl" ]]; then
         for file in "$ROOT_DIR"/scripts/fastdl/*.py; do
@@ -60,15 +60,19 @@ current_hash() {
             files+=("$file")
         done
     fi
+    config_spec="$(printf 'bind=%s\nport=%s\npublic=%s\n' "$FASTDL_BIND" "$FASTDL_PORT" "$FASTDL_PUBLIC_URL")"
 
     if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "${files[@]}" 2>/dev/null | sha256sum | awk '{print $1}'
+        { sha256sum "${files[@]}" 2>/dev/null; printf '%s\n' "$config_spec"; } | sha256sum | awk '{print $1}'
     elif command -v shasum >/dev/null 2>&1; then
-        shasum -a 256 "${files[@]}" 2>/dev/null | shasum -a 256 | awk '{print $1}'
+        { shasum -a 256 "${files[@]}" 2>/dev/null; printf '%s\n' "$config_spec"; } | shasum -a 256 | awk '{print $1}'
     else
-        for file in "${files[@]}"; do
-            stat -c '%n:%Y' "$file" 2>/dev/null || stat -f '%N:%m' "$file" 2>/dev/null || true
-        done | cksum | awk '{print $1}'
+        {
+            for file in "${files[@]}"; do
+                stat -c '%n:%Y' "$file" 2>/dev/null || stat -f '%N:%m' "$file" 2>/dev/null || true
+            done
+            printf '%s\n' "$config_spec"
+        } | cksum | awk '{print $1}'
     fi
 }
 

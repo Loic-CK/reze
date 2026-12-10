@@ -90,6 +90,14 @@ def ensure_admin_steamid(users_ini: str, steamid: str, steamid_re) -> None:
 def write_server_cfg(cfg_path: str, public_ip: str, fastdl_port: int) -> None:
     """Create a mode-0600 ReZE server configuration with a fresh RCON password."""
     rcon_pw = secrets.token_urlsafe(18)
+    fastdl_line = (
+        f'sv_downloadurl "http://{public_ip}:{fastdl_port}/cstrike/"\n\n'
+        if public_ip
+        else (
+            "// Leave sv_downloadurl commented so start.sh auto-detects the current host IP (or honors FASTDL_URL):\n"
+            f'// sv_downloadurl "http://YOUR_PUBLIC_IP_OR_HOSTNAME:{fastdl_port}/cstrike/"\n\n'
+        )
+    )
     content = (
         "// Counter-Strike 1.6 ReHLDS + ReGameDLL_CS + ReZE Server Configuration\n"
         'hostname "ReZE Zombie Escape Server"\n'
@@ -114,7 +122,7 @@ def write_server_cfg(cfg_path: str, public_ip: str, fastdl_port: int) -> None:
         "// FastDL HTTP Asset Server (backed by scripts/fastdl.py)\n"
         "sv_allowdownload 1\n"
         "sv_allowupload 1\n"
-        f'sv_downloadurl "http://{public_ip}:{fastdl_port}/cstrike/"\n\n'
+        f"{fastdl_line}"
         "// ReZE Native Cvars\n"
         'reze_native_standalone "1"\n'
         'reze_enable_selftests "0"\n\n'
@@ -228,12 +236,18 @@ def cmd_configure_cstrike(args: argparse.Namespace, api: ModuleType) -> int:
 
     server_cfg = os.path.join(cstrike_dir, "server.cfg")
     if args.force_configs or not os.path.isfile(server_cfg):
-        public_ip = args.public_ip.strip() if args.public_ip else api.detect_primary_ipv4()
+        public_ip = args.public_ip.strip() if args.public_ip else ""
         api.write_server_cfg(server_cfg, public_ip, args.fastdl_port)
-        api.log(
-            f"Generated server.cfg (FastDL=http://{public_ip}:"
-            f"{args.fastdl_port}/cstrike/, chmod 0600)"
-        )
+        if public_ip:
+            api.log(
+                f"Generated server.cfg (FastDL=http://{public_ip}:"
+                f"{args.fastdl_port}/cstrike/, chmod 0600)"
+            )
+        else:
+            api.log(
+                f"Generated server.cfg (FastDL=auto via start.sh on port "
+                f"{args.fastdl_port}, chmod 0600)"
+            )
 
     reze_cfg_dir = os.path.join(cstrike_dir, "addons/reze/configs")
     os.makedirs(reze_cfg_dir, exist_ok=True)

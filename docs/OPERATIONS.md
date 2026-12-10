@@ -13,7 +13,7 @@ Reference for installing, running, containerizing, configuring, and testing a Re
 1. **System packages:** 32-bit runtime (`libc6:i386`, `libstdc++6:i386`), extractors (`p7zip-full`, `unar`, `libarchive-tools`), and `g++-multilib` + `cmake` + `ninja-build` for source builds.
 2. **SteamCMD + Base HLDS:** Installs SteamCMD under `steamcmd/` and fetches AppID `90` (`-beta steam_legacy`). Skips if HLDS already exists (`--update-hlds`, `--skip-steamcmd`).
 3. **Engine stack (SHA-256 verified):** Installs ReHLDS, ReGameDLL_CS, Metamod-R, YaPB (default; `--no-yapb` opts out without purging), and optional AMX Mod X + ReAPI (`--no-amxx`). Adds `reze_native_standalone` to YaPB's `ZMDetectCvar`.
-4. **ReZE Native:** Builds from source (`--from-source`, default `--mode auto`) or fetches a verified GitLab Release binary (`--prebuilt`), deploys via `scripts/deploy.sh --clean`, and writes `liblist.gam`, `plugins.ini` (merged and deduplicated), `server.cfg` (`0600` with generated `rcon_password` and LAN IP `sv_downloadurl`), and `users.ini` (`--admin-steamid`). Existing `server.cfg`, `users.ini`, `yapb.cfg`, and custom Metamod/AMXX entries are preserved (`--force-configs` regenerates managed configs only).
+4. **ReZE Native:** Builds from source (`--from-source`, default `--mode auto`) or fetches a verified GitLab Release binary (`--prebuilt`), deploys via `scripts/deploy.sh --clean`, and writes `liblist.gam`, `plugins.ini` (merged and deduplicated), `server.cfg` (`0600` with generated `rcon_password` and `sv_downloadurl` left commented so `start.sh` auto-detects the host IP unless `--public-ip` is passed), and `users.ini` (`--admin-steamid`). Existing `server.cfg`, `users.ini`, `yapb.cfg`, and custom Metamod/AMXX entries are preserved (`--force-configs` regenerates managed configs only).
 5. **Assets & maps:** Installs `reze_zm_{classic,fast,tank,mother,nemesis}` models, `models/reze/v_claw_{classic,fast,mother}.mdl`, `ze_jurassicpark4`, `ze_parkour_fabi`, and `ze_potc_fabi` (validating `.mdl` `IDST` v10 and `.bsp` v30), bundled Escapers-Zone extra items when AMXX is enabled, and YaPB graphs (commit `43cc56c584e7678ad7e62c0d13e1697b26474397`, SHA-256 `c6cc16c9e062fe286faf52b7289b7f65f913f31a96494597f49c81047cca17df`, credit **Ark | Mysticpawn**, CC BY-SA 4.0).
 6. **Verify & start:** Runs port-`27099` smoke check (`--full-tests` runs all 3 core scenarios; `--no-verify` skips) and launches `./start.sh` if `--start` is set.
 
@@ -47,7 +47,8 @@ Starts the FastDL sidecar (when `FASTDL=1`), sets `LD_LIBRARY_PATH` for `steamcl
 | `PORT` / `IP` | `27015` / `0.0.0.0` | `-port` / `+ip` |
 | `MAP` / `MAXPLAYERS` / `TICRATE` | `ze_jurassicpark4` / `32` / `1000` | `+map` / `+maxplayers` / `+sys_ticrate` |
 | `FASTDL` | `1` | `1` starts `scripts/fastdl.sh start` before HLDS |
-| `FASTDL_BIND` | `127.0.0.1` | Keep loopback unless fronted by a trusted TLS reverse proxy |
+| `FASTDL_BIND` | `0.0.0.0` | Serves read-only allowlisted `/cstrike/` assets on all interfaces; `/rpg` and `/api/rpg/*` refuse non-loopback plaintext HTTP unless fronted by a trusted TLS reverse proxy. Set `127.0.0.1` for local-only. |
+| `FASTDL_MAX_CONNECTIONS_PER_IP` | `8` | Per-IP concurrent connection cap for untrusted peers (clamped to `FASTDL_MAX_CONNECTIONS`, default `32`) |
 | `FASTDL_PUBLIC_URL` | empty | Public `https://` origin for the `/rpg` web UI |
 | `FASTDL_TRUSTED_PROXIES` | loopback CIDRs | Comma-separated proxy IPs/CIDRs trusted for `X-Forwarded-Proto` / `Host` |
 
