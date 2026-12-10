@@ -32,7 +32,7 @@ function pushXVars() {
     roundTime: Math.floor(core.getRoundElapsed()),
     gameStarted: isStarted,
     gameChosen: isChosen,
-    respawnAsZombie: core.isModeRespawnAllowed(-1) ? 1 : 0,
+    respawnAsZombie: 0,
     freezeZombie: anyFrozen,
   });
 }

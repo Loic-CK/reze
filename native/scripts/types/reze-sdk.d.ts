@@ -247,7 +247,6 @@ declare module "reze/sdk" {
     name: string;
     weight?: number;
     minPlayers?: number;
-    allowRespawn?: boolean;
     allowShop?: boolean;
     onStart?(): void;
   }
@@ -287,7 +286,6 @@ declare module "reze/sdk" {
     getModeCount(): number;
     getModeKey(id: number): string;
     getModeName(id: number): string;
-    isModeRespawnAllowed(id: number): boolean;
     isModeShopAllowed(id: number): boolean;
     getCurrentMode(): (RoundModeSpec & { id: number }) | null;
     getNextMode(): (RoundModeSpec & { id: number }) | null;

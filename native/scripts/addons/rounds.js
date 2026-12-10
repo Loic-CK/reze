@@ -164,7 +164,6 @@ function registerAllModes() {
     name: "Classic Escape",
     minPlayers: 2,
     weight: 100,
-    allowRespawn: true,
     allowShop: true,
   });
 
@@ -174,7 +173,6 @@ function registerAllModes() {
     name: "Multi-Infection",
     minPlayers: 4,
     weight: specialEnabled ? 35 : 0,
-    allowRespawn: true,
     allowShop: true,
   });
 
@@ -183,7 +181,6 @@ function registerAllModes() {
     name: "Nemesis Chase",
     minPlayers: 3, // AMXX uses 3
     weight: specialEnabled ? 20 : 0,
-    allowRespawn: false,
     allowShop: true,
   });
 
@@ -192,7 +189,6 @@ function registerAllModes() {
     name: "Low-Gravity Escape",
     minPlayers: 2,
     weight: specialEnabled ? 25 : 0, // AMXX uses 25
-    allowRespawn: true,
     allowShop: true,
   });
 }

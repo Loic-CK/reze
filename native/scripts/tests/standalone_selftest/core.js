@@ -581,8 +581,7 @@ export function runCoreTests(runner) {
       assert(typeof core.getModeKey(classicId) === "string" && core.getModeKey(classicId) === "classic", "getModeKey broken");
       assert(typeof core.getModeName(classicId) === "string" && core.getModeName(classicId).length > 0, "getModeName broken");
       assert(core.isModeShopAllowed(classicId) === true, "classic mode shop gate should be allowed");
-      assert(core.isModeRespawnAllowed(classicId) === true, "classic mode respawn gate should be allowed");
-      return `modes=${core.getModeCount()} classic shop+respawn allowed`;
+      return `modes=${core.getModeCount()} classic shop allowed`;
     })
   );
 

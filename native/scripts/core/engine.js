@@ -44,7 +44,6 @@ export {
   getModeCount,
   getModeKey,
   getModeName,
-  isModeRespawnAllowed,
   isModeShopAllowed,
   getCurrentMode,
   getNextMode,

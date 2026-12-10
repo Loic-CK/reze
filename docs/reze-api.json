@@ -14550,7 +14550,6 @@
         "isFirstZombieFrozen",
         "isHero",
         "isHuman",
-        "isModeRespawnAllowed",
         "isModeShopAllowed",
         "isPendingRespawn",
         "isZombie",

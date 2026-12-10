@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Removed automatic zombie respawn completely (`core.zombie_respawn` config
+  section including `enabled`, `delay`, and `infect_dead_humans`, per-mode
+  `allowRespawn`, and `core.isModeRespawnAllowed`). Dead zombies and humans
+  no longer auto-respawn as zombies during active rounds, and eliminating,
+  humanizing, spectating, or disconnecting the last alive zombie immediately
+  ends the round with `WinReason.HUMANS_ELIMINATED_ZM` (preserving warmup human
+  respawn, explicit `core.respawn()`, `director.late_join`, and the
+  `x_bRespawnAsZombie` ABI field synced as `0`).
+
 ### Fixed
 
 - Made the FastDL HTTP sidecar (`scripts/fastdl.sh`,

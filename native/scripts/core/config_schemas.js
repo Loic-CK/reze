@@ -216,11 +216,6 @@ export const rootConfigSchema = object({
     auto_join_team: boolean(),
     block_team_change: boolean(),
     disable_cs_buyzone: boolean(),
-    zombie_respawn: object({
-      enabled: boolean(),
-      delay: nonNegativeNumber(),
-      infect_dead_humans: boolean(),
-    }),
     sounds: object({
       infect: string(),
       humanize: string(),

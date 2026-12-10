@@ -212,9 +212,6 @@ export const live = {
     autoJoinTeam: true,
     blockTeamChange: true,
     disableCsBuyzone: true,
-    zombieRespawnEnabled: true,
-    zombieRespawnDelay: 3.0,
-    infectDeadHumans: true,
     firstZombieSpawnMode: "teleport_spawn",
     firstZombieFreezeSeconds: 3.0,
     specialModesEnabled: false,
@@ -296,9 +293,6 @@ export function refreshCoreConfig() {
   live.settings.autoJoinTeam = Boolean(cfg.get("core.auto_join_team", true));
   live.settings.blockTeamChange = Boolean(cfg.get("core.block_team_change", true));
   live.settings.disableCsBuyzone = Boolean(cfg.get("core.disable_cs_buyzone", true));
-  live.settings.zombieRespawnEnabled = Boolean(cfg.get("core.zombie_respawn.enabled", true));
-  live.settings.zombieRespawnDelay = Math.max(0.5, Number(cfg.get("core.zombie_respawn.delay", 3.0)));
-  live.settings.infectDeadHumans = Boolean(cfg.get("core.zombie_respawn.infect_dead_humans", true));
   live.settings.firstZombieSpawnMode = String(cfg.get("infection.first_zombie_spawn_mode", "teleport_spawn")).toLowerCase();
   live.settings.firstZombieFreezeSeconds = Math.max(0, Number(cfg.get("infection.first_zombie_freeze_seconds", 3.0)));
   live.settings.specialModesEnabled = Boolean(cfg.get("modes.special_enabled", false));

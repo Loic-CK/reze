@@ -1,10 +1,6 @@
 {
   "core": {
-    "first_zombie_ratio": 0.18,
-    "zombie_respawn": {
-      "enabled": true,
-      "delay": 2.5
-    }
+    "first_zombie_ratio": 0.18
   },
   "round": {
     "countdown_seconds": 15.0,

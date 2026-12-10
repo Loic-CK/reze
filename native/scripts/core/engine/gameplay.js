@@ -30,14 +30,6 @@ import {
   setRespawnAt,
 } from "./state.js";
 
-export function isCurrentModeRespawnAllowed() {
-  if (!live.settings.zombieRespawnEnabled) return false;
-  if (live.currentModeId >= 0 && live.currentModeId < live.modes.length) {
-    return live.modes[live.currentModeId].allowRespawn !== false;
-  }
-  return true;
-}
-
 export function playWinAudio(reason) {
   if (reason === WinReason.HUMANS_ESCAPED || reason === WinReason.HUMANS_SURVIVED || reason === WinReason.HUMANS_ELIMINATED_ZM) {
     if (live.settings.soundEscapeWin) reze.sound.sendAudio(0, live.settings.soundEscapeWin, 100);
@@ -428,8 +420,8 @@ export function humanize(id, reason = HumanReason.API, silent = false) {
   recalcCounts();
   emit("humanize_post", { id, reason, silent });
 
-  // AMXX (reze_core.sma:1230-1234): all zombies eliminated with respawn disabled -> humans win
-  if (live.gameState === State.ACTIVE && !live.roundEnded && live.countsCache.aliveZombies === 0 && !isCurrentModeRespawnAllowed()) {
+  // All zombies eliminated -> humans win
+  if (live.gameState === State.ACTIVE && !live.roundEnded && live.countsCache.aliveZombies === 0) {
     endRound(WinReason.HUMANS_ELIMINATED_ZM);
   }
   return true;
@@ -463,7 +455,7 @@ export function setSpectator(id, silentKill = true) {
   if (!p || !p.connected) return false;
 
   // Clear logical team/role & pending respawn BEFORE p.kill() so player_killed
-  // does not queue a zombie respawn or treat this player as still active.
+  // does not treat this player as still active.
   live.playerTeam[id] = Team.NONE;
   live.playerRole[id] = Role.NONE;
   live.pendingRespawnTeam[id] = Team.NONE;
@@ -484,7 +476,6 @@ export function setSpectator(id, silentKill = true) {
       endRound(WinReason.ZOMBIES_INFECTED_ALL);
     } else if (
       live.countsCache.aliveZombies === 0 &&
-      !isCurrentModeRespawnAllowed() &&
       live.countsCache.aliveHumans > 0
     ) {
       endRound(WinReason.HUMANS_ELIMINATED_ZM);
@@ -502,7 +493,6 @@ export function registerMode(spec) {
     name: String(spec.name || key),
     minPlayers: Math.max(1, Number(spec.minPlayers ?? 2)),
     weight: Math.max(0, Number(spec.weight ?? 100)),
-    allowRespawn: spec.allowRespawn !== false,
     allowShop: spec.allowShop !== false,
   };
 
@@ -538,11 +528,6 @@ export function getModeKey(modeId) {
 
 export function getModeName(modeId) {
   return modeId >= 0 && modeId < live.modes.length ? live.modes[modeId].name : "";
-}
-
-export function isModeRespawnAllowed(modeId) {
-  if (modeId < 0 || modeId >= live.modes.length) return isCurrentModeRespawnAllowed();
-  return live.modes[modeId].allowRespawn !== false;
 }
 
 export function isModeShopAllowed(modeId) {

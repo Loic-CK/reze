@@ -111,7 +111,6 @@ export const core = Object.freeze({
   getModeCount: coreMod.getModeCount,
   getModeKey: coreMod.getModeKey,
   getModeName: coreMod.getModeName,
-  isModeRespawnAllowed: coreMod.isModeRespawnAllowed,
   isModeShopAllowed: coreMod.isModeShopAllowed,
   getCurrentMode: coreMod.getCurrentMode,
   getNextMode: coreMod.getNextMode,

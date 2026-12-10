@@ -41,7 +41,6 @@ import {
 import {
   getCurrentMode,
   isCountdownHold,
-  isCurrentModeRespawnAllowed,
   isFirstZombieFrozen,
   isRoundExpireEvent,
   playWinAudio,
@@ -95,7 +94,7 @@ export function initCore() {
     if (live.gameState === State.ACTIVE && !live.roundEnded) {
       if (wasHuman && live.countsCache.aliveHumans === 0 && live.countsCache.active > 0) {
         endRound(WinReason.ZOMBIES_INFECTED_ALL);
-      } else if (wasZombie && live.countsCache.aliveZombies === 0 && !isCurrentModeRespawnAllowed() && live.countsCache.aliveHumans > 0) {
+      } else if (wasZombie && live.countsCache.aliveZombies === 0 && live.countsCache.aliveHumans > 0) {
         endRound(WinReason.HUMANS_ELIMINATED_ZM);
       }
     } else if (live.countsCache.active < live.settings.minPlayers && live.gameState !== State.WAITING) {
@@ -266,7 +265,7 @@ export function initCore() {
       return;
     }
     if (live.gameState === State.ACTIVE) {
-      if (live.pendingRespawnTeam[id] !== Team.NONE || (live.playerTeam[id] === Team.ZOMBIE && isCurrentModeRespawnAllowed())) {
+      if (live.pendingRespawnTeam[id] !== Team.NONE) {
         ev.canRespawn = true;
         ev.cancel();
       }
@@ -352,20 +351,12 @@ export function initCore() {
 
     if (live.gameState === State.ACTIVE && !live.roundEnded) {
       if (live.playerTeam[victim] === Team.ZOMBIE) {
-        if (isCurrentModeRespawnAllowed()) {
-          live.pendingRespawnTeam[victim] = Team.ZOMBIE;
-          setRespawnAt(victim, now + live.settings.zombieRespawnDelay);
-        } else if (live.countsCache.aliveZombies === 0) {
+        if (live.countsCache.aliveZombies === 0) {
           endRound(WinReason.HUMANS_ELIMINATED_ZM);
         }
       } else if (live.playerTeam[victim] === Team.HUMAN) {
         if (live.countsCache.aliveHumans === 0) {
           endRound(WinReason.ZOMBIES_INFECTED_ALL);
-        } else if (live.settings.infectDeadHumans && isCurrentModeRespawnAllowed()) {
-          live.playerTeam[victim] = Team.ZOMBIE;
-          live.playerRole[victim] = Role.ZOMBIE;
-          live.pendingRespawnTeam[victim] = Team.ZOMBIE;
-          setRespawnAt(victim, now + live.settings.zombieRespawnDelay);
         }
       }
     }
@@ -520,7 +511,7 @@ export function initCore() {
           if (p && p.connected && !p.alive) {
             const t = p.team;
             if (t === reze.CsTeam.CT || t === reze.CsTeam.Terrorist) {
-              const target = live.pendingRespawnTeam[id] !== Team.NONE ? live.pendingRespawnTeam[id] : Team.ZOMBIE;
+              const target = live.pendingRespawnTeam[id] !== Team.NONE ? live.pendingRespawnTeam[id] : Team.HUMAN;
               respawn(id, target === Team.ZOMBIE);
             }
           }

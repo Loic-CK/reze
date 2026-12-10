@@ -343,7 +343,6 @@ export default definePlugin({
       name: "Turbo Escape",
       weight: 5,
       minPlayers: 4,
-      allowRespawn: true,
       allowShop: true,
       onStart() {
         hud.showBanner(0, "TURBO ESCAPE — High-speed round!");

@@ -22,7 +22,6 @@ export function syncAllEzGamemodes() {
       name,
       minPlayers: 2,
       weight: 0, // Third-party EZ modes start via ze_gamemode_start / ze_gamemode_set_next
-      allowRespawn: true,
       allowShop: true,
     });
   }
