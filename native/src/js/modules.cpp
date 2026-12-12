@@ -167,6 +167,22 @@ bool ResolveSafeWritePath(const std::string& relPath, std::filesystem::path& out
     if (!IsPathInsideDir(candidate, dataRoot)) {
         return false;
     }
+    // Reject symlinks anywhere along the uncanonicalized path before
+    // weakly_canonical (below) silently dereferences them. symlink_status is
+    // lstat-like, so a dangling final symlink is caught too; components that
+    // do not exist yet (new files) are allowed.
+    {
+        fs::path walked = base;
+        for (const auto& part : fs::path(relPath)) {
+            if (part == "..") return false;
+            walked /= part;
+            std::error_code sec;
+            const fs::file_status st = fs::symlink_status(walked, sec);
+            // Hard stat errors (e.g. EACCES) mean we cannot verify safety.
+            if (sec && st.type() != fs::file_type::not_found) return false;
+            if (st.type() == fs::file_type::symlink) return false;
+        }
+    }
     const fs::path normCandidate = NormalizePathForContainment(candidate);
     if (normCandidate == NormalizePathForContainment(dataRoot)) {
         return false;

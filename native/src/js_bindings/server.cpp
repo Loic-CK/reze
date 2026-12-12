@@ -276,8 +276,8 @@ JSValue WriteFileImpl(JSContext* ctx, int argc, JSValueConst* argv, bool keepBac
         data += n;
         remaining -= static_cast<size_t>(n);
     }
-    if (keepBackup) ::fsync(fd);
-    ::close(fd);
+    if (keepBackup && ::fsync(fd) != 0) writeOk = false;
+    if (::close(fd) != 0) writeOk = false;
     if (!writeOk) {
         std::error_code uec;
         std::filesystem::remove(tmpPath, uec);
@@ -286,12 +286,25 @@ JSValue WriteFileImpl(JSContext* ctx, int argc, JSValueConst* argv, bool keepBac
 
     if (keepBackup) {
         std::error_code bec;
+        const std::filesystem::path backupPath = full.string() + ".bak";
+        // Refuse to write through a symlinked .bak: copy_file would follow the
+        // link and clobber its target. Hard stat errors are refused too.
+        const bool bakIsSymlink = std::filesystem::is_symlink(backupPath, bec);
+        if (bec || bakIsSymlink) {
+            std::error_code uec;
+            std::filesystem::remove(tmpPath, uec);
+            return JS_FALSE;
+        }
         if (std::filesystem::is_regular_file(full, bec) &&
             std::filesystem::file_size(full, bec) > 0) {
-            const std::filesystem::path backupPath = full.string() + ".bak";
             RecordFileMutation(backupPath);
             std::filesystem::copy_file(full, backupPath,
                                        std::filesystem::copy_options::overwrite_existing, bec);
+            if (bec) {
+                std::error_code uec;
+                std::filesystem::remove(tmpPath, uec);
+                return JS_FALSE;
+            }
             ::chmod(backupPath.c_str(), 0600);
         }
     }
@@ -540,7 +553,9 @@ std::string HashPasswordPbkdf2Hex(const std::string& password, const std::string
 // ============================================================================
 
 JSValue Server_writeFileAtomic(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
-    const bool keepBackup = argc < 3 ? true : (JS_ToBool(ctx, argv[2]) != 0);
+    // A missing or explicit `undefined` 3rd arg keeps the backup: plain
+    // JS_ToBool would coerce undefined to false, inverting the default.
+    const bool keepBackup = argc < 3 ? true : ToBool(ctx, argv[2], true);
     return WriteFileImpl(ctx, argc, argv, keepBackup);
 }
 

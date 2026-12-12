@@ -8,16 +8,22 @@ namespace reze::vm_internal {
 namespace {
 
 void EnsureDispatcherInstalled() {
-    static bool installed = false;
-    if (installed) return;
-    installed = true;
-
+    // Reinstall unconditionally: ez_compat::Shutdown()/ClearActionDispatcher()
+    // reset the host-side dispatcher, so a sticky "installed" flag would leave
+    // it empty after a shutdown/reload cycle. SetActionDispatcher is idempotent.
+    // Exception: never replace the dispatcher while a JS dispatch is already in
+    // flight -- a re-entrant setActionHandler from inside a handler must not
+    // destroy the std::function that is currently executing. The already
+    // installed lambdas read st->ezActionHandler dynamically, so skipping the
+    // reinstall here loses nothing.
+    if (reze::js_host::JsDispatchDepth() > 0) return;
     reze::ez_compat::ActionDispatcher disp{};
     disp.callInt = [](const char* op, int p1, int p2, int p3, float f1, const char* s1) -> int {
         auto* st = reze::js_host::ActiveContextState();
         if (!st || !st->ctx || JS_IsUndefined(st->ezActionHandler)) return 0;
         JSContext* ctx = st->ctx;
-        reze::js_host::WatchdogGuard wd(reze::js_host::kCallbackWatchdogSec * reze::js_host::GetWatchdogScale());
+        // WatchdogGuard already applies the watchdog scale internally.
+        reze::js_host::WatchdogGuard wd(reze::js_host::kCallbackWatchdogSec);
         reze::js_host::JsDispatchGuard dg;
         JSValue argv[7] = {
             JS_NewString(ctx, "int"),
@@ -28,7 +34,11 @@ void EnsureDispatcherInstalled() {
             JS_NewFloat64(ctx, static_cast<double>(f1)),
             JS_NewString(ctx, s1 ? s1 : ""),
         };
-        JSValue ret = JS_Call(ctx, st->ezActionHandler, JS_UNDEFINED, 7, argv);
+        // Dup the handler so a re-entrant setActionHandler(null) cannot free
+        // it underneath this call.
+        JSValue handler = JS_DupValue(ctx, st->ezActionHandler);
+        JSValue ret = JS_Call(ctx, handler, JS_UNDEFINED, 7, argv);
+        JS_FreeValue(ctx, handler);
         for (auto& a : argv) JS_FreeValue(ctx, a);
         int out = 0;
         if (JS_IsException(ret)) {
@@ -37,7 +47,7 @@ void EnsureDispatcherInstalled() {
             out = ToInt32(ctx, ret, 0);
         }
         JS_FreeValue(ctx, ret);
-        reze::js_host::DrainPendingJobs(ctx);
+        if (!wd.Tripped()) reze::js_host::DrainPendingJobs(ctx);
         return out;
     };
 
@@ -45,7 +55,7 @@ void EnsureDispatcherInstalled() {
         auto* st = reze::js_host::ActiveContextState();
         if (!st || !st->ctx || JS_IsUndefined(st->ezActionHandler)) return 0.0f;
         JSContext* ctx = st->ctx;
-        reze::js_host::WatchdogGuard wd(reze::js_host::kCallbackWatchdogSec * reze::js_host::GetWatchdogScale());
+        reze::js_host::WatchdogGuard wd(reze::js_host::kCallbackWatchdogSec);
         reze::js_host::JsDispatchGuard dg;
         JSValue argv[7] = {
             JS_NewString(ctx, "float"),
@@ -56,7 +66,9 @@ void EnsureDispatcherInstalled() {
             JS_NewFloat64(ctx, static_cast<double>(f1)),
             JS_NewString(ctx, s1 ? s1 : ""),
         };
-        JSValue ret = JS_Call(ctx, st->ezActionHandler, JS_UNDEFINED, 7, argv);
+        JSValue handler = JS_DupValue(ctx, st->ezActionHandler);
+        JSValue ret = JS_Call(ctx, handler, JS_UNDEFINED, 7, argv);
+        JS_FreeValue(ctx, handler);
         for (auto& a : argv) JS_FreeValue(ctx, a);
         float out = 0.0f;
         if (JS_IsException(ret)) {
@@ -65,7 +77,7 @@ void EnsureDispatcherInstalled() {
             out = static_cast<float>(ToDouble(ctx, ret, 0.0));
         }
         JS_FreeValue(ctx, ret);
-        reze::js_host::DrainPendingJobs(ctx);
+        if (!wd.Tripped()) reze::js_host::DrainPendingJobs(ctx);
         return out;
     };
 
@@ -75,7 +87,7 @@ void EnsureDispatcherInstalled() {
         auto* st = reze::js_host::ActiveContextState();
         if (!st || !st->ctx || JS_IsUndefined(st->ezActionHandler)) return 0;
         JSContext* ctx = st->ctx;
-        reze::js_host::WatchdogGuard wd(reze::js_host::kCallbackWatchdogSec * reze::js_host::GetWatchdogScale());
+        reze::js_host::WatchdogGuard wd(reze::js_host::kCallbackWatchdogSec);
         reze::js_host::JsDispatchGuard dg;
         JSValue argv[7] = {
             JS_NewString(ctx, "string"),
@@ -86,7 +98,9 @@ void EnsureDispatcherInstalled() {
             JS_NewFloat64(ctx, 0.0),
             JS_NewString(ctx, s1 ? s1 : ""),
         };
-        JSValue ret = JS_Call(ctx, st->ezActionHandler, JS_UNDEFINED, 7, argv);
+        JSValue handler = JS_DupValue(ctx, st->ezActionHandler);
+        JSValue ret = JS_Call(ctx, handler, JS_UNDEFINED, 7, argv);
+        JS_FreeValue(ctx, handler);
         for (auto& a : argv) JS_FreeValue(ctx, a);
         int written = 0;
         if (JS_IsException(ret)) {
@@ -99,7 +113,7 @@ void EnsureDispatcherInstalled() {
             written = static_cast<int>(copyLen);
         }
         JS_FreeValue(ctx, ret);
-        reze::js_host::DrainPendingJobs(ctx);
+        if (!wd.Tripped()) reze::js_host::DrainPendingJobs(ctx);
         return written;
     };
 
@@ -107,20 +121,22 @@ void EnsureDispatcherInstalled() {
         auto* st = reze::js_host::ActiveContextState();
         if (!st || !st->ctx || JS_IsUndefined(st->ezRegistryHandler)) return;
         JSContext* ctx = st->ctx;
-        reze::js_host::WatchdogGuard wd(reze::js_host::kCallbackWatchdogSec * reze::js_host::GetWatchdogScale());
+        reze::js_host::WatchdogGuard wd(reze::js_host::kCallbackWatchdogSec);
         reze::js_host::JsDispatchGuard dg;
         JSValue argv[2] = {
             JS_NewString(ctx, kind ? kind : ""),
             JS_NewInt32(ctx, id),
         };
-        JSValue ret = JS_Call(ctx, st->ezRegistryHandler, JS_UNDEFINED, 2, argv);
+        JSValue handler = JS_DupValue(ctx, st->ezRegistryHandler);
+        JSValue ret = JS_Call(ctx, handler, JS_UNDEFINED, 2, argv);
+        JS_FreeValue(ctx, handler);
         JS_FreeValue(ctx, argv[0]);
         JS_FreeValue(ctx, argv[1]);
         if (JS_IsException(ret)) {
             reze::js_host::ReportException(ctx, "ez_compat.onRegistryChanged");
         }
         JS_FreeValue(ctx, ret);
-        reze::js_host::DrainPendingJobs(ctx);
+        if (!wd.Tripped()) reze::js_host::DrainPendingJobs(ctx);
     };
 
     reze::ez_compat::SetActionDispatcher(std::move(disp));

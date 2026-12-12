@@ -27,6 +27,7 @@ JSValue WrapPlayer(JSContext* ctx, int playerId);
 JSValue WrapEntity(JSContext* ctx, int entId);
 JSValue MakeVec3Object(JSContext* ctx, const Vec3& v);
 bool ReadVec3Object(JSContext* ctx, JSValueConst val, Vec3& out);
+bool ReadStrictVec3Object(JSContext* ctx, JSValueConst val, Vec3& out);
 
 uint64_t AddEventListener(JSContext* ctx, const std::string& eventName, JSValue fn);
 bool RemoveEventListenerById(JSContext* ctx, const std::string& eventName, uint64_t listenerId);
@@ -189,7 +190,7 @@ void RollbackReloadTransaction();
 namespace profiler {
 
 void RecordEvent(const char* eventName, double elapsedMs, size_t listenerCount,
-                 bool attributeToFrame, bool countAsFrameCall);
+                 bool attributeToFrame);
 void ClearForShutdown();
 
 } // namespace profiler

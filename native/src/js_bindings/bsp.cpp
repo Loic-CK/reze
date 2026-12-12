@@ -248,8 +248,13 @@ void ReadModelBoundsArray(JSContext* ctx, JSValueConst arrVal, std::vector<BspMo
     outBounds.clear();
     if (!JS_IsArray(arrVal)) return;
     JSValue lenVal = JS_GetPropertyStr(ctx, arrVal, "length");
-    const uint32_t len = static_cast<uint32_t>(std::max(0, ToInt32(ctx, lenVal, 0)));
+    const int32_t rawLen = ToInt32(ctx, lenVal, 0);
     JS_FreeValue(ctx, lenVal);
+    if (rawLen <= 0) return;
+    // Cap the accepted length so a hostile/huge `length` cannot drive a giant
+    // reserve/iteration. 4096 model bounds is far beyond any real map.
+    constexpr int32_t kMaxModelBounds = 4096;
+    const uint32_t len = static_cast<uint32_t>(std::min(rawLen, kMaxModelBounds));
     outBounds.reserve(len);
     for (uint32_t i = 0; i < len; ++i) {
         JSValue item = JS_GetPropertyUint32(ctx, arrVal, i);

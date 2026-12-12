@@ -36,12 +36,15 @@ void ClearPendingException(JSContext* ctx) {
 
 std::string ToStdString(JSContext* ctx, JSValueConst val, const char* fallback) {
     if (JS_IsUndefined(val) || JS_IsNull(val)) return fallback;
-    const char* s = JS_ToCString(ctx, val);
+    // JS_ToCStringLen preserves embedded NUL bytes, unlike JS_ToCString +
+    // std::string(const char*) which truncates at the first NUL.
+    size_t len = 0;
+    const char* s = JS_ToCStringLen(ctx, &len, val);
     if (!s) {
         ClearPendingException(ctx);
         return fallback;
     }
-    std::string out(s);
+    std::string out(s, len);
     JS_FreeCString(ctx, s);
     return out;
 }
@@ -73,6 +76,8 @@ double ToDouble(JSContext* ctx, JSValueConst val, double fallback) {
         ClearPendingException(ctx);
         return fallback;
     }
+    // NaN/inf must never leak into engine math; fall back instead.
+    if (!std::isfinite(out)) return fallback;
     return out;
 }
 
@@ -89,6 +94,11 @@ bool ToBool(JSContext* ctx, JSValueConst val, bool fallback) {
 double GetPropDouble(JSContext* ctx, JSValueConst obj, const char* key, double fallback) {
     if (!JS_IsObject(obj)) return fallback;
     JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    if (JS_IsException(v)) {
+        ClearPendingException(ctx);
+        JS_FreeValue(ctx, v);
+        return fallback;
+    }
     const double out = ToDouble(ctx, v, fallback);
     JS_FreeValue(ctx, v);
     return out;
@@ -97,6 +107,11 @@ double GetPropDouble(JSContext* ctx, JSValueConst obj, const char* key, double f
 int32_t GetPropInt(JSContext* ctx, JSValueConst obj, const char* key, int32_t fallback) {
     if (!JS_IsObject(obj)) return fallback;
     JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    if (JS_IsException(v)) {
+        ClearPendingException(ctx);
+        JS_FreeValue(ctx, v);
+        return fallback;
+    }
     const int32_t out = ToInt32(ctx, v, fallback);
     JS_FreeValue(ctx, v);
     return out;
@@ -105,6 +120,11 @@ int32_t GetPropInt(JSContext* ctx, JSValueConst obj, const char* key, int32_t fa
 bool GetPropBool(JSContext* ctx, JSValueConst obj, const char* key, bool fallback) {
     if (!JS_IsObject(obj)) return fallback;
     JSValue v = JS_GetPropertyStr(ctx, obj, key);
+    if (JS_IsException(v)) {
+        ClearPendingException(ctx);
+        JS_FreeValue(ctx, v);
+        return fallback;
+    }
     const bool out = ToBool(ctx, v, fallback);
     JS_FreeValue(ctx, v);
     return out;
@@ -189,7 +209,12 @@ int GetPlayerId(JSValueConst thisVal) {
 }
 
 int GetEntityId(JSValueConst thisVal) {
-    return static_cast<int>(reinterpret_cast<intptr_t>(JS_GetOpaque(thisVal, g_entityClassId)));
+    // Entity ids are stored biased by +1 so that a non-Entity `this`
+    // (opaque == nullptr) decodes to -1 instead of conflating with
+    // worldspawn (entity 0).
+    void* opaque = JS_GetOpaque(thisVal, g_entityClassId);
+    if (!opaque) return -1;
+    return static_cast<int>(reinterpret_cast<intptr_t>(opaque)) - 1;
 }
 
 
@@ -224,7 +249,8 @@ JSValue WrapPlayer(JSContext* ctx, int playerId) {
 JSValue WrapEntity(JSContext* ctx, int entId) {
     JSValue obj = JS_NewObjectClass(ctx, g_entityClassId);
     if (!JS_IsException(obj)) {
-        JS_SetOpaque(obj, reinterpret_cast<void*>(static_cast<intptr_t>(entId)));
+        // Bias by +1 (see GetEntityId) so nullptr opaque means "not an Entity".
+        JS_SetOpaque(obj, reinterpret_cast<void*>(static_cast<intptr_t>(entId + 1)));
     }
     return obj;
 }
@@ -239,9 +265,50 @@ JSValue MakeVec3Object(JSContext* ctx, const Vec3& v) {
 
 bool ReadVec3Object(JSContext* ctx, JSValueConst val, Vec3& out) {
     if (!JS_IsObject(val)) return false;
-    out.x = static_cast<float>(GetPropDouble(ctx, val, "x", 0.0));
-    out.y = static_cast<float>(GetPropDouble(ctx, val, "y", 0.0));
-    out.z = static_cast<float>(GetPropDouble(ctx, val, "z", 0.0));
+    const double x = GetPropDouble(ctx, val, "x", 0.0);
+    const double y = GetPropDouble(ctx, val, "y", 0.0);
+    const double z = GetPropDouble(ctx, val, "z", 0.0);
+    const float fx = static_cast<float>(x);
+    const float fy = static_cast<float>(y);
+    const float fz = static_cast<float>(z);
+    // Reject NaN/inf (including float overflow) instead of leaking them into
+    // engine math; leave `out` untouched so callers keep their defaults.
+    if (!std::isfinite(fx) || !std::isfinite(fy) || !std::isfinite(fz)) return false;
+    out.x = fx;
+    out.y = fy;
+    out.z = fz;
+    return true;
+}
+
+bool ReadStrictVec3Object(JSContext* ctx, JSValueConst val, Vec3& out) {
+    if (!JS_IsObject(val)) return false;
+    JSValue vx = JS_GetPropertyStr(ctx, val, "x");
+    JSValue vy = JS_GetPropertyStr(ctx, val, "y");
+    JSValue vz = JS_GetPropertyStr(ctx, val, "z");
+    bool ok = !JS_IsException(vx) && !JS_IsException(vy) && !JS_IsException(vz) &&
+              JS_IsNumber(vx) && JS_IsNumber(vy) && JS_IsNumber(vz);
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    if (ok) {
+        ok = JS_ToFloat64(ctx, &x, vx) == 0 &&
+             JS_ToFloat64(ctx, &y, vy) == 0 &&
+             JS_ToFloat64(ctx, &z, vz) == 0;
+    }
+    const float fx = static_cast<float>(x);
+    const float fy = static_cast<float>(y);
+    const float fz = static_cast<float>(z);
+    if (ok && (!std::isfinite(fx) || !std::isfinite(fy) || !std::isfinite(fz))) ok = false;
+    JS_FreeValue(ctx, vx);
+    JS_FreeValue(ctx, vy);
+    JS_FreeValue(ctx, vz);
+    if (!ok) {
+        ClearPendingException(ctx);
+        return false;
+    }
+    out.x = fx;
+    out.y = fy;
+    out.z = fz;
     return true;
 }
 

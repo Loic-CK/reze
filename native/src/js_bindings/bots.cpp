@@ -20,7 +20,8 @@ bool RequireEntity(JSContext* ctx, int argc, JSValueConst* argv, int& entity) {
 bool RequireInteger(JSContext* ctx, JSValueConst val, const char* errMsg, int& out) {
     double numeric = 0.0;
     if (!JS_IsNumber(val) || JS_ToFloat64(ctx, &numeric, val) < 0 ||
-        !std::isfinite(numeric) || std::trunc(numeric) != numeric) {
+        !std::isfinite(numeric) || std::trunc(numeric) != numeric ||
+        numeric < static_cast<double>(INT32_MIN) || numeric > static_cast<double>(INT32_MAX)) {
         JS_ThrowTypeError(ctx, "%s", errMsg);
         return false;
     }
@@ -103,7 +104,7 @@ JSValue SetGoal(JSContext* ctx, int argc, JSValueConst* argv) {
         return JS_ThrowTypeError(ctx, "goal must be a vector object");
     }
     Vec3 goal{};
-    if (!ReadVec3Object(ctx, argv[1], goal)) {
+    if (!ReadStrictVec3Object(ctx, argv[1], goal)) {
         return JS_ThrowTypeError(ctx, "goal must contain numeric x, y, and z");
     }
     return JS_NewBool(ctx, yapb::SetGoal(entity, goal));
@@ -164,7 +165,7 @@ JSValue FindNearestNode(JSContext* ctx, int argc, JSValueConst* argv) {
         return JS_ThrowTypeError(ctx, "origin must be a vector object");
     }
     Vec3 origin{};
-    if (!ReadVec3Object(ctx, argv[0], origin)) {
+    if (!ReadStrictVec3Object(ctx, argv[0], origin)) {
         return JS_ThrowTypeError(ctx, "origin must contain numeric x, y, and z");
     }
     float maxDistance = 0.0f;
@@ -180,7 +181,8 @@ JSValue FindNearestNode(JSContext* ctx, int argc, JSValueConst* argv) {
 
 JSValue GetNodeOrigin(JSContext* ctx, int argc, JSValueConst* argv) {
     int node = -1;
-    if (argc < 1 || !RequireInteger(ctx, argv[0], "node must be an integer", node)) {
+    if (argc < 1) return JS_ThrowTypeError(ctx, "node must be an integer");
+    if (!RequireInteger(ctx, argv[0], "node must be an integer", node)) {
         return JS_EXCEPTION;
     }
     Vec3 origin{};
@@ -190,7 +192,8 @@ JSValue GetNodeOrigin(JSContext* ctx, int argc, JSValueConst* argv) {
 
 JSValue GetNodeFlags(JSContext* ctx, int argc, JSValueConst* argv) {
     int node = -1;
-    if (argc < 1 || !RequireInteger(ctx, argv[0], "node must be an integer", node)) {
+    if (argc < 1) return JS_ThrowTypeError(ctx, "node must be an integer");
+    if (!RequireInteger(ctx, argv[0], "node must be an integer", node)) {
         return JS_EXCEPTION;
     }
     return JS_NewInt32(ctx, yapb::GetNodeFlags(node));
@@ -199,8 +202,8 @@ JSValue GetNodeFlags(JSContext* ctx, int argc, JSValueConst* argv) {
 JSValue IsNodeReachable(JSContext* ctx, int argc, JSValueConst* argv) {
     int src = -1;
     int dest = -1;
-    if (argc < 2 ||
-        !RequireInteger(ctx, argv[0], "srcNode must be an integer", src) ||
+    if (argc < 2) return JS_ThrowTypeError(ctx, "srcNode and destNode must be integers");
+    if (!RequireInteger(ctx, argv[0], "srcNode must be an integer", src) ||
         !RequireInteger(ctx, argv[1], "destNode must be an integer", dest)) {
         return JS_EXCEPTION;
     }
@@ -210,8 +213,8 @@ JSValue IsNodeReachable(JSContext* ctx, int argc, JSValueConst* argv) {
 JSValue GetNodeDistance(JSContext* ctx, int argc, JSValueConst* argv) {
     int src = -1;
     int dest = -1;
-    if (argc < 2 ||
-        !RequireInteger(ctx, argv[0], "srcNode must be an integer", src) ||
+    if (argc < 2) return JS_ThrowTypeError(ctx, "srcNode and destNode must be integers");
+    if (!RequireInteger(ctx, argv[0], "srcNode must be an integer", src) ||
         !RequireInteger(ctx, argv[1], "destNode must be an integer", dest)) {
         return JS_EXCEPTION;
     }
@@ -222,7 +225,8 @@ JSValue SetGoalNode(JSContext* ctx, int argc, JSValueConst* argv) {
     int entity = 0;
     if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
     int node = -1;
-    if (argc < 2 || !RequireInteger(ctx, argv[1], "node must be an integer", node)) {
+    if (argc < 2) return JS_ThrowTypeError(ctx, "node must be an integer");
+    if (!RequireInteger(ctx, argv[1], "node must be an integer", node)) {
         return JS_EXCEPTION;
     }
     return JS_NewBool(ctx, yapb::SetGoalNode(entity, node));
@@ -247,7 +251,7 @@ JSValue SetLookAt(JSContext* ctx, int argc, JSValueConst* argv) {
         return JS_ThrowTypeError(ctx, "origin must be a vector object or null");
     }
     Vec3 origin{};
-    if (!ReadVec3Object(ctx, argv[1], origin)) {
+    if (!ReadStrictVec3Object(ctx, argv[1], origin)) {
         return JS_ThrowTypeError(ctx, "origin must contain numeric x, y, and z");
     }
     return JS_NewBool(ctx, yapb::SetLookAt(entity, &origin));
@@ -257,7 +261,8 @@ JSValue GetPathNode(JSContext* ctx, int argc, JSValueConst* argv) {
     int entity = 0;
     if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
     int offset = 0;
-    if (argc < 2 || !RequireInteger(ctx, argv[1], "offset must be an integer", offset)) {
+    if (argc < 2) return JS_ThrowTypeError(ctx, "offset must be an integer");
+    if (!RequireInteger(ctx, argv[1], "offset must be an integer", offset)) {
         return JS_EXCEPTION;
     }
     return JS_NewInt32(ctx, yapb::GetPathNode(entity, offset));
@@ -363,14 +368,14 @@ JSValue Bots_setCombatOverride(JSContext* ctx, JSValueConst, int argc, JSValueCo
     engine::BotCombatOverride ov{};
     ov.active = true;
     JSValue aimVal = JS_GetPropertyStr(ctx, spec, "aimPos");
-    const bool okAim = JS_IsObject(aimVal) && ReadVec3Object(ctx, aimVal, ov.aimPos);
+    const bool okAim = JS_IsObject(aimVal) && ReadStrictVec3Object(ctx, aimVal, ov.aimPos);
     JS_FreeValue(ctx, aimVal);
     if (!okAim) {
         return JS_ThrowTypeError(ctx, "spec.aimPos must contain numeric x, y, and z");
     }
     JSValue goalVal = JS_GetPropertyStr(ctx, spec, "moveGoal");
     if (JS_IsObject(goalVal)) {
-        if (!ReadVec3Object(ctx, goalVal, ov.moveGoal)) {
+        if (!ReadStrictVec3Object(ctx, goalVal, ov.moveGoal)) {
             JS_FreeValue(ctx, goalVal);
             return JS_ThrowTypeError(ctx, "spec.moveGoal must contain numeric x, y, and z");
         }

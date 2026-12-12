@@ -439,7 +439,10 @@ JSValue Player_showMenu(JSContext* ctx, JSValueConst tv, int argc, JSValueConst*
     JSValue itemsVal = JS_GetPropertyStr(ctx, argv[0], "items");
     if (JS_IsArray(itemsVal)) {
         JSValue lenVal = JS_GetPropertyStr(ctx, itemsVal, "length");
-        const uint32_t count = ToUint32(ctx, lenVal, 0);
+        // Cap the item count so a hostile/huge `length` cannot drive a long
+        // iteration or oversized menu spec. 256 items is far beyond real menus.
+        constexpr uint32_t kMaxMenuItems = 256;
+        const uint32_t count = std::min(ToUint32(ctx, lenVal, 0), kMaxMenuItems);
         JS_FreeValue(ctx, lenVal);
 
         for (uint32_t i = 0; i < count; ++i) {

@@ -107,7 +107,7 @@ ProfilerState& State() {
 }
 
 void RecordEvent(const char* eventName, double elapsedMs, size_t listenerCount,
-                 bool attributeToFrame, bool countAsFrameCall) {
+                 bool attributeToFrame) {
     auto& event = State().eventPerf[eventName];
     ++event.calls;
     event.totalMs += elapsedMs;

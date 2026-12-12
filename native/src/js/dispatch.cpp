@@ -85,7 +85,9 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
 
     const double elapsedMs = (NowMonotonicSec() - t0) * 1000.0;
     RecordEventDispatch(elapsedMs);
-    profiler::RecordEvent(eventName, elapsedMs, listenerCount, true, isOutermost);
+    // Only the outermost dispatch adds to the current frame's JS accumulator;
+    // nested events are already covered by the outer wall time (anti-double-counting).
+    profiler::RecordEvent(eventName, elapsedMs, listenerCount, isOutermost);
 }
 
 HookResult ReadCancelledResult(JSContext* ctx, JSValueConst evObj) {
@@ -110,7 +112,9 @@ void ReadFloatProp(JSContext* ctx, JSValueConst obj, const char* key, float& ioV
     }
     double d = 0.0;
     if (JS_ToFloat64(ctx, &d, v) == 0) {
-        ioVal = static_cast<float>(d);
+        // Reject NaN/inf (including float overflow) rather than storing it.
+        const float f = static_cast<float>(d);
+        if (std::isfinite(f)) ioVal = f;
     } else {
         ClearPendingException(ctx);
     }

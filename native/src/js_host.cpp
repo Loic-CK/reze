@@ -629,7 +629,7 @@ void PumpFrame(double gameTime) {
         // least one timer actually fired.
         if (!dueIndices.empty()) {
             const double timersMs = (NowMonotonicSec() - timersT0) * 1000.0;
-            profiler::RecordEvent("timer", timersMs, dueIndices.size(), true, false);
+            profiler::RecordEvent("timer", timersMs, dueIndices.size(), true);
         }
     }
 
@@ -640,7 +640,7 @@ void PumpFrame(double gameTime) {
         const double jobsT0 = NowMonotonicSec();
         DrainPendingJobs(g_active->ctx);
         const double jobsMs = (NowMonotonicSec() - jobsT0) * 1000.0;
-        profiler::RecordEvent("jobs", jobsMs, 0, true, false);
+        profiler::RecordEvent("jobs", jobsMs, 0, true);
     }
 }
 
