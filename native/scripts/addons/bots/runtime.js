@@ -297,7 +297,17 @@ export function initBots() {
   progression = createProgression({ reze, cfg, core, director, isMovementHeld, getConfig: readConfig });
   tactics = createTactics({ reze, core, director, weapons, progression, isMovementHeld, getConfig: readConfig });
   vehicles = createVehicles({ reze, core, progression, tactics, isMovementHeld, getConfig: readConfig });
-  navigation = createNavigation({ reze, core, progression, tactics, isMovementHeld, getConfig: readConfig });
+  navigation = createNavigation({
+    reze,
+    core,
+    progression,
+    tactics,
+    isMovementHeld,
+    getConfig: readConfig,
+    getActiveBossEnt: () => hazards?.getActiveBossEnt?.() ?? 0,
+    getBreakableLimit: () =>
+      Math.max(readConfig().behavior.breakableHealthLimit, hazards?.getBreakableBossLimit?.() ?? 0),
+  });
   hazards = createHazards({
     reze,
     core,
@@ -306,6 +316,7 @@ export function initBots() {
     progression,
     tactics,
     isBoarding: (id) => vehicles.isBoarding(id),
+    isBarrierTargeted: (ent) => navigation?.isBarrierTargeted?.(ent) ?? false,
     isMovementHeld,
     getConfig: readConfig,
   });
@@ -420,6 +431,7 @@ export function initBots() {
     hazards.tick10Hz();
     vehicles.tick10Hz();
     navigation.tick10Hz(roundKey);
+    tactics.tick10Hz?.();
     progression.pressActiveButton(roundKey);
   });
   core.on("tick_1hz", () => {

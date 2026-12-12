@@ -22,6 +22,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Added map-agnostic narrow-beam and surf-pipe precision walking
+  (`native/scripts/addons/bots/narrow_beam.js`, wired via
+  `native/scripts/addons/bots/navigation.js` and `hazards.js`) so bots align
+  on solid ledges before stepping onto narrow walkable crowns flanked by surf
+  bevels (`planeNormal.z < 0.72`) or drops and PD-center down the beam, and
+  eliminated start-area turnaround and boarded-ladder loops by restricting
+  `botNode >= 0` ladder recovery to nearby (`<= 950u`), unblocked
+  (`isLadderBlockedByBreakable`) ladders under real path failure, requiring
+  approach-distance reduction to refresh `CLIMB` progress, suppressing backward
+  overhead-plank snaps, and restricting overhead proximity sweeps to
+  horizontal slabs in `native/scripts/addons/bots/breakable_barrier.js`.
+- Added map-agnostic blocking-breakable barrier detection and destruction
+  (`native/scripts/addons/bots/breakable_barrier.js`), distinguishing
+  overhead/passage ceiling planks from walkable breakable bridges across
+  `hazards.js` and `bridge_detour.js`, suppressing false-positive pit-ladder
+  `CLIMB` hijacks onto already-reachable distant ladders in `navigation.js`,
+  and allowing close-range (`<= 96u`) knife melee in `Hook_PM_Move`
+  (`native/src/bridge/regame_hooks.cpp`) when bots break blocking barriers.
 - Made the FastDL HTTP sidecar (`scripts/fastdl.sh`,
   `scripts/fastdl/fastdl_cli.py`, `scripts/fastdl/fastdl_server.py`,
   `scripts/fastdl/fastdl_http.py`, `scripts/fastdl/fastdl_security.py`)
@@ -33,6 +51,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `web_base_url.txt` shadowing) and `server.cfg` override warnings, and stopped
   freezing a transient LAN IP in `scripts/install/_config.py` and
   `configs/server.cfg.example`.
+- Updated `MM_AddToFullPack_Post` (`native/src/bridge/plugin_callbacks.cpp`) to
+  network `SOLID_NOT` for semiclipped teammates via the shared
+  `ShouldSemiclipPlayers` predicate (`native/src/bridge/plugin_host_state.cpp`)
+  matching `Hook_SV_AllowPhysent`, eliminating client-side prediction slowdown
+  and bump/knockback when walking through teammates.
+- Hardened escape vehicles, water navigation, helipad defense, and zombie
+  route pursuit across four bot/native behaviors:
+  - Added `MM_Blocked` anti-block unblocking in
+    `native/src/bridge/plugin_callbacks.cpp` for zero-damage
+    `func_tracktrain`/`func_train` vehicles so colliding bots cannot stall
+    `rescate_jp` or other escape vehicles in mid-air.
+  - Added water-exit recovery (`native/scripts/addons/bots/water_recovery.js`,
+    `FL_INWATER`, and surface swim boost in `Hook_PM_Move`) that rejects sheer
+    walkway edges and routes bots in water back to climbable shore/crate
+    ramps.
+  - Extracted `native/scripts/addons/bots/vehicle_staging.js` with
+    vehicle-footprint-clear lateral helipad staging spots (`STAGE` mode) so
+    human bots hold the pad and shoot visible zombies instead of chasing into
+    water or standing under landing hulls.
+  - Added unreachable-perch filtering and anti-stare `BYPASS` steering in
+    `native/scripts/addons/bots/tactics.js` so zombie bots continue along the
+    map route toward reachable humans instead of stalling under inaccessible
+    spots.
+- Prevented YaPB human bots from entering `BOARD` mode for unactivated escape
+  vehicles parked at their initial `path_track` (`waypoints[0]`), vehicles
+  behind closed doors or solid walls (`traceLine` occlusion check), or
+  in-transit vehicles still more than 1,200 units away from an active
+  `stagingWait` landing pad (`native/scripts/addons/bots/vehicles.js`,
+  `tests/yapb_vehicle_boarding_test.mjs`). Resolves bots stalling on the upper
+  `puente_kk` balcony in front of closed `puerta_jp2` on `ze_jurassicpark4`
+  instead of dropping down to the escape point.
 
 ### Added
 

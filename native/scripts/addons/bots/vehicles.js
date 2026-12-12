@@ -1,4 +1,6 @@
+import { INTERACTIVE_BUTTON_CLASSNAMES } from "../../core/constants.js";
 import { clamp } from "../../core/utils.js";
+import { createVehicleStaging } from "./vehicle_staging.js";
 
 const VEHICLE_BOARD_RANGE_XY = 950;
 const DIRECT_STEER_RANGE_XY = 640;
@@ -83,10 +85,9 @@ export function createVehicles({
 }) {
   const vehicleCache = new Map();
   const geometryCache = new Map();
+  const initialOrigins = new Map();
   const boardingBots = new Set();
-  const stagingBots = new Set();
   const botBoardState = new Map();
-  const botStageState = new Map();
   const activeOverrides = new Set();
 
   function applyOverride(id, spec) {
@@ -101,27 +102,28 @@ export function createVehicles({
     }
   }
 
+  const staging = createVehicleStaging({ reze, core, tactics, applyOverride });
+
   function clearStaleOverrides() {
     for (const id of [...activeOverrides]) {
-      if (!boardingBots.has(id) && !stagingBots.has(id)) applyOverride(id, null);
+      if (!boardingBots.has(id) && !staging.isStaging(id)) applyOverride(id, null);
     }
   }
 
   function onRoundStartPre() {
     vehicleCache.clear();
     geometryCache.clear();
+    initialOrigins.clear();
     boardingBots.clear();
-    stagingBots.clear();
     botBoardState.clear();
-    botStageState.clear();
+    staging.onRoundStartPre();
     for (const id of [...activeOverrides]) applyOverride(id, null);
   }
 
   function onBotCleared(id) {
     boardingBots.delete(id);
-    stagingBots.delete(id);
     botBoardState.delete(id);
-    botStageState.delete(id);
+    staging.onBotCleared(id);
     applyOverride(id, null);
   }
 
@@ -407,97 +409,34 @@ export function createVehicles({
     return zombies;
   }
 
-  function hasCloseZombie(player, zombies, maxDist = 650) {
-    const maxSq = maxDist * maxDist;
-    for (const z of zombies) {
-      const dx = z.origin.x - player.origin.x;
-      const dy = z.origin.y - player.origin.y;
-      const dz = z.origin.z - player.origin.z;
-      if (dx * dx + dy * dy + dz * dz <= maxSq) return true;
+  function hasUnobstructedAccess(id, player, liveEnt, worldOrg, yaw, geom, deckWorldCenter) {
+    if (typeof reze.entities?.traceLine !== "function" || !liveEnt?.valid) return true;
+    const eye = {
+      x: player.origin.x,
+      y: player.origin.y,
+      z: player.origin.z + (Number(player.viewOfs?.z) || 28),
+    };
+    const targets = [deckWorldCenter];
+    for (const entry of geom.entries || []) {
+      targets.push(localToWorld(worldOrg, yaw, entry.outsidePt));
+      targets.push(localToWorld(worldOrg, yaw, entry.entryPt));
+    }
+    for (const pt of targets) {
+      const tr = reze.entities.traceLine(eye, pt, id, true);
+      if (!tr || (!tr.startSolid && !tr.allSolid && (Number(tr.hitEnt) === Number(liveEnt.id) || Number(tr.fraction) >= 0.9))) {
+        return true;
+      }
     }
     return false;
   }
 
-  function resolveIncomingDir(padOrigin, vehicles) {
-    let bestPrev = null;
-    let bestDistSq = Infinity;
-    for (const v of vehicles) {
-      const wps = Array.isArray(v?.waypoints) ? v.waypoints : [];
-      for (let i = 1; i < wps.length; i++) {
-        const wp = wps[i];
-        const prev = wps[i - 1];
-        if (!wp?.origin || !prev?.origin) continue;
-        const dx = wp.origin.x - padOrigin.x;
-        const dy = wp.origin.y - padOrigin.y;
-        const dSq = dx * dx + dy * dy;
-        if (dSq < bestDistSq) {
-          bestDistSq = dSq;
-          bestPrev = { wp: wp.origin, prev: prev.origin };
-        }
-      }
-    }
-    if (bestPrev && bestDistSq <= 64 * 64) {
-      const vx = bestPrev.wp.x - bestPrev.prev.x;
-      const vy = bestPrev.wp.y - bestPrev.prev.y;
-      const len = Math.hypot(vx, vy);
-      if (len > 1) return { x: vx / len, y: vy / len };
-    }
-    return { x: 0, y: 1 };
-  }
-
-  function resolveStagingSpot(id, padOrigin, vehicles) {
-    const fwd = resolveIncomingDir(padOrigin, vehicles);
-    const right = { x: fwd.y, y: -fwd.x };
-    const slotOffset = ((id % 5) - 2) * 72;
-    const dirs = [
-      { ax: fwd.x * 360, ay: fwd.y * 360, px: right.x, py: right.y },
-      { ax: right.x * 340, ay: right.y * 340, px: fwd.x, py: fwd.y },
-      { ax: -right.x * 340, ay: -right.y * 340, px: fwd.x, py: fwd.y },
-      { ax: 0, ay: -180, px: 1, py: 0 },
-    ];
-    for (const dir of dirs) {
-      const cand = {
-        x: padOrigin.x + dir.ax + dir.px * slotOffset,
-        y: padOrigin.y + dir.ay + dir.py * slotOffset,
-        z: padOrigin.z,
-      };
-      if (typeof reze.entities?.traceLine !== "function") return cand;
-      const down = reze.entities.traceLine(
-        { x: cand.x, y: cand.y, z: cand.z + 32 },
-        { x: cand.x, y: cand.y, z: cand.z - 160 },
-        id,
-        true
-      );
-      if (!down || down.startSolid || Number(down.fraction) >= 0.99) continue;
-      const landed = {
-        x: cand.x,
-        y: cand.y,
-        z: cand.z + 32 - 192 * Number(down.fraction) + 36,
-      };
-      if (typeof reze.entities?.isHullVacant !== "function" || reze.entities.isHullVacant(landed, false, id)) {
-        return landed;
-      }
-    }
-    return null;
-  }
-
-  function steerStaging(id, player, state) {
-    const spot = state.spot || player.origin;
-    applyOverride(id, {
-      aimPos: { x: state.lookTarget.x, y: state.lookTarget.y, z: player.origin.z + 16 },
-      moveGoal: spot,
-      fire: false,
-      ttlSec: 0.45,
-    });
-  }
-
   function tick1Hz(roundKey) {
     boardingBots.clear();
-    stagingBots.clear();
     botBoardState.clear();
-    botStageState.clear();
     tactics.clearBotOverrideModes?.(["BOARD"]);
     if (!getConfig().hazards.vehicleBoarding || isMovementHeld()) {
+      staging.onRoundStartPre();
+      tactics.clearBotOverrideModes?.(["STAGE"]);
       clearStaleOverrides();
       return;
     }
@@ -509,6 +448,8 @@ export function createVehicles({
       ? graph.vehicles.filter((v) => v?.isEscapeVehicle && v.safeDeckMins && v.safeDeckMaxs)
       : [];
     if (vehicles.length === 0) {
+      staging.onRoundStartPre();
+      tactics.clearBotOverrideModes?.(["STAGE"]);
       clearStaleOverrides();
       return;
     }
@@ -523,26 +464,54 @@ export function createVehicles({
       humanBots.push({ id, player: p });
     }
     if (humanBots.length === 0) {
+      staging.onRoundStartPre();
+      tactics.clearBotOverrideModes?.(["STAGE"]);
       clearStaleOverrides();
       return;
     }
 
+    let matchedStageVehicle = null;
     for (const v of vehicles) {
       const liveEnt = resolveLiveVehicle(v);
+      if (isNonZeroVec(liveEnt?.origin) && !initialOrigins.has(v.bspIndex)) {
+        initialOrigins.set(v.bspIndex, { ...liveEnt.origin });
+      }
       const worldOrg = isNonZeroVec(liveEnt?.origin) ? liveEnt.origin : v.boardingOrigin;
       if (!worldOrg) continue;
       const yaw = Number(liveEnt?.angles?.y) || 0;
-      const geom = probeVehicleGeometry(v, liveEnt, worldOrg, yaw);
-      const deckWorldCenter = localToWorld(worldOrg, yaw, geom.cabinCenter);
 
-      const isActive =
-        (Array.isArray(v.activators) && v.activators.some((act) => progression.isActivated?.(act))) ||
-        dist3D(worldOrg, v.boardingOrigin) > 24 ||
-        Boolean(
-          activeTarget &&
-            ((activeTarget.bspIndex > 0 && activeTarget.bspIndex === v.bspIndex) ||
-              (v.targetname && activeTarget.targetname?.toLowerCase() === v.targetname.toLowerCase()))
-        );
+      const firstWpOrigin = Array.isArray(v.waypoints) && v.waypoints.length > 0 ? v.waypoints[0]?.origin : null;
+      const initOrg = initialOrigins.get(v.bspIndex) || null;
+      const vel = liveEnt?.velocity;
+      const hasSpeed = Boolean(vel && Math.hypot(Number(vel.x) || 0, Number(vel.y) || 0, Number(vel.z) || 0) > 5);
+      const atParkedSpot = Boolean(
+        (v.boardingOrigin && dist3D(worldOrg, v.boardingOrigin) <= 24) ||
+          (firstWpOrigin && dist3D(worldOrg, firstWpOrigin) <= 32) ||
+          (initOrg && dist3D(worldOrg, initOrg) <= 24)
+      );
+      const movedFromPark = hasSpeed || (!atParkedSpot && dist3D(worldOrg, initOrg || firstWpOrigin || v.boardingOrigin) > 24);
+      const activatorFired = Array.isArray(v.activators) && v.activators.some((act) => progression.isActivated?.(act));
+      const targetCls = String(activeTarget?.classname || "").toLowerCase();
+      const targetMatchesVehicle = Boolean(
+        activeTarget &&
+          !INTERACTIVE_BUTTON_CLASSNAMES.includes(targetCls) &&
+          ((activeTarget.bspIndex > 0 && activeTarget.bspIndex === v.bspIndex) ||
+            (v.targetname && activeTarget.targetname?.toLowerCase() === v.targetname.toLowerCase()))
+      );
+      if (targetMatchesVehicle) matchedStageVehicle = v;
+      const isActive = activatorFired || movedFromPark || targetMatchesVehicle;
+      const awayFromStagingPad = Boolean(
+        activeTarget?.stagingWait &&
+          activeTarget.origin &&
+          targetMatchesVehicle &&
+          distXY(worldOrg, activeTarget.origin) > 1200
+      );
+
+      const geom =
+        !isActive || awayFromStagingPad
+          ? geometryCache.get(v.bspIndex) || defaultVehicleGeometry(v)
+          : probeVehicleGeometry(v, liveEnt, worldOrg, yaw);
+      const deckWorldCenter = localToWorld(worldOrg, yaw, geom.cabinCenter);
 
       for (const { id, player } of humanBots) {
         const localBot = worldToLocal(worldOrg, yaw, player.origin);
@@ -556,9 +525,11 @@ export function createVehicles({
         const floorWorldZ = worldOrg.z + geom.floorZ;
         const canBoard =
           isActive &&
+          !awayFromStagingPad &&
           distXY(player.origin, deckWorldCenter) <= VEHICLE_BOARD_RANGE_XY &&
           floorWorldZ <= player.origin.z + 88 &&
-          floorWorldZ >= player.origin.z - 220;
+          floorWorldZ >= player.origin.z - 220 &&
+          hasUnobstructedAccess(id, player, liveEnt, worldOrg, yaw, geom, deckWorldCenter);
 
         if (!onDeck && !canBoard) continue;
         boardingBots.add(id);
@@ -569,27 +540,7 @@ export function createVehicles({
       }
     }
 
-    if (activeTarget?.stagingWait && activeTarget.origin) {
-      for (const { id, player } of humanBots) {
-        if (boardingBots.has(id)) continue;
-        const onStagingPad =
-          distXY(player.origin, activeTarget.origin) <= 450 &&
-          player.origin.z >= activeTarget.origin.z - 140;
-        if (!onStagingPad) continue;
-        const enemyId = Number(reze.bots.getState?.(id)?.enemy) || 0;
-        if (enemyId > 0 || hasCloseZombie(player, zombies, 650)) continue;
-        const spot = resolveStagingSpot(id, activeTarget.origin, vehicles) || { ...player.origin };
-        stagingBots.add(id);
-        const stageState = {
-          spot,
-          lookTarget: { ...activeTarget.origin },
-          padOrigin: { ...activeTarget.origin },
-        };
-        botStageState.set(id, stageState);
-        steerStaging(id, player, stageState);
-      }
-    }
-
+    staging.tick1Hz(humanBots, boardingBots, activeTarget, vehicles, zombies, matchedStageVehicle);
     clearStaleOverrides();
   }
 
@@ -607,34 +558,7 @@ export function createVehicles({
       }
       steerBot(id, player, state);
     }
-    if (stagingBots.size > 0) {
-      const zombies = getLiveZombies();
-      for (const id of [...stagingBots]) {
-        if (boardingBots.has(id)) {
-          stagingBots.delete(id);
-          botStageState.delete(id);
-          continue;
-        }
-        const player = reze.players?.byId?.(id);
-        const state = botStageState.get(id);
-        const enemyId = Number(reze.bots.getState?.(id)?.enemy) || 0;
-        if (
-          !player?.connected ||
-          !player.alive ||
-          !player.origin ||
-          core.isZombie?.(id) ||
-          !state ||
-          enemyId > 0 ||
-          hasCloseZombie(player, zombies, 650)
-        ) {
-          stagingBots.delete(id);
-          botStageState.delete(id);
-          if (!boardingBots.has(id)) applyOverride(id, null);
-          continue;
-        }
-        steerStaging(id, player, state);
-      }
-    }
+    staging.tick10Hz(boardingBots, getLiveZombies());
   }
 
   return {
@@ -643,5 +567,6 @@ export function createVehicles({
     tick1Hz,
     tick10Hz,
     isBoarding: (id) => boardingBots.has(id),
+    isStaging: (id) => staging.isStaging(id),
   };
 }

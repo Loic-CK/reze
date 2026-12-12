@@ -63,6 +63,45 @@ class YapbDirectorTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("PASS: YaPB escape vehicle boarding", result.stdout)
 
+    def test_yapb_perch_bypass_contract(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required for YaPB perch bypass tests")
+        result = subprocess.run(
+            [node, "--no-warnings", "--experimental-vm-modules", "tests/yapb_perch_bypass_test.mjs"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS: YaPB zombie inaccessible-perch bypass", result.stdout)
+
+    def test_yapb_breakable_barrier_contract(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required for YaPB breakable barrier tests")
+        result = subprocess.run(
+            [node, "--no-warnings", "--experimental-vm-modules", "tests/yapb_breakable_barrier_test.mjs"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS: YaPB blocking breakable barrier", result.stdout)
+
+    def test_yapb_narrow_beam_contract(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required for YaPB narrow beam tests")
+        result = subprocess.run(
+            [node, "--no-warnings", "--experimental-vm-modules", "tests/yapb_narrow_beam_test.mjs"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS: YaPB narrow beam and pipe walker", result.stdout)
+
     def test_yapb_runtime_config_contract(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = Path(tmp) / "yapb.cfg"

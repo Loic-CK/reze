@@ -60,6 +60,7 @@ void MM_ServerDeactivate() {
     g_HideRadiusSq.fill(0.0f);
     g_HideMask.fill(0u);
     g_SawPutInServer.fill(false);
+    ResetTrainUnblockState();
 
     RETURN_META(MRES_IGNORED);
 }
@@ -68,6 +69,8 @@ void MM_StartFrame() {
     if (!gpGlobals) {
         RETURN_META(MRES_IGNORED);
     }
+
+    FlushPendingTrainUnblocks();
 
     reze::vm::BeginFrame();
     const auto tStart = std::chrono::steady_clock::now();
@@ -119,6 +122,7 @@ void MM_ClientPutInServer(edict_t* pEntity) {
     const int id = GetEdictIndexSafe(pEntity);
     if (id >= 1 && id <= reze::kMaxPlayers) {
         g_SawPutInServer[id] = true;
+        ClearTrainUnblockPlayer(id);
         g_SemiclipTeam[id] = 0;
         g_HideMode[id] = reze::HideMode::Off;
         g_HideRadius[id] = 0.0f;
@@ -160,6 +164,7 @@ void MM_ClientPutInServer_Post(edict_t* pEntity) {
 void MM_ClientDisconnect_Post(edict_t* pEntity) {
     const int id = GetEdictIndexSafe(pEntity);
     if (id >= 1 && id <= reze::kMaxPlayers) {
+        ClearTrainUnblockPlayer(id);
         reze::nextclient::OnClientDisconnect(id);
         reze::internal::OnBridgePlayerDisconnect(id);
     }
@@ -242,29 +247,36 @@ int MM_AddToFullPack(struct entity_state_s* state, int e, edict_t* ent, edict_t*
     RETURN_META_VALUE(MRES_IGNORED, 1);
 }
 
-// Per-viewer camera-right horizontal billboarding for multi-digit 3D damage popups
+// Client-prediction semiclip (SOLID_NOT) and per-viewer camera-right horizontal
+// billboarding for multi-digit 3D damage popups
 int MM_AddToFullPack_Post(struct entity_state_s* state, int e, edict_t* ent, edict_t* host,
                           int hostflags, int player, unsigned char* pSet) {
     (void)e;
     (void)hostflags;
     (void)pSet;
 
-    if (!player && host && ent && state && gpMetaGlobals) {
+    if (host && ent && state && gpMetaGlobals) {
         const int origRet = (META_RESULT_STATUS == MRES_SUPERCEDE && gpMetaGlobals->override_ret)
             ? META_RESULT_OVERRIDE_RET(int)
             : (gpMetaGlobals->orig_ret ? META_RESULT_ORIG_RET(int) : 0);
         if (origRet != 0) {
-            const int entIdx = GetEdictIndexSafe(ent);
-            float rightOffset = 0.0f;
-            if (entIdx > 0 && reze::world_ui::GetDigitBillboardOffset(entIdx, rightOffset) && rightOffset != 0.0f) {
-                const float dx = state->origin[0] - host->v.origin.x;
-                const float dy = state->origin[1] - host->v.origin.y;
-                const float len = std::hypot(dx, dy);
-                if (len > 1.0f) {
-                    const float rx = dy / len;
-                    const float ry = -dx / len;
-                    state->origin[0] += rx * rightOffset;
-                    state->origin[1] += ry * rightOffset;
+            if (player != 0) {
+                if (ShouldSemiclipPlayers(ent, host)) {
+                    state->solid = SOLID_NOT;
+                }
+            } else {
+                const int entIdx = GetEdictIndexSafe(ent);
+                float rightOffset = 0.0f;
+                if (entIdx > 0 && reze::world_ui::GetDigitBillboardOffset(entIdx, rightOffset) && rightOffset != 0.0f) {
+                    const float dx = state->origin[0] - host->v.origin.x;
+                    const float dy = state->origin[1] - host->v.origin.y;
+                    const float len = std::hypot(dx, dy);
+                    if (len > 1.0f) {
+                        const float rx = dy / len;
+                        const float ry = -dx / len;
+                        state->origin[0] += rx * rightOffset;
+                        state->origin[1] += ry * rightOffset;
+                    }
                 }
             }
         }
@@ -331,13 +343,17 @@ void MM_Touch(edict_t* pentTouched, edict_t* pentOther) {
     RETURN_META(MRES_IGNORED);
 }
 
+void MM_Blocked(edict_t* pentBlocked, edict_t* pentOther) {
+    RETURN_META(HandleTrainBlocked(pentBlocked, pentOther) ? MRES_SUPERCEDE : MRES_IGNORED);
+}
+
 DLL_FUNCTIONS g_DllFuncTable = {
     nullptr,              // pfnGameInit
     nullptr,              // pfnSpawn
     nullptr,              // pfnThink
     MM_Use,               // pfnUse
     MM_Touch,             // pfnTouch
-    nullptr,              // pfnBlocked
+    MM_Blocked,           // pfnBlocked
     nullptr,              // pfnKeyValue
     nullptr,              // pfnSave
     nullptr,              // pfnRestore

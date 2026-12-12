@@ -1,15 +1,17 @@
+import {
+  distToBoxXY,
+  hasVerticalPassageNodes,
+  isOverheadBarrierForOrigin,
+  isWalkableBridgeBounds,
+  normalizeBreakableBox,
+} from "./breakable_barrier.js";
+
+export { isWalkableBridgeBounds };
+
 const DETOUR_TIMEOUT_SEC = 12;
 const BRIDGE_PROXIMITY_XY = 110;
 const BRIDGE_EDGE_RELEASE_XY = 135;
 const DEG2RAD = Math.PI / 180;
-
-export function isWalkableBridgeBounds(mins, maxs) {
-  if (!mins || !maxs) return false;
-  const dx = Number(maxs.x) - Number(mins.x);
-  const dy = Number(maxs.y) - Number(mins.y);
-  const dz = Number(maxs.z) - Number(mins.z);
-  return dz > 0 && dz <= 32 && Math.max(dx, dy) >= 96 && Math.max(dx, dy) >= dz * 3;
-}
 
 function distXY(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -17,12 +19,6 @@ function distXY(a, b) {
 
 function dist3D(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-}
-
-function distToBoxXY(pt, box) {
-  const dx = pt.x < box.minX ? box.minX - pt.x : pt.x > box.maxX ? pt.x - box.maxX : 0;
-  const dy = pt.y < box.minY ? box.minY - pt.y : pt.y > box.maxY ? pt.y - box.maxY : 0;
-  return Math.hypot(dx, dy);
 }
 
 function segmentIntersectsBoxXY(a, b, box, pad = 28) {
@@ -66,28 +62,13 @@ function aabbOverlaps(aMins, aMaxs, b) {
   );
 }
 
-function normalizeBox(e) {
-  const mins = e.mins;
-  const maxs = e.maxs;
-  const base = e.origin && (e.origin.x !== 0 || e.origin.y !== 0 || e.origin.z !== 0)
-    ? e.origin
-    : { x: 0, y: 0, z: 0 };
-  return {
-    minX: Number(base.x) + Number(mins.x),
-    maxX: Number(base.x) + Number(maxs.x),
-    minY: Number(base.y) + Number(mins.y),
-    maxY: Number(base.y) + Number(maxs.y),
-    minZ: Number(base.z) + Number(mins.z),
-    maxZ: Number(base.z) + Number(maxs.z),
-  };
-}
-
 export function createBridgeDetour({
   reze,
   progression,
   tactics,
   applySteeringOverride,
   hasSteeringOverride,
+  isBarrierTargeted = () => false,
 }) {
   const detourSessions = new Map();
   let cachedBridges = null;
@@ -101,7 +82,8 @@ export function createBridgeDetour({
       if (!(Number(e.health) > 0) || (Number(e.spawnflags) & 1) !== 0) continue;
       if (e.hasBrushBounds === false || !e.mins || !e.maxs) continue;
       if (!isWalkableBridgeBounds(e.mins, e.maxs)) continue;
-      const box = normalizeBox(e);
+      const box = normalizeBreakableBox(e);
+      if (!box || hasVerticalPassageNodes(reze, box)) continue;
       cachedBridges.push({
         model: String(e.model || ""),
         bspIndex: Number(e.bspIndex) || 0,
@@ -112,6 +94,7 @@ export function createBridgeDetour({
           z: (box.minZ + box.maxZ) * 0.5,
         },
         broken: false,
+        ignored: false,
         seenLive: false,
         blockedNodes: new Set(),
       });
@@ -120,7 +103,7 @@ export function createBridgeDetour({
   }
 
   function markBridgeBroken(bridge) {
-    if (!bridge || bridge.broken) return;
+    if (!bridge || bridge.broken || bridge.ignored) return;
     bridge.broken = true;
     bridge.blockedNodes.clear();
     if (!reze.bots.hasGraph?.() || typeof reze.bots.nodeCount !== "function" || typeof reze.bots.getNodeOrigin !== "function") {
@@ -147,8 +130,15 @@ export function createBridgeDetour({
     const ent = ev?.entity;
     if (!ent) return;
     const model = String(ent.model || "");
+    const targeted = Boolean(isBarrierTargeted(ent));
+    const attackerId = Number(ev?.attacker?.id ?? 0);
+    const attacker = attackerId > 0 ? reze.players?.byId?.(attackerId) : null;
     for (const b of ensureBridges()) {
       if ((model && b.model && b.model === model) || aabbOverlaps(ent.mins, ent.maxs, b)) {
+        if (targeted || (attacker?.origin && isOverheadBarrierForOrigin(b, attacker.origin, []))) {
+          b.ignored = true;
+          continue;
+        }
         markBridgeBroken(b);
       }
     }
@@ -164,15 +154,15 @@ export function createBridgeDetour({
     if (aliveList.length > 0) sawLiveBreakables = true;
     if (sawLiveBreakables) {
       for (const b of bridges) {
-        if (b.broken) continue;
+        if (b.broken || b.ignored) continue;
         const foundAlive = aliveList.some(
           (ent) => (b.model && String(ent.model || "") === b.model) || aabbOverlaps(ent.mins, ent.maxs, b)
         );
         if (foundAlive) b.seenLive = true;
-        else if (b.seenLive) markBridgeBroken(b);
+        else if (b.seenLive && !isBarrierTargeted({ model: b.model })) markBridgeBroken(b);
       }
     }
-    return bridges.filter((b) => b.broken);
+    return bridges.filter((b) => b.broken && !b.ignored);
   }
 
   function findSafeBypassNode(botOrigin, botNode, bridge, objectiveOrigin) {
@@ -240,8 +230,8 @@ export function createBridgeDetour({
   }
 
   function clearBotDetour(id) {
-    detourSessions.delete(id);
-    applySteeringOverride(id, null);
+    const hadDetour = detourSessions.delete(id);
+    if (hadDetour) applySteeringOverride(id, null);
     if (tactics.getBotDiagnostic?.(id)?.mode === "DETOUR") {
       tactics.clearBotOverrideMode?.(id);
     }

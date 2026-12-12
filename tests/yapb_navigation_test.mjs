@@ -426,4 +426,71 @@ const LADDER_14 = {
   );
 }
 
+{
+  // 4. Water exit recovery: rejects sheer walkway walls and routes to sloped shore ramp
+  const waterEnt = {
+    classname: "func_water",
+    bspIndex: 128,
+    model: "*36",
+    hasBrushBounds: true,
+    origin: { x: 0, y: 0, z: 0 },
+    mins: { x: -3400, y: -3400, z: -1152 },
+    maxs: { x: -768, y: -1280, z: -928 },
+  };
+  const nodes = [
+    { x: -2000, y: -3008, z: -860 }, // 0: sheer walkway next to deep water (drop 68u)
+    { x: -750, y: -3008, z: -860 },  // 1: sloped crate/shore exit ramp (incremental <= 24u steps)
+    { x: -3176, y: -2976, z: -860 }, // 2: escape target on dry ground
+  ];
+  const human = {
+    id: 1,
+    connected: true,
+    alive: true,
+    bot: true,
+    hltv: false,
+    team: 2,
+    origin: { x: -2400, y: -3150, z: -940 },
+    velocity: { x: 0, y: 0, z: 0 },
+    flags: 1 << 10, // FL_INWATER
+  };
+  const hState = { alive: true, origin: human.origin, enemy: 0, pathLength: 0, stuckTime: 2.0, task: 2 };
+  const f = await createNavFixture({
+    botIds: [1],
+    players: [human],
+    stateById: { 1: hState },
+    bspEntities: [waterEnt],
+    liveEntities: [],
+    nodes,
+    objectives: [{ targetname: "esc_water", isEscape: true, position: nodes[2] }],
+    traceLineFn: (start, end) => {
+      // Vertical floor probe for ramp climbability
+      if (Math.abs(start.x - end.x) < 1 && Math.abs(start.y - end.y) < 1 && end.z < start.z) {
+        const span = start.z - end.z;
+        let floorZ = -1040;
+        if (start.x >= -960) {
+          // Smooth ramp from x=-960 (-932) up to x=-750 (-896)
+          const t = Math.max(0, Math.min(1, (start.x - (-960)) / (-750 - (-960))));
+          floorZ = -932 + t * 36;
+        } else if (Math.abs(start.y - (-3008)) <= 64 && start.x <= -1940 && start.x >= -2060) {
+          // Sheer walkway edge jumping straight to -896 (> 30u step!)
+          floorZ = -896;
+        }
+        return { fraction: (start.z - floorZ) / span, hitEnt: 0, startSolid: false, allSolid: false };
+      }
+      return { fraction: 1, hitEnt: 0, startSolid: false, allSolid: false };
+    },
+  });
+
+  f.emitCore("tick_1hz");
+  const ovSwim = f.combatOverrides.filter((o) => o.id === 1).at(-1)?.spec;
+  assert.ok(ovSwim && ovSwim.moveGoal.x > -1000 && ovSwim.moveGoal.z >= -928 + 10, "swims east toward sloped shore ramp instead of sheer walkway");
+
+  human.origin = { x: -750, y: -3008, z: -860 };
+  human.flags = FL_ONGROUND;
+  hState.origin = human.origin;
+  f.setGameTime(102.2);
+  f.emitCore("tick_10hz");
+  assert.equal(f.combatOverrides.filter((o) => o.id === 1).at(-1)?.spec, null, "releases WATER override once back on dry ground");
+}
+
 console.log("PASS: YaPB navigation recovery & bridge detour");

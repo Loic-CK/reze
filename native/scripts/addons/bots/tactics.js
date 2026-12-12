@@ -8,6 +8,7 @@ const MARKER_FALLBACK_ARRIVAL = 180;
 const TELEPORT_TRIGGER_MIN_HUMAN_DIST = 900;
 const TELEPORT_MIN_GAIN = 350;
 const ZOMBIE_PIT_DROP_Z = 200;
+const ZOMBIE_PERCH_HEIGHT_Z = 68;
 
 function computeMedianZ(players) {
   const zs = players.map((p) => Number(p.origin.z) || 0).sort((a, b) => a - b);
@@ -38,6 +39,7 @@ export function createTactics({
   const overrideModes = new Map();
   const assignedTargets = new Map();
   const lookOverrides = new Set();
+  const zombieBypass = new Map();
   let activeMarker = null;
   let squadPhase = "RUSH";
   let lastCalloutTime = -Infinity;
@@ -79,8 +81,16 @@ export function createTactics({
     reze.bots.setLookAt?.(id, null);
   }
 
+  function clearBypass(id, releaseOverride = true) {
+    if (!zombieBypass.has(id)) return;
+    zombieBypass.delete(id);
+    if (overrideModes.get(id) === "BYPASS") overrideModes.delete(id);
+    if (releaseOverride) reze.bots.setCombatOverride?.(id, null);
+  }
+
   function onRoundStartPre() {
     for (const id of [...lookOverrides]) clearLookOverride(id);
+    for (const id of [...zombieBypass.keys()]) clearBypass(id);
     botRoles.clear();
     botModes.clear();
     overrideModes.clear();
@@ -95,6 +105,7 @@ export function createTactics({
     botModes.delete(id);
     overrideModes.delete(id);
     assignedTargets.delete(id);
+    clearBypass(id);
     clearLookOverride(id);
   }
 
@@ -122,12 +133,13 @@ export function createTactics({
       const goalVal = Number(state?.goal ?? -1);
       const drifted = prev.lastGoalId >= 0 && goalVal !== prev.lastGoalId;
       const taskVal = Number(state?.task ?? -1);
-      const urgent = urgentReassert && enemyId <= 0 && (drifted || taskVal === 0);
-      if (!urgent && now - prev.time < tactics.goalReassertSec) return false;
-      if (enemyId > 0) return false;
       const dist = state?.origin ? distance(state.origin, origin) : 0;
+      const urgentPadRush = urgentReassert && dist > 220;
+      const urgent = urgentReassert && (drifted || taskVal === 0) && (enemyId <= 0 || urgentPadRush);
+      if (!urgent && now - prev.time < tactics.goalReassertSec) return false;
+      if (enemyId > 0 && !(urgentPadRush && now - prev.time >= tactics.goalReassertSec)) return false;
       const stalled = dist > 200 && (Number(state?.pathLength ?? -1) === 0 || taskVal === 0);
-      if (!drifted && !stalled && !(urgentReassert && taskVal === 0)) return false;
+      if (!drifted && !stalled && !(urgentReassert && taskVal === 0) && !urgentPadRush) return false;
     }
     reze.bots.setGoal(id, origin);
     const afterGoal = Number(reze.bots.getState?.(id)?.goal ?? -1);
@@ -292,20 +304,29 @@ export function createTactics({
 
     const escapeTarget = progression.getActiveTarget?.(roundKey) || null;
     const humanTrapSet = new Set();
-    if (
-      escapeTarget?.origin &&
+    const perchedHumanSet = new Set();
+    const humanNodeMap = new Map();
+    const hasGraph = Boolean(
       typeof reze.bots.hasGraph === "function" &&
-      reze.bots.hasGraph() &&
-      typeof reze.bots.findNearestNode === "function" &&
-      typeof reze.bots.isNodeReachable === "function"
-    ) {
-      const escapeNode = reze.bots.findNearestNode(escapeTarget.origin, 256);
-      if (escapeNode >= 0) {
-        for (const h of humans) {
-          const hNode = reze.bots.findNearestNode(h.origin, 192);
-          if (hNode >= 0 && !reze.bots.isNodeReachable(hNode, escapeNode)) {
-            humanTrapSet.add(h.id);
-          }
+        reze.bots.hasGraph() &&
+        typeof reze.bots.findNearestNode === "function" &&
+        typeof reze.bots.isNodeReachable === "function"
+    );
+    if (hasGraph) {
+      const escapeNode = escapeTarget?.origin ? reze.bots.findNearestNode(escapeTarget.origin, 256) : -1;
+      for (const h of humans) {
+        const hNode = reze.bots.findNearestNode(h.origin, 192);
+        humanNodeMap.set(h.id, hNode);
+        if (hNode < 0) {
+          perchedHumanSet.add(h.id);
+          continue;
+        }
+        const hNodeOrg = reze.bots.getNodeOrigin?.(hNode);
+        if (hNodeOrg && h.origin.z - hNodeOrg.z > ZOMBIE_PERCH_HEIGHT_Z) {
+          perchedHumanSet.add(h.id);
+        }
+        if (escapeNode >= 0 && !reze.bots.isNodeReachable(hNode, escapeNode)) {
+          humanTrapSet.add(h.id);
         }
       }
     }
@@ -326,31 +347,57 @@ export function createTactics({
       if (!core.isZombie?.(id)) continue;
       const state = reze.bots.getState?.(id);
       if (!state?.alive || !state.origin) continue;
-      if (overrideModes.has(id)) continue;
+      const curOverride = overrideModes.get(id);
+      if (curOverride && curOverride !== "BYPASS") {
+        clearBypass(id, false);
+        continue;
+      }
       clearLookOverride(id);
 
-      const safeHumans = humans.filter(
-        (h) => h.origin.z >= state.origin.z - ZOMBIE_PIT_DROP_Z && !humanTrapSet.has(h.id)
-      );
-      const pool = safeHumans.length > 0 ? safeHumans : humans;
-
+      const zNode = hasGraph ? reze.bots.findNearestNode(state.origin, 256) : -1;
       const enemyId = Number(state.enemy) || 0;
       const enemyPlayer = enemyId > 0 ? reze.players?.byId?.(enemyId) : null;
-      const enemyIsPitDrop = Boolean(
-        safeHumans.length > 0 &&
-          enemyPlayer?.origin &&
-          (enemyPlayer.origin.z < state.origin.z - ZOMBIE_PIT_DROP_Z || humanTrapSet.has(enemyId))
+
+      const isHumanInaccessible = (h) => {
+        if (!h?.origin) return true;
+        if (h.origin.z < state.origin.z - ZOMBIE_PIT_DROP_Z) return true;
+        if (humanTrapSet.has(h.id) || perchedHumanSet.has(h.id)) return true;
+        const hNode = humanNodeMap.get(h.id) ?? -1;
+        if (hasGraph && zNode >= 0 && hNode >= 0 && !reze.bots.isNodeReachable(zNode, hNode)) {
+          return true;
+        }
+        const horiz = Math.hypot(h.origin.x - state.origin.x, h.origin.y - state.origin.y);
+        if (
+          h.origin.z > state.origin.z + ZOMBIE_PERCH_HEIGHT_Z &&
+          horiz <= 320 &&
+          (h.id === enemyId ? !state.enemyReachable : true)
+        ) {
+          return true;
+        }
+        return false;
+      };
+
+      const reachableHumans = humans.filter((h) => !isHumanInaccessible(h));
+      const enemyIsInaccessible = Boolean(enemyPlayer?.origin && isHumanInaccessible(enemyPlayer));
+      const enemyHeightOk = Boolean(
+        enemyPlayer?.origin &&
+          Math.abs(enemyPlayer.origin.z - state.origin.z) <= ZOMBIE_PERCH_HEIGHT_Z &&
+          distance(state.origin, enemyPlayer.origin) <= 320
       );
-      const { dist: nearAnyDist } = nearestEntity(state.origin, humans);
-      const enemyNear = Boolean(
-        (enemyPlayer?.origin && distance(state.origin, enemyPlayer.origin) <= 320) ||
-          nearAnyDist <= 320
+      const reachableNear = reachableHumans.some(
+        (h) => Math.abs(h.origin.z - state.origin.z) <= ZOMBIE_PERCH_HEIGHT_Z && distance(state.origin, h.origin) <= 320
       );
-      if (enemyId > 0 && !enemyIsPitDrop && (state.enemyReachable || enemyNear)) {
+      const enemyNear = enemyHeightOk || reachableNear;
+      if (enemyId > 0 && !enemyIsInaccessible && (state.enemyReachable || enemyNear)) {
+        clearBypass(id);
         botModes.set(id, "HUNT");
         continue;
       }
 
+      const pitFallbackPool = humans.filter(
+        (h) => !perchedHumanSet.has(h.id) && h.origin.z <= state.origin.z + ZOMBIE_PERCH_HEIGHT_Z
+      );
+      const pool = reachableHumans.length > 0 ? reachableHumans : pitFallbackPool;
       let chooseFrom = pool;
       if (pool.length >= 2) {
         const preferred = pool.filter(
@@ -362,17 +409,25 @@ export function createTactics({
       }
 
       const { entity: nearHuman, dist: nearHumanDist } = nearestEntity(state.origin, chooseFrom);
-      if (!nearHuman) continue;
-      assignedStragglers.set(nearHuman.id, (assignedStragglers.get(nearHuman.id) || 0) + 1);
+      const fallbackHuman = !nearHuman && !escapeTarget?.origin ? nearestEntity(state.origin, humans).entity : null;
+      const huntTargetOrigin = nearHuman?.origin || escapeTarget?.origin || fallbackHuman?.origin || null;
+      if (!huntTargetOrigin) {
+        clearBypass(id);
+        continue;
+      }
+      if (nearHuman) {
+        assignedStragglers.set(nearHuman.id, (assignedStragglers.get(nearHuman.id) || 0) + 1);
+      }
 
       let chosenTeleport = null;
-      if (nearHumanDist > TELEPORT_TRIGGER_MIN_HUMAN_DIST && teleports.length > 0) {
+      const tpDist = nearHuman ? nearHumanDist : distance(state.origin, huntTargetOrigin);
+      if (tpDist > TELEPORT_TRIGGER_MIN_HUMAN_DIST && teleports.length > 0) {
         let bestGain = TELEPORT_MIN_GAIN;
         for (const tp of teleports) {
           const toTrigger = distance(state.origin, tp.triggerOrigin);
-          if (toTrigger >= nearHumanDist) continue;
+          if (toTrigger >= tpDist) continue;
           const destToPack = distance(tp.destOrigin, packCentroid);
-          const gain = nearHumanDist - (toTrigger + destToPack);
+          const gain = tpDist - (toTrigger + destToPack);
           if (gain > bestGain) {
             bestGain = gain;
             chosenTeleport = tp;
@@ -380,25 +435,85 @@ export function createTactics({
         }
       }
 
-      if (chosenTeleport) {
-        botModes.set(id, "TELEPORT");
-        issueGoal(
-          id,
-          chosenTeleport.triggerOrigin,
-          `${roundKey}:zm:tp:${chosenTeleport.triggerBspIndex}`,
-          now,
-          enemyIsPitDrop
-        );
+      const goalPos = chosenTeleport ? chosenTeleport.triggerOrigin : huntTargetOrigin;
+      const goalKey = chosenTeleport
+        ? `${roundKey}:zm:tp:${chosenTeleport.triggerBspIndex}`
+        : nearHuman
+          ? `${roundKey}:zm:hunt:${nearHuman.id}`
+          : `${roundKey}:zm:route:${escapeTarget?.targetname || "esc"}`;
+      botModes.set(id, chosenTeleport ? "TELEPORT" : "HUNT");
+      issueGoal(id, goalPos, goalKey, now, enemyIsInaccessible);
+
+      const enemyIsPitFallback = Boolean(
+        reachableHumans.length === 0 && pitFallbackPool.some((h) => h.id === enemyId)
+      );
+      const avoidHoriz = enemyPlayer?.origin
+        ? Math.hypot(enemyPlayer.origin.x - state.origin.x, enemyPlayer.origin.y - state.origin.y)
+        : Infinity;
+      if (
+        !enemyIsPitFallback &&
+        enemyIsInaccessible &&
+        avoidHoriz <= 420 &&
+        (reachableHumans.length > 0 || escapeTarget?.origin)
+      ) {
+        overrideModes.set(id, "BYPASS");
+        zombieBypass.set(id, {
+          avoidId: enemyId,
+          avoidOrigin: { ...enemyPlayer.origin },
+          targetOrigin: { ...goalPos },
+          expiresAt: now + 4.0,
+        });
       } else {
-        botModes.set(id, "HUNT");
-        issueGoal(
-          id,
-          nearHuman.origin,
-          `${roundKey}:zm:hunt:${nearHuman.id}`,
-          now,
-          enemyIsPitDrop
-        );
+        clearBypass(id);
       }
+    }
+  }
+
+  function tick10Hz() {
+    if (zombieBypass.size === 0 || isMovementHeld()) return;
+    const now = Number(reze.server?.gameTime) || 0;
+    const humans = getLivePlayers(reze).filter((p) => !core.isZombie?.(p.id) && p.origin);
+    for (const [id, sess] of [...zombieBypass.entries()]) {
+      if (overrideModes.get(id) !== "BYPASS") {
+        clearBypass(id, false);
+        continue;
+      }
+      const p = reze.players?.byId?.(id);
+      const state = reze.bots.getState?.(id);
+      if (!p?.connected || !p.alive || !core.isZombie?.(id) || !state?.alive || !state.origin) {
+        clearBypass(id);
+        continue;
+      }
+      const origin = p.origin || state.origin;
+      const clearedAvoid = Math.hypot(origin.x - sess.avoidOrigin.x, origin.y - sess.avoidOrigin.y) > 360;
+      const nearReachable = humans.some(
+        (h) =>
+          h.id !== sess.avoidId &&
+          Math.abs(h.origin.z - origin.z) <= ZOMBIE_PERCH_HEIGHT_Z &&
+          distance(origin, h.origin) <= 240
+      );
+      if (now >= sess.expiresAt || clearedAvoid || nearReachable) {
+        clearBypass(id);
+        continue;
+      }
+      let wp = sess.targetOrigin;
+      if (typeof reze.bots.getPathNode === "function" && typeof reze.bots.getNodeOrigin === "function") {
+        for (let off = 1; off <= 3; off += 1) {
+          const n = reze.bots.getPathNode(id, off);
+          if (n < 0) break;
+          const nOrg = reze.bots.getNodeOrigin(n);
+          if (nOrg && Math.hypot(nOrg.x - origin.x, nOrg.y - origin.y) >= 40) {
+            wp = nOrg;
+            break;
+          }
+        }
+      }
+      reze.bots.setCombatOverride?.(id, {
+        aimPos: { x: wp.x, y: wp.y, z: origin.z + 16 },
+        moveGoal: wp,
+        fire: false,
+        ttlSec: 0.45,
+      });
     }
   }
 
@@ -420,7 +535,7 @@ export function createTactics({
   function getDesiredPersonality(id, defaultPersonality) {
     if (core.isZombie?.(id)) return PERSONALITY_RUSHER;
     const mode = overrideModes.get(id) || botModes.get(id);
-    if (getConfig().tactics.enabled && (mode === "DEFEND" || mode === "BOARD")) {
+    if (getConfig().tactics.enabled && (mode === "DEFEND" || mode === "BOARD" || mode === "STAGE")) {
       return PERSONALITY_CAREFUL;
     }
     return defaultPersonality;
@@ -474,6 +589,7 @@ export function createTactics({
     onLeaderMarkerCleared,
     tickHumans,
     tickZombies,
+    tick10Hz,
     forceReassignBot,
     getDesiredPersonality,
     setBotOverrideMode: (id, mode) => { overrideModes.set(id, mode); },

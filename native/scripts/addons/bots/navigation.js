@@ -1,8 +1,12 @@
 import { FL_ONGROUND } from "../../core/constants.js";
 import { clamp } from "../../core/utils.js";
+import { createBreakableBarrier, normalizeBreakableBox } from "./breakable_barrier.js";
 import { createBridgeDetour } from "./bridge_detour.js";
+import { createNarrowBeam } from "./narrow_beam.js";
+import { createWaterRecovery } from "./water_recovery.js";
 
 const LADDER_SEARCH_XY = 1650;
+const PIT_NODE_LADDER_MAX_XY = 950;
 const LADDER_MIN_CLIMB_Z = 160;
 const LADDER_MAX_BASE_DELTA_Z = 140;
 const ZOMBIE_PIT_MELEE_DIST = 200;
@@ -32,6 +36,9 @@ export function createNavigation({
   progression,
   tactics,
   isMovementHeld,
+  getConfig = () => ({ behavior: { breakableHealthLimit: 500 } }),
+  getActiveBossEnt = () => 0,
+  getBreakableLimit = () => 500,
 }) {
   const climbSessions = new Map();
   const ladderCooldowns = new Map();
@@ -51,12 +58,46 @@ export function createNavigation({
     }
   }
 
+  const breakableBarrier = createBreakableBarrier({
+    reze,
+    core,
+    progression,
+    tactics,
+    getConfig,
+    applySteeringOverride,
+    getActiveBossEnt,
+    getBreakableLimit,
+  });
+
   const bridgeDetour = createBridgeDetour({
     reze,
     progression,
     tactics,
     applySteeringOverride,
     hasSteeringOverride: (id) => activeSteeringOverrides.has(id),
+    isBarrierTargeted: (ent) => breakableBarrier.isTargetedEntity(ent),
+  });
+
+  const waterRecovery = createWaterRecovery({
+    reze,
+    core,
+    progression,
+    tactics,
+    applySteeringOverride,
+    computeSteerWaypoint,
+    onStart: (id) => {
+      bridgeDetour.clearBotDetour(id);
+      breakableBarrier.onBotCleared(id);
+      narrowBeam.onBotCleared(id);
+    },
+  });
+
+  const narrowBeam = createNarrowBeam({
+    reze,
+    core,
+    progression,
+    tactics,
+    applySteeringOverride,
   });
 
   function clearBotClimb(id) {
@@ -73,14 +114,25 @@ export function createNavigation({
     }
     climbSessions.clear();
     ladderCooldowns.clear();
+    breakableBarrier.onRoundStartPre();
+    narrowBeam.onRoundStartPre();
     bridgeDetour.onRoundStartPre();
+    waterRecovery.onRoundStartPre();
     cachedLadders = null;
   }
 
   function onBotCleared(id) {
     clearBotClimb(id);
+    breakableBarrier.onBotCleared(id);
+    narrowBeam.onBotCleared(id);
     bridgeDetour.clearBotDetour(id);
+    waterRecovery.onBotCleared(id);
     ladderCooldowns.delete(id);
+  }
+
+  function onBreakableKilled(ev) {
+    bridgeDetour.onBreakableKilled(ev);
+    breakableBarrier.onBreakableKilled(ev);
   }
 
   function buildLadderDescriptor(e) {
@@ -149,7 +201,8 @@ export function createNavigation({
     }
 
     const hasGraph = Boolean(reze.bots.hasGraph?.());
-    const topHasGraph = !hasGraph || (reze.bots.findNearestNode?.(topExit, 384) ?? -1) >= 0;
+    const topNode = hasGraph ? (reze.bots.findNearestNode?.(topExit, 384) ?? -1) : -1;
+    const topHasGraph = !hasGraph || topNode >= 0;
 
     return {
       bspIndex: Number(e.bspIndex) || 0,
@@ -163,6 +216,7 @@ export function createNavigation({
       approach: { x: cx + nx * 36, y: cy + ny * 36, z: minZ + 20 },
       face: { x: cx + nx * 6, y: cy + ny * 6, z: minZ + 20 },
       topExit,
+      topNode,
       topHasGraph,
     };
   }
@@ -177,6 +231,26 @@ export function createNavigation({
       if (desc) cachedLadders.push(desc);
     }
     return cachedLadders;
+  }
+
+  function isLadderBlockedByBreakable(ladder) {
+    if (!ladder || typeof reze.entities?.findByClass !== "function") return false;
+    for (const ent of reze.entities.findByClass("func_breakable") || []) {
+      if (!ent?.valid || Number(ent.solid ?? 1) === 0 || !(Number(ent.health) > 0)) continue;
+      const box = normalizeBreakableBox(ent);
+      if (!box) continue;
+      if (
+        box.maxX >= ladder.cx - 24 &&
+        box.minX <= ladder.cx + 24 &&
+        box.maxY >= ladder.cy - 24 &&
+        box.minY <= ladder.cy + 24 &&
+        box.maxZ >= ladder.minZ + 16 &&
+        box.minZ <= ladder.maxZ - 8
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function findBestPitLadder(origin, desiredTargetZ, now, id) {
@@ -281,12 +355,18 @@ export function createNavigation({
     const origin = player.origin || state?.origin;
     if (!origin) return;
 
-    if (dist3D(origin, session.lastProgressOrigin) >= 24) {
+    const ladder = session.ladder;
+    if (session.phase === "approach") {
+      const curApproachDist = distXY(origin, ladder.approach);
+      if (session.bestApproachDist === undefined || curApproachDist <= session.bestApproachDist - 24) {
+        session.bestApproachDist = curApproachDist;
+        session.lastProgressOrigin = { ...origin };
+        session.lastProgressAt = now;
+      }
+    } else if (dist3D(origin, session.lastProgressOrigin) >= 24) {
       session.lastProgressOrigin = { ...origin };
       session.lastProgressAt = now;
     }
-
-    const ladder = session.ladder;
     if (typeof reze.bots.setCombatOverride !== "function") {
       const toBot = distXY(origin, ladder.approach);
       if (session.phase === "approach" && (toBot <= 48 || distXY(origin, ladder.face) <= 40)) {
@@ -391,7 +471,14 @@ export function createNavigation({
       const isZombie = Boolean(core.isZombie?.(id));
       const existingClimb = climbSessions.get(id);
       const curMode = tactics.getBotDiagnostic?.(id)?.mode;
-      if (tactics.hasOverrideMode?.(id) && curMode !== "CLIMB" && curMode !== "DETOUR") {
+      if (
+        tactics.hasOverrideMode?.(id) &&
+        curMode !== "CLIMB" &&
+        curMode !== "DETOUR" &&
+        curMode !== "WATER" &&
+        curMode !== "BREAK" &&
+        curMode !== "BEAM"
+      ) {
         continue;
       }
 
@@ -415,6 +502,19 @@ export function createNavigation({
       }
 
       const desiredZ = resolveDesiredTargetZ(id, isZombie, escapeOrigin, humans);
+      const goalNode = isZombie && hasGraph && humans.length > 0
+        ? (reze.bots.findNearestNode?.(
+            humans.reduce((b, h) => (!b || dist3D(state.origin, h.origin) < dist3D(state.origin, b.origin) ? h : b), null)?.origin,
+            256
+          ) ?? escapeNode)
+        : escapeNode;
+      const hadWaterSession = waterRecovery.hasSession(id);
+      if (waterRecovery.tickBot1Hz(id, player, state, desiredZ, goalNode, hasGraph, now, roundKey)) {
+        if (!hadWaterSession) recoveries += 1;
+        continue;
+      }
+      if (curMode === "BREAK") continue;
+
       const ladder = findBestPitLadder(state.origin, desiredZ, now, id);
       if (ladder) {
         const botNode =
@@ -422,24 +522,48 @@ export function createNavigation({
             ? reze.bots.findNearestNode(state.origin, 192)
             : -1;
         const noPitNode = hasGraph && botNode < 0;
-        const unreachableEscape =
-          hasGraph &&
-          botNode >= 0 &&
-          escapeNode >= 0 &&
-          typeof reze.bots.isNodeReachable === "function" &&
-          !reze.bots.isNodeReachable(botNode, escapeNode);
+        const nearLadder = distXY(state.origin, ladder.approach) <= PIT_NODE_LADDER_MAX_XY;
+        const canCheckReach = hasGraph && typeof reze.bots.isNodeReachable === "function";
+        const graphReachesLadderTop = Boolean(
+          canCheckReach &&
+            botNode >= 0 &&
+            ladder.topNode >= 0 &&
+            reze.bots.isNodeReachable(botNode, ladder.topNode)
+        );
+        const ladderFixesEscape = Boolean(
+          !canCheckReach ||
+            escapeNode < 0 ||
+            ladder.topNode < 0 ||
+            reze.bots.isNodeReachable(ladder.topNode, escapeNode)
+        );
+        const hasPathFailure =
+          Number(state.stuckTime ?? 0) >= 2.0 ||
+          (Number(state.pathLength ?? 0) === 0 && (Number(state.task ?? 0) !== 0 || Number(state.goal ?? -1) >= 0));
+        const unreachableEscape = Boolean(
+          canCheckReach &&
+            botNode >= 0 &&
+            escapeNode >= 0 &&
+            nearLadder &&
+            hasPathFailure &&
+            !graphReachesLadderTop &&
+            ladderFixesEscape &&
+            !reze.bots.isNodeReachable(botNode, escapeNode)
+        );
         const stalledBelow =
-          (Number(state.pathLength ?? 0) === 0 || Number(state.stuckTime ?? 0) >= 2.0) &&
-          desiredZ >= state.origin.z + LADDER_MIN_CLIMB_Z;
+          hasPathFailure &&
+          desiredZ >= state.origin.z + LADDER_MIN_CLIMB_Z &&
+          ((!graphReachesLadderTop && nearLadder) || distXY(state.origin, ladder.approach) <= 220);
 
-        if (noPitNode || unreachableEscape || stalledBelow) {
+        if ((noPitNode || unreachableEscape || stalledBelow) && (noPitNode || !isLadderBlockedByBreakable(ladder))) {
           bridgeDetour.clearBotDetour(id);
+          narrowBeam.onBotCleared(id);
           const session = {
             ladder,
             phase: "approach",
             startedAt: now,
             lastProgressAt: now,
             lastProgressOrigin: { ...state.origin },
+            bestApproachDist: distXY(state.origin, ladder.approach),
             steerSide: 0,
             phaseAt: now,
           };
@@ -452,6 +576,7 @@ export function createNavigation({
       }
 
       if (bridgeDetour.tickBot1Hz(id, state, escapeOrigin, hasGraph, brokenBridges, now)) {
+        narrowBeam.onBotCleared(id);
         recoveries += 1;
       }
     }
@@ -472,13 +597,17 @@ export function createNavigation({
       }
       driveClimbSession(id, session, player, state, roundKey, now);
     }
+    waterRecovery.tick10Hz(roundKey);
     bridgeDetour.tick10Hz(climbSessions);
+    breakableBarrier.tick10Hz(roundKey);
+    narrowBeam.tick10Hz(roundKey);
   }
 
   return {
     onRoundStartPre,
     onBotCleared,
-    onBreakableKilled: bridgeDetour.onBreakableKilled,
+    onBreakableKilled,
+    isBarrierTargeted: (ent) => breakableBarrier.isTargetedEntity(ent),
     tick1Hz,
     tick10Hz,
     getRecoveryCount: () => recoveries,

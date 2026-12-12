@@ -77,6 +77,29 @@ inline int NormalizeSemiclipTeam(int idx) {
     return 0;
 }
 
+bool ShouldSemiclipPlayers(const edict_t* ent, const edict_t* viewer) {
+    if (g_SemiclipMode == reze::SemiclipMode::Off || !ent || !viewer || ent == viewer ||
+        ent->free || viewer->free) {
+        return false;
+    }
+    if (ent->v.deadflag != DEAD_NO || viewer->v.deadflag != DEAD_NO) {
+        return false;
+    }
+    const int maxClients = gpGlobals ? gpGlobals->maxClients : reze::kMaxPlayers;
+    const int entIdx = GetEdictIndexSafe(ent);
+    const int viewerIdx = GetEdictIndexSafe(viewer);
+    if (entIdx < 1 || entIdx > maxClients || viewerIdx < 1 || viewerIdx > maxClients) {
+        return false;
+    }
+    const int tEnt = NormalizeSemiclipTeam(entIdx);
+    const int tViewer = NormalizeSemiclipTeam(viewerIdx);
+    if (tEnt == 0 || tEnt != tViewer) {
+        return false;
+    }
+    return g_SemiclipMode == reze::SemiclipMode::AllTeammates ||
+           (g_SemiclipMode == reze::SemiclipMode::HumansOnly && tViewer == 1);
+}
+
 // ReHLDS SV_AllowPhysent O(1) Semiclip hook
 bool Hook_SV_AllowPhysent(IRehldsHook_SV_AllowPhysent* chain, edict_t* check, edict_t* sv_player) {
     // Native boss entities are solid to players: never let the engine skip
@@ -87,26 +110,8 @@ bool Hook_SV_AllowPhysent(IRehldsHook_SV_AllowPhysent* chain, edict_t* check, ed
             return false;
         }
     }
-    if (g_SemiclipMode != reze::SemiclipMode::Off && check && sv_player && check != sv_player) {
-        const int maxClients = gpGlobals ? gpGlobals->maxClients : reze::kMaxPlayers;
-        const int entIdx = GetEdictIndexSafe(check);
-        const int cliIdx = GetEdictIndexSafe(sv_player);
-
-        if (entIdx >= 1 && entIdx <= maxClients && cliIdx >= 1 && cliIdx <= maxClients) {
-            // AMXX parity: semiclip only between ALIVE teammates (is_user_alive checks)
-            if (check->v.deadflag != DEAD_NO || sv_player->v.deadflag != DEAD_NO) {
-                return chain->callNext(check, sv_player);
-            }
-            const int tEnt = NormalizeSemiclipTeam(entIdx);
-            const int tCli = NormalizeSemiclipTeam(cliIdx);
-
-            if (tEnt != 0 && tEnt == tCli) {
-                if (g_SemiclipMode == reze::SemiclipMode::AllTeammates ||
-                    (g_SemiclipMode == reze::SemiclipMode::HumansOnly && tCli == 1)) {
-                    return false;
-                }
-            }
-        }
+    if (ShouldSemiclipPlayers(check, sv_player)) {
+        return false;
     }
 
     return chain->callNext(check, sv_player);

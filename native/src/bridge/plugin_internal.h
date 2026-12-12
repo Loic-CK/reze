@@ -90,6 +90,7 @@ extern enginefuncs_t g_EngFuncTable;
 extern META_FUNCTIONS g_MetaFunctionTable;
 
 int GetEdictIndexSafe(const edict_t* ent);
+bool ShouldSemiclipPlayers(const edict_t* ent, const edict_t* viewer);
 bool InitRehldsApi();
 void ShutdownRehldsApi();
 void ResolveDirectories();
@@ -98,5 +99,10 @@ void SrvCmd_Reload();
 void SrvCmd_NativeStatus();
 void SrvCmd_PerfDump();
 void SrvCmd_PerfReset();
+
+void ResetTrainUnblockState();
+void ClearTrainUnblockPlayer(int id);
+void FlushPendingTrainUnblocks();
+bool HandleTrainBlocked(edict_t* pentBlocked, edict_t* pentOther);
 
 } // namespace reze::plugin_bridge

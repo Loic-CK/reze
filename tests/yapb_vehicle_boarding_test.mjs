@@ -291,13 +291,17 @@ function worldToHeliLocal(org, yawDeg, pt) {
     },
   });
 
-  // Activate summon button while helicopter is still high at patt6 (z=-480) -> must NOT override-board yet
+  // Activate summon button while helicopter is still high at patt6 (z=-480) -> stays in STAGE defense on pad, must NOT steer toward sky heli
   f.emitReze("entity_use", {
     cancelled: false,
     entity: { id: 290, valid: true, classname: "func_button", targetname: "", model: "*57", origin: BUTTON_57.position },
   });
   f.emitCore("tick_1hz");
-  assert.equal(f.combatOverrides.length, 0, "does not enter direct helicopter override while still in the sky");
+  const ovSkyStage = f.combatOverrides.filter((o) => o.id === 1).at(-1)?.spec;
+  assert.ok(
+    !ovSkyStage || (ovSkyStage.fire === true && Math.hypot(ovSkyStage.moveGoal.x - (-2912), ovSkyStage.moveGoal.y - (-2304)) < 500),
+    "does not enter direct helicopter BOARD override while still in the sky"
+  );
 
   // Helicopter descends to patt7 (-2912, -2304, -712) at 18deg yaw; human is facing solid front wall (local x=20, y=-150)
   heliEnt.origin = { x: -2912, y: -2304, z: -712 };
@@ -437,12 +441,18 @@ function worldToHeliLocal(org, yawDeg, pt) {
   const ovStage = f.combatOverrides.filter((o) => o.id === 1).at(-1)?.spec;
   assert.ok(ovStage && ovStage.fire === false && Math.hypot(ovStage.moveGoal.x - (-2912), ovStage.moveGoal.y - (-2304)) < 500, "holds human on helipad while awaiting helicopter");
 
-  // Zombie rushes within 650u -> releases staging hold on 10Hz tick
+  // Zombie rushes within range and LOS -> stays in STAGE defense on helipad, fires at zombie without leaving pad
   zmFar.origin = { x: -2800, y: -2350, z: -796 };
   f.setGameTime(105.2);
   f.emitCore("tick_10hz");
-  const ovRelease = f.combatOverrides.filter((o) => o.id === 1).at(-1);
-  assert.equal(ovRelease.spec, null, "releases staging hold immediately when zombie approaches within 650u");
+  const ovStageFight = f.combatOverrides.filter((o) => o.id === 1).at(-1)?.spec;
+  assert.ok(
+    ovStageFight &&
+      ovStageFight.fire === true &&
+      ovStageFight.aimPos?.x === -2800 &&
+      Math.hypot(ovStageFight.moveGoal.x - (-2912), ovStageFight.moveGoal.y - (-2304)) < 500,
+    "stays on helipad in STAGE defense and shoots visible zombies"
+  );
 
   // Helicopter descends onto patt7 even with corrupted safeDeckMins -> fallback bounds still allow boarding
   zmFar.origin = { x: 1000, y: 1000, z: -796 };
@@ -451,6 +461,78 @@ function worldToHeliLocal(org, yawDeg, pt) {
   f.emitCore("tick_1hz");
   const ovCorruptFallback = f.combatOverrides.filter((o) => o.id === 1).at(-1)?.spec;
   assert.ok(ovCorruptFallback && Math.hypot(ovCorruptFallback.moveGoal.x - (-2912), ovCorruptFallback.moveGoal.y - (-2304)) < 250, "out-of-range safeDeckMins falls back to vehicle mins/maxs and boards");
+}
+
+{
+  // 5. Parked tracktrain at path1 behind closed door + wall occlusion + far stagingWait guards
+  const PATH1_PARK = { origin: { x: 1540, y: -3072, z: -360 }, speed: 100 };
+  const PATT2_GATE = { origin: { x: 1040, y: -3072, z: -360 }, speed: 100 };
+  const heliWithPath1 = {
+    ...HELI_7,
+    waypoints: [PATH1_PARK, PATT2_GATE, PATT6_SKY, PATT7_PAD, PATT8_PAD],
+  };
+  const humanOnLedge = {
+    id: 1,
+    connected: true,
+    alive: true,
+    bot: true,
+    hltv: false,
+    team: 2,
+    origin: { x: 665, y: -2899, z: -476 },
+  };
+  const heliEnt = {
+    id: 50,
+    valid: true,
+    classname: "func_tracktrain",
+    targetname: "rescate_jp",
+    model: "*7",
+    origin: { ...PATH1_PARK.origin },
+    velocity: { x: 0, y: 0, z: 0 },
+    angles: { x: 0, y: 0, z: 0 },
+  };
+
+  let doorClosed = true;
+  const f = await createVehicleFixture({
+    botIds: [1],
+    players: [humanOnLedge],
+    stateById: { 1: { alive: true, origin: humanOnLedge.origin, task: 2, goal: 415, pathLength: 25 } },
+    causalGraph: { buttons: [BUTTON_57], doors: [], teleports: [], vehicles: [heliWithPath1] },
+    liveEntities: [heliEnt],
+    traceLineFn: () =>
+      doorClosed
+        ? { fraction: 0.25, hitEnt: 187, startSolid: false, allSolid: false }
+        : { fraction: 1, hitEnt: 0, startSolid: false, allSolid: false },
+  });
+
+  // 5a. Before *57 press: parked at path1 (3603u from Hammer boardingOrigin) must NOT enter BOARD
+  f.emitCore("round_start");
+  assert.equal(f.combatOverrides.length, 0, "parked tracktrain at path1 does not hijack ledge bot into BOARD");
+  assert.equal(f.goals.at(-1)?.origin?.x, -3176, "ledge bot still routes down to *57");
+
+  // 5b. Even if activated, closed door / solid wall occlusion prevents BOARD hijack
+  f.emitReze("entity_use", {
+    cancelled: false,
+    entity: { id: 290, valid: true, classname: "func_button", targetname: "", model: "*57", origin: BUTTON_57.position },
+  });
+  heliEnt.origin = { ...PATT2_GATE.origin };
+  heliEnt.velocity = { x: -100, y: 0, z: 0 };
+  f.setGameTime(102);
+  f.emitCore("tick_1hz");
+  assert.equal(f.combatOverrides.length, 0, "wall/door-occluded or far-in-transit vehicle does not hijack ledge bot into BOARD");
+
+  // 5c. With open LOS (door broken) while stagingWait targets patt7 >1200u away, straggler is not hijacked;
+  //     once a bot is already onDeck, flight overrides continue even >1200u from patt7.
+  doorClosed = false;
+  humanOnLedge.origin = { x: 640, y: -3072, z: -476 };
+  f.setGameTime(103);
+  f.emitCore("tick_1hz");
+  assert.equal(f.combatOverrides.length, 0, "far-in-transit stagingWait vehicle does not hijack ledge straggler");
+
+  humanOnLedge.origin = { ...PATT2_GATE.origin, z: PATT2_GATE.origin.z - 20 };
+  f.setGameTime(104);
+  f.emitCore("tick_1hz");
+  const ovOnDeck = f.combatOverrides.filter((o) => o.id === 1).at(-1)?.spec;
+  assert.ok(ovOnDeck && Math.hypot(ovOnDeck.moveGoal.x - PATT2_GATE.origin.x, ovOnDeck.moveGoal.y - PATT2_GATE.origin.y) < 250, "bot already onDeck retains flight override");
 }
 
 console.log("PASS: YaPB escape vehicle boarding");

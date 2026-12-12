@@ -1,6 +1,11 @@
 import { FL_DUCKING, FL_ONGROUND } from "../../core/constants.js";
 import { clamp } from "../../core/utils.js";
-import { isWalkableBridgeBounds } from "./bridge_detour.js";
+import {
+  hasVerticalPassageNodes,
+  isOverheadBarrierForOrigin,
+  isWalkableBridgeBounds,
+  normalizeBreakableBox,
+} from "./breakable_barrier.js";
 
 const REROUTE_COOLDOWN_SEC = 3.0;
 const UNSTUCK_COOLDOWN_SEC = 6.0;
@@ -62,6 +67,7 @@ export function createHazards({
   progression,
   tactics,
   isBoarding = () => false,
+  isBarrierTargeted = () => false,
   isMovementHeld,
   getConfig,
 }) {
@@ -76,7 +82,7 @@ export function createHazards({
   let activeScriptedBoss = null;
   let activeBossState = null;
   let ignoreEnemiesForBoss = false;
-  let walkableBreakableModels = null;
+  let walkableBreakableBoxes = null;
   let recoveries = 0;
 
   function restoreDuckedBot(id) {
@@ -113,7 +119,7 @@ export function createHazards({
     activeScriptedBoss = null;
     activeBossState = null;
     ignoreEnemiesForBoss = false;
-    walkableBreakableModels = null;
+    walkableBreakableBoxes = null;
   }
 
   function onBotCleared(id) {
@@ -452,9 +458,9 @@ export function createHazards({
     }
   }
 
-  function getWalkableBreakableModels() {
-    if (walkableBreakableModels) return walkableBreakableModels;
-    walkableBreakableModels = new Set();
+  function getWalkableBreakableBoxes() {
+    if (walkableBreakableBoxes) return walkableBreakableBoxes;
+    walkableBreakableBoxes = new Map();
     const entities =
       progression.getEntities?.() ??
       (typeof reze.bsp?.getEntities === "function" ? reze.bsp.getEntities() : []);
@@ -463,15 +469,25 @@ export function createHazards({
       if (!(Number(e.health) > 0) || (Number(e.spawnflags) & 1) !== 0) continue;
       if (e.hasBrushBounds === false || !e.mins || !e.maxs) continue;
       if (!isWalkableBridgeBounds(e.mins, e.maxs)) continue;
+      const box = normalizeBreakableBox(e);
+      if (!box || hasVerticalPassageNodes(reze, box)) continue;
       const model = String(e.model || "");
-      if (model) walkableBreakableModels.add(model);
+      if (model) walkableBreakableBoxes.set(model, box);
     }
-    return walkableBreakableModels;
+    return walkableBreakableBoxes;
+  }
+
+  function resolveBreakableBox(ent) {
+    const model = String(ent?.model || "");
+    const cached = model ? getWalkableBreakableBoxes().get(model) : null;
+    return cached || normalizeBreakableBox(ent);
   }
 
   function isWalkableBreakableBridge(ent) {
     const model = String(ent?.model || "");
-    if (model && getWalkableBreakableModels().has(model)) return true;
+    if (model && getWalkableBreakableBoxes().has(model)) return true;
+    const box = normalizeBreakableBox(ent);
+    if (box && hasVerticalPassageNodes(reze, box)) return false;
     return isWalkableBridgeBounds(ent?.mins, ent?.maxs);
   }
 
@@ -489,7 +505,19 @@ export function createHazards({
     const maxPlayers = Number(reze.server?.maxPlayers || 32);
     const boss = resolveActiveBoss(maxPlayers);
     if (boss?.active && Number(boss.ent) === Number(ev.entity.id)) return;
+    if (isBarrierTargeted(ev.entity)) return;
     if (isWalkableBreakableBridge(ev.entity)) {
+      const box = resolveBreakableBox(ev.entity);
+      const attackerPlayer = reze.players?.byId?.(attackerId);
+      if (box && attackerPlayer?.origin) {
+        const allPlayers = typeof reze.players?.all === "function" ? reze.players.all() : [];
+        const aliveHumans = allPlayers.filter(
+          (p) => p?.connected && p.alive && !p.hltv && !core.isZombie?.(p.id) && p.origin
+        );
+        if (isOverheadBarrierForOrigin(box, attackerPlayer.origin, aliveHumans)) {
+          return;
+        }
+      }
       ev.cancel?.();
     }
   }
@@ -506,8 +534,17 @@ export function createHazards({
 
       const isZombie = Boolean(core.isZombie?.(id));
       const diag = tactics.getBotDiagnostic(id);
-      if (diag.mode === "CLIMB" || diag.mode === "BOSS") continue;
-      if (!isZombie && (diag.mode === "DEFEND" || diag.mode === "BOARD")) continue;
+      if (
+        diag.mode === "CLIMB" ||
+        diag.mode === "BOSS" ||
+        diag.mode === "WATER" ||
+        diag.mode === "BYPASS" ||
+        diag.mode === "BREAK" ||
+        diag.mode === "BEAM"
+      ) {
+        continue;
+      }
+      if (!isZombie && (diag.mode === "DEFEND" || diag.mode === "BOARD" || diag.mode === "STAGE")) continue;
 
       const stuckTime = Number(state.stuckTime) || 0;
       if (stuckTime >= hazards.stuckUnstuckSec) {
@@ -567,6 +604,7 @@ export function createHazards({
     tick10Hz,
     tickStuckRecovery,
     getBreakableBossLimit: () => activeBreakableBossLimit,
+    getActiveBossEnt: () => activeBossState?.entId ?? 0,
     shouldIgnoreEnemies: () => ignoreEnemiesForBoss,
     getRecoveryCount: () => recoveries,
   };

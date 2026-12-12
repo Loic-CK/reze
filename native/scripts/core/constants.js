@@ -11,6 +11,7 @@ export const INTERACTIVE_BUTTON_CLASSNAMES = Object.freeze([
 
 // Entity flags (`edict->v.flags`)
 export const FL_ONGROUND = 1 << 9;
+export const FL_INWATER = 1 << 10;
 export const FL_FROZEN = 1 << 12;
 export const FL_DUCKING = 1 << 14;
 

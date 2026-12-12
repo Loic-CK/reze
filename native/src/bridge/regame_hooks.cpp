@@ -293,7 +293,10 @@ void Hook_PM_Move(IReGameHook_PM_Move* chain, playermove_t* pm, int server) {
                     else if (pm->cmd.sidemove < -20.0f) pm->cmd.buttons |= IN_MOVELEFT;
                     if (!ov.fire && pm->movetype == MOVETYPE_WALK) {
                         const float hVel = std::hypot(pm->velocity[0], pm->velocity[1]);
-                        if (pm->onground != -1 && ov.moveGoal.z > pm->origin[2] + 20.0f &&
+                        if (pm->waterlevel >= 2 && ov.moveGoal.z > pm->origin[2] - 8.0f) {
+                            pm->cmd.upmove = speed;
+                            pm->cmd.buttons |= IN_JUMP;
+                        } else if (pm->onground != -1 && ov.moveGoal.z > pm->origin[2] + 20.0f &&
                             (hVel < 160.0f || (md < 180.0f && ov.moveGoal.z > pm->origin[2] + 40.0f)) &&
                             std::fmod(t, 0.35) < 0.12) {
                             pm->cmd.buttons |= IN_JUMP;
@@ -322,6 +325,11 @@ void Hook_PM_Move(IReGameHook_PM_Move* chain, playermove_t* pm, int server) {
                             ? (std::fmod(t + id * 0.07, 0.24) < 0.12)
                             : (std::fmod(t + id * 0.13, 0.75) < 0.60);
                         if (triggerDown) pm->cmd.buttons |= IN_ATTACK;
+                    }
+                } else if (active && active->m_iId == WEAPON_KNIFE) {
+                    const float dist3 = std::hypot(horiz, dz);
+                    if (dist3 <= 96.0f && std::fmod(t + id * 0.11, 0.50) < 0.35) {
+                        pm->cmd.buttons |= IN_ATTACK;
                     }
                 }
             }
