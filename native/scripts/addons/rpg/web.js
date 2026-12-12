@@ -310,6 +310,26 @@ function cleanupWebSessionsForPlayer(playerId) {
   }
 }
 
+/**
+ * Rotate a live session to a fresh token (guest -> authenticated session
+ * fixation guard): delete the old map entry + old session file, re-key the
+ * session object under the new token, and return the new token. The caller
+ * must write the new session file and hand `newToken` back to the client.
+ */
+function rotateWebSessionToken(sess) {
+  const oldToken = sess.token;
+  const newToken = randomHex(24);
+  webSessions.delete(oldToken);
+  try {
+    reze.server.deleteFile(`${SESSIONS_DIR}/${oldToken}.json`);
+  } catch (_err) {
+    // best-effort cleanup; the stale-file sweep will also remove it
+  }
+  sess.token = newToken;
+  webSessions.set(newToken, sess);
+  return newToken;
+}
+
 export function cleanupRpgWebSessions() {
   for (const [t] of webSessions) {
     reze.server.deleteFile(`${SESSIONS_DIR}/${t}.json`);
@@ -408,6 +428,7 @@ export function pollWebBridge() {
       const action = String(req.action || "");
       const treeKey = String(req.treeKey || "human");
       const nodeId = String(req.nodeId || "");
+      let newToken = "";
       try {
         let res = { ok: false, reason: "unknown_action" };
         switch (action) {
@@ -434,6 +455,8 @@ export function pollWebBridge() {
               // bot / synthetic test slot: register directly on the bound profile
               res = profiles.registerProfileAccount(sess.profileId, req.username, req.password);
             }
+            // Successful registration rotates the session token (fixation guard).
+            if (res && res.ok) newToken = rotateWebSessionToken(sess);
             break;
           }
           case "login": {
@@ -446,11 +469,21 @@ export function pollWebBridge() {
               res = v && v.ok ? { ok: true, reason: "logged in" } : { ok: false, reason: (v && v.reason) || "login_failed" };
               if (v && v.ok && v.profile && v.profile.profileId) sess.profileId = v.profile.profileId;
             }
+            // Successful login rotates the guest token so the pre-auth session
+            // can never be replayed after authentication.
+            if (res && res.ok) newToken = rotateWebSessionToken(sess);
             break;
           }
-          case "refresh":
-            res = { ok: true, reason: "refreshed" };
+          case "refresh": {
+            // Same account-swap guard as allocate/refund/respec.
+            const curProf = profiles.getProfile(sess.playerId);
+            if (!curProf || (sess.profileId && curProf.profileId !== sess.profileId)) {
+              res = { ok: false, reason: "profile_mismatch" };
+            } else {
+              res = { ok: true, reason: "refreshed" };
+            }
             break;
+          }
           default:
             res = { ok: false, reason: "unknown_action" };
             break;
@@ -459,11 +492,13 @@ export function pollWebBridge() {
         sess.expiresAt = nowSec + SESSION_TTL_SEC;
         const snap = buildWebSnapshot(sess.playerId);
         writeSessionFile(sess, snap);
-        reze.server.writeFileAtomic(
-          resPath,
-          JSON.stringify({ ok: Boolean(res && res.ok), reason: (res && res.reason) || "", snapshot: snap }),
-          false
-        );
+        const payload = {
+          ok: Boolean(res && res.ok),
+          reason: (res && res.reason) || "",
+          snapshot: snap,
+        };
+        if (newToken) payload.newToken = newToken;
+        reze.server.writeFileAtomic(resPath, JSON.stringify(payload), false);
       } catch (err) {
         reze.server.error(`[ReZE RPG] web bridge error (${reqId}): ${err}`);
         reze.server.writeFileAtomic(

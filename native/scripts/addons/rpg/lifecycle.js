@@ -5,10 +5,10 @@ import * as reze from "reze";
 import * as core from "../../core/engine.js";
 import * as classes from "../../modules/classes.js";
 import * as profiles from "../../modules/profiles.js";
-import { num, resolveId } from "./config.js";
+import { getRpgConfig, num, resolveId } from "./config.js";
 import {
   applyPlayerRpgStats,
-  combinedBonuses,
+  computeTreeBonuses,
   ensureProfileShape,
   evaluateFeats,
   getAvailableSp,
@@ -69,8 +69,26 @@ export function registerRpgGameplayListeners() {
       evaluateFeats(attackerId);
     });
 
+    // Map changes reset gameTime; stale damage/cooldown timestamps from the
+    // previous map would otherwise block zombie regen & adrenaline surge for
+    // 10+ minutes. Clear them at map boundaries and on disconnect.
+    reze.on("map_start", () => {
+      lastDamageTakenAt.clear();
+      perkCooldowns.clear();
+    });
+
+    reze.on("player_disconnect", (ev) => {
+      const id = ev && ev.playerId;
+      if (id >= 1) {
+        lastDamageTakenAt.delete(id);
+        perkCooldowns.delete(id);
+      }
+    });
+
     core.on("round_start", () => {
       roundInfects.clear();
+      lastDamageTakenAt.clear();
+      perkCooldowns.clear();
       for (const p of reze.players.all()) {
         if (p.connected) applyPlayerRpgStats(p.id);
       }
@@ -181,7 +199,9 @@ export function registerRpgGameplayListeners() {
       if (pid < 1 || !core.isHuman(pid)) return;
       const profile = profiles.getProfile(pid);
       if (!profile) return;
-      const { perks } = combinedBonuses(profile);
+      // adrenaline_surge is a human-tree keystone perk: never bleed zombie-tree
+      // perks (or double-stack both trees) into human gameplay hooks.
+      const { perks } = computeTreeBonuses(profile, "human");
       if (!perks.has("adrenaline_surge")) return;
       const now = reze.server.gameTime;
       let st = perkCooldowns.get(pid);
@@ -197,7 +217,9 @@ export function registerRpgGameplayListeners() {
     core.on("boss_damage_pre", (ev) => {
       const profile = profiles.getProfile(ev.attackerId);
       if (!profile) return;
-      const { stats } = combinedBonuses(profile);
+      // Scope to the attacker's CURRENT team tree so perks cannot be stacked
+      // across both trees.
+      const { stats } = computeTreeBonuses(profile, core.isZombie(ev.attackerId) ? "zombie" : "human");
       const bossDmg = num(stats.boss_dmg, 0);
       if (bossDmg > 0) {
         ev.damage = num(ev.damage, 0) * (1 + bossDmg);
@@ -207,7 +229,7 @@ export function registerRpgGameplayListeners() {
     core.on("armor_drain_pre", (ev) => {
       const profile = profiles.getProfile(ev.attackerId);
       if (!profile) return;
-      const { stats } = combinedBonuses(profile);
+      const { stats } = computeTreeBonuses(profile, core.isZombie(ev.attackerId) ? "zombie" : "human");
       const shred = num(stats.armor_shred, 0);
       if (shred > 0) {
         ev.drain = num(ev.drain, 0) * (1 + shred);
@@ -217,19 +239,36 @@ export function registerRpgGameplayListeners() {
     core.on("materia_cd_calc", (ev) => {
       const profile = profiles.getProfile(ev.playerId);
       if (!profile) return;
-      const red = num(combinedBonuses(profile).stats.materia_cd_red, 0);
+      const { stats } = computeTreeBonuses(profile, core.isZombie(ev.playerId) ? "zombie" : "human");
+      const red = num(stats.materia_cd_red, 0);
       if (red > 0) {
-        ev.effectiveCooldown = Math.max(2, num(ev.baseCooldown, 0) * (1 - Math.min(0.35, red)));
+        const cdCap = num(getRpgConfig().caps.materia_cd_red_max, 0.45);
+        ev.effectiveCooldown = Math.max(2, num(ev.baseCooldown, 0) * (1 - Math.min(cdCap, red)));
       }
     });
 
-    const REWARD_EXCLUDED_REASONS = new Set(["purchase", "admin", "rpg_respec", "selftest"]);
+    const REWARD_EXCLUDED_REASONS = new Set([
+      "purchase",
+      "admin",
+      "rpg_respec",
+      "selftest",
+      "quest",
+      "refund",
+      "api",
+      "happy_hour",
+      "selftest_restore",
+    ]);
     core.on("credits_change_pre", (ev) => {
       if (!ev || !(num(ev.delta, 0) > 0)) return;
       if (REWARD_EXCLUDED_REASONS.has(ev.reason)) return;
       const profile = profiles.getProfile(ev.playerId);
       if (!profile) return;
-      const mult = num(combinedBonuses(profile).stats.ap_mult, 0);
+      // Team-scoped: only the tree matching the player's CURRENT team applies,
+      // so both trees can never stack to 2x the AP cap.
+      const mult = num(
+        computeTreeBonuses(profile, core.isZombie(ev.playerId) ? "zombie" : "human").stats.ap_mult,
+        0
+      );
       if (mult > 0) ev.delta = Math.floor(ev.delta * (1 + mult));
     });
 
@@ -238,7 +277,10 @@ export function registerRpgGameplayListeners() {
       if (REWARD_EXCLUDED_REASONS.has(ev.reason)) return;
       const profile = profiles.getProfile(ev.playerId);
       if (!profile) return;
-      const mult = num(combinedBonuses(profile).stats.xp_mult, 0);
+      const mult = num(
+        computeTreeBonuses(profile, core.isZombie(ev.playerId) ? "zombie" : "human").stats.xp_mult,
+        0
+      );
       if (mult > 0) ev.delta = Math.floor(ev.delta * (1 + mult));
     });
 
@@ -248,14 +290,15 @@ export function registerRpgGameplayListeners() {
       try {
         const now = reze.server.gameTime;
         // Iterate slots directly (no players.alive() array alloc) and bail fast
-        // on non-zombies before touching profiles/combinedBonuses.
+        // on non-zombies before touching profiles/computeTreeBonuses.
         const maxPlayers = Math.min(reze.server.maxPlayers, 32);
         for (let id = 1; id <= maxPlayers; id++) {
           const p = reze.players.byId(id);
           if (!p || !p.connected || !p.alive || !core.isZombie(p.id)) continue;
           const profile = profiles.getProfile(p.id);
           if (!profile) continue;
-          const { stats } = combinedBonuses(profile);
+          // Zombie-only stat: regen_hps never bleeds in from the human tree.
+          const { stats } = computeTreeBonuses(profile, "zombie");
           const regen = num(stats.regen_hps, 0);
           if (regen <= 0) continue;
           if (now - num(lastDamageTakenAt.get(p.id), -1000) < 4.0) continue;
@@ -272,7 +315,9 @@ export function registerRpgGameplayListeners() {
       if (attackerId < 1 || !core.isZombie(attackerId)) return;
       const profile = profiles.getProfile(attackerId);
       if (!profile) return;
-      const { perks } = combinedBonuses(profile);
+      // blood_rush / plague_lord are zombie-tree keystone perks: scope to the
+      // zombie tree so human-tree perks cannot leak across teams.
+      const { perks } = computeTreeBonuses(profile, "zombie");
       if (perks.has("blood_rush")) {
         classes.addModifier(attackerId, classes.Stat.SPEED, "rpg_blood_rush", "ADD", 40, 3.5, 50);
         classes.addModifier(attackerId, classes.Stat.KNOCKBACK_TAKEN, "rpg_blood_rush", "MUL", 0.8, 3.5, 50);

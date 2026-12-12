@@ -121,7 +121,7 @@
       <div class="acct-col">
         <div class="card">
           <h3>Register / Lock Account</h3>
-          <p class="acct-note">Bind this profile to a username + password (ReUnion-compatible). Only a salted hash is stored server-side, but note that the form below POSTs your password to this server's /api/rpg/action endpoint — the password does transit that connection. On a WAN-exposed server, put the FastDL sidecar behind an HTTPS reverse proxy and set rpg.web.base_url in configs/reze/rpg.json to its public HTTPS URL; on LAN the plain HTTP sidecar URL is fine. After login only the session token (in this page's URL) is used.</p>
+          <p class="acct-note">Bind this profile to a username + password (ReUnion-compatible). Only a salted hash is stored server-side, but note that the form below POSTs your password to this server's /api/rpg/action endpoint — the password does transit that connection. On a WAN-exposed server, put the FastDL sidecar behind an HTTPS reverse proxy and set rpg.web.base_url in configs/reze/rpg.json to its public HTTPS URL; plain HTTP is only accepted for loopback players (the machine the game server runs on), so any remote access — including other machines on your LAN — must go through HTTPS. After login only the session token (in this page's URL) is used.</p>
           <form id="form-register" class="acct-form">
             <label for="reg-user">Username</label>
             <input type="text" id="reg-user" autocomplete="username">

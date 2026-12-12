@@ -296,5 +296,8 @@ export function getFeatDefs() {
 
 export function nodeCost(node) {
   if (!node || node.kind === "hub") return 0;
-  return num(node.cost, 1) || 1;
+  // Honor an explicit `cost: 0` (free node); only missing/invalid costs fall
+  // back to the default of 1.
+  if (node.cost === undefined || node.cost === null) return 1;
+  return Math.max(0, num(node.cost, 1));
 }

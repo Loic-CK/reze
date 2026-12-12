@@ -29,6 +29,7 @@ let clockFn = null;
 let unsubs = [];
 let unregExtension = null;
 const sessionQuestStates = new Map();
+let questsConfigCache = null; // normalized config; invalidated only on cfg.onReload
 
 function isPlainObject(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -158,6 +159,10 @@ function normalizeQuestSpec(raw) {
 }
 
 function getQuestsConfig() {
+  // Cached normalized config: `damage_dealt` fires constantly and must never
+  // deep-clone cfg.get() or re-read retention.json from disk. Invalidated on
+  // cfg.onReload (and lazily computed on first read).
+  if (questsConfigCache) return questsConfigCache;
   const raw = readRetentionSection("quests");
   const enabled = raw.enabled !== undefined ? Boolean(raw.enabled) : true;
   const dailyCount = Math.max(0, Math.floor(Number(raw.daily_count ?? 3) || 0));
@@ -169,7 +174,8 @@ function getQuestsConfig() {
   const weeklyPool = Array.isArray(raw.weekly_pool)
     ? raw.weekly_pool.map(normalizeQuestSpec).filter(Boolean)
     : [];
-  return { enabled, dailyCount, weeklyCount, notifyProgress, dailyPool, weeklyPool };
+  questsConfigCache = { enabled, dailyCount, weeklyCount, notifyProgress, dailyPool, weeklyPool };
+  return questsConfigCache;
 }
 
 function selectDeterministicQuests(pool, count, seedKey) {
@@ -502,6 +508,9 @@ export function initQuests() {
     );
 
     unsubs = [
+      cfg.onReload(() => {
+        questsConfigCache = null; // refresh normalized config on the next read
+      }),
       core.on("damage_dealt", (ev) => {
         const attackerId = resolveId(ev?.attackerId, ev?.attacker);
         const victimId = resolveId(ev?.victimId, ev?.victim);
@@ -556,7 +565,34 @@ export function initQuests() {
         }
       }),
       core.on("profile_loaded", (ev) => {
-        if (ev?.playerId) sessionQuestStates.delete(ev.playerId);
+        const playerId = ev?.playerId;
+        if (!playerId) return;
+        // Merge any session-only progress earned before the profile finished
+        // loading into the persisted profile BEFORE dropping the session entry.
+        const sessionState = sessionQuestStates.get(playerId);
+        sessionQuestStates.delete(playerId);
+        if (!sessionState) return;
+        const profile = typeof profiles.getLoadedProfile === "function"
+          ? profiles.getLoadedProfile(playerId)
+          : null;
+        if (!profile) return;
+        let data = profiles.getExtension(profile, QUEST_EXTENSION_NS);
+        if (!isPlainObject(data)) {
+          data = defaultPeriodMap();
+          profiles.setExtension(profile, QUEST_EXTENSION_NS, data);
+          data = profiles.getExtension(profile, QUEST_EXTENSION_NS);
+        }
+        const dateKey = getUtcDateKey();
+        const weekKey = getIsoWeekKey();
+        data.daily = mergePeriodEntries(
+          data.daily,
+          sessionState.dailyKey === dateKey ? sessionState.daily : {}
+        );
+        data.weekly = mergePeriodEntries(
+          data.weekly,
+          sessionState.weeklyKey === weekKey ? sessionState.weekly : {}
+        );
+        if (profile.profileId) profiles.markDirty(profile.profileId);
       }),
       reze.on("player_disconnect", (ev) => {
         if (ev?.playerId) sessionQuestStates.delete(ev.playerId);
@@ -609,5 +645,6 @@ export function cleanupQuests() {
     unregExtension = null;
   }
   sessionQuestStates.clear();
+  questsConfigCache = null;
   initialized = false;
 }

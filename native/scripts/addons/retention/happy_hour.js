@@ -34,7 +34,9 @@ let initialized = false;
 let unsubs = [];
 let unregFlagProvider = null;
 let lastWindowSignature = "";
+let lastAnnouncedActive = false; // was Happy Hour ACTUALLY active at last transition
 let latestState = null;
+let happyHourConfigCache = null; // normalized config; invalidated only on cfg.onReload
 
 function isPlainObject(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -77,6 +79,11 @@ function normalizeWindow(raw, index = 0) {
 }
 
 function getHappyHourConfig() {
+  // Cached normalized config: `tick_1hz`, reward hooks, and the dynamic VIP
+  // provider evaluate this constantly and must never deep-clone cfg.get() or
+  // re-read retention.json from disk. Invalidated on cfg.onReload (and lazily
+  // computed on first read).
+  if (happyHourConfigCache) return happyHourConfigCache;
   const raw = readRetentionSection("happy_hour");
   const enabled = raw.enabled !== undefined ? Boolean(raw.enabled) : true;
   const timezoneOffsetHours = Number.isFinite(Number(raw.timezone_offset_hours))
@@ -86,7 +93,8 @@ function getHappyHourConfig() {
   const windows = Array.isArray(raw.windows)
     ? raw.windows.map(normalizeWindow).filter(Boolean)
     : [];
-  return { enabled, timezoneOffsetHours, announce, windows };
+  happyHourConfigCache = { enabled, timezoneOffsetHours, announce, windows };
+  return happyHourConfigCache;
 }
 
 function windowMatchesTime(win, day, prevDay, hour) {
@@ -217,9 +225,14 @@ function pollHappyHour(nowMs = nowEpochMs()) {
   latestState = next;
 
   if (sig !== lastWindowSignature) {
+    // Track whether Happy Hour was actually ACTIVE before this transition:
+    // toggling `happy_hour.enabled` (or any non-window signature change) while
+    // outside a window must not broadcast a spurious "window has ended".
+    const wasActive = lastAnnouncedActive;
     lastWindowSignature = sig;
+    lastAnnouncedActive = next.active;
     core.emit("happy_hour_changed", cloneHappyHourState(next));
-    if (hhCfg.announce) {
+    if (hhCfg.announce && (next.active || wasActive)) {
       broadcastHappyHourBanner(next);
     }
   }
@@ -282,6 +295,7 @@ export function initHappyHour() {
   try {
     latestState = evaluateHappyHourAt(nowEpochMs());
     lastWindowSignature = windowSignature(latestState);
+    lastAnnouncedActive = latestState.active;
 
     unregFlagProvider = admin.registerDynamicFlagProvider("happy_hour", () => {
       const st = evaluateHappyHourAt(nowEpochMs());
@@ -293,7 +307,10 @@ export function initHappyHour() {
       core.on("credits_change_pre", (ev) => scaleRewardPre(ev, "apMult")),
       core.on("xp_change_pre", (ev) => scaleRewardPre(ev, "xpMult")),
       core.on("tick_1hz", () => pollHappyHour()),
-      cfg.onReload(() => pollHappyHour()),
+      cfg.onReload(() => {
+        happyHourConfigCache = null; // refresh normalized config before polling
+        pollHappyHour();
+      }),
       commands.registerCommand({
         id: "retention.vipstatus",
         chat: ["vipstatus"],
@@ -345,6 +362,8 @@ export function cleanupHappyHour() {
     admin.unregisterDynamicFlagProvider("happy_hour");
   }
   lastWindowSignature = "";
+  lastAnnouncedActive = false;
   latestState = null;
+  happyHourConfigCache = null;
   initialized = false;
 }

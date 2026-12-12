@@ -54,7 +54,7 @@ export function getAvailableSp(profile, treeKey) {
   }
   const level = num(profile.economy.level, 1);
   const bonusSp = key === "zombie" ? num(profile.rpg.bonusZombieSp, 0) : num(profile.rpg.bonusHumanSp, 0);
-  return (level - 1) * getRpgConfig().sp_per_level + bonusSp - spent;
+  return Math.max(0, (level - 1) * getRpgConfig().sp_per_level + bonusSp - spent);
 }
 
 function careerStatValue(profile, stat, feat = null) {
@@ -257,6 +257,12 @@ export function combinedBonuses(profile) {
   for (const src of [h.stats, z.stats]) {
     for (const k of Object.keys(src)) stats[k] = num(stats[k], 0) + src[k];
   }
+  // Defense-in-depth: even when both trees are summed here, AP/XP rewards may
+  // never exceed the configured caps. Gameplay hooks should still scope
+  // bonuses to the player's CURRENT team tree via computeTreeBonuses().
+  const caps = getRpgConfig().caps;
+  if ("ap_mult" in stats) stats.ap_mult = Math.min(stats.ap_mult, num(caps.ap_mult_max, 0.5));
+  if ("xp_mult" in stats) stats.xp_mult = Math.min(stats.xp_mult, num(caps.xp_mult_max, 0.5));
   const perks = new Set([...h.perks, ...z.perks]);
   return { stats, perks };
 }
@@ -314,11 +320,18 @@ export function refundNode(playerId, treeKey, nodeId, profileOverride = null) {
 }
 
 export function respecTree(playerId, treeKey, profileOverride = null) {
+  if (!isRpgEnabled()) return { ok: false, reason: "disabled" };
   const profile = profileOverride || profiles.getProfile(playerId);
   if (!profile) return { ok: false, reason: "no_profile" };
   ensureProfileShape(profile);
   const key = normalizeTreeKey(treeKey);
   const tree = getTree(key);
+  // Validate BEFORE charging AP: a respec with nothing allocated beyond the
+  // hub must never deduct credits (or silently "succeed" for nothing).
+  const allocated = profile.rpg[allocKeyFor(key)];
+  if (!allocated.some((id) => id !== tree.hubId)) {
+    return { ok: false, reason: "nothing_to_respec" };
+  }
   if (!profileOverride) {
     const rs = canRespecNow(playerId);
     if (!rs.ok) return rs;
@@ -567,7 +580,10 @@ export function grantSpawnArmor(playerId) {
   const armorBonus = num(s.armor, 0);
   if (armorBonus <= 0) return;
   const cap = num(getRpgConfig().caps.human_armor_max, 100);
-  const grant = Math.min(100 + armorBonus, 100 + cap);
+  // Grant the tree bonus ON TOP of the player's current armor, clamped by the
+  // configured cap — never a flat 100 + bonus regardless of current armor.
+  const cur = Math.max(0, Number(p.armor) || 0);
+  const grant = Math.min(cur + armorBonus, cur + cap);
   if (grant > 0) p.setArmor(grant, reze.ArmorType.Kevlar);
 }
 

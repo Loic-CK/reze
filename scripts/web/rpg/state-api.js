@@ -100,6 +100,11 @@ function allocObj(n, field) {
       username: creds.username || "",
       password: creds.password || ""
     }, function (st, j) {
+      // Session fixation guard: login/register rotate the token server-side.
+      // Adopt the fresh token so subsequent requests keep working.
+      if (j && typeof j.newToken === "string" && j.newToken !== "") {
+        TOKEN = j.newToken;
+      }
       if (st === 200 && j && j.ok) {
         toast(action + " - OK");
         if (j.snapshot) { STATE = j.snapshot; renderAll(); }

@@ -118,13 +118,22 @@ function openVoteMenu(id) {
       exitOption: true,
     },
     (_i, itemId) => {
+      // Re-verify the voter and recompute the threshold from the CURRENT alive
+      // non-bot humans: the menu may have been open across team changes,
+      // deaths, disconnects, or joins since it was displayed.
+      const voter = reze.players.byId(id);
+      if (!voter || !voter.alive || !core.isHuman(id)) return;
+
       const targetId = Number(itemId);
       const target = reze.players.byId(targetId);
       if (!target || !target.alive || !core.isHuman(targetId)) return;
 
+      const curHumans = reze.players.alive().filter((h) => core.isHuman(h.id) && !h.bot);
+      const needed = votesNeeded(curHumans.length);
+
       votes[id] = targetId;
       const tally = countVotesFor(targetId);
-      reze.hud.chat(0, `^4[ReZE]^1 ^3${p.name}^1 voted for ^4${target.name}^1 as Leader (^3${tally}/${needed}^1).`);
+      reze.hud.chat(0, `^4[ReZE]^1 ^3${voter.name}^1 voted for ^4${target.name}^1 as Leader (^3${tally}/${needed}^1).`);
 
       if (tally >= needed) {
         resetVotes();
@@ -347,9 +356,18 @@ export function initLeader() {
   if (initialized) return;
   initialized = true;
 
+  // Map changes reset gameTime: clear the marker cooldown, stale votes, and any
+  // active marker so markers are never blocked for 10+ minutes after a change.
+  function onMapStart() {
+    precacheAssets();
+    lastMarkerTime = 0;
+    resetVotes();
+    clearActiveMarker();
+  }
+
   precacheAssets();
   loadConfig();
-  reze.on("map_start", precacheAssets);
+  reze.on("map_start", onMapStart);
   cfg.onReload(loadConfig);
 
   core.on("open_leader_menu", (ev) => {
