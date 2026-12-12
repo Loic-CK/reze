@@ -123,10 +123,16 @@ export function createBossRuntimeModule({
       }
     }
 
-    if (!abilities.ABILITY_KEYS.includes(abilityKey)) {
+    // Validate against the live ability registry (built-ins + custom
+    // registered abilities), not the static built-in list.
+    const abilityKeys =
+      typeof abilities.getAbilityKeys === "function"
+        ? abilities.getAbilityKeys()
+        : abilities.ABILITY_KEYS;
+    if (!abilityKeys.includes(abilityKey)) {
       outPrint(
         actorId,
-        `[ReZE Bosses] Unknown ability '${abilityKey || "(none)"}'. Available: ${abilities.ABILITY_KEYS.join(", ")}`
+        `[ReZE Bosses] Unknown ability '${abilityKey || "(none)"}'. Available: ${abilityKeys.join(", ")}`
       );
       return;
     }
@@ -326,6 +332,7 @@ export function createBossRuntimeModule({
       }
     });
     reze.on("entity_breakable_killed", (ev) => {
+      if (!lifecycle.isEnabled()) return;
       if (!ev || !ev.entity) return;
       const act = ev.attacker && ev.attacker.connected ? ev.attacker : null;
       if (act && zoneEditor.isEditing(act.id)) return;
@@ -334,6 +341,7 @@ export function createBossRuntimeModule({
     });
 
     core.on("trigger_activated", (ev) => {
+      if (!lifecycle.isEnabled()) return;
       if (!ev) return;
       if (core.getState() !== core.State.ACTIVE) return;
       const tn = String(ev.targetname || "").toLowerCase();

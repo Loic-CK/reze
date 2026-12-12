@@ -292,19 +292,25 @@ export function createEditorModule(ctx) {
     }
 
     spawnPreviewBeam(fz + 20, common.BEAM_DEFS.LOW.color, 30, 7, false);
+    // Mirror preview timers into state.activeTimers so round/map/reload
+    // cleanup (stopGauntlet) cancels them too.
     const highId = reze.setTimeout(() => {
       timers.delete(highId);
+      state.activeTimers.delete(highId);
       spawnPreviewBeam(fz + 52, common.BEAM_DEFS.HIGH.color, 28, 6, true);
     }, 1100);
     timers.add(highId);
+    state.activeTimers.add(highId);
 
     const doneId = reze.setTimeout(() => {
       timers.delete(doneId);
+      state.activeTimers.delete(doneId);
       for (const tid of timers) reze.clearTimer(tid);
       timers.clear();
       if (typeof onDone === "function") onDone();
     }, 2400);
     timers.add(doneId);
+    state.activeTimers.add(doneId);
   }
 
   function createZoneAdapter() {

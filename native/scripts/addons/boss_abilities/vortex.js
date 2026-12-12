@@ -45,6 +45,7 @@ export function tickVortex(boss, st, cast, now, rt) {
       const dmg = boss.enraged ? 32 : 26;
       for (const p of reze.players.alive()) {
         if (!rt.isEligibleTarget(boss, p)) continue;
+        if (Math.abs(p.origin.z - pos.z) > 160) continue;
         const dx = p.origin.x - pos.x;
         const dy = p.origin.y - pos.y;
         const d2d = Math.hypot(dx, dy);
@@ -84,6 +85,7 @@ export function tickVortex(boss, st, cast, now, rt) {
     const power = boss.enraged ? 280 : 230;
     for (const p of reze.players.alive()) {
       if (!rt.isEligibleTarget(boss, p)) continue;
+      if (Math.abs(p.origin.z - pos.z) > 160) continue;
       const dx = pos.x - p.origin.x;
       const dy = pos.y - p.origin.y;
       const d2d = Math.hypot(dx, dy);
@@ -109,6 +111,7 @@ export function tickVortex(boss, st, cast, now, rt) {
     const power = boss.enraged ? 500 : 420;
     for (const p of reze.players.alive()) {
       if (!rt.isEligibleTarget(boss, p)) continue;
+      if (Math.abs(p.origin.z - pos.z) > 160) continue;
       const dx = p.origin.x - pos.x;
       const dy = p.origin.y - pos.y;
       const d2d = Math.hypot(dx, dy);

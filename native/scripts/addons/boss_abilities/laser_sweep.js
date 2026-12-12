@@ -43,7 +43,7 @@ function spawnBossLaserWave(boss, target, rt) {
     doubleRailOffsetZ: isHigh ? 18 : 0,
     durationSec,
     telegraphSec: 0.50,
-    radius: 20,
+    radius: 6,
     teamMask: Boolean(cfg.get("bosses.hit_zombies", false)) ? 3 : 1,
     hitCooldownSec: 0,
     tag: "boss_laser",

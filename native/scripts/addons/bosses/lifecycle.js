@@ -550,13 +550,18 @@ export function createBossLifecycleModule({
   function tickBoss(boss, now) {
     const ent = reze.entities.byId(boss.entId);
     if (!ent || !ent.valid) {
-      if (reze.worldUi && typeof reze.worldUi.removeBossBar === "function") {
-        reze.worldUi.removeBossBar(boss.entId);
+      // Route through despawnBoss so killTimerId/testTimerId/fxTimerId are
+      // cleared instead of leaking when the entity vanishes underneath us.
+      if (boss.testMode && typeof boss.onDone === "function") {
+        const cb = boss.onDone;
+        boss.onDone = null;
+        try {
+          cb();
+        } catch (err) {
+          reze.server.error(`[ReZE Bosses] boss.onDone error: ${err}`);
+        }
       }
-      abilities.cleanupBossAbilities(boss.entId);
-      objectives.releaseBossObjectives(boss.entId);
-      bossAi.cleanupBossAiState(boss.entId);
-      activeBosses.delete(boss.entId);
+      despawnBoss(boss);
       return;
     }
     bossAi.tickBossAi(boss, now, {

@@ -9,6 +9,7 @@
 import * as reze from "reze";
 import * as core from "../core/engine.js";
 import * as director from "../modules/director.js";
+import * as hud from "../modules/hud.js";
 import { objectiveState } from "./boss_objectives/runtime_state.js";
 import {
   DEFAULT_FLOOR_THICKNESS,
@@ -224,6 +225,11 @@ export function releaseBossObjectives(bossEntId) {
     destroyBossStructures(lock, false);
   }
   objectiveState.activeLocks.delete(bossEntId);
+  // Release any escape trigger held for this boss's zone so the map timer
+  // resumes instead of staying held after the lock is gone.
+  if (lock && lock.boss && lock.boss.zoneId != null) {
+    consumeAndReplayHeldTrigger(lock.boss.zoneId);
+  }
 }
 
 export function releaseAllBossObjectives() {

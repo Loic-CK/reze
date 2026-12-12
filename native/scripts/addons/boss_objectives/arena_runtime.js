@@ -487,8 +487,8 @@ export function tickBossObjectives(now = reze.server.gameTime) {
 
         if (Math.abs(sd) < 28) {
           const cand = {
-            x: p.origin.x + nx * pushSign * (34 - Math.abs(sd)),
-            y: p.origin.y + ny * pushSign * (34 - Math.abs(sd)),
+            x: p.origin.x + nx * (pushSign * 34 - sd),
+            y: p.origin.y + ny * (pushSign * 34 - sd),
             z: p.origin.z,
           };
           if (reze.entities.isHullVacant(cand, false, p.id) === true) {

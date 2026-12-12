@@ -67,10 +67,14 @@ export function createRenderingModule(ctx) {
     }
   }
 
-  function launchBeam(waveIdx, subKind, color, delayOffset) {
-    if (!state.arena || !hasLasersApi(reze)) return;
+  function beamDurationSec() {
     const speed = state.intensity === "cataclysm" ? 410 : 340;
-    const beamDuration = state.arena.sweepDistance / speed + 0.15;
+    return state.arena ? state.arena.sweepDistance / speed + 0.15 : 0;
+  }
+
+  function launchBeam(waveIdx, subKind, color, delayOffset, scheduleCompletion = true) {
+    if (!state.arena || !hasLasersApi(reze)) return;
+    const beamDuration = beamDurationSec();
 
     let startA;
     let startB;
@@ -134,10 +138,12 @@ export function createRenderingModule(ctx) {
       tag: subKind.toLowerCase(),
     });
 
+    // Spawn failed — no beam exists, so do not track it or schedule a
+    // completion for a wave that never fired.
+    if (!(laserId > 0)) return;
+
     if (!state.waveHitBy.has(waveIdx)) state.waveHitBy.set(waveIdx, new Set());
-    if (laserId !== undefined && laserId !== null) {
-      state.laserWave.set(laserId, waveIdx);
-    }
+    state.laserWave.set(laserId, waveIdx);
     state.lastWaveIdx = waveIdx;
 
     const snapId = reze.setTimeout(() => {
@@ -148,13 +154,15 @@ export function createRenderingModule(ctx) {
     }, state.telegraphSec * 1000);
     state.activeTimers.add(snapId);
 
-    const id = reze.setTimeout(() => {
-      state.activeTimers.delete(id);
-      if (!state.gauntletActive) return;
-      state.wavesCompleted++;
-      completeWave(waveIdx);
-    }, (state.telegraphSec + beamDuration) * 1000);
-    state.activeTimers.add(id);
+    if (scheduleCompletion) {
+      const id = reze.setTimeout(() => {
+        state.activeTimers.delete(id);
+        if (!state.gauntletActive) return;
+        state.wavesCompleted++;
+        completeWave(waveIdx);
+      }, (state.telegraphSec + beamDuration) * 1000);
+      state.activeTimers.add(id);
+    }
   }
 
   function completeWave(waveIdx) {
@@ -182,14 +190,24 @@ export function createRenderingModule(ctx) {
     announcePrompt(def.prompt, def.color);
 
     if (kind === "DOUBLE_STAGGER") {
-      launchBeam(w, "LOW", def.color, 0);
+      launchBeam(w, "LOW", def.color, 0, false);
       const gap = state.intensity === "cataclysm" ? 0.9 : 1.05;
       const highColor = { r: 255, g: 30, b: 140 };
       const id = reze.setTimeout(() => {
         state.activeTimers.delete(id);
-        if (state.gauntletActive) launchBeam(w, "HIGH", highColor, gap);
+        if (state.gauntletActive) launchBeam(w, "HIGH", highColor, gap, false);
       }, gap * 1000);
       state.activeTimers.add(id);
+      // ONE completion timer for the whole stagger pair (after the delayed
+      // HIGH beam finishes). Scheduling completion inside both launchBeam
+      // calls would double-increment wavesCompleted and double-credit dodges.
+      const doneId = reze.setTimeout(() => {
+        state.activeTimers.delete(doneId);
+        if (!state.gauntletActive) return;
+        state.wavesCompleted++;
+        completeWave(w);
+      }, (gap + state.telegraphSec + beamDurationSec()) * 1000);
+      state.activeTimers.add(doneId);
     } else {
       launchBeam(w, kind, def.color, 0);
     }

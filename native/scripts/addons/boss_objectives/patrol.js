@@ -98,12 +98,16 @@ export function computePatrolSteering(boss, entOrigin, target, now) {
     }
   }
   boss.wpIndex = clamp(Math.trunc(Number(boss.wpIndex) || 0), 0, wps.length - 1);
-  if (dist2d(entOrigin, wps[boss.wpIndex]) <= 56) {
-    if (boss.wpIndex < tIdx) boss.wpIndex += 1;
-    else if (boss.wpIndex > tIdx) boss.wpIndex -= 1;
+  const bIdx0 = boss.wpIndex;
+  const nextIdx = tIdx === bIdx0 ? bIdx0 : clamp(bIdx0 + (tIdx > bIdx0 ? 1 : -1), 0, wps.length - 1);
+  // Arrival is tested against the waypoint we actually steer toward
+  // (wps[nextIdx]) and advances the index on arrival; testing against
+  // wps[boss.wpIndex] instead deadlocks push_corridor with the boss parked
+  // at wps[nextIdx] while the index never advances.
+  if (nextIdx !== bIdx0 && dist2d(entOrigin, wps[nextIdx]) <= 56) {
+    boss.wpIndex = nextIdx;
   }
   const bIdx = boss.wpIndex;
-  const nextIdx = tIdx === bIdx ? bIdx : clamp(bIdx + (tIdx > bIdx ? 1 : -1), 0, wps.length - 1);
   const leash = closestPointOnPolyline(wps, entOrigin || origin);
 
   if (tgt && dist2d(entOrigin, tgt) <= arenaRadius && Math.abs(tIdx - bIdx) <= 1) {

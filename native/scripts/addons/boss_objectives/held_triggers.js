@@ -1,8 +1,17 @@
 import * as reze from "reze";
+import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
 import * as zoneEditor from "../../modules/zone_editor.js";
 import { objectiveState } from "./runtime_state.js";
 import { broadcastDhud } from "./support.js";
+
+// True while replayHeldTrigger runs: replay re-enters handleMapTriggerPre
+// synchronously, and interception must stay off for the replayed triggers.
+let replaySuppressing = false;
+
+function isBossesEnabled() {
+  return Boolean(cfg.get("bosses.enabled", true));
+}
 
 export function syncHoldZones(zones) {
   objectiveState.holdZonesRegistry = [...(zones || [])].filter(
@@ -87,8 +96,17 @@ export function releaseAndReplayHeldTriggers(shouldReplay) {
   objectiveState.heldTriggers.clear();
   objectiveState.heldEntityIds.clear();
   objectiveState.completedHoldZones.clear();
-  for (const held of toReplay) {
-    replayHeldTrigger(held);
+  if (toReplay.length === 0) return;
+  // Suppress interception during replay: replayHeldTrigger re-enters
+  // handleMapTriggerPre synchronously, and with completedHoldZones just
+  // cleared it would cancel the replayed triggers and soft-lock the map.
+  replaySuppressing = true;
+  try {
+    for (const held of toReplay) {
+      replayHeldTrigger(held);
+    }
+  } finally {
+    replaySuppressing = false;
   }
 }
 
@@ -99,6 +117,10 @@ export function resetHeldTriggers() {
 }
 
 export function handleMapTriggerPre(ev) {
+  if (replaySuppressing) return;
+  // With bosses disabled no boss can ever release the hold, so cancelling
+  // triggers here would soft-lock the map forever.
+  if (!isBossesEnabled()) return;
   if (!ev || ev.cancelled || !ev.entity) return;
   if (objectiveState.heldEntityIds.has(ev.entity.id)) {
     ev.cancel();

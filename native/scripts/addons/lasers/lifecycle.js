@@ -75,6 +75,7 @@ export function createLifecycleModule(ctx) {
       }
     });
     reze.on("entity_use", (ev) => {
+      if (!ctx.modules.control.isEnabled()) return;
       if (!ev || !ev.entity) return;
       const act =
         ev.activator >= 1 && ev.activator <= reze.server.maxPlayers
@@ -87,6 +88,7 @@ export function createLifecycleModule(ctx) {
       }
     });
     reze.on("entity_breakable_killed", (ev) => {
+      if (!ctx.modules.control.isEnabled()) return;
       if (!ev || !ev.entity) return;
       const act = ev.attacker && ev.attacker.connected ? ev.attacker : null;
       if (act && zoneEditor.isEditing(act.id)) return;

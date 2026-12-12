@@ -487,22 +487,29 @@ export function tickBossAi(boss, now, ctx) {
         cmd.facePos = target.origin;
       }
     } else if (arch.role === "stalker") {
-      if (now >= ai.nextFlankFlipAt || (motorState && motorState.wallBlocked)) {
+      // Debounce wall-blocked flank flips (~0.8 s cooldown) so the sign
+      // cannot jitter every tick while the boss is pressed against geometry.
+      const wallBlocked = Boolean(motorState && motorState.wallBlocked);
+      if (now >= ai.nextFlankFlipAt || (wallBlocked && now >= numOr(ai.nextWallFlipAt, 0))) {
         ai.flankSign = ai.flankSign >= 0 ? -1 : 1;
         ai.nextFlankFlipAt = now + 4.0;
+        ai.nextWallFlipAt = now + 0.8;
       }
       const pred = predictInterceptPos(ent.origin, target, pursuitSpeed, boss);
       let goalX = pred.x;
       let goalY = pred.y;
       if (dist2dTarget > 150) {
-        // Aim at an offset point rotated by flankSign * flankAngleDeg around the predicted intercept
-        const relX = ent.origin.x - pred.x;
-        const relY = ent.origin.y - pred.y;
+        // Rotate the approach vector (pred - ent) by flankSign *
+        // flankAngleDeg around the boss so the goal stays ahead on the path
+        // to the intercept. Rotating (ent - pred) around pred instead keeps
+        // the goal at full intercept distance off-axis and stalls the chase.
+        const appX = pred.x - ent.origin.x;
+        const appY = pred.y - ent.origin.y;
         const rot = ai.flankSign * ((arch.flankAngleDeg || 24) * Math.PI) / 180;
         const cosR = Math.cos(rot);
         const sinR = Math.sin(rot);
-        goalX = pred.x + relX * cosR - relY * sinR;
-        goalY = pred.y + relX * sinR + relY * cosR;
+        goalX = ent.origin.x + appX * cosR - appY * sinR;
+        goalY = ent.origin.y + appX * sinR + appY * cosR;
       }
       cmd.mode = "move";
       cmd.goal = { x: goalX, y: goalY, z: ent.origin.z };

@@ -160,8 +160,13 @@ export function createControlModule(ctx) {
     }
     state.activeTimers.clear();
 
-    if (reze.lasers && typeof reze.lasers.clear === "function") {
-      reze.lasers.clear();
+    // Remove only the gauntlet-owned beams tracked in laserWave; a global
+    // reze.lasers.clear() would destroy unrelated lasers (e.g. active boss
+    // sweeps tagged boss_laser).
+    if (reze.lasers && typeof reze.lasers.remove === "function") {
+      for (const lid of state.laserWave.keys()) {
+        reze.lasers.remove(lid);
+      }
     }
 
     const wasActive = state.gauntletActive;
