@@ -36,9 +36,57 @@ std::unordered_map<int, Boss> g_bosses;
 double g_lastTickTime = 0.0;
 
 float WrapDeg(float deg) {
-    while (deg > 180.0f) deg -= 360.0f;
-    while (deg < -180.0f) deg += 360.0f;
-    return deg;
+    // O(1) wrap into [-180, 180]: the previous while-loops could spin forever
+    // on +/-Inf or huge floats and hang HLDS.
+    if (!std::isfinite(deg)) return 0.0f;
+    return std::remainderf(deg, 360.0f);
+}
+
+// --- Untrusted-input sanitization (JS-supplied configs/commands) ---
+
+bool FiniteVec(const Vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+// Reject non-finite floats outright: NaN/Inf would poison every downstream
+// comparison, trace, and clamp. Negative rates/radii would make std::clamp
+// receive lo > hi (UB) or drive runaway negative acceleration, so clamp them.
+bool SanitizeConfig(BossMotorConfig& cfg) {
+    const float scalars[] = {cfg.bodyRadius, cfg.minsZ, cfg.maxsZ, cfg.hoverZ, cfg.hoverBobAmp,
+                             cfg.hoverBobFreq, cfg.initialFloorZ, cfg.stepHeight, cfg.maxSafeDrop,
+                             cfg.accel, cfg.decel, cfg.turnRateDeg, cfg.nominalWalkSpeed,
+                             cfg.nominalRunSpeed};
+    for (const float f : scalars) {
+        if (!std::isfinite(f)) return false;
+    }
+    cfg.bodyRadius = std::max(0.0f, cfg.bodyRadius);
+    cfg.accel = std::max(0.0f, cfg.accel);
+    cfg.decel = std::max(0.0f, cfg.decel);
+    cfg.turnRateDeg = std::max(0.0f, cfg.turnRateDeg);
+    for (BossArenaWall& w : cfg.walls) {
+        if (!std::isfinite(w.ax) || !std::isfinite(w.ay) || !std::isfinite(w.bx) ||
+            !std::isfinite(w.by) || !std::isfinite(w.minZ) || !std::isfinite(w.maxZ) ||
+            !std::isfinite(w.halfThickness)) {
+            return false;
+        }
+        w.halfThickness = std::max(0.0f, w.halfThickness);
+    }
+    return true;
+}
+
+bool SanitizeCommand(BossMotorCommand& cmd) {
+    if (!FiniteVec(cmd.goal) || !FiniteVec(cmd.dashDir) || !FiniteVec(cmd.leashCenter) ||
+        (cmd.hasFacePos && !FiniteVec(cmd.facePos))) {
+        return false;
+    }
+    if (!std::isfinite(cmd.desiredSpeed) || !std::isfinite(cmd.maxTurnRateDeg) ||
+        !std::isfinite(cmd.leashRadius)) {
+        return false;
+    }
+    cmd.desiredSpeed = std::max(0.0f, cmd.desiredSpeed);
+    cmd.maxTurnRateDeg = std::max(0.0f, cmd.maxTurnRateDeg);
+    cmd.leashRadius = std::max(0.0f, cmd.leashRadius);
+    return true;
 }
 
 // Shortest-path angular approach: move `from` toward `to` by at most maxDelta.
@@ -49,6 +97,11 @@ float ApproachAngleDeg(float from, float to, float maxDelta) {
 
 // Move a 2D vector toward `target` by at most rate*dt (per-axis approach).
 void ApproachVec2(Vec3& v, const Vec3& target, float rate, float dt) {
+    if (!std::isfinite(rate) || rate < 0.0f) rate = 0.0f;
+    if (!std::isfinite(dt) || dt < 0.0f) dt = 0.0f;
+    if (!std::isfinite(v.x)) v.x = 0.0f;
+    if (!std::isfinite(v.y)) v.y = 0.0f;
+    if (!std::isfinite(target.x) || !std::isfinite(target.y)) return;
     const Vec3 diff = target - v;
     const float len = std::sqrt(diff.x * diff.x + diff.y * diff.y);
     if (len <= 1e-6f) return;
@@ -67,6 +120,17 @@ void ProcessBoss(Boss& b, double gameTime, float dt) {
     const BossMotorConfig& cfg = b.cfg;
     BossMotorCommand& cmd = b.cmd;
     BossMotorState& st = b.state;
+
+    // Defense in depth: Register/SetCommand reject non-finite fields, but a
+    // poisoned command must never reach the integrator — NaN would propagate
+    // into origins, velocities, and engine traces.
+    if (!std::isfinite(cmd.desiredSpeed) || !std::isfinite(cmd.maxTurnRateDeg) ||
+        !std::isfinite(cmd.leashRadius) || !FiniteVec(cmd.goal) || !FiniteVec(cmd.dashDir) ||
+        !FiniteVec(cmd.leashCenter) || (cmd.hasFacePos && !FiniteVec(cmd.facePos)) ||
+        !std::isfinite(cfg.bodyRadius) || !std::isfinite(cfg.accel) || !std::isfinite(cfg.decel) ||
+        !std::isfinite(cfg.turnRateDeg)) {
+        return;
+    }
 
     // Read the live entity state; keep the internal yaw synced (snap on large
     // external rotations, e.g. spawn or JS-driven SetEntityAngles).
@@ -400,9 +464,11 @@ void ProcessBoss(Boss& b, double gameTime, float dt) {
 
 bool Register(int entId, const BossMotorConfig& config) {
     if (entId <= 0) return false;
+    BossMotorConfig cfg = config;
+    if (!SanitizeConfig(cfg)) return false;
     Boss b{};
     b.entId = entId;
-    b.cfg = config;
+    b.cfg = std::move(cfg);
     b.state.active = true;
     b.state.origin = engine::GetEntityOrigin(entId);
     // Leash disabled by default: center on the spawn origin, radius 0, so a
@@ -413,7 +479,7 @@ bool Register(int entId, const BossMotorConfig& config) {
     b.state.yaw = yaw;
     const float r = yaw * kDeg2Rad;
     b.steerDir = {std::cos(r), std::sin(r), 0.0f};
-    b.state.floorZ = config.initialFloorZ; // 0.0f is a valid floor Z — take it literally
+    b.state.floorZ = b.cfg.initialFloorZ; // 0.0f is a valid floor Z — take it literally
     b.state.onGround = true;
     // Arena inward orientation per placed wall: sign of the spawn origin's
     // offset along the wall normal, recorded only when the spawn point is
@@ -449,12 +515,14 @@ void ClearAll() {
 bool SetCommand(int entId, const BossMotorCommand& cmd) {
     const auto it = g_bosses.find(entId);
     if (it == g_bosses.end()) return false;
+    BossMotorCommand safe = cmd;
+    if (!SanitizeCommand(safe)) return false;
     Boss& b = it->second;
     // Force an immediate steering re-evaluation on mode or goal change.
-    if (cmd.mode != b.cmd.mode || cmd.goal.distTo(b.cmd.goal) > 1e-3f) {
+    if (safe.mode != b.cmd.mode || safe.goal.distTo(b.cmd.goal) > 1e-3f) {
         b.steerDue = true;
     }
-    b.cmd = cmd;
+    b.cmd = std::move(safe);
     return true;
 }
 
@@ -467,6 +535,11 @@ bool GetState(int entId, BossMotorState& outState) {
 
 void ApplySpawnSeparation(int entId, float radius, float pushSpeed) {
     if (!engine::IsValidEntity(entId)) return;
+    // Untrusted JS floats: reject NaN/Inf and clamp negative rates/radii so a
+    // bad call can never pull players toward the boss or corrupt velocities.
+    if (!std::isfinite(radius) || !std::isfinite(pushSpeed)) return;
+    radius = std::max(0.0f, radius);
+    pushSpeed = std::max(0.0f, pushSpeed);
     const Vec3 origin = engine::GetEntityOrigin(entId);
     const int maxPlayers = std::min(engine::GetMaxPlayers(), kMaxPlayers);
     for (int id = 1; id <= maxPlayers; ++id) {

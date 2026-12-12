@@ -324,7 +324,9 @@ JSValue WorldUi_isPlayerEnabled(JSContext* ctx, JSValueConst /*tv*/, int argc, J
 }
 
 JSValue WorldUi_clear(JSContext* /*ctx*/, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
-    world_ui::ClearAll();
+    // ClearActive keeps the sprite-ready flags: reze.worldUi.clear() resets
+    // live UI state without forcing a re-precache on the next damage event.
+    world_ui::ClearActive();
     return JS_UNDEFINED;
 }
 

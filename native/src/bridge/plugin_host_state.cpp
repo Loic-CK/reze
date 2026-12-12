@@ -102,8 +102,13 @@ bool ShouldSemiclipPlayers(const edict_t* ent, const edict_t* viewer) {
 
 // ReHLDS SV_AllowPhysent O(1) Semiclip hook
 bool Hook_SV_AllowPhysent(IRehldsHook_SV_AllowPhysent* chain, edict_t* check, edict_t* sv_player) {
-    // Native boss entities are solid to players: never let the engine skip
-    // player<->boss collision (ReHLDS anti-stuck for bosses).
+    // Native boss entities are PASS-THROUGH (anti-stuck) to players: keeping
+    // them out of the player physent list stops players from getting stuck
+    // inside the motor-driven boss hull (MOVETYPE_NONE + SetEntityOrigin never
+    // pushes overlapping entities out of a solid). boss_motor's
+    // ApplySpawnSeparation / 60 Hz separation supplies the pushback instead,
+    // and MM_AddToFullPack_Post mirrors SOLID_NOT in the PDU so client
+    // prediction matches the server.
     if (check && sv_player && check != sv_player) {
         const int checkIdx = GetEdictIndexSafe(check);
         if (checkIdx > 0 && reze::engine::IsBossEntity(checkIdx)) {

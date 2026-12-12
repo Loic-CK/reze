@@ -50,6 +50,7 @@ void MM_ServerDeactivate() {
     reze::internal::OnBridgeMapEnd();
     reze::lasers::ClearAll();
     reze::world_ui::ClearAll();
+    reze::boss_motor::ClearAll();
     reze::bsp::Clear();
     reze::unprecacher::ResetMapTracking();
     reze::stripper::ResetMapState();
@@ -271,6 +272,13 @@ int MM_AddToFullPack_Post(struct entity_state_s* state, int e, edict_t* ent, edi
                 }
             } else {
                 const int entIdx = GetEdictIndexSafe(ent);
+                // Bosses are pass-through on the server (Hook_SV_AllowPhysent
+                // keeps them out of player physents; the boss motor pushes
+                // players away instead). Mirror SOLID_NOT in the PDU so client
+                // prediction does not collide with the boss and rubber-band.
+                if (entIdx > 0 && reze::engine::IsBossEntity(entIdx)) {
+                    state->solid = SOLID_NOT;
+                }
                 float rightOffset = 0.0f;
                 if (entIdx > 0 && reze::world_ui::GetDigitBillboardOffset(entIdx, rightOffset) && rightOffset != 0.0f) {
                     const float dx = state->origin[0] - host->v.origin.x;

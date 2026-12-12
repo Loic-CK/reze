@@ -79,10 +79,25 @@ void DestroyLaserVisuals(ActiveLaser& l) {
     l.useAnchoredBeams = false;
 }
 
+bool FiniteVec(const Vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+// Untrusted JS specs must never carry NaN/Inf into the collision hot path: a
+// NaN segment makes SegmentIntersectsAabb return true for EVERY AABB, and a
+// NaN duration keeps a laser alive forever.
+bool SpecFieldsSane(const LaserBeamSpec& spec) {
+    return FiniteVec(spec.startA) && FiniteVec(spec.startB) && FiniteVec(spec.velocity) &&
+           std::isfinite(spec.durationSec) && std::isfinite(spec.telegraphSec) &&
+           std::isfinite(spec.radius) && std::isfinite(spec.hitCooldownSec) &&
+           std::isfinite(spec.doubleRailOffsetZ) && std::isfinite(spec.endcapScale);
+}
+
 } // namespace
 
 int Spawn(const LaserBeamSpec& spec) {
     if (static_cast<int>(g_lasers.size()) >= kMaxActiveLasers) return 0;
+    if (!SpecFieldsSane(spec)) return 0; // reject NaN/Inf specs outright
 
     ActiveLaser laser{};
     laser.spec = spec;
@@ -362,10 +377,18 @@ void Tick(double gameTime) {
 
             // Swept segment-vs-AABB collision (zero tunneling): sample the beam
             // cross-section along the swept path at <= 8 unit intervals.
-            const float moveDist = (laser.curA - laser.prevA).length();
+            // NaN/Inf segments must never reach the ceil/int casts or the AABB
+            // sampler (a NaN segment intersects every AABB), so gate the whole
+            // sweep on segSane.
+            const bool segSane = FiniteVec(laser.prevA) && FiniteVec(laser.curA) &&
+                                 FiniteVec(laser.prevB) && FiniteVec(laser.curB);
+            float moveDist = segSane ? (laser.curA - laser.prevA).length() : 0.0f;
+            if (!std::isfinite(moveDist)) moveDist = 0.0f;
             const int steps = std::clamp(static_cast<int>(std::ceil(moveDist / 8.0f)), 1, 16);
+            const bool dualRail = std::fabs(spec.doubleRailOffsetZ) >= 1.0f;
+            const Vec3 railDz{0.0f, 0.0f, spec.doubleRailOffsetZ};
 
-            for (int id = 1; id <= maxPlayers; ++id) {
+            for (int id = 1; segSane && id <= maxPlayers; ++id) {
                 if (!engine::IsPlayerConnected(id) || !engine::IsPlayerAlive(id)) continue;
 
                 const CsTeam team = engine::GetPlayerTeam(id);
@@ -393,8 +416,18 @@ void Tick(double gameTime) {
                     const Vec3 segA = laser.prevA + (laser.curA - laser.prevA) * alpha;
                     const Vec3 segB = laser.prevB + (laser.curB - laser.prevB) * alpha;
                     float hitT = 0.0f;
-                    if (SegmentIntersectsAABB(segA, segB, mins, maxs, hitT)) {
-                        const Vec3 hitPos = segA + (segB - segA) * hitT;
+                    Vec3 hitSegA = segA;
+                    Vec3 hitSegB = segB;
+                    bool hit = SegmentIntersectsAABB(segA, segB, mins, maxs, hitT);
+                    if (!hit && dualRail) {
+                        // Double-rail lasers collide on BOTH rails: also test
+                        // the upper offset segment against the player AABB.
+                        hitSegA = segA + railDz;
+                        hitSegB = segB + railDz;
+                        hit = SegmentIntersectsAABB(hitSegA, hitSegB, mins, maxs, hitT);
+                    }
+                    if (hit) {
+                        const Vec3 hitPos = hitSegA + (hitSegB - hitSegA) * hitT;
                         laser.hitMask |= bit;
                         laser.nextHitTime[id] = gameTime + spec.hitCooldownSec;
                         HitEvent ev{};
@@ -413,9 +446,10 @@ void Tick(double gameTime) {
     }
 
     // Remove expired lasers (telegraph + sweep fully elapsed), tearing down
-    // their anchored beam visuals first.
+    // their anchored beam visuals first. Insane specs are rejected here too
+    // (defense in depth: Spawn already refuses them).
     std::erase_if(g_lasers, [](ActiveLaser& l) {
-        if (l.elapsedSec >= l.spec.telegraphSec + l.spec.durationSec) {
+        if (!SpecFieldsSane(l.spec) || l.elapsedSec >= l.spec.telegraphSec + l.spec.durationSec) {
             DestroyLaserVisuals(l);
             return true;
         }

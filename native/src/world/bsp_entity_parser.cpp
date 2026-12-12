@@ -248,7 +248,11 @@ void ParseEntityLump(const std::string& lumpText,
             } else if (lowerKey == "model") {
                 ent.model = val;
             } else if (lowerKey == "spawnflags") {
-                ent.spawnflags = std::atoi(val.c_str());
+                // Parse as 64-bit then fold through uint32_t: flags such as
+                // SF_DOOR_ACTUALLY_WATER (1u << 31) overflow int/LONG_MAX via
+                // std::atoi on 32-bit builds (UB / silent LONG_MAX clamp).
+                const long long parsed = std::strtoll(val.c_str(), nullptr, 10);
+                ent.spawnflags = static_cast<int>(static_cast<uint32_t>(static_cast<uint64_t>(parsed)));
             } else if (lowerKey == "wait") {
                 ent.wait = std::strtof(val.c_str(), nullptr);
             } else if (lowerKey == "delay") {
@@ -262,9 +266,16 @@ void ParseEntityLump(const std::string& lumpText,
 
         // Resolve brush model bounds & world-space centroid from LUMP_MODELS
         if (ent.model.size() >= 2 && ent.model[0] == '*') {
-            const int modelIdx = std::atoi(ent.model.c_str() + 1);
-            if (modelIdx >= 0 && static_cast<size_t>(modelIdx) < models.size()) {
-                const BspModelBounds& m = models[static_cast<size_t>(modelIdx)];
+            // Strict parse: require a fully consumed, non-negative index so
+            // "*foo" does not silently resolve to models[0] the way atoi would.
+            const char* modelStart = ent.model.c_str() + 1;
+            char* end = nullptr;
+            const long parsed = std::strtol(modelStart, &end, 10);
+            const bool validIndex = (end != modelStart) && (end != nullptr) && (*end == '\0') &&
+                                    (parsed >= 0) &&
+                                    (static_cast<size_t>(parsed) < models.size());
+            if (validIndex) {
+                const BspModelBounds& m = models[static_cast<size_t>(parsed)];
                 ent.mins = m.mins;
                 ent.maxs = m.maxs;
                 ent.hasBrushBounds = true;

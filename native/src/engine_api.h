@@ -1033,6 +1033,7 @@ void SetPlayerEnabled(int playerId, bool enabled);
 bool IsPlayerEnabled(int playerId);
 void OnPlayerDisconnect(int playerId);
 void Tick(double gameTime);
+void ClearActive();
 void ClearAll();
 bool ShouldHideForHost(int entIdx, int hostId);
 bool GetDigitBillboardOffset(int entIdx, float& outRightOffset);

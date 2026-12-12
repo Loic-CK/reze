@@ -243,15 +243,16 @@ void Hook_HandleNetCommand(IRehldsHook_HandleNetCommand* chain, IGameClient* cli
         if (*pBadRead != 0) return;
 
         int payloadSize = (msgSize > 5) ? (msgSize - 5) : 0;
-        int fullEnd = *pReadCount + payloadSize;
+        // Clamp to the bytes actually buffered BEFORE any arithmetic: msgSize
+        // is untrusted remote data, and *pReadCount + payloadSize would
+        // overflow signed 32-bit ints for large msgSize values.
         if (g_Funcs->GetNetMessage) {
             if (sizebuf_t* netMsg = g_Funcs->GetNetMessage()) {
-                if (fullEnd > netMsg->cursize) {
-                    fullEnd = netMsg->cursize;
-                    payloadSize = std::max(0, fullEnd - *pReadCount);
-                }
+                const int avail = std::max(0, netMsg->cursize - *pReadCount);
+                payloadSize = std::min(payloadSize, avail);
             }
         }
+        const int fullEnd = *pReadCount + payloadSize;
 
         HandleNclmOpcode(targetId, nclmOp, pBadRead, payloadSize);
 
@@ -508,16 +509,48 @@ bool SendSandboxCvars(int playerId, const std::vector<std::pair<std::string, std
     edict_t* e = reze::nextclient::ResolveHumanEdictForMsg(playerId);
     if (!e) return false;
 
-    g_engfuncs.pfnMessageBegin(MSG_ONE, reze::nextclient::g_SandboxCvarMsgId, nullptr, e);
-    g_engfuncs.pfnWriteByte(255);
+    // Chunk the (cvarId, value) list into self-contained UserMsg packets of at
+    // most kMaxPacketBytes: an oversized message can make PF_MessageEnd_I
+    // Sys_Error. Each packet repeats the leading 255 sentinel so every chunk
+    // parses exactly like the legacy single packet. An entry whose id byte +
+    // string + NUL would exceed kMaxEntryBytes is skipped rather than split.
+    constexpr int kMaxPacketBytes = 192;
+    constexpr int kMaxEntryBytes = 189;
+
+    bool sentAny = false;
+    bool packetOpen = false;
+    int packetBytes = 0;
+
+    auto beginPacket = [&]() {
+        g_engfuncs.pfnMessageBegin(MSG_ONE, reze::nextclient::g_SandboxCvarMsgId, nullptr, e);
+        g_engfuncs.pfnWriteByte(255);
+        packetBytes = 1;
+        packetOpen = true;
+    };
+    auto endPacket = [&]() {
+        if (packetOpen) {
+            g_engfuncs.pfnMessageEnd();
+            packetOpen = false;
+        }
+    };
+
     for (const auto& [name, value] : cvars) {
         const int cvarId = reze::nextclient::LookupSandboxCvarId(name);
         if (cvarId < 0) continue;
-        g_engfuncs.pfnWriteByte(cvarId);
+        // Wire cost: 1 id byte + string bytes + NUL terminator.
+        const int entryBytes = 2 + static_cast<int>(value.size());
+        if (entryBytes > kMaxEntryBytes) continue;
+        if (!packetOpen || packetBytes + entryBytes > kMaxPacketBytes) {
+            endPacket();
+            beginPacket();
+        }
+        g_engfuncs.pfnWriteByte(static_cast<uint8_t>(cvarId));
         g_engfuncs.pfnWriteString(value.c_str());
+        packetBytes += entryBytes;
+        sentAny = true;
     }
-    g_engfuncs.pfnMessageEnd();
-    return true;
+    endPacket();
+    return sentAny;
 }
 
 bool SendHudSprite(int playerId, const NextClientHudSprite& spec) {
@@ -538,9 +571,14 @@ bool SendHudSprite(int playerId, const NextClientHudSprite& spec) {
         return out;
     };
 
+    // Cap the sprite path so the fixed-field payload plus string stays inside
+    // the GoldSrc UserMsg budget and PF_MessageEnd_I cannot Sys_Error.
+    std::string sprite = spec.sprite;
+    if (sprite.size() > 140) sprite.resize(140);
+
     g_engfuncs.pfnMessageBegin(MSG_ONE, reze::nextclient::g_HudSpriteMsgId, nullptr, e);
     g_engfuncs.pfnWriteByte(spec.channel);
-    g_engfuncs.pfnWriteString(spec.sprite.c_str());
+    g_engfuncs.pfnWriteString(sprite.c_str());
     g_engfuncs.pfnWriteByte(0);
     g_engfuncs.pfnWriteByte(spec.r);
     g_engfuncs.pfnWriteByte(spec.g);

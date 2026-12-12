@@ -128,7 +128,11 @@ int CharToDigitFrame(char ch) {
 }
 
 int FormatDamageFrames(double rawDamage, bool critical, std::array<int, kMaxDigitsPerPopup>& outFrames) {
-    const int val = std::max(1, static_cast<int>(std::llround(rawDamage)));
+    // Guard NaN/Inf and clamp BEFORE llround: an unclamped value could overflow
+    // the 32-bit int cast (UB) or produce an absurd digit string.
+    if (!std::isfinite(rawDamage)) return 0;
+    const double clamped = std::clamp(rawDamage, 1.0, 999999.0);
+    const int val = std::max(1, static_cast<int>(std::llround(clamped)));
     std::string text;
     if (val >= 10000) {
         const int kVal = std::clamp(val / 1000, 10, 99);
@@ -195,7 +199,14 @@ void SpawnPopupFromBucket(const DamageBucket& bucket, double now) {
     for (int i = 0; i < kMaxDigitsPerPopup; ++i) {
         if (i < slot.digitCount) {
             slot.offsets[i] = (static_cast<float>(i) - halfSpan) * spacing;
-            if (slot.ents[i] <= 0 || !engine::IsValidEntity(slot.ents[i])) {
+            // A stale handle (> 0 but no longer a valid entity) would leave a
+            // kind mask on a reused edict slot: clear it and drop the handle
+            // so the slot is never hidden or displaced by stale bookkeeping.
+            if (slot.ents[i] > 0 && !engine::IsValidEntity(slot.ents[i])) {
+                SetEntKind(slot.ents[i], kKindNone, 0.0f);
+                slot.ents[i] = kInvalidEntity;
+            }
+            if (slot.ents[i] <= 0) {
                 slot.ents[i] = engine::CreateWorldSprite(
                     kDmgDigitSprite, slot.baseOrigin, slot.scale,
                     kRenderTransAdd, 255, slot.color, static_cast<float>(slot.frames[i]));
@@ -207,9 +218,13 @@ void SpawnPopupFromBucket(const DamageBucket& bucket, double now) {
                 SetEntKind(slot.ents[i], kKindActiveDigit, slot.offsets[i]);
             }
         } else if (slot.ents[i] > 0) {
-            SetEntKind(slot.ents[i], kKindHidden, 0.0f);
             if (engine::IsValidEntity(slot.ents[i])) {
+                SetEntKind(slot.ents[i], kKindHidden, 0.0f);
                 engine::UpdateWorldSprite(slot.ents[i], slot.baseOrigin, 0.0f, slot.scale, 0, slot.color, false);
+            } else {
+                // Stale handle: never leave a reused edict slot marked hidden.
+                SetEntKind(slot.ents[i], kKindNone, 0.0f);
+                slot.ents[i] = kInvalidEntity;
             }
         }
     }
@@ -234,6 +249,12 @@ bool Precache() {
 
 bool SetBossBar(int bossEntId, const Vec3& origin, float ratio, float zOffset, float scale) {
     if (!g_HpSpriteReady || bossEntId <= 0) return false;
+    // Untrusted JS floats: NaN/Inf would corrupt the clamp, frame selection,
+    // and sprite placement, so reject them at the boundary.
+    if (!std::isfinite(ratio) || !std::isfinite(zOffset) || !std::isfinite(scale) ||
+        !std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z)) {
+        return false;
+    }
 
     const float clampedRatio = std::clamp(ratio, 0.0f, 1.0f);
     const float clampedScale = std::clamp(scale, 0.1f, 2.5f);
@@ -260,7 +281,13 @@ bool SetBossBar(int bossEntId, const Vec3& origin, float ratio, float zOffset, f
     target->ratio = clampedRatio;
     target->scale = clampedScale;
 
-    if (target->spriteEnt <= 0 || !engine::IsValidEntity(target->spriteEnt)) {
+    // Stale sprite handle: clear its kind mask and drop it so a reused edict
+    // slot is never hidden or displaced by this bar's stale bookkeeping.
+    if (target->spriteEnt > 0 && !engine::IsValidEntity(target->spriteEnt)) {
+        SetEntKind(target->spriteEnt, kKindNone, 0.0f);
+        target->spriteEnt = kInvalidEntity;
+    }
+    if (target->spriteEnt <= 0) {
         target->spriteEnt = engine::CreateWorldSprite(
             kBossHpSprite, barPos, clampedScale, kRenderTransAlpha, 255, kWhite, frame);
         if (target->spriteEnt <= 0) {
@@ -369,15 +396,23 @@ void Tick(double gameTime) {
 
         for (int i = 0; i < slot.digitCount; ++i) {
             const int ent = slot.ents[i];
-            if (ent > 0 && engine::IsValidEntity(ent)) {
-                engine::UpdateWorldSprite(
-                    ent, pos, static_cast<float>(slot.frames[i]), slot.scale, alpha, slot.color, true);
+            if (ent <= 0) continue;
+            if (!engine::IsValidEntity(ent)) {
+                // Stale digit handle: drop it and clear the mask so a reused
+                // edict slot is never hidden or displaced.
+                SetEntKind(ent, kKindNone, 0.0f);
+                slot.ents[i] = kInvalidEntity;
+                continue;
             }
+            engine::UpdateWorldSprite(
+                ent, pos, static_cast<float>(slot.frames[i]), slot.scale, alpha, slot.color, true);
         }
     }
 }
 
-void ClearAll() {
+// Clears active bars/popups/buckets but keeps the sprite-ready flags intact
+// (reze.worldUi.clear()): the pool stays warm for the next damage event.
+void ClearActive() {
     g_Buckets.clear();
     for (auto& slot : g_Bars) {
         slot.active = false;
@@ -393,6 +428,12 @@ void ClearAll() {
     }
     g_EntityKind.fill(kKindNone);
     g_DigitRightOffset.fill(0.0f);
+}
+
+// Full teardown (MM_ServerDeactivate): ClearActive plus the sprite-ready
+// flags, since precache state does not survive a map change.
+void ClearAll() {
+    ClearActive();
     g_HpSpriteReady = false;
     g_DmgSpriteReady = false;
 }

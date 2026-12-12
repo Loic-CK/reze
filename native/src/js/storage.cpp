@@ -1,5 +1,9 @@
 #include "js/host_internal.h"
 
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -88,14 +92,16 @@ void EnsureStorageLoaded(JSContext* ctx) {
         return;
     }
 
-    if (JS_IsObject(root)) {
+    // JS_IsObject is true for arrays too: a corrupted top-level JSON array
+    // must be backed up and reset, not parsed as bogus namespaces.
+    if (JS_IsObject(root) && !JS_IsArray(root)) {
         JSPropertyEnum* nsProps = nullptr;
         uint32_t nsCount = 0;
         if (JS_GetOwnPropertyNames(ctx, &nsProps, &nsCount, root, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
             for (uint32_t i = 0; i < nsCount; ++i) {
                 const char* nsName = JS_AtomToCString(ctx, nsProps[i].atom);
                 JSValue nsObj = JS_GetProperty(ctx, root, nsProps[i].atom);
-                if (nsName && JS_IsObject(nsObj)) {
+                if (nsName && JS_IsObject(nsObj) && !JS_IsArray(nsObj)) {
                     JSPropertyEnum* kProps = nullptr;
                     uint32_t kCount = 0;
                     if (JS_GetOwnPropertyNames(ctx, &kProps, &kCount, nsObj, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
@@ -157,37 +163,62 @@ void FlushStorageToDisk(bool force = false) {
     fs::create_directories(path.parent_path(), ec);
     ec.clear();
 
+    // Serialize the whole payload in memory first, then write it atomically.
+    std::string payload;
+    payload += "{\n";
+    bool firstNs = true;
+    for (const auto& [ns, kv] : g_storageData) {
+        if (!firstNs) payload += ",\n";
+        firstNs = false;
+        payload += "  \"";
+        payload += EscapeJsonKey(ns);
+        payload += "\": {";
+        bool firstKey = true;
+        for (const auto& [k, rawJson] : kv) {
+            if (!firstKey) payload += ",";
+            firstKey = false;
+            payload += "\n    \"";
+            payload += EscapeJsonKey(k);
+            payload += "\": ";
+            payload += rawJson;
+        }
+        if (!kv.empty()) payload += "\n  ";
+        payload += "}";
+    }
+    payload += "\n}\n";
+
     const fs::path tmpPath = path.string() + ".tmp";
-    std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
-    if (!out.is_open()) {
+    // O_NOFOLLOW: never write through a symlinked .tmp; 0600: storage can hold
+    // sensitive per-player data.
+    const int fd = ::open(tmpPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+    if (fd < 0) {
         const std::string msg = "[ReZE-JS ERROR] Failed to open " + tmpPath.string() +
                                 " for storage write; will retry later\n";
         engine::LogError(msg.c_str());
         return;
     }
 
-    out << "{\n";
-    bool firstNs = true;
-    for (const auto& [ns, kv] : g_storageData) {
-        if (!firstNs) out << ",\n";
-        firstNs = false;
-        out << "  \"" << EscapeJsonKey(ns) << "\": {";
-        bool firstKey = true;
-        for (const auto& [k, rawJson] : kv) {
-            if (!firstKey) out << ",";
-            firstKey = false;
-            out << "\n    \"" << EscapeJsonKey(k) << "\": " << rawJson;
+    const char* data = payload.data();
+    size_t remaining = payload.size();
+    bool writeOk = true;
+    while (remaining > 0) {
+        const ssize_t n = ::write(fd, data, remaining);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            writeOk = false;
+            break;
         }
-        if (!kv.empty()) out << "\n  ";
-        out << "}";
+        if (n == 0) {
+            writeOk = false;
+            break;
+        }
+        data += n;
+        remaining -= static_cast<size_t>(n);
     }
-    out << "\n}\n";
-    out.flush();
-    // close() itself can fail (ENOSPC on flush), so check the stream state
-    // both before and after closing.
-    const bool writeOk = out.good();
-    out.close();
-    if (!writeOk || out.fail()) {
+    // Crash durability: fsync the file contents before the rename commits.
+    if (::fsync(fd) != 0) writeOk = false;
+    if (::close(fd) != 0) writeOk = false;
+    if (!writeOk) {
         std::error_code ecRemove;
         fs::remove(tmpPath, ecRemove);
         const std::string msg = "[ReZE-JS ERROR] Failed writing storage to " + tmpPath.string() +
@@ -205,6 +236,18 @@ void FlushStorageToDisk(bool force = false) {
                                 path.string() + ": " + renEc.message() + "; will retry later\n";
         engine::LogError(msg.c_str());
         return;
+    }
+
+    // Persist the directory entry created by the rename so the new file
+    // survives a power loss immediately after the flush.
+#ifdef O_DIRECTORY
+    const int dfd = ::open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY);
+#else
+    const int dfd = ::open(path.parent_path().c_str(), O_RDONLY);
+#endif
+    if (dfd >= 0) {
+        ::fsync(dfd);
+        ::close(dfd);
     }
 
     g_storageDirty = false;
