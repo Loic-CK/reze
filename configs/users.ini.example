@@ -53,17 +53,17 @@
 
 ; Full admin by SteamID + password.
 ; The player must set:  setinfo _pw s3cret-pw   in their client console.
-"STEAM_0:1:12345678" "s3cret-pw" "abcdefghijklmnopqrstuvwxyz" "c"
+; "STEAM_0:1:12345678" "s3cret-pw" "abcdefghijklmnopqrstuvwxyz" "c"
 
 ; Owner / RCON-level super admin by SteamID, no password check
 ; (flag "l" in accessFlags + "e" connection flag). LAN/trusted use only.
-"STEAM_0:0:87654321" "" "l" "ce"
+; "STEAM_0:0:87654321" "" "l" "ce"
 
 ; Config-level admin (flag "h": map change, reze_reload from menu) by IP.
-"203.0.113.10" "cfg-pw" "h" "d"
+; "203.0.113.10" "cfg-pw" "h" "d"
 
 ; VIP by name with password (case-sensitive name match, flag "k").
-"ProPlayer" "vip-pw" "e" "k"
+; "ProPlayer" "vip-pw" "e" "k"
 
 ; --- Alternative without users.ini ------------------------------------------
 ; You can also list admin SteamIDs directly in configs/reze/core.json:

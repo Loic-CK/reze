@@ -92,7 +92,9 @@ function minPasswordLen() {
 
 function lanIdentityKey(name, ip) {
   const normalizedName = normName(name);
-  const normalizedIp = String(ip || "").trim().toLowerCase();
+  // Strip any ":port" suffix so LAN reconnects with ephemeral ports keep the
+  // same identity (matches admin/permissions.js and profiles/auth.js).
+  const normalizedIp = String(ip || "").split(":")[0].trim().toLowerCase();
   return normalizedName && normalizedIp
     ? reze.server.sha256(`${normalizedName}:${normalizedIp}`)
     : "";
@@ -485,8 +487,10 @@ export function resolvePlayerProfile(p) {
       profileId = sanitizeProfileId(authId.toLowerCase());
     }
     if (!profileId) {
-      // deterministic LAN fallback id (no Date.now()): same name+ip => same profile
-      profileId = `lan_${reze.server.sha256(`${lanNorm}:${p.ip || ""}`).slice(0, 12)}`;
+      // deterministic LAN fallback id (no Date.now()): same name+ip (port
+      // stripped) => same profile, so ephemeral-port reconnects are stable
+      const lanFallbackKey = lanIdentityKey(p.name, p.ip) || reze.server.sha256(`${lanNorm}:`);
+      profileId = `lan_${lanFallbackKey.slice(0, 12)}`;
     }
     if (profiles.has(profileId) || reze.server.fileExists(profilePath(profileId))) {
       let n = 2;

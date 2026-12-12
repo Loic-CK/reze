@@ -440,6 +440,33 @@ needs_system_deps
             with self.assertRaises(ValueError):
                 ia.ensure_admin_steamid(users_ini, "not_a_steamid")
 
+    def test_configure_cstrike_without_admin_steamid_ships_no_active_users(self):
+        # Fresh installs must never ship active backdoor admin accounts: the
+        # users.ini copied from configs/users.ini.example must contain zero
+        # uncommented entries unless --admin-steamid is passed.
+        with tempfile.TemporaryDirectory() as tmp:
+            hlds_dir = os.path.join(tmp, "hlds")
+            cstrike_dir = os.path.join(hlds_dir, "cstrike")
+            os.makedirs(cstrike_dir, exist_ok=True)
+
+            rc = ia.main([
+                "configure-cstrike",
+                "--repo-root", REPO_ROOT,
+                "--hlds-dir", hlds_dir,
+                "--no-amxx",
+            ])
+            self.assertEqual(rc, 0)
+
+            users_ini = os.path.join(cstrike_dir, "addons/reze/configs/users.ini")
+            self.assertTrue(os.path.isfile(users_ini))
+            with open(users_ini, encoding="utf-8") as fh:
+                active = [
+                    ln.strip()
+                    for ln in fh.read().splitlines()
+                    if ln.strip() and not ln.strip().startswith((";", "//", "#"))
+                ]
+            self.assertEqual(active, [])
+
     def test_pack_and_install_assets_archive_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             src_cs = os.path.join(tmp, "src/cstrike")

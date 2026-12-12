@@ -52,13 +52,25 @@ export function createProfileAccountApi({
   function recordLoginFailure(key) {
     const now = nowSec();
     let rec = loginAttempts.get(key);
-    if (!rec || rec.lockedUntil <= now) rec = { fails: 0, lockedUntil: 0 };
+    if (!rec || (rec.lockedUntil > 0 && rec.lockedUntil <= now)) rec = { fails: 0, lockedUntil: 0 };
     rec.fails += 1;
     if (rec.fails >= LOGIN_MAX_FAILS) {
       rec.lockedUntil = now + LOGIN_LOCK_SEC;
       rec.fails = 0;
     }
     loginAttempts.set(key, rec);
+  }
+
+  // Replace account.tokenHashes, revoking any evicted hashes from the index so
+  // they can no longer authenticate.
+  function setTokenHashes(index, profile, nextTokens) {
+    const kept = new Set(nextTokens);
+    for (const t of profile.account.tokenHashes || []) {
+      if (!kept.has(t) && index.byTokenHash[t] === profile.profileId) {
+        delete index.byTokenHash[t];
+      }
+    }
+    profile.account.tokenHashes = nextTokens;
   }
 
   function passwordHashesEqual(actual, expected) {
@@ -135,9 +147,10 @@ export function createProfileAccountApi({
     }
 
     profile.account.username = uname;
-    profile.account.tokenHashes = [tokHash, ...(profile.account.tokenHashes || [])].slice(
-      0,
-      MAX_TOKEN_HASHES
+    setTokenHashes(
+      index,
+      profile,
+      [tokHash, ...(profile.account.tokenHashes || [])].slice(0, MAX_TOKEN_HASHES)
     );
 
     index.byUsername[lower] = profile.profileId;
@@ -218,11 +231,13 @@ export function createProfileAccountApi({
 
     const rawTok = randomHex(16);
     const tokHash = reze.server.sha256(rawTok);
-    profile.account.tokenHashes = [tokHash, ...(profile.account.tokenHashes || [])].slice(
-      0,
-      MAX_TOKEN_HASHES
+    const index = getIndex();
+    setTokenHashes(
+      index,
+      profile,
+      [tokHash, ...(profile.account.tokenHashes || [])].slice(0, MAX_TOKEN_HASHES)
     );
-    getIndex().byTokenHash[tokHash] = profile.profileId;
+    index.byTokenHash[tokHash] = profile.profileId;
     markIndexDirty();
     changed = true;
 
@@ -292,13 +307,19 @@ export function createProfileAccountApi({
     }
 
     setAccountPassword(profile.account, pass);
+    // Revoke every prior token (like resetPassword) before issuing the new one.
+    const index = getIndex();
+    for (const t of profile.account.tokenHashes || []) {
+      if (index.byTokenHash[t] === profile.profileId) {
+        delete index.byTokenHash[t];
+        markIndexDirty();
+      }
+    }
+    profile.account.tokenHashes = [];
     const rawTok = randomHex(16);
     const tokHash = reze.server.sha256(rawTok);
-    profile.account.tokenHashes = [tokHash, ...(profile.account.tokenHashes || [])].slice(
-      0,
-      MAX_TOKEN_HASHES
-    );
-    getIndex().byTokenHash[tokHash] = profile.profileId;
+    profile.account.tokenHashes = [tokHash];
+    index.byTokenHash[tokHash] = profile.profileId;
     markIndexDirty();
     markDirty(profile.profileId);
     saveProfileNow(profile);
