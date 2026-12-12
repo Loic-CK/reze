@@ -114,6 +114,22 @@ export function isValidAuthId(authId) {
 }
 
 /**
+ * Normalize an admin flags specification to a bitmask. Accepts a numeric
+ * bitmask or a flag string (e.g. `"t"`), mapping `a`..`z` to bits 0..25.
+ * Non-finite numbers and non-string values yield 0.
+ */
+export function parseFlagsString(flags) {
+  if (typeof flags === "number") return Number.isFinite(flags) ? flags >>> 0 : 0;
+  if (typeof flags !== "string") return 0;
+  let bits = 0;
+  for (const ch of flags.toLowerCase()) {
+    const c = ch.charCodeAt(0);
+    if (c >= 97 && c <= 122) bits |= 1 << (c - 97);
+  }
+  return bits >>> 0;
+}
+
+/**
  * Format an admin flags bitmask (`a`..`z`) into a sorted flag string.
  */
 export function flagsBitsToString(bits) {

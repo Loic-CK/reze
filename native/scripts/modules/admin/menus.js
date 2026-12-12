@@ -9,7 +9,7 @@ import * as lasers from "../../addons/lasers.js";
 import * as materia from "../../addons/materia.js";
 import * as escalation from "../../addons/escalation.js";
 import * as mapvote from "../../addons/mapvote.js";
-import { isAdmin, hasAllFlags } from "./permissions.js";
+import { isAdmin, hasAllFlags, getRequiredConfigFlag } from "./permissions.js";
 import {
   getCustomAdminItems,
   invokeCustomAdminItem,
@@ -256,6 +256,7 @@ function openPlayersMenu(adminId) {
 function openLevelPresetMenu(adminId, target) {
   const admin = reze.players.byId(adminId);
   if (!admin || !admin.connected || admin.bot) return;
+  const targetUserId = target.userId;
 
   const items = [
     { id: "10", label: "Set Level 10", enabled: true },
@@ -271,10 +272,17 @@ function openLevelPresetMenu(adminId, target) {
         openEconomyMenu(adminId);
         return;
       }
+      // Re-resolve by userId: the captured slot may have been recycled meanwhile
+      const live = reze.players.all().find((p) => p.connected && p.userId === targetUserId);
+      if (!live) {
+        admin.chat("^4[ReZE]^1 Selected player is no longer connected.");
+        openAdminMenu(adminId);
+        return;
+      }
       const level = Number(lv);
-      if (typeof econ.setLevel === "function") econ.setLevel(target.id, level, "admin");
-      reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${admin.name}^1 set ^3${target.name}^1 to ^4Level ${level}^1.`);
-      admin.chat(`^4[ReZE]^1 ${target.name} is now level ^4${level}^1.`);
+      if (typeof econ.setLevel === "function") econ.setLevel(live.id, level, "admin");
+      reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${admin.name}^1 set ^3${live.name}^1 to ^4Level ${level}^1.`);
+      admin.chat(`^4[ReZE]^1 ${live.name} is now level ^4${level}^1.`);
       openAdminMenu(adminId);
     }
   );
@@ -283,6 +291,7 @@ function openLevelPresetMenu(adminId, target) {
 function openRpgAdminMenu(adminId, target) {
   const admin = reze.players.byId(adminId);
   if (!admin || !admin.connected || admin.bot) return;
+  const targetUserId = target.userId;
 
   const items = [
     { id: "sp5", label: "Grant +5 Bonus SP (Both)", enabled: true },
@@ -298,23 +307,30 @@ function openRpgAdminMenu(adminId, target) {
         openEconomyMenu(adminId);
         return;
       }
+      // Re-resolve by userId: the captured slot may have been recycled meanwhile
+      const live = reze.players.all().find((p) => p.connected && p.userId === targetUserId);
+      if (!live) {
+        admin.chat("^4[ReZE]^1 Selected player is no longer connected.");
+        openAdminMenu(adminId);
+        return;
+      }
       if (action === "sp5") {
-        rpg.grantBonusSp(target.id, "human", 5);
-        rpg.grantBonusSp(target.id, "zombie", 5);
+        rpg.grantBonusSp(live.id, "human", 5);
+        rpg.grantBonusSp(live.id, "zombie", 5);
         reze.hud.chat(
           0,
-          `^4[ReZE]^1 Admin ^3${admin.name}^1 granted ^4+5 Bonus SP^1 (both trees) to ^3${target.name}^1.`
+          `^4[ReZE]^1 Admin ^3${admin.name}^1 granted ^4+5 Bonus SP^1 (both trees) to ^3${live.name}^1.`
         );
       } else if (action === "respec") {
-        rpg.adminRespecPlayer(target.id, "human");
-        rpg.adminRespecPlayer(target.id, "zombie");
+        rpg.adminRespecPlayer(live.id, "human");
+        rpg.adminRespecPlayer(live.id, "zombie");
         reze.hud.chat(
           0,
-          `^4[ReZE]^1 Admin ^3${admin.name}^1 forced a respec (both trees) for ^3${target.name}^1.`
+          `^4[ReZE]^1 Admin ^3${admin.name}^1 forced a respec (both trees) for ^3${live.name}^1.`
         );
       } else if (action === "feats") {
-        rpg.adminUnlockFeat(target.id, "all");
-        reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${admin.name}^1 unlocked ^4all feats^1 for ^3${target.name}^1.`);
+        rpg.adminUnlockFeat(live.id, "all");
+        reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${admin.name}^1 unlocked ^4all feats^1 for ^3${live.name}^1.`);
       }
       openAdminMenu(adminId);
     }
@@ -509,6 +525,7 @@ function openStudiosMenu(adminId) {
 function openMateriaTypeMenu(adminId, target) {
   const admin = reze.players.byId(adminId);
   if (!admin || !admin.connected || admin.bot) return;
+  const targetUserId = target.userId;
 
   const types = Array.isArray(materia.MATERIA_TYPES) ? materia.MATERIA_TYPES.slice() : [];
   const items = types.map((t) => ({ id: String(t), label: String(t).toUpperCase(), enabled: true }));
@@ -522,11 +539,18 @@ function openMateriaTypeMenu(adminId, target) {
         openEventsMenu(adminId);
         return;
       }
-      const inst = materia.giveMateriaToPlayer(target.id, type, { force: true });
+      // Re-resolve by userId: the captured slot may have been recycled meanwhile
+      const live = reze.players.all().find((p) => p.connected && p.userId === targetUserId);
+      if (!live) {
+        admin.chat("^4[ReZE]^1 Selected player is no longer connected.");
+        openAdminMenu(adminId);
+        return;
+      }
+      const inst = materia.giveMateriaToPlayer(live.id, type, { force: true });
       admin.chat(
         inst
-          ? `^4[ReZE]^1 Gave ^3${type}^1 materia to ^3${target.name}^1.`
-          : `^4[ReZE]^1 Failed to give materia to ${target.name}.`
+          ? `^4[ReZE]^1 Gave ^3${type}^1 materia to ^3${live.name}^1.`
+          : `^4[ReZE]^1 Failed to give materia to ${live.name}.`
       );
       openAdminMenu(adminId);
     }
@@ -587,6 +611,12 @@ function openEventsMenu(adminId) {
 function openMapPoolMenu(adminId, page) {
   const admin = reze.players.byId(adminId);
   if (!admin || !admin.connected || admin.bot) return;
+  // Map changing requires the dedicated config flag (default "h"), not just
+  // general admin access
+  if (!isAdmin(adminId, getRequiredConfigFlag())) {
+    admin.chat("^4[ReZE]^1 You do not have permission to change the map.");
+    return;
+  }
 
   let maps = [];
   try {
@@ -626,6 +656,10 @@ function openMapPoolMenu(adminId, page) {
       }
       if (sel.startsWith("map:")) {
         const mapName = sel.slice(4);
+        if (!/^[a-z0-9_\-]+$/i.test(mapName)) {
+          admin.chat("^4[ReZE]^1 Invalid map name.");
+          return;
+        }
         reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${admin.name}^1 is changing the map to ^4${mapName}^1...`);
         reze.setTimeout(() => {
           reze.server.changeMap(mapName);
@@ -639,8 +673,10 @@ function openServerMenu(adminId) {
   const p = reze.players.byId(adminId);
   if (!p || !p.connected || p.bot) return;
 
+  // Map pool picker is gated on the dedicated config flag (default "h")
+  const canChangeMap = isAdmin(adminId, getRequiredConfigFlag());
   const items = [
-    { id: "map_pool", label: "Change Map (Pool Picker)", enabled: true },
+    ...(canChangeMap ? [{ id: "map_pool", label: "Change Map (Pool Picker)", enabled: true }] : []),
     { id: "mapvote", label: "Start Map Vote Now", enabled: true },
     { id: "reload", label: "Hot-Reload Configs", enabled: true },
     { id: "status", label: "Print Engine Status", enabled: true },
@@ -654,7 +690,8 @@ function openServerMenu(adminId) {
       if (invokeCustomAdminItem(action, adminId)) return;
       switch (action) {
         case "map_pool":
-          openMapPoolMenu(adminId, 0);
+          // Re-check the flag at selection time (menu may be stale)
+          if (isAdmin(adminId, getRequiredConfigFlag())) openMapPoolMenu(adminId, 0);
           return;
         case "mapvote":
           if (typeof mapvote.startMapVote === "function") {

@@ -1,3 +1,5 @@
+import { parseFlagsString } from "../../core/utils.js";
+
 export function normalizeTeamMask(team) {
   if (!team || team === "all" || team === "any") return "all";
   const t = String(team).toLowerCase();
@@ -26,8 +28,8 @@ export function createShopRegistry({ cfg, state }) {
 
     if (typeof ov.name === "string" && ov.name) item.name = ov.name;
     if (typeof ov.desc === "string") item.desc = ov.desc;
-    if (typeof ov.cost === "number") item.cost = Math.max(0, Math.floor(ov.cost));
-    else if (typeof ov.price === "number") item.cost = Math.max(0, Math.floor(ov.price));
+    if (typeof ov.cost === "number" && Number.isFinite(ov.cost)) item.cost = Math.max(0, Math.floor(ov.cost));
+    else if (typeof ov.price === "number" && Number.isFinite(ov.price)) item.cost = Math.max(0, Math.floor(ov.price));
     if (typeof ov.cooldown === "number") item.cooldown = Math.max(0, ov.cooldown);
     if (typeof ov.limit_per_round === "number") item.limitPerRound = Math.max(0, Math.floor(ov.limit_per_round));
     if (typeof ov.limit_per_map === "number") item.limitPerMap = Math.max(0, Math.floor(ov.limit_per_map));
@@ -116,18 +118,18 @@ export function createShopRegistry({ cfg, state }) {
       }
     }
 
+    const rawCost = Number(spec.cost ?? 0);
     const entry = {
       key,
       category: spec.category === "skill" ? "skill" : String(spec.category || "item"),
       team: normalizeTeamMask(spec.team),
       adminOnly: Boolean(spec.adminOnly),
-      adminFlags:
-        typeof spec.adminFlags === "number" && Number.isFinite(spec.adminFlags)
-          ? spec.adminFlags >>> 0
-          : 0,
+      // Accept BOTH a numeric bitmask and a flag string (e.g. "t") so modders
+      // following reze-sdk.d.ts do not silently bypass VIP/admin gating
+      adminFlags: parseFlagsString(spec.adminFlags),
       defName: String(spec.name || key),
       defDesc: String(spec.desc || ""),
-      defCost: Math.max(0, Math.floor(Number(spec.cost ?? 0))),
+      defCost: Number.isFinite(rawCost) ? Math.max(0, Math.floor(rawCost)) : 0,
       defCooldown: Math.max(0, Number(spec.cooldown ?? 0)),
       defLimitPerRound: Math.max(
         0,

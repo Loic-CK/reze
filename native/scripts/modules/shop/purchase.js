@@ -60,11 +60,10 @@ export function createShopPurchase({
       return false;
     }
     const adminFlagsChecker = state.adminFlagsCheckerProvider;
-    if (item.adminFlags > 0 && adminFlagsChecker) {
-      if (!adminFlagsChecker(playerId, item.adminFlags)) {
-        p.chat(`^4[ReZE]^1 ^3${item.name}^1 requires VIP/Admin access.`);
-        return false;
-      }
+    // Fail closed: flagged items are unbuyable without a registered checker
+    if (item.adminFlags > 0 && (!adminFlagsChecker || !adminFlagsChecker(playerId, item.adminFlags))) {
+      p.chat(`^4[ReZE]^1 ^3${item.name}^1 requires VIP/Admin access.`);
+      return false;
     }
 
     if (item.minLevel > 0 && econ.getLevel(playerId) < item.minLevel) {
@@ -127,7 +126,14 @@ export function createShopPurchase({
       return false;
     }
 
-    const finalCost = Math.max(0, Math.floor(preEv.cost));
+    // Guard against a shop_buy_pre listener producing a non-finite cost
+    // (NaN/Infinity would otherwise skip both checks and hand out free items)
+    const rawCost = Number(preEv.cost);
+    if (!Number.isFinite(rawCost)) {
+      p.chat(`^4[ReZE]^1 ^3${item.name}^1 is mispriced and cannot be purchased right now.`);
+      return false;
+    }
+    const finalCost = Math.max(0, Math.floor(rawCost));
     if (finalCost > 0 && !econ.canAfford(playerId, finalCost)) {
       p.chat(
         `^4[ReZE]^1 Not enough ^3${econ.getCurrencyName()}^1 (need ^3${finalCost}^1, have ^4${econ.getCredits(

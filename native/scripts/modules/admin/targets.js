@@ -68,7 +68,7 @@ export function resolveTargets(callerId, rawTarget) {
     return me ? [me] : [];
   }
   if (lower === "@all") return all.slice();
-  if (lower === "@humans") return all.filter((p) => !core.isZombie(p.id));
+  if (lower === "@humans") return all.filter((p) => core.isHuman(p.id));
   if (lower === "@zombies") return all.filter((p) => core.isZombie(p.id));
 
   if (lower.startsWith("#slot:") || lower.startsWith("slot:")) {

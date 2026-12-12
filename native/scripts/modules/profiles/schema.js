@@ -35,8 +35,10 @@ export function unionArrays(a, b) {
   return out;
 }
 
-export function makeDefaultProfile(profileId, name = "") {
+export function makeDefaultProfile(profileId, name = "", startingCredits = 20) {
   const now = nowSec();
+  const rawCredits = Number(startingCredits);
+  const credits = Number.isFinite(rawCredits) ? Math.max(0, Math.floor(rawCredits)) : 0;
   return {
     schemaVersion: 1,
     profileId,
@@ -53,7 +55,7 @@ export function makeDefaultProfile(profileId, name = "") {
       iterations: 0,
       tokenHashes: [],
     },
-    economy: { credits: 20, xp: 0, level: 1 },
+    economy: { credits, xp: 0, level: 1 },
     rpg: {
       humanAllocated: ["h_start"],
       zombieAllocated: ["z_start"],
@@ -80,6 +82,10 @@ export function makeDefaultProfile(profileId, name = "") {
   };
 }
 
+// Keys that must never be copied from untrusted JSON into a merged object
+// (prototype-pollution vectors via `out[k] = ...`)
+const UNSAFE_MERGE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function deepMerge(base, over) {
   if (Array.isArray(base) || Array.isArray(over)) {
     return Array.isArray(over) ? over.slice() : base;
@@ -87,9 +93,11 @@ function deepMerge(base, over) {
   if (isPlainObject(base) && isPlainObject(over)) {
     const out = {};
     for (const k of Object.keys(base)) {
+      if (UNSAFE_MERGE_KEYS.has(k)) continue;
       out[k] = k in over ? deepMerge(base[k], over[k]) : base[k];
     }
     for (const k of Object.keys(over)) {
+      if (UNSAFE_MERGE_KEYS.has(k)) continue;
       if (!(k in base)) out[k] = over[k];
     }
     return out;
@@ -111,9 +119,11 @@ export function normalizeProfile(raw, profileId) {
 
 export function mergeCareerInto(to, from) {
   for (const k of Object.keys(from || {})) {
+    if (UNSAFE_MERGE_KEYS.has(k)) continue;
     if (k === "mapEscapes" || k === "bossKillsByPreset") {
       const tgt = isPlainObject(to[k]) ? to[k] : {};
       for (const [mk, mv] of Object.entries(from[k] || {})) {
+        if (UNSAFE_MERGE_KEYS.has(mk)) continue;
         tgt[mk] = (Number(tgt[mk]) || 0) + (Number(mv) || 0);
       }
       to[k] = tgt;

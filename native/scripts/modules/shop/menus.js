@@ -35,7 +35,8 @@ export function createShopMenus({
 
   function passesAdminFlags(id, adminFlags) {
     const checker = state.adminFlagsCheckerProvider;
-    return !checker || checker(id, adminFlags);
+    // Fail closed: without a registered checker, flagged items stay unavailable
+    return checker ? Boolean(checker(id, adminFlags)) : false;
   }
 
   function openMenu(id, category = "all") {
@@ -345,7 +346,13 @@ export function createShopMenus({
       let extraText = "";
       let extUnavailable = false;
       if (typeof item.menuState === "function") {
-        const ms = item.menuState(id);
+        // Isolate addon callbacks: one faulty menuState must not break /shop for everyone
+        let ms = null;
+        try {
+          ms = item.menuState(id);
+        } catch (err) {
+          reze.server.error(`[ReZE Shop] menuState('${item.key}') error: ${err}`);
+        }
         if (ms && ms.status === "hidden") continue;
         if (ms && ms.status === "unavailable") extUnavailable = true;
         if (ms && typeof ms.extraText === "string" && ms.extraText) extraText = ` ${ms.extraText}`;

@@ -14594,6 +14594,7 @@
         "hasAllFlags",
         "initAdmin",
         "isAdmin",
+        "isGodMode",
         "openAdminMenu",
         "registerAdminMenuItem",
         "registerDynamicFlagProvider",

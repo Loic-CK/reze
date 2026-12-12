@@ -52,6 +52,11 @@ export {
   unregisterDynamicFlagProvider,
 };
 
+/** Return whether the slot currently has admin god mode enabled. */
+export function isGodMode(id) {
+  return godModeSlots.has(id);
+}
+
 function cmdMap(args) {
   const mapName = String((args && args[0]) || "").trim().toLowerCase();
   if (!mapName || !/^[a-z0-9_\-]+$/.test(mapName)) {

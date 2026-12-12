@@ -104,6 +104,11 @@ function econVaultName() {
   return String(cfg.get("economy.vault_name", "reze_economy")) || "reze_economy";
 }
 
+function profileStartingCredits() {
+  const v = Math.floor(Number(cfg.get("economy.starting_credits", 20)));
+  return Number.isFinite(v) ? Math.max(0, v) : 20;
+}
+
 function profilePath(profileId) {
   return `${PROFILES_DIR}/${profileId}.json`;
 }
@@ -341,7 +346,7 @@ export function createOrLoadProfileById(profileId, name = "") {
   if (cached) return cached;
   const loaded = loadProfileFile(profileId);
   if (loaded) return loaded;
-  const profile = makeDefaultProfile(profileId, name);
+  const profile = makeDefaultProfile(profileId, name, profileStartingCredits());
   cacheProfile(profileId, profile);
   saveProfileNow(profile);
   return profile;
@@ -351,8 +356,11 @@ export function createOrLoadProfileById(profileId, name = "") {
 function findProfileByKey(key) {
   const k = String(key || "").trim();
   if (!k) return null;
+  // Only return early on a direct hit: usernames/authIds can also match the
+  // safe-profileId pattern, so a miss must fall through to the lookup indexes
   if (isSafeProfileId(k)) {
-    return getCachedProfile(k) || loadProfileFile(k);
+    const direct = getCachedProfile(k) || loadProfileFile(k);
+    if (direct) return direct;
   }
   const byU = index.byUsername[k.toLowerCase()];
   if (byU) return createOrLoadProfileById(byU);
@@ -500,7 +508,7 @@ export function resolvePlayerProfile(p) {
       profileId = `${profileId}_${n}`;
     }
 
-    profile = makeDefaultProfile(profileId, p.name);
+    profile = makeDefaultProfile(profileId, p.name, profileStartingCredits());
 
     if (isValidAuthId(authId)) {
       const saved = reze.storage.load(econVaultName(), authId);

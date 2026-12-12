@@ -120,6 +120,7 @@ export function registerEconomyListeners({
     if (!(ev.entityId > 0)) return;
     const activatorId = resolveSlotId(ev.activatorId, ev.activator);
     if (!isValidSlotId(activatorId)) return;
+    if (!core.isHuman(activatorId)) return; // zombies/spectators cannot farm trigger rewards
     const ap = reze.players.byId(activatorId);
     if (!ap || !ap.connected || !ap.alive) return;
     const rec = ensureRecord(activatorId);

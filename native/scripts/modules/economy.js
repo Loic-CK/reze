@@ -12,7 +12,6 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
-import * as profiles from "./profiles.js";
 import { registerEconomyListeners } from "./economy/listeners.js";
 import {
   CREDIT_REASON_LABELS,
@@ -139,8 +138,10 @@ function ensureRecord(id) {
   };
   records.set(id, rec);
 
-  if (!isBot && saveEnabled && isValidPersistAuthId(authId)) {
-    // Pluggable storage: AMXX reze_fw_econ_load_pre (reze_economy.sma:335) — cancel to override
+  if (!isBot && saveEnabled) {
+    // Pluggable storage: AMXX reze_fw_econ_load_pre (reze_economy.sma:335) — cancel to override.
+    // Emitted for every connected non-bot/non-HLTV player so profile-backed LAN
+    // accounts (authId not persistable) still load their economy via the hook.
     const loadEv = {
       playerId: id,
       authId,
@@ -158,7 +159,8 @@ function ensureRecord(id) {
         rec.xp = Math.max(0, Math.floor(loadEv.xp));
         rec.level = calcLevelFromXp(rec.xp);
       }
-    } else if (!loadEv.cancelled) {
+    } else if (!loadEv.cancelled && isValidPersistAuthId(authId)) {
+      // Legacy reze.storage fallback: only for persistable Steam/VALVE identities
       const saved = reze.storage.load(storageNs, authId);
       if (saved && typeof saved === "object") {
         if (typeof saved.credits === "number" && Number.isFinite(saved.credits)) {
@@ -179,9 +181,10 @@ function savePlayer(id) {
   if (!isValidSlotId(id)) return false;
   const rec = records.get(id);
   if (!rec || rec.isBot || !rec.loaded || !rec.dirty || !saveEnabled) return false;
-  if (!isValidPersistAuthId(rec.authId)) return false;
 
-  // Pluggable storage: AMXX reze_fw_econ_save_pre (reze_economy.sma:372-375) — cancel to override
+  // Pluggable storage: AMXX reze_fw_econ_save_pre (reze_economy.sma:372-375) — cancel to override.
+  // Emitted for every loaded non-bot record so profile-backed LAN accounts
+  // (authId not persistable) still persist their economy via the hook.
   const saveEv = {
     playerId: id,
     authId: rec.authId,
@@ -198,12 +201,15 @@ function savePlayer(id) {
   let ok = true;
   if (saveEv.cancelled) {
     ok = true; // an external storage backend handled it
-  } else {
+  } else if (isValidPersistAuthId(rec.authId)) {
+    // Legacy reze.storage fallback: only for persistable Steam/VALVE identities
     ok = reze.storage.save(storageNs, rec.authId, {
       credits: saveEv.credits,
       xp: saveEv.xp,
       level: saveEv.level,
     });
+  } else {
+    ok = false; // no persistable identity and no backend claimed the save
   }
   if (ok) {
     rec.dirty = false;
@@ -311,15 +317,19 @@ export function addCredits(id, amount, reason = "api", notify = false) {
  * Returns `false` if validation, affordability, or the credit hook rejects it.
  */
 export function takeCredits(id, cost, reason = "purchase") {
-  const amt = Math.floor(Number(cost) || 0);
-  if (amt < 0) return false; // AMXX TakeCreditsInternal (reze_economy.sma:690-693)
+  const raw = Number(cost);
+  if (!Number.isFinite(raw) || raw < 0) return false; // reject non-finite or negative costs
+  const amt = Math.floor(raw);
   if (amt === 0) return true;
   if (!canAfford(id, amt)) return false;
 
   const rec = ensureRecord(id);
   const oldVal = rec.credits;
   const after = addCredits(id, -amt, reason, false);
-  return after === oldVal - amt;
+  // `credits_change_pre` may cancel or discount/modify the delta. Any balance
+  // decrease means the deduction actually applied (even when discounted), so
+  // report success; only a cancelled/zeroed hook leaves credits untouched.
+  return after < oldVal;
 }
 
 // AMXX reze_econ_set_credits / reze_econ_is_loaded / reze_econ_save_player / reze_econ_save_all
