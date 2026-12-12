@@ -59,14 +59,18 @@ export function createProgression({ reze, cfg, core, director, isMovementHeld, g
   let cachedEntities = undefined;
   let cachedObjectives = undefined;
 
-  function invalidateCache() {
+  function invalidateTargetCache() {
     cachedStageKey = null;
     cachedTarget = null;
     cachedButton = null;
     cachedButtonResolvedKey = null;
+  }
+
+  function invalidateBspCache() {
     cachedGraph = undefined;
     cachedEntities = undefined;
     cachedObjectives = undefined;
+    invalidateTargetCache();
   }
 
   function getCausalGraph() {
@@ -97,7 +101,7 @@ export function createProgression({ reze, cfg, core, director, isMovementHeld, g
     activatedTargets.clear();
     lastButtonAttempts.clear();
     lastTriggerOrigin = null;
-    invalidateCache();
+    invalidateBspCache();
   }
 
   function recordKey(key) {
@@ -195,7 +199,7 @@ export function createProgression({ reze, cfg, core, director, isMovementHeld, g
       const resolved = targetForName(targetname);
       if (resolved?.origin) lastTriggerOrigin = { ...resolved.origin };
     }
-    invalidateCache();
+    invalidateTargetCache();
   }
 
   function linksToObjective(button, objective) {
@@ -560,7 +564,8 @@ export function createProgression({ reze, cfg, core, director, isMovementHeld, g
   }
 
   return {
-    invalidateCache,
+    invalidateTargetCache,
+    invalidateBspCache,
     resetRound,
     markActivated,
     isActivated,

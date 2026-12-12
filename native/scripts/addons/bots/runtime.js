@@ -17,6 +17,7 @@ const UNAVAILABLE_LOG_INTERVAL_SEC = 30;
 const QUOTA_OVERRIDE_STATE = "bots.yapb.quota_override";
 
 let available = false;
+let initialized = false;
 let quotaOverride = null;
 let roundKey = 0;
 let lastUnavailableLog = -Infinity;
@@ -285,14 +286,20 @@ function runTacticalTicks() {
 }
 
 export function initBots() {
+  const savedOverride = reze.state?.get?.(QUOTA_OVERRIDE_STATE);
+  quotaOverride = Number.isInteger(savedOverride) && savedOverride >= 0 ? savedOverride : null;
+  reze.state?.del?.(QUOTA_OVERRIDE_STATE);
+  if (initialized) {
+    reconcileQuota();
+    return;
+  }
+  initialized = true;
+
   baselineOrigins = new Map();
   followTicks = new Map();
   retiringBots = new Set();
   warnedMissingGraph = false;
   roundKey += 1;
-  const savedOverride = reze.state?.get?.(QUOTA_OVERRIDE_STATE);
-  quotaOverride = Number.isInteger(savedOverride) && savedOverride >= 0 ? savedOverride : null;
-  reze.state?.del?.(QUOTA_OVERRIDE_STATE);
 
   progression = createProgression({ reze, cfg, core, director, isMovementHeld, getConfig: readConfig });
   tactics = createTactics({ reze, core, director, weapons, progression, isMovementHeld, getConfig: readConfig });
@@ -316,6 +323,7 @@ export function initBots() {
     progression,
     tactics,
     isBoarding: (id) => vehicles.isBoarding(id),
+    isStaging: (id) => typeof vehicles.isStaging === "function" && vehicles.isStaging(id),
     isBarrierTargeted: (ent) => navigation?.isBarrierTargeted?.(ent) ?? false,
     isMovementHeld,
     getConfig: readConfig,
@@ -326,7 +334,7 @@ export function initBots() {
   reze.registerCommand("reze_bot_diagnostic", commandDiagnostic);
   reze.registerCommand("reze_bot_quota", commandQuota);
 
-  cfg.onReload?.(() => progression.invalidateCache());
+  cfg.onReload?.(() => progression.invalidateBspCache());
   reze.on?.("map_start", () => {
     warnedMissingGraph = false;
     progression.resetRound();
@@ -379,7 +387,7 @@ export function initBots() {
     if (!isMovementHeld()) tactics.tickHumans(roundKey, false);
   });
   core.on("stage_changed", () => {
-    progression.invalidateCache();
+    progression.invalidateTargetCache();
     if (checkAvailable()) tactics.tickHumans(roundKey, true);
   });
   core.on("trigger_activated", (ev) => {
@@ -449,6 +457,12 @@ export function initBots() {
   });
   reze.on?.("prepare_reload", () => {
     reze.state?.set?.(QUOTA_OVERRIDE_STATE, quotaOverride);
+  });
+  reze.on?.("before_reload", () => {
+    hazards?.onRoundStartPre();
+    vehicles?.onRoundStartPre();
+    navigation?.onRoundStartPre();
+    tactics?.onRoundStartPre();
   });
 
   runSyncBehavior({ checkGraph: false });

@@ -253,7 +253,7 @@ export function createNarrowBeam({
     const ry = -sess.heading.fx;
     const latErr = (origin.x - centerNow.x) * rx + (origin.y - centerNow.y) * ry;
     const approachPt = { x: origin.x + sess.heading.fx * BEAM_LOOKAHEAD, y: origin.y + sess.heading.fy * BEAM_LOOKAHEAD };
-    const stillOnLedge = hereWide && !isWideGround(origin.z, feetZ, approachPt, rightVec, id);
+    const stillOnLedge = hereWide && !isWideGround(origin.z, feetZ, approachPt, { x: rx, y: ry }, id);
 
     let moveGoal;
     if (stillOnLedge && Math.abs(latErr) > ALIGN_LATERAL_TOL) {

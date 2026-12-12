@@ -67,6 +67,7 @@ export function createHazards({
   progression,
   tactics,
   isBoarding = () => false,
+  isStaging = () => false,
   isBarrierTargeted = () => false,
   isMovementHeld,
   getConfig,
@@ -83,6 +84,7 @@ export function createHazards({
   let activeBossState = null;
   let ignoreEnemiesForBoss = false;
   let walkableBreakableBoxes = null;
+  const nonWalkableBreakables = new Set();
   let recoveries = 0;
 
   function restoreDuckedBot(id) {
@@ -120,6 +122,7 @@ export function createHazards({
     activeBossState = null;
     ignoreEnemiesForBoss = false;
     walkableBreakableBoxes = null;
+    nonWalkableBreakables.clear();
   }
 
   function onBotCleared(id) {
@@ -128,6 +131,9 @@ export function createHazards({
     lastRerouteTime.delete(id);
     lastUnstuckTime.delete(id);
     lastBossFire.delete(id);
+    for (const key of [...dodgedLasers.keys()]) {
+      if (key.startsWith(`${id}:`)) dodgedLasers.delete(key);
+    }
   }
 
   function resolveActiveBoss(maxPlayers) {
@@ -241,7 +247,7 @@ export function createHazards({
 
         const now = Number(reze.server?.gameTime) || 0;
         for (const id of reze.bots.list?.() || []) {
-          if (isBoarding(id) || core.isZombie?.(id)) continue;
+          if (isBoarding(id) || isStaging(id) || core.isZombie?.(id)) continue;
           const p = reze.players?.byId?.(id);
           if (!p?.connected || !p.alive || p.hltv || !p.origin) continue;
           if (typeof reze.bots.isBot === "function" && !reze.bots.isBot(id)) continue;
@@ -388,11 +394,15 @@ export function createHazards({
     if (!hazards.laserDodge || isMovementHeld() || typeof reze.lasers?.list !== "function") return;
 
     const lasers = (reze.lasers.list() || []).filter((l) => l?.active && l.tag !== "editor_preview");
+    const activeLaserIds = new Set(lasers.map((l) => Number(l.id) || 0));
+    for (const key of [...dodgedLasers.keys()]) {
+      if (!activeLaserIds.has(Number(key.slice(key.indexOf(":") + 1)) || 0)) dodgedLasers.delete(key);
+    }
     if (lasers.length === 0) return;
 
     const bots = [];
     for (const id of reze.bots.list?.() || []) {
-      if (isBoarding(id) || core.isZombie?.(id)) continue;
+      if (isBoarding(id) || isStaging(id) || core.isZombie?.(id)) continue;
       const p = reze.players?.byId?.(id);
       if (!p?.connected || !p.alive || p.hltv || !p.origin) continue;
       if (typeof reze.bots.isBot === "function" && !reze.bots.isBot(id)) continue;
@@ -405,6 +415,7 @@ export function createHazards({
       const vy = Number(l.velocity?.y) || 0;
       const speed = Math.hypot(vx, vy);
       if (speed < 10 || !l.curA || !l.curB) continue;
+      const remTele = Math.max(0, (Number(l.telegraphSec) || 0) - (Number(l.elapsedSec) || 0));
 
       const dirX = vx / speed;
       const dirY = vy / speed;
@@ -425,7 +436,7 @@ export function createHazards({
         const totalDist = Math.hypot(dx, dy);
         if (along < -24 || along > speed * 0.45 || totalDist - Math.abs(along) > 48) continue;
 
-        const tti = along / speed;
+        const tti = along / speed + remTele;
         if (tti < -0.05 || tti > 0.35) continue;
 
         const dodgeKey = `${id}:${l.id}`;
@@ -486,9 +497,19 @@ export function createHazards({
   function isWalkableBreakableBridge(ent) {
     const model = String(ent?.model || "");
     if (model && getWalkableBreakableBoxes().has(model)) return true;
+    const entId = Number(ent?.id) || 0;
+    const cacheKey = entId > 0 ? `id:${entId}` : model ? `model:${model}` : "";
+    if (cacheKey && nonWalkableBreakables.has(cacheKey)) return false;
+    if (!isWalkableBridgeBounds(ent?.mins, ent?.maxs)) {
+      if (cacheKey) nonWalkableBreakables.add(cacheKey);
+      return false;
+    }
     const box = normalizeBreakableBox(ent);
-    if (box && hasVerticalPassageNodes(reze, box)) return false;
-    return isWalkableBridgeBounds(ent?.mins, ent?.maxs);
+    if (box && hasVerticalPassageNodes(reze, box)) {
+      if (cacheKey) nonWalkableBreakables.add(cacheKey);
+      return false;
+    }
+    return true;
   }
 
   function onBreakableDamage(ev) {

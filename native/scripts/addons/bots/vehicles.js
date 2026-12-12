@@ -5,6 +5,8 @@ import { createVehicleStaging } from "./vehicle_staging.js";
 const VEHICLE_BOARD_RANGE_XY = 950;
 const DIRECT_STEER_RANGE_XY = 640;
 const DIRECT_STEER_MAX_Z_DIFF = 88;
+const FAILED_PROBE_RETRY_SEC = 5.0;
+const FAILED_PROBE_MOVE_DIST = 64;
 const DEG2RAD = Math.PI / 180;
 
 function distXY(a, b) {
@@ -85,6 +87,7 @@ export function createVehicles({
 }) {
   const vehicleCache = new Map();
   const geometryCache = new Map();
+  const failedProbes = new Map();
   const initialOrigins = new Map();
   const boardingBots = new Set();
   const botBoardState = new Map();
@@ -113,6 +116,7 @@ export function createVehicles({
   function onRoundStartPre() {
     vehicleCache.clear();
     geometryCache.clear();
+    failedProbes.clear();
     initialOrigins.clear();
     boardingBots.clear();
     botBoardState.clear();
@@ -147,6 +151,17 @@ export function createVehicles({
   function probeVehicleGeometry(v, liveEnt, worldOrg, yaw) {
     const cached = geometryCache.get(v.bspIndex);
     if (cached?.probed) return cached;
+
+    const now = Number(reze.server?.gameTime) || 0;
+    const failed = failedProbes.get(v.bspIndex);
+    if (
+      failed &&
+      dist3D(worldOrg, failed.origin) <= FAILED_PROBE_MOVE_DIST &&
+      now - failed.at < FAILED_PROBE_RETRY_SEC
+    ) {
+      return defaultVehicleGeometry(v);
+    }
+    failedProbes.delete(v.bspIndex);
 
     const fallback = defaultVehicleGeometry(v);
     if (
@@ -185,6 +200,7 @@ export function createVehicles({
     }
 
     if (rawPts.length === 0) {
+      failedProbes.set(v.bspIndex, { at: now, origin: { ...worldOrg } });
       return fallback;
     }
 
@@ -295,9 +311,10 @@ export function createVehicles({
   function steerBot(id, player, state) {
     const liveEnt = state.liveEnt;
     const v = state.vehicle;
-    const worldOrg = isNonZeroVec(liveEnt?.origin) ? liveEnt.origin : v.boardingOrigin;
+    const liveValid = Boolean(liveEnt && liveEnt.valid);
+    const worldOrg = liveValid && isNonZeroVec(liveEnt.origin) ? liveEnt.origin : v.boardingOrigin;
     if (!worldOrg) return;
-    const yaw = Number(liveEnt?.angles?.y) || 0;
+    const yaw = liveValid ? Number(liveEnt.angles?.y) || 0 : 0;
     const geom = state.geom;
 
     const localBot = worldToLocal(worldOrg, yaw, player.origin);
