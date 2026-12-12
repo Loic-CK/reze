@@ -49,7 +49,8 @@ function parseFlagsToBits(flags) {
 
 export function canPlayerUseClass(id, cls) {
   if (!cls || !cls.flagsBits) return true;
-  if (!state.classFlagChecker) return true;
+  // Fail closed: without a flag checker, restricted classes stay unavailable.
+  if (!state.classFlagChecker) return false;
   return state.classFlagChecker(id, flagsBitsToString(cls.flagsBits));
 }
 
@@ -136,6 +137,10 @@ export function registerClass(spec) {
   const rawGrav = spec.gravity ?? spec.grav ?? defGrav;
   const rawKbRes = spec.knockbackRes ?? spec.knockback_res ?? spec.knockback_resist ?? spec.knockback ?? 1.0;
   const rawDmg = spec.damageMult ?? spec.damage_mult ?? spec.damage ?? spec.damage_dealt ?? 1.0;
+  // Number.isFinite (not `|| 1.0`) so an explicit 0 knockback resistance or
+  // damage multiplier survives instead of being replaced by the default.
+  const kbResNum = Number(rawKbRes);
+  const dmgNum = Number(rawDmg);
   const rawModel = spec.model ?? spec.player_model ?? "";
   const rawVModel =
     spec.clawVModel ?? spec.claw_vmodel ?? spec.viewmodel ?? spec.v_model ?? spec.vmodel ?? spec.claw_model ?? "";
@@ -165,8 +170,8 @@ export function registerClass(spec) {
       armor: Math.max(0.0, Number(rawArmor) || 0.0),
       speed: clamp(Number(rawSpeed) || 250.0, 1.0, 900.0),
       gravity: clamp(Number(rawGrav) || defGrav, 0.05, 4.0),
-      knockbackRes: clamp(Number(rawKbRes) || 1.0, 0.0, 10.0),
-      damageMult: clamp(Number(rawDmg) || 1.0, 0.0, 10.0),
+      knockbackRes: clamp(Number.isFinite(kbResNum) ? kbResNum : 1.0, 0.0, 10.0),
+      damageMult: clamp(Number.isFinite(dmgNum) ? dmgNum : 1.0, 0.0, 10.0),
       model,
       clawVModel,
       clawPModel,
@@ -188,8 +193,8 @@ export function registerClass(spec) {
     armor: Math.max(0.0, Number(rawArmor) || 0.0),
     speed: clamp(Number(rawSpeed) || 250.0, 1.0, 900.0),
     gravity: clamp(Number(rawGrav) || defGrav, 0.05, 4.0),
-    knockbackRes: clamp(Number(rawKbRes) || 1.0, 0.0, 10.0),
-    damageMult: clamp(Number(rawDmg) || 1.0, 0.0, 10.0),
+    knockbackRes: clamp(Number.isFinite(kbResNum) ? kbResNum : 1.0, 0.0, 10.0),
+    damageMult: clamp(Number.isFinite(dmgNum) ? dmgNum : 1.0, 0.0, 10.0),
     model,
     clawVModel,
     clawPModel,
@@ -230,7 +235,7 @@ export function loadClassesFromConfig() {
 
 export function findFirstClassForRole(team, role) {
   for (const cls of state.classList) {
-    if (cls.team === team && cls.role === role && !cls.flags) return cls.id;
+    if (cls.team === team && cls.role === role && !cls.flagsBits) return cls.id;
   }
   for (const cls of state.classList) {
     if (cls.team === team && cls.role === role) return cls.id;

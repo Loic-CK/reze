@@ -146,7 +146,14 @@ export function initClasses() {
     syncDoubleJumpMask();
   });
 
-  core.on("player_killed_post", () => {
+  core.on("player_killed_post", (ev) => {
+    const victimId =
+      typeof ev?.victim === "number" ? ev.victim : ev?.victim?.id ?? ev?.victimId ?? 0;
+    // Modifiers must not survive death: clear them so the next spawn starts
+    // from the class baseline (matches infect_post/humanize_post handling).
+    if (isValidPlayerId(victimId)) {
+      clearModifiers(victimId, null, false);
+    }
     syncDoubleJumpMask();
   });
 
@@ -260,4 +267,71 @@ export function initClasses() {
       }
     }
   });
+}
+
+// ============================================================================
+// Hot-reload snapshot / restore (lifecycle registry surface)
+// ============================================================================
+
+export function snapshotClasses() {
+  reze.state.set("classes.playerClassId", [...state.playerClassId]);
+  reze.state.set(
+    "classes.playerNextClass",
+    state.playerNextClass.map((row) => ({ ...row }))
+  );
+  reze.state.set("classes.switchedThisRound", [...state.switchedThisRound]);
+  reze.state.set("classes.appliedModel", [...state.appliedModel]);
+}
+
+export function restoreClasses() {
+  const classIds = reze.state.get("classes.playerClassId");
+  if (Array.isArray(classIds)) {
+    for (let id = 1; id < MAX_SLOTS && id < classIds.length; id++) {
+      const cid = Number(classIds[id]);
+      state.playerClassId[id] = Number.isFinite(cid) ? cid : -1;
+    }
+  }
+
+  const nextClasses = reze.state.get("classes.playerNextClass");
+  if (Array.isArray(nextClasses)) {
+    for (let id = 1; id < MAX_SLOTS && id < nextClasses.length; id++) {
+      const row = nextClasses[id];
+      if (!row || typeof row !== "object") continue;
+      const humanNext = Number(row[core.Team.HUMAN]);
+      const zombieNext = Number(row[core.Team.ZOMBIE]);
+      state.playerNextClass[id][core.Team.HUMAN] = Number.isFinite(humanNext) ? humanNext : -1;
+      state.playerNextClass[id][core.Team.ZOMBIE] = Number.isFinite(zombieNext) ? zombieNext : -1;
+    }
+  }
+
+  const switched = reze.state.get("classes.switchedThisRound");
+  if (Array.isArray(switched)) {
+    for (let id = 1; id < MAX_SLOTS && id < switched.length; id++) {
+      state.switchedThisRound[id] = switched[id] ? 1 : 0;
+    }
+  }
+
+  const applied = reze.state.get("classes.appliedModel");
+  if (Array.isArray(applied)) {
+    for (let id = 1; id < MAX_SLOTS && id < applied.length; id++) {
+      state.appliedModel[id] = String(applied[id] || "");
+    }
+  }
+
+  // The "core" module restores logical teams before this runs (dependency
+  // order), so recompute effective stats against the restored teams and
+  // re-sync the double-jump mask.
+  const maxPlayers = Math.min(reze.server.maxPlayers, MAX_SLOTS - 1);
+  for (let id = 1; id <= maxPlayers; id++) {
+    const p = reze.players.byId(id);
+    if (p && p.connected) {
+      recomputeStats(id, true);
+    }
+  }
+  syncDoubleJumpMask();
+
+  reze.state.del("classes.playerClassId");
+  reze.state.del("classes.playerNextClass");
+  reze.state.del("classes.switchedThisRound");
+  reze.state.del("classes.appliedModel");
 }

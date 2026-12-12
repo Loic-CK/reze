@@ -49,6 +49,8 @@ export function createEscapeController({ reze, core }) {
     const ent = reze.entities.createTriggerBox(mins, maxs, String(label || "ESCAPE"));
     if (ent && ent.valid) {
       zoneIds.add(ent.id);
+      // Persist runtime escape zones so they survive hot-reloads.
+      reze.state.set("director.escapeZoneIds", [...zoneIds]);
     }
     return ent && ent.valid ? ent.id : 0;
   }

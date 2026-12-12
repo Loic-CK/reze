@@ -53,6 +53,25 @@ export function createTriggerProcessor({
       return;
     }
 
+    const defendSecs =
+      rule && rule.defendSeconds > 0
+        ? rule.defendSeconds
+        : bspObj && bspObj.defendSeconds > 0
+          ? bspObj.defendSeconds
+          : 0;
+
+    const manualEscape = Boolean(rule && rule.source !== "bsp" && rule.isEscape);
+    const autoEscape = Boolean(
+      ((rule && rule.isEscape) || (bspObj && bspObj.isEscape)) && defendSecs <= 0
+    );
+    // Escape-only objectives are human-win triggers: a non-human activator
+    // must be ignored BEFORE recording cooldowns/firedThisRound or emitting
+    // trigger_activated, otherwise zombies could brick once_per_round escape
+    // triggers for the rest of the round.
+    if ((manualEscape || autoEscape) && !(activatorAlive && core.isHuman(activatorId))) {
+      return;
+    }
+
     const cdKey = `${kind}:${ent.id}`;
     if (rule && rule.oncePerRound && firedThisRound.has(cdKey)) {
       return;
@@ -95,12 +114,6 @@ export function createTriggerProcessor({
       reward: rule ? rule.reward : 0,
     });
 
-    const defendSecs =
-      rule && rule.defendSeconds > 0
-        ? rule.defendSeconds
-        : bspObj && bspObj.defendSeconds > 0
-          ? bspObj.defendSeconds
-          : 0;
     if (defendSecs > 0) {
       startDefend(label, defendSecs, activatorAlive ? activator.id : 0);
     }
@@ -109,10 +122,6 @@ export function createTriggerProcessor({
       setStage(rule.stage, rule.stageName || `Stage ${rule.stage}`);
     }
 
-    const manualEscape = Boolean(rule && rule.source !== "bsp" && rule.isEscape);
-    const autoEscape = Boolean(
-      ((rule && rule.isEscape) || (bspObj && bspObj.isEscape)) && defendSecs <= 0
-    );
     if (manualEscape || autoEscape) {
       if (activatorAlive && core.isHuman(activator.id)) {
         triggerEscapeWin(activator.id);

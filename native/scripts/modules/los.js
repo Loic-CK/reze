@@ -74,20 +74,30 @@ export function eyeOf(p) {
  *   overrides for sample step, hull selection, max distance, the entity to
  *   ignore in hull/trace tests (0 = none), and the endpoint clearance.
  * @returns {{ blocked: boolean, dist: number, samples: number, blockedAt: Vec3 | null }}
- *   blocked=true when a sample collides with the world; samples is the planned
- *   interior sample count (0 when the check short-circuits: dist <= 0,
- *   disabled or dist > maxDist; 1 for the close-range traceLine path);
- *   blockedAt is the first blocked sample or null.
+ *   blocked=true when a sample collides with the world; samples is the number
+ *   of interior samples actually tested (0 when the check short-circuits:
+ *   dist <= 0, disabled or dist > maxDist; 1 for the close-range traceLine
+ *   path); blockedAt is the first blocked sample or null.
  */
 function walk(from, to, opts) {
   const dist = reze.vec.distance(from, to);
   const maxDist = opts?.maxDist ?? cfg.get("los.max_dist", 4096.0);
   const ignoreEnt = Number(opts?.ignoreEnt) || 0;
-  const selfClearance = Math.max(0, Number(opts?.selfClearance ?? 36.0));
+  // Sanitize non-finite overrides so NaN/Infinity cannot poison the loop.
+  const selfClearanceOpt = Number(opts?.selfClearance);
+  const selfClearance = Math.max(
+    0,
+    Number.isFinite(selfClearanceOpt) ? selfClearanceOpt : 36.0
+  );
   if (dist <= 0 || !isEnabled() || dist > maxDist) {
     return { blocked: false, dist, samples: 0, blockedAt: null };
   }
-  const step = Math.max(4, opts?.step ?? cfg.get("los.sample_step", 24.0));
+  const stepOpt = Number(opts?.step);
+  const cfgStep = Number(cfg.get("los.sample_step", 24.0));
+  const step = Math.max(
+    4,
+    Number.isFinite(stepOpt) ? stepOpt : Number.isFinite(cfgStep) ? cfgStep : 24.0
+  );
   const duck = opts?.duck ?? cfg.get("los.test_duck_hull", true);
   const stand = opts?.stand ?? cfg.get("los.test_stand_hull", false);
   // Close range (dist <= selfClearance * 2): every interior hull sample would
@@ -97,7 +107,8 @@ function walk(from, to, opts) {
   // ignoreEnt instead; a hit on the ignored entity is not a block, and a
   // start-inside-own-hull (startSolid, possible when ignoreEnt=0) is clear.
   if (dist <= selfClearance * 2 && typeof reze.entities.traceLine === "function") {
-    const tr = reze.entities.traceLine(from, to, ignoreEnt);
+    // ignoreMonsters=true: monster hulls must not block player LOS here.
+    const tr = reze.entities.traceLine(from, to, ignoreEnt, true);
     const hitIgnored = ignoreEnt > 0 && !!tr && tr.hitEnt === ignoreEnt;
     if (tr && tr.fraction < 1.0 && !tr.startSolid && !hitIgnored) {
       return { blocked: true, dist, samples: 1, blockedAt: tr.endPos };
@@ -122,10 +133,10 @@ function walk(from, to, opts) {
     };
     tested++;
     if (duck && !reze.entities.isHullVacant(s, true, ignoreEnt)) {
-      return { blocked: true, dist, samples: planned, blockedAt: s };
+      return { blocked: true, dist, samples: tested, blockedAt: s };
     }
     if (stand && !reze.entities.isHullVacant(s, false, ignoreEnt)) {
-      return { blocked: true, dist, samples: planned, blockedAt: s };
+      return { blocked: true, dist, samples: tested, blockedAt: s };
     }
   }
   // `samples` reports the interior points actually tested; if the clearance
@@ -160,9 +171,9 @@ export function hasLOS(from, to, opts) {
  *   overrides; defaults come from `los.*` in core.json (see hasLOS for
  *   `ignoreEnt` / `selfClearance`).
  * @returns {{ blocked: boolean, dist: number, samples: number, blockedAt: Vec3 | null }}
- *   blocked = line is obstructed, dist = segment length, samples = planned
- *   interior sample count (1 on the close-range traceLine path, 0 when
- *   short-circuited: dist <= 0, disabled or dist > maxDist), blockedAt =
+ *   blocked = line is obstructed, dist = segment length, samples = number of
+ *   interior samples actually tested (1 on the close-range traceLine path, 0
+ *   when short-circuited: dist <= 0, disabled or dist > maxDist), blockedAt =
  *   first blocked sample or null.
  */
 export function losInfo(from, to, opts) {

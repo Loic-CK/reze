@@ -79,7 +79,9 @@ export function initCombat() {
   core.on("round_start", () => {
     state.impactGrenadeEnts.clear();
     for (let id = 1; id < MAX_SLOTS; id++) {
-      resetPlayerCombatState(id, false);
+      // shouldClearGrenades=true: custom grenade bindings must not leak
+      // across rounds (and across deaths, see damage.js player_killed_post).
+      resetPlayerCombatState(id, true);
     }
   });
 

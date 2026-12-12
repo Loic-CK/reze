@@ -637,22 +637,26 @@ function testSelectedZone(playerId) {
 
   // Drop noclip and teleport the admin above the zone floor to watch the wave
   const ent = reze.entities.byId(playerId);
-  if (p.alive && ent && ent.valid) {
+  const origin = zone.origin || zone.emitterOrigin;
+  if (p.alive && ent && ent.valid && origin) {
     ent.moveType = MOVETYPE_WALK;
-    const floorZ = typeof zone.floorZ === "number" ? zone.floorZ : zone.origin.z;
-    ent.origin = { x: zone.origin.x, y: zone.origin.y, z: floorZ + 40 };
+    const floorZ = typeof zone.floorZ === "number" ? zone.floorZ : origin.z;
+    ent.origin = { x: origin.x, y: origin.y, z: floorZ + 40 };
   }
 
   let restored = false;
-  let safetyId = 0;
   const restoreFn = () => {
     if (restored) return;
     restored = true;
-    if (safetyId) {
-      reze.clearTimer(safetyId);
-      zoneEditorState.previewTimers.delete(safetyId);
+    if (session.previewTimerId) {
+      reze.clearTimer(session.previewTimerId);
+      zoneEditorState.previewTimers.delete(session.previewTimerId);
+      session.previewTimerId = 0;
     }
-    if (!zoneEditorState.sessions.has(playerId)) return;
+    // Only restore when THIS exact session is still the active one: the
+    // player may have exited and re-entered the editor since the preview
+    // started, and a stale restoreFn must not touch the new session.
+    if (zoneEditorState.sessions.get(playerId) !== session) return;
     session.testing = false;
     const p2 = reze.players.byId(playerId);
     const ent2 = p2 ? reze.entities.byId(playerId) : null;
@@ -663,8 +667,8 @@ function testSelectedZone(playerId) {
   };
 
   // Safety net in case the adapter never calls onDone
-  safetyId = reze.setTimeout(restoreFn, 45000);
-  zoneEditorState.previewTimers.add(safetyId);
+  session.previewTimerId = reze.setTimeout(restoreFn, 45000);
+  zoneEditorState.previewTimers.add(session.previewTimerId);
 
   try {
     adapter.onTestZone(playerId, zone, restoreFn);

@@ -267,6 +267,10 @@ export function openClassMenu(id, team = null) {
   p.showMenu(
     { title, items, timeoutSec: 30, exitOption: true },
     (_itemIdx, itemId) => {
+      // Exit (slot 0) and menu timeout deliver an empty/absent itemId; guard
+      // BEFORE Number() coercion so they never resolve to class id 0. Item
+      // ids are strings, so the valid class "0" still passes this check.
+      if (!itemId) return;
       handleClassSelection(id, Number(itemId));
     }
   );
@@ -301,7 +305,14 @@ function handleClassSelection(id, classId) {
     (team === core.Team.ZOMBIE && core.isZombie(id)) ||
     (team === core.Team.HUMAN && core.isHuman(id));
 
-  if (p.alive && sameTeam && core.getRole(id) !== core.Role.BOSS) {
+  const role = core.getRole(id);
+  if (
+    p.alive &&
+    sameTeam &&
+    role !== core.Role.BOSS &&
+    role !== core.Role.FIRST_ZOMBIE &&
+    role !== core.Role.HERO
+  ) {
     if (state.playerClassId[id] === cls.id) {
       p.chat(`^4[ReZE]^1 You are already playing as ^3${cls.name}^1.`);
     } else if (!state.switchedThisRound[id]) {

@@ -70,6 +70,11 @@ export function exitEditor(playerId) {
   const session = zoneEditorState.sessions.get(playerId);
   if (!session) return false;
   session.menuOpen = false;
+  if (session.previewTimerId) {
+    reze.clearTimer(session.previewTimerId);
+    zoneEditorState.previewTimers.delete(session.previewTimerId);
+    session.previewTimerId = 0;
+  }
 
   const p = reze.players.byId(playerId);
   const ent = p ? reze.entities.byId(playerId) : null;
@@ -257,6 +262,7 @@ export function enterEditor(playerId, typeKey = "laser") {
     noclip: true,
     menuOpen: false,
     testing: false,
+    previewTimerId: 0,
     snapYawDeg: 0,
     draftEmitter: null,
     selectedZoneId: zones.length > 0 ? zones[0].id : null,

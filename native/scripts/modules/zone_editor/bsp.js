@@ -86,8 +86,9 @@ export function matchesBspSource(bspKey, liveEnt) {
 
 /**
  * Resolves a stored `bspTargetname` key back to its BSP entity on the current
- * map. Returns `{ key, label, classname, position, mins, maxs, hasBrushBounds }`
- * or null when no entity matches.
+ * map. Returns `{ key, label, classname, position, origin, mins, maxs,
+ * hasBrushBounds }` or null when no entity matches. `mins`/`maxs` are the raw
+ * (origin-local) brush bounds; callers needing world space must add `origin`.
  */
 export function resolveBspSourceInfo(bspKey) {
   const k = String(bspKey || "").trim();
@@ -121,6 +122,7 @@ export function resolveBspSourceInfo(bspKey) {
     label: formatBspSource(k),
     classname: match.classname,
     position: bspEntityPos(match),
+    origin: match.origin || { x: 0, y: 0, z: 0 },
     mins: match.mins,
     maxs: match.maxs,
     hasBrushBounds: Boolean(match.hasBrushBounds),
@@ -177,7 +179,15 @@ function pointToBoxDist(pt, mins, maxs) {
 
 /** Bounding box of a BSP candidate: real brush bounds, else a 24u cube at its position. */
 function candBox(e) {
-  if (e.hasBrushBounds && e.mins && e.maxs) return { mins: e.mins, maxs: e.maxs };
+  if (e.hasBrushBounds && e.mins && e.maxs) {
+    // Origin-brush BSP entities keep local mins/maxs; add the entity origin
+    // so the bounds are world-space like the fallback cube below.
+    const o = e.origin || { x: 0, y: 0, z: 0 };
+    return {
+      mins: { x: e.mins.x + o.x, y: e.mins.y + o.y, z: e.mins.z + o.z },
+      maxs: { x: e.maxs.x + o.x, y: e.maxs.y + o.y, z: e.maxs.z + o.z },
+    };
+  }
   const p = bspEntityPos(e) || { x: 0, y: 0, z: 0 };
   return {
     mins: { x: p.x - 24, y: p.y - 24, z: p.z - 24 },

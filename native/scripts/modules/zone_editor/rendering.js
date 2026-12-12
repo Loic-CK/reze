@@ -158,13 +158,24 @@ export function onRenderTick() {
         const info = resolveBspSourceInfo(sel.bspTargetname);
         if (info) {
           const pos = info.position || { x: 0, y: 0, z: 0 };
+          // Origin-brush BSP entities keep local mins/maxs: add the entity
+          // origin so the wireframe box lands in world space.
+          const org = info.origin || { x: 0, y: 0, z: 0 };
           const mn =
             info.hasBrushBounds && info.mins
-              ? info.mins
+              ? {
+                  x: info.mins.x + org.x,
+                  y: info.mins.y + org.y,
+                  z: info.mins.z + org.z,
+                }
               : { x: pos.x - 24, y: pos.y - 24, z: pos.z - 24 };
           const mx =
             info.hasBrushBounds && info.maxs
-              ? info.maxs
+              ? {
+                  x: info.maxs.x + org.x,
+                  y: info.maxs.y + org.y,
+                  z: info.maxs.z + org.z,
+                }
               : { x: pos.x + 24, y: pos.y + 24, z: pos.z + 24 };
           const gold = { r: 255, g: 215, b: 40 };
           drawBoxWire(playerId, mn, mx, 4, gold, 240, drawP2);

@@ -179,12 +179,23 @@ export function createBossTracker({ reze, core }) {
       b.active = b.curHp > 0;
       if (b.active) activeBossEnt = ev.entity.id;
     }
+
+    // Keep NextClient Boss HP bars in sync (handleBossDamaged reads
+    // entId/ent + hp/curHp + maxHp; see addons/nextclient.js).
+    core.emit("boss_damaged", {
+      entId: b.ent,
+      name: b.name,
+      hp: b.curHp,
+      maxHp: b.maxHp,
+      attackerId: ev.attacker && ev.attacker.id >= 1 ? ev.attacker.id : 0,
+      damage: Number(ev.damage) || 0,
+    });
   }
 
   function handleBreakableKilled(ev) {
     if (!ev.entity) return;
     const b = bosses.get(ev.entity.id);
-    if (!b) return;
+    if (!b || !b.active) return;
     b.active = false;
     b.curHp = 0;
     if (activeBossEnt === ev.entity.id) activeBossEnt = 0;

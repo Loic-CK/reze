@@ -1,4 +1,3 @@
-import * as reze from "reze";
 import { MAX_SLOTS } from "../../core/constants.js";
 import { clamp, isValidPlayerId, stripQuotes } from "../../core/utils.js";
 export { MAX_SLOTS, clamp, isValidPlayerId, stripQuotes };

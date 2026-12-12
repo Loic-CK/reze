@@ -384,7 +384,9 @@ export function initMapProfiler() {
   if (initialized) return;
   initialized = true;
   reze.on("map_start", () => {
-    if (isEnabled()) profileCurrentMap();
+    // force=true: rebuild from the live BSP graph instead of reusing a stale
+    // cached reze.state/reze.storage profile (updated BSPs / Stripper patches).
+    if (isEnabled()) profileCurrentMap(true);
   });
   reze.on("after_reload", () => {
     if (isEnabled()) profileCurrentMap();

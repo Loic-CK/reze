@@ -1,6 +1,8 @@
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
+import * as admin from "../admin.js";
 import * as classes from "../classes.js";
+import * as zoneEditor from "../zone_editor.js";
 import { processKnockbackV2 } from "./knockback.js";
 import { clearPlayerGrenades, state } from "./state.js";
 import {
@@ -41,14 +43,21 @@ export function getTopDamager() {
   return { id: bestId, damage: bestDamage };
 }
 
+// Pre-infection max-health capture: the classes module raises the victim's
+// MAX_HEALTH to zombie values on infect_post (whose handler runs before
+// combat's), so infection assists must be judged against the victim's
+// pre-infection (human) max health recorded on infect_pre.
+const preInfectMaxHealth = new Float64Array(MAX_SLOTS);
+
 export function getAssister(
   victimId,
   killerId = 0,
-  minRatio = state.assistMinRatio
+  minRatio = state.assistMinRatio,
+  maxHpOverride = 0.0
 ) {
   if (!isValidPlayerId(victimId)) return 0;
 
-  let maxHp = classes.getStat(victimId, classes.Stat.MAX_HEALTH);
+  let maxHp = maxHpOverride > 0.0 ? maxHpOverride : classes.getStat(victimId, classes.Stat.MAX_HEALTH);
   if (maxHp <= 0.0) {
     const vp = reze.players.byId(victimId);
     maxHp = vp && vp.maxHealth > 0 ? vp.maxHealth : 100.0;
@@ -144,6 +153,16 @@ export function handlePlayerTakeDamage(ev) {
   const attacker = ev.attacker;
   if (!victim || !victim.alive || !attacker || attacker.id === victim.id) return;
 
+  if (ev.cancelled) return;
+
+  // Protected victims (admin god mode / zone editor noclip sessions) must be
+  // cancelled BEFORE any bookkeeping: no damage recording, no damage_dealt,
+  // no knockback, no armor drain, no infection.
+  if (admin.isGodMode(victim.id) || zoneEditor.isEditing(victim.id)) {
+    ev.cancel();
+    return;
+  }
+
   if (state.blockPreActiveDmg) {
     const st = core.getState();
     if (
@@ -181,6 +200,12 @@ export function handlePlayerTakeDamage(ev) {
       ev.hitgroup,
       ev.damageBits
     );
+
+    // Fully absorbed / scaled-away hits must not drain armor or infect.
+    if (scaledDmg <= 0.0) {
+      ev.cancel();
+      return;
+    }
 
     if (
       (state.bossKillsHuman && core.isBoss(attacker.id)) ||
@@ -313,6 +338,13 @@ export function handleInfectPre(ev) {
   const reason = ev.reason;
   if (!isValidPlayerId(victimId)) return;
 
+  // Capture the victim's pre-infection (human) max health before the classes
+  // module rewrites it to zombie values on infect_post; infection assists are
+  // judged against this baseline.
+  const preMax = classes.getStat(victimId, classes.Stat.MAX_HEALTH);
+  preInfectMaxHealth[victimId] =
+    Number.isFinite(preMax) && preMax > 0.0 ? preMax : 100.0;
+
   if (reason === core.InfectReason.CLAW && isValidPlayerId(attackerId)) {
     const att = reze.players.byId(attackerId);
     if (isFrozenAttacker(att)) {
@@ -333,7 +365,12 @@ export function handleInfectPost({ victim, attacker }) {
   if (!isValidPlayerId(victim)) return;
 
   if (isValidPlayerId(attacker) && attacker !== victim) {
-    const assisterId = getAssister(victim, attacker, state.assistMinRatio);
+    const assisterId = getAssister(
+      victim,
+      attacker,
+      state.assistMinRatio,
+      preInfectMaxHealth[victim]
+    );
     if (assisterId > 0) {
       core.emit("assist", {
         assisterId,
@@ -344,6 +381,7 @@ export function handleInfectPost({ victim, attacker }) {
     }
   }
 
+  preInfectMaxHealth[victim] = 0.0;
   for (let i = 1; i < MAX_SLOTS; i++) {
     state.damageTo[i][victim] = 0.0;
   }
@@ -381,6 +419,10 @@ export function handlePlayerKilledPost({ victim, attacker }) {
       damageDealt: state.damageTo[assisterId][victimId],
     });
   }
+
+  // Custom grenade bindings must not leak across death.
+  clearPlayerGrenades(victimId);
+  preInfectMaxHealth[victimId] = 0.0;
 
   for (let i = 1; i < MAX_SLOTS; i++) {
     state.damageTo[i][victimId] = 0.0;

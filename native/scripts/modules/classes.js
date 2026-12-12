@@ -35,4 +35,4 @@ export {
   applyClass,
   openClassMenu,
 } from "./classes/selection.js";
-export { initClasses } from "./classes/lifecycle.js";
+export { initClasses, snapshotClasses, restoreClasses } from "./classes/lifecycle.js";

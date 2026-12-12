@@ -51,8 +51,11 @@ export function refreshConfigSettings() {
     100.0,
     800.0
   );
+  // Number.isFinite (not `|| 1`) so an explicit 0 (double jump disabled)
+  // survives instead of being replaced by the default.
+  const djMaxAir = Number(cfg.get("movement.double_jump_max_air", 1));
   state.cfgDoubleJumpMaxAir = clamp(
-    Math.floor(Number(cfg.get("movement.double_jump_max_air", 1)) || 1),
+    Math.floor(Number.isFinite(djMaxAir) ? djMaxAir : 1),
     0,
     10
   );

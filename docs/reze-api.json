@@ -14628,9 +14628,11 @@
         "recomputeStats",
         "registerClass",
         "removeModifier",
+        "restoreClasses",
         "setClassFlagChecker",
         "setNextClass",
-        "setPlayerClass"
+        "setPlayerClass",
+        "snapshotClasses"
       ],
       "description": "ReZE Native — Classes, Composable Stat Modifiers & Movement Engine. Compatibility facade for consumers of `modules/classes.js`. Implementation details live in focused modules under `modules/classes/`."
     },
@@ -14681,6 +14683,7 @@
         "getStageName",
         "initDirector",
         "registerBoss",
+        "restoreDirector",
         "setBoss",
         "setLeader",
         "setSemiclipMode",

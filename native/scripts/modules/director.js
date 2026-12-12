@@ -57,7 +57,8 @@ const unstuckNextAllowed = new Map(); // playerId -> gameTime
 // QoL: Late-Join Auto-Zombie
 let lateJoinEnabled = true;
 let lateJoinGrace = 10.0;
-const lateJoinQueue = new Map(); // playerId -> spawnAtGameTime
+const lateJoinQueue = new Map(); // playerId -> { dueAt, expiresAt }
+let activePhaseStartedAt = 0; // gameTime when the current ACTIVE phase began
 
 // QoL: 1Hz AFK Monitor
 let afkEnabled = true;
@@ -447,6 +448,15 @@ export function triggerEscapeWin(activatorId = 0) {
 }
 
 /**
+ * Re-sync semiclip logical teams after a hot-reload. The "core" module
+ * restores teams before this runs (dependency order), so mid-round reloads
+ * re-apply the native semiclip cache.
+ */
+export function restoreDirector() {
+  syncAllSemiclipTeams();
+}
+
+/**
  * Initialize director state, restore hot-reload values, and register map,
  * config, player, command, and round lifecycle handlers. Repeated calls are no-ops.
  */
@@ -498,6 +508,17 @@ export function initDirector() {
     setLeader(0);
     core.emit("leader_lost", { leaderId: prevLeader, name: prevName, reason });
   }
+
+  // Track when the ACTIVE phase begins so late-join grace is measured against
+  // active-phase time, not roundElapsed (which includes the countdown).
+  if (core.getState() === core.State.ACTIVE) {
+    activePhaseStartedAt = reze.server.gameTime;
+  }
+  core.on("state_changed", (ev) => {
+    if (ev && ev.newState === core.State.ACTIVE) {
+      activePhaseStartedAt = reze.server.gameTime;
+    }
+  });
 
   // Core lifecycle hooks
   core.on("round_start", () => {
@@ -556,9 +577,12 @@ export function initDirector() {
       lateJoinEnabled &&
       !player.hltv &&
       core.getState() === core.State.ACTIVE &&
-      reze.server.roundElapsed > lateJoinGrace
+      reze.server.gameTime - activePhaseStartedAt > lateJoinGrace
     ) {
-      lateJoinQueue.set(player.id, reze.server.gameTime + 1.5);
+      const now = reze.server.gameTime;
+      // Retry on later ticks while the player is still unassigned to a CS
+      // team; only drop after the bounded 15s window expires.
+      lateJoinQueue.set(player.id, { dueAt: now + 1.5, expiresAt: now + 15.0 });
     }
   });
 
@@ -660,24 +684,30 @@ export function initDirector() {
     defendController.tick(gameTime);
 
     if (lateJoinQueue.size > 0) {
-      for (const [pid, when] of lateJoinQueue.entries()) {
-        if (gameTime < when) continue;
-        lateJoinQueue.delete(pid);
+      for (const [pid, entry] of lateJoinQueue.entries()) {
+        if (!entry || gameTime < entry.dueAt) continue;
         const p = reze.players.byId(pid);
-        if (!p || !p.connected || p.alive || p.hltv) continue;
-        if (core.getState() === core.State.ACTIVE) {
-          // AMXX ProcessLateJoinRespawn (reze_director.sma:866-890): T/CT check, zombie respawn,
-          // LATE_JOIN infect if previously human, non-bot chat message
-          const wasHuman = core.getTeam(pid) === core.Team.HUMAN;
-          const csTeam = p.team;
-          if (csTeam !== reze.CsTeam.Terrorist && csTeam !== reze.CsTeam.CT) continue;
-          core.respawn(pid, true);
-          if (wasHuman) {
-            core.infect(pid, 0, core.InfectReason.LATE_JOIN, false, true);
+        if (!p || !p.connected || p.alive || p.hltv) {
+          lateJoinQueue.delete(pid);
+          continue;
+        }
+        if (core.getState() !== core.State.ACTIVE) continue;
+        // AMXX ProcessLateJoinRespawn (reze_director.sma:866-890): T/CT check,
+        // zombie respawn, non-bot chat message. While the player is still
+        // Unassigned to a CS team, retry until the bounded timeout expires.
+        const csTeam = p.team;
+        if (csTeam !== reze.CsTeam.Terrorist && csTeam !== reze.CsTeam.CT) {
+          if (gameTime >= entry.expiresAt) {
+            lateJoinQueue.delete(pid);
           }
-          if (!p.bot) {
-            p.chat("^4[ReZE]^1 You joined mid-round and spawned as a ^3Zombie^1!");
-          }
+          continue;
+        }
+        lateJoinQueue.delete(pid);
+        // respawn(id, true) already assigns the zombie team/role, so the old
+        // follow-up core.infect(LATE_JOIN) was dead code and is removed.
+        core.respawn(pid, true);
+        if (!p.bot) {
+          p.chat("^4[ReZE]^1 You joined mid-round and spawned as a ^3Zombie^1!");
         }
       }
     }

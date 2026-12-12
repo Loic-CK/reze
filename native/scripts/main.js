@@ -129,15 +129,19 @@ function logStartupSummary(reason) {
       `[ReZE-JS] ========================================================`
   );
 
-  const prof = mapprofile.ensureProfile();
-  if (prof && prof.valid) {
-    const balance = prof.balance || mapprofile.getBalance(prof) || {};
-    reze.server.print(
-      `[ReZE-JS] Profile: win=${balance.winCondition ?? "unknown"} ` +
-        `stages=${(prof.stages || []).length} escape=${balance.escapeCount ?? 0} ` +
-        `defend=${balance.totalDefendSeconds ?? 0}s spawns=${prof.spawns ? prof.spawns.count : 0} ` +
-        `difficulty=${balance.difficultyScore ?? 0}`
-    );
+  // Profile summary is standalone-only: coexistence mode never loads the ReZE
+  // config/BSP profiling stack, so skip ensureProfile() there.
+  if (runtimeMode.standalone) {
+    const prof = mapprofile.ensureProfile();
+    if (prof && prof.valid) {
+      const balance = prof.balance || mapprofile.getBalance(prof) || {};
+      reze.server.print(
+        `[ReZE-JS] Profile: win=${balance.winCondition ?? "unknown"} ` +
+          `stages=${(prof.stages || []).length} escape=${balance.escapeCount ?? 0} ` +
+          `defend=${balance.totalDefendSeconds ?? 0}s spawns=${prof.spawns ? prof.spawns.count : 0} ` +
+          `difficulty=${balance.difficultyScore ?? 0}`
+      );
+    }
   }
 }
 
@@ -652,7 +656,13 @@ if (runtimeMode.standalone) {
       initialize: stripper.initStripper,
       cleanup: stripper.cleanupStripper,
     },
-    { id: "classes", dependencies: ["core"], initialize: classes.initClasses },
+    {
+      id: "classes",
+      dependencies: ["core"],
+      initialize: classes.initClasses,
+      snapshot: classes.snapshotClasses,
+      restore: classes.restoreClasses,
+    },
     {
       id: "combat",
       dependencies: ["core"],
@@ -665,6 +675,7 @@ if (runtimeMode.standalone) {
       id: "director",
       dependencies: ["core", "mapprofile"],
       initialize: director.initDirector,
+      restore: director.restoreDirector,
     },
     {
       id: "profiles",
