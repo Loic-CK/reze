@@ -111,6 +111,7 @@ export function discoverCustomPlugins(customDir = DEFAULT_CUSTOM_DIR) {
       specifier,
       defaultId,
       disabled: disabledSet.has(defaultId) || disabledSet.has(specifier),
+      disabledSet,
     });
   };
 
@@ -178,6 +179,12 @@ export function discoverCustomPlugins(customDir = DEFAULT_CUSTOM_DIR) {
       return a.defaultId.localeCompare(b.defaultId);
     });
   }
+
+  // Exposed so loadCustomPlugins can re-apply manifest order/disabled against
+  // each plugin's explicit def.id (which may differ from its filename).
+  discovered.manifestOrder = Array.isArray(manifest.order)
+    ? manifest.order.map((key) => String(key || "").trim()).filter(Boolean)
+    : [];
 
   return discovered;
 }
@@ -327,6 +334,26 @@ export async function loadCustomPlugins({
       continue;
     }
 
+    // Re-check manifest.disabled against the explicit def.id: a plugin file may
+    // define a different id than its filename, which discovery could not know.
+    if (entry.disabledSet?.has(def.id)) {
+      pluginRecords.set(def.id, {
+        id: def.id,
+        name: def.name,
+        version: def.version,
+        description: def.description,
+        specifier: entry.specifier,
+        dependencies: def.dependencies.slice(),
+        status: "disabled",
+        error: "Disabled in plugins.json",
+        def: null,
+        ctx: null,
+        dispose: null,
+        schemaUnsub: null,
+      });
+      continue;
+    }
+
     if (builtInSet.has(def.id) || loadedById.has(def.id)) {
       const msg = `Duplicate plugin id '${def.id}'`;
       reze.server.error(`[ReZE Plugins] ${msg} (${entry.specifier})`);
@@ -377,7 +404,39 @@ export async function loadCustomPlugins({
   }
 
   if (schemaRegistered) {
-    cfg.loadConfig();
+    // Re-validate custom plugin schemas without redundantly reloading native
+    // precache/stripper rules (they were already loaded on boot).
+    cfg.loadConfig({ reloadNativeRules: false });
+  }
+
+  // Re-apply manifest.order against explicit def.id (filenames may differ);
+  // orderLoadedPlugins iterates loadedById in insertion order.
+  const manifestOrder = Array.isArray(discovered.manifestOrder) ? discovered.manifestOrder : [];
+  if (manifestOrder.length > 0 && loadedById.size > 0) {
+    const priority = new Map();
+    manifestOrder.forEach((key, idx) => {
+      const k = String(key || "").trim();
+      if (k && !priority.has(k)) priority.set(k, idx);
+    });
+    const insertionIndex = new Map();
+    let pos = 0;
+    for (const record of loadedById.values()) insertionIndex.set(record.id, pos++);
+    const rankOf = (record) =>
+      priority.has(record.id)
+        ? priority.get(record.id)
+        : priority.has(record.specifier)
+          ? priority.get(record.specifier)
+          : Number.MAX_SAFE_INTEGER;
+    const sorted = [...loadedById.values()].sort((a, b) => {
+      const ra = rankOf(a);
+      const rb = rankOf(b);
+      if (ra !== rb) return ra - rb;
+      return insertionIndex.get(a.id) - insertionIndex.get(b.id);
+    });
+    loadedById.clear();
+    for (const record of sorted) {
+      loadedById.set(record.id, record);
+    }
   }
 
   const ordered = orderLoadedPlugins(loadedById, builtInSet);
@@ -419,6 +478,15 @@ export async function loadCustomPlugins({
     }
   }
 
+  // Schemas for plugins that never became active (missing dependency, cycle,
+  // failed dependency, or setup error) must not stay registered.
+  for (const record of pluginRecords.values()) {
+    if (record.status !== "active" && typeof record.schemaUnsub === "function") {
+      record.schemaUnsub();
+      record.schemaUnsub = null;
+    }
+  }
+
   return listPlugins();
 }
 
@@ -453,7 +521,9 @@ export function restoreCustomPlugins() {
 }
 
 /**
- * Clean up all active custom plugins in reverse initialization order.
+ * Clean up all custom plugins: active ones in reverse initialization order,
+ * then every remaining record (skipped/disabled/error included) so no schema
+ * subscription or plugin context leaks outside executionOrder.
  */
 export function cleanupCustomPlugins() {
   for (let i = executionOrder.length - 1; i >= 0; i--) {
@@ -469,6 +539,7 @@ export function cleanupCustomPlugins() {
     }
     if (typeof record.dispose === "function") {
       record.dispose();
+      record.dispose = null;
     }
     if (typeof record.schemaUnsub === "function") {
       record.schemaUnsub();
@@ -477,6 +548,18 @@ export function cleanupCustomPlugins() {
     record.status = "unloaded";
   }
   executionOrder.length = 0;
+
+  // Sweep all remaining pluginRecords (not only executionOrder).
+  for (const record of pluginRecords.values()) {
+    if (typeof record.dispose === "function") {
+      record.dispose();
+      record.dispose = null;
+    }
+    if (typeof record.schemaUnsub === "function") {
+      record.schemaUnsub();
+      record.schemaUnsub = null;
+    }
+  }
 }
 
 /**

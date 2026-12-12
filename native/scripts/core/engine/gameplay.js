@@ -154,12 +154,33 @@ export function beginActiveRound() {
   live.currentModeId = chosen;
 
   if (chosen !== -1) {
-    emit("mode_start", { modeId: chosen, mode: live.modes[chosen] });
+    const mode = live.modes[chosen];
+    emit("mode_start", { modeId: chosen, mode });
+    if (typeof mode.onStart === "function") {
+      try {
+        mode.onStart();
+      } catch (err) {
+        reze.server.error(`[ReZE Core] Mode '${mode.key}' onStart error: ${err}`);
+      }
+    }
   }
 
   recalcCounts();
   if (live.countsCache.aliveZombies === 0 && live.countsCache.aliveHumans >= live.settings.minPlayers && !live.roundEnded) {
     selectClassicFirstZombies();
+  }
+
+  // Never linger in ACTIVE with zero zombies (e.g. every infection was
+  // cancelled): drop back to WAITING when too few humans remain, otherwise
+  // end the round cleanly as a draw.
+  if (!live.roundEnded && live.gameState === State.ACTIVE && live.countsCache.aliveZombies === 0) {
+    if (live.countsCache.aliveHumans < 2) {
+      live.stateEndTime = 0;
+      live.roundEnded = false;
+      setGameState(State.WAITING);
+    } else {
+      endRound(WinReason.DRAW);
+    }
   }
 }
 
@@ -233,6 +254,21 @@ export function updateStateMachine1Hz(now) {
         }
       } else {
         beginActiveRound();
+      }
+      break;
+    }
+
+    case State.ACTIVE: {
+      // Soft-lock guard: with no players left (or fewer than minPlayers while
+      // the round is live) the round cannot continue — reset cleanly to WAITING.
+      if (live.roundEnded) break;
+      if (
+        live.countsCache.active === 0 ||
+        live.countsCache.active < live.settings.minPlayers
+      ) {
+        live.stateEndTime = 0;
+        live.roundEnded = false;
+        setGameState(State.WAITING);
       }
       break;
     }
@@ -479,6 +515,16 @@ export function setSpectator(id, silentKill = true) {
       live.countsCache.aliveHumans > 0
     ) {
       endRound(WinReason.HUMANS_ELIMINATED_ZM);
+    } else if (
+      live.countsCache.active === 0 ||
+      (live.countsCache.active < live.settings.minPlayers &&
+        !(live.countsCache.aliveHumans > 0 && live.countsCache.aliveZombies > 0))
+    ) {
+      // Identical ACTIVE soft-lock guard as player_disconnect: no playable
+      // teams remain, so drop cleanly back to WAITING.
+      live.stateEndTime = 0;
+      live.roundEnded = false;
+      setGameState(State.WAITING);
     }
   }
   return true;
@@ -494,6 +540,7 @@ export function registerMode(spec) {
     minPlayers: Math.max(1, Number(spec.minPlayers ?? 2)),
     weight: Math.max(0, Number(spec.weight ?? 100)),
     allowShop: spec.allowShop !== false,
+    onStart: typeof spec.onStart === "function" ? spec.onStart : null,
   };
 
   if (live.modeByKey.has(key)) {

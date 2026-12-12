@@ -8,10 +8,11 @@
  *   4. maps/<mapname>.local.json — server-local overrides, win over every other layer
  *      (protected from `scripts/deploy.sh --clean`; never commit these)
  *
- * Config directories (CONFIG_DIRS below) are searched in order and later dirs overlay
- * earlier ones at every layer: `addons/amxmodx/configs/reze/` first (AMXX coexistence),
- * then `addons/reze/configs/` (native standalone). The dual-dir loading is kept on
- * purpose so both AMXX-deployed configs and native-only configs work seamlessly.
+ * Config directories (CONFIG_DIRS below) are searched in order. All BASE layers
+ * (core/domain/custom/map files) are applied across every directory first, then
+ * a separate pass applies all `*.local.json` overlays across every directory, so
+ * a later directory's base configs can never overwrite an earlier directory's
+ * server-local overrides.
  */
 
 import * as reze from "reze";
@@ -147,9 +148,13 @@ function applyLayer(mergedRoot, obj, origins, sourceFile) {
 /**
  * Rebuild the effective configuration from base, domain, prefix, map, and
  * map-local layers. Publishes the merged root and refreshes domain caches.
+ * @param opts Optional `{ reloadNativeRules }`; plugins.js passes
+ *   `reloadNativeRules: false` to re-validate custom plugin schemas without
+ *   redundantly reloading native precache/stripper rules.
  * @returns The mutable root configuration object used internally by this module.
  */
-export function loadConfig() {
+export function loadConfig(opts = {}) {
+  const reloadNativeRules = opts?.reloadNativeRules !== false;
   diagnostics = [];
   const origins = new Map();
   const mergedRoot = {};
@@ -157,7 +162,32 @@ export function loadConfig() {
   const mapName = String(reze.server.mapName || "").toLowerCase();
   const prefix = extractMapPrefix(mapName);
 
-  // 1. Base core.json + named domain files across candidate config directories
+  // Merge one custom/<name>.json (or .local.json) file into
+  // mergedRoot.custom.<baseName>.
+  const mergeCustomConfig = (dir, fileName, baseName) => {
+    if (FORBIDDEN_MERGE_KEYS.has(baseName)) return;
+    const sourceFile = `${dir}/custom/${fileName}`;
+    const obj = readJsonFile(sourceFile);
+    if (!obj) return;
+    if (!isPlainObject(mergedRoot.custom)) mergedRoot.custom = {};
+    mergedRoot.custom[baseName] = deepMerge(
+      isPlainObject(mergedRoot.custom[baseName]) ? mergedRoot.custom[baseName] : {},
+      obj,
+      origins,
+      sourceFile,
+      `custom.${baseName}`
+    );
+  };
+
+  const listCustomFiles = (dir) => {
+    if (typeof reze.server?.listDir !== "function") return [];
+    return (reze.server.listDir(`${dir}/custom`) || [])
+      .filter((name) => typeof name === "string" && SAFE_CUSTOM_CONFIG_RE.test(name))
+      .sort();
+  };
+
+  // 1. Base core.json + named domain files + custom base configs across ALL
+  //    candidate config directories (later dirs overlay earlier base layers)
   for (const dir of CONFIG_DIRS) {
     const coreObj = readJsonFile(`${dir}/core.json`);
     if (coreObj) {
@@ -178,12 +208,24 @@ export function loadConfig() {
       }
     }
 
-    // 1b. Global local overlays: core.local.json and <domain>.local.json
+    // 1b. Custom plugin base configs: custom/<name>.json
+    for (const fileName of listCustomFiles(dir)) {
+      if (fileName.endsWith(".local.json")) continue;
+      mergeCustomConfig(dir, fileName, fileName.slice(0, -".json".length));
+    }
+  }
+
+  // 1c. Global *.local.json overlays across ALL config directories, applied
+  //     after every base layer so base native configs never overwrite an
+  //     AMXX-dir `*.local.json` override.
+  for (const dir of CONFIG_DIRS) {
+    // Core local overlay: core.local.json
     const coreLocalObj = readJsonFile(`${dir}/core.local.json`);
     if (coreLocalObj) {
       applyLayer(mergedRoot, coreLocalObj, origins, `${dir}/core.local.json`);
     }
 
+    // Domain local overlays: <domain>.local.json
     for (const domain of DOMAINS) {
       const domLocalObj = readJsonFile(`${dir}/${domain}.local.json`);
       if (domLocalObj) {
@@ -198,36 +240,10 @@ export function loadConfig() {
       }
     }
 
-    // 1c. Custom plugin configs: custom/<name>.json then custom/<name>.local.json
-    if (typeof reze.server?.listDir === "function") {
-      const customDir = `${dir}/custom`;
-      const entries = (reze.server.listDir(customDir) || [])
-        .filter((name) => typeof name === "string" && SAFE_CUSTOM_CONFIG_RE.test(name))
-        .sort();
-      const baseFiles = entries.filter((name) => !name.endsWith(".local.json"));
-      const localFiles = entries.filter((name) => name.endsWith(".local.json"));
-
-      const mergeCustomConfig = (fileName, baseName) => {
-        if (FORBIDDEN_MERGE_KEYS.has(baseName)) return;
-        const sourceFile = `${customDir}/${fileName}`;
-        const obj = readJsonFile(sourceFile);
-        if (!obj) return;
-        if (!isPlainObject(mergedRoot.custom)) mergedRoot.custom = {};
-        mergedRoot.custom[baseName] = deepMerge(
-          isPlainObject(mergedRoot.custom[baseName]) ? mergedRoot.custom[baseName] : {},
-          obj,
-          origins,
-          sourceFile,
-          `custom.${baseName}`
-        );
-      };
-
-      for (const fileName of baseFiles) {
-        mergeCustomConfig(fileName, fileName.slice(0, -".json".length));
-      }
-      for (const fileName of localFiles) {
-        mergeCustomConfig(fileName, fileName.slice(0, -".local.json".length));
-      }
+    // Custom plugin local configs: custom/<name>.local.json
+    for (const fileName of listCustomFiles(dir)) {
+      if (!fileName.endsWith(".local.json")) continue;
+      mergeCustomConfig(dir, fileName, fileName.slice(0, -".local.json".length));
     }
   }
 
@@ -252,15 +268,19 @@ export function loadConfig() {
     }
   }
 
-  // 3. Per-map overrides: maps/<mapname>.json, then server-local maps/<mapname>.local.json
-  //    (local overrides win; *.local.json files are protected from deploy.sh --clean)
+  // 3. Per-map base overrides: maps/<mapname>.json across every config directory
   if (mapName) {
     for (const dir of CONFIG_DIRS) {
       const mObj = readJsonFile(`${dir}/maps/${mapName}.json`);
       if (mObj) {
         applyLayer(mergedRoot, mObj, origins, `${dir}/maps/${mapName}.json`);
       }
+    }
 
+    // 3b. Server-local map overrides: maps/<mapname>.local.json — applied after
+    //     every base map layer in every directory (local overrides win;
+    //     *.local.json files are protected from deploy.sh --clean)
+    for (const dir of CONFIG_DIRS) {
       const localObj = readJsonFile(`${dir}/maps/${mapName}.local.json`);
       if (localObj) {
         applyLayer(
@@ -286,16 +306,18 @@ export function loadConfig() {
   loaded = true;
   if (revision === 0) revision = 1;
 
-  try {
-    reze.server?.reloadPrecacheRules?.();
-  } catch (err) {
-    reze.server?.error?.(`[ReZE Config] reloadPrecacheRules error: ${err}`);
-  }
+  if (reloadNativeRules) {
+    try {
+      reze.server?.reloadPrecacheRules?.();
+    } catch (err) {
+      reze.server?.error?.(`[ReZE Config] reloadPrecacheRules error: ${err}`);
+    }
 
-  try {
-    reze.server?.reloadStripperRules?.();
-  } catch (err) {
-    reze.server?.error?.(`[ReZE Config] reloadStripperRules error: ${err}`);
+    try {
+      reze.server?.reloadStripperRules?.();
+    } catch (err) {
+      reze.server?.error?.(`[ReZE Config] reloadStripperRules error: ${err}`);
+    }
   }
 
   return rootConfig;
@@ -328,10 +350,16 @@ function resolvePath(obj, dotPath) {
   const parts = dotPath.split(".");
   let cur = obj;
   for (let i = 0; i < parts.length; i++) {
-    if (cur === null || typeof cur !== "object" || !(parts[i] in cur)) {
+    const part = parts[i];
+    if (
+      cur === null ||
+      typeof cur !== "object" ||
+      FORBIDDEN_MERGE_KEYS.has(part) ||
+      !Object.prototype.hasOwnProperty.call(cur, part)
+    ) {
       return { found: false, value: undefined };
     }
-    cur = cur[parts[i]];
+    cur = cur[part];
   }
   return { found: true, value: cur };
 }
@@ -373,7 +401,10 @@ export function getDomain(domain) {
   if (key === "core") {
     return deepClone(rootConfig);
   }
-  if (key in domainConfigs) {
+  if (FORBIDDEN_MERGE_KEYS.has(key)) {
+    return {};
+  }
+  if (Object.prototype.hasOwnProperty.call(domainConfigs, key)) {
     return deepClone(domainConfigs[key]);
   }
   const res = resolvePath(rootConfig, key);

@@ -168,23 +168,29 @@ export function validateEffectiveConfig(config, origins = new Map()) {
       for (const key of Object.keys(value)) {
         if (!FORBIDDEN_KEYS.has(key)) output[key] = clone(value[key]);
       }
+      let requiredBroken = false;
       for (const [key, childRule] of Object.entries(rule.properties || {})) {
+        const childPath = path ? `${path}.${key}` : key;
         if (!(key in value)) {
           if (childRule.required) {
+            requiredBroken = true;
             diagnostics.push({
-              path: path ? `${path}.${key}` : key,
+              path: childPath,
               file: originFor(path, origins),
               code: "invalid-effective-config",
-              message: `${path ? `${path}.${key}` : key}: required setting is missing`,
+              message: `${childPath}: required setting is missing`,
               expected: expectedType(childRule),
             });
           }
           continue;
         }
-        const childPath = path ? `${path}.${key}` : key;
         const childValue = validate(value[key], childRule, childPath);
-        if (childValue === undefined) delete output[key];
-        else output[key] = childValue;
+        if (childValue === undefined) {
+          delete output[key];
+          if (childRule.required) requiredBroken = true;
+        } else {
+          output[key] = childValue;
+        }
       }
       if (rule.values) {
         for (const [key, child] of Object.entries(value)) {
@@ -195,6 +201,10 @@ export function validateEffectiveConfig(config, origins = new Map()) {
           else output[key] = childValue;
         }
       }
+      // Non-root objects with a missing or invalid required property are dropped
+      // wholesale (e.g. malformed array entries/sub-objects) instead of staying
+      // in the effective config with required keys absent.
+      if (requiredBroken && path !== "") return undefined;
       return output;
     }
 

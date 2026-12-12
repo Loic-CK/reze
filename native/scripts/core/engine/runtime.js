@@ -27,6 +27,7 @@ import {
   resetPlayerSlot,
   setGameState,
   recalcCounts,
+  recomputePendingCounters,
   clearAllFirstZmFreezes,
   applyCountdownHoldPlayer,
   applyCountdownHoldAll,
@@ -76,6 +77,20 @@ export function initCore() {
     live.roundNumber = 0;
     live.roundEnded = false;
     live.countdownHold = false;
+    live.stateEndTime = 0;
+    live.roundStartTime = 0;
+    live.currentModeId = -1;
+    live.nextModeId = -1;
+    live.lastCountdownSec = -1;
+    live.lastWarmupSec = -1;
+    live.roundStartPreRan = false;
+    // Full slot reset so stale firstZmFreezeUntil/pendingAutoJoin/respawnAt
+    // from the previous map never leak across map changes.
+    for (let id = 1; id <= 32; id++) {
+      resetPlayerSlot(id);
+    }
+    recomputePendingCounters();
+    recalcCounts();
     setGameState(State.WAITING);
   });
 
@@ -96,6 +111,16 @@ export function initCore() {
         endRound(WinReason.ZOMBIES_INFECTED_ALL);
       } else if (wasZombie && live.countsCache.aliveZombies === 0 && live.countsCache.aliveHumans > 0) {
         endRound(WinReason.HUMANS_ELIMINATED_ZM);
+      } else if (
+        live.countsCache.active === 0 ||
+        (live.countsCache.active < live.settings.minPlayers &&
+          !(live.countsCache.aliveHumans > 0 && live.countsCache.aliveZombies > 0))
+      ) {
+        // No playable teams remain (or far too few to continue): drop cleanly
+        // back to WAITING instead of soft-locking in ACTIVE with 0 players.
+        live.stateEndTime = 0;
+        live.roundEnded = false;
+        setGameState(State.WAITING);
       }
     } else if (live.countsCache.active < live.settings.minPlayers && live.gameState !== State.WAITING) {
       live.stateEndTime = 0;
@@ -343,7 +368,11 @@ export function initCore() {
     });
 
     const now = reze.server.gameTime;
-    if (live.gameState === State.WAITING || live.gameState === State.WARMUP) {
+    if (
+      live.gameState === State.WAITING ||
+      live.gameState === State.WARMUP ||
+      live.gameState === State.COUNTDOWN
+    ) {
       live.pendingRespawnTeam[victim] = Team.HUMAN;
       setRespawnAt(victim, now + 2.0);
       return;
