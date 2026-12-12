@@ -298,6 +298,38 @@ class FastDLWebUITest(unittest.TestCase):
         for secret in ("SALTSECRET", "HASHSECRET", "TOKENSECRET", "NESTEDSECRET"):
             self.assertNotIn(secret, raw)
 
+    def test_state_rate_limit_returns_429(self):
+        self.write_session(VALID_TOKEN)
+        old_rate = self.server.state_rate_per_min
+        self.server.state_rate_per_min = 2.0
+        try:
+            for _ in range(2):
+                status, _h, body = self.get_json("/api/rpg/state", token=VALID_TOKEN)
+                self.assertEqual(status, 200)
+                self.assertTrue(body["ok"])
+            status, _h, body = self.get_json("/api/rpg/state", token=VALID_TOKEN)
+            self.assertEqual(status, 429)
+            self.assertEqual(body, {"ok": False, "reason": "rate_limited"})
+        finally:
+            self.server.state_rate_per_min = old_rate
+
+    def test_state_rejects_oversized_session_file(self):
+        # A session file beyond the 512 KiB cap is never fed to json.load().
+        token = "d1b2c3d4e5f6a7b8c9d0e1f2"
+        with open(os.path.join(self.sessions, token + ".json"), "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "token": token,
+                    "playerId": "test-player",
+                    "expiresAt": time.time() + 3600,
+                    "snapshot": {"pad": "x" * (600 * 1024)},
+                },
+                fh,
+            )
+        status, _h, body = self.get_json("/api/rpg/state", token=token)
+        self.assertEqual(status, 401)
+        self.assertEqual(body["reason"], "invalid_or_expired_session")
+
     def test_rpg_sensitive_routes_reject_plaintext_public_access(self):
         original_origin = self.server.public_origin
         original_trusted = self.server.trusted_proxy_networks

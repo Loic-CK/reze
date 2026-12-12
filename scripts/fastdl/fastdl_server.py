@@ -1,3 +1,4 @@
+import collections
 import http.server
 import ipaddress
 import json
@@ -6,7 +7,6 @@ import secrets
 import socket
 import socketserver
 import threading
-import time
 import urllib.parse
 
 from fastdl_config import _rpg_bridge_dir, _secure_dir
@@ -87,6 +87,9 @@ class BoundedThreadingMixIn(socketserver.ThreadingMixIn):
     def _reject_saturated(self, request):
         body = b"503 server saturated\n"
         try:
+            # Bound the reject write so a slow/stalling peer cannot block
+            # the main accept thread on sendall().
+            request.settimeout(2.0)
             request.sendall(
                 b"HTTP/1.1 503 Service Unavailable\r\n"
                 b"Content-Type: text/plain; charset=utf-8\r\n"
@@ -168,8 +171,16 @@ class FastDLServer(BoundedThreadingMixIn, http.server.HTTPServer):
         self.session_action_rate_per_min = float(
             os.environ.get("FASTDL_SESSION_ACTION_RATE_PER_MIN", "12")
         )
+        # GET /api/rpg/state polling budget for normal UI refreshes.
+        self.state_rate_per_min = float(
+            os.environ.get("FASTDL_STATE_RATE_PER_MIN", "60")
+        )
         self._rate_lock = threading.Lock()
-        self._rate_buckets = {}  # client IP -> _TokenBucket
+        # LRU bucket table (client IP -> _TokenBucket): hard-capped so
+        # high-cardinality keys cannot grow RAM or lock hold time without
+        # bound. Oldest entries are evicted on overflow.
+        self._rate_buckets = collections.OrderedDict()
+        self._max_rate_buckets = 4096
         # Per-session cap on in-flight actions, tied to the 16 action slots:
         # one session can never occupy more than a quarter of the pool.
         self._session_lock = threading.Lock()
@@ -184,6 +195,40 @@ class FastDLServer(BoundedThreadingMixIn, http.server.HTTPServer):
         super().__init__(server_address, handler_class)
         self.refresh_web_base_url()
 
+    @staticmethod
+    def _normalize_rate_key(key: str) -> str:
+        """Collapse IPv6 client rate-limit keys to their /64 prefix.
+
+        Without this, a single attacker holding a /64 could mint unbounded
+        distinct keys and churn the LRU bucket table.
+        """
+        kind, separator, value = key.partition(":")
+        if kind != "client" or not separator:
+            return key
+        try:
+            addr = ipaddress.ip_address(value)
+        except ValueError:
+            return key
+        if isinstance(addr, ipaddress.IPv6Address):
+            network = ipaddress.ip_network(f"{addr}/64", strict=False)
+            return f"{kind}:{network.network_address}"
+        return key
+
+    def _consume_rate_bucket(self, key: str, rate_per_min: float) -> bool:
+        """Shared bounded-LRU token-bucket limiter; True when rate-limited."""
+        key = self._normalize_rate_key(key)
+        refill = rate_per_min / 60.0
+        with self._rate_lock:
+            bucket = self._rate_buckets.get(key)
+            if bucket is None:
+                bucket = _TokenBucket(rate_per_min, refill)
+                self._rate_buckets[key] = bucket
+            else:
+                self._rate_buckets.move_to_end(key)
+            while len(self._rate_buckets) > self._max_rate_buckets:
+                self._rate_buckets.popitem(last=False)
+            return not bucket.try_consume()
+
     def action_rate_limited(self, key: str, rate_per_min=None) -> bool:
         """True when a client or session has exhausted its POST action budget."""
         rate = (
@@ -191,19 +236,16 @@ class FastDLServer(BoundedThreadingMixIn, http.server.HTTPServer):
             if rate_per_min is None
             else rate_per_min
         )
-        refill = rate / 60.0
-        with self._rate_lock:
-            bucket = self._rate_buckets.get(key)
-            if bucket is None:
-                if len(self._rate_buckets) > 4096:
-                    now = time.monotonic()
-                    self._rate_buckets = {
-                        ip: b for ip, b in self._rate_buckets.items()
-                        if now - b.last < 120.0
-                    }
-                bucket = _TokenBucket(rate, refill)
-                self._rate_buckets[key] = bucket
-            return not bucket.try_consume()
+        return self._consume_rate_bucket(key, rate)
+
+    def state_rate_limited(self, key: str, rate_per_min=None) -> bool:
+        """True when a client or session has exhausted its state-poll budget."""
+        rate = (
+            self.state_rate_per_min
+            if rate_per_min is None
+            else rate_per_min
+        )
+        return self._consume_rate_bucket(key, rate)
 
     def session_inflight_acquire(self, token: str) -> bool:
         with self._session_lock:

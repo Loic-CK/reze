@@ -15,26 +15,11 @@ export TMPDIR="$DATA_DIR/tmp"
 export REZE_HLDS_ROOT="$DATA_DIR"
 mkdir -p "$HOME" "$TMPDIR" "$CACHE_DIR" "$STEAMCMD_DIR" "$HLDS_DIR"
 
-if [[ -n "${FASTDL_PUBLIC_URL:-}" && -z "${FASTDL_TRUSTED_PROXIES:-}" ]]; then
-    FASTDL_TRUSTED_PROXIES="$(
-        python3 - <<'PY'
-import socket
-import struct
-
-with open("/proc/net/route", "r", encoding="ascii") as fh:
-    for line in fh.read().splitlines()[1:]:
-        fields = line.split()
-        if len(fields) < 3 or fields[1] != "00000000":
-            continue
-        gateway = socket.inet_ntoa(struct.pack("<L", int(fields[2], 16)))
-        print(f"127.0.0.0/8,::1/128,{gateway}/32")
-        break
-    else:
-        raise SystemExit("cannot determine container gateway")
-PY
-    )"
-    export FASTDL_TRUSTED_PROXIES
-fi
+# NOTE: FASTDL_TRUSTED_PROXIES is intentionally not auto-derived from the
+# container bridge gateway. Trusting the gateway would let any container on
+# the bridge network spoof X-Forwarded-* headers. Operators running a real
+# reverse proxy must set FASTDL_TRUSTED_PROXIES explicitly; otherwise the
+# server keeps its loopback-only default.
 
 base_hlds_present() {
     [[ -x "$HLDS_DIR/hlds_run" ]] \

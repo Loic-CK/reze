@@ -20,6 +20,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import fastdl  # noqa: E402
+import fastdl_webhooks  # noqa: E402
 from fastdl_webhooks import (  # noqa: E402
     USER_AGENT,
     WebhookBridgeWorker,
@@ -105,6 +106,32 @@ class DiscordBridgeTests(unittest.TestCase):
             )
         )
 
+    def test_validate_discord_webhook_url_strict_shape(self):
+        # Traversal segments, extra subpaths, fragments, and non-allowlisted
+        # query keys are all rejected.
+        bad_urls = [
+            "https://discord.com/api/webhooks/123/../secret",
+            "https://discord.com/api/webhooks/123/..",
+            "https://discord.com/api/webhooks/123/secret/extra",
+            "https://discord.com/api/webhooks/123/secret#frag",
+            "https://discord.com/api/webhooks/123/secret?token=x",
+            "https://discord.com/api/webhooks/123/secret?wait=true&evil=1",
+            "https://discord.com/api/webhooks/abc/secret",
+            "https://discord.com/api/webhooks//secret",
+            "https://discord.com/api/webhooks/123/secret%2Fextra",
+        ]
+        for url in bad_urls:
+            self.assertFalse(validate_discord_webhook_url(url), f"Expected rejection for {url!r}")
+
+        good_urls = [
+            "https://discord.com/api/webhooks/123/secret",
+            "https://discord.com/api/webhooks/123/secret-with.dots-1",
+            "https://discord.com/api/webhooks/123/secret?wait=true",
+            "https://discord.com/api/webhooks/123/secret?wait=true&thread_id=456",
+        ]
+        for url in good_urls:
+            self.assertTrue(validate_discord_webhook_url(url), f"Expected acceptance for {url!r}")
+
     def test_redact_webhook_secrets(self):
         raw = (
             "POST https://discord.com/api/webhooks/9876543210/mySuperSecretToken_XYZ "
@@ -161,6 +188,7 @@ class DiscordBridgeTests(unittest.TestCase):
             "timestamp": "2026-12-07T12:00:00Z",
         })
         self.assertEqual(full["username"], "ZE EU #1")
+        self.assertEqual(full["allowed_mentions"], {"parse": []})
         embed = full["embeds"][0]
         self.assertEqual(embed["title"], "Boss Defeated!")
         self.assertEqual(embed["description"], "Gargantua fell")
@@ -171,6 +199,7 @@ class DiscordBridgeTests(unittest.TestCase):
 
         minimal = format_discord_payload({"eventType": "map_start"})
         self.assertEqual(minimal["username"], "ReZE Zombie Escape")
+        self.assertEqual(minimal["allowed_mentions"], {"parse": []})
         min_embed = minimal["embeds"][0]
         self.assertEqual(min_embed["title"], "ReZE: Map Start")
         self.assertEqual(min_embed["description"], "")
@@ -271,6 +300,66 @@ class DiscordBridgeTests(unittest.TestCase):
             self.assertFalse(any("topSecretXYZ" in line for line in logs), logs)
         finally:
             sys.modules["fastdl_webhooks"]._emit_log = orig_emit
+
+    def test_default_post_never_follows_redirects(self):
+        # SSRF guard: a 3xx response is a delivery failure, never re-requested.
+        hits = []
+
+        class Redirector(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(length)
+                hits.append(self.path)
+                if self.path.startswith("/start"):
+                    self.send_response(302)
+                    self.send_header("Location", "/target")
+                    self.end_headers()
+                else:
+                    self.send_response(204)
+                    self.end_headers()
+
+            def log_message(self, *_args):
+                pass
+
+        httpd = http.server.HTTPServer(("127.0.0.1", 0), Redirector)
+        http_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        http_thread.start()
+        self.addCleanup(lambda: (httpd.shutdown(), httpd.server_close(), http_thread.join(timeout=2)))
+        port = httpd.server_address[1]
+
+        status, _headers = fastdl_webhooks._default_post(
+            f"http://127.0.0.1:{port}/start", b"{}", {}, 5.0
+        )
+        self.assertEqual(status, 302)
+        self.assertEqual(hits, ["/start"])
+
+    def test_worker_dead_letters_oversized_outbox_file(self):
+        worker = WebhookBridgeWorker(
+            self.cstrike,
+            webhook_url="https://discord.com/api/webhooks/12345/secretTokenABC",
+        )
+        self._enqueue("0001_0001_huge.json", {"eventType": "map_start", "pad": "x" * (80 * 1024)})
+        self.assertEqual(worker.poll_once(), 0)
+        self.assertEqual([f for f in os.listdir(self.outbox_dir) if f.endswith(".json")], [])
+        self.assertEqual(os.listdir(self.dead_letter_dir), ["0001_0001_huge.json"])
+
+    def test_dead_letter_dir_pruned_to_newest_200(self):
+        worker = WebhookBridgeWorker(
+            self.cstrike,
+            webhook_url="https://discord.com/api/webhooks/12345/secretTokenABC",
+        )
+        os.makedirs(self.dead_letter_dir, exist_ok=True)
+        for i in range(205):
+            with open(os.path.join(self.dead_letter_dir, f"{i:04d}_old.json"), "w", encoding="utf-8") as fh:
+                fh.write("{}")
+        # A malformed outbox file dead-letters normally, then pruning keeps
+        # only the newest MAX_DEAD_LETTER_FILES entries.
+        self._enqueue("9999_0001_new.json", "not-json{{{")
+        worker.poll_once()
+        names = os.listdir(self.dead_letter_dir)
+        self.assertEqual(len(names), 200)
+        self.assertIn("9999_0001_new.json", names)
+        self.assertNotIn("0000_old.json", names)
 
     def test_worker_daemon_live_http_round_trip(self):
         received = []

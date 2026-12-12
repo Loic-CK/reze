@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Tests for network-accessible FastDL hardening, peer normalization, and URL resolution."""
 
+import collections
+import email.message
 import http.client
+import ipaddress
 import json
 import os
 import socket
@@ -201,6 +204,54 @@ class FastDLAccessAndSecurityTest(unittest.TestCase):
         status, _h, data = self._http_request(port, "GET", "/cstrike/maps/de_test.bsp")
         self.assertEqual(status, 200)
         self.assertEqual(data, b"BSPDATA")
+
+    def test_rpg_client_ip_walks_xff_right_to_left(self):
+        # A spoofed leftmost X-Forwarded-For entry must be ignored when the
+        # peer is a trusted proxy: the rightmost untrusted hop is the client.
+        def handler_for(peer, xff):
+            inst = fastdl.FastDLRequestHandler.__new__(fastdl.FastDLRequestHandler)
+            inst.client_address = (peer, 40000)
+            srv = mock.MagicMock()
+            srv.trusted_proxy_networks = [
+                ipaddress.ip_network("127.0.0.0/8"),
+                ipaddress.ip_network("::1/128"),
+            ]
+            inst.server = srv
+            inst.headers = email.message.Message()
+            if xff is not None:
+                inst.headers["X-Forwarded-For"] = xff
+            return inst
+
+        spoofed = "203.0.113.99, 198.51.100.7, 127.0.0.1"
+        self.assertEqual(handler_for("127.0.0.1", spoofed)._rpg_client_ip(), "198.51.100.7")
+        # An all-trusted chain falls back to the peer address.
+        self.assertEqual(
+            handler_for("127.0.0.1", "127.0.0.2, 127.0.0.1")._rpg_client_ip(),
+            "127.0.0.1",
+        )
+        # An untrusted peer's X-Forwarded-For is ignored entirely.
+        self.assertEqual(
+            handler_for("203.0.113.50", spoofed)._rpg_client_ip(),
+            "203.0.113.50",
+        )
+
+    def test_rate_buckets_lru_is_bounded_and_normalizes_ipv6(self):
+        server = self._start_server()
+        for i in range(5000):
+            server.action_rate_limited(
+                f"client:10.{i // 65536}.{(i // 256) % 256}.{i % 256}"
+            )
+        self.assertIsInstance(server._rate_buckets, collections.OrderedDict)
+        self.assertLessEqual(len(server._rate_buckets), server._max_rate_buckets)
+
+        # Two hosts inside the same IPv6 /64 share a single bucket, so
+        # high-cardinality IPv6 keys cannot churn the LRU table.
+        server2 = self._start_server()
+        server2.action_rate_limited("client:2001:db8:abcd:0000::1")
+        server2.action_rate_limited("client:2001:db8:abcd:0000::2")
+        keys = [k for k in server2._rate_buckets if "2001:db8" in k]
+        self.assertEqual(len(keys), 1)
+        self.assertIn("2001:db8:abcd", keys[0])
 
     def test_fastdl_path_bounds_and_ip_normalization(self):
         self.assertTrue(

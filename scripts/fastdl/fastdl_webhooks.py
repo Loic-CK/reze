@@ -21,12 +21,17 @@ ALLOWED_DISCORD_HOSTS = frozenset({
 })
 _LOCALHOST_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _REDACT_WEBHOOK_RE = re.compile(r"(/api/webhooks/\d+/)[^\s/\"']+")
+_WEBHOOK_PATH_RE = re.compile(r"^/api/webhooks/\d+/[A-Za-z0-9._-]+$")
+_ALLOWED_WEBHOOK_QUERY_KEYS = frozenset({"wait", "thread_id"})
 
 USER_AGENT = "ReZE-FastDL-Bridge/1.0"
 DEFAULT_SERVER_NAME = "ReZE Zombie Escape"
 DEFAULT_EMBED_COLOR = 0x3498DB
 DEFAULT_MAX_RETRY_AFTER = 60.0
 DEFAULT_MAX_RETRIES = 3
+# Outbox/dead-letter hardening caps.
+MAX_OUTBOX_FILE_BYTES = 64 * 1024
+MAX_DEAD_LETTER_FILES = 200
 
 
 def redact_webhook_secrets(text) -> str:
@@ -50,6 +55,8 @@ def validate_discord_webhook_url(url, allow_custom_url: bool = False) -> bool:
 
     if parsed.username or parsed.password or not parsed.netloc:
         return False
+    if parsed.fragment:
+        return False
 
     scheme = (parsed.scheme or "").lower()
     host = (parsed.hostname or "").lower()
@@ -63,10 +70,17 @@ def validate_discord_webhook_url(url, allow_custom_url: bool = False) -> bool:
         return False
     if parsed.port not in (None, 443):
         return False
-    if not parsed.path.startswith("/api/webhooks/"):
+    # Strict shape: /api/webhooks/<digits>/<token>, no traversal segments,
+    # and only allowlisted query keys (Discord's ?wait / ?thread_id).
+    if not _WEBHOOK_PATH_RE.match(parsed.path):
         return False
-    suffix = parsed.path[len("/api/webhooks/"):]
-    return bool(suffix.strip("/"))
+    if any(segment == ".." for segment in parsed.path.split("/")):
+        return False
+    if parsed.query:
+        for pair in parsed.query.split("&"):
+            if pair.split("=", 1)[0] not in _ALLOWED_WEBHOOK_QUERY_KEYS:
+                return False
+    return True
 
 
 def resolve_webhook_url(bridge_dir: str) -> str:
@@ -166,6 +180,8 @@ def format_discord_payload(event_dict: dict) -> dict:
 
     return {
         "username": server_name[:80],
+        # Never let server-controlled text trigger Discord @mentions.
+        "allowed_mentions": {"parse": []},
         "embeds": [
             {
                 "title": title[:256],
@@ -189,15 +205,29 @@ def _emit_log(level: int, message: str) -> None:
         stream.flush()
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Never follow redirects: a 3xx is surfaced as an HTTPError delivery
+    failure (SSRF / scheme-downgrade guard), never re-requested."""
+
+    def http_error_301(self, req, fp, code, msg, headers):
+        raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
+
+    http_error_302 = http_error_303 = http_error_307 = http_error_301
+
+
 def _default_post(url: str, body_bytes: bytes, headers: dict, timeout: float):
+    opener = urllib.request.build_opener(_NoRedirectHandler())
     req = urllib.request.Request(url, data=body_bytes, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             resp_headers = dict(resp.headers.items()) if resp.headers else {}
             return int(resp.status), resp_headers
     except urllib.error.HTTPError as exc:
-        resp_headers = dict(exc.headers.items()) if exc.headers else {}
-        return int(exc.code), resp_headers
+        try:
+            resp_headers = dict(exc.headers.items()) if exc.headers else {}
+            return int(exc.code), resp_headers
+        finally:
+            exc.close()
 
 
 def _normalize_post_result(result) -> tuple[int, dict]:
@@ -323,7 +353,26 @@ class WebhookBridgeWorker:
         os.replace(src_path, dst_path)
         self._retry_counts.pop(filename, None)
         self.dead_letter_count += 1
+        self._prune_dead_letter()
         return dst_path
+
+    def _prune_dead_letter(self) -> None:
+        """Keep at most MAX_DEAD_LETTER_FILES files in dead_letter/."""
+        try:
+            entries = [
+                name for name in os.listdir(self.dead_letter_dir)
+                if not name.startswith(".")
+            ]
+        except OSError:
+            return
+        excess = len(entries) - MAX_DEAD_LETTER_FILES
+        if excess <= 0:
+            return
+        for name in sorted(entries)[:excess]:
+            try:
+                os.remove(os.path.join(self.dead_letter_dir, name))
+            except OSError:
+                pass
 
     def _invoke_post(self, url: str, body_bytes: bytes, headers: dict) -> tuple[int, dict]:
         try:
@@ -356,6 +405,9 @@ class WebhookBridgeWorker:
         """Process one outbox JSON file. Returns ``(delivered, should_pause_queue)``."""
         file_path = os.path.join(self.outbox_dir, filename)
         try:
+            # Bound json.load() input before parsing.
+            if os.path.getsize(file_path) > MAX_OUTBOX_FILE_BYTES:
+                raise ValueError(f"exceeds {MAX_OUTBOX_FILE_BYTES}-byte cap")
             with open(file_path, "r", encoding="utf-8") as fh:
                 event_dict = json.load(fh)
         except FileNotFoundError:
@@ -363,7 +415,7 @@ class WebhookBridgeWorker:
         except (OSError, ValueError) as exc:
             _emit_log(
                 logging.WARNING,
-                f"[fastdl] Moving malformed outbox file {filename} to dead_letter: {exc}",
+                f"[fastdl] Moving malformed or oversized outbox file {filename} to dead_letter: {exc}",
             )
             try:
                 self._move_to_dead_letter(file_path, filename)

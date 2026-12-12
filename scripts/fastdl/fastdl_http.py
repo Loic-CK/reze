@@ -1,11 +1,11 @@
 import hashlib
 import http.server
-import ipaddress
 import json
 import os
 import secrets
 import shutil
 import socket
+import stat
 import sys
 import time
 import urllib.parse
@@ -27,6 +27,7 @@ from fastdl_security import (
     resolve_case_insensitive,
     RPG_ACTIONS,
     RPG_WEB_ASSETS,
+    TOKEN_RE,
 )
 from fastdl_process import _LOG
 from fastdl_server import BoundedThreadingMixIn, FastDLServer
@@ -83,11 +84,18 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
 
     def _rpg_client_ip(self) -> str:
         if self._peer_is_trusted_proxy():
-            forwarded = str(self.headers.get("X-Forwarded-For") or "").split(",", 1)[0]
-            try:
-                return str(ipaddress.ip_address(forwarded.strip()))
-            except ValueError:
-                pass
+            # Walk X-Forwarded-For RIGHT to LEFT: entries to the left of the
+            # first trusted hop may be attacker-controlled, so the rightmost
+            # untrusted address is the best approximation of the real client.
+            forwarded = str(self.headers.get("X-Forwarded-For") or "")
+            for entry in reversed(forwarded.split(",")):
+                addr = normalize_peer_ip(entry.strip())
+                if addr is None:
+                    continue
+                if any(addr.version == net.version and addr in net
+                       for net in self.server.trusted_proxy_networks):
+                    continue
+                return str(addr)
         peer = self._peer_address()
         return str(peer) if peer else ""
 
@@ -101,11 +109,25 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             return ""
 
     def _is_secure_rpg_request(self) -> bool:
-        if self._peer_is_loopback() and self._host_name() in ("localhost", "127.0.0.1", "::1"):
+        # The loopback plain-HTTP exemption is only for direct local clients.
+        # When forwarding headers are present the request traversed a reverse
+        # proxy, so HTTPS enforcement must not be bypassed via loopback.
+        has_forwarding_headers = bool(
+            self.headers.get("X-Forwarded-For")
+            or self.headers.get("X-Forwarded-Proto")
+            or self.headers.get("Forwarded")
+        )
+        if (
+            not has_forwarding_headers
+            and self._peer_is_loopback()
+            and self._host_name() in ("localhost", "127.0.0.1", "::1")
+        ):
             return True
         if not self.server.public_origin:
             return False
-        forwarded = str(self.headers.get("X-Forwarded-Proto") or "").split(",", 1)[0]
+        # The rightmost X-Forwarded-Proto entry is the one appended by our
+        # own trusted proxy; left entries may be client-supplied.
+        forwarded = str(self.headers.get("X-Forwarded-Proto") or "").rsplit(",", 1)[-1]
         public = urllib.parse.urlparse(self.server.public_origin)
         public_host = (public.hostname or "").lower()
         return (
@@ -260,12 +282,34 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             except self.CONN_ERRORS:
                 self.close_connection = True
 
+    # Session files are written by the game server; anything larger is
+    # corrupt or hostile and must not be fed to json.load().
+    MAX_SESSION_FILE_BYTES = 512 * 1024
+
     def _handle_rpg_state(self):
+        # Per-client polling cap also bounds unauthenticated hammering.
+        # Only a trusted proxy may supply X-Forwarded-For.
+        client_ip = self._rpg_client_ip()
+        if self.server.state_rate_limited(f"client:{client_ip}"):
+            self._send_json(429, {"ok": False, "reason": "rate_limited"})
+            return
+
         token = self._bearer_token()
         bridge_dir = _rpg_bridge_dir(self.server.cstrike_dir)
+        if token and TOKEN_RE.match(token):
+            session_path = os.path.join(bridge_dir, "sessions", f"{token}.json")
+            try:
+                if os.stat(session_path).st_size > self.MAX_SESSION_FILE_BYTES:
+                    self._send_json(401, {"ok": False, "reason": "invalid_or_expired_session"})
+                    return
+            except OSError:
+                pass
         sess = _load_valid_session(bridge_dir, token)
         if sess is None:
             self._send_json(401, {"ok": False, "reason": "invalid_or_expired_session"})
+            return
+        if self.server.state_rate_limited(f"session:{token}"):
+            self._send_json(429, {"ok": False, "reason": "rate_limited"})
             return
         self._send_json(200, {"ok": True, "snapshot": _sanitize_snapshot(sess.get("snapshot"))})
 
@@ -449,7 +493,11 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         real_target = os.path.realpath(candidate)
-        if not real_target.startswith(cstrike_root + os.sep):
+        try:
+            contained = os.path.commonpath([cstrike_root, real_target]) == cstrike_root
+        except ValueError:
+            contained = False
+        if not contained:
             self._send_empty(403, b"403 Forbidden\n")
             return
 
@@ -460,16 +508,22 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_empty(403, b"403 Forbidden\n")
             return
 
-        if not os.path.isfile(real_target):
-            self._send_empty(404, b"404 Not Found\n")
-            return
-
+        # Open with O_NOFOLLOW and validate through fstat so the descriptor
+        # we serve is exactly the file we inspected (no TOCTOU window).
         try:
-            st = os.stat(real_target)
-            fh = open(real_target, "rb")
+            fd = os.open(real_target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         except OSError:
             self._send_empty(404, b"404 Not Found\n")
             return
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise ValueError("not a regular file")
+        except (OSError, ValueError):
+            os.close(fd)
+            self._send_empty(404, b"404 Not Found\n")
+            return
+        fh = os.fdopen(fd, "rb")
 
         with fh:
             self.send_response(200)
