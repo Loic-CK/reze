@@ -24,15 +24,6 @@ static size_t TranslateChatColorCodes(const char* in, char* out, size_t outSize)
     return o;
 }
 
-// GoldSrc wire strings are length-prefixed with a single byte, so oversized
-// payloads corrupt the message (or get dropped by the engine). Cap any text
-// destined for pfnWriteString at maxBytes to stay safely under the limit.
-static std::string TruncateWireText(const char* text, size_t maxBytes) {
-    if (!text) return "";
-    if (std::strlen(text) <= maxBytes) return std::string(text);
-    return std::string(text, maxBytes);
-}
-
 void SendChat(int target, const char* text) {
     if (!text) return;
     if (!g_MsgIds.sayText) g_MsgIds.sayText = ResolveUserMsg("SayText");
@@ -77,8 +68,9 @@ void SendHudMessage(int target, const HudParams& p, const char* text) {
     if (target == 0) {
         g_engfuncs.pfnMessageBegin(MSG_BROADCAST, SVC_TEMPENTITY, nullptr, nullptr);
     } else {
+        if (!IsPlayerConnected(target) || IsPlayerBot(target) || IsPlayerHltv(target)) return;
         edict_t* e = EdictOf(target);
-        if (!e || !e->pvPrivateData || IsPlayerBot(target)) return;
+        if (!e || !e->pvPrivateData) return;
         g_engfuncs.pfnMessageBegin(MSG_ONE_UNRELIABLE, SVC_TEMPENTITY, nullptr, e);
     }
 
@@ -128,8 +120,9 @@ void SendDhudMessage(int target, const DhudParams& p, const char* text) {
     if (target == 0) {
         g_engfuncs.pfnMessageBegin(MSG_BROADCAST, SVC_DIRECTOR, nullptr, nullptr);
     } else {
+        if (!IsPlayerConnected(target) || IsPlayerBot(target) || IsPlayerHltv(target)) return;
         edict_t* e = EdictOf(target);
-        if (!e || !e->pvPrivateData || IsPlayerBot(target)) return;
+        if (!e || !e->pvPrivateData) return;
         g_engfuncs.pfnMessageBegin(MSG_ONE_UNRELIABLE, SVC_DIRECTOR, nullptr, e);
     }
 
@@ -170,7 +163,9 @@ void SendScenarioIcon(int target, bool active, const char* sprite, int alpha, in
     if (!BeginMsgToTarget(target, g_MsgIds.scenario, true)) return;
     g_engfuncs.pfnWriteByte(active ? 1 : 0);
     if (active) {
-        g_engfuncs.pfnWriteString(sprite ? sprite : "");
+        // Sprite field matches SendStatusIcon's 64-byte cap: 1 + (1+64) + 1 +
+        // 4 (flash shorts) = 71 bytes, safely inside the 192-byte UserMsg cap.
+        g_engfuncs.pfnWriteString(TruncateWireText(sprite, 64).c_str());
         g_engfuncs.pfnWriteByte(std::clamp(alpha, 0, 255));
         if (flashRate > 0) {
             g_engfuncs.pfnWriteShort(flashRate);
@@ -286,10 +281,13 @@ void SendRadarBombPickup(int target) {
 
 void SetLightStyle(int style, const char* pattern) {
     const int s = std::clamp(style, 0, 63);
-    char sanitized[64];
-    SanitizeLightStyle(pattern, sanitized);
+    // pfnLightStyle stores the raw char* in sv.lightstyles[s] and reads it on
+    // later frames: the sanitized pattern must live in persistent storage,
+    // never in a stack-local buffer.
+    static char g_LightStyles[64][64];
+    SanitizeLightStyle(pattern, g_LightStyles[s]);
     if (g_engfuncs.pfnLightStyle) {
-        g_engfuncs.pfnLightStyle(s, sanitized);
+        g_engfuncs.pfnLightStyle(s, g_LightStyles[s]);
     }
 }
 

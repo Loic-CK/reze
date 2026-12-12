@@ -287,6 +287,12 @@ int CreateTriggerBox(const Vec3& mins, const Vec3& maxs, const char* targetname)
 }
 
 void RemoveEntity(int ent) {
+    // Never remove worldspawn (0) or player edicts (1..maxClients).
+    if (ent <= MaxClientsSafe()) return;
+    // A native boss edict must leave the boss motor registry with it.
+    if (g_NativeBossEnts.erase(ent) > 0) {
+        reze::boss_motor::Unregister(ent);
+    }
     if (CBaseEntity* pEnt = GetBaseEntitySafe(ent)) {
         if (g_ReGameFuncs && g_ReGameFuncs->UTIL_Remove) {
             g_ReGameFuncs->UTIL_Remove(pEnt);
@@ -311,9 +317,10 @@ int CreateSolidBox(const Vec3& mins, const Vec3& maxs, const char* modelPath, co
         e->v.targetname = g_engfuncs.pfnAllocString(targetname);
     }
     // Never pfnSetModel on a model that was not precached on this map.
+    // pfnSetModel retains the string pointer, so it must be engine-pooled.
     if (modelPath && modelPath[0] && g_PrecachedModels.find(modelPath) != g_PrecachedModels.end() &&
         g_engfuncs.pfnSetModel) {
-        g_engfuncs.pfnSetModel(e, modelPath);
+        g_engfuncs.pfnSetModel(e, InternEngineString(modelPath));
         // Invisible to stock clients: they still get SOLID_BBOX + mins/maxs
         // prediction, without an ugly cube sprite covering the wall/floor.
         e->v.rendermode = kRenderTransAlpha;
@@ -427,7 +434,8 @@ int CreateBossEntity(const Vec3& origin, const char* modelPath, const Vec3& mins
     e->v.health = kNativeBossHealthBuffer;
     e->v.max_health = kNativeBossHealthBuffer;
     e->v.deadflag = DEAD_NO;
-    if (g_engfuncs.pfnSetModel) g_engfuncs.pfnSetModel(e, modelPath);
+    // pfnSetModel retains the string pointer: hand it an engine-pooled copy.
+    if (g_engfuncs.pfnSetModel) g_engfuncs.pfnSetModel(e, InternEngineString(modelPath));
     e->v.scale = std::clamp(scale, 0.1f, 8.0f);
     e->v.rendermode = kRenderNormal;
     e->v.renderfx = renderFx;
@@ -437,8 +445,10 @@ int CreateBossEntity(const Vec3& origin, const char* modelPath, const Vec3& mins
     e->v.frame = 0.0f;
     e->v.framerate = framerate;
     e->v.animtime = gpGlobals ? gpGlobals->time : 0.0f;
-    SetEntityOrigin(ent, origin);
+    // Bounds before origin: pfnSetOrigin -> SV_LinkEdict must see the real
+    // mins/maxs, otherwise the boss links with a 0x0x0 world-space box.
     SetEntityBounds(ent, mins, maxs);
+    SetEntityOrigin(ent, origin);
     g_NativeBossEnts.insert(ent);
     return ent;
 }
@@ -465,15 +475,18 @@ int CreateBeamAnchor(const Vec3& origin, const char* spriteModel, ColorRgb color
     e->v.solid = SOLID_NOT;
     e->v.movetype = MOVETYPE_NOCLIP;
     e->v.takedamage = DAMAGE_NO;
-    if (g_engfuncs.pfnSetModel) g_engfuncs.pfnSetModel(e, spriteModel);
+    // pfnSetModel retains the string pointer: hand it an engine-pooled copy.
+    if (g_engfuncs.pfnSetModel) g_engfuncs.pfnSetModel(e, InternEngineString(spriteModel));
     e->v.scale = std::clamp(scale, 0.05f, 4.0f);
     e->v.rendermode = kRenderTransAdd;
     e->v.renderfx = kRenderFxNone;
     e->v.renderamt = static_cast<float>(std::clamp(renderAmt, 0, 255));
     e->v.rendercolor = Vector(static_cast<float>(color.r), static_cast<float>(color.g), static_cast<float>(color.b));
     e->v.velocity = Vector(0.0f, 0.0f, 0.0f);
-    SetEntityOrigin(ent, origin);
+    // Bounds before origin: pfnSetOrigin -> SV_LinkEdict must see the real
+    // mins/maxs, otherwise the anchor links with a 0x0x0 world-space box.
     SetEntityBounds(ent, Vec3{-2.0f, -2.0f, -2.0f}, Vec3{2.0f, 2.0f, 2.0f});
+    SetEntityOrigin(ent, origin);
     return ent;
 }
 
@@ -498,7 +511,8 @@ int CreateWorldSprite(const char* modelPath, const Vec3& origin, float scale, in
     e->v.solid = SOLID_NOT;
     e->v.movetype = MOVETYPE_NOCLIP;
     e->v.takedamage = DAMAGE_NO;
-    if (g_engfuncs.pfnSetModel) g_engfuncs.pfnSetModel(e, modelPath);
+    // pfnSetModel retains the string pointer: hand it an engine-pooled copy.
+    if (g_engfuncs.pfnSetModel) g_engfuncs.pfnSetModel(e, InternEngineString(modelPath));
     e->v.scale = std::clamp(scale, 0.05f, 4.0f);
     e->v.rendermode = renderMode;
     e->v.renderfx = kRenderFxNone;

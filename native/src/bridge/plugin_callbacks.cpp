@@ -128,6 +128,11 @@ void MM_ClientPutInServer(edict_t* pEntity) {
         g_HideRadius[id] = 0.0f;
         g_HideRadiusSq[id] = 0.0f;
         g_HideMask[id] = 0u;
+        // Clear the slot's bit from EVERY host's hide mask: the slot may be
+        // reused, and a stale bit would hide an incoming player.
+        for (int h = 1; h <= reze::kMaxPlayers; ++h) {
+            g_HideMask[h] &= ~PlayerBit(id);
+        }
         reze::internal::OnBridgePlayerPutInServer(id);
         reze::ez_compat::OnPlayerPutInServer(id);
         reze::events::OnPlayerPutInServer(id);
@@ -144,6 +149,11 @@ void MM_ClientDisconnect(edict_t* pEntity) {
         g_HideRadius[id] = 0.0f;
         g_HideRadiusSq[id] = 0.0f;
         g_HideMask[id] = 0u;
+        // Clear the vacated slot's bit from EVERY host's hide mask so the
+        // slot cannot keep hiding a future player who inherits it.
+        for (int h = 1; h <= reze::kMaxPlayers; ++h) {
+            g_HideMask[h] &= ~PlayerBit(id);
+        }
         reze::lasers::OnPlayerDisconnect(id);
         reze::world_ui::OnPlayerDisconnect(id);
         reze::engine::SetBotCombatOverride(id, nullptr);
@@ -168,11 +178,6 @@ void MM_ClientDisconnect_Post(edict_t* pEntity) {
         reze::nextclient::OnClientDisconnect(id);
         reze::internal::OnBridgePlayerDisconnect(id);
     }
-    RETURN_META(MRES_IGNORED);
-}
-
-void MM_CmdEnd_Post(const edict_t* pEntity) {
-    (void)pEntity;
     RETURN_META(MRES_IGNORED);
 }
 
@@ -445,7 +450,7 @@ DLL_FUNCTIONS g_DllFuncTablePost = {
     nullptr,                // pfnRegisterEncoders
     nullptr,                // pfnGetWeaponData
     nullptr,                // pfnCmdStart
-    MM_CmdEnd_Post,          // pfnCmdEnd (post-movement real-player learning)
+    nullptr,                // pfnCmdEnd
     nullptr,                // pfnConnectionlessPacket
     nullptr,                // pfnGetHullBounds
     nullptr,                // pfnCreateInstancedBaselines

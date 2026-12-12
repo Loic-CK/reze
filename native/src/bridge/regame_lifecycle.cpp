@@ -104,11 +104,16 @@ void UninstallEntityUseHooks() {
                 if ((addr + sizeof(void*)) > (pageStart + static_cast<uintptr_t>(pageSize))) {
                     len = static_cast<size_t>(pageSize) * 2; // slot straddles a page boundary
                 }
-                (void)mprotect(reinterpret_cast<void*>(pageStart), len, PROT_READ | PROT_WRITE);
-                vt[g_UseVtableSlot] = orig;
-                // Restore the page's original protection immediately — never leave
-                // the ReGameDLL vtable page writable.
-                RestorePageProtections(pageStart, len);
+                // Save the pages' original protections BEFORE enabling writes,
+                // and only touch the vtable slot if mprotect succeeds.
+                int savedProts[2] = {0, 0};
+                SavePageProtections(pageStart, len, savedProts);
+                if (mprotect(reinterpret_cast<void*>(pageStart), len, PROT_READ | PROT_WRITE) == 0) {
+                    vt[g_UseVtableSlot] = orig;
+                    // Restore the pages' original protections immediately — never
+                    // leave the ReGameDLL vtable page writable.
+                    RestorePageProtections(pageStart, len, savedProts);
+                }
             } else {
                 vt[g_UseVtableSlot] = orig;
             }
@@ -174,13 +179,17 @@ void InstallEntityUseHooks() {
         if ((addr + sizeof(void*)) > (pageStart + static_cast<uintptr_t>(pageSize))) {
             len = static_cast<size_t>(pageSize) * 2;
         }
+        // Save the pages' original protections BEFORE enabling writes: once a
+        // page is RW, PageProtectionOf can no longer recover the original r-x.
+        int savedProts[2] = {0, 0};
+        SavePageProtections(pageStart, len, savedProts);
         if (mprotect(reinterpret_cast<void*>(pageStart), len, PROT_READ | PROT_WRITE) != 0) {
             continue;
         }
         g_HookedUseVtables[vt] = orig;
         vt[slot] = hookPtr;
-        // Restore the page's original protection immediately after the write.
-        RestorePageProtections(pageStart, len);
+        // Restore the pages' original protections immediately after the write.
+        RestorePageProtections(pageStart, len, savedProts);
         ++hooked;
     }
 

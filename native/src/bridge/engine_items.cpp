@@ -178,9 +178,12 @@ static int PrecacheAssetImpl(
     if (action == reze::unprecacher::Action::Block) {
         return 0;
     }
-    const char* targetPath = (action == reze::unprecacher::Action::Replace && replacement && replacement[0])
-        ? InternEngineString(replacement)
+    // Intern on BOTH paths: engine string-pool pointers outlive this call,
+    // while the caller's buffer may not (engine fns can retain the pointer).
+    const char* rawPath = (action == reze::unprecacher::Action::Replace && replacement && replacement[0])
+        ? replacement
         : path;
+    const char* targetPath = InternEngineString(rawPath);
     const int idx = engineFn(targetPath);
     if (idx > 0) {
         if (precachedModelSet) {
@@ -249,7 +252,9 @@ bool SetPlayerModel(int id, const char* modelName, bool updateIndex) {
     if (updateIndex) {
         char path[128];
         std::snprintf(path, sizeof(path), "models/player/%s/%s.mdl", modelName, modelName);
-        pl->CSPlayer()->SetNewPlayerModel(path);
+        // Intern: SetNewPlayerModel can retain the pointer past this call, so
+        // it must not point at the stack-local buffer.
+        pl->CSPlayer()->SetNewPlayerModel(InternEngineString(path));
     }
     return true;
 }
@@ -292,7 +297,8 @@ void SendAudio(int recipient, const char* sample, int pitch) {
     if (!g_MsgIds.sendAudio) g_MsgIds.sendAudio = ResolveUserMsg("SendAudio");
     if (!BeginMsgToTarget(recipient, g_MsgIds.sendAudio, false)) return;
     g_engfuncs.pfnWriteByte(0);
-    g_engfuncs.pfnWriteString(sample);
+    // 1 (volume byte) + 1+len + 2 (pitch) <= 192-byte UserMsg cap => len <= 188.
+    g_engfuncs.pfnWriteString(TruncateWireText(sample, 188).c_str());
     g_engfuncs.pfnWriteShort(pitch);
     g_engfuncs.pfnMessageEnd();
 }

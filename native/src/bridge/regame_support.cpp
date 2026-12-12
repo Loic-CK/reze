@@ -83,15 +83,31 @@ int PageProtectionOf(const void* addr) {
     return PROT_READ | PROT_EXEC;
 }
 
-// Restores the original (pre-patch) protection of every page in
-// [pageStart, pageStart + len) after a vtable write, so ReGameDLL vtable
-// pages are never left permanently PROT_READ | PROT_WRITE.
-void RestorePageProtections(uintptr_t pageStart, size_t len) {
+// Captures the ORIGINAL protection of every page in [pageStart, pageStart +
+// len) into savedProts (caller provides one entry per page; spans are at most
+// two pages). Must be called BEFORE mprotect(..., PROT_READ | PROT_WRITE):
+// reading protection back after the write-enable would just return RW and
+// leave the page permanently writable.
+void SavePageProtections(uintptr_t pageStart, size_t len, int* savedProts) {
     const long pageSize = sysconf(_SC_PAGESIZE);
     if (pageSize <= 0) return;
+    size_t i = 0;
     for (uintptr_t p = pageStart; p < pageStart + len; p += static_cast<uintptr_t>(pageSize)) {
-        const int prot = PageProtectionOf(reinterpret_cast<void*>(p));
+        savedProts[i++] = PageProtectionOf(reinterpret_cast<void*>(p));
+    }
+}
+
+// Restores the original (pre-patch) protections saved by SavePageProtections
+// after a vtable write, so ReGameDLL vtable pages are never left permanently
+// PROT_READ | PROT_WRITE.
+void RestorePageProtections(uintptr_t pageStart, size_t len, const int* savedProts) {
+    const long pageSize = sysconf(_SC_PAGESIZE);
+    if (pageSize <= 0) return;
+    size_t i = 0;
+    for (uintptr_t p = pageStart; p < pageStart + len; p += static_cast<uintptr_t>(pageSize)) {
+        const int prot = savedProts[i] ? savedProts[i] : (PROT_READ | PROT_EXEC);
         (void)mprotect(reinterpret_cast<void*>(p), static_cast<size_t>(pageSize), prot);
+        ++i;
     }
 }
 
@@ -168,8 +184,14 @@ bool BeginMsgToTarget(int target, int msgId, bool reliable) {
         g_engfuncs.pfnMessageBegin(reliable ? MSG_ALL : MSG_BROADCAST, msgId, nullptr, nullptr);
         return true;
     }
+    // Validate the slot BEFORE touching its edict: disconnected slots, bots
+    // and HLTV proxies must never receive targeted user messages.
+    if (!reze::engine::IsPlayerConnected(target) || reze::engine::IsPlayerBot(target) ||
+        reze::engine::IsPlayerHltv(target)) {
+        return false;
+    }
     edict_t* e = EdictOf(target);
-    if (!e || !e->pvPrivateData || reze::engine::IsPlayerBot(target)) return false;
+    if (!e || !e->pvPrivateData) return false;
     g_engfuncs.pfnMessageBegin(reliable ? MSG_ONE : MSG_ONE_UNRELIABLE, msgId, nullptr, e);
     return true;
 }

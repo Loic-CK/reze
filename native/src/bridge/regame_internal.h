@@ -271,9 +271,23 @@ inline size_t Utf8ChunkLen(const std::string& s, size_t offset, size_t maxBytes)
     return len > 0 ? len : maxBytes;
 }
 
+// GoldSrc wire strings are length-prefixed with a single byte, so oversized
+// payloads corrupt the message (or get dropped by the engine). Cap any text
+// destined for pfnWriteString at maxBytes to stay safely under the limit.
+inline std::string TruncateWireText(const char* text, size_t maxBytes) {
+    if (!text) return "";
+    if (std::strlen(text) <= maxBytes) return std::string(text);
+    return std::string(text, maxBytes);
+}
+
 size_t ResolveUseVtableSlot();
 int PageProtectionOf(const void* addr);
-void RestorePageProtections(uintptr_t pageStart, size_t len);
+// Captures each page's ORIGINAL protection into savedProts (one entry per
+// page; callers span at most 2 pages). Must run BEFORE mprotect enables
+// writes: once a page is RW, PageProtectionOf can no longer recover r-x.
+void SavePageProtections(uintptr_t pageStart, size_t len, int* savedProts);
+// Restores the protections captured by SavePageProtections after a vtable write.
+void RestorePageProtections(uintptr_t pageStart, size_t len, const int* savedProts);
 void Hook_CBaseEntity_Use(CBaseEntity* self, CBaseEntity* pActivator, CBaseEntity* pCaller, USE_TYPE useType, float value);
 int ResolveUserMsg(const char* name);
 void RefreshUserMsgIds();
