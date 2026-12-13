@@ -10,7 +10,7 @@ Never edit files inside `hlds/`, `build/`, `sdk/`, or `steamcmd/` directly. Reco
 
 | Tracked in Git | Ignored Runtime / Build State |
 | --- | --- |
-| `VERSION`, `CHANGELOG.md`, `AGENTS.md`, `README.md`, `docs/`, `roadmap/`, `.gitlab/` | `hlds/` — live HLDS/ReHLDS/AMXX binaries, maps, logs, vaults |
+| `VERSION`, `CHANGELOG.md`, `AGENTS.md`, `README.md`, `docs/`, `roadmap/`, `.gitlab/`, `.github/`, `.agents/` | `hlds/` — live HLDS/ReHLDS/AMXX binaries, maps, logs, vaults |
 | `native/CMakeLists.txt`, `native/src/` (`*.cpp`, `*.h`, `bots/`, `bridge/`, `js/`, `js_bindings/`, `world/`), `native/ez_compat/` | `build/` — compiled artifacts (`build/native/reze_mm_i386.so`, `reze_ez_amxx_i386.so`) |
 | `native/scripts/` (`main.js`, `core/`, `modules/`, `addons/`, `custom/`, `sdk/`, `tests/`, `types/`) | `sdk/` — external SDK headers (`scripts/fetch-sdk.sh`) |
 | `configs/` (`reze/`, `schemas/`, `amxx/`, `plugins-metamod-*.ini`, `*.example`) | `steamcmd/` — SteamCMD installation |
@@ -68,6 +68,7 @@ git push origin main
 
 - **Containers & macOS:** Use `./scripts/docker.sh verify` on native Linux `x86_64` ([OPERATIONS.md](OPERATIONS.md#linux-development-container)). On Apple Silicon, use `./scripts/mac-dev.sh` for functional dev only ([APPLE_SILICON.md](APPLE_SILICON.md)).
 - **CI/CD:** Branch verification (`cloudbuild.yaml`) and tag releases (`cloudbuild.release.yaml`) run on Google Cloud Build; GitLab shared runners are disabled in `.gitlab-ci.yml`. See [GCP_CI.md](GCP_CI.md).
+- **GitHub read-only mirror:** GitLab push-mirrors `main` and protected `v*` release tags to `https://github.com/Loic-CK/reze` via SSH deploy key (Issues/Wiki/Projects disabled on GitHub; all issues and MRs remain on GitLab). When a `v*` tag lands on GitHub, `.github/workflows/mirror-release.yml` waits for GitLab's Generic Packages, verifies `SHA256SUMS.txt`, and publishes the matching GitHub Release automatically using built-in `GITHUB_TOKEN`.
 
 ---
 

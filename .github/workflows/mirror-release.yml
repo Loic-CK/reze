@@ -1,0 +1,159 @@
+name: Mirror GitLab Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing SemVer release tag to mirror from GitLab (e.g. v3.0.0-beta.2)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mirror-release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  mirror-release:
+    runs-on: ubuntu-latest
+    env:
+      GITLAB_PROJECT_ENCODED: LoicCK%2Freze
+      GITLAB_WEB_URL: https://gitlab.com/LoicCK/reze
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Resolve target tag
+        id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(beta|rc)\.(0|[1-9][0-9]*))?$ ]]; then
+            echo "Skipping non-SemVer tag: ${TAG}" >&2
+            exit 1
+          fi
+          PRERELEASE="false"
+          if [[ "$TAG" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.resolve.outputs.tag }}
+          fetch-depth: 1
+
+      - name: Wait for GitLab Generic Packages and verify SHA256
+        shell: bash
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-mirror
+          PKG_BASE="https://gitlab.com/api/v4/projects/${GITLAB_PROJECT_ENCODED}/packages/generic/reze-native/${TAG}"
+
+          echo "Waiting for ${PKG_BASE}/SHA256SUMS.txt ..."
+          READY=0
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent --show-error --location \
+              "${PKG_BASE}/SHA256SUMS.txt" \
+              -o dist-mirror/SHA256SUMS.txt; then
+              if grep -Eq '^[0-9a-f]{64}[[:space:]]+[A-Za-z0-9._-]+$' dist-mirror/SHA256SUMS.txt; then
+                READY=1
+                break
+              fi
+            fi
+            echo "Attempt ${attempt}/45: GitLab release packages not published yet; retrying in 20s..."
+            sleep 20
+          done
+
+          if [[ "$READY" -ne 1 ]]; then
+            echo "ERROR: Timed out waiting for GitLab Generic Packages for ${TAG}" >&2
+            exit 1
+          fi
+
+          while read -r sha fname; do
+            [[ -z "${sha:-}" || -z "${fname:-}" ]] && continue
+            if [[ ! "$fname" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "ERROR: Unsafe filename in SHA256SUMS.txt: ${fname}" >&2
+              exit 1
+            fi
+            echo "Downloading ${fname} ..."
+            curl --fail --silent --show-error --location \
+              "${PKG_BASE}/${fname}" \
+              -o "dist-mirror/${fname}"
+          done < dist-mirror/SHA256SUMS.txt
+
+          (cd dist-mirror && sha256sum -c SHA256SUMS.txt)
+
+          # Optional single-file tarball checksum sidecar if published
+          curl --fail --silent --location \
+            "${PKG_BASE}/reze-native-${TAG}.tar.gz.sha256" \
+            -o "dist-mirror/reze-native-${TAG}.tar.gz.sha256" || rm -f "dist-mirror/reze-native-${TAG}.tar.gz.sha256"
+
+      - name: Render release notes from CHANGELOG.md
+        shell: bash
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          SECTION="$(awk -v h1="## [${TAG}]" -v h2="## [${TAG#v}]" '
+            !found && (index($0, h1) == 1 || index($0, h2) == 1) { found = 1 }
+            found && /^## \[/ && index($0, h1) != 1 && index($0, h2) != 1 { exit }
+            found { print }
+          ' CHANGELOG.md)"
+
+          {
+            echo "> **Read-only GitHub Mirror** — Canonical repository, issue tracker, merge requests, and container registry live on [GitLab (${TAG})](${GITLAB_WEB_URL}/-/releases/${TAG})."
+            echo ""
+            if [[ -n "${SECTION}" ]]; then
+              printf '%s\n' "${SECTION}"
+            else
+              echo "Release \`${TAG}\` mirrored from GitLab."
+            fi
+            echo ""
+            echo "---"
+            echo "- **Web Portal & Docs:** https://reze.lolocloud.xyz/releases"
+            echo "- **Docker Image:** \`registry.gitlab.com/loicck/reze/server:${TAG}\`"
+            echo "- **Issues & Roadmap:** ${GITLAB_WEB_URL}/-/issues"
+          } > dist-mirror/release-notes.md
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+          PRERELEASE: ${{ steps.resolve.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          ASSETS=()
+          for f in dist-mirror/*; do
+            [[ "$(basename "$f")" == "release-notes.md" ]] && continue
+            ASSETS+=("$f")
+          done
+
+          EXTRA_FLAGS=()
+          if [[ "$PRERELEASE" == "true" ]]; then
+            EXTRA_FLAGS+=(--prerelease)
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "GitHub Release ${TAG} already exists; updating notes and assets..."
+            gh release edit "$TAG" --notes-file dist-mirror/release-notes.md "${EXTRA_FLAGS[@]}"
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "ReZE Native ${TAG}" \
+              --notes-file dist-mirror/release-notes.md \
+              --verify-tag \
+              "${EXTRA_FLAGS[@]}"
+          fi

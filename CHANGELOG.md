@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added read-only GitHub mirror automation (`.github/workflows/mirror-release.yml`
+  and `.github/PULL_REQUEST_TEMPLATE.md`) so `v*` tags push-mirrored from
+  GitLab automatically verify `SHA256SUMS.txt` from GitLab Generic Packages and
+  publish matching GitHub Releases with zero external secrets.
 - Added the Git-tracked AI-native roadmap system: schema-validated
   `roadmap/roadmap.json` (`roadmap/roadmap.schema.json`), Just-in-Time AI
   execution specs under `roadmap/specs/` for `v3.0.0-beta.3`
