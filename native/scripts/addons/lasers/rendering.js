@@ -67,14 +67,14 @@ export function createRenderingModule(ctx) {
     }
   }
 
-  function beamDurationSec() {
+  function beamTiming() {
     const speed = state.intensity === "cataclysm" ? 410 : 340;
-    return state.arena ? state.arena.sweepDistance / speed + 0.15 : 0;
+    return { speed, duration: state.arena ? state.arena.sweepDistance / speed + 0.15 : 0 };
   }
 
   function launchBeam(waveIdx, subKind, color, delayOffset, scheduleCompletion = true) {
     if (!state.arena || !hasLasersApi(reze)) return;
-    const beamDuration = beamDurationSec();
+    const { speed, duration: beamDuration } = beamTiming();
 
     let startA;
     let startB;
@@ -206,7 +206,7 @@ export function createRenderingModule(ctx) {
         if (!state.gauntletActive) return;
         state.wavesCompleted++;
         completeWave(w);
-      }, (gap + state.telegraphSec + beamDurationSec()) * 1000);
+      }, (gap + state.telegraphSec + beamTiming().duration) * 1000);
       state.activeTimers.add(doneId);
     } else {
       launchBeam(w, kind, def.color, 0);

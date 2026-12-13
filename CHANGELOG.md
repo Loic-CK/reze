@@ -76,6 +76,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed four live-HLDS scenario regressions: restored the laser beam travel
+  `speed` in `launchBeam` (lasers addon Batch-7 refactor dropped the binding,
+  throwing `ReferenceError: speed is not defined` on every beam); stopped
+  `round_start` from wiping custom grenade loadouts by clearing
+  `playerGrenades` on `round_start_pre` instead (GoldSrc fires
+  `player_spawn_post` before `round_start`, so addon napalm/frost binds were
+  erased immediately after spawning); restored `losInfo`'s planned-sample
+  reporting for blocked traces so early hull hits (e.g. downward floor
+  traces) no longer report `samples=1`; and fixed `writeFileAtomic` always
+  failing on first write — the hardened `.bak` symlink guard truth-tested the
+  error code, which libstdc++ sets to ENOENT when the backup does not exist
+  yet — and scoped the `ResolveSafeWritePath` symlink walk to components
+  below `dataRoot` so deployment roots that are legitimately symlinked
+  (externalised Docker state trees) are not rejected.
 - Hardened the release pipeline, packaging, Docker upgrades, and ops tooling:
   the production image upgrade path now syncs tracked ReZE configs while
   protecting only user-local files (`users.ini`, `*.local.json`,

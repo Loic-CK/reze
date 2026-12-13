@@ -288,19 +288,27 @@ JSValue WriteFileImpl(JSContext* ctx, int argc, JSValueConst* argv, bool keepBac
         std::error_code bec;
         const std::filesystem::path backupPath = full.string() + ".bak";
         // Refuse to write through a symlinked .bak: copy_file would follow the
-        // link and clobber its target. Hard stat errors are refused too.
-        const bool bakIsSymlink = std::filesystem::is_symlink(backupPath, bec);
-        if (bec || bakIsSymlink) {
+        // link and clobber its target. Hard stat errors are refused too. A
+        // .bak that does not exist yet (ENOENT/ENOTDIR) is fine — there is
+        // nothing to write through — but libstdc++ still sets ec for missing
+        // paths, so ec must be compared, not just truth-tested.
+        const std::filesystem::file_status bakStatus =
+            std::filesystem::symlink_status(backupPath, bec);
+        const bool bakMissing = bec == std::errc::no_such_file_or_directory ||
+                                bec == std::errc::not_a_directory;
+        if (bakStatus.type() == std::filesystem::file_type::symlink ||
+            (bec && !bakMissing)) {
             std::error_code uec;
             std::filesystem::remove(tmpPath, uec);
             return JS_FALSE;
         }
-        if (std::filesystem::is_regular_file(full, bec) &&
-            std::filesystem::file_size(full, bec) > 0) {
+        std::error_code fec;
+        if (std::filesystem::is_regular_file(full, fec) &&
+            std::filesystem::file_size(full, fec) > 0) {
             RecordFileMutation(backupPath);
             std::filesystem::copy_file(full, backupPath,
-                                       std::filesystem::copy_options::overwrite_existing, bec);
-            if (bec) {
+                                       std::filesystem::copy_options::overwrite_existing, fec);
+            if (fec) {
                 std::error_code uec;
                 std::filesystem::remove(tmpPath, uec);
                 return JS_FALSE;

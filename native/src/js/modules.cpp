@@ -167,18 +167,28 @@ bool ResolveSafeWritePath(const std::string& relPath, std::filesystem::path& out
     if (!IsPathInsideDir(candidate, dataRoot)) {
         return false;
     }
-    // Reject symlinks anywhere along the uncanonicalized path before
-    // weakly_canonical (below) silently dereferences them. symlink_status is
-    // lstat-like, so a dangling final symlink is caught too; components that
-    // do not exist yet (new files) are allowed.
+    // Reject symlinks BELOW dataRoot before weakly_canonical (below) silently
+    // dereferences them. symlink_status is lstat-like, so a dangling final
+    // symlink is caught too; components that do not exist yet (new files) are
+    // allowed. Components at or above dataRoot are operator deployment state
+    // and may legitimately be symlinks (e.g. Docker externalises the HLDS
+    // state tree), so the symlink check only starts once the walk reaches
+    // dataRoot itself.
     {
         fs::path walked = base;
+        bool belowDataRoot = false;
         for (const auto& part : fs::path(relPath)) {
             if (part == "..") return false;
             walked /= part;
+            if (!belowDataRoot) {
+                if (IsPathInsideDir(walked, dataRoot)) belowDataRoot = true;
+                continue;
+            }
             std::error_code sec;
             const fs::file_status st = fs::symlink_status(walked, sec);
             // Hard stat errors (e.g. EACCES) mean we cannot verify safety.
+            // Missing components (ENOENT/ENOTDIR) report not_found and are
+            // allowed: they are new files/dirs under a verified root.
             if (sec && st.type() != fs::file_type::not_found) return false;
             if (st.type() == fs::file_type::symlink) return false;
         }

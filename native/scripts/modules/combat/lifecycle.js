@@ -19,7 +19,7 @@ import {
   handleGrenadeTouch,
   setPlayerGrenade,
 } from "./grenades.js";
-import { resetPlayerCombatState, state } from "./state.js";
+import { clearPlayerGrenades, resetPlayerCombatState, state } from "./state.js";
 import { MAX_SLOTS } from "./shared.js";
 
 export function snapshotCombatLifecycle() {
@@ -76,12 +76,23 @@ export function initCombat() {
     }
   });
 
+  // player_spawn_post fires BEFORE round_start (the engine respawns players
+  // during callNext() between the pre and post events), and addon loadouts
+  // (napalm/frost/etc.) bind grenades on spawn. Clear bindings here, BEFORE
+  // spawns, so round_start never wipes freshly-bound loadouts.
+  core.on("round_start_pre", () => {
+    for (let id = 1; id < MAX_SLOTS; id++) {
+      clearPlayerGrenades(id);
+    }
+  });
+
   core.on("round_start", () => {
     state.impactGrenadeEnts.clear();
     for (let id = 1; id < MAX_SLOTS; id++) {
-      // shouldClearGrenades=true: custom grenade bindings must not leak
-      // across rounds (and across deaths, see damage.js player_killed_post).
-      resetPlayerCombatState(id, true);
+      // shouldClearGrenades=false: bindings were cleared on round_start_pre
+      // before spawns; clearing again here would wipe loadout binds made in
+      // player_spawn_post. Death clears happen in damage.js player_killed_post.
+      resetPlayerCombatState(id, false);
     }
   });
 
