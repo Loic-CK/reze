@@ -42,6 +42,9 @@ function hasVipAccess(playerId) {
   if (admin.isAdmin(playerId)) return true;
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot) return false;
+  // users.ini VIP flags plus dynamic VIP providers (e.g. Happy Hour free-VIPs)
+  if (admin.hasAllFlags(playerId, "t")) return true;
+  // Host-exposed per-player admin flag string (bridge/test fallback)
   if (typeof p.getAdminFlags === "function" && String(p.getAdminFlags() || "").trim() !== "") {
     return true;
   }

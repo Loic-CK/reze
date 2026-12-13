@@ -40,7 +40,7 @@ export function formatEntWatchLines(now = reze.server.gameTime) {
       if (inst.maxUses > 0 && inst.usesLeft <= 0) {
         tag = "[EMPTY]";
       } else {
-        const cdLeft = inst.cooldown - (now - inst.lastCastAt);
+        const cdLeft = (inst.lastEffectiveCooldown ?? inst.cooldown) - (now - inst.lastCastAt);
         tag = cdLeft > 0 ? `[${Math.ceil(cdLeft)}s]` : "[READY]";
       }
       lines.push(`[${code}] ${name} ${tag}`);
@@ -238,7 +238,7 @@ export function onTick1Hz(now) {
     if (inst.maxUses > 0 && inst.usesLeft <= 0) continue;
     const cp = reze.players.byId(inst.ownerId);
     if (!cp || !cp.connected || !cp.alive || cp.bot || cp.hltv) continue;
-    const cdLeft = inst.cooldown - (now - inst.lastCastAt);
+    const cdLeft = (inst.lastEffectiveCooldown ?? inst.cooldown) - (now - inst.lastCastAt);
     if (inst.lastCastAt > 0 && cdLeft <= 0 && cdLeft > -1.5) {
       cp.chat(`^4[ReZE]^1 Your ^3${inst.label} Materia^1 [${inst.code}] is ^3READY^1 — /use to cast!`);
     }

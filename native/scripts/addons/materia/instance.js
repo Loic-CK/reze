@@ -43,6 +43,7 @@ export function makeInstance(zone, overrides = {}) {
     dropperId: 0,
     droppedAt: 0,
     lastCastAt: -1000,
+    lastEffectiveCooldown: null,
     createdAt: now,
     dropOnDeath: zone.dropOnDeath !== false,
     ...overrides,
@@ -106,6 +107,11 @@ export function attachInstanceToPlayer(inst, p) {
   setInstanceOwner(inst, p);
   const wepEnt = grantMateriaPistol(p);
   inst.weaponEntId = wepEnt || 0;
+  core.emit("materia_pickup", {
+    playerId: p.id,
+    materiaType: inst.materiaType,
+    color: inst.color,
+  });
   if (p.connected) {
     try {
       p.setRendering(RENDER_FX_GLOWSHELL, inst.color, RENDER_NORMAL, 24);
@@ -214,20 +220,23 @@ export function castPlayerMateria(playerId, originOverride = null) {
   const cdLeft = effectiveCd - (now - inst.lastCastAt);
   if (cdLeft > 0) return { ok: false, reason: "cooldown", cooldownLeft: cdLeft };
 
-  inst.lastCastAt = now;
-  if (inst.maxUses > 0) inst.usesLeft--;
-
+  // Cast first; cooldown, uses, bar timer, and cast sound are only committed
+  // when the effect actually succeeded (res?.ok !== false).
   const res = castMateriaEffect(playerId, inst, originOverride);
-  try {
-    hud.setPersonalBarTime(playerId, effectiveCd, 100);
-  } catch (_err) {
-    // ignore
-  }
-  if (res && res.ok !== false) {
+  const succeeded = res?.ok !== false;
+  if (succeeded) {
+    inst.lastCastAt = now;
+    inst.lastEffectiveCooldown = effectiveCd;
+    if (inst.maxUses > 0) inst.usesLeft--;
+    try {
+      hud.setPersonalBarTime(playerId, effectiveCd, 100);
+    } catch (_err) {
+      // ignore
+    }
     core.emit("materia_cast", { playerId, materiaType: inst.materiaType });
-  }
-  if (typeof reze.sound.emit === "function") {
-    reze.sound.emit(playerId, 0, 3, SND_CAST, 0.9, 0.8, 0, 105);
+    if (typeof reze.sound.emit === "function") {
+      reze.sound.emit(playerId, 0, 3, SND_CAST, 0.9, 0.8, 0, 105);
+    }
   }
   if (!p.bot && !p.hltv) {
     p.chat(
@@ -235,7 +244,7 @@ export function castPlayerMateria(playerId, originOverride = null) {
         (inst.maxUses > 0 ? ` — uses left: ^4${inst.usesLeft}^1` : "")
     );
   }
-  return { ok: res.ok !== false, summary: res.summary, affectedCount: res.affectedCount };
+  return { ok: succeeded, summary: res.summary, affectedCount: res.affectedCount };
 }
 
 export function dropPlayerMateria(playerId, opts = {}) {
@@ -246,6 +255,7 @@ export function dropPlayerMateria(playerId, opts = {}) {
   const thrown = opts.thrown === true;
 
   dropInstanceToWorld(inst, playerId, now);
+  core.emit("materia_dropped", { playerId, materiaType: inst.materiaType });
 
   let boxId = 0;
   if (p.alive && p.hasItem(MATERIA_WEAPON_CLASS)) {

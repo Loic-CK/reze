@@ -278,7 +278,11 @@ function onPlayerDisconnect(ev) {
   const id = Number(ev.playerId) || 0;
   if (id < 1) return;
   const inst = getPlayerMateria(id);
-  if (inst) removeInstance(inst);
+  if (inst) {
+    // dropOnDeath materia stays in the world at the carrier's last origin
+    const dropped = inst.dropOnDeath && dropPlayerMateria(id);
+    if (!dropped) removeInstance(inst);
+  }
   const p = reze.players.byId(id);
   if (p) stripMateriaPistol(p);
   try {
@@ -313,7 +317,7 @@ function onWeaponDeploy(ev) {
   p.nextAttack = 0.6;
   const inst = getPlayerMateria(p.id);
   if (inst) {
-    const cdLeft = inst.cooldown - (reze.server.gameTime - inst.lastCastAt);
+    const cdLeft = (inst.lastEffectiveCooldown ?? inst.cooldown) - (reze.server.gameTime - inst.lastCastAt);
     const status =
       inst.maxUses > 0 && inst.usesLeft <= 0
         ? "EMPTY"

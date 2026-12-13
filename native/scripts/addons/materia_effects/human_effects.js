@@ -1,5 +1,7 @@
 import * as reze from "reze";
+import { CSW_P228 } from "../../core/constants.js";
 import * as classes from "../../modules/classes.js";
+import { getPlayerMateria } from "../materia/instance.js";
 import {
   AMMO_TICK_EVERY,
   HEAL_ARMOR,
@@ -26,7 +28,7 @@ function healPulse(targets) {
       p.health = Math.min(cap, p.health + HEAL_PULSE);
       healed++;
     }
-    p.setArmor(Math.min(100, p.armor + HEAL_ARMOR), reze.ArmorType.VestHelm);
+    p.setArmor(Math.max(p.armor, Math.min(100, p.armor + HEAL_ARMOR)), reze.ArmorType.VestHelm);
     classes.addModifier(p.id, classes.Stat.SPEED, "materia_heal", classes.ModOp.MUL, HEAL_SPEED_MOD, HEAL_SPEED_DUR, 10);
   }
   return healed;
@@ -35,6 +37,8 @@ function healPulse(targets) {
 function refillAmmo(targets) {
   let refilled = 0;
   for (const p of targets) {
+    // Never refill a Materia carrier's 0-ammo cast pistol (carrier invariant)
+    if (p.activeWeaponId === CSW_P228 && getPlayerMateria(p.id) !== null) continue;
     const wid = p.activeWeaponId;
     const we = p.activeWeaponEnt;
     if (we > 0 && wid > 0) {
@@ -120,7 +124,7 @@ export function tickAuras(now) {
         for (const p of targets) {
           const cap = healCapOf(p);
           if (p.health < cap) p.health = Math.min(cap, p.health + HEAL_TICK);
-          p.setArmor(Math.min(100, p.armor + HEAL_ARMOR), reze.ArmorType.VestHelm);
+          p.setArmor(Math.max(p.armor, Math.min(100, p.armor + HEAL_ARMOR)), reze.ArmorType.VestHelm);
           classes.addModifier(p.id, classes.Stat.SPEED, "materia_heal", classes.ModOp.MUL, HEAL_SPEED_MOD, HEAL_SPEED_DUR, 10);
         }
       } else {

@@ -90,7 +90,17 @@ export function tickVortices(now) {
     const vortex = effectState.activeVortices[i];
     if (now >= vortex.until) {
       for (const id of vortex.affectedIds) {
-        classes.clearModifiers(id, "materia_gravity");
+        // Another still-active vortex may keep pulling this zombie — only clear
+        // the gravity slow once no other vortex affects it anymore.
+        let stillPulled = false;
+        for (let j = 0; j < effectState.activeVortices.length; j++) {
+          if (j === i) continue;
+          if (effectState.activeVortices[j].affectedIds.has(id)) {
+            stillPulled = true;
+            break;
+          }
+        }
+        if (!stillPulled) classes.clearModifiers(id, "materia_gravity");
       }
       effectState.activeVortices.splice(i, 1);
       continue;

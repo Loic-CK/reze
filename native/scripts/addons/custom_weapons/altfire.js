@@ -7,8 +7,10 @@ import * as reze from "reze";
 import * as assets from "../../core/assets.js";
 import * as core from "../../core/engine.js";
 import { getEyePos, toVec3 } from "../../core/utils.js";
+import * as admin from "../../modules/admin.js";
 import * as classes from "../../modules/classes.js";
 import * as combat from "../../modules/combat.js";
+import * as zoneEditor from "../../modules/zone_editor.js";
 import { burnPlayer } from "../grenades.js";
 
 const SPR_SHOCKWAVE = "sprites/shockwave.spr";
@@ -71,7 +73,7 @@ function getNearbyAliveZombies(origin, radius) {
   return hits;
 }
 
-function applyRadialKnockback(victim, attacker, center, targetPos, force, zBoost) {
+function applyRadialKnockback(victim, attacker, center, targetPos, force, zBoost, weaponId = 0) {
   let dx = targetPos.x - center.x;
   let dy = targetPos.y - center.y;
   let dz = (targetPos.z - center.z) * 0.25;
@@ -83,15 +85,38 @@ function applyRadialKnockback(victim, attacker, center, targetPos, force, zBoost
     dz = 0.2;
   }
   const dir = { x: dx, y: dy, z: dz };
+  const len = Math.hypot(dir.x, dir.y, dir.z) || 1;
+  const ndir = { x: dir.x / len, y: dir.y / len, z: dir.z / len };
+
+  // Cancellable pre-hook: frost-frozen zombies (grenades.js) and EZ Compat
+  // knockback forwarding can veto or rescale this impulse.
+  const kbEv = core.emit("knockback_pre", {
+    victimId: victim.id,
+    attackerId: attacker.id,
+    victim,
+    attacker,
+    weaponId,
+    hitgroup: 0,
+    force,
+    velocity: { x: ndir.x * force, y: ndir.y * force, z: ndir.z * force + zBoost },
+    velocityOverridden: false,
+    cancelled: false,
+    cancel() {
+      this.cancelled = true;
+    },
+  });
+  if (!kbEv || kbEv.cancelled) return;
+  const finalForce = Number.isFinite(Number(kbEv.force)) ? Number(kbEv.force) : force;
+  if (!(finalForce > 0)) return;
+
   if (typeof reze.vec?.normalize === "function") {
-    combat.applyKnockback(victim.id, attacker.id, force, dir, zBoost);
+    combat.applyKnockback(victim.id, attacker.id, finalForce, ndir, zBoost);
     return;
   }
-  const len = Math.hypot(dir.x, dir.y, dir.z) || 1;
   const delta = {
-    x: (dir.x / len) * force,
-    y: (dir.y / len) * force,
-    z: (dir.z / len) * force + zBoost,
+    x: ndir.x * finalForce,
+    y: ndir.y * finalForce,
+    z: ndir.z * finalForce + zBoost,
   };
   victim.applyKnockback?.(delta, attacker.id, 900, 420);
 }
@@ -187,28 +212,55 @@ function incendiaryBurstAbility(ctx) {
   reze.sound?.emitAt?.(center, SND_INCENDIARY, 0.9, 0.8, 0, 100);
 
   for (const { player: z, pos } of hits) {
+    // Protected victims (admin god mode / zone editor sessions) are skipped
+    // entirely, mirroring the combat damage pipeline.
+    if (admin.isGodMode(z.id) || zoneEditor.isEditing(z.id)) continue;
+
+    const dmgEv = core.emit("damage_pre", {
+      victimId: z.id,
+      attackerId: player.id,
+      victim: z,
+      attacker: player,
+      weaponId: weapon.baseWeaponId || 0,
+      damage: INCENDIARY_DAMAGE,
+      hitgroup: 0,
+      damageBits: 0,
+    });
+    if (dmgEv && dmgEv.cancelled) continue;
+    const damage =
+      dmgEv && Number.isFinite(Number(dmgEv.damage))
+        ? Math.max(0, Number(dmgEv.damage))
+        : INCENDIARY_DAMAGE;
+
     const prevHp = Number(z.health) || 0;
-    const nextHp = prevHp - INCENDIARY_DAMAGE;
+    const nextHp = prevHp - damage;
     if (nextHp <= 0) {
-      if (typeof z.kill === "function") z.kill(false);
-      else if (typeof z.slay === "function") z.slay();
-      else z.health = 0;
+      // Route the lethal hit through the native damage pipeline so the kill is
+      // attributed to the attacker instead of a suicide `kill(false)`.
+      if (typeof reze.server?.radiusDamage === "function") {
+        reze.server.radiusDamage(z.origin, 0, player.id, damage + 10, 16, 0);
+      } else if (typeof z.kill === "function") {
+        z.kill(false);
+      } else if (typeof z.slay === "function") {
+        z.slay();
+      } else {
+        z.health = 0;
+      }
     } else {
       z.health = nextHp;
-    }
-
-    const dealt = Math.max(0, Math.min(prevHp, INCENDIARY_DAMAGE));
-    if (dealt > 0) {
-      core.emit("damage_dealt", {
-        victimId: z.id,
-        attackerId: player.id,
-        victim: z,
-        attacker: player,
-        weaponId: weapon.baseWeaponId || 0,
-        damage: dealt,
-        hitgroup: 0,
-        damageBits: 0,
-      });
+      const dealt = Math.max(0, Math.min(prevHp, damage));
+      if (dealt > 0) {
+        core.emit("damage_dealt", {
+          victimId: z.id,
+          attackerId: player.id,
+          victim: z,
+          attacker: player,
+          weaponId: weapon.baseWeaponId || 0,
+          damage: dealt,
+          hitgroup: 0,
+          damageBits: 0,
+        });
+      }
     }
 
     if (z.alive) {
@@ -217,7 +269,7 @@ function incendiaryBurstAbility(ctx) {
       } catch (_err) {
         // ignore when grenades addon is absent in isolated unit tests
       }
-      applyRadialKnockback(z, player, center, pos, INCENDIARY_KB_FORCE, 40);
+      applyRadialKnockback(z, player, center, pos, INCENDIARY_KB_FORCE, 40, weapon.baseWeaponId || 0);
     }
     reze.fx?.sparks?.(pos);
   }
@@ -248,7 +300,7 @@ function shockwavePushAbility(ctx) {
 
   for (const { player: z, pos, dist } of hits) {
     const falloff = 1.0 - 0.35 * Math.min(1.0, Math.max(0.0, dist / SHOCKWAVE_RADIUS));
-    applyRadialKnockback(z, player, center, pos, SHOCKWAVE_FORCE * falloff, SHOCKWAVE_Z_BOOST);
+    applyRadialKnockback(z, player, center, pos, SHOCKWAVE_FORCE * falloff, SHOCKWAVE_Z_BOOST, weapon.baseWeaponId || 0);
     if (!z.bot) {
       z.screenShake?.({ amplitude: 6, duration: 0.4, frequency: 35 });
     }

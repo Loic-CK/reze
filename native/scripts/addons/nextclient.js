@@ -628,7 +628,13 @@ export function initNextClient() {
 
     const ncCfg = getNextClientConfig();
     if (ncCfg.enabled && String(reze.server?.mapName || "").trim() !== "") {
-      registerConfiguredPrivateAssets(ncCfg);
+      try {
+        registerConfiguredPrivateAssets(ncCfg);
+      } catch (err) {
+        // Asset registration can reject candidate-context calls during
+        // `reze_js_reload`; never fail addon init over it.
+        reze.server?.error?.(`[ReZE NextClient] registerNextClientAsset failed during init: ${err}`);
+      }
     }
   } catch (err) {
     cleanupNextClient();

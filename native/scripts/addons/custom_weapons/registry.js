@@ -369,6 +369,17 @@ export function clearPlayerWeapons(playerId) {
   playerWeapons.delete(Number(playerId));
 }
 
+/** Clear one `(playerId, weaponId)` custom weapon ownership entry. */
+export function clearCustomWeaponSlot(playerId, weaponId) {
+  const pid = Number(playerId);
+  const wid = Number(weaponId);
+  const slotMap = playerWeapons.get(pid);
+  if (!slotMap || !(wid > 0)) return false;
+  const had = slotMap.delete(wid);
+  if (slotMap.size === 0) playerWeapons.delete(pid);
+  return Boolean(had);
+}
+
 /** Clear all active custom weapon ownership across all players. */
 export function clearAllPlayerWeapons() {
   playerWeapons.clear();

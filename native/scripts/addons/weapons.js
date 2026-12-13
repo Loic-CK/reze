@@ -16,6 +16,8 @@ import * as core from "../core/engine.js";
 import { CSW_FLASHBANG, CSW_HEGRENADE, CSW_P228 } from "../core/constants.js";
 import * as combat from "../modules/combat.js";
 import * as shop from "../modules/shop.js";
+import { clearCustomWeaponSlot } from "./custom_weapons/registry.js";
+import { getPlayerMateria } from "./materia/instance.js";
 
 const GRENADE_SLOT = 4;
 const PRIMARY_SLOT = 1;
@@ -142,6 +144,16 @@ const pendingPrimary = new Int32Array(33).fill(-1);
 const hasSelectedOnce = new Uint8Array(33);
 const autoRebuy = new Uint8Array(33);
 const equippedThisRound = new Uint8Array(33);
+const spawnMenuTimers = new Int32Array(33);
+
+function cancelSpawnMenuTimer(id) {
+  if (id < 1 || id > 32) return;
+  const tid = spawnMenuTimers[id];
+  if (tid > 0) {
+    reze.clearTimer(tid);
+    spawnMenuTimers[id] = 0;
+  }
+}
 
 function loadWeaponsConfig() {
   const dom = cfg.getDomain("weapons") || {};
@@ -211,9 +223,13 @@ function equipWeaponSlots(id, primaryIdx, secondaryIdx) {
   const sEntry = secondaries[secondaryIdx] || secondaries[0];
   if (!pEntry || !sEntry) return false;
 
-  const hadMateriaPistol = p.hasItem(MATERIA_PISTOL);
+  // Only an actual Materia carrier keeps its (0-ammo) cast pistol across re-equip
+  const hadMateriaPistol = getPlayerMateria(id) !== null;
   p.removeSlot(PRIMARY_SLOT, true);
   p.removeSlot(SECONDARY_SLOT, true);
+  // Custom weapon stats must not leak onto the vanilla guns re-equipped here
+  clearCustomWeaponSlot(id, resolveWeaponId(pEntry.weapon));
+  clearCustomWeaponSlot(id, resolveWeaponId(sEntry.weapon));
   giveWeaponWithAmmo(p, pEntry);
   giveWeaponWithAmmo(p, sEntry);
   // Re-grant the carried Materia pistol if the slot strip removed it (empty clip + 0 bpammo)
@@ -301,6 +317,7 @@ export function setAutoRebuyEnabled(id, enabled) {
  * return the resulting enabled state.
  */
 export function toggleAutoRebuy(id) {
+  if (id < 1 || id > 32) return false;
   autoRebuy[id] = autoRebuy[id] ? 0 : 1;
   const p = reze.players.byId(id);
   if (p && p.connected) {
@@ -440,10 +457,14 @@ export function initWeapons() {
   core.on("open_guns_menu", (ev) => openGunsMenu(ev.playerId));
 
   reze.on("player_putinserver", (p) => resetPlayer(p.id));
-  reze.on("player_disconnect", (ev) => resetPlayer(ev.playerId));
+  reze.on("player_disconnect", (ev) => {
+    cancelSpawnMenuTimer(ev.playerId);
+    resetPlayer(ev.playerId);
+  });
 
   core.on("round_start_pre", () => {
     equippedThisRound.fill(0);
+    for (let i = 1; i <= 32; i++) cancelSpawnMenuTimer(i);
   });
 
   core.on("player_spawn_post", (ev) => {
@@ -452,8 +473,12 @@ export function initWeapons() {
 
     if (team !== core.Team.HUMAN || !p || !p.alive) return;
 
-    // Clear any leftover grenades from previous round until player equips guns (100% AMXX parity)
-    p.removeSlot(GRENADE_SLOT, true);
+    // Clear any leftover grenades from previous round until player equips guns
+    // (100% AMXX parity) — unless the grenades addon grants its loadout on
+    // spawn, in which case stripping here would wipe that grant.
+    if (!cfg.getBool("grenades.give_on_spawn", false)) {
+      p.removeSlot(GRENADE_SLOT, true);
+    }
 
     if (p.bot) {
       equipBotFromProvider(id);
@@ -466,7 +491,11 @@ export function initWeapons() {
     }
 
     if (autoOpenMenu) {
-      reze.setTimeout(() => {
+      cancelSpawnMenuTimer(id);
+      spawnMenuTimers[id] = reze.setTimeout(() => {
+        spawnMenuTimers[id] = 0;
+        const sp = reze.players.byId(id);
+        if (!sp || !sp.connected || !sp.alive || !core.isHuman(id)) return;
         if (canChooseGuns(id)) openGunsMenu(id);
       }, 200);
     }

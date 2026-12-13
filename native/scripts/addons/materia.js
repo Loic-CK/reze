@@ -126,7 +126,7 @@ export function initMateria() {
     let status = "ready";
     if (inst.maxUses > 0 && inst.usesLeft <= 0) {
       status = "empty";
-    } else if (inst.cooldown - (reze.server.gameTime - inst.lastCastAt) > 0) {
+    } else if ((inst.lastEffectiveCooldown ?? inst.cooldown) - (reze.server.gameTime - inst.lastCastAt) > 0) {
       status = "cooldown";
     }
     return { materia: { status } };

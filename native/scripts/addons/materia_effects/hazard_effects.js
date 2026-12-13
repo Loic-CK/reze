@@ -1,5 +1,7 @@
 import * as reze from "reze";
+import * as core from "../../core/engine.js";
 import * as classes from "../../modules/classes.js";
+import * as grenades from "../grenades.js";
 import {
   FIRE_BURN_PER_TICK,
   FIRE_BURST,
@@ -41,7 +43,12 @@ function freezeZombie(z, spec, duration, now, casterId) {
 
 function unfreezeZombie(z) {
   if (z && z.connected) {
-    z.flags = z.flags & ~FL_FROZEN;
+    const zid = Number(z.id) || 0;
+    // Keep FL_FROZEN while the core first-zombie freeze or a grenade frost
+    // still owns it; only strip the flag when no other freeze source is active.
+    if (!core.isFirstZombieFrozen(zid) && !grenades.isFrozen(zid)) {
+      z.flags = z.flags & ~FL_FROZEN;
+    }
     try {
       z.setRendering(RENDER_FX_NONE, { r: 255, g: 255, b: 255 }, RENDER_NORMAL, 0);
     } catch (_err) {
@@ -141,6 +148,7 @@ export function clearPlayerHazardState(playerId) {
   }
   classes.clearModifiers(id, "materia_frost");
   classes.clearModifiers(id, "materia_heal");
+  classes.clearModifiers(id, "materia_gravity");
 }
 
 export function clearAllBurns() {

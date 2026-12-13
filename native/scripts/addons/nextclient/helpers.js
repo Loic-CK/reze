@@ -171,7 +171,18 @@ export function normalizeHudSpriteSpec(spec) {
     alpha,
     renderMode,
   };
-  for (const extraKey of ["frame", "frameRate", "flags", "holdTime"]) {
+  for (const extraKey of [
+    "frame",
+    "frameRate",
+    "flags",
+    "holdTime",
+    "inTime",
+    "outTime",
+    "rectLeft",
+    "rectTop",
+    "rectRight",
+    "rectBottom",
+  ]) {
     const val = numOrUndef(spec[extraKey]);
     if (val !== undefined) out[extraKey] = val;
   }

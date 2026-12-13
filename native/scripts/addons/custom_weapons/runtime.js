@@ -22,6 +22,7 @@ import {
 import {
   applyWeaponEntityBodySkin,
   clearAllPlayerWeapons,
+  clearCustomWeaponSlot,
   clearPlayerWeapons,
   getCustomWeapons,
   getPlayerCustomWeapon,
@@ -202,6 +203,18 @@ function onRoundReset() {
   clearAllAltFireCooldowns();
 }
 
+// Dropping a custom weapon must clear its (playerId, baseWeaponId) ownership
+// so its stats never leak back onto a vanilla gun of the same base weapon.
+function onClientCommand(ev) {
+  const cmd = String(ev?.command || "").toLowerCase();
+  if (cmd !== "drop") return;
+  const p = ev?.player;
+  if (!p || !p.connected) return;
+  const wid = Number(p.activeWeaponId) || 0;
+  if (!(wid > 0)) return;
+  if (getPlayerCustomWeapon(p.id, wid)) clearCustomWeaponSlot(p.id, wid);
+}
+
 /** Initialize custom weapons, skins, shop entries, and runtime event hooks. */
 export function initCustomWeapons() {
   if (initialized) return;
@@ -228,6 +241,7 @@ export function initCustomWeapons() {
     }),
     reze.on("weapon_deploy", onWeaponDeploy),
     reze.on("weapon_alt_fire", onWeaponAltFire),
+    reze.on("client_command", onClientCommand),
     core.on("damage_pre", onDamagePre),
     core.on("knockback_pre", onKnockbackPre),
     reze.on("player_disconnect", onPlayerDisconnect),

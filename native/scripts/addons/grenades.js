@@ -613,7 +613,17 @@ export function initGrenades() {
     activeFlares.length = 0;
   });
 
-  reze.on("player_disconnect", (ev) => clearPlayerStatus(ev.playerId, false));
+  reze.on("player_disconnect", (ev) => {
+    const id = Number(ev.playerId) || 0;
+    clearPlayerStatus(id, false);
+    // Clear burn-kill credit rows so a new player reusing this slot cannot
+    // inherit attribution for burns the departed player applied.
+    if (id >= 1 && id <= 32) {
+      for (let i = 1; i <= 32; i++) {
+        if (burnAttacker[i] === id) burnAttacker[i] = 0;
+      }
+    }
+  });
 
   // Frozen zombies cannot jump and are held at maxSpeed 1 while the frost lasts
   // (legacy FL_FROZEN behavior; FL_FROZEN is set on Player.flags while frozen, and
@@ -650,8 +660,9 @@ export function initGrenades() {
 
   // Belt-and-braces: keep zeroing horizontal velocity while frozen (10Hz)
   core.on("tick_10hz", () => {
-    // O(1) idle: nothing frozen and no active flares — skip the 32-slot scan
-    if (frozenCount <= 0 && activeFlares.length === 0) return;
+    // O(1) idle: nothing frozen — skip the 32-slot scan (active flares are
+    // refreshed in the 1Hz tick, not here)
+    if (frozenCount <= 0) return;
     for (let id = 1; id <= 32; id++) {
       if (!playerFrozen[id]) continue;
       const p = reze.players.byId(id);

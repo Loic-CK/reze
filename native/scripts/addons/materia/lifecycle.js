@@ -1,12 +1,15 @@
 import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
+import { clearEntWatch } from "../../modules/hud.js";
 import * as zoneEditor from "../../modules/zone_editor.js";
 import { clearAllMateriaEffects } from "../materia_effects.js";
 import {
   materiaContext,
   RADAR_SLOT_BASE,
   RADAR_SLOT_COUNT,
+  RENDER_FX_NONE,
+  RENDER_NORMAL,
   presetOf,
 } from "./context.js";
 import {
@@ -84,6 +87,7 @@ export function spawnRoundMateria() {
 }
 
 export function clearRoundMateria() {
+  const carriers = [...materiaContext.playerMateria.keys()];
   for (const inst of materiaContext.activeInstances) removeBoxEntity(inst);
   materiaContext.activeInstances = [];
   materiaContext.boxEntToInstance.clear();
@@ -95,6 +99,14 @@ export function clearRoundMateria() {
   for (const p of reze.players.all()) {
     if (!p.connected) continue;
     stripMateriaPistol(p);
+    // Clear the carrier glowshell applied on pickup
+    if (carriers.includes(p.id)) {
+      try {
+        p.setRendering(RENDER_FX_NONE, { r: 255, g: 255, b: 255 }, RENDER_NORMAL, 0);
+      } catch (_err) {
+        // ignore
+      }
+    }
     if (p.bot || p.hltv) continue;
     for (let idx = 0; idx < RADAR_SLOT_COUNT; idx++) {
       try {
@@ -104,6 +116,16 @@ export function clearRoundMateria() {
       }
     }
   }
+  materiaContext.hadRadarInstances = false;
+  for (const p of reze.players.all()) {
+    if (!p.connected || p.bot || p.hltv) continue;
+    try {
+      clearEntWatch(p.id);
+    } catch (_err) {
+      // ignore
+    }
+  }
+  core.emit("materia_cleared", {});
   try {
     clearAllMateriaEffects();
   } catch (err) {
