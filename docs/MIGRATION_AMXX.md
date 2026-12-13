@@ -5,6 +5,9 @@ Drop ReZE onto an existing ReHLDS + AMX Mod X server (custom AMXX, Escapers-Zone
 > [!TIP]
 > **Stage safely on port `27099`:** Copy your `cstrike/` folder to a staging server with `-port 27099`, test your `.amxx` plugins and knockback first, and leave `:27015` untouched. Generate matching `plugins.ini`, `modules.ini`, and `core.json` snippets in the [Server Configurator](https://reze.lolocloud.xyz/features#config-builder).
 
+> [!IMPORTANT]
+> **Migrating off EOL Zombie Escape Rebuild v1.3 (Jan 31, 2026):** With Rebuild v1.3 officially End-of-Life, operators no longer need to settle for unmaintained `.amxx` forks or closed-source paid packs with recurring backdoor risks. ReZE is MIT-licensed, fully auditable, actively maintained, and ships the optional [`reze_ez_amxx_i386.so`](ESCAPERS_ZONE_COMPAT.md) bridge (185+ ZE 1.x & Rebuild 1.x natives)—so you can retire EOL core plugins immediately while keeping your existing extra items, maps, and third-party AMXX admin/ban plugins running in parallel.
+
 ---
 
 ## 1. Panel / SFTP Drop-In (Pterodactyl, TCAdmin & Shared Hosts)
@@ -29,9 +32,9 @@ Docker and root SSH are optional.
 
 ---
 
-## 2. ReUnion (Dual Protocol 47/48) & Non-Steam Players
+## 2. ReUnion (Dual Protocol 47/48), ReVoice & Non-Steam Players
 
-- **Load order:** `reze_mm_i386.so` → `reunion_mm_i386.so` → `amxmodx_mm_i386.so`.
+- **Load order:** `reze_mm_i386.so` → `reunion_mm_i386.so` → `revoice_mm_i386.so` (for Opus ↔ Speex voice transcoding between Steam and Non-Steam clients) → `amxmodx_mm_i386.so`. See [Production Hardening (2026)](OPERATIONS.md#5-production-hardening-2026) for bidirectional voice checks and GoldSrc DDoS guidance.
 - **Profile binding:** Profiles bind by `AuthId` (SteamID or ReUnion ID). Players whose Non-Steam ID changes across reinstalls or VPNs can lock progress with `/register <user> <pass>` and `/login <user> <pass>` (**PBKDF2-HMAC-SHA-256**, 100k iterations, brute-force lockouts, multi-AuthID binding).
 - **Security default:** Passwordless nickname-only fallback is **disabled** by default so players cannot spoof nicknames to steal RPG trees or Ammo Points.
 

@@ -23,7 +23,7 @@ sv_minupdaterate 30
 sv_maxcmdrate 102
 sv_mincmdrate 30
 
-// ReHLDS Tuning
+// ReHLDS Tuning & Anti-Flood
 sv_rehlds_hull_caching 1
 sv_rehlds_userinfo_transmitted_fields "\name\model\*sid"
 sv_rehlds_movecmd_max_rate 400
@@ -31,6 +31,7 @@ sv_rehlds_stringcmd_max_rate 400
 sv_rehlds_force_dlmax 1
 sv_rehlds_send_mapcycle 0
 sv_rehlds_maxclients_from_single_ip 10
+sv_filterban 1
 
 // FastDL HTTP Asset Server (backed by scripts/fastdl.py)
 sv_allowdownload 1
@@ -44,6 +45,8 @@ reze_native_standalone "1"
 reze_enable_selftests "0"
 
 // Gameplay & Voice
+// For mixed Steam + Non-Steam lobbies (ReUnion 47/48), pair with ReVoice
+// (Opus <-> Speex transcoding) so all teammates hear escape callouts.
 sv_voiceenable 1
 sv_voicecodec voice_silk
 sv_voicequality 5

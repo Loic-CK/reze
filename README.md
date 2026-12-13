@@ -12,11 +12,11 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square&labelColor=121418)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20x86__64%20%2F%20i386-34D399?style=flat-square&labelColor=121418)](#quick-start)
 
-<h3>Native Zombie Escape engine for CS 1.6 ReHLDS.</h3>
+<h3>Auditable MIT Zombie Escape engine for CS 1.6 ReHLDS — the modern successor to EOL Rebuild v1.3.</h3>
 
 <p>
-  Not AMXX. Not an Escapers-Zone fork. One C++20 Metamod-R engine (<code>reze_mm_i386.so</code>) + QuickJS-ng ES2023 modules.<br />
-  Built for 32/32 holds, live 3D boss/laser/Materia studios, a 104-node RPG Skill Tree, smart ZE bots, and zero-restart JS modding.
+  Not AMXX. Not a closed-source paid <code>.amxx</code> pack. One open-source C++20 Metamod-R engine (<code>reze_mm_i386.so</code>) + QuickJS-ng ES2023 modules.<br />
+  Built for 32/32 holds, live 3D boss/laser/Materia studios, a 104-node RPG Skill Tree, built-in retention (YaPB dead-hour seeding, Free-VIP Happy Hours, Discord webhooks), and zero-restart JS modding.
 </p>
 
 <p>
@@ -94,12 +94,12 @@ For contributor container workflows, see [Linux Dev Container](docs/OPERATIONS.m
 
 ## Why ReZE
 
-- **Not AMXX, one native engine:** Replace 25+ fragile `.amxx` core scripts with one C++20 Metamod-R binary (`reze_mm_i386.so`) — zero Pawn required.
-- **32-slot performance & smart ZE bots:** C++20 `SV_AllowPhysent` semiclip, packet-level `/hide`, and map-agnostic YaPB `4.8.1432` ZE bots keep frame times flat and seed empty lobbies.
+- **Auditable MIT successor to EOL Rebuild v1.3:** Zombie Escape Rebuild v1.3 hit End-of-Life on Jan 31, 2026—skip closed-source `$40` `.amxx` black boxes and backdoor risk with one inspectable, actively maintained MIT C++20 Metamod-R engine (`reze_mm_i386.so`) and zero Pawn core.
+- **32-slot performance & built-in player retention:** C++20 `SV_AllowPhysent` semiclip, packet-level `/hide`, map-agnostic YaPB `4.8.1432` dead-hour seeding (`target_total`), Free-VIP Happy Hours + Daily/Weekly Quests, a 104-node RPG Skill Tree, and Discord webhook announcements keep lobbies active around the clock.
 - **In-game 3D studios:** Place bosses, 60 Hz swept lasers, and Materia crystals live with `/bossedit`, `/laseredit`, and `/materiaedit` — no Hammer compiles.
 - **Zero-restart ES2023 modding:** Reload JSON configs (`reze_reload`) or swap ES2023 gameplay modules (`reze_js_reload`) mid-round with TypeScript types (`reze.d.ts`).
 
-> **Migrating from legacy AMXX?** ReZE runs 100% standalone, with an optional migration bridge ([`reze_ez_amxx_i386.so`](docs/ESCAPERS_ZONE_COMPAT.md)) if you want to keep legacy Escapers-Zone ZE 1.x or Rebuild 1.x `.amxx` extra items during transition.
+> **Migrating off EOL Rebuild v1.3 or legacy AMXX?** ReZE runs 100% standalone, and ships the optional [`reze_ez_amxx_i386.so`](docs/ESCAPERS_ZONE_COMPAT.md) bridge (185+ Escapers-Zone ZE 1.x & Rebuild 1.x natives) so you can keep existing `.amxx` extra items while retiring legacy core plugins. See the [AMXX Migration Guide](docs/MIGRATION_AMXX.md).
 
 Browse bosses, Materia, classes, grenades, and interactive tools on **[reze.lolocloud.xyz/features](https://reze.lolocloud.xyz/features)**.
 

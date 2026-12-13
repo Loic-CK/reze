@@ -118,6 +118,7 @@ fps_max 1000
 sv_maxrate 100000
 sv_maxupdaterate 102
 sv_maxcmdrate 102
+sv_filterban 1
 sv_voicecodec voice_silk
 mp_timelimit 0
 mp_freezetime 0
@@ -132,7 +133,47 @@ For `configs/reze/*.json` layers and overrides, see [MODDING_GUIDE.md](MODDING_G
 
 ---
 
-## 5. Automated Test Harness (`tests/run_server_test.sh`)
+## 5. Production Hardening (2026)
+
+Operating a public 32-slot CS 1.6 Zombie Escape server requires three baseline protections beyond default HLDS tuning:
+
+### ReUnion + ReVoice bidirectional voice (Opus ↔ Speex)
+
+Most public CS 1.6 lobbies mix Steam (`protocol 48`, Opus/Silk voice) and Non-Steam (`protocol 47/48`, legacy Speex voice) players. Installing **ReUnion** alone lets Non-Steam clients connect, but teammates on opposite codecs cannot hear escape countdowns or defend-spot callouts.
+
+- Install **ReUnion** and **ReVoice** externally into `hlds/cstrike/addons/` (proprietary/third-party binaries are never bundled in Git) and load them below `reze_mm_i386.so` in `hlds/cstrike/addons/metamod/plugins.ini`:
+  ```ini
+  linux addons/reze/dlls/reze_mm_i386.so
+  linux addons/reunion/reunion_mm_i386.so
+  linux addons/revoice/revoice_mm_i386.so
+  ; linux addons/amxmodx/dlls/amxmodx_mm_i386.so   ; optional legacy/third-party .amxx
+  linux addons/yapb/bin/yapb.so
+  ```
+- Keep `sv_voiceenable 1`, `sv_voicecodec voice_silk`, and `sv_voicequality 5` in `hlds/cstrike/server.cfg`.
+- **Bidirectional voice verification:**
+  1. Run `meta list` in server console and confirm `ReZE Native`, `ReUnion`, and `ReVoice` all report `RUN`.
+  2. Join with one Steam client and one Non-Steam client and confirm voice works in **both** directions (Steam → Non-Steam and Non-Steam → Steam) before announcing the server publicly.
+
+### Always-on GoldSrc DDoS scrubbing (L3/L4/L7 A2S)
+
+Competitive CS 1.6 ZE servers are frequent targets for L3/L4 UDP floods and L7 GoldSrc `A2S_INFO` / `A2S_PLAYER` / connection-challenge floods that can disconnect a 32-slot lobby in under 60 seconds.
+
+- Host behind an **always-on, game-aware GoldSrc UDP mitigation provider** (for example OVH Game, Path.net, Cosmic Guard, or an equivalent stateful A2S-caching scrubber). Generic web/TCP-only VPS firewalls cannot absorb GoldSrc UDP or A2S amplification floods without dropping legitimate players.
+- Keep the ReHLDS anti-flood baseline enabled in `server.cfg` (synced between `configs/server.cfg.example` and `scripts/install/_config.py`):
+  - `sv_filterban 1` (enforces `listip.cfg` IP bans immediately at the engine filter layer)
+  - `sv_rehlds_maxclients_from_single_ip 10`
+  - `sv_rehlds_movecmd_max_rate 400` and `sv_rehlds_stringcmd_max_rate 400`
+  - `sv_rehlds_send_mapcycle 0` and `sv_allowupload 0`
+- Keep `rcon_password` unique (`chmod 0600`), restrict FastDL `/rpg` and `/api/rpg/*` behind a trusted HTTPS reverse proxy, and never bind raw admin/test ports on public interfaces without firewall rules.
+
+### IP stability
+
+- **Do not rotate or migrate your server's public IPv4 address casually.** CS 1.6 Favorites, History, and community server-browser trackers pin servers by `IP:port` (not DNS hostnames); changing IPs immediately collapses returning-player concurrency.
+- Provision a long-lived static IPv4 (or GRE/Anycast-protected game IP) from day one, and stage all upgrades and plugin tests on isolated port `27099` before touching live port `27015`.
+
+---
+
+## 6. Automated Test Harness (`tests/run_server_test.sh`)
 
 Runs HLDS on isolated port `27099` (`--port`, `--map`, `--timeout`, `--perf-ms`, `--keep-logs`, `--cmd`) and fails on any `[REZE_NATIVE_TEST] FAIL` or uncaught `[ReZE-JS ERROR]`:
 
