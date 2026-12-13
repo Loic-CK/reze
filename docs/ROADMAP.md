@@ -6,7 +6,7 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 ## Snapshot
 
-- **Tracked items:** 18 (0 done · 0 active · 4 spec-ready · 14 planned)
+- **Tracked items:** 18 (1 done · 0 active · 3 spec-ready · 14 planned)
 - **Horizon mix:** 12 Present-Proof (2026 adoption) · 6 Future-Proof (2027+ resilience)
 - **Milestone discipline:** Beta milestones are capped at 3–5 feature-sized items. Only the active/next milestone carries full AI execution specs (`roadmap/specs/<id>.md`) to prevent spec rot.
 - **Delivery flow:** Feature branch (`feat/<id>`) → GitLab MR (`Closes #<iid>`) → Cloud Build verification → maintainer review & playtest sign-off.
@@ -15,7 +15,7 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Milestone | Horizon | Channel | Scope | Progress |
 | --- | --- | --- | --- | --- |
-| [`v3.0.0-beta.3`](#v300-beta3--present-proof-core-unlocks) | Present-Proof (2026) | `beta` | 4 / 5 max | 0/4 done |
+| [`v3.0.0-beta.3`](#v300-beta3--present-proof-core-unlocks) | Present-Proof (2026) | `beta` | 4 / 5 max | 1/4 done |
 | [`v3.0.0-beta.4`](#v300-beta4--governance-retention--pre-rc-soak) | Present-Proof (2026) | `beta` | 3 / 5 max | 0/3 done |
 | [`v3.0.0-rc.1`](#v300-rc1--release-candidate-certification) | Present-Proof (2026) | `rc` | 2 / 4 max | 0/2 done |
 | [`v3.0.0`](#v300--stable-ga-present-proof-launch) | Present-Proof (2026) | `stable` | 1 / 3 max | 0/1 done |
@@ -30,7 +30,7 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`ops-eol-positioning`** — Ops hardening (sv_filterban, ReUnion/ReVoice, DDoS) & Rebuild-1.3-EOL positioning | `ops` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/ops-eol-positioning.md) · [#1](https://gitlab.com/LoicCK/reze/-/issues/1) |
+| **`ops-eol-positioning`** — Ops hardening (sv_filterban, ReUnion/ReVoice, DDoS) & Rebuild-1.3-EOL positioning | `ops` | `present-proof` | Done | [Spec](../roadmap/specs/ops-eol-positioning.md) · [#1](https://gitlab.com/LoicCK/reze/-/issues/1) · [MR](https://gitlab.com/LoicCK/reze/-/merge_requests/1) |
 | **`nextclient-rsa-hwid`** — Complete NextClient RSA verification, HWID tracking, verified Free-VIP & HWID bans · *Playtest gate* | `native` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/nextclient-rsa-hwid.md) · [#2](https://gitlab.com/LoicCK/reze/-/issues/2) |
 | **`i18n-core`** — Multi-language JSON i18n core (EN/ES/PT/TR/RO/FR) & /lang command · *Playtest gate* | `js` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/i18n-core.md) · [#3](https://gitlab.com/LoicCK/reze/-/issues/3) |
 | **`zero-wipe-ez-importer`** — Zero-wipe Escapers-Zone & Rebuild 1.3 profile importer (nVault / SQLite / MySQL) | `migration` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/zero-wipe-ez-importer.md) · [#4](https://gitlab.com/LoicCK/reze/-/issues/4) |

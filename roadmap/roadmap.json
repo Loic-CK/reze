@@ -138,13 +138,13 @@
       "milestone": "v3.0.0-beta.3",
       "horizon": "present-proof",
       "area": "ops",
-      "status": "spec-ready",
+      "status": "done",
       "summary": "Add sv_filterban 1 parity, ReUnion + ReVoice bidirectional voice setup, always-on GoldSrc DDoS & IP-stability guidance, and reframe README/reze-website around the Jan 2026 Rebuild v1.3 EOL.",
       "spec_path": "roadmap/specs/ops-eol-positioning.md",
       "depends_on": [],
       "playtest_required": false,
       "gitlab_iid": 1,
-      "mr_url": null
+      "mr_url": "https://gitlab.com/LoicCK/reze/-/merge_requests/1"
     },
     {
       "id": "nextclient-rsa-hwid",
