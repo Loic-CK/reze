@@ -2,7 +2,9 @@
  * ReZE Native — Cascading JSON Configuration Engine (`core/config.js`)
  *
  * Layer merge order (objects deep-merge; arrays & primitives replace):
- *   1. core.json + named domain files (classes.json, weapons.json, items.json, optional shop.json)
+ *   1. core.json + named domain files (classes.json, weapons.json, items.json,
+ *      rpg.json, bots.json, precache.json, stripper.json, retention.json,
+ *      nextclient.json)
  *   2. maps/prefixes/<prefix>.json & maps/prefixes/<prefix>_.json (e.g. ze.json / ze_.json)
  *   3. maps/<mapname>.json
  *   4. maps/<mapname>.local.json — server-local overrides, win over every other layer

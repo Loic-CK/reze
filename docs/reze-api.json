@@ -14519,7 +14519,7 @@
         "reloadConfig",
         "unregisterSchema"
       ],
-      "description": "ReZE Native — Cascading JSON Configuration Engine (`core/config.js`) Layer merge order (objects deep-merge; arrays & primitives replace): 1. core.json + named domain files (classes.json, weapons.json, items.json, optional shop.json) 2. maps/prefixes/<prefix>.json & maps/prefixes/<prefix>_.json (e.g. ze.json / ze_.json) 3. maps/<mapname>.json 4. maps/<mapname>.local.json — server-local overrides, win over every other layer (protected from `scripts/deploy.sh --clean`; never commit these) Config directories (CONFIG_DIRS below) are searched in order. All BASE layers (core/domain/custom/map files) are applied across every directory first, then a separate pass applies all `*.local.json` overlays across every directory, so a later directory's base configs can never overwrite an earlier directory's server-local overrides."
+      "description": "ReZE Native — Cascading JSON Configuration Engine (`core/config.js`) Layer merge order (objects deep-merge; arrays & primitives replace): 1. core.json + named domain files (classes.json, weapons.json, items.json, rpg.json, bots.json, precache.json, stripper.json, retention.json, nextclient.json) 2. maps/prefixes/<prefix>.json & maps/prefixes/<prefix>_.json (e.g. ze.json / ze_.json) 3. maps/<mapname>.json 4. maps/<mapname>.local.json — server-local overrides, win over every other layer (protected from `scripts/deploy.sh --clean`; never commit these) Config directories (CONFIG_DIRS below) are searched in order. All BASE layers (core/domain/custom/map files) are applied across every directory first, then a separate pass applies all `*.local.json` overlays across every directory, so a later directory's base configs can never overwrite an earlier directory's server-local overrides."
     },
     {
       "importAlias": "core",
@@ -15264,11 +15264,5 @@
       }
     }
   },
-  "sourceGaps": [
-    {
-      "code": "missing-map-profile-types",
-      "subject": "types/mapprofile.d.ts",
-      "detail": "modules/mapprofile.js references this declaration file, but it is not present; MapProfile facade types are therefore not available to generated API documentation."
-    }
-  ]
+  "sourceGaps": []
 }

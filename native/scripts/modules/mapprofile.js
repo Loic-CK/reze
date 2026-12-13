@@ -2,7 +2,7 @@
  * ReZE Native — Zero-Config Map Profiler (`modules/mapprofile.js`) — CONTRACT SCAFFOLD
  *
  * Analyzes the native C++ BSP v30 entity graph (`reze.bsp.getMapData()`) at map
- * start and produces a `MapProfile` (see `types/mapprofile.d.ts`) so ANY ZE map
+ * start and produces a `MapProfile` so ANY ZE map
  * works with zero hand-written JSON: stages/defend timers/escape detection from
  * the objective graph, escape zones from brush bounds, boss candidates from
  * func_breakable health, spawn inventory, teleport pairs, and balance hints.

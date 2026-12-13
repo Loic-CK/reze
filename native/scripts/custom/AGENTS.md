@@ -38,7 +38,7 @@ export default definePlugin({
     //   ctx.registerCommand(spec)
     //   ctx.config.*      -> reads `custom.my_plugin.*`
     //   ctx.state.*       -> survives `reze_js_reload`
-    //   ctx.storage.*     -> persisted SQLite namespace `plugin_my_plugin`
+    //   ctx.storage.*     -> persisted JSON-backed namespace `plugin_my_plugin`
     //   ctx.playerState() -> auto-pruned on `player_disconnect`
     //   ctx.registerCleanup(unsub) -> for SDK registrations (shop/hud/bosses/profiles)
   },
@@ -58,7 +58,7 @@ export default definePlugin({
   no `fetch()`, and no bare global `setTimeout`/`setInterval` (always use
   `ctx.setTimeout` / `ctx.setInterval`).
 - **25 ms / 80 ms watchdog:** keep hot hooks (`player_take_damage`,
-  `tick_66hz`) fast; precompute or cache config inside `ctx.config.onReload(...)`.
+  `tick_10hz`) fast; precompute or cache config inside `ctx.config.onReload(...)`.
 - **GoldSrc precache window:** declare custom models/sounds/sprites/WADs
   via `assets.declare({ models, sounds, generic })` before precache closes (in
   `setup` / `map_start`). Missing assets fall back safely without crashing.

@@ -75,7 +75,7 @@ Common flags: `--prebuilt`, `--no-amxx`, `--no-yapb`, `--admin-steamid STEAM_0:X
 <details>
 <summary>Manual tarball install (existing ReHLDS server)</summary>
 
-1. Extract `reze-native-vX.Y.Z.tar.gz` from [GitLab Releases](https://gitlab.com/LoicCK/reze/-/releases) into `hlds/cstrike/`.
+1. Extract `reze-native-vX.Y.Z.tar.gz` from [GitLab Releases](https://gitlab.com/LoicCK/reze/-/releases) into `hlds/cstrike/` (ships `addons/reze/`, `configs/`, and `scripts/fastdl.sh` — no `start.sh`; that lives only in a Git checkout).
 2. Load `reze_mm_i386.so` first in `hlds/cstrike/addons/metamod/plugins.ini`:
    ```ini
    linux addons/reze/dlls/reze_mm_i386.so
@@ -83,7 +83,7 @@ Common flags: `--prebuilt`, `--no-amxx`, `--no-yapb`, `--admin-steamid STEAM_0:X
    linux addons/yapb/bin/yapb.so
    ```
 3. Copy `configs/users.ini.example` to `hlds/cstrike/addons/reze/configs/users.ini`.
-4. Start FastDL and HLDS: `cd hlds/cstrike && ./scripts/fastdl.sh start` then `./start.sh`.
+4. Start FastDL and HLDS: run `./scripts/fastdl.sh start` from `hlds/cstrike/`, then start the server through your existing `hlds_run` script or control panel — a release tarball layers onto an existing server and ships no `start.sh`. (A Git checkout instead runs `./start.sh` from the repository root.)
 
 </details>
 
@@ -119,7 +119,7 @@ flowchart LR
 ```
 
 - **C++20 hot paths (`-m32 -O2`):** `SV_AllowPhysent` semiclip, `MM_AddToFullPack` `/hide` culling, `PM_Jump` bhop/double-jump, 60 Hz bosses & lasers, ~0.25 ms BSP v30 parser, and YaPB `IBotModule` + AMXX C ABI host.
-- **QuickJS-ng VM (ES2023):** Atomic `< 2 ms` `reze_js_reload` with rollback, `25 ms` / `80 ms` watchdogs, persistent `reze.state` & SQLite `reze.storage`, and modular addons.
+- **QuickJS-ng VM (ES2023):** Atomic `< 2 ms` `reze_js_reload` with rollback, `25 ms` / `80 ms` watchdogs, persistent `reze.state` & JSON-backed `reze.storage`, and modular addons.
 
 See [Native Architecture](docs/NATIVE_ARCHITECTURE.md) and [reze.lolocloud.xyz/architecture](https://reze.lolocloud.xyz/architecture).
 

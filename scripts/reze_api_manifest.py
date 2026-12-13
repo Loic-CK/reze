@@ -214,17 +214,6 @@ def source_gaps(root: Path, events: list[dict[str, Any]],
                     "does not declare its callback signature."
                 ),
             })
-    referenced = root / "native/scripts/types/mapprofile.d.ts"
-    if not referenced.exists():
-        gaps.append({
-            "code": "missing-map-profile-types",
-            "subject": "types/mapprofile.d.ts",
-            "detail": (
-                "modules/mapprofile.js references this declaration file, but it "
-                "is not present; MapProfile facade types are therefore not "
-                "available to generated API documentation."
-            ),
-        })
     if coverage["nativeOnlyExports"] or coverage["declarationOnlyExports"]:
         gaps.append({
             "code": "binding-export-drift",

@@ -1614,4 +1614,4 @@ Binding coverage compares the C++ export/member declarations with the TypeScript
 - Native-only exports: none
 - Declaration-only exports: none
 
-- **missing-map-profile-types** (`types/mapprofile.d.ts`): modules/mapprofile.js references this declaration file, but it is not present; MapProfile facade types are therefore not available to generated API documentation.
+- No known source gaps were detected.

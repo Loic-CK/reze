@@ -65,6 +65,16 @@
 .tree-tooltip .tt-path { margin-top: 4px; font-size: 11px; color: #c788f5; line-height: 1.35; }
 .tree-tooltip .tt-hint { margin-top: 5px; font-size: 10.5px; color: #766650; border-top: 1px solid #3c2f1f; padding-top: 4px; }
 
+/* ---------- theme accents (literal values; CEF1 has no CSS variables) ---------- */
+.theme-human .tree-search:focus { border-color: #e8b45a; box-shadow: 0 0 0 2px rgba(232, 180, 90, 0.3); }
+.theme-human .chip.active { color: #e8b45a; border-color: #e8b45a; background: rgba(232, 180, 90, 0.22); }
+.theme-human .sector-jump:hover { color: #f2c96b; border-color: #d7aa54; }
+.theme-human .tree-tooltip .tt-status { color: #e8b45a; }
+.theme-zombie .tree-search:focus { border-color: #9be64c; box-shadow: 0 0 0 2px rgba(155, 230, 76, 0.28); }
+.theme-zombie .chip.active { color: #9be64c; border-color: #9be64c; background: rgba(155, 230, 76, 0.2); }
+.theme-zombie .sector-jump:hover { color: #ff7266; border-color: #a52620; }
+.theme-zombie .tree-tooltip .tt-status { color: #ff7266; }
+
 /* ---------- SVG tree (strokes only — no SVG filter primitives in CEF1) ---------- */
 .ring, .altar-band { fill: none; stroke: #0c0907; stroke-width: 9; }
 .theme-zombie .ring, .theme-zombie .altar-band { stroke: #120708; }

@@ -3,6 +3,10 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# shellcheck source=scripts/lib/paths.sh
+source "$ROOT_DIR/scripts/lib/paths.sh"
+HLDS_ROOT="$(resolve_hlds_root)"
+
 STEAMCMD="$ROOT_DIR/steamcmd/steamcmd.sh"
 if [[ ! -f "$STEAMCMD" ]]; then
     echo "[update] ERROR: SteamCMD launcher not found: $STEAMCMD" >&2
@@ -32,8 +36,15 @@ if [[ "${UPDATE_ASSUME_YES:-0}" != "1" ]]; then
     esac
 fi
 
-"$STEAMCMD" \
-    +force_install_dir "$ROOT_DIR/hlds" \
+# Prefer the linux64 SteamCMD client when present (matches scripts/install.sh:
+# the current client ships both architectures; i386 can crash under QEMU).
+STEAM_PLATFORM_ENV=()
+if [[ "$(uname -m)" == "x86_64" && -x "$ROOT_DIR/steamcmd/linux64/steamcmd" ]]; then
+    STEAM_PLATFORM_ENV=(STEAM_PLATFORM=linux64)
+fi
+
+"${STEAM_PLATFORM_ENV[@]}" "$STEAMCMD" \
+    +force_install_dir "$HLDS_ROOT/hlds" \
     +login anonymous \
     +app_set_config 90 mod cstrike \
     +app_update 90 -beta steam_legacy validate \

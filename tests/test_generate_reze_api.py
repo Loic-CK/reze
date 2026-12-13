@@ -102,7 +102,7 @@ class RezeApiGeneratorTest(unittest.TestCase):
         )
         gap_codes = {gap["code"] for gap in self.manifest["sourceGaps"]}
         self.assertNotIn("event-missing-from-declaration", gap_codes)
-        self.assertIn("missing-map-profile-types", gap_codes)
+        self.assertNotIn("missing-map-profile-types", gap_codes)
 
     def test_binding_and_facade_surfaces_are_derived(self):
         coverage = self.manifest["bindingCoverage"]

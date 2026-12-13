@@ -21,7 +21,7 @@ Docker and root SSH are optional.
    ```
 3. To keep **Escapers-Zone Extra Items or Gameplay `.amxx` plugins**:
    - Add `reze_ez` to `addons/amxmodx/configs/modules.ini` (`addons/amxmodx/modules/reze_ez_amxx_i386.so`).
-   - Disable legacy EZ core plugins (`ze_core.amxx`, `ze_items_manager.amxx`, `ze_classes_humans.amxx`, `ze_classes_zombies.amxx`, `ze_coins_system.amxx`, `ze_xp_system.amxx`) so ReZE owns the core loop. See [Escapers-Zone Compatibility](ESCAPERS_ZONE_COMPAT.md).
+   - Disable legacy EZ core plugins (`ze_core.amxx`, `ze_items_manager.amxx`, `ze_coins_system.amxx`, `ze_class_human.amxx`, `ze_class_zombie.amxx`, `ze_gamemodes.amxx`, `ze_weap_models_api.amxx`) so ReZE owns the core loop. See [Escapers-Zone Compatibility](ESCAPERS_ZONE_COMPAT.md).
 4. Keep `reze_native_standalone "1"` (default).
 
 > [!NOTE]
@@ -43,7 +43,7 @@ Docker and root SSH are optional.
 | --- | --- | --- |
 | **Bans & Gag** (`FreshBans`, `AmxBans`, `Advanced Gag`) | Compatible | Runs unchanged in parallel AMXX. |
 | **Admin list (`users.ini`)** | Shared | ReZE reads both `addons/amxmodx/configs/users.ini` and `addons/reze/configs/users.ini`. |
-| **Map voting** (`Galileo`, `MapChooser Extended`) | Configurable | Set `"mapvote": { "enabled": false }` in `core.json` + `reze_reload` to disable ReZE `/rtv` & `/nominate`. ReZE registers `amx_map` when active. |
+| **Map voting** (`Galileo`, `MapChooser Extended`) | Configurable | Set `"mapvote": { "enabled": false }` in `core.json` + `reze_reload` to disable ReZE `/rtv` & `/nominate`. The `amx_map` command itself is owned by `modules/admin.js` and is not affected by `mapvote.enabled`. |
 | **VIP & chat plugins** | Compatible | Test `/shop`, `/rpg`, and `/class` if a chat plugin swallows `say`. |
 | **Escapers-Zone addons** | Native bridge | ZE 1.x + Rebuild 1.x run simultaneously via `reze_ez_amxx_i386.so`. |
 | **Per-map `.cfg` files** | Standard HLDS | HLDS executes `maps/<map>.cfg`; put ReZE overrides in `addons/reze/configs/maps/<map>.json` (`reze_reload`). |
@@ -101,4 +101,4 @@ Tune per-weapon knockback in `addons/reze/configs/weapons.json` (`knockback`, `b
 
 - **No SQL required:** Profiles (AP, XP, RPG nodes, Feats, PBKDF2 hashes) save as per-player JSON under `addons/reze/data/profiles/` with `_index.json` and snapshots in `profiles_backups/`. (External SQL / automated nVault XP migration is not built-in.)
 - **Existing FastDL:** Keep your plain-`http://` Nginx/Apache/CDN `sv_downloadurl` for maps, models, sprites, and sounds. `scripts/fastdl.py` is only needed if you host the optional `/rpg` web UI (behind an HTTPS reverse proxy).
-- **512 GoldSrc precache limit:** When pairing prop-heavy `ze_*` maps with 10+ Escapers-Zone custom weapons (`cs_weap_models_api`), check `reze_precache_status` and trim unused claw models or disable unused bosses/Materia per map in `configs/reze/maps/<map>.json`.
+- **512 GoldSrc precache limit:** When pairing prop-heavy `ze_*` maps with 10+ Escapers-Zone custom weapons (`cs_weap_models_api`), check `reze_precache_status` and trim unused claw models or disable unused bosses/Materia per map in `configs/reze/maps/<map>.json`. The `configs/reze/precache.json` Unprecacher (`block_models` / `block_sounds` / `block_generic` / `replace_*` lists) can also strip or swap unused precaches globally.

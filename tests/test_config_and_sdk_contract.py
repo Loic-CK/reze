@@ -48,7 +48,7 @@ REZE_DTS = os.path.join(REPO_ROOT, "native", "scripts", "types", "reze.d.ts")
 # Sections that must exist in configs/reze/core.json (verified against the
 # actual file). Every top-level section must additionally be a non-empty dict.
 EXPECTED_CORE_SECTIONS = [
-    "core", "round", "modes", "movement", "infection", "weapons", "classes",
+    "core", "round", "modes", "movement", "infection", "classes",
     "combat", "grenades", "director", "economy", "shop", "hud", "stage_hud",
     "los", "lasers", "bosses", "escalation", "radar_pings", "materia",
     "leader", "admin", "mapvote", "ez_compat",

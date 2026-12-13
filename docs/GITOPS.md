@@ -11,7 +11,7 @@ Never edit files inside `hlds/`, `build/`, `sdk/`, or `steamcmd/` directly. Reco
 | Tracked in Git | Ignored Runtime / Build State |
 | --- | --- |
 | `VERSION`, `CHANGELOG.md`, `AGENTS.md`, `README.md`, `docs/` | `hlds/` — live HLDS/ReHLDS/AMXX binaries, maps, logs, vaults |
-| `native/CMakeLists.txt`, `native/src/` (`*.cpp`, `*.h`, `bots/`, `bridge/`, `js/`, `js_bindings/`, `world/`) | `build/` — compiled artifacts (`build/native/reze_mm_i386.so`, `reze_ez_amxx_i386.so`) |
+| `native/CMakeLists.txt`, `native/src/` (`*.cpp`, `*.h`, `bots/`, `bridge/`, `js/`, `js_bindings/`, `world/`), `native/ez_compat/` | `build/` — compiled artifacts (`build/native/reze_mm_i386.so`, `reze_ez_amxx_i386.so`) |
 | `native/scripts/` (`main.js`, `core/`, `modules/`, `addons/`, `custom/`, `sdk/`, `tests/`, `types/`) | `sdk/` — external SDK headers (`scripts/fetch-sdk.sh`) |
 | `configs/` (`reze/`, `schemas/`, `amxx/`, `plugins-metamod-*.ini`, `*.example`) | `steamcmd/` — SteamCMD installation |
 | `scripts/`, `tests/`, `.githooks/`, `cloudbuild*.yaml`, `.gitlab-ci.yml`, `start.sh`, `update.sh` | `*.amxx`, `*.so`, `*.bsp`, `*.wad`, `*.mdl`, `*.log`, `*.vault` |

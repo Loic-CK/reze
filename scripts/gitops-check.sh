@@ -204,15 +204,17 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 4. JS syntax check: ES modules (native/scripts/**/*.js, scripts/**/*.mjs,
-#    scripts/modder/**/*.{js,mjs}, tests/**/*.{js,mjs}) plus FastDL web UI
-#    plain scripts (scripts/web/**/*.js)
+# 4. JS syntax check: ES modules (native/scripts/**/*.js, scripts/**/*.mjs
+#    including scripts/web/, scripts/**/*.js outside scripts/web/,
+#    tests/**/*.{js,mjs}) plus FastDL web UI plain scripts
+#    (scripts/web/**/*.js). Discovery is recursive so new scripts/ subdirs are
+#    covered automatically.
 # ------------------------------------------------------------------------------
 JS_FILES=()
 WEB_JS_FILES=()
 if [[ "$STAGED_ONLY" -eq 1 ]]; then
     for f in "${FILES_TO_AUDIT[@]}"; do
-        if [[ "$f" =~ ^native/scripts/.*\.js$ ]] || [[ "$f" =~ ^scripts/modder/.*\.m?js$ ]] || { [[ "$f" =~ ^scripts/.*\.mjs$ ]] && [[ ! "$f" =~ ^scripts/web/ ]]; } || { [[ "$f" =~ ^tests/.*\.m?js$ ]] && [[ ! "$f" =~ ^tests/(\.tmp|artifacts)/ ]]; }; then
+        if [[ "$f" =~ ^native/scripts/.*\.js$ ]] || [[ "$f" =~ ^scripts/.*\.mjs$ ]] || { [[ "$f" =~ ^scripts/.*\.js$ ]] && [[ ! "$f" =~ ^scripts/web/ ]]; } || { [[ "$f" =~ ^tests/.*\.m?js$ ]] && [[ ! "$f" =~ ^tests/(\.tmp|artifacts)/ ]]; }; then
             JS_FILES+=("$f")
         elif [[ "$f" =~ ^scripts/web/.*\.js$ ]]; then
             WEB_JS_FILES+=("$f")
@@ -224,8 +226,7 @@ else
     done < <(
         {
             [[ -d "$ROOT_DIR/native/scripts" ]] && find "$ROOT_DIR/native/scripts" -type f -name '*.js'
-            [[ -d "$ROOT_DIR/scripts/modder" ]] && find "$ROOT_DIR/scripts/modder" -type f -name '*.js'
-            [[ -d "$ROOT_DIR/scripts" ]] && find "$ROOT_DIR/scripts" -type f -name '*.mjs' ! -path "$ROOT_DIR/scripts/web/*"
+            [[ -d "$ROOT_DIR/scripts" ]] && find "$ROOT_DIR/scripts" -type f \( -name '*.mjs' -o -name '*.js' \) ! -path "$ROOT_DIR/scripts/web/*"
             [[ -d "$ROOT_DIR/tests" ]] && find "$ROOT_DIR/tests" -type f \( -name '*.js' -o -name '*.mjs' \) ! -path "$ROOT_DIR/tests/.tmp/*" ! -path "$ROOT_DIR/tests/artifacts/*"
         } | LC_ALL=C sort -u
     )

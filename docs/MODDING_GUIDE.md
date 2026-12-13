@@ -30,7 +30,7 @@ Live RCON reloads (zero server restart):
 Objects merge key-by-key; arrays and primitives replace. Prototype-pollution keys (`__proto__`, `constructor`, `prototype`) are stripped.
 
 1. `core.json` — global defaults (`round`, `combat`, `director`, `economy`, `shop`, `hud`, `admin`, `ez_compat`, `stage_hud`, `los`, `map_profiler`)
-2. Domain files — `classes.json`, `weapons.json`, `items.json`, `rpg.json`, `bots.json`, `map.json`
+2. Domain files — `classes.json`, `weapons.json`, `items.json`, `rpg.json`, `bots.json`, `precache.json`, `stripper.json`, `retention.json`, `nextclient.json`
 3. `<domain>.local.json` — server-local overlays (survives `--clean`)
 4. `custom/<name>.json` → `custom/<name>.local.json` — plugin configs mounted at `custom.<name>.*`
 5. `maps/prefixes/<prefix>.json` → `maps/prefixes/<prefix>_.json` — prefix overrides (e.g. `ze_.json`)
@@ -46,6 +46,11 @@ When AMX Mod X is present, `addons/amxmodx/configs/reze/` is searched beneath `a
 | `weapons.json` | Human `/guns` loadout menu and per-weapon knockback powers |
 | `items.json` | Shop extra-item / active-skill cost, cooldown, and limit overrides |
 | `rpg.json` | 104-node RPG Skill Tree settings (`web.base_url` for NAT/WAN FastDL proxy) |
+| `bots.json` | YaPB bot backend, `target_total` quota, and bot behavior tuning |
+| `precache.json` | Unprecacher: `block_*` / `replace_*` lists to strip or swap map models, sounds, and generic precaches |
+| `stripper.json` | Per-map BSP entity stripper rules (`filter`, `modify`, `add`) applied at `Mod_LoadBrushModel` |
+| `retention.json` | Daily/weekly quests and happy-hour retention rewards |
+| `nextclient.json` | Next-client gating: welcome message, XP bonus multiplier, cvar sandbox, and boss HUD sprite |
 
 ### Onboarding a `ze_*` map
 
@@ -111,7 +116,7 @@ Add zombie classes under `"zombies"` (missing custom models fall back to stock C
 Place plugins in `native/scripts/custom/` (auto-discovered; configure load order/disables in optional `custom/plugins.json`). Types live in [`native/scripts/types/reze-sdk.d.ts`](../native/scripts/types/reze-sdk.d.ts) and [`native/scripts/types/reze.d.ts`](../native/scripts/types/reze.d.ts), with low-level bindings documented in [REZE_API.md](REZE_API.md).
 
 - **Runtime constraints:** ES2023 + `"reze/sdk"` + `"reze"` only (no `node:*`, npm, `fetch()`, or bare `setTimeout`/`setInterval`). Use `ctx.setTimeout`/`ctx.setInterval`, `ctx.config`, `ctx.state`, `ctx.storage`, `ctx.playerState`, `assets.declare(...)`, and `ctx.registerCleanup(...)`. Keep hot handlers under the **25 ms** callback / **80 ms** dispatch watchdog.
-- **SDK namespaces:** `definePlugin`, `config`, `commands`, `assets`, `core`, `combat`, `director`, `economy`, `shop`, `classes`, `profiles`, `hud`, `admin`, `bosses`, `materia`, and raw `reze`.
+- **SDK namespaces:** `definePlugin`, `config`, `commands`, `assets`, `core`, `combat`, `director`, `economy`, `shop`, `classes`, `profiles`, `hud`, `admin`, `bosses`, `materia`, `customWeapons`, `stripper`, `retention`, `discord`, `nextclient`, `utils`, and raw `reze`.
 - **Core contributors:** Built-in addons in `native/scripts/addons/` register in `native/scripts/main.js`. After modifying core API/schema surfaces, run `python3 scripts/generate_reze_api.py --check && python3 scripts/generate_config_schemas.py --check`.
 
 See [MODDING_COOKBOOK.md](MODDING_COOKBOOK.md) for 10 complete examples (shop skills, commands, zombie classes, boss abilities, Materia, HUD/menu hooks, profiles, round modes, reload state, and offline Node tests).
@@ -137,6 +142,7 @@ Searchable online at [reze.lolocloud.xyz/features#commands](https://reze.loloclo
 | `/rtv`, `/nominate <map>`, `/nom`, `/mapvote`, `/nextmap`, `/timeleft`, `/currentmap` | Map voting & nominations |
 | `/vl`, `/voteleader`, `/leader`, `/lmenu`, `/mark` | Vote-Leader & world markers |
 | `/ping`, `/radar` | Minimap ping / radar |
+| `/skins`, `/quests`, `/daily`, `/challenges`, `/vipstatus` | Weapon skins, daily/weekly quests, and happy-hour VIP status |
 | `/hide [mode]`, `/unstuck`, `/stuck`, `/spec`, `/join`, `/play`, `/help`, `/commands` | Player QoL |
 | `/bossedit`, `/laseredit`, `/materiaedit`, `/zones`, `/boss`, `/lasers`, `/materia`, `/cast`, `/use`, `/dropmateria`, `/entwatch`, `/ew`, `/escalation`, `/campaign`, `/zeadmin` | Materia controls & admin 3D studios |
 
@@ -154,3 +160,6 @@ Searchable online at [reze.lolocloud.xyz/features#commands](https://reze.loloclo
 | `reze_slay`, `reze_noclip`, `reze_god`, `reze_tp`, `reze_semiclip`, `reze_admin` | Admin utilities |
 | `reze_boss_*`, `reze_laser_*`, `reze_materia_*`, `reze_zone_export` | Boss, laser, Materia, and zone editors |
 | `reze_escalation`, `reze_setleader`, `reze_rpg` / `reze_tree`, `reze_rpg_respec`, `reze_rpg_unlockfeat`, `reze_radar_status`, `reze_maps`, `reze_profile_backup/resetpass/merge/inspect` | Addon management |
+| `reze_bot_quota`, `reze_bot_status`, `reze_bot_diagnostic` | YaPB bot quota, status, and diagnostics |
+| `reze_stripper_status` / `reze_stripper_inspect` / `reze_stripper_export` | BSP entity stripper status, inspection, and rule export |
+| `reze_nextclient_status`, `reze_happyhour_status`, `reze_discord_test` | Next-client gating, happy hour, and Discord bridge diagnostics |

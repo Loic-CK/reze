@@ -87,7 +87,7 @@ Wait for `Connection to Steam servers successful`, then press `Ctrl+C`. Closing 
 A **SteamID** (`STEAM_0:X:Y`) is your unique player ID. While connected to your server, run `status` in the CS 1.6 console (`~`), copy your `STEAM_0:...` ID, and grant full admin access:
 
 ```bash
-docker exec reze sh -c 'mkdir -p /data/cstrike/addons/reze/configs && echo "\"STEAM_0:1:12345678\" \"\" \"abcdefghijklm\" \"ce\"" >> /data/cstrike/addons/reze/configs/users.ini'
+docker exec reze sh -c 'mkdir -p /data/hlds/cstrike/addons/reze/configs && echo "\"STEAM_0:1:12345678\" \"\" \"abcdefghijklm\" \"ce\"" >> /data/hlds/cstrike/addons/reze/configs/users.ini'
 ```
 
 *(If you installed without Docker via `./scripts/install.sh`, pass `--admin-steamid STEAM_0:1:12345678` or edit `hlds/cstrike/addons/reze/configs/users.ini`.)*
@@ -96,7 +96,7 @@ Run `reze_reload` via RCON (or restart the container) to unlock `/zeadmin`, `/bo
 
 ### Set server name, RCON password & bot count
 
-**RCON** lets you run server commands from your own CS 1.6 console (`rcon_password "your-secret"`, then `rcon <command>`). Edit `/data/cstrike/server.cfg` inside the volume (or pass commands with `docker exec`):
+**RCON** lets you run server commands from your own CS 1.6 console (`rcon_password "your-secret"`, then `rcon <command>`). Edit `/data/hlds/cstrike/server.cfg` inside the volume (or pass commands with `docker exec`):
 
 ```ini
 hostname "My Zombie Escape Server [ReZE]"
@@ -105,7 +105,7 @@ rcon_password "change-this-strong-password"
 
 ReZE fills empty slots up to **15 players** using YaPB bots so rounds work even solo:
 - **Temporary change (RCON):** `rcon reze_bot_quota 8` (use `0` for humans only).
-- **Permanent setting (`/data/cstrike/addons/reze/configs/bots.json`):** change `"target_total": 15`.
+- **Permanent setting (`/data/hlds/cstrike/addons/reze/configs/bots.json`):** change `"target_total": 15`.
 
 ---
 

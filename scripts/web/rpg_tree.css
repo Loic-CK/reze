@@ -1,7 +1,8 @@
 /* ==========================================================================
-   ReZE RPG - Skill Tree planner base and human/zombie theme accents.
-   Component styles are served from /rpg/assets/ and linked by rpg_tree.html.
-   CEF1-safe: no CSS custom properties, grid, or filter primitives.
+   ReZE RPG - Skill Tree planner base.
+   Theme accents and component styles live in /rpg/assets/ (rpg/*.css) and are
+   linked by rpg_tree.html. CEF1-safe: no CSS custom properties, grid, or
+   filter primitives.
    ========================================================================== */
 
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #4a3722 transparent; }
@@ -30,16 +31,3 @@ h3 { font-size: 15px; }
 button { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer; }
 input { font: inherit; }
 ::selection { background: rgba(242, 201, 107, 0.3); color: #fff6e0; }
-
-/* ---------- theme accents (literal values; CEF1 has no CSS variables) ---------- */
-.theme-human .tree-search:focus { border-color: #e8b45a; box-shadow: 0 0 0 2px rgba(232, 180, 90, 0.3); }
-.theme-human .chip.active { color: #e8b45a; border-color: #e8b45a; background: rgba(232, 180, 90, 0.22); }
-.theme-human .sector-jump:hover { color: #f2c96b; border-color: #d7aa54; }
-.theme-human .tree-tooltip .tt-status { color: #e8b45a; }
-.theme-zombie .tree-search:focus { border-color: #9be64c; box-shadow: 0 0 0 2px rgba(155, 230, 76, 0.28); }
-.theme-zombie .chip.active { color: #9be64c; border-color: #9be64c; background: rgba(155, 230, 76, 0.2); }
-.theme-zombie .sector-jump:hover { color: #ff7266; border-color: #a52620; }
-.theme-zombie .insp-icon svg { stroke: #ff7266; }
-.theme-zombie .tree-tooltip .tt-status { color: #ff7266; }
-.theme-zombie .state-pill.allocatable { color: #9be64c; border-color: #9be64c; }
-.theme-zombie .state-pill.allocated { color: #ff7266; border-color: #ff7266; background: rgba(165, 38, 32, 0.25); }

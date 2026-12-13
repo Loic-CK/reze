@@ -11,13 +11,12 @@ C++20 Metamod-R plugin (`-m32`, Intel 80386 ELF) targeting **ReHLDS `3.15.0.896`
 | Target | Acquisition | Version |
 | --- | --- | --- |
 | ReHLDS (`engine_i486.so`) | `CreateInterface` (`VREHLDS_HLDS_API_VERSION001`) | `3.15` |
-| ReHLDS `IMessageManager` | `g_RehldsApi->GetMessageManager()` | `2.0` |
 | ReGameDLL (`cs.so`) | `CreateInterface` (`VRE_GAMEDLL_API_VERSION001`) | `5.3`+ (`5.30.0.814` runtime; vtable append-only ABI) |
 
-- **ReHLDS (`IRehldsHookchains` / `IMessageManager`):** `SV_AllowPhysent` (O(1) semiclip), `SV_Frame` (JS timer pump), `SV_ActivateServer`, `SV_DropClient`, `ClientConnected`, and hooks on `TextMsg`, `StatusIcon`, `BarTime2`, `Scenario`, `DeathMsg`, `ScoreAttrib`.
-- **Metamod-R (`DLL_FUNCTIONS`):** `pfnServerActivate` POST (BSP parse + `map_start`), `pfnServerDeactivate`, `pfnAddToFullPack` PRE (`g_DllFuncTable`, `/hide` culling before `cs.so`), `pfnClientCommand`, `pfnClientPutInServer`, `pfnClientDisconnect`, `pfnUse`, `pfnTouch`.
-- **ReGameDLL (`IReGameHookchains`, 28 hooks in `InitReGameHooks`):** `CSGameRules_{RestartRound,CheckWinConditions,CanHavePlayerItem}`, `RoundEnd`, `CBasePlayer_{Spawn,TraceAttack,TakeDamage,Killed,ResetMaxSpeed,GetIntoGame,HasRestrictItem}`, `PM_Move`, `PM_AirMove`, plus direct `CCSPlayer*` methods (`SetNewPlayerModel`, `GiveNamedItem`, `RemoveAllItems`, `SetProgressBarTime2`, `JoinTeam`, `ReloadWeapons`, `AddAccount`).
-- **Clean detach (`plugin.cpp`):** `Plugin_info.unloadable` is `PT_NEVER` (HLDS `pfnAddServerCommand` cannot unregister), while `Meta_Detach` still unregisters all hookchains/message hooks and frees the QuickJS runtime. Unused Metamod function slots remain `nullptr`.
+- **ReHLDS (`IRehldsHookchains`):** `SV_AllowPhysent` (O(1) semiclip), `Mod_LoadBrushModel` (per-map BSP entity strip), and `HandleNetCommand` (next-client opcode gate) — registered in `bridge/plugin_host_state.cpp` and `bridge/nextclient.cpp`.
+- **Metamod-R (`DLL_FUNCTIONS`, `bridge/plugin_callbacks.cpp`):** `MM_StartFrame` (per-frame JS pump), `pfnServerActivate` POST (BSP parse + `map_start`), `pfnServerDeactivate`, `pfnAddToFullPack` PRE (`g_DllFuncTable`, `/hide` culling before `cs.so`), `pfnClientCommand`, `pfnClientPutInServer`, `pfnClientDisconnect`, `pfnUse`, `pfnTouch`.
+- **ReGameDLL (`IReGameHookchains`, 30 hooks in `InitReGameHooks`):** `CSGameRules_{RestartRound,CheckWinConditions,CanHavePlayerItem}`, `RoundEnd`, `CBasePlayer_{Spawn,TraceAttack,TakeDamage,Killed,ResetMaxSpeed,HasRestrictItem}`, `PM_Move`, `PM_Jump`, plus direct `CCSPlayer*` methods (`SetNewPlayerModel`, `GiveNamedItem`, `RemoveAllItems`, `SetProgressBarTime2`, `JoinTeam`, `ReloadWeapons`, `AddAccount`).
+- **Clean detach (`plugin.cpp` + `bridge/plugin_exports.cpp`):** `Plugin_info.unloadable` is `PT_NEVER` (HLDS `pfnAddServerCommand` cannot unregister), while `Meta_Detach` (in `bridge/plugin_exports.cpp`) still shuts down the QuickJS runtime, YaPB adapter, and BSP cache and unregisters all ReHLDS/ReGameDLL hookchains. Unused Metamod function slots remain `nullptr`.
 
 ---
 
@@ -26,7 +25,7 @@ C++20 Metamod-R plugin (`-m32`, Intel 80386 ELF) targeting **ReHLDS `3.15.0.896`
 ```mermaid
 flowchart TB
     MM["Metamod-R 1.3.0.149 (reze_mm_i386.so)"]
-    API["Engine Bridge: IRehldsApi 3.15 + IReGameApi 5.30 + IMessageManager"]
+    API["Engine Bridge: IRehldsApi 3.15 + IReGameApi 5.30"]
 
     subgraph CPP["Native C++ Subsystems (Hot Paths)"]
         BSP["BSP v30 Parser (LUMP_ENTITIES + LUMP_MODELS)"]
@@ -54,7 +53,7 @@ native/
 ├── src/
 │   ├── engine_api.h         # Frozen internal C++20 contract
 │   ├── ez_compat_abi.h      # Same-process C ABI for reze_ez_amxx_i386.so
-│   ├── plugin.cpp           # Metamod-R entrypoints, MM_StartFrame, MM_AddToFullPack
+│   ├── plugin.cpp           # Engine globals + Plugin_info (MM_* callbacks in bridge/)
 │   ├── reapi_bridge.cpp     # ReHLDS 3.15 + ReGameDLL 5.30 hooks & primitives
 │   ├── js_host.cpp / js/    # VmHost: hot-reload, watchdog, timers, storage, profiler, events
 │   ├── js_bindings.cpp / js_bindings/  # "reze" ES module bindings
@@ -72,13 +71,13 @@ External SDKs (`sdk/quickjs-ng/`, ReHLDS, ReGameDLL, Metamod-R) are fetched by `
 ## 3. QuickJS-ng VM Host & Module Flow
 
 - **Exception barrier:** Every C++ → JS call checks `JS_IsException`, logs `[ReZE-JS ERROR]` with stack trace, and returns a safe default — JS errors never crash HLDS.
-- **Watchdog:** `JS_SetInterruptHandler` aborts any callback > **25 ms** (`kCallbackWatchdogSec`) or event dispatch > **80 ms** (`kEventDispatchWatchdogSec`), with a 250 ms init budget.
+- **Watchdog:** `JS_SetInterruptHandler` aborts any callback > **25 ms** (`kCallbackWatchdogSec`) or event dispatch > **80 ms** (`kEventDispatchWatchdogSec`), with a 500 ms init/reload budget (`kReloadWatchdogSec = 0.500`).
 - **Atomic mid-round hot-reload (`reze_js_reload` / `reze_scripts_reload`):**
   1. Fires `prepare_reload` on the active context.
   2. Boots a candidate `JSContext` with staged entities/output while journaling `reze.state`, `reze.storage`, files, cvars, and movement/semiclip policies.
   3. On any error: rolls back journals, discards candidate entities/output, prints the stack trace, and keeps the live context running.
   4. On success: fires `before_reload`, swaps `activeCtx` atomically (`< 2 ms`), clears process-global C++ boss/laser actor registries so stale callbacks cannot fire, runs `JS_RunGC`, flushes output, and fires `after_reload`.
-- **Module lifecycle (`main.js` + `core/lifecycle.js`):** Explicit dependency order and snapshot/restore across `core/*`, `modules/*` (`classes`, `combat`, `director`, `economy`, `profiles`, `hud`, `admin`, `los`, `mapprofile`, `stagehud`, `zone_editor`), `addons/*`, and auto-discovered `custom/*`.
+- **Module lifecycle (`main.js` + `core/lifecycle.js`):** Explicit dependency order and snapshot/restore across `core/*`, `modules/*` (`classes`, `combat`, `director`, `economy`, `profiles`, `shop`, `hud`, `admin`, `mapprofile`, `stagehud`, `zone_editor` — `los` is opt-in and selftest-only), `addons/*`, and auto-discovered `custom/*`.
 - **Map profiler (`modules/mapprofile.js`):** `map_start` parses `reze.bsp.getMapData()` (~0.25 ms), caches `MapProfile` in `reze.state` and `reze.storage` (`"maps"`), and fills gaps in `director.js` (hand-written `configs/reze/maps/<map>.json` always wins).
 - **Hybrid HUD & World UI (`modules/hud.js`, `modules/stagehud.js`, `reze.worldUi`):** 4-channel HUD (Ch. 1 Status, Ch. 2 Objective Bar, Ch. 3 EntWatch, Ch. 4 Speedometer), priority-preempted DHUD banner, native `Money`/`StatusIcon`/`BarTime2`/`StatusText`, and 3D boss HP bars (`reze_boss_hp.spr`) + damage popups (`reze_dmg_digits.spr`).
 - **Software LOS (`modules/los.js`):** `eyeOf()` / `hasLOS()` / `losInfo()` segment sampling via `reze.entities.isHullVacant` (works without VIS lumps).
