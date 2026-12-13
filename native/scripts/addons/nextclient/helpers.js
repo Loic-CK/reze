@@ -3,9 +3,7 @@
  */
 
 import * as cfg from "../../core/config.js";
-import { clamp, numOrUndef } from "../../core/utils.js";
-
-export const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+import { clamp, FORBIDDEN_KEYS, isPlainObject, numOrUndef } from "../../core/utils.js";
 
 export const SKIP_MULT_REASONS = new Set([
   "purchase",
@@ -54,10 +52,6 @@ export const MATERIA_TYPE_COLORS = Object.freeze({
 });
 
 export const DEFAULT_MATERIA_COLOR = Object.freeze({ r: 100, g: 220, b: 255 });
-
-export function isPlainObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 export function toStringRecord(source) {
   const out = {};

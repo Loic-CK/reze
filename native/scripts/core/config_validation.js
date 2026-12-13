@@ -1,3 +1,4 @@
+import { FORBIDDEN_KEYS, isPlainObject } from "./utils.js";
 import {
   array,
   boolean,
@@ -12,12 +13,6 @@ import {
   rootConfigSchema,
   string,
 } from "./config_schemas.js";
-
-const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-
-function isPlainObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function clone(value) {
   if (value === null || typeof value !== "object") return value;

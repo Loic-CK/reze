@@ -1,10 +1,7 @@
-const SAFE_EXT_NS_RE = /^[a-zA-Z0-9_-]{1,48}$/;
-const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const registeredExtensions = new Map();
+import { FORBIDDEN_KEYS, isPlainObject } from "../../core/utils.js";
 
-function isPlainObject(v) {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
-}
+const SAFE_EXT_NS_RE = /^[a-zA-Z0-9_-]{1,48}$/;
+const registeredExtensions = new Map();
 
 function cloneSafe(v) {
   if (v === null || typeof v !== "object") return v;

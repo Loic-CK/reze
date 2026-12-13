@@ -10,7 +10,7 @@ import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as commands from "../core/commands.js";
-import { numOrUndef } from "../core/utils.js";
+import { isPlainObject, numOrUndef } from "../core/utils.js";
 
 const OUTBOX_DIR = "addons/reze/data/webhook_bridge/outbox";
 const DEFAULT_SERVER_NAME = "ReZE Zombie Escape";
@@ -40,10 +40,6 @@ let droppedCount = 0;
 let lastHappyHourActive = false;
 let lastHappyHourWindowKey = "";
 const lastSentByType = new Map();
-
-function isPlainObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function normalizeEventType(eventType) {
   return String(eventType || "")

@@ -1,6 +1,6 @@
-import { isValidAuthId, stripQuotes } from "../../core/utils.js";
+import { isPlainObject, isValidAuthId, stripQuotes } from "../../core/utils.js";
 import { applyExtensionDefaults } from "./extensions.js";
-export { isValidAuthId, stripQuotes };
+export { isPlainObject, isValidAuthId, stripQuotes };
 
 export const PROFILE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 export const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,24}$/;
@@ -12,10 +12,6 @@ export function nowSec() {
 
 export function normName(name) {
   return String(name || "").trim().toLowerCase();
-}
-
-export function isPlainObject(v) {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 
 export function isSafeProfileId(id) {

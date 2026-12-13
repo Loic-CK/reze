@@ -9,18 +9,13 @@
 
 import * as reze from "reze";
 import * as commands from "../core/commands.js";
-import { toVec3 } from "../core/utils.js";
+import { FORBIDDEN_KEYS, isPlainObject, toVec3 } from "../core/utils.js";
 
-const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const INSPECT_FIELDS = ["classname", "targetname", "target", "model", "message"];
 const MODIFY_STRUCTURED_KEYS = new Set(["match", "replace", "delete", "insert"]);
 
 let initialized = false;
 let unsubCmds = [];
-
-function isPlainObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function getEntityField(entity, key) {
   if (!entity || typeof entity !== "object") return "";

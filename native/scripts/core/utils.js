@@ -2,6 +2,19 @@ import * as reze from "reze";
 import { MAX_SLOTS } from "./constants.js";
 
 /**
+ * True when `v` is a non-null, non-array object (JSON-style plain value).
+ */
+export function isPlainObject(v) {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+/**
+ * Object keys that must never be copied or merged from untrusted JSON
+ * (prototype-pollution vectors).
+ */
+export const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/**
  * Clamp `v` into `[lo, hi]`.
  */
 export function clamp(v, lo, hi) {

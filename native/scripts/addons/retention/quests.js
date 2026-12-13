@@ -11,7 +11,7 @@ import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as commands from "../../core/commands.js";
 import * as core from "../../core/engine.js";
-import { isValidPlayerId } from "../../core/utils.js";
+import { FORBIDDEN_KEYS, isPlainObject, isValidPlayerId } from "../../core/utils.js";
 import * as economy from "../../modules/economy.js";
 import * as profiles from "../../modules/profiles.js";
 
@@ -22,7 +22,6 @@ const CONFIG_FALLBACK_FILES = [
   "addons/amxmodx/configs/reze/retention.local.json",
   "addons/reze/configs/retention.local.json",
 ];
-const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 let initialized = false;
 let clockFn = null;
@@ -30,10 +29,6 @@ let unsubs = [];
 let unregExtension = null;
 const sessionQuestStates = new Map();
 let questsConfigCache = null; // normalized config; invalidated only on cfg.onReload
-
-function isPlainObject(v) {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
-}
 
 function deepMergePlain(target, source) {
   const out = isPlainObject(target) ? { ...target } : {};

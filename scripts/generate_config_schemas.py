@@ -23,8 +23,12 @@ def load_validation_schema(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         '"./native/scripts/core/config_validation.js"; '
         'process.stdout.write(JSON.stringify(getConfigSchemaDefinition()));'
     )
+    # config_validation.js transitively imports core/utils.js, whose top-level
+    # `import * as reze from "reze"` only resolves through the modder mock
+    # loader, so preload it via the same `--import` shim reze_mod.py uses.
+    register_script = repo_root / "scripts" / "modder" / "register.mjs"
     proc = subprocess.run(
-        ["node", "--input-type=module", "-e", program],
+        ["node", "--import", str(register_script), "--input-type=module", "-e", program],
         cwd=repo_root,
         text=True,
         capture_output=True,

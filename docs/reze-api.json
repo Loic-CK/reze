@@ -14588,7 +14588,7 @@
         "restoreCustomPlugins",
         "snapshotCustomPlugins"
       ],
-      "description": "Define and validate a custom plugin descriptor."
+      "description": "ReZE Native — Upgrade-Safe Custom Plugin Loader & Scoped Context (`core/plugins.js`) Discovers, validates, dependency-orders, and isolates owner-authored plugins under `addons/reze/scripts/custom/` so server owners never need to edit core files or lose customizations during ReZE upgrades."
     },
     {
       "importAlias": "admin",

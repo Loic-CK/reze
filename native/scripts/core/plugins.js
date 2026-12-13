@@ -9,7 +9,8 @@
 import * as reze from "reze";
 import * as cfg from "./config.js";
 import * as commands from "./commands.js";
-import { createPluginContext, isPlainObject } from "./plugins/context.js";
+import { createPluginContext } from "./plugins/context.js";
+import { isPlainObject } from "./utils.js";
 
 export { createPluginContext };
 

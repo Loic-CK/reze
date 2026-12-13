@@ -40,6 +40,17 @@ import sdk_dts_contract
 
 REPO_ROOT = os.path.dirname(THIS_DIR)
 
+# native/scripts/core/config_validation.js transitively imports core/utils.js,
+# whose top-level `import * as reze from "reze"` only resolves through the
+# modder mock loader. Preload the same --import shim scripts/reze_mod.py uses
+# so bare-node validator runs can evaluate the native module graph.
+NODE_MODULE_RUNNER = [
+    "node",
+    "--import", os.path.join(REPO_ROOT, "scripts", "modder", "register.mjs"),
+    "--input-type=module",
+    "-e",
+]
+
 CONFIG_DIR = os.path.join(REPO_ROOT, "configs", "reze")
 RPG_TREE_JS = os.path.join(REPO_ROOT, "scripts", "web", "rpg_tree.js")
 JS_BINDINGS_CPP = os.path.join(REPO_ROOT, "native", "src", "js_bindings.cpp")
@@ -153,7 +164,7 @@ class ConfigAndSdkContractTests(unittest.TestCase):
           process.stdout.write(JSON.stringify(result));
         """
         completed = subprocess.run(
-            ["node", "--input-type=module", "-e", program],
+            NODE_MODULE_RUNNER + [program],
             cwd=REPO_ROOT,
             input=json.dumps({"config": effective, "origins": origins}),
             text=True,
@@ -203,7 +214,7 @@ class ConfigAndSdkContractTests(unittest.TestCase):
           ));
         """
         completed = subprocess.run(
-            ["node", "--input-type=module", "-e", program],
+            NODE_MODULE_RUNNER + [program],
             cwd=REPO_ROOT,
             input=json.dumps({"config": core, "origins": origins}),
             text=True,
@@ -408,7 +419,7 @@ class ConfigAndSdkContractTests(unittest.TestCase):
           process.stdout.write(JSON.stringify({ ok, bad }));
         """
         completed = subprocess.run(
-            ["node", "--input-type=module", "-e", program],
+            NODE_MODULE_RUNNER + [program],
             cwd=REPO_ROOT,
             input=json.dumps(payload),
             text=True,

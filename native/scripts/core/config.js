@@ -18,6 +18,7 @@
  */
 
 import * as reze from "reze";
+import { FORBIDDEN_KEYS, isPlainObject } from "./utils.js";
 import {
   registerConfigSchema,
   unregisterConfigSchema,
@@ -59,19 +60,12 @@ let loaded = false;
 let diagnostics = [];
 const reloadListeners = new Set();
 
-function isPlainObject(val) {
-  return val !== null && typeof val === "object" && !Array.isArray(val);
-}
-
-// Malicious JSON overrides must never pollute Object.prototype
-const FORBIDDEN_MERGE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-
 function deepClone(val) {
   if (val === null || typeof val !== "object") return val;
   if (Array.isArray(val)) return val.map(deepClone);
   const out = {};
   for (const key of Object.keys(val)) {
-    if (FORBIDDEN_MERGE_KEYS.has(key)) continue;
+    if (FORBIDDEN_KEYS.has(key)) continue;
     out[key] = deepClone(val[key]);
   }
   return out;
@@ -81,7 +75,7 @@ function deepMerge(target, source, origins, sourceFile, basePath = "") {
   if (!isPlainObject(source)) return target;
   const out = isPlainObject(target) ? target : {};
   for (const key of Object.keys(source)) {
-    if (FORBIDDEN_MERGE_KEYS.has(key)) continue;
+    if (FORBIDDEN_KEYS.has(key)) continue;
     const path = basePath ? `${basePath}.${key}` : key;
     const srcVal = source[key];
     if (isPlainObject(srcVal) && isPlainObject(out[key])) {
@@ -99,7 +93,7 @@ function recordDescendantOrigins(origins, path, value, sourceFile) {
   if (Array.isArray(value)) return;
   if (!isPlainObject(value)) return;
   for (const key of Object.keys(value)) {
-    if (!FORBIDDEN_MERGE_KEYS.has(key)) {
+    if (!FORBIDDEN_KEYS.has(key)) {
       recordDescendantOrigins(origins, `${path}.${key}`, value[key], sourceFile);
     }
   }
@@ -167,7 +161,7 @@ export function loadConfig(opts = {}) {
   // Merge one custom/<name>.json (or .local.json) file into
   // mergedRoot.custom.<baseName>.
   const mergeCustomConfig = (dir, fileName, baseName) => {
-    if (FORBIDDEN_MERGE_KEYS.has(baseName)) return;
+    if (FORBIDDEN_KEYS.has(baseName)) return;
     const sourceFile = `${dir}/custom/${fileName}`;
     const obj = readJsonFile(sourceFile);
     if (!obj) return;
@@ -356,7 +350,7 @@ function resolvePath(obj, dotPath) {
     if (
       cur === null ||
       typeof cur !== "object" ||
-      FORBIDDEN_MERGE_KEYS.has(part) ||
+      FORBIDDEN_KEYS.has(part) ||
       !Object.prototype.hasOwnProperty.call(cur, part)
     ) {
       return { found: false, value: undefined };
@@ -403,7 +397,7 @@ export function getDomain(domain) {
   if (key === "core") {
     return deepClone(rootConfig);
   }
-  if (FORBIDDEN_MERGE_KEYS.has(key)) {
+  if (FORBIDDEN_KEYS.has(key)) {
     return {};
   }
   if (Object.prototype.hasOwnProperty.call(domainConfigs, key)) {

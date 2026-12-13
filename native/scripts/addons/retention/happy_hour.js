@@ -13,6 +13,7 @@ import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as commands from "../../core/commands.js";
 import * as core from "../../core/engine.js";
+import { isPlainObject } from "../../core/utils.js";
 import * as admin from "../../modules/admin.js";
 import { nowEpochMs, readRetentionSection, setClockForTesting } from "./quests.js";
 
@@ -37,10 +38,6 @@ let lastWindowSignature = "";
 let lastAnnouncedActive = false; // was Happy Hour ACTUALLY active at last transition
 let latestState = null;
 let happyHourConfigCache = null; // normalized config; invalidated only on cfg.onReload
-
-function isPlainObject(v) {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
-}
 
 function normalizeWindow(raw, index = 0) {
   if (!isPlainObject(raw)) return null;

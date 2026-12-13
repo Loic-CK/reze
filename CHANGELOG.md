@@ -52,6 +52,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   respawn, explicit `core.respawn()`, `director.late_join`, and the
   `x_bRespawnAsZombie` ABI field synced as `0`).
 
+### Security
+
+- Hardened the QuickJS scripting boundary: stricter validation of values
+  crossing the JS↔C++ boundary, JS value refcount leak fixes on binding error
+  paths, NUL-safe string handling, and symlink checks on file-access paths,
+  closing script-driven memory-corruption and sandbox-escape vectors.
+- Fixed bridge string use-after-free hazards, restored full RELRO on the
+  native plugin, and added UserMsg registration checks plus correct player
+  hide masks in network callbacks.
+- Disabled the bundled default `users.ini` admin entries and hardened profile
+  login and token issuance so stale default credentials cannot authenticate.
+- Hardened the FastDL HTTP and webhook security layers: stricter
+  X-Forwarded-For and scheme parsing, per-IP rate limits, webhook SSRF
+  protection, and tighter reverse-proxy trust decisions.
+- Rotated RPG web UI session tokens on regeneration so previously leaked
+  tokens cannot be reused.
+- Consolidated prototype-pollution defenses into a single `FORBIDDEN_KEYS`
+  set in `native/scripts/core/utils.js` (config merge/validation, plugin
+  contexts, Discord/NextClient/Stripper/Retention addons, and profile
+  schema/extensions all import it now), and made the plugin-context
+  `cloneSimple` skip `__proto__`/`constructor`/`prototype` keys.
+
 ### Fixed
 
 - Hardened the release pipeline, packaging, Docker upgrades, and ops tooling:
@@ -142,6 +164,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tests/yapb_vehicle_boarding_test.mjs`). Resolves bots stalling on the upper
   `puente_kk` balcony in front of closed `puerta_jp2` on `ze_jurassicpark4`
   instead of dropping down to the escape point.
+- Prevented the `ACTIVE` game-state soft-lock, fixed map slot resets on level
+  changes, and fixed cascading config/plugin loader bugs.
+- Fixed LAN economy hooks, shop VIP gating, profile lookup, and admin menu
+  guards; fixed class exit/assist/godmode/director bugs, and classes and
+  semiclip state are now restored on plugin reload.
+- Fixed boss-encounter issues: escape HUD crash, laser sweep crouch
+  detection, corridor patrol routing, stalker FSM math, and gauntlet
+  objective clearing.
+- Hardened native subsystems (boss motor, laser engine, world UI, NextClient
+  bridge, JS storage, and the BSP entity parser); the parser now folds
+  `spawnflags` through 64-bit arithmetic so `SF_DOOR_ACTUALLY_WATER`
+  (`1 << 31`) no longer saturates on 32-bit builds.
+- Improved bot performance: removed per-hit navigation scans, cached vehicle
+  probes, split the BSP cache, and cleaned up reload overrides.
+- Wired NextClient materia events and fixed custom weapon/grenade/materia
+  bugs; hardened Discord markdown rendering, mapvote timers and tie
+  handling, escalation rounds, radar pings, and the Escapers-Zone compat
+  bridge.
+- Scoped RPG bonuses by team and fixed RPG/leaderboard/retention map reset
+  and caching issues.
+- Hardened the test/CI loop: stronger scenario runners, stress analysis that
+  fails on empty logs, a fixed SDK `.d.ts` contract check, and CI gating of
+  the native ABI unit tests.
+- Closed remaining AGENTS.md §6 code-hygiene gaps (oversized modules split,
+  duplicated helpers consolidated) and reconciled leftover documentation with
+  the runtime.
+- Added offline host unit tests for the SDK-free native world/parser modules
+  (`tests/native_world_host_test.cpp` + `tests/test_native_world_cpp.py`,
+  compiled with plain `g++ -std=c++20`, preferring `-m32`), covering
+  `mini_json` parsing/depth limits, `SF_DOOR_ACTUALLY_WATER` spawnflags and
+  strict brush-model resolution, causal graph edges, and the stripper and
+  unprecacher rule engines; `scripts/gitops-check.sh` now also syntax-checks
+  `scripts/web/**/*.mjs` in full-repo mode so it matches `--staged` mode.
 
 ### Added
 

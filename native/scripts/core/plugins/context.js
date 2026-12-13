@@ -2,16 +2,14 @@ import * as reze from "reze";
 import * as cfg from "../config.js";
 import * as core from "../engine.js";
 import * as commands from "../commands.js";
-
-export function isPlainObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
+import { FORBIDDEN_KEYS, isPlainObject } from "../utils.js";
 
 function cloneSimple(value) {
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.map(cloneSimple);
   const copy = {};
   for (const key of Object.keys(value)) {
+    if (FORBIDDEN_KEYS.has(key)) continue;
     copy[key] = cloneSimple(value[key]);
   }
   return copy;

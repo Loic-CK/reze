@@ -15,7 +15,7 @@ import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as commands from "../core/commands.js";
-import { clamp, numOrUndef } from "../core/utils.js";
+import { clamp, isPlainObject, numOrUndef } from "../core/utils.js";
 import {
   DEFAULT_MATERIA_COLOR,
   MATERIA_TYPE_COLORS,
@@ -24,7 +24,6 @@ import {
   buildMateriaHudSpec,
   extractUserMsgIds,
   getNextClientConfig,
-  isPlainObject,
   normalizeColor,
   normalizeHudSpriteSpec,
   toStringRecord,

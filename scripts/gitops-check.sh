@@ -208,7 +208,8 @@ fi
 #    including scripts/web/, scripts/**/*.js outside scripts/web/,
 #    tests/**/*.{js,mjs}) plus FastDL web UI plain scripts
 #    (scripts/web/**/*.js). Discovery is recursive so new scripts/ subdirs are
-#    covered automatically.
+#    covered automatically; scripts/web/**/*.mjs stays in the ES-module set so
+#    full-repo mode matches --staged mode.
 # ------------------------------------------------------------------------------
 JS_FILES=()
 WEB_JS_FILES=()
@@ -227,6 +228,7 @@ else
         {
             [[ -d "$ROOT_DIR/native/scripts" ]] && find "$ROOT_DIR/native/scripts" -type f -name '*.js'
             [[ -d "$ROOT_DIR/scripts" ]] && find "$ROOT_DIR/scripts" -type f \( -name '*.mjs' -o -name '*.js' \) ! -path "$ROOT_DIR/scripts/web/*"
+            [[ -d "$ROOT_DIR/scripts/web" ]] && find "$ROOT_DIR/scripts/web" -type f -name '*.mjs'
             [[ -d "$ROOT_DIR/tests" ]] && find "$ROOT_DIR/tests" -type f \( -name '*.js' -o -name '*.mjs' \) ! -path "$ROOT_DIR/tests/.tmp/*" ! -path "$ROOT_DIR/tests/artifacts/*"
         } | LC_ALL=C sort -u
     )
