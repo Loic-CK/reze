@@ -69,6 +69,7 @@ let voteOptions = []; // [{ label, map }]
 let mapStartTime = 0;
 let changingMap = false;
 let voteEndTimer = 0;
+let changeMapTimer = 0;
 let initialized = false;
 
 // ============================================================================
@@ -216,6 +217,16 @@ function doNominate(playerId, mapName) {
   if (mapName.toLowerCase() === currentMapLower()) {
     p.chat("^4[ReZE]^1 That is the current map — nominate a different one.");
     return false;
+  }
+  // Reject maps already nominated by another player: duplicate entries would
+  // desync `nominations` from `playerNomination`.
+  const existing = nominations.find((m) => m.toLowerCase() === mapName.toLowerCase());
+  if (existing !== undefined) {
+    const mine = playerNomination.get(playerId);
+    if (!mine || mine.toLowerCase() !== mapName.toLowerCase()) {
+      p.chat(`^4[ReZE]^1 ^3${existing}^1 is already nominated — nominate a different map.`);
+      return false;
+    }
   }
   // Replacing your own nomination is always allowed
   if (!playerNomination.has(playerId) && nominations.length >= maxNominations) {
@@ -478,12 +489,26 @@ function endMapVote() {
       total += 1;
     }
   }
-  let bestIdx = 0;
-  for (let i = 1; i < counts.length; i++) {
-    if (counts[i] > counts[bestIdx]) bestIdx = i;
-  }
-  const winner = voteOptions[bestIdx] || { label: "Extend current map", map: EXTEND_MAP };
   ballots.clear();
+
+  if (total === 0) {
+    // Nobody voted: keep the current map instead of forcing option 0.
+    reze.hud.chat(
+      0,
+      `^4[ReZE]^1 Map vote ended with ^3no votes^1 — staying on ^4${reze.server.mapName}^1.`
+    );
+    return;
+  }
+
+  // Break ties randomly instead of always favoring the first option
+  let maxVotes = 0;
+  for (const c of counts) if (c > maxVotes) maxVotes = c;
+  const tied = [];
+  for (let i = 0; i < counts.length; i++) {
+    if (counts[i] === maxVotes) tied.push(i);
+  }
+  const bestIdx = tied[Math.floor(Math.random() * tied.length)];
+  const winner = voteOptions[bestIdx] || { label: "Extend current map", map: EXTEND_MAP };
 
   const nextMapName = winner.map === EXTEND_MAP ? String(reze.server.mapName || "") : winner.map;
   reze.state.set("mapvote.nextMap", nextMapName);
@@ -499,7 +524,10 @@ function endMapVote() {
       `^4[ReZE]^1 Map vote ended: ^4${winner.map}^1 wins (^3${counts[bestIdx]}/${total}^1 votes). Changing map in ^3${changeDelaySec}s^1...`
     );
     changingMap = true;
-    reze.setTimeout(() => {
+    // Tracked so map_start / before_reload can cancel a stale pending change
+    // (e.g. an admin changelevel must not be overridden by this timer).
+    changeMapTimer = reze.setTimeout(() => {
+      changeMapTimer = 0;
       changingMap = false;
       reze.server.changeMap(winner.map);
     }, changeDelaySec * 1000);
@@ -559,7 +587,19 @@ export function initMapVote() {
       reze.clearTimer(voteEndTimer);
       voteEndTimer = 0;
     }
+    if (changeMapTimer) {
+      reze.clearTimer(changeMapTimer);
+      changeMapTimer = 0;
+    }
     reze.state.set("mapvote.nextMap", "");
+  });
+
+  reze.on("before_reload", () => {
+    if (changeMapTimer) {
+      reze.clearTimer(changeMapTimer);
+      changeMapTimer = 0;
+    }
+    changingMap = false;
   });
 
   reze.on("player_disconnect", (ev) => {
@@ -571,6 +611,11 @@ export function initMapVote() {
       playerNomination.delete(id);
       const idx = nominations.indexOf(m);
       if (idx >= 0) nominations.splice(idx, 1);
+    }
+    // Fewer humans connected can lower the needed vote count; re-check so a
+    // disconnect can push the remaining RTV votes over the threshold.
+    if (rtvVotes.size >= getRtvStatus().needed) {
+      startMapVote(false);
     }
   });
 

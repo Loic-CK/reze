@@ -110,6 +110,8 @@ export function initRadarPings() {
 
   reze.on("player_disconnect", (ev) => {
     radarState.nextPingAt.delete(ev.playerId);
+    // Drop the slot's radar preference so a reused slot starts from the default
+    radarState.radarPrefs[ev.playerId] = undefined;
   });
 
   core.on("tick_1hz", (ev) => {

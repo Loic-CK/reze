@@ -7,6 +7,7 @@ import * as econ from "../../modules/economy.js";
 import * as hud from "../../modules/hud.js";
 import * as grenades from "../grenades.js";
 import * as weapons from "../weapons.js";
+import { isMadnessActive } from "../items.js";
 import {
   DEFAULT_EZ_GRAVITY,
   DEFAULT_EZ_KNOCKBACK,
@@ -63,15 +64,19 @@ function playAmbienceSound(soundPath, loop, lengthSec) {
     ezState.ambienceTimerId = 0;
   }
   if (!soundPath) return 0;
-  const isMp3 = soundPath.toLowerCase().endsWith(".mp3");
+  const path = String(soundPath);
+  // Reject quotes/semicolons/newlines and path traversal so the value cannot
+  // break out of (or redirect) the client command it gets embedded into.
+  if (/(\.\.|[";\r\n])/.test(path)) return 0;
+  const isMp3 = path.toLowerCase().endsWith(".mp3");
   const dispatch = () => {
     for (const p of reze.players.all()) {
       if (!p.connected || p.bot || p.hltv) continue;
       if (ezState.playerAmbianceSounds[p.id] === 0) continue;
       if (isMp3) {
-        p.clientCommand(`mp3 play "sound/${soundPath.replace(/^sound\//i, "")}"`);
+        p.clientCommand(`mp3 play "sound/${path.replace(/^sound\//i, "")}"`);
       } else {
-        p.clientCommand(`spk "${soundPath}"`);
+        p.clientCommand(`spk "${path}"`);
       }
     }
   };
@@ -359,7 +364,7 @@ export function handleEzAction(kind, op, p1, p2, p3, f1, s1) {
     }
 
     case "zombie_in_madness":
-      return core.isZombie(p1) ? 0 : -1;
+      return core.isZombie(p1) ? (isMadnessActive(p1) ? 1 : 0) : -1;
 
     // --- Nemesis & Survivor ---
     case "is_user_nemesis":

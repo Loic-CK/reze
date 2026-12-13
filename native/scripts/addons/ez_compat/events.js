@@ -71,6 +71,13 @@ function checkLastSurvivors() {
   }
 }
 
+function clearAmbienceTimer() {
+  if (ezState.ambienceTimerId) {
+    reze.clearTimer(ezState.ambienceTimerId);
+    ezState.ambienceTimerId = 0;
+  }
+}
+
 export function registerEzEventForwarders() {
   reze.on("player_putinserver", (p) => {
     if (!p) return;
@@ -99,14 +106,20 @@ export function registerEzEventForwarders() {
     ezState.lastZombieAnnounced = 0;
     ezState.playerIsNemesis.fill(0);
     ezState.playerIsSurvivor.fill(0);
-    if (ezState.ambienceTimerId) {
-      reze.clearTimer(ezState.ambienceTimerId);
-      ezState.ambienceTimerId = 0;
-    }
+    clearAmbienceTimer();
     if (!reze.ezCompat.isAttached()) return;
     reze.ezCompat.setGamemodeState(ZE_GAME_INVALID, reze.ezCompat.getGamemodes().nextId);
     reze.ezCompat.fireForward("ze_game_started_pre");
     pushXVars();
+  });
+
+  // Stop looping ambience playback when the map ends or scripts reload
+  reze.on("map_end", () => {
+    clearAmbienceTimer();
+  });
+
+  reze.on("before_reload", () => {
+    clearAmbienceTimer();
   });
 
   core.on("round_start", () => {
@@ -143,7 +156,12 @@ export function registerEzEventForwarders() {
 
   core.on("player_killed_post", (ev) => {
     if (!reze.ezCompat.isAttached() || !ev) return;
-    reze.ezCompat.fireForward("ze_user_killed_post", ev.victim, ev.attacker || 0, 0);
+    reze.ezCompat.fireForward(
+      "ze_user_killed_post",
+      ev.victim,
+      ev.attacker || 0,
+      ev.gibMode ?? (ev.headshot ? 1 : 0)
+    );
     checkLastSurvivors();
   });
 

@@ -88,6 +88,11 @@ function clearPlayerEffects(id, connected) {
   }
 }
 
+/** Whether Zombie Madness is currently active for `id` (ez_compat forward). */
+export function isMadnessActive(id) {
+  return Boolean(madnessActive[id]);
+}
+
 function registerShopCatalog() {
   // 1. Human: Anti-Infection Armor (AMXX: one-shot set to exactly 100 AP)
   shop.registerItem({
@@ -153,6 +158,19 @@ function registerShopCatalog() {
     cooldown: 15.0,
     limitPerRound: 2,
     alias: "nades",
+    canBuy: (id) => {
+      const p = reze.players.byId(id);
+      if (!p) return false;
+      const heId = reze.entities.getWeaponIdByName("weapon_hegrenade") || CSW_HEGRENADE;
+      const flId = reze.entities.getWeaponIdByName("weapon_flashbang") || CSW_FLASHBANG;
+      const heMax = Math.max(1, reze.entities.getWeaponMaxBpAmmo(heId));
+      const flMax = Math.max(1, reze.entities.getWeaponMaxBpAmmo(flId));
+      if (p.getBpAmmo(heId) >= heMax && p.getBpAmmo(flId) >= flMax) {
+        p.chat("^4[ReZE]^1 You are already carrying full HE + Flash ammo.");
+        return false;
+      }
+      return true;
+    },
     onBuy: (id) => {
       const p = reze.players.byId(id);
       if (!p || !p.alive) return;
@@ -302,7 +320,7 @@ export function initItems() {
   reze.on("map_start", precacheSounds);
   reze.on("player_disconnect", (ev) => {
     // AMXX client_disconnected (reze_addon_items.sma:83-86)
-    madnessActive[ev.playerId] = 0;
+    clearPlayerEffects(ev.playerId, false);
   });
 
   // AMXX ClearPlayerEffects hooks (reze_addon_items.sma:169-198, HC_PlayerKilled_Post)

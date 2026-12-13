@@ -21,7 +21,24 @@ import {
 
 export function pruneExpiredPings(now) {
   if (radarState.activePings.length === 0) return;
+  const expired = radarState.activePings.filter((pg) => pg.expiresAt <= now);
   radarState.activePings = radarState.activePings.filter((pg) => pg.expiresAt > now);
+  if (expired.length > 0) clearExpiredPingRadar(expired);
+}
+
+// Expired CT blips linger on client radars until their slot is killed, so
+// clear the slot the moment a human-team ping expires.
+function clearExpiredPingRadar(expired) {
+  if (!canHostagePos() && !canHostageAlert()) return;
+  for (const ping of expired) {
+    if (ping.team !== core.Team.HUMAN || !ping.slotId) continue;
+    for (const m of reze.players.all()) {
+      if (!m.connected || m.bot || m.hltv) continue;
+      if (core.getTeam(m.id) !== ping.team) continue;
+      if (!isPlayerRadarEnabled(m.id)) continue;
+      reze.radar.hostageKill(m.id, ping.slotId);
+    }
+  }
 }
 
 export function refreshPingFx(ping) {
@@ -108,11 +125,21 @@ export function createPing(playerId, kind = "hold", posOverride = null) {
 
   let slotId = 0;
   if (team === core.Team.HUMAN) {
-    const sameCategory = radarState.activePings.filter(
-      (pg) => pg.team === team && PING_STYLES[pg.kind].danger === style.danger
-    ).length;
+    // Allocate the lowest unused slot in this category's range so concurrent
+    // pings never share a radar slot (expired pings are already pruned).
     const base = style.danger ? SLOT_DANGER_BASE : SLOT_FRIENDLY_BASE;
-    slotId = base + Math.min(MAX_PINGS_PER_TEAM - 1, sameCategory);
+    const usedSlots = new Set(
+      radarState.activePings
+        .filter(
+          (pg) =>
+            pg.team === team &&
+            pg.slotId >= base &&
+            pg.slotId < base + MAX_PINGS_PER_TEAM
+        )
+        .map((pg) => pg.slotId)
+    );
+    slotId = base;
+    while (usedSlots.has(slotId)) slotId += 1;
   }
 
   const ping = {

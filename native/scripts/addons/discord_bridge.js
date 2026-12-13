@@ -53,6 +53,23 @@ function normalizeEventType(eventType) {
     .replace(/^_+|_+$/g, "");
 }
 
+// Discord Markdown metacharacters (\ [ ] ( ) * _ ` ~ |) that untrusted text
+// must never be able to forge.
+const MARKDOWN_META_RE = /([\\[\]()*_`~|])/g;
+
+/**
+ * Escape Discord Markdown metacharacters and neutralize @everyone/@here and
+ * user/channel/role mentions (<@id>, <@!id>, <@&id>) in untrusted
+ * player-controlled text (nicknames, killer names, alert actor/target/reason)
+ * so crafted text cannot inject formatting, phishing links, or mass pings.
+ */
+function sanitizeUntrustedText(value) {
+  return String(value ?? "")
+    .replace(MARKDOWN_META_RE, "\\$1")
+    .replace(/@(everyone|here)/gi, "@\u200b$1")
+    .replace(/<@(!?&?\d+)>/g, "<@\u200b$1>");
+}
+
 function getDiscordConfig() {
   const retention = cfg.getDomain("retention");
   const raw = isPlainObject(retention?.discord) ? retention.discord : {};
@@ -249,6 +266,14 @@ export function getDiscordBridgeStatus() {
 }
 
 function handleMapStart(mapName) {
+  // gameTime resets on map change: drop cooldown stamps recorded at later
+  // times on the previous map so they can never produce false cooldowns.
+  // (Fresh stamps at or below the current time are kept, so back-to-back
+  // map_start events remain throttled.)
+  const now = Number(reze.server?.gameTime) || 0;
+  for (const [type, lastAt] of lastSentByType.entries()) {
+    if (lastAt > now) lastSentByType.delete(type);
+  }
   const name = String(mapName || reze.server?.mapName || "unknown").trim() || "unknown";
   const maxPlayers = Number(reze.server?.maxPlayers) || 32;
   const players = currentPlayerCount();
@@ -307,9 +332,9 @@ function handleBossDefeat(ev) {
   const killer = killerId >= 1 ? reze.players?.byId?.(killerId) : null;
   const killerName =
     killer && killer.name
-      ? String(killer.name)
+      ? sanitizeUntrustedText(killer.name)
       : ev?.killerName
-        ? String(ev.killerName)
+        ? sanitizeUntrustedText(ev.killerName)
         : "Survivors";
 
   sendDiscordEvent("boss_kill", {
@@ -392,15 +417,17 @@ function handleAdminAlert(ev) {
       : action
         ? `Admin Alert: ${action}`
         : "Admin Alert";
-  const description = isObj
-    ? String(ev.description ?? ev.message ?? ev.reason ?? "Administrative event recorded.")
-    : String(ev ?? "Administrative event recorded.");
+  const description = sanitizeUntrustedText(
+    isObj
+      ? String(ev.description ?? ev.message ?? ev.reason ?? "Administrative event recorded.")
+      : String(ev ?? "Administrative event recorded.")
+  );
 
   const fields = isObj && Array.isArray(ev.fields) ? ev.fields.slice() : [];
   if (fields.length === 0 && isObj) {
-    const actor = String(ev.adminName ?? ev.admin ?? ev.actorName ?? "").trim();
-    const target = String(ev.targetName ?? ev.target ?? "").trim();
-    const reason = String(ev.reason ?? "").trim();
+    const actor = sanitizeUntrustedText(String(ev.adminName ?? ev.admin ?? ev.actorName ?? "").trim());
+    const target = sanitizeUntrustedText(String(ev.targetName ?? ev.target ?? "").trim());
+    const reason = sanitizeUntrustedText(String(ev.reason ?? "").trim());
     if (actor) fields.push({ name: "Admin", value: actor, inline: true });
     if (target) fields.push({ name: "Target", value: target, inline: true });
     if (action) fields.push({ name: "Action", value: action, inline: true });
@@ -422,7 +449,7 @@ function handleDiscordTestCommand({ args, rawArgs, player, source, reply }) {
       : Array.isArray(args) && args.length > 0
         ? args.join(" ").trim()
         : "Manual webhook bridge test";
-  const actor = source === "server" ? "Server Console" : player?.name || "Admin";
+  const actor = source === "server" ? "Server Console" : sanitizeUntrustedText(player?.name || "Admin");
   const mapName = String(reze.server?.mapName || "unknown").trim() || "unknown";
 
   const result = sendDiscordEvent(

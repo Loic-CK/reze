@@ -123,10 +123,28 @@ function toVec3Fallback(v, fallback) {
   return { x: fallback.x, y: fallback.y, z: fallback.z };
 }
 
+let breakableCleanupHooked = false;
+
+/**
+ * Forget barricade IDs whose func_breakable has been destroyed, so a recycled
+ * edict ID can never be removed later by destroyBarricades. Registered once;
+ * syncBarricades runs on every init/map/round path.
+ */
+function hookBarricadeCleanup() {
+  if (breakableCleanupHooked) return;
+  breakableCleanupHooked = true;
+  reze.on("entity_breakable_killed", (ev) => {
+    const entId = ev && ev.entity ? ev.entity.id : 0;
+    if (entId > 0) escState.barricadeEnts.delete(entId);
+  });
+}
+
 export function destroyBarricades() {
   for (const entId of escState.barricadeEnts) {
     const ent = reze.entities.byId(entId);
-    if (ent && ent.valid) {
+    // Edict IDs can be recycled: only remove a live func_breakable, never an
+    // unrelated entity that inherited the ID.
+    if (ent && ent.valid && ent.classname === "func_breakable") {
       ent.remove();
     }
   }
@@ -134,6 +152,7 @@ export function destroyBarricades() {
 }
 
 export function syncBarricades() {
+  hookBarricadeCleanup();
   destroyBarricades();
   if (!isEnabled() || escState.currentStage < 2) return;
 

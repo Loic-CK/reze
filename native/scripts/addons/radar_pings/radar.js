@@ -155,9 +155,15 @@ export function sendBloodScentRadar() {
   const target = findBloodScentTarget();
   radarState.bloodScentTargetId = target ? target.id : 0;
 
+  // An active zombie tactical ping already occupies the bombDrop channel;
+  // skip the blood-scent bomb marker so the two never fight for it.
+  const zombiePingActive = radarState.activePings.some((pg) => pg.team === core.Team.ZOMBIE);
+
   for (const z of radarRecipients(core.Team.ZOMBIE)) {
     if (target && canBombDrop()) {
-      reze.radar.bombDrop(z.id, target.origin, false);
+      if (!zombiePingActive) {
+        reze.radar.bombDrop(z.id, target.origin, false);
+      }
     } else if (canBombPickup()) {
       reze.radar.bombPickup(z.id);
     }

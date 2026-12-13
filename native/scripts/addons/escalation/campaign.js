@@ -38,7 +38,7 @@ function announceStageChange(prev, next, reason) {
   );
 }
 
-export function setEscalationStage(stageNum, reason = "api") {
+export function setEscalationStage(stageNum, reason = "api", announce = true) {
   const next = Math.round(Number(stageNum));
   if (!Number.isInteger(next) || next < 1 || next > MAX_STAGE) return false;
 
@@ -57,7 +57,7 @@ export function setEscalationStage(stageNum, reason = "api") {
   applyStageLighting(0);
   syncBarricades();
 
-  if (prev !== next) {
+  if (prev !== next && announce) {
     announceStageChange(prev, next, reason);
   }
   return true;
@@ -117,7 +117,11 @@ export function recordRoundResult(winReason) {
   const prevStage = escState.currentStage;
   const reason = Number(winReason);
 
-  if (reason === core.WinReason.HUMANS_ESCAPED || reason === core.WinReason.HUMANS_SURVIVED) {
+  if (
+    reason === core.WinReason.HUMANS_ESCAPED ||
+    reason === core.WinReason.HUMANS_SURVIVED ||
+    reason === core.WinReason.HUMANS_ELIMINATED_ZM
+  ) {
     escState.consecutiveWipes = 0;
 
     if (escState.currentStage < MAX_STAGE) {
@@ -166,7 +170,9 @@ export function recordRoundResult(winReason) {
     if (escState.currentStage > 1 && escState.consecutiveWipes >= fb) {
       const droppedTo = escState.currentStage - 1;
       escState.consecutiveWipes = 0;
-      setEscalationStage(droppedTo, "wipe_protection");
+      // Skip the generic stage-change banner so wipe protection emits a
+      // single consolidated DHUD/chat announcement instead of two back-to-back.
+      setEscalationStage(droppedTo, "wipe_protection", false);
       persistState();
 
       const meta = getStageMeta();

@@ -75,10 +75,15 @@ function startMultiInfection() {
   const freshPicks = pickFreshSubset(humans, Math.min(want, humans.length));
   const picks = freshPicks.length > 0 ? freshPicks : humans.slice(0, want);
 
+  const appeared = [];
   for (const p of picks) {
     if (core.infect(p.id, 0, core.InfectReason.FIRST_ZOMBIE, true, false)) {
       lastFirstRound[p.id] = core.getRoundNumber();
+      appeared.push(p.id);
     }
+  }
+  if (appeared.length > 0) {
+    core.emit("zombie_appear", { zombies: appeared });
   }
   reze.hud.chat(0, `^4[ReZE]^1 ^3MULTI-INFECTION!^1 ${picks.length} zombies unleashed!`);
 }
@@ -120,6 +125,9 @@ function startNemesisChase() {
   const kbMul = Number(cfg.get("modes.nemesis.kb_mul", 0.55));
 
   const aliveHumans = Math.max(1, core.getCounts().aliveHumans);
+  // One canonical HP calculation: the MAX_HEALTH override below pins it across
+  // class recomputes, and director.registerBoss applies it to maxHealth/health
+  // exactly once (passing hpPerHuman 0 prevents a second scaling pass).
   const totalHp = baseHp + aliveHumans * hpPerHuman;
 
   // MAX_HEALTH OVERRIDE modifier (priority 100) + speed/gravity/KB mods (AMXX :455-466)
@@ -128,13 +136,11 @@ function startNemesisChase() {
   classes.addModifier(pick.id, getStat("gravity"), MOD_NEMESIS, getOp("mul"), gravityMul, 0, 50);
   classes.addModifier(pick.id, getStat("knockback_taken"), MOD_NEMESIS, getOp("mul"), kbMul, 0, 50);
 
-  pick.maxHealth = totalHp;
-  pick.health = totalHp;
-
   // Red boss aura glow (AMXX :470-474)
   pick.setRendering(RENDER_FX_GLOWSHELL, { r: 255, g: 25, b: 25 }, RENDER_NORMAL, 28);
 
-  director.registerBoss(pick.id, `Nemesis (${pick.name})`, baseHp, hpPerHuman);
+  director.registerBoss(pick.id, `Nemesis (${pick.name})`, totalHp, 0);
+  core.emit("zombie_appear", { zombies: [pick.id] });
   reze.hud.chat(
     0,
     `^4[ReZE]^1 ^3NEMESIS CHASE!^1 ^3${pick.name}^1 is the ^4NEMESIS^1 (^4${Math.round(totalHp)} HP^1, instant kill-on-hit)!`
@@ -216,6 +222,7 @@ export function initRounds() {
 
   // AMXX cleans mode modifiers on round_end too (reze_addon_rounds.sma:141-160)
   core.on("round_end", () => {
+    clearNemesis(nemesisId);
     for (let id = 1; id <= 32; id++) {
       classes.clearModifiers(id, MOD_NEMESIS);
       classes.clearModifiers(id, MOD_LOWGRAV);
@@ -234,27 +241,24 @@ export function initRounds() {
     // "classic" lets core's built-in Classic First-Zombie selection pick First Zombies cleanly
   });
 
-  // Nemesis 9999 kill-on-hit is applied in damage_pre, before combat.js scales/tracks damage
+  // Nemesis 9999 kill-on-hit is applied strictly in damage_pre, before
+  // combat.js scales/tracks damage; a cancelled event is never overridden.
   core.on("damage_pre", (ev) => {
     if (nemesisId <= 0) return;
+    if (!ev || ev.cancelled) return;
     const mode = core.getCurrentMode();
     if (!mode || mode.key !== "nemesis") return;
-    if (!ev || ev.attackerId !== nemesisId || ev.victimId === nemesisId) return;
+    if (ev.attackerId !== nemesisId || ev.victimId === nemesisId) return;
     if (!core.isHuman(ev.victimId)) return;
     ev.damage = 9999.0;
     ev.rawOverride = true;
   });
 
-  // Nemesis melee = 9999 lethal damage (AMXX HC_PlayerTakeDamage_Pre, reze_addon_rounds.sma:285-309)
-  reze.on("player_take_damage", (ev) => {
-    if (nemesisId <= 0) return;
-    const mode = core.getCurrentMode();
-    if (!mode || mode.key !== "nemesis") return;
-    if (!ev.attacker || ev.attacker.id !== nemesisId) return;
-    if (ev.victim.id === nemesisId) return;
-    if (!core.isHuman(ev.victim.id)) return;
-    // AMXX applies 9999 to ANY nemesis -> human damage (nemesis only has the claw anyway)
-    if (ev.damage < 9999.0) ev.damage = 9999.0;
+  // Nemesis humanized (antidote / admin) loses boss state (AMXX ClearNemesis)
+  core.on("humanize_post", (ev) => {
+    if (nemesisId > 0 && ev && ev.id === nemesisId) {
+      clearNemesis(nemesisId);
+    }
   });
 
   // Low-gravity modifiers also apply to newly infected zombies (AMXX reze_fw_infect_post:237-244)

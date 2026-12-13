@@ -12760,7 +12760,9 @@
         "native/scripts/addons/boss_objectives.js",
         "native/scripts/addons/bosses/runtime.js",
         "native/scripts/addons/escalation/runtime.js",
+        "native/scripts/addons/ez_compat/events.js",
         "native/scripts/addons/lasers/lifecycle.js",
+        "native/scripts/addons/mapvote.js",
         "native/scripts/addons/materia.js",
         "native/scripts/addons/radar_pings/runtime.js",
         "native/scripts/main.js",
@@ -12991,6 +12993,7 @@
       "nativeSource": "native/src/js/events.cpp",
       "usedBy": [
         "native/scripts/addons/bosses/runtime.js",
+        "native/scripts/addons/escalation/effects.js",
         "native/scripts/addons/lasers/lifecycle.js",
         "native/scripts/modules/director.js"
       ]
@@ -13235,6 +13238,7 @@
         "native/scripts/addons/boss_objectives.js",
         "native/scripts/addons/bosses/runtime.js",
         "native/scripts/addons/escalation/runtime.js",
+        "native/scripts/addons/ez_compat/events.js",
         "native/scripts/addons/lasers/lifecycle.js",
         "native/scripts/addons/materia.js",
         "native/scripts/addons/nextclient.js",
@@ -13728,7 +13732,6 @@
       ],
       "nativeSource": "native/src/js/events.cpp",
       "usedBy": [
-        "native/scripts/addons/rounds.js",
         "native/scripts/core/engine/runtime.js",
         "native/scripts/modules/admin.js",
         "native/scripts/modules/combat/lifecycle.js",
@@ -14235,6 +14238,7 @@
       "import": "import * as items from \"./addons/items.js\";",
       "exports": [
         "initItems",
+        "isMadnessActive",
         "pickDropSkill"
       ],
       "description": "ReZE Native — Extra Items & Active Skills Addon (`addons/items.js`) Native implementation: - 5 Human Extra Items: `anti_armor` (/armor), `adrenaline` (/adren), `nade_pack` (/nades), `kb_boost` (/power), `low_grav` (/grav) - 2 Zombie Extra Items: `madness` (/madness, red glow auto-cleared on expire), `hp_surge` (/heal +4000 HP) - Gun-drop key (G -> \"drop\" command) hook via pickDropSkill() for extensible zombie skills; zombies' knife drop is cancelled, humans unaffected. - `ClearPlayerEffects` on round_start / spawn / infect / humanize / kill / disconnect"
