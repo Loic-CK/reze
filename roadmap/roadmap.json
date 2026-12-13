@@ -152,13 +152,13 @@
       "milestone": "v3.0.0-beta.3",
       "horizon": "present-proof",
       "area": "native",
-      "status": "spec-ready",
+      "status": "needs-playtest",
       "summary": "Replace kVerificationResponse and kHardwareId stubs in native/src/bridge/nextclient.cpp, expose verified + hwid to QuickJS, add verified_free_vip_flags in nextclient.json, and ship persistent reze_ban_hwid.",
       "spec_path": "roadmap/specs/nextclient-rsa-hwid.md",
       "depends_on": [],
       "playtest_required": true,
       "gitlab_iid": 2,
-      "mr_url": null
+      "mr_url": "https://gitlab.com/LoicCK/reze/-/merge_requests/2"
     },
     {
       "id": "i18n-core",
