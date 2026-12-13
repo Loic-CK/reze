@@ -194,6 +194,8 @@ const nextclientSchema = object({
   enabled: boolean(),
   welcome_message: boolean(),
   bonus_xp_mult: nonNegativeNumber(),
+  verified_free_vip_flags: string(),
+  hwid_bans_enabled: boolean(),
   cvar_sandbox: record(string()),
   boss_hud_sprite: nextclientHudSpriteSchema,
   materia_hud_sprite: nextclientHudSpriteSchema,

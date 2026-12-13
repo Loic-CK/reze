@@ -143,10 +143,24 @@ class TestRoadmapValidationAndGeneration(unittest.TestCase):
 
     def test_find_next_actionable_picks_first_unblocked_and_detects_promotion(self) -> None:
         data = copy.deepcopy(gen.load_roadmap(ROOT))
+        # Reset beta.3 items to spec-ready so the test exercises selector logic
+        # deterministically regardless of live roadmap completion progress.
+        for item in data["items"]:
+            if item["milestone"] == "v3.0.0-beta.3":
+                item["status"] = "spec-ready"
+
         res = gen.find_next_actionable(data)
         self.assertEqual(res["action"], "implement")
         self.assertEqual(res["milestone"], "v3.0.0-beta.3")
         self.assertEqual(res["item"]["id"], "ops-eol-positioning")
+
+        # Marking the first item done advances to the next unblocked spec-ready item
+        for item in data["items"]:
+            if item["id"] == "ops-eol-positioning":
+                item["status"] = "done"
+        res_next = gen.find_next_actionable(data)
+        self.assertEqual(res_next["action"], "implement")
+        self.assertEqual(res_next["item"]["id"], "nextclient-rsa-hwid")
 
         # Mark all beta.3 items done -> beta.4 has planned items needing JIT specs
         for item in data["items"]:

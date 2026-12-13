@@ -38,8 +38,8 @@ reze.on("player_take_damage", (event) => {
 - Runtime exports: 34
 - Namespaces: 22
 - Enumerations: 5
-- Events: 43 (43 typed, 0 source-only)
-- Interfaces and records: 80
+- Events: 44 (44 typed, 0 source-only)
+- Interfaces and records: 81
 
 ## Top-level functions
 
@@ -539,6 +539,7 @@ These are native opaque handles, not serializable records. Identity and engine-o
 | `map_end` | no | — | `() => void` |
 | `map_start` | no | — | `(mapName: string) => void` |
 | `menu_response` | no | — | `(ev: MenuResponseEvent) => void` |
+| `nextclient_hwid` | no | — | `(ev: NextClientHwidEvent) => void` |
 | `nextclient_ready` | no | — | `(ev: NextClientReadyEvent) => void` |
 | `player_blind` | yes | — | `(ev: PlayerBlindEvent) => void` |
 | `player_can_respawn` | yes | `canRespawn` | `(ev: PlayerCanRespawnEvent) => void` |
@@ -727,6 +728,15 @@ Cancellable: **no**. Native mutable fields: none.
 | property | `itemIndex: number` |
 | property | `itemId: string` |
 
+#### `nextclient_hwid` → `NextClientHwidEvent`
+
+Cancellable: **no**. Native mutable fields: none.
+
+| Kind | Member |
+|---|---|
+| property | `player: Player` |
+| property | `hwid: string` |
+
 #### `nextclient_ready` → `NextClientReadyEvent`
 
 Cancellable: **no**. Native mutable fields: none.
@@ -737,6 +747,7 @@ Cancellable: **no**. Native mutable fields: none.
 | property | `version: string` |
 | property | `verified: boolean` |
 | property | `platform: string` |
+| property | `hwid: string` |
 
 #### `player_blind` → `PlayerBlindEvent`
 
@@ -1451,6 +1462,7 @@ Cancellable: **no**. Native mutable fields: none.
 | property | `readonly minor: number` |
 | property | `readonly patch: number` |
 | property | `readonly platform: string` |
+| property | `readonly hwid: string` |
 
 ### `NextClientStats`
 
@@ -1583,7 +1595,7 @@ Gameplay facades loaded by `main.js` (relative ES modules, distinct from built-i
 - `native/scripts/addons/leader.js` — `import * as leader from "./addons/leader.js";` (exports: `initLeader`, `openLeaderOrVoteMenu`)
 - `native/scripts/addons/mapvote.js` — `import * as mapvote from "./addons/mapvote.js";` (exports: `castRtv`, `getAvailableMaps`, `getNextMap`, `getRtvStatus`, `initMapVote`, `nominateMap`, `openMapVoteHub`, `openNominateMenu`, `startMapVote`)
 - `native/scripts/addons/materia.js` — `import * as materia from "./addons/materia.js";` (exports: `MATERIA_PRESETS`, `MATERIA_TYPES`, `castPlayerMateria`, `clearRoundMateria`, `createMateriaZoneFromTwoPoints`, `dropPlayerMateria`, `formatEntWatchLines`, `getActiveEffectCounts`, `getActiveMateriaInstances`, `getActiveWallCount`, `getMateriaCustomMenuItems`, `getMateriaFineTuneItems`, `getMateriaPreset`, `getMateriaSettingsItems`, `getMateriaSpawns`, `getMateriaTypes`, `getMateriaZoneSummaryLines`, `getPlayerMateria`, `giveMateriaToPlayer`, `initMateria`, `isEntWatchEnabledFor`, `normalizeMateriaZone`, `nudgeMateriaZone`, `onMateriaCustomMenuAction`, `onMateriaTestZone`, `registerMateriaType`, `reloadMateriaSpawns`, `renderMateriaZoneWireframe`, `setEntWatchEnabledFor`, `spawnMateriaAt`, `spawnRoundMateria`)
-- `native/scripts/addons/nextclient.js` — `import * as nextclient from "./addons/nextclient.js";` (exports: `cleanupNextClient`, `clearHudSprite`, `getClientInfo`, `getNextClientStats`, `initNextClient`, `isNextClient`, `sendHudSprite`, `setSandboxCvars`)
+- `native/scripts/addons/nextclient.js` — `import * as nextclient from "./addons/nextclient.js";` (exports: `banHwid`, `cleanupNextClient`, `clearHudSprite`, `getClientInfo`, `getNextClientStats`, `initNextClient`, `isHwidBanned`, `isNextClient`, `listHwidBans`, `sendHudSprite`, `setSandboxCvars`, `unbanHwid`)
 - `native/scripts/addons/radar_pings.js` — `import * as radarPings from "./addons/radar_pings.js";` (exports: `PingKind`, `clearPings`, `createPing`, `findBloodScentTarget`, `getActivePings`, `getRadarState`, `initRadarPings`, `isEnabled`, `isPlayerRadarEnabled`, `togglePlayerRadar`)
 - `native/scripts/addons/retention.js` — `import * as retention from "./addons/retention.js";` (exports: `cleanupRetention`, `evaluateHappyHourAt`, `getActiveQuests`, `getHappyHourState`, `getIsoWeekKey`, `getPlayerQuestProgress`, `getUtcDateKey`, `initRetention`, `openQuestsMenu`, `restoreRetention`, `setClockForTesting`, `snapshotRetention`)
 - `native/scripts/addons/rounds.js` — `import * as rounds from "./addons/rounds.js";` (exports: `initRounds`)

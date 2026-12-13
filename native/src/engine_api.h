@@ -588,7 +588,8 @@ void OnGameText(int ent, int activator, const char* targetname, const char* mess
 void OnLaserHit(int laserId, const char* tag, int playerId, const Vec3& hitPos, const Vec3& velocity, bool ducking);
 
 // NextClient Progressive Enhancement
-void OnNextClientReady(int playerId, const char* version, bool verified, const char* platform);
+void OnNextClientReady(int playerId, const char* version, bool verified, const char* platform, const char* hwid);
+void OnNextClientHwid(int playerId, const char* hwid);
 
 } // namespace events
 
@@ -952,6 +953,7 @@ struct NextClientInfo {
     int minor = 0;
     int patch = 0;
     std::string platform;
+    std::string hwid;
 };
 
 struct NextClientHudSprite {

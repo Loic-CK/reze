@@ -15,6 +15,7 @@ import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as commands from "../core/commands.js";
+import * as admin from "../modules/admin.js";
 import { clamp, isPlainObject, numOrUndef } from "../core/utils.js";
 import {
   DEFAULT_MATERIA_COLOR,
@@ -23,14 +24,31 @@ import {
   buildBossHudSpec,
   buildMateriaHudSpec,
   extractUserMsgIds,
+  formatNextClientStatusLines,
   getNextClientConfig,
   normalizeColor,
   normalizeHudSpriteSpec,
   toStringRecord,
 } from "./nextclient/helpers.js";
+import {
+  banHwid,
+  enforceHwidBanForPlayer,
+  handleBanHwidCommand,
+  handleListHwidBansCommand,
+  handleUnbanHwidCommand,
+  isHwidBanned,
+  listHwidBans,
+  loadHwidBans,
+  normalizeHwid,
+  resetHwidBansCache,
+  unbanHwid,
+} from "./nextclient/hwid_bans.js";
+
+export { banHwid, isHwidBanned, listHwidBans, unbanHwid };
 
 let initialized = false;
 let unsubs = [];
+let unregVipProvider = null;
 let registeredAssetsCount = 0;
 let currentBossEntId = 0;
 
@@ -66,6 +84,7 @@ function readNextClientMetadata(p, ev = null) {
     version: String(nc.version ?? ev?.version ?? "").trim(),
     verified: Boolean(nc.verified ?? ev?.verified),
     platform: String(nc.platform ?? ev?.platform ?? "").trim(),
+    hwid: String(nc.hwid ?? ev?.hwid ?? "").trim().toLowerCase(),
   };
 }
 
@@ -212,8 +231,10 @@ function handleClientReady(ev) {
   const p = resolveReadyPlayer(ev);
   if (!isActiveNextClientPlayer(p)) return;
 
-  const session = getOrCreateSession(p);
   const meta = readNextClientMetadata(p, ev);
+  if (enforceHwidBanForPlayer(p, meta.hwid)) return;
+
+  const session = getOrCreateSession(p);
   const ncCfg = getNextClientConfig();
 
   if (ncCfg.enabled) {
@@ -228,7 +249,11 @@ function handleClientReady(ev) {
       const verifiedTag = meta.verified ? " ^4(verified)^1" : "";
       const bonusPct = ncCfg.bonusXpMult > 1.0 ? Math.round((ncCfg.bonusXpMult - 1.0) * 100) : 0;
       const bonusTag = bonusPct > 0 ? ` | ^3+${bonusPct}% Bonus XP^1` : "";
-      p.chat(`^4[ReZE]^1 ^3NextClient${verTag}^1 active${verifiedTag} — enhanced HUD enabled${bonusTag}.`);
+      const safeVip = meta.verified ? admin.filterSafeDynamicFlags(ncCfg.verifiedFreeVipFlags) : "";
+      const vipTag = safeVip ? ` | ^3Free VIP (${safeVip})^1` : "";
+      p.chat(
+        `^4[ReZE]^1 ^3NextClient${verTag}^1 active${verifiedTag} — enhanced HUD enabled${bonusTag}${vipTag}.`
+      );
     }
   }
 
@@ -239,6 +264,7 @@ function handleClientReady(ev) {
       version: meta.version,
       verified: meta.verified,
       platform: meta.platform,
+      hwid: meta.hwid,
     });
   }
 
@@ -250,6 +276,15 @@ function handleClientReady(ev) {
       syncMateriaHudForPlayer(p.id, ncCfg);
     }
   }
+}
+
+function handleClientHwid(ev) {
+  const p = resolveReadyPlayer(ev);
+  if (!p || !p.connected || p.bot || p.hltv) return;
+  const hwid = normalizeHwid(ev?.hwid || p.nextClient?.hwid);
+  if (!hwid) return;
+  if (enforceHwidBanForPlayer(p, hwid)) return;
+  core.emit("nextclient_hwid", { playerId: p.id, hwid });
 }
 
 function handleMapStart() {
@@ -412,43 +447,9 @@ function handleConfigReload() {
 }
 
 function handleNextClientStatusCommand({ reply }) {
-  const st = getNextClientStats();
-  const umEntries = Object.entries(st.userMsgIds);
-  const umText = umEntries.length > 0
-    ? umEntries.map(([k, v]) => `${k}=${v}`).join(" ")
-    : "(unavailable)";
-  const cvarEntries = Object.entries(st.cvarSandbox);
-  const cvarText = cvarEntries.length > 0
-    ? cvarEntries.map(([k, v]) => `${k}=${v}`).join(", ")
-    : "(none)";
-  const ncCfg = getNextClientConfig();
-
-  reply("=============== ReZE NextClient Status ===============");
-  reply(
-    `Status       : ${st.enabled ? "ENABLED" : "DISABLED"} | Welcome: ${st.welcomeMessage ? "YES" : "NO"} | Bonus XP: ${st.bonusXpMult}x`
-  );
-  reply(
-    `Boss HUD     : ${ncCfg.bossHudSprite.enabled ? "ON" : "OFF"} (ch=${ncCfg.bossHudSprite.channel}, sprite=${ncCfg.bossHudSprite.sprite || "-"})`
-  );
-  reply(
-    `Materia HUD  : ${ncCfg.materiaHudSprite.enabled ? "ON" : "OFF"} (ch=${ncCfg.materiaHudSprite.channel}, sprite=${ncCfg.materiaHudSprite.sprite || "-"})`
-  );
-  reply(`UserMsg IDs  : ${umText}`);
-  reply(
-    `PrivateAssets: registered=${st.privateAssetsRegistered} configured=${st.privateAssetsConfigured}`
-  );
-  reply(`Sandbox Cvars: ${cvarText}`);
-  reply(`Active Clients (${st.activeCount}):`);
-  if (st.players.length === 0) {
-    reply("  (none)");
-  } else {
-    for (const p of st.players) {
-      reply(
-        `  #${p.id} ${p.name} version=${p.version || "-"} verified=${p.verified ? "yes" : "no"} platform=${p.platform || "-"}`
-      );
-    }
+  for (const line of formatNextClientStatusLines(getNextClientStats(), getNextClientConfig())) {
+    reply(line);
   }
-  reply("======================================================");
 }
 
 /**
@@ -473,6 +474,7 @@ export function getClientInfo(playerId) {
     version: meta.version,
     verified: meta.verified,
     platform: meta.platform,
+    hwid: meta.hwid,
   };
 }
 
@@ -550,6 +552,7 @@ export function getNextClientStats() {
       version: meta.version,
       verified: meta.verified,
       platform: meta.platform,
+      hwid: meta.hwid,
     });
   }
 
@@ -574,6 +577,9 @@ export function getNextClientStats() {
     enabled: ncCfg.enabled,
     welcomeMessage: ncCfg.welcomeMessage,
     bonusXpMult: ncCfg.bonusXpMult,
+    verifiedFreeVipFlags: admin.filterSafeDynamicFlags(ncCfg.verifiedFreeVipFlags),
+    hwidBansEnabled: ncCfg.hwidBansEnabled,
+    hwidBanCount: listHwidBans().length,
     activeCount: activePlayers.length,
     players: activePlayers,
     privateAssetsConfigured: ncCfg.privateAssets.length,
@@ -585,19 +591,25 @@ export function getNextClientStats() {
   };
 }
 
-/**
- * Initialize NextClient progressive UX listeners, private asset registration,
- * and the `reze_nextclient_status` command. Repeated calls are no-ops.
- */
 export function initNextClient() {
   if (initialized) return;
   initialized = true;
 
   try {
+    loadHwidBans(true);
+    unregVipProvider = admin.registerDynamicFlagProvider("nextclient_verified", (playerId, player) => {
+      const ncCfg = getNextClientConfig();
+      if (!ncCfg.enabled || !ncCfg.verifiedFreeVipFlags) return "";
+      const p = player || resolvePlayer(playerId);
+      if (!isActiveNextClientPlayer(p) || p.nextClient?.verified !== true) return "";
+      return admin.filterSafeDynamicFlags(ncCfg.verifiedFreeVipFlags);
+    });
+
     unsubs = [
       reze.on("map_start", handleMapStart),
       reze.on("map_end", clearAllActiveHudsAndEntities),
       reze.on("nextclient_ready", handleClientReady),
+      reze.on("nextclient_hwid", handleClientHwid),
       reze.on("player_putinserver", handleClientReady),
       reze.on("player_disconnect", handlePlayerDisconnect),
       core.on("boss_spawned", handleBossSpawn),
@@ -619,9 +631,36 @@ export function initNextClient() {
         console: ["reze_nextclient_status"],
         server: ["reze_nextclient_status"],
         adminOnly: true,
-        description: "Show active NextClient players, UserMsg IDs, private assets, and sandbox cvars",
+        description: "Show active NextClient players, verified VIP flags, HWIDs, and UserMsg IDs",
         helpCategory: "custom",
         handler: handleNextClientStatusCommand,
+      }),
+      commands.registerCommand({
+        id: "reze_ban_hwid",
+        console: ["reze_ban_hwid"],
+        server: ["reze_ban_hwid"],
+        adminOnly: true,
+        description: "Ban a NextClient hardware ID by player or 64-char hex HWID",
+        helpCategory: "custom",
+        handler: handleBanHwidCommand,
+      }),
+      commands.registerCommand({
+        id: "reze_unban_hwid",
+        console: ["reze_unban_hwid"],
+        server: ["reze_unban_hwid"],
+        adminOnly: true,
+        description: "Remove a NextClient hardware ID ban",
+        helpCategory: "custom",
+        handler: handleUnbanHwidCommand,
+      }),
+      commands.registerCommand({
+        id: "reze_list_hwid_bans",
+        console: ["reze_list_hwid_bans"],
+        server: ["reze_list_hwid_bans"],
+        adminOnly: true,
+        description: "List persistent NextClient hardware ID bans",
+        helpCategory: "custom",
+        handler: handleListHwidBansCommand,
       }),
     ];
 
@@ -630,8 +669,6 @@ export function initNextClient() {
       try {
         registerConfiguredPrivateAssets(ncCfg);
       } catch (err) {
-        // Asset registration can reject candidate-context calls during
-        // `reze_js_reload`; never fail addon init over it.
         reze.server?.error?.(`[ReZE NextClient] registerNextClientAsset failed during init: ${err}`);
       }
     }
@@ -641,16 +678,20 @@ export function initNextClient() {
   }
 }
 
-/**
- * Unsubscribe NextClient listeners, clear active HUD sprites, and reset state.
- */
 export function cleanupNextClient() {
   clearAllActiveHudsAndEntities();
+  if (typeof unregVipProvider === "function") {
+    unregVipProvider();
+    unregVipProvider = null;
+  } else {
+    admin.unregisterDynamicFlagProvider("nextclient_verified");
+  }
   while (unsubs.length > 0) {
     const fn = unsubs.pop();
     if (typeof fn === "function") fn();
   }
   sessions.clear();
+  resetHwidBansCache();
   registeredAssetsCount = 0;
   initialized = false;
 }

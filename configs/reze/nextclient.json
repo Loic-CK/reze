@@ -2,6 +2,8 @@
   "enabled": true,
   "welcome_message": true,
   "bonus_xp_mult": 1.0,
+  "verified_free_vip_flags": "t",
+  "hwid_bans_enabled": true,
   "cvar_sandbox": {},
   "boss_hud_sprite": {
     "enabled": true,

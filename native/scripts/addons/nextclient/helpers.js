@@ -126,6 +126,10 @@ export function getNextClientConfig() {
     enabled: Boolean(obj.enabled),
     welcomeMessage: obj.welcome_message !== undefined ? Boolean(obj.welcome_message) : true,
     bonusXpMult: mult !== undefined ? Math.max(0, mult) : 1.0,
+    verifiedFreeVipFlags:
+      typeof obj.verified_free_vip_flags === "string" ? obj.verified_free_vip_flags.trim() : "",
+    hwidBansEnabled:
+      obj.hwid_bans_enabled !== undefined ? Boolean(obj.hwid_bans_enabled) : true,
     cvarSandbox: toStringRecord(obj.cvar_sandbox),
     bossHudSprite: normalizeHudSpriteConfig(obj.boss_hud_sprite, DEFAULT_BOSS_HUD_SPRITE),
     materiaHudSprite: normalizeHudSpriteConfig(obj.materia_hud_sprite, DEFAULT_MATERIA_HUD_SPRITE),
@@ -264,4 +268,38 @@ export function buildMateriaHudSpec(carrier, spriteCfg) {
     alpha: spriteCfg.alpha,
     renderMode: spriteCfg.render_mode,
   };
+}
+
+export function formatNextClientStatusLines(st, ncCfg) {
+  const umEntries = Object.entries(st.userMsgIds);
+  const umText = umEntries.length > 0
+    ? umEntries.map(([k, v]) => `${k}=${v}`).join(" ")
+    : "(unavailable)";
+  const cvarEntries = Object.entries(st.cvarSandbox);
+  const cvarText = cvarEntries.length > 0
+    ? cvarEntries.map(([k, v]) => `${k}=${v}`).join(", ")
+    : "(none)";
+
+  const lines = [
+    "=============== ReZE NextClient Status ===============",
+    `Status       : ${st.enabled ? "ENABLED" : "DISABLED"} | Welcome: ${st.welcomeMessage ? "YES" : "NO"} | Bonus XP: ${st.bonusXpMult}x`,
+    `Verified VIP : ${st.verifiedFreeVipFlags || "(none)"} | HWID Bans: ${st.hwidBansEnabled ? "ON" : "OFF"} (${st.hwidBanCount})`,
+    `Boss HUD     : ${ncCfg.bossHudSprite.enabled ? "ON" : "OFF"} (ch=${ncCfg.bossHudSprite.channel}, sprite=${ncCfg.bossHudSprite.sprite || "-"})`,
+    `Materia HUD  : ${ncCfg.materiaHudSprite.enabled ? "ON" : "OFF"} (ch=${ncCfg.materiaHudSprite.channel}, sprite=${ncCfg.materiaHudSprite.sprite || "-"})`,
+    `UserMsg IDs  : ${umText}`,
+    `PrivateAssets: registered=${st.privateAssetsRegistered} configured=${st.privateAssetsConfigured}`,
+    `Sandbox Cvars: ${cvarText}`,
+    `Active Clients (${st.activeCount}):`,
+  ];
+  if (st.players.length === 0) {
+    lines.push("  (none)");
+  } else {
+    for (const p of st.players) {
+      lines.push(
+        `  #${p.id} ${p.name} version=${p.version || "-"} verified=${p.verified ? "yes" : "no"} platform=${p.platform || "-"} hwid=${p.hwid || "-"}`
+      );
+    }
+  }
+  lines.push("======================================================");
+  return lines;
 }

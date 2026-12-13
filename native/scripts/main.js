@@ -780,7 +780,7 @@ if (runtimeMode.standalone) {
     },
     {
       id: "nextclient",
-      dependencies: ["core", "commands", "economy"],
+      dependencies: ["core", "commands", "economy", "admin"],
       initialize: nextclient.initNextClient,
       cleanup: nextclient.cleanupNextClient,
     },

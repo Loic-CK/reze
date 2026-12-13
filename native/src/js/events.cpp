@@ -593,7 +593,7 @@ void OnLaserHit(int laserId, const char* tag, int playerId, const Vec3& hitPos, 
     JS_FreeValue(ctx, ev);
 }
 
-void OnNextClientReady(int playerId, const char* version, bool verified, const char* platform) {
+void OnNextClientReady(int playerId, const char* version, bool verified, const char* platform, const char* hwid) {
     if (!HasListeners(ActiveContextState(), "nextclient_ready")) return;
     JSContext* ctx = ActiveContextState()->ctx;
     JSValue ev = JS_NewObject(ctx);
@@ -601,7 +601,18 @@ void OnNextClientReady(int playerId, const char* version, bool verified, const c
     JS_SetPropertyStr(ctx, ev, "version", JS_NewString(ctx, version ? version : ""));
     JS_SetPropertyStr(ctx, ev, "verified", JS_NewBool(ctx, verified));
     JS_SetPropertyStr(ctx, ev, "platform", JS_NewString(ctx, platform ? platform : ""));
+    JS_SetPropertyStr(ctx, ev, "hwid", JS_NewString(ctx, hwid ? hwid : ""));
     DispatchRaw(ActiveContextState(), "nextclient_ready", 1, &ev);
+    JS_FreeValue(ctx, ev);
+}
+
+void OnNextClientHwid(int playerId, const char* hwid) {
+    if (!HasListeners(ActiveContextState(), "nextclient_hwid")) return;
+    JSContext* ctx = ActiveContextState()->ctx;
+    JSValue ev = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, ev, "player", vm_internal::WrapPlayer(ctx, playerId));
+    JS_SetPropertyStr(ctx, ev, "hwid", JS_NewString(ctx, hwid ? hwid : ""));
+    DispatchRaw(ActiveContextState(), "nextclient_hwid", 1, &ev);
     JS_FreeValue(ctx, ev);
 }
 

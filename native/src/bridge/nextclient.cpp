@@ -1,67 +1,39 @@
-#include "bridge/nextclient.h"
-#include "bridge/plugin_internal.h"
+#include "bridge/nextclient_internal.h"
 
 #include <algorithm>
-#include <array>
-#include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <string>
-#include <system_error>
 #include <utility>
 #include <vector>
 
 namespace reze::nextclient {
+
+namespace detail {
+std::array<PlayerSlotState, reze::kMaxPlayers + 1> g_Slots{};
+int g_SandboxCvarMsgId = 0;
+int g_HudSpriteMsgId = 0;
+} // namespace detail
+
 namespace {
 
-struct PlayerSlotState {
-    reze::engine::NextClientInfo info{};
-    bool inServer = false;
-    bool pendingReady = false;
-    bool readyEmitted = false;
-    uint64_t sentManifestGen = 0;
-};
-
-struct PrivateAssetEntry {
-    bool replace = false;
-    std::string origPath;
-    std::string nclPath;
-    uint32_t crc32 = 0;
-    uint64_t fileSize = 0;
-};
+using detail::g_HudSpriteMsgId;
+using detail::g_SandboxCvarMsgId;
+using detail::g_Slots;
+using detail::PlayerSlotState;
 
 IRehldsHookchains* g_Hookchains = nullptr;
 const RehldsFuncs_t* g_Funcs = nullptr;
 bool g_HookRegistered = false;
+bool g_SendServerinfoHooked = false;
+bool g_ClientConnectedHooked = false;
+bool g_DropClientHooked = false;
 
-int g_SandboxCvarMsgId = 0;
-int g_HudSpriteMsgId = 0;
-
-std::array<PlayerSlotState, reze::kMaxPlayers + 1> g_Slots{};
-std::vector<PrivateAssetEntry> g_PrivateAssets;
-uint64_t g_ManifestGen = 0;
-std::string g_ManifestCstrikeDir;
+PublicKeyStore g_KeyStore{};
 
 int ResolvePlayerId(IGameClient* client) {
     if (!client) return -1;
     const int id = client->GetId() + 1;
     if (id >= 1 && id <= reze::kMaxPlayers) return id;
     return reze::plugin_bridge::GetEdictIndexSafe(client->GetEdict());
-}
-
-edict_t* ResolveHumanEdictForMsg(int playerId) {
-    if (!reze::engine::IsPlayerConnected(playerId) ||
-        reze::engine::IsPlayerBot(playerId) ||
-        reze::engine::IsPlayerHltv(playerId)) {
-        return nullptr;
-    }
-    if (!g_engfuncs.pfnPEntityOfEntIndex || !g_engfuncs.pfnMessageBegin ||
-        !g_engfuncs.pfnWriteByte || !g_engfuncs.pfnWriteString || !g_engfuncs.pfnMessageEnd) {
-        return nullptr;
-    }
-    edict_t* e = g_engfuncs.pfnPEntityOfEntIndex(playerId);
-    if (!e || e->free || !e->pvPrivateData) return nullptr;
-    return e;
 }
 
 int RegisterOrLookupUserMsg(const char* name) {
@@ -75,24 +47,6 @@ int RegisterOrLookupUserMsg(const char* name) {
     return (id > 0) ? id : 0;
 }
 
-void MaybeSendPrivatePrecache(int playerId) {
-    if (playerId < 1 || playerId > reze::kMaxPlayers) return;
-    if (g_PrivateAssets.empty() || g_ManifestGen == 0) return;
-
-    auto& slot = g_Slots[playerId];
-    if (!slot.info.active || !slot.inServer) return;
-    if (!IsVersionAtLeast(slot.info, 2, 4, 0)) return;
-    if (slot.sentManifestGen == g_ManifestGen) return;
-
-    edict_t* e = ResolveHumanEdictForMsg(playerId);
-    if (!e) return;
-
-    g_engfuncs.pfnMessageBegin(MSG_ONE, kSvcStuffText, nullptr, e);
-    g_engfuncs.pfnWriteString(kPrivateStuffTextCmd);
-    g_engfuncs.pfnMessageEnd();
-    slot.sentManifestGen = g_ManifestGen;
-}
-
 void EmitReadyIfInServer(int playerId) {
     if (playerId < 1 || playerId > reze::kMaxPlayers) return;
     auto& slot = g_Slots[playerId];
@@ -102,62 +56,182 @@ void EmitReadyIfInServer(int playerId) {
         return;
     }
 
-    MaybeSendPrivatePrecache(playerId);
+    detail::MaybeSendPrivatePrecache(playerId);
     slot.pendingReady = false;
-    if (!slot.readyEmitted) {
+    const bool upgradedToVerified = slot.info.verified && !slot.readyEmittedVerified;
+    if (!slot.readyEmitted || upgradedToVerified) {
         slot.readyEmitted = true;
+        slot.readyEmittedVerified = slot.info.verified;
         reze::events::OnNextClientReady(
             playerId,
             slot.info.version.c_str(),
             slot.info.verified,
-            slot.info.platform.c_str());
+            slot.info.platform.c_str(),
+            slot.info.hwid.c_str());
     }
 }
 
-void ApplyDeclaredVersion(int playerId, std::string_view rawVersion) {
+void EmitHwidIfInServer(int playerId) {
     if (playerId < 1 || playerId > reze::kMaxPlayers) return;
     auto& slot = g_Slots[playerId];
-    slot.info.active = true;
+    if (slot.info.hwid.empty()) return;
+    if (!slot.inServer) {
+        slot.pendingHwid = true;
+        return;
+    }
+    slot.pendingHwid = false;
+    if (!slot.hwidEmitted) {
+        slot.hwidEmitted = true;
+        reze::events::OnNextClientHwid(playerId, slot.info.hwid.c_str());
+    }
+}
 
+void SetParsedVersion(
+    reze::engine::NextClientInfo& info,
+    std::string_view rawVersion,
+    const char* fallbackVer,
+    int fbMaj,
+    int fbMin,
+    int fbPat) {
     int maj = 0, min = 0, pat = 0;
     if (ParseSemVer(rawVersion, maj, min, pat)) {
-        slot.info.version.assign(rawVersion.data(), rawVersion.size());
-        slot.info.major = maj;
-        slot.info.minor = min;
-        slot.info.patch = pat;
+        info.version.assign(rawVersion.data(), rawVersion.size());
+        info.major = maj;
+        info.minor = min;
+        info.patch = pat;
     } else if (!rawVersion.empty()) {
-        slot.info.version.assign(rawVersion.data(), rawVersion.size());
-    } else if (slot.info.version.empty()) {
-        slot.info.version = "2.4.0";
-        slot.info.major = 2;
-        slot.info.minor = 4;
-        slot.info.patch = 0;
+        info.version.assign(rawVersion.data(), rawVersion.size());
+    } else if (info.version.empty()) {
+        info.version = fallbackVer;
+        info.major = fbMaj;
+        info.minor = fbMin;
+        info.patch = fbPat;
     }
-    EmitReadyIfInServer(playerId);
 }
 
-void ApplyVerificationRequest(int playerId, std::string_view keyVersion) {
+void SendPendingServerPackets(IGameClient* client, PlayerSlotState& slot) {
+    if (!client || !g_Funcs || !g_Funcs->MSG_WriteBuf) return;
+    const bool sendHello = slot.pendingServerHello && !slot.serverHelloSent;
+    const bool sendChallenge = slot.verification.hasEncrypted;
+    if (!sendHello && !sendChallenge) return;
+
+    INetChan* chan = client->GetNetChan();
+    sizebuf_t* msgBuf = chan ? chan->GetMessageBuf() : nullptr;
+    if (!msgBuf) return;
+
+    std::vector<uint8_t> hello;
+    std::vector<uint8_t> challenge;
+    if (sendHello) {
+        hello = EncodeNclmServerHello(kServerHelloVersion);
+    }
+    if (sendChallenge) {
+        challenge = EncodeNclmServerPacket(
+            s2c::kVerificationPayload,
+            slot.verification.encrypted.data(),
+            slot.verification.encrypted.size());
+    }
+
+    const int needed = static_cast<int>(hello.size() + challenge.size());
+    const int avail = msgBuf->maxsize - msgBuf->cursize;
+    if (needed <= avail) {
+        if (!hello.empty()) {
+            g_Funcs->MSG_WriteBuf(msgBuf, static_cast<int>(hello.size()), const_cast<uint8_t*>(hello.data()));
+            slot.serverHelloSent = true;
+            slot.pendingServerHello = false;
+        }
+        if (!challenge.empty()) {
+            g_Funcs->MSG_WriteBuf(msgBuf, static_cast<int>(challenge.size()), const_cast<uint8_t*>(challenge.data()));
+        }
+    }
+    if (sendChallenge) {
+        slot.verification.encrypted.fill(0u);
+        slot.verification.hasEncrypted = false;
+    }
+}
+
+void ApplyDeclaredVersion(IGameClient* client, int playerId, std::string_view rawVersion) {
     if (playerId < 1 || playerId > reze::kMaxPlayers) return;
     auto& slot = g_Slots[playerId];
     slot.info.active = true;
-
-    if (slot.info.version.empty()) {
-        if (keyVersion.empty()) {
-            slot.info.version = "2.3.0";
-            slot.info.major = 2;
-            slot.info.minor = 3;
-            slot.info.patch = 0;
-        } else {
-            slot.info.version.assign(keyVersion.data(), keyVersion.size());
-            int maj = 0, min = 0, pat = 0;
-            if (ParseSemVer(keyVersion, maj, min, pat)) {
-                slot.info.major = maj;
-                slot.info.minor = min;
-                slot.info.patch = pat;
-            }
-        }
+    SetParsedVersion(slot.info, rawVersion, "2.4.0", 2, 4, 0);
+    // Still advertise SERVER_HELLO so unsigned/preview NextClient builds report CLIENT_PLATFORM.
+    slot.pendingServerHello = true;
+    if (slot.serverInfoSent) {
+        SendPendingServerPackets(client, slot);
     }
+    char buf[160];
+    std::snprintf(
+        buf, sizeof(buf),
+        "[ReZE NextClient] #%d declared v%s without RSA verificator (verified=no).",
+        playerId, slot.info.version.c_str());
+    reze::engine::LogInfo(buf);
     EmitReadyIfInServer(playerId);
+}
+
+void ApplyVerificationRequest(IGameClient* client, int playerId, std::string_view keyVersion) {
+    if (playerId < 1 || playerId > reze::kMaxPlayers) return;
+    auto& slot = g_Slots[playerId];
+    if (slot.verification.hasNonce) return;
+
+    VerificationChallenge ch{};
+    if (!g_KeyStore.CreateChallenge(keyVersion, ch)) {
+        char buf[160];
+        std::snprintf(
+            buf, sizeof(buf),
+            "[ReZE NextClient] #%d requested unknown/invalid RSA key '%.*s' (verified=no).",
+            playerId, static_cast<int>(std::min<size_t>(keyVersion.size(), 48u)), keyVersion.data());
+        reze::engine::LogInfo(buf);
+        return;
+    }
+    slot.verification = std::move(ch);
+    slot.pendingServerHello = true;
+    if (slot.serverInfoSent) {
+        SendPendingServerPackets(client, slot);
+    }
+}
+
+void ApplyVerificationResponse(
+    int playerId,
+    std::string_view clientVersion,
+    const uint8_t* received,
+    size_t receivedLen) {
+    if (playerId < 1 || playerId > reze::kMaxPlayers) return;
+    auto& slot = g_Slots[playerId];
+    if (!slot.verification.hasNonce || slot.verification.verified) return;
+    if (!g_KeyStore.ValidateChallengeResponse(slot.verification, received, receivedLen)) {
+        char buf[160];
+        std::snprintf(
+            buf, sizeof(buf),
+            "[ReZE NextClient] #%d RSA challenge mismatch for key '%s' (verified=no).",
+            playerId, slot.verification.keyVersion.c_str());
+        reze::engine::LogInfo(buf);
+        return;
+    }
+
+    slot.verification.verified = true;
+    slot.info.active = true;
+    slot.info.verified = true;
+    SetParsedVersion(slot.info, clientVersion, "2.3.0", 2, 3, 0);
+    char buf[160];
+    std::snprintf(
+        buf, sizeof(buf),
+        "[ReZE NextClient] #%d verified v%s via %s.",
+        playerId, slot.info.version.c_str(), slot.verification.keyVersion.c_str());
+    reze::engine::LogInfo(buf);
+    EmitReadyIfInServer(playerId);
+}
+
+void ApplyHardwareId(int playerId, const uint8_t* signature, size_t signatureLen) {
+    if (playerId < 1 || playerId > reze::kMaxPlayers) return;
+    auto& slot = g_Slots[playerId];
+    if (!slot.verification.verified || !slot.info.hwid.empty()) return;
+
+    std::string hwid;
+    if (!g_KeyStore.RecoverHwid(slot.verification, signature, signatureLen, hwid)) {
+        return;
+    }
+    slot.info.hwid = std::move(hwid);
+    EmitHwidIfInServer(playerId);
 }
 
 void ApplyClientPlatform(int playerId, int platByte) {
@@ -170,7 +244,29 @@ void ApplyClientPlatform(int playerId, int platByte) {
     }
 }
 
-void HandleNclmOpcode(int playerId, uint8_t nclmOp, int* pBadRead, int remainingBytes) {
+bool HasUnreadBytes(const int* pReadCount, int fullEnd, size_t needed) {
+    if (!pReadCount) return false;
+    if (fullEnd >= 0) {
+        if (*pReadCount > fullEnd) return false;
+        if (static_cast<size_t>(fullEnd - *pReadCount) < needed) return false;
+    }
+    if (g_Funcs && g_Funcs->GetNetMessage) {
+        if (sizebuf_t* netMsg = g_Funcs->GetNetMessage()) {
+            if (*pReadCount > netMsg->cursize) return false;
+            if (static_cast<size_t>(netMsg->cursize - *pReadCount) < needed) return false;
+        }
+    }
+    return true;
+}
+
+void HandleNclmOpcode(
+    IGameClient* client,
+    int playerId,
+    uint8_t nclmOp,
+    int* pReadCount,
+    int* pBadRead,
+    int remainingBytes,
+    int fullEnd) {
     if (!g_Funcs || !pBadRead) return;
     switch (nclmOp) {
         case c2s::kDeclareVersionRequest: {
@@ -180,7 +276,7 @@ void HandleNclmOpcode(int playerId, uint8_t nclmOp, int* pBadRead, int remaining
                 if (*pBadRead != 0) return;
                 if (raw) verStr = raw;
             }
-            if (playerId >= 1) ApplyDeclaredVersion(playerId, verStr);
+            if (playerId >= 1) ApplyDeclaredVersion(client, playerId, verStr);
             break;
         }
         case c2s::kVerificationRequest: {
@@ -190,7 +286,47 @@ void HandleNclmOpcode(int playerId, uint8_t nclmOp, int* pBadRead, int remaining
                 if (*pBadRead != 0) return;
                 if (raw) keyVer = raw;
             }
-            if (playerId >= 1) ApplyVerificationRequest(playerId, keyVer);
+            if (playerId >= 1) ApplyVerificationRequest(client, playerId, keyVer);
+            break;
+        }
+        case c2s::kVerificationResponse: {
+            if (!g_Funcs->MSG_ReadBuf || remainingBytes == 0) break;
+            const char* rawVer = g_Funcs->MSG_ReadString();
+            if (*pBadRead != 0) return;
+            const std::string clientVer = rawVer ? std::string(rawVer) : std::string();
+            if (!HasUnreadBytes(pReadCount, fullEnd, kVerifPayloadBytes)) return;
+            uint8_t received[kVerifPayloadBytes]{};
+            g_Funcs->MSG_ReadBuf(static_cast<int>(kVerifPayloadBytes), received);
+            if (*pBadRead != 0) return;
+            // NextClient pads legacy 'ncla' VERIFICATION_RESPONSE to 256 bytes (196 nonce + 60 zero bytes)
+            // right before HARDWARE_ID in the same netchan message; consume those 60 zero bytes cleanly.
+            constexpr size_t kTrailPad = kVerifPayloadPaddedBytes - kVerifPayloadBytes;
+            if (fullEnd < 0 && g_Funcs->GetNetMessage && HasUnreadBytes(pReadCount, fullEnd, kTrailPad)) {
+                if (sizebuf_t* netMsg = g_Funcs->GetNetMessage(); netMsg && netMsg->data) {
+                    const uint8_t* ptr = netMsg->data + *pReadCount;
+                    bool allZero = true;
+                    for (size_t i = 0; i < kTrailPad; ++i) {
+                        if (ptr[i] != 0x00u) {
+                            allZero = false;
+                            break;
+                        }
+                    }
+                    if (allZero) {
+                        *pReadCount += static_cast<int>(kTrailPad);
+                    }
+                }
+            }
+            if (playerId >= 1) ApplyVerificationResponse(playerId, clientVer, received, sizeof(received));
+            break;
+        }
+        case c2s::kHardwareId: {
+            if (!g_Funcs->MSG_ReadBuf) break;
+            if (remainingBytes != static_cast<int>(kHwidSignatureBytes)) break;
+            if (!HasUnreadBytes(pReadCount, fullEnd, kHwidSignatureBytes)) return;
+            uint8_t signature[kHwidSignatureBytes]{};
+            g_Funcs->MSG_ReadBuf(static_cast<int>(kHwidSignatureBytes), signature);
+            if (*pBadRead != 0) return;
+            if (playerId >= 1) ApplyHardwareId(playerId, signature, sizeof(signature));
             break;
         }
         case c2s::kClientPlatform: {
@@ -200,10 +336,35 @@ void HandleNclmOpcode(int playerId, uint8_t nclmOp, int* pBadRead, int remaining
             if (playerId >= 1) ApplyClientPlatform(playerId, platByte);
             break;
         }
-        case c2s::kVerificationResponse:
-        case c2s::kHardwareId:
         default:
             break;
+    }
+}
+
+void Hook_ClientConnected(IRehldsHook_ClientConnected* chain, IGameClient* client) {
+    const int playerId = ResolvePlayerId(client);
+    if (playerId >= 1 && playerId <= reze::kMaxPlayers) {
+        g_Slots[playerId] = {};
+    }
+    chain->callNext(client);
+}
+
+void Hook_SV_SendServerinfo(IRehldsHook_SV_SendServerinfo* chain, sizebuf_t* msg, IGameClient* client) {
+    const int playerId = ResolvePlayerId(client);
+    if (client && !client->IsFakeClient() && !client->IsProxy() &&
+        playerId >= 1 && playerId <= reze::kMaxPlayers) {
+        auto& slot = g_Slots[playerId];
+        SendPendingServerPackets(client, slot);
+        slot.serverInfoSent = true;
+    }
+    chain->callNext(msg, client);
+}
+
+void Hook_SV_DropClient(IRehldsHook_SV_DropClient* chain, IGameClient* client, bool crash, const char* msg) {
+    const int playerId = ResolvePlayerId(client);
+    chain->callNext(client, crash, msg);
+    if (playerId >= 1 && playerId <= reze::kMaxPlayers) {
+        g_Slots[playerId] = {};
     }
 }
 
@@ -243,9 +404,6 @@ void Hook_HandleNetCommand(IRehldsHook_HandleNetCommand* chain, IGameClient* cli
         if (*pBadRead != 0) return;
 
         int payloadSize = (msgSize > 5) ? (msgSize - 5) : 0;
-        // Clamp to the bytes actually buffered BEFORE any arithmetic: msgSize
-        // is untrusted remote data, and *pReadCount + payloadSize would
-        // overflow signed 32-bit ints for large msgSize values.
         if (g_Funcs->GetNetMessage) {
             if (sizebuf_t* netMsg = g_Funcs->GetNetMessage()) {
                 const int avail = std::max(0, netMsg->cursize - *pReadCount);
@@ -254,7 +412,7 @@ void Hook_HandleNetCommand(IRehldsHook_HandleNetCommand* chain, IGameClient* cli
         }
         const int fullEnd = *pReadCount + payloadSize;
 
-        HandleNclmOpcode(targetId, nclmOp, pBadRead, payloadSize);
+        HandleNclmOpcode(client, targetId, nclmOp, pReadCount, pBadRead, payloadSize, fullEnd);
 
         if (*pReadCount < fullEnd) {
             *pReadCount = fullEnd;
@@ -266,8 +424,9 @@ void Hook_HandleNetCommand(IRehldsHook_HandleNetCommand* chain, IGameClient* cli
     const uint8_t nclmOp = static_cast<uint8_t>(g_Funcs->MSG_ReadByte());
     if (*pBadRead != 0) return;
 
-    HandleNclmOpcode(targetId, nclmOp, pBadRead, -1);
+    HandleNclmOpcode(client, targetId, nclmOp, pReadCount, pBadRead, -1, -1);
     if (nclmOp != c2s::kVerificationRequest &&
+        nclmOp != c2s::kVerificationResponse &&
         nclmOp != c2s::kDeclareVersionRequest &&
         nclmOp != c2s::kClientPlatform &&
         g_Funcs->GetNetMessage) {
@@ -306,54 +465,9 @@ void TryUserInfoFallback(int playerId, PlayerSlotState& slot) {
 
     slot.info.active = true;
     slot.info.verified = false;
-    int maj = 0, min = 0, pat = 0;
-    if (ParseSemVer(val, maj, min, pat)) {
-        slot.info.version = val;
-        slot.info.major = maj;
-        slot.info.minor = min;
-        slot.info.patch = pat;
-    } else {
-        slot.info.version = "2.3.0";
-        slot.info.major = 2;
-        slot.info.minor = 3;
-        slot.info.patch = 0;
-    }
+    slot.info.hwid.clear();
+    SetParsedVersion(slot.info, val, "2.3.0", 2, 3, 0);
     slot.pendingReady = true;
-}
-
-bool WriteManifestAtomically(const std::filesystem::path& manifestPath, const std::string& content) {
-    std::error_code ec;
-    if (std::filesystem::is_symlink(manifestPath, ec)) return false;
-    if (std::filesystem::is_directory(manifestPath, ec)) return false;
-    std::filesystem::create_directories(manifestPath.parent_path(), ec);
-
-    std::filesystem::path tmpPath = manifestPath;
-    tmpPath += ".tmp";
-    if (std::filesystem::is_symlink(tmpPath, ec)) return false;
-
-    {
-        std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
-        if (!out.is_open()) return false;
-        out.write(content.data(), static_cast<std::streamsize>(content.size()));
-        out.flush();
-        if (!out.good()) {
-            out.close();
-            std::filesystem::remove(tmpPath, ec);
-            return false;
-        }
-    }
-
-    std::filesystem::rename(tmpPath, manifestPath, ec);
-    if (ec) {
-        std::filesystem::remove(tmpPath, ec);
-        return false;
-    }
-    return true;
-}
-
-bool IsPlayerNextClient(int id) {
-    if (id < 1 || id > reze::kMaxPlayers) return false;
-    return g_Slots[id].info.active;
 }
 
 } // namespace
@@ -361,20 +475,51 @@ bool IsPlayerNextClient(int id) {
 void Init(IRehldsHookchains* hookchains, const RehldsFuncs_t* funcs) {
     g_Hookchains = hookchains;
     g_Funcs = funcs;
-    if (g_Hookchains && !g_HookRegistered) {
+    if (!g_Hookchains) return;
+    if (!g_HookRegistered) {
         if (auto* reg = g_Hookchains->HandleNetCommand()) {
             reg->registerHook(&Hook_HandleNetCommand);
             g_HookRegistered = true;
         }
     }
+    if (!g_SendServerinfoHooked) {
+        if (auto* reg = g_Hookchains->SV_SendServerinfo()) {
+            reg->registerHook(&Hook_SV_SendServerinfo);
+            g_SendServerinfoHooked = true;
+        }
+    }
+    if (!g_ClientConnectedHooked) {
+        if (auto* reg = g_Hookchains->ClientConnected()) {
+            reg->registerHook(&Hook_ClientConnected);
+            g_ClientConnectedHooked = true;
+        }
+    }
+    if (!g_DropClientHooked) {
+        if (auto* reg = g_Hookchains->SV_DropClient()) {
+            reg->registerHook(&Hook_SV_DropClient);
+            g_DropClientHooked = true;
+        }
+    }
 }
 
 void Shutdown(IRehldsHookchains* hookchains) {
-    if (g_HookRegistered && hookchains) {
-        if (auto* reg = hookchains->HandleNetCommand()) {
-            reg->unregisterHook(&Hook_HandleNetCommand);
+    if (hookchains) {
+        if (g_DropClientHooked) {
+            if (auto* reg = hookchains->SV_DropClient()) reg->unregisterHook(&Hook_SV_DropClient);
+        }
+        if (g_ClientConnectedHooked) {
+            if (auto* reg = hookchains->ClientConnected()) reg->unregisterHook(&Hook_ClientConnected);
+        }
+        if (g_SendServerinfoHooked) {
+            if (auto* reg = hookchains->SV_SendServerinfo()) reg->unregisterHook(&Hook_SV_SendServerinfo);
+        }
+        if (g_HookRegistered) {
+            if (auto* reg = hookchains->HandleNetCommand()) reg->unregisterHook(&Hook_HandleNetCommand);
         }
     }
+    g_DropClientHooked = false;
+    g_ClientConnectedHooked = false;
+    g_SendServerinfoHooked = false;
     g_HookRegistered = false;
     g_Hookchains = nullptr;
     g_Funcs = nullptr;
@@ -386,24 +531,19 @@ void Shutdown(IRehldsHookchains* hookchains) {
 void OnServerActivate() {
     g_SandboxCvarMsgId = RegisterOrLookupUserMsg("SandboxCvar");
     g_HudSpriteMsgId = RegisterOrLookupUserMsg("HudSprite");
+    const std::string cstrikeDir = reze::engine::GetCstrikeDir();
+    if (!cstrikeDir.empty()) {
+        g_KeyStore.ReloadFromDirectory(cstrikeDir + "/addons/reze/configs/nextclient_pkeys");
+    } else {
+        g_KeyStore.LoadBuiltinKeys();
+    }
 }
 
 void OnServerDeactivate() {
     for (auto& slot : g_Slots) {
         slot = {};
     }
-    g_PrivateAssets.clear();
-    g_ManifestGen = 0;
-    if (!g_ManifestCstrikeDir.empty()) {
-        std::error_code ec;
-        const std::filesystem::path manifestPath =
-            std::filesystem::path(g_ManifestCstrikeDir) / kPrivateManifestRelPath;
-        if (!std::filesystem::is_symlink(manifestPath, ec) &&
-            std::filesystem::is_regular_file(manifestPath, ec)) {
-            std::filesystem::remove(manifestPath, ec);
-        }
-        g_ManifestCstrikeDir.clear();
-    }
+    detail::ResetPrivatePrecacheState();
 }
 
 void OnClientPutInServer(int playerId) {
@@ -416,7 +556,10 @@ void OnClientPutInServer(int playerId) {
     if (slot.info.active && slot.pendingReady) {
         EmitReadyIfInServer(playerId);
     } else if (slot.info.active) {
-        MaybeSendPrivatePrecache(playerId);
+        detail::MaybeSendPrivatePrecache(playerId);
+    }
+    if (!slot.info.hwid.empty() && slot.pendingHwid) {
+        EmitHwidIfInServer(playerId);
     }
 }
 
@@ -425,217 +568,4 @@ void OnClientDisconnect(int playerId) {
     g_Slots[playerId] = {};
 }
 
-bool RegisterPrivateAsset(
-    const std::string& cstrikeDir,
-    const std::string& origPath,
-    const std::string& nclPath,
-    bool replace) {
-    if (cstrikeDir.empty()) return false;
-    if (!IsValidRelativeAssetPath(origPath) || !IsValidRelativeAssetPath(nclPath)) {
-        return false;
-    }
-
-    const std::filesystem::path baseDir(cstrikeDir);
-    const std::filesystem::path assetPath = baseDir / nclPath;
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(assetPath, ec)) return false;
-
-    std::ifstream in(assetPath, std::ios::binary | std::ios::ate);
-    if (!in.is_open()) return false;
-    const std::streamsize rawSize = in.tellg();
-    if (rawSize <= 0) return false;
-    in.seekg(0, std::ios::beg);
-
-    std::vector<uint8_t> bytes(static_cast<size_t>(rawSize));
-    if (!in.read(reinterpret_cast<char*>(bytes.data()), rawSize)) return false;
-
-    const uint32_t crc32 = ComputeCrc32(bytes.data(), bytes.size());
-    const uint64_t fileSize = static_cast<uint64_t>(bytes.size());
-
-    auto prevAssets = g_PrivateAssets;
-    bool updated = false;
-    for (auto& entry : g_PrivateAssets) {
-        if (entry.origPath == origPath && entry.nclPath == nclPath) {
-            entry.replace = replace;
-            entry.crc32 = crc32;
-            entry.fileSize = fileSize;
-            updated = true;
-            break;
-        }
-    }
-    if (!updated) {
-        g_PrivateAssets.push_back(PrivateAssetEntry{replace, origPath, nclPath, crc32, fileSize});
-    }
-
-    std::string manifestText;
-    for (const auto& entry : g_PrivateAssets) {
-        manifestText.append(FormatPrivatePrecacheLine(
-            entry.replace, entry.origPath, entry.nclPath, entry.crc32, entry.fileSize));
-        manifestText.push_back('\n');
-    }
-
-    const std::filesystem::path manifestPath = baseDir / kPrivateManifestRelPath;
-    if (!WriteManifestAtomically(manifestPath, manifestText)) {
-        g_PrivateAssets = std::move(prevAssets);
-        return false;
-    }
-
-    g_ManifestCstrikeDir = cstrikeDir;
-    ++g_ManifestGen;
-    const int maxClients = gpGlobals ? std::min(gpGlobals->maxClients, reze::kMaxPlayers) : reze::kMaxPlayers;
-    for (int id = 1; id <= maxClients; ++id) {
-        MaybeSendPrivatePrecache(id);
-    }
-    return true;
-}
-
 } // namespace reze::nextclient
-
-namespace reze::engine {
-
-bool IsNextClient(int id) {
-    return reze::nextclient::IsPlayerNextClient(id);
-}
-
-NextClientInfo GetNextClientInfo(int id) {
-    if (id < 1 || id > kMaxPlayers) return {};
-    return reze::nextclient::g_Slots[id].info;
-}
-
-bool SendSandboxCvars(int playerId, const std::vector<std::pair<std::string, std::string>>& cvars) {
-    if (!reze::nextclient::IsPlayerNextClient(playerId) || reze::nextclient::g_SandboxCvarMsgId <= 0) {
-        return false;
-    }
-    edict_t* e = reze::nextclient::ResolveHumanEdictForMsg(playerId);
-    if (!e) return false;
-
-    // Chunk the (cvarId, value) list into self-contained UserMsg packets of at
-    // most kMaxPacketBytes: an oversized message can make PF_MessageEnd_I
-    // Sys_Error. Each packet repeats the leading 255 sentinel so every chunk
-    // parses exactly like the legacy single packet. An entry whose id byte +
-    // string + NUL would exceed kMaxEntryBytes is skipped rather than split.
-    constexpr int kMaxPacketBytes = 192;
-    constexpr int kMaxEntryBytes = 189;
-
-    bool sentAny = false;
-    bool packetOpen = false;
-    int packetBytes = 0;
-
-    auto beginPacket = [&]() {
-        g_engfuncs.pfnMessageBegin(MSG_ONE, reze::nextclient::g_SandboxCvarMsgId, nullptr, e);
-        g_engfuncs.pfnWriteByte(255);
-        packetBytes = 1;
-        packetOpen = true;
-    };
-    auto endPacket = [&]() {
-        if (packetOpen) {
-            g_engfuncs.pfnMessageEnd();
-            packetOpen = false;
-        }
-    };
-
-    for (const auto& [name, value] : cvars) {
-        const int cvarId = reze::nextclient::LookupSandboxCvarId(name);
-        if (cvarId < 0) continue;
-        // Wire cost: 1 id byte + string bytes + NUL terminator.
-        const int entryBytes = 2 + static_cast<int>(value.size());
-        if (entryBytes > kMaxEntryBytes) continue;
-        if (!packetOpen || packetBytes + entryBytes > kMaxPacketBytes) {
-            endPacket();
-            beginPacket();
-        }
-        g_engfuncs.pfnWriteByte(static_cast<uint8_t>(cvarId));
-        g_engfuncs.pfnWriteString(value.c_str());
-        packetBytes += entryBytes;
-        sentAny = true;
-    }
-    endPacket();
-    return sentAny;
-}
-
-bool SendHudSprite(int playerId, const NextClientHudSprite& spec) {
-    if (!reze::nextclient::IsPlayerNextClient(playerId) || reze::nextclient::g_HudSpriteMsgId <= 0) {
-        return false;
-    }
-    if (spec.sprite.empty() || spec.channel < 0 || spec.channel > 255) {
-        return false;
-    }
-    edict_t* e = reze::nextclient::ResolveHumanEdictForMsg(playerId);
-    if (!e || !g_engfuncs.pfnWriteShort || !g_engfuncs.pfnWriteLong) {
-        return false;
-    }
-
-    auto floatBits = [](float f) -> int32_t {
-        int32_t out = 0;
-        std::memcpy(&out, &f, sizeof(out));
-        return out;
-    };
-
-    // Cap the sprite path so the fixed-field payload plus string stays inside
-    // the GoldSrc UserMsg budget and PF_MessageEnd_I cannot Sys_Error.
-    std::string sprite = spec.sprite;
-    if (sprite.size() > 140) sprite.resize(140);
-
-    g_engfuncs.pfnMessageBegin(MSG_ONE, reze::nextclient::g_HudSpriteMsgId, nullptr, e);
-    g_engfuncs.pfnWriteByte(spec.channel);
-    g_engfuncs.pfnWriteString(sprite.c_str());
-    g_engfuncs.pfnWriteByte(0);
-    g_engfuncs.pfnWriteByte(spec.r);
-    g_engfuncs.pfnWriteByte(spec.g);
-    g_engfuncs.pfnWriteByte(spec.b);
-    g_engfuncs.pfnWriteByte(spec.alpha);
-    g_engfuncs.pfnWriteShort(std::clamp(spec.frame, -32768, 32767));
-    g_engfuncs.pfnWriteLong(floatBits(spec.frameRate));
-    g_engfuncs.pfnWriteLong(floatBits(spec.inTime));
-    g_engfuncs.pfnWriteLong(floatBits(spec.holdTime));
-    g_engfuncs.pfnWriteLong(floatBits(spec.outTime));
-    g_engfuncs.pfnWriteLong(floatBits(spec.x));
-    g_engfuncs.pfnWriteLong(floatBits(spec.y));
-    g_engfuncs.pfnWriteShort(std::clamp(spec.rectLeft, -32768, 32767));
-    g_engfuncs.pfnWriteShort(std::clamp(spec.rectTop, -32768, 32767));
-    g_engfuncs.pfnWriteShort(std::clamp(spec.rectRight, -32768, 32767));
-    g_engfuncs.pfnWriteShort(std::clamp(spec.rectBottom, -32768, 32767));
-    g_engfuncs.pfnWriteLong(floatBits(spec.scaleX));
-    g_engfuncs.pfnWriteLong(floatBits(spec.scaleY));
-    g_engfuncs.pfnWriteByte(std::clamp(spec.renderMode, 0, 255));
-    g_engfuncs.pfnMessageEnd();
-    return true;
-}
-
-bool ClearHudSprite(int playerId, int channel) {
-    if (!reze::nextclient::IsPlayerNextClient(playerId) || reze::nextclient::g_HudSpriteMsgId <= 0) {
-        return false;
-    }
-    if (channel < 0 || channel > 255) {
-        return false;
-    }
-    edict_t* e = reze::nextclient::ResolveHumanEdictForMsg(playerId);
-    if (!e) return false;
-
-    g_engfuncs.pfnMessageBegin(MSG_ONE, reze::nextclient::g_HudSpriteMsgId, nullptr, e);
-    g_engfuncs.pfnWriteByte(channel);
-    g_engfuncs.pfnWriteString("");
-    g_engfuncs.pfnMessageEnd();
-    return true;
-}
-
-bool RegisterNextClientAsset(const char* origPath, const char* nclPath, bool replace) {
-    if (!origPath || !nclPath) return false;
-    return reze::nextclient::RegisterPrivateAsset(GetCstrikeDir(), origPath, nclPath, replace);
-}
-
-NextClientStats GetNextClientStats() {
-    NextClientStats st{};
-    const int maxClients = gpGlobals ? std::min(gpGlobals->maxClients, kMaxPlayers) : kMaxPlayers;
-    for (int id = 1; id <= maxClients; ++id) {
-        if (reze::nextclient::g_Slots[id].info.active && IsPlayerConnected(id)) {
-            ++st.activeClients;
-        }
-    }
-    st.sandboxCvarMsgId = reze::nextclient::g_SandboxCvarMsgId;
-    st.hudSpriteMsgId = reze::nextclient::g_HudSpriteMsgId;
-    st.privateAssets = static_cast<int>(reze::nextclient::g_PrivateAssets.size());
-    return st;
-}
-
-} // namespace reze::engine

@@ -398,6 +398,7 @@ declare module "reze" {
     readonly minor: number;
     readonly patch: number;
     readonly platform: string;
+    readonly hwid: string;
   }
 
   export interface NextClientHudSprite {
@@ -435,6 +436,12 @@ declare module "reze" {
     version: string;
     verified: boolean;
     platform: string;
+    hwid: string;
+  }
+
+  export interface NextClientHwidEvent {
+    player: Player;
+    hwid: string;
   }
 
   export interface EventMap {
@@ -482,6 +489,7 @@ declare module "reze" {
     menu_response: (ev: MenuResponseEvent) => void;
     laser_hit: (ev: LaserHitEvent) => void;
     nextclient_ready: (ev: NextClientReadyEvent) => void;
+    nextclient_hwid: (ev: NextClientHwidEvent) => void;
   }
 
   /** Subscribe to an engine event; returns an unsubscribe function. */

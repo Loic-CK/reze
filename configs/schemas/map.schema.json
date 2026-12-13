@@ -2074,6 +2074,12 @@
           "type": "number",
           "minimum": 0
         },
+        "verified_free_vip_flags": {
+          "type": "string"
+        },
+        "hwid_bans_enabled": {
+          "type": "boolean"
+        },
         "cvar_sandbox": {
           "type": "object",
           "additionalProperties": {
