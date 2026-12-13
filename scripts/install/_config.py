@@ -89,6 +89,16 @@ def ensure_admin_steamid(users_ini: str, steamid: str, steamid_re) -> None:
 
 def write_server_cfg(cfg_path: str, public_ip: str, fastdl_port: int) -> None:
     """Create a mode-0600 ReZE server configuration with a fresh RCON password."""
+    if public_ip and (re.search(r"""[\s'"`]""", public_ip) or "://" in public_ip):
+        raise ValueError(
+            f"Invalid --public-ip {public_ip!r}; expected a bare IPv4 address or "
+            "hostname without whitespace, quotes, or a URL scheme"
+        )
+    if not isinstance(fastdl_port, int) or not 1 <= fastdl_port <= 65535:
+        raise ValueError(
+            f"Invalid --fastdl-port {fastdl_port!r}; expected an integer between "
+            "1 and 65535"
+        )
     rcon_pw = secrets.token_urlsafe(18)
     fastdl_line = (
         f'sv_downloadurl "http://{public_ip}:{fastdl_port}/cstrike/"\n\n'
@@ -121,7 +131,7 @@ def write_server_cfg(cfg_path: str, public_ip: str, fastdl_port: int) -> None:
         "sv_rehlds_maxclients_from_single_ip 10\n\n"
         "// FastDL HTTP Asset Server (backed by scripts/fastdl.py)\n"
         "sv_allowdownload 1\n"
-        "sv_allowupload 1\n"
+        "sv_allowupload 0\n"
         f"{fastdl_line}"
         "// ReZE Native Cvars\n"
         'reze_native_standalone "1"\n'

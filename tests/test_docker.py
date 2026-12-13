@@ -249,6 +249,15 @@ class DockerTest(unittest.TestCase):
             entrypoint,
         )
         self.assertNotIn('if [[ ! -f "$CSTRIKE_DIR/server.cfg" ]]; then', entrypoint)
+        # Upgrade syncs must refresh tracked configs while protecting only
+        # user-local files, and reconcile JS modules with --delete.
+        self.assertNotIn('--exclude="/cstrike/addons/reze/configs/"', entrypoint)
+        self.assertIn('--exclude="/cstrike/addons/reze/configs/users.ini"', entrypoint)
+        self.assertIn('--exclude="/cstrike/addons/reze/configs/*.local.json"', entrypoint)
+        self.assertIn('--exclude="/cstrike/addons/reze/configs/maps/*.local.json"', entrypoint)
+        self.assertIn('--exclude="/cstrike/addons/reze/configs/custom/"', entrypoint)
+        self.assertIn("rsync -a --delete", entrypoint)
+        self.assertIn('--filter="protect /custom/**"', entrypoint)
         self.assertIn('server:$${CHANNEL_TAG}', ci)
         self.assertIn('CHANNEL_TAG=latest', ci)
         self.assertIn("publish-server-image", ci)

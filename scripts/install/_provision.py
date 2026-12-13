@@ -272,4 +272,15 @@ def cmd_install_prebuilt_reze(args: argparse.Namespace, api: ModuleType) -> int:
         shutil.copy2(so_src, build_so)
         os.chmod(build_so, 0o755)
         api.log(f"Installed prebuilt binary -> {build_so}")
+
+        # Stage the Escapers-Zone AMXX compat module when the bundle ships it.
+        # scripts/deploy.sh consumes build/native/reze_ez_amxx_i386.so and
+        # installs it into addons/amxmodx/modules/ only where AMXX coexistence
+        # is enabled, so zero-AMXX installs are unaffected.
+        ez_src = os.path.join(tmp, "addons/amxmodx/modules/reze_ez_amxx_i386.so")
+        if os.path.isfile(ez_src):
+            ez_dst = os.path.join(repo_root, "build/native/reze_ez_amxx_i386.so")
+            shutil.copy2(ez_src, ez_dst)
+            os.chmod(ez_dst, 0o755)
+            api.log(f"Installed prebuilt AMXX compat module -> {ez_dst}")
     return 0

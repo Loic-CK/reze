@@ -54,6 +54,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hardened the release pipeline, packaging, Docker upgrades, and ops tooling:
+  the production image upgrade path now syncs tracked ReZE configs while
+  protecting only user-local files (`users.ini`, `*.local.json`,
+  `maps/*.local.json`, `custom/`) and reconciles `addons/reze/scripts/` with
+  `rsync --delete` so stale JS modules cannot linger across upgrades;
+  `scripts/ci/release-gitlab.sh` refuses to render release notes or upload
+  Generic Packages without a non-empty CHANGELOG.md section for the tag or an
+  existing `reze-native` package version, and verifies the assets bundle
+  against the digest pinned in `scripts/install_assets.py` instead of a
+  registry-fetched `.sha256`; `.githooks/pre-push` rejects deletion or
+  replacement of published SemVer release tags; `scripts/ci/build-and-package.sh`
+  and `scripts/ci/package-smoke.sh` now glibc-check and ship the
+  `reze_ez_amxx_i386.so` AMXX compat module (plus `configs/amxx/reze_ez_xvars.sma`)
+  in the release bundle, `scripts/install/_provision.py` stages it for prebuilt
+  installs, `scripts/mac-dev.sh` imports it from cross-builds, and
+  `.githooks/pre-commit` triggers the C++20 build check for `native/ez_compat/`
+  too; `scripts/ci/should-skip-branch-build.sh` supports `PREV_SHA`/`BEFORE_SHA`
+  base ranges and fails open on shallow clones whose single-commit diff cannot
+  prove a single-commit push; `scripts/ci/trigger-website-sync.sh` passes the
+  Cloudflare hook URL to curl via a stdin config (never argv);
+  `scripts/update-test-server.sh` runs test containers with `--init`,
+  `--cap-drop ALL`, and `no-new-privileges`, rejects option-like `--image`/`--tag`
+  values and host-network replacement; `scripts/lib/paths.sh` treats an explicit
+  `REZE_HLDS_ROOT`/`REZE_SDK_ROOT` as authoritative without checkout fallback;
+  `scripts/install/_config.py` validates `--public-ip`/`--fastdl-port` and writes
+  `sv_allowupload 0` (matching `configs/server.cfg.example`, now at parity);
+  and `scripts/fastdl.sh` guards empty-array expansion for Bash < 4.4 and falls
+  back to `ps` for the PID-recycling check when `/proc` is unreadable.
 - Added map-agnostic narrow-beam and surf-pipe precision walking
   (`native/scripts/addons/bots/narrow_beam.js`, wired via
   `native/scripts/addons/bots/navigation.js` and `hazards.js`) so bots align

@@ -91,13 +91,27 @@ seed_reze() {
             rsync -a "$SEED_DIR/hlds/" "$HLDS_DIR/"
         else
             # Update managed binaries/code/assets while preserving owner-edited
-            # server, plugin and player-admin configuration.
+            # server, plugin and player-admin configuration. Tracked ReZE
+            # configs ARE refreshed from the image (so upgraded volumes pick up
+            # new managed config files); only user-local files survive, using
+            # the same protection set as scripts/deploy.sh: users.ini,
+            # *.local.json overlays, maps/*.local.json, and custom/ trees.
             rsync -a \
                 --exclude="/cstrike/server.cfg" \
                 --exclude="/cstrike/addons/metamod/plugins.ini" \
-                --exclude="/cstrike/addons/reze/configs/" \
+                --exclude="/cstrike/addons/reze/configs/users.ini" \
+                --exclude="/cstrike/addons/reze/configs/*.local.json" \
+                --exclude="/cstrike/addons/reze/configs/maps/*.local.json" \
+                --exclude="/cstrike/addons/reze/configs/custom/" \
                 --exclude="/cstrike/addons/reze/scripts/custom/" \
                 "$SEED_DIR/hlds/" "$HLDS_DIR/"
+            # Reconcile managed JS modules with --delete so retired modules
+            # from previous ReZE versions do not linger across upgrades;
+            # owner-edited scripts/custom/ is protected (deploy.sh semantics).
+            rsync -a --delete \
+                --filter="protect /custom/**" \
+                "$SEED_DIR/hlds/cstrike/addons/reze/scripts/" \
+                "$HLDS_DIR/cstrike/addons/reze/scripts/"
         fi
         printf '%s\n' "$VERSION" > "$MARKER"
     fi

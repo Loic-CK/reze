@@ -39,6 +39,7 @@ fi
 
 ./scripts/build-native.sh --release
 ./scripts/ci/check-glibc.sh build/native/reze_mm_i386.so 2.31
+./scripts/ci/check-glibc.sh build/native/reze_ez_amxx_i386.so 2.31
 
 rm -rf build/release stage
 mkdir -p \
@@ -46,12 +47,18 @@ mkdir -p \
     stage/addons/reze/dlls \
     stage/addons/reze/scripts \
     stage/addons/reze/configs \
+    stage/addons/amxmodx/modules \
     stage/configs \
+    stage/configs/amxx \
     stage/scripts/web \
     stage/licenses \
     stage/sprites
 
 cp build/native/reze_mm_i386.so stage/addons/reze/dlls/
+# Escapers-Zone AMXX compat module ships for coexistence installs; deploy.sh
+# places it under addons/amxmodx/modules/ when AMXX is enabled.
+cp build/native/reze_ez_amxx_i386.so stage/addons/amxmodx/modules/
+cp configs/amxx/reze_ez_xvars.sma stage/configs/amxx/
 # Production bundle: copy native/scripts but EXCLUDE self-test drivers and .d.ts
 # type definitions (selftests are gated behind reze_enable_selftests and do not
 # ship in release tarballs).

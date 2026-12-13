@@ -59,12 +59,14 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --tag)
             [[ $# -ge 2 ]] || fail "--tag requires a value"
+            [[ "$2" != -* ]] || fail "--tag must not start with '-'"
             TAG="$2"
             CLI_TAG=1
             shift 2
             ;;
         --image)
             [[ $# -ge 2 ]] || fail "--image requires a value"
+            [[ "$2" != -* ]] || fail "--image must not start with '-'"
             IMAGE_OVERRIDE="$2"
             CLI_IMAGE=1
             shift 2
@@ -160,6 +162,9 @@ fi
 RUN_ARGS=(
     docker container run
     --detach
+    --init
+    --cap-drop ALL
+    --security-opt no-new-privileges
     --name "$CONTAINER"
     --restart unless-stopped
     --platform linux/amd64
@@ -193,6 +198,12 @@ if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
     )"
     if grep -Eq '"HostPort"[[:space:]]*:[[:space:]]*"27015"' <<<"$PORT_BINDINGS"; then
         fail "refusing to replace $CONTAINER because it is bound to live port 27015"
+    fi
+    NETWORK_MODE="$(
+        docker container inspect --format '{{json .HostConfig.NetworkMode}}' "$CONTAINER"
+    )"
+    if [[ "$NETWORK_MODE" == '"host"' ]]; then
+        fail "refusing to replace $CONTAINER because it uses host networking; test containers must use isolated bridge networking"
     fi
     echo "[reze-test] Replacing existing container $CONTAINER"
     docker container rm --force "$CONTAINER" >/dev/null

@@ -83,7 +83,12 @@ is_running() {
         if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
             # Guard against PID recycling: only trust the PID when its cmdline
             # actually runs fastdl.py, so cmd_stop never kills an innocent process.
-            cmdline="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
+            cmdline="$({ tr '\0' ' ' < "/proc/$pid/cmdline"; } 2>/dev/null || true)"
+            if [[ -z "$cmdline" ]]; then
+                # /proc may be unreadable (macOS dev hosts, hardened kernels);
+                # fall back to ps for the same PID-recycling guard.
+                cmdline="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+            fi
             if [[ "$cmdline" == *fastdl.py* ]]; then
                 return 0
             fi
@@ -152,7 +157,7 @@ cmd_start() {
     python3 "$FASTDL_PY" \
         --bind "$FASTDL_BIND" \
         --port "$FASTDL_PORT" \
-        "${public_origin_arg[@]}" \
+        ${public_origin_arg[@]+"${public_origin_arg[@]}"} \
         ${cstrike_arg[@]+"${cstrike_arg[@]}"} \
         --daemon \
         --pid-file "$FASTDL_PID_FILE" \

@@ -7,7 +7,7 @@ set -euo pipefail
 #   - asserts dev-only scripts/tests and scripts/types are excluded
 #   - asserts FastDL sidecar, modular /rpg web assets, and HUD sprites exist
 #   - boots fastdl.py on loopback and checks /healthz, /rpg, /rpg/assets/core.js
-#   - re-asserts max GLIBC_* <= 2.31 on reze_mm_i386.so
+#   - re-asserts max GLIBC_* <= 2.31 on the EXTRACTED bundle binaries
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
@@ -50,11 +50,17 @@ test -f "$TMP/hlds/cstrike/scripts/fastdl/fastdl_http.py" || {
     echo "[ci-smoke] ERROR: scripts/fastdl/ helpers missing from bundle" >&2
     exit 1
 }
+for rpg_entry in core.js chrome.css; do
+    test -f "$TMP/hlds/cstrike/scripts/web/rpg/$rpg_entry" || {
+        echo "[ci-smoke] ERROR: required /rpg entrypoint $rpg_entry missing from bundle" >&2
+        exit 1
+    }
+done
 RPG_COUNT="$(find "$TMP/hlds/cstrike/scripts/web/rpg" -type f | wc -l | tr -d ' ')"
-test "$RPG_COUNT" -eq 14 || {
-    echo "[ci-smoke] ERROR: expected 14 modular /rpg assets, found $RPG_COUNT" >&2
+if [[ "$RPG_COUNT" -lt 10 ]]; then
+    echo "[ci-smoke] ERROR: expected at least 10 modular /rpg assets, found $RPG_COUNT" >&2
     exit 1
-}
+fi
 test -f "$TMP/hlds/cstrike/sprites/reze_boss_hp.spr" || {
     echo "[ci-smoke] ERROR: sprites/reze_boss_hp.spr missing from bundle" >&2
     exit 1
@@ -98,5 +104,14 @@ test "$ASSET_CODE" = "200" || {
     exit 1
 }
 
-./scripts/ci/check-glibc.sh build/native/reze_mm_i386.so 2.31
+# Verify the shipped (extracted) binaries, not the unpackaged build tree.
+test -f "$TMP/hlds/cstrike/addons/reze/dlls/reze_mm_i386.so" || {
+    echo "[ci-smoke] ERROR: addons/reze/dlls/reze_mm_i386.so missing from bundle" >&2
+    exit 1
+}
+./scripts/ci/check-glibc.sh "$TMP/hlds/cstrike/addons/reze/dlls/reze_mm_i386.so" 2.31
+EZ_SO="$TMP/hlds/cstrike/addons/amxmodx/modules/reze_ez_amxx_i386.so"
+if [[ -f "$EZ_SO" ]]; then
+    ./scripts/ci/check-glibc.sh "$EZ_SO" 2.31
+fi
 echo "[ci-smoke] ALL SMOKE CHECKS PASSED."

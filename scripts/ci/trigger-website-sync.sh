@@ -21,7 +21,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
-HTTP_CODE="$(curl -sS --max-time 20 -o "$RESP_FILE" -w '%{http_code}' -X POST "$HOOK_URL" || true)"
+# Supply the secret hook URL to curl via a stdin config file so it never
+# appears in argv (ps/audit logs) or curl error output.
+HTTP_CODE="$(
+    printf 'url = "%s"\n' "$HOOK_URL" \
+        | curl -s --config - --max-time 20 -o "$RESP_FILE" -w '%{http_code}' -X POST 2>/dev/null \
+        || true
+)"
 if [[ ! "$HTTP_CODE" =~ ^2[0-9][0-9]$ ]]; then
     echo "[website-sync] ERROR: Deploy hook request failed with HTTP ${HTTP_CODE:-000}." >&2
     exit 1

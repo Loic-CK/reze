@@ -17,7 +17,10 @@ _reze_git_main_root() {
 
 # Resolve the HLDS root directory (parent of hlds/).
 # Optional $1: explicit override path (created if non-empty, used by install.sh).
-# Otherwise honors REZE_HLDS_ROOT, $ROOT_DIR/hlds, main worktree hlds/, or $ROOT_DIR.
+# An explicitly set REZE_HLDS_ROOT is authoritative and returned directly:
+# never fall back to $ROOT_DIR/hlds or the main worktree (e.g. Docker data
+# dirs or fresh install targets that exist before hlds/ is populated).
+# Otherwise honors $ROOT_DIR/hlds, main worktree hlds/, or $ROOT_DIR.
 resolve_hlds_root() {
     local explicit_arg="${1:-}"
     if [[ -n "$explicit_arg" ]]; then
@@ -25,8 +28,8 @@ resolve_hlds_root() {
         realpath "$explicit_arg"
         return 0
     fi
-    if [[ -n "${REZE_HLDS_ROOT:-}" && -d "${REZE_HLDS_ROOT}/hlds" ]]; then
-        realpath "$REZE_HLDS_ROOT"
+    if [[ -n "${REZE_HLDS_ROOT:-}" ]]; then
+        printf '%s\n' "$REZE_HLDS_ROOT"
         return 0
     fi
     if [[ -d "$ROOT_DIR/hlds" ]]; then
@@ -43,16 +46,13 @@ resolve_hlds_root() {
 
 # Resolve the SDK root directory (sdk/).
 # Optional $1: pass "create" (used by fetch-sdk.sh) to accept non-existent paths.
+# An explicitly set REZE_SDK_ROOT is authoritative and returned directly in
+# every mode: never silently fall back to the checkout or main worktree sdk/.
 resolve_sdk_root() {
     local mode="${1:-existing}"
     if [[ -n "${REZE_SDK_ROOT:-}" ]]; then
-        if [[ "$mode" == "create" ]]; then
-            printf '%s\n' "$REZE_SDK_ROOT"
-            return 0
-        elif [[ -d "$REZE_SDK_ROOT" ]]; then
-            realpath "$REZE_SDK_ROOT"
-            return 0
-        fi
+        printf '%s\n' "$REZE_SDK_ROOT"
+        return 0
     fi
     if [[ -d "$ROOT_DIR/sdk" ]]; then
         printf '%s\n' "$ROOT_DIR/sdk"

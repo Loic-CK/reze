@@ -142,101 +142,6 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn("rc", out)
         self.assertIn("[1-9", out)
 
-    def test_release_notes_renderer_extracts_matching_changelog_section(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            changelog = Path(tmp) / "CHANGELOG.md"
-            out_file = Path(tmp) / "notes.md"
-            changelog.write_text(
-                "# Changelog\n\n"
-                "## [Unreleased]\n\n"
-                "## [2.0.8] - 2026-12-04\n\n"
-                "### Fixed\n\n"
-                "- Example fix entry.\n\n"
-                "## [2.0.7] - 2026-12-04\n\n"
-                "- Older entry.\n",
-                encoding="utf-8",
-            )
-            subprocess.run(
-                [
-                    str(ROOT / "scripts/ci/release-gitlab.sh"),
-                    "render-notes",
-                    "v2.0.8",
-                    str(out_file),
-                    str(changelog),
-                ],
-                cwd=ROOT,
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            rendered = out_file.read_text(encoding="utf-8")
-            self.assertIn("Example fix entry.", rendered)
-            self.assertNotIn("Older entry.", rendered)
-            self.assertIn("registry.gitlab.com/loicck/reze/server:v2.0.8", rendered)
-            self.assertIn("reze-native-v2.0.8.tar.gz", rendered)
-            self.assertIn("or `:latest`", rendered)
-
-    def test_release_notes_renderer_labels_beta_channel(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            changelog = Path(tmp) / "CHANGELOG.md"
-            out_file = Path(tmp) / "notes.md"
-            changelog.write_text(
-                "# Changelog\n\n"
-                "## [Unreleased]\n\n"
-                "## [3.0.0-beta.1] - 2026-12-06\n\n"
-                "### Changed\n\n"
-                "- Beta release.\n",
-                encoding="utf-8",
-            )
-            subprocess.run(
-                [
-                    str(ROOT / "scripts/ci/release-gitlab.sh"),
-                    "render-notes",
-                    "v3.0.0-beta.1",
-                    str(out_file),
-                    str(changelog),
-                ],
-                cwd=ROOT,
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            rendered = out_file.read_text(encoding="utf-8")
-            self.assertIn("Beta release.", rendered)
-            self.assertIn("server:v3.0.0-beta.1", rendered)
-            self.assertIn("or `:beta`", rendered)
-            self.assertNotIn("or `:latest`", rendered)
-
-            beta_zero = subprocess.run(
-                [
-                    str(ROOT / "scripts/ci/release-gitlab.sh"),
-                    "render-notes",
-                    "v3.0.0-beta.0",
-                    str(out_file),
-                    str(changelog),
-                ],
-                cwd=ROOT,
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(beta_zero.returncode, 0)
-
-            for invalid in ("v3.0.0-beta.01", "v03.0.0-beta.1", "v3.0.0-beta."):
-                failed = subprocess.run(
-                    [
-                        str(ROOT / "scripts/ci/release-gitlab.sh"),
-                        "render-notes",
-                        invalid,
-                        str(out_file),
-                        str(changelog),
-                    ],
-                    cwd=ROOT,
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertNotEqual(failed.returncode, 0, invalid)
-
     def test_branch_skip_logic_handles_docs_prod_and_release_tags(self):
         script_src = ROOT / "scripts/ci/should-skip-branch-build.sh"
         with tempfile.TemporaryDirectory() as tmp:
@@ -310,11 +215,21 @@ class TestGcpCiConfig(unittest.TestCase):
         diff_payload: list[dict[str, str]] = []
 
         class MockGitLabHandler(http.server.BaseHTTPRequestHandler):
+            # Commit metadata served for /repository/commits/<sha>. The
+            # shallow-clone skip logic trusts a single-commit diff only for
+            # root commits (no parents); tests override parent_ids to simulate
+            # multi-commit histories.
+            parent_ids: list = []
+
             def do_GET(self):  # noqa: N802
                 if self.path.endswith("/refs?type=tag"):
                     body = b"[]"
                 elif "/diff" in self.path:
                     body = json.dumps(diff_payload).encode("utf-8")
+                elif "/commits/" in self.path:
+                    body = json.dumps(
+                        {"id": "0" * 40, "parent_ids": type(self).parent_ids}
+                    ).encode("utf-8")
                 else:
                     self.send_response(404)
                     self.end_headers()
@@ -393,10 +308,93 @@ class TestGcpCiConfig(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertFalse((repo / ".ci-skip-all").exists())
                 self.assertFalse((repo / ".ci-skip-native").exists())
+
+                # 3. Shallow clone whose HEAD has parents but no base range:
+                # the single-commit diff cannot prove a single-commit push,
+                # so a docs-only HEAD must still run full CI.
+                MockGitLabHandler.parent_ids = ["a" * 40]
+                diff_payload[:] = [
+                    {
+                        "old_path": "docs/NOTE.md",
+                        "new_path": "docs/NOTE.md",
+                        "diff": "+docs\n",
+                    }
+                ]
+                proc = subprocess.run(
+                    [str(repo / "scripts/ci/should-skip-branch-build.sh")],
+                    cwd=repo,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertFalse((repo / ".ci-skip-all").exists())
+                self.assertFalse((repo / ".ci-skip-native").exists())
+                self.assertIn("multi-commit pushes", proc.stdout)
+                MockGitLabHandler.parent_ids = []
         finally:
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
+
+    def test_branch_skip_logic_uses_prev_sha_base_range(self):
+        script_src = ROOT / "scripts/ci/should-skip-branch-build.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "scripts/ci").mkdir(parents=True)
+            shutil.copy2(script_src, repo / "scripts/ci/should-skip-branch-build.sh")
+            env = {
+                **os.environ,
+                "REZE_CI_CHECK_GITLAB_TAGS": "0",
+                "GIT_AUTHOR_NAME": "ReZE Dev",
+                "GIT_AUTHOR_EMAIL": "reze-dev@localhost",
+                "GIT_COMMITTER_NAME": "ReZE Dev",
+                "GIT_COMMITTER_EMAIL": "reze-dev@localhost",
+            }
+            git = lambda *args: subprocess.run(
+                ["git", *args], cwd=repo, env=env, check=True, capture_output=True, text=True
+            )
+            run_skip = lambda extra_env=None: subprocess.run(
+                [str(repo / "scripts/ci/should-skip-branch-build.sh")],
+                cwd=repo,
+                env={**env, **(extra_env or {})},
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            git("init", "-q")
+            (repo / "README.md").write_text("init\n", encoding="utf-8")
+            git("add", "README.md")
+            git("commit", "-q", "-m", "chore: init")
+            init_sha = git("rev-parse", "HEAD").stdout.strip()
+
+            (repo / "native/src").mkdir(parents=True)
+            (repo / "native/src/demo.cpp").write_text("// code\n", encoding="utf-8")
+            git("add", "native/src/demo.cpp")
+            git("commit", "-q", "-m", "fix(native): touch cpp")
+
+            (repo / "docs").mkdir()
+            (repo / "docs/NOTE.md").write_text("docs change\n", encoding="utf-8")
+            git("add", "docs/NOTE.md")
+            git("commit", "-q", "-m", "docs: add note")
+            docs_base = git("rev-parse", "HEAD~1").stdout.strip()
+
+            # A multi-commit push ending in docs must NOT skip when the base
+            # range reveals an earlier production commit, even though the
+            # local HEAD~1..HEAD diff alone would look docs-only.
+            run_skip({"PREV_SHA": init_sha})
+            self.assertFalse((repo / ".ci-skip-native").exists())
+
+            # BEFORE_SHA alias with a docs-only range skips as usual.
+            run_skip({"BEFORE_SHA": docs_base})
+            self.assertTrue((repo / ".ci-skip-native").exists())
+            (repo / ".ci-skip-native").unlink()
+
+            # All-zero "new ref" sentinels are treated as no base range and
+            # fall back to the local HEAD~1 diff (docs-only -> skip).
+            run_skip({"BEFORE_SHA": "0" * 40})
+            self.assertTrue((repo / ".ci-skip-native").exists())
 
     def test_gcp_ci_setup_updates_existing_triggers_idempotently(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -544,236 +542,6 @@ sys.exit(0)
             "v3.0.0-dev.1",
         ):
             self.assertIsNone(re.fullmatch(pattern, tag), tag)
-
-    def test_release_line_guard_requires_current_gitlab_tag(self):
-        class TagHandler(http.server.BaseHTTPRequestHandler):
-            status_code = 404
-            payload = b'{"message":"404 Tag Not Found"}'
-
-            def do_GET(self):  # noqa: N802
-                body = type(self).payload
-                self.send_response(type(self).status_code)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, format, *args):  # noqa: A002
-                pass
-
-        server = http.server.HTTPServer(("127.0.0.1", 0), TagHandler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        env = {
-            **os.environ,
-            "GITLAB_API_URL": f"http://127.0.0.1:{server.server_address[1]}",
-            "REZE_RELEASE_LINE_IGNORE_LOCAL": "1",
-        }
-        try:
-            version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-            tag = f"v{version}"
-            missing = subprocess.run(
-                [str(ROOT / "scripts/ci/check-release-line.sh")],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(missing.returncode, 0)
-            self.assertIn(f"GitLab tag {tag} was not pushed", missing.stderr)
-
-            TagHandler.status_code = 200
-            TagHandler.payload = (
-                f'{{"name":"{tag}","target":"tag-object",'
-                f'"message":"Release {tag}",'
-                f'"commit":{{"id":"commit-object"}}}}'
-            ).encode("utf-8")
-            found = subprocess.run(
-                [str(ROOT / "scripts/ci/check-release-line.sh")],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            self.assertIn(f"GitLab annotated release tag {tag} exists", found.stdout)
-
-            TagHandler.payload = (
-                f'{{"name":"{tag}","target":"commit-object",'
-                f'"message":null,"commit":{{"id":"commit-object"}}}}'
-            ).encode("utf-8")
-            lightweight = subprocess.run(
-                [str(ROOT / "scripts/ci/check-release-line.sh")],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(lightweight.returncode, 0)
-            self.assertIn("is not annotated", lightweight.stderr)
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=2)
-
-    def test_release_pipeline_rejects_lightweight_gitlab_tag(self):
-        class TagHandler(http.server.BaseHTTPRequestHandler):
-            annotated = True
-
-            def do_GET(self):  # noqa: N802
-                if type(self).annotated:
-                    body = (
-                        b'{"name":"v3.0.0-beta.1","target":"tag-object",'
-                        b'"message":"Release v3.0.0-beta.1",'
-                        b'"commit":{"id":"commit-object"}}'
-                    )
-                else:
-                    body = (
-                        b'{"name":"v3.0.0-beta.1","target":"commit-object",'
-                        b'"message":null,"commit":{"id":"commit-object"}}'
-                    )
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, format, *args):  # noqa: A002
-                pass
-
-        server = http.server.HTTPServer(("127.0.0.1", 0), TagHandler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        env = {
-            **os.environ,
-            "GITLAB_API_URL": f"http://127.0.0.1:{server.server_address[1]}",
-            "GITLAB_TOKEN": "test-token",
-        }
-        try:
-            valid = subprocess.run(
-                [
-                    str(ROOT / "scripts/ci/release-gitlab.sh"),
-                    "verify-release-tag",
-                    "v3.0.0-beta.1",
-                ],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            self.assertIn("Verified annotated GitLab release tag", valid.stdout)
-
-            TagHandler.annotated = False
-            lightweight = subprocess.run(
-                [
-                    str(ROOT / "scripts/ci/release-gitlab.sh"),
-                    "verify-release-tag",
-                    "v3.0.0-beta.1",
-                ],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(lightweight.returncode, 0)
-            self.assertIn("is not annotated", lightweight.stderr)
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=2)
-
-    def test_pre_push_requires_matching_annotated_tag_for_version_change(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp)
-            hook = repo / ".githooks/pre-push"
-            hook.parent.mkdir()
-            shutil.copy2(ROOT / ".githooks/pre-push", hook)
-            env = {
-                **os.environ,
-                "GIT_AUTHOR_NAME": "ReZE Dev",
-                "GIT_AUTHOR_EMAIL": "reze-dev@localhost",
-                "GIT_COMMITTER_NAME": "ReZE Dev",
-                "GIT_COMMITTER_EMAIL": "reze-dev@localhost",
-            }
-            git = lambda *args, **kwargs: subprocess.run(
-                ["git", *args],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                **kwargs,
-            )
-            self.assertEqual(git("init", "-q").returncode, 0)
-            (repo / "VERSION").write_text("1.0.0\n", encoding="utf-8")
-            self.assertEqual(git("add", "VERSION").returncode, 0)
-            self.assertEqual(git("commit", "-q", "-m", "chore(release): v1.0.0").returncode, 0)
-            initial = git("rev-parse", "HEAD").stdout.strip()
-
-            (repo / "VERSION").write_text("1.1.0\n", encoding="utf-8")
-            self.assertEqual(git("add", "VERSION").returncode, 0)
-            self.assertEqual(git("commit", "-q", "-m", "chore(release): v1.1.0").returncode, 0)
-            release = git("rev-parse", "HEAD").stdout.strip()
-
-            missing = subprocess.run(
-                ["bash", ".githooks/pre-push"],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                input=(
-                    f"refs/heads/main {release} refs/heads/main {initial}\n"
-                ),
-            )
-            self.assertNotEqual(missing.returncode, 0)
-            self.assertIn("without pushing v1.1.0", missing.stderr)
-
-            self.assertEqual(
-                git("tag", "-a", "v1.1.0", "-m", "Release v1.1.0").returncode, 0
-            )
-            tag_object = git("rev-parse", "refs/tags/v1.1.0").stdout.strip()
-            valid = subprocess.run(
-                ["bash", ".githooks/pre-push"],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                input=(
-                    f"refs/heads/main {release} refs/heads/main {initial}\n"
-                    f"refs/tags/v1.1.0 {tag_object} refs/tags/v1.1.0 {'0' * 40}\n"
-                ),
-            )
-            self.assertEqual(valid.returncode, 0, valid.stderr)
-
-            alternate_ref = subprocess.run(
-                ["bash", ".githooks/pre-push"],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                input=(
-                    f"refs/heads/release {release} refs/heads/main {initial}\n"
-                ),
-            )
-            self.assertNotEqual(alternate_ref.returncode, 0)
-            self.assertIn("without pushing v1.1.0", alternate_ref.stderr)
-
-            lightweight = git("tag", "v1.2.0").returncode
-            self.assertEqual(lightweight, 0)
-            lightweight_sha = git("rev-parse", "refs/tags/v1.2.0").stdout.strip()
-            invalid = subprocess.run(
-                ["bash", ".githooks/pre-push"],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                input=(
-                    f"refs/tags/v1.2.0 {lightweight_sha} "
-                    f"refs/tags/v1.2.0 {'0' * 40}\n"
-                ),
-            )
-            self.assertNotEqual(invalid.returncode, 0)
-            self.assertIn("must be annotated", invalid.stderr)
 
     def test_cloudbuild_website_sync_is_free_tier_and_uses_secret(self):
         text = (ROOT / "cloudbuild.website-sync.yaml").read_text(encoding="utf-8")

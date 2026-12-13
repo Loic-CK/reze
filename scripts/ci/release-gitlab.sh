@@ -40,6 +40,24 @@ require_tag() {
     printf '%s\n' "$tag"
 }
 
+# Emit the CHANGELOG.md section for a tag (header included), matching both
+# "## [v1.0.0]" and "## [1.0.0]" header styles. Empty when no section matches.
+changelog_section_for_tag() {
+    local tag="$1" changelog="${2:-CHANGELOG.md}"
+    [[ -f "$changelog" ]] || return 0
+    awk -v h1="## [${tag}]" -v h2="## [${tag#v}]" '
+        !found && (index($0, h1) == 1 || index($0, h2) == 1) { found = 1 }
+        found && /^## \[/ && index($0, h1) != 1 && index($0, h2) != 1 { exit }
+        found { print }
+    ' "$changelog"
+}
+
+# True when the given CHANGELOG section text has at least one non-header,
+# non-blank line. Used to refuse releases without real release notes.
+changelog_section_has_body() {
+    grep -qEv '^[[:space:]]*$|^## \[' <<<"${1:-}"
+}
+
 cmd_verify_release_tag() {
     require_token
     local tag
@@ -90,12 +108,27 @@ cmd_fetch_assets() {
     curl --fail --silent --show-error "${curl_auth[@]}" \
         "${asset_base}/reze-assets-${ASSETS_VERSION}.tar.gz" \
         -o build/docker/reze-assets.tar.gz
-    curl --fail --silent --show-error "${curl_auth[@]}" \
-        "${asset_base}/reze-assets-${ASSETS_VERSION}.tar.gz.sha256" \
-        -o build/docker/reze-assets.tar.gz.sha256
 
-    awk '{print $1 "  build/docker/reze-assets.tar.gz"}' \
-        build/docker/reze-assets.tar.gz.sha256 > build/docker/reze-assets.sha256
+    # Verify against the digest pinned in scripts/install_assets.py, NOT a
+    # .sha256 file fetched from the same mutable package registry (a corrupted
+    # or swapped bundle could ship a matching checksum beside it).
+    local expected_sha
+    expected_sha="$(python3 - "${ROOT_DIR}/scripts/install_assets.py" <<'PY'
+import re
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    source = fh.read()
+match = re.search(r'DEFAULT_ASSETS_SHA256\s*=\s*\(?\s*"([0-9a-f]{64})"', source)
+if not match:
+    raise SystemExit(
+        "[release-gitlab] ERROR: DEFAULT_ASSETS_SHA256 not found in scripts/install_assets.py"
+    )
+print(match.group(1))
+PY
+)"
+    printf '%s  %s\n' "$expected_sha" "build/docker/reze-assets.tar.gz" \
+        > build/docker/reze-assets.sha256
     sha256sum -c build/docker/reze-assets.sha256
 }
 
@@ -105,6 +138,40 @@ cmd_upload_packages() {
     tag="$(require_tag "${1:-}")"
     local bundle="reze-native-${tag}.tar.gz"
     local pkg_url="${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/packages/generic/reze-native/${tag}"
+
+    # Pre-upload gate (Wave 3): every published tag needs a real, non-empty
+    # CHANGELOG.md section, and Generic Package versions are immutable --
+    # refuse to re-publish a version that already exists.
+    local section
+    section="$(changelog_section_for_tag "$tag")"
+    if ! changelog_section_has_body "$section"; then
+        echo "[release-gitlab] ERROR: CHANGELOG.md has no non-empty section for ${tag}; refusing to upload packages" >&2
+        exit 1
+    fi
+
+    local pkg_list
+    pkg_list="$(mktemp)"
+    trap 'rm -f "$pkg_list"' RETURN
+    curl --fail --silent --show-error \
+        -H "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+        "${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/packages?package_type=generic&per_page=100" \
+        -o "$pkg_list"
+    python3 - "$tag" "$pkg_list" <<'PY'
+import json
+import sys
+
+tag, path = sys.argv[1:3]
+with open(path, encoding="utf-8") as fh:
+    packages = json.load(fh)
+if not isinstance(packages, list):
+    raise SystemExit(f"[release-gitlab] ERROR: unexpected package list response for {tag}")
+for package in packages:
+    if package.get("name") == "reze-native" and package.get("version") == tag:
+        raise SystemExit(
+            f"[release-gitlab] ERROR: Generic Package reze-native {tag} already exists; "
+            "published release versions are immutable"
+        )
+PY
 
     for artifact in "${bundle}" "${bundle}.sha256" "reze_mm_i386.so" "SHA256SUMS.txt"; do
         if [[ ! -f "build/release/${artifact}" ]]; then
@@ -130,19 +197,13 @@ cmd_render_notes() {
     notes_tmp="$(mktemp)"
     trap 'rm -f "$notes_tmp"' RETURN
 
-    if [[ -f "$changelog" ]]; then
-        # Match both "## [v1.0.0]" and "## [1.0.0]" header styles.
-        awk -v h1="## [${tag}]" -v h2="## [${tag#v}]" '
-            !found && (index($0, h1) == 1 || index($0, h2) == 1) { found = 1 }
-            found && /^## \[/ && index($0, h1) != 1 && index($0, h2) != 1 { exit }
-            found { print }
-        ' "$changelog" > "$notes_tmp"
-    else
-        : > "$notes_tmp"
-    fi
+    changelog_section_for_tag "$tag" "$changelog" > "$notes_tmp"
 
-    if [[ ! -s "$notes_tmp" ]]; then
-        echo "_No CHANGELOG.md entry for ${tag} yet — see CHANGELOG.md._" > "$notes_tmp"
+    # A release must never publish placeholder notes: require a matching,
+    # non-empty CHANGELOG.md section for the tag.
+    if ! changelog_section_has_body "$(cat "$notes_tmp")"; then
+        echo "[release-gitlab] ERROR: CHANGELOG.md has no non-empty section for ${tag} (looked for '## [${tag}]' or '## [${tag#v}]')" >&2
+        exit 1
     fi
 
     {

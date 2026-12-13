@@ -39,6 +39,12 @@ if [[ "$1" == "container" && "$2" == "inspect" ]]; then
       else
         echo '{"27099/tcp":[{"HostIp":"0.0.0.0","HostPort":"27099"}]}'
       fi
+    elif [[ "$4" == *"HostConfig.NetworkMode"* ]]; then
+      if [[ "${FAKE_DOCKER_HOST_NETWORK:-0}" == "1" ]]; then
+        echo '"host"'
+      else
+        echo '"default"'
+      fi
     else
       echo "true 0"
     fi
@@ -117,6 +123,11 @@ exit 1
             self.assertIn("reze-test-data:/data", joined)
             self.assertIn("MAP=de_dust2", joined)
             self.assertIn("MAXPLAYERS=16", joined)
+            # Hardened container defaults: init reaping, dropped capabilities,
+            # and no privilege escalation.
+            self.assertIn("--init", joined)
+            self.assertIn("--cap-drop ALL", joined)
+            self.assertIn("--security-opt no-new-privileges", joined)
             self.assertIn("version=2.0.7", result.stdout)
 
     def test_refuses_live_server_port(self):
@@ -154,6 +165,40 @@ exit 1
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("bound to live port 27015", result.stderr)
             self.assertNotIn("container rm", docker_log.read_text(encoding="utf-8"))
+
+    def test_refuses_replacing_host_network_container(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            bin_dir, docker_log = self.fake_docker_path(tmp)
+            env = os.environ.copy()
+            env.update(
+                {
+                    "PATH": f"{bin_dir}:{env['PATH']}",
+                    "FAKE_DOCKER_LOG": str(docker_log),
+                    "FAKE_DOCKER_STATE": str(tmp / "container.state"),
+                    "FAKE_DOCKER_HOST_NETWORK": "1",
+                    "REZE_TEST_STARTUP_WAIT": "1",
+                }
+            )
+            result = subprocess.run(
+                [str(SCRIPT)],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("host networking", result.stderr)
+            self.assertNotIn("container rm", docker_log.read_text(encoding="utf-8"))
+
+    def test_refuses_option_like_image_and_tag_values(self):
+        for args in (("--image", "--evil-flag"), ("--tag", "-latest")):
+            with self.subTest(args=args), tempfile.TemporaryDirectory() as raw_tmp:
+                result = self.run_script(Path(raw_tmp), *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("must not start with '-'", result.stderr)
 
     def test_custom_image_env_file_and_hlds_args(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

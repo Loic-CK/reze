@@ -212,9 +212,10 @@ import_binary() {
     local cross_volume="${VOLUME}-cross"
     docker --context "$BUILD_CONTEXT" run --rm \
         --mount "type=volume,source=$cross_volume,target=/workspace" \
-        --entrypoint tar "$CROSS_IMAGE" \
-        -C /workspace/state/build/native -cf - \
-        reze_mm_i386.so reze-source-tree.txt |
+        --entrypoint sh "$CROSS_IMAGE" \
+        -c 'cd /workspace/state/build/native &&
+            tar -cf - reze_mm_i386.so reze-source-tree.txt \
+                $(test -f reze_ez_amxx_i386.so && echo reze_ez_amxx_i386.so)' |
         docker --context "$RUNTIME_CONTEXT" run --rm -i \
             --mount "type=volume,source=$VOLUME,target=/workspace" \
             --entrypoint sh reze-dev:bullseye \

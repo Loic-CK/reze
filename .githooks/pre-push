@@ -24,10 +24,20 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     fi
 
     [[ "$remote_ref" == refs/tags/* ]] || continue
-    [[ ! "$local_sha" =~ ^0+$ ]] || continue
-
     tag="${remote_ref#refs/tags/}"
+
     if [[ "$tag" == v* && "${tag#v}" =~ $SEMVER_RE ]]; then
+        # Published SemVer release tags are immutable: never delete or move them.
+        if [[ "$local_sha" =~ ^0+$ ]]; then
+            echo "[pre-push] ERROR: refusing to delete release tag ${tag}." >&2
+            echo "[pre-push] Published SemVer release tags are immutable." >&2
+            exit 1
+        fi
+        if [[ -n "${remote_sha:-}" && ! "$remote_sha" =~ ^0+$ ]]; then
+            echo "[pre-push] ERROR: refusing to replace existing release tag ${tag}." >&2
+            echo "[pre-push] Published SemVer release tags are immutable." >&2
+            exit 1
+        fi
         if [[ "$(git cat-file -t "$local_sha" 2>/dev/null || true)" != "tag" ]]; then
             echo "[pre-push] ERROR: release tag ${tag} must be annotated." >&2
             exit 1
@@ -42,6 +52,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
         pushed_tag_names+=("$tag")
         pushed_tag_commits+=("$(git rev-parse "${local_sha}^{commit}")")
     elif [[ "$tag" =~ ^v[0-9] ]]; then
+        [[ "$local_sha" =~ ^0+$ ]] && continue
         echo "[pre-push] ERROR: release-like tag '${tag}' is not valid SemVer." >&2
         exit 1
     fi

@@ -61,6 +61,59 @@ class InstallerTest(unittest.TestCase):
                 api.download_file.call_args.args[0],
             )
 
+    def test_prebuilt_install_stages_ez_amxx_module_when_present(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "VERSION"), "w", encoding="utf-8") as fh:
+                fh.write("3.0.0-beta.2\n")
+            cache_dir = os.path.join(tmp, "cache")
+            api = mock.Mock()
+            api.DEFAULT_GITLAB_PROJECT_ID = "project"
+
+            def fake_download(url, dest, **kwargs):
+                if url.endswith("SHA256SUMS.txt"):
+                    with open(dest, "w", encoding="utf-8") as fh:
+                        fh.write(f"{'a' * 64}  reze-native-v3.0.0-beta.2.tar.gz\n")
+                return True
+
+            api.download_file.side_effect = fake_download
+
+            def make_extractor(members):
+                def fake_extract(arc, dest, **kwargs):
+                    for member in members:
+                        path = os.path.join(dest, member)
+                        os.makedirs(os.path.dirname(path), exist_ok=True)
+                        with open(path, "wb") as fh:
+                            fh.write(b"\x7fELF fake\n")
+                return fake_extract
+
+            # Bundle with the AMXX compat module: staged for deploy.sh, which
+            # installs it into addons/amxmodx/modules/ where AMXX is enabled.
+            api.safe_extract_tar.side_effect = make_extractor([
+                "addons/reze/dlls/reze_mm_i386.so",
+                "addons/amxmodx/modules/reze_ez_amxx_i386.so",
+            ])
+            rc = ia._provision.cmd_install_prebuilt_reze(
+                SimpleNamespace(repo_root=tmp, cache_dir=cache_dir), api
+            )
+            self.assertEqual(rc, 0)
+            self.assertTrue(
+                os.path.isfile(os.path.join(tmp, "build/native/reze_mm_i386.so"))
+            )
+            ez_path = os.path.join(tmp, "build/native/reze_ez_amxx_i386.so")
+            self.assertTrue(os.path.isfile(ez_path))
+            self.assertEqual(os.stat(ez_path).st_mode & stat.S_IXUSR, stat.S_IXUSR)
+
+            # Bundle without the compat module still installs the core binary.
+            os.remove(ez_path)
+            api.safe_extract_tar.side_effect = make_extractor([
+                "addons/reze/dlls/reze_mm_i386.so",
+            ])
+            rc = ia._provision.cmd_install_prebuilt_reze(
+                SimpleNamespace(repo_root=tmp, cache_dir=cache_dir), api
+            )
+            self.assertEqual(rc, 0)
+            self.assertFalse(os.path.exists(ez_path))
+
     def test_steamcmd_prefers_available_64bit_client_and_preserves_override(self):
         with open(INSTALL_SH, encoding="utf-8") as fh:
             source = fh.read()
