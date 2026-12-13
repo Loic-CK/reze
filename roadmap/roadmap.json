@@ -1,0 +1,421 @@
+{
+  "schema_version": 1,
+  "project": "LoicCK/reze",
+  "gitlab_url": "https://gitlab.com/LoicCK/reze",
+  "labels": [
+    {
+      "name": "managed::roadmap",
+      "color": "#F59E0B",
+      "description": "Issue synced one-way from roadmap/roadmap.json via scripts/sync_roadmap_gitlab.py"
+    },
+    {
+      "name": "horizon::present-proof",
+      "color": "#10B981",
+      "description": "2026 market adoption unlock (Rebuild 1.3 EOL succession, NextClient, i18n, zero-wipe migration)"
+    },
+    {
+      "name": "horizon::future-proof",
+      "color": "#6366F1",
+      "description": "2027+ ecosystem resilience (Xash3D WASM browser play, >999 HP HUD, post-steam_legacy hedge)"
+    },
+    {
+      "name": "area::native",
+      "color": "#EF4444",
+      "description": "C++20 Metamod-R host, ReHLDS/ReGameDLL bridges, or AMXX compatibility module"
+    },
+    {
+      "name": "area::js",
+      "color": "#3B82F6",
+      "description": "QuickJS-ng ES2023 modules, addons, config schemas, and SDK types"
+    },
+    {
+      "name": "area::ops",
+      "color": "#14B8A6",
+      "description": "Installer, Docker, server.cfg hardening, DDoS/ReVoice ops, and CI/CD"
+    },
+    {
+      "name": "area::migration",
+      "color": "#A855F7",
+      "description": "Escapers-Zone / Rebuild 1.3 data importers and legacy coexistence"
+    },
+    {
+      "name": "area::website",
+      "color": "#EC4899",
+      "description": "reze.lolocloud.xyz portal, localized docs, and verified server discovery"
+    },
+    {
+      "name": "status::planned",
+      "color": "#6B7280",
+      "description": "Queued in a future milestone; lightweight summary only until promoted"
+    },
+    {
+      "name": "status::spec-ready",
+      "color": "#0EA5E9",
+      "description": "Full Just-in-Time AI execution spec committed under roadmap/specs/"
+    },
+    {
+      "name": "status::in-progress",
+      "color": "#D97706",
+      "description": "Active feature branch and GitLab Merge Request underway"
+    },
+    {
+      "name": "status::needs-playtest",
+      "color": "#8B5CF6",
+      "description": "Automated checks passed; waiting on human playtest gate sign-off"
+    },
+    {
+      "name": "status::done",
+      "color": "#22C55E",
+      "description": "Merged to main and verified against acceptance criteria"
+    }
+  ],
+  "milestones": [
+    {
+      "id": "v3.0.0-beta.3",
+      "title": "v3.0.0-beta.3 \u2014 Present-Proof Core Unlocks",
+      "description": "Close the four immediate 2026 adoption blockers: Rebuild-1.3-EOL ops/positioning, NextClient RSA/HWID + Free-VIP, multi-language JSON i18n, and zero-wipe EZ/Rebuild profile migration.",
+      "state": "active",
+      "horizon": "present-proof",
+      "target_kind": "beta",
+      "max_items": 5,
+      "gitlab_id": 7815448
+    },
+    {
+      "id": "v3.0.0-beta.4",
+      "title": "v3.0.0-beta.4 \u2014 Governance, Retention & Pre-RC Soak",
+      "description": "Add Discord-linked governance (/report grief bundles, /linkdiscord Free-VIP), clean tracker-friendly bot presets, and 32-slot soak validation.",
+      "state": "active",
+      "horizon": "present-proof",
+      "target_kind": "beta",
+      "max_items": 5,
+      "gitlab_id": 7815449
+    },
+    {
+      "id": "v3.0.0-rc.1",
+      "title": "v3.0.0-rc.1 \u2014 Release Candidate Certification",
+      "description": "Feature-frozen native x86_64 verification, clean/upgrade packaging audit, and community operator playtest sign-off.",
+      "state": "active",
+      "horizon": "present-proof",
+      "target_kind": "rc",
+      "max_items": 4,
+      "gitlab_id": 7815450
+    },
+    {
+      "id": "v3.0.0",
+      "title": "v3.0.0 \u2014 Stable GA (Present-Proof Launch)",
+      "description": "First stable 3.0.0 release advancing :latest, positioned as the MIT open-source successor to EOL Zombie Escape Rebuild v1.3.",
+      "state": "active",
+      "horizon": "present-proof",
+      "target_kind": "stable",
+      "max_items": 3,
+      "gitlab_id": 7815451
+    },
+    {
+      "id": "v3.1.0",
+      "title": "v3.1.0 \u2014 32/32 Content Parity & Fair Monetization",
+      "description": "Starter human classes, Swarm/Armageddon/Multi-Boss & seasonal presets, CSO starter weapon pack with NextClient private-asset offload, and EU-safe cosmetic VIP toolkit.",
+      "state": "active",
+      "horizon": "mixed",
+      "target_kind": "minor",
+      "max_items": 5,
+      "gitlab_id": 7815452
+    },
+    {
+      "id": "v3.2.0",
+      "title": "v3.2.0 \u2014 2027+ Multi-Runtime & Browser Moat",
+      "description": "Xash3D FWGS WebAssembly browser/mobile readiness + CORS FastDL, NextClient >999 HP HUD, browser demo + verified ReZE directory, and ReHLDS 25th Anniversary / external SQL sync.",
+      "state": "active",
+      "horizon": "future-proof",
+      "target_kind": "minor",
+      "max_items": 5,
+      "gitlab_id": 7815453
+    }
+  ],
+  "items": [
+    {
+      "id": "ops-eol-positioning",
+      "title": "Ops hardening (sv_filterban, ReUnion/ReVoice, DDoS) & Rebuild-1.3-EOL positioning",
+      "milestone": "v3.0.0-beta.3",
+      "horizon": "present-proof",
+      "area": "ops",
+      "status": "spec-ready",
+      "summary": "Add sv_filterban 1 parity, ReUnion + ReVoice bidirectional voice setup, always-on GoldSrc DDoS & IP-stability guidance, and reframe README/reze-website around the Jan 2026 Rebuild v1.3 EOL.",
+      "spec_path": "roadmap/specs/ops-eol-positioning.md",
+      "depends_on": [],
+      "playtest_required": false,
+      "gitlab_iid": 1,
+      "mr_url": null
+    },
+    {
+      "id": "nextclient-rsa-hwid",
+      "title": "Complete NextClient RSA verification, HWID tracking, verified Free-VIP & HWID bans",
+      "milestone": "v3.0.0-beta.3",
+      "horizon": "present-proof",
+      "area": "native",
+      "status": "spec-ready",
+      "summary": "Replace kVerificationResponse and kHardwareId stubs in native/src/bridge/nextclient.cpp, expose verified + hwid to QuickJS, add verified_free_vip_flags in nextclient.json, and ship persistent reze_ban_hwid.",
+      "spec_path": "roadmap/specs/nextclient-rsa-hwid.md",
+      "depends_on": [],
+      "playtest_required": true,
+      "gitlab_iid": 2,
+      "mr_url": null
+    },
+    {
+      "id": "i18n-core",
+      "title": "Multi-language JSON i18n core (EN/ES/PT/TR/RO/FR) & /lang command",
+      "milestone": "v3.0.0-beta.3",
+      "horizon": "present-proof",
+      "area": "js",
+      "status": "spec-ready",
+      "summary": "Introduce core/i18n.js backed by configs/reze/lang/*.json with per-player /lang selection across chat, HUD, menus, and quests, plus ES/PT/TR onboarding guides.",
+      "spec_path": "roadmap/specs/i18n-core.md",
+      "depends_on": [],
+      "playtest_required": true,
+      "gitlab_iid": 3,
+      "mr_url": null
+    },
+    {
+      "id": "zero-wipe-ez-importer",
+      "title": "Zero-wipe Escapers-Zone & Rebuild 1.3 profile importer (nVault / SQLite / MySQL)",
+      "milestone": "v3.0.0-beta.3",
+      "horizon": "present-proof",
+      "area": "migration",
+      "status": "spec-ready",
+      "summary": "Ship scripts/migrate_ez_profiles.py to convert legacy nVault, SQLite, and MySQL coin/XP/level databases into ReZE JSON profiles with dry-run reporting and backup safety.",
+      "spec_path": "roadmap/specs/zero-wipe-ez-importer.md",
+      "depends_on": [],
+      "playtest_required": false,
+      "gitlab_iid": 4,
+      "mr_url": null
+    },
+    {
+      "id": "anti-grief-discord-loop",
+      "title": "Anti-grief /report telemetry bundles & /linkdiscord verified Free-VIP loop",
+      "milestone": "v3.0.0-beta.4",
+      "horizon": "present-proof",
+      "area": "js",
+      "status": "planned",
+      "summary": "Add /report <player> <reason> pushing trigger/breakable history, AuthID, HWID, and timestamps to Demo Reviewers via Discord outbox, plus /linkdiscord one-time codes granting dynamic Free-VIP.",
+      "spec_path": null,
+      "depends_on": [
+        "nextclient-rsa-hwid"
+      ],
+      "playtest_required": true,
+      "gitlab_iid": 5,
+      "mr_url": null
+    },
+    {
+      "id": "transparent-bot-tracker-parity",
+      "title": "Transparent YaPB seeding presets & bot-filtered monitor parity (CSBorka / AACGUARD)",
+      "milestone": "v3.0.0-beta.4",
+      "horizon": "present-proof",
+      "area": "ops",
+      "status": "planned",
+      "summary": "Document and verify transparent YaPB dead-hour seeding behavior so bot-filtered server trackers never misclassify ReZE lobbies as fake-player farms.",
+      "spec_path": null,
+      "depends_on": [
+        "ops-eol-positioning"
+      ],
+      "playtest_required": false,
+      "gitlab_iid": 6,
+      "mr_url": null
+    },
+    {
+      "id": "pre-rc-32slot-soak",
+      "title": "Pre-RC 32-slot stress soak & legacy EZ AMXX bridge edge-case polish",
+      "milestone": "v3.0.0-beta.4",
+      "horizon": "present-proof",
+      "area": "native",
+      "status": "planned",
+      "summary": "Run multi-map 32-slot native x86_64 soak scenarios covering ReZE + reze_ez_amxx_i386.so coexistence, hot-reload resilience, and 512 precache headroom.",
+      "spec_path": null,
+      "depends_on": [
+        "nextclient-rsa-hwid",
+        "i18n-core",
+        "zero-wipe-ez-importer"
+      ],
+      "playtest_required": true,
+      "gitlab_iid": 7,
+      "mr_url": null
+    },
+    {
+      "id": "rc-feature-freeze-audit",
+      "title": "Native x86_64 RC certification, Docker upgrade & clean-install verification",
+      "milestone": "v3.0.0-rc.1",
+      "horizon": "present-proof",
+      "area": "ops",
+      "status": "planned",
+      "summary": "Freeze 3.0.0 feature scope and certify all native x86_64 scenarios, release tarballs, Docker :rc upgrades, and glibc/ABI gates.",
+      "spec_path": null,
+      "depends_on": [
+        "pre-rc-32slot-soak"
+      ],
+      "playtest_required": false,
+      "gitlab_iid": 8,
+      "mr_url": null
+    },
+    {
+      "id": "rc-community-playtest",
+      "title": "Community server operator playtest sign-off & blocker resolution",
+      "milestone": "v3.0.0-rc.1",
+      "horizon": "present-proof",
+      "area": "ops",
+      "status": "planned",
+      "summary": "Collect real-server playtest feedback on v3.0.0-rc.1 across Steam, Non-Steam/ReUnion, and NextClient lobbies and resolve all release blockers.",
+      "spec_path": null,
+      "depends_on": [
+        "rc-feature-freeze-audit"
+      ],
+      "playtest_required": true,
+      "gitlab_iid": 9,
+      "mr_url": null
+    },
+    {
+      "id": "ga-stable-promotion",
+      "title": "Promote v3.0.0 Stable GA, :latest Docker image & launch announcement",
+      "milestone": "v3.0.0",
+      "horizon": "present-proof",
+      "area": "ops",
+      "status": "planned",
+      "summary": "Cut annotated v3.0.0 tag from accepted RC, advance server:latest container channel, and publish GA release notes across GitLab and reze.lolocloud.xyz.",
+      "spec_path": null,
+      "depends_on": [
+        "rc-community-playtest"
+      ],
+      "playtest_required": false,
+      "gitlab_iid": 10,
+      "mr_url": null
+    },
+    {
+      "id": "starter-human-classes",
+      "title": "Starter balanced Human Classes preset in configs/reze/classes.json",
+      "milestone": "v3.1.0",
+      "horizon": "present-proof",
+      "area": "js",
+      "status": "planned",
+      "summary": "Populate optional starter human classes (e.g., Runner, Defender, Engineer, Medic) with clean balance defaults and schema validation.",
+      "spec_path": null,
+      "depends_on": [
+        "ga-stable-promotion",
+        "i18n-core"
+      ],
+      "playtest_required": true,
+      "gitlab_iid": 11,
+      "mr_url": null
+    },
+    {
+      "id": "special-modes-seasonal",
+      "title": "Swarm, Armageddon, Multi-Boss round modes & seasonal event overlays",
+      "milestone": "v3.1.0",
+      "horizon": "present-proof",
+      "area": "js",
+      "status": "planned",
+      "summary": "Expand core.json special modes beyond multi/nemesis/lowgrav and add toggleable Halloween/Winter seasonal config overlays for recurring concurrency spikes.",
+      "spec_path": null,
+      "depends_on": [
+        "ga-stable-promotion"
+      ],
+      "playtest_required": true,
+      "gitlab_iid": 12,
+      "mr_url": null
+    },
+    {
+      "id": "cso-pack-private-offload",
+      "title": "Starter CSO-style custom weapon pack with NextClient private-asset offload",
+      "milestone": "v3.1.0",
+      "horizon": "future-proof",
+      "area": "js",
+      "status": "planned",
+      "summary": "Pair custom weapons & skins with automated NextClient private_assets precache offloading and sub-model packing docs so servers stay well below the 512 ceiling.",
+      "spec_path": null,
+      "depends_on": [
+        "nextclient-rsa-hwid",
+        "ga-stable-promotion"
+      ],
+      "playtest_required": true,
+      "gitlab_iid": 13,
+      "mr_url": null
+    },
+    {
+      "id": "cosmetic-vip-eu-toolkit",
+      "title": "Transparent cosmetic non-P2W VIP toolkit (EU Digital Fairness Act safe)",
+      "milestone": "v3.1.0",
+      "horizon": "future-proof",
+      "area": "js",
+      "status": "planned",
+      "summary": "Ship non-P2W VIP perks (chat tags, trails, cosmetic skins, reserved slots) with an EU-compliant transparent monetization guide that avoids lootboxes and dark patterns.",
+      "spec_path": null,
+      "depends_on": [
+        "ga-stable-promotion"
+      ],
+      "playtest_required": true,
+      "gitlab_iid": 14,
+      "mr_url": null
+    },
+    {
+      "id": "xash3d-wasm-cors",
+      "title": "Xash3D FWGS WebAssembly browser/mobile certification & opt-in FastDL CORS",
+      "milestone": "v3.2.0",
+      "horizon": "future-proof",
+      "area": "ops",
+      "status": "planned",
+      "summary": "Validate ReZE HUD, menus, and sprites on Xash3D FWGS WebAssembly browser/mobile clients and add opt-in CORS allowlist support to scripts/fastdl/fastdl_http.py.",
+      "spec_path": null,
+      "depends_on": [
+        "ga-stable-promotion"
+      ],
+      "playtest_required": true,
+      "gitlab_iid": 15,
+      "mr_url": null
+    },
+    {
+      "id": "nextclient-hp-above-999",
+      "title": "NextClient >999 HP extended health HUD for high-HP zombies",
+      "milestone": "v3.2.0",
+      "horizon": "future-proof",
+      "area": "native",
+      "status": "planned",
+      "summary": "Send NextClient extended health updates so 20,000 HP zombies and bosses display accurate HP instead of GoldSrc's 999 HUD cap.",
+      "spec_path": null,
+      "depends_on": [
+        "nextclient-rsa-hwid"
+      ],
+      "playtest_required": true,
+      "gitlab_iid": 16,
+      "mr_url": null
+    },
+    {
+      "id": "browser-demo-and-directory",
+      "title": "Try ReZE in Browser sandbox & verified Powered-by-ReZE server directory",
+      "milestone": "v3.2.0",
+      "horizon": "future-proof",
+      "area": "website",
+      "status": "planned",
+      "summary": "Launch a zero-install browser demo launcher and a strictly <=32-slot, direct-A2S-verified Powered-by-ReZE server list on reze.lolocloud.xyz.",
+      "spec_path": null,
+      "depends_on": [
+        "xash3d-wasm-cors"
+      ],
+      "playtest_required": true,
+      "gitlab_iid": 17,
+      "mr_url": null
+    },
+    {
+      "id": "rehlds-25th-anniv-and-sql-sync",
+      "title": "ReHLDS 25th Anniversary compatibility hedge & optional external SQL leaderboard sync",
+      "milestone": "v3.2.0",
+      "horizon": "future-proof",
+      "area": "native",
+      "status": "planned",
+      "summary": "Track upstream ReHLDS 25th Anniversary binary compatibility to hedge steam_legacy retirement, and add optional async SQLite/MySQL profile mirror export for community web portals.",
+      "spec_path": null,
+      "depends_on": [
+        "zero-wipe-ez-importer",
+        "ga-stable-promotion"
+      ],
+      "playtest_required": false,
+      "gitlab_iid": 18,
+      "mr_url": null
+    }
+  ]
+}

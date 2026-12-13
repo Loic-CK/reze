@@ -10,7 +10,7 @@ Never edit files inside `hlds/`, `build/`, `sdk/`, or `steamcmd/` directly. Reco
 
 | Tracked in Git | Ignored Runtime / Build State |
 | --- | --- |
-| `VERSION`, `CHANGELOG.md`, `AGENTS.md`, `README.md`, `docs/` | `hlds/` — live HLDS/ReHLDS/AMXX binaries, maps, logs, vaults |
+| `VERSION`, `CHANGELOG.md`, `AGENTS.md`, `README.md`, `docs/`, `roadmap/`, `.gitlab/` | `hlds/` — live HLDS/ReHLDS/AMXX binaries, maps, logs, vaults |
 | `native/CMakeLists.txt`, `native/src/` (`*.cpp`, `*.h`, `bots/`, `bridge/`, `js/`, `js_bindings/`, `world/`), `native/ez_compat/` | `build/` — compiled artifacts (`build/native/reze_mm_i386.so`, `reze_ez_amxx_i386.so`) |
 | `native/scripts/` (`main.js`, `core/`, `modules/`, `addons/`, `custom/`, `sdk/`, `tests/`, `types/`) | `sdk/` — external SDK headers (`scripts/fetch-sdk.sh`) |
 | `configs/` (`reze/`, `schemas/`, `amxx/`, `plugins-metamod-*.ini`, `*.example`) | `steamcmd/` — SteamCMD installation |
@@ -28,13 +28,14 @@ Never edit files inside `hlds/`, `build/`, `sdk/`, or `steamcmd/` directly. Reco
   2. Update `VERSION` to `<version>`.
   3. Run `./scripts/deploy.sh --build-native --clean`, `./scripts/gitops-check.sh`, `python3 -m unittest discover -s tests -p "test_*.py"`, and all 3 port-`27099` scenarios on native Linux `x86_64`.
   4. Commit `chore(release): v<version>`, tag `git tag -a v<version> -m "Release v<version>"`, and push `git push origin main --follow-tags`.
-- **Branching & commits:** Remote `origin` is `git@gitlab.com:LoicCK/reze.git`. Keep `main` green and never force-push. Use [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<scope>): <imperative summary>` (`feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `build`, `ci`).
+- **Branching & commits:** Remote `origin` is `git@gitlab.com:LoicCK/reze.git`. Keep `main` green and never force-push. Feature roadmap items branch from `main` as `feat/<id>` and land via GitLab Merge Request (`glab mr create` with `Closes #<iid>`) after Cloud Build verification and maintainer review/playtest; small docs, chore, and roadmap-metadata updates may land directly on `main`. Use [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<scope>): <imperative summary>` (`feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `build`, `ci`).
+- **Roadmap sync:** Canonical roadmap definitions live in `roadmap/roadmap.json` (validated by `roadmap/roadmap.schema.json`) with Just-in-Time AI execution specs in `roadmap/specs/<id>.md`. Regenerate `docs/ROADMAP.md` via `python3 -B scripts/generate_roadmap.py` and sync one-way to GitLab Milestones, scoped labels, and `managed::roadmap` Issues via `python3 -B scripts/sync_roadmap_gitlab.py --dry-run` (then `--apply --write-ids`). Community bugs and feature requests enter via `.gitlab/issue_templates/` without `managed::roadmap` and are never modified by the sync CLI.
 
 ### Git Hooks
 
 Enable shared hooks with `git config core.hooksPath .githooks`:
 
-- `.githooks/pre-commit`: regenerates and stages `docs/reze-api.json` + `docs/REZE_API.md` when API inputs are staged (failing if unstaged API edits exist), runs `scripts/gitops-check.sh --staged --skip-build`, and runs `scripts/build-native.sh` when `native/CMakeLists.txt`, `native/src/**`, or `VERSION` are staged.
+- `.githooks/pre-commit`: regenerates and stages `docs/reze-api.json` + `docs/REZE_API.md` when API inputs are staged, regenerates and stages `docs/ROADMAP.md` when `roadmap/` inputs are staged (failing if unstaged inputs exist), runs `scripts/gitops-check.sh --staged --skip-build`, and runs `scripts/build-native.sh` when `native/CMakeLists.txt`, `native/src/**`, or `VERSION` are staged.
 - `.githooks/pre-push`: rejects invalid or lightweight tags and requires a `VERSION` change to ship with its matching annotated tag.
 
 ---

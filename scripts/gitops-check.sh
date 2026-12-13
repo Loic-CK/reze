@@ -129,13 +129,18 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 2. Validate JSON files in configs/
+# 2. Validate JSON files in configs/ and roadmap/
 # ------------------------------------------------------------------------------
 JSON_FILES=()
 if [[ -d "$ROOT_DIR/configs" ]]; then
     while IFS= read -r jf; do
         JSON_FILES+=("$jf")
     done < <(find "$ROOT_DIR/configs" -type f -name '*.json' | LC_ALL=C sort)
+fi
+if [[ -d "$ROOT_DIR/roadmap" ]]; then
+    while IFS= read -r jf; do
+        JSON_FILES+=("$jf")
+    done < <(find "$ROOT_DIR/roadmap" -type f -name '*.json' | LC_ALL=C sort)
 fi
 
 if [[ ${#JSON_FILES[@]} -eq 0 ]]; then
@@ -349,6 +354,17 @@ if [[ -f "$ROOT_DIR/scripts/check_repo_hygiene.py" ]]; then
         else
             fail "Repository hygiene check failed (see [FAIL] lines above)"
         fi
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 5c. Roadmap schema, JIT spec contract, and docs/ROADMAP.md parity check
+# ------------------------------------------------------------------------------
+if [[ -f "$ROOT_DIR/roadmap/roadmap.json" && -f "$ROOT_DIR/scripts/generate_roadmap.py" ]]; then
+    if python3 -B "$ROOT_DIR/scripts/generate_roadmap.py" --root "$ROOT_DIR" --check; then
+        pass "Roadmap validation & docs/ROADMAP.md parity"
+    else
+        fail "Roadmap validation or docs/ROADMAP.md parity failed (run python3 -B scripts/generate_roadmap.py)"
     fi
 fi
 

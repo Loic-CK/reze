@@ -94,10 +94,19 @@ Use the smallest applicable loop:
   `ReZE Dev <reze-dev@localhost>`.
 - Never rewrite already-pushed history. Fix a wrong identity in an unpushed
   commit with a non-interactive amend and `--reset-author`.
-- Routine verified work is committed and pushed to `main` with
+- Routine feature roadmap items use a feature branch and GitLab Merge Request
+  (`feat/<id>` → `glab mr create` referencing `Closes #<iid>`), with Cloud Build
+  verification and maintainer squash-merge. Small docs, chore, or roadmap
+  metadata tweaks may commit and push directly to `main` with
   `git push origin main`. Releases use `git push origin main --follow-tags`.
   Do not force-push. An explicit instruction not to push, to defer a push, or
   to review before publishing overrides the routine push default.
+- Roadmap governance: canonical roadmap state lives in `roadmap/roadmap.json`
+  with Just-in-Time AI execution specs in `roadmap/specs/<id>.md` (required for
+  `spec-ready`, `in-progress`, and `needs-playtest` items; capped per milestone
+  via `max_items`). Regenerate `docs/ROADMAP.md` with
+  `python3 -B scripts/generate_roadmap.py` and sync to GitLab via
+  `python3 -B scripts/sync_roadmap_gitlab.py --dry-run` / `--apply --write-ids`.
 - After C++ or `VERSION` changes, tell the maintainer that `./start.sh` must be
   restarted once to load the updated plugin. JS/JSON-only changes hot-reload
   through `reze_js_reload` and `reze_reload`.

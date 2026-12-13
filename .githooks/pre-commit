@@ -20,6 +20,21 @@ if grep -Eq "$REZE_API_INPUT_RE" <<< "$staged_files"; then
     git add -- docs/reze-api.json docs/REZE_API.md
 fi
 
+# Regenerate and stage docs/ROADMAP.md when roadmap inputs or output are staged
+ROADMAP_INPUT_RE='^(roadmap/(roadmap\.json|roadmap\.schema\.json|specs/.*\.md)|scripts/generate_roadmap\.py|docs/ROADMAP\.md)$'
+if grep -Eq "$ROADMAP_INPUT_RE" <<< "$staged_files"; then
+    unstaged_files="$(git diff --name-only)"
+    untracked_specs="$(git ls-files --others --exclude-standard -- roadmap)"
+    if grep -Eq "$ROADMAP_INPUT_RE" <<< "$unstaged_files" || grep -Eq '\.(json|md)$' <<< "$untracked_specs"; then
+        echo "[pre-commit] ERROR: Unstaged or untracked changes exist in roadmap inputs or docs/ROADMAP.md." >&2
+        echo "[pre-commit] Stage or stash them before committing so docs/ROADMAP.md matches the commit." >&2
+        exit 1
+    fi
+    echo "[pre-commit] Roadmap inputs staged; validating and regenerating docs/ROADMAP.md..."
+    python3 -B "$ROOT_DIR/scripts/generate_roadmap.py"
+    git add -- docs/ROADMAP.md
+fi
+
 # Run fast staged hygiene, SemVer VERSION, JSON, shell, JS (native/scripts), and Python checks
 "$ROOT_DIR/scripts/gitops-check.sh" --staged --skip-build
 
