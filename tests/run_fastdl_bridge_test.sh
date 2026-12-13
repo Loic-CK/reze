@@ -50,10 +50,23 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if [[ "$GAME_PORT" == "27015" || "$FASTDL_PORT" == "27015" ]]; then
-    echo "[bridge-test] ERROR: refusing live server port 27015." >&2
-    exit 2
-fi
+# Safety guard: ports must be base-10 integers in 1..65535, and the 10#$p
+# numeric comparison rejects leading-zero forms like "027015" that literal
+# string equality would miss.
+validate_port() {
+    local name="$1" val="$2"
+    [[ -n "$val" ]] || return 0
+    if ! [[ "$val" =~ ^[0-9]{1,10}$ ]] || (( 10#$val < 1 || 10#$val > 65535 )); then
+        echo "[bridge-test] ERROR: invalid $name '$val' (expected a base-10 integer in 1..65535)." >&2
+        exit 2
+    fi
+    if (( 10#$val == 27015 )); then
+        echo "[bridge-test] ERROR: refusing live server port 27015." >&2
+        exit 2
+    fi
+}
+validate_port "GAME_PORT" "$GAME_PORT"
+validate_port "FASTDL_PORT" "$FASTDL_PORT"
 
 if [[ -z "$SOURCE_HLDS_ROOT" ]]; then
     # shellcheck source=scripts/lib/paths.sh
@@ -91,7 +104,10 @@ if [[ "$FASTDL_PORT" == "$GAME_PORT" ]]; then
     exit 2
 fi
 
-WORK_DIR="$ROOT_DIR/.reze-fastdl-bridge-test-$$"
+# Stage the disposable root under tests/.tmp (already gitignored) instead of
+# cluttering the repository root.
+mkdir -p "$ROOT_DIR/tests/.tmp"
+WORK_DIR="$ROOT_DIR/tests/.tmp/fastdl-bridge-test-$$"
 if ! mkdir "$WORK_DIR"; then
     echo "[bridge-test] ERROR: disposable root already exists: $WORK_DIR" >&2
     exit 2
@@ -186,7 +202,7 @@ start_isolated_group() {
 
 BASE_URL="http://127.0.0.1:$FASTDL_PORT"
 echo "[bridge-test] Starting FastDL at $BASE_URL..."
-start_isolated_group python3 "$ROOT_DIR/scripts/fastdl.py" \
+start_isolated_group python3 -B "$ROOT_DIR/scripts/fastdl.py" \
     --bind 127.0.0.1 \
     --port "$FASTDL_PORT" \
     --cstrike-dir "$TEST_CSTRIKE" \

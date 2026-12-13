@@ -51,13 +51,13 @@ const ALIVE_RATIO = 0.6;
 const CAST_PERIOD_S = 1.5;
 const BOSS_HIT_PERIOD_S = 2.5;
 
-// First five materia types (fire, ice, wind, heal, gravity, ...)
+// First five materia types (fire, frost, wind, heal, gravity, ...)
 const MATERIA_ROTATION = (() => {
   const types = Array.isArray(materia.MATERIA_TYPES)
     ? materia.MATERIA_TYPES
     : materia.MATERIA_PRESETS
       ? Object.keys(materia.MATERIA_PRESETS)
-      : ["fire", "ice", "wind", "heal", "gravity"];
+      : ["fire", "frost", "wind", "heal", "gravity"];
   return types.slice(0, 5);
 })();
 
@@ -547,6 +547,7 @@ function startStorm(mode) {
 function stopStorm() {
   stopStormTimers();
   stormMode = "off";
+  announcedActiveForKey = "";
   setSimHumanBots(false);
   try {
     lasers.stopGauntlet(false);

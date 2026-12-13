@@ -79,16 +79,22 @@ export function runCoreTests(runner) {
 
   record(
     runSync("standalone_core_humans_zero_armor", () => {
-      const aliveRealHumans = reze.players.alive().filter(
-        (p) => core.isHuman(p.id) && !p.bot && !p.hltv
+      // Include bots: filtering to real humans only can vacuously PASS with
+      // 0 checked players in bot-only scenarios, so require >= 1 human.
+      const aliveHumans = reze.players.alive().filter(
+        (p) => core.isHuman(p.id) && !p.hltv
       );
-      for (const h of aliveRealHumans) {
+      assert(
+        aliveHumans.length >= 1,
+        `no alive humans to verify the zero-armor invariant (found ${aliveHumans.length})`
+      );
+      for (const h of aliveHumans) {
         assert(
           h.armor === 0,
           `human #${h.id} (${h.name}) has unexplained armor=${h.armor} (CS buyzone leak!)`
         );
       }
-      return `real humans=${aliveRealHumans.length} armor=0; bot armor is economy-managed`;
+      return `humans=${aliveHumans.length} (incl. bots) armor=0`;
     })
   );
 
@@ -497,26 +503,31 @@ export function runCoreTests(runner) {
       // Zombies: blocked from firearms, allowed knife (29) + grenades (4/25/9)
       let z = findAliveZombieBot();
       let tempId = 0;
-      if (!z) {
-        const others = reze.players.alive().filter((p) => p.id !== h.id && core.isHuman(p.id));
-        assert(others.length >= 1, "no zombie alive and not enough humans to temp-infect one");
-        tempId = h.id;
-        assert(core.infect(tempId, 0, core.InfectReason.API, false, true) === true, "temp infect failed");
-        z = reze.players.byId(tempId);
+      try {
+        if (!z) {
+          const others = reze.players.alive().filter((p) => p.id !== h.id && core.isHuman(p.id));
+          assert(others.length >= 1, "no zombie alive and not enough humans to temp-infect one");
+          tempId = h.id;
+          assert(core.infect(tempId, 0, core.InfectReason.API, false, true) === true, "temp infect failed");
+          z = reze.players.byId(tempId);
+        }
+        assert(z && core.isZombie(z.id), "no zombie available for pickup test");
+
+        const evFirearm = mkEv(z, 16);
+        classes.onCanHavePlayerItem(evFirearm);
+        assert(evFirearm.canHave === false && evFirearm.cancelled === true, "zombie NOT blocked from firearm pickup");
+        const evKnife = mkEv(z, 29);
+        classes.onCanHavePlayerItem(evKnife);
+        assert(evKnife.canHave === true && evKnife.cancelled === false, "zombie blocked from knife pickup");
+        const evHe = mkEv(z, 4);
+        classes.onCanHavePlayerItem(evHe);
+        assert(evHe.canHave === true && evHe.cancelled === false, "zombie blocked from HE pickup");
+      } finally {
+        // Always undo the temporary infection (humanize no-ops when the
+        // player is already human) so a thrown assertion cannot leak
+        // infected state into later tests.
+        if (tempId) core.humanize(tempId, core.HumanReason.API, true);
       }
-      assert(z && core.isZombie(z.id), "no zombie available for pickup test");
-
-      const evFirearm = mkEv(z, 16);
-      classes.onCanHavePlayerItem(evFirearm);
-      assert(evFirearm.canHave === false && evFirearm.cancelled === true, "zombie NOT blocked from firearm pickup");
-      const evKnife = mkEv(z, 29);
-      classes.onCanHavePlayerItem(evKnife);
-      assert(evKnife.canHave === true && evKnife.cancelled === false, "zombie blocked from knife pickup");
-      const evHe = mkEv(z, 4);
-      classes.onCanHavePlayerItem(evHe);
-      assert(evHe.canHave === true && evHe.cancelled === false, "zombie blocked from HE pickup");
-
-      if (tempId) core.humanize(tempId, core.HumanReason.API, true);
       return "zombie firearm=blocked knife/HE=allowed human=unaffected";
     })
   );
@@ -557,8 +568,8 @@ export function runCoreTests(runner) {
       assert(reze.physics.isNoJumpSlowdown() === false, "isNoJumpSlowdown true after disable");
       reze.physics.setDoubleJump(true, 350, 0, 2);
 
-      const akClip = reze.entities.getWeaponMaxClip(7); // CSW_AK47
-      assert(akClip === 30, `AK47 max clip expected 30, got ${akClip}`);
+      const macClip = reze.entities.getWeaponMaxClip(7); // CSW_MAC10
+      assert(macClip === 30, `MAC10 max clip expected 30, got ${macClip}`);
 
       reze.fx.sparks({ x: 0, y: 0, z: 0 }); // must not throw
 
@@ -569,7 +580,7 @@ export function runCoreTests(runner) {
       h.nextAttack = 0.0;
       h.setFixangle(1); // must not throw
 
-      return `bhopMax=520->${oldMax} akClip=${akClip} sparks/nextAttack/fixangle ok`;
+      return `bhopMax=520->${oldMax} macClip=${macClip} sparks/nextAttack/fixangle ok`;
     })
   );
 
@@ -680,27 +691,32 @@ export function runCoreTests(runner) {
       let z = findAliveZombieBot();
       let tempId = 0;
       const h0 = findAliveHumanBot();
-      if (!z) {
-        assert(h0 !== null, "no human to temp-infect for zombie tests");
-        const others = reze.players.alive().filter((p) => p.id !== h0.id && core.isHuman(p.id));
-        assert(others.length >= 1, "not enough alive humans to temp-infect");
-        tempId = h0.id;
-        assert(core.infect(tempId, 0, core.InfectReason.API, false, true) === true, "temp infect failed");
-        z = reze.players.byId(tempId);
+      try {
+        if (!z) {
+          assert(h0 !== null, "no human to temp-infect for zombie tests");
+          const others = reze.players.alive().filter((p) => p.id !== h0.id && core.isHuman(p.id));
+          assert(others.length >= 1, "not enough alive humans to temp-infect");
+          tempId = h0.id;
+          assert(core.infect(tempId, 0, core.InfectReason.API, false, true) === true, "temp infect failed");
+          z = reze.players.byId(tempId);
+        }
+        assert(z && core.isZombie(z.id), "no zombie available");
+        econ.addCredits(z.id, 200, "selftest_items", false);
+
+        // --- hp_surge: blocked at max(maxHealth,20000), heals +4000 capped ---
+        const maxHp = Math.max(z.maxHealth, 20000);
+        z.health = maxHp;
+        assert(shop.buyItem(z.id, "hp_surge", false) === false, "hp_surge allowed at full HP");
+        z.health = 100;
+        const okHeal = shop.buyItem(z.id, "hp_surge", false);
+        assert(okHeal === true, "hp_surge purchase failed below full HP");
+        assert(z.health === Math.min(100 + 4000, maxHp), `hp_surge gave ${z.health}, expected ${Math.min(4100, maxHp)}`);
+      } finally {
+        // Always undo the temporary infection (humanize no-ops when the
+        // player is already human) so a thrown assertion cannot leak
+        // infected state into later tests.
+        if (tempId) core.humanize(tempId, core.HumanReason.API, true);
       }
-      assert(z && core.isZombie(z.id), "no zombie available");
-      econ.addCredits(z.id, 200, "selftest_items", false);
-
-      // --- hp_surge: blocked at max(maxHealth,20000), heals +4000 capped ---
-      const maxHp = Math.max(z.maxHealth, 20000);
-      z.health = maxHp;
-      assert(shop.buyItem(z.id, "hp_surge", false) === false, "hp_surge allowed at full HP");
-      z.health = 100;
-      const okHeal = shop.buyItem(z.id, "hp_surge", false);
-      assert(okHeal === true, "hp_surge purchase failed below full HP");
-      assert(z.health === Math.min(100 + 4000, maxHp), `hp_surge gave ${z.health}, expected ${Math.min(4100, maxHp)}`);
-
-      if (tempId) core.humanize(tempId, core.HumanReason.API, true);
 
       // --- anti_armor: canBuy blocks at >=100 AP; onBuy sets EXACTLY 100 ---
       // (direct canBuy/onBuy invocation: the config gives anti_armor a 10s cooldown,

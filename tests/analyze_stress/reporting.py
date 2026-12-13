@@ -40,7 +40,22 @@ def build_report(parsed, proc, args):
     total_probe_ms = sum(p["totalMs"] for p in probes) or 0.0
 
     findings = []
-    for e in top_events_total:
+    if not phases:
+        findings.append(
+            "No REZE_PERF phases parsed — the log is empty or unparsable; "
+            "refusing to report a silent PASS"
+        )
+
+    # Diagnose the deduplicated union of the top-totalMs and top-p99Ms event
+    # rankings so rare high-p99 spike events outside the top-15 totalMs list
+    # are still surfaced as findings.
+    event_candidates = list(top_events_total)
+    seen_event_names = {e["name"] for e in event_candidates}
+    for e in top_events_p99:
+        if e["name"] not in seen_event_names:
+            seen_event_names.add(e["name"])
+            event_candidates.append(e)
+    for e in event_candidates:
         share = (e["totalMs"] / total_event_ms * 100.0) if total_event_ms > 0 else 0.0
         if share >= 10.0 or e["p99Ms"] >= 1.0:
             reasons = []
@@ -80,9 +95,13 @@ def build_report(parsed, proc, args):
     js_errors = parsed["jsErrorCount"]
 
     budget_failed = (
-        js_errors > 0 or watchdog_total > 0 or js_avg_exceeded or js_p99_exceeded
+        not phases
+        or js_errors > 0
+        or watchdog_total > 0
+        or js_avg_exceeded
+        or js_p99_exceeded
     )
-    if js_errors > 0 or watchdog_total > 0 or js_avg_exceeded or js_p99_exceeded:
+    if budget_failed:
         status = "fail"
     elif findings:
         status = "warn"

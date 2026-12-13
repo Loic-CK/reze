@@ -80,12 +80,14 @@ class NextClientTests(unittest.TestCase):
         self.assertEqual(validate_against_json_schema(valid_payload, map_schema, "map"), [])
 
         checked_in_path = ROOT / "configs" / "reze" / "nextclient.json"
-        if checked_in_path.is_file():
-            checked_in = json.loads(checked_in_path.read_text(encoding="utf-8"))
-            self.assertEqual(
-                validate_against_json_schema({"nextclient": checked_in}, core_schema, "core"),
-                [],
-            )
+        self.assertTrue(
+            checked_in_path.is_file(),
+            "tracked config missing: configs/reze/nextclient.json")
+        checked_in = json.loads(checked_in_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            validate_against_json_schema({"nextclient": checked_in}, core_schema, "core"),
+            [],
+        )
 
         invalid_payload = {
             "nextclient": {

@@ -1,6 +1,8 @@
 # ReZE Native (Phase A) Live Verification Scenario
-# Boots ze_jurassicpark4 on an isolated port with an explicit test Metamod list.
-# ReZE Native and the YaPB backend are loaded as the two Metamod plugins.
+# Boots ze_jurassicpark4 on an isolated port with PERFLOG_MAX_MS 1.0 and an
+# explicit METAMOD_REPLACE test plugin list: ReZE Native + YaPB are the ONLY
+# two Metamod plugins. This validates the Native + YaPB Metamod replacement
+# stack (zero AMXX loaded) — NOT AMXX coexistence.
 
 MAP ze_jurassicpark4
 TIMEOUT 60
@@ -14,7 +16,7 @@ LOAD_METAMOD addons/yapb/bin/yapb.so
 WAIT_FOR Log file started 25
 SLEEP 1
 
-# Verify ReZE Native alongside AMXX with zero bad loads.
+# Verify the standalone Native stack (no AMXX) with zero bad loads.
 CMD meta list
 SLEEP 1
 CMD reze_bot_status
@@ -51,7 +53,7 @@ CMD reze_native_status
 SLEEP 1
 CMD quit
 
-# Metamod isolation & coexistence assertions
+# Metamod isolation assertions (Native + YaPB replacement stack, zero AMXX)
 EXPECT ReZE Native[[:space:]]+RUN
 EXPECT YaPB[[:space:]]+RUN
 EXPECT 2 plugins, 2 running

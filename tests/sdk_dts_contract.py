@@ -277,6 +277,12 @@ def parse_cpp_callback_types(repo_root):
         if filename.endswith(".cpp"):
             with open(os.path.join(bindings_dir, filename), "r", encoding="utf-8") as fh:
                 sources.append(strip_comments(fh.read()))
+    # The monolithic js_bindings.cpp also defines JSValue callbacks; scan it
+    # too so every callback referenced by SetMethod registrations is covered.
+    bindings_cpp = os.path.join(repo_root, "native", "src", "js_bindings.cpp")
+    if os.path.isfile(bindings_cpp):
+        with open(bindings_cpp, "r", encoding="utf-8") as fh:
+            sources.append(strip_comments(fh.read()))
 
     result = {}
     for source in sources:
@@ -433,8 +439,10 @@ def assert_cpp_native_arity_and_primitive_returns_match_dts(test_case, repo_root
             if not dts_types & {"void", "boolean", "number", "string"}:
                 continue
             with test_case.subTest(owner=owner, method=method, contract="return"):
+                # next(iter(...)) instead of pop(): the inferred set is cached
+                # in cpp_callback_types and must not be mutated in place.
                 test_case.assertIn(
-                    inferred.pop(),
+                    next(iter(inferred)),
                     dts_types,
                     "C++ callback %s has a primitive return type absent from %s"
                     % (callback, signature["return_type"]),

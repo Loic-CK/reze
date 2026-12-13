@@ -103,8 +103,14 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Safety guard: automated tests must never run against the live server port.
-if [[ "$PORT" == "27015" ]]; then
+# Safety guard: PORT must be a base-10 integer in 1..65535, and automated
+# tests must never run against the live server port. The 10#$PORT numeric
+# comparison rejects leading-zero forms like "027015" that string equality misses.
+if ! [[ "$PORT" =~ ^[0-9]{1,10}$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
+    echo "[harness] ERROR: invalid PORT '$PORT' (expected a base-10 integer in 1..65535)." >&2
+    exit 2
+fi
+if (( 10#$PORT == 27015 )); then
     echo "[harness] ERROR: refusing to run tests on live port 27015 (use default 27099)." >&2
     exit 2
 fi
@@ -235,12 +241,16 @@ TEST_FAILED=0
 kill_server_group() {
     if [[ -n "$SERVER_PGID" ]]; then
         kill -TERM -- "-$SERVER_PGID" 2>/dev/null || true
-        sleep 1
-        kill -KILL -- "-$SERVER_PGID" 2>/dev/null || true
+        if kill -0 -- "-$SERVER_PGID" 2>/dev/null; then
+            sleep 1
+            kill -KILL -- "-$SERVER_PGID" 2>/dev/null || true
+        fi
     elif [[ -n "$SERVER_PID" ]]; then
         kill -TERM "$SERVER_PID" 2>/dev/null || true
-        sleep 1
-        kill -KILL "$SERVER_PID" 2>/dev/null || true
+        if kill -0 "$SERVER_PID" 2>/dev/null; then
+            sleep 1
+            kill -KILL "$SERVER_PID" 2>/dev/null || true
+        fi
     fi
 }
 
@@ -249,7 +259,16 @@ cleanup() {
         exec 3>&- 2>/dev/null || true
         FD3_OPEN=0
     fi
-    if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
+    # Always signal the server process group whenever its PGID is known, even
+    # if start.sh (SERVER_PID) already exited: it can die early while leaving
+    # an orphaned hlds_linux behind in the same group, which a kill -0
+    # liveness check on SERVER_PID alone would never clean up.
+    if [[ -n "$SERVER_PGID" ]]; then
+        kill_server_group
+        if [[ -n "$SERVER_PID" ]]; then
+            wait "$SERVER_PID" 2>/dev/null || true
+        fi
+    elif [[ -n "$SERVER_PID" ]]; then
         kill_server_group
         wait "$SERVER_PID" 2>/dev/null || true
     fi
@@ -276,7 +295,9 @@ declare -A LOG_OFFSETS=()
 if [[ -d "$AMXX_LOGS_DIR" ]]; then
     shopt -s nullglob
     for f in "$AMXX_LOGS_DIR"/*.log; do
-        LOG_OFFSETS["$f"]="$(stat -c%s "$f" 2>/dev/null || echo 0)"
+        # Portable byte count (GNU stat -c%s is not available on macOS/BSD).
+        log_size="$(wc -c < "$f" 2>/dev/null | tr -d ' ')"
+        LOG_OFFSETS["$f"]="${log_size:-0}"
     done
     shopt -u nullglob
 fi
@@ -487,7 +508,8 @@ if [[ -d "$AMXX_LOGS_DIR" ]]; then
     shopt -s nullglob
     for f in "$AMXX_LOGS_DIR"/*.log; do
         prev="${LOG_OFFSETS[$f]:-0}"
-        curr="$(stat -c%s "$f" 2>/dev/null || echo 0)"
+        curr="$(wc -c < "$f" 2>/dev/null | tr -d ' ')"
+        [[ -n "$curr" ]] || curr=0
         if (( curr > prev )); then
             base="$(basename "$f")"
             if [[ "$base" == error_*.log ]]; then
@@ -573,51 +595,49 @@ else
     check_pass "Zero failed plugin/module loads"
 fi
 
-# 4. Zero amx_perflog_ms spikes above threshold (skipped in standalone METAMOD_REPLACE mode)
-if [[ $METAMOD_REPLACE -eq 1 ]]; then
-    check_pass "Standalone native mode (AMXX perflog check skipped)"
+# 4. Zero amx_perflog_ms spikes above threshold. Enforced whenever PERFLOG
+# data exists — including standalone METAMOD_REPLACE runs, where native perf
+# output lands in stdout and AMXX_DELTA simply stays empty.
+perf_raw="$(grep -hE 'performance issue\. Function .+ executed more than [0-9]+(\.[0-9]+)?ms' "$AMXX_DELTA" "$STDOUT_CLEAN" 2>/dev/null | sort -u || true)"
+declare -a PERF_VIOLATIONS=()
+declare -a PERF_WARNINGS=()
+
+if [[ -n "$perf_raw" ]]; then
+    while IFS= read -r pline; do
+        [[ -z "$pline" ]] && continue
+        allowed=0
+        for ap in "${ALLOW_PERFLOGS[@]}"; do
+            if printf '%s\n' "$pline" | grep -Eq -- "$ap"; then
+                allowed=1
+                break
+            fi
+        done
+        if [[ $allowed -eq 1 ]]; then
+            PERF_WARNINGS+=("[allowed] $pline")
+            continue
+        fi
+        ms_val="$(printf '%s\n' "$pline" | sed -nE 's/.*executed more than ([0-9]+(\.[0-9]+)?)ms.*/\1/p')"
+        if [[ "$EFFECTIVE_PERF_MS" == "0" || "$EFFECTIVE_PERF_MS" == "0.0" ]]; then
+            PERF_WARNINGS+=("$pline")
+        elif [[ -n "$ms_val" ]] && awk -v v="$ms_val" -v max="$EFFECTIVE_PERF_MS" 'BEGIN { exit !(v + 0 >= max + 0) }'; then
+            PERF_VIOLATIONS+=("$pline")
+        else
+            PERF_WARNINGS+=("$pline")
+        fi
+    done <<< "$perf_raw"
+fi
+
+if (( ${#PERF_WARNINGS[@]} > 0 )); then
+    echo "[INFO] Perflog notes (below threshold or allowlisted):"
+    printf '  %s\n' "${PERF_WARNINGS[@]}"
+fi
+
+if (( ${#PERF_VIOLATIONS[@]} > 0 )); then
+    check_fail "${#PERF_VIOLATIONS[@]} amx_perflog_ms spike(s) >= ${EFFECTIVE_PERF_MS}ms"
+    echo "--- Slow AMXX functions ---" >&2
+    printf '  %s\n' "${PERF_VIOLATIONS[@]}" >&2
 else
-    perf_raw="$(grep -hE 'performance issue\. Function .+ executed more than [0-9]+(\.[0-9]+)?ms' "$AMXX_DELTA" "$STDOUT_CLEAN" 2>/dev/null | sort -u || true)"
-    declare -a PERF_VIOLATIONS=()
-    declare -a PERF_WARNINGS=()
-
-    if [[ -n "$perf_raw" ]]; then
-        while IFS= read -r pline; do
-            [[ -z "$pline" ]] && continue
-            allowed=0
-            for ap in "${ALLOW_PERFLOGS[@]}"; do
-                if printf '%s\n' "$pline" | grep -Eq -- "$ap"; then
-                    allowed=1
-                    break
-                fi
-            done
-            if [[ $allowed -eq 1 ]]; then
-                PERF_WARNINGS+=("[allowed] $pline")
-                continue
-            fi
-            ms_val="$(printf '%s\n' "$pline" | sed -nE 's/.*executed more than ([0-9]+(\.[0-9]+)?)ms.*/\1/p')"
-            if [[ "$EFFECTIVE_PERF_MS" == "0" || "$EFFECTIVE_PERF_MS" == "0.0" ]]; then
-                PERF_WARNINGS+=("$pline")
-            elif [[ -n "$ms_val" ]] && awk -v v="$ms_val" -v max="$EFFECTIVE_PERF_MS" 'BEGIN { exit !(v + 0 >= max + 0) }'; then
-                PERF_VIOLATIONS+=("$pline")
-            else
-                PERF_WARNINGS+=("$pline")
-            fi
-        done <<< "$perf_raw"
-    fi
-
-    if (( ${#PERF_WARNINGS[@]} > 0 )); then
-        echo "[INFO] Perflog notes (below threshold or allowlisted):"
-        printf '  %s\n' "${PERF_WARNINGS[@]}"
-    fi
-
-    if (( ${#PERF_VIOLATIONS[@]} > 0 )); then
-        check_fail "${#PERF_VIOLATIONS[@]} amx_perflog_ms spike(s) >= ${EFFECTIVE_PERF_MS}ms"
-        echo "--- Slow AMXX functions ---" >&2
-        printf '  %s\n' "${PERF_VIOLATIONS[@]}" >&2
-    else
-        check_pass "Zero amx_perflog_ms spikes >= ${EFFECTIVE_PERF_MS}ms"
-    fi
+    check_pass "Zero amx_perflog_ms spikes >= ${EFFECTIVE_PERF_MS}ms"
 fi
 
 # 5. [REZE_NATIVE_TEST] & [ReZE-JS ERROR] markers

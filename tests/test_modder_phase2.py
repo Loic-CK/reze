@@ -314,6 +314,10 @@ process.stdout.write(JSON.stringify(summary));
             ("configs/reze/items.json", "items.schema.json"),
             ("configs/reze/rpg.json", "rpg.schema.json"),
             ("configs/reze/bots.json", "bots.schema.json"),
+            ("configs/reze/precache.json", "precache.schema.json"),
+            ("configs/reze/stripper.json", "stripper.schema.json"),
+            ("configs/reze/retention.json", "retention.schema.json"),
+            ("configs/reze/nextclient.json", "nextclient.schema.json"),
             ("configs/reze/maps/as_oilrig.json", "map.schema.json"),
             ("configs/reze/maps/prefixes/ze_.json", "map.schema.json"),
         ]

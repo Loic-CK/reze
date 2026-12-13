@@ -6,6 +6,8 @@ The compatibility facade preserves the historical `analyze_stress` imports;
 implementation details live under tests/analyze_stress/.
 """
 
+import sys
+
 from analyze_stress import *
 from analyze_stress import (
     _DECODER,

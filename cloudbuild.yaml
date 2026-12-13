@@ -61,6 +61,21 @@ steps:
         fi
         ./scripts/ci/build-and-package.sh "$$SHORT_SHA"
 
+  - id: 'native-abi-contract'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    waitFor: ['build-native']
+    entrypoint: 'bash'
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        if [[ -f .ci-skip-native ]]; then
+          echo "[cloudbuild] Skipping native-abi-contract."
+          exit 0
+        fi
+        REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v
+
   - id: 'package-smoke'
     name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
     waitFor: ['build-native']

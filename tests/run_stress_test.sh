@@ -74,8 +74,14 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Hard safety guard: never touch the live server port.
-if [[ "$PORT" == "27015" ]]; then
+# Hard safety guard: PORT must be a base-10 integer in 1..65535, and the
+# 10#$PORT numeric comparison also rejects leading-zero forms like "027015"
+# that literal string equality would miss.
+if ! [[ "$PORT" =~ ^[0-9]{1,10}$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
+    echo "[stress] ERROR: invalid PORT '$PORT' (expected a base-10 integer in 1..65535)." >&2
+    exit 2
+fi
+if (( 10#$PORT == 27015 )); then
     echo "[stress] ERROR: refusing to run the stress test on live port 27015 (use 27099)." >&2
     exit 2
 fi
@@ -111,7 +117,15 @@ STDOUT_LOG="$STRESS_DIR/stdout.log"
 PROC_CSV="$STRESS_DIR/proc_metrics.csv"
 
 SAMPLER_PID=""
+RUN_PID=""
 cleanup() {
+    # Forward termination to the backgrounded server-test harness so its own
+    # cleanup can shut the HLDS process group down instead of orphaning it.
+    if [[ -n "$RUN_PID" ]]; then
+        kill -TERM "$RUN_PID" 2>/dev/null || true
+        wait "$RUN_PID" 2>/dev/null || true
+        RUN_PID=""
+    fi
     if [[ -n "$SAMPLER_PID" ]] && kill -0 "$SAMPLER_PID" 2>/dev/null; then
         kill "$SAMPLER_PID" 2>/dev/null || true
         wait "$SAMPLER_PID" 2>/dev/null || true
@@ -132,7 +146,7 @@ CLK_TCK="$(getconf CLK_TCK 2>/dev/null || echo 100)"
 
 find_hlds_pid() {
     local port="$1" p cmd
-    [[ "$port" == "27015" ]] && return 1
+    (( 10#$port == 27015 )) && return 1
     for p in /proc/[0-9]*; do
         [[ -r "$p/cmdline" ]] || continue
         cmd="$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" || continue
@@ -157,7 +171,10 @@ proc_sampler() {
         pid="$(find_hlds_pid "$port" || true)"
         ts="$(date +%s)"
         if [[ -n "$pid" ]]; then
-            local stat_line rest utime stime jiffies cpu="0.00"
+            # cpu stays empty on the baseline sample (no prev_jiffies yet) so
+            # analyze_stress skips it instead of averaging an artificial 0.00
+            # that would bias cpuPctAvg downward.
+            local stat_line rest utime stime jiffies cpu=""
             stat_line="$(cat "/proc/$pid/stat" 2>/dev/null)" || stat_line=""
             if [[ -n "$stat_line" ]]; then
                 # Strip "pid (comm)" — comm may contain spaces/parens.
@@ -203,9 +220,14 @@ if [[ "$KEEP_LOGS" -eq 1 ]]; then
     RUN_ARGS+=(--keep-logs)
 fi
 
+# Backgrounded + waited so cleanup() can forward SIGTERM to this child on
+# interruption (its own TERM trap then tears down the server process group).
 FASTDL=0 PORT="$PORT" MAXPLAYERS="$MAXPLAYERS" TICRATE="$TICRATE" \
-    "$SCRIPT_DIR/run_server_test.sh" "${RUN_ARGS[@]}" "$SCENARIO_PATH"
+    "$SCRIPT_DIR/run_server_test.sh" "${RUN_ARGS[@]}" "$SCENARIO_PATH" &
+RUN_PID=$!
+wait "$RUN_PID"
 RUN_RC=$?
+RUN_PID=""
 
 # Stop the background sampler strictly via the recorded PID.
 if [[ -n "$SAMPLER_PID" ]] && kill -0 "$SAMPLER_PID" 2>/dev/null; then
@@ -237,7 +259,7 @@ if [[ -f "$STDOUT_LOG" ]]; then
     if [[ -n "$MAX_JS_P99_MS" ]]; then
         ANALYZE_ARGS+=(--max-js-p99-ms "$MAX_JS_P99_MS")
     fi
-    python3 "$SCRIPT_DIR/analyze_stress.py" "${ANALYZE_ARGS[@]}"
+    python3 -B "$SCRIPT_DIR/analyze_stress.py" "${ANALYZE_ARGS[@]}"
     ANALYZE_RC=$?
 else
     echo "[stress] ERROR: $STDOUT_LOG not found; cannot analyze telemetry." >&2

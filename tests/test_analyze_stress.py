@@ -329,6 +329,84 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(data["topEventsByTotalMs"][0]["name"], "mayhem.tick")
 
 
+class ReportingEdgeCaseTests(unittest.TestCase):
+    """Empty-log FAIL semantics and top-p99 spike findings (Batch 13)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_empty_log_reports_fail_not_silent_pass(self):
+        log = write_tmp(
+            self.tmp.name, "empty.log",
+            "L 0] some server noise without any REZE_PERF markers\n",
+        )
+        args = az.build_arg_parser().parse_args(["--log", log])
+        report = az.build_report(az.parse_log(log), None, args)
+        diag = report["diagnosis"]
+        self.assertEqual(diag["status"], "fail")
+        self.assertTrue(report["budget"]["failed"])
+        self.assertTrue(
+            any("No REZE_PERF phases parsed" in f for f in diag["findings"]),
+            diag["findings"],
+        )
+
+    def test_empty_log_fail_on_budget_exits_nonzero(self):
+        log = write_tmp(self.tmp.name, "empty2.log", "no telemetry here\n")
+        rc = az.main(["--log", log, "--fail-on-budget"])
+        self.assertEqual(rc, 1)
+        # Without --fail-on-budget the analyzer still exits 0, but the report
+        # itself must carry the FAIL status.
+        json_path = os.path.join(self.tmp.name, "out.json")
+        rc = az.main(["--log", log, "--json-out", json_path])
+        self.assertEqual(rc, 0)
+        with open(json_path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        self.assertEqual(data["diagnosis"]["status"], "fail")
+        self.assertTrue(data["budget"]["failed"])
+
+    def test_top_p99_spike_outside_top_totals_is_diagnosed(self):
+        # 16 filler events keep "spike.tick" out of the top-15 totalMs ranking,
+        # but its huge p99 lands it in the top-10 p99 ranking; the deduplicated
+        # union of both rankings must still surface it as a finding.
+        lines = [
+            "REZE_PERF_BEGIN:bots_30p_combat",
+            'REZE_PERF_SUMMARY:{"frames":1000,"durationMs":10000.0,'
+            '"wallMs":{"avg":1.0,"p99":1.2},"jsMs":{"avg":0.2,"p99":0.5,"max":1.0},'
+            '"vm":{"watchdogTrips":0}}',
+        ]
+        for i in range(16):
+            lines.append(
+                'REZE_PERF_EVENT:{"name":"filler_%02d","calls":100,"totalMs":50.0,'
+                '"avgMs":0.5,"p95Ms":0.6,"p99Ms":0.7,"maxMs":0.9}' % i
+            )
+        lines.append(
+            'REZE_PERF_EVENT:{"name":"spike.tick","calls":2,"totalMs":0.1,'
+            '"avgMs":0.05,"p95Ms":9.0,"p99Ms":12.0,"maxMs":12.0}'
+        )
+        lines.append("REZE_PERF_END:bots_30p_combat")
+        log = write_tmp(self.tmp.name, "spike.log", "\n".join(lines) + "\n")
+
+        args = az.build_arg_parser().parse_args(["--log", log])
+        report = az.build_report(az.parse_log(log), None, args)
+
+        # Sanity: the spike is NOT in the top-15 totalMs table...
+        self.assertNotIn(
+            "spike.tick", [e["name"] for e in report["topEventsByTotalMs"]]
+        )
+        # ...but it IS in the top-p99 table and diagnosed via the union.
+        self.assertIn(
+            "spike.tick", [e["name"] for e in report["topEventsByP99Ms"]]
+        )
+        findings = report["diagnosis"]["findings"]
+        self.assertTrue(
+            any("spike.tick" in f and "p99Ms" in f for f in findings), findings
+        )
+        # Budgets are fine here: the spike alone must not flip the budget.
+        self.assertFalse(report["budget"]["failed"])
+        self.assertEqual(report["diagnosis"]["status"], "warn")
+
+
 class BudgetExitCodeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

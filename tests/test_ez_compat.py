@@ -120,6 +120,19 @@ REQUIRED_FORWARDS = {
 
 
 class EzCompatTest(unittest.TestCase):
+    def _require_native_binaries(self):
+        """CI gate: REZE_REQUIRE_NATIVE_BINARIES=1 turns missing .so files into
+        hard failures instead of silent skips, so ABI checks actually execute."""
+        if os.environ.get("REZE_REQUIRE_NATIVE_BINARIES") != "1":
+            return
+        missing = [p for p in (EZ_AMXX_SO, REZE_MM_SO) if not os.path.isfile(p)]
+        if missing:
+            self.fail(
+                "REZE_REQUIRE_NATIVE_BINARIES=1 but native binaries are missing: %s "
+                "(build them first, e.g. ./scripts/deploy.sh --build-native --clean)"
+                % ", ".join(missing)
+            )
+
     def test_all_escapers_zone_natives_registered(self):
         found = set()
         for fn in ("natives_core.cpp", "natives_items.cpp", "natives_classes.cpp", "natives_legacy.cpp"):
@@ -163,6 +176,7 @@ class EzCompatTest(unittest.TestCase):
     def test_cpp_host_and_amxx_module_abi(self):
         if sys.platform == "darwin":
             self.skipTest("32-bit Linux AMXX ABI binaries are validated by mac-dev cross-build")
+        self._require_native_binaries()
         with tempfile.TemporaryDirectory() as tmp:
             exe = os.path.join(tmp, "ez_compat_host_test")
             cmd = [
@@ -183,6 +197,7 @@ class EzCompatTest(unittest.TestCase):
             self.assertIn("ALL PASS", run.stdout)
 
     def test_built_shared_libraries_export_abi_symbols(self):
+        self._require_native_binaries()
         if not (os.path.isfile(REZE_MM_SO) and os.path.isfile(EZ_AMXX_SO)):
             self.skipTest("Native .so binaries not built yet")
         mm_syms = subprocess.check_output(["nm", "-D", "--defined-only", REZE_MM_SO], text=True)

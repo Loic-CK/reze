@@ -524,7 +524,6 @@ const { selectBestAbility } = await import("./native/scripts/addons/boss_ai/abil
 const materia = await import("./native/scripts/addons/materia.js");
 const materiaFx = await import("./native/scripts/addons/materia_effects.js");
 const hud = await import("./native/scripts/modules/hud.js");
-const { renderAllHuds } = await import("./native/scripts/modules/hud/renderers.js");
 
 const shownMenus = [];
 const p1 = {
@@ -548,8 +547,8 @@ assert.deepEqual(picked, ["main:1"]);
 uMain();
 uMore();
 
-// 2. Admin custom menu item
-admin.setAdminChecker?.(() => true);
+// 2. Admin custom menu item (authorization is exercised through the real
+// permissions pipeline below: users.ini + initAdminPermissions()).
 shop.setAdminChecker(() => true);
 const admCalls = [];
 const uAdm = admin.registerAdminMenuItem({ id: "my_tool", label: "My Tool", category: "custom", onSelect: (id) => admCalls.push(id) });
@@ -608,42 +607,16 @@ assert.deepEqual(matLog, ["cast", "tick", "clearP:1", "clearAll"]);
 uMat();
 assert.equal(materia.MATERIA_TYPES.includes("holy"), false);
 
-// 5. HUD status segment provider
+// 5. HUD status segment provider — verified through the REAL hud module:
+// registerStatusSegmentProvider feeds the module-internal hudRuntime that
+// initHud()/tick_10hz render against, so no hand-rolled fake runtime array.
 const uSeg = hud.registerStatusSegmentProvider((id) => `VIP#${id}`);
-const fakeRuntime = {
-  reze: globalThis.__REZE_MOCK__,
-  cfg: await import("./native/scripts/core/config.js"),
-  core: await import("./native/scripts/core/engine.js"),
-  classes: await import("./native/scripts/modules/classes.js"),
-  director: await import("./native/scripts/modules/director.js"),
-  econ: await import("./native/scripts/modules/economy.js"),
-  maxSlots: 32,
-  hudEnabled: true,
-  refreshHz: 2,
-  showDefendBar: false,
-  showBossBar: false,
-  freezeUntilSeconds: 10,
-  colorHuman: [90, 200, 255],
-  colorZombie: [255, 90, 70],
-  statusChannel: 1,
-  objectiveChannel: 2,
-  speedChannel: 4,
-  slotPrefs: { 1: { preset: 1, speed: false, icons: false, bartime: false } },
-  hadTopObjective: [false, false],
-  personalBarUntil: [0, 0],
-  lastDefendBarSent: [false, false],
-  lastMoneySent: [-1, -1],
-  sentStatusIcons: [new Map(), new Map()],
-  bossSummaryProviders: [],
-  escalationSummaryProviders: [],
-  statusEffectProviders: [],
-  statusSegmentProviders: [(id) => `VIP#${id}`],
-  playerClassOverrides: [null, null],
-  countdownState: { active: false, secondsLeft: 0 },
-  defendTotal: 1,
-};
-renderAllHuds(fakeRuntime, [p1], false, 0, 1);
-assert.equal(shownMenus.some((m) => typeof m.hud === "string" && m.hud.includes("VIP#1")), true);
+hud.initHud();
+mock.emit("tick_10hz", mock._gameTime);
+assert.equal(
+  shownMenus.some((m) => typeof m.hud === "string" && m.hud.includes("VIP#1")),
+  true
+);
 uSeg();
 """)
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)

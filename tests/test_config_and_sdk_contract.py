@@ -187,9 +187,11 @@ class ConfigAndSdkContractTests(unittest.TestCase):
             origins[domain] = "configs/reze/%s.json" % domain
         for opt_domain in ("precache", "stripper", "retention", "nextclient"):
             opt_path = os.path.join(REPO_ROOT, "configs", "reze", "%s.json" % opt_domain)
-            if os.path.isfile(opt_path):
-                core[opt_domain] = load_json("configs/reze/%s.json" % opt_domain)
-                origins[opt_domain] = "configs/reze/%s.json" % opt_domain
+            self.assertTrue(
+                os.path.isfile(opt_path),
+                "tracked domain config missing: configs/reze/%s.json" % opt_domain)
+            core[opt_domain] = load_json("configs/reze/%s.json" % opt_domain)
+            origins[opt_domain] = "configs/reze/%s.json" % opt_domain
         program = r"""
           import { validateEffectiveConfig } from
             "./native/scripts/core/config_validation.js";
@@ -450,12 +452,14 @@ class ConfigAndSdkContractTests(unittest.TestCase):
 
     def test_stripper_domain_validation_contract(self):
         stripper_path = os.path.join(REPO_ROOT, "configs", "reze", "stripper.json")
-        if os.path.isfile(stripper_path):
-            checked_in = load_json("configs/reze/stripper.json")
-            self.assertIsInstance(checked_in.get("enabled"), bool)
-            self.assertIsInstance(checked_in.get("log_actions"), bool)
-            for key in ("filter", "modify", "add"):
-                self.assertIsInstance(checked_in.get(key), list)
+        self.assertTrue(
+            os.path.isfile(stripper_path),
+            "tracked config missing: configs/reze/stripper.json")
+        checked_in = load_json("configs/reze/stripper.json")
+        self.assertIsInstance(checked_in.get("enabled"), bool)
+        self.assertIsInstance(checked_in.get("log_actions"), bool)
+        for key in ("filter", "modify", "add"):
+            self.assertIsInstance(checked_in.get(key), list)
 
         payload = {
             "valid": {
@@ -502,11 +506,13 @@ class ConfigAndSdkContractTests(unittest.TestCase):
 
     def test_retention_domain_validation_contract(self):
         retention_path = os.path.join(REPO_ROOT, "configs", "reze", "retention.json")
-        if os.path.isfile(retention_path):
-            checked_in = load_json("configs/reze/retention.json")
-            self.assertIn("quests", checked_in)
-            self.assertIn("happy_hour", checked_in)
-            self.assertIn("discord", checked_in)
+        self.assertTrue(
+            os.path.isfile(retention_path),
+            "tracked config missing: configs/reze/retention.json")
+        checked_in = load_json("configs/reze/retention.json")
+        self.assertIn("quests", checked_in)
+        self.assertIn("happy_hour", checked_in)
+        self.assertIn("discord", checked_in)
 
         payload = {
             "valid": {
@@ -547,15 +553,17 @@ class ConfigAndSdkContractTests(unittest.TestCase):
 
     def test_nextclient_domain_validation_contract(self):
         nextclient_path = os.path.join(REPO_ROOT, "configs", "reze", "nextclient.json")
-        if os.path.isfile(nextclient_path):
-            checked_in = load_json("configs/reze/nextclient.json")
-            self.assertIsInstance(checked_in.get("enabled"), bool)
-            self.assertIsInstance(checked_in.get("welcome_message"), bool)
-            self.assertTrue(is_finite_number(checked_in.get("bonus_xp_mult")) and checked_in["bonus_xp_mult"] >= 0)
-            self.assertIsInstance(checked_in.get("cvar_sandbox"), dict)
-            self.assertIsInstance(checked_in.get("boss_hud_sprite"), dict)
-            self.assertIsInstance(checked_in.get("materia_hud_sprite"), dict)
-            self.assertIsInstance(checked_in.get("private_assets"), list)
+        self.assertTrue(
+            os.path.isfile(nextclient_path),
+            "tracked config missing: configs/reze/nextclient.json")
+        checked_in = load_json("configs/reze/nextclient.json")
+        self.assertIsInstance(checked_in.get("enabled"), bool)
+        self.assertIsInstance(checked_in.get("welcome_message"), bool)
+        self.assertTrue(is_finite_number(checked_in.get("bonus_xp_mult")) and checked_in["bonus_xp_mult"] >= 0)
+        self.assertIsInstance(checked_in.get("cvar_sandbox"), dict)
+        self.assertIsInstance(checked_in.get("boss_hud_sprite"), dict)
+        self.assertIsInstance(checked_in.get("materia_hud_sprite"), dict)
+        self.assertIsInstance(checked_in.get("private_assets"), list)
 
         payload = {
             "valid": {
