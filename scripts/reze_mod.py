@@ -96,16 +96,25 @@ def validate_against_schema(value: Any, schema: dict[str, Any], path_str: str = 
             errors.append(f"{path_str}: string shorter than minLength={schema['minLength']}")
         if "maxLength" in schema and len(value) > schema["maxLength"]:
             errors.append(f"{path_str}: string longer than maxLength={schema['maxLength']}")
+        if "pattern" in schema and not re.search(schema["pattern"], value):
+            errors.append(f"{path_str}: string {value!r} does not match pattern {schema['pattern']!r}")
 
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         if "minimum" in schema and value < schema["minimum"]:
             errors.append(f"{path_str}: value {value} < minimum {schema['minimum']}")
+        if "exclusiveMinimum" in schema and value <= schema["exclusiveMinimum"]:
+            errors.append(f"{path_str}: value {value} <= exclusiveMinimum {schema['exclusiveMinimum']}")
         if "maximum" in schema and value > schema["maximum"]:
             errors.append(f"{path_str}: value {value} > maximum {schema['maximum']}")
 
-    if isinstance(value, list) and "items" in schema and isinstance(schema["items"], dict):
-        for idx, item in enumerate(value):
-            errors.extend(validate_against_schema(item, schema["items"], f"{path_str}[{idx}]"))
+    if isinstance(value, list):
+        if "minItems" in schema and len(value) < schema["minItems"]:
+            errors.append(f"{path_str}: array shorter than minItems={schema['minItems']}")
+        if "maxItems" in schema and len(value) > schema["maxItems"]:
+            errors.append(f"{path_str}: array longer than maxItems={schema['maxItems']}")
+        if "items" in schema and isinstance(schema["items"], dict):
+            for idx, item in enumerate(value):
+                errors.extend(validate_against_schema(item, schema["items"], f"{path_str}[{idx}]"))
 
     if isinstance(value, dict):
         for req in schema.get("required", []):
@@ -160,9 +169,14 @@ def scan_js_traps(file_path: Path, root: Path, *, is_entrypoint: bool = False) -
             continue
         if fn_name in ("setTimeout", "setInterval") and imports_timer_from_reze:
             continue
-        errors.append(
-            f"{label}: bare global {fn_name}() is unavailable in QuickJS (use ctx.{fn_name} or reze.{fn_name})"
-        )
+        if fn_name in ("clearTimeout", "clearInterval"):
+            errors.append(
+                f"{label}: bare global {fn_name}() is unavailable in QuickJS (use ctx.clearTimer or reze.clearTimer)"
+            )
+        else:
+            errors.append(
+                f"{label}: bare global {fn_name}() is unavailable in QuickJS (use ctx.{fn_name} or reze.{fn_name})"
+            )
 
     if is_entrypoint and not ENTRY_EXPORT_RE.search(clean):
         errors.append(
@@ -234,12 +248,13 @@ def run_check(root: Path, target_path: Path | None = None) -> dict[str, Any]:
 
     for jf in js_targets:
         if node_bin:
-            proc = subprocess.run(
-                [node_bin, "--input-type=module", "--check"],
-                stdin=jf.open("rb"),
-                capture_output=True,
-                check=False,
-            )
+            with jf.open("rb") as fh:
+                proc = subprocess.run(
+                    [node_bin, "--input-type=module", "--check"],
+                    stdin=fh,
+                    capture_output=True,
+                    check=False,
+                )
             checked["js_syntax"] += 1
             if proc.returncode != 0:
                 stderr = proc.stderr.decode("utf-8", errors="replace").strip()
@@ -253,12 +268,13 @@ def run_check(root: Path, target_path: Path | None = None) -> dict[str, Any]:
 
     for mf in mjs_targets:
         if node_bin:
-            proc = subprocess.run(
-                [node_bin, "--input-type=module", "--check"],
-                stdin=mf.open("rb"),
-                capture_output=True,
-                check=False,
-            )
+            with mf.open("rb") as fh:
+                proc = subprocess.run(
+                    [node_bin, "--input-type=module", "--check"],
+                    stdin=fh,
+                    capture_output=True,
+                    check=False,
+                )
             checked["js_syntax"] += 1
             if proc.returncode != 0:
                 errors.append(f"{_rel(root, mf)}: test syntax error: {proc.stderr.decode('utf-8', errors='replace').strip()}")
@@ -289,6 +305,11 @@ def run_check(root: Path, target_path: Path | None = None) -> dict[str, Any]:
         schema_file: Path | None = None
         if jpath.resolve() == manifest_path.resolve():
             schema_file = schemas_dir / "plugins.schema.json"
+        elif jpath.is_relative_to(configs_dir / "maps") and not jpath.name.endswith(".local.json"):
+            # Map / prefix overlays share one schema (all-optional root rule).
+            cand = schemas_dir / "map.schema.json"
+            if cand.is_file():
+                schema_file = cand
         elif jpath.parent.resolve() == configs_dir.resolve() and not jpath.name.endswith(".local.json"):
             cand = schemas_dir / f"{jpath.stem}.schema.json"
             if cand.is_file():
@@ -456,6 +477,8 @@ def _snapshot_mtimes(root: Path) -> dict[Path, int]:
 
 
 def cmd_watch(args: argparse.Namespace, root: Path) -> int:
+    interval = max(0.1, float(args.interval))
+
     def run_cycle() -> int:
         res = run_check(root)
         for w in res["warnings"]:
@@ -481,10 +504,10 @@ def cmd_watch(args: argparse.Namespace, root: Path) -> int:
         return rc
 
     prev = _snapshot_mtimes(root)
-    print(f"[reze-mod] Watching custom/ scripts & configs every {args.interval}s (Ctrl+C to stop)...")
+    print(f"[reze-mod] Watching custom/ scripts & configs every {interval}s (Ctrl+C to stop)...")
     try:
         while True:
-            time.sleep(args.interval)
+            time.sleep(interval)
             curr = _snapshot_mtimes(root)
             if curr != prev:
                 prev = curr

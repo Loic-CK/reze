@@ -3,11 +3,24 @@
  * offline Node.js testing without HLDS.
  */
 
+import { createHash, randomBytes } from "node:crypto";
+
 export const CsTeam = { Unassigned: 0, Terrorist: 1, CT: 2, Spectator: 3 };
 export const ArmorType = { None: 0, Kevlar: 1, VestHelm: 2 };
 export const GiveType = { Append: 0, Replace: 1, DropAndReplace: 2 };
 export const WinStatus = { None: 0, CTs: 1, Terrorists: 2, Draw: 3 };
 export const GrenadeSlot = { HE: 0, Flash: 1, Smoke: 2 };
+
+/** Normalize legacy `[x, y, z]` arrays or `{x, y, z}` objects to a Vec3 object. */
+function toVec3(v, fallback = { x: 0, y: 0, z: 0 }) {
+  if (Array.isArray(v)) {
+    return { x: Number(v[0]) || 0, y: Number(v[1]) || 0, z: Number(v[2]) || 0 };
+  }
+  if (v && typeof v === "object") {
+    return { x: Number(v.x) || 0, y: Number(v.y) || 0, z: Number(v.z) || 0 };
+  }
+  return { ...fallback };
+}
 
 function parseSemVer(version) {
   const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version || ""));
@@ -62,9 +75,9 @@ export function createMockPlayer(opts = {}) {
     armorType: Number(opts.armorType ?? ArmorType.None),
     gravity: Number(opts.gravity ?? 1.0),
     maxSpeed: Number(opts.maxSpeed ?? 250.0),
-    origin: Array.isArray(opts.origin) ? opts.origin.slice(0, 3) : [0, 0, 0],
-    velocity: Array.isArray(opts.velocity) ? opts.velocity.slice(0, 3) : [0, 0, 0],
-    angles: Array.isArray(opts.angles) ? opts.angles.slice(0, 3) : [0, 0, 0],
+    origin: toVec3(opts.origin),
+    velocity: toVec3(opts.velocity),
+    angles: toVec3(opts.angles),
     flags: Number(opts.flags ?? 0),
     activeWeapon: String(opts.activeWeapon ?? "weapon_m4a1"),
     adminFlags: String(opts.adminFlags ?? ""),
@@ -93,10 +106,14 @@ export function createMockPlayer(opts = {}) {
     consolePrint(msg) {
       this.consoleLog.push(String(msg ?? ""));
     },
-    dhud(msg, opts2) {
+    dhud(a, b) {
+      // Real native order is (opts, text); legacy mock callers pass (text, opts).
+      const [opts2, msg] = typeof a === "string" ? [b, a] : [a, b];
       this.hudLog.push({ kind: "dhud", msg: String(msg ?? ""), opts: opts2 || null });
     },
-    hud(msg, opts2) {
+    hud(a, b) {
+      // Real native order is (opts, text); legacy mock callers pass (text, opts).
+      const [opts2, msg] = typeof a === "string" ? [b, a] : [a, b];
       this.hudLog.push({ kind: "hud", msg: String(msg ?? ""), opts: opts2 || null });
     },
     centerPrint(msg) {
@@ -130,13 +147,13 @@ export function createMockPlayer(opts = {}) {
       this.gravity = Number(g);
     },
     setOrigin(pos) {
-      this.origin = [Number(pos[0] || 0), Number(pos[1] || 0), Number(pos[2] || 0)];
+      this.origin = toVec3(pos);
     },
     setVelocity(vel) {
-      this.velocity = [Number(vel[0] || 0), Number(vel[1] || 0), Number(vel[2] || 0)];
+      this.velocity = toVec3(vel);
     },
     applyKnockback(vel, opts2) {
-      this.knockbacks.push({ vel: vel.slice(0, 3), opts: opts2 || null });
+      this.knockbacks.push({ vel: toVec3(vel), opts: opts2 || null });
     },
     slay() {
       this.alive = false;
@@ -381,6 +398,7 @@ export function createRezeMock(options = {}) {
     },
     server: {
       print(msg) { prints.push(String(msg ?? "")); },
+      log(msg) { prints.push(String(msg ?? "")); },
       warn(msg) { warns.push(String(msg ?? "")); },
       error(msg) { errors.push(String(msg ?? "")); },
       command(cmd) { commandsRun.push(String(cmd ?? "")); },
@@ -394,6 +412,16 @@ export function createRezeMock(options = {}) {
       writeFile(p, content) {
         mock.addVirtualFile(p, content);
         return true;
+      },
+      writeFileAtomic(p, content) {
+        mock.addVirtualFile(p, content);
+        return true;
+      },
+      deleteFile(p) { return files.delete(String(p)); },
+      sha256(text) { return createHash("sha256").update(String(text ?? "")).digest("hex"); },
+      randomHex(bytes = 16) {
+        const n = Math.min(64, Math.max(1, Math.trunc(Number(bytes)) || 16));
+        return randomBytes(n).toString("hex");
       },
       listDir(d) { return (dirs.get(String(d).replace(/\/+$/, "")) || []).slice(); },
       precacheModel(p) { return precacheInto(modelMap, p, "model"); },
@@ -442,6 +470,8 @@ export function createRezeMock(options = {}) {
       getCvarFloat(name) { return Number(cvars.get(name) ?? 0) || 0; },
       getCvarInt(name) { return Math.trunc(Number(cvars.get(name) ?? 0) || 0); },
       setCvar(name, value) { cvars.set(name, String(value)); },
+      setCvarFloat(name, value) { cvars.set(String(name), String(Number(value) || 0)); },
+      setCvarString(name, value) { cvars.set(String(name), String(value ?? "")); },
       changeMap(nextMap) { mapName = String(nextMap); },
       endRound(status) { mock.emit("round_end", { status: Number(status ?? 0) }); },
       vmStats() {
@@ -552,16 +582,29 @@ export function createRezeMock(options = {}) {
         const nsMap = storageMap.get(ns);
         return nsMap ? [...nsMap.keys()] : [];
       },
+      // Native aliases (js_bindings.cpp): storage.get/set/del mirror load/save/remove.
+      get(ns, k) { return this.load(ns, k); },
+      set(ns, k, v) { return this.save(ns, k, v); },
+      del(ns, k) { return this.remove(ns, k); },
+    },
+    // Native convenience alias (js_bindings.cpp): cvar.getFloat/getString/setFloat/setString.
+    cvar: {
+      getFloat(name) { return Number(cvars.get(String(name)) ?? 0) || 0; },
+      getString(name) { return String(cvars.get(String(name)) ?? ""); },
+      setFloat(name, value) { cvars.set(String(name), String(Number(value) || 0)); },
+      setString(name, value) { cvars.set(String(name), String(value ?? "")); },
     },
     hud: { showSync() {}, clear() {} },
     sound: { play() {}, emit() {} },
     fx: { beamPoints() {}, explosion() {}, sprite() {}, particle() {} },
     vec: {
-      add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; },
-      sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; },
-      scale(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; },
-      length(a) { return Math.hypot(a[0], a[1], a[2]); },
-      distance(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); },
+      // Native Vec3 values are {x, y, z} objects; legacy [x, y, z] arrays are
+      // accepted for compatibility but normalized to objects.
+      add(a, b) { const x = toVec3(a), y = toVec3(b); return { x: x.x + y.x, y: x.y + y.y, z: x.z + y.z }; },
+      sub(a, b) { const x = toVec3(a), y = toVec3(b); return { x: x.x - y.x, y: x.y - y.y, z: x.z - y.z }; },
+      scale(a, s) { const x = toVec3(a); return { x: x.x * s, y: x.y * s, z: x.z * s }; },
+      length(a) { const x = toVec3(a); return Math.hypot(x.x, x.y, x.z); },
+      distance(a, b) { const x = toVec3(a), y = toVec3(b); return Math.hypot(x.x - y.x, x.y - y.y, x.z - y.z); },
     },
     bsp: {
       getMapData() {

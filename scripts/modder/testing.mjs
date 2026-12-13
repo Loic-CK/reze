@@ -114,6 +114,7 @@ export async function createTestRuntime(options = {}) {
 
   const loaded = [];
   let nextPlayerId = 1;
+  let reloadCount = 0;
 
   async function loadPlugin(defOrPath, opts = {}) {
     let rawDef;
@@ -273,7 +274,8 @@ export async function createTestRuntime(options = {}) {
   function mapStart(mapName = "ze_mock_map") {
     mock.server.mapName = String(mapName);
     mock._precacheOpen = true;
-    mock.emit("map_start", { mapName: mock.server.mapName });
+    // The native host dispatches map_start with the plain map name string.
+    mock.emit("map_start", mock.server.mapName);
     mock._precacheOpen = false;
     return mock.server.mapName;
   }
@@ -301,6 +303,10 @@ export async function createTestRuntime(options = {}) {
   }
 
   async function hotReload() {
+    // Mirror the native js_host.cpp sequence: prepare_reload snapshots on the
+    // old context, before_reload cleans it up, and after_reload restores on
+    // the fresh context with the numeric reload count.
+    mock.emit("prepare_reload");
     mock.emit("before_reload", {});
     for (let i = loaded.length - 1; i >= 0; i--) {
       const entry = loaded[i];
@@ -348,7 +354,8 @@ export async function createTestRuntime(options = {}) {
       await entry.def.setup(entry.ctx);
       if (typeof entry.def.restore === "function") entry.def.restore(entry.ctx);
     }
-    mock.emit("after_reload", {});
+    reloadCount += 1;
+    mock.emit("after_reload", reloadCount);
   }
 
   function dispose() {

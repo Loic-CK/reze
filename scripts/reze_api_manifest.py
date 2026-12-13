@@ -180,6 +180,27 @@ def binding_coverage(parsed: dict[str, Any], cpp: dict[str, Any]) -> dict[str, A
     }
 
 
+_MEMBER_DRIFT_FIELDS = (
+    ("nativeOnlyMethods", "native-only methods"),
+    ("declarationOnlyMethods", "declaration-only methods"),
+    ("nativeOnlyProperties", "native-only properties"),
+    ("declarationOnlyProperties", "declaration-only properties"),
+)
+
+
+def member_drift_details(entry: dict[str, Any]) -> list[str]:
+    """Human-readable drift descriptions for a namespace/handle drift record."""
+    parts = []
+    for field, label in _MEMBER_DRIFT_FIELDS:
+        if entry.get(field):
+            parts.append(f"{label}: {', '.join(entry[field])}")
+    if entry.get("mutabilityDrift"):
+        parts.append(
+            "mutability drift: " + ", ".join(sorted(entry["mutabilityDrift"]))
+        )
+    return parts
+
+
 def source_gaps(root: Path, events: list[dict[str, Any]],
                 coverage: dict[str, Any]) -> list[dict[str, str]]:
     gaps = []
@@ -210,6 +231,34 @@ def source_gaps(root: Path, events: list[dict[str, Any]],
             "subject": "reze module exports",
             "detail": "Native and TypeScript top-level export sets differ.",
         })
+    for entry in coverage["namespaces"]:
+        if entry.get("kind") == "missingDeclaration":
+            gaps.append({
+                "code": "namespace-missing-from-declaration",
+                "subject": f"reze.{entry['name']}",
+                "detail": (
+                    "The native module exports this namespace, but reze.d.ts "
+                    "does not declare it."
+                ),
+            })
+            continue
+        if entry.get("kind") != "namespace":
+            continue
+        details = member_drift_details(entry)
+        if details:
+            gaps.append({
+                "code": "namespace-member-drift",
+                "subject": f"reze.{entry['name']}",
+                "detail": "; ".join(details) + ".",
+            })
+    for handle_name, drift in sorted(coverage["handles"].items()):
+        details = member_drift_details(drift)
+        if details:
+            gaps.append({
+                "code": "handle-member-drift",
+                "subject": handle_name,
+                "detail": "; ".join(details) + ".",
+            })
     return gaps
 
 

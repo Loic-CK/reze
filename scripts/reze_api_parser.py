@@ -379,7 +379,9 @@ def parse_cpp_bindings(root: Path) -> dict[str, Any]:
         absolute_end = absolute_start + export_match.start()
         if next_object >= 0 and next_object < absolute_end:
             continue
-        body = src[absolute_start:absolute_end + export_match.end()]
+        # export_match offsets are relative to obj_match.end() == absolute_start,
+        # so the absolute body end is absolute_start + export_match.end().
+        body = src[absolute_start:absolute_start + export_match.end()]
         export_name = export_match.group(1)
         methods = sorted(set(re.findall(
             rf'SetMethod\(ctx,\s*{variable},\s*"(\w+)"', body

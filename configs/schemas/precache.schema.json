@@ -1,0 +1,50 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ReZE Asset Precache Configuration",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "log_actions": {
+      "type": "boolean"
+    },
+    "block_models": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "block_sounds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "block_generic": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "replace_models": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "replace_sounds": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "replace_generic": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": true
+}

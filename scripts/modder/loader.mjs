@@ -60,6 +60,7 @@ const ns = (key) => new Proxy({}, {
 });
 
 export const server = ns("server");
+export const cvar = ns("cvar");
 export const players = ns("players");
 export const entities = ns("entities");
 export const hud = ns("hud");

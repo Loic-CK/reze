@@ -152,7 +152,7 @@ export default definePlugin({
       key: "zm_sprinter",
       name: "Sprinter",
       desc: "Fast fragile rusher",
-      team: 1,
+      team: "zombie",
       health: 5500,
       speed: 320,
       gravity: 0.85,
@@ -185,16 +185,17 @@ export default definePlugin({
   id: "frost_nova_boss",
   version: "1.0.0",
   setup(ctx) {
+    const beamSprite = reze.server.precacheModel("sprites/laserbeam.spr");
     const unsubAbility = bosses.registerBossAbility("frost_nova", {
       presets: ["gargantua", "gonarch"],
       score: () => 25,
       start(boss, target) {
         if (!boss || !target) return;
-        const pos = boss.origin || [0, 0, 0];
-        reze.fx?.beamPoints?.(pos, target.origin || pos, { r: 100, g: 200, b: 255 });
+        const pos = boss.origin || { x: 0, y: 0, z: 0 };
+        reze.fx?.beamPoints?.(pos, target.origin || pos, beamSprite, 5, 2, { r: 100, g: 200, b: 255 });
         for (const p of reze.players.alive()) {
           if (p.team === reze.CsTeam.CT && reze.vec.distance(pos, p.origin) < 320) {
-            p.setSpeed(130);
+            p.maxSpeed = 130;
             p.chat("Chilled by Boss Frost Nova!");
           }
         }
@@ -221,19 +222,19 @@ export default definePlugin({
     const unsub = materia.registerMateriaType("gravity_pull", {
       name: "Gravity",
       code: "GRV",
-      color: [160, 80, 255],
+      color: { r: 160, g: 80, b: 255 },
       team: "human",
       cooldown: 40,
       radius: 360,
       duration: 4,
       maxUses: 3,
       onCast(castCtx) {
-        const caster = castCtx.caster;
+        const caster = reze.players.byId(castCtx.casterId);
         if (!caster) return { ok: false, summary: "No caster", affectedCount: 0 };
         let count = 0;
         for (const p of reze.players.alive()) {
           if (p.team === reze.CsTeam.Terrorist && reze.vec.distance(caster.origin, p.origin) <= 360) {
-            p.setGravity(1.8);
+            p.gravity = 1.8;
             count += 1;
           }
         }
@@ -353,7 +354,7 @@ export default definePlugin({
     });
 
     ctx.onCore("infect_pre", (ev) => {
-      if (core.getCurrentMode()?.key === "turbo_escape" && ev.isFirst) {
+      if (core.getCurrentMode()?.key === "turbo_escape" && ev.firstZm) {
         ctx.log.info(`Turbo mode first zombie: player #${ev.victim}`);
       }
     });

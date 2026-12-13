@@ -9,6 +9,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Aligned the modder contract surface with the runtime: corrected the
+  `docs/MODDING_COOKBOOK.md` recipes (string `team` values, real
+  `precacheModel`/`beamPoints` signatures, writable `maxSpeed`/`gravity`
+  player properties, the `infect_pre` `firstZm` payload, and object-form Vec3
+  knockback), matched `native/scripts/types/reze-sdk.d.ts` signatures and event
+  payloads to the runtime (`CoreEventMap`, `core`, `classes`, `combat`,
+  `director`, `economy`, `hud`, `materia`, and shop `adminFlags`), and extended
+  the offline modder harness (`scripts/modder/mock_reze.mjs`, `testing.mjs`,
+  `loader.mjs`, `templates.py`) with the native `cvar` namespace, `storage`
+  `get`/`set`/`del` aliases, `server.writeFileAtomic`/`deleteFile`/`sha256`/
+  `randomHex`/`log`, object-based Vec3 values, native-ordered `hud`/`dhud`
+  arguments, and a `js_host.cpp`-style `prepare_reload`/`before_reload`/
+  `after_reload` lifecycle carrying the numeric reload count.
+- Extended config schema generation to all nine domains
+  (`scripts/generate_config_schemas.py` now also emits `precache`, `stripper`,
+  `retention`, and `nextclient` schemas under `configs/schemas/`), added the
+  matching `configs/reze/core.json` schema keys (`map_profiler.enabled`,
+  `weapons.one_equip_per_round`, `director.afk.ignore_bots`/`warn_seconds`/
+  `action` enum, `director.triggers.announce_triggers`, and the
+  `infection.first_zombie_spawn_mode` enum), and hardened `scripts/reze_mod.py`
+  (enforcing `pattern`/`exclusiveMinimum`/`minItems`/`maxItems` in schema
+  validation, validating `configs/reze/maps/**` overlays against
+  `map.schema.json`, closing syntax-check file descriptors, correcting the
+  timer-cleanup hint, and clamping the watch interval).
+- Surfaced native-vs-declaration member drift in the generated API reference
+  (`scripts/reze_api_manifest.py` and `scripts/generate_reze_api.py` now report
+  per-namespace and per-handle method/property drift and mutability drift in
+  `sourceGaps` and `REZE_API.md`), and fixed the C++ binding-body slice offsets
+  in `scripts/reze_api_parser.py`.
+
 ### Removed
 
 - Removed automatic zombie respawn completely (`core.zombie_respawn` config

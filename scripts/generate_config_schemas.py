@@ -153,6 +153,10 @@ def render_schemas(repo_root: Path = REPO_ROOT) -> dict[str, str]:
         ("items", "ReZE Shop Items Configuration"),
         ("rpg", "ReZE RPG Skill Tree Configuration"),
         ("bots", "ReZE Bots Configuration"),
+        ("precache", "ReZE Asset Precache Configuration"),
+        ("stripper", "ReZE Stripper Rules Configuration"),
+        ("retention", "ReZE Retention & Discord Configuration"),
+        ("nextclient", "ReZE NextClient Configuration"),
     ):
         if domain in props:
             raw_schemas[f"{domain}.schema.json"] = {

@@ -219,7 +219,10 @@
       "properties": {
         "first_zombie_spawn_mode": {
           "type": "string",
-          "minLength": 1
+          "enum": [
+            "teleport_spawn",
+            "in_place_freeze"
+          ]
         },
         "first_zombie_freeze_seconds": {
           "type": "number",
@@ -238,6 +241,9 @@
           "type": "boolean"
         },
         "auto_open_menu": {
+          "type": "boolean"
+        },
+        "one_equip_per_round": {
           "type": "boolean"
         },
         "primary": {
@@ -893,12 +899,23 @@
             "enabled": {
               "type": "boolean"
             },
+            "ignore_bots": {
+              "type": "boolean"
+            },
             "seconds": {
               "type": "number",
               "minimum": 0
             },
+            "warn_seconds": {
+              "type": "number",
+              "minimum": 0
+            },
             "action": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "infect",
+                "spec"
+              ]
             }
           },
           "additionalProperties": true
@@ -907,6 +924,9 @@
           "type": "object",
           "properties": {
             "announce_buttons": {
+              "type": "boolean"
+            },
+            "announce_triggers": {
               "type": "boolean"
             },
             "button_cooldown": {
@@ -1720,6 +1740,15 @@
             }
           },
           "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "map_profiler": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
         }
       },
       "additionalProperties": true

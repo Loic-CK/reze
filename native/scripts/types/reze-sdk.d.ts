@@ -229,14 +229,14 @@ declare module "reze/sdk" {
 
   export interface CoreEventMap {
     state_changed: { oldState: number; newState: number };
-    round_start: { roundNumber: number; modeId: number; modeKey: string };
-    round_end: { reason: number; message?: string };
-    infect_pre: reze.CancellableEvent & { victim: number; attacker: number; reason: number; isFirst: boolean };
-    infect_post: { victim: number; attacker: number; reason: number; isFirst: boolean };
-    humanize_pre: reze.CancellableEvent & { playerId: number; reason: number };
-    humanize_post: { playerId: number; reason: number };
+    round_start: { roundNumber: number; completeReset: boolean };
+    round_end: { reason: number; modeId: number; mode: (RoundModeSpec & { id: number }) | null };
+    infect_pre: reze.CancellableEvent & { victim: number; attacker: number; reason: number; firstZm: boolean; silent: boolean };
+    infect_post: { victim: number; attacker: number; reason: number; firstZm: boolean; silent: boolean };
+    humanize_pre: reze.CancellableEvent & { id: number; reason: number; silent: boolean };
+    humanize_post: { id: number; reason: number; silent: boolean };
     profile_loaded: { playerId: number; profileId: string };
-    trigger_activated: { targetname: string; label: string; playerId: number; stage?: number };
+    trigger_activated: { entityId: number; activatorId: number; targetname: string; message: string; reward: number };
     boss_killed: { entId: number; killerId: number; presetKey: string };
     nextclient_connected: { playerId: number; version: string; verified: boolean; platform: string };
     [eventName: string]: unknown;
@@ -279,10 +279,10 @@ declare module "reze/sdk" {
     infect(victimId: number, attackerId?: number, reason?: number, isFirst?: boolean): boolean;
     humanize(playerId: number, reason?: number): boolean;
     respawn(playerId: number, asZombie?: boolean): boolean;
-    setSpectator(playerId: number, spec?: boolean): void;
+    setSpectator(id: number, silentKill?: boolean): boolean;
     registerMode(spec: RoundModeSpec): number;
     getModes(): Array<RoundModeSpec & { id: number }>;
-    findMode(key: string): (RoundModeSpec & { id: number }) | null;
+    findMode(key: string): number;
     getModeCount(): number;
     getModeKey(id: number): string;
     getModeName(id: number): string;
@@ -290,24 +290,24 @@ declare module "reze/sdk" {
     getCurrentMode(): (RoundModeSpec & { id: number }) | null;
     getNextMode(): (RoundModeSpec & { id: number }) | null;
     setNextMode(idOrKey: number | string): boolean;
-    endRound(reason: number, delay?: number, message?: string): boolean;
+    endRound(winnerOrReason: number, reasonOverride?: number | null, delayOverride?: number | null): boolean;
   };
 
   export const classes: {
-    readonly Stat: Record<string, number>;
-    readonly ModOp: Record<string, number>;
-    addModifier(playerId: number, stat: number, key: string, op: number, value: number, durationSec?: number): boolean;
-    removeModifier(playerId: number, stat: number, key: string): boolean;
+    readonly Stat: Record<string, string>;
+    readonly ModOp: Record<string, string>;
+    addModifier(playerId: number, stat: string, key: string, op: string, value: number, durationSec?: number): boolean;
+    removeModifier(playerId: number, stat: string, key: string): boolean;
     clearModifiers(playerId: number): void;
-    hasModifier(playerId: number, stat: number, key: string): boolean;
-    getStat(playerId: number, stat: number): number;
+    hasModifier(playerId: number, stat: string, key: string): boolean;
+    getStat(playerId: number, stat: string): number;
     recomputeStats(playerId: number): void;
     registerClass(spec: Record<string, unknown>): unknown;
     findClass(key: string): Record<string, unknown> | null;
     getClasses(team?: number): Array<Record<string, unknown>>;
     getPlayerClass(playerId: number): Record<string, unknown> | null;
-    getNextClass(playerId: number): Record<string, unknown> | null;
-    setNextClass(playerId: number, keyOrIdx: string | number): boolean;
+    getNextClass(playerId: number, team?: number): number;
+    setNextClass(id: number, team: number, classId: number): boolean;
     setPlayerClass(playerId: number, keyOrIdx: string | number): boolean;
     applyClass(playerId: number, force?: boolean): boolean;
     canPlayerUseClass(playerId: number, cls: Record<string, unknown>): boolean;
@@ -315,19 +315,19 @@ declare module "reze/sdk" {
   };
 
   export const combat: {
-    applyKnockback(victimId: number, attackerId: number, damage: number, dir?: reze.Vec3): void;
+    applyKnockback(victimId: number, attackerId: number, force: number, dir: reze.Vec3, zBoost?: number): void;
     registerGrenade(spec: Record<string, unknown>): unknown;
     findGrenade(key: string): Record<string, unknown> | null;
-    giveGrenade(playerId: number, key: string): number;
+    giveGrenade(id: number, keyOrId: string | number, count?: number): boolean;
     getPlayerGrenade(playerId: number, slot: number): string;
     setPlayerGrenade(playerId: number, slot: number, key: string): void;
-    getWeaponKb(weaponName: string): number;
-    setWeaponKb(weaponName: string, kb: number): void;
+    getWeaponKb(weaponId: number): number;
+    setWeaponKb(weaponId: number, power: number): boolean;
     hasGrace(playerId: number): boolean;
     setGrace(playerId: number, durationSec: number): void;
     getRoundDamage(playerId: number): number;
     getDamageTo(attackerId: number, victimId: number): number;
-    getTopDamager(victimId: number): number;
+    getTopDamager(): { id: number; damage: number };
     getAssister(victimId: number, killerId: number): number;
   };
 
@@ -344,7 +344,7 @@ declare module "reze/sdk" {
     limitGlobalRound?: number;
     minLevel?: number;
     adminOnly?: boolean;
-    adminFlags?: string;
+    adminFlags?: string | number;
     aliases?: string[];
     menuState?(playerId: number): { status?: "available" | "unavailable" | "hidden"; extraText?: string } | null;
     canBuy?(playerId: number): boolean;
@@ -389,15 +389,15 @@ declare module "reze/sdk" {
   export const economy: {
     getCurrencyName(): string;
     getCredits(id: number): number;
-    setCredits(id: number, amount: number, reason?: string): void;
-    addCredits(id: number, delta: number, reason?: string, notify?: boolean): void;
+    setCredits(id: number, amount: number, reason?: string): boolean;
+    addCredits(id: number, delta: number, reason?: string, notify?: boolean): number;
     takeCredits(id: number, amount: number, reason?: string): boolean;
     canAfford(id: number, cost: number): boolean;
     getXp(id: number): number;
-    setXp(id: number, xp: number): void;
-    addXp(id: number, delta: number, reason?: string): void;
+    setXp(id: number, xp: number): boolean;
+    addXp(id: number, delta: number, reason?: string): number;
     getLevel(id: number): number;
-    setLevel(id: number, level: number, reason?: string): void;
+    setLevel(id: number, level: number, reason?: string): { ok: boolean; reason?: string; level?: number; xp?: number };
     getNextLevelXp(id: number): number;
     isLoaded(id: number): boolean;
   };
@@ -427,27 +427,27 @@ declare module "reze/sdk" {
 
   export const hud: {
     readonly BannerPriority: Record<string, number>;
-    readonly HudPreset: Record<string, number>;
+    readonly HudPreset: { readonly STANDARD: "standard"; readonly MINIMAL: "minimal"; readonly OFF: "off" };
     showBanner(target: number, text: string, opts?: Record<string, unknown>): number;
     showToast(target: number, text: string, durationSec?: number): void;
-    setPersonalBarTime(target: number, durationSec: number, label?: string): void;
+    setPersonalBarTime(playerId: number, durationSec: number, startPercent?: number): void;
     clearPersonalBarTime(target: number): void;
-    setPlayerClassOverride(playerId: number, override: { name: string; rgb?: number[] } | null): void;
+    setPlayerClassOverride(id: number, className: string | null, rgb?: reze.ColorRgb | null): boolean;
     clearPlayerClassOverride(playerId: number): void;
     registerBossSummaryProvider(fn: () => Record<string, unknown> | null): void;
     registerEscalationSummaryProvider(fn: () => Record<string, unknown> | null): void;
     registerStatusEffectProvider(fn: (playerId: number) => Record<string, unknown> | null): void;
     registerStatusSegmentProvider(fn: (playerId: number) => string | null): Unsubscribe;
-    getHudPreset(playerId: number): number;
-    setHudPreset(playerId: number, preset: number): void;
+    getHudPreset(playerId: number): "standard" | "minimal" | "off";
+    setHudPreset(playerId: number, preset: "standard" | "minimal" | "off", notify?: boolean): "standard" | "minimal" | "off";
     getPlayerHudPrefs(playerId: number): Record<string, unknown>;
-    isHudEnabled(): boolean;
+    isHudEnabled(id: number): boolean;
     openHudMenu(playerId: number): boolean;
   };
 
   export const director: {
     getDefendState(): Record<string, unknown>;
-    startDefend(seconds: number, label?: string): void;
+    startDefend(label: string, seconds: number, activatorId?: number): void;
     stopDefend(): void;
     getStage(): number;
     getStageName(): string;
@@ -455,12 +455,12 @@ declare module "reze/sdk" {
     getStageFlow(): { total: number; stages: Array<Record<string, unknown>> };
     getLeader(): number;
     setLeader(playerId: number): boolean;
-    announceTrigger(label: string, playerId?: number): void;
+    announceTrigger(activatorId: number, text: string, defendSecs?: number): void;
     getBossState(): Record<string, unknown>;
-    setBoss(entId: number, name: string, maxHp: number): void;
-    registerBoss(spec: Record<string, unknown>): void;
+    setBoss(name: string, entOrId: number, hp: number, maxHp?: number, hpPerHuman?: number): boolean;
+    registerBoss(entOrId: number, name: string, baseHp: number, hpPerHuman?: number): boolean;
     clearBoss(): void;
-    createEscapeZone(spec: Record<string, unknown>): void;
+    createEscapeZone(mins: reze.Vec3, maxs: reze.Vec3, label?: string): number;
     triggerEscapeWin(playerId?: number): boolean;
     getSemiclipMode(): reze.SemiclipMode;
     setSemiclipMode(mode: reze.SemiclipMode): void;
@@ -548,9 +548,9 @@ declare module "reze/sdk" {
     getMateriaPreset(type: string): Record<string, unknown> | null;
     getPlayerMateria(playerId: number): Record<string, unknown> | null;
     giveMateriaToPlayer(playerId: number, type: string, opts?: Record<string, unknown>): Record<string, unknown> | null;
-    castPlayerMateria(playerId: number): boolean;
+    castPlayerMateria(playerId: number): { ok: boolean; reason?: string; cooldownLeft?: number; summary?: string; affectedCount?: number };
     dropPlayerMateria(playerId: number): boolean;
-    spawnMateriaAt(origin: reze.Vec3, type: string, opts?: Record<string, unknown>): Record<string, unknown> | null;
+    spawnMateriaAt(type: string, origin: reze.Vec3): Record<string, unknown> | null;
     getActiveMateriaInstances(): Array<Record<string, unknown>>;
   };
 

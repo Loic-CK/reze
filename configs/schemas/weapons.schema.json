@@ -12,6 +12,9 @@
     "auto_open_menu": {
       "type": "boolean"
     },
+    "one_equip_per_round": {
+      "type": "boolean"
+    },
     "primary": {
       "type": "array",
       "items": {

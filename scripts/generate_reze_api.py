@@ -11,10 +11,10 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from reze_api_manifest import build_manifest
+    from reze_api_manifest import build_manifest, member_drift_details
     from reze_api_parser import JSON_NAME, MARKDOWN_NAME, ROOT
 except ModuleNotFoundError:
-    from scripts.reze_api_manifest import build_manifest
+    from scripts.reze_api_manifest import build_manifest, member_drift_details
     from scripts.reze_api_parser import JSON_NAME, MARKDOWN_NAME, ROOT
 
 
@@ -224,6 +224,25 @@ def render_markdown(manifest: dict[str, Any]) -> str:
         f"{', '.join(code(x) for x in manifest['bindingCoverage']['declarationOnlyExports']) or 'none'}",
         "",
     ])
+    for entry in manifest["bindingCoverage"]["namespaces"]:
+        if entry.get("kind") == "missingDeclaration":
+            lines.append(
+                f"- Namespace {code('reze.' + entry['name'])}: exported natively "
+                "but missing from the TypeScript declaration."
+            )
+            continue
+        if entry.get("kind") != "namespace":
+            continue
+        details = member_drift_details(entry)
+        if details:
+            lines.append(
+                f"- Namespace {code('reze.' + entry['name'])}: "
+                + "; ".join(details) + "."
+            )
+    for handle_name, drift in sorted(manifest["bindingCoverage"]["handles"].items()):
+        details = member_drift_details(drift)
+        if details:
+            lines.append(f"- Handle {code(handle_name)}: " + "; ".join(details) + ".")
     if manifest["sourceGaps"]:
         for gap in manifest["sourceGaps"]:
             lines.append(
@@ -273,7 +292,7 @@ def run(root: Path, output_dir: Path, check: bool) -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
     for _, path, content in stale:
         path.write_text(content, encoding="utf-8")
-        print(f"Wrote {path.relative_to(root)}")
+        print(f"Wrote {path.relative_to(root) if path.is_relative_to(root) else path}")
     if not stale:
         print("ReZE API reference already current.")
     return 0

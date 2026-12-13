@@ -125,7 +125,7 @@ export default definePlugin({{
       start(boss, target) {{
         if (!target || !boss) return;
         const force = ctx.config.getFloat("pushForce", 220.0);
-        target.applyKnockback([0, 0, force]);
+        target.applyKnockback({{ x: 0, y: 0, z: force }});
         target.chat?.(`[{plugin_id}] Hit by boss shockwave!`);
       }},
     }});
