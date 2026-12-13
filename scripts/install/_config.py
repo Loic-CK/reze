@@ -121,14 +121,15 @@ def write_server_cfg(cfg_path: str, public_ip: str, fastdl_port: int) -> None:
         "sv_minupdaterate 30\n"
         "sv_maxcmdrate 102\n"
         "sv_mincmdrate 30\n\n"
-        "// ReHLDS Tuning\n"
+        "// ReHLDS Tuning & Anti-Flood\n"
         "sv_rehlds_hull_caching 1\n"
         'sv_rehlds_userinfo_transmitted_fields "\\name\\model\\*sid"\n'
         "sv_rehlds_movecmd_max_rate 400\n"
         "sv_rehlds_stringcmd_max_rate 400\n"
         "sv_rehlds_force_dlmax 1\n"
         "sv_rehlds_send_mapcycle 0\n"
-        "sv_rehlds_maxclients_from_single_ip 10\n\n"
+        "sv_rehlds_maxclients_from_single_ip 10\n"
+        "sv_filterban 1\n\n"
         "// FastDL HTTP Asset Server (backed by scripts/fastdl.py)\n"
         "sv_allowdownload 1\n"
         "sv_allowupload 0\n"
@@ -137,6 +138,8 @@ def write_server_cfg(cfg_path: str, public_ip: str, fastdl_port: int) -> None:
         'reze_native_standalone "1"\n'
         'reze_enable_selftests "0"\n\n'
         "// Gameplay & Voice\n"
+        "// For mixed Steam + Non-Steam lobbies (ReUnion 47/48), pair with ReVoice\n"
+        "// (Opus <-> Speex transcoding) so all teammates hear escape callouts.\n"
         "sv_voiceenable 1\n"
         "sv_voicecodec voice_silk\n"
         "sv_voicequality 5\n"

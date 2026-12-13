@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Hardened the baseline `server.cfg` template and installer generator
+  (`configs/server.cfg.example`, `scripts/install/_config.py`) with
+  `sv_filterban 1` and ReUnion/ReVoice Opus ↔ Speex voice transcoding guidance,
+  enforced by `tests/test_server_cfg_parity.py`.
+- Documented **Production Hardening (2026)** in `docs/OPERATIONS.md`
+  (ReUnion + ReVoice bidirectional voice verification, always-on L3/L4/L7 A2S
+  GoldSrc DDoS scrubbing, and static IPv4 stability) and positioned `README.md`
+  and `docs/MIGRATION_AMXX.md` around MIT open-source succession for EOL Zombie
+  Escape Rebuild v1.3 with built-in retention features (`ops-eol-positioning`).
 - Added read-only GitHub mirror automation (`.github/workflows/mirror-release.yml`
   and `.github/PULL_REQUEST_TEMPLATE.md`) so `v*` tags push-mirrored from
   GitLab automatically verify `SHA256SUMS.txt` from GitLab Generic Packages and
