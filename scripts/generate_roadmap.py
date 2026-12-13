@@ -14,7 +14,7 @@ Mirrors ReZE's JSON + generated-Markdown discipline (like scripts/generate_reze_
   - With --check, fails non-zero if validation fails or docs/ROADMAP.md has drifted.
 
 Usage:
-  python3 -B scripts/generate_roadmap.py [--root <dir>] [--check]
+  python3 -B scripts/generate_roadmap.py [--root <dir>] [--check | --next]
 """
 from __future__ import annotations
 
@@ -383,6 +383,45 @@ def render_roadmap_markdown(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def find_next_actionable(data: dict[str, Any]) -> dict[str, Any]:
+    """Return the next unblocked spec-ready item, or a status hint if none are ready."""
+    items_by_id = {item["id"]: item for item in data["items"]}
+    active_milestones = [ms for ms in data["milestones"] if ms["state"] == "active"]
+
+    for ms in active_milestones:
+        ms_items = [item for item in data["items"] if item["milestone"] == ms["id"]]
+        if not ms_items or all(i["status"] == "done" for i in ms_items):
+            continue
+
+        # 1. Look for an unblocked spec-ready item in this milestone
+        for item in ms_items:
+            if item["status"] != "spec-ready":
+                continue
+            unmet = [d for d in item["depends_on"] if items_by_id[d]["status"] != "done"]
+            if not unmet:
+                return {"action": "implement", "milestone": ms["id"], "item": item}
+
+        # 2. Check if items are already in flight (in-progress / needs-playtest)
+        in_flight = [i["id"] for i in ms_items if i["status"] in ("in-progress", "needs-playtest")]
+        if in_flight:
+            return {
+                "action": "wait_in_flight",
+                "milestone": ms["id"],
+                "in_flight": in_flight,
+            }
+
+        # 3. Otherwise the milestone has planned items that need Just-in-Time specs
+        planned = [i["id"] for i in ms_items if i["status"] == "planned"]
+        if planned:
+            return {
+                "action": "author_jit_specs",
+                "milestone": ms["id"],
+                "planned": planned,
+            }
+
+    return {"action": "all_done"}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate roadmap/roadmap.json and generate docs/ROADMAP.md.")
     parser.add_argument(
@@ -391,10 +430,16 @@ def main(argv: list[str] | None = None) -> int:
         default=Path(__file__).resolve().parent.parent,
         help="Repository root directory (default: parent of scripts/)",
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--check",
         action="store_true",
         help="Validate roadmap.json and verify docs/ROADMAP.md is up to date without writing",
+    )
+    mode.add_argument(
+        "--next",
+        action="store_true",
+        help="Print the next unblocked spec-ready roadmap item (or milestone promotion hint)",
     )
     args = parser.parse_args(argv)
     root = args.root.resolve()
@@ -410,6 +455,31 @@ def main(argv: list[str] | None = None) -> int:
         for err in errors:
             print(f"[FAIL] {err}", file=sys.stderr)
         return 1
+
+    if args.next:
+        result = find_next_actionable(data)
+        action = result["action"]
+        if action == "implement":
+            item = result["item"]
+            print(f"NEXT_ACTION=implement")
+            print(f"MILESTONE={result['milestone']}")
+            print(f"ITEM_ID={item['id']}")
+            print(f"TITLE={item['title']}")
+            print(f"AREA={item['area']}")
+            print(f"GITLAB_IID={item['gitlab_iid'] or ''}")
+            print(f"SPEC_PATH={item['spec_path']}")
+            print(f"PLAYTEST_REQUIRED={'true' if item['playtest_required'] else 'false'}")
+        elif action == "wait_in_flight":
+            print("NEXT_ACTION=wait_in_flight")
+            print(f"MILESTONE={result['milestone']}")
+            print(f"IN_FLIGHT={','.join(result['in_flight'])}")
+        elif action == "author_jit_specs":
+            print("NEXT_ACTION=author_jit_specs")
+            print(f"MILESTONE={result['milestone']}")
+            print(f"PLANNED={','.join(result['planned'])}")
+        else:
+            print("NEXT_ACTION=all_done")
+        return 0
 
     rendered = render_roadmap_markdown(data)
     out_path = root / "docs" / "ROADMAP.md"

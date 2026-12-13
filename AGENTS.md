@@ -107,6 +107,9 @@ Use the smallest applicable loop:
   via `max_items`). Regenerate `docs/ROADMAP.md` with
   `python3 -B scripts/generate_roadmap.py` and sync to GitLab via
   `python3 -B scripts/sync_roadmap_gitlab.py --dry-run` / `--apply --write-ids`.
+  When the user asks to "continue working on the roadmap" (or similar), follow
+  `.agents/skills/reze-roadmap/SKILL.md` and run
+  `python3 -B scripts/generate_roadmap.py --next`.
 - After C++ or `VERSION` changes, tell the maintainer that `./start.sh` must be
   restarted once to load the updated plugin. JS/JSON-only changes hot-reload
   through `reze_js_reload` and `reze_reload`.

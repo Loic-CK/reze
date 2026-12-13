@@ -15,12 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `roadmap/roadmap.json` (`roadmap/roadmap.schema.json`), Just-in-Time AI
   execution specs under `roadmap/specs/` for `v3.0.0-beta.3`
   (`ops-eol-positioning`, `nextclient-rsa-hwid`, `i18n-core`,
-  `zero-wipe-ez-importer`), deterministic `docs/ROADMAP.md` generation
-  (`scripts/generate_roadmap.py`), one-way idempotent GitLab Milestone/Label/Issue
-  sync (`scripts/sync_roadmap_gitlab.py` via `glab`, scoped strictly to
-  `managed::roadmap`), community `.gitlab/issue_templates/` (`bug_report`,
-  `feature_request`, `migration_help`), pre-commit & `gitops-check.sh` parity
-  gates, and unit tests (`tests/test_roadmap.py`).
+  `zero-wipe-ez-importer`), deterministic `docs/ROADMAP.md` generation and
+  `--next` item selector (`scripts/generate_roadmap.py`), the `reze-roadmap`
+  agent skill (`.agents/skills/reze-roadmap/SKILL.md`), one-way idempotent
+  GitLab Milestone/Label/Issue sync (`scripts/sync_roadmap_gitlab.py` via
+  `glab`, scoped strictly to `managed::roadmap`), community
+  `.gitlab/issue_templates/` (`bug_report`, `feature_request`,
+  `migration_help`), pre-commit & `gitops-check.sh` parity gates, and unit
+  tests (`tests/test_roadmap.py`).
 
 ### Changed
 

@@ -141,6 +141,22 @@ class TestRoadmapValidationAndGeneration(unittest.TestCase):
         errors = gen.validate_roadmap(data, ROOT)
         self.assertTrue(any("invalid SemVer tag" in e for e in errors), errors)
 
+    def test_find_next_actionable_picks_first_unblocked_and_detects_promotion(self) -> None:
+        data = copy.deepcopy(gen.load_roadmap(ROOT))
+        res = gen.find_next_actionable(data)
+        self.assertEqual(res["action"], "implement")
+        self.assertEqual(res["milestone"], "v3.0.0-beta.3")
+        self.assertEqual(res["item"]["id"], "ops-eol-positioning")
+
+        # Mark all beta.3 items done -> beta.4 has planned items needing JIT specs
+        for item in data["items"]:
+            if item["milestone"] == "v3.0.0-beta.3":
+                item["status"] = "done"
+        res2 = gen.find_next_actionable(data)
+        self.assertEqual(res2["action"], "author_jit_specs")
+        self.assertEqual(res2["milestone"], "v3.0.0-beta.4")
+        self.assertIn("anti-grief-discord-loop", res2["planned"])
+
 
 class TestRoadmapGitLabSync(unittest.TestCase):
     def test_dry_run_makes_no_mutations(self) -> None:
