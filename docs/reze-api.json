@@ -7393,6 +7393,14 @@
             "readonly": false,
             "optional": false,
             "type": "(ev: NextClientReadyEvent) => void"
+          },
+          {
+            "kind": "property",
+            "name": "nextclient_hwid",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "(ev: NextClientHwidEvent) => void"
           }
         ]
       },
@@ -8729,6 +8737,29 @@
         ]
       },
       {
+        "name": "NextClientHwidEvent",
+        "description": "",
+        "extends": [],
+        "members": [
+          {
+            "kind": "property",
+            "name": "player",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "Player"
+          },
+          {
+            "kind": "property",
+            "name": "hwid",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "string"
+          }
+        ]
+      },
+      {
         "name": "NextClientInfo",
         "description": "",
         "extends": [],
@@ -8788,6 +8819,14 @@
             "readonly": true,
             "optional": false,
             "type": "string"
+          },
+          {
+            "kind": "property",
+            "name": "hwid",
+            "description": "",
+            "readonly": true,
+            "optional": false,
+            "type": "string"
           }
         ]
       },
@@ -8823,6 +8862,14 @@
           {
             "kind": "property",
             "name": "platform",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "string"
+          },
+          {
+            "kind": "property",
+            "name": "hwid",
             "description": "",
             "readonly": false,
             "optional": false,
@@ -13326,6 +13373,33 @@
       "usedBy": []
     },
     {
+      "name": "nextclient_hwid",
+      "description": "",
+      "typed": true,
+      "handlerType": "(ev: NextClientHwidEvent) => void",
+      "parameters": [
+        {
+          "name": "ev",
+          "type": "NextClientHwidEvent",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "payloadType": "NextClientHwidEvent",
+      "cancellable": false,
+      "declarationCancellable": false,
+      "nativeCancellable": false,
+      "declaredWritableFields": [
+        "hwid",
+        "player"
+      ],
+      "nativeMutableFields": [],
+      "nativeSource": "native/src/js/events.cpp",
+      "usedBy": [
+        "native/scripts/addons/nextclient.js"
+      ]
+    },
+    {
       "name": "nextclient_ready",
       "description": "",
       "typed": true,
@@ -13343,6 +13417,7 @@
       "declarationCancellable": false,
       "nativeCancellable": false,
       "declaredWritableFields": [
+        "hwid",
         "platform",
         "player",
         "verified",
@@ -14087,8 +14162,8 @@
     }
   ],
   "eventSummary": {
-    "total": 43,
-    "typed": 43,
+    "total": 44,
+    "typed": 44,
     "sourceOnly": 0
   },
   "facades": [
@@ -14341,14 +14416,18 @@
       "path": "native/scripts/addons/nextclient.js",
       "import": "import * as nextclient from \"./addons/nextclient.js\";",
       "exports": [
+        "banHwid",
         "cleanupNextClient",
         "clearHudSprite",
         "getClientInfo",
         "getNextClientStats",
         "initNextClient",
+        "isHwidBanned",
         "isNextClient",
+        "listHwidBans",
         "sendHudSprite",
-        "setSandboxCvars"
+        "setSandboxCvars",
+        "unbanHwid"
       ],
       "description": "ReZE Native — Optional NextClient Progressive Enhancement Layer (`addons/nextclient.js`) Enhances verified/active NextClient players without ever altering vanilla client behavior or gameplay parity: - Private asset registration (`reze.server.registerNextClientAsset`) on init & `map_start` - Cvar sandbox application (`player.setSandboxCvars`) & optional welcome notice on `nextclient_ready` - Screen-space Boss HP bar HUD sprite (`boss_hud_sprite`) with HP color gradient - Screen-space Materia carrier indicator HUD sprite (`materia_hud_sprite`) - Optional gameplay XP multiplier (`bonus_xp_mult > 1.0`) via `xp_change_pre` - Admin status command `reze_nextclient_status` & curated public/SDK API"
     },

@@ -493,6 +493,7 @@ JSValue Player_getNextClient(JSContext* ctx, JSValueConst tv) {
     JS_SetPropertyStr(ctx, obj, "minor", JS_NewInt32(ctx, info.minor));
     JS_SetPropertyStr(ctx, obj, "patch", JS_NewInt32(ctx, info.patch));
     JS_SetPropertyStr(ctx, obj, "platform", JS_NewString(ctx, info.platform.c_str()));
+    JS_SetPropertyStr(ctx, obj, "hwid", JS_NewString(ctx, info.hwid.c_str()));
     return obj;
 }
 

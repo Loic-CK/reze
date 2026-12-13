@@ -31,7 +31,7 @@ function parseSemVer(version) {
 
 function normalizeNextClient(spec) {
   if (!spec || typeof spec !== "object") {
-    return { active: false, verified: false, version: "", major: 0, minor: 0, patch: 0, platform: "" };
+    return { active: false, verified: false, version: "", major: 0, minor: 0, patch: 0, platform: "", hwid: "" };
   }
   const active = Boolean(spec.active ?? false);
   const verified = Boolean(spec.verified ?? false);
@@ -45,6 +45,7 @@ function normalizeNextClient(spec) {
     minor: spec.minor !== undefined ? Number(spec.minor) : parsed.minor,
     patch: spec.patch !== undefined ? Number(spec.patch) : parsed.patch,
     platform: String(spec.platform ?? ""),
+    hwid: String(spec.hwid ?? "").trim().toLowerCase(),
   };
 }
 
@@ -313,8 +314,18 @@ export function createRezeMock(options = {}) {
         version: p.nextClient.version,
         verified: p.nextClient.verified,
         platform: p.nextClient.platform,
+        hwid: p.nextClient.hwid,
       };
       mock.emit("nextclient_ready", ev);
+      return ev;
+    },
+    _emitNextClientHwid(playerOrId, hwid) {
+      const p = typeof playerOrId === "number" ? mock.players.byId(playerOrId) : playerOrId;
+      if (!p) return null;
+      const norm = String(hwid ?? "").trim().toLowerCase();
+      p.nextClient = normalizeNextClient({ ...(p.nextClient || {}), active: true, verified: true, hwid: norm });
+      const ev = { player: p, hwid: norm };
+      mock.emit("nextclient_hwid", ev);
       return ev;
     },
     get _gameTime() {

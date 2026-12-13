@@ -14,6 +14,8 @@ const DEFAULT_TEST_NEXTCLIENT_CONFIG = {
   enabled: true,
   welcome_message: true,
   bonus_xp_mult: 1.25,
+  verified_free_vip_flags: "t",
+  hwid_bans_enabled: true,
   cvar_sandbox: {
     cl_minmodels: "0",
     mp_footsteps: "1",
@@ -137,7 +139,7 @@ function createNextClientTestMock() {
 
     p.nextClient = opts.nextClient !== undefined
       ? opts.nextClient
-      : { active: false, version: "", verified: false, platform: "" };
+      : { active: false, version: "", verified: false, platform: "", hwid: "" };
     p.sandboxCalls = [];
     p.hudSpriteCalls = [];
     p.clearHudSpriteCalls = [];
@@ -259,7 +261,13 @@ const ncPlayer = harness.makePlayer({
   name: "NexHero",
   authId: "STEAM_0:0:101",
   team: CsTeam.CT,
-  nextClient: { active: true, version: "2.4.1", verified: true, platform: "windows" },
+  nextClient: {
+    active: true,
+    version: "2.4.1",
+    verified: true,
+    platform: "windows",
+    hwid: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  },
 });
 const vanillaPlayer = harness.makePlayer({
   id: 2,
@@ -309,6 +317,7 @@ assert.deepEqual(nextclient.getClientInfo(ncPlayer.id), {
   version: "2.4.1",
   verified: true,
   platform: "windows",
+  hwid: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 });
 assert.equal(nextclient.getClientInfo(vanillaPlayer.id), null);
 
@@ -334,7 +343,13 @@ assert.deepEqual(ncPlayer.sandboxCalls, [{ cl_minmodels: "0", mp_footsteps: "1" 
 assert.equal(ncPlayer.chatLog.length, 1);
 assert.match(ncPlayer.chatLog[0], /NextClient v2\.4\.1/);
 assert.deepEqual(connectedEvents, [
-  { playerId: 1, version: "2.4.1", verified: true, platform: "windows" },
+  {
+    playerId: 1,
+    version: "2.4.1",
+    verified: true,
+    platform: "windows",
+    hwid: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  },
 ]);
 
 // Subsequent player_putinserver on same map must NOT duplicate welcome/sandbox/event
@@ -360,6 +375,7 @@ assert.deepEqual(connectedEvents[1], {
   version: "2.3.9",
   verified: false,
   platform: "linux",
+  hwid: "",
 });
 
 // 4. Progressive Boss HP Bar Screen Sprite
@@ -505,6 +521,9 @@ assert.match(adminStatusOut, /NexHero/);
 assert.match(adminStatusOut, /2\.4\.1/);
 assert.match(adminStatusOut, /verified=yes/);
 assert.match(adminStatusOut, /platform=windows/);
+assert.match(adminStatusOut, /hwid=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/);
+assert.match(adminStatusOut, /Verified VIP\s*:\s*t/);
+assert.match(adminStatusOut, /HWID Bans:\s*ON \(0\)/);
 assert.match(adminStatusOut, /hudSprite=142/);
 assert.match(adminStatusOut, /PrivateAssets:\s*registered=2 configured=2/);
 assert.match(adminStatusOut, /cl_minmodels=0/);
@@ -516,12 +535,16 @@ assert.match(harness.mock._prints.join(""), /Active Clients \(1\)/);
 // SDK namespace checks
 assert.equal(Object.isFrozen(sdk.nextclient), true);
 assert.deepEqual(Object.keys(sdk.nextclient).sort(), [
+  "banHwid",
   "clearHudSprite",
   "getClientInfo",
   "getStats",
+  "isHwidBanned",
   "isNextClient",
+  "listHwidBans",
   "sendHudSprite",
   "setSandboxCvars",
+  "unbanHwid",
 ]);
 assert.equal(sdk.nextclient.isNextClient(ncPlayer.id), true);
 assert.equal(sdk.nextclient.setSandboxCvars(vanillaPlayer.id, { cl_minmodels: "1" }), false);

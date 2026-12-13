@@ -238,7 +238,8 @@ declare module "reze/sdk" {
     profile_loaded: { playerId: number; profileId: string };
     trigger_activated: { entityId: number; activatorId: number; targetname: string; message: string; reward: number };
     boss_killed: { entId: number; killerId: number; presetKey: string };
-    nextclient_connected: { playerId: number; version: string; verified: boolean; platform: string };
+    nextclient_connected: { playerId: number; version: string; verified: boolean; platform: string; hwid: string };
+    nextclient_hwid: { playerId: number; hwid: string };
     [eventName: string]: unknown;
   }
 
@@ -671,15 +672,19 @@ declare module "reze/sdk" {
     getBridgeStatus(): DiscordBridgeStatus;
   };
   export interface NextClientInfo {
-    playerId: number; name: string; active: boolean; version: string; verified: boolean; platform: string;
+    playerId: number; name: string; active: boolean; version: string; verified: boolean; platform: string; hwid: string;
+  }
+  export interface NextClientHwidBan {
+    hwid: string; reason: string; bannedBy: string; bannedAt: number; playerName: string; authId: string;
   }
   export interface NextClientHudSpriteSpec {
     channel: number; sprite: string; x?: number; y?: number; scaleX?: number; scaleY?: number;
     r?: number; g?: number; b?: number; color?: reze.ColorRgb; alpha?: number; renderMode?: number;
   }
   export interface NextClientStats {
-    enabled: boolean; welcomeMessage: boolean; bonusXpMult: number; activeCount: number;
-    players: Array<{ id: number; name: string; version: string; verified: boolean; platform: string }>;
+    enabled: boolean; welcomeMessage: boolean; bonusXpMult: number;
+    verifiedFreeVipFlags: string; hwidBansEnabled: boolean; hwidBanCount: number; activeCount: number;
+    players: Array<{ id: number; name: string; version: string; verified: boolean; platform: string; hwid: string }>;
     privateAssetsConfigured: number; privateAssetsRegistered: number; sandboxCvarCount: number;
     cvarSandbox: Record<string, string>; userMsgIds: Record<string, number>; native: Record<string, unknown> | null;
   }
@@ -690,6 +695,10 @@ declare module "reze/sdk" {
     sendHudSprite(playerId: number, spec: NextClientHudSpriteSpec): boolean;
     clearHudSprite(playerId: number, channel: number): boolean;
     getStats(): NextClientStats;
+    banHwid(hwid: string, opts?: { reason?: string; bannedBy?: string; bannedAt?: number; playerName?: string; authId?: string }): { ok: boolean; hwid: string; kickedCount: number; record: NextClientHwidBan | null; error?: string };
+    unbanHwid(hwidOrPrefix: string): { ok: boolean; hwid: string; removed: boolean; error?: string };
+    isHwidBanned(hwid: string): boolean;
+    listHwidBans(): NextClientHwidBan[];
   };
 
   export const utils: {

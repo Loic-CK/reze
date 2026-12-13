@@ -343,6 +343,10 @@ export const nextclient = Object.freeze({
   sendHudSprite: nextclientMod.sendHudSprite,
   clearHudSprite: nextclientMod.clearHudSprite,
   getStats: nextclientMod.getNextClientStats,
+  banHwid: nextclientMod.banHwid,
+  unbanHwid: nextclientMod.unbanHwid,
+  isHwidBanned: nextclientMod.isHwidBanned,
+  listHwidBans: nextclientMod.listHwidBans,
 });
 
 export const utils = Object.freeze({

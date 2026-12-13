@@ -11,6 +11,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Completed NextClient cryptographic RSA-2048 verification, HWID tracking,
+  verified Free-VIP grants, and persistent HWID bans (`nextclient-rsa-hwid`):
+  - Added pure C++20 RSA-2048 handshake challenge-response and RSASSA-PKCS1-v1_5
+    HWID recovery (`native/src/bridge/nextclient_crypto.{h,cpp}`, shared
+    `native/src/crypto_sha256.h`) with official `rsa-1`..`rsa-6` public keys
+    embedded (plus optional `addons/reze/configs/nextclient_pkeys/` reload) and
+    zero external crypto library dependencies.
+  - Wired `c2s::kVerificationResponse` and `c2s::kHardwareId`, `SV_SendServerinfo`
+    `SERVER_HELLO` + `VERIFICATION_PAYLOAD` delivery, `player.nextClient.hwid`,
+    and the `nextclient_hwid` JS event while keeping userinfo `ncl_ver` fallback
+    strictly `verified: false`.
+  - Added `verified_free_vip_flags` (default `"t"`, filtered through
+    `admin.filterSafeDynamicFlags`) and `hwid_bans_enabled` to
+    `configs/reze/nextclient.json` and `configs/schemas/nextclient.schema.json`.
+  - Added persistent HWID ban storage (`addons/reze/data/hwid_bans.json` via
+    `writeFileAtomic`), automatic kick enforcement on connect/HWID receipt, and
+    admin commands `reze_ban_hwid`, `reze_unban_hwid`, and `reze_list_hwid_bans`
+    (`native/scripts/addons/nextclient/hwid_bans.js`).
 - Hardened the baseline `server.cfg` template and installer generator
   (`configs/server.cfg.example`, `scripts/install/_config.py`) with
   `sv_filterban 1` and ReUnion/ReVoice Opus ↔ Speex voice transcoding guidance,

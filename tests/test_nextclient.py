@@ -31,6 +31,20 @@ class NextClientTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("PASS: NextClient Progressive UX, Schemas & SDK", proc.stdout)
 
+    def test_nextclient_verified_vip_and_hwid_bans(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required for nextclient tests")
+        proc = subprocess.run(
+            [node, "--no-warnings", "tests/nextclient_security_test.mjs"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("PASS: NextClient Verified Free-VIP & HWID Bans", proc.stdout)
+
     def test_generated_json_schemas_include_nextclient_domain_and_map_overlay(self):
         schemas_dir = ROOT / "configs" / "schemas"
         core_schema = json.loads((schemas_dir / "core.schema.json").read_text(encoding="utf-8"))
@@ -44,6 +58,8 @@ class NextClientTests(unittest.TestCase):
                 "enabled": True,
                 "welcome_message": True,
                 "bonus_xp_mult": 1.15,
+                "verified_free_vip_flags": "t",
+                "hwid_bans_enabled": True,
                 "cvar_sandbox": {"cl_minmodels": "0"},
                 "boss_hud_sprite": {
                     "enabled": True,
@@ -181,6 +197,204 @@ int main() {
                 check=False,
             )
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_cpp_nextclient_rsa_challenge_and_hwid_interop_with_openssl(self):
+        cxx = shutil.which("c++") or shutil.which("g++")
+        openssl = shutil.which("openssl")
+        self.assertIsNotNone(cxx, "C++ compiler is required")
+        self.assertIsNotNone(openssl, "openssl CLI is required for RSA interop test")
+
+        harness_src = r"""
+#include "bridge/nextclient_crypto.h"
+#include <cassert>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+static std::vector<uint8_t> ReadBin(const std::string& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {});
+}
+
+static void WriteBin(const std::string& p, const uint8_t* data, size_t len) {
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(len));
+}
+
+int main(int argc, char** argv) {
+    using namespace reze::nextclient;
+    assert(argc >= 3);
+    const std::string mode = argv[1];
+    const std::string pkeysDir = argv[2];
+
+    PublicKeyStore store;
+    assert(store.Size() == 6);
+    for (int i = 1; i <= 6; ++i) {
+        assert(store.Find("rsa-" + std::to_string(i)) != nullptr);
+    }
+
+    // Verify S2C framing & escaping matches NclmSizeBufWriter
+    const std::vector<uint8_t> hello = EncodeNclmServerHello("1.6.0");
+    assert(hello.front() == kSvcNclMessage);
+    assert(hello.back() == 0x00u);
+    const uint8_t sampleRaw[4] = {0x00u, 0xFFu, static_cast<uint8_t>('^'), 0x41u};
+    const std::vector<uint8_t> esc = EncodeNclmServerPacket(s2c::kVerificationPayload, sampleRaw, 4);
+    assert(esc.front() == kSvcNclMessage);
+    assert(esc.back() == 0x00u);
+    // Body after [57,'n','c','l','a','^','0'] (since s2cOp==0 escapes to ^0) must contain ^0, ^m, ^^, A
+    const std::string escStr(reinterpret_cast<const char*>(esc.data()), esc.size() - 1);
+    assert(escStr.find("^0^0^m^^A") != std::string::npos);
+
+    const int loaded = store.ReloadFromDirectory(pkeysDir);
+    assert(loaded >= 7);
+    assert(store.Find("test-rsa") != nullptr);
+
+    if (mode == "make_challenge") {
+        assert(argc == 5);
+        VerificationChallenge ch{};
+        assert(store.CreateChallenge("test-rsa", ch));
+        assert(ch.hasNonce && ch.hasEncrypted && !ch.verified);
+        assert(store.ValidateChallengeResponse(ch, ch.nonce.data(), ch.nonce.size()));
+        auto bad = ch.nonce;
+        bad[0] ^= 0x01u;
+        assert(!store.ValidateChallengeResponse(ch, bad.data(), bad.size()));
+        WriteBin(argv[3], ch.nonce.data(), ch.nonce.size());
+        WriteBin(argv[4], ch.encrypted.data(), ch.encrypted.size());
+        return 0;
+    }
+
+    if (mode == "verify_hwid") {
+        assert(argc == 6);
+        const auto nonce = ReadBin(argv[3]);
+        const auto sig = ReadBin(argv[4]);
+        const std::string expectedHwid = argv[5];
+        assert(nonce.size() == kVerifPayloadBytes);
+        assert(sig.size() == kHwidSignatureBytes);
+
+        VerificationChallenge ch{};
+        ch.keyVersion = "test-rsa";
+        std::memcpy(ch.nonce.data(), nonce.data(), kVerifPayloadBytes);
+        ch.hasNonce = true;
+        ch.verified = false;
+
+        std::string recovered;
+        // Must reject before RSA handshake completes
+        assert(!store.RecoverHwid(ch, sig.data(), sig.size(), recovered));
+
+        ch.verified = true;
+        assert(store.RecoverHwid(ch, sig.data(), sig.size(), recovered));
+        assert(recovered == expectedHwid);
+
+        // Tampered signature must fail
+        auto badSig = sig;
+        badSig[10] ^= 0x80u;
+        assert(!store.RecoverHwid(ch, badSig.data(), badSig.size(), recovered));
+
+        // Wrong nonce binding must fail
+        ch.nonce[5] ^= 0x01u;
+        assert(!store.RecoverHwid(ch, sig.data(), sig.size(), recovered));
+        return 0;
+    }
+
+    return 2;
+}
+"""
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            pkeys = tmp / "pkeys"
+            pkeys.mkdir()
+            priv_pem = tmp / "priv.pem"
+            pub_pem = pkeys / "test-rsa.pem"
+            (pkeys / "active.txt").write_text("test-rsa\n", encoding="utf-8")
+
+            subprocess.run(
+                [openssl, "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(priv_pem)],
+                check=True, capture_output=True, text=True, timeout=30,
+            )
+            subprocess.run(
+                [openssl, "pkey", "-in", str(priv_pem), "-pubout", "-out", str(pub_pem)],
+                check=True, capture_output=True, text=True, timeout=15,
+            )
+
+            src_path = tmp / "test_ncl_crypto.cpp"
+            bin_path = tmp / "test_ncl_crypto"
+            src_path.write_text(harness_src, encoding="utf-8")
+            comp = subprocess.run(
+                [
+                    cxx, "-std=c++20", "-Wall", "-Wextra",
+                    f"-I{ROOT / 'native' / 'src'}",
+                    str(src_path),
+                    str(ROOT / "native" / "src" / "bridge" / "nextclient_crypto.cpp"),
+                    "-o", str(bin_path),
+                ],
+                cwd=ROOT, capture_output=True, text=True, timeout=30, check=False,
+            )
+            self.assertEqual(comp.returncode, 0, comp.stdout + comp.stderr)
+
+            # 1. Server creates RSA-PKCS#1 v1.5 challenge -> OpenSSL client decrypts exact 196-byte nonce
+            nonce_file = tmp / "nonce.bin"
+            enc_file = tmp / "enc.bin"
+            dec_file = tmp / "dec.bin"
+            res = subprocess.run(
+                [str(bin_path), "make_challenge", str(pkeys), str(nonce_file), str(enc_file)],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+            dec = subprocess.run(
+                [
+                    openssl, "pkeyutl", "-decrypt",
+                    "-inkey", str(priv_pem),
+                    "-pkeyopt", "rsa_padding_mode:pkcs1",
+                    "-in", str(enc_file),
+                    "-out", str(dec_file),
+                ],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(dec.returncode, 0, dec.stdout + dec.stderr)
+            nonce_bytes = nonce_file.read_bytes()
+            self.assertEqual(len(nonce_bytes), 196)
+            self.assertEqual(dec_file.read_bytes(), nonce_bytes)
+
+            # 2. Client signs 96-byte (hwid_hex || sha256(nonce)) via OpenSSL RSA_private_encrypt
+            #    (Node crypto.privateEncrypt with RSA_PKCS1_PADDING) -> C++ recovers exact HWID
+            node = shutil.which("node")
+            self.assertIsNotNone(node, "Node.js is required for RSA_private_encrypt interop test")
+            expected_hwid = "0123456789abcdef" * 4
+            signed_msg = expected_hwid.encode("ascii") + hashlib.sha256(nonce_bytes).digest()
+            self.assertEqual(len(signed_msg), 96)
+            msg_file = tmp / "hwid_msg.bin"
+            sig_file = tmp / "hwid_sig.bin"
+            msg_file.write_bytes(signed_msg)
+
+            sign = subprocess.run(
+                [
+                    node,
+                    "-e",
+                    (
+                        "const fs=require('fs'),c=require('crypto');"
+                        "const sig=c.privateEncrypt("
+                        "{key:fs.readFileSync(process.argv[1]),padding:c.constants.RSA_PKCS1_PADDING},"
+                        "fs.readFileSync(process.argv[2]));"
+                        "fs.writeFileSync(process.argv[3],sig);"
+                    ),
+                    str(priv_pem),
+                    str(msg_file),
+                    str(sig_file),
+                ],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(sign.returncode, 0, sign.stdout + sign.stderr)
+
+            ver = subprocess.run(
+                [str(bin_path), "verify_hwid", str(pkeys), str(nonce_file), str(sig_file), expected_hwid],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
 
 
 if __name__ == "__main__":
