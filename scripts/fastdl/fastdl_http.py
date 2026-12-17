@@ -136,8 +136,17 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             and self._host_name() == public_host
         )
 
-    def _require_secure_rpg_request(self) -> bool:
+    def _is_allowed_rpg_request(self) -> bool:
         if self._is_secure_rpg_request():
+            return True
+        if not getattr(self.server, "allow_http_ip", False):
+            return False
+        if self.server.public_origin.startswith("https://"):
+            return False
+        return True
+
+    def _require_secure_rpg_request(self) -> bool:
+        if self._is_allowed_rpg_request():
             return True
         self._send_json(
             426,
@@ -145,6 +154,16 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             cache_control="no-store",
         )
         return False
+
+    def _session_ip_allowed(self, sess, client_ip: str) -> bool:
+        # Over direct non-loopback HTTP (allow_http_ip), every session MUST be
+        # locked to the connected player's IP so a leaked token cannot be replayed
+        # from another host.
+        if self._is_secure_rpg_request():
+            return True
+        sess_ip = normalize_peer_ip(sess.get("clientIp"))
+        req_ip = normalize_peer_ip(client_ip)
+        return bool(sess_ip is not None and req_ip is not None and sess_ip == req_ip)
 
     def _bearer_token(self) -> str:
         auth = str(self.headers.get("Authorization") or "").strip()
@@ -308,6 +327,9 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         if sess is None:
             self._send_json(401, {"ok": False, "reason": "invalid_or_expired_session"})
             return
+        if not self._session_ip_allowed(sess, client_ip):
+            self._send_json(403, {"ok": False, "reason": "ip_mismatch"})
+            return
         if self.server.state_rate_limited(f"session:{token}"):
             self._send_json(429, {"ok": False, "reason": "rate_limited"})
             return
@@ -357,6 +379,9 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         if sess is None:
             self._send_json(401, {"ok": False, "reason": "invalid_or_expired_session"})
             return
+        if not self._session_ip_allowed(sess, client_ip):
+            self._send_json(403, {"ok": False, "reason": "ip_mismatch"})
+            return
         if self.server.action_rate_limited(
             f"session:{token}",
             self.server.session_action_rate_per_min,
@@ -367,6 +392,9 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         action = str(body.get("action") or "")
         if action not in RPG_ACTIONS:
             self._send_json(400, {"ok": False, "reason": "invalid_action"})
+            return
+        if action in ("register", "login") and not self._is_secure_rpg_request():
+            self._send_json(426, {"ok": False, "reason": "https_required_for_auth"})
             return
 
         # Per-session cap tied to the 16-slot action_semaphore: a single

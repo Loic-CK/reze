@@ -1,6 +1,7 @@
 import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import * as zoneEditor from "../../modules/zone_editor.js";
 import {
   clearEntWatch,
@@ -240,7 +241,7 @@ export function onTick1Hz(now) {
     if (!cp || !cp.connected || !cp.alive || cp.bot || cp.hltv) continue;
     const cdLeft = (inst.lastEffectiveCooldown ?? inst.cooldown) - (now - inst.lastCastAt);
     if (inst.lastCastAt > 0 && cdLeft <= 0 && cdLeft > -1.5) {
-      cp.chat(`^4[ReZE]^1 Your ^3${inst.label} Materia^1 [${inst.code}] is ^3READY^1 — /use to cast!`);
+      cp.chat(i18n.t(cp.id, "events.materia_ready", { label: inst.label, code: inst.code }));
     }
   }
 }

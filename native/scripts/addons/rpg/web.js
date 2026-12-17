@@ -3,6 +3,7 @@
  */
 import * as reze from "reze";
 import * as cfg from "../../core/config.js";
+import * as i18n from "../../core/i18n.js";
 import * as economy from "../../modules/economy.js";
 import * as profiles from "../../modules/profiles.js";
 import {
@@ -61,14 +62,26 @@ function escapeHtml(s) {
     .replace(/>/g, "&gt;");
 }
 
-function isLoopbackIp(rawIp) {
+function normalizeClientIp(rawIp) {
   let s = String(rawIp || "").trim().toLowerCase();
-  if (!s) return false;
-  if (s === "loopback" || s === "localhost" || s === "::1") return true;
-  if (s.startsWith("[::1]")) return true;
-  const colonIdx = s.indexOf(":");
-  if (colonIdx > 0 && s.indexOf(":", colonIdx + 1) < 0) s = s.slice(0, colonIdx);
-  return s === "localhost" || s.startsWith("127.") || s === "::1";
+  if (!s) return "";
+  if (s === "loopback" || s === "localhost") return "127.0.0.1";
+  if (s.startsWith("[")) {
+    const closeIdx = s.indexOf("]");
+    if (closeIdx > 1) s = s.slice(1, closeIdx);
+  } else {
+    const firstColon = s.indexOf(":");
+    if (firstColon > 0 && s.indexOf(":", firstColon + 1) < 0) {
+      s = s.slice(0, firstColon);
+    }
+  }
+  if (s.startsWith("::ffff:")) s = s.slice(7);
+  return s;
+}
+
+function isLoopbackIp(rawIp) {
+  const s = normalizeClientIp(rawIp);
+  return s === "127.0.0.1" || s.startsWith("127.") || s === "::1";
 }
 
 function isPrivateHost(host) {
@@ -95,16 +108,14 @@ function originHost(origin) {
   return m ? m[1] : "";
 }
 
-function isSecureWebOrigin(origin, player) {
+function isAllowedWebOrigin(origin, player, allowHttpIp) {
   const value = String(origin || "").trim();
   if (/^https:\/\//i.test(value)) return true;
+  if (!/^http:\/\//i.test(value)) return false;
   const host = originHost(value);
-  return Boolean(
-    /^http:\/\//i.test(value) &&
-    player &&
-    isLoopbackIp(player.ip) &&
-    (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]")
-  );
+  const hostIsLoopback = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  if (player && isLoopbackIp(player.ip) && hostIsLoopback) return true;
+  return Boolean(allowHttpIp && host && !hostIsLoopback);
 }
 
 function readLiveFastdlOrigin() {
@@ -117,38 +128,29 @@ function readLiveFastdlOrigin() {
 }
 
 export function resolveWebBaseUrl(player = null) {
-  // The /rpg page is served by the FastDL sidecar itself — never by a static
-  // download CDN. Resolution order (first hit wins):
-  //   1. rpg.web.base_url from configs/reze/rpg.json — explicit operator
-  //      override for NAT/WAN deployments: put the sidecar behind a reverse
-  //      proxy and set base_url to its public HTTPS URL
-  //      (e.g. https://fastdl.example.com). Leave empty for LAN auto-detect.
-  //   2. The live FastDL origin (web_base_url.txt in the rpg_bridge dir),
-  //      written by the running sidecar on startup and every /healthz.
-  //   3. Loopback for players on the same machine as the game server.
-  //   4. The sv_downloadurl origin ONLY when its host is private/loopback
-  //      (i.e. the download URL is the sidecar itself). A public external
-  //      CDN must never be returned for /rpg: it serves game files only and
-  //      would 404 on /rpg.
+  const allowHttpIp = Boolean(cfg.get("rpg.web.allow_http_ip", false));
   const fromCfg = String(cfg.get("rpg.web.base_url", "") || "").trim().replace(/\/+$/, "");
-  if (isSecureWebOrigin(fromCfg, player)) return fromCfg;
+  if (isAllowedWebOrigin(fromCfg, player, allowHttpIp)) return fromCfg;
 
   const liveOrigin = readLiveFastdlOrigin();
-  if (isSecureWebOrigin(liveOrigin, player)) return liveOrigin;
-
   const dlOrigin = extractOrigin(reze.server.getCvarString("sv_downloadurl"));
 
+  // Local players on the same host always prefer direct loopback to the live FastDL port.
   if (player && isLoopbackIp(player.ip)) {
-    const port = extractPort(dlOrigin) || "8080";
+    if (isAllowedWebOrigin(liveOrigin, player, false)) return liveOrigin;
+    const port = extractPort(liveOrigin) || extractPort(dlOrigin) || "8080";
     return `http://127.0.0.1:${port}`;
   }
+
+  if (isAllowedWebOrigin(liveOrigin, player, allowHttpIp)) return liveOrigin;
+
   if (
-    isPrivateHost(originHost(dlOrigin)) &&
-    isSecureWebOrigin(dlOrigin, player)
+    isAllowedWebOrigin(dlOrigin, player, allowHttpIp) &&
+    (isPrivateHost(originHost(dlOrigin)) || (allowHttpIp && extractPort(dlOrigin) && extractPort(dlOrigin) === extractPort(liveOrigin)))
   ) {
     return dlOrigin;
   }
-  return player && isLoopbackIp(player.ip) ? "http://127.0.0.1:8080" : "";
+  return "";
 }
 
 // Sanitized snapshot handed to the web UI. NEVER includes account secrets
@@ -203,6 +205,7 @@ function writeSessionFile(sess, snapshot) {
       token: sess.token,
       playerId: sess.playerId,
       profileId: sess.profileId,
+      clientIp: sess.clientIp || "",
       expiresAt: sess.expiresAt,
       snapshot,
     }),
@@ -219,6 +222,7 @@ export function createWebSession(playerId) {
   const webPlayer = p && p.bot ? { ip: "127.0.0.1" } : p;
   const baseUrl = resolveWebBaseUrl(webPlayer);
   if (!baseUrl) return null;
+  const clientIp = normalizeClientIp(webPlayer?.ip);
 
   // re-use a still-valid token for this (playerId, profileId) pair
   let token = null;
@@ -232,10 +236,11 @@ export function createWebSession(playerId) {
     token = randomHex(16); // 32 hex chars, CSPRNG when the binary provides it
   }
   const expiresAt = nowSec + SESSION_TTL_SEC;
-  webSessions.set(token, { token, playerId, profileId: profile.profileId, expiresAt });
+  const sess = { token, playerId, profileId: profile.profileId, clientIp, expiresAt };
+  webSessions.set(token, sess);
 
   const snapshot = buildWebSnapshot(playerId);
-  writeSessionFile({ token, playerId, profileId: profile.profileId, expiresAt }, snapshot);
+  writeSessionFile(sess, snapshot);
   return { token, expiresAt, url: `${baseUrl}/rpg#t=${token}`, snapshot };
 }
 
@@ -343,7 +348,7 @@ export function openRpgMotd(playerId) {
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot) return false;
   if (!isRpgEnabled()) {
-    p.chat("^4[ReZE RPG]^1 The RPG system is currently disabled.");
+    p.chat(i18n.t(playerId, "rpg.disabled"));
     return false;
   }
   if (Boolean(cfg.get("rpg.web.enabled", true)) && typeof p.showMotd === "function") {
@@ -361,7 +366,7 @@ export function openRpgMotd(playerId) {
         `<p style="color:#8fa3c8;font-size:12px">${safeUrl}</p>` +
         `<script>window.location.replace(${jsUrl});</script></body></html>`;
       p.showMotd("ReZE RPG Skill Tree", html);
-      p.chat("^4[ReZE RPG]^1 Opened Skill Tree window. Use ^3/rpgmenu^1 for keyboard fallback.");
+      p.chat(i18n.t(playerId, "rpg.web_opened"));
       return true;
     }
   }

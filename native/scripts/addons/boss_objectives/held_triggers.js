@@ -1,6 +1,7 @@
 import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import * as zoneEditor from "../../modules/zone_editor.js";
 import { objectiveState } from "./runtime_state.js";
 import { broadcastDhud } from "./support.js";
@@ -32,7 +33,7 @@ export function holdMapTriggerForZone(zone, ent, activatorId = 0) {
   if (ent && ent.id > 0) {
     objectiveState.heldEntityIds.add(ent.id);
   }
-  reze.hud.chat(0, "^4[ReZE]^1 ^3MAP TIMER HELD!^1 Defeat the boss to resume the escape!");
+  i18n.broadcastChat("events.timer_held");
   broadcastDhud("TIMER HELD — DEFEAT THE BOSS FIRST!", { r: 255, g: 180, b: 40 }, 3.0);
   return true;
 }
@@ -145,7 +146,7 @@ function warnHeldActivator(playerId) {
   const now = reze.server.gameTime;
   if (now - objectiveState.lastHoldWarnAt < 2.0) return;
   objectiveState.lastHoldWarnAt = now;
-  p.chat("^4[ReZE]^1 ^3TIMER HELD!^1 Defeat the boss before activating this again!");
+  p.chat(i18n.t(p.id, "events.timer_held_touch"));
 }
 
 export function handleHeldEntityUse(ev) {

@@ -1,6 +1,7 @@
 export function createShopPurchase({
   reze,
   core,
+  i18n = null,
   econ,
   state,
   findItemByKeyOrAlias,
@@ -9,66 +10,72 @@ export function createShopPurchase({
   getPlayerLimitKey,
   getCooldownLeft,
 }) {
+  const tr = (target, key, vars) => (i18n ? i18n.t(target, key, vars) : key);
+
   function buyItem(playerId, keyOrItem, free = false) {
     const p = reze.players.byId(playerId);
     if (!p || !p.connected) return false;
 
     const item = typeof keyOrItem === "string" ? findItemByKeyOrAlias(keyOrItem) : keyOrItem;
     if (!item || !item.enabled) {
-      p.chat("^4[ReZE]^1 That item is currently unavailable.");
+      p.chat(tr(playerId, "shop.item_unavailable"));
       return false;
     }
 
     if (!state.shopEnabled) {
-      p.chat("^4[ReZE]^1 The shop is currently disabled.");
+      p.chat(tr(playerId, "shop.disabled"));
       return false;
     }
 
     if (!free) {
       const currentState = core.getState();
       if (currentState === core.State.ROUND_END || currentState === core.State.WAITING) {
-        p.chat("^4[ReZE]^1 Shop is unavailable right now.");
+        p.chat(tr(playerId, "shop.unavailable_now"));
         return false;
       }
       if (currentState === core.State.COUNTDOWN && !state.allowCountdown) {
-        p.chat("^4[ReZE]^1 Shop purchases are disabled during countdown.");
+        p.chat(tr(playerId, "shop.disabled_countdown"));
         return false;
       }
       if (currentState === core.State.ACTIVE && !state.allowActive) {
-        p.chat("^4[ReZE]^1 Shop purchases are disabled during active round.");
+        p.chat(tr(playerId, "shop.disabled_active"));
         return false;
       }
       const mode = core.getCurrentMode();
       if (mode && !core.isModeShopAllowed(mode.id)) {
-        p.chat("^4[ReZE]^1 Shop is disabled during this round mode.");
+        p.chat(tr(playerId, "shop.disabled_mode"));
         return false;
       }
     }
 
     if (!p.alive) {
-      p.chat("^4[ReZE]^1 You must be alive to use shop items or skills.");
+      p.chat(tr(playerId, "shop.alive_use_required"));
       return false;
     }
 
     if (!playerMatchesTeam(playerId, item.team)) {
-      p.chat(`^4[ReZE]^1 ^3${item.name}^1 is not available for your team.`);
+      p.chat(tr(playerId, "shop.wrong_team", { item: item.name }));
       return false;
     }
 
     if (item.adminOnly && !isPlayerAdmin(playerId)) {
-      p.chat(`^4[ReZE]^1 ^3${item.name}^1 requires VIP/Admin access.`);
+      p.chat(tr(playerId, "shop.requires_vip", { item: item.name }));
       return false;
     }
     const adminFlagsChecker = state.adminFlagsCheckerProvider;
     // Fail closed: flagged items are unbuyable without a registered checker
     if (item.adminFlags > 0 && (!adminFlagsChecker || !adminFlagsChecker(playerId, item.adminFlags))) {
-      p.chat(`^4[ReZE]^1 ^3${item.name}^1 requires VIP/Admin access.`);
+      p.chat(tr(playerId, "shop.requires_vip", { item: item.name }));
       return false;
     }
 
     if (item.minLevel > 0 && econ.getLevel(playerId) < item.minLevel) {
       p.chat(
-        `^4[ReZE]^1 ^3${item.name}^1 requires ^4Level ${item.minLevel}^1 (you are Level ${econ.getLevel(playerId)}).`
+        tr(playerId, "shop.requires_level", {
+          item: item.name,
+          reqLevel: item.minLevel,
+          level: econ.getLevel(playerId),
+        })
       );
       return false;
     }
@@ -81,28 +88,28 @@ export function createShopPurchase({
       item.limitGlobalRound > 0 &&
       (state.globalRoundBuys.get(gKey) || 0) >= item.limitGlobalRound
     ) {
-      p.chat(`^4[ReZE]^1 ^3${item.name}^1 is sold out for this round.`);
+      p.chat(tr(playerId, "shop.sold_out_chat", { item: item.name }));
       return false;
     }
     if (
       item.limitPerRound > 0 &&
       (state.playerRoundBuys.get(pKey) || 0) >= item.limitPerRound
     ) {
-      p.chat(`^4[ReZE]^1 You reached the per-round limit for ^3${item.name}^1.`);
+      p.chat(tr(playerId, "shop.round_limit_chat", { item: item.name }));
       return false;
     }
     if (
       item.limitPerMap > 0 &&
       (state.playerMapBuys.get(pKey) || 0) >= item.limitPerMap
     ) {
-      p.chat(`^4[ReZE]^1 You reached the per-map limit for ^3${item.name}^1.`);
+      p.chat(tr(playerId, "shop.map_limit_chat", { item: item.name }));
       return false;
     }
 
     const cdLeft = getCooldownLeft(playerId, gKey);
     if (cdLeft > 0) {
       p.chat(
-        `^4[ReZE]^1 ^3${item.name}^1 is on cooldown (^3${Math.ceil(cdLeft)}s^1 remaining).`
+        tr(playerId, "shop.cooldown_chat", { item: item.name, seconds: Math.ceil(cdLeft) })
       );
       return false;
     }
@@ -130,15 +137,17 @@ export function createShopPurchase({
     // (NaN/Infinity would otherwise skip both checks and hand out free items)
     const rawCost = Number(preEv.cost);
     if (!Number.isFinite(rawCost)) {
-      p.chat(`^4[ReZE]^1 ^3${item.name}^1 is mispriced and cannot be purchased right now.`);
+      p.chat(tr(playerId, "shop.mispriced", { item: item.name }));
       return false;
     }
     const finalCost = Math.max(0, Math.floor(rawCost));
     if (finalCost > 0 && !econ.canAfford(playerId, finalCost)) {
       p.chat(
-        `^4[ReZE]^1 Not enough ^3${econ.getCurrencyName()}^1 (need ^3${finalCost}^1, have ^4${econ.getCredits(
-          playerId
-        )}^1).`
+        tr(playerId, "shop.not_enough_credits", {
+          currency: econ.getCurrencyName(),
+          cost: finalCost,
+          balance: econ.getCredits(playerId),
+        })
       );
       return false;
     }

@@ -11,6 +11,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added the multi-language JSON i18n core, 6 locale catalogs (`en`, `es`, `pt`,
+  `tr`, `ro`, `fr`), and the `/lang` selector (`i18n-core`):
+  - Added `i18n` configuration (`default_lang`, `allow_player_override`,
+    `enabled_langs`) to `configs/reze/core.json` and regenerated JSON schemas
+    (`configs/schemas/core.schema.json`, `configs/schemas/map.schema.json`).
+  - Implemented `native/scripts/core/i18n.js` with `t(playerOrLang, key, vars)`,
+    `broadcastChat(key, vars)`, deterministic fallback
+    (`player.lang` -> `core.i18n.default_lang` -> `"en"` -> `key`),
+    `FORBIDDEN_KEYS` prototype-pollution guards, `reze_reload` hot-reload,
+    profile persistence (`profile.lang`), and interactive `/lang [code]` menu.
+  - Authored complete GoldSrc-safe locale dictionaries under
+    `configs/reze/lang/{en,es,pt,tr,ro,fr}.json` (652 keys per language) and
+    migrated player-facing, gameplay, admin, and 3D zone editor menus and
+    messages across core countdowns, HUD, director, shop (including built-in
+    item names/descriptions), classes, weapons, skins, leader, RPG, economy,
+    profiles, items/grenades, rounds, radar/pings, NextClient, retention
+    (quests, Happy Hour, `/vipstatus`), mapvote, bosses, lasers, materia,
+    escalation, `/zeadmin`, and zone editor while preserving exact English
+    output for `lang === "en"`.
+  - Exposed `sdk.i18n` in `native/scripts/sdk/index.js` and
+    `native/scripts/types/reze-sdk.d.ts`, added a concise ES/PT/TR Quick Start
+    summary to `README.md`, and added locale parity + runtime tests
+    (`tests/test_i18n.py`, `tests/i18n_test.mjs`).
+- Added zero-domain IP-locked HTTP mode for the PoE RPG Skill Tree WebUI
+  (`rpg.web.allow_http_ip`, enabled by default in `configs/reze/rpg.json`) so
+  bare-IPv4 and LAN servers open `/rpg` in the MOTD out of the box without
+  requiring a domain name or HTTPS reverse proxy:
+  - `scripts/fastdl/fastdl_server.py` auto-publishes `http://<lan-ip>:<port>`
+    when `allow_http_ip` is enabled and no HTTPS reverse proxy is configured.
+  - `scripts/fastdl/fastdl_http.py` and `native/scripts/addons/rpg/web.js`
+    bind every plain-HTTP RPG session token to the player's connected IP
+    (`403 ip_mismatch` on mismatch) and continue blocking cleartext account
+    `register`/`login` requests over non-loopback HTTP (`426`).
 - Completed NextClient cryptographic RSA-2048 verification, HWID tracking,
   verified Free-VIP grants, and persistent HWID bans (`nextclient-rsa-hwid`):
   - Added pure C++20 RSA-2048 handshake challenge-response and RSASSA-PKCS1-v1_5
@@ -122,6 +155,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Updated the installer’s pinned YaPB package to the currently published
+  `4.8.1437` Linux archive and fail explicitly if the required release asset is
+  unavailable instead of proceeding to extract a missing file.
+- Fixed client `ShowMenu` keys staying latched after a menu closed, which
+  swallowed slot keys 1-5 and blocked weapon switching (`lastinv` still
+  worked): the bridge now sends a real client menu close (`ClosePlayerMenu`,
+  plus `m_iMenu = Menu_OFF`) on menu timeout, after a menu choice with no
+  replacement menu, on round restart, on player kill, and before MOTD, and
+  `weapons.js` dismisses any open `/guns` menu and cancels pending spawn menu
+  timers when a human is infected (`tests/test_menu_lifecycle.py`).
 - Fixed four live-HLDS scenario regressions: restored the laser beam travel
   `speed` in `launchBeam` (lasers addon Batch-7 refactor dropped the binding,
   throwing `ReferenceError: speed is not defined` on every beam); stopped

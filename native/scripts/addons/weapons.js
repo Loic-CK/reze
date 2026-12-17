@@ -13,6 +13,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import * as i18n from "../core/i18n.js";
 import { CSW_FLASHBANG, CSW_HEGRENADE, CSW_P228 } from "../core/constants.js";
 import * as combat from "../modules/combat.js";
 import * as shop from "../modules/shop.js";
@@ -268,7 +269,7 @@ function equipLoadout(id, primaryIdx, secondaryIdx) {
   equippedThisRound[id] = 1;
 
   if (!p.bot) {
-    p.chat(`^4[ReZE]^1 Equipped ^3${pEntry.name}^1 + ^3${sEntry.name}^1 + ^41 Fire^1 & ^41 Frost^1 Nade!`);
+    p.chat(i18n.t(id, "weapons.equipped", { primary: pEntry.name, secondary: sEntry.name }));
   }
   return true;
 }
@@ -321,7 +322,8 @@ export function toggleAutoRebuy(id) {
   autoRebuy[id] = autoRebuy[id] ? 0 : 1;
   const p = reze.players.byId(id);
   if (p && p.connected) {
-    p.chat(`^4[ReZE]^1 Weapon Auto-Rebuy is now ^3${autoRebuy[id] ? "ON" : "OFF"}^1.`);
+    const state = i18n.t(id, autoRebuy[id] ? "hud.state_on" : "hud.state_off");
+    p.chat(i18n.t(id, "weapons.auto_rebuy_toggled", { state }));
   }
   return Boolean(autoRebuy[id]);
 }
@@ -338,7 +340,7 @@ function openPrimaryMenu(id) {
 
   p.showMenu(
     {
-      title: "\\yChoose Primary Weapon",
+      title: i18n.t(id, "weapons.primary_title"),
       items,
       exitOption: true,
     },
@@ -363,7 +365,7 @@ function openSecondaryMenu(id) {
 
   p.showMenu(
     {
-      title: "\\yChoose Secondary Weapon",
+      title: i18n.t(id, "weapons.secondary_title"),
       items,
       exitOption: true,
     },
@@ -386,7 +388,7 @@ export function openGunsMenu(id, skipChecks = false) {
   const p = reze.players.byId(id);
   if (!p || !p.connected || p.bot) return false;
   if (!skipChecks && (!p.alive || !core.isHuman(id))) {
-    p.chat("^4[ReZE]^1 Only alive Humans can choose weapons.");
+    p.chat(i18n.t(id, "weapons.only_alive_humans"));
     return false;
   }
   // AMXX Cmd_GunsMenu (reze_addon_weapons.sma:313-345): /guns while already equipped
@@ -394,11 +396,10 @@ export function openGunsMenu(id, skipChecks = false) {
   if (!skipChecks && oneEquipPerRound && equippedThisRound[id]) {
     if (hasSelectedOnce[id] && savedPrimary[id] >= 0 && savedSecondary[id] >= 0) {
       autoRebuy[id] = autoRebuy[id] ? 0 : 1;
-      p.chat(
-        `^4[ReZE]^1 You already equipped weapons this round. Auto-Rebuy toggled ^3${autoRebuy[id] ? "ON" : "OFF"}^1 for next spawn.`
-      );
+      const state = i18n.t(id, autoRebuy[id] ? "hud.state_on" : "hud.state_off");
+      p.chat(i18n.t(id, "weapons.already_equipped_rebuy", { state }));
     } else {
-      p.chat("^4[ReZE]^1 You already equipped weapons this round.");
+      p.chat(i18n.t(id, "weapons.already_equipped"));
     }
     return false;
   }
@@ -414,13 +415,13 @@ export function openGunsMenu(id, skipChecks = false) {
 
   p.showMenu(
     {
-      title: "\\yReZE Weapon Loadout",
+      title: i18n.t(id, "weapons.loadout_title"),
       items: [
-        { id: "new", label: "New Weapons", enabled: true },
-        { id: "prev", label: `Previous: \\y${prevPrim} + ${prevSec}`, enabled: true },
+        { id: "new", label: i18n.t(id, "weapons.loadout_new"), enabled: true },
+        { id: "prev", label: i18n.t(id, "weapons.loadout_prev", { primary: prevPrim, secondary: prevSec }), enabled: true },
         {
           id: "auto",
-          label: `Previous + Auto-Rebuy ${autoRebuy[id] ? "\\y[ON]" : "\\d[OFF]"}`,
+          label: i18n.t(id, autoRebuy[id] ? "weapons.loadout_rebuy_on" : "weapons.loadout_rebuy_off"),
           enabled: true,
         },
       ],
@@ -434,7 +435,7 @@ export function openGunsMenu(id, skipChecks = false) {
       } else if (itemId === "auto") {
         autoRebuy[id] = 1;
         equipLoadout(id, savedPrimary[id], savedSecondary[id]);
-        p.chat("^4[ReZE]^1 Auto-Rebuy enabled! Type ^4/guns^1 to change weapons.");
+        p.chat(i18n.t(id, "weapons.auto_rebuy_enabled"));
       }
     }
   );
@@ -465,6 +466,18 @@ export function initWeapons() {
   core.on("round_start_pre", () => {
     equippedThisRound.fill(0);
     for (let i = 1; i <= 32; i++) cancelSpawnMenuTimer(i);
+  });
+
+  // Infection dismisses any open /guns menu (and pending spawn menu) so the
+  // client ShowMenu keys cannot stay latched and block 1-5 weapon switching.
+  core.on("infect_post", (ev) => {
+    const victim = ev.victim ?? ev.victimId ?? 0;
+    if (victim < 1 || victim > 32) return;
+    cancelSpawnMenuTimer(victim);
+    const p = reze.players.byId(victim);
+    if (p && p.connected && !p.bot) {
+      p.closeMenu?.();
+    }
   });
 
   core.on("player_spawn_post", (ev) => {

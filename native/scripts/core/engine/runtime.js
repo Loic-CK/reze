@@ -1,5 +1,6 @@
 import * as reze from "reze";
 import * as cfg from "../config.js";
+import * as i18n from "../i18n.js";
 import {
   State,
   Team,
@@ -212,7 +213,7 @@ export function initCore() {
       live.stateEndTime = live.roundStartTime + live.settings.warmupSeconds;
       live.lastWarmupSec = -1;
       setGameState(State.WARMUP);
-      reze.hud.chat(0, `^4[ReZE]^1 Warmup active — restarting round in ^3${Math.ceil(live.settings.warmupSeconds)}^1s.`);
+      i18n.broadcastChat("core.warmup_active", { seconds: Math.ceil(live.settings.warmupSeconds) });
     } else {
       live.warmupDone = true;
       live.stateEndTime = live.roundStartTime + live.settings.countdownSeconds;
@@ -527,7 +528,7 @@ export function initCore() {
           const p = reze.players.byId(id);
           if (p) {
             unfreezePlayer(p);
-            if (p.alive) p.chat("^4[ReZE]^1 You are unfrozen — hunt the Humans!");
+            if (p.alive) p.chat(i18n.t(p.id, "core.first_zm_unfrozen"));
           }
           if (live.firstZmFreezeCount === 0) {
             emit("zombie_release", {});

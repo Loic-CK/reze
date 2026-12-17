@@ -1,3 +1,4 @@
+import * as i18n from "../../core/i18n.js";
 import { stripQuotes } from "./model.js";
 
 export function registerEconomyListeners({
@@ -26,7 +27,13 @@ export function registerEconomyListeners({
     const xp = getXp(player.id);
     const nextXp = getNextLevelXp(player.id);
     player.chat(
-      `^4[ReZE]^1 ^3${getConfig().currencyName}^1: ^4${cr}^1  |  ^3Level ${lvl}^1  |  XP: ^4${xp}/${nextXp}^1`
+      i18n.t(player.id, "economy.balance_chat", {
+        currency: getConfig().currencyName,
+        credits: cr,
+        level: lvl,
+        xp,
+        nextXp,
+      })
     );
   }
 

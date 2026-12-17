@@ -719,6 +719,9 @@ export function mergeProfiles(fromKey, toKey) {
     index.byLanName[normName(from.lanName)] = to.profileId;
     indexDirty = true;
   }
+  if (!to.lang && from.lang) {
+    to.lang = from.lang;
+  }
 
   // Collect live slots bound to the source profile BEFORE deleting it so they
   // can be re-bound to the target (deleteProfileById unbinds them)

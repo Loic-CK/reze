@@ -17,6 +17,13 @@ void Hook_CSGameRules_RestartRound(IReGameHook_CSGameRules_RestartRound* chain) 
     g_AirJumpsUsed.fill(0);
     g_PrevAttack2Pressed.fill(false);
     reze::engine::ClearAllBotCombatOverrides();
+    // Warmup end / round restart must never leave a client menu latched.
+    const int maxClients = MaxClientsSafe();
+    for (int id = 1; id <= maxClients; ++id) {
+        if (g_PlayerMenus[id].active) {
+            reze::engine::ClosePlayerMenu(id);
+        }
+    }
     reze::events::OnRoundStartPre(completeReset);
     chain->callNext();
     reze::events::OnRoundStart(completeReset);
@@ -89,6 +96,9 @@ void Hook_CBasePlayer_Killed(IReGameHook_CBasePlayer_Killed* chain, CBasePlayer*
         g_AirJumpsUsed[victim] = 0;
         g_PrevAttack2Pressed[victim] = false;
         g_BotCombatOverrides[victim] = {};
+        if (g_PlayerMenus[victim].active) {
+            reze::engine::ClosePlayerMenu(victim);
+        }
         reze::events::OnPlayerKilled(victim, attacker, attacker, iGib, headshot);
     }
 }
@@ -158,6 +168,9 @@ void Hook_ShowVGUIMenu(IReGameHook_ShowVGUIMenu* chain, CBasePlayer* pPlayer, in
     const int id = IndexOfEnt(pPlayer);
     if (id >= 1 && id <= MaxClientsSafe()) {
         if (reze::events::OnShowVguiMenu(id, MenuType) == reze::HookResult::Supercede) {
+            // Cancelled VGUI team/class/buy menus must not leave ReGameDLL's
+            // m_iMenu latched on the player.
+            pPlayer->m_iMenu = Menu_OFF;
             return;
         }
     }

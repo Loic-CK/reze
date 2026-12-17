@@ -1,3 +1,4 @@
+import * as i18n from "../../core/i18n.js";
 import { isAdmin } from "../admin/permissions.js";
 import { openEditorMenu, printExportToPlayer } from "./menus.js";
 import { enterEditor, exitEditor, getEditorSession, isEditing } from "./sessions.js";
@@ -61,7 +62,7 @@ export function onClientCommand(ev) {
     if (isEditChat || isBossEditChat || isMateriaEditChat) {
       ev.cancel();
       if (!isAdmin(p.id)) {
-        p.chat("^4[ReZE]^1 You do not have access to the zone editor.");
+        p.chat(i18n.t(p.id, "editor.no_access"));
         return;
       }
       const arg = lower.includes(" ") ? text.slice(text.indexOf(" ") + 1).trim() : "";
@@ -77,7 +78,7 @@ export function onClientCommand(ev) {
     case "reze_zone_editor": {
       ev.cancel();
       if (!isAdmin(p.id)) {
-        p.chat("^4[ReZE]^1 You do not have access to the zone editor.");
+        p.chat(i18n.t(p.id, "editor.no_access"));
         return;
       }
       handleEditCommand(p.id, stripQuotes(ev.args || ""));
@@ -87,7 +88,7 @@ export function onClientCommand(ev) {
     case "reze_zone_export": {
       ev.cancel();
       if (!isAdmin(p.id)) {
-        p.chat("^4[ReZE]^1 You do not have access to this command.");
+        p.chat(i18n.t(p.id, "events.no_access"));
         return;
       }
       printExportToPlayer(p, "laser");
@@ -96,7 +97,7 @@ export function onClientCommand(ev) {
     case "reze_boss_edit": {
       ev.cancel();
       if (!isAdmin(p.id)) {
-        p.chat("^4[ReZE]^1 You do not have access to the zone editor.");
+        p.chat(i18n.t(p.id, "editor.no_access"));
         return;
       }
       handleEditCommand(p.id, stripQuotes(ev.args || ""), "boss");
@@ -105,7 +106,7 @@ export function onClientCommand(ev) {
     case "reze_boss_export": {
       ev.cancel();
       if (!isAdmin(p.id)) {
-        p.chat("^4[ReZE]^1 You do not have access to this command.");
+        p.chat(i18n.t(p.id, "events.no_access"));
         return;
       }
       printExportToPlayer(p, "boss");
@@ -114,7 +115,7 @@ export function onClientCommand(ev) {
     case "reze_materia_edit": {
       ev.cancel();
       if (!isAdmin(p.id)) {
-        p.chat("^4[ReZE]^1 You do not have access to the zone editor.");
+        p.chat(i18n.t(p.id, "editor.no_access"));
         return;
       }
       handleEditCommand(p.id, stripQuotes(ev.args || ""), "materia");
@@ -123,7 +124,7 @@ export function onClientCommand(ev) {
     case "reze_materia_export": {
       ev.cancel();
       if (!isAdmin(p.id)) {
-        p.chat("^4[ReZE]^1 You do not have access to this command.");
+        p.chat(i18n.t(p.id, "events.no_access"));
         return;
       }
       printExportToPlayer(p, "materia");

@@ -60,11 +60,11 @@ STACK_ARTIFACTS = {
         "sha256": "ede7f59c4e0220afe8c02aa348a130cce527f87d36ffdb674e37a501ce57be94",
     },
     "yapb": {
-        "version": "4.8.1432",
-        "filename": "yapb-4.8.1432-linux.tar.xz",
-        "url": "https://github.com/yapb/yapb/releases/download/continuous/yapb-4.8.1432-linux.tar.xz",
-        "sha256": "643ea6950352b28816ed87eb5c9d67976a0adfd24b07b2dc81bca6e505401945",
-        "source_commit": "ba0859654e4e5b35b07873f61373858a4bd28909",
+        "version": "4.8.1437",
+        "filename": "yapb-4.8.1437-linux.tar.xz",
+        "url": "https://github.com/yapb/yapb/releases/download/continuous/yapb-4.8.1437-linux.tar.xz",
+        "sha256": "b4f5b30b43e800e1b8e8cc4206533b452ad56a35f88028d39498ed77845f5a32",
+        "source_commit": "fc697e0735d061152b8fa1dda9b150d506765878",
     },
     "reapi": {
         "version": "5.29.0.358",

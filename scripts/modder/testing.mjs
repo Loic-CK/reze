@@ -5,6 +5,7 @@
  * `import { createTestRuntime } from ".../scripts/modder/testing.mjs"`.
  */
 
+import fs from "node:fs";
 import path from "node:path";
 import { register } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -67,8 +68,13 @@ export async function createTestRuntime(options = {}) {
   const mock = createRezeMock(options);
   globalThis.__REZE_MOCK__ = mock;
 
-  // Seed default core.json so config validation and dot-getters behave like HLDS.
+  // Seed default core.json and canonical English locale so config validation
+  // and i18n lookups behave like HLDS.
   mock.addVirtualFile("addons/reze/configs/core.json", JSON.stringify(options.coreConfig || {}));
+  const enLangPath = path.join(REPO_ROOT, "configs/reze/lang/en.json");
+  if (fs.existsSync(enLangPath)) {
+    mock.addVirtualFile("addons/reze/configs/lang/en.json", fs.readFileSync(enLangPath, "utf8"));
+  }
   if (options.configs && typeof options.configs === "object") {
     for (const [relPath, value] of Object.entries(options.configs)) {
       const full = relPath.startsWith("addons/")
@@ -83,20 +89,23 @@ export async function createTestRuntime(options = {}) {
   const commandsUrl = pathToFileURL(path.join(REPO_ROOT, "native/scripts/core/commands.js")).href;
   const assetsUrl = pathToFileURL(path.join(REPO_ROOT, "native/scripts/core/assets.js")).href;
   const configUrl = pathToFileURL(path.join(REPO_ROOT, "native/scripts/core/config.js")).href;
+  const i18nUrl = pathToFileURL(path.join(REPO_ROOT, "native/scripts/core/i18n.js")).href;
   const coreUrl = pathToFileURL(path.join(REPO_ROOT, "native/scripts/core/engine.js")).href;
 
-  const [sdk, pluginsMod, commandsMod, assetsMod, configMod, coreMod] = await Promise.all([
+  const [sdk, pluginsMod, commandsMod, assetsMod, configMod, i18nMod, coreMod] = await Promise.all([
     import(sdkUrl),
     import(pluginsUrl),
     import(commandsUrl),
     import(assetsUrl),
     import(configUrl),
+    import(i18nUrl),
     import(coreUrl),
   ]);
 
   pluginsMod.cleanupCustomPlugins();
   commandsMod.cleanupCommands();
   assetsMod.cleanupAssets();
+  i18nMod.cleanupI18n();
 
   commandsMod.setAdminChecker(
     (p) => Boolean(p && p.adminFlags && String(p.adminFlags).length > 0),

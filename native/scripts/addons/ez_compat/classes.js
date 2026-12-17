@@ -1,5 +1,6 @@
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import * as classes from "../../modules/classes.js";
 import * as econ from "../../modules/economy.js";
 import { RENDER_FX_GLOWSHELL, RENDER_NORMAL } from "../../core/constants.js";
@@ -190,7 +191,7 @@ export function showEzClassMenu(id, isZombie) {
       lvlTag = ` \\r[Lv.${rec.level}]`;
     }
     const curArr = isZombie ? ezState.playerZClassCur : ezState.playerHClassCur;
-    const activeTag = curArr[id] === rec.id ? " \\y[Active]" : "";
+    const activeTag = curArr[id] === rec.id ? ` ${i18n.t(id, "classes.tag_active")}` : "";
     const descPart = rec.desc ? ` \\d- ${rec.desc}` : "";
     items.push({
       id: String(rec.id),
@@ -200,13 +201,13 @@ export function showEzClassMenu(id, isZombie) {
   }
 
   if (items.length === 0) {
-    p.chat("^4[ReZE]^1 No classes available.");
+    p.chat(i18n.t(id, "classes.ez_no_classes"));
     return 0;
   }
 
   p.showMenu(
     {
-      title: isZombie ? "\\yZombie Classes" : "\\yHuman Classes",
+      title: i18n.t(id, isZombie ? "classes.ez_title_zombie" : "classes.ez_title_human"),
       items,
       timeoutSec: 30,
       exitOption: true,
@@ -219,7 +220,7 @@ export function showEzClassMenu(id, isZombie) {
           const rec = getZClassRecord(cid);
           if (rec) {
             reze.ezCompat.fireForward("ze_select_zclass_post", id, cid, 0, rec);
-            p.chat(`^4[ReZE]^1 Selected Zombie Class: ^3${rec.name}^1 (applies next infection).`);
+            p.chat(i18n.t(id, "classes.ez_selected_zombie", { name: rec.name }));
           }
         }
       } else {
@@ -227,7 +228,7 @@ export function showEzClassMenu(id, isZombie) {
           const rec = getHClassRecord(cid);
           if (rec) {
             reze.ezCompat.fireForward("ze_select_hclass_post", id, cid, 0, rec);
-            p.chat(`^4[ReZE]^1 Selected Human Class: ^3${rec.name}^1 (applies next spawn).`);
+            p.chat(i18n.t(id, "classes.ez_selected_human", { name: rec.name }));
           }
         }
       }

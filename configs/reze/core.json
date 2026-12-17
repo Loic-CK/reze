@@ -288,6 +288,11 @@
     "change_delay_sec": 4,
     "maps": []
   },
+  "i18n": {
+    "default_lang": "en",
+    "allow_player_override": true,
+    "enabled_langs": ["en", "es", "pt", "tr", "ro", "fr"]
+  },
   "ez_compat": {
     "enabled": true,
     "sync_coins_to_credits": true,

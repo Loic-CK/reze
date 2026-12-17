@@ -33,17 +33,70 @@ function queryStageFlowSafe(director) {
   }
 }
 
-function formatNextStageLabel(flow, currentStage) {
+function findNextStageName(flow, currentStage) {
   if (!flow || !Array.isArray(flow.stages) || flow.stages.length === 0) return "";
   const cur = Number(currentStage) || 0;
   const sorted = flow.stages.slice().sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
   for (const st of sorted) {
     if ((Number(st.order) || 0) > cur) {
-      const label = String(st.label || st.targetname || "").trim();
-      return label ? `NEXT: ${label}` : "";
+      return String(st.label || st.targetname || "").trim();
     }
   }
   return "";
+}
+
+function buildTopObjectiveText(snap, lang, i18n) {
+  const tr = (key, vars) => (i18n ? i18n.t(lang, key, vars) : key);
+  const objLines = [];
+  if (snap.isWarmup) {
+    objLines.push(
+      snap.warmupSec > 0
+        ? tr("hud.warmup_line", { seconds: snap.warmupSec })
+        : tr("hud.warmup_restarting")
+    );
+  } else if (snap.countdownSec > 0) {
+    if (snap.freezeUntil > 0 && snap.countdownSec > snap.freezeUntil) {
+      objLines.push(
+        tr("hud.get_ready_line", {
+          ready: snap.countdownSec - snap.freezeUntil,
+          sec: snap.countdownSec,
+        })
+      );
+    } else {
+      objLines.push(tr("hud.infection_in_line", { sec: snap.countdownSec }));
+    }
+  } else {
+    if (snap.showStageHeader) {
+      let line1 = tr("hud.stage_prefix", { stage: Math.max(1, snap.stage), total: snap.stageTotal });
+      if (snap.stageName) line1 += ` - ${snap.stageName}`;
+      if (snap.escTag) {
+        line1 += `  |  ${snap.escTag}`;
+      } else if (snap.nextStageName) {
+        line1 += `   ${tr("hud.next_prefix", { label: snap.nextStageName })}`;
+      }
+      objLines.push(line1);
+    } else if (snap.escTag) {
+      objLines.push(snap.escTag);
+    }
+  }
+
+  const objLine2Parts = [];
+  if (snap.showDefendLine) {
+    objLine2Parts.push(`${snap.defendLabel} ${Math.ceil(snap.defendLeft)}s`);
+  }
+  if (snap.boss) {
+    const pct = Math.round(clamp(snap.boss.hp / snap.boss.maxHp, 0, 1) * 100);
+    objLine2Parts.push(
+      tr(snap.boss.enraged ? "hud.enraged_boss_bar" : "hud.boss_bar", {
+        name: snap.boss.name,
+        pct,
+      })
+    );
+  }
+  if (objLine2Parts.length > 0) {
+    objLines.push(objLine2Parts.join("  |  "));
+  }
+  return objLines.join("\n");
 }
 
 function resolveActiveBossSummary(runtime) {
@@ -197,7 +250,7 @@ export function renderSpeedometers(runtime, humans, sim = false) {
 }
 
 export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride = 1) {
-  const { reze, cfg, core, classes, director, econ } = runtime;
+  const { reze, cfg, core, classes, director, econ, i18n } = runtime;
   const holdTime = runtime.refreshHz >= 2 ? 0.65 : 1.15;
 
   if (subTick === 0 || !runtime.cachedHudCycle) {
@@ -206,28 +259,27 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
     const aliveHumans = counts.aliveHumans;
     const aliveZombies = counts.aliveZombies;
 
-    let warmupLine = "";
-    let countdownLine = "";
+    let isWarmup = false;
+    let warmupSec = 0;
+    let countdownSec = 0;
     let baseColor = null;
     if (state === core.State.WARMUP) {
-      const warmupSec = Math.ceil(core.getStateTimeLeft());
-      warmupLine = warmupSec > 0 ? `WARMUP — Restart in ${warmupSec}s` : "WARMUP COMPLETE — Restarting...";
+      isWarmup = true;
+      warmupSec = Math.ceil(core.getStateTimeLeft());
       baseColor = warmupSec <= 3 ? [80, 255, 130] : [255, 210, 75];
     } else if (runtime.countdownState && runtime.countdownState.active && runtime.countdownState.secondsLeft > 0) {
-      const sec = runtime.countdownState.secondsLeft;
-      if (runtime.freezeUntilSeconds > 0 && sec > runtime.freezeUntilSeconds) {
-        countdownLine = `GET READY (${sec - runtime.freezeUntilSeconds}s)  |  INFECTION IN ${sec}s`;
+      countdownSec = runtime.countdownState.secondsLeft;
+      if (runtime.freezeUntilSeconds > 0 && countdownSec > runtime.freezeUntilSeconds) {
         baseColor = [80, 215, 255];
       } else {
-        countdownLine = `INFECTION IN ${sec}s`;
-        baseColor = sec <= 3 ? [255, 70, 60] : sec <= 6 ? [255, 205, 55] : [90, 235, 130];
+        baseColor = countdownSec <= 3 ? [255, 70, 60] : countdownSec <= 6 ? [255, 205, 55] : [90, 235, 130];
       }
     }
 
     const leaderId = director.getLeader();
     const leaderName = leaderId > 0 ? getSafePlayerName(leaderId, reze) : "";
     const stage = director.getStage();
-    const stageName = director.getStageName();
+    const stageName = String(director.getStageName() || "").trim();
     const flow = queryStageFlowSafe(director);
     const esc = resolveEscalationSummary(runtime);
 
@@ -250,46 +302,14 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
     }
 
     const boss = runtime.showBossBar ? resolveActiveBossSummary(runtime) : null;
-
-    // Unified Top Objective Bar (CH 2, max 2 lines)
-    const objLines = [];
-    if (warmupLine) {
-      objLines.push(warmupLine);
-    } else if (countdownLine) {
-      objLines.push(countdownLine);
-    } else {
-      let escTag = "";
-      if (esc) {
-        escTag = `ESC ${esc.stage}/${esc.maxStage} ${esc.name}`;
-        if (esc.eclipseStep >= 0) escTag += ` [${esc.eclipseStep + 1}/3]`;
-      }
-      if (stageHudEnabled && showStageLine && flow.total > 0) {
-        const namePart = String(stageName || "").trim();
-        let line1 = `STAGE ${Math.max(1, stage)}/${flow.total}`;
-        if (namePart) line1 += ` - ${namePart}`;
-        if (escTag) {
-          line1 += `  |  ${escTag}`;
-        } else if (showNextStage) {
-          const nxt = formatNextStageLabel(flow, stage);
-          if (nxt) line1 += `   ${nxt}`;
-        }
-        objLines.push(line1);
-      } else if (escTag) {
-        objLines.push(escTag);
-      }
+    let escTag = "";
+    if (esc) {
+      escTag = `ESC ${esc.stage}/${esc.maxStage} ${esc.name}`;
+      if (esc.eclipseStep >= 0) escTag += ` [${esc.eclipseStep + 1}/3]`;
     }
-
-    const objLine2Parts = [];
-    if (defending && runtime.showDefendBar && stageHudShowDefend) {
-      objLine2Parts.push(`${defendLabel} ${Math.ceil(defendLeft)}s`);
-    }
-    if (boss) {
-      const pct = Math.round(clamp(boss.hp / boss.maxHp, 0, 1) * 100);
-      objLine2Parts.push(`${boss.enraged ? "ENRAGED " : ""}BOSS: ${boss.name} ${pct}%`);
-    }
-    if (objLine2Parts.length > 0) {
-      objLines.push(objLine2Parts.join("  |  "));
-    }
+    const showStageHeader = stageHudEnabled && showStageLine && flow.total > 0;
+    const nextStageName = !escTag && showNextStage ? findNextStageName(flow, stage) : "";
+    const showDefendLine = defending && runtime.showDefendBar && stageHudShowDefend;
 
     let objColor = baseColor || [150, 205, 255];
     if (boss && boss.enraged) {
@@ -310,8 +330,22 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
       defending,
       defendLeft,
       defendTotal,
-      isWarmupOrCountdown: Boolean(warmupLine || countdownLine),
-      topObjectiveText: objLines.join("\n"),
+      defendLabel,
+      showDefendLine,
+      isWarmup,
+      warmupSec,
+      countdownSec,
+      freezeUntil: runtime.freezeUntilSeconds,
+      stage,
+      stageTotal: flow.total,
+      stageName,
+      escTag,
+      showStageHeader,
+      nextStageName,
+      boss,
+      isWarmupOrCountdown: Boolean(isWarmup || countdownSec > 0),
+      hasTopObjective: Boolean(isWarmup || countdownSec > 0 || showStageHeader || escTag || showDefendLine || boss),
+      topTextByLang: new Map(),
       topObjectiveColor: objColor,
     };
   }
@@ -336,25 +370,33 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
     }
 
     const isMinimal = pref.preset === HudPreset.MINIMAL;
+    const playerLang = i18n ? i18n.getPlayerLang(id) : "en";
 
     // CH 2: Unified Top Objective Bar
-    if (snap.topObjectiveText && (!isMinimal || defending || snap.isWarmupOrCountdown)) {
-      const [tr, tg, tb] = snap.topObjectiveColor;
-      p.hud(
-        {
-          r: tr,
-          g: tg,
-          b: tb,
-          x: -1.0,
-          y: 0.02,
-          holdTime,
-          fadeIn: 0,
-          fadeOut: 0.05,
-          channel: runtime.objectiveChannel,
-        },
-        snap.topObjectiveText
-      );
-      runtime.hadTopObjective[id] = true;
+    if (snap.hasTopObjective && (!isMinimal || defending || snap.isWarmupOrCountdown)) {
+      let topText = snap.topTextByLang.get(playerLang);
+      if (topText === undefined) {
+        topText = buildTopObjectiveText(snap, playerLang, i18n);
+        snap.topTextByLang.set(playerLang, topText);
+      }
+      if (topText) {
+        const [tr, tg, tb] = snap.topObjectiveColor;
+        p.hud(
+          {
+            r: tr,
+            g: tg,
+            b: tb,
+            x: -1.0,
+            y: 0.02,
+            holdTime,
+            fadeIn: 0,
+            fadeOut: 0.05,
+            channel: runtime.objectiveChannel,
+          },
+          topText
+        );
+        runtime.hadTopObjective[id] = true;
+      }
     } else if (runtime.hadTopObjective[id]) {
       clearChannelForPlayer(p, runtime.objectiveChannel);
       runtime.hadTopObjective[id] = false;
@@ -379,7 +421,12 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
         const xp = econ.getXp(id);
         const nextXp = Math.max(1, econ.getNextLevelXp(id));
         const xpPct = clamp(Math.round((xp / nextXp) * 100), 0, 100);
-        const leaderSuffix = leaderId > 0 ? `  |  Leader: ${leaderName}` : "";
+        const leaderSuffix =
+          leaderId > 0
+            ? i18n
+              ? i18n.t(playerLang, "hud.leader_suffix", { name: leaderName })
+              : `  |  Leader: ${leaderName}`
+            : "";
 
         p.hud(
           {
@@ -422,9 +469,13 @@ export function renderAllHuds(runtime, humans, sim = false, subTick = 0, stride 
     }
 
     const prefix = spectating
-      ? `[SPEC: ${target.name}] `
+      ? i18n
+        ? i18n.t(playerLang, "hud.spec_prefix", { name: target.name })
+        : `[SPEC: ${target.name}] `
       : isTargetLeader
-        ? "[LEADER] "
+        ? i18n
+          ? i18n.t(playerLang, "hud.leader_tag")
+          : "[LEADER] "
         : "";
     const hpSegment = isZm || hp > 255 ? `  |  HP: ${fmtInt(hp)}` : "";
     const extraSegments = collectStatusSegments(runtime, tid);

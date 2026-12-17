@@ -7,6 +7,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import * as i18n from "../core/i18n.js";
 import * as classes from "./classes.js";
 import * as director from "./director.js";
 import * as econ from "./economy.js";
@@ -39,7 +40,7 @@ const state = {
   customMoreMenuItems: [],
 };
 
-const context = { reze, cfg, core, classes, director, econ, profiles, state };
+const context = { reze, cfg, core, i18n, classes, director, econ, profiles, state };
 // Later factories close over methods installed by earlier factories; keep this
 // registry -> access -> purchase -> menu order stable for the facade API.
 Object.assign(context, createShopRegistry(context));

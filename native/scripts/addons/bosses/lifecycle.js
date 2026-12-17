@@ -1,3 +1,5 @@
+import * as i18n from "../../core/i18n.js";
+
 export function createBossLifecycleModule({
   reze,
   cfg,
@@ -266,7 +268,7 @@ export function createBossLifecycleModule({
       boss.fxTimerId = 0;
       if (boss.state !== "active") return;
       broadcastDhud(`A XEN RIFT OPENS — ${preset.name} (${fmtInt(maxHp)} HP)!`, preset.color, 3.0);
-      reze.hud.chat(0, `^4[ReZE]^1 ^3BOSS^1: ^4${preset.name}^1 has entered the arena (${fmtInt(maxHp)} HP)!`);
+      i18n.broadcastChat("events.boss_entered", { name: preset.name, hp: fmtInt(maxHp) });
       reze.server.print(
         `[ReZE Bosses] Spawned ${preset.name} ent=${ent.id} hp=${maxHp} arena=${Math.round(arenaRadius)} ` +
           `@(${Math.round(boss.origin.x)}, ${Math.round(boss.origin.y)}, ${Math.round(boss.origin.z)})${testMode ? " [TEST]" : ""}`
@@ -446,11 +448,12 @@ export function createBossLifecycleModule({
           ? reze.players.byId(topId).name || `Player #${topId}`
           : "the survivors";
     broadcastDhud(`BOSS ${boss.preset.name.toUpperCase()} DEFEATED!`, { r: 255, g: 215, b: 40 }, 3.5);
-    reze.hud.chat(
-      0,
-      `^4[ReZE]^1 ^3BOSS DOWN!^1 ${boss.preset.name} defeated by ^4${killerName}^1 — ` +
-        `contributors earned ^4${rewardAp} AP^1 + ^4${rewardXp} XP^1!`
-    );
+    i18n.broadcastChat("events.boss_down", {
+      name: boss.preset.name,
+      killer: killerName,
+      ap: rewardAp,
+      xp: rewardXp,
+    });
     reze.server.print(`[ReZE Bosses] ${boss.preset.name} (ent=${boss.entId}) defeated by ${killerName} (id=${killerId})`);
 
     if (boss.testMode && typeof boss.onDone === "function") {

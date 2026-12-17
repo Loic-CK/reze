@@ -7,6 +7,7 @@ import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as commands from "../../core/commands.js";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import { isValidPlayerId } from "../../core/utils.js";
 import * as admin from "../../modules/admin.js";
 import * as econ from "../../modules/economy.js";
@@ -222,17 +223,21 @@ export function equipSkin(playerId, key) {
 
   const spec = skinsByKey.get(String(key || "").trim().toLowerCase());
   if (!spec || !spec.enabled) {
-    p.chat?.("^4[ReZE]^1 That weapon skin is currently unavailable.");
+    p.chat?.(i18n.t(pid, "skins.unavailable"));
     return { ok: false, reason: "unavailable" };
   }
 
   const access = canUseSkin(pid, spec);
   if (!access.ok) {
     if (access.reason === "vip_only") {
-      p.chat?.(`^4[ReZE]^1 ^3${spec.name}^1 requires VIP/Admin access.`);
+      p.chat?.(i18n.t(pid, "skins.requires_vip", { name: spec.name }));
     } else if (access.reason === "min_level") {
       p.chat?.(
-        `^4[ReZE]^1 ^3${spec.name}^1 requires ^4Level ${spec.minLevel}^1 (you are Level ${access.level}).`
+        i18n.t(pid, "skins.requires_level", {
+          name: spec.name,
+          reqLevel: spec.minLevel,
+          level: access.level,
+        })
       );
     }
     return access;
@@ -253,7 +258,7 @@ export function equipSkin(playerId, key) {
   }
 
   if (!p.bot) {
-    p.chat?.(`^4[ReZE]^1 Equipped skin ^3${spec.name}^1 for ^3${spec.weapon}^1.`);
+    p.chat?.(i18n.t(pid, "skins.equipped", { name: spec.name, weapon: spec.weapon }));
   }
   return { ok: true, skin: { ...spec } };
 }
@@ -322,7 +327,7 @@ export function openSkinsMenu(playerId) {
 
   const available = [...skinsByKey.values()].filter((s) => s.enabled);
   if (available.length === 0) {
-    p.chat?.("^4[ReZE]^1 No weapon skins are currently available.");
+    p.chat?.(i18n.t(pid, "skins.no_skins"));
     return false;
   }
 
@@ -332,9 +337,9 @@ export function openSkinsMenu(playerId) {
     const isEquipped = equipped?.[spec.weapon] === spec.key;
     const access = canUseSkin(pid, spec);
     let badge = "";
-    if (isEquipped) badge = " \\y[Active]";
-    else if (!access.ok && access.reason === "vip_only") badge = " \\r[VIP]";
-    else if (!access.ok && access.reason === "min_level") badge = ` \\r[Lv.${spec.minLevel}]`;
+    if (isEquipped) badge = ` ${i18n.t(pid, "skins.badge_active")}`;
+    else if (!access.ok && access.reason === "vip_only") badge = ` ${i18n.t(pid, "skins.badge_vip")}`;
+    else if (!access.ok && access.reason === "min_level") badge = ` ${i18n.t(pid, "skins.badge_level", { level: spec.minLevel })}`;
 
     items.push({
       id: `skin:${spec.key}`,
@@ -347,14 +352,14 @@ export function openSkinsMenu(playerId) {
     if (!equipped[weaponClass]) continue;
     items.push({
       id: `reset:${weaponClass}`,
-      label: `\\yReset ${weaponClass} to Default`,
+      label: i18n.t(pid, "skins.reset_label", { weapon: weaponClass }),
       enabled: true,
     });
   }
 
   p.showMenu(
     {
-      title: "\\yReZE Weapon Skins",
+      title: i18n.t(pid, "skins.menu_title"),
       items,
       exitOption: true,
     },
@@ -365,7 +370,7 @@ export function openSkinsMenu(playerId) {
       } else if (itemId.startsWith("reset:")) {
         const cls = itemId.slice(6);
         if (unequipSkin(pid, cls)) {
-          p.chat?.(`^4[ReZE]^1 Reset ^3${cls}^1 skin to default.`);
+          p.chat?.(i18n.t(pid, "skins.reset_one", { weapon: cls }));
         }
       }
     }
@@ -418,14 +423,14 @@ export function initSkins() {
             const ok = unequipSkin(playerId, targetWeapon);
             player.chat?.(
               ok
-                ? `^4[ReZE]^1 Reset ^3${targetWeapon}^1 skin to default.`
-                : `^4[ReZE]^1 No custom skin equipped on ^3${targetWeapon}^1.`
+                ? i18n.t(playerId, "skins.reset_one", { weapon: targetWeapon })
+                : i18n.t(playerId, "skins.reset_none", { weapon: targetWeapon })
             );
             return ok;
           }
           const cur = readEquippedMap(playerId);
           for (const cls of Object.keys(cur)) unequipSkin(playerId, cls);
-          player.chat?.("^4[ReZE]^1 Reset all weapon skins to default.");
+          player.chat?.(i18n.t(playerId, "skins.reset_all"));
           return true;
         }
         return equipSkin(playerId, first).ok;
@@ -436,7 +441,7 @@ export function initSkins() {
   if (!unregMoreMenu && typeof shop.registerMoreMenuItem === "function") {
     unregMoreMenu = shop.registerMoreMenuItem({
       id: "weapon_skins",
-      label: "\\wWeapon Skins (/skins)",
+      label: (pid) => i18n.t(pid, "skins.more_menu_item"),
       order: 45,
       onSelect: (id) => openSkinsMenu(id),
     });

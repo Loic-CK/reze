@@ -9,12 +9,13 @@ import {
 } from "./banners.js";
 
 export function createHudEventHandlers(runtime) {
-  const { reze, core } = runtime;
+  const { reze, core, i18n } = runtime;
+  const tr = (target, key, vars) => (i18n ? i18n.t(target, key, vars) : key);
 
   return {
     onEconomyLevelUp(ev) {
       if (!ev || !ev.playerId) return;
-      showToast(runtime, ev.playerId, `LEVEL UP! Reached Level ${ev.newLevel}`, 3.0);
+      showToast(runtime, ev.playerId, tr(ev.playerId, "hud.level_up", { level: ev.newLevel }), 3.0);
     },
 
     onCreditsChanged(ev) {
@@ -43,7 +44,7 @@ export function createHudEventHandlers(runtime) {
         !runtime.shownWarmupRestarting
       ) {
         runtime.shownWarmupRestarting = true;
-        showBanner(runtime, 0, "WARMUP COMPLETE\nRestarting round...", {
+        showBanner(runtime, 0, (p) => tr(p, "hud.warmup_banner"), {
           priority: BannerPriority.ROUND,
           r: 80,
           g: 255,
@@ -79,7 +80,7 @@ export function createHudEventHandlers(runtime) {
       runtime.refreshNow?.();
 
       if (runtime.freezeUntilSeconds > 0 && sec === runtime.freezeUntilSeconds) {
-        showBanner(runtime, 0, "GO! RUN!", {
+        showBanner(runtime, 0, (p) => tr(p, "hud.go_run"), {
           priority: BannerPriority.ROUND,
           r: 80,
           g: 255,
@@ -95,7 +96,7 @@ export function createHudEventHandlers(runtime) {
       runtime.countdownState = { active: false, secondsLeft: 0 };
       runtime.refreshNow?.();
       const modeName = ev && ev.mode && ev.mode.name ? ev.mode.name : "Zombie Escape";
-      showBanner(runtime, 0, `[ ${modeName} ]\nZOMBIES HAVE BEEN RELEASED!`, {
+      showBanner(runtime, 0, (p) => tr(p, "hud.mode_released", { mode: modeName }), {
         priority: BannerPriority.ROUND,
         r: 255,
         g: 80,
@@ -116,7 +117,7 @@ export function createHudEventHandlers(runtime) {
         const now = reze.server.gameTime;
         if (now - runtime.lastInfectBanner >= runtime.infectThrottle) {
           runtime.lastInfectBanner = now;
-          showToast(runtime, 0, `${victimName} IS THE FIRST ZOMBIE!`, 3.0);
+          showToast(runtime, 0, (p) => tr(p, "hud.first_zombie_toast", { name: victimName }), 3.0);
         }
         return;
       }
@@ -124,7 +125,7 @@ export function createHudEventHandlers(runtime) {
       if (attackerId >= 1 && attackerId <= runtime.maxSlots && attackerId !== victimId) {
         const attacker = reze.players.byId(attackerId);
         if (attacker && attacker.connected) {
-          showBanner(runtime, victimId, `INFECTED BY ${attacker.name}!`, {
+          showBanner(runtime, victimId, tr(victimId, "hud.infected_by_banner", { attacker: attacker.name }), {
             priority: BannerPriority.SURVIVAL,
             r: 230,
             g: 40,
@@ -133,7 +134,7 @@ export function createHudEventHandlers(runtime) {
             fadeIn: 0.05,
             fadeOut: 0.3,
           });
-          showToast(runtime, attackerId, `Infected ${victimName}!`, 2.0);
+          showToast(runtime, attackerId, tr(attackerId, "hud.infected_victim_toast", { victim: victimName }), 2.0);
         }
       }
     },
@@ -152,7 +153,7 @@ export function createHudEventHandlers(runtime) {
         runtime.defendTotal,
         true
       );
-      showBanner(runtime, 0, `>> ${label} (${Math.ceil(dur)}s) <<`, {
+      showBanner(runtime, 0, (p) => tr(p, "hud.defend_start_banner", { label, seconds: Math.ceil(dur) }), {
         priority: BannerPriority.OBJECTIVE,
         r: 255,
         g: 210,
@@ -169,7 +170,7 @@ export function createHudEventHandlers(runtime) {
       runtime.cachedHudCycle = null;
       syncDefendBarTime(runtime, reze.players.all(), false, 0, 0, false);
       const label = ev && ev.label ? ev.label : "DEFEND";
-      showBanner(runtime, 0, `${label} COMPLETE — FALL BACK!`, {
+      showBanner(runtime, 0, (p) => tr(p, "hud.defend_end_banner", { label }), {
         priority: BannerPriority.OBJECTIVE,
         r: 80,
         g: 255,
@@ -186,7 +187,7 @@ export function createHudEventHandlers(runtime) {
       if (!ev) return;
       const name = ev.name || "Boss";
       const maxHp = Math.round(Number(ev.maxHp) || 0);
-      showBanner(runtime, 0, `BOSS APPEARED: ${name} (${maxHp} HP)`, {
+      showBanner(runtime, 0, (p) => tr(p, "hud.boss_appeared_banner", { name, hp: maxHp }), {
         priority: BannerPriority.OBJECTIVE,
         r: 255,
         g: 50,
@@ -203,11 +204,11 @@ export function createHudEventHandlers(runtime) {
       const name = ev.name || "Boss";
       const killerId = ev.killerId || 0;
       const killer = killerId > 0 ? reze.players.byId(killerId) : null;
-      const msg =
+      const msgFn =
         killer && killer.connected
-          ? `BOSS DEFEATED: ${name} (slain by ${killer.name})`
-          : `BOSS DEFEATED: ${name}!`;
-      showBanner(runtime, 0, msg, {
+          ? (p) => tr(p, "hud.boss_defeated_by_banner", { name, killer: killer.name })
+          : (p) => tr(p, "hud.boss_defeated_banner", { name });
+      showBanner(runtime, 0, msgFn, {
         priority: BannerPriority.OBJECTIVE,
         r: 90,
         g: 255,
@@ -221,9 +222,11 @@ export function createHudEventHandlers(runtime) {
     onEscapeTriggered(ev) {
       const actId = ev ? ev.activatorId || 0 : 0;
       const act = actId > 0 ? reze.players.byId(actId) : null;
-      const msg =
-        act && act.connected ? `ESCAPE TRIGGERED BY ${act.name}!` : "HUMANS HAVE ESCAPED!";
-      showBanner(runtime, 0, msg, {
+      const msgFn =
+        act && act.connected
+          ? (p) => tr(p, "hud.escape_triggered_by_banner", { name: act.name })
+          : (p) => tr(p, "hud.humans_have_escaped_banner");
+      showBanner(runtime, 0, msgFn, {
         priority: BannerPriority.ROUND,
         r: 60,
         g: 200,
@@ -242,27 +245,27 @@ export function createHudEventHandlers(runtime) {
       const reason = ev ? ev.reason : core.WinReason.DRAW;
       switch (reason) {
         case core.WinReason.HUMANS_ESCAPED:
-          showBanner(runtime, 0, "HUMANS ESCAPED!", {
+          showBanner(runtime, 0, (p) => tr(p, "hud.humans_escaped_banner"), {
             priority: BannerPriority.ROUND, r: 60, g: 210, b: 255, holdTime: 4.5, fadeIn: 0.1, fadeOut: 0.6,
           });
           break;
         case core.WinReason.HUMANS_SURVIVED:
-          showBanner(runtime, 0, "HUMANS SURVIVED THE HORDE!", {
+          showBanner(runtime, 0, (p) => tr(p, "hud.humans_survived_banner"), {
             priority: BannerPriority.ROUND, r: 80, g: 230, b: 160, holdTime: 4.5, fadeIn: 0.1, fadeOut: 0.6,
           });
           break;
         case core.WinReason.HUMANS_ELIMINATED_ZM:
-          showBanner(runtime, 0, "ALL ZOMBIES ELIMINATED!", {
+          showBanner(runtime, 0, (p) => tr(p, "hud.zombies_eliminated_banner"), {
             priority: BannerPriority.ROUND, r: 80, g: 220, b: 255, holdTime: 4.5, fadeIn: 0.1, fadeOut: 0.6,
           });
           break;
         case core.WinReason.ZOMBIES_INFECTED_ALL:
-          showBanner(runtime, 0, "ZOMBIES TOOK OVER THE WORLD!", {
+          showBanner(runtime, 0, (p) => tr(p, "hud.zombies_won_banner"), {
             priority: BannerPriority.ROUND, r: 255, g: 50, b: 50, holdTime: 4.5, fadeIn: 0.1, fadeOut: 0.6,
           });
           break;
         default:
-          showBanner(runtime, 0, "ROUND DRAW", {
+          showBanner(runtime, 0, (p) => tr(p, "hud.round_draw_banner"), {
             priority: BannerPriority.ROUND, r: 200, g: 200, b: 200, holdTime: 3.5, fadeIn: 0.1, fadeOut: 0.5,
           });
           break;

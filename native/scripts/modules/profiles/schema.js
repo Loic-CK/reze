@@ -43,6 +43,7 @@ export function makeDefaultProfile(profileId, name = "", startingCredits = 20) {
     createdAt: now,
     lastSeenAt: now,
     playtimeSec: 0,
+    lang: "",
     account: {
       username: "",
       salt: "",
@@ -109,6 +110,7 @@ export function normalizeProfile(raw, profileId) {
   const out = deepMerge(base, raw);
   out.profileId = profileId;
   out.schemaVersion = 1;
+  out.lang = typeof out.lang === "string" ? out.lang.trim().toLowerCase().slice(0, 16) : "";
   applyExtensionDefaults(out);
   return out;
 }

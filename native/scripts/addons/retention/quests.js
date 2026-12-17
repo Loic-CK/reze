@@ -11,6 +11,7 @@ import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as commands from "../../core/commands.js";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import { FORBIDDEN_KEYS, isPlainObject, isValidPlayerId } from "../../core/utils.js";
 import * as economy from "../../modules/economy.js";
 import * as profiles from "../../modules/profiles.js";
@@ -352,9 +353,17 @@ function advanceQuestList(playerId, player, quests, periodMap, period, metric, a
       if (q.reward_ap > 0) economy.addCredits(playerId, q.reward_ap, "quest", true);
       if (q.reward_xp > 0) economy.addXp(playerId, q.reward_xp, "quest", true);
 
+      const periodTag = i18n.t(
+        playerId,
+        period === "weekly" ? "retention.quests_weekly_tag" : "retention.quests_daily_tag"
+      );
       player.chat?.(
-        `^4[ReZE Quest]^1 ^3COMPLETED (${period.toUpperCase()}): ${q.name}^1! ` +
-          `Reward: ^4+${q.reward_ap} AP^1, ^4+${q.reward_xp} XP^1.`
+        i18n.t(playerId, "retention.quest_completed", {
+          period: periodTag,
+          name: q.name,
+          ap: q.reward_ap,
+          xp: q.reward_xp,
+        })
       );
       core.emit("quest_completed", {
         playerId,
@@ -363,7 +372,11 @@ function advanceQuestList(playerId, player, quests, periodMap, period, metric, a
       });
     } else if (notifyProgress && shouldNotifyMilestone(prev, entry.progress, q.target)) {
       player.chat?.(
-        `^4[ReZE Quest]^1 ^3${q.name}^1: ^4${Math.floor(entry.progress)}/${q.target}^1`
+        i18n.t(playerId, "retention.quest_progress", {
+          name: q.name,
+          progress: Math.floor(entry.progress),
+          target: q.target,
+        })
       );
     }
   }
@@ -426,16 +439,17 @@ export function openQuestsMenu(playerId, nowMs = nowEpochMs()) {
 
   const prog = getPlayerQuestProgress(playerId, nowMs);
   if (!prog || !prog.enabled) {
-    p.chat?.("^4[ReZE]^1 Daily & Weekly quests are currently disabled.");
+    p.chat?.(i18n.t(playerId, "retention.quests_disabled"));
     return false;
   }
 
   const items = [];
   const lookup = new Map();
-  const addItems = (tag, list) => {
+  const doneTag = i18n.t(playerId, "retention.quests_done_tag");
+  const addItems = (periodKey, tag, list) => {
     for (const q of list) {
-      const id = `${tag.toLowerCase()}:${q.id}`;
-      const status = q.completed ? "\\y[DONE]" : `\\y[${q.progress}/${q.target}]`;
+      const id = `${periodKey}:${q.id}`;
+      const status = q.completed ? doneTag : `\\y[${q.progress}/${q.target}]`;
       const reward = `\\d(+${q.reward_ap} AP, +${q.reward_xp} XP)`;
       items.push({
         id,
@@ -445,17 +459,17 @@ export function openQuestsMenu(playerId, nowMs = nowEpochMs()) {
       lookup.set(id, { period: tag, quest: q });
     }
   };
-  addItems("DAILY", prog.daily);
-  addItems("WEEKLY", prog.weekly);
+  addItems("daily", i18n.t(playerId, "retention.quests_daily_tag"), prog.daily);
+  addItems("weekly", i18n.t(playerId, "retention.quests_weekly_tag"), prog.weekly);
 
   if (items.length === 0) {
-    p.chat?.("^4[ReZE]^1 No active quests configured.");
+    p.chat?.(i18n.t(playerId, "retention.quests_empty"));
     return false;
   }
 
   p.showMenu(
     {
-      title: `\\yReZE Quests \\d(${prog.dateKey} | ${prog.weekKey})`,
+      title: i18n.t(playerId, "retention.quests_title", { dateKey: prog.dateKey, weekKey: prog.weekKey }),
       items,
       exitOption: true,
     },
@@ -463,10 +477,18 @@ export function openQuestsMenu(playerId, nowMs = nowEpochMs()) {
       const picked = lookup.get(itemId);
       if (!picked) return;
       const { period, quest } = picked;
-      const status = quest.completed ? "^4DONE^1" : `^3${quest.progress}/${quest.target}^1`;
+      const status = quest.completed
+        ? i18n.t(playerId, "retention.quests_chat_done")
+        : `^3${quest.progress}/${quest.target}^1`;
       p.chat?.(
-        `^4[ReZE ${period}]^1 ^3${quest.name}^1 (${quest.metric}): ${status} | ` +
-          `Reward: ^4${quest.reward_ap} AP^1 + ^4${quest.reward_xp} XP^1`
+        i18n.t(playerId, "retention.quests_chat_detail", {
+          period,
+          name: quest.name,
+          metric: quest.metric,
+          status,
+          ap: quest.reward_ap,
+          xp: quest.reward_xp,
+        })
       );
     }
   );

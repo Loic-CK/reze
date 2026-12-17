@@ -294,6 +294,10 @@ void RefreshUserMsgIds();
 bool BeginMsgToTarget(int target, int msgId, bool reliable = true);
 void SendMenuPage(int target, ActivePlayerMenu& m);
 void CloseMenuSlotSilent(int id);
+// Resets the ReGameDLL menu latch (pl->m_iMenu = Menu_OFF) and sends an empty
+// ShowMenu (keys=0) so the GoldSrc/NextClient client clears m_fMenuDisplayed
+// and releases keys 1-0 back to weapon slots.
+void SendCloseMenuToClient(int target);
 char* InternEngineString(const std::string& s);
 inline void AssignVariedDefaultModel(CBasePlayer* pl, int id) {
     if (!pl || id < 1) return;

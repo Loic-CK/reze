@@ -3,6 +3,7 @@
  */
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import * as classes from "../../modules/classes.js";
 import * as economy from "../../modules/economy.js";
 import * as profiles from "../../modules/profiles.js";
@@ -516,7 +517,7 @@ export function printPlayerBonusesChat(playerId) {
   if (!p || !p.connected) return false;
   const profile = profiles.getProfile(playerId);
   if (!profile) {
-    p.chat("^4[ReZE RPG]^1 No profile loaded yet — play a round first.");
+    p.chat(i18n.t(playerId, "rpg.no_profile"));
     return false;
   }
   ensureProfileShape(profile);
@@ -524,16 +525,11 @@ export function printPlayerBonusesChat(playerId) {
   const z = computeTreeBonuses(profile, "zombie");
   const hKeys = allocatedKeystoneNames(profile, "human");
   const zKeys = allocatedKeystoneNames(profile, "zombie");
-  p.chat(
-    `^4[ReZE RPG]^1 Bonuses — SP: ^3${getAvailableSp(profile, "human")}^1 human / ` +
-      `^3${getAvailableSp(profile, "zombie")}^1 zombie (bonus ^4${num(profile.rpg.bonusHumanSp, 0)}^1/^4${num(profile.rpg.bonusZombieSp, 0)}^1)`
-  );
-  p.chat(
-    `^3 Human:^1 ${formatBonusStats(h.stats)}${hKeys.length > 0 ? ` | Keystones: ^4${hKeys.join(", ")}^1` : ""}`
-  );
-  p.chat(
-    `^3 Zombie:^1 ${formatBonusStats(z.stats)}${zKeys.length > 0 ? ` | Keystones: ^4${zKeys.join(", ")}^1` : ""}`
-  );
+  p.chat(i18n.t(playerId, "rpg.bonuses_header", { spH: getAvailableSp(profile, "human"), spZ: getAvailableSp(profile, "zombie"), bonusH: num(profile.rpg.bonusHumanSp, 0), bonusZ: num(profile.rpg.bonusZombieSp, 0) }));
+  const hKs = hKeys.length > 0 ? i18n.t(playerId, "rpg.bonuses_keystones", { list: hKeys.join(", ") }) : "";
+  const zKs = zKeys.length > 0 ? i18n.t(playerId, "rpg.bonuses_keystones", { list: zKeys.join(", ") }) : "";
+  p.chat(i18n.t(playerId, "rpg.bonuses_human", { stats: formatBonusStats(h.stats), keystones: hKs }));
+  p.chat(i18n.t(playerId, "rpg.bonuses_zombie", { stats: formatBonusStats(z.stats), keystones: zKs }));
   return true;
 }
 
@@ -608,7 +604,7 @@ export function evaluateFeats(playerId) {
     unlockedNow.push(feat);
     const p = reze.players.byId(playerId);
     if (p && p.connected && !p.bot) {
-      p.chat(`^4[ReZE RPG]^1 Feat unlocked: ^3${feat.name}^1 — +^4${bonus}^1 SP (${tree} tree). Open /rpg to spend it!`);
+      p.chat(i18n.t(playerId, "rpg.feat_unlocked", { name: feat.name, bonus, tree }));
     }
     core.emit("rpg_feat_unlocked", { playerId, featId: feat.id, bonusSp: bonus, tree });
   }

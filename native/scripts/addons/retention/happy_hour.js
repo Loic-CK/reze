@@ -13,6 +13,7 @@ import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as commands from "../../core/commands.js";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import { isPlainObject } from "../../core/utils.js";
 import * as admin from "../../modules/admin.js";
 import { nowEpochMs, readRetentionSection, setClockForTesting } from "./quests.js";
@@ -195,7 +196,6 @@ function windowSignature(st) {
 }
 
 function broadcastHappyHourBanner(st) {
-  let msg;
   if (st.active) {
     const names = st.activeWindows.map((w) => w.name).join(" + ");
     const perks = [];
@@ -203,15 +203,9 @@ function broadcastHappyHourBanner(st) {
     if (st.xpMult > 1) perks.push(`${st.xpMult}x XP`);
     if (st.apMult > 1) perks.push(`${st.apMult}x AP`);
     const perkText = perks.length > 0 ? ` (${perks.join(", ")})` : "";
-    msg = `^4[ReZE Happy Hour]^1 ^3${names}^1 is now ACTIVE!${perkText}`;
+    i18n.broadcastChat("retention.hh_active", { names, perks: perkText });
   } else {
-    msg = "^4[ReZE Happy Hour]^1 Happy Hour window has ended.";
-  }
-
-  if (typeof reze.hud?.chat === "function") {
-    reze.hud.chat(0, msg);
-  } else {
-    reze.players?.chat?.(msg);
+    i18n.broadcastChat("retention.hh_ended");
   }
 }
 
@@ -253,19 +247,28 @@ function scaleRewardPre(ev, multKey) {
 function handleVipStatus({ player, playerId, reply }) {
   if (!player) return false;
   const st = getHappyHourState();
-  const effectiveFlags = admin.getEffectiveUserFlags(playerId) || "none";
+  const noneLabel = i18n.t(playerId, "retention.vip_none");
+  const effectiveFlags = admin.getEffectiveUserFlags(playerId) || noneLabel;
   const hasVipT = admin.hasAllFlags(playerId, "t");
+  const vipLabel = i18n.t(playerId, hasVipT ? "retention.vip_yes" : "retention.vip_no");
   if (st.active) {
     const names = st.activeWindows.map((w) => w.name).join(", ");
     reply(
-      `^4[ReZE VIP]^1 Happy Hour ^3ACTIVE^1 (${names}) | ` +
-        `XP: ^4${st.xpMult}x^1 | AP: ^4${st.apMult}x^1 | ` +
-        `Free-VIP: ^3${st.freeVipFlags || "none"}^1 | Your flags: ^4${effectiveFlags}^1 (VIP=${hasVipT ? "YES" : "NO"})`
+      i18n.t(playerId, "retention.vip_active", {
+        names,
+        xpMult: st.xpMult,
+        apMult: st.apMult,
+        freeVip: st.freeVipFlags || noneLabel,
+        flags: effectiveFlags,
+        vip: vipLabel,
+      })
     );
   } else {
     reply(
-      `^4[ReZE VIP]^1 Happy Hour: ^3INACTIVE^1 (1x XP, 1x AP) | ` +
-        `Your flags: ^4${effectiveFlags}^1 (VIP=${hasVipT ? "YES" : "NO"})`
+      i18n.t(playerId, "retention.vip_inactive", {
+        flags: effectiveFlags,
+        vip: vipLabel,
+      })
     );
   }
   return true;

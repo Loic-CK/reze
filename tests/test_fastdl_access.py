@@ -372,6 +372,73 @@ class FastDLAccessAndSecurityTest(unittest.TestCase):
 
         self.assertNotEqual(get_hash("127.0.0.1"), get_hash("0.0.0.0"))
 
+    def test_allow_http_ip_enforces_client_ip_lock_and_blocks_cleartext_auth(self):
+        cfg_dir = os.path.join(self.cstrike, "addons", "reze", "configs")
+        os.makedirs(cfg_dir, exist_ok=True)
+        with open(os.path.join(cfg_dir, "rpg.json"), "w", encoding="utf-8") as fh:
+            json.dump({"web": {"enabled": True, "base_url": "", "allow_http_ip": True}}, fh)
+        with open(os.path.join(self.sessions, VALID_TOKEN + ".json"), "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "token": VALID_TOKEN,
+                    "playerId": "test-player",
+                    "clientIp": "192.168.1.42",
+                    "expiresAt": time.time() + 3600,
+                    "snapshot": {"playerId": "test-player", "profile": {"lastName": "Tester"}},
+                },
+                fh,
+            )
+
+        peer_state = {"ip": "192.168.1.42"}
+
+        class PeerOverrideHandler(fastdl.FastDLRequestHandler):
+            def __init__(self, request, client_address, server):
+                super().__init__(request, (peer_state["ip"], client_address[1]), server)
+
+        server = self._start_server(handler_cls=PeerOverrideHandler)
+        port = server.server_address[1]
+
+        # Matching clientIp works over direct HTTP (no domain/HTTPS required) without HSTS.
+        status, headers, _body = self._http_request(port, "GET", "/rpg", headers={"Host": "192.168.1.10:8080"})
+        self.assertEqual(status, 200)
+        self.assertNotIn("Strict-Transport-Security", headers)
+
+        status, _h, body = self._http_request(
+            port,
+            "GET",
+            "/api/rpg/state",
+            headers={"Host": "192.168.1.10:8080", "Authorization": f"Bearer {VALID_TOKEN}"},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["ok"])
+
+        # Account register/login actions remain blocked over plaintext HTTP.
+        for auth_action in ("register", "login"):
+            status, _h, body = self._http_request(
+                port,
+                "POST",
+                "/api/rpg/action",
+                body=json.dumps({"action": auth_action, "username": "u", "password": "secret"}).encode("utf-8"),
+                headers={
+                    "Host": "192.168.1.10:8080",
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {VALID_TOKEN}",
+                },
+            )
+            self.assertEqual(status, 426)
+            self.assertEqual(json.loads(body)["reason"], "https_required_for_auth")
+
+        # A different IP attempting to replay the session token is rejected with 403 ip_mismatch.
+        peer_state["ip"] = "192.168.1.99"
+        status, _h, body = self._http_request(
+            port,
+            "GET",
+            "/api/rpg/state",
+            headers={"Host": "192.168.1.10:8080", "Authorization": f"Bearer {VALID_TOKEN}"},
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(json.loads(body)["reason"], "ip_mismatch")
+
 
 if __name__ == "__main__":
     unittest.main()

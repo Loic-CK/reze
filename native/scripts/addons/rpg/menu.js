@@ -3,6 +3,7 @@
  */
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import * as profiles from "../../modules/profiles.js";
 import {
   getFeatDefs,
@@ -32,33 +33,37 @@ function menuTitleFor(playerId, profile, view) {
   const spZ = getAvailableSp(profile, "zombie");
   switch (view) {
     case "human":
-      return `\\yRPG Human Tree\\n\\wSP: \\y${spH} \\w| Lv.\\y${level}`;
+      return i18n.t(playerId, "rpg.title_human", { sp: spH, level });
     case "zombie":
-      return `\\yRPG Zombie Tree\\n\\wSP: \\y${spZ} \\w| Lv.\\y${level}`;
+      return i18n.t(playerId, "rpg.title_zombie", { sp: spZ, level });
     case "feats":
-      return `\\yRPG Feats\\n\\w${profile.featsUnlocked.length}/${getFeatDefs().length} unlocked`;
+      return i18n.t(playerId, "rpg.title_feats", { unlocked: profile.featsUnlocked.length, total: getFeatDefs().length });
     case "profile":
-      return `\\yRPG Profile\\n\\wLv.\\y${level} \\w| AP: \\y${num(profile.economy.credits, 0)} \\w| XP: \\y${num(profile.economy.xp, 0)}`;
+      return i18n.t(playerId, "rpg.title_profile", {
+        level,
+        ap: num(profile.economy.credits, 0),
+        xp: num(profile.economy.xp, 0),
+      });
     case "respec":
-      return `\\yRPG Respec\\n\\wLv.\\y${level} \\w| AP: \\y${num(profile.economy.credits, 0)}`;
+      return i18n.t(playerId, "rpg.title_respec", { level, ap: num(profile.economy.credits, 0) });
     default:
-      return `\\yRPG Menu\\n\\wHuman SP: \\y${spH} \\w| Zombie SP: \\y${spZ} \\w| Lv.\\y${level}`;
+      return i18n.t(playerId, "rpg.title_root", { spH, spZ, level });
   }
 }
 
-function respecCostLabel(profile, kind) {
+function respecCostLabel(playerId, profile, kind) {
   const cost = respecApCost(profile, kind);
-  return cost <= 0 ? "FREE" : `${cost} AP`;
+  return cost <= 0 ? i18n.t(playerId, "rpg.cost_free") : `${cost} AP`;
 }
 
 function buildMenuItems(playerId, profile, view, page) {
   const items = [];
   if (view === "root") {
-    items.push({ id: "view:human", label: `\\wHuman Tree \\d(SP: ${getAvailableSp(profile, "human")})`, enabled: true });
-    items.push({ id: "view:zombie", label: `\\wZombie Tree \\d(SP: ${getAvailableSp(profile, "zombie")})`, enabled: true });
-    items.push({ id: "view:feats", label: `\\wFeats & Progress \\d(${profile.featsUnlocked.length}/${getFeatDefs().length})`, enabled: true });
-    items.push({ id: "view:profile", label: "\\wMy Profile Summary", enabled: true });
-    items.push({ id: "view:respec", label: "\\yRespec Tree", enabled: true });
+    items.push({ id: "view:human", label: i18n.t(playerId, "rpg.item_human_tree", { sp: getAvailableSp(profile, "human") }), enabled: true });
+    items.push({ id: "view:zombie", label: i18n.t(playerId, "rpg.item_zombie_tree", { sp: getAvailableSp(profile, "zombie") }), enabled: true });
+    items.push({ id: "view:feats", label: i18n.t(playerId, "rpg.item_feats", { unlocked: profile.featsUnlocked.length, total: getFeatDefs().length }), enabled: true });
+    items.push({ id: "view:profile", label: i18n.t(playerId, "rpg.item_profile"), enabled: true });
+    items.push({ id: "view:respec", label: i18n.t(playerId, "rpg.item_respec"), enabled: true });
     return { items, totalPages: 1 };
   }
 
@@ -73,7 +78,7 @@ function buildMenuItems(playerId, profile, view, page) {
         const canRef = n.canRefund.ok;
         items.push({
           id: `refund:${view}:${n.id}`,
-          label: `\\y${n.name} \\d[ALLOCATED${canRef ? "" : " LOCKED"}]`,
+          label: i18n.t(playerId, canRef ? "rpg.node_allocated" : "rpg.node_allocated_locked", { name: n.name }),
           enabled: canRef,
         });
       } else {
@@ -91,10 +96,10 @@ function buildMenuItems(playerId, profile, view, page) {
       }
     }
     if (totalPages > 1) {
-      if (pageClamped > 0) items.push({ id: `page:${view}:${pageClamped - 1}`, label: "\\w<- Previous", enabled: true });
-      if (pageClamped < totalPages - 1) items.push({ id: `page:${view}:${pageClamped + 1}`, label: "\\wNext ->", enabled: true });
+      if (pageClamped > 0) items.push({ id: `page:${view}:${pageClamped - 1}`, label: i18n.t(playerId, "rpg.nav_prev"), enabled: true });
+      if (pageClamped < totalPages - 1) items.push({ id: `page:${view}:${pageClamped + 1}`, label: i18n.t(playerId, "rpg.nav_next"), enabled: true });
     }
-    items.push({ id: "view:root", label: "\\w<- Back", enabled: true });
+    items.push({ id: "view:root", label: i18n.t(playerId, "rpg.nav_back"), enabled: true });
     return { items, totalPages };
   }
 
@@ -111,34 +116,34 @@ function buildMenuItems(playerId, profile, view, page) {
       items.push({ id: `featinfo:${f.id}`, label, enabled: false });
     }
     if (totalPages > 1) {
-      if (pageClamped > 0) items.push({ id: `page:feats:${pageClamped - 1}`, label: "\\w<- Previous", enabled: true });
-      if (pageClamped < totalPages - 1) items.push({ id: `page:feats:${pageClamped + 1}`, label: "\\wNext ->", enabled: true });
+      if (pageClamped > 0) items.push({ id: `page:feats:${pageClamped - 1}`, label: i18n.t(playerId, "rpg.nav_prev"), enabled: true });
+      if (pageClamped < totalPages - 1) items.push({ id: `page:feats:${pageClamped + 1}`, label: i18n.t(playerId, "rpg.nav_next"), enabled: true });
     }
-    items.push({ id: "view:root", label: "\\w<- Back", enabled: true });
+    items.push({ id: "view:root", label: i18n.t(playerId, "rpg.nav_back"), enabled: true });
     return { items, totalPages };
   }
 
   if (view === "profile") {
     const c = profile.career || {};
     const lines = [
-      `\\wLevel \\y${num(profile.economy.level, 1)} \\d(XP ${num(profile.economy.xp, 0)})`,
-      `\\wCredits \\y${num(profile.economy.credits, 0)}`,
-      `\\wHuman SP \\y${getAvailableSp(profile, "human")} \\d(alloc ${profile.rpg.humanAllocated.length})`,
-      `\\wZombie SP \\y${getAvailableSp(profile, "zombie")} \\d(alloc ${profile.rpg.zombieAllocated.length})`,
-      `\\wEscapes \\y${num(c.escapes, 0)} \\dKills \\y${num(c.kills, 0)} \\dHS \\y${num(c.headshots, 0)}`,
-      `\\wBoss kills \\y${num(c.bossKills, 0)} \\dInfects \\y${num(c.infects, 0)} \\dDmg \\y${Math.round(num(c.totalDamage, 0))}`,
+      i18n.t(playerId, "rpg.prof_level", { level: num(profile.economy.level, 1), xp: num(profile.economy.xp, 0) }),
+      i18n.t(playerId, "rpg.prof_credits", { credits: num(profile.economy.credits, 0) }),
+      i18n.t(playerId, "rpg.prof_human_sp", { sp: getAvailableSp(profile, "human"), alloc: profile.rpg.humanAllocated.length }),
+      i18n.t(playerId, "rpg.prof_zombie_sp", { sp: getAvailableSp(profile, "zombie"), alloc: profile.rpg.zombieAllocated.length }),
+      i18n.t(playerId, "rpg.prof_combat", { escapes: num(c.escapes, 0), kills: num(c.kills, 0), hs: num(c.headshots, 0) }),
+      i18n.t(playerId, "rpg.prof_bosses", { bosses: num(c.bossKills, 0), infects: num(c.infects, 0), dmg: Math.round(num(c.totalDamage, 0)) }),
     ];
     for (const line of lines) items.push({ id: "info", label: line, enabled: false });
-    items.push({ id: "view:root", label: "\\w<- Back", enabled: true });
+    items.push({ id: "view:root", label: i18n.t(playerId, "rpg.nav_back"), enabled: true });
     return { items, totalPages: 1 };
   }
 
   if (view === "respec") {
     const rs = canRespecNow(playerId);
-    items.push({ id: "respec:human", label: `\\yRespec Human Tree \\d(${respecCostLabel(profile, "full")})`, enabled: rs.ok });
-    items.push({ id: "respec:zombie", label: `\\yRespec Zombie Tree \\d(${respecCostLabel(profile, "full")})`, enabled: rs.ok });
-    if (!rs.ok) items.push({ id: "info", label: `\\rRespec blocked: ${rs.reason}`, enabled: false });
-    items.push({ id: "view:root", label: "\\w<- Back", enabled: true });
+    items.push({ id: "respec:human", label: i18n.t(playerId, "rpg.respec_human", { cost: respecCostLabel(playerId, profile, "full") }), enabled: rs.ok });
+    items.push({ id: "respec:zombie", label: i18n.t(playerId, "rpg.respec_zombie", { cost: respecCostLabel(playerId, profile, "full") }), enabled: rs.ok });
+    if (!rs.ok) items.push({ id: "info", label: i18n.t(playerId, "rpg.respec_blocked", { reason: rs.reason }), enabled: false });
+    items.push({ id: "view:root", label: i18n.t(playerId, "rpg.nav_back"), enabled: true });
     return { items, totalPages: 1 };
   }
 
@@ -149,12 +154,12 @@ export function openRpgMenu(playerId, view = "root", page = 0) {
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot) return false;
   if (!isRpgEnabled()) {
-    p.chat("^4[ReZE RPG]^1 The RPG system is currently disabled.");
+    p.chat(i18n.t(playerId, "rpg.disabled"));
     return false;
   }
   const profile = profiles.getProfile(playerId);
   if (!profile) {
-    p.chat("^4[ReZE RPG]^1 No profile loaded yet — play a round first.");
+    p.chat(i18n.t(playerId, "rpg.no_profile"));
     return false;
   }
   ensureProfileShape(profile);
@@ -163,7 +168,7 @@ export function openRpgMenu(playerId, view = "root", page = 0) {
   menuState.set(playerId, { view: v, page: pg });
   const { items } = buildMenuItems(playerId, profile, v, pg);
   if (items.length === 0) {
-    p.chat("^4[ReZE RPG]^1 Nothing to show here.");
+    p.chat(i18n.t(playerId, "rpg.nothing_to_show"));
     return false;
   }
   p.showMenu(
@@ -196,24 +201,24 @@ function handleRpgMenuAction(playerId, action) {
   if (action.startsWith("alloc:")) {
     const parts = action.split(":");
     const res = allocateNode(playerId, parts[1], parts.slice(2).join(":"));
-    if (!res.ok) p.chat(`^4[ReZE RPG]^1 Cannot allocate: ^3${res.reason}^1`);
-    else p.chat(`^4[ReZE RPG]^1 Allocated ^3${parts.slice(2).join(":")}^1 in the ${parts[1]} tree.`);
+    if (!res.ok) p.chat(i18n.t(playerId, "rpg.cannot_allocate", { reason: res.reason }));
+    else p.chat(i18n.t(playerId, "rpg.allocated", { node: parts.slice(2).join(":"), tree: parts[1] }));
     openRpgMenu(playerId, st.view, st.page);
     return;
   }
   if (action.startsWith("refund:")) {
     const parts = action.split(":");
     const res = refundNode(playerId, parts[1], parts.slice(2).join(":"));
-    if (!res.ok) p.chat(`^4[ReZE RPG]^1 Cannot refund: ^3${res.reason}^1`);
-    else p.chat(`^4[ReZE RPG]^1 Refunded ^3${parts.slice(2).join(":")}^1.`);
+    if (!res.ok) p.chat(i18n.t(playerId, "rpg.cannot_refund", { reason: res.reason }));
+    else p.chat(i18n.t(playerId, "rpg.refunded", { node: parts.slice(2).join(":") }));
     openRpgMenu(playerId, st.view, st.page);
     return;
   }
   if (action.startsWith("respec:")) {
     const tree = action.split(":")[1];
     const res = respecTree(playerId, tree);
-    if (!res.ok) p.chat(`^4[ReZE RPG]^1 Respec failed: ^3${res.reason}^1`);
-    else p.chat(`^4[ReZE RPG]^1 ${tree} tree fully respecced to the hub.`);
+    if (!res.ok) p.chat(i18n.t(playerId, "rpg.respec_failed", { reason: res.reason }));
+    else p.chat(i18n.t(playerId, "rpg.respecced", { tree }));
     openRpgMenu(playerId, "root", 0);
     return;
   }

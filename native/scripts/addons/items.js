@@ -12,6 +12,7 @@
 
 import * as reze from "reze";
 import * as core from "../core/engine.js";
+import * as i18n from "../core/i18n.js";
 import {
   CSW_FLASHBANG,
   CSW_HEGRENADE,
@@ -109,7 +110,7 @@ function registerShopCatalog() {
       const p = reze.players.byId(id);
       if (!p) return false;
       if (p.armor >= ANTI_ARMOR_CAP) {
-        p.chat("^4[ReZE]^1 You already have full Anti-Infection Armor (100 AP).");
+        p.chat(i18n.t(id, "items.armor_full"));
         return false;
       }
       return true;
@@ -119,7 +120,7 @@ function registerShopCatalog() {
       if (!p || !p.alive) return;
       p.setArmor(ANTI_ARMOR_CAP, reze.ArmorType.VestHelm);
       reze.sound.emit(id, 0, CHAN_ITEM, SND_PICKUP, VOL_NORM, ATTN_NORM);
-      p.chat("^4[ReZE]^1 Equipped ^3+100 Anti-Infection Armor^1!");
+      p.chat(i18n.t(id, "items.armor_equipped"));
     },
   });
 
@@ -143,7 +144,7 @@ function registerShopCatalog() {
       if (!p.bot) {
         p.screenFade({ duration: 0.4, hold: 1.0, flags: 0, r: 60, g: 240, b: 110, alpha: 65 });
       }
-      p.chat("^4[ReZE]^1 ^3Adrenaline Shot^1 active for ^410s^1 (+25% speed & low gravity)!");
+      p.chat(i18n.t(id, "items.adrenaline_active"));
     },
   });
 
@@ -166,7 +167,7 @@ function registerShopCatalog() {
       const heMax = Math.max(1, reze.entities.getWeaponMaxBpAmmo(heId));
       const flMax = Math.max(1, reze.entities.getWeaponMaxBpAmmo(flId));
       if (p.getBpAmmo(heId) >= heMax && p.getBpAmmo(flId) >= flMax) {
-        p.chat("^4[ReZE]^1 You are already carrying full HE + Flash ammo.");
+        p.chat(i18n.t(id, "items.nades_full"));
         return false;
       }
       return true;
@@ -183,7 +184,7 @@ function registerShopCatalog() {
       p.giveItem("weapon_flashbang", reze.GiveType.Append);
       p.setBpAmmo(flId, 1);
       reze.sound.emit(id, 0, CHAN_ITEM, SND_PICKUP, VOL_NORM, ATTN_NORM);
-      p.chat("^4[ReZE]^1 Refilled ^31 Fire Nade^1 + ^31 Frost Nade^1!");
+      p.chat(i18n.t(id, "items.nades_refilled"));
     },
   });
 
@@ -204,7 +205,7 @@ function registerShopCatalog() {
       classes.addModifier(id, getStat("knockback_dealt"), MOD_KB_BOOST, getOp("mul"), 1.5, 15.0, 25);
       classes.addModifier(id, getStat("damage_dealt"), MOD_KB_BOOST, getOp("mul"), 1.35, 15.0, 25);
       reze.sound.emit(id, 0, CHAN_ITEM, SND_POWERUP, VOL_NORM, ATTN_NORM);
-      p.chat("^4[ReZE]^1 ^3High-Power Rounds^1 active for ^415s^1 (+50% knockback & +35% damage)!");
+      p.chat(i18n.t(id, "items.kb_boost_active"));
     },
   });
 
@@ -224,7 +225,7 @@ function registerShopCatalog() {
       if (!p || !p.alive) return;
       classes.addModifier(id, getStat("gravity"), MOD_LOW_GRAV, getOp("mul"), 0.55, 15.0, 30);
       reze.sound.emit(id, 0, CHAN_ITEM, SND_POWERUP, VOL_NORM, ATTN_NORM);
-      p.chat("^4[ReZE]^1 ^3Low-Gravity Boots^1 active for ^415s^1 (55% gravity)!");
+      p.chat(i18n.t(id, "items.low_grav_active"));
     },
   });
 
@@ -250,7 +251,7 @@ function registerShopCatalog() {
       if (!p.bot) {
         p.screenFade({ duration: 0.5, hold: 5.5, flags: 0, r: 255, g: 30, b: 30, alpha: 85 });
       }
-      p.chat("^4[ReZE]^1 ^3ZOMBIE MADNESS^1 unleashed for ^46s^1 (85% knockback resist & +20% speed)!");
+      p.chat(i18n.t(id, "items.madness_active"));
     },
   });
 
@@ -270,7 +271,7 @@ function registerShopCatalog() {
       if (!p) return false;
       const maxHp = Math.max(p.maxHealth, HP_SURGE_MAX_FLOOR);
       if (p.health >= maxHp) {
-        p.chat(`^4[ReZE]^1 You are already at full health (${Math.round(p.health)} HP)!`);
+        p.chat(i18n.t(id, "items.hp_full", { hp: Math.round(p.health) }));
         return false;
       }
       return true;
@@ -282,7 +283,7 @@ function registerShopCatalog() {
       const newHp = Math.min(p.health + HP_SURGE_AMOUNT, maxHp);
       p.health = newHp;
       reze.sound.emit(id, 0, CHAN_ITEM, SND_POWERUP, VOL_NORM, ATTN_NORM);
-      p.chat(`^4[ReZE]^1 ^3HP Surge^1 restored your health to ^4${Math.round(newHp)} HP^1!`);
+      p.chat(i18n.t(id, "items.hp_surge", { hp: Math.round(newHp) }));
     },
   });
 }
@@ -342,7 +343,7 @@ export function initItems() {
     clearMadness(ev.id, true);
     const p = reze.players.byId(ev.id);
     if (p && p.alive && !p.bot) {
-      p.chat("^4[ReZE]^1 Your ^3Zombie Madness^1 has worn off.");
+      p.chat(i18n.t(ev.id, "items.madness_expired"));
     }
   });
 

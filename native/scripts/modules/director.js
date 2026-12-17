@@ -12,6 +12,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import * as i18n from "../core/i18n.js";
 import { INTERACTIVE_BUTTON_CLASSNAMES } from "../core/constants.js";
 import * as mapprofile from "./mapprofile.js";
 import { createBossTracker } from "./director/boss.js";
@@ -68,17 +69,18 @@ let afkWarnSeconds = 10.0;
 let afkAction = "infect"; // "infect" | "spec"
 const afkState = new Map(); // playerId -> { seconds, warned, origin, angles }
 
-const bossTracker = createBossTracker({ reze, core });
+const bossTracker = createBossTracker({ reze, core, i18n });
 const defendController = createDefendController({
   reze,
   core,
   getDefaultLabel: () => defendDefaultLabel,
   sanitizeLabel: sanitizeDefendLabel,
 });
-const escapeController = createEscapeController({ reze, core });
+const escapeController = createEscapeController({ reze, core, i18n });
 const triggerProcessor = createTriggerProcessor({
   reze,
   core,
+  i18n,
   getRules: () => triggerRules,
   getBspObjective: (targetname) => bspObjectiveByTargetname.get(targetname) || null,
   isEscapeZone: (entId) => escapeController.contains(entId),
@@ -359,18 +361,18 @@ export function tryUnstuck(id) {
   const p = reze.players.byId(id);
   if (!p || !p.connected) return false;
   if (!unstuckEnabled) {
-    p.chat("^4[ReZE]^1 /unstuck is currently disabled.");
+    p.chat(i18n.t(id, "director.unstuck_disabled"));
     return false;
   }
   if (!p.alive) {
-    p.chat("^4[ReZE]^1 You must be alive to use /unstuck.");
+    p.chat(i18n.t(id, "director.unstuck_alive"));
     return false;
   }
 
   const now = reze.server.gameTime;
   const nextAllowed = unstuckNextAllowed.get(id) || 0;
   if (now < nextAllowed) {
-    p.chat(`^4[ReZE]^1 Please wait ^3${Math.ceil(nextAllowed - now)}s^1 before using /unstuck again.`);
+    p.chat(i18n.t(id, "director.unstuck_cooldown", { seconds: Math.ceil(nextAllowed - now) }));
     return false;
   }
 
@@ -378,9 +380,9 @@ export function tryUnstuck(id) {
   // AMXX applies the cooldown ONLY on success (reze_director.sma:1660)
   if (moved) {
     unstuckNextAllowed.set(id, now + unstuckCooldown);
-    p.chat("^4[ReZE]^1 You have been unstuck!");
+    p.chat(i18n.t(id, "director.unstuck_success"));
   } else {
-    p.chat("^4[ReZE]^1 No free space found nearby — try again in a moment.");
+    p.chat(i18n.t(id, "director.unstuck_failed"));
   }
   return moved;
 }
@@ -414,9 +416,9 @@ export function announceTrigger(activatorId, text, defendSecs = 0) {
   const label = sanitizeDefendLabel(text || "TRIGGER");
   const p = activatorId >= 1 ? reze.players.byId(activatorId) : null;
   if (p && p.connected && p.alive) {
-    reze.hud.chat(0, `^4[ReZE]^1 ^3${p.name}^1 activated: ^4${label}^1`);
+    i18n.broadcastChat("director.trigger_by", { name: p.name, label });
   } else {
-    reze.hud.chat(0, `^4[ReZE]^1 Trigger activated: ^4${label}^1`);
+    i18n.broadcastChat("director.trigger_anon", { label });
   }
   if (defendSecs > 0) {
     startDefend(label, defendSecs, activatorId);
@@ -707,7 +709,7 @@ export function initDirector() {
         // follow-up core.infect(LATE_JOIN) was dead code and is removed.
         core.respawn(pid, true);
         if (!p.bot) {
-          p.chat("^4[ReZE]^1 You joined mid-round and spawned as a ^3Zombie^1!");
+          p.chat(i18n.t(pid, "director.late_join_zombie"));
         }
       }
     }
@@ -752,17 +754,17 @@ export function initDirector() {
       // AMXX warn timing: |remaining - warn_seconds| < 0.5 (reze_director.sma:806-810)
       if (!prev.warned && Math.abs(remain - afkWarnSeconds) < 0.5) {
         prev.warned = true;
-        p.chat(`^4[ReZE]^1 AFK warning: Move within ^3${Math.ceil(remain)}s^1 or be infected!`);
+        p.chat(i18n.t(p.id, "director.afk_warning", { seconds: Math.ceil(remain) }));
       } else if (prev.seconds >= afkSeconds) {
         afkState.delete(p.id);
         if (afkAction === "spec") {
           // AMXX action "spec": silentkill + clear logical team + spectator + broadcast
           reze.semiclip.setPlayerTeam(p.id, 0);
           if (p.id === leaderId) clearLeaderWithReason("afk");
-          reze.hud.chat(0, `^4[ReZE]^1 ^3${p.name}^1 was moved to spectators for being AFK.`);
+          i18n.broadcastChat("director.afk_spec", { name: p.name });
           core.setSpectator(p.id, true);
         } else {
-          reze.hud.chat(0, `^4[ReZE]^1 ^3${p.name}^1 was infected for being AFK.`);
+          i18n.broadcastChat("director.afk_infected", { name: p.name });
           core.infect(p.id, 0, core.InfectReason.AFK, false);
         }
       }

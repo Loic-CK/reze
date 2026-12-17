@@ -1,4 +1,5 @@
 import * as reze from "reze";
+import * as i18n from "../../core/i18n.js";
 
 const VALID_CATEGORIES = new Set(["players", "economy", "round", "events", "server", "custom"]);
 const customAdminItems = [];
@@ -100,10 +101,10 @@ export function openCustomAdminSubmenu(adminId, hasAllFlagsFn, onBack) {
   if (!admin || !admin.connected || admin.bot) return false;
 
   const items = getCustomAdminItems("custom", adminId, hasAllFlagsFn);
-  items.push({ id: "back", label: "\\r<- Back", enabled: true });
+  items.push({ id: "back", label: i18n.t(adminId, "admin.back"), enabled: true });
 
   admin.showMenu(
-    { title: "Custom Tools", items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(adminId, "admin.custom_title"), items, timeoutSec: 30, exitOption: true },
     (_idx, action) => {
       if (!action) return;
       if (action === "back") {

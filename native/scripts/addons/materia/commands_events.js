@@ -1,5 +1,6 @@
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import * as admin from "../../modules/admin.js";
 import * as hud from "../../modules/hud.js";
 import * as zoneEditor from "../../modules/zone_editor.js";
@@ -103,7 +104,7 @@ function handleChatMateria(p, args) {
     return;
   }
   if (!admin.isAdmin(p.id)) {
-    p.chat("^4[ReZE]^1 You do not have access to this command.");
+    p.chat(i18n.t(p.id, "events.no_access"));
     return;
   }
   switch (sub) {
@@ -161,8 +162,8 @@ function handleChatMateria(p, args) {
     }
     case "clear": {
       clearRoundMateria();
-      reze.hud.chat(0, "^4[ReZE]^1 Admin cleared all Materia instances.");
-      p.chat("^4[ReZE]^1 All materia instances cleared.");
+      i18n.broadcastChat("events.materia_admin_cleared");
+      p.chat(i18n.t(p.id, "events.materia_cleared_self"));
       return;
     }
     default:
@@ -192,7 +193,7 @@ function onClientCommand(ev) {
       ev.cancel();
       if (!p.bot && !p.hltv) {
         const nowOn = setEntWatchEnabledFor(p.id, !isEntWatchEnabledFor(p.id));
-        p.chat(`^4[ReZE]^1 EntWatch HUD ${nowOn ? "^3ON" : "OFF"}^1.`);
+        p.chat(i18n.t(p.id, nowOn ? "events.entwatch_on" : "events.entwatch_off"));
       }
       return;
     }
@@ -229,7 +230,7 @@ function onClientCommand(ev) {
       ev.cancel();
       if (!p.bot && !p.hltv) {
         const nowOn = setEntWatchEnabledFor(p.id, !isEntWatchEnabledFor(p.id));
-        p.chat(`^4[ReZE]^1 EntWatch HUD ${nowOn ? "^3ON" : "OFF"}^1.`);
+        p.chat(i18n.t(p.id, nowOn ? "events.entwatch_on" : "events.entwatch_off"));
       }
       return;
     }

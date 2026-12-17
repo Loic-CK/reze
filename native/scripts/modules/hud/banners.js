@@ -139,6 +139,7 @@ export function syncPlayerMoney(runtime, player, credits, flash = false, force =
 
 export function showBanner(runtime, target, text, opts = {}) {
   if (!runtime.hudEnabled || !runtime.showDhud || !text) return 0;
+  const isFormatter = typeof text === "function";
   const sim = runtime.reze.state.get("reze.stress.simulateHumanBots") === true;
   const priority = Number(opts.priority) || BannerPriority.ROUND;
   const r = clamp(Math.round(opts.r ?? 255), 0, 255);
@@ -160,17 +161,20 @@ export function showBanner(runtime, target, text, opts = {}) {
     if (pref.preset === HudPreset.MINIMAL && !isSurvival) continue;
     if (pref.preset === HudPreset.STANDARD && !pref.banners && !isSurvival) continue;
 
+    const resolvedText = isFormatter ? String(text(p) || "") : String(text);
+    if (!resolvedText) continue;
+
     const cur = laneTable[p.id];
     if (cur && now < cur.clearAt) {
       if (priority >= cur.priority && opts.toastFallback !== false) {
-        const flat = String(text).replace(/\s*\n+\s*/g, " — ");
+        const flat = resolvedText.replace(/\s*\n+\s*/g, " — ");
         showToast(runtime, p.id, flat, Math.min(holdTime, 2.5));
       }
       continue;
     }
 
     laneTable[p.id] = { priority, clearAt: now + totalLifetime };
-    p.dhud({ r, g, b, x: -1.0, y, holdTime, fadeIn, fadeOut }, text);
+    p.dhud({ r, g, b, x: -1.0, y, holdTime, fadeIn, fadeOut }, resolvedText);
     shown++;
   }
   return shown;
@@ -185,6 +189,7 @@ export function clearAllBanners(runtime) {
 
 export function showToast(runtime, target, text, durationSec = 2.5) {
   if (!runtime.hudEnabled || !text) return 0;
+  const isFormatter = typeof text === "function";
   const sim = runtime.reze.state.get("reze.stress.simulateHumanBots") === true;
   const ms = Math.round(clamp(Number(durationSec) || 2.5, 0.4, 8.0) * 1000);
   let sent = 0;
@@ -192,12 +197,14 @@ export function showToast(runtime, target, text, durationSec = 2.5) {
   for (const p of resolveRecipients(runtime.reze, target, sim)) {
     const pref = runtime.slotPrefs[p.id];
     if (!pref || pref.preset === HudPreset.OFF) continue;
+    const resolvedText = isFormatter ? String(text(p) || "") : String(text);
+    if (!resolvedText) continue;
     const pid = p.id;
     if (runtime.toastTimers[pid]) {
       runtime.reze.clearTimer(runtime.toastTimers[pid]);
       runtime.toastTimers[pid] = 0;
     }
-    p.statusText(0, text);
+    p.statusText(0, resolvedText);
     runtime.toastTimers[pid] = runtime.reze.setTimeout(() => {
       runtime.toastTimers[pid] = 0;
       const cur = runtime.reze.players.byId(pid);

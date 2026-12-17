@@ -478,6 +478,11 @@ export const rootConfigSchema = object({
     change_delay_sec: nonNegativeNumber(),
     maps: array(string()),
   }),
+  i18n: object({
+    default_lang: string({ nonEmpty: true }),
+    allow_player_override: boolean(),
+    enabled_langs: array(string({ nonEmpty: true })),
+  }),
   ez_compat: object({
     enabled: boolean(),
     sync_coins_to_credits: boolean(),
@@ -541,7 +546,7 @@ export const rootConfigSchema = object({
       full_reset_cost_ap: nonNegativeInteger(),
       allow_mid_round: boolean(),
     }),
-    web: object({ enabled: boolean(), base_url: string() }),
+    web: object({ enabled: boolean(), base_url: string(), allow_http_ip: boolean() }),
     identity: object({
       allow_lan_name_fallback: boolean(),
       auto_login_setinfo_key: string(),

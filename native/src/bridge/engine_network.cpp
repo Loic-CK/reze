@@ -317,6 +317,11 @@ void ResetLightStyle() {
 int ShowPlayerMenu(int target, const MenuSpec& spec) {
     if (!IsPlayerConnected(target) || IsPlayerBot(target) || IsPlayerHltv(target)) return 0;
     CloseMenuSlotSilent(target);
+    // cs.so must never hold a stale VGUI menu latch while a ReZE menu is up.
+    CBasePlayer* pl = GetBasePlayerSafe(target);
+    if (pl) {
+        pl->m_iMenu = Menu_OFF;
+    }
     auto& m = g_PlayerMenus[target];
     m.active = true;
     m.menuId = g_NextMenuId++;
@@ -330,14 +335,7 @@ int ShowPlayerMenu(int target, const MenuSpec& spec) {
 void ClosePlayerMenu(int target) {
     if (!IsPlayerValid(target)) return;
     CloseMenuSlotSilent(target);
-    if (!g_MsgIds.showMenu) g_MsgIds.showMenu = ResolveUserMsg("ShowMenu");
-    if (BeginMsgToTarget(target, g_MsgIds.showMenu, true)) {
-        g_engfuncs.pfnWriteShort(0);
-        g_engfuncs.pfnWriteChar(0);
-        g_engfuncs.pfnWriteByte(0);
-        g_engfuncs.pfnWriteString("");
-        g_engfuncs.pfnMessageEnd();
-    }
+    SendCloseMenuToClient(target);
 }
 
 // CS 1.6 MOTD window: optional ServerName title, then the MOTD body sent in
@@ -350,6 +348,11 @@ bool ShowPlayerMotd(int target, const char* title, const char* content) {
     constexpr size_t MOTD_TITLE_MAX = 32;
 
     if (!IsPlayerConnected(target) || IsPlayerBot(target) || IsPlayerHltv(target)) return false;
+    // An MOTD window would trap a latched ShowMenu behind it: always release
+    // the client menu (and its keys) before opening the MOTD.
+    if (target >= 1 && target <= reze::kMaxPlayers && g_PlayerMenus[target].active) {
+        ClosePlayerMenu(target);
+    }
     if (!g_MsgIds.motd) g_MsgIds.motd = ResolveUserMsg("MOTD");
     if (!g_MsgIds.serverName) g_MsgIds.serverName = ResolveUserMsg("ServerName");
     if (g_MsgIds.motd <= 0) return false;

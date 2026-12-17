@@ -329,7 +329,8 @@ void OnBridgeTick10Hz(double gameTime) {
     const int maxClients = MaxClientsSafe();
     for (int id = 1; id <= maxClients; ++id) {
         if (g_PlayerMenus[id].active && g_PlayerMenus[id].expireTime > 0.0 && gameTime >= g_PlayerMenus[id].expireTime) {
-            CloseMenuSlotSilent(id);
+            // Timed-out menus must also release the client-side key latch.
+            reze::engine::ClosePlayerMenu(id);
         }
         if (g_AirJumpsUsed[id] > 0) {
             edict_t* e = EdictOf(id);
@@ -355,6 +356,11 @@ bool HandlePlayerMenuChoice(int id, int slot) {
         m.menuId = 0;
         m.spec.items.clear();
         reze::events::OnMenuResponse(id, menuId, -1, "");
+        // If the JS callback did not open a replacement menu, guarantee the
+        // client clears m_fMenuDisplayed and releases keys 1-0.
+        if (!g_PlayerMenus[id].active) {
+            SendCloseMenuToClient(id);
+        }
         return true;
     }
     if (slot == 8 && m.page > 0) {
@@ -376,6 +382,11 @@ bool HandlePlayerMenuChoice(int id, int slot) {
             m.menuId = 0;
             m.spec.items.clear();
             reze::events::OnMenuResponse(id, menuId, static_cast<int>(idx), itemId.c_str());
+            // If the JS callback did not open a replacement menu, guarantee the
+            // client clears m_fMenuDisplayed and releases keys 1-0.
+            if (!g_PlayerMenus[id].active) {
+                SendCloseMenuToClient(id);
+            }
             return true;
         }
     }

@@ -768,19 +768,19 @@ needs_system_deps
                 self.assertEqual(download.call_args.args[0], ia.JP4_GRAPH_ARTIFACT["url"])
 
     def test_yapb_and_graph_sources_are_immutable_and_licensed(self):
-        self.assertEqual(ia.STACK_ARTIFACTS["yapb"]["version"], "4.8.1432")
+        self.assertEqual(ia.STACK_ARTIFACTS["yapb"]["version"], "4.8.1437")
         self.assertEqual(
             ia.STACK_ARTIFACTS["yapb"]["url"],
             "https://github.com/yapb/yapb/releases/download/continuous/"
-            "yapb-4.8.1432-linux.tar.xz",
+            "yapb-4.8.1437-linux.tar.xz",
         )
         self.assertEqual(
             ia.STACK_ARTIFACTS["yapb"]["sha256"],
-            "643ea6950352b28816ed87eb5c9d67976a0adfd24b07b2dc81bca6e505401945",
+            "b4f5b30b43e800e1b8e8cc4206533b452ad56a35f88028d39498ed77845f5a32",
         )
         self.assertEqual(
             ia.STACK_ARTIFACTS["yapb"]["source_commit"],
-            "ba0859654e4e5b35b07873f61373858a4bd28909",
+            "fc697e0735d061152b8fa1dda9b150d506765878",
         )
         graph = ia.JP4_GRAPH_ARTIFACT
         self.assertIn(graph["source_commit"], graph["url"])
@@ -790,6 +790,23 @@ needs_system_deps
         )
         self.assertEqual(graph["credit"], "Ark | Mysticpawn")
         self.assertEqual(graph["license"], "CC BY-SA 4.0")
+
+    def test_missing_yapb_release_fails_with_a_clear_error(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(
+                 ia,
+                 "download_file",
+                 side_effect=[True, True, True, False],
+             ), \
+             mock.patch.object(ia, "safe_extract_zip"):
+            with self.assertRaisesRegex(RuntimeError, "Failed to download YaPB 4.8.1437"):
+                ia.main([
+                    "install-stack",
+                    "--hlds-dir", os.path.join(tmp, "hlds"),
+                    "--cache-dir", os.path.join(tmp, "cache"),
+                    "--no-amxx",
+                    "--with-yapb",
+                ])
 
     def test_missing_maps_reuse_valid_core_assets_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:

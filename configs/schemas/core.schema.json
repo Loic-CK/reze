@@ -1416,6 +1416,26 @@
       },
       "additionalProperties": true
     },
+    "i18n": {
+      "type": "object",
+      "properties": {
+        "default_lang": {
+          "type": "string",
+          "minLength": 1
+        },
+        "allow_player_override": {
+          "type": "boolean"
+        },
+        "enabled_langs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": true
+    },
     "ez_compat": {
       "type": "object",
       "properties": {
@@ -1654,6 +1674,9 @@
             },
             "base_url": {
               "type": "string"
+            },
+            "allow_http_ip": {
+              "type": "boolean"
             }
           },
           "additionalProperties": true
