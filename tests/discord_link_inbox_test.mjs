@@ -205,5 +205,18 @@ discordBridge.pollDiscordLinkInbox({ nowSec: 1060, sweepResponses: true });
 assert.equal(mock.server.readFile(`${INBOX_DIR}/res_stale9999.json`), null);
 assert.notEqual(mock.server.readFile(`${INBOX_DIR}/res_fresh9999.json`), null);
 
+// 8. Regression: calling createDiscordLinkCode and pollDiscordLinkInbox with NO nowSec
+// must use real Date.now() wall-clock epoch (never coerce default null to 0)
+const wallCode = discordBridge.createDiscordLinkCode(2);
+assert.equal(wallCode.ok, true);
+assert.ok(wallCode.expiresAt > 1_700_000_000, `expected real epoch expiresAt, got ${wallCode.expiresAt}`);
+mock.server.writeFile(
+  `${INBOX_DIR}/req_wallclock9.json`,
+  JSON.stringify({ action: "confirm", code: wallCode.code, discordId: discordId1 })
+);
+assert.equal(discordBridge.pollDiscordLinkInbox(), 1);
+const wallRes = JSON.parse(mock.server.readFile(`${INBOX_DIR}/res_wallclock9.json`));
+assert.equal(wallRes.ok, true, `expected wall-clock confirmation to succeed, got ${JSON.stringify(wallRes)}`);
+
 registry.cleanupAll();
 console.log("PASS: Discord Link Index & Atomic Inbox Poller");

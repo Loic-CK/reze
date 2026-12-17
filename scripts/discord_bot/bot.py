@@ -285,8 +285,12 @@ class DiscordBotRunner:
                         continue
                     self.session_id = ""
                     self.seq = None
+                    if self.stop_event.is_set():
+                        break
                     self.logger.warning("Gateway closed (%s): %s", exc.code, exc.reason)
                 except (WebSocketError, DiscordApiError, OSError, ValueError) as exc:
+                    if self.stop_event.is_set():
+                        break
                     self.logger.warning(
                         "Discord Gateway error: %s",
                         redact_bot_token(str(exc), self.config.bot_token),

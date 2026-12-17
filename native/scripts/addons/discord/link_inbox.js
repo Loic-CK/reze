@@ -7,7 +7,7 @@
  */
 
 import * as reze from "reze";
-import { isPlainObject } from "../../core/utils.js";
+import { isPlainObject, numOrUndef } from "../../core/utils.js";
 
 export const LINK_INBOX_DIR = "addons/reze/data/discord_links_inbox";
 
@@ -48,8 +48,8 @@ function sweepStaleResponses(entries, nowSec) {
         stale = true;
       } else {
         const parsed = JSON.parse(String(raw));
-        const createdAt = Number(parsed?.createdAt);
-        if (!Number.isFinite(createdAt) || createdAt + RES_TTL_SECONDS <= nowSec) {
+        const createdAt = numOrUndef(parsed?.createdAt);
+        if (createdAt === undefined || createdAt + RES_TTL_SECONDS <= nowSec) {
           stale = true;
         }
       }
@@ -102,9 +102,8 @@ export function pollDiscordLinkInbox(opts = {}) {
     if (!Array.isArray(entries) || entries.length === 0) return 0;
 
     const nowMs = Date.now();
-    const nowSec = Number.isFinite(Number(opts.nowSec))
-      ? Math.trunc(Number(opts.nowSec))
-      : Math.floor(nowMs / 1000);
+    const overrideNow = numOrUndef(opts.nowSec);
+    const nowSec = overrideNow !== undefined ? Math.trunc(overrideNow) : Math.floor(nowMs / 1000);
 
     const reqEntries = entries.filter((name) => REQ_FILE_RE.test(name)).sort();
     let processed = 0;

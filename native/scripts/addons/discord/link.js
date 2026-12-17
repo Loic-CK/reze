@@ -54,7 +54,8 @@ export function getDiscordLinkConfig() {
 }
 
 function nowEpochSec(override = null) {
-  if (Number.isFinite(Number(override))) return Math.trunc(Number(override));
+  const n = numOrUndef(override);
+  if (n !== undefined) return Math.trunc(n);
   return Math.floor(Date.now() / 1000);
 }
 
