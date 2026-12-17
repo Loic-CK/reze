@@ -166,7 +166,7 @@
       "milestone": "v3.0.0-beta.3",
       "horizon": "present-proof",
       "area": "js",
-      "status": "needs-playtest",
+      "status": "done",
       "summary": "Introduce core/i18n.js backed by configs/reze/lang/*.json with per-player /lang selection across chat, HUD, menus, and quests, plus ES/PT/TR onboarding guides.",
       "spec_path": "roadmap/specs/i18n-core.md",
       "depends_on": [],
