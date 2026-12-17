@@ -698,5 +698,23 @@
     "chat_closed": "^4[ReZE]^1 Editor zone inchis. Zonele sunt salvate.",
     "chat_already_open": "^4[ReZE]^1 Editor deja deschis - {count} zone pe '{map}'.",
     "chat_opened": "^4[ReZE]^1 Editor {label}: ^3noclip ON^1, {count} zone pe '{map}'. Seteaza A apoi B. 0 sau /{typeKey}edit iesire."
+  },
+  "discord": {
+    "report_disabled": "^4[ReZE]^1 Raportarea jucatorilor este dezactivata pe acest server.",
+    "report_bridge_off": "^4[ReZE]^1 Puntea Discord nu este activata pe acest server.",
+    "report_usage": "^4[ReZE]^1 Utilizare: ^3/report <jucator> <motiv>",
+    "report_cooldown": "^4[ReZE]^1 Asteapta ^3{seconds}s^1 inainte de a trimite alt raport.",
+    "report_reason_short": "^4[ReZE]^1 Motivul trebuie sa aiba cel putin ^3{min}^1 caractere.",
+    "report_not_found": "^4[ReZE]^1 Nu s-a gasit niciun jucator online unic pentru '^3{query}^1'.",
+    "report_self": "^4[ReZE]^1 Nu te poti raporta singur.",
+    "report_bot": "^4[ReZE]^1 Botii nu pot fi raportati.",
+    "report_sent": "^4[ReZE]^1 Raportul impotriva lui ^3{target}^1 a fost trimis pe Discord.",
+    "report_failed": "^4[ReZE]^1 Nu s-a putut trimite raportul ({reason}).",
+    "link_disabled": "^4[ReZE]^1 Asocierea contului Discord este dezactivata.",
+    "link_no_profile": "^4[ReZE]^1 Profilul nu este incarcat inca; incearca din nou.",
+    "link_already": "^4[ReZE]^1 Discord deja asociat (^3{discordId}^1). Flag-uri Free-VIP: ^3{flags}^1.",
+    "link_code": "^4[ReZE]^1 Cod asociere: ^3{code}^1 (expira in {minutes}m). Trimite-l pe Discord pentru Free-VIP.",
+    "link_failed": "^4[ReZE]^1 Nu s-a putut genera codul ({reason}).",
+    "link_confirmed": "^4[ReZE]^1 Discord asociat (^3{discordId}^1)! Flag-uri Free-VIP acordate: ^3{flags}^1."
   }
 }

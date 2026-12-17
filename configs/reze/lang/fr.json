@@ -698,5 +698,23 @@
     "chat_closed": "^4[ReZE]^1 Editeur de zones ferme. Zones sauvegardees.",
     "chat_already_open": "^4[ReZE]^1 Editeur deja ouvert - {count} zone(s) sur '{map}'.",
     "chat_opened": "^4[ReZE]^1 Editeur {label}: ^3noclip ON^1, {count} zone(s) sur '{map}'. Point A puis B. 0 ou /{typeKey}edit quitter."
+  },
+  "discord": {
+    "report_disabled": "^4[ReZE]^1 Les signalements sont desactives sur ce serveur.",
+    "report_bridge_off": "^4[ReZE]^1 Le pont Discord n'est pas active sur ce serveur.",
+    "report_usage": "^4[ReZE]^1 Utilisation : ^3/report <joueur> <raison>",
+    "report_cooldown": "^4[ReZE]^1 Attendez ^3{seconds}s^1 avant d'envoyer un autre signalement.",
+    "report_reason_short": "^4[ReZE]^1 La raison doit contenir au moins ^3{min}^1 caracteres.",
+    "report_not_found": "^4[ReZE]^1 Aucun joueur en ligne unique trouve pour '^3{query}^1'.",
+    "report_self": "^4[ReZE]^1 Vous ne pouvez pas vous signaler vous-meme.",
+    "report_bot": "^4[ReZE]^1 Les bots ne peuvent pas etre signales.",
+    "report_sent": "^4[ReZE]^1 Signalement contre ^3{target}^1 envoye aux moderateurs Discord.",
+    "report_failed": "^4[ReZE]^1 Impossible d'envoyer le signalement ({reason}).",
+    "link_disabled": "^4[ReZE]^1 La liaison de compte Discord est desactivee.",
+    "link_no_profile": "^4[ReZE]^1 Votre profil n'est pas encore charge; reessayez bientot.",
+    "link_already": "^4[ReZE]^1 Discord deja lie (^3{discordId}^1). Droits Free-VIP : ^3{flags}^1.",
+    "link_code": "^4[ReZE]^1 Code de liaison : ^3{code}^1 (expire dans {minutes}m). Envoyez-le sur Discord.",
+    "link_failed": "^4[ReZE]^1 Impossible de generer le code ({reason}).",
+    "link_confirmed": "^4[ReZE]^1 Discord lie (^3{discordId}^1)! Droits Free-VIP actives : ^3{flags}^1."
   }
 }

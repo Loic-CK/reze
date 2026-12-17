@@ -166,9 +166,24 @@ const retentionSchema = object({
       boss_kill: boolean(),
       happy_hour: boolean(),
       admin_alert: boolean(),
+      player_report: boolean(),
     }),
     cooldown_seconds: nonNegativeNumber(),
     max_queue_files: integer({ min: 1 }),
+    report: object({
+      enabled: boolean(),
+      cooldown_seconds: nonNegativeNumber(),
+      min_reason_len: integer({ min: 1 }),
+      max_reason_len: integer({ min: 8, max: 512 }),
+      history_window_sec: nonNegativeNumber(),
+      max_history_entries: integer({ min: 1, max: 50 }),
+    }),
+    link: object({
+      enabled: boolean(),
+      code_ttl_seconds: integer({ min: 30, max: 86400 }),
+      code_length: integer({ min: 6, max: 32 }),
+      free_vip_flags: string(),
+    }),
   }),
 });
 

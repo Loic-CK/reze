@@ -771,7 +771,7 @@ if (runtimeMode.standalone) {
     },
     {
       id: "discordBridge",
-      dependencies: ["core", "commands", "retention"],
+      dependencies: ["core", "commands", "profiles", "admin", "retention"],
       initialize: discordBridge.initDiscordBridge,
       cleanup: discordBridge.cleanupDiscordBridge,
     },

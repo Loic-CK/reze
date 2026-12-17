@@ -18,6 +18,7 @@ TICRATE="${TICRATE:-1000}"
 IP="${IP:-0.0.0.0}"
 FASTDL="${FASTDL:-1}"
 FASTDL_URL="${FASTDL_URL:-}"
+DISCORD_BOT="${DISCORD_BOT:-auto}"
 # -debug is opt-in (DEBUG=1): it attaches gdb and leaves an unrotated
 # debug.log, which is unwanted in unattended production.
 DEBUG="${DEBUG:-0}"
@@ -72,6 +73,22 @@ if [[ "$FASTDL" == "1" && -x "$ROOT_DIR/scripts/fastdl.sh" ]]; then
         FASTDL_STARTED=1
     else
         echo "[start] WARNING: scripts/fastdl.sh start failed; continuing without FastDL (clients fall back to slow in-game downloads)" >&2
+    fi
+fi
+
+if [[ -x "$ROOT_DIR/scripts/discord-bot.sh" ]]; then
+    SHOULD_START_DISCORD_BOT=0
+    if [[ "$DISCORD_BOT" == "1" ]]; then
+        SHOULD_START_DISCORD_BOT=1
+    elif [[ "$DISCORD_BOT" == "auto" ]]; then
+        if [[ -n "${REZE_DISCORD_BOT_TOKEN:-}" ]] || [[ -f "$CSTRIKE_DIR/addons/reze/data/discord_bot/bot.secret.json" ]]; then
+            SHOULD_START_DISCORD_BOT=1
+        fi
+    fi
+    if [[ "$SHOULD_START_DISCORD_BOT" == "1" ]]; then
+        if ! CSTRIKE_DIR="$CSTRIKE_DIR" "$ROOT_DIR/scripts/discord-bot.sh" start; then
+            echo "[start] WARNING: scripts/discord-bot.sh start failed; continuing without Discord companion bot" >&2
+        fi
     fi
 fi
 

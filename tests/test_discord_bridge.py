@@ -402,6 +402,70 @@ class DiscordBridgeTests(unittest.TestCase):
         self.assertEqual(payload["embeds"][0]["title"], "Live HTTP Test")
         self.assertEqual(os.listdir(self.outbox_dir), [])
 
+    def test_format_discord_payload_player_report_meta_fallback(self):
+        payload = format_discord_payload({
+            "eventType": "player_report",
+            "serverName": "ZE EU #1",
+            "mapName": "ze_jurassicpark4",
+            "description": "**Suspect** reported by **Reporter**",
+            "reportMeta": {
+                "suspectName": "Suspect",
+                "suspectSlot": 5,
+                "suspectAuthId": "STEAM_0:1:4242",
+                "suspectVerified": True,
+                "suspectHwid": "deadbeef" * 8,
+                "reporterName": "Reporter",
+                "reason": "Pressed elevator button early",
+                "mapName": "ze_jurassicpark4",
+                "round": 3,
+                "history": [
+                    {"type": "trigger", "timeSec": 45.2, "round": 3, "entityId": 12, "label": "Elevator"},
+                    {"type": "breakable_damage", "timeSec": 47.0, "round": 3, "entityId": 88, "damage": 90, "label": "wood_wall"},
+                ],
+            },
+        })
+        self.assertEqual(payload["allowed_mentions"], {"parse": []})
+        embed = payload["embeds"][0]
+        self.assertEqual(embed["title"], "Anti-Grief Player Report")
+        self.assertEqual(embed["color"], 0xE67E22)
+        fields = {f["name"]: f["value"] for f in embed["fields"]}
+        self.assertEqual(fields["Suspect"], "Suspect (#5)")
+        self.assertIn("STEAM_0:1:4242", fields["AuthID / HWID"])
+        self.assertIn("deadbeef", fields["AuthID / HWID"])
+        self.assertIn("Elevator", fields["Recent Triggers / Breakables"])
+        self.assertIn("dmg #88 (90)", fields["Recent Triggers / Breakables"])
+
+    def test_worker_atomic_claim_prevents_duplicate_delivery_across_workers(self):
+        delivered = []
+        worker2_holder = []
+
+        def worker1_post(url, body_bytes, _headers, _timeout):
+            delivered.append(("w1", json.loads(body_bytes.decode("utf-8"))["embeds"][0]["title"]))
+            # Simulate a second concurrent worker polling while Worker 1's HTTP POST is in flight.
+            worker2_holder[0].poll_once()
+            return 204, {}
+
+        def worker2_post(url, body_bytes, _headers, _timeout):
+            delivered.append(("w2", json.loads(body_bytes.decode("utf-8"))["embeds"][0]["title"]))
+            return 204, {}
+
+        worker1 = WebhookBridgeWorker(
+            self.cstrike,
+            webhook_url="https://discord.com/api/webhooks/12345/secretTokenABC",
+            post_fn=worker1_post,
+        )
+        worker2 = WebhookBridgeWorker(
+            self.cstrike,
+            webhook_url="https://discord.com/api/webhooks/12345/secretTokenABC",
+            post_fn=worker2_post,
+        )
+        worker2_holder.append(worker2)
+
+        self._enqueue("0001_0001_map_start.json", {"eventType": "map_start", "title": "Single Delivery"})
+        self.assertEqual(worker1.poll_once(), 1)
+        self.assertEqual(delivered, [("w1", "Single Delivery")])
+        self.assertEqual(os.listdir(self.outbox_dir), [])
+
 
 if __name__ == "__main__":
     unittest.main()

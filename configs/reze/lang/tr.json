@@ -698,5 +698,23 @@
     "chat_closed": "^4[ReZE]^1 Bolge editoru kapatildi. Bolgeler kaydedildi.",
     "chat_already_open": "^4[ReZE]^1 Editor zaten acik - '{map}' haritasinda {count} bolge.",
     "chat_opened": "^4[ReZE]^1 {label} editoru: ^3noclip ACIK^1, '{map}' {count} bolge. A ve B sec. Cikmak icin 0 veya /{typeKey}edit."
+  },
+  "discord": {
+    "report_disabled": "^4[ReZE]^1 Bu sunucuda oyuncu sikayeti devre disi.",
+    "report_bridge_off": "^4[ReZE]^1 Discord koprusu bu sunucuda etkin degil.",
+    "report_usage": "^4[ReZE]^1 Kullanim: ^3/report <oyuncu> <sebep>",
+    "report_cooldown": "^4[ReZE]^1 Yeni sikayet gondermeden once ^3{seconds}s^1 bekleyin.",
+    "report_reason_short": "^4[ReZE]^1 Sikayet sebebi en az ^3{min}^1 karakter olmali.",
+    "report_not_found": "^4[ReZE]^1 '^3{query}^1' ile eslesen cevrimici oyuncu bulunamadi.",
+    "report_self": "^4[ReZE]^1 Kendini sikayet edemezsin.",
+    "report_bot": "^4[ReZE]^1 Botlar sikayet edilemez.",
+    "report_sent": "^4[ReZE]^1 ^3{target}^1 sikayeti Discord inceleyicilerine iletildi.",
+    "report_failed": "^4[ReZE]^1 Sikayet gonderilemedi ({reason}).",
+    "link_disabled": "^4[ReZE]^1 Discord hesap baglama devre disi.",
+    "link_no_profile": "^4[ReZE]^1 Profilin henuz yuklenmedi; birazdan tekrar dene.",
+    "link_already": "^4[ReZE]^1 Discord zaten bagli (^3{discordId}^1). Free-VIP yetkileri: ^3{flags}^1.",
+    "link_code": "^4[ReZE]^1 Baglama kodu: ^3{code}^1 ({minutes}dk gecerli). Free-VIP icin Discord'da gonder.",
+    "link_failed": "^4[ReZE]^1 Baglama kodu olusturulamadi ({reason}).",
+    "link_confirmed": "^4[ReZE]^1 Discord baglandi (^3{discordId}^1)! Free-VIP yetkileri verildi: ^3{flags}^1."
   }
 }

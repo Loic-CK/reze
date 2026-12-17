@@ -108,9 +108,24 @@
       "escape_win": true,
       "boss_kill": true,
       "happy_hour": true,
-      "admin_alert": true
+      "admin_alert": true,
+      "player_report": true
     },
     "cooldown_seconds": 5,
-    "max_queue_files": 200
+    "max_queue_files": 200,
+    "report": {
+      "enabled": true,
+      "cooldown_seconds": 60,
+      "min_reason_len": 4,
+      "max_reason_len": 160,
+      "history_window_sec": 120,
+      "max_history_entries": 12
+    },
+    "link": {
+      "enabled": true,
+      "code_ttl_seconds": 600,
+      "code_length": 8,
+      "free_vip_flags": "t"
+    }
   }
 }
