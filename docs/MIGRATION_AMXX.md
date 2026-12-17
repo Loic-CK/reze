@@ -102,6 +102,76 @@ Tune per-weapon knockback in `addons/reze/configs/weapons.json` (`knockback`, `b
 
 ## 6. Storage, External FastDL & the 512 Precache Budget
 
-- **No SQL required:** Profiles (AP, XP, RPG nodes, Feats, PBKDF2 hashes) save as per-player JSON under `addons/reze/data/profiles/` with `_index.json` and snapshots in `profiles_backups/`. (External SQL / automated nVault XP migration is not built-in.)
+- **No SQL required:** Profiles (AP, XP, RPG nodes, Feats, PBKDF2 hashes) save as per-player JSON under `addons/reze/data/profiles/` with `_index.json` and snapshots in `profiles_backups/`. Legacy nVault, SQLite, MySQL dump, and CSV progression data can be imported offline without wiping player progress via [Section 7](#7-zero-wipe-profile-migration-nvault-sqlite-mysql-dump--csv).
 - **Existing FastDL:** Keep your plain-`http://` Nginx/Apache/CDN `sv_downloadurl` for maps, models, sprites, and sounds. `scripts/fastdl.py` is only needed if you host the optional `/rpg` web UI (behind an HTTPS reverse proxy).
 - **512 GoldSrc precache limit:** When pairing prop-heavy `ze_*` maps with 10+ Escapers-Zone custom weapons (`cs_weap_models_api`), check `reze_precache_status` and trim unused claw models or disable unused bosses/Materia per map in `configs/reze/maps/<map>.json`. The `configs/reze/precache.json` Unprecacher (`block_models` / `block_sounds` / `block_generic` / `replace_*` lists) can also strip or swap unused precaches globally.
+
+---
+
+## 7. Zero-Wipe Profile Migration (nVault, SQLite, MySQL Dump & CSV)
+
+Use [`scripts/migrate_ez_profiles.py`](../scripts/migrate_ez_profiles.py) (pure Python 3 stdlib, zero external dependencies) to convert existing Escapers-Zone / Zombie Escape Rebuild v1.3 progression into ReZE Schema v1 profiles (`addons/reze/data/profiles/*.json` + `_index.json`).
+
+Always preview with `--dry-run` first. When writing into an existing `profiles/` directory, the importer snapshots all current JSON files into `addons/reze/data/profiles_backups/pre_migrate_<YYYYMMDD_HHMMSS>/` before touching any file.
+
+### AMXX nVault (`.vault`)
+
+```bash
+# Preview combined Escape_Coins + ze_levels vaults without writing
+python3 scripts/migrate_ez_profiles.py \
+  -i hlds/cstrike/addons/amxmodx/data/vault/Escape_Coins.vault \
+  -i hlds/cstrike/addons/amxmodx/data/vault/ze_levels.vault \
+  -o hlds/cstrike/addons/reze/data/profiles \
+  --core-config hlds/cstrike/addons/reze/configs/core.json \
+  --dry-run
+
+# Apply while keeping whichever credits/XP/level is higher (--strategy max)
+python3 scripts/migrate_ez_profiles.py \
+  -i hlds/cstrike/addons/amxmodx/data/vault/Escape_Coins.vault \
+  -i hlds/cstrike/addons/amxmodx/data/vault/ze_levels.vault \
+  -o hlds/cstrike/addons/reze/data/profiles \
+  --core-config hlds/cstrike/addons/reze/configs/core.json \
+  --strategy max
+```
+
+### SQLite (`.db` / `.sqlite3`)
+
+```bash
+# Auto-detects Rebuild v1.3 tables (ze_coins_system, ze_levels, zombie_escape, etc.)
+python3 scripts/migrate_ez_profiles.py \
+  -i path/to/zombie_escape.db \
+  -o hlds/cstrike/addons/reze/data/profiles \
+  --strategy skip --dry-run
+
+# Custom table and column names
+python3 scripts/migrate_ez_profiles.py \
+  -i path/to/custom.sqlite3 \
+  --table player_stats --col-auth sid --col-name nick --col-coins escape_coins --col-xp exp \
+  -o hlds/cstrike/addons/reze/data/profiles
+```
+
+### MySQL Dump (`.sql`) & CSV (`.csv`)
+
+```bash
+# Export from MySQL with mysqldump, then import offline (no mysqlclient required)
+mysqldump -u root -p --no-create-info --complete-insert zombie_escape > ez_dump.sql
+python3 scripts/migrate_ez_profiles.py \
+  -i ez_dump.sql \
+  --coins-scale 0.5 \
+  --strategy max \
+  -o hlds/cstrike/addons/reze/data/profiles
+
+# Comma-, semicolon-, or tab-delimited CSV export
+python3 scripts/migrate_ez_profiles.py \
+  -i players_export.csv \
+  -o hlds/cstrike/addons/reze/data/profiles \
+  --strategy skip
+```
+
+### Merge Strategies & Options
+
+- `--strategy skip` *(default)*: create new profiles only; leave any existing ReZE profile untouched.
+- `--strategy max`: preserve existing accounts, RPG trees, Feats, and extensions while taking `max(existing, imported)` for credits, XP, level, and career counters.
+- `--strategy overwrite`: replace economy/career fields from the import while keeping existing account credentials and linked `authIds` intact.
+- `--coins-scale <float>`: rescale inflated legacy coin economies (e.g. `0.5` or `0.1`) clamped to `max_credits`.
+- `--json-report`: emit machine-readable counts (`parsed`, `created`, `merged`, `skipped`, `total_credits`, `total_xp`, `max_level`, `warnings`).
