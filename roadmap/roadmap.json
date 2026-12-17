@@ -180,13 +180,13 @@
       "milestone": "v3.0.0-beta.3",
       "horizon": "present-proof",
       "area": "migration",
-      "status": "spec-ready",
+      "status": "done",
       "summary": "Ship scripts/migrate_ez_profiles.py to convert legacy nVault, SQLite, and MySQL coin/XP/level databases into ReZE JSON profiles with dry-run reporting and backup safety.",
       "spec_path": "roadmap/specs/zero-wipe-ez-importer.md",
       "depends_on": [],
       "playtest_required": false,
       "gitlab_iid": 4,
-      "mr_url": null
+      "mr_url": "https://gitlab.com/LoicCK/reze/-/merge_requests/4"
     },
     {
       "id": "anti-grief-discord-loop",
