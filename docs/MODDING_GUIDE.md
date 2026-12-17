@@ -29,7 +29,7 @@ Live RCON reloads (zero server restart):
 
 Objects merge key-by-key; arrays and primitives replace. Prototype-pollution keys (`__proto__`, `constructor`, `prototype`) are stripped.
 
-1. `core.json` — global defaults (`round`, `combat`, `director`, `economy`, `shop`, `hud`, `admin`, `ez_compat`, `stage_hud`, `los`, `map_profiler`)
+1. `core.json` — global defaults (`round`, `combat`, `director`, `economy`, `shop`, `hud`, `admin`, `i18n`, `ez_compat`, `stage_hud`, `los`, `map_profiler`)
 2. Domain files — `classes.json`, `weapons.json`, `items.json`, `rpg.json`, `bots.json`, `precache.json`, `stripper.json`, `retention.json`, `nextclient.json`
 3. `<domain>.local.json` — server-local overlays (survives `--clean`)
 4. `custom/<name>.json` → `custom/<name>.local.json` — plugin configs mounted at `custom.<name>.*`
@@ -41,7 +41,8 @@ When AMX Mod X is present, `addons/amxmodx/configs/reze/` is searched beneath `a
 
 | File | Contents |
 | --- | --- |
-| `core.json` | Round timers, combat/knockback, director, economy, shop, HUD, admin, `ez_compat`, `stage_hud`, `los`, `map_profiler` |
+| `core.json` | Round timers, combat/knockback, director, economy, shop, HUD, admin, `i18n`, `ez_compat`, `stage_hud`, `los`, `map_profiler` |
+| `lang/*.json` | Built-in player-facing locale dictionaries (`en`, `es`, `pt`, `tr`, `ro`, `fr`) plus `<lang>.local.json` overrides for `/lang` |
 | `classes.json` | Zombie classes under `"zombies"` (`"humans": []`; humans have no class menu) |
 | `weapons.json` | Human `/guns` loadout menu and per-weapon knockback powers |
 | `items.json` | Shop extra-item / active-skill cost, cooldown, and limit overrides |
@@ -116,7 +117,7 @@ Add zombie classes under `"zombies"` (missing custom models fall back to stock C
 Place plugins in `native/scripts/custom/` (auto-discovered; configure load order/disables in optional `custom/plugins.json`). Types live in [`native/scripts/types/reze-sdk.d.ts`](../native/scripts/types/reze-sdk.d.ts) and [`native/scripts/types/reze.d.ts`](../native/scripts/types/reze.d.ts), with low-level bindings documented in [REZE_API.md](REZE_API.md).
 
 - **Runtime constraints:** ES2023 + `"reze/sdk"` + `"reze"` only (no `node:*`, npm, `fetch()`, or bare `setTimeout`/`setInterval`). Use `ctx.setTimeout`/`ctx.setInterval`, `ctx.config`, `ctx.state`, `ctx.storage`, `ctx.playerState`, `assets.declare(...)`, and `ctx.registerCleanup(...)`. Keep hot handlers under the **25 ms** callback / **80 ms** dispatch watchdog.
-- **SDK namespaces:** `definePlugin`, `config`, `commands`, `assets`, `core`, `combat`, `director`, `economy`, `shop`, `classes`, `profiles`, `hud`, `admin`, `bosses`, `materia`, `customWeapons`, `stripper`, `retention`, `discord`, `nextclient`, `utils`, and raw `reze`.
+- **SDK namespaces:** `definePlugin`, `config`, `commands`, `assets`, `core`, `combat`, `director`, `economy`, `shop`, `classes`, `profiles`, `hud`, `admin`, `i18n`, `bosses`, `materia`, `customWeapons`, `stripper`, `retention`, `discord`, `nextclient`, `utils`, and raw `reze`.
 - **Core contributors:** Built-in addons in `native/scripts/addons/` register in `native/scripts/main.js`. After modifying core API/schema surfaces, run `python3 scripts/generate_reze_api.py --check && python3 scripts/generate_config_schemas.py --check`.
 
 See [MODDING_COOKBOOK.md](MODDING_COOKBOOK.md) for 10 complete examples (shop skills, commands, zombie classes, boss abilities, Materia, HUD/menu hooks, profiles, round modes, reload state, and offline Node tests).
@@ -137,6 +138,7 @@ Searchable online at [reze.lolocloud.xyz/features#commands](https://reze.loloclo
 | `/guns`, `/weapons` | Human weapon loadout menu |
 | `/credits`, `/money`, `/bal`, `/ap`, `/ammo`, `/xp`, `/level`, `/lvl` | Economy & XP info |
 | `/hud`, `/hudmenu`, `/hudmode`, `/prefs`, `/speed`, `/speedometer` | HUD presets & speedometer |
+| `/lang [code]` | Select per-player UI/chat/HUD language (`en`, `es`, `pt`, `tr`, `ro`, `fr`) |
 | `/register`, `/login`, `/changepass`, `/profile`, `/top` | Accounts & leaderboard |
 | `/rpg`, `/rpgmenu`, `/tree`, `/feats`, `/bonuses`, `/stats` | 104-node RPG Skill Tree |
 | `/rtv`, `/nominate <map>`, `/nom`, `/mapvote`, `/nextmap`, `/timeleft`, `/currentmap` | Map voting & nominations |
