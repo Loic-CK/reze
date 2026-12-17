@@ -13,8 +13,16 @@ import * as i18n from "../../core/i18n.js";
 import * as admin from "../../modules/admin.js";
 import * as profiles from "../../modules/profiles.js";
 import { FORBIDDEN_KEYS, isPlainObject, numOrUndef } from "../../core/utils.js";
+import {
+  cleanupDiscordLinkInbox,
+  initDiscordLinkInbox,
+  pollDiscordLinkInbox,
+} from "./link_inbox.js";
+
+export { pollDiscordLinkInbox };
 
 export const PENDING_LINKS_PATH = "addons/reze/data/discord_links_pending.json";
+export const DISCORD_LINKS_INDEX_PATH = "addons/reze/data/discord_links_index.json";
 const DISCORD_EXT_NS = "discord";
 const DISCORD_SNOWFLAKE_RE = /^\d{17,22}$/;
 const LINK_CODE_RE = /^[A-Z0-9]{6,32}$/;
@@ -24,7 +32,9 @@ let unsubs = [];
 let unregExt = null;
 let unregVipProvider = null;
 let pendingLoaded = false;
+let indexLoaded = false;
 const pendingByCode = new Map();
+const indexByDiscordId = new Map();
 
 /** Read and normalize `retention.discord.link` configuration. */
 export function getDiscordLinkConfig() {
@@ -110,6 +120,54 @@ function savePendingLinks() {
   }
   const payload = JSON.stringify({ version: 1, pending: pendingObj }, null, 2) + "\n";
   return Boolean(writer(PENDING_LINKS_PATH, payload));
+}
+
+function loadLinkIndex(force = false) {
+  if (indexLoaded && !force) return indexByDiscordId;
+  indexByDiscordId.clear();
+  indexLoaded = true;
+
+  if (typeof reze.server?.readFile !== "function") return indexByDiscordId;
+  const raw = reze.server.readFile(DISCORD_LINKS_INDEX_PATH);
+  if (!raw || !String(raw).trim()) return indexByDiscordId;
+
+  try {
+    const parsed = JSON.parse(String(raw));
+    const entries = isPlainObject(parsed?.byDiscordId) ? Object.entries(parsed.byDiscordId) : [];
+    for (const [rawId, rawProfId] of entries) {
+      if (FORBIDDEN_KEYS.has(rawId)) continue;
+      const discordId = String(rawId || "").trim();
+      const profileId = String(rawProfId || "").trim();
+      if (!DISCORD_SNOWFLAKE_RE.test(discordId) || !profileId) continue;
+      indexByDiscordId.set(discordId, profileId);
+    }
+  } catch (err) {
+    reze.server?.error?.(`[ReZE Discord] Failed to parse ${DISCORD_LINKS_INDEX_PATH}: ${err}`);
+  }
+  return indexByDiscordId;
+}
+
+function saveLinkIndex() {
+  const writer =
+    typeof reze.server?.writeFileAtomic === "function"
+      ? (p, c) => reze.server.writeFileAtomic(p, c, true)
+      : typeof reze.server?.writeFile === "function"
+        ? (p, c) => reze.server.writeFile(p, c)
+        : null;
+  if (!writer) return false;
+
+  const byDiscordId = {};
+  for (const discordId of [...indexByDiscordId.keys()].sort()) {
+    byDiscordId[discordId] = indexByDiscordId.get(discordId);
+  }
+  const payload = JSON.stringify({ version: 1, byDiscordId }, null, 2) + "\n";
+  return Boolean(writer(DISCORD_LINKS_INDEX_PATH, payload));
+}
+
+function loadProfileByIdAny(profileId) {
+  const onlineMatches = findOnlinePlayersByProfileId(profileId);
+  if (onlineMatches[0]?.profile) return onlineMatches[0].profile;
+  return profiles.getProfileById?.(profileId) || profiles.loadProfileFile?.(profileId, false) || null;
 }
 
 function readLinkExtension(profile) {
@@ -251,8 +309,38 @@ export function confirmDiscordLink(rawCode, rawDiscordId, opts = {}) {
     return { ok: false, reason: "profile_not_found" };
   }
 
+  loadLinkIndex(false);
+  let indexDirty = false;
+  const existingProfileId = indexByDiscordId.get(discordId);
+  if (existingProfileId && existingProfileId !== profile.profileId) {
+    const existingProf = loadProfileByIdAny(existingProfileId);
+    const existingExt = readLinkExtension(existingProf);
+    if (existingExt && existingExt.discordId === discordId) {
+      return {
+        ok: false,
+        reason: "discord_already_linked",
+        profileId: existingProfileId,
+      };
+    }
+    indexByDiscordId.delete(discordId);
+    indexDirty = true;
+  }
+
+  const prevExt = readLinkExtension(profile);
+  if (prevExt && DISCORD_SNOWFLAKE_RE.test(prevExt.discordId) && prevExt.discordId !== discordId) {
+    if (indexByDiscordId.get(prevExt.discordId) === profile.profileId) {
+      indexByDiscordId.delete(prevExt.discordId);
+      indexDirty = true;
+    }
+  }
+
   profiles.setExtension(profile, DISCORD_EXT_NS, { discordId, linkedAt: now });
   profiles.saveProfileNow(profile);
+  if (indexByDiscordId.get(discordId) !== profile.profileId) {
+    indexByDiscordId.set(discordId, profile.profileId);
+    indexDirty = true;
+  }
+  if (indexDirty) saveLinkIndex();
   pendingByCode.delete(code);
   savePendingLinks();
 
@@ -306,6 +394,12 @@ function resolveProfileForUnlink(query) {
       const ext = readLinkExtension(prof);
       if (ext && ext.discordId === q) return prof;
     }
+    loadLinkIndex(false);
+    const mappedId = indexByDiscordId.get(q);
+    if (mappedId) {
+      const indexedProf = loadProfileByIdAny(mappedId);
+      if (indexedProf) return indexedProf;
+    }
   }
 
   return profiles.getProfileById?.(q) || profiles.findProfileByKey?.(q) || null;
@@ -324,11 +418,72 @@ export function unlinkDiscordAccount(targetArg) {
 
   profiles.setExtension(profile, DISCORD_EXT_NS, { discordId: "", linkedAt: 0 });
   profiles.saveProfileNow(profile);
+  loadLinkIndex(false);
+  if (indexByDiscordId.delete(prev.discordId)) {
+    saveLinkIndex();
+  }
   return {
     ok: true,
     profileId: profile.profileId,
     previousDiscordId: prev.discordId,
   };
+}
+
+/** Look up a linked profile and Free-VIP status by Discord snowflake ID (online or offline). */
+export function getDiscordLinkByDiscordId(rawDiscordId) {
+  const discordId = String(rawDiscordId || "").trim();
+  const empty = {
+    linked: false,
+    profileId: "",
+    playerName: "",
+    discordId: "",
+    linkedAt: 0,
+    freeVipFlags: "",
+  };
+  if (!DISCORD_SNOWFLAKE_RE.test(discordId)) return empty;
+
+  const lCfg = getDiscordLinkConfig();
+  for (const p of reze.players?.all?.() || []) {
+    if (!p || !p.connected || p.bot || p.hltv) continue;
+    const prof = profiles.getLoadedProfile?.(p.id) || profiles.getProfileForPlayerId(p.id);
+    const ext = readLinkExtension(prof);
+    if (ext && ext.discordId === discordId && prof?.profileId) {
+      return {
+        linked: true,
+        profileId: prof.profileId,
+        playerName: String(p.name || prof.lastName || ""),
+        discordId,
+        linkedAt: ext.linkedAt,
+        freeVipFlags: lCfg.enabled ? lCfg.freeVipFlags : "",
+      };
+    }
+  }
+
+  loadLinkIndex(false);
+  const mappedId = indexByDiscordId.get(discordId);
+  if (!mappedId) return empty;
+  const prof = loadProfileByIdAny(mappedId);
+  const ext = readLinkExtension(prof);
+  if (!prof || !ext || ext.discordId !== discordId) {
+    indexByDiscordId.delete(discordId);
+    saveLinkIndex();
+    return empty;
+  }
+  return {
+    linked: true,
+    profileId: prof.profileId,
+    playerName: String(prof.lastName || ""),
+    discordId,
+    linkedAt: ext.linkedAt,
+    freeVipFlags: lCfg.enabled ? lCfg.freeVipFlags : "",
+  };
+}
+
+/** Return true if at least one non-expired pending `/linkdiscord` code exists. */
+export function hasPendingDiscordLinks(opts = {}) {
+  const now = nowEpochSec(opts.nowSec);
+  loadPendingLinks(false, now);
+  return pendingByCode.size > 0;
 }
 
 /** Return active (non-expired) pending `/linkdiscord` codes. */
@@ -441,6 +596,13 @@ export function initDiscordLink() {
     });
 
     loadPendingLinks(true);
+    loadLinkIndex(true);
+    initDiscordLinkInbox({
+      confirmDiscordLink,
+      unlinkDiscordAccount,
+      getDiscordLinkByDiscordId,
+      hasPendingDiscordLinks,
+    });
 
     unsubs = [
       commands.registerCommand({
@@ -491,6 +653,7 @@ export function initDiscordLink() {
 
 /** Tear down Discord link listeners, providers, and pending cache. */
 export function cleanupDiscordLink() {
+  cleanupDiscordLinkInbox();
   while (unsubs.length > 0) {
     const fn = unsubs.pop();
     if (typeof fn === "function") fn();
@@ -507,5 +670,7 @@ export function cleanupDiscordLink() {
   }
   pendingByCode.clear();
   pendingLoaded = false;
+  indexByDiscordId.clear();
+  indexLoaded = false;
   initialized = false;
 }

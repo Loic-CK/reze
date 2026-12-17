@@ -21,16 +21,22 @@ import {
   cleanupDiscordLink,
   confirmDiscordLink,
   createDiscordLinkCode,
+  getDiscordLinkByDiscordId,
   getDiscordLinkInfo,
+  hasPendingDiscordLinks,
   initDiscordLink,
+  pollDiscordLinkInbox,
   unlinkDiscordAccount,
 } from "./discord/link.js";
 
 export {
   confirmDiscordLink,
   createDiscordLinkCode,
+  getDiscordLinkByDiscordId,
   getDiscordLinkInfo,
   getRecentGriefHistory,
+  hasPendingDiscordLinks,
+  pollDiscordLinkInbox,
   submitPlayerReport,
   unlinkDiscordAccount,
 };

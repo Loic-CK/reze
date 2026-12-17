@@ -22,16 +22,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `entity_breakable_killed` events and `/report <player> <reason>` (plus
     `reze_report`), forwarding sanitized suspect `AuthID`, NextClient `hwid`,
     and timeline bundles to `scripts/fastdl/fastdl_webhooks.py`.
-  - Implemented `native/scripts/addons/discord/link.js` with `/linkdiscord`
-    one-time cryptographic codes (`addons/reze/data/discord_links_pending.json`),
-    `reze_discord_confirm_link`, `reze_discord_unlink`,
-    `reze_discord_link_status`, persistent `discord` profile extension storage,
-    and filtered `discord_linked` Free-VIP grants (`admin.filterSafeDynamicFlags`).
+  - Implemented `native/scripts/addons/discord/link.js` and
+    `native/scripts/addons/discord/link_inbox.js` with `/linkdiscord` one-time
+    cryptographic codes (`addons/reze/data/discord_links_pending.json`), 1-to-1
+    Discord ID reverse index (`addons/reze/data/discord_links_index.json`) with
+    offline unlink/lookup support, atomic file-inbox RPC polling
+    (`addons/reze/data/discord_links_inbox/`), `reze_discord_confirm_link`,
+    `reze_discord_unlink`, `reze_discord_link_status`, persistent `discord`
+    profile extension storage, and filtered `discord_linked` Free-VIP grants
+    (`admin.filterSafeDynamicFlags`).
+  - Added the zero-dependency Python 3 stdlib Discord companion bot
+    (`scripts/discord_bot.py`, `scripts/discord_bot/`, `scripts/discord-bot.sh`,
+    optional auto-start in `start.sh` and `scripts/docker/production.Dockerfile`)
+    supporting `/link <code>`, `/unlink`, `/linkstatus`, `/verify-panel` button +
+    modal flow, optional verified-role sync, and optional auto-unlink on guild
+    leave without RCON or inbound ports.
   - Added 6-locale i18n keys under `discord.*` (`en`, `es`, `pt`, `tr`, `ro`,
     `fr`), exposed `sdk.discord` report/link helpers in `native/scripts/sdk/index.js`
     and `native/scripts/types/reze-sdk.d.ts`, documented the workflow in
-    `docs/OPERATIONS.md`, and expanded `tests/discord_bridge_test.mjs` and
-    `tests/test_discord_bridge.py`.
+    `docs/OPERATIONS.md`, and expanded `tests/discord_bridge_test.mjs`,
+    `tests/discord_link_inbox_test.mjs`, `tests/test_discord_bridge.py`, and
+    `tests/test_discord_bot.py`.
 
 ### Fixed
 

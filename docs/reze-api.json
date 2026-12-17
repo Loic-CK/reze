@@ -14038,6 +14038,7 @@
       "usedBy": [
         "native/scripts/addons/boss_objectives.js",
         "native/scripts/addons/bosses/runtime.js",
+        "native/scripts/addons/discord/link_inbox.js",
         "native/scripts/addons/lasers/lifecycle.js",
         "native/scripts/addons/materia/commands_events.js",
         "native/scripts/addons/rpg/web.js",
@@ -14267,9 +14268,12 @@
         "confirmDiscordLink",
         "createDiscordLinkCode",
         "getDiscordBridgeStatus",
+        "getDiscordLinkByDiscordId",
         "getDiscordLinkInfo",
         "getRecentGriefHistory",
+        "hasPendingDiscordLinks",
         "initDiscordBridge",
+        "pollDiscordLinkInbox",
         "sendDiscordEvent",
         "submitPlayerReport",
         "unlinkDiscordAccount"

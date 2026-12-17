@@ -1,0 +1,346 @@
+"""Discord Gateway runner and CLI entrypoint for the ReZE companion bot."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import logging
+import os
+import random
+import signal
+import sys
+import threading
+
+_SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_FASTDL_DIR = os.path.join(_SCRIPTS_DIR, "fastdl")
+if _FASTDL_DIR not in sys.path:
+    sys.path.insert(0, _FASTDL_DIR)
+
+from fastdl_process import (  # noqa: E402
+    _SecureRotatingFileHandler,
+    _write_pid_file,
+    daemonize,
+)
+
+from bridge import DiscordLinkBridge  # noqa: E402
+from commands import GUILD_COMMANDS, InteractionRouter  # noqa: E402
+from config import ConfigError, load_bot_config, redact_bot_token  # noqa: E402
+from discord_api import DiscordApiError, DiscordRestClient  # noqa: E402
+from ws_client import StdlibWebSocket, WebSocketClosed, WebSocketError  # noqa: E402
+
+_LOG = logging.getLogger("reze-discord-bot")
+
+OP_DISPATCH = 0
+OP_HEARTBEAT = 1
+OP_IDENTIFY = 2
+OP_RESUME = 6
+OP_RECONNECT = 7
+OP_INVALID_SESSION = 9
+OP_HELLO = 10
+OP_HEARTBEAT_ACK = 11
+
+INTENT_GUILDS = 1
+INTENT_GUILD_MEMBERS = 1 << 1
+
+FATAL_CLOSE_AUTH_FAILED = 4004
+CLOSE_DISALLOWED_INTENTS = 4014
+
+
+def configure_bot_logging(log_file: str) -> None:
+    """Configure owner-only (0600) rotating logging for the Discord bot."""
+    if not _LOG.handlers:
+        if log_file:
+            log_path = os.path.abspath(log_file)
+            log_dir = os.path.dirname(log_path)
+            if log_dir:
+                os.makedirs(log_dir, exist_ok=True)
+            handler = _SecureRotatingFileHandler(
+                log_path, maxBytes=5 * 1024 * 1024, backupCount=3
+            )
+            try:
+                os.chmod(log_path, 0o600)
+            except OSError:
+                pass
+        else:
+            handler = logging.StreamHandler(sys.stderr)
+        handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+        _LOG.addHandler(handler)
+    _LOG.setLevel(logging.INFO)
+    _LOG.propagate = False
+
+
+class DiscordBotRunner:
+    """Persistent outbound Gateway session dispatching interactions to HLDS."""
+
+    def __init__(
+        self,
+        config,
+        api: DiscordRestClient | None = None,
+        bridge: DiscordLinkBridge | None = None,
+        router: InteractionRouter | None = None,
+        ws_factory=None,
+        logger=None,
+    ):
+        self.config = config
+        self.api = api or DiscordRestClient(config.bot_token, api_base=config.api_base)
+        self.bridge = bridge or DiscordLinkBridge(config.cstrike_dir)
+        self.logger = logger or _LOG
+        self.router = router or InteractionRouter(config, self.bridge, self.api, logger=self.logger)
+        self.ws_factory = ws_factory or (lambda: StdlibWebSocket())
+
+        self.stop_event = threading.Event()
+        self.seq = None
+        self.session_id = ""
+        self.resume_gateway_url = ""
+        self.application_id = ""
+        self.commands_synced = False
+        self.intents = INTENT_GUILDS | (
+            INTENT_GUILD_MEMBERS if config.auto_unlink_on_leave else 0
+        )
+        self._active_ws = None
+        self._heartbeat_ack = True
+
+    def stop(self) -> None:
+        self.stop_event.set()
+        ws = self._active_ws
+        if ws is not None:
+            try:
+                ws.close()
+            except OSError:
+                pass
+
+    def _gateway_url(self) -> str:
+        if self.resume_gateway_url and self.session_id:
+            base = self.resume_gateway_url
+        else:
+            info = self.api.get_gateway_bot()
+            base = str(info.get("url") or "wss://gateway.discord.gg")
+        sep = "&" if "?" in base else "?"
+        return f"{base.rstrip('/')}/{sep}v=10&encoding=json" if "?" in base else f"{base.rstrip('/')}/?v=10&encoding=json"
+
+    def _sync_commands_once(self) -> None:
+        if self.commands_synced or not self.application_id:
+            return
+        try:
+            self.api.sync_guild_commands(
+                self.application_id, self.config.guild_id, GUILD_COMMANDS
+            )
+            self.commands_synced = True
+            self.logger.info(
+                "Synced %d guild slash commands for guild %s",
+                len(GUILD_COMMANDS),
+                self.config.guild_id,
+            )
+        except DiscordApiError as exc:
+            self.logger.warning(
+                "Guild slash command sync failed: %s",
+                redact_bot_token(str(exc), self.config.bot_token),
+            )
+
+    def _send_identify_or_resume(self, ws) -> None:
+        if self.session_id and self.seq is not None:
+            ws.send_json({
+                "op": OP_RESUME,
+                "d": {
+                    "token": self.config.bot_token,
+                    "session_id": self.session_id,
+                    "seq": self.seq,
+                },
+            })
+            return
+        ws.send_json({
+            "op": OP_IDENTIFY,
+            "d": {
+                "token": self.config.bot_token,
+                "intents": self.intents,
+                "properties": {
+                    "os": sys.platform,
+                    "browser": "reze-discord-bot",
+                    "device": "reze-discord-bot",
+                },
+            },
+        })
+
+    def _handle_dispatch(self, event_name: str, data: dict, executor: ThreadPoolExecutor) -> None:
+        if event_name == "READY":
+            self.session_id = str(data.get("session_id") or "")
+            self.resume_gateway_url = str(data.get("resume_gateway_url") or "")
+            app = data.get("application") if isinstance(data.get("application"), dict) else {}
+            user = data.get("user") if isinstance(data.get("user"), dict) else {}
+            self.application_id = str(app.get("id") or user.get("id") or "")
+            self._sync_commands_once()
+        elif event_name == "INTERACTION_CREATE":
+            def _run():
+                try:
+                    self.router.dispatch_and_respond(data)
+                except Exception as exc:
+                    self.logger.error(
+                        "Unhandled error processing interaction: %s",
+                        redact_bot_token(str(exc), self.config.bot_token),
+                    )
+            executor.submit(_run)
+        elif event_name == "GUILD_MEMBER_REMOVE":
+            executor.submit(self.router.handle_member_remove, data)
+
+    def run_once(self, executor: ThreadPoolExecutor) -> None:
+        url = self._gateway_url()
+        ws = self.ws_factory()
+        self._active_ws = ws
+        hb_stop = threading.Event()
+        hb_thread = None
+
+        try:
+            ws.connect(url, timeout=15.0)
+            hello_raw = ws.recv_text(timeout=15.0)
+            if not hello_raw:
+                raise WebSocketError("Did not receive Discord Gateway HELLO")
+            hello = json.loads(hello_raw)
+            if hello.get("op") != OP_HELLO:
+                raise WebSocketError(f"Expected OP 10 HELLO, got op={hello.get('op')}")
+
+            interval_ms = int((hello.get("d") or {}).get("heartbeat_interval", 41250))
+            interval_sec = max(0.05, interval_ms / 1000.0)
+            self._heartbeat_ack = True
+
+            def _heartbeat_loop():
+                first_wait = min(interval_sec, max(0.02, interval_sec * random.uniform(0.1, 0.5)))
+                if hb_stop.wait(first_wait):
+                    return
+                while not hb_stop.is_set() and not self.stop_event.is_set():
+                    if not self._heartbeat_ack:
+                        self.logger.warning("Discord Gateway heartbeat ACK missed; reconnecting")
+                        ws.close()
+                        return
+                    self._heartbeat_ack = False
+                    try:
+                        ws.send_json({"op": OP_HEARTBEAT, "d": self.seq})
+                    except OSError:
+                        return
+                    if hb_stop.wait(interval_sec):
+                        return
+
+            hb_thread = threading.Thread(target=_heartbeat_loop, daemon=True)
+            hb_thread.start()
+            self._send_identify_or_resume(ws)
+
+            while not self.stop_event.is_set():
+                raw = ws.recv_text(timeout=max(0.5, min(2.0, interval_sec * 2)))
+                if raw is None:
+                    continue
+                frame = json.loads(raw)
+                op = frame.get("op")
+                s = frame.get("s")
+                if s is not None:
+                    self.seq = s
+
+                if op == OP_DISPATCH:
+                    self._handle_dispatch(
+                        str(frame.get("t") or ""),
+                        frame.get("d") if isinstance(frame.get("d"), dict) else {},
+                        executor,
+                    )
+                elif op == OP_HEARTBEAT_ACK:
+                    self._heartbeat_ack = True
+                elif op == OP_HEARTBEAT:
+                    ws.send_json({"op": OP_HEARTBEAT, "d": self.seq})
+                elif op == OP_RECONNECT:
+                    self.logger.info("Discord requested Gateway reconnect")
+                    break
+                elif op == OP_INVALID_SESSION:
+                    resumable = bool(frame.get("d"))
+                    if not resumable:
+                        self.session_id = ""
+                        self.seq = None
+                    break
+        finally:
+            hb_stop.set()
+            if hb_thread is not None:
+                hb_thread.join(timeout=1.0)
+            ws.close()
+            self._active_ws = None
+
+    def run_forever(self, max_sessions: int | None = None) -> int:
+        backoff = 1.0
+        sessions = 0
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="reze-discord") as executor:
+            while not self.stop_event.is_set():
+                if max_sessions is not None and sessions >= max_sessions:
+                    return 0
+                sessions += 1
+                try:
+                    self.run_once(executor)
+                    backoff = 1.0
+                except WebSocketClosed as exc:
+                    if exc.code == FATAL_CLOSE_AUTH_FAILED:
+                        self.logger.error("Discord rejected bot token (close 4004); exiting.")
+                        return 1
+                    if exc.code == CLOSE_DISALLOWED_INTENTS and (self.intents & INTENT_GUILD_MEMBERS):
+                        self.logger.warning(
+                            "Discord disallowed Server Members intent (close 4014). "
+                            "Falling back to guild-only intents (auto_unlink_on_leave disabled); "
+                            "enable Server Members Intent in the Discord Developer Portal to use it."
+                        )
+                        self.intents = INTENT_GUILDS
+                        self.session_id = ""
+                        self.seq = None
+                        continue
+                    self.session_id = ""
+                    self.seq = None
+                    self.logger.warning("Gateway closed (%s): %s", exc.code, exc.reason)
+                except (WebSocketError, DiscordApiError, OSError, ValueError) as exc:
+                    self.logger.warning(
+                        "Discord Gateway error: %s",
+                        redact_bot_token(str(exc), self.config.bot_token),
+                    )
+                if not self.stop_event.is_set() and (max_sessions is None or sessions < max_sessions):
+                    self.stop_event.wait(backoff)
+                    backoff = min(60.0, backoff * 2.0)
+        return 0
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description="ReZE zero-dependency Discord companion bot (/link, /verify-panel)."
+    )
+    parser.add_argument("--cstrike-dir", default=None, help="Path to hlds/cstrike")
+    parser.add_argument("--daemon", action="store_true", help="Fork to background")
+    parser.add_argument("--pid-file", default=None, help="Write daemon PID file")
+    parser.add_argument("--log-file", default=None, help="Write owner-only log file")
+    parser.add_argument(
+        "--check-config",
+        action="store_true",
+        help="Validate bot configuration/secrets and exit without connecting",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    try:
+        config = load_bot_config(cstrike_dir=args.cstrike_dir)
+    except ConfigError as exc:
+        print(f"[discord-bot] ERROR: {exc}", file=sys.stderr)
+        return 2
+
+    if args.check_config:
+        return 0
+
+    if args.daemon:
+        daemonize(args.pid_file, args.log_file)
+    elif args.pid_file:
+        _write_pid_file(args.pid_file, os.getpid())
+
+    configure_bot_logging(args.log_file)
+    runner = DiscordBotRunner(config)
+
+    def _on_signal(_signum, _frame):
+        runner.stop()
+
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+
+    _LOG.info(
+        "Starting ReZE Discord companion bot for guild %s (auto_unlink_on_leave=%s)",
+        config.guild_id,
+        config.auto_unlink_on_leave,
+    )
+    return runner.run_forever()
