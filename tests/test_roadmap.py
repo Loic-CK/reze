@@ -71,6 +71,17 @@ class FakeGlabClient:
                 self.issues.append(rec)
                 return rec
         elif method == "PUT":
+            if endpoint.startswith("milestones/"):
+                ms_id = int(endpoint.split("/", 1)[1])
+                for ms in self.milestones:
+                    if ms["id"] == ms_id:
+                        if fields and "title" in fields:
+                            ms["title"] = fields["title"]
+                        if fields and "description" in fields:
+                            ms["description"] = fields["description"]
+                        if fields and "state_event" in fields:
+                            ms["state"] = "closed" if fields["state_event"] == "close" else "active"
+                        return ms
             if endpoint.startswith("issues/"):
                 iid = int(endpoint.split("/", 1)[1])
                 for iss in self.issues:
@@ -143,11 +154,17 @@ class TestRoadmapValidationAndGeneration(unittest.TestCase):
 
     def test_find_next_actionable_picks_first_unblocked_and_detects_promotion(self) -> None:
         data = copy.deepcopy(gen.load_roadmap(ROOT))
-        # Reset beta.3 items to spec-ready so the test exercises selector logic
-        # deterministically regardless of live roadmap completion progress.
+        # Reset beta.3/beta.4 milestone states and item statuses so the test exercises
+        # selector logic deterministically regardless of live roadmap completion progress.
+        for ms in data["milestones"]:
+            if ms["id"] in ("v3.0.0-beta.3", "v3.0.0-beta.4"):
+                ms["state"] = "active"
         for item in data["items"]:
             if item["milestone"] == "v3.0.0-beta.3":
                 item["status"] = "spec-ready"
+            elif item["milestone"] == "v3.0.0-beta.4":
+                item["status"] = "planned"
+                item["spec_path"] = None
 
         res = gen.find_next_actionable(data)
         self.assertEqual(res["action"], "implement")

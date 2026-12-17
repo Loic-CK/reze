@@ -74,7 +74,7 @@
       "id": "v3.0.0-beta.3",
       "title": "v3.0.0-beta.3 \u2014 Present-Proof Core Unlocks",
       "description": "Close the four immediate 2026 adoption blockers: Rebuild-1.3-EOL ops/positioning, NextClient RSA/HWID + Free-VIP, multi-language JSON i18n, and zero-wipe EZ/Rebuild profile migration.",
-      "state": "active",
+      "state": "closed",
       "horizon": "present-proof",
       "target_kind": "beta",
       "max_items": 5,
@@ -194,9 +194,9 @@
       "milestone": "v3.0.0-beta.4",
       "horizon": "present-proof",
       "area": "js",
-      "status": "planned",
+      "status": "spec-ready",
       "summary": "Add /report <player> <reason> pushing trigger/breakable history, AuthID, HWID, and timestamps to Demo Reviewers via Discord outbox, plus /linkdiscord one-time codes granting dynamic Free-VIP.",
-      "spec_path": null,
+      "spec_path": "roadmap/specs/anti-grief-discord-loop.md",
       "depends_on": [
         "nextclient-rsa-hwid"
       ],
@@ -210,9 +210,9 @@
       "milestone": "v3.0.0-beta.4",
       "horizon": "present-proof",
       "area": "ops",
-      "status": "planned",
+      "status": "spec-ready",
       "summary": "Document and verify transparent YaPB dead-hour seeding behavior so bot-filtered server trackers never misclassify ReZE lobbies as fake-player farms.",
-      "spec_path": null,
+      "spec_path": "roadmap/specs/transparent-bot-tracker-parity.md",
       "depends_on": [
         "ops-eol-positioning"
       ],
@@ -226,9 +226,9 @@
       "milestone": "v3.0.0-beta.4",
       "horizon": "present-proof",
       "area": "native",
-      "status": "planned",
+      "status": "spec-ready",
       "summary": "Run multi-map 32-slot native x86_64 soak scenarios covering ReZE + reze_ez_amxx_i386.so coexistence, hot-reload resilience, and 512 precache headroom.",
-      "spec_path": null,
+      "spec_path": "roadmap/specs/pre-rc-32slot-soak.md",
       "depends_on": [
         "nextclient-rsa-hwid",
         "i18n-core",

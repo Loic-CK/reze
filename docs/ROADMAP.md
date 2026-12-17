@@ -6,7 +6,7 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 ## Snapshot
 
-- **Tracked items:** 18 (4 done · 0 active · 0 spec-ready · 14 planned)
+- **Tracked items:** 18 (4 done · 0 active · 3 spec-ready · 11 planned)
 - **Horizon mix:** 12 Present-Proof (2026 adoption) · 6 Future-Proof (2027+ resilience)
 - **Milestone discipline:** Beta milestones are capped at 3–5 feature-sized items. Only the active/next milestone carries full AI execution specs (`roadmap/specs/<id>.md`) to prevent spec rot.
 - **Delivery flow:** Feature branch (`feat/<id>`) → GitLab MR (`Closes #<iid>`) → Cloud Build verification → maintainer review & playtest sign-off.
@@ -43,9 +43,9 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`anti-grief-discord-loop`** — Anti-grief /report telemetry bundles & /linkdiscord verified Free-VIP loop *(depends on: `nextclient-rsa-hwid`)* · *Playtest gate* | `js` | `present-proof` | Planned | [#5](https://gitlab.com/LoicCK/reze/-/issues/5) |
-| **`transparent-bot-tracker-parity`** — Transparent YaPB seeding presets & bot-filtered monitor parity (CSBorka / AACGUARD) *(depends on: `ops-eol-positioning`)* | `ops` | `present-proof` | Planned | [#6](https://gitlab.com/LoicCK/reze/-/issues/6) |
-| **`pre-rc-32slot-soak`** — Pre-RC 32-slot stress soak & legacy EZ AMXX bridge edge-case polish *(depends on: `nextclient-rsa-hwid`, `i18n-core`, `zero-wipe-ez-importer`)* · *Playtest gate* | `native` | `present-proof` | Planned | [#7](https://gitlab.com/LoicCK/reze/-/issues/7) |
+| **`anti-grief-discord-loop`** — Anti-grief /report telemetry bundles & /linkdiscord verified Free-VIP loop *(depends on: `nextclient-rsa-hwid`)* · *Playtest gate* | `js` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/anti-grief-discord-loop.md) · [#5](https://gitlab.com/LoicCK/reze/-/issues/5) |
+| **`transparent-bot-tracker-parity`** — Transparent YaPB seeding presets & bot-filtered monitor parity (CSBorka / AACGUARD) *(depends on: `ops-eol-positioning`)* | `ops` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/transparent-bot-tracker-parity.md) · [#6](https://gitlab.com/LoicCK/reze/-/issues/6) |
+| **`pre-rc-32slot-soak`** — Pre-RC 32-slot stress soak & legacy EZ AMXX bridge edge-case polish *(depends on: `nextclient-rsa-hwid`, `i18n-core`, `zero-wipe-ez-importer`)* · *Playtest gate* | `native` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/pre-rc-32slot-soak.md) · [#7](https://gitlab.com/LoicCK/reze/-/issues/7) |
 
 ---
 
