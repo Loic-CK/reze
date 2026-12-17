@@ -54,9 +54,12 @@ void ServerPrint(const char* msg) {
 }
 
 void ServerCommand(const char* cmd) {
-    if (cmd && g_engfuncs.pfnServerCommand) {
-        g_engfuncs.pfnServerCommand(cmd);
-    }
+    if (!cmd || !cmd[0] || !g_engfuncs.pfnServerCommand) return;
+    // GoldSrc/ReHLDS PF_server_command_I validates ValidStuffText(str), which
+    // rejects commands lacking a trailing '\n' with "Error, bad server command".
+    std::string line(cmd);
+    if (line.back() != '\n') line.push_back('\n');
+    g_engfuncs.pfnServerCommand(line.c_str());
 }
 
 void ChangeLevel(const char* map, const char* landmark) {

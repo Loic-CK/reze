@@ -168,6 +168,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed `reze::engine::ServerCommand` (`reze.server.command()`) in
+  `native/src/bridge/engine_server_player.cpp` to ensure a trailing `\n` so
+  GoldSrc/ReHLDS `ValidStuffText` accepts plugin-issued server commands such
+  as `reze_ban_hwid` kicks and `sv_restartround` instead of rejecting them
+  with `Error, bad server command`.
 - Updated the installer’s pinned YaPB package to the currently published
   `4.8.1437` Linux archive and fail explicitly if the required release asset is
   unavailable instead of proceeding to extract a missing file.
