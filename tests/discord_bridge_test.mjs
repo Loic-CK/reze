@@ -207,6 +207,20 @@ mock._gameTime += 11;
 mock.emit("map_start", "ze_frostdrake");
 assert.equal(mock.server.listDir(OUTBOX_DIR).length, 2);
 
+// Real map change: map_end resets gameTime cooldown stamps so the next map starting
+// at gameTime = 1.0 is never falsely throttled by the prior map's map_start stamp.
+clearOutbox(mock);
+const dropsBeforeMapReset = discordBridge.getDiscordBridgeStatus().droppedCount;
+mock._gameTime = 1.0;
+mock.emit("map_start", "ze_jurassicpark4");
+mock.emit("map_end");
+mock._gameTime = 1.0;
+mock.emit("map_start", "ze_lotr_moria");
+const mapChangeQueued = readOutboxPayloads(mock);
+assert.equal(mapChangeQueued.length, 2, "both maps at gameTime=1.0 must enqueue across map_end");
+assert.match(mapChangeQueued[1].data.description, /ze_lotr_moria/);
+assert.equal(discordBridge.getDiscordBridgeStatus().droppedCount, dropsBeforeMapReset);
+
 // round_end: zombie win is ignored; human escape enqueues escape_win
 clearOutbox(mock);
 core.emit("round_end", { reason: core.WinReason.ZOMBIES_INFECTED_ALL });

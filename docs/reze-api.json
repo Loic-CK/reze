@@ -13288,6 +13288,7 @@
         "native/scripts/addons/boss_objectives.js",
         "native/scripts/addons/bosses/runtime.js",
         "native/scripts/addons/discord/report.js",
+        "native/scripts/addons/discord_bridge.js",
         "native/scripts/addons/escalation/runtime.js",
         "native/scripts/addons/ez_compat/events.js",
         "native/scripts/addons/lasers/lifecycle.js",

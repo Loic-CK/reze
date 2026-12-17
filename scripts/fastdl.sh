@@ -140,6 +140,11 @@ cmd_start() {
         fi
         echo "[fastdl] fastdl.py updated; restarting stale daemon (pid=$pid)..."
         cmd_stop
+    elif is_running; then
+        local pid
+        pid="$(cat "$FASTDL_PID_FILE")"
+        echo "[fastdl] Stopping existing FastDL daemon (pid=$pid) before restarting on ${FASTDL_BIND}:${FASTDL_PORT}..."
+        cmd_stop
     elif health_ok; then
         echo "[fastdl] FastDL endpoint already responding at http://${FASTDL_BIND}:${FASTDL_PORT}/cstrike/"
         return 0

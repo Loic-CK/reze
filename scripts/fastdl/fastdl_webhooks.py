@@ -443,7 +443,13 @@ class WebhookBridgeWorker:
             resp_headers = dict(exc.headers.items()) if exc.headers else {}
             return int(exc.code), resp_headers
 
-    def _record_retry_or_dead_letter(self, file_path: str, filename: str, reason: str) -> None:
+    def _record_retry_or_dead_letter(
+        self,
+        inflight_path: str,
+        outbox_path: str,
+        filename: str,
+        reason: str,
+    ) -> None:
         attempts = self._retry_counts.get(filename, 0) + 1
         self._retry_counts[filename] = attempts
         self.retry_count += 1
@@ -452,21 +458,35 @@ class WebhookBridgeWorker:
                 logging.ERROR,
                 f"[fastdl] Discord webhook event {filename} exceeded max retries ({self.max_retries}): {reason}",
             )
-            self._move_to_dead_letter(file_path, filename)
+            self._move_to_dead_letter(inflight_path, filename)
         else:
             _emit_log(
                 logging.WARNING,
                 f"[fastdl] Discord webhook transient failure ({attempts}/{self.max_retries}) for {filename}: {reason}",
             )
+            try:
+                os.replace(inflight_path, outbox_path)
+            except OSError:
+                pass
 
     def _process_file(self, url: str, filename: str) -> tuple[bool, bool]:
-        """Process one outbox JSON file. Returns ``(delivered, should_pause_queue)``."""
+        """Atomically claim and deliver one outbox JSON file."""
         file_path = os.path.join(self.outbox_dir, filename)
+        inflight_path = os.path.join(
+            self.outbox_dir, f".inflight.{os.getpid()}.{id(self)}.{filename}"
+        )
+        try:
+            os.replace(file_path, inflight_path)
+        except FileNotFoundError:
+            return False, False
+        except OSError:
+            return False, False
+
         try:
             # Bound json.load() input before parsing.
-            if os.path.getsize(file_path) > MAX_OUTBOX_FILE_BYTES:
+            if os.path.getsize(inflight_path) > MAX_OUTBOX_FILE_BYTES:
                 raise ValueError(f"exceeds {MAX_OUTBOX_FILE_BYTES}-byte cap")
-            with open(file_path, "r", encoding="utf-8") as fh:
+            with open(inflight_path, "r", encoding="utf-8") as fh:
                 event_dict = json.load(fh)
         except FileNotFoundError:
             return False, False
@@ -476,7 +496,7 @@ class WebhookBridgeWorker:
                 f"[fastdl] Moving malformed or oversized outbox file {filename} to dead_letter: {exc}",
             )
             try:
-                self._move_to_dead_letter(file_path, filename)
+                self._move_to_dead_letter(inflight_path, filename)
             except OSError:
                 pass
             return False, False
@@ -486,7 +506,7 @@ class WebhookBridgeWorker:
                 logging.WARNING,
                 f"[fastdl] Moving non-object outbox file {filename} to dead_letter",
             )
-            self._move_to_dead_letter(file_path, filename)
+            self._move_to_dead_letter(inflight_path, filename)
             return False, False
 
         payload = format_discord_payload(event_dict)
@@ -499,12 +519,12 @@ class WebhookBridgeWorker:
         try:
             status, resp_headers = self._invoke_post(url, body_bytes, headers)
         except Exception as exc:
-            self._record_retry_or_dead_letter(file_path, filename, str(exc))
+            self._record_retry_or_dead_letter(inflight_path, file_path, filename, str(exc))
             return False, False
 
         if 200 <= status < 300:
             try:
-                os.remove(file_path)
+                os.remove(inflight_path)
             except FileNotFoundError:
                 pass
             self._retry_counts.pop(filename, None)
@@ -513,7 +533,9 @@ class WebhookBridgeWorker:
 
         if status == 429:
             delay = self._parse_retry_after(resp_headers)
-            self._record_retry_or_dead_letter(file_path, filename, f"HTTP 429 (retry_after={delay:.2f}s)")
+            self._record_retry_or_dead_letter(
+                inflight_path, file_path, filename, f"HTTP 429 (retry_after={delay:.2f}s)"
+            )
             if not os.path.exists(file_path):
                 return False, False
             self._sleep(delay)
@@ -524,10 +546,10 @@ class WebhookBridgeWorker:
                 logging.ERROR,
                 f"[fastdl] Permanent Discord webhook HTTP {status} for {filename}; moving to dead_letter",
             )
-            self._move_to_dead_letter(file_path, filename)
+            self._move_to_dead_letter(inflight_path, filename)
             return False, False
 
-        self._record_retry_or_dead_letter(file_path, filename, f"HTTP {status}")
+        self._record_retry_or_dead_letter(inflight_path, file_path, filename, f"HTTP {status}")
         return False, False
 
     def poll_once(self) -> int:

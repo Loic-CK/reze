@@ -33,6 +33,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `docs/OPERATIONS.md`, and expanded `tests/discord_bridge_test.mjs` and
     `tests/test_discord_bridge.py`.
 
+### Fixed
+
+- Fixed Discord bridge `map_start` events across map transitions and duplicate
+  webhook deliveries:
+  - Cleared `gameTime` cooldown stamps on `map_end` in
+    `native/scripts/addons/discord_bridge.js` so subsequent map changes
+    starting at `gameTime = 1.0` are never falsely throttled.
+  - Added atomic `.inflight.*` outbox file claiming in
+    `scripts/fastdl/fastdl_webhooks.py` and stopped any running stale PID on
+    port changes in `scripts/fastdl.sh` so concurrent or restarted FastDL
+    workers never post duplicate Discord embeds.
+
 ## [3.0.0-beta.3] - 2026-12-17
 
 ### Added

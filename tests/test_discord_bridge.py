@@ -435,6 +435,37 @@ class DiscordBridgeTests(unittest.TestCase):
         self.assertIn("Elevator", fields["Recent Triggers / Breakables"])
         self.assertIn("dmg #88 (90)", fields["Recent Triggers / Breakables"])
 
+    def test_worker_atomic_claim_prevents_duplicate_delivery_across_workers(self):
+        delivered = []
+        worker2_holder = []
+
+        def worker1_post(url, body_bytes, _headers, _timeout):
+            delivered.append(("w1", json.loads(body_bytes.decode("utf-8"))["embeds"][0]["title"]))
+            # Simulate a second concurrent worker polling while Worker 1's HTTP POST is in flight.
+            worker2_holder[0].poll_once()
+            return 204, {}
+
+        def worker2_post(url, body_bytes, _headers, _timeout):
+            delivered.append(("w2", json.loads(body_bytes.decode("utf-8"))["embeds"][0]["title"]))
+            return 204, {}
+
+        worker1 = WebhookBridgeWorker(
+            self.cstrike,
+            webhook_url="https://discord.com/api/webhooks/12345/secretTokenABC",
+            post_fn=worker1_post,
+        )
+        worker2 = WebhookBridgeWorker(
+            self.cstrike,
+            webhook_url="https://discord.com/api/webhooks/12345/secretTokenABC",
+            post_fn=worker2_post,
+        )
+        worker2_holder.append(worker2)
+
+        self._enqueue("0001_0001_map_start.json", {"eventType": "map_start", "title": "Single Delivery"})
+        self.assertEqual(worker1.poll_once(), 1)
+        self.assertEqual(delivered, [("w1", "Single Delivery")])
+        self.assertEqual(os.listdir(self.outbox_dir), [])
+
 
 if __name__ == "__main__":
     unittest.main()

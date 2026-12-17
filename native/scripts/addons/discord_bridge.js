@@ -288,6 +288,12 @@ export function getDiscordBridgeStatus() {
   };
 }
 
+function handleMapEnd() {
+  // gameTime resets to 1.0 on the next map activation, so clear per-map
+  // gameTime cooldown stamps before the new map starts.
+  lastSentByType.clear();
+}
+
 function handleMapStart(mapName) {
   // gameTime resets on map change: drop cooldown stamps recorded at later
   // times on the previous map so they can never produce false cooldowns.
@@ -513,6 +519,7 @@ export function initDiscordBridge() {
     initDiscordLink();
     unsubs = [
       reze.on("map_start", handleMapStart),
+      reze.on("map_end", handleMapEnd),
       core.on("round_end", handleRoundEnd),
       core.on("boss_defeated", handleBossDefeat),
       core.on("boss_killed", handleBossDefeat),
