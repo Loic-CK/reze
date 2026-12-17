@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added the zero-wipe Escapers-Zone & Rebuild 1.3 profile importer
+  (`zero-wipe-ez-importer`):
+  - Implemented `scripts/migrate_ez_profiles.py` using pure Python 3 stdlib
+    to import AMXX nVault v2 (`.vault`), SQLite (`.db` / `.sqlite3`), MySQL
+    dump (`.sql`), and CSV (`.csv`) player progression stores into Schema v1
+    ReZE profiles and `_index.json` with SteamID/ReUnion normalization and
+    XP/level consistency checks.
+  - Added `--dry-run`, `--coins-scale`, `--core-config`, `--table` / `--col-*`
+    overrides, `--strategy {skip,max,overwrite}`, `--json-report`, and
+    automatic pre-write `profiles_backups/pre_migrate_*/` snapshots.
+  - Documented zero-wipe nVault, SQLite, MySQL dump, and CSV migration workflows
+    in `docs/MIGRATION_AMXX.md` and added fixture + Node.js ReZE profile-loader
+    contract tests in `tests/test_migrate_ez_profiles.py`.
 - Added the multi-language JSON i18n core, 6 locale catalogs (`en`, `es`, `pt`,
   `tr`, `ro`, `fr`), and the `/lang` selector (`i18n-core`):
   - Added `i18n` configuration (`default_lang`, `allow_player_override`,

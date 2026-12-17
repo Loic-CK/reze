@@ -108,7 +108,7 @@ For contributor container workflows, see [Linux Dev Container](docs/OPERATIONS.m
 - **In-game 3D studios:** Place bosses, 60 Hz swept lasers, and Materia crystals live with `/bossedit`, `/laseredit`, and `/materiaedit` — no Hammer compiles.
 - **Zero-restart ES2023 modding:** Reload JSON configs (`reze_reload`) or swap ES2023 gameplay modules (`reze_js_reload`) mid-round with TypeScript types (`reze.d.ts`).
 
-> **Migrating off EOL Rebuild v1.3 or legacy AMXX?** ReZE runs 100% standalone, and ships the optional [`reze_ez_amxx_i386.so`](docs/ESCAPERS_ZONE_COMPAT.md) bridge (185+ Escapers-Zone ZE 1.x & Rebuild 1.x natives) so you can keep existing `.amxx` extra items while retiring legacy core plugins. See the [AMXX Migration Guide](docs/MIGRATION_AMXX.md).
+> **Migrating off EOL Rebuild v1.3 or legacy AMXX?** ReZE runs 100% standalone, ships the optional [`reze_ez_amxx_i386.so`](docs/ESCAPERS_ZONE_COMPAT.md) bridge (185+ Escapers-Zone ZE 1.x & Rebuild 1.x natives) so you can keep existing `.amxx` extra items while retiring legacy core plugins, and includes an offline zero-wipe profile importer ([`scripts/migrate_ez_profiles.py`](scripts/migrate_ez_profiles.py)) for AMXX nVault, SQLite, MySQL dumps, and CSV. See the [AMXX Migration Guide](docs/MIGRATION_AMXX.md).
 
 Browse bosses, Materia, classes, grenades, and interactive tools on **[reze.lolocloud.xyz/features](https://reze.lolocloud.xyz/features)**.
 
@@ -157,7 +157,7 @@ Full list in [Command Reference](docs/MODDING_GUIDE.md#command-reference) and th
 - [Modding Cookbook](docs/MODDING_COOKBOOK.md) — Ten copy-paste ES2023 recipes for `native/scripts/custom/`
 - [Modder API Reference](docs/REZE_API.md) — Generated QuickJS namespaces, events, and types (`docs/reze-api.json`)
 - [Native Architecture](docs/NATIVE_ARCHITECTURE.md) — C++20 Metamod-R host, hooks, QuickJS-ng VM, BSP parser, and 60 Hz subsystems
-- [AMXX Migration Guide](docs/MIGRATION_AMXX.md) — SFTP/Pterodactyl drop-in, ReUnion 47/48, admin flags, knockback, and 512 precache tips
+- [AMXX Migration Guide](docs/MIGRATION_AMXX.md) — SFTP/Pterodactyl drop-in, ReUnion 47/48, zero-wipe profile migration (nVault/SQLite/MySQL/CSV), admin flags, knockback, and 512 precache tips
 - [Optional Legacy EZ AMXX Bridge](docs/ESCAPERS_ZONE_COMPAT.md) — Optional migration bridge for Classic ZE 1.x & Rebuild 1.x `.amxx` plugins
 - [Roadmap](docs/ROADMAP.md) — SemVer milestones (`v3.0.0-beta.3` → `v3.0.0` GA → `v3.2.0`), synced to GitLab & [reze.lolocloud.xyz/roadmap](https://reze.lolocloud.xyz/roadmap)
 - [GitOps & Releases](docs/GITOPS.md) — Repository boundary, SemVer `VERSION`, hooks, build/deploy loop, and releases
