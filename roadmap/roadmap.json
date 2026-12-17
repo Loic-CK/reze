@@ -210,7 +210,7 @@
       "milestone": "v3.0.0-beta.4",
       "horizon": "present-proof",
       "area": "ops",
-      "status": "spec-ready",
+      "status": "done",
       "summary": "Document and verify transparent YaPB dead-hour seeding behavior so bot-filtered server trackers never misclassify ReZE lobbies as fake-player farms.",
       "spec_path": "roadmap/specs/transparent-bot-tracker-parity.md",
       "depends_on": [
@@ -218,7 +218,7 @@
       ],
       "playtest_required": false,
       "gitlab_iid": 6,
-      "mr_url": null
+      "mr_url": "https://gitlab.com/LoicCK/reze/-/merge_requests/6"
     },
     {
       "id": "pre-rc-32slot-soak",
