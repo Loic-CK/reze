@@ -11,6 +11,32 @@
       "minimum": 0,
       "maximum": 32
     },
+    "seeding": {
+      "type": "object",
+      "properties": {
+        "preset": {
+          "type": "string",
+          "enum": [
+            "transparent_dead_hour",
+            "human_triggered",
+            "off"
+          ]
+        },
+        "join_after_player": {
+          "type": "boolean"
+        },
+        "transparent_bot_tag": {
+          "type": "boolean"
+        },
+        "forbid_fake_ping": {
+          "type": "boolean"
+        },
+        "name_prefix": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
     "behavior": {
       "type": "object",
       "properties": {

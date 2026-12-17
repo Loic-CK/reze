@@ -1,6 +1,13 @@
 {
   "backend": "yapb",
   "target_total": 15,
+  "seeding": {
+    "preset": "transparent_dead_hour",
+    "join_after_player": false,
+    "transparent_bot_tag": true,
+    "forbid_fake_ping": true,
+    "name_prefix": ""
+  },
   "behavior": {
     "follow_percent": 0,
     "max_followers": 0,

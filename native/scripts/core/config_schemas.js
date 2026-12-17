@@ -511,6 +511,13 @@ export const rootConfigSchema = object({
   bots: object({
     backend: string(),
     target_total: integer({ min: 0, max: 32 }),
+    seeding: object({
+      preset: string({ oneOf: ["transparent_dead_hour", "human_triggered", "off"] }),
+      join_after_player: boolean(),
+      transparent_bot_tag: boolean(),
+      forbid_fake_ping: boolean(),
+      name_prefix: string(),
+    }),
     behavior: object({
       follow_percent: nonNegativeNumber(),
       max_followers: nonNegativeInteger(),

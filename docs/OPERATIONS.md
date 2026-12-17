@@ -182,6 +182,19 @@ When `retention.discord.enabled` is `true` (and `REZE_DISCORD_WEBHOOK_URL` is co
   3. On Discord, admins run `/verify-panel` once to post a persistent **Link CS 1.6 Account** button + code modal (or players run `/link <code>`, `/unlink`, and `/linkstatus` directly). No RCON password, inbound HTTPS port, or pip packages are required.
   4. RCON fallback remains available anytime: `reze_discord_confirm_link <code> <discord_user_id>`, `reze_discord_link_status`, and `reze_discord_unlink <player|#slot|profileId|discordId>` (links persist in `profile.extensions.discord` and grant safe non-admin Free-VIP flags via `retention.discord.link.free_vip_flags`, default `"t"`).
 
+### Transparent YaPB Seeding & Server Tracker Parity
+
+External CS 1.6 server monitors (`CSBorka`, `AACGUARD`, `GameTracker`, `tsarvar`) actively filter or delist servers suspected of fake-player spoofing (hidden bots, fake ping values, or inflated `>32` slot counts). ReZE keeps YaPB dead-hour seeding 100% transparent by default in `configs/reze/bots.json` (`bots.seeding`):
+
+- **Seeding presets (`bots.seeding.preset`):**
+  - `"transparent_dead_hour"` *(default)*: fills dead-hour lobbies up to `bots.target_total` (default `15`) so solo joiners have immediate teammates/zombies while accurately reporting `A2S_INFO` `Bots` counts.
+  - `"human_triggered"`: sets `yb_join_after_player "1"` and keeps YaPB quota at `0` until at least one real human player connects, then fills up to `bots.target_total`.
+  - `"off"`: disables automatic seeding (`desiredQuota = 0`) unless an operator applies a manual override via `reze_bot_quota <count>` (`-1` clears).
+- **Optional seeding controls:** `bots.seeding.join_after_player` (forces `yb_join_after_player "1"` even under `"transparent_dead_hour"`) and `bots.seeding.name_prefix` (syncs `yb_name_prefix`, preserving whitespace such as `"[BOT] "`).
+- **Visible `BOT` scoreboard tags & forbidden fake ping:** By default (`transparent_bot_tag: true`, `forbid_fake_ping: true`), ReZE and `scripts/install/_dependencies.py` (`yapb.cfg`) enforce `yb_show_latency "1"` (shows `BOT` in the scoreboard) and `yb_show_avatars "0"`. Setting `yb_show_latency "2"` (fake bot pings) is strictly rejected whenever `forbid_fake_ping` is `true` so monitors never flag the server for ping spoofing.
+- **<=32-slot monitor hygiene:** Keep `MAXPLAYERS=32` (`+maxplayers 32`); ReZE caps bot quota to `min(31, maxPlayers - realPlayers - 1)` so at least one human join slot remains open and `A2S_INFO` `MaxPlayers` never exceeds GoldSrc's 32-slot limit.
+- **Live check:** Run `reze_bot_status` in the server console and verify `seeding=<preset> transparent=1 latency=1 join_after=<0|1>`.
+
 ---
 
 ## 6. Automated Test Harness (`tests/run_server_test.sh`)

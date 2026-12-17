@@ -56,11 +56,18 @@ function realPlayers() {
 }
 
 function desiredQuota() {
+  const config = readConfig();
+  const humans = realPlayers();
   const maximum = Math.max(
     0,
-    Math.min(MAX_BOTS, Number(reze.server.maxPlayers || 32) - realPlayers() - 1)
+    Math.min(MAX_BOTS, Number(reze.server.maxPlayers || 32) - humans - 1)
   );
-  const target = quotaOverride ?? Math.max(0, readConfig().targetTotal - realPlayers());
+  if (quotaOverride !== null) {
+    return Math.trunc(clamp(Number(quotaOverride) || 0, 0, maximum));
+  }
+  if (config.seeding.preset === "off") return 0;
+  if (config.seeding.preset === "human_triggered" && humans === 0) return 0;
+  const target = Math.max(0, config.targetTotal - humans);
   return Math.trunc(clamp(Number(target) || 0, 0, maximum));
 }
 
@@ -208,14 +215,37 @@ export function getStatus() {
   const nodeCount = available && typeof reze.bots.nodeCount === "function"
     ? Number(reze.bots.nodeCount() ?? 0)
     : 0;
+  const config = readConfig();
+  const seeding = config.seeding;
+  const readCvar = available && typeof reze.server.getCvarFloat === "function"
+    ? (name, fallback) => {
+        const value = Number(reze.server.getCvarFloat(name));
+        return Number.isFinite(value) ? value : fallback;
+      }
+    : (_name, fallback) => fallback;
+  const showLatency = Math.trunc(readCvar("yb_show_latency", seeding.transparentBotTag ? 1 : 0));
+  const showAvatars = Math.trunc(readCvar("yb_show_avatars", 0));
+  const joinAfterPlayer = Math.trunc(
+    readCvar("yb_join_after_player", seeding.preset === "human_triggered" || seeding.joinAfterPlayer ? 1 : 0)
+  );
+  const transparent =
+    showLatency === 1 &&
+    showAvatars === 0 &&
+    (!seeding.forbidFakePing || showLatency !== 2);
   return {
     available,
-    backend: readConfig().backend,
+    backend: config.backend,
     version,
     quota: available ? Number(reze.bots.quota?.() ?? 0) : 0,
     bots: available ? Number(reze.bots.count?.() ?? reze.bots.list?.()?.length ?? 0) : 0,
-    targetTotal: readConfig().targetTotal,
+    targetTotal: config.targetTotal,
     desiredQuota: desiredQuota(),
+    seedingPreset: seeding.preset,
+    transparent,
+    showLatency,
+    showAvatars,
+    joinAfterPlayer: joinAfterPlayer === 1,
+    forbidFakePing: seeding.forbidFakePing,
     moved: metrics.moved,
     travelMax: Math.round(metrics.maxTravel),
     stuck: metrics.stuck,
@@ -239,7 +269,8 @@ function commandStatus() {
     `target_total=${status.targetTotal} moved=${status.moved} ` +
     `travel_max=${status.travelMax} stuck=${status.stuck} following=${status.following} ` +
     `graph=${status.hasGraph ? 1 : 0}(${status.nodeCount}) phase=${status.phase} rec=${status.recoveries} ` +
-    `tgt=${tgtLabel}`
+    `tgt=${tgtLabel} seeding=${status.seedingPreset} transparent=${status.transparent ? 1 : 0} ` +
+    `latency=${status.showLatency} join_after=${status.joinAfterPlayer ? 1 : 0}`
   );
 }
 
@@ -334,7 +365,11 @@ export function initBots() {
   reze.registerCommand("reze_bot_diagnostic", commandDiagnostic);
   reze.registerCommand("reze_bot_quota", commandQuota);
 
-  cfg.onReload?.(() => progression.invalidateBspCache());
+  cfg.onReload?.(() => {
+    progression.invalidateBspCache();
+    runSyncBehavior({ checkGraph: false });
+    reconcileQuota();
+  });
   reze.on?.("map_start", () => {
     warnedMissingGraph = false;
     progression.resetRound();

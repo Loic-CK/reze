@@ -11,6 +11,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added transparent YaPB seeding presets & bot-filtered server tracker parity
+  (`transparent-bot-tracker-parity`):
+  - Added `bots.seeding` (`preset`: `"transparent_dead_hour"` | `"human_triggered"`
+    | `"off"`, `join_after_player`, `transparent_bot_tag`, `forbid_fake_ping`,
+    `name_prefix`) to `configs/reze/bots.json`, `native/scripts/core/config_schemas.js`,
+    and regenerated `configs/schemas/bots.schema.json`.
+  - Updated `native/scripts/addons/bots/config.js` and
+    `native/scripts/addons/bots/runtime.js` to enforce `yb_show_latency` (`1` by
+    default, blocking `2` when `forbid_fake_ping` is `true`), `yb_show_avatars 0`,
+    `yb_join_after_player`, and `yb_name_prefix`, honor seeding presets in
+    `desiredQuota()`, and surface seeding/transparency fields in `reze_bot_status`.
+  - Updated `scripts/install/_dependencies.py` (`patch_yapb_cfg`) to enforce
+    `yb_show_latency "1"` and `yb_show_avatars "0"` in managed `yapb.cfg`.
+  - Documented transparent YaPB seeding, `A2S_INFO` reporting, and `<=32`-slot
+    monitor hygiene in `docs/OPERATIONS.md`, and added contract coverage in
+    `tests/yapb_director_test.mjs`, `tests/test_yapb_director.py`, and
+    `tests/test_installer.py`.
 - Added the anti-grief `/report` telemetry bundle & `/linkdiscord` verified
   Free-VIP loop (`anti-grief-discord-loop`):
   - Added `retention.discord.events.player_report`, `retention.discord.report`,
