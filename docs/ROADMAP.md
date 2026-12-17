@@ -6,7 +6,7 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 ## Snapshot
 
-- **Tracked items:** 18 (4 done · 0 active · 3 spec-ready · 11 planned)
+- **Tracked items:** 18 (5 done · 0 active · 2 spec-ready · 11 planned)
 - **Horizon mix:** 12 Present-Proof (2026 adoption) · 6 Future-Proof (2027+ resilience)
 - **Milestone discipline:** Beta milestones are capped at 3–5 feature-sized items. Only the active/next milestone carries full AI execution specs (`roadmap/specs/<id>.md`) to prevent spec rot.
 - **Delivery flow:** Feature branch (`feat/<id>`) → GitLab MR (`Closes #<iid>`) → Cloud Build verification → maintainer review & playtest sign-off.
@@ -16,7 +16,7 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 | Milestone | Horizon | Channel | Scope | Progress |
 | --- | --- | --- | --- | --- |
 | [`v3.0.0-beta.3`](#v300-beta3--present-proof-core-unlocks) | Present-Proof (2026) | `beta` | 4 / 5 max | 4/4 done |
-| [`v3.0.0-beta.4`](#v300-beta4--governance-retention--pre-rc-soak) | Present-Proof (2026) | `beta` | 3 / 5 max | 0/3 done |
+| [`v3.0.0-beta.4`](#v300-beta4--governance-retention--pre-rc-soak) | Present-Proof (2026) | `beta` | 3 / 5 max | 1/3 done |
 | [`v3.0.0-rc.1`](#v300-rc1--release-candidate-certification) | Present-Proof (2026) | `rc` | 2 / 4 max | 0/2 done |
 | [`v3.0.0`](#v300--stable-ga-present-proof-launch) | Present-Proof (2026) | `stable` | 1 / 3 max | 0/1 done |
 | [`v3.1.0`](#v310--3232-content-parity--fair-monetization) | Present + Future | `minor` | 4 / 5 max | 0/4 done |
@@ -43,7 +43,7 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`anti-grief-discord-loop`** — Anti-grief /report telemetry bundles & /linkdiscord verified Free-VIP loop *(depends on: `nextclient-rsa-hwid`)* · *Playtest gate* | `js` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/anti-grief-discord-loop.md) · [#5](https://gitlab.com/LoicCK/reze/-/issues/5) |
+| **`anti-grief-discord-loop`** — Anti-grief /report telemetry bundles & /linkdiscord verified Free-VIP loop *(depends on: `nextclient-rsa-hwid`)* · *Playtest gate* | `js` | `present-proof` | Done | [Spec](../roadmap/specs/anti-grief-discord-loop.md) · [#5](https://gitlab.com/LoicCK/reze/-/issues/5) · [MR](https://gitlab.com/LoicCK/reze/-/merge_requests/5) |
 | **`transparent-bot-tracker-parity`** — Transparent YaPB seeding presets & bot-filtered monitor parity (CSBorka / AACGUARD) *(depends on: `ops-eol-positioning`)* | `ops` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/transparent-bot-tracker-parity.md) · [#6](https://gitlab.com/LoicCK/reze/-/issues/6) |
 | **`pre-rc-32slot-soak`** — Pre-RC 32-slot stress soak & legacy EZ AMXX bridge edge-case polish *(depends on: `nextclient-rsa-hwid`, `i18n-core`, `zero-wipe-ez-importer`)* · *Playtest gate* | `native` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/pre-rc-32slot-soak.md) · [#7](https://gitlab.com/LoicCK/reze/-/issues/7) |
 

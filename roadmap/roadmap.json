@@ -194,7 +194,7 @@
       "milestone": "v3.0.0-beta.4",
       "horizon": "present-proof",
       "area": "js",
-      "status": "spec-ready",
+      "status": "done",
       "summary": "Add /report <player> <reason> pushing trigger/breakable history, AuthID, HWID, and timestamps to Demo Reviewers via Discord outbox, plus /linkdiscord one-time codes granting dynamic Free-VIP.",
       "spec_path": "roadmap/specs/anti-grief-discord-loop.md",
       "depends_on": [
@@ -202,7 +202,7 @@
       ],
       "playtest_required": true,
       "gitlab_iid": 5,
-      "mr_url": null
+      "mr_url": "https://gitlab.com/LoicCK/reze/-/merge_requests/5"
     },
     {
       "id": "transparent-bot-tracker-parity",
