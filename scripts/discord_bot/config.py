@@ -25,6 +25,7 @@ ALLOWED_DISCORD_API_HOSTS = frozenset({
 })
 _LOCALHOST_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _BOT_AUTH_RE = re.compile(r"(Bot\s+)[^\s\"']+")
+_INTERACTION_TOKEN_RE = re.compile(r"(/interactions/\d+/)[^\s/\"']+")
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _FALSY = frozenset({"0", "false", "no", "off", ""})
 
@@ -47,13 +48,43 @@ class BotConfig:
 
 
 def redact_bot_token(text, token: str = "") -> str:
-    """Redact bot authorization tokens from log or exception messages."""
+    """Redact bot authorization and interaction tokens from log or exception messages."""
     if text is None:
         return ""
     out = str(text)
     if token:
         out = out.replace(token, "REDACTED")
-    return _BOT_AUTH_RE.sub(r"\1REDACTED", out)
+    out = _BOT_AUTH_RE.sub(r"\1REDACTED", out)
+    return _INTERACTION_TOKEN_RE.sub(r"\1REDACTED", out)
+
+
+def validate_gateway_url(url: str, allow_localhost: bool = False) -> bool:
+    """Validate that ``url`` is an HTTPS/WSS Discord Gateway URL."""
+    if not isinstance(url, str):
+        return False
+    candidate = url.strip()
+    if not candidate or any(ord(ch) < 32 or ch.isspace() for ch in candidate):
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(candidate)
+    except ValueError:
+        return False
+    if parsed.username or parsed.password or parsed.fragment or not parsed.netloc:
+        return False
+
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if allow_localhost and host in _LOCALHOST_HOSTS and scheme in ("ws", "wss"):
+        return True
+    if scheme != "wss":
+        return False
+    if parsed.port not in (None, 443):
+        return False
+    return (
+        host == "discord.gg"
+        or host.endswith(".discord.gg")
+        or host in ALLOWED_DISCORD_API_HOSTS
+    )
 
 
 def validate_api_base(url: str) -> bool:
@@ -101,6 +132,12 @@ def _read_secret_file(secret_path: str) -> dict:
         raise ConfigError(f"Refusing symlink secret file: {secret_path}")
     if not os.path.isfile(secret_path):
         raise ConfigError(f"Secret path is not a regular file: {secret_path}")
+    try:
+        mode = os.stat(secret_path).st_mode
+        if (mode & 0o077) != 0:
+            os.chmod(secret_path, 0o600)
+    except OSError:
+        pass
     try:
         with open(secret_path, "r", encoding="utf-8") as fh:
             data = json.load(fh)

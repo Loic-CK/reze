@@ -29,9 +29,10 @@ from config import (  # noqa: E402
     load_bot_config,
     redact_bot_token,
     validate_api_base,
+    validate_gateway_url,
 )
 from discord_api import DiscordApiError, DiscordRestClient  # noqa: E402
-from ws_client import StdlibWebSocket, WebSocketClosed  # noqa: E402
+from ws_client import StdlibWebSocket, WebSocketClosed, WebSocketError  # noqa: E402
 
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -157,6 +158,18 @@ class ConfigTests(unittest.TestCase):
                 redact_bot_token("Authorization: Bot override_tok_123 failed", "override_tok_123"),
                 "Authorization: Bot REDACTED failed",
             )
+            self.assertEqual(
+                redact_bot_token("POST /interactions/123456/secretIntTok/callback failed"),
+                "POST /interactions/123456/REDACTED/callback failed",
+            )
+
+    def test_gateway_url_validation(self):
+        self.assertTrue(validate_gateway_url("wss://gateway.discord.gg/?v=10&encoding=json"))
+        self.assertTrue(validate_gateway_url("wss://us-east1-b.discord.gg/?compress=zlib-stream&v=10"))
+        self.assertFalse(validate_gateway_url("wss://evil.example/?v=10"))
+        self.assertFalse(validate_gateway_url("ws://gateway.discord.gg/?v=10"))
+        self.assertFalse(validate_gateway_url("ws://127.0.0.1:9999/?v=10", allow_localhost=False))
+        self.assertTrue(validate_gateway_url("ws://127.0.0.1:9999/?v=10", allow_localhost=True))
 
     def test_rejects_symlink_and_invalid_guild_or_api_base(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -290,6 +303,13 @@ class BridgeAndRouterTests(unittest.TestCase):
         req_files = [f for f in os.listdir(fast_bridge.inbox_dir) if f.startswith("req_")]
         self.assertEqual(len(req_files), 1)
 
+        # Inbox cap enforces queue_full without writing past max_pending_requests
+        capped_bridge = DiscordLinkBridge(
+            self.cstrike, timeout_sec=0.1, poll_interval_sec=0.01, max_pending_requests=1
+        )
+        capped = capped_bridge.confirm_link("abcd1234", "999888777666555444")
+        self.assertEqual(capped, {"ok": False, "reason": "queue_full"})
+
     def test_router_slash_commands_modal_permissions_and_leave(self):
         def _responder(req):
             if req["action"] == "confirm":
@@ -307,7 +327,7 @@ class BridgeAndRouterTests(unittest.TestCase):
         stop, t = self._spawn_responder(_responder)
         try:
             api = FakeApi()
-            router = InteractionRouter(self.cfg, self.bridge, api)
+            router = InteractionRouter(self.cfg, self.bridge, api, rate_limit_max_calls=20)
             base = {"guild_id": self.cfg.guild_id, "member": {"user": {"id": "888777666555444333"}}}
 
             # /link success + role add
@@ -532,6 +552,73 @@ class RunnerEndToEndTests(unittest.TestCase):
             self.assertEqual(len(put_cmds), 1)
             self.assertEqual(len(post_cb), 1)
             self.assertIn("RunnerHero", post_cb[0][2]["data"]["content"])
+
+    def test_gateway_url_query_preserves_params_and_blocks_untrusted_resume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cstrike = os.path.join(tmp, "cstrike")
+            os.makedirs(cstrike, exist_ok=True)
+            cfg = BotConfig(
+                cstrike_dir=cstrike,
+                bot_dir=os.path.join(cstrike, "addons", "reze", "data", "discord_bot"),
+                inbox_dir=os.path.join(cstrike, "addons", "reze", "data", "discord_links_inbox"),
+                pending_path=os.path.join(cstrike, "addons", "reze", "data", "discord_links_pending.json"),
+                bot_token="tok",
+                guild_id="111222333444555666",
+            )
+            runner = DiscordBotRunner(cfg)
+            runner.session_id = "sess-1"
+            runner.resume_gateway_url = "wss://us-east1-b.discord.gg/?shard=1"
+            self.assertEqual(
+                runner._gateway_url(),
+                "wss://us-east1-b.discord.gg/?shard=1&v=10&encoding=json",
+            )
+            runner.resume_gateway_url = "wss://attacker.example"
+            with self.assertRaises(WebSocketError):
+                runner._gateway_url()
+            self.assertEqual(runner.resume_gateway_url, "")
+
+    def test_router_rate_limit_and_markdown_sanitization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cstrike = os.path.join(tmp, "cstrike")
+            os.makedirs(cstrike, exist_ok=True)
+            cfg = BotConfig(
+                cstrike_dir=cstrike,
+                bot_dir=os.path.join(cstrike, "addons", "reze", "data", "discord_bot"),
+                inbox_dir=os.path.join(cstrike, "addons", "reze", "data", "discord_links_inbox"),
+                pending_path=os.path.join(cstrike, "addons", "reze", "data", "discord_links_pending.json"),
+                bot_token="tok",
+                guild_id="111222333444555666",
+            )
+
+            class _StubBridge:
+                def __init__(self):
+                    self.calls = 0
+
+                def confirm_link(self, _code, _uid):
+                    self.calls += 1
+                    return {
+                        "ok": True,
+                        "profileId": "p1",
+                        "playerName": "**[click](https://evil.test)** @everyone",
+                        "freeVipFlags": "t",
+                    }
+
+            stub = _StubBridge()
+            router = InteractionRouter(cfg, stub, FakeApi(), rate_limit_max_calls=2, rate_limit_window_sec=60.0)
+            ev = {
+                "guild_id": cfg.guild_id,
+                "member": {"user": {"id": "888777666555444333"}},
+                "type": 2,
+                "data": {"name": "link", "options": [{"name": "code", "value": "ABCD1234"}]},
+            }
+            first = router.handle_interaction(ev)
+            self.assertIn("\\*\\*\\[click\\]\\(https://evil.test\\)\\*\\*", first["data"]["content"])
+            self.assertNotIn("@everyone", first["data"]["content"])
+            second = router.handle_interaction(ev)
+            self.assertIn("Linked to CS 1.6 profile", second["data"]["content"])
+            third = router.handle_interaction(ev)
+            self.assertIn("Too many requests", third["data"]["content"])
+            self.assertEqual(stub.calls, 2)
 
 
 if __name__ == "__main__":

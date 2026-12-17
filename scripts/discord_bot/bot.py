@@ -9,6 +9,7 @@ import random
 import signal
 import sys
 import threading
+import urllib.parse
 
 _SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _FASTDL_DIR = os.path.join(_SCRIPTS_DIR, "fastdl")
@@ -23,7 +24,7 @@ from fastdl_process import (  # noqa: E402
 
 from bridge import DiscordLinkBridge  # noqa: E402
 from commands import GUILD_COMMANDS, InteractionRouter  # noqa: E402
-from config import ConfigError, load_bot_config, redact_bot_token  # noqa: E402
+from config import ConfigError, load_bot_config, redact_bot_token, validate_gateway_url  # noqa: E402
 from discord_api import DiscordApiError, DiscordRestClient  # noqa: E402
 from ws_client import StdlibWebSocket, WebSocketClosed, WebSocketError  # noqa: E402
 
@@ -108,14 +109,27 @@ class DiscordBotRunner:
             except OSError:
                 pass
 
+    def _allow_localhost_gateway(self) -> bool:
+        try:
+            host = (urllib.parse.urlsplit(self.config.api_base).hostname or "").lower()
+        except ValueError:
+            host = ""
+        return host in ("localhost", "127.0.0.1", "::1")
+
     def _gateway_url(self) -> str:
         if self.resume_gateway_url and self.session_id:
             base = self.resume_gateway_url
         else:
             info = self.api.get_gateway_bot()
             base = str(info.get("url") or "wss://gateway.discord.gg")
-        sep = "&" if "?" in base else "?"
-        return f"{base.rstrip('/')}/{sep}v=10&encoding=json" if "?" in base else f"{base.rstrip('/')}/?v=10&encoding=json"
+        if "?" in base:
+            url = f"{base}&v=10&encoding=json"
+        else:
+            url = f"{base.rstrip('/')}/?v=10&encoding=json"
+        if not validate_gateway_url(url, allow_localhost=self._allow_localhost_gateway()):
+            self.resume_gateway_url = ""
+            raise WebSocketError(f"Refusing untrusted Discord Gateway URL: {url!r}")
+        return url
 
     def _sync_commands_once(self) -> None:
         if self.commands_synced or not self.application_id:

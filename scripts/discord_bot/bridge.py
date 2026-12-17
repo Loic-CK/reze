@@ -13,6 +13,8 @@ if _FASTDL_DIR not in sys.path:
 
 from fastdl_config import _secure_dir  # noqa: E402
 
+DEFAULT_MAX_PENDING_REQUESTS = 64
+
 
 class DiscordLinkBridge:
     """Sends atomic request JSON files to ``discord_links_inbox/`` and awaits replies."""
@@ -22,6 +24,7 @@ class DiscordLinkBridge:
         cstrike_dir: str,
         timeout_sec: float = 2.4,
         poll_interval_sec: float = 0.05,
+        max_pending_requests: int = DEFAULT_MAX_PENDING_REQUESTS,
     ):
         self.cstrike_dir = os.path.realpath(cstrike_dir)
         self.inbox_dir = os.path.join(
@@ -29,6 +32,7 @@ class DiscordLinkBridge:
         )
         self.timeout_sec = max(0.1, float(timeout_sec))
         self.poll_interval_sec = max(0.005, float(poll_interval_sec))
+        self.max_pending_requests = max(1, int(max_pending_requests))
 
     def _ensure_inbox_dir(self) -> None:
         os.makedirs(self.inbox_dir, mode=0o700, exist_ok=True)
@@ -41,6 +45,14 @@ class DiscordLinkBridge:
         timeout_sec: float | None = None,
     ) -> dict:
         self._ensure_inbox_dir()
+        pending_count = sum(
+            1
+            for name in os.listdir(self.inbox_dir)
+            if name.startswith("req_") and name.endswith(".json")
+        )
+        if pending_count >= self.max_pending_requests:
+            return {"ok": False, "reason": "queue_full"}
+
         req_id = secrets.token_hex(12)
         body = dict(payload or {})
         if not wait_response:

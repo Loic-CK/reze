@@ -1,6 +1,9 @@
 """Discord slash commands, verify-panel button/modal, and member-leave handlers."""
 
 import logging
+import re
+import threading
+import time
 
 from bridge import DiscordLinkBridge
 from config import BotConfig, SNOWFLAKE_RE, redact_bot_token
@@ -72,8 +75,20 @@ _REASON_MESSAGES = {
         "The CS 1.6 server did not respond in time (it may be offline or changing map). "
         "Please wait a few seconds and try again."
     ),
+    "queue_full": "The server link queue is busy right now. Please wait a few seconds and try again.",
     "profile_not_found": "Your CS 1.6 profile could not be loaded on the server.",
 }
+
+_MARKDOWN_META_RE = re.compile(r"([\\*_`~|\[\]()])")
+_MASS_PING_RE = re.compile(r"@(everyone|here)", re.IGNORECASE)
+_MENTION_RE = re.compile(r"<@(!?&?\d+)>")
+
+
+def _sanitize_discord_text(text: str, max_len: int = 64) -> str:
+    cleaned = str(text or "").replace("\r", " ").replace("\n", " ").strip()[:max_len]
+    cleaned = _MARKDOWN_META_RE.sub(r"\\\1", cleaned)
+    cleaned = _MASS_PING_RE.sub("@\u200b\\1", cleaned)
+    return _MENTION_RE.sub("<@\u200b\\1>", cleaned)
 
 
 def _ephemeral_reply(content: str) -> dict:
@@ -187,11 +202,36 @@ class InteractionRouter:
         bridge: DiscordLinkBridge,
         api: DiscordRestClient,
         logger=None,
+        rate_limit_max_calls: int = 5,
+        rate_limit_window_sec: float = 30.0,
     ):
         self.config = config
         self.bridge = bridge
         self.api = api
         self.logger = logger or logging.getLogger("reze-discord-bot")
+        self.rate_limit_max_calls = max(1, int(rate_limit_max_calls))
+        self.rate_limit_window_sec = max(0.5, float(rate_limit_window_sec))
+        self._rate_lock = threading.Lock()
+        self._rate_hits: dict[str, list[float]] = {}
+
+    def _allow_user_request(self, discord_id: str) -> bool:
+        now = time.monotonic()
+        cutoff = now - self.rate_limit_window_sec
+        with self._rate_lock:
+            if len(self._rate_hits) > 1024:
+                stale = [
+                    uid for uid, ts in self._rate_hits.items()
+                    if not ts or ts[-1] <= cutoff
+                ]
+                for uid in stale:
+                    del self._rate_hits[uid]
+            hits = [t for t in self._rate_hits.get(discord_id, []) if t > cutoff]
+            if len(hits) >= self.rate_limit_max_calls:
+                self._rate_hits[discord_id] = hits
+                return False
+            hits.append(now)
+            self._rate_hits[discord_id] = hits
+            return True
 
     def _confirm_and_format(self, raw_code: str, discord_id: str) -> dict:
         code = str(raw_code or "").strip().upper()
@@ -200,8 +240,8 @@ class InteractionRouter:
 
         res = self.bridge.confirm_link(code, discord_id)
         if res.get("ok"):
-            player_name = str(res.get("playerName") or res.get("profileId") or "Player")
-            vip_flags = str(res.get("freeVipFlags") or "-")
+            player_name = _sanitize_discord_text(res.get("playerName") or res.get("profileId") or "Player")
+            vip_flags = _sanitize_discord_text(res.get("freeVipFlags") or "-", max_len=32)
             role_note = ""
             if self.config.verified_role_id:
                 try:
@@ -259,10 +299,11 @@ class InteractionRouter:
             return _ephemeral_reply(
                 "Not linked yet. Join the CS 1.6 server, type `/linkdiscord`, then run `/link <code>`."
             )
-        player_name = str(res.get("playerName") or res.get("profileId") or "Player")
-        flags = str(res.get("freeVipFlags") or "-")
+        player_name = _sanitize_discord_text(res.get("playerName") or res.get("profileId") or "Player")
+        profile_id = _sanitize_discord_text(res.get("profileId") or "")
+        flags = _sanitize_discord_text(res.get("freeVipFlags") or "-", max_len=32)
         return _ephemeral_reply(
-            f"Linked to **{player_name}** (`{res.get('profileId')}`) — Active Free-VIP flags: `{flags}`."
+            f"Linked to **{player_name}** (`{profile_id}`) — Active Free-VIP flags: `{flags}`."
         )
 
     def handle_interaction(self, interaction: dict) -> dict | None:
@@ -284,6 +325,8 @@ class InteractionRouter:
 
         if itype == INTERACTION_APPLICATION_COMMAND:
             name = str(data.get("name") or "").strip().lower()
+            if name in ("link", "unlink", "linkstatus") and not self._allow_user_request(discord_id):
+                return _ephemeral_reply("Too many requests. Please wait a few seconds and try again.")
             if name == "link":
                 return self._confirm_and_format(_extract_command_option(data, "code"), discord_id)
             if name == "unlink":
@@ -310,6 +353,8 @@ class InteractionRouter:
 
         if itype == INTERACTION_MODAL_SUBMIT:
             if data.get("custom_id") == CUSTOM_ID_MODAL_SUBMIT:
+                if not self._allow_user_request(discord_id):
+                    return _ephemeral_reply("Too many requests. Please wait a few seconds and try again.")
                 code = _extract_modal_field(data, "code")
                 return self._confirm_and_format(code, discord_id)
             return _ephemeral_reply("Unsupported modal submission.")
