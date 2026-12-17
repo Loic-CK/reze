@@ -390,6 +390,7 @@ export function initDiscordReport({ sendDiscordEvent, sanitizeUntrustedText } = 
         id: "discord.report",
         chat: ["report"],
         console: ["reze_report", "report"],
+        server: ["reze_report"],
         hideChat: true,
         usage: "/report <player> <reason>",
         description: "Report a griefing player with recent trigger/breakable telemetry",

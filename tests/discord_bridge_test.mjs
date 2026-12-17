@@ -477,6 +477,17 @@ const cdRes = sdk.discord.submitPlayerReport(guestPlayer, "#3", "still griefing"
 assert.equal(cdRes.ok, false);
 assert.equal(cdRes.reason, "cooldown");
 
+// Server console `reze_report` enqueues player_report with telemetry
+clearOutbox(mock);
+mock._gameTime = 212.0;
+mock.runServerCommand("reze_report", ["#3", "Console telemetry check"]);
+const consoleReports = readOutboxPayloads(mock);
+assert.equal(consoleReports.length, 1);
+assert.equal(consoleReports[0].data.eventType, "player_report");
+assert.equal(consoleReports[0].data.reportMeta.reporterName, "console");
+assert.equal(consoleReports[0].data.reportMeta.suspectAuthId, "STEAM_0:1:3003");
+assert.equal(consoleReports[0].data.reportMeta.history.length, 3);
+
 // Map end clears ring buffers cleanly
 mock.emit("map_end");
 assert.equal(sdk.discord.getRecentGriefHistory(3).length, 0);
