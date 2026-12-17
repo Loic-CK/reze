@@ -6,7 +6,7 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 ## Snapshot
 
-- **Tracked items:** 18 (1 done · 1 active · 2 spec-ready · 14 planned)
+- **Tracked items:** 18 (1 done · 2 active · 1 spec-ready · 14 planned)
 - **Horizon mix:** 12 Present-Proof (2026 adoption) · 6 Future-Proof (2027+ resilience)
 - **Milestone discipline:** Beta milestones are capped at 3–5 feature-sized items. Only the active/next milestone carries full AI execution specs (`roadmap/specs/<id>.md`) to prevent spec rot.
 - **Delivery flow:** Feature branch (`feat/<id>`) → GitLab MR (`Closes #<iid>`) → Cloud Build verification → maintainer review & playtest sign-off.
@@ -32,7 +32,7 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 | --- | --- | --- | --- | --- |
 | **`ops-eol-positioning`** — Ops hardening (sv_filterban, ReUnion/ReVoice, DDoS) & Rebuild-1.3-EOL positioning | `ops` | `present-proof` | Done | [Spec](../roadmap/specs/ops-eol-positioning.md) · [#1](https://gitlab.com/LoicCK/reze/-/issues/1) · [MR](https://gitlab.com/LoicCK/reze/-/merge_requests/1) |
 | **`nextclient-rsa-hwid`** — Complete NextClient RSA verification, HWID tracking, verified Free-VIP & HWID bans · *Playtest gate* | `native` | `present-proof` | Needs Playtest | [Spec](../roadmap/specs/nextclient-rsa-hwid.md) · [#2](https://gitlab.com/LoicCK/reze/-/issues/2) · [MR](https://gitlab.com/LoicCK/reze/-/merge_requests/2) |
-| **`i18n-core`** — Multi-language JSON i18n core (EN/ES/PT/TR/RO/FR) & /lang command · *Playtest gate* | `js` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/i18n-core.md) · [#3](https://gitlab.com/LoicCK/reze/-/issues/3) |
+| **`i18n-core`** — Multi-language JSON i18n core (EN/ES/PT/TR/RO/FR) & /lang command · *Playtest gate* | `js` | `present-proof` | Needs Playtest | [Spec](../roadmap/specs/i18n-core.md) · [#3](https://gitlab.com/LoicCK/reze/-/issues/3) · [MR](https://gitlab.com/LoicCK/reze/-/merge_requests/3) |
 | **`zero-wipe-ez-importer`** — Zero-wipe Escapers-Zone & Rebuild 1.3 profile importer (nVault / SQLite / MySQL) | `migration` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/zero-wipe-ez-importer.md) · [#4](https://gitlab.com/LoicCK/reze/-/issues/4) |
 
 ---
