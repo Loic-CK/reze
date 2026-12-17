@@ -23,6 +23,7 @@
 
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
+import * as i18n from "../core/i18n.js";
 import * as core from "../core/engine.js";
 import { clamp, precacheSoundSafe } from "../core/utils.js";
 import * as hud from "../modules/hud.js";
@@ -531,7 +532,7 @@ export function onBossEnrageCheck(boss) {
     }
   }
   broadcastAbilityDhud("BOSS ENRAGED!", { r: 255, g: 55, b: 30 }, 0.18, 2.5);
-  reze.hud.chat(0, "^4[ReZE]^1 ^3BOSS ENRAGED!^1 The boss is faster and hits harder!");
+  i18n.broadcastChat("events.boss_enraged");
   reze.server.print(`[ReZE Bosses] ${boss.preset.name} (ent=${boss.entId}) ENRAGED at ${Math.round(boss.curHp)}/${boss.maxHp} HP`);
 
   boss.nextAbilityAt = Math.min(boss.nextAbilityAt ?? Infinity, reze.server.gameTime + 1.5);

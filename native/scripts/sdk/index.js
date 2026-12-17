@@ -7,6 +7,7 @@
 
 import * as reze from "reze";
 import * as cfgMod from "../core/config.js";
+import * as i18nMod from "../core/i18n.js";
 import { getSchemaRuleBuilders } from "../core/config_validation.js";
 import {
   getHelpEntries,
@@ -74,6 +75,19 @@ export const config = Object.freeze({
   registerSchema: cfgMod.registerSchema,
   unregisterSchema: cfgMod.unregisterSchema,
   rules: getSchemaRuleBuilders(),
+});
+
+export const i18n = Object.freeze({
+  t: i18nMod.t,
+  broadcastChat: i18nMod.broadcastChat,
+  getPlayerLang: i18nMod.getPlayerLang,
+  setPlayerLang: i18nMod.setPlayerLang,
+  getDefaultLang: i18nMod.getDefaultLang,
+  getEnabledLangs: i18nMod.getEnabledLangs,
+  getLangDisplayName: i18nMod.getLangDisplayName,
+  isPlayerOverrideAllowed: i18nMod.isPlayerOverrideAllowed,
+  openLangMenu: i18nMod.openLangMenu,
+  reload: i18nMod.reloadI18n,
 });
 
 export const core = Object.freeze({

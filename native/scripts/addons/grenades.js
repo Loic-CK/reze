@@ -13,6 +13,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import * as i18n from "../core/i18n.js";
 import {
   CSW_FLASHBANG,
   CSW_HEGRENADE,
@@ -284,7 +285,7 @@ function grantZombieJumpBomb(id, notify = true) {
   const cur = p.getBpAmmo(smokeId);
   p.setBpAmmo(smokeId, Math.max(1, cur));
   if (notify && !p.bot) {
-    p.chat("^4[ReZE]^1 You received a ^3Jump Bomb^1 (Smoke slot) — throw at your feet to launch!");
+    p.chat(i18n.t(id, "items.jump_bomb_received"));
   }
   return true;
 }
@@ -380,7 +381,7 @@ function detonateInfectBomb(ownerId, origin) {
   if (infected > 0 && ownerId > 0) {
     const atk = reze.players.byId(ownerId);
     if (atk && atk.connected && !atk.bot) {
-      atk.chat(`^4[ReZE]^1 Your Infection Bomb infected ^3${infected}^1 human(s)!`);
+      atk.chat(i18n.t(ownerId, "items.infect_bomb_hit", { count: infected }));
     }
   }
 }
@@ -532,7 +533,7 @@ function registerGrenadesAndShop() {
     onBuy: (id) => {
       grantZombieJumpBomb(id, false);
       const p = reze.players.byId(id);
-      if (p) p.chat("^4[ReZE]^1 Purchased ^3Jump Bomb^1 (Smoke slot)!");
+      if (p) p.chat(i18n.t(id, "items.jump_bomb_purchased"));
     },
   });
 
@@ -550,7 +551,7 @@ function registerGrenadesAndShop() {
       const p = reze.players.byId(id);
       if (!p || !p.alive) return;
       combat.giveGrenade(id, "infect_bomb", 1);
-      p.chat("^4[ReZE]^1 You received an ^3Infection Bomb^1! Throw it at humans.");
+      p.chat(i18n.t(id, "items.infect_bomb_received"));
     },
   });
 
@@ -568,7 +569,7 @@ function registerGrenadesAndShop() {
     onBuy: (id) => {
       combat.giveGrenade(id, "napalm", 1);
       const p = reze.players.byId(id);
-      if (p) p.chat("^4[ReZE]^1 You received a ^4Napalm Grenade^1!");
+      if (p) p.chat(i18n.t(id, "items.napalm_received"));
     },
   });
 
@@ -585,7 +586,7 @@ function registerGrenadesAndShop() {
     onBuy: (id) => {
       combat.giveGrenade(id, "frost", 1);
       const p = reze.players.byId(id);
-      if (p) p.chat("^4[ReZE]^1 You received a ^3Frost Grenade^1!");
+      if (p) p.chat(i18n.t(id, "items.frost_received"));
     },
   });
 }

@@ -15,6 +15,7 @@ import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as commands from "../core/commands.js";
+import * as i18n from "../core/i18n.js";
 import * as admin from "../modules/admin.js";
 import { clamp, isPlainObject, numOrUndef } from "../core/utils.js";
 import {
@@ -246,14 +247,12 @@ function handleClientReady(ev) {
     if (ncCfg.welcomeMessage && !session.welcomed && typeof p.chat === "function") {
       session.welcomed = true;
       const verTag = meta.version ? ` v${meta.version}` : "";
-      const verifiedTag = meta.verified ? " ^4(verified)^1" : "";
+      const verifiedTag = meta.verified ? i18n.t(p.id, "radar.nc_verified") : "";
       const bonusPct = ncCfg.bonusXpMult > 1.0 ? Math.round((ncCfg.bonusXpMult - 1.0) * 100) : 0;
-      const bonusTag = bonusPct > 0 ? ` | ^3+${bonusPct}% Bonus XP^1` : "";
+      const bonusTag = bonusPct > 0 ? i18n.t(p.id, "radar.nc_bonus_xp", { pct: bonusPct }) : "";
       const safeVip = meta.verified ? admin.filterSafeDynamicFlags(ncCfg.verifiedFreeVipFlags) : "";
-      const vipTag = safeVip ? ` | ^3Free VIP (${safeVip})^1` : "";
-      p.chat(
-        `^4[ReZE]^1 ^3NextClient${verTag}^1 active${verifiedTag} — enhanced HUD enabled${bonusTag}${vipTag}.`
-      );
+      const vipTag = safeVip ? i18n.t(p.id, "radar.nc_free_vip", { flags: safeVip }) : "";
+      p.chat(i18n.t(p.id, "radar.nc_welcome", { ver: verTag, verified: verifiedTag, bonus: bonusTag, vip: vipTag }));
     }
   }
 

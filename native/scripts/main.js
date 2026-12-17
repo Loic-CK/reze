@@ -16,6 +16,7 @@ import { fmtVec3, stripQuotes } from "./core/utils.js";
 import { createLifecycleRegistry } from "./core/lifecycle.js";
 import * as cfg from "./core/config.js";
 import * as commands from "./core/commands.js";
+import * as i18n from "./core/i18n.js";
 import * as assets from "./core/assets.js";
 import * as plugins from "./core/plugins.js";
 import * as core from "./core/engine.js";
@@ -397,15 +398,11 @@ function cyclePlayerHide(player, argStr) {
   reze.hide.refresh();
 
   if (nextMode === "off") {
-    player.chat("^4[ReZE]^1 Teammate Hide: ^3OFF^1 (all teammates visible).");
+    player.chat(i18n.t(player.id, "main.hide_off"));
   } else if (nextMode === "distance") {
-    player.chat(
-      `^4[ReZE]^1 Teammate Hide: ^3NEARBY (${Math.round(nextRadius)}u)^1 — close teammates culled at network level!`
-    );
+    player.chat(i18n.t(player.id, "main.hide_nearby", { radius: Math.round(nextRadius) }));
   } else {
-    player.chat(
-      "^4[ReZE]^1 Teammate Hide: ^3ALL TEAMMATES^1 — maximum FPS boost active!"
-    );
+    player.chat(i18n.t(player.id, "main.hide_all"));
   }
 }
 
@@ -416,40 +413,28 @@ function cyclePlayerHide(player, argStr) {
 function handleSpec(p) {
   if (!p || !p.connected || p.bot) return;
   core.setSpectator(p.id, true);
-  p.chat("^4[ReZE]^1 You are now a ^3spectator^1. Type ^4/join^1 to get back in the game.");
+  p.chat(i18n.t(p.id, "main.spec_now"));
 }
 
 function handleJoin(p) {
   if (!p || !p.connected || p.bot) return;
   if (p.team === reze.CsTeam.CT || p.team === reze.CsTeam.Terrorist) {
-    p.chat("^4[ReZE]^1 You are already on a team.");
+    p.chat(i18n.t(p.id, "main.join_already"));
     return;
   }
   p.forceJoinTeam(reze.CsTeam.CT, false);
-  p.chat("^4[ReZE]^1 You joined the ^3CT^1 team. Type ^4/help^1 for the command list.");
+  p.chat(i18n.t(p.id, "main.join_ct"));
 }
 
 // ============================================================================
 // Help Menu (`/help`, `/commands`, `reze_help`, `open_help_menu` event)
 // ============================================================================
 
-const HELP_CATEGORIES = {
-  combat: [
-    "^4[ReZE Help]^1 Combat & Shop: ^3/guns^1 buy weapons, ^3/shop^1 extra items, ^3/skills^1 active skills, ^3/unstuck^1 if stuck.",
-    "Zombie Classes: ^3/zclass^1. Leader: ^3/vl^1 vote, ^3/leader^1 menu, ^3/mark^1 ping.",
-  ],
-  rpg: [
-    "^4[ReZE Help]^1 RPG & Profile: ^3/rpg^1 opens the skill tree, feats and respec; the main menu ^3/ze^1 shows level/XP/AP.",
-    "Earn XP and AP by playing — spend AP in the RPG trees to shape your human and zombie builds.",
-  ],
-  team: [
-    "^4[ReZE Help]^1 Team & Map: ^3/rtv^1 rock the vote, ^3/nominate <map>^1 nominate a map, ^3/mapvote^1 opens the map vote menu.",
-    "Map info: ^3/timeleft^1, ^3/currentmap^1, ^3/nextmap^1. ^3/spec^1 to spectate, ^3/join^1 to rejoin CT.",
-  ],
-  prefs: [
-    "^4[ReZE Help]^1 Preferences & Visuals: ^3/hud^1 HUD settings, ^3/hide [off|near|all|<radius>]^1 teammate hiding.",
-    "^3/radar^1 radar toggle, ^3/ping <kind>^1 tactical 3D ping. Type ^3/help^1 to reopen this menu.",
-  ],
+const HELP_CATEGORY_KEYS = {
+  combat: ["main.help_combat_1", "main.help_combat_2"],
+  rpg: ["main.help_rpg_1", "main.help_rpg_2"],
+  team: ["main.help_team_1", "main.help_team_2"],
+  prefs: ["main.help_prefs_1", "main.help_prefs_2"],
 };
 
 function openHelpMenu(playerId) {
@@ -458,19 +443,19 @@ function openHelpMenu(playerId) {
 
   const customEntries = commands.getHelpEntries("custom").filter((e) => e.chat.length > 0);
   const items = [
-    { id: "combat", label: "\\wCombat, Guns & Shop", enabled: true },
-    { id: "rpg", label: "\\wRPG, Feats & Profile", enabled: true },
-    { id: "team", label: "\\wTeam, Map & RTV", enabled: true },
-    { id: "prefs", label: "\\wPreferences & Visuals", enabled: true },
+    { id: "combat", label: i18n.t(playerId, "main.help_cat_combat"), enabled: true },
+    { id: "rpg", label: i18n.t(playerId, "main.help_cat_rpg"), enabled: true },
+    { id: "team", label: i18n.t(playerId, "main.help_cat_team"), enabled: true },
+    { id: "prefs", label: i18n.t(playerId, "main.help_cat_prefs"), enabled: true },
   ];
   if (customEntries.length > 0) {
-    items.push({ id: "custom", label: "\\yCustom Commands", enabled: true });
+    items.push({ id: "custom", label: i18n.t(playerId, "main.help_cat_custom"), enabled: true });
   }
-  items.push({ id: "back", label: "\\r<- Back to Main Menu", enabled: true });
+  items.push({ id: "back", label: i18n.t(playerId, "main.help_back"), enabled: true });
 
   p.showMenu(
     {
-      title: "\\yReZE Help — Command Categories",
+      title: i18n.t(playerId, "main.help_title"),
       items,
       exitOption: true,
     },
@@ -479,9 +464,9 @@ function openHelpMenu(playerId) {
         core.emit("open_main_menu", { playerId });
         return;
       }
-      const lines = HELP_CATEGORIES[itemId];
-      if (lines) {
-        for (const line of lines) p.chat(line);
+      const keys = HELP_CATEGORY_KEYS[itemId];
+      if (keys) {
+        for (const k of keys) p.chat(i18n.t(playerId, k));
       }
       const registered = commands.getHelpEntries(itemId).filter((e) => e.chat.length > 0);
       if (registered.length > 0) {
@@ -590,6 +575,10 @@ core.on("open_help_menu", (ev) => {
   if (ev && ev.playerId) openHelpMenu(ev.playerId);
 });
 
+core.on("open_lang_menu", (ev) => {
+  if (ev && ev.playerId) i18n.openLangMenu(ev.playerId);
+});
+
 reze.on("player_disconnect", (ev) => {
   reze.hide.setMode(ev.playerId, "off", 0);
 });
@@ -682,6 +671,14 @@ if (runtimeMode.standalone) {
       dependencies: ["core"],
       initialize: profiles.initProfiles,
       snapshot: () => profiles.flushAllProfiles(0),
+    },
+    {
+      id: "i18n",
+      dependencies: ["core", "commands", "profiles"],
+      initialize: () => i18n.initI18n({ commands, core, profiles }),
+      snapshot: i18n.snapshotI18n,
+      restore: i18n.restoreI18n,
+      cleanup: i18n.cleanupI18n,
     },
     {
       id: "economy",

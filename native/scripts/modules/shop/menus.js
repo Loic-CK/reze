@@ -3,6 +3,7 @@ import { flagsBitsToString } from "./player.js";
 export function createShopMenus({
   reze,
   core,
+  i18n = null,
   classes,
   director,
   econ,
@@ -14,6 +15,12 @@ export function createShopMenus({
   getCooldownLeft,
   buyItem,
 }) {
+  const tr = (target, key, vars) => (i18n ? i18n.t(target, key, vars) : key);
+  const trOpt = (target, key, fallback) => {
+    if (!i18n) return fallback;
+    const v = i18n.t(target, key);
+    return v === key ? fallback : v;
+  };
   function showPaginatedMenu(player, title, entries, onPick, _page = 0) {
     const menuItems = entries.map((e) => ({
       id: e.id,
@@ -54,7 +61,7 @@ export function createShopMenus({
       throw new TypeError("Menu item spec must be an object");
     }
     const id = String(spec.id || "").trim();
-    const label = String(spec.label || "").trim();
+    const label = typeof spec.label === "function" ? spec.label : String(spec.label || "").trim();
     if (!id) throw new TypeError("Menu item spec requires a non-empty id");
     if (!label) throw new TypeError(`Menu item '${id}' requires a non-empty label`);
     if (typeof spec.onSelect !== "function") {
@@ -114,9 +121,11 @@ export function createShopMenus({
         isEnabled = false;
       }
 
+      const resolvedLabel =
+        typeof entry.label === "function" ? String(entry.label(playerId) || "") : entry.label;
       menuItems.push({
         id: `custom:${entry.id}`,
-        label: entry.label,
+        label: resolvedLabel,
         enabled: isEnabled,
       });
     }
@@ -141,28 +150,31 @@ export function createShopMenus({
 
     const menuItems = [];
     if (includeUnstuck) {
-      menuItems.push({ id: "unstuck", label: "\\wUnstuck (/unstuck)", enabled: true });
+      menuItems.push({ id: "unstuck", label: tr(id, "shop.item_unstuck"), enabled: true });
     }
-    menuItems.push({ id: "leader", label: "\\wVote Leader / Controls (/vl)", enabled: true });
-    menuItems.push({ id: "prefs", label: "\\wPreferences & Visuals (/prefs)", enabled: true });
-    menuItems.push({ id: "mapvote", label: "\\wRTV / Nominate Map (/rtv)", enabled: true });
+    menuItems.push({ id: "leader", label: tr(id, "shop.more_leader"), enabled: true });
+    menuItems.push({ id: "prefs", label: tr(id, "shop.more_prefs"), enabled: true });
+    if (!i18n || i18n.isPlayerOverrideAllowed()) {
+      menuItems.push({ id: "lang", label: tr(id, "shop.more_lang"), enabled: true });
+    }
+    menuItems.push({ id: "mapvote", label: tr(id, "shop.more_mapvote"), enabled: true });
     if (includeUnstuck) {
       menuItems.push({
         id: "bonustop",
-        label: "\\wMy RPG Bonuses & Top (/bonuses)",
+        label: tr(id, "shop.more_bonustop"),
         enabled: true,
       });
     } else {
-      menuItems.push({ id: "bonuses", label: "\\wMy RPG Bonuses (/bonuses)", enabled: true });
-      menuItems.push({ id: "top", label: "\\wTop Players (/top)", enabled: true });
+      menuItems.push({ id: "bonuses", label: tr(id, "shop.more_bonuses"), enabled: true });
+      menuItems.push({ id: "top", label: tr(id, "shop.more_top"), enabled: true });
     }
     appendCustomMenuItems(menuItems, state.customMoreMenuItems, id);
-    menuItems.push({ id: "help", label: "\\wHelp & Commands (/help)", enabled: true });
-    menuItems.push({ id: "back", label: "\\w<- Back to Main Menu", enabled: true });
+    menuItems.push({ id: "help", label: tr(id, "shop.more_help"), enabled: true });
+    menuItems.push({ id: "back", label: tr(id, "shop.more_back"), enabled: true });
 
     p.showMenu(
       {
-        title: "\\yReZE Team, Prefs & More",
+        title: tr(id, "shop.more_title"),
         items: menuItems,
         exitOption: true,
       },
@@ -181,6 +193,10 @@ export function createShopMenus({
             else core.emit("open_hud_menu", { playerId: id });
             break;
           }
+          case "lang":
+            if (i18n) i18n.openLangMenu(id);
+            else core.emit("open_lang_menu", { playerId: id });
+            break;
           case "mapvote":
             core.emit("open_mapvote_menu", { playerId: id });
             break;
@@ -216,43 +232,43 @@ export function createShopMenus({
     const xp = econ.getXp(id);
     const nextXp = econ.getNextLevelXp(id);
 
-    const title = `\\yReZE Main Menu\\n\\wLevel \\y${level} \\d(XP: ${xp}/${nextXp}) \\w| \\y${balance} ${currency}`;
+    const title = tr(id, "shop.main_title", { level, xp, nextXp, balance, currency });
 
     let gunsLabel;
     let gunsEnabled;
     if (!p.alive) {
-      gunsLabel = "Buy Guns \\d(Dead)";
+      gunsLabel = tr(id, "shop.guns_dead");
       gunsEnabled = false;
     } else if (!core.isHuman(id)) {
-      gunsLabel = "Buy Guns \\d(Zombies Cannot Use)";
+      gunsLabel = tr(id, "shop.guns_zombie");
       gunsEnabled = false;
     } else if (canChooseGuns(id)) {
-      gunsLabel = "\\wBuy Guns";
+      gunsLabel = tr(id, "shop.guns_buy");
       gunsEnabled = true;
     } else {
-      gunsLabel = "\\wBuy Guns \\d(Toggle Auto-Rebuy)";
+      gunsLabel = tr(id, "shop.guns_rebuy");
       gunsEnabled = true;
     }
 
     const rpgSpProvider = state.rpgSpProvider;
     const sp = rpgSpProvider ? Math.max(0, Number(rpgSpProvider(id)) || 0) : 0;
     const rpgLabel =
-      sp > 0 ? `\\yRPG Skill Tree \\y[${sp} SP]` : "\\yRPG Skill Tree & Profile";
+      sp > 0 ? tr(id, "shop.rpg_with_sp", { sp }) : tr(id, "shop.rpg_default");
 
     const admin = isPlayerAdmin(id);
     const menuItems = [
       { id: "guns", label: gunsLabel, enabled: gunsEnabled },
-      { id: "shop", label: "\\wExtra Items (/shop)", enabled: true },
-      { id: "skills", label: "\\wActive Skills (/skills)", enabled: true },
-      { id: "classes", label: "\\wZombie Classes (/zclass)", enabled: true },
+      { id: "shop", label: tr(id, "shop.item_shop"), enabled: true },
+      { id: "skills", label: tr(id, "shop.item_skills"), enabled: true },
+      { id: "classes", label: tr(id, "shop.item_classes"), enabled: true },
       { id: "rpg", label: rpgLabel, enabled: true },
     ];
     if (admin) {
-      menuItems.push({ id: "more", label: "\\wTeam, Prefs & Unstuck", enabled: true });
-      menuItems.push({ id: "admin", label: "\\yAdmin Panel (/zeadmin)", enabled: true });
+      menuItems.push({ id: "more", label: tr(id, "shop.item_more_admin"), enabled: true });
+      menuItems.push({ id: "admin", label: tr(id, "shop.item_admin"), enabled: true });
     } else {
-      menuItems.push({ id: "unstuck", label: "\\wUnstuck (/unstuck)", enabled: true });
-      menuItems.push({ id: "more", label: "\\wTeam, Prefs & More", enabled: true });
+      menuItems.push({ id: "unstuck", label: tr(id, "shop.item_unstuck"), enabled: true });
+      menuItems.push({ id: "more", label: tr(id, "shop.item_more"), enabled: true });
     }
     appendCustomMenuItems(menuItems, state.customMainMenuItems, id);
 
@@ -314,11 +330,11 @@ export function createShopMenus({
     if (!p || !p.connected || p.bot) return false;
 
     if (!state.shopEnabled) {
-      p.chat("^4[ReZE]^1 The shop is currently disabled.");
+      p.chat(tr(id, "shop.disabled"));
       return false;
     }
     if (!p.alive) {
-      p.chat("^4[ReZE]^1 You must be alive to open the shop.");
+      p.chat(tr(id, "shop.alive_required"));
       return false;
     }
 
@@ -332,11 +348,7 @@ export function createShopMenus({
     });
 
     if (pool.length === 0) {
-      p.chat(
-        skillsOnly
-          ? "^4[ReZE]^1 No active skills available for your team."
-          : "^4[ReZE]^1 No shop items available for your team."
-      );
+      p.chat(tr(id, skillsOnly ? "shop.no_skills" : "shop.no_items"));
       return false;
     }
 
@@ -364,32 +376,32 @@ export function createShopMenus({
       let available = !extUnavailable;
 
       if (item.adminOnly && !isPlayerAdmin(id)) {
-        status = "\\r[VIP]";
+        status = tr(id, "shop.tag_vip");
         available = false;
       } else if (item.adminFlags > 0 && !passesAdminFlags(id, item.adminFlags)) {
         const reqFlags = flagsBitsToString(item.adminFlags);
-        status = reqFlags ? `\\r[Flags: ${reqFlags}]` : "\\r[VIP]";
+        status = reqFlags ? tr(id, "shop.tag_flags", { flags: reqFlags }) : tr(id, "shop.tag_vip");
         available = false;
       } else if (item.minLevel > 0 && playerLevel < item.minLevel) {
-        status = `\\r[Lv.${item.minLevel}]`;
+        status = tr(id, "shop.tag_level", { level: item.minLevel });
         available = false;
       } else if (
         item.limitGlobalRound > 0 &&
         (state.globalRoundBuys.get(item.key) || 0) >= item.limitGlobalRound
       ) {
-        status = "\\d[SOLD OUT]";
+        status = tr(id, "shop.tag_sold_out");
         available = false;
       } else if (
         item.limitPerRound > 0 &&
         (state.playerRoundBuys.get(pKey) || 0) >= item.limitPerRound
       ) {
-        status = "\\d[ROUND MAX]";
+        status = tr(id, "shop.tag_round_max");
         available = false;
       } else if (
         item.limitPerMap > 0 &&
         (state.playerMapBuys.get(pKey) || 0) >= item.limitPerMap
       ) {
-        status = "\\d[MAP MAX]";
+        status = tr(id, "shop.tag_map_max");
         available = false;
       } else if (cd > 0) {
         status = `\\r[${Math.ceil(cd)}s]`;
@@ -400,35 +412,31 @@ export function createShopMenus({
       } else if (item.cost > 0) {
         status = `\\y[${item.cost} ${currency}]`;
       } else {
-        status = "\\y[FREE]";
+        status = tr(id, "shop.tag_free");
       }
 
       if (available && item.adminFlags > 0) {
         const reqFlags = flagsBitsToString(item.adminFlags);
-        if (reqFlags) status += ` \\y[Flags: ${reqFlags}]`;
+        if (reqFlags) status += ` ${tr(id, "shop.tag_flags_ok", { flags: reqFlags })}`;
       }
 
       const prefix = available ? "\\w" : "\\d";
-      const descPart = item.desc ? ` \\d- ${item.desc}` : "";
+      const locName = trOpt(id, `shop_items.${item.key}_name`, item.name);
+      const locDesc = item.desc ? trOpt(id, `shop_items.${item.key}_desc`, item.desc) : "";
+      const descPart = locDesc ? ` \\d- ${locDesc}` : "";
       entries.push({
         id: item.key,
-        label: `${prefix}${item.name} ${status}${extraText}${descPart}`,
+        label: `${prefix}${locName} ${status}${extraText}${descPart}`,
         enabled: available,
       });
     }
 
     if (entries.length === 0) {
-      p.chat(
-        skillsOnly
-          ? "^4[ReZE]^1 No active skills available for your team."
-          : "^4[ReZE]^1 No shop items available for your team."
-      );
+      p.chat(tr(id, skillsOnly ? "shop.no_skills" : "shop.no_items"));
       return false;
     }
 
-    const title = skillsOnly
-      ? `\\yReZE Active Skills \\w| \\y${balance} ${currency}`
-      : `\\yReZE Shop \\w| \\y${balance} ${currency}`;
+    const title = tr(id, skillsOnly ? "shop.title_skills" : "shop.title_shop", { balance, currency });
 
     showPaginatedMenu(
       p,
@@ -445,7 +453,7 @@ export function createShopMenus({
   function activateQuickSkill(id) {
     const p = reze.players.byId(id);
     if (!p || !p.alive) {
-      if (p) p.chat("^4[ReZE]^1 You must be alive to use active skills.");
+      if (p) p.chat(tr(id, "shop.alive_skills_required"));
       return;
     }
 
@@ -453,7 +461,7 @@ export function createShopMenus({
       (item) => item.enabled && item.category === "skill" && playerMatchesTeam(id, item.team)
     );
     if (eligible.length === 0) {
-      p.chat("^4[ReZE]^1 No active skills available for your team.");
+      p.chat(tr(id, "shop.no_skills"));
     } else if (eligible.length === 1) {
       buyItem(id, eligible[0], false);
     } else {

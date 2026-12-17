@@ -1,5 +1,6 @@
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import * as director from "../director.js";
 import * as econ from "../economy.js";
 import * as zoneEditor from "../zone_editor.js";
@@ -26,7 +27,7 @@ function openPlayerPicker(adminId, action, title) {
 
   const items = [];
   if (action === "leader") {
-    items.push({ id: "0", label: "\\rClear Current Leader", enabled: true });
+    items.push({ id: "0", label: i18n.t(adminId, "admin.clear_leader"), enabled: true });
   }
 
   const players = reze.players.all().filter((p) => p.connected && !p.hltv);
@@ -51,7 +52,7 @@ function openPlayerPicker(adminId, action, title) {
   }
 
   if (added === 0 && action !== "leader") {
-    admin.chat("^4[ReZE]^1 No eligible players found.");
+    admin.chat(i18n.t(adminId, "admin.no_eligible_players"));
     openAdminMenu(adminId);
     return;
   }
@@ -63,14 +64,14 @@ function openPlayerPicker(adminId, action, title) {
       const uid = Number(uidStr);
       if (action === "leader" && uid === 0) {
         director.setLeader(0);
-        reze.hud.chat(0, "^4[ReZE]^1 Admin cleared the current Team Leader.");
+        i18n.broadcastChat("admin.chat_cleared_leader");
         openAdminMenu(adminId);
         return;
       }
 
       const target = reze.players.all().find((p) => p.connected && p.userId === uid);
       if (!target) {
-        admin.chat("^4[ReZE]^1 Selected player is no longer connected.");
+        admin.chat(i18n.t(adminId, "admin.player_disconnected"));
         openAdminMenu(adminId);
         return;
       }
@@ -78,37 +79,28 @@ function openPlayerPicker(adminId, action, title) {
       const adminName = admin.name;
       if (action === "infect") {
         if (core.infect(target.id, 0, core.InfectReason.ADMIN, false)) {
-          reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${adminName}^1 infected ^3${target.name}^1.`);
+          i18n.broadcastChat("admin.chat_infected", { admin: adminName, target: target.name });
         }
       } else if (action === "human") {
         if (core.humanize(target.id, core.HumanReason.ADMIN)) {
-          reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${adminName}^1 humanized ^3${target.name}^1.`);
+          i18n.broadcastChat("admin.chat_humanized", { admin: adminName, target: target.name });
         }
       } else if (action === "respawn_h") {
         if (core.respawn(target.id, false)) {
-          reze.hud.chat(
-            0,
-            `^4[ReZE]^1 Admin ^3${adminName}^1 respawned ^3${target.name}^1 as Human.`
-          );
+          i18n.broadcastChat("admin.chat_respawn_human", { admin: adminName, target: target.name });
         }
       } else if (action === "respawn_z") {
         if (core.respawn(target.id, true)) {
-          reze.hud.chat(
-            0,
-            `^4[ReZE]^1 Admin ^3${adminName}^1 respawned ^3${target.name}^1 as Zombie.`
-          );
+          i18n.broadcastChat("admin.chat_respawn_zombie", { admin: adminName, target: target.name });
         }
       } else if (action === "leader") {
         if (director.setLeader(target.id)) {
-          reze.hud.chat(
-            0,
-            `^4[ReZE]^1 Admin ^3${adminName}^1 assigned ^4${target.name}^1 as Team Leader!`
-          );
+          i18n.broadcastChat("admin.chat_assigned_leader", { admin: adminName, target: target.name });
         }
       } else if (action === "slay") {
         if (target.alive) {
           target.kill(false);
-          reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${adminName}^1 slayed ^3${target.name}^1.`);
+          i18n.broadcastChat("admin.chat_slayed", { admin: adminName, target: target.name });
         }
       }
 
@@ -124,28 +116,29 @@ function openModePicker(adminId) {
   const modes = core.getModes();
   const next = typeof core.getNextMode === "function" ? core.getNextMode() : null;
   const items = [
-    { id: "-1", label: "\\yAutomatic Selection (Clear Forced)", enabled: true },
+    { id: "-1", label: i18n.t(adminId, "admin.mode_auto"), enabled: true },
   ];
 
+  const queuedTag = ` ${i18n.t(adminId, "admin.tag_queued")}`;
   for (const m of modes) {
-    const queued = next && next.id === m.id ? " \\y[QUEUED]" : "";
+    const queued = next && next.id === m.id ? queuedTag : "";
     items.push({ id: String(m.id), label: `${m.name}${queued}`, enabled: true });
   }
 
   admin.showMenu(
-    { title: "Force Next Round Mode", items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(adminId, "admin.title_force_mode"), items, timeoutSec: 30, exitOption: true },
     (_idx, idStr) => {
       if (!idStr) return;
       const modeId = Number(idStr);
       if (modeId < 0) {
         core.setNextMode(-1);
-        admin.chat("^4[ReZE]^1 Cleared forced next round mode.");
+        admin.chat(i18n.t(adminId, "admin.chat_cleared_mode"));
       } else if (core.setNextMode(modeId)) {
         const chosen = modes.find((m) => m.id === modeId);
-        reze.hud.chat(
-          0,
-          `^4[ReZE]^1 Admin ^3${admin.name}^1 queued next round mode: ^4${chosen ? chosen.name : modeId}^1.`
-        );
+        i18n.broadcastChat("admin.chat_queued_mode", {
+          admin: admin.name,
+          mode: chosen ? chosen.name : modeId,
+        });
       }
       openAdminMenu(adminId);
     }
@@ -158,11 +151,11 @@ function openEndRoundMenu(adminId) {
 
   admin.showMenu(
     {
-      title: "Force Round End",
+      title: i18n.t(adminId, "admin.title_end_round"),
       items: [
-        { id: "escape", label: "Humans Escaped", enabled: true },
-        { id: "zombies", label: "Zombies Infected All", enabled: true },
-        { id: "draw", label: "Round Draw", enabled: true },
+        { id: "escape", label: i18n.t(adminId, "admin.end_escape"), enabled: true },
+        { id: "zombies", label: i18n.t(adminId, "admin.end_zombies"), enabled: true },
+        { id: "draw", label: i18n.t(adminId, "admin.end_draw"), enabled: true },
       ],
       timeoutSec: 30,
       exitOption: true,
@@ -180,8 +173,8 @@ function openEndRoundMenu(adminId) {
 // 7-Category Admin Menu Submenus (every page stays <= 7 items)
 // ---------------------------------------------------------------------------
 
-function menuBackItem() {
-  return { id: "back", label: "\\r<- Back", enabled: true };
+function menuBackItem(adminId) {
+  return { id: "back", label: i18n.t(adminId, "admin.back"), enabled: true };
 }
 
 // Generic player picker used by the Economy & RPG / Live Events categories.
@@ -195,7 +188,7 @@ function openTargetPicker(adminId, title, onPick) {
     return { id: String(p.userId), label: `${p.name} \\d[${statusTag}]`, enabled: true };
   });
   if (items.length === 0) {
-    admin.chat("^4[ReZE]^1 No players connected.");
+    admin.chat(i18n.t(adminId, "admin.no_players"));
     openAdminMenu(adminId);
     return;
   }
@@ -207,7 +200,7 @@ function openTargetPicker(adminId, title, onPick) {
     }
     const target = reze.players.all().find((p) => p.connected && p.userId === Number(uidStr));
     if (!target) {
-      admin.chat("^4[ReZE]^1 Selected player is no longer connected.");
+      admin.chat(i18n.t(adminId, "admin.player_disconnected"));
       openAdminMenu(adminId);
       return;
     }
@@ -221,25 +214,25 @@ function openPlayersMenu(adminId) {
   if (!p || !p.connected || p.bot) return;
 
   const titles = {
-    infect: "Select Human to Infect",
-    human: "Select Zombie to Humanize",
-    respawn_h: "Respawn as Human",
-    respawn_z: "Respawn as Zombie",
-    leader: "Assign / Clear Leader",
-    slay: "Slay Player",
+    infect: i18n.t(adminId, "admin.pick_infect"),
+    human: i18n.t(adminId, "admin.pick_human"),
+    respawn_h: i18n.t(adminId, "admin.pick_respawn_h"),
+    respawn_z: i18n.t(adminId, "admin.pick_respawn_z"),
+    leader: i18n.t(adminId, "admin.pick_leader"),
+    slay: i18n.t(adminId, "admin.pick_slay"),
   };
   const items = [
-    { id: "infect", label: "Infect", enabled: true },
-    { id: "human", label: "Humanize", enabled: true },
-    { id: "respawn_h", label: "Respawn Human", enabled: true },
-    { id: "respawn_z", label: "Respawn Zombie", enabled: true },
-    { id: "leader", label: "Assign / Clear Leader", enabled: true },
-    { id: "slay", label: "Slay Player", enabled: true },
+    { id: "infect", label: i18n.t(adminId, "admin.act_infect"), enabled: true },
+    { id: "human", label: i18n.t(adminId, "admin.act_human"), enabled: true },
+    { id: "respawn_h", label: i18n.t(adminId, "admin.act_respawn_h"), enabled: true },
+    { id: "respawn_z", label: i18n.t(adminId, "admin.act_respawn_z"), enabled: true },
+    { id: "leader", label: i18n.t(adminId, "admin.act_leader"), enabled: true },
+    { id: "slay", label: i18n.t(adminId, "admin.act_slay"), enabled: true },
     ...getCustomAdminItems("players", adminId, hasAllFlags),
-    menuBackItem(),
+    menuBackItem(adminId),
   ];
   p.showMenu(
-    { title: "Players & Teams", items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(adminId, "admin.title_players"), items, timeoutSec: 30, exitOption: true },
     (_idx, action) => {
       if (!action) return;
       if (invokeCustomAdminItem(action, adminId)) return;
@@ -247,7 +240,7 @@ function openPlayersMenu(adminId) {
         openAdminMenu(adminId);
         return;
       }
-      openPlayerPicker(adminId, action, titles[action] || "Select Player");
+      openPlayerPicker(adminId, action, titles[action] || i18n.t(adminId, "admin.pick_player"));
     }
   );
 }
@@ -259,13 +252,13 @@ function openLevelPresetMenu(adminId, target) {
   const targetUserId = target.userId;
 
   const items = [
-    { id: "10", label: "Set Level 10", enabled: true },
-    { id: "25", label: "Set Level 25", enabled: true },
-    { id: "50", label: "Set Level 50", enabled: true },
-    menuBackItem(),
+    { id: "10", label: i18n.t(adminId, "admin.set_level_n", { level: 10 }), enabled: true },
+    { id: "25", label: i18n.t(adminId, "admin.set_level_n", { level: 25 }), enabled: true },
+    { id: "50", label: i18n.t(adminId, "admin.set_level_n", { level: 50 }), enabled: true },
+    menuBackItem(adminId),
   ];
   admin.showMenu(
-    { title: `Set Level — ${target.name}`, items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(adminId, "admin.title_set_level", { name: target.name }), items, timeoutSec: 30, exitOption: true },
     (_idx, lv) => {
       if (!lv) return;
       if (lv === "back") {
@@ -275,14 +268,14 @@ function openLevelPresetMenu(adminId, target) {
       // Re-resolve by userId: the captured slot may have been recycled meanwhile
       const live = reze.players.all().find((p) => p.connected && p.userId === targetUserId);
       if (!live) {
-        admin.chat("^4[ReZE]^1 Selected player is no longer connected.");
+        admin.chat(i18n.t(adminId, "admin.player_disconnected"));
         openAdminMenu(adminId);
         return;
       }
       const level = Number(lv);
       if (typeof econ.setLevel === "function") econ.setLevel(live.id, level, "admin");
-      reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${admin.name}^1 set ^3${live.name}^1 to ^4Level ${level}^1.`);
-      admin.chat(`^4[ReZE]^1 ${live.name} is now level ^4${level}^1.`);
+      i18n.broadcastChat("admin.chat_set_level", { admin: admin.name, target: live.name, level });
+      admin.chat(i18n.t(adminId, "admin.chat_set_level_self", { target: live.name, level }));
       openAdminMenu(adminId);
     }
   );
@@ -294,13 +287,13 @@ function openRpgAdminMenu(adminId, target) {
   const targetUserId = target.userId;
 
   const items = [
-    { id: "sp5", label: "Grant +5 Bonus SP (Both)", enabled: true },
-    { id: "respec", label: "Force Respec (Both Trees)", enabled: true },
-    { id: "feats", label: "Unlock All Feats", enabled: true },
-    menuBackItem(),
+    { id: "sp5", label: i18n.t(adminId, "admin.rpg_grant_sp5"), enabled: true },
+    { id: "respec", label: i18n.t(adminId, "admin.rpg_force_respec"), enabled: true },
+    { id: "feats", label: i18n.t(adminId, "admin.rpg_unlock_feats"), enabled: true },
+    menuBackItem(adminId),
   ];
   admin.showMenu(
-    { title: `RPG Admin — ${target.name}`, items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(adminId, "admin.title_rpg_admin", { name: target.name }), items, timeoutSec: 30, exitOption: true },
     (_idx, action) => {
       if (!action) return;
       if (action === "back") {
@@ -310,27 +303,21 @@ function openRpgAdminMenu(adminId, target) {
       // Re-resolve by userId: the captured slot may have been recycled meanwhile
       const live = reze.players.all().find((p) => p.connected && p.userId === targetUserId);
       if (!live) {
-        admin.chat("^4[ReZE]^1 Selected player is no longer connected.");
+        admin.chat(i18n.t(adminId, "admin.player_disconnected"));
         openAdminMenu(adminId);
         return;
       }
       if (action === "sp5") {
         rpg.grantBonusSp(live.id, "human", 5);
         rpg.grantBonusSp(live.id, "zombie", 5);
-        reze.hud.chat(
-          0,
-          `^4[ReZE]^1 Admin ^3${admin.name}^1 granted ^4+5 Bonus SP^1 (both trees) to ^3${live.name}^1.`
-        );
+        i18n.broadcastChat("admin.chat_granted_sp5", { admin: admin.name, target: live.name });
       } else if (action === "respec") {
         rpg.adminRespecPlayer(live.id, "human");
         rpg.adminRespecPlayer(live.id, "zombie");
-        reze.hud.chat(
-          0,
-          `^4[ReZE]^1 Admin ^3${admin.name}^1 forced a respec (both trees) for ^3${live.name}^1.`
-        );
+        i18n.broadcastChat("admin.chat_forced_respec", { admin: admin.name, target: live.name });
       } else if (action === "feats") {
         rpg.adminUnlockFeat(live.id, "all");
-        reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${admin.name}^1 unlocked ^4all feats^1 for ^3${live.name}^1.`);
+        i18n.broadcastChat("admin.chat_unlocked_feats", { admin: admin.name, target: live.name });
       }
       openAdminMenu(adminId);
     }
@@ -342,17 +329,17 @@ function openEconomyMenu(adminId) {
   if (!p || !p.connected || p.bot) return;
 
   const items = [
-    { id: "give_xp_1000", label: "Give +1,000 XP", enabled: true },
-    { id: "give_xp_10000", label: "Give +10,000 XP", enabled: true },
-    { id: "give_ap_500", label: "Give +500 AP", enabled: true },
-    { id: "give_ap_2500", label: "Give +2,500 AP", enabled: true },
-    { id: "set_level", label: "Set Level (10 / 25 / 50)", enabled: true },
-    { id: "rpg_admin", label: "Bonus SP / Respec / Feats", enabled: true },
+    { id: "give_xp_1000", label: i18n.t(adminId, "admin.give_xp_1000"), enabled: true },
+    { id: "give_xp_10000", label: i18n.t(adminId, "admin.give_xp_10000"), enabled: true },
+    { id: "give_ap_500", label: i18n.t(adminId, "admin.give_ap_500"), enabled: true },
+    { id: "give_ap_2500", label: i18n.t(adminId, "admin.give_ap_2500"), enabled: true },
+    { id: "set_level", label: i18n.t(adminId, "admin.act_set_level"), enabled: true },
+    { id: "rpg_admin", label: i18n.t(adminId, "admin.act_rpg_admin"), enabled: true },
     ...getCustomAdminItems("economy", adminId, hasAllFlags),
-    menuBackItem(),
+    menuBackItem(adminId),
   ];
   p.showMenu(
-    { title: "Economy & RPG", items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(adminId, "admin.title_economy"), items, timeoutSec: 30, exitOption: true },
     (_idx, action) => {
       if (!action) return;
       if (invokeCustomAdminItem(action, adminId)) return;
@@ -362,28 +349,28 @@ function openEconomyMenu(adminId) {
       }
       if (action === "give_xp_1000" || action === "give_xp_10000") {
         const amount = action === "give_xp_1000" ? 1000 : 10000;
-        openTargetPicker(adminId, `Give +${amount} XP — Select Player`, (target) => {
+        openTargetPicker(adminId, i18n.t(adminId, "admin.pick_give_xp", { amount }), (target) => {
           econ.addXp(target.id, amount, "admin");
-          reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${p.name}^1 gave ^4${amount} XP^1 to ^3${target.name}^1.`);
+          i18n.broadcastChat("admin.chat_gave_xp", { admin: p.name, amount, target: target.name });
           openAdminMenu(adminId);
         });
         return;
       }
       if (action === "give_ap_500" || action === "give_ap_2500") {
         const amount = action === "give_ap_500" ? 500 : 2500;
-        openTargetPicker(adminId, `Give +${amount} AP — Select Player`, (target) => {
+        openTargetPicker(adminId, i18n.t(adminId, "admin.pick_give_ap", { amount }), (target) => {
           econ.addCredits(target.id, amount, "admin", true);
-          reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${p.name}^1 gave ^4${amount} AP^1 to ^3${target.name}^1.`);
+          i18n.broadcastChat("admin.chat_gave_ap", { admin: p.name, amount, target: target.name });
           openAdminMenu(adminId);
         });
         return;
       }
       if (action === "set_level") {
-        openTargetPicker(adminId, "Set Level — Select Player", (target) => openLevelPresetMenu(adminId, target));
+        openTargetPicker(adminId, i18n.t(adminId, "admin.pick_set_level"), (target) => openLevelPresetMenu(adminId, target));
         return;
       }
       if (action === "rpg_admin") {
-        openTargetPicker(adminId, "RPG Admin — Select Player", (target) => openRpgAdminMenu(adminId, target));
+        openTargetPicker(adminId, i18n.t(adminId, "admin.pick_rpg_admin"), (target) => openRpgAdminMenu(adminId, target));
         return;
       }
     }
@@ -400,12 +387,12 @@ function openEscalationMenu(adminId) {
   const max = st && Number.isFinite(st.maxStage) && st.maxStage > 0 ? st.maxStage : 5;
 
   const items = [
-    { id: "plus", label: `Stage +1  (${cur} -> ${Math.min(cur + 1, max)})`, enabled: true },
-    { id: "reset", label: "Reset to Stage 1", enabled: true },
-    menuBackItem(),
+    { id: "plus", label: i18n.t(adminId, "admin.esc_plus", { cur, next: Math.min(cur + 1, max) }), enabled: true },
+    { id: "reset", label: i18n.t(adminId, "admin.esc_reset"), enabled: true },
+    menuBackItem(adminId),
   ];
   admin.showMenu(
-    { title: "Escalation Stage", items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(adminId, "admin.title_escalation"), items, timeoutSec: 30, exitOption: true },
     (_idx, action) => {
       if (!action) return;
       if (action === "back") {
@@ -415,10 +402,10 @@ function openEscalationMenu(adminId) {
       if (action === "plus") {
         const next = Math.min(cur + 1, max);
         escalation.setEscalationStage(next, "admin");
-        admin.chat(`^4[ReZE]^1 Escalation stage set to ^3${next}/${max}^1.`);
+        admin.chat(i18n.t(adminId, "admin.chat_esc_set", { next, max }));
       } else if (action === "reset") {
         escalation.setEscalationStage(1, "admin");
-        admin.chat("^4[ReZE]^1 Escalation stage reset to ^31^1.");
+        admin.chat(i18n.t(adminId, "admin.chat_esc_reset"));
       }
       openAdminMenu(adminId);
     }
@@ -431,15 +418,15 @@ function openSemiclipMenu(adminId) {
 
   const cur =
     typeof director.getSemiclipMode === "function" ? director.getSemiclipMode() : reze.semiclip.getMode();
-  const on = (m) => (cur === m ? " \\y[ON]" : "");
+  const on = (m) => (cur === m ? ` ${i18n.t(adminId, "admin.tag_on")}` : "");
   const items = [
-    { id: "all", label: `All${on("all")}`, enabled: true },
-    { id: "humans", label: `Humans${on("humans")}`, enabled: true },
-    { id: "off", label: `OFF${on("off")}`, enabled: true },
-    menuBackItem(),
+    { id: "all", label: `${i18n.t(adminId, "admin.semiclip_all")}${on("all")}`, enabled: true },
+    { id: "humans", label: `${i18n.t(adminId, "admin.semiclip_humans")}${on("humans")}`, enabled: true },
+    { id: "off", label: `${i18n.t(adminId, "hud.state_off")}${on("off")}`, enabled: true },
+    menuBackItem(adminId),
   ];
   admin.showMenu(
-    { title: "Semiclip", items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(adminId, "admin.title_semiclip"), items, timeoutSec: 30, exitOption: true },
     (_idx, mode) => {
       if (!mode) return;
       if (mode === "back") {
@@ -448,7 +435,7 @@ function openSemiclipMenu(adminId) {
       }
       if (typeof director.setSemiclipMode === "function") director.setSemiclipMode(mode);
       else reze.semiclip.setMode(mode);
-      reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${admin.name}^1 set Semiclip: ^3${mode.toUpperCase()}^1.`);
+      i18n.broadcastChat("admin.chat_semiclip", { admin: admin.name, mode: mode.toUpperCase() });
       openAdminMenu(adminId);
     }
   );
@@ -459,16 +446,16 @@ function openRoundMenu(adminId) {
   if (!p || !p.connected || p.bot) return;
 
   const items = [
-    { id: "mode", label: "Force Next Mode", enabled: true },
-    { id: "endround", label: "Force Round End", enabled: true },
-    { id: "restart", label: "Restart Round (1s)", enabled: true },
-    { id: "escalation", label: "Escalation Stage (+1 / Reset)", enabled: true },
-    { id: "semiclip", label: "Semiclip: All / Humans / OFF", enabled: true },
+    { id: "mode", label: i18n.t(adminId, "admin.act_force_mode"), enabled: true },
+    { id: "endround", label: i18n.t(adminId, "admin.act_end_round"), enabled: true },
+    { id: "restart", label: i18n.t(adminId, "admin.act_restart"), enabled: true },
+    { id: "escalation", label: i18n.t(adminId, "admin.act_escalation"), enabled: true },
+    { id: "semiclip", label: i18n.t(adminId, "admin.act_semiclip"), enabled: true },
     ...getCustomAdminItems("round", adminId, hasAllFlags),
-    menuBackItem(),
+    menuBackItem(adminId),
   ];
   p.showMenu(
-    { title: "Round & Modes", items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(adminId, "admin.title_round"), items, timeoutSec: 30, exitOption: true },
     (_idx, action) => {
       if (!action) return;
       if (invokeCustomAdminItem(action, adminId)) return;
@@ -503,13 +490,13 @@ function openStudiosMenu(adminId) {
   if (!p || !p.connected || p.bot) return;
 
   const items = [
-    { id: "boss", label: "Boss Studio (/bossedit)", enabled: true },
-    { id: "laser", label: "Laser Studio (/laseredit)", enabled: true },
-    { id: "materia", label: "Materia Studio (/materiaedit)", enabled: true },
-    menuBackItem(),
+    { id: "boss", label: i18n.t(adminId, "admin.studio_boss"), enabled: true },
+    { id: "laser", label: i18n.t(adminId, "admin.studio_laser"), enabled: true },
+    { id: "materia", label: i18n.t(adminId, "admin.studio_materia"), enabled: true },
+    menuBackItem(adminId),
   ];
   p.showMenu(
-    { title: "3D Map Studios", items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(adminId, "admin.title_studios"), items, timeoutSec: 30, exitOption: true },
     (_idx, action) => {
       if (!action) return;
       if (action === "back") {
@@ -529,10 +516,10 @@ function openMateriaTypeMenu(adminId, target) {
 
   const types = Array.isArray(materia.MATERIA_TYPES) ? materia.MATERIA_TYPES.slice() : [];
   const items = types.map((t) => ({ id: String(t), label: String(t).toUpperCase(), enabled: true }));
-  if (items.length < 7) items.push(menuBackItem());
+  if (items.length < 7) items.push(menuBackItem(adminId));
 
   admin.showMenu(
-    { title: `Give Materia — ${target.name}`, items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(adminId, "admin.title_give_materia", { name: target.name }), items, timeoutSec: 30, exitOption: true },
     (_idx, type) => {
       if (!type) return;
       if (type === "back") {
@@ -542,15 +529,15 @@ function openMateriaTypeMenu(adminId, target) {
       // Re-resolve by userId: the captured slot may have been recycled meanwhile
       const live = reze.players.all().find((p) => p.connected && p.userId === targetUserId);
       if (!live) {
-        admin.chat("^4[ReZE]^1 Selected player is no longer connected.");
+        admin.chat(i18n.t(adminId, "admin.player_disconnected"));
         openAdminMenu(adminId);
         return;
       }
       const inst = materia.giveMateriaToPlayer(live.id, type, { force: true });
       admin.chat(
         inst
-          ? `^4[ReZE]^1 Gave ^3${type}^1 materia to ^3${live.name}^1.`
-          : `^4[ReZE]^1 Failed to give materia to ${live.name}.`
+          ? i18n.t(adminId, "admin.chat_gave_materia", { type, target: live.name })
+          : i18n.t(adminId, "admin.chat_gave_materia_fail", { target: live.name })
       );
       openAdminMenu(adminId);
     }
@@ -562,16 +549,16 @@ function openEventsMenu(adminId) {
   if (!p || !p.connected || p.bot) return;
 
   const items = [
-    { id: "boss_here", label: "Spawn Boss Here", enabled: true },
-    { id: "boss_stop", label: "Stop Active Bosses", enabled: true },
-    { id: "laser_here", label: "Start Lasers Here", enabled: true },
-    { id: "laser_stop", label: "Stop Active Lasers", enabled: true },
-    { id: "materia_give", label: "Give Materia to Player", enabled: true },
+    { id: "boss_here", label: i18n.t(adminId, "admin.ev_boss_here"), enabled: true },
+    { id: "boss_stop", label: i18n.t(adminId, "admin.ev_boss_stop"), enabled: true },
+    { id: "laser_here", label: i18n.t(adminId, "admin.ev_laser_here"), enabled: true },
+    { id: "laser_stop", label: i18n.t(adminId, "admin.ev_laser_stop"), enabled: true },
+    { id: "materia_give", label: i18n.t(adminId, "admin.ev_materia_give"), enabled: true },
     ...getCustomAdminItems("events", adminId, hasAllFlags),
-    menuBackItem(),
+    menuBackItem(adminId),
   ];
   p.showMenu(
-    { title: "Live Events & Spawns", items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(adminId, "admin.title_events"), items, timeoutSec: 30, exitOption: true },
     (_idx, action) => {
       if (!action) return;
       if (invokeCustomAdminItem(action, adminId)) return;
@@ -582,24 +569,24 @@ function openEventsMenu(adminId) {
       switch (action) {
         case "boss_here": {
           const boss = bosses.spawnBossAtPlayer(adminId);
-          p.chat(boss ? "^4[ReZE]^1 Boss spawned here." : "^4[ReZE]^1 Boss spawn failed.");
+          p.chat(i18n.t(adminId, boss ? "admin.chat_boss_here_ok" : "admin.chat_boss_here_fail"));
           break;
         }
         case "boss_stop":
           bosses.despawnAllBosses();
-          reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${p.name}^1 stopped all active bosses.`);
+          i18n.broadcastChat("admin.chat_boss_stopped", { admin: p.name });
           break;
         case "laser_here": {
           const ok = lasers.startGauntletAtPlayer(adminId);
-          p.chat(ok ? "^4[ReZE]^1 Laser gauntlet started here." : "^4[ReZE]^1 Could not start the laser gauntlet.");
+          p.chat(i18n.t(adminId, ok ? "admin.chat_laser_here_ok" : "admin.chat_laser_here_fail"));
           break;
         }
         case "laser_stop":
           lasers.stopGauntlet(false);
-          reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${p.name}^1 stopped the active laser gauntlet.`);
+          i18n.broadcastChat("admin.chat_laser_stopped", { admin: p.name });
           break;
         case "materia_give":
-          openTargetPicker(adminId, "Give Materia — Select Player", (target) => openMateriaTypeMenu(adminId, target));
+          openTargetPicker(adminId, i18n.t(adminId, "admin.pick_give_materia"), (target) => openMateriaTypeMenu(adminId, target));
           return; // the picker chain re-opens the menu itself
       }
       openAdminMenu(adminId);
@@ -614,7 +601,7 @@ function openMapPoolMenu(adminId, page) {
   // Map changing requires the dedicated config flag (default "h"), not just
   // general admin access
   if (!isAdmin(adminId, getRequiredConfigFlag())) {
-    admin.chat("^4[ReZE]^1 You do not have permission to change the map.");
+    admin.chat(i18n.t(adminId, "admin.no_map_perm"));
     return;
   }
 
@@ -633,17 +620,17 @@ function openMapPoolMenu(adminId, page) {
   const slice = maps.slice(cur * PAGE_SIZE, cur * PAGE_SIZE + PAGE_SIZE);
 
   const items = slice.map((m) => ({ id: `map:${m}`, label: m, enabled: true }));
-  if (cur < totalPages - 1) items.push({ id: `next:${cur + 1}`, label: "\\yNext Page ->", enabled: true });
-  items.push(menuBackItem());
+  if (cur < totalPages - 1) items.push({ id: `next:${cur + 1}`, label: i18n.t(adminId, "admin.next_page"), enabled: true });
+  items.push(menuBackItem(adminId));
 
   let nextMap = "";
   try {
     const nm = typeof mapvote.getNextMap === "function" ? mapvote.getNextMap() : "";
-    if (nm) nextMap = ` | Next: ${nm}`;
+    if (nm) nextMap = i18n.t(adminId, "admin.map_next_suffix", { map: nm });
   } catch (_err) {}
 
   admin.showMenu(
-    { title: `Change Map (${cur + 1}/${totalPages})${nextMap}`, items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(adminId, "admin.title_change_map", { page: cur + 1, pages: totalPages, nextMap }), items, timeoutSec: 30, exitOption: true },
     (_idx, sel) => {
       if (!sel) return;
       if (sel === "back") {
@@ -657,10 +644,10 @@ function openMapPoolMenu(adminId, page) {
       if (sel.startsWith("map:")) {
         const mapName = sel.slice(4);
         if (!/^[a-z0-9_\-]+$/i.test(mapName)) {
-          admin.chat("^4[ReZE]^1 Invalid map name.");
+          admin.chat(i18n.t(adminId, "admin.invalid_map"));
           return;
         }
-        reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${admin.name}^1 is changing the map to ^4${mapName}^1...`);
+        i18n.broadcastChat("admin.chat_changing_map", { admin: admin.name, map: mapName });
         reze.setTimeout(() => {
           reze.server.changeMap(mapName);
         }, 0);
@@ -676,15 +663,15 @@ function openServerMenu(adminId) {
   // Map pool picker is gated on the dedicated config flag (default "h")
   const canChangeMap = isAdmin(adminId, getRequiredConfigFlag());
   const items = [
-    ...(canChangeMap ? [{ id: "map_pool", label: "Change Map (Pool Picker)", enabled: true }] : []),
-    { id: "mapvote", label: "Start Map Vote Now", enabled: true },
-    { id: "reload", label: "Hot-Reload Configs", enabled: true },
-    { id: "status", label: "Print Engine Status", enabled: true },
+    ...(canChangeMap ? [{ id: "map_pool", label: i18n.t(adminId, "admin.srv_change_map"), enabled: true }] : []),
+    { id: "mapvote", label: i18n.t(adminId, "admin.srv_mapvote"), enabled: true },
+    { id: "reload", label: i18n.t(adminId, "admin.srv_reload"), enabled: true },
+    { id: "status", label: i18n.t(adminId, "admin.srv_status"), enabled: true },
     ...getCustomAdminItems("server", adminId, hasAllFlags),
-    menuBackItem(),
+    menuBackItem(adminId),
   ];
   p.showMenu(
-    { title: "Server & Map", items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(adminId, "admin.title_server"), items, timeoutSec: 30, exitOption: true },
     (_idx, action) => {
       if (!action) return;
       if (invokeCustomAdminItem(action, adminId)) return;
@@ -696,9 +683,9 @@ function openServerMenu(adminId) {
         case "mapvote":
           if (typeof mapvote.startMapVote === "function") {
             mapvote.startMapVote(true);
-            reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${p.name}^1 started a map vote now!`);
+            i18n.broadcastChat("admin.chat_started_mapvote", { admin: p.name });
           } else {
-            p.chat("^4[ReZE]^1 Map vote is not available.");
+            p.chat(i18n.t(adminId, "admin.mapvote_unavailable"));
           }
           openAdminMenu(adminId);
           break;
@@ -708,7 +695,7 @@ function openServerMenu(adminId) {
           break;
         case "status":
           cmdStatus(adminId);
-          p.chat("^4[ReZE]^1 Diagnostics printed to your console.");
+          p.chat(i18n.t(adminId, "admin.diagnostics_printed"));
           openAdminMenu(adminId);
           break;
         case "back":
@@ -731,27 +718,27 @@ export function openAdminMenu(id) {
   if (!p || !p.connected || p.bot) return false;
 
   if (!isAdmin(id)) {
-    p.chat("^4[ReZE]^1 You do not have permission to open the Admin Menu.");
+    p.chat(i18n.t(id, "admin.no_perm"));
     return false;
   }
 
   // 7-category single-page root menu: 6 categories + optional Custom Tools + "<- Back to Main Menu"
   const customRootItems = getCustomAdminItems("custom", id, hasAllFlags);
   const items = [
-    { id: "players", label: "\\yPlayers & Teams", enabled: true },
-    { id: "economy", label: "\\yEconomy & RPG", enabled: true },
-    { id: "round", label: "\\yRound & Modes", enabled: true },
-    { id: "studios", label: "\\y3D Map Studios", enabled: true },
-    { id: "events", label: "\\yLive Events & Spawns", enabled: true },
-    { id: "server", label: "\\yServer & Map", enabled: true },
+    { id: "players", label: i18n.t(id, "admin.cat_players"), enabled: true },
+    { id: "economy", label: i18n.t(id, "admin.cat_economy"), enabled: true },
+    { id: "round", label: i18n.t(id, "admin.cat_round"), enabled: true },
+    { id: "studios", label: i18n.t(id, "admin.cat_studios"), enabled: true },
+    { id: "events", label: i18n.t(id, "admin.cat_events"), enabled: true },
+    { id: "server", label: i18n.t(id, "admin.cat_server"), enabled: true },
   ];
   if (customRootItems.length > 0) {
-    items.push({ id: "custom", label: "\\yCustom Tools", enabled: true });
+    items.push({ id: "custom", label: i18n.t(id, "admin.cat_custom"), enabled: true });
   }
-  items.push({ id: "back_main", label: "\\r<- Back to Main Menu", enabled: true });
+  items.push({ id: "back_main", label: i18n.t(id, "admin.back_main"), enabled: true });
 
   p.showMenu(
-    { title: "ReZE Admin Menu", items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(id, "admin.title_root"), items, timeoutSec: 30, exitOption: true },
     (_idx, action) => {
       if (!action) return;
       switch (action) {

@@ -1,5 +1,6 @@
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import { applyModelForPlayer, resetModelForPlayer } from "./models.js";
 import { canPlayerUseClass, findClass, findFirstClassForRole } from "./registry.js";
 import { state } from "./state.js";
@@ -224,13 +225,23 @@ export function applyClass(id) {
   return applyPlayerClassInternal(id, true);
 }
 
+function locClassName(playerId, cls) {
+  if (!cls) return "";
+  if (cls.key) {
+    const k = `class_names.${cls.key}`;
+    const v = i18n.t(playerId, k);
+    if (v !== k) return v;
+  }
+  return cls.name;
+}
+
 export function openClassMenu(id, team = null) {
   if (!isValidPlayerId(id)) return;
   const p = reze.players.byId(id);
   if (!p || !p.connected || p.bot) return;
 
   if (!state.cfgAllowMenu) {
-    p.chat("^4[ReZE]^1 Class selection menu is currently disabled.");
+    p.chat(i18n.t(id, "classes.menu_disabled"));
     return;
   }
 
@@ -244,26 +255,27 @@ export function openClassMenu(id, team = null) {
     const isNext = state.playerNextClass[id][targetTeam] === cls.id;
     const allowed = canPlayerUseClass(id, cls);
 
+    const clsName = locClassName(id, cls);
     let label;
     if (!allowed) {
-      label = `${cls.name} \\r[Restricted]\\w \\d(HP:${Math.round(cls.health)} SPD:${Math.round(cls.speed)})\\w`;
+      label = `${clsName} ${i18n.t(id, "classes.tag_restricted")}\\w \\d(HP:${Math.round(cls.health)} SPD:${Math.round(cls.speed)})\\w`;
     } else if (isCurrent) {
-      label = `${cls.name} \\y[Active]\\w \\d(HP:${Math.round(cls.health)} SPD:${Math.round(cls.speed)})\\w`;
+      label = `${clsName} ${i18n.t(id, "classes.tag_active")}\\w \\d(HP:${Math.round(cls.health)} SPD:${Math.round(cls.speed)})\\w`;
     } else if (isNext) {
-      label = `${cls.name} \\y[Next]\\w \\d(HP:${Math.round(cls.health)} SPD:${Math.round(cls.speed)})\\w`;
+      label = `${clsName} ${i18n.t(id, "classes.tag_next")}\\w \\d(HP:${Math.round(cls.health)} SPD:${Math.round(cls.speed)})\\w`;
     } else {
-      label = `${cls.name} \\d(HP:${Math.round(cls.health)} SPD:${Math.round(cls.speed)} KB:${cls.knockbackRes.toFixed(2)})\\w`;
+      label = `${clsName} \\d(HP:${Math.round(cls.health)} SPD:${Math.round(cls.speed)} KB:${cls.knockbackRes.toFixed(2)})\\w`;
     }
 
     items.push({ id: String(cls.id), label, enabled: allowed });
   }
 
   if (items.length === 0) {
-    p.chat("^4[ReZE]^1 No selectable classes available for this team.");
+    p.chat(i18n.t(id, "classes.no_classes"));
     return;
   }
 
-  const title = `[ReZE] ${targetTeam === core.Team.ZOMBIE ? "Zombie" : "Human"} Classes`;
+  const title = i18n.t(id, targetTeam === core.Team.ZOMBIE ? "classes.title_zombie" : "classes.title_human");
   p.showMenu(
     { title, items, timeoutSec: 30, exitOption: true },
     (_itemIdx, itemId) => {
@@ -282,8 +294,9 @@ function handleClassSelection(id, classId) {
   const cls = findClass(classId);
   if (!cls) return;
 
+  const clsName = locClassName(id, cls);
   if (!canPlayerUseClass(id, cls)) {
-    p.chat(`^4[ReZE]^1 You do not have permission to select ^3${cls.name}^1.`);
+    p.chat(i18n.t(id, "classes.no_permission", { name: clsName }));
     return;
   }
 
@@ -314,19 +327,22 @@ function handleClassSelection(id, classId) {
     role !== core.Role.HERO
   ) {
     if (state.playerClassId[id] === cls.id) {
-      p.chat(`^4[ReZE]^1 You are already playing as ^3${cls.name}^1.`);
+      p.chat(i18n.t(id, "classes.already_playing", { name: clsName }));
     } else if (!state.switchedThisRound[id]) {
       state.switchedThisRound[id] = 1;
       state.playerClassId[id] = cls.id;
       applyPlayerClassInternal(id, true);
-      p.chat(`^4[ReZE]^1 Switched to ^3${cls.name}^1 immediately! (Instant switch used for this round)`);
+      p.chat(i18n.t(id, "classes.switched_instant", { name: clsName }));
     } else {
-      p.chat(
-        `^4[ReZE]^1 Instant class switch already used this round — ^3${cls.name}^1 will apply next round.`
-      );
+      p.chat(i18n.t(id, "classes.switch_used", { name: clsName }));
     }
   } else {
-    const teamLabel = team === core.Team.ZOMBIE ? "zombie" : "human";
-    p.chat(`^4[ReZE]^1 Selected ^3${cls.name}^1. It will apply on your next ${teamLabel} spawn.`);
+    p.chat(
+      i18n.t(
+        id,
+        team === core.Team.ZOMBIE ? "classes.selected_next_zombie" : "classes.selected_next_human",
+        { name: clsName }
+      )
+    );
   }
 }

@@ -1,4 +1,5 @@
 import * as reze from "reze";
+import * as i18n from "../../core/i18n.js";
 import {
   bindAimedBspSource,
   deleteZone,
@@ -44,9 +45,9 @@ function openPagedMenu(playerId, title, entries, onPick, page = 0) {
     items.push({ id: e.id, label: e.label, enabled: e.enabled !== false });
   }
   if (totalPages > 1) {
-    if (cur > 0) items.push({ id: "__prev", label: `\\y<< Prev (${cur}/${totalPages})`, enabled: true });
+    if (cur > 0) items.push({ id: "__prev", label: i18n.t(playerId, "editor.nav_prev", { cur, total: totalPages }), enabled: true });
     if (cur < totalPages - 1) {
-      items.push({ id: "__next", label: `\\yNext (${cur + 2}/${totalPages}) >>`, enabled: true });
+      items.push({ id: "__next", label: i18n.t(playerId, "editor.nav_next", { next: cur + 2, total: totalPages }), enabled: true });
     }
   }
 
@@ -107,38 +108,38 @@ export function openEditorMenu(playerId) {
   const sel = selectedZoneOf(session);
   session.menuOpen = true;
 
+  const noneTag = i18n.t(playerId, "editor.none_selected");
+  const customLbl = (adapter && adapter.customMenuLabel) || i18n.t(playerId, "editor.custom_default");
   const items = [
-    { id: "set_a", label: (adapter && adapter.pointALabel) || "Set Point A (Emitter) at Crosshair", enabled: true },
-    { id: "set_b", label: (adapter && adapter.pointBLabel) || "Set Point B & Build Zone", enabled: true },
+    { id: "set_a", label: (adapter && adapter.pointALabel) || i18n.t(playerId, "editor.set_point_a"), enabled: true },
+    { id: "set_b", label: (adapter && adapter.pointBLabel) || i18n.t(playerId, "editor.set_point_b"), enabled: true },
     {
       id: "finetune",
-      label: sel ? `Fine-Tune Zone #${sel.id}` : "Fine-Tune Zone (none selected)",
+      label: sel ? i18n.t(playerId, "editor.finetune_id", { id: sel.id }) : i18n.t(playerId, "editor.finetune_none"),
       enabled: !!sel,
     },
     {
       id: "trigger",
-      label: sel ? "Trigger & Intensity" : "Trigger & Intensity (none selected)",
+      label: sel ? i18n.t(playerId, "editor.trigger_label") : `${i18n.t(playerId, "editor.trigger_label")} ${noneTag}`,
       enabled: !!sel,
     },
     ...(adapter && typeof adapter.getCustomMenuItems === "function"
       ? [
           {
             id: "custom",
-            label: sel
-              ? adapter.customMenuLabel || "Objectives & Path"
-              : `${adapter.customMenuLabel || "Objectives & Path"} (none selected)`,
+            label: sel ? customLbl : `${customLbl} ${noneTag}`,
             enabled: !!sel,
           },
         ]
       : []),
-    { id: "test", label: "Test Selected Zone", enabled: !!sel && !session.testing },
-    { id: "list", label: `Zones List (${session.zones.length})`, enabled: true },
-    { id: "noclip", label: `Toggle Noclip (now ${session.noclip ? "ON" : "OFF"})`, enabled: true },
-    { id: "export", label: "Export JSON to Console", enabled: true },
+    { id: "test", label: i18n.t(playerId, "editor.test_zone"), enabled: !!sel && !session.testing },
+    { id: "list", label: i18n.t(playerId, "editor.zones_list", { count: session.zones.length }), enabled: true },
+    { id: "noclip", label: i18n.t(playerId, "editor.toggle_noclip", { state: i18n.t(playerId, session.noclip ? "hud.state_on" : "hud.state_off") }), enabled: true },
+    { id: "export", label: i18n.t(playerId, "editor.export_json"), enabled: true },
   ];
 
   p.showMenu(
-    { title: `${adapter && adapter.label ? adapter.label : "Zone"} Editor`, items, timeoutSec: 0, exitOption: true },
+    { title: i18n.t(playerId, "editor.title_editor", { label: adapter && adapter.label ? adapter.label : i18n.t(playerId, "editor.zone_word") }), items, timeoutSec: 0, exitOption: true },
     (_idx, itemId) => {
       if (!itemId) {
         exitEditor(playerId);
@@ -147,14 +148,14 @@ export function openEditorMenu(playerId) {
       switch (itemId) {
         case "set_a": {
           const pos = setDraftEmitter(playerId);
-          p.chat(`^4[ReZE]^1 Point A set at ${fmtPos(pos)} — now Set Point B.`);
+          p.chat(i18n.t(playerId, "editor.chat_point_a", { pos: fmtPos(pos) }));
           openEditorMenu(playerId);
           break;
         }
         case "set_b": {
           const zone = setDraftEndAndBuild(playerId);
-          if (zone) p.chat(`^4[ReZE]^1 Zone #${zone.id} built and saved.`);
-          else p.chat("^4[ReZE]^1 Could not build a zone (no adapter or invalid points).");
+          if (zone) p.chat(i18n.t(playerId, "editor.chat_zone_built", { id: zone.id }));
+          else p.chat(i18n.t(playerId, "editor.chat_zone_build_fail"));
           openEditorMenu(playerId);
           break;
         }
@@ -179,7 +180,7 @@ export function openEditorMenu(playerId) {
           if (p.alive && ent && ent.valid) {
             ent.moveType = session.noclip ? MOVETYPE_NOCLIP : MOVETYPE_WALK;
           }
-          p.chat(`^4[ReZE]^1 Noclip ${session.noclip ? "^3ON" : "OFF"}^1.`);
+          p.chat(i18n.t(playerId, session.noclip ? "editor.chat_noclip_on" : "editor.chat_noclip_off"));
           openEditorMenu(playerId);
           break;
         }
@@ -212,7 +213,7 @@ function openCustomMenu(playerId, page = 0) {
   for (const e of customItems) {
     entries.push({ id: e.id, label: e.label, enabled: e.enabled !== false });
   }
-  entries.push({ id: "back", label: "\\wBack", enabled: true });
+  entries.push({ id: "back", label: i18n.t(playerId, "editor.back"), enabled: true });
 
   return openPagedMenu(
     playerId,
@@ -250,7 +251,7 @@ function openFineTuneMenu(playerId) {
   const adapter = getAdapter(session.typeKey);
   const sel = selectedZoneOf(session);
   if (!sel) {
-    p.chat("^4[ReZE]^1 No zone selected.");
+    p.chat(i18n.t(playerId, "editor.no_zone_selected"));
     openEditorMenu(playerId);
     return false;
   }
@@ -264,9 +265,9 @@ function openFineTuneMenu(playerId) {
     for (const e of customItems) {
       entries.push({ id: e.id, label: e.label, enabled: e.enabled !== false });
     }
-    entries.push({ id: "back", label: "\\wBack", enabled: true });
+    entries.push({ id: "back", label: i18n.t(playerId, "editor.back"), enabled: true });
 
-    return openPagedMenu(playerId, `Fine-Tune Zone #${sel.id}`, entries, (itemId) => {
+    return openPagedMenu(playerId, i18n.t(playerId, "editor.finetune_id", { id: sel.id }), entries, (itemId) => {
       if (itemId === "back") {
         openEditorMenu(playerId);
         return;
@@ -275,7 +276,7 @@ function openFineTuneMenu(playerId) {
         const i = YAW_SNAP_STEPS.indexOf(session.snapYawDeg);
         session.snapYawDeg = YAW_SNAP_STEPS[(i + 1) % YAW_SNAP_STEPS.length];
         nudgeSelectedZone(playerId, "snapYaw", session.snapYawDeg);
-        p.chat(`^4[ReZE]^1 Yaw snap -> ${session.snapYawDeg}°.`);
+        p.chat(i18n.t(playerId, "editor.chat_yaw_snap", { deg: session.snapYawDeg }));
         openFineTuneMenu(playerId);
         return;
       }
@@ -283,9 +284,7 @@ function openFineTuneMenu(playerId) {
       if (picked) {
         const z = nudgeSelectedZone(playerId, picked.field, picked.delta);
         if (z) {
-          p.chat(
-            `^4[ReZE]^1 ${picked.field} ${picked.delta >= 0 ? "+" : ""}${picked.delta} -> zone #${z.id} saved.`
-          );
+          p.chat(i18n.t(playerId, "editor.chat_nudge_saved", { field: picked.field, delta: `${picked.delta >= 0 ? "+" : ""}${picked.delta}`, id: z.id }));
         }
         openFineTuneMenu(playerId);
       }
@@ -293,20 +292,20 @@ function openFineTuneMenu(playerId) {
   }
 
   const items = [
-    { id: "width+", label: "Width +16", enabled: true },
-    { id: "width-", label: "Width -16", enabled: true },
-    { id: "sweep+", label: "Sweep +32", enabled: true },
-    { id: "sweep-", label: "Sweep -32", enabled: true },
-    { id: "floor+", label: "FloorZ +4", enabled: true },
-    { id: "floor-", label: "FloorZ -4", enabled: true },
-    { id: "flip", label: "Flip Direction 180°", enabled: true },
-    { id: "yaw", label: `Cycle Yaw Snap (now ${session.snapYawDeg}°)`, enabled: true },
-    { id: "reprobe", label: "Re-Probe Corridor Walls", enabled: true },
-    { id: "back", label: "\\wBack", enabled: true },
+    { id: "width+", label: i18n.t(playerId, "editor.ft_width_p"), enabled: true },
+    { id: "width-", label: i18n.t(playerId, "editor.ft_width_m"), enabled: true },
+    { id: "sweep+", label: i18n.t(playerId, "editor.ft_sweep_p"), enabled: true },
+    { id: "sweep-", label: i18n.t(playerId, "editor.ft_sweep_m"), enabled: true },
+    { id: "floor+", label: i18n.t(playerId, "editor.ft_floor_p"), enabled: true },
+    { id: "floor-", label: i18n.t(playerId, "editor.ft_floor_m"), enabled: true },
+    { id: "flip", label: i18n.t(playerId, "editor.ft_flip"), enabled: true },
+    { id: "yaw", label: i18n.t(playerId, "editor.ft_yaw", { deg: session.snapYawDeg }), enabled: true },
+    { id: "reprobe", label: i18n.t(playerId, "editor.ft_reprobe"), enabled: true },
+    { id: "back", label: i18n.t(playerId, "editor.back"), enabled: true },
   ];
 
   p.showMenu(
-    { title: `Fine-Tune Zone #${sel.id}`, items, timeoutSec: 0, exitOption: true },
+    { title: i18n.t(playerId, "editor.finetune_id", { id: sel.id }), items, timeoutSec: 0, exitOption: true },
     (_idx, itemId) => {
       if (!itemId) {
         exitEditor(playerId);
@@ -320,7 +319,7 @@ function openFineTuneMenu(playerId) {
         const i = YAW_SNAP_STEPS.indexOf(session.snapYawDeg);
         session.snapYawDeg = YAW_SNAP_STEPS[(i + 1) % YAW_SNAP_STEPS.length];
         nudgeSelectedZone(playerId, "snapYaw", session.snapYawDeg);
-        p.chat(`^4[ReZE]^1 Yaw snap -> ${session.snapYawDeg}°.`);
+        p.chat(i18n.t(playerId, "editor.chat_yaw_snap", { deg: session.snapYawDeg }));
         openFineTuneMenu(playerId);
         return;
       }
@@ -328,7 +327,7 @@ function openFineTuneMenu(playerId) {
       if (action) {
         const z = nudgeSelectedZone(playerId, action[0], action[1]);
         if (z) {
-          p.chat(`^4[ReZE]^1 ${action[0]} ${action[1] >= 0 ? "+" : ""}${action[1]} -> zone #${z.id} saved.`);
+          p.chat(i18n.t(playerId, "editor.chat_nudge_saved", { field: action[0], delta: `${action[1] >= 0 ? "+" : ""}${action[1]}`, id: z.id }));
         }
         openFineTuneMenu(playerId);
       }
@@ -345,7 +344,7 @@ function openTriggerMenu(playerId) {
   const adapter = getAdapter(session.typeKey);
   const sel = selectedZoneOf(session);
   if (!sel) {
-    p.chat("^4[ReZE]^1 No zone selected.");
+    p.chat(i18n.t(playerId, "editor.no_zone_selected"));
     openEditorMenu(playerId);
     return false;
   }
@@ -359,9 +358,9 @@ function openTriggerMenu(playerId) {
     for (const e of customItems) {
       entries.push({ id: e.id, label: e.label, enabled: e.enabled !== false });
     }
-    entries.push({ id: "back", label: "\\wBack", enabled: true });
+    entries.push({ id: "back", label: i18n.t(playerId, "editor.back"), enabled: true });
 
-    return openPagedMenu(playerId, `Trigger & Intensity #${sel.id}`, entries, (itemId) => {
+    return openPagedMenu(playerId, i18n.t(playerId, "editor.title_trigger", { id: sel.id }), entries, (itemId) => {
       if (itemId === "back") {
         openEditorMenu(playerId);
         return;
@@ -369,11 +368,9 @@ function openTriggerMenu(playerId) {
       if (itemId === "bsp_aim") {
         const res = bindAimedBspSource(playerId);
         if (res.ok) {
-          p.chat(`^4[ReZE]^1 Bound zone #${res.zone.id} -> ^3${res.label}^1 (trigger=^3bsp_trigger^1)!`);
+          p.chat(i18n.t(playerId, "editor.chat_bound_bsp", { id: res.zone.id, label: res.label }));
         } else {
-          p.chat(
-            "^4[ReZE]^1 No button/breakable/trigger aimed or within 192u — fly closer & aim at it, or use Pick Nearby BSP Object."
-          );
+          p.chat(i18n.t(playerId, "editor.chat_no_bsp_aim"));
         }
         openTriggerMenu(playerId);
         return;
@@ -395,19 +392,19 @@ function openTriggerMenu(playerId) {
   const curTrigger = sel.trigger || modes[0] || "final_hold";
 
   const items = [
-    { id: "mode", label: `Cycle Trigger Mode (now: ${curTrigger})`, enabled: true },
-    { id: "bsp_aim", label: "Bind Aimed / Nearby Map Object (Crosshair)", enabled: true },
-    { id: "bsp", label: "Pick Nearby BSP Object...", enabled: true },
-    { id: "delay+", label: "Trigger Delay +2s", enabled: true },
-    { id: "delay-", label: "Trigger Delay -2s", enabled: true },
-    { id: "intensity", label: `Toggle Intensity (now: ${sel.intensity || "normal"})`, enabled: true },
-    { id: "dur+", label: "Duration +3s", enabled: true },
-    { id: "dur-", label: "Duration -3s", enabled: true },
-    { id: "back", label: "\\wBack", enabled: true },
+    { id: "mode", label: i18n.t(playerId, "editor.tr_mode", { mode: curTrigger }), enabled: true },
+    { id: "bsp_aim", label: i18n.t(playerId, "editor.tr_bsp_aim"), enabled: true },
+    { id: "bsp", label: i18n.t(playerId, "editor.tr_bsp_pick"), enabled: true },
+    { id: "delay+", label: i18n.t(playerId, "editor.tr_delay_p"), enabled: true },
+    { id: "delay-", label: i18n.t(playerId, "editor.tr_delay_m"), enabled: true },
+    { id: "intensity", label: i18n.t(playerId, "editor.tr_intensity", { value: sel.intensity || "normal" }), enabled: true },
+    { id: "dur+", label: i18n.t(playerId, "editor.tr_dur_p"), enabled: true },
+    { id: "dur-", label: i18n.t(playerId, "editor.tr_dur_m"), enabled: true },
+    { id: "back", label: i18n.t(playerId, "editor.back"), enabled: true },
   ];
 
   p.showMenu(
-    { title: `Trigger & Intensity #${sel.id}`, items, timeoutSec: 0, exitOption: true },
+    { title: i18n.t(playerId, "editor.title_trigger", { id: sel.id }), items, timeoutSec: 0, exitOption: true },
     (_idx, itemId) => {
       if (!itemId) {
         exitEditor(playerId);
@@ -420,11 +417,9 @@ function openTriggerMenu(playerId) {
       if (itemId === "bsp_aim") {
         const res = bindAimedBspSource(playerId);
         if (res.ok) {
-          p.chat(`^4[ReZE]^1 Bound zone #${res.zone.id} -> ^3${res.label}^1 (trigger=^3bsp_trigger^1)!`);
+          p.chat(i18n.t(playerId, "editor.chat_bound_bsp", { id: res.zone.id, label: res.label }));
         } else {
-          p.chat(
-            "^4[ReZE]^1 No button/breakable/trigger aimed or within 192u — fly closer & aim at it, or use Pick Nearby BSP Object."
-          );
+          p.chat(i18n.t(playerId, "editor.chat_no_bsp_aim"));
         }
         openTriggerMenu(playerId);
         return;
@@ -458,7 +453,7 @@ function openBspTriggerPicker(playerId, page = 0) {
   if (!p || !session) return false;
   const sel = selectedZoneOf(session);
   if (!sel || !sel.origin) {
-    p.chat("^4[ReZE]^1 No zone selected.");
+    p.chat(i18n.t(playerId, "editor.no_zone_selected"));
     openTriggerMenu(playerId);
     return false;
   }
@@ -496,16 +491,16 @@ function openBspTriggerPicker(playerId, page = 0) {
       enabled: true,
     };
   });
-  entries.push({ id: "bsp_clear", label: "\\rClear BSP target (none)", enabled: true });
-  entries.push({ id: "back", label: "\\wBack", enabled: true });
+  entries.push({ id: "bsp_clear", label: i18n.t(playerId, "editor.bsp_clear"), enabled: true });
+  entries.push({ id: "back", label: i18n.t(playerId, "editor.back"), enabled: true });
 
   if (entries.length <= 2) {
-    p.chat("^4[ReZE]^1 No button/breakable/trigger BSP objects found on this map.");
+    p.chat(i18n.t(playerId, "editor.no_bsp_found"));
   }
 
   return openPagedMenu(
     playerId,
-    "Pick BSP Trigger",
+    i18n.t(playerId, "editor.title_pick_bsp"),
     entries,
     (itemId) => {
       if (itemId === "back") {
@@ -514,7 +509,7 @@ function openBspTriggerPicker(playerId, page = 0) {
       }
       if (itemId === "bsp_clear") {
         nudgeSelectedZone(playerId, "bspTargetname", "");
-        p.chat("^4[ReZE]^1 BSP trigger target cleared.");
+        p.chat(i18n.t(playerId, "editor.chat_bsp_cleared"));
         openTriggerMenu(playerId);
         return;
       }
@@ -522,7 +517,7 @@ function openBspTriggerPicker(playerId, page = 0) {
         const tn = itemId.slice(4);
         nudgeSelectedZone(playerId, "trigger", "bsp_trigger");
         nudgeSelectedZone(playerId, "bspTargetname", tn);
-        p.chat(`^4[ReZE]^1 Zone bound to ^3${formatBspSource(tn)}^1 (trigger=^3bsp_trigger^1).`);
+        p.chat(i18n.t(playerId, "editor.chat_bsp_bound", { source: formatBspSource(tn) }));
         openTriggerMenu(playerId);
       }
     },
@@ -552,17 +547,20 @@ function openZoneListMenu(playerId, page = 0) {
     });
   }
   if (totalPages > 1) {
-    if (cur > 0) items.push({ id: "__prev", label: `\\y<< Prev (${cur}/${totalPages})`, enabled: true });
+    if (cur > 0) items.push({ id: "__prev", label: i18n.t(playerId, "editor.nav_prev", { cur, total: totalPages }), enabled: true });
     if (cur < totalPages - 1) {
-      items.push({ id: "__next", label: `\\yNext (${cur + 2}/${totalPages}) >>`, enabled: true });
+      items.push({ id: "__next", label: i18n.t(playerId, "editor.nav_next", { next: cur + 2, total: totalPages }), enabled: true });
     }
   }
-  items.push({ id: "delete", label: "\\rDelete Selected Zone", enabled: session.selectedZoneId != null });
-  items.push({ id: "back", label: "\\wBack", enabled: true });
+  items.push({ id: "delete", label: i18n.t(playerId, "editor.delete_zone"), enabled: session.selectedZoneId != null });
+  items.push({ id: "back", label: i18n.t(playerId, "editor.back"), enabled: true });
 
   p.showMenu(
     {
-      title: totalPages > 1 ? `Zones (${zones.length}) (${cur + 1}/${totalPages})` : `Zones (${zones.length})`,
+      title:
+        totalPages > 1
+          ? i18n.t(playerId, "editor.title_zones_paged", { count: zones.length, page: cur + 1, pages: totalPages })
+          : i18n.t(playerId, "editor.title_zones", { count: zones.length }),
       items,
       timeoutSec: 0,
       exitOption: true,
@@ -588,7 +586,7 @@ function openZoneListMenu(playerId, page = 0) {
         if (session.selectedZoneId != null) {
           const id = session.selectedZoneId;
           deleteZone(playerId, id);
-          p.chat(`^4[ReZE]^1 Zone #${id} deleted.`);
+          p.chat(i18n.t(playerId, "editor.chat_deleted", { id }));
         }
         openZoneListMenu(playerId, 0);
         return;
@@ -597,7 +595,7 @@ function openZoneListMenu(playerId, page = 0) {
         const zone = selectZone(playerId, itemId.slice(5));
         if (zone) {
           teleportAboveZone(playerId, zone);
-          p.chat(`^4[ReZE]^1 Selected zone #${zone.id} and teleported above it.`);
+          p.chat(i18n.t(playerId, "editor.chat_selected", { id: zone.id }));
         }
         openZoneListMenu(playerId, cur);
       }
@@ -615,13 +613,13 @@ function testSelectedZone(playerId) {
   const p = reze.players.byId(playerId);
   if (!session || !p || !p.connected) return false;
   if (session.testing) {
-    if (!p.bot && !p.hltv) p.chat("^4[ReZE]^1 Already testing a zone — wait for it to finish.");
+    if (!p.bot && !p.hltv) p.chat(i18n.t(playerId, "editor.chat_already_testing"));
     return false;
   }
   const adapter = getAdapter(session.typeKey);
   const zone = selectedZoneOf(session);
   if (!zone || !adapter || typeof adapter.onTestZone !== "function") {
-    if (!p.bot && !p.hltv) p.chat("^4[ReZE]^1 No zone selected to test.");
+    if (!p.bot && !p.hltv) p.chat(i18n.t(playerId, "editor.chat_no_zone_test"));
     return false;
   }
 
@@ -689,5 +687,5 @@ export function printExportToPlayer(p, typeKey = "laser") {
   for (let i = 0; i < json.length; i += EXPORT_CHUNK_CHARS) {
     p.consolePrint(json.slice(i, i + EXPORT_CHUNK_CHARS) + "\n");
   }
-  p.chat(`^4[ReZE]^1 Zone JSON (${json.length} chars) printed to your console.`);
+  p.chat(i18n.t(p.id, "editor.chat_exported", { chars: json.length }));
 }

@@ -1,3 +1,4 @@
+import * as i18n from "../../core/i18n.js";
 import { stripQuotes } from "./schema.js";
 
 export function registerProfileRuntime({
@@ -48,52 +49,52 @@ export function registerProfileRuntime({
 
   function cmdChatRegister(p, args) {
     if (args.length < 2) {
-      p.chat("^4[ReZE]^1 Usage: /register <user> <pass>");
+      p.chat(i18n.t(p.id, "profiles.usage_register"));
       return;
     }
     const r = registerAccount(p.id, args[0], args.slice(1).join(" "));
     p.chat(
       r.ok
-        ? `^4[ReZE]^1 Account ^3${args[0]}^1 registered. Auto-login token set.`
-        : `^4[ReZE]^1 Register failed: ^3${r.reason}^1`
+        ? i18n.t(p.id, "profiles.register_ok", { user: args[0] })
+        : i18n.t(p.id, "profiles.register_fail", { reason: r.reason })
     );
   }
 
   function cmdChatLogin(p, args) {
     if (args.length < 2) {
-      p.chat("^4[ReZE]^1 Usage: /login <user> <pass>");
+      p.chat(i18n.t(p.id, "profiles.usage_login"));
       return;
     }
     const waitSec = getLoginLockRemaining(p.id, p.ip);
     if (waitSec > 0) {
-      p.chat(`^4[ReZE]^1 Login blocked: too many failed attempts — try again in ^3${waitSec}s^1.`);
+      p.chat(i18n.t(p.id, "profiles.login_throttled", { seconds: waitSec }));
       return;
     }
     const r = loginAccount(p.id, args[0], args.slice(1).join(" "));
     p.chat(
       r.ok
-        ? `^4[ReZE]^1 Logged in as ^3${args[0]}^1 — profile loaded.`
-        : `^4[ReZE]^1 Login failed: ^3${r.reason}^1`
+        ? i18n.t(p.id, "profiles.login_ok", { user: args[0] })
+        : i18n.t(p.id, "profiles.login_fail", { reason: r.reason })
     );
   }
 
   function cmdChatChangePass(p, args) {
     if (args.length < 2) {
-      p.chat("^4[ReZE]^1 Usage: /changepass <oldpass> <newpass>");
+      p.chat(i18n.t(p.id, "profiles.usage_changepass"));
       return;
     }
     const r = changePassword(p.id, args[0], args.slice(1).join(" "));
     p.chat(
       r.ok
-        ? "^4[ReZE]^1 Password changed. A fresh auto-login token was set."
-        : `^4[ReZE]^1 Change password failed: ^3${r.reason}^1`
+        ? i18n.t(p.id, "profiles.changepass_ok")
+        : i18n.t(p.id, "profiles.changepass_fail", { reason: r.reason })
     );
   }
 
   function printProfileSummary(p, target) {
     const profile = getProfileForPlayerId(target.id);
     if (!profile) {
-      p.chat("^4[ReZE]^1 No profile bound for that player.");
+      p.chat(i18n.t(p.id, "profiles.no_profile"));
       return;
     }
     const eco = profile.economy || {};
@@ -102,16 +103,39 @@ export function registerProfileRuntime({
     const secs = Math.floor(Number(profile.playtimeSec) || 0);
     const playtime = `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m ${secs % 60}s`;
     const locked = isProfileLocked(profile);
-    const acc = locked ? `locked (${profile.account.username})` : "unlocked";
-    p.chat(`^4[ReZE]^1 Profile ^3${profile.lastName}^1 [${profile.profileId}]`);
+    const acc = locked
+      ? i18n.t(p.id, "profiles.account_locked", { user: profile.account.username })
+      : i18n.t(p.id, "profiles.account_unlocked");
+    p.chat(i18n.t(p.id, "profiles.header", { name: profile.lastName, id: profile.profileId }));
     p.chat(
-      `^1 Level ^4${eco.level ?? 1}^1 | XP ^4${eco.xp ?? 0}^1 | AP ^4${eco.credits ?? 0}^1 | Playtime ^4${playtime}^1`
+      i18n.t(p.id, "profiles.line_level", {
+        level: eco.level ?? 1,
+        xp: eco.xp ?? 0,
+        ap: eco.credits ?? 0,
+        playtime,
+      })
     );
     p.chat(
-      `^1 Account: ^3${acc}^1 | SP human ^4${rpg.bonusHumanSp ?? 0}^1 (${(rpg.humanAllocated || []).length} nodes) | zombie ^4${rpg.bonusZombieSp ?? 0}^1 (${(rpg.zombieAllocated || []).length} nodes)`
+      i18n.t(p.id, "profiles.line_account", {
+        account: acc,
+        humanSp: rpg.bonusHumanSp ?? 0,
+        humanNodes: (rpg.humanAllocated || []).length,
+        zombieSp: rpg.bonusZombieSp ?? 0,
+        zombieNodes: (rpg.zombieAllocated || []).length,
+      })
     );
     p.chat(
-      `^1 Career: escapes ^4${career.escapes ?? 0}^1 | kills ^4${career.kills ?? 0}^1 (HS ^4${career.headshots ?? 0}^1) | assists ^4${career.assists ?? 0}^1 | infects ^4${career.infects ?? 0}^1 (best ^4${career.bestRoundInfects ?? 0}^1) | bosses ^4${career.bossKills ?? 0}^1 | dmg ^4${career.totalDamage ?? 0}^1 | feats ^4${(profile.featsUnlocked || []).length}^1`
+      i18n.t(p.id, "profiles.line_career", {
+        escapes: career.escapes ?? 0,
+        kills: career.kills ?? 0,
+        headshots: career.headshots ?? 0,
+        assists: career.assists ?? 0,
+        infects: career.infects ?? 0,
+        bestInfects: career.bestRoundInfects ?? 0,
+        bosses: career.bossKills ?? 0,
+        damage: career.totalDamage ?? 0,
+        feats: (profile.featsUnlocked || []).length,
+      })
     );
   }
 
@@ -119,10 +143,10 @@ export function registerProfileRuntime({
     const metric = (args[0] || "level").toLowerCase();
     const lb = getLeaderboard(metric, 5);
     if (lb.length === 0) {
-      p.chat("^4[ReZE]^1 No profiles yet.");
+      p.chat(i18n.t(p.id, "profiles.no_profiles_yet"));
       return;
     }
-    p.chat(`^4[ReZE]^1 Top 5 by ^3${metric}^1:`);
+    p.chat(i18n.t(p.id, "profiles.top_header", { metric }));
     lb.forEach((e, i) => {
       const val =
         metric === "escapes"
@@ -136,7 +160,15 @@ export function registerProfileRuntime({
                 : metric === "xp"
                   ? e.xp
                   : e.level;
-      p.chat(`^3 ${i + 1}.^1 ${e.name} — ^4${val}^1 (Lv ${e.level}, ${e.xp} XP)`);
+      p.chat(
+        i18n.t(p.id, "profiles.top_row", {
+          rank: i + 1,
+          name: e.name,
+          value: val,
+          level: e.level,
+          xp: e.xp,
+        })
+      );
     });
   }
 
@@ -265,7 +297,7 @@ export function registerProfileRuntime({
     } else if (name === "profile") {
       const target = args.length > 0 ? findPlayerByArg(args[0]) : p;
       if (!target) {
-        p.chat(`^4[ReZE]^1 Player '${args[0]}' not found.`);
+        p.chat(i18n.t(p.id, "profiles.player_not_found", { query: args[0] }));
         return;
       }
       printProfileSummary(p, target);

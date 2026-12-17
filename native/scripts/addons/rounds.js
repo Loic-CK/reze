@@ -16,6 +16,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import * as i18n from "../core/i18n.js";
 import { RENDER_FX_GLOWSHELL, RENDER_NORMAL } from "../core/constants.js";
 import * as classes from "../modules/classes.js";
 import * as director from "../modules/director.js";
@@ -85,7 +86,7 @@ function startMultiInfection() {
   if (appeared.length > 0) {
     core.emit("zombie_appear", { zombies: appeared });
   }
-  reze.hud.chat(0, `^4[ReZE]^1 ^3MULTI-INFECTION!^1 ${picks.length} zombies unleashed!`);
+  i18n.broadcastChat("rounds.multi_infection", { count: picks.length });
 }
 
 function clearNemesis(id) {
@@ -141,10 +142,7 @@ function startNemesisChase() {
 
   director.registerBoss(pick.id, `Nemesis (${pick.name})`, totalHp, 0);
   core.emit("zombie_appear", { zombies: [pick.id] });
-  reze.hud.chat(
-    0,
-    `^4[ReZE]^1 ^3NEMESIS CHASE!^1 ^3${pick.name}^1 is the ^4NEMESIS^1 (^4${Math.round(totalHp)} HP^1, instant kill-on-hit)!`
-  );
+  i18n.broadcastChat("rounds.nemesis_chase", { name: pick.name, hp: Math.round(totalHp) });
 }
 
 function applyLowGravModifiers(id) {
@@ -159,7 +157,7 @@ function startLowGravityEscape() {
   for (const p of reze.players.alive()) {
     applyLowGravModifiers(p.id);
   }
-  reze.hud.chat(0, "^4[ReZE]^1 ^4LOW-GRAVITY ESCAPE!^1 Watch your jumps!");
+  i18n.broadcastChat("rounds.low_gravity");
 }
 
 function registerAllModes() {

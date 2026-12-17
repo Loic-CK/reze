@@ -3,6 +3,7 @@
  */
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import * as classes from "../../modules/classes.js";
 import * as profiles from "../../modules/profiles.js";
 import { getRpgConfig, num, resolveId } from "./config.js";
@@ -163,8 +164,11 @@ export function registerRpgGameplayListeners() {
       const p = reze.players.byId(ev.playerId);
       if (p && p.connected && !p.bot) {
         p.chat(
-          `^4[ReZE RPG]^1 Level ^4${ev.newLevel}^1! You have ^4${getAvailableSp(profile, "human")}^1 human SP and ` +
-            `^4${getAvailableSp(profile, "zombie")}^1 zombie SP to spend. (/rpg)`
+          i18n.t(ev.playerId, "rpg.level_up_sp", {
+            level: ev.newLevel,
+            spH: getAvailableSp(profile, "human"),
+            spZ: getAvailableSp(profile, "zombie"),
+          })
         );
       }
       evaluateFeats(ev.playerId);

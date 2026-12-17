@@ -66,6 +66,10 @@ function createNextClientTestMock() {
     mock.addVirtualFile(`addons/reze/configs/${fn}`, raw);
   }
   mock.addVirtualFile(
+    "addons/reze/configs/lang/en.json",
+    fs.readFileSync(path.join(REPO_ROOT, "configs/reze/lang/en.json"), "utf8")
+  );
+  mock.addVirtualFile(
     "addons/reze/configs/nextclient.json",
     JSON.stringify(DEFAULT_TEST_NEXTCLIENT_CONFIG, null, 2)
   );
@@ -186,6 +190,7 @@ const cfg = await import("../native/scripts/core/config.js");
 const { validateEffectiveConfig } = await import("../native/scripts/core/config_validation.js");
 const core = await import("../native/scripts/core/engine.js");
 const commands = await import("../native/scripts/core/commands.js");
+const i18n = await import("../native/scripts/core/i18n.js");
 const profiles = await import("../native/scripts/modules/profiles.js");
 const economy = await import("../native/scripts/modules/economy.js");
 const { createLifecycleRegistry } = await import("../native/scripts/core/lifecycle.js");
@@ -229,6 +234,12 @@ registry.register({
   cleanup: commands.cleanupCommands,
 });
 registry.register({ id: "profiles", dependencies: ["core"], initialize: profiles.initProfiles });
+registry.register({
+  id: "i18n",
+  dependencies: ["core", "commands", "profiles"],
+  initialize: () => i18n.initI18n({ commands, core, profiles }),
+  cleanup: i18n.cleanupI18n,
+});
 registry.register({ id: "economy", dependencies: ["core", "profiles"], initialize: economy.initEconomy });
 registry.register({
   id: "nextclient",

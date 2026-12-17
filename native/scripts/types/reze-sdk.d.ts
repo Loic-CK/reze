@@ -354,7 +354,7 @@ declare module "reze/sdk" {
 
   export interface MenuItemSpec {
     id: string;
-    label: string;
+    label: string | ((playerId: number) => string);
     order?: number;
     visible?: boolean | ((playerId: number) => boolean);
     enabled?: boolean | ((playerId: number) => boolean);
@@ -699,6 +699,19 @@ declare module "reze/sdk" {
     unbanHwid(hwidOrPrefix: string): { ok: boolean; hwid: string; removed: boolean; error?: string };
     isHwidBanned(hwid: string): boolean;
     listHwidBans(): NextClientHwidBan[];
+  };
+
+  export const i18n: {
+    t(playerOrLang: number | string | { id?: number; lang?: string } | null | undefined, key: string, vars?: Record<string, unknown> | null): string;
+    broadcastChat(key: string, vars?: Record<string, unknown> | null): void;
+    getPlayerLang(playerId: number): string;
+    setPlayerLang(playerId: number, lang: string): boolean;
+    getDefaultLang(): string;
+    getEnabledLangs(): string[];
+    getLangDisplayName(lang: string): string;
+    isPlayerOverrideAllowed(): boolean;
+    openLangMenu(playerId: number): boolean;
+    reload(): number;
   };
 
   export const utils: {

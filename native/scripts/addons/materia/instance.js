@@ -1,5 +1,6 @@
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import * as hud from "../../modules/hud.js";
 import {
   MATERIA_PRESETS,
@@ -122,10 +123,7 @@ export function attachInstanceToPlayer(inst, p) {
       reze.sound.emit(p.id, 0, 3, SND_PICKUP, 1.0, 0.8, 0, 100);
     }
     if (!p.bot && !p.hltv) {
-      p.chat(
-        `^4[ReZE]^1 You picked up ^3${inst.label} Materia^1 [${inst.code}] — held in ^3Slot 2^1 (weapon_p228). ` +
-          `^3Left-Click / E^1 to cast, ^3G^1 to throw.`
-      );
+      p.chat(i18n.t(p.id, "events.materia_picked_up", { label: inst.label, code: inst.code }));
     }
   }
 }
@@ -240,8 +238,20 @@ export function castPlayerMateria(playerId, originOverride = null) {
   }
   if (!p.bot && !p.hltv) {
     p.chat(
-      `^4[ReZE]^1 ^3${inst.label} Materia^1 [${inst.code}]: ${res.summary} (^4${res.affectedCount}^1 affected)` +
-        (inst.maxUses > 0 ? ` — uses left: ^4${inst.usesLeft}^1` : "")
+      inst.maxUses > 0
+        ? i18n.t(playerId, "events.materia_cast_uses", {
+            label: inst.label,
+            code: inst.code,
+            summary: res.summary,
+            count: res.affectedCount,
+            uses: inst.usesLeft,
+          })
+        : i18n.t(playerId, "events.materia_cast", {
+            label: inst.label,
+            code: inst.code,
+            summary: res.summary,
+            count: res.affectedCount,
+          })
     );
   }
   return { ok: succeeded, summary: res.summary, affectedCount: res.affectedCount };
@@ -304,12 +314,11 @@ export function dropPlayerMateria(playerId, opts = {}) {
   } catch (_err) {
     // ignore
   }
-  reze.hud.chat(
-    0,
-    thrown
-      ? `^4[ReZE]^1 ^3${p.name}^1 threw ^3${inst.label} Materia^1 [${inst.code}] — walk over it or press ^3E^1 to pick up.`
-      : `^4[ReZE]^1 ^3${p.name}^1 dropped ^3${inst.label} Materia^1 [${inst.code}] — walk over it or press ^3E^1 to pick up.`
-  );
+  i18n.broadcastChat(thrown ? "events.materia_threw" : "events.materia_dropped", {
+    name: p.name,
+    label: inst.label,
+    code: inst.code,
+  });
   return true;
 }
 

@@ -1,3 +1,4 @@
+import * as i18n from "../../core/i18n.js";
 import { stripQuotes } from "../../core/utils.js";
 
 export function createShopRuntime({
@@ -111,9 +112,7 @@ export function createShopRuntime({
         if (found) {
           buyItem(pid, found, false);
         } else {
-          ev.player.chat(
-            `^4[ReZE]^1 Unknown shop item: ^3${arg}^1. Type ^4/shop^1 to browse.`
-          );
+          ev.player.chat(i18n.t(pid, "shop.unknown_item", { arg }));
         }
       }
       ev.cancel();

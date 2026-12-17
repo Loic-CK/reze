@@ -1,3 +1,4 @@
+import * as i18n from "../../core/i18n.js";
 import { hasLasersApi, outPrint } from "./common.js";
 
 export function createMenuModule(ctx) {
@@ -27,7 +28,7 @@ export function createMenuModule(ctx) {
     if (ok) {
       const msg = `[ReZE Lasers] Gauntlet started (${intensityArg === "cataclysm" ? "cataclysm" : "normal"}).`;
       outPrint(reze, actorId, msg);
-      reze.hud.chat(0, `^4[ReZE]^1 Admin started the ^3LASER GAUNTLET^1!`);
+      i18n.broadcastChat("events.laser_admin_started");
     } else {
       outPrint(
         reze,
@@ -66,7 +67,7 @@ export function createMenuModule(ctx) {
     if (ok) {
       const msg = `[ReZE Lasers] Gauntlet started here (${intensityArg === "cataclysm" ? "cataclysm" : "normal"}) at your position.`;
       outPrint(reze, actorId, msg);
-      reze.hud.chat(0, `^4[ReZE]^1 Admin started the ^3LASER GAUNTLET^1 at their position!`);
+      i18n.broadcastChat("events.laser_admin_started_pos");
     } else {
       outPrint(
         reze,
@@ -87,7 +88,7 @@ export function createMenuModule(ctx) {
     }
     ctx.modules.control.stopGauntlet(false);
     outPrint(reze, actorId, "[ReZE Lasers] Gauntlet stopped.");
-    reze.hud.chat(0, `^4[ReZE]^1 The ^3LASER GAUNTLET^1 was stopped by an admin.`);
+    i18n.broadcastChat("events.laser_admin_stopped");
   }
 
   function printStatus(actorId) {
@@ -128,8 +129,13 @@ export function createMenuModule(ctx) {
       if (p && p.connected) {
         p.chat(
           s.active
-            ? `^4[ReZE]^1 Laser gauntlet: ^3ACTIVE^1 (${s.intensity}, ${s.remaining.toFixed(0)}s left, waves ${s.wavesCompleted}/${s.wavesSpawned}).`
-            : `^4[ReZE]^1 Laser gauntlet: ^3inactive^1.`
+            ? i18n.t(actorId, "events.laser_status_active", {
+                intensity: s.intensity,
+                seconds: s.remaining.toFixed(0),
+                done: s.wavesCompleted,
+                total: s.wavesSpawned,
+              })
+            : i18n.t(actorId, "events.laser_status_inactive")
         );
       }
     }

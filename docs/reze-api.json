@@ -12972,6 +12972,7 @@
         "native/scripts/addons/weapons.js",
         "native/scripts/core/commands.js",
         "native/scripts/core/engine/runtime.js",
+        "native/scripts/core/i18n.js",
         "native/scripts/main.js",
         "native/scripts/modules/admin.js",
         "native/scripts/modules/classes/lifecycle.js",
@@ -13554,6 +13555,7 @@
         "native/scripts/addons/weapons.js",
         "native/scripts/core/commands.js",
         "native/scripts/core/engine/runtime.js",
+        "native/scripts/core/i18n.js",
         "native/scripts/main.js",
         "native/scripts/modules/admin.js",
         "native/scripts/modules/classes/lifecycle.js",
@@ -14650,6 +14652,29 @@
         "snapshotCoreLifecycle"
       ],
       "description": "ReZE Native — Core engine facade. All callers continue importing `core/engine.js`; cohesive responsibilities are implemented under `core/engine/`."
+    },
+    {
+      "importAlias": "i18n",
+      "path": "native/scripts/core/i18n.js",
+      "import": "import * as i18n from \"./core/i18n.js\";",
+      "exports": [
+        "broadcastChat",
+        "cleanupI18n",
+        "getDefaultLang",
+        "getEnabledLangs",
+        "getLangDisplayName",
+        "getPlayerLang",
+        "initI18n",
+        "isPlayerOverrideAllowed",
+        "openLangMenu",
+        "registerProfileAdapter",
+        "reloadI18n",
+        "restoreI18n",
+        "setPlayerLang",
+        "snapshotI18n",
+        "t"
+      ],
+      "description": "ReZE Native — Multi-Language JSON i18n Core & `/lang` Selector (`core/i18n.js`) Loads flat or 2-level nested JSON catalogs from `addons/reze/configs/lang/<lang>.json` (with AMXX fallback and `<lang>.local.json` overrides), enforces `FORBIDDEN_KEYS` prototype-pollution guards, hot-reloads on `reze_reload`, persists `profile.lang`, and provides `/lang [code]` + interactive language selector menu."
     },
     {
       "importAlias": "plugins",

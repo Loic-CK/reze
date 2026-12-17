@@ -1,6 +1,7 @@
 import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import * as econ from "../../modules/economy.js";
 import * as mapprofile from "../../modules/mapprofile.js";
 import * as lasers from "../lasers.js";
@@ -31,11 +32,14 @@ function announceStageChange(prev, next, reason) {
     { r: c.r, g: c.g, b: c.b, holdTime: 3.5, fadeIn: 0.1, fadeOut: 0.5 },
     `ESCALATION STAGE ${next}/${MAX_STAGE}\n${meta.name}${reason && reason !== "api" ? `  (${reason})` : ""}`
   );
-  reze.hud.chat(
-    0,
-    `^4[ReZE Escalation]^1 Stage ^3${prev}^1 -> ^3${next}/${MAX_STAGE} — ${meta.name}^1! ` +
-      `Zombies: speed x${meta.zombieSpeedMult.toFixed(2)}, knockback taken x${meta.zombieKbTakenMult.toFixed(2)}.`
-  );
+  i18n.broadcastChat("events.esc_stage_changed", {
+    prev,
+    next,
+    max: MAX_STAGE,
+    name: meta.name,
+    speed: meta.zombieSpeedMult.toFixed(2),
+    kb: meta.zombieKbTakenMult.toFixed(2),
+  });
 }
 
 export function setEscalationStage(stageNum, reason = "api", announce = true) {
@@ -150,12 +154,12 @@ export function recordRoundResult(winReason) {
       { r: 255, g: 215, b: 40, holdTime: 4.5, fadeIn: 0.1, fadeOut: 0.6 },
       `CAMPAIGN CLEARED!\nCATACLYSM survived — ${escState.mapName} cleared x${escState.clearsThisMap}!`
     );
-    reze.hud.chat(
-      0,
-      `^4[ReZE Escalation]^1 ^3CAMPAIGN CLEARED!^1 The horde was beaten on ^4${escState.mapName}^1! ` +
-        `Heroes: ^3${heroes.length > 0 ? heroes.join(", ") : "none"}^1 ` +
-        `(+${bonusAp} AP, +${bonusXp} XP each).`
-    );
+    i18n.broadcastChat("events.esc_campaign_cleared", {
+      map: escState.mapName,
+      heroes: heroes.length > 0 ? heroes.join(", ") : "none",
+      ap: bonusAp,
+      xp: bonusXp,
+    });
 
     if (Boolean(cfg.get("escalation.reset_after_clear", true))) {
       setEscalationStage(1, "campaign_clear");
@@ -180,10 +184,11 @@ export function recordRoundResult(winReason) {
         { r: 255, g: 90, b: 60, holdTime: 3.5, fadeIn: 0.1, fadeOut: 0.5 },
         `WIPE PROTECTION\nStage ${prevStage} -> ${droppedTo} — ${meta.name}`
       );
-      reze.hud.chat(
-        0,
-        `^4[ReZE Escalation]^1 Wipe protection kicked in: campaign stage dropped from ^3${prevStage}^1 to ^3${droppedTo}^1 (${meta.name}).`
-      );
+      i18n.broadcastChat("events.esc_wipe_protection", {
+        prev: prevStage,
+        next: droppedTo,
+        name: meta.name,
+      });
       return { prevStage, newStage: escState.currentStage, clearedCampaign: false, droppedOnWipe: true };
     }
 

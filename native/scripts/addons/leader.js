@@ -15,6 +15,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import * as i18n from "../core/i18n.js";
 import { RENDER_FX_GLOWSHELL, RENDER_NORMAL } from "../core/constants.js";
 import { getAimPoint as sharedGetAimPoint } from "../core/utils.js";
 import * as director from "../modules/director.js";
@@ -26,7 +27,7 @@ const MARKER_COOLDOWN = 3.0;
 const SND_PING = "buttons/bell1.wav";
 const SND_CALLOUT = "buttons/button9.wav";
 
-const MARKER_LABELS = ["DEFEND HERE", "FALL BACK", "FOLLOW LEADER"];
+const MARKER_KEYS = ["leader.marker_defend", "leader.marker_fallback", "leader.marker_follow"];
 const MARKER_COLORS = [
   { r: 255, g: 200, b: 40 }, // Defend: Gold
   { r: 255, g: 70, b: 50 }, // Fall Back: Red
@@ -99,21 +100,27 @@ function openVoteMenu(id) {
 
   const humans = reze.players.alive().filter((h) => core.isHuman(h.id) && !h.bot);
   if (humans.length === 0) {
-    p.chat("^4[ReZE]^1 No eligible human players to nominate as Leader.");
+    p.chat(i18n.t(id, "leader.no_eligible"));
     return;
   }
 
   const needed = votesNeeded(humans.length);
   const currentLeader = director.getLeader();
+  const curTag = ` ${i18n.t(id, "leader.tag_current")}`;
   const items = humans.map((h) => ({
     id: String(h.id),
-    label: `${h.name}${h.id === currentLeader ? " \\y[CURRENT]" : ""} \\y(${countVotesFor(h.id)}/${needed} votes)`,
+    label: i18n.t(id, "leader.vote_item", {
+      name: h.name,
+      current: h.id === currentLeader ? curTag : "",
+      votes: countVotesFor(h.id),
+      needed,
+    }),
     enabled: true,
   }));
 
   p.showMenu(
     {
-      title: "\\yVote for Human Leader",
+      title: i18n.t(id, "leader.vote_title"),
       items,
       exitOption: true,
     },
@@ -133,7 +140,12 @@ function openVoteMenu(id) {
 
       votes[id] = targetId;
       const tally = countVotesFor(targetId);
-      reze.hud.chat(0, `^4[ReZE]^1 ^3${voter.name}^1 voted for ^4${target.name}^1 as Leader (^3${tally}/${needed}^1).`);
+      i18n.broadcastChat("leader.voted_for", {
+        voter: voter.name,
+        target: target.name,
+        tally,
+        needed,
+      });
 
       if (tally >= needed) {
         resetVotes();
@@ -173,13 +185,14 @@ function activateMarker(id, pos, type) {
     reze.sound.emit(id, 0, 3, SND_PING, 0.85, 0.8, 0, 100); // CHAN_ITEM
   }
 
-  const label = MARKER_LABELS[type];
+  const markerKey = MARKER_KEYS[type] || MARKER_KEYS[0];
   const leaderName = reze.players.byId(id)?.name || "Leader";
 
   // Notify all HUMANS with priority callout banner + chat
   for (const h of reze.players.all()) {
     if (h.bot || h.hltv || !core.isHuman(h.id)) continue;
-    hud.showBanner(h.id, `[ LEADER: ${label} ]`, {
+    const label = i18n.t(h.id, markerKey);
+    hud.showBanner(h.id, i18n.t(h.id, "leader.callout_banner", { label }), {
       priority: hud.BannerPriority.CALLOUT,
       r: color.r,
       g: color.g,
@@ -188,7 +201,7 @@ function activateMarker(id, pos, type) {
       fadeIn: 0.05,
       fadeOut: 0.35,
     });
-    h.chat(`^4[LEADER ${leaderName}]^1 >> ^3${label}^1 <<`);
+    h.chat(i18n.t(h.id, "leader.callout_chat", { leader: leaderName, label }));
   }
 }
 
@@ -197,13 +210,13 @@ function placeMarker(id, type, atAim) {
   const leaderId = director.getLeader();
   const p = reze.players.byId(id);
   if (!p || !p.alive || leaderId !== id || !core.isHuman(id)) {
-    if (p) p.chat("^4[ReZE]^1 Only the active Human Leader can place markers.");
+    if (p) p.chat(i18n.t(id, "leader.only_leader_marker"));
     return;
   }
 
   const now = reze.server.gameTime;
   if (now - lastMarkerTime < MARKER_COOLDOWN) {
-    p.chat("^4[ReZE]^1 Please wait a moment before placing another marker.");
+    p.chat(i18n.t(id, "leader.marker_cooldown"));
     return;
   }
   lastMarkerTime = now;
@@ -218,44 +231,44 @@ function clearLeader(announce) {
   director.setLeader(0);
   clearActiveMarker();
   if (announce && old > 0) {
-    reze.hud.chat(0, "^4[ReZE]^1 Team Leader slot is now open. Type ^4/voteleader^1 to elect a new leader.");
+    i18n.broadcastChat("leader.slot_open");
   }
 }
 
-function beaconGlowLabel() {
-  if (beaconEnabled && glowEnabled) return "\\yBoth";
-  if (beaconEnabled) return "\\yBeacon only";
-  if (glowEnabled) return "\\yGlow only";
-  return "\\rOFF";
+function beaconGlowLabel(playerId) {
+  if (beaconEnabled && glowEnabled) return i18n.t(playerId, "leader.beacon_lbl_both");
+  if (beaconEnabled) return i18n.t(playerId, "leader.beacon_lbl_beacon");
+  if (glowEnabled) return i18n.t(playerId, "leader.beacon_lbl_glow");
+  return i18n.t(playerId, "leader.beacon_lbl_off");
 }
 
-function beaconGlowStateName() {
-  if (beaconEnabled && glowEnabled) return "BOTH";
-  if (beaconEnabled) return "BEACON ONLY";
-  if (glowEnabled) return "GLOW ONLY";
-  return "OFF";
+function beaconGlowStateName(playerId) {
+  if (beaconEnabled && glowEnabled) return i18n.t(playerId, "leader.beacon_state_both");
+  if (beaconEnabled) return i18n.t(playerId, "leader.beacon_state_beacon");
+  if (glowEnabled) return i18n.t(playerId, "leader.beacon_state_glow");
+  return i18n.t(playerId, "hud.state_off");
 }
 
 function openLeaderMenu(id) {
   const p = reze.players.byId(id);
   if (!p || !p.connected || p.bot) return;
   if (director.getLeader() !== id) {
-    p.chat("^4[ReZE]^1 You are not the current Leader. Use ^4/vl^1 to vote.");
+    p.chat(i18n.t(id, "leader.not_leader"));
     return;
   }
 
   // 7 items => 1 single GoldSrc page; Beacon & Glow share one cycling item.
   p.showMenu(
     {
-      title: "\\yReZE Team Leader Controls",
+      title: i18n.t(id, "leader.controls_title"),
       items: [
-        { id: "beacon_glow", label: `Beacon & Glow: ${beaconGlowLabel()}`, enabled: true },
-        { id: "mark_defend", label: "Ping Marker: \\yDEFEND HERE \\d(at aim)", enabled: true },
-        { id: "mark_fallback", label: "Ping Marker: \\rFALL BACK \\d(at aim)", enabled: true },
-        { id: "mark_follow", label: "Ping Marker: \\wFOLLOW ME \\d(at self)", enabled: true },
-        { id: "defend_15", label: "Callout: Defend 15s", enabled: true },
-        { id: "defend_25", label: "Callout: Defend 25s", enabled: true },
-        { id: "resign", label: "\\rResign as Leader", enabled: true },
+        { id: "beacon_glow", label: i18n.t(id, "leader.item_beacon_glow", { value: beaconGlowLabel(id) }), enabled: true },
+        { id: "mark_defend", label: i18n.t(id, "leader.item_mark_defend"), enabled: true },
+        { id: "mark_fallback", label: i18n.t(id, "leader.item_mark_fallback"), enabled: true },
+        { id: "mark_follow", label: i18n.t(id, "leader.item_mark_follow"), enabled: true },
+        { id: "defend_15", label: i18n.t(id, "leader.item_defend_15"), enabled: true },
+        { id: "defend_25", label: i18n.t(id, "leader.item_defend_25"), enabled: true },
+        { id: "resign", label: i18n.t(id, "leader.item_resign"), enabled: true },
       ],
       exitOption: true,
     },
@@ -277,7 +290,7 @@ function openLeaderMenu(id) {
         }
         if (glowEnabled) applyLeaderGlow(id);
         else clearLeaderGlow(id);
-        p.chat(`^4[ReZE]^1 Leader Beacon & Glow is now ^3${beaconGlowStateName()}^1.`);
+        p.chat(i18n.t(id, "leader.beacon_toggled", { state: beaconGlowStateName(id) }));
         openLeaderMenu(id);
       } else if (itemId === "mark_defend") {
         placeMarker(id, "defend", true);
@@ -412,12 +425,9 @@ export function initLeader() {
   core.on("leader_lost", (ev) => {
     clearActiveMarker();
     if (ev && ev.reason === "infected") {
-      reze.hud.chat(
-        0,
-        `^4[ReZE]^1 Team Leader ^3${ev.name || "?"}^1 was infected! Type ^4/voteleader^1 to elect a new leader.`
-      );
+      i18n.broadcastChat("leader.lost_infected", { name: ev.name || "?" });
     } else {
-      reze.hud.chat(0, "^4[ReZE]^1 Team Leader slot is now open. Type ^4/voteleader^1 to elect a new leader.");
+      i18n.broadcastChat("leader.slot_open");
     }
   });
 
@@ -430,10 +440,7 @@ export function initLeader() {
       const np = reze.players.byId(ev.newLeader);
       if (np && np.connected && np.alive) applyLeaderGlow(ev.newLeader);
       resetVotes();
-      reze.hud.chat(
-        0,
-        `^4[ReZE]^1 ^3${np ? np.name : "?"}^1 is now the ^4Team Leader^1! (Leader commands: ^4/leader^1, ^4/mark^1)`
-      );
+      i18n.broadcastChat("leader.elected", { name: np ? np.name : "?" });
     }
   });
 
@@ -444,10 +451,11 @@ export function initLeader() {
     if (lid > 0) {
       const lp = reze.players.byId(lid);
       if (lp && lp.connected) {
-        reze.hud.chat(
-          0,
-          `^4[LEADER ${lp.name}]^1 Hold the line: ^3${ev.label}^1 (^4${Math.ceil(ev.duration)}s^1)!`
-        );
+        i18n.broadcastChat("leader.defend_start", {
+          leader: lp.name,
+          label: ev.label,
+          seconds: Math.ceil(ev.duration),
+        });
       }
     }
   });
@@ -458,7 +466,7 @@ export function initLeader() {
     if (lid > 0) {
       const lp = reze.players.byId(lid);
       if (lp && lp.connected) {
-        reze.hud.chat(0, `^4[LEADER ${lp.name}]^1 ^3${ev.label}^1 complete — ^4FALL BACK NOW!^1`);
+        i18n.broadcastChat("leader.defend_end", { leader: lp.name, label: ev.label });
       }
     }
   });
@@ -512,10 +520,11 @@ export function initLeader() {
         if ((secsLeft === 10 || secsLeft === 5) && secsLeft !== lastDefendCalloutSec) {
           lastDefendCalloutSec = secsLeft;
           const label = director.getDefendState().label || "DEFEND";
-          reze.hud.chat(
-            0,
-            `^4[LEADER ${lp.name}]^1 ^3${label}^1: ^4${secsLeft} seconds^1 remaining — prepare to move!`
-          );
+          i18n.broadcastChat("leader.defend_remaining", {
+            leader: lp.name,
+            label,
+            seconds: secsLeft,
+          });
         }
       }
     }
@@ -598,8 +607,8 @@ function handleLeaderInfo(id) {
     openLeaderMenu(id);
   } else if (lid > 0) {
     const lp = reze.players.byId(lid);
-    if (p) p.chat(`^4[ReZE]^1 Current Human Leader: ^4${lp ? lp.name : "None"}^1. Type ^3/vl^1 to vote.`);
+    if (p) p.chat(i18n.t(id, "leader.current_leader", { name: lp ? lp.name : i18n.t(id, "leader.none") }));
   } else {
-    if (p) p.chat("^4[ReZE]^1 No Team Leader yet — type ^4/vl^1 to start a vote!");
+    if (p) p.chat(i18n.t(id, "leader.no_leader"));
   }
 }

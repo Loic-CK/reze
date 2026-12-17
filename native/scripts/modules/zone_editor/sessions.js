@@ -1,4 +1,5 @@
 import * as reze from "reze";
+import * as i18n from "../../core/i18n.js";
 import { encodeBspSource, findAimedOrNearbyBspEntity, formatBspSource } from "./bsp.js";
 import { openEditorMenu } from "./menus.js";
 import {
@@ -87,7 +88,7 @@ export function exitEditor(playerId) {
     } catch (_err) {
       // ignore
     }
-    p.chat("^4[ReZE]^1 Zone editor closed. Zones are saved.");
+    p.chat(i18n.t(playerId, "editor.chat_closed"));
   }
   zoneEditorState.sessions.delete(playerId);
   return true;
@@ -242,7 +243,10 @@ export function enterEditor(playerId, typeKey = "laser") {
     if (existing.zones.length > 0) existing.selectedZoneId = existing.zones[0].id;
     if (!p.bot && !p.hltv) {
       p.chat(
-        `^4[ReZE]^1 Zone editor already open — ${existing.zones.length} zone(s) on '${reze.server.mapName}'.`
+        i18n.t(playerId, "editor.chat_already_open", {
+          count: existing.zones.length,
+          map: reze.server.mapName,
+        })
       );
       openEditorMenu(playerId);
     }
@@ -272,9 +276,12 @@ export function enterEditor(playerId, typeKey = "laser") {
 
   if (!p.bot && !p.hltv) {
     p.chat(
-      `^4[ReZE]^1 ${(adapter.label || "Zone")} editor: ^3noclip ON^1, ` +
-        `${zones.length} zone(s) on '${reze.server.mapName}'. ` +
-        `Set Point A, then Point B to build. Press 0 or /${typeKey}edit to quit.`
+      i18n.t(playerId, "editor.chat_opened", {
+        label: adapter.label || i18n.t(playerId, "editor.zone_word"),
+        count: zones.length,
+        map: reze.server.mapName,
+        typeKey,
+      })
     );
     openEditorMenu(playerId);
   }

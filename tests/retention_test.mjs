@@ -26,6 +26,8 @@ function createRetentionTestMock() {
     const raw = fs.readFileSync(path.join(REPO_ROOT, "configs/reze", fn), "utf8");
     mock.addVirtualFile(`addons/reze/configs/${fn}`, raw);
   }
+  const enLangRaw = fs.readFileSync(path.join(REPO_ROOT, "configs/reze/lang/en.json"), "utf8");
+  mock.addVirtualFile("addons/reze/configs/lang/en.json", enLangRaw);
 
   mock.server.realTime = 100.0;
   mock.server.log = (msg) => mock._prints.push(String(msg ?? ""));

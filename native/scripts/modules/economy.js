@@ -12,6 +12,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import * as i18n from "../core/i18n.js";
 import { registerEconomyListeners } from "./economy/listeners.js";
 import {
   CREDIT_REASON_LABELS,
@@ -300,11 +301,27 @@ export function addCredits(id, amount, reason = "api", notify = false) {
   if (notify && notifyRewards && appliedDelta !== 0) {
     const p = reze.players.byId(id);
     if (p && p.connected && !p.bot) {
-      const label = CREDIT_REASON_LABELS[reason] || "Bonus";
+      const rKey = `economy.reason_${reason}`;
+      const locReason = i18n.t(id, rKey);
+      const label = locReason !== rKey ? locReason : CREDIT_REASON_LABELS[reason] || i18n.t(id, "economy.reason_bonus");
       if (appliedDelta > 0) {
-        p.chat(`^4[ReZE]^1 +^4${appliedDelta}^1 ${currencyName} (${label}) | Balance: ^4${nextVal}^1`);
+        p.chat(
+          i18n.t(id, "economy.credits_plus", {
+            delta: appliedDelta,
+            currency: currencyName,
+            reason: label,
+            balance: nextVal,
+          })
+        );
       } else {
-        p.chat(`^4[ReZE]^1 ^3${appliedDelta}^1 ${currencyName} (${label}) | Balance: ^4${nextVal}^1`);
+        p.chat(
+          i18n.t(id, "economy.credits_minus", {
+            delta: appliedDelta,
+            currency: currencyName,
+            reason: label,
+            balance: nextVal,
+          })
+        );
       }
     }
   }
@@ -459,11 +476,27 @@ export function addXp(id, amount, reason = "api", notify = false) {
   if (notify && notifyRewards && appliedDelta !== 0) {
     const p = reze.players.byId(id);
     if (p && p.connected && !p.bot) {
-      const label = CREDIT_REASON_LABELS[reason] || "Bonus";
+      const rKey = `economy.reason_${reason}`;
+      const locReason = i18n.t(id, rKey);
+      const label = locReason !== rKey ? locReason : CREDIT_REASON_LABELS[reason] || i18n.t(id, "economy.reason_bonus");
       if (appliedDelta > 0) {
-        p.chat(`^4[ReZE]^1 +^4${appliedDelta}^1 XP (${label}) | XP: ^4${rec.xp}/${getNextLevelXp(id)}^1`);
+        p.chat(
+          i18n.t(id, "economy.xp_plus", {
+            delta: appliedDelta,
+            reason: label,
+            xp: rec.xp,
+            nextXp: getNextLevelXp(id),
+          })
+        );
       } else {
-        p.chat(`^4[ReZE]^1 ^3${appliedDelta}^1 XP (${label}) | XP: ^4${rec.xp}/${getNextLevelXp(id)}^1`);
+        p.chat(
+          i18n.t(id, "economy.xp_minus", {
+            delta: appliedDelta,
+            reason: label,
+            xp: rec.xp,
+            nextXp: getNextLevelXp(id),
+          })
+        );
       }
     }
   }
@@ -472,7 +505,11 @@ export function addXp(id, amount, reason = "api", notify = false) {
     const p = reze.players.byId(id);
     if (p && p.connected && !p.bot) {
       p.chat(
-        `^4[ReZE]^1 ^3LEVEL UP!^1 You reached ^4Level ${rec.level}^1! (XP: ${rec.xp}/${getNextLevelXp(id)})`
+        i18n.t(id, "economy.level_up_chat", {
+          level: rec.level,
+          xp: rec.xp,
+          nextXp: getNextLevelXp(id),
+        })
       );
     }
     core.emit("econ_level_up", {
@@ -545,7 +582,7 @@ export function setLevel(id, targetLevel, reason = "admin") {
   savePlayer(id);
   const p = reze.players.byId(id);
   if (p && p.connected && !p.bot) {
-    p.chat(`^4[ReZE]^1 Level set to ^4${rec.level}^1 (XP: ${rec.xp}).`);
+    p.chat(i18n.t(id, "economy.level_set", { level: rec.level, xp: rec.xp }));
   }
   return { ok: true, level: rec.level, xp: rec.xp };
 }

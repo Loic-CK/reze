@@ -1,4 +1,5 @@
 import * as reze from "reze";
+import * as i18n from "../i18n.js";
 import {
   State,
   Team,
@@ -194,7 +195,7 @@ export function updateStateMachine1Hz(now) {
           live.stateEndTime = now + live.settings.warmupSeconds;
           live.lastWarmupSec = -1;
           setGameState(State.WARMUP);
-          reze.hud.chat(0, `^4[ReZE]^1 Warmup active — restarting round in ^3${Math.ceil(live.settings.warmupSeconds)}^1s.`);
+          i18n.broadcastChat("core.warmup_active", { seconds: Math.ceil(live.settings.warmupSeconds) });
         } else {
           live.warmupDone = true;
           scheduleDeferredRoundStart();
@@ -210,14 +211,14 @@ export function updateStateMachine1Hz(now) {
       } else if (now >= live.stateEndTime) {
         live.warmupDone = true;
         live.stateEndTime = 0;
-        reze.hud.chat(0, "^4[ReZE]^1 Warmup complete — starting live Escape round!");
+        i18n.broadcastChat("core.warmup_complete");
         scheduleDeferredRoundStart();
       } else {
         const left = Math.ceil(live.stateEndTime - now);
         if (left > 0 && left !== live.lastWarmupSec) {
           live.lastWarmupSec = left;
           if (left <= 5) {
-            reze.hud.chat(0, `^4[ReZE]^1 Round starting in ^3${left}^1...`);
+            i18n.broadcastChat("core.round_starting", { seconds: left });
           }
         }
       }
@@ -238,7 +239,7 @@ export function updateStateMachine1Hz(now) {
         if (secsLeft <= live.settings.freezeUntilSeconds) {
           live.countdownHold = false;
           releaseCountdownHoldAll();
-          reze.hud.chat(0, `^4[ReZE]^1 ^4GO!^1 Run! Infection starts in ^3${Math.max(0, secsLeft)}^1s!`);
+          i18n.broadcastChat("core.countdown_go", { seconds: Math.max(0, secsLeft) });
         } else {
           applyCountdownHoldAll();
         }

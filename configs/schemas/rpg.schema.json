@@ -43,6 +43,9 @@
         },
         "base_url": {
           "type": "string"
+        },
+        "allow_http_ip": {
+          "type": "boolean"
         }
       },
       "additionalProperties": true

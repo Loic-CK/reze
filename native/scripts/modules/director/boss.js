@@ -1,6 +1,33 @@
-export function createBossTracker({ reze, core }) {
+export function createBossTracker({ reze, core, i18n = null }) {
   const bosses = new Map();
   let activeBossEnt = 0;
+
+  function broadcastBossDefeated(bossName, killerName) {
+    if (!i18n) {
+      reze.hud.chat(
+        0,
+        `^4[ReZE]^1 BOSS ^3${bossName}^1 defeated by ^4${killerName || "the humans"}^1!`
+      );
+      return;
+    }
+    const humans = [];
+    const langs = new Set();
+    for (const p of reze.players.all()) {
+      if (!p || !p.connected || p.bot || p.hltv) continue;
+      humans.push(p);
+      langs.add(i18n.getPlayerLang(p.id));
+    }
+    if (langs.size <= 1) {
+      const lang = langs.size === 1 ? [...langs][0] : i18n.getDefaultLang();
+      const killer = killerName || i18n.t(lang, "director.boss_defeated_humans");
+      reze.hud.chat(0, i18n.t(lang, "director.boss_defeated", { boss: bossName, killer }));
+      return;
+    }
+    for (const p of humans) {
+      const killer = killerName || i18n.t(p.id, "director.boss_defeated_humans");
+      p.chat(i18n.t(p.id, "director.boss_defeated", { boss: bossName, killer }));
+    }
+  }
 
   function set(name, entOrId, hp, maxHp = hp, hpPerHuman = 0) {
     const id = Number(entOrId) || 0;
@@ -150,10 +177,7 @@ export function createBossTracker({ reze, core }) {
     b.active = false;
     if (activeBossEnt === victimId) activeBossEnt = 0;
     const killer = attackerId >= 1 ? reze.players.byId(attackerId) : null;
-    reze.hud.chat(
-      0,
-      `^4[ReZE]^1 BOSS ^3${b.name}^1 defeated by ^4${killer ? killer.name : "the humans"}^1!`
-    );
+    broadcastBossDefeated(b.name, killer ? killer.name : "");
     core.emit("boss_killed", { ent: victimId, killerId: attackerId || 0, name: b.name });
   }
 
@@ -201,10 +225,7 @@ export function createBossTracker({ reze, core }) {
     if (activeBossEnt === ev.entity.id) activeBossEnt = 0;
     const killer =
       ev.attacker && ev.attacker.id >= 1 ? reze.players.byId(ev.attacker.id) : null;
-    reze.hud.chat(
-      0,
-      `^4[ReZE]^1 BOSS ^3${b.name}^1 defeated by ^4${killer ? killer.name : "the humans"}^1!`
-    );
+    broadcastBossDefeated(b.name, killer ? killer.name : "");
     core.emit("boss_killed", {
       ent: ev.entity.id,
       killerId: ev.attacker ? ev.attacker.id : 0,

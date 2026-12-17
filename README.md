@@ -90,6 +90,15 @@ Common flags: `--prebuilt`, `--no-amxx`, `--no-yapb`, `--admin-steamid STEAM_0:X
 
 For contributor container workflows, see [Linux Dev Container](docs/OPERATIONS.md#linux-development-container) and [Apple Silicon Notes](docs/APPLE_SILICON.md).
 
+<details>
+<summary>Quick Start Summary: Espanol (ES) / Portugues (PT) / Turkce (TR)</summary>
+
+- **Espanol (ES):** Clona el repo y ejecuta `./scripts/install.sh --start` en Linux VPS, o despliega el contenedor Docker `registry.gitlab.com/loicck/reze/server:beta`. Configura el idioma por defecto del servidor en `configs/reze/core.json` (`"i18n": { "default_lang": "es" }`) y los jugadores pueden cambiar su idioma en partida con `/lang` (`en`, `es`, `pt`, `tr`, `ro`, `fr`).
+- **Portugues (PT):** Clone o repositorio e execute `./scripts/install.sh --start` em uma VPS Linux, ou rode o container Docker `registry.gitlab.com/loicck/reze/server:beta`. Defina o idioma padrao em `configs/reze/core.json` (`"i18n": { "default_lang": "pt" }`); cada jogador pode trocar seu idioma no jogo via `/lang` (`en`, `es`, `pt`, `tr`, `ro`, `fr`).
+- **Turkce (TR):** Depoyu klonlayip Linux VPS uzerinde `./scripts/install.sh --start` komutunu calistirin veya `registry.gitlab.com/loicck/reze/server:beta` Docker imajini kullanin. Varsayilan sunucu dilini `configs/reze/core.json` dosyasindan (`"i18n": { "default_lang": "tr" }`) ayarlayabilir, oyuncular oyun icinde `/lang` ile kendi dillerini (`en`, `es`, `pt`, `tr`, `ro`, `fr`) secebilir.
+
+</details>
+
 ---
 
 ## Why ReZE

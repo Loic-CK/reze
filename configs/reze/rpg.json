@@ -11,7 +11,8 @@
   "web": {
     "enabled": true,
     "base_url": "",
-    "_doc_web": "Set base_url to the public HTTPS origin of the FastDL sidecar for NAT/WAN deployments. Keep FastDL loopback-only behind a TLS reverse proxy; insecure public HTTP is rejected for /rpg and API requests."
+    "allow_http_ip": true,
+    "_doc_web": "Set base_url to an HTTPS reverse-proxy origin for TLS deployments. When base_url is empty and allow_http_ip is true, /rpg works over direct IPv4/LAN HTTP with IP-locked sessions (no domain name required; account register/login actions remain HTTPS/loopback-only)."
   },
   "identity": {
     "allow_lan_name_fallback": false,

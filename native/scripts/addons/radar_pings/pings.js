@@ -1,6 +1,7 @@
 import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import { getAimPoint, toVec3 } from "../../core/utils.js";
 import * as hud from "../../modules/hud.js";
 import {
@@ -89,8 +90,8 @@ function notifyPing(p, ping) {
   for (const m of reze.players.all()) {
     if (!m.connected || m.bot || m.hltv) continue;
     if (core.getTeam(m.id) !== ping.team) continue;
-    reze.hud.chat(m.id, `^4[PING]^1 ^3${p.name}^1: ^4${ping.label}^1 (${dist}u)`);
-    hud.showToast(m.id, `[PING] ${p.name}: ${ping.label} (${dist}u)`, 2.5);
+    reze.hud.chat(m.id, i18n.t(m.id, "radar.ping_chat", { name: p.name, label: ping.label, dist }));
+    hud.showToast(m.id, i18n.t(m.id, "radar.ping_toast", { name: p.name, label: ping.label, dist }), 2.5);
   }
 }
 
@@ -107,7 +108,7 @@ export function createPing(playerId, kind = "hold", posOverride = null) {
   const cooldown = Math.max(0, Number(cfg.get("radar_pings.ping_cooldown", 3.0)));
   const nextAt = radarState.nextPingAt.get(p.id) || 0;
   if (now < nextAt) {
-    p.chat(`^4[ReZE]^1 Ping cooldown — wait ^3${Math.ceil(nextAt - now)}s^1.`);
+    p.chat(i18n.t(p.id, "radar.ping_cooldown", { seconds: Math.ceil(nextAt - now) }));
     return null;
   }
 

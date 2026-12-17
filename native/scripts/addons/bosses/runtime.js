@@ -1,3 +1,5 @@
+import * as i18n from "../../core/i18n.js";
+
 export function createBossRuntimeModule({
   reze,
   cfg,
@@ -48,7 +50,7 @@ export function createBossRuntimeModule({
     }
     if (boss) {
       outPrint(actorId, `[ReZE Bosses] ${boss.preset.name} spawned (ent=${boss.entId}, ${boss.maxHp} HP).`);
-      reze.hud.chat(0, `^4[ReZE]^1 Admin spawned boss ^3${boss.preset.name}^1!`);
+      i18n.broadcastChat("events.boss_admin_spawned", { name: boss.preset.name });
     } else {
       outPrint(actorId, "[ReZE Bosses] Could not spawn a boss (disabled, native boss API missing, or unknown zone/preset).");
     }
@@ -67,7 +69,7 @@ export function createBossRuntimeModule({
     const boss = lifecycle.spawnBossAtPlayer(actorId, presetArg && PRESETS[presetArg] ? { preset: presetArg } : {});
     if (boss) {
       outPrint(actorId, `[ReZE Bosses] ${boss.preset.name} spawned here (ent=${boss.entId}, ${boss.maxHp} HP).`);
-      reze.hud.chat(0, `^4[ReZE]^1 Admin spawned boss ^3${boss.preset.name}^1 at their position!`);
+      i18n.broadcastChat("events.boss_admin_spawned_pos", { name: boss.preset.name });
     } else {
       outPrint(actorId, "[ReZE Bosses] Could not spawn here (disabled, native boss API missing, or you are not connected).");
     }
@@ -81,7 +83,7 @@ export function createBossRuntimeModule({
     const n = state.activeBosses.size;
     lifecycle.despawnAllBosses();
     outPrint(actorId, `[ReZE Bosses] ${n} boss(es) despawned.`);
-    reze.hud.chat(0, `^4[ReZE]^1 All bosses were removed by an admin.`);
+    i18n.broadcastChat("events.boss_admin_removed");
   }
 
   function cmdCast(actorId, args) {
@@ -144,7 +146,7 @@ export function createBossRuntimeModule({
           (targetPlayer ? ` at ${targetPlayer.name || "#" + targetPlayer.id}` : "") +
           "."
       );
-      reze.hud.chat(0, `^4[ReZE]^1 Boss ^3${targetBoss.preset.name}^1 unleashes ^4${abilityKey}^1!`);
+      i18n.broadcastChat("events.boss_unleashes", { name: targetBoss.preset.name, ability: abilityKey });
     } else {
       outPrint(actorId, `[ReZE Bosses] Could not cast '${abilityKey}' (boss busy or ability on cooldown).`);
     }

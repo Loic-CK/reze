@@ -1,5 +1,6 @@
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import { centroidOf } from "../../core/utils.js";
 import * as director from "../../modules/director.js";
 import * as lasers from "../lasers.js";
@@ -78,10 +79,11 @@ export function tryAdvanceObjective(entityId, targetname) {
     if (match) {
       radarState.objectiveIndex = Math.min(radarState.objectives.length, idx + 1);
       const label = obj.label || obj.targetname || `Objective ${idx + 1}`;
-      reze.hud.chat(
-        0,
-        `^4[ReZE]^1 Radar objective ^3${radarState.objectiveIndex}/${radarState.objectives.length}^1: ^4${label}^1.`
-      );
+      i18n.broadcastChat("radar.objective_advance", {
+        index: radarState.objectiveIndex,
+        total: radarState.objectives.length,
+        label,
+      });
       break;
     }
   }

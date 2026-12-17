@@ -270,6 +270,22 @@ void CloseMenuSlotSilent(int id) {
     reze::events::OnMenuClosed(id, oldMenuId);
 }
 
+void SendCloseMenuToClient(int target) {
+    if (target < 1 || target > reze::kMaxPlayers) return;
+    CBasePlayer* pl = GetBasePlayerSafe(target);
+    if (pl) {
+        pl->m_iMenu = Menu_OFF;
+    }
+    if (!g_MsgIds.showMenu) g_MsgIds.showMenu = ResolveUserMsg("ShowMenu");
+    // BeginMsgToTarget skips disconnected, bot and HLTV slots.
+    if (!BeginMsgToTarget(target, g_MsgIds.showMenu, true)) return;
+    g_engfuncs.pfnWriteShort(0);
+    g_engfuncs.pfnWriteChar(0);
+    g_engfuncs.pfnWriteByte(0);
+    g_engfuncs.pfnWriteString("");
+    g_engfuncs.pfnMessageEnd();
+}
+
 // ============================================================================
 // Interned Engine Strings (overridden weapon view/weapon models)
 // ============================================================================

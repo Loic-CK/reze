@@ -1,3 +1,4 @@
+import * as i18n from "../../core/i18n.js";
 import { clamp, hasLasersApi, numOrUndef } from "./common.js";
 
 export function createControlModule(ctx) {
@@ -111,10 +112,10 @@ export function createControlModule(ctx) {
       bannerColor,
       3.0
     );
-    reze.hud.chat(
-      0,
-      `^4[ReZE]^1 ^3${state.gauntletLabel}^1 active for ^4${Math.round(state.durationSec)}s^1 — dodge the beams to survive!`
-    );
+    i18n.broadcastChat("events.laser_started", {
+      label: state.gauntletLabel,
+      seconds: Math.round(state.durationSec),
+    });
     reze.sound.emitAt(state.arena.emitterOrigin, state.sndAlert, 0.9, 0.8, 0, 100);
 
     ctx.modules.rendering.scheduleWaves();
@@ -176,10 +177,9 @@ export function createControlModule(ctx) {
 
     if (completed && wasActive) {
       awardDodgers();
-      reze.hud.chat(
-        0,
-        `^4[ReZE]^1 ^3${state.gauntletLabel || "LASER GAUNTLET"}^1 over — the arena is safe again!`
-      );
+      i18n.broadcastChat("events.laser_over", {
+        label: state.gauntletLabel || "LASER GAUNTLET",
+      });
     }
   }
 
@@ -205,10 +205,11 @@ export function createControlModule(ctx) {
     const top = getTopDodgers().filter((t) => t.dodged > 0);
     if (top.length > 0) {
       const t = top[0];
-      reze.hud.chat(
-        0,
-        `^4[ReZE]^1 Top Dodger: ^3${t.name}^1 — dodged ^4${t.dodged}^1 laser${t.dodged === 1 ? "" : "s"} (${t.hits} hit${t.hits === 1 ? "" : "s"})!`
-      );
+      i18n.broadcastChat("events.laser_top_dodger", {
+        name: t.name,
+        dodged: t.dodged,
+        hits: t.hits,
+      });
       ctx.modules.rendering.broadcastDhud(
         `TOP DODGER: ${t.name} (${t.dodged} dodges)`,
         { r: 255, g: 215, b: 40 },

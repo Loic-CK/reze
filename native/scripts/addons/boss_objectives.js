@@ -8,6 +8,7 @@
 
 import * as reze from "reze";
 import * as core from "../core/engine.js";
+import * as i18n from "../core/i18n.js";
 import * as director from "../modules/director.js";
 import * as hud from "../modules/hud.js";
 import { objectiveState } from "./boss_objectives/runtime_state.js";
@@ -140,10 +141,7 @@ export function activateBossObjectives(boss) {
   });
 
   if (gate) {
-    reze.hud.chat(
-      0,
-      "^4[ReZE]^1 ^3ENERGY BARRIER^1 active — the way out is sealed until the boss falls!"
-    );
+    i18n.broadcastChat("events.barrier_active");
     broadcastDhud("ENERGY BARRIER ACTIVE — DEFEAT THE BOSS TO PASS!", { r: 255, g: 90, b: 40 }, 3.0);
   }
 
@@ -178,7 +176,7 @@ export function onBossDefeatedObjectives(boss, killerId = 0) {
       const humans = reze.players.alive().filter((p) => p && p.connected && core.isHuman(p.id));
       const moved = teleportPlayersToPoint(humans, tpExit, { r: 80, g: 255, b: 210, alpha: 120 });
       if (moved > 0) {
-        reze.hud.chat(0, "^4[ReZE]^1 Survivors teleported to the ^3Boss Exit Point^1!");
+        i18n.broadcastChat("events.survivors_teleported");
       }
     }
   }
@@ -194,11 +192,11 @@ export function onBossDefeatedObjectives(boss, killerId = 0) {
 
   const lockEscape = lock ? lock.lockEscape : boss.lockEscape !== false;
   if (lockEscape && !isEscapeLockedByBoss()) {
-    reze.hud.chat(0, "^4[ReZE]^1 ^3ESCAPE UNLOCKED!^1 The boss is defeated — reach the escape!");
+    i18n.broadcastChat("events.escape_unlocked");
   }
 
   if (consumeAndReplayHeldTrigger(boss.zoneId)) {
-    reze.hud.chat(0, "^4[ReZE]^1 ^3BOSS DEFEATED — ESCAPE TIMER RESUMED!^1");
+    i18n.broadcastChat("events.boss_timer_resumed");
     broadcastDhud("BOSS DEFEATED — ESCAPE TIMER RESUMED!", { r: 90, g: 255, b: 130 }, 3.0);
   }
 
@@ -260,7 +258,7 @@ export function initBossObjectives() {
     const now = reze.server.gameTime;
     if (now - objectiveState.lastEscapeWarnAt < 2.0) return;
     objectiveState.lastEscapeWarnAt = now;
-    reze.hud.chat(0, "^4[ReZE]^1 ^3ESCAPE LOCKED^1 — a boss energy barrier blocks the way. Defeat the boss!");
+    i18n.broadcastChat("events.escape_locked");
     broadcastDhud("ESCAPE LOCKED — DEFEAT THE BOSS TO PASS!", { r: 255, g: 70, b: 40 }, 1.8, hud.BannerPriority.SURVIVAL);
   });
 

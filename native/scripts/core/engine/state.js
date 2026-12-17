@@ -13,6 +13,7 @@
 
 import * as reze from "reze";
 import * as cfg from "../config.js";
+import * as i18n from "../i18n.js";
 import { FL_DUCKING, FL_FROZEN } from "../constants.js";
 import { makeCancellable } from "../utils.js";
 
@@ -596,7 +597,11 @@ export function applyFirstZombieSpawnMode(p, silent) {
     setFirstZmFreeze(p.id, reze.server.gameTime + live.settings.firstZombieFreezeSeconds);
     freezePlayer(p);
     if (!silent) {
-      p.chat(`^4[ReZE]^1 You are a ^3First Zombie^1! Frozen in place for ^4${live.settings.firstZombieFreezeSeconds.toFixed(0)}s^1...`);
+      p.chat(
+        i18n.t(p.id, "core.first_zm_frozen", {
+          seconds: live.settings.firstZombieFreezeSeconds.toFixed(0),
+        })
+      );
     }
     return;
   }
@@ -622,7 +627,7 @@ export function applyFirstZombieSpawnMode(p, silent) {
       p.viewAngles = targetAngles;
     }
     if (!silent) {
-      p.chat("^4[ReZE]^1 You are a ^3First Zombie^1 — teleported back to spawn!");
+      p.chat(i18n.t(p.id, "core.first_zm_teleported"));
     }
   }
 }

@@ -1,6 +1,7 @@
 import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
+import * as i18n from "../../core/i18n.js";
 import { stripQuotes } from "../../core/utils.js";
 import { clearPings, createPing, getActivePings, pruneExpiredPings, refreshPingFx } from "./pings.js";
 import {
@@ -60,7 +61,8 @@ function printRadarStatus() {
 
 function handleRadarToggle(p) {
   const on = togglePlayerRadar(p.id);
-  p.chat(`^4[ReZE]^1 Radar blips are now ^3${on ? "ON" : "OFF"}^1 for you.`);
+  const state = i18n.t(p.id, on ? "hud.state_on" : "hud.state_off");
+  p.chat(i18n.t(p.id, "radar.radar_toggled", { state }));
 }
 
 function handlePingCommand(p, argsRaw) {

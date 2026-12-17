@@ -20,6 +20,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import * as i18n from "../core/i18n.js";
 import { stripQuotes } from "../core/utils.js";
 
 // ============================================================================
@@ -181,30 +182,29 @@ export function castRtv(playerId) {
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot || p.hltv) return false;
   if (!enabled) {
-    p.chat("^4[ReZE]^1 Rock The Vote is currently disabled.");
+    p.chat(i18n.t(playerId, "mapvote.rtv_disabled"));
     return false;
   }
   if (voteActive || changingMap) {
-    p.chat("^4[ReZE]^1 A map vote is already in progress — cast your vote in the menu!");
+    p.chat(i18n.t(playerId, "mapvote.vote_in_progress"));
     return false;
   }
   const st = getRtvStatus();
   if (st.delayRemainingSec > 0) {
-    p.chat(
-      `^4[ReZE]^1 RTV unlocks in ^3${Math.ceil(st.delayRemainingSec)}s^1 (anti-rush delay after map start).`
-    );
+    p.chat(i18n.t(playerId, "mapvote.rtv_delay", { seconds: Math.ceil(st.delayRemainingSec) }));
     return false;
   }
   if (rtvVotes.has(playerId)) {
-    p.chat(`^4[ReZE]^1 You already rocked the vote (^3${st.votes}/${st.needed}^1).`);
+    p.chat(i18n.t(playerId, "mapvote.rtv_already", { votes: st.votes, needed: st.needed }));
     return false;
   }
 
   rtvVotes.add(playerId);
-  reze.hud.chat(
-    0,
-    `^4[ReZE]^1 ^3${p.name}^1 wants to Rock The Vote! (^3${rtvVotes.size}/${st.needed}^1) — type ^4/rtv^1 to join.`
-  );
+  i18n.broadcastChat("mapvote.rtv_broadcast", {
+    name: p.name,
+    votes: rtvVotes.size,
+    needed: st.needed,
+  });
   if (rtvVotes.size >= st.needed) {
     startMapVote(false);
   }
@@ -215,7 +215,7 @@ function doNominate(playerId, mapName) {
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot || p.hltv) return false;
   if (mapName.toLowerCase() === currentMapLower()) {
-    p.chat("^4[ReZE]^1 That is the current map — nominate a different one.");
+    p.chat(i18n.t(playerId, "mapvote.nom_current_map"));
     return false;
   }
   // Reject maps already nominated by another player: duplicate entries would
@@ -224,13 +224,13 @@ function doNominate(playerId, mapName) {
   if (existing !== undefined) {
     const mine = playerNomination.get(playerId);
     if (!mine || mine.toLowerCase() !== mapName.toLowerCase()) {
-      p.chat(`^4[ReZE]^1 ^3${existing}^1 is already nominated — nominate a different map.`);
+      p.chat(i18n.t(playerId, "mapvote.nom_already", { map: existing }));
       return false;
     }
   }
   // Replacing your own nomination is always allowed
   if (!playerNomination.has(playerId) && nominations.length >= maxNominations) {
-    p.chat(`^4[ReZE]^1 Nomination list is full (^3${maxNominations}^1). Type ^4/rtv^1 to start the vote.`);
+    p.chat(i18n.t(playerId, "mapvote.nom_full", { max: maxNominations }));
     return false;
   }
   if (playerNomination.has(playerId)) {
@@ -240,10 +240,12 @@ function doNominate(playerId, mapName) {
   }
   nominations.push(mapName);
   playerNomination.set(playerId, mapName);
-  reze.hud.chat(
-    0,
-    `^4[ReZE]^1 ^3${p.name}^1 nominated ^4${mapName}^1 for the next map vote (^3${nominations.length}/${maxNominations}^1).`
-  );
+  i18n.broadcastChat("mapvote.nom_broadcast", {
+    name: p.name,
+    map: mapName,
+    count: nominations.length,
+    max: maxNominations,
+  });
   return true;
 }
 
@@ -256,7 +258,7 @@ export function nominateMap(playerId, query) {
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot || p.hltv) return false;
   if (!enabled) {
-    p.chat("^4[ReZE]^1 Map nominations are currently disabled.");
+    p.chat(i18n.t(playerId, "mapvote.nom_disabled"));
     return false;
   }
   const q = String(query || "").trim().toLowerCase();
@@ -265,7 +267,7 @@ export function nominateMap(playerId, query) {
     return false;
   }
   if (q === currentMapLower()) {
-    p.chat("^4[ReZE]^1 That is the current map — nominate a different one.");
+    p.chat(i18n.t(playerId, "mapvote.nom_current_map"));
     return false;
   }
 
@@ -274,11 +276,17 @@ export function nominateMap(playerId, query) {
   const matches = exact ? [exact] : pool.filter((m) => m.toLowerCase().includes(q));
 
   if (matches.length === 0) {
-    p.chat(`^4[ReZE]^1 No map matching ^3'${query}'^1 in the pool. Type ^4/nominate^1 to browse all maps.`);
+    p.chat(i18n.t(playerId, "mapvote.nom_no_match", { query }));
     return false;
   }
   if (matches.length > 1) {
-    openMapPickerMenu(playerId, matches, `\\yMaps matching '${q}'`, 0, (m) => doNominate(playerId, m));
+    openMapPickerMenu(
+      playerId,
+      matches,
+      i18n.t(playerId, "mapvote.nom_matching_title", { query: q }),
+      0,
+      (m) => doNominate(playerId, m)
+    );
     return true;
   }
   return doNominate(playerId, matches[0]);
@@ -294,7 +302,7 @@ function openMapPickerMenu(playerId, maps, title, page, onPick) {
   const p = reze.players.byId(playerId);
   if (!p || !p.connected || p.bot) return false;
   if (!maps || maps.length === 0) {
-    p.chat("^4[ReZE]^1 No maps available right now.");
+    p.chat(i18n.t(playerId, "mapvote.no_maps"));
     return false;
   }
 
@@ -304,20 +312,26 @@ function openMapPickerMenu(playerId, maps, title, page, onPick) {
   const cur = Math.min(Math.max(page || 0, 0), pageCount - 1);
   const slice = maps.slice(cur * pageSize, cur * pageSize + pageSize);
 
+  const nomTag = i18n.t(playerId, "mapvote.nom_tag");
   const items = slice.map((m) => ({
     id: "map:" + m,
-    label: `${nominations.includes(m) ? "\\y[NOM] \\w" : "\\w"}${m}`,
+    label: `${nominations.includes(m) ? nomTag : "\\w"}${m}`,
     enabled: true,
   }));
   if (multi) {
-    items.push({ id: "nav:prev", label: "\\w<- Prev", enabled: cur > 0 });
-    items.push({ id: "nav:next", label: "\\wNext ->", enabled: cur < pageCount - 1 });
+    items.push({ id: "nav:prev", label: i18n.t(playerId, "mapvote.nav_prev"), enabled: cur > 0 });
+    items.push({ id: "nav:next", label: i18n.t(playerId, "mapvote.nav_next"), enabled: cur < pageCount - 1 });
   }
-  items.push({ id: "nav:back", label: "\\r<- Back", enabled: true });
+  items.push({ id: "nav:back", label: i18n.t(playerId, "mapvote.nav_back"), enabled: true });
 
   p.showMenu(
     {
-      title: `${title}\\n\\dPage ${cur + 1}/${pageCount} \\d(${maps.length} maps)`,
+      title: i18n.t(playerId, "mapvote.picker_page", {
+        title,
+        page: cur + 1,
+        pages: pageCount,
+        count: maps.length,
+      }),
       items,
       exitOption: true,
     },
@@ -349,7 +363,17 @@ function openMapPickerMenu(playerId, maps, title, page, onPick) {
 export function openNominateMenu(playerId, page = 0) {
   const current = currentMapLower();
   const maps = getAvailableMaps().filter((m) => m.toLowerCase() !== current);
-  return openMapPickerMenu(playerId, maps, "\\yNominate a Map", page, (m) => doNominate(playerId, m));
+  return openMapPickerMenu(
+    playerId,
+    maps,
+    i18n.t(playerId, "mapvote.nom_menu_title"),
+    page,
+    (m) => doNominate(playerId, m)
+  );
+}
+
+function optionLabelFor(playerId, opt) {
+  return opt.map === EXTEND_MAP ? i18n.t(playerId, "mapvote.extend_map") : opt.label;
 }
 
 function openVoteMenu(playerId) {
@@ -357,13 +381,13 @@ function openVoteMenu(playerId) {
   if (!p || !p.connected || p.bot || p.hltv) return;
   const items = voteOptions.map((o, i) => ({
     id: "opt:" + i,
-    label: `\\w${i + 1}. ${o.label}`,
+    label: `\\w${i + 1}. ${optionLabelFor(playerId, o)}`,
     enabled: true,
   }));
   const left = Math.max(0, Math.ceil(voteEndAt - reze.server.gameTime));
   p.showMenu(
     {
-      title: `\\yMap Vote \\d(${left}s left — ${ballots.size} votes)`,
+      title: i18n.t(playerId, "mapvote.vote_menu_title", { left, votes: ballots.size }),
       items,
       exitOption: true,
     },
@@ -373,7 +397,7 @@ function openVoteMenu(playerId) {
       const idx = Number(itemId.slice(4));
       if (!Number.isInteger(idx) || idx < 0 || idx >= voteOptions.length) return;
       ballots.set(playerId, idx);
-      p.chat(`^4[ReZE]^1 Vote counted for ^3${voteOptions[idx].label}^1.`);
+      p.chat(i18n.t(playerId, "mapvote.vote_counted", { label: optionLabelFor(playerId, voteOptions[idx]) }));
     }
   );
 }
@@ -388,16 +412,16 @@ export function openMapVoteHub(playerId) {
   const st = getRtvStatus();
   p.showMenu(
     {
-      title: "\\yMap Vote",
+      title: i18n.t(playerId, "mapvote.hub_title"),
       items: [
         {
           id: "rtv",
-          label: `Rock The Vote (/rtv) [${st.votes}/${st.needed}]`,
+          label: i18n.t(playerId, "mapvote.hub_rtv", { votes: st.votes, needed: st.needed }),
           enabled: !st.active && !changingMap && st.delayRemainingSec <= 0,
         },
-        { id: "nominate", label: "Nominate a Map (/nominate)", enabled: true },
-        { id: "info", label: "Map Info (Nextmap & Time Left)", enabled: true },
-        { id: "back", label: "<- Back to Main Menu", enabled: true },
+        { id: "nominate", label: i18n.t(playerId, "mapvote.hub_nominate"), enabled: true },
+        { id: "info", label: i18n.t(playerId, "mapvote.hub_info"), enabled: true },
+        { id: "back", label: i18n.t(playerId, "mapvote.hub_back"), enabled: true },
       ],
       exitOption: true,
     },
@@ -463,10 +487,10 @@ export function startMapVote(forcedByAdmin = false) {
   voteEndAt = reze.server.gameTime + voteDurationSec;
 
   const list = options.map((o, i) => `${i + 1}.${o.label}`).join("  ");
-  reze.hud.chat(
-    0,
-    `^4[ReZE]^1 ^3Map Vote${forcedByAdmin ? " (admin)" : ""}^1 started — ^4${voteDurationSec}s^1 to vote! Options: ^3${list}^1`
-  );
+  i18n.broadcastChat(forcedByAdmin ? "mapvote.vote_started_admin" : "mapvote.vote_started", {
+    seconds: voteDurationSec,
+    list,
+  });
   for (const p of connectedHumans()) {
     openVoteMenu(p.id);
   }
@@ -493,10 +517,7 @@ function endMapVote() {
 
   if (total === 0) {
     // Nobody voted: keep the current map instead of forcing option 0.
-    reze.hud.chat(
-      0,
-      `^4[ReZE]^1 Map vote ended with ^3no votes^1 — staying on ^4${reze.server.mapName}^1.`
-    );
+    i18n.broadcastChat("mapvote.vote_no_votes", { map: reze.server.mapName });
     return;
   }
 
@@ -514,15 +535,18 @@ function endMapVote() {
   reze.state.set("mapvote.nextMap", nextMapName);
 
   if (winner.map === EXTEND_MAP) {
-    reze.hud.chat(
-      0,
-      `^4[ReZE]^1 Map vote ended: ^3Extend current map^1 wins (^3${counts[bestIdx]}/${total}^1 votes). Staying on ^4${reze.server.mapName}^1.`
-    );
+    i18n.broadcastChat("mapvote.vote_extend_wins", {
+      votes: counts[bestIdx],
+      total,
+      map: reze.server.mapName,
+    });
   } else {
-    reze.hud.chat(
-      0,
-      `^4[ReZE]^1 Map vote ended: ^4${winner.map}^1 wins (^3${counts[bestIdx]}/${total}^1 votes). Changing map in ^3${changeDelaySec}s^1...`
-    );
+    i18n.broadcastChat("mapvote.vote_map_wins", {
+      map: winner.map,
+      votes: counts[bestIdx],
+      total,
+      delay: changeDelaySec,
+    });
     changingMap = true;
     // Tracked so map_start / before_reload can cancel a stale pending change
     // (e.g. an admin changelevel must not be overridden by this timer).
@@ -546,14 +570,22 @@ function printMapInfo(playerId) {
   const timelimit = reze.server.getCvarFloat("mp_timelimit");
   let timeleft = "";
   if (timelimit > 0) {
-    timeleft = ` | Time left: ^3${formatDuration(timelimit * 60 - elapsed)}^1`;
+    timeleft = i18n.t(playerId, "mapvote.info_timeleft", {
+      remaining: formatDuration(timelimit * 60 - elapsed),
+    });
   }
   const next = getNextMap();
-  p.chat(`^4[ReZE]^1 Map: ^3${current}^1 | Elapsed: ^3${formatDuration(elapsed)}^1${timeleft}`);
+  p.chat(
+    i18n.t(playerId, "mapvote.info_line", {
+      map: current,
+      elapsed: formatDuration(elapsed),
+      timeleft,
+    })
+  );
   p.chat(
     next
-      ? `^4[ReZE]^1 Next map: ^4${next}^1 (map vote winner).`
-      : "^4[ReZE]^1 Next map: ^3not set^1 — type ^4/rtv^1 to rock the vote."
+      ? i18n.t(playerId, "mapvote.info_next_set", { map: next })
+      : i18n.t(playerId, "mapvote.info_next_unset")
   );
 }
 

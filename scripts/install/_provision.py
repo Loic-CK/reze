@@ -150,7 +150,10 @@ def cmd_install_stack(args: argparse.Namespace, api: ModuleType) -> int:
         yapb_info = api.STACK_ARTIFACTS["yapb"]
         yapb_txz = os.path.join(cache_dir, yapb_info["filename"])
         api.log(f"Installing YaPB {yapb_info['version']}...")
-        api.download_file(yapb_info["url"], yapb_txz, yapb_info["sha256"])
+        if not api.download_file(yapb_info["url"], yapb_txz, yapb_info["sha256"]):
+            raise RuntimeError(
+                f"Failed to download YaPB {yapb_info['version']} from {yapb_info['url']}"
+            )
         yapb_cfg_path = os.path.join(cstrike_dir, "addons/yapb/conf/yapb.cfg")
         yapb_custom_path = os.path.join(
             cstrike_dir, "addons/yapb/conf/custom.cfg"

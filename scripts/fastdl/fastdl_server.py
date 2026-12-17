@@ -9,7 +9,7 @@ import socketserver
 import threading
 import urllib.parse
 
-from fastdl_config import _rpg_bridge_dir, _secure_dir
+from fastdl_config import _detect_lan_ip, _rpg_bridge_dir, _secure_dir
 from fastdl_security import _TokenBucket, normalize_peer_ip
 
 
@@ -120,19 +120,31 @@ class FastDLServer(BoundedThreadingMixIn, http.server.HTTPServer):
         self.cstrike_dir = os.path.realpath(cstrike_dir)
         self.socket_timeout = socket_timeout
         configured_origin = ""
-        config_path = os.path.join(
-            self.cstrike_dir, "addons", "reze", "configs", "rpg.json"
-        )
-        try:
-            with open(config_path, "r", encoding="utf-8") as fh:
-                config = json.load(fh)
-            configured_origin = str(
-                config.get("web", {}).get("base_url", "") or ""
-            ).strip()
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError, AttributeError) as exc:
-            raise ValueError(f"Invalid FastDL RPG config at {config_path}: {exc}") from exc
+        configured_allow_http_ip = False
+        for cfg_name in ("rpg.json", "rpg.local.json"):
+            config_path = os.path.join(
+                self.cstrike_dir, "addons", "reze", "configs", cfg_name
+            )
+            try:
+                with open(config_path, "r", encoding="utf-8") as fh:
+                    config = json.load(fh)
+                web_cfg = config.get("web", {})
+                if isinstance(web_cfg, dict):
+                    if "base_url" in web_cfg:
+                        configured_origin = str(web_cfg.get("base_url", "") or "").strip()
+                    if "allow_http_ip" in web_cfg:
+                        configured_allow_http_ip = bool(web_cfg.get("allow_http_ip"))
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError, AttributeError) as exc:
+                raise ValueError(f"Invalid FastDL RPG config at {config_path}: {exc}") from exc
+        env_allow_http = os.environ.get("FASTDL_ALLOW_HTTP_RPG", "").strip().lower()
+        if env_allow_http in ("1", "true", "yes"):
+            self.allow_http_ip = True
+        elif env_allow_http in ("0", "false", "no"):
+            self.allow_http_ip = False
+        else:
+            self.allow_http_ip = configured_allow_http_ip
         self.public_origin = (
             str(public_origin or "").strip().rstrip("/")
             or configured_origin.rstrip("/")
@@ -151,8 +163,9 @@ class FastDLServer(BoundedThreadingMixIn, http.server.HTTPServer):
             raise ValueError("FASTDL_TRUSTED_PROXIES contains an invalid CIDR") from exc
         if self.public_origin:
             parsed = urllib.parse.urlparse(self.public_origin)
+            allowed_schemes = ("https", "http") if self.allow_http_ip else ("https",)
             if (
-                parsed.scheme.lower() != "https"
+                parsed.scheme.lower() not in allowed_schemes
                 or not parsed.netloc
                 or parsed.path not in ("", "/")
                 or parsed.query
@@ -270,7 +283,7 @@ class FastDLServer(BoundedThreadingMixIn, http.server.HTTPServer):
             url = self.public_origin
         else:
             if not host or host in ("0.0.0.0", "::"):
-                host = "127.0.0.1"
+                host = _detect_lan_ip() if self.allow_http_ip else "127.0.0.1"
             elif ":" in host and not host.startswith("["):
                 host = f"[{host}]"
             url = f"http://{host}:{port}"

@@ -16,6 +16,7 @@
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
+import * as i18n from "../core/i18n.js";
 import { MAX_SLOTS } from "../core/constants.js";
 import * as classes from "./classes.js";
 import * as director from "./director.js";
@@ -87,6 +88,7 @@ const hudRuntime = {
   reze,
   cfg,
   core,
+  i18n,
   classes,
   director,
   econ,
@@ -411,7 +413,7 @@ export function setHudPreset(id, preset, notify = false) {
       clearNativeWidgetsForPlayer(hudRuntime, p);
     }
     if (notify) {
-      p.chat(`^4[ReZE]^1 HUD preset set to ^3${next.toUpperCase()}^1. Type ^4/hudmenu^1 to customize.`);
+      p.chat(i18n.t(id, "hud.preset_changed", { preset: next.toUpperCase() }));
     }
   }
   savePrefsToState();
@@ -461,7 +463,11 @@ export function toggleSpeedometer(id) {
   }
   updateSpeedCountAndReset(id);
   savePrefsToState();
-  p.chat(`^4[ReZE]^1 Bhop Speedometer is now ^3${pref.speed ? "ON" : "OFF"}^1.`);
+  p.chat(
+    i18n.t(id, "hud.speed_toggled", {
+      state: i18n.t(id, pref.speed ? "hud.state_on" : "hud.state_off"),
+    })
+  );
   return pref.speed;
 }
 
@@ -511,15 +517,15 @@ export function toggleBoss3d(id) {
 
 function hideModeLabel(id) {
   const hm = reze.hide.getMode(id);
-  if (!hm || hm.mode === "off") return "\\rOFF";
-  if (hm.mode === "teammates") return "\\yAll";
-  return `\\yNearby (${Math.round(hm.radius || 0)}u)`;
+  if (!hm || hm.mode === "off") return `\\r${i18n.t(id, "hud.state_off")}`;
+  if (hm.mode === "teammates") return i18n.t(id, "hud.hide_all");
+  return i18n.t(id, "hud.hide_nearby", { radius: Math.round(hm.radius || 0) });
 }
 
-function presetMenuLabel(preset) {
-  if (preset === HudPreset.OFF) return "\\rOff";
-  if (preset === HudPreset.MINIMAL) return "\\yMinimal";
-  return "\\yStandard";
+function presetMenuLabel(id, preset) {
+  if (preset === HudPreset.OFF) return i18n.t(id, "hud.preset_off");
+  if (preset === HudPreset.MINIMAL) return i18n.t(id, "hud.preset_minimal");
+  return i18n.t(id, "hud.preset_standard");
 }
 
 function cyclePreset(id) {
@@ -539,19 +545,21 @@ export function openHudMenu(id) {
   if (!p || !p.connected || p.bot) return false;
   const pref = slotPrefs[id];
 
+  const onLbl = i18n.t(id, "hud.state_enabled");
+  const offLbl = i18n.t(id, "hud.state_disabled");
   const items = [
-    { id: "preset", label: `HUD Preset: ${presetMenuLabel(pref.preset)}`, enabled: true },
-    { id: "speed", label: `Bhop Speedometer: ${pref.speed ? "\\yEnabled" : "\\rDisabled"}`, enabled: true },
-    { id: "entwatch", label: `EntWatch HUD: ${pref.entwatch ? "\\yEnabled" : "\\rDisabled"}`, enabled: true },
-    { id: "banners", label: `Event Banners: ${pref.banners ? "\\yEnabled" : "\\rDisabled"}`, enabled: true },
-    { id: "boss3d", label: `3D Boss UI: ${pref.boss3d ? "\\yEnabled" : "\\rDisabled"}`, enabled: true },
-    { id: "hide", label: `Hide Teammates: ${hideModeLabel(id)}`, enabled: true },
-    { id: "autorebuy", label: `Weapon Auto-Rebuy: ${isAutoRebuyEnabled(id) ? "\\yEnabled" : "\\rDisabled"}`, enabled: true },
-    { id: "back", label: "\\w<- Back to Main Menu", enabled: true },
+    { id: "preset", label: i18n.t(id, "hud.menu_preset", { value: presetMenuLabel(id, pref.preset) }), enabled: true },
+    { id: "speed", label: i18n.t(id, "hud.menu_speed", { value: pref.speed ? onLbl : offLbl }), enabled: true },
+    { id: "entwatch", label: i18n.t(id, "hud.menu_entwatch", { value: pref.entwatch ? onLbl : offLbl }), enabled: true },
+    { id: "banners", label: i18n.t(id, "hud.menu_banners", { value: pref.banners ? onLbl : offLbl }), enabled: true },
+    { id: "boss3d", label: i18n.t(id, "hud.menu_boss3d", { value: pref.boss3d ? onLbl : offLbl }), enabled: true },
+    { id: "hide", label: i18n.t(id, "hud.menu_hide", { value: hideModeLabel(id) }), enabled: true },
+    { id: "autorebuy", label: i18n.t(id, "hud.menu_autorebuy", { value: isAutoRebuyEnabled(id) ? onLbl : offLbl }), enabled: true },
+    { id: "back", label: i18n.t(id, "hud.menu_back"), enabled: true },
   ];
 
   p.showMenu(
-    { title: "ReZE Preferences & Visuals", items, timeoutSec: 30, exitOption: true },
+    { title: i18n.t(id, "hud.menu_title"), items, timeoutSec: 30, exitOption: true },
     (_idx, actionId) => {
       if (!actionId) return;
       if (actionId === "back") {
