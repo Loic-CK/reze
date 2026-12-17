@@ -39,6 +39,8 @@ def patch_yapb_cfg(cfg_path: str, preserve_quota: bool = False) -> None:
         "yb_path_astar_post_smooth": "0",
         "yb_breakable_health_limit": "500.0",
         "yb_freeze_bots": "0",
+        "yb_show_latency": "1",
+        "yb_show_avatars": "0",
     }
     for name, value in replacements.items():
         updated, count = re.subn(

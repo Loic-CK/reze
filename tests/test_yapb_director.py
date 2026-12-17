@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import shutil
 import subprocess
 import sys
@@ -105,11 +106,18 @@ class YapbDirectorTest(unittest.TestCase):
     def test_yapb_runtime_config_contract(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = Path(tmp) / "yapb.cfg"
-            cfg.write_text('yb_quota "8"\nyb_join_after_player "1"\n', encoding="utf-8")
+            cfg.write_text(
+                'yb_quota "8"\n'
+                'yb_join_after_player "1"\n'
+                'yb_show_latency "2"\n'
+                'yb_show_avatars "1"\n',
+                encoding="utf-8",
+            )
             ia.patch_yapb_cfg(str(cfg), preserve_quota=True)
             text = cfg.read_text(encoding="utf-8")
         self.assertIn('yb_quota "8"', text)
         self.assertIn('yb_join_after_player "1"', text)
+        self.assertNotIn('yb_show_latency "2"', text)
         for expected in (
             'yb_preferred_personality "rusher"',
             'yb_difficulty "3"',
@@ -127,8 +135,31 @@ class YapbDirectorTest(unittest.TestCase):
             'yb_path_astar_post_smooth "0"',
             'yb_breakable_health_limit "500.0"',
             'yb_freeze_bots "0"',
+            'yb_show_latency "1"',
+            'yb_show_avatars "0"',
         ):
             self.assertIn(expected, text)
+
+    def test_bots_seeding_config_and_schema_contract(self):
+        bots_cfg = json.loads((ROOT / "configs/reze/bots.json").read_text(encoding="utf-8"))
+        seeding = bots_cfg.get("seeding")
+        self.assertIsInstance(seeding, dict)
+        self.assertEqual(seeding.get("preset"), "transparent_dead_hour")
+        self.assertIs(seeding.get("join_after_player"), False)
+        self.assertIs(seeding.get("transparent_bot_tag"), True)
+        self.assertIs(seeding.get("forbid_fake_ping"), True)
+        self.assertEqual(seeding.get("name_prefix"), "")
+
+        bots_schema = json.loads((ROOT / "configs/schemas/bots.schema.json").read_text(encoding="utf-8"))
+        seeding_props = bots_schema["properties"]["seeding"]["properties"]
+        self.assertEqual(
+            seeding_props["preset"]["enum"],
+            ["transparent_dead_hour", "human_triggered", "off"],
+        )
+        self.assertEqual(seeding_props["forbid_fake_ping"]["type"], "boolean")
+        self.assertEqual(seeding_props["transparent_bot_tag"]["type"], "boolean")
+        self.assertEqual(seeding_props["join_after_player"]["type"], "boolean")
+        self.assertEqual(seeding_props["name_prefix"]["type"], "string")
 
 
 if __name__ == "__main__":

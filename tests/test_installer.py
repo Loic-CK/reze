@@ -709,25 +709,24 @@ needs_system_deps
                     'yb_quota "0"\n'
                     'yb_join_after_player "1"\n'
                     'yb_freeze_bots "1"\n'
+                    'yb_show_latency "2"\n'
+                    'yb_show_avatars "1"\n'
                 )
             ia.patch_yapb_cfg(cfg)
             with open(cfg, encoding="utf-8") as fh:
                 text = fh.read()
-            self.assertIn('yb_quota "15"', text)
-            self.assertIn('yb_join_after_player "0"', text)
-            self.assertIn('yb_user_follow_percent "0"', text)
-            self.assertIn('yb_user_max_followers "0"', text)
-            self.assertIn('yb_preferred_personality "rusher"', text)
-            self.assertIn('yb_camping_allowed "0"', text)
-            self.assertIn('yb_walking_allowed "0"', text)
-            self.assertIn('yb_think_fps "60.0"', text)
-            self.assertIn('yb_botbuy "0"', text)
-            self.assertIn('yb_economics_rounds "0"', text)
-            self.assertIn('yb_radio_mode "0"', text)
-            self.assertIn('yb_check_darkness "0"', text)
-            self.assertIn('yb_path_astar_post_smooth "0"', text)
-            self.assertIn('yb_breakable_health_limit "500.0"', text)
-            self.assertIn('yb_freeze_bots "0"', text)
+            self.assertNotIn('yb_show_latency "2"', text)
+            for expected in (
+                'yb_quota "15"', 'yb_join_after_player "0"',
+                'yb_user_follow_percent "0"', 'yb_user_max_followers "0"',
+                'yb_preferred_personality "rusher"', 'yb_camping_allowed "0"',
+                'yb_walking_allowed "0"', 'yb_think_fps "60.0"',
+                'yb_botbuy "0"', 'yb_economics_rounds "0"',
+                'yb_radio_mode "0"', 'yb_check_darkness "0"',
+                'yb_path_astar_post_smooth "0"', 'yb_breakable_health_limit "500.0"',
+                'yb_freeze_bots "0"', 'yb_show_latency "1"', 'yb_show_avatars "0"',
+            ):
+                self.assertIn(expected, text)
 
     def test_existing_plugins_are_preserved_and_yapb_entry_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:

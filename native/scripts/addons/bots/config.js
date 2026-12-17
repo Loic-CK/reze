@@ -7,6 +7,7 @@ export const TASK_FOLLOW_USER = 3;
 export const PERSONALITY_NORMAL = 0;
 export const PERSONALITY_RUSHER = 1;
 export const PERSONALITY_CAREFUL = 2;
+export const SEEDING_PRESETS = Object.freeze(["transparent_dead_hour", "human_triggered", "off"]);
 
 export const TASK_NAMES = Object.freeze([
   "Normal",
@@ -40,9 +41,21 @@ function normalizeChatMode(raw) {
   return mode === "auto" || mode === "manual" || mode === "off" ? mode : "manual";
 }
 
+function normalizeSeedingPreset(raw) {
+  const preset = String(raw ?? "transparent_dead_hour").trim().toLowerCase();
+  return SEEDING_PRESETS.includes(preset) ? preset : "transparent_dead_hour";
+}
+
+export function resolveShowLatency(seeding, currentValue = 0) {
+  const want = seeding?.transparentBotTag !== false ? 1 : 0;
+  if (seeding?.forbidFakePing !== false) return want;
+  return want === 0 && Number(currentValue) === 2 ? 2 : want;
+}
+
 export function readConfig() {
   const domain = cfg.getDomain?.("bots") || {};
   const target = Number(cfg.get("bots.target_total", domain.target_total ?? 15));
+  const seeding = domain.seeding && typeof domain.seeding === "object" ? domain.seeding : {};
   const behavior = domain.behavior && typeof domain.behavior === "object" ? domain.behavior : {};
   const tactics = domain.tactics && typeof domain.tactics === "object" ? domain.tactics : {};
   const hazards = domain.hazards && typeof domain.hazards === "object" ? domain.hazards : {};
@@ -59,6 +72,18 @@ export function readConfig() {
   return {
     backend: String(cfg.get("bots.backend", domain.backend ?? "yapb")).toLowerCase(),
     targetTotal: Number.isFinite(target) ? Math.trunc(clamp(target, 0, 32)) : 15,
+    seeding: {
+      preset: normalizeSeedingPreset(
+        cfg.get("bots.seeding.preset", seeding.preset ?? "transparent_dead_hour")
+      ),
+      joinAfterPlayer: boolOpt("seeding", "join_after_player", seeding, false),
+      transparentBotTag: boolOpt("seeding", "transparent_bot_tag", seeding, true),
+      forbidFakePing: boolOpt("seeding", "forbid_fake_ping", seeding, true),
+      namePrefix: (() => {
+        const raw = cfg.get("bots.seeding.name_prefix", seeding.name_prefix ?? "");
+        return raw == null ? "" : String(raw);
+      })(),
+    },
     behavior: {
       followPercent: intOpt("behavior", "follow_percent", behavior, 0, 0, 100),
       maxFollowers: intOpt("behavior", "max_followers", behavior, 0, 0, 8),
@@ -110,6 +135,13 @@ export function syncBehavior(
   } = {}
 ) {
   const behavior = cfgSnapshot.behavior;
+  const seeding = cfgSnapshot.seeding || {
+    preset: "transparent_dead_hour",
+    joinAfterPlayer: false,
+    transparentBotTag: true,
+    forbidFakePing: true,
+    namePrefix: "",
+  };
   const effectiveBreakableLimit = Math.max(
     behavior.breakableHealthLimit,
     Number(breakableHealthLimitOverride) || 0
@@ -119,6 +151,10 @@ export function syncBehavior(
   const setFloat = reze.server.setCvarFloat?.bind(reze.server);
   const setString = reze.server.setCvarString?.bind(reze.server);
   if (!floatValue || !stringValue || !setFloat || !setString) return false;
+
+  const desiredShowLatency = resolveShowLatency(seeding, floatValue("yb_show_latency"));
+  const desiredJoinAfterPlayer =
+    seeding.preset === "human_triggered" || seeding.joinAfterPlayer === true ? 1 : 0;
 
   const floats = [
     ["yb_user_follow_percent", behavior.followPercent],
@@ -141,12 +177,18 @@ export function syncBehavior(
     ["yb_path_astar_post_smooth", behavior.pathSmooth ? 1 : 0],
     ["yb_breakable_health_limit", effectiveBreakableLimit],
     ["yb_freeze_bots", 0],
+    ["yb_show_latency", desiredShowLatency],
+    ["yb_show_avatars", 0],
+    ["yb_join_after_player", desiredJoinAfterPlayer],
   ];
   for (const [name, expected] of floats) {
     if (floatValue(name) !== expected) setFloat(name, expected);
   }
   if (stringValue("yb_preferred_personality") !== behavior.personality) {
     setString("yb_preferred_personality", behavior.personality);
+  }
+  if (stringValue("yb_name_prefix") !== seeding.namePrefix) {
+    setString("yb_name_prefix", seeding.namePrefix);
   }
 
   const defaultPersonality = personalityId(behavior.personality);
