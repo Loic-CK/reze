@@ -348,6 +348,12 @@ export const retention = Object.freeze({
 export const discord = Object.freeze({
   sendEvent: discordBridgeMod.sendDiscordEvent,
   getBridgeStatus: discordBridgeMod.getDiscordBridgeStatus,
+  getRecentGriefHistory: discordBridgeMod.getRecentGriefHistory,
+  submitPlayerReport: discordBridgeMod.submitPlayerReport,
+  createLinkCode: discordBridgeMod.createDiscordLinkCode,
+  confirmLink: discordBridgeMod.confirmDiscordLink,
+  unlinkAccount: discordBridgeMod.unlinkDiscordAccount,
+  getLinkInfo: discordBridgeMod.getDiscordLinkInfo,
 });
 
 export const nextclient = Object.freeze({

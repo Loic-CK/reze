@@ -171,6 +171,13 @@ Competitive CS 1.6 ZE servers are frequent targets for L3/L4 UDP floods and L7 G
 - **Do not rotate or migrate your server's public IPv4 address casually.** CS 1.6 Favorites, History, and community server-browser trackers pin servers by `IP:port` (not DNS hostnames); changing IPs immediately collapses returning-player concurrency.
 - Provision a long-lived static IPv4 (or GRE/Anycast-protected game IP) from day one, and stage all upgrades and plugin tests on isolated port `27099` before touching live port `27015`.
 
+### Anti-Grief `/report` & `/linkdiscord` Free-VIP
+
+When `retention.discord.enabled` is `true` (and `REZE_DISCORD_WEBHOOK_URL` is configured on the FastDL sidecar), ReZE adds two Discord-backed moderation and retention loops with zero blocking network I/O on HLDS:
+
+- **`/report <player> <reason>` (and `reze_report`):** Captures each player's recent `trigger_activated` and `func_breakable` damage/kill history in a bounded per-slot ring buffer (`retention.discord.report`), attaches suspect `AuthID` + NextClient `verified`/`hwid`, and enqueues a `player_report` embed into `addons/reze/data/webhook_bridge/outbox/` for Demo Reviewers.
+- **`/linkdiscord` & Discord bot confirmation:** Generates a cryptographic one-time verification code (`addons/reze/data/discord_links_pending.json`, TTL controlled by `retention.discord.link.code_ttl_seconds`). Your external Discord bot confirms the code over RCON via `reze_discord_confirm_link <code> <discord_user_id>`, persisting `profile.extensions.discord` and granting safe non-admin Free-VIP flags (`retention.discord.link.free_vip_flags`, default `"t"`). Manage links anytime with `reze_discord_link_status` and `reze_discord_unlink <player|profileId|discordId>`.
+
 ---
 
 ## 6. Automated Test Harness (`tests/run_server_test.sh`)

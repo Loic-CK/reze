@@ -698,5 +698,23 @@
     "chat_closed": "^4[ReZE]^1 Editor de zonas fechado. Zonas salvas.",
     "chat_already_open": "^4[ReZE]^1 Editor ja aberto - {count} zona(s) em '{map}'.",
     "chat_opened": "^4[ReZE]^1 Editor {label}: ^3noclip ON^1, {count} zona(s) em '{map}'. Defina A e B. 0 ou /{typeKey}edit para sair."
+  },
+  "discord": {
+    "report_disabled": "^4[ReZE]^1 Denuncias de jogadores estao desativadas neste servidor.",
+    "report_bridge_off": "^4[ReZE]^1 A ponte do Discord nao esta ativada neste servidor.",
+    "report_usage": "^4[ReZE]^1 Uso: ^3/report <jogador> <motivo>",
+    "report_cooldown": "^4[ReZE]^1 Aguarde ^3{seconds}s^1 antes de enviar outra denuncia.",
+    "report_reason_short": "^4[ReZE]^1 O motivo deve ter pelo menos ^3{min}^1 caracteres.",
+    "report_not_found": "^4[ReZE]^1 Nenhum jogador online unico encontrado para '^3{query}^1'.",
+    "report_self": "^4[ReZE]^1 Voce nao pode denunciar a si mesmo.",
+    "report_bot": "^4[ReZE]^1 Bots nao podem ser denunciados.",
+    "report_sent": "^4[ReZE]^1 Denuncia contra ^3{target}^1 enviada aos revisores no Discord.",
+    "report_failed": "^4[ReZE]^1 Nao foi possivel enviar a denuncia ({reason}).",
+    "link_disabled": "^4[ReZE]^1 A vinculacao com Discord esta desativada.",
+    "link_no_profile": "^4[ReZE]^1 Seu perfil ainda nao foi carregado; tente em breve.",
+    "link_already": "^4[ReZE]^1 Discord ja vinculado (^3{discordId}^1). Flags Free-VIP: ^3{flags}^1.",
+    "link_code": "^4[ReZE]^1 Codigo de vinculo: ^3{code}^1 (expira em {minutes}m). Envie no Discord para Free-VIP.",
+    "link_failed": "^4[ReZE]^1 Nao foi possivel gerar o codigo ({reason}).",
+    "link_confirmed": "^4[ReZE]^1 Discord vinculado (^3{discordId}^1)! Flags Free-VIP ativas: ^3{flags}^1."
   }
 }

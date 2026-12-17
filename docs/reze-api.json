@@ -13013,6 +13013,7 @@
       ],
       "nativeSource": "native/src/js/events.cpp",
       "usedBy": [
+        "native/scripts/addons/discord/report.js",
         "native/scripts/modules/director.js"
       ]
     },
@@ -13041,6 +13042,7 @@
       "nativeSource": "native/src/js/events.cpp",
       "usedBy": [
         "native/scripts/addons/bosses/runtime.js",
+        "native/scripts/addons/discord/report.js",
         "native/scripts/addons/escalation/effects.js",
         "native/scripts/addons/lasers/lifecycle.js",
         "native/scripts/modules/director.js"
@@ -13285,6 +13287,7 @@
       "usedBy": [
         "native/scripts/addons/boss_objectives.js",
         "native/scripts/addons/bosses/runtime.js",
+        "native/scripts/addons/discord/report.js",
         "native/scripts/addons/escalation/runtime.js",
         "native/scripts/addons/ez_compat/events.js",
         "native/scripts/addons/lasers/lifecycle.js",
@@ -13540,6 +13543,7 @@
       "nativeSource": "native/src/js/events.cpp",
       "usedBy": [
         "native/scripts/addons/custom_weapons/runtime.js",
+        "native/scripts/addons/discord/report.js",
         "native/scripts/addons/ez_compat/events.js",
         "native/scripts/addons/grenades.js",
         "native/scripts/addons/items.js",
@@ -14259,9 +14263,15 @@
       "import": "import * as discordBridge from \"./addons/discord_bridge.js\";",
       "exports": [
         "cleanupDiscordBridge",
+        "confirmDiscordLink",
+        "createDiscordLinkCode",
         "getDiscordBridgeStatus",
+        "getDiscordLinkInfo",
+        "getRecentGriefHistory",
         "initDiscordBridge",
-        "sendDiscordEvent"
+        "sendDiscordEvent",
+        "submitPlayerReport",
+        "unlinkDiscordAccount"
       ],
       "description": "ReZE Native — Discord Webhook Outbox Bridge (`addons/discord_bridge.js`) Enqueues atomic JSON event files into `addons/reze/data/webhook_bridge/outbox/` for asynchronous delivery by the Python FastDL sidecar (`WebhookBridgeWorker`). Keeps all network I/O and webhook secrets out of the QuickJS game thread."
     },

@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added the anti-grief `/report` telemetry bundle & `/linkdiscord` verified
+  Free-VIP loop (`anti-grief-discord-loop`):
+  - Added `retention.discord.events.player_report`, `retention.discord.report`,
+    and `retention.discord.link` configuration + Draft-07 schema validation
+    (`configs/reze/retention.json`, `native/scripts/core/config_schemas.js`,
+    `configs/schemas/retention.schema.json`).
+  - Implemented `native/scripts/addons/discord/report.js` with a bounded
+    per-slot ring buffer of `trigger_activated`, `entity_breakable_damage`, and
+    `entity_breakable_killed` events and `/report <player> <reason>` (plus
+    `reze_report`), forwarding sanitized suspect `AuthID`, NextClient `hwid`,
+    and timeline bundles to `scripts/fastdl/fastdl_webhooks.py`.
+  - Implemented `native/scripts/addons/discord/link.js` with `/linkdiscord`
+    one-time cryptographic codes (`addons/reze/data/discord_links_pending.json`),
+    `reze_discord_confirm_link`, `reze_discord_unlink`,
+    `reze_discord_link_status`, persistent `discord` profile extension storage,
+    and filtered `discord_linked` Free-VIP grants (`admin.filterSafeDynamicFlags`).
+  - Added 6-locale i18n keys under `discord.*` (`en`, `es`, `pt`, `tr`, `ro`,
+    `fr`), exposed `sdk.discord` report/link helpers in `native/scripts/sdk/index.js`
+    and `native/scripts/types/reze-sdk.d.ts`, documented the workflow in
+    `docs/OPERATIONS.md`, and expanded `tests/discord_bridge_test.mjs` and
+    `tests/test_discord_bridge.py`.
+
 ## [3.0.0-beta.3] - 2026-12-17
 
 ### Added

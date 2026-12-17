@@ -402,6 +402,39 @@ class DiscordBridgeTests(unittest.TestCase):
         self.assertEqual(payload["embeds"][0]["title"], "Live HTTP Test")
         self.assertEqual(os.listdir(self.outbox_dir), [])
 
+    def test_format_discord_payload_player_report_meta_fallback(self):
+        payload = format_discord_payload({
+            "eventType": "player_report",
+            "serverName": "ZE EU #1",
+            "mapName": "ze_jurassicpark4",
+            "description": "**Suspect** reported by **Reporter**",
+            "reportMeta": {
+                "suspectName": "Suspect",
+                "suspectSlot": 5,
+                "suspectAuthId": "STEAM_0:1:4242",
+                "suspectVerified": True,
+                "suspectHwid": "deadbeef" * 8,
+                "reporterName": "Reporter",
+                "reason": "Pressed elevator button early",
+                "mapName": "ze_jurassicpark4",
+                "round": 3,
+                "history": [
+                    {"type": "trigger", "timeSec": 45.2, "round": 3, "entityId": 12, "label": "Elevator"},
+                    {"type": "breakable_damage", "timeSec": 47.0, "round": 3, "entityId": 88, "damage": 90, "label": "wood_wall"},
+                ],
+            },
+        })
+        self.assertEqual(payload["allowed_mentions"], {"parse": []})
+        embed = payload["embeds"][0]
+        self.assertEqual(embed["title"], "Anti-Grief Player Report")
+        self.assertEqual(embed["color"], 0xE67E22)
+        fields = {f["name"]: f["value"] for f in embed["fields"]}
+        self.assertEqual(fields["Suspect"], "Suspect (#5)")
+        self.assertIn("STEAM_0:1:4242", fields["AuthID / HWID"])
+        self.assertIn("deadbeef", fields["AuthID / HWID"])
+        self.assertIn("Elevator", fields["Recent Triggers / Breakables"])
+        self.assertIn("dmg #88 (90)", fields["Recent Triggers / Breakables"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -667,9 +667,22 @@ declare module "reze/sdk" {
     getHappyHourState(nowMs?: number): Record<string, unknown>;
     evaluateHappyHourAt(nowMs?: number): Record<string, unknown>;
   };
+  export interface GriefHistoryEntry {
+    type: "trigger" | "breakable_damage" | "breakable_killed" | string;
+    timeSec: number; round: number; entityId: number; label: string; damage?: number;
+  }
+  export interface DiscordLinkInfo {
+    linked: boolean; discordId: string; linkedAt: number; freeVipFlags: string;
+  }
   export const discord: {
     sendEvent(eventType: string, payload?: DiscordEventPayload, options?: { bypassCooldown?: boolean; bypassEventToggle?: boolean; nowSec?: number }): { ok: boolean; reason?: string; file?: string; path?: string; queuedCount?: number; eventType?: string; retryAfter?: number };
     getBridgeStatus(): DiscordBridgeStatus;
+    getRecentGriefHistory(playerId: number, opts?: { nowSec?: number; windowSec?: number; maxEntries?: number }): GriefHistoryEntry[];
+    submitPlayerReport(reporter: reze.Player | null, target: string, reason: string, opts?: { nowSec?: number }): { ok: boolean; reason?: string; file?: string; path?: string; suspectId?: number; suspectName?: string; historyCount?: number; retryAfter?: number; minLen?: number };
+    createLinkCode(playerId: number, opts?: { nowSec?: number }): { ok: boolean; reason?: string; code?: string; expiresAt?: number; ttlSeconds?: number; profileId?: string; discordId?: string; freeVipFlags?: string };
+    confirmLink(code: string, discordId: string, opts?: { nowSec?: number }): { ok: boolean; reason?: string; profileId?: string; discordId?: string; playerName?: string; freeVipFlags?: string };
+    unlinkAccount(target: string): { ok: boolean; reason?: string; profileId?: string; previousDiscordId?: string };
+    getLinkInfo(playerIdOrProfile: number | Record<string, unknown>): DiscordLinkInfo;
   };
   export interface NextClientInfo {
     playerId: number; name: string; active: boolean; version: string; verified: boolean; platform: string; hwid: string;

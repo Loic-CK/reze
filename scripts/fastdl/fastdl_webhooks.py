@@ -144,6 +144,49 @@ def _normalize_fields(raw_fields) -> list[dict]:
     return out
 
 
+def _build_player_report_fields(meta: dict) -> list[dict]:
+    suspect = str(meta.get("suspectName") or "Unknown").strip() or "Unknown"
+    slot = meta.get("suspectSlot")
+    suspect_label = f"{suspect} (#{slot})" if slot else suspect
+    reporter = str(meta.get("reporterName") or "Server Console").strip() or "Server Console"
+    map_name = str(meta.get("mapName") or "unknown").strip() or "unknown"
+    round_num = meta.get("round") or 1
+    auth_id = str(meta.get("suspectAuthId") or "unknown").strip() or "unknown"
+    verified = "verified" if meta.get("suspectVerified") else "unverified"
+    hwid = str(meta.get("suspectHwid") or "").strip() or "(none)"
+    reason = str(meta.get("reason") or "-").strip() or "-"
+    history = meta.get("history") if isinstance(meta.get("history"), list) else []
+    timeline_lines = []
+    for entry in history[-12:]:
+        if not isinstance(entry, dict):
+            continue
+        t = entry.get("timeSec", 0)
+        r = entry.get("round", 1)
+        lbl = str(entry.get("label") or "object")
+        etype = str(entry.get("type") or "")
+        ent_id = entry.get("entityId", 0)
+        if etype == "trigger":
+            timeline_lines.append(f"[{t:.1f}s R{r}] trigger: {lbl}")
+        elif etype == "breakable_killed":
+            timeline_lines.append(f"[{t:.1f}s R{r}] broke #{ent_id}: {lbl}")
+        else:
+            dmg = int(entry.get("damage") or 0)
+            timeline_lines.append(f"[{t:.1f}s R{r}] dmg #{ent_id} ({dmg}): {lbl}")
+    timeline = "\n".join(timeline_lines) if timeline_lines else "None recorded"
+    return [
+        {"name": "Suspect", "value": suspect_label, "inline": True},
+        {"name": "Reporter", "value": reporter, "inline": True},
+        {"name": "Map / Round", "value": f"{map_name} • R{round_num}", "inline": True},
+        {
+            "name": "AuthID / HWID",
+            "value": f"Auth: `{auth_id}`\nNextClient: {verified}\nHWID: `{hwid}`",
+            "inline": False,
+        },
+        {"name": "Reason", "value": reason, "inline": False},
+        {"name": "Recent Triggers / Breakables", "value": timeline, "inline": False},
+    ]
+
+
 def format_discord_payload(event_dict: dict) -> dict:
     """Format an outbox event dictionary into a Discord webhook JSON payload."""
     data = event_dict if isinstance(event_dict, dict) else {}
@@ -154,12 +197,27 @@ def format_discord_payload(event_dict: dict) -> dict:
     event_type = str(data.get("eventType") or data.get("event_type") or "event").strip() or "event"
     title = str(data.get("title") or "").strip()
     if not title:
-        title = f"ReZE: {event_type.replace('_', ' ').title()}"
+        if event_type == "player_report":
+            title = "Anti-Grief Player Report"
+        else:
+            title = f"ReZE: {event_type.replace('_', ' ').title()}"
 
     raw_desc = data.get("description")
     if raw_desc is None:
         raw_desc = data.get("message")
     description = str(raw_desc) if raw_desc is not None else ""
+
+    raw_fields = data.get("fields")
+    if (not isinstance(raw_fields, list) or not raw_fields) and event_type == "player_report":
+        meta = data.get("reportMeta")
+        if isinstance(meta, dict):
+            raw_fields = _build_player_report_fields(meta)
+
+    color = (
+        _normalize_color(data.get("color"))
+        if data.get("color") is not None
+        else (0xE67E22 if event_type == "player_report" else DEFAULT_EMBED_COLOR)
+    )
 
     raw_footer = data.get("footer")
     if isinstance(raw_footer, dict):
@@ -186,8 +244,8 @@ def format_discord_payload(event_dict: dict) -> dict:
             {
                 "title": title[:256],
                 "description": description[:4096],
-                "color": _normalize_color(data.get("color")),
-                "fields": _normalize_fields(data.get("fields")),
+                "color": color,
+                "fields": _normalize_fields(raw_fields),
                 "footer": {"text": footer_text[:2048]},
                 "timestamp": timestamp,
             }

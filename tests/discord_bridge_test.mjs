@@ -19,6 +19,8 @@ function createDiscordBridgeTestMock() {
     const raw = fs.readFileSync(path.join(REPO_ROOT, "configs/reze", fn), "utf8");
     mock.addVirtualFile(`addons/reze/configs/${fn}`, raw);
   }
+  const enLangRaw = fs.readFileSync(path.join(REPO_ROOT, "configs/reze/lang/en.json"), "utf8");
+  mock.addVirtualFile("addons/reze/configs/lang/en.json", enLangRaw);
 
   mock.server.realTime = 100.0;
   mock.server.setCvarFloat = (k, v) => mock._cvars.set(k, String(v));
@@ -74,12 +76,16 @@ globalThis.__REZE_MOCK__ = mock;
 
 const cfg = await import("../native/scripts/core/config.js");
 const core = await import("../native/scripts/core/engine.js");
+const i18n = await import("../native/scripts/core/i18n.js");
 const commands = await import("../native/scripts/core/commands.js");
+const admin = await import("../native/scripts/modules/admin.js");
+const profiles = await import("../native/scripts/modules/profiles.js");
 const { createLifecycleRegistry } = await import("../native/scripts/core/lifecycle.js");
 const discordBridge = await import("../native/scripts/addons/discord_bridge.js");
 const sdk = await import("../native/scripts/sdk/index.js");
 
 cfg.loadConfig();
+i18n.initI18n();
 assert.equal(cfg.getDiagnostics().length, 0, "base retention.json loads without diagnostics");
 assert.equal(cfg.getDomain("retention").discord.enabled, false, "discord bridge defaults to disabled");
 
@@ -96,17 +102,55 @@ registry.register({
   cleanup: commands.cleanupCommands,
 });
 registry.register({
-  id: "discordBridge",
+  id: "profiles",
+  dependencies: ["core"],
+  initialize: profiles.initProfiles,
+});
+registry.register({
+  id: "admin",
   dependencies: ["core", "commands"],
+  initialize: admin.initAdmin,
+});
+registry.register({
+  id: "discordBridge",
+  dependencies: ["core", "commands", "profiles", "admin"],
   initialize: discordBridge.initDiscordBridge,
   cleanup: discordBridge.cleanupDiscordBridge,
 });
 registry.initializeAll();
 
-const adminPlayer = createMockPlayer({ id: 1, name: "BridgeAdmin", team: CsTeam.CT, adminFlags: "a" });
-const guestPlayer = createMockPlayer({ id: 2, name: "Guest", team: CsTeam.CT, adminFlags: "" });
-mock._players.push(adminPlayer, guestPlayer);
+const adminPlayer = createMockPlayer({
+  id: 1,
+  name: "BridgeAdmin",
+  authId: "STEAM_0:1:1001",
+  team: CsTeam.CT,
+  adminFlags: "a",
+});
+const guestPlayer = createMockPlayer({
+  id: 2,
+  name: "Guest",
+  authId: "STEAM_0:0:2002",
+  team: CsTeam.CT,
+  adminFlags: "",
+});
+const suspectPlayer = createMockPlayer({
+  id: 3,
+  name: "Grief[Bot]@everyone",
+  authId: "STEAM_0:1:3003",
+  team: CsTeam.CT,
+  adminFlags: "",
+  nextClient: {
+    active: true,
+    version: "2.5.5",
+    verified: true,
+    platform: "windows",
+    hwid: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+  },
+});
+mock._players.push(adminPlayer, guestPlayer, suspectPlayer);
 commands.setAdminChecker((id) => id === 1);
+mock.emit("player_putinserver", guestPlayer);
+mock.emit("player_putinserver", suspectPlayer);
 
 // 1. Disabled guard: no events or explicit test enqueue while disabled
 assert.deepEqual(
@@ -149,7 +193,8 @@ assert.match(queued[0].name, /^\d+_\d+_map_start\.json$/);
 assert.equal(queued[0].data.eventType, "map_start");
 assert.equal(queued[0].data.serverName, "Test ZE Community");
 assert.match(queued[0].data.description, /ze_jurassicpark4/);
-assert.equal(atomicWrites[0].keepBackup, false);
+const outboxWrite = atomicWrites.find((w) => w.relPath.startsWith(OUTBOX_DIR));
+assert.equal(outboxWrite.keepBackup, false);
 
 // Cooldown throttling: second map_start inside 10s is dropped
 mock._gameTime += 3;
@@ -312,7 +357,19 @@ assert.equal(queued[1].data.description, "second rcon ping");
 
 // 5. SDK exports & status shape
 assert.equal(Object.isFrozen(sdk.discord), true);
-assert.deepEqual(Object.keys(sdk.discord).sort(), ["getBridgeStatus", "sendEvent"]);
+assert.deepEqual(
+  Object.keys(sdk.discord).sort(),
+  [
+    "confirmLink",
+    "createLinkCode",
+    "getBridgeStatus",
+    "getLinkInfo",
+    "getRecentGriefHistory",
+    "sendEvent",
+    "submitPlayerReport",
+    "unlinkAccount",
+  ]
+);
 assert.equal(Object.isFrozen(sdk.retention), true);
 assert.deepEqual(
   Object.keys(sdk.retention).sort(),
@@ -336,6 +393,124 @@ assert.equal(status.enabled, true);
 const sdkSend = sdk.discord.sendEvent("sdk_ping", { title: "SDK", description: "Hello" });
 assert.equal(sdkSend.ok, true);
 assert.equal(sdk.discord.getBridgeStatus().queuedCount, 3);
+
+// 6. Anti-grief /report ring buffer, sanitization, HWID & cooldown
+clearOutbox(mock);
+mock._gameTime = 200.0;
+core.emit("trigger_activated", { activatorId: 3, entityId: 42, targetname: "gate_1", message: "Main Gate" });
+mock.emit("entity_breakable_damage", {
+  entity: { id: 77, classname: "func_breakable", targetname: "bridge_plank" },
+  attacker: suspectPlayer,
+  damage: 60,
+});
+mock._gameTime = 200.5;
+mock.emit("entity_breakable_damage", {
+  entity: { id: 77, classname: "func_breakable", targetname: "bridge_plank" },
+  attacker: suspectPlayer,
+  damage: 45,
+});
+mock._gameTime = 202.0;
+mock.emit("entity_breakable_killed", {
+  entity: { id: 77, classname: "func_breakable", targetname: "bridge_plank" },
+  attacker: suspectPlayer,
+});
+
+const history = sdk.discord.getRecentGriefHistory(3, { nowSec: 202.0 });
+assert.equal(history.length, 3, "two rapid breakable damage ticks coalesce into one entry");
+assert.equal(history[1].damage, 105);
+assert.equal(history[2].type, "breakable_killed");
+
+// Self-report rejected
+guestPlayer.chatLog.length = 0;
+mock.emit("client_command", {
+  player: guestPlayer,
+  command: "say",
+  args: '"/report Guest door blocking"',
+  cancelled: false,
+  cancel() { this.cancelled = true; },
+});
+assert.match(guestPlayer.chatLog.join(""), /cannot report yourself/i);
+assert.equal(mock.server.listDir(OUTBOX_DIR).length, 0);
+
+// Valid /report enqueues sanitized player_report with AuthID, HWID & history
+mock.emit("client_command", {
+  player: guestPlayer,
+  command: "say",
+  args: '"/report #3 @everyone broke bridge *early*"',
+  cancelled: false,
+  cancel() { this.cancelled = true; },
+});
+assert.match(guestPlayer.chatLog.join(""), /sent to Demo Reviewers/i);
+const reportFiles = readOutboxPayloads(mock);
+assert.equal(reportFiles.length, 1);
+const reportDoc = reportFiles[0].data;
+assert.equal(reportDoc.eventType, "player_report");
+assert.ok(!reportDoc.description.includes("@everyone"), "nickname @everyone must be neutralized");
+const authField = reportDoc.fields.find((f) => f.name === "AuthID / HWID")?.value || "";
+assert.match(authField, /STEAM_0:1:3003/);
+assert.match(authField, /a1b2c3d4e5f6/);
+const reasonField = reportDoc.fields.find((f) => f.name === "Reason")?.value || "";
+assert.ok(!reasonField.includes("@everyone"), "reason @everyone must be neutralized");
+const timelineField = reportDoc.fields.find((f) => f.name === "Recent Triggers / Breakables")?.value || "";
+assert.match(timelineField, /trigger: Main Gate/);
+assert.match(timelineField, /dmg #77 \(105\)/);
+assert.match(timelineField, /broke #77: bridge\\_plank/);
+assert.equal(reportDoc.reportMeta.history.length, 3);
+
+// Per-reporter cooldown blocks immediate repeat report
+mock._gameTime = 210.0;
+const cdRes = sdk.discord.submitPlayerReport(guestPlayer, "#3", "still griefing");
+assert.equal(cdRes.ok, false);
+assert.equal(cdRes.reason, "cooldown");
+
+// Map end clears ring buffers cleanly
+mock.emit("map_end");
+assert.equal(sdk.discord.getRecentGriefHistory(3).length, 0);
+
+// 7. /linkdiscord one-time codes, confirmation, dynamic VIP filtering & unlink
+setDiscordOverride(mock, {
+  enabled: true,
+  link: { enabled: true, code_ttl_seconds: 600, code_length: 8, free_vip_flags: "atle" },
+});
+cfg.reloadConfig();
+
+guestPlayer.chatLog.length = 0;
+mock.emit("client_command", {
+  player: guestPlayer,
+  command: "say",
+  args: '"/linkdiscord"',
+  cancelled: false,
+  cancel() { this.cancelled = true; },
+});
+const codeMatch = guestPlayer.chatLog.join("\n").match(/Link code: \^3([A-F0-9]{8})\^1/);
+assert.ok(codeMatch, "expected 8-char hex link code in chat");
+const linkCode = codeMatch[1];
+assert.equal(
+  atomicWrites.some((w) => w.relPath === "addons/reze/data/discord_links_pending.json"),
+  true
+);
+
+// Confirm via admin server command -> grants filtered Free-VIP ("t" only, never "a","l","e")
+assert.equal(admin.hasAllFlags(2, "t"), false);
+mock.runServerCommand("reze_discord_confirm_link", [linkCode, "123456789012345678"]);
+assert.equal(admin.hasAllFlags(2, "t"), true, "linked player receives safe Free-VIP flag 't'");
+assert.equal(admin.isAdmin(2), false, "linked VIP must never grant admin flags");
+assert.equal(sdk.discord.getLinkInfo(2).linked, true);
+assert.equal(sdk.discord.getLinkInfo(2).discordId, "123456789012345678");
+assert.match(guestPlayer.chatLog.join("\n"), /Discord linked/);
+
+// Reusing consumed code fails
+assert.equal(sdk.discord.confirmLink(linkCode, "123456789012345678").ok, false);
+
+// Persists across bridge cleanup/re-init
+registry.cleanupAll();
+registry.initializeAll();
+assert.equal(admin.hasAllFlags(2, "t"), true, "linked Free-VIP persists across reload");
+
+// Unlink revokes Free-VIP
+mock.runServerCommand("reze_discord_unlink", ["Guest"]);
+assert.equal(admin.hasAllFlags(2, "t"), false, "unlink revokes linked Free-VIP");
+assert.equal(sdk.discord.getLinkInfo(2).linked, false);
 
 // Cleanup unregisters commands
 assert.equal(

@@ -11,6 +11,29 @@ import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as commands from "../core/commands.js";
 import { isPlainObject, numOrUndef } from "../core/utils.js";
+import {
+  cleanupDiscordReport,
+  getRecentGriefHistory,
+  initDiscordReport,
+  submitPlayerReport,
+} from "./discord/report.js";
+import {
+  cleanupDiscordLink,
+  confirmDiscordLink,
+  createDiscordLinkCode,
+  getDiscordLinkInfo,
+  initDiscordLink,
+  unlinkDiscordAccount,
+} from "./discord/link.js";
+
+export {
+  confirmDiscordLink,
+  createDiscordLinkCode,
+  getDiscordLinkInfo,
+  getRecentGriefHistory,
+  submitPlayerReport,
+  unlinkDiscordAccount,
+};
 
 const OUTBOX_DIR = "addons/reze/data/webhook_bridge/outbox";
 const DEFAULT_SERVER_NAME = "ReZE Zombie Escape";
@@ -23,6 +46,7 @@ const DEFAULT_EVENTS = Object.freeze({
   boss_kill: true,
   happy_hour: true,
   admin_alert: true,
+  player_report: true,
 });
 
 const COLOR_MAP = 0x3498db;
@@ -226,6 +250,9 @@ export function sendDiscordEvent(eventType, payload = {}, options = {}) {
         ? data.timestamp
         : new Date().toISOString(),
   };
+  if (isPlainObject(data.reportMeta)) {
+    outboxPayload.reportMeta = data.reportMeta;
+  }
 
   const written = reze.server.writeFileAtomic(relPath, JSON.stringify(outboxPayload, null, 2), false);
   if (!written) {
@@ -482,6 +509,8 @@ export function initDiscordBridge() {
   initialized = true;
 
   try {
+    initDiscordReport({ sendDiscordEvent, sanitizeUntrustedText });
+    initDiscordLink();
     unsubs = [
       reze.on("map_start", handleMapStart),
       core.on("round_end", handleRoundEnd),
@@ -510,6 +539,8 @@ export function initDiscordBridge() {
  * Unsubscribe listeners, unregister commands, and reset in-memory bridge state.
  */
 export function cleanupDiscordBridge() {
+  cleanupDiscordLink();
+  cleanupDiscordReport();
   for (const unsub of unsubs) {
     if (typeof unsub === "function") unsub();
   }

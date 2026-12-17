@@ -698,5 +698,23 @@
     "chat_closed": "^4[ReZE]^1 Zone editor closed. Zones are saved.",
     "chat_already_open": "^4[ReZE]^1 Zone editor already open — {count} zone(s) on '{map}'.",
     "chat_opened": "^4[ReZE]^1 {label} editor: ^3noclip ON^1, {count} zone(s) on '{map}'. Set Point A then B. 0 or /{typeKey}edit to quit."
+  },
+  "discord": {
+    "report_disabled": "^4[ReZE]^1 Player reporting is disabled on this server.",
+    "report_bridge_off": "^4[ReZE]^1 Discord bridge is not enabled on this server.",
+    "report_usage": "^4[ReZE]^1 Usage: ^3/report <player> <reason>",
+    "report_cooldown": "^4[ReZE]^1 Please wait ^3{seconds}s^1 before sending another report.",
+    "report_reason_short": "^4[ReZE]^1 Report reason must be at least ^3{min}^1 characters.",
+    "report_not_found": "^4[ReZE]^1 Could not find a unique online player matching '^3{query}^1'.",
+    "report_self": "^4[ReZE]^1 You cannot report yourself.",
+    "report_bot": "^4[ReZE]^1 Bots cannot be reported.",
+    "report_sent": "^4[ReZE]^1 Report against ^3{target}^1 sent to Demo Reviewers on Discord.",
+    "report_failed": "^4[ReZE]^1 Could not send report ({reason}).",
+    "link_disabled": "^4[ReZE]^1 Discord account linking is disabled.",
+    "link_no_profile": "^4[ReZE]^1 Your profile is not loaded yet; try again shortly.",
+    "link_already": "^4[ReZE]^1 Discord already linked (^3{discordId}^1). Free-VIP flags: ^3{flags}^1.",
+    "link_code": "^4[ReZE]^1 Link code: ^3{code}^1 (expires in {minutes}m). Submit this code in Discord to claim Free-VIP.",
+    "link_failed": "^4[ReZE]^1 Could not generate link code ({reason}).",
+    "link_confirmed": "^4[ReZE]^1 Discord linked (^3{discordId}^1)! Free-VIP flags granted: ^3{flags}^1."
   }
 }
