@@ -152,7 +152,7 @@
       "milestone": "v3.0.0-beta.3",
       "horizon": "present-proof",
       "area": "native",
-      "status": "needs-playtest",
+      "status": "done",
       "summary": "Replace kVerificationResponse and kHardwareId stubs in native/src/bridge/nextclient.cpp, expose verified + hwid to QuickJS, add verified_free_vip_flags in nextclient.json, and ship persistent reze_ban_hwid.",
       "spec_path": "roadmap/specs/nextclient-rsa-hwid.md",
       "depends_on": [],
