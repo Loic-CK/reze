@@ -36,6 +36,16 @@ class RezeApiGeneratorTest(unittest.TestCase):
             {"reze-api.json", "REZE_API.md"},
         )
 
+    def test_committed_api_docs_are_current(self):
+        result = self._run_generator("--check")
+        self.assertEqual(
+            result.returncode,
+            0,
+            f"Committed docs/reze-api.json or docs/REZE_API.md is out of date:\n"
+            f"{result.stdout}{result.stderr}",
+        )
+        self.assertIn("ReZE API reference is current.", result.stdout)
+
     def test_check_mode_detects_missing_stale_and_current_outputs(self):
         relative_dir = Path("tests") / f".reze-api-check-{os.getpid()}"
         output_dir = REPO_ROOT / relative_dir

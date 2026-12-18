@@ -2,17 +2,18 @@
 set -euo pipefail
 
 # Decide whether a branch CI build (cloudbuild.yaml) can skip redundant work:
-#   If a base commit range is known (PREV_SHA/BEFORE_SHA) or HEAD~1 is
-#   available and no production inputs changed, writes
-#      .ci-skip-native so docs/CI-only commits skip C++ compilation & smoke
-#      while still running gitops-check and Python/JS unit tests.
+#   If a base commit range is known (PREV_SHA/BEFORE_SHA), a merge-base branch
+#   is provided (BASE_BRANCH, populated by Cloud Build MR triggers via
+#   $_BASE_BRANCH), or HEAD~1 is available and no production inputs changed,
+#   writes .ci-skip-native so docs/CI-only commits skip C++ compilation & smoke
+#   while still running gitops-check and Python/JS unit tests.
 #
-#   Multi-commit pushes are handled via the PREV_SHA/BEFORE_SHA base range
-#   (GitLab push events expose the previous tip as BEFORE_SHA; Cloud Build
-#   triggers can forward it). Without a base range on a shallow clone, the
-#   single-commit GitLab diff API is only trusted when it confirms HEAD is a
-#   root commit; otherwise a multi-commit push ending in docs would silently
-#   skip the native build, so CI fails open.
+#   Multi-commit pushes are handled via the PREV_SHA/BEFORE_SHA base range or
+#   the MR merge-base diff (compare?straight=false). Without either on a
+#   shallow clone, the single-commit GitLab diff API is only trusted when it
+#   confirms HEAD is a root commit (unless the caller explicitly guarantees
+#   single-commit pushes via REZE_CI_ALLOW_SHALLOW_PARENT_DIFF=1 and origin
+#   deepening succeeds); otherwise CI fails open.
 #
 # Fails open on any git/API uncertainty so required checks are never skipped.
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -77,23 +78,14 @@ for item in items:
 PY
 }
 
-# Check if any production input changed across the push range (docs/CI-only
-# optimization). Preference order:
-#   1. Explicit base range (PREV_SHA/BEFORE_SHA): local diff when the base
-#      commit is available, else the GitLab compare API (server-side, works on
-#      shallow clones). Covers multi-commit pushes ending in docs.
-#   2. Local HEAD~1 diff when the parent commit exists.
-#   3. Shallow clone without a base range: the single-commit diff API only
-#      describes HEAD. Trust it solely when the API confirms HEAD is a root
-#      commit (no parents, i.e. the push range cannot hide earlier commits on
-#      this branch); otherwise fail open so the native build still runs.
-CHANGED_FILES=""
-if [[ -n "$BASE_SHA" ]]; then
-    if git rev-parse --verify --quiet "${BASE_SHA}^{commit}" >/dev/null 2>&1; then
-        CHANGED_FILES="$(git diff --name-only "$BASE_SHA" "${COMMIT_SHA:-HEAD}" 2>/dev/null || true)"
-    elif [[ "$CHECK_GITLAB_API" == "1" && -n "$COMMIT_SHA" ]] && command -v curl >/dev/null 2>&1; then
-        if fetch_gitlab_api_json "${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/repository/compare?from=${BASE_SHA}&to=${COMMIT_SHA}&per_page=100"; then
-            CHANGED_FILES="$(python3 - "$API_TMP" <<'PY'
+urlencode() {
+    python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"
+}
+
+# Parse a GitLab /repository/compare JSON payload ({diffs: [{old_path,new_path},...]});
+# truncation (>99 entries) or malformed JSON fails open by emitting nothing.
+parse_gitlab_compare_diffs() {
+    python3 - "$API_TMP" <<'PY'
 import json, sys
 try:
     with open(sys.argv[1], encoding="utf-8") as fh:
@@ -112,14 +104,57 @@ for item in items:
             seen.add(val)
             print(val)
 PY
-)"
+}
+
+# Check if any production input changed across the push/MR range (docs/CI-only
+# optimization). Preference order:
+#   1. Explicit base range (PREV_SHA/BEFORE_SHA): local diff when reachable,
+#      else GitLab compare API (works on shallow clones).
+#   2. Base branch (BASE_BRANCH, e.g. Cloud Build MR $_BASE_BRANCH): local
+#      git merge-base diff when origin/<branch> exists, else GitLab compare API
+#      with straight=false (3-dot merge-base diff).
+#   3. Local HEAD~1 diff when the parent commit already exists.
+#   4. Shallow clone without base range/branch: optionally deepen HEAD~1 only
+#      when REZE_CI_ALLOW_SHALLOW_PARENT_DIFF=1 (single-commit push guarantee),
+#      else trust the single-commit diff API solely for root commits and fail
+#      open otherwise so multi-commit pushes ending in docs never skip builds.
+CHANGED_FILES=""
+if [[ -n "$BASE_SHA" ]]; then
+    if git rev-parse --verify --quiet "${BASE_SHA}^{commit}" >/dev/null 2>&1; then
+        CHANGED_FILES="$(git diff --name-only "$BASE_SHA" "${COMMIT_SHA:-HEAD}" 2>/dev/null || true)"
+    elif [[ "$CHECK_GITLAB_API" == "1" && -n "$COMMIT_SHA" ]] && command -v curl >/dev/null 2>&1; then
+        if fetch_gitlab_api_json "${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/repository/compare?from=${BASE_SHA}&to=${COMMIT_SHA}&per_page=100"; then
+            CHANGED_FILES="$(parse_gitlab_compare_diffs)"
+        fi
+    fi
+elif [[ -n "${BASE_BRANCH:-}" ]]; then
+    local_base=""
+    if git rev-parse --verify --quiet "origin/${BASE_BRANCH}^{commit}" >/dev/null 2>&1; then
+        local_base="$(git merge-base "origin/${BASE_BRANCH}" "${COMMIT_SHA:-HEAD}" 2>/dev/null || true)"
+    fi
+    if [[ -n "$local_base" ]]; then
+        CHANGED_FILES="$(git diff --name-only "$local_base" "${COMMIT_SHA:-HEAD}" 2>/dev/null || true)"
+    elif [[ "$CHECK_GITLAB_API" == "1" && -n "$COMMIT_SHA" ]] && command -v curl >/dev/null 2>&1; then
+        ENC_BASE_BRANCH="$(urlencode "$BASE_BRANCH")"
+        if fetch_gitlab_api_json "${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/repository/compare?from=${ENC_BASE_BRANCH}&to=${COMMIT_SHA}&straight=false&per_page=100"; then
+            CHANGED_FILES="$(parse_gitlab_compare_diffs)"
         fi
     fi
 elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
     CHANGED_FILES="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)"
-elif [[ "$CHECK_GITLAB_API" == "1" && -n "$COMMIT_SHA" ]] && command -v curl >/dev/null 2>&1; then
-    if fetch_gitlab_api_json "${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/repository/commits/${COMMIT_SHA}"; then
-        HEAD_PARENTS="$(python3 - "$API_TMP" <<'PY'
+else
+    if [[ "${REZE_CI_ALLOW_SHALLOW_PARENT_DIFF:-0}" == "1" ]] \
+        && [[ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" == "true" ]]; then
+        git fetch --no-tags --deepen=1 origin >/dev/null 2>&1 \
+            || { [[ -n "$COMMIT_SHA" ]] && git fetch --no-tags --depth=2 origin "$COMMIT_SHA" >/dev/null 2>&1; } \
+            || true
+        if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            CHANGED_FILES="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)"
+        fi
+    fi
+    if [[ -z "$CHANGED_FILES" && "$CHECK_GITLAB_API" == "1" && -n "$COMMIT_SHA" ]] && command -v curl >/dev/null 2>&1; then
+        if fetch_gitlab_api_json "${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/repository/commits/${COMMIT_SHA}"; then
+            HEAD_PARENTS="$(python3 - "$API_TMP" <<'PY'
 import json, sys
 try:
     with open(sys.argv[1], encoding="utf-8") as fh:
@@ -134,13 +169,14 @@ else:
     print("unknown")
 PY
 )"
-        if [[ "$HEAD_PARENTS" == "yes" ]]; then
-            echo "[ci-skip] Shallow clone: HEAD has parent commit(s) but no base range (PREV_SHA/BEFORE_SHA) was provided; running full CI so multi-commit pushes ending in docs cannot silently skip the build."
-            exit 0
-        fi
-        if [[ "$HEAD_PARENTS" == "no" ]] \
-            && fetch_gitlab_api_json "${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/repository/commits/${COMMIT_SHA}/diff?per_page=100"; then
-            CHANGED_FILES="$(parse_gitlab_diff_list)"
+            if [[ "$HEAD_PARENTS" == "yes" ]]; then
+                echo "[ci-skip] Shallow clone: HEAD has parent commit(s) but no base range (PREV_SHA/BEFORE_SHA) was provided; running full CI so multi-commit pushes ending in docs cannot silently skip the build."
+                exit 0
+            fi
+            if [[ "$HEAD_PARENTS" == "no" ]] \
+                && fetch_gitlab_api_json "${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/repository/commits/${COMMIT_SHA}/diff?per_page=100"; then
+                CHANGED_FILES="$(parse_gitlab_diff_list)"
+            fi
         fi
     fi
 fi

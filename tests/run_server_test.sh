@@ -548,7 +548,7 @@ check_fail() {
 
 # 1. Clean boot & clean shutdown
 # Note: hlds_run's `quit 0` prints "Server Quit" and intentionally ends with `kill -2 $$` (exit 130).
-CRASH_REGEX='Server Failed|Segmentation fault|core dumped|Aborted \(core dumped\)|FATAL ERROR|Sys_Error|SZ_GetSpace|ED_Alloc: no free edicts|Assertion .* failed|double free|stack smashing detected|terminate called|\[META\] ERROR: dll: (Failed query|Not loading) plugin'
+CRASH_REGEX='Server Failed|Segmentation fault|core dumped|Aborted \(core dumped\)|FATAL ERROR|Sys_Error|SZ_GetSpace|ED_Alloc: no free edicts|Assertion .* failed|double free|stack smashing detected|terminate called|AddressSanitizer|UndefinedBehaviorSanitizer|LeakSanitizer|ThreadSanitizer|runtime error:|\[META\] ERROR: dll: (Failed query|Not loading) plugin'
 crash_line="$(grep -Ev '\[META\] ERROR: dll: Not loading plugin .*; already loaded \(status=running\)' "$STDOUT_CLEAN" | grep -Em1 "$CRASH_REGEX" || true)"
 if [[ $TIMED_OUT -ne 0 ]]; then
     check_fail "Server timed out (limit=${EFFECTIVE_TIMEOUT}s, elapsed=${ELAPSED}s)"

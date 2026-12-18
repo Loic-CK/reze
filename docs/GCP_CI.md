@@ -8,15 +8,15 @@ ReZE runs CI/CD on **Google Cloud Build** (2,500 Always Free build-minutes/month
 
 | Config | Trigger | Purpose |
 | --- | --- | --- |
-| [`cloudbuild.yaml`](../cloudbuild.yaml) | Push to `^main$` | Secretless verification: `gitops-check.sh --skip-build`, `unittest`, i386 build, tarball smoke test (skips native build on docs/CI-only commits) |
-| [`cloudbuild.release.yaml`](../cloudbuild.release.yaml) | `vX.Y.Z`, `-beta.N`, `-rc.N` tags | Full check + i386 glibc-2.31 build + asset fetch + GitLab Generic Package upload + `server:<tag>` & channel (`:latest`/`:beta`/`:rc`) push + GitLab Release |
-| [`cloudbuild.ci-builder.yaml`](../cloudbuild.ci-builder.yaml) | Changes to `ci-builder.Dockerfile` or `fetch-sdk.sh` on `main` | Rebuilds `ci-lint:bookworm` and `ci-native:bullseye` with pre-baked `/opt/reze-sdk` |
-| [`cloudbuild.website-sync.yaml`](../cloudbuild.website-sync.yaml) | Changes to `README.md`, `docs/**`, `CHANGELOG.md`, `rpg.json`, or `reze.d.ts` on `main` | Fires the Cloudflare Workers Deploy Hook (`cf-website-deploy-hook`) to rebuild `reze.lolocloud.xyz` |
+| [`cloudbuild.yaml`](../cloudbuild.yaml) | Push to `^main$` (`reze-ci-main`) & MRs targeting `^main$` (`reze-ci-mr`, `/gcbrun` required for external contributors) | Secretless verification: `gitops-check.sh --skip-build`, `unittest`, i386 build, `native-abi-contract` (`REZE_REQUIRE_NATIVE_BINARIES=1`), `native-sdk-tests` (`REZE_REQUIRE_SDK_TESTS=1` C++ `train_unblock_host_test.cpp`), tarball smoke test (skips native steps on docs/CI-only diffs) |
+| [`cloudbuild.release.yaml`](../cloudbuild.release.yaml) | `vX.Y.Z`, `-beta.N`, `-rc.N` tags (`reze-release-tag`) | Full check + i386 glibc-2.31 build + ABI gate + asset fetch + GitLab Generic Package upload + `server:<tag>` & channel (`:latest`/`:beta`/`:rc`) push + GitLab Release |
+| [`cloudbuild.ci-builder.yaml`](../cloudbuild.ci-builder.yaml) | Changes to `ci-builder.Dockerfile`, `fetch-sdk.sh`, or `scripts/lib/paths.sh` on `main` (`reze-ci-images`) | Rebuilds `ci-lint:bookworm` and `ci-native:bullseye` with pre-baked `/opt/reze-sdk` |
+| [`cloudbuild.website-sync.yaml`](../cloudbuild.website-sync.yaml) | Changes to `README.md`, `docs/**`, `CHANGELOG.md`, `rpg.json`, or `reze.d.ts` on `main` (`reze-website-sync`) | Fires the Cloudflare Workers Deploy Hook (`cf-website-deploy-hook`) to rebuild `reze.lolocloud.xyz` |
 
 Helper scripts in `scripts/ci/`:
 - `check-release-line.sh` — verifies `VERSION` has a matching release tag.
 - `check-glibc.sh` — verifies an ELF binary references only `GLIBC_*` symbol versions ≤ 2.31 (Debian 11 / Ubuntu 20.04+ HLDS hosts); used by `build-and-package.sh` for both shipped `.so` files.
-- `should-skip-branch-build.sh` — skips native C++ builds on docs/CI-only commits.
+- `should-skip-branch-build.sh` — skips native C++ steps on docs/CI-only changes using: (1) explicit `PREV_SHA`/`BEFORE_SHA` (local diff or GitLab compare API), (2) `BASE_BRANCH` from Cloud Build's `$_BASE_BRANCH` on `reze-ci-mr` (local `git merge-base` or GitLab 3-dot `compare?straight=false`), or (3) local `HEAD~1`. On shallow `reze-ci-main` push clones (where 2nd-gen GitLab push triggers expose no `BEFORE_SHA`), it intentionally fails open so multi-commit pushes ending in docs never skip native builds. Callers that guarantee single-commit pushes and provide `origin` fetch credentials may opt into deepening `HEAD~1` via `REZE_CI_ALLOW_SHALLOW_PARENT_DIFF=1` (failing open if the parent commit cannot be fetched).
 - `build-and-package.sh` — builds i386 `.so` on Bullseye (asserts `GLIBC_* <= 2.31`) and stages `build/release/`.
 - `package-smoke.sh` — checks `SHA256SUMS.txt`, extracts tarball, tests FastDL `/healthz` + `/rpg`, and re-checks `GLIBC_*`.
 - `release-gitlab.sh` — fetches `reze-assets-1.0.0.tar.gz`, uploads Generic Packages, renders `CHANGELOG.md` notes, and publishes the GitLab Release.
@@ -59,9 +59,17 @@ Helper scripts in `scripts/ci/`:
 
 ---
 
-## 3. Always Free Guardrails
+## 3. Always Free Guardrails & FinOps Monitoring
 
-- **Default pool only:** Omit `options.machineType` (stays on `e2-standard-2`, 2,500 free min/month).
+- **Default pool only:** Omit `options.machineType` (stays on `e2-standard-2`, 2,500 Always Free min/month).
 - **No GCS log buckets:** All configs set `options.logging: CLOUD_LOGGING_ONLY`.
 - **No GCP Artifact Registry storage:** Images store in `registry.gitlab.com/loicck/reze`.
-- **Minimal Secret Manager:** Active secrets (`gitlab-ci-token` and optional `cf-website-deploy-hook`) stay within the Always Free tier (6 active versions / 10,000 accesses/month). Set a `$1` GCP billing budget alert.
+- **Minimal Secret Manager:** Active secrets (`gitlab-ci-token` and optional `cf-website-deploy-hook`) stay within the Always Free tier (6 active versions / 10,000 accesses/month).
+- **Cloud Build budget & quota monitoring:** Check monthly usage under **Cloud Console → Cloud Build → History** and **Billing → Reports**, and configure a `$1` billing budget alert (50% / 90% / 100% thresholds) so any overrun past the 2,500 Always Free min/month triggers an immediate email alert.
+- **Cloudflare Workers build limits (`cloudbuild.website-sync.yaml`):** Workers Free includes **3,000 build-minutes/month** (1 concurrent build, 20-min timeout). The `reze-website-sync` trigger restricts fires via `includedFiles` so non-docs commits do not trigger rebuilds; monitor usage in **Cloudflare Dashboard → Workers & Pages → `reze-website` → Builds**.
+
+### Rapid-Push Cancellation
+
+Cloud Build 2nd-gen triggers do **not** offer a built-in "cancel previous build on new push" toggle. Two options apply:
+- **Manual / CLI cancellation:** Run `gcloud builds list --ongoing --region=us-central1 --project=YOUR_GCP_PROJECT_ID` and `gcloud builds cancel <BUILD_ID>`.
+- **Optional self-cancellation step (API):** Teams may prepend a `gcloud` step filtering `substitutions.TRIGGER_NAME` and `substitutions.BRANCH_NAME` (excluding the current `BUILD_ID`) and calling `gcloud builds cancel`. This requires granting the build service account `roles/cloudbuild.builds.editor`, so it is intentionally **not** enabled in secretless `cloudbuild.yaml` to preserve least privilege for external MRs.

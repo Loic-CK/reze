@@ -76,11 +76,26 @@ class BotVehiclesTest(unittest.TestCase):
         self.assertIn("PASS: YaPB escape vehicle boarding", res.stdout)
 
     def test_cpp_train_unblock_cabin_nudge_and_semiclip(self):
+        """Run C++ host test; REZE_REQUIRE_SDK_TESTS=1 turns missing SDK or g++ -m32 into failures."""
+        require_sdk = os.environ.get("REZE_REQUIRE_SDK_TESTS") == "1"
+
+        def _missing(msg: str) -> None:
+            if require_sdk:
+                self.fail(
+                    f"REZE_REQUIRE_SDK_TESTS=1 but {msg} "
+                    "(set REZE_SDK_ROOT or install SDK headers and g++ -m32 multilib)"
+                )
+            self.skipTest(msg)
+
         if shutil.which("g++") is None:
-            self.skipTest("g++ not available")
+            _missing("g++ not available")
         sdk_dir = _resolve_sdk_dir()
         if sdk_dir is None or not (sdk_dir / "metamod-r" / "meta_api.h").is_file():
-            self.skipTest("HLSDK/Metamod/ReHLDS SDK headers not available")
+            _missing("HLSDK/Metamod/ReHLDS SDK headers not available")
+
+        m32_ok = _m32_supported()
+        if require_sdk and not m32_ok:
+            _missing("g++ -m32 32-bit Linux compilation not available")
 
         rehlds_dir = sdk_dir / "rehlds"
         metamod_dir = sdk_dir / "metamod-r"
@@ -92,7 +107,7 @@ class BotVehiclesTest(unittest.TestCase):
             "-Wno-unknown-pragmas",
             "-Wno-unused-parameter",
         ]
-        if _m32_supported():
+        if m32_ok:
             flags.append("-m32")
 
         includes = [

@@ -9,6 +9,7 @@ set -euo pipefail
 #   3. Initial build & push of pre-baked CI images (ci-lint:bookworm, ci-native:bullseye)
 #   4. 2nd-gen GitLab Cloud Build triggers:
 #        - reze-ci-main     (^main$ -> cloudbuild.yaml)
+#        - reze-ci-mr       (MR targeting ^main$ -> cloudbuild.yaml)
 #        - reze-release-tag (^vX.Y.Z(-beta.N|-rc.N)?$ -> cloudbuild.release.yaml)
 #        - reze-ci-images   (^main$ on ci-builder/fetch-sdk changes -> cloudbuild.ci-builder.yaml)
 #        - reze-website-sync (^main$ on docs/RPG/SDK changes -> cloudbuild.website-sync.yaml, when enabled)
@@ -86,6 +87,7 @@ upsert_gitlab_trigger() {
             --region="$REGION" \
             --format=json >"$existing_json" 2>/dev/null && [[ -s "$existing_json" ]]; then
             local description="" repository="" branch_pattern="" tag_pattern=""
+            local pull_request_pattern="" comment_control=""
             local included_files="" build_config="" substitutions="" service_account=""
             local arg
             for arg in "$@"; do
@@ -94,6 +96,8 @@ upsert_gitlab_trigger() {
                     --repository=*) repository="${arg#--repository=}" ;;
                     --branch-pattern=*) branch_pattern="${arg#--branch-pattern=}" ;;
                     --tag-pattern=*) tag_pattern="${arg#--tag-pattern=}" ;;
+                    --pull-request-pattern=*) pull_request_pattern="${arg#--pull-request-pattern=}" ;;
+                    --comment-control=*) comment_control="${arg#--comment-control=}" ;;
                     --included-files=*) included_files="${arg#--included-files=}" ;;
                     --build-config=*) build_config="${arg#--build-config=}" ;;
                     --substitutions=*) substitutions="${arg#--substitutions=}" ;;
@@ -102,8 +106,8 @@ upsert_gitlab_trigger() {
             done
 
             python3 - "$existing_json" "$import_json" "$trigger_name" "$description" "$repository" \
-                "$branch_pattern" "$tag_pattern" "$included_files" "$build_config" \
-                "$substitutions" "$service_account" <<'PY'
+                "$branch_pattern" "$tag_pattern" "$pull_request_pattern" "$comment_control" \
+                "$included_files" "$build_config" "$substitutions" "$service_account" <<'PY'
 import json
 import pathlib
 import sys
@@ -116,11 +120,13 @@ import sys
     repository,
     branch_pattern,
     tag_pattern,
+    pull_request_pattern,
+    comment_control,
     included_files,
     build_config,
     substitutions,
     service_account,
-) = sys.argv[1:12]
+) = sys.argv[1:14]
 
 data = json.loads(pathlib.Path(existing_path).read_text(encoding="utf-8"))
 data.pop("createTime", None)
@@ -134,11 +140,18 @@ repo_event = data.get("repositoryEventConfig")
 if not isinstance(repo_event, dict):
     repo_event = {}
 repo_event["repository"] = repository
-repo_event.pop("pullRequest", None)
-if branch_pattern:
-    repo_event["push"] = {"branch": branch_pattern}
-elif tag_pattern:
-    repo_event["push"] = {"tag": tag_pattern}
+if pull_request_pattern:
+    repo_event.pop("push", None)
+    pr_cfg = {"branch": pull_request_pattern}
+    if comment_control:
+        pr_cfg["commentControl"] = comment_control
+    repo_event["pullRequest"] = pr_cfg
+else:
+    repo_event.pop("pullRequest", None)
+    if branch_pattern:
+        repo_event["push"] = {"branch": branch_pattern}
+    elif tag_pattern:
+        repo_event["push"] = {"tag": tag_pattern}
 data["repositoryEventConfig"] = repo_event
 
 if included_files:
@@ -357,6 +370,14 @@ if [[ "$SKIP_TRIGGERS" -eq 0 ]]; then
         --description="ReZE branch CI (hygiene, unit tests, i386 build, package smoke)" \
         --repository="$REPO_RESOURCE" \
         --branch-pattern="^main$" \
+        --build-config="cloudbuild.yaml" \
+        ${TRIGGER_SA_ARGS[@]+"${TRIGGER_SA_ARGS[@]}"}
+
+    upsert_gitlab_trigger "reze-ci-mr" \
+        --description="ReZE MR CI (hygiene, unit tests, i386 build, SDK tests, package smoke)" \
+        --repository="$REPO_RESOURCE" \
+        --pull-request-pattern="^main$" \
+        --comment-control="COMMENTS_ENABLED_FOR_EXTERNAL_CONTRIBUTORS_ONLY" \
         --build-config="cloudbuild.yaml" \
         ${TRIGGER_SA_ARGS[@]+"${TRIGGER_SA_ARGS[@]}"}
 

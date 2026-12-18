@@ -124,6 +124,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Enforced `0600` permissions on `users.ini` in `scripts/install/_config.py`
     and added `rsync -a --delete` with `scripts/deploy.sh` protect filters on
     `addons/reze/configs/` in `scripts/docker/production-entrypoint.sh`.
+- Closed silent CI/test gaps, added MR Cloud Build trigger, and added repo
+  governance and DX scaffolding:
+  - Wired orphaned `tests/discord_link_inbox_test.mjs` and
+    `tests/discord_inbox_v2_test.mjs` into `tests/test_discord_bridge.py` and
+    `tests/test_discord_bot_v2.py`, added `REZE_REQUIRE_SDK_TESTS=1` gating in
+    `tests/test_bot_vehicles.py`, added committed API-doc parity testing in
+    `tests/test_generate_reze_api.py`, and expanded `CRASH_REGEX` in
+    `tests/run_server_test.sh` with sanitizer patterns.
+  - Extended `scripts/gitops-check.sh` with root `jsconfig.json`, YAML syntax
+    validation (when PyYAML is installed), `generate_reze_api.py --check`,
+    `generate_config_schemas.py --check`, and `scripts/check_agent_docs.py`
+    (`AGENTS.md` / `.agents/skills/*/SKILL.md` links and frontmatter), and
+    added `.githooks/commit-msg` enforcing Conventional Commits.
+  - Added the 2nd-gen GitLab MR trigger `reze-ci-mr` in
+    `scripts/gcp-ci-setup.sh`, added `_BASE_BRANCH` merge-base/compare
+    docs-skip support in `scripts/ci/should-skip-branch-build.sh`, and added
+    the `native-sdk-tests` step (`REZE_REQUIRE_SDK_TESTS=1`) to
+    `cloudbuild.yaml`.
+  - Added `SECURITY.md`, `CONTRIBUTING.md`, `SUPPORT.md`, `CODEOWNERS`,
+    `.gitlab/merge_request_templates/default.md`, `.editorconfig`, and
+    `justfile`.
 
 ### Fixed
 
@@ -201,6 +222,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   container hardening flags to `docs/FIRST_SERVER.md`, updated `origin` URL and
   `native/ez_compat/**` pre-commit trigger notes in `docs/GITOPS.md`, and
   refreshed `scripts/gitops-check.sh` usage text (`roadmap/`).
+- Documented `reze-ci-mr`, `BASE_BRANCH`/shallow-clone docs-skip behavior,
+  rapid-push cancellation options, and Cloud Build / Cloudflare Workers FinOps
+  quota monitoring in `docs/GCP_CI.md`.
 
 ## [3.0.0-beta.3] - 2026-12-17
 

@@ -65,6 +65,20 @@ class DiscordBridgeTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("PASS: Discord Bridge Outbox, Cooldowns, Commands & SDK", proc.stdout)
 
+    def test_js_discord_link_index_and_atomic_inbox(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required for discord_link_inbox tests")
+        proc = subprocess.run(
+            [node, "--no-warnings", "--experimental-vm-modules", "tests/discord_link_inbox_test.mjs"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("PASS: Discord Link Index & Atomic Inbox Poller", proc.stdout)
+
     def test_bridge_dir_and_reexports(self):
         expected = os.path.join(self.cstrike, "addons", "reze", "data", "webhook_bridge")
         self.assertEqual(fastdl._webhook_bridge_dir(self.cstrike), expected)

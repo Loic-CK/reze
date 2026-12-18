@@ -35,7 +35,13 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn("id: 'check-release-line'", text)
         self.assertIn("id: 'hygiene-and-tests'", text)
         self.assertIn("id: 'build-native'", text)
+        self.assertIn("id: 'native-sdk-tests'", text)
         self.assertIn("id: 'package-smoke'", text)
+        self.assertIn("_BASE_BRANCH: ''", text)
+        self.assertIn("BASE_BRANCH=$_BASE_BRANCH", text)
+        self.assertIn("REZE_REQUIRE_SDK_TESTS=1", text)
+        self.assertIn("REZE_SDK_ROOT=/opt/reze-sdk", text)
+        self.assertIn("test_cpp_train_unblock_cabin_nudge_and_semiclip", text)
         self.assertIn("ci-lint:bookworm", text)
         self.assertIn("ci-native:bullseye", text)
         # Hygiene and native build run concurrently after check-skip.
@@ -181,8 +187,14 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn("cloudbuild.googleapis.com", out)
         self.assertIn("secretmanager.googleapis.com", out)
         self.assertIn("reze-ci-main", out)
+        self.assertIn("reze-ci-mr", out)
         self.assertIn("reze-release-tag", out)
         self.assertIn("reze-ci-images", out)
+        mr_line = next(line for line in out.splitlines() if "--name=reze-ci-mr" in line)
+        mr_tokens = shlex.split(mr_line)
+        self.assertIn("--pull-request-pattern=^main$", mr_tokens)
+        self.assertIn("--comment-control=COMMENTS_ENABLED_FOR_EXTERNAL_CONTRIBUTORS_ONLY", mr_tokens)
+        self.assertIn("--build-config=cloudbuild.yaml", mr_tokens)
         self.assertIn("--build-config=cloudbuild.yaml", out)
         self.assertIn("--build-config=cloudbuild.release.yaml", out)
         self.assertIn("--build-config=cloudbuild.ci-builder.yaml", out)
@@ -493,15 +505,27 @@ if args[:3] == ["builds", "triggers", "describe"]:
             "disabled": True,
         }))
         sys.exit(0)
+    if trigger_name == "reze-ci-mr":
+        print(json.dumps({
+            "id": "mr-trigger-id",
+            "name": "reze-ci-mr",
+            "repositoryEventConfig": {
+                "repository": "projects/reze-demo-123/locations/us-central1/connections/gitlab-main/repositories/reze",
+                "repositoryType": "GITLAB_ENTERPRISE",
+                "push": {"branch": "^old$"},
+            },
+        }))
+        sys.exit(0)
     sys.exit(1)
 
 if args[:3] == ["builds", "triggers", "import"]:
     for arg in args[3:]:
         if arg.startswith("--source="):
             src = pathlib.Path(arg.split("=", 1)[1])
-            pathlib.Path(os.environ["FAKE_GCLOUD_IMPORTED"]).write_text(
-                src.read_text(encoding="utf-8"), encoding="utf-8"
-            )
+            data = json.loads(src.read_text(encoding="utf-8"))
+            out_dir = pathlib.Path(os.environ["FAKE_GCLOUD_IMPORTED"])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / f"{data['name']}.json").write_text(json.dumps(data), encoding="utf-8")
     sys.exit(0)
 
 sys.exit(0)
@@ -546,9 +570,20 @@ sys.exit(0)
                 for c in create_calls
             ]
             self.assertEqual(created_names, ["reze-ci-main", "reze-ci-images"])
-            self.assertEqual(len(import_calls), 1)
+            self.assertEqual(len(import_calls), 2)
 
-            imported = json.loads(imported_path.read_text(encoding="utf-8"))
+            mr_imported = json.loads((imported_path / "reze-ci-mr.json").read_text(encoding="utf-8"))
+            self.assertEqual(mr_imported["id"], "mr-trigger-id")
+            self.assertNotIn("push", mr_imported["repositoryEventConfig"])
+            self.assertEqual(
+                mr_imported["repositoryEventConfig"]["pullRequest"],
+                {
+                    "branch": "^main$",
+                    "commentControl": "COMMENTS_ENABLED_FOR_EXTERNAL_CONTRIBUTORS_ONLY",
+                },
+            )
+
+            imported = json.loads((imported_path / "reze-release-tag.json").read_text(encoding="utf-8"))
             self.assertEqual(imported["id"], "d8544c4f-3fc9-45af-9428-e11f919b68a8")
             self.assertEqual(imported["name"], "reze-release-tag")
             self.assertEqual(
@@ -562,6 +597,101 @@ sys.exit(0)
             self.assertNotIn("disabled", imported)
             self.assertNotIn("createTime", imported)
             self.assertNotIn("resourceName", imported)
+
+    def test_branch_skip_logic_uses_base_branch_and_shallow_deepen(self):
+        script_src = ROOT / "scripts/ci/should-skip-branch-build.sh"
+        seen_paths: list[str] = []
+        compare_diffs: list[dict[str, str]] = []
+
+        class MockCompareHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                seen_paths.append(self.path)
+                if "/compare?" in self.path:
+                    body = json.dumps({"diffs": compare_diffs}).encode("utf-8")
+                elif "/commits/" in self.path:
+                    body = json.dumps({"id": "0" * 40, "parent_ids": ["a" * 40]}).encode("utf-8")
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):  # noqa: A002
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), MockCompareHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                origin = Path(tmp) / "origin"
+                shallow = Path(tmp) / "shallow"
+                origin.mkdir()
+                base_env = {
+                    **os.environ,
+                    "GITLAB_API_URL": f"http://127.0.0.1:{port}",
+                    "GIT_AUTHOR_NAME": "ReZE Dev",
+                    "GIT_AUTHOR_EMAIL": "reze-dev@localhost",
+                    "GIT_COMMITTER_NAME": "ReZE Dev",
+                    "GIT_COMMITTER_EMAIL": "reze-dev@localhost",
+                }
+                git = lambda cwd, *args: subprocess.run(
+                    ["git", *args], cwd=cwd, env=base_env, check=True, capture_output=True, text=True
+                )
+                git(origin, "init", "-q", "-b", "main")
+                (origin / "README.md").write_text("init\n", encoding="utf-8")
+                git(origin, "add", "README.md")
+                git(origin, "commit", "-q", "-m", "chore: init")
+                (origin / "docs").mkdir()
+                (origin / "docs/GUIDE.md").write_text("doc\n", encoding="utf-8")
+                git(origin, "add", "docs/GUIDE.md")
+                git(origin, "commit", "-q", "-m", "docs: update guide")
+
+                git(Path(tmp), "clone", "-q", "--depth=1", f"file://{origin}", str(shallow))
+                (shallow / "scripts/ci").mkdir(parents=True)
+                shutil.copy2(script_src, shallow / "scripts/ci/should-skip-branch-build.sh")
+                run_skip = lambda extra: subprocess.run(
+                    [str(shallow / "scripts/ci/should-skip-branch-build.sh")],
+                    cwd=shallow, env={**base_env, **extra}, check=True, capture_output=True, text=True,
+                )
+
+                # 1. BASE_BRANCH uses compare API (straight=false, URL-encoded).
+                compare_diffs[:] = [{"old_path": "docs/GUIDE.md", "new_path": "docs/GUIDE.md"}]
+                run_skip({"BASE_BRANCH": "release/3.0", "REZE_CI_CHECK_GITLAB_TAGS": "1"})
+                self.assertTrue((shallow / ".ci-skip-native").exists())
+                self.assertTrue(any("from=release%2F3.0" in p and "straight=false" in p for p in seen_paths))
+
+                # 2. Without opt-in, shallow push without BASE_SHA/BASE_BRANCH fails open.
+                out = run_skip({"REZE_CI_CHECK_GITLAB_TAGS": "1"}).stdout
+                self.assertFalse((shallow / ".ci-skip-native").exists())
+                self.assertIn("multi-commit pushes", out)
+
+                # 3. With REZE_CI_ALLOW_SHALLOW_PARENT_DIFF=1, deepens HEAD~1 cleanly.
+                run_skip({"REZE_CI_CHECK_GITLAB_TAGS": "0", "REZE_CI_ALLOW_SHALLOW_PARENT_DIFF": "1"})
+                self.assertTrue((shallow / ".ci-skip-native").exists())
+
+                # 4. Local origin/main merge-base detects earlier prod commit in multi-commit MR.
+                git(origin, "checkout", "-q", "-b", "feat/demo")
+                (origin / "native/src").mkdir(parents=True)
+                (origin / "native/src/x.cpp").write_text("// code\n", encoding="utf-8")
+                git(origin, "add", "native/src/x.cpp")
+                git(origin, "commit", "-q", "-m", "fix: cpp")
+                (origin / "docs/GUIDE.md").write_text("doc2\n", encoding="utf-8")
+                git(origin, "add", "docs/GUIDE.md")
+                git(origin, "commit", "-q", "-m", "docs: trailing")
+                git(shallow, "fetch", "-q", "origin", "feat/demo", "--depth=3")
+                git(shallow, "checkout", "-q", "FETCH_HEAD")
+                run_skip({"BASE_BRANCH": "main", "REZE_CI_CHECK_GITLAB_TAGS": "0"})
+                self.assertFalse((shallow / ".ci-skip-native").exists())
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
 
     def test_release_trigger_regex_matches_only_supported_semver_tags(self):
         proc = subprocess.run(

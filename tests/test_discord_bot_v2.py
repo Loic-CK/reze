@@ -2,7 +2,9 @@
 
 import json
 import os
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -652,6 +654,20 @@ class CommunityCommandTests(unittest.TestCase):
             runner._handle_dispatch("GUILD_DELETE", {"id": GUILD, "unavailable": False}, ex)
             runner._handle_dispatch("GUILD_CREATE", {"id": GUILD}, ex)  # re-invited: must re-sync
         self.assertEqual(len(api.synced), 2)
+
+    def test_js_discord_inbox_v2_bot_actions_and_state(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required for discord_inbox_v2 tests")
+        proc = subprocess.run(
+            [node, "--no-warnings", "--experimental-vm-modules", "tests/discord_inbox_v2_test.mjs"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("PASS: Discord Inbox v2 Bot Actions, Server State & Report IDs", proc.stdout)
 
 
 if __name__ == "__main__":

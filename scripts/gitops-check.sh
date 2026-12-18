@@ -12,7 +12,9 @@ Usage: scripts/gitops-check.sh [OPTIONS]
 
 Validates ReZE repository hygiene and GitOps invariants:
   1. No tracked (or staged) binary/runtime/oversized files
-  2. Valid JSON syntax in configs/**/*.json and roadmap/**/*.json
+  2. Valid JSON syntax in configs/**/*.json, roadmap/**/*.json, and jsconfig.json
+  2b. Valid YAML syntax in cloudbuild*.yaml, .gitlab-ci.yml, and .github/workflows/*.{yml,yaml}
+      (when PyYAML is installed)
   3. Shell syntax check (bash -n, plus shellcheck if installed)
   4. JS syntax check: ES modules in native/scripts/**/*.js, scripts/**/*.mjs,
      scripts/modder/**/*.{js,mjs}, and tests/**/*.{js,mjs}, plus plain scripts in
@@ -24,6 +26,9 @@ Validates ReZE repository hygiene and GitOps invariants:
   5b. Repo hygiene check (scripts/check_repo_hygiene.py): canonical JS helper/constant
       deduplication and AGENTS.md §6 file-size limits (1000-line ceiling, 700-line watch)
   5c. Roadmap schema, JIT spec contract, and docs/ROADMAP.md parity (scripts/generate_roadmap.py --check)
+  5d. Generated ReZE API docs & config JSON schema parity
+      (scripts/generate_reze_api.py --check, scripts/generate_config_schemas.py --check)
+  5e. Agent docs markdown relative links & SKILL.md YAML frontmatter (scripts/check_agent_docs.py)
   6. Stable or beta/rc SemVer validation on VERSION file
   7. Clean build: scripts/build-native.sh (ReZE Native C++20 / QuickJS-ng, when SDK is present)
 
@@ -130,7 +135,7 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 2. Validate JSON files in configs/ and roadmap/
+# 2. Validate JSON files in configs/, roadmap/, and root jsconfig.json
 # ------------------------------------------------------------------------------
 JSON_FILES=()
 if [[ -d "$ROOT_DIR/configs" ]]; then
@@ -143,9 +148,12 @@ if [[ -d "$ROOT_DIR/roadmap" ]]; then
         JSON_FILES+=("$jf")
     done < <(find "$ROOT_DIR/roadmap" -type f -name '*.json' | LC_ALL=C sort)
 fi
+if [[ -f "$ROOT_DIR/jsconfig.json" ]]; then
+    JSON_FILES+=("$ROOT_DIR/jsconfig.json")
+fi
 
 if [[ ${#JSON_FILES[@]} -eq 0 ]]; then
-    pass "JSON validation (no .json files in configs/ yet)"
+    pass "JSON validation (no .json files found)"
 else
     if python3 - "${JSON_FILES[@]}" <<'PY'
 import json, sys
@@ -169,9 +177,43 @@ PY
 fi
 
 # ------------------------------------------------------------------------------
-# 3. Shell script syntax & lint check
+# 2b. Validate YAML files (cloudbuild*.yaml, .gitlab-ci.yml, .github/workflows/*)
 # ------------------------------------------------------------------------------
 shopt -s nullglob
+YAML_FILES=()
+for yf in "$ROOT_DIR"/cloudbuild*.yaml "$ROOT_DIR"/.gitlab-ci.yml "$ROOT_DIR"/.github/workflows/*.yml "$ROOT_DIR"/.github/workflows/*.yaml; do
+    [[ -f "$yf" ]] && YAML_FILES+=("$yf")
+done
+
+if [[ ${#YAML_FILES[@]} -eq 0 ]]; then
+    pass "YAML validation (no CI YAML files found)"
+elif ! python3 -c "import yaml" >/dev/null 2>&1; then
+    info "PyYAML not installed; skipped YAML syntax check (${#YAML_FILES[@]} file(s))"
+else
+    if python3 - "${YAML_FILES[@]}" <<'PY'
+import sys, yaml
+
+bad = 0
+for path in sys.argv[1:]:
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            list(yaml.safe_load_all(fh))
+    except Exception as exc:
+        print(f"[FAIL] Invalid YAML in {path}: {exc}", file=sys.stderr)
+        bad += 1
+
+sys.exit(1 if bad else 0)
+PY
+    then
+        pass "YAML validation (${#YAML_FILES[@]} file(s) valid)"
+    else
+        FAILURES=$((FAILURES + 1))
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 3. Shell script syntax & lint check
+# ------------------------------------------------------------------------------
 SHELL_SCRIPTS=()
 while IFS= read -r s; do
     [[ -f "$s" ]] && SHELL_SCRIPTS+=("$s")
@@ -366,6 +408,35 @@ if [[ -f "$ROOT_DIR/roadmap/roadmap.json" && -f "$ROOT_DIR/scripts/generate_road
         pass "Roadmap validation & docs/ROADMAP.md parity"
     else
         fail "Roadmap validation or docs/ROADMAP.md parity failed (run python3 -B scripts/generate_roadmap.py)"
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 5d. Generated ReZE API docs & config JSON schema parity checks
+# ------------------------------------------------------------------------------
+if [[ -f "$ROOT_DIR/scripts/generate_reze_api.py" ]]; then
+    if python3 -B "$ROOT_DIR/scripts/generate_reze_api.py" --check; then
+        pass "ReZE API docs parity (scripts/generate_reze_api.py --check)"
+    else
+        fail "ReZE API docs out of date (run python3 -B scripts/generate_reze_api.py)"
+    fi
+fi
+if [[ -f "$ROOT_DIR/scripts/generate_config_schemas.py" ]]; then
+    if python3 -B "$ROOT_DIR/scripts/generate_config_schemas.py" --check; then
+        pass "Config JSON schema parity (scripts/generate_config_schemas.py --check)"
+    else
+        fail "Config JSON schemas out of date (run python3 -B scripts/generate_config_schemas.py)"
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 5e. Agent docs markdown relative links & SKILL.md YAML frontmatter check
+# ------------------------------------------------------------------------------
+if [[ -f "$ROOT_DIR/scripts/check_agent_docs.py" ]]; then
+    if python3 -B "$ROOT_DIR/scripts/check_agent_docs.py" --root "$ROOT_DIR"; then
+        pass "Agent docs & SKILL.md frontmatter check"
+    else
+        fail "Agent docs check failed (see [FAIL] lines above)"
     fi
 fi
 
