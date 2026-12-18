@@ -13129,7 +13129,7 @@
         "native/scripts/addons/materia/commands_events.js",
         "native/scripts/addons/radar_pings/runtime.js",
         "native/scripts/modules/director.js",
-        "native/scripts/tests/standalone_selftest/bosses.js"
+        "native/scripts/tests/standalone_selftest/bosses_objectives.js"
       ]
     },
     {

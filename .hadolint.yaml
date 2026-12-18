@@ -1,0 +1,7 @@
+# Minimal hadolint configuration for scripts/docker/*.Dockerfile.
+# Base images are pinned by sha256 digest and remote CA fetches use BuildKit
+# ADD --checksum; only genuinely intentional patterns are ignored below.
+ignored:
+  # Debian apt package patch versions are intentionally unpinned so builds
+  # keep working against archive.debian.org (bullseye) and bookworm updates.
+  - DL3008

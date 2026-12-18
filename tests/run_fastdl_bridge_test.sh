@@ -12,6 +12,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=tests/lib/port_guard.sh
+source "$SCRIPT_DIR/lib/port_guard.sh"
 START_SH="$ROOT_DIR/start.sh"
 GAME_PORT="${PORT:-27099}"
 FASTDL_PORT="${FASTDL_PORT:-}"
@@ -50,23 +52,10 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Safety guard: ports must be base-10 integers in 1..65535, and the 10#$p
-# numeric comparison rejects leading-zero forms like "027015" that literal
-# string equality would miss.
-validate_port() {
-    local name="$1" val="$2"
-    [[ -n "$val" ]] || return 0
-    if ! [[ "$val" =~ ^[0-9]{1,10}$ ]] || (( 10#$val < 1 || 10#$val > 65535 )); then
-        echo "[bridge-test] ERROR: invalid $name '$val' (expected a base-10 integer in 1..65535)." >&2
-        exit 2
-    fi
-    if (( 10#$val == 27015 )); then
-        echo "[bridge-test] ERROR: refusing live server port 27015." >&2
-        exit 2
-    fi
-}
-validate_port "GAME_PORT" "$GAME_PORT"
-validate_port "FASTDL_PORT" "$FASTDL_PORT"
+assert_safe_test_port "$GAME_PORT" "bridge-test" || exit $?
+if [[ -n "$FASTDL_PORT" ]]; then
+    assert_safe_test_port "$FASTDL_PORT" "bridge-test" || exit $?
+fi
 
 if [[ -z "$SOURCE_HLDS_ROOT" ]]; then
     # shellcheck source=scripts/lib/paths.sh

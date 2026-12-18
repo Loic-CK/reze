@@ -3,7 +3,7 @@
 
 extern "C" const RezeEzCompatHostApi* Reze_GetEzCompatHost(int abiVersion);
 
-#include <cassert>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -13,6 +13,15 @@ extern "C" const RezeEzCompatHostApi* Reze_GetEzCompatHost(int abiVersion);
 #include <vector>
 
 namespace {
+
+#define REZE_CHECK(expr)                                                     \
+    do {                                                                     \
+        if (!(expr)) {                                                       \
+            std::fprintf(stderr, "REZE_CHECK failed: %s (%s:%d)\n",          \
+                         #expr, __FILE__, __LINE__);                         \
+            std::abort();                                                    \
+        }                                                                    \
+    } while (0)
 
 int g_xvarSyncCalls = 0;
 RezeEzXVars g_lastSyncedXVars{};
@@ -25,47 +34,47 @@ void MockSyncXVars(const RezeEzXVars* xv) {
 
 void TestHostRegistryAndLifecycle() {
     const RezeEzCompatHostApi* host = Reze_GetEzCompatHost(kRezeEzCompatAbiVersion);
-    assert(host != nullptr);
-    assert(Reze_GetEzCompatHost(kRezeEzCompatAbiVersion + 99) == nullptr);
+    REZE_CHECK(host != nullptr);
+    REZE_CHECK(Reze_GetEzCompatHost(kRezeEzCompatAbiVersion + 99) == nullptr);
 
     // Attach mock bridge
     RezeEzBridgeCallbacks cbs{};
     cbs.abiVersion = kRezeEzCompatAbiVersion;
     cbs.sync_xvars = &MockSyncXVars;
-    assert(host->attach_bridge(&cbs) == 1);
-    assert(reze::ez_compat::IsBridgeAttached());
+    REZE_CHECK(host->attach_bridge(&cbs) == 1);
+    REZE_CHECK(reze::ez_compat::IsBridgeAttached());
 
     // Extra items registration, duplicate rejection, lookup, mutation
     const int item0 = host->item_register("AK-47 Paladin", 35, 2, 5, 6);
-    assert(item0 == 0);
-    assert(host->item_register("AK-47 Paladin", 10, 0, 0, 0) == kZeItemWrong);
-    assert(host->item_register("", 10, 0, 0, 0) == kZeItemWrong);
+    REZE_CHECK(item0 == 0);
+    REZE_CHECK(host->item_register("AK-47 Paladin", 10, 0, 0, 0) == kZeItemWrong);
+    REZE_CHECK(host->item_register("", 10, 0, 0, 0) == kZeItemWrong);
     const int item1 = host->item_register("Laser Sentry", 50, 1, 0, 3);
-    assert(item1 == 1);
-    assert(host->item_is_valid(0) == 1);
-    assert(host->item_is_valid(2) == 0);
-    assert(host->item_get_index("Laser Sentry") == 1);
-    assert(host->item_get_index("Nonexistent") == kZeItemWrong);
+    REZE_CHECK(item1 == 1);
+    REZE_CHECK(host->item_is_valid(0) == 1);
+    REZE_CHECK(host->item_is_valid(2) == 0);
+    REZE_CHECK(host->item_get_index("Laser Sentry") == 1);
+    REZE_CHECK(host->item_get_index("Nonexistent") == kZeItemWrong);
 
     RezeEzItemRecord irec{};
-    assert(host->item_get_info(0, &irec) == 1);
-    assert(std::strcmp(irec.name, "AK-47 Paladin") == 0);
-    assert(irec.cost == 35 && irec.limit == 2 && irec.level == 5 && irec.globalLimit == 6);
+    REZE_CHECK(host->item_get_info(0, &irec) == 1);
+    REZE_CHECK(std::strcmp(irec.name, "AK-47 Paladin") == 0);
+    REZE_CHECK(irec.cost == 35 && irec.limit == 2 && irec.level == 5 && irec.globalLimit == 6);
 
-    assert(host->item_set_field(0, 0, 42) == 1);
-    assert(host->item_set_field(0, 1, 3) == 1);
-    assert(host->item_set_field(0, 2, 7) == 1);
-    assert(host->item_set_field(0, 3, 8) == 1);
-    assert(host->item_set_name(0, "AK-47 Paladin EX") > 0);
-    assert(host->item_get_info(0, &irec) == 1);
-    assert(std::strcmp(irec.name, "AK-47 Paladin EX") == 0);
-    assert(irec.cost == 42 && irec.limit == 3 && irec.level == 7 && irec.globalLimit == 8);
+    REZE_CHECK(host->item_set_field(0, 0, 42) == 1);
+    REZE_CHECK(host->item_set_field(0, 1, 3) == 1);
+    REZE_CHECK(host->item_set_field(0, 2, 7) == 1);
+    REZE_CHECK(host->item_set_field(0, 3, 8) == 1);
+    REZE_CHECK(host->item_set_name(0, "AK-47 Paladin EX") > 0);
+    REZE_CHECK(host->item_get_info(0, &irec) == 1);
+    REZE_CHECK(std::strcmp(irec.name, "AK-47 Paladin EX") == 0);
+    REZE_CHECK(irec.cost == 42 && irec.limit == 3 && irec.level == 7 && irec.globalLimit == 8);
 
     // Purchases counter
-    assert(host->item_get_purchases(3) == 0);
-    assert(host->item_set_purchases(3, 2, 0) == 1);
-    assert(host->item_set_purchases(3, 1, 1) == 1);
-    assert(host->item_get_purchases(3) == 3);
+    REZE_CHECK(host->item_get_purchases(3) == 0);
+    REZE_CHECK(host->item_set_purchases(3, 2, 0) == 1);
+    REZE_CHECK(host->item_set_purchases(3, 1, 1) == 1);
+    REZE_CHECK(host->item_get_purchases(3) == 3);
 
     // Human & Zombie classes
     RezeEzHumanClassRecord hc{};
@@ -79,15 +88,15 @@ void TestHostRegistryAndLifecycle() {
     hc.gravity = 760.0f;
     hc.level = 3;
     const int hcId = host->hclass_register(&hc);
-    assert(hcId == 0);
-    assert(host->hclass_register(&hc) == kZeClassInvalid);
-    assert(host->hclass_get_index("Flash Reflex") == 0);
-    assert(host->hclass_set_num(0, 0, 300.0f) == 1);
-    assert(host->hclass_set_num(0, 1, 75.0f) == 1);
+    REZE_CHECK(hcId == 0);
+    REZE_CHECK(host->hclass_register(&hc) == kZeClassInvalid);
+    REZE_CHECK(host->hclass_get_index("Flash Reflex") == 0);
+    REZE_CHECK(host->hclass_set_num(0, 0, 300.0f) == 1);
+    REZE_CHECK(host->hclass_set_num(0, 1, 75.0f) == 1);
     RezeEzHumanClassRecord hcOut{};
-    assert(host->hclass_get_info(0, &hcOut) == 1);
-    assert(std::fabs(hcOut.health - 300.0f) < 1e-3f);
-    assert(std::fabs(hcOut.armor - 75.0f) < 1e-3f);
+    REZE_CHECK(host->hclass_get_info(0, &hcOut) == 1);
+    REZE_CHECK(std::fabs(hcOut.health - 300.0f) < 1e-3f);
+    REZE_CHECK(std::fabs(hcOut.armor - 75.0f) < 1e-3f);
 
     RezeEzZombieClassRecord zc{};
     std::strcpy(zc.name, "Frozen Zombie");
@@ -100,62 +109,62 @@ void TestHostRegistryAndLifecycle() {
     zc.knockback = 180.0f;
     zc.level = 2;
     const int zcId = host->zclass_register(&zc);
-    assert(zcId == 0);
-    assert(host->zclass_get_index("Frozen Zombie") == 0);
-    assert(host->zclass_set_num(0, 3, 150.0f) == 1);
+    REZE_CHECK(zcId == 0);
+    REZE_CHECK(host->zclass_get_index("Frozen Zombie") == 0);
+    REZE_CHECK(host->zclass_set_num(0, 3, 150.0f) == 1);
     RezeEzZombieClassRecord zcOut{};
-    assert(host->zclass_get_info(0, &zcOut) == 1);
-    assert(std::fabs(zcOut.knockback - 150.0f) < 1e-3f);
+    REZE_CHECK(host->zclass_get_info(0, &zcOut) == 1);
+    REZE_CHECK(std::fabs(zcOut.knockback - 150.0f) < 1e-3f);
 
     // Gamemodes
     const int gm0 = host->gamemode_register("Escape");
     const int gm1 = host->gamemode_register("Swarm");
-    assert(gm0 == 0 && gm1 == 1);
-    assert(host->gamemode_get_count() == 2);
-    assert(host->gamemode_set_default(0) == 1);
-    assert(host->gamemode_set_next(1) == 1);
-    assert(host->gamemode_get_next() == 1);
+    REZE_CHECK(gm0 == 0 && gm1 == 1);
+    REZE_CHECK(host->gamemode_get_count() == 2);
+    REZE_CHECK(host->gamemode_set_default(0) == 1);
+    REZE_CHECK(host->gamemode_set_next(1) == 1);
+    REZE_CHECK(host->gamemode_get_next() == 1);
     char gmBuf[64]{};
-    assert(host->gamemode_get_name(1, gmBuf, sizeof(gmBuf)) == 5);
-    assert(std::strcmp(gmBuf, "Swarm") == 0);
+    REZE_CHECK(host->gamemode_get_name(1, gmBuf, sizeof(gmBuf)) == 5);
+    REZE_CHECK(std::strcmp(gmBuf, "Swarm") == 0);
 
     // Menu text accumulator
     reze::ez_compat::ClearMenuText(kZeMenuTextItem);
     host->menu_add_text(kZeMenuTextItem, "[VIP]");
     host->menu_add_text(kZeMenuTextItem, " [1/2]");
-    assert(reze::ez_compat::ConsumeMenuText(kZeMenuTextItem) == "[VIP] [1/2]");
-    assert(reze::ez_compat::ConsumeMenuText(kZeMenuTextItem).empty());
+    REZE_CHECK(reze::ez_compat::ConsumeMenuText(kZeMenuTextItem) == "[VIP] [1/2]");
+    REZE_CHECK(reze::ez_compat::ConsumeMenuText(kZeMenuTextItem).empty());
 
     // Weapon models override table
-    assert(host->weapon_model_set(4, 28, 0, "models/v_paladin.mdl") == 1);
-    assert(host->weapon_model_set(4, 28, 1, "models/p_paladin.mdl") == 1);
+    REZE_CHECK(host->weapon_model_set(4, 28, 0, "models/v_paladin.mdl") == 1);
+    REZE_CHECK(host->weapon_model_set(4, 28, 1, "models/p_paladin.mdl") == 1);
     std::string vm = "models/v_ak47.mdl";
     std::string wm = "models/p_ak47.mdl";
-    assert(reze::ez_compat::ApplyWeaponModelOverrides(4, 28, vm, wm));
-    assert(vm == "models/v_paladin.mdl");
-    assert(wm == "models/p_paladin.mdl");
-    assert(host->weapon_model_remove(4, 28, 0) == 1);
+    REZE_CHECK(reze::ez_compat::ApplyWeaponModelOverrides(4, 28, vm, wm));
+    REZE_CHECK(vm == "models/v_paladin.mdl");
+    REZE_CHECK(wm == "models/p_paladin.mdl");
+    REZE_CHECK(host->weapon_model_remove(4, 28, 0) == 1);
     vm = "models/v_ak47.mdl";
     wm = "models/p_ak47.mdl";
-    assert(reze::ez_compat::ApplyWeaponModelOverrides(4, 28, vm, wm));
-    assert(vm == "models/v_ak47.mdl");
-    assert(wm == "models/p_paladin.mdl");
+    REZE_CHECK(reze::ez_compat::ApplyWeaponModelOverrides(4, 28, vm, wm));
+    REZE_CHECK(vm == "models/v_ak47.mdl");
+    REZE_CHECK(wm == "models/p_paladin.mdl");
     reze::ez_compat::OnPlayerDisconnect(4);
     vm = "models/v_ak47.mdl";
     wm = "models/p_ak47.mdl";
-    assert(!reze::ez_compat::ApplyWeaponModelOverrides(4, 28, vm, wm));
+    REZE_CHECK(!reze::ez_compat::ApplyWeaponModelOverrides(4, 28, vm, wm));
 
     // XVar mirroring check
-    assert(g_xvarSyncCalls > 0);
-    assert(g_lastSyncedXVars.maxItems == 2);
-    assert(g_lastSyncedXVars.numGames == 2);
+    REZE_CHECK(g_xvarSyncCalls > 0);
+    REZE_CHECK(g_lastSyncedXVars.maxItems == 2);
+    REZE_CHECK(g_lastSyncedXVars.numGames == 2);
 
     // Map end reset
     reze::ez_compat::OnMapEnd();
-    assert(host->gamemode_get_count() == 0);
-    assert(host->item_is_valid(0) == 0);
+    REZE_CHECK(host->gamemode_get_count() == 0);
+    REZE_CHECK(host->item_is_valid(0) == 0);
     host->detach_bridge();
-    assert(!reze::ez_compat::IsBridgeAttached());
+    REZE_CHECK(!reze::ez_compat::IsBridgeAttached());
 }
 
 // ============================================================================
@@ -243,7 +252,7 @@ void* MockReqFnptr(const char* name) {
 
 void TestAmxxModuleBinary(const char* modulePath) {
     void* handle = dlopen(modulePath, RTLD_NOW);
-    assert(handle != nullptr);
+    REZE_CHECK(handle != nullptr);
 
     using QueryFn = int (*)(int*, amxx_module_info_s*);
     using AttachFn = int (*)(PFN_REQ_FNPTR);
@@ -256,36 +265,36 @@ void TestAmxxModuleBinary(const char* modulePath) {
     auto fnLoaded = reinterpret_cast<LoadedFn>(dlsym(handle, "AMXX_PluginsLoaded"));
     auto fnUnloaded = reinterpret_cast<UnloadedFn>(dlsym(handle, "AMXX_PluginsUnloaded"));
     auto fnDetach = reinterpret_cast<DetachFn>(dlsym(handle, "AMXX_Detach"));
-    assert(fnQuery && fnAttach && fnLoaded && fnUnloaded && fnDetach);
+    REZE_CHECK(fnQuery && fnAttach && fnLoaded && fnUnloaded && fnDetach);
 
     int iface = kAmxxInterfaceVersion;
     amxx_module_info_s info{};
-    assert(fnQuery(&iface, &info) == kAmxxOk);
-    assert(info.name && std::strstr(info.name, "Escapers-Zone") != nullptr);
+    REZE_CHECK(fnQuery(&iface, &info) == kAmxxOk);
+    REZE_CHECK(info.name && std::strstr(info.name, "Escapers-Zone") != nullptr);
 
-    assert(fnAttach(&MockReqFnptr) == kAmxxOk);
-    assert(g_registeredLibs.size() == 21);
-    assert(g_registeredNatives.size() >= 185);
-    assert(g_registeredNatives.count("ze_get_vip_flags") == 1);
-    assert(g_registeredNatives.count("ze_set_vip_flags") == 1);
-    assert(g_registeredNatives.count("ze_item_register") == 1);
-    assert(g_registeredNatives.count("ze_item_register_ex") == 1);
-    assert(g_registeredNatives.count("ze_is_user_zombie") == 1);
-    assert(g_registeredNatives.count("ze_get_user_coins") == 1);
-    assert(g_registeredNatives.count("ze_get_escape_coins") == 1);
-    assert(g_registeredNatives.count("ze_get_user_xp") == 1);
-    assert(g_registeredNatives.count("ze_hclass_register") == 1);
-    assert(g_registeredNatives.count("ze_zclass_register") == 1);
-    assert(g_registeredNatives.count("ze_gamemode_register") == 1);
-    assert(g_registeredNatives.count("ze_set_user_view_model") == 1);
-    assert(g_registeredNatives.count("cs_set_player_view_model") == 1);
-    assert(g_registeredNatives.count("ze_set_item_vip") == 1);
+    REZE_CHECK(fnAttach(&MockReqFnptr) == kAmxxOk);
+    REZE_CHECK(g_registeredLibs.size() == 21);
+    REZE_CHECK(g_registeredNatives.size() >= 185);
+    REZE_CHECK(g_registeredNatives.count("ze_get_vip_flags") == 1);
+    REZE_CHECK(g_registeredNatives.count("ze_set_vip_flags") == 1);
+    REZE_CHECK(g_registeredNatives.count("ze_item_register") == 1);
+    REZE_CHECK(g_registeredNatives.count("ze_item_register_ex") == 1);
+    REZE_CHECK(g_registeredNatives.count("ze_is_user_zombie") == 1);
+    REZE_CHECK(g_registeredNatives.count("ze_get_user_coins") == 1);
+    REZE_CHECK(g_registeredNatives.count("ze_get_escape_coins") == 1);
+    REZE_CHECK(g_registeredNatives.count("ze_get_user_xp") == 1);
+    REZE_CHECK(g_registeredNatives.count("ze_hclass_register") == 1);
+    REZE_CHECK(g_registeredNatives.count("ze_zclass_register") == 1);
+    REZE_CHECK(g_registeredNatives.count("ze_gamemode_register") == 1);
+    REZE_CHECK(g_registeredNatives.count("ze_set_user_view_model") == 1);
+    REZE_CHECK(g_registeredNatives.count("cs_set_player_view_model") == 1);
+    REZE_CHECK(g_registeredNatives.count("ze_set_item_vip") == 1);
 
     // Because this test binary links ez_compat_host.cpp with -rdynamic,
     // AMXX_PluginsLoaded attaches directly to our in-process host!
-    assert(fnLoaded() == kAmxxOk);
-    assert(g_registeredForwards.size() == 36);
-    assert(reze::ez_compat::IsBridgeAttached());
+    REZE_CHECK(fnLoaded() == kAmxxOk);
+    REZE_CHECK(g_registeredForwards.size() == 36);
+    REZE_CHECK(reze::ez_compat::IsBridgeAttached());
 
     // Invoke Rebuild 1.x + Classic ZE 1.x natives through the real AMXX native ABI
     char itemName[] = "Balrog-XI";
@@ -296,11 +305,11 @@ void TestAmxxModuleBinary(const char* modulePath) {
         2,
     };
     const cell itemId = g_registeredNatives["ze_item_register"](reinterpret_cast<AMX*>(1), regParams);
-    assert(itemId == 0);
+    REZE_CHECK(itemId == 0);
 
     cell costParams[2] = {1 * static_cast<cell>(sizeof(cell)), itemId};
-    assert(g_registeredNatives["ze_item_get_cost"](reinterpret_cast<AMX*>(1), costParams) == 45);
-    assert(g_registeredNatives["ze_get_item_cost"](reinterpret_cast<AMX*>(1), costParams) == 45);
+    REZE_CHECK(g_registeredNatives["ze_item_get_cost"](reinterpret_cast<AMX*>(1), costParams) == 45);
+    REZE_CHECK(g_registeredNatives["ze_get_item_cost"](reinterpret_cast<AMX*>(1), costParams) == 45);
 
     // Classic ZE 1.x VIP flags (e.g. "bt" -> bits 1 and 19)
     char vipStr[] = "bt";
@@ -309,8 +318,8 @@ void TestAmxxModuleBinary(const char* modulePath) {
         itemId,
         static_cast<cell>(reinterpret_cast<uintptr_t>(vipStr)),
     };
-    assert(g_registeredNatives["ze_set_item_vip"](reinterpret_cast<AMX*>(1), vipSetParams) == 1);
-    assert(g_registeredNatives["ze_get_item_vip"](reinterpret_cast<AMX*>(1), costParams) == ((1 << ('b' - 'a')) | (1 << ('t' - 'a'))));
+    REZE_CHECK(g_registeredNatives["ze_set_item_vip"](reinterpret_cast<AMX*>(1), vipSetParams) == 1);
+    REZE_CHECK(g_registeredNatives["ze_get_item_vip"](reinterpret_cast<AMX*>(1), costParams) == ((1 << ('b' - 'a')) | (1 << ('t' - 'a'))));
 
     // Classic cs_weap_models_api.inc view model override + reset
     char customVmdl[] = "models/v_balrog11.mdl";
@@ -320,20 +329,20 @@ void TestAmxxModuleBinary(const char* modulePath) {
         28,
         static_cast<cell>(reinterpret_cast<uintptr_t>(customVmdl)),
     };
-    assert(g_registeredNatives["cs_set_player_view_model"](reinterpret_cast<AMX*>(1), csVmSetParams) == 1);
+    REZE_CHECK(g_registeredNatives["cs_set_player_view_model"](reinterpret_cast<AMX*>(1), csVmSetParams) == 1);
     std::string testVm = "models/v_ak47.mdl";
     std::string testWm = "models/p_ak47.mdl";
-    assert(reze::ez_compat::ApplyWeaponModelOverrides(5, 28, testVm, testWm));
-    assert(testVm == "models/v_balrog11.mdl");
+    REZE_CHECK(reze::ez_compat::ApplyWeaponModelOverrides(5, 28, testVm, testWm));
+    REZE_CHECK(testVm == "models/v_balrog11.mdl");
 
     cell csVmResetParams[3] = {2 * static_cast<cell>(sizeof(cell)), 5, 28};
-    assert(g_registeredNatives["cs_reset_player_view_model"](reinterpret_cast<AMX*>(1), csVmResetParams) == 1);
+    REZE_CHECK(g_registeredNatives["cs_reset_player_view_model"](reinterpret_cast<AMX*>(1), csVmResetParams) == 1);
     testVm = "models/v_ak47.mdl";
-    assert(!reze::ez_compat::ApplyWeaponModelOverrides(5, 28, testVm, testWm));
+    REZE_CHECK(!reze::ez_compat::ApplyWeaponModelOverrides(5, 28, testVm, testWm));
 
     fnUnloaded();
-    assert(!reze::ez_compat::IsBridgeAttached());
-    assert(fnDetach() == kAmxxOk);
+    REZE_CHECK(!reze::ez_compat::IsBridgeAttached());
+    REZE_CHECK(fnDetach() == kAmxxOk);
     dlclose(handle);
 }
 

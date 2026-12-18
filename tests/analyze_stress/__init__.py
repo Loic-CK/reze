@@ -2,6 +2,13 @@
 
 import sys
 
+from .baseline import (
+    DEFAULT_MAX_REGRESSION_PCT,
+    build_baseline,
+    compare_baseline,
+    load_baseline,
+    render_baseline_diff,
+)
 from .cli import build_arg_parser, main
 from .correlation import _normalize_timed_entry, merge_entries
 from .metrics import (

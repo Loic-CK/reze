@@ -9,6 +9,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+TESTS_DIR = str(Path(__file__).resolve().parent)
+if TESTS_DIR not in sys.path:
+    sys.path.insert(0, TESTS_DIR)
+from _helpers import m32_supported, run_node_mjs  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 NATIVE_SRC = REPO_ROOT / "native" / "src"
 TRAIN_UNBLOCK_CPP = NATIVE_SRC / "bridge" / "train_unblock.cpp"
@@ -40,38 +45,9 @@ def _resolve_sdk_dir() -> Path | None:
     return None
 
 
-def _m32_supported() -> bool:
-    if sys.platform != "linux":
-        return False
-    probe = '#include <string>\nint main() { std::string s = "x"; return s.size() == 1 ? 0 : 1; }\n'
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "probe.cpp"
-            exe = Path(tmp) / "probe"
-            src.write_text(probe, encoding="utf-8")
-            cc = subprocess.run(
-                ["g++", "-m32", "-std=c++20", str(src), "-o", str(exe)],
-                capture_output=True,
-                text=True,
-            )
-            if cc.returncode != 0:
-                return False
-            return subprocess.run([str(exe)], capture_output=True).returncode == 0
-    except OSError:
-        return False
-
-
 class BotVehiclesTest(unittest.TestCase):
     def test_js_vehicle_boarding_and_combat(self):
-        node = shutil.which("node")
-        self.assertIsNotNone(node, "Node.js is required for JS vehicle boarding tests")
-        res = subprocess.run(
-            [node, "--no-warnings", "--experimental-vm-modules", "tests/yapb_vehicle_boarding_test.mjs"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        res = run_node_mjs("tests/yapb_vehicle_boarding_test.mjs", cwd=REPO_ROOT, timeout=30)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("PASS: YaPB escape vehicle boarding", res.stdout)
 
@@ -93,7 +69,7 @@ class BotVehiclesTest(unittest.TestCase):
         if sdk_dir is None or not (sdk_dir / "metamod-r" / "meta_api.h").is_file():
             _missing("HLSDK/Metamod/ReHLDS SDK headers not available")
 
-        m32_ok = _m32_supported()
+        m32_ok = m32_supported()
         if require_sdk and not m32_ok:
             _missing("g++ -m32 32-bit Linux compilation not available")
 

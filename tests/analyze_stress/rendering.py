@@ -1,3 +1,4 @@
+from .baseline import render_baseline_diff
 from .metrics import WALL_BUCKET_MS, JS_BUCKET_MS, _bucket_count
 
 
@@ -149,6 +150,8 @@ def render_markdown(report):
     else:
         lines.append("- Findings: none (no event/probe dominates JS time or spikes p99 >= 1.0ms)")
     lines.append("")
+    if report.get("baseline"):
+        lines.extend(render_baseline_diff(report["baseline"], markdown=True))
     return "\n".join(lines)
 
 
@@ -198,4 +201,6 @@ def render_stdout_summary(report):
     if budget["failOnBudget"]:
         lines.append("Budget enforcement (--fail-on-budget): {}".format(
             "FAILED" if budget["failed"] else "ok"))
+    if report.get("baseline"):
+        lines.extend(render_baseline_diff(report["baseline"], markdown=False))
     return "\n".join(lines)

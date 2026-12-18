@@ -627,5 +627,92 @@ class CppProfilerSchemaTests(unittest.TestCase):
         self.assertEqual(phase0["buckets"]["js>0.25ms"], 8)
 
 
+class BaselineComparisonTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base_log = write_tmp(self.tmp.name, "base.log", CLEAN_LOG)
+
+    def _make_regressed_log(self, js_avg=0.25, js_p99=1.10, wall_p99=2.20, watchdogs=0, js_err=False):
+        lines = [
+            "REZE_PERF_BEGIN:idle_0p",
+            GOOD_SUMMARY_IDLE,
+            "REZE_PERF_END:idle_0p",
+            "REZE_PERF_BEGIN:bots_16p",
+            json.dumps({
+                "tag": "bots_16p",
+                "frames": 1200,
+                "durationMs": 12000.0,
+                "wallMs": {"avg": 1.10, "p95": 1.40, "p99": wall_p99, "max": 3.00},
+                "jsMs": {"avg": js_avg, "p95": 0.40, "p99": js_p99, "max": 2.00},
+                "lasers": {"p99": 0.02, "max": 0.10},
+                "memory": {"heapMB": 56.0},
+                "vm": {"watchdogTrips": watchdogs},
+            }).replace("{", "REZE_PERF_SUMMARY:{", 1),
+            "REZE_PERF_END:bots_16p",
+        ]
+        if js_err:
+            lines.append("[ReZE-JS ERROR] regression boom")
+        return write_tmp(self.tmp.name, "cur.log", "\n".join(lines) + "\n")
+
+    def test_write_and_pass_baseline_within_threshold(self):
+        baseline_path = os.path.join(self.tmp.name, "baseline.json")
+        self.assertEqual(az.main(["--log", self.base_log, "--write-baseline", baseline_path]), 0)
+        with open(baseline_path, "r", encoding="utf-8") as fh:
+            saved = json.load(fh)
+        self.assertEqual(saved["schemaVersion"], 1)
+        self.assertIn("bots_16p", saved["phases"])
+        self.assertAlmostEqual(saved["phases"]["bots_16p"]["jsAvgMs"], 0.20)
+        # +10% jsAvgMs (0.20 -> 0.22) is within default 15% limit.
+        cur_log = self._make_regressed_log(js_avg=0.22, js_p99=0.95, wall_p99=1.90)
+        json_out = os.path.join(self.tmp.name, "report.json")
+        md_out = os.path.join(self.tmp.name, "report.md")
+        rc = az.main([
+            "--log", cur_log, "--baseline", baseline_path,
+            "--max-regression-pct", "15", "--json-out", json_out, "--markdown-out", md_out,
+        ])
+        self.assertEqual(rc, 0)
+        with open(json_out, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        self.assertFalse(data["baseline"]["failed"])
+        with open(md_out, "r", encoding="utf-8") as fh:
+            self.assertIn("## Baseline comparison", fh.read())
+
+    def test_baseline_fails_on_metric_regression_and_accepts_full_json_out(self):
+        prev_json = os.path.join(self.tmp.name, "prev.json")
+        self.assertEqual(az.main(["--log", self.base_log, "--json-out", prev_json]), 0)
+        # +25% jsAvgMs (0.20 -> 0.25) and +22% wallP99Ms (1.80 -> 2.20) exceed 15%.
+        cur_log = self._make_regressed_log(js_avg=0.25, js_p99=0.95, wall_p99=2.20)
+        json_out = os.path.join(self.tmp.name, "diff.json")
+        rc = az.main([
+            "--log", cur_log, "--baseline", prev_json,
+            "--max-regression-pct", "15", "--json-out", json_out,
+        ])
+        self.assertEqual(rc, 1)
+        with open(json_out, "r", encoding="utf-8") as fh:
+            b = json.load(fh)["baseline"]
+        self.assertTrue(b["failed"])
+        regressed = {(r["scope"], r["metric"]) for r in b["regressions"]}
+        self.assertIn(("bots_16p", "jsAvgMs"), regressed)
+        self.assertIn(("bots_16p", "wallP99Ms"), regressed)
+
+    def test_baseline_fails_on_count_regressions_and_no_overlap(self):
+        baseline_path = os.path.join(self.tmp.name, "baseline.json")
+        self.assertEqual(az.main(["--log", self.base_log, "--write-baseline", baseline_path]), 0)
+        wd_log = self._make_regressed_log(js_avg=0.20, js_p99=0.90, wall_p99=1.80, watchdogs=1, js_err=True)
+        self.assertEqual(az.main(["--log", wd_log, "--baseline", baseline_path]), 1)
+        renamed = write_tmp(
+            self.tmp.name, "renamed.log",
+            "REZE_PERF_BEGIN:other_phase\n" + CLEAN_SUMMARY_16P + "\nREZE_PERF_END:other_phase\n",
+        )
+        self.assertEqual(az.main(["--log", renamed, "--baseline", baseline_path]), 1)
+
+    def test_baseline_invalid_inputs_return_2(self):
+        self.assertEqual(az.main(["--log", self.base_log, "--baseline", os.path.join(self.tmp.name, "missing.json")]), 2)
+        bad = write_tmp(self.tmp.name, "bad.json", "{not json")
+        self.assertEqual(az.main(["--log", self.base_log, "--baseline", bad]), 2)
+        self.assertEqual(az.main(["--log", self.base_log, "--max-regression-pct", "-1"]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

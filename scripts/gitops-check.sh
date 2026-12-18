@@ -14,15 +14,18 @@ Validates ReZE repository hygiene and GitOps invariants:
   1. No tracked (or staged) binary/runtime/oversized files
   2. Valid JSON syntax in configs/**/*.json, roadmap/**/*.json, and jsconfig.json
   2b. Valid YAML syntax in cloudbuild*.yaml, .gitlab-ci.yml, and .github/workflows/*.{yml,yaml}
-      (when PyYAML is installed)
-  3. Shell syntax check (bash -n, plus shellcheck if installed)
+      (when PyYAML is installed), plus advisory yamllint when installed
+  3. Shell syntax check (bash -n, plus shellcheck if installed, plus advisory shfmt -d)
+     across scripts/**/*.sh, tests/**/*.sh (including tests/lib/), .githooks/*, start.sh, update.sh
+  3b. Advisory Dockerfile lint in scripts/docker/*Dockerfile (when hadolint is installed)
   4. JS syntax check: ES modules in native/scripts/**/*.js, scripts/**/*.mjs,
      scripts/modder/**/*.{js,mjs}, and tests/**/*.{js,mjs}, plus plain scripts in
      scripts/web/*.js (node --check)
-  4b. Cross-file JS ES-module import/export graph validation (scripts/check_js_modules.py):
-     every relative import/export specifier in native/scripts/**/*.js must resolve to a
-     real file and every named/default import must match an actual export of the target
-  5. Python syntax check recursively in scripts/ and tests/ (ast.parse, no __pycache__ side effects)
+  4b. Cross-file JS ES-module import/export graph validation (scripts/check_js_modules.py --root .):
+     every relative import/export specifier in native/scripts/, scripts/modder/, and tests/**/*.mjs
+     must resolve to a real file and every named/default import must match an actual export
+  5. Python syntax check recursively in scripts/ and tests/ (ast.parse, no __pycache__ side effects),
+     plus advisory ruff and mypy when installed
   5b. Repo hygiene check (scripts/check_repo_hygiene.py): canonical JS helper/constant
       deduplication and AGENTS.md §6 file-size limits (1000-line ceiling, 700-line watch)
   5c. Roadmap schema, JIT spec contract, and docs/ROADMAP.md parity (scripts/generate_roadmap.py --check)
@@ -66,6 +69,7 @@ cd "$ROOT_DIR"
 FAILURES=0
 pass() { echo "[PASS] $*"; }
 fail() { echo "[FAIL] $*" >&2; FAILURES=$((FAILURES + 1)); }
+warn() { echo "[WARN] $*"; }
 info() { echo "[INFO] $*"; }
 
 # ------------------------------------------------------------------------------
@@ -211,8 +215,20 @@ PY
     fi
 fi
 
+if [[ ${#YAML_FILES[@]} -gt 0 ]]; then
+    if command -v yamllint >/dev/null 2>&1; then
+        if yamllint -c "$ROOT_DIR/.yamllint.yml" "${YAML_FILES[@]}"; then
+            pass "yamllint (${#YAML_FILES[@]} file(s))"
+        else
+            warn "yamllint reported issues (advisory; see output above)"
+        fi
+    else
+        info "yamllint not installed; skipped YAML style lint (${#YAML_FILES[@]} file(s))"
+    fi
+fi
+
 # ------------------------------------------------------------------------------
-# 3. Shell script syntax & lint check
+# 3. Shell script syntax & lint check (includes scripts/** and tests/** incl. tests/lib/)
 # ------------------------------------------------------------------------------
 SHELL_SCRIPTS=()
 while IFS= read -r s; do
@@ -249,6 +265,37 @@ if command -v shellcheck >/dev/null 2>&1; then
     fi
 else
     info "shellcheck not installed; skipped static shell lint (bash -n passed)"
+fi
+
+if command -v shfmt >/dev/null 2>&1; then
+    if [[ ${#SHELL_SCRIPTS[@]} -gt 0 ]]; then
+        if shfmt -d "${SHELL_SCRIPTS[@]}"; then
+            pass "shfmt formatting check (${#SHELL_SCRIPTS[@]} script(s))"
+        else
+            warn "shfmt reported formatting diffs (advisory; see output above)"
+        fi
+    fi
+else
+    info "shfmt not installed; skipped shell format check (${#SHELL_SCRIPTS[@]} script(s))"
+fi
+
+# ------------------------------------------------------------------------------
+# 3b. Advisory Dockerfile lint (hadolint, when installed)
+# ------------------------------------------------------------------------------
+DOCKERFILES=()
+for df in "$ROOT_DIR"/scripts/docker/Dockerfile "$ROOT_DIR"/scripts/docker/*.Dockerfile; do
+    [[ -f "$df" ]] && DOCKERFILES+=("$df")
+done
+if [[ ${#DOCKERFILES[@]} -gt 0 ]]; then
+    if command -v hadolint >/dev/null 2>&1; then
+        if hadolint --config "$ROOT_DIR/.hadolint.yaml" "${DOCKERFILES[@]}"; then
+            pass "hadolint (${#DOCKERFILES[@]} Dockerfile(s))"
+        else
+            warn "hadolint reported issues (advisory; see output above)"
+        fi
+    else
+        info "hadolint not installed; skipped Dockerfile lint (${#DOCKERFILES[@]} file(s))"
+    fi
 fi
 
 # ------------------------------------------------------------------------------
@@ -320,13 +367,13 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 4b. Cross-file JS ES-module import/export graph validation (native/scripts)
-#     Beyond single-file `node --check`: resolve every relative import/export
-#     specifier and verify named/default imports against the target's exports.
+# 4b. Cross-file JS ES-module import/export graph validation
+#     Covers native/scripts/, scripts/modder/, and tests/**/*.mjs in one graph
+#     so cross-directory imports resolve and named/default imports match exports.
 # ------------------------------------------------------------------------------
-if [[ -d "$ROOT_DIR/native/scripts" ]]; then
-    if python3 -B "$ROOT_DIR/scripts/check_js_modules.py" "$ROOT_DIR/native/scripts"; then
-        pass "JS ES-module import/export graph validation (native/scripts)"
+if [[ -d "$ROOT_DIR/native/scripts" || -d "$ROOT_DIR/scripts/modder" || -d "$ROOT_DIR/tests" ]]; then
+    if python3 -B "$ROOT_DIR/scripts/check_js_modules.py" --root "$ROOT_DIR"; then
+        pass "JS ES-module import/export graph validation (native/scripts, scripts/modder, tests/*.mjs)"
     else
         fail "JS ES-module import/export graph validation failed (see [FAIL] lines above)"
     fi
@@ -376,6 +423,28 @@ PY
         pass "Python syntax check (${#PY_FILES[@]} file(s) valid)"
     else
         fail "Python syntax check (invalid .py file(s), see above)"
+    fi
+fi
+
+# Advisory Python static analysis (ruff / mypy, when installed)
+if [[ ${#PY_FILES[@]} -gt 0 ]]; then
+    if command -v ruff >/dev/null 2>&1; then
+        if ruff check --config "$ROOT_DIR/pyproject.toml" "${PY_FILES[@]}"; then
+            pass "ruff lint (${#PY_FILES[@]} file(s))"
+        else
+            warn "ruff reported issues (advisory; see output above)"
+        fi
+    else
+        info "ruff not installed; skipped Python lint (${#PY_FILES[@]} file(s))"
+    fi
+    if command -v mypy >/dev/null 2>&1; then
+        if mypy --config-file "$ROOT_DIR/pyproject.toml"; then
+            pass "mypy type check (scripts/)"
+        else
+            warn "mypy reported issues (advisory; see output above)"
+        fi
+    else
+        info "mypy not installed; skipped Python type check (scripts/)"
     fi
 fi
 

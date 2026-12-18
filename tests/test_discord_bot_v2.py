@@ -2,17 +2,20 @@
 
 import json
 import os
-import shutil
 import stat
-import subprocess
 import sys
 import tempfile
 import time
 import unittest
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if TESTS_DIR not in sys.path:
+    sys.path.insert(0, TESTS_DIR)
 sys.path.insert(0, os.path.join(REPO_ROOT, "scripts", "discord_bot"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "scripts", "fastdl"))
+
+from _helpers import run_node_mjs  # noqa: E402
 
 from commands import InteractionRouter  # noqa: E402
 from config import BotConfig, redact_bot_token  # noqa: E402
@@ -656,16 +659,7 @@ class CommunityCommandTests(unittest.TestCase):
         self.assertEqual(len(api.synced), 2)
 
     def test_js_discord_inbox_v2_bot_actions_and_state(self):
-        node = shutil.which("node")
-        self.assertIsNotNone(node, "Node.js is required for discord_inbox_v2 tests")
-        proc = subprocess.run(
-            [node, "--no-warnings", "--experimental-vm-modules", "tests/discord_inbox_v2_test.mjs"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
+        proc = run_node_mjs("tests/discord_inbox_v2_test.mjs", cwd=REPO_ROOT, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("PASS: Discord Inbox v2 Bot Actions, Server State & Report IDs", proc.stdout)
 

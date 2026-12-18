@@ -170,6 +170,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `crash-loop.md`, `fastdl-outage.md`, `dead-letter-spike.md`,
     `logrotate-and-backup.md`), `docs/SCHEMA_MIGRATIONS.md`, and monitoring/SLO/
     backup/runbook links in `docs/OPERATIONS.md`.
+- Added C++ sanitizer/CTest support, multi-language lint configs, perf
+  baselines, FastDL chaos tests, and harness/watch-zone splits:
+  - Added opt-in `REZE_SANITIZE`, `REZE_WERROR`, `REZE_EXTRA_WARNINGS`, and
+    `REZE_BUILD_HOST_TESTS` (CTest) to `native/CMakeLists.txt`, replaced bare
+    `assert()` with non-elidable `REZE_CHECK()` in
+    `tests/ez_compat_host_test.cpp` and `tests/train_unblock_host_test.cpp`,
+    and added `.clang-format` and `.clang-tidy`.
+  - Added `pyproject.toml`, `.hadolint.yaml`, and `.yamllint.yml`, extended
+    `scripts/check_js_modules.py --root` to cover `scripts/modder/` and
+    `tests/**/*.mjs`, and wired advisory linter hooks plus `tests/lib/`
+    coverage into `scripts/gitops-check.sh`.
+  - Added shared `tests/lib/port_guard.sh`, incremental byte-offset
+    `wait_for_pattern` and UBSan-scoped `CRASH_REGEX` in
+    `tests/run_server_test.sh`, `--baseline` / `--write-baseline` /
+    `--max-regression-pct` delta-regression support in `tests/analyze_stress/`,
+    behavioral/scaling checks in `tests/test_performance_regressions.py`, and
+    no-HLDS fault-injection tests in `tests/test_fastdl_chaos.py`.
+  - Extracted shared `tests/_helpers.py` (`m32_supported`, `run_node_mjs`) and
+    split `tests/test_installer.py` (994L), `tests/test_rpg_web_ui.py` (943L),
+    and `native/scripts/tests/standalone_selftest/bosses.js` (869L) into
+    cohesive modules under 415 lines each with exact test parity.
 
 ### Security
 
