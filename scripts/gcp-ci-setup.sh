@@ -13,7 +13,7 @@ set -euo pipefail
 #        - reze-release-tag (^vX.Y.Z(-beta.N|-rc.N)?$ -> cloudbuild.release.yaml)
 #        - reze-ci-images   (^main$ on ci-builder/fetch-sdk changes -> cloudbuild.ci-builder.yaml)
 #        - reze-website-sync (^main$ on docs/RPG/SDK changes -> cloudbuild.website-sync.yaml, when enabled)
-#        - reze-sonar-main   (^main$ -> cloudbuild.sonar.yaml, when enabled)
+#        - reze-sonar-main   (^main$ on code/config/test/Sonar changes -> cloudbuild.sonar.yaml, when enabled)
 #
 # Prerequisite: Connect your GitLab.com repository once in Cloud Build (2nd gen):
 #   Cloud Console -> Cloud Build -> Repositories (2nd gen) -> Link GitLab host & repo.
@@ -467,6 +467,7 @@ if [[ "$SKIP_TRIGGERS" -eq 0 ]]; then
             --description="ReZE SonarQube Cloud analysis on main (secret-isolated)" \
             --repository="$REPO_RESOURCE" \
             --branch-pattern="^main$" \
+            --included-files="native/**,scripts/**,configs/reze/**,tests/**,sonar-project.properties,cloudbuild.sonar.yaml" \
             --build-config="cloudbuild.sonar.yaml" \
             --substitutions="_SONAR_TOKEN_SECRET=${SONAR_SECRET},_SONAR_ORG=${SONAR_ORG},_SONAR_PROJECT_KEY=${SONAR_PROJECT_KEY}" \
             ${TRIGGER_SA_ARGS[@]+"${TRIGGER_SA_ARGS[@]}"}

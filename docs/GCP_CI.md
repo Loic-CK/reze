@@ -12,7 +12,7 @@ ReZE runs CI/CD on **Google Cloud Build** (2,500 Always Free build-minutes/month
 | [`cloudbuild.release.yaml`](../cloudbuild.release.yaml) | `vX.Y.Z`, `-beta.N`, `-rc.N` tags (`reze-release-tag`) | Wave-1 `check-changelog` + full check + i386 glibc-2.31 build + `native-abi-contract` gate + asset fetch + GitLab Generic Package upload + container boot smoke test + Trivy scan + Syft CycloneDX SBOM + `server:<tag>` & channel (`:latest`/`:beta`/`:rc`) push + GitLab Release |
 | [`cloudbuild.ci-builder.yaml`](../cloudbuild.ci-builder.yaml) | Changes to `ci-builder.Dockerfile`, `fetch-sdk.sh`, or `scripts/lib/paths.sh` on `main` (`reze-ci-images`) | Rebuilds `ci-lint:bookworm` (with `python3-yaml`) and `ci-native:bullseye` with pre-baked `/opt/reze-sdk` |
 | [`cloudbuild.website-sync.yaml`](../cloudbuild.website-sync.yaml) | Changes to `README.md`, `docs/**`, `CHANGELOG.md`, `rpg.json`, or `reze.d.ts` on `main` (`reze-website-sync`) | Fires the Cloudflare Workers Deploy Hook (`cf-website-deploy-hook`) to rebuild `reze.lolocloud.xyz` |
-| [`cloudbuild.sonar.yaml`](../cloudbuild.sonar.yaml) | Push to `^main$` (`reze-sonar-main`, optional) | Secret-isolated SonarQube Cloud scan (exports `compile_commands.json` + pinned `sonar-scanner-cli`); see [`docs/SONARQUBE.md`](SONARQUBE.md) |
+| [`cloudbuild.sonar.yaml`](../cloudbuild.sonar.yaml) | Push to `^main$` matching `native/**`, `scripts/**`, `configs/reze/**`, `tests/**`, or Sonar config (`reze-sonar-main`, optional) | Secret-isolated SonarQube Cloud scan (exports `compile_commands.json` + pinned `sonar-scanner-cli`); see [`docs/SONARQUBE.md`](SONARQUBE.md) |
 
 Helper scripts in `scripts/ci/`:
 - `check-release-line.sh` — verifies `VERSION` has a matching release tag.

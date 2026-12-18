@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pathlib
 import re
+import shlex
 import subprocess
 import unittest
 
@@ -96,6 +97,13 @@ class TestSonarQubeSetup(unittest.TestCase):
         )
         self.assertIn("reze-sonar-main", good.stdout)
         self.assertIn("cloudbuild.sonar.yaml", good.stdout)
+        sonar_line = next(
+            line for line in good.stdout.splitlines() if "--name=reze-sonar-main" in line
+        )
+        self.assertIn(
+            "--included-files=native/**,scripts/**,configs/reze/**,tests/**,sonar-project.properties,cloudbuild.sonar.yaml",
+            shlex.split(sonar_line),
+        )
         self.assertIn("_SONAR_ORG=my-org", good.stdout)
         self.assertIn("_SONAR_PROJECT_KEY=my-org_reze", good.stdout)
         self.assertIn("_SONAR_TOKEN_SECRET=sonar-token", good.stdout)
