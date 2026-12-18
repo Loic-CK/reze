@@ -607,6 +607,28 @@ class CommunityCommandTests(unittest.TestCase):
         self.assertNotIn("tokXYZ", redacted)
         self.assertIn("REDACTED", redacted)
 
+    def test_guild_delete_and_reinvite_resyncs_commands(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from bot import DiscordBotRunner
+
+        class _SyncApi(FakeApi):
+            def __init__(self):
+                super().__init__()
+                self.synced = []
+
+            def sync_guild_commands(self, app_id, guild_id, cmds):
+                self.synced.append((app_id, guild_id, len(cmds)))
+                return cmds
+
+        api = _SyncApi()
+        runner = DiscordBotRunner(self.cfg, api=api, bridge=self.bridge, state=self.state, enable_workers=False)
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            runner._handle_dispatch("READY", {"session_id": "s1", "application": {"id": "app1"}, "user": {"id": "bot1"}}, ex)
+            runner._handle_dispatch("GUILD_CREATE", {"id": GUILD}, ex)  # debounced right after READY
+            runner._handle_dispatch("GUILD_DELETE", {"id": GUILD, "unavailable": False}, ex)
+            runner._handle_dispatch("GUILD_CREATE", {"id": GUILD}, ex)  # re-invited: must re-sync
+        self.assertEqual(len(api.synced), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -101,6 +101,8 @@ class DiscordBotRunner:
         self.application_id = ""
         self.bot_user_id = ""
         self.commands_synced = False
+        self._last_command_sync_at = 0.0
+        self._command_sync_lock = threading.Lock()
         self.intents = INTENT_GUILDS | (
             INTENT_GUILD_MEMBERS if (config.auto_unlink_on_leave or config.role_flag_map) else 0
         )
@@ -177,24 +179,30 @@ class DiscordBotRunner:
             raise WebSocketError(f"Refusing untrusted Discord Gateway URL: {url!r}")
         return url
 
-    def _sync_commands_once(self) -> None:
-        if self.commands_synced or not self.application_id:
-            return
-        try:
-            self.api.sync_guild_commands(
-                self.application_id, self.config.guild_id, GUILD_COMMANDS
-            )
-            self.commands_synced = True
-            self.logger.info(
-                "Synced %d guild slash commands for guild %s",
-                len(GUILD_COMMANDS),
-                self.config.guild_id,
-            )
-        except DiscordApiError as exc:
-            self.logger.warning(
-                "Guild slash command sync failed: %s",
-                redact_bot_token(str(exc), self.config.bot_token),
-            )
+    def _sync_commands_once(self, force: bool = False) -> None:
+        with self._command_sync_lock:
+            if not self.application_id:
+                return
+            if not force and self.commands_synced:
+                return
+            if force and self.commands_synced and (time.monotonic() - self._last_command_sync_at) < 15.0:
+                return
+            try:
+                synced = self.api.sync_guild_commands(
+                    self.application_id, self.config.guild_id, GUILD_COMMANDS
+                )
+                self.commands_synced = True
+                self._last_command_sync_at = time.monotonic()
+                self.logger.info(
+                    "Synced %d guild slash commands for guild %s",
+                    len(synced) if isinstance(synced, list) and synced else len(GUILD_COMMANDS),
+                    self.config.guild_id,
+                )
+            except DiscordApiError as exc:
+                self.logger.warning(
+                    "Guild slash command sync failed: %s",
+                    redact_bot_token(str(exc), self.config.bot_token),
+                )
 
     def _send_identify_or_resume(self, ws) -> None:
         if self.session_id and self.seq is not None:
@@ -236,6 +244,14 @@ class DiscordBotRunner:
                     router.bot_user_id = self.bot_user_id
             self._sync_commands_once()
             self._start_workers_once()
+        elif event_name == "GUILD_DELETE":
+            if str(data.get("id") or "").strip() == self.config.guild_id and not data.get("unavailable"):
+                with self._command_sync_lock:
+                    self.commands_synced = False
+                    self._last_command_sync_at = 0.0
+        elif event_name == "GUILD_CREATE":
+            if str(data.get("id") or "").strip() == self.config.guild_id and self.application_id:
+                executor.submit(self._sync_commands_once, True)
         elif event_name == "INTERACTION_CREATE":
             def _run():
                 try:
