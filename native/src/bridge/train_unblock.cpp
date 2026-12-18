@@ -8,7 +8,6 @@ struct PendingTrainUnblock {
     bool active = false;
     bool applyOrigin = false;
     bool applyVelocity = false;
-    bool clearOnGround = false;
     bool clearGroundEntity = false;
     bool tryUnstuck = false;
     reze::Vec3 origin{};
@@ -51,31 +50,166 @@ void LogTrainBlockedDiag(edict_t* pentBlocked, edict_t* pentOther, int otherIdx,
         pentBlocked->v.avelocity.z);
 }
 
-bool FindOnTrainLiftSpot(const edict_t* pentBlocked, const edict_t* pentOther, int otherIdx, bool ducked,
-                         reze::Vec3& outOrigin) {
-    const float dx = pentBlocked->v.origin.x - pentOther->v.origin.x;
-    const float dy = pentBlocked->v.origin.y - pentOther->v.origin.y;
-    const float horiz = std::hypot(dx, dy);
-    const float inX = (horiz >= 8.0f) ? (dx / horiz) : 0.0f;
-    const float inY = (horiz >= 8.0f) ? (dy / horiz) : 0.0f;
+void ComputeInwardDir(const edict_t* pentBlocked, const edict_t* pentOther, float& outInX, float& outInY) {
+    const float centerX = (pentBlocked->v.absmin.x + pentBlocked->v.absmax.x) * 0.5f;
+    const float centerY = (pentBlocked->v.absmin.y + pentBlocked->v.absmax.y) * 0.5f;
+    float dx = centerX - pentOther->v.origin.x;
+    float dy = centerY - pentOther->v.origin.y;
+    float horiz = std::hypot(dx, dy);
+    if (horiz < 8.0f && (pentBlocked->v.origin.x != 0.0f || pentBlocked->v.origin.y != 0.0f)) {
+        dx = pentBlocked->v.origin.x - pentOther->v.origin.x;
+        dy = pentBlocked->v.origin.y - pentOther->v.origin.y;
+        horiz = std::hypot(dx, dy);
+    }
+    if (horiz >= 8.0f) {
+        outInX = dx / horiz;
+        outInY = dy / horiz;
+    } else {
+        const int idx = GetEdictIndexSafe(pentOther);
+        outInX = (idx & 1) ? 1.0f : -1.0f;
+        outInY = 0.0f;
+    }
+}
 
-    const float offsets[6][3] = {
-        {0.0f, 0.0f, 4.0f},
-        {0.0f, 0.0f, 8.0f},
-        {inX * 12.0f, inY * 12.0f, 4.0f},
-        {inX * 24.0f, inY * 24.0f, 4.0f},
-        {0.0f, 0.0f, -2.0f},
-        {inX * 12.0f, inY * 12.0f, 0.0f},
+bool IsTrainPlayerCollision(const edict_t* playerK, const edict_t* pentOther, const reze::Vec3& cand, bool ducked) {
+    if (!playerK || playerK->free || playerK->v.deadflag != DEAD_NO || playerK->v.health <= 0.0f ||
+        playerK->v.solid == SOLID_NOT) {
+        return false;
+    }
+    if (ShouldSemiclipPlayers(playerK, pentOther)) {
+        return false;
+    }
+    const float halfZ = ducked ? 18.0f : 36.0f;
+    const bool kDucked = (playerK->v.flags & FL_DUCKING) != 0;
+    const float kHalfZ = kDucked ? 18.0f : 36.0f;
+    const bool hasAbsBox =
+        (playerK->v.absmax.x > playerK->v.absmin.x) && (playerK->v.absmax.y > playerK->v.absmin.y);
+    const float kMinX = hasAbsBox ? playerK->v.absmin.x : (playerK->v.origin.x - 16.0f);
+    const float kMaxX = hasAbsBox ? playerK->v.absmax.x : (playerK->v.origin.x + 16.0f);
+    const float kMinY = hasAbsBox ? playerK->v.absmin.y : (playerK->v.origin.y - 16.0f);
+    const float kMaxY = hasAbsBox ? playerK->v.absmax.y : (playerK->v.origin.y + 16.0f);
+    const float kMinZ = hasAbsBox ? playerK->v.absmin.z : (playerK->v.origin.z - kHalfZ);
+    const float kMaxZ = hasAbsBox ? playerK->v.absmax.z : (playerK->v.origin.z + kHalfZ);
+
+    return (cand.x + 16.0f > kMinX && cand.x - 16.0f < kMaxX &&
+            cand.y + 16.0f > kMinY && cand.y - 16.0f < kMaxY &&
+            cand.z + halfZ > kMinZ && cand.z - halfZ < kMaxZ);
+}
+
+bool IsTrainCabinSpotVacant(const edict_t* pentOther, int otherIdx, bool ducked, const reze::Vec3& cand) {
+    if (!g_engfuncs.pfnTraceHull) {
+        return false;
+    }
+    TraceResult tr{};
+    float pos[3] = {cand.x, cand.y, cand.z};
+    const int hull = ducked ? 3 /* head_hull */ : 1 /* human_hull */;
+    g_engfuncs.pfnTraceHull(pos, pos, 1 /* ignore_monsters */, hull, const_cast<edict_t*>(pentOther), &tr);
+    if (tr.fStartSolid || tr.fAllSolid || !tr.fInOpen) {
+        return false;
+    }
+    if (!gpGlobals || !g_engfuncs.pfnPEntityOfEntIndex) {
+        return true;
+    }
+    const int maxId = std::min(gpGlobals->maxClients, reze::kMaxPlayers);
+    for (int k = 1; k <= maxId; ++k) {
+        if (k == otherIdx) {
+            continue;
+        }
+        const edict_t* playerK = g_engfuncs.pfnPEntityOfEntIndex(k);
+        if (IsTrainPlayerCollision(playerK, pentOther, cand, ducked)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool IsInsideTrainHorizBounds(const edict_t* pentBlocked, float x, float y) {
+    const float spanX = pentBlocked->v.absmax.x - pentBlocked->v.absmin.x;
+    const float spanY = pentBlocked->v.absmax.y - pentBlocked->v.absmin.y;
+    const float marginX = (spanX > 32.0f) ? 12.0f : 0.0f;
+    const float marginY = (spanY > 32.0f) ? 12.0f : 0.0f;
+    return x >= pentBlocked->v.absmin.x + marginX && x <= pentBlocked->v.absmax.x - marginX &&
+           y >= pentBlocked->v.absmin.y + marginY && y <= pentBlocked->v.absmax.y - marginY;
+}
+
+bool HasTrainDeckBelow(const edict_t* pentBlocked, const edict_t* pentOther, bool ducked,
+                       const reze::Vec3& cand, float dropDist) {
+    if (!IsInsideTrainHorizBounds(pentBlocked, cand.x, cand.y) || !g_engfuncs.pfnTraceHull) {
+        return false;
+    }
+    TraceResult tr{};
+    float start[3] = {cand.x, cand.y, cand.z};
+    float end[3] = {cand.x, cand.y, cand.z - dropDist};
+    const int hull = ducked ? 3 /* head_hull */ : 1 /* human_hull */;
+    g_engfuncs.pfnTraceHull(start, end, 1 /* ignore_monsters */, hull, const_cast<edict_t*>(pentOther), &tr);
+    return !tr.fAllSolid && tr.flFraction < 1.0f && tr.pHit == pentBlocked;
+}
+
+bool IsInsideTrainCabin(const edict_t* pentBlocked, const edict_t* pentOther) {
+    if (pentOther->v.absmin.z <= pentBlocked->v.absmin.z + 8.0f ||
+        pentOther->v.absmax.z > pentBlocked->v.absmax.z + 8.0f ||
+        !IsInsideTrainHorizBounds(pentBlocked, pentOther->v.origin.x, pentOther->v.origin.y) ||
+        !g_engfuncs.pfnTraceLine) {
+        return false;
+    }
+    TraceResult tr{};
+    float start[3] = {pentOther->v.origin.x, pentOther->v.origin.y, pentOther->v.origin.z + 12.0f};
+    float end[3] = {pentOther->v.origin.x, pentOther->v.origin.y, pentOther->v.origin.z - 64.0f};
+    g_engfuncs.pfnTraceLine(start, end, 1 /* ignore_monsters */, const_cast<edict_t*>(pentOther), &tr);
+    return !tr.fAllSolid && tr.flFraction < 1.0f && tr.pHit == pentBlocked;
+}
+
+bool FindOnTrainInteriorSpot(const edict_t* pentBlocked, const edict_t* pentOther, int otherIdx, bool ducked,
+                             float inX, float inY, reze::Vec3& outOrigin) {
+    static constexpr float kDiag = 0.70710678f;
+    const float perpX = -inY;
+    const float perpY = inX;
+    const float d1x = (inX - inY) * kDiag;
+    const float d1y = (inX + inY) * kDiag;
+    const float d2x = (inX + inY) * kDiag;
+    const float d2y = (inY - inX) * kDiag;
+    const float dirs[5][2] = {
+        {inX, inY},
+        {d1x, d1y},
+        {d2x, d2y},
+        {perpX, perpY},
+        {-perpX, -perpY},
     };
-    for (const auto& off : offsets) {
-        const reze::Vec3 cand{
-            pentOther->v.origin.x + off[0],
-            pentOther->v.origin.y + off[1],
-            pentOther->v.origin.z + off[2],
-        };
-        if (reze::engine::IsHullVacant(cand, ducked, otherIdx)) {
-            outOrigin = cand;
-            return true;
+
+    // Prefer pure horizontal inward nudges so FL_ONGROUND and deck contact stay intact.
+    static constexpr float kHorizDists[] = {12.0f, 20.0f, 32.0f, 6.0f};
+    for (float d : kHorizDists) {
+        for (const auto& dir : dirs) {
+            const reze::Vec3 cand{
+                pentOther->v.origin.x + dir[0] * d,
+                pentOther->v.origin.y + dir[1] * d,
+                pentOther->v.origin.z,
+            };
+            if (IsTrainCabinSpotVacant(pentOther, otherIdx, ducked, cand) &&
+                HasTrainDeckBelow(pentBlocked, pentOther, ducked, cand, 28.0f)) {
+                outOrigin = cand;
+                return true;
+            }
+        }
+    }
+
+    // Fallback: gentle step-up + inward nudge for sloped ramps/thresholds while staying on deck.
+    static constexpr float kStepZ[] = {4.0f, 8.0f};
+    static constexpr float kStepDists[] = {12.0f, 24.0f, 0.0f};
+    for (float dz : kStepZ) {
+        for (float d : kStepDists) {
+            for (int i = 0; i < 3; ++i) {
+                const reze::Vec3 cand{
+                    pentOther->v.origin.x + dirs[i][0] * d,
+                    pentOther->v.origin.y + dirs[i][1] * d,
+                    pentOther->v.origin.z + dz,
+                };
+                if (IsTrainCabinSpotVacant(pentOther, otherIdx, ducked, cand) &&
+                    HasTrainDeckBelow(pentBlocked, pentOther, ducked, cand, 28.0f + dz)) {
+                    outOrigin = cand;
+                    return true;
+                }
+            }
         }
     }
     return false;
@@ -157,9 +291,6 @@ void FlushPendingTrainUnblocks() {
         }
         if (entry.applyOrigin && g_engfuncs.pfnSetOrigin) {
             g_engfuncs.pfnSetOrigin(pent, Vector(entry.origin.x, entry.origin.y, entry.origin.z));
-            if (entry.clearOnGround) {
-                pent->v.flags &= ~FL_ONGROUND;
-            }
         } else if (entry.tryUnstuck) {
             reze::engine::TryUnstuckPlayer(id);
         }
@@ -191,6 +322,10 @@ bool HandleTrainBlocked(edict_t* pentBlocked, edict_t* pentOther) {
         return false;
     }
 
+    if (g_PendingTrainUnblock[otherIdx].active && g_PendingTrainUnblock[otherIdx].applyOrigin) {
+        return true;
+    }
+
     const double now = static_cast<double>(gpGlobals->time);
     if (now - g_TrainBlockLast[otherIdx] > 0.35) {
         g_TrainBlockStart[otherIdx] = now;
@@ -219,34 +354,49 @@ bool HandleTrainBlocked(edict_t* pentBlocked, edict_t* pentOther) {
         return true;
     }
 
-    if (onTrain) {
+    const bool inCabin = onTrain || IsInsideTrainCabin(pentBlocked, pentOther);
+    if (inCabin) {
+        float inX = 0.0f;
+        float inY = 0.0f;
+        ComputeInwardDir(pentBlocked, pentOther, inX, inY);
+
+        PendingTrainUnblock pending{};
+        const float vDot = pentOther->v.velocity.x * inX + pentOther->v.velocity.y * inY;
+        if (vDot < 0.0f) {
+            pentOther->v.velocity.x -= vDot * inX;
+            pentOther->v.velocity.y -= vDot * inY;
+            pending.active = true;
+            pending.applyVelocity = true;
+            pending.velocity.x = pentOther->v.velocity.x;
+            pending.velocity.y = pentOther->v.velocity.y;
+        }
+
         if (now - g_TrainBlockStart[otherIdx] < 0.04) {
-            LogTrainBlockedDiag(pentBlocked, pentOther, otherIdx, true, now, false);
+            if (pending.active) {
+                g_PendingTrainUnblock[otherIdx] = pending;
+            }
+            LogTrainBlockedDiag(pentBlocked, pentOther, otherIdx, onTrain, now, false);
             return true;
         }
         bool reloc = false;
-        if (now - g_TrainRelocateLast[otherIdx] >= 0.12) {
+        if (now - g_TrainRelocateLast[otherIdx] >= 0.10) {
             reze::Vec3 cand{};
-            if (FindOnTrainLiftSpot(pentBlocked, pentOther, otherIdx, ducked, cand)) {
-                PendingTrainUnblock pending{};
+            if (FindOnTrainInteriorSpot(pentBlocked, pentOther, otherIdx, ducked, inX, inY, cand)) {
                 pending.active = true;
                 pending.applyOrigin = true;
-                pending.applyVelocity = false;
-                pending.clearOnGround = (cand.z > pentOther->v.origin.z + 1.0f);
                 pending.origin = cand;
-                g_PendingTrainUnblock[otherIdx] = pending;
                 g_TrainRelocateLast[otherIdx] = now;
                 reloc = true;
-            } else if (now - g_TrainBlockStart[otherIdx] >= 0.25 && now - g_TrainRelocateLast[otherIdx] >= 0.20) {
-                PendingTrainUnblock pending{};
+            } else if (now - g_TrainBlockStart[otherIdx] >= 0.35 && now - g_TrainRelocateLast[otherIdx] >= 0.25) {
                 pending.active = true;
-                pending.clearGroundEntity = true;
-                pending.tryUnstuck = false;
-                g_PendingTrainUnblock[otherIdx] = pending;
+                pending.tryUnstuck = true;
                 g_TrainRelocateLast[otherIdx] = now;
             }
         }
-        LogTrainBlockedDiag(pentBlocked, pentOther, otherIdx, true, now, reloc);
+        if (pending.active) {
+            g_PendingTrainUnblock[otherIdx] = pending;
+        }
+        LogTrainBlockedDiag(pentBlocked, pentOther, otherIdx, onTrain, now, reloc);
         return true;
     }
 

@@ -20,6 +20,7 @@ async function createVehicleFixture({
   const goals = [];
   const combatOverrides = [];
   const uses = [];
+  const unstucks = [];
   const zombieIds = new Set(players.filter((p) => p.team === 1).map((p) => p.id));
   let gameTime = 100;
 
@@ -106,6 +107,10 @@ async function createVehicleFixture({
     getStageFlow: () => null,
     getDefendState: () => ({ active: false, remaining: 0 }),
     getBossState: () => ({ active: false, ent: 0 }),
+    unstuckPlayer: (id) => {
+      unstucks.push(id);
+      return true;
+    },
   };
 
   const mocks = new Map([
@@ -157,6 +162,7 @@ async function createVehicleFixture({
     goals,
     combatOverrides,
     uses,
+    unstucks,
     getBotDiagnostic: (id) => {
       // Trigger status or expose internal behavior via goals/overrides
       return api.getStatus();
@@ -533,6 +539,118 @@ function worldToHeliLocal(org, yawDeg, pt) {
   f.emitCore("tick_1hz");
   const ovOnDeck = f.combatOverrides.filter((o) => o.id === 1).at(-1)?.spec;
   assert.ok(ovOnDeck && Math.hypot(ovOnDeck.moveGoal.x - PATT2_GATE.origin.x, ovOnDeck.moveGoal.y - PATT2_GATE.origin.y) < 250, "bot already onDeck retains flight override");
+}
+
+{
+  // 6. Settled onDeck bot stops moveGoal jostling, shoots visible zombies, ignores occluded zombies, and skips stuck recovery
+  const heliEnt = {
+    id: 50,
+    valid: true,
+    classname: "func_tracktrain",
+    targetname: "rescate_jp",
+    model: "*7",
+    origin: { x: -2912, y: -2304, z: -712 },
+    angles: { x: 0, y: 0, z: 0 },
+  };
+  // Seat for id=1 in default/probed cabin: place bot squarely inside cabin interior at seat
+  const human = { id: 1, connected: true, alive: true, bot: true, hltv: false, team: 2, origin: { x: -2912 - 144, y: -2304 - 16, z: -732 } };
+  const zmVisible = { id: 2, connected: true, alive: true, bot: true, hltv: false, team: 1, origin: { x: -2912 - 120, y: -2304 - 220, z: -796 } };
+  const zmBlocked = { id: 3, connected: true, alive: true, bot: true, hltv: false, team: 1, origin: { x: -2912 + 40, y: -2304 + 220, z: -796 } };
+  const hState = { alive: true, origin: human.origin, task: 2, enemy: 0, stuckTime: 10.0, moving: true };
+
+  const f = await createVehicleFixture({
+    botIds: [1, 2, 3],
+    players: [human, zmVisible, zmBlocked],
+    stateById: {
+      1: hState,
+      2: { alive: true, origin: zmVisible.origin, task: 2 },
+      3: { alive: true, origin: zmBlocked.origin, task: 2 },
+    },
+    causalGraph: { buttons: [BUTTON_57], doors: [], teleports: [], vehicles: [HELI_7] },
+    liveEntities: [heliEnt],
+    isHullVacantFn: (wp) => {
+      const l = worldToHeliLocal(heliEnt.origin, heliEnt.angles.y, wp);
+      return l.x >= -268 && l.x <= 84 && l.y >= -60 && l.y <= 60 && l.z >= -56 && l.z <= 48;
+    },
+    traceLineFn: (start, end) => {
+      const ls = worldToHeliLocal(heliEnt.origin, heliEnt.angles.y, start);
+      const le = worldToHeliLocal(heliEnt.origin, heliEnt.angles.y, end);
+      if (le.z < ls.z - 20 && Math.abs(ls.x - le.x) < 1) {
+        if (ls.x >= -268 && ls.x <= 84 && ls.y >= -60 && ls.y <= 60 && ls.z > -56 && le.z <= -56) {
+          return { fraction: (ls.z - (-56)) / (ls.z - le.z), hitEnt: 50, startSolid: false, allSolid: false };
+        }
+        return { fraction: 1, hitEnt: 0, startSolid: false, allSolid: false };
+      }
+      if (le.z > ls.z + 20 && Math.abs(ls.x - le.x) < 1) {
+        if (ls.x >= -268 && ls.x <= 84 && ls.y >= -60 && ls.y <= 60 && ls.z < 48 && le.z >= 48) {
+          return { fraction: (48 - ls.z) / (le.z - ls.z), hitEnt: 50, startSolid: false, allSolid: false };
+        }
+        return { fraction: 1, hitEnt: 0, startSolid: false, allSolid: false };
+      }
+      const crossPosY = (ls.y < 60 && le.y > 60) || (ls.y > 60 && le.y < 60);
+      const crossNegY = (ls.y > -60 && le.y < -60) || (ls.y < -60 && le.y > -60);
+      if (crossPosY || crossNegY) {
+        const yWall = crossPosY ? 60 : -60;
+        const t = (yWall - ls.y) / (le.y - ls.y);
+        const hx = ls.x + (le.x - ls.x) * t;
+        if (hx < -172 || hx > -68) {
+          return { fraction: Math.max(0.05, Math.min(0.9, t)), hitEnt: 50, startSolid: false, allSolid: false };
+        }
+      }
+      return { fraction: 1, hitEnt: 0, startSolid: false, allSolid: false };
+    },
+  });
+
+  f.emitReze("entity_use", {
+    cancelled: false,
+    entity: { id: 290, valid: true, classname: "func_button", targetname: "", model: "*57", origin: BUTTON_57.position },
+  });
+  f.setGameTime(108);
+  f.emitCore("tick_1hz");
+  f.emitCore("tick_10hz");
+  const ovShoot = f.combatOverrides.filter((o) => o.id === 1).at(-1)?.spec;
+  assert.ok(ovShoot, "onDeck bot retains combat override");
+  assert.equal(ovShoot.fire, true, "onDeck bot shoots visible zombie through open doorway");
+  assert.equal(ovShoot.aimPos.x, zmVisible.origin.x, "onDeck bot aims at visible zombie X");
+  assert.equal(ovShoot.aimPos.y, zmVisible.origin.y, "onDeck bot aims at visible zombie Y");
+  assert.equal(ovShoot.moveGoal, undefined, "settled onDeck bot omits moveGoal to stop cabin wall jostling");
+  assert.equal(f.unstucks.length, 0, "BOARD mode skips stuck_recovery even when stuckTime is high");
+
+  // Move visible zombie far away, leaving only wall-occluded zombie -> holds fire and stays settled during heli turn/flight
+  zmVisible.origin = { x: 2000, y: 2000, z: -796 };
+  heliEnt.origin = { x: -1200, y: -1500, z: -300 };
+  heliEnt.angles = { x: 0, y: 45, z: 0 };
+  const rad = (45 * Math.PI) / 180;
+  human.origin = {
+    x: heliEnt.origin.x + (-144) * Math.cos(rad) - (-16) * Math.sin(rad),
+    y: heliEnt.origin.y + (-144) * Math.sin(rad) + (-16) * Math.cos(rad),
+    z: heliEnt.origin.z - 20,
+  };
+  hState.origin = human.origin;
+  f.setGameTime(110);
+  f.emitCore("tick_1hz");
+  f.emitCore("tick_10hz");
+  const ovOccluded = f.combatOverrides.filter((o) => o.id === 1).at(-1)?.spec;
+  assert.equal(ovOccluded.fire, false, "onDeck bot does not shoot through solid cabin wall at occluded zombie");
+  assert.equal(ovOccluded.moveGoal, undefined, "settled state persists across flight/rotation and tick_1hz");
+
+  // Bot drifts onto doorway sill -> re-engages inward moveGoal while still shooting visible zombie
+  zmVisible.origin = {
+    x: heliEnt.origin.x + (-120) * Math.cos(rad) - (-220) * Math.sin(rad),
+    y: heliEnt.origin.y + (-120) * Math.sin(rad) + (-220) * Math.cos(rad),
+    z: heliEnt.origin.z - 20,
+  };
+  human.origin = {
+    x: heliEnt.origin.x + (-120) * Math.cos(rad) - (-52) * Math.sin(rad),
+    y: heliEnt.origin.y + (-120) * Math.sin(rad) + (-52) * Math.cos(rad),
+    z: heliEnt.origin.z - 20,
+  };
+  hState.origin = human.origin;
+  f.setGameTime(110.2);
+  f.emitCore("tick_10hz");
+  const ovEdge = f.combatOverrides.filter((o) => o.id === 1).at(-1)?.spec;
+  assert.equal(ovEdge.fire, true, "edge onDeck bot still shoots visible zombie while stepping inward");
+  assert.ok(ovEdge.moveGoal !== undefined, "onDeck bot near doorway edge gets inward moveGoal back toward cabin seat");
 }
 
 console.log("PASS: YaPB escape vehicle boarding");
