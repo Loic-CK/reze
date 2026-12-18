@@ -125,6 +125,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- Redesigned `docs/assets/banner.svg` to match the `reze-website` Neon Overdrive
+  (Sticker Drop) visual identity with the diagonal Acid-Lime halftone slash,
+  `REZE 1.6` hollow backdrop, Escaper mascot, and bottom feature ticker.
 - Added a binary & release rollback runbook in `docs/OPERATIONS.md`,
   Apple Silicon & placeholder replacement tips in `docs/FIRST_SERVER.md`
   and `docs/GCP_CI.md`, and an in-game studio to per-map JSON workflow note
