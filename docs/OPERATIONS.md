@@ -106,6 +106,11 @@ docker run -d --name reze --restart unless-stopped --platform linux/amd64 \
 
 Console checks: `meta list`, `reze_status`, `reze_native_status`, `reze_js_lifecycle`. After C++ or `VERSION` changes, restart `./start.sh`; JS/JSON changes hot-reload via `reze_js_reload` / `reze_reload`.
 
+### Binary & Release Rollback
+
+- **Docker:** Stop and remove the running container, then recreate it with a pinned previous release tag (`registry.gitlab.com/loicck/reze/server:vX.Y.Z-beta.N`) reusing `-v reze-data:/data` so maps, configs, and player profiles stay intact.
+- **Tarball / bare-metal:** Before upgrading, keep the previous `reze-native-vX.Y.Z.tar.gz` alongside a backup of working `hlds/cstrike/addons/metamod/plugins.ini` and `hlds/cstrike/addons/reze/configs/`. To roll back, extract the previous tarball into `hlds/cstrike/`, restore any modified config files, restart `./start.sh`, and verify with `meta list` and `reze_status`. (For migrated player-data rollbacks, restore from `profiles_backups/pre_migrate_<timestamp>/`.)
+
 ---
 
 ## 4. Server Cvars & Load Order

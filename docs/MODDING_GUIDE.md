@@ -57,6 +57,8 @@ When AMX Mod X is present, `addons/amxmodx/configs/reze/` is searched beneath `a
 
 Every map is auto-profiled from its BSP v30 entity graph at `map_start` (~0.25 ms, stored in `reze.state` `"mapprofile"` and `reze.storage` `"maps"`). Hand-written `maps/<mapname>.json` rules always override profile-derived rules (the BSP profile never assigns `stage` numbers). Disable globally via `"map_profiler": { "enabled": false }` in `core.json`.
 
+In-game 3D studios (`/bossedit`, `/laseredit`, `/materiaedit`, `/zones`) write directly to per-map JSON files (`addons/reze/configs/maps/<mapname>.json` or `.local.json`), which hot-reload via `reze_reload` and are read by ES2023 scripts (reloaded via `reze_js_reload`).
+
 1. Inspect live entities and auto profile: `reze_entdump func_button` (or `trigger_once` / `func_breakable` / `game_text`) and `reze_map_profile [rebuild|json]`.
 2. Create `configs/reze/maps/<mapname>.json`:
    ```json

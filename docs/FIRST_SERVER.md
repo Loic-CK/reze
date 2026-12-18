@@ -19,13 +19,16 @@ A **VPS** (Virtual Private Server) is a rented cloud computer that stays online 
 | **OS** | Ubuntu 22.04 / 24.04 or Debian 12 (`x86_64`) | Ubuntu 24.04 LTS (`x86_64`) |
 
 > [!WARNING]
-> **Choose `x86_64` (amd64), never ARM64 (`aarch64`).** CS 1.6 server binaries are 32-bit x86 Linux programs and crash under ARM emulation. A standard `$5/mo` Ubuntu or Debian `x86_64` VPS works well.
+> **Choose `x86_64` (amd64), never ARM64 (`aarch64`).** CS 1.6 server binaries are 32-bit x86 Linux programs and crash under ARM emulation (including Docker Desktop on Apple Silicon Macs—for local macOS testing, use `scripts/mac-dev.sh` per [APPLE_SILICON.md](APPLE_SILICON.md)). A standard `$5/mo` Ubuntu or Debian `x86_64` VPS works well.
 
 ---
 
 ## 2. Connect by SSH & Start ReZE
 
 **SSH** is the terminal connection to your VPS; **Docker** runs the server in a clean, self-contained box so you do not have to install game libraries by hand.
+
+> [!TIP]
+> Replace placeholder values in commands below (`YOUR_VPS_IP`, `STEAM_0:1:12345678`, `change-this-strong-password`) with your own server IP, SteamID, and password before pasting.
 
 1. Open your terminal (PowerShell/Windows Terminal on Windows, Terminal on macOS/Linux) and connect to the IP and password from your VPS provider:
    ```bash

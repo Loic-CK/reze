@@ -73,6 +73,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     port changes in `scripts/fastdl.sh` so concurrent or restarted FastDL
     workers never post duplicate Discord embeds.
 
+### Documentation
+
+- Added a binary & release rollback runbook in `docs/OPERATIONS.md`,
+  Apple Silicon & placeholder replacement tips in `docs/FIRST_SERVER.md`
+  and `docs/GCP_CI.md`, and an in-game studio to per-map JSON workflow note
+  in `docs/MODDING_GUIDE.md`.
+
 ## [3.0.0-beta.3] - 2026-12-17
 
 ### Added

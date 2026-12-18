@@ -26,6 +26,8 @@ Helper scripts in `scripts/ci/`:
 
 ## 2. One-Time Setup
 
+*(Replace `glpat-REPLACE_ME` and `YOUR_GCP_PROJECT_ID` below with your own GitLab token and GCP project ID before running.)*
+
 1. **Create a GitLab Project Access Token** (`LoicCK/reze` → **Settings → Access Tokens**): `Maintainer` role, scopes `api`, `read_registry`, `write_registry`. Save locally with `chmod 600` (never commit):
    ```bash
    umask 077 && printf '%s' 'glpat-REPLACE_ME' > /tmp/reze-gitlab-token
