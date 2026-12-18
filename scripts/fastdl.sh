@@ -7,8 +7,13 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FASTDL_PY="$ROOT_DIR/scripts/fastdl.py"
 
 FASTDL_BIND="${FASTDL_BIND:-0.0.0.0}"
+FASTDL_PORT_EXPLICIT=0
+if [[ -n "${FASTDL_PORT:-}" ]]; then
+    FASTDL_PORT_EXPLICIT=1
+fi
 FASTDL_PORT="${FASTDL_PORT:-8080}"
 FASTDL_PUBLIC_URL="${FASTDL_PUBLIC_URL:-}"
+FASTDL_URL="${FASTDL_URL:-}"
 
 # Explicit cstrike/ override (honored by fastdl.py via --cstrike-dir too).
 CSTRIKE_DIR_ENV="${CSTRIKE_DIR:-}"
@@ -41,6 +46,7 @@ chmod 700 "$FASTDL_RUNTIME_DIR"
 
 FASTDL_PID_FILE="${FASTDL_PID_FILE:-$FASTDL_RUNTIME_DIR/fastdl.pid}"
 FASTDL_HASH_FILE="${FASTDL_HASH_FILE:-$FASTDL_RUNTIME_DIR/fastdl.sha256}"
+FASTDL_PORT_FILE="${FASTDL_PORT_FILE:-$FASTDL_RUNTIME_DIR/fastdl.port}"
 FASTDL_LOG="${FASTDL_LOG:-$FASTDL_RUNTIME_DIR/fastdl.log}"
 
 # The runtime files hold instance state: create owner-only (0600) if missing.
@@ -97,12 +103,73 @@ is_running() {
     return 1
 }
 
+load_recorded_port() {
+    if [[ "$FASTDL_PORT_EXPLICIT" == "0" && -r "$FASTDL_PORT_FILE" ]]; then
+        local recorded_port=""
+        IFS= read -r recorded_port < "$FASTDL_PORT_FILE" || true
+        recorded_port="${recorded_port//$'\r'/}"
+        if [[ "$recorded_port" =~ ^[0-9]+$ ]] && (( recorded_port >= 1 && recorded_port <= 65535 )); then
+            FASTDL_PORT="$recorded_port"
+        fi
+    fi
+}
+
+port_is_free() {
+    local host="$1"
+    local port="$2"
+    python3 - "$host" "$port" <<'PY' >/dev/null 2>&1
+import socket
+import sys
+
+host = sys.argv[1]
+port = int(sys.argv[2])
+family = socket.AF_INET6 if ":" in host else socket.AF_INET
+sock = socket.socket(family, socket.SOCK_STREAM)
+try:
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind((host, port))
+except OSError:
+    sys.exit(1)
+finally:
+    sock.close()
+PY
+}
+
+find_free_port() {
+    local host="$1"
+    local start_port="$2"
+    python3 - "$host" "$start_port" <<'PY'
+import socket
+import sys
+
+host = sys.argv[1]
+start_port = int(sys.argv[2])
+family = socket.AF_INET6 if ":" in host else socket.AF_INET
+for port in range(start_port + 1, min(start_port + 21, 65536)):
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+        print(port)
+        sys.exit(0)
+    except OSError:
+        continue
+    finally:
+        sock.close()
+sys.exit(1)
+PY
+}
+
 health_ok() {
     local probe_host="$FASTDL_BIND"
     if [[ "$probe_host" == "0.0.0.0" || "$probe_host" == "::" ]]; then
         probe_host="127.0.0.1"
+    elif [[ "$probe_host" == *:* && "${probe_host:0:1}" != "[" ]]; then
+        probe_host="[${probe_host}]"
     fi
-    curl -fsS --max-time 1 "http://${probe_host}:${FASTDL_PORT}/healthz" >/dev/null 2>&1
+    local body=""
+    body="$(curl -fsS --max-time 1 "http://${probe_host}:${FASTDL_PORT}/healthz" 2>/dev/null || true)"
+    [[ "$body" == "ok" ]]
 }
 
 # Retry /healthz a few times before declaring failure: the daemon needs a
@@ -128,6 +195,9 @@ require_curl() {
 
 cmd_start() {
     require_curl
+    if is_running; then
+        load_recorded_port
+    fi
     local want_hash
     want_hash="$(current_hash)"
     if is_running && health_ok; then
@@ -146,8 +216,25 @@ cmd_start() {
         echo "[fastdl] Stopping existing FastDL daemon (pid=$pid) before restarting on ${FASTDL_BIND}:${FASTDL_PORT}..."
         cmd_stop
     elif health_ok; then
+        rm -f "$FASTDL_PORT_FILE"
         echo "[fastdl] FastDL endpoint already responding at http://${FASTDL_BIND}:${FASTDL_PORT}/cstrike/"
         return 0
+    fi
+
+    if ! port_is_free "$FASTDL_BIND" "$FASTDL_PORT"; then
+        if [[ "$FASTDL_PORT_EXPLICIT" == "0" && -z "$FASTDL_PUBLIC_URL" && -z "$FASTDL_URL" ]]; then
+            local fallback_port=""
+            if ! fallback_port="$(find_free_port "$FASTDL_BIND" "$FASTDL_PORT")"; then
+                echo "[fastdl] ERROR: default port ${FASTDL_PORT} is already in use and no free fallback port was found in $((FASTDL_PORT + 1))-$((FASTDL_PORT + 20)) (set FASTDL_PORT=<free-port>)." >&2
+                return 1
+            fi
+            echo "[fastdl] WARNING: default port ${FASTDL_PORT} is already in use by another process; using fallback port ${fallback_port}" >&2
+            FASTDL_PORT="$fallback_port"
+            want_hash="$(current_hash)"
+        else
+            echo "[fastdl] ERROR: port ${FASTDL_PORT} is already in use by another process (set FASTDL_PORT=<free-port> or stop the conflicting service)." >&2
+            return 1
+        fi
     fi
 
     rm -f "$FASTDL_PID_FILE"
@@ -172,7 +259,8 @@ cmd_start() {
         local pid
         pid="$(cat "$FASTDL_PID_FILE")"
         printf '%s\n' "$want_hash" > "$FASTDL_HASH_FILE"
-        chmod 600 "$FASTDL_HASH_FILE"
+        printf '%s\n' "$FASTDL_PORT" > "$FASTDL_PORT_FILE"
+        chmod 600 "$FASTDL_HASH_FILE" "$FASTDL_PORT_FILE"
         echo "[fastdl] Started (pid=$pid) at http://${FASTDL_BIND}:${FASTDL_PORT}/cstrike/ (log: $FASTDL_LOG)"
         return 0
     fi
@@ -183,7 +271,7 @@ cmd_start() {
 
 cmd_stop() {
     if ! is_running; then
-        rm -f "$FASTDL_PID_FILE" "$FASTDL_HASH_FILE"
+        rm -f "$FASTDL_PID_FILE" "$FASTDL_HASH_FILE" "$FASTDL_PORT_FILE"
         echo "[fastdl] Not running."
         return 0
     fi
@@ -200,11 +288,14 @@ cmd_stop() {
     if kill -0 "$pid" 2>/dev/null; then
         kill -9 "$pid" 2>/dev/null || true
     fi
-    rm -f "$FASTDL_PID_FILE" "$FASTDL_HASH_FILE"
+    rm -f "$FASTDL_PID_FILE" "$FASTDL_HASH_FILE" "$FASTDL_PORT_FILE"
     echo "[fastdl] Stopped."
 }
 
 cmd_status() {
+    if is_running; then
+        load_recorded_port
+    fi
     if is_running && health_ok; then
         local pid
         pid="$(cat "$FASTDL_PID_FILE")"
