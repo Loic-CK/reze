@@ -26,6 +26,8 @@ ALLOWED_DISCORD_API_HOSTS = frozenset({
 _LOCALHOST_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _BOT_AUTH_RE = re.compile(r"(Bot\s+)[^\s\"']+")
 _INTERACTION_TOKEN_RE = re.compile(r"(/interactions/\d+/)[^\s/\"']+")
+_WEBHOOK_TOKEN_RE = re.compile(r"(/(?:api/)?webhooks/\d+/)[^\s/\"']+")
+_ASCII_LETTERS_RE = re.compile(r"^[a-zA-Z]+$")
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _FALSY = frozenset({"0", "false", "no", "off", ""})
 
@@ -45,17 +47,49 @@ class BotConfig:
     verified_role_id: str = ""
     auto_unlink_on_leave: bool = False
     api_base: str = DEFAULT_API_BASE
+    server_address: str = ""
+    staff_role_id: str = ""
+    pop_alert_role_id: str = ""
+    role_flag_map: tuple[tuple[str, str], ...] = ()
+    state_path: str = ""
+    server_state_path: str = ""
+    outbox_dir: str = ""
+
+
+def resolve_state_path(config: BotConfig) -> str:
+    """Return the bot-side persistent state file path."""
+    return config.state_path or os.path.join(config.bot_dir, "state.json")
+
+
+def resolve_server_state_path(config: BotConfig) -> str:
+    """Return the HLDS-written server presence snapshot path."""
+    if config.server_state_path:
+        return config.server_state_path
+    return os.path.join(config.cstrike_dir, "addons", "reze", "data", "discord_server_state.json")
+
+
+def resolve_outbox_dir(config: BotConfig) -> str:
+    """Return the HLDS webhook-bridge outbox directory."""
+    if config.outbox_dir:
+        return config.outbox_dir
+    return os.path.join(config.cstrike_dir, "addons", "reze", "data", "webhook_bridge", "outbox")
+
+
+def role_flag_dict(config: BotConfig) -> dict[str, str]:
+    """Return the configured role-id -> flag mapping as a dict."""
+    return dict(config.role_flag_map)
 
 
 def redact_bot_token(text, token: str = "") -> str:
-    """Redact bot authorization and interaction tokens from log or exception messages."""
+    """Redact bot authorization, interaction, and webhook tokens from messages."""
     if text is None:
         return ""
     out = str(text)
     if token:
         out = out.replace(token, "REDACTED")
     out = _BOT_AUTH_RE.sub(r"\1REDACTED", out)
-    return _INTERACTION_TOKEN_RE.sub(r"\1REDACTED", out)
+    out = _INTERACTION_TOKEN_RE.sub(r"\1REDACTED", out)
+    return _WEBHOOK_TOKEN_RE.sub(r"\1REDACTED", out)
 
 
 def validate_gateway_url(url: str, allow_localhost: bool = False) -> bool:
@@ -216,6 +250,47 @@ def load_bot_config(
     if not validate_api_base(api_base):
         raise ConfigError(f"Invalid REZE_DISCORD_API_BASE URL: {api_base!r}")
 
+    server_address = str(
+        env_map.get("REZE_DISCORD_SERVER_ADDRESS")
+        or secret.get("server_address")
+        or ""
+    ).strip()
+    if len(server_address) > 128 or any(ord(ch) < 32 or ch.isspace() for ch in server_address):
+        raise ConfigError("Invalid server_address (max 128 chars, no whitespace/control chars).")
+
+    def _load_role_id(env_name: str, secret_key: str) -> str:
+        value = str(
+            env_map.get(env_name)
+            if env_map.get(env_name) is not None
+            else secret.get(secret_key) or ""
+        ).strip()
+        if value and not SNOWFLAKE_RE.match(value):
+            raise ConfigError(f"Invalid {secret_key} (expected empty or a 17-22 digit Discord ID).")
+        return value
+
+    staff_role_id = _load_role_id("REZE_DISCORD_STAFF_ROLE_ID", "staff_role_id")
+    pop_alert_role_id = _load_role_id("REZE_DISCORD_POP_ALERT_ROLE_ID", "pop_alert_role_id")
+
+    raw_role_flag_map = secret.get("role_flag_map")
+    role_flag_map: tuple[tuple[str, str], ...] = ()
+    if raw_role_flag_map is not None:
+        if not isinstance(raw_role_flag_map, dict):
+            raise ConfigError("role_flag_map must be a JSON object of role_id -> flags.")
+        pairs = []
+        for raw_key, raw_value in raw_role_flag_map.items():
+            key = str(raw_key).strip()
+            value = str(raw_value).strip()
+            if not SNOWFLAKE_RE.match(key):
+                raise ConfigError(f"Invalid role_flag_map key {key!r} (expected a 17-22 digit role ID).")
+            if not _ASCII_LETTERS_RE.match(value):
+                raise ConfigError(f"Invalid role_flag_map value for role {key} (ASCII letters only).")
+            pairs.append((key, value))
+        role_flag_map = tuple(sorted(pairs))
+
+    state_path = os.path.join(bot_dir, "state.json")
+    server_state_path = os.path.join(data_root, "discord_server_state.json")
+    outbox_dir = os.path.join(data_root, "webhook_bridge", "outbox")
+
     return BotConfig(
         cstrike_dir=resolved_cstrike,
         bot_dir=bot_dir,
@@ -226,4 +301,11 @@ def load_bot_config(
         verified_role_id=verified_role_id,
         auto_unlink_on_leave=auto_unlink,
         api_base=api_base,
+        server_address=server_address,
+        staff_role_id=staff_role_id,
+        pop_alert_role_id=pop_alert_role_id,
+        role_flag_map=role_flag_map,
+        state_path=state_path,
+        server_state_path=server_state_path,
+        outbox_dir=outbox_dir,
     )

@@ -176,16 +176,23 @@ Competitive CS 1.6 ZE servers are frequent targets for L3/L4 UDP floods and L7 G
 - **Do not rotate or migrate your server's public IPv4 address casually.** CS 1.6 Favorites, History, and community server-browser trackers pin servers by `IP:port` (not DNS hostnames); changing IPs immediately collapses returning-player concurrency.
 - Provision a long-lived static IPv4 (or GRE/Anycast-protected game IP) from day one, and stage all upgrades and plugin tests on isolated port `27099` before touching live port `27015`.
 
-### Anti-Grief `/report` & `/linkdiscord` Free-VIP
+### Discord Companion Bot, Anti-Grief `/report` & `/linkdiscord` Free-VIP
 
-When `retention.discord.enabled` is `true` (and `REZE_DISCORD_WEBHOOK_URL` is configured on the FastDL sidecar), ReZE adds two Discord-backed moderation and retention loops with zero blocking network I/O on HLDS:
+When `retention.discord.enabled` is `true`, ReZE provides a zero-dependency Discord integration (no exposed RCON password, inbound HTTPS port, or pip packages):
 
-- **`/report <player> <reason>` (and `reze_report`):** Captures each player's recent `trigger_activated` and `func_breakable` damage/kill history in a bounded per-slot ring buffer (`retention.discord.report`), attaches suspect `AuthID` + NextClient `verified`/`hwid`, and enqueues a `player_report` embed into `addons/reze/data/webhook_bridge/outbox/` for Demo Reviewers.
-- **`/linkdiscord` & Zero-Dependency Discord Companion Bot (`scripts/discord-bot.sh`):**
-  1. In-game `/linkdiscord` generates a cryptographic one-time verification code (`addons/reze/data/discord_links_pending.json`, TTL controlled by `retention.discord.link.code_ttl_seconds`) and polls the atomic file inbox `addons/reze/data/discord_links_inbox/` on `tick_10hz` while maintaining a 1-to-1 reverse index (`addons/reze/data/discord_links_index.json`).
-  2. Configure the pure-stdlib Python companion bot (`REZE_DISCORD_BOT_TOKEN` + `REZE_DISCORD_GUILD_ID`, or `hlds/cstrike/addons/reze/data/discord_bot/bot.secret.json` with optional `verified_role_id` and `auto_unlink_on_leave`), then start it via `./scripts/discord-bot.sh start` (`./start.sh` auto-starts it when credentials exist unless `DISCORD_BOT=0`).
-  3. On Discord, admins run `/verify-panel` once to post a persistent **Link CS 1.6 Account** button + code modal (or players run `/link <code>`, `/unlink`, and `/linkstatus` directly). No RCON password, inbound HTTPS port, or pip packages are required.
-  4. RCON fallback remains available anytime: `reze_discord_confirm_link <code> <discord_user_id>`, `reze_discord_link_status`, and `reze_discord_unlink <player|#slot|profileId|discordId>` (links persist in `profile.extensions.discord` and grant safe non-admin Free-VIP flags via `retention.discord.link.free_vip_flags`, default `"t"`).
+- **Setup & Permissions (`scripts/discord-bot.sh`):**
+  1. Configure `REZE_DISCORD_BOT_TOKEN` + `REZE_DISCORD_GUILD_ID`, or `hlds/cstrike/addons/reze/data/discord_bot/bot.secret.json` (with optional `verified_role_id`, `auto_unlink_on_leave`, `server_address`, `staff_role_id`, `pop_alert_role_id`, and `role_flag_map`), then start via `./scripts/discord-bot.sh start` (`./start.sh` auto-starts it when credentials exist unless `DISCORD_BOT=0`).
+  2. Required Discord bot permissions: **Manage Channels**, **Manage Roles**, **View Channel**, **Send Messages**, **Embed Links**, and **Read Message History** (plus **Server Members Intent** in the Discord Developer Portal if using `auto_unlink_on_leave` or `role_flag_map`).
+  3. On Discord, a server **Administrator** runs `/setup auto` once to idempotently create the category and `#server-status`, `#server-feed`, `#verify`, `#staff-reports` (staff-private), and `#mod-log` (staff-private), configure permissions, and post initial Status and Verify panels. Alternatively, run `/setup channels` to bind existing channel IDs, `/setup status` to inspect bindings, or `/setup reset` to clear saved bindings.
+  4. Once bot channels are bound, the bot's `OutboxWorker` routes `addons/reze/data/webhook_bridge/outbox/` events (`map_start`, `escape_win`, `boss_kill`, `happy_hour` -> `#server-feed`; `player_report` -> `#staff-reports`; `admin_alert` -> `#mod-log`) directly; `REZE_DISCORD_WEBHOOK_URL` on the FastDL sidecar is optional and only needed for webhook-only deployments.
+- **Anti-Grief `/report` & Triage:** In-game `/report <player> <reason>` (and `reze_report`) captures each player's recent `trigger_activated` and `func_breakable` damage/kill ring buffer (`retention.discord.report`), attaches suspect `AuthID` + NextClient `verified`/`hwid`, and posts an interactive triage embed in `#staff-reports` with 7-day repeat-offender count and staff buttons (**Claim**, **Kick**, **HWID Ban**, **Dismiss**) audited to `#mod-log`.
+- **Live Status, Pings & RPG/Stats:**
+  - Dynamic bot presence (`<map> • <humans>/<max> (<bots> bots)`) and auto-updating `#server-status` panel (`Refresh` + `Ping Me When Active` buttons, plus `/status-panel` and `/server`).
+  - `/notify` (`map`, `unmap`, `happyhour`, `list`, `clear`) for opt-in map and Happy Hour pings, plus one-shot population threshold alerts when real humans cross the configured threshold.
+  - `/stats [user]`, `/leaderboard [metric]`, and ephemeral `/rpg` (with personal RPG web skill-tree link when online).
+- **Account Linking & Scoped Moderation:**
+  - In-game `/linkdiscord` generates a cryptographic one-time code (`addons/reze/data/discord_links_pending.json`) redeemed via `/link <code>` or the `#verify` panel button (`/unlink`, `/linkstatus`), granting safe non-admin Free-VIP flags (`retention.discord.link.free_vip_flags`, default `"t"`), optional Discord-role flag sync (`role_flag_map`), and RCON fallback (`reze_discord_confirm_link`, `reze_discord_link_status`, `reze_discord_unlink`).
+  - Staff-only `/mod` subcommands (`kick`, `ban-hwid`, `unban-hwid`, `map`, `announce`, `lookup`) execute over the local atomic inbox (`addons/reze/data/discord_links_inbox/`) with live autocomplete and `#mod-log` auditing.
 
 ### Transparent YaPB Seeding & Server Tracker Parity
 

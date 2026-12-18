@@ -14,7 +14,7 @@ export const LINK_INBOX_DIR = "addons/reze/data/discord_links_inbox";
 const REQ_FILE_RE = /^req_([a-zA-Z0-9_-]{8,48})\.json$/;
 const RES_FILE_RE = /^res_([a-zA-Z0-9_-]{8,48})\.json$/;
 const ACTIVE_POLL_MS = 250;
-const IDLE_POLL_MS = 1000;
+const IDLE_POLL_MS = 500;
 const MAX_REQUESTS_PER_TICK = 16;
 const RES_TTL_SECONDS = 60;
 const RES_SWEEP_INTERVAL_MS = 30000;
@@ -24,6 +24,7 @@ let unsubs = [];
 let handlers = null;
 let lastPollMs = 0;
 let lastSweepMs = 0;
+const extraActions = new Map();
 
 function writeResponseAtomic(resPath, payload) {
   const json = JSON.stringify(payload);
@@ -83,7 +84,27 @@ function dispatchInboxRequest(req, nowSec) {
     }
     return { ok: true, ...h.getDiscordLinkByDiscordId(req.discordId) };
   }
+  const fn = extraActions.get(action);
+  if (typeof fn === "function") return fn(req, nowSec);
   return { ok: false, reason: "unknown_action" };
+}
+
+/**
+ * Register additional inbox action handlers (e.g. Discord bot moderation
+ * actions). Keys are lowercased; non-function values are ignored.
+ */
+export function registerDiscordInboxActions(actionMap) {
+  if (!isPlainObject(actionMap)) return;
+  for (const [key, fn] of Object.entries(actionMap)) {
+    if (typeof fn !== "function") continue;
+    const k = String(key || "").trim().toLowerCase();
+    if (k) extraActions.set(k, fn);
+  }
+}
+
+/** Clear all registered extra inbox action handlers. */
+export function clearDiscordInboxActions() {
+  extraActions.clear();
 }
 
 /**
@@ -195,6 +216,7 @@ export function cleanupDiscordLinkInbox() {
     if (typeof fn === "function") fn();
   }
   handlers = null;
+  clearDiscordInboxActions();
   lastPollMs = 0;
   lastSweepMs = 0;
   initialized = false;

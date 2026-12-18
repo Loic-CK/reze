@@ -176,7 +176,8 @@ function readLinkExtension(profile) {
   const ext = profiles.getExtension(profile, DISCORD_EXT_NS);
   const discordId = String(ext?.discordId || "").trim();
   const linkedAt = Number.isFinite(Number(ext?.linkedAt)) ? Math.trunc(Number(ext.linkedAt)) : 0;
-  return { discordId, linkedAt };
+  const roleFlags = admin.filterSafeDynamicFlags(String(ext?.roleFlags || ""));
+  return { discordId, linkedAt, roleFlags };
 }
 
 /** Return Discord link metadata and active Free-VIP flags for a player or profile. */
@@ -189,6 +190,7 @@ export function getDiscordLinkInfo(playerIdOrProfile) {
     discordId: valid ? ext.discordId : "",
     linkedAt: valid ? ext.linkedAt : 0,
     freeVipFlags: lCfg.enabled && valid ? lCfg.freeVipFlags : "",
+    roleFlags: valid ? ext.roleFlags : "",
   };
 }
 
@@ -417,7 +419,7 @@ export function unlinkDiscordAccount(targetArg) {
     return { ok: false, reason: "not_linked", profileId: profile.profileId };
   }
 
-  profiles.setExtension(profile, DISCORD_EXT_NS, { discordId: "", linkedAt: 0 });
+  profiles.setExtension(profile, DISCORD_EXT_NS, { discordId: "", linkedAt: 0, roleFlags: "" });
   profiles.saveProfileNow(profile);
   loadLinkIndex(false);
   if (indexByDiscordId.delete(prev.discordId)) {
@@ -440,6 +442,7 @@ export function getDiscordLinkByDiscordId(rawDiscordId) {
     discordId: "",
     linkedAt: 0,
     freeVipFlags: "",
+    roleFlags: "",
   };
   if (!DISCORD_SNOWFLAKE_RE.test(discordId)) return empty;
 
@@ -456,6 +459,7 @@ export function getDiscordLinkByDiscordId(rawDiscordId) {
         discordId,
         linkedAt: ext.linkedAt,
         freeVipFlags: lCfg.enabled ? lCfg.freeVipFlags : "",
+        roleFlags: lCfg.enabled ? ext.roleFlags : "",
       };
     }
   }
@@ -477,6 +481,7 @@ export function getDiscordLinkByDiscordId(rawDiscordId) {
     discordId,
     linkedAt: ext.linkedAt,
     freeVipFlags: lCfg.enabled ? lCfg.freeVipFlags : "",
+    roleFlags: lCfg.enabled ? ext.roleFlags : "",
   };
 }
 
@@ -575,25 +580,27 @@ export function initDiscordLink() {
   try {
     unregExt = profiles.registerExtension(
       DISCORD_EXT_NS,
-      { discordId: "", linkedAt: 0 },
+      { discordId: "", linkedAt: 0, roleFlags: "" },
       {
         merge(targetVal, sourceVal) {
           const tId = String(targetVal?.discordId || "").trim();
           const sId = String(sourceVal?.discordId || "").trim();
-          if (DISCORD_SNOWFLAKE_RE.test(tId)) return targetVal;
-          if (DISCORD_SNOWFLAKE_RE.test(sId)) return sourceVal;
-          return { discordId: "", linkedAt: 0 };
+          const tFlags = admin.filterSafeDynamicFlags(String(targetVal?.roleFlags || ""));
+          const sFlags = admin.filterSafeDynamicFlags(String(sourceVal?.roleFlags || ""));
+          if (DISCORD_SNOWFLAKE_RE.test(tId)) return { ...targetVal, roleFlags: tFlags };
+          if (DISCORD_SNOWFLAKE_RE.test(sId)) return { ...sourceVal, roleFlags: sFlags };
+          return { discordId: "", linkedAt: 0, roleFlags: admin.filterSafeDynamicFlags(tFlags + sFlags) };
         },
       }
     );
 
     unregVipProvider = admin.registerDynamicFlagProvider("discord_linked", (playerId) => {
       const lCfg = getDiscordLinkConfig();
-      if (!lCfg.enabled || !lCfg.freeVipFlags) return "";
+      if (!lCfg.enabled) return "";
       const profile = profiles.getLoadedProfile?.(playerId) || profiles.getProfileForPlayerId(playerId);
       const ext = readLinkExtension(profile);
       if (!ext || !DISCORD_SNOWFLAKE_RE.test(ext.discordId)) return "";
-      return admin.filterSafeDynamicFlags(lCfg.freeVipFlags);
+      return admin.filterSafeDynamicFlags(lCfg.freeVipFlags + (ext.roleFlags || ""));
     });
 
     loadPendingLinks(true);

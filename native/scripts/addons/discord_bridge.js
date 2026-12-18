@@ -28,6 +28,15 @@ import {
   pollDiscordLinkInbox,
   unlinkDiscordAccount,
 } from "./discord/link.js";
+import {
+  cleanupDiscordServerState,
+  initDiscordServerState,
+} from "./discord/server_state.js";
+import {
+  clearDiscordInboxActions,
+  registerDiscordInboxActions,
+} from "./discord/link_inbox.js";
+import { createBotActionHandlers } from "./discord/bot_actions.js";
 
 export {
   confirmDiscordLink,
@@ -523,6 +532,8 @@ export function initDiscordBridge() {
   try {
     initDiscordReport({ sendDiscordEvent, sanitizeUntrustedText });
     initDiscordLink();
+    initDiscordServerState();
+    registerDiscordInboxActions(createBotActionHandlers());
     unsubs = [
       reze.on("map_start", handleMapStart),
       reze.on("map_end", handleMapEnd),
@@ -554,6 +565,8 @@ export function initDiscordBridge() {
 export function cleanupDiscordBridge() {
   cleanupDiscordLink();
   cleanupDiscordReport();
+  cleanupDiscordServerState();
+  clearDiscordInboxActions();
   for (const unsub of unsubs) {
     if (typeof unsub === "function") unsub();
   }
