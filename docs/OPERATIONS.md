@@ -51,6 +51,7 @@ Starts the FastDL sidecar (when `FASTDL=1`), sets `LD_LIBRARY_PATH` for `steamcl
 | `FASTDL_MAX_CONNECTIONS_PER_IP` | `8` | Per-IP concurrent connection cap for untrusted peers (clamped to `FASTDL_MAX_CONNECTIONS`, default `32`) |
 | `FASTDL_PUBLIC_URL` | empty | Public `https://` origin for the `/rpg` web UI |
 | `FASTDL_TRUSTED_PROXIES` | loopback CIDRs | Comma-separated proxy IPs/CIDRs trusted for `X-Forwarded-Proto` / `Host` |
+| `DISCORD_BOT` | `auto` | `auto` starts `scripts/discord-bot.sh start` when bot credentials exist (`1` forces, `0` disables) |
 
 **RCON & live-port safety:** Set a unique `rcon_password` in `hlds/cstrike/server.cfg` (never commit or document real secrets). Never bind, kill, or restart live port `27015` from automation; tests run on `27099`.
 
@@ -181,7 +182,7 @@ Competitive CS 1.6 ZE servers are frequent targets for L3/L4 UDP floods and L7 G
 When `retention.discord.enabled` is `true`, ReZE provides a zero-dependency Discord integration (no exposed RCON password, inbound HTTPS port, or pip packages):
 
 - **Setup & Permissions (`scripts/discord-bot.sh`):**
-  1. Configure `REZE_DISCORD_BOT_TOKEN` + `REZE_DISCORD_GUILD_ID`, or `hlds/cstrike/addons/reze/data/discord_bot/bot.secret.json` (with optional `verified_role_id`, `auto_unlink_on_leave`, `server_address`, `staff_role_id`, `pop_alert_role_id`, and `role_flag_map`), then start via `./scripts/discord-bot.sh start` (`./start.sh` auto-starts it when credentials exist unless `DISCORD_BOT=0`).
+  1. Configure `REZE_DISCORD_BOT_TOKEN` + `REZE_DISCORD_GUILD_ID`, or `hlds/cstrike/addons/reze/data/discord_bot/bot.secret.json` (with optional `verified_role_id`, `auto_unlink_on_leave`, `server_address`, `staff_role_id`, `pop_alert_role_id`, and `role_flag_map`; the scalar fields also accept matching `REZE_DISCORD_*` env vars: `REZE_DISCORD_VERIFIED_ROLE_ID`, `REZE_DISCORD_AUTO_UNLINK_ON_LEAVE`, `REZE_DISCORD_SERVER_ADDRESS`, `REZE_DISCORD_STAFF_ROLE_ID`, `REZE_DISCORD_POP_ALERT_ROLE_ID`), then start via `./scripts/discord-bot.sh start` (`./start.sh` auto-starts it when credentials exist unless `DISCORD_BOT=0`).
   2. Required Discord bot permissions: **Manage Channels**, **Manage Roles**, **View Channel**, **Send Messages**, **Embed Links**, and **Read Message History** (plus **Server Members Intent** in the Discord Developer Portal if using `auto_unlink_on_leave` or `role_flag_map`).
   3. On Discord, a server **Administrator** runs `/setup auto` once to idempotently create the category, `#server-status`, `#server-feed`, `#verify`, `#staff-reports` (staff-private), and `#mod-log` (staff-private), plus `ReZE Staff`, `ReZE Verified`, and `ZE Pop Alerts` roles (unless supplied), configure permissions, and post initial Status and Verify panels. Alternatively, run `/setup channels` to bind existing channel IDs, `/setup status` to inspect bindings, or `/setup reset` to clear saved bindings.
   4. Once bot channels are bound, the bot's `OutboxWorker` routes `addons/reze/data/webhook_bridge/outbox/` events (`map_start`, `escape_win`, `boss_kill`, `happy_hour` -> `#server-feed`; `player_report` -> `#staff-reports`; `admin_alert` -> `#mod-log`) directly; `REZE_DISCORD_WEBHOOK_URL` on the FastDL sidecar is optional and only needed for webhook-only deployments.

@@ -16,7 +16,7 @@
 
 <p>
   Not AMXX. Not a closed-source paid <code>.amxx</code> pack. One open-source C++20 Metamod-R engine (<code>reze_mm_i386.so</code>) + QuickJS-ng ES2023 modules.<br />
-  Built for 32/32 holds, live 3D boss/laser/Materia studios, a 104-node RPG Skill Tree, built-in retention (YaPB dead-hour seeding, Free-VIP Happy Hours, Discord webhooks), and zero-restart JS modding.
+  Built for 32/32 holds, live 3D boss/laser/Materia studios, a 104-node RPG Skill Tree, built-in retention (YaPB dead-hour seeding, Free-VIP Happy Hours, zero-dependency Discord companion bot &amp; webhooks), and zero-restart JS modding.
 </p>
 
 <p>
@@ -104,7 +104,7 @@ For contributor container workflows, see [Linux Dev Container](docs/OPERATIONS.m
 ## Why ReZE
 
 - **Auditable MIT successor to EOL Rebuild v1.3:** Zombie Escape Rebuild v1.3 hit End-of-Life on Jan 31, 2026—skip closed-source `$40` `.amxx` black boxes and backdoor risk with one inspectable, actively maintained MIT C++20 Metamod-R engine (`reze_mm_i386.so`) and zero Pawn core.
-- **32-slot performance & built-in player retention:** C++20 `SV_AllowPhysent` semiclip, packet-level `/hide`, map-agnostic YaPB `4.8.1432` dead-hour seeding (`target_total`), Free-VIP Happy Hours + Daily/Weekly Quests, a 104-node RPG Skill Tree, and Discord webhook announcements keep lobbies active around the clock.
+- **32-slot performance & built-in player retention:** C++20 `SV_AllowPhysent` semiclip, packet-level `/hide`, map-agnostic YaPB `4.8.1432` dead-hour seeding (`target_total`), Free-VIP Happy Hours + Daily/Weekly Quests, a 104-node RPG Skill Tree, and a zero-dependency Discord companion bot (live status panel, `/setup`, `/linkdiscord` Free-VIP, `/report` triage, map pings, `/mod`) keep lobbies active around the clock.
 - **In-game 3D studios:** Place bosses, 60 Hz swept lasers, and Materia crystals live with `/bossedit`, `/laseredit`, and `/materiaedit` — no Hammer compiles.
 - **Zero-restart ES2023 modding:** Reload JSON configs (`reze_reload`) or swap ES2023 gameplay modules (`reze_js_reload`) mid-round with TypeScript types (`reze.d.ts`).
 
