@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests for helicopter/vehicle bot combat, settling, and train unblock."""
 
+from __future__ import annotations
+
 import os
 import shutil
 import subprocess

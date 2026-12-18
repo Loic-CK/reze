@@ -13,6 +13,9 @@ parsed strictly with yaml.safe_load.
 Usage:
   python3 -B scripts/check_agent_docs.py [--root <dir>] [--files <relpath> ...]
 """
+
+from __future__ import annotations
+
 import argparse
 import re
 import sys

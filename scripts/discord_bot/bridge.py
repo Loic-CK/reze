@@ -1,5 +1,7 @@
 """Atomic file-inbox RPC bridge between Discord companion bot and HLDS QuickJS."""
 
+from __future__ import annotations
+
 import json
 import os
 import secrets

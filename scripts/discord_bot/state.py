@@ -1,5 +1,7 @@
 """Persistent bot state and HLDS server-state snapshot reading for the Discord bot."""
 
+from __future__ import annotations
+
 import copy
 import json
 import os

@@ -4,6 +4,8 @@ User-controlled text passes through ``sanitize_discord_text`` and payloads
 carry restrictive ``allowed_mentions`` so embeds never mass-ping.
 """
 
+from __future__ import annotations
+
 import re
 
 EPHEMERAL_FLAG = 64

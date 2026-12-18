@@ -7,6 +7,8 @@ each event JSON to the configured Discord channels with atomic claims,
 retries, and a dead-letter quarantine.
 """
 
+from __future__ import annotations
+
 import json
 import logging
 import os

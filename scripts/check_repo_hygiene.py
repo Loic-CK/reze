@@ -13,6 +13,9 @@ Checks:
 Usage:
   python3 -B scripts/check_repo_hygiene.py [--root <dir>] [--files <relpath> ...]
 """
+
+from __future__ import annotations
+
 import argparse
 import os
 import re

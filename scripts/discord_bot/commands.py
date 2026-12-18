@@ -1,5 +1,7 @@
 """Discord slash commands, panels, buttons/modals, and member event handlers."""
 
+from __future__ import annotations
+
 import logging
 import threading
 import time

@@ -1,5 +1,7 @@
 """Discord Gateway runner and CLI entrypoint for the ReZE companion bot."""
 
+from __future__ import annotations
+
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
