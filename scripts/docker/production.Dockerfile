@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 ARG REZE_TAG=unknown
 LABEL org.opencontainers.image.title="ReZE dedicated server" \
@@ -12,9 +12,8 @@ ADD --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0
     https://curl.se/ca/cacert.pem /etc/ssl/certs/ca-certificates.crt
 
 RUN chmod 0644 /etc/ssl/certs/ca-certificates.crt \
-    && sed -i 's|http://deb\.debian\.org|https://archive.debian.org|g; s|http://security\.debian\.org|https://archive.debian.org|g' /etc/apt/sources.list \
     && dpkg --add-architecture i386 \
-    && apt-get -o Acquire::Check-Valid-Until=false update -qq \
+    && apt-get update -qq \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
         bash ca-certificates curl libc6:i386 libgcc-s1:i386 libstdc++6:i386 \
         p7zip-full unar libarchive-tools python3 rsync procps iproute2 util-linux \

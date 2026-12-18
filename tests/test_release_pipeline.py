@@ -731,6 +731,41 @@ class TestReleasePipeline(unittest.TestCase):
         self.assertIn("check-changelog", wait_for("upload-packages"))
         self.assertEqual(wait_for("release-gitlab"), {"upload-packages", "publish-server-image"})
 
+        publish = steps["publish-server-image"]
+        build_idx = publish.index("docker build")
+        smoke_idx = publish.index("--entrypoint /bin/sh")
+        trivy_idx = publish.index("ghcr.io/aquasecurity/trivy:")
+        push_idx = publish.index("docker push")
+        self.assertLess(build_idx, smoke_idx)
+        self.assertLess(smoke_idx, trivy_idx)
+        self.assertLess(trivy_idx, push_idx)
+        for token in (
+            "--cap-drop ALL",
+            "--security-opt no-new-privileges",
+            "--network none",
+            'test "$$(id -u)" = "1000"',
+            "test -x /usr/local/bin/reze-entrypoint",
+            "bash -n /usr/local/bin/reze-entrypoint",
+            "/opt/reze-seed/hlds/cstrike/addons/reze/dlls/reze_mm_i386.so",
+            "/opt/reze-seed/hlds/cstrike/addons/amxmodx/modules/reze_ez_amxx_i386.so",
+            "/opt/reze-seed/hlds/cstrike/addons/reze/scripts",
+            "/opt/reze-seed/hlds/cstrike/addons/reze/configs",
+            "test ! -e /opt/reze-seed/hlds/cstrike/server.cfg",
+            "/var/run/docker.sock:/var/run/docker.sock",
+            "--no-progress",
+            "--ignore-unfixed",
+            "--severity CRITICAL,HIGH",
+            "--exit-code 1",
+        ):
+            self.assertIn(token, publish)
+        self.assertRegex(
+            publish,
+            r"ghcr\.io/aquasecurity/trivy:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}",
+        )
+        # Validate rendered shell syntax (Cloud Build unescapes $$ -> $).
+        script_body = publish.split("- |\n", 1)[1].replace("$$", "$")
+        subprocess.run(["bash", "-n"], input=script_body, text=True, check=True)
+
 
 if __name__ == "__main__":
     unittest.main()

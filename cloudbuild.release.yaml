@@ -155,6 +155,36 @@ steps:
           -t "$${REGISTRY_IMAGE}/server:$${TAG_NAME}" \
           -t "$${REGISTRY_IMAGE}/server:$${CHANNEL_TAG}" \
           .
+        # Container boot smoke test (no HLDS start, no network/ports bound).
+        # Verifies non-root UID, entrypoint syntax, seeded binaries/trees, and
+        # absence of a pre-baked server.cfg before any registry push.
+        docker run --rm \
+          --entrypoint /bin/sh \
+          --cap-drop ALL \
+          --security-opt no-new-privileges \
+          --network none \
+          "$${REGISTRY_IMAGE}/server:$${TAG_NAME}" \
+          -ec '
+            test "$$(id -u)" = "1000"
+            test -x /usr/local/bin/reze-entrypoint
+            bash -n /usr/local/bin/reze-entrypoint
+            test -f /opt/reze-seed/hlds/cstrike/addons/reze/dlls/reze_mm_i386.so
+            test -f /opt/reze-seed/hlds/cstrike/addons/amxmodx/modules/reze_ez_amxx_i386.so
+            test -d /opt/reze-seed/hlds/cstrike/addons/reze/scripts
+            test -d /opt/reze-seed/hlds/cstrike/addons/reze/configs
+            test ! -e /opt/reze-seed/hlds/cstrike/server.cfg
+          '
+        # Fail closed on fixable CRITICAL/HIGH vulnerabilities before pushing.
+        # Multi-arch index digest verified via docker buildx imagetools inspect.
+        docker run --rm \
+          -v /var/run/docker.sock:/var/run/docker.sock \
+          "ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36" \
+          image \
+          --no-progress \
+          --ignore-unfixed \
+          --severity CRITICAL,HIGH \
+          --exit-code 1 \
+          "$${REGISTRY_IMAGE}/server:$${TAG_NAME}"
         docker push "$${REGISTRY_IMAGE}/server:$${TAG_NAME}"
         docker push "$${REGISTRY_IMAGE}/server:$${CHANNEL_TAG}"
 

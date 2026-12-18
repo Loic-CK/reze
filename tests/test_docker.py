@@ -434,6 +434,49 @@ class DockerTest(unittest.TestCase):
             for retired in ("old.json", "maps/ze_old.json"):
                 self.assertFalse((dst / retired).exists(), f"expected deleted: {retired}")
 
+    def test_dockerfiles_pin_digests_and_keep_build_stages_on_bullseye(self):
+        pin_re = re.compile(r"^FROM\s+([^\s]+@sha256:[0-9a-f]{64})(?:\s+AS\s+(\S+))?$", re.MULTILINE)
+        cacert_pin = (
+            "ADD --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12 \\\n"
+            "    https://curl.se/ca/cacert.pem /etc/ssl/certs/ca-certificates.crt"
+        )
+
+        # production.Dockerfile: runtime on digest-pinned debian:bookworm-slim, no archive.debian.org
+        prod = (ROOT / "scripts/docker/production.Dockerfile").read_text(encoding="utf-8")
+        prod_froms = pin_re.findall(prod)
+        self.assertEqual(len(prod_froms), 1)
+        self.assertTrue(prod_froms[0][0].startswith("debian:bookworm-slim@sha256:"))
+        self.assertNotIn("bullseye", prod)
+        self.assertNotIn("archive.debian.org", prod)
+        self.assertNotIn("Check-Valid-Until=false", prod)
+        self.assertIn(cacert_pin, prod)
+
+        # Dockerfile: server-base on digest-pinned bookworm-slim; node/dev/cross stay on bullseye-slim
+        dev_df = (ROOT / "scripts/docker/Dockerfile").read_text(encoding="utf-8")
+        dev_stages = {alias: image for image, alias in pin_re.findall(dev_df)}
+        self.assertTrue(dev_stages["node"].startswith("node:22-bullseye-slim@sha256:"))
+        self.assertTrue(dev_stages["dev"].startswith("debian:bullseye-slim@sha256:"))
+        self.assertTrue(dev_stages["cross"].startswith("debian:bullseye-slim@sha256:"))
+        self.assertTrue(dev_stages["server-base"].startswith("debian:bookworm-slim@sha256:"))
+        self.assertRegex(dev_df, r"(?m)^FROM server-base AS server-amd64$")
+        server_base_block = dev_df.split("AS server-base", 1)[1].split("AS server-amd64", 1)[0]
+        self.assertNotIn("archive.debian.org", server_base_block)
+        self.assertNotIn("Check-Valid-Until=false", server_base_block)
+        self.assertIn(cacert_pin, server_base_block)
+
+        # ci-builder.Dockerfile: both bases digest-pinned, CA checksum pinned, python3-yaml in ci-lint
+        ci_df = (ROOT / "scripts/docker/ci-builder.Dockerfile").read_text(encoding="utf-8")
+        all_froms = re.findall(r"(?m)^FROM\s+.+$", ci_df)
+        ci_stages = {alias: image for image, alias in pin_re.findall(ci_df)}
+        self.assertEqual(len(ci_stages), len(all_froms), "every FROM in ci-builder.Dockerfile must be digest-pinned")
+        self.assertTrue(ci_stages["ci-lint"].startswith("node:22-bookworm-slim@sha256:"))
+        self.assertTrue(ci_stages["ci-native"].startswith("debian:bullseye-slim@sha256:"))
+        self.assertEqual(ci_df.count(cacert_pin), 2)
+        ci_lint_block = ci_df.split("AS ci-lint", 1)[1].split("AS ci-native", 1)[0]
+        self.assertIn("python3-yaml", ci_lint_block)
+        self.assertNotIn("archive.debian.org", ci_lint_block)
+        self.assertNotIn("Check-Valid-Until=false", ci_lint_block)
+
 
 if __name__ == "__main__":
     unittest.main()

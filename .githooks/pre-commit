@@ -38,6 +38,17 @@ fi
 # Run fast staged hygiene, SemVer VERSION, JSON, shell, JS (native/scripts), and Python checks
 "$ROOT_DIR/scripts/gitops-check.sh" --staged --skip-build
 
+# Optional staged secret scan (runs when gitleaks is installed locally)
+if command -v gitleaks >/dev/null 2>&1; then
+    gitleaks_args=(protect --staged --no-banner --redact)
+    if [[ -f "$ROOT_DIR/.gitleaks.toml" ]]; then
+        gitleaks_args+=(--config "$ROOT_DIR/.gitleaks.toml")
+    fi
+    gitleaks "${gitleaks_args[@]}"
+else
+    echo "[pre-commit] [INFO] gitleaks not found in PATH; skipping local staged secret scan."
+fi
+
 # If any ReZE Native C++ sources, CMake files, or VERSION are staged, enforce the C++20 build
 if git diff --cached --name-only --diff-filter=ACMR | grep -Eq '^(native/(CMakeLists\.txt|(src|ez_compat)/.*\.(cpp|cc|c|h|hpp))|VERSION)$'; then
     if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]]; then

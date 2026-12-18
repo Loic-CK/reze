@@ -38,6 +38,15 @@ Porting assets offline:
 | YaPB | `4.8.1437` (`b4f5b30b43...`) | `hlds/cstrike/addons/yapb/bin/yapb.so` |
 | AMX Mod X / ReAPI | `1.10.0-git5488` / `5.29.0.358` | Optional (`hlds/cstrike/addons/amxmodx/`) |
 
+**YaPB mirror fallback:** Upstream YaPB publishes `yapb-4.8.1437-linux.tar.xz` under the mutable GitHub `continuous` tag. The installer verifies SHA-256 `b4f5b30b43e800e1b8e8cc4206533b452ad56a35f88028d39498ed77845f5a32` on every source and automatically falls back to `DEFAULT_YAPB_MIRROR_URL` (`https://gitlab.com/api/v4/projects/89494150/packages/generic/yapb/4.8.1437/yapb-4.8.1437-linux.tar.xz`), or tries `REZE_YAPB_MIRROR_URL` first when set. To seed the default GitLab Generic Package mirror once (using a token with `api` scope):
+
+```bash
+sha256sum yapb-4.8.1437-linux.tar.xz   # must match b4f5b30b43e800e1b8e8cc4206533b452ad56a35f88028d39498ed77845f5a32
+curl --fail --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+  --upload-file yapb-4.8.1437-linux.tar.xz \
+  "https://gitlab.com/api/v4/projects/89494150/packages/generic/yapb/4.8.1437/yapb-4.8.1437-linux.tar.xz"
+```
+
 ### Live server launcher (`./start.sh`)
 
 Starts the FastDL sidecar (when `FASTDL=1`), sets `LD_LIBRARY_PATH` for `steamclient.so`, and executes `hlds_run -game cstrike -strictportbind -norestart -pingboost 3`; `-debug` is opt-in via `DEBUG=1` (not default). Extra CLI args forward to `hlds_run`.

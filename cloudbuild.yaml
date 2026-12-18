@@ -16,6 +16,23 @@ substitutions:
   _BASE_BRANCH: ''
 
 steps:
+  # Wave 1 (parallel, secretless): scan workspace files for leaked secrets
+  # without requiring full git history (safe on shallow Cloud Build clones).
+  # Multi-arch index digest verified via docker buildx imagetools inspect.
+  - id: 'secret-scan'
+    name: 'ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f'
+    waitFor: ['-']
+    entrypoint: 'sh'
+    args:
+      - '-eu'
+      - '-c'
+      - |
+        if [ -f .gitleaks.toml ]; then
+          gitleaks dir . --config .gitleaks.toml --no-banner --redact --exit-code 1
+        else
+          gitleaks dir . --no-banner --redact --exit-code 1
+        fi
+
   - id: 'check-release-line'
     name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
     entrypoint: 'bash'

@@ -146,6 +146,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `.gitlab/merge_request_templates/default.md`, `.editorconfig`, and
     `justfile`.
 
+### Security
+
+- Upgraded container runtime images off EOL Debian 11 (`bullseye`) and
+  hardened CI/release supply-chain checks:
+  - Migrated `scripts/docker/production.Dockerfile` and
+    `scripts/docker/Dockerfile` (`server-base` / `server-amd64`) to
+    digest-pinned `debian:bookworm-slim` (removing `archive.debian.org` and
+    `Acquire::Check-Valid-Until=false`), while keeping `node`/`dev`/`cross` and
+    `ci-native` on `bullseye-slim` to preserve the `GLIBC <= 2.31` compile
+    baseline.
+  - Pinned `@sha256:` base digests and the `cacert.pem` checksum in
+    `scripts/docker/ci-builder.Dockerfile`, and added `python3-yaml` to
+    `ci-lint` so Cloud Build executes YAML validation.
+  - Pinned `actions/checkout` by full commit SHA (`v4.4.0`), verified the
+    `.tar.gz.sha256` sidecar against the tarball, and made missing/empty
+    `CHANGELOG.md` sections fail closed in
+    `.github/workflows/mirror-release.yml`.
+  - Added digest-pinned pre-push container boot smoke testing and Trivy
+    (`CRITICAL,HIGH`, fixable) scanning to `cloudbuild.release.yaml`, a
+    secretless Wave-1 `gitleaks` step to `cloudbuild.yaml`, optional staged
+    `gitleaks` scanning to `.githooks/pre-commit`, and a minimal
+    `.gitleaks.toml`.
+  - Added SHA-256-enforced multi-URL fallback download support in
+    `scripts/install/_common.py` and YaPB GitLab Generic Packages mirror
+    fallback (`REZE_YAPB_MIRROR_URL`) in `scripts/install_assets.py`
+    (documented in `docs/OPERATIONS.md`), covered by
+    `tests/test_asset_mirror.py`.
+
 ### Fixed
 
 - Fixed GoldSrc `ShowMenu` client crashes caused by menus exceeding the

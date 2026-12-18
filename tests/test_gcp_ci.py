@@ -31,12 +31,16 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertNotIn("machineType:", text)
         self.assertNotIn("availableSecrets:", text)
         self.assertNotIn("secretEnv:", text)
+        self.assertIn("id: 'secret-scan'", text)
         self.assertIn("id: 'check-skip'", text)
         self.assertIn("id: 'check-release-line'", text)
         self.assertIn("id: 'hygiene-and-tests'", text)
         self.assertIn("id: 'build-native'", text)
         self.assertIn("id: 'native-sdk-tests'", text)
         self.assertIn("id: 'package-smoke'", text)
+        self.assertRegex(text, r"ghcr\.io/gitleaks/gitleaks:v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}")
+        self.assertIn("gitleaks dir . --config .gitleaks.toml --no-banner --redact --exit-code 1", text)
+        self.assertIn("gitleaks dir . --no-banner --redact --exit-code 1", text)
         self.assertIn("_BASE_BRANCH: ''", text)
         self.assertIn("BASE_BRANCH=$_BASE_BRANCH", text)
         self.assertIn("REZE_REQUIRE_SDK_TESTS=1", text)
@@ -44,7 +48,8 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn("test_cpp_train_unblock_cabin_nudge_and_semiclip", text)
         self.assertIn("ci-lint:bookworm", text)
         self.assertIn("ci-native:bullseye", text)
-        # Hygiene and native build run concurrently after check-skip.
+        # Wave 1 secret-scan starts immediately; hygiene and native build run concurrently after check-skip.
+        self.assertEqual(text.count("waitFor: ['-']"), 1)
         self.assertEqual(text.count("waitFor: ['check-skip']"), 2)
         self.assertNotIn(".ci-skip-all", text)
         self.assertNotIn(".ci-release-tag", text)
@@ -106,8 +111,8 @@ class TestGcpCiConfig(unittest.TestCase):
 
     def test_ci_builder_dockerfile_preserves_glibc_231_and_prebakes_sdk(self):
         text = (ROOT / "scripts/docker/ci-builder.Dockerfile").read_text(encoding="utf-8")
-        self.assertIn("FROM node:22-bookworm-slim AS ci-lint", text)
-        self.assertIn("FROM debian:bullseye-slim AS ci-native", text)
+        self.assertRegex(text, r"FROM node:22-bookworm-slim@sha256:[0-9a-f]{64} AS ci-lint")
+        self.assertRegex(text, r"FROM debian:bullseye-slim@sha256:[0-9a-f]{64} AS ci-native")
         self.assertIn("REZE_SDK_ROOT=/opt/reze-sdk", text)
         self.assertIn(".fetch-sdk.sha256", text)
 
@@ -824,6 +829,54 @@ sys.exit(0)
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_pre_commit_runs_optional_gitleaks_when_available(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            bin_dir = Path(tmp) / "bin"
+            no_gl_bin = Path(tmp) / "no_gl_bin"
+            for d in (repo / ".githooks", repo / "scripts", bin_dir, no_gl_bin):
+                d.mkdir(parents=True)
+            shutil.copy2(ROOT / ".githooks/pre-commit", repo / ".githooks/pre-commit")
+            stub_check = repo / "scripts/gitops-check.sh"
+            stub_check.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+            stub_check.chmod(0o755)
+            log_path = Path(tmp) / "gitleaks_args.txt"
+            stub_gl = bin_dir / "gitleaks"
+            stub_gl.write_text(
+                f"#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> {shlex.quote(str(log_path))}\n",
+                encoding="utf-8",
+            )
+            stub_gl.chmod(0o755)
+            for tool in ("bash", "git", "grep", "uname"):
+                src = shutil.which(tool)
+                if src:
+                    (no_gl_bin / tool).symlink_to(src)
+
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+
+            # 1. Absent gitleaks emits [INFO] and succeeds.
+            absent = subprocess.run(
+                ["bash", ".githooks/pre-commit"],
+                cwd=repo,
+                env={"PATH": str(no_gl_bin), "HOME": str(tmp)},
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("[INFO] gitleaks not found in PATH", absent.stdout)
+
+            # 2. Present gitleaks runs staged redacted scan (with --config when .gitleaks.toml exists).
+            gl_env = {**os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}"}
+            subprocess.run(["bash", ".githooks/pre-commit"], cwd=repo, env=gl_env, check=True)
+            (repo / ".gitleaks.toml").write_text("[extend]\nuseDefault = true\n", encoding="utf-8")
+            subprocess.run(["bash", ".githooks/pre-commit"], cwd=repo, env=gl_env, check=True)
+            calls = log_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(calls[0], "protect --staged --no-banner --redact")
+            self.assertEqual(
+                calls[1],
+                f"protect --staged --no-banner --redact --config {repo.resolve()}/.gitleaks.toml",
+            )
 
 
 if __name__ == "__main__":

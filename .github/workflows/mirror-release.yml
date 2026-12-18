@@ -48,7 +48,7 @@ jobs:
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: refs/tags/${{ steps.resolve.outputs.tag }}
           fetch-depth: 1
@@ -97,9 +97,44 @@ jobs:
           (cd dist-mirror && sha256sum -c SHA256SUMS.txt)
 
           # Optional single-file tarball checksum sidecar if published
-          curl --fail --silent --location \
-            "${PKG_BASE}/reze-native-${TAG}.tar.gz.sha256" \
-            -o "dist-mirror/reze-native-${TAG}.tar.gz.sha256" || rm -f "dist-mirror/reze-native-${TAG}.tar.gz.sha256"
+          TARBALL="reze-native-${TAG}.tar.gz"
+          SIDECAR="${TARBALL}.sha256"
+          HTTP_CODE="$(curl --silent --show-error --location \
+            -o "dist-mirror/${SIDECAR}" \
+            -w '%{http_code}' \
+            "${PKG_BASE}/${SIDECAR}")"
+          if [[ "$HTTP_CODE" == "404" ]]; then
+            rm -f "dist-mirror/${SIDECAR}"
+            echo "No optional ${SIDECAR} sidecar published for ${TAG}; skipping sidecar check."
+          elif [[ "$HTTP_CODE" != "200" ]]; then
+            rm -f "dist-mirror/${SIDECAR}"
+            echo "ERROR: Failed downloading ${SIDECAR} (HTTP ${HTTP_CODE})" >&2
+            exit 1
+          else
+            if [[ ! -f "dist-mirror/${TARBALL}" ]]; then
+              echo "ERROR: ${SIDECAR} published without ${TARBALL}" >&2
+              exit 1
+            fi
+            NON_EMPTY="$(sed 's/\r$//' "dist-mirror/${SIDECAR}" | grep -v '^[[:space:]]*$' || true)"
+            if [[ "$(printf '%s\n' "$NON_EMPTY" | grep -c .)" -ne 1 ]]; then
+              echo "ERROR: Expected exactly one checksum line in ${SIDECAR}" >&2
+              exit 1
+            fi
+            if [[ "$NON_EMPTY" =~ ^[[:space:]]*([0-9a-fA-F]{64})[[:space:]]*$ ]]; then
+              SIDECAR_SHA="${BASH_REMATCH[1],,}"
+            elif [[ "$NON_EMPTY" =~ ^[[:space:]]*([0-9a-fA-F]{64})[[:space:]]+\*?([^[:space:]]+)[[:space:]]*$ ]]; then
+              SIDECAR_SHA="${BASH_REMATCH[1],,}"
+              SIDECAR_NAME="${BASH_REMATCH[2]}"
+              if [[ "$SIDECAR_NAME" != "$TARBALL" ]]; then
+                echo "ERROR: Sidecar filename '${SIDECAR_NAME}' does not match '${TARBALL}'" >&2
+                exit 1
+              fi
+            else
+              echo "ERROR: Invalid checksum format in ${SIDECAR}: ${NON_EMPTY}" >&2
+              exit 1
+            fi
+            printf '%s  %s\n' "$SIDECAR_SHA" "$TARBALL" | (cd dist-mirror && sha256sum -c -)
+          fi
 
       - name: Render release notes from CHANGELOG.md
         shell: bash
@@ -113,14 +148,16 @@ jobs:
             found { print }
           ' CHANGELOG.md)"
 
+          # Match scripts/ci/release-gitlab.sh: never publish placeholder notes.
+          if ! grep -qEv '^[[:space:]]*$|^## \[' <<<"${SECTION}"; then
+            echo "ERROR: CHANGELOG.md has no non-empty section for ${TAG} (looked for '## [${TAG}]' or '## [${TAG#v}]')" >&2
+            exit 1
+          fi
+
           {
             echo "> **Read-only GitHub Mirror** — Canonical repository, issue tracker, merge requests, and container registry live on [GitLab (${TAG})](${GITLAB_WEB_URL}/-/releases/${TAG})."
             echo ""
-            if [[ -n "${SECTION}" ]]; then
-              printf '%s\n' "${SECTION}"
-            else
-              echo "Release \`${TAG}\` mirrored from GitLab."
-            fi
+            printf '%s\n' "${SECTION}"
             echo ""
             echo "---"
             echo "- **Web Portal & Docs:** https://reze.lolocloud.xyz/releases"

@@ -14,7 +14,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
-from typing import Callable
+from typing import Callable, Sequence
 
 
 def _read_installer_version() -> str:
@@ -111,27 +111,36 @@ def validate_goldsrc_bsp(path: str) -> bool:
     return struct.unpack_from("<I", hdr, 0)[0] == 30
 
 
-def download_file(
+def _normalize_urls(
+    url: str | Sequence[str],
+    fallback_urls: Sequence[str] | None = None,
+) -> list[str]:
+    """Return ordered, deduplicated non-empty download URLs."""
+    if isinstance(url, (bytes, bytearray)):
+        raise TypeError("url must be a str or sequence of str, not bytes")
+    raw: list[str] = [url] if isinstance(url, str) else list(url)
+    if fallback_urls:
+        raw.extend(fallback_urls)
+    deduped: list[str] = []
+    for candidate in raw:
+        cleaned = candidate.strip()
+        if cleaned and cleaned not in deduped:
+            deduped.append(cleaned)
+    if not deduped:
+        raise ValueError("At least one download URL is required")
+    return deduped
+
+
+def _download_single_url(
     url: str,
     dest_path: str,
-    expected_sha256: str = "",
-    retries: int = 3,
-    timeout: int = 45,
-    user_agent: str = DEFAULT_USER_AGENT,
-    sha256_fn: Callable[[str], str] | None = None,
+    expected_sha256: str,
+    retries: int,
+    timeout: int,
+    user_agent: str,
+    checksum: Callable[[str], str],
 ) -> bool:
-    """Download and optionally verify a file, returning ``False`` only on HTTP 404.
-
-    A valid existing file is reused. Other failures are retried and ultimately
-    raise ``RuntimeError``; a checksum mismatch is never accepted.
-    """
-    os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
-    checksum = sha256_fn or sha256_file
-    if os.path.isfile(dest_path) and os.path.getsize(dest_path) > 0:
-        if not expected_sha256 or checksum(dest_path) == expected_sha256:
-            return True
-        os.remove(dest_path)
-
+    """Download and verify a single URL, returning ``False`` only on HTTP 404."""
     last_err: Exception | None = None
     for attempt in range(1, retries + 1):
         tmp_fd, tmp_path = tempfile.mkstemp(
@@ -167,6 +176,60 @@ def download_file(
         if attempt < retries:
             time.sleep(attempt)
     raise RuntimeError(f"Failed downloading {url}: {last_err}")
+
+
+def download_file(
+    url: str | Sequence[str],
+    dest_path: str,
+    expected_sha256: str = "",
+    retries: int = 3,
+    timeout: int = 45,
+    user_agent: str = DEFAULT_USER_AGENT,
+    sha256_fn: Callable[[str], str] | None = None,
+    fallback_urls: Sequence[str] | None = None,
+) -> bool:
+    """Download and optionally verify a file, returning ``False`` only on HTTP 404.
+
+    Accepts a single URL or an ordered sequence of URLs (plus optional
+    ``fallback_urls``). Multi-URL fallback requires ``expected_sha256`` so
+    every mirror candidate is strictly verified. A valid existing file is
+    reused; checksum mismatches are never accepted.
+    """
+    urls = _normalize_urls(url, fallback_urls)
+    if len(urls) > 1 and not expected_sha256:
+        raise ValueError("expected_sha256 is required for multi-URL fallback downloads")
+
+    os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+    checksum = sha256_fn or sha256_file
+    if os.path.isfile(dest_path) and os.path.getsize(dest_path) > 0:
+        if not expected_sha256 or checksum(dest_path) == expected_sha256:
+            return True
+        os.remove(dest_path)
+
+    if len(urls) == 1:
+        return _download_single_url(
+            urls[0], dest_path, expected_sha256, retries, timeout, user_agent, checksum
+        )
+
+    errors: list[str] = []
+    for idx, candidate in enumerate(urls):
+        has_next = idx + 1 < len(urls)
+        try:
+            if _download_single_url(
+                candidate, dest_path, expected_sha256, retries, timeout, user_agent, checksum
+            ):
+                return True
+            if has_next:
+                warn(f"Download source returned HTTP 404: {candidate}; trying fallback...")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(str(exc))
+            if has_next:
+                warn(f"Download failed from {candidate}: {exc}; trying fallback...")
+    if errors:
+        raise RuntimeError(
+            f"Failed downloading from all {len(urls)} URL(s): {'; '.join(errors)}"
+        )
+    return False
 
 
 def safe_extract_zip(

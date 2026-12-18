@@ -1,0 +1,11 @@
+title = "ReZE gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Exact non-secret documentation placeholders only"
+regexes = [
+  '''glpat-REPLACE_ME''',
+  '''CHANGE-ME-STRONG-RCON-PASSWORD''',
+]

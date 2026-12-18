@@ -7,11 +7,15 @@
 #   - ci-lint   (node:22-bookworm-slim): gitops-check, Python/Node/C++ unit tests, package smoke
 #   - ci-native (debian:bullseye-slim):  glibc 2.31 32-bit i386 C++20 native builds + pre-fetched SDKs
 
-FROM node:22-bookworm-slim AS ci-lint
+FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS ci-lint
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update -qq \
+ADD --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12 \
+    https://curl.se/ca/cacert.pem /etc/ssl/certs/ca-certificates.crt
+
+RUN chmod 0644 /etc/ssl/certs/ca-certificates.crt \
+    && apt-get update -qq \
     && apt-get install -y -qq --no-install-recommends \
         bash \
         binutils \
@@ -20,11 +24,12 @@ RUN apt-get update -qq \
         g++-multilib \
         git \
         python3 \
+        python3-yaml \
         shellcheck \
     && rm -rf /var/lib/apt/lists/*
 
 
-FROM debian:bullseye-slim AS ci-native
+FROM debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd AS ci-native
 
 # Debian 11 (bullseye) ships a glibc 2.31 toolchain, ensuring reze_mm_i386.so
 # never links against GLIBC_* symbols newer than 2.31. Bullseye reached
@@ -32,7 +37,11 @@ FROM debian:bullseye-slim AS ci-native
 ENV DEBIAN_FRONTEND=noninteractive \
     REZE_PREBAKED_SDK_DIR=/opt/reze-sdk
 
-RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do \
+ADD --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12 \
+    https://curl.se/ca/cacert.pem /etc/ssl/certs/ca-certificates.crt
+
+RUN chmod 0644 /etc/ssl/certs/ca-certificates.crt \
+    && for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do \
         if [ -f "$f" ]; then \
             sed -i 's|deb\.debian\.org|archive.debian.org|g; s|security\.debian\.org|archive.debian.org|g' "$f"; \
         fi; \
