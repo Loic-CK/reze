@@ -103,6 +103,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed GoldSrc `ShowMenu` client crashes caused by menus exceeding the
+  512-byte client buffer:
+  - Enforced a hard total-body byte cap under 512 bytes in `SendMenuPage`
+    (`native/src/bridge/regame_support.cpp`, `regame_internal.h`,
+    `regame_lifecycle.cpp`), dynamically shrinking page size or safely
+    truncating UTF-8 lines while preserving pagination navigation and avoiding
+    duplicate `\w` color prefixes.
+  - Compacted Extra Items labels and removed redundant leading `\w` prefixes in
+    `native/scripts/modules/shop/menus.js`, covered by
+    `tests/test_shop_menu_limits.py`.
+- Fixed escape-vehicle bot combat suppression and cabin blocking on moving
+  `func_tracktrain` / `func_train` vehicles (such as `ze_jurassicpark4`):
+  - Updated `native/scripts/addons/bots/vehicles.js` and
+    `native/scripts/addons/bots/vehicle_staging.js` so `onDeck` bots target and
+    fire at visible zombies without constantly jostling toward a fixed
+    `seatWorld` goal once settled.
+  - Updated `native/src/bridge/train_unblock.cpp` to nudge blocked `onTrain`
+    players horizontally inward while preserving `FL_ONGROUND` / `groundentity`
+    on the deck, covered by `tests/test_bot_vehicles.py`,
+    `tests/train_unblock_host_test.cpp`, and
+    `tests/yapb_vehicle_boarding_test.mjs`.
+- Fixed bot navigation hazards on `ze_potc_fabi` and `ze_parkour_fabi`:
+  - Added `buildDefensiveTrapMap()` in
+    `native/scripts/addons/bots/breakable_barrier.js` and guarded
+    `onBreakableDamage()` in `native/scripts/addons/bots/hazards.js` so human
+    bots do not prematurely break defensive trap pillars linked to crushing or
+    blocking doors.
+  - Added dynamic closed `func_door` / `func_door_rotating` blockage
+    reconciliation and `DETOUR` routing (with crouch-tunnel `FL_DUCKING`
+    handling) in `native/scripts/addons/bots/bridge_detour.js` and
+    `native/scripts/addons/bots/navigation.js`.
+  - Tightened narrow-beam probing, braking, and ledge-overshoot damping in
+    `native/scripts/addons/bots/narrow_beam.js`, added
+    `configs/reze/maps/ze_parkour_fabi.json` (`human_speed_multiplier: 1.0`),
+    and added tests in `tests/test_bot_map_hazards.py` and
+    `tests/yapb_map_hazards_test.mjs`.
+- Fixed FastDL default port `8080` startup collisions in `scripts/fastdl.sh` and
+  `start.sh` by auto-falling back to a free port when the default port is
+  occupied and propagating the selected FastDL URL, covered by
+  `tests/test_fastdl_port_fallback.py`.
 - Fixed live `reze_js_reload` aborting with
   `TypeError: entity removal is not permitted during reload preparation` on maps
   with dynamic escape zones (such as `ze_potc_fabi`) by skipping
