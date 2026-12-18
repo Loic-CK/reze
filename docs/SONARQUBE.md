@@ -67,14 +67,13 @@ docker run --rm \
   `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`, producing
   `build/native/compile_commands.json` referenced by
   [`sonar-project.properties`](../sonar-project.properties).
-- Because the stock `sonarsource/sonar-scanner-cli` image does not bundle
-  `g++-multilib` 32-bit system headers, CFamily may warn or fail if it tries
-  to probe `/usr/bin/c++` directly inside the scanner container. If that
-  happens in Cloud Build, either:
-  - Install/build a scanner image containing `g++-multilib` matching
-    `ci-native:bullseye`, **or**
-  - Temporarily exclude C++ paths when onboarding JS/Python/Docker analysis:
-    `-Dsonar.exclusions="native/src/**,native/ez_compat/**,..."`.
+- [`cloudbuild.sonar.yaml`](../cloudbuild.sonar.yaml) stages the pinned
+  `sonarsource/sonar-scanner-cli` binaries into `/workspace/.sonar-scanner` and
+  runs them inside `ci-lint:bookworm` (after installing `default-jre-headless`).
+  Because `ci-lint:bookworm` already bundles `g++-multilib`, `gcc-multilib`,
+  Node 22, Python 3, and `git` — and `export-compile-commands` ensures
+  `/workspace/sdk` exists — CFamily probes `/usr/bin/c++ -m32` and
+  `/usr/bin/cc -m32` natively without needing a custom scanner image.
 - Once your initial baseline passes, switch `_SONAR_WAIT_GATE` to `'true'` on
   the `reze-sonar-main` trigger to fail builds when the Quality Gate turns red.
 - For optional Python/JS/C++ coverage generation, see

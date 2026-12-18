@@ -18,6 +18,8 @@ class TestSonarQubeSetup(unittest.TestCase):
         text = props_path.read_text(encoding="utf-8")
         self.assertIn("sonar.host.url=https://sonarcloud.io", text)
         self.assertIn("sonar.cfamily.compile-commands=build/native/compile_commands.json", text)
+        self.assertIn(".sonar-scanner/**", text)
+        self.assertIn("sonar.python.version=", text)
         self.assertNotRegex(text, r"(?m)^sonar\.organization=")
         self.assertNotRegex(text, r"(?m)^sonar\.projectKey=")
         self.assertNotIn("sonar.token", text)
@@ -33,17 +35,23 @@ class TestSonarQubeSetup(unittest.TestCase):
         steps = {step["id"]: step for step in data["steps"]}
         self.assertEqual(
             list(steps.keys()),
-            ["check-sonar-config", "export-compile-commands", "sonar-scan"],
+            ["check-sonar-config", "stage-sonar-scanner", "export-compile-commands", "sonar-scan"],
         )
-        self.assertNotIn("secretEnv", steps["check-sonar-config"])
-        self.assertNotIn("secretEnv", steps["export-compile-commands"])
+        for step_id in ("check-sonar-config", "stage-sonar-scanner", "export-compile-commands"):
+            self.assertNotIn("secretEnv", steps[step_id])
         self.assertEqual(steps["sonar-scan"]["secretEnv"], ["SONAR_TOKEN"])
         self.assertRegex(
-            steps["sonar-scan"]["name"],
+            steps["stage-sonar-scanner"]["name"],
             r"^sonarsource/sonar-scanner-cli:[0-9][^\s@]+@sha256:[0-9a-f]{64}$",
         )
-        self.assertIn("CMAKE_EXPORT_COMPILE_COMMANDS=ON", " ".join(steps["export-compile-commands"]["args"]))
-        self.assertIn("scripts/lib/paths.sh", " ".join(steps["export-compile-commands"]["args"]))
+        self.assertTrue(steps["sonar-scan"]["name"].endswith("/ci-lint:bookworm"))
+        scan_script = " ".join(steps["sonar-scan"]["args"])
+        self.assertIn("/workspace/.sonar-scanner/bin/sonar-scanner", scan_script)
+        self.assertIn("default-jre-headless", scan_script)
+        export_script = " ".join(steps["export-compile-commands"]["args"])
+        self.assertIn("CMAKE_EXPORT_COMPILE_COMMANDS=ON", export_script)
+        self.assertIn("scripts/lib/paths.sh", export_script)
+        self.assertIn('-DREZE_SDK_DIR="$$PWD/sdk"', export_script)
 
     def test_build_native_exports_compile_commands(self):
         text = (ROOT / "scripts/build-native.sh").read_text(encoding="utf-8")
