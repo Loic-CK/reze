@@ -52,6 +52,7 @@ mkdir -p \
     stage/addons/amxmodx/modules \
     stage/configs \
     stage/configs/amxx \
+    stage/scripts/lib \
     stage/scripts/web \
     stage/licenses \
     stage/sprites
@@ -70,6 +71,8 @@ cp -a configs/reze/. stage/addons/reze/configs/
 cp configs/plugins-metamod-native.ini configs/plugins-metamod-coexistence.ini stage/configs/
 cp scripts/fastdl.py scripts/fastdl.sh stage/scripts/
 cp -a scripts/fastdl stage/scripts/
+cp scripts/lib/ipc_stats.py scripts/lib/paths.sh stage/scripts/lib/
+rm -rf stage/scripts/fastdl/__pycache__ stage/scripts/lib/__pycache__
 cp -a scripts/web/. stage/scripts/web/
 python3 scripts/generate_hud_sprites.py stage/sprites
 cp VERSION stage/

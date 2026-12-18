@@ -818,6 +818,7 @@ class TestReleasePipeline(unittest.TestCase):
             "gzip -n",
             "check-glibc.sh",
             "SHA256SUMS.txt",
+            "scripts/lib/ipc_stats.py",
         ):
             self.assertIn(token, pkg)
 

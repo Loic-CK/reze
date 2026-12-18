@@ -50,6 +50,10 @@ test -f "$TMP/hlds/cstrike/scripts/fastdl/fastdl_http.py" || {
     echo "[ci-smoke] ERROR: scripts/fastdl/ helpers missing from bundle" >&2
     exit 1
 }
+test -f "$TMP/hlds/cstrike/scripts/lib/ipc_stats.py" || {
+    echo "[ci-smoke] ERROR: scripts/lib/ipc_stats.py missing from bundle" >&2
+    exit 1
+}
 for rpg_entry in core.js chrome.css; do
     test -f "$TMP/hlds/cstrike/scripts/web/rpg/$rpg_entry" || {
         echo "[ci-smoke] ERROR: required /rpg entrypoint $rpg_entry missing from bundle" >&2
