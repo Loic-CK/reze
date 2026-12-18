@@ -263,7 +263,7 @@ def safe_extract_zip(
                 shutil.copyfileobj(src, dst)
             mode = (info.external_attr >> 16) & 0o777
             if mode & 0o111:
-                os.chmod(target, mode | 0o755)
+                os.chmod(target, 0o755)
             extracted.append(rel)
     return extracted
 

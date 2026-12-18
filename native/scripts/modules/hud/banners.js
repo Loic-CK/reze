@@ -167,7 +167,11 @@ export function showBanner(runtime, target, text, opts = {}) {
     const cur = laneTable[p.id];
     if (cur && now < cur.clearAt) {
       if (priority >= cur.priority && opts.toastFallback !== false) {
-        const flat = resolvedText.replace(/\s*\n+\s*/g, " — ");
+        const flat = resolvedText
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .join(" — ");
         showToast(runtime, p.id, flat, Math.min(holdTime, 2.5));
       }
       continue;

@@ -164,7 +164,7 @@ export function openRpgMenu(playerId, view = "root", page = 0) {
   }
   ensureProfileShape(profile);
   const v = String(view || "root");
-  const pg = Math.max(0, num(page, 0) | 0);
+  const pg = Math.max(0, Math.trunc(num(page, 0)));
   menuState.set(playerId, { view: v, page: pg });
   const { items } = buildMenuItems(playerId, profile, v, pg);
   if (items.length === 0) {

@@ -36,9 +36,9 @@ class TestSonarQubeSetup(unittest.TestCase):
         steps = {step["id"]: step for step in data["steps"]}
         self.assertEqual(
             list(steps.keys()),
-            ["check-sonar-config", "stage-sonar-scanner", "export-compile-commands", "sonar-scan"],
+            ["check-sonar-config", "stage-sonar-scanner", "export-compile-commands", "run-coverage", "sonar-scan"],
         )
-        for step_id in ("check-sonar-config", "stage-sonar-scanner", "export-compile-commands"):
+        for step_id in ("check-sonar-config", "stage-sonar-scanner", "export-compile-commands", "run-coverage"):
             self.assertNotIn("secretEnv", steps[step_id])
         self.assertEqual(steps["sonar-scan"]["secretEnv"], ["SONAR_TOKEN"])
         self.assertRegex(

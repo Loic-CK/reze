@@ -30,11 +30,48 @@ except ImportError:  # pragma: no cover - optional dependency in ci-lint
 sys.dont_write_bytecode = True
 
 RE_FENCE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
-RE_INLINE_CODE = re.compile(r"(`+)(?:(?!\1).)*?\1")
 RE_MD_LINK = re.compile(r"!?\[[^\]]*\]\(([^)\n]+)\)")
 RE_EXTERNAL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 RE_FM_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(.*)$")
 BLOCK_SCALARS = frozenset({">", ">-", ">+", "|", "|-", "|+"})
+
+
+def _strip_inline_code(line: str) -> str:
+    """Remove inline backtick code spans in linear time."""
+    if "`" not in line:
+        return line
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    while i < n:
+        if line[i] != "`":
+            out.append(line[i])
+            i += 1
+            continue
+        run_end = i
+        while run_end < n and line[run_end] == "`":
+            run_end += 1
+        tick_len = run_end - i
+        # Find a matching closing run of the exact same backtick length.
+        close_idx = -1
+        j = run_end
+        while j < n:
+            pos = line.find("`", j)
+            if pos == -1:
+                break
+            end = pos
+            while end < n and line[end] == "`":
+                end += 1
+            if end - pos == tick_len:
+                close_idx = end
+                break
+            j = end
+        if close_idx != -1:
+            i = close_idx
+        else:
+            out.append(line[i:run_end])
+            i = run_end
+    return "".join(out)
 
 
 def strip_code_preserving_lines(text: str) -> str:
@@ -50,7 +87,7 @@ def strip_code_preserving_lines(text: str) -> str:
                 fence_len = len(m.group(1))
                 out_lines.append("")
             else:
-                out_lines.append(RE_INLINE_CODE.sub("", line))
+                out_lines.append(_strip_inline_code(line))
         else:
             stripped = line.lstrip()
             if (

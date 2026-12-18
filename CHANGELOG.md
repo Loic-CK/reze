@@ -28,6 +28,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     runtime `reze` user.
   - `scripts/ci/package-smoke.sh`: replaced `test` conditionals with bash
     `[[ ... ]]` to match the rest of the script.
+- Wired SonarQube Cloud coverage and Phase 2 hygiene fixes:
+  - `scripts/docker/ci-builder.Dockerfile`: pre-baked `default-jre-headless` and
+    `python3-coverage` into `ci-lint:bookworm`.
+  - `scripts/run-coverage.sh`: upgraded Node coverage to LCOV
+    (`build/coverage/lcov.info`) across `tests/*_test.mjs` using
+    `--experimental-vm-modules` and added `--ci`/`--no-cpp`.
+  - `cloudbuild.sonar.yaml` & `sonar-project.properties`: added parallel
+    `run-coverage` step with fallback `apt-get` guards, wired
+    `python-coverage.xml` and `lcov.info`, and excluded non-instrumented
+    shell/Docker/CI paths from coverage metrics.
+  - `docs/SONARQUBE.md`: documented coverage wiring, pre-baked CI dependencies,
+    and `_SONAR_WAIT_GATE` transition criteria.
+  - Python/JS/HTML P3 hygiene fixes (`check_agent_docs.py`,
+    `check_js_modules.py`, `_dependencies.py`, `sync_roadmap_gitlab.py`,
+    `rpg_tree.html`, `discord_bridge.js`, `banners.js`, `menu.js`).
 
 ### Added
 

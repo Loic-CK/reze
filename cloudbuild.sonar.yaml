@@ -82,18 +82,38 @@ steps:
         test -s build/native/compile_commands.json
         echo "[sonar] Generated build/native/compile_commands.json (SDK=$$PWD/sdk)"
 
+  - id: 'run-coverage'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    waitFor: ['check-sonar-config']
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        if ! python3 -m coverage --version >/dev/null 2>&1; then
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends python3-coverage
+        fi
+        ./scripts/run-coverage.sh --ci --out build/coverage
+        test -s build/coverage/python-coverage.xml
+        test -s build/coverage/lcov.info
+        echo "[sonar] Generated Python and JS coverage reports under build/coverage/"
+
   - id: 'sonar-scan'
     name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
-    waitFor: ['export-compile-commands', 'stage-sonar-scanner']
+    waitFor: ['export-compile-commands', 'stage-sonar-scanner', 'run-coverage']
     secretEnv: ['SONAR_TOKEN']
     entrypoint: 'bash'
     args:
       - '-c'
       - |
         set -euo pipefail
-        export DEBIAN_FRONTEND=noninteractive
-        apt-get update -qq
-        apt-get install -y -qq --no-install-recommends default-jre-headless
+        if ! command -v java >/dev/null 2>&1; then
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends default-jre-headless
+        fi
         /workspace/.sonar-scanner/bin/sonar-scanner \
           -Dsonar.organization="${_SONAR_ORG}" \
           -Dsonar.projectKey="${_SONAR_PROJECT_KEY}" \

@@ -28,15 +28,20 @@ import sys
 IDENT = r"[A-Za-z_$][A-Za-z0-9_$]*"
 
 RE_IMPORT_FROM = re.compile(
-    r"\bimport\s+([^'\";]+?)\s+from\s*(['\"])([^'\"]+)\2", re.S)
+    r"\bimport\s+(\{[^}]*\}|\*\s+as\s+%s|%s(?:\s*,\s*(?:\{[^}]*\}|\*\s+as\s+%s))?)"
+    r"\s+from\s*(['\"])([^'\"]+)\2" % (IDENT, IDENT, IDENT),
+    re.S,
+)
 RE_IMPORT_SIDE = re.compile(r"\bimport\s*(['\"])([^'\"]+)\1")
 RE_EXPORT_FROM = re.compile(
-    r"\bexport\s+([^'\";]+?)\s+from\s*(['\"])([^'\"]+)\2", re.S)
+    r"\bexport\s+(\*(?:\s+as\s+%s)?|\{[^}]*\})\s+from\s*(['\"])([^'\"]+)\2" % IDENT,
+    re.S,
+)
 RE_EXPORT_DEFAULT = re.compile(r"\bexport\s+default\b")
 RE_EXPORT_DECL = re.compile(
     r"\bexport\s+(?:async\s+)?(?:function\s*\*?|class)\s+(%s)" % IDENT)
 RE_EXPORT_VAR = re.compile(
-    r"\bexport\s+(?:const|let|var)\s+([^;]+);", re.S)
+    r"\bexport\s+(?:const|let|var)\s+(\S[^;]*);", re.S)
 RE_EXPORT_VAR_NOSEMI = re.compile(r"\bexport\s+(?:const|let|var)\s+(%s)" % IDENT)
 RE_EXPORT_LIST = re.compile(r"\bexport\s*\{([^}]*)\}", re.S)
 RE_DYNAMIC_IMPORT = re.compile(r"\bimport\s*\(\s*(['\"])([^'\"]+)\1\s*\)")
