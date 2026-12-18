@@ -21,10 +21,10 @@ SLEEP 1
 
 # Spawn 2 YaPB bots and let the round start so entities/timers exist mid-round
 CMD reze_bot_quota 2
-SLEEP 3
-CMD reze_bot_status
 WAIT_FOR entered the game 20
-SLEEP 12
+SLEEP 2
+CMD reze_bot_status
+SLEEP 10
 CMD reze_native_status
 SLEEP 1
 

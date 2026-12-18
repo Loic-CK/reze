@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added the pre-RC 32-slot multi-map stress soak scenario and baseline
+  (`pre-rc-32slot-soak`):
+  - Added `tests/reze_pre_rc_soak.scenario` exercising parallel
+    `reze_mm_i386.so` + `amxmodx_mm_i386.so` (`reze_ez_amxx_i386.so` + bundled
+    EZ extra items) + `yapb.so` up to 31 bots across `ze_jurassicpark4`,
+    `ze_parkour_fabi`, and `ze_potc_fabi`, with combat/mayhem storms, live
+    mid-round `reze_js_reload`, `reze_precache_status` 512-slot checks, and
+    `tests/analyze_stress.py --fail-on-budget` profiling.
+  - Updated `tests/run_server_test.sh` so `METAMOD_REPLACE` scenarios that
+    explicitly load `amxmodx` still enforce `AMXX_ERROR_DELTA` and AMXX
+    runtime error checks.
+  - Documented the soak command and verified native `x86_64` telemetry and
+    precache headroom baseline in `docs/OPERATIONS.md`.
 - Expanded the zero-dependency Discord companion bot and HLDS bridge with live
   status, interactive report triage, opt-in notifications, profile/RPG lookups,
   scoped staff moderation, and `/setup` guild provisioning:
@@ -90,6 +103,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed live `reze_js_reload` aborting with
+  `TypeError: entity removal is not permitted during reload preparation` on maps
+  with dynamic escape zones (such as `ze_potc_fabi`) by skipping
+  `rebuildEscapeZones()` inside `initDirector()` in
+  `native/scripts/modules/director.js` while preserving rebuilds on
+  `map_start` and `cfg.onReload()`, covered by
+  `tests/test_js_lifecycle_contract.py`.
+- Fixed a race condition in `tests/reze_native_multimap.scenario` and
+  `tests/reze_native_hot_reload.scenario` by waiting for bots to enter the game
+  before querying `reze_bot_status`.
 - Fixed Discord bridge `map_start` events across map transitions and duplicate
   webhook deliveries:
   - Cleared `gameTime` cooldown stamps on `map_end` in

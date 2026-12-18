@@ -1,0 +1,197 @@
+# ReZE Native — Pre-RC 32-Slot Stress Soak & EZ Bridge Coexistence Scenario
+# Boots parallel ReZE Native + AMX Mod X (reze_ez_amxx_i386.so + bundled EZ
+# extra items) + YaPB at 32-slot capacity (31 bots) via METAMOD_REPLACE across:
+#   ze_jurassicpark4 -> ze_parkour_fabi -> ze_potc_fabi -> ze_jurassicpark4
+#
+# Measures idle, 31-bot combat storm, 31-bot mayhem storm, live mid-round
+# reze_js_reload, and multi-map transitions with reze_precache_status 512-slot
+# budget checks and REZE_PERF_BEGIN/REZE_PERF_END blocks for analyze_stress.py.
+
+MAP ze_jurassicpark4
+TIMEOUT 360
+METAMOD_REPLACE
+LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+LOAD_METAMOD addons/amxmodx/dlls/amxmodx_mm_i386.so
+LOAD_METAMOD addons/yapb/bin/yapb.so
+
+# ---------------------------------------------------------------------------
+# Boot & stack audit (ze_jurassicpark4)
+# ---------------------------------------------------------------------------
+WAIT_FOR Log file started 25
+SLEEP 2
+CMD meta list
+CMD amxx modules
+CMD amxx plugins
+CMD reze_precache_status
+CMD reze_native_status
+CMD reze_bot_status
+
+# ---------------------------------------------------------------------------
+# Phase 1: idle_0p — empty-server baseline
+# ---------------------------------------------------------------------------
+CMD reze_bot_quota 0
+SLEEP 3
+CMD reze_js_perf_reset
+SLEEP 4
+CMD stats
+SLEEP 4
+CMD stats
+CMD reze_js_perf_dump idle_0p
+SLEEP 1
+
+# ---------------------------------------------------------------------------
+# Phase 2: bots_31p_combat — 32-slot YaPB load + combat storm + human HUD storm
+# ---------------------------------------------------------------------------
+CMD set reze_enable_selftests 1
+CMD reze_enable_selftests 1
+CMD reze_js_reload
+SLEEP 2
+CMD reze_bot_quota 31
+SLEEP 14
+CMD reze_bot_status
+CMD reze_stress_storm human_hud on
+CMD reze_stress_storm combat
+WAIT_FOR \[ReZE-STRESS\] state=ACTIVE mode=combat 45
+CMD reze_js_perf_reset
+SLEEP 5
+CMD stats
+SLEEP 5
+CMD stats
+SLEEP 5
+CMD stats
+CMD reze_js_perf_dump bots_31p_combat
+SLEEP 1
+
+# ---------------------------------------------------------------------------
+# Phase 3: bots_31p_mayhem — 31-bot load + boss/gauntlet/materia mayhem storm
+# ---------------------------------------------------------------------------
+CMD reze_stress_storm mayhem
+WAIT_FOR \[ReZE-STRESS\] state=ACTIVE mode=mayhem 30
+SLEEP 2
+CMD reze_js_perf_reset
+SLEEP 5
+CMD stats
+SLEEP 5
+CMD stats
+SLEEP 5
+CMD stats
+CMD reze_js_perf_dump bots_31p_mayhem
+SLEEP 1
+
+# ---------------------------------------------------------------------------
+# Phase 4: post_reload — mid-round live hot-reload under 31-bot + EZ load
+# ---------------------------------------------------------------------------
+CMD reze_js_reload
+SLEEP 3
+CMD reze_js_reload
+SLEEP 3
+CMD reze_native_status
+CMD reze_bot_status
+CMD reze_precache_status
+CMD reze_js_perf_reset
+SLEEP 4
+CMD stats
+SLEEP 4
+CMD stats
+CMD reze_js_perf_dump post_reload
+SLEEP 1
+
+# ---------------------------------------------------------------------------
+# Map Transition 1: ze_jurassicpark4 -> ze_parkour_fabi
+# ---------------------------------------------------------------------------
+CMD reze_map ze_parkour_fabi
+WAIT_FOR Changing map to 'ze_parkour_fabi' 10
+WAIT_FOR Loading map "ze_parkour_fabi" 35
+SLEEP 14
+CMD reze_precache_status
+CMD reze_native_status
+CMD reze_bot_status
+CMD amxx modules
+CMD amxx plugins
+CMD reze_js_perf_reset
+SLEEP 5
+CMD stats
+SLEEP 5
+CMD stats
+CMD reze_js_perf_dump map_parkour_31p
+SLEEP 1
+
+# ---------------------------------------------------------------------------
+# Map Transition 2: ze_parkour_fabi -> ze_potc_fabi (+ mid-map reload)
+# ---------------------------------------------------------------------------
+CMD reze_map ze_potc_fabi
+WAIT_FOR Changing map to 'ze_potc_fabi' 10
+WAIT_FOR Loading map "ze_potc_fabi" 35
+SLEEP 14
+CMD reze_precache_status
+CMD reze_native_status
+CMD reze_bot_status
+CMD reze_js_reload
+SLEEP 3
+CMD reze_js_perf_reset
+SLEEP 5
+CMD stats
+SLEEP 5
+CMD stats
+CMD reze_js_perf_dump map_potc_31p
+SLEEP 1
+
+# ---------------------------------------------------------------------------
+# Map Transition 3: ze_potc_fabi -> ze_jurassicpark4
+# (Do not WAIT_FOR Loading map "ze_jurassicpark4" as it matches boot output.)
+# ---------------------------------------------------------------------------
+CMD reze_map ze_jurassicpark4
+WAIT_FOR Changing map to 'ze_jurassicpark4' 10
+SLEEP 14
+CMD reze_precache_status
+CMD reze_native_status
+CMD reze_bot_status
+CMD amxx modules
+CMD amxx plugins
+CMD reze_js_perf_reset
+SLEEP 4
+CMD stats
+CMD reze_js_perf_dump map_return_jp4_31p
+SLEEP 1
+
+# ---------------------------------------------------------------------------
+# Cleanup & exit
+# ---------------------------------------------------------------------------
+CMD reze_stress_storm stop
+CMD reze_bot_quota 0
+SLEEP 2
+CMD status
+CMD quit
+
+# ---------------------------------------------------------------------------
+# Assertions
+# ---------------------------------------------------------------------------
+EXPECT ReZE Native[[:space:]]+RUN
+EXPECT AMX Mod X[[:space:]]+RUN
+EXPECT YaPB[[:space:]]+RUN
+EXPECT [0-9]+ plugins, [0-9]+ running
+EXPECT ReZE Escapers-Zone.*running
+EXPECT reze_ez_xva.*running
+EXPECT \[ReZE-EZ\] Escapers-Zone compat active
+EXPECT \[ReZE YaPB\] backend=yapb available=true .*bots=(2[8-9]|3[0-1]) quota=31/
+EXPECT Changing map to 'ze_parkour_fabi'
+EXPECT Loading map "ze_parkour_fabi"
+EXPECT Changing map to 'ze_potc_fabi'
+EXPECT Loading map "ze_potc_fabi"
+EXPECT Changing map to 'ze_jurassicpark4'
+EXPECT map[[:space:]]*:[[:space:]]*ze_jurassicpark4
+EXPECT ReZE Precache Status
+EXPECT Engine Total : models=[0-9]+/512 sounds=[0-9]+/512 generic=[0-9]+/512
+EXPECT REZE_PERF_BEGIN:idle_0p
+EXPECT REZE_PERF_BEGIN:bots_31p_combat
+EXPECT REZE_PERF_BEGIN:bots_31p_mayhem
+EXPECT REZE_PERF_BEGIN:post_reload
+EXPECT REZE_PERF_BEGIN:map_parkour_31p
+EXPECT REZE_PERF_BEGIN:map_potc_31p
+EXPECT REZE_PERF_BEGIN:map_return_jp4_31p
+EXPECT_NOT FATAL ERROR
+EXPECT_NOT Sys_Error
+EXPECT_NOT ED_Alloc: no free edicts
+EXPECT_NOT \[ReZE-JS ERROR\]
+EXPECT_NOT Host_Error
+EXPECT_NOT Native ".*" is not bound

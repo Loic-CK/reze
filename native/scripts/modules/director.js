@@ -92,7 +92,7 @@ const triggerProcessor = createTriggerProcessor({
   triggerEscapeWin,
 });
 
-function loadDirectorConfig() {
+function loadDirectorConfig({ rebuildZones = true } = {}) {
   const loaded = readDirectorConfig({
     get: cfg.get,
     ensureProfile: mapprofile.ensureProfile,
@@ -121,8 +121,10 @@ function loadDirectorConfig() {
   triggerRules = loaded.triggerRules;
   mapBossRules = loaded.mapBossRules;
 
-  // Dynamic escape zones from map JSON
-  rebuildEscapeZones();
+  // Dynamic escape zones from map JSON (skip during initDirector reload
+  // preparation so restored live trigger boxes are not removed mid-reload;
+  // map_start and cfg.onReload rebuild them safely in the active context).
+  if (rebuildZones) rebuildEscapeZones();
 }
 
 function applySemiclipMode() {
@@ -481,7 +483,7 @@ export function initDirector() {
   const savedEscapeZoneIds = reze.state.get("director.escapeZoneIds");
   escapeController.restore(savedEscapeZoneIds);
 
-  loadDirectorConfig();
+  loadDirectorConfig({ rebuildZones: false });
   indexBspObjectives();
   syncAllSemiclipTeams();
 

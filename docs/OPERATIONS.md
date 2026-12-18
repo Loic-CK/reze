@@ -234,9 +234,31 @@ FASTDL=0 ./tests/run_server_test.sh tests/<scenario>.scenario
 | `reze_native_standalone.scenario` | Full standalone suite (`de_dust2`, `METAMOD_REPLACE`, ReZE + YaPB) |
 | `reze_native_jurassicpark4.scenario` | `ze_jurassicpark4` entities, `reze_bsp_dump`, `reze_standalone_selftest`, `reze_js_reload`, `reze_native_status` |
 | `reze_native_phase_a.scenario` | Native + YaPB Metamod replacement stack (`METAMOD_REPLACE`, zero AMXX) with `PERFLOG_MAX_MS 1.0` |
+| `reze_pre_rc_soak.scenario` | Pre-RC 32-slot `ze_*` multi-map soak (`reze_mm_i386.so` + `amxmodx_mm_i386.so`/`reze_ez_amxx_i386.so` + `yapb.so`, live `reze_js_reload`, `reze_precache_status`) |
 | `reze_yapb_bots.scenario` | YaPB ownership, quota, and reload contract |
 | `reze_yapb_ze.scenario` | 8-bot `ze_jurassicpark4` traversal and stuck smoke test |
 | `reze_without_yapb.scenario` | No-YaPB boot and unavailable-backend fallback |
+
+### Pre-RC 32-Slot Stress Soak Baseline (native `x86_64`)
+
+Validate sustained 32-slot Zombie Escape coexistence (`reze_mm_i386.so` + `amxmodx_mm_i386.so` with `reze_ez_amxx_i386.so` + `yapb.so`) across `ze_jurassicpark4` → `ze_parkour_fabi` → `ze_potc_fabi` → `ze_jurassicpark4` on isolated port `27099`:
+
+```bash
+./tests/run_stress_test.sh --scenario tests/reze_pre_rc_soak.scenario --fail-on-budget
+# Or run the harness + analyzer directly:
+FASTDL=0 ./tests/run_server_test.sh --log-dir /tmp/reze-pre-rc-soak tests/reze_pre_rc_soak.scenario
+python3 tests/analyze_stress.py --fail-on-budget --log /tmp/reze-pre-rc-soak/stdout.log
+```
+
+Verified native `x86_64` Linux baseline (`34/34` scenario assertions passing, `0` JS errors, `0` AMXX runtime errors, `0` watchdog trips, `0` perflog spikes `>= 1.0 ms`):
+
+| Metric / Map | Observed Baseline | Budget / Limit |
+| --- | --- | --- |
+| Worst active JS frame time | `0.058 ms` avg / `2.594 ms` p99 (`post_reload`); `0.03 ms` avg / `0.56–0.64 ms` p99 (31-bot combat/mayhem) | `<= 0.50 ms` avg / `<= 3.00 ms` p99 |
+| Engine FPS & OS footprint | `668.9–935.3 FPS`; `hlds_linux` `15.6%` avg CPU (`111.0%` max), `128.5 MB` avg RSS (`135.0 MB` max) | `1000` `sys_ticrate` |
+| `ze_jurassicpark4` precache | `models=206/512`, `sounds=326/512`, `generic=5/512` (stable after reloads & return) | `< 512` GoldSrc cap |
+| `ze_parkour_fabi` precache | `models=203/512`, `sounds=326/512`, `generic=4/512` | `< 512` GoldSrc cap |
+| `ze_potc_fabi` precache | `models=224/512`, `sounds=325/512`, `generic=5/512` | `< 512` GoldSrc cap |
 
 FastDL + `/rpg` web UI unit suite (no HLDS required):
 
