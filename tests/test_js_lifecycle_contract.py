@@ -130,6 +130,144 @@ const { createLifecycleRegistry } = await import(url);
         self.assertNotIn('reze.on("after_reload"', migrated_source)
         self.assertNotIn('reze.on("before_reload"', migrated_source)
 
+    def test_director_init_preserves_escape_zones_across_reload_preparation(self):
+        script = r"""
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+
+const directorUrl = new URL("./native/scripts/modules/director.js", `file://${process.cwd()}/`);
+const handlers = new Map();
+const reloadListeners = [];
+const savedState = new Map([["director.escapeZoneIds", [42]]]);
+let removed = [];
+let created = [];
+let nextId = 100;
+let reloadPreparation = true;
+
+const reze = {
+  server: { gameTime: 10, roundElapsed: 0, maxPlayers: 32 },
+  state: {
+    get: (k) => savedState.get(k),
+    set: (k, v) => savedState.set(k, v),
+  },
+  players: { all: () => [], alive: () => [], byId: () => null },
+  bsp: { getMapData: () => ({ valid: false, objectives: [] }) },
+  entities: {
+    byId: (id) => ({
+      id,
+      valid: true,
+      remove() {
+        if (reloadPreparation) {
+          throw new TypeError("entity removal is not permitted during reload preparation");
+        }
+        removed.push(id);
+      },
+    }),
+    createTriggerBox: (_mins, _maxs, label) => {
+      if (reloadPreparation) {
+        throw new TypeError("entity creation is not permitted during reload preparation");
+      }
+      const id = nextId++;
+      created.push({ id, label });
+      return { id, valid: true };
+    },
+    findByClass: () => [],
+  },
+  semiclip: { setMode() {}, setPlayerTeam() {} },
+  hud: { chat() {} },
+  WinStatus: { CTs: 2 },
+  on: (name, cb) => {
+    if (!handlers.has(name)) handlers.set(name, []);
+    handlers.get(name).push(cb);
+  },
+};
+const cfg = {
+  get: (_path, fallback) => fallback,
+  onReload: (cb) => reloadListeners.push(cb),
+};
+const core = {
+  Team: { HUMAN: 1, ZOMBIE: 2 },
+  State: { ACTIVE: "active" },
+  WinReason: { HUMANS_ESCAPED: "humans_escaped" },
+  InfectReason: { LATE_JOIN: "late_join" },
+  on() {},
+  emit() {},
+  getTeam: () => core.Team.HUMAN,
+  getState: () => core.State.ACTIVE,
+  getCounts: () => ({ aliveHumans: 0, aliveZombies: 0 }),
+  isHuman: () => false,
+  isZombie: () => false,
+  endRound: () => true,
+};
+const mapprofile = {
+  ensureProfile: () => ({
+    escapeZones: [{ label: "ESCAPE", mins: { x: 0, y: 0, z: 0 }, maxs: { x: 1, y: 1, z: 1 } }],
+    triggers: [],
+    breakables: [],
+  }),
+  toTriggerRules: () => [],
+  toBossRules: () => [],
+  toEscapeZones: (p) => p.escapeZones,
+  profileCurrentMap() {},
+};
+const context = vm.createContext({ console });
+const modules = new Map();
+const synthetic = (url, exports) => {
+  if (modules.has(url)) return modules.get(url);
+  const mod = new vm.SyntheticModule(Object.keys(exports), function () {
+    for (const [k, v] of Object.entries(exports)) this.setExport(k, v);
+  }, { context, identifier: url });
+  modules.set(url, mod);
+  return mod;
+};
+const load = (specifier, referring) => {
+  if (specifier === "reze") return synthetic("reze", reze);
+  const url = new URL(specifier, referring.identifier);
+  const mocks = new Map([
+    [new URL("../core/config.js", directorUrl).href, cfg],
+    [new URL("../core/engine.js", directorUrl).href, core],
+    [new URL("./mapprofile.js", directorUrl).href, mapprofile],
+  ]);
+  const mock = mocks.get(url.href);
+  if (mock) return synthetic(url.href, mock);
+  const mod = new vm.SourceTextModule(fs.readFileSync(url, "utf8"), {
+    context,
+    identifier: url.href,
+    initializeImportMeta() {},
+  });
+  modules.set(url.href, mod);
+  return mod;
+};
+const source = new vm.SourceTextModule(fs.readFileSync(directorUrl, "utf8"), {
+  context,
+  identifier: directorUrl.href,
+});
+await source.link(load);
+await source.evaluate();
+
+// Must not remove restored escape zone 42 or spawn boxes during reload prep
+source.namespace.initDirector();
+assert.deepEqual(removed, []);
+assert.deepEqual(created, []);
+assert.deepEqual(savedState.get("director.escapeZoneIds"), [42]);
+
+// Once active, map_start and cfg.onReload safely replace the restored box
+reloadPreparation = false;
+for (const cb of handlers.get("map_start") || []) cb();
+assert.deepEqual(Array.from(removed), [42]);
+assert.equal(created.length, 1);
+assert.deepEqual(Array.from(savedState.get("director.escapeZoneIds")), [100]);
+"""
+        result = subprocess.run(
+            ["node", "--no-warnings", "--experimental-vm-modules", "--input-type=module", "--eval", script],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

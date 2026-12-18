@@ -39,6 +39,7 @@ KEEP_LOGS=0
 VERBOSE=0
 SCENARIO_FILE=""
 METAMOD_REPLACE=0
+METAMOD_HAS_AMXX=0
 declare -a ADHOC_CMDS=()
 declare -a EXTRA_METAMOD=()
 
@@ -317,6 +318,9 @@ if (( ${#EXTRA_METAMOD[@]} > 0 || METAMOD_REPLACE == 1 )); then
             echo ""
         fi
         for mm_spec in "${EXTRA_METAMOD[@]}"; do
+            if [[ "$mm_spec" == *amxmodx* ]]; then
+                METAMOD_HAS_AMXX=1
+            fi
             if [[ "$mm_spec" == linux\ * || "$mm_spec" == win32\ * ]]; then
                 mm_line="$mm_spec"
                 mm_path="${mm_spec#* }"
@@ -331,7 +335,11 @@ if (( ${#EXTRA_METAMOD[@]} > 0 || METAMOD_REPLACE == 1 )); then
     } > "$TEMP_METAMOD_INI"
     START_EXTRA_ARGS+=(+localinfo mm_pluginsfile "$TEMP_METAMOD_REL")
     if [[ $METAMOD_REPLACE -eq 1 ]]; then
-        echo "[harness] standalone metamod ini: $TEMP_METAMOD_REL (${#EXTRA_METAMOD[@]} plugin(s); zero AMXX, production plugins.ini untouched)"
+        if [[ $METAMOD_HAS_AMXX -eq 1 ]]; then
+            echo "[harness] metamod ini: $TEMP_METAMOD_REL (${#EXTRA_METAMOD[@]} plugin(s); with AMXX coexistence, production plugins.ini untouched)"
+        else
+            echo "[harness] standalone metamod ini: $TEMP_METAMOD_REL (${#EXTRA_METAMOD[@]} plugin(s); zero AMXX, production plugins.ini untouched)"
+        fi
     else
         echo "[harness] temporary metamod ini: $TEMP_METAMOD_REL (${#EXTRA_METAMOD[@]} extra plugin(s); production plugins.ini untouched)"
     fi
@@ -556,8 +564,8 @@ else
     check_fail "Unexpected server exit code rc=$SERVER_RC (elapsed=${ELAPSED}s)"
 fi
 
-# 2. Zero AMXX runtime errors (skipped in standalone METAMOD_REPLACE mode)
-if [[ $METAMOD_REPLACE -eq 1 ]]; then
+# 2. Zero AMXX runtime errors (skipped in standalone METAMOD_REPLACE mode without AMXX)
+if [[ $METAMOD_REPLACE -eq 1 && $METAMOD_HAS_AMXX -eq 0 ]]; then
     check_pass "Standalone native mode (AMXX error_*.log check skipped)"
 else
     RUNTIME_ERR_REGEX='Run time error|\[AMXX\] Run time error|Displaying debug trace|Load fails:|Plugin file open error|Invalid plugin|Native ".*" is not bound'
