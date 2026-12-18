@@ -34,28 +34,28 @@ trap cleanup EXIT
 mkdir -p "$TMP/hlds/cstrike"
 tar -xzf "$BUNDLE" -C "$TMP/hlds/cstrike"
 
-test ! -e "$TMP/hlds/cstrike/addons/reze/scripts/tests" || {
+[[ ! -e "$TMP/hlds/cstrike/addons/reze/scripts/tests" ]] || {
     echo "[ci-smoke] ERROR: scripts/tests shipped in production bundle" >&2
     exit 1
 }
-test ! -e "$TMP/hlds/cstrike/addons/reze/scripts/types" || {
+[[ ! -e "$TMP/hlds/cstrike/addons/reze/scripts/types" ]] || {
     echo "[ci-smoke] ERROR: scripts/types shipped in production bundle" >&2
     exit 1
 }
-test -f "$TMP/hlds/cstrike/scripts/fastdl.py" || {
+[[ -f "$TMP/hlds/cstrike/scripts/fastdl.py" ]] || {
     echo "[ci-smoke] ERROR: scripts/fastdl.py missing from bundle" >&2
     exit 1
 }
-test -f "$TMP/hlds/cstrike/scripts/fastdl/fastdl_http.py" || {
+[[ -f "$TMP/hlds/cstrike/scripts/fastdl/fastdl_http.py" ]] || {
     echo "[ci-smoke] ERROR: scripts/fastdl/ helpers missing from bundle" >&2
     exit 1
 }
-test -f "$TMP/hlds/cstrike/scripts/lib/ipc_stats.py" || {
+[[ -f "$TMP/hlds/cstrike/scripts/lib/ipc_stats.py" ]] || {
     echo "[ci-smoke] ERROR: scripts/lib/ipc_stats.py missing from bundle" >&2
     exit 1
 }
 for rpg_entry in core.js chrome.css; do
-    test -f "$TMP/hlds/cstrike/scripts/web/rpg/$rpg_entry" || {
+    [[ -f "$TMP/hlds/cstrike/scripts/web/rpg/$rpg_entry" ]] || {
         echo "[ci-smoke] ERROR: required /rpg entrypoint $rpg_entry missing from bundle" >&2
         exit 1
     }
@@ -65,11 +65,11 @@ if [[ "$RPG_COUNT" -lt 10 ]]; then
     echo "[ci-smoke] ERROR: expected at least 10 modular /rpg assets, found $RPG_COUNT" >&2
     exit 1
 fi
-test -f "$TMP/hlds/cstrike/sprites/reze_boss_hp.spr" || {
+[[ -f "$TMP/hlds/cstrike/sprites/reze_boss_hp.spr" ]] || {
     echo "[ci-smoke] ERROR: sprites/reze_boss_hp.spr missing from bundle" >&2
     exit 1
 }
-test -f "$TMP/hlds/cstrike/sprites/reze_dmg_digits.spr" || {
+[[ -f "$TMP/hlds/cstrike/sprites/reze_dmg_digits.spr" ]] || {
     echo "[ci-smoke] ERROR: sprites/reze_dmg_digits.spr missing from bundle" >&2
     exit 1
 }
@@ -99,17 +99,17 @@ echo "[ci-smoke] /rpg -> HTTP $CODE"
 ASSET_CODE="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/rpg/assets/core.js)"
 echo "[ci-smoke] /rpg/assets/core.js -> HTTP $ASSET_CODE"
 
-test "$CODE" = "200" || {
+[[ "$CODE" == "200" ]] || {
     echo "[ci-smoke] ERROR: /rpg did not return 200 (got $CODE)" >&2
     exit 1
 }
-test "$ASSET_CODE" = "200" || {
+[[ "$ASSET_CODE" == "200" ]] || {
     echo "[ci-smoke] ERROR: /rpg asset did not return 200 (got $ASSET_CODE)" >&2
     exit 1
 }
 
 # Verify the shipped (extracted) binaries, not the unpackaged build tree.
-test -f "$TMP/hlds/cstrike/addons/reze/dlls/reze_mm_i386.so" || {
+[[ -f "$TMP/hlds/cstrike/addons/reze/dlls/reze_mm_i386.so" ]] || {
     echo "[ci-smoke] ERROR: addons/reze/dlls/reze_mm_i386.so missing from bundle" >&2
     exit 1
 }

@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Triaged the SonarQube baseline (`sonar-project.properties` multicriteria
+  exclusions for non-LLM CLI rules under `scripts/**/*.py` and CEF1 CSS/JS
+  fallbacks under `scripts/web/rpg*`) and resolved Phase 1 security/reliability
+  findings:
+  - `native/scripts/modules/profiles/auth.js`: removed the `Math.random()`
+    fallback in `randomHex()` so CSPRNG failures fail closed.
+  - `native/scripts/modules/admin/commands/core.js`: fixed the dead
+    `reloadConfig()` error branch check.
+  - `native/scripts/addons/weapons.js`: removed unused extra argument in
+    `openPrimaryMenu(id)` calls.
+  - `scripts/discord_bot/ws_client.py`: pinned `ssl.TLSVersion.TLSv1_2` as the
+    minimum TLS version for WSS connections.
+  - `scripts/docker/production.Dockerfile`: kept immutable `/opt/reze` scripts,
+    configs, entrypoint, and healthcheck owned by `root:root` rather than the
+    runtime `reze` user.
+  - `scripts/ci/package-smoke.sh`: replaced `test` conditionals with bash
+    `[[ ... ]]` to match the rest of the script.
+
 ### Added
 
 - Added the pre-RC 32-slot multi-map stress soak scenario and baseline

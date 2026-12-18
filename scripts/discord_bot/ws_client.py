@@ -70,6 +70,7 @@ class StdlibWebSocket:
         sock = raw_sock
         if use_tls:
             ctx = ssl.create_default_context()
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             sock = ctx.wrap_socket(raw_sock, server_hostname=host)
             sock.settimeout(timeout)
 

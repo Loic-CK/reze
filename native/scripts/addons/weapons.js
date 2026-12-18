@@ -406,7 +406,7 @@ export function openGunsMenu(id, skipChecks = false) {
 
   // No phantom first-spawn "Previous" option — jump straight to primary menu until player has selected once
   if (!hasSelectedOnce[id] || savedPrimary[id] < 0 || savedSecondary[id] < 0) {
-    openPrimaryMenu(id, 0);
+    openPrimaryMenu(id);
     return true;
   }
 
@@ -429,7 +429,7 @@ export function openGunsMenu(id, skipChecks = false) {
     },
     (_i, itemId) => {
       if (itemId === "new") {
-        openPrimaryMenu(id, 0);
+        openPrimaryMenu(id);
       } else if (itemId === "prev") {
         equipLoadout(id, savedPrimary[id], savedSecondary[id]);
       } else if (itemId === "auto") {

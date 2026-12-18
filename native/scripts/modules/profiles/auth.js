@@ -25,17 +25,13 @@ export function createProfileAccountApi({
   emitProfileLoaded,
 }) {
   const loginAttempts = new Map();
-  let randomHexCounter = 0;
 
   function randomHex(bytes = 16) {
     const n = Math.max(1, Math.floor(Number(bytes) || 16));
-    if (typeof reze.server.randomHex === "function") {
-      return String(reze.server.randomHex(n)).slice(0, n * 2);
+    if (typeof reze.server.randomHex !== "function") {
+      throw new Error("[ReZE Auth] CSPRNG unavailable: reze.server.randomHex is required.");
     }
-    randomHexCounter++;
-    return reze.server
-      .sha256(`${Date.now()}:${randomHexCounter}:${Math.random()}:${Math.random()}:${n}`)
-      .slice(0, n * 2);
+    return String(reze.server.randomHex(n)).slice(0, n * 2);
   }
 
   function loginRateKey(playerId, ip) {

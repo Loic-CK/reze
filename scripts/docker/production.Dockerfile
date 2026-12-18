@@ -21,13 +21,13 @@ RUN chmod 0644 /etc/ssl/certs/ca-certificates.crt \
     && useradd --uid 1000 --create-home reze \
     && mkdir -p /data /opt/reze/scripts /opt/reze/configs \
         /opt/reze-seed/hlds/cstrike /tmp/reze-release \
-    && chown -R reze:reze /data /opt/reze /opt/reze-seed
+    && chown -R reze:reze /data /opt/reze-seed
 
 # Stable layer: install-stack + reze-assets rarely change between releases, so
 # placing them before VERSION and reze-native.tar.gz lets BuildKit reuse this
 # layer across releases via --cache-from.
-COPY --chown=reze:reze scripts/install_assets.py /opt/reze/scripts/
-COPY --chown=reze:reze scripts/install/ /opt/reze/scripts/install/
+COPY scripts/install_assets.py /opt/reze/scripts/
+COPY scripts/install/ /opt/reze/scripts/install/
 COPY --chown=reze:reze build/docker/reze-assets.tar.gz /tmp/reze-assets/reze-assets.tar.gz
 
 RUN python3 /opt/reze/scripts/install_assets.py install-stack \
@@ -38,16 +38,16 @@ RUN python3 /opt/reze/scripts/install_assets.py install-stack \
     && rm -rf /tmp/reze-assets /opt/reze-seed/cache
 
 # Volatile release layer: changes on every ReZE release (fast ~2s rebuild).
-COPY --chown=reze:reze start.sh VERSION /opt/reze/
-COPY --chown=reze:reze scripts/fastdl.py scripts/fastdl.sh scripts/discord_bot.py scripts/discord-bot.sh /opt/reze/scripts/
-COPY --chown=reze:reze scripts/lib/ /opt/reze/scripts/lib/
-COPY --chown=reze:reze scripts/fastdl/ /opt/reze/scripts/fastdl/
-COPY --chown=reze:reze scripts/discord_bot/ /opt/reze/scripts/discord_bot/
-COPY --chown=reze:reze scripts/web/ /opt/reze/scripts/web/
-COPY --chown=reze:reze configs/plugins-metamod-native.ini configs/plugins-metamod-coexistence.ini \
+COPY start.sh VERSION /opt/reze/
+COPY scripts/fastdl.py scripts/fastdl.sh scripts/discord_bot.py scripts/discord-bot.sh /opt/reze/scripts/
+COPY scripts/lib/ /opt/reze/scripts/lib/
+COPY scripts/fastdl/ /opt/reze/scripts/fastdl/
+COPY scripts/discord_bot/ /opt/reze/scripts/discord_bot/
+COPY scripts/web/ /opt/reze/scripts/web/
+COPY configs/plugins-metamod-native.ini configs/plugins-metamod-coexistence.ini \
      configs/users.ini.example configs/server.cfg.example /opt/reze/configs/
-COPY --chown=reze:reze scripts/docker/production-entrypoint.sh /usr/local/bin/reze-entrypoint
-COPY --chown=reze:reze scripts/docker/healthcheck.py /usr/local/bin/reze-healthcheck
+COPY scripts/docker/production-entrypoint.sh /usr/local/bin/reze-entrypoint
+COPY scripts/docker/healthcheck.py /usr/local/bin/reze-healthcheck
 COPY --chown=reze:reze build/docker/reze-native.tar.gz /tmp/reze-release/reze-native.tar.gz
 
 RUN chmod 755 /usr/local/bin/reze-entrypoint /usr/local/bin/reze-healthcheck /opt/reze/start.sh /opt/reze/scripts/fastdl.sh /opt/reze/scripts/discord-bot.sh \
