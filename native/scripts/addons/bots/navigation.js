@@ -448,7 +448,10 @@ export function createNavigation({
 
   function tick1Hz(roundKey) {
     if (isMovementHeld()) return;
-    const brokenBridges = bridgeDetour.reconcileBridges();
+    const obstacles = {
+      bridges: bridgeDetour.reconcileBridges(),
+      doors: bridgeDetour.reconcileDoors(),
+    };
 
     const now = Number(reze.server?.gameTime) || 0;
     const humans = getLivePlayers(reze).filter((p) => !core.isZombie?.(p.id));
@@ -575,7 +578,7 @@ export function createNavigation({
         }
       }
 
-      if (bridgeDetour.tickBot1Hz(id, state, escapeOrigin, hasGraph, brokenBridges, now)) {
+      if (bridgeDetour.tickBot1Hz(id, state, escapeOrigin, hasGraph, obstacles, now, roundKey)) {
         narrowBeam.onBotCleared(id);
         recoveries += 1;
       }
@@ -598,7 +601,7 @@ export function createNavigation({
       driveClimbSession(id, session, player, state, roundKey, now);
     }
     waterRecovery.tick10Hz(roundKey);
-    bridgeDetour.tick10Hz(climbSessions);
+    bridgeDetour.tick10Hz(climbSessions, roundKey);
     breakableBarrier.tick10Hz(roundKey);
     narrowBeam.tick10Hz(roundKey);
   }

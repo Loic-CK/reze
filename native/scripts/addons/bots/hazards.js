@@ -1,6 +1,8 @@
 import { FL_DUCKING, FL_ONGROUND } from "../../core/constants.js";
 import { clamp } from "../../core/utils.js";
 import {
+  buildDefensiveTrapMap,
+  distToBoxXY,
   hasVerticalPassageNodes,
   isOverheadBarrierForOrigin,
   isWalkableBridgeBounds,
@@ -20,6 +22,10 @@ const LEDGE_OFFSETS = [
   [-36, 0],
   [0, 36],
   [0, -36],
+  [28, 28],
+  [28, -28],
+  [-28, 28],
+  [-28, -28],
 ];
 
 function isNearLedgeDrop(reze, player, id) {
@@ -84,8 +90,53 @@ export function createHazards({
   let activeBossState = null;
   let ignoreEnemiesForBoss = false;
   let walkableBreakableBoxes = null;
+  let defensiveTrapLookup = null;
   const nonWalkableBreakables = new Set();
   let recoveries = 0;
+
+  function getTrapLookup() {
+    if (!defensiveTrapLookup) {
+      const entities =
+        progression.getEntities?.() ??
+        (typeof reze.bsp?.getEntities === "function" ? reze.bsp.getEntities() : []);
+      defensiveTrapLookup = buildDefensiveTrapMap(entities);
+    }
+    return defensiveTrapLookup;
+  }
+
+  function isSafeDefensiveTrapTrigger(trapDoors, aliveHumans, zombies) {
+    if (!Array.isArray(trapDoors) || trapDoors.length === 0 || zombies.length === 0) return false;
+    for (const door of trapDoors) {
+      const center = door?.center;
+      if (!center) return false;
+      for (const h of aliveHumans) {
+        const nearDoor = door.box
+          ? distToBoxXY(h.origin, door.box) <= 140 && h.origin.z <= door.box.maxZ + 80
+          : dist3D(h.origin, center) <= 160;
+        if (nearDoor) return false;
+      }
+      let nearZm = null;
+      let nearZmDist = Infinity;
+      for (const z of zombies) {
+        const d = door.box ? distToBoxXY(z.origin, door.box) : dist3D(z.origin, center);
+        if (d < nearZmDist) {
+          nearZmDist = d;
+          nearZm = z;
+        }
+      }
+      if (!nearZm || nearZmDist > 700) return false;
+      const dx = nearZm.origin.x - center.x;
+      const dy = nearZm.origin.y - center.y;
+      const len = Math.hypot(dx, dy);
+      if (len <= 1) return false;
+      const ux = dx / len;
+      const uy = dy / len;
+      for (const h of aliveHumans) {
+        if ((h.origin.x - center.x) * ux + (h.origin.y - center.y) * uy >= -32) return false;
+      }
+    }
+    return true;
+  }
 
   function restoreDuckedBot(id) {
     if (!duckedByHazards.has(id)) return;
@@ -122,6 +173,7 @@ export function createHazards({
     activeBossState = null;
     ignoreEnemiesForBoss = false;
     walkableBreakableBoxes = null;
+    defensiveTrapLookup = null;
     nonWalkableBreakables.clear();
   }
 
@@ -526,6 +578,20 @@ export function createHazards({
     const maxPlayers = Number(reze.server?.maxPlayers || 32);
     const boss = resolveActiveBoss(maxPlayers);
     if (boss?.active && Number(boss.ent) === Number(ev.entity.id)) return;
+    const trapDoors = getTrapLookup().getDoorsForEntity(ev.entity);
+    if (trapDoors) {
+      const allPlayers = typeof reze.players?.all === "function" ? reze.players.all() : [];
+      const aliveHumans = allPlayers.filter(
+        (p) => p?.connected && p.alive && !p.hltv && !core.isZombie?.(p.id) && p.origin
+      );
+      const zombies = allPlayers.filter(
+        (p) => p?.connected && p.alive && !p.hltv && core.isZombie?.(p.id) && p.origin
+      );
+      if (!isSafeDefensiveTrapTrigger(trapDoors, aliveHumans, zombies)) {
+        ev.cancel?.();
+      }
+      return;
+    }
     if (isBarrierTargeted(ev.entity)) return;
     if (isWalkableBreakableBridge(ev.entity)) {
       const box = resolveBreakableBox(ev.entity);
@@ -561,7 +627,8 @@ export function createHazards({
         diag.mode === "WATER" ||
         diag.mode === "BYPASS" ||
         diag.mode === "BREAK" ||
-        diag.mode === "BEAM"
+        diag.mode === "BEAM" ||
+        diag.mode === "DETOUR"
       ) {
         continue;
       }
