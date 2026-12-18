@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 ARG REZE_TAG=unknown
 LABEL org.opencontainers.image.title="ReZE dedicated server" \
@@ -12,9 +12,8 @@ ADD --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0
     https://curl.se/ca/cacert.pem /etc/ssl/certs/ca-certificates.crt
 
 RUN chmod 0644 /etc/ssl/certs/ca-certificates.crt \
-    && sed -i 's|http://deb\.debian\.org|https://archive.debian.org|g; s|http://security\.debian\.org|https://archive.debian.org|g' /etc/apt/sources.list \
     && dpkg --add-architecture i386 \
-    && apt-get -o Acquire::Check-Valid-Until=false update -qq \
+    && apt-get update -qq \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
         bash ca-certificates curl libc6:i386 libgcc-s1:i386 libstdc++6:i386 \
         p7zip-full unar libarchive-tools python3 rsync procps iproute2 util-linux \
@@ -48,9 +47,10 @@ COPY --chown=reze:reze scripts/web/ /opt/reze/scripts/web/
 COPY --chown=reze:reze configs/plugins-metamod-native.ini configs/plugins-metamod-coexistence.ini \
      configs/users.ini.example configs/server.cfg.example /opt/reze/configs/
 COPY --chown=reze:reze scripts/docker/production-entrypoint.sh /usr/local/bin/reze-entrypoint
+COPY --chown=reze:reze scripts/docker/healthcheck.py /usr/local/bin/reze-healthcheck
 COPY --chown=reze:reze build/docker/reze-native.tar.gz /tmp/reze-release/reze-native.tar.gz
 
-RUN chmod 755 /usr/local/bin/reze-entrypoint /opt/reze/start.sh /opt/reze/scripts/fastdl.sh /opt/reze/scripts/discord-bot.sh \
+RUN chmod 755 /usr/local/bin/reze-entrypoint /usr/local/bin/reze-healthcheck /opt/reze/start.sh /opt/reze/scripts/fastdl.sh /opt/reze/scripts/discord-bot.sh \
     && tar -xzf /tmp/reze-release/reze-native.tar.gz -C /opt/reze-seed/hlds/cstrike \
     && python3 /opt/reze/scripts/install_assets.py configure-cstrike \
         --repo-root /opt/reze --hlds-dir /opt/reze-seed/hlds --no-amxx --public-ip 127.0.0.1 \
@@ -69,5 +69,5 @@ USER reze
 WORKDIR /data
 EXPOSE 27099/udp 27099/tcp 8080/tcp
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15m --retries=3 \
-    CMD pgrep -x hlds_linux >/dev/null || exit 1
+    CMD ["/usr/local/bin/reze-healthcheck"]
 ENTRYPOINT ["/usr/local/bin/reze-entrypoint"]

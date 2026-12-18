@@ -14,6 +14,8 @@ START_SH="$ROOT_DIR/start.sh"
 
 # shellcheck source=scripts/lib/paths.sh
 source "$ROOT_DIR/scripts/lib/paths.sh"
+# shellcheck source=tests/lib/port_guard.sh
+source "$SCRIPT_DIR/lib/port_guard.sh"
 
 HLDS_ROOT="$(resolve_hlds_root)"
 AMXX_LOGS_DIR="$HLDS_ROOT/hlds/cstrike/addons/amxmodx/logs"
@@ -104,17 +106,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Safety guard: PORT must be a base-10 integer in 1..65535, and automated
-# tests must never run against the live server port. The 10#$PORT numeric
-# comparison rejects leading-zero forms like "027015" that string equality misses.
-if ! [[ "$PORT" =~ ^[0-9]{1,10}$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
-    echo "[harness] ERROR: invalid PORT '$PORT' (expected a base-10 integer in 1..65535)." >&2
-    exit 2
-fi
-if (( 10#$PORT == 27015 )); then
-    echo "[harness] ERROR: refusing to run tests on live port 27015 (use default 27099)." >&2
-    exit 2
-fi
+assert_safe_test_port "$PORT" "harness" || exit $?
 
 if [[ -z "$SCENARIO_FILE" && ${#ADHOC_CMDS[@]} -eq 0 ]]; then
     echo "ERROR: Provide a scenario file or at least one --cmd." >&2
@@ -378,22 +370,35 @@ wait_for_pattern() {
         step_deadline=$DEADLINE
     fi
     [[ $VERBOSE -eq 1 ]] && echo "[harness] WAIT_FOR /$pattern/ (max ${step_timeout}s)"
+    local offset=0 cur_size chunk_bytes last_len now chunk_file="$WORK_DIR/wait_chunk.tmp"
     while true; do
-        if tr -d '\r' < "$STDOUT_RAW" | grep -Eq -- "$pattern"; then
-            return 0
+        cur_size="$(wc -c < "$STDOUT_RAW" 2>/dev/null | tr -d ' ')"
+        cur_size="${cur_size:-0}"
+        (( cur_size < offset )) && offset=0
+        if (( cur_size > offset )); then
+            tail -c "+$((offset + 1))" "$STDOUT_RAW" > "$chunk_file"
+            if tr -d '\r' < "$chunk_file" | grep -Eq -- "$pattern"; then rm -f "$chunk_file"; return 0; fi
+            # Advance only past the last '\n' so partial lines / split '\r\n' are re-checked.
+            chunk_bytes="$(wc -c < "$chunk_file" | tr -d ' ')"
+            if (( chunk_bytes > 0 )); then
+                if [[ "$(tail -c 1 "$chunk_file" | wc -l | tr -d ' ')" == "1" ]]; then
+                    offset=$((offset + chunk_bytes))
+                else
+                    last_len="$(LC_ALL=C awk 'END { print length($0) }' "$chunk_file")"
+                    (( chunk_bytes > last_len )) && offset=$((offset + chunk_bytes - last_len))
+                fi
+            fi
         fi
         if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-            EARLY_EXIT=1
+            rm -f "$chunk_file"; EARLY_EXIT=1
             echo "[harness] WARN: Server exited while waiting for /$pattern/" >&2
             return 1
         fi
-        local now
         now="$(date +%s)"
         if (( now >= step_deadline )); then
+            rm -f "$chunk_file"
             echo "[harness] WARN: Timed out waiting for /$pattern/" >&2
-            if (( now >= DEADLINE )); then
-                TIMED_OUT=1
-            fi
+            (( now >= DEADLINE )) && TIMED_OUT=1
             return 1
         fi
         sleep 0.2
@@ -548,7 +553,7 @@ check_fail() {
 
 # 1. Clean boot & clean shutdown
 # Note: hlds_run's `quit 0` prints "Server Quit" and intentionally ends with `kill -2 $$` (exit 130).
-CRASH_REGEX='Server Failed|Segmentation fault|core dumped|Aborted \(core dumped\)|FATAL ERROR|Sys_Error|SZ_GetSpace|ED_Alloc: no free edicts|Assertion .* failed|double free|stack smashing detected|terminate called|\[META\] ERROR: dll: (Failed query|Not loading) plugin'
+CRASH_REGEX='Server Failed|Segmentation fault|core dumped|Aborted \(core dumped\)|FATAL ERROR|Sys_Error|SZ_GetSpace|ED_Alloc: no free edicts|Assertion .* failed|double free|stack smashing detected|terminate called|AddressSanitizer|UndefinedBehaviorSanitizer|LeakSanitizer|ThreadSanitizer|:[0-9]+: runtime error:|\[META\] ERROR: dll: (Failed query|Not loading) plugin'
 crash_line="$(grep -Ev '\[META\] ERROR: dll: Not loading plugin .*; already loaded \(status=running\)' "$STDOUT_CLEAN" | grep -Em1 "$CRASH_REGEX" || true)"
 if [[ $TIMED_OUT -ne 0 ]]; then
     check_fail "Server timed out (limit=${EFFECTIVE_TIMEOUT}s, elapsed=${ELAPSED}s)"

@@ -1,0 +1,159 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Dependency tracking for ReZE Dockerfiles, GitHub Actions, pinned SDK commits, stack artifacts, and pinned CI scanner/SBOM images.",
+  "extends": [
+    "config:recommended"
+  ],
+  "automerge": false,
+  "dockerfile": {
+    "enabled": true,
+    "managerFilePatterns": [
+      "/^scripts/docker/(?:.*\\.)?Dockerfile$/"
+    ]
+  },
+  "docker-compose": {
+    "enabled": true,
+    "managerFilePatterns": [
+      "/^deploy/compose\\.ya?ml$/"
+    ]
+  },
+  "github-actions": {
+    "enabled": true,
+    "managerFilePatterns": [
+      "/^\\.github/workflows/.*\\.ya?ml$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "description": "Pinned Metamod-R SDK commit in scripts/fetch-sdk.sh",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts/fetch-sdk\\.sh$/"
+      ],
+      "matchStrings": [
+        "METAMOD_R_REV=\"\\$\\{METAMOD_R_REV:-(?<currentDigest>[0-9a-f]{40})\\}\""
+      ],
+      "depNameTemplate": "theAsmodai/metamod-r",
+      "currentValueTemplate": "master",
+      "datasourceTemplate": "git-refs"
+    },
+    {
+      "description": "Pinned QuickJS-ng SDK commit in scripts/fetch-sdk.sh",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts/fetch-sdk\\.sh$/"
+      ],
+      "matchStrings": [
+        "QUICKJS_NG_REV=\"\\$\\{QUICKJS_NG_REV:-(?<currentDigest>[0-9a-f]{40})\\}\""
+      ],
+      "depNameTemplate": "quickjs-ng/quickjs",
+      "currentValueTemplate": "master",
+      "datasourceTemplate": "git-refs"
+    },
+    {
+      "description": "Pinned ReGameDLL_CS SDK commit in scripts/fetch-sdk.sh",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts/fetch-sdk\\.sh$/"
+      ],
+      "matchStrings": [
+        "REGAMEDLL_REV=\"\\$\\{REGAMEDLL_REV:-(?<currentDigest>[0-9a-f]{40})\\}\""
+      ],
+      "depNameTemplate": "s1lentq/ReGameDLL_CS",
+      "currentValueTemplate": "master",
+      "datasourceTemplate": "git-refs"
+    },
+    {
+      "description": "Pinned ReHLDS SDK commit in scripts/fetch-sdk.sh",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts/fetch-sdk\\.sh$/"
+      ],
+      "matchStrings": [
+        "REHLDS_REV=\"\\$\\{REHLDS_REV:-(?<currentDigest>[0-9a-f]{40})\\}\""
+      ],
+      "depNameTemplate": "rehlds/ReHLDS",
+      "currentValueTemplate": "master",
+      "datasourceTemplate": "git-refs"
+    },
+    {
+      "description": "Pinned GitHub release stack artifacts (ReHLDS, ReGameDLL_CS, Metamod-R, ReAPI) in scripts/install_assets.py; update corresponding sha256 manually on bump.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts/install_assets\\.py$/"
+      ],
+      "matchStrings": [
+        "\"version\":\\s*\"(?<currentValue>[^\"]+)\",\\s*\"filename\":\\s*\"[^\"]+\",\\s*\"url\":\\s*\"https://github\\.com/(?<depName>[^/]+/[^/]+)/releases/download/[0-9][^/]*/[^\"]+\""
+      ],
+      "datasourceTemplate": "github-releases"
+    },
+    {
+      "description": "Pinned YaPB source commit in scripts/install_assets.py (uses continuous release tag); update version, mirror URL, and sha256 manually on bump.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts/install_assets\\.py$/"
+      ],
+      "matchStrings": [
+        "\"yapb\":\\s*\\{[\\s\\S]*?\"source_commit\":\\s*\"(?<currentDigest>[0-9a-f]{40})\""
+      ],
+      "depNameTemplate": "yapb/yapb",
+      "currentValueTemplate": "master",
+      "datasourceTemplate": "git-refs"
+    },
+    {
+      "description": "Pinned scanner and SBOM OCI images in cloudbuild.release.yaml",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^cloudbuild\\.release\\.yaml$/"
+      ],
+      "matchStrings": [
+        "\"(?<depName>ghcr\\.io/(?:aquasecurity/trivy|anchore/syft)):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "Pinned SonarQube Cloud scanner image in cloudbuild.sonar.yaml",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^cloudbuild\\.sonar\\.yaml$/"
+      ],
+      "matchStrings": [
+        "name:\\s*'(?<depName>sonarsource/sonar-scanner-cli):(?<currentValue>[^@']+)@(?<currentDigest>sha256:[0-9a-f]{64})'"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Group minor and patch updates for CI tooling and actions",
+      "matchManagers": [
+        "github-actions",
+        "dockerfile",
+        "docker-compose"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "groupName": "ci and container minor/patch updates",
+      "automerge": false
+    },
+    {
+      "description": "Group SDK commit bumps separately; requires native rebuild and ABI check",
+      "matchFileNames": [
+        "scripts/fetch-sdk.sh"
+      ],
+      "groupName": "pinned native SDK commits",
+      "automerge": false
+    },
+    {
+      "description": "Require manual SHA-256 verification for stack artifact updates in install_assets.py",
+      "matchFileNames": [
+        "scripts/install_assets.py"
+      ],
+      "groupName": "server stack artifacts (verify sha256)",
+      "automerge": false
+    }
+  ]
+}

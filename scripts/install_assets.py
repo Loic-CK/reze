@@ -13,7 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Sequence
 
 if __package__:
     from .install import _assets, _common, _config, _dependencies, _ez_items, _provision
@@ -24,7 +24,7 @@ else:
     from install import _assets, _common, _config, _dependencies, _ez_items, _provision
 
 
-USER_AGENT = "reze-installer/1.3.0"
+USER_AGENT = _common.DEFAULT_USER_AGENT
 DEFAULT_GITLAB_PROJECT_ID = "89494150"
 DEFAULT_ASSETS_VERSION = "1.0.0"
 DEFAULT_ASSETS_URL = (
@@ -38,6 +38,10 @@ DEFAULT_ASSETS_SHA256 = (
 DEFAULT_ASSETS_PACKAGE_BASE = (
     f"https://gitlab.com/api/v4/projects/{DEFAULT_GITLAB_PROJECT_ID}"
     f"/packages/generic/reze-assets/{DEFAULT_ASSETS_VERSION}"
+)
+DEFAULT_YAPB_MIRROR_URL = (
+    f"https://gitlab.com/api/v4/projects/{DEFAULT_GITLAB_PROJECT_ID}"
+    "/packages/generic/yapb/4.8.1437/yapb-4.8.1437-linux.tar.xz"
 )
 
 STACK_ARTIFACTS = {
@@ -63,6 +67,7 @@ STACK_ARTIFACTS = {
         "version": "4.8.1437",
         "filename": "yapb-4.8.1437-linux.tar.xz",
         "url": "https://github.com/yapb/yapb/releases/download/continuous/yapb-4.8.1437-linux.tar.xz",
+        "fallback_urls": [DEFAULT_YAPB_MIRROR_URL],
         "sha256": "b4f5b30b43e800e1b8e8cc4206533b452ad56a35f88028d39498ed77845f5a32",
         "source_commit": "fc697e0735d061152b8fa1dda9b150d506765878",
     },
@@ -274,20 +279,48 @@ def validate_goldsrc_bsp(path: str) -> bool:
     return _common.validate_goldsrc_bsp(path)
 
 
+def get_yapb_urls() -> list[str]:
+    """Return ordered YaPB download URLs honoring ``REZE_YAPB_MIRROR_URL``."""
+    yapb = STACK_ARTIFACTS["yapb"]
+    env_mirror = os.environ.get("REZE_YAPB_MIRROR_URL", "").strip()
+    primary = env_mirror or yapb["url"]
+    fallbacks = (yapb["url"], *yapb.get("fallback_urls", ())) if env_mirror else yapb.get("fallback_urls", ())
+    return _common.normalize_urls(primary, fallbacks)
+
+
 def download_file(
-    url: str,
+    url: str | Sequence[str],
     dest_path: str,
     expected_sha256: str = "",
     retries: int = 3,
     timeout: int = 45,
+    fallback_urls: Sequence[str] | None = None,
 ) -> bool:
     """Download and optionally verify a file, returning ``False`` only on HTTP 404.
 
-    A valid cached file is reused; other failures raise after the configured
-    retries, and checksum mismatches are never accepted.
+    Supports ordered multi-URL fallback via a URL sequence or
+    ``fallback_urls`` (requiring ``expected_sha256`` so every mirror is
+    verified). For the pinned YaPB upstream URL, configured mirror fallbacks
+    are automatically appended unless ``fallback_urls`` is explicitly supplied.
     """
+    resolved_fallbacks = fallback_urls
+    if (
+        resolved_fallbacks is None
+        and isinstance(url, str)
+        and url == STACK_ARTIFACTS["yapb"]["url"]
+    ):
+        yapb_urls = get_yapb_urls()
+        url = yapb_urls[0]
+        resolved_fallbacks = yapb_urls[1:]
     return _common.download_file(
-        url, dest_path, expected_sha256, retries, timeout, USER_AGENT, sha256_file
+        url,
+        dest_path,
+        expected_sha256,
+        retries,
+        timeout,
+        USER_AGENT,
+        sha256_file,
+        fallback_urls=resolved_fallbacks,
     )
 
 

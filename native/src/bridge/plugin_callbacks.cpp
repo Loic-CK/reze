@@ -17,12 +17,16 @@ namespace reze::plugin_bridge {
 
 void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) {
     (void)pEdictList;
-    (void)edictCount;
     (void)clientMax;
+
+    g_ServerActive = true;
+    g_InitialEdictCount = (edictCount > 0) ? edictCount : 0;
+    g_MaxEdicts = (gpGlobals && gpGlobals->maxEntities > 0) ? gpGlobals->maxEntities : 0;
 
     ResolveDirectories();
 
     const std::string mapName = reze::engine::GetMapName();
+    CrashHandlerSetContext(mapName.c_str(), "server_activate");
     reze::unprecacher::EnsureLoaded(g_CstrikeDir, mapName);
     reze::stripper::EnsureLoaded(g_CstrikeDir, mapName);
     reze::bsp::LoadForCurrentMap(g_CstrikeDir, mapName);
@@ -43,6 +47,7 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
 }
 
 void MM_ServerDeactivate() {
+    CrashHandlerSetContext("unknown", "server_deactivate");
     reze::events::OnMapEnd();
     reze::nextclient::OnServerDeactivate();
     reze::ez_compat::OnMapEnd();
@@ -54,6 +59,10 @@ void MM_ServerDeactivate() {
     reze::bsp::Clear();
     reze::unprecacher::ResetMapTracking();
     reze::stripper::ResetMapState();
+
+    g_ServerActive = false;
+    g_InitialEdictCount = 0;
+    g_MaxEdicts = 0;
 
     g_SemiclipTeam.fill(0);
     g_HideMode.fill(reze::HideMode::Off);

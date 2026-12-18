@@ -22,8 +22,9 @@ availableSecrets:
       env: 'GITLAB_TOKEN'
 
 steps:
-  # Wave 1 (parallel): hygiene + unit tests, native i386 release build, and
-  # downloading reze-assets-1.0.0.tar.gz for the production server image.
+  # Wave 1 (parallel): hygiene + unit tests, native i386 release build,
+  # downloading reze-assets-1.0.0.tar.gz, verifying the release tag, and
+  # failing fast when CHANGELOG.md lacks a non-empty section for TAG_NAME.
   - id: 'hygiene-and-tests'
     name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
     waitFor: ['-']
@@ -71,7 +72,19 @@ steps:
       - 'verify-release-tag'
       - '$TAG_NAME'
 
-  # Wave 2: smoke-test the staged release tarball before publishing anything.
+  - id: 'check-changelog'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    waitFor: ['-']
+    entrypoint: 'bash'
+    env:
+      - 'TAG_NAME=$TAG_NAME'
+    args:
+      - 'scripts/ci/release-gitlab.sh'
+      - 'check-changelog'
+      - '$TAG_NAME'
+
+  # Wave 2 (parallel): smoke-test the staged tarball and enforce the native ABI
+  # contract against the freshly built .so binaries before publishing anything.
   - id: 'package-smoke'
     name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
     waitFor: ['build-native']
@@ -79,10 +92,22 @@ steps:
     args:
       - 'scripts/ci/package-smoke.sh'
 
-  # Wave 3 (parallel): upload Generic Package artifacts and publish container image.
+  - id: 'native-abi-contract'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    waitFor: ['build-native']
+    entrypoint: 'bash'
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v
+
+  # Wave 3: upload Generic Package artifacts first, then publish the container
+  # image so a failed upload or duplicate package cannot push/overwrite tags.
   - id: 'upload-packages'
     name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
-    waitFor: ['hygiene-and-tests', 'package-smoke', 'verify-release-tag']
+    waitFor: ['hygiene-and-tests', 'package-smoke', 'native-abi-contract', 'verify-release-tag', 'check-changelog']
     entrypoint: 'bash'
     env:
       - 'TAG_NAME=$TAG_NAME'
@@ -95,7 +120,7 @@ steps:
 
   - id: 'publish-server-image'
     name: 'gcr.io/cloud-builders/docker'
-    waitFor: ['hygiene-and-tests', 'package-smoke', 'fetch-assets', 'verify-release-tag']
+    waitFor: ['hygiene-and-tests', 'package-smoke', 'native-abi-contract', 'fetch-assets', 'verify-release-tag', 'check-changelog', 'upload-packages']
     entrypoint: 'bash'
     env:
       - 'DOCKER_BUILDKIT=1'
@@ -130,6 +155,46 @@ steps:
           -t "$${REGISTRY_IMAGE}/server:$${TAG_NAME}" \
           -t "$${REGISTRY_IMAGE}/server:$${CHANNEL_TAG}" \
           .
+        # Container boot smoke test (no HLDS start, no network/ports bound).
+        # Verifies non-root UID, entrypoint syntax, seeded binaries/trees, and
+        # absence of a pre-baked server.cfg before any registry push.
+        docker run --rm \
+          --entrypoint /bin/sh \
+          --cap-drop ALL \
+          --security-opt no-new-privileges \
+          --network none \
+          "$${REGISTRY_IMAGE}/server:$${TAG_NAME}" \
+          -ec '
+            test "$$(id -u)" = "1000"
+            test -x /usr/local/bin/reze-entrypoint
+            bash -n /usr/local/bin/reze-entrypoint
+            test -f /opt/reze-seed/hlds/cstrike/addons/reze/dlls/reze_mm_i386.so
+            test -f /opt/reze-seed/hlds/cstrike/addons/amxmodx/modules/reze_ez_amxx_i386.so
+            test -d /opt/reze-seed/hlds/cstrike/addons/reze/scripts
+            test -d /opt/reze-seed/hlds/cstrike/addons/reze/configs
+            test ! -e /opt/reze-seed/hlds/cstrike/server.cfg
+          '
+        # Fail closed on fixable CRITICAL/HIGH vulnerabilities before pushing.
+        # Multi-arch index digest verified via docker buildx imagetools inspect.
+        docker run --rm \
+          -v /var/run/docker.sock:/var/run/docker.sock \
+          "ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36" \
+          image \
+          --no-progress \
+          --ignore-unfixed \
+          --severity CRITICAL,HIGH \
+          --exit-code 1 \
+          "$${REGISTRY_IMAGE}/server:$${TAG_NAME}"
+        # Generate a CycloneDX JSON SBOM for the verified image before pushing.
+        # Multi-arch index digest verified via docker buildx imagetools inspect.
+        mkdir -p build/release
+        docker run --rm \
+          -v /var/run/docker.sock:/var/run/docker.sock \
+          "ghcr.io/anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03" \
+          "docker:$${REGISTRY_IMAGE}/server:$${TAG_NAME}" \
+          -o cyclonedx-json \
+          > "build/release/reze-server-$${TAG_NAME}.cdx.json"
+        test -s "build/release/reze-server-$${TAG_NAME}.cdx.json"
         docker push "$${REGISTRY_IMAGE}/server:$${TAG_NAME}"
         docker push "$${REGISTRY_IMAGE}/server:$${CHANNEL_TAG}"
 

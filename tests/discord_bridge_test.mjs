@@ -545,4 +545,76 @@ assert.equal(
 registry.cleanupAll();
 assert.equal(commands.listCommands({ helpCategory: "custom" }).length, 0);
 
+// 8. Runtime vmStats() admin_alert monitoring, cooldowns across map changes & reset safety
+setDiscordOverride(mock, {
+  enabled: true,
+  server_name: "Runtime Alert Server",
+  events: { map_start: false, escape_win: false, boss_kill: false, happy_hour: false, admin_alert: true },
+  cooldown_seconds: 0,
+  max_queue_files: 20,
+});
+cfg.reloadConfig();
+clearOutbox(mock);
+
+// Guard when vmStats() is absent or throws
+delete mock.server.vmStats;
+registry.initializeAll();
+assert.deepEqual(discordBridge.checkRuntimeAlerts({ nowSec: 1000 }), { checked: false, alerted: [] });
+mock.server.vmStats = () => { throw new Error("boom"); };
+assert.deepEqual(discordBridge.checkRuntimeAlerts({ nowSec: 1015 }), { checked: false, alerted: [] });
+mock.server.vmStats = () => ({ partial: true });
+assert.deepEqual(discordBridge.checkRuntimeAlerts({ nowSec: 1030 }), { checked: false, alerted: [] });
+
+// Baseline sample never alerts even with non-zero counters
+let vmState = { watchdogTrips: 2, exceptionsCaught: 10, lastError: "" };
+mock.server.vmStats = () => ({ ...vmState });
+assert.deepEqual(discordBridge.checkRuntimeAlerts({ nowSec: 1045 }), { checked: true, alerted: [] });
+assert.equal(mock.server.listDir(OUTBOX_DIR).length, 0);
+
+// Small exception bump below spike threshold (< 5) does not alert
+vmState = { watchdogTrips: 2, exceptionsCaught: 14, lastError: "minor" };
+assert.deepEqual(discordBridge.checkRuntimeAlerts({ nowSec: 1060 }), { checked: true, alerted: [] });
+assert.equal(mock.server.listDir(OUTBOX_DIR).length, 0);
+
+// Watchdog trip emits admin_alert with sanitized lastError
+vmState = { watchdogTrips: 3, exceptionsCaught: 14, lastError: "loop @everyone timeout" };
+assert.deepEqual(discordBridge.checkRuntimeAlerts({ nowSec: 1075 }), { checked: true, alerted: ["watchdog"] });
+let rtAlerts = readOutboxPayloads(mock);
+assert.equal(rtAlerts.length, 1);
+assert.equal(rtAlerts[0].data.eventType, "admin_alert");
+assert.match(rtAlerts[0].data.title, /Watchdog Trip/);
+const errField = rtAlerts[0].data.fields.find((f) => f.name === "Last Error")?.value || "";
+assert.ok(!errField.includes("@everyone"), "lastError @everyone must be neutralized");
+
+// Cooldown survives map_end/map_start & gameTime reset
+mock.emit("map_end");
+mock._gameTime = 1.0;
+mock.emit("map_start", "ze_next_map");
+vmState = { watchdogTrips: 4, exceptionsCaught: 14, lastError: "repeat trip" };
+assert.deepEqual(discordBridge.checkRuntimeAlerts({ nowSec: 1095 }), { checked: true, alerted: [] });
+assert.equal(mock.server.listDir(OUTBOX_DIR).length, 1, "watchdog alert remains throttled across map change");
+
+// Exception spike (>= 5) emits independently despite watchdog cooldown
+vmState = { watchdogTrips: 4, exceptionsCaught: 20, lastError: "burst err" };
+assert.deepEqual(discordBridge.checkRuntimeAlerts({ nowSec: 1110 }), { checked: true, alerted: ["exceptions"] });
+rtAlerts = readOutboxPayloads(mock);
+assert.equal(rtAlerts.length, 2);
+assert.match(rtAlerts[1].data.title, /Exception Spike/);
+
+// Counter reset (reload/restart) re-baselines without false alert
+vmState = { watchdogTrips: 0, exceptionsCaught: 0, lastError: "" };
+assert.deepEqual(discordBridge.checkRuntimeAlerts({ nowSec: 1125 }), { checked: true, alerted: [] });
+assert.equal(mock.server.listDir(OUTBOX_DIR).length, 2);
+
+// After cooldown expires, new watchdog trip alerts again
+vmState = { watchdogTrips: 1, exceptionsCaught: 0, lastError: "post-cooldown" };
+assert.deepEqual(discordBridge.checkRuntimeAlerts({ nowSec: 1140 }), { checked: true, alerted: ["watchdog"] });
+assert.equal(mock.server.listDir(OUTBOX_DIR).length, 3);
+
+// Clock step backwards re-baselines cleanly
+assert.deepEqual(discordBridge.checkRuntimeAlerts({ nowSec: 500 }), { checked: false, alerted: [] });
+assert.equal(mock.server.listDir(OUTBOX_DIR).length, 3);
+
+registry.cleanupAll();
+
 console.log("PASS: Discord Bridge Outbox, Cooldowns, Commands & SDK");

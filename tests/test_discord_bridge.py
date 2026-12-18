@@ -5,9 +5,7 @@ import http.server
 import json
 import os
 from pathlib import Path
-import shutil
 import stat
-import subprocess
 import sys
 import tempfile
 import threading
@@ -15,9 +13,13 @@ import unittest
 import urllib.error
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+TESTS_DIR = str(REPO_ROOT / "tests")
 SCRIPTS_DIR = REPO_ROOT / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+for _path in (TESTS_DIR, str(SCRIPTS_DIR)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from _helpers import run_node_mjs  # noqa: E402
 
 import fastdl  # noqa: E402
 import fastdl_webhooks  # noqa: E402
@@ -52,18 +54,19 @@ class DiscordBridgeTests(unittest.TestCase):
         return path
 
     def test_js_discord_bridge_outbox_commands_and_sdk(self):
-        node = shutil.which("node")
-        self.assertIsNotNone(node, "Node.js is required for discord_bridge tests")
-        proc = subprocess.run(
-            [node, "--no-warnings", "tests/discord_bridge_test.mjs"],
+        proc = run_node_mjs(
+            "tests/discord_bridge_test.mjs",
             cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
             timeout=30,
-            check=False,
+            experimental_vm_modules=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("PASS: Discord Bridge Outbox, Cooldowns, Commands & SDK", proc.stdout)
+
+    def test_js_discord_link_index_and_atomic_inbox(self):
+        proc = run_node_mjs("tests/discord_link_inbox_test.mjs", cwd=REPO_ROOT, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("PASS: Discord Link Index & Atomic Inbox Poller", proc.stdout)
 
     def test_bridge_dir_and_reexports(self):
         expected = os.path.join(self.cstrike, "addons", "reze", "data", "webhook_bridge")

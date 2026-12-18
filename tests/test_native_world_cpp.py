@@ -16,6 +16,11 @@ import sys
 import tempfile
 import unittest
 
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if TESTS_DIR not in sys.path:
+    sys.path.insert(0, TESTS_DIR)
+from _helpers import m32_supported  # noqa: E402
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NATIVE_SRC = os.path.join(REPO_ROOT, "native", "src")
 TEST_CPP = os.path.join(REPO_ROOT, "tests", "native_world_host_test.cpp")
@@ -31,29 +36,6 @@ WORLD_MODULES = [
 ]
 
 
-def _m32_supported():
-    """Probe whether g++ can build and run 32-bit C++ binaries on this host."""
-    if sys.platform != "linux":
-        return False
-    probe = '#include <string>\nint main() { std::string s = "x"; return s.size() == 1 ? 0 : 1; }\n'
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            src = os.path.join(tmp, "probe.cpp")
-            exe = os.path.join(tmp, "probe")
-            with open(src, "w", encoding="utf-8") as fh:
-                fh.write(probe)
-            cc = subprocess.run(
-                ["g++", "-m32", "-std=c++20", src, "-o", exe],
-                capture_output=True,
-                text=True,
-            )
-            if cc.returncode != 0:
-                return False
-            return subprocess.run([exe], capture_output=True).returncode == 0
-    except OSError:
-        return False
-
-
 class NativeWorldCppTest(unittest.TestCase):
     def test_world_modules_compile_and_pass(self):
         if shutil.which("g++") is None:
@@ -63,7 +45,7 @@ class NativeWorldCppTest(unittest.TestCase):
             self.assertTrue(os.path.isfile(module), f"missing {module}")
 
         flags = ["g++", "-std=c++20", "-Wall", "-Wextra"]
-        if _m32_supported():
+        if m32_supported():
             # Mirror the shipped i386 plugin's 32-bit int semantics.
             flags.append("-m32")
 

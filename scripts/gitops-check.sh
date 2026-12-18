@@ -12,17 +12,27 @@ Usage: scripts/gitops-check.sh [OPTIONS]
 
 Validates ReZE repository hygiene and GitOps invariants:
   1. No tracked (or staged) binary/runtime/oversized files
-  2. Valid JSON syntax in configs/**/*.json
-  3. Shell syntax check (bash -n, plus shellcheck if installed)
+  2. Valid JSON syntax in configs/**/*.json, roadmap/**/*.json, and jsconfig.json
+  2b. Valid YAML syntax in cloudbuild*.yaml, .gitlab-ci.yml, and .github/workflows/*.{yml,yaml}
+      (when PyYAML is installed), plus advisory yamllint when installed
+  3. Shell syntax check (bash -n, plus shellcheck if installed, plus advisory shfmt -d)
+     across scripts/**/*.sh, tests/**/*.sh (including tests/lib/), .githooks/*, start.sh, update.sh
+  3b. Advisory Dockerfile lint in scripts/docker/*Dockerfile (when hadolint is installed)
   4. JS syntax check: ES modules in native/scripts/**/*.js, scripts/**/*.mjs,
      scripts/modder/**/*.{js,mjs}, and tests/**/*.{js,mjs}, plus plain scripts in
      scripts/web/*.js (node --check)
-  4b. Cross-file JS ES-module import/export graph validation (scripts/check_js_modules.py):
-     every relative import/export specifier in native/scripts/**/*.js must resolve to a
-     real file and every named/default import must match an actual export of the target
-  5. Python syntax check recursively in scripts/ and tests/ (ast.parse, no __pycache__ side effects)
+  4b. Cross-file JS ES-module import/export graph validation (scripts/check_js_modules.py --root .):
+     every relative import/export specifier in native/scripts/, scripts/modder/, and tests/**/*.mjs
+     must resolve to a real file and every named/default import must match an actual export
+  5. Python syntax check recursively in scripts/ and tests/ (ast.parse, no __pycache__ side effects),
+     plus advisory ruff and mypy when installed
   5b. Repo hygiene check (scripts/check_repo_hygiene.py): canonical JS helper/constant
       deduplication and AGENTS.md §6 file-size limits (1000-line ceiling, 700-line watch)
+  5c. Roadmap schema, JIT spec contract, and docs/ROADMAP.md parity (scripts/generate_roadmap.py --check)
+  5d. Generated ReZE API docs & config JSON schema parity
+      (scripts/generate_reze_api.py --check, scripts/generate_config_schemas.py --check)
+  5e. Agent docs markdown relative links & SKILL.md YAML frontmatter (scripts/check_agent_docs.py)
+  5f. C++20 fuzz harness syntax check (tests/fuzz/*.cpp via g++ -fsyntax-only when installed)
   6. Stable or beta/rc SemVer validation on VERSION file
   7. Clean build: scripts/build-native.sh (ReZE Native C++20 / QuickJS-ng, when SDK is present)
 
@@ -60,6 +70,7 @@ cd "$ROOT_DIR"
 FAILURES=0
 pass() { echo "[PASS] $*"; }
 fail() { echo "[FAIL] $*" >&2; FAILURES=$((FAILURES + 1)); }
+warn() { echo "[WARN] $*"; }
 info() { echo "[INFO] $*"; }
 
 # ------------------------------------------------------------------------------
@@ -129,7 +140,7 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 2. Validate JSON files in configs/ and roadmap/
+# 2. Validate JSON files in configs/, roadmap/, and root jsconfig.json
 # ------------------------------------------------------------------------------
 JSON_FILES=()
 if [[ -d "$ROOT_DIR/configs" ]]; then
@@ -142,9 +153,12 @@ if [[ -d "$ROOT_DIR/roadmap" ]]; then
         JSON_FILES+=("$jf")
     done < <(find "$ROOT_DIR/roadmap" -type f -name '*.json' | LC_ALL=C sort)
 fi
+if [[ -f "$ROOT_DIR/jsconfig.json" ]]; then
+    JSON_FILES+=("$ROOT_DIR/jsconfig.json")
+fi
 
 if [[ ${#JSON_FILES[@]} -eq 0 ]]; then
-    pass "JSON validation (no .json files in configs/ yet)"
+    pass "JSON validation (no .json files found)"
 else
     if python3 - "${JSON_FILES[@]}" <<'PY'
 import json, sys
@@ -168,9 +182,55 @@ PY
 fi
 
 # ------------------------------------------------------------------------------
-# 3. Shell script syntax & lint check
+# 2b. Validate YAML files (cloudbuild*.yaml, .gitlab-ci.yml, .github/workflows/*)
 # ------------------------------------------------------------------------------
 shopt -s nullglob
+YAML_FILES=()
+for yf in "$ROOT_DIR"/cloudbuild*.yaml "$ROOT_DIR"/.gitlab-ci.yml "$ROOT_DIR"/.github/workflows/*.yml "$ROOT_DIR"/.github/workflows/*.yaml; do
+    [[ -f "$yf" ]] && YAML_FILES+=("$yf")
+done
+
+if [[ ${#YAML_FILES[@]} -eq 0 ]]; then
+    pass "YAML validation (no CI YAML files found)"
+elif ! python3 -c "import yaml" >/dev/null 2>&1; then
+    info "PyYAML not installed; skipped YAML syntax check (${#YAML_FILES[@]} file(s))"
+else
+    if python3 - "${YAML_FILES[@]}" <<'PY'
+import sys, yaml
+
+bad = 0
+for path in sys.argv[1:]:
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            list(yaml.safe_load_all(fh))
+    except Exception as exc:
+        print(f"[FAIL] Invalid YAML in {path}: {exc}", file=sys.stderr)
+        bad += 1
+
+sys.exit(1 if bad else 0)
+PY
+    then
+        pass "YAML validation (${#YAML_FILES[@]} file(s) valid)"
+    else
+        FAILURES=$((FAILURES + 1))
+    fi
+fi
+
+if [[ ${#YAML_FILES[@]} -gt 0 ]]; then
+    if command -v yamllint >/dev/null 2>&1; then
+        if yamllint -c "$ROOT_DIR/.yamllint.yml" "${YAML_FILES[@]}"; then
+            pass "yamllint (${#YAML_FILES[@]} file(s))"
+        else
+            warn "yamllint reported issues (advisory; see output above)"
+        fi
+    else
+        info "yamllint not installed; skipped YAML style lint (${#YAML_FILES[@]} file(s))"
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 3. Shell script syntax & lint check (includes scripts/** and tests/** incl. tests/lib/)
+# ------------------------------------------------------------------------------
 SHELL_SCRIPTS=()
 while IFS= read -r s; do
     [[ -f "$s" ]] && SHELL_SCRIPTS+=("$s")
@@ -206,6 +266,37 @@ if command -v shellcheck >/dev/null 2>&1; then
     fi
 else
     info "shellcheck not installed; skipped static shell lint (bash -n passed)"
+fi
+
+if command -v shfmt >/dev/null 2>&1; then
+    if [[ ${#SHELL_SCRIPTS[@]} -gt 0 ]]; then
+        if shfmt -d "${SHELL_SCRIPTS[@]}"; then
+            pass "shfmt formatting check (${#SHELL_SCRIPTS[@]} script(s))"
+        else
+            warn "shfmt reported formatting diffs (advisory; see output above)"
+        fi
+    fi
+else
+    info "shfmt not installed; skipped shell format check (${#SHELL_SCRIPTS[@]} script(s))"
+fi
+
+# ------------------------------------------------------------------------------
+# 3b. Advisory Dockerfile lint (hadolint, when installed)
+# ------------------------------------------------------------------------------
+DOCKERFILES=()
+for df in "$ROOT_DIR"/scripts/docker/Dockerfile "$ROOT_DIR"/scripts/docker/*.Dockerfile; do
+    [[ -f "$df" ]] && DOCKERFILES+=("$df")
+done
+if [[ ${#DOCKERFILES[@]} -gt 0 ]]; then
+    if command -v hadolint >/dev/null 2>&1; then
+        if hadolint --config "$ROOT_DIR/.hadolint.yaml" "${DOCKERFILES[@]}"; then
+            pass "hadolint (${#DOCKERFILES[@]} Dockerfile(s))"
+        else
+            warn "hadolint reported issues (advisory; see output above)"
+        fi
+    else
+        info "hadolint not installed; skipped Dockerfile lint (${#DOCKERFILES[@]} file(s))"
+    fi
 fi
 
 # ------------------------------------------------------------------------------
@@ -277,13 +368,13 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 4b. Cross-file JS ES-module import/export graph validation (native/scripts)
-#     Beyond single-file `node --check`: resolve every relative import/export
-#     specifier and verify named/default imports against the target's exports.
+# 4b. Cross-file JS ES-module import/export graph validation
+#     Covers native/scripts/, scripts/modder/, and tests/**/*.mjs in one graph
+#     so cross-directory imports resolve and named/default imports match exports.
 # ------------------------------------------------------------------------------
-if [[ -d "$ROOT_DIR/native/scripts" ]]; then
-    if python3 -B "$ROOT_DIR/scripts/check_js_modules.py" "$ROOT_DIR/native/scripts"; then
-        pass "JS ES-module import/export graph validation (native/scripts)"
+if [[ -d "$ROOT_DIR/native/scripts" || -d "$ROOT_DIR/scripts/modder" || -d "$ROOT_DIR/tests" ]]; then
+    if python3 -B "$ROOT_DIR/scripts/check_js_modules.py" --root "$ROOT_DIR"; then
+        pass "JS ES-module import/export graph validation (native/scripts, scripts/modder, tests/*.mjs)"
     else
         fail "JS ES-module import/export graph validation failed (see [FAIL] lines above)"
     fi
@@ -336,6 +427,28 @@ PY
     fi
 fi
 
+# Advisory Python static analysis (ruff / mypy, when installed)
+if [[ ${#PY_FILES[@]} -gt 0 ]]; then
+    if command -v ruff >/dev/null 2>&1; then
+        if ruff check --config "$ROOT_DIR/pyproject.toml" "${PY_FILES[@]}"; then
+            pass "ruff lint (${#PY_FILES[@]} file(s))"
+        else
+            warn "ruff reported issues (advisory; see output above)"
+        fi
+    else
+        info "ruff not installed; skipped Python lint (${#PY_FILES[@]} file(s))"
+    fi
+    if command -v mypy >/dev/null 2>&1; then
+        if mypy --config-file "$ROOT_DIR/pyproject.toml"; then
+            pass "mypy type check (scripts/)"
+        else
+            warn "mypy reported issues (advisory; see output above)"
+        fi
+    else
+        info "mypy not installed; skipped Python type check (scripts/)"
+    fi
+fi
+
 # ------------------------------------------------------------------------------
 # 5b. Repository hygiene check (AGENTS.md §6: canonical JS symbols & file size)
 # ------------------------------------------------------------------------------
@@ -365,6 +478,61 @@ if [[ -f "$ROOT_DIR/roadmap/roadmap.json" && -f "$ROOT_DIR/scripts/generate_road
         pass "Roadmap validation & docs/ROADMAP.md parity"
     else
         fail "Roadmap validation or docs/ROADMAP.md parity failed (run python3 -B scripts/generate_roadmap.py)"
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 5d. Generated ReZE API docs & config JSON schema parity checks
+# ------------------------------------------------------------------------------
+if [[ -f "$ROOT_DIR/scripts/generate_reze_api.py" ]]; then
+    if python3 -B "$ROOT_DIR/scripts/generate_reze_api.py" --check; then
+        pass "ReZE API docs parity (scripts/generate_reze_api.py --check)"
+    else
+        fail "ReZE API docs out of date (run python3 -B scripts/generate_reze_api.py)"
+    fi
+fi
+if [[ -f "$ROOT_DIR/scripts/generate_config_schemas.py" ]]; then
+    if python3 -B "$ROOT_DIR/scripts/generate_config_schemas.py" --check; then
+        pass "Config JSON schema parity (scripts/generate_config_schemas.py --check)"
+    else
+        fail "Config JSON schemas out of date (run python3 -B scripts/generate_config_schemas.py)"
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 5e. Agent docs markdown relative links & SKILL.md YAML frontmatter check
+# ------------------------------------------------------------------------------
+if [[ -f "$ROOT_DIR/scripts/check_agent_docs.py" ]]; then
+    if python3 -B "$ROOT_DIR/scripts/check_agent_docs.py" --root "$ROOT_DIR"; then
+        pass "Agent docs & SKILL.md frontmatter check"
+    else
+        fail "Agent docs check failed (see [FAIL] lines above)"
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 5f. C++20 fuzz harness syntax check (covers tests/fuzz/ per AGENTS.md §6)
+# ------------------------------------------------------------------------------
+FUZZ_FILES=()
+if [[ -d "$ROOT_DIR/tests/fuzz" ]]; then
+    while IFS= read -r fz; do
+        FUZZ_FILES+=("$fz")
+    done < <(find "$ROOT_DIR/tests/fuzz" -type f -name '*.cpp' | LC_ALL=C sort)
+fi
+if [[ ${#FUZZ_FILES[@]} -gt 0 ]]; then
+    if command -v g++ >/dev/null 2>&1; then
+        FUZZ_ERRORS=0
+        for fz in "${FUZZ_FILES[@]}"; do
+            if ! g++ -std=c++20 -Wall -Wextra -fsyntax-only -I "$ROOT_DIR/native/src" "$fz"; then
+                fail "Fuzz harness syntax check failed: ${fz#"$ROOT_DIR/"}"
+                FUZZ_ERRORS=$((FUZZ_ERRORS + 1))
+            fi
+        done
+        if [[ "$FUZZ_ERRORS" -eq 0 ]]; then
+            pass "Fuzz harness syntax check (${#FUZZ_FILES[@]} file(s) in tests/fuzz/)"
+        fi
+    else
+        info "g++ not installed; skipped tests/fuzz/ syntax check (${#FUZZ_FILES[@]} file(s))"
     fi
 fi
 

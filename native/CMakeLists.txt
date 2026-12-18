@@ -20,6 +20,46 @@ endif()
 
 message(STATUS "ReZE Native SDK dir: ${REZE_SDK_DIR}")
 
+include(CheckCCompilerFlag)
+include(CheckCXXCompilerFlag)
+
+option(REZE_SANITIZE "Enable ASan and UBSan" OFF)
+option(REZE_WERROR "Treat compiler warnings as errors" OFF)
+option(REZE_EXTRA_WARNINGS "Enable -Wshadow -Wconversion" OFF)
+option(REZE_BUILD_HOST_TESTS "Build C++ host test binaries with CTest" OFF)
+
+# Reproducible builds: strip checkout root from __FILE__ and debug info.
+get_filename_component(REZE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+set(REZE_PREFIX_MAP_C_FLAG "")
+set(REZE_PREFIX_MAP_CXX_FLAG "")
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    set(_REZE_PREFIX_CANDIDATE "-ffile-prefix-map=${REZE_REPO_ROOT}=.")
+    check_c_compiler_flag("${_REZE_PREFIX_CANDIDATE}" REZE_C_HAS_FILE_PREFIX_MAP)
+    if(REZE_C_HAS_FILE_PREFIX_MAP)
+        set(REZE_PREFIX_MAP_C_FLAG "${_REZE_PREFIX_CANDIDATE}")
+    endif()
+endif()
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set(_REZE_PREFIX_CANDIDATE "-ffile-prefix-map=${REZE_REPO_ROOT}=.")
+    check_cxx_compiler_flag("${_REZE_PREFIX_CANDIDATE}" REZE_CXX_HAS_FILE_PREFIX_MAP)
+    if(REZE_CXX_HAS_FILE_PREFIX_MAP)
+        set(REZE_PREFIX_MAP_CXX_FLAG "${_REZE_PREFIX_CANDIDATE}")
+    endif()
+endif()
+
+set(REZE_EXTRA_CXX_OPTIONS "")
+set(REZE_EXTRA_LINK_OPTIONS "")
+if(REZE_WERROR)
+    list(APPEND REZE_EXTRA_CXX_OPTIONS -Werror)
+endif()
+if(REZE_EXTRA_WARNINGS)
+    list(APPEND REZE_EXTRA_CXX_OPTIONS -Wshadow -Wconversion)
+endif()
+if(REZE_SANITIZE)
+    list(APPEND REZE_EXTRA_CXX_OPTIONS -fsanitize=address,undefined -fno-omit-frame-pointer)
+    list(APPEND REZE_EXTRA_LINK_OPTIONS -fsanitize=address,undefined -fno-omit-frame-pointer)
+endif()
+
 set(QJS_DIR "${REZE_SDK_DIR}/quickjs-ng")
 set(METAMOD_DIR "${REZE_SDK_DIR}/metamod-r")
 set(REHLDS_DIR "${REZE_SDK_DIR}/rehlds")
@@ -46,6 +86,7 @@ target_compile_options(quickjs_ng PRIVATE
     -Wno-sign-compare
     -Wno-missing-field-initializers
     -Wno-implicit-fallthrough
+    ${REZE_PREFIX_MAP_C_FLAG}
 )
 
 # ---------------------------------------------------------------------------
@@ -58,6 +99,7 @@ add_library(reze_mm_i386 SHARED
     src/bridge/train_unblock.cpp
     src/bridge/plugin_rehlds_bridge.cpp
     src/bridge/plugin_exports.cpp
+    src/bridge/crash_handler.cpp
     src/bridge/nextclient.cpp
     src/bridge/nextclient_ui.cpp
     src/bridge/nextclient_crypto.cpp
@@ -129,6 +171,7 @@ set_source_files_properties(
     src/bridge/train_unblock.cpp
     src/bridge/plugin_rehlds_bridge.cpp
     src/bridge/plugin_exports.cpp
+    src/bridge/crash_handler.cpp
     src/bridge/nextclient.cpp
     src/bridge/nextclient_ui.cpp
     src/bridge/nextclient_crypto.cpp
@@ -194,6 +237,8 @@ target_compile_options(reze_mm_i386 PRIVATE
     # (Release) — it is a no-op/warning without -O.
     -fstack-protector-strong
     $<$<CONFIG:Release>:-D_FORTIFY_SOURCE=2>
+    ${REZE_PREFIX_MAP_CXX_FLAG}
+    ${REZE_EXTRA_CXX_OPTIONS}
 )
 
 target_link_options(reze_mm_i386 PRIVATE
@@ -201,13 +246,14 @@ target_link_options(reze_mm_i386 PRIVATE
     -static-libstdc++
     -static-libgcc
     -Wl,--exclude-libs,ALL
-    -Wl,--no-undefined
+    $<$<NOT:$<BOOL:${REZE_SANITIZE}>>:-Wl,--no-undefined>
     # Full RELRO (relro + now) + non-executable stack.
     -Wl,-z,relro,-z,now
     -Wl,-z,noexecstack
     # Strip release tarballs at link time (-s); debug info stays in
     # RelWithDebInfo/Debug builds.
     $<$<CONFIG:Release>:-s>
+    ${REZE_EXTRA_LINK_OPTIONS}
 )
 
 target_link_libraries(reze_mm_i386 PRIVATE
@@ -258,6 +304,8 @@ target_compile_options(reze_ez_amxx_i386 PRIVATE
     -fvisibility=hidden
     -fstack-protector-strong
     $<$<CONFIG:Release>:-D_FORTIFY_SOURCE=2>
+    ${REZE_PREFIX_MAP_CXX_FLAG}
+    ${REZE_EXTRA_CXX_OPTIONS}
 )
 
 target_link_options(reze_ez_amxx_i386 PRIVATE
@@ -265,12 +313,114 @@ target_link_options(reze_ez_amxx_i386 PRIVATE
     -static-libstdc++
     -static-libgcc
     -Wl,--exclude-libs,ALL
-    -Wl,--no-undefined
+    $<$<NOT:$<BOOL:${REZE_SANITIZE}>>:-Wl,--no-undefined>
     -Wl,-z,relro,-z,now
     -Wl,-z,noexecstack
     $<$<CONFIG:Release>:-s>
+    ${REZE_EXTRA_LINK_OPTIONS}
 )
 
 target_link_libraries(reze_ez_amxx_i386 PRIVATE
     dl
 )
+
+# ---------------------------------------------------------------------------
+# Optional C++ host unit tests (registered with CTest)
+# ---------------------------------------------------------------------------
+enable_testing()
+if(REZE_BUILD_HOST_TESTS)
+    set(REZE_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tests")
+
+    add_executable(ez_compat_host_test
+        "${REZE_TESTS_DIR}/ez_compat_host_test.cpp"
+        src/bridge/ez_compat_host.cpp
+    )
+    set_target_properties(ez_compat_host_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_include_directories(ez_compat_host_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    target_compile_options(ez_compat_host_test PRIVATE
+        -m32
+        -Wall
+        -Wextra
+        ${REZE_EXTRA_CXX_OPTIONS}
+    )
+    target_link_options(ez_compat_host_test PRIVATE
+        -m32
+        -rdynamic
+        ${REZE_EXTRA_LINK_OPTIONS}
+    )
+    target_link_libraries(ez_compat_host_test PRIVATE dl)
+    add_test(
+        NAME ez_compat_host_test
+        COMMAND ez_compat_host_test "$<TARGET_FILE:reze_ez_amxx_i386>"
+    )
+
+    add_executable(native_world_host_test
+        "${REZE_TESTS_DIR}/native_world_host_test.cpp"
+        src/world/mini_json.cpp
+        src/world/bsp_entity_parser.cpp
+        src/world/bsp_causal.cpp
+        src/world/stripper.cpp
+        src/world/unprecacher.cpp
+    )
+    set_target_properties(native_world_host_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_include_directories(native_world_host_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    )
+    target_compile_options(native_world_host_test PRIVATE
+        -m32
+        -Wall
+        -Wextra
+        ${REZE_EXTRA_CXX_OPTIONS}
+    )
+    target_link_options(native_world_host_test PRIVATE
+        -m32
+        ${REZE_EXTRA_LINK_OPTIONS}
+    )
+    add_test(NAME native_world_host_test COMMAND native_world_host_test)
+
+    add_executable(train_unblock_host_test
+        "${REZE_TESTS_DIR}/train_unblock_host_test.cpp"
+        src/bridge/train_unblock.cpp
+    )
+    set_target_properties(train_unblock_host_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_include_directories(train_unblock_host_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    )
+    target_include_directories(train_unblock_host_test SYSTEM PRIVATE
+        "${METAMOD_DIR}"
+        "${REHLDS_DIR}/common"
+        "${REHLDS_DIR}/dlls"
+        "${REHLDS_DIR}/engine"
+        "${REHLDS_DIR}/pm_shared"
+        "${REHLDS_DIR}/public/rehlds"
+        "${REHLDS_DIR}/public"
+    )
+    target_compile_options(train_unblock_host_test PRIVATE
+        -m32
+        -Wall
+        -Wextra
+        -Wno-unknown-pragmas
+        -Wno-unused-parameter
+        ${REZE_EXTRA_CXX_OPTIONS}
+    )
+    target_link_options(train_unblock_host_test PRIVATE
+        -m32
+        ${REZE_EXTRA_LINK_OPTIONS}
+    )
+    add_test(NAME train_unblock_host_test COMMAND train_unblock_host_test)
+endif()

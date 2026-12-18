@@ -28,14 +28,15 @@ Never edit files inside `hlds/`, `build/`, `sdk/`, or `steamcmd/` directly. Reco
   2. Update `VERSION` to `<version>`.
   3. Run `./scripts/deploy.sh --build-native --clean`, `./scripts/gitops-check.sh`, `python3 -m unittest discover -s tests -p "test_*.py"`, and all 3 port-`27099` scenarios on native Linux `x86_64`.
   4. Commit `chore(release): v<version>`, tag `git tag -a v<version> -m "Release v<version>"`, and push `git push origin main --follow-tags`.
-- **Branching & commits:** Remote `origin` is `git@gitlab.com:LoicCK/reze.git`. Keep `main` green and never force-push. Feature roadmap items branch from `main` as `feat/<id>` and land via GitLab Merge Request (`glab mr create` with `Closes #<iid>`) after Cloud Build verification and maintainer review/playtest; small docs, chore, and roadmap-metadata updates may land directly on `main`. Use [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<scope>): <imperative summary>` (`feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `build`, `ci`).
+- **Branching & commits:** Remote `origin` is `https://gitlab.com/LoicCK/reze.git`. Keep `main` green and never force-push. Feature roadmap items branch from `main` as `feat/<id>` and land via GitLab Merge Request (`glab mr create` with `Closes #<iid>`) after Cloud Build verification and maintainer review/playtest; small docs, chore, and roadmap-metadata updates may land directly on `main`. Use [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<scope>): <imperative summary>` (`feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `build`, `ci`).
 - **Roadmap sync:** Canonical roadmap definitions live in `roadmap/roadmap.json` (validated by `roadmap/roadmap.schema.json`) with Just-in-Time AI execution specs in `roadmap/specs/<id>.md`. Regenerate `docs/ROADMAP.md` via `python3 -B scripts/generate_roadmap.py` and sync one-way to GitLab Milestones, scoped labels, and `managed::roadmap` Issues via `python3 -B scripts/sync_roadmap_gitlab.py --dry-run` (then `--apply --write-ids`). Community bugs and feature requests enter via `.gitlab/issue_templates/` without `managed::roadmap` and are never modified by the sync CLI.
 
 ### Git Hooks
 
 Enable shared hooks with `git config core.hooksPath .githooks`:
 
-- `.githooks/pre-commit`: regenerates and stages `docs/reze-api.json` + `docs/REZE_API.md` when API inputs are staged, regenerates and stages `docs/ROADMAP.md` when `roadmap/` inputs are staged (failing if unstaged inputs exist), runs `scripts/gitops-check.sh --staged --skip-build`, and runs `scripts/build-native.sh` when `native/CMakeLists.txt`, `native/src/**`, or `VERSION` are staged.
+- `.githooks/pre-commit`: regenerates and stages `docs/reze-api.json` + `docs/REZE_API.md` when API inputs are staged, regenerates and stages `docs/ROADMAP.md` when `roadmap/` inputs are staged (failing if unstaged inputs exist), runs `scripts/gitops-check.sh --staged --skip-build`, runs optional staged `gitleaks` secret scanning when installed (preferring `gitleaks git --staged`), and runs `scripts/build-native.sh` when `native/CMakeLists.txt`, `native/src/**`, `native/ez_compat/**`, or `VERSION` are staged.
+- `.githooks/commit-msg`: enforces Conventional Commits (`feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`).
 - `.githooks/pre-push`: rejects invalid or lightweight tags and requires a `VERSION` change to ship with its matching annotated tag.
 
 ---
@@ -66,8 +67,9 @@ git commit -m "<type>(<scope>): <imperative summary>"
 git push origin main
 ```
 
-- **Containers & macOS:** Use `./scripts/docker.sh verify` on native Linux `x86_64` ([OPERATIONS.md](OPERATIONS.md#linux-development-container)). On Apple Silicon, use `./scripts/mac-dev.sh` for functional dev only ([APPLE_SILICON.md](APPLE_SILICON.md)).
-- **CI/CD:** Branch verification (`cloudbuild.yaml`) and tag releases (`cloudbuild.release.yaml`) run on Google Cloud Build; GitLab shared runners are disabled in `.gitlab-ci.yml`. See [GCP_CI.md](GCP_CI.md).
+- **Containers & macOS:** Use `./scripts/docker.sh verify` on native Linux `x86_64` ([OPERATIONS.md](OPERATIONS.md#linux-development-container)). Non-macOS VS Code contributors can open the reproducible Bullseye `glibc 2.31` container via [`.devcontainer/devcontainer.json`](../.devcontainer/devcontainer.json). On Apple Silicon, use `./scripts/mac-dev.sh` for functional dev only ([APPLE_SILICON.md](APPLE_SILICON.md)).
+- **CI/CD & automation:** Branch verification (`cloudbuild.yaml`) and tag releases (`cloudbuild.release.yaml`) run on Google Cloud Build; GitLab shared runners are disabled in `.gitlab-ci.yml`. See [GCP_CI.md](GCP_CI.md). For full nightly E2E sweeps, optional coverage reports, and automated dependency updates, see [`scripts/run-nightly-e2e.sh`](../scripts/run-nightly-e2e.sh), [`scripts/run-coverage.sh`](../scripts/run-coverage.sh), and [`renovate.json`](../renovate.json).
+- **Architecture & governance:** Significant design decisions are recorded in [docs/adr/](adr/README.md). Artifact, log, and backup retention policies live in [RETENTION.md](RETENTION.md).
 - **GitHub read-only mirror:** GitLab push-mirrors `main` and protected `v*` release tags to `https://github.com/Loic-CK/reze` via SSH deploy key (Issues/Wiki/Projects disabled on GitHub; all issues and MRs remain on GitLab). When a `v*` tag lands on GitHub, `.github/workflows/mirror-release.yml` waits for GitLab's Generic Packages, verifies `SHA256SUMS.txt`, and publishes the matching GitHub Release automatically using built-in `GITHUB_TOKEN`.
 
 ---

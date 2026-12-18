@@ -74,18 +74,19 @@ ENV HOME=/workspace/state/home \
 ENTRYPOINT ["/usr/local/bin/reze-container"]
 CMD ["cross-build"]
 
-# Network-facing runtime. ReHLDS and Steam are i386 and run natively on an
-# x86_64 Docker engine. ARM emulation is rejected because Steam's filesystem
-# module currently exits during interface initialization.
-FROM debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd AS server-base
+# Network-facing runtime on Debian 12 (bookworm). ReHLDS and Steam are i386 and
+# run natively on an x86_64 Docker engine. ARM emulation is rejected because
+# Steam's filesystem module currently exits during interface initialization.
+# Build stages (node/dev/cross) remain on bullseye-slim for the GLIBC <= 2.31
+# compile baseline.
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS server-base
 
 ADD --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12 \
     https://curl.se/ca/cacert.pem /etc/ssl/certs/ca-certificates.crt
 
 RUN chmod 0644 /etc/ssl/certs/ca-certificates.crt \
-    && sed -i 's|http://deb\.debian\.org|https://archive.debian.org|g; s|http://security\.debian\.org|https://archive.debian.org|g' /etc/apt/sources.list \
     && dpkg --add-architecture i386 \
-    && apt-get -o Acquire::Check-Valid-Until=false update -qq \
+    && apt-get update -qq \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
         bash ca-certificates curl libc6:i386 libgcc-s1:i386 libstdc++6:i386 \
         python3 procps iproute2 util-linux \

@@ -1,0 +1,48 @@
+# GitLab CODEOWNERS for ReZE
+# Note: GitLab enforces CODEOWNERS approval rules only when configured in
+# project settings (Repository -> Protected branches / Merge request approvals).
+
+[Security & CI]
+SECURITY.md @LoicCK
+CODEOWNERS @LoicCK
+.gitlab-ci.yml @LoicCK
+.gitlab/ @LoicCK
+.github/ @LoicCK
+.githooks/ @LoicCK
+cloudbuild*.yaml @LoicCK
+scripts/ci/ @LoicCK
+scripts/gcp-ci-setup.sh @LoicCK
+scripts/docker/ @LoicCK
+scripts/gitops-check.sh @LoicCK
+scripts/check_repo_hygiene.py @LoicCK
+scripts/check_js_modules.py @LoicCK
+scripts/fastdl/ @LoicCK
+scripts/discord_bot/ @LoicCK
+scripts/discord-bot.sh @LoicCK
+scripts/install.sh @LoicCK
+scripts/install_assets.py @LoicCK
+
+[Native Engine]
+native/CMakeLists.txt @LoicCK
+native/src/ @LoicCK
+native/ez_compat/ @LoicCK
+scripts/build-native.sh @LoicCK
+scripts/fetch-sdk.sh @LoicCK
+
+[Scripts & Config]
+native/scripts/ @LoicCK
+configs/ @LoicCK
+scripts/ @LoicCK
+tests/ @LoicCK
+
+[Release & Docs]
+VERSION @LoicCK
+CHANGELOG.md @LoicCK
+AGENTS.md @LoicCK
+CONTRIBUTING.md @LoicCK
+SUPPORT.md @LoicCK
+README.md @LoicCK
+docs/ @LoicCK
+roadmap/ @LoicCK
+justfile @LoicCK
+.editorconfig @LoicCK

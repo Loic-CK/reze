@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Validate AGENTS.md and .agents/skills/*/SKILL.md hygiene.
+
+Checks:
+  1. Markdown relative links in AGENTS.md and .agents/skills/*/SKILL.md resolve
+     to existing files (fenced code blocks and inline code spans are ignored).
+  2. Every .agents/skills/*/SKILL.md begins with valid YAML frontmatter
+     containing non-empty `name` and `description` string fields.
+
+Uses Python stdlib only. When PyYAML is installed, frontmatter YAML is also
+parsed strictly with yaml.safe_load.
+
+Usage:
+  python3 -B scripts/check_agent_docs.py [--root <dir>] [--files <relpath> ...]
+"""
+import argparse
+import re
+import sys
+from pathlib import Path
+from urllib.parse import unquote
+
+try:
+    import yaml  # type: ignore
+except ImportError:  # pragma: no cover - optional dependency in ci-lint
+    yaml = None
+
+sys.dont_write_bytecode = True
+
+RE_FENCE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
+RE_INLINE_CODE = re.compile(r"(`+)(?:(?!\1).)*?\1")
+RE_MD_LINK = re.compile(r"!?\[[^\]]*\]\(([^)\n]+)\)")
+RE_EXTERNAL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+RE_FM_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(.*)$")
+BLOCK_SCALARS = frozenset({">", ">-", ">+", "|", "|-", "|+"})
+
+
+def strip_code_preserving_lines(text: str) -> str:
+    """Replace fenced code blocks and inline code spans while preserving newlines."""
+    out_lines = []
+    fence_char = ""
+    fence_len = 0
+    for line in text.splitlines():
+        m = RE_FENCE.match(line)
+        if not fence_char:
+            if m:
+                fence_char = m.group(1)[0]
+                fence_len = len(m.group(1))
+                out_lines.append("")
+            else:
+                out_lines.append(RE_INLINE_CODE.sub("", line))
+        else:
+            stripped = line.lstrip()
+            if (
+                stripped.startswith(fence_char * fence_len)
+                and stripped[fence_len:].strip() == ""
+            ):
+                fence_char = ""
+                fence_len = 0
+            out_lines.append("")
+    return "\n".join(out_lines)
+
+
+def _extract_frontmatter(text: str) -> tuple[str | None, str | None]:
+    """Return (frontmatter_body, error_message)."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None, "missing opening '---' YAML frontmatter delimiter"
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            return "\n".join(lines[1:idx]), None
+    return None, "missing closing '---' YAML frontmatter delimiter"
+
+
+def _parse_frontmatter_stdlib(body: str) -> dict[str, str]:
+    """Parse top-level scalar/block-scalar keys without external dependencies."""
+    data: dict[str, str] = {}
+    lines = body.splitlines()
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#") or raw[0:1].isspace():
+            i += 1
+            continue
+        m = RE_FM_KEY.match(raw)
+        if not m:
+            i += 1
+            continue
+        key, rest = m.group(1), m.group(2).strip()
+        if rest in BLOCK_SCALARS:
+            chunks = []
+            i += 1
+            while i < len(lines):
+                nxt = lines[i]
+                if not nxt.strip() or nxt[0:1].isspace():
+                    chunks.append(nxt.strip())
+                    i += 1
+                else:
+                    break
+            data[key] = " ".join(c for c in chunks if c)
+            continue
+        if len(rest) >= 2 and rest[0] == rest[-1] and rest[0] in ("'", '"'):
+            rest = rest[1:-1]
+        data[key] = rest
+        i += 1
+    return data
+
+
+def check_skill_frontmatter(path: Path, rel: str, text: str) -> list[str]:
+    """Validate YAML frontmatter and required name/description fields."""
+    errors: list[str] = []
+    body, fm_err = _extract_frontmatter(text)
+    if fm_err is not None or body is None:
+        return [f"{rel}:1: {fm_err}"]
+
+    parsed: dict[str, object]
+    if yaml is not None:
+        try:
+            loaded = yaml.safe_load(body)
+        except Exception as exc:
+            return [f"{rel}:1: invalid YAML frontmatter: {exc}"]
+        if not isinstance(loaded, dict):
+            return [f"{rel}:1: YAML frontmatter must be a mapping"]
+        parsed = loaded
+    else:
+        parsed = _parse_frontmatter_stdlib(body)
+
+    for key in ("name", "description"):
+        val = parsed.get(key)
+        if not isinstance(val, str) or not val.strip():
+            errors.append(f"{rel}:1: frontmatter missing non-empty '{key}'")
+    return errors
+
+
+def _normalize_link_target(raw_dest: str) -> str:
+    dest = raw_dest.strip()
+    if dest.startswith("<"):
+        end = dest.find(">")
+        if end != -1:
+            dest = dest[1:end].strip()
+    else:
+        # Strip optional markdown link title: path "title" or path 'title'
+        dest = dest.split(None, 1)[0]
+    return dest
+
+
+def check_relative_links(path: Path, rel: str, text: str) -> list[str]:
+    """Verify every relative markdown link target resolves to an existing path."""
+    errors: list[str] = []
+    cleaned = strip_code_preserving_lines(text)
+    for lineno, line in enumerate(cleaned.splitlines(), start=1):
+        for m in RE_MD_LINK.finditer(line):
+            dest = _normalize_link_target(m.group(1))
+            if not dest or dest.startswith("#") or RE_EXTERNAL_SCHEME.match(dest):
+                continue
+            target_part = dest.split("#", 1)[0].split("?", 1)[0]
+            if not target_part:
+                continue
+            target_rel = unquote(target_part)
+            resolved = path.parent / target_rel
+            if not resolved.exists():
+                errors.append(f"{rel}:{lineno}: broken relative link '{dest}'")
+    return errors
+
+
+def discover_agent_docs(root: Path, only_files: list[str] | None) -> list[Path]:
+    """Return sorted AGENTS.md and .agents/skills/*/SKILL.md paths to check."""
+    candidates: list[Path] = []
+    agents_md = root / "AGENTS.md"
+    if agents_md.is_file():
+        candidates.append(agents_md)
+    skills_dir = root / ".agents" / "skills"
+    if skills_dir.is_dir():
+        candidates.extend(sorted(skills_dir.glob("*/SKILL.md")))
+
+    if only_files is None:
+        return candidates
+
+    allowed = {Path(p).as_posix() for p in only_files}
+    return [p for p in candidates if p.relative_to(root).as_posix() in allowed]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=Path(__file__).resolve().parents[1],
+        help="Repository root directory",
+    )
+    parser.add_argument(
+        "--files",
+        nargs="*",
+        default=None,
+        help="Optional repo-relative paths to scope checks to",
+    )
+    args = parser.parse_args()
+    root = args.root.resolve()
+
+    docs = discover_agent_docs(root, args.files)
+    if not docs:
+        return 0
+
+    errors: list[str] = []
+    for path in docs:
+        rel = path.relative_to(root).as_posix()
+        try:
+            text = path.read_text(encoding="utf-8")
+        except Exception as exc:
+            errors.append(f"{rel}: failed to read file: {exc}")
+            continue
+        if path.name == "SKILL.md" and ".agents/skills/" in rel:
+            errors.extend(check_skill_frontmatter(path, rel, text))
+        errors.extend(check_relative_links(path, rel, text))
+
+    for err in errors:
+        print(f"[FAIL] {err}", file=sys.stderr)
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

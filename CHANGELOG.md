@@ -101,6 +101,170 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `tests/discord_link_inbox_test.mjs`, `tests/test_discord_bridge.py`, and
     `tests/test_discord_bot.py`.
 
+### Changed
+
+- Hardened CI, release pipeline, Docker context, and installer parity:
+  - Added a root `.dockerignore` excluding VCS, local runtime/SDK trees, build
+    outputs (allowlisting `build/docker/reze-{native,assets}.tar.gz`), docs,
+    tests, caches, and secret/local config files for repo-root image builds.
+  - Added a Wave-1 `check-changelog` step and Wave-2 `native-abi-contract` gate
+    (`REZE_REQUIRE_NATIVE_BINARIES=1 tests/test_ez_compat.py`) to
+    `cloudbuild.release.yaml`, and gated `publish-server-image` on
+    `upload-packages`, `native-abi-contract`, and `check-changelog`.
+  - Updated `scripts/ci/release-gitlab.sh` with a shared `url_encode()` helper,
+    the `check-changelog` subcommand, exact-package paginated Generic Package
+    immutability checks, and updated usage/header comments.
+  - Included `scripts/lib/paths.sh` in the `reze-ci-images` trigger
+    (`scripts/gcp-ci-setup.sh`) and the SDK cache/stamp hash in both
+    `scripts/ci/build-and-package.sh` and `scripts/docker/ci-builder.Dockerfile`,
+    and added `scripts/discord_bot*` inputs to `NEEDS_NATIVE` in
+    `scripts/ci/should-skip-branch-build.sh`.
+  - Derived the installer User-Agent (`DEFAULT_USER_AGENT`) from root `VERSION`
+    in `scripts/install/_common.py` and `scripts/install_assets.py`.
+  - Enforced `0600` permissions on `users.ini` in `scripts/install/_config.py`
+    and added `rsync -a --delete` with `scripts/deploy.sh` protect filters on
+    `addons/reze/configs/` in `scripts/docker/production-entrypoint.sh`.
+- Closed silent CI/test gaps, added MR Cloud Build trigger, and added repo
+  governance and DX scaffolding:
+  - Wired orphaned `tests/discord_link_inbox_test.mjs` and
+    `tests/discord_inbox_v2_test.mjs` into `tests/test_discord_bridge.py` and
+    `tests/test_discord_bot_v2.py`, added `REZE_REQUIRE_SDK_TESTS=1` gating in
+    `tests/test_bot_vehicles.py`, added committed API-doc parity testing in
+    `tests/test_generate_reze_api.py`, and expanded `CRASH_REGEX` in
+    `tests/run_server_test.sh` with sanitizer patterns.
+  - Extended `scripts/gitops-check.sh` with root `jsconfig.json`, YAML syntax
+    validation (when PyYAML is installed), `generate_reze_api.py --check`,
+    `generate_config_schemas.py --check`, and `scripts/check_agent_docs.py`
+    (`AGENTS.md` / `.agents/skills/*/SKILL.md` links and frontmatter), and
+    added `.githooks/commit-msg` enforcing Conventional Commits.
+  - Added the 2nd-gen GitLab MR trigger `reze-ci-mr` in
+    `scripts/gcp-ci-setup.sh`, added `_BASE_BRANCH` merge-base/compare
+    docs-skip support in `scripts/ci/should-skip-branch-build.sh`, and added
+    the `native-sdk-tests` step (`REZE_REQUIRE_SDK_TESTS=1`) to
+    `cloudbuild.yaml`.
+  - Added `SECURITY.md`, `CONTRIBUTING.md`, `SUPPORT.md`, `CODEOWNERS`,
+    `.gitlab/merge_request_templates/default.md`, `.editorconfig`, and
+    `justfile`.
+- Added DataOps backup/restore, runtime observability, alerting, and runbooks:
+  - Tracked live `edictCount` and `maxEdicts` in `native/src/bridge/`
+    (`plugin_callbacks.cpp`, `plugin_host_state.cpp`, `plugin_internal.h`) and
+    surfaced them in `reze_native_status`, `REZE_PERF_SUMMARY` (staying <=700 B
+    via compact memory JSON), `reze.server.vmStats()`,
+    `native/scripts/types/reze.d.ts`, `docs/reze-api.json`, and
+    `docs/REZE_API.md`.
+  - Added throttled `admin_alert` emission on `watchdogTrips` increments and
+    `exceptionsCaught` bursts in `native/scripts/addons/discord_bridge.js`
+    (covered in `tests/discord_bridge_test.mjs`).
+  - Added atomic `0600` Discord bot heartbeat JSON and `dead_letter/`
+    count/warnings in `scripts/discord_bot/{workers,bot}.py` and
+    `scripts/discord-bot.sh status`, plus loopback-only Prometheus
+    `GET /metrics`, snapshot-age-aware `GET /readyz`, and throttled
+    `dead_letter/` warnings in `scripts/fastdl/{fastdl_http,fastdl_webhooks}.py`
+    (covered in `tests/test_observability.py`).
+  - Added stdlib A2S_INFO UDP + optional FastDL `/healthz` container probe
+    (`scripts/docker/healthcheck.py`) wired into
+    `scripts/docker/production.Dockerfile`, Docker health-status polling in
+    `scripts/update-test-server.sh`, and atomic `scripts/backup.sh`
+    (`backup`/`verify`/`restore`/`--keep`, covered in `tests/test_backup.py`).
+  - Added operational runbooks under `docs/runbooks/` (`README.md`,
+    `crash-loop.md`, `fastdl-outage.md`, `dead-letter-spike.md`,
+    `logrotate-and-backup.md`), `docs/SCHEMA_MIGRATIONS.md`, and monitoring/SLO/
+    backup/runbook links in `docs/OPERATIONS.md`.
+- Added C++ sanitizer/CTest support, multi-language lint configs, perf
+  baselines, FastDL chaos tests, and harness/watch-zone splits:
+  - Added opt-in `REZE_SANITIZE`, `REZE_WERROR`, `REZE_EXTRA_WARNINGS`, and
+    `REZE_BUILD_HOST_TESTS` (CTest) to `native/CMakeLists.txt`, replaced bare
+    `assert()` with non-elidable `REZE_CHECK()` in
+    `tests/ez_compat_host_test.cpp` and `tests/train_unblock_host_test.cpp`,
+    and added `.clang-format` and `.clang-tidy`.
+  - Added `pyproject.toml`, `.hadolint.yaml`, and `.yamllint.yml`, extended
+    `scripts/check_js_modules.py --root` to cover `scripts/modder/` and
+    `tests/**/*.mjs`, and wired advisory linter hooks plus `tests/lib/`
+    coverage into `scripts/gitops-check.sh`.
+  - Added shared `tests/lib/port_guard.sh`, incremental byte-offset
+    `wait_for_pattern` and UBSan-scoped `CRASH_REGEX` in
+    `tests/run_server_test.sh`, `--baseline` / `--write-baseline` /
+    `--max-regression-pct` delta-regression support in `tests/analyze_stress/`,
+    behavioral/scaling checks in `tests/test_performance_regressions.py`, and
+    no-HLDS fault-injection tests in `tests/test_fastdl_chaos.py`.
+  - Extracted shared `tests/_helpers.py` (`m32_supported`, `run_node_mjs`) and
+    split `tests/test_installer.py` (994L), `tests/test_rpg_web_ui.py` (943L),
+    and `native/scripts/tests/standalone_selftest/bosses.js` (869L) into
+    cohesive modules under 415 lines each with exact test parity.
+- Added supply-chain provenance, reproducible builds, structured logging, crash
+  diagnostics, fuzzing harnesses, nightly E2E tooling, ADRs, and devcontainer:
+  - Added `renovate.json`, digest-pinned Syft CycloneDX SBOM generation in
+    `cloudbuild.release.yaml`, deterministic `SOURCE_DATE_EPOCH` `tar`/`gzip -n`
+    packaging in `scripts/ci/build-and-package.sh`, opt-in `ccache` in
+    `scripts/build-native.sh`, hardened `deploy/compose.yaml` and
+    `deploy/reze.service`, and `docs/RETENTION.md`.
+  - Added `-ffile-prefix-map` in `native/CMakeLists.txt` (stripping checkout
+    paths from both `.so` binaries), opt-in `REZE_LOG_FORMAT=json` and
+    `REZE_LOG_LEVEL` filtering in `native/src/js/state.cpp`, and an
+    async-signal-safe crash-context dumper (`native/src/bridge/crash_handler.{h,cpp}`,
+    opt-out via `REZE_CRASH_HANDLER=0`) wired into `Meta_Attach`/`Meta_Detach`.
+  - Added dual-mode libFuzzer/standalone harnesses under `tests/fuzz/`
+    (`mini_json`, `bsp_entity_parser`, `stripper`, `nextclient_crypto`),
+    `scripts/run-nightly-e2e.sh` (all 10 scenarios, quarantine, JUnit XML on
+    isolated port `27099`), `scripts/run-coverage.sh`,
+    `.github/workflows/nightly-e2e.yml` (SHA-pinned actions),
+    `tests/test_fuzz_and_nightly.py`, and `tests/fuzz/` syntax checking in
+    `scripts/gitops-check.sh`.
+  - Added `docs/adr/` (`README.md` and ADRs 0001–0004),
+    `.devcontainer/devcontainer.json`, crash/logging symbolication steps in
+    `docs/runbooks/crash-loop.md`, and cross-links in `docs/GITOPS.md`.
+- Cleaned up deprecated tooling syntax and duplicated helpers across Ops
+  scripts:
+  - Updated `.gitleaks.toml` to `[[allowlists]]`, switched
+    `.githooks/pre-commit` to prefer `gitleaks git --staged` (falling back to
+    `protect --staged` on older v8.x), and dropped deprecated `"baseUrl": "."`
+    with `./`-prefixed paths in `jsconfig.json` (`tsc --noEmit` exits 0).
+  - Extracted shared `scripts/lib/ipc_stats.py` (`count_regular_files`,
+    `count_dead_letter_files`) reused by `scripts/discord_bot/workers.py`,
+    `scripts/fastdl/{fastdl_http,fastdl_webhooks}.py`, and
+    `scripts/discord-bot.sh`; promoted `normalize_urls()` in
+    `scripts/install/_common.py` for reuse by `scripts/install_assets.py`.
+  - Added `extract-changelog` to `scripts/ci/release-gitlab.sh` and reused it
+    in `.github/workflows/mirror-release.yml` (fixing empty `.sha256` sidecar
+    error reporting), and added `--exclude="/custom/**"` alongside `protect` on
+    `scripts/` in `scripts/docker/production-entrypoint.sh`.
+- Added opt-in **SonarQube Cloud** scaffolding (keeping `cloudbuild.yaml`
+  secretless for external MRs):
+  - Added `sonar-project.properties`, secret-isolated `cloudbuild.sonar.yaml`
+    (digest-pinned `sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0`),
+    `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` in `scripts/build-native.sh`, optional
+    `--enable-sonar` / `--sonar-org` / `--sonar-project-key` /
+    `--sonar-token-file` flags in `scripts/gcp-ci-setup.sh`, Renovate tracking
+    in `renovate.json`, `docs/SONARQUBE.md`, and `tests/test_sonarqube.py`.
+
+### Security
+
+- Upgraded container runtime images off EOL Debian 11 (`bullseye`) and
+  hardened CI/release supply-chain checks:
+  - Migrated `scripts/docker/production.Dockerfile` and
+    `scripts/docker/Dockerfile` (`server-base` / `server-amd64`) to
+    digest-pinned `debian:bookworm-slim` (removing `archive.debian.org` and
+    `Acquire::Check-Valid-Until=false`), while keeping `node`/`dev`/`cross` and
+    `ci-native` on `bullseye-slim` to preserve the `GLIBC <= 2.31` compile
+    baseline.
+  - Pinned `@sha256:` base digests and the `cacert.pem` checksum in
+    `scripts/docker/ci-builder.Dockerfile`, and added `python3-yaml` to
+    `ci-lint` so Cloud Build executes YAML validation.
+  - Pinned `actions/checkout` by full commit SHA (`v4.4.0`), verified the
+    `.tar.gz.sha256` sidecar against the tarball, and made missing/empty
+    `CHANGELOG.md` sections fail closed in
+    `.github/workflows/mirror-release.yml`.
+  - Added digest-pinned pre-push container boot smoke testing and Trivy
+    (`CRITICAL,HIGH`, fixable) scanning to `cloudbuild.release.yaml`, a
+    secretless Wave-1 `gitleaks` step to `cloudbuild.yaml`, optional staged
+    `gitleaks` scanning to `.githooks/pre-commit`, and a minimal
+    `.gitleaks.toml`.
+  - Added SHA-256-enforced multi-URL fallback download support in
+    `scripts/install/_common.py` and YaPB GitLab Generic Packages mirror
+    fallback (`REZE_YAPB_MIRROR_URL`) in `scripts/install_assets.py`
+    (documented in `docs/OPERATIONS.md`), covered by
+    `tests/test_asset_mirror.py`.
+
 ### Fixed
 
 - Fixed GoldSrc `ShowMenu` client crashes caused by menus exceeding the
@@ -172,6 +336,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Apple Silicon & placeholder replacement tips in `docs/FIRST_SERVER.md`
   and `docs/GCP_CI.md`, and an in-game studio to per-map JSON workflow note
   in `docs/MODDING_GUIDE.md`.
+- Aligned operational docs and script usage with current runtime behavior:
+  updated YaPB version/checksum (`4.8.1437`) in `docs/OPERATIONS.md`, added
+  container hardening flags to `docs/FIRST_SERVER.md`, updated `origin` URL and
+  `native/ez_compat/**` pre-commit trigger notes in `docs/GITOPS.md`, and
+  refreshed `scripts/gitops-check.sh` usage text (`roadmap/`).
+- Documented `reze-ci-mr`, `BASE_BRANCH`/shallow-clone docs-skip behavior,
+  rapid-push cancellation options, and Cloud Build / Cloudflare Workers FinOps
+  quota monitoring in `docs/GCP_CI.md`.
 
 ## [3.0.0-beta.3] - 2026-12-17
 

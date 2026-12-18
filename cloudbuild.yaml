@@ -12,8 +12,27 @@
 substitutions:
   _REGISTRY_IMAGE: 'registry.gitlab.com/loicck/reze'
   _GITLAB_PROJECT_ENCODED: 'LoicCK%2Freze'
+  # Populated automatically on Cloud Build MR triggers; empty on push triggers.
+  _BASE_BRANCH: ''
 
 steps:
+  # Wave 1 (parallel, secretless): scan workspace files for leaked secrets
+  # without requiring full git history (safe on shallow Cloud Build clones).
+  # Multi-arch index digest verified via docker buildx imagetools inspect.
+  - id: 'secret-scan'
+    name: 'ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f'
+    waitFor: ['-']
+    entrypoint: 'sh'
+    args:
+      - '-eu'
+      - '-c'
+      - |
+        if [ -f .gitleaks.toml ]; then
+          gitleaks dir . --config .gitleaks.toml --no-banner --redact --exit-code 1
+        else
+          gitleaks dir . --no-banner --redact --exit-code 1
+        fi
+
   - id: 'check-release-line'
     name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
     entrypoint: 'bash'
@@ -28,6 +47,7 @@ steps:
     entrypoint: 'bash'
     env:
       - 'COMMIT_SHA=$COMMIT_SHA'
+      - 'BASE_BRANCH=$_BASE_BRANCH'
       - 'GITLAB_PROJECT_ENCODED=${_GITLAB_PROJECT_ENCODED}'
     args:
       - 'scripts/ci/should-skip-branch-build.sh'
@@ -75,6 +95,26 @@ steps:
           exit 0
         fi
         REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v
+
+  - id: 'native-sdk-tests'
+    name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
+    waitFor: ['build-native']
+    entrypoint: 'bash'
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        if [[ -f .ci-skip-native ]]; then
+          echo "[cloudbuild] Skipping native-sdk-tests."
+          exit 0
+        fi
+        # ci-native has /opt/reze-sdk + g++ -m32 + python3 (no node); the JS test
+        # in test_bot_vehicles.py runs in hygiene-and-tests (ci-lint:bookworm).
+        if [[ ! -d sdk && -d /opt/reze-sdk ]]; then
+          export REZE_SDK_ROOT=/opt/reze-sdk
+        fi
+        REZE_REQUIRE_SDK_TESTS=1 python3 -m unittest tests.test_bot_vehicles.BotVehiclesTest.test_cpp_train_unblock_cabin_nudge_and_semiclip -v
 
   - id: 'package-smoke'
     name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'

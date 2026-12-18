@@ -6,12 +6,18 @@ import os
 import re
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
+_SCRIPTS_LIB_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+if _SCRIPTS_LIB_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_LIB_DIR)
+
 from fastdl_config import _secure_dir, _webhook_bridge_dir
 from fastdl_process import _LOG
+from ipc_stats import count_dead_letter_files  # noqa: E402
 
 ALLOWED_DISCORD_HOSTS = frozenset({
     "discord.com",
@@ -32,6 +38,7 @@ DEFAULT_MAX_RETRIES = 3
 # Outbox/dead-letter hardening caps.
 MAX_OUTBOX_FILE_BYTES = 64 * 1024
 MAX_DEAD_LETTER_FILES = 200
+DEFAULT_DEAD_LETTER_WARN_INTERVAL = 300.0
 
 
 def redact_webhook_secrets(text) -> str:
@@ -316,6 +323,7 @@ class WebhookBridgeWorker:
         post_fn=None,
         sleep_fn=None,
         bridge_dir: str | None = None,
+        dead_letter_warn_interval: float = DEFAULT_DEAD_LETTER_WARN_INTERVAL,
     ):
         self.cstrike_dir = os.path.realpath(cstrike_dir)
         self.bridge_dir = (
@@ -337,6 +345,9 @@ class WebhookBridgeWorker:
         self._thread: threading.Thread | None = None
         self._retry_counts: dict[str, int] = {}
         self._invalid_url_logged = False
+        self._dead_letter_warn_interval = max(0.0, float(dead_letter_warn_interval))
+        self._last_dead_letter_count = 0
+        self._last_dead_letter_warn_at: float | None = None
         self.sent_count = 0
         self.dead_letter_count = 0
         self.retry_count = 0
@@ -412,7 +423,27 @@ class WebhookBridgeWorker:
         self._retry_counts.pop(filename, None)
         self.dead_letter_count += 1
         self._prune_dead_letter()
+        self._check_dead_letter_growth()
         return dst_path
+
+    def _count_dead_letter_files(self) -> int:
+        return count_dead_letter_files(self.dead_letter_dir)
+
+    def _check_dead_letter_growth(self, now: float | None = None) -> int:
+        count = self._count_dead_letter_files()
+        ts = time.time() if now is None else float(now)
+        if count > 0 and count > self._last_dead_letter_count:
+            if (
+                self._last_dead_letter_warn_at is None
+                or (ts - self._last_dead_letter_warn_at) >= self._dead_letter_warn_interval
+            ):
+                _emit_log(
+                    logging.WARNING,
+                    f"[fastdl] Discord webhook dead_letter queue grew ({self._last_dead_letter_count} -> {count} files)",
+                )
+                self._last_dead_letter_warn_at = ts
+        self._last_dead_letter_count = count
+        return count
 
     def _prune_dead_letter(self) -> None:
         """Keep at most MAX_DEAD_LETTER_FILES files in dead_letter/."""
@@ -555,6 +586,7 @@ class WebhookBridgeWorker:
     def poll_once(self) -> int:
         """Scan outbox once in sorted order and deliver queued events."""
         self.ensure_dirs()
+        self._check_dead_letter_growth()
         url = self.get_webhook_url()
         if not url:
             self._invalid_url_logged = False

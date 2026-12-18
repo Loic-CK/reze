@@ -11,6 +11,8 @@ export LC_ALL=C
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=tests/lib/port_guard.sh
+source "$SCRIPT_DIR/lib/port_guard.sh"
 
 # Defaults (overridable via env or CLI flags)
 PORT="${PORT:-27099}"
@@ -74,17 +76,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Hard safety guard: PORT must be a base-10 integer in 1..65535, and the
-# 10#$PORT numeric comparison also rejects leading-zero forms like "027015"
-# that literal string equality would miss.
-if ! [[ "$PORT" =~ ^[0-9]{1,10}$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
-    echo "[stress] ERROR: invalid PORT '$PORT' (expected a base-10 integer in 1..65535)." >&2
-    exit 2
-fi
-if (( 10#$PORT == 27015 )); then
-    echo "[stress] ERROR: refusing to run the stress test on live port 27015 (use 27099)." >&2
-    exit 2
-fi
+assert_safe_test_port "$PORT" "stress" || exit $?
 
 # Resolve the scenario path (relative paths are tried against CWD, then repo root).
 SCENARIO_PATH="$SCENARIO"

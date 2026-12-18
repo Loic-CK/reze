@@ -80,11 +80,14 @@ def ensure_admin_steamid(users_ini: str, steamid: str, steamid_re) -> None:
         if not stripped or stripped.startswith(";") or stripped.startswith("//"):
             continue
         if f'"{sid}"' in stripped:
+            os.chmod(users_ini, 0o600)
             return
-    with open(users_ini, "a", encoding="utf-8") as fh:
+    fd = os.open(users_ini, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as fh:
         if existing and not existing.endswith("\n"):
             fh.write("\n")
         fh.write(f'"{sid}" "" "abcdefghijklmnopqrstu" "ce"\n')
+    os.chmod(users_ini, 0o600)
 
 
 def write_server_cfg(cfg_path: str, public_ip: str, fastdl_port: int) -> None:
@@ -275,6 +278,8 @@ def cmd_configure_cstrike(args: argparse.Namespace, api: ModuleType) -> int:
         api.log(
             f"Registered admin SteamID in {users_ini}: {args.admin_steamid}"
         )
+    if os.path.isfile(users_ini):
+        os.chmod(users_ini, 0o600)
 
     installed_maps = sorted(
         os.path.splitext(os.path.basename(path))[0]

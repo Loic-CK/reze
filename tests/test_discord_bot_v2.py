@@ -9,8 +9,13 @@ import time
 import unittest
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if TESTS_DIR not in sys.path:
+    sys.path.insert(0, TESTS_DIR)
 sys.path.insert(0, os.path.join(REPO_ROOT, "scripts", "discord_bot"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "scripts", "fastdl"))
+
+from _helpers import run_node_mjs  # noqa: E402
 
 from commands import InteractionRouter  # noqa: E402
 from config import BotConfig, redact_bot_token  # noqa: E402
@@ -652,6 +657,11 @@ class CommunityCommandTests(unittest.TestCase):
             runner._handle_dispatch("GUILD_DELETE", {"id": GUILD, "unavailable": False}, ex)
             runner._handle_dispatch("GUILD_CREATE", {"id": GUILD}, ex)  # re-invited: must re-sync
         self.assertEqual(len(api.synced), 2)
+
+    def test_js_discord_inbox_v2_bot_actions_and_state(self):
+        proc = run_node_mjs("tests/discord_inbox_v2_test.mjs", cwd=REPO_ROOT, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("PASS: Discord Inbox v2 Bot Actions, Server State & Report IDs", proc.stdout)
 
 
 if __name__ == "__main__":

@@ -105,13 +105,26 @@ seed_reze() {
                 --exclude="/cstrike/addons/reze/configs/custom/" \
                 --exclude="/cstrike/addons/reze/scripts/custom/" \
                 "$SEED_DIR/hlds/" "$HLDS_DIR/"
-            # Reconcile managed JS modules with --delete so retired modules
-            # from previous ReZE versions do not linger across upgrades;
-            # owner-edited scripts/custom/ is protected (deploy.sh semantics).
+            # Reconcile managed JS modules and configs with --delete so retired
+            # files from previous ReZE versions do not linger across upgrades;
+            # owner-edited scripts/custom/ and deploy.sh-protected config paths
+            # (users.ini, *.local.json, maps/*.local.json, custom/) survive.
             rsync -a --delete \
+                --exclude="/custom/**" \
                 --filter="protect /custom/**" \
                 "$SEED_DIR/hlds/cstrike/addons/reze/scripts/" \
                 "$HLDS_DIR/cstrike/addons/reze/scripts/"
+            rsync -a --delete \
+                --exclude="users.ini" \
+                --exclude="/*.local.json" \
+                --exclude="/maps/*.local.json" \
+                --exclude="/custom/***" \
+                --filter="protect users.ini" \
+                --filter="protect /*.local.json" \
+                --filter="protect /maps/*.local.json" \
+                --filter="protect /custom/***" \
+                "$SEED_DIR/hlds/cstrike/addons/reze/configs/" \
+                "$HLDS_DIR/cstrike/addons/reze/configs/"
         fi
         printf '%s\n' "$VERSION" > "$MARKER"
     fi

@@ -1,6 +1,6 @@
 #include "bridge/plugin_internal.h"
 
-#include <cassert>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -16,6 +16,15 @@ mutil_funcs_t* gpMetaUtilFuncs = nullptr;
 plugin_info_t Plugin_info{};
 
 namespace {
+
+#define REZE_CHECK(expr)                                                     \
+    do {                                                                     \
+        if (!(expr)) {                                                       \
+            std::fprintf(stderr, "REZE_CHECK failed: %s (%s:%d)\n",          \
+                         #expr, __FILE__, __LINE__);                         \
+            std::abort();                                                    \
+        }                                                                    \
+    } while (0)
 
 constexpr int kMaxTestEdicts = 64;
 edict_t g_Edicts[kMaxTestEdicts]{};
@@ -69,7 +78,7 @@ bool PointBoxHitsSolid(float x, float y, float z, float hx, float hy, float hz) 
 
 void MockTraceHull(const float* v1, const float* v2, int fNoMonsters, int hullNumber,
                    edict_t* pentToSkip, TraceResult* ptr) {
-    std::memset(ptr, 0, sizeof(*ptr));
+    *ptr = {};
     const float halfZ = (hullNumber == 3) ? 18.0f : 36.0f;
     const bool samePoint =
         std::fabs(v1[0] - v2[0]) < 0.01f &&
@@ -118,7 +127,7 @@ void MockTraceHull(const float* v1, const float* v2, int fNoMonsters, int hullNu
 }
 
 void MockTraceLine(const float* v1, const float* v2, int, edict_t*, TraceResult* ptr) {
-    std::memset(ptr, 0, sizeof(*ptr));
+    *ptr = {};
     ptr->flFraction = 1.0f;
     ptr->fInOpen = 1;
     if (g_DeckExists && g_DeckTrain && v2[2] < v1[2]) {
@@ -144,7 +153,9 @@ void MockSetOrigin(edict_t* e, const float* rgflOrigin) {
 }
 
 void ResetWorld() {
-    std::memset(g_Edicts, 0, sizeof(g_Edicts));
+    for (auto& e : g_Edicts) {
+        e = {};
+    }
     for (int i = 0; i < kMaxTestEdicts; ++i) {
         g_Edicts[i].free = 0;
     }
@@ -197,25 +208,25 @@ void TestOnTrainHorizontalNudgePreservesOnGround() {
     g_Edicts[1].v.velocity = Vector(10.0f, -120.0f, 0.0f);
 
     // First contact at t=10.00 -> damps outward velocity immediately without clearing FL_ONGROUND
-    assert(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
+    REZE_CHECK(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
     reze::plugin_bridge::FlushPendingTrainUnblocks();
-    assert((g_Edicts[1].v.flags & FL_ONGROUND) != 0);
-    assert(g_Edicts[1].v.groundentity == g_DeckTrain);
-    assert(g_Edicts[1].v.velocity.y >= -0.01f);
+    REZE_CHECK((g_Edicts[1].v.flags & FL_ONGROUND) != 0);
+    REZE_CHECK(g_Edicts[1].v.groundentity == g_DeckTrain);
+    REZE_CHECK(g_Edicts[1].v.velocity.y >= -0.01f);
 
     // Sustained block at t=10.05 -> nudges horizontally inward (+Y) with dz=0 and keeps FL_ONGROUND
     g_MockGlobals.time = 10.05f;
-    assert(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
+    REZE_CHECK(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
     // Same-frame second pfnBlocked must not clobber the pending relocation
-    assert(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
+    REZE_CHECK(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
     reze::plugin_bridge::FlushPendingTrainUnblocks();
 
-    assert(g_SetOriginCalls == 1);
-    assert(g_Edicts[1].v.origin.y > -58.0f);
-    assert(std::fabs(g_Edicts[1].v.origin.z - (-20.0f)) < 0.01f);
-    assert((g_Edicts[1].v.flags & FL_ONGROUND) != 0);
-    assert(g_Edicts[1].v.groundentity == g_DeckTrain);
-    assert(g_TryUnstuckCalls == 0);
+    REZE_CHECK(g_SetOriginCalls == 1);
+    REZE_CHECK(g_Edicts[1].v.origin.y > -58.0f);
+    REZE_CHECK(std::fabs(g_Edicts[1].v.origin.z - (-20.0f)) < 0.01f);
+    REZE_CHECK((g_Edicts[1].v.flags & FL_ONGROUND) != 0);
+    REZE_CHECK(g_Edicts[1].v.groundentity == g_DeckTrain);
+    REZE_CHECK(g_TryUnstuckCalls == 0);
 }
 
 void TestSemiclippedTeammatesDoNotBlockCabinNudge() {
@@ -229,15 +240,15 @@ void TestSemiclippedTeammatesDoNotBlockCabinNudge() {
     g_SolidObstacles.push_back({-200.0f, -120.0f, -80.0f, 80.0f, -104.0f, 104.0f});
 
     g_MockGlobals.time = 10.00f;
-    assert(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
+    REZE_CHECK(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
     g_MockGlobals.time = 10.05f;
-    assert(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
+    REZE_CHECK(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
     reze::plugin_bridge::FlushPendingTrainUnblocks();
 
-    assert(g_SetOriginCalls == 1);
-    assert(g_Edicts[1].v.origin.x > -120.0f);
-    assert((g_Edicts[1].v.flags & FL_ONGROUND) != 0);
-    assert(g_Edicts[1].v.groundentity == g_DeckTrain);
+    REZE_CHECK(g_SetOriginCalls == 1);
+    REZE_CHECK(g_Edicts[1].v.origin.x > -120.0f);
+    REZE_CHECK((g_Edicts[1].v.flags & FL_ONGROUND) != 0);
+    REZE_CHECK(g_Edicts[1].v.groundentity == g_DeckTrain);
 }
 
 void TestNonSemiclippedEnemyBlocksFirstSpotAndPicksAlternate() {
@@ -248,19 +259,19 @@ void TestNonSemiclippedEnemyBlocksFirstSpotAndPicksAlternate() {
     InitPlayer(2, -104.0f, 0.0f, -20.0f, 2, g_DeckTrain);
 
     g_MockGlobals.time = 10.00f;
-    assert(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
+    REZE_CHECK(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
     g_MockGlobals.time = 10.05f;
-    assert(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
+    REZE_CHECK(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
     reze::plugin_bridge::FlushPendingTrainUnblocks();
 
-    assert(g_SetOriginCalls == 1);
+    REZE_CHECK(g_SetOriginCalls == 1);
     // Must not overlap zombie at (-104, 0)
     const bool overlapsZombie =
         std::fabs(g_Edicts[1].v.origin.x - (-104.0f)) < 32.0f &&
         std::fabs(g_Edicts[1].v.origin.y - 0.0f) < 32.0f;
-    assert(!overlapsZombie);
-    assert((g_Edicts[1].v.flags & FL_ONGROUND) != 0);
-    assert(g_Edicts[1].v.groundentity == g_DeckTrain);
+    REZE_CHECK(!overlapsZombie);
+    REZE_CHECK((g_Edicts[1].v.flags & FL_ONGROUND) != 0);
+    REZE_CHECK(g_Edicts[1].v.groundentity == g_DeckTrain);
 }
 
 void TestAirbornePlayerInsideCabinNudgesInwardNotEjected() {
@@ -271,14 +282,14 @@ void TestAirbornePlayerInsideCabinNudgesInwardNotEjected() {
     g_SolidObstacles.push_back({-200.0f, 200.0f, -80.0f, -44.0f, -104.0f, 104.0f});
 
     g_MockGlobals.time = 10.00f;
-    assert(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
+    REZE_CHECK(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
     g_MockGlobals.time = 10.06f;
-    assert(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
+    REZE_CHECK(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
     reze::plugin_bridge::FlushPendingTrainUnblocks();
 
     // Must nudge inward (+Y), NOT blast outward (-Y) at 260 u/s
-    assert(g_Edicts[1].v.origin.y > -52.0f);
-    assert(g_Edicts[1].v.velocity.y >= 0.0f);
+    REZE_CHECK(g_Edicts[1].v.origin.y > -52.0f);
+    REZE_CHECK(g_Edicts[1].v.velocity.y >= 0.0f);
 }
 
 void TestExternalPlayerStillPushedOutward() {
@@ -288,12 +299,12 @@ void TestExternalPlayerStillPushedOutward() {
     InitPlayer(1, 0.0f, -120.0f, -20.0f, 1, nullptr);
 
     g_MockGlobals.time = 10.00f;
-    assert(!reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
+    REZE_CHECK(!reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
     g_MockGlobals.time = 10.06f;
-    assert(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
+    REZE_CHECK(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
     reze::plugin_bridge::FlushPendingTrainUnblocks();
     // Pushed outward (-Y)
-    assert(g_Edicts[1].v.velocity.y < -200.0f);
+    REZE_CHECK(g_Edicts[1].v.velocity.y < -200.0f);
 }
 
 void TestOnTrainOutsideTrainBoxTriggersUnstuck() {
@@ -301,11 +312,11 @@ void TestOnTrainOutsideTrainBoxTriggersUnstuck() {
     InitHeliTrain(0.0f, 0.0f, 0.0f);
     InitPlayer(1, 500.0f, 500.0f, 0.0f, 1, g_DeckTrain);
 
-    assert(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
+    REZE_CHECK(reze::plugin_bridge::HandleTrainBlocked(g_DeckTrain, &g_Edicts[1]));
     reze::plugin_bridge::FlushPendingTrainUnblocks();
-    assert((g_Edicts[1].v.flags & FL_ONGROUND) == 0);
-    assert(g_Edicts[1].v.groundentity == nullptr);
-    assert(g_TryUnstuckCalls == 1 && g_LastTryUnstuckId == 1);
+    REZE_CHECK((g_Edicts[1].v.flags & FL_ONGROUND) == 0);
+    REZE_CHECK(g_Edicts[1].v.groundentity == nullptr);
+    REZE_CHECK(g_TryUnstuckCalls == 1 && g_LastTryUnstuckId == 1);
 }
 
 } // namespace

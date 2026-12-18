@@ -1,6 +1,7 @@
 import hashlib
 import http.server
 import json
+import math
 import os
 import secrets
 import shutil
@@ -10,9 +11,14 @@ import sys
 import time
 import urllib.parse
 
+_SCRIPTS_LIB_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+if _SCRIPTS_LIB_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_LIB_DIR)
+
 from fastdl_config import (
     _rpg_bridge_dir,
     _secure_dir,
+    _webhook_bridge_dir,
     web_css_path,
     web_html_path,
     web_js_path,
@@ -31,6 +37,7 @@ from fastdl_security import (
 )
 from fastdl_process import _LOG
 from fastdl_server import BoundedThreadingMixIn, FastDLServer
+from ipc_stats import count_regular_files  # noqa: E402
 
 __all__ = ["BoundedThreadingMixIn", "FastDLRequestHandler", "FastDLServer"]
 
@@ -180,11 +187,13 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         except self.CONN_ERRORS:
             self.close_connection = True
 
-    def _send_empty(self, code: int, body: bytes = b"", content_type: str = "text/plain; charset=utf-8"):
+    def _send_empty(self, code: int, body: bytes = b"", content_type: str = "text/plain; charset=utf-8", cache_control: str = ""):
         try:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            if cache_control:
+                self.send_header("Cache-Control", cache_control)
             self.send_header("Connection", "close")
             self.end_headers()
             if body and self.command != "HEAD":
@@ -304,6 +313,102 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
     # Session files are written by the game server; anything larger is
     # corrupt or hostile and must not be fed to json.load().
     MAX_SESSION_FILE_BYTES = 512 * 1024
+    DEFAULT_READYZ_MAX_AGE_SEC = 120.0
+
+    def _is_direct_loopback(self) -> bool:
+        return self._peer_is_loopback() and not any(
+            self.headers.get(h) for h in ("X-Forwarded-For", "X-Forwarded-Proto", "Forwarded")
+        )
+
+    def _snapshot_max_age_sec(self) -> float:
+        raw = getattr(self.server, "readyz_max_snapshot_age", None)
+        if raw is None:
+            raw = os.environ.get("FASTDL_READYZ_MAX_AGE_SECONDS", self.DEFAULT_READYZ_MAX_AGE_SEC)
+        try:
+            val = float(raw)
+            return val if math.isfinite(val) and val >= 0 else self.DEFAULT_READYZ_MAX_AGE_SEC
+        except (TypeError, ValueError):
+            return self.DEFAULT_READYZ_MAX_AGE_SEC
+
+    def _read_server_snapshot(self):
+        snap_path = os.path.join(self.server.cstrike_dir, "addons", "reze", "data", "discord_server_state.json")
+        if not os.path.lexists(snap_path):
+            return None, None, "absent"
+        try:
+            if os.path.islink(snap_path) or not os.path.isfile(snap_path) or os.path.getsize(snap_path) > self.MAX_SESSION_FILE_BYTES:
+                return None, None, "invalid"
+            with open(snap_path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            updated = float(data.get("updatedAt")) if isinstance(data, dict) else float("nan")
+            if not math.isfinite(updated) or updated <= 0:
+                return None, None, "invalid"
+            return data, max(0.0, time.time() - updated), "ok"
+        except (OSError, ValueError, TypeError):
+            return None, None, "invalid"
+
+    @staticmethod
+    def _safe_nonneg_int(val) -> int:
+        if isinstance(val, bool):
+            return 0
+        try:
+            num = int(val)
+            return num if num >= 0 else 0
+        except (TypeError, ValueError):
+            return 0
+
+    @staticmethod
+    def _count_bridge_files(directory: str, suffix: str = "") -> int:
+        return count_regular_files(directory, suffix=suffix)
+
+    def _handle_readyz(self):
+        self.server.refresh_web_base_url()
+        max_age = self._snapshot_max_age_sec()
+        _data, age, status = self._read_server_snapshot()
+        if status == "absent":
+            self._send_json(200, {"ok": True, "ready": True, "snapshotPresent": False})
+        elif status != "ok" or age is None:
+            self._send_json(503, {"ok": False, "ready": False, "reason": "snapshot_invalid", "snapshotPresent": True, "maxSnapshotAgeSeconds": max_age})
+        elif age > max_age:
+            self._send_json(503, {"ok": False, "ready": False, "reason": "snapshot_stale", "snapshotPresent": True, "snapshotAgeSeconds": round(age, 3), "maxSnapshotAgeSeconds": max_age})
+        else:
+            self._send_json(200, {"ok": True, "ready": True, "snapshotPresent": True, "snapshotAgeSeconds": round(age, 3), "maxSnapshotAgeSeconds": max_age})
+
+    def _handle_metrics(self):
+        if not self._is_direct_loopback():
+            self._send_empty(403, b"403 Forbidden\n")
+            return
+        bridge_dir = _webhook_bridge_dir(self.server.cstrike_dir)
+        dead_letter = self._count_bridge_files(os.path.join(bridge_dir, "dead_letter"))
+        outbox = self._count_bridge_files(os.path.join(bridge_dir, "outbox"), suffix=".json")
+        lines = [
+            "# HELP reze_fastdl_up Whether the FastDL HTTP sidecar is serving.",
+            "# TYPE reze_fastdl_up gauge",
+            "reze_fastdl_up 1",
+            "# HELP reze_discord_dead_letter_count Files quarantined in webhook_bridge/dead_letter.",
+            "# TYPE reze_discord_dead_letter_count gauge",
+            f"reze_discord_dead_letter_count {dead_letter}",
+            "# HELP reze_discord_outbox_pending Pending JSON events in webhook_bridge/outbox.",
+            "# TYPE reze_discord_outbox_pending gauge",
+            f"reze_discord_outbox_pending {outbox}",
+            "# HELP reze_hlds_snapshot_age_seconds Age in seconds of discord_server_state.json.",
+            "# TYPE reze_hlds_snapshot_age_seconds gauge",
+            "# HELP reze_hlds_players Total players reported by the HLDS snapshot.",
+            "# TYPE reze_hlds_players gauge",
+            "# HELP reze_hlds_max_players Max player slots reported by the HLDS snapshot.",
+            "# TYPE reze_hlds_max_players gauge",
+        ]
+        snap, age, status = self._read_server_snapshot()
+        if status == "ok" and snap is not None and age is not None:
+            total = snap.get("totalPlayers")
+            if total is None:
+                total = self._safe_nonneg_int(snap.get("humanCount")) + self._safe_nonneg_int(snap.get("botCount"))
+            lines.extend([
+                f"reze_hlds_snapshot_age_seconds {age:.3f}",
+                f"reze_hlds_players {self._safe_nonneg_int(total)}",
+                f"reze_hlds_max_players {self._safe_nonneg_int(snap.get('maxPlayers'))}",
+            ])
+        body = ("\n".join(lines) + "\n").encode("utf-8")
+        self._send_empty(200, body, "text/plain; version=0.0.4; charset=utf-8", cache_control="no-store")
 
     def _handle_rpg_state(self):
         # Per-client polling cap also bounds unauthenticated hammering.
@@ -485,6 +590,14 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         if path == "/healthz":
             self.server.refresh_web_base_url()
             self._send_empty(200, b"ok\n")
+            return
+
+        if path == "/readyz":
+            self._handle_readyz()
+            return
+
+        if path == "/metrics":
+            self._handle_metrics()
             return
 
         if path in ("/rpg", "/rpg/"):

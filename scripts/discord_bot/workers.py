@@ -11,19 +11,62 @@ import json
 import logging
 import os
 import secrets
+import sys
 import threading
 import time
+
+_SCRIPTS_LIB_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+if _SCRIPTS_LIB_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_LIB_DIR)
 
 from config import resolve_outbox_dir, resolve_server_state_path
 from discord_api import DiscordApiError
 from formatters import build_report_message_body, build_status_panel_body, sanitize_discord_text
+from ipc_stats import count_dead_letter_files  # noqa: E402
 from state import BotState, read_server_state
 
 MAX_OUTBOX_FILE_BYTES = 64 * 1024
 MAX_DEAD_LETTER_FILES = 200
 MAX_RETRIES = 3
+DEAD_LETTER_WARN_INTERVAL_SEC = 300.0
 
 _DEFAULT_LOGGER = logging.getLogger("reze.discord.workers")
+
+
+def write_heartbeat_file(
+    path: str,
+    *,
+    gateway_connected: bool,
+    dead_letter_count: int,
+    now: float | None = None,
+) -> bool:
+    """Atomically write an owner-only (0600) bot heartbeat JSON snapshot."""
+    if not path:
+        return False
+    ts = time.time() if now is None else float(now)
+    payload = {
+        "updatedAt": round(ts, 3),
+        "gatewayConnected": bool(gateway_connected),
+        "deadLetterCount": max(0, int(dead_letter_count)),
+    }
+    parent = os.path.dirname(os.path.abspath(path))
+    tmp_path = f"{path}.tmp.{os.getpid()}.{threading.get_ident()}"
+    try:
+        if parent:
+            os.makedirs(parent, mode=0o700, exist_ok=True)
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+            fh.write("\n")
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+        return True
+    except OSError:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        return False
 
 
 def _safe(value, fallback: str, limit: int) -> str:
@@ -155,19 +198,50 @@ class StatusSyncWorker(_LoopWorker):
 class OutboxWorker(_LoopWorker):
     """Drains the HLDS webhook-bridge outbox into Discord channel messages."""
 
-    def __init__(self, config, state: BotState, api, logger=None, poll_interval: float = 2.0):
+    def __init__(
+        self,
+        config,
+        state: BotState,
+        api,
+        logger=None,
+        poll_interval: float = 2.0,
+        heartbeat_callback=None,
+        dead_letter_warn_interval: float = DEAD_LETTER_WARN_INTERVAL_SEC,
+    ):
         super().__init__(logger, poll_interval)
         self._thread_name = "reze-outbox-worker"
         self.config = config
         self.state = state
         self.api = api
         self.sent_count = 0
+        self.heartbeat_callback = heartbeat_callback
+        self._dead_letter_warn_interval = max(0.0, float(dead_letter_warn_interval))
+        self._last_dead_letter_count = 0
+        self._last_dead_letter_warn_at: float | None = None
 
     # -- dead-letter quarantine -------------------------------------------
 
     @staticmethod
     def _dead_letter_dir(outbox_dir: str) -> str:
         return os.path.join(os.path.dirname(outbox_dir), "dead_letter")
+
+    def _check_dead_letter_growth(self, dl_dir: str, now: float | None = None) -> int:
+        count = count_dead_letter_files(dl_dir)
+        ts = time.time() if now is None else float(now)
+        if count > 0 and count > self._last_dead_letter_count:
+            if (
+                self._last_dead_letter_warn_at is None
+                or (ts - self._last_dead_letter_warn_at) >= self._dead_letter_warn_interval
+            ):
+                self.logger.warning(
+                    "dead_letter queue grew (%d -> %d files) in %s",
+                    self._last_dead_letter_count,
+                    count,
+                    dl_dir,
+                )
+                self._last_dead_letter_warn_at = ts
+        self._last_dead_letter_count = count
+        return count
 
     def _move_to_dead_letter(self, src_path: str, outbox_dir: str, orig_name: str = "") -> None:
         dl_dir = self._dead_letter_dir(outbox_dir)
@@ -179,6 +253,7 @@ class OutboxWorker(_LoopWorker):
                 dst = os.path.join(dl_dir, f"{os.getpid()}.{time.time_ns()}.{base_name}")
             os.replace(src_path, dst)
             self._prune_dead_letter(dl_dir)
+            self._check_dead_letter_growth(dl_dir)
         except OSError as exc:
             self.logger.warning("dead-letter move failed for %s: %s", src_path, exc)
             try:
@@ -356,9 +431,15 @@ class OutboxWorker(_LoopWorker):
 
     def poll_once(self, now: float | None = None) -> int:
         """Process all claimable outbox files once; returns number delivered."""
+        outbox_dir = resolve_outbox_dir(self.config)
+        dl_count = self._check_dead_letter_growth(self._dead_letter_dir(outbox_dir), now=now)
+        if callable(self.heartbeat_callback):
+            try:
+                self.heartbeat_callback(dl_count)
+            except Exception as exc:
+                self.logger.warning("heartbeat callback failed: %s", exc)
         if not self.state.has_any_notification_channel():
             return 0
-        outbox_dir = resolve_outbox_dir(self.config)
         if not os.path.isdir(outbox_dir):
             return 0
         try:

@@ -25,10 +25,22 @@ from fastdl_process import (  # noqa: E402
 
 from bridge import DiscordLinkBridge  # noqa: E402
 from commands import GUILD_COMMANDS, InteractionRouter  # noqa: E402
-from config import ConfigError, load_bot_config, redact_bot_token, resolve_state_path, validate_gateway_url  # noqa: E402
+from config import (  # noqa: E402
+    ConfigError,
+    load_bot_config,
+    redact_bot_token,
+    resolve_outbox_dir,
+    resolve_state_path,
+    validate_gateway_url,
+)
 from discord_api import DiscordApiError, DiscordRestClient  # noqa: E402
 from state import BotState  # noqa: E402
-from workers import OutboxWorker, StatusSyncWorker  # noqa: E402
+from workers import (  # noqa: E402
+    OutboxWorker,
+    StatusSyncWorker,
+    count_dead_letter_files,
+    write_heartbeat_file,
+)
 from ws_client import StdlibWebSocket, WebSocketClosed, WebSocketError  # noqa: E402
 
 _LOG = logging.getLogger("reze-discord-bot")
@@ -112,10 +124,53 @@ class DiscordBotRunner:
         self.enable_workers = bool(enable_workers)
         self._ready_at = 0.0
         self._workers_started = False
+        self._gateway_connected = False
+        self._heartbeat_lock = threading.Lock()
+        self._last_worker_heartbeat_at = 0.0
+        bot_dir = getattr(config, "bot_dir", "")
+        self.heartbeat_path = os.path.join(bot_dir, "heartbeat.json") if bot_dir else ""
         self.status_worker = StatusSyncWorker(
             self.config, self.state, self.api, presence_callback=self.update_presence, logger=self.logger
         )
-        self.outbox_worker = OutboxWorker(self.config, self.state, self.api, logger=self.logger)
+        self.outbox_worker = OutboxWorker(
+            self.config,
+            self.state,
+            self.api,
+            logger=self.logger,
+            heartbeat_callback=self._on_worker_heartbeat,
+        )
+
+    def _dead_letter_dir(self) -> str:
+        return os.path.join(os.path.dirname(resolve_outbox_dir(self.config)), "dead_letter")
+
+    def write_heartbeat(
+        self,
+        gateway_connected: bool | None = None,
+        dead_letter_count: int | None = None,
+    ) -> bool:
+        with self._heartbeat_lock:
+            if gateway_connected is not None:
+                self._gateway_connected = bool(gateway_connected)
+            connected = self._gateway_connected
+        if not self.heartbeat_path:
+            return False
+        dl_count = (
+            count_dead_letter_files(self._dead_letter_dir())
+            if dead_letter_count is None
+            else dead_letter_count
+        )
+        return write_heartbeat_file(
+            self.heartbeat_path,
+            gateway_connected=connected,
+            dead_letter_count=dl_count,
+        )
+
+    def _on_worker_heartbeat(self, dead_letter_count: int) -> None:
+        now = time.monotonic()
+        if (now - self._last_worker_heartbeat_at) < 10.0:
+            return
+        self._last_worker_heartbeat_at = now
+        self.write_heartbeat(dead_letter_count=dead_letter_count)
 
     def _ws_send_json(self, ws, payload: dict) -> None:
         with self._ws_send_lock:
@@ -244,6 +299,7 @@ class DiscordBotRunner:
                     router.bot_user_id = self.bot_user_id
             self._sync_commands_once()
             self._start_workers_once()
+            self.write_heartbeat(gateway_connected=True)
         elif event_name == "GUILD_DELETE":
             if str(data.get("id") or "").strip() == self.config.guild_id and not data.get("unavailable"):
                 with self._command_sync_lock:
@@ -299,6 +355,7 @@ class DiscordBotRunner:
                     self._heartbeat_ack = False
                     try:
                         self._ws_send_json(ws, {"op": OP_HEARTBEAT, "d": self.seq})
+                        self.write_heartbeat(gateway_connected=True)
                     except OSError:
                         return
                     if hb_stop.wait(interval_sec):
@@ -326,6 +383,7 @@ class DiscordBotRunner:
                     )
                 elif op == OP_HEARTBEAT_ACK:
                     self._heartbeat_ack = True
+                    self.write_heartbeat(gateway_connected=True)
                 elif op == OP_HEARTBEAT:
                     self._ws_send_json(ws, {"op": OP_HEARTBEAT, "d": self.seq})
                 elif op == OP_RECONNECT:
@@ -343,6 +401,7 @@ class DiscordBotRunner:
                 hb_thread.join(timeout=1.0)
             ws.close()
             self._active_ws = None
+            self.write_heartbeat(gateway_connected=False)
 
     def run_forever(self, max_sessions: int | None = None) -> int:
         backoff = 1.0
