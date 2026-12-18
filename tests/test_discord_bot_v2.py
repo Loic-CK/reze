@@ -69,9 +69,23 @@ def component(custom_id, perms="0", roles=None):
 class FakeApi:
     def __init__(self):
         self.guild_channels, self.created_channels, self.messages, self.edited = [], [], [], []
+        self.guild_roles, self.created_roles, self.channel_perms = [], [], []
         self.roles_added, self.roles_removed, self.responses = [], [], []
         self.edit_error = None
         self._n = 0
+
+    def get_guild_roles(self, guild_id):
+        return list(self.guild_roles)
+
+    def create_guild_role(self, guild_id, payload):
+        self.created_roles.append(dict(payload))
+        self._n += 1
+        role = {"id": f"8{self._n:017d}", "name": payload.get("name", "")}
+        self.guild_roles.append(role)
+        return role
+
+    def put_channel_permission(self, channel_id, overwrite_id, payload):
+        self.channel_perms.append((channel_id, overwrite_id, dict(payload)))
 
     def get_guild_channels(self, guild_id):
         return list(self.guild_channels)
@@ -280,10 +294,20 @@ class SetupCommandTests(unittest.TestCase):
         posted = {ch for ch, _ in self.api.messages}
         self.assertIn(chans["status"], posted)
         self.assertIn(chans["verify"], posted)
+        self.assertEqual(len(self.api.created_roles), 3)
+        self.assertEqual({r["name"] for r in self.api.created_roles}, {"ReZE Staff", "ReZE Verified", "ZE Pop Alerts"})
+        roles = self.state.get_roles()
+        self.assertTrue(all(roles[k] for k in ("staff", "verified", "pop_alert")))
+        for name in ("staff-reports", "mod-log"):
+            ow_ids = {o["id"] for o in by_name[name]["permission_overwrites"]}
+            self.assertIn(roles["staff"], ow_ids)
         self.assertEqual(self.state.get_server_address(), "1.2.3.4:27015")
-        before = len(self.api.created_channels)
+        before_ch, before_roles = len(self.api.created_channels), len(self.api.created_roles)
         again = self._run_setup("auto")
-        self.assertEqual(len(self.api.created_channels), before)
+        self.assertEqual(len(self.api.created_channels), before_ch)
+        self.assertEqual(len(self.api.created_roles), before_roles)
+        self.assertEqual({c for c, oid, _ in self.api.channel_perms if oid == roles["staff"]},
+                         {chans["reports"], chans["modlog"]})
         self.assertEqual(again["embeds"][0]["title"], "ReZE Setup Complete")
 
     def test_setup_channels_binds_snowflakes_and_posts_panels(self):

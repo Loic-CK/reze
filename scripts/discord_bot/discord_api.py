@@ -166,3 +166,12 @@ class DiscordRestClient:
         return self._request(
             "POST", "/users/@me/channels", body={"recipient_id": str(user_id)}
         )
+
+    def put_channel_permission(
+        self, channel_id: str, overwrite_id: str, payload: dict
+    ) -> None:
+        self._request(
+            "PUT",
+            f"/channels/{channel_id}/permissions/{overwrite_id}",
+            body=payload,
+        )

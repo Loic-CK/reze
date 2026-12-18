@@ -41,6 +41,16 @@ CHANNEL_SPECS = (
     ("reports", "staff-reports", "private"),
     ("modlog", "mod-log", "private"),
 )
+ROLE_SPECS = (
+    ("staff", "ReZE Staff", 0xE74C3C),
+    ("verified", "ReZE Verified", 0x3498DB),
+    ("pop_alert", "ZE Pop Alerts", 0x2ECC71),
+)
+_CONFIG_ROLE_ATTRS = {
+    "staff": "staff_role_id",
+    "verified": "verified_role_id",
+    "pop_alert": "pop_alert_role_id",
+}
 _CHANNEL_OPTION_NAMES = {
     "status": "status_channel",
     "feed": "feed_channel",
@@ -152,13 +162,78 @@ def _find_existing_text_channel(existing: list[dict], name: str, category_id: st
     return fallback
 
 
-def _summary_embed(category_name, category_id, created, reused, warnings, panel_notes) -> dict:
-    lines = [f"Category: <#{category_id}> **{category_name}**"] if category_id else []
+def _ensure_guild_roles(guild_id: str, config, state, api, warnings: list[str], logger=None):
+    """Idempotently bind or create ReZE Staff, Verified, and Pop Alerts roles."""
+    created_roles: list[tuple[str, str]] = []
+    reused_roles: list[tuple[str, str]] = []
+    bound: dict[str, str] = {}
+    try:
+        existing_roles = api.get_guild_roles(guild_id)
+    except DiscordApiError as exc:
+        warnings.append(f"roles: {exc}")
+        for role_key, _name, _color in ROLE_SPECS:
+            fallback = state.get_role(role_key) or getattr(config, _CONFIG_ROLE_ATTRS[role_key], "")
+            if fallback:
+                bound[role_key] = fallback
+        return bound, created_roles, reused_roles
+
+    by_id = {str(r.get("id") or ""): r for r in existing_roles if isinstance(r, dict)}
+    by_name = {
+        str(r.get("name") or "").strip().lower(): str(r.get("id") or "")
+        for r in existing_roles
+        if isinstance(r, dict) and str(r.get("name") or "").strip()
+    }
+    for role_key, default_name, color in ROLE_SPECS:
+        saved_id = state.get_role(role_key) or getattr(config, _CONFIG_ROLE_ATTRS[role_key], "")
+        if saved_id and saved_id in by_id:
+            bound[role_key] = saved_id
+            reused_roles.append((default_name, saved_id))
+            continue
+        matched_id = by_name.get(default_name.lower(), "")
+        if matched_id:
+            bound[role_key] = matched_id
+            reused_roles.append((default_name, matched_id))
+            continue
+        try:
+            created_role = api.create_guild_role(
+                guild_id, {"name": default_name, "color": color, "mentionable": False}
+            )
+            rid = str(created_role.get("id") or "")
+        except DiscordApiError as exc:
+            warnings.append(f"role {default_name}: {exc}")
+            if logger:
+                logger.warning("setup auto: role create failed for %s: %s", default_name, exc)
+            continue
+        if not rid:
+            warnings.append(f"role {default_name}: API returned no role id")
+            continue
+        bound[role_key] = rid
+        created_roles.append((default_name, rid))
+    if bound:
+        state.set_roles(bound)
+    return bound, created_roles, reused_roles
+
+
+def _sync_private_staff_perm(api, ch_id: str, staff_role_id: str, warnings: list[str], label: str) -> None:
+    if not ch_id or not staff_role_id or not hasattr(api, "put_channel_permission"):
+        return
+    try:
+        api.put_channel_permission(ch_id, staff_role_id, {"type": 0, "allow": BOT_CHANNEL_ALLOW, "deny": "0"})
+    except DiscordApiError as exc:
+        warnings.append(f"{label} permissions: {exc}")
+
+
+def _summary_embed(category_id, created, reused, created_roles, reused_roles, warnings, panel_notes) -> dict:
+    lines = [f"Category: <#{category_id}>"] if category_id else []
     lines += [f"Created <#{ch_id}> (`{name}`)" for name, ch_id in created]
     lines += [f"Reused <#{ch_id}> (`{name}`)" for name, ch_id in reused]
+    role_lines = [f"Created <@&{rid}> (`{name}`)" for name, rid in created_roles]
+    role_lines += [f"Reused <@&{rid}> (`{name}`)" for name, rid in reused_roles]
     fields = []
     if lines:
         fields.append({"name": "Channels", "value": "\n".join(lines)[:1024]})
+    if role_lines:
+        fields.append({"name": "Roles", "value": "\n".join(role_lines)[:1024]})
     if panel_notes:
         fields.append({"name": "Panels", "value": "\n".join(panel_notes)[:1024]})
     if warnings:
@@ -202,12 +277,13 @@ def _run_auto(options: dict, config, state, api, bot_user_id: str, logger=None) 
     if category_id != state.get_category_id():
         state.set_category_id(category_id)
 
-    staff_role_id = state.get_role("staff") or getattr(config, "staff_role_id", "")
+    warnings: list[str] = []
+    bound_roles, created_roles, reused_roles = _ensure_guild_roles(guild_id, config, state, api, warnings, logger)
+    staff_role_id = bound_roles.get("staff") or state.get_role("staff") or getattr(config, "staff_role_id", "")
     prev_channels = state.get_channels()
     bound: dict[str, str] = {}
     created: list[tuple[str, str]] = []
     reused: list[tuple[str, str]] = []
-    warnings: list[str] = []
 
     for key, default_name, vis in CHANNEL_SPECS:
         if vis == "public":
@@ -218,11 +294,15 @@ def _run_auto(options: dict, config, state, api, bot_user_id: str, logger=None) 
         if saved_id and saved_id in existing_by_id:
             bound[key] = saved_id
             reused.append((default_name, saved_id))
+            if vis == "private":
+                _sync_private_staff_perm(api, saved_id, staff_role_id, warnings, default_name)
             continue
         candidate = _find_existing_text_channel(existing, default_name, category_id)
         if candidate:
             bound[key] = candidate
             reused.append((default_name, candidate))
+            if vis == "private":
+                _sync_private_staff_perm(api, candidate, staff_role_id, warnings, default_name)
             continue
         payload = {"name": default_name, "type": 0, "permission_overwrites": overwrites}
         if category_id:
@@ -263,7 +343,7 @@ def _run_auto(options: dict, config, state, api, bot_user_id: str, logger=None) 
             warnings.append(f"verify panel: {exc}")
 
     return {
-        "embeds": [_summary_embed(category_name, category_id, created, reused, warnings, panel_notes)],
+        "embeds": [_summary_embed(category_id, created, reused, created_roles, reused_roles, warnings, panel_notes)],
         "allowed_mentions": {"parse": []},
     }
 
@@ -283,11 +363,16 @@ def _run_channels(options: dict, config, state, api, logger=None) -> dict:
     if channel_updates:
         state.set_channels(channel_updates)
 
+    notes: list[str] = []
+    staff_role_id = _opt(options, "staff_role") or state.get_role("staff")
+    if _opt(options, "staff_role") and staff_role_id:
+        for key, label in (("reports", "staff-reports"), ("modlog", "mod-log")):
+            _sync_private_staff_perm(api, channel_updates.get(key) or state.get_channel(key), staff_role_id, notes, label)
+
     post_panels = (options or {}).get("post_panels")
     post_panels = True if post_panels is None else bool(post_panels)
 
     srv = read_server_state(resolve_server_state_path(config))
-    notes: list[str] = []
     if post_panels:
         if "status_channel" in (options or {}):
             status_ch = channel_updates.get("status") or state.get_channel("status")
