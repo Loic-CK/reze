@@ -283,16 +283,9 @@ def get_yapb_urls() -> list[str]:
     """Return ordered YaPB download URLs honoring ``REZE_YAPB_MIRROR_URL``."""
     yapb = STACK_ARTIFACTS["yapb"]
     env_mirror = os.environ.get("REZE_YAPB_MIRROR_URL", "").strip()
-    candidates: list[str] = []
-    if env_mirror:
-        candidates.append(env_mirror)
-    candidates.append(yapb["url"])
-    candidates.extend(yapb.get("fallback_urls", ()))
-    deduped: list[str] = []
-    for candidate in candidates:
-        if candidate and candidate not in deduped:
-            deduped.append(candidate)
-    return deduped
+    primary = env_mirror or yapb["url"]
+    fallbacks = (yapb["url"], *yapb.get("fallback_urls", ())) if env_mirror else yapb.get("fallback_urls", ())
+    return _common.normalize_urls(primary, fallbacks)
 
 
 def download_file(

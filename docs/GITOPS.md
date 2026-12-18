@@ -35,7 +35,8 @@ Never edit files inside `hlds/`, `build/`, `sdk/`, or `steamcmd/` directly. Reco
 
 Enable shared hooks with `git config core.hooksPath .githooks`:
 
-- `.githooks/pre-commit`: regenerates and stages `docs/reze-api.json` + `docs/REZE_API.md` when API inputs are staged, regenerates and stages `docs/ROADMAP.md` when `roadmap/` inputs are staged (failing if unstaged inputs exist), runs `scripts/gitops-check.sh --staged --skip-build`, and runs `scripts/build-native.sh` when `native/CMakeLists.txt`, `native/src/**`, `native/ez_compat/**`, or `VERSION` are staged.
+- `.githooks/pre-commit`: regenerates and stages `docs/reze-api.json` + `docs/REZE_API.md` when API inputs are staged, regenerates and stages `docs/ROADMAP.md` when `roadmap/` inputs are staged (failing if unstaged inputs exist), runs `scripts/gitops-check.sh --staged --skip-build`, runs optional staged `gitleaks` secret scanning when installed (preferring `gitleaks git --staged`), and runs `scripts/build-native.sh` when `native/CMakeLists.txt`, `native/src/**`, `native/ez_compat/**`, or `VERSION` are staged.
+- `.githooks/commit-msg`: enforces Conventional Commits (`feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`).
 - `.githooks/pre-push`: rejects invalid or lightweight tags and requires a `VERSION` change to ship with its matching annotated tag.
 
 ---

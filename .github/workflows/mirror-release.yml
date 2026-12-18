@@ -116,7 +116,8 @@ jobs:
               exit 1
             fi
             NON_EMPTY="$(sed 's/\r$//' "dist-mirror/${SIDECAR}" | grep -v '^[[:space:]]*$' || true)"
-            if [[ "$(printf '%s\n' "$NON_EMPTY" | grep -c .)" -ne 1 ]]; then
+            LINE_COUNT="$(printf '%s\n' "$NON_EMPTY" | grep -c . || true)"
+            if [[ "$LINE_COUNT" -ne 1 ]]; then
               echo "ERROR: Expected exactly one checksum line in ${SIDECAR}" >&2
               exit 1
             fi
@@ -142,17 +143,8 @@ jobs:
           TAG: ${{ steps.resolve.outputs.tag }}
         run: |
           set -euo pipefail
-          SECTION="$(awk -v h1="## [${TAG}]" -v h2="## [${TAG#v}]" '
-            !found && (index($0, h1) == 1 || index($0, h2) == 1) { found = 1 }
-            found && /^## \[/ && index($0, h1) != 1 && index($0, h2) != 1 { exit }
-            found { print }
-          ' CHANGELOG.md)"
-
-          # Match scripts/ci/release-gitlab.sh: never publish placeholder notes.
-          if ! grep -qEv '^[[:space:]]*$|^## \[' <<<"${SECTION}"; then
-            echo "ERROR: CHANGELOG.md has no non-empty section for ${TAG} (looked for '## [${TAG}]' or '## [${TAG#v}]')" >&2
-            exit 1
-          fi
+          # Reuse canonical CHANGELOG section extraction & fail-closed gate.
+          SECTION="$(./scripts/ci/release-gitlab.sh extract-changelog "${TAG}" CHANGELOG.md)"
 
           {
             echo "> **Read-only GitHub Mirror** — Canonical repository, issue tracker, merge requests, and container registry live on [GitLab (${TAG})](${GITLAB_WEB_URL}/-/releases/${TAG})."

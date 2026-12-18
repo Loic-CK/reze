@@ -871,11 +871,11 @@ sys.exit(0)
             subprocess.run(["bash", ".githooks/pre-commit"], cwd=repo, env=gl_env, check=True)
             (repo / ".gitleaks.toml").write_text("[extend]\nuseDefault = true\n", encoding="utf-8")
             subprocess.run(["bash", ".githooks/pre-commit"], cwd=repo, env=gl_env, check=True)
-            calls = log_path.read_text(encoding="utf-8").splitlines()
-            self.assertEqual(calls[0], "protect --staged --no-banner --redact")
+            calls = [c for c in log_path.read_text(encoding="utf-8").splitlines() if c != "git --help"]
+            self.assertEqual(calls[0], "git --staged --no-banner --redact")
             self.assertEqual(
                 calls[1],
-                f"protect --staged --no-banner --redact --config {repo.resolve()}/.gitleaks.toml",
+                f"git --staged --no-banner --redact --config {repo.resolve()}/.gitleaks.toml",
             )
 
 

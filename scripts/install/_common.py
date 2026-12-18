@@ -111,7 +111,7 @@ def validate_goldsrc_bsp(path: str) -> bool:
     return struct.unpack_from("<I", hdr, 0)[0] == 30
 
 
-def _normalize_urls(
+def normalize_urls(
     url: str | Sequence[str],
     fallback_urls: Sequence[str] | None = None,
 ) -> list[str]:
@@ -195,7 +195,7 @@ def download_file(
     every mirror candidate is strictly verified. A valid existing file is
     reused; checksum mismatches are never accepted.
     """
-    urls = _normalize_urls(url, fallback_urls)
+    urls = normalize_urls(url, fallback_urls)
     if len(urls) > 1 and not expected_sha256:
         raise ValueError("expected_sha256 is required for multi-URL fallback downloads")
 

@@ -151,11 +151,17 @@ cmd_stop() {
 }
 
 format_health_summary() {
-    HB_FILE="$BOT_HEARTBEAT_FILE" HB_MAX_AGE="$BOT_HEARTBEAT_MAX_AGE" DL_DIR="$BOT_DEAD_LETTER_DIR" python3 - <<'PY'
+    LIB_DIR="$ROOT_DIR/scripts/lib" HB_FILE="$BOT_HEARTBEAT_FILE" HB_MAX_AGE="$BOT_HEARTBEAT_MAX_AGE" DL_DIR="$BOT_DEAD_LETTER_DIR" python3 - <<'PY'
 import json
 import math
 import os
+import sys
 import time
+
+lib_dir = os.environ.get("LIB_DIR", "")
+if lib_dir and lib_dir not in sys.path:
+    sys.path.insert(0, lib_dir)
+from ipc_stats import count_dead_letter_files
 
 hb_path = os.environ.get("HB_FILE", "")
 dl_dir = os.environ.get("DL_DIR", "")
@@ -164,17 +170,7 @@ try:
 except ValueError:
     max_age = 120.0
 
-dl_count = 0
-try:
-    if dl_dir and os.path.isdir(dl_dir) and not os.path.islink(dl_dir):
-        for name in os.listdir(dl_dir):
-            if name.startswith("."):
-                continue
-            full = os.path.join(dl_dir, name)
-            if not os.path.islink(full) and os.path.isfile(full):
-                dl_count += 1
-except OSError:
-    pass
+dl_count = count_dead_letter_files(dl_dir)
 
 hb_summary = "heartbeat=missing (WARN)"
 if hb_path and os.path.isfile(hb_path) and not os.path.islink(hb_path):

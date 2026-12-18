@@ -11,8 +11,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+_SCRIPTS_LIB_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+if _SCRIPTS_LIB_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_LIB_DIR)
+
 from fastdl_config import _secure_dir, _webhook_bridge_dir
 from fastdl_process import _LOG
+from ipc_stats import count_dead_letter_files  # noqa: E402
 
 ALLOWED_DISCORD_HOSTS = frozenset({
     "discord.com",
@@ -422,17 +427,7 @@ class WebhookBridgeWorker:
         return dst_path
 
     def _count_dead_letter_files(self) -> int:
-        try:
-            if not os.path.isdir(self.dead_letter_dir) or os.path.islink(self.dead_letter_dir):
-                return 0
-            return sum(
-                1 for name in os.listdir(self.dead_letter_dir)
-                if not name.startswith(".")
-                and not os.path.islink(os.path.join(self.dead_letter_dir, name))
-                and os.path.isfile(os.path.join(self.dead_letter_dir, name))
-            )
-        except OSError:
-            return 0
+        return count_dead_letter_files(self.dead_letter_dir)
 
     def _check_dead_letter_growth(self, now: float | None = None) -> int:
         count = self._count_dead_letter_files()

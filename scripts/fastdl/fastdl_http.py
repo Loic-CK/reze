@@ -11,6 +11,10 @@ import sys
 import time
 import urllib.parse
 
+_SCRIPTS_LIB_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+if _SCRIPTS_LIB_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_LIB_DIR)
+
 from fastdl_config import (
     _rpg_bridge_dir,
     _secure_dir,
@@ -33,6 +37,7 @@ from fastdl_security import (
 )
 from fastdl_process import _LOG
 from fastdl_server import BoundedThreadingMixIn, FastDLServer
+from ipc_stats import count_regular_files  # noqa: E402
 
 __all__ = ["BoundedThreadingMixIn", "FastDLRequestHandler", "FastDLServer"]
 
@@ -353,17 +358,7 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
 
     @staticmethod
     def _count_bridge_files(directory: str, suffix: str = "") -> int:
-        try:
-            if not os.path.isdir(directory) or os.path.islink(directory):
-                return 0
-            return sum(
-                1 for n in os.listdir(directory)
-                if not n.startswith(".") and (not suffix or n.endswith(suffix))
-                and not os.path.islink(os.path.join(directory, n))
-                and os.path.isfile(os.path.join(directory, n))
-            )
-        except OSError:
-            return 0
+        return count_regular_files(directory, suffix=suffix)
 
     def _handle_readyz(self):
         self.server.refresh_web_base_url()

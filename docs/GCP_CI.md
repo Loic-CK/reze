@@ -8,9 +8,9 @@ ReZE runs CI/CD on **Google Cloud Build** (2,500 Always Free build-minutes/month
 
 | Config | Trigger | Purpose |
 | --- | --- | --- |
-| [`cloudbuild.yaml`](../cloudbuild.yaml) | Push to `^main$` (`reze-ci-main`) & MRs targeting `^main$` (`reze-ci-mr`, `/gcbrun` required for external contributors) | Secretless verification: `gitops-check.sh --skip-build`, `unittest`, i386 build, `native-abi-contract` (`REZE_REQUIRE_NATIVE_BINARIES=1`), `native-sdk-tests` (`REZE_REQUIRE_SDK_TESTS=1` C++ `train_unblock_host_test.cpp`), tarball smoke test (skips native steps on docs/CI-only diffs) |
-| [`cloudbuild.release.yaml`](../cloudbuild.release.yaml) | `vX.Y.Z`, `-beta.N`, `-rc.N` tags (`reze-release-tag`) | Full check + i386 glibc-2.31 build + ABI gate + asset fetch + GitLab Generic Package upload + `server:<tag>` & channel (`:latest`/`:beta`/`:rc`) push + GitLab Release |
-| [`cloudbuild.ci-builder.yaml`](../cloudbuild.ci-builder.yaml) | Changes to `ci-builder.Dockerfile`, `fetch-sdk.sh`, or `scripts/lib/paths.sh` on `main` (`reze-ci-images`) | Rebuilds `ci-lint:bookworm` and `ci-native:bullseye` with pre-baked `/opt/reze-sdk` |
+| [`cloudbuild.yaml`](../cloudbuild.yaml) | Push to `^main$` (`reze-ci-main`) & MRs targeting `^main$` (`reze-ci-mr`, `/gcbrun` required for external contributors) | Secretless verification: `secret-scan` (`gitleaks`), `gitops-check.sh --skip-build`, `unittest`, i386 build, `native-abi-contract` (`REZE_REQUIRE_NATIVE_BINARIES=1`), `native-sdk-tests` (`REZE_REQUIRE_SDK_TESTS=1` C++ `train_unblock_host_test.cpp`), tarball smoke test (skips native steps on docs/CI-only diffs) |
+| [`cloudbuild.release.yaml`](../cloudbuild.release.yaml) | `vX.Y.Z`, `-beta.N`, `-rc.N` tags (`reze-release-tag`) | Wave-1 `check-changelog` + full check + i386 glibc-2.31 build + `native-abi-contract` gate + asset fetch + GitLab Generic Package upload + container boot smoke test + Trivy scan + Syft CycloneDX SBOM + `server:<tag>` & channel (`:latest`/`:beta`/`:rc`) push + GitLab Release |
+| [`cloudbuild.ci-builder.yaml`](../cloudbuild.ci-builder.yaml) | Changes to `ci-builder.Dockerfile`, `fetch-sdk.sh`, or `scripts/lib/paths.sh` on `main` (`reze-ci-images`) | Rebuilds `ci-lint:bookworm` (with `python3-yaml`) and `ci-native:bullseye` with pre-baked `/opt/reze-sdk` |
 | [`cloudbuild.website-sync.yaml`](../cloudbuild.website-sync.yaml) | Changes to `README.md`, `docs/**`, `CHANGELOG.md`, `rpg.json`, or `reze.d.ts` on `main` (`reze-website-sync`) | Fires the Cloudflare Workers Deploy Hook (`cf-website-deploy-hook`) to rebuild `reze.lolocloud.xyz` |
 
 Helper scripts in `scripts/ci/`:
@@ -19,7 +19,7 @@ Helper scripts in `scripts/ci/`:
 - `should-skip-branch-build.sh` — skips native C++ steps on docs/CI-only changes using: (1) explicit `PREV_SHA`/`BEFORE_SHA` (local diff or GitLab compare API), (2) `BASE_BRANCH` from Cloud Build's `$_BASE_BRANCH` on `reze-ci-mr` (local `git merge-base` or GitLab 3-dot `compare?straight=false`), or (3) local `HEAD~1`. On shallow `reze-ci-main` push clones (where 2nd-gen GitLab push triggers expose no `BEFORE_SHA`), it intentionally fails open so multi-commit pushes ending in docs never skip native builds. Callers that guarantee single-commit pushes and provide `origin` fetch credentials may opt into deepening `HEAD~1` via `REZE_CI_ALLOW_SHALLOW_PARENT_DIFF=1` (failing open if the parent commit cannot be fetched).
 - `build-and-package.sh` — builds i386 `.so` on Bullseye (asserts `GLIBC_* <= 2.31`) and stages `build/release/`.
 - `package-smoke.sh` — checks `SHA256SUMS.txt`, extracts tarball, tests FastDL `/healthz` + `/rpg`, and re-checks `GLIBC_*`.
-- `release-gitlab.sh` — fetches `reze-assets-1.0.0.tar.gz`, uploads Generic Packages, renders `CHANGELOG.md` notes, and publishes the GitLab Release.
+- `release-gitlab.sh` — validates and extracts `CHANGELOG.md` sections (`check-changelog`, `extract-changelog`, reused by `.github/workflows/mirror-release.yml`), verifies annotated tags, fetches `reze-assets-1.0.0.tar.gz`, uploads Generic Packages (filtered and paginated immutability check), renders release notes, and publishes the GitLab Release.
 - `trigger-website-sync.sh` — sends an authenticated-by-URL `POST` to `CF_WEBSITE_DEPLOY_HOOK` without logging the secret.
 
 ---

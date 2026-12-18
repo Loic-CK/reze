@@ -6,10 +6,9 @@
     "allowJs": true,
     "checkJs": false,
     "noEmit": true,
-    "baseUrl": ".",
     "paths": {
-      "reze": ["native/scripts/types/reze.d.ts"],
-      "reze/sdk": ["native/scripts/types/reze-sdk.d.ts"]
+      "reze": ["./native/scripts/types/reze.d.ts"],
+      "reze/sdk": ["./native/scripts/types/reze-sdk.d.ts"]
     }
   },
   "include": [

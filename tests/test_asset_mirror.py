@@ -215,8 +215,8 @@ class TestMirrorReleaseWorkflow(unittest.TestCase):
 
     def test_changelog_gate_fails_closed_without_placeholder(self):
         run = self.steps["Render release notes from CHANGELOG.md"]["run"]
-        self.assertIn("grep -qEv '^[[:space:]]*$|^## \\['", run)
-        self.assertIn("exit 1", run)
+        self.assertIn("./scripts/ci/release-gitlab.sh extract-changelog", run)
+        self.assertNotIn("awk ", run)
         self.assertNotIn("mirrored from GitLab.", run)
 
     def test_sidecar_checksum_verification_handles_all_formats(self):
@@ -274,9 +274,13 @@ class TestMirrorReleaseWorkflow(unittest.TestCase):
                 f"{digest}  other-file.tar.gz\n",
                 "not-a-checksum\n",
                 f"{digest}  {tarball_name}\n{digest}  {tarball_name}\n",
+                "",
+                "   \r\n",
             ):
                 proc = run_check(bad_text)
                 self.assertNotEqual(proc.returncode, 0, f"Should reject {bad_text!r}")
+                if not bad_text.strip():
+                    self.assertIn("Expected exactly one checksum line", proc.stderr)
 
 
 if __name__ == "__main__":

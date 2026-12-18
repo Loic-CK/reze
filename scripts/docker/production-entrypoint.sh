@@ -110,6 +110,7 @@ seed_reze() {
             # owner-edited scripts/custom/ and deploy.sh-protected config paths
             # (users.ini, *.local.json, maps/*.local.json, custom/) survive.
             rsync -a --delete \
+                --exclude="/custom/**" \
                 --filter="protect /custom/**" \
                 "$SEED_DIR/hlds/cstrike/addons/reze/scripts/" \
                 "$HLDS_DIR/cstrike/addons/reze/scripts/"

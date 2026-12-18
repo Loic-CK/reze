@@ -69,7 +69,7 @@ changelog_section_has_body() {
     grep -qEv '^[[:space:]]*$|^## \[' <<<"${1:-}"
 }
 
-cmd_check_changelog() {
+cmd_extract_changelog() {
     local tag
     tag="$(require_tag "${1:-}")"
     local changelog="${2:-CHANGELOG.md}"
@@ -79,6 +79,14 @@ cmd_check_changelog() {
         echo "[release-gitlab] ERROR: CHANGELOG.md has no non-empty section for ${tag} (looked for '## [${tag}]' or '## [${tag#v}]')" >&2
         exit 1
     fi
+    printf '%s\n' "$section"
+}
+
+cmd_check_changelog() {
+    local tag
+    tag="$(require_tag "${1:-}")"
+    local changelog="${2:-CHANGELOG.md}"
+    cmd_extract_changelog "$tag" "$changelog" >/dev/null
     echo "[release-gitlab] Verified non-empty CHANGELOG.md section for ${tag}."
 }
 
@@ -388,12 +396,13 @@ shift || true
 case "$CMD" in
     verify-release-tag) cmd_verify_release_tag "$@" ;;
     check-changelog)    cmd_check_changelog "$@" ;;
+    extract-changelog)  cmd_extract_changelog "$@" ;;
     fetch-assets)       cmd_fetch_assets "$@" ;;
     upload-packages)    cmd_upload_packages "$@" ;;
     render-notes)       cmd_render_notes "$@" ;;
     create-release)     cmd_create_release "$@" ;;
     *)
-        echo "Usage: $0 {verify-release-tag|check-changelog|fetch-assets|upload-packages|render-notes|create-release} [args...]" >&2
+        echo "Usage: $0 {verify-release-tag|check-changelog|extract-changelog|fetch-assets|upload-packages|render-notes|create-release} [args...]" >&2
         exit 2
         ;;
 esac

@@ -213,6 +213,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added `docs/adr/` (`README.md` and ADRs 0001–0004),
     `.devcontainer/devcontainer.json`, crash/logging symbolication steps in
     `docs/runbooks/crash-loop.md`, and cross-links in `docs/GITOPS.md`.
+- Cleaned up deprecated tooling syntax and duplicated helpers across Ops
+  scripts:
+  - Updated `.gitleaks.toml` to `[[allowlists]]`, switched
+    `.githooks/pre-commit` to prefer `gitleaks git --staged` (falling back to
+    `protect --staged` on older v8.x), and dropped deprecated `"baseUrl": "."`
+    with `./`-prefixed paths in `jsconfig.json` (`tsc --noEmit` exits 0).
+  - Extracted shared `scripts/lib/ipc_stats.py` (`count_regular_files`,
+    `count_dead_letter_files`) reused by `scripts/discord_bot/workers.py`,
+    `scripts/fastdl/{fastdl_http,fastdl_webhooks}.py`, and
+    `scripts/discord-bot.sh`; promoted `normalize_urls()` in
+    `scripts/install/_common.py` for reuse by `scripts/install_assets.py`.
+  - Added `extract-changelog` to `scripts/ci/release-gitlab.sh` and reused it
+    in `.github/workflows/mirror-release.yml` (fixing empty `.sha256` sidecar
+    error reporting), and added `--exclude="/custom/**"` alongside `protect` on
+    `scripts/` in `scripts/docker/production-entrypoint.sh`.
 
 ### Security
 

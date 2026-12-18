@@ -40,7 +40,12 @@ fi
 
 # Optional staged secret scan (runs when gitleaks is installed locally)
 if command -v gitleaks >/dev/null 2>&1; then
-    gitleaks_args=(protect --staged --no-banner --redact)
+    # Prefer `gitleaks git --staged` (v8.19+); fall back to deprecated `protect` on older v8.x.
+    if gitleaks git --help >/dev/null 2>&1; then
+        gitleaks_args=(git --staged --no-banner --redact)
+    else
+        gitleaks_args=(protect --staged --no-banner --redact)
+    fi
     if [[ -f "$ROOT_DIR/.gitleaks.toml" ]]; then
         gitleaks_args+=(--config "$ROOT_DIR/.gitleaks.toml")
     fi

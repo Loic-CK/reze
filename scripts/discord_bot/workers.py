@@ -11,12 +11,18 @@ import json
 import logging
 import os
 import secrets
+import sys
 import threading
 import time
+
+_SCRIPTS_LIB_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+if _SCRIPTS_LIB_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_LIB_DIR)
 
 from config import resolve_outbox_dir, resolve_server_state_path
 from discord_api import DiscordApiError
 from formatters import build_report_message_body, build_status_panel_body, sanitize_discord_text
+from ipc_stats import count_dead_letter_files  # noqa: E402
 from state import BotState, read_server_state
 
 MAX_OUTBOX_FILE_BYTES = 64 * 1024
@@ -25,23 +31,6 @@ MAX_RETRIES = 3
 DEAD_LETTER_WARN_INTERVAL_SEC = 300.0
 
 _DEFAULT_LOGGER = logging.getLogger("reze.discord.workers")
-
-
-def count_dead_letter_files(dl_dir: str) -> int:
-    """Return count of regular non-hidden files in a dead_letter directory."""
-    try:
-        if not os.path.isdir(dl_dir) or os.path.islink(dl_dir):
-            return 0
-        count = 0
-        for name in os.listdir(dl_dir):
-            if name.startswith("."):
-                continue
-            path = os.path.join(dl_dir, name)
-            if not os.path.islink(path) and os.path.isfile(path):
-                count += 1
-        return count
-    except OSError:
-        return 0
 
 
 def write_heartbeat_file(
