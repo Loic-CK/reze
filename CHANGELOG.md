@@ -228,6 +228,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     in `.github/workflows/mirror-release.yml` (fixing empty `.sha256` sidecar
     error reporting), and added `--exclude="/custom/**"` alongside `protect` on
     `scripts/` in `scripts/docker/production-entrypoint.sh`.
+- Added opt-in **SonarQube Cloud** scaffolding (keeping `cloudbuild.yaml`
+  secretless for external MRs):
+  - Added `sonar-project.properties`, secret-isolated `cloudbuild.sonar.yaml`
+    (digest-pinned `sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0`),
+    `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` in `scripts/build-native.sh`, optional
+    `--enable-sonar` / `--sonar-org` / `--sonar-project-key` /
+    `--sonar-token-file` flags in `scripts/gcp-ci-setup.sh`, Renovate tracking
+    in `renovate.json`, `docs/SONARQUBE.md`, and `tests/test_sonarqube.py`.
 
 ### Security
 

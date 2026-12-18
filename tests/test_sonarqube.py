@@ -1,0 +1,107 @@
+"""Contract tests for SonarQube Cloud config, pipeline, and setup flags."""
+
+from __future__ import annotations
+
+import pathlib
+import re
+import subprocess
+import unittest
+
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+class TestSonarQubeSetup(unittest.TestCase):
+    def test_sonar_properties_contain_no_account_secrets_and_point_to_compile_db(self):
+        props_path = ROOT / "sonar-project.properties"
+        text = props_path.read_text(encoding="utf-8")
+        self.assertIn("sonar.host.url=https://sonarcloud.io", text)
+        self.assertIn("sonar.cfamily.compile-commands=build/native/compile_commands.json", text)
+        self.assertNotRegex(text, r"(?m)^sonar\.organization=")
+        self.assertNotRegex(text, r"(?m)^sonar\.projectKey=")
+        self.assertNotIn("sonar.token", text)
+        self.assertNotIn("sonar.login", text)
+
+    def test_cloudbuild_sonar_yaml_pins_scanner_and_isolates_secret(self):
+        data = yaml.safe_load((ROOT / "cloudbuild.sonar.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(data["options"]["logging"], "CLOUD_LOGGING_ONLY")
+        secrets = data["availableSecrets"]["secretManager"]
+        self.assertEqual(len(secrets), 1)
+        self.assertEqual(secrets[0]["env"], "SONAR_TOKEN")
+
+        steps = {step["id"]: step for step in data["steps"]}
+        self.assertEqual(
+            list(steps.keys()),
+            ["check-sonar-config", "export-compile-commands", "sonar-scan"],
+        )
+        self.assertNotIn("secretEnv", steps["check-sonar-config"])
+        self.assertNotIn("secretEnv", steps["export-compile-commands"])
+        self.assertEqual(steps["sonar-scan"]["secretEnv"], ["SONAR_TOKEN"])
+        self.assertRegex(
+            steps["sonar-scan"]["name"],
+            r"^sonarsource/sonar-scanner-cli:[0-9][^\s@]+@sha256:[0-9a-f]{64}$",
+        )
+        self.assertIn("CMAKE_EXPORT_COMPILE_COMMANDS=ON", " ".join(steps["export-compile-commands"]["args"]))
+        self.assertIn("scripts/lib/paths.sh", " ".join(steps["export-compile-commands"]["args"]))
+
+    def test_build_native_exports_compile_commands(self):
+        text = (ROOT / "scripts/build-native.sh").read_text(encoding="utf-8")
+        self.assertIn("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", text)
+
+    def test_gcp_ci_setup_sonar_dry_run_and_required_flags(self):
+        bad = subprocess.run(
+            [
+                "bash",
+                "scripts/gcp-ci-setup.sh",
+                "--project",
+                "demo-project",
+                "--skip-image-build",
+                "--enable-sonar",
+                "--dry-run",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("--sonar-org", bad.stderr)
+
+        good = subprocess.run(
+            [
+                "bash",
+                "scripts/gcp-ci-setup.sh",
+                "--project",
+                "demo-project",
+                "--skip-image-build",
+                "--enable-sonar",
+                "--sonar-org",
+                "my-org",
+                "--sonar-project-key",
+                "my-org_reze",
+                "--dry-run",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("reze-sonar-main", good.stdout)
+        self.assertIn("cloudbuild.sonar.yaml", good.stdout)
+        self.assertIn("_SONAR_ORG=my-org", good.stdout)
+        self.assertIn("_SONAR_PROJECT_KEY=my-org_reze", good.stdout)
+        self.assertIn("_SONAR_TOKEN_SECRET=sonar-token", good.stdout)
+
+    def test_sonarqube_doc_links_resolve(self):
+        doc = ROOT / "docs/SONARQUBE.md"
+        text = doc.read_text(encoding="utf-8")
+        links = re.findall(r"\[[^\]]+\]\(([^)#]+)(?:#[^)]*)?\)", text)
+        for target in links:
+            if target.startswith(("http://", "https://")):
+                continue
+            resolved = (doc.parent / target).resolve()
+            self.assertTrue(resolved.exists(), f"Broken link in docs/SONARQUBE.md: {target}")
+
+
+if __name__ == "__main__":
+    unittest.main()

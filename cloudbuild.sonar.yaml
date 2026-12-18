@@ -1,0 +1,79 @@
+# GCP Cloud Build — SonarQube Cloud analysis on main (secret-isolated).
+#
+# Runs on Always Free e2-standard-2 with CLOUD_LOGGING_ONLY, keeping
+# cloudbuild.yaml completely secretless for external MR triggers.
+#
+# Prerequisites:
+#   - Secret Manager secret `${_SONAR_TOKEN_SECRET}` containing your
+#     SonarQube Cloud project/analysis token.
+#   - Trigger substitutions `_SONAR_ORG` and `_SONAR_PROJECT_KEY` (registered
+#     via scripts/gcp-ci-setup.sh --enable-sonar).
+#
+# See docs/SONARQUBE.md for setup and CFamily C++20 compiler probing notes.
+
+substitutions:
+  _REGISTRY_IMAGE: 'registry.gitlab.com/loicck/reze'
+  _SONAR_TOKEN_SECRET: 'sonar-token'
+  _SONAR_ORG: ''
+  _SONAR_PROJECT_KEY: ''
+  _SONAR_WAIT_GATE: 'false'
+
+availableSecrets:
+  secretManager:
+    - versionName: 'projects/$PROJECT_ID/secrets/${_SONAR_TOKEN_SECRET}/versions/latest'
+      env: 'SONAR_TOKEN'
+
+steps:
+  - id: 'check-sonar-config'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    waitFor: ['-']
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        if [[ -z '${_SONAR_ORG}' || -z '${_SONAR_PROJECT_KEY}' ]]; then
+          echo "[sonar] ERROR: _SONAR_ORG and _SONAR_PROJECT_KEY substitutions are required." >&2
+          echo "[sonar] Register via: ./scripts/gcp-ci-setup.sh --enable-sonar --sonar-org <ORG> --sonar-project-key <KEY>" >&2
+          exit 1
+        fi
+        echo "[sonar] Configured for org=${_SONAR_ORG} projectKey=${_SONAR_PROJECT_KEY}"
+
+  - id: 'export-compile-commands'
+    name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
+    waitFor: ['check-sonar-config']
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        PREBAKED_SDK="/opt/reze-sdk"
+        FETCH_SHA="$$(sha256sum scripts/fetch-sdk.sh scripts/lib/paths.sh | awk '{print $$1}' | sha256sum | awk '{print $$1}')"
+        if [[ -f "$$PREBAKED_SDK/.fetch-sdk.sha256" && -f "$$PREBAKED_SDK/quickjs-ng/LICENSE" ]] \
+           && [[ "$$(cat "$$PREBAKED_SDK/.fetch-sdk.sha256")" == "$$FETCH_SHA" ]]; then
+          export REZE_SDK_ROOT="$$PREBAKED_SDK"
+        else
+          ./scripts/fetch-sdk.sh
+          export REZE_SDK_ROOT="$$PWD/sdk"
+        fi
+        cmake -S native -B build/native -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+          -DREZE_SDK_DIR="$$REZE_SDK_ROOT"
+        test -s build/native/compile_commands.json
+        echo "[sonar] Generated build/native/compile_commands.json"
+
+  - id: 'sonar-scan'
+    name: 'sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84'
+    waitFor: ['export-compile-commands']
+    secretEnv: ['SONAR_TOKEN']
+    args:
+      - '-Dsonar.organization=${_SONAR_ORG}'
+      - '-Dsonar.projectKey=${_SONAR_PROJECT_KEY}'
+      - '-Dsonar.qualitygate.wait=${_SONAR_WAIT_GATE}'
+
+timeout: '1200s'
+
+options:
+  # Default machine type (omitted) uses e2-standard-2 (2,500 Always Free min/month).
+  logging: CLOUD_LOGGING_ONLY

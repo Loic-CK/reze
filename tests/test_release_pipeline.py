@@ -789,6 +789,7 @@ class TestReleasePipeline(unittest.TestCase):
             "scripts/fetch-sdk.sh": (ROOT / "scripts/fetch-sdk.sh").read_text(encoding="utf-8"),
             "scripts/install_assets.py": (ROOT / "scripts/install_assets.py").read_text(encoding="utf-8"),
             "cloudbuild.release.yaml": (ROOT / "cloudbuild.release.yaml").read_text(encoding="utf-8"),
+            "cloudbuild.sonar.yaml": (ROOT / "cloudbuild.sonar.yaml").read_text(encoding="utf-8"),
         }
         matched_total = 0
         for mgr in cfg["customManagers"]:

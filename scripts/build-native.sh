@@ -93,16 +93,17 @@ if [[ -n "${SOURCE_DATE_EPOCH:-}" ]]; then
 fi
 
 echo "==> Configuring ReZE Native ($BUILD_TYPE, SDK=$SDK_DIR)..."
+CMAKE_ARGS=(
+    -S "$NATIVE_SRC_DIR"
+    -B "$BUILD_DIR"
+    -DCMAKE_BUILD_TYPE="$BUILD_TYPE"
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+    -DREZE_SDK_DIR="$SDK_DIR"
+)
 if command -v ninja >/dev/null 2>&1; then
-    cmake -S "$NATIVE_SRC_DIR" -B "$BUILD_DIR" -G Ninja \
-        -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
-        -DREZE_SDK_DIR="$SDK_DIR" \
-        "${CMAKE_EXTRA_ARGS[@]+"${CMAKE_EXTRA_ARGS[@]}"}"
+    cmake "${CMAKE_ARGS[@]}" -G Ninja "${CMAKE_EXTRA_ARGS[@]+"${CMAKE_EXTRA_ARGS[@]}"}"
 else
-    cmake -S "$NATIVE_SRC_DIR" -B "$BUILD_DIR" \
-        -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
-        -DREZE_SDK_DIR="$SDK_DIR" \
-        "${CMAKE_EXTRA_ARGS[@]+"${CMAKE_EXTRA_ARGS[@]}"}"
+    cmake "${CMAKE_ARGS[@]}" "${CMAKE_EXTRA_ARGS[@]+"${CMAKE_EXTRA_ARGS[@]}"}"
 fi
 
 echo "==> Building reze_mm_i386.so and reze_ez_amxx_i386.so..."

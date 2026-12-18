@@ -1,0 +1,81 @@
+# SonarQube Cloud Setup
+
+ReZE uses **SonarQube Cloud** (free and unlimited for public MIT open-source
+repositories, including C/C++ analysis) via a **separate `main`-only Cloud
+Build pipeline** ([`cloudbuild.sonar.yaml`](../cloudbuild.sonar.yaml)). Keeping
+SonarQube out of [`cloudbuild.yaml`](../cloudbuild.yaml) preserves secretless
+execution for external Merge Request triggers.
+
+## 1. Create the Project in SonarQube Cloud
+
+1. Go to [sonarcloud.io](https://sonarcloud.io) and sign in with your **GitLab**
+   account.
+2. Create or select an organization linked to `gitlab.com/LoicCK`.
+3. Import the `LoicCK/reze` repository.
+4. Set the **Analysis Method** to **With other CI** (do *not* enable Automatic
+   Analysis — C++20 requires CI-based analysis with `compile_commands.json`).
+5. Record:
+   - **Organization key** (`<ORG>`)
+   - **Project key** (`<PROJECT_KEY>`)
+6. Under **Administration → Analysis Method / Security**, generate a project
+   token (`SONAR_TOKEN`) and save it temporarily to a `0600` file outside the
+   repository (never commit it).
+
+## 2. Register the Cloud Build Trigger (`reze-sonar-main`)
+
+Store the token in Secret Manager and create/update the `reze-sonar-main`
+trigger on `^main$`:
+
+```bash
+./scripts/gcp-ci-setup.sh \
+  --project YOUR_GCP_PROJECT_ID \
+  --skip-image-build \
+  --enable-sonar \
+  --sonar-org <ORG> \
+  --sonar-project-key <PROJECT_KEY> \
+  --sonar-token-file /path/to/sonar-token.txt
+```
+
+Delete the temporary token file right after the command succeeds. To preview
+commands without mutating GCP, pass `--dry-run`.
+
+Subsequent runs without `--sonar-token-file` reuse the existing
+`sonar-token` Secret Manager secret (override with `--sonar-secret NAME`).
+
+## 3. Running a Scan Locally
+
+First generate `build/native/compile_commands.json`:
+
+```bash
+./scripts/build-native.sh
+```
+
+Then run the pinned scanner container (never echo or commit `SONAR_TOKEN`):
+
+```bash
+docker run --rm \
+  -e SONAR_TOKEN="$SONAR_TOKEN" \
+  -v "$PWD:/usr/src" \
+  sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84 \
+  -Dsonar.organization=<ORG> \
+  -Dsonar.projectKey=<PROJECT_KEY>
+```
+
+## 4. C++20 (`i386`) Notes
+
+- [`scripts/build-native.sh`](../scripts/build-native.sh) passes
+  `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`, producing
+  `build/native/compile_commands.json` referenced by
+  [`sonar-project.properties`](../sonar-project.properties).
+- Because the stock `sonarsource/sonar-scanner-cli` image does not bundle
+  `g++-multilib` 32-bit system headers, CFamily may warn or fail if it tries
+  to probe `/usr/bin/c++` directly inside the scanner container. If that
+  happens in Cloud Build, either:
+  - Install/build a scanner image containing `g++-multilib` matching
+    `ci-native:bullseye`, **or**
+  - Temporarily exclude C++ paths when onboarding JS/Python/Docker analysis:
+    `-Dsonar.exclusions="native/src/**,native/ez_compat/**,..."`.
+- Once your initial baseline passes, switch `_SONAR_WAIT_GATE` to `'true'` on
+  the `reze-sonar-main` trigger to fail builds when the Quality Gate turns red.
+- For optional Python/JS/C++ coverage generation, see
+  [`scripts/run-coverage.sh`](../scripts/run-coverage.sh).

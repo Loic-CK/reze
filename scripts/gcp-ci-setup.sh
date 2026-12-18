@@ -13,6 +13,7 @@ set -euo pipefail
 #        - reze-release-tag (^vX.Y.Z(-beta.N|-rc.N)?$ -> cloudbuild.release.yaml)
 #        - reze-ci-images   (^main$ on ci-builder/fetch-sdk changes -> cloudbuild.ci-builder.yaml)
 #        - reze-website-sync (^main$ on docs/RPG/SDK changes -> cloudbuild.website-sync.yaml, when enabled)
+#        - reze-sonar-main   (^main$ -> cloudbuild.sonar.yaml, when enabled)
 #
 # Prerequisite: Connect your GitLab.com repository once in Cloud Build (2nd gen):
 #   Cloud Console -> Cloud Build -> Repositories (2nd gen) -> Link GitLab host & repo.
@@ -25,10 +26,15 @@ CONNECTION="${GCP_GITLAB_CONNECTION:-gitlab}"
 REPO_NAME="${GCP_GITLAB_REPO:-reze}"
 SECRET_NAME="${GCP_GITLAB_SECRET:-gitlab-ci-token}"
 WEBSITE_HOOK_SECRET="${GCP_WEBSITE_HOOK_SECRET:-cf-website-deploy-hook}"
+SONAR_SECRET="${GCP_SONAR_SECRET:-sonar-token}"
+SONAR_ORG="${SONAR_ORG:-}"
+SONAR_PROJECT_KEY="${SONAR_PROJECT_KEY:-}"
 SERVICE_ACCOUNT="${GCP_BUILD_SERVICE_ACCOUNT:-}"
 GITLAB_TOKEN_FILE=""
 WEBSITE_HOOK_FILE=""
+SONAR_TOKEN_FILE=""
 ENABLE_WEBSITE_SYNC=0
+ENABLE_SONAR=0
 SKIP_IMAGE_BUILD=0
 SKIP_TRIGGERS=0
 DRY_RUN=0
@@ -51,6 +57,11 @@ Options:
   --website-hook-secret NAME  Secret Manager secret for Cloudflare Deploy Hook (default: cf-website-deploy-hook)
   --website-hook-file PATH    Read Cloudflare Workers Deploy Hook URL from file (enables reze-website-sync trigger)
   --enable-website-sync       Create/reconcile reze-website-sync trigger using existing --website-hook-secret
+  --sonar-secret NAME         Secret Manager secret for SonarQube Cloud token (default: sonar-token)
+  --sonar-token-file PATH     Read SonarQube Cloud token from file (enables reze-sonar-main trigger)
+  --sonar-org ORG             SonarQube Cloud organization key (required with --enable-sonar)
+  --sonar-project-key KEY     SonarQube Cloud project key (required with --enable-sonar)
+  --enable-sonar              Create/reconcile reze-sonar-main trigger using existing --sonar-secret
   --service-account EMAIL     Optional dedicated Cloud Build service account email
   --skip-image-build          Skip building & pushing ci-lint/ci-native images now
   --skip-triggers             Skip creating Cloud Build triggers
@@ -239,6 +250,31 @@ while [[ $# -gt 0 ]]; do
             ENABLE_WEBSITE_SYNC=1
             shift
             ;;
+        --sonar-secret)
+            [[ $# -ge 2 ]] || fail "--sonar-secret requires a value"
+            SONAR_SECRET="$2"
+            shift 2
+            ;;
+        --sonar-token-file)
+            [[ $# -ge 2 ]] || fail "--sonar-token-file requires a value"
+            SONAR_TOKEN_FILE="$2"
+            ENABLE_SONAR=1
+            shift 2
+            ;;
+        --sonar-org)
+            [[ $# -ge 2 ]] || fail "--sonar-org requires a value"
+            SONAR_ORG="$2"
+            shift 2
+            ;;
+        --sonar-project-key)
+            [[ $# -ge 2 ]] || fail "--sonar-project-key requires a value"
+            SONAR_PROJECT_KEY="$2"
+            shift 2
+            ;;
+        --enable-sonar)
+            ENABLE_SONAR=1
+            shift
+            ;;
         --service-account)
             [[ $# -ge 2 ]] || fail "--service-account requires a value"
             SERVICE_ACCOUNT="$2"
@@ -275,6 +311,13 @@ if [[ -n "$GITLAB_TOKEN_FILE" && ! -r "$GITLAB_TOKEN_FILE" ]]; then
 fi
 if [[ -n "$WEBSITE_HOOK_FILE" && ! -r "$WEBSITE_HOOK_FILE" ]]; then
     fail "Cannot read --website-hook-file: $WEBSITE_HOOK_FILE"
+fi
+if [[ -n "$SONAR_TOKEN_FILE" && ! -r "$SONAR_TOKEN_FILE" ]]; then
+    fail "Cannot read --sonar-token-file: $SONAR_TOKEN_FILE"
+fi
+if [[ "$ENABLE_SONAR" -eq 1 ]]; then
+    [[ -n "$SONAR_ORG" ]] || fail "--sonar-org is required when --enable-sonar or --sonar-token-file is set"
+    [[ -n "$SONAR_PROJECT_KEY" ]] || fail "--sonar-project-key is required when --enable-sonar or --sonar-token-file is set"
 fi
 
 REPO_RESOURCE="projects/${PROJECT_ID}/locations/${REGION}/connections/${CONNECTION}/repositories/${REPO_NAME}"
@@ -328,30 +371,40 @@ for member in "${IAM_MEMBERS[@]}"; do
         --project="$PROJECT_ID"
 done
 
-if [[ "$ENABLE_WEBSITE_SYNC" -eq 1 ]]; then
-    echo "==> 2b. Configuring Secret Manager secret '${WEBSITE_HOOK_SECRET}' for website sync"
+ensure_optional_secret() {
+    local secret_name="$1" data_file="$2" flag_name="$3"
     if [[ "$DRY_RUN" -eq 1 ]]; then
-        run_cmd gcloud secrets create "$WEBSITE_HOOK_SECRET" --replication-policy=automatic --project="$PROJECT_ID"
-        if [[ -n "$WEBSITE_HOOK_FILE" ]]; then
-            run_cmd gcloud secrets versions add "$WEBSITE_HOOK_SECRET" --data-file="$WEBSITE_HOOK_FILE" --project="$PROJECT_ID"
+        run_cmd gcloud secrets create "$secret_name" --replication-policy=automatic --project="$PROJECT_ID"
+        if [[ -n "$data_file" ]]; then
+            run_cmd gcloud secrets versions add "$secret_name" --data-file="$data_file" --project="$PROJECT_ID"
         fi
     else
-        if ! gcloud secrets describe "$WEBSITE_HOOK_SECRET" --project="$PROJECT_ID" >/dev/null 2>&1; then
-            gcloud secrets create "$WEBSITE_HOOK_SECRET" --replication-policy=automatic --project="$PROJECT_ID"
+        if ! gcloud secrets describe "$secret_name" --project="$PROJECT_ID" >/dev/null 2>&1; then
+            gcloud secrets create "$secret_name" --replication-policy=automatic --project="$PROJECT_ID"
         fi
-        if [[ -n "$WEBSITE_HOOK_FILE" ]]; then
-            gcloud secrets versions add "$WEBSITE_HOOK_SECRET" --data-file="$WEBSITE_HOOK_FILE" --project="$PROJECT_ID"
+        if [[ -n "$data_file" ]]; then
+            gcloud secrets versions add "$secret_name" --data-file="$data_file" --project="$PROJECT_ID"
         else
-            echo "[gcp-ci-setup] Note: --website-hook-file not supplied; ensure '${WEBSITE_HOOK_SECRET}' has an enabled secret version."
+            echo "[gcp-ci-setup] Note: ${flag_name} not supplied; ensure '${secret_name}' has an enabled secret version."
         fi
     fi
 
     for member in "${IAM_MEMBERS[@]}"; do
-        run_cmd gcloud secrets add-iam-policy-binding "$WEBSITE_HOOK_SECRET" \
+        run_cmd gcloud secrets add-iam-policy-binding "$secret_name" \
             --member="$member" \
             --role="roles/secretmanager.secretAccessor" \
             --project="$PROJECT_ID"
     done
+}
+
+if [[ "$ENABLE_WEBSITE_SYNC" -eq 1 ]]; then
+    echo "==> 2b. Configuring Secret Manager secret '${WEBSITE_HOOK_SECRET}' for website sync"
+    ensure_optional_secret "$WEBSITE_HOOK_SECRET" "$WEBSITE_HOOK_FILE" "--website-hook-file"
+fi
+
+if [[ "$ENABLE_SONAR" -eq 1 ]]; then
+    echo "==> 2c. Configuring Secret Manager secret '${SONAR_SECRET}' for SonarQube Cloud"
+    ensure_optional_secret "$SONAR_SECRET" "$SONAR_TOKEN_FILE" "--sonar-token-file"
 fi
 
 if [[ "$SKIP_IMAGE_BUILD" -eq 0 ]]; then
@@ -406,6 +459,16 @@ if [[ "$SKIP_TRIGGERS" -eq 0 ]]; then
             --included-files="README.md,docs/**,CHANGELOG.md,configs/reze/rpg.json,native/scripts/types/reze.d.ts" \
             --build-config="cloudbuild.website-sync.yaml" \
             --substitutions="_WEBSITE_DEPLOY_HOOK_SECRET=${WEBSITE_HOOK_SECRET}" \
+            ${TRIGGER_SA_ARGS[@]+"${TRIGGER_SA_ARGS[@]}"}
+    fi
+
+    if [[ "$ENABLE_SONAR" -eq 1 ]]; then
+        upsert_gitlab_trigger "reze-sonar-main" \
+            --description="ReZE SonarQube Cloud analysis on main (secret-isolated)" \
+            --repository="$REPO_RESOURCE" \
+            --branch-pattern="^main$" \
+            --build-config="cloudbuild.sonar.yaml" \
+            --substitutions="_SONAR_TOKEN_SECRET=${SONAR_SECRET},_SONAR_ORG=${SONAR_ORG},_SONAR_PROJECT_KEY=${SONAR_PROJECT_KEY}" \
             ${TRIGGER_SA_ARGS[@]+"${TRIGGER_SA_ARGS[@]}"}
     fi
 fi
