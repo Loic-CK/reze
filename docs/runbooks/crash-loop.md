@@ -42,6 +42,26 @@ Use this runbook when `hlds_linux` exits repeatedly under `systemd`, a productio
    - Prefer `coredumpctl gdb hlds_linux` if host coredumps are enabled.
    - Alternatively, stage a reproducer with `DEBUG=1` (enables `-debug` and writes an unrotated `hlds/debug.log`) on a non-live port or isolated host, capture the backtrace, then unset `DEBUG=1` for unattended production.
 
+### Structured Logging & Native Crash Handler
+
+ReZE Native provides environment-controlled diagnostics for crash triage:
+
+| Env var | Values / Default | Purpose |
+| --- | --- | --- |
+| `REZE_LOG_FORMAT` | `json` (default: plain text) | Switches plugin logs to structured JSON lines for log aggregators |
+| `REZE_LOG_LEVEL` | `debug`, `info`, `warn`, `error` | Filters log verbosity during incident reproduction |
+| `REZE_CRASH_HANDLER` | `0` to disable (default: enabled) | Disables the built-in signal context dumper when running under `gdb` or custom crash tooling |
+
+When enabled, the signal context dumper intercepts `SIGSEGV`, `SIGABRT`, `SIGBUS`, and `SIGFPE`, writing async-signal-safe fault context (`signal`, `map`, `last_event`, and `backtrace` frames) to `crash.log` and `stderr` before restoring the prior action and re-raising.
+
+**Symbolicating frames (`RelWithDebInfo`):** Default `./scripts/build-native.sh` builds `build/native/reze_mm_i386.so` with debug symbols (`CMAKE_BUILD_TYPE=RelWithDebInfo`). Resolve offset addresses from `crash.log` or a core dump:
+
+```bash
+addr2line -e build/native/reze_mm_i386.so -f -C <addr>
+# Or inspect interactively with a core file:
+gdb -batch -ex 'bt full' hlds/hlds_linux <core>
+```
+
 ## 3. Mitigate / Roll Back
 
 1. **JS/JSON-only regression:** Revert the offending config/custom script change and run `reze_js_reload` / `reze_reload` (or restart once if the server cannot stay up).

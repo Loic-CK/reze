@@ -20,10 +20,32 @@ endif()
 
 message(STATUS "ReZE Native SDK dir: ${REZE_SDK_DIR}")
 
+include(CheckCCompilerFlag)
+include(CheckCXXCompilerFlag)
+
 option(REZE_SANITIZE "Enable ASan and UBSan" OFF)
 option(REZE_WERROR "Treat compiler warnings as errors" OFF)
 option(REZE_EXTRA_WARNINGS "Enable -Wshadow -Wconversion" OFF)
 option(REZE_BUILD_HOST_TESTS "Build C++ host test binaries with CTest" OFF)
+
+# Reproducible builds: strip checkout root from __FILE__ and debug info.
+get_filename_component(REZE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+set(REZE_PREFIX_MAP_C_FLAG "")
+set(REZE_PREFIX_MAP_CXX_FLAG "")
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    set(_REZE_PREFIX_CANDIDATE "-ffile-prefix-map=${REZE_REPO_ROOT}=.")
+    check_c_compiler_flag("${_REZE_PREFIX_CANDIDATE}" REZE_C_HAS_FILE_PREFIX_MAP)
+    if(REZE_C_HAS_FILE_PREFIX_MAP)
+        set(REZE_PREFIX_MAP_C_FLAG "${_REZE_PREFIX_CANDIDATE}")
+    endif()
+endif()
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set(_REZE_PREFIX_CANDIDATE "-ffile-prefix-map=${REZE_REPO_ROOT}=.")
+    check_cxx_compiler_flag("${_REZE_PREFIX_CANDIDATE}" REZE_CXX_HAS_FILE_PREFIX_MAP)
+    if(REZE_CXX_HAS_FILE_PREFIX_MAP)
+        set(REZE_PREFIX_MAP_CXX_FLAG "${_REZE_PREFIX_CANDIDATE}")
+    endif()
+endif()
 
 set(REZE_EXTRA_CXX_OPTIONS "")
 set(REZE_EXTRA_LINK_OPTIONS "")
@@ -64,6 +86,7 @@ target_compile_options(quickjs_ng PRIVATE
     -Wno-sign-compare
     -Wno-missing-field-initializers
     -Wno-implicit-fallthrough
+    ${REZE_PREFIX_MAP_C_FLAG}
 )
 
 # ---------------------------------------------------------------------------
@@ -76,6 +99,7 @@ add_library(reze_mm_i386 SHARED
     src/bridge/train_unblock.cpp
     src/bridge/plugin_rehlds_bridge.cpp
     src/bridge/plugin_exports.cpp
+    src/bridge/crash_handler.cpp
     src/bridge/nextclient.cpp
     src/bridge/nextclient_ui.cpp
     src/bridge/nextclient_crypto.cpp
@@ -147,6 +171,7 @@ set_source_files_properties(
     src/bridge/train_unblock.cpp
     src/bridge/plugin_rehlds_bridge.cpp
     src/bridge/plugin_exports.cpp
+    src/bridge/crash_handler.cpp
     src/bridge/nextclient.cpp
     src/bridge/nextclient_ui.cpp
     src/bridge/nextclient_crypto.cpp
@@ -212,6 +237,7 @@ target_compile_options(reze_mm_i386 PRIVATE
     # (Release) — it is a no-op/warning without -O.
     -fstack-protector-strong
     $<$<CONFIG:Release>:-D_FORTIFY_SOURCE=2>
+    ${REZE_PREFIX_MAP_CXX_FLAG}
     ${REZE_EXTRA_CXX_OPTIONS}
 )
 
@@ -278,6 +304,7 @@ target_compile_options(reze_ez_amxx_i386 PRIVATE
     -fvisibility=hidden
     -fstack-protector-strong
     $<$<CONFIG:Release>:-D_FORTIFY_SOURCE=2>
+    ${REZE_PREFIX_MAP_CXX_FLAG}
     ${REZE_EXTRA_CXX_OPTIONS}
 )
 

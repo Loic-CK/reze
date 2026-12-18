@@ -1,0 +1,62 @@
+name: Nightly E2E & Stress
+
+on:
+  workflow_dispatch:
+    inputs:
+      skip_stress:
+        description: 'Skip the 32-player stress test'
+        required: false
+        type: boolean
+        default: false
+      skip_fastdl_bridge:
+        description: 'Skip the FastDL/QuickJS RPG bridge test'
+        required: false
+        type: boolean
+        default: false
+  schedule:
+    # Weekly Sunday at 03:00 UTC
+    - cron: '0 3 * * 0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-e2e
+  cancel-in-progress: false
+
+jobs:
+  nightly-e2e:
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 90
+    env:
+      PORT: '27099'
+      FASTDL: '0'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Run nightly E2E scenarios
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARGS=(--out build/nightly --port "${PORT}")
+          if [[ "${{ inputs.skip_stress }}" == "true" ]]; then
+            ARGS+=(--skip-stress)
+          fi
+          if [[ "${{ inputs.skip_fastdl_bridge }}" == "true" ]]; then
+            ARGS+=(--skip-fastdl-bridge)
+          fi
+          ./scripts/run-nightly-e2e.sh "${ARGS[@]}"
+
+      - name: Upload JUnit XML and stress artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nightly-e2e-results
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            build/nightly/junit.xml
+            build/nightly/stress.md
+            build/nightly/stress.json
+            build/nightly/logs/

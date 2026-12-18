@@ -110,4 +110,8 @@ void ClearTrainUnblockPlayer(int id);
 void FlushPendingTrainUnblocks();
 bool HandleTrainBlocked(edict_t* pentBlocked, edict_t* pentOther);
 
+void CrashHandlerInstall(const char* logDir = nullptr);
+void CrashHandlerUninstall();
+void CrashHandlerSetContext(const char* mapName, const char* lastEvent);
+
 } // namespace reze::plugin_bridge

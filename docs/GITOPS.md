@@ -66,8 +66,9 @@ git commit -m "<type>(<scope>): <imperative summary>"
 git push origin main
 ```
 
-- **Containers & macOS:** Use `./scripts/docker.sh verify` on native Linux `x86_64` ([OPERATIONS.md](OPERATIONS.md#linux-development-container)). On Apple Silicon, use `./scripts/mac-dev.sh` for functional dev only ([APPLE_SILICON.md](APPLE_SILICON.md)).
-- **CI/CD:** Branch verification (`cloudbuild.yaml`) and tag releases (`cloudbuild.release.yaml`) run on Google Cloud Build; GitLab shared runners are disabled in `.gitlab-ci.yml`. See [GCP_CI.md](GCP_CI.md).
+- **Containers & macOS:** Use `./scripts/docker.sh verify` on native Linux `x86_64` ([OPERATIONS.md](OPERATIONS.md#linux-development-container)). Non-macOS VS Code contributors can open the reproducible Bullseye `glibc 2.31` container via [`.devcontainer/devcontainer.json`](../.devcontainer/devcontainer.json). On Apple Silicon, use `./scripts/mac-dev.sh` for functional dev only ([APPLE_SILICON.md](APPLE_SILICON.md)).
+- **CI/CD & automation:** Branch verification (`cloudbuild.yaml`) and tag releases (`cloudbuild.release.yaml`) run on Google Cloud Build; GitLab shared runners are disabled in `.gitlab-ci.yml`. See [GCP_CI.md](GCP_CI.md). For full nightly E2E sweeps, optional coverage reports, and automated dependency updates, see [`scripts/run-nightly-e2e.sh`](../scripts/run-nightly-e2e.sh), [`scripts/run-coverage.sh`](../scripts/run-coverage.sh), and [`renovate.json`](../renovate.json).
+- **Architecture & governance:** Significant design decisions are recorded in [docs/adr/](adr/README.md). Artifact, log, and backup retention policies live in [RETENTION.md](RETENTION.md).
 - **GitHub read-only mirror:** GitLab push-mirrors `main` and protected `v*` release tags to `https://github.com/Loic-CK/reze` via SSH deploy key (Issues/Wiki/Projects disabled on GitHub; all issues and MRs remain on GitLab). When a `v*` tag lands on GitHub, `.github/workflows/mirror-release.yml` waits for GitLab's Generic Packages, verifies `SHA256SUMS.txt`, and publishes the matching GitHub Release automatically using built-in `GITHUB_TOKEN`.
 
 ---

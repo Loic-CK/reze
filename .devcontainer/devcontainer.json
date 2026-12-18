@@ -1,0 +1,38 @@
+{
+  "name": "ReZE Native Dev (Bullseye glibc 2.31)",
+  "build": {
+    "dockerfile": "../scripts/docker/Dockerfile",
+    "context": "../scripts/docker",
+    "target": "dev"
+  },
+  "remoteUser": "reze",
+  "overrideCommand": true,
+  "runArgs": [
+    "--cap-drop=ALL"
+  ],
+  "containerEnv": {
+    "FASTDL": "0",
+    "PORT": "27099",
+    "REZE_BUILD_TYPE": "RelWithDebInfo",
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "forwardPorts": [],
+  "portsAttributes": {
+    "27099": {
+      "label": "ReZE isolated test server (never forward live port 27015)",
+      "onAutoForward": "silent"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.cpptools",
+        "esbenp.prettier-vscode",
+        "timonwong.shellcheck",
+        "ms-python.python",
+        "editorconfig.editorconfig"
+      ]
+    }
+  },
+  "postCreateCommand": "bash -n scripts/build-native.sh scripts/gitops-check.sh && echo 'ReZE dev container ready (isolated test port: 27099; never use 27015).'"
+}

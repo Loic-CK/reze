@@ -735,10 +735,12 @@ class TestReleasePipeline(unittest.TestCase):
         build_idx = publish.index("docker build")
         smoke_idx = publish.index("--entrypoint /bin/sh")
         trivy_idx = publish.index("ghcr.io/aquasecurity/trivy:")
+        syft_idx = publish.index("ghcr.io/anchore/syft:")
         push_idx = publish.index("docker push")
         self.assertLess(build_idx, smoke_idx)
         self.assertLess(smoke_idx, trivy_idx)
-        self.assertLess(trivy_idx, push_idx)
+        self.assertLess(trivy_idx, syft_idx)
+        self.assertLess(syft_idx, push_idx)
         for token in (
             "--cap-drop ALL",
             "--security-opt no-new-privileges",
@@ -756,15 +758,107 @@ class TestReleasePipeline(unittest.TestCase):
             "--ignore-unfixed",
             "--severity CRITICAL,HIGH",
             "--exit-code 1",
+            "-o cyclonedx-json",
+            "build/release/reze-server-$${TAG_NAME}.cdx.json",
         ):
             self.assertIn(token, publish)
         self.assertRegex(
             publish,
             r"ghcr\.io/aquasecurity/trivy:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}",
         )
+        self.assertRegex(
+            publish,
+            r"ghcr\.io/anchore/syft:v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}",
+        )
         # Validate rendered shell syntax (Cloud Build unescapes $$ -> $).
         script_body = publish.split("- |\n", 1)[1].replace("$$", "$")
         subprocess.run(["bash", "-n"], input=script_body, text=True, check=True)
+
+    def test_renovate_config_valid_and_matches_repo_pins(self):
+        import re
+
+        cfg = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))
+        self.assertEqual(cfg["$schema"], "https://docs.renovatebot.com/renovate-schema.json")
+        self.assertIn("config:recommended", cfg["extends"])
+        self.assertIs(cfg["automerge"], False)
+        self.assertTrue(cfg["dockerfile"]["enabled"])
+        self.assertTrue(cfg["github-actions"]["enabled"])
+        self.assertTrue(cfg["customManagers"])
+
+        sample_files = {
+            "scripts/fetch-sdk.sh": (ROOT / "scripts/fetch-sdk.sh").read_text(encoding="utf-8"),
+            "scripts/install_assets.py": (ROOT / "scripts/install_assets.py").read_text(encoding="utf-8"),
+            "cloudbuild.release.yaml": (ROOT / "cloudbuild.release.yaml").read_text(encoding="utf-8"),
+        }
+        matched_total = 0
+        for mgr in cfg["customManagers"]:
+            self.assertEqual(mgr["customType"], "regex")
+            for pattern in mgr["matchStrings"]:
+                py_pattern = re.sub(r"\(\?<([A-Za-z_][A-Za-z0-9_]*)>", r"(?P<\1>", pattern)
+                rx = re.compile(py_pattern)
+                hits = [
+                    rel for rel, content in sample_files.items()
+                    if any(re.search(fp.strip("/"), rel) for fp in mgr["managerFilePatterns"])
+                    and rx.search(content)
+                ]
+                self.assertTrue(hits, f"Renovate pattern matched no files: {pattern}")
+                matched_total += len(hits)
+        self.assertGreaterEqual(matched_total, 7)
+
+    def test_reproducible_packaging_and_opt_in_ccache(self):
+        pkg = (ROOT / "scripts/ci/build-and-package.sh").read_text(encoding="utf-8")
+        for token in (
+            "export SOURCE_DATE_EPOCH=",
+            "--sort=name",
+            '--mtime="@${SOURCE_DATE_EPOCH}"',
+            "--owner=0",
+            "--group=0",
+            "--numeric-owner",
+            "gzip -n",
+            "check-glibc.sh",
+            "SHA256SUMS.txt",
+        ):
+            self.assertIn(token, pkg)
+
+        build = (ROOT / "scripts/build-native.sh").read_text(encoding="utf-8")
+        for token in (
+            "REZE_CCACHE",
+            "-DCMAKE_C_COMPILER_LAUNCHER=ccache",
+            "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+            "[INFO] ccache enabled",
+            "[INFO] ccache disabled",
+            "SOURCE_DATE_EPOCH",
+        ):
+            self.assertIn(token, build)
+
+    def test_deploy_manifests_are_hardened(self):
+        import yaml
+
+        compose = yaml.safe_load((ROOT / "deploy/compose.yaml").read_text(encoding="utf-8"))
+        reze = compose["services"]["reze"]
+        self.assertIs(reze["init"], True)
+        self.assertIn("ALL", reze["cap_drop"])
+        self.assertIn("no-new-privileges:true", reze["security_opt"])
+        self.assertEqual(reze["environment"]["PORT"], "${REZE_PORT:-27099}")
+        self.assertIn("reze-data:/data", reze["volumes"])
+        self.assertIn("reze-data", compose["volumes"])
+        caddy = compose["services"]["caddy"]
+        self.assertIn("fastdl", caddy["profiles"])
+        self.assertIn("ALL", caddy["cap_drop"])
+        self.assertIn("no-new-privileges:true", caddy["security_opt"])
+        self.assertRegex(caddy["image"], r"^caddy:[0-9]+\.[0-9]+\.[0-9]+-alpine@sha256:[0-9a-f]{64}$")
+
+        unit = (ROOT / "deploy/reze.service").read_text(encoding="utf-8")
+        for line in (
+            "User=reze",
+            "NoNewPrivileges=true",
+            "ProtectSystem=strict",
+            "PrivateTmp=true",
+            "Restart=on-failure",
+            "WorkingDirectory=/opt/reze",
+            "ExecStart=/opt/reze/start.sh",
+        ):
+            self.assertIn(line, unit)
 
 
 if __name__ == "__main__":

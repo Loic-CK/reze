@@ -32,6 +32,7 @@ Validates ReZE repository hygiene and GitOps invariants:
   5d. Generated ReZE API docs & config JSON schema parity
       (scripts/generate_reze_api.py --check, scripts/generate_config_schemas.py --check)
   5e. Agent docs markdown relative links & SKILL.md YAML frontmatter (scripts/check_agent_docs.py)
+  5f. C++20 fuzz harness syntax check (tests/fuzz/*.cpp via g++ -fsyntax-only when installed)
   6. Stable or beta/rc SemVer validation on VERSION file
   7. Clean build: scripts/build-native.sh (ReZE Native C++20 / QuickJS-ng, when SDK is present)
 
@@ -506,6 +507,32 @@ if [[ -f "$ROOT_DIR/scripts/check_agent_docs.py" ]]; then
         pass "Agent docs & SKILL.md frontmatter check"
     else
         fail "Agent docs check failed (see [FAIL] lines above)"
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 5f. C++20 fuzz harness syntax check (covers tests/fuzz/ per AGENTS.md §6)
+# ------------------------------------------------------------------------------
+FUZZ_FILES=()
+if [[ -d "$ROOT_DIR/tests/fuzz" ]]; then
+    while IFS= read -r fz; do
+        FUZZ_FILES+=("$fz")
+    done < <(find "$ROOT_DIR/tests/fuzz" -type f -name '*.cpp' | LC_ALL=C sort)
+fi
+if [[ ${#FUZZ_FILES[@]} -gt 0 ]]; then
+    if command -v g++ >/dev/null 2>&1; then
+        FUZZ_ERRORS=0
+        for fz in "${FUZZ_FILES[@]}"; do
+            if ! g++ -std=c++20 -Wall -Wextra -fsyntax-only -I "$ROOT_DIR/native/src" "$fz"; then
+                fail "Fuzz harness syntax check failed: ${fz#"$ROOT_DIR/"}"
+                FUZZ_ERRORS=$((FUZZ_ERRORS + 1))
+            fi
+        done
+        if [[ "$FUZZ_ERRORS" -eq 0 ]]; then
+            pass "Fuzz harness syntax check (${#FUZZ_FILES[@]} file(s) in tests/fuzz/)"
+        fi
+    else
+        info "g++ not installed; skipped tests/fuzz/ syntax check (${#FUZZ_FILES[@]} file(s))"
     fi
 fi
 

@@ -1,11 +1,18 @@
 #include "js/host_internal.h"
 
+#include <algorithm>
 #include <array>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
 #include <fstream>
 #include <filesystem>
+#include <initializer_list>
 #include <iterator>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -138,8 +145,9 @@ void RollbackReloadTransaction() {
             out.close();
         }
         if (!out) {
-            engine::LogError(("[ReZE-JS ERROR] Failed to restore reload-transaction file: " +
-                              path.string() + "\n").c_str());
+            js_host::EmitJsOutput(
+                nullptr, js_host::JsOutputKind::LogError,
+                "[ReZE-JS ERROR] Failed to restore reload-transaction file: " + path.string());
         }
     }
     if (g_nativePolicySnapshot) {
@@ -208,10 +216,124 @@ void ReleaseOwnedEntity(JSContext* ctx, int entityId) {
 
 namespace reze::js_host {
 
-void EmitJsOutput(JSContext* ctx, JsOutputKind kind, const std::string& message) {
-    auto* state = GetCtxState(ctx);
-    if (state && state != ActiveContextState()) {
-        state->pendingOutput.push_back(PendingJsOutput{kind, message});
+namespace {
+
+enum class LogLevel {
+    Debug = 0,
+    Info = 1,
+    Warn = 2,
+    Error = 3,
+};
+
+struct LogConfig {
+    bool json = false;
+    LogLevel minLevel = LogLevel::Info;
+};
+
+LogConfig ReadLogConfig() {
+    LogConfig cfg{};
+    if (const char* fmt = std::getenv("REZE_LOG_FORMAT")) {
+        if (ToLowerStr(fmt) == "json") {
+            cfg.json = true;
+        }
+    }
+    if (const char* lvl = std::getenv("REZE_LOG_LEVEL")) {
+        const std::string lower = ToLowerStr(lvl);
+        if (lower == "debug") {
+            cfg.minLevel = LogLevel::Debug;
+        } else if (lower == "warn" || lower == "warning") {
+            cfg.minLevel = LogLevel::Warn;
+        } else if (lower == "error") {
+            cfg.minLevel = LogLevel::Error;
+        } else if (lower == "info") {
+            cfg.minLevel = LogLevel::Info;
+        }
+    }
+    return cfg;
+}
+
+const LogConfig& GetLogConfig() {
+    static const LogConfig kConfig = ReadLogConfig();
+    return kConfig;
+}
+
+const char* LogLevelName(LogLevel level) {
+    switch (level) {
+        case LogLevel::Debug: return "debug";
+        case LogLevel::Info: return "info";
+        case LogLevel::Warn: return "warn";
+        case LogLevel::Error: return "error";
+    }
+    return "info";
+}
+
+bool StartsWithAny(std::string_view lower, std::initializer_list<std::string_view> prefixes) {
+    for (const std::string_view prefix : prefixes) {
+        if (lower.starts_with(prefix)) return true;
+    }
+    return false;
+}
+
+LogLevel ClassifyLogLevel(JsOutputKind kind, const std::string& message) {
+    if (kind == JsOutputKind::LogError) {
+        return LogLevel::Error;
+    }
+    const std::string lower = ToLowerStr(message.substr(0, std::min<size_t>(message.size(), 24)));
+    if (StartsWithAny(lower, {"[debug]", "[reze debug]", "[reze-js debug]", "debug:"})) {
+        return LogLevel::Debug;
+    }
+    if (StartsWithAny(lower, {"[warn]", "[reze warn]", "[reze-js warn]", "warn:"})) {
+        return LogLevel::Warn;
+    }
+    return LogLevel::Info;
+}
+
+std::string FormatUtcTimestamp() {
+    using namespace std::chrono;
+    const auto now = system_clock::now();
+    long long ms = duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000;
+    if (ms < 0) ms += 1000;
+    const std::time_t secs = system_clock::to_time_t(now);
+    std::tm utc{};
+    gmtime_r(&secs, &utc);
+    char buf[80];
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02d.%03lldZ",
+                  utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday,
+                  utc.tm_hour, utc.tm_min, utc.tm_sec, ms);
+    return std::string(buf);
+}
+
+std::string FormatJsonLogLine(LogLevel level, const std::string& message) {
+    size_t end = message.size();
+    while (end > 0 && (message[end - 1] == '\n' || message[end - 1] == '\r')) {
+        --end;
+    }
+    const std::string trimmed = (end == message.size()) ? message : message.substr(0, end);
+    return "{\"ts\":\"" + FormatUtcTimestamp() +
+           "\",\"level\":\"" + LogLevelName(level) +
+           "\",\"msg\":\"" + vm_internal::EscapeJsonKey(trimmed) + "\"}";
+}
+
+void DispatchJsOutput(JsOutputKind kind, const std::string& message) {
+    const LogConfig& cfg = GetLogConfig();
+    const LogLevel level = ClassifyLogLevel(kind, message);
+    if (static_cast<int>(level) < static_cast<int>(cfg.minLevel)) {
+        return;
+    }
+
+    if (cfg.json) {
+        const std::string line = FormatJsonLogLine(level, message);
+        switch (kind) {
+            case JsOutputKind::ServerPrint:
+                engine::ServerPrint((line + "\n").c_str());
+                break;
+            case JsOutputKind::LogInfo:
+                engine::LogInfo(line.c_str());
+                break;
+            case JsOutputKind::LogError:
+                engine::LogError(line.c_str());
+                break;
+        }
         return;
     }
 
@@ -228,20 +350,22 @@ void EmitJsOutput(JSContext* ctx, JsOutputKind kind, const std::string& message)
     }
 }
 
+} // namespace
+
+void EmitJsOutput(JSContext* ctx, JsOutputKind kind, const std::string& message) {
+    auto* state = ctx ? GetCtxState(ctx) : nullptr;
+    if (state && state != ActiveContextState()) {
+        state->pendingOutput.push_back(PendingJsOutput{kind, message});
+        return;
+    }
+
+    DispatchJsOutput(kind, message);
+}
+
 void FlushJsOutput(VmContextState* state) {
     if (!state) return;
     for (const auto& output : state->pendingOutput) {
-        switch (output.kind) {
-            case JsOutputKind::ServerPrint:
-                engine::ServerPrint(output.message.c_str());
-                break;
-            case JsOutputKind::LogInfo:
-                engine::LogInfo(output.message.c_str());
-                break;
-            case JsOutputKind::LogError:
-                engine::LogError(output.message.c_str());
-                break;
-        }
+        DispatchJsOutput(output.kind, output.message);
     }
     state->pendingOutput.clear();
 }

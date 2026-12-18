@@ -191,6 +191,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     split `tests/test_installer.py` (994L), `tests/test_rpg_web_ui.py` (943L),
     and `native/scripts/tests/standalone_selftest/bosses.js` (869L) into
     cohesive modules under 415 lines each with exact test parity.
+- Added supply-chain provenance, reproducible builds, structured logging, crash
+  diagnostics, fuzzing harnesses, nightly E2E tooling, ADRs, and devcontainer:
+  - Added `renovate.json`, digest-pinned Syft CycloneDX SBOM generation in
+    `cloudbuild.release.yaml`, deterministic `SOURCE_DATE_EPOCH` `tar`/`gzip -n`
+    packaging in `scripts/ci/build-and-package.sh`, opt-in `ccache` in
+    `scripts/build-native.sh`, hardened `deploy/compose.yaml` and
+    `deploy/reze.service`, and `docs/RETENTION.md`.
+  - Added `-ffile-prefix-map` in `native/CMakeLists.txt` (stripping checkout
+    paths from both `.so` binaries), opt-in `REZE_LOG_FORMAT=json` and
+    `REZE_LOG_LEVEL` filtering in `native/src/js/state.cpp`, and an
+    async-signal-safe crash-context dumper (`native/src/bridge/crash_handler.{h,cpp}`,
+    opt-out via `REZE_CRASH_HANDLER=0`) wired into `Meta_Attach`/`Meta_Detach`.
+  - Added dual-mode libFuzzer/standalone harnesses under `tests/fuzz/`
+    (`mini_json`, `bsp_entity_parser`, `stripper`, `nextclient_crypto`),
+    `scripts/run-nightly-e2e.sh` (all 10 scenarios, quarantine, JUnit XML on
+    isolated port `27099`), `scripts/run-coverage.sh`,
+    `.github/workflows/nightly-e2e.yml` (SHA-pinned actions),
+    `tests/test_fuzz_and_nightly.py`, and `tests/fuzz/` syntax checking in
+    `scripts/gitops-check.sh`.
+  - Added `docs/adr/` (`README.md` and ADRs 0001–0004),
+    `.devcontainer/devcontainer.json`, crash/logging symbolication steps in
+    `docs/runbooks/crash-loop.md`, and cross-links in `docs/GITOPS.md`.
 
 ### Security
 

@@ -75,15 +75,34 @@ if [[ "$CLEAN" -eq 1 ]]; then
     rm -rf "$BUILD_DIR"
 fi
 
+CMAKE_EXTRA_ARGS=()
+if [[ "${REZE_CCACHE:-1}" == "0" ]]; then
+    echo "[build-native] [INFO] ccache disabled (REZE_CCACHE=0)"
+elif command -v ccache >/dev/null 2>&1; then
+    CMAKE_EXTRA_ARGS+=(
+        -DCMAKE_C_COMPILER_LAUNCHER=ccache
+        -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+    )
+    echo "[build-native] [INFO] ccache enabled ($(command -v ccache))"
+else
+    echo "[build-native] [INFO] ccache disabled (not found in PATH)"
+fi
+
+if [[ -n "${SOURCE_DATE_EPOCH:-}" ]]; then
+    export SOURCE_DATE_EPOCH
+fi
+
 echo "==> Configuring ReZE Native ($BUILD_TYPE, SDK=$SDK_DIR)..."
 if command -v ninja >/dev/null 2>&1; then
     cmake -S "$NATIVE_SRC_DIR" -B "$BUILD_DIR" -G Ninja \
         -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
-        -DREZE_SDK_DIR="$SDK_DIR"
+        -DREZE_SDK_DIR="$SDK_DIR" \
+        "${CMAKE_EXTRA_ARGS[@]+"${CMAKE_EXTRA_ARGS[@]}"}"
 else
     cmake -S "$NATIVE_SRC_DIR" -B "$BUILD_DIR" \
         -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
-        -DREZE_SDK_DIR="$SDK_DIR"
+        -DREZE_SDK_DIR="$SDK_DIR" \
+        "${CMAKE_EXTRA_ARGS[@]+"${CMAKE_EXTRA_ARGS[@]}"}"
 fi
 
 echo "==> Building reze_mm_i386.so and reze_ez_amxx_i386.so..."

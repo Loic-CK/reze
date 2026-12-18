@@ -6,6 +6,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || echo 0)}"
+
 REF_NAME="${1:-${TAG_NAME:-${SHORT_SHA:-}}}"
 if [[ -z "$REF_NAME" ]]; then
     REF_NAME="$(git rev-parse --short HEAD)"
@@ -96,7 +98,12 @@ for ex in configs/users.ini.example configs/server.cfg.example; do
 done
 
 BUNDLE="reze-native-${REF_NAME}.tar.gz"
-tar -czf "build/release/${BUNDLE}" -C stage .
+tar --sort=name \
+    --mtime="@${SOURCE_DATE_EPOCH}" \
+    --owner=0 \
+    --group=0 \
+    --numeric-owner \
+    -cf - -C stage . | gzip -n > "build/release/${BUNDLE}"
 cp build/native/reze_mm_i386.so build/release/reze_mm_i386.so
 (
     cd build/release

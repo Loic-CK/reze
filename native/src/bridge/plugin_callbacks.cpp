@@ -26,6 +26,7 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
     ResolveDirectories();
 
     const std::string mapName = reze::engine::GetMapName();
+    CrashHandlerSetContext(mapName.c_str(), "server_activate");
     reze::unprecacher::EnsureLoaded(g_CstrikeDir, mapName);
     reze::stripper::EnsureLoaded(g_CstrikeDir, mapName);
     reze::bsp::LoadForCurrentMap(g_CstrikeDir, mapName);
@@ -46,6 +47,7 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
 }
 
 void MM_ServerDeactivate() {
+    CrashHandlerSetContext("unknown", "server_deactivate");
     reze::events::OnMapEnd();
     reze::nextclient::OnServerDeactivate();
     reze::ez_compat::OnMapEnd();

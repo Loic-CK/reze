@@ -33,6 +33,7 @@ int Meta_Attach(PLUG_LOADTIME now, META_FUNCTIONS* pFunctionTable,
     std::memcpy(pFunctionTable, &g_MetaFunctionTable, sizeof(META_FUNCTIONS));
 
     ResolveDirectories();
+    CrashHandlerInstall(g_CstrikeDir.c_str());
     InitRehldsApi();
 
     void* gameDllSym = (pGamedllFuncs && pGamedllFuncs->dllapi_table)
@@ -76,6 +77,7 @@ int Meta_Detach(PLUG_LOADTIME now, PL_UNLOAD_REASON reason) {
     g_SrvCmdStorage.clear();
 
     reze::engine::LogInfo("[ReZE Native] Detached cleanly.");
+    CrashHandlerUninstall();
     return TRUE;
 }
 

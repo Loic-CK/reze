@@ -185,6 +185,16 @@ steps:
           --severity CRITICAL,HIGH \
           --exit-code 1 \
           "$${REGISTRY_IMAGE}/server:$${TAG_NAME}"
+        # Generate a CycloneDX JSON SBOM for the verified image before pushing.
+        # Multi-arch index digest verified via docker buildx imagetools inspect.
+        mkdir -p build/release
+        docker run --rm \
+          -v /var/run/docker.sock:/var/run/docker.sock \
+          "ghcr.io/anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03" \
+          "docker:$${REGISTRY_IMAGE}/server:$${TAG_NAME}" \
+          -o cyclonedx-json \
+          > "build/release/reze-server-$${TAG_NAME}.cdx.json"
+        test -s "build/release/reze-server-$${TAG_NAME}.cdx.json"
         docker push "$${REGISTRY_IMAGE}/server:$${TAG_NAME}"
         docker push "$${REGISTRY_IMAGE}/server:$${CHANNEL_TAG}"
 

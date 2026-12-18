@@ -1,0 +1,45 @@
+# Hardened systemd unit for running ReZE Native on bare-metal Linux.
+#
+# Install:
+#   sudo install -m 0644 deploy/reze.service /etc/systemd/system/reze.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl edit reze   # override PORT, MAP, FASTDL, FASTDL_PUBLIC_URL, etc.
+#   sudo systemctl enable --now reze
+#
+# Prerequisites:
+#   - Dedicated non-login user/group `reze` owning /opt/reze/hlds (and /opt/reze/steamcmd if used).
+#   - Default PORT is 27099 (non-live); override explicitly in a drop-in for production.
+
+[Unit]
+Description=ReZE CS 1.6 Zombie Escape dedicated server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=reze
+Group=reze
+WorkingDirectory=/opt/reze
+Environment=PORT=27099
+Environment=MAP=ze_jurassicpark4
+Environment=MAXPLAYERS=32
+Environment=TICRATE=1000
+Environment=FASTDL=0
+EnvironmentFile=-/etc/reze/reze.env
+ExecStart=/opt/reze/start.sh
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=/opt/reze/hlds /opt/reze/steamcmd
+
+[Install]
+WantedBy=multi-user.target
