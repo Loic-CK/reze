@@ -1,18 +1,20 @@
-import { FL_DUCKING, FL_INWATER } from "../../core/constants.js";
+import { FL_DUCKING, FL_INWATER, FL_ONGROUND } from "../../core/constants.js";
 import { clamp } from "../../core/utils.js";
 
 const WALKABLE_NORMAL_Z = 0.72;
 const DROP_HAZARD_Z = 48;
 const STRIP_MIN_WIDTH = 16;
-const STRIP_MAX_WIDTH = 64;
+const STRIP_MAX_WIDTH = 80;
 const SCAN_HALF_WIDTH = 104;
 const SCAN_STEP = 8;
 const ALIGN_LATERAL_TOL = 12;
 const LEAD_DIST = 56;
 const BEAM_LOOKAHEAD = 44;
 const BEAM_FAR_CHECK = 48;
-const PROBE_INTERVAL_SEC = 0.2;
+const PROBE_INTERVAL_SEC = 0.1;
 const MAX_BEAM_SESSION_SEC = 18;
+const LEDGE_BRAKE_SPEED = 150;
+const LEDGE_DROP_Z = 112;
 
 function distXY(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -151,8 +153,8 @@ export function createNarrowBeam({
 
   function isWideGround(originZ, feetZ, pt, rightVec, ignoreEnt) {
     const c = probeSurface(originZ, feetZ, pt.x, pt.y, ignoreEnt);
-    const l = probeSurface(originZ, feetZ, pt.x - rightVec.x * 32, pt.y - rightVec.y * 32, ignoreEnt);
-    const r = probeSurface(originZ, feetZ, pt.x + rightVec.x * 32, pt.y + rightVec.y * 32, ignoreEnt);
+    const l = probeSurface(originZ, feetZ, pt.x - rightVec.x * 48, pt.y - rightVec.y * 48, ignoreEnt);
+    const r = probeSurface(originZ, feetZ, pt.x + rightVec.x * 48, pt.y + rightVec.y * 48, ignoreEnt);
     return c.safe && l.safe && r.safe;
   }
 
@@ -160,7 +162,7 @@ export function createNarrowBeam({
     const c = probeSurface(originZ, feetZ, pt.x, pt.y, ignoreEnt);
     const l = probeSurface(originZ, feetZ, pt.x - rightVec.x * 32, pt.y - rightVec.y * 32, ignoreEnt);
     const r = probeSurface(originZ, feetZ, pt.x + rightVec.x * 32, pt.y + rightVec.y * 32, ignoreEnt);
-    return c.hazard || (l.hazard && r.hazard);
+    return c.hazard || l.hazard || r.hazard;
   }
 
   function stripContinuesForward(originZ, feetZ, strip, heading, ignoreEnt) {
@@ -231,7 +233,13 @@ export function createNarrowBeam({
     if (onBeamNow) {
       sess.trackPt = { ...onBeamNow.centerPt };
       sess.floorZ = onBeamNow.floorZ;
+      sess.airGraceUntil = 0;
     } else if (!aheadStrip && !hereWide && !aheadWide) {
+      const airborne = (Number(player.flags || 0) & FL_ONGROUND) === 0;
+      if (airborne) {
+        if (!sess.airGraceUntil) sess.airGraceUntil = now + 0.45;
+        if (now < sess.airGraceUntil) return;
+      }
       clearBotBeam(id);
       return;
     }
@@ -254,21 +262,43 @@ export function createNarrowBeam({
     const latErr = (origin.x - centerNow.x) * rx + (origin.y - centerNow.y) * ry;
     const approachPt = { x: origin.x + sess.heading.fx * BEAM_LOOKAHEAD, y: origin.y + sess.heading.fy * BEAM_LOOKAHEAD };
     const stillOnLedge = hereWide && !isWideGround(origin.z, feetZ, approachPt, { x: rx, y: ry }, id);
+    const onGround = (Number(player.flags || 0) & FL_ONGROUND) !== 0;
+    const vel = player.velocity || { x: 0, y: 0, z: 0 };
+    const vx = Number(vel.x) || 0;
+    const vy = Number(vel.y) || 0;
+    const vz = Number(vel.z) || 0;
 
     let moveGoal;
     if (stillOnLedge && Math.abs(latErr) > ALIGN_LATERAL_TOL) {
+      if (onGround) {
+        const fwdVel = vx * sess.heading.fx + vy * sess.heading.fy;
+        if (fwdVel > 100) {
+          const brake = fwdVel - 90;
+          player.velocity = {
+            x: vx - sess.heading.fx * brake,
+            y: vy - sess.heading.fy * brake,
+            z: vz,
+          };
+        }
+      }
       moveGoal = {
         x: origin.x - rx * latErr,
         y: origin.y - ry * latErr,
         z: origin.z,
       };
     } else {
-      const vel = player.velocity || { x: 0, y: 0, z: 0 };
-      const latVel = (Number(vel.x) || 0) * rx + (Number(vel.y) || 0) * ry;
-      const corr = clamp(-(latErr * 2.2 + latVel * 0.25), -24, 24);
+      const latVel = vx * rx + vy * ry;
+      if (onGround && Math.abs(latErr) > 8 && latErr * latVel > 0) {
+        const cut = latVel * 0.55;
+        player.velocity = { x: vx - rx * cut, y: vy - ry * cut, z: vz };
+      }
+      const corr = clamp(-(latErr * 2.4 + latVel * 0.3), -30, 30);
+      const leadScale = Math.abs(latErr) > 10 ? 0.65 : 1.0;
+      const targetX = centerNow.x + (centerAhead.x - centerNow.x) * leadScale;
+      const targetY = centerNow.y + (centerAhead.y - centerNow.y) * leadScale;
       moveGoal = {
-        x: centerAhead.x + rx * corr,
-        y: centerAhead.y + ry * corr,
+        x: targetX + rx * corr,
+        y: targetY + ry * corr,
         z: Math.min(centerAhead.z, origin.z + 8),
       };
     }
@@ -284,6 +314,42 @@ export function createNarrowBeam({
     }
     tactics.setBotOverrideMode?.(id, "BEAM");
     applySteeringOverride(id, { aimPos, moveGoal, fire: false, ttlSec: 0.35 });
+  }
+
+  function guardLedgeOvershoot(id, player, origin) {
+    if ((Number(player.flags || 0) & FL_ONGROUND) === 0 || !player.velocity) return;
+    if (typeof reze.bots.getPathNode !== "function" || typeof reze.bots.getNodeOrigin !== "function") return;
+    const vx = Number(player.velocity.x) || 0;
+    const vy = Number(player.velocity.y) || 0;
+    const hSpeed = Math.hypot(vx, vy);
+    if (hSpeed < LEDGE_BRAKE_SPEED) return;
+
+    const ux = vx / hSpeed;
+    const uy = vy / hSpeed;
+    const px = origin.x + ux * 36;
+    const py = origin.y + uy * 36;
+    const tr = reze.entities.traceLine(
+      { x: px, y: py, z: origin.z + 16 },
+      { x: px, y: py, z: origin.z - LEDGE_DROP_Z },
+      id,
+      true
+    );
+    if (tr && (tr.startSolid || tr.allSolid || Number(tr.fraction) < 0.98)) return;
+
+    const nextNode = reze.bots.getPathNode(id, 0);
+    if (nextNode < 0) return;
+    const nextOrg = reze.bots.getNodeOrigin(nextNode);
+    if (!nextOrg || nextOrg.z < origin.z - 56) return;
+    const toNext = unitVecXY(origin, nextOrg);
+    if (!toNext) return;
+    const dot = ux * toNext.fx + uy * toNext.fy;
+    if (dot >= 0.75) return;
+
+    player.velocity = {
+      x: vx * 0.45,
+      y: vy * 0.45,
+      z: Number(player.velocity.z) || 0,
+    };
   }
 
   function tick10Hz(roundKey) {
@@ -336,24 +402,49 @@ export function createNarrowBeam({
       if (!heading) continue;
 
       const rightVec = { x: heading.fy, y: -heading.fx };
+      const vel = player.velocity || { x: 0, y: 0, z: 0 };
+      const hSpeed = Math.hypot(Number(vel.x) || 0, Number(vel.y) || 0);
+      const lookDist = clamp(BEAM_LOOKAHEAD + hSpeed * 0.1, BEAM_LOOKAHEAD, 76);
       const aheadPt = { x: origin.x + heading.fx * BEAM_LOOKAHEAD, y: origin.y + heading.fy * BEAM_LOOKAHEAD };
+      const farAheadPt = { x: origin.x + heading.fx * lookDist, y: origin.y + heading.fy * lookDist };
       const exposedHere = isExposedTriplet(origin.z, feetZ, origin, rightVec, id);
       const exposedAhead = isExposedTriplet(origin.z, feetZ, aheadPt, rightVec, id);
-      if (!exposedHere && !exposedAhead) continue;
+      const exposedFar = lookDist > BEAM_LOOKAHEAD + 4 && isExposedTriplet(origin.z, feetZ, farAheadPt, rightVec, id);
+      if (!exposedHere && !exposedAhead && !exposedFar) {
+        guardLedgeOvershoot(id, player, origin);
+        continue;
+      }
 
-      const strip =
-        pickEntryStrip(id, origin.z, feetZ, exposedAhead ? aheadPt : origin, heading, id) ||
-        pickEntryStrip(id, origin.z, feetZ, exposedAhead ? origin : aheadPt, heading, id);
-      if (!strip) continue;
+      const probeTarget = exposedAhead ? aheadPt : exposedFar ? farAheadPt : origin;
+      let strip =
+        pickEntryStrip(id, origin.z, feetZ, probeTarget, heading, id) ||
+        pickEntryStrip(id, origin.z, feetZ, exposedAhead || exposedFar ? origin : aheadPt, heading, id);
+      let activeHeading = heading;
+      if (!strip && typeof reze.bots.getPathNode === "function" && typeof reze.bots.getNodeOrigin === "function") {
+        const nearNode = reze.bots.getPathNode(id, 0);
+        const nearOrg = nearNode >= 0 ? reze.bots.getNodeOrigin(nearNode) : null;
+        const nearUnit = nearOrg ? unitVecXY(origin, nearOrg) : null;
+        if (nearUnit && nearUnit.dist >= 36 && nearUnit.fx * heading.fx + nearUnit.fy * heading.fy < 0.6) {
+          const nearPt = { x: origin.x + nearUnit.fx * BEAM_LOOKAHEAD, y: origin.y + nearUnit.fy * BEAM_LOOKAHEAD };
+          strip = pickEntryStrip(id, origin.z, feetZ, nearPt, nearUnit, id);
+          if (strip) activeHeading = nearUnit;
+        }
+      }
+      if (!strip) {
+        guardLedgeOvershoot(id, player, origin);
+        continue;
+      }
 
       const sess = {
-        heading: { fx: heading.fx, fy: heading.fy },
+        heading: { fx: activeHeading.fx, fy: activeHeading.fy },
         trackPt: { ...strip.centerPt },
         floorZ: strip.floorZ,
         startedAt: now,
+        airGraceUntil: 0,
       };
       beamSessions.set(id, sess);
-      driveSession(id, sess, player, origin, feetZ, rightVec, now);
+      const sessRight = { x: activeHeading.fy, y: -activeHeading.fx };
+      driveSession(id, sess, player, origin, feetZ, sessRight, now);
     }
   }
 

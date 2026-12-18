@@ -7,6 +7,33 @@ function dist3D(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
+export function findClosestVisibleZombie(reze, id, player, zombies, maxRange = 1500) {
+  if (!Array.isArray(zombies) || zombies.length === 0) return null;
+  const eye = {
+    x: player.origin.x,
+    y: player.origin.y,
+    z: player.origin.z + (Number(player.viewOfs?.z) || 28),
+  };
+  const canTrace = typeof reze.entities?.traceLine === "function";
+  let best = null;
+  let bestD = maxRange;
+  for (const z of zombies) {
+    if (!z?.origin) continue;
+    const d = dist3D(player.origin, z.origin);
+    if (d > bestD) continue;
+    if (canTrace) {
+      const zTarget = { x: z.origin.x, y: z.origin.y, z: z.origin.z + 18 };
+      const tr = reze.entities.traceLine(eye, zTarget, id, true);
+      if (tr && (tr.startSolid || tr.allSolid || (Number(tr.hitEnt) !== Number(z.id) && Number(tr.fraction) < 0.92))) {
+        continue;
+      }
+    }
+    bestD = d;
+    best = z;
+  }
+  return best;
+}
+
 export function createVehicleStaging({ reze, core, tactics, applyOverride }) {
   const stagingBots = new Set();
   const botStageState = new Map();
@@ -124,31 +151,6 @@ export function createVehicleStaging({ reze, core, tactics, applyOverride }) {
     return null;
   }
 
-  function findClosestVisibleZombie(id, player, zombies) {
-    const eye = {
-      x: player.origin.x,
-      y: player.origin.y,
-      z: player.origin.z + (Number(player.viewOfs?.z) || 28),
-    };
-    const canTrace = typeof reze.entities?.traceLine === "function";
-    let best = null;
-    let bestD = 1500;
-    for (const z of zombies) {
-      const d = dist3D(player.origin, z.origin);
-      if (d > bestD) continue;
-      if (canTrace) {
-        const zTarget = { x: z.origin.x, y: z.origin.y, z: z.origin.z + 18 };
-        const tr = reze.entities.traceLine(eye, zTarget, id, true);
-        if (tr && (tr.startSolid || tr.allSolid || (Number(tr.hitEnt) !== Number(z.id) && Number(tr.fraction) < 0.92))) {
-          continue;
-        }
-      }
-      bestD = d;
-      best = z;
-    }
-    return best;
-  }
-
   function resolveOnPadKiteSpot(id, player, state, nearZm) {
     if (!nearZm || Math.abs(nearZm.origin.z - player.origin.z) > 84 || distXY(player.origin, nearZm.origin) > 260) {
       return state.spot;
@@ -168,7 +170,7 @@ export function createVehicleStaging({ reze, core, tactics, applyOverride }) {
   }
 
   function steerStaging(id, player, state, zombies) {
-    const visibleZm = findClosestVisibleZombie(id, player, zombies);
+    const visibleZm = findClosestVisibleZombie(reze, id, player, zombies);
     const moveGoal = resolveOnPadKiteSpot(id, player, state, visibleZm);
     if (visibleZm) {
       applyOverride(id, {

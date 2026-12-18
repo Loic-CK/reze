@@ -1,6 +1,6 @@
 import { INTERACTIVE_BUTTON_CLASSNAMES } from "../../core/constants.js";
 import { clamp } from "../../core/utils.js";
-import { createVehicleStaging } from "./vehicle_staging.js";
+import { createVehicleStaging, findClosestVisibleZombie } from "./vehicle_staging.js";
 
 const VEHICLE_BOARD_RANGE_XY = 950;
 const DIRECT_STEER_RANGE_XY = 640;
@@ -308,7 +308,42 @@ export function createVehicles({
     };
   }
 
-  function steerBot(id, player, state) {
+  function isSettledOnDeck(localBot, seatLocal, geom, wasSettled) {
+    const spanX = geom.cabinMax.x - geom.cabinMin.x;
+    const spanY = geom.cabinMax.y - geom.cabinMin.y;
+    const marginX = Math.min(20, Math.max(0, spanX * 0.2));
+    const marginY = Math.min(20, Math.max(0, spanY * 0.2));
+    const inInterior =
+      localBot.x >= geom.cabinMin.x + marginX &&
+      localBot.x <= geom.cabinMax.x - marginX &&
+      localBot.y >= geom.cabinMin.y + marginY &&
+      localBot.y <= geom.cabinMax.y - marginY;
+    const distToSeat = Math.hypot(localBot.x - seatLocal.x, localBot.y - seatLocal.y);
+    if (wasSettled) return inInterior || distToSeat <= 48;
+    return (inInterior && distToSeat <= 36) || distToSeat <= 24;
+  }
+
+  function resolveDeckWatchAim(player, worldOrg, yaw, geom, seatWorld) {
+    const entries = Array.isArray(geom.entries) ? geom.entries : [];
+    if (entries.length > 0) {
+      let bestOutside = null;
+      let bestD = Infinity;
+      for (const entry of entries) {
+        const ow = localToWorld(worldOrg, yaw, entry.outsidePt);
+        const d = dist3D(player.origin, ow);
+        if (d < bestD) {
+          bestD = d;
+          bestOutside = ow;
+        }
+      }
+      if (bestOutside) {
+        return { x: bestOutside.x, y: bestOutside.y, z: player.origin.z + 24 };
+      }
+    }
+    return { x: seatWorld.x, y: seatWorld.y, z: seatWorld.z + 18 };
+  }
+
+  function steerBot(id, player, state, zombies = []) {
     const liveEnt = state.liveEnt;
     const v = state.vehicle;
     const liveValid = Boolean(liveEnt && liveEnt.valid);
@@ -327,25 +362,36 @@ export function createVehicles({
       localBot.z <= geom.cabinMax.z + 24;
     state.onDeck = onDeck;
 
-    const seatWorld = localToWorld(worldOrg, yaw, computeSeatLocal(id, geom));
+    const seatLocal = computeSeatLocal(id, geom);
+    const seatWorld = localToWorld(worldOrg, yaw, seatLocal);
     const deckWorldCenter = localToWorld(worldOrg, yaw, geom.cabinCenter);
 
     if (typeof reze.bots.setCombatOverride !== "function") {
-      if (!onDeck || Math.hypot(player.origin.x - deckWorldCenter.x, player.origin.y - deckWorldCenter.y) > 40) {
+      if (!onDeck) {
+        state.settled = false;
         reze.bots.setGoal?.(id, deckWorldCenter);
       }
       return;
     }
 
     if (onDeck) {
-      applyOverride(id, {
-        aimPos: { x: seatWorld.x, y: seatWorld.y, z: seatWorld.z + 18 },
-        moveGoal: seatWorld,
-        fire: false,
+      state.settled = isSettledOnDeck(localBot, seatLocal, geom, Boolean(state.settled));
+      const visibleZm = findClosestVisibleZombie(reze, id, player, zombies);
+      const aimPos = visibleZm
+        ? { x: visibleZm.origin.x, y: visibleZm.origin.y, z: visibleZm.origin.z + 18 }
+        : resolveDeckWatchAim(player, worldOrg, yaw, geom, seatWorld);
+      const spec = {
+        aimPos,
+        fire: Boolean(visibleZm),
         ttlSec: 0.45,
-      });
+      };
+      if (!state.settled) {
+        spec.moveGoal = seatWorld;
+      }
+      applyOverride(id, spec);
       return;
     }
+    state.settled = false;
 
     const dXY = distXY(player.origin, deckWorldCenter);
     const zDiff = Math.abs(worldOrg.z + geom.floorZ - player.origin.z);
@@ -448,6 +494,7 @@ export function createVehicles({
   }
 
   function tick1Hz(roundKey) {
+    const prevBoardState = new Map(botBoardState);
     boardingBots.clear();
     botBoardState.clear();
     tactics.clearBotOverrideModes?.(["BOARD"]);
@@ -551,9 +598,16 @@ export function createVehicles({
         if (!onDeck && !canBoard) continue;
         boardingBots.add(id);
         tactics.setBotOverrideMode?.(id, "BOARD");
-        const state = { vehicle: v, liveEnt, geom, onDeck };
+        const prev = prevBoardState.get(id);
+        const state = {
+          vehicle: v,
+          liveEnt,
+          geom,
+          onDeck,
+          settled: Boolean(onDeck && prev && prev.vehicle?.bspIndex === v.bspIndex && prev.settled),
+        };
         botBoardState.set(id, state);
-        steerBot(id, player, state);
+        steerBot(id, player, state, zombies);
       }
     }
 
@@ -566,6 +620,7 @@ export function createVehicles({
       for (const id of [...activeOverrides]) applyOverride(id, null);
       return;
     }
+    const zombies = getLiveZombies();
     for (const id of [...boardingBots]) {
       const player = reze.players?.byId?.(id);
       const state = botBoardState.get(id);
@@ -573,9 +628,9 @@ export function createVehicles({
         onBotCleared(id);
         continue;
       }
-      steerBot(id, player, state);
+      steerBot(id, player, state, zombies);
     }
-    staging.tick10Hz(boardingBots, getLiveZombies());
+    staging.tick10Hz(boardingBots, zombies);
   }
 
   return {

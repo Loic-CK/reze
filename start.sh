@@ -53,7 +53,19 @@ resolve_fastdl_url() {
     fi
 
     local bind="${FASTDL_BIND:-0.0.0.0}"
-    local fport="${FASTDL_PORT:-8080}"
+    local fport="${FASTDL_PORT:-}"
+    if [[ -z "$fport" ]]; then
+        local port_file="${FASTDL_PORT_FILE:-${FASTDL_RUNTIME_DIR:-$CSTRIKE_DIR/addons/reze/data/fastdl}/fastdl.port}"
+        if [[ -r "$port_file" ]]; then
+            local recorded_port=""
+            IFS= read -r recorded_port < "$port_file" || true
+            recorded_port="${recorded_port//$'\r'/}"
+            if [[ "$recorded_port" =~ ^[0-9]+$ ]] && (( recorded_port >= 1 && recorded_port <= 65535 )); then
+                fport="$recorded_port"
+            fi
+        fi
+    fi
+    fport="${fport:-8080}"
     if [[ -z "$bind" || "$bind" == "0.0.0.0" || "$bind" == "::" ]]; then
         if command -v python3 >/dev/null 2>&1; then
             bind="$(python3 -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("1.1.1.1", 80)); print(s.getsockname()[0]); s.close()' 2>/dev/null || echo "127.0.0.1")"
@@ -69,10 +81,10 @@ resolve_fastdl_url() {
 FASTDL_STARTED=0
 if [[ "$FASTDL" == "1" && -x "$ROOT_DIR/scripts/fastdl.sh" ]]; then
     # A failing FastDL sidecar must not abort the HLDS launch under set -e.
-    if CSTRIKE_DIR="$CSTRIKE_DIR" "$ROOT_DIR/scripts/fastdl.sh" start; then
+    if CSTRIKE_DIR="$CSTRIKE_DIR" FASTDL_URL="$FASTDL_URL" "$ROOT_DIR/scripts/fastdl.sh" start; then
         FASTDL_STARTED=1
     else
-        echo "[start] WARNING: scripts/fastdl.sh start failed; continuing without FastDL (clients fall back to slow in-game downloads)" >&2
+        echo "[start] WARNING: scripts/fastdl.sh start failed; continuing without FastDL (sv_downloadurl unset; clients fall back to slow in-game downloads). Check FASTDL_PORT or FastDL logs above." >&2
     fi
 fi
 

@@ -196,61 +196,224 @@ bool BeginMsgToTarget(int target, int msgId, bool reliable) {
     return true;
 }
 
+// GoldSrc clients concatenate incoming ShowMenu chunks into g_szMenuString[512]
+// (511 usable bytes + NUL). Keep every rendered page strictly below that limit.
+constexpr size_t kMenuMaxItemsPerPage = 7;
+constexpr size_t kMaxMenuBodyBytes = 496;
+constexpr size_t kMaxMenuTitleBytes = 256;
+constexpr size_t kMenuChunkBytes = 170;
+constexpr size_t kMenuNavBackBytes = 13; // "\\r8. \\wBack\n"
+constexpr size_t kMenuNavNextBytes = 13; // "\\r9. \\wNext\n"
+constexpr size_t kMenuNavExitBytes = 13; // "\\r0. \\wExit\n"
+constexpr size_t kMenuPageTagReserve = 10; // up to " (999/999)"
+
+bool StartsWithGoldSrcColor(const std::string& s) {
+    return s.size() >= 2 && s[0] == '\\' &&
+           (s[1] == 'w' || s[1] == 'y' || s[1] == 'r' || s[1] == 'd');
+}
+
+// Truncates s to at most maxBytes without splitting a UTF-8 code point or a
+// trailing GoldSrc color escape (\w, \y, \r, \d).
+std::string TruncateMenuLine(const std::string& s, size_t maxBytes) {
+    if (maxBytes == 0 || s.empty()) return "";
+    if (s.size() <= maxBytes) return s;
+
+    size_t len = Utf8ChunkLen(s, 0, maxBytes);
+    // If the very first character is a multi-byte UTF-8 sequence wider than
+    // maxBytes, Utf8ChunkLen falls back to maxBytes; return empty instead.
+    if (len == maxBytes && (static_cast<unsigned char>(s[0]) & 0xC0u) == 0xC0u) {
+        size_t seqLen = 1;
+        while (seqLen < s.size() && (static_cast<unsigned char>(s[seqLen]) & 0xC0u) == 0x80u) {
+            ++seqLen;
+        }
+        if (seqLen > maxBytes) return "";
+    }
+    if (len > 0 && len < s.size()) {
+        size_t backslashes = 0;
+        for (size_t i = len; i > 0 && s[i - 1] == '\\'; --i) {
+            ++backslashes;
+        }
+        if ((backslashes & 1u) != 0u) {
+            --len;
+        }
+    }
+    return s.substr(0, len);
+}
+
+std::string FormatMenuHeader(const std::string& safeTitle, int page, size_t totalPages) {
+    std::string header;
+    if (!StartsWithGoldSrcColor(safeTitle)) {
+        header += "\\y";
+    }
+    header += safeTitle;
+    if (totalPages > 1) {
+        header += " (" + std::to_string(page + 1) + "/" + std::to_string(totalPages) + ")";
+    }
+    header += "\\w\n\n";
+    return header;
+}
+
+std::string FormatMenuFooter(bool hasBack, bool hasNext, bool exitOption) {
+    std::string footer = "\n";
+    if (hasBack) footer += "\\r8. \\wBack\n";
+    if (hasNext) footer += "\\r9. \\wNext\n";
+    if (exitOption) footer += "\\r0. \\wExit\n";
+    return footer;
+}
+
+std::string FormatMenuItemLine(int slotNum, const reze::MenuItemSpec& item, size_t maxBytes, bool enforceCap) {
+    std::string prefix;
+    std::string labelBody;
+    std::string suffix;
+
+    if (item.enabled) {
+        prefix = "\\r" + std::to_string(slotNum) + ". ";
+        if (!StartsWithGoldSrcColor(item.label)) {
+            prefix += "\\w";
+        }
+        labelBody = item.label;
+        suffix = "\n";
+    } else {
+        prefix = "\\d" + std::to_string(slotNum) + ". ";
+        const bool hasLeadingDim =
+            (item.label.size() >= 2 && item.label[0] == '\\' && item.label[1] == 'd');
+        labelBody = hasLeadingDim ? item.label.substr(2) : item.label;
+        suffix = "\\w\n";
+    }
+
+    if (enforceCap) {
+        const size_t overhead = prefix.size() + suffix.size();
+        const size_t labelBudget = (maxBytes > overhead) ? (maxBytes - overhead) : 0;
+        labelBody = TruncateMenuLine(labelBody, labelBudget);
+    }
+    return prefix + labelBody + suffix;
+}
+
+std::vector<size_t> BuildMenuPageStarts(const reze::MenuSpec& spec, const std::string& safeTitle) {
+    const size_t total = spec.items.size();
+    if (total == 0) return {0};
+
+    // Fast path: if all items fit on a single page (no Back/Next/page tag), keep
+    // them together without reserving navigation space that will not be emitted.
+    if (total <= kMenuMaxItemsPerPage) {
+        std::string single = FormatMenuHeader(safeTitle, 0, 1);
+        for (size_t i = 0; i < total; ++i) {
+            single += FormatMenuItemLine(static_cast<int>(i + 1), spec.items[i], 0, false);
+        }
+        single += FormatMenuFooter(false, false, spec.exitOption);
+        if (single.size() <= kMaxMenuBodyBytes) {
+            return {0};
+        }
+    }
+
+    const size_t baseHeaderLen =
+        (StartsWithGoldSrcColor(safeTitle) ? 0 : 2) + safeTitle.size() + kMenuPageTagReserve + 4;
+    const size_t exitBytes = spec.exitOption ? kMenuNavExitBytes : 0;
+
+    std::vector<size_t> starts;
+    size_t idx = 0;
+    while (idx < total) {
+        starts.push_back(idx);
+        const size_t footerReserve =
+            1 + (idx > 0 ? kMenuNavBackBytes : 0) + kMenuNavNextBytes + exitBytes;
+        const size_t budget = (kMaxMenuBodyBytes > baseHeaderLen + footerReserve)
+                                  ? (kMaxMenuBodyBytes - baseHeaderLen - footerReserve)
+                                  : 0;
+
+        size_t count = 0;
+        size_t used = 0;
+        while (idx + count < total && count < kMenuMaxItemsPerPage) {
+            const std::string line =
+                FormatMenuItemLine(static_cast<int>(count + 1), spec.items[idx + count], 0, false);
+            if (count > 0 && used + line.size() > budget) {
+                break;
+            }
+            used += line.size();
+            ++count;
+        }
+        if (count == 0) count = 1;
+        idx += count;
+    }
+    return starts;
+}
+
+MenuPageLayout BuildMenuPage(const reze::MenuSpec& spec, int requestedPage) {
+    MenuPageLayout out;
+    const std::string safeTitle = TruncateMenuLine(spec.title, kMaxMenuTitleBytes);
+    const std::vector<size_t> starts = BuildMenuPageStarts(spec, safeTitle);
+    const size_t total = spec.items.size();
+
+    out.totalPages = starts.size();
+    int page = requestedPage;
+    if (page < 0) page = 0;
+    if (static_cast<size_t>(page) >= out.totalPages) page = static_cast<int>(out.totalPages - 1);
+    out.page = page;
+
+    out.startIdx = starts[static_cast<size_t>(page)];
+    const size_t endIdx = (static_cast<size_t>(page + 1) < out.totalPages)
+                              ? starts[static_cast<size_t>(page + 1)]
+                              : total;
+    out.count = endIdx - out.startIdx;
+    out.hasBack = (page > 0);
+    out.hasNext = (static_cast<size_t>(page + 1) < out.totalPages);
+
+    const std::string header = FormatMenuHeader(safeTitle, page, out.totalPages);
+    const std::string footer = FormatMenuFooter(out.hasBack, out.hasNext, spec.exitOption);
+
+    std::string itemsBody;
+    for (size_t i = out.startIdx; i < endIdx; ++i) {
+        const int slotNum = static_cast<int>(i - out.startIdx) + 1;
+        itemsBody += FormatMenuItemLine(slotNum, spec.items[i], 0, false);
+        if (spec.items[i].enabled) {
+            out.keys |= (1 << (slotNum - 1));
+        }
+    }
+
+    // Final safety guarantee: never exceed kMaxMenuBodyBytes even if a single
+    // item label is huge or a menu spans >999 pages.
+    if (header.size() + itemsBody.size() + footer.size() > kMaxMenuBodyBytes) {
+        const size_t fixed = header.size() + footer.size();
+        const size_t avail = (kMaxMenuBodyBytes > fixed) ? (kMaxMenuBodyBytes - fixed) : 0;
+        itemsBody.clear();
+        if (out.count > 0) {
+            const size_t perItemBudget = avail / out.count;
+            for (size_t i = out.startIdx; i < endIdx; ++i) {
+                const int slotNum = static_cast<int>(i - out.startIdx) + 1;
+                const size_t remaining = (avail > itemsBody.size()) ? (avail - itemsBody.size()) : 0;
+                const size_t itemCap = std::min(perItemBudget, remaining);
+                itemsBody += FormatMenuItemLine(slotNum, spec.items[i], itemCap, true);
+            }
+        }
+    }
+
+    if (out.hasBack) out.keys |= (1 << 7);
+    if (out.hasNext) out.keys |= (1 << 8);
+    if (spec.exitOption) out.keys |= (1 << 9);
+
+    out.body = header + itemsBody + footer;
+    if (out.body.size() > kMaxMenuBodyBytes) {
+        out.body = TruncateMenuLine(out.body, kMaxMenuBodyBytes);
+    }
+    return out;
+}
+
 void SendMenuPage(int target, ActivePlayerMenu& m) {
     if (!g_MsgIds.showMenu) g_MsgIds.showMenu = ResolveUserMsg("ShowMenu");
     if (!g_MsgIds.showMenu) return;
 
-    const size_t total = m.spec.items.size();
-    const size_t perPage = 7;
-    const size_t totalPages = (total == 0) ? 1 : ((total + perPage - 1) / perPage);
-    if (m.page < 0) m.page = 0;
-    if (static_cast<size_t>(m.page) >= totalPages) m.page = static_cast<int>(totalPages - 1);
+    const MenuPageLayout layout = BuildMenuPage(m.spec, m.page);
+    m.page = layout.page;
 
-    const size_t startIdx = static_cast<size_t>(m.page) * perPage;
-    const size_t endIdx = std::min(startIdx + perPage, total);
-
-    std::string body = "\\y" + m.spec.title;
-    if (totalPages > 1) {
-        body += " (" + std::to_string(m.page + 1) + "/" + std::to_string(totalPages) + ")";
-    }
-    body += "\\w\n\n";
-
-    int keys = 0;
-    for (size_t i = startIdx; i < endIdx; ++i) {
-        const int slotNum = static_cast<int>(i - startIdx) + 1;
-        const auto& item = m.spec.items[i];
-        if (item.enabled) {
-            body += "\\r" + std::to_string(slotNum) + ". \\w" + item.label + "\n";
-            keys |= (1 << (slotNum - 1));
-        } else {
-            body += "\\d" + std::to_string(slotNum) + ". " + item.label + "\\w\n";
-        }
-    }
-
-    body += "\n";
-    if (m.page > 0) {
-        body += "\\r8. \\wBack\n";
-        keys |= (1 << 7);
-    }
-    if (static_cast<size_t>(m.page + 1) < totalPages) {
-        body += "\\r9. \\wNext\n";
-        keys |= (1 << 8);
-    }
-    if (m.spec.exitOption) {
-        body += "\\r0. \\wExit\n";
-        keys |= (1 << 9);
-    }
-
-    // GoldSrc ShowMenu chunks at ~175 bytes max per packet
-    constexpr size_t kChunk = 170;
+    // GoldSrc ShowMenu chunks at ~175 bytes max per packet; total body is
+    // strictly capped below g_szMenuString[512] by BuildMenuPage.
     size_t pos = 0;
-    while (pos < body.size()) {
-        const size_t len = Utf8ChunkLen(body, pos, kChunk);
-        const bool more = (pos + len < body.size());
-        std::string chunk = body.substr(pos, len);
+    while (pos < layout.body.size()) {
+        const size_t len = Utf8ChunkLen(layout.body, pos, kMenuChunkBytes);
+        const bool more = (pos + len < layout.body.size());
+        std::string chunk = layout.body.substr(pos, len);
 
         if (!BeginMsgToTarget(target, g_MsgIds.showMenu, true)) break;
-        g_engfuncs.pfnWriteShort(keys);
+        g_engfuncs.pfnWriteShort(layout.keys);
         g_engfuncs.pfnWriteChar(static_cast<int8_t>(m.spec.timeoutSec > 0 ? std::min(m.spec.timeoutSec, 127) : -1));
         g_engfuncs.pfnWriteByte(more ? 1 : 0);
         g_engfuncs.pfnWriteString(chunk.c_str());

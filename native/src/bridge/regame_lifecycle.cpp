@@ -346,9 +346,8 @@ bool HandlePlayerMenuChoice(int id, int slot) {
     auto& m = g_PlayerMenus[id];
     if (!m.active) return false;
 
-    const size_t total = m.spec.items.size();
-    const size_t perPage = 7;
-    const size_t totalPages = (total == 0) ? 1 : ((total + perPage - 1) / perPage);
+    const MenuPageLayout layout = BuildMenuPage(m.spec, m.page);
+    m.page = layout.page;
 
     if (slot == 10 || slot == 0) {
         const int menuId = m.menuId;
@@ -363,19 +362,20 @@ bool HandlePlayerMenuChoice(int id, int slot) {
         }
         return true;
     }
-    if (slot == 8 && m.page > 0) {
+    if (slot == 8 && layout.hasBack) {
         --m.page;
         SendMenuPage(id, m);
         return true;
     }
-    if (slot == 9 && static_cast<size_t>(m.page + 1) < totalPages) {
+    if (slot == 9 && layout.hasNext) {
         ++m.page;
         SendMenuPage(id, m);
         return true;
     }
     if (slot >= 1 && slot <= 7) {
-        const size_t idx = static_cast<size_t>(m.page) * perPage + static_cast<size_t>(slot - 1);
-        if (idx < total && m.spec.items[idx].enabled) {
+        const size_t offset = static_cast<size_t>(slot - 1);
+        const size_t idx = layout.startIdx + offset;
+        if (offset < layout.count && idx < m.spec.items.size() && m.spec.items[idx].enabled) {
             const int menuId = m.menuId;
             const std::string itemId = m.spec.items[idx].id;
             m.active = false;

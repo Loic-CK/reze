@@ -92,6 +92,97 @@ export function isOverheadBarrierForOrigin(box, origin, aliveHumans = []) {
   return true;
 }
 
+export function buildDefensiveTrapMap(entities) {
+  const byModel = new Map();
+  const byBsp = new Map();
+  const byTargetname = new Map();
+  const ents = Array.isArray(entities) ? entities : [];
+  const nameIndex = new Map();
+  for (const e of ents) {
+    const tn = String(e?.targetname || "").trim().toLowerCase();
+    if (!tn) continue;
+    if (!nameIndex.has(tn)) nameIndex.set(tn, []);
+    nameIndex.get(tn).push(e);
+  }
+
+  const collectTargets = (ent) => {
+    const out = [];
+    if (Array.isArray(ent?.outputs)) {
+      for (const link of ent.outputs) {
+        const t = String(link?.target || "").trim().toLowerCase();
+        if (t) out.push(t);
+      }
+    }
+    const direct = String(ent?.target || "").trim().toLowerCase();
+    if (direct && !out.includes(direct)) out.push(direct);
+    return out;
+  };
+
+  for (const e of ents) {
+    if (String(e?.classname || "").toLowerCase() !== "func_breakable") continue;
+    const seeds = collectTargets(e);
+    if (seeds.length === 0) continue;
+
+    const visited = new Set([e]);
+    const queue = seeds.map((t) => ({ target: t, depth: 1 }));
+    const doors = [];
+    const seenDoor = new Set();
+
+    while (queue.length > 0) {
+      const { target, depth } = queue.shift();
+      if (depth > 6) continue;
+      for (const node of nameIndex.get(target) || []) {
+        if (visited.has(node)) continue;
+        visited.add(node);
+        const cls = String(node?.classname || "").toLowerCase();
+        if (cls === "func_door" || cls === "func_door_rotating" || cls === "func_wall_toggle") {
+          const dmg = Number(node?.props?.dmg ?? node?.dmg ?? 0) || 0;
+          const startOpen = (Number(node?.spawnflags) & 1) !== 0;
+          if ((dmg > 0 || startOpen) && !seenDoor.has(node)) {
+            seenDoor.add(node);
+            const box = normalizeBreakableBox(node);
+            doors.push({
+              model: String(node?.model || ""),
+              targetname: String(node?.targetname || ""),
+              bspIndex: Number(node?.bspIndex) || 0,
+              dmg,
+              startOpen,
+              box,
+              center: box
+                ? { x: (box.minX + box.maxX) * 0.5, y: (box.minY + box.maxY) * 0.5, z: (box.minZ + box.maxZ) * 0.5 }
+                : node?.centroid || node?.origin || null,
+            });
+          }
+        }
+        if (depth < 6) {
+          for (const nxt of collectTargets(node)) queue.push({ target: nxt, depth: depth + 1 });
+        }
+      }
+    }
+
+    if (doors.length === 0) continue;
+    const mod = String(e?.model || "");
+    if (mod) byModel.set(mod, doors);
+    const bspIdx = Number(e?.bspIndex) || 0;
+    if (bspIdx > 0) byBsp.set(bspIdx, doors);
+    const tn = String(e?.targetname || "").trim().toLowerCase();
+    if (tn) byTargetname.set(tn, doors);
+  }
+
+  return {
+    getDoorsForEntity(ent) {
+      if (!ent) return null;
+      const mod = String(ent.model || "");
+      if (mod && byModel.has(mod)) return byModel.get(mod);
+      const bspIdx = Number(ent.bspIndex) || 0;
+      if (bspIdx > 0 && byBsp.has(bspIdx)) return byBsp.get(bspIdx);
+      const tn = String(ent.targetname || "").trim().toLowerCase();
+      if (tn && byTargetname.has(tn)) return byTargetname.get(tn);
+      return null;
+    },
+  };
+}
+
 function dist3D(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
@@ -115,12 +206,24 @@ export function createBreakableBarrier({
   const breakSessions = new Map();
   const cooldowns = new Map();
   let bspMetaByModel = null;
+  let defensiveTrapLookup = null;
   let lastScanAt = -Infinity;
   let cachedEligible = [];
+
+  function getTrapLookup() {
+    if (!defensiveTrapLookup) {
+      const entities =
+        progression.getEntities?.() ??
+        (typeof reze.bsp?.getEntities === "function" ? reze.bsp.getEntities() : []);
+      defensiveTrapLookup = buildDefensiveTrapMap(entities);
+    }
+    return defensiveTrapLookup;
+  }
 
   function ensureBspMeta() {
     if (bspMetaByModel) return bspMetaByModel;
     bspMetaByModel = new Map();
+    const trapLookup = getTrapLookup();
     for (const e of progression.getEntities?.() || []) {
       if (String(e?.classname || "").toLowerCase() !== "func_breakable") continue;
       const model = String(e.model || "");
@@ -130,6 +233,7 @@ export function createBreakableBarrier({
         model,
         bspIndex: Number(e.bspIndex) || 0,
         triggerOnly: (Number(e.spawnflags) & 1) !== 0,
+        isDefensiveTrap: Boolean(trapLookup.getDoorsForEntity(e)),
         health: Number(e.health) || 0,
         box,
         isWalkableBounds: walkable,
@@ -152,6 +256,7 @@ export function createBreakableBarrier({
     for (const id of [...breakSessions.keys()]) clearBotBreak(id);
     cooldowns.clear();
     bspMetaByModel = null;
+    defensiveTrapLookup = null;
     lastScanAt = -Infinity;
     cachedEligible = [];
   }
@@ -211,7 +316,7 @@ export function createBreakableBarrier({
       if (!(hp > 0) || hp > maxHp) continue;
       const model = String(ent.model || "");
       const meta = model ? metaMap.get(model) : null;
-      if (meta?.triggerOnly) continue;
+      if (meta?.triggerOnly || meta?.isDefensiveTrap || getTrapLookup().getDoorsForEntity(ent)) continue;
       const box = normalizeBreakableBox(ent) || meta?.box;
       if (!box) continue;
       const isWalkableBounds = meta

@@ -1,0 +1,7 @@
+{
+  "bots": {
+    "behavior": {
+      "human_speed_multiplier": 1.0
+    }
+  }
+}

@@ -280,6 +280,17 @@ inline std::string TruncateWireText(const char* text, size_t maxBytes) {
     return std::string(text, maxBytes);
 }
 
+struct MenuPageLayout {
+    size_t startIdx = 0;
+    size_t count = 0;
+    size_t totalPages = 1;
+    int page = 0;
+    bool hasBack = false;
+    bool hasNext = false;
+    std::string body;
+    int keys = 0;
+};
+
 size_t ResolveUseVtableSlot();
 int PageProtectionOf(const void* addr);
 // Captures each page's ORIGINAL protection into savedProts (one entry per
@@ -292,6 +303,7 @@ void Hook_CBaseEntity_Use(CBaseEntity* self, CBaseEntity* pActivator, CBaseEntit
 int ResolveUserMsg(const char* name);
 void RefreshUserMsgIds();
 bool BeginMsgToTarget(int target, int msgId, bool reliable = true);
+MenuPageLayout BuildMenuPage(const reze::MenuSpec& spec, int requestedPage);
 void SendMenuPage(int target, ActivePlayerMenu& m);
 void CloseMenuSlotSilent(int id);
 // Resets the ReGameDLL menu latch (pl->m_iMenu = Menu_OFF) and sends an empty
