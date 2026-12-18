@@ -441,6 +441,7 @@ needs_system_deps
                 self.assertIn("// operator-custom-marker", fh.read())
 
             users_ini = os.path.join(cstrike_dir, "addons/reze/configs/users.ini")
+            self.assertEqual(stat.S_IMODE(os.stat(users_ini).st_mode), 0o600)
             with open(users_ini, encoding="utf-8") as fh:
                 steam_hits = [ln for ln in fh.read().splitlines() if "STEAM_0:1:424242" in ln]
             self.assertEqual(len(steam_hits), 1)
@@ -512,6 +513,9 @@ needs_system_deps
 
             users_ini = os.path.join(cstrike_dir, "addons/reze/configs/users.ini")
             self.assertTrue(os.path.isfile(users_ini))
+            self.assertEqual(stat.S_IMODE(os.stat(users_ini).st_mode), 0o600)
+            with open(os.path.join(REPO_ROOT, "VERSION"), encoding="utf-8") as fh:
+                self.assertEqual(ia.USER_AGENT, f"reze-installer/{fh.read().strip()}")
             with open(users_ini, encoding="utf-8") as fh:
                 active = [
                     ln.strip()

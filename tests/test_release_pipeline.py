@@ -512,6 +512,225 @@ class TestReleasePipeline(unittest.TestCase):
             self.assertNotEqual(replaced.returncode, 0)
             self.assertIn("refusing to replace existing release tag v1.2.0", replaced.stderr)
 
+    def test_release_gitlab_usage_and_check_changelog(self):
+        script = str(ROOT / "scripts/ci/release-gitlab.sh")
+        usage = subprocess.run([script, "bogus"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(usage.returncode, 2)
+        self.assertIn("verify-release-tag", usage.stderr)
+        self.assertIn("check-changelog", usage.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            changelog = Path(tmp) / "CHANGELOG.md"
+            changelog.write_text(
+                "# Changelog\n\n"
+                "## [v3.0.0-beta.1] - 2026-12-06\n\n- First beta.\n\n"
+                "## [3.0.0-beta.2] - 2026-12-07\n\n- Second beta.\n\n"
+                "## [3.0.0-beta.3] - 2026-12-08\n\n",
+                encoding="utf-8",
+            )
+            for tag in ("v3.0.0-beta.1", "v3.0.0-beta.2"):
+                ok = subprocess.run(
+                    [script, "check-changelog", tag, str(changelog)],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertIn(f"Verified non-empty CHANGELOG.md section for {tag}", ok.stdout)
+            for tag in ("v3.0.0-beta.3", "v9.9.9"):
+                bad = subprocess.run(
+                    [script, "check-changelog", tag, str(changelog)],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(bad.returncode, 0, tag)
+                self.assertIn(f"no non-empty section for {tag}", bad.stderr)
+
+    def test_upload_packages_filters_and_paginates_immutability_check(self):
+        from urllib.parse import parse_qs, urlparse
+
+        version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        release_tag = f"v{version}"
+        requests: list[dict[str, list[str]]] = []
+        mode = {"name": "header_page2_hit"}
+
+        class PagedHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                parsed = urlparse(self.path)
+                qs = parse_qs(parsed.query)
+                requests.append(qs)
+                page = int(qs.get("page", ["1"])[0])
+                hit = {"name": "reze-native", "version": release_tag, "package_type": "generic"}
+                filler = [{"name": f"other-{i}", "version": "v1.0.0"} for i in range(100)]
+                next_hdr = ""
+                send_next_hdr = True
+                if mode["name"] == "header_page2_hit":
+                    payload = filler if page == 1 else [hit]
+                    next_hdr = "2" if page == 1 else ""
+                elif mode["name"] == "header_page2_empty":
+                    payload = filler if page == 1 else []
+                    next_hdr = "2" if page == 1 else ""
+                else:  # fallback without X-Next-Page header
+                    send_next_hdr = False
+                    payload = filler if page == 1 else [hit]
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                if send_next_hdr:
+                    self.send_header("X-Next-Page", next_hdr)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):  # noqa: A002
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), PagedHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        env = {
+            **os.environ,
+            "GITLAB_API_URL": f"http://127.0.0.1:{server.server_address[1]}",
+            "GITLAB_TOKEN": "test-token",
+        }
+        script = str(ROOT / "scripts/ci/release-gitlab.sh")
+        try:
+            for case, expect_collision in (
+                ("header_page2_hit", True),
+                ("fallback_no_header_page2_hit", True),
+                ("header_page2_empty", False),
+            ):
+                requests.clear()
+                mode["name"] = case
+                proc = subprocess.run(
+                    [script, "upload-packages", release_tag],
+                    cwd=ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(proc.returncode, 0, case)
+                self.assertEqual(len(requests), 2, f"{case}: {requests}")
+                for idx, qs in enumerate(requests, start=1):
+                    self.assertEqual(qs.get("package_type"), ["generic"])
+                    self.assertEqual(qs.get("package_name"), ["reze-native"])
+                    self.assertEqual(qs.get("package_version"), [release_tag])
+                    self.assertEqual(qs.get("page"), [str(idx)])
+                if expect_collision:
+                    self.assertIn("already exists", proc.stderr, case)
+                else:
+                    self.assertNotIn("already exists", proc.stderr, case)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+    def test_create_release_put_uses_url_encode_helper(self):
+        version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        release_tag = f"v{version}"
+        script_text = (ROOT / "scripts/ci/release-gitlab.sh").read_text(encoding="utf-8")
+        self.assertIn('encoded_tag="$(url_encode "$tag")"', script_text)
+        self.assertIn('"${releases_url}/${encoded_tag}"', script_text)
+        self.assertNotIn('"${releases_url}/${tag}"', script_text)
+
+        # Verify url_encode itself percent-encodes reserved characters.
+        fn_block = script_text.split("url_encode() {", 1)[1].split("\n}\n", 1)[0]
+        encoded = subprocess.run(
+            ["bash", "-c", f"url_encode() {{{fn_block}\n}}\nurl_encode 'v1.0.0+rc/1 a'"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        self.assertEqual(encoded, "v1.0.0%2Brc%2F1%20a")
+
+        calls: list[tuple[str, str]] = []
+
+        class ReleaseHandler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                calls.append(("POST", self.path))
+                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                self.send_response(409)
+                self.end_headers()
+
+            def do_PUT(self):  # noqa: N802
+                calls.append(("PUT", self.path))
+                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, format, *args):  # noqa: A002
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), ReleaseHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        desc_path = ROOT / "build/release/release_description.md"
+        existed = desc_path.exists()
+        prev_desc = desc_path.read_bytes() if existed else None
+        env = {
+            **os.environ,
+            "GITLAB_API_URL": f"http://127.0.0.1:{server.server_address[1]}",
+            "GITLAB_TOKEN": "test-token",
+        }
+        try:
+            proc = subprocess.run(
+                [str(ROOT / "scripts/ci/release-gitlab.sh"), "create-release", release_tag],
+                cwd=ROOT, env=env, capture_output=True, text=True, check=True,
+            )
+            self.assertIn(f"Updated GitLab Release {release_tag}", proc.stdout)
+            self.assertEqual(
+                calls,
+                [
+                    ("POST", "/projects/LoicCK%2Freze/releases"),
+                    ("PUT", f"/projects/LoicCK%2Freze/releases/{release_tag}"),
+                ],
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+            if existed and prev_desc is not None:
+                desc_path.write_bytes(prev_desc)
+            elif not existed and desc_path.exists():
+                desc_path.unlink()
+
+    def test_cloudbuild_release_dag_gates_abi_and_publish(self):
+        import ast
+        import re
+
+        text = (ROOT / "cloudbuild.release.yaml").read_text(encoding="utf-8")
+        steps: dict[str, str] = {}
+        chunks = re.split(r"(?m)^  - id: '([^']+)'\s*$", text)
+        for i in range(1, len(chunks), 2):
+            steps[chunks[i]] = chunks[i + 1]
+
+        def wait_for(step_id: str) -> set[str]:
+            m = re.search(r"(?m)^\s*waitFor:\s*(\[.*\])\s*$", steps[step_id])
+            self.assertIsNotNone(m, f"Missing waitFor on {step_id}")
+            return set(ast.literal_eval(m.group(1)))
+
+        wave1 = {sid for sid in steps if wait_for(sid) == {"-"}}
+        self.assertEqual(
+            wave1,
+            {"hygiene-and-tests", "build-native", "fetch-assets", "verify-release-tag", "check-changelog"},
+        )
+        self.assertEqual(wait_for("package-smoke"), {"build-native"})
+        self.assertEqual(wait_for("native-abi-contract"), {"build-native"})
+        self.assertIn(
+            "REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v",
+            steps["native-abi-contract"],
+        )
+        self.assertIn("ci-lint:bookworm", steps["native-abi-contract"])
+        self.assertIn("ci-lint:bookworm", steps["check-changelog"])
+        self.assertIn("check-changelog", steps["check-changelog"])
+        self.assertIn("upload-packages", wait_for("publish-server-image"))
+        self.assertIn("native-abi-contract", wait_for("publish-server-image"))
+        self.assertIn("check-changelog", wait_for("publish-server-image"))
+        self.assertIn("native-abi-contract", wait_for("upload-packages"))
+        self.assertIn("check-changelog", wait_for("upload-packages"))
+        self.assertEqual(wait_for("release-gitlab"), {"upload-packages", "publish-server-image"})
+
 
 if __name__ == "__main__":
     unittest.main()

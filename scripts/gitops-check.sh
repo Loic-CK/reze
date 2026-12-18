@@ -12,7 +12,7 @@ Usage: scripts/gitops-check.sh [OPTIONS]
 
 Validates ReZE repository hygiene and GitOps invariants:
   1. No tracked (or staged) binary/runtime/oversized files
-  2. Valid JSON syntax in configs/**/*.json
+  2. Valid JSON syntax in configs/**/*.json and roadmap/**/*.json
   3. Shell syntax check (bash -n, plus shellcheck if installed)
   4. JS syntax check: ES modules in native/scripts/**/*.js, scripts/**/*.mjs,
      scripts/modder/**/*.{js,mjs}, and tests/**/*.{js,mjs}, plus plain scripts in
@@ -23,6 +23,7 @@ Validates ReZE repository hygiene and GitOps invariants:
   5. Python syntax check recursively in scripts/ and tests/ (ast.parse, no __pycache__ side effects)
   5b. Repo hygiene check (scripts/check_repo_hygiene.py): canonical JS helper/constant
       deduplication and AGENTS.md §6 file-size limits (1000-line ceiling, 700-line watch)
+  5c. Roadmap schema, JIT spec contract, and docs/ROADMAP.md parity (scripts/generate_roadmap.py --check)
   6. Stable or beta/rc SemVer validation on VERSION file
   7. Clean build: scripts/build-native.sh (ReZE Native C++20 / QuickJS-ng, when SDK is present)
 

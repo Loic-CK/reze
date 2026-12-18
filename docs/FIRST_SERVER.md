@@ -38,7 +38,8 @@ A **VPS** (Virtual Private Server) is a rented cloud computer that stays online 
    ```bash
    curl -fsSL https://get.docker.com | sh
    docker volume create reze-data
-   docker run -d --name reze --restart unless-stopped --platform linux/amd64 \
+   docker run -d --name reze --restart unless-stopped --init --platform linux/amd64 \
+     --cap-drop ALL --security-opt no-new-privileges \
      -p 27015:27099/udp -p 27015:27099/tcp \
      -v reze-data:/data \
      registry.gitlab.com/loicck/reze/server:beta

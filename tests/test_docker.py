@@ -5,6 +5,9 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -268,6 +271,168 @@ class DockerTest(unittest.TestCase):
         )
         subprocess.run(["bash", "-n", str(ROOT / "scripts/docker/production-entrypoint.sh")],
                        check=True)
+
+    def test_root_dockerignore_excludes_bloat_and_allows_all_copy_sources(self):
+        dockerignore = ROOT / ".dockerignore"
+        self.assertTrue(dockerignore.is_file(), "root .dockerignore must exist")
+        rules: list[tuple[bool, re.Pattern[str]]] = []
+        for raw in dockerignore.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            negated = line.startswith("!")
+            pat = line[1:] if negated else line
+            pat = pat.removeprefix("./").rstrip("/")
+            # Translate Docker .dockerignore globs (**/, **, *, ?) to regex.
+            regex = "^"
+            i = 0
+            while i < len(pat):
+                if pat.startswith("**/", i):
+                    regex += "(?:.*/)?"
+                    i += 3
+                elif pat.startswith("**", i):
+                    regex += ".*"
+                    i += 2
+                elif pat[i] == "*":
+                    regex += "[^/]*"
+                    i += 1
+                elif pat[i] == "?":
+                    regex += "[^/]"
+                    i += 1
+                else:
+                    regex += re.escape(pat[i])
+                    i += 1
+            regex += "(?:/.*)?$"
+            rules.append((negated, re.compile(regex)))
+
+        def is_ignored(rel_path: str) -> bool:
+            ignored = False
+            for negated, rx in rules:
+                if rx.match(rel_path):
+                    ignored = not negated
+            return ignored
+
+        for excluded in (
+            ".git/config",
+            "hlds/cstrike/server.cfg",
+            "steamcmd/steamcmd.sh",
+            "sdk/quickjs-ng/quickjs.c",
+            "native/src/js_host.cpp",
+            "build/native/reze_mm_i386.so",
+            "build/installer-cache/yapb.tar.xz",
+            "build/reze-assets-1.0.0.tar.gz",
+            "build/docker/other.tar.gz",
+            "tests/test_docker.py",
+            "docs/OPERATIONS.md",
+            ".cache/item",
+            ".agents/skills/reze-roadmap/SKILL.md",
+            ".idea/workspace.xml",
+            ".freebuff/state",
+            ".env",
+            ".env.local",
+            "configs/reze/rpg.local.json",
+            "configs/reze/discord.secret.json",
+            "configs/server.cfg",
+            "configs/users.ini",
+            "scripts/discord_bot/__pycache__/bot.cpython-314.pyc",
+            "scripts/install/_common.pyc",
+        ):
+            self.assertTrue(is_ignored(excluded), f"expected ignored: {excluded}")
+
+        self.assertFalse(is_ignored("build/docker"), "build/docker must be traversable")
+        for df_name in ("production.Dockerfile", "ci-builder.Dockerfile"):
+            logical_lines: list[str] = []
+            buf = ""
+            for raw in (ROOT / "scripts/docker" / df_name).read_text(encoding="utf-8").splitlines():
+                stripped = raw.rstrip()
+                if stripped.endswith("\\"):
+                    buf += stripped[:-1] + " "
+                    continue
+                logical_lines.append((buf + stripped).strip())
+                buf = ""
+            copy_sources: list[str] = []
+            for line in logical_lines:
+                if not line.startswith("COPY "):
+                    continue
+                tokens = [t for t in shlex.split(line[5:]) if not t.startswith("--")]
+                copy_sources.extend(tokens[:-1])
+            self.assertTrue(copy_sources, df_name)
+            for src in copy_sources:
+                rel = src.rstrip("/")
+                self.assertFalse(is_ignored(rel), f"{df_name} COPY source ignored: {src}")
+                disk_path = ROOT / rel
+                if disk_path.is_dir():
+                    for child in disk_path.rglob("*"):
+                        if child.is_file() and "__pycache__" not in child.parts and child.suffix != ".pyc":
+                            child_rel = child.relative_to(ROOT).as_posix()
+                            self.assertFalse(
+                                is_ignored(child_rel),
+                                f"{df_name} directory child ignored: {child_rel}",
+                            )
+
+    @unittest.skipUnless(shutil.which("rsync"), "rsync not installed")
+    def test_production_entrypoint_configs_rsync_preserves_operator_files(self):
+        entrypoint = (ROOT / "scripts/docker/production-entrypoint.sh").read_text(encoding="utf-8")
+        match = re.search(
+            r'rsync -a --delete \\\n((?:[ \t]+--[^\n]+\\\n)+)'
+            r'[ \t]+"\$SEED_DIR/hlds/cstrike/addons/reze/configs/" \\\n'
+            r'[ \t]+"\$HLDS_DIR/cstrike/addons/reze/configs/"',
+            entrypoint,
+        )
+        self.assertIsNotNone(match, "configs rsync -a --delete block not found")
+        flag_tokens = shlex.split(match.group(1).replace("\\\n", " "))
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            dst = Path(tmp) / "dst"
+            src_files = {
+                "users.ini": "SEED_USERS_INI\n",
+                "foo.local.json": '{"from":"seed"}\n',
+                "maps/ze_test.local.json": '{"from":"seed"}\n',
+                "custom/x.json": '{"from":"seed"}\n',
+                "managed.json": '{"version":2}\n',
+                "new.json": '{"added":true}\n',
+            }
+            dst_files = {
+                "users.ini": "OWNER_ADMIN_STEAMID\n",
+                "foo.local.json": '{"from":"owner"}\n',
+                "maps/ze_test.local.json": '{"from":"owner"}\n',
+                "custom/x.json": '{"from":"owner"}\n',
+                "custom/owner_only.json": '{"only":"owner"}\n',
+                "owner_only.local.json": '{"only":"owner"}\n',
+                "maps/owner_only.local.json": '{"only":"owner"}\n',
+                "managed.json": '{"version":1}\n',
+                "old.json": '{"retired":true}\n',
+                "maps/ze_old.json": '{"retired":true}\n',
+            }
+            for root_dir, files in ((src, src_files), (dst, dst_files)):
+                for rel, content in files.items():
+                    path = root_dir / rel
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(content, encoding="utf-8")
+            # Ensure src files have a newer mtime than dst (same-size, same-second
+            # writes would otherwise be skipped by rsync -a quick-check).
+            os.utime(dst / "managed.json", (1_700_000_000, 1_700_000_000))
+            os.utime(src / "managed.json", (1_700_000_100, 1_700_000_100))
+            subprocess.run(
+                ["rsync", "-a", "--delete", *flag_tokens, f"{src}/", f"{dst}/"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            for rel, expected in (
+                ("users.ini", "OWNER_ADMIN_STEAMID\n"),
+                ("foo.local.json", '{"from":"owner"}\n'),
+                ("maps/ze_test.local.json", '{"from":"owner"}\n'),
+                ("custom/x.json", '{"from":"owner"}\n'),
+                ("custom/owner_only.json", '{"only":"owner"}\n'),
+                ("owner_only.local.json", '{"only":"owner"}\n'),
+                ("maps/owner_only.local.json", '{"only":"owner"}\n'),
+                ("managed.json", '{"version":2}\n'),
+                ("new.json", '{"added":true}\n'),
+            ):
+                self.assertEqual((dst / rel).read_text(encoding="utf-8"), expected, rel)
+            for retired in ("old.json", "maps/ze_old.json"):
+                self.assertFalse((dst / retired).exists(), f"expected deleted: {retired}")
 
 
 if __name__ == "__main__":

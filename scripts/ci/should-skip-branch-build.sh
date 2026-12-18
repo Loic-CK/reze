@@ -167,6 +167,9 @@ while IFS= read -r path; do
         scripts/fastdl.py|\
         scripts/fastdl.sh|\
         scripts/fastdl/*|\
+        scripts/discord_bot.py|\
+        scripts/discord-bot.sh|\
+        scripts/discord_bot/*|\
         scripts/install.sh|\
         scripts/install_assets.py|\
         scripts/install/*|\

@@ -24,7 +24,7 @@ else:
     from install import _assets, _common, _config, _dependencies, _ez_items, _provision
 
 
-USER_AGENT = "reze-installer/1.3.0"
+USER_AGENT = _common.DEFAULT_USER_AGENT
 DEFAULT_GITLAB_PROJECT_ID = "89494150"
 DEFAULT_ASSETS_VERSION = "1.0.0"
 DEFAULT_ASSETS_URL = (

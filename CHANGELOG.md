@@ -101,6 +101,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `tests/discord_link_inbox_test.mjs`, `tests/test_discord_bridge.py`, and
     `tests/test_discord_bot.py`.
 
+### Changed
+
+- Hardened CI, release pipeline, Docker context, and installer parity:
+  - Added a root `.dockerignore` excluding VCS, local runtime/SDK trees, build
+    outputs (allowlisting `build/docker/reze-{native,assets}.tar.gz`), docs,
+    tests, caches, and secret/local config files for repo-root image builds.
+  - Added a Wave-1 `check-changelog` step and Wave-2 `native-abi-contract` gate
+    (`REZE_REQUIRE_NATIVE_BINARIES=1 tests/test_ez_compat.py`) to
+    `cloudbuild.release.yaml`, and gated `publish-server-image` on
+    `upload-packages`, `native-abi-contract`, and `check-changelog`.
+  - Updated `scripts/ci/release-gitlab.sh` with a shared `url_encode()` helper,
+    the `check-changelog` subcommand, exact-package paginated Generic Package
+    immutability checks, and updated usage/header comments.
+  - Included `scripts/lib/paths.sh` in the `reze-ci-images` trigger
+    (`scripts/gcp-ci-setup.sh`) and the SDK cache/stamp hash in both
+    `scripts/ci/build-and-package.sh` and `scripts/docker/ci-builder.Dockerfile`,
+    and added `scripts/discord_bot*` inputs to `NEEDS_NATIVE` in
+    `scripts/ci/should-skip-branch-build.sh`.
+  - Derived the installer User-Agent (`DEFAULT_USER_AGENT`) from root `VERSION`
+    in `scripts/install/_common.py` and `scripts/install_assets.py`.
+  - Enforced `0600` permissions on `users.ini` in `scripts/install/_config.py`
+    and added `rsync -a --delete` with `scripts/deploy.sh` protect filters on
+    `addons/reze/configs/` in `scripts/docker/production-entrypoint.sh`.
+
 ### Fixed
 
 - Fixed GoldSrc `ShowMenu` client crashes caused by menus exceeding the
@@ -172,6 +196,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Apple Silicon & placeholder replacement tips in `docs/FIRST_SERVER.md`
   and `docs/GCP_CI.md`, and an in-game studio to per-map JSON workflow note
   in `docs/MODDING_GUIDE.md`.
+- Aligned operational docs and script usage with current runtime behavior:
+  updated YaPB version/checksum (`4.8.1437`) in `docs/OPERATIONS.md`, added
+  container hardening flags to `docs/FIRST_SERVER.md`, updated `origin` URL and
+  `native/ez_compat/**` pre-commit trigger notes in `docs/GITOPS.md`, and
+  refreshed `scripts/gitops-check.sh` usage text (`roadmap/`).
 
 ## [3.0.0-beta.3] - 2026-12-17
 

@@ -1,0 +1,61 @@
+# ==============================================================================
+# ReZE — Repo-root Docker build context exclusions
+# Used by scripts/docker/production.Dockerfile and scripts/docker/ci-builder.Dockerfile.
+# Note: scripts/docker/Dockerfile uses scripts/docker/ as its build context with
+# its own scripts/docker/.dockerignore.
+# ==============================================================================
+
+# VCS, CI metadata, editor/agent state, and top-level docs/metadata
+.git
+.github
+.gitlab
+.gitlab-ci.yml
+.githooks
+.agents
+.cache
+.freebuff
+.idea
+.vscode
+AGENTS.md
+AGENTS.local.md
+CHANGELOG.md
+LICENSE
+README.md
+jsconfig.json
+roadmap
+cloudbuild*.yaml
+update.sh
+
+# Heavy runtime, SDK, native source, and build trees
+# (re-include only the staged tarballs copied by production.Dockerfile)
+hlds
+steamcmd
+sdk
+native
+build/*
+!build/docker
+build/docker/*
+!build/docker/reze-native.tar.gz
+!build/docker/reze-assets.tar.gz
+
+# Non-runtime documentation and tests
+docs
+tests
+
+# Local overrides, secrets, env files, and keys
+**/.env
+**/.env.*
+**/*.local.json
+**/*.secret.json
+**/*.pem
+**/*.key
+**/server.cfg
+**/users.ini
+
+# OS metadata, logs, and Python bytecode caches
+**/.DS_Store
+**/._*
+**/*.log
+**/__pycache__
+**/*.pyc
+**/*.pyo

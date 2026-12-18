@@ -35,7 +35,7 @@ Porting assets offline:
 | ReHLDS | `3.15.0.896` | `hlds/engine_i486.so`, `hlds/hlds_linux` |
 | ReGameDLL_CS | `5.30.0.814` | `hlds/cstrike/dlls/cs.so` |
 | Metamod-R | `1.3.0.149` | `hlds/cstrike/addons/metamod/metamod_i386.so` |
-| YaPB | `4.8.1432` (`ba0859654e...`) | `hlds/cstrike/addons/yapb/bin/yapb.so` |
+| YaPB | `4.8.1437` (`b4f5b30b43...`) | `hlds/cstrike/addons/yapb/bin/yapb.so` |
 | AMX Mod X / ReAPI | `1.10.0-git5488` / `5.29.0.358` | Optional (`hlds/cstrike/addons/amxmodx/`) |
 
 ### Live server launcher (`./start.sh`)

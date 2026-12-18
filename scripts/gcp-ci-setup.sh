@@ -369,10 +369,10 @@ if [[ "$SKIP_TRIGGERS" -eq 0 ]]; then
         ${TRIGGER_SA_ARGS[@]+"${TRIGGER_SA_ARGS[@]}"}
 
     upsert_gitlab_trigger "reze-ci-images" \
-        --description="Refresh pre-baked ci-lint & ci-native images when Dockerfile or fetch-sdk changes" \
+        --description="Refresh pre-baked ci-lint & ci-native images when Dockerfile, fetch-sdk, or paths helper changes" \
         --repository="$REPO_RESOURCE" \
         --branch-pattern="^main$" \
-        --included-files="scripts/docker/ci-builder.Dockerfile,scripts/fetch-sdk.sh" \
+        --included-files="scripts/docker/ci-builder.Dockerfile,scripts/fetch-sdk.sh,scripts/lib/paths.sh" \
         --build-config="cloudbuild.ci-builder.yaml" \
         --substitutions="_GITLAB_TOKEN_SECRET=${SECRET_NAME}" \
         ${TRIGGER_SA_ARGS[@]+"${TRIGGER_SA_ARGS[@]}"}

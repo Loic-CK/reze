@@ -22,8 +22,9 @@ availableSecrets:
       env: 'GITLAB_TOKEN'
 
 steps:
-  # Wave 1 (parallel): hygiene + unit tests, native i386 release build, and
-  # downloading reze-assets-1.0.0.tar.gz for the production server image.
+  # Wave 1 (parallel): hygiene + unit tests, native i386 release build,
+  # downloading reze-assets-1.0.0.tar.gz, verifying the release tag, and
+  # failing fast when CHANGELOG.md lacks a non-empty section for TAG_NAME.
   - id: 'hygiene-and-tests'
     name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
     waitFor: ['-']
@@ -71,7 +72,19 @@ steps:
       - 'verify-release-tag'
       - '$TAG_NAME'
 
-  # Wave 2: smoke-test the staged release tarball before publishing anything.
+  - id: 'check-changelog'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    waitFor: ['-']
+    entrypoint: 'bash'
+    env:
+      - 'TAG_NAME=$TAG_NAME'
+    args:
+      - 'scripts/ci/release-gitlab.sh'
+      - 'check-changelog'
+      - '$TAG_NAME'
+
+  # Wave 2 (parallel): smoke-test the staged tarball and enforce the native ABI
+  # contract against the freshly built .so binaries before publishing anything.
   - id: 'package-smoke'
     name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
     waitFor: ['build-native']
@@ -79,10 +92,22 @@ steps:
     args:
       - 'scripts/ci/package-smoke.sh'
 
-  # Wave 3 (parallel): upload Generic Package artifacts and publish container image.
+  - id: 'native-abi-contract'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    waitFor: ['build-native']
+    entrypoint: 'bash'
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v
+
+  # Wave 3: upload Generic Package artifacts first, then publish the container
+  # image so a failed upload or duplicate package cannot push/overwrite tags.
   - id: 'upload-packages'
     name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
-    waitFor: ['hygiene-and-tests', 'package-smoke', 'verify-release-tag']
+    waitFor: ['hygiene-and-tests', 'package-smoke', 'native-abi-contract', 'verify-release-tag', 'check-changelog']
     entrypoint: 'bash'
     env:
       - 'TAG_NAME=$TAG_NAME'
@@ -95,7 +120,7 @@ steps:
 
   - id: 'publish-server-image'
     name: 'gcr.io/cloud-builders/docker'
-    waitFor: ['hygiene-and-tests', 'package-smoke', 'fetch-assets', 'verify-release-tag']
+    waitFor: ['hygiene-and-tests', 'package-smoke', 'native-abi-contract', 'fetch-assets', 'verify-release-tag', 'check-changelog', 'upload-packages']
     entrypoint: 'bash'
     env:
       - 'DOCKER_BUILDKIT=1'

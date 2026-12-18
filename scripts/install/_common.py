@@ -17,6 +17,23 @@ import zipfile
 from typing import Callable
 
 
+def _read_installer_version() -> str:
+    """Return root VERSION text when present, else 'unknown'."""
+    version_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        "VERSION",
+    )
+    try:
+        with open(version_path, "r", encoding="utf-8") as fh:
+            ver = fh.read().strip()
+        return ver or "unknown"
+    except OSError:
+        return "unknown"
+
+
+DEFAULT_USER_AGENT = f"reze-installer/{_read_installer_version()}"
+
+
 def log(msg: str) -> None:
     """Write a flushed installer status message to standard output."""
     print(f"[install] {msg}", flush=True)
@@ -100,7 +117,7 @@ def download_file(
     expected_sha256: str = "",
     retries: int = 3,
     timeout: int = 45,
-    user_agent: str = "reze-installer/1.3.0",
+    user_agent: str = DEFAULT_USER_AGENT,
     sha256_fn: Callable[[str], str] | None = None,
 ) -> bool:
     """Download and optionally verify a file, returning ``False`` only on HTTP 404.

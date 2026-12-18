@@ -54,11 +54,11 @@ RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sourc
     && rm -rf /var/lib/apt/lists/*
 
 # Pre-fetch the pinned upstream SDKs (metamod-r, quickjs-ng, regamedll, rehlds)
-# and record the sha256 of scripts/fetch-sdk.sh so CI reuses /opt/reze-sdk
-# instantly whenever scripts/fetch-sdk.sh has not changed.
+# and record the combined sha256 of scripts/fetch-sdk.sh and scripts/lib/paths.sh
+# so CI reuses /opt/reze-sdk instantly whenever neither file has changed.
 COPY scripts/fetch-sdk.sh /tmp/reze-sdk-fetch/scripts/fetch-sdk.sh
 COPY scripts/lib/paths.sh /tmp/reze-sdk-fetch/scripts/lib/paths.sh
 RUN chmod +x /tmp/reze-sdk-fetch/scripts/fetch-sdk.sh \
     && REZE_SDK_ROOT=/opt/reze-sdk /tmp/reze-sdk-fetch/scripts/fetch-sdk.sh \
-    && sha256sum /tmp/reze-sdk-fetch/scripts/fetch-sdk.sh | awk '{print $1}' > /opt/reze-sdk/.fetch-sdk.sha256 \
+    && sha256sum /tmp/reze-sdk-fetch/scripts/fetch-sdk.sh /tmp/reze-sdk-fetch/scripts/lib/paths.sh | awk '{print $1}' | sha256sum | awk '{print $1}' > /opt/reze-sdk/.fetch-sdk.sha256 \
     && rm -rf /tmp/reze-sdk-fetch

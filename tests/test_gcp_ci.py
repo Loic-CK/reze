@@ -84,7 +84,9 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn('server:$${CHANNEL_TAG}', text)
         for step_id in (
             "hygiene-and-tests",
+            "check-changelog",
             "build-native",
+            "native-abi-contract",
             "fetch-assets",
             "package-smoke",
             "upload-packages",
@@ -94,7 +96,7 @@ class TestGcpCiConfig(unittest.TestCase):
         ):
             self.assertIn(f"id: '{step_id}'", text)
         # Wave 1 steps start immediately in parallel.
-        self.assertEqual(text.count("waitFor: ['-']"), 4)
+        self.assertEqual(text.count("waitFor: ['-']"), 5)
 
     def test_ci_builder_dockerfile_preserves_glibc_231_and_prebakes_sdk(self):
         text = (ROOT / "scripts/docker/ci-builder.Dockerfile").read_text(encoding="utf-8")
@@ -102,6 +104,52 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn("FROM debian:bullseye-slim AS ci-native", text)
         self.assertIn("REZE_SDK_ROOT=/opt/reze-sdk", text)
         self.assertIn(".fetch-sdk.sha256", text)
+
+    def test_build_and_package_hashes_fetch_sdk_and_paths_helper(self):
+        build_sh = (ROOT / "scripts/ci/build-and-package.sh").read_text(encoding="utf-8")
+        dockerfile = (ROOT / "scripts/docker/ci-builder.Dockerfile").read_text(encoding="utf-8")
+        build_match = re.search(r'^FETCH_SHA="\$\((.+)\)"$', build_sh, re.MULTILINE)
+        df_match = re.search(r'^\s*&&\s+(.+?)\s*>\s*/opt/reze-sdk/\.fetch-sdk\.sha256\b', dockerfile, re.MULTILINE)
+        self.assertIsNotNone(build_match)
+        self.assertIsNotNone(df_match)
+        build_cmd = build_match.group(1)
+        df_cmd = df_match.group(1).replace("/tmp/reze-sdk-fetch/", "")
+        self.assertEqual(build_cmd, df_cmd)
+        self.assertIn("scripts/fetch-sdk.sh", build_cmd)
+        self.assertIn("scripts/lib/paths.sh", build_cmd)
+
+    def test_branch_skip_logic_tracks_discord_bot_inputs(self):
+        script_src = ROOT / "scripts/ci/should-skip-branch-build.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "scripts/ci").mkdir(parents=True)
+            shutil.copy2(script_src, repo / "scripts/ci/should-skip-branch-build.sh")
+            env = {
+                **os.environ,
+                "REZE_CI_CHECK_GITLAB_TAGS": "0",
+                "GIT_AUTHOR_NAME": "ReZE Dev",
+                "GIT_AUTHOR_EMAIL": "reze-dev@localhost",
+                "GIT_COMMITTER_NAME": "ReZE Dev",
+                "GIT_COMMITTER_EMAIL": "reze-dev@localhost",
+            }
+            git = lambda *args: subprocess.run(
+                ["git", *args], cwd=repo, env=env, check=True, capture_output=True, text=True
+            )
+            git("init", "-q")
+            (repo / "README.md").write_text("init\n", encoding="utf-8")
+            git("add", "README.md")
+            git("commit", "-q", "-m", "chore: init")
+            for rel in ("scripts/discord_bot.py", "scripts/discord-bot.sh", "scripts/discord_bot/bot.py"):
+                target = repo / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("# bot\n", encoding="utf-8")
+                git("add", rel)
+                git("commit", "-q", "-m", f"fix(discord): touch {rel}")
+                subprocess.run(
+                    [str(repo / "scripts/ci/should-skip-branch-build.sh")],
+                    cwd=repo, env=env, check=True, capture_output=True, text=True,
+                )
+                self.assertFalse((repo / ".ci-skip-native").exists(), rel)
 
     def test_release_build_rejects_tag_version_mismatch(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
@@ -138,6 +186,12 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn("--build-config=cloudbuild.yaml", out)
         self.assertIn("--build-config=cloudbuild.release.yaml", out)
         self.assertIn("--build-config=cloudbuild.ci-builder.yaml", out)
+        ci_images_line = next(line for line in out.splitlines() if "--name=reze-ci-images" in line)
+        ci_images_tokens = shlex.split(ci_images_line)
+        self.assertIn(
+            "--included-files=scripts/docker/ci-builder.Dockerfile,scripts/fetch-sdk.sh,scripts/lib/paths.sh",
+            ci_images_tokens,
+        )
         self.assertIn("beta", out)
         self.assertIn("rc", out)
         self.assertIn("[1-9", out)
