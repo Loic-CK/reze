@@ -124,3 +124,84 @@ class DiscordLinkBridge:
             "action": "status",
             "discordId": str(discord_id or "").strip(),
         })
+
+    def get_server_status(self, timeout_sec: float = 2.0) -> dict:
+        return self.submit_request({"action": "server_status"}, timeout_sec=timeout_sec)
+
+    def get_profile_stats(
+        self, discord_id: str = "", query: str = "", timeout_sec: float = 4.0
+    ) -> dict:
+        return self.submit_request(
+            {"action": "profile_stats", "discordId": str(discord_id or "").strip(),
+             "query": str(query or "").strip()},
+            timeout_sec=timeout_sec,
+        )
+
+    def get_leaderboard(
+        self, metric: str = "level", limit: int = 10, timeout_sec: float = 4.0
+    ) -> dict:
+        return self.submit_request(
+            {"action": "leaderboard", "metric": str(metric or "level").strip() or "level",
+             "limit": max(1, min(100, int(limit)))},
+            timeout_sec=timeout_sec,
+        )
+
+    def get_rpg_info(self, discord_id: str, timeout_sec: float = 4.0) -> dict:
+        return self.submit_request(
+            {"action": "rpg_info", "discordId": str(discord_id or "").strip()},
+            timeout_sec=timeout_sec,
+        )
+
+    def mod_kick(self, target: str, reason: str, actor: str, timeout_sec: float = 4.0) -> dict:
+        return self.submit_request(
+            {"action": "mod_kick", "target": str(target or "").strip(),
+             "reason": str(reason or "").strip(), "actor": str(actor or "").strip()},
+            timeout_sec=timeout_sec,
+        )
+
+    def mod_ban_hwid(
+        self, target: str = "", hwid: str = "", reason: str = "",
+        actor: str = "", timeout_sec: float = 4.0,
+    ) -> dict:
+        return self.submit_request(
+            {"action": "mod_ban_hwid", "target": str(target or "").strip(),
+             "hwid": str(hwid or "").strip(), "reason": str(reason or "").strip(),
+             "actor": str(actor or "").strip()},
+            timeout_sec=timeout_sec,
+        )
+
+    def mod_unban_hwid(self, hwid: str, actor: str, timeout_sec: float = 4.0) -> dict:
+        return self.submit_request(
+            {"action": "mod_unban_hwid", "hwid": str(hwid or "").strip(),
+             "actor": str(actor or "").strip()},
+            timeout_sec=timeout_sec,
+        )
+
+    def mod_map(self, map_name: str, actor: str, timeout_sec: float = 4.0) -> dict:
+        return self.submit_request(
+            {"action": "mod_map", "map": str(map_name or "").strip(),
+             "actor": str(actor or "").strip()},
+            timeout_sec=timeout_sec,
+        )
+
+    def mod_announce(self, message: str, actor: str, timeout_sec: float = 4.0) -> dict:
+        return self.submit_request(
+            {"action": "mod_announce", "message": str(message or ""),
+             "actor": str(actor or "").strip()},
+            timeout_sec=timeout_sec,
+        )
+
+    def mod_lookup(self, query: str, timeout_sec: float = 4.0) -> dict:
+        return self.submit_request(
+            {"action": "mod_lookup", "query": str(query or "").strip()},
+            timeout_sec=timeout_sec,
+        )
+
+    def sync_role_flags(
+        self, discord_id: str, flags: str, wait_response: bool = False
+    ) -> dict:
+        return self.submit_request(
+            {"action": "role_sync", "discordId": str(discord_id or "").strip(),
+             "flags": str(flags or "").strip()},
+            wait_response=wait_response,
+        )

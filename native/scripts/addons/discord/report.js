@@ -24,6 +24,7 @@ let initialized = false;
 let unsubs = [];
 let sendEventFn = null;
 let sanitizeFn = (v) => String(v ?? "");
+let reportSeq = 0;
 
 /** Read and normalize `retention.discord.report` configuration. */
 export function getReportConfig() {
@@ -237,6 +238,8 @@ export function submitPlayerReport(reporter, targetArg, rawReason, opts = {}) {
   const idSummary = `Auth: \`${safeAuthCode}\`\nNextClient: ${ncVerified ? "verified" : "unverified"}\nHWID: \`${safeHwidCode}\``;
   const timelineText = formatHistoryTimeline(history, sanitize, rCfg.historyWindowSec);
   const utcIso = new Date().toISOString();
+  const hex = typeof reze.server?.randomHex === "function" ? String(reze.server.randomHex(6) || "").toLowerCase() : "";
+  const reportId = hex || ("r" + Date.now().toString(36) + "_" + (++reportSeq));
 
   const res = send(
     "player_report",
@@ -254,6 +257,7 @@ export function submitPlayerReport(reporter, targetArg, rawReason, opts = {}) {
         { name: "Recent Triggers / Breakables", value: timelineText, inline: false },
       ],
       reportMeta: {
+        reportId,
         suspectName: String(target.name || ""),
         suspectSlot: target.id,
         suspectAuthId: suspectAuth,
@@ -280,6 +284,7 @@ export function submitPlayerReport(reporter, targetArg, rawReason, opts = {}) {
   }
   return {
     ok: true,
+    reportId,
     file: res.file,
     path: res.path,
     suspectId: target.id,
@@ -413,5 +418,6 @@ export function cleanupDiscordReport() {
   historyBySlot.clear();
   lastReportBySlot.clear();
   sendEventFn = null;
+  reportSeq = 0;
   initialized = false;
 }

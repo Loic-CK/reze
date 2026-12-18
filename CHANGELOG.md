@@ -11,6 +11,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Expanded the zero-dependency Discord companion bot and HLDS bridge with live
+  status, interactive report triage, opt-in notifications, profile/RPG lookups,
+  scoped staff moderation, and `/setup` guild provisioning:
+  - Added `native/scripts/addons/discord/server_state.js`
+    (`addons/reze/data/discord_server_state.json` atomic live snapshot) and
+    `native/scripts/addons/discord/bot_actions.js` (`server_status`,
+    `profile_stats`, `leaderboard`, `rpg_info`, `mod_kick`, `mod_ban_hwid`,
+    `mod_unban_hwid`, `mod_map`, `mod_announce`, `mod_lookup`, `role_sync`),
+    wired via `native/scripts/addons/discord/link_inbox.js`,
+    `native/scripts/addons/discord/link.js` (`roleFlags` dynamic VIP sync),
+    `native/scripts/addons/discord/report.js` (`reportId`), and
+    `native/scripts/addons/discord_bridge.js`.
+  - Added `scripts/discord_bot/state.py`, `scripts/discord_bot/formatters.py`,
+    `scripts/discord_bot/workers.py` (`StatusSyncWorker`, `OutboxWorker` with
+    channel routing, repeat-offender tracking, population & subscriber pings),
+    `scripts/discord_bot/setup_cmd.py` (Administrator-only `/setup auto`,
+    `/setup channels`, `/setup status`, `/setup reset`),
+    `scripts/discord_bot/handlers_community.py` (`/server`, `/status-panel`,
+    `/notify`, `/stats`, `/leaderboard`, ephemeral `/rpg`, status panel buttons),
+    and `scripts/discord_bot/handlers_staff.py` (`/mod` subcommands + report
+    triage Claim/Kick/HWID-Ban/Dismiss buttons and modals), wired in
+    `scripts/discord_bot/commands.py`, `scripts/discord_bot/bot.py`,
+    `scripts/discord_bot/config.py`, `scripts/discord_bot/discord_api.py`, and
+    `scripts/discord_bot/bridge.py`.
+  - Added unit test suites `tests/discord_inbox_v2_test.mjs` and
+    `tests/test_discord_bot_v2.py`, and updated `docs/OPERATIONS.md`.
+
 - Added transparent YaPB seeding presets & bot-filtered server tracker parity
   (`transparent-bot-tracker-parity`):
   - Added `bots.seeding` (`preset`: `"transparent_dead_hour"` | `"human_triggered"`
