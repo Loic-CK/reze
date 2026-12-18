@@ -420,13 +420,13 @@ export function createShopMenus({
         if (reqFlags) status += ` ${tr(id, "shop.tag_flags_ok", { flags: reqFlags })}`;
       }
 
-      const prefix = available ? "\\w" : "\\d";
+      // SendMenuPage already prefixes enabled items with \rN. \w and disabled
+      // items with \dN. , so omit redundant leading color codes and verbose
+      // descriptions to keep paginated ShowMenu payloads well under 512 bytes.
       const locName = trOpt(id, `shop_items.${item.key}_name`, item.name);
-      const locDesc = item.desc ? trOpt(id, `shop_items.${item.key}_desc`, item.desc) : "";
-      const descPart = locDesc ? ` \\d- ${locDesc}` : "";
       entries.push({
         id: item.key,
-        label: `${prefix}${locName} ${status}${extraText}${descPart}`,
+        label: `${locName} ${status}${extraText}`,
         enabled: available,
       });
     }
