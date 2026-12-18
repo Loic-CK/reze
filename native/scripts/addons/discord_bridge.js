@@ -54,6 +54,9 @@ const OUTBOX_DIR = "addons/reze/data/webhook_bridge/outbox";
 const DEFAULT_SERVER_NAME = "ReZE Zombie Escape";
 const DEFAULT_COOLDOWN_SECONDS = 15;
 const DEFAULT_MAX_QUEUE_FILES = 100;
+const RUNTIME_CHECK_INTERVAL_SEC = 10;
+const RUNTIME_ALERT_COOLDOWN_SEC = 60;
+const EXCEPTION_SPIKE_THRESHOLD = 5;
 
 const DEFAULT_EVENTS = Object.freeze({
   map_start: true,
@@ -79,6 +82,9 @@ let droppedCount = 0;
 let lastHappyHourActive = false;
 let lastHappyHourWindowKey = "";
 const lastSentByType = new Map();
+let prevVmStats = null;
+let lastRuntimeCheckSec = -Infinity;
+const lastRuntimeAlertAt = new Map();
 
 function normalizeEventType(eventType) {
   return String(eventType || "")
@@ -486,6 +492,102 @@ function handleAdminAlert(ev) {
   });
 }
 
+function runtimeNowSec(overrideNowSec) {
+  if (overrideNowSec !== undefined && Number.isFinite(Number(overrideNowSec))) {
+    return Number(overrideNowSec);
+  }
+  const realTime = Number(reze.server?.realTime);
+  if (Number.isFinite(realTime) && realTime > 0) return realTime;
+  return Date.now() / 1000;
+}
+
+function readVmStatsSafe() {
+  if (typeof reze.server?.vmStats !== "function") return null;
+  let raw;
+  try {
+    raw = reze.server.vmStats();
+  } catch (_err) {
+    return null;
+  }
+  if (!isPlainObject(raw)) return null;
+  const watchdogTrips = numOrUndef(raw.watchdogTrips);
+  const exceptionsCaught = numOrUndef(raw.exceptionsCaught);
+  if (watchdogTrips === undefined && exceptionsCaught === undefined) return null;
+  return {
+    watchdogTrips: watchdogTrips !== undefined ? Math.max(0, Math.trunc(watchdogTrips)) : 0,
+    exceptionsCaught: exceptionsCaught !== undefined ? Math.max(0, Math.trunc(exceptionsCaught)) : 0,
+    lastError: typeof raw.lastError === "string" ? raw.lastError.trim().slice(0, 240) : "",
+  };
+}
+
+function maybeEmitRuntimeAlert(kind, now, title, description, fields) {
+  const lastAt = lastRuntimeAlertAt.get(kind);
+  if (lastAt !== undefined && now >= lastAt && now - lastAt < RUNTIME_ALERT_COOLDOWN_SEC) return false;
+  const res = sendDiscordEvent("admin_alert", { title, description, color: COLOR_ALERT, fields });
+  if (res.ok) lastRuntimeAlertAt.set(kind, now);
+  return res.ok;
+}
+
+/** Sample `reze.server.vmStats()` and emit throttled `admin_alert` events on anomalies. */
+export function checkRuntimeAlerts(options = {}) {
+  const opts = isPlainObject(options) ? options : {};
+  const now = runtimeNowSec(opts.nowSec);
+  if (now < lastRuntimeCheckSec) {
+    lastRuntimeCheckSec = now;
+    prevVmStats = readVmStatsSafe();
+    return { checked: false, alerted: [] };
+  }
+  if (!opts.force && now - lastRuntimeCheckSec < RUNTIME_CHECK_INTERVAL_SEC) return { checked: false, alerted: [] };
+  lastRuntimeCheckSec = now;
+  const snap = readVmStatsSafe();
+  if (!snap) return { checked: false, alerted: [] };
+  if (prevVmStats === null) {
+    prevVmStats = snap;
+    return { checked: true, alerted: [] };
+  }
+  const watchdogDelta = snap.watchdogTrips >= prevVmStats.watchdogTrips ? snap.watchdogTrips - prevVmStats.watchdogTrips : 0;
+  const exceptionDelta = snap.exceptionsCaught >= prevVmStats.exceptionsCaught ? snap.exceptionsCaught - prevVmStats.exceptionsCaught : 0;
+  prevVmStats = snap;
+
+  const alerted = [];
+  const mapName = String(reze.server?.mapName || "unknown").trim() || "unknown";
+  const errText = snap.lastError ? sanitizeUntrustedText(snap.lastError) : "";
+  const buildFields = (delta, totalLabel, totalVal) => {
+    const f = [
+      { name: "Map", value: mapName, inline: true },
+      { name: "Delta", value: `+${delta}`, inline: true },
+      { name: totalLabel, value: String(totalVal), inline: true },
+    ];
+    if (errText) f.push({ name: "Last Error", value: errText, inline: false });
+    return f;
+  };
+  if (
+    watchdogDelta > 0 &&
+    maybeEmitRuntimeAlert(
+      "watchdog",
+      now,
+      "Runtime Alert: Watchdog Trip",
+      `QuickJS watchdog tripped (+${watchdogDelta}, total ${snap.watchdogTrips}) on **${mapName}**.`,
+      buildFields(watchdogDelta, "Total Trips", snap.watchdogTrips)
+    )
+  ) alerted.push("watchdog");
+  if (
+    exceptionDelta >= EXCEPTION_SPIKE_THRESHOLD &&
+    maybeEmitRuntimeAlert(
+      "exceptions",
+      now,
+      "Runtime Alert: Exception Spike",
+      `QuickJS caught ${exceptionDelta} exceptions in the last interval (total ${snap.exceptionsCaught}) on **${mapName}**.`,
+      buildFields(exceptionDelta, "Total Exceptions", snap.exceptionsCaught)
+    )
+  ) alerted.push("exceptions");
+  return { checked: true, alerted };
+}
+
+function handleRuntimeTick() {
+  checkRuntimeAlerts();
+}
+
 function handleDiscordTestCommand({ args, rawArgs, player, source, reply }) {
   const msg =
     rawArgs && rawArgs.trim()
@@ -542,6 +644,7 @@ export function initDiscordBridge() {
       core.on("boss_killed", handleBossDefeat),
       core.on("happy_hour_changed", handleHappyHourChanged),
       core.on("admin_alert", handleAdminAlert),
+      reze.on("tick_10hz", handleRuntimeTick),
       commands.registerCommand({
         id: "reze_discord_test",
         console: ["reze_discord_test"],
@@ -574,6 +677,9 @@ export function cleanupDiscordBridge() {
   lastSentByType.clear();
   lastHappyHourActive = false;
   lastHappyHourWindowKey = "";
+  prevVmStats = null;
+  lastRuntimeCheckSec = -Infinity;
+  lastRuntimeAlertAt.clear();
   seq = 0;
   sentCount = 0;
   droppedCount = 0;

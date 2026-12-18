@@ -8,6 +8,10 @@
 
 #include <cerrno>
 
+namespace reze::plugin_bridge {
+void GetEdictStats(int& outActive, int& outMax);
+} // namespace reze::plugin_bridge
+
 namespace reze::vm_internal {
 
 JSValue Server_getVersion(JSContext* ctx, JSValueConst /*tv*/) { return JS_NewString(ctx, kNativeVersion); }
@@ -36,6 +40,9 @@ JSValue MakeVmStatsObject(JSContext* ctx) {
     const vm::VmStats st = vm::GetStats();
     JSMemoryUsage mem{};
     JS_ComputeMemoryUsage(JS_GetRuntime(ctx), &mem);
+    int edictCount = 0;
+    int maxEdicts = 0;
+    plugin_bridge::GetEdictStats(edictCount, maxEdicts);
 
     JSValue obj = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, obj, "initialized", JS_NewBool(ctx, st.initialized));
@@ -47,6 +54,8 @@ JSValue MakeVmStatsObject(JSContext* ctx) {
     JS_SetPropertyStr(ctx, obj, "lastReloadMs", JS_NewFloat64(ctx, st.lastReloadMs));
     JS_SetPropertyStr(ctx, obj, "peakEventMs", JS_NewFloat64(ctx, st.peakEventMs));
     JS_SetPropertyStr(ctx, obj, "activeTimers", JS_NewUint32(ctx, static_cast<uint32_t>(st.activeTimers)));
+    JS_SetPropertyStr(ctx, obj, "edictCount", JS_NewInt32(ctx, edictCount));
+    JS_SetPropertyStr(ctx, obj, "maxEdicts", JS_NewInt32(ctx, maxEdicts));
     JS_SetPropertyStr(ctx, obj, "scriptsDir", JS_NewString(ctx, st.scriptsDir.c_str()));
     JS_SetPropertyStr(ctx, obj, "lastError", JS_NewString(ctx, st.lastError.c_str()));
     JS_SetPropertyStr(ctx, obj, "memoryUsedBytes", JS_NewFloat64(ctx, static_cast<double>(mem.memory_used_size)));

@@ -10,6 +10,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace reze::plugin_bridge {
+void GetEdictStats(int& outActive, int& outMax);
+} // namespace reze::plugin_bridge
+
 namespace reze::js_host::profiler {
 
 struct ActiveSample {
@@ -269,16 +273,18 @@ std::string FramesJson(bool withBuckets) {
     return s;
 }
 
-std::string MemoryJson() {
+std::string MemoryJson(bool compact = false) {
     JSMemoryUsage mem{};
     if (auto* rt = js_host::ActiveRuntime()) JS_ComputeMemoryUsage(rt, &mem);
     std::string s = "{";
     s += "\"mallocBytes\":" + FmtNum(static_cast<double>(mem.malloc_size));
-    s += ",\"mallocCount\":" + FmtNum(static_cast<double>(mem.malloc_count));
+    if (!compact) s += ",\"mallocCount\":" + FmtNum(static_cast<double>(mem.malloc_count));
     s += ",\"usedBytes\":" + FmtNum(static_cast<double>(mem.memory_used_size));
-    s += ",\"objCount\":" + FmtNum(static_cast<double>(mem.obj_count));
-    s += ",\"strCount\":" + FmtNum(static_cast<double>(mem.str_count));
-    s += ",\"atomCount\":" + FmtNum(static_cast<double>(mem.atom_count));
+    if (!compact) {
+        s += ",\"objCount\":" + FmtNum(static_cast<double>(mem.obj_count));
+        s += ",\"strCount\":" + FmtNum(static_cast<double>(mem.str_count));
+        s += ",\"atomCount\":" + FmtNum(static_cast<double>(mem.atom_count));
+    }
     s += "}";
     return s;
 }
@@ -286,6 +292,9 @@ std::string MemoryJson() {
 std::string VmJson() {
     const vm::VmStats stats = vm::GetStats();
     const uint64_t activeTimers = stats.activeTimers;
+    int edictCount = 0;
+    int maxEdicts = 0;
+    plugin_bridge::GetEdictStats(edictCount, maxEdicts);
     std::string s = "{";
     s += "\"eventsDispatched\":" + FmtU64(stats.eventsDispatched);
     s += ",\"exceptionsCaught\":" + FmtU64(stats.exceptionsCaught);
@@ -294,6 +303,8 @@ std::string VmJson() {
     s += ",\"reloadCount\":" + FmtU64(stats.reloadCount);
     s += ",\"lastReloadMs\":" + FmtNum(stats.lastReloadMs);
     s += ",\"peakEventMs\":" + FmtNum(stats.peakEventMs);
+    s += ",\"edictCount\":" + std::to_string(edictCount);
+    s += ",\"maxEdicts\":" + std::to_string(maxEdicts);
     s += "}";
     return s;
 }
@@ -359,7 +370,7 @@ std::string BuildPerfSummaryJson(const char* tag) {
     s += "\"tag\":\"" + EscapeJsonKey(safeTag) + "\"";
     s += ",\"windowSec\":" + FmtNum(PerfWindowSec());
     s += ",\"frames\":" + FramesJson(false);
-    s += ",\"memory\":" + MemoryJson();
+    s += ",\"memory\":" + MemoryJson(true);
     s += ",\"vm\":" + VmJson();
     s += "}";
     return s;
@@ -458,9 +469,10 @@ void ResetPerf() {
 
 void DumpPerfReport(const char* tag) {
     const vm::VmStats stats = vm::GetStats();
+    constexpr size_t kMaxPerfTagLen = 24;
     std::string safe;
     if (tag) {
-        for (const char* p = tag; *p != '\0'; ++p) {
+        for (const char* p = tag; *p != '\0' && safe.size() < kMaxPerfTagLen; ++p) {
             const unsigned char c = static_cast<unsigned char>(*p);
             if (std::isalnum(c) || c == '_' || c == '-') {
                 safe.push_back(static_cast<char>(c));
@@ -509,13 +521,17 @@ void DumpPerfReport(const char* tag) {
                   static_cast<unsigned long long>(js_host::profiler::State().framePerf.jsOver5ms),
                   static_cast<unsigned long long>(js_host::profiler::State().framePerf.jsOver10ms));
     engine::ServerPrint(buf);
+    int edictCount = 0;
+    int maxEdicts = 0;
+    plugin_bridge::GetEdictStats(edictCount, maxEdicts);
     std::snprintf(buf, sizeof(buf),
-                  "[ReZE PERF] vm events=%llu exceptions=%llu watchdog=%llu timers=%zu reloads=%u lastReload=%.2fms peak=%.3fms\n",
+                  "[ReZE PERF] vm events=%llu exceptions=%llu watchdog=%llu timers=%zu reloads=%u lastReload=%.2fms peak=%.3fms edicts=%d/%d\n",
                   static_cast<unsigned long long>(stats.eventsDispatched),
                   static_cast<unsigned long long>(stats.exceptionsCaught),
                   static_cast<unsigned long long>(stats.watchdogTrips),
                   vm::GetStats().activeTimers,
-                  stats.reloadCount, stats.lastReloadMs, stats.peakEventMs);
+                  stats.reloadCount, stats.lastReloadMs, stats.peakEventMs,
+                  edictCount, maxEdicts);
     engine::ServerPrint(buf);
     {
         JSMemoryUsage mem{};

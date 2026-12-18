@@ -68,6 +68,10 @@ extern std::string g_ScriptsDir;
 extern cvar_t g_CvarNativeStandalone;
 extern cvar_t g_CvarEnableSelftests;
 
+extern bool g_ServerActive;
+extern int g_InitialEdictCount;
+extern int g_MaxEdicts;
+
 extern double g_LastTick10Hz;
 extern int g_Tick10HzCounter;
 
@@ -90,6 +94,7 @@ extern enginefuncs_t g_EngFuncTable;
 extern META_FUNCTIONS g_MetaFunctionTable;
 
 int GetEdictIndexSafe(const edict_t* ent);
+void GetEdictStats(int& outActive, int& outMax);
 bool ShouldSemiclipPlayers(const edict_t* ent, const edict_t* viewer);
 bool InitRehldsApi();
 void ShutdownRehldsApi();

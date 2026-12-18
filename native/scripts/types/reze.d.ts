@@ -772,6 +772,10 @@ declare module "reze" {
     lastReloadMs: number;
     peakEventMs: number;
     activeTimers: number;
+    /** Active edict count (live from engine when available, seeded at ServerActivate). */
+    edictCount: number;
+    /** Maximum edict slots (`gpGlobals->maxEntities`), 0 when no map is active. */
+    maxEdicts: number;
     scriptsDir: string;
     lastError: string;
     memoryUsedBytes: number;

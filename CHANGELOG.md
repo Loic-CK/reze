@@ -145,6 +145,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added `SECURITY.md`, `CONTRIBUTING.md`, `SUPPORT.md`, `CODEOWNERS`,
     `.gitlab/merge_request_templates/default.md`, `.editorconfig`, and
     `justfile`.
+- Added DataOps backup/restore, runtime observability, alerting, and runbooks:
+  - Tracked live `edictCount` and `maxEdicts` in `native/src/bridge/`
+    (`plugin_callbacks.cpp`, `plugin_host_state.cpp`, `plugin_internal.h`) and
+    surfaced them in `reze_native_status`, `REZE_PERF_SUMMARY` (staying <=700 B
+    via compact memory JSON), `reze.server.vmStats()`,
+    `native/scripts/types/reze.d.ts`, `docs/reze-api.json`, and
+    `docs/REZE_API.md`.
+  - Added throttled `admin_alert` emission on `watchdogTrips` increments and
+    `exceptionsCaught` bursts in `native/scripts/addons/discord_bridge.js`
+    (covered in `tests/discord_bridge_test.mjs`).
+  - Added atomic `0600` Discord bot heartbeat JSON and `dead_letter/`
+    count/warnings in `scripts/discord_bot/{workers,bot}.py` and
+    `scripts/discord-bot.sh status`, plus loopback-only Prometheus
+    `GET /metrics`, snapshot-age-aware `GET /readyz`, and throttled
+    `dead_letter/` warnings in `scripts/fastdl/{fastdl_http,fastdl_webhooks}.py`
+    (covered in `tests/test_observability.py`).
+  - Added stdlib A2S_INFO UDP + optional FastDL `/healthz` container probe
+    (`scripts/docker/healthcheck.py`) wired into
+    `scripts/docker/production.Dockerfile`, Docker health-status polling in
+    `scripts/update-test-server.sh`, and atomic `scripts/backup.sh`
+    (`backup`/`verify`/`restore`/`--keep`, covered in `tests/test_backup.py`).
+  - Added operational runbooks under `docs/runbooks/` (`README.md`,
+    `crash-loop.md`, `fastdl-outage.md`, `dead-letter-spike.md`,
+    `logrotate-and-backup.md`), `docs/SCHEMA_MIGRATIONS.md`, and monitoring/SLO/
+    backup/runbook links in `docs/OPERATIONS.md`.
 
 ### Security
 

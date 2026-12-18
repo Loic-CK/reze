@@ -11056,6 +11056,22 @@
           },
           {
             "kind": "property",
+            "name": "edictCount",
+            "description": "Active edict count (live from engine when available, seeded at ServerActivate).",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "maxEdicts",
+            "description": "Maximum edict slots (`gpGlobals->maxEntities`), 0 when no map is active.",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
             "name": "scriptsDir",
             "description": "",
             "readonly": false,
@@ -14044,6 +14060,7 @@
         "native/scripts/addons/bosses/runtime.js",
         "native/scripts/addons/discord/link_inbox.js",
         "native/scripts/addons/discord/server_state.js",
+        "native/scripts/addons/discord_bridge.js",
         "native/scripts/addons/lasers/lifecycle.js",
         "native/scripts/addons/materia/commands_events.js",
         "native/scripts/addons/rpg/web.js",
@@ -14269,6 +14286,7 @@
       "path": "native/scripts/addons/discord_bridge.js",
       "import": "import * as discordBridge from \"./addons/discord_bridge.js\";",
       "exports": [
+        "checkRuntimeAlerts",
         "cleanupDiscordBridge",
         "confirmDiscordLink",
         "createDiscordLinkCode",

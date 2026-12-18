@@ -33,6 +33,32 @@ cvar_t g_CvarEnableSelftests = {
     "reze_enable_selftests", const_cast<char*>("0"), 0, 0.0f, nullptr,
 };
 
+// Edict occupancy state (seeded at ServerActivate, queried live when active)
+bool g_ServerActive = false;
+int g_InitialEdictCount = 0;
+int g_MaxEdicts = 0;
+
+void GetEdictStats(int& outActive, int& outMax) {
+    if (!g_ServerActive) {
+        outActive = 0;
+        outMax = 0;
+        return;
+    }
+    int active = g_InitialEdictCount;
+    if (g_engfuncs.pfnNumberOfEntities) {
+        const int live = g_engfuncs.pfnNumberOfEntities();
+        if (live > 0) {
+            active = live;
+        }
+    }
+    int maxEdicts = g_MaxEdicts;
+    if (gpGlobals && gpGlobals->maxEntities > 0) {
+        maxEdicts = gpGlobals->maxEntities;
+    }
+    outActive = active;
+    outMax = maxEdicts;
+}
+
 // Scheduler state (10Hz / 1Hz)
 double g_LastTick10Hz = 0.0;
 int g_Tick10HzCounter = 0;
@@ -292,10 +318,13 @@ void SrvCmd_NativeStatus() {
     reze::engine::GetApiVersions(rhMaj, rhMin, rgMaj, rgMin);
     const auto vmStats = reze::vm::GetStats();
     const auto& bsp = reze::bsp::GetCurrent();
+    int edictCount = 0;
+    int maxEdicts = 0;
+    GetEdictStats(edictCount, maxEdicts);
 
     char buf[512];
     std::snprintf(buf, sizeof(buf),
-                  "[ReZE Native v%s] ReHLDS=%d.%d ReGameDLL=%d.%d | VM=%s reloads=%u events=%llu errors=%llu peak=%.3fms timers=%zu | BSP=%s (%s, ents=%zu, objs=%zu)\n",
+                  "[ReZE Native v%s] ReHLDS=%d.%d ReGameDLL=%d.%d | VM=%s reloads=%u events=%llu errors=%llu peak=%.3fms timers=%zu | edicts=%d/%d | BSP=%s (%s, ents=%zu, objs=%zu)\n",
                   reze::kNativeVersion,
                   rhMaj, rhMin, rgMaj, rgMin,
                   vmStats.initialized ? "READY" : "OFF",
@@ -304,6 +333,8 @@ void SrvCmd_NativeStatus() {
                   static_cast<unsigned long long>(vmStats.exceptionsCaught),
                   vmStats.peakEventMs,
                   vmStats.activeTimers,
+                  edictCount,
+                  maxEdicts,
                   bsp.mapName.c_str(),
                   bsp.valid ? "valid" : "unloaded",
                   bsp.entities.size(),

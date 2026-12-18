@@ -211,27 +211,55 @@ fi
 
 echo "[reze-test] Starting $CONTAINER on $HOST_IP:$HOST_PORT"
 RUN_ID="$("${RUN_ARGS[@]}")"
+HEALTH_STATUS="unknown"
 for (( second = 1; second <= STARTUP_WAIT; second++ )); do
     STATE="$(
         docker container inspect \
-            --format '{{.State.Running}} {{.RestartCount}}' \
+            --format '{{.State.Running}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' \
             "$CONTAINER" 2>/dev/null || true
     )"
     RUNNING=""
     RESTART_COUNT=""
-    read -r RUNNING RESTART_COUNT <<<"$STATE" || true
+    HEALTH_STATUS=""
+    read -r RUNNING RESTART_COUNT HEALTH_STATUS <<<"$STATE" || true
     if [[ "$RUNNING" != "true" || "${RESTART_COUNT:-1}" != "0" ]]; then
-        echo "[reze-test] Container failed during startup; recent logs:" >&2
+        echo "[reze-test] Container failed during startup (running=${RUNNING:-unknown} restarts=${RESTART_COUNT:-unknown} health=${HEALTH_STATUS:-unknown}); recent logs:" >&2
         docker container logs --tail 100 "$CONTAINER" >&2 || true
         exit 1
     fi
+    case "${HEALTH_STATUS:-none}" in
+        healthy)
+            echo "[reze-test] Healthcheck reported healthy (${second}s/${STARTUP_WAIT}s)"
+            break
+            ;;
+        unhealthy)
+            echo "[reze-test] Container healthcheck reported unhealthy; recent logs:" >&2
+            docker container inspect --format '{{range .State.Health.Log}}{{.ExitCode}}: {{.Output}}{{end}}' "$CONTAINER" >&2 || true
+            docker container logs --tail 100 "$CONTAINER" >&2 || true
+            exit 1
+            ;;
+        starting)
+            ;;
+        none)
+            # Legacy image without HEALTHCHECK: Running=true && RestartCount=0 already verified.
+            ;;
+        *)
+            echo "[reze-test] Unexpected health status '${HEALTH_STATUS}'; continuing startup check" >&2
+            ;;
+    esac
     sleep 1
 done
+
+if [[ "$HEALTH_STATUS" == "starting" ]]; then
+    echo "[reze-test] WARNING: Container is running but healthcheck is still 'starting' after ${STARTUP_WAIT}s (may still be bootstrapping HLDS)" >&2
+elif [[ "$HEALTH_STATUS" == "none" ]]; then
+    echo "[reze-test] Note: image has no HEALTHCHECK (legacy); verified Running=true RestartCount=0"
+fi
 
 IMAGE_VERSION="$(
     docker image inspect --format \
         '{{ index .Config.Labels "org.opencontainers.image.version" }}' \
         "$IMAGE" 2>/dev/null || true
 )"
-echo "[reze-test] Running container ${RUN_ID:0:12} image=$IMAGE version=${IMAGE_VERSION:-unknown}"
+echo "[reze-test] Running container ${RUN_ID:0:12} image=$IMAGE version=${IMAGE_VERSION:-unknown} health=${HEALTH_STATUS:-unknown}"
 echo "[reze-test] Logs: docker logs -f $CONTAINER"

@@ -47,9 +47,10 @@ COPY --chown=reze:reze scripts/web/ /opt/reze/scripts/web/
 COPY --chown=reze:reze configs/plugins-metamod-native.ini configs/plugins-metamod-coexistence.ini \
      configs/users.ini.example configs/server.cfg.example /opt/reze/configs/
 COPY --chown=reze:reze scripts/docker/production-entrypoint.sh /usr/local/bin/reze-entrypoint
+COPY --chown=reze:reze scripts/docker/healthcheck.py /usr/local/bin/reze-healthcheck
 COPY --chown=reze:reze build/docker/reze-native.tar.gz /tmp/reze-release/reze-native.tar.gz
 
-RUN chmod 755 /usr/local/bin/reze-entrypoint /opt/reze/start.sh /opt/reze/scripts/fastdl.sh /opt/reze/scripts/discord-bot.sh \
+RUN chmod 755 /usr/local/bin/reze-entrypoint /usr/local/bin/reze-healthcheck /opt/reze/start.sh /opt/reze/scripts/fastdl.sh /opt/reze/scripts/discord-bot.sh \
     && tar -xzf /tmp/reze-release/reze-native.tar.gz -C /opt/reze-seed/hlds/cstrike \
     && python3 /opt/reze/scripts/install_assets.py configure-cstrike \
         --repo-root /opt/reze --hlds-dir /opt/reze-seed/hlds --no-amxx --public-ip 127.0.0.1 \
@@ -68,5 +69,5 @@ USER reze
 WORKDIR /data
 EXPOSE 27099/udp 27099/tcp 8080/tcp
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15m --retries=3 \
-    CMD pgrep -x hlds_linux >/dev/null || exit 1
+    CMD ["/usr/local/bin/reze-healthcheck"]
 ENTRYPOINT ["/usr/local/bin/reze-entrypoint"]

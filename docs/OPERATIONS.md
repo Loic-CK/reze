@@ -274,3 +274,46 @@ FastDL + `/rpg` web UI unit suite (no HLDS required):
 ```bash
 python3 -m unittest discover -s tests -p "test_*.py"
 ```
+
+---
+
+## 7. Monitoring, Alerting, Backup & Runbooks
+
+### Monitoring, Alerting & SLOs
+
+- **Container health:** Production images install `/usr/local/bin/reze-healthcheck` (`scripts/docker/healthcheck.py`), verifying `hlds_linux` liveness, GoldSrc `A2S_INFO` UDP reply on `127.0.0.1:<port>`, and FastDL `/healthz` when enabled.
+- **FastDL observability endpoints** (port `8080`, or recorded in `addons/reze/data/fastdl/fastdl.port`):
+  - `GET /healthz` — liveness check (`ok`)
+  - `GET /readyz` — snapshot-age-aware readiness (`200` when ready or no snapshot yet; `503` JSON when an existing `discord_server_state.json` snapshot is stale)
+  - `GET /metrics` — **loopback-only** (`403` for non-loopback clients) Prometheus exposition (`reze_fastdl_up`, `reze_hlds_snapshot_age_seconds`, `reze_hlds_players`, `reze_hlds_max_players`, `reze_discord_dead_letter_count`, `reze_discord_outbox_pending`)
+- **Discord bot & runtime alerts:** `./scripts/discord-bot.sh status` reports PID state, heartbeat freshness (stale warning past `120s`), and `dead_letter/` count. `discord_bridge.js` emits throttled `admin_alert` outbox events on `watchdogTrips` increments and `exceptionsCaught` spikes.
+- **Native diagnostics:** `reze_native_status`, `REZE_PERF_SUMMARY`, and `reze.server.vmStats()` expose live edict counts alongside JS frame budgets.
+- **Recommended operational targets (SLOs):**
+
+| Surface | Target | Primary Signal |
+| --- | --- | --- |
+| HLDS A2S availability | No unplanned restarts; healthy `reze-healthcheck` | Docker health / `systemd` restart count |
+| JS frame time | `<= 0.50 ms` avg / `<= 3.00 ms` p99 (see Section 6 baseline) | `reze_js_perf_dump` / `REZE_PERF_SUMMARY` |
+| FastDL readiness | `/healthz` = `ok`, `/readyz` = `200` | `reze_fastdl_up`, `reze_hlds_snapshot_age_seconds` |
+| Discord bot & outbox | Heartbeat `< 120s`, `dead_letter/` = `0` | `./scripts/discord-bot.sh status`, `reze_discord_dead_letter_count` |
+
+### Backup & Restore
+
+Use `scripts/backup.sh` for owner-only (`0600`) atomic `tar.gz` + `.sha256` backups of persistent operator state (`addons/reze/data`, `users.ini`, `*.local.json`, `configs/custom`, `scripts/custom`, `server.cfg`, and `addons/metamod/plugins.ini`):
+
+```bash
+./scripts/backup.sh backup --source hlds/cstrike --out /var/backups/reze --keep 14
+./scripts/backup.sh verify /var/backups/reze/<archive.tar.gz>
+./scripts/backup.sh restore /var/backups/reze/<archive.tar.gz> --dest /path/to/cstrike --yes
+```
+
+Host `logrotate` snippets, cron/`systemd` timer scheduling, and quarterly restore-drill steps live in [runbooks/logrotate-and-backup.md](runbooks/logrotate-and-backup.md).
+
+### Runbooks & Schema Policy
+
+- **Runbooks index & blameless postmortem template:** [runbooks/README.md](runbooks/README.md)
+  - [HLDS / container crash loop](runbooks/crash-loop.md)
+  - [FastDL outage / degraded readiness](runbooks/fastdl-outage.md)
+  - [Discord dead-letter spike / stale heartbeat](runbooks/dead-letter-spike.md)
+  - [Log rotation & backup / restore](runbooks/logrotate-and-backup.md)
+- **Schema & migration policy:** [SCHEMA_MIGRATIONS.md](SCHEMA_MIGRATIONS.md)

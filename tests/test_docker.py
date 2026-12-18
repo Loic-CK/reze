@@ -245,6 +245,13 @@ class DockerTest(unittest.TestCase):
         self.assertIn("install-stack", dockerfile)
         self.assertIn("install-assets", dockerfile)
         self.assertIn("--no-amxx", dockerfile)
+        self.assertIn(
+            "COPY --chown=reze:reze scripts/docker/healthcheck.py /usr/local/bin/reze-healthcheck",
+            dockerfile,
+        )
+        self.assertIn("/usr/local/bin/reze-healthcheck", dockerfile.split("RUN chmod 755", 1)[1].split("&&", 1)[0])
+        self.assertIn("--start-period=15m", dockerfile)
+        self.assertIn('CMD ["/usr/local/bin/reze-healthcheck"]', dockerfile)
         self.assertNotIn("+app_update 90", dockerfile)
         self.assertIn("+app_update 90 -beta steam_legacy validate", entrypoint)
         self.assertIn(
