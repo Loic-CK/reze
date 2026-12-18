@@ -226,7 +226,7 @@
       "milestone": "v3.0.0-beta.4",
       "horizon": "present-proof",
       "area": "native",
-      "status": "spec-ready",
+      "status": "done",
       "summary": "Run multi-map 32-slot native x86_64 soak scenarios covering ReZE + reze_ez_amxx_i386.so coexistence, hot-reload resilience, and 512 precache headroom.",
       "spec_path": "roadmap/specs/pre-rc-32slot-soak.md",
       "depends_on": [
@@ -236,7 +236,7 @@
       ],
       "playtest_required": true,
       "gitlab_iid": 7,
-      "mr_url": null
+      "mr_url": "https://gitlab.com/LoicCK/reze/-/merge_requests/8"
     },
     {
       "id": "rc-feature-freeze-audit",
