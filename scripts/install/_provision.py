@@ -9,6 +9,8 @@ import re
 import shutil
 import stat
 import tempfile
+import time
+import urllib.error
 import urllib.request
 from types import ModuleType
 
@@ -55,11 +57,29 @@ def cmd_install_steamcmd(args: argparse.Namespace, api: ModuleType) -> int:
     channel = "steamrt64" if platform.machine() == "x86_64" else "linux"
     cdn = api.STEAMCMD_CDNS[channel]
     binary_dir = "linux64" if channel == "steamrt64" else "linux32"
-    req = urllib.request.Request(
-        f"{cdn}/steam_cmd_{channel}", headers={"User-Agent": api.USER_AGENT}
-    )
-    with urllib.request.urlopen(req, timeout=45) as response:
-        manifest = response.read(256 * 1024).decode("utf-8")
+    manifest_url = f"{cdn}/steam_cmd_{channel}"
+    manifest = ""
+    last_err: Exception | None = None
+    for attempt in range(1, 4):
+        try:
+            req = urllib.request.Request(
+                manifest_url, headers={"User-Agent": api.USER_AGENT}
+            )
+            with urllib.request.urlopen(req, timeout=45) as response:
+                manifest = response.read(256 * 1024).decode("utf-8")
+            break
+        except (urllib.error.URLError, OSError) as exc:
+            last_err = exc
+            if attempt < 3:
+                api.warn(
+                    f"SteamCMD manifest fetch failed (attempt {attempt}/3) from "
+                    f"{manifest_url}: {exc}; retrying..."
+                )
+                time.sleep(attempt)
+    else:
+        raise RuntimeError(
+            f"Failed fetching SteamCMD manifest from {manifest_url}: {last_err}"
+        )
     packages = api.parse_steamcmd_manifest(manifest, channel)
     with tempfile.TemporaryDirectory(prefix="steamcmd-", dir=cache_dir) as stage:
         for package in packages:
@@ -114,7 +134,10 @@ def cmd_install_stack(args: argparse.Namespace, api: ModuleType) -> int:
     rehlds_info = api.STACK_ARTIFACTS["rehlds"]
     rehlds_zip = os.path.join(cache_dir, rehlds_info["filename"])
     api.log(f"Installing ReHLDS {rehlds_info['version']}...")
-    api.download_file(rehlds_info["url"], rehlds_zip, rehlds_info["sha256"])
+    if not api.download_file(rehlds_info["url"], rehlds_zip, rehlds_info["sha256"]):
+        raise RuntimeError(
+            f"ReHLDS {rehlds_info['version']} unavailable at {rehlds_info['url']}"
+        )
     api.safe_extract_zip(rehlds_zip, hlds_dir, prefix="bin/linux32/")
     for exe in ("hlds_linux", "hltv", "hlds_run"):
         api.ensure_executable(os.path.join(hlds_dir, exe))
@@ -122,13 +145,19 @@ def cmd_install_stack(args: argparse.Namespace, api: ModuleType) -> int:
     regame_info = api.STACK_ARTIFACTS["regamedll"]
     regame_zip = os.path.join(cache_dir, regame_info["filename"])
     api.log(f"Installing ReGameDLL_CS {regame_info['version']}...")
-    api.download_file(regame_info["url"], regame_zip, regame_info["sha256"])
+    if not api.download_file(regame_info["url"], regame_zip, regame_info["sha256"]):
+        raise RuntimeError(
+            f"ReGameDLL_CS {regame_info['version']} unavailable at {regame_info['url']}"
+        )
     api.safe_extract_zip(regame_zip, cstrike_dir, prefix="bin/linux32/cstrike/")
 
     meta_info = api.STACK_ARTIFACTS["metamod"]
     meta_zip = os.path.join(cache_dir, meta_info["filename"])
     api.log(f"Installing Metamod-R {meta_info['version']}...")
-    api.download_file(meta_info["url"], meta_zip, meta_info["sha256"])
+    if not api.download_file(meta_info["url"], meta_zip, meta_info["sha256"]):
+        raise RuntimeError(
+            f"Metamod-R {meta_info['version']} unavailable at {meta_info['url']}"
+        )
     meta_cfg_exists = os.path.isfile(
         os.path.join(cstrike_dir, "addons/metamod/config.ini")
     )
@@ -151,8 +180,9 @@ def cmd_install_stack(args: argparse.Namespace, api: ModuleType) -> int:
         yapb_txz = os.path.join(cache_dir, yapb_info["filename"])
         api.log(f"Installing YaPB {yapb_info['version']}...")
         if not api.download_file(yapb_info["url"], yapb_txz, yapb_info["sha256"]):
+            tried_urls = api.get_yapb_urls() if hasattr(api, "get_yapb_urls") else [yapb_info["url"]]
             raise RuntimeError(
-                f"Failed to download YaPB {yapb_info['version']} from {yapb_info['url']}"
+                f"Failed to download YaPB {yapb_info['version']} from {', '.join(tried_urls)}"
             )
         yapb_cfg_path = os.path.join(cstrike_dir, "addons/yapb/conf/yapb.cfg")
         yapb_custom_path = os.path.join(
@@ -191,13 +221,24 @@ def cmd_install_stack(args: argparse.Namespace, api: ModuleType) -> int:
             info = api.STACK_ARTIFACTS[key]
             arc = os.path.join(cache_dir, info["filename"])
             api.log(f"Installing AMX Mod X ({key}) {info['version']}...")
-            api.download_file(info["url"], arc, info["sha256"])
+            if not api.download_file(info["url"], arc, info["sha256"]):
+                raise RuntimeError(
+                    f"AMX Mod X ({key}) {info['version']} unavailable from {info['url']}"
+                    + (
+                        f" (fallbacks: {', '.join(info['fallback_urls'])})"
+                        if info.get("fallback_urls")
+                        else ""
+                    )
+                )
             api.safe_extract_tar(arc, cstrike_dir)
 
         reapi_info = api.STACK_ARTIFACTS["reapi"]
         reapi_zip = os.path.join(cache_dir, reapi_info["filename"])
         api.log(f"Installing ReAPI {reapi_info['version']}...")
-        api.download_file(reapi_info["url"], reapi_zip, reapi_info["sha256"])
+        if not api.download_file(reapi_info["url"], reapi_zip, reapi_info["sha256"]):
+            raise RuntimeError(
+                f"ReAPI {reapi_info['version']} unavailable at {reapi_info['url']}"
+            )
         api.safe_extract_zip(
             reapi_zip,
             cstrike_dir,
@@ -258,12 +299,16 @@ def cmd_install_prebuilt_reze(args: argparse.Namespace, api: ModuleType) -> int:
         raise RuntimeError(f"Checksum for {bundle_name} missing in SHA256SUMS.txt")
 
     bundle_path = os.path.join(cache_dir, bundle_name)
+    bundle_url = f"{pkg_base}/{tag}/{bundle_name}"
     api.log(f"Downloading prebuilt ReZE Native {tag} ({bundle_name})...")
-    api.download_file(
-        f"{pkg_base}/{tag}/{bundle_name}",
+    if not api.download_file(
+        bundle_url,
         bundle_path,
         expected_sha256=expected_sha,
-    )
+    ):
+        raise RuntimeError(
+            f"Prebuilt ReZE Native bundle {bundle_name} unavailable at {bundle_url}"
+        )
 
     with tempfile.TemporaryDirectory(prefix="reze-prebuilt-") as tmp:
         api.safe_extract_tar(bundle_path, tmp)

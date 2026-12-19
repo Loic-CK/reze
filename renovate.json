@@ -5,6 +5,13 @@
     "config:recommended"
   ],
   "automerge": false,
+  "dependencyDashboard": true,
+  "timezone": "UTC",
+  "schedule": [
+    "before 5am on the first day of the month"
+  ],
+  "prHourlyLimit": 1,
+  "prConcurrentLimit": 2,
   "dockerfile": {
     "enabled": true,
     "managerFilePatterns": [
@@ -101,6 +108,17 @@
       "datasourceTemplate": "git-refs"
     },
     {
+      "description": "Pinned gitleaks secret scanner image in cloudbuild.yaml",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^cloudbuild\\.yaml$/"
+      ],
+      "matchStrings": [
+        "name:\\s*'(?<depName>ghcr\\.io/gitleaks/gitleaks):(?<currentValue>[^@']+)@(?<currentDigest>sha256:[0-9a-f]{64})'"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
       "description": "Pinned scanner and SBOM OCI images in cloudbuild.release.yaml",
       "customType": "regex",
       "managerFilePatterns": [
@@ -125,7 +143,29 @@
   ],
   "packageRules": [
     {
-      "description": "Group minor and patch updates for CI tooling and actions",
+      "description": "Lock bullseye-slim build stages to preserve GLIBC <= 2.31 baseline",
+      "matchFileNames": [
+        "scripts/docker/Dockerfile",
+        "scripts/docker/ci-builder.Dockerfile"
+      ],
+      "matchPackageNames": [
+        "debian",
+        "node"
+      ],
+      "matchCurrentValue": "/bullseye/",
+      "allowedVersions": "/(^|-)bullseye-slim$/"
+    },
+    {
+      "description": "Lock bookworm-slim runtime and lint stages so Debian 12 -> 13 stays manual",
+      "matchPackageNames": [
+        "debian",
+        "node"
+      ],
+      "matchCurrentValue": "/bookworm/",
+      "allowedVersions": "/(^|-)bookworm-slim$/"
+    },
+    {
+      "description": "Group minor, patch, and digest updates for CI tooling, actions, and containers",
       "matchManagers": [
         "github-actions",
         "dockerfile",
@@ -136,7 +176,22 @@
         "patch",
         "digest"
       ],
-      "groupName": "ci and container minor/patch updates",
+      "groupName": "monthly ci and container updates",
+      "automerge": false
+    },
+    {
+      "description": "Group minor, patch, and digest updates for pinned Cloud Build scanner/SBOM images",
+      "matchFileNames": [
+        "cloudbuild.yaml",
+        "cloudbuild.release.yaml",
+        "cloudbuild.sonar.yaml"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "groupName": "monthly ci and container updates",
       "automerge": false
     },
     {
@@ -145,6 +200,7 @@
         "scripts/fetch-sdk.sh"
       ],
       "groupName": "pinned native SDK commits",
+      "dependencyDashboardApproval": true,
       "automerge": false
     },
     {
@@ -153,6 +209,7 @@
         "scripts/install_assets.py"
       ],
       "groupName": "server stack artifacts (verify sha256)",
+      "dependencyDashboardApproval": true,
       "automerge": false
     }
   ]

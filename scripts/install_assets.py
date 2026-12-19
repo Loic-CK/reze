@@ -43,6 +43,14 @@ DEFAULT_YAPB_MIRROR_URL = (
     f"https://gitlab.com/api/v4/projects/{DEFAULT_GITLAB_PROJECT_ID}"
     "/packages/generic/yapb/4.8.1437/yapb-4.8.1437-linux.tar.xz"
 )
+DEFAULT_AMXX_BASE_MIRROR_URL = (
+    f"https://gitlab.com/api/v4/projects/{DEFAULT_GITLAB_PROJECT_ID}"
+    "/packages/generic/amxmodx/1.10.0-git5488/amxmodx-1.10.0-git5488-base-linux.tar.gz"
+)
+DEFAULT_AMXX_CSTRIKE_MIRROR_URL = (
+    f"https://gitlab.com/api/v4/projects/{DEFAULT_GITLAB_PROJECT_ID}"
+    "/packages/generic/amxmodx/1.10.0-git5488/amxmodx-1.10.0-git5488-cstrike-linux.tar.gz"
+)
 
 STACK_ARTIFACTS = {
     "rehlds": {
@@ -81,12 +89,14 @@ STACK_ARTIFACTS = {
         "version": "1.10.0-git5488",
         "filename": "amxmodx-1.10.0-git5488-base-linux.tar.gz",
         "url": "https://www.amxmodx.org/amxxdrop/1.10/amxmodx-1.10.0-git5488-base-linux.tar.gz",
+        "fallback_urls": [DEFAULT_AMXX_BASE_MIRROR_URL],
         "sha256": "b537f5c5972294afcd5b022e5ffc44627738dfb029ad1b2eab5dc482c8812391",
     },
     "amxx_cstrike": {
         "version": "1.10.0-git5488",
         "filename": "amxmodx-1.10.0-git5488-cstrike-linux.tar.gz",
         "url": "https://www.amxmodx.org/amxxdrop/1.10/amxmodx-1.10.0-git5488-cstrike-linux.tar.gz",
+        "fallback_urls": [DEFAULT_AMXX_CSTRIKE_MIRROR_URL],
         "sha256": "8a8078da42220587c264c3bde03a76218edd70fcb62b52647256f5b5047c95ec",
     },
 }
@@ -304,14 +314,16 @@ def download_file(
     are automatically appended unless ``fallback_urls`` is explicitly supplied.
     """
     resolved_fallbacks = fallback_urls
-    if (
-        resolved_fallbacks is None
-        and isinstance(url, str)
-        and url == STACK_ARTIFACTS["yapb"]["url"]
-    ):
-        yapb_urls = get_yapb_urls()
-        url = yapb_urls[0]
-        resolved_fallbacks = yapb_urls[1:]
+    if resolved_fallbacks is None and isinstance(url, str):
+        if url == STACK_ARTIFACTS["yapb"]["url"]:
+            yapb_urls = get_yapb_urls()
+            url = yapb_urls[0]
+            resolved_fallbacks = yapb_urls[1:]
+        else:
+            for spec in STACK_ARTIFACTS.values():
+                if url == spec["url"] and spec.get("fallback_urls"):
+                    resolved_fallbacks = list(spec["fallback_urls"])
+                    break
     return _common.download_file(
         url,
         dest_path,

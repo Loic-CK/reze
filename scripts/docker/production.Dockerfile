@@ -2,18 +2,13 @@
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
-ARG REZE_TAG=unknown
 LABEL org.opencontainers.image.title="ReZE dedicated server" \
       org.opencontainers.image.description="Portable x86_64 ReHLDS/ReZE server; Valve HLDS files bootstrap anonymously on first run" \
-      org.opencontainers.image.version="${REZE_TAG}" \
       org.opencontainers.image.source="https://gitlab.com/LoicCK/reze"
 
-ADD --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12 \
-    https://curl.se/ca/cacert.pem /etc/ssl/certs/ca-certificates.crt
-
-RUN chmod 0644 /etc/ssl/certs/ca-certificates.crt \
-    && dpkg --add-architecture i386 \
+RUN dpkg --add-architecture i386 \
     && apt-get update -qq \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -qq --no-install-recommends \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
         bash ca-certificates curl libc6:i386 libgcc-s1:i386 libstdc++6:i386 \
         p7zip-full unar libarchive-tools python3 rsync procps iproute2 util-linux \
@@ -38,6 +33,8 @@ RUN python3 /opt/reze/scripts/install_assets.py install-stack \
     && rm -rf /tmp/reze-assets /opt/reze-seed/cache
 
 # Volatile release layer: changes on every ReZE release (fast ~2s rebuild).
+ARG REZE_TAG=unknown
+LABEL org.opencontainers.image.version="${REZE_TAG}"
 COPY start.sh VERSION /opt/reze/
 COPY scripts/fastdl.py scripts/fastdl.sh scripts/discord_bot.py scripts/discord-bot.sh /opt/reze/scripts/
 COPY scripts/lib/ /opt/reze/scripts/lib/

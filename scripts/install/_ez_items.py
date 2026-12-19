@@ -91,7 +91,10 @@ def install_ez_rebuild_headers(
     spec = api.EZ_REBUILD_HEADERS_ARCHIVE
     arc_path = os.path.join(cache_dir, spec["filename"])
     api.log("Downloading Zombie Escape Rebuild .inc headers...")
-    api.download_file(spec["url"], arc_path, spec["sha256"])
+    if not api.download_file(spec["url"], arc_path, spec["sha256"]):
+        raise RuntimeError(
+            f"Zombie Escape Rebuild headers archive unavailable at {spec['url']}"
+        )
 
     with tempfile.TemporaryDirectory(prefix="reze-ez-inc-") as tmp:
         api.safe_extract_tar(arc_path, tmp)
@@ -191,7 +194,10 @@ def install_ez_extra_items(
     lm_spec = api.EZ_EXTRA_ITEM_ARCHIVES["ez_laser_minigun"]
     lm_arc = os.path.join(cache_dir, lm_spec["filename"])
     api.log("Installing Escapers-Zone (Legacy ZE 1.x) Laser Minigun...")
-    api.download_file(lm_spec["url"], lm_arc, lm_spec["sha256"])
+    if not api.download_file(lm_spec["url"], lm_arc, lm_spec["sha256"]):
+        raise RuntimeError(
+            f"Escapers-Zone Laser Minigun archive unavailable at {lm_spec['url']}"
+        )
     with tempfile.TemporaryDirectory(prefix="reze-ez-lm-") as tmp:
         api.safe_extract_zip(lm_arc, tmp)
         _copy_asset_tree(tmp, cstrike_dir, has_amxx, api)
@@ -206,7 +212,10 @@ def install_ez_extra_items(
             "Install p7zip-full or unar."
         )
     api.log("Installing Escapers-Zone (Rebuild 1.x) M4A1 Dark Knight...")
-    api.download_file(m4_spec["url"], m4_arc, m4_spec["sha256"])
+    if not api.download_file(m4_spec["url"], m4_arc, m4_spec["sha256"]):
+        raise RuntimeError(
+            f"Escapers-Zone M4A1 Dark Knight archive unavailable at {m4_spec['url']}"
+        )
     with tempfile.TemporaryDirectory(prefix="reze-ez-m4-") as tmp:
         api.extract_rar_archive(extractor, m4_arc, tmp)
         _copy_asset_tree(tmp, cstrike_dir, has_amxx, api)

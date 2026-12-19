@@ -21,6 +21,12 @@ Never manually delete or retag published `vX.Y.Z`, `vX.Y.Z-beta.N`, or
 `vX.Y.Z-rc.N` tags. `cloudbuild.release.yaml` refuses to overwrite an existing
 immutable release image tag, and prereleases never advance `:latest`.
 
+> **UI-managed note:** GitLab's Container Registry cleanup policy is configured
+> in the GitLab UI (not IaC-managed). Run a quick **quarterly check** in
+> **Settings → Packages and registries → Clean up image tags** to confirm the
+> policy remains enabled with the regexes above and no unexpected tags are queued
+> for removal.
+
 ## 2. GitLab Generic Package Retention
 
 - **`reze-native`:** Published release versions (`reze-native-<tag>.tar.gz`,
