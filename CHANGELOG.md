@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Bumped pinned YaPB from `4.8.1437` to `4.8.1439` (commit
+  `405709f38268043955c8cba8e22348e10adb0274`, SHA-256
+  `6d025bbeb5e714c17a92c8f8c4e088a8904da674a9e0a98acd82d977503f77ba`) after
+  `4.8.1437` rotated off GitHub's mutable `continuous` tag, and seeded both the
+  YaPB `4.8.1439` and AMX Mod X `1.10.0-git5488` GitLab Generic Package
+  mirrors on project `89494150`.
 - Migrated the canonical GitLab repository, container registry, and package
   references from `LoicCK/reze` to `reze-cs/reze` (preserving numeric GitLab
   project ID `89494150` and the read-only GitHub mirror `Loic-CK/reze`).

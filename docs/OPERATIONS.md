@@ -35,17 +35,17 @@ Porting assets offline:
 | ReHLDS | `3.15.0.896` | `hlds/engine_i486.so`, `hlds/hlds_linux` |
 | ReGameDLL_CS | `5.30.0.814` | `hlds/cstrike/dlls/cs.so` |
 | Metamod-R | `1.3.0.149` | `hlds/cstrike/addons/metamod/metamod_i386.so` |
-| YaPB | `4.8.1437` (`b4f5b30b43...`) | `hlds/cstrike/addons/yapb/bin/yapb.so` |
+| YaPB | `4.8.1439` (`6d025bbeb5...`) | `hlds/cstrike/addons/yapb/bin/yapb.so` |
 | AMX Mod X / ReAPI | `1.10.0-git5488` / `5.29.0.358` | Optional (`hlds/cstrike/addons/amxmodx/`) |
 
-**YaPB mirror fallback:** Upstream YaPB publishes `yapb-4.8.1437-linux.tar.xz` under the mutable GitHub `continuous` tag. The installer verifies SHA-256 `b4f5b30b43e800e1b8e8cc4206533b452ad56a35f88028d39498ed77845f5a32` on every source and automatically falls back to `DEFAULT_YAPB_MIRROR_URL` (`https://gitlab.com/api/v4/projects/89494150/packages/generic/yapb/4.8.1437/yapb-4.8.1437-linux.tar.xz`), or tries `REZE_YAPB_MIRROR_URL` first when set. To seed the default GitLab Generic Package mirror once (using a token with `api` scope):
+**YaPB mirror fallback:** Upstream YaPB publishes `yapb-4.8.1439-linux.tar.xz` under the mutable GitHub `continuous` tag. The installer verifies SHA-256 `6d025bbeb5e714c17a92c8f8c4e088a8904da674a9e0a98acd82d977503f77ba` on every source and automatically falls back to `DEFAULT_YAPB_MIRROR_URL` (`https://gitlab.com/api/v4/projects/89494150/packages/generic/yapb/4.8.1439/yapb-4.8.1439-linux.tar.xz`), or tries `REZE_YAPB_MIRROR_URL` first when set. To seed the default GitLab Generic Package mirror once (using a token with `api` scope):
 
 ```bash
-curl -fsSI "https://gitlab.com/api/v4/projects/89494150/packages/generic/yapb/4.8.1437/yapb-4.8.1437-linux.tar.xz"   # verify mirror is seeded
-sha256sum yapb-4.8.1437-linux.tar.xz   # must match b4f5b30b43e800e1b8e8cc4206533b452ad56a35f88028d39498ed77845f5a32
+curl -fsSI "https://gitlab.com/api/v4/projects/89494150/packages/generic/yapb/4.8.1439/yapb-4.8.1439-linux.tar.xz"   # verify mirror is seeded
+sha256sum yapb-4.8.1439-linux.tar.xz   # must match 6d025bbeb5e714c17a92c8f8c4e088a8904da674a9e0a98acd82d977503f77ba
 curl --fail --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
-  --upload-file yapb-4.8.1437-linux.tar.xz \
-  "https://gitlab.com/api/v4/projects/89494150/packages/generic/yapb/4.8.1437/yapb-4.8.1437-linux.tar.xz"
+  --upload-file yapb-4.8.1439-linux.tar.xz \
+  "https://gitlab.com/api/v4/projects/89494150/packages/generic/yapb/4.8.1439/yapb-4.8.1439-linux.tar.xz"
 ```
 
 **AMX Mod X mirror fallback:** `amxx_base` and `amxx_cstrike` (`1.10.0-git5488`) automatically fall back to GitLab Generic Packages when `www.amxmodx.org/amxxdrop/1.10/` is unavailable, with SHA-256 verification on every source. To check or seed both mirrors once (using a token with `api` scope):

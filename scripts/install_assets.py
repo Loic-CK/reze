@@ -41,7 +41,7 @@ DEFAULT_ASSETS_PACKAGE_BASE = (
 )
 DEFAULT_YAPB_MIRROR_URL = (
     f"https://gitlab.com/api/v4/projects/{DEFAULT_GITLAB_PROJECT_ID}"
-    "/packages/generic/yapb/4.8.1437/yapb-4.8.1437-linux.tar.xz"
+    "/packages/generic/yapb/4.8.1439/yapb-4.8.1439-linux.tar.xz"
 )
 DEFAULT_AMXX_BASE_MIRROR_URL = (
     f"https://gitlab.com/api/v4/projects/{DEFAULT_GITLAB_PROJECT_ID}"
@@ -72,12 +72,12 @@ STACK_ARTIFACTS = {
         "sha256": "ede7f59c4e0220afe8c02aa348a130cce527f87d36ffdb674e37a501ce57be94",
     },
     "yapb": {
-        "version": "4.8.1437",
-        "filename": "yapb-4.8.1437-linux.tar.xz",
-        "url": "https://github.com/yapb/yapb/releases/download/continuous/yapb-4.8.1437-linux.tar.xz",
+        "version": "4.8.1439",
+        "filename": "yapb-4.8.1439-linux.tar.xz",
+        "url": "https://github.com/yapb/yapb/releases/download/continuous/yapb-4.8.1439-linux.tar.xz",
         "fallback_urls": [DEFAULT_YAPB_MIRROR_URL],
-        "sha256": "b4f5b30b43e800e1b8e8cc4206533b452ad56a35f88028d39498ed77845f5a32",
-        "source_commit": "fc697e0735d061152b8fa1dda9b150d506765878",
+        "sha256": "6d025bbeb5e714c17a92c8f8c4e088a8904da674a9e0a98acd82d977503f77ba",
+        "source_commit": "405709f38268043955c8cba8e22348e10adb0274",
     },
     "reapi": {
         "version": "5.29.0.358",

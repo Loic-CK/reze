@@ -155,13 +155,13 @@ class TestMultiUrlDownloadFallback(unittest.TestCase):
 class TestYapbMirrorConfig(unittest.TestCase):
     def test_yapb_artifact_and_mirror_order(self):
         yapb = ia.STACK_ARTIFACTS["yapb"]
-        self.assertEqual(yapb["version"], "4.8.1437")
+        self.assertEqual(yapb["version"], "4.8.1439")
         self.assertEqual(
             yapb["sha256"],
-            "b4f5b30b43e800e1b8e8cc4206533b452ad56a35f88028d39498ed77845f5a32",
+            "6d025bbeb5e714c17a92c8f8c4e088a8904da674a9e0a98acd82d977503f77ba",
         )
         self.assertIn(ia.DEFAULT_YAPB_MIRROR_URL, yapb["fallback_urls"])
-        self.assertIn("yapb/4.8.1437/yapb-4.8.1437-linux.tar.xz", ia.DEFAULT_YAPB_MIRROR_URL)
+        self.assertIn("yapb/4.8.1439/yapb-4.8.1439-linux.tar.xz", ia.DEFAULT_YAPB_MIRROR_URL)
 
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("REZE_YAPB_MIRROR_URL", None)
@@ -170,7 +170,7 @@ class TestYapbMirrorConfig(unittest.TestCase):
                 [yapb["url"], ia.DEFAULT_YAPB_MIRROR_URL],
             )
 
-        custom = "https://mirror.example.invalid/yapb-4.8.1437-linux.tar.xz"
+        custom = "https://mirror.example.invalid/yapb-4.8.1439-linux.tar.xz"
         with mock.patch.dict(os.environ, {"REZE_YAPB_MIRROR_URL": custom}):
             self.assertEqual(
                 ia.get_yapb_urls(),

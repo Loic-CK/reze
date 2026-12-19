@@ -320,19 +320,19 @@ class InstallerConfigTest(unittest.TestCase):
             self.assertIn("linux addons/operator/plugin.so", text)
 
     def test_yapb_and_graph_sources_are_immutable_and_licensed(self):
-        self.assertEqual(ia.STACK_ARTIFACTS["yapb"]["version"], "4.8.1437")
+        self.assertEqual(ia.STACK_ARTIFACTS["yapb"]["version"], "4.8.1439")
         self.assertEqual(
             ia.STACK_ARTIFACTS["yapb"]["url"],
             "https://github.com/yapb/yapb/releases/download/continuous/"
-            "yapb-4.8.1437-linux.tar.xz",
+            "yapb-4.8.1439-linux.tar.xz",
         )
         self.assertEqual(
             ia.STACK_ARTIFACTS["yapb"]["sha256"],
-            "b4f5b30b43e800e1b8e8cc4206533b452ad56a35f88028d39498ed77845f5a32",
+            "6d025bbeb5e714c17a92c8f8c4e088a8904da674a9e0a98acd82d977503f77ba",
         )
         self.assertEqual(
             ia.STACK_ARTIFACTS["yapb"]["source_commit"],
-            "fc697e0735d061152b8fa1dda9b150d506765878",
+            "405709f38268043955c8cba8e22348e10adb0274",
         )
         graph = ia.JP4_GRAPH_ARTIFACT
         self.assertIn(graph["source_commit"], graph["url"])
@@ -351,7 +351,7 @@ class InstallerConfigTest(unittest.TestCase):
                  side_effect=[True, True, True, False],
              ), \
              mock.patch.object(ia, "safe_extract_zip"):
-            with self.assertRaisesRegex(RuntimeError, "Failed to download YaPB 4.8.1437"):
+            with self.assertRaisesRegex(RuntimeError, "Failed to download YaPB 4.8.1439"):
                 ia.main([
                     "install-stack",
                     "--hlds-dir", os.path.join(tmp, "hlds"),
