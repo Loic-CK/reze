@@ -563,6 +563,14 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
                 time.sleep(poll_delay)
                 poll_delay = min(0.05, poll_delay * 2)
 
+            # Remove req_path before sending the HTTP response so callers that
+            # inspect bridge_dir immediately after receiving 200/504 cannot
+            # race with the finally block cleanup.
+            try:
+                os.remove(req_path)
+            except OSError:
+                pass
+
             if result is not None:
                 if isinstance(result, dict):
                     result = dict(result)
