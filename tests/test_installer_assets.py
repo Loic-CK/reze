@@ -406,6 +406,14 @@ class InstallerAssetsTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Disallowed file in map archive"):
                     ia.install_map_from_rar(("7z", []), "map.rar", dst)
 
+            def fake_extract_wad(_extractor, _arc, out_dir):
+                with open(os.path.join(out_dir, "custom_map.wad"), "wb") as fh:
+                    fh.write(b"WAD3demo")
+
+            with mock.patch.object(ia, "extract_rar_archive", side_effect=fake_extract_wad):
+                ia.install_map_from_rar(("7z", []), "map.rar", dst)
+            self.assertTrue(os.path.isfile(os.path.join(dst, "custom_map.wad")))
+
     def test_explicit_assets_sha256_mismatch_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             cstrike = os.path.join(tmp, "cstrike")

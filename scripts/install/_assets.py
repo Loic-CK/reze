@@ -36,6 +36,9 @@ def is_allowed_asset_bundle_path(rel: str) -> bool:
         return False
     lower = normalized.lower()
     extension = os.path.splitext(lower)[1]
+    if len(parts) == 1:
+        # Top-level cstrike/: ONLY allow GoldSrc map texture WADs (*.wad).
+        return extension == ".wad"
     top = parts[0].lower()
     if top in ASSET_BUNDLE_EXTENSIONS:
         return extension in ASSET_BUNDLE_EXTENSIONS[top]
