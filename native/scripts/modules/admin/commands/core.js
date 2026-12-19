@@ -152,16 +152,23 @@ export function cmdReload(actorId) {
     return;
   }
 
-  const ok = cfg.reloadConfig();
-  const rev = cfg.getRevision();
-  if (ok !== false) {
-    const adminName = getActorName(actorId);
+  const rev = cfg.reloadConfig();
+  const diags = typeof cfg.getDiagnostics === "function" ? cfg.getDiagnostics() : [];
+  const adminName = getActorName(actorId);
+  if (diags.length > 0) {
+    outPrint(
+      actorId,
+      `[ReZE] Config reload completed with ${diags.length} diagnostic(s) (revision #${rev}). Check server log.`
+    );
+    reze.hud.chat(
+      0,
+      `^4[ReZE]^1 Config hot-reloaded by ^3${adminName}^1 (rev ^4#${rev}^1) with ^3${diags.length}^1 diagnostic(s).`
+    );
+  } else {
     outPrint(actorId, `[ReZE] Config hot-reloaded successfully (revision #${rev}).`);
     reze.hud.chat(
       0,
       `^4[ReZE]^1 Config hot-reloaded by ^3${adminName}^1 (rev ^4#${rev}^1).`
     );
-  } else {
-    outPrint(actorId, `[ReZE] Config reload completed with errors (revision #${rev}). Check server log.`);
   }
 }

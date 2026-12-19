@@ -67,14 +67,30 @@ docker run --rm \
   `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`, producing
   `build/native/compile_commands.json` referenced by
   [`sonar-project.properties`](../sonar-project.properties).
+- [`cloudbuild.sonar.yaml`](../cloudbuild.sonar.yaml) runs Python and JS
+  coverage via [`scripts/run-coverage.sh`](../scripts/run-coverage.sh)
+  (`--ci --out build/coverage`), producing
+  `build/coverage/python-coverage.xml` (Cobertura XML) and
+  `build/coverage/lcov.info` (Node `--test` LCOV across `tests/*_test.mjs`).
+  Both paths are wired in
+  [`sonar-project.properties`](../sonar-project.properties); non-instrumented
+  shell, Dockerfile, and CI helper paths are listed in
+  `sonar.coverage.exclusions`.
+- `ci-lint:bookworm` ([`scripts/docker/ci-builder.Dockerfile`](../scripts/docker/ci-builder.Dockerfile))
+  pre-bakes `default-jre-headless` and `python3-coverage` so `run-coverage` and
+  `sonar-scan` avoid runtime `apt-get` installs once rebuilt (with fallback
+  guards in `cloudbuild.sonar.yaml` for older published image tags).
 - [`cloudbuild.sonar.yaml`](../cloudbuild.sonar.yaml) stages the pinned
   `sonarsource/sonar-scanner-cli` binaries into `/workspace/.sonar-scanner` and
-  runs them inside `ci-lint:bookworm` (after installing `default-jre-headless`).
+  runs them inside `ci-lint:bookworm`.
   Because `ci-lint:bookworm` already bundles `g++-multilib`, `gcc-multilib`,
   Node 22, Python 3, and `git` — and `export-compile-commands` ensures
   `/workspace/sdk` exists — CFamily probes `/usr/bin/c++ -m32` and
   `/usr/bin/cc -m32` natively without needing a custom scanner image.
-- Once your initial baseline passes, switch `_SONAR_WAIT_GATE` to `'true'` on
-  the `reze-sonar-main` trigger to fail builds when the Quality Gate turns red.
-- For optional Python/JS/C++ coverage generation, see
-  [`scripts/run-coverage.sh`](../scripts/run-coverage.sh).
+- Keep `_SONAR_WAIT_GATE` set to `'false'` until:
+  1. All open MAJOR/CRITICAL/BLOCKER new-code security issues are fixed or
+     formally reviewed (`new_security_rating == A`).
+  2. Python and JS coverage reports import cleanly in SonarCloud (`new_coverage`
+     reflects real test coverage rather than a synthetic `0.0%`).
+  3. Three consecutive `main` runs of `reze-sonar-main` complete green with a
+     passing Quality Gate and the maintainer approves enabling blocking mode.

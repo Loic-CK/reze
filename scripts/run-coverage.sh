@@ -11,18 +11,21 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 OUT_DIR="$ROOT_DIR/build/coverage"
 DRY_RUN=0
+SKIP_CPP=0
 
 usage() {
     cat <<'EOF'
 Usage: scripts/run-coverage.sh [options]
 
 Collects optional code coverage under build/coverage/ (or --out <dir>):
-  - Python: coverage.py over tests/test_*.py (if `coverage` module is installed)
-  - Node:   NODE_V8_COVERAGE over standalone tests/escape_controller_test.mjs
+  - Python: coverage.py over tests/test_*.py -> python-coverage.xml (if `coverage` is installed)
+  - Node:   node --test LCOV coverage over tests/*_test.mjs -> lcov.info
   - C++:    gcov summary if build/native was compiled with --coverage (*.gcno)
 
 Options:
   --out <dir>   Output directory (default: build/coverage)
+  --ci          CI mode (skip optional C++ gcov scan)
+  --no-cpp      Skip optional C++ gcov scan
   --dry-run     Print planned coverage steps without executing tests
   -h, --help    Show this help message
 EOF
@@ -31,6 +34,7 @@ EOF
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --out)     OUT_DIR="$2"; shift 2 ;;
+        --ci|--no-cpp) SKIP_CPP=1; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *)         echo "[run-coverage.sh] ERROR: Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -40,10 +44,14 @@ done
 echo "[run-coverage.sh] Output directory: $OUT_DIR"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
-    echo "[DRY-RUN] Python: python3 -m coverage run --data-file \"$OUT_DIR/.coverage\" -m unittest discover -s tests -p \"test_*.py\""
+    echo "[DRY-RUN] Python: python3 -m coverage run --source=scripts --omit='tests/*' --data-file \"$OUT_DIR/.coverage\" -m unittest discover -s tests -p \"test_*.py\""
     echo "[DRY-RUN] Python: python3 -m coverage xml --data-file \"$OUT_DIR/.coverage\" -o \"$OUT_DIR/python-coverage.xml\""
-    echo "[DRY-RUN] Node:   NODE_V8_COVERAGE=\"$OUT_DIR/node-v8\" node tests/escape_controller_test.mjs"
-    echo "[DRY-RUN] C++:    gcov over build/native/**/*.gcno -> \"$OUT_DIR/gcov/\" (skipped unless built with --coverage)"
+    echo "[DRY-RUN] Node:   node --experimental-vm-modules --test --experimental-test-coverage --test-reporter=lcov --test-coverage-exclude='tests/**' tests/*_test.mjs > \"$OUT_DIR/lcov.info\""
+    if [[ "$SKIP_CPP" -eq 1 ]]; then
+        echo "[DRY-RUN] C++:    skipped (--ci / --no-cpp)"
+    else
+        echo "[DRY-RUN] C++:    gcov over build/native/**/*.gcno -> \"$OUT_DIR/gcov/\" (skipped unless built with --coverage)"
+    fi
     exit 0
 fi
 
@@ -55,7 +63,7 @@ if python3 -m coverage --version >/dev/null 2>&1; then
     echo "[run-coverage.sh] Running Python unittest under coverage.py..."
     if (
         cd "$ROOT_DIR" &&
-        python3 -m coverage run --data-file "$OUT_DIR/.coverage" -m unittest discover -s tests -p "test_*.py" &&
+        python3 -m coverage run --source=scripts --omit='tests/*' --data-file "$OUT_DIR/.coverage" -m unittest discover -s tests -p "test_*.py" &&
         python3 -m coverage xml --data-file "$OUT_DIR/.coverage" -o "$OUT_DIR/python-coverage.xml" &&
         python3 -m coverage report --data-file "$OUT_DIR/.coverage" > "$OUT_DIR/python-coverage.txt"
     ); then
@@ -68,27 +76,38 @@ else
     echo "[INFO] Python 'coverage' module not installed; skipping Python coverage (install with: pip install coverage)."
 fi
 
-# 2. Node V8 coverage on standalone .mjs test(s)
+# 2. Node LCOV coverage across standalone tests/*_test.mjs
 if command -v node >/dev/null 2>&1; then
-    NODE_COV_DIR="$OUT_DIR/node-v8"
-    mkdir -p "$NODE_COV_DIR"
-    MJS_TEST="$ROOT_DIR/tests/escape_controller_test.mjs"
-    if [[ -f "$MJS_TEST" ]]; then
-        echo "[run-coverage.sh] Running Node V8 coverage on tests/escape_controller_test.mjs..."
-        if (cd "$ROOT_DIR" && NODE_V8_COVERAGE="$NODE_COV_DIR" node "$MJS_TEST"); then
-            echo "[run-coverage.sh] [PASS] Node V8 coverage JSON written under $NODE_COV_DIR"
+    mapfile -t MJS_TESTS < <(find "$ROOT_DIR/tests" -maxdepth 1 -type f -name '*_test.mjs' | LC_ALL=C sort)
+    if [[ "${#MJS_TESTS[@]}" -gt 0 ]]; then
+        LCOV_FILE="$OUT_DIR/lcov.info"
+        echo "[run-coverage.sh] Running Node LCOV coverage across ${#MJS_TESTS[@]} test file(s)..."
+        if (
+            cd "$ROOT_DIR" &&
+            node --experimental-vm-modules --test --experimental-test-coverage \
+                --test-reporter=lcov --test-coverage-exclude='tests/**' \
+                "${MJS_TESTS[@]}" > "$LCOV_FILE.tmp" &&
+            [[ -s "$LCOV_FILE.tmp" ]] &&
+            mv "$LCOV_FILE.tmp" "$LCOV_FILE"
+        ); then
+            echo "[run-coverage.sh] [PASS] Node LCOV coverage written to $LCOV_FILE"
         else
-            echo "[run-coverage.sh] [FAIL] Node V8 coverage test failed" >&2
+            rm -f "$LCOV_FILE.tmp"
+            echo "[run-coverage.sh] [FAIL] Node LCOV coverage run failed" >&2
             OVERALL_RC=1
         fi
     else
-        echo "[INFO] tests/escape_controller_test.mjs not found; skipping Node V8 coverage."
+        echo "[INFO] No tests/*_test.mjs files found; skipping Node LCOV coverage."
     fi
 else
-    echo "[INFO] node not installed; skipping Node V8 coverage."
+    echo "[INFO] node not installed; skipping Node LCOV coverage."
 fi
 
-# 3. C++ gcov (optional: only when build/native contains .gcno artifacts)
+# 3. C++ gcov (optional: only when not skipped and build/native contains .gcno artifacts)
+if [[ "$SKIP_CPP" -eq 1 ]]; then
+    echo "[INFO] Skipping C++ gcov coverage (--ci / --no-cpp)."
+    exit "$OVERALL_RC"
+fi
 GCNO_COUNT=0
 if [[ -d "$ROOT_DIR/build/native" ]]; then
     GCNO_COUNT="$(find "$ROOT_DIR/build/native" -type f -name '*.gcno' | wc -l | tr -d ' ')"

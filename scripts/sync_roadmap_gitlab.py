@@ -61,12 +61,19 @@ class GlabClient:
         cmd = ["glab", "api", url, "-X", method]
         if paginate:
             cmd.append("--paginate")
+        payload_input: str | None = None
         if fields:
-            for key, val in fields.items():
-                if val is None:
-                    continue
-                cmd.extend(["-f", f"{key}={val}"])
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            body = {key: val for key, val in fields.items() if val is not None}
+            if body:
+                cmd.extend(["-H", "Content-Type: application/json", "--input", "-"])
+                payload_input = json.dumps(body)
+        proc = subprocess.run(
+            cmd,
+            input=payload_input,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         if proc.returncode != 0:
             err = (proc.stderr or proc.stdout).strip()
             raise RuntimeError(f"glab api {method} {url} failed (rc={proc.returncode}): {err}")

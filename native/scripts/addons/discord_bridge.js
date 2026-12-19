@@ -87,11 +87,15 @@ let lastRuntimeCheckSec = -Infinity;
 const lastRuntimeAlertAt = new Map();
 
 function normalizeEventType(eventType) {
-  return String(eventType || "")
+  const s = String(eventType || "")
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "_")
-    .replace(/^_+|_+$/g, "");
+    .replace(/[^a-z0-9_-]+/g, "_");
+  let start = 0;
+  let end = s.length;
+  while (start < end && s[start] === "_") start++;
+  while (end > start && s[end - 1] === "_") end--;
+  return s.slice(start, end);
 }
 
 // Discord Markdown metacharacters (\ [ ] ( ) * _ ` ~ |) that untrusted text

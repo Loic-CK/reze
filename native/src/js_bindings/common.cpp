@@ -1,5 +1,7 @@
 #include "js_bindings/internal.h"
 
+#include <bit>
+
 namespace reze::vm_internal {
 
 static JSClassID g_playerClassId = 0;
@@ -15,15 +17,11 @@ void SetGetterSetter(JSContext* ctx, JSValueConst obj, const char* name,
     JSAtom atom = JS_NewAtom(ctx, name);
     JSValue g = JS_UNDEFINED;
     if (getter) {
-        JSCFunctionType ft{};
-        ft.getter = getter;
-        g = JS_NewCFunction2(ctx, ft.generic, name, 0, JS_CFUNC_getter, 0);
+        g = JS_NewCFunction2(ctx, std::bit_cast<JSCFunction*>(getter), name, 0, JS_CFUNC_getter, 0);
     }
     JSValue s = JS_UNDEFINED;
     if (setter) {
-        JSCFunctionType ft{};
-        ft.setter = setter;
-        s = JS_NewCFunction2(ctx, ft.generic, name, 1, JS_CFUNC_setter, 0);
+        s = JS_NewCFunction2(ctx, std::bit_cast<JSCFunction*>(setter), name, 1, JS_CFUNC_setter, 0);
     }
     JS_DefinePropertyGetSet(ctx, obj, atom, g, s, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     JS_FreeAtom(ctx, atom);

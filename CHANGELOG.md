@@ -9,6 +9,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Triaged the SonarQube baseline (`sonar-project.properties` multicriteria
+  exclusions scoped to CLI/installer/docker modules — not `scripts/fastdl/**`
+  or `scripts/discord_bot/**` handlers — and CEF1 CSS/JS fallbacks under
+  `scripts/web/rpg*`) and resolved Phase 1 security/reliability findings:
+  - `native/scripts/modules/profiles/auth.js`: removed the `Math.random()`
+    fallback in `randomHex()` so CSPRNG failures fail closed.
+  - `native/scripts/modules/admin/commands/core.js`: fixed the dead
+    `reloadConfig()` error branch check and surfaced `cfg.getDiagnostics()`
+    issues when present.
+  - `native/scripts/addons/weapons.js`: removed unused extra argument in
+    `openPrimaryMenu(id)` calls.
+  - `scripts/discord_bot/ws_client.py`: pinned `ssl.TLSVersion.TLSv1_2` as the
+    minimum TLS version for WSS connections.
+  - `scripts/docker/production.Dockerfile`: kept immutable `/opt/reze` scripts,
+    configs, entrypoint, and healthcheck owned by `root:root` rather than the
+    runtime `reze` user.
+  - `scripts/ci/package-smoke.sh`: replaced `test` conditionals with bash
+    `[[ ... ]]` to match the rest of the script.
+- Wired SonarQube Cloud coverage and Phase 2 hygiene fixes:
+  - `scripts/docker/ci-builder.Dockerfile`: pre-baked `default-jre-headless` and
+    `python3-coverage` into `ci-lint:bookworm`.
+  - `scripts/run-coverage.sh`: upgraded Node coverage to LCOV
+    (`build/coverage/lcov.info`) across `tests/*_test.mjs` using
+    `--experimental-vm-modules` and added `--ci`/`--no-cpp`.
+  - `cloudbuild.sonar.yaml` & `sonar-project.properties`: added parallel
+    `run-coverage` step with fallback `apt-get` guards, wired
+    `python-coverage.xml` and `lcov.info`, and excluded non-instrumented
+    shell/Docker/CI paths from coverage metrics.
+  - `docs/SONARQUBE.md`: documented coverage wiring, pre-baked CI dependencies,
+    and `_SONAR_WAIT_GATE` transition criteria.
+  - Python/JS/HTML P3 hygiene fixes (`check_agent_docs.py`,
+    `check_js_modules.py`, `_dependencies.py`, `sync_roadmap_gitlab.py`,
+    `_common.py` tightening extracted executable permissions to `0o755`,
+    `rpg_tree.html`, `discord_bridge.js`, `banners.js`, `menu.js`).
+- Resolved Phase 3 native C++20 SonarQube findings (restart `./start.sh` once
+  to load the updated native plugin):
+  - `native/src/bridge/nextclient.cpp`: sanitized logged `rawVersion` and
+    `keyVersion` strings to prevent CR/LF/control-character log injection
+    (`cppsecurity:S5145`).
+  - `native/src/js_bindings/common.cpp`: replaced QuickJS `JSCFunctionType`
+    union type-punning with C++20 `std::bit_cast` (`cpp:S6232`).
+
 ### Added
 
 - Added the pre-RC 32-slot multi-map stress soak scenario and baseline

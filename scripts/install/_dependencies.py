@@ -75,14 +75,14 @@ def patch_yapb_custom_cfg(cfg_path: str) -> None:
     with open(cfg_path, "r", encoding="utf-8", errors="replace") as fh:
         text = fh.read()
     text = _upgrade_yapb_custom_version(text)
-    match = re.search(r"(?mi)^(\s*)ZMDetectCvar\s*=\s*(.*?)\s*$", text)
+    match = re.search(r"(?mi)^([ \t]*)ZMDetectCvar[ \t]*=[ \t]*([^\r\n]*)", text)
     if not match:
         addition = "\nZMDetectCvar = zp_delay,zp_on,reze_native_standalone\n"
         text = text.rstrip() + addition
     else:
         values = [
             value.strip()
-            for value in match.group(2).split(",")
+            for value in match.group(2).strip().split(",")
             if value.strip()
         ]
         if "reze_native_standalone" not in values:

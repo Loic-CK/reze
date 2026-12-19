@@ -21,9 +21,11 @@ RUN chmod 0644 /etc/ssl/certs/ca-certificates.crt \
         binutils \
         ca-certificates \
         curl \
+        default-jre-headless \
         g++-multilib \
         git \
         python3 \
+        python3-coverage \
         python3-yaml \
         shellcheck \
     && rm -rf /var/lib/apt/lists/*
