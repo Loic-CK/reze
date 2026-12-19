@@ -499,10 +499,23 @@ declare module "reze/sdk" {
     abilities?: string[];
   }
 
+  export interface BossInstance {
+    entId: number;
+    preset?: string;
+    name?: string;
+    origin: reze.Vec3;
+    health?: number;
+    maxHealth?: number;
+    arenaRadius?: number;
+    enraged?: boolean;
+    testMode?: boolean;
+    [key: string]: unknown;
+  }
+
   export interface BossAbilitySpec {
     presets?: string[];
-    start(boss: Record<string, unknown>, target: reze.Player | null, now: number, runtime: Record<string, unknown>): void;
-    tick?(boss: Record<string, unknown>, state: Record<string, unknown>, cast: Record<string, unknown>, now: number, dt: number, runtime: Record<string, unknown>): void;
+    start(boss: BossInstance, target: reze.Player | null, now: number, runtime: Record<string, unknown>): void;
+    tick?(boss: BossInstance, state: Record<string, unknown>, cast: Record<string, unknown>, now: number, dt: number, runtime: Record<string, unknown>): void;
     cleanup?(bossEntId: number, state: Record<string, unknown>, runtime: Record<string, unknown>): void;
     score?(ctx: Record<string, unknown>): number;
   }
@@ -526,6 +539,17 @@ declare module "reze/sdk" {
     getBossAiState(entId: number): Record<string, unknown> | null;
   };
 
+  export interface MateriaCastContext {
+    casterId: number;
+    spec: Record<string, unknown>;
+    itemSpec: Record<string, unknown>;
+    origin: reze.Vec3;
+    radius: number;
+    duration: number;
+    reze: typeof reze;
+    effectState: Record<string, unknown>;
+  }
+
   export interface MateriaTypeSpec {
     name: string;
     code?: string;
@@ -535,7 +559,7 @@ declare module "reze/sdk" {
     radius?: number;
     duration?: number;
     maxUses?: number;
-    onCast(ctx: Record<string, unknown>): { ok: boolean; summary: string; affectedCount: number } | void;
+    onCast(ctx: MateriaCastContext): { ok: boolean; summary: string; affectedCount: number } | void;
     onTick?(now: number, ctx: Record<string, unknown>): void;
     onClearPlayer?(playerId: number, ctx: Record<string, unknown>): void;
     onClearAll?(ctx: Record<string, unknown>): void;

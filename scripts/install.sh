@@ -46,7 +46,7 @@ source "$INSTALL_HELPERS_DIR/server.sh"
 MODE="auto"            # auto | source | prebuilt
 START_MODE="ask"       # ask | yes | no
 WITH_AMXX=1
-WITH_YAPB=0
+WITH_YAPB=1
 WITH_MODELS=1
 INSTALL_DEPS="auto"    # auto | yes | no
 SKIP_STEAMCMD=0

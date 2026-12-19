@@ -83,6 +83,14 @@ class BackupScriptTest(unittest.TestCase):
         _write_file(cstrike / "addons/reze/scripts/custom/hook.js", b"export const x = 1;\n", 0o755)
         _write_file(cstrike / "addons/reze/data/discord_bot/bot.secret.json", b'{"token":"x"}\n', 0o644)
         _write_file(cstrike / "addons/reze/data/players.db", b"player-data", 0o644)
+        # Ephemeral runtime files that MUST be excluded from backups
+        _write_file(cstrike / "addons/reze/data/fastdl/fastdl.pid", b"123\n", 0o600)
+        _write_file(cstrike / "addons/reze/data/fastdl/fastdl.log", b"log\n", 0o600)
+        _write_file(cstrike / "addons/reze/data/discord_bot/bot.pid", b"456\n", 0o600)
+        _write_file(cstrike / "addons/reze/data/discord_bot/bot.sha256", b"abc\n", 0o600)
+        _write_file(cstrike / "addons/reze/data/discord_bot/bot.log", b"bot\n", 0o600)
+        _write_file(cstrike / "addons/reze/data/discord_bot/bot.log.1", b"old\n", 0o600)
+        _write_file(cstrike / "addons/reze/data/discord_bot/heartbeat.json", b"{}\n", 0o600)
         # Unmanaged files that should NOT be backed up
         _write_file(cstrike / "maps/de_dust2.bsp", b"map-bytes", 0o644)
         _write_file(cstrike / "addons/reze/configs/rpg.json", b'{"managed":true}\n', 0o644)
@@ -118,6 +126,17 @@ class BackupScriptTest(unittest.TestCase):
             self.assertIn("addons/reze/configs/maps/ze_test.local.json", names)
             self.assertIn("addons/reze/configs/custom/override.json", names)
             self.assertIn("addons/reze/scripts/custom/hook.js", names)
+            self.assertIn("addons/reze/data/discord_bot/bot.secret.json", names)
+            for ephemeral in (
+                "addons/reze/data/fastdl/fastdl.pid",
+                "addons/reze/data/fastdl/fastdl.log",
+                "addons/reze/data/discord_bot/bot.pid",
+                "addons/reze/data/discord_bot/bot.sha256",
+                "addons/reze/data/discord_bot/bot.log",
+                "addons/reze/data/discord_bot/bot.log.1",
+                "addons/reze/data/discord_bot/heartbeat.json",
+            ):
+                self.assertNotIn(ephemeral, names)
             self.assertIn("addons/reze/data/discord_bot/bot.secret.json", names)
             self.assertIn("addons/reze/data/players.db", names)
             self.assertNotIn("addons/reze/data/evil_link", names)

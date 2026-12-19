@@ -28,10 +28,19 @@ export function createHudEventHandlers(runtime) {
     onPlayerSpawn(p) {
       if (!p || !p.connected || p.bot || p.hltv) return;
       const pid = p.id;
+      const sendFirstHint = Boolean(
+        runtime.firstJoinHintSent &&
+          !runtime.firstJoinHintSent.has(pid) &&
+          runtime.core.isHuman(pid)
+      );
+      if (sendFirstHint) runtime.firstJoinHintSent.add(pid);
       reze.setTimeout(() => {
         const cur = reze.players.byId(pid);
         if (!cur || !cur.connected || cur.bot || cur.hltv) return;
         syncPlayerMoney(runtime, cur, runtime.econ.getCredits(pid), false, true);
+        if (sendFirstHint && typeof cur.chat === "function") {
+          cur.chat(tr(pid, "main.first_join_hint"));
+        }
       }, 60);
     },
 

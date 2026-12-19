@@ -38,24 +38,25 @@ CSTRIKE_DIR="$(resolve_cstrike_dir)"
 
 # Per-instance runtime dir for pid/hash/log instead of shared /tmp.
 FASTDL_RUNTIME_DIR="${FASTDL_RUNTIME_DIR:-$CSTRIKE_DIR/addons/reze/data/fastdl}"
-if ! mkdir -p "$FASTDL_RUNTIME_DIR" 2>/dev/null; then
-    echo "[fastdl] ERROR: cannot create runtime dir: $FASTDL_RUNTIME_DIR" >&2
-    exit 1
-fi
-chmod 700 "$FASTDL_RUNTIME_DIR"
-
 FASTDL_PID_FILE="${FASTDL_PID_FILE:-$FASTDL_RUNTIME_DIR/fastdl.pid}"
 FASTDL_HASH_FILE="${FASTDL_HASH_FILE:-$FASTDL_RUNTIME_DIR/fastdl.sha256}"
 FASTDL_PORT_FILE="${FASTDL_PORT_FILE:-$FASTDL_RUNTIME_DIR/fastdl.port}"
 FASTDL_LOG="${FASTDL_LOG:-$FASTDL_RUNTIME_DIR/fastdl.log}"
 
-# The runtime files hold instance state: create owner-only (0600) if missing.
-for f in "$FASTDL_PID_FILE" "$FASTDL_HASH_FILE" "$FASTDL_LOG"; do
-    if [[ ! -e "$f" ]]; then
-        : > "$f"
+ensure_runtime_dir() {
+    if ! mkdir -p "$FASTDL_RUNTIME_DIR" 2>/dev/null; then
+        echo "[fastdl] ERROR: cannot create runtime dir: $FASTDL_RUNTIME_DIR" >&2
+        return 1
     fi
-    chmod 600 "$f" 2>/dev/null || true
-done
+    chmod 700 "$FASTDL_RUNTIME_DIR"
+    local f
+    for f in "$FASTDL_PID_FILE" "$FASTDL_HASH_FILE" "$FASTDL_LOG"; do
+        if [[ ! -e "$f" ]]; then
+            : > "$f"
+        fi
+        chmod 600 "$f" 2>/dev/null || true
+    done
+}
 
 current_hash() {
     local file config_spec
@@ -195,6 +196,7 @@ require_curl() {
 
 cmd_start() {
     require_curl
+    ensure_runtime_dir
     if is_running; then
         load_recorded_port
     fi
@@ -266,6 +268,7 @@ cmd_start() {
     fi
 
     echo "[fastdl] ERROR: FastDL failed health check on http://${FASTDL_BIND}:${FASTDL_PORT}/healthz (10 attempts, 0.5s apart; see log: $FASTDL_LOG)" >&2
+    cmd_stop >/dev/null 2>&1 || true
     return 1
 }
 

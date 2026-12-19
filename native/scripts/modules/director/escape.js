@@ -85,16 +85,12 @@ export function createEscapeController({ reze, core, i18n = null }) {
     triggeredThisRound = true;
 
     const p = activatorId >= 1 ? reze.players.byId(activatorId) : null;
-    if (i18n) {
+    if (i18n?.broadcastChat) {
       if (p && p.connected) {
         i18n.broadcastChat("director.escape_by", { name: p.name });
       } else {
         i18n.broadcastChat("director.escape_anon");
       }
-    } else if (p && p.connected) {
-      reze.hud.chat(0, `^4[ReZE]^1 ^3${p.name}^1 triggered the escape! ^4Humans win!`);
-    } else {
-      reze.hud.chat(0, `^4[ReZE]^1 Escape triggered! ^4Humans win!`);
     }
 
     const ended = core.endRound(reze.WinStatus.CTs, core.WinReason.HUMANS_ESCAPED);

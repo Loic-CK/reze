@@ -25,6 +25,7 @@ from fastdl_config import (
     web_rpg_dir,
 )
 from fastdl_security import (
+    MAX_SESSION_FILE_BYTES,
     _load_valid_session,
     _sanitize_snapshot,
     is_allowed_fastdl_relpath,
@@ -312,7 +313,7 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
 
     # Session files are written by the game server; anything larger is
     # corrupt or hostile and must not be fed to json.load().
-    MAX_SESSION_FILE_BYTES = 512 * 1024
+    MAX_SESSION_FILE_BYTES = MAX_SESSION_FILE_BYTES
     DEFAULT_READYZ_MAX_AGE_SEC = 120.0
 
     def _is_direct_loopback(self) -> bool:
@@ -420,14 +421,6 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
 
         token = self._bearer_token()
         bridge_dir = _rpg_bridge_dir(self.server.cstrike_dir)
-        if token and TOKEN_RE.match(token):
-            session_path = os.path.join(bridge_dir, "sessions", f"{token}.json")
-            try:
-                if os.stat(session_path).st_size > self.MAX_SESSION_FILE_BYTES:
-                    self._send_json(401, {"ok": False, "reason": "invalid_or_expired_session"})
-                    return
-            except OSError:
-                pass
         sess = _load_valid_session(bridge_dir, token)
         if sess is None:
             self._send_json(401, {"ok": False, "reason": "invalid_or_expired_session"})

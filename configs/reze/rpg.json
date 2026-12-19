@@ -35,7 +35,7 @@
     "xp_mult_max": 0.5,
     "boss_dmg_max": 0.5,
     "materia_cd_red_max": 0.45,
-    "zombie_regen_max": 250,
+    "zombie_regen_max": 500,
     "zombie_armor_shred_max": 1.0
   },
   "feats": [
@@ -1792,10 +1792,10 @@
         "reqLevel": 12,
         "reqFeat": "feat_infect_total_100",
         "stats": {
-          "regen_hps": 120,
+          "regen_hps": 350,
           "hp_mult": 0.05
         },
-        "desc": "Wounds close on their own. +120 HP/s regeneration, +5% max HP."
+        "desc": "Wounds close on their own. +350 HP/s regeneration, +5% max HP."
       },
       {
         "id": "z_ks_titan_anchor",
@@ -2313,7 +2313,7 @@
           "xp_mult": 0.15
         },
         "perk": "plague_lord",
-        "desc": "When you infect a human, heal nearby zombies within 220u for +150 HP."
+        "desc": "When you infect a human, heal nearby zombies within 220u for 8% max HP."
       },
       {
         "id": "z_bridge_0",

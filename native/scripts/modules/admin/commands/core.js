@@ -1,6 +1,7 @@
 import * as reze from "reze";
 import * as cfg from "../../../core/config.js";
 import * as core from "../../../core/engine.js";
+import * as i18n from "../../../core/i18n.js";
 import { isAdmin, getRequiredConfigFlag } from "../permissions.js";
 import { stripQuotes } from "../../../core/utils.js";
 import { getActorName, outPrint, padRight } from "../common.js";
@@ -26,7 +27,7 @@ export function cmdInfect(actorId, args) {
 
   if (core.infect(target.id, 0, core.InfectReason.ADMIN, false)) {
     const adminName = getActorName(actorId);
-    reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${adminName}^1 infected ^3${target.name}^1.`);
+    i18n.broadcastChat("admin.chat_infected", { admin: adminName, target: target.name });
     outPrint(actorId, `[ReZE] Infected ${target.name}.`);
   } else {
     outPrint(actorId, "[ReZE] Infection was blocked or invalid.");
@@ -53,7 +54,7 @@ export function cmdHumanize(actorId, args) {
 
   if (core.humanize(target.id, core.HumanReason.ADMIN)) {
     const adminName = getActorName(actorId);
-    reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${adminName}^1 humanized ^3${target.name}^1.`);
+    i18n.broadcastChat("admin.chat_humanized", { admin: adminName, target: target.name });
     outPrint(actorId, `[ReZE] Humanized ${target.name}.`);
   } else {
     outPrint(actorId, "[ReZE] Humanization was blocked or invalid.");
@@ -91,10 +92,10 @@ export function cmdRespawn(actorId, args) {
   if (core.respawn(target.id, asZombie)) {
     const adminName = getActorName(actorId);
     const label = asZombie ? "Zombie" : "Human";
-    reze.hud.chat(
-      0,
-      `^4[ReZE]^1 Admin ^3${adminName}^1 respawned ^3${target.name}^1 as ^4${label}^1.`
-    );
+    i18n.broadcastChat(asZombie ? "admin.chat_respawn_zombie" : "admin.chat_respawn_human", {
+      admin: adminName,
+      target: target.name,
+    });
     outPrint(actorId, `[ReZE] Respawned ${target.name} as ${label}.`);
   } else {
     outPrint(actorId, "[ReZE] Failed to respawn target.");
@@ -136,10 +137,7 @@ export function cmdMode(actorId, args) {
 
   if (core.setNextMode(found.id)) {
     const adminName = getActorName(actorId);
-    reze.hud.chat(
-      0,
-      `^4[ReZE]^1 Admin ^3${adminName}^1 queued next round mode: ^4${found.name}^1.`
-    );
+    i18n.broadcastChat("admin.chat_queued_mode", { admin: adminName, mode: found.name });
     outPrint(actorId, `[ReZE] Queued next round mode: [${found.id}] ${found.name}.`);
   } else {
     outPrint(actorId, `[ReZE] Failed to queue round mode ${found.id}.`);
@@ -160,15 +158,13 @@ export function cmdReload(actorId) {
       actorId,
       `[ReZE] Config reload completed with ${diags.length} diagnostic(s) (revision #${rev}). Check server log.`
     );
-    reze.hud.chat(
-      0,
-      `^4[ReZE]^1 Config hot-reloaded by ^3${adminName}^1 (rev ^4#${rev}^1) with ^3${diags.length}^1 diagnostic(s).`
-    );
+    i18n.broadcastChat("admin.chat_reloaded_diag", {
+      admin: adminName,
+      rev,
+      count: diags.length,
+    });
   } else {
     outPrint(actorId, `[ReZE] Config hot-reloaded successfully (revision #${rev}).`);
-    reze.hud.chat(
-      0,
-      `^4[ReZE]^1 Config hot-reloaded by ^3${adminName}^1 (rev ^4#${rev}^1).`
-    );
+    i18n.broadcastChat("admin.chat_reloaded", { admin: adminName, rev });
   }
 }

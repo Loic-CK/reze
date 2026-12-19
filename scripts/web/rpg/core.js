@@ -10,8 +10,8 @@ var UI = {
   zombie: { sel: null, hover: null, search: "", filter: "all", lblMode: "auto", lblBucket: -1, busy: false, armed: false, armT: null }
 };
 var VIEWS = {
-  human: { x: 0, y: 0, w: 1000, h: 1000 },
-  zombie: { x: 0, y: 0, w: 1000, h: 1000 }
+  human: { x: -80, y: -80, w: 1160, h: 1160 },
+  zombie: { x: -80, y: -80, w: 1160, h: 1160 }
 };
 var DRAG = {
   human: { active: false, moved: false, sx: 0, sy: 0, vx: 0, vy: 0, rectW: 1, rectH: 1, pxToSvg: 1, dx: 0, dy: 0, rafId: null, wheelFactor: 1, wheelX: 0, wheelY: 0, wheelRafId: null },
@@ -60,7 +60,7 @@ var CAREER_TILES = [
 var PERK_INFO = {
   adrenaline_surge: { name: "Adrenaline Surge", desc: "When your armor absorbs damage, gain +45 move speed for 2.5s (10s cooldown)." },
   blood_rush: { name: "Blood Rush", desc: "When you infect a human, gain +40 move speed and -20% knockback taken for 3.5s." },
-  plague_lord: { name: "Plague Lord", desc: "When you infect a human, heal nearby zombies within 220u for +150 HP." }
+  plague_lord: { name: "Plague Lord", desc: "When you infect a human, heal nearby zombies within 220u for 8% max HP." }
 };
 
 /* Minimalist stroke glyphs (16x16 box around origin). */

@@ -1,0 +1,26 @@
+# Example Caddy reverse proxy configuration for ReZE /rpg Web UI + FastDL.
+#
+# Copy to ./Caddyfile alongside deploy/compose.yaml when running with:
+#   REZE_FASTDL=1 \
+#   FASTDL_PUBLIC_URL=https://reze.example.com \
+#   FASTDL_TRUSTED_PROXIES=172.18.0.0/16 \
+#   docker compose -f deploy/compose.yaml --profile fastdl up -d
+#
+# Replace `reze.example.com` with your real DNS domain pointing at this host.
+# Note: legacy CS 1.6 clients often fail HTTPS handshakes for `sv_downloadurl`.
+# Keep `sv_downloadurl` on plain HTTP (e.g. a dedicated FastDL host/subdomain)
+# while serving the interactive `/rpg` skill-tree UI and `/api/rpg/*` over HTTPS.
+
+reze.example.com {
+	encode zstd gzip
+
+	# Health and readiness probes stay internal-only (or restrict to monitor IPs).
+	@metrics path /metrics
+	respond @metrics 403
+
+	reverse_proxy reze:8080 {
+		header_up Host {host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-For {remote_host}
+	}
+}

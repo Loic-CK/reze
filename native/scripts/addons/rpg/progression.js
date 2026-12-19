@@ -245,7 +245,7 @@ export function computeTreeBonuses(profile, treeKey) {
     }
     if ("ap_mult" in stats) stats.ap_mult = Math.min(stats.ap_mult, num(caps.ap_mult_max, 0.5));
     if ("xp_mult" in stats) stats.xp_mult = Math.min(stats.xp_mult, num(caps.xp_mult_max, 0.5));
-    if ("regen_hps" in stats) stats.regen_hps = Math.min(stats.regen_hps, num(caps.zombie_regen_max, 250));
+    if ("regen_hps" in stats) stats.regen_hps = Math.min(stats.regen_hps, num(caps.zombie_regen_max, 500));
     if ("armor_shred" in stats) stats.armor_shred = Math.min(stats.armor_shred, num(caps.zombie_armor_shred_max, 1.0));
   }
   return { stats, perks };

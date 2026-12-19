@@ -14,7 +14,10 @@ function showTab(name) {
   var btns = document.getElementsByTagName("button");
   for (var j = 0; j < btns.length; j++) {
     var d = btns[j].getAttribute("data-tab");
-    if (d) btns[j].className = "tab" + (d === name ? " active" : "");
+    if (d) {
+      btns[j].className = "tab" + (d === name ? " active" : "");
+      btns[j].setAttribute("aria-selected", d === name ? "true" : "false");
+    }
   }
   document.body.className = (name === "zombie" ? "mode-zombie" : "mode-human");
   // Lazy tree rendering: a dirty hidden tree builds only when switched to.
@@ -93,7 +96,7 @@ function initControls(key) {
       on(btn, "click", function () {
         var rect = svg.getBoundingClientRect();
         if (mode === "reset") {
-          VIEWS[key] = { x: 0, y: 0, w: 1000, h: 1000 };
+          VIEWS[key] = { x: -80, y: -80, w: 1160, h: 1160 };
           applyView(key);
         } else {
           zoomAt(key, rect.left + rect.width / 2, rect.top + rect.height / 2, mode === "in" ? 0.8 : 1.25);

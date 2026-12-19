@@ -96,6 +96,9 @@ docker run -d --name reze --restart unless-stopped --platform linux/amd64 \
 - First boot fetches HLDS AppID `90` into `/data` via SteamCMD. Image upgrades keep `/data` owner configs intact.
 - Common env overrides: `-e MAP=de_dust2 -e PORT=27016 -e MAXPLAYERS=24 -e TICRATE=1000` (changing `-e PORT` also requires updating the matching `-p` host mapping), `-e REZE_UPDATE_HLDS=1`, `-e FASTDL=1 -e FASTDL_URL=http://reze.example/cstrike/ -e FASTDL_PORT=8080 -p 8080:8080/tcp` — legacy CS 1.6 clients require a plain-`http://` `sv_downloadurl`.
 - **RPG web UI TLS rule:** `/rpg` and `/api/rpg/*` refuse public plaintext HTTP. Front FastDL with an HTTPS reverse proxy passing `X-Forwarded-Proto: https` and `Host`, and set `rpg.web.base_url` + `FASTDL_PUBLIC_URL` to that `https://` origin.
+- **Reference Compose & systemd templates:**
+  - [`deploy/compose.yaml`](../deploy/compose.yaml): hardened Compose stack defaulting to `:beta`, non-live port `27099`, `FASTDL=0`, `--cap-drop ALL`, `no-new-privileges:true`, and `reze-healthcheck`. Pair with the optional `fastdl` profile and copy [`deploy/Caddyfile.example`](../deploy/Caddyfile.example) to `./Caddyfile` for automatic TLS in front of `/rpg` and `/api/rpg/*`.
+  - [`deploy/reze.service`](../deploy/reze.service): hardened bare-metal `systemd` unit (`User=reze`, `ProtectSystem=strict`, `PrivateTmp=true`, `NoNewPrivileges=true`) defaulting to non-live port `27099` and `FASTDL=0`. Override `PORT`, `MAP`, and FastDL settings via `sudo systemctl edit reze` (or `/etc/reze/reze.env`).
 
 ### Linux development container
 

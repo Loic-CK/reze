@@ -110,6 +110,7 @@ const hudRuntime = {
   sentStatusIcons: Array.from({ length: MAX_PLAYER_SLOTS + 1 }, () => new Map()),
   hadTopObjective: new Array(MAX_PLAYER_SLOTS + 1).fill(false),
   hadEntWatch: new Array(MAX_PLAYER_SLOTS + 1).fill(false),
+  firstJoinHintSent: new Set(),
   bossSummaryProviders: [],
   escalationSummaryProviders: [],
   statusEffectProviders: [],
@@ -635,6 +636,7 @@ export function initHud() {
 
   reze.on("player_putinserver", (p) => {
     slotPrefs[p.id] = createDefaultPrefs();
+    hudRuntime.firstJoinHintSent.delete(p.id);
     resetPlayerWidgets(hudRuntime, p.id);
     updateSpeedCountAndReset(p.id);
     syncWorldUiForSlot(reze, p.id, slotPrefs[p.id]);
@@ -646,6 +648,7 @@ export function initHud() {
     if (id >= 1 && id <= MAX_PLAYER_SLOTS) {
       slotPrefs[id] = createDefaultPrefs();
       hudRuntime.playerClassOverrides[id] = null;
+      hudRuntime.firstJoinHintSent.delete(id);
       resetPlayerWidgets(hudRuntime, id);
       updateSpeedCountAndReset(id);
     }

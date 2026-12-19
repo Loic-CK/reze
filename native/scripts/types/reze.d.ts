@@ -1421,15 +1421,14 @@ declare module "reze" {
     consumeMenuText(kind?: number): string;
     fireForward(name: string, ...args: unknown[]): number | { result: number; velocity?: Vec3; sound?: string; menuText?: string };
   };
-
-  /** Global `console` installed on globalThis by the native host (log/info/warn/error). */
-  declare global {
-    const console: {
-      log(...args: unknown[]): void;
-      warn(...args: unknown[]): void;
-      error(...args: unknown[]): void;
-      info?(...args: unknown[]): void;
-      debug?(...args: unknown[]): void;
-    };
-  }
 }
+
+/** Global `console` installed on globalThis by the native host (log/info/warn/error). */
+interface Console {
+  log(...args: unknown[]): void;
+  warn(...args: unknown[]): void;
+  error(...args: unknown[]): void;
+  info(...args: unknown[]): void;
+  debug(...args: unknown[]): void;
+}
+declare var console: Console;

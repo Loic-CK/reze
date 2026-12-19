@@ -335,7 +335,8 @@ export function registerRpgGameplayListeners() {
           const dy = other.origin.y - ap.origin.y;
           const dz = other.origin.z - ap.origin.z;
           if (Math.sqrt(dx * dx + dy * dy + dz * dz) > 220) continue;
-          other.health = Math.min(other.maxHealth, other.health + 150);
+          const heal = Math.round(Math.max(150, other.maxHealth * 0.08));
+          other.health = Math.min(other.maxHealth, other.health + heal);
         }
       }
     });

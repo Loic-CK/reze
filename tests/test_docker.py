@@ -543,6 +543,14 @@ class DockerTest(unittest.TestCase):
         self.assertNotIn("archive.debian.org", ci_lint_block)
         self.assertNotIn("Check-Valid-Until=false", ci_lint_block)
 
+    def test_compose_has_healthcheck_and_caddyfile_example_exists(self):
+        compose = (ROOT / "deploy/compose.yaml").read_text(encoding="utf-8")
+        self.assertIn("${REZE_TAG:-beta}", compose)
+        self.assertIn("/usr/local/bin/reze-healthcheck", compose)
+        self.assertTrue((ROOT / "deploy/Caddyfile.example").is_file())
+        backup = (ROOT / "scripts/backup.sh").read_text(encoding="utf-8")
+        self.assertRegex(backup, r'debian:bookworm-slim@sha256:[0-9a-f]{64}')
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -193,7 +193,7 @@ export function runCoreTests(runner) {
         assert(infected === true, "core.infect returned false");
         assert(core.isZombie(id) === true, "isZombie false after infect");
         assert(target.team === reze.CsTeam.Terrorist, `expected Terrorist team, got ${target.team}`);
-        assert(target.health >= 19000, `expected ~20000 zombie HP, got ${target.health}`);
+        assert(target.health >= 13000, `expected zombie HP >= 13000, got ${target.health}`);
         assert(target.gravity > 0 && target.gravity <= 0.75, `expected high-jump zombie gravity <= 0.75, got ${target.gravity}`);
 
         const smokeBind = combat.getPlayerGrenade(id, reze.GrenadeSlot.Smoke);
@@ -213,7 +213,7 @@ export function runCoreTests(runner) {
         assert(target.team === reze.CsTeam.CT, `expected CT team after humanize, got ${target.team}`);
         assert(target.armor === 0, `expected 0 armor after humanize, got ${target.armor}`);
 
-        return `#${id} zmHp=${Math.round(20000)} grav<=0.75 jumpbomb=ok claw=${clawVModel} humanize=ok`;
+        return `#${id} zmHp=${Math.round(target.health)} grav<=0.75 jumpbomb=ok claw=${clawVModel} humanize=ok`;
       } finally {
         if (spareHumanizedId > 0) {
           core.infect(spareHumanizedId, 0, core.InfectReason.API, false, true);

@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed `docs/FIRST_SERVER.md` `bots.local.json` snippet to use top-level
+  `{ "target_total": 15 }` (matching `configs/reze/bots.json`).
+- Fixed `native/scripts/types/reze.d.ts` `TS1038` / `TS2403` errors by moving
+  global `console` out of `declare module "reze"` into a compatible `interface
+  Console` + `declare var console: Console;` declaration; added `"lib": ["ES2023"]`
+  to `jsconfig.json`.
 - Fixed Docker first-boot crash-loop on `server:beta` where
   `/opt/reze-seed/hlds/cstrike/addons/reze/configs/users.ini` was left
   `0600 root:root` after `configure-cstrike` ran in `production.Dockerfile`:
@@ -23,6 +29,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Refreshed the `/rpg` skill-tree web UI with Sticker Drop navy/lime/cyan/pink
+  header accents, inline SVG favicon (eliminating `/favicon.ico` 403s),
+  expanded initial/reset SVG framing, WCAG AA muted text (`#a8987e`), keyboard
+  `:focus` outlines, ARIA tab/button labels, `prefers-reduced-motion` support,
+  and a non-overlapping mobile toolbar/legend reflow (all CEF1-safe and ES5).
+- Differentiated starter zombie HP pools (`zm_fast` 14k, `zm_classic` 18k,
+  `zm_heavy` 24k, `zm_mother` 26k, `zm_nemesis` 35k), scaled `Plague Lord`
+  on-infect heal to `8%` max HP (min 150 HP), and boosted `Unholy Regen` to
+  `+350 HP/s` (`caps.zombie_regen_max` raised to `500`).
+- Added a localized first-human-spawn chat hint pointing players to `M` /
+  `/ze`, `/rpg`, and `/help`.
+- Routed remaining hardcoded English director and admin command broadcasts
+  through `i18n.broadcastChat()` with pure 7-bit ASCII keys across all 6
+  locales (`en`, `es`, `fr`, `pt`, `ro`, `tr`).
+- Exported `BossInstance` and `MateriaCastContext` in
+  `native/scripts/types/reze-sdk.d.ts` (wired into `BossAbilitySpec` and
+  `MateriaTypeSpec`), updated `scripts/modder/testing.mjs` to prefer
+  `module.registerHooks()` (avoiding Node 26 `DEP0205`), and recolored
+  `README.md` badges to Sticker Drop (`#11152F`, `#C7FF38`, `#FF208B`,
+  `#27CCE5`).
+- Added `deploy/Caddyfile.example`, added `reze-healthcheck` to
+  `deploy/compose.yaml`, documented `deploy/compose.yaml`, `deploy/reze.service`,
+  and `deploy/Caddyfile.example` in `docs/OPERATIONS.md`, and set `WITH_YAPB=1`
+  directly in `scripts/install.sh`.
 - Improved onboarding, AMXX migration, and i18n polish:
   - `docs/FIRST_SERVER.md`: switched bot persistence to `bots.local.json`,
     ordered RCON setup before `reze_reload`, added multi-line `docker exec`
@@ -64,6 +94,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Hardened day-2 operations and FastDL session loading:
+  - `scripts/backup.sh`: excluded ephemeral runtime files
+    (`addons/reze/data/fastdl/` and `addons/reze/data/discord_bot/{bot.pid,bot.sha256,bot.log*,heartbeat.json}`)
+    while retaining `bot.secret.json`, and pinned `BACKUP_IMAGE` to the
+    `debian:bookworm-slim@sha256:...` digest from `production.Dockerfile`.
+  - `scripts/fastdl/fastdl_security.py` and `scripts/fastdl/fastdl_http.py`:
+    moved `MAX_SESSION_FILE_BYTES` plus `islink` / `O_NOFOLLOW` enforcement
+    into `_load_valid_session()` so both `/api/rpg/state` and `/api/rpg/action`
+    reject symlinks and oversized session files.
+  - `scripts/fastdl.sh`: deferred runtime dir/file creation into `cmd_start`
+    and cleaned up orphaned daemons if `wait_healthy` fails.
 - Hardened FastDL, Discord bot, installer, and reference Compose defaults:
   - `deploy/compose.yaml`: switched default image tag from `${REZE_TAG:-latest}`
     to `${REZE_TAG:-beta}` to match the active beta release channel.

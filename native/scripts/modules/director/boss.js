@@ -3,11 +3,9 @@ export function createBossTracker({ reze, core, i18n = null }) {
   let activeBossEnt = 0;
 
   function broadcastBossDefeated(bossName, killerName) {
-    if (!i18n) {
-      reze.hud.chat(
-        0,
-        `^4[ReZE]^1 BOSS ^3${bossName}^1 defeated by ^4${killerName || "the humans"}^1!`
-      );
+    if (!i18n) return;
+    if (killerName && typeof i18n.broadcastChat === "function") {
+      i18n.broadcastChat("director.boss_defeated", { boss: bossName, killer: killerName });
       return;
     }
     const humans = [];
@@ -20,7 +18,11 @@ export function createBossTracker({ reze, core, i18n = null }) {
     if (langs.size <= 1) {
       const lang = langs.size === 1 ? [...langs][0] : i18n.getDefaultLang();
       const killer = killerName || i18n.t(lang, "director.boss_defeated_humans");
-      reze.hud.chat(0, i18n.t(lang, "director.boss_defeated", { boss: bossName, killer }));
+      if (typeof i18n.broadcastChat === "function") {
+        i18n.broadcastChat("director.boss_defeated", { boss: bossName, killer });
+      } else {
+        reze.hud.chat(0, i18n.t(lang, "director.boss_defeated", { boss: bossName, killer }));
+      }
       return;
     }
     for (const p of humans) {

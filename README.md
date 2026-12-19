@@ -8,9 +8,9 @@
 
 [![Pipeline Status](https://gitlab.com/reze-cs/reze/badges/main/pipeline.svg)](https://gitlab.com/reze-cs/reze/-/pipelines)
 [![Latest Release](https://gitlab.com/reze-cs/reze/-/badges/release.svg)](https://gitlab.com/reze-cs/reze/-/releases)
-[![Channel: Active Beta](https://img.shields.io/badge/Channel-Active%20Beta%20(%3Abeta)-F59E0B?style=flat-square&labelColor=121418)](#quick-start)
-[![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square&labelColor=121418)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-Linux%20x86__64%20%2F%20i386-34D399?style=flat-square&labelColor=121418)](#quick-start)
+[![Channel: Active Beta](https://img.shields.io/badge/Channel-Active%20Beta%20(%3Abeta)-FF208B?style=flat-square&labelColor=11152F)](#quick-start)
+[![License: MIT](https://img.shields.io/badge/License-MIT-C7FF38?style=flat-square&labelColor=11152F)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Linux%20x86__64%20%2F%20i386-27CCE5?style=flat-square&labelColor=11152F)](#quick-start)
 
 <h3>Auditable MIT Zombie Escape engine for CS 1.6 ReHLDS — the modern successor to EOL Rebuild v1.3.</h3>
 

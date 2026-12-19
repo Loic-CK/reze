@@ -246,7 +246,8 @@
     "help_team_1": "^4[Ajuda ReZE]^1 Mapa: ^3/rtv^1 votar troca, ^3/nominate <mapa>^1 indicar, ^3/mapvote^1 menu de voto.",
     "help_team_2": "Info mapa: ^3/timeleft^1, ^3/currentmap^1, ^3/nextmap^1. ^3/spec^1 assistir, ^3/join^1 voltar CT.",
     "help_prefs_1": "^4[Ajuda ReZE]^1 Preferencias: ^3/hud^1 ajustes HUD, ^3/hide [off|near|all|<raio>]^1 ocultar aliados.",
-    "help_prefs_2": "^3/radar^1 alternar radar, ^3/ping <tipo>^1 ping tatico 3D. Digite ^3/help^1 para reabrir."
+    "help_prefs_2": "^3/radar^1 alternar radar, ^3/ping <tipo>^1 ping tatico 3D. Digite ^3/help^1 para reabrir.",
+    "first_join_hint": "^4[ReZE]^1 Bem-vindo! Pressione ^3M^1 ou digite ^4/ze^1 menu, ^4/rpg^1 talentos, ^4/help^1 comandos."
   },
   "shop_items": {
     "anti_armor_name": "Armadura Anti-Infeccao",
@@ -634,7 +635,18 @@
     "cat_custom": "\\yFerramentas Extras",
     "custom_title": "Ferramentas Extras",
     "back_main": "\\r<- Voltar ao Menu",
-    "title_root": "Menu Admin ReZE"
+    "title_root": "Menu Admin ReZE",
+    "chat_reloaded": "^4[ReZE]^1 Configuracao recarregada por ^3{admin}^1 (rev ^4#{rev}^1).",
+    "chat_reloaded_diag": "^4[ReZE]^1 Config recarregada por ^3{admin}^1 (rev ^4#{rev}^1) com ^3{count}^1 diagnostico(s).",
+    "chat_gave_currency": "^4[ReZE]^1 Admin ^3{admin}^1 deu ^4{amount} {currency}^1 para ^3{target}^1.",
+    "chat_granted_sp": "^4[ReZE]^1 Admin ^3{admin}^1 concedeu ^4+{amount} SP bonus^1 ({trees}) para ^3{target}^1.",
+    "chat_forced_respec_trees": "^4[ReZE]^1 Admin ^3{admin}^1 forcou respec ({trees}) para ^3{target}^1.",
+    "chat_unlocked_feat": "^4[ReZE]^1 Admin ^3{admin}^1 liberou o feito ^4{feat}^1 para ^3{target}^1.",
+    "chat_forced_end_round": "^4[ReZE]^1 Admin ^3{admin}^1 forcou fim do round: ^4{label}^1.",
+    "chat_restarting_round": "^4[ReZE]^1 Admin ^3{admin}^1 vai reiniciar o round em ^4{delay}s^1...",
+    "chat_toggled_noclip": "^4[ReZE]^1 Admin ^3{admin}^1 alternou noclip para ^3{count}^1 jogador(es).",
+    "chat_toggled_god": "^4[ReZE]^1 Admin ^3{admin}^1 alternou modo deus para ^3{target}^1.",
+    "chat_teleported": "^4[ReZE]^1 Admin ^3{admin}^1 teleportou ^3{target}^1 para ^4({x}, {y}, {z})^1."
   },
   "editor": {
     "no_access": "^4[ReZE]^1 Voce nao tem acesso ao editor de zonas.",

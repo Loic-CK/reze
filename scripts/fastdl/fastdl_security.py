@@ -2,6 +2,7 @@ import ipaddress
 import json
 import os
 import re
+import stat
 import threading
 import time
 import urllib.parse
@@ -14,6 +15,7 @@ ALLOWED_EXTENSIONS = frozenset({
 })
 MAX_FASTDL_RELPATH_LEN = 256
 MAX_FASTDL_PATH_PARTS = 8
+MAX_SESSION_FILE_BYTES = 512 * 1024
 
 # RPG web sessions are minted by the game server as 24-64 lowercase hex chars.
 TOKEN_RE = re.compile(r"^[0-9a-f]{24,64}$")
@@ -109,7 +111,17 @@ def _load_valid_session(bridge_dir: str, token):
         return None
     session_path = os.path.join(bridge_dir, "sessions", f"{token}.json")
     try:
-        with open(session_path, "r", encoding="utf-8") as fh:
+        if os.path.islink(session_path):
+            return None
+        fd = os.open(session_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_SESSION_FILE_BYTES:
+            os.close(fd)
+            return None
+        with os.fdopen(fd, "r", encoding="utf-8") as fh:
             sess = json.load(fh)
     except (OSError, ValueError):
         return None

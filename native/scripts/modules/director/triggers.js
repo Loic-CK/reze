@@ -100,16 +100,12 @@ export function createTriggerProcessor({
       (kind === "trigger" && getAnnounceTriggers());
 
     if (shouldAnnounce) {
-      if (i18n) {
+      if (i18n?.broadcastChat) {
         if (activatorAlive) {
           i18n.broadcastChat("director.button_by", { name: activator.name, label });
         } else {
           i18n.broadcastChat("director.button_anon", { label });
         }
-      } else if (activatorAlive) {
-        reze.hud.chat(0, `^4[ReZE]^1 ^3${activator.name}^1 activated ^4${label}^1!`);
-      } else {
-        reze.hud.chat(0, `^4[ReZE]^1 Trigger activated: ^4${label}^1!`);
       }
     }
 

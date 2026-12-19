@@ -127,7 +127,7 @@ ReZE fills empty slots up to **15 players** using YaPB bots so rounds work even 
 
 ```bash
 docker exec reze sh -c '\
-  printf "{\n  \"yapb\": { \"target_total\": 15 }\n}\n" \
+  printf "{\n  \"target_total\": 15\n}\n" \
     > /data/hlds/cstrike/addons/reze/configs/bots.local.json'
 ```
 

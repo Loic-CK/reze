@@ -39,6 +39,12 @@ services:
       - "${REZE_PORT:-27099}:${REZE_PORT:-27099}/tcp"
     expose:
       - "${REZE_FASTDL_PORT:-8080}"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/reze-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15m
+      retries: 3
     volumes:
       - reze-data:/data
 

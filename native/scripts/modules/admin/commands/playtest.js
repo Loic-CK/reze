@@ -1,5 +1,6 @@
 import * as reze from "reze";
 import * as core from "../../../core/engine.js";
+import * as i18n from "../../../core/i18n.js";
 import { MOVETYPE_NOCLIP, MOVETYPE_WALK } from "../../../core/constants.js";
 import * as director from "../../director.js";
 import * as econ from "../../economy.js";
@@ -30,7 +31,11 @@ export function cmdGiveXp(actorId, args) {
   }
   for (const t of targets) econ.addXp(t.id, amount, "admin");
   const names = targets.map((t) => t.name).join(", ");
-  reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${getActorName(actorId)}^1 gave ^4${amount} XP^1 to ^3${names}^1.`);
+  i18n.broadcastChat("admin.chat_gave_xp", {
+    admin: getActorName(actorId),
+    amount,
+    target: names,
+  });
   outPrint(actorId, `[ReZE] Gave ${amount} XP to ${targets.length} player(s): ${names}.`);
 }
 
@@ -55,10 +60,12 @@ export function cmdGiveAp(actorId, args) {
   }
   for (const t of targets) econ.addCredits(t.id, amount, "admin", true);
   const names = targets.map((t) => t.name).join(", ");
-  reze.hud.chat(
-    0,
-    `^4[ReZE]^1 Admin ^3${getActorName(actorId)}^1 gave ^4${amount} ${econ.getCurrencyName()}^1 to ^3${names}^1.`
-  );
+  i18n.broadcastChat("admin.chat_gave_currency", {
+    admin: getActorName(actorId),
+    amount,
+    currency: econ.getCurrencyName(),
+    target: names,
+  });
   outPrint(actorId, `[ReZE] Gave ${amount} AP to ${targets.length} player(s): ${names}.`);
 }
 
@@ -85,10 +92,11 @@ export function cmdSetLevel(actorId, args) {
     if (typeof econ.setLevel === "function") econ.setLevel(t.id, level, "admin");
   }
   const names = targets.map((t) => t.name).join(", ");
-  reze.hud.chat(
-    0,
-    `^4[ReZE]^1 Admin ^3${getActorName(actorId)}^1 set ^3${names}^1 to ^4Level ${level}^1.`
-  );
+  i18n.broadcastChat("admin.chat_set_level", {
+    admin: getActorName(actorId),
+    target: names,
+    level,
+  });
   outPrint(actorId, `[ReZE] Set level ${level} for ${targets.length} player(s): ${names}.`);
 }
 
@@ -123,10 +131,12 @@ export function cmdGiveSp(actorId, args) {
     for (const treeKey of trees) rpg.grantBonusSp(t.id, treeKey, amount);
   }
   const names = targets.map((t) => t.name).join(", ");
-  reze.hud.chat(
-    0,
-    `^4[ReZE]^1 Admin ^3${getActorName(actorId)}^1 granted ^4+${amount} Bonus SP^1 (${trees.join("/")}) to ^3${names}^1.`
-  );
+  i18n.broadcastChat("admin.chat_granted_sp", {
+    admin: getActorName(actorId),
+    amount,
+    trees: trees.join("/"),
+    target: names,
+  });
   outPrint(actorId, `[ReZE] Granted +${amount} bonus SP (${trees.join("/")}) to ${targets.length} player(s): ${names}.`);
 }
 
@@ -149,10 +159,11 @@ export function cmdRpgRespec(actorId, args) {
     for (const treeKey of trees) rpg.adminRespecPlayer(t.id, treeKey);
   }
   const names = targets.map((t) => t.name).join(", ");
-  reze.hud.chat(
-    0,
-    `^4[ReZE]^1 Admin ^3${getActorName(actorId)}^1 forced a respec (${trees.join("/")}) for ^3${names}^1.`
-  );
+  i18n.broadcastChat("admin.chat_forced_respec_trees", {
+    admin: getActorName(actorId),
+    trees: trees.join("/"),
+    target: names,
+  });
   outPrint(actorId, `[ReZE] Forced respec (${trees.join("/")}) for ${targets.length} player(s): ${names}.`);
 }
 
@@ -173,10 +184,11 @@ export function cmdRpgUnlockFeat(actorId, args) {
   }
   for (const t of targets) rpg.adminUnlockFeat(t.id, feat);
   const names = targets.map((t) => t.name).join(", ");
-  reze.hud.chat(
-    0,
-    `^4[ReZE]^1 Admin ^3${getActorName(actorId)}^1 unlocked feat ^4${feat}^1 for ^3${names}^1.`
-  );
+  i18n.broadcastChat("admin.chat_unlocked_feat", {
+    admin: getActorName(actorId),
+    feat,
+    target: names,
+  });
   outPrint(actorId, `[ReZE] Unlocked feat '${feat}' for ${targets.length} player(s): ${names}.`);
 }
 
@@ -192,7 +204,7 @@ export function cmdEndRound(actorId, args) {
   }
   const adminName = getActorName(actorId);
   const label = arg === "escape" || arg === "humans" || arg === "ct" ? "Humans Escaped" : arg === "zombies" || arg === "t" ? "Zombies Infected All" : "Draw";
-  reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${adminName}^1 forced round end: ^4${label}^1.`);
+  i18n.broadcastChat("admin.chat_forced_end_round", { admin: adminName, label });
   core.endRound(arg);
   outPrint(actorId, `[ReZE] Forced round end: ${label}.`);
 }
@@ -204,10 +216,10 @@ export function cmdRestart(actorId, args) {
   }
   let delay = Math.floor(Number(stripQuotes(args && args[0] ? args[0] : "1")));
   if (!Number.isFinite(delay) || delay < 0) delay = 1;
-  reze.hud.chat(
-    0,
-    `^4[ReZE]^1 Admin ^3${getActorName(actorId)}^1 is restarting the round in ^4${delay}s^1...`
-  );
+  i18n.broadcastChat("admin.chat_restarting_round", {
+    admin: getActorName(actorId),
+    delay,
+  });
   outPrint(actorId, `[ReZE] Restarting round in ${delay}s...`);
   reze.setTimeout(() => {
     reze.server.command(`sv_restartround ${delay}`);
@@ -229,7 +241,10 @@ export function cmdSemiclip(actorId, args) {
   } else {
     reze.semiclip.setMode(mode);
   }
-  reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${getActorName(actorId)}^1 set Semiclip: ^3${mode.toUpperCase()}^1.`);
+  i18n.broadcastChat("admin.chat_semiclip", {
+    admin: getActorName(actorId),
+    mode: mode.toUpperCase(),
+  });
   outPrint(actorId, `[ReZE] Semiclip mode set to '${mode}'.`);
 }
 
@@ -245,7 +260,10 @@ export function cmdSlay(actorId, args) {
   const target = resolveSingleTarget(actorId, args[0], true);
   if (!target) return;
   target.kill(false);
-  reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${getActorName(actorId)}^1 slayed ^3${target.name}^1.`);
+  i18n.broadcastChat("admin.chat_slayed", {
+    admin: getActorName(actorId),
+    target: target.name,
+  });
   outPrint(actorId, `[ReZE] Slayed ${target.name}.`);
 }
 
@@ -276,10 +294,10 @@ export function cmdNoclip(actorId, args) {
     }
   }
   if (targets.length > 1) {
-    reze.hud.chat(
-      0,
-      `^4[ReZE]^1 Admin ^3${getActorName(actorId)}^1 toggled noclip for ^3${targets.length}^1 player(s).`
-    );
+    i18n.broadcastChat("admin.chat_toggled_noclip", {
+      admin: getActorName(actorId),
+      count: targets.length,
+    });
   }
 }
 
@@ -304,7 +322,10 @@ export function cmdGod(actorId, args) {
     }
   }
   const names = targets.map((t) => t.name).join(", ");
-  reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${getActorName(actorId)}^1 toggled god mode for ^3${names}^1.`);
+  i18n.broadcastChat("admin.chat_toggled_god", {
+    admin: getActorName(actorId),
+    target: names,
+  });
 }
 
 export function cmdTp(actorId, args) {
@@ -340,10 +361,13 @@ export function cmdTp(actorId, args) {
     t.velocity = { x: 0, y: 0, z: 0 };
   }
   const names = targets.map((t) => t.name).join(", ");
-  reze.hud.chat(
-    0,
-    `^4[ReZE]^1 Admin ^3${getActorName(actorId)}^1 teleported ^3${names}^1 to ^4(${Math.round(dest.x)}, ${Math.round(dest.y)}, ${Math.round(dest.z)})^1.`
-  );
+  i18n.broadcastChat("admin.chat_teleported", {
+    admin: getActorName(actorId),
+    target: names,
+    x: Math.round(dest.x),
+    y: Math.round(dest.y),
+    z: Math.round(dest.z),
+  });
   outPrint(
     actorId,
     `[ReZE] Teleported ${targets.length} player(s) (${names}) to (${dest.x.toFixed(1)}, ${dest.y.toFixed(1)}, ${dest.z.toFixed(1)}).`
@@ -361,7 +385,10 @@ export function cmdMapInGame(actorId, args) {
     outPrint(actorId, "Usage: reze_map <mapname>   (e.g. reze_map ze_jurassicpark4)");
     return;
   }
-  reze.hud.chat(0, `^4[ReZE]^1 Admin ^3${getActorName(actorId)}^1 is changing the map to ^4${mapName}^1...`);
+  i18n.broadcastChat("admin.chat_changing_map", {
+    admin: getActorName(actorId),
+    map: mapName,
+  });
   outPrint(actorId, `[ReZE] Changing map to '${mapName}'...`);
   reze.setTimeout(() => {
     reze.server.changeMap(mapName);

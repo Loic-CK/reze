@@ -462,6 +462,22 @@ class FastDLAccessAndSecurityTest(unittest.TestCase):
             "GET /rpg?view=tree HTTP/1.1",
         )
 
+    def test_load_valid_session_rejects_symlink_and_oversized(self):
+        real = os.path.join(self.tmp.name, "real_sess.json")
+        with open(real, "w", encoding="utf-8") as fh:
+            json.dump({"token": VALID_TOKEN, "expiresAt": time.time() + 3600}, fh)
+        sym_tok = "b" * 24
+        os.symlink(real, os.path.join(self.sessions, f"{sym_tok}.json"))
+        self.assertIsNone(fastdl_security._load_valid_session(self.bridge, sym_tok))
+
+        big_tok = "c" * 24
+        with open(os.path.join(self.sessions, f"{big_tok}.json"), "w", encoding="utf-8") as fh:
+            json.dump(
+                {"expiresAt": time.time() + 3600, "pad": "x" * (fastdl_security.MAX_SESSION_FILE_BYTES + 64)},
+                fh,
+            )
+        self.assertIsNone(fastdl_security._load_valid_session(self.bridge, big_tok))
+
 
 if __name__ == "__main__":
     unittest.main()

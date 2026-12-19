@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 
-BACKUP_IMAGE="${REZE_BACKUP_IMAGE:-debian:bookworm-slim}"
+BACKUP_IMAGE="${REZE_BACKUP_IMAGE:-debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e}"
 TMP_STREAM=""
 
 cleanup() {
@@ -71,6 +71,25 @@ GLOB_PATHS = (
     "addons/reze/configs/*.local.json",
     "addons/reze/configs/maps/*.local.json",
 )
+EXCLUDED_PREFIXES = (
+    "addons/reze/data/fastdl",
+)
+EXCLUDED_PATHS = (
+    "addons/reze/data/discord_bot/bot.pid",
+    "addons/reze/data/discord_bot/bot.sha256",
+    "addons/reze/data/discord_bot/heartbeat.json",
+)
+
+
+def is_excluded_rel(rel: str) -> bool:
+    for prefix in EXCLUDED_PREFIXES:
+        if rel == prefix or rel.startswith(prefix + "/"):
+            return True
+    if rel in EXCLUDED_PATHS:
+        return True
+    if rel.startswith("addons/reze/data/discord_bot/bot.log"):
+        return True
+    return False
 
 
 def die(msg: str, code: int = 1) -> None:
@@ -84,6 +103,8 @@ def is_sensitive_rel(rel: str) -> bool:
 
 
 def is_allowed_rel(rel: str) -> bool:
+    if is_excluded_rel(rel):
+        return False
     for static in STATIC_PATHS:
         if rel == static or rel.startswith(static + "/"):
             return True
@@ -155,6 +176,8 @@ def collect_source_entries(source_dir: Path) -> list[tuple[str, Path, bool]]:
     entries: dict[str, tuple[Path, bool]] = {}
 
     def add_path(rel_path: str, full_path: Path) -> None:
+        if is_excluded_rel(rel_path):
+            return
         try:
             st = os.lstat(full_path)
         except FileNotFoundError:
@@ -572,7 +595,14 @@ case "$SUBCMD" in
                         [ -e "$p" ] && set -- "$@" "$p"
                     done
                     if [ "$#" -gt 0 ]; then
-                        exec tar -cf - -- "$@"
+                        exec tar \
+                            --exclude="addons/reze/data/fastdl" \
+                            --exclude="addons/reze/data/fastdl/*" \
+                            --exclude="addons/reze/data/discord_bot/bot.pid" \
+                            --exclude="addons/reze/data/discord_bot/bot.sha256" \
+                            --exclude="addons/reze/data/discord_bot/bot.log*" \
+                            --exclude="addons/reze/data/discord_bot/heartbeat.json" \
+                            -cf - -- "$@"
                     fi
                     exec tar -cf - -T /dev/null
                 ' > "$TMP_STREAM"
