@@ -51,7 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `keyVersion` strings to prevent CR/LF/control-character log injection
     (`cppsecurity:S5145`).
   - `native/src/js_bindings/common.cpp`: replaced QuickJS `JSCFunctionType`
-    union type-punning with C++20 `std::bit_cast` (`cpp:S6232`).
+    union type-punning with a GCC 10-compatible `std::memcpy` helper
+    (`cpp:S6232`).
+  - `scripts/fastdl/fastdl_http.py`: removed RPG bridge `req_*.json` before
+    sending HTTP `200`/`504` responses to eliminate the cleanup race under load.
 
 ### Added
 
