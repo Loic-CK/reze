@@ -86,6 +86,22 @@ void EmitHwidIfInServer(int playerId) {
     }
 }
 
+std::string SanitizeLogToken(std::string_view raw, size_t maxLen = 48u) {
+    std::string out;
+    out.reserve(std::min(raw.size(), maxLen));
+    for (char ch : raw) {
+        if (out.size() >= maxLen) break;
+        const unsigned char c = static_cast<unsigned char>(ch);
+        if ((c >= 'A' && c <= 'Z') ||
+            (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') ||
+            c == '.' || c == '_' || c == '+' || c == '-') {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    return out;
+}
+
 void SetParsedVersion(
     reze::engine::NextClientInfo& info,
     std::string_view rawVersion,
@@ -94,13 +110,14 @@ void SetParsedVersion(
     int fbMin,
     int fbPat) {
     int maj = 0, min = 0, pat = 0;
+    const std::string safeVersion = SanitizeLogToken(rawVersion);
     if (ParseSemVer(rawVersion, maj, min, pat)) {
-        info.version.assign(rawVersion.data(), rawVersion.size());
+        info.version = safeVersion.empty() ? std::string(fallbackVer) : safeVersion;
         info.major = maj;
         info.minor = min;
         info.patch = pat;
-    } else if (!rawVersion.empty()) {
-        info.version.assign(rawVersion.data(), rawVersion.size());
+    } else if (!safeVersion.empty()) {
+        info.version = safeVersion;
     } else if (info.version.empty()) {
         info.version = fallbackVer;
         info.major = fbMaj;
@@ -175,11 +192,12 @@ void ApplyVerificationRequest(IGameClient* client, int playerId, std::string_vie
 
     VerificationChallenge ch{};
     if (!g_KeyStore.CreateChallenge(keyVersion, ch)) {
+        const std::string safeKey = SanitizeLogToken(keyVersion, 48u);
         char buf[160];
         std::snprintf(
             buf, sizeof(buf),
-            "[ReZE NextClient] #%d requested unknown/invalid RSA key '%.*s' (verified=no).",
-            playerId, static_cast<int>(std::min<size_t>(keyVersion.size(), 48u)), keyVersion.data());
+            "[ReZE NextClient] #%d requested unknown/invalid RSA key '%s' (verified=no).",
+            playerId, safeKey.c_str());
         reze::engine::LogInfo(buf);
         return;
     }

@@ -43,6 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Python/JS/HTML P3 hygiene fixes (`check_agent_docs.py`,
     `check_js_modules.py`, `_dependencies.py`, `sync_roadmap_gitlab.py`,
     `rpg_tree.html`, `discord_bridge.js`, `banners.js`, `menu.js`).
+- Resolved Phase 3 native C++20 SonarQube findings (restart `./start.sh` once
+  to load the updated native plugin):
+  - `native/src/bridge/nextclient.cpp`: sanitized logged `rawVersion` and
+    `keyVersion` strings to prevent CR/LF/control-character log injection
+    (`cppsecurity:S5145`).
+  - `native/src/js_bindings/common.cpp`: replaced QuickJS `JSCFunctionType`
+    union type-punning with C++20 `std::bit_cast` (`cpp:S6232`).
 
 ### Added
 
