@@ -5,7 +5,9 @@
     "config:recommended"
   ],
   "automerge": false,
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "timezone": "UTC",
   "schedule": [
     "before 5am on the first day of the month"
@@ -41,6 +43,7 @@
         "METAMOD_R_REV=\"\\$\\{METAMOD_R_REV:-(?<currentDigest>[0-9a-f]{40})\\}\""
       ],
       "depNameTemplate": "theAsmodai/metamod-r",
+      "packageNameTemplate": "https://github.com/theAsmodai/metamod-r.git",
       "currentValueTemplate": "master",
       "datasourceTemplate": "git-refs"
     },
@@ -54,6 +57,7 @@
         "QUICKJS_NG_REV=\"\\$\\{QUICKJS_NG_REV:-(?<currentDigest>[0-9a-f]{40})\\}\""
       ],
       "depNameTemplate": "quickjs-ng/quickjs",
+      "packageNameTemplate": "https://github.com/quickjs-ng/quickjs.git",
       "currentValueTemplate": "master",
       "datasourceTemplate": "git-refs"
     },
@@ -67,6 +71,7 @@
         "REGAMEDLL_REV=\"\\$\\{REGAMEDLL_REV:-(?<currentDigest>[0-9a-f]{40})\\}\""
       ],
       "depNameTemplate": "s1lentq/ReGameDLL_CS",
+      "packageNameTemplate": "https://github.com/s1lentq/ReGameDLL_CS.git",
       "currentValueTemplate": "master",
       "datasourceTemplate": "git-refs"
     },
@@ -80,6 +85,7 @@
         "REHLDS_REV=\"\\$\\{REHLDS_REV:-(?<currentDigest>[0-9a-f]{40})\\}\""
       ],
       "depNameTemplate": "rehlds/ReHLDS",
+      "packageNameTemplate": "https://github.com/rehlds/ReHLDS.git",
       "currentValueTemplate": "master",
       "datasourceTemplate": "git-refs"
     },
@@ -104,6 +110,7 @@
         "\"yapb\":\\s*\\{[\\s\\S]*?\"source_commit\":\\s*\"(?<currentDigest>[0-9a-f]{40})\""
       ],
       "depNameTemplate": "yapb/yapb",
+      "packageNameTemplate": "https://github.com/yapb/yapb.git",
       "currentValueTemplate": "master",
       "datasourceTemplate": "git-refs"
     },

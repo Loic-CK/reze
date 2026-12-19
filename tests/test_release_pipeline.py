@@ -781,7 +781,7 @@ class TestReleasePipeline(unittest.TestCase):
         self.assertEqual(cfg["$schema"], "https://docs.renovatebot.com/renovate-schema.json")
         self.assertIn("config:recommended", cfg["extends"])
         self.assertIs(cfg["automerge"], False)
-        self.assertIs(cfg["dependencyDashboard"], True)
+        self.assertIs(cfg["dependencyDashboard"]["enabled"], True)
         self.assertTrue(cfg["schedule"])
         self.assertEqual(cfg["prConcurrentLimit"], 2)
         self.assertTrue(cfg["dockerfile"]["enabled"])
@@ -798,6 +798,10 @@ class TestReleasePipeline(unittest.TestCase):
         matched_total = 0
         for mgr in cfg["customManagers"]:
             self.assertEqual(mgr["customType"], "regex")
+            if mgr.get("datasourceTemplate") == "git-refs":
+                pkg_url = mgr.get("packageNameTemplate", "")
+                self.assertTrue(pkg_url.startswith("https://github.com/"), pkg_url)
+                self.assertTrue(pkg_url.endswith(".git"), pkg_url)
             for pattern in mgr["matchStrings"]:
                 py_pattern = re.sub(r"\(\?<([A-Za-z_][A-Za-z0-9_]*)>", r"(?P<\1>", pattern)
                 rx = re.compile(py_pattern)
