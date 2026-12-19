@@ -445,6 +445,8 @@ class DockerTest(unittest.TestCase):
         entrypoint = (ROOT / "scripts/docker/production-entrypoint.sh").read_text(encoding="utf-8")
         self.assertIn("grep -qiE 'reze|rcon_password'", entrypoint)
         self.assertIn("docker exec <container> grep '^rcon_password'", entrypoint)
+        self.assertIn('REZE_LANG', entrypoint)
+        self.assertIn('--lang "$REZE_LANG"', entrypoint)
         # Extract the fresh-volume server.cfg guard and verify both stock & custom cases.
         match = re.search(
             r'(?ms)(    local generated_server_cfg=0\n.*?    fi)',

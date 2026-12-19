@@ -57,6 +57,10 @@ class I18nCoreTests(unittest.TestCase):
                 for key, en_val in en_flat.items():
                     loc_val = flat[key]
                     self.assertTrue(loc_val.strip(), f"{code}.json key {key!r} must be non-empty")
+                    self.assertTrue(
+                        loc_val.isascii(),
+                        f"{code}.json key {key!r} must contain 7-bit GoldSrc-safe ASCII only: {loc_val!r}",
+                    )
                     self.assertIsNone(
                         BAD_CONTROL_RE.search(loc_val),
                         f"{code}.json key {key!r} contains disallowed control chars",

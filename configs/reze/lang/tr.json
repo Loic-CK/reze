@@ -242,7 +242,7 @@
     "help_combat_1": "^4[ReZE Yardim]^1 Savas: ^3/guns^1 silah, ^3/shop^1 magaza, ^3/skills^1 yetenek, ^3/unstuck^1 kurtul.",
     "help_combat_2": "Zombi Siniflari: ^3/zclass^1. Lider: ^3/vl^1 oy, ^3/leader^1 menu, ^3/mark^1 isaret.",
     "help_rpg_1": "^4[ReZE Yardim]^1 RPG ve Profil: ^3/rpg^1 yetenek agaci ve basarimlar; ^3/ze^1 seviye/XP/AP gosterir.",
-    "help_rpg_2": "Oynayarak XP ve AP kazan - insan ve zombi buildin icin RPG agaclarinda harca.",
+    "help_rpg_2": "XP (seviye = SP) ve AP kazan - SP'yi /rpg agaclarinda, AP'yi /shop'ta harca.",
     "help_team_1": "^4[ReZE Yardim]^1 Harita: ^3/rtv^1 oylama, ^3/nominate <harita>^1 aday goster, ^3/mapvote^1 oylama menusu.",
     "help_team_2": "Harita bilgi: ^3/timeleft^1, ^3/currentmap^1, ^3/nextmap^1. ^3/spec^1 izle, ^3/join^1 CT katil.",
     "help_prefs_1": "^4[ReZE Yardim]^1 Tercihler: ^3/hud^1 HUD ayari, ^3/hide [off|near|all|<mesafe>]^1 takim gizleme.",

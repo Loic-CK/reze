@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import json
 import os
 import re
 import secrets
@@ -206,6 +207,42 @@ def _merge_metamod_plugins(
     return "\n".join(output) + "\n"
 
 
+SUPPORTED_LANGS = ("en", "es", "pt", "tr", "ro", "fr")
+
+
+def set_default_lang_overlay(reze_cfg_dir: str, lang: str, force: bool = False) -> None:
+    """Safely merge ``i18n.default_lang`` into ``core.local.json`` without clobbering user keys."""
+    code = lang.strip().lower()
+    if code not in SUPPORTED_LANGS:
+        raise ValueError(
+            f"Unsupported --lang {lang!r}; expected one of {', '.join(SUPPORTED_LANGS)}"
+        )
+    os.makedirs(reze_cfg_dir, exist_ok=True)
+    local_cfg = os.path.join(reze_cfg_dir, "core.local.json")
+    data: dict = {}
+    if os.path.isfile(local_cfg):
+        try:
+            with open(local_cfg, "r", encoding="utf-8") as fh:
+                loaded = json.load(fh)
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, ValueError):
+            if not force:
+                raise ValueError(f"Existing {local_cfg} is not valid JSON; refusing to overwrite")
+    i18n_block = data.get("i18n")
+    if not isinstance(i18n_block, dict):
+        i18n_block = {}
+    if not force and i18n_block.get("default_lang"):
+        return
+    i18n_block["default_lang"] = code
+    data["i18n"] = i18n_block
+    tmp_path = local_cfg + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+        fh.write("\n")
+    os.replace(tmp_path, local_cfg)
+
+
 def cmd_configure_cstrike(args: argparse.Namespace, api: ModuleType) -> int:
     """Idempotently configure a Counter-Strike tree and return zero on completion."""
     repo_root = os.path.abspath(args.repo_root)
@@ -280,6 +317,11 @@ def cmd_configure_cstrike(args: argparse.Namespace, api: ModuleType) -> int:
         )
     if os.path.isfile(users_ini):
         os.chmod(users_ini, 0o600)
+
+    default_lang = getattr(args, "lang", "") or ""
+    if default_lang.strip():
+        set_default_lang_overlay(reze_cfg_dir, default_lang, force=bool(args.force_configs))
+        api.log(f"Configured i18n.default_lang={default_lang.strip().lower()} in {os.path.join(reze_cfg_dir, 'core.local.json')}")
 
     installed_maps = sorted(
         os.path.splitext(os.path.basename(path))[0]

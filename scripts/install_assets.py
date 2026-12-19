@@ -628,6 +628,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cfg.add_argument("--admin-steamid", default="")
     p_cfg.add_argument("--public-ip", default="")
     p_cfg.add_argument("--fastdl-port", type=int, default=8080)
+    p_cfg.add_argument("--lang", default="")
 
     p_pre = sub.add_parser("install-prebuilt-reze", help="Download SHA256-verified prebuilt reze_mm_i386.so")
     p_pre.add_argument("--repo-root", required=True)

@@ -54,5 +54,8 @@ install_reze_native() {
     if [[ -n "$PUBLIC_IP" ]]; then
         cfg_args+=(--public-ip "$PUBLIC_IP")
     fi
+    if [[ -n "${DEFAULT_LANG:-}" ]]; then
+        cfg_args+=(--lang "$DEFAULT_LANG")
+    fi
     python3 "$ASSET_HELPER" "${cfg_args[@]}"
 }

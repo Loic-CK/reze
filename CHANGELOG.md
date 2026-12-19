@@ -23,6 +23,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Improved onboarding, AMXX migration, and i18n polish:
+  - `docs/FIRST_SERVER.md`: switched bot persistence to `bots.local.json`,
+    ordered RCON setup before `reze_reload`, added multi-line `docker exec`
+    commands, and documented `--lang` / `REZE_LANG` (`core.local.json`) plus
+    `/lang`.
+  - `configs/users.ini.example`: updated VIP example flag from `"e"` to
+    `"t"`, clarified `cstrike/` vs repo-root `cp` paths, and documented
+    AMXX-first precedence.
+  - `configs/plugins-metamod-coexistence.ini`: added commented
+    `reunion_mm_i386.so` / `revoice_mm_i386.so` load-order entries and
+    clarified tarball guidance.
+  - `docs/MIGRATION_AMXX.md` and `docs/ESCAPERS_ZONE_COMPAT.md`: added
+    SFTP/tarball instructions (`migrate_ez_profiles.py` raw URL and `amxxpc`
+    one-liner for `reze_ez_xvars.sma`), `reconcile_xp_level()` cumulative XP
+    floor note, standardized `./scripts/fastdl.sh start`, and Pterodactyl
+    single-port note.
+  - `scripts/install.sh`, `scripts/install/cli.sh`,
+    `scripts/install/config.sh`, `scripts/install/_config.py`,
+    `scripts/install_assets.py`, and `scripts/docker/production-entrypoint.sh`:
+    added `--lang <code>` / `REZE_LANG` (`en|es|pt|tr|ro|fr`) merging safely
+    into `addons/reze/configs/core.local.json`, and expanded
+    `print_summary()` with `connect`, `ufw`, `rcon_password` lookup, and
+    `tmux`/`screen`/`systemd` hints.
+  - `configs/reze/lang/*.json`: clarified `help_rpg_2` (SP for `/rpg` trees vs
+    AP for `/shop`) across all 6 locales and replaced 60 `U+2014` em-dashes in
+    `en.json` with ASCII `-` (enforced by `tests/test_i18n.py`).
 - Updated `README.md` clone snippet to `--branch v3.0.0-beta.3` and aligned
   stale YaPB `4.8.1432` references in `README.md` and
   `docs/NATIVE_ARCHITECTURE.md` to `4.8.1439`.

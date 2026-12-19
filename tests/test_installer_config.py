@@ -360,6 +360,63 @@ class InstallerConfigTest(unittest.TestCase):
                     "--with-yapb",
                 ])
 
+    def test_configure_cstrike_lang_overlay_merges_and_validates(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            hlds_dir = os.path.join(tmp, "hlds")
+            cfg_dir = os.path.join(hlds_dir, "cstrike/addons/reze/configs")
+            os.makedirs(cfg_dir, exist_ok=True)
+            local_cfg = os.path.join(cfg_dir, "core.local.json")
+            with open(local_cfg, "w", encoding="utf-8") as fh:
+                json.dump({"server_name": "Custom"}, fh)
+
+            rc = ia.main([
+                "configure-cstrike",
+                "--repo-root", REPO_ROOT,
+                "--hlds-dir", hlds_dir,
+                "--no-amxx",
+                "--lang", "pt",
+            ])
+            self.assertEqual(rc, 0)
+            with open(local_cfg, encoding="utf-8") as fh:
+                data = json.load(fh)
+            self.assertEqual(data["server_name"], "Custom")
+            self.assertEqual(data["i18n"]["default_lang"], "pt")
+
+            # Existing default_lang is preserved unless --force-configs is passed.
+            rc = ia.main([
+                "configure-cstrike",
+                "--repo-root", REPO_ROOT,
+                "--hlds-dir", hlds_dir,
+                "--no-amxx",
+                "--lang", "es",
+            ])
+            self.assertEqual(rc, 0)
+            with open(local_cfg, encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)["i18n"]["default_lang"], "pt")
+
+            rc = ia.main([
+                "configure-cstrike",
+                "--repo-root", REPO_ROOT,
+                "--hlds-dir", hlds_dir,
+                "--no-amxx",
+                "--lang", "es",
+                "--force-configs",
+            ])
+            self.assertEqual(rc, 0)
+            with open(local_cfg, encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)["i18n"]["default_lang"], "es")
+
+            with self.assertRaisesRegex(ValueError, "Unsupported --lang"):
+                ia.main([
+                    "configure-cstrike",
+                    "--repo-root", REPO_ROOT,
+                    "--hlds-dir", hlds_dir,
+                    "--no-amxx",
+                    "--lang", "de",
+                ])
+
 
 if __name__ == "__main__":
     unittest.main()

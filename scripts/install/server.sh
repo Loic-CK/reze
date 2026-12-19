@@ -60,7 +60,7 @@ port_already_in_use() {
 }
 
 print_summary() {
-    local version startup_map="de_dust2"
+    local version startup_map="de_dust2" display_port="${PORT:-27015}" connect_ip="${PUBLIC_IP:-<YOUR_SERVER_IP>}"
     version="$(tr -d ' \t\r\n' < "$ROOT_DIR/VERSION")"
     if [[ -f "$CSTRIKE_DIR/maps/ze_jurassicpark4.bsp" ]]; then
         startup_map="ze_jurassicpark4"
@@ -74,9 +74,16 @@ print_summary() {
     echo "  Startup Map : $startup_map"
     echo "  AMX Mod X   : $([[ $WITH_AMXX -eq 1 ]] && echo 'enabled (coexistence)' || echo 'disabled (pure standalone)')"
     echo "  Bots        : YaPB (requested: $WITH_YAPB; existing configs preserved)"
+    if [[ -n "${DEFAULT_LANG:-}" ]]; then
+        echo "  Language    : $DEFAULT_LANG (in core.local.json)"
+    fi
     echo "  Admins File : $CSTRIKE_DIR/addons/reze/configs/users.ini"
     echo "  Server Cfg  : $CSTRIKE_DIR/server.cfg"
+    echo "  RCON Lookup : grep '^rcon_password' \"$CSTRIKE_DIR/server.cfg\""
+    echo "  Firewall    : sudo ufw allow ${display_port}/udp && sudo ufw allow ${display_port}/tcp"
+    echo "  Connect     : connect ${connect_ip}:${display_port}"
     echo "  Start Cmd   : REZE_HLDS_ROOT=\"$HLDS_ROOT\" \"$ROOT_DIR/start.sh\""
+    echo "  Background  : Run inside tmux/screen, or install deploy/reze.service (systemd)"
     echo "  Live Reload : reze_reload (JSON) / reze_js_reload (JS)"
     echo "  Port Assets : ./scripts/install.sh --pack-assets"
     echo "========================================================================"

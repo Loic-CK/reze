@@ -242,7 +242,7 @@
     "help_combat_1": "^4[Ajutor ReZE]^1 Lupta: ^3/guns^1 arme, ^3/shop^1 obiecte, ^3/skills^1 abilitati, ^3/unstuck^1 deblocare.",
     "help_combat_2": "Clase Zombi: ^3/zclass^1. Lider: ^3/vl^1 vot, ^3/leader^1 meniu, ^3/mark^1 marcaj.",
     "help_rpg_1": "^4[Ajutor ReZE]^1 RPG si Profil: ^3/rpg^1 arbore abilitati si realizari; ^3/ze^1 arata nivel/XP/AP.",
-    "help_rpg_2": "Castiga XP si AP jucand - foloseste punctele in arborii RPG pentru om si zombi.",
+    "help_rpg_2": "Castiga XP (nivel pentru SP) si AP - foloseste SP in /rpg si AP in /shop.",
     "help_team_1": "^4[Ajutor ReZE]^1 Harta: ^3/rtv^1 vot schimbare, ^3/nominate <harta>^1 nominalizare, ^3/mapvote^1 meniu vot.",
     "help_team_2": "Info harta: ^3/timeleft^1, ^3/currentmap^1, ^3/nextmap^1. ^3/spec^1 spectator, ^3/join^1 revenire CT.",
     "help_prefs_1": "^4[Ajutor ReZE]^1 Preferinte: ^3/hud^1 setari HUD, ^3/hide [off|near|all|<raza>]^1 ascunde aliati.",

@@ -41,7 +41,13 @@ addons/reze/scripts/addons/ez_compat.js        (shop, classes, economy, HUD)
    ./scripts/deploy.sh --build-native --clean
    ```
    When `hlds/cstrike/addons/amxmodx/` exists, `deploy.sh` installs `reze_ez_amxx_i386.so`, adds `reze_ez` to `modules.ini`, and compiles `configs/amxx/reze_ez_xvars.sma` into `reze_ez_xvars.amxx` (if `amxxpc` is available).
-3. **Optional XVar bridge:** For plugins using `get_xvar_id("x_...")`, list `reze_ez_xvars.amxx` near the top of `addons/amxmodx/configs/plugins.ini`.
+3. **Optional XVar bridge:** For plugins using `get_xvar_id("x_...")`, list `reze_ez_xvars.amxx` near the top of `addons/amxmodx/configs/plugins.ini`. Tarball/SFTP installs ship the source at `configs/amxx/reze_ez_xvars.sma` (compile it on your host or staging box with `amxxpc`):
+   ```bash
+   ./addons/amxmodx/scripting/amxxpc \
+     -iaddons/amxmodx/scripting/include \
+     configs/amxx/reze_ez_xvars.sma \
+     -oaddons/amxmodx/plugins/reze_ez_xvars.amxx
+   ```
 4. **Install plugins:** Compile `.sma` plugins against AMXX 1.9/1.10 + ReAPI + Escapers-Zone `.inc` headers, copy `.amxx` files to `addons/amxmodx/plugins/`, and register them in `plugins.ini`. Reference items (`ze_extra_vip_laser_minigun.amxx`, `ze_extra_buffm4.amxx`) are bundled by `./scripts/install.sh --with-amxx` / `python3 scripts/install_assets.py install-ez-items`.
 
 ---

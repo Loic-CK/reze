@@ -23,6 +23,7 @@ Modes & Components:
   --assets-archive <file.tar.gz> Install custom models/map from a local tarball
   --admin-steamid <STEAM_0:X:Y>  Add full-access admin to addons/reze/configs/users.ini
   --public-ip <ip>               Override IP written into server.cfg sv_downloadurl
+  --lang <code>                  Set default in-game language (en|es|pt|tr|ro|fr)
 
 Paths & Portability:
   --hlds-root <dir>              Directory that will contain hlds/ & steamcmd/
@@ -121,6 +122,11 @@ parse_cli_args() {
                 PUBLIC_IP="$2"
                 shift 2
                 ;;
+            --lang)
+                [[ $# -ge 2 ]] || { echo "[install] ERROR: --lang requires a language code (en|es|pt|tr|ro|fr)" >&2; exit 2; }
+                DEFAULT_LANG="$2"
+                shift 2
+                ;;
             --hlds-root)
                 [[ $# -ge 2 ]] || { echo "[install] ERROR: --hlds-root requires a directory" >&2; exit 2; }
                 HLDS_ROOT_ARG="$2"
@@ -194,4 +200,13 @@ parse_cli_args() {
             exit 2
             ;;
     esac
+    if [[ -n "${DEFAULT_LANG:-}" ]]; then
+        case "$DEFAULT_LANG" in
+            en|es|pt|tr|ro|fr) ;;
+            *)
+                echo "[install] ERROR: Invalid --lang '$DEFAULT_LANG' (expected en|es|pt|tr|ro|fr)" >&2
+                exit 2
+                ;;
+        esac
+    fi
 }

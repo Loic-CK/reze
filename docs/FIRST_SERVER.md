@@ -84,32 +84,69 @@ Wait for `Connection to Steam servers successful`, then press `Ctrl+C`. Closing 
 
 ---
 
-## 5. Make Yourself Admin & Tune Bots
+## 5. Make Yourself Admin, Set RCON & Tune Bots
 
-### Add your SteamID (`users.ini`)
+### Check or set your RCON password (`server.cfg`)
 
-A **SteamID** (`STEAM_0:X:Y`) is your unique player ID. While connected to your server, run `status` in the CS 1.6 console (`~`), copy your `STEAM_0:...` ID, and grant full admin access:
+**RCON** lets you run server commands from your own CS 1.6 console (`rcon_password "your-secret"`, then `rcon <command>`). On first boot, ReZE generates `/data/hlds/cstrike/server.cfg` (`chmod 0600`) with a random `rcon_password` without printing it to container logs.
+
+Inspect your generated password:
 
 ```bash
-docker exec reze sh -c 'mkdir -p /data/hlds/cstrike/addons/reze/configs && echo "\"STEAM_0:1:12345678\" \"\" \"abcdefghijklm\" \"ce\"" >> /data/hlds/cstrike/addons/reze/configs/users.ini'
+docker exec reze \
+  grep '^rcon_password' /data/hlds/cstrike/server.cfg
 ```
 
-*(If you installed without Docker via `./scripts/install.sh`, pass `--admin-steamid STEAM_0:1:12345678` or edit `hlds/cstrike/addons/reze/configs/users.ini`.)*
-
-Run `reze_reload` via RCON (or restart the container) to unlock `/zeadmin`, `/bossedit`, `/laseredit`, `/materiaedit`, and `/zones` in-game.
-
-### Set server name, RCON password & bot count
-
-**RCON** lets you run server commands from your own CS 1.6 console (`rcon_password "your-secret"`, then `rcon <command>`). Edit `/data/hlds/cstrike/server.cfg` inside the volume (or pass commands with `docker exec`):
+Or set your own server name and RCON password inside `/data/hlds/cstrike/server.cfg`:
 
 ```ini
 hostname "My Zombie Escape Server [ReZE]"
 rcon_password "change-this-strong-password"
 ```
 
+### Add your SteamID (`users.ini`)
+
+A **SteamID** (`STEAM_0:X:Y`) is your unique player ID. While connected to your server, run `status` in the CS 1.6 console (`~`), copy your `STEAM_0:...` ID, and grant full admin access:
+
+```bash
+docker exec reze sh -c '\
+  mkdir -p /data/hlds/cstrike/addons/reze/configs && \
+  echo "\"STEAM_0:1:12345678\" \"\" \"abcdefghijklm\" \"ce\"" \
+    >> /data/hlds/cstrike/addons/reze/configs/users.ini'
+```
+
+*(If you installed without Docker via `./scripts/install.sh`, pass `--admin-steamid STEAM_0:1:12345678` or edit `hlds/cstrike/addons/reze/configs/users.ini`.)*
+
+Run `rcon reze_reload` from CS 1.6 (or `docker restart reze`) to unlock `/zeadmin`, `/bossedit`, `/laseredit`, `/materiaedit`, and `/zones` in-game.
+
+### Tune YaPB bot count (`bots.local.json`)
+
 ReZE fills empty slots up to **15 players** using YaPB bots so rounds work even solo:
 - **Temporary change (RCON):** `rcon reze_bot_quota 8` (use `0` for humans only).
-- **Permanent setting (`/data/hlds/cstrike/addons/reze/configs/bots.json`):** change `"target_total": 15`.
+- **Permanent setting (upgrade-safe overlay):** create `/data/hlds/cstrike/addons/reze/configs/bots.local.json` (plain `bots.json` is overwritten on image updates):
+
+```bash
+docker exec reze sh -c '\
+  printf "{\n  \"yapb\": { \"target_total\": 15 }\n}\n" \
+    > /data/hlds/cstrike/addons/reze/configs/bots.local.json'
+```
+
+### Default Language (`pt`/`es`/`tr`/`ro`/`fr`) & `/lang`
+
+ReZE ships 6 in-game languages: `en`, `es`, `pt`, `tr`, `ro`, and `fr`. Players can switch anytime with `/lang` in chat.
+
+- **Docker:** pass `-e REZE_LANG=pt` (or `es`/`tr`/`ro`/`fr`) on first run.
+- **Installer:** pass `./scripts/install.sh --lang pt`.
+- **Existing server (upgrade-safe overlay):** write `core.local.json`:
+
+```bash
+docker exec reze sh -c '\
+  printf "{\n  \"i18n\": { \"default_lang\": \"pt\" }\n}\n" \
+    > /data/hlds/cstrike/addons/reze/configs/core.local.json'
+```
+
+> [!NOTE]
+> In-game menus, HUD banners, and chat messages are translated across all 6 languages; the optional `/rpg` web UI and Discord companion bot are currently English-only.
 
 ---
 

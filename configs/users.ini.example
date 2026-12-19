@@ -6,15 +6,17 @@
 ; parseUsersIni) with AMXX-compatible syntax, so existing users.ini files keep
 ; working unchanged.
 ;
-; Deploy (from the repo root, after extracting the release tarball into
-; hlds/cstrike/):
-;   cp configs/users.ini.example hlds/cstrike/addons/reze/configs/users.ini
+; Deploy (from hlds/cstrike/ after extracting the release tarball):
+;   cp configs/users.ini.example addons/reze/configs/users.ini
+; (From a Git repo root, use:
+;   cp configs/users.ini.example hlds/cstrike/addons/reze/configs/users.ini)
 ; then edit it. The file is server-local: scripts/deploy.sh --clean protects
 ; addons/reze/configs/users.ini from deletion.
 ;
-; Both paths are read when present (AMXX coexistence mode):
-;   addons/amxmodx/configs/users.ini
-;   addons/reze/configs/users.ini
+; Both paths are read when present (AMXX coexistence mode; AMXX takes
+; precedence over ReZE's users.ini when an identical identity appears in both):
+;   1. addons/amxmodx/configs/users.ini
+;   2. addons/reze/configs/users.ini
 ;
 ; ----------------------------------------------------------------------------
 ; Line format (fields may be quoted with "..."; quotes are optional):
@@ -62,8 +64,8 @@
 ; Config-level admin (flag "h": map change, reze_reload from menu) by IP.
 ; "203.0.113.10" "cfg-pw" "h" "d"
 
-; VIP by name with password (case-sensitive name match, flag "k").
-; "ProPlayer" "vip-pw" "e" "k"
+; VIP by name with password (case-sensitive name match, flag "k", custom flag "t" = VIP).
+; "ProPlayer" "vip-pw" "t" "k"
 
 ; --- Alternative without users.ini ------------------------------------------
 ; You can also list admin SteamIDs directly in configs/reze/core.json:

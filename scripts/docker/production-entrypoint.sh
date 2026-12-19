@@ -145,8 +145,11 @@ seed_reze() {
     # Existing volumes preserve owner config, but upgrades must still merge
     # required managed plugin entries. In particular, pre-YaPB volumes may
     # already have plugins.ini without yapb.so.
-    python3 /opt/reze/scripts/install_assets.py configure-cstrike \
-        --repo-root /opt/reze --hlds-dir "$HLDS_DIR" --no-amxx
+    local cfg_args=(--repo-root /opt/reze --hlds-dir "$HLDS_DIR" --no-amxx)
+    if [[ -n "${REZE_LANG:-}" ]]; then
+        cfg_args+=(--lang "$REZE_LANG")
+    fi
+    python3 /opt/reze/scripts/install_assets.py configure-cstrike "${cfg_args[@]}"
     if (( generated_server_cfg == 1 )) && [[ -f "$CSTRIKE_DIR/server.cfg" ]]; then
         echo "[reze-image] Generated server.cfg with random rcon_password (inspect via: docker exec <container> grep '^rcon_password' /data/hlds/cstrike/server.cfg)."
     fi

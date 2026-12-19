@@ -242,7 +242,7 @@
     "help_combat_1": "^4[Aide ReZE]^1 Combat: ^3/guns^1 armes, ^3/shop^1 boutique, ^3/skills^1 competences, ^3/unstuck^1 debloquer.",
     "help_combat_2": "Classes Zombie: ^3/zclass^1. Leader: ^3/vl^1 voter, ^3/leader^1 menu, ^3/mark^1 balise.",
     "help_rpg_1": "^4[Aide ReZE]^1 RPG et Profil: ^3/rpg^1 arbre de talents et exploits; ^3/ze^1 affiche niveau/XP/AP.",
-    "help_rpg_2": "Gagne XP et AP en jouant - depense tes points dans les arbres RPG humain et zombie.",
+    "help_rpg_2": "Gagne XP (niveau = SP) et AP - depense tes SP dans /rpg et tes AP dans /shop.",
     "help_team_1": "^4[Aide ReZE]^1 Carte: ^3/rtv^1 voter changement, ^3/nominate <carte>^1 nominer, ^3/mapvote^1 menu vote.",
     "help_team_2": "Info carte: ^3/timeleft^1, ^3/currentmap^1, ^3/nextmap^1. ^3/spec^1 spectateur, ^3/join^1 rejoindre CT.",
     "help_prefs_1": "^4[Aide ReZE]^1 Preferences: ^3/hud^1 reglages HUD, ^3/hide [off|near|all|<rayon>]^1 masquer allies.",

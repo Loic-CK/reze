@@ -103,7 +103,8 @@ Tune per-weapon knockback in `addons/reze/configs/weapons.json` (`knockback`, `b
 ## 6. Storage, External FastDL & the 512 Precache Budget
 
 - **No SQL required:** Profiles (AP, XP, RPG nodes, Feats, PBKDF2 hashes) save as per-player JSON under `addons/reze/data/profiles/` with `_index.json` and snapshots in `profiles_backups/`. Legacy nVault, SQLite, MySQL dump, and CSV progression data can be imported offline without wiping player progress via [Section 7](#7-zero-wipe-profile-migration-nvault-sqlite-mysql-dump--csv).
-- **Existing FastDL:** Keep your plain-`http://` Nginx/Apache/CDN `sv_downloadurl` for maps, models, sprites, and sounds. `scripts/fastdl.py` is only needed if you host the optional `/rpg` web UI (behind an HTTPS reverse proxy).
+- **Existing FastDL:** Keep your plain-`http://` Nginx/Apache/CDN `sv_downloadurl` for maps, models, sprites, and sounds. Run `./scripts/fastdl.sh start` (from `hlds/cstrike/` on tarball installs, or `./scripts/fastdl.sh start` from repo root) only if you want ReZE's built-in FastDL / optional `/rpg` web UI (behind an HTTPS reverse proxy).
+- **Pterodactyl / single-port hosts:** Shared panels that expose only a single UDP/TCP game allocation cannot expose the sidecar's port `8080`. Keep your external `sv_downloadurl` and leave `FASTDL=0`, or request an extra port allocation for FastDL / `/rpg`.
 - **512 GoldSrc precache limit:** When pairing prop-heavy `ze_*` maps with 10+ Escapers-Zone custom weapons (`cs_weap_models_api`), check `reze_precache_status` and trim unused claw models or disable unused bosses/Materia per map in `configs/reze/maps/<map>.json`. The `configs/reze/precache.json` Unprecacher (`block_models` / `block_sounds` / `block_generic` / `replace_*` lists) can also strip or swap unused precaches globally.
 
 ---
@@ -112,7 +113,14 @@ Tune per-weapon knockback in `addons/reze/configs/weapons.json` (`knockback`, `b
 
 Use [`scripts/migrate_ez_profiles.py`](../scripts/migrate_ez_profiles.py) (pure Python 3 stdlib, zero external dependencies) to convert existing Escapers-Zone / Zombie Escape Rebuild v1.3 progression into ReZE Schema v1 profiles (`addons/reze/data/profiles/*.json` + `_index.json`).
 
-Always preview with `--dry-run` first. When writing into an existing `profiles/` directory, the importer snapshots all current JSON files into `addons/reze/data/profiles_backups/pre_migrate_<YYYYMMDD_HHMMSS>/` before touching any file.
+> [!TIP]
+> **SFTP / tarball installs:** `migrate_ez_profiles.py` lives in the Git repo, not inside `reze-native-vX.Y.Z.tar.gz`. Fetch the single standalone file locally before running it against a downloaded `profiles/` folder:
+>
+> ```bash
+> curl -fsSLO https://gitlab.com/reze-cs/reze/-/raw/v3.0.0-beta.3/scripts/migrate_ez_profiles.py
+> ```
+
+Always preview with `--dry-run` first. Imported XP is automatically lifted to the cumulative XP floor for the imported level via `reconcile_xp_level()` so players never end up below the threshold of their migrated level. When writing into an existing `profiles/` directory, the importer snapshots all current JSON files into `addons/reze/data/profiles_backups/pre_migrate_<YYYYMMDD_HHMMSS>/` before touching any file.
 
 ### AMXX nVault (`.vault`)
 

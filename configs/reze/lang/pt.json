@@ -242,7 +242,7 @@
     "help_combat_1": "^4[Ajuda ReZE]^1 Combate: ^3/guns^1 armas, ^3/shop^1 itens, ^3/skills^1 habilidades, ^3/unstuck^1 destravar.",
     "help_combat_2": "Classes Zumbi: ^3/zclass^1. Lider: ^3/vl^1 votar, ^3/leader^1 menu, ^3/mark^1 marca.",
     "help_rpg_1": "^4[Ajuda ReZE]^1 RPG e Perfil: ^3/rpg^1 arvore de habilidades e feitos; ^3/ze^1 mostra nivel/XP/AP.",
-    "help_rpg_2": "Ganhe XP e AP jogando - gaste AP nas arvores RPG para montar builds de humano e zumbi.",
+    "help_rpg_2": "Ganhe XP (suba de nivel para SP) e AP - gaste SP em /rpg e AP em /shop.",
     "help_team_1": "^4[Ajuda ReZE]^1 Mapa: ^3/rtv^1 votar troca, ^3/nominate <mapa>^1 indicar, ^3/mapvote^1 menu de voto.",
     "help_team_2": "Info mapa: ^3/timeleft^1, ^3/currentmap^1, ^3/nextmap^1. ^3/spec^1 assistir, ^3/join^1 voltar CT.",
     "help_prefs_1": "^4[Ajuda ReZE]^1 Preferencias: ^3/hud^1 ajustes HUD, ^3/hide [off|near|all|<raio>]^1 ocultar aliados.",
