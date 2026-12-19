@@ -441,6 +441,55 @@ class DockerTest(unittest.TestCase):
             for retired in ("old.json", "maps/ze_old.json"):
                 self.assertFalse((dst / retired).exists(), f"expected deleted: {retired}")
 
+    def test_production_entrypoint_replaces_stock_server_cfg_on_fresh_volume(self):
+        entrypoint = (ROOT / "scripts/docker/production-entrypoint.sh").read_text(encoding="utf-8")
+        self.assertIn("grep -qiE 'reze|rcon_password'", entrypoint)
+        self.assertIn("docker exec <container> grep '^rcon_password'", entrypoint)
+        # Extract the fresh-volume server.cfg guard and verify both stock & custom cases.
+        match = re.search(
+            r'(?ms)(    local generated_server_cfg=0\n.*?    fi)',
+            entrypoint,
+        )
+        self.assertIsNotNone(match, "fresh-volume server.cfg guard not found")
+        snippet = match.group(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "server.cfg"
+
+            def run_guard(previous: str, content: str | None) -> tuple[bool, str]:
+                if content is None:
+                    cfg.unlink(missing_ok=True)
+                else:
+                    cfg.write_text(content, encoding="utf-8")
+                script = (
+                    "set -euo pipefail\n"
+                    f'CSTRIKE_DIR="{tmp}"\n'
+                    f'previous="{previous}"\n'
+                    "fn() {\n"
+                    f"{snippet}\n"
+                    'echo "$generated_server_cfg"\n'
+                    "}\n"
+                    "fn\n"
+                )
+                proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+                return cfg.exists(), proc.stdout.strip()
+
+            # Stock Valve server.cfg on fresh volume is removed so configure-cstrike generates ReZE's.
+            exists, flag = run_guard("", "sv_lan 0\nhostname \"Counter-Strike 1.6\"\n")
+            self.assertFalse(exists)
+            self.assertEqual(flag, "1")
+            # Operator-supplied server.cfg with rcon_password is preserved.
+            exists, flag = run_guard("", 'rcon_password "custom"\n')
+            self.assertTrue(exists)
+            self.assertEqual(flag, "0")
+            # Operator-supplied server.cfg referencing ReZE is preserved.
+            exists, flag = run_guard("", "// ReZE custom config\n")
+            self.assertTrue(exists)
+            self.assertEqual(flag, "0")
+            # Existing volume (non-empty previous marker) never removes server.cfg.
+            exists, flag = run_guard("3.0.0-beta.3", "sv_lan 0\n")
+            self.assertTrue(exists)
+            self.assertEqual(flag, "0")
+
     def test_dockerfiles_pin_digests_and_keep_build_stages_on_bullseye(self):
         pin_re = re.compile(r"^FROM\s+([^\s]+@sha256:[0-9a-f]{64})(?:\s+AS\s+(\S+))?$", re.MULTILINE)
 
@@ -455,6 +504,14 @@ class DockerTest(unittest.TestCase):
         self.assertNotIn("cacert.pem", prod)
         self.assertIn("apt-get upgrade", prod)
         self.assertGreater(prod.index("ARG REZE_TAG"), prod.index("install-assets"))
+        self.assertGreater(
+            prod.index("chown -R reze:reze /opt/reze-seed"),
+            prod.index("configure-cstrike"),
+        )
+
+        # cloudbuild.release.yaml must verify every file under /opt/reze-seed is readable as UID 1000
+        release_ci = (ROOT / "cloudbuild.release.yaml").read_text(encoding="utf-8")
+        self.assertIn('find /opt/reze-seed ! -readable', release_ci)
 
         # Dockerfile: server-base on digest-pinned bookworm-slim; node/dev/cross stay on bullseye-slim
         dev_df = (ROOT / "scripts/docker/Dockerfile").read_text(encoding="utf-8")

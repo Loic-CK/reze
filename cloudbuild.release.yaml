@@ -172,6 +172,7 @@ steps:
             test -f /opt/reze-seed/hlds/cstrike/addons/amxmodx/modules/reze_ez_amxx_i386.so
             test -d /opt/reze-seed/hlds/cstrike/addons/reze/scripts
             test -d /opt/reze-seed/hlds/cstrike/addons/reze/configs
+            test -z "$$(find /opt/reze-seed ! -readable)"
             test ! -e /opt/reze-seed/hlds/cstrike/server.cfg
           '
         # Fail closed on fixable CRITICAL/HIGH vulnerabilities before pushing.

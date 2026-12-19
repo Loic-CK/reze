@@ -129,11 +129,27 @@ seed_reze() {
         printf '%s\n' "$VERSION" > "$MARKER"
     fi
 
+    # On a fresh volume, Valve's SteamCMD ships a stock server.cfg without
+    # ReZE settings or rcon_password. Remove only that stock file so
+    # configure-cstrike generates ReZE's 0600 server.cfg with a random
+    # rcon_password, while preserving any operator-premounted custom config.
+    local generated_server_cfg=0
+    if [[ -z "$previous" && -f "$CSTRIKE_DIR/server.cfg" ]] \
+        && ! grep -qiE 'reze|rcon_password' "$CSTRIKE_DIR/server.cfg"; then
+        rm -f "$CSTRIKE_DIR/server.cfg"
+        generated_server_cfg=1
+    elif [[ -z "$previous" && ! -e "$CSTRIKE_DIR/server.cfg" ]]; then
+        generated_server_cfg=1
+    fi
+
     # Existing volumes preserve owner config, but upgrades must still merge
     # required managed plugin entries. In particular, pre-YaPB volumes may
     # already have plugins.ini without yapb.so.
     python3 /opt/reze/scripts/install_assets.py configure-cstrike \
         --repo-root /opt/reze --hlds-dir "$HLDS_DIR" --no-amxx
+    if (( generated_server_cfg == 1 )) && [[ -f "$CSTRIKE_DIR/server.cfg" ]]; then
+        echo "[reze-image] Generated server.cfg with random rcon_password (inspect via: docker exec <container> grep '^rcon_password' /data/hlds/cstrike/server.cfg)."
+    fi
     if [[ -f "$HLDS_DIR/steamclient.so" && ! -e "$HOME/.steam/sdk32/steamclient.so" ]]; then
         mkdir -p "$HOME/.steam/sdk32"
         ln -s "$HLDS_DIR/steamclient.so" "$HOME/.steam/sdk32/steamclient.so"

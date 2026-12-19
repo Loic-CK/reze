@@ -52,6 +52,7 @@ RUN chmod 755 /usr/local/bin/reze-entrypoint /usr/local/bin/reze-healthcheck /op
     && python3 /opt/reze/scripts/install_assets.py configure-cstrike \
         --repo-root /opt/reze --hlds-dir /opt/reze-seed/hlds --no-amxx --public-ip 127.0.0.1 \
     && rm -f /opt/reze-seed/hlds/cstrike/server.cfg \
+    && chown -R reze:reze /opt/reze-seed \
     && rm -rf /tmp/reze-release
 
 ENV HOME=/data/home \

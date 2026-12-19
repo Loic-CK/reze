@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Docker first-boot crash-loop on `server:beta` where
+  `/opt/reze-seed/hlds/cstrike/addons/reze/configs/users.ini` was left
+  `0600 root:root` after `configure-cstrike` ran in `production.Dockerfile`:
+  added `chown -R reze:reze /opt/reze-seed` after `configure-cstrike`, added a
+  UID-1000 readability assertion (`find /opt/reze-seed ! -readable`) to
+  `cloudbuild.release.yaml`, and updated `production-entrypoint.sh` to replace
+  Valve's stock `server.cfg` on fresh volumes (preserving any custom config
+  mentioning `rcon_password` or `ReZE`) while printing how to inspect the
+  generated `rcon_password` without logging its value.
+
 ### Changed
 
 - Updated `README.md` clone snippet to `--branch v3.0.0-beta.3` and aligned
