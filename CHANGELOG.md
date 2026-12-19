@@ -12,13 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Triaged the SonarQube baseline (`sonar-project.properties` multicriteria
-  exclusions for non-LLM CLI rules under `scripts/**/*.py` and CEF1 CSS/JS
-  fallbacks under `scripts/web/rpg*`) and resolved Phase 1 security/reliability
-  findings:
+  exclusions scoped to CLI/installer/docker modules — not `scripts/fastdl/**`
+  or `scripts/discord_bot/**` handlers — and CEF1 CSS/JS fallbacks under
+  `scripts/web/rpg*`) and resolved Phase 1 security/reliability findings:
   - `native/scripts/modules/profiles/auth.js`: removed the `Math.random()`
     fallback in `randomHex()` so CSPRNG failures fail closed.
   - `native/scripts/modules/admin/commands/core.js`: fixed the dead
-    `reloadConfig()` error branch check.
+    `reloadConfig()` error branch check and surfaced `cfg.getDiagnostics()`
+    issues when present.
   - `native/scripts/addons/weapons.js`: removed unused extra argument in
     `openPrimaryMenu(id)` calls.
   - `scripts/discord_bot/ws_client.py`: pinned `ssl.TLSVersion.TLSv1_2` as the
@@ -42,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     and `_SONAR_WAIT_GATE` transition criteria.
   - Python/JS/HTML P3 hygiene fixes (`check_agent_docs.py`,
     `check_js_modules.py`, `_dependencies.py`, `sync_roadmap_gitlab.py`,
+    `_common.py` tightening extracted executable permissions to `0o755`,
     `rpg_tree.html`, `discord_bridge.js`, `banners.js`, `menu.js`).
 - Resolved Phase 3 native C++20 SonarQube findings (restart `./start.sh` once
   to load the updated native plugin):

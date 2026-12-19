@@ -44,7 +44,7 @@ done
 echo "[run-coverage.sh] Output directory: $OUT_DIR"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
-    echo "[DRY-RUN] Python: python3 -m coverage run --data-file \"$OUT_DIR/.coverage\" -m unittest discover -s tests -p \"test_*.py\""
+    echo "[DRY-RUN] Python: python3 -m coverage run --source=scripts --omit='tests/*' --data-file \"$OUT_DIR/.coverage\" -m unittest discover -s tests -p \"test_*.py\""
     echo "[DRY-RUN] Python: python3 -m coverage xml --data-file \"$OUT_DIR/.coverage\" -o \"$OUT_DIR/python-coverage.xml\""
     echo "[DRY-RUN] Node:   node --experimental-vm-modules --test --experimental-test-coverage --test-reporter=lcov --test-coverage-exclude='tests/**' tests/*_test.mjs > \"$OUT_DIR/lcov.info\""
     if [[ "$SKIP_CPP" -eq 1 ]]; then
@@ -63,7 +63,7 @@ if python3 -m coverage --version >/dev/null 2>&1; then
     echo "[run-coverage.sh] Running Python unittest under coverage.py..."
     if (
         cd "$ROOT_DIR" &&
-        python3 -m coverage run --data-file "$OUT_DIR/.coverage" -m unittest discover -s tests -p "test_*.py" &&
+        python3 -m coverage run --source=scripts --omit='tests/*' --data-file "$OUT_DIR/.coverage" -m unittest discover -s tests -p "test_*.py" &&
         python3 -m coverage xml --data-file "$OUT_DIR/.coverage" -o "$OUT_DIR/python-coverage.xml" &&
         python3 -m coverage report --data-file "$OUT_DIR/.coverage" > "$OUT_DIR/python-coverage.txt"
     ); then
