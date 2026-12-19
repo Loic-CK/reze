@@ -22,6 +22,7 @@ substitutions:
   _SONAR_ORG: ''
   _SONAR_PROJECT_KEY: ''
   _SONAR_WAIT_GATE: 'false'
+  _GIT_REPO_URL: 'https://gitlab.com/reze-cs/reze.git'
 
 availableSecrets:
   secretManager:
@@ -103,6 +104,8 @@ steps:
   - id: 'sonar-scan'
     name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
     waitFor: ['export-compile-commands', 'stage-sonar-scanner', 'run-coverage']
+    env:
+      - 'BRANCH_NAME=$BRANCH_NAME'
     secretEnv: ['SONAR_TOKEN']
     entrypoint: 'bash'
     args:
@@ -113,6 +116,20 @@ steps:
           export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends default-jre-headless
+        fi
+        if [[ -d .git ]] \
+          && [[ "$$(git -c safe.directory='*' rev-parse --is-shallow-repository 2>/dev/null || echo false)" == "true" ]]; then
+          TARGET_BRANCH="$${BRANCH_NAME:-main}"
+          echo "[sonar] Shallow clone detected; unshallowing Git history (branch=$${TARGET_BRANCH})..."
+          if ! GIT_TERMINAL_PROMPT=0 git -c safe.directory='*' fetch --unshallow --no-tags origin 2>/dev/null; then
+            GIT_TERMINAL_PROMPT=0 git -c safe.directory='*' fetch --unshallow --no-tags \
+              "${_GIT_REPO_URL}" "refs/heads/$${TARGET_BRANCH}:refs/remotes/origin/$${TARGET_BRANCH}" \
+              || GIT_TERMINAL_PROMPT=0 git -c safe.directory='*' fetch --unshallow --no-tags "${_GIT_REPO_URL}" \
+              || echo "[sonar] WARNING: unable to unshallow repository; continuing with shallow clone." >&2
+          fi
+          SHALLOW_STATE="$$(git -c safe.directory='*' rev-parse --is-shallow-repository 2>/dev/null || echo unknown)"
+          COMMIT_COUNT="$$(git -c safe.directory='*' rev-list --count HEAD 2>/dev/null || echo unknown)"
+          echo "[sonar] Git history ready (shallow=$${SHALLOW_STATE}, commits=$${COMMIT_COUNT})"
         fi
         /workspace/.sonar-scanner/bin/sonar-scanner \
           -Dsonar.organization="${_SONAR_ORG}" \

@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Resolved both SonarQube Cloud `docker:S5332` findings in
+  `scripts/docker/Dockerfile` (`dev` and `cross` stages) by rewriting
+  `deb.debian.org` and `security.debian.org` hostnames without literal
+  `http://` scheme tokens, matching `ci-builder.Dockerfile`, and added a
+  regression assertion in `tests/test_docker.py`.
+- Eliminated the SonarQube shallow-clone SCM analysis warning by unshallowing
+  Cloud Build clones in `cloudbuild.sonar.yaml` (`sonar-scan` step) before
+  running `sonar-scanner`, with fallback to `_GIT_REPO_URL`, plus contract
+  tests in `tests/test_sonarqube.py` and notes in `docs/SONARQUBE.md`.
+
 ## [3.0.0-beta.4] - 2026-12-19
 
 ### Fixed

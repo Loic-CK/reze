@@ -40,6 +40,8 @@ class TestSonarQubeSetup(unittest.TestCase):
         )
         for step_id in ("check-sonar-config", "stage-sonar-scanner", "export-compile-commands", "run-coverage"):
             self.assertNotIn("secretEnv", steps[step_id])
+        self.assertEqual(data["substitutions"]["_GIT_REPO_URL"], "https://gitlab.com/reze-cs/reze.git")
+        self.assertEqual(steps["sonar-scan"]["env"], ["BRANCH_NAME=$BRANCH_NAME"])
         self.assertEqual(steps["sonar-scan"]["secretEnv"], ["SONAR_TOKEN"])
         self.assertRegex(
             steps["stage-sonar-scanner"]["name"],
@@ -49,6 +51,8 @@ class TestSonarQubeSetup(unittest.TestCase):
         scan_script = " ".join(steps["sonar-scan"]["args"])
         self.assertIn("/workspace/.sonar-scanner/bin/sonar-scanner", scan_script)
         self.assertIn("default-jre-headless", scan_script)
+        self.assertIn("--is-shallow-repository", scan_script)
+        self.assertIn("fetch --unshallow", scan_script)
         export_script = " ".join(steps["export-compile-commands"]["args"])
         self.assertIn("CMAKE_EXPORT_COMPILE_COMMANDS=ON", export_script)
         self.assertIn("scripts/lib/paths.sh", export_script)

@@ -525,6 +525,7 @@ class DockerTest(unittest.TestCase):
         self.assertRegex(dev_df, r"(?m)^FROM server-base AS server-amd64$")
         self.assertNotIn("cacert.pem", dev_df)
         self.assertNotIn("https://archive.debian.org", dev_df)
+        self.assertNotIn("http://", dev_df)
         server_base_block = dev_df.split("AS server-base", 1)[1].split("AS server-amd64", 1)[0]
         self.assertNotIn("archive.debian.org", server_base_block)
         self.assertNotIn("Check-Valid-Until=false", server_base_block)

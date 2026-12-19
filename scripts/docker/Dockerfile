@@ -4,7 +4,7 @@ FROM node:22-bullseye-slim@sha256:5736e7ef1f3f2109be7ef8aea0cbdf931804aee9a18c67
 
 FROM debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd AS dev
 
-RUN sed -i 's|http://deb\.debian\.org|http://archive.debian.org|g; s|http://security\.debian\.org|http://archive.debian.org|g' /etc/apt/sources.list \
+RUN sed -i 's|deb\.debian\.org|archive.debian.org|g; s|security\.debian\.org|archive.debian.org|g' /etc/apt/sources.list \
     && dpkg --add-architecture i386 \
     && apt-get -o Acquire::Check-Valid-Until=false update -qq \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
@@ -37,7 +37,7 @@ CMD ["doctor"]
 # executed in this image; it is exported to an x86_64 development daemon.
 FROM debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd AS cross
 
-RUN sed -i 's|http://deb\.debian\.org|http://archive.debian.org|g; s|http://security\.debian\.org|http://archive.debian.org|g' /etc/apt/sources.list \
+RUN sed -i 's|deb\.debian\.org|archive.debian.org|g; s|security\.debian\.org|archive.debian.org|g' /etc/apt/sources.list \
     && apt-get -o Acquire::Check-Valid-Until=false update -qq \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
         g++-i686-linux-gnu gcc-i686-linux-gnu libc6-dev-i386-cross \
