@@ -46,6 +46,11 @@ System & Execution Control:
   --no-start                     Do not start the server after installation
   -y, --yes                      Non-interactive mode (no prompts; implies --no-start unless --start)
   -h, --help                     Show this help message
+
+Mirror Environment Overrides:
+  REZE_YAPB_MIRROR_URL           Custom YaPB tarball URL tried before upstream/default mirror
+  REZE_ASSETS_URL                Override pre-packed custom assets bundle URL
+  REZE_ASSETS_SHA256             Required SHA-256 when REZE_ASSETS_URL overrides the default
 EOF
 }
 

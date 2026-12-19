@@ -421,14 +421,12 @@ def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
             "Downloading custom zombie models and core ZE map "
             f"(extractor={extractor[0]})..."
         )
-        jp4_arc = os.path.join(
-            cache_dir, api.UPSTREAM_ASSET_ARCHIVES["jp4"]["filename"]
-        )
-        api.download_file(
-            api.UPSTREAM_ASSET_ARCHIVES["jp4"]["url"],
-            jp4_arc,
-            api.UPSTREAM_ASSET_ARCHIVES["jp4"]["sha256"],
-        )
+        jp4_spec = api.UPSTREAM_ASSET_ARCHIVES["jp4"]
+        jp4_arc = os.path.join(cache_dir, jp4_spec["filename"])
+        if not api.download_file(jp4_spec["url"], jp4_arc, jp4_spec["sha256"]):
+            raise RuntimeError(
+                f"Core map ze_jurassicpark4 archive unavailable at {jp4_spec['url']}"
+            )
         api.install_map_from_rar(extractor, jp4_arc, cstrike_dir)
 
     for map_name in api.REQUIRED_MAPS:
@@ -441,21 +439,24 @@ def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
         spec = api.UPSTREAM_ASSET_ARCHIVES[map_name]
         map_arc = os.path.join(cache_dir, spec["filename"])
         api.log(f"Downloading custom map {map_name}...")
-        api.download_file(spec["url"], map_arc, spec["sha256"])
+        if not api.download_file(spec["url"], map_arc, spec["sha256"]):
+            raise RuntimeError(f"Custom map {map_name} archive unavailable at {spec['url']}")
         api.install_map_from_rar(extractor, map_arc, cstrike_dir)
 
     if not api.core_assets_installed(cstrike_dir, args.with_yapb):
         for key in api.REQUIRED_ZOMBIE_MODELS:
             spec = api.UPSTREAM_ASSET_ARCHIVES[key]
             arc = os.path.join(cache_dir, spec["filename"])
-            api.download_file(spec["url"], arc, spec["sha256"])
+            if not api.download_file(spec["url"], arc, spec["sha256"]):
+                raise RuntimeError(f"Player model {key} archive unavailable at {spec['url']}")
             api.install_player_model_from_rar(
                 extractor, arc, cstrike_dir, spec["player_model"]
             )
 
         claw_spec = api.UPSTREAM_ASSET_ARCHIVES["v_claw"]
         claw_arc = os.path.join(cache_dir, claw_spec["filename"])
-        api.download_file(claw_spec["url"], claw_arc, claw_spec["sha256"])
+        if not api.download_file(claw_spec["url"], claw_arc, claw_spec["sha256"]):
+            raise RuntimeError(f"Claw viewmodel archive unavailable at {claw_spec['url']}")
         api.install_claws_from_rar(extractor, claw_arc, cstrike_dir)
 
     api.validate_installed_assets(cstrike_dir)

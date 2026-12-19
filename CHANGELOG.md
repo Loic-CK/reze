@@ -11,6 +11,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Hardened container build, dependency automation, installer mirror, and CI
+  longevity:
+  - Dockerfiles (`scripts/docker/Dockerfile`,
+    `scripts/docker/ci-builder.Dockerfile`,
+    `scripts/docker/production.Dockerfile`): removed mutable
+    `curl.se/ca/cacert.pem` `ADD --checksum` pins (switching archived
+    `bullseye-slim` APT rewrites to `http://archive.debian.org`), added
+    `apt-get upgrade -y -qq --no-install-recommends` on `bookworm-slim` runtime
+    stages, and moved `ARG REZE_TAG` / `org.opencontainers.image.version` into
+    the volatile release layer of `production.Dockerfile` to restore BuildKit
+    layer-cache reuse; updated `tests/test_docker.py`.
+  - Renovate (`renovate.json`): added `ghcr.io/gitleaks/gitleaks` tracking,
+    `bullseye-slim`/`bookworm-slim` distro pin guards, monthly schedule with PR
+    caps (`prHourlyLimit: 1`, `prConcurrentLimit: 2`), grouped CI/container
+    updates, and `dependencyDashboardApproval` for manual SDK/stack bumps;
+    updated `tests/test_release_pipeline.py`.
+  - Installer (`scripts/install_assets.py`, `scripts/install/_provision.py`,
+    `scripts/install/_assets.py`, `scripts/install/_ez_items.py`,
+    `scripts/install/cli.sh`): added fail-fast `download_file()` return-value
+    checks with artifact/URL context, a 3-attempt SteamCMD manifest retry loop,
+    AMX Mod X `1.10.0-git5488` GitLab Generic Package fallback mirrors with
+    generalized `STACK_ARTIFACTS` fallback lookup, and mirror env var docs in
+    `cli.sh --help`; added coverage in `tests/test_asset_mirror.py`.
+  - Operations docs (`docs/GCP_CI.md`, `docs/RETENTION.md`,
+    `docs/OPERATIONS.md`): added a 1-year `gitlab-ci-token` rotation runbook,
+    Mend-hosted Renovate setup note, 60-day GitHub Actions cron pause note,
+    quarterly GitLab Registry cleanup check, and YaPB/AMXX mirror verification
+    and seeding snippets.
 - Triaged the SonarQube baseline (`sonar-project.properties` multicriteria
   exclusions scoped to CLI/installer/docker modules — not `scripts/fastdl/**`
   or `scripts/discord_bot/**` handlers — and CEF1 CSS/JS fallbacks under

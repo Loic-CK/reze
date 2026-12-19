@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import http.server
 import os
@@ -13,6 +14,7 @@ import tempfile
 import threading
 import unittest
 from unittest import mock
+import urllib.error
 
 import yaml
 
@@ -22,7 +24,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import install_assets as ia  # noqa: E402
-from install import _common  # noqa: E402
+from install import _common, _provision  # noqa: E402
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -192,6 +194,157 @@ class TestYapbMirrorConfig(unittest.TestCase):
             self.assertTrue(ok)
             self.assertEqual(srv.requests, ["/yapb.tar.xz"])
             self.assertEqual(Path(dest).read_bytes(), payload)
+
+
+class TestAmxxMirrorConfig(unittest.TestCase):
+    def test_amxx_artifacts_define_gitlab_fallback_mirrors(self):
+        for key, suffix in (("amxx_base", "base"), ("amxx_cstrike", "cstrike")):
+            spec = ia.STACK_ARTIFACTS[key]
+            expected_mirror = (
+                f"https://gitlab.com/api/v4/projects/{ia.DEFAULT_GITLAB_PROJECT_ID}"
+                f"/packages/generic/amxmodx/1.10.0-git5488/"
+                f"amxmodx-1.10.0-git5488-{suffix}-linux.tar.gz"
+            )
+            self.assertEqual(spec["fallback_urls"], [expected_mirror])
+            self.assertRegex(spec["sha256"], r"^[0-9a-f]{64}$")
+
+    def test_download_file_facade_wires_amxx_fallback_and_verifies_sha256(self):
+        good = b"mirrored-amxx-archive"
+        bad = b"tampered-amxx-archive"
+        expected = _sha256_bytes(good)
+        amxx_spec = ia.STACK_ARTIFACTS["amxx_base"]
+        with _FixtureServer({"/bad": (200, bad), "/good": (200, good)}) as srv, \
+                tempfile.TemporaryDirectory() as tmp:
+            patched = dict(ia.STACK_ARTIFACTS)
+            patched["amxx_base"] = dict(
+                amxx_spec,
+                url=srv.url("/bad"),
+                fallback_urls=[srv.url("/good")],
+                sha256=expected,
+            )
+            dest = os.path.join(tmp, "amxx-base.tar.gz")
+            with mock.patch.object(ia, "STACK_ARTIFACTS", patched):
+                ok = ia.download_file(
+                    srv.url("/bad"),
+                    dest,
+                    expected_sha256=expected,
+                    retries=1,
+                )
+            self.assertTrue(ok)
+            self.assertEqual(srv.requests, ["/bad", "/good"])
+            self.assertEqual(Path(dest).read_bytes(), good)
+
+
+class TestDownloadFailFastAndSteamcmdRetry(unittest.TestCase):
+    def test_provision_stack_raises_clear_error_on_404(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = argparse.Namespace(
+                hlds_dir=os.path.join(tmp, "hlds"),
+                cache_dir=os.path.join(tmp, "cache"),
+                with_yapb=False,
+                no_amxx=True,
+                force_configs=False,
+            )
+            with mock.patch.object(ia, "download_file", return_value=False):
+                with self.assertRaisesRegex(RuntimeError, "ReHLDS .* unavailable"):
+                    _provision.cmd_install_stack(args, ia)
+
+    def test_provision_stack_yapb_error_reports_tried_urls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = argparse.Namespace(
+                hlds_dir=os.path.join(tmp, "hlds"),
+                cache_dir=os.path.join(tmp, "cache"),
+                with_yapb=True,
+                no_amxx=True,
+                force_configs=False,
+            )
+            custom = "https://mirror.example.invalid/yapb.tar.xz"
+
+            def fake_download(url, dest, expected_sha256="", **kwargs):
+                if url == ia.STACK_ARTIFACTS["yapb"]["url"]:
+                    return False
+                Path(dest).parent.mkdir(parents=True, exist_ok=True)
+                Path(dest).write_bytes(b"stub")
+                return True
+
+            with mock.patch.dict(os.environ, {"REZE_YAPB_MIRROR_URL": custom}), \
+                    mock.patch.object(ia, "download_file", side_effect=fake_download), \
+                    mock.patch.object(ia, "safe_extract_zip", return_value=[]):
+                with self.assertRaisesRegex(RuntimeError, re.escape(custom)):
+                    _provision.cmd_install_stack(args, ia)
+
+    def test_install_assets_raises_clear_error_on_404(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = argparse.Namespace(
+                cstrike_dir=os.path.join(tmp, "cstrike"),
+                cache_dir=os.path.join(tmp, "cache"),
+                assets_archive="",
+                with_yapb=False,
+                with_ez_items=False,
+                force=True,
+            )
+            with mock.patch.dict(os.environ, {"REZE_ASSETS_URL": ""}), \
+                    mock.patch.object(ia, "find_rar_extractor", return_value=("7z", ["x"])), \
+                    mock.patch.object(ia, "download_file", return_value=False):
+                with self.assertRaisesRegex(RuntimeError, "ze_jurassicpark4 .* unavailable"):
+                    ia.cmd_install_assets(args)
+
+    def test_install_ez_items_raises_clear_error_on_404(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cstrike = os.path.join(tmp, "cstrike")
+            cache = os.path.join(tmp, "cache")
+            with mock.patch.object(ia, "download_file", return_value=False):
+                with self.assertRaisesRegex(RuntimeError, "Laser Minigun .* unavailable"):
+                    ia.install_ez_extra_items(cstrike, cache, force=True)
+
+    def test_steamcmd_manifest_retries_transient_error_then_succeeds(self):
+        class _FakeResp:
+            def __init__(self, body: bytes) -> None:
+                self._body = body
+
+            def read(self, n: int = -1) -> bytes:
+                return self._body
+
+            def __enter__(self) -> "_FakeResp":
+                return self
+
+            def __exit__(self, *exc_info) -> None:
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            args = argparse.Namespace(
+                steamcmd_dir=os.path.join(tmp, "steamcmd"),
+                cache_dir=os.path.join(tmp, "cache"),
+            )
+            side_effects = [
+                urllib.error.URLError("temporary reset"),
+                _FakeResp(b"manifest-body"),
+            ]
+            with mock.patch.object(_provision.urllib.request, "urlopen", side_effect=side_effects) as m_open, \
+                    mock.patch.object(_provision.time, "sleep") as m_sleep, \
+                    mock.patch.object(ia, "parse_steamcmd_manifest", return_value=[]), \
+                    mock.patch.object(ia, "ensure_executable"), \
+                    mock.patch("os.path.isfile", return_value=True):
+                rc = _provision.cmd_install_steamcmd(args, ia)
+            self.assertEqual(rc, 0)
+            self.assertEqual(m_open.call_count, 2)
+            m_sleep.assert_called_once_with(1)
+
+    def test_steamcmd_manifest_raises_after_retries_exhausted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = argparse.Namespace(
+                steamcmd_dir=os.path.join(tmp, "steamcmd"),
+                cache_dir=os.path.join(tmp, "cache"),
+            )
+            with mock.patch.object(
+                _provision.urllib.request,
+                "urlopen",
+                side_effect=urllib.error.URLError("down"),
+            ) as m_open, mock.patch.object(_provision.time, "sleep") as m_sleep:
+                with self.assertRaisesRegex(RuntimeError, "Failed fetching SteamCMD manifest"):
+                    _provision.cmd_install_steamcmd(args, ia)
+            self.assertEqual(m_open.call_count, 3)
+            self.assertEqual([c.args[0] for c in m_sleep.call_args_list], [1, 2])
 
 
 class TestMirrorReleaseWorkflow(unittest.TestCase):

@@ -11,11 +11,7 @@ FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6c
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-ADD --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12 \
-    https://curl.se/ca/cacert.pem /etc/ssl/certs/ca-certificates.crt
-
-RUN chmod 0644 /etc/ssl/certs/ca-certificates.crt \
-    && apt-get update -qq \
+RUN apt-get update -qq \
     && apt-get install -y -qq --no-install-recommends \
         bash \
         binutils \
@@ -39,11 +35,7 @@ FROM debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d
 ENV DEBIAN_FRONTEND=noninteractive \
     REZE_PREBAKED_SDK_DIR=/opt/reze-sdk
 
-ADD --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12 \
-    https://curl.se/ca/cacert.pem /etc/ssl/certs/ca-certificates.crt
-
-RUN chmod 0644 /etc/ssl/certs/ca-certificates.crt \
-    && for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do \
+RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do \
         if [ -f "$f" ]; then \
             sed -i 's|deb\.debian\.org|archive.debian.org|g; s|security\.debian\.org|archive.debian.org|g' "$f"; \
         fi; \

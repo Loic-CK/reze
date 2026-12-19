@@ -781,6 +781,9 @@ class TestReleasePipeline(unittest.TestCase):
         self.assertEqual(cfg["$schema"], "https://docs.renovatebot.com/renovate-schema.json")
         self.assertIn("config:recommended", cfg["extends"])
         self.assertIs(cfg["automerge"], False)
+        self.assertIs(cfg["dependencyDashboard"], True)
+        self.assertTrue(cfg["schedule"])
+        self.assertEqual(cfg["prConcurrentLimit"], 2)
         self.assertTrue(cfg["dockerfile"]["enabled"])
         self.assertTrue(cfg["github-actions"]["enabled"])
         self.assertTrue(cfg["customManagers"])
@@ -788,6 +791,7 @@ class TestReleasePipeline(unittest.TestCase):
         sample_files = {
             "scripts/fetch-sdk.sh": (ROOT / "scripts/fetch-sdk.sh").read_text(encoding="utf-8"),
             "scripts/install_assets.py": (ROOT / "scripts/install_assets.py").read_text(encoding="utf-8"),
+            "cloudbuild.yaml": (ROOT / "cloudbuild.yaml").read_text(encoding="utf-8"),
             "cloudbuild.release.yaml": (ROOT / "cloudbuild.release.yaml").read_text(encoding="utf-8"),
             "cloudbuild.sonar.yaml": (ROOT / "cloudbuild.sonar.yaml").read_text(encoding="utf-8"),
         }
@@ -804,7 +808,17 @@ class TestReleasePipeline(unittest.TestCase):
                 ]
                 self.assertTrue(hits, f"Renovate pattern matched no files: {pattern}")
                 matched_total += len(hits)
-        self.assertGreaterEqual(matched_total, 7)
+        self.assertGreaterEqual(matched_total, 8)
+
+        rules = cfg["packageRules"]
+        bullseye_rule = next(r for r in rules if r.get("matchCurrentValue") == "/bullseye/")
+        bullseye_rx = re.compile(bullseye_rule["allowedVersions"].strip("/"))
+        self.assertRegex("bullseye-slim", bullseye_rx)
+        self.assertRegex("22-bullseye-slim", bullseye_rx)
+        self.assertNotRegex("bookworm-slim", bullseye_rx)
+        for target in ("scripts/fetch-sdk.sh", "scripts/install_assets.py"):
+            rule = next(r for r in rules if target in r.get("matchFileNames", ()))
+            self.assertIs(rule.get("dependencyDashboardApproval"), True)
 
     def test_reproducible_packaging_and_opt_in_ccache(self):
         pkg = (ROOT / "scripts/ci/build-and-package.sh").read_text(encoding="utf-8")

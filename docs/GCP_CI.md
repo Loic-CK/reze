@@ -74,3 +74,26 @@ Helper scripts in `scripts/ci/`:
 Cloud Build 2nd-gen triggers do **not** offer a built-in "cancel previous build on new push" toggle. Two options apply:
 - **Manual / CLI cancellation:** Run `gcloud builds list --ongoing --region=us-central1 --project=YOUR_GCP_PROJECT_ID` and `gcloud builds cancel <BUILD_ID>`.
 - **Optional self-cancellation step (API):** Teams may prepend a `gcloud` step filtering `substitutions.TRIGGER_NAME` and `substitutions.BRANCH_NAME` (excluding the current `BUILD_ID`) and calling `gcloud builds cancel`. This requires granting the build service account `roles/cloudbuild.builds.editor`, so it is intentionally **not** enabled in secretless `cloudbuild.yaml` to preserve least privilege for external MRs.
+
+### Token Rotation (1-Year `gitlab-ci-token`)
+
+Rotate the GitLab Project Access Token (`api`, `read_registry`, `write_registry`) at **~11 months** before expiry (`reze-release-tag` and `reze-ci-images` depend on it):
+1. Create a replacement token in GitLab (`LoicCK/reze` → **Settings → Access Tokens**) and save it with `umask 077` to `/tmp/reze-gitlab-token`.
+2. Add the new Secret Manager version without rebuilding images or modifying triggers:
+   ```bash
+   ./scripts/gcp-ci-setup.sh \
+     --project YOUR_GCP_PROJECT_ID --region us-central1 \
+     --skip-image-build --skip-triggers \
+     --gitlab-token-file /tmp/reze-gitlab-token
+   rm -f /tmp/reze-gitlab-token
+   ```
+3. Verify the next `reze-ci-images` or `reze-release-tag` build succeeds using the new version.
+4. Revoke the old token in GitLab and disable the previous Secret Manager version (`gcloud secrets versions disable <OLD_VERSION> --secret=gitlab-ci-token --project=YOUR_GCP_PROJECT_ID`) to stay within the 6 active versions Always Free cap.
+
+### Automated Dependency Updates (Mend-Hosted Renovate App)
+
+ReZE keeps GitLab shared runners disabled ([`.gitlab-ci.yml`](../.gitlab-ci.yml)) and uses the **Mend-hosted Renovate GitLab.com OAuth app**, consuming **0 Cloud Build minutes** and **0 GitLab CI minutes**. It reads [`renovate.json`](../renovate.json), which schedules grouped CI/container/scanner updates **monthly** (`prHourlyLimit: 1`, `prConcurrentLimit: 2`), locks `bullseye-slim` (`GLIBC <= 2.31`) and `bookworm-slim` base lines, and requires `dependencyDashboardApproval: true` before opening MRs for manual-SHA SDK/stack bumps (`scripts/fetch-sdk.sh`, `scripts/install_assets.py`).
+
+### GitHub Actions 60-Day Cron Pause
+
+GitHub automatically disables scheduled workflows after **60 days without repository commits**. If the read-only GitHub mirror goes quiet, check **Actions → Nightly E2E & Stress → Enable workflow** (or trigger `workflow_dispatch` manually) for [`.github/workflows/nightly-e2e.yml`](../.github/workflows/nightly-e2e.yml). Tag-triggered `.github/workflows/mirror-release.yml` is unaffected.

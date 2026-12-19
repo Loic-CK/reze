@@ -4,11 +4,7 @@ FROM node:22-bullseye-slim@sha256:5736e7ef1f3f2109be7ef8aea0cbdf931804aee9a18c67
 
 FROM debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd AS dev
 
-ADD --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12 \
-    https://curl.se/ca/cacert.pem /etc/ssl/certs/ca-certificates.crt
-
-RUN chmod 0644 /etc/ssl/certs/ca-certificates.crt \
-    && sed -i 's|http://deb\.debian\.org|https://archive.debian.org|g; s|http://security\.debian\.org|https://archive.debian.org|g' /etc/apt/sources.list \
+RUN sed -i 's|http://deb\.debian\.org|http://archive.debian.org|g; s|http://security\.debian\.org|http://archive.debian.org|g' /etc/apt/sources.list \
     && dpkg --add-architecture i386 \
     && apt-get -o Acquire::Check-Valid-Until=false update -qq \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
@@ -41,11 +37,7 @@ CMD ["doctor"]
 # executed in this image; it is exported to an x86_64 development daemon.
 FROM debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd AS cross
 
-ADD --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12 \
-    https://curl.se/ca/cacert.pem /etc/ssl/certs/ca-certificates.crt
-
-RUN chmod 0644 /etc/ssl/certs/ca-certificates.crt \
-    && sed -i 's|http://deb\.debian\.org|https://archive.debian.org|g; s|http://security\.debian\.org|https://archive.debian.org|g' /etc/apt/sources.list \
+RUN sed -i 's|http://deb\.debian\.org|http://archive.debian.org|g; s|http://security\.debian\.org|http://archive.debian.org|g' /etc/apt/sources.list \
     && apt-get -o Acquire::Check-Valid-Until=false update -qq \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
         g++-i686-linux-gnu gcc-i686-linux-gnu libc6-dev-i386-cross \
@@ -81,12 +73,9 @@ CMD ["cross-build"]
 # compile baseline.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS server-base
 
-ADD --checksum=sha256:e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12 \
-    https://curl.se/ca/cacert.pem /etc/ssl/certs/ca-certificates.crt
-
-RUN chmod 0644 /etc/ssl/certs/ca-certificates.crt \
-    && dpkg --add-architecture i386 \
+RUN dpkg --add-architecture i386 \
     && apt-get update -qq \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -qq --no-install-recommends \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
         bash ca-certificates curl libc6:i386 libgcc-s1:i386 libstdc++6:i386 \
         python3 procps iproute2 util-linux \
