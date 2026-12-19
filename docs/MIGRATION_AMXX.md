@@ -117,7 +117,7 @@ Use [`scripts/migrate_ez_profiles.py`](../scripts/migrate_ez_profiles.py) (pure 
 > **SFTP / tarball installs:** `migrate_ez_profiles.py` lives in the Git repo, not inside `reze-native-vX.Y.Z.tar.gz`. Fetch the single standalone file locally before running it against a downloaded `profiles/` folder:
 >
 > ```bash
-> curl -fsSLO https://gitlab.com/reze-cs/reze/-/raw/v3.0.0-beta.3/scripts/migrate_ez_profiles.py
+> curl -fsSLO https://gitlab.com/reze-cs/reze/-/raw/v3.0.0-beta.4/scripts/migrate_ez_profiles.py
 > ```
 
 Always preview with `--dry-run` first. Imported XP is automatically lifted to the cumulative XP floor for the imported level via `reconcile_xp_level()` so players never end up below the threshold of their migrated level. When writing into an existing `profiles/` directory, the importer snapshots all current JSON files into `addons/reze/data/profiles_backups/pre_migrate_<YYYYMMDD_HHMMSS>/` before touching any file.
