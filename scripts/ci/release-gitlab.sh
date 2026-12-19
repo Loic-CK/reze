@@ -13,16 +13,16 @@ set -euo pipefail
 #
 # Environment:
 #   GITLAB_API_URL          Default: https://gitlab.com/api/v4
-#   GITLAB_PROJECT_ENCODED  Default: LoicCK%2Freze
-#   GITLAB_REGISTRY_IMAGE   Default: registry.gitlab.com/loicck/reze
+#   GITLAB_PROJECT_ENCODED  Default: reze-cs%2Freze
+#   GITLAB_REGISTRY_IMAGE   Default: registry.gitlab.com/reze-cs/reze
 #   GITLAB_TOKEN            GitLab Project Access Token (scopes: api, read_registry, write_registry)
 #   TAG_NAME                Release tag (e.g. v3.0.0-beta.1)
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
 GITLAB_API_URL="${GITLAB_API_URL:-https://gitlab.com/api/v4}"
-GITLAB_PROJECT_ENCODED="${GITLAB_PROJECT_ENCODED:-LoicCK%2Freze}"
-GITLAB_REGISTRY_IMAGE="${GITLAB_REGISTRY_IMAGE:-registry.gitlab.com/loicck/reze}"
+GITLAB_PROJECT_ENCODED="${GITLAB_PROJECT_ENCODED:-reze-cs%2Freze}"
+GITLAB_REGISTRY_IMAGE="${GITLAB_REGISTRY_IMAGE:-registry.gitlab.com/reze-cs/reze}"
 ASSETS_VERSION="${REZE_ASSETS_VERSION:-1.0.0}"
 
 require_token() {

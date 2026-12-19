@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-IMAGE_BASE="${REZE_TEST_IMAGE_BASE:-registry.gitlab.com/loicck/reze/server}"
+IMAGE_BASE="${REZE_TEST_IMAGE_BASE:-registry.gitlab.com/reze-cs/reze/server}"
 TAG="${REZE_TEST_TAG:-latest}"
 IMAGE_OVERRIDE="${REZE_TEST_IMAGE:-}"
 CLI_TAG=0

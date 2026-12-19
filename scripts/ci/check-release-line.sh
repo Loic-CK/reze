@@ -7,7 +7,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
 GITLAB_API_URL="${GITLAB_API_URL:-https://gitlab.com/api/v4}"
-GITLAB_PROJECT_ENCODED="${GITLAB_PROJECT_ENCODED:-LoicCK%2Freze}"
+GITLAB_PROJECT_ENCODED="${GITLAB_PROJECT_ENCODED:-reze-cs%2Freze}"
 VERSION_VALUE="$(tr -d '[:space:]' < VERSION)"
 
 if [[ ! "$VERSION_VALUE" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(beta|rc)\.(0|[1-9][0-9]*))?$ ]]; then

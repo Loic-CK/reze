@@ -66,7 +66,7 @@ gdb -batch -ex 'bt full' hlds/hlds_linux <core>
 
 1. **JS/JSON-only regression:** Revert the offending config/custom script change and run `reze_js_reload` / `reze_reload` (or restart once if the server cannot stay up).
 2. **Binary or release regression:** Follow **Binary & Release Rollback** in [../OPERATIONS.md](../OPERATIONS.md#binary--release-rollback):
-   - **Docker:** Stop/remove the container and recreate it pinned to the previous tag (`registry.gitlab.com/loicck/reze/server:vX.Y.Z-beta.N`) reusing `-v reze-data:/data`.
+   - **Docker:** Stop/remove the container and recreate it pinned to the previous tag (`registry.gitlab.com/reze-cs/reze/server:vX.Y.Z-beta.N`) reusing `-v reze-data:/data`.
    - **Bare-metal / tarball:** Restore the previous `reze-native-vX.Y.Z.tar.gz`, working `addons/metamod/plugins.ini`, and `addons/reze/configs/`, then restart `./start.sh`.
 3. **Corrupted player data or post-migration crash:** Restore from `addons/reze/data/profiles_backups/pre_migrate_<timestamp>/` or verify/restore an archive via [logrotate-and-backup.md](logrotate-and-backup.md).
 

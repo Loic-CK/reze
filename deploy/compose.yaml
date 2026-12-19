@@ -16,7 +16,7 @@
 
 services:
   reze:
-    image: "registry.gitlab.com/loicck/reze/server:${REZE_TAG:-latest}"
+    image: "registry.gitlab.com/reze-cs/reze/server:${REZE_TAG:-latest}"
     container_name: reze-server
     restart: unless-stopped
     init: true

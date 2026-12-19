@@ -53,7 +53,7 @@ class TestReleasePipeline(unittest.TestCase):
             rendered = out_file.read_text(encoding="utf-8")
             self.assertIn("Example fix entry.", rendered)
             self.assertNotIn("Older entry.", rendered)
-            self.assertIn("registry.gitlab.com/loicck/reze/server:v2.0.8", rendered)
+            self.assertIn("registry.gitlab.com/reze-cs/reze/server:v2.0.8", rendered)
             self.assertIn("reze-native-v2.0.8.tar.gz", rendered)
             self.assertIn("or `:latest`", rendered)
 
@@ -682,8 +682,8 @@ class TestReleasePipeline(unittest.TestCase):
             self.assertEqual(
                 calls,
                 [
-                    ("POST", "/projects/LoicCK%2Freze/releases"),
-                    ("PUT", f"/projects/LoicCK%2Freze/releases/{release_tag}"),
+                    ("POST", "/projects/reze-cs%2Freze/releases"),
+                    ("PUT", f"/projects/reze-cs%2Freze/releases/{release_tag}"),
                 ],
             )
         finally:

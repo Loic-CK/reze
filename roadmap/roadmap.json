@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "project": "LoicCK/reze",
-  "gitlab_url": "https://gitlab.com/LoicCK/reze",
+  "project": "reze-cs/reze",
+  "gitlab_url": "https://gitlab.com/reze-cs/reze",
   "labels": [
     {
       "name": "managed::roadmap",
@@ -144,7 +144,7 @@
       "depends_on": [],
       "playtest_required": false,
       "gitlab_iid": 1,
-      "mr_url": "https://gitlab.com/LoicCK/reze/-/merge_requests/1"
+      "mr_url": "https://gitlab.com/reze-cs/reze/-/merge_requests/1"
     },
     {
       "id": "nextclient-rsa-hwid",
@@ -158,7 +158,7 @@
       "depends_on": [],
       "playtest_required": true,
       "gitlab_iid": 2,
-      "mr_url": "https://gitlab.com/LoicCK/reze/-/merge_requests/2"
+      "mr_url": "https://gitlab.com/reze-cs/reze/-/merge_requests/2"
     },
     {
       "id": "i18n-core",
@@ -172,7 +172,7 @@
       "depends_on": [],
       "playtest_required": true,
       "gitlab_iid": 3,
-      "mr_url": "https://gitlab.com/LoicCK/reze/-/merge_requests/3"
+      "mr_url": "https://gitlab.com/reze-cs/reze/-/merge_requests/3"
     },
     {
       "id": "zero-wipe-ez-importer",
@@ -186,7 +186,7 @@
       "depends_on": [],
       "playtest_required": false,
       "gitlab_iid": 4,
-      "mr_url": "https://gitlab.com/LoicCK/reze/-/merge_requests/4"
+      "mr_url": "https://gitlab.com/reze-cs/reze/-/merge_requests/4"
     },
     {
       "id": "anti-grief-discord-loop",
@@ -202,7 +202,7 @@
       ],
       "playtest_required": true,
       "gitlab_iid": 5,
-      "mr_url": "https://gitlab.com/LoicCK/reze/-/merge_requests/5"
+      "mr_url": "https://gitlab.com/reze-cs/reze/-/merge_requests/5"
     },
     {
       "id": "transparent-bot-tracker-parity",
@@ -218,7 +218,7 @@
       ],
       "playtest_required": false,
       "gitlab_iid": 6,
-      "mr_url": "https://gitlab.com/LoicCK/reze/-/merge_requests/6"
+      "mr_url": "https://gitlab.com/reze-cs/reze/-/merge_requests/6"
     },
     {
       "id": "pre-rc-32slot-soak",
@@ -236,7 +236,7 @@
       ],
       "playtest_required": true,
       "gitlab_iid": 7,
-      "mr_url": "https://gitlab.com/LoicCK/reze/-/merge_requests/8"
+      "mr_url": "https://gitlab.com/reze-cs/reze/-/merge_requests/8"
     },
     {
       "id": "rc-feature-freeze-audit",

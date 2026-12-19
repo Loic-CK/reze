@@ -14,7 +14,7 @@ Drop ReZE onto an existing ReHLDS + AMX Mod X server (custom AMXX, Escapers-Zone
 
 Docker and root SSH are optional.
 
-1. Download `reze-native-vX.Y.Z.tar.gz` from [GitLab Releases](https://gitlab.com/LoicCK/reze/-/releases) and extract it into `cstrike/`.
+1. Download `reze-native-vX.Y.Z.tar.gz` from [GitLab Releases](https://gitlab.com/reze-cs/reze/-/releases) and extract it into `cstrike/`.
 2. Load **ReZE first** in `addons/metamod/plugins.ini`, above ReUnion and AMX Mod X:
    ```ini
    linux addons/reze/dlls/reze_mm_i386.so

@@ -1,6 +1,6 @@
 # Contributing to ReZE
 
-Thank you for contributing to ReZE. Development, issues, and merge requests live on **GitLab**: <https://gitlab.com/LoicCK/reze>. The GitHub repository is a read-only mirror.
+Thank you for contributing to ReZE. Development, issues, and merge requests live on **GitLab**: <https://gitlab.com/reze-cs/reze>. The GitHub repository is a read-only mirror.
 
 For authoritative rules and full workflows, always refer to:
 

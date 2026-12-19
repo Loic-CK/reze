@@ -44,7 +44,7 @@ fetch_gitlab_api_json() {
 
 COMMIT_SHA="${1:-${COMMIT_SHA:-$(git rev-parse HEAD 2>/dev/null || true)}}"
 GITLAB_API_URL="${GITLAB_API_URL:-https://gitlab.com/api/v4}"
-GITLAB_PROJECT_ENCODED="${GITLAB_PROJECT_ENCODED:-LoicCK%2Freze}"
+GITLAB_PROJECT_ENCODED="${GITLAB_PROJECT_ENCODED:-reze-cs%2Freze}"
 CHECK_GITLAB_API="${REZE_CI_CHECK_GITLAB_TAGS:-1}"
 
 # Optional base commit for the push range (GitLab push webhooks provide

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Migrated the canonical GitLab repository, container registry, and package
+  references from `LoicCK/reze` to `reze-cs/reze` (preserving numeric GitLab
+  project ID `89494150` and the read-only GitHub mirror `Loic-CK/reze`).
+
 ### Security
 
 - Hardened container build, dependency automation, installer mirror, and CI

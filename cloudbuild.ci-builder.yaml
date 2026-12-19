@@ -3,11 +3,11 @@
 # Triggered only when scripts/docker/ci-builder.Dockerfile or scripts/fetch-sdk.sh
 # changes (or run manually via `gcloud builds submit --config cloudbuild.ci-builder.yaml`).
 # Publishes:
-#   - registry.gitlab.com/loicck/reze/ci-lint:bookworm
-#   - registry.gitlab.com/loicck/reze/ci-native:bullseye
+#   - registry.gitlab.com/reze-cs/reze/ci-lint:bookworm
+#   - registry.gitlab.com/reze-cs/reze/ci-native:bullseye
 
 substitutions:
-  _REGISTRY_IMAGE: 'registry.gitlab.com/loicck/reze'
+  _REGISTRY_IMAGE: 'registry.gitlab.com/reze-cs/reze'
   _GITLAB_REGISTRY_USER: 'oauth2'
   _GITLAB_TOKEN_SECRET: 'gitlab-ci-token'
 
