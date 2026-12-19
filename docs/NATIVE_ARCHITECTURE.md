@@ -1,6 +1,6 @@
 # ReZE Native Architecture (`reze_mm_i386.so`)
 
-C++20 Metamod-R plugin (`-m32`, Intel 80386 ELF) targeting **ReHLDS `3.15.0.896`** (`IRehldsApi` 3.15), **ReGameDLL_CS `5.30.0.814`** (`IReGameApi` 5.30), and **Metamod-R `1.3.0.149`**. Runs alongside `yapb.so` `4.8.1432` (`IBotModule` 3.6) and optional `amxmodx_mm_i386.so`.
+C++20 Metamod-R plugin (`-m32`, Intel 80386 ELF) targeting **ReHLDS `3.15.0.896`** (`IRehldsApi` 3.15), **ReGameDLL_CS `5.30.0.814`** (`IReGameApi` 5.30), and **Metamod-R `1.3.0.149`**. Runs alongside `yapb.so` `4.8.1439` (`IBotModule` 3.6) and optional `amxmodx_mm_i386.so`.
 
 **Core rule:** C++ owns per-frame (`1000 Hz`) and per-packet (`32 × 32`) hot loops; statically linked **QuickJS-ng** (ES2023) owns gameplay rules, round state, configs, and addons. QuickJS-ng was chosen over Lua for native `JSON.parse`, `async`/`await`, reference-counted GC (cycle collection deferred to round end/idle), and shared `.d.ts` tooling.
 

@@ -12,6 +12,7 @@ import tarfile
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from typing import Callable, Sequence
@@ -131,6 +132,45 @@ def normalize_urls(
     return deduped
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _is_loopback_http_url(url: str) -> bool:
+    """Return True only for plain HTTP URLs pointing at a loopback host."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    return (
+        parsed.scheme.lower() == "http"
+        and (parsed.hostname or "").lower() in _LOOPBACK_HOSTS
+    )
+
+
+def _validate_download_url(url: str, *, allow_loopback_http: bool = False) -> None:
+    """Allow HTTPS URLs (and loopback HTTP only when the initial URL is loopback HTTP)."""
+    parsed = urllib.parse.urlsplit(url)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    if scheme == "https" and host:
+        return
+    if allow_loopback_http and scheme == "http" and host in _LOOPBACK_HOSTS:
+        return
+    raise ValueError(f"Disallowed download URL scheme (HTTPS required): {url}")
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject redirects that downgrade from HTTPS or target disallowed schemes."""
+
+    def __init__(self, *, allow_loopback_http: bool = False) -> None:
+        super().__init__()
+        self._allow_loopback_http = allow_loopback_http
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_download_url(newurl, allow_loopback_http=self._allow_loopback_http)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _download_single_url(
     url: str,
     dest_path: str,
@@ -141,6 +181,11 @@ def _download_single_url(
     checksum: Callable[[str], str],
 ) -> bool:
     """Download and verify a single URL, returning ``False`` only on HTTP 404."""
+    allow_loopback_http = _is_loopback_http_url(url)
+    _validate_download_url(url, allow_loopback_http=allow_loopback_http)
+    opener = urllib.request.build_opener(
+        _HttpsOnlyRedirectHandler(allow_loopback_http=allow_loopback_http)
+    )
     last_err: Exception | None = None
     for attempt in range(1, retries + 1):
         tmp_fd, tmp_path = tempfile.mkstemp(
@@ -151,7 +196,7 @@ def _download_single_url(
         os.close(tmp_fd)
         try:
             req = urllib.request.Request(url, headers={"User-Agent": user_agent})
-            with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp_path, "wb") as out:
+            with opener.open(req, timeout=timeout) as resp, open(tmp_path, "wb") as out:
                 shutil.copyfileobj(resp, out, 65536)
             if os.path.getsize(tmp_path) == 0:
                 raise RuntimeError(f"Downloaded empty file from {url}")
@@ -163,6 +208,10 @@ def _download_single_url(
                     )
             os.replace(tmp_path, dest_path)
             return True
+        except ValueError:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+            raise
         except urllib.error.HTTPError as exc:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)

@@ -4,6 +4,7 @@ import os
 import re
 import threading
 import time
+import urllib.parse
 
 
 ALLOWED_TOP_DIRS = frozenset({"maps", "models", "sound", "sprites", "gfx", "overviews"})
@@ -18,7 +19,57 @@ MAX_FASTDL_PATH_PARTS = 8
 TOKEN_RE = re.compile(r"^[0-9a-f]{24,64}$")
 
 # Session tokens carried in query strings must never land in access logs.
-_REDACT_TOKEN_RE = re.compile(r"([?&](?:t|token)=)[^&\s]+")
+_SENSITIVE_QUERY_KEYS = frozenset({"t", "token"})
+_REDACT_TOKEN_RE = re.compile(r"([?&](?:t|token)=)[^&\s]+", re.IGNORECASE)
+_REDACT_FALLBACK_RE = re.compile(r"([?&;][^=&;\s#]+=)[^&\s#;]+")
+
+
+def _is_sensitive_query_key(key: str) -> bool:
+    """Return True if a decoded query key (even double-encoded) is a session token."""
+    candidate = str(key or "").strip().lower()
+    if candidate in _SENSITIVE_QUERY_KEYS:
+        return True
+    unquoted = urllib.parse.unquote(candidate).strip().lower()
+    return unquoted in _SENSITIVE_QUERY_KEYS
+
+
+def _redact_query_target(target: str) -> str:
+    """Redact sensitive token query parameters from a request target string."""
+    if not target or ("?" not in target and "=" not in target):
+        return target
+    try:
+        parsed = urllib.parse.urlsplit(target)
+    except ValueError:
+        return _REDACT_FALLBACK_RE.sub(r"\1REDACTED", target)
+    query = parsed.query
+    if not query:
+        return target
+    if ";" in query:
+        return _REDACT_FALLBACK_RE.sub(r"\1REDACTED", target)
+    try:
+        pairs = urllib.parse.parse_qsl(query, keep_blank_values=True)
+    except ValueError:
+        return _REDACT_FALLBACK_RE.sub(r"\1REDACTED", target)
+    if not pairs and "=" in query:
+        return _REDACT_FALLBACK_RE.sub(r"\1REDACTED", target)
+    redacted_pairs = [
+        (k, "REDACTED" if _is_sensitive_query_key(k) else v)
+        for k, v in pairs
+    ]
+    new_query = urllib.parse.urlencode(redacted_pairs, doseq=True)
+    return urllib.parse.urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, new_query, parsed.fragment)
+    )
+
+
+def redact_request_line(request_line: str) -> str:
+    """Redact session tokens (?t=, ?token=, percent-encoded/mixed-case) from a request line."""
+    line = str(request_line or "")
+    parts = line.split(" ")
+    return " ".join(
+        _redact_query_target(part) if ("?" in part or "=" in part) else part
+        for part in parts
+    )
 
 RPG_ACTIONS = frozenset({"allocate", "refund", "respec", "register", "login", "refresh"})
 

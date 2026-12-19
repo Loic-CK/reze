@@ -60,7 +60,7 @@ First boot downloads Valve HLDS AppID `90` via SteamCMD into `/data`. `:beta` tr
 Clone the repo and run `install.sh` to install 32-bit OS libs, SteamCMD AppID `90`, ReHLDS, ReGameDLL_CS, Metamod-R, ReZE Native, YaPB, models, and starter ZE maps:
 
 ```bash
-git clone --depth 1 https://gitlab.com/reze-cs/reze.git reze
+git clone --branch v3.0.0-beta.3 --depth 1 https://gitlab.com/reze-cs/reze.git reze
 cd reze
 ./scripts/install.sh --start
 ```
@@ -104,7 +104,7 @@ For contributor container workflows, see [Linux Dev Container](docs/OPERATIONS.m
 ## Why ReZE
 
 - **Auditable MIT successor to EOL Rebuild v1.3:** Zombie Escape Rebuild v1.3 hit End-of-Life on Jan 31, 2026—skip closed-source `$40` `.amxx` black boxes and backdoor risk with one inspectable, actively maintained MIT C++20 Metamod-R engine (`reze_mm_i386.so`) and zero Pawn core.
-- **32-slot performance & built-in player retention:** C++20 `SV_AllowPhysent` semiclip, packet-level `/hide`, map-agnostic YaPB `4.8.1432` dead-hour seeding (`target_total`), Free-VIP Happy Hours + Daily/Weekly Quests, a 104-node RPG Skill Tree, and a zero-dependency Discord companion bot (live status panel, `/setup`, `/linkdiscord` Free-VIP, `/report` triage, map pings, `/mod`) keep lobbies active around the clock.
+- **32-slot performance & built-in player retention:** C++20 `SV_AllowPhysent` semiclip, packet-level `/hide`, map-agnostic YaPB `4.8.1439` dead-hour seeding (`target_total`), Free-VIP Happy Hours + Daily/Weekly Quests, a 104-node RPG Skill Tree, and a zero-dependency Discord companion bot (live status panel, `/setup`, `/linkdiscord` Free-VIP, `/report` triage, map pings, `/mod`) keep lobbies active around the clock.
 - **In-game 3D studios:** Place bosses, 60 Hz swept lasers, and Materia crystals live with `/bossedit`, `/laseredit`, and `/materiaedit` — no Hammer compiles.
 - **Zero-restart ES2023 modding:** Reload JSON configs (`reze_reload`) or swap ES2023 gameplay modules (`reze_js_reload`) mid-round with TypeScript types (`reze.d.ts`).
 
@@ -119,7 +119,7 @@ Browse bosses, Materia, classes, grenades, and interactive tools on **[reze.lolo
 ```mermaid
 flowchart LR
     HLDS["ReHLDS + ReGameDLL_CS · Metamod-R"] --> Native["reze_mm_i386.so (C++20): Semiclip · Lasers · BSP · YaPB Adapter"]
-    HLDS --> YaPB["yapb.so 4.8.1432: Navigation · Combat · Bot Motor"]
+    HLDS --> YaPB["yapb.so 4.8.1439: Navigation · Combat · Bot Motor"]
     Native <--> YaPB
     Native <--> VM["QuickJS-ng (ES2023): Gameplay · 3D Editors · RPG"]
     EZ["Optional Legacy .amxx (EZ 1.x / Rebuild)"] <--> EZBridge["reze_ez_amxx_i386.so (Optional Migration Bridge)"]

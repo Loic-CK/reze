@@ -345,6 +345,26 @@ class SetupCommandTests(unittest.TestCase):
         self.assertEqual(self.state.get_channel("feed"), "")
         self.assertEqual(self.state.get_user_subscriptions(USER)["maps"], ["ze_a"])  # subs preserved
 
+    def test_verify_panel_fails_closed_on_missing_or_invalid_permissions(self):
+        for member in ({}, {"user": {"id": USER}}, {"user": {"id": USER}, "permissions": None},
+                       {"user": {"id": USER}, "permissions": ""}, {"user": {"id": USER}, "permissions": "abc"}):
+            with self.subTest(member=member):
+                res = self.router.handle_interaction({
+                    "guild_id": GUILD, "type": 2, "user": {"id": USER}, "member": member,
+                    "data": {"name": "verify-panel"},
+                })
+                self.assertIn("Manage Server", res["data"]["content"])
+        # Missing member object entirely
+        res = self.router.handle_interaction({
+            "guild_id": GUILD, "type": 2, "user": {"id": USER},
+            "data": {"name": "verify-panel"},
+        })
+        self.assertIn("Manage Server", res["data"]["content"])
+        # Valid Manage Server / Administrator succeeds
+        for perms in ("32", "8"):
+            ok = self.router.handle_interaction(slash("verify-panel", perms=perms))
+            self.assertIn("components", ok["data"])
+
 
 class OutboxWorkerTests(unittest.TestCase):
     def setUp(self):

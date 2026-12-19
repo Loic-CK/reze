@@ -321,13 +321,12 @@ class InteractionRouter:
             if name == "verify-panel":
                 member = interaction.get("member") if isinstance(interaction.get("member"), dict) else {}
                 perms_raw = member.get("permissions")
-                if perms_raw is not None:
-                    try:
-                        perms_val = int(perms_raw)
-                    except (ValueError, TypeError):
-                        perms_val = 0
-                    if (perms_val & (PERM_MANAGE_GUILD | PERM_ADMINISTRATOR)) == 0:
-                        return ephemeral_reply("You need Manage Server permission to post the verify panel.")
+                try:
+                    perms_val = int(perms_raw or 0)
+                except (ValueError, TypeError):
+                    perms_val = 0
+                if (perms_val & (PERM_MANAGE_GUILD | PERM_ADMINISTRATOR)) == 0:
+                    return ephemeral_reply("You need Manage Server permission to post the verify panel.")
                 return _verify_panel_reply()
             if name == "setup":
                 sub, opts = _extract_subcommand(data)

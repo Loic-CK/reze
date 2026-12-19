@@ -25,11 +25,11 @@ from fastdl_config import (
     web_rpg_dir,
 )
 from fastdl_security import (
-    _REDACT_TOKEN_RE,
     _load_valid_session,
     _sanitize_snapshot,
     is_allowed_fastdl_relpath,
     normalize_peer_ip,
+    redact_request_line,
     resolve_case_insensitive,
     RPG_ACTIONS,
     RPG_WEB_ASSETS,
@@ -704,9 +704,9 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         self._handle_rpg_action()
 
     def log_request(self, code="-", size="-"):
-        # Redact session tokens (?t= / ?token=) from access logs (H10).
+        # Redact session tokens (?t= / ?token=, case- and encoding-insensitive) from access logs (H10).
         self.log_message('"%s" %s %s',
-                         _REDACT_TOKEN_RE.sub(r"\1REDACTED", self.requestline),
+                         redact_request_line(self.requestline),
                          str(code), str(size))
 
     def log_message(self, fmt, *args):

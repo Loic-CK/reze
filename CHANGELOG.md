@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Updated `README.md` clone snippet to `--branch v3.0.0-beta.3` and aligned
+  stale YaPB `4.8.1432` references in `README.md` and
+  `docs/NATIVE_ARCHITECTURE.md` to `4.8.1439`.
 - Bumped pinned YaPB from `4.8.1437` to `4.8.1439` (commit
   `405709f38268043955c8cba8e22348e10adb0274`, SHA-256
   `6d025bbeb5e714c17a92c8f8c4e088a8904da674a9e0a98acd82d977503f77ba`) after
@@ -23,6 +26,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Hardened FastDL, Discord bot, installer, and reference Compose defaults:
+  - `deploy/compose.yaml`: switched default image tag from `${REZE_TAG:-latest}`
+    to `${REZE_TAG:-beta}` to match the active beta release channel.
+  - `scripts/fastdl/fastdl_security.py` and `scripts/fastdl/fastdl_http.py`:
+    replaced regex-only token redaction with `redact_request_line()` using
+    `urllib.parse.urlsplit` + `parse_qsl(..., keep_blank_values=True)` so
+    mixed-case, percent-encoded (`?%74=`, `?%74oken=`, `?T=`), double-encoded,
+    and unparseable query strings never leak session tokens into access logs.
+  - `scripts/discord_bot/commands.py`: made `/verify-panel` fail closed when
+    `member.permissions` is missing or empty (`perms_val = int(perms_raw or 0)`).
+  - `scripts/install/_assets.py`: rejected symlinks and disallowed extensions
+    in `install_map_from_rar`, and failed closed when an explicit
+    `REZE_ASSETS_SHA256` override mismatches instead of falling back to
+    upstream mirrors.
+  - `scripts/install/_ez_items.py`: rejected symlinks and disallowed file
+    extensions in `_copy_asset_tree` and `install_ez_rebuild_headers`.
+  - `scripts/install/_common.py`: enforced HTTPS on initial download URLs and
+    redirects (rejecting scheme downgrades and non-HTTPS schemes via a custom
+    `HTTPRedirectHandler`; loopback HTTP remains allowed only when the initial
+    URL itself is loopback HTTP for local test fixtures).
+  - `scripts/install/_provision.py`: validated `VERSION` against strict SemVer
+    in `cmd_install_prebuilt_reze`.
 - Hardened container build, dependency automation, installer mirror, and CI
   longevity:
   - Dockerfiles (`scripts/docker/Dockerfile`,

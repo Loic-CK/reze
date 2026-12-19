@@ -15,6 +15,12 @@ import urllib.request
 from types import ModuleType
 
 
+_SEMVER_RE = re.compile(
+    r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(-(beta|rc)\.(0|[1-9][0-9]*))?$"
+)
+
+
 def parse_steamcmd_manifest(
     text: str,
     channel: str = "linux",
@@ -276,7 +282,9 @@ def cmd_install_prebuilt_reze(args: argparse.Namespace, api: ModuleType) -> int:
 
     with open(os.path.join(repo_root, "VERSION"), "r", encoding="utf-8") as fh:
         version = fh.read().strip()
-    tag = f"v{version}"
+    if not _SEMVER_RE.fullmatch(version):
+        raise RuntimeError(f"Invalid VERSION value: {version!r}")
+    tag = version if version.startswith("v") else f"v{version}"
     pkg_base = (
         f"https://gitlab.com/api/v4/projects/{api.DEFAULT_GITLAB_PROJECT_ID}"
         f"/packages/generic/reze-native"

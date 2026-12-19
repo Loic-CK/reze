@@ -36,6 +36,12 @@ EZ_REQUIRED_AMXX_MODULES = (
 )
 
 EZ_ASSET_TOP_DIRS = ("models", "sound", "sprites")
+EZ_ASSET_EXTENSIONS = {
+    "models": {".mdl", ".tga"},
+    "sound": {".wav", ".mp3"},
+    "sprites": {".spr", ".txt", ".tga"},
+}
+EZ_ADDON_EXTENSIONS = {".amxx", ".sma", ".inc"}
 
 
 def ensure_amxx_plugin_enabled(plugins_ini: str, plugin_name: str) -> None:
@@ -100,16 +106,26 @@ def install_ez_rebuild_headers(
         api.safe_extract_tar(arc_path, tmp)
         os.makedirs(inc_dir, exist_ok=True)
         copied = 0
-        for root, _, files in os.walk(tmp):
+        for root, dirs, files in os.walk(tmp, followlinks=False):
+            for dname in dirs:
+                dpath = os.path.join(root, dname)
+                if os.path.islink(dpath):
+                    raise RuntimeError(
+                        f"Symlink rejected in EZ rebuild headers: {os.path.relpath(dpath, tmp)}"
+                    )
             norm_root = root.replace("\\", "/")
             if not norm_root.endswith("/scripting/include"):
                 continue
             for fname in files:
-                if fname.lower().endswith(".inc"):
-                    shutil.copy2(
-                        os.path.join(root, fname), os.path.join(inc_dir, fname)
-                    )
-                    copied += 1
+                if os.path.splitext(fname.lower())[1] != ".inc":
+                    continue
+                if fname != os.path.basename(fname) or "/" in fname or "\\" in fname:
+                    raise RuntimeError(f"Unsafe header filename: {fname}")
+                src_file = os.path.join(root, fname)
+                if os.path.islink(src_file):
+                    raise RuntimeError(f"Symlink rejected in EZ rebuild headers: {fname}")
+                shutil.copy2(src_file, os.path.join(inc_dir, fname))
+                copied += 1
         if copied == 0:
             raise RuntimeError(
                 f"No .inc headers found inside {os.path.basename(arc_path)}"
@@ -153,20 +169,34 @@ def compile_amxx_plugin(
 def _copy_asset_tree(
     src_root: str, cstrike_dir: str, has_amxx: bool, api: ModuleType
 ) -> None:
-    for root, _, files in os.walk(src_root):
+    for root, dirs, files in os.walk(src_root, followlinks=False):
+        for dname in dirs:
+            dpath = os.path.join(root, dname)
+            if os.path.islink(dpath):
+                raise RuntimeError(
+                    f"Symlink rejected in EZ item archive: {os.path.relpath(dpath, src_root)}"
+                )
         for fname in files:
             lower = fname.lower()
             if lower in ("thumbs.db", "readme.md") or lower.endswith(".ztmp"):
                 continue
             src_file = os.path.join(root, fname)
             rel = os.path.relpath(src_file, src_root).replace("\\", "/")
+            if os.path.islink(src_file):
+                raise RuntimeError(f"Symlink rejected in EZ item archive: {rel}")
             top = rel.split("/", 1)[0]
+            ext = os.path.splitext(lower)[1]
             if top == "addons":
                 if not has_amxx:
                     continue
-            elif top not in EZ_ASSET_TOP_DIRS:
+                if ext not in EZ_ADDON_EXTENSIONS:
+                    raise RuntimeError(f"Disallowed file in EZ item archive: {rel}")
+            elif top in EZ_ASSET_TOP_DIRS:
+                if ext not in EZ_ASSET_EXTENSIONS[top]:
+                    raise RuntimeError(f"Disallowed file in EZ item archive: {rel}")
+            else:
                 continue
-            if lower.endswith(".mdl") and not api.validate_goldsrc_mdl(src_file):
+            if ext == ".mdl" and not api.validate_goldsrc_mdl(src_file):
                 raise RuntimeError(f"Corrupt GoldSrc .mdl in EZ item archive: {rel}")
             dest_file = api.ensure_safe_child(cstrike_dir, rel)
             os.makedirs(os.path.dirname(dest_file), exist_ok=True)

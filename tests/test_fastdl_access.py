@@ -439,6 +439,29 @@ class FastDLAccessAndSecurityTest(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertEqual(json.loads(body)["reason"], "ip_mismatch")
 
+    def test_redact_request_line_handles_encoding_case_and_malformed_queries(self):
+        secret = "deadbeef0123456789abcdef"
+        cases = (
+            f"GET /rpg?t={secret} HTTP/1.1",
+            f"GET /rpg?token={secret}&view=tree HTTP/1.1",
+            f"GET /rpg?%74={secret} HTTP/1.1",
+            f"GET /rpg?%74oken={secret}&view=tree HTTP/1.1",
+            f"GET /rpg?T={secret} HTTP/1.1",
+            f"GET /rpg?TOKEN={secret} HTTP/1.1",
+            f"GET /rpg?%2574={secret} HTTP/1.1",
+            f"GET /rpg?a=1;%74={secret} HTTP/1.1",
+            f"GET http://[bad/rpg?t={secret} HTTP/1.1",
+        )
+        for line in cases:
+            with self.subTest(line=line):
+                redacted = fastdl_security.redact_request_line(line)
+                self.assertNotIn(secret, redacted)
+                self.assertIn("REDACTED", redacted)
+        self.assertEqual(
+            fastdl_security.redact_request_line("GET /rpg?view=tree HTTP/1.1"),
+            "GET /rpg?view=tree HTTP/1.1",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

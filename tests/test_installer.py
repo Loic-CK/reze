@@ -59,6 +59,19 @@ class InstallerTest(unittest.TestCase):
                 api.download_file.call_args.args[0],
             )
 
+    def test_prebuilt_install_rejects_invalid_version(self):
+        for bad in ("../evil", "3.0.0-beta.01", "main", "3.0", "3.0.0-alpha.1", ""):
+            with self.subTest(version=bad), tempfile.TemporaryDirectory() as tmp:
+                with open(os.path.join(tmp, "VERSION"), "w", encoding="utf-8") as fh:
+                    fh.write(f"{bad}\n")
+                api = mock.Mock()
+                with self.assertRaisesRegex(RuntimeError, "Invalid VERSION value"):
+                    ia._provision.cmd_install_prebuilt_reze(
+                        SimpleNamespace(repo_root=tmp, cache_dir=os.path.join(tmp, "cache")),
+                        api,
+                    )
+                api.download_file.assert_not_called()
+
     def test_prebuilt_install_stages_ez_amxx_module_when_present(self):
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, "VERSION"), "w", encoding="utf-8") as fh:

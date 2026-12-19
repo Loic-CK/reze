@@ -238,24 +238,38 @@ def install_map_from_rar(
                 if os.path.isdir(path)
             )
             src_root = roots[0] if roots else tmp
-        for root, _, files in os.walk(src_root):
+        for root, dirs, files in os.walk(src_root, followlinks=False):
+            for dname in dirs:
+                dpath = os.path.join(root, dname)
+                if os.path.islink(dpath):
+                    raise RuntimeError(
+                        "Symlink rejected in map archive: "
+                        f"{os.path.relpath(dpath, src_root)}"
+                    )
             for fname in files:
                 lower = fname.lower()
                 if lower == "thumbs.db" or lower.endswith(".ztmp"):
                     continue
                 src_file = os.path.join(root, fname)
                 rel = os.path.relpath(src_file, src_root)
+                rel_norm = rel.replace("\\", "/")
+                if os.path.islink(src_file):
+                    raise RuntimeError(f"Symlink rejected in map archive: {rel_norm}")
+                if not is_allowed_asset_bundle_path(rel_norm):
+                    raise RuntimeError(
+                        f"Disallowed file in map archive: {rel_norm}"
+                    )
                 if lower.endswith(".mdl") and not api.validate_goldsrc_mdl(src_file):
                     raise RuntimeError(
                         "Corrupt MDL extracted from map archive: "
-                        f"{rel}"
+                        f"{rel_norm}"
                     )
                 if lower.endswith(".bsp") and not api.validate_goldsrc_bsp(src_file):
                     raise RuntimeError(
                         "Corrupt BSP extracted from map archive: "
-                        f"{rel}"
+                        f"{rel_norm}"
                     )
-                dest_file = api.ensure_safe_child(cstrike_dir, rel)
+                dest_file = api.ensure_safe_child(cstrike_dir, rel_norm)
                 os.makedirs(os.path.dirname(dest_file), exist_ok=True)
                 shutil.copy2(src_file, dest_file)
 
@@ -361,7 +375,8 @@ def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
     assets_url = os.environ.get(
         "REZE_ASSETS_URL", api.DEFAULT_ASSETS_URL
     ).strip()
-    assets_sha = os.environ.get("REZE_ASSETS_SHA256", "").strip()
+    explicit_assets_sha = os.environ.get("REZE_ASSETS_SHA256", "").strip()
+    assets_sha = explicit_assets_sha
     if assets_url == api.DEFAULT_ASSETS_URL and not assets_sha:
         assets_sha = api.DEFAULT_ASSETS_SHA256
     if assets_url and not args.assets_archive and not assets_sha:
@@ -394,6 +409,8 @@ def cmd_install_assets(args: argparse.Namespace, api: ModuleType) -> int:
                 "falling back to upstream mirrors."
             )
         except Exception as exc:  # noqa: BLE001
+            if explicit_assets_sha and "SHA-256 mismatch" in str(exc):
+                raise
             api.warn(
                 f"Assets bundle unavailable ({exc}); "
                 "falling back to upstream mirrors."

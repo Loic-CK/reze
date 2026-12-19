@@ -381,6 +381,109 @@ class InstallerAssetsTest(unittest.TestCase):
                 )
             )
 
+    def test_install_map_from_rar_rejects_symlinks_and_disallowed_extensions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = os.path.join(tmp, "cstrike")
+            os.makedirs(dst)
+
+            def fake_extract_symlink(_extractor, _arc, out_dir):
+                target = os.path.join(tmp, "secret.txt")
+                with open(target, "w", encoding="utf-8") as fh:
+                    fh.write("secret")
+                os.makedirs(os.path.join(out_dir, "maps"), exist_ok=True)
+                os.symlink(target, os.path.join(out_dir, "maps/evil.bsp"))
+
+            with mock.patch.object(ia, "extract_rar_archive", side_effect=fake_extract_symlink):
+                with self.assertRaisesRegex(RuntimeError, "Symlink rejected"):
+                    ia.install_map_from_rar(("7z", []), "map.rar", dst)
+
+            def fake_extract_exec(_extractor, _arc, out_dir):
+                os.makedirs(os.path.join(out_dir, "addons/metamod/dlls"), exist_ok=True)
+                with open(os.path.join(out_dir, "addons/metamod/dlls/evil.so"), "wb") as fh:
+                    fh.write(b"ELF")
+
+            with mock.patch.object(ia, "extract_rar_archive", side_effect=fake_extract_exec):
+                with self.assertRaisesRegex(RuntimeError, "Disallowed file in map archive"):
+                    ia.install_map_from_rar(("7z", []), "map.rar", dst)
+
+    def test_explicit_assets_sha256_mismatch_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cstrike = os.path.join(tmp, "cstrike")
+            cache = os.path.join(tmp, "cache")
+            args = [
+                "install-assets", "--cstrike-dir", cstrike,
+                "--cache-dir", cache, "--no-yapb",
+            ]
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "REZE_ASSETS_URL": "https://example.invalid/custom.tar.gz",
+                    "REZE_ASSETS_SHA256": "a" * 64,
+                },
+            ), mock.patch.object(
+                ia, "download_file",
+                side_effect=RuntimeError("SHA-256 mismatch for https://example.invalid/custom.tar.gz"),
+            ), mock.patch.object(ia, "find_rar_extractor") as find_ext:
+                with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
+                    ia.main(args)
+                find_ext.assert_not_called()
+
+    def test_ez_items_reject_symlinks_and_disallowed_extensions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "src")
+            dst = os.path.join(tmp, "cstrike")
+            os.makedirs(os.path.join(src, "models"))
+            os.makedirs(dst)
+            secret = os.path.join(tmp, "secret.mdl")
+            with open(secret, "wb") as fh:
+                fh.write(make_fake_mdl())
+            os.symlink(secret, os.path.join(src, "models/link.mdl"))
+            with self.assertRaisesRegex(RuntimeError, "Symlink rejected"):
+                ia._ez_items._copy_asset_tree(src, dst, False, ia)
+
+            os.unlink(os.path.join(src, "models/link.mdl"))
+            with open(os.path.join(src, "models/bad.sh"), "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\n")
+            with self.assertRaisesRegex(RuntimeError, "Disallowed file in EZ item archive"):
+                ia._ez_items._copy_asset_tree(src, dst, False, ia)
+
+            # Symlinked .inc header rejected
+            inc_dst = os.path.join(dst, "addons/amxmodx/scripting/include")
+            os.makedirs(inc_dst, exist_ok=True)
+            inc_secret = os.path.join(tmp, "evil.inc")
+            with open(inc_secret, "w", encoding="utf-8") as fh:
+                fh.write("// evil\n")
+
+            def fake_extract_inc(_arc, out_dir):
+                inc_src_dir = os.path.join(out_dir, "pkg/addons/amxmodx/scripting/include")
+                os.makedirs(inc_src_dir, exist_ok=True)
+                os.symlink(inc_secret, os.path.join(inc_src_dir, "ze_core.inc"))
+
+            with mock.patch.object(ia, "download_file", return_value=True), \
+                 mock.patch.object(ia, "safe_extract_tar", side_effect=fake_extract_inc):
+                with self.assertRaisesRegex(RuntimeError, "Symlink rejected"):
+                    ia._ez_items.install_ez_rebuild_headers(dst, os.path.join(tmp, "cache"), ia)
+
+    def test_download_enforces_https_and_rejects_redirect_downgrade(self):
+        from install import _common
+        import urllib.request
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = os.path.join(tmp, "file.bin")
+            for bad_url in ("http://example.com/file.bin", "file:///etc/passwd", "ftp://example.com/f"):
+                with self.subTest(url=bad_url):
+                    with self.assertRaisesRegex(ValueError, "HTTPS required"):
+                        _common._download_single_url(
+                            bad_url, dest, "", 2, 5, "test-ua", ia.sha256_file
+                        )
+
+            handler = _common._HttpsOnlyRedirectHandler(allow_loopback_http=False)
+            req = urllib.request.Request("https://example.com/start")
+            with self.assertRaisesRegex(ValueError, "HTTPS required"):
+                handler.redirect_request(req, None, 302, "Found", {}, "http://127.0.0.1/downgrade")
+            with self.assertRaisesRegex(ValueError, "HTTPS required"):
+                handler.redirect_request(req, None, 302, "Found", {}, "file:///etc/passwd")
+
 
 if __name__ == "__main__":
     unittest.main()
