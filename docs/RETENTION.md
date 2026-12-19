@@ -5,7 +5,7 @@ Operational guidance for GitLab registry retention, opt-in image signing with
 
 ## 1. GitLab Container Registry Retention
 
-Image repository: `registry.gitlab.com/loicck/reze/server`
+Image repository: `registry.gitlab.com/reze-cs/reze/server`
 
 Recommended GitLab cleanup policy (**Settings → Packages and registries →
 Clean up image tags**):
@@ -59,13 +59,13 @@ workload identity tokens:
 ```bash
 # Sign (interactive or CI OIDC environment)
 COSIGN_YES=true cosign sign \
-  "registry.gitlab.com/loicck/reze/server@<IMAGE_DIGEST>"
+  "registry.gitlab.com/reze-cs/reze/server@<IMAGE_DIGEST>"
 
 # Verify
 cosign verify \
   --certificate-oidc-issuer "<OIDC_ISSUER_URL>" \
   --certificate-identity "<CERT_IDENTITY>" \
-  "registry.gitlab.com/loicck/reze/server@<IMAGE_DIGEST>"
+  "registry.gitlab.com/reze-cs/reze/server@<IMAGE_DIGEST>"
 ```
 
 ### Option B — GCP Cloud KMS Key
@@ -79,11 +79,11 @@ KMS_KEY="gcpkms://projects/<PROJECT_ID>/locations/<LOCATION>/keyRings/<KEY_RING>
 
 # Sign
 cosign sign --key "${KMS_KEY}" \
-  "registry.gitlab.com/loicck/reze/server@<IMAGE_DIGEST>"
+  "registry.gitlab.com/reze-cs/reze/server@<IMAGE_DIGEST>"
 
 # Verify
 cosign verify --key "${KMS_KEY}" \
-  "registry.gitlab.com/loicck/reze/server@<IMAGE_DIGEST>"
+  "registry.gitlab.com/reze-cs/reze/server@<IMAGE_DIGEST>"
 ```
 
 ### Optional CycloneDX SBOM Attestation
@@ -92,7 +92,7 @@ cosign verify --key "${KMS_KEY}" \
 cosign attest --key "${KMS_KEY}" \
   --type cyclonedx \
   --predicate "build/release/reze-server-<TAG>.cdx.json" \
-  "registry.gitlab.com/loicck/reze/server@<IMAGE_DIGEST>"
+  "registry.gitlab.com/reze-cs/reze/server@<IMAGE_DIGEST>"
 ```
 
 ## 4. GCS-Backed CI `ccache` Tradeoffs (Always Free 5 GB)

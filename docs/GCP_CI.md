@@ -1,6 +1,6 @@
 # GCP Cloud Build CI/CD
 
-ReZE runs CI/CD on **Google Cloud Build** (2,500 Always Free build-minutes/month on `e2-standard-2`) and publishes packages, container images, and releases to `gitlab.com/LoicCK/reze`. GitLab shared runners are disabled in [`.gitlab-ci.yml`](../.gitlab-ci.yml) (`workflow: rules: - when: never`).
+ReZE runs CI/CD on **Google Cloud Build** (2,500 Always Free build-minutes/month on `e2-standard-2`) and publishes packages, container images, and releases to `gitlab.com/reze-cs/reze`. GitLab shared runners are disabled in [`.gitlab-ci.yml`](../.gitlab-ci.yml) (`workflow: rules: - when: never`).
 
 ---
 
@@ -29,11 +29,11 @@ Helper scripts in `scripts/ci/`:
 
 *(Replace `glpat-REPLACE_ME` and `YOUR_GCP_PROJECT_ID` below with your own GitLab token and GCP project ID before running.)*
 
-1. **Create a GitLab Project Access Token** (`LoicCK/reze` → **Settings → Access Tokens**): `Maintainer` role, scopes `api`, `read_registry`, `write_registry`. Save locally with `chmod 600` (never commit):
+1. **Create a GitLab Project Access Token** (`reze-cs/reze` → **Settings → Access Tokens**): `Maintainer` role, scopes `api`, `read_registry`, `write_registry`. Save locally with `chmod 600` (never commit):
    ```bash
    umask 077 && printf '%s' 'glpat-REPLACE_ME' > /tmp/reze-gitlab-token
    ```
-2. **Connect GitLab.com in Cloud Build (2nd gen)** (`us-central1` host connection `gitlab` → link `LoicCK/reze` as `reze`).
+2. **Connect GitLab.com in Cloud Build (2nd gen)** (`us-central1` host connection `gitlab` → link `reze-cs/reze` as `reze`).
 3. **Provision triggers and builder images** with `scripts/gcp-ci-setup.sh`:
    ```bash
    ./scripts/gcp-ci-setup.sh \
@@ -64,7 +64,7 @@ Helper scripts in `scripts/ci/`:
 
 - **Default pool only:** Omit `options.machineType` (stays on `e2-standard-2`, 2,500 Always Free min/month).
 - **No GCS log buckets:** All configs set `options.logging: CLOUD_LOGGING_ONLY`.
-- **No GCP Artifact Registry storage:** Images store in `registry.gitlab.com/loicck/reze`.
+- **No GCP Artifact Registry storage:** Images store in `registry.gitlab.com/reze-cs/reze`.
 - **Minimal Secret Manager:** Active secrets (`gitlab-ci-token` and optional `cf-website-deploy-hook`) stay within the Always Free tier (6 active versions / 10,000 accesses/month).
 - **Cloud Build budget & quota monitoring:** Check monthly usage under **Cloud Console → Cloud Build → History** and **Billing → Reports**, and configure a `$1` billing budget alert (50% / 90% / 100% thresholds) so any overrun past the 2,500 Always Free min/month triggers an immediate email alert.
 - **Cloudflare Workers build limits (`cloudbuild.website-sync.yaml`):** Workers Free includes **3,000 build-minutes/month** (1 concurrent build, 20-min timeout). The `reze-website-sync` trigger restricts fires via `includedFiles` so non-docs commits do not trigger rebuilds; monitor usage in **Cloudflare Dashboard → Workers & Pages → `reze-website` → Builds**.
@@ -78,7 +78,7 @@ Cloud Build 2nd-gen triggers do **not** offer a built-in "cancel previous build 
 ### Token Rotation (1-Year `gitlab-ci-token`)
 
 Rotate the GitLab Project Access Token (`api`, `read_registry`, `write_registry`) at **~11 months** before expiry (`reze-release-tag` and `reze-ci-images` depend on it):
-1. Create a replacement token in GitLab (`LoicCK/reze` → **Settings → Access Tokens**) and save it with `umask 077` to `/tmp/reze-gitlab-token`.
+1. Create a replacement token in GitLab (`reze-cs/reze` → **Settings → Access Tokens**) and save it with `umask 077` to `/tmp/reze-gitlab-token`.
 2. Add the new Secret Manager version without rebuilding images or modifying triggers:
    ```bash
    ./scripts/gcp-ci-setup.sh \

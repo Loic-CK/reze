@@ -81,7 +81,7 @@ Starts the FastDL sidecar (when `FASTDL=1`), sets `LD_LIBRARY_PATH` for `steamcl
 
 ## 2. Docker Operations
 
-### Production release image (`registry.gitlab.com/loicck/reze/server`)
+### Production release image (`registry.gitlab.com/reze-cs/reze/server`)
 
 Tags: `vX.Y.Z` (moves `:latest`), `vX.Y.Z-beta.N` (moves `:beta`), `vX.Y.Z-rc.N` (moves `:rc`). Requires native Linux `x86_64` Docker (`linux/amd64`); ARM emulation crashes in Steam's 32-bit `steamclient.so`.
 
@@ -90,7 +90,7 @@ docker volume create reze-data
 docker run -d --name reze --restart unless-stopped --platform linux/amd64 \
   -p 27015:27099/udp -p 27015:27099/tcp \
   -v reze-data:/data \
-  registry.gitlab.com/loicck/reze/server:beta
+  registry.gitlab.com/reze-cs/reze/server:beta
 ```
 
 - First boot fetches HLDS AppID `90` into `/data` via SteamCMD. Image upgrades keep `/data` owner configs intact.
@@ -131,7 +131,7 @@ Console checks: `meta list`, `reze_status`, `reze_native_status`, `reze_js_lifec
 
 ### Binary & Release Rollback
 
-- **Docker:** Stop and remove the running container, then recreate it with a pinned previous release tag (`registry.gitlab.com/loicck/reze/server:vX.Y.Z-beta.N`) reusing `-v reze-data:/data` so maps, configs, and player profiles stay intact.
+- **Docker:** Stop and remove the running container, then recreate it with a pinned previous release tag (`registry.gitlab.com/reze-cs/reze/server:vX.Y.Z-beta.N`) reusing `-v reze-data:/data` so maps, configs, and player profiles stay intact.
 - **Tarball / bare-metal:** Before upgrading, keep the previous `reze-native-vX.Y.Z.tar.gz` alongside a backup of working `hlds/cstrike/addons/metamod/plugins.ini` and `hlds/cstrike/addons/reze/configs/`. To roll back, extract the previous tarball into `hlds/cstrike/`, restore any modified config files, restart `./start.sh`, and verify with `meta list` and `reze_status`. (For migrated player-data rollbacks, restore from `profiles_backups/pre_migrate_<timestamp>/`.)
 
 ---

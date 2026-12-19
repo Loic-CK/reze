@@ -5,7 +5,7 @@
 
 ## Context
 
-ReZE builds a 32-bit `i386` C++20 Metamod-R plugin requiring `GLIBC <= 2.31` compatibility (Debian 11 Bullseye), runs Python/Shell/JS hygiene checks, validates ABI contracts and SDK unit tests, packages release tarballs, pushes container images to `registry.gitlab.com/loicck/reze`, and triggers the `reze-website` Cloudflare Workers rebuild on documentation changes.
+ReZE builds a 32-bit `i386` C++20 Metamod-R plugin requiring `GLIBC <= 2.31` compatibility (Debian 11 Bullseye), runs Python/Shell/JS hygiene checks, validates ABI contracts and SDK unit tests, packages release tarballs, pushes container images to `registry.gitlab.com/reze-cs/reze`, and triggers the `reze-website` Cloudflare Workers rebuild on documentation changes.
 
 GitLab shared runners impose tight free-tier minute quotas (and credit-card verification requirements) that can interrupt routine MRs and multi-target builds. Re-installing `g++-multilib`, `cmake`, and fetching pinned SDKs on every job would also waste minutes and introduce external network flakiness.
 

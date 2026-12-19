@@ -14,7 +14,7 @@ plugin_info_t Plugin_info = {
     reze::kNativeVersion,
     __DATE__,
     "ReZE",
-    "https://gitlab.com/LoicCK/reze",
+    "https://gitlab.com/reze-cs/reze",
     "REZE",
     PT_STARTUP,
     // HLDS pfnAddServerCommand has no unregister: command callbacks would dangle

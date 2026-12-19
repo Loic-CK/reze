@@ -5,7 +5,7 @@
 # Cloudflare Workers Builds Deploy Hook URL for reze-website.
 
 substitutions:
-  _REGISTRY_IMAGE: 'registry.gitlab.com/loicck/reze'
+  _REGISTRY_IMAGE: 'registry.gitlab.com/reze-cs/reze'
   _WEBSITE_DEPLOY_HOOK_SECRET: 'cf-website-deploy-hook'
 
 availableSecrets:

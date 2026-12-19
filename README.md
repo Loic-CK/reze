@@ -6,8 +6,8 @@
 
 <br />
 
-[![Pipeline Status](https://gitlab.com/LoicCK/reze/badges/main/pipeline.svg)](https://gitlab.com/LoicCK/reze/-/pipelines)
-[![Latest Release](https://gitlab.com/LoicCK/reze/-/badges/release.svg)](https://gitlab.com/LoicCK/reze/-/releases)
+[![Pipeline Status](https://gitlab.com/reze-cs/reze/badges/main/pipeline.svg)](https://gitlab.com/reze-cs/reze/-/pipelines)
+[![Latest Release](https://gitlab.com/reze-cs/reze/-/badges/release.svg)](https://gitlab.com/reze-cs/reze/-/releases)
 [![Channel: Active Beta](https://img.shields.io/badge/Channel-Active%20Beta%20(%3Abeta)-F59E0B?style=flat-square&labelColor=121418)](#quick-start)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square&labelColor=121418)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20x86__64%20%2F%20i386-34D399?style=flat-square&labelColor=121418)](#quick-start)
@@ -30,7 +30,7 @@
   <a href="#essential-commands">Commands</a> ·
   <a href="#documentation">Docs</a> ·
   <a href="docs/ROADMAP.md">Roadmap</a> ·
-  <a href="https://gitlab.com/LoicCK/reze/-/releases">Releases</a> ·
+  <a href="https://gitlab.com/reze-cs/reze/-/releases">Releases</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
@@ -49,7 +49,7 @@ docker volume create reze-data
 docker run -d --name reze --restart unless-stopped --platform linux/amd64 \
   -p 27015:27099/udp -p 27015:27099/tcp \
   -v reze-data:/data \
-  registry.gitlab.com/loicck/reze/server:beta
+  registry.gitlab.com/reze-cs/reze/server:beta
 docker logs -f reze
 ```
 
@@ -60,7 +60,7 @@ First boot downloads Valve HLDS AppID `90` via SteamCMD into `/data`. `:beta` tr
 Clone the repo and run `install.sh` to install 32-bit OS libs, SteamCMD AppID `90`, ReHLDS, ReGameDLL_CS, Metamod-R, ReZE Native, YaPB, models, and starter ZE maps:
 
 ```bash
-git clone --depth 1 https://gitlab.com/LoicCK/reze.git reze
+git clone --depth 1 https://gitlab.com/reze-cs/reze.git reze
 cd reze
 ./scripts/install.sh --start
 ```
@@ -76,7 +76,7 @@ Common flags: `--prebuilt`, `--no-amxx`, `--no-yapb`, `--admin-steamid STEAM_0:X
 <details>
 <summary>Manual tarball install (existing ReHLDS server)</summary>
 
-1. Extract `reze-native-vX.Y.Z.tar.gz` from [GitLab Releases](https://gitlab.com/LoicCK/reze/-/releases) into `hlds/cstrike/` (ships `addons/reze/`, `configs/`, and `scripts/fastdl.sh` — no `start.sh`; that lives only in a Git checkout).
+1. Extract `reze-native-vX.Y.Z.tar.gz` from [GitLab Releases](https://gitlab.com/reze-cs/reze/-/releases) into `hlds/cstrike/` (ships `addons/reze/`, `configs/`, and `scripts/fastdl.sh` — no `start.sh`; that lives only in a Git checkout).
 2. Load `reze_mm_i386.so` first in `hlds/cstrike/addons/metamod/plugins.ini`:
    ```ini
    linux addons/reze/dlls/reze_mm_i386.so
@@ -93,9 +93,9 @@ For contributor container workflows, see [Linux Dev Container](docs/OPERATIONS.m
 <details>
 <summary>Quick Start Summary: Espanol (ES) / Portugues (PT) / Turkce (TR)</summary>
 
-- **Espanol (ES):** Clona el repo y ejecuta `./scripts/install.sh --start` en Linux VPS, o despliega el contenedor Docker `registry.gitlab.com/loicck/reze/server:beta`. Configura el idioma por defecto del servidor en `configs/reze/core.json` (`"i18n": { "default_lang": "es" }`) y los jugadores pueden cambiar su idioma en partida con `/lang` (`en`, `es`, `pt`, `tr`, `ro`, `fr`).
-- **Portugues (PT):** Clone o repositorio e execute `./scripts/install.sh --start` em uma VPS Linux, ou rode o container Docker `registry.gitlab.com/loicck/reze/server:beta`. Defina o idioma padrao em `configs/reze/core.json` (`"i18n": { "default_lang": "pt" }`); cada jogador pode trocar seu idioma no jogo via `/lang` (`en`, `es`, `pt`, `tr`, `ro`, `fr`).
-- **Turkce (TR):** Depoyu klonlayip Linux VPS uzerinde `./scripts/install.sh --start` komutunu calistirin veya `registry.gitlab.com/loicck/reze/server:beta` Docker imajini kullanin. Varsayilan sunucu dilini `configs/reze/core.json` dosyasindan (`"i18n": { "default_lang": "tr" }`) ayarlayabilir, oyuncular oyun icinde `/lang` ile kendi dillerini (`en`, `es`, `pt`, `tr`, `ro`, `fr`) secebilir.
+- **Espanol (ES):** Clona el repo y ejecuta `./scripts/install.sh --start` en Linux VPS, o despliega el contenedor Docker `registry.gitlab.com/reze-cs/reze/server:beta`. Configura el idioma por defecto del servidor en `configs/reze/core.json` (`"i18n": { "default_lang": "es" }`) y los jugadores pueden cambiar su idioma en partida con `/lang` (`en`, `es`, `pt`, `tr`, `ro`, `fr`).
+- **Portugues (PT):** Clone o repositorio e execute `./scripts/install.sh --start` em uma VPS Linux, ou rode o container Docker `registry.gitlab.com/reze-cs/reze/server:beta`. Defina o idioma padrao em `configs/reze/core.json` (`"i18n": { "default_lang": "pt" }`); cada jogador pode trocar seu idioma no jogo via `/lang` (`en`, `es`, `pt`, `tr`, `ro`, `fr`).
+- **Turkce (TR):** Depoyu klonlayip Linux VPS uzerinde `./scripts/install.sh --start` komutunu calistirin veya `registry.gitlab.com/reze-cs/reze/server:beta` Docker imajini kullanin. Varsayilan sunucu dilini `configs/reze/core.json` dosyasindan (`"i18n": { "default_lang": "tr" }`) ayarlayabilir, oyuncular oyun icinde `/lang` ile kendi dillerini (`en`, `es`, `pt`, `tr`, `ro`, `fr`) secebilir.
 
 </details>
 
@@ -165,5 +165,5 @@ Full list in [Command Reference](docs/MODDING_GUIDE.md#command-reference) and th
 - [Apple Silicon Notes](docs/APPLE_SILICON.md) — Lima Hybrid Hypervisor workflow and native `x86_64` authority boundary
 
 <div align="center">
-  <sub>MIT License · <a href="https://reze.lolocloud.xyz">reze.lolocloud.xyz</a> · <a href="https://gitlab.com/LoicCK/reze/-/issues">Issues</a></sub>
+  <sub>MIT License · <a href="https://reze.lolocloud.xyz">reze.lolocloud.xyz</a> · <a href="https://gitlab.com/reze-cs/reze/-/issues">Issues</a></sub>
 </div>

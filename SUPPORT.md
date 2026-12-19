@@ -1,12 +1,12 @@
 # Support
 
-All support requests, bug reports, feature requests, and migration questions are tracked on **GitLab**: <https://gitlab.com/LoicCK/reze/-/issues>.
+All support requests, bug reports, feature requests, and migration questions are tracked on **GitLab**: <https://gitlab.com/reze-cs/reze/-/issues>.
 
 The GitHub repository is a read-only mirror with Issues disabled.
 
 ## Report an Issue or Ask for Help
 
-Choose the matching template when opening a [New Issue on GitLab](https://gitlab.com/LoicCK/reze/-/issues/new):
+Choose the matching template when opening a [New Issue on GitLab](https://gitlab.com/reze-cs/reze/-/issues/new):
 
 | Situation | Template |
 | --- | --- |

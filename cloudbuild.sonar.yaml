@@ -17,7 +17,7 @@
 # See docs/SONARQUBE.md for setup and CFamily C++20 compiler probing notes.
 
 substitutions:
-  _REGISTRY_IMAGE: 'registry.gitlab.com/loicck/reze'
+  _REGISTRY_IMAGE: 'registry.gitlab.com/reze-cs/reze'
   _SONAR_TOKEN_SECRET: 'sonar-token'
   _SONAR_ORG: ''
   _SONAR_PROJECT_KEY: ''

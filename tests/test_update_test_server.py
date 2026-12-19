@@ -114,7 +114,7 @@ exit 1
             calls = (tmp / "docker.log").read_text(encoding="utf-8").splitlines()
             joined = "\n".join(calls)
             self.assertIn(
-                "image pull registry.gitlab.com/loicck/reze/server:v2.0.7",
+                "image pull registry.gitlab.com/reze-cs/reze/server:v2.0.7",
                 joined,
             )
             self.assertIn("container rm --force reze-test", joined)

@@ -42,11 +42,11 @@ A **VPS** (Virtual Private Server) is a rented cloud computer that stays online 
      --cap-drop ALL --security-opt no-new-privileges \
      -p 27015:27099/udp -p 27015:27099/tcp \
      -v reze-data:/data \
-     registry.gitlab.com/loicck/reze/server:beta
+     registry.gitlab.com/reze-cs/reze/server:beta
    ```
 
 > [!TIP]
-> **Why `-p 27015:27099`?** Inside the container, HLDS listens on `27099`; mapping `27015:27099` exposes your server on `27015`, the default CS 1.6 port. To pin an exact release instead of following `:beta`, check [GitLab Releases](https://gitlab.com/LoicCK/reze/-/releases) and replace `:beta` with `:vX.Y.Z-beta.N`.
+> **Why `-p 27015:27099`?** Inside the container, HLDS listens on `27099`; mapping `27015:27099` exposes your server on `27015`, the default CS 1.6 port. To pin an exact release instead of following `:beta`, check [GitLab Releases](https://gitlab.com/reze-cs/reze/-/releases) and replace `:beta` with `:vX.Y.Z-beta.N`.
 
 ---
 

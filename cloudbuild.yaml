@@ -10,8 +10,8 @@
 #   - Zero secrets required (safe for public repositories and external MRs).
 
 substitutions:
-  _REGISTRY_IMAGE: 'registry.gitlab.com/loicck/reze'
-  _GITLAB_PROJECT_ENCODED: 'LoicCK%2Freze'
+  _REGISTRY_IMAGE: 'registry.gitlab.com/reze-cs/reze'
+  _GITLAB_PROJECT_ENCODED: 'reze-cs%2Freze'
   # Populated automatically on Cloud Build MR triggers; empty on push triggers.
   _BASE_BRANCH: ''
 

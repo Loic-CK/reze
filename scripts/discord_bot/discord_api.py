@@ -7,7 +7,7 @@ import urllib.request
 
 from config import DEFAULT_API_BASE, redact_bot_token
 
-USER_AGENT = "DiscordBot (https://gitlab.com/LoicCK/reze, 1.0)"
+USER_AGENT = "DiscordBot (https://gitlab.com/reze-cs/reze, 1.0)"
 MAX_RETRY_AFTER_SEC = 10.0
 
 

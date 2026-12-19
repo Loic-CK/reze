@@ -10,8 +10,8 @@ execution for external Merge Request triggers.
 
 1. Go to [sonarcloud.io](https://sonarcloud.io) and sign in with your **GitLab**
    account.
-2. Create or select an organization linked to `gitlab.com/LoicCK`.
-3. Import the `LoicCK/reze` repository.
+2. Create or select an organization linked to `gitlab.com/reze-cs`.
+3. Import the `reze-cs/reze` repository.
 4. Set the **Analysis Method** to **With other CI** (do *not* enable Automatic
    Analysis — C++20 requires CI-based analysis with `compile_commands.json`).
 5. Record:

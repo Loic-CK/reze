@@ -9,7 +9,7 @@ ReZE is currently in **beta**. Only the active beta release line tracked in [`VE
 | Active beta (`VERSION`, currently `3.0.0-beta.3`) | Yes |
 | Earlier beta/RC tags and historical `1.x` / `2.x` tags | No |
 
-Security fixes are backported only to the active line. Upgrade to the latest published release on [GitLab Releases](https://gitlab.com/LoicCK/reze/-/releases) or the matching container tag (`:beta` for beta releases).
+Security fixes are backported only to the active line. Upgrade to the latest published release on [GitLab Releases](https://gitlab.com/reze-cs/reze/-/releases) or the matching container tag (`:beta` for beta releases).
 
 ## Reporting a Vulnerability
 
@@ -17,7 +17,7 @@ Security fixes are backported only to the active line. Upgrade to the latest pub
 
 Report vulnerabilities privately using a **GitLab Confidential Issue**:
 
-1. Open [New Issue on GitLab](https://gitlab.com/LoicCK/reze/-/issues/new).
+1. Open [New Issue on GitLab](https://gitlab.com/reze-cs/reze/-/issues/new).
 2. Check **This issue is confidential and should only be visible to team members with at least Reporter access**.
 3. Describe the affected component, impact, ReZE version (`VERSION` / `reze_status`), and minimal reproduction steps.
 

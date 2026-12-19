@@ -2,7 +2,7 @@
 
 # ReZE Roadmap
 
-Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Future-Proof `v3.1+` / `v3.2+` resilience). Authored in Git (`roadmap/roadmap.json` + Just-in-Time AI specs under `roadmap/specs/`), synced one-way to [GitLab Milestones & Issues](https://gitlab.com/LoicCK/reze/-/issues?label_name%5B%5D=managed%3A%3Aroadmap), and published at [reze.lolocloud.xyz/roadmap](https://reze.lolocloud.xyz/roadmap).
+Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Future-Proof `v3.1+` / `v3.2+` resilience). Authored in Git (`roadmap/roadmap.json` + Just-in-Time AI specs under `roadmap/specs/`), synced one-way to [GitLab Milestones & Issues](https://gitlab.com/reze-cs/reze/-/issues?label_name%5B%5D=managed%3A%3Aroadmap), and published at [reze.lolocloud.xyz/roadmap](https://reze.lolocloud.xyz/roadmap).
 
 ## Snapshot
 
@@ -30,10 +30,10 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`ops-eol-positioning`** — Ops hardening (sv_filterban, ReUnion/ReVoice, DDoS) & Rebuild-1.3-EOL positioning | `ops` | `present-proof` | Done | [Spec](../roadmap/specs/ops-eol-positioning.md) · [#1](https://gitlab.com/LoicCK/reze/-/issues/1) · [MR](https://gitlab.com/LoicCK/reze/-/merge_requests/1) |
-| **`nextclient-rsa-hwid`** — Complete NextClient RSA verification, HWID tracking, verified Free-VIP & HWID bans · *Playtest gate* | `native` | `present-proof` | Done | [Spec](../roadmap/specs/nextclient-rsa-hwid.md) · [#2](https://gitlab.com/LoicCK/reze/-/issues/2) · [MR](https://gitlab.com/LoicCK/reze/-/merge_requests/2) |
-| **`i18n-core`** — Multi-language JSON i18n core (EN/ES/PT/TR/RO/FR) & /lang command · *Playtest gate* | `js` | `present-proof` | Done | [Spec](../roadmap/specs/i18n-core.md) · [#3](https://gitlab.com/LoicCK/reze/-/issues/3) · [MR](https://gitlab.com/LoicCK/reze/-/merge_requests/3) |
-| **`zero-wipe-ez-importer`** — Zero-wipe Escapers-Zone & Rebuild 1.3 profile importer (nVault / SQLite / MySQL) | `migration` | `present-proof` | Done | [Spec](../roadmap/specs/zero-wipe-ez-importer.md) · [#4](https://gitlab.com/LoicCK/reze/-/issues/4) · [MR](https://gitlab.com/LoicCK/reze/-/merge_requests/4) |
+| **`ops-eol-positioning`** — Ops hardening (sv_filterban, ReUnion/ReVoice, DDoS) & Rebuild-1.3-EOL positioning | `ops` | `present-proof` | Done | [Spec](../roadmap/specs/ops-eol-positioning.md) · [#1](https://gitlab.com/reze-cs/reze/-/issues/1) · [MR](https://gitlab.com/reze-cs/reze/-/merge_requests/1) |
+| **`nextclient-rsa-hwid`** — Complete NextClient RSA verification, HWID tracking, verified Free-VIP & HWID bans · *Playtest gate* | `native` | `present-proof` | Done | [Spec](../roadmap/specs/nextclient-rsa-hwid.md) · [#2](https://gitlab.com/reze-cs/reze/-/issues/2) · [MR](https://gitlab.com/reze-cs/reze/-/merge_requests/2) |
+| **`i18n-core`** — Multi-language JSON i18n core (EN/ES/PT/TR/RO/FR) & /lang command · *Playtest gate* | `js` | `present-proof` | Done | [Spec](../roadmap/specs/i18n-core.md) · [#3](https://gitlab.com/reze-cs/reze/-/issues/3) · [MR](https://gitlab.com/reze-cs/reze/-/merge_requests/3) |
+| **`zero-wipe-ez-importer`** — Zero-wipe Escapers-Zone & Rebuild 1.3 profile importer (nVault / SQLite / MySQL) | `migration` | `present-proof` | Done | [Spec](../roadmap/specs/zero-wipe-ez-importer.md) · [#4](https://gitlab.com/reze-cs/reze/-/issues/4) · [MR](https://gitlab.com/reze-cs/reze/-/merge_requests/4) |
 
 ---
 
@@ -43,9 +43,9 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`anti-grief-discord-loop`** — Anti-grief /report telemetry bundles & /linkdiscord verified Free-VIP loop *(depends on: `nextclient-rsa-hwid`)* · *Playtest gate* | `js` | `present-proof` | Done | [Spec](../roadmap/specs/anti-grief-discord-loop.md) · [#5](https://gitlab.com/LoicCK/reze/-/issues/5) · [MR](https://gitlab.com/LoicCK/reze/-/merge_requests/5) |
-| **`transparent-bot-tracker-parity`** — Transparent YaPB seeding presets & bot-filtered monitor parity (CSBorka / AACGUARD) *(depends on: `ops-eol-positioning`)* | `ops` | `present-proof` | Done | [Spec](../roadmap/specs/transparent-bot-tracker-parity.md) · [#6](https://gitlab.com/LoicCK/reze/-/issues/6) · [MR](https://gitlab.com/LoicCK/reze/-/merge_requests/6) |
-| **`pre-rc-32slot-soak`** — Pre-RC 32-slot stress soak & legacy EZ AMXX bridge edge-case polish *(depends on: `nextclient-rsa-hwid`, `i18n-core`, `zero-wipe-ez-importer`)* · *Playtest gate* | `native` | `present-proof` | Done | [Spec](../roadmap/specs/pre-rc-32slot-soak.md) · [#7](https://gitlab.com/LoicCK/reze/-/issues/7) · [MR](https://gitlab.com/LoicCK/reze/-/merge_requests/8) |
+| **`anti-grief-discord-loop`** — Anti-grief /report telemetry bundles & /linkdiscord verified Free-VIP loop *(depends on: `nextclient-rsa-hwid`)* · *Playtest gate* | `js` | `present-proof` | Done | [Spec](../roadmap/specs/anti-grief-discord-loop.md) · [#5](https://gitlab.com/reze-cs/reze/-/issues/5) · [MR](https://gitlab.com/reze-cs/reze/-/merge_requests/5) |
+| **`transparent-bot-tracker-parity`** — Transparent YaPB seeding presets & bot-filtered monitor parity (CSBorka / AACGUARD) *(depends on: `ops-eol-positioning`)* | `ops` | `present-proof` | Done | [Spec](../roadmap/specs/transparent-bot-tracker-parity.md) · [#6](https://gitlab.com/reze-cs/reze/-/issues/6) · [MR](https://gitlab.com/reze-cs/reze/-/merge_requests/6) |
+| **`pre-rc-32slot-soak`** — Pre-RC 32-slot stress soak & legacy EZ AMXX bridge edge-case polish *(depends on: `nextclient-rsa-hwid`, `i18n-core`, `zero-wipe-ez-importer`)* · *Playtest gate* | `native` | `present-proof` | Done | [Spec](../roadmap/specs/pre-rc-32slot-soak.md) · [#7](https://gitlab.com/reze-cs/reze/-/issues/7) · [MR](https://gitlab.com/reze-cs/reze/-/merge_requests/8) |
 
 ---
 
@@ -55,8 +55,8 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`rc-feature-freeze-audit`** — Native x86_64 RC certification, Docker upgrade & clean-install verification *(depends on: `pre-rc-32slot-soak`)* | `ops` | `present-proof` | Planned | [#8](https://gitlab.com/LoicCK/reze/-/issues/8) |
-| **`rc-community-playtest`** — Community server operator playtest sign-off & blocker resolution *(depends on: `rc-feature-freeze-audit`)* · *Playtest gate* | `ops` | `present-proof` | Planned | [#9](https://gitlab.com/LoicCK/reze/-/issues/9) |
+| **`rc-feature-freeze-audit`** — Native x86_64 RC certification, Docker upgrade & clean-install verification *(depends on: `pre-rc-32slot-soak`)* | `ops` | `present-proof` | Planned | [#8](https://gitlab.com/reze-cs/reze/-/issues/8) |
+| **`rc-community-playtest`** — Community server operator playtest sign-off & blocker resolution *(depends on: `rc-feature-freeze-audit`)* · *Playtest gate* | `ops` | `present-proof` | Planned | [#9](https://gitlab.com/reze-cs/reze/-/issues/9) |
 
 ---
 
@@ -66,7 +66,7 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`ga-stable-promotion`** — Promote v3.0.0 Stable GA, :latest Docker image & launch announcement *(depends on: `rc-community-playtest`)* | `ops` | `present-proof` | Planned | [#10](https://gitlab.com/LoicCK/reze/-/issues/10) |
+| **`ga-stable-promotion`** — Promote v3.0.0 Stable GA, :latest Docker image & launch announcement *(depends on: `rc-community-playtest`)* | `ops` | `present-proof` | Planned | [#10](https://gitlab.com/reze-cs/reze/-/issues/10) |
 
 ---
 
@@ -76,10 +76,10 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`starter-human-classes`** — Starter balanced Human Classes preset in configs/reze/classes.json *(depends on: `ga-stable-promotion`, `i18n-core`)* · *Playtest gate* | `js` | `present-proof` | Planned | [#11](https://gitlab.com/LoicCK/reze/-/issues/11) |
-| **`special-modes-seasonal`** — Swarm, Armageddon, Multi-Boss round modes & seasonal event overlays *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `js` | `present-proof` | Planned | [#12](https://gitlab.com/LoicCK/reze/-/issues/12) |
-| **`cso-pack-private-offload`** — Starter CSO-style custom weapon pack with NextClient private-asset offload *(depends on: `nextclient-rsa-hwid`, `ga-stable-promotion`)* · *Playtest gate* | `js` | `future-proof` | Planned | [#13](https://gitlab.com/LoicCK/reze/-/issues/13) |
-| **`cosmetic-vip-eu-toolkit`** — Transparent cosmetic non-P2W VIP toolkit (EU Digital Fairness Act safe) *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `js` | `future-proof` | Planned | [#14](https://gitlab.com/LoicCK/reze/-/issues/14) |
+| **`starter-human-classes`** — Starter balanced Human Classes preset in configs/reze/classes.json *(depends on: `ga-stable-promotion`, `i18n-core`)* · *Playtest gate* | `js` | `present-proof` | Planned | [#11](https://gitlab.com/reze-cs/reze/-/issues/11) |
+| **`special-modes-seasonal`** — Swarm, Armageddon, Multi-Boss round modes & seasonal event overlays *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `js` | `present-proof` | Planned | [#12](https://gitlab.com/reze-cs/reze/-/issues/12) |
+| **`cso-pack-private-offload`** — Starter CSO-style custom weapon pack with NextClient private-asset offload *(depends on: `nextclient-rsa-hwid`, `ga-stable-promotion`)* · *Playtest gate* | `js` | `future-proof` | Planned | [#13](https://gitlab.com/reze-cs/reze/-/issues/13) |
+| **`cosmetic-vip-eu-toolkit`** — Transparent cosmetic non-P2W VIP toolkit (EU Digital Fairness Act safe) *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `js` | `future-proof` | Planned | [#14](https://gitlab.com/reze-cs/reze/-/issues/14) |
 
 ---
 
@@ -89,10 +89,10 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`xash3d-wasm-cors`** — Xash3D FWGS WebAssembly browser/mobile certification & opt-in FastDL CORS *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `ops` | `future-proof` | Planned | [#15](https://gitlab.com/LoicCK/reze/-/issues/15) |
-| **`nextclient-hp-above-999`** — NextClient >999 HP extended health HUD for high-HP zombies *(depends on: `nextclient-rsa-hwid`)* · *Playtest gate* | `native` | `future-proof` | Planned | [#16](https://gitlab.com/LoicCK/reze/-/issues/16) |
-| **`browser-demo-and-directory`** — Try ReZE in Browser sandbox & verified Powered-by-ReZE server directory *(depends on: `xash3d-wasm-cors`)* · *Playtest gate* | `website` | `future-proof` | Planned | [#17](https://gitlab.com/LoicCK/reze/-/issues/17) |
-| **`rehlds-25th-anniv-and-sql-sync`** — ReHLDS 25th Anniversary compatibility hedge & optional external SQL leaderboard sync *(depends on: `zero-wipe-ez-importer`, `ga-stable-promotion`)* | `native` | `future-proof` | Planned | [#18](https://gitlab.com/LoicCK/reze/-/issues/18) |
+| **`xash3d-wasm-cors`** — Xash3D FWGS WebAssembly browser/mobile certification & opt-in FastDL CORS *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `ops` | `future-proof` | Planned | [#15](https://gitlab.com/reze-cs/reze/-/issues/15) |
+| **`nextclient-hp-above-999`** — NextClient >999 HP extended health HUD for high-HP zombies *(depends on: `nextclient-rsa-hwid`)* · *Playtest gate* | `native` | `future-proof` | Planned | [#16](https://gitlab.com/reze-cs/reze/-/issues/16) |
+| **`browser-demo-and-directory`** — Try ReZE in Browser sandbox & verified Powered-by-ReZE server directory *(depends on: `xash3d-wasm-cors`)* · *Playtest gate* | `website` | `future-proof` | Planned | [#17](https://gitlab.com/reze-cs/reze/-/issues/17) |
+| **`rehlds-25th-anniv-and-sql-sync`** — ReHLDS 25th Anniversary compatibility hedge & optional external SQL leaderboard sync *(depends on: `zero-wipe-ez-importer`, `ga-stable-promotion`)* | `native` | `future-proof` | Planned | [#18](https://gitlab.com/reze-cs/reze/-/issues/18) |
 
 ---
 

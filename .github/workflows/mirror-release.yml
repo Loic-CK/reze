@@ -22,8 +22,8 @@ jobs:
   mirror-release:
     runs-on: ubuntu-latest
     env:
-      GITLAB_PROJECT_ENCODED: LoicCK%2Freze
-      GITLAB_WEB_URL: https://gitlab.com/LoicCK/reze
+      GITLAB_PROJECT_ENCODED: reze-cs%2Freze
+      GITLAB_WEB_URL: https://gitlab.com/reze-cs/reze
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Resolve target tag
@@ -153,7 +153,7 @@ jobs:
             echo ""
             echo "---"
             echo "- **Web Portal & Docs:** https://reze.lolocloud.xyz/releases"
-            echo "- **Docker Image:** \`registry.gitlab.com/loicck/reze/server:${TAG}\`"
+            echo "- **Docker Image:** \`registry.gitlab.com/reze-cs/reze/server:${TAG}\`"
             echo "- **Issues & Roadmap:** ${GITLAB_WEB_URL}/-/issues"
           } > dist-mirror/release-notes.md
 

@@ -11,8 +11,8 @@
 # Project Access Token with scopes: api, read_registry, write_registry.
 
 substitutions:
-  _REGISTRY_IMAGE: 'registry.gitlab.com/loicck/reze'
-  _GITLAB_PROJECT_ENCODED: 'LoicCK%2Freze'
+  _REGISTRY_IMAGE: 'registry.gitlab.com/reze-cs/reze'
+  _GITLAB_PROJECT_ENCODED: 'reze-cs%2Freze'
   _GITLAB_REGISTRY_USER: 'oauth2'
   _GITLAB_TOKEN_SECRET: 'gitlab-ci-token'
 
