@@ -1,1 +1,1 @@
-export { getStatus, initBots } from "./bots/runtime.js";
+export { cleanupBots, getStatus, initBots, restoreBots, snapshotBots } from "./bots/runtime.js";

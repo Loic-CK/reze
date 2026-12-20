@@ -12822,8 +12822,6 @@
         "native/scripts/addons/boss_objectives.js",
         "native/scripts/addons/bosses/runtime.js",
         "native/scripts/addons/escalation/runtime.js",
-        "native/scripts/addons/ez_compat/events.js",
-        "native/scripts/addons/lasers/lifecycle.js",
         "native/scripts/addons/mapvote.js",
         "native/scripts/addons/materia.js",
         "native/scripts/addons/radar_pings/runtime.js",
@@ -12978,7 +12976,6 @@
         "native/scripts/addons/custom_weapons/runtime.js",
         "native/scripts/addons/escalation/runtime.js",
         "native/scripts/addons/items.js",
-        "native/scripts/addons/lasers/lifecycle.js",
         "native/scripts/addons/leader.js",
         "native/scripts/addons/mapvote.js",
         "native/scripts/addons/materia/commands_events.js",
@@ -14245,8 +14242,11 @@
       "path": "native/scripts/addons/bots.js",
       "import": "import * as bots from \"./addons/bots.js\";",
       "exports": [
+        "cleanupBots",
         "getStatus",
-        "initBots"
+        "initBots",
+        "restoreBots",
+        "snapshotBots"
       ],
       "description": ""
     },
@@ -14326,11 +14326,14 @@
       "path": "native/scripts/addons/ez_compat.js",
       "import": "import * as ezCompat from \"./addons/ez_compat.js\";",
       "exports": [
+        "cleanupEzCompat",
         "initEzCompat",
         "isActive",
+        "restoreEzCompat",
+        "snapshotEzCompat",
         "syncAllFromHost"
       ],
-      "description": "Return whether compat is enabled and the native Escapers-Zone bridge is currently attached."
+      "description": "ReZE Native — Escapers-Zone Zombie Escape Compatibility Addon (`addons/ez_compat.js`) Bridges third-party Escapers-Zone Zombie Escape AMX Mod X plugins: - Extra Items (https://escapers-zone.net/viewforum.php?f=32) - Extra Gameplay (https://escapers-zone.net/viewforum.php?f=30) Zero overhead on standalone zero-AMXX servers: forward dispatch and XVar sync short-circuit when `reze_ez_amxx_i386.so` is not attached."
     },
     {
       "importAlias": "grenades",
@@ -14365,6 +14368,7 @@
       "exports": [
         "calibrateArena",
         "checkProximityBoxTriggers",
+        "cleanupLasers",
         "createLaserZoneFromTwoPoints",
         "exportMapZonesJson",
         "getGauntletState",

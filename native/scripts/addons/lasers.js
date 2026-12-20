@@ -9,6 +9,7 @@
 
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
+import * as commands from "../core/commands.js";
 import * as core from "../core/engine.js";
 import * as mapprofile from "../modules/mapprofile.js";
 import * as director from "../modules/director.js";
@@ -29,6 +30,7 @@ import { createLifecycleModule } from "./lasers/lifecycle.js";
 const ctx = createLaserContext({
   reze,
   cfg,
+  commands,
   core,
   mapprofile,
   director,
@@ -178,4 +180,12 @@ export function testLaserZone(playerId, zone, onDone) {
  */
 export function initLasers() {
   return ctx.modules.lifecycle.initLasers();
+}
+
+/**
+ * Stop any active laser gauntlet, clear zone triggers, unsubscribe all
+ * listeners/commands, and mark the module uninitialized.
+ */
+export function cleanupLasers() {
+  return ctx.modules.lifecycle.cleanupLasers();
 }
