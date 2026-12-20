@@ -1,37 +1,24 @@
 import * as i18n from "../../core/i18n.js";
 
-export function createBossZoneModule({
-  reze,
-  cfg,
-  core,
-  zoneEditor,
-  director,
-  objectives,
-  state,
-  PRESETS,
-  PRESET_KEYS,
-  TRIGGER_MODES,
-  ZONE_MIN_RADIUS,
-  ZONE_MAX_RADIUS,
-  ZONE_MIN_BASE_HP,
-  ZONE_MAX_BASE_HP,
-  ZONE_MAX_HP_PER_HUMAN,
-  ZONE_MIN_SPEED,
-  ZONE_MAX_SPEED,
-  ZONE_MAX_TRIGGER_DELAY,
-  DEFAULT_ARENA_RADIUS,
-  TEST_BOSS_TIMEOUT_MS,
-  RING_SEGMENTS,
-  clamp,
-  numOrUndef,
-  toVec3,
-  broadcastDhud,
-  outPrint,
-  isEnabled,
-  isTriggerStateAllowed,
-  spawnBoss,
-  despawnBoss,
-}) {
+export function createBossZoneModule({ deps, helpers, constants, state, presets, callbacks }) {
+  const { reze, cfg, core, zoneEditor, director, objectives } = deps;
+  const { clamp, numOrUndef, toVec3, broadcastDhud, outPrint, isTriggerStateAllowed } = helpers;
+  const {
+    TRIGGER_MODES,
+    ZONE_MIN_RADIUS,
+    ZONE_MAX_RADIUS,
+    ZONE_MIN_BASE_HP,
+    ZONE_MAX_BASE_HP,
+    ZONE_MAX_HP_PER_HUMAN,
+    ZONE_MIN_SPEED,
+    ZONE_MAX_SPEED,
+    ZONE_MAX_TRIGGER_DELAY,
+    DEFAULT_ARENA_RADIUS,
+    TEST_BOSS_TIMEOUT_MS,
+    RING_SEGMENTS,
+  } = constants;
+  const { PRESETS, PRESET_KEYS } = presets;
+  const { isEnabled, spawnBoss, despawnBoss } = callbacks;
   const activeBosses = state.activeBosses;
   const firedZoneIds = state.firedZoneIds;
   const zoneTriggerBoxes = state.zoneTriggerBoxes;

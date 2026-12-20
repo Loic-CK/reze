@@ -16,5 +16,7 @@ export function createBossState() {
     tickCounter: 0,
     unfiredProxCount: 0,
     hasBspZones: false,
+    unsubs: [],
+    commandsRegistered: false,
   };
 }

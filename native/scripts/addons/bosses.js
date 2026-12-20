@@ -44,6 +44,7 @@ import * as director from "../modules/director.js";
 import {
   centroidOf,
   clamp,
+  makeCancellable,
   numOrUndef,
   outPrint,
   precacheSoundSafe as sharedPrecacheSoundSafe,
@@ -288,17 +289,7 @@ function precacheAssets() {
 
 // Zones receive lifecycle callbacks before the lifecycle API exists, avoiding a
 // creation cycle; every callback resolves this mutable reference at call time.
-let lifecycleApi = null;
-const zonesApi = createBossZoneModule({
-  reze,
-  cfg,
-  core,
-  zoneEditor,
-  director,
-  objectives,
-  state,
-  PRESETS,
-  PRESET_KEYS,
+const BOSS_CONSTANTS = {
   TRIGGER_MODES,
   ZONE_MIN_RADIUS,
   ZONE_MAX_RADIUS,
@@ -309,73 +300,55 @@ const zonesApi = createBossZoneModule({
   ZONE_MAX_SPEED,
   ZONE_MAX_TRIGGER_DELAY,
   DEFAULT_ARENA_RADIUS,
-  TEST_BOSS_TIMEOUT_MS,
-  RING_SEGMENTS,
-  clamp,
-  numOrUndef,
-  toVec3,
-  broadcastDhud,
-  outPrint,
-  isEnabled: () => lifecycleApi.isEnabled(),
-  isTriggerStateAllowed,
-  spawnBoss: (...args) => lifecycleApi.spawnBoss(...args),
-  despawnBoss: (...args) => lifecycleApi.despawnBoss(...args),
-});
-
-lifecycleApi = createBossLifecycleModule({
-  reze,
-  cfg,
-  core,
-  econ,
-  abilities,
-  bossAi,
-  objectives,
-  state,
-  PRESETS,
-  ZONE_MIN_RADIUS,
-  ZONE_MAX_RADIUS,
-  ZONE_MIN_BASE_HP,
-  ZONE_MAX_BASE_HP,
-  ZONE_MAX_HP_PER_HUMAN,
-  ZONE_MIN_SPEED,
-  ZONE_MAX_SPEED,
-  DEFAULT_ARENA_RADIUS,
   SPAWN_AHEAD_DIST,
   KILL_DESTROY_DELAY_MS,
+  TEST_BOSS_TIMEOUT_MS,
+  RING_SEGMENTS,
   SND_FALLBACK,
   SND_XEN_OPEN,
   SND_XEN_CHARGE,
   SND_XEN_ARRIVE,
-  clamp,
-  numOrUndef,
-  toVec3,
-  fmtInt,
-  broadcastDhud,
-  aliveHumanCount,
-  getZoneById: zonesApi.getZoneById,
-  checkProximityBoxTriggers: zonesApi.checkProximityBoxTriggers,
-  hasBossApi,
+};
+
+let lifecycleApi = null;
+const zonesApi = createBossZoneModule({
+  deps: { reze, cfg, core, zoneEditor, director, objectives },
+  helpers: { clamp, numOrUndef, toVec3, broadcastDhud, outPrint, isTriggerStateAllowed },
+  constants: BOSS_CONSTANTS,
+  state,
+  presets: { PRESETS, PRESET_KEYS },
+  callbacks: {
+    isEnabled: () => lifecycleApi.isEnabled(),
+    spawnBoss: (...args) => lifecycleApi.spawnBoss(...args),
+    despawnBoss: (...args) => lifecycleApi.despawnBoss(...args),
+  },
+});
+
+lifecycleApi = createBossLifecycleModule({
+  deps: { reze, cfg, core, econ, abilities, bossAi, objectives },
+  helpers: {
+    clamp,
+    numOrUndef,
+    toVec3,
+    fmtInt,
+    makeCancellable,
+    broadcastDhud,
+    aliveHumanCount,
+    getZoneById: zonesApi.getZoneById,
+    checkProximityBoxTriggers: zonesApi.checkProximityBoxTriggers,
+    hasBossApi,
+  },
+  constants: BOSS_CONSTANTS,
+  state,
+  presets: PRESETS,
 });
 
 const runtimeApi = createBossRuntimeModule({
-  reze,
-  cfg,
-  core,
-  hud,
-  admin,
-  zoneEditor,
-  objectives,
-  abilities,
+  deps: { reze, cfg, core, hud, admin, zoneEditor, objectives, abilities },
+  helpers: { numOrUndef, centroidOf, stripQuotes, tokenizeArgs, outPrint, hasBossApi, precacheAssets },
+  constants: BOSS_CONSTANTS,
   state,
-  PRESETS,
-  TRIGGER_MODES,
-  numOrUndef,
-  centroidOf,
-  stripQuotes,
-  tokenizeArgs,
-  outPrint,
-  hasBossApi,
-  precacheAssets,
+  presets: PRESETS,
   zones: zonesApi,
   lifecycle: lifecycleApi,
 });
@@ -573,4 +546,12 @@ export function getHeldTriggerCount() {
  */
 export function initBosses() {
   return runtimeApi.initBosses();
+}
+
+/**
+ * Unsubscribe boss runtime listeners, despawn active bosses, clear triggers and
+ * fired-zone tracking, and reset initialization state for clean reload.
+ */
+export function cleanupBosses() {
+  return runtimeApi.cleanupBosses();
 }

@@ -1,27 +1,25 @@
 import * as i18n from "../../core/i18n.js";
 
-export function createBossRuntimeModule({
-  reze,
-  cfg,
-  core,
-  hud,
-  admin,
-  zoneEditor,
-  objectives,
-  abilities,
-  state,
-  PRESETS,
-  TRIGGER_MODES,
-  numOrUndef,
-  centroidOf,
-  stripQuotes,
-  tokenizeArgs,
-  outPrint,
-  hasBossApi,
-  precacheAssets,
-  zones,
-  lifecycle,
-}) {
+export function createBossRuntimeModule({ deps, helpers, constants, state, presets, zones, lifecycle }) {
+  const { reze, cfg, core, hud, admin, zoneEditor, objectives, abilities } = deps;
+  const { numOrUndef, centroidOf, stripQuotes, tokenizeArgs, outPrint, hasBossApi, precacheAssets } = helpers;
+  const { TRIGGER_MODES } = constants;
+  const PRESETS = presets;
+
+  const bossSummaryProvider = () => {
+    for (const boss of state.activeBosses.values()) {
+      if (boss.state === "active" && boss.curHp > 0 && boss.maxHp > 0) {
+        return {
+          active: true,
+          name: boss.preset.name,
+          hp: boss.curHp,
+          maxHp: boss.maxHp,
+          enraged: boss.enraged === true,
+        };
+      }
+    }
+    return null;
+  };
   function cmdStart(actorId, args) {
     if (actorId > 0 && !admin.isAdmin(actorId)) {
       outPrint(actorId, "[ReZE Bosses] You do not have access to this command.");
@@ -210,29 +208,37 @@ export function createBossRuntimeModule({
     }
   }
 
+  function cleanupBosses() {
+    while (state.unsubs.length > 0) {
+      const fn = state.unsubs.pop();
+      try {
+        if (typeof fn === "function") fn();
+      } catch (_err) {
+        // best-effort listener teardown
+      }
+    }
+    lifecycle.despawnAllBosses();
+    state.firedZoneIds.clear();
+    zones.clearZoneTriggers();
+    zones.recomputeZoneFlags();
+    state.tickCounter = 0;
+    state.initialized = false;
+  }
+
   function initBosses() {
     if (state.initialized) return;
     state.initialized = true;
+
+    const track = (unsub) => {
+      if (typeof unsub === "function") state.unsubs.push(unsub);
+    };
 
     precacheAssets();
     abilities.initBossAbilities();
     objectives.initBossObjectives();
 
     if (hud && typeof hud.registerBossSummaryProvider === "function") {
-      hud.registerBossSummaryProvider(() => {
-        for (const boss of state.activeBosses.values()) {
-          if (boss.state === "active" && boss.curHp > 0 && boss.maxHp > 0) {
-            return {
-              active: true,
-              name: boss.preset.name,
-              hp: boss.curHp,
-              maxHp: boss.maxHp,
-              enraged: boss.enraged === true,
-            };
-          }
-        }
-        return null;
-      });
+      hud.registerBossSummaryProvider(bossSummaryProvider);
     }
 
     zoneEditor.registerZoneType("boss", {
@@ -260,34 +266,34 @@ export function createBossRuntimeModule({
     });
     zones.reloadBossZones();
 
-    reze.on("map_start", () => {
+    track(reze.on("map_start", () => {
       lifecycle.despawnAllBosses();
       state.firedZoneIds.clear();
       zones.clearZoneTriggers();
       precacheAssets();
       zones.reloadBossZones();
-    });
-    cfg.onReload(() => {
+    }));
+    track(cfg.onReload(() => {
       zones.reloadBossZones();
-    });
+    }));
 
-    const cleanup = () => {
+    const resetRoundState = () => {
       lifecycle.despawnAllBosses();
       state.firedZoneIds.clear();
       zones.clearZoneTriggers();
       zones.recomputeZoneFlags();
     };
-    core.on("round_end", cleanup);
-    reze.on("map_end", cleanup);
-    reze.on("before_reload", cleanup);
-    core.on("round_start", () => {
+    track(core.on("round_end", resetRoundState));
+    track(reze.on("map_end", resetRoundState));
+    track(reze.on("before_reload", resetRoundState));
+    track(core.on("round_start", () => {
       lifecycle.despawnAllBosses();
       state.firedZoneIds.clear();
       zones.rebuildZoneTriggers();
       zones.recomputeZoneFlags();
-    });
+    }));
 
-    reze.on("entity_touch", (ev) => {
+    track(reze.on("entity_touch", (ev) => {
       if (!lifecycle.isEnabled()) return;
       if (state.zoneTriggerBoxes.size === 0 && !state.hasBspZones) return;
       if (!ev || !ev.entity) return;
@@ -314,8 +320,8 @@ export function createBossRuntimeModule({
         }
         zones.scheduleZoneSpawn(z, p.id);
       }
-    });
-    reze.on("entity_use", (ev) => {
+    }));
+    track(reze.on("entity_use", (ev) => {
       if (!lifecycle.isEnabled()) return;
       if (!ev || !ev.entity) return;
       const actId = ev.activator >= 1 && ev.activator <= reze.server.maxPlayers ? ev.activator : 0;
@@ -332,17 +338,17 @@ export function createBossRuntimeModule({
         }
         zones.scheduleZoneSpawn(z, actId);
       }
-    });
-    reze.on("entity_breakable_killed", (ev) => {
+    }));
+    track(reze.on("entity_breakable_killed", (ev) => {
       if (!lifecycle.isEnabled()) return;
       if (!ev || !ev.entity) return;
       const act = ev.attacker && ev.attacker.connected ? ev.attacker : null;
       if (act && zoneEditor.isEditing(act.id)) return;
       if (!zones.isTriggerStateAllowed(act)) return;
       for (const z of zones.findMatchingBspZones(ev.entity)) zones.scheduleZoneSpawn(z);
-    });
+    }));
 
-    core.on("trigger_activated", (ev) => {
+    track(core.on("trigger_activated", (ev) => {
       if (!lifecycle.isEnabled()) return;
       if (!ev) return;
       if (core.getState() !== core.State.ACTIVE) return;
@@ -352,26 +358,29 @@ export function createBossRuntimeModule({
         if (z.bspTargetname && String(z.bspTargetname).toLowerCase() !== tn) continue;
         zones.scheduleZoneSpawn(z);
       }
-    });
+    }));
 
-    reze.on("boss_damage", (ev) => {
+    track(reze.on("boss_damage", (ev) => {
       if (!ev || ev.cancelled === true) return;
       const entId = typeof ev.entity === "number" ? ev.entity : ev.entity ? ev.entity.id : 0;
       const attackerId = typeof ev.attacker === "number" ? ev.attacker : ev.attacker ? ev.attacker.id : 0;
       const dmg = numOrUndef(ev.damage, 0) ?? 0;
       if (!(entId > 0) || dmg <= 0) return;
       lifecycle.damageBoss(entId, attackerId, dmg);
-    });
+    }));
 
-    reze.on("tick_10hz", lifecycle.onTick10Hz);
+    track(reze.on("tick_10hz", lifecycle.onTick10Hz));
 
-    reze.registerCommand("reze_boss_start", (args) => cmdStart(0, args));
-    reze.registerCommand("reze_boss_here", () => cmdStartHere(0, []));
-    reze.registerCommand("reze_boss_stop", () => cmdStop(0));
-    reze.registerCommand("reze_boss_status", () => printStatus(0));
-    reze.registerCommand("reze_boss_cast", (args) => cmdCast(0, args));
+    if (!state.commandsRegistered) {
+      state.commandsRegistered = true;
+      reze.registerCommand("reze_boss_start", (args) => cmdStart(0, args));
+      reze.registerCommand("reze_boss_here", () => cmdStartHere(0, []));
+      reze.registerCommand("reze_boss_stop", () => cmdStop(0));
+      reze.registerCommand("reze_boss_status", () => printStatus(0));
+      reze.registerCommand("reze_boss_cast", (args) => cmdCast(0, args));
+    }
 
-    reze.on("client_command", (ev) => {
+    track(reze.on("client_command", (ev) => {
       const p = ev.player;
       if (!p || !p.connected || p.bot) return;
 
@@ -412,8 +421,8 @@ export function createBossRuntimeModule({
           handleChatBoss(p.id, text.slice(6).trim().split(/\s+/));
         }
       }
-    });
+    }));
   }
 
-  return { initBosses };
+  return { initBosses, cleanupBosses };
 }
