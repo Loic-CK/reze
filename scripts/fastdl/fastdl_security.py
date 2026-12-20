@@ -221,7 +221,8 @@ def poll_bridge_response(res_path: str, timeout: float = 2.5):
                     raw = fh.read(MAX_BRIDGE_RESPONSE_BYTES + 1)
                 if len(raw) > MAX_BRIDGE_RESPONSE_BYTES:
                     with contextlib.suppress(OSError):
-                        os.remove(res_path)
+                        if stat.S_ISREG(os.lstat(res_path).st_mode):
+                            os.unlink(res_path)
                     return False, None, "invalid_bridge_response"
                 result = json.loads(raw.decode("utf-8"))
             except (OSError, ValueError):

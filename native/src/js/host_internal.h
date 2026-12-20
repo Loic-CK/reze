@@ -129,6 +129,7 @@ struct TransparentStringHash {
 
 struct VmContextState {
     JSContext* ctx = nullptr;
+    uint64_t generation = 0;
     uint64_t nextListenerId = 1;
     uint32_t nextTimerId = 1;
     std::unordered_map<std::string, std::vector<EventListener>,
@@ -205,6 +206,15 @@ void CommitReloadTransaction();
 void RollbackReloadTransaction();
 
 } // namespace storage
+
+namespace pbkdf2 {
+
+JSValue EnqueueAsync(JSContext* ctx, std::string password, std::string salt, int iterations);
+void CancelContextJobs(VmContextState* state);
+void DrainCompleted(VmContextState* state);
+void ShutdownWorker();
+
+} // namespace pbkdf2
 
 namespace profiler {
 

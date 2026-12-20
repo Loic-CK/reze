@@ -3,6 +3,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const bossesUrl = new URL("../native/scripts/addons/bosses.js", import.meta.url);
+const bossObjectivesUrl = new URL("../native/scripts/addons/boss_objectives.js", import.meta.url);
 const rpgUrl = new URL("../native/scripts/addons/rpg.js", import.meta.url);
 
 function createEventBus() {
@@ -37,7 +38,7 @@ function createEventBus() {
   };
 }
 
-async function createFixture() {
+async function createFixture({ mockObjectives = true } = {}) {
   const rezeBus = createEventBus();
   const coreBus = createEventBus();
   const reloadListeners = new Set();
@@ -221,11 +222,13 @@ async function createFixture() {
 
   const core = {
     State: { WAITING: 0, ACTIVE: 3 },
+    Team: { HUMAN: 1, ZOMBIE: 2 },
     WinReason: { HUMANS_ESCAPED: 1 },
     HumanReason: { SPAWN: 0 },
     getState: () => 3,
     isHuman: (id) => players.some((p) => p.id === id && p.team === 1),
     isZombie: (id) => players.some((p) => p.id === id && p.team === 2),
+    getTeam: (id) => (players.find((p) => p.id === id)?.team ?? 0),
     on: (ev, fn) => coreBus.on(ev, fn),
     emit: (ev, payload = {}) => {
       emittedEvents.push({ event: ev, payload });
@@ -320,8 +323,11 @@ async function createFixture() {
     [new URL("../native/scripts/modules/profiles.js", import.meta.url).href, profiles],
     [new URL("../native/scripts/addons/boss_abilities.js", import.meta.url).href, abilities],
     [new URL("../native/scripts/addons/boss_ai.js", import.meta.url).href, bossAi],
-    [new URL("../native/scripts/addons/boss_objectives.js", import.meta.url).href, objectives],
   ]);
+
+  if (mockObjectives) {
+    mocks.set(bossObjectivesUrl.href, objectives);
+  }
 
   const context = vm.createContext({ console, Math, Date: dateProxy, Number, String, Boolean, Array, Object, Map, Set, JSON, RegExp, Error, TypeError, parseInt, isFinite });
   const modules = new Map();
@@ -353,11 +359,12 @@ async function createFixture() {
     return mod.namespace;
   }
 
+  const bossObjectives = await importMod(bossObjectivesUrl);
   const bosses = await importMod(bossesUrl);
   const rpg = await importMod(rpgUrl);
 
   return {
-    bosses, rpg, rezeBus, coreBus, reloadListeners, files, deletedFiles, commands,
+    bosses, bossObjectives, rpg, rezeBus, coreBus, reloadListeners, files, deletedFiles, commands,
     timers, econCredits, econXp, emittedEvents, savedProfiles, profileMap, fxCalls,
     abCalls, aiCalls, objCalls,
     advanceMs: (ms) => { nowMs += ms; },
@@ -497,6 +504,52 @@ async function createFixture() {
   assert.equal(fx.rezeBus.total(), 0);
   assert.equal(fx.coreBus.total(), 0);
   assert.equal(fx.reloadListeners.size, 0);
+}
+
+// 4. Real boss_objectives.js: onBossDefeatedObjectives suppresses boss_defeated for testMode bosses
+{
+  const fx = await createFixture({ mockObjectives: false });
+  fx.bossObjectives.onBossDefeatedObjectives(
+    {
+      entId: 301,
+      zoneId: "z_test",
+      presetKey: "gargantua",
+      preset: { name: "Gargantua" },
+      lockEscape: false,
+      autoWinOnKill: false,
+      gate: null,
+      testMode: true,
+    },
+    1
+  );
+  assert.equal(
+    fx.emittedEvents.filter((e) => e.event === "boss_defeated").length,
+    0,
+    "expected boss_defeated to be suppressed for testMode === true"
+  );
+
+  fx.bossObjectives.onBossDefeatedObjectives(
+    {
+      entId: 302,
+      zoneId: "z_real",
+      presetKey: "gargantua",
+      preset: { name: "Gargantua" },
+      lockEscape: false,
+      autoWinOnKill: false,
+      gate: null,
+      testMode: false,
+    },
+    2
+  );
+  const realDefeats = fx.emittedEvents.filter((e) => e.event === "boss_defeated");
+  assert.equal(realDefeats.length, 1, "expected boss_defeated to fire for testMode === false");
+  assert.deepEqual({ ...realDefeats[0].payload }, {
+    entId: 302,
+    zoneId: "z_real",
+    presetKey: "gargantua",
+    name: "Gargantua",
+    killerId: 2,
+  });
 }
 
 console.log("PASS: boss testMode isolation and bosses/rpg lifecycle symmetry");

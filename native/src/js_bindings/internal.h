@@ -251,7 +251,9 @@ JSValue Server_listDir(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCon
 JSValue Server_deleteFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_sha256(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_hashPassword(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+std::string HashPasswordPbkdf2Hex(const std::string& password, const std::string& salt, int iterations);
 JSValue Server_hashPasswordPbkdf2(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue Server_hashPasswordPbkdf2Async(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_randomHex(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_registerNextClientAsset(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_nextClientStats(JSContext* ctx, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/);

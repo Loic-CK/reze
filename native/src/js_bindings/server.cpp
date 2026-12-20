@@ -614,6 +614,13 @@ JSValue Server_hashPasswordPbkdf2(JSContext* ctx, JSValueConst /*tv*/, int argc,
     return JS_NewString(ctx, HashPasswordPbkdf2Hex(password, salt, iterations).c_str());
 }
 
+JSValue Server_hashPasswordPbkdf2Async(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    std::string password = argc >= 1 ? ToStdString(ctx, argv[0]) : "";
+    std::string salt = argc >= 2 ? ToStdString(ctx, argv[1]) : "";
+    const int iterations = argc >= 3 ? ToInt32(ctx, argv[2], 200000) : 200000;
+    return js_host::pbkdf2::EnqueueAsync(ctx, std::move(password), std::move(salt), iterations);
+}
+
 JSValue Server_randomHex(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     int bytes = argc >= 1 ? ToInt32(ctx, argv[0], 16) : 16;
     if (bytes < 1) bytes = 1;

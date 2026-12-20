@@ -96,14 +96,14 @@ ReZE keeps GitLab shared runners disabled ([`.gitlab-ci.yml`](../.gitlab-ci.yml)
 
 ### Builder Image Pinning (`_CI_LINT_IMAGE_REF` / `_CI_NATIVE_IMAGE_REF`)
 
-[`cloudbuild.yaml`](../cloudbuild.yaml) defaults `_CI_LINT_IMAGE_REF` to `ci-lint:bookworm` and `_CI_NATIVE_IMAGE_REF` to `ci-native:bullseye` so routine builds track the latest image produced by `reze-ci-images` ([`cloudbuild.ci-builder.yaml`](../cloudbuild.ci-builder.yaml)). To pin branch/MR builds to immutable digests after a refresh:
+[`cloudbuild.yaml`](../cloudbuild.yaml) pins `_CI_LINT_IMAGE_REF` (`ci-lint:bookworm@sha256:...`) and `_CI_NATIVE_IMAGE_REF` (`ci-native:bullseye@sha256:...`) to immutable manifest digests published by `reze-ci-images` ([`cloudbuild.ci-builder.yaml`](../cloudbuild.ci-builder.yaml)). To refresh the pinned digests after `reze-ci-images` pushes new images:
 
 1. Inspect the published manifest digests:
    ```bash
    docker buildx imagetools inspect registry.gitlab.com/reze-cs/reze/ci-lint:bookworm
    docker buildx imagetools inspect registry.gitlab.com/reze-cs/reze/ci-native:bullseye
    ```
-2. Override `_CI_LINT_IMAGE_REF=ci-lint@sha256:<digest>` and `_CI_NATIVE_IMAGE_REF=ci-native@sha256:<digest>` on the Cloud Build trigger (or update the defaults in `cloudbuild.yaml` and commit).
+2. Update `_CI_LINT_IMAGE_REF='ci-lint:bookworm@sha256:<digest>'` and `_CI_NATIVE_IMAGE_REF='ci-native:bullseye@sha256:<digest>'` in `cloudbuild.yaml` and commit (or override on the Cloud Build trigger for a one-off test).
 
 ### Why Full HLDS E2E Scenarios Do Not Run in Cloud Build
 

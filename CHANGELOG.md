@@ -11,6 +11,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Completed Bar Raiser P1 follow-ups:
+  - **Async PBKDF2 worker (`native/src/js/pbkdf2_worker.cpp`,
+    `native/src/js_host.cpp`, `native/src/js_bindings/server.cpp`,
+    `native/scripts/modules/profiles/auth.js`,
+    `native/scripts/modules/profiles/runtime.js`,
+    `native/scripts/modules/profiles.js`, `native/scripts/addons/rpg/web.js`,
+    `native/scripts/types/reze.d.ts`):** Added
+    `reze.server.hashPasswordPbkdf2Async` backed by a `PT_NEVER`-safe RAII
+    worker thread (bounded queue of 32 rejecting with `"pbkdf2_queue_full"`,
+    context-generation cancellation before `JS_FreeContext`), added `*Async`
+    profile auth helpers with post-`await` disconnect/`userId`/race guards, and
+    switched live `/register`, `/login`, `/changepass`,
+    `reze_profile_resetpass`, and RPG web RPC auth off the 1000 Hz game thread.
+    Regenerated `docs/REZE_API.md` and `docs/reze-api.json` and added async
+    selftest coverage in
+    `native/scripts/tests/standalone_selftest/materia_profiles.js`.
+  - **Authenticated backups & stderr drain (`scripts/backup.sh`,
+    `tests/test_backup.py`):** Replaced unauthenticated `-aes-256-cbc` output
+    with a versioned `REZEENC1` Encrypt-then-MAC envelope (PBKDF2-HMAC-SHA256
+    600k with domain-separated encryption/MAC keys, `hmac.compare_digest`
+    verified before decrypting, derived key passed via `fd`), and added
+    concurrent daemon stderr draining (16 KiB cap) to avoid 64 KiB pipe
+    deadlocks.
+  - **CI digest pinning, `res_path` unlink guard, and test split
+    (`cloudbuild.yaml`, `docs/GCP_CI.md`, `tests/test_gcp_ci.py`,
+    `scripts/fastdl/fastdl_security.py`, `tests/test_fastdl_chaos.py`,
+    `tests/test_release_pipeline.py`,
+    `tests/test_release_pipeline_publish.py`):** Pinned `ci-lint:bookworm` and
+    `ci-native:bullseye` to immutable `@sha256:...` manifest digests; re-checked
+    `stat.S_ISREG(os.lstat(res_path).st_mode)` before unlinking oversized
+    bridge responses; split `tests/test_release_pipeline.py` (1,000 lines) into
+    two suites under 600 lines each.
+  - **Test-boss event isolation (`native/scripts/addons/boss_objectives.js`,
+    `native/scripts/tests/standalone_selftest/bosses_objectives.js`,
+    `tests/boss_test_mode_test.mjs`):** Gated `core.emit("boss_defeated", ...)`
+    on `!boss.testMode` and updated selftest and regression tests.
+
 - Remediated security surface and test-honesty audit findings:
   - **FastDL / RPG bridge & webhook hardening (`scripts/fastdl.py`,
     `scripts/fastdl/fastdl_security.py`, `scripts/fastdl/fastdl_server.py`,

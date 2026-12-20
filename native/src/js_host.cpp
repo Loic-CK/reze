@@ -32,6 +32,7 @@ vm::VmStats g_stats{};
 WatchdogState g_watchdog{};
 int g_inJsDispatch = 0;
 bool g_reloadPending = false;
+uint64_t g_nextContextGeneration = 1;
 
 double ReadWatchdogScale() {
     static const double scale = [] {
@@ -156,6 +157,7 @@ void DestroyContextState(VmContextState* state) {
     JSContext* ctx = state->ctx;
 
     if (ctx) {
+        pbkdf2::CancelContextJobs(state);
         for (const int entityId : state->ownedEntities) {
             if (!engine::IsValidEntity(entityId)) continue;
             if (engine::IsBossEntity(entityId)) {
@@ -350,6 +352,7 @@ bool Init(const std::string& scriptsDir) {
 }
 
 void Shutdown() {
+    pbkdf2::ShutdownWorker();
     storage::Flush(true);
     storage::ShutdownWorker();
 
@@ -424,6 +427,7 @@ bool Reload(std::string* outError) {
     }
 
     auto* candidate = new VmContextState();
+    candidate->generation = g_nextContextGeneration++;
     candidate->ctx = JS_NewContext(g_rt);
     if (!candidate->ctx) {
         delete candidate;
@@ -656,7 +660,12 @@ void PumpFrame(double gameTime) {
         }
     }
 
-    // 2. Drain any residual promise jobs
+    // 2. Resolve completed async PBKDF2 jobs
+    if (g_active && g_active->ctx) {
+        pbkdf2::DrainCompleted(g_active);
+    }
+
+    // 3. Drain any residual promise jobs
     if (g_active && g_active->ctx && JS_IsJobPending(g_rt)) {
         JsDispatchGuard dispatchGuard;
         WatchdogGuard wd(kCallbackWatchdogSec);

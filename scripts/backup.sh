@@ -20,14 +20,15 @@ Usage:
   scripts/backup.sh restore <archive.tar.gz[.enc]> --dest <cstrike_dir> [--yes] [--passphrase-file <path> | --passphrase-env <VAR>]
 
 Commands:
-  backup   Create an atomic 0600 tar.gz (or AES-256-CBC .tar.gz.enc) + .sha256 backup of operator/persistent ReZE paths.
+  backup   Create an atomic 0600 tar.gz (or authenticated .tar.gz.enc) + .sha256 backup of operator/persistent ReZE paths.
   verify   Verify the .sha256 sidecar and validate archive member safety.
   restore  Verify archive integrity/safety and restore into --dest (refuses overwriting non-empty files without --yes).
 
 Security note:
   Unencrypted backups contain plaintext server.cfg (rcon_password), users.ini,
   and *.secret.json (stored with mode 0600). Use --encrypt with
-  --passphrase-file or --passphrase-env (AES-256-CBC, PBKDF2-SHA256 600k iter)
+  --passphrase-file or --passphrase-env (REZEENC1: AES-256-CBC + HMAC-SHA256
+  Encrypt-then-MAC, PBKDF2-HMAC-SHA256 600k iter)
   before storing or transferring archives off-host.
 
 Backed-up paths (relative to cstrike/):
@@ -62,13 +63,20 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 
 ARCHIVE_PREFIX = "reze-backup-"
 ARCHIVE_SUFFIX = ".tar.gz"
 ARCHIVE_ENC_SUFFIX = ".tar.gz.enc"
 MAX_PASSPHRASE_BYTES = 4096
-OPENSSL_CIPHER_ARGS = ("-aes-256-cbc", "-pbkdf2", "-iter", "600000")
+ENC_MAGIC = b"REZEENC1"
+ENC_SALT_LEN = 16
+ENC_HEADER_LEN = len(ENC_MAGIC) + ENC_SALT_LEN
+ENC_TAG_LEN = 32
+ENC_PBKDF2_ITERS = 600_000
+MAX_STDERR_BYTES = 16384
+CHUNK_SIZE = 65536
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 SHA_LINE_RE = re.compile(r"^([0-9a-fA-F]{64}) [ *](.+)$")
 STATIC_PATHS = (
@@ -224,6 +232,102 @@ def make_pass_pipe(passphrase: bytes) -> int:
     return r_fd
 
 
+def derive_backup_keys(passphrase: bytes, salt: bytes) -> tuple[bytes, bytes]:
+    master = hashlib.pbkdf2_hmac("sha256", passphrase, salt, ENC_PBKDF2_ITERS, dklen=32)
+    enc = hmac.new(master, b"reze-backup-v1-enc", hashlib.sha256).digest().hex().encode("ascii")
+    mac = hmac.new(master, b"reze-backup-v1-mac", hashlib.sha256).digest()
+    return enc, mac
+
+
+def openssl_enc_cmd(decrypt: bool, salt: bytes, r_fd: int) -> list[str]:
+    mode = ["-d"] if decrypt else []
+    return ["openssl", "enc", *mode, "-aes-256-cbc", "-pbkdf2", "-iter", "1", "-md", "sha256", "-S", salt[8:16].hex(), "-pass", f"fd:{r_fd}"]
+
+
+def start_stderr_drain(stream) -> tuple[threading.Thread, bytearray]:
+    buf = bytearray()
+
+    def _drain() -> None:
+        if stream is None:
+            return
+        try:
+            while (chunk := stream.read(CHUNK_SIZE)):
+                rem = MAX_STDERR_BYTES - len(buf)
+                if rem > 0:
+                    buf.extend(chunk[:rem])
+        except OSError:
+            pass
+        finally:
+            with contextlib.suppress(OSError):
+                stream.close()
+
+    t = threading.Thread(target=_drain, daemon=True)
+    t.start()
+    return t, buf
+
+
+def verify_and_open_encrypted(archive_path: Path, passphrase: bytes):
+    try:
+        fh = os.fdopen(os.open(archive_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb")
+    except OSError as exc:
+        die(f"cannot open encrypted archive: {exc}")
+    try:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            die("decryption failed: encrypted archive must be a regular file")
+        header = fh.read(ENC_HEADER_LEN)
+        if len(header) >= len(ENC_MAGIC) and not header.startswith(ENC_MAGIC):
+            die("decryption failed: unsupported encrypted archive format (expected REZEENC1)")
+        ct_len = st.st_size - ENC_HEADER_LEN - ENC_TAG_LEN
+        if len(header) != ENC_HEADER_LEN or ct_len <= 0 or (ct_len % 16) != 0:
+            die("decryption failed: invalid or truncated encrypted archive")
+        salt = header[len(ENC_MAGIC):]
+        enc_secret, mac_key = derive_backup_keys(passphrase, salt)
+        mac = hmac.new(mac_key, header, hashlib.sha256)
+        remaining = ct_len
+        while remaining > 0:
+            chunk = fh.read(min(CHUNK_SIZE, remaining))
+            if not chunk:
+                die("decryption failed: invalid or truncated encrypted archive")
+            mac.update(chunk)
+            remaining -= len(chunk)
+        tag = fh.read(ENC_TAG_LEN)
+        if len(tag) != ENC_TAG_LEN or not hmac.compare_digest(mac.digest(), tag):
+            die("decryption failed: authentication failed (wrong passphrase or tampered archive)")
+        fh.seek(ENC_HEADER_LEN)
+        return fh, salt, ct_len, enc_secret
+    except BaseException:
+        fh.close()
+        raise
+
+
+def reap_process(proc: subprocess.Popen[bytes] | None, threads: list[threading.Thread], terminate: bool) -> int | None:
+    if proc is not None and terminate and proc.poll() is None:
+        with contextlib.suppress(OSError):
+            proc.terminate()
+    for t in threads:
+        t.join(timeout=5)
+    if proc is None:
+        return None
+    try:
+        return proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            proc.kill()
+        return proc.wait()
+
+
+def spawn_openssl(decrypt: bool, salt: bytes, enc_secret: bytes) -> subprocess.Popen[bytes]:
+    r_fd = make_pass_pipe(enc_secret)
+    try:
+        return subprocess.Popen(
+            openssl_enc_cmd(decrypt, salt, r_fd),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(r_fd,),
+        )
+    finally:
+        os.close(r_fd)
+
+
 def check_stream_status(status_file: str) -> None:
     if not status_file:
         return
@@ -244,43 +348,62 @@ def open_archive_tar(archive_path: Path, passphrase: bytes | None):
         with tarfile.open(archive_path, mode="r:gz") as tf:
             yield tf
         return
-    r_fd = make_pass_pipe(passphrase)
-    try:
-        proc = subprocess.Popen(
-            ["openssl", "enc", "-d", *OPENSSL_CIPHER_ARGS, "-pass", f"fd:{r_fd}", "-in", str(archive_path)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            pass_fds=(r_fd,),
-        )
-    finally:
-        os.close(r_fd)
+    fh, salt, ct_len, enc_secret = verify_and_open_encrypted(archive_path, passphrase)
+    stop_evt = threading.Event()
+    feed_err: list[BaseException] = []
+    proc: subprocess.Popen[bytes] | None = None
+    threads: list[threading.Thread] = []
     clean_exit = False
     try:
-        assert proc.stdout is not None
-        with tarfile.open(fileobj=proc.stdout, mode="r|gz") as tf:
-            yield tf
-        while proc.stdout.read(65536):
-            pass
-        clean_exit = True
-    except (tarfile.TarError, EOFError, OSError):
-        if proc.stdout is not None:
-            proc.stdout.close()
-        if proc.stderr is not None:
-            proc.stderr.read()
-        rc = proc.wait()
-        if rc != 0:
-            die("decryption failed (wrong passphrase or corrupt archive)")
-        raise
+        proc = spawn_openssl(True, salt, enc_secret)
+        assert proc.stdin is not None and proc.stdout is not None
+        threads.append(start_stderr_drain(proc.stderr)[0])
+
+        def _feed_stdin() -> None:
+            remaining = ct_len
+            try:
+                while remaining > 0 and not stop_evt.is_set():
+                    chunk = fh.read(min(CHUNK_SIZE, remaining))
+                    if not chunk:
+                        raise EOFError("encrypted archive truncated during read")
+                    proc.stdin.write(chunk)
+                    remaining -= len(chunk)
+            except (BrokenPipeError, OSError) as exc:
+                if not stop_evt.is_set() and proc.poll() is None:
+                    feed_err.append(exc)
+            except BaseException as exc:
+                feed_err.append(exc)
+            finally:
+                with contextlib.suppress(OSError):
+                    proc.stdin.close()
+
+        stdin_t = threading.Thread(target=_feed_stdin, daemon=True)
+        stdin_t.start()
+        threads.append(stdin_t)
+        try:
+            with tarfile.open(fileobj=proc.stdout, mode="r|gz") as tf:
+                yield tf
+            while proc.stdout.read(CHUNK_SIZE):
+                pass
+            clean_exit = True
+        except (tarfile.TarError, EOFError, OSError):
+            stop_evt.set()
+            with contextlib.suppress(OSError):
+                proc.stdout.close()
+            rc = reap_process(proc, threads, terminate=False)
+            proc = None
+            if rc != 0:
+                die("decryption failed: openssl exited with error")
+            raise
     finally:
-        if proc.stdout is not None and not proc.stdout.closed:
-            proc.stdout.close()
-        if not clean_exit and proc.poll() is None:
-            proc.terminate()
-        if proc.stderr is not None and not proc.stderr.closed:
-            proc.stderr.read()
-        rc = proc.wait()
-    if clean_exit and rc != 0:
-        die("decryption failed (wrong passphrase or corrupt archive)")
+        stop_evt.set()
+        if proc is not None and proc.stdout is not None and not proc.stdout.closed:
+            with contextlib.suppress(OSError):
+                proc.stdout.close()
+        rc = reap_process(proc, threads, terminate=not clean_exit)
+        fh.close()
+    if clean_exit and (rc != 0 or feed_err):
+        die("decryption failed: openssl exited with error")
 
 
 def next_archive_path(out_dir: Path, suffix: str = ARCHIVE_SUFFIX) -> Path:
@@ -373,6 +496,7 @@ def finalize_backup(
     fd, tmp_name = tempfile.mkstemp(prefix=f".{archive_path.name}.", suffix=".tmp", dir=str(out_dir))
     tmp_path = Path(tmp_name)
     proc: subprocess.Popen[bytes] | None = None
+    enc_threads: list[threading.Thread] = []
     try:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as raw_fh:
@@ -380,26 +504,41 @@ def finalize_backup(
                 with tarfile.open(fileobj=raw_fh, mode="w:gz", format=tarfile.PAX_FORMAT) as tf:
                     count = write_members(tf)
             else:
-                r_fd = make_pass_pipe(passphrase)
-                try:
-                    proc = subprocess.Popen(
-                        ["openssl", "enc", *OPENSSL_CIPHER_ARGS, "-salt", "-pass", f"fd:{r_fd}"],
-                        stdin=subprocess.PIPE,
-                        stdout=raw_fh,
-                        stderr=subprocess.PIPE,
-                        pass_fds=(r_fd,),
-                    )
-                finally:
-                    os.close(r_fd)
-                assert proc.stdin is not None
+                salt = os.urandom(ENC_SALT_LEN)
+                enc_secret, mac_key = derive_backup_keys(passphrase, salt)
+                header = ENC_MAGIC + salt
+                raw_fh.write(header)
+                mac = hmac.new(mac_key, header, hashlib.sha256)
+                pump_err: list[BaseException] = []
+                proc = spawn_openssl(False, salt, enc_secret)
+                assert proc.stdin is not None and proc.stdout is not None
+                enc_threads.append(start_stderr_drain(proc.stderr)[0])
+
+                def _pump_stdout() -> None:
+                    try:
+                        while (chunk := proc.stdout.read(CHUNK_SIZE)):
+                            mac.update(chunk)
+                            raw_fh.write(chunk)
+                    except BaseException as exc:
+                        pump_err.append(exc)
+                    finally:
+                        with contextlib.suppress(OSError):
+                            proc.stdout.close()
+
+                stdout_t = threading.Thread(target=_pump_stdout, daemon=True)
+                stdout_t.start()
+                enc_threads.append(stdout_t)
                 with tarfile.open(fileobj=proc.stdin, mode="w|gz", format=tarfile.PAX_FORMAT) as tf:
                     count = write_members(tf)
                 proc.stdin.close()
-                if proc.stderr is not None:
-                    proc.stderr.read()
-                if proc.wait() != 0:
-                    die("openssl encryption failed")
+                rc = reap_process(proc, enc_threads, terminate=False)
                 proc = None
+                enc_threads.clear()
+                if pump_err:
+                    raise pump_err[0]
+                if rc != 0:
+                    die("openssl encryption failed")
+                raw_fh.write(mac.digest())
             check_stream_status(status_file)
             raw_fh.flush()
             os.fsync(raw_fh.fileno())
@@ -407,13 +546,12 @@ def finalize_backup(
         os.replace(tmp_path, archive_path)
         write_file_atomic(sha_path, f"{digest}  {archive_path.name}\n".encode("utf-8"), mode=0o600)
     except BaseException:
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
-            proc.wait()
-        try:
+        if proc is not None and proc.stdin is not None and not proc.stdin.closed:
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
+        reap_process(proc, enc_threads, terminate=True)
+        with contextlib.suppress(OSError):
             tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
         raise
     prune_old_backups(out_dir, keep)
     print(f"[reze-backup] Created {archive_path} ({count} entries)")
@@ -714,36 +852,25 @@ if __name__ == "__main__":
 PY
 }
 
+set_pass_opt() {
+    local mode="$1" val="$2"
+    [[ -z "$PASS_MODE" ]] || fail "--passphrase-file and --passphrase-env cannot be used together"
+    PASS_MODE="$mode"
+    PASS_VAL="$val"
+}
+
 [[ $# -ge 1 ]] || { usage >&2; exit 2; }
 SUBCMD="$1"
 shift
 
 case "$SUBCMD" in
     backup)
-        SOURCE_DIR=""
-        VOLUME=""
-        OUT_DIR=""
-        KEEP=0
-        ENCRYPT=0
-        PASS_MODE=""
-        PASS_VAL=""
+        SOURCE_DIR=""; VOLUME=""; OUT_DIR=""; KEEP=0; ENCRYPT=0; PASS_MODE=""; PASS_VAL=""
         while [[ $# -gt 0 ]]; do
             case "$1" in
-                --source)
-                    [[ $# -ge 2 ]] || fail "--source requires a value"
-                    SOURCE_DIR="$2"
-                    shift 2
-                    ;;
-                --volume)
-                    [[ $# -ge 2 ]] || fail "--volume requires a value"
-                    VOLUME="$2"
-                    shift 2
-                    ;;
-                --out)
-                    [[ $# -ge 2 ]] || fail "--out requires a value"
-                    OUT_DIR="$2"
-                    shift 2
-                    ;;
+                --source) [[ $# -ge 2 ]] || fail "--source requires a value"; SOURCE_DIR="$2"; shift 2 ;;
+                --volume) [[ $# -ge 2 ]] || fail "--volume requires a value"; VOLUME="$2"; shift 2 ;;
+                --out) [[ $# -ge 2 ]] || fail "--out requires a value"; OUT_DIR="$2"; shift 2 ;;
                 --keep)
                     [[ $# -ge 2 ]] || fail "--keep requires a value"
                     [[ "$2" =~ ^[0-9]+$ ]] || fail "--keep must be a positive integer"
@@ -751,36 +878,12 @@ case "$SUBCMD" in
                     (( KEEP >= 1 )) || fail "--keep must be >= 1"
                     shift 2
                     ;;
-                --helper-image)
-                    [[ $# -ge 2 ]] || fail "--helper-image requires a value"
-                    BACKUP_IMAGE="$2"
-                    shift 2
-                    ;;
-                --encrypt)
-                    ENCRYPT=1
-                    shift
-                    ;;
-                --passphrase-file)
-                    [[ $# -ge 2 ]] || fail "--passphrase-file requires a value"
-                    [[ -z "$PASS_MODE" ]] || fail "--passphrase-file and --passphrase-env cannot be used together"
-                    PASS_MODE="file"
-                    PASS_VAL="$2"
-                    shift 2
-                    ;;
-                --passphrase-env)
-                    [[ $# -ge 2 ]] || fail "--passphrase-env requires a value"
-                    [[ -z "$PASS_MODE" ]] || fail "--passphrase-file and --passphrase-env cannot be used together"
-                    PASS_MODE="env"
-                    PASS_VAL="$2"
-                    shift 2
-                    ;;
-                -h|--help)
-                    usage
-                    exit 0
-                    ;;
-                *)
-                    fail "unknown backup option '$1'"
-                    ;;
+                --helper-image) [[ $# -ge 2 ]] || fail "--helper-image requires a value"; BACKUP_IMAGE="$2"; shift 2 ;;
+                --encrypt) ENCRYPT=1; shift ;;
+                --passphrase-file) [[ $# -ge 2 ]] || fail "--passphrase-file requires a value"; set_pass_opt file "$2"; shift 2 ;;
+                --passphrase-env) [[ $# -ge 2 ]] || fail "--passphrase-env requires a value"; set_pass_opt env "$2"; shift 2 ;;
+                -h|--help) usage; exit 0 ;;
+                *) fail "unknown backup option '$1'" ;;
             esac
         done
         [[ -n "$OUT_DIR" ]] || fail "--out is required"
@@ -841,37 +944,14 @@ case "$SUBCMD" in
         fi
         ;;
     verify)
-        ARCHIVE=""
-        PASS_MODE=""
-        PASS_VAL=""
+        ARCHIVE=""; PASS_MODE=""; PASS_VAL=""
         while [[ $# -gt 0 ]]; do
             case "$1" in
-                --passphrase-file)
-                    [[ $# -ge 2 ]] || fail "--passphrase-file requires a value"
-                    [[ -z "$PASS_MODE" ]] || fail "--passphrase-file and --passphrase-env cannot be used together"
-                    PASS_MODE="file"
-                    PASS_VAL="$2"
-                    shift 2
-                    ;;
-                --passphrase-env)
-                    [[ $# -ge 2 ]] || fail "--passphrase-env requires a value"
-                    [[ -z "$PASS_MODE" ]] || fail "--passphrase-file and --passphrase-env cannot be used together"
-                    PASS_MODE="env"
-                    PASS_VAL="$2"
-                    shift 2
-                    ;;
-                -h|--help)
-                    usage
-                    exit 0
-                    ;;
-                -*)
-                    fail "unknown verify option '$1'"
-                    ;;
-                *)
-                    [[ -z "$ARCHIVE" ]] || fail "unexpected extra argument '$1'"
-                    ARCHIVE="$1"
-                    shift
-                    ;;
+                --passphrase-file) [[ $# -ge 2 ]] || fail "--passphrase-file requires a value"; set_pass_opt file "$2"; shift 2 ;;
+                --passphrase-env) [[ $# -ge 2 ]] || fail "--passphrase-env requires a value"; set_pass_opt env "$2"; shift 2 ;;
+                -h|--help) usage; exit 0 ;;
+                -*) fail "unknown verify option '$1'" ;;
+                *) [[ -z "$ARCHIVE" ]] || fail "unexpected extra argument '$1'"; ARCHIVE="$1"; shift ;;
             esac
         done
         [[ -n "$ARCHIVE" ]] || fail "usage: scripts/backup.sh verify <archive.tar.gz[.enc]> [--passphrase-file <path> | --passphrase-env <VAR>]"
@@ -882,50 +962,16 @@ case "$SUBCMD" in
         run_py verify "$ARCHIVE" "$PASS_MODE" "$PASS_VAL"
         ;;
     restore)
-        ARCHIVE=""
-        DEST_DIR=""
-        ASSUME_YES=0
-        PASS_MODE=""
-        PASS_VAL=""
+        ARCHIVE=""; DEST_DIR=""; ASSUME_YES=0; PASS_MODE=""; PASS_VAL=""
         while [[ $# -gt 0 ]]; do
             case "$1" in
-                --dest)
-                    [[ $# -ge 2 ]] || fail "--dest requires a value"
-                    DEST_DIR="$2"
-                    shift 2
-                    ;;
-                --yes)
-                    ASSUME_YES=1
-                    shift
-                    ;;
-                --passphrase-file)
-                    [[ $# -ge 2 ]] || fail "--passphrase-file requires a value"
-                    [[ -z "$PASS_MODE" ]] || fail "--passphrase-file and --passphrase-env cannot be used together"
-                    PASS_MODE="file"
-                    PASS_VAL="$2"
-                    shift 2
-                    ;;
-                --passphrase-env)
-                    [[ $# -ge 2 ]] || fail "--passphrase-env requires a value"
-                    [[ -z "$PASS_MODE" ]] || fail "--passphrase-file and --passphrase-env cannot be used together"
-                    PASS_MODE="env"
-                    PASS_VAL="$2"
-                    shift 2
-                    ;;
-                -h|--help)
-                    usage
-                    exit 0
-                    ;;
-                -*)
-                    fail "unknown restore option '$1'"
-                    ;;
-                *)
-                    if [[ -n "$ARCHIVE" ]]; then
-                        fail "unexpected extra argument '$1'"
-                    fi
-                    ARCHIVE="$1"
-                    shift
-                    ;;
+                --dest) [[ $# -ge 2 ]] || fail "--dest requires a value"; DEST_DIR="$2"; shift 2 ;;
+                --yes) ASSUME_YES=1; shift ;;
+                --passphrase-file) [[ $# -ge 2 ]] || fail "--passphrase-file requires a value"; set_pass_opt file "$2"; shift 2 ;;
+                --passphrase-env) [[ $# -ge 2 ]] || fail "--passphrase-env requires a value"; set_pass_opt env "$2"; shift 2 ;;
+                -h|--help) usage; exit 0 ;;
+                -*) fail "unknown restore option '$1'" ;;
+                *) [[ -z "$ARCHIVE" ]] || fail "unexpected extra argument '$1'"; ARCHIVE="$1"; shift ;;
             esac
         done
         [[ -n "$ARCHIVE" ]] || fail "archive path is required"

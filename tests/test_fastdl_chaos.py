@@ -531,6 +531,48 @@ class SecurityValidationChaosTests(unittest.TestCase):
             t.join(timeout=5)
         self.assertEqual(sum(granted), 10)
 
+    def test_poll_bridge_response_lstats_before_unlinking_oversized_file(self):
+        with tempfile.TemporaryDirectory(prefix="reze-chaos-res-") as tmp:
+            res_path = os.path.join(tmp, "res_toctou.json")
+            outside = os.path.join(tmp, "outside.json")
+            _write_file(outside, json.dumps({"ok": True}))
+            _write_file(res_path, json.dumps({"ok": True}))
+
+            real_fdopen = os.fdopen
+
+            def swap_to_symlink_on_fdopen(fd, *args, **kwargs):
+                fh = real_fdopen(fd, *args, **kwargs)
+                orig_read = fh.read
+
+                def read_and_swap(n=-1):
+                    _ = orig_read(n)
+                    os.unlink(res_path)
+                    os.symlink(outside, res_path)
+                    return b"x" * (fastdl_security.MAX_BRIDGE_RESPONSE_BYTES + 1)
+
+                fh.read = read_and_swap
+                return fh
+
+            with mock.patch.object(fastdl_security.os, "fdopen", side_effect=swap_to_symlink_on_fdopen):
+                found, result, reason = fastdl_security.poll_bridge_response(res_path, timeout=0.5)
+            self.assertEqual((found, result, reason), (False, None, "invalid_bridge_response"))
+            self.assertTrue(os.path.islink(res_path))
+            self.assertTrue(os.path.exists(outside))
+            os.unlink(res_path)
+
+            # Regular file returning oversized bytes on read must still be unlinked.
+            _write_file(res_path, json.dumps({"ok": True}))
+
+            def oversized_read_on_fdopen(fd, *args, **kwargs):
+                fh = real_fdopen(fd, *args, **kwargs)
+                fh.read = lambda _n=-1: b"x" * (fastdl_security.MAX_BRIDGE_RESPONSE_BYTES + 1)
+                return fh
+
+            with mock.patch.object(fastdl_security.os, "fdopen", side_effect=oversized_read_on_fdopen):
+                found, result, reason = fastdl_security.poll_bridge_response(res_path, timeout=0.5)
+            self.assertEqual((found, result, reason), (False, None, "invalid_bridge_response"))
+            self.assertFalse(os.path.exists(res_path))
+
 
 if __name__ == "__main__":
     unittest.main()
