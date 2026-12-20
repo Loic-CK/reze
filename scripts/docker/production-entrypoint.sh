@@ -83,7 +83,7 @@ install_hlds() {
 }
 
 seed_reze() {
-    local previous=""
+    local previous="" needs_marker_update=0
     [[ -r "$MARKER" ]] && previous="$(tr -d ' \t\r\n' < "$MARKER")"
     if [[ "$previous" != "$VERSION" || "${REZE_UPDATE_HLDS:-0}" == "1" ]]; then
         echo "[reze-image] Applying bundled ReZE ${VERSION} server stack."
@@ -126,7 +126,7 @@ seed_reze() {
                 "$SEED_DIR/hlds/cstrike/addons/reze/configs/" \
                 "$HLDS_DIR/cstrike/addons/reze/configs/"
         fi
-        printf '%s\n' "$VERSION" > "$MARKER"
+        needs_marker_update=1
     fi
 
     # On a fresh volume, Valve's SteamCMD ships a stock server.cfg without
@@ -156,6 +156,15 @@ seed_reze() {
     if [[ -f "$HLDS_DIR/steamclient.so" && ! -e "$HOME/.steam/sdk32/steamclient.so" ]]; then
         mkdir -p "$HOME/.steam/sdk32"
         ln -s "$HLDS_DIR/steamclient.so" "$HOME/.steam/sdk32/steamclient.so"
+    fi
+    # Record the seeded version atomically and only after configure-cstrike
+    # succeeds so a failed upgrade retries cleanly on the next container boot.
+    if (( needs_marker_update == 1 )); then
+        local marker_tmp
+        marker_tmp="$(mktemp "${MARKER}.tmp.XXXXXX")"
+        printf '%s\n' "$VERSION" > "$marker_tmp"
+        chmod 0644 "$marker_tmp"
+        mv -f "$marker_tmp" "$MARKER"
     fi
 }
 

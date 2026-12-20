@@ -8,6 +8,7 @@ set -euo pipefail
 #   check-changelog   Verify CHANGELOG.md has a non-empty section for TAG_NAME
 #   fetch-assets      Download and verify reze-assets-1.0.0.tar.gz into build/docker/
 #   upload-packages   Upload build/release/* artifacts for TAG_NAME to Generic Packages
+#   upload-sbom       Upload image CycloneDX SBOM and .sha256 to Generic Packages
 #   render-notes      Generate release_description.md from CHANGELOG.md for TAG_NAME
 #   create-release    Create or update the GitLab Release for TAG_NAME via API v4
 #
@@ -158,30 +159,18 @@ PY
     sha256sum -c build/docker/reze-assets.sha256
 }
 
-cmd_upload_packages() {
-    require_token
-    local tag
-    tag="$(require_tag "${1:-}")"
-    local encoded_tag
+check_package_absent() {
+    local pkg_name="$1" tag="$2"
+    local encoded_pkg encoded_tag
+    encoded_pkg="$(url_encode "$pkg_name")"
     encoded_tag="$(url_encode "$tag")"
-    local bundle="reze-native-${tag}.tar.gz"
-    local pkg_url="${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/packages/generic/reze-native/${encoded_tag}"
+    (
+        local pkg_list pkg_headers
+        pkg_list="$(mktemp)"
+        pkg_headers="$(mktemp)"
+        trap 'rm -f -- "$pkg_list" "$pkg_headers"' EXIT
 
-    # Pre-upload gate (Wave 3): every published tag needs a real, non-empty
-    # CHANGELOG.md section, and Generic Package versions are immutable --
-    # refuse to re-publish a version that already exists.
-    cmd_check_changelog "$tag"
-
-    local pkg_list pkg_headers
-    pkg_list="$(mktemp)"
-    pkg_headers="$(mktemp)"
-    trap 'rm -f "$pkg_list" "$pkg_headers"' RETURN
-
-    local pkg_name encoded_pkg page next_page
-    local pkg_names=("reze-native")
-    for pkg_name in "${pkg_names[@]}"; do
-        encoded_pkg="$(url_encode "$pkg_name")"
-        page=1
+        local page=1 next_page
         while true; do
             curl --fail --silent --show-error \
                 -D "$pkg_headers" \
@@ -227,7 +216,23 @@ PY
             fi
             page="$next_page"
         done
-    done
+    )
+}
+
+cmd_upload_packages() {
+    require_token
+    local tag
+    tag="$(require_tag "${1:-}")"
+    local encoded_tag
+    encoded_tag="$(url_encode "$tag")"
+    local bundle="reze-native-${tag}.tar.gz"
+    local pkg_url="${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/packages/generic/reze-native/${encoded_tag}"
+
+    # Pre-upload gate (Wave 3): every published tag needs a real, non-empty
+    # CHANGELOG.md section, and Generic Package versions are immutable --
+    # refuse to re-publish a version that already exists.
+    cmd_check_changelog "$tag"
+    check_package_absent "reze-native" "$tag"
 
     for artifact in "${bundle}" "${bundle}.sha256" "reze_mm_i386.so" "SHA256SUMS.txt"; do
         if [[ ! -f "build/release/${artifact}" ]]; then
@@ -239,6 +244,32 @@ PY
             --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
             --upload-file "build/release/${artifact}" \
             "${pkg_url}/${artifact}"
+    done
+}
+
+cmd_upload_sbom() {
+    require_token
+    local tag
+    tag="$(require_tag "${1:-}")"
+    local encoded_tag
+    encoded_tag="$(url_encode "$tag")"
+    local sbom="reze-server-${tag}.cdx.json"
+    local sbom_url="${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/packages/generic/reze-server-sbom/${encoded_tag}"
+
+    # Stored in its own Generic Package so upload-packages stays decoupled from
+    # the Docker image build while preserving per-package immutability.
+    check_package_absent "reze-server-sbom" "$tag"
+
+    for artifact in "${sbom}" "${sbom}.sha256"; do
+        if [[ ! -s "build/release/${artifact}" ]]; then
+            echo "[release-gitlab] ERROR: missing or empty build/release/${artifact}" >&2
+            exit 1
+        fi
+        echo "[release-gitlab] Uploading ${artifact} -> ${sbom_url}/${artifact}"
+        curl --fail --silent --show-error \
+            --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+            --upload-file "build/release/${artifact}" \
+            "${sbom_url}/${artifact}"
     done
 }
 
@@ -303,11 +334,12 @@ cmd_create_release() {
     local encoded_tag
     encoded_tag="$(url_encode "$tag")"
     local pkg_url="${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/packages/generic/reze-native/${encoded_tag}"
+    local sbom_url="${GITLAB_API_URL}/projects/${GITLAB_PROJECT_ENCODED}/packages/generic/reze-server-sbom/${encoded_tag}"
 
-    python3 - "$tag" "$desc_file" "$pkg_url" "$payload_file" <<'PY'
+    python3 - "$tag" "$desc_file" "$pkg_url" "$sbom_url" "$payload_file" <<'PY'
 import json, pathlib, sys
 
-tag, desc_path, pkg_url, out_path = sys.argv[1:5]
+tag, desc_path, pkg_url, sbom_url, out_path = sys.argv[1:6]
 description = pathlib.Path(desc_path).read_text(encoding="utf-8")
 payload = {
     "name": f"ReZE Native {tag}",
@@ -333,6 +365,16 @@ payload = {
             {
                 "name": "SHA256SUMS.txt",
                 "url": f"{pkg_url}/SHA256SUMS.txt",
+                "link_type": "other",
+            },
+            {
+                "name": f"reze-server-{tag}.cdx.json (Container CycloneDX SBOM)",
+                "url": f"{sbom_url}/reze-server-{tag}.cdx.json",
+                "link_type": "other",
+            },
+            {
+                "name": f"reze-server-{tag}.cdx.json.sha256 (SBOM checksum)",
+                "url": f"{sbom_url}/reze-server-{tag}.cdx.json.sha256",
                 "link_type": "other",
             },
         ]
@@ -399,10 +441,11 @@ case "$CMD" in
     extract-changelog)  cmd_extract_changelog "$@" ;;
     fetch-assets)       cmd_fetch_assets "$@" ;;
     upload-packages)    cmd_upload_packages "$@" ;;
+    upload-sbom)        cmd_upload_sbom "$@" ;;
     render-notes)       cmd_render_notes "$@" ;;
     create-release)     cmd_create_release "$@" ;;
     *)
-        echo "Usage: $0 {verify-release-tag|check-changelog|extract-changelog|fetch-assets|upload-packages|render-notes|create-release} [args...]" >&2
+        echo "Usage: $0 {verify-release-tag|check-changelog|extract-changelog|fetch-assets|upload-packages|upload-sbom|render-notes|create-release} [args...]" >&2
         exit 2
         ;;
 esac

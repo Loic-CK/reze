@@ -1,0 +1,45 @@
+# Hardened companion systemd unit for the ReZE FastDL / /rpg HTTP sidecar.
+#
+# Install (with Environment=FASTDL=0 in deploy/reze.service):
+#   sudo install -m 0644 deploy/reze-fastdl.service /etc/systemd/system/reze-fastdl.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl edit reze-fastdl   # override FASTDL_BIND, FASTDL_PORT, FASTDL_PUBLIC_URL, etc.
+#   sudo systemctl enable --now reze-fastdl
+#
+# Runs fastdl.py in the foreground (no --daemon) so systemd supervises crashes
+# independently without restarting HLDS.
+
+[Unit]
+Description=ReZE FastDL and RPG web UI sidecar
+BindsTo=reze.service
+PartOf=reze.service
+After=reze.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=reze
+Group=reze
+WorkingDirectory=/opt/reze
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=FASTDL_BIND=127.0.0.1
+Environment=FASTDL_PORT=8080
+EnvironmentFile=-/etc/reze/reze.env
+ExecStart=/usr/bin/python3 /opt/reze/scripts/fastdl.py --cstrike-dir /opt/reze/hlds/cstrike
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=/opt/reze/hlds/cstrike/addons/reze/data
+
+[Install]
+WantedBy=multi-user.target
