@@ -107,3 +107,12 @@ docker run --rm \
   Once those exit criteria pass, enable blocking Quality Gate waits by setting
   `_SONAR_WAIT_GATE: 'true'` in `cloudbuild.sonar.yaml` (or overriding the
   trigger substitution `_SONAR_WAIT_GATE=true`).
+
+## 5. Verify C++ incremental analysis
+
+Run `./scripts/ci/sonar-cache-stats.sh PROJECT_ID` with Cloud Logging read access.
+It labels each result with its build ID in newest-first log order. Compare the
+`Analysis cache` hits across builds with similar C++ inputs. The symbolic
+execution summary counts targets separately. A cold scan or a shared header
+change can reduce reuse, so hit rates are diagnostic only. Missing summaries
+return a nonzero status and do not imply zero hits.
