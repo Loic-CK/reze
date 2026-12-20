@@ -24,6 +24,11 @@ export function registerProfileRuntime({
   getLeaderboard,
   isProfileLocked,
 }) {
+  const unsubs = [];
+  const trackSub = (unsub) => {
+    if (typeof unsub === "function") unsubs.push(unsub);
+  };
+
   function log(msg) {
     reze.server.print(`[ReZE Profiles] ${msg}`);
   }
@@ -172,7 +177,7 @@ export function registerProfileRuntime({
     });
   }
 
-  core.on("econ_load_pre", (ev) => {
+  trackSub(core.on("econ_load_pre", (ev) => {
     const p = reze.players.byId(ev.playerId);
     if (!p || p.bot || p.hltv) return;
     const profile = resolvePlayerProfile(p);
@@ -180,9 +185,9 @@ export function registerProfileRuntime({
     ev.credits = profile.economy.credits;
     ev.xp = profile.economy.xp;
     ev.cancel();
-  });
+  }));
 
-  core.on("econ_save_pre", (ev) => {
+  trackSub(core.on("econ_save_pre", (ev) => {
     let profile = null;
     const pid = slotToProfile.get(ev.playerId);
     if (pid) profile = getCachedProfile(pid) || null;
@@ -207,28 +212,28 @@ export function registerProfileRuntime({
     markDirty(profile.profileId);
     saveProfileNow(profile);
     ev.cancel();
-  });
+  }));
 
-  reze.on("player_putinserver", (p) => {
+  trackSub(reze.on("player_putinserver", (p) => {
     lastBoundProfile.delete(p.id);
     resolvePlayerProfile(p);
-  });
+  }));
 
-  reze.on("player_disconnect", (ev) => {
+  trackSub(reze.on("player_disconnect", (ev) => {
     const pid = slotToProfile.get(ev.playerId);
     if (!pid) return;
     const profile = getCachedProfile(pid);
     if (profile) saveProfileNow(profile);
     lastBoundProfile.set(ev.playerId, pid);
     slotToProfile.delete(ev.playerId);
-  });
+  }));
 
-  reze.on("map_end", () => {
+  trackSub(reze.on("map_end", () => {
     flushAllProfiles(0);
-  });
+  }));
 
   let tickCount = 0;
-  core.on("tick_1hz", () => {
+  trackSub(core.on("tick_1hz", () => {
     tickCount++;
     for (const [slot, pid] of slotToProfile) {
       const p = reze.players.byId(slot);
@@ -240,7 +245,7 @@ export function registerProfileRuntime({
       }
     }
     if (tickCount % 10 === 0) flushAllProfiles(6);
-  });
+  }));
 
   reze.registerCommand("reze_profile_backup", () => {
     const r = backupAllProfiles();
@@ -265,12 +270,12 @@ export function registerProfileRuntime({
     reze.server.print(JSON.stringify(profile, null, 2));
   });
 
-  core.on("show_top_players", (ev) => {
+  trackSub(core.on("show_top_players", (ev) => {
     const p = ev && ev.playerId ? reze.players.byId(ev.playerId) : null;
     if (p && p.connected) cmdChatTop(p, []);
-  });
+  }));
 
-  reze.on("client_command", (ev) => {
+  trackSub(reze.on("client_command", (ev) => {
     const p = ev.player;
     if (!p || !p.connected || p.bot || p.hltv) return;
     const cmd = (ev.command || "").toLowerCase();
@@ -304,5 +309,12 @@ export function registerProfileRuntime({
     } else if (name === "top") {
       cmdChatTop(p, args);
     }
-  });
+  }));
+
+  return () => {
+    while (unsubs.length > 0) {
+      const fn = unsubs.pop();
+      if (typeof fn === "function") fn();
+    }
+  };
 }

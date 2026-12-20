@@ -51,9 +51,16 @@ import {
   updateStateMachine1Hz,
 } from "./gameplay.js";
 
+let coreUnsubs = [];
+
+function trackSub(unsub) {
+  if (typeof unsub === "function") coreUnsubs.push(unsub);
+}
+
 export function initCore() {
   if (live.initialized) return;
   live.initialized = true;
+  coreUnsubs = [];
 
   cfg.loadConfig();
   refreshCoreConfig();
@@ -61,12 +68,12 @@ export function initCore() {
   applyTeamPolicyCvars();
   cacheMapSpawns();
 
-  cfg.onReload(() => {
+  trackSub(cfg.onReload(() => {
     refreshCoreConfig();
     applyTeamPolicyCvars();
-  });
+  }));
 
-  reze.on("map_start", () => {
+  trackSub(reze.on("map_start", () => {
     // New map invalidates any persisted live snapshot
     deleteLiveSnapshotKey();
     cfg.reloadConfig();
@@ -93,14 +100,14 @@ export function initCore() {
     recomputePendingCounters();
     recalcCounts();
     setGameState(State.WAITING);
-  });
+  }));
 
-  reze.on("player_putinserver", (p) => {
+  trackSub(reze.on("player_putinserver", (p) => {
     resetPlayerSlot(p.id);
     recalcCounts();
-  });
+  }));
 
-  reze.on("player_disconnect", (ev) => {
+  trackSub(reze.on("player_disconnect", (ev) => {
     const id = ev.playerId;
     const wasHuman = live.playerTeam[id] === Team.HUMAN;
     const wasZombie = live.playerTeam[id] === Team.ZOMBIE;
@@ -127,7 +134,7 @@ export function initCore() {
       live.stateEndTime = 0;
       setGameState(State.WAITING);
     }
-  });
+  }));
 
   // Runs on round_start_pre, i.e. BEFORE the engine's RestartRound callNext()
   // respawns players, so per-round tables are already clean when
@@ -173,12 +180,12 @@ export function initCore() {
     emit("round_start_pre", { roundNumber: live.roundNumber, completeReset });
   }
 
-  reze.on("round_start_pre", (ev) => {
+  trackSub(reze.on("round_start_pre", (ev) => {
     live.roundStartPreRan = true;
     beginNewRoundPre(Boolean(ev && ev.completeReset));
-  });
+  }));
 
-  reze.on("round_start", (ev) => {
+  trackSub(reze.on("round_start", (ev) => {
     const completeReset = Boolean(ev && ev.completeReset);
     if (!live.roundStartPreRan) {
       // Native pre-event missed (e.g. hook bypassed); keep tables consistent.
@@ -228,9 +235,9 @@ export function initCore() {
     }
 
     emit("round_start", { roundNumber: live.roundNumber, completeReset: ev.completeReset });
-  });
+  }));
 
-  reze.on("check_win_conditions", (ev) => {
+  trackSub(reze.on("check_win_conditions", (ev) => {
     if (live.endingByCore) {
       return;
     }
@@ -238,9 +245,9 @@ export function initCore() {
       return;
     }
     ev.cancel();
-  });
+  }));
 
-  reze.on("round_end", (ev) => {
+  trackSub(reze.on("round_end", (ev) => {
     if (live.endingByCore) return;
 
     if (ev.scenarioEvent === ROUND_GAME_COMMENCE || ev.scenarioEvent === ROUND_GAME_RESTART) {
@@ -281,9 +288,9 @@ export function initCore() {
       setGameState(State.ROUND_END);
       emit("round_end", { reason, modeId: live.currentModeId, mode: getCurrentMode() });
     }
-  });
+  }));
 
-  reze.on("player_can_respawn", (ev) => {
+  trackSub(reze.on("player_can_respawn", (ev) => {
     const id = ev.player.id;
     if (live.gameState === State.WAITING || live.gameState === State.WARMUP || live.gameState === State.COUNTDOWN) {
       ev.canRespawn = true;
@@ -296,9 +303,9 @@ export function initCore() {
         ev.cancel();
       }
     }
-  });
+  }));
 
-  reze.on("player_spawn", (p) => {
+  trackSub(reze.on("player_spawn", (p) => {
     if (!p.alive) return;
     const csTeam = p.team;
     if (csTeam !== reze.CsTeam.CT && csTeam !== reze.CsTeam.Terrorist) {
@@ -351,9 +358,9 @@ export function initCore() {
     if (isCountdownHold()) {
       applyCountdownHoldPlayer(p, true);
     }
-  });
+  }));
 
-  reze.on("player_killed", (ev) => {
+  trackSub(reze.on("player_killed", (ev) => {
     const victim = ev.victim.id;
     if (live.firstZmFreezeUntil[victim] > 0) {
       setFirstZmFreeze(victim, 0);
@@ -390,17 +397,17 @@ export function initCore() {
         }
       }
     }
-  });
+  }));
 
   // Countdown look/jump hold (maxSpeed = 1.0, allowing 360° look + jump in place, blocking walk & damage)
-  reze.on("player_reset_maxspeed", (ev) => {
+  trackSub(reze.on("player_reset_maxspeed", (ev) => {
     if (isCountdownHold()) {
       ev.maxSpeed = 1.0;
       ev.cancel();
     }
-  });
+  }));
 
-  reze.on("player_take_damage", (ev) => {
+  trackSub(reze.on("player_take_damage", (ev) => {
     if (isCountdownHold()) {
       ev.damage = 0;
       ev.cancel();
@@ -410,10 +417,10 @@ export function initCore() {
       ev.damage = 0;
       ev.cancel();
     }
-  });
+  }));
 
   // Auto-join, team-switch lock, M Main Menu, and CS buyzone lockdown
-  reze.on("show_vgui_menu", (ev) => {
+  trackSub(reze.on("show_vgui_menu", (ev) => {
     if (live.settings.disableCsBuyzone && ev.menuId >= VGUI_MENU_BUY_MIN && ev.menuId <= VGUI_MENU_BUY_MAX) {
       ev.cancel();
       return;
@@ -433,9 +440,9 @@ export function initCore() {
       // AMXX sets g_bPendingAutoJoin (reze_core.sma:2295-2299); drained on next 10Hz tick
       if (!onTeam) setPendingAutoJoin(ev.player.id, 1);
     }
-  });
+  }));
 
-  reze.on("choose_team", (ev) => {
+  trackSub(reze.on("choose_team", (ev) => {
     if (ev.player && ev.player.bot) return;
     const t = ev.player.team;
     const onTeam = t === reze.CsTeam.CT || t === reze.CsTeam.Terrorist;
@@ -450,16 +457,16 @@ export function initCore() {
     if (live.settings.autoJoinTeam) {
       setPendingAutoJoin(ev.player.id, 1);
     }
-  });
+  }));
 
-  reze.on("has_restrict_item", (ev) => {
+  trackSub(reze.on("has_restrict_item", (ev) => {
     if (live.settings.disableCsBuyzone && ev.restType === ITEM_TYPE_BUYING) {
       ev.restricted = true;
       ev.cancel();
     }
-  });
+  }));
 
-  reze.on("client_command", (ev) => {
+  trackSub(reze.on("client_command", (ev) => {
     const cmd = String(ev.command || "").toLowerCase();
     const p = ev.player;
 
@@ -497,10 +504,10 @@ export function initCore() {
     if (live.settings.autoJoinTeam && cmd === "chooseteam" && p.team !== reze.CsTeam.CT && p.team !== reze.CsTeam.Terrorist) {
       setPendingAutoJoin(p.id, 1);
     }
-  });
+  }));
 
   // Consolidated 10Hz & 1Hz ticks
-  reze.on("tick_10hz", (now) => {
+  trackSub(reze.on("tick_10hz", (now) => {
     const perfTok = reze.perf.begin("core.tick_10hz");
     const maxSlots = Math.min(32, reze.server.maxPlayers || 32);
     // O(1) guard: skip the slot sweep when no pending work exists.
@@ -567,14 +574,14 @@ export function initCore() {
       }
     }
     reze.perf.end(perfTok);
-  });
+  }));
 
-  reze.on("tick_1hz", (now) => {
+  trackSub(reze.on("tick_1hz", (now) => {
     const perfTok = reze.perf.begin("core.tick_1hz");
     updateStateMachine1Hz(now);
     emit("tick_1hz", { gameTime: now });
     reze.perf.end(perfTok);
-  });
+  }));
 
   // AMXX `reze_perf [reset]` console command (reze_core.sma:1755-1792, ADMIN_RCON)
   reze.registerCommand("reze_perf", (args) => {
@@ -612,6 +619,14 @@ export function initCore() {
   });
 
   reze.server.log(`[ReZE Core] Native JS Core initialized (config rev ${cfg.getRevision()}).`);
+}
+
+export function cleanupCore() {
+  while (coreUnsubs.length > 0) {
+    const fn = coreUnsubs.pop();
+    if (typeof fn === "function") fn();
+  }
+  live.initialized = false;
 }
 
 export function snapshotCoreLifecycle() {

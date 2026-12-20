@@ -12802,7 +12802,6 @@
       "nativeSource": "native/src/js_host.cpp",
       "usedBy": [
         "native/scripts/main.js",
-        "native/scripts/main.js",
         "native/scripts/modules/mapprofile.js"
       ]
     },
@@ -14623,6 +14622,10 @@
       "path": "native/scripts/core/config.js",
       "import": "import * as cfg from \"./core/config.js\";",
       "exports": [
+        "CONFIG_DIRS",
+        "DOMAINS",
+        "SAFE_CUSTOM_CONFIG_RE",
+        "SAFE_LOCAL_CUSTOM_RE",
         "get",
         "getBool",
         "getDiagnostics",
@@ -14651,6 +14654,7 @@
         "State",
         "Team",
         "WinReason",
+        "cleanupCore",
         "emit",
         "endRound",
         "findMode",
@@ -14820,6 +14824,7 @@
       "import": "import * as director from \"./modules/director.js\";",
       "exports": [
         "announceTrigger",
+        "cleanupDirector",
         "clearBoss",
         "createEscapeZone",
         "getAfkTime",
@@ -14837,6 +14842,7 @@
         "setLeader",
         "setSemiclipMode",
         "setStage",
+        "snapshotDirector",
         "startDefend",
         "stopDefend",
         "triggerEscapeWin",
@@ -14934,6 +14940,7 @@
         "backupAllProfiles",
         "bindProfileForTest",
         "changePassword",
+        "cleanupProfiles",
         "createOrLoadProfileById",
         "deleteProfileById",
         "flushAllProfiles",
@@ -14956,8 +14963,10 @@
         "registerProfileAccount",
         "resetPassword",
         "resolvePlayerProfile",
+        "restoreProfiles",
         "saveProfileNow",
         "setExtension",
+        "snapshotProfiles",
         "updateExtension",
         "verifyAccountLogin"
       ],

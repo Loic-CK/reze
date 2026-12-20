@@ -53,6 +53,7 @@ export {
 
 export {
   initCore,
+  cleanupCore,
   snapshotCoreLifecycle,
   restoreCoreLifecycle,
 } from "./engine/runtime.js";
