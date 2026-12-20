@@ -11,6 +11,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Remediated native C++ / QuickJS-ng / crypto systems audit findings:
+  - **Reload & job-drain safety (`js_host.cpp`):** Drained live `g_active` jobs
+    before booting reload candidates and drained only `candidate->ctx` jobs
+    via `JS_GetPendingJobContext` on failure so shared `JSRuntime` jobs from
+    the active context are never poisoned; committed the reload transaction
+    immediately after the irreversible context swap and logged `after_reload`
+    exceptions/watchdog trips.
+  - **Async storage I/O (`js/storage.cpp`, `js/host_internal.h`):** Offloaded
+    non-forced 15s `storage.json` flushes (`open`/`write`/`fsync`/`rename`/dir
+    `fsync`) to a dedicated coalescing background writer thread while keeping
+    forced/shutdown flushes strictly ordered and durable, coordinating reload
+    transactions, and removing the redundant `Bridge*` pass-through wrappers.
+  - **File writes & PBKDF2 (`js_bindings/server.cpp`):** Moved
+    `RecordFileMutation(full)` right before `rename` (preserving pre-write
+    rollback snapshots while skipping unnecessary reads on failed writes) and
+    optimized `HashPasswordPbkdf2Hex` with word-domain `Sha256TransformBlock32`,
+    stack salt buffer, and lookup-table hex encoding.
+  - **Event dispatch overhead (`js/events.cpp`, `js/dispatch.cpp`):** Added
+    transparent `std::string_view` lookup to eliminate duplicate map lookups
+    and temporary `std::string` allocations, cached one per-context `cancel`
+    prototype for cancellable events (freed in `DestroyContextState`), and
+    updated `scripts/reze_api_parser.py` to recognize `DispatchResolved`.
+  - **Core engine & world bugs:** Preserved `ParseEntityText` validity on empty
+    BSP entity lumps (`bsp_parser.cpp`), fixed `Hook_ApplyMultiDamage` mixed
+    batch suppression (`bridge/regame_hooks.cpp`), sampled laser sweeps using
+    `max(|dA|, |dB|)` (`laser_engine.cpp`), validated `origin` finiteness and
+    capped `g_Buckets` at 16 (`world_ui.cpp`), replaced `__DATE__` with
+    `"reproducible"` (`plugin.cpp`), and added `sigaltstack` + `SA_ONSTACK`
+    support (`bridge/crash_handler.cpp`).
+  - **Crypto hardening & KATs (`bridge/nextclient_crypto.cpp`,
+    `crypto_sha256.h`):** Tightened X.690 DER length/integer canonicalization,
+    RFC 3279 SPKI `AlgorithmIdentifier` NULL check, and RFC 7468 Base64 padding
+    validation; converted `Sha256Raw` to streaming 64-byte stack chunks with
+    `std::rotr`; added FIPS 180-4 SHA-256 KAT (`tests/test_crypto_sha256.py`)
+    and DER/PKCS#1 v1.5 negative edge-case tests (`tests/test_nextclient.py`).
+  - **Native docs (`docs/NATIVE_ARCHITECTURE.md`):** Updated stale
+    `reapi_bridge.cpp`/`plugin.cpp` descriptions, listed all `nextclient.cpp`
+    ReHLDS hooks, and documented runtime `CBaseEntity::Use` vtable patching
+    (`bridge/regame_support.cpp` / `bridge/regame_lifecycle.cpp`).
 - Resolved medium-severity audit findings across onboarding, migration tooling,
   runtime logs/perf, gameplay defaults, docs, and the `/rpg` web UI:
   - **TRUTH-01:** Updated pinned Docker release tag example in `README.md` from

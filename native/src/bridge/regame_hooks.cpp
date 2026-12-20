@@ -505,35 +505,32 @@ void Hook_ClearMultiDamage(IReGameHook_ClearMultiDamage* chain) {
 
 void Hook_AddMultiDamage(IReGameHook_AddMultiDamage* chain, entvars_t* pevInflictor,
                          CBaseEntity* pEntity, float flDamage, int bitsDamageType) {
-    // Do NOT fire JS events per pellet here: accumulate func_breakable hits so
-    // Hook_ApplyMultiDamage can report the true total damage and kill credit
-    // once per batch.
-    if (pEntity && pEntity->pev && (IsFuncBreakable(pEntity->edict()) || IsNativeBossEnt(pEntity->edict()))) {
-        const int entIdx = IndexOfEnt(pEntity);
-        const int inflictor = (pevInflictor && pevInflictor->pContainingEntity)
-                                  ? IndexOf(pevInflictor->pContainingEntity)
-                                  : 0;
-        PendingBreakableDamage* entry = nullptr;
-        for (auto& pending : g_PendingBreakables) {
-            if (pending.entIdx == entIdx) {
-                entry = &pending;
-                break;
-            }
-        }
-        if (!entry) {
-            entry = &g_PendingBreakables.emplace_back();
-            entry->entIdx = entIdx;
-            entry->preHp = pEntity->pev->health;
-            entry->inflictor = inflictor;
-            entry->isBoss = IsNativeBossEnt(pEntity->edict());
-        }
-        if (inflictor) {
-            entry->inflictor = inflictor;
-        }
-        entry->totalDamage += flDamage;
-        entry->bitsDamageType |= bitsDamageType;
-    }
+    // Track after callNext so a recursive ApplyMultiDamage for the previous
+    // gMultiDamage target only sees that prior target (gMultiDamage holds 1 entity).
+    const bool track = pEntity && pEntity->pev &&
+                       (IsFuncBreakable(pEntity->edict()) || IsNativeBossEnt(pEntity->edict()));
+    const int entIdx = track ? IndexOfEnt(pEntity) : 0;
+    const int inflictor = (track && pevInflictor && pevInflictor->pContainingEntity)
+                              ? IndexOf(pevInflictor->pContainingEntity) : 0;
+    const bool isBoss = track && IsNativeBossEnt(pEntity->edict());
     chain->callNext(pevInflictor, pEntity, flDamage, bitsDamageType);
+    if (!track || entIdx <= 0) return;
+    edict_t* e = EdictOf(entIdx);
+    if (!e || e->free) return;
+    PendingBreakableDamage* entry = nullptr;
+    for (auto& pending : g_PendingBreakables) {
+        if (pending.entIdx == entIdx) { entry = &pending; break; }
+    }
+    if (!entry) {
+        entry = &g_PendingBreakables.emplace_back();
+        entry->entIdx = entIdx;
+        entry->preHp = e->v.health;
+        entry->inflictor = inflictor;
+        entry->isBoss = isBoss;
+    }
+    if (inflictor) entry->inflictor = inflictor;
+    entry->totalDamage += flDamage;
+    entry->bitsDamageType |= bitsDamageType;
 }
 
 void Hook_ApplyMultiDamage(IReGameHook_ApplyMultiDamage* chain, entvars_t* pevInflictor, entvars_t* pevAttacker) {
@@ -556,14 +553,14 @@ void Hook_ApplyMultiDamage(IReGameHook_ApplyMultiDamage* chain, entvars_t* pevIn
     // Fire the damage events BEFORE callNext: director.js scales boss HP on
     // the first hit by writing ev.entity.health, and that must land before
     // the engine deducts the accumulated damage.
-    bool anyCancelled = false;
-    bool allBoss = true;
+    bool allSuppressed = true;
+    std::vector<uint8_t> cancelled(batch.size(), 0);
     std::vector<float> preHpAfterScale(batch.size(), 0.0f);
     for (size_t i = 0; i < batch.size(); ++i) {
         PendingBreakableDamage& item = batch[i];
-        if (!item.isBoss) allBoss = false;
         edict_t* e = EdictOf(item.entIdx);
         if (!e || e->v.health <= 0.0f) {
+            if (!item.isBoss) allSuppressed = false;
             continue;
         }
         float damage = item.totalDamage;
@@ -573,18 +570,17 @@ void Hook_ApplyMultiDamage(IReGameHook_ApplyMultiDamage* chain, entvars_t* pevIn
             : reze::events::OnEntityBreakableDamage(
                   item.entIdx, item.inflictor ? item.inflictor : inflictor, attacker, damage, item.bitsDamageType);
         if (res == reze::HookResult::Supercede) {
-            anyCancelled = true;
+            cancelled[i] = 1;
+        } else if (!item.isBoss) {
+            allSuppressed = false;
         }
         // Re-capture AFTER the event in case JS rescaled the breakable's HP.
         preHpAfterScale[i] = !e->free ? e->v.health : item.preHp;
     }
 
-    if (anyCancelled || allBoss) {
-        // Cancel the pending multi-damage application cleanly (gMultiDamage
-        // holds a single entity, so this exactly prevents the breakable hit).
-        // For all-boss batches this also keeps CBaseEntity::TakeDamage from ever
-        // deducting/removing our shootable boss entity: the HP buffer is managed
-        // exclusively through OnBossDamage.
+    if (allSuppressed) {
+        // Only cancel gMultiDamage when every entry in the batch is cancelled or
+        // a boss, so a mixed batch never wipes damage for unrelated entities.
         if (g_ReGameFuncs && g_ReGameFuncs->ClearMultiDamage) {
             g_ReGameFuncs->ClearMultiDamage();
         }
@@ -595,13 +591,19 @@ void Hook_ApplyMultiDamage(IReGameHook_ApplyMultiDamage* chain, entvars_t* pevIn
 
     for (size_t i = 0; i < batch.size(); ++i) {
         if (batch[i].isBoss) {
-            // callNext may still have deducted damage from a boss entity in a
-            // mixed batch: restore the HP buffer and never report a kill.
             if (edict_t* postE = EdictOf(batch[i].entIdx)) {
                 if (!postE->free) {
                     postE->v.health = kNativeBossHealthBuffer;
                     postE->v.deadflag = DEAD_NO;
                     postE->v.flags &= ~FL_KILLME;
+                }
+            }
+            continue;
+        }
+        if (cancelled[i]) {
+            if (edict_t* postE = EdictOf(batch[i].entIdx)) {
+                if (!postE->free && preHpAfterScale[i] > 0.0f && postE->v.health < preHpAfterScale[i]) {
+                    postE->v.health = preHpAfterScale[i];
                 }
             }
             continue;

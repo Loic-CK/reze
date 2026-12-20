@@ -6,10 +6,11 @@
  */
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string_view>
-#include <vector>
 
 namespace reze::crypto {
 
@@ -21,7 +22,7 @@ inline constexpr Sha256State kSha256InitialState{
 };
 
 inline constexpr uint32_t Sha256Rotr(uint32_t x, uint32_t n) {
-    return (x >> n) | (x << (32u - n));
+    return std::rotr(x, static_cast<int>(n & 31u));
 }
 
 inline void Sha256Transform(Sha256State& h, const uint8_t* block) {
@@ -79,22 +80,31 @@ inline std::array<uint8_t, 32> Sha256Digest(const Sha256State& h) {
 inline std::array<uint8_t, 32> Sha256Raw(const uint8_t* data, size_t len) {
     Sha256State h = kSha256InitialState;
 
-    std::vector<uint8_t> msg;
-    msg.reserve(((len + 9u + 63u) / 64u) * 64u);
-    if (data && len > 0u) {
-        msg.insert(msg.end(), data, data + len);
+    // Stream full 64-byte blocks directly to avoid heap allocation and
+    // size_t overflow in (len + 9 + 63) on 32-bit targets.
+    const size_t safeLen = data ? len : 0u;
+    size_t off = 0u;
+    while (safeLen - off >= 64u) {
+        Sha256Transform(h, data + off);
+        off += 64u;
     }
-    const uint64_t bitLen = static_cast<uint64_t>(len) * 8ULL;
-    msg.push_back(0x80u);
-    while (msg.size() % 64u != 56u) {
-        msg.push_back(0x00u);
+
+    uint8_t tail[64]{};
+    const size_t rem = safeLen - off;
+    if (rem > 0u) {
+        std::memcpy(tail, data + off, rem);
     }
-    for (int i = 7; i >= 0; --i) {
-        msg.push_back(static_cast<uint8_t>((bitLen >> (i * 8)) & 0xFFULL));
+    tail[rem] = 0x80u;
+    if (rem >= 56u) {
+        Sha256Transform(h, tail);
+        std::memset(tail, 0, sizeof(tail));
     }
-    for (size_t off = 0u; off < msg.size(); off += 64u) {
-        Sha256Transform(h, msg.data() + off);
+
+    const uint64_t bitLen = static_cast<uint64_t>(safeLen) * 8ULL;
+    for (int i = 0; i < 8; ++i) {
+        tail[56 + i] = static_cast<uint8_t>((bitLen >> ((7 - i) * 8)) & 0xFFULL);
     }
+    Sha256Transform(h, tail);
     return Sha256Digest(h);
 }
 

@@ -3,14 +3,21 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <unordered_map>
+#include <utility>
 
 namespace reze::js_host::storage {
 
@@ -19,12 +26,54 @@ namespace {
 std::string g_scriptsDir;
 bool g_storageLoaded = false;
 bool g_storageDirty = false;
+uint64_t g_dataVersion = 0;
 double g_lastStorageFlushSec = -1.0;
 std::unordered_map<std::string, std::unordered_map<std::string, std::string>> g_storageData;
 bool g_reloadTransactionActive = false;
 bool g_storageDirtySnapshot = false;
+uint64_t g_dataVersionSnapshot = 0;
+uint64_t g_succeededSnapshot = 0;
 double g_lastStorageFlushSnapshot = -1.0;
 std::unordered_map<std::string, std::unordered_map<std::string, std::string>> g_storageSnapshot;
+
+struct WriteJob {
+    std::filesystem::path path;
+    std::string payload;
+    uint64_t version = 0;
+};
+
+// Background writer state for non-forced flushes. The worker thread touches
+// only WriteJob values, POSIX/filesystem I/O, and the mutex-guarded fields
+// below — never JSContext, engine::*, or main-thread storage globals.
+// `thread` is declared last so it is destroyed first, and ~WriterState()
+// stops and joins it on process exit even when PT_NEVER skips Meta_Detach().
+struct WriterState {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::optional<WriteJob> pendingJob;
+    bool stop = false;
+    bool inFlight = false;
+    uint64_t succeededVersion = 0;
+    std::string pendingWorkerError;
+    std::thread thread;
+
+    ~WriterState() noexcept {
+        std::thread toJoin;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            stop = true;
+            cv.notify_all();
+            if (thread.joinable()) {
+                toJoin = std::move(thread);
+            }
+        }
+        if (toJoin.joinable()) {
+            toJoin.join();
+        }
+    }
+};
+
+WriterState g_writer;
 
 std::filesystem::path GetStorageFilePath() {
     namespace fs = std::filesystem;
@@ -145,57 +194,23 @@ void EnsureStorageLoaded(JSContext* ctx) {
 
 using reze::vm_internal::EscapeJsonKey;
 
-void FlushStorageToDisk(bool force = false) {
-    if (!g_storageDirty) return;
-    // Throttle non-forced flushes (e.g. the 1Hz frame tick) to at most one disk
-    // write per 15s so HLDS frame latency is never blocked on storage I/O.
-    // Forced flushes (shutdown / map end / idle GC / round end) always run.
-    if (!force && g_lastStorageFlushSec >= 0.0 &&
-        (NowMonotonicSec() - g_lastStorageFlushSec) < 15.0) {
-        return;
-    }
-    // NOTE: g_storageDirty is intentionally NOT cleared here — only after the
-    // tmp write + rename both succeed, so a failed flush retries cleanly.
-
+bool WritePayloadAtomic(const std::filesystem::path& path, const std::string& payload,
+                        std::string& outError) {
     namespace fs = std::filesystem;
-    const fs::path path = GetStorageFilePath();
     std::error_code ec;
-    fs::create_directories(path.parent_path(), ec);
-    ec.clear();
-
-    // Serialize the whole payload in memory first, then write it atomically.
-    std::string payload;
-    payload += "{\n";
-    bool firstNs = true;
-    for (const auto& [ns, kv] : g_storageData) {
-        if (!firstNs) payload += ",\n";
-        firstNs = false;
-        payload += "  \"";
-        payload += EscapeJsonKey(ns);
-        payload += "\": {";
-        bool firstKey = true;
-        for (const auto& [k, rawJson] : kv) {
-            if (!firstKey) payload += ",";
-            firstKey = false;
-            payload += "\n    \"";
-            payload += EscapeJsonKey(k);
-            payload += "\": ";
-            payload += rawJson;
-        }
-        if (!kv.empty()) payload += "\n  ";
-        payload += "}";
+    const fs::path parent = path.parent_path();
+    if (!parent.empty()) {
+        fs::create_directories(parent, ec);
     }
-    payload += "\n}\n";
 
     const fs::path tmpPath = path.string() + ".tmp";
     // O_NOFOLLOW: never write through a symlinked .tmp; 0600: storage can hold
     // sensitive per-player data.
     const int fd = ::open(tmpPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
     if (fd < 0) {
-        const std::string msg = "[ReZE-JS ERROR] Failed to open " + tmpPath.string() +
-                                " for storage write; will retry later\n";
-        engine::LogError(msg.c_str());
-        return;
+        outError = "[ReZE-JS ERROR] Failed to open " + tmpPath.string() +
+                   " for storage write; will retry later\n";
+        return false;
     }
 
     const char* data = payload.data();
@@ -221,10 +236,9 @@ void FlushStorageToDisk(bool force = false) {
     if (!writeOk) {
         std::error_code ecRemove;
         fs::remove(tmpPath, ecRemove);
-        const std::string msg = "[ReZE-JS ERROR] Failed writing storage to " + tmpPath.string() +
-                                "; will retry later\n";
-        engine::LogError(msg.c_str());
-        return;
+        outError = "[ReZE-JS ERROR] Failed writing storage to " + tmpPath.string() +
+                   "; will retry later\n";
+        return false;
     }
 
     std::error_code renEc;
@@ -232,28 +246,194 @@ void FlushStorageToDisk(bool force = false) {
     if (renEc) {
         std::error_code ecRemove;
         fs::remove(tmpPath, ecRemove);
-        const std::string msg = "[ReZE-JS ERROR] Failed to rename " + tmpPath.string() + " to " +
-                                path.string() + ": " + renEc.message() + "; will retry later\n";
-        engine::LogError(msg.c_str());
-        return;
+        outError = "[ReZE-JS ERROR] Failed to rename " + tmpPath.string() + " to " +
+                   path.string() + ": " + renEc.message() + "; will retry later\n";
+        return false;
     }
 
     // Persist the directory entry created by the rename so the new file
     // survives a power loss immediately after the flush.
+    const fs::path dirPath = parent.empty() ? fs::path(".") : parent;
 #ifdef O_DIRECTORY
-    const int dfd = ::open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY);
+    const int dfd = ::open(dirPath.c_str(), O_RDONLY | O_DIRECTORY);
 #else
-    const int dfd = ::open(path.parent_path().c_str(), O_RDONLY);
+    const int dfd = ::open(dirPath.c_str(), O_RDONLY);
 #endif
     if (dfd >= 0) {
         ::fsync(dfd);
         ::close(dfd);
     }
+    return true;
+}
 
+void RecordWorkerErrorLocked(const std::string& msg) {
+    if (msg.empty()) return;
+    if (g_writer.pendingWorkerError.empty()) {
+        g_writer.pendingWorkerError = msg;
+    } else if (g_writer.pendingWorkerError.size() < 2048) {
+        g_writer.pendingWorkerError += msg;
+    }
+}
+
+void StorageWriterLoop() {
+    for (;;) {
+        WriteJob job;
+        {
+            std::unique_lock<std::mutex> lock(g_writer.mutex);
+            g_writer.cv.wait(lock, [] { return g_writer.stop || g_writer.pendingJob.has_value(); });
+            if (!g_writer.pendingJob.has_value()) {
+                return;
+            }
+            job = std::move(*g_writer.pendingJob);
+            g_writer.pendingJob.reset();
+            g_writer.inFlight = true;
+        }
+
+        std::string err;
+        bool ok = false;
+        try {
+            ok = WritePayloadAtomic(job.path, job.payload, err);
+        } catch (const std::exception& e) {
+            ok = false;
+            err = std::string("[ReZE-JS ERROR] Background storage write threw: ") + e.what() +
+                  "; will retry later\n";
+        } catch (...) {
+            ok = false;
+            err = "[ReZE-JS ERROR] Background storage write threw unknown exception; will retry later\n";
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(g_writer.mutex);
+            if (ok && job.version > g_writer.succeededVersion) {
+                g_writer.succeededVersion = job.version;
+            } else if (!ok) {
+                RecordWorkerErrorLocked(err);
+            }
+            g_writer.inFlight = false;
+        }
+        g_writer.cv.notify_all();
+    }
+}
+
+void ReapWorkerStatus() {
+    std::string err;
+    uint64_t succeeded = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_writer.mutex);
+        err = std::move(g_writer.pendingWorkerError);
+        g_writer.pendingWorkerError.clear();
+        succeeded = g_writer.succeededVersion;
+    }
+    if (!err.empty()) {
+        engine::LogError(err.c_str());
+    }
+    if (g_storageDirty && succeeded >= g_dataVersion) {
+        g_storageDirty = false;
+    }
+}
+
+void WaitForWorkerIdle(bool dropPending) {
+    std::unique_lock<std::mutex> lock(g_writer.mutex);
+    if (dropPending) {
+        g_writer.pendingJob.reset();
+    }
+    g_writer.cv.wait(lock, [] { return !g_writer.inFlight && !g_writer.pendingJob.has_value(); });
+}
+
+std::string SerializeStoragePayload() {
+    std::string payload;
+    payload.reserve(g_storageData.size() * 128u + 16u);
+    payload += "{\n";
+    bool firstNs = true;
+    for (const auto& [ns, kv] : g_storageData) {
+        if (!firstNs) payload += ",\n";
+        firstNs = false;
+        payload += "  \"";
+        payload += EscapeJsonKey(ns);
+        payload += "\": {";
+        bool firstKey = true;
+        for (const auto& [k, rawJson] : kv) {
+            if (!firstKey) payload += ",";
+            firstKey = false;
+            payload += "\n    \"";
+            payload += EscapeJsonKey(k);
+            payload += "\": ";
+            payload += rawJson;
+        }
+        if (!kv.empty()) payload += "\n  ";
+        payload += "}";
+    }
+    payload += "\n}\n";
+    return payload;
+}
+
+void FlushStorageToDisk(bool force = false) {
+    // Non-forced flushes (e.g. the 1Hz frame tick) are throttled to at most one
+    // write per 15s; JSON is serialized on the main thread and all disk I/O
+    // (create_directories/open/write/fsync/close/rename/dir fsync) runs on the
+    // dedicated background writer thread via a single coalescing slot.
+    // Forced flushes (shutdown / map end / idle GC / round end) drain any
+    // in-flight write and persist synchronously on the main thread so ordering
+    // and durability are strictly preserved.
+    if (force) {
+        WaitForWorkerIdle(/*dropPending=*/true);
+    }
+
+    ReapWorkerStatus();
+    if (!g_storageDirty) return;
+
+    if (!force) {
+        if (g_reloadTransactionActive) return;
+        if (g_lastStorageFlushSec >= 0.0 &&
+            (NowMonotonicSec() - g_lastStorageFlushSec) < 15.0) {
+            return;
+        }
+        WriteJob job{GetStorageFilePath(), SerializeStoragePayload(), g_dataVersion};
+        std::string spawnErr;
+        {
+            std::lock_guard<std::mutex> lock(g_writer.mutex);
+            if (!g_writer.thread.joinable()) {
+                g_writer.stop = false;
+                try {
+                    g_writer.thread = std::thread(StorageWriterLoop);
+                } catch (const std::exception& e) {
+                    spawnErr = std::string("[ReZE-JS ERROR] Failed to start storage writer thread: ") +
+                               e.what() + "; will retry later\n";
+                }
+            }
+            if (spawnErr.empty()) {
+                // Single-slot coalescing: newest snapshot replaces any queued one.
+                g_writer.pendingJob = std::move(job);
+            }
+        }
+        if (!spawnErr.empty()) {
+            engine::LogError(spawnErr.c_str());
+            g_lastStorageFlushSec = NowMonotonicSec();
+            return;
+        }
+        g_writer.cv.notify_one();
+        // g_storageDirty stays true until ReapWorkerStatus confirms success for g_dataVersion.
+        g_lastStorageFlushSec = NowMonotonicSec();
+        return;
+    }
+
+    const std::filesystem::path path = GetStorageFilePath();
+    const std::string payload = SerializeStoragePayload();
+    std::string err;
+    if (!WritePayloadAtomic(path, payload, err)) {
+        engine::LogError(err.c_str());
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_writer.mutex);
+        if (g_dataVersion > g_writer.succeededVersion) {
+            g_writer.succeededVersion = g_dataVersion;
+        }
+    }
     g_storageDirty = false;
     g_lastStorageFlushSec = NowMonotonicSec();
 }
-
 
 std::string LoadJson(const std::string& ns, const std::string& key, bool& outFound) {
     auto* active = ActiveContextState();
@@ -281,6 +461,7 @@ bool SaveJson(const std::string& ns, const std::string& key, const std::string& 
     }
     g_storageData[ns][key] = jsonStr;
     g_storageDirty = true;
+    ++g_dataVersion;
     return true;
 }
 
@@ -297,6 +478,7 @@ bool RemoveJson(const std::string& ns, const std::string& key) {
             g_storageData.erase(nsIt);
         }
         g_storageDirty = true;
+        ++g_dataVersion;
     }
     return erased;
 }
@@ -304,10 +486,21 @@ bool RemoveJson(const std::string& ns, const std::string& key) {
 } // namespace
 
 void Initialize(const std::string& scriptsDir) {
+    ShutdownWorker();
     g_scriptsDir = scriptsDir;
     g_storageLoaded = false;
     g_storageDirty = false;
+    g_dataVersion = 0;
     g_lastStorageFlushSec = -1.0;
+    g_reloadTransactionActive = false;
+    g_storageSnapshot.clear();
+    {
+        std::lock_guard<std::mutex> lock(g_writer.mutex);
+        g_writer.pendingJob.reset();
+        g_writer.stop = false;
+        g_writer.succeededVersion = 0;
+        g_writer.pendingWorkerError.clear();
+    }
 }
 
 void EnsureLoaded(JSContext* ctx) {
@@ -318,20 +511,54 @@ void Flush(bool force) {
     FlushStorageToDisk(force);
 }
 
+void ShutdownWorker() {
+    std::thread toJoin;
+    {
+        std::lock_guard<std::mutex> lock(g_writer.mutex);
+        g_writer.stop = true;
+        g_writer.cv.notify_all();
+        if (g_writer.thread.joinable()) {
+            toJoin = std::move(g_writer.thread);
+        }
+    }
+    if (toJoin.joinable()) {
+        toJoin.join();
+    }
+    ReapWorkerStatus();
+}
+
 void ClearForShutdown() {
+    ShutdownWorker();
     g_storageSnapshot.clear();
     g_reloadTransactionActive = false;
     g_storageData.clear();
     g_storageLoaded = false;
     g_storageDirty = false;
+    g_dataVersion = 0;
     g_lastStorageFlushSec = -1.0;
+    {
+        std::lock_guard<std::mutex> lock(g_writer.mutex);
+        g_writer.pendingJob.reset();
+        g_writer.stop = false;
+        g_writer.succeededVersion = 0;
+        g_writer.pendingWorkerError.clear();
+    }
 }
 
 void BeginReloadTransaction() {
+    // Drop any queued async write and wait for any in-flight write before
+    // capturing the rollback snapshot so reload boundaries are strictly ordered.
+    WaitForWorkerIdle(/*dropPending=*/true);
+    ReapWorkerStatus();
     g_reloadTransactionActive = true;
     g_storageSnapshot = g_storageData;
     g_storageDirtySnapshot = g_storageDirty;
+    g_dataVersionSnapshot = g_dataVersion;
     g_lastStorageFlushSnapshot = g_lastStorageFlushSec;
+    {
+        std::lock_guard<std::mutex> lock(g_writer.mutex);
+        g_succeededSnapshot = g_writer.succeededVersion;
+    }
 }
 
 void CommitReloadTransaction() {
@@ -342,21 +569,22 @@ void CommitReloadTransaction() {
 void RollbackReloadTransaction() {
     if (!g_reloadTransactionActive) return;
     g_storageData = std::move(g_storageSnapshot);
-    g_storageDirty = g_storageDirtySnapshot;
     g_lastStorageFlushSec = g_lastStorageFlushSnapshot;
+    uint64_t succeeded = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_writer.mutex);
+        succeeded = g_writer.succeededVersion;
+    }
+    // If a forced write persisted uncommitted candidate mutations, mark dirty
+    // with a strictly newer version so the restored snapshot overwrites disk.
+    if (g_dataVersion != g_dataVersionSnapshot && succeeded > g_succeededSnapshot) {
+        g_dataVersion = std::max(g_dataVersion, succeeded) + 1;
+        g_storageDirty = true;
+    } else {
+        g_dataVersion = g_dataVersionSnapshot;
+        g_storageDirty = g_storageDirtySnapshot;
+    }
     g_reloadTransactionActive = false;
-}
-
-std::string BridgeLoadJson(const std::string& ns, const std::string& key, bool& outFound) {
-    return LoadJson(ns, key, outFound);
-}
-
-bool BridgeSaveJson(const std::string& ns, const std::string& key, const std::string& jsonStr) {
-    return SaveJson(ns, key, jsonStr);
-}
-
-bool BridgeRemoveJson(const std::string& ns, const std::string& key) {
-    return RemoveJson(ns, key);
 }
 
 } // namespace reze::js_host::storage
@@ -364,15 +592,15 @@ bool BridgeRemoveJson(const std::string& ns, const std::string& key) {
 namespace reze::vm_internal {
 
 std::string StorageLoadJson(const std::string& ns, const std::string& key, bool& outFound) {
-    return js_host::storage::BridgeLoadJson(ns, key, outFound);
+    return js_host::storage::LoadJson(ns, key, outFound);
 }
 
 bool StorageSaveJson(const std::string& ns, const std::string& key, const std::string& jsonStr) {
-    return js_host::storage::BridgeSaveJson(ns, key, jsonStr);
+    return js_host::storage::SaveJson(ns, key, jsonStr);
 }
 
 bool StorageRemove(const std::string& ns, const std::string& key) {
-    return js_host::storage::BridgeRemoveJson(ns, key);
+    return js_host::storage::RemoveJson(ns, key);
 }
 
 std::string EscapeJsonKey(const std::string& s) {

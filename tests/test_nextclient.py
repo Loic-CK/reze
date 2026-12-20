@@ -396,6 +396,274 @@ int main(int argc, char** argv) {
             )
             self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
 
+    def test_cpp_nextclient_der_and_pkcs1_negative_edge_cases(self):
+        import base64
+        import hashlib
+
+        cxx = shutil.which("c++") or shutil.which("g++")
+        openssl = shutil.which("openssl")
+        node = shutil.which("node")
+        self.assertIsNotNone(cxx, "C++ compiler is required")
+        self.assertIsNotNone(openssl, "openssl CLI is required")
+        self.assertIsNotNone(node, "Node.js is required")
+
+        def der_len(n: int) -> bytes:
+            if n < 128:
+                return bytes([n])
+            b = n.to_bytes((n.bit_length() + 7) // 8, "big")
+            return bytes([0x80 | len(b)]) + b
+
+        def tlv(tag: int, body: bytes, length_bytes: bytes | None = None) -> bytes:
+            return bytes([tag]) + (der_len(len(body)) if length_bytes is None else length_bytes) + body
+
+        def to_pem(der: bytes, label: str = "RSA PUBLIC KEY") -> str:
+            b64 = base64.b64encode(der).decode("ascii")
+            return f"-----BEGIN {label}-----\n{b64}\n-----END {label}-----\n"
+
+        rsa_oid = tlv(0x06, bytes.fromhex("2a864886f70d010101"))
+        good_mod = b"\x00" + bytes([0x85]) + (b"\x11" * 254) + bytes([0x01])
+        good_exp = bytes.fromhex("010001")
+        good_pkcs1 = tlv(0x30, tlv(0x02, good_mod) + tlv(0x02, good_exp))
+        good_spki = tlv(0x30, tlv(0x30, rsa_oid + b"\x05\x00") + tlv(0x03, b"\x00" + good_pkcs1))
+
+        # Construct malformed DER / Base64 / RSA PEM cases: (name, pem, expect_valid)
+        b64_spki = base64.b64encode(good_spki).decode("ascii")
+        cases: list[tuple[str, str, bool]] = [
+            ("valid_spki", to_pem(good_spki, "PUBLIC KEY"), True),
+            ("valid_pkcs1", to_pem(good_pkcs1, "RSA PUBLIC KEY"), True),
+            ("valid_high_bit_exp", to_pem(tlv(0x30, tlv(0x02, good_mod) + tlv(0x02, b"\x00\x80\x00\x00\x01"))), True),
+            # Truncated DER
+            ("truncated_outer", to_pem(good_spki[:40], "PUBLIC KEY"), False),
+            ("truncated_mod", to_pem(tlv(0x30, tlv(0x02, good_mod[:100]) + tlv(0x02, good_exp))), False),
+            ("truncated_exp", to_pem(tlv(0x30, tlv(0x02, good_mod) + b"\x02\x03\x01\x00")), False),
+            # Non-minimal / invalid DER lengths
+            ("nonmin_short_len_exp", to_pem(tlv(0x30, tlv(0x02, good_mod) + tlv(0x02, good_exp, b"\x81\x03"))), False),
+            ("nonmin_leading_zero_len", to_pem(tlv(0x30, tlv(0x02, good_mod, b"\x83\x00\x01\x01") + tlv(0x02, good_exp))), False),
+            ("indefinite_len", to_pem(b"\x30\x80" + tlv(0x02, good_mod) + tlv(0x02, good_exp) + b"\x00\x00"), False),
+            ("len_octets_gt4", to_pem(b"\x30\x85\x00\x00\x00\x01\x00"), False),
+            # Trailing bytes & AlgorithmIdentifier strictness
+            ("trailing_after_spki", to_pem(good_spki + b"\x00", "PUBLIC KEY"), False),
+            ("trailing_inside_algid", to_pem(tlv(0x30, tlv(0x30, rsa_oid + b"\x05\x00\x00") + tlv(0x03, b"\x00" + good_pkcs1)), "PUBLIC KEY"), False),
+            ("missing_algid_null", to_pem(tlv(0x30, tlv(0x30, rsa_oid) + tlv(0x03, b"\x00" + good_pkcs1)), "PUBLIC KEY"), False),
+            ("trailing_inside_bitstr", to_pem(tlv(0x30, tlv(0x30, rsa_oid + b"\x05\x00") + tlv(0x03, b"\x00" + good_pkcs1 + b"\x00")), "PUBLIC KEY"), False),
+            ("nonzero_unused_bits", to_pem(tlv(0x30, tlv(0x30, rsa_oid + b"\x05\x00") + tlv(0x03, b"\x01" + good_pkcs1)), "PUBLIC KEY"), False),
+            ("trailing_inside_pkcs1", to_pem(tlv(0x30, tlv(0x02, good_mod) + tlv(0x02, good_exp) + b"\x00")), False),
+            # Negative / non-canonical ASN.1 INTEGERs & bad modulus/exponent
+            ("negative_mod_no_00", to_pem(tlv(0x30, tlv(0x02, good_mod[1:]) + tlv(0x02, good_exp))), False),
+            ("double_00_mod", to_pem(tlv(0x30, tlv(0x02, b"\x00" + good_mod) + tlv(0x02, good_exp))), False),
+            ("zero_mod", to_pem(tlv(0x30, tlv(0x02, b"\x00") + tlv(0x02, good_exp))), False),
+            ("even_mod", to_pem(tlv(0x30, tlv(0x02, good_mod[:-1] + b"\x00") + tlv(0x02, good_exp))), False),
+            ("short_mod_255", to_pem(tlv(0x30, tlv(0x02, b"\x00" + good_mod[2:]) + tlv(0x02, good_exp))), False),
+            ("negative_exp_no_00", to_pem(tlv(0x30, tlv(0x02, good_mod) + tlv(0x02, b"\x80\x00\x00\x01"))), False),
+            ("nonmin_00_exp", to_pem(tlv(0x30, tlv(0x02, good_mod) + tlv(0x02, b"\x00\x01\x00\x01"))), False),
+            ("double_00_exp", to_pem(tlv(0x30, tlv(0x02, good_mod) + tlv(0x02, b"\x00\x00\x03"))), False),
+            ("even_exp_2", to_pem(tlv(0x30, tlv(0x02, good_mod) + tlv(0x02, b"\x02"))), False),
+            ("exp_1", to_pem(tlv(0x30, tlv(0x02, good_mod) + tlv(0x02, b"\x01"))), False),
+            ("empty_exp", to_pem(tlv(0x30, tlv(0x02, good_mod) + tlv(0x02, b""))), False),
+            # Base64 / PEM framing strictness
+            ("b64_garbage_after_pad", f"-----BEGIN PUBLIC KEY-----\n{b64_spki}!\n-----END PUBLIC KEY-----\n", False),
+            ("b64_extra_pad", f"-----BEGIN PUBLIC KEY-----\n{b64_spki}=\n-----END PUBLIC KEY-----\n", False),
+            ("b64_truncated_group", f"-----BEGIN PUBLIC KEY-----\n{b64_spki[:-1]}\n-----END PUBLIC KEY-----\n", False),
+            ("missing_end_marker", f"-----BEGIN PUBLIC KEY-----\n{b64_spki}\n", False),
+        ]
+        # Verify nonzero unused base64 pad bits are rejected when length % 3 != 0
+        # len(good_spki) == 294 (divisible by 3); append 1 byte -> 295 bytes -> '==' padding
+        b64_295 = base64.b64encode(good_spki + b"\x00").decode("ascii")
+        assert b64_295.endswith("==")
+        bad_pad_char = "B" if b64_295[-3] == "A" else "A"
+        b64_bad_bits = b64_295[:-3] + bad_pad_char + "=="
+        cases.append(("b64_nonzero_pad_bits", f"-----BEGIN PUBLIC KEY-----\n{b64_bad_bits}\n-----END PUBLIC KEY-----\n", False))
+
+        harness_src = r"""
+#include "bridge/nextclient_crypto.h"
+#include <cassert>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+static std::vector<uint8_t> ReadBin(const std::string& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {});
+}
+
+static std::string ReadText(const std::string& p) {
+    std::ifstream in(p);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+int main(int argc, char** argv) {
+    using namespace reze::nextclient;
+    assert(argc == 4);
+    const std::string mode = argv[1];
+
+    if (mode == "pem") {
+        const std::string pem = ReadText(argv[2]);
+        const bool expectValid = (std::string(argv[3]) == "1");
+        Rsa2048PublicKey key{};
+        const bool got = ParseRsaPublicKeyPem(pem, key);
+        if (got != expectValid) {
+            std::cerr << "PEM mismatch: expected " << expectValid << " got " << got << "\n";
+            return 1;
+        }
+        return 0;
+    }
+
+    if (mode == "rsa_op") {
+        // Test Rsa2048PublicOp rejects invalid modulus/exponent and input >= modulus
+        const std::string pem = ReadText(argv[2]);
+        Rsa2048PublicKey key{};
+        assert(ParseRsaPublicKeyPem(pem, key));
+        uint8_t out[kRsaKeyBytes]{};
+        assert(!Rsa2048PublicOp(key, key.modulus.data(), out)); // input == modulus
+        auto gt = key.modulus;
+        gt[kRsaKeyBytes - 1u] |= 1u;
+        if (gt == key.modulus) gt[kRsaKeyBytes - 2u] += 1u;
+        assert(!Rsa2048PublicOp(key, gt.data(), out)); // input > modulus
+
+        uint8_t zeroIn[kRsaKeyBytes]{};
+        Rsa2048PublicKey bad = key;
+        bad.modulus.fill(0u);
+        assert(!Rsa2048PublicOp(bad, zeroIn, out)); // zero modulus
+        bad = key;
+        bad.modulus[kRsaKeyBytes - 1u] &= 0xFEu;
+        assert(!Rsa2048PublicOp(bad, zeroIn, out)); // even modulus
+        bad = key;
+        bad.modulus[0] &= 0x7Fu;
+        assert(!Rsa2048PublicOp(bad, zeroIn, out)); // short modulus (< 2^2047)
+        bad = key;
+        bad.exponent = 2u;
+        assert(!Rsa2048PublicOp(bad, zeroIn, out)); // even exponent
+        bad = key;
+        bad.exponent = 1u;
+        assert(!Rsa2048PublicOp(bad, zeroIn, out)); // exponent < 3
+        return 0;
+    }
+
+    if (mode == "sig") {
+        const auto pubPem = ReadText(argv[2]);
+        const auto blob = ReadBin(argv[3]); // nonce[196] || sig[N] || expect[1]
+        assert(blob.size() >= kVerifPayloadBytes + 1u);
+        const bool expectValid = (blob.back() == 1u);
+        const uint8_t* nonce = blob.data();
+        const uint8_t* sig = blob.data() + kVerifPayloadBytes;
+        const size_t sigLen = blob.size() - kVerifPayloadBytes - 1u;
+
+        PublicKeyStore store;
+        assert(store.AddKeyFromPem("neg-test", pubPem));
+        VerificationChallenge ch{};
+        ch.keyVersion = "neg-test";
+        std::memcpy(ch.nonce.data(), nonce, kVerifPayloadBytes);
+        ch.hasNonce = true;
+        ch.verified = true;
+
+        std::string hwid;
+        const bool got = store.RecoverHwid(ch, sig, sigLen, hwid);
+        if (got != expectValid) {
+            std::cerr << "SIG mismatch: expected " << expectValid << " got " << got << "\n";
+            return 1;
+        }
+        if (expectValid) assert(IsValidHwidHex(hwid));
+        return 0;
+    }
+    return 2;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            src = tmp / "neg_test.cpp"
+            exe = tmp / "neg_test"
+            src.write_text(harness_src, encoding="utf-8")
+            comp = subprocess.run(
+                [
+                    cxx, "-std=c++20", "-Wall", "-Wextra", "-Wpedantic", "-Werror",
+                    "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
+                    f"-I{ROOT / 'native' / 'src'}",
+                    str(src),
+                    str(ROOT / "native" / "src" / "bridge" / "nextclient_crypto.cpp"),
+                    "-o", str(exe),
+                ],
+                cwd=ROOT, capture_output=True, text=True, timeout=30, check=False,
+            )
+            self.assertEqual(comp.returncode, 0, comp.stdout + comp.stderr)
+
+            for name, pem, expect_valid in cases:
+                pem_path = tmp / f"{name}.pem"
+                pem_path.write_text(pem, encoding="utf-8")
+                res = subprocess.run(
+                    [str(exe), "pem", str(pem_path), "1" if expect_valid else "0"],
+                    capture_output=True, text=True, timeout=10, check=False,
+                )
+                self.assertEqual(res.returncode, 0, f"{name}: {res.stdout}{res.stderr}")
+
+            # Generate real RSA-2048 keypair to test raw PKCS#1 v1.5 type-1 negative cases
+            priv_pem = tmp / "priv.pem"
+            pub_pem = tmp / "pub.pem"
+            subprocess.run(
+                [openssl, "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(priv_pem)],
+                check=True, capture_output=True, text=True, timeout=30,
+            )
+            subprocess.run(
+                [openssl, "pkey", "-in", str(priv_pem), "-pubout", "-out", str(pub_pem)],
+                check=True, capture_output=True, text=True, timeout=15,
+            )
+            res = subprocess.run([str(exe), "rsa_op", str(pub_pem), "0"], capture_output=True, text=True, timeout=10, check=False)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+            nonce = bytes(range(196))
+            digest = hashlib.sha256(nonce).digest()
+            hwid_lower = ("0123456789abcdef" * 4).encode("ascii")
+            hwid_upper = ("0123456789ABCDEF" * 4).encode("ascii")
+            payload = hwid_lower + digest  # 96 bytes
+            good_em = b"\x00\x01" + (b"\xFF" * 157) + b"\x00" + payload
+            assert len(good_em) == 256
+
+            em_cases: list[tuple[str, bytes, bool]] = [
+                ("valid", good_em, True),
+                ("valid_upper_hwid", b"\x00\x01" + (b"\xFF" * 157) + b"\x00" + hwid_upper + digest, True),
+                ("wrong_block_type_02", b"\x00\x02" + (b"\xFF" * 157) + b"\x00" + payload, False),
+                ("wrong_block_type_00", b"\x00\x00" + (b"\xFF" * 157) + b"\x00" + payload, False),
+                ("bad_leading_byte", b"\x01\x01" + (b"\xFF" * 157) + b"\x00" + payload, False),
+                ("fewer_than_8_ff", b"\x00\x01" + (b"\xFF" * 7) + b"\x00" + (b"\x00" * 150) + payload, False),
+                ("non_ff_pad_byte", b"\x00\x01" + (b"\xFF" * 10) + b"\xFE" + (b"\xFF" * 146) + b"\x00" + payload, False),
+                ("zero_in_pad", b"\x00\x01" + (b"\xFF" * 10) + b"\x00" + (b"\xFF" * 146) + b"\x00" + payload, False),
+                ("missing_sep", b"\x00\x01" + (b"\xFF" * 158) + payload, False),
+                ("trailing_extra_byte", b"\x00\x01" + (b"\xFF" * 156) + b"\x00" + payload + b"\x00", False),
+                ("short_payload_95", b"\x00\x01" + (b"\xFF" * 158) + b"\x00" + payload[1:], False),
+                ("bad_digest", b"\x00\x01" + (b"\xFF" * 157) + b"\x00" + hwid_lower + bytes([digest[0] ^ 1]) + digest[1:], False),
+                ("non_hex_hwid", b"\x00\x01" + (b"\xFF" * 157) + b"\x00" + (b"z" * 64) + digest, False),
+            ]
+
+            for name, em, expect_valid in em_cases:
+                em_path = tmp / f"em_{name}.bin"
+                em_path.write_bytes(em)
+                sign = subprocess.run(
+                    [
+                        node, "-e",
+                        (
+                            "const fs=require('fs'),c=require('crypto');"
+                            "const sig=c.privateEncrypt("
+                            "{key:fs.readFileSync(process.argv[1]),padding:c.constants.RSA_NO_PADDING},"
+                            "fs.readFileSync(process.argv[2]));"
+                            "process.stdout.write(sig);"
+                        ),
+                        str(priv_pem), str(em_path),
+                    ],
+                    check=True, capture_output=True, timeout=15,
+                )
+                blob_path = tmp / f"sig_{name}.bin"
+                blob_path.write_bytes(nonce + sign.stdout + (b"\x01" if expect_valid else b"\x00"))
+                res = subprocess.run([str(exe), "sig", str(pub_pem), str(blob_path)], capture_output=True, text=True, timeout=10, check=False)
+                self.assertEqual(res.returncode, 0, f"{name}: {res.stdout}{res.stderr}")
+
+            # Wrong signature lengths (255, 257)
+            for bad_len in (255, 257):
+                blob_path = tmp / f"sig_len_{bad_len}.bin"
+                blob_path.write_bytes(nonce + (b"\x01" * bad_len) + b"\x00")
+                res = subprocess.run([str(exe), "sig", str(pub_pem), str(blob_path)], capture_output=True, text=True, timeout=10, check=False)
+                self.assertEqual(res.returncode, 0, f"len={bad_len}: {res.stdout}{res.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -458,7 +458,7 @@ def parse_cpp_events(root: Path) -> dict[str, dict[str, Any]]:
     records: dict[str, dict[str, Any]] = {}
     for rel in (EVENTS_PATH, HOST_PATH):
         src = read(root, rel)
-        for match in re.finditer(r'DispatchRaw\([^,]+,\s*"([^"]+)"', src):
+        for match in re.finditer(r'Dispatch(?:Raw|Resolved)\([^,]+,\s*"([^"]+)"', src):
             body = enclosing_cpp_body(src, match.start())
             mutable = re.findall(
                 r'Read(?:Bool|Int|Float|String)Prop\(\s*ctx,\s*ev,\s*"([^"]+)"',
