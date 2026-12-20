@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Bootstrap & core lifecycle (`main.js`, `core/startup_diagnostics.js`,
     `core/config.js`, `core/engine/runtime.js`, `modules/director.js`,
     `modules/profiles.js`):** Extracted startup diagnostics and console status
-    helpers from `main.js` (949 → 604 lines), exported canonical `CONFIG_DIRS`,
+    helpers from `main.js` (949 → 628 lines), exported canonical `CONFIG_DIRS`,
     `DOMAINS`, and custom-config regexes from `core/config.js`, consolidated
     duplicate `reze.on("after_reload")` listeners into one, added `cleanupCore`,
     `snapshotDirector`/`cleanupDirector`, and
