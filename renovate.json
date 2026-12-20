@@ -135,17 +135,6 @@
         "\"(?<depName>ghcr\\.io/(?:aquasecurity/trivy|anchore/syft)):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""
       ],
       "datasourceTemplate": "docker"
-    },
-    {
-      "description": "Pinned SonarQube Cloud scanner image in cloudbuild.sonar.yaml",
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^cloudbuild\\.sonar\\.yaml$/"
-      ],
-      "matchStrings": [
-        "name:\\s*'(?<depName>sonarsource/sonar-scanner-cli):(?<currentValue>[^@']+)@(?<currentDigest>sha256:[0-9a-f]{64})'"
-      ],
-      "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [
@@ -191,7 +180,7 @@
       "matchFileNames": [
         "cloudbuild.yaml",
         "cloudbuild.release.yaml",
-        "cloudbuild.sonar.yaml"
+        "scripts/docker/ci-builder.Dockerfile"
       ],
       "matchUpdateTypes": [
         "minor",

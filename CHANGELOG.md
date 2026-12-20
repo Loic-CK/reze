@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Bundle SonarScanner in the lint image to skip a separate image pull per scan.
 - Fetch full Git history alongside coverage and CMake in Sonar Cloud Build.
 
 ### Added

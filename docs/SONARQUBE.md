@@ -84,12 +84,10 @@ docker run --rm \
   fallbacks for older published `ci-lint:bookworm` tags only; `ci-lint` keeps
   these packages minimal (headless JRE only, no full JDK) to stay fast on
   Always Free `e2-standard-2` workers.
-- `check-sonar-config` creates `/workspace/.sonar-scanner` with least-privilege
-  ownership (`chown 1000:1000` and `chmod 0755`, matching the uid 1000 runtime
-  user of `sonarsource/sonar-scanner-cli`) instead of world-writable `0777`.
-- [`cloudbuild.sonar.yaml`](../cloudbuild.sonar.yaml) stages the pinned
-  `sonarsource/sonar-scanner-cli` binaries into `/workspace/.sonar-scanner` and
-  runs them inside `ci-lint:bookworm`.
+- The `ci-lint:bookworm` image bundles the digest-pinned SonarScanner CLI.
+  If the image refresh is still running, the previous image downloads the
+  same CLI release and verifies its SHA-256 before extraction. Update both
+  pins together when upgrading the scanner.
   Because `ci-lint:bookworm` already bundles `g++-multilib`, `gcc-multilib`,
   Node 22, Python 3, and `git` — and `export-compile-commands` ensures
   `/workspace/sdk` exists — CFamily probes `/usr/bin/c++ -m32` and
