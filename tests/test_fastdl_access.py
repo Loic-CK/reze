@@ -317,28 +317,41 @@ class FastDLAccessAndSecurityTest(unittest.TestCase):
                 env=env,
                 check=True,
             )
-            return res.stdout.strip()
+            return res.stdout.strip(), res.stderr
 
-        self.assertEqual(
-            run_resolve({"FASTDL_PUBLIC_URL": "https://reze.example"}),
-            "https://reze.example/cstrike/",
-        )
-        self.assertEqual(
-            run_resolve({"FASTDL_PUBLIC_URL": "https://reze.example/"}),
-            "https://reze.example/cstrike/",
-        )
-        self.assertEqual(
-            run_resolve({"FASTDL_BIND": "0.0.0.0"}, web_base_url="http://127.0.0.1:8080"),
-            "http://198.51.100.42:8080/cstrike/",
-        )
-        self.assertEqual(
-            run_resolve({"FASTDL_BIND": "0.0.0.0"}, web_base_url="https://rpg.example"),
-            "https://rpg.example/cstrike/",
-        )
-        self.assertEqual(
-            run_resolve({"FASTDL_BIND": "127.0.0.1"}, web_base_url="http://127.0.0.1:8080"),
-            "http://127.0.0.1:8080/cstrike/",
-        )
+        url, err = run_resolve({"FASTDL_PUBLIC_URL": "https://reze.example"})
+        self.assertEqual(url, "https://reze.example/cstrike/")
+        self.assertIn("https://", err)
+        self.assertIn("legacy CS 1.6", err)
+
+        url, err = run_resolve({"FASTDL_PUBLIC_URL": "https://reze.example/"})
+        self.assertEqual(url, "https://reze.example/cstrike/")
+        self.assertIn("https://", err)
+
+        url, err = run_resolve({"FASTDL_URL": "http://fastdl.example/cstrike"})
+        self.assertEqual(url, "http://fastdl.example/cstrike/")
+        self.assertEqual(err, "")
+
+        url, err = run_resolve({"FASTDL_URL": "https://fastdl.example/cstrike/"})
+        self.assertEqual(url, "https://fastdl.example/cstrike/")
+        self.assertIn("https://", err)
+
+        url, err = run_resolve({"FASTDL_BIND": "0.0.0.0"}, web_base_url="http://127.0.0.1:8080")
+        self.assertEqual(url, "http://198.51.100.42:8080/cstrike/")
+        self.assertEqual(err, "")
+
+        url, err = run_resolve({"FASTDL_BIND": "0.0.0.0"}, web_base_url="http://fastdl.example:8080")
+        self.assertEqual(url, "http://fastdl.example:8080/cstrike/")
+        self.assertEqual(err, "")
+
+        url, err = run_resolve({"FASTDL_BIND": "0.0.0.0"}, web_base_url="https://rpg.example")
+        self.assertEqual(url, "https://rpg.example/cstrike/")
+        self.assertIn("https://", err)
+        self.assertIn("legacy CS 1.6", err)
+
+        url, err = run_resolve({"FASTDL_BIND": "127.0.0.1"}, web_base_url="http://127.0.0.1:8080")
+        self.assertEqual(url, "http://127.0.0.1:8080/cstrike/")
+        self.assertEqual(err, "")
 
     def test_fastdl_sh_current_hash_changes_with_bind(self):
         fastdl_sh = os.path.join(SCRIPTS_DIR, "fastdl.sh")

@@ -25,14 +25,20 @@ DEBUG="${DEBUG:-0}"
 TASKSET_CPUS="${REZE_TASKSET_CPUS:-}"
 
 resolve_fastdl_url() {
-    local url="${FASTDL_URL}"
+    local url="${FASTDL_URL:-}"
     if [[ -n "$url" ]]; then
         url="${url%/}/"
+        if [[ "$url" == https://* ]]; then
+            echo "[start] WARNING: sv_downloadurl uses https:// (${url}); legacy CS 1.6 clients often fail HTTPS downloads. Prefer plain http:// (set FASTDL_URL=http://...) unless all clients support HTTPS." >&2
+        fi
         printf '%s\n' "$url"
         return 0
     fi
     if [[ -n "${FASTDL_PUBLIC_URL:-}" ]]; then
         url="${FASTDL_PUBLIC_URL%/}"
+        if [[ "$url" == https://* ]]; then
+            echo "[start] WARNING: sv_downloadurl uses https:// (${url}/cstrike/); legacy CS 1.6 clients often fail HTTPS downloads. Set FASTDL_URL=http://... when running HTTPS /rpg alongside plain HTTP FastDL." >&2
+        fi
         printf '%s/cstrike/\n' "$url"
         return 0
     fi
@@ -46,9 +52,30 @@ resolve_fastdl_url() {
         IFS= read -r origin < "$base_file" || true
         origin="${origin//$'\r'/}"
         origin="${origin%/}"
-        if [[ "$origin" == https://* ]]; then
-            printf '%s/cstrike/\n' "$origin"
-            return 0
+        if [[ "$origin" == http://* || "$origin" == https://* ]]; then
+            local origin_hostport="${origin#*://}"
+            origin_hostport="${origin_hostport%%/*}"
+            local origin_host="$origin_hostport"
+            if [[ "$origin_hostport" == \[*\]* ]]; then
+                origin_host="${origin_hostport#\[}"
+                origin_host="${origin_host%%\]*}"
+            elif [[ "$origin_hostport" == *:* ]]; then
+                origin_host="${origin_hostport%%:*}"
+            fi
+            # Skip loopback origins (e.g. default web_base_url.txt written when
+            # public_origin is unset) so sv_downloadurl uses the reachable host.
+            case "$origin_host" in
+                [Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|127.*|::1)
+                    origin=""
+                    ;;
+            esac
+            if [[ -n "$origin" ]]; then
+                if [[ "$origin" == https://* ]]; then
+                    echo "[start] WARNING: sv_downloadurl uses https:// from web_base_url.txt (${origin}/cstrike/); legacy CS 1.6 clients often fail HTTPS downloads. Set FASTDL_URL=http://... when running HTTPS /rpg alongside separate plain HTTP FastDL." >&2
+                fi
+                printf '%s/cstrike/\n' "$origin"
+                return 0
+            fi
         fi
     fi
 
@@ -71,6 +98,11 @@ resolve_fastdl_url() {
             bind="$(python3 -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("1.1.1.1", 80)); print(s.getsockname()[0]); s.close()' 2>/dev/null || echo "127.0.0.1")"
         else
             bind="127.0.0.1"
+        fi
+        if [[ "$bind" == 10.* || "$bind" == 127.* || "$bind" == 169.254.* || "$bind" == 192.168.* || "$bind" == 0.* \
+              || "$bind" =~ ^172\.(1[6-9]|2[0-9]|3[0-1])\. \
+              || "$bind" =~ ^100\.(6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\. ]]; then
+            echo "[start] WARNING: auto-detected FastDL IP ${bind} is private/link-local/loopback (NAT or airgap); sv_downloadurl=http://${bind}:${fport}/cstrike/ may be unreachable externally. Set FASTDL_URL or FASTDL_PUBLIC_URL explicitly." >&2
         fi
     elif [[ "$bind" == *:* && "${bind:0:1}" != "[" ]]; then
         bind="[${bind}]"
