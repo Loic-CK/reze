@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Fetch full Git history alongside coverage and CMake in Sonar Cloud Build.
+
 ### Added
 
 - Wired **ReZE Agent Harness v2** for long-term code quality across Claude Code,

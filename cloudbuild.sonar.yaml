@@ -105,23 +105,16 @@ steps:
         test -s build/coverage/lcov.info
         echo "[sonar] Generated Python and JS coverage reports under build/coverage/"
 
-  - id: 'sonar-scan'
+  - id: 'fetch-history'
     name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
-    waitFor: ['export-compile-commands', 'stage-sonar-scanner', 'run-coverage']
+    waitFor: ['check-sonar-config']
     env:
       - 'BRANCH_NAME=$BRANCH_NAME'
-    secretEnv: ['SONAR_TOKEN']
     entrypoint: 'bash'
     args:
       - '-c'
       - |
         set -euo pipefail
-        # Fallback only for older ci-lint:bookworm images; current ci-builder.Dockerfile pre-bakes default-jre-headless.
-        if ! command -v java >/dev/null 2>&1; then
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends default-jre-headless
-        fi
         if [[ -d .git ]] \
           && [[ "$$(git -c safe.directory='*' rev-parse --is-shallow-repository 2>/dev/null || echo false)" == "true" ]]; then
           TARGET_BRANCH="$${BRANCH_NAME:-main}"
@@ -135,6 +128,22 @@ steps:
           SHALLOW_STATE="$$(git -c safe.directory='*' rev-parse --is-shallow-repository 2>/dev/null || echo unknown)"
           COMMIT_COUNT="$$(git -c safe.directory='*' rev-list --count HEAD 2>/dev/null || echo unknown)"
           echo "[sonar] Git history ready (shallow=$${SHALLOW_STATE}, commits=$${COMMIT_COUNT})"
+        fi
+
+  - id: 'sonar-scan'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    waitFor: ['export-compile-commands', 'stage-sonar-scanner', 'run-coverage', 'fetch-history']
+    secretEnv: ['SONAR_TOKEN']
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        # Fallback only for older ci-lint:bookworm images; current ci-builder.Dockerfile pre-bakes default-jre-headless.
+        if ! command -v java >/dev/null 2>&1; then
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends default-jre-headless
         fi
         /workspace/.sonar-scanner/bin/sonar-scanner \
           -Dsonar.organization="${_SONAR_ORG}" \

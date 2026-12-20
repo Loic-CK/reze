@@ -36,17 +36,20 @@ class TestSonarQubeSetup(unittest.TestCase):
         steps = {step["id"]: step for step in data["steps"]}
         self.assertEqual(
             list(steps.keys()),
-            ["check-sonar-config", "stage-sonar-scanner", "export-compile-commands", "run-coverage", "sonar-scan"],
+            ["check-sonar-config", "stage-sonar-scanner", "export-compile-commands", "run-coverage", "fetch-history", "sonar-scan"],
         )
-        for step_id in ("check-sonar-config", "stage-sonar-scanner", "export-compile-commands", "run-coverage"):
+        for step_id in ("check-sonar-config", "stage-sonar-scanner", "export-compile-commands", "run-coverage", "fetch-history"):
             self.assertNotIn("secretEnv", steps[step_id])
+            if step_id != "check-sonar-config":
+                self.assertEqual(steps[step_id]["waitFor"], ["check-sonar-config"])
+                self.assertIn(step_id, steps["sonar-scan"]["waitFor"])
         self.assertEqual(data["substitutions"]["_GIT_REPO_URL"], "https://gitlab.com/reze-cs/reze.git")
         self.assertEqual(data["substitutions"]["_SONAR_WAIT_GATE"], "false")
         check_script = " ".join(steps["check-sonar-config"]["args"])
         self.assertNotIn("0777", check_script)
         self.assertIn("chown 1000:1000 .sonar-scanner", check_script)
         self.assertIn("chmod 0755 .sonar-scanner", check_script)
-        self.assertEqual(steps["sonar-scan"]["env"], ["BRANCH_NAME=$BRANCH_NAME"])
+        self.assertEqual(steps["fetch-history"]["env"], ["BRANCH_NAME=$BRANCH_NAME"])
         self.assertEqual(steps["sonar-scan"]["secretEnv"], ["SONAR_TOKEN"])
         self.assertRegex(
             steps["stage-sonar-scanner"]["name"],
@@ -56,8 +59,9 @@ class TestSonarQubeSetup(unittest.TestCase):
         scan_script = " ".join(steps["sonar-scan"]["args"])
         self.assertIn("/workspace/.sonar-scanner/bin/sonar-scanner", scan_script)
         self.assertIn("default-jre-headless", scan_script)
-        self.assertIn("--is-shallow-repository", scan_script)
-        self.assertIn("fetch --unshallow", scan_script)
+        history = " ".join(steps["fetch-history"]["args"])
+        self.assertIn("--is-shallow-repository", history)
+        self.assertIn("fetch --unshallow", history)
         export_script = " ".join(steps["export-compile-commands"]["args"])
         self.assertIn("CMAKE_EXPORT_COMPILE_COMMANDS=ON", export_script)
         self.assertIn("scripts/lib/paths.sh", export_script)

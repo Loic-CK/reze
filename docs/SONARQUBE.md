@@ -94,7 +94,7 @@ docker run --rm \
   Node 22, Python 3, and `git` — and `export-compile-commands` ensures
   `/workspace/sdk` exists — CFamily probes `/usr/bin/c++ -m32` and
   `/usr/bin/cc -m32` natively without needing a custom scanner image.
-- Before invoking `sonar-scanner`, the `sonar-scan` step automatically
+- In parallel with coverage and CMake, the token-free `fetch-history` step
   unshallows Cloud Build's shallow clone (falling back to `_GIT_REPO_URL` when
   needed) so SonarQube receives full Git SCM blame and auto-assignment history.
 - Keep `_SONAR_WAIT_GATE` set to `'false'` until:
