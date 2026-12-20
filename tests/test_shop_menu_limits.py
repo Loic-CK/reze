@@ -277,21 +277,34 @@ class ShopMenuJsTests(unittest.TestCase):
         self.assertIn("[FREE]", by_id["low_grav"]["label"])
 
 
+def _strip_cpp_comments(source):
+    pattern = re.compile(
+        r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*.*?\*/',
+        re.DOTALL,
+    )
+    return pattern.sub(lambda m: m.group(0) if m.group(0)[0] in ('"', "'") else " ", source)
+
+
 class ShopMenuCppTests(unittest.TestCase):
     def test_bridge_sources_wire_shared_page_builder(self):
-        support = (BRIDGE / "regame_support.cpp").read_text(encoding="utf-8")
-        lifecycle = (BRIDGE / "regame_lifecycle.cpp").read_text(encoding="utf-8")
-        internal = (BRIDGE / "regame_internal.h").read_text(encoding="utf-8")
+        support = _strip_cpp_comments((BRIDGE / "regame_support.cpp").read_text(encoding="utf-8"))
+        lifecycle = _strip_cpp_comments((BRIDGE / "regame_lifecycle.cpp").read_text(encoding="utf-8"))
 
-        self.assertIn("struct MenuPageLayout", internal)
-        self.assertIn("MenuPageLayout BuildMenuPage(", internal)
-        m = re.search(r"constexpr\s+size_t\s+kMaxMenuBodyBytes\s*=\s*(\d+);", support)
-        self.assertIsNotNone(m, "kMaxMenuBodyBytes constant missing")
-        self.assertLessEqual(int(m.group(1)), 500)
-
-        handle_body = _extract_function(lifecycle, "bool HandlePlayerMenuChoice(int id, int slot)")
-        self.assertIn("BuildMenuPage(m.spec, m.page)", handle_body)
-        self.assertNotIn("const size_t perPage = 7;", handle_body)
+        for fn_name, src in (
+            ("HandlePlayerMenuChoice", lifecycle),
+            ("SendMenuPage", support),
+        ):
+            fn_body = _extract_function(src, f"{fn_name}(")
+            self.assertRegex(
+                fn_body,
+                r"\bBuildMenuPage\s*\(",
+                f"{fn_name} must delegate pagination to BuildMenuPage()",
+            )
+            self.assertNotRegex(
+                fn_body,
+                r"\bperPage\s*=\s*\d+",
+                f"{fn_name} must not hardcode a fixed perPage limit",
+            )
 
     def test_cpp_menu_builder_enforces_limits_and_pagination(self):
         gpp = shutil.which("g++")
@@ -374,6 +387,7 @@ namespace reze::regame_bridge {{
 {utf8_fn}
 {layout_struct}
 {builder_code}
+static_assert(kMaxMenuBodyBytes <= 500, "kMaxMenuBodyBytes must stay safely below GoldSrc g_szMenuString[512]");
 }} // namespace reze::regame_bridge
 
 using namespace reze::regame_bridge;
