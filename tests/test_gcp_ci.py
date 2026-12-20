@@ -46,8 +46,11 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn("REZE_REQUIRE_SDK_TESTS=1", text)
         self.assertIn("REZE_SDK_ROOT=/opt/reze-sdk", text)
         self.assertIn("test_cpp_train_unblock_cabin_nudge_and_semiclip", text)
-        self.assertIn("ci-lint:bookworm", text)
-        self.assertIn("ci-native:bullseye", text)
+        self.assertRegex(text, r"_CI_LINT_IMAGE_REF:\s*'ci-lint:bookworm@sha256:[0-9a-f]{64}'")
+        self.assertRegex(text, r"_CI_NATIVE_IMAGE_REF:\s*'ci-native:bullseye@sha256:[0-9a-f]{64}'")
+        self.assertIn("${_REGISTRY_IMAGE}/${_CI_LINT_IMAGE_REF}", text)
+        self.assertIn("${_REGISTRY_IMAGE}/${_CI_NATIVE_IMAGE_REF}", text)
+        self.assertIn("scripts/run-nightly-e2e.sh", text)
         # Wave 1 secret-scan starts immediately; hygiene and native build run concurrently after check-skip.
         self.assertEqual(text.count("waitFor: ['-']"), 1)
         self.assertEqual(text.count("waitFor: ['check-skip']"), 2)
@@ -102,6 +105,7 @@ class TestGcpCiConfig(unittest.TestCase):
             "package-smoke",
             "upload-packages",
             "publish-server-image",
+            "upload-sbom",
             "verify-release-tag",
             "release-gitlab",
         ):

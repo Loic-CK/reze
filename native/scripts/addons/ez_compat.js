@@ -10,12 +10,85 @@
  */
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
-import { ezState, loadEzCompatConfig } from "./ez_compat/state.js";
+import {
+  EZ_COMPAT_STATE_KEY,
+  ezState,
+  loadEzCompatConfig,
+  resetAllPlayerSlots,
+  restorePlayerState,
+  snapshotPlayerState,
+} from "./ez_compat/state.js";
 import { syncAllEzItems, syncEzItemToShop } from "./ez_compat/items.js";
 import { syncAllEzClasses, syncEzHumanClass, syncEzZombieClass } from "./ez_compat/classes.js";
 import { syncAllEzGamemodes } from "./ez_compat/gamemodes.js";
 import { handleEzAction } from "./ez_compat/actions.js";
-import { registerEzEventForwarders } from "./ez_compat/events.js";
+import { clearAmbienceTimer, registerEzEventForwarders } from "./ez_compat/events.js";
+
+let unsubs = [];
+
+function clearRegistryMaps() {
+  ezState.itemKeyByEzId.clear();
+  ezState.hclassKeyByEzId.clear();
+  ezState.hclassEzIdByRezeId.clear();
+  ezState.zclassKeyByEzId.clear();
+  ezState.zclassEzIdByRezeId.clear();
+  ezState.modeKeyByEzId.clear();
+  ezState.ezModeIdByRezeKey.clear();
+}
+
+/**
+ * Persist JS-side per-player Escapers-Zone state into `reze.state` ahead of
+ * hot-reload.
+ */
+export function snapshotEzCompat() {
+  const snap = snapshotPlayerState();
+  if (Object.keys(snap.slots).length === 0) {
+    reze.state?.del?.(EZ_COMPAT_STATE_KEY);
+    return;
+  }
+  reze.state?.set?.(EZ_COMPAT_STATE_KEY, snap);
+}
+
+/**
+ * Restore JS-side per-player Escapers-Zone state from `reze.state` after
+ * hot-reload and consume the snapshot key.
+ */
+export function restoreEzCompat() {
+  const saved = reze.state?.get?.(EZ_COMPAT_STATE_KEY);
+  reze.state?.del?.(EZ_COMPAT_STATE_KEY);
+  if (!saved) return false;
+  return restorePlayerState(saved);
+}
+
+/**
+ * Unsubscribe all listeners, stop ambience playback, detach native handlers,
+ * and reset module lifecycle state.
+ */
+export function cleanupEzCompat() {
+  for (const unsub of unsubs) {
+    if (typeof unsub === "function") unsub();
+  }
+  unsubs = [];
+
+  clearAmbienceTimer();
+
+  if (reze.ezCompat) {
+    if (typeof reze.ezCompat.setActionHandler === "function") {
+      reze.ezCompat.setActionHandler(null);
+    }
+    if (typeof reze.ezCompat.setRegistryHandler === "function") {
+      reze.ezCompat.setRegistryHandler(null);
+    }
+  }
+
+  clearRegistryMaps();
+  resetAllPlayerSlots();
+  ezState.suppressInfectForward = false;
+  ezState.suppressHumanizeForward = false;
+  ezState.lastHumanAnnounced = 0;
+  ezState.lastZombieAnnounced = 0;
+  ezState.initialized = false;
+}
 
 /**
  * Return whether compat is enabled and the native Escapers-Zone bridge is
@@ -66,10 +139,15 @@ export function initEzCompat() {
   ezState.initialized = true;
 
   loadEzCompatConfig();
-  cfg.onReload(() => {
-    loadEzCompatConfig();
-    syncAllFromHost();
-  });
+  const track = (unsub) => {
+    if (typeof unsub === "function") unsubs.push(unsub);
+  };
+  track(
+    cfg.onReload(() => {
+      loadEzCompatConfig();
+      syncAllFromHost();
+    })
+  );
 
   if (!reze.ezCompat) return;
 
@@ -80,21 +158,17 @@ export function initEzCompat() {
 
   reze.ezCompat.setRegistryHandler(handleRegistryChange);
 
-  registerEzEventForwarders();
+  track(registerEzEventForwarders());
 
   // Hydrate any registrations captured during plugin_precache or prior to reze_js_reload
   syncAllFromHost();
 
-  reze.on("map_start", () => {
-    ezState.itemKeyByEzId.clear();
-    ezState.hclassKeyByEzId.clear();
-    ezState.hclassEzIdByRezeId.clear();
-    ezState.zclassKeyByEzId.clear();
-    ezState.zclassEzIdByRezeId.clear();
-    ezState.modeKeyByEzId.clear();
-    ezState.ezModeIdByRezeKey.clear();
-    syncAllFromHost();
-  });
+  track(
+    reze.on("map_start", () => {
+      clearRegistryMaps();
+      syncAllFromHost();
+    })
+  );
 
   if (reze.ezCompat.isAttached()) {
     const itemCount = reze.ezCompat.getItems().length;

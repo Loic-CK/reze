@@ -382,8 +382,12 @@ void Tick(double gameTime) {
             // sweep on segSane.
             const bool segSane = FiniteVec(laser.prevA) && FiniteVec(laser.curA) &&
                                  FiniteVec(laser.prevB) && FiniteVec(laser.curB);
-            float moveDist = segSane ? (laser.curA - laser.prevA).length() : 0.0f;
+            float moveDist = segSane
+                ? std::max((laser.curA - laser.prevA).length(),
+                           (laser.curB - laser.prevB).length())
+                : 0.0f;
             if (!std::isfinite(moveDist)) moveDist = 0.0f;
+            // Bound substeps at 16 so fast sweeps/teleports cannot spike per-tick CPU.
             const int steps = std::clamp(static_cast<int>(std::ceil(moveDist / 8.0f)), 1, 16);
             const bool dualRail = std::fabs(spec.doubleRailOffsetZ) >= 1.0f;
             const Vec3 railDz{0.0f, 0.0f, spec.doubleRailOffsetZ};

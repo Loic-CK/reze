@@ -138,7 +138,6 @@ BspMapData ParseFile(const std::string& bspPath, const std::string& mapName) {
 
     data = ParseEntityText(entityText, modelBounds, mapName);
     data.bspPath = bspPath;
-    data.valid = true;
 
     const auto t1 = std::chrono::steady_clock::now();
     data.parseTimeMs = std::chrono::duration<double, std::milli>(t1 - t0).count();

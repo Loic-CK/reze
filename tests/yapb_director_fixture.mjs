@@ -230,8 +230,14 @@ export async function fixture({
       del: (key) => state.delete(key),
     },
     on: (name, callback) => {
-      if (!handlers.has(`reze:${name}`)) handlers.set(`reze:${name}`, []);
-      handlers.get(`reze:${name}`).push(callback);
+      const key = `reze:${name}`;
+      if (!handlers.has(key)) handlers.set(key, []);
+      handlers.get(key).push(callback);
+      return () => {
+        const list = handlers.get(key);
+        const idx = list ? list.indexOf(callback) : -1;
+        if (idx !== -1) list.splice(idx, 1);
+      };
     },
   };
   const cfg = {
@@ -258,7 +264,13 @@ export async function fixture({
       tactics: tacticsOverrides,
       hazards: hazardsOverrides,
     }),
-    onReload: (cb) => reloadHandlers.push(cb),
+    onReload: (cb) => {
+      reloadHandlers.push(cb);
+      return () => {
+        const idx = reloadHandlers.indexOf(cb);
+        if (idx !== -1) reloadHandlers.splice(idx, 1);
+      };
+    },
   };
   const core = {
     State: { WAITING: "waiting", ACTIVE: "active" },
@@ -271,6 +283,11 @@ export async function fixture({
     on: (name, callback) => {
       if (!handlers.has(name)) handlers.set(name, []);
       handlers.get(name).push(callback);
+      return () => {
+        const list = handlers.get(name);
+        const idx = list ? list.indexOf(callback) : -1;
+        if (idx !== -1) list.splice(idx, 1);
+      };
     },
   };
   const director = {
@@ -355,6 +372,8 @@ export async function fixture({
     prints,
     errors,
     commands,
+    handlers,
+    reloadHandlers,
     state,
     cvars,
     stateOverrides,

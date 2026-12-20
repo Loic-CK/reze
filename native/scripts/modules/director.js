@@ -23,6 +23,11 @@ import { parseDefendSecondsFromText, sanitizeDefendLabel, stripQuotes } from "./
 import { createTriggerProcessor } from "./director/triggers.js";
 
 let initialized = false;
+let directorUnsubs = [];
+
+function trackSub(unsub) {
+  if (typeof unsub === "function") directorUnsubs.push(unsub);
+}
 
 // Semiclip config
 let semiclipEnabled = true;
@@ -452,12 +457,62 @@ export function triggerEscapeWin(activatorId = 0) {
 }
 
 /**
- * Re-sync semiclip logical teams after a hot-reload. The "core" module
- * restores teams before this runs (dependency order), so mid-round reloads
- * re-apply the native semiclip cache.
+ * Persist director stage, leader, and escape-zone IDs across hot-reloads.
+ */
+export function snapshotDirector() {
+  reze.state.set("director.stage", currentStage);
+  reze.state.set("director.stageName", currentStageName);
+  reze.state.set("director.leader", leaderId);
+  const zoneIds = reze.state.get("director.escapeZoneIds");
+  if (Array.isArray(zoneIds)) {
+    reze.state.set(
+      "director.escapeZoneIds",
+      zoneIds.map((id) => Number(id) || 0).filter((id) => id > 0)
+    );
+  }
+}
+
+/**
+ * Restore director stage/leader/escape-zone IDs and re-sync semiclip logical
+ * teams after a hot-reload. The "core" module restores teams before this runs
+ * (dependency order), so mid-round reloads re-apply the native semiclip cache.
  */
 export function restoreDirector() {
+  const savedStage = reze.state.get("director.stage");
+  if (typeof savedStage === "number" && savedStage >= 1) {
+    currentStage = savedStage;
+    currentStageName = String(reze.state.get("director.stageName") || `Stage ${savedStage}`);
+  }
+  const savedLeader = reze.state.get("director.leader");
+  if (typeof savedLeader === "number" && savedLeader >= 0) {
+    leaderId = savedLeader;
+  }
+  escapeController.restore(reze.state.get("director.escapeZoneIds"));
   syncAllSemiclipTeams();
+}
+
+/**
+ * Unsubscribe all director listeners and clear transient round/player trackers.
+ * Escape zone entities and persisted `reze.state` keys are intentionally left
+ * intact so hot-reloads preserve active trigger boxes.
+ */
+export function cleanupDirector() {
+  while (directorUnsubs.length > 0) {
+    const fn = directorUnsubs.pop();
+    if (typeof fn === "function") fn();
+  }
+  stopDefend(false);
+  clearBoss();
+  triggerProcessor.resetRound();
+  escapeController.resetRound();
+  bspObjectiveByTargetname.clear();
+  unstuckNextAllowed.clear();
+  lateJoinQueue.clear();
+  afkState.clear();
+  lastGameTextTime = 0;
+  lastGameTextMsg = "";
+  activePhaseStartedAt = 0;
+  initialized = false;
 }
 
 /**
@@ -467,6 +522,7 @@ export function restoreDirector() {
 export function initDirector() {
   if (initialized) return;
   initialized = true;
+  directorUnsubs = [];
 
   // Restore stage/leader across hot-reloads
   const savedStage = reze.state.get("director.stage");
@@ -487,12 +543,12 @@ export function initDirector() {
   indexBspObjectives();
   syncAllSemiclipTeams();
 
-  cfg.onReload(() => {
+  trackSub(cfg.onReload(() => {
     loadDirectorConfig();
     indexBspObjectives();
-  });
+  }));
 
-  reze.on("map_start", () => {
+  trackSub(reze.on("map_start", () => {
     // Build + cache the zero-config map profile before indexing BSP objectives
     // and rebuilding escape zones, so profile-derived rules are warm
     mapprofile.profileCurrentMap();
@@ -502,7 +558,7 @@ export function initDirector() {
     reze.state.set("director.stageName", "Stage 1");
     indexBspObjectives();
     rebuildEscapeZones();
-  });
+  }));
 
   // Clear the active leader and notify addons (leader.js) via "leader_lost"
   function clearLeaderWithReason(reason) {
@@ -518,14 +574,14 @@ export function initDirector() {
   if (core.getState() === core.State.ACTIVE) {
     activePhaseStartedAt = reze.server.gameTime;
   }
-  core.on("state_changed", (ev) => {
+  trackSub(core.on("state_changed", (ev) => {
     if (ev && ev.newState === core.State.ACTIVE) {
       activePhaseStartedAt = reze.server.gameTime;
     }
-  });
+  }));
 
   // Core lifecycle hooks
-  core.on("round_start", () => {
+  trackSub(core.on("round_start", () => {
     stopDefend(false); // manual stop on round start: no defend_end event (AMXX reze_director.sma:593)
     clearBoss();
     triggerProcessor.resetRound();
@@ -541,30 +597,30 @@ export function initDirector() {
         setLeader(0);
       }
     }
-  });
+  }));
 
-  core.on("player_spawn_post", (ev) => {
+  trackSub(core.on("player_spawn_post", (ev) => {
     const pid = ev.id ?? ev.playerId ?? 0;
     syncPlayerSemiclipTeam(pid);
     afkState.delete(pid);
-  });
+  }));
 
-  core.on("infect_post", (ev) => {
+  trackSub(core.on("infect_post", (ev) => {
     const vid = ev.victim ?? ev.victimId ?? 0;
     syncPlayerSemiclipTeam(vid);
     afkState.delete(vid);
     if (vid === leaderId) {
       clearLeaderWithReason("infected");
     }
-  });
+  }));
 
-  core.on("humanize_post", (ev) => {
+  trackSub(core.on("humanize_post", (ev) => {
     const pid = ev.id ?? ev.playerId ?? 0;
     syncPlayerSemiclipTeam(pid);
     afkState.delete(pid);
-  });
+  }));
 
-  core.on("player_killed_post", (ev) => {
+  trackSub(core.on("player_killed_post", (ev) => {
     const vid = ev.victim ?? ev.victimId ?? 0;
     const aid = ev.attacker ?? ev.attackerId ?? 0;
     // AMXX: dead players leave the semiclip cache + leader cleared on death (reze_director.sma:672-676)
@@ -573,9 +629,9 @@ export function initDirector() {
       clearLeaderWithReason("killed");
     }
     bossTracker.handlePlayerKilled(vid, aid);
-  });
+  }));
 
-  reze.on("player_putinserver", (player) => {
+  trackSub(reze.on("player_putinserver", (player) => {
     syncPlayerSemiclipTeam(player.id);
     if (
       lateJoinEnabled &&
@@ -588,9 +644,9 @@ export function initDirector() {
       // team; only drop after the bounded 15s window expires.
       lateJoinQueue.set(player.id, { dueAt: now + 1.5, expiresAt: now + 15.0 });
     }
-  });
+  }));
 
-  reze.on("player_disconnect", (ev) => {
+  trackSub(reze.on("player_disconnect", (ev) => {
     reze.semiclip.setPlayerTeam(ev.playerId, 0);
     unstuckNextAllowed.delete(ev.playerId);
     lateJoinQueue.delete(ev.playerId);
@@ -601,18 +657,18 @@ export function initDirector() {
     if (bossTracker.has(ev.playerId)) {
       clearBoss(ev.playerId);
     }
-  });
+  }));
 
   // Map entity intelligence hooks
-  reze.on("entity_use", (ev) => {
+  trackSub(reze.on("entity_use", (ev) => {
     if (!ev || ev.cancelled) return;
     if (!ev.entity || !ev.entity.valid) return;
     if (INTERACTIVE_BUTTON_CLASSNAMES.includes(String(ev.entity.classname).toLowerCase())) {
       triggerProcessor.handle(ev.entity, ev.activator, "button");
     }
-  });
+  }));
 
-  reze.on("entity_touch", (ev) => {
+  trackSub(reze.on("entity_touch", (ev) => {
     if (!ev || ev.cancelled) return;
     if (!ev.entity || !ev.entity.valid) return;
     const cls = ev.entity.classname;
@@ -623,9 +679,9 @@ export function initDirector() {
     ) {
       triggerProcessor.handle(ev.entity, ev.other, "trigger");
     }
-  });
+  }));
 
-  reze.on("game_text", (ev) => {
+  trackSub(reze.on("game_text", (ev) => {
     if (!autoParseGameText || !ev.message) return;
     const now = reze.server.gameTime;
     // AMXX 1.5s same-message dedupe (reze_director.sma:1041-1044)
@@ -673,18 +729,18 @@ export function initDirector() {
       });
       startDefend(label, secs, activatorId);
     }
-  });
+  }));
 
-  reze.on("entity_breakable_damage", (ev) => {
+  trackSub(reze.on("entity_breakable_damage", (ev) => {
     bossTracker.handleDamage(ev);
-  });
+  }));
 
-  reze.on("entity_breakable_killed", (ev) => {
+  trackSub(reze.on("entity_breakable_killed", (ev) => {
     bossTracker.handleBreakableKilled(ev);
-  });
+  }));
 
   // 10Hz tick: Defend timer completion & Late-Join Auto-Zombie queue
-  core.on("tick_10hz", ({ gameTime }) => {
+  trackSub(core.on("tick_10hz", ({ gameTime }) => {
     defendController.tick(gameTime);
 
     if (lateJoinQueue.size > 0) {
@@ -716,10 +772,10 @@ export function initDirector() {
         }
       }
     }
-  });
+  }));
 
   // 1Hz tick: AFK Monitor (alive humans during ACTIVE) + Boss liveness sweep
-  core.on("tick_1hz", () => {
+  trackSub(core.on("tick_1hz", () => {
     // AMXX 1Hz boss liveness validation (reze_director.sma:738-752)
     bossTracker.sweep();
 
@@ -779,10 +835,10 @@ export function initDirector() {
         }
       }
     }
-  });
+  }));
 
   // Client commands: /unstuck, !unstuck, /stuck, reze_unstuck
-  reze.on("client_command", (ev) => {
+  trackSub(reze.on("client_command", (ev) => {
     const cmd = (ev.command || "").toLowerCase();
     if (cmd === "reze_unstuck" || cmd === "unstuck") {
       tryUnstuck(ev.player.id);
@@ -797,5 +853,5 @@ export function initDirector() {
         ev.cancel();
       }
     }
-  });
+  }));
 }

@@ -1,8 +1,10 @@
 #include "js/host_internal.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace reze::js_host::dispatch {
@@ -12,23 +14,59 @@ JSValue JsCancelEvent(JSContext* ctx, JSValueConst thisVal, int /*argc*/, JSValu
     return JS_UNDEFINED;
 }
 
+namespace {
+
+JSValue GetCancelPrototype(JSContext* ctx) {
+    VmContextState* state = GetCtxState(ctx);
+    if (!state) return JS_UNDEFINED;
+    if (JS_IsUndefined(state->cancelProto)) {
+        JSValue proto = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, proto, "cancel",
+                          JS_NewCFunction(ctx, JsCancelEvent, "cancel", 0));
+        state->cancelProto = proto;
+    }
+    return state->cancelProto;
+}
+
+} // namespace
+
 JSValue MakeCancellableObject(JSContext* ctx) {
-    JSValue obj = JS_NewObject(ctx);
+    // Share a single per-context prototype carrying `cancel()` instead of
+    // allocating a fresh JS CFunction closure on every hook event.
+    JSValue proto = GetCancelPrototype(ctx);
+    JSValue obj = JS_IsUndefined(proto) ? JS_NewObject(ctx) : JS_NewObjectProto(ctx, proto);
+    if (JS_IsUndefined(proto)) {
+        JS_SetPropertyStr(ctx, obj, "cancel",
+                          JS_NewCFunction(ctx, JsCancelEvent, "cancel", 0));
+    }
     JS_SetPropertyStr(ctx, obj, "cancelled", JS_FALSE);
-    JS_SetPropertyStr(ctx, obj, "cancel", JS_NewCFunction(ctx, JsCancelEvent, "cancel", 0));
     return obj;
 }
 
-bool HasListeners(const VmContextState* state, const char* eventName) {
-    if (!state) return false;
-    auto it = state->listeners.find(eventName);
-    return it != state->listeners.end() && !it->second.empty();
+void FreeCancelPrototype(VmContextState* state) {
+    if (!state || !state->ctx) return;
+    if (!JS_IsUndefined(state->cancelProto)) {
+        JS_FreeValue(state->ctx, state->cancelProto);
+        state->cancelProto = JS_UNDEFINED;
+    }
 }
 
-void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValueConst* argv) {
-    if (!state || !state->ctx) return;
+const std::vector<EventListener>* FindListeners(const VmContextState* state,
+                                                std::string_view eventName) {
+    if (!state) return nullptr;
     auto it = state->listeners.find(eventName);
-    if (it == state->listeners.end() || it->second.empty()) return;
+    if (it == state->listeners.end() || it->second.empty()) return nullptr;
+    return &it->second;
+}
+
+bool HasListeners(const VmContextState* state, const char* eventName) {
+    return eventName && FindListeners(state, eventName) != nullptr;
+}
+
+void DispatchResolved(VmContextState* state, const char* eventName,
+                      const std::vector<EventListener>& listeners,
+                      int argc, JSValueConst* argv) {
+    if (!state || !state->ctx || listeners.empty()) return;
 
     JSContext* ctx = state->ctx;
     // Duplicate listener list so listeners may safely unsubscribe during
@@ -38,7 +76,7 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
     // Dup/Free balance holds even when the dispatch loop breaks early.
     JSValue fnsSmall[8];
     std::vector<JSValue> fnsBig;
-    const size_t listenerCount = it->second.size();
+    const size_t listenerCount = listeners.size();
     JSValue* fns = nullptr;
     if (listenerCount <= 8) {
         fns = fnsSmall;
@@ -47,7 +85,7 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
         fns = fnsBig.data();
     }
     for (size_t i = 0; i < listenerCount; ++i) {
-        fns[i] = JS_DupValue(ctx, it->second[i].fn);
+        fns[i] = JS_DupValue(ctx, listeners[i].fn);
     }
 
     JsDispatchGuard dispatchGuard;
@@ -56,7 +94,7 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
     // the current frame's JS accumulator (anti-double-counting).
     const bool isOutermost = (JsDispatchDepth() == 1);
     const double t0 = NowMonotonicSec();
-    const bool isMapStart = std::strcmp(eventName, "map_start") == 0;
+    const bool isMapStart = eventName && std::strcmp(eventName, "map_start") == 0;
     const double eventWatchdogSec =
         isMapStart ? kReloadWatchdogSec : kEventDispatchWatchdogSec;
     WatchdogGuard eventWd(eventWatchdogSec);
@@ -88,6 +126,13 @@ void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValue
     // Only the outermost dispatch adds to the current frame's JS accumulator;
     // nested events are already covered by the outer wall time (anti-double-counting).
     profiler::RecordEvent(eventName, elapsedMs, listenerCount, isOutermost);
+}
+
+void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValueConst* argv) {
+    if (!state || !state->ctx || !eventName) return;
+    const auto* listeners = FindListeners(state, eventName);
+    if (!listeners) return;
+    DispatchResolved(state, eventName, *listeners, argc, argv);
 }
 
 HookResult ReadCancelledResult(JSContext* ctx, JSValueConst evObj) {

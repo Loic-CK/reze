@@ -6,7 +6,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -111,11 +113,27 @@ struct PendingJsOutput {
     std::string message;
 };
 
+struct TransparentStringHash {
+    using is_transparent = void;
+
+    size_t operator()(std::string_view sv) const noexcept {
+        return std::hash<std::string_view>{}(sv);
+    }
+    size_t operator()(const std::string& s) const noexcept {
+        return std::hash<std::string_view>{}(s);
+    }
+    size_t operator()(const char* s) const noexcept {
+        return std::hash<std::string_view>{}(s ? std::string_view(s) : std::string_view{});
+    }
+};
+
 struct VmContextState {
     JSContext* ctx = nullptr;
+    uint64_t generation = 0;
     uint64_t nextListenerId = 1;
     uint32_t nextTimerId = 1;
-    std::unordered_map<std::string, std::vector<EventListener>> listeners;
+    std::unordered_map<std::string, std::vector<EventListener>,
+                       TransparentStringHash, std::equal_to<>> listeners;
     std::unordered_map<std::string, JSValue> serverCommands;
     std::vector<TimerEntry> timers;
     std::unordered_map<int, JSValue> menuCallbacks;
@@ -123,6 +141,7 @@ struct VmContextState {
     std::vector<PendingJsOutput> pendingOutput;
     JSValue ezActionHandler = JS_UNDEFINED;
     JSValue ezRegistryHandler = JS_UNDEFINED;
+    JSValue cancelProto = JS_UNDEFINED;
 };
 
 class WatchdogGuard {
@@ -180,12 +199,22 @@ namespace storage {
 void Initialize(const std::string& scriptsDir);
 void EnsureLoaded(JSContext* ctx);
 void Flush(bool force = false);
+void ShutdownWorker();
 void ClearForShutdown();
 void BeginReloadTransaction();
 void CommitReloadTransaction();
 void RollbackReloadTransaction();
 
 } // namespace storage
+
+namespace pbkdf2 {
+
+JSValue EnqueueAsync(JSContext* ctx, std::string password, std::string salt, int iterations);
+void CancelContextJobs(VmContextState* state);
+void DrainCompleted(VmContextState* state);
+void ShutdownWorker();
+
+} // namespace pbkdf2
 
 namespace profiler {
 
@@ -197,9 +226,15 @@ void ClearForShutdown();
 
 namespace dispatch {
 
+const std::vector<EventListener>* FindListeners(const VmContextState* state,
+                                                std::string_view eventName);
 bool HasListeners(const VmContextState* state, const char* eventName);
+void DispatchResolved(VmContextState* state, const char* eventName,
+                      const std::vector<EventListener>& listeners,
+                      int argc, JSValueConst* argv);
 void DispatchRaw(VmContextState* state, const char* eventName, int argc, JSValueConst* argv);
 JSValue MakeCancellableObject(JSContext* ctx);
+void FreeCancelPrototype(VmContextState* state);
 HookResult ReadCancelledResult(JSContext* ctx, JSValueConst evObj);
 void ReadFloatProp(JSContext* ctx, JSValueConst obj, const char* key, float& ioVal);
 void ReadBoolProp(JSContext* ctx, JSValueConst obj, const char* key, bool& ioVal);

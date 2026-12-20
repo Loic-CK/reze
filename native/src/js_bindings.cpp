@@ -250,6 +250,7 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, server, "sha256", Server_sha256, 1);
     SetMethod(ctx, server, "hashPassword", Server_hashPassword, 3);
     SetMethod(ctx, server, "hashPasswordPbkdf2", Server_hashPasswordPbkdf2, 3);
+    SetMethod(ctx, server, "hashPasswordPbkdf2Async", Server_hashPasswordPbkdf2Async, 3);
     SetMethod(ctx, server, "randomHex", Server_randomHex, 1);
     SetMethod(ctx, server, "vmStats", Server_vmStats, 0);
     SetMethod(ctx, server, "registerNextClientAsset", Server_registerNextClientAsset, 3);

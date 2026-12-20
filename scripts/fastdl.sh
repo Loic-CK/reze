@@ -168,9 +168,34 @@ health_ok() {
     elif [[ "$probe_host" == *:* && "${probe_host:0:1}" != "[" ]]; then
         probe_host="[${probe_host}]"
     fi
-    local body=""
-    body="$(curl -fsS --max-time 1 "http://${probe_host}:${FASTDL_PORT}/healthz" 2>/dev/null || true)"
-    [[ "$body" == "ok" ]]
+    local resp=""
+    resp="$(curl -fsS -i --max-time 1 "http://${probe_host}:${FASTDL_PORT}/healthz" 2>/dev/null || true)"
+    [[ -n "$resp" ]] || return 1
+    local in_headers=1 has_identity=0 body="" line=""
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        if [[ "$in_headers" -eq 1 ]]; then
+            if [[ -z "$line" ]]; then
+                in_headers=0
+                continue
+            fi
+            case "$line" in
+                [Xx]-[Rr][Ee][Zz][Ee]-[Ss][Ee][Rr][Vv][Ii][Cc][Ee]:*)
+                    local val="${line#*:}"
+                    val="${val#"${val%%[![:space:]]*}"}"
+                    val="${val%"${val##*[![:space:]]}"}"
+                    [[ "$val" == "fastdl" ]] && has_identity=1
+                    ;;
+            esac
+        else
+            if [[ -z "$body" ]]; then
+                body="$line"
+            else
+                body+=$'\n'"$line"
+            fi
+        fi
+    done <<< "$resp"
+    [[ "$has_identity" -eq 1 && "$body" == "ok" ]]
 }
 
 # Retry /healthz a few times before declaring failure: the daemon needs a
@@ -219,7 +244,7 @@ cmd_start() {
         cmd_stop
     elif health_ok; then
         rm -f "$FASTDL_PORT_FILE"
-        echo "[fastdl] FastDL endpoint already responding at http://${FASTDL_BIND}:${FASTDL_PORT}/cstrike/"
+        echo "[fastdl] Verified ReZE FastDL endpoint already responding at http://${FASTDL_BIND}:${FASTDL_PORT}/cstrike/"
         return 0
     fi
 
@@ -230,7 +255,7 @@ cmd_start() {
                 echo "[fastdl] ERROR: default port ${FASTDL_PORT} is already in use and no free fallback port was found in $((FASTDL_PORT + 1))-$((FASTDL_PORT + 20)) (set FASTDL_PORT=<free-port>)." >&2
                 return 1
             fi
-            echo "[fastdl] WARNING: default port ${FASTDL_PORT} is already in use by another process; using fallback port ${fallback_port}" >&2
+            echo "[fastdl] WARNING: default port ${FASTDL_PORT} is already in use by another process (not a verified ReZE FastDL instance); using fallback port ${fallback_port}. Set FASTDL_PORT=<free-port> to pin a port." >&2
             FASTDL_PORT="$fallback_port"
             want_hash="$(current_hash)"
         else

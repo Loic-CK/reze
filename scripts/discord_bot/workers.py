@@ -257,20 +257,29 @@ class OutboxWorker(_LoopWorker):
             self._prune_dead_letter(dl_dir)
             self._check_dead_letter_growth(dl_dir)
         except OSError as exc:
-            self.logger.warning("dead-letter move failed for %s: %s", src_path, exc)
-            try:
-                os.unlink(src_path)
-            except OSError:
-                pass
+            self.logger.error(
+                "dead-letter move failed for %s: %s; retaining file for retry/operator inspection",
+                src_path,
+                exc,
+            )
 
     def _prune_dead_letter(self, dl_dir: str) -> None:
+        evicted = 0
         try:
             names = [n for n in os.listdir(dl_dir) if os.path.isfile(os.path.join(dl_dir, n))]
             names.sort(key=lambda n: os.path.getmtime(os.path.join(dl_dir, n)))
             while len(names) > MAX_DEAD_LETTER_FILES:
                 os.unlink(os.path.join(dl_dir, names.pop(0)))
-        except OSError:
-            pass
+                evicted += 1
+        except OSError as exc:
+            self.logger.warning("dead-letter prune failed in %s: %s", dl_dir, exc)
+        if evicted > 0:
+            self.logger.warning(
+                "dead_letter queue exceeded cap (%d); evicted %d oldest file(s) from %s",
+                MAX_DEAD_LETTER_FILES,
+                evicted,
+                dl_dir,
+            )
 
     # -- routing ------------------------------------------------------------
 

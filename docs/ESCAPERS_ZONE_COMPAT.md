@@ -24,7 +24,7 @@ addons/reze/scripts/addons/ez_compat.js        (shop, classes, economy, HUD)
 
 - **Zero standalone overhead:** When `reze_ez_amxx_i386.so` is absent, forward dispatch and XVar sync short-circuit.
 - **Unified state:** Registered extra items appear in `/shop` and `/items`; coins sync to Ammo Points; XP/levels sync to ReZE Economy; `v_*`/`p_*` models apply in `CBasePlayerWeapon_DefaultDeploy`; custom classes appear in `/hclass` and `/zclass`.
-- **Hot-reload safe:** `reze_js_reload` preserves registered items, classes, gamemodes, ambience tracks, and weapon model overrides.
+- **Hot-reload safe:** `reze_js_reload` preserves registered items, classes, gamemodes, ambience tracks, weapon model overrides, and per-player JS-side state (local coins/XP/levels/max-XP override, knockback, speed bonus/factor, current/next human and zombie classes, nemesis/survivor flags, rendering override, starting/ambience sound toggles, VIP flags, multijump/parachute flags, last name, and join time). Looping ambience timers are cleared on reload teardown and listeners/native handlers are re-installed cleanly.
 
 ---
 

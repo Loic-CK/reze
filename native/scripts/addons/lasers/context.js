@@ -1,11 +1,12 @@
 import { SND_ALERT } from "./common.js";
 
 export function createLaserContext(dependencies) {
-  const { reze, cfg, core, mapprofile, director, econ, hud, admin, zoneEditor } = dependencies;
+  const { reze, cfg, commands, core, mapprofile, director, econ, hud, admin, zoneEditor } = dependencies;
 
   return {
     reze,
     cfg,
+    commands,
     core,
     mapprofile,
     director,

@@ -8,8 +8,12 @@
 #
 # Replace `reze.example.com` with your real DNS domain pointing at this host.
 # Note: legacy CS 1.6 clients often fail HTTPS handshakes for `sv_downloadurl`.
-# Keep `sv_downloadurl` on plain HTTP (e.g. a dedicated FastDL host/subdomain)
-# while serving the interactive `/rpg` skill-tree UI and `/api/rpg/*` over HTTPS.
+# `start.sh` accepts both `http://` and `https://` origins from `FASTDL_URL`,
+# `FASTDL_PUBLIC_URL`, and non-loopback `web_base_url.txt`, and warns on stderr
+# whenever `sv_downloadurl` resolves to `https://`. When fronting `/rpg` and
+# `/api/rpg/*` over HTTPS via `FASTDL_PUBLIC_URL`, set an explicit plain-HTTP
+# `FASTDL_URL=http://fastdl.example.com/cstrike/` (or `http://<public-ip>:8080/cstrike/`)
+# so `start.sh` advertises plain HTTP `sv_downloadurl` to CS 1.6 clients.
 
 reze.example.com {
 	encode zstd gzip

@@ -504,7 +504,7 @@ class DockerTest(unittest.TestCase):
         self.assertNotIn("archive.debian.org", prod)
         self.assertNotIn("Check-Valid-Until=false", prod)
         self.assertNotIn("cacert.pem", prod)
-        self.assertIn("apt-get upgrade", prod)
+        self.assertNotIn("apt-get upgrade", prod)
         self.assertGreater(prod.index("ARG REZE_TAG"), prod.index("install-assets"))
         self.assertGreater(
             prod.index("chown -R reze:reze /opt/reze-seed"),
@@ -543,6 +543,55 @@ class DockerTest(unittest.TestCase):
         self.assertIn("python3-yaml", ci_lint_block)
         self.assertNotIn("archive.debian.org", ci_lint_block)
         self.assertNotIn("Check-Valid-Until=false", ci_lint_block)
+
+    def test_production_entrypoint_writes_marker_atomically_after_configure(self):
+        entrypoint = (ROOT / "scripts/docker/production-entrypoint.sh").read_text(encoding="utf-8")
+        cfg_idx = entrypoint.index("configure-cstrike")
+        mv_idx = entrypoint.index('mv -f "$marker_tmp" "$MARKER"')
+        self.assertLess(cfg_idx, mv_idx)
+        self.assertNotIn('printf \'%s\\n\' "$VERSION" > "$MARKER"', entrypoint)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "data"
+            seed = Path(tmp) / "seed"
+            opt = Path(tmp) / "opt"
+            for d in (
+                data / "hlds/cstrike/addons/reze/scripts",
+                data / "hlds/cstrike/addons/reze/configs",
+                data / "home",
+                seed / "hlds/cstrike/addons/reze/scripts",
+                seed / "hlds/cstrike/addons/reze/configs",
+                opt / "scripts",
+            ):
+                d.mkdir(parents=True, exist_ok=True)
+            marker = data / ".reze-seeded-version"
+            fn_src = entrypoint.split("seed_reze() {", 1)[1].split("\n}\n", 1)[0]
+            stub = opt / "scripts/install_assets.py"
+            stub.write_text("import sys; sys.exit(int(sys.argv[-1]))\n", encoding="utf-8")
+
+            def run_seed(rc: int) -> subprocess.CompletedProcess[str]:
+                script = (
+                    "set -euo pipefail\n"
+                    f'DATA_DIR="{data}"\nSEED_DIR="{seed}"\n'
+                    f'HLDS_DIR="{data}/hlds"\nCSTRIKE_DIR="{data}/hlds/cstrike"\n'
+                    f'HOME="{data}/home"\nMARKER="{marker}"\nVERSION="3.0.0-test"\n'
+                    "seed_reze() {"
+                    + fn_src.replace(
+                        "/opt/reze/scripts/install_assets.py configure-cstrike \"${cfg_args[@]}\"",
+                        f'"{stub}" {rc}',
+                    )
+                    + "\n}\nseed_reze\n"
+                )
+                return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+
+            failed = run_seed(1)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertFalse(marker.exists(), "marker must not be written when configure-cstrike fails")
+
+            succeeded = run_seed(0)
+            self.assertEqual(succeeded.returncode, 0, succeeded.stderr)
+            self.assertEqual(marker.read_text(encoding="utf-8").strip(), "3.0.0-test")
+            self.assertEqual(list(data.glob(".reze-seeded-version.tmp.*")), [])
 
     def test_compose_has_healthcheck_and_caddyfile_example_exists(self):
         compose = (ROOT / "deploy/compose.yaml").read_text(encoding="utf-8")

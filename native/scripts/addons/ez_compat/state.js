@@ -57,6 +57,33 @@ export const DEFAULT_RANKS = Object.freeze([
   { minLevel: 50, name: "Legend" },
 ]);
 
+export const EZ_COMPAT_STATE_KEY = "ez_compat.players";
+export const EZ_COMPAT_SNAPSHOT_VERSION = 1;
+
+const PLAYER_FIELD_SPECS = Object.freeze([
+  { key: "playerCoinsLocal", kind: "int", min: 0, def: 0 },
+  { key: "playerXpLocal", kind: "int", min: 0, def: 0 },
+  { key: "playerLevelLocal", kind: "int", min: 1, def: 1 },
+  { key: "playerMaxXpOverride", kind: "int", min: 0, def: 0 },
+  { key: "playerKnockback", kind: "float", def: DEFAULT_EZ_KNOCKBACK },
+  { key: "playerSpeedFactor", kind: "uint8", def: 0 },
+  { key: "playerSpeedBonus", kind: "float", def: 0 },
+  { key: "playerHClassCur", kind: "int", min: ZE_CLASS_INVALID, def: ZE_CLASS_INVALID },
+  { key: "playerHClassNext", kind: "int", min: ZE_CLASS_INVALID, def: ZE_CLASS_INVALID },
+  { key: "playerZClassCur", kind: "int", min: ZE_CLASS_INVALID, def: ZE_CLASS_INVALID },
+  { key: "playerZClassNext", kind: "int", min: ZE_CLASS_INVALID, def: ZE_CLASS_INVALID },
+  { key: "playerIsNemesis", kind: "uint8", def: 0 },
+  { key: "playerIsSurvivor", kind: "uint8", def: 0 },
+  { key: "playerStopModRendering", kind: "uint8", def: 0 },
+  { key: "playerStartingSounds", kind: "uint8", def: 1 },
+  { key: "playerAmbianceSounds", kind: "uint8", def: 1 },
+  { key: "playerVipFlags", kind: "int", min: -1, def: -1 },
+  { key: "playerMultijump", kind: "uint8", def: 0 },
+  { key: "playerParachute", kind: "uint8", def: 0 },
+  { key: "playerLastName", kind: "string", def: "" },
+  { key: "playerJoinTime", kind: "float", def: 0 },
+]);
+
 export const ezState = {
   initialized: false,
   enabled: true,
@@ -139,25 +166,76 @@ export function resolveRankNameForLevel(level) {
 
 export function resetPlayerSlot(id) {
   if (id < 1 || id >= MAX_SLOTS) return;
-  ezState.playerCoinsLocal[id] = 0;
-  ezState.playerXpLocal[id] = 0;
-  ezState.playerLevelLocal[id] = 1;
-  ezState.playerMaxXpOverride[id] = 0;
-  ezState.playerKnockback[id] = DEFAULT_EZ_KNOCKBACK;
-  ezState.playerSpeedFactor[id] = 0;
-  ezState.playerSpeedBonus[id] = 0;
-  ezState.playerHClassCur[id] = ZE_CLASS_INVALID;
-  ezState.playerHClassNext[id] = ZE_CLASS_INVALID;
-  ezState.playerZClassCur[id] = ZE_CLASS_INVALID;
-  ezState.playerZClassNext[id] = ZE_CLASS_INVALID;
-  ezState.playerIsNemesis[id] = 0;
-  ezState.playerIsSurvivor[id] = 0;
-  ezState.playerStopModRendering[id] = 0;
-  ezState.playerStartingSounds[id] = 1;
-  ezState.playerAmbianceSounds[id] = 1;
-  ezState.playerVipFlags[id] = -1;
-  ezState.playerMultijump[id] = 0;
-  ezState.playerParachute[id] = 0;
-  ezState.playerLastName[id] = "";
-  ezState.playerJoinTime[id] = 0;
+  for (const spec of PLAYER_FIELD_SPECS) {
+    ezState[spec.key][id] = spec.def;
+  }
+}
+
+export function resetAllPlayerSlots() {
+  for (let id = 1; id < MAX_SLOTS; id += 1) {
+    resetPlayerSlot(id);
+  }
+}
+
+function validatePlayerField(spec, raw) {
+  if (spec.kind === "string") {
+    return typeof raw === "string" ? raw : spec.def;
+  }
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return spec.def;
+  }
+  if (spec.kind === "uint8") {
+    return Math.min(255, Math.max(0, Math.trunc(raw)));
+  }
+  if (spec.kind === "int") {
+    const min = spec.min ?? -2147483648;
+    return Math.min(2147483647, Math.max(min, Math.trunc(raw)));
+  }
+  return raw;
+}
+
+/**
+ * Capture all non-default per-player EZ state slots (1..32) as a plain
+ * JSON-serializable snapshot suitable for `reze.state`.
+ */
+export function snapshotPlayerState() {
+  const slots = {};
+  for (let id = 1; id < MAX_SLOTS; id += 1) {
+    let dirty = false;
+    const entry = {};
+    for (const spec of PLAYER_FIELD_SPECS) {
+      const value = ezState[spec.key][id];
+      if (value !== spec.def) {
+        entry[spec.key] = value;
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      slots[String(id)] = entry;
+    }
+  }
+  return { version: EZ_COMPAT_SNAPSHOT_VERSION, slots };
+}
+
+/**
+ * Reset all player slots and restore validated non-default values from a
+ * snapshot previously returned by `snapshotPlayerState()`.
+ */
+export function restorePlayerState(saved) {
+  if (!saved || typeof saved !== "object") return false;
+  if (saved.version !== undefined && saved.version !== EZ_COMPAT_SNAPSHOT_VERSION) return false;
+  if (!saved.slots || typeof saved.slots !== "object" || Array.isArray(saved.slots)) return false;
+
+  resetAllPlayerSlots();
+  for (const [rawId, entry] of Object.entries(saved.slots)) {
+    const id = Number(rawId);
+    if (!Number.isInteger(id) || id < 1 || id >= MAX_SLOTS) continue;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    for (const spec of PLAYER_FIELD_SPECS) {
+      if (Object.prototype.hasOwnProperty.call(entry, spec.key)) {
+        ezState[spec.key][id] = validatePlayerField(spec, entry[spec.key]);
+      }
+    }
+  }
+  return true;
 }

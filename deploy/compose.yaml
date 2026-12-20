@@ -12,7 +12,19 @@
 # Note: Valve HLDS AppID 90 is downloaded anonymously on first boot into the
 # named volume `reze-data`. Create/edit your own ./Caddyfile when enabling the
 # `fastdl` profile; `start.sh` manages the internal FastDL/RPG HTTP listener on
-# port 8080 inside the `reze` container when `FASTDL=1`.
+# port 8080 inside the `reze` container when `FASTDL=1` (and the Discord bot
+# when credentials exist unless `DISCORD_BOT=0`).
+#
+# Supervision trade-offs:
+#   - `restart: unless-stopped` only restarts containers whose PID 1 exits;
+#     Docker does NOT automatically restart a container whose healthcheck
+#     transitions to `unhealthy`. Monitor health externally (e.g. Uptime Kuma,
+#     autoheal, or Prometheus scraping `/metrics`) for self-healing.
+#   - For independent per-process crash supervision without restarting HLDS,
+#     prefer bare-metal systemd companion units (`deploy/reze-fastdl.service`,
+#     `deploy/reze-discord.service`) with `FASTDL=0` and `DISCORD_BOT=0` in
+#     `deploy/reze.service` (or run separate sidecar Compose services sharing
+#     `reze-data` with `FASTDL=0` and `DISCORD_BOT=0` on `reze`).
 
 services:
   reze:

@@ -48,8 +48,10 @@ import {
 const PROFILES_DIR = "addons/reze/data/profiles";
 const INDEX_FILE = "addons/reze/data/profiles/_index.json";
 const BACKUPS_ROOT = "addons/reze/data/profiles_backups";
+const RELOAD_BINDINGS_KEY = "profiles.reloadBindings";
 
 let initialized = false;
+let cleanupRuntime = null;
 
 // profileId -> profile object (runtime cache)
 const profiles = new Map();
@@ -666,6 +668,36 @@ export function changePassword(playerId, oldPassword, newPassword) {
   return accountApi.changePassword(playerId, oldPassword, newPassword);
 }
 
+/** Async non-blocking variant of `registerProfileAccount` backed by the native PBKDF2 worker. */
+export function registerProfileAccountAsync(profileId, username, password) {
+  return accountApi.registerProfileAccountAsync(profileId, username, password);
+}
+
+/** Async non-blocking variant of `verifyAccountLogin` backed by the native PBKDF2 worker. */
+export function verifyAccountLoginAsync(username, password) {
+  return accountApi.verifyAccountLoginAsync(username, password);
+}
+
+/** Async non-blocking variant of `registerAccount` backed by the native PBKDF2 worker. */
+export function registerAccountAsync(playerId, username, password) {
+  return accountApi.registerAccountAsync(playerId, username, password);
+}
+
+/** Async non-blocking variant of `loginAccount` backed by the native PBKDF2 worker. */
+export function loginAccountAsync(playerId, username, password) {
+  return accountApi.loginAccountAsync(playerId, username, password);
+}
+
+/** Async non-blocking variant of `resetPassword` backed by the native PBKDF2 worker. */
+export function resetPasswordAsync(username, newPassword) {
+  return accountApi.resetPasswordAsync(username, newPassword);
+}
+
+/** Async non-blocking variant of `changePassword` backed by the native PBKDF2 worker. */
+export function changePasswordAsync(playerId, oldPassword, newPassword) {
+  return accountApi.changePasswordAsync(playerId, oldPassword, newPassword);
+}
+
 /** Merge `fromKey` (profileId | username | authId) into `toKey`, then delete the source. */
 export function mergeProfiles(fromKey, toKey) {
   const from = findProfileByKey(fromKey);
@@ -784,6 +816,65 @@ export function isProfileLocked(profile) {
 // ============================================================================
 
 /**
+ * Flush all dirty profiles, persist any pending index updates, and save live
+ * slot bindings so connected players keep their bound profile across reload.
+ */
+export function snapshotProfiles() {
+  const flushed = flushAllProfiles(0);
+  if (indexDirty) saveIndex();
+  reze.state?.set?.(RELOAD_BINDINGS_KEY, {
+    slotToProfile: [...slotToProfile.entries()],
+    lastBoundProfile: [...lastBoundProfile.entries()],
+  });
+  return flushed;
+}
+
+/**
+ * Restore live slot bindings captured by `snapshotProfiles()` after reload for
+ * players that are still connected and whose profile still exists on disk.
+ */
+export function restoreProfiles() {
+  const saved = reze.state?.get?.(RELOAD_BINDINGS_KEY);
+  if (typeof reze.state?.del === "function") reze.state.del(RELOAD_BINDINGS_KEY);
+  if (!saved || typeof saved !== "object") return;
+
+  if (Array.isArray(saved.slotToProfile)) {
+    for (const entry of saved.slotToProfile) {
+      if (!Array.isArray(entry) || entry.length !== 2) continue;
+      const [slot, profileId] = entry;
+      if (!Number.isInteger(slot) || slot < 1 || !isSafeProfileId(profileId)) continue;
+      const p = reze.players.byId(slot);
+      if (!p || !p.connected || p.bot || p.hltv) continue;
+      const profile = getCachedProfile(profileId) || loadProfileFile(profileId);
+      if (profile) slotToProfile.set(slot, profileId);
+    }
+  }
+  if (Array.isArray(saved.lastBoundProfile)) {
+    for (const entry of saved.lastBoundProfile) {
+      if (!Array.isArray(entry) || entry.length !== 2) continue;
+      const [slot, profileId] = entry;
+      if (!Number.isInteger(slot) || slot < 1 || !isSafeProfileId(profileId)) continue;
+      lastBoundProfile.set(slot, profileId);
+    }
+  }
+}
+
+/**
+ * Unsubscribe profile runtime listeners and clear in-memory caches/bindings.
+ */
+export function cleanupProfiles() {
+  if (typeof cleanupRuntime === "function") cleanupRuntime();
+  cleanupRuntime = null;
+  slotToProfile.clear();
+  lastBoundProfile.clear();
+  dirtyProfiles.clear();
+  profiles.clear();
+  leaderboardStore.clear();
+  indexDirty = false;
+  initialized = false;
+}
+
+/**
  * Rebuild indexes and register profile, persistence, account, command, and
  * economy-integration listeners. Repeated calls are no-ops.
  */
@@ -792,7 +883,7 @@ export function initProfiles() {
   initialized = true;
 
   rebuildIndex();
-  registerProfileRuntime({
+  cleanupRuntime = registerProfileRuntime({
     reze,
     core,
     slotToProfile,
@@ -804,12 +895,12 @@ export function initProfiles() {
     saveProfileNow,
     flushAllProfiles,
     backupAllProfiles,
-    resetPassword,
+    resetPassword: resetPasswordAsync,
     mergeProfiles,
     findProfileByKey,
-    registerAccount,
-    loginAccount,
-    changePassword,
+    registerAccount: registerAccountAsync,
+    loginAccount: loginAccountAsync,
+    changePassword: changePasswordAsync,
     getLoginLockRemaining: accountApi.getLoginLockRemaining,
     getProfileForPlayerId,
     getLeaderboard,

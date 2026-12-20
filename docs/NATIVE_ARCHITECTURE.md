@@ -13,10 +13,11 @@ C++20 Metamod-R plugin (`-m32`, Intel 80386 ELF) targeting **ReHLDS `3.15.0.896`
 | ReHLDS (`engine_i486.so`) | `CreateInterface` (`VREHLDS_HLDS_API_VERSION001`) | `3.15` |
 | ReGameDLL (`cs.so`) | `CreateInterface` (`VRE_GAMEDLL_API_VERSION001`) | `5.3`+ (`5.30.0.814` runtime; vtable append-only ABI) |
 
-- **ReHLDS (`IRehldsHookchains`):** `SV_AllowPhysent` (O(1) semiclip), `Mod_LoadBrushModel` (per-map BSP entity strip), and `HandleNetCommand` (next-client opcode gate) — registered in `bridge/plugin_host_state.cpp` and `bridge/nextclient.cpp`.
+- **ReHLDS (`IRehldsHookchains`):** `SV_AllowPhysent` (O(1) semiclip) and `Mod_LoadBrushModel` (per-map BSP entity strip) in `bridge/plugin_host_state.cpp`; `HandleNetCommand`, `SV_SendServerinfo`, `ClientConnected`, and `SV_DropClient` (NextClient handshake/opcode gate) in `bridge/nextclient.cpp`.
 - **Metamod-R (`DLL_FUNCTIONS`, `bridge/plugin_callbacks.cpp`):** `MM_StartFrame` (per-frame JS pump), `pfnServerActivate` POST (BSP parse + `map_start`), `pfnServerDeactivate`, `pfnAddToFullPack` PRE (`g_DllFuncTable`, `/hide` culling before `cs.so`), `pfnClientCommand`, `pfnClientPutInServer`, `pfnClientDisconnect`, `pfnUse`, `pfnTouch`.
-- **ReGameDLL (`IReGameHookchains`, 30 hooks in `InitReGameHooks`):** `CSGameRules_{RestartRound,CheckWinConditions,CanHavePlayerItem}`, `RoundEnd`, `CBasePlayer_{Spawn,TraceAttack,TakeDamage,Killed,ResetMaxSpeed,HasRestrictItem}`, `PM_Move`, `PM_Jump`, plus direct `CCSPlayer*` methods (`SetNewPlayerModel`, `GiveNamedItem`, `RemoveAllItems`, `SetProgressBarTime2`, `JoinTeam`, `ReloadWeapons`, `AddAccount`).
-- **Clean detach (`plugin.cpp` + `bridge/plugin_exports.cpp`):** `Plugin_info.unloadable` is `PT_NEVER` (HLDS `pfnAddServerCommand` cannot unregister), while `Meta_Detach` (in `bridge/plugin_exports.cpp`) still shuts down the QuickJS runtime, YaPB adapter, and BSP cache and unregisters all ReHLDS/ReGameDLL hookchains. Unused Metamod function slots remain `nullptr`.
+- **ReGameDLL (`IReGameHookchains`, 30 hooks in `bridge/regame_lifecycle.cpp` → `InitReGameHooks`):** `CSGameRules_{RestartRound,CheckWinConditions,CanHavePlayerItem,FPlayerCanRespawn}`, `RoundEnd`, `CBasePlayer_{Spawn,TraceAttack,TakeDamage,TakeDamageImpulse,Killed,ResetMaxSpeed,HasRestrictItem,Blind}`, `CBasePlayerWeapon_{DefaultDeploy,DefaultReload,DefaultShotgunReload,SendWeaponAnim}`, `{Clear,Add,Apply}MultiDamage`, `Throw*`/`CGrenade_Explode*`, `ShowVGUIMenu`, `HandleMenu_ChooseTeam`, `PM_Move`, `PM_Jump`. Hook handlers live in `bridge/regame_hooks.cpp`.
+- **Runtime `CBaseEntity::Use` vtable patch (`bridge/regame_support.cpp` + `bridge/regame_lifecycle.cpp`):** Metamod's `pfnUse` does not intercept direct C++ `CBaseEntity::Use` calls (`+USE` / `FireTargets`). On `OnBridgeMapStart()`, `InstallEntityUseHooks()` walks interactive/trigger classes (`func_button`, `func_rot_button`, `momentary_rot_button`, `button_target`, `game_text`, `multi_manager`, `trigger_relay`, `trigger_once`, `trigger_multiple`, `trigger_changetarget`), deduplicates by vtable pointer (`g_HookedUseVtables`), resolves the slot via Itanium C++ ABI pointer-to-virtual-member layout `{ ptr, adj }` (`(ptr - 1) / sizeof(void*)` when low bit is set, fallback slot `46` / `0xb8` verified on i386 `cs.so`), snapshots the original page protection from `/proc/self/maps` (`PageProtectionOf` / `SavePageProtections`, fallback `PROT_READ | PROT_EXEC`), spans two pages if `&vt[slot]` straddles a boundary, temporarily `mprotect`s to `PROT_READ | PROT_WRITE`, installs `Hook_CBaseEntity_Use`, and immediately restores the saved protections (`RestorePageProtections`). `UninstallEntityUseHooks()` restores original slots on `ShutdownReGameHooks()`. ABI assumptions: Linux `/proc/self/maps`, POSIX `mprotect`, and i386 Itanium C++ ABI single-vtable pointer at `*pvPrivateData` with `this` as the first stack argument.
+- **Clean detach (`plugin.cpp` + `bridge/plugin_exports.cpp`):** `plugin.cpp` holds only the required engine globals and `Plugin_info` (`unloadable = PT_NEVER`, since HLDS `pfnAddServerCommand` cannot unregister). `Meta_Detach` in `bridge/plugin_exports.cpp` still shuts down the QuickJS runtime, YaPB adapter, and BSP cache and unregisters all ReHLDS/ReGameDLL hookchains (including restoring patched `Use` vtables). Unused Metamod function slots remain `nullptr`.
 
 ---
 
@@ -53,14 +54,15 @@ native/
 ├── src/
 │   ├── engine_api.h         # Frozen internal C++20 contract
 │   ├── ez_compat_abi.h      # Same-process C ABI for reze_ez_amxx_i386.so
-│   ├── plugin.cpp           # Engine globals + Plugin_info (MM_* callbacks in bridge/)
-│   ├── reapi_bridge.cpp     # ReHLDS 3.15 + ReGameDLL 5.30 hooks & primitives
+│   ├── plugin.cpp           # Engine globals + Plugin_info (Meta_* exports in bridge/plugin_exports.cpp)
+│   ├── reapi_bridge.cpp     # 6-line g_vecZero stub for ReGameDLL inline headers
+│   ├── crypto_sha256.h      # Header-only streaming FIPS 180-4 SHA-256
 │   ├── js_host.cpp / js/    # VmHost: hot-reload, watchdog, timers, storage, profiler, events
 │   ├── js_bindings.cpp / js_bindings/  # "reze" ES module bindings
 │   ├── bsp_parser.cpp / world/         # GoldSrc BSP v30 & swept laser collision helpers
 │   ├── boss_motor.cpp / laser_engine.cpp / world_ui.cpp
 │   ├── bots/                # Pinned YaPB IBotModule 3.6 adapter
-│   └── bridge/              # Metamod-R, ReHLDS, and ReGameDLL translation units
+│   └── bridge/              # Metamod-R (plugin_*), ReGameDLL hooks (regame_*), engine primitives (engine_*), NextClient (nextclient*)
 └── scripts/                 # main.js, core/, modules/, addons/, custom/, sdk/, tests/, types/
 ```
 

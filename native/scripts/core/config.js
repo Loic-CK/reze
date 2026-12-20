@@ -25,12 +25,12 @@ import {
   validateEffectiveConfig,
 } from "./config_validation.js";
 
-const CONFIG_DIRS = [
+export const CONFIG_DIRS = [
   "addons/amxmodx/configs/reze",
   "addons/reze/configs",
 ];
 
-const DOMAINS = [
+export const DOMAINS = [
   "classes",
   "weapons",
   "items",
@@ -41,7 +41,8 @@ const DOMAINS = [
   "retention",
   "nextclient",
 ];
-const SAFE_CUSTOM_CONFIG_RE = /^[a-zA-Z0-9_-]+(?:\.local)?\.json$/;
+export const SAFE_CUSTOM_CONFIG_RE = /^[a-zA-Z0-9_-]+(?:\.local)?\.json$/;
+export const SAFE_LOCAL_CUSTOM_RE = /^[a-zA-Z0-9_-]+\.local\.json$/;
 
 let rootConfig = {};
 let domainConfigs = {

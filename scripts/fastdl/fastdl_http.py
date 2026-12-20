@@ -1,3 +1,5 @@
+import contextlib
+import errno
 import hashlib
 import http.server
 import json
@@ -6,7 +8,6 @@ import os
 import secrets
 import shutil
 import socket
-import stat
 import sys
 import time
 import urllib.parse
@@ -30,11 +31,13 @@ from fastdl_security import (
     _sanitize_snapshot,
     is_allowed_fastdl_relpath,
     normalize_peer_ip,
+    open_regular_file_nofollow,
+    poll_bridge_response,
+    read_json_file_nofollow,
     redact_request_line,
     resolve_case_insensitive,
     RPG_ACTIONS,
     RPG_WEB_ASSETS,
-    TOKEN_RE,
 )
 from fastdl_process import _LOG
 from fastdl_server import BoundedThreadingMixIn, FastDLServer
@@ -188,13 +191,15 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         except self.CONN_ERRORS:
             self.close_connection = True
 
-    def _send_empty(self, code: int, body: bytes = b"", content_type: str = "text/plain; charset=utf-8", cache_control: str = ""):
+    def _send_empty(self, code: int, body: bytes = b"", content_type: str = "text/plain; charset=utf-8", cache_control: str = "", extra_headers=()):
         try:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             if cache_control:
                 self.send_header("Cache-Control", cache_control)
+            for key, value in extra_headers:
+                self.send_header(key, value)
             self.send_header("Connection", "close")
             self.end_headers()
             if body and self.command != "HEAD":
@@ -203,18 +208,12 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
 
     def _send_json(self, code: int, obj, cache_control: str = "no-store"):
-        body = json.dumps(obj).encode("utf-8")
-        try:
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", cache_control)
-            self.send_header("Connection", "close")
-            self.end_headers()
-            if self.command != "HEAD":
-                self.wfile.write(body)
-        except self.CONN_ERRORS:
-            self.close_connection = True
+        self._send_empty(
+            code,
+            json.dumps(obj).encode("utf-8"),
+            content_type="application/json; charset=utf-8",
+            cache_control=cache_control,
+        )
 
     def _handle_rpg_page(self):
         try:
@@ -230,25 +229,20 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         except OSError:
             self._send_empty(404, b"404 Not Found\n")
             return
-        try:
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            # The /rpg page and its authored assets are same-origin only.
-            # 'unsafe-inline' remains required for the inlined legacy UI.
-            self.send_header(
-                "Content-Security-Policy",
-                "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-                "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-                "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
-            )
-            self.send_header("Connection", "close")
-            self.end_headers()
-            if self.command != "HEAD":
-                self.wfile.write(body)
-        except self.CONN_ERRORS:
-            self.close_connection = True
+        # 'unsafe-inline' remains required for the inlined legacy UI blocks.
+        csp = (
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+            "object-src 'none'; form-action 'self'"
+        )
+        self._send_empty(
+            200,
+            body,
+            content_type="text/html; charset=utf-8",
+            cache_control="no-store",
+            extra_headers=(("Content-Security-Policy", csp),),
+        )
 
     def _handle_rpg_asset(self, rel: str):
         if (not rel or rel not in RPG_WEB_ASSETS or "/" in rel or
@@ -258,30 +252,31 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
 
         web_root = os.path.realpath(web_rpg_dir)
         candidate = os.path.join(web_root, rel)
-        if os.path.islink(candidate):
-            self._send_empty(403, b"403 Forbidden\n")
-            return
-
         real_target = os.path.realpath(candidate)
-        if not real_target.startswith(web_root + os.sep):
+        try:
+            contained = os.path.commonpath([web_root, real_target]) == web_root
+        except ValueError:
+            contained = False
+        if not contained:
             self._send_empty(403, b"403 Forbidden\n")
             return
-        if not os.path.isfile(real_target):
-            self._send_empty(404, b"404 Not Found\n")
-            return
-
         try:
-            fh = open(real_target, "rb")
-        except OSError:
+            fd, st = open_regular_file_nofollow(candidate)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                self._send_empty(403, b"403 Forbidden\n")
+            else:
+                self._send_empty(404, b"404 Not Found\n")
+            return
+        except ValueError:
             self._send_empty(404, b"404 Not Found\n")
             return
 
-        with fh:
+        with os.fdopen(fd, "rb") as fh:
             digest = hashlib.sha256()
             for chunk in iter(lambda: fh.read(65536), b""):
                 digest.update(chunk)
             fh.seek(0)
-            size = os.fstat(fh.fileno()).st_size
             content_type = (
                 "application/javascript; charset=utf-8"
                 if rel.endswith(".js")
@@ -301,7 +296,7 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             try:
                 self.send_response(200)
                 self.send_header("Content-Type", content_type)
-                self.send_header("Content-Length", str(size))
+                self.send_header("Content-Length", str(st.st_size))
                 self.send_header("ETag", etag)
                 self.send_header("Cache-Control", cache_control)
                 self.send_header("Connection", "close")
@@ -333,18 +328,18 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
 
     def _read_server_snapshot(self):
         snap_path = os.path.join(self.server.cstrike_dir, "addons", "reze", "data", "discord_server_state.json")
-        if not os.path.lexists(snap_path):
-            return None, None, "absent"
         try:
-            if os.path.islink(snap_path) or not os.path.isfile(snap_path) or os.path.getsize(snap_path) > self.MAX_SESSION_FILE_BYTES:
-                return None, None, "invalid"
-            with open(snap_path, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
+            data = read_json_file_nofollow(snap_path, self.MAX_SESSION_FILE_BYTES)
+        except FileNotFoundError:
+            return None, None, "absent"
+        except (OSError, ValueError, TypeError):
+            return None, None, "invalid"
+        try:
             updated = float(data.get("updatedAt")) if isinstance(data, dict) else float("nan")
             if not math.isfinite(updated) or updated <= 0:
                 return None, None, "invalid"
             return data, max(0.0, time.time() - updated), "ok"
-        except (OSError, ValueError, TypeError):
+        except (ValueError, TypeError):
             return None, None, "invalid"
 
     @staticmethod
@@ -361,12 +356,22 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
     def _count_bridge_files(directory: str, suffix: str = "") -> int:
         return count_regular_files(directory, suffix=suffix)
 
+    def _readyz_require_snapshot(self) -> bool:
+        raw = getattr(self.server, "readyz_require_snapshot", None)
+        if raw is not None:
+            return bool(raw)
+        env = os.environ.get("FASTDL_REQUIRE_SNAPSHOT", "1").strip().lower()
+        return env not in ("0", "false", "no")
+
     def _handle_readyz(self):
         self.server.refresh_web_base_url()
         max_age = self._snapshot_max_age_sec()
         _data, age, status = self._read_server_snapshot()
         if status == "absent":
-            self._send_json(200, {"ok": True, "ready": True, "snapshotPresent": False})
+            if self._readyz_require_snapshot():
+                self._send_json(503, {"ok": False, "ready": False, "reason": "snapshot_absent", "snapshotPresent": False, "maxSnapshotAgeSeconds": max_age})
+            else:
+                self._send_json(200, {"ok": True, "ready": True, "snapshotPresent": False})
         elif status != "ok" or age is None:
             self._send_json(503, {"ok": False, "ready": False, "reason": "snapshot_invalid", "snapshotPresent": True, "maxSnapshotAgeSeconds": max_age})
         elif age > max_age:
@@ -518,6 +523,7 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             "username": body.get("username", ""),
             "password": body.get("password", ""),
         }
+        self.server.maybe_sweep_stale_bridge_files()
         os.makedirs(bridge_dir, exist_ok=True)
         _secure_dir(bridge_dir)
         _secure_dir(os.path.join(bridge_dir, "sessions"))
@@ -525,46 +531,27 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         tmp_path = req_path + ".tmp"
         try:
             try:
-                # Owner-only (0600) request file (H9).
-                fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+                fd = os.open(tmp_path, flags, 0o600)
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
                     json.dump(payload, fh)
                 os.replace(tmp_path, req_path)
             except OSError:
-                try:
+                with contextlib.suppress(OSError):
                     os.remove(tmp_path)
-                except OSError:
-                    pass
                 self._send_json(500, {"ok": False, "reason": "bridge_write_failed"})
                 return
 
             res_path = os.path.join(bridge_dir, f"res_{req_id}.json")
-            timeout = getattr(self.server, "rpg_rpc_timeout", 2.5)
-            deadline = time.monotonic() + timeout
-            poll_delay = 0.01
-            result = None
-            while time.monotonic() < deadline:
-                if os.path.exists(res_path):
-                    try:
-                        with open(res_path, "r", encoding="utf-8") as fh:
-                            result = json.load(fh)
-                        os.remove(res_path)
-                        break
-                    except (OSError, ValueError):
-                        # Partial write by the game server; keep polling.
-                        pass
-                time.sleep(poll_delay)
-                poll_delay = min(0.05, poll_delay * 2)
+            found, result, err_reason = poll_bridge_response(
+                res_path, timeout=getattr(self.server, "rpg_rpc_timeout", 2.5)
+            )
 
-            # Remove req_path before sending the HTTP response so callers that
-            # inspect bridge_dir immediately after receiving 200/504 cannot
-            # race with the finally block cleanup.
-            try:
+            # Remove req_path before sending the response to avoid racing with finally.
+            with contextlib.suppress(OSError):
                 os.remove(req_path)
-            except OSError:
-                pass
 
-            if result is not None:
+            if found:
                 if isinstance(result, dict):
                     result = dict(result)
                     if "snapshot" in result:
@@ -572,15 +559,13 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
                     self._send_json(200, result)
                 else:
                     self._send_json(200, {"ok": True, "result": result})
+            elif err_reason == "invalid_bridge_response":
+                self._send_json(502, {"ok": False, "reason": "invalid_bridge_response"})
             else:
                 self._send_json(504, {"ok": False, "reason": "server_timeout"})
         finally:
-            # Always clean up the bridge request file and release the slots
-            # (H9/M11 + per-session inflight cap).
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(req_path)
-            except OSError:
-                pass
             sem.release()
             self.server.session_inflight_release(token)
 
@@ -590,7 +575,8 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/healthz":
             self.server.refresh_web_base_url()
-            self._send_empty(200, b"ok\n")
+            self.server.maybe_sweep_stale_bridge_files()
+            self._send_empty(200, b"ok\n", extra_headers=(("X-ReZE-Service", "fastdl"),))
             return
 
         if path == "/readyz":
@@ -650,19 +636,9 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_empty(403, b"403 Forbidden\n")
             return
 
-        # Open with O_NOFOLLOW and validate through fstat so the descriptor
-        # we serve is exactly the file we inspected (no TOCTOU window).
         try:
-            fd = os.open(real_target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        except OSError:
-            self._send_empty(404, b"404 Not Found\n")
-            return
-        try:
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode):
-                raise ValueError("not a regular file")
+            fd, st = open_regular_file_nofollow(real_target)
         except (OSError, ValueError):
-            os.close(fd)
             self._send_empty(404, b"404 Not Found\n")
             return
         fh = os.fdopen(fd, "rb")

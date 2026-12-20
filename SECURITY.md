@@ -6,7 +6,7 @@ ReZE is currently in **beta**. Only the active beta release line tracked in [`VE
 
 | Version Line | Supported |
 | --- | --- |
-| Active beta (`VERSION`, currently `3.0.0-beta.3`) | Yes |
+| Active beta (latest release tracked in [`VERSION`](VERSION)) | Yes |
 | Earlier beta/RC tags and historical `1.x` / `2.x` tags | No |
 
 Security fixes are backported only to the active line. Upgrade to the latest published release on [GitLab Releases](https://gitlab.com/reze-cs/reze/-/releases) or the matching container tag (`:beta` for beta releases).

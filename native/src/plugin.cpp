@@ -12,7 +12,7 @@ plugin_info_t Plugin_info = {
     META_INTERFACE_VERSION,
     "ReZE Native",
     reze::kNativeVersion,
-    __DATE__,
+    "reproducible", // Deterministic string instead of __DATE__ for reproducible builds.
     "ReZE",
     "https://gitlab.com/reze-cs/reze",
     "REZE",

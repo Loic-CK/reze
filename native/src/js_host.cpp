@@ -32,6 +32,7 @@ vm::VmStats g_stats{};
 WatchdogState g_watchdog{};
 int g_inJsDispatch = 0;
 bool g_reloadPending = false;
+uint64_t g_nextContextGeneration = 1;
 
 double ReadWatchdogScale() {
     static const double scale = [] {
@@ -156,6 +157,7 @@ void DestroyContextState(VmContextState* state) {
     JSContext* ctx = state->ctx;
 
     if (ctx) {
+        pbkdf2::CancelContextJobs(state);
         for (const int entityId : state->ownedEntities) {
             if (!engine::IsValidEntity(entityId)) continue;
             if (engine::IsBossEntity(entityId)) {
@@ -196,6 +198,7 @@ void DestroyContextState(VmContextState* state) {
             JS_FreeValue(ctx, state->ezRegistryHandler);
             state->ezRegistryHandler = JS_UNDEFINED;
         }
+        dispatch::FreeCancelPrototype(state);
 
         JS_SetContextOpaque(ctx, nullptr);
         JS_FreeContext(ctx);
@@ -349,7 +352,9 @@ bool Init(const std::string& scriptsDir) {
 }
 
 void Shutdown() {
+    pbkdf2::ShutdownWorker();
     storage::Flush(true);
+    storage::ShutdownWorker();
 
     if (g_active) {
         DestroyContextState(g_active);
@@ -404,11 +409,25 @@ bool Reload(std::string* outError) {
     const bool wasActive = (g_active != nullptr);
     if (wasActive) {
         dispatch::DispatchRaw(g_active, "prepare_reload", 0, nullptr);
+        if (JS_IsJobPending(g_rt)) {
+            // Drain live active-context jobs before creating/evaluating candidate
+            // so the shared g_rt job queue belongs strictly to candidate during eval.
+            WatchdogGuard drainWd(kCallbackWatchdogSec);
+            DrainPendingJobs(g_active->ctx);
+            if (JS_IsJobPending(g_rt)) {
+                const std::string err = "Cannot reload while active context has pending promise jobs";
+                g_stats.lastError = err;
+                if (outError) *outError = err;
+                engine::LogError(("[ReZE-JS ERROR] Reload aborted (previous context preserved): " + err + "\n").c_str());
+                return false;
+            }
+        }
         vm_internal::BeginReloadTransaction();
         storage::BeginReloadTransaction();
     }
 
     auto* candidate = new VmContextState();
+    candidate->generation = g_nextContextGeneration++;
     candidate->ctx = JS_NewContext(g_rt);
     if (!candidate->ctx) {
         delete candidate;
@@ -463,16 +482,6 @@ bool Reload(std::string* outError) {
             if (ok && !drained) {
                 ok = false;
                 errMsg = "Script reload exceeded pending-job limit";
-                wd.Expire();
-                for (int guard = 0; guard < 4096 && JS_IsJobPending(g_rt); ++guard) {
-                    JSContext* discardedCtx = nullptr;
-                    if (JS_ExecutePendingJob(g_rt, &discardedCtx) < 0) {
-                        ClearPendingException(discardedCtx ? discardedCtx : candidate->ctx);
-                    }
-                }
-                if (JS_IsJobPending(g_rt)) {
-                    errMsg += "; candidate jobs could not be drained";
-                }
             }
             if (ok && JS_IsPromise(evalRes)) {
                 const auto promiseState = JS_PromiseState(candidate->ctx, evalRes);
@@ -494,6 +503,19 @@ bool Reload(std::string* outError) {
         if (wd.Tripped() && ok) {
             ok = false;
             errMsg = "Script reload exceeded watchdog deadline";
+        }
+        if (!ok && JS_GetPendingJobContext(g_rt) == candidate->ctx) {
+            // JS_FreeContext does not remove rt->job_list entries for the freed
+            // context. Because g_active's queue was drained empty before eval,
+            // only candidate jobs exist here; expire the watchdog and flush them
+            // before DestroyContextState frees candidate->ctx.
+            wd.Expire();
+            while (JS_GetPendingJobContext(g_rt) == candidate->ctx) {
+                JSContext* discardedCtx = nullptr;
+                if (JS_ExecutePendingJob(g_rt, &discardedCtx) < 0) {
+                    ClearPendingException(discardedCtx ? discardedCtx : candidate->ctx);
+                }
+            }
         }
     }
 
@@ -532,22 +554,27 @@ bool Reload(std::string* outError) {
     }
 
     if (wasActive) {
+        // Commit right after the irreversible context swap and oldState teardown:
+        // once oldState is destroyed there is no context to roll back to, so
+        // after_reload runs as a post-commit notification on the new context.
+        storage::CommitReloadTransaction();
+        vm_internal::CommitReloadTransaction();
         ++g_stats.reloadCount;
     }
     g_stats.lastReloadMs = (NowMonotonicSec() - t0) * 1000.0;
     g_stats.lastError.clear();
     FlushJsOutput(candidate);
 
-    // Notify after_reload on the newly active context
+    // Notify after_reload on the newly active context (post-commit)
     if (wasActive && dispatch::HasListeners(g_active, "after_reload")) {
+        const auto excBefore = g_stats.exceptionsCaught;
+        const auto wdBefore = g_stats.watchdogTrips;
         JSValue arg = JS_NewUint32(g_active->ctx, g_stats.reloadCount);
         dispatch::DispatchRaw(g_active, "after_reload", 1, &arg);
         JS_FreeValue(g_active->ctx, arg);
-    }
-
-    if (wasActive) {
-        storage::CommitReloadTransaction();
-        vm_internal::CommitReloadTransaction();
+        if (g_stats.exceptionsCaught > excBefore || g_stats.watchdogTrips > wdBefore) {
+            engine::LogError("[ReZE-JS ERROR] after_reload listener failed after reload commit\n");
+        }
     }
 
     return true;
@@ -633,7 +660,12 @@ void PumpFrame(double gameTime) {
         }
     }
 
-    // 2. Drain any residual promise jobs
+    // 2. Resolve completed async PBKDF2 jobs
+    if (g_active && g_active->ctx) {
+        pbkdf2::DrainCompleted(g_active);
+    }
+
+    // 3. Drain any residual promise jobs
     if (g_active && g_active->ctx && JS_IsJobPending(g_rt)) {
         JsDispatchGuard dispatchGuard;
         WatchdogGuard wd(kCallbackWatchdogSec);

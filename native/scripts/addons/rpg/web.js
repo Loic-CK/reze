@@ -33,6 +33,7 @@ const IDLE_BRIDGE_POLL_INTERVAL_MS = 1000;
 
 const webSessions = new Map(); // token -> { token, playerId, profileId, expiresAt }
 const resSeenAt = new Map(); // res_<id>.json file name -> first-seen ms (M9)
+const webUnsubs = [];
 let lastSessionSweepMs = 0;
 let lastBridgePollMs = 0;
 let randomHexCounter = 0;
@@ -335,11 +336,26 @@ function rotateWebSessionToken(sess) {
   return newToken;
 }
 
+function unsubscribeWebListeners() {
+  while (webUnsubs.length > 0) {
+    const fn = webUnsubs.pop();
+    try {
+      if (typeof fn === "function") fn();
+    } catch (_err) {
+      // best-effort teardown
+    }
+  }
+}
+
 export function cleanupRpgWebSessions() {
+  unsubscribeWebListeners();
   for (const [t] of webSessions) {
     reze.server.deleteFile(`${SESSIONS_DIR}/${t}.json`);
   }
   webSessions.clear();
+  resSeenAt.clear();
+  lastSessionSweepMs = 0;
+  lastBridgePollMs = 0;
 }
 
 // MOTD launcher: opens the web Skill Tree in the player's MOTD window and
@@ -430,11 +446,82 @@ export function pollWebBridge() {
         continue;
       }
 
+      const writeBridgeResponse = (targetSess, targetResPath, res, tokenToEmit, tsSec) => {
+        targetSess.expiresAt = tsSec + SESSION_TTL_SEC;
+        const snap = buildWebSnapshot(targetSess.playerId);
+        writeSessionFile(targetSess, snap);
+        const payload = {
+          ok: Boolean(res && res.ok),
+          reason: (res && res.reason) || "",
+          snapshot: snap,
+        };
+        if (tokenToEmit) payload.newToken = tokenToEmit;
+        reze.server.writeFileAtomic(targetResPath, JSON.stringify(payload), false);
+      };
+
       const action = String(req.action || "");
       const treeKey = String(req.treeKey || "human");
       const nodeId = String(req.nodeId || "");
-      let newToken = "";
       try {
+        if (action === "register" || action === "login") {
+          const origToken = sess.token;
+          const origPlayerId = sess.playerId;
+          const origUserId = slot.userId;
+          const pl = reze.players.byId(origPlayerId);
+          let pendingAuth = null;
+
+          if (action === "register") {
+            if (pl && pl.connected && !pl.bot && typeof profiles.registerAccountAsync === "function") {
+              pendingAuth = profiles.registerAccountAsync(origPlayerId, req.username, req.password);
+            } else if (sess.profileId && typeof profiles.registerProfileAccountAsync === "function") {
+              // bot / synthetic test slot: register directly on the bound profile
+              pendingAuth = profiles.registerProfileAccountAsync(sess.profileId, req.username, req.password);
+            } else {
+              pendingAuth = Promise.resolve({ ok: false, reason: "auth_unavailable" });
+            }
+          } else {
+            if (pl && pl.connected && !pl.bot && typeof profiles.loginAccountAsync === "function") {
+              pendingAuth = profiles.loginAccountAsync(origPlayerId, req.username, req.password);
+            } else if (typeof profiles.verifyAccountLoginAsync === "function") {
+              pendingAuth = profiles.verifyAccountLoginAsync(req.username, req.password).then((v) => (
+                v && v.ok
+                  ? { ok: true, reason: "logged in", profile: v.profile }
+                  : { ok: false, reason: (v && v.reason) || "login_failed" }
+              ));
+            } else {
+              pendingAuth = Promise.resolve({ ok: false, reason: "auth_unavailable" });
+            }
+          }
+
+          pendingAuth
+            .then((res) => {
+              const curSlot = reze.players.byId(origPlayerId);
+              if (webSessions.get(origToken) !== sess || !curSlot || !curSlot.connected || curSlot.userId !== origUserId) {
+                reze.server.writeFileAtomic(
+                  resPath,
+                  JSON.stringify({ ok: false, reason: "invalid_or_expired_session", snapshot: null }),
+                  false
+                );
+                return;
+              }
+              if (action === "login" && res && res.ok && res.profile && res.profile.profileId) {
+                sess.profileId = res.profile.profileId;
+              }
+              // Successful auth rotates the session token (fixation guard).
+              const rotatedToken = res && res.ok ? rotateWebSessionToken(sess) : "";
+              writeBridgeResponse(sess, resPath, res, rotatedToken, Math.floor(Date.now() / 1000));
+            })
+            .catch((err) => {
+              reze.server.error(`[ReZE RPG] web bridge error (${reqId}): ${err}`);
+              reze.server.writeFileAtomic(
+                resPath,
+                JSON.stringify({ ok: false, reason: "internal_error", snapshot: null }),
+                false
+              );
+            });
+          continue;
+        }
+
         let res = { ok: false, reason: "unknown_action" };
         switch (action) {
           case "allocate":
@@ -452,33 +539,6 @@ export function pollWebBridge() {
             else res = respecTree(sess.playerId, treeKey);
             break;
           }
-          case "register": {
-            const pl = reze.players.byId(sess.playerId);
-            if (pl && pl.connected && !pl.bot && typeof profiles.registerAccount === "function") {
-              res = profiles.registerAccount(sess.playerId, req.username, req.password);
-            } else if (sess.profileId && typeof profiles.registerProfileAccount === "function") {
-              // bot / synthetic test slot: register directly on the bound profile
-              res = profiles.registerProfileAccount(sess.profileId, req.username, req.password);
-            }
-            // Successful registration rotates the session token (fixation guard).
-            if (res && res.ok) newToken = rotateWebSessionToken(sess);
-            break;
-          }
-          case "login": {
-            const pl = reze.players.byId(sess.playerId);
-            if (pl && pl.connected && !pl.bot && typeof profiles.loginAccount === "function") {
-              res = profiles.loginAccount(sess.playerId, req.username, req.password);
-              if (res && res.ok && res.profile && res.profile.profileId) sess.profileId = res.profile.profileId;
-            } else if (typeof profiles.verifyAccountLogin === "function") {
-              const v = profiles.verifyAccountLogin(req.username, req.password);
-              res = v && v.ok ? { ok: true, reason: "logged in" } : { ok: false, reason: (v && v.reason) || "login_failed" };
-              if (v && v.ok && v.profile && v.profile.profileId) sess.profileId = v.profile.profileId;
-            }
-            // Successful login rotates the guest token so the pre-auth session
-            // can never be replayed after authentication.
-            if (res && res.ok) newToken = rotateWebSessionToken(sess);
-            break;
-          }
           case "refresh": {
             // Same account-swap guard as allocate/refund/respec.
             const curProf = profiles.getProfile(sess.playerId);
@@ -494,16 +554,7 @@ export function pollWebBridge() {
             break;
         }
 
-        sess.expiresAt = nowSec + SESSION_TTL_SEC;
-        const snap = buildWebSnapshot(sess.playerId);
-        writeSessionFile(sess, snap);
-        const payload = {
-          ok: Boolean(res && res.ok),
-          reason: (res && res.reason) || "",
-          snapshot: snap,
-        };
-        if (newToken) payload.newToken = newToken;
-        reze.server.writeFileAtomic(resPath, JSON.stringify(payload), false);
+        writeBridgeResponse(sess, resPath, res, "", nowSec);
       } catch (err) {
         reze.server.error(`[ReZE RPG] web bridge error (${reqId}): ${err}`);
         reze.server.writeFileAtomic(
@@ -531,8 +582,12 @@ function pollWebBridgeOnTick() {
 }
 
 export function registerRpgWebListeners() {
-  reze.on("tick_10hz", pollWebBridgeOnTick);
-  reze.on("player_disconnect", (ev) => {
+  unsubscribeWebListeners();
+  const track = (unsub) => {
+    if (typeof unsub === "function") webUnsubs.push(unsub);
+  };
+  track(reze.on("tick_10hz", pollWebBridgeOnTick));
+  track(reze.on("player_disconnect", (ev) => {
     if (ev && ev.playerId >= 1) cleanupWebSessionsForPlayer(ev.playerId);
-  });
+  }));
 }

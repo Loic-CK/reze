@@ -29,7 +29,6 @@ from fastdl_security import (  # noqa: E402
     ALLOWED_EXTENSIONS,
     ALLOWED_TOP_DIRS,
     _load_valid_session,
-    _REDACT_TOKEN_RE,
     _sanitize_snapshot,
     _TokenBucket,
     is_allowed_fastdl_relpath,

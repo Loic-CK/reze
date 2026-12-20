@@ -1,16 +1,26 @@
 # GCP Cloud Build — Branch / MR verification pipeline (Always Free e2-standard-2).
 #
 # Optimizations:
-#   - Uses pre-baked CI images (ci-lint:bookworm, ci-native:bullseye) with zero apt-get
-#     and pre-fetched SDKs (/opt/reze-sdk).
+#   - Uses pre-baked CI images pinned by tag and immutable @sha256 digest
+#     (overridable via _CI_LINT_IMAGE_REF / _CI_NATIVE_IMAGE_REF after
+#     reze-ci-images refreshes; see docs/GCP_CI.md).
 #   - Verifies the current VERSION line already has its matching release tag.
 #   - Skips native C++ compilation & tarball smoke on docs/CI-only commits while still
 #     running gitops-check and Python/JS unit tests.
 #   - Parallel DAG: hygiene-and-tests runs concurrently with build-native.
 #   - Zero secrets required (safe for public repositories and external MRs).
+#
+# Full HLDS `.scenario` E2E tests do NOT run in Cloud Build because Valve HLDS
+# AppID 90 cannot be redistributed in CI images and anonymous SteamCMD download
+# + runtime duration exceed the Always Free 2,500 min/month budget and PR latency
+# target. Run `scripts/run-nightly-e2e.sh` on a self-hosted x86_64 runner instead.
 
 substitutions:
   _REGISTRY_IMAGE: 'registry.gitlab.com/reze-cs/reze'
+  # Pinned by tag + immutable manifest digest from registry.gitlab.com/reze-cs/reze.
+  # Refresh after reze-ci-images runs (see docs/GCP_CI.md).
+  _CI_LINT_IMAGE_REF: 'ci-lint:bookworm@sha256:922cec9c169dc78d0d3da8238257263ce5e80d6b4e3234a8e63a890c35029bc1'
+  _CI_NATIVE_IMAGE_REF: 'ci-native:bullseye@sha256:f8423ea7fb4f40e8c7d41c5bec78fe8051e65a194f0d1e11bcec66854e62cbc2'
   _GITLAB_PROJECT_ENCODED: 'reze-cs%2Freze'
   # Populated automatically on Cloud Build MR triggers; empty on push triggers.
   _BASE_BRANCH: ''
@@ -34,7 +44,7 @@ steps:
         fi
 
   - id: 'check-release-line'
-    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    name: '${_REGISTRY_IMAGE}/${_CI_LINT_IMAGE_REF}'
     entrypoint: 'bash'
     env:
       - 'GITLAB_PROJECT_ENCODED=${_GITLAB_PROJECT_ENCODED}'
@@ -42,7 +52,7 @@ steps:
       - 'scripts/ci/check-release-line.sh'
 
   - id: 'check-skip'
-    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    name: '${_REGISTRY_IMAGE}/${_CI_LINT_IMAGE_REF}'
     waitFor: ['check-release-line']
     entrypoint: 'bash'
     env:
@@ -53,7 +63,7 @@ steps:
       - 'scripts/ci/should-skip-branch-build.sh'
 
   - id: 'hygiene-and-tests'
-    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    name: '${_REGISTRY_IMAGE}/${_CI_LINT_IMAGE_REF}'
     waitFor: ['check-skip']
     entrypoint: 'bash'
     args:
@@ -65,7 +75,7 @@ steps:
         python3 -m unittest discover -s tests -p "test_*.py" -v
 
   - id: 'build-native'
-    name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
+    name: '${_REGISTRY_IMAGE}/${_CI_NATIVE_IMAGE_REF}'
     waitFor: ['check-skip']
     entrypoint: 'bash'
     env:
@@ -82,7 +92,7 @@ steps:
         ./scripts/ci/build-and-package.sh "$$SHORT_SHA"
 
   - id: 'native-abi-contract'
-    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    name: '${_REGISTRY_IMAGE}/${_CI_LINT_IMAGE_REF}'
     waitFor: ['build-native']
     entrypoint: 'bash'
     args:
@@ -97,7 +107,7 @@ steps:
         REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v
 
   - id: 'native-sdk-tests'
-    name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
+    name: '${_REGISTRY_IMAGE}/${_CI_NATIVE_IMAGE_REF}'
     waitFor: ['build-native']
     entrypoint: 'bash'
     args:
@@ -117,7 +127,7 @@ steps:
         REZE_REQUIRE_SDK_TESTS=1 python3 -m unittest tests.test_bot_vehicles.BotVehiclesTest.test_cpp_train_unblock_cabin_nudge_and_semiclip -v
 
   - id: 'package-smoke'
-    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    name: '${_REGISTRY_IMAGE}/${_CI_LINT_IMAGE_REF}'
     waitFor: ['build-native']
     entrypoint: 'bash'
     args:

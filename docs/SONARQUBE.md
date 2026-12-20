@@ -78,8 +78,15 @@ docker run --rm \
   `sonar.coverage.exclusions`.
 - `ci-lint:bookworm` ([`scripts/docker/ci-builder.Dockerfile`](../scripts/docker/ci-builder.Dockerfile))
   pre-bakes `default-jre-headless` and `python3-coverage` so `run-coverage` and
-  `sonar-scan` avoid runtime `apt-get` installs once rebuilt (with fallback
-  guards in `cloudbuild.sonar.yaml` for older published image tags).
+  `sonar-scan` avoid runtime `apt-get` installs once `reze-ci-images` rebuilds
+  and publishes the updated image. The conditional `apt-get install` blocks in
+  [`cloudbuild.sonar.yaml`](../cloudbuild.sonar.yaml) are compatibility
+  fallbacks for older published `ci-lint:bookworm` tags only; `ci-lint` keeps
+  these packages minimal (headless JRE only, no full JDK) to stay fast on
+  Always Free `e2-standard-2` workers.
+- `check-sonar-config` creates `/workspace/.sonar-scanner` with least-privilege
+  ownership (`chown 1000:1000` and `chmod 0755`, matching the uid 1000 runtime
+  user of `sonarsource/sonar-scanner-cli`) instead of world-writable `0777`.
 - [`cloudbuild.sonar.yaml`](../cloudbuild.sonar.yaml) stages the pinned
   `sonarsource/sonar-scanner-cli` binaries into `/workspace/.sonar-scanner` and
   runs them inside `ci-lint:bookworm`.
@@ -97,3 +104,6 @@ docker run --rm \
      reflects real test coverage rather than a synthetic `0.0%`).
   3. Three consecutive `main` runs of `reze-sonar-main` complete green with a
      passing Quality Gate and the maintainer approves enabling blocking mode.
+  Once those exit criteria pass, enable blocking Quality Gate waits by setting
+  `_SONAR_WAIT_GATE: 'true'` in `cloudbuild.sonar.yaml` (or overriding the
+  trigger substitution `_SONAR_WAIT_GATE=true`).

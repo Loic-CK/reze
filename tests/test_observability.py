@@ -94,13 +94,25 @@ class FastDLObservabilityTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body, "ok\n")
         self.assertIn("text/plain", headers.get("Content-Type", ""))
+        self.assertEqual(headers.get("X-ReZE-Service"), "fastdl")
 
     def test_readyz_absent_fresh_stale_and_invalid(self):
         status, _h, body = _get(self.port, "/readyz")
-        self.assertEqual(status, 200)
+        self.assertEqual(status, 503)
         data = json.loads(body)
-        self.assertTrue(data["ready"])
+        self.assertFalse(data["ok"])
+        self.assertFalse(data["ready"])
+        self.assertEqual(data["reason"], "snapshot_absent")
         self.assertFalse(data["snapshotPresent"])
+        self.assertEqual(data["maxSnapshotAgeSeconds"], 120.0)
+
+        with mock.patch.dict(os.environ, {"FASTDL_REQUIRE_SNAPSHOT": "0"}, clear=False):
+            status, _h, body = _get(self.port, "/readyz")
+            self.assertEqual(status, 200)
+            data = json.loads(body)
+            self.assertTrue(data["ok"])
+            self.assertTrue(data["ready"])
+            self.assertFalse(data["snapshotPresent"])
 
         self._write_snapshot({"updatedAt": time.time() - 5, "totalPlayers": 4, "maxPlayers": 32})
         status, _h, body = _get(self.port, "/readyz")
@@ -311,6 +323,81 @@ class DeadLetterAndHeartbeatTests(unittest.TestCase):
             fh.write("{bad")
         res = subprocess.run(["bash", script, "status"], env=env, capture_output=True, text=True)
         self.assertIn("heartbeat=invalid (WARN)", res.stdout)
+
+
+class FastDLProcessRotationTests(unittest.TestCase):
+    def test_stdio_fds_follow_rollover_and_sighup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = os.path.join(tmp, "daemon.log")
+            code = f"""
+import logging
+import os
+import signal
+import stat
+import sys
+
+sys.path.insert(0, {str(FASTDL_DIR)!r})
+import fastdl_process
+
+log_path = {log_path!r}
+fastdl_process._STDIO_LOG_PATH = os.path.abspath(log_path)
+fastdl_process._install_sighup_handler()
+fd = os.open(log_path, fastdl_process._LOG_OPEN_FLAGS, 0o600)
+os.dup2(fd, 1)
+os.dup2(fd, 2)
+os.close(fd)
+
+logger = logging.getLogger("rot-test")
+logger.setLevel(logging.INFO)
+handler = fastdl_process._SecureRotatingFileHandler(log_path, maxBytes=1024, backupCount=2)
+logger.addHandler(handler)
+
+os.write(1, b"stdout-before\\n")
+os.write(2, b"stderr-before\\n")
+ino_before = os.fstat(1).st_ino
+assert ino_before == os.fstat(2).st_ino == os.stat(log_path).st_ino
+
+handler.doRollover()
+ino_after = os.stat(log_path).st_ino
+assert ino_after != ino_before
+assert os.fstat(1).st_ino == ino_after
+assert os.fstat(2).st_ino == ino_after
+assert stat.S_IMODE(os.stat(log_path).st_mode) == 0o600
+os.write(1, b"stdout-after\\n")
+os.write(2, b"stderr-after\\n")
+
+# Simulate external logrotate rename + SIGHUP.
+os.rename(log_path, log_path + ".ext")
+os.kill(os.getpid(), signal.SIGHUP)
+ino_hup = os.stat(log_path).st_ino
+assert ino_hup != ino_after
+assert os.fstat(1).st_ino == ino_hup
+assert os.fstat(2).st_ino == ino_hup
+assert stat.S_IMODE(os.stat(log_path).st_mode) == 0o600
+os.write(1, b"stdout-hup\\n")
+logger.info("handler-hup")
+handler.flush()
+assert os.fstat(handler.stream.fileno()).st_ino == ino_hup
+"""
+            res = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+            with open(log_path + ".1", "r", encoding="utf-8") as fh:
+                rotated = fh.read()
+            self.assertIn("stdout-before", rotated)
+            self.assertIn("stderr-before", rotated)
+            self.assertNotIn("stdout-after", rotated)
+
+            with open(log_path + ".ext", "r", encoding="utf-8") as fh:
+                ext_rotated = fh.read()
+            self.assertIn("stdout-after", ext_rotated)
+            self.assertIn("stderr-after", ext_rotated)
+            self.assertNotIn("stdout-hup", ext_rotated)
+
+            with open(log_path, "r", encoding="utf-8") as fh:
+                current = fh.read()
+            self.assertIn("stdout-hup", current)
+            self.assertIn("handler-hup", current)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,176 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Completed Bar Raiser P1 follow-ups:
+  - **Async PBKDF2 worker (`native/src/js/pbkdf2_worker.cpp`,
+    `native/src/js_host.cpp`, `native/src/js_bindings/server.cpp`,
+    `native/scripts/modules/profiles/auth.js`,
+    `native/scripts/modules/profiles/runtime.js`,
+    `native/scripts/modules/profiles.js`, `native/scripts/addons/rpg/web.js`,
+    `native/scripts/types/reze.d.ts`):** Added
+    `reze.server.hashPasswordPbkdf2Async` backed by a `PT_NEVER`-safe RAII
+    worker thread (bounded queue of 32 rejecting with `"pbkdf2_queue_full"`,
+    context-generation cancellation before `JS_FreeContext`), added `*Async`
+    profile auth helpers with post-`await` disconnect/`userId`/race guards, and
+    switched live `/register`, `/login`, `/changepass`,
+    `reze_profile_resetpass`, and RPG web RPC auth off the 1000 Hz game thread.
+    Regenerated `docs/REZE_API.md` and `docs/reze-api.json` and added async
+    selftest coverage in
+    `native/scripts/tests/standalone_selftest/materia_profiles.js`.
+  - **Authenticated backups & stderr drain (`scripts/backup.sh`,
+    `tests/test_backup.py`):** Replaced unauthenticated `-aes-256-cbc` output
+    with a versioned `REZEENC1` Encrypt-then-MAC envelope (PBKDF2-HMAC-SHA256
+    600k with domain-separated encryption/MAC keys, `hmac.compare_digest`
+    verified before decrypting, derived key passed via `fd`), and added
+    concurrent daemon stderr draining (16 KiB cap) to avoid 64 KiB pipe
+    deadlocks.
+  - **CI digest pinning, `res_path` unlink guard, and test split
+    (`cloudbuild.yaml`, `docs/GCP_CI.md`, `tests/test_gcp_ci.py`,
+    `scripts/fastdl/fastdl_security.py`, `tests/test_fastdl_chaos.py`,
+    `tests/test_release_pipeline.py`,
+    `tests/test_release_pipeline_publish.py`):** Pinned `ci-lint:bookworm` and
+    `ci-native:bullseye` to immutable `@sha256:...` manifest digests; re-checked
+    `stat.S_ISREG(os.lstat(res_path).st_mode)` before unlinking oversized
+    bridge responses; split `tests/test_release_pipeline.py` (1,000 lines) into
+    two suites under 600 lines each.
+  - **Test-boss event isolation (`native/scripts/addons/boss_objectives.js`,
+    `native/scripts/tests/standalone_selftest/bosses_objectives.js`,
+    `tests/boss_test_mode_test.mjs`):** Gated `core.emit("boss_defeated", ...)`
+    on `!boss.testMode` and updated selftest and regression tests.
+
+- Remediated security surface and test-honesty audit findings:
+  - **FastDL / RPG bridge & webhook hardening (`scripts/fastdl.py`,
+    `scripts/fastdl/fastdl_security.py`, `scripts/fastdl/fastdl_server.py`,
+    `scripts/fastdl/fastdl_http.py`, `scripts/fastdl/fastdl_webhooks.py`,
+    `scripts/web/rpg_tree.html`):** Moved `format_discord_payload` and JSON
+    serialization inside `_process_file`'s `try/except` so malformed outbox
+    events dead-letter instead of stranding `.inflight.*`; stripped backticks
+    in Discord report `auth_id`/`hwid` spans; consolidated canonical
+    `open_regular_file_nofollow`, `read_json_file_nofollow`,
+    `poll_bridge_response` (256 KiB cap), and `sweep_stale_bridge_files`
+    helpers in `fastdl_security.py` and applied `O_NOFOLLOW` + `fstat(S_ISREG)`
+    + size caps across `res_path`, `/rpg/assets/*`, `discord_server_state.json`,
+    `webhook.secret.json`, and outbox reads (bringing `fastdl_http.py` back
+    under 700 lines); swept stale orphaned `req_*.json(.tmp)`/`res_*.json` on
+    startup and periodically; looped `unquote_plus` to a fixed point (up to 5
+    rounds) to redact multi-encoded token query keys and removed dead
+    `_REDACT_TOKEN_RE`; tightened `/rpg` CSP with
+    `object-src 'none'; form-action 'self'` and updated `rpg_tree.html` to
+    document `rpg.web.allow_http_ip` accurately.
+  - **Security docs & test-honesty upgrades (`SECURITY.md`,
+    `tests/test_performance_regressions.py`, `tests/test_shop_menu_limits.py`):**
+    Replaced the stale hardcoded `3.0.0-beta.3` string in `SECURITY.md` with
+    the active beta line tracked in `VERSION`; replaced brittle exact-variable
+    source greps in `test_performance_regressions.py` with comment-stripped
+    structural invariants for `PumpFrame`/`AddTimer`, `html.parser` attribute
+    checks for deferred `/rpg/assets/*` scripts, and Node `vm` execution of
+    `rpg_tree.js`; and moved `kMaxMenuBodyBytes <= 500` enforcement into a
+    compiled C++ `static_assert` in `test_shop_menu_limits.py`.
+- Remediated SRE, operational readiness, supervision, IPC, backup, and CI/CD
+  audit findings:
+  - **Runtime daemons & FastDL (`start.sh`, `deploy/Caddyfile.example`,
+    `scripts/deploy.sh`, `scripts/fastdl.sh`, `scripts/fastdl/fastdl_process.py`,
+    `scripts/fastdl/fastdl_http.py`):** Allowed non-loopback `http://` (and
+    warned on `https://`) `sv_downloadurl` origins from `web_base_url.txt`,
+    warned when UDP IP auto-detection returns RFC1918/loopback/CGNAT/link-local
+    addresses, changed `/readyz` to return HTTP `503 snapshot_absent` when
+    `discord_server_state.json` is missing (`FASTDL_REQUIRE_SNAPSHOT=0` opt-out
+    for static-only FastDL), reopened stdio fds on `doRollover()` and `SIGHUP`
+    to stop rotated-inode log leaks, required `X-ReZE-Service: fastdl` on
+    `/healthz` before adopting an existing listener, and made `deploy.sh` exit
+    non-zero when `amxxpc` fails to compile `reze_ez_xvars.sma`.
+  - **Discord file-IPC & dead-letter handling (`scripts/discord_bot/bridge.py`,
+    `scripts/discord_bot/workers.py`):** Added `fsync` before atomic request
+    rename, distinguished malformed `res_*.json` (`bad_response`) from
+    `server_offline`, added `O_NOFOLLOW`/size-cap guards and stale response
+    sweeping/queue accounting, stopped deleting outbox files on dead-letter
+    `OSError`, and logged warnings when dead-letter eviction exceeds 200 files.
+  - **Streaming & encrypted backups (`scripts/backup.sh`):** Streamed
+    `--volume` backups directly from Docker tar into gzipped archives without
+    2× uncompressed temp staging, added plaintext-secret warnings, and added
+    optional `--encrypt` (`--passphrase-file` / `--passphrase-env`) via
+    `openssl enc -aes-256-cbc -pbkdf2 -iter 600000` with `verify`/`restore`
+    support.
+  - **CI/CD, Docker, and sidecar supervision (`cloudbuild*.yaml`,
+    `scripts/ci/release-gitlab.sh`, `scripts/docker/production-entrypoint.sh`,
+    `scripts/docker/production.Dockerfile`, `deploy/reze*.service`,
+    `deploy/compose.yaml`):** Persisted and checksummed Syft CycloneDX SBOMs as
+    immutable `reze-server-sbom` release assets via a dedicated `upload-sbom`
+    step, replaced `chmod 0777 .sonar-scanner` with `chown 1000:1000` + `0755`,
+    wrote `.reze-seeded-version` atomically *after* `configure-cstrike`, removed
+    non-reproducible `apt-get upgrade -y`, parameterized `_CI_LINT_IMAGE_REF` /
+    `_CI_NATIVE_IMAGE_REF` in `cloudbuild.yaml`, documented nightly E2E runner
+    scope, and added hardened foreground companion units
+    `deploy/reze-fastdl.service` and `deploy/reze-discord.service`.
+  - Updated `docs/runbooks/fastdl-outage.md` and `docs/OPERATIONS.md` for
+    `/readyz` `503 snapshot_absent` and `X-ReZE-Service: fastdl`.
+- Remediated JS platform, hot-reload lifecycle, and addon consistency audit
+  findings:
+  - **Bootstrap & core lifecycle (`main.js`, `core/startup_diagnostics.js`,
+    `core/config.js`, `core/engine/runtime.js`, `modules/director.js`,
+    `modules/profiles.js`):** Extracted startup diagnostics and console status
+    helpers from `main.js` (949 → 628 lines), exported canonical `CONFIG_DIRS`,
+    `DOMAINS`, and custom-config regexes from `core/config.js`, consolidated
+    duplicate `reze.on("after_reload")` listeners into one, added `cleanupCore`,
+    `snapshotDirector`/`cleanupDirector`, and
+    `snapshotProfiles`/`restoreProfiles`/`cleanupProfiles`, and strengthened
+    `tests/test_js_lifecycle_contract.py`.
+  - **Test-boss reward isolation & bosses/RPG cleanup (`addons/bosses/`,
+    `addons/rpg/`):** Prevented `boss.testMode` bosses from emitting
+    `boss_damage_post` or `boss_defeated_participants`, incrementing RPG career
+    counters, or awarding AP/XP bonuses (regression test in
+    `tests/boss_test_mode_test.mjs` / `tests/test_boss_test_mode.py`); reused
+    canonical `makeCancellable` from `core/utils.js`; refactored sprawling flat
+    boss factory bags into grouped objects; wired `cleanupBosses` and
+    `cleanupRpg` (clearing `resSeenAt`, polling timestamps, and
+    `tick_10hz`/`player_disconnect` listeners in `addons/rpg/web.js`).
+  - **Addon hot-reload & command unification (`addons/ez_compat/`,
+    `addons/lasers/`, `addons/bots/`):** Added validated
+    `snapshotEzCompat`/`restoreEzCompat`/`cleanupEzCompat` for all 21 JS-side
+    per-player fields (updating `docs/ESCAPERS_ZONE_COMPAT.md` and adding
+    `tests/ez_compat_lifecycle_test.mjs`); added `cleanupLasers` and migrated
+    all 5 laser commands to unified `commands.registerCommand`
+    (`tests/lasers_lifecycle_test.mjs`); replaced raw reload hooks in `bots`
+    with `snapshotBots`/`restoreBots`/`cleanupBots`.
+- Remediated native C++ / QuickJS-ng / crypto systems audit findings:
+  - **Reload & job-drain safety (`js_host.cpp`):** Drained live `g_active` jobs
+    before booting reload candidates and drained only `candidate->ctx` jobs
+    via `JS_GetPendingJobContext` on failure so shared `JSRuntime` jobs from
+    the active context are never poisoned; committed the reload transaction
+    immediately after the irreversible context swap and logged `after_reload`
+    exceptions/watchdog trips.
+  - **Async storage I/O (`js/storage.cpp`, `js/host_internal.h`):** Offloaded
+    non-forced 15s `storage.json` flushes (`open`/`write`/`fsync`/`rename`/dir
+    `fsync`) to a dedicated coalescing background writer thread while keeping
+    forced/shutdown flushes strictly ordered and durable, coordinating reload
+    transactions, and removing the redundant `Bridge*` pass-through wrappers.
+  - **File writes & PBKDF2 (`js_bindings/server.cpp`):** Moved
+    `RecordFileMutation(full)` right before `rename` (preserving pre-write
+    rollback snapshots while skipping unnecessary reads on failed writes) and
+    optimized `HashPasswordPbkdf2Hex` with word-domain `Sha256TransformBlock32`,
+    stack salt buffer, and lookup-table hex encoding.
+  - **Event dispatch overhead (`js/events.cpp`, `js/dispatch.cpp`):** Added
+    transparent `std::string_view` lookup to eliminate duplicate map lookups
+    and temporary `std::string` allocations, cached one per-context `cancel`
+    prototype for cancellable events (freed in `DestroyContextState`), and
+    updated `scripts/reze_api_parser.py` to recognize `DispatchResolved`.
+  - **Core engine & world bugs:** Preserved `ParseEntityText` validity on empty
+    BSP entity lumps (`bsp_parser.cpp`), fixed `Hook_ApplyMultiDamage` mixed
+    batch suppression (`bridge/regame_hooks.cpp`), sampled laser sweeps using
+    `max(|dA|, |dB|)` (`laser_engine.cpp`), validated `origin` finiteness and
+    capped `g_Buckets` at 16 (`world_ui.cpp`), replaced `__DATE__` with
+    `"reproducible"` (`plugin.cpp`), and added `sigaltstack` + `SA_ONSTACK`
+    support (`bridge/crash_handler.cpp`).
+  - **Crypto hardening & KATs (`bridge/nextclient_crypto.cpp`,
+    `crypto_sha256.h`):** Tightened X.690 DER length/integer canonicalization,
+    RFC 3279 SPKI `AlgorithmIdentifier` NULL check, and RFC 7468 Base64 padding
+    validation; converted `Sha256Raw` to streaming 64-byte stack chunks with
+    `std::rotr`; added FIPS 180-4 SHA-256 KAT (`tests/test_crypto_sha256.py`)
+    and DER/PKCS#1 v1.5 negative edge-case tests (`tests/test_nextclient.py`).
+  - **Native docs (`docs/NATIVE_ARCHITECTURE.md`):** Updated stale
+    `reapi_bridge.cpp`/`plugin.cpp` descriptions, listed all `nextclient.cpp`
+    ReHLDS hooks, and documented runtime `CBaseEntity::Use` vtable patching
+    (`bridge/regame_support.cpp` / `bridge/regame_lifecycle.cpp`).
 - Resolved medium-severity audit findings across onboarding, migration tooling,
   runtime logs/perf, gameplay defaults, docs, and the `/rpg` web UI:
   - **TRUTH-01:** Updated pinned Docker release tag example in `README.md` from

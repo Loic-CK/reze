@@ -1,7 +1,9 @@
 #include "bridge/crash_handler.h"
 
+#include <algorithm>
 #include <csignal>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -20,13 +22,20 @@ constexpr size_t kMapBufSize = 64;
 constexpr size_t kEventBufSize = 96;
 constexpr size_t kLogPathBufSize = 512;
 constexpr int kMaxBacktraceFrames = 32;
+constexpr size_t kAltStackSize = 64u * 1024u;
 
 char g_mapName[kMapBufSize] = "unknown";
 char g_lastEvent[kEventBufSize] = "none";
 char g_crashLogPath[kLogPathBufSize] = {};
 bool g_hasCrashLogPath = false;
 
+alignas(16) uint8_t g_altStackBuf[kAltStackSize]{};
+void* g_dynAltStack = nullptr;
+stack_t g_prevAltStack{};
+bool g_altStackInstalled = false;
+
 struct sigaction g_prevActions[kNumCrashSignals]{};
+bool g_actionInstalled[kNumCrashSignals]{};
 bool g_installed = false;
 volatile sig_atomic_t g_inCrashHandler = 0;
 
@@ -126,9 +135,21 @@ const char* SignalName(int sig) {
     }
 }
 
+void RestoreAltStack() {
+    if (!g_altStackInstalled) return;
+    if ((g_prevAltStack.ss_flags & SS_ONSTACK) == 0 &&
+        ::sigaltstack(&g_prevAltStack, nullptr) == 0) {
+        g_altStackInstalled = false;
+        if (g_dynAltStack) {
+            std::free(g_dynAltStack);
+            g_dynAltStack = nullptr;
+        }
+    }
+}
+
 void RestorePriorAction(int sig) {
     for (size_t i = 0; i < kNumCrashSignals; ++i) {
-        if (kCrashSignals[i] == sig) {
+        if (kCrashSignals[i] == sig && g_actionInstalled[i]) {
             ::sigaction(sig, &g_prevActions[i], nullptr);
             return;
         }
@@ -203,16 +224,54 @@ void CrashHandlerInstall(const char* logDir) {
     void* warmup[1];
     (void)::backtrace(warmup, 1);
 
+    // Register an alternate signal stack sized >= max(SIGSTKSZ, 64 KiB) so
+    // backtrace() can unwind stack overflows safely on i386 Linux.
+    void* stackPtr = g_altStackBuf;
+    size_t stackSize = sizeof(g_altStackBuf);
+    const size_t minSigStack = static_cast<size_t>(SIGSTKSZ > 0 ? SIGSTKSZ : 0);
+    const size_t targetSize = std::max<size_t>(minSigStack, kAltStackSize);
+    if (targetSize > stackSize) {
+        void* dynBuf = nullptr;
+        if (::posix_memalign(&dynBuf, 16, targetSize) == 0 && dynBuf) {
+            if (g_dynAltStack) {
+                std::free(g_dynAltStack);
+            }
+            g_dynAltStack = dynBuf;
+            stackPtr = dynBuf;
+            stackSize = targetSize;
+        }
+    }
+
+    stack_t alt{};
+    alt.ss_sp = stackPtr;
+    alt.ss_size = stackSize;
+    alt.ss_flags = 0;
+
+    bool useAltStack = false;
+    if (::sigaltstack(&alt, &g_prevAltStack) == 0) {
+        g_altStackInstalled = true;
+        useAltStack = true;
+    }
+
     struct sigaction sa{};
     sa.sa_handler = &CrashSignalHandler;
     sigemptyset(&sa.sa_mask);
-    sa.sa_flags = 0;
+    sa.sa_flags = useAltStack ? SA_ONSTACK : 0;
 
+    bool anyInstalled = false;
     for (size_t i = 0; i < kNumCrashSignals; ++i) {
-        ::sigaction(kCrashSignals[i], &sa, &g_prevActions[i]);
+        if (::sigaction(kCrashSignals[i], &sa, &g_prevActions[i]) == 0) {
+            g_actionInstalled[i] = true;
+            anyInstalled = true;
+        } else {
+            g_actionInstalled[i] = false;
+        }
+    }
+    if (!anyInstalled) {
+        RestoreAltStack();
     }
     g_inCrashHandler = 0;
-    g_installed = true;
+    g_installed = anyInstalled;
 }
 
 void CrashHandlerUninstall() {
@@ -220,8 +279,12 @@ void CrashHandlerUninstall() {
         return;
     }
     for (size_t i = 0; i < kNumCrashSignals; ++i) {
-        ::sigaction(kCrashSignals[i], &g_prevActions[i], nullptr);
+        if (g_actionInstalled[i]) {
+            ::sigaction(kCrashSignals[i], &g_prevActions[i], nullptr);
+            g_actionInstalled[i] = false;
+        }
     }
+    RestoreAltStack();
     g_installed = false;
     g_inCrashHandler = 0;
 }

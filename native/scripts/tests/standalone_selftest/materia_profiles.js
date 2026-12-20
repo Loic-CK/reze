@@ -429,4 +429,93 @@ export function runMateriaProfilesTests(runner) {
     })
   );
 
+  record(
+    runSync("profiles_pbkdf2_async_exports", () => {
+      assert(
+        typeof reze.server.hashPasswordPbkdf2Async === "function",
+        "reze.server.hashPasswordPbkdf2Async missing"
+      );
+      assert(
+        typeof profiles.registerProfileAccountAsync === "function" &&
+          typeof profiles.verifyAccountLoginAsync === "function" &&
+          typeof profiles.registerAccountAsync === "function" &&
+          typeof profiles.loginAccountAsync === "function" &&
+          typeof profiles.resetPasswordAsync === "function" &&
+          typeof profiles.changePasswordAsync === "function",
+        "profiles.*Async exports missing"
+      );
+      return "hashPasswordPbkdf2Async + 6 profiles.*Async exports present";
+    })
+  );
+
+  // Fire async PBKDF2 + auth + queue-bound checks so they complete on the
+  // worker thread before async_runtime.js prints the standalone summary.
+  if (typeof reze.server.hashPasswordPbkdf2Async === "function") {
+    const ASYNC_PROF = "slft_prof_async";
+    const asyncUser = `slft_as_${String(Math.floor(reze.server.gameTime * 1000) % 1000000)}`;
+    const asyncPw = "async-pw-123456";
+    const vectorPromise = reze.server.hashPasswordPbkdf2Async("password", "salt", 2);
+    const flood = [];
+    for (let i = 0; i < 33; i++) {
+      flood.push(
+        reze.server
+          .hashPasswordPbkdf2Async("flood-pw", "flood-salt", 10000)
+          .then(
+            () => ({ ok: true }),
+            (err) => ({ ok: false, err: String(err) })
+          )
+      );
+    }
+
+    Promise.all([vectorPromise, Promise.all(flood)])
+      .then(async ([vec, floodRes]) => {
+        assert(
+          vec === "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43",
+          `hashPasswordPbkdf2Async vector mismatch (got ${vec})`
+        );
+        const queueFullCount = floodRes.filter(
+          (r) => !r.ok && r.err === "pbkdf2_queue_full"
+        ).length;
+        assert(
+          queueFullCount >= 1,
+          `expected >=1 pbkdf2_queue_full rejection when submitting 34 concurrent jobs (got ${queueFullCount})`
+        );
+
+        const prof = profiles.createOrLoadProfileById(ASYNC_PROF, "AsyncTest");
+        assert(prof && prof.profileId === ASYNC_PROF, "createOrLoadProfileById(slft_prof_async) failed");
+        const regP1 = profiles.registerProfileAccountAsync(ASYNC_PROF, asyncUser, asyncPw);
+        const regP2 = profiles.registerProfileAccountAsync(ASYNC_PROF, `${asyncUser}_dup`, asyncPw);
+        const [r1, r2] = await Promise.all([regP1, regP2]);
+        assert(r1 && r1.ok === true, `registerProfileAccountAsync failed: ${JSON.stringify(r1)}`);
+        assert(r2 && r2.ok === false, "concurrent duplicate registerProfileAccountAsync succeeded");
+
+        const bad = await profiles.verifyAccountLoginAsync(asyncUser, "wrong-async-pw");
+        assert(bad && bad.ok === false, "verifyAccountLoginAsync accepted wrong password");
+        const good = await profiles.verifyAccountLoginAsync(asyncUser, asyncPw);
+        assert(good && good.ok === true, `verifyAccountLoginAsync failed: ${JSON.stringify(good)}`);
+        const rs = await profiles.resetPasswordAsync(asyncUser, "async-pw-654321");
+        assert(rs && rs.ok === true, `resetPasswordAsync failed: ${JSON.stringify(rs)}`);
+        const afterReset = await profiles.verifyAccountLoginAsync(asyncUser, "async-pw-654321");
+        assert(afterReset && afterReset.ok === true, "verifyAccountLoginAsync failed after resetPasswordAsync");
+
+        runner.pass(
+          "profiles_pbkdf2_async_and_queue_bound",
+          `vector=ok queueFull=${queueFullCount} authAsync=ok`
+        );
+        record(true);
+      })
+      .catch((err) => {
+        runner.fail("profiles_pbkdf2_async_and_queue_bound", err instanceof Error ? err.message : String(err));
+        record(false);
+      })
+      .finally(() => {
+        try {
+          profiles.deleteProfileById(ASYNC_PROF);
+        } catch (_e) {}
+        try {
+          profiles.rebuildIndex();
+        } catch (_e) {}
+      });
+  }
+
 }

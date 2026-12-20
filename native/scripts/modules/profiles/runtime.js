@@ -24,6 +24,11 @@ export function registerProfileRuntime({
   getLeaderboard,
   isProfileLocked,
 }) {
+  const unsubs = [];
+  const trackSub = (unsub) => {
+    if (typeof unsub === "function") unsubs.push(unsub);
+  };
+
   function log(msg) {
     reze.server.print(`[ReZE Profiles] ${msg}`);
   }
@@ -47,17 +52,35 @@ export function registerProfileRuntime({
     );
   }
 
+  function getSamePlayer(playerId, origUserId) {
+    const cur = reze.players.byId(playerId);
+    if (!cur || !cur.connected || cur.userId !== origUserId) return null;
+    return cur;
+  }
+
   function cmdChatRegister(p, args) {
     if (args.length < 2) {
       p.chat(i18n.t(p.id, "profiles.usage_register"));
       return;
     }
-    const r = registerAccount(p.id, args[0], args.slice(1).join(" "));
-    p.chat(
-      r.ok
-        ? i18n.t(p.id, "profiles.register_ok", { user: args[0] })
-        : i18n.t(p.id, "profiles.register_fail", { reason: r.reason })
-    );
+    const playerId = p.id;
+    const origUserId = p.userId;
+    const user = args[0];
+    Promise.resolve(registerAccount(playerId, user, args.slice(1).join(" ")))
+      .then((r) => {
+        const cur = getSamePlayer(playerId, origUserId);
+        if (!cur) return;
+        cur.chat(
+          r && r.ok
+            ? i18n.t(cur.id, "profiles.register_ok", { user })
+            : i18n.t(cur.id, "profiles.register_fail", { reason: (r && r.reason) || "error" })
+        );
+      })
+      .catch((err) => {
+        reze.server.error(`[ReZE Profiles] register error: ${err}`);
+        const cur = getSamePlayer(playerId, origUserId);
+        if (cur) cur.chat(i18n.t(cur.id, "profiles.register_fail", { reason: String(err) }));
+      });
   }
 
   function cmdChatLogin(p, args) {
@@ -70,12 +93,24 @@ export function registerProfileRuntime({
       p.chat(i18n.t(p.id, "profiles.login_throttled", { seconds: waitSec }));
       return;
     }
-    const r = loginAccount(p.id, args[0], args.slice(1).join(" "));
-    p.chat(
-      r.ok
-        ? i18n.t(p.id, "profiles.login_ok", { user: args[0] })
-        : i18n.t(p.id, "profiles.login_fail", { reason: r.reason })
-    );
+    const playerId = p.id;
+    const origUserId = p.userId;
+    const user = args[0];
+    Promise.resolve(loginAccount(playerId, user, args.slice(1).join(" ")))
+      .then((r) => {
+        const cur = getSamePlayer(playerId, origUserId);
+        if (!cur) return;
+        cur.chat(
+          r && r.ok
+            ? i18n.t(cur.id, "profiles.login_ok", { user })
+            : i18n.t(cur.id, "profiles.login_fail", { reason: (r && r.reason) || "error" })
+        );
+      })
+      .catch((err) => {
+        reze.server.error(`[ReZE Profiles] login error: ${err}`);
+        const cur = getSamePlayer(playerId, origUserId);
+        if (cur) cur.chat(i18n.t(cur.id, "profiles.login_fail", { reason: String(err) }));
+      });
   }
 
   function cmdChatChangePass(p, args) {
@@ -83,12 +118,23 @@ export function registerProfileRuntime({
       p.chat(i18n.t(p.id, "profiles.usage_changepass"));
       return;
     }
-    const r = changePassword(p.id, args[0], args.slice(1).join(" "));
-    p.chat(
-      r.ok
-        ? i18n.t(p.id, "profiles.changepass_ok")
-        : i18n.t(p.id, "profiles.changepass_fail", { reason: r.reason })
-    );
+    const playerId = p.id;
+    const origUserId = p.userId;
+    Promise.resolve(changePassword(playerId, args[0], args.slice(1).join(" ")))
+      .then((r) => {
+        const cur = getSamePlayer(playerId, origUserId);
+        if (!cur) return;
+        cur.chat(
+          r && r.ok
+            ? i18n.t(cur.id, "profiles.changepass_ok")
+            : i18n.t(cur.id, "profiles.changepass_fail", { reason: (r && r.reason) || "error" })
+        );
+      })
+      .catch((err) => {
+        reze.server.error(`[ReZE Profiles] changepass error: ${err}`);
+        const cur = getSamePlayer(playerId, origUserId);
+        if (cur) cur.chat(i18n.t(cur.id, "profiles.changepass_fail", { reason: String(err) }));
+      });
   }
 
   function printProfileSummary(p, target) {
@@ -172,7 +218,7 @@ export function registerProfileRuntime({
     });
   }
 
-  core.on("econ_load_pre", (ev) => {
+  trackSub(core.on("econ_load_pre", (ev) => {
     const p = reze.players.byId(ev.playerId);
     if (!p || p.bot || p.hltv) return;
     const profile = resolvePlayerProfile(p);
@@ -180,9 +226,9 @@ export function registerProfileRuntime({
     ev.credits = profile.economy.credits;
     ev.xp = profile.economy.xp;
     ev.cancel();
-  });
+  }));
 
-  core.on("econ_save_pre", (ev) => {
+  trackSub(core.on("econ_save_pre", (ev) => {
     let profile = null;
     const pid = slotToProfile.get(ev.playerId);
     if (pid) profile = getCachedProfile(pid) || null;
@@ -207,28 +253,28 @@ export function registerProfileRuntime({
     markDirty(profile.profileId);
     saveProfileNow(profile);
     ev.cancel();
-  });
+  }));
 
-  reze.on("player_putinserver", (p) => {
+  trackSub(reze.on("player_putinserver", (p) => {
     lastBoundProfile.delete(p.id);
     resolvePlayerProfile(p);
-  });
+  }));
 
-  reze.on("player_disconnect", (ev) => {
+  trackSub(reze.on("player_disconnect", (ev) => {
     const pid = slotToProfile.get(ev.playerId);
     if (!pid) return;
     const profile = getCachedProfile(pid);
     if (profile) saveProfileNow(profile);
     lastBoundProfile.set(ev.playerId, pid);
     slotToProfile.delete(ev.playerId);
-  });
+  }));
 
-  reze.on("map_end", () => {
+  trackSub(reze.on("map_end", () => {
     flushAllProfiles(0);
-  });
+  }));
 
   let tickCount = 0;
-  core.on("tick_1hz", () => {
+  trackSub(core.on("tick_1hz", () => {
     tickCount++;
     for (const [slot, pid] of slotToProfile) {
       const p = reze.players.byId(slot);
@@ -240,15 +286,17 @@ export function registerProfileRuntime({
       }
     }
     if (tickCount % 10 === 0) flushAllProfiles(6);
-  });
+  }));
 
   reze.registerCommand("reze_profile_backup", () => {
     const r = backupAllProfiles();
     log(`backup ${r.ok ? "ok" : "empty/failed"}: ${r.count} profile(s) -> ${r.backupDir}`);
   });
   reze.registerCommand("reze_profile_resetpass", (args) => {
-    const r = resetPassword(args[0] || "", args.slice(1).join(" "));
-    log(`resetpass '${args[0] || ""}': ${r.ok ? "ok" : `failed (${r.reason})`}`);
+    const target = args[0] || "";
+    Promise.resolve(resetPassword(target, args.slice(1).join(" ")))
+      .then((r) => log(`resetpass '${target}': ${r && r.ok ? "ok" : `failed (${(r && r.reason) || "error"})`}`))
+      .catch((err) => log(`resetpass '${target}': failed (${err})`));
   });
   reze.registerCommand("reze_profile_merge", (args) => {
     const r = mergeProfiles(args[0] || "", args[1] || "");
@@ -265,12 +313,12 @@ export function registerProfileRuntime({
     reze.server.print(JSON.stringify(profile, null, 2));
   });
 
-  core.on("show_top_players", (ev) => {
+  trackSub(core.on("show_top_players", (ev) => {
     const p = ev && ev.playerId ? reze.players.byId(ev.playerId) : null;
     if (p && p.connected) cmdChatTop(p, []);
-  });
+  }));
 
-  reze.on("client_command", (ev) => {
+  trackSub(reze.on("client_command", (ev) => {
     const p = ev.player;
     if (!p || !p.connected || p.bot || p.hltv) return;
     const cmd = (ev.command || "").toLowerCase();
@@ -304,5 +352,12 @@ export function registerProfileRuntime({
     } else if (name === "top") {
       cmdChatTop(p, args);
     }
-  });
+  }));
+
+  return () => {
+    while (unsubs.length > 0) {
+      const fn = unsubs.pop();
+      if (typeof fn === "function") fn();
+    }
+  };
 }

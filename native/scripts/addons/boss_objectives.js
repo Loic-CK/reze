@@ -200,13 +200,15 @@ export function onBossDefeatedObjectives(boss, killerId = 0) {
     broadcastDhud("BOSS DEFEATED — ESCAPE TIMER RESUMED!", { r: 90, g: 255, b: 130 }, 3.0);
   }
 
-  core.emit("boss_defeated", {
-    entId: boss.entId,
-    zoneId: boss.zoneId,
-    presetKey: boss.presetKey,
-    name: boss.preset ? boss.preset.name : "",
-    killerId: killerId || 0,
-  });
+  if (!boss.testMode) {
+    core.emit("boss_defeated", {
+      entId: boss.entId,
+      zoneId: boss.zoneId,
+      presetKey: boss.presetKey,
+      name: boss.preset ? boss.preset.name : "",
+      killerId: killerId || 0,
+    });
+  }
 
   if (boss.autoWinOnKill === true && !boss.testMode && core.getState() === core.State.ACTIVE) {
     const tid = reze.setTimeout(() => {
