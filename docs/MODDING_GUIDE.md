@@ -39,6 +39,20 @@ Objects merge key-by-key; arrays and primitives replace. Prototype-pollution key
 
 When AMX Mod X is present, `addons/amxmodx/configs/reze/` is searched beneath `addons/reze/configs/`.
 
+> [!WARNING]
+> **Partial RPG node & feat overrides (`rpg.local.json`):** Because JSON `deepMerge` replaces arrays wholesale, putting `trees.human`, `trees.zombie`, or `feats` in `rpg.local.json` replaces the **entire array** (a single-node `trees.human` overlay wipes the other 51 nodes). To tweak individual perks or feats safely across upgrades, use `node_overrides` and `feat_overrides` keyed by ID instead:
+> ```json
+> {
+>   "node_overrides": {
+>     "h_ks_glass_cannon": { "cost": 6, "stats": { "dmg_mult": 0.35 } }
+>   },
+>   "feat_overrides": {
+>     "feat_escape_10": { "target": 15, "bonusSp": 3 }
+>   }
+> }
+> ```
+> `node_overrides` shallow-merges fields onto the matching human or zombie node and deep-merges `stats`; unknown override IDs log a `[ReZE RPG] WARNING:` message and are ignored.
+
 | File | Contents |
 | --- | --- |
 | `core.json` | Round timers, combat/knockback, director, economy, shop, HUD, admin, `i18n`, `ez_compat`, `stage_hud`, `los`, `map_profiler` |
@@ -46,7 +60,7 @@ When AMX Mod X is present, `addons/amxmodx/configs/reze/` is searched beneath `a
 | `classes.json` | Zombie classes under `"zombies"` (`"humans": []`; humans have no class menu) |
 | `weapons.json` | Human `/guns` loadout menu and per-weapon knockback powers |
 | `items.json` | Shop extra-item / active-skill cost, cooldown, and limit overrides |
-| `rpg.json` | 104-node RPG Skill Tree settings (`web.base_url` for NAT/WAN FastDL proxy) |
+| `rpg.json` | 104-node RPG Skill Tree settings (`web.base_url` for NAT/WAN FastDL proxy; use `node_overrides` / `feat_overrides` in `rpg.local.json`) |
 | `bots.json` | YaPB bot backend, `target_total` quota, and bot behavior tuning |
 | `precache.json` | Unprecacher: `block_*` / `replace_*` lists to strip or swap map models, sounds, and generic precaches |
 | `stripper.json` | Per-map BSP entity stripper rules (`filter`, `modify`, `add`) applied at `Mod_LoadBrushModel` |

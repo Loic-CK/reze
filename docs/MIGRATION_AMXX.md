@@ -38,6 +38,15 @@ Docker and root SSH are optional.
 - **Profile binding:** Profiles bind by `AuthId` (SteamID or ReUnion ID). Players whose Non-Steam ID changes across reinstalls or VPNs can lock progress with `/register <user> <pass>` and `/login <user> <pass>` (**PBKDF2-HMAC-SHA-256**, 100k iterations, brute-force lockouts, multi-AuthID binding).
 - **Security default:** Passwordless nickname-only fallback is **disabled** by default so players cannot spoof nicknames to steal RPG trees or Ammo Points.
 
+### `reunion.cfg` Migration Checklist
+
+Before opening a migrated server to Non-Steam players, copy and audit your legacy `addons/reunion/reunion.cfg`:
+
+1. **Preserve `SteamIdHashSalt` verbatim** from the legacy server. Changing or regenerating this salt changes every Non-Steam player's generated `STEAM_0:0:` / `VALVE_` AuthID, which orphans existing profiles, bans, and `users.ini` entries.
+2. **Match `cid_*` auth modes** (`cid_NoSteam47`, `cid_NoSteam48`, `cid_RevEmu`, etc.) to your legacy `reunion.cfg` so returning clients keep the same ID prefix and hash class.
+3. **Verify `IDClientsLimit`** matches your expected concurrent Non-Steam player count (and LAN/CGNAT household sharing needs) so valid players are not rejected during peak hours.
+4. **Understand `nextclient.json` `hwid_bans_enabled` interaction:** ReZE HWID bans target verified NextClient hardware IDs separately from ReUnion AuthIDs. Legacy Non-Steam clients without NextClient continue to be identified and banned via ReUnion SteamID (`authid`) / IP (`listip.cfg`); enabling `hwid_bans_enabled` adds hardware-level enforcement for NextClient players without replacing your existing AMXX/ReUnion ban stack.
+
 ---
 
 ## 3. Existing AMXX Plugin Coexistence
@@ -67,7 +76,33 @@ Docker and root SSH are optional.
 Flag **`l`** (`ADMIN_RCON`) acts as a super-flag across all admin menus.
 
 > [!WARNING]
-> **Audit flag `e` (`ADMIN_SLAY`) before going live.** Junior moderators often hold `e` in AMXX. To restrict `/zeadmin`, `/bossedit`, `/laseredit`, `/materiaedit`, and `/zones` to senior admins, set `"flag": "l"` (or `"d"` / `"h"`) and run `reze_reload`.
+> **Audit flag `e` (`ADMIN_SLAY`) before going live.** Junior moderators often hold `e` in AMXX. To restrict `/zeadmin`, `/bossedit`, `/laseredit`, `/materiaedit`, and `/zones` to senior admins, set `"flag": "l"` (or `"d"` / `"h"`) in `addons/reze/configs/core.local.json` and run `reze_reload`.
+
+> [!WARNING]
+> **Paid VIP flag `t` (`ADMIN_LEVEL_H`) collision warning.** By default, ReZE grants flag `"t"` for free through NextClient verification (`configs/reze/nextclient.json`: `verified_free_vip_flags`), nightly Happy Hour (`configs/reze/retention.json`: `happy_hour.windows[].free_vip_flags`, 22:00-08:00 UTC), and Discord account linking (`retention.json`: `discord.link.free_vip_flags`). Safe dynamic flag filtering still blocks admin/RCON escalation, **but if you sell flag `"t"` to donors, every NextClient or night-hour player will receive your donor perks for free**. Disable or reassign those flags before go-live using upgrade-safe local overlays:
+>
+> `addons/reze/configs/nextclient.local.json`:
+> ```json
+> {
+>   "verified_free_vip_flags": ""
+> }
+> ```
+>
+> `addons/reze/configs/retention.local.json`:
+> ```json
+> {
+>   "happy_hour": {
+>     "enabled": false
+>   },
+>   "discord": {
+>     "link": {
+>       "free_vip_flags": ""
+>     }
+>   }
+> }
+> ```
+>
+> To keep Happy Hour XP/AP boosts active without granting `"t"`, leave `happy_hour.enabled: true` and override `happy_hour.windows` with `"free_vip_flags": ""` (or another safe non-donor flag such as `"b"` or `"o"`). Run `reze_reload` to apply.
 
 ReZE ignores passwordless name-only `users.ini` entries (`"e"` flag on a nickname) by default; authorize admins by **SteamID** (`"ce"`) or passworded `_pw`.
 
@@ -124,11 +159,15 @@ Always preview with `--dry-run` first. Imported XP is automatically lifted to th
 
 ### AMXX nVault (`.vault`)
 
+> [!WARNING]
+> **Always pass `--vault-format` explicitly for 2-field vaults.** In `--vault-format auto` mode, a 2-integer value such as `"8 500"` is guessed as `xp_level` when the filename contains `level`/`lvl`/`xp`/`exp` (otherwise `coins_xp`). If your legacy plugin writes `"level xp"` instead of `"xp level"`, `auto` will swap them and `reconcile_xp_level()` can massively inflate player XP. Pass `--vault-format level_xp` or `--vault-format xp_level` explicitly after inspecting a sample entry, and watch stderr for `[WARN]` lines whenever `auto` guesses a 2-field order or XP is lifted dramatically.
+
 ```bash
 # Preview combined Escape_Coins + ze_levels vaults without writing
 python3 scripts/migrate_ez_profiles.py \
   -i hlds/cstrike/addons/amxmodx/data/vault/Escape_Coins.vault \
   -i hlds/cstrike/addons/amxmodx/data/vault/ze_levels.vault \
+  --vault-format xp_level \
   -o hlds/cstrike/addons/reze/data/profiles \
   --core-config hlds/cstrike/addons/reze/configs/core.json \
   --dry-run
@@ -137,6 +176,7 @@ python3 scripts/migrate_ez_profiles.py \
 python3 scripts/migrate_ez_profiles.py \
   -i hlds/cstrike/addons/amxmodx/data/vault/Escape_Coins.vault \
   -i hlds/cstrike/addons/amxmodx/data/vault/ze_levels.vault \
+  --vault-format xp_level \
   -o hlds/cstrike/addons/reze/data/profiles \
   --core-config hlds/cstrike/addons/reze/configs/core.json \
   --strategy max
@@ -181,5 +221,6 @@ python3 scripts/migrate_ez_profiles.py \
 - `--strategy skip` *(default)*: create new profiles only; leave any existing ReZE profile untouched.
 - `--strategy max`: preserve existing accounts, RPG trees, Feats, and extensions while taking `max(existing, imported)` for credits, XP, level, and career counters.
 - `--strategy overwrite`: replace economy/career fields from the import while keeping existing account credentials and linked `authIds` intact.
+- `--vault-format <fmt>`: explicit nVault payload layout (`auto`, `coins`, `xp`, `level`, `xp_level`, `level_xp`, `coins_xp`, `coins_xp_level`, `json`, `kv`). Always specify `xp_level` vs `level_xp` for 2-field vaults to avoid silent field swaps.
 - `--coins-scale <float>`: rescale inflated legacy coin economies (e.g. `0.5` or `0.1`) clamped to `max_credits`.
 - `--json-report`: emit machine-readable counts (`parsed`, `created`, `merged`, `skipped`, `total_credits`, `total_xp`, `max_level`, `warnings`).

@@ -132,6 +132,65 @@ def build_plugins_manifest_schema() -> dict[str, Any]:
     }
 
 
+def build_rpg_override_properties() -> dict[str, Any]:
+    """Return Draft-07 schema properties for partial RPG node/feat overrides."""
+    return {
+        "node_overrides": {
+            "type": "object",
+            "description": (
+                "Partial patches keyed by RPG node ID (human or zombie). "
+                "Shallow-merges fields onto the matching node and deep-merges "
+                "`stats` without replacing the full trees.* array."
+            ),
+            "additionalProperties": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "minLength": 1},
+                    "kind": {"type": "string", "enum": ["hub", "core", "notable", "keystone"]},
+                    "sector": {"type": "string", "minLength": 1},
+                    "x": {"type": "number"},
+                    "y": {"type": "number"},
+                    "cost": {"type": "number", "minimum": 0},
+                    "reqLevel": {"type": "number", "minimum": 1},
+                    "reqFeat": {"type": "string"},
+                    "perk": {"type": "string"},
+                    "desc": {"type": "string"},
+                    "edges": {
+                        "type": "array",
+                        "items": {"type": "string", "minLength": 1},
+                    },
+                    "stats": {
+                        "type": "object",
+                        "additionalProperties": {"type": "number"},
+                    },
+                },
+                "additionalProperties": True,
+            },
+        },
+        "feat_overrides": {
+            "type": "object",
+            "description": (
+                "Partial patches keyed by RPG feat ID. Shallow-merges fields "
+                "onto the matching feat without replacing the full feats array."
+            ),
+            "additionalProperties": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "minLength": 1},
+                    "desc": {"type": "string"},
+                    "stat": {"type": "string", "minLength": 1},
+                    "target": {"type": "number"},
+                    "bonusSp": {"type": "number", "minimum": 0},
+                    "tree": {"type": "string", "enum": ["human", "zombie", "both"]},
+                    "map": {"type": "string"},
+                    "preset": {"type": "string"},
+                },
+                "additionalProperties": True,
+            },
+        },
+    }
+
+
 def render_schemas(repo_root: Path = REPO_ROOT) -> dict[str, str]:
     """Build deterministic JSON Schema strings keyed by filename."""
     root_rule = load_validation_schema(repo_root)
@@ -163,10 +222,13 @@ def render_schemas(repo_root: Path = REPO_ROOT) -> dict[str, str]:
         ("nextclient", "ReZE NextClient Configuration"),
     ):
         if domain in props:
+            schema_body = convert_rule(props[domain])
+            if domain == "rpg":
+                schema_body.setdefault("properties", {}).update(build_rpg_override_properties())
             raw_schemas[f"{domain}.schema.json"] = {
                 "$schema": DRAFT_07,
                 "title": title,
-                **convert_rule(props[domain]),
+                **schema_body,
             }
 
     return {

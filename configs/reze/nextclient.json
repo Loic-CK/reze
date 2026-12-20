@@ -3,6 +3,7 @@
   "welcome_message": true,
   "bonus_xp_mult": 1.0,
   "verified_free_vip_flags": "t",
+  "_doc_vip_flag_collision": "AMXX migration warning: flag 't' (ADMIN_LEVEL_H) often collides with legacy paid donor VIP. Override verified_free_vip_flags to \"\" (or another non-donor flag) in nextclient.local.json if you sell flag 't'.",
   "hwid_bans_enabled": true,
   "cvar_sandbox": {},
   "boss_hud_sprite": {
