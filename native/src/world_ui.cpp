@@ -29,6 +29,7 @@ constexpr int kRenderTransAdd = 5;
 constexpr int kMaxEntityLookup = 4096;
 constexpr int kMaxBossBars = 8;
 constexpr int kMaxDmgPopups = 8;
+constexpr size_t kMaxPendingBuckets = static_cast<size_t>(kMaxDmgPopups * 2);
 constexpr int kMaxDigitsPerPopup = 4;
 constexpr double kAggWindowSec = 0.25;
 constexpr double kPopupDurationSec = 0.90;
@@ -313,7 +314,10 @@ void RemoveBossBar(int bossEntId) {
 }
 
 void RecordBossDamage(int bossEntId, const Vec3& origin, float damage, bool critical) {
-    if (!g_DmgSpriteReady || bossEntId <= 0 || !std::isfinite(damage) || damage <= 0.0f) return;
+    if (!g_DmgSpriteReady || bossEntId <= 0 || !std::isfinite(damage) || damage <= 0.0f ||
+        !std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z)) {
+        return;
+    }
 
     const double now = engine::GetGameTime();
     for (auto& bucket : g_Buckets) {
@@ -324,6 +328,8 @@ void RecordBossDamage(int bossEntId, const Vec3& origin, float damage, bool crit
             return;
         }
     }
+
+    if (g_Buckets.size() >= kMaxPendingBuckets) return;
 
     DamageBucket b{};
     b.bossEntId = bossEntId;
