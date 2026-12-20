@@ -19,7 +19,7 @@ Statically link **QuickJS-ng** (pinned in [`scripts/fetch-sdk.sh`](../../scripts
 Key runtime properties:
 - **32-bit & minimal footprint:** Four C sources (`dtoa.c`, `libregexp.c`, `libunicode.c`, `quickjs.c`) compiled with `-m32` and zero external shared-library dependencies; deterministic reference-counted GC with cycle collection deferred to round end/idle.
 - **Sandboxed execution & watchdog:** Every C++ → JS call runs behind a `JS_IsException` barrier so script errors never crash HLDS. `JS_SetInterruptHandler` enforces `25 ms` per callback (`kCallbackWatchdogSec`), `80 ms` per event dispatch (`kEventDispatchWatchdogSec`), and `500 ms` for init/reload (`kReloadWatchdogSec`).
-- **Atomic hot-reload:** `reze_js_reload` boots a candidate `JSContext` with journaled state/storage/cvars, rolls back cleanly on any error, and swaps contexts atomically (`< 2 ms`) while clearing C++ boss/laser callback registries.
+- **Atomic hot-reload:** `reze_js_reload` boots a candidate `JSContext` with journaled state/storage/cvars, rolls back cleanly on any error, and performs a fast atomic context swap while clearing C++ boss/laser callback registries.
 - **Licensing:** QuickJS-ng is **MIT-licensed**; `scripts/fetch-sdk.sh` explicitly fails if `sdk/quickjs-ng/LICENSE` is missing so release tarballs always carry the license text.
 
 ## Consequences

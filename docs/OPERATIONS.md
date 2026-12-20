@@ -181,6 +181,7 @@ Most public CS 1.6 lobbies mix Steam (`protocol 48`, Opus/Silk voice) and Non-St
   linux addons/yapb/bin/yapb.so
   ```
 - Keep `sv_voiceenable 1`, `sv_voicecodec voice_silk`, and `sv_voicequality 5` in `hlds/cstrike/server.cfg`.
+- **Migrating an existing `reunion.cfg`:** Preserve `SteamIdHashSalt` verbatim, match `cid_*` modes (`cid_NoSteam47`, `cid_NoSteam48`, `cid_RevEmu`), verify `IDClientsLimit`, and review how `nextclient.json` `hwid_bans_enabled` interacts with ReUnion IDs — see the [`reunion.cfg` Migration Checklist](MIGRATION_AMXX.md#reunioncfg-migration-checklist).
 - **Bidirectional voice verification:**
   1. Run `meta list` in server console and confirm `ReZE Native`, `ReUnion`, and `ReVoice` all report `RUN`.
   2. Join with one Steam client and one Non-Steam client and confirm voice works in **both** directions (Steam → Non-Steam and Non-Steam → Steam) before announcing the server publicly.

@@ -31,9 +31,8 @@ RE_SQ_LITERAL = re.compile(r"'(?:\\.|''|[^'\\])*'")
 RE_SQL_TOKEN = re.compile(r"\s*(?:('(?:\\.|''|[^'\\])*')|(\()|(\))|(,)|(;)|([^,()\s']+))")
 INVALID_AUTH_IDS = frozenset({"STEAM_ID_PENDING", "STEAM_ID_LAN", "VALVE_ID_PENDING", "VALVE_ID_LAN", "BOT", "HLTV"})
 KEY_SUFFIXES = (
-    ("_coins", "coins"), ("-coins", "coins"), (":coins", "coins"), ("_ec", "coins"), ("_xp", "xp"), ("-xp", "xp"),
-    (":xp", "xp"), ("_exp", "xp"), ("_level", "level"), ("-level", "level"), (":level", "level"), ("_lvl", "level"),
-    ("_name", "name"), ("-name", "name"), (":name", "name"),
+    ("_coins", "coins"), ("-coins", "coins"), (":coins", "coins"), ("_ec", "coins"), ("_xp", "xp"), ("-xp", "xp"), (":xp", "xp"),
+    ("_exp", "xp"), ("_level", "level"), ("-level", "level"), (":level", "level"), ("_lvl", "level"), ("_name", "name"), ("-name", "name"), (":name", "name"),
 )
 COL_ALIASES: dict[str, tuple[str, ...]] = {
     "auth": ("steamid", "steam_id", "authid", "auth_id", "auth", "sid", "player_authid", "id"),
@@ -47,8 +46,7 @@ KNOWN_SQL_TABLES = ("zombie_escape", "ze_coins_system", "ze_coins", "ze_levels",
 STAT_FIELDS = ("coins", "xp", "level", "escapes", "kills", "infects")
 NVAULT_MAGICS = frozenset({0x6E564C54, 0x544C564E, 0x544C566E})
 NVAULT_VERSIONS = frozenset({0x0200, 2})
-VAULT_FMT_FIELDS = {"coins": ("coins",), "xp": ("xp",), "level": ("level",), "xp_level": ("xp", "level"),
-                    "level_xp": ("level", "xp"), "coins_xp": ("coins", "xp"), "coins_xp_level": ("coins", "xp", "level")}
+VAULT_FMT_FIELDS = {"coins": ("coins",), "xp": ("xp",), "level": ("level",), "xp_level": ("xp", "level"), "level_xp": ("level", "xp"), "coins_xp": ("coins", "xp"), "coins_xp_level": ("coins", "xp", "level")}
 
 
 @dataclass
@@ -190,6 +188,8 @@ def _parse_nvault_entry(raw_key: str, raw_val: str, ts: int, stem: str, vault_fo
             )
         else:
             fmt = ("xp_level" if any(t in s_low for t in ("level", "lvl", "xp", "exp")) else "coins_xp") if len(nums) == 2 else "coins_xp_level"
+            if len(nums) == 2 and (msg := f"{fname}: auto-guessed 2-field format {fmt!r} (pass --vault-format xp_level or level_xp to confirm order)") not in warnings:
+                warnings.append(msg)
     fields = VAULT_FMT_FIELDS.get(fmt)
     if not fields or len(nums) < len(fields):
         warnings.append(f"{fname}: value {raw_val!r} incompatible with format {fmt!r} for {auth_id}")
@@ -421,16 +421,19 @@ def _atomic_write_json(path: Path, data: Any) -> None:
     os.replace(tmp, path)
 
 
-def _apply_record(
-    rec: ImportedRecord, existing: dict[str, Any] | None, strategy: str, coins_scale: float,
-    max_credits: int, starting_credits: int, base_level_xp: int, level_xp_step: int,
-) -> tuple[str, dict[str, Any] | None]:
+def _warn_xp_lift(warnings: list[str] | None, auth_id: str, raw_xp: int | None, xp: int, lvl: int) -> None:
+    if warnings is not None and raw_xp is not None and ((raw_xp > 0 and xp > max(raw_xp * 2, raw_xp + 1000)) or (raw_xp == 0 and xp >= 10000)):
+        warnings.append(f"{auth_id}: reconciled XP lifted {raw_xp} -> {xp} for level {lvl} (verify --vault-format xp_level vs level_xp)")
+def _apply_record(rec: ImportedRecord, existing: dict[str, Any] | None, strategy: str, coins_scale: float,
+                  max_credits: int, starting_credits: int, base_level_xp: int, level_xp_step: int,
+                  warnings: list[str] | None = None) -> tuple[str, dict[str, Any] | None]:
     imp_c = min(max_credits, max(0, int(round(rec.coins * coins_scale)))) if rec.coins is not None else None
     if existing is None:
         pid = sanitize_profile_id(rec.auth_id.lower())
         assert pid is not None
         prof = make_default_profile(pid, rec.auth_id, rec.name, rec.timestamp, starting_credits)
         xp, lvl = reconcile_xp_level(rec.xp, rec.level, base_level_xp, level_xp_step)
+        _warn_xp_lift(warnings, rec.auth_id, rec.xp, xp, lvl)
         prof["economy"] = {"credits": imp_c if imp_c is not None else max(0, int(starting_credits)), "xp": xp, "level": lvl}
         for ckey in ("escapes", "kills", "infects"):
             if (val := getattr(rec, ckey)) is not None:
@@ -440,7 +443,6 @@ def _apply_record(
         return "skipped", None
     if strategy not in ("max", "overwrite"):
         raise ValueError(f"Unsupported strategy: {strategy}")
-
     prof = json.loads(json.dumps(existing))
     if rec.auth_id not in prof.setdefault("authIds", []):
         prof["authIds"].append(rec.auth_id)
@@ -451,6 +453,8 @@ def _apply_record(
     t_xp = max(cur_xp, rec.xp or 0) if is_max else (rec.xp if rec.xp is not None else (0 if rec.level is not None else cur_xp))
     t_lvl = max(cur_lvl, rec.level or 1) if is_max else (rec.level if rec.level is not None else (1 if rec.xp is not None else cur_lvl))
     eco["xp"], eco["level"] = reconcile_xp_level(t_xp, t_lvl, base_level_xp, level_xp_step)
+    if rec.xp is not None:
+        _warn_xp_lift(warnings, rec.auth_id, t_xp, eco["xp"], eco["level"])
     if rec.name and (not is_max or not prof.get("lastName") or prof.get("lastName") == "Player"):
         prof["lastName"] = rec.name
     for ckey in ("escapes", "kills", "infects"):
@@ -523,7 +527,7 @@ def migrate_profiles(
     for rec in merged_records:
         eid = index["byAuthId"].get(rec.auth_id) or sanitize_profile_id(rec.auth_id.lower())
         action, updated = _apply_record(rec, existing_profiles.get(eid) if eid else None, strategy, coins_scale,
-                                        max_credits, starting_credits, base_level_xp, level_xp_step)
+                                        max_credits, starting_credits, base_level_xp, level_xp_step, warnings)
         counts[action] += 1
         if updated is not None:
             pending[updated["profileId"]] = updated
@@ -550,17 +554,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-i", "--input", action="append", required=True, help="Input (.vault/.db/.sql/.csv); repeatable")
     p.add_argument("-f", "--format", default="auto", choices=("auto", "nvault", "sqlite", "sql", "csv"))
     p.add_argument("-o", "--output", default="addons/reze/data/profiles", help="Target ReZE profiles directory")
-    for opt in ("--backup-dir", "--core-config", "--table"):
-        p.add_argument(opt, default=None)
+    for opt in ("--backup-dir", "--core-config", "--table"): p.add_argument(opt, default=None)
     p.add_argument("--strategy", default="skip", choices=("skip", "max", "overwrite"))
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--json-report", action="store_true")
     p.add_argument("--coins-scale", type=float, default=1.0)
-    for opt in ("--max-credits", "--base-level-xp", "--level-xp-step"):
-        p.add_argument(opt, type=int, default=None)
+    for opt in ("--max-credits", "--base-level-xp", "--level-xp-step"): p.add_argument(opt, type=int, default=None)
     p.add_argument("--vault-format", default="auto", choices=("auto", *VAULT_FMT_FIELDS.keys(), "json", "kv"))
-    for field in ("auth", "name", *STAT_FIELDS):
-        p.add_argument(f"--col-{field}", dest=f"col_{field}", default=None)
+    for field in ("auth", "name", *STAT_FIELDS): p.add_argument(f"--col-{field}", dest=f"col_{field}", default=None)
     return p
 
 def main(argv: list[str] | None = None) -> int:
@@ -569,11 +570,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.core_config:
         cfg_eco = json.loads(Path(args.core_config).read_text(encoding="utf-8")).get("economy") or {}
         xp_cfg = cfg_eco.get("xp") or {}
-        eco.update({k: int(cfg_eco.get(k, eco[k])) for k in ("max_credits", "starting_credits")})
-        eco.update({k: int(xp_cfg.get(k, eco[k])) for k in ("base_level_xp", "level_xp_step")})
+        eco.update({k: int(cfg_eco.get(k, eco[k])) for k in ("max_credits", "starting_credits")} | {k: int(xp_cfg.get(k, eco[k])) for k in ("base_level_xp", "level_xp_step")})
     for k in ("max_credits", "base_level_xp", "level_xp_step"):
-        if (val := getattr(args, k)) is not None:
-            eco[k] = val
+        if (val := getattr(args, k)) is not None: eco[k] = val
     col_map = {f: getattr(args, f"col_{f}") for f in ("auth", "name", *STAT_FIELDS) if getattr(args, f"col_{f}")}
     report = migrate_profiles(
         inputs=[Path(p) for p in args.input], output_dir=Path(args.output),

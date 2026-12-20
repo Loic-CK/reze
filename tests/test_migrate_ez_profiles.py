@@ -79,7 +79,8 @@ class MigrateEzProfilesTests(unittest.TestCase):
             rep = imp.migrate_profiles([coins_v, levels_v, mixed_v], out_dir)
             self.assertEqual(rep["parsed"], 4)
             self.assertEqual(rep["created"], 4)
-            self.assertEqual(rep["warnings_count"], 2)
+            self.assertEqual(rep["warnings_count"], 3)
+            self.assertTrue(any("auto-guessed 2-field format 'xp_level'" in w for w in rep["warnings"]))
 
             p1 = json.loads((out_dir / "steam_0_0_111.json").read_text(encoding="utf-8"))
             self.assertEqual(p1["economy"], {"credits": 350, "xp": 600, "level": 4})
@@ -104,6 +105,39 @@ class MigrateEzProfilesTests(unittest.TestCase):
             self.assertEqual(len(recs), 1)
             self.assertEqual(recs[0].coins, 42)
             self.assertEqual(len(warns), 1)
+
+    def test_nvault_auto_two_field_and_xp_lift_warnings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            levels_v = td / "ze_levels.vault"
+            write_nvault(levels_v, [
+                (1700000300, "STEAM_0:0:111", "8 500"),
+                (1700000301, "STEAM_0:0:222", "3 50"),
+                (1700000302, "STEAM_0:0:333", "0 500"),
+            ])
+
+            # Auto mode warns once about the guessed 2-field layout and warns on huge XP lifts
+            rep_auto = imp.migrate_profiles([levels_v], td / "out_auto", dry_run=True)
+            self.assertTrue(any("auto-guessed 2-field format 'xp_level'" in w for w in rep_auto["warnings"]))
+            auto_guess_warns = [w for w in rep_auto["warnings"] if "auto-guessed 2-field format" in w]
+            self.assertEqual(len(auto_guess_warns), 1)
+            self.assertTrue(any("STEAM_0:0:111: reconciled XP lifted 8 ->" in w for w in rep_auto["warnings"]))
+            self.assertTrue(any("STEAM_0:0:222: reconciled XP lifted 3 ->" in w for w in rep_auto["warnings"]))
+            self.assertTrue(any("STEAM_0:0:333: reconciled XP lifted 0 ->" in w for w in rep_auto["warnings"]))
+
+            # Explicit --vault-format level_xp avoids the guess warning; true large lifts still warn
+            rep_explicit = imp.migrate_profiles([levels_v], td / "out_explicit", vault_format="level_xp")
+            self.assertFalse(any("auto-guessed 2-field format" in w for w in rep_explicit["warnings"]))
+            self.assertEqual(rep_explicit["warnings_count"], 1)
+            self.assertIn("STEAM_0:0:111: reconciled XP lifted 500 -> 2800 for level 8", rep_explicit["warnings"][0])
+            p1 = json.loads((td / "out_explicit" / "steam_0_0_111.json").read_text(encoding="utf-8"))
+            self.assertEqual(p1["economy"]["level"], 8)
+            self.assertEqual(p1["economy"]["xp"], imp.cumulative_xp_for_level(8))
+
+            clean_v = td / "clean_levels.vault"
+            write_nvault(clean_v, [(1700000310, "STEAM_0:0:444", "8 3000"), (1700000311, "STEAM_0:0:555", "3 350")])
+            rep_clean = imp.migrate_profiles([clean_v], td / "out_clean", vault_format="level_xp")
+            self.assertEqual(rep_clean["warnings_count"], 0)
 
     def test_sqlite_multi_table_custom_cols_and_injection_guard(self):
         with tempfile.TemporaryDirectory() as tmp:

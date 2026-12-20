@@ -1,7 +1,9 @@
 /**
  * RPG config, embedded defaults, normalization, and tree/profile shape helpers.
  */
+import * as reze from "reze";
 import * as cfg from "../../core/config.js";
+import { FORBIDDEN_KEYS, isPlainObject } from "../../core/utils.js";
 
 const DEFAULT_CAPS = {
   human_speed_max: 120,
@@ -214,12 +216,104 @@ function buildFallbackFeats() {
 let rpgConfig = null;
 const treeCache = { human: null, zombie: null };
 
+function warnRpg(message) {
+  if (reze && reze.server && typeof reze.server.log === "function") {
+    reze.server.log(`[ReZE RPG] WARNING: ${message}`);
+  }
+}
+
+function cloneNode(node) {
+  if (!isPlainObject(node)) return node;
+  const copy = { ...node };
+  if (Array.isArray(node.edges)) copy.edges = [...node.edges];
+  if (isPlainObject(node.stats)) copy.stats = { ...node.stats };
+  return copy;
+}
+
+function mergeNodePatch(node, patch) {
+  const merged = cloneNode(node);
+  for (const [k, v] of Object.entries(patch)) {
+    if (FORBIDDEN_KEYS.has(k) || k === "id") continue;
+    if (k === "stats" && isPlainObject(merged.stats) && isPlainObject(v)) {
+      const nextStats = { ...merged.stats };
+      for (const [sk, sv] of Object.entries(v)) {
+        if (FORBIDDEN_KEYS.has(sk)) continue;
+        nextStats[sk] = sv;
+      }
+      merged.stats = nextStats;
+    } else if (Array.isArray(v)) {
+      merged[k] = [...v];
+    } else if (isPlainObject(v)) {
+      merged[k] = { ...v };
+    } else {
+      merged[k] = v;
+    }
+  }
+  return merged;
+}
+
+function applyNodeOverrides(humanNodes, zombieNodes, overrides) {
+  if (!isPlainObject(overrides)) return;
+  const byId = new Map();
+  humanNodes.forEach((n, idx) => {
+    if (n && typeof n.id === "string") byId.set(n.id, { list: humanNodes, idx });
+  });
+  zombieNodes.forEach((n, idx) => {
+    if (n && typeof n.id === "string") byId.set(n.id, { list: zombieNodes, idx });
+  });
+
+  for (const [nodeId, patch] of Object.entries(overrides)) {
+    if (FORBIDDEN_KEYS.has(nodeId)) continue;
+    if (!isPlainObject(patch)) {
+      warnRpg(`node_overrides['${nodeId}'] must be a plain object; ignored.`);
+      continue;
+    }
+    const target = byId.get(nodeId);
+    if (!target) {
+      warnRpg(`node_overrides['${nodeId}'] did not match any node in human or zombie tree; ignored.`);
+      continue;
+    }
+    target.list[target.idx] = mergeNodePatch(target.list[target.idx], patch);
+  }
+}
+
+function applyFeatOverrides(feats, overrides) {
+  if (!isPlainObject(overrides)) return;
+  const byId = new Map();
+  feats.forEach((f, idx) => {
+    if (f && typeof f.id === "string") byId.set(f.id, idx);
+  });
+
+  for (const [featId, patch] of Object.entries(overrides)) {
+    if (FORBIDDEN_KEYS.has(featId)) continue;
+    if (!isPlainObject(patch)) {
+      warnRpg(`feat_overrides['${featId}'] must be a plain object; ignored.`);
+      continue;
+    }
+    const idx = byId.get(featId);
+    if (idx === undefined) {
+      warnRpg(`feat_overrides['${featId}'] did not match any feat; ignored.`);
+      continue;
+    }
+    const merged = { ...feats[idx] };
+    for (const [k, v] of Object.entries(patch)) {
+      if (FORBIDDEN_KEYS.has(k) || k === "id") continue;
+      merged[k] = v;
+    }
+    feats[idx] = merged;
+  }
+}
+
 function makeTree(key, nodes) {
   const byId = new Map();
   for (const n of nodes) byId.set(n.id, n);
   let hubId = nodes.length > 0 ? nodes[0].id : `${key[0]}_start`;
   const hubNode = nodes.find((n) => n.kind === "hub") || byId.get(`${key[0]}_start`) || null;
-  if (hubNode) hubId = hubNode.id;
+  if (hubNode) {
+    hubId = hubNode.id;
+  } else {
+    warnRpg(`Tree '${key}' is missing a hub node (expected kind="hub" or id="${key[0]}_start"); falling back to '${hubId}'.`);
+  }
   return { key, hubId, nodes, byId };
 }
 
@@ -234,16 +328,27 @@ export function reloadRpgConfig() {
     dom && typeof dom === "object" && dom.trees && Array.isArray(dom.trees.human) && dom.trees.human.length > 0 &&
     Array.isArray(dom.trees.zombie) && dom.trees.zombie.length > 0;
 
+  const humanNodes = (hasDomTrees ? dom.trees.human : buildFallbackTree("human")).map(cloneNode);
+  const zombieNodes = (hasDomTrees ? dom.trees.zombie : buildFallbackTree("zombie")).map(cloneNode);
+  const feats = (Array.isArray(dom.feats) && dom.feats.length > 0 ? dom.feats : buildFallbackFeats()).map((f) => (
+    isPlainObject(f) ? { ...f } : f
+  ));
+
+  if (dom && typeof dom === "object") {
+    if (dom.node_overrides !== undefined) applyNodeOverrides(humanNodes, zombieNodes, dom.node_overrides);
+    if (dom.feat_overrides !== undefined) applyFeatOverrides(feats, dom.feat_overrides);
+  }
+
   rpgConfig = {
     enabled: dom.enabled !== undefined ? Boolean(dom.enabled) : true,
     sp_per_level: Math.max(1, num(dom.sp_per_level, 1)),
     feat_bonus_sp: Math.max(0, num(dom.feat_bonus_sp, 1)),
     respec: { ...DEFAULT_RESPEC, ...(dom.respec && typeof dom.respec === "object" ? dom.respec : {}) },
     caps: { ...DEFAULT_CAPS, ...(dom.caps && typeof dom.caps === "object" ? dom.caps : {}) },
-    feats: Array.isArray(dom.feats) && dom.feats.length > 0 ? dom.feats : buildFallbackFeats(),
+    feats,
     trees: {
-      human: hasDomTrees ? dom.trees.human : buildFallbackTree("human"),
-      zombie: hasDomTrees ? dom.trees.zombie : buildFallbackTree("zombie"),
+      human: humanNodes,
+      zombie: zombieNodes,
     },
   };
   treeCache.human = makeTree("human", rpgConfig.trees.human);

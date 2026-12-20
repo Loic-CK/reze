@@ -85,6 +85,7 @@
         "start_hour": 22,
         "end_hour": 8,
         "free_vip_flags": "t",
+        "_doc_vip_flag_collision": "AMXX migration warning: flag 't' (ADMIN_LEVEL_H) often collides with legacy paid donor VIP. Override free_vip_flags to \"\" or set happy_hour.enabled=false in retention.local.json before go-live if you sell flag 't'.",
         "xp_mult": 1.25,
         "ap_mult": 1.25
       },
@@ -125,7 +126,8 @@
       "enabled": true,
       "code_ttl_seconds": 600,
       "code_length": 8,
-      "free_vip_flags": "t"
+      "free_vip_flags": "t",
+      "_doc_vip_flag_collision": "AMXX migration warning: Discord account linking grants flag 't' by default. Override discord.link.free_vip_flags to \"\" in retention.local.json if you reserve flag 't' for paid donors."
     }
   }
 }

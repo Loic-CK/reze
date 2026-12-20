@@ -32,13 +32,13 @@
 ;
 ; password:
 ;   - checked against the client's `setinfo _pw <password>` value
-;     (info key configurable via admin.password_field in configs/reze/core.json)
+;     (info key configurable via admin.password_field in addons/reze/configs/core.local.json)
 ;   - an empty password never matches unless connection flag "e" is set
 ;
 ; accessFlags (letters a-z, e.g. "abcdez"):
 ;   - "z" (or empty) = no access; the entry is skipped
 ;   - "l" = RCON super-flag: grants every admin command
-;   - the default admin gate is flag "e" (admin.flag in configs/reze/core.json);
+;   - the default admin gate is flag "e" (admin.flag in core.json; override in core.local.json);
 ;     config-level commands (e.g. in-game map change) require "h"
 ;     (admin.config_flag)
 ;
@@ -47,7 +47,7 @@
 ;   - "d" = identity is an IP address
 ;   - "e" = no password check (USE ONLY for SteamID/IP entries on trusted
 ;     networks; passwordless NAME entries are ignored unless
-;     admin.allow_name_no_password=true in configs/reze/core.json)
+;     admin.allow_name_no_password=true in addons/reze/configs/core.local.json)
 ;   - "k" = name match is case-sensitive
 ; ============================================================================
 
@@ -68,5 +68,5 @@
 ; "ProPlayer" "vip-pw" "t" "k"
 
 ; --- Alternative without users.ini ------------------------------------------
-; You can also list admin SteamIDs directly in configs/reze/core.json:
+; You can also list admin SteamIDs directly in addons/reze/configs/core.local.json:
 ;   "admin": { "steamids": ["STEAM_0:1:12345678"], "flag": "e", "config_flag": "h" }

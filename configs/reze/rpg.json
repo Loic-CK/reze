@@ -38,6 +38,9 @@
     "zombie_regen_max": 500,
     "zombie_armor_shred_max": 1.0
   },
+  "_doc_node_overrides": "Use node_overrides and feat_overrides in rpg.local.json to patch individual skill-tree nodes or feats by ID without replacing the full trees.human, trees.zombie, or feats arrays.",
+  "node_overrides": {},
+  "feat_overrides": {},
   "feats": [
     {
       "id": "feat_escape_1",

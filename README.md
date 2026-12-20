@@ -71,7 +71,7 @@ Common flags: `--prebuilt`, `--no-amxx`, `--no-yapb`, `--admin-steamid STEAM_0:X
 
 1. Open firewall ports: `sudo ufw allow 27015/udp && sudo ufw allow 27015/tcp`
 2. Join in CS 1.6 console: `connect <YOUR_SERVER_IP>:27015`
-3. Run `status` in console for your `STEAM_0:X:Y`, add it to `addons/reze/configs/users.ini`, and set `reze_bot_quota` in `server.cfg`.
+3. Run `status` in console for your `STEAM_0:X:Y`, add it to `addons/reze/configs/users.ini`, and set bot quota in `addons/reze/configs/bots.local.json` (`{"target_total": 15}`) or temporarily via RCON `reze_bot_quota`.
 
 <details>
 <summary>Manual tarball install (existing ReHLDS server)</summary>
@@ -93,9 +93,9 @@ For contributor container workflows, see [Linux Dev Container](docs/OPERATIONS.m
 <details>
 <summary>Quick Start Summary: Espanol (ES) / Portugues (PT) / Turkce (TR)</summary>
 
-- **Espanol (ES):** Clona el repo y ejecuta `./scripts/install.sh --start` en Linux VPS, o despliega el contenedor Docker `registry.gitlab.com/reze-cs/reze/server:beta`. Configura el idioma por defecto del servidor en `configs/reze/core.json` (`"i18n": { "default_lang": "es" }`) y los jugadores pueden cambiar su idioma en partida con `/lang` (`en`, `es`, `pt`, `tr`, `ro`, `fr`).
-- **Portugues (PT):** Clone o repositorio e execute `./scripts/install.sh --start` em uma VPS Linux, ou rode o container Docker `registry.gitlab.com/reze-cs/reze/server:beta`. Defina o idioma padrao em `configs/reze/core.json` (`"i18n": { "default_lang": "pt" }`); cada jogador pode trocar seu idioma no jogo via `/lang` (`en`, `es`, `pt`, `tr`, `ro`, `fr`).
-- **Turkce (TR):** Depoyu klonlayip Linux VPS uzerinde `./scripts/install.sh --start` komutunu calistirin veya `registry.gitlab.com/reze-cs/reze/server:beta` Docker imajini kullanin. Varsayilan sunucu dilini `configs/reze/core.json` dosyasindan (`"i18n": { "default_lang": "tr" }`) ayarlayabilir, oyuncular oyun icinde `/lang` ile kendi dillerini (`en`, `es`, `pt`, `tr`, `ro`, `fr`) secebilir.
+- **Espanol (ES):** Clona el repo y ejecuta `./scripts/install.sh --lang es --start` en Linux VPS, o despliega el contenedor Docker `registry.gitlab.com/reze-cs/reze/server:beta` con `-e REZE_LANG=es`. Para cambiarlo despues sin perder ajustes al actualizar, usa `addons/reze/configs/core.local.json` (`"i18n": { "default_lang": "es" }`) y los jugadores pueden cambiar su idioma en partida con `/lang` (`en`, `es`, `pt`, `tr`, `ro`, `fr`).
+- **Portugues (PT):** Clone o repositorio e execute `./scripts/install.sh --lang pt --start` em uma VPS Linux, ou rode o container Docker `registry.gitlab.com/reze-cs/reze/server:beta` com `-e REZE_LANG=pt`. Para alterar depois de forma segura em atualizacoes, use `addons/reze/configs/core.local.json` (`"i18n": { "default_lang": "pt" }`); cada jogador pode trocar seu idioma no jogo via `/lang` (`en`, `es`, `pt`, `tr`, `ro`, `fr`).
+- **Turkce (TR):** Depoyu klonlayip Linux VPS uzerinde `./scripts/install.sh --lang tr --start` komutunu calistirin veya `registry.gitlab.com/reze-cs/reze/server:beta` Docker imajini `-e REZE_LANG=tr` ile kullanin. Guncellemelerde korunmasi icin varsayilan dili `addons/reze/configs/core.local.json` dosyasinda (`"i18n": { "default_lang": "tr" }`) ayarlayin; oyuncular oyun icinde `/lang` ile kendi dillerini (`en`, `es`, `pt`, `tr`, `ro`, `fr`) secebilir.
 
 </details>
 
@@ -129,7 +129,7 @@ flowchart LR
 ```
 
 - **C++20 hot paths (`-m32 -O2`):** `SV_AllowPhysent` semiclip, `MM_AddToFullPack` `/hide` culling, `PM_Jump` bhop/double-jump, 60 Hz bosses & lasers, ~0.25 ms BSP v30 parser, and YaPB `IBotModule` + AMXX C ABI host.
-- **QuickJS-ng VM (ES2023):** Atomic `< 2 ms` `reze_js_reload` with rollback, `25 ms` / `80 ms` watchdogs, persistent `reze.state` & JSON-backed `reze.storage`, and modular addons.
+- **QuickJS-ng VM (ES2023):** Fast atomic `reze_js_reload` with rollback, `25 ms` / `80 ms` watchdogs, persistent `reze.state` & JSON-backed `reze.storage`, and modular addons.
 
 See [Native Architecture](docs/NATIVE_ARCHITECTURE.md) and [reze.lolocloud.xyz/architecture](https://reze.lolocloud.xyz/architecture).
 

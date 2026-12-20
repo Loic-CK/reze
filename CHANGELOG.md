@@ -11,6 +11,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Resolved high-severity audit findings across migration docs, defaults,
+  onboarding, RPG config overlays, and `/rpg` UI theming:
+  - **AMXX-01:** Added `_doc_vip_flag_collision` annotations in
+    `configs/reze/nextclient.json` and `configs/reze/retention.json` plus a
+    prominent warning and `*.local.json` disable/override snippets in
+    `docs/MIGRATION_AMXX.md` for default flag `"t"` colliding with legacy
+    AMXX paid donor VIP.
+  - **AMXX-02:** Added a `reunion.cfg` migration checklist (`SteamIdHashSalt`,
+    `cid_*` modes, `IDClientsLimit`, and `nextclient.json` `hwid_bans_enabled`
+    interaction) to `docs/MIGRATION_AMXX.md` §2 with a cross-reference from
+    `docs/OPERATIONS.md`.
+  - **AMXX-03:** Updated `scripts/migrate_ez_profiles.py` to warn on
+    `--vault-format auto` 2-field order guesses and large
+    `reconcile_xp_level()` XP lifts, documented `--vault-format` (`xp_level`
+    vs `level_xp`) in `docs/MIGRATION_AMXX.md` §7, and added unit tests in
+    `tests/test_migrate_ez_profiles.py`.
+  - **ROOKIE-01:** Updated `README.md` to configure bots via
+    `addons/reze/configs/bots.local.json` (`target_total`) or RCON
+    `reze_bot_quota` instead of setting `reze_bot_quota` in `server.cfg`.
+  - **ROOKIE-02:** Updated `README.md` ES/PT/TR quick-start summaries to
+    reference `--lang`, `-e REZE_LANG`, and upgrade-safe `core.local.json`,
+    and updated `configs/users.ini.example` comments to point overrides to
+    `core.local.json`.
+  - **SYS-01:** Replaced `< 2 ms` JS hot-reload claims in `README.md`,
+    `docs/NATIVE_ARCHITECTURE.md`, `docs/adr/0001-quickjs-ng-runtime.md`, and
+    `docs/assets/banner.svg` with accurate fast-reload wording.
+  - **TRYHARD-01:** Added non-destructive `node_overrides` and
+    `feat_overrides` support for `rpg.local.json` (plus schema/docs/tests).
+  - **DESIGN-02:** Completed the Sticker Drop reskin across the bundled `/rpg`
+    web UI stylesheets while preserving CEF1-safe flat hex fallbacks.
 - Resolved both SonarQube Cloud `docker:S5332` findings in
   `scripts/docker/Dockerfile` (`dev` and `cross` stages) by rewriting
   `deb.debian.org` and `security.debian.org` hostnames without literal

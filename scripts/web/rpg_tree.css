@@ -1,33 +1,37 @@
 /* ==========================================================================
-   ReZE RPG - Skill Tree planner base.
+   ReZE RPG - Skill Tree planner base (Sticker Drop theme).
    Theme accents and component styles live in /rpg/assets/ (rpg/*.css) and are
    linked by rpg_tree.html. CEF1-safe: no CSS custom properties, grid, or
    filter primitives.
    ========================================================================== */
 
-* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #4a3722 transparent; }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #2c3566 transparent; }
 *::-webkit-scrollbar { width: 9px; height: 9px; }
-*::-webkit-scrollbar-thumb { background: #4a3722; border: 2px solid #0d0a08; border-radius: 6px; }
-*::-webkit-scrollbar-thumb:hover { background: #6b502c; }
+*::-webkit-scrollbar-thumb { background: #2c3566; border: 2px solid #0b0e24; border-radius: 6px; }
+*::-webkit-scrollbar-thumb:hover { background: #27cce5; }
 *::-webkit-scrollbar-track { background: transparent; }
 
 html, body { margin: 0; padding: 0; }
 body {
-  min-height: 100vh; color: #e2d3b5;
-  font-family: Georgia, Palatino, "Palatino Linotype", "Times New Roman", serif;
+  min-height: 100vh; color: #f6f3e8;
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
   font-size: 13px; line-height: 1.45; font-variant-numeric: tabular-nums;
-  background-color: #0d0a08;
-  background: -webkit-linear-gradient(top, #15100c, #0b0806);
-  background: linear-gradient(180deg, #15100c, #0b0806);
+  background-color: #0b0e24;
+  background: -webkit-linear-gradient(top, #11152f, #0b0e24);
+  background: linear-gradient(180deg, #11152f, #0b0e24);
 }
 body.mode-zombie {
-  background-color: #0d0607;
-  background: -webkit-linear-gradient(top, #180a0b, #0b0607);
-  background: linear-gradient(180deg, #180a0b, #0b0607);
+  background-color: #110a1f;
+  background: -webkit-linear-gradient(top, #1b0f2c, #0b0e24);
+  background: linear-gradient(180deg, #1b0f2c, #0b0e24);
 }
-h1, h2, h3 { margin: 0 0 10px; font-family: Georgia, Palatino, "Times New Roman", serif; font-weight: 600; color: #f2c96b; text-shadow: 0 1px 2px #000; }
-h2 { font-size: 19px; letter-spacing: 0.5px; }
+h1, h2, h3 {
+  margin: 0 0 10px;
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  font-weight: 700; color: #c7ff38; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+}
+h2 { font-size: 19px; letter-spacing: 0.3px; }
 h3 { font-size: 15px; }
 button { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer; }
 input { font: inherit; }
-::selection { background: rgba(242, 201, 107, 0.3); color: #fff6e0; }
+::selection { background: rgba(39, 204, 229, 0.32); color: #f6f3e8; }
