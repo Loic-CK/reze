@@ -129,6 +129,7 @@ add_library(reze_mm_i386 SHARED
     src/js/state.cpp
     src/js/modules.cpp
     src/js/storage.cpp
+    src/js/pbkdf2_worker.cpp
     src/js/profiler.cpp
     src/js/dispatch.cpp
     src/js/events.cpp
@@ -202,6 +203,7 @@ set_source_files_properties(
     src/js/state.cpp
     src/js/modules.cpp
     src/js/storage.cpp
+    src/js/pbkdf2_worker.cpp
     src/js/profiler.cpp
     src/js/dispatch.cpp
     src/js/events.cpp

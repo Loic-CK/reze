@@ -668,6 +668,36 @@ export function changePassword(playerId, oldPassword, newPassword) {
   return accountApi.changePassword(playerId, oldPassword, newPassword);
 }
 
+/** Async non-blocking variant of `registerProfileAccount` backed by the native PBKDF2 worker. */
+export function registerProfileAccountAsync(profileId, username, password) {
+  return accountApi.registerProfileAccountAsync(profileId, username, password);
+}
+
+/** Async non-blocking variant of `verifyAccountLogin` backed by the native PBKDF2 worker. */
+export function verifyAccountLoginAsync(username, password) {
+  return accountApi.verifyAccountLoginAsync(username, password);
+}
+
+/** Async non-blocking variant of `registerAccount` backed by the native PBKDF2 worker. */
+export function registerAccountAsync(playerId, username, password) {
+  return accountApi.registerAccountAsync(playerId, username, password);
+}
+
+/** Async non-blocking variant of `loginAccount` backed by the native PBKDF2 worker. */
+export function loginAccountAsync(playerId, username, password) {
+  return accountApi.loginAccountAsync(playerId, username, password);
+}
+
+/** Async non-blocking variant of `resetPassword` backed by the native PBKDF2 worker. */
+export function resetPasswordAsync(username, newPassword) {
+  return accountApi.resetPasswordAsync(username, newPassword);
+}
+
+/** Async non-blocking variant of `changePassword` backed by the native PBKDF2 worker. */
+export function changePasswordAsync(playerId, oldPassword, newPassword) {
+  return accountApi.changePasswordAsync(playerId, oldPassword, newPassword);
+}
+
 /** Merge `fromKey` (profileId | username | authId) into `toKey`, then delete the source. */
 export function mergeProfiles(fromKey, toKey) {
   const from = findProfileByKey(fromKey);
@@ -865,12 +895,12 @@ export function initProfiles() {
     saveProfileNow,
     flushAllProfiles,
     backupAllProfiles,
-    resetPassword,
+    resetPassword: resetPasswordAsync,
     mergeProfiles,
     findProfileByKey,
-    registerAccount,
-    loginAccount,
-    changePassword,
+    registerAccount: registerAccountAsync,
+    loginAccount: loginAccountAsync,
+    changePassword: changePasswordAsync,
     getLoginLockRemaining: accountApi.getLoginLockRemaining,
     getProfileForPlayerId,
     getLeaderboard,

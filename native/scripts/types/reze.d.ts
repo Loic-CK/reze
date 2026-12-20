@@ -883,6 +883,8 @@ declare module "reze" {
     hashPassword(password: string, salt: string, iterations?: number): string;
     /** PBKDF2-HMAC-SHA-256 password hash (iterations clamped to [1, 1000000], default 200000), lowercase hex. */
     hashPasswordPbkdf2(password: string, salt: string, iterations?: number): string;
+    /** Async PBKDF2-HMAC-SHA-256 password hash on a dedicated worker thread (iterations clamped to [1, 1000000], default 200000), lowercase hex. Rejects with `"pbkdf2_queue_full"` if the 32-job pending queue is saturated. */
+    hashPasswordPbkdf2Async(password: string, salt: string, iterations?: number): Promise<string>;
     /** OS CSPRNG bytes (getrandom(2) with /dev/urandom fallback) as lowercase hex; `bytes` clamped to [1, 64], default 16. */
     randomHex(bytes?: number): string;
     fileExists(relPath: string): boolean;

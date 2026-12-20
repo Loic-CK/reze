@@ -3660,6 +3660,34 @@
           },
           {
             "kind": "method",
+            "name": "hashPasswordPbkdf2Async",
+            "description": "Async PBKDF2-HMAC-SHA-256 password hash on a dedicated worker thread (iterations clamped to [1, 1000000], default 200000), lowercase hex. Rejects with `\"pbkdf2_queue_full\"` if the 32-job pending queue is saturated.",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "password",
+                "type": "string",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "salt",
+                "type": "string",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "iterations",
+                "type": "number",
+                "optional": true,
+                "rest": false
+              }
+            ],
+            "returns": "Promise<string>",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
             "name": "randomHex",
             "description": "OS CSPRNG bytes (getrandom(2) with /dev/urandom fallback) as lowercase hex; `bytes` clamped to [1, 64], default 16.",
             "optional": false,
@@ -14946,6 +14974,7 @@
         "backupAllProfiles",
         "bindProfileForTest",
         "changePassword",
+        "changePasswordAsync",
         "cleanupProfiles",
         "createOrLoadProfileById",
         "deleteProfileById",
@@ -14960,21 +14989,26 @@
         "isProfileLocked",
         "loadProfileFile",
         "loginAccount",
+        "loginAccountAsync",
         "makeDefaultProfile",
         "markDirty",
         "mergeProfiles",
         "rebuildIndex",
         "registerAccount",
+        "registerAccountAsync",
         "registerExtension",
         "registerProfileAccount",
+        "registerProfileAccountAsync",
         "resetPassword",
+        "resetPasswordAsync",
         "resolvePlayerProfile",
         "restoreProfiles",
         "saveProfileNow",
         "setExtension",
         "snapshotProfiles",
         "updateExtension",
-        "verifyAccountLogin"
+        "verifyAccountLogin",
+        "verifyAccountLoginAsync"
       ],
       "description": "ReZE Native — Player Profiles, Hybrid Account Auth & Auto-Login (`modules/profiles.js`) Native implementation: - Crash-proof per-player profile store under `addons/reze/data/profiles/` (atomic writes via `reze.server.writeFileAtomic` with `.bak` rotation, corrupt-file quarantine + `.bak` recovery on read) - Unified Schema v1 profile: authIds, account (username/salt/passHash/tokenHashes), economy (credits/xp/level), rpg allocations, career stats, feats - Hybrid auto-login on join: `setinfo` token -> authId (Steam/VALVE) -> LAN name fallback - Legacy `reze.storage` economy migration on first bind of a new profile - Economy hook integration via `econ_load_pre` / `econ_save_pre`; lifecycle ordering initializes profiles before economy - Account APIs: register / login / reset password / merge profiles - Leaderboards, full-server backups, 1 Hz playtime tracking - Emits `profile_loaded` - Server commands: `reze_profile_backup`, `reze_profile_resetpass`, `reze_profile_merge`, `reze_profile_inspect` - Chat commands: `/register`, `/login`, `/profile [player]`, `/top [metric]`"
     },
