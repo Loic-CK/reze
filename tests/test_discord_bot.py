@@ -310,6 +310,130 @@ class BridgeAndRouterTests(unittest.TestCase):
         capped = capped_bridge.confirm_link("abcd1234", "999888777666555444")
         self.assertEqual(capped, {"ok": False, "reason": "queue_full"})
 
+    def test_bridge_fsyncs_request_before_atomic_replace(self):
+        from unittest import mock
+
+        events = []
+        real_fsync = os.fsync
+        real_replace = os.replace
+
+        def _track_fsync(fd):
+            events.append("fsync")
+            return real_fsync(fd)
+
+        def _track_replace(src, dst):
+            events.append("replace")
+            return real_replace(src, dst)
+
+        with mock.patch("os.fsync", side_effect=_track_fsync), mock.patch("os.replace", side_effect=_track_replace):
+            res = self.bridge.unlink_discord("999888777666555444", wait_response=False)
+        self.assertTrue(res["ok"])
+        self.assertIn("fsync", events)
+        self.assertIn("replace", events)
+        self.assertLess(events.index("fsync"), events.index("replace"))
+
+    def test_bridge_bad_response_partial_race_symlink_and_oversized(self):
+        fast = DiscordLinkBridge(self.cstrike, timeout_sec=0.25, poll_interval_sec=0.01, max_response_bytes=1024)
+
+        def _write_mode_responder(mode):
+            stop = threading.Event()
+            seen = {"n": 0}
+
+            def _loop():
+                inbox = fast.inbox_dir
+                while not stop.is_set():
+                    if os.path.isdir(inbox):
+                        for name in sorted(os.listdir(inbox)):
+                            if not (name.startswith("req_") and name.endswith(".json")):
+                                continue
+                            rid = name[4:-5]
+                            res_path = os.path.join(inbox, f"res_{rid}.json")
+                            if mode == "corrupt":
+                                os.unlink(os.path.join(inbox, name))
+                                with open(res_path, "w", encoding="utf-8") as fh:
+                                    fh.write("{truncated")
+                            elif mode == "partial_then_ok":
+                                seen["n"] += 1
+                                if seen["n"] == 1:
+                                    with open(res_path, "w", encoding="utf-8") as fh:
+                                        fh.write("{partial")
+                                elif seen["n"] == 2:
+                                    os.unlink(os.path.join(inbox, name))
+                                    with open(res_path, "w", encoding="utf-8") as fh:
+                                        json.dump({"ok": True, "recovered": True}, fh)
+                            elif mode == "symlink":
+                                os.unlink(os.path.join(inbox, name))
+                                tgt = os.path.join(self.tmp.name, "secret_target.json")
+                                with open(tgt, "w", encoding="utf-8") as fh:
+                                    json.dump({"ok": True}, fh)
+                                os.symlink(tgt, res_path)
+                            elif mode == "oversized":
+                                os.unlink(os.path.join(inbox, name))
+                                with open(res_path, "w", encoding="utf-8") as fh:
+                                    fh.write(json.dumps({"ok": True, "pad": "x" * 2048}))
+                    stop.wait(0.008)
+
+            t = threading.Thread(target=_loop, daemon=True)
+            t.start()
+            return stop, t
+
+        # Persistent corrupt JSON returns bad_response and cleans up file
+        stop, t = _write_mode_responder("corrupt")
+        try:
+            self.assertEqual(fast.confirm_link("AAAA1111", "123"), {"ok": False, "reason": "bad_response"})
+            self.assertEqual([f for f in os.listdir(fast.inbox_dir) if f.startswith("res_")], [])
+        finally:
+            stop.set()
+            t.join(timeout=1.0)
+
+        # Transient partial read recovers cleanly
+        stop, t = _write_mode_responder("partial_then_ok")
+        try:
+            self.assertEqual(fast.confirm_link("AAAA1111", "123"), {"ok": True, "recovered": True})
+        finally:
+            stop.set()
+            t.join(timeout=1.0)
+
+        # Symlink response rejected and symlink unlinked without deleting target
+        stop, t = _write_mode_responder("symlink")
+        try:
+            self.assertEqual(fast.confirm_link("AAAA1111", "123"), {"ok": False, "reason": "bad_response"})
+            self.assertTrue(os.path.isfile(os.path.join(self.tmp.name, "secret_target.json")))
+            self.assertEqual([f for f in os.listdir(fast.inbox_dir) if f.startswith("res_")], [])
+        finally:
+            stop.set()
+            t.join(timeout=1.0)
+
+        # Oversized response rejected and cleaned up
+        stop, t = _write_mode_responder("oversized")
+        try:
+            self.assertEqual(fast.confirm_link("AAAA1111", "123"), {"ok": False, "reason": "bad_response"})
+            self.assertEqual([f for f in os.listdir(fast.inbox_dir) if f.startswith("res_")], [])
+        finally:
+            stop.set()
+            t.join(timeout=1.0)
+
+    def test_bridge_stale_response_sweep_and_queue_accounting(self):
+        import time
+
+        capped = DiscordLinkBridge(
+            self.cstrike, timeout_sec=0.1, poll_interval_sec=0.01,
+            max_pending_requests=1, stale_response_ttl_sec=60.0,
+        )
+        capped._ensure_inbox_dir()
+        orphan = os.path.join(capped.inbox_dir, "res_orphan1.json")
+        with open(orphan, "w", encoding="utf-8") as fh:
+            json.dump({"ok": True}, fh)
+        # Fresh orphan response counts toward max_pending_requests
+        self.assertEqual(capped.confirm_link("AAAA1111", "123"), {"ok": False, "reason": "queue_full"})
+        self.assertTrue(os.path.isfile(orphan))
+        # Stale orphan response is swept and frees queue capacity
+        old_ts = time.time() - 120.0
+        os.utime(orphan, (old_ts, old_ts))
+        queued = capped.unlink_discord("123", wait_response=False)
+        self.assertTrue(queued["ok"])
+        self.assertFalse(os.path.exists(orphan))
+
     def test_router_slash_commands_modal_permissions_and_leave(self):
         def _responder(req):
             if req["action"] == "confirm":
