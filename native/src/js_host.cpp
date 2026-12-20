@@ -196,6 +196,7 @@ void DestroyContextState(VmContextState* state) {
             JS_FreeValue(ctx, state->ezRegistryHandler);
             state->ezRegistryHandler = JS_UNDEFINED;
         }
+        dispatch::FreeCancelPrototype(state);
 
         JS_SetContextOpaque(ctx, nullptr);
         JS_FreeContext(ctx);
@@ -350,6 +351,7 @@ bool Init(const std::string& scriptsDir) {
 
 void Shutdown() {
     storage::Flush(true);
+    storage::ShutdownWorker();
 
     if (g_active) {
         DestroyContextState(g_active);
