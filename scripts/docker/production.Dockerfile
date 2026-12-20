@@ -8,7 +8,6 @@ LABEL org.opencontainers.image.title="ReZE dedicated server" \
 
 RUN dpkg --add-architecture i386 \
     && apt-get update -qq \
-    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -qq --no-install-recommends \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
         bash ca-certificates curl libc6:i386 libgcc-s1:i386 libstdc++6:i386 \
         p7zip-full unar libarchive-tools python3 rsync procps iproute2 util-linux \

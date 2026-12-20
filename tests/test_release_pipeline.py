@@ -645,11 +645,13 @@ class TestReleasePipeline(unittest.TestCase):
         self.assertEqual(encoded, "v1.0.0%2Brc%2F1%20a")
 
         calls: list[tuple[str, str]] = []
+        post_bodies: list[dict] = []
 
         class ReleaseHandler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):  # noqa: N802
                 calls.append(("POST", self.path))
-                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                post_bodies.append(json.loads(raw.decode("utf-8")))
                 self.send_response(409)
                 self.end_headers()
 
@@ -686,6 +688,9 @@ class TestReleasePipeline(unittest.TestCase):
                     ("PUT", f"/projects/reze-cs%2Freze/releases/{release_tag}"),
                 ],
             )
+            link_urls = [item["url"] for item in post_bodies[0]["assets"]["links"]]
+            self.assertTrue(any(u.endswith(f"/reze-server-sbom/{release_tag}/reze-server-{release_tag}.cdx.json") for u in link_urls))
+            self.assertTrue(any(u.endswith(f"/reze-server-sbom/{release_tag}/reze-server-{release_tag}.cdx.json.sha256") for u in link_urls))
         finally:
             server.shutdown()
             server.server_close()
@@ -729,7 +734,9 @@ class TestReleasePipeline(unittest.TestCase):
         self.assertIn("check-changelog", wait_for("publish-server-image"))
         self.assertIn("native-abi-contract", wait_for("upload-packages"))
         self.assertIn("check-changelog", wait_for("upload-packages"))
-        self.assertEqual(wait_for("release-gitlab"), {"upload-packages", "publish-server-image"})
+        self.assertEqual(wait_for("upload-sbom"), {"publish-server-image"})
+        self.assertIn("upload-sbom", steps["upload-sbom"])
+        self.assertEqual(wait_for("release-gitlab"), {"upload-packages", "publish-server-image", "upload-sbom"})
 
         publish = steps["publish-server-image"]
         build_idx = publish.index("docker build")
@@ -760,6 +767,8 @@ class TestReleasePipeline(unittest.TestCase):
             "--exit-code 1",
             "-o cyclonedx-json",
             "build/release/reze-server-$${TAG_NAME}.cdx.json",
+            "build/release/reze-server-$${TAG_NAME}.cdx.json.sha256",
+            "sha256sum \"reze-server-$${TAG_NAME}.cdx.json\"",
         ):
             self.assertIn(token, publish)
         self.assertRegex(
@@ -876,9 +885,115 @@ class TestReleasePipeline(unittest.TestCase):
             "PrivateTmp=true",
             "Restart=on-failure",
             "WorkingDirectory=/opt/reze",
+            "Environment=FASTDL=0",
+            "Environment=DISCORD_BOT=0",
             "ExecStart=/opt/reze/start.sh",
         ):
             self.assertIn(line, unit)
+
+        for name, script in (
+            ("reze-fastdl.service", "/opt/reze/scripts/fastdl.py"),
+            ("reze-discord.service", "/opt/reze/scripts/discord_bot.py"),
+        ):
+            companion = (ROOT / "deploy" / name).read_text(encoding="utf-8")
+            for line in (
+                "BindsTo=reze.service",
+                "PartOf=reze.service",
+                "After=reze.service",
+                "User=reze",
+                "NoNewPrivileges=true",
+                "ProtectSystem=strict",
+                "PrivateTmp=true",
+                "Restart=on-failure",
+                "ReadWritePaths=/opt/reze/hlds/cstrike/addons/reze/data",
+                script,
+            ):
+                self.assertIn(line, companion, name)
+            exec_line = next(line for line in companion.splitlines() if line.startswith("ExecStart="))
+            self.assertNotIn("--daemon", exec_line, name)
+
+    def test_upload_sbom_checks_immutability_and_uploads_pair(self):
+        version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        release_tag = f"v{version}"
+        uploads: list[tuple[str, bytes]] = []
+        state = {"exists": True}
+
+        class SbomHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                payload = (
+                    [{"name": "reze-server-sbom", "version": release_tag, "package_type": "generic"}]
+                    if state["exists"]
+                    else []
+                )
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_PUT(self):  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                uploads.append((self.path, self.rfile.read(length)))
+                self.send_response(201)
+                self.end_headers()
+
+            def log_message(self, format, *args):  # noqa: A002
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), SbomHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        rel_dir = ROOT / "build/release"
+        rel_dir_existed = rel_dir.exists()
+        sbom = rel_dir / f"reze-server-{release_tag}.cdx.json"
+        sbom_sha = rel_dir / f"reze-server-{release_tag}.cdx.json.sha256"
+        env = {
+            **os.environ,
+            "GITLAB_API_URL": f"http://127.0.0.1:{server.server_address[1]}",
+            "GITLAB_TOKEN": "test-token",
+        }
+        script = str(ROOT / "scripts/ci/release-gitlab.sh")
+        try:
+            dupe = subprocess.run(
+                [script, "upload-sbom", release_tag],
+                cwd=ROOT, env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(dupe.returncode, 0)
+            self.assertIn("reze-server-sbom", dupe.stderr)
+            self.assertIn("already exists", dupe.stderr)
+
+            state["exists"] = False
+            missing = subprocess.run(
+                [script, "upload-sbom", release_tag],
+                cwd=ROOT, env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("missing or empty", missing.stderr)
+
+            rel_dir.mkdir(parents=True, exist_ok=True)
+            sbom.write_text('{"bomFormat":"CycloneDX"}\n', encoding="utf-8")
+            sbom_sha.write_text(f"{'0' * 64}  {sbom.name}\n", encoding="utf-8")
+            ok = subprocess.run(
+                [script, "upload-sbom", release_tag],
+                cwd=ROOT, env=env, capture_output=True, text=True, check=True,
+            )
+            self.assertIn(sbom.name, ok.stdout)
+            self.assertEqual(
+                [p for p, _ in uploads],
+                [
+                    f"/projects/reze-cs%2Freze/packages/generic/reze-server-sbom/{release_tag}/{sbom.name}",
+                    f"/projects/reze-cs%2Freze/packages/generic/reze-server-sbom/{release_tag}/{sbom_sha.name}",
+                ],
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+            sbom.unlink(missing_ok=True)
+            sbom_sha.unlink(missing_ok=True)
+            if not rel_dir_existed and rel_dir.exists() and not any(rel_dir.iterdir()):
+                rel_dir.rmdir()
 
 
 if __name__ == "__main__":

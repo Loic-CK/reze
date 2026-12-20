@@ -21,6 +21,8 @@ substitutions:
   _SONAR_TOKEN_SECRET: 'sonar-token'
   _SONAR_ORG: ''
   _SONAR_PROJECT_KEY: ''
+  # Intentionally non-blocking ('false') during initial onboarding; override to
+  # 'true' once the exit criteria in docs/SONARQUBE.md §4 are satisfied.
   _SONAR_WAIT_GATE: 'false'
   _GIT_REPO_URL: 'https://gitlab.com/reze-cs/reze.git'
 
@@ -45,7 +47,8 @@ steps:
         fi
         # sonarsource/sonar-scanner-cli runs as uid 1000 while /workspace is root-owned.
         mkdir -p .sonar-scanner
-        chmod 0777 .sonar-scanner
+        chown 1000:1000 .sonar-scanner
+        chmod 0755 .sonar-scanner
         echo "[sonar] Configured for org=${_SONAR_ORG} projectKey=${_SONAR_PROJECT_KEY}"
 
   - id: 'stage-sonar-scanner'
@@ -91,6 +94,7 @@ steps:
       - '-c'
       - |
         set -euo pipefail
+        # Fallback only for older ci-lint:bookworm images; current ci-builder.Dockerfile pre-bakes python3-coverage.
         if ! python3 -m coverage --version >/dev/null 2>&1; then
           export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq
@@ -112,6 +116,7 @@ steps:
       - '-c'
       - |
         set -euo pipefail
+        # Fallback only for older ci-lint:bookworm images; current ci-builder.Dockerfile pre-bakes default-jre-headless.
         if ! command -v java >/dev/null 2>&1; then
           export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq

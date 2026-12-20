@@ -436,6 +436,33 @@ class OutboxWorkerTests(unittest.TestCase):
         dl = os.path.join(os.path.dirname(self.cfg.outbox_dir), "dead_letter")
         self.assertEqual(os.listdir(dl), ["bad.json"])  # original name, no .inflight.* prefix
 
+    def test_dead_letter_move_failure_retains_src_and_logs_error(self):
+        from unittest import mock
+
+        src = os.path.join(self.cfg.outbox_dir, "keepme.json")
+        with open(src, "w", encoding="utf-8") as fh:
+            fh.write("{}")
+        with mock.patch("workers.os.replace", side_effect=OSError("disk full")), \
+                self.assertLogs("reze.discord.workers", level="ERROR") as logs:
+            self.worker._move_to_dead_letter(src, self.cfg.outbox_dir, "keepme.json")
+        self.assertTrue(os.path.isfile(src))
+        self.assertTrue(any("disk full" in m and "retaining" in m for m in logs.output))
+
+    def test_dead_letter_prune_logs_warning_with_evicted_count(self):
+        from workers import MAX_DEAD_LETTER_FILES
+
+        dl = os.path.join(os.path.dirname(self.cfg.outbox_dir), "dead_letter")
+        os.makedirs(dl, exist_ok=True)
+        for i in range(MAX_DEAD_LETTER_FILES + 3):
+            p = os.path.join(dl, f"ev_{i:04d}.json")
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("{}")
+            os.utime(p, (1_700_000_000 + i, 1_700_000_000 + i))
+        with self.assertLogs("reze.discord.workers", level="WARNING") as logs:
+            self.worker._prune_dead_letter(dl)
+        self.assertEqual(len(os.listdir(dl)), MAX_DEAD_LETTER_FILES)
+        self.assertTrue(any("evicted 3" in m and str(MAX_DEAD_LETTER_FILES) in m for m in logs.output))
+
 
 class StatusSyncWorkerTests(unittest.TestCase):
     def setUp(self):

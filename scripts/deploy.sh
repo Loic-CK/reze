@@ -207,6 +207,7 @@ MANIFEST_STATUS="absent"
 LANG_REMOVED=0
 EZ_MODULE_STATUS="not-built"
 EZ_XVARS_STATUS="skipped"
+DEPLOY_FAILED=0
 
 if [[ "$HAS_AMXX" -eq 1 ]]; then
     shopt -s nullglob
@@ -261,11 +262,12 @@ if [[ "$HAS_AMXX" -eq 1 ]]; then
                     EZ_XVARS_STATUS="compiled"
                 else
                     EZ_XVARS_STATUS="compile-failed"
-                    echo "[deploy] WARNING: Failed to compile reze_ez_xvars.sma via $AMXXPC_BIN:" >&2
+                    DEPLOY_FAILED=1
+                    echo "[deploy] ERROR: Failed to compile reze_ez_xvars.sma via $AMXXPC_BIN:" >&2
                     if [[ -s "$AMXXPC_LOG" ]]; then
                         cat "$AMXXPC_LOG" >&2
                     else
-                        echo "[deploy] WARNING: amxxpc exited non-zero with no output." >&2
+                        echo "[deploy] ERROR: amxxpc exited non-zero with no output." >&2
                     fi
                 fi
                 rm -f "$AMXXPC_LOG"
@@ -360,3 +362,7 @@ echo "  - Configs : $NATIVE_CONFIGS_SYNCED file(s) -> addons/reze/configs/"
 echo "  - Native  : reze_mm_i386.so ($NATIVE_SO_STATUS), $NATIVE_SCRIPTS_SYNCED script file(s) -> addons/reze/scripts/"
 echo "  - YaPB    : behavior/custom config ($YAPB_CONFIG_STATUS)"
 echo "  - Sprites : HUD/3D Boss UI sprites ($SPRITES_STATUS -> cstrike/sprites/)"
+if [[ "$DEPLOY_FAILED" -ne 0 ]]; then
+    echo "[deploy] ERROR: Deploy finished with errors (see above)." >&2
+    exit 1
+fi

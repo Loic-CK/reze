@@ -41,6 +41,11 @@ class TestSonarQubeSetup(unittest.TestCase):
         for step_id in ("check-sonar-config", "stage-sonar-scanner", "export-compile-commands", "run-coverage"):
             self.assertNotIn("secretEnv", steps[step_id])
         self.assertEqual(data["substitutions"]["_GIT_REPO_URL"], "https://gitlab.com/reze-cs/reze.git")
+        self.assertEqual(data["substitutions"]["_SONAR_WAIT_GATE"], "false")
+        check_script = " ".join(steps["check-sonar-config"]["args"])
+        self.assertNotIn("0777", check_script)
+        self.assertIn("chown 1000:1000 .sonar-scanner", check_script)
+        self.assertIn("chmod 0755 .sonar-scanner", check_script)
         self.assertEqual(steps["sonar-scan"]["env"], ["BRANCH_NAME=$BRANCH_NAME"])
         self.assertEqual(steps["sonar-scan"]["secretEnv"], ["SONAR_TOKEN"])
         self.assertRegex(

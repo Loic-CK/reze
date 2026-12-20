@@ -188,13 +188,15 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         except self.CONN_ERRORS:
             self.close_connection = True
 
-    def _send_empty(self, code: int, body: bytes = b"", content_type: str = "text/plain; charset=utf-8", cache_control: str = ""):
+    def _send_empty(self, code: int, body: bytes = b"", content_type: str = "text/plain; charset=utf-8", cache_control: str = "", extra_headers=()):
         try:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             if cache_control:
                 self.send_header("Cache-Control", cache_control)
+            for key, value in extra_headers:
+                self.send_header(key, value)
             self.send_header("Connection", "close")
             self.end_headers()
             if body and self.command != "HEAD":
@@ -361,12 +363,22 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
     def _count_bridge_files(directory: str, suffix: str = "") -> int:
         return count_regular_files(directory, suffix=suffix)
 
+    def _readyz_require_snapshot(self) -> bool:
+        raw = getattr(self.server, "readyz_require_snapshot", None)
+        if raw is not None:
+            return bool(raw)
+        env = os.environ.get("FASTDL_REQUIRE_SNAPSHOT", "1").strip().lower()
+        return env not in ("0", "false", "no")
+
     def _handle_readyz(self):
         self.server.refresh_web_base_url()
         max_age = self._snapshot_max_age_sec()
         _data, age, status = self._read_server_snapshot()
         if status == "absent":
-            self._send_json(200, {"ok": True, "ready": True, "snapshotPresent": False})
+            if self._readyz_require_snapshot():
+                self._send_json(503, {"ok": False, "ready": False, "reason": "snapshot_absent", "snapshotPresent": False, "maxSnapshotAgeSeconds": max_age})
+            else:
+                self._send_json(200, {"ok": True, "ready": True, "snapshotPresent": False})
         elif status != "ok" or age is None:
             self._send_json(503, {"ok": False, "ready": False, "reason": "snapshot_invalid", "snapshotPresent": True, "maxSnapshotAgeSeconds": max_age})
         elif age > max_age:
@@ -590,7 +602,7 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/healthz":
             self.server.refresh_web_base_url()
-            self._send_empty(200, b"ok\n")
+            self._send_empty(200, b"ok\n", extra_headers=(("X-ReZE-Service", "fastdl"),))
             return
 
         if path == "/readyz":

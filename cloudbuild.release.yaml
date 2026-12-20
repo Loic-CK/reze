@@ -2,7 +2,8 @@
 #
 # Publishes:
 #   1. Generic Package Registry artifacts (reze-native-<tag>.tar.gz, .sha256,
-#      reze_mm_i386.so, SHA256SUMS.txt) on GitLab.
+#      reze_mm_i386.so, SHA256SUMS.txt) and image SBOM (reze-server-<tag>.cdx.json,
+#      .sha256 under reze-server-sbom) on GitLab.
 #   2. Production container image (immutable <tag> plus :latest for stable or
 #      :beta/:rc for prereleases) using BuildKit inline registry layer caching.
 #   3. GitLab Release entry populated from CHANGELOG.md with asset links.
@@ -196,13 +197,30 @@ steps:
           -o cyclonedx-json \
           > "build/release/reze-server-$${TAG_NAME}.cdx.json"
         test -s "build/release/reze-server-$${TAG_NAME}.cdx.json"
+        (cd build/release && sha256sum "reze-server-$${TAG_NAME}.cdx.json" > "reze-server-$${TAG_NAME}.cdx.json.sha256")
+        test -s "build/release/reze-server-$${TAG_NAME}.cdx.json.sha256"
         docker push "$${REGISTRY_IMAGE}/server:$${TAG_NAME}"
         docker push "$${REGISTRY_IMAGE}/server:$${CHANNEL_TAG}"
 
-  # Wave 4: create/update the GitLab Release once packages and image are live.
+  # Upload the verified container SBOM and its checksum after the image push
+  # succeeds, keeping upload-packages decoupled from the Docker build.
+  - id: 'upload-sbom'
+    name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
+    waitFor: ['publish-server-image']
+    entrypoint: 'bash'
+    env:
+      - 'TAG_NAME=$TAG_NAME'
+      - 'GITLAB_PROJECT_ENCODED=${_GITLAB_PROJECT_ENCODED}'
+    secretEnv: ['GITLAB_TOKEN']
+    args:
+      - 'scripts/ci/release-gitlab.sh'
+      - 'upload-sbom'
+      - '$TAG_NAME'
+
+  # Wave 4: create/update the GitLab Release once packages, image, and SBOM are live.
   - id: 'release-gitlab'
     name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
-    waitFor: ['upload-packages', 'publish-server-image']
+    waitFor: ['upload-packages', 'publish-server-image', 'upload-sbom']
     entrypoint: 'bash'
     env:
       - 'TAG_NAME=$TAG_NAME'

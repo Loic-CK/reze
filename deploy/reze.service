@@ -6,6 +6,14 @@
 #   sudo systemctl edit reze   # override PORT, MAP, FASTDL, FASTDL_PUBLIC_URL, etc.
 #   sudo systemctl enable --now reze
 #
+# Dedicated sidecar supervision (recommended for bare-metal):
+#   Keep Environment=FASTDL=0 and Environment=DISCORD_BOT=0 in reze.service so
+#   start.sh does not spawn duplicate background daemons, then enable the
+#   companion units:
+#     sudo install -m 0644 deploy/reze-fastdl.service deploy/reze-discord.service /etc/systemd/system/
+#     sudo systemctl daemon-reload
+#     sudo systemctl enable --now reze-fastdl reze-discord
+#
 # Prerequisites:
 #   - Dedicated non-login user/group `reze` owning /opt/reze/hlds (and /opt/reze/steamcmd if used).
 #   - Default PORT is 27099 (non-live); override explicitly in a drop-in for production.
@@ -25,6 +33,7 @@ Environment=MAP=ze_jurassicpark4
 Environment=MAXPLAYERS=32
 Environment=TICRATE=1000
 Environment=FASTDL=0
+Environment=DISCORD_BOT=0
 EnvironmentFile=-/etc/reze/reze.env
 ExecStart=/opt/reze/start.sh
 Restart=on-failure

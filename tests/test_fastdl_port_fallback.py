@@ -172,6 +172,27 @@ class FastDLPortFallbackTest(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn(f"port {port} is already in use", res.stderr)
 
+    def test_foreign_service_returning_ok_without_identity_header_is_not_adopted(self):
+        base_port = _reserve_contiguous_ports(2)
+        expected_fallback = base_port + 1
+        dummy, thread = _start_dummy_http(base_port, healthz_status=200, healthz_body=b"ok\n")
+        self.addCleanup(self._stop_server, dummy, thread)
+
+        # Explicit port must fail instead of adopting the foreign service.
+        explicit_res = self._run_fastdl(FASTDL_SH, "start", {"FASTDL_PORT": str(base_port)})
+        self.assertNotEqual(explicit_res.returncode, 0)
+        self.assertIn(f"port {base_port} is already in use", explicit_res.stderr)
+
+        # Unpinned default port must fall back rather than adopting the foreign service.
+        patched_sh = self._write_patched_fastdl_sh(base_port)
+        self.addCleanup(self._run_fastdl, patched_sh, "stop", {})
+        fallback_res = self._run_fastdl(patched_sh, "start", {})
+        self.assertEqual(fallback_res.returncode, 0, msg=fallback_res.stdout + fallback_res.stderr)
+        self.assertIn(f"using fallback port {expected_fallback}", fallback_res.stderr)
+        self.assertIn("not a verified ReZE FastDL instance", fallback_res.stderr)
+        status, body = _http_get(expected_fallback, "/healthz")
+        self.assertEqual((status, body), (200, b"ok\n"))
+
     def test_unpinned_default_port_collision_falls_back_and_propagates_url(self):
         base_port = _reserve_contiguous_ports(3)
         expected_fallback = base_port + 1
@@ -358,6 +379,56 @@ class FastDLPortFallbackTest(unittest.TestCase):
         self.assertIsNotNone(match, msg=res.stdout + res.stderr)
         self.assertEqual(match.group(1), f"http://127.0.0.1:{expected_fallback}/cstrike/")
         self.assertIn(f'"http://127.0.0.1:{expected_fallback}/cstrike/"', res.stdout)
+
+    def test_start_sh_warns_on_private_auto_detected_ip(self):
+        fn_src = self._extract_resolve_fastdl_url()
+        stub_bin = os.path.join(self.tmp.name, "ip-stub-bin")
+        os.makedirs(stub_bin, exist_ok=True)
+        for probed_ip, should_warn in (
+            ("10.0.0.5", True),
+            ("172.16.4.2", True),
+            ("192.168.1.20", True),
+            ("169.254.10.1", True),
+            ("127.0.0.1", True),
+            ("198.51.100.42", False),
+        ):
+            with self.subTest(ip=probed_ip):
+                stub_py = os.path.join(stub_bin, "python3")
+                with open(stub_py, "w", encoding="utf-8") as fh:
+                    fh.write(f"#!/usr/bin/env bash\necho {probed_ip}\n")
+                os.chmod(stub_py, 0o755)
+                script = (
+                    "set -euo pipefail\n"
+                    f'CSTRIKE_DIR="{self.cstrike}"\n'
+                    "FASTDL_STARTED=1\n"
+                    'FASTDL_URL="${FASTDL_URL:-}"\n'
+                    f"{fn_src}\n"
+                    "resolve_fastdl_url\n"
+                )
+                env = {"PATH": f"{stub_bin}:{os.environ.get('PATH', '')}", "FASTDL_BIND": "0.0.0.0"}
+                res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, check=True)
+                self.assertEqual(res.stdout.strip(), f"http://{probed_ip}:8080/cstrike/")
+                if should_warn:
+                    self.assertIn("private/link-local/loopback", res.stderr)
+                else:
+                    self.assertEqual(res.stderr, "")
+
+    def test_deploy_sh_exits_nonzero_when_amxxpc_fails(self):
+        hlds_root = os.path.join(self.tmp.name, "deploy_root")
+        scripting_dir = os.path.join(hlds_root, "hlds", "cstrike", "addons", "amxmodx", "scripting")
+        os.makedirs(scripting_dir, exist_ok=True)
+        fake_amxxpc = os.path.join(scripting_dir, "amxxpc")
+        with open(fake_amxxpc, "w", encoding="utf-8") as fh:
+            fh.write('#!/usr/bin/env bash\necho "fatal compile boom" >&2\nexit 1\n')
+        os.chmod(fake_amxxpc, 0o755)
+
+        deploy_sh = os.path.join(SCRIPTS_DIR, "deploy.sh")
+        env = {"PATH": os.environ.get("PATH", ""), "REZE_HLDS_ROOT": hlds_root}
+        res = subprocess.run(["bash", deploy_sh], capture_output=True, text=True, env=env, timeout=20)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("xvars=compile-failed", res.stdout)
+        self.assertIn("fatal compile boom", res.stderr)
+        self.assertIn("Deploy finished with errors", res.stderr)
 
 
 if __name__ == "__main__":
