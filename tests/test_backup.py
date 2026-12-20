@@ -421,15 +421,18 @@ class BackupScriptTest(unittest.TestCase):
             sha_file = Path(f"{archive}.sha256")
             self.assertEqual(stat.S_IMODE(archive.stat().st_mode), 0o600)
             self.assertEqual(stat.S_IMODE(sha_file.stat().st_mode), 0o600)
-            # Ciphertext must not start with gzip magic.
-            self.assertNotEqual(archive.read_bytes()[:2], b"\x1f\x8b")
+            # Ciphertext must use the versioned REZEENC1 Encrypt-then-MAC envelope.
+            raw = archive.read_bytes()
+            self.assertTrue(raw.startswith(b"REZEENC1"))
+            self.assertNotEqual(raw[:2], b"\x1f\x8b")
+            self.assertNotEqual(raw[:8], b"Salted__")
 
             # Missing passphrase fails closed.
             self.assertNotEqual(self._run("verify", str(archive)).returncode, 0)
-            # Wrong passphrase fails closed cleanly without leaking secret.
+            # Wrong passphrase fails closed cleanly via HMAC before decryption.
             bad = self._run("verify", str(archive), "--passphrase-file", str(wrong_file))
             self.assertNotEqual(bad.returncode, 0)
-            self.assertIn("decryption failed", bad.stderr.lower())
+            self.assertIn("authentication failed", bad.stderr.lower())
             self.assertNotIn(secret, bad.stdout + bad.stderr)
             # Correct passphrase file verifies.
             ver = self._run("verify", str(archive), "--passphrase-file", str(pass_file))
@@ -447,11 +450,103 @@ class BackupScriptTest(unittest.TestCase):
             self.assertEqual((dst / "server.cfg").read_bytes(), b'rcon_password "secret"\n')
             self.assertEqual(stat.S_IMODE((dst / "server.cfg").stat().st_mode), 0o600)
             self.assertEqual(stat.S_IMODE((dst / "addons/reze/data/discord_bot/bot.secret.json").stat().st_mode), 0o600)
-            # Tampered ciphertext fails SHA-256 verification.
-            archive.write_bytes(archive.read_bytes() + b"\x00")
+            # Tampered ciphertext fails SHA-256 sidecar verification.
+            archive.write_bytes(raw + b"\x00")
             tampered = self._run("verify", str(archive), "--passphrase-file", str(pass_file))
             self.assertNotEqual(tampered.returncode, 0)
             self.assertIn("SHA-256 mismatch", tampered.stderr)
+
+    def test_encrypted_archive_tamper_detection_with_recomputed_sidecar(self):
+        secret = "tamper-test-passphrase"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "cstrike"
+            out = root / "backups"
+            _write_file(src / "server.cfg", b'rcon_password "s"\n', 0o600)
+            pass_file = root / "pass.txt"
+            _write_file(pass_file, f"{secret}\n".encode("utf-8"), 0o600)
+            res = self._run("backup", "--source", str(src), "--out", str(out), "--encrypt", "--passphrase-file", str(pass_file))
+            self.assertEqual(res.returncode, 0, res.stderr)
+            archive = next(out.glob("reze-backup-*.tar.gz.enc"))
+            orig = bytearray(archive.read_bytes())
+
+            def write_with_sidecar(data: bytes) -> None:
+                archive.write_bytes(data)
+                digest = hashlib.sha256(data).hexdigest()
+                Path(f"{archive}.sha256").write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+
+            # Flipped ciphertext byte (after 8B magic + 16B salt).
+            flipped_ct = bytearray(orig)
+            flipped_ct[24] ^= 0x01
+            # Flipped salt byte.
+            flipped_salt = bytearray(orig)
+            flipped_salt[8] ^= 0x01
+            # Flipped MAC tag byte (last 32B).
+            flipped_mac = bytearray(orig)
+            flipped_mac[-1] ^= 0x01
+            cases = [
+                ("flipped_ciphertext", bytes(flipped_ct), "authentication failed"),
+                ("flipped_salt", bytes(flipped_salt), "authentication failed"),
+                ("flipped_mac", bytes(flipped_mac), "authentication failed"),
+                ("truncated_short", bytes(orig[:40]), "invalid or truncated"),
+                ("truncated_unaligned", bytes(orig[:-1]), "invalid or truncated"),
+                ("legacy_format", b"Salted__" + (b"\x00" * 72), "unsupported encrypted archive format"),
+            ]
+            for label, payload, expected in cases:
+                with self.subTest(label=label):
+                    write_with_sidecar(payload)
+                    ver = self._run("verify", str(archive), "--passphrase-file", str(pass_file))
+                    self.assertNotEqual(ver.returncode, 0)
+                    self.assertIn(expected, ver.stderr.lower())
+                    dst = root / f"dst_{label}"
+                    rst = self._run("restore", str(archive), "--dest", str(dst), "--passphrase-file", str(pass_file))
+                    self.assertNotEqual(rst.returncode, 0)
+                    self.assertFalse(dst.exists())
+
+    def test_encrypted_backup_drains_large_stderr_and_uses_fd_pass(self):
+        import shutil
+
+        real_openssl = shutil.which("openssl")
+        self.assertIsNotNone(real_openssl)
+        secret = "stderr-drain-passphrase"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "cstrike"
+            out = root / "backups"
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            log_file = root / "openssl.argv"
+            _write_file(src / "server.cfg", b"hostname Drain\n", 0o600)
+            pass_file = root / "pass.txt"
+            _write_file(pass_file, f"{secret}\n".encode("utf-8"), 0o600)
+            wrapper = fake_bin / "openssl"
+            wrapper.write_text(
+                "#!/usr/bin/env python3\n"
+                "import os, sys\n"
+                f"with open({str(log_file)!r}, 'a', encoding='utf-8') as f:\n"
+                "    f.write(' '.join(sys.argv[1:]) + '\\n')\n"
+                "sys.stderr.write('W' * 196608)\n"
+                "sys.stderr.flush()\n"
+                f"os.execv({real_openssl!r}, [{real_openssl!r}, *sys.argv[1:]])\n",
+                encoding="utf-8",
+            )
+            os.chmod(wrapper, 0o755)
+            env = os.environ.copy()
+            env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+            bkp = subprocess.run(
+                [str(BACKUP_SH), "backup", "--source", str(src), "--out", str(out), "--encrypt", "--passphrase-file", str(pass_file)],
+                env=env, capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(bkp.returncode, 0, bkp.stderr)
+            archive = next(out.glob("reze-backup-*.tar.gz.enc"))
+            ver = subprocess.run(
+                [str(BACKUP_SH), "verify", str(archive), "--passphrase-file", str(pass_file)],
+                env=env, capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(ver.returncode, 0, ver.stderr)
+            logged = log_file.read_text(encoding="utf-8")
+            self.assertIn("-pass fd:", logged)
+            self.assertNotIn(secret, logged)
 
 
 class _MockA2SServer:
