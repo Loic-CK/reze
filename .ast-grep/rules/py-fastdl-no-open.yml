@@ -1,0 +1,11 @@
+id: py-fastdl-no-open
+language: python
+severity: error
+message: "Do not call raw open() or .read_text()/.read_bytes() in scripts/fastdl/; use fastdl_security.py nofollow helpers."
+files:
+  - "scripts/fastdl/*.py"
+rule:
+  any:
+    - pattern: open($$$ARGS)
+    - pattern: $OBJ.read_text($$$ARGS)
+    - pattern: $OBJ.read_bytes($$$ARGS)

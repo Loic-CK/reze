@@ -80,3 +80,16 @@ git push origin main
 git checkout <known-good-tag-or-commit>
 ./scripts/deploy.sh --build-native --clean
 ```
+
+---
+
+## 5. Agent Harness & Ratchet Policy
+
+ReZE enforces code quality through deterministic guardrails instead of monolithic prompts or multi-agent swarms:
+
+1. **Lean routing + progressive disclosure:** Root `AGENTS.md` stays strictly `<= 3,500` bytes (enforced by `scripts/check_agent_docs.py`). Domain rules live in `.agents/skills/*/SKILL.md` (`reze-native-cpp`, `reze-js-addon`, `reze-ops-security`, `reze-diff-critic`, `reze-roadmap`) and load only when relevant. Root `CLAUDE.md` imports `@AGENTS.md` directly so Claude Code, OpenCode, Antigravity, and Codex share one source of truth.
+2. **Edit-time sensors (`PostToolUse` / `PreToolUse`):** `.agents/hooks.json` (Antigravity) and `.claude/settings.json` (Claude Code) invoke `scripts/agent-post-edit-check.sh` on every edit (single-file syntax, hygiene, architecture invariants, `ruff`, `ast-grep`) and `scripts/agent-pre-cmd-guard.sh` before shell commands (blocking `--no-verify` on git mutations and ops targeting live port `27015`).
+3. **Architecture fitness functions (`scripts/check_arch_invariants.py` + `.ast-grep/`):** Step `5g` of `scripts/gitops-check.sh` enforces 0-token invariants with actionable fix hints (`cpp-no-nondeterministic-macros`, `cpp-hot-path-blocking`, `py-fastdl-safe-io`, `js-lifecycle-symmetry`, `js-no-new-raw-client-command`, `ci-release-artifact-liveness`). Use `GITOPS_STRICT_LINT=1` to promote installed advisory linters (`ruff`, `mypy`, `yamllint`, `shfmt`, `hadolint`) to hard failures.
+4. **1 Bug = 1 Regression Test + 1 Deterministic Rule:** Never append prose warnings to `AGENTS.md` when a test or AST rule can enforce the invariant.
+5. **Shrinking allowlists only:** Legacy ceilings in `scripts/check_arch_invariants.py` (`10` raw `client_command` addon files → `0`; `18` `stackLifecycle` modules missing `cleanup` → `0`; `economy` asymmetry → `0`) only move downward. When touching a watch-zone file (701–1000 lines), split it when safely possible.
+6. **1-Shot Diff Critic over Swarms:** For routine MRs and features, run one fresh read-only diff review using `.agents/skills/reze-diff-critic/SKILL.md` (`just diff-review`) instead of a multi-agent swarm. Reserve swarms for rare repo-wide audits or large cross-cutting migrations.

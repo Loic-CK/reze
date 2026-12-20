@@ -55,6 +55,7 @@ Run every verification command listed in Section 5 of `roadmap/specs/<id>.md`:
 - Docs/config/ops only: `./scripts/gitops-check.sh --skip-build` and `python3 -m unittest discover -s tests -p "test_*.py"`.
 - JS/JSON runtime changes: `./scripts/deploy.sh --clean`, `./scripts/gitops-check.sh --skip-build`, unit tests, and all 3 port-`27099` scenarios (`reze_native_standalone`, `reze_native_jurassicpark4`, `reze_native_phase_a`).
 - C++ native changes: `./scripts/deploy.sh --build-native --clean`, full `./scripts/gitops-check.sh`, unit tests, all 3 port-`27099` scenarios, and `scripts/ci/check-glibc.sh` if applicable.
+- Non-trivial changes: automatically run the 1-shot fresh read-only diff review in `.agents/skills/reze-diff-critic/SKILL.md` before §5 commit/MR (fix any `P0`/`P1` findings).
 
 Fix every failure before committing.
 

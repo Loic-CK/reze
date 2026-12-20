@@ -1,0 +1,11 @@
+id: js-no-eval
+language: javascript
+severity: error
+message: "Avoid eval() and new Function() in ReZE scripts and web UI."
+files:
+  - "native/scripts/**/*.js"
+  - "scripts/web/**/*.{js,mjs}"
+rule:
+  any:
+    - pattern: eval($$$ARGS)
+    - pattern: new Function($$$ARGS)

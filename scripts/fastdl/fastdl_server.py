@@ -11,7 +11,12 @@ import time
 import urllib.parse
 
 from fastdl_config import _detect_lan_ip, _rpg_bridge_dir, _secure_dir
-from fastdl_security import _TokenBucket, normalize_peer_ip, sweep_stale_bridge_files
+from fastdl_security import (
+    _TokenBucket,
+    normalize_peer_ip,
+    read_json_file_nofollow,
+    sweep_stale_bridge_files,
+)
 
 
 class BoundedThreadingMixIn(socketserver.ThreadingMixIn):
@@ -127,8 +132,7 @@ class FastDLServer(BoundedThreadingMixIn, http.server.HTTPServer):
                 self.cstrike_dir, "addons", "reze", "configs", cfg_name
             )
             try:
-                with open(config_path, "r", encoding="utf-8") as fh:
-                    config = json.load(fh)
+                config = read_json_file_nofollow(config_path, max_bytes=2 * 1024 * 1024)
                 web_cfg = config.get("web", {})
                 if isinstance(web_cfg, dict):
                     if "base_url" in web_cfg:
