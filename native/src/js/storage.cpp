@@ -45,14 +45,35 @@ struct WriteJob {
 // Background writer state for non-forced flushes. The worker thread touches
 // only WriteJob values, POSIX/filesystem I/O, and the mutex-guarded fields
 // below — never JSContext, engine::*, or main-thread storage globals.
-std::mutex g_writerMutex;
-std::condition_variable g_writerCv;
-std::thread g_writerThread;
-std::optional<WriteJob> g_pendingJob;
-bool g_writerStop = false;
-bool g_writerInFlight = false;
-uint64_t g_succeededVersion = 0;
-std::string g_pendingWorkerError;
+// `thread` is declared last so it is destroyed first, and ~WriterState()
+// stops and joins it on process exit even when PT_NEVER skips Meta_Detach().
+struct WriterState {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::optional<WriteJob> pendingJob;
+    bool stop = false;
+    bool inFlight = false;
+    uint64_t succeededVersion = 0;
+    std::string pendingWorkerError;
+    std::thread thread;
+
+    ~WriterState() noexcept {
+        std::thread toJoin;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            stop = true;
+            cv.notify_all();
+            if (thread.joinable()) {
+                toJoin = std::move(thread);
+            }
+        }
+        if (toJoin.joinable()) {
+            toJoin.join();
+        }
+    }
+};
+
+WriterState g_writer;
 
 std::filesystem::path GetStorageFilePath() {
     namespace fs = std::filesystem;
@@ -247,10 +268,10 @@ bool WritePayloadAtomic(const std::filesystem::path& path, const std::string& pa
 
 void RecordWorkerErrorLocked(const std::string& msg) {
     if (msg.empty()) return;
-    if (g_pendingWorkerError.empty()) {
-        g_pendingWorkerError = msg;
-    } else if (g_pendingWorkerError.size() < 2048) {
-        g_pendingWorkerError += msg;
+    if (g_writer.pendingWorkerError.empty()) {
+        g_writer.pendingWorkerError = msg;
+    } else if (g_writer.pendingWorkerError.size() < 2048) {
+        g_writer.pendingWorkerError += msg;
     }
 }
 
@@ -258,14 +279,14 @@ void StorageWriterLoop() {
     for (;;) {
         WriteJob job;
         {
-            std::unique_lock<std::mutex> lock(g_writerMutex);
-            g_writerCv.wait(lock, [] { return g_writerStop || g_pendingJob.has_value(); });
-            if (!g_pendingJob.has_value()) {
+            std::unique_lock<std::mutex> lock(g_writer.mutex);
+            g_writer.cv.wait(lock, [] { return g_writer.stop || g_writer.pendingJob.has_value(); });
+            if (!g_writer.pendingJob.has_value()) {
                 return;
             }
-            job = std::move(*g_pendingJob);
-            g_pendingJob.reset();
-            g_writerInFlight = true;
+            job = std::move(*g_writer.pendingJob);
+            g_writer.pendingJob.reset();
+            g_writer.inFlight = true;
         }
 
         std::string err;
@@ -282,15 +303,15 @@ void StorageWriterLoop() {
         }
 
         {
-            std::lock_guard<std::mutex> lock(g_writerMutex);
-            if (ok && job.version > g_succeededVersion) {
-                g_succeededVersion = job.version;
+            std::lock_guard<std::mutex> lock(g_writer.mutex);
+            if (ok && job.version > g_writer.succeededVersion) {
+                g_writer.succeededVersion = job.version;
             } else if (!ok) {
                 RecordWorkerErrorLocked(err);
             }
-            g_writerInFlight = false;
+            g_writer.inFlight = false;
         }
-        g_writerCv.notify_all();
+        g_writer.cv.notify_all();
     }
 }
 
@@ -298,10 +319,10 @@ void ReapWorkerStatus() {
     std::string err;
     uint64_t succeeded = 0;
     {
-        std::lock_guard<std::mutex> lock(g_writerMutex);
-        err = std::move(g_pendingWorkerError);
-        g_pendingWorkerError.clear();
-        succeeded = g_succeededVersion;
+        std::lock_guard<std::mutex> lock(g_writer.mutex);
+        err = std::move(g_writer.pendingWorkerError);
+        g_writer.pendingWorkerError.clear();
+        succeeded = g_writer.succeededVersion;
     }
     if (!err.empty()) {
         engine::LogError(err.c_str());
@@ -312,11 +333,11 @@ void ReapWorkerStatus() {
 }
 
 void WaitForWorkerIdle(bool dropPending) {
-    std::unique_lock<std::mutex> lock(g_writerMutex);
+    std::unique_lock<std::mutex> lock(g_writer.mutex);
     if (dropPending) {
-        g_pendingJob.reset();
+        g_writer.pendingJob.reset();
     }
-    g_writerCv.wait(lock, [] { return !g_writerInFlight && !g_pendingJob.has_value(); });
+    g_writer.cv.wait(lock, [] { return !g_writer.inFlight && !g_writer.pendingJob.has_value(); });
 }
 
 std::string SerializeStoragePayload() {
@@ -370,11 +391,11 @@ void FlushStorageToDisk(bool force = false) {
         WriteJob job{GetStorageFilePath(), SerializeStoragePayload(), g_dataVersion};
         std::string spawnErr;
         {
-            std::lock_guard<std::mutex> lock(g_writerMutex);
-            if (!g_writerThread.joinable()) {
-                g_writerStop = false;
+            std::lock_guard<std::mutex> lock(g_writer.mutex);
+            if (!g_writer.thread.joinable()) {
+                g_writer.stop = false;
                 try {
-                    g_writerThread = std::thread(StorageWriterLoop);
+                    g_writer.thread = std::thread(StorageWriterLoop);
                 } catch (const std::exception& e) {
                     spawnErr = std::string("[ReZE-JS ERROR] Failed to start storage writer thread: ") +
                                e.what() + "; will retry later\n";
@@ -382,7 +403,7 @@ void FlushStorageToDisk(bool force = false) {
             }
             if (spawnErr.empty()) {
                 // Single-slot coalescing: newest snapshot replaces any queued one.
-                g_pendingJob = std::move(job);
+                g_writer.pendingJob = std::move(job);
             }
         }
         if (!spawnErr.empty()) {
@@ -390,7 +411,7 @@ void FlushStorageToDisk(bool force = false) {
             g_lastStorageFlushSec = NowMonotonicSec();
             return;
         }
-        g_writerCv.notify_one();
+        g_writer.cv.notify_one();
         // g_storageDirty stays true until ReapWorkerStatus confirms success for g_dataVersion.
         g_lastStorageFlushSec = NowMonotonicSec();
         return;
@@ -405,9 +426,9 @@ void FlushStorageToDisk(bool force = false) {
     }
 
     {
-        std::lock_guard<std::mutex> lock(g_writerMutex);
-        if (g_dataVersion > g_succeededVersion) {
-            g_succeededVersion = g_dataVersion;
+        std::lock_guard<std::mutex> lock(g_writer.mutex);
+        if (g_dataVersion > g_writer.succeededVersion) {
+            g_writer.succeededVersion = g_dataVersion;
         }
     }
     g_storageDirty = false;
@@ -474,11 +495,11 @@ void Initialize(const std::string& scriptsDir) {
     g_reloadTransactionActive = false;
     g_storageSnapshot.clear();
     {
-        std::lock_guard<std::mutex> lock(g_writerMutex);
-        g_pendingJob.reset();
-        g_writerStop = false;
-        g_succeededVersion = 0;
-        g_pendingWorkerError.clear();
+        std::lock_guard<std::mutex> lock(g_writer.mutex);
+        g_writer.pendingJob.reset();
+        g_writer.stop = false;
+        g_writer.succeededVersion = 0;
+        g_writer.pendingWorkerError.clear();
     }
 }
 
@@ -493,11 +514,11 @@ void Flush(bool force) {
 void ShutdownWorker() {
     std::thread toJoin;
     {
-        std::lock_guard<std::mutex> lock(g_writerMutex);
-        g_writerStop = true;
-        g_writerCv.notify_all();
-        if (g_writerThread.joinable()) {
-            toJoin = std::move(g_writerThread);
+        std::lock_guard<std::mutex> lock(g_writer.mutex);
+        g_writer.stop = true;
+        g_writer.cv.notify_all();
+        if (g_writer.thread.joinable()) {
+            toJoin = std::move(g_writer.thread);
         }
     }
     if (toJoin.joinable()) {
@@ -516,11 +537,11 @@ void ClearForShutdown() {
     g_dataVersion = 0;
     g_lastStorageFlushSec = -1.0;
     {
-        std::lock_guard<std::mutex> lock(g_writerMutex);
-        g_pendingJob.reset();
-        g_writerStop = false;
-        g_succeededVersion = 0;
-        g_pendingWorkerError.clear();
+        std::lock_guard<std::mutex> lock(g_writer.mutex);
+        g_writer.pendingJob.reset();
+        g_writer.stop = false;
+        g_writer.succeededVersion = 0;
+        g_writer.pendingWorkerError.clear();
     }
 }
 
@@ -535,8 +556,8 @@ void BeginReloadTransaction() {
     g_dataVersionSnapshot = g_dataVersion;
     g_lastStorageFlushSnapshot = g_lastStorageFlushSec;
     {
-        std::lock_guard<std::mutex> lock(g_writerMutex);
-        g_succeededSnapshot = g_succeededVersion;
+        std::lock_guard<std::mutex> lock(g_writer.mutex);
+        g_succeededSnapshot = g_writer.succeededVersion;
     }
 }
 
@@ -551,8 +572,8 @@ void RollbackReloadTransaction() {
     g_lastStorageFlushSec = g_lastStorageFlushSnapshot;
     uint64_t succeeded = 0;
     {
-        std::lock_guard<std::mutex> lock(g_writerMutex);
-        succeeded = g_succeededVersion;
+        std::lock_guard<std::mutex> lock(g_writer.mutex);
+        succeeded = g_writer.succeededVersion;
     }
     // If a forced write persisted uncommitted candidate mutations, mark dirty
     // with a strictly newer version so the restored snapshot overwrites disk.
