@@ -8,8 +8,8 @@ import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
 import * as shop from "../modules/shop.js";
-import { registerRpgGameplayListeners } from "./rpg/lifecycle.js";
-import { registerRpgMenuListeners } from "./rpg/menu.js";
+import { cleanupRpgGameplayListeners, registerRpgGameplayListeners } from "./rpg/lifecycle.js";
+import { cleanupRpgMenuListeners, registerRpgMenuListeners } from "./rpg/menu.js";
 import {
   getAvailableSp,
   getFeatProgress,
@@ -80,8 +80,32 @@ export {
 };
 
 let initialized = false;
+let commandsRegistered = false;
+const unsubs = [];
 
 export { cleanupRpgWebSessions };
+
+/**
+ * Tear down RPG config/gameplay/menu/web listeners, clear active web sessions
+ * and transient caches, detach the shop SP provider, and reset init state.
+ */
+export function cleanupRpg() {
+  while (unsubs.length > 0) {
+    const fn = unsubs.pop();
+    try {
+      if (typeof fn === "function") fn();
+    } catch (_err) {
+      // best-effort teardown
+    }
+  }
+  cleanupRpgWebSessions();
+  cleanupRpgMenuListeners();
+  cleanupRpgGameplayListeners();
+  if (typeof shop.setRpgSpProvider === "function") {
+    shop.setRpgSpProvider(null);
+  }
+  initialized = false;
+}
 
 /**
  * Load RPG configuration and register progression, menu, web bridge, command,
@@ -92,9 +116,10 @@ export function initRpg() {
   initialized = true;
 
   reloadRpgConfig();
-  cfg.onReload(() => {
+  const reloadUnsub = cfg.onReload(() => {
     reloadRpgConfig();
   });
+  if (typeof reloadUnsub === "function") unsubs.push(reloadUnsub);
 
   if (typeof shop.setRpgSpProvider === "function") {
     shop.setRpgSpProvider(getTotalAvailableSp);
@@ -127,6 +152,9 @@ export function initRpg() {
     reze.server.print(JSON.stringify(snap));
   }
 
-  reze.registerCommand("reze_rpg", (args) => printSnapshotToConsole(args));
-  reze.registerCommand("reze_tree", (args) => printSnapshotToConsole(args));
+  if (!commandsRegistered) {
+    commandsRegistered = true;
+    reze.registerCommand("reze_rpg", (args) => printSnapshotToConsole(args));
+    reze.registerCommand("reze_tree", (args) => printSnapshotToConsole(args));
+  }
 }

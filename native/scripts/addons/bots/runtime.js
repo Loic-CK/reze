@@ -32,6 +32,18 @@ let tactics = null;
 let vehicles = null;
 let navigation = null;
 let hazards = null;
+let unsubs = [];
+
+function track(unsub) {
+  if (typeof unsub === "function") unsubs.push(unsub);
+}
+
+function resetSubmodules() {
+  hazards?.onRoundStartPre();
+  vehicles?.onRoundStartPre();
+  navigation?.onRoundStartPre();
+  tactics?.onRoundStartPre();
+}
 
 function invalidateConfigCache() {
   cachedConfig = null;
@@ -334,10 +346,48 @@ function runTacticalTicks(isAvailable = checkAvailable()) {
   tactics.tickZombies(roundKey);
 }
 
-export function initBots() {
+export function snapshotBots() {
+  if (quotaOverride === null) {
+    reze.state?.del?.(QUOTA_OVERRIDE_STATE);
+    return;
+  }
+  reze.state?.set?.(QUOTA_OVERRIDE_STATE, quotaOverride);
+}
+
+export function restoreBots() {
   const savedOverride = reze.state?.get?.(QUOTA_OVERRIDE_STATE);
-  quotaOverride = Number.isInteger(savedOverride) && savedOverride >= 0 ? savedOverride : null;
   reze.state?.del?.(QUOTA_OVERRIDE_STATE);
+  if (Number.isInteger(savedOverride) && savedOverride >= 0) {
+    quotaOverride = savedOverride;
+    if (initialized) reconcileQuota();
+  }
+}
+
+export function cleanupBots() {
+  for (const unsub of unsubs) {
+    if (typeof unsub === "function") unsub();
+  }
+  unsubs = [];
+  resetSubmodules();
+  progression = null;
+  tactics = null;
+  vehicles = null;
+  navigation = null;
+  hazards = null;
+  available = false;
+  quotaOverride = null;
+  lastUnavailableLog = -Infinity;
+  baselineOrigins.clear();
+  retiringBots.clear();
+  followTicks.clear();
+  warnedMissingGraph = false;
+  invalidateConfigCache();
+  initialized = false;
+}
+
+export function initBots() {
+  const pendingOverride = reze.state?.get?.(QUOTA_OVERRIDE_STATE);
+  quotaOverride = Number.isInteger(pendingOverride) && pendingOverride >= 0 ? pendingOverride : null;
   if (initialized) {
     reconcileQuota();
     return;
@@ -384,145 +434,170 @@ export function initBots() {
   reze.registerCommand("reze_bot_diagnostic", commandDiagnostic);
   reze.registerCommand("reze_bot_quota", commandQuota);
 
-  cfg.onReload?.(() => {
-    invalidateConfigCache();
-    progression.invalidateBspCache();
-    runSyncBehavior({ checkGraph: false });
-    reconcileQuota();
-  });
-  reze.on?.("map_start", () => {
-    invalidateConfigCache();
-    warnedMissingGraph = false;
-    progression.resetRound();
-    hazards.onRoundStartPre();
-    vehicles.onRoundStartPre();
-    navigation.onRoundStartPre();
-    tactics.onRoundStartPre();
-  });
-  reze.on?.("player_disconnect", (ev) => {
-    const id = ev?.playerId ?? 0;
-    if (id > 0) clearBotState(id);
-  });
-  reze.on?.("entity_use", (ev) => {
-    if (!ev || ev.cancelled || !ev.entity?.valid) return;
-    const cls = String(ev.entity.classname || "").toLowerCase();
-    if (!INTERACTIVE_BUTTON_CLASSNAMES.includes(cls)) return;
-    progression.markActivated({
-      targetname: ev.entity.targetname,
-      target: ev.entity.target,
-      model: ev.entity.model,
-      entityId: ev.entity.id,
-      origin: ev.entity.origin,
-    });
-  });
-  reze.on?.("entity_breakable_damage", (ev) => {
-    if (checkAvailable()) hazards.onBreakableDamage(ev);
-  });
-  reze.on?.("entity_breakable_killed", (ev) => {
-    if (checkAvailable()) navigation.onBreakableKilled(ev);
-  });
+  track(
+    cfg.onReload?.(() => {
+      invalidateConfigCache();
+      progression.invalidateBspCache();
+      runSyncBehavior({ checkGraph: false });
+      reconcileQuota();
+    })
+  );
+  track(
+    reze.on?.("map_start", () => {
+      invalidateConfigCache();
+      warnedMissingGraph = false;
+      progression.resetRound();
+      resetSubmodules();
+    })
+  );
+  track(
+    reze.on?.("player_disconnect", (ev) => {
+      const id = ev?.playerId ?? 0;
+      if (id > 0) clearBotState(id);
+    })
+  );
+  track(
+    reze.on?.("entity_use", (ev) => {
+      if (!ev || ev.cancelled || !ev.entity?.valid) return;
+      const cls = String(ev.entity.classname || "").toLowerCase();
+      if (!INTERACTIVE_BUTTON_CLASSNAMES.includes(cls)) return;
+      progression.markActivated({
+        targetname: ev.entity.targetname,
+        target: ev.entity.target,
+        model: ev.entity.model,
+        entityId: ev.entity.id,
+        origin: ev.entity.origin,
+      });
+    })
+  );
+  track(
+    reze.on?.("entity_breakable_damage", (ev) => {
+      if (checkAvailable()) hazards.onBreakableDamage(ev);
+    })
+  );
+  track(
+    reze.on?.("entity_breakable_killed", (ev) => {
+      if (checkAvailable()) navigation.onBreakableKilled(ev);
+    })
+  );
 
-  core.on("round_start_pre", () => {
-    roundKey += 1;
-    baselineOrigins.clear();
-    followTicks.clear();
-    progression.resetRound();
-    hazards.onRoundStartPre();
-    vehicles.onRoundStartPre();
-    navigation.onRoundStartPre();
-    tactics.onRoundStartPre();
-  });
-  core.on("round_start", () => {
-    runSyncBehavior();
-    retireFollowingBots();
-    reconcileQuota();
-    runTacticalTicks();
-    updateMovementMetrics();
-  });
-  core.on("countdown_tick", () => {
-    if (!isMovementHeld()) tactics.tickHumans(roundKey, false);
-  });
-  core.on("stage_changed", () => {
-    progression.invalidateTargetCache();
-    if (checkAvailable()) tactics.tickHumans(roundKey, true);
-  });
-  core.on("trigger_activated", (ev) => {
-    progression.markActivated({
-      targetname: ev?.targetname,
-      entityId: ev?.entityId,
-    });
-    if (checkAvailable()) tactics.tickHumans(roundKey, true);
-  });
-  core.on("defend_start", () => {
-    if (checkAvailable()) tactics.onDefendStart(roundKey);
-  });
-  core.on("defend_end", () => {
-    if (checkAvailable()) tactics.onDefendEnd(roundKey);
-  });
-  core.on("leader_marker", (ev) => {
-    if (checkAvailable()) tactics.onLeaderMarker(ev, roundKey);
-  });
-  core.on("leader_marker_cleared", () => {
-    tactics.onLeaderMarkerCleared();
-    if (checkAvailable()) tactics.tickHumans(roundKey, true);
-  });
-  core.on("infect_post", (ev) => {
-    const id = ev?.victim ?? ev?.victimId ?? 0;
-    if (id > 0) clearBotState(id);
-  });
-  core.on("humanize_post", (ev) => {
-    const id = ev?.id ?? ev?.playerId ?? 0;
-    if (id > 0) {
-      clearBotState(id);
-      if (checkAvailable()) tactics.tickHumans(roundKey, false);
-    }
-  });
-  core.on("player_killed_post", (ev) => {
-    const id = ev?.victim ?? ev?.victimId ?? 0;
-    if (id > 0) clearBotState(id);
-  });
+  track(
+    core.on("round_start_pre", () => {
+      roundKey += 1;
+      baselineOrigins.clear();
+      followTicks.clear();
+      progression.resetRound();
+      resetSubmodules();
+    })
+  );
+  track(
+    core.on("round_start", () => {
+      runSyncBehavior();
+      retireFollowingBots();
+      reconcileQuota();
+      runTacticalTicks();
+      updateMovementMetrics();
+    })
+  );
+  track(
+    core.on("countdown_tick", () => {
+      if (!isMovementHeld()) tactics.tickHumans(roundKey, false);
+    })
+  );
+  track(
+    core.on("stage_changed", () => {
+      progression.invalidateTargetCache();
+      if (checkAvailable()) tactics.tickHumans(roundKey, true);
+    })
+  );
+  track(
+    core.on("trigger_activated", (ev) => {
+      progression.markActivated({
+        targetname: ev?.targetname,
+        entityId: ev?.entityId,
+      });
+      if (checkAvailable()) tactics.tickHumans(roundKey, true);
+    })
+  );
+  track(
+    core.on("defend_start", () => {
+      if (checkAvailable()) tactics.onDefendStart(roundKey);
+    })
+  );
+  track(
+    core.on("defend_end", () => {
+      if (checkAvailable()) tactics.onDefendEnd(roundKey);
+    })
+  );
+  track(
+    core.on("leader_marker", (ev) => {
+      if (checkAvailable()) tactics.onLeaderMarker(ev, roundKey);
+    })
+  );
+  track(
+    core.on("leader_marker_cleared", () => {
+      tactics.onLeaderMarkerCleared();
+      if (checkAvailable()) tactics.tickHumans(roundKey, true);
+    })
+  );
+  track(
+    core.on("infect_post", (ev) => {
+      const id = ev?.victim ?? ev?.victimId ?? 0;
+      if (id > 0) clearBotState(id);
+    })
+  );
+  track(
+    core.on("humanize_post", (ev) => {
+      const id = ev?.id ?? ev?.playerId ?? 0;
+      if (id > 0) {
+        clearBotState(id);
+        if (checkAvailable()) tactics.tickHumans(roundKey, false);
+      }
+    })
+  );
+  track(
+    core.on("player_killed_post", (ev) => {
+      const id = ev?.victim ?? ev?.victimId ?? 0;
+      if (id > 0) clearBotState(id);
+    })
+  );
   const onBossLifecycleChange = () => {
     if (!checkAvailable()) return;
     hazards.tick1Hz(roundKey);
     runSyncBehavior();
   };
-  core.on("boss_spawned", onBossLifecycleChange);
-  core.on("boss_defeated", onBossLifecycleChange);
-  core.on("boss_spawn", onBossLifecycleChange);
-  core.on("boss_killed", onBossLifecycleChange);
-  core.on("tick_10hz", () => {
-    if (!checkAvailable()) return;
-    hazards.tick10Hz();
-    vehicles.tick10Hz();
-    navigation.tick10Hz(roundKey);
-    tactics.tick10Hz?.();
-    progression.pressActiveButton(roundKey);
-  });
-  core.on("tick_1hz", () => {
-    const isAvail = checkAvailable();
-    if (!isAvail) {
-      reconcileQuota(false);
-      return;
-    }
-    vehicles.tick1Hz(roundKey);
-    hazards.tick1Hz(roundKey);
-    navigation.tick1Hz(roundKey);
-    retireFollowingBots(true);
-    runTacticalTicks(true);
-    runSyncBehavior({ isAvailable: true });
-    reconcileQuota(true);
-    hazards.tickStuckRecovery(roundKey);
-    updateMovementMetrics(true);
-  });
-  reze.on?.("prepare_reload", () => {
-    reze.state?.set?.(QUOTA_OVERRIDE_STATE, quotaOverride);
-  });
-  reze.on?.("before_reload", () => {
-    hazards?.onRoundStartPre();
-    vehicles?.onRoundStartPre();
-    navigation?.onRoundStartPre();
-    tactics?.onRoundStartPre();
-  });
+  track(core.on("boss_spawned", onBossLifecycleChange));
+  track(core.on("boss_defeated", onBossLifecycleChange));
+  track(core.on("boss_spawn", onBossLifecycleChange));
+  track(core.on("boss_killed", onBossLifecycleChange));
+  track(
+    core.on("tick_10hz", () => {
+      if (!checkAvailable()) return;
+      hazards.tick10Hz();
+      vehicles.tick10Hz();
+      navigation.tick10Hz(roundKey);
+      tactics.tick10Hz?.();
+      progression.pressActiveButton(roundKey);
+    })
+  );
+  track(
+    core.on("tick_1hz", () => {
+      const isAvail = checkAvailable();
+      if (!isAvail) {
+        reconcileQuota(false);
+        return;
+      }
+      vehicles.tick1Hz(roundKey);
+      hazards.tick1Hz(roundKey);
+      navigation.tick1Hz(roundKey);
+      retireFollowingBots(true);
+      runTacticalTicks(true);
+      runSyncBehavior({ isAvailable: true });
+      reconcileQuota(true);
+      hazards.tickStuckRecovery(roundKey);
+      updateMovementMetrics(true);
+    })
+  );
 
   runSyncBehavior({ checkGraph: false });
   reconcileQuota();

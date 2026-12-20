@@ -209,6 +209,17 @@ class EzCompatTest(unittest.TestCase):
         ):
             self.assertIn(sym, ez_syms)
 
+    def test_js_lifecycle_roundtrip(self):
+        test_mjs = os.path.join(REPO_ROOT, "tests", "ez_compat_lifecycle_test.mjs")
+        res = subprocess.run(
+            ["node", "--no-warnings", "--experimental-vm-modules", test_mjs],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, f"{res.stdout}\n{res.stderr}")
+        self.assertIn("ALL PASS", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

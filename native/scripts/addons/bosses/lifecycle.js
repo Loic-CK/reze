@@ -1,39 +1,36 @@
 import * as i18n from "../../core/i18n.js";
 
-export function createBossLifecycleModule({
-  reze,
-  cfg,
-  core,
-  econ,
-  abilities,
-  bossAi,
-  objectives,
-  state,
-  PRESETS,
-  ZONE_MIN_RADIUS,
-  ZONE_MAX_RADIUS,
-  ZONE_MIN_BASE_HP,
-  ZONE_MAX_BASE_HP,
-  ZONE_MAX_HP_PER_HUMAN,
-  ZONE_MIN_SPEED,
-  ZONE_MAX_SPEED,
-  DEFAULT_ARENA_RADIUS,
-  SPAWN_AHEAD_DIST,
-  KILL_DESTROY_DELAY_MS,
-  SND_FALLBACK,
-  SND_XEN_OPEN,
-  SND_XEN_CHARGE,
-  SND_XEN_ARRIVE,
-  clamp,
-  numOrUndef,
-  toVec3,
-  fmtInt,
-  broadcastDhud,
-  aliveHumanCount,
-  getZoneById,
-  checkProximityBoxTriggers,
-  hasBossApi,
-}) {
+export function createBossLifecycleModule({ deps, helpers, constants, state, presets }) {
+  const { reze, cfg, core, econ, abilities, bossAi, objectives } = deps;
+  const {
+    clamp,
+    numOrUndef,
+    toVec3,
+    fmtInt,
+    makeCancellable,
+    broadcastDhud,
+    aliveHumanCount,
+    getZoneById,
+    checkProximityBoxTriggers,
+    hasBossApi,
+  } = helpers;
+  const {
+    ZONE_MIN_RADIUS,
+    ZONE_MAX_RADIUS,
+    ZONE_MIN_BASE_HP,
+    ZONE_MAX_BASE_HP,
+    ZONE_MAX_HP_PER_HUMAN,
+    ZONE_MIN_SPEED,
+    ZONE_MAX_SPEED,
+    DEFAULT_ARENA_RADIUS,
+    SPAWN_AHEAD_DIST,
+    KILL_DESTROY_DELAY_MS,
+    SND_FALLBACK,
+    SND_XEN_OPEN,
+    SND_XEN_CHARGE,
+    SND_XEN_ARRIVE,
+  } = constants;
+  const PRESETS = presets;
   const activeBosses = state.activeBosses;
 
   function isEnabled() {
@@ -325,25 +322,26 @@ export function createBossLifecycleModule({
       return boss.curHp;
     }
 
-    const bPre = core.emit("boss_damage_pre", {
-      entId,
-      presetKey: boss.presetKey,
-      attackerId,
-      damage: dmg,
-      cancelled: false,
-      cancel() {
-        this.cancelled = true;
-      },
-    });
+    const bPre = core.emit(
+      "boss_damage_pre",
+      makeCancellable({
+        entId,
+        presetKey: boss.presetKey,
+        attackerId,
+        damage: dmg,
+      })
+    );
     if (bPre && bPre.cancelled) return boss.curHp;
     const finalDmg = Math.max(0, bPre ? Number(bPre.damage) : dmg);
     if (!(finalDmg > 0)) return boss.curHp;
 
     boss.curHp -= finalDmg;
-    if (attackerId >= 1 && core.isHuman(attackerId)) {
-      boss.damageByPlayer.set(attackerId, (boss.damageByPlayer.get(attackerId) || 0) + finalDmg);
+    if (!boss.testMode) {
+      if (attackerId >= 1 && core.isHuman(attackerId)) {
+        boss.damageByPlayer.set(attackerId, (boss.damageByPlayer.get(attackerId) || 0) + finalDmg);
+      }
+      core.emit("boss_damage_post", { entId, presetKey: boss.presetKey, attackerId, damage: finalDmg });
     }
-    core.emit("boss_damage_post", { entId, presetKey: boss.presetKey, attackerId, damage: finalDmg });
 
     const ent = reze.entities.byId(entId);
     const hitPos = ent && ent.valid ? ent.origin : boss.origin;
@@ -371,13 +369,16 @@ export function createBossLifecycleModule({
   function killBoss(boss, killerId) {
     if (!boss || boss.state === "dying") return;
     boss.state = "dying";
-    core.emit("boss_defeated_participants", {
-      entId: boss.entId,
-      zoneId: boss.zoneId,
-      presetKey: boss.presetKey,
-      killerId: killerId || 0,
-      participants: Array.from(boss.damageByPlayer.keys()),
-    });
+    const isTest = boss.testMode === true;
+    if (!isTest) {
+      core.emit("boss_defeated_participants", {
+        entId: boss.entId,
+        zoneId: boss.zoneId,
+        presetKey: boss.presetKey,
+        killerId: killerId || 0,
+        participants: Array.from(boss.damageByPlayer.keys()),
+      });
+    }
     abilities.cleanupBossAbilities(boss.entId);
     bossAi.onBossDyingAi(boss);
     objectives.onBossDefeatedObjectives(boss, killerId);
@@ -416,27 +417,31 @@ export function createBossLifecycleModule({
     reze.fx.sparks({ x: pos.x, y: pos.y + 32, z: pos.z + 24 });
     reze.sound.emitAt(pos, (state.presetSounds[boss.presetKey] || {}).die || SND_FALLBACK, 1.0, 1.2, 0, 100);
 
-    const rewardAp = Math.max(0, Math.floor(numOrUndef(cfg.get("bosses.kill_reward_ap", 25), 25) ?? 25));
-    const rewardXp = Math.max(0, Math.floor(numOrUndef(cfg.get("bosses.kill_reward_xp", 60), 60) ?? 60));
-    const topBonusAp = Math.max(0, Math.floor(numOrUndef(cfg.get("bosses.top_damager_bonus_ap", 10), 10) ?? 10));
-    const topBonusXp = Math.max(0, Math.floor(numOrUndef(cfg.get("bosses.top_damager_bonus_xp", 20), 20) ?? 20));
-
     let topId = 0;
-    let topDmg = 0;
-    for (const [pid, dmg] of boss.damageByPlayer.entries()) {
-      if (dmg > topDmg) {
-        topDmg = dmg;
-        topId = pid;
+    let rewardAp = 0;
+    let rewardXp = 0;
+    if (!isTest) {
+      rewardAp = Math.max(0, Math.floor(numOrUndef(cfg.get("bosses.kill_reward_ap", 25), 25) ?? 25));
+      rewardXp = Math.max(0, Math.floor(numOrUndef(cfg.get("bosses.kill_reward_xp", 60), 60) ?? 60));
+      const topBonusAp = Math.max(0, Math.floor(numOrUndef(cfg.get("bosses.top_damager_bonus_ap", 10), 10) ?? 10));
+      const topBonusXp = Math.max(0, Math.floor(numOrUndef(cfg.get("bosses.top_damager_bonus_xp", 20), 20) ?? 20));
+
+      let topDmg = 0;
+      for (const [pid, dmg] of boss.damageByPlayer.entries()) {
+        if (dmg > topDmg) {
+          topDmg = dmg;
+          topId = pid;
+        }
       }
-    }
-    for (const [pid, dmg] of boss.damageByPlayer.entries()) {
-      const p = reze.players.byId(pid);
-      if (!p || !p.connected || !core.isHuman(pid)) continue;
-      if (rewardAp > 0) econ.addCredits(pid, rewardAp, "boss_kill", true);
-      if (rewardXp > 0) econ.addXp(pid, rewardXp, "boss_kill");
-      if (pid === topId && topDmg > 0) {
-        if (topBonusAp > 0) econ.addCredits(pid, topBonusAp, "boss_top_damager", true);
-        if (topBonusXp > 0) econ.addXp(pid, topBonusXp, "boss_top_damager");
+      for (const [pid, dmg] of boss.damageByPlayer.entries()) {
+        const p = reze.players.byId(pid);
+        if (!p || !p.connected || !core.isHuman(pid)) continue;
+        if (rewardAp > 0) econ.addCredits(pid, rewardAp, "boss_kill", true);
+        if (rewardXp > 0) econ.addXp(pid, rewardXp, "boss_kill");
+        if (pid === topId && topDmg > 0) {
+          if (topBonusAp > 0) econ.addCredits(pid, topBonusAp, "boss_top_damager", true);
+          if (topBonusXp > 0) econ.addXp(pid, topBonusXp, "boss_top_damager");
+        }
       }
     }
 
@@ -447,14 +452,19 @@ export function createBossLifecycleModule({
         : topId >= 1 && reze.players.byId(topId)
           ? reze.players.byId(topId).name || `Player #${topId}`
           : "the survivors";
-    broadcastDhud(`BOSS ${boss.preset.name.toUpperCase()} DEFEATED!`, { r: 255, g: 215, b: 40 }, 3.5);
-    i18n.broadcastChat("events.boss_down", {
-      name: boss.preset.name,
-      killer: killerName,
-      ap: rewardAp,
-      xp: rewardXp,
-    });
-    reze.server.print(`[ReZE Bosses] ${boss.preset.name} (ent=${boss.entId}) defeated by ${killerName} (id=${killerId})`);
+    if (isTest) {
+      broadcastDhud(`TEST BOSS ${boss.preset.name.toUpperCase()} DEFEATED!`, { r: 255, g: 215, b: 40 }, 3.5);
+      reze.server.print(`[ReZE Bosses] Test boss ${boss.preset.name} (ent=${boss.entId}) defeated by ${killerName} (id=${killerId}) [TEST]`);
+    } else {
+      broadcastDhud(`BOSS ${boss.preset.name.toUpperCase()} DEFEATED!`, { r: 255, g: 215, b: 40 }, 3.5);
+      i18n.broadcastChat("events.boss_down", {
+        name: boss.preset.name,
+        killer: killerName,
+        ap: rewardAp,
+        xp: rewardXp,
+      });
+      reze.server.print(`[ReZE Bosses] ${boss.preset.name} (ent=${boss.entId}) defeated by ${killerName} (id=${killerId})`);
+    }
 
     if (boss.testMode && typeof boss.onDone === "function") {
       const cb = boss.onDone;

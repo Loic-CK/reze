@@ -33,6 +33,7 @@ const IDLE_BRIDGE_POLL_INTERVAL_MS = 1000;
 
 const webSessions = new Map(); // token -> { token, playerId, profileId, expiresAt }
 const resSeenAt = new Map(); // res_<id>.json file name -> first-seen ms (M9)
+const webUnsubs = [];
 let lastSessionSweepMs = 0;
 let lastBridgePollMs = 0;
 let randomHexCounter = 0;
@@ -335,11 +336,26 @@ function rotateWebSessionToken(sess) {
   return newToken;
 }
 
+function unsubscribeWebListeners() {
+  while (webUnsubs.length > 0) {
+    const fn = webUnsubs.pop();
+    try {
+      if (typeof fn === "function") fn();
+    } catch (_err) {
+      // best-effort teardown
+    }
+  }
+}
+
 export function cleanupRpgWebSessions() {
+  unsubscribeWebListeners();
   for (const [t] of webSessions) {
     reze.server.deleteFile(`${SESSIONS_DIR}/${t}.json`);
   }
   webSessions.clear();
+  resSeenAt.clear();
+  lastSessionSweepMs = 0;
+  lastBridgePollMs = 0;
 }
 
 // MOTD launcher: opens the web Skill Tree in the player's MOTD window and
@@ -531,8 +547,12 @@ function pollWebBridgeOnTick() {
 }
 
 export function registerRpgWebListeners() {
-  reze.on("tick_10hz", pollWebBridgeOnTick);
-  reze.on("player_disconnect", (ev) => {
+  unsubscribeWebListeners();
+  const track = (unsub) => {
+    if (typeof unsub === "function") webUnsubs.push(unsub);
+  };
+  track(reze.on("tick_10hz", pollWebBridgeOnTick));
+  track(reze.on("player_disconnect", (ev) => {
     if (ev && ev.playerId >= 1) cleanupWebSessionsForPlayer(ev.playerId);
-  });
+  }));
 }

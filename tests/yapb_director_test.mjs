@@ -225,9 +225,13 @@ async function directorEventFixture() {
 {
   const f = await fixture({ targetTotal: 15 });
   f.commands.get("reze_bot_quota")(["4"]);
-  f.emit("reze:prepare_reload");
+  f.source.namespace.snapshotBots();
   assert.equal(f.state.get("bots.yapb.quota_override"), 4, "manual quota is saved before reload");
+  f.source.namespace.cleanupBots();
+  assert.equal(f.reloadHandlers.length, 0, "cfg.onReload unsubscribed on cleanup");
+  assert.equal([...f.handlers.values()].reduce((sum, list) => sum + list.length, 0), 0, "all listeners unsubscribed on cleanup");
   f.source.namespace.initBots();
+  f.source.namespace.restoreBots();
   assert.equal(f.quota, 4, "manual quota is restored after reload");
   assert.equal(f.state.has("bots.yapb.quota_override"), false, "saved override is consumed");
 }
@@ -236,7 +240,10 @@ async function directorEventFixture() {
   const f = await fixture();
   f.emit("stage_changed");
   assert.equal(f.goals.some((goal) => goal.id === 2), false, "zombies are never overridden");
-  assert.deepEqual(Object.keys(f.source.namespace).sort(), ["getStatus", "initBots"]);
+  assert.deepEqual(
+    Object.keys(f.source.namespace).sort(),
+    ["cleanupBots", "getStatus", "initBots", "restoreBots", "snapshotBots"]
+  );
 }
 
 {

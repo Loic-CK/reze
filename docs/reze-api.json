@@ -12802,7 +12802,6 @@
       "nativeSource": "native/src/js_host.cpp",
       "usedBy": [
         "native/scripts/main.js",
-        "native/scripts/main.js",
         "native/scripts/modules/mapprofile.js"
       ]
     },
@@ -12823,8 +12822,6 @@
         "native/scripts/addons/boss_objectives.js",
         "native/scripts/addons/bosses/runtime.js",
         "native/scripts/addons/escalation/runtime.js",
-        "native/scripts/addons/ez_compat/events.js",
-        "native/scripts/addons/lasers/lifecycle.js",
         "native/scripts/addons/mapvote.js",
         "native/scripts/addons/materia.js",
         "native/scripts/addons/radar_pings/runtime.js",
@@ -12979,7 +12976,6 @@
         "native/scripts/addons/custom_weapons/runtime.js",
         "native/scripts/addons/escalation/runtime.js",
         "native/scripts/addons/items.js",
-        "native/scripts/addons/lasers/lifecycle.js",
         "native/scripts/addons/leader.js",
         "native/scripts/addons/mapvote.js",
         "native/scripts/addons/materia/commands_events.js",
@@ -14206,6 +14202,7 @@
         "PRESET_KEYS",
         "TRIGGER_MODES",
         "checkProximityBoxTriggers",
+        "cleanupBosses",
         "createBossZoneFromTwoPoints",
         "damageBoss",
         "despawnAllBosses",
@@ -14245,8 +14242,11 @@
       "path": "native/scripts/addons/bots.js",
       "import": "import * as bots from \"./addons/bots.js\";",
       "exports": [
+        "cleanupBots",
         "getStatus",
-        "initBots"
+        "initBots",
+        "restoreBots",
+        "snapshotBots"
       ],
       "description": ""
     },
@@ -14326,11 +14326,14 @@
       "path": "native/scripts/addons/ez_compat.js",
       "import": "import * as ezCompat from \"./addons/ez_compat.js\";",
       "exports": [
+        "cleanupEzCompat",
         "initEzCompat",
         "isActive",
+        "restoreEzCompat",
+        "snapshotEzCompat",
         "syncAllFromHost"
       ],
-      "description": "Return whether compat is enabled and the native Escapers-Zone bridge is currently attached."
+      "description": "ReZE Native — Escapers-Zone Zombie Escape Compatibility Addon (`addons/ez_compat.js`) Bridges third-party Escapers-Zone Zombie Escape AMX Mod X plugins: - Extra Items (https://escapers-zone.net/viewforum.php?f=32) - Extra Gameplay (https://escapers-zone.net/viewforum.php?f=30) Zero overhead on standalone zero-AMXX servers: forward dispatch and XVar sync short-circuit when `reze_ez_amxx_i386.so` is not attached."
     },
     {
       "importAlias": "grenades",
@@ -14365,6 +14368,7 @@
       "exports": [
         "calibrateArena",
         "checkProximityBoxTriggers",
+        "cleanupLasers",
         "createLaserZoneFromTwoPoints",
         "exportMapZonesJson",
         "getGauntletState",
@@ -14531,6 +14535,7 @@
         "canAllocateNode",
         "canRefundNode",
         "canRespecNow",
+        "cleanupRpg",
         "cleanupRpgWebSessions",
         "computeTreeBonuses",
         "createWebSession",
@@ -14623,6 +14628,10 @@
       "path": "native/scripts/core/config.js",
       "import": "import * as cfg from \"./core/config.js\";",
       "exports": [
+        "CONFIG_DIRS",
+        "DOMAINS",
+        "SAFE_CUSTOM_CONFIG_RE",
+        "SAFE_LOCAL_CUSTOM_RE",
         "get",
         "getBool",
         "getDiagnostics",
@@ -14651,6 +14660,7 @@
         "State",
         "Team",
         "WinReason",
+        "cleanupCore",
         "emit",
         "endRound",
         "findMode",
@@ -14820,6 +14830,7 @@
       "import": "import * as director from \"./modules/director.js\";",
       "exports": [
         "announceTrigger",
+        "cleanupDirector",
         "clearBoss",
         "createEscapeZone",
         "getAfkTime",
@@ -14837,6 +14848,7 @@
         "setLeader",
         "setSemiclipMode",
         "setStage",
+        "snapshotDirector",
         "startDefend",
         "stopDefend",
         "triggerEscapeWin",
@@ -14934,6 +14946,7 @@
         "backupAllProfiles",
         "bindProfileForTest",
         "changePassword",
+        "cleanupProfiles",
         "createOrLoadProfileById",
         "deleteProfileById",
         "flushAllProfiles",
@@ -14956,8 +14969,10 @@
         "registerProfileAccount",
         "resetPassword",
         "resolvePlayerProfile",
+        "restoreProfiles",
         "saveProfileNow",
         "setExtension",
+        "snapshotProfiles",
         "updateExtension",
         "verifyAccountLogin"
       ],

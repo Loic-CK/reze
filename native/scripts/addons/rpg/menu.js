@@ -25,6 +25,7 @@ import {
 } from "./progression.js";
 
 const menuState = new Map(); // playerId -> { view, page }
+const menuUnsubs = [];
 const PAGE_SIZE = 7;
 
 function menuTitleFor(playerId, profile, view) {
@@ -224,13 +225,29 @@ function handleRpgMenuAction(playerId, action) {
   }
 }
 
+export function cleanupRpgMenuListeners() {
+  while (menuUnsubs.length > 0) {
+    const fn = menuUnsubs.pop();
+    try {
+      if (typeof fn === "function") fn();
+    } catch (_err) {
+      // best-effort teardown
+    }
+  }
+  menuState.clear();
+}
+
 export function registerRpgMenuListeners({ openRpgMotd }) {
-  core.on("open_rpg_menu", (ev) => {
+  cleanupRpgMenuListeners();
+  const track = (unsub) => {
+    if (typeof unsub === "function") menuUnsubs.push(unsub);
+  };
+  track(core.on("open_rpg_menu", (ev) => {
     const pid = resolveId(ev && ev.playerId, ev && ev.player);
     if (pid >= 1) openRpgMotd(pid);
-  });
+  }));
 
-  reze.on("client_command", (ev) => {
+  track(reze.on("client_command", (ev) => {
     const cmd = (ev.command || "").toLowerCase();
     if (cmd === "say" || cmd === "say_team") {
       const text = String(ev.args || "").trim().replace(/^"|"$/g, "").toLowerCase();
@@ -248,5 +265,5 @@ export function registerRpgMenuListeners({ openRpgMotd }) {
         ev.cancel();
       }
     }
-  });
+  }));
 }
