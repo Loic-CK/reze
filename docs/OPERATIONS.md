@@ -301,8 +301,8 @@ python3 -m unittest discover -s tests -p "test_*.py"
 
 - **Container health:** Production images install `/usr/local/bin/reze-healthcheck` (`scripts/docker/healthcheck.py`), verifying `hlds_linux` liveness, GoldSrc `A2S_INFO` UDP reply on `127.0.0.1:<port>`, and FastDL `/healthz` when enabled.
 - **FastDL observability endpoints** (port `8080`, or recorded in `addons/reze/data/fastdl/fastdl.port`):
-  - `GET /healthz` — liveness check (`ok`)
-  - `GET /readyz` — snapshot-age-aware readiness (`200` when ready or no snapshot yet; `503` JSON when an existing `discord_server_state.json` snapshot is stale)
+  - `GET /healthz` — liveness check (`ok`, header `X-ReZE-Service: fastdl`)
+  - `GET /readyz` — snapshot-age-aware readiness (`200` when fresh; `503` JSON when `discord_server_state.json` is stale, invalid, or absent — opt out with `FASTDL_REQUIRE_SNAPSHOT=0` for standalone static-only FastDL)
   - `GET /metrics` — **loopback-only** (`403` for non-loopback clients) Prometheus exposition (`reze_fastdl_up`, `reze_hlds_snapshot_age_seconds`, `reze_hlds_players`, `reze_hlds_max_players`, `reze_discord_dead_letter_count`, `reze_discord_outbox_pending`)
 - **Discord bot & runtime alerts:** `./scripts/discord-bot.sh status` reports PID state, heartbeat freshness (stale warning past `120s`), and `dead_letter/` count. `discord_bridge.js` emits throttled `admin_alert` outbox events on `watchdogTrips` increments and `exceptionsCaught` spikes.
 - **Native diagnostics:** `reze_native_status`, `REZE_PERF_SUMMARY`, and `reze.server.vmStats()` expose live edict counts alongside JS frame budgets.

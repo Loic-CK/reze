@@ -11,6 +11,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Remediated SRE, operational readiness, supervision, IPC, backup, and CI/CD
+  audit findings:
+  - **Runtime daemons & FastDL (`start.sh`, `deploy/Caddyfile.example`,
+    `scripts/deploy.sh`, `scripts/fastdl.sh`, `scripts/fastdl/fastdl_process.py`,
+    `scripts/fastdl/fastdl_http.py`):** Allowed non-loopback `http://` (and
+    warned on `https://`) `sv_downloadurl` origins from `web_base_url.txt`,
+    warned when UDP IP auto-detection returns RFC1918/loopback/CGNAT/link-local
+    addresses, changed `/readyz` to return HTTP `503 snapshot_absent` when
+    `discord_server_state.json` is missing (`FASTDL_REQUIRE_SNAPSHOT=0` opt-out
+    for static-only FastDL), reopened stdio fds on `doRollover()` and `SIGHUP`
+    to stop rotated-inode log leaks, required `X-ReZE-Service: fastdl` on
+    `/healthz` before adopting an existing listener, and made `deploy.sh` exit
+    non-zero when `amxxpc` fails to compile `reze_ez_xvars.sma`.
+  - **Discord file-IPC & dead-letter handling (`scripts/discord_bot/bridge.py`,
+    `scripts/discord_bot/workers.py`):** Added `fsync` before atomic request
+    rename, distinguished malformed `res_*.json` (`bad_response`) from
+    `server_offline`, added `O_NOFOLLOW`/size-cap guards and stale response
+    sweeping/queue accounting, stopped deleting outbox files on dead-letter
+    `OSError`, and logged warnings when dead-letter eviction exceeds 200 files.
+  - **Streaming & encrypted backups (`scripts/backup.sh`):** Streamed
+    `--volume` backups directly from Docker tar into gzipped archives without
+    2× uncompressed temp staging, added plaintext-secret warnings, and added
+    optional `--encrypt` (`--passphrase-file` / `--passphrase-env`) via
+    `openssl enc -aes-256-cbc -pbkdf2 -iter 600000` with `verify`/`restore`
+    support.
+  - **CI/CD, Docker, and sidecar supervision (`cloudbuild*.yaml`,
+    `scripts/ci/release-gitlab.sh`, `scripts/docker/production-entrypoint.sh`,
+    `scripts/docker/production.Dockerfile`, `deploy/reze*.service`,
+    `deploy/compose.yaml`):** Persisted and checksummed Syft CycloneDX SBOMs as
+    immutable `reze-server-sbom` release assets via a dedicated `upload-sbom`
+    step, replaced `chmod 0777 .sonar-scanner` with `chown 1000:1000` + `0755`,
+    wrote `.reze-seeded-version` atomically *after* `configure-cstrike`, removed
+    non-reproducible `apt-get upgrade -y`, parameterized `_CI_LINT_IMAGE_REF` /
+    `_CI_NATIVE_IMAGE_REF` in `cloudbuild.yaml`, documented nightly E2E runner
+    scope, and added hardened foreground companion units
+    `deploy/reze-fastdl.service` and `deploy/reze-discord.service`.
+  - Updated `docs/runbooks/fastdl-outage.md` and `docs/OPERATIONS.md` for
+    `/readyz` `503 snapshot_absent` and `X-ReZE-Service: fastdl`.
 - Remediated JS platform, hot-reload lifecycle, and addon consistency audit
   findings:
   - **Bootstrap & core lifecycle (`main.js`, `core/startup_diagnostics.js`,
