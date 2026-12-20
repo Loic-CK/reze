@@ -146,6 +146,49 @@ class WebhookOutboxChaosTests(unittest.TestCase):
         self.assertTrue(os.path.exists(stale_inflight))
         self.assertEqual(worker.dead_letter_count, 0)
 
+    def test_poison_pill_report_dead_letters_without_stranding_inflight(self):
+        delivered = []
+
+        def post_fn(_url, body_bytes, _headers, _timeout):
+            delivered.append(json.loads(body_bytes.decode("utf-8")))
+            return 204, {}
+
+        worker = self._make_worker(post_fn)
+        bad_time = {
+            "eventType": "player_report",
+            "reportMeta": {"history": [{"type": "trigger", "timeSec": "bad", "round": 1, "label": "door"}]},
+        }
+        bad_damage = {
+            "eventType": "player_report",
+            "reportMeta": {"history": [{"type": "dmg", "timeSec": 1.5, "round": 1, "damage": "bad", "label": "glass"}]},
+        }
+        _write_file(os.path.join(worker.outbox_dir, "01_bad_time.json"), json.dumps(bad_time))
+        _write_file(os.path.join(worker.outbox_dir, "02_bad_dmg.json"), json.dumps(bad_damage))
+        _write_file(os.path.join(worker.outbox_dir, "03_valid.json"), json.dumps({"title": "ok"}))
+
+        self.assertEqual(worker.poll_once(), 1)
+        self.assertEqual([d["embeds"][0]["title"] for d in delivered], ["ok"])
+        self.assertEqual(worker.dead_letter_count, 2)
+        self.assertEqual(sorted(os.listdir(worker.dead_letter_dir)), ["01_bad_time.json", "02_bad_dmg.json"])
+        self.assertEqual(os.listdir(worker.outbox_dir), [])
+
+    def test_player_report_escapes_backticks_in_auth_and_hwid(self):
+        payload = fastdl_webhooks.format_discord_payload({
+            "eventType": "player_report",
+            "reportMeta": {
+                "suspectName": "Griefer",
+                "suspectAuthId": "STEAM_0:1:123` ```@everyone```",
+                "suspectHwid": "abcd`1234`efgh",
+            },
+        })
+        fields = {f["name"]: f["value"] for f in payload["embeds"][0]["fields"]}
+        auth_field = fields["AuthID / HWID"]
+        self.assertNotIn("```", auth_field)
+        # Exactly 4 backticks remain: one wrapping pair each for Auth and HWID.
+        self.assertEqual(auth_field.count("`"), 4)
+        self.assertIn("Auth: `STEAM_0:1:123 @everyone`", auth_field)
+        self.assertIn("HWID: `abcd1234efgh`", auth_field)
+
     def test_corrupt_and_symlinked_secret_file_returns_empty_url(self):
         bridge_dir = os.path.join(self.tmp.name, "bridge")
         secret_path = os.path.join(bridge_dir, "webhook.secret.json")
@@ -153,6 +196,12 @@ class WebhookOutboxChaosTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"REZE_DISCORD_WEBHOOK_URL": ""}, clear=False):
             self.assertEqual(fastdl_webhooks.resolve_webhook_url(bridge_dir), "")
             _write_file(secret_path, json.dumps(["not-a-dict"]))
+            self.assertEqual(fastdl_webhooks.resolve_webhook_url(bridge_dir), "")
+            huge_secret = json.dumps({
+                "webhook_url": "https://discord.com/api/webhooks/1/tok",
+                "pad": "x" * (fastdl_security.MAX_WEBHOOK_SECRET_BYTES + 64),
+            })
+            _write_file(secret_path, huge_secret)
             self.assertEqual(fastdl_webhooks.resolve_webhook_url(bridge_dir), "")
             os.remove(secret_path)
             real = os.path.join(self.tmp.name, "real_secret.json")
@@ -353,6 +402,76 @@ class HttpBridgeChaosTests(_FastDLServerMixin, unittest.TestCase):
         with mock.patch.object(fastdl_http, "web_rpg_dir", fake_rpg_dir):
             status, _ = self._req(port, "GET", "/rpg/assets/core.js")
         self.assertEqual(status, 403)
+
+        # In-directory symlinked RPG asset must also be rejected via O_NOFOLLOW.
+        _write_file(os.path.join(fake_rpg_dir, "settings.js"), "/* legit */")
+        os.symlink("settings.js", os.path.join(fake_rpg_dir, "chrome.css"))
+        with mock.patch.object(fastdl_http, "web_rpg_dir", fake_rpg_dir):
+            status, _ = self._req(port, "GET", "/rpg/assets/chrome.css")
+        self.assertEqual(status, 403)
+
+    def test_action_rejects_symlink_and_oversized_res_path(self):
+        _server, port = self._start_server(self.cstrike)
+        _write_session(self.cstrike)
+        bridge_dir = os.path.join(self.cstrike, "addons", "reze", "data", "rpg_bridge")
+        outside_res = os.path.join(self.tmp.name, "outside_res.json")
+        _write_file(outside_res, json.dumps({"ok": True, "leaked": "secret"}))
+
+        for mode in ("symlink", "oversized"):
+            with self.subTest(mode=mode):
+                stop = threading.Event()
+                created_res = []
+
+                def responder():
+                    while not stop.is_set():
+                        for name in os.listdir(bridge_dir):
+                            if name.startswith("req_") and name.endswith(".json"):
+                                req_id = name[len("req_"):-len(".json")]
+                                res_path = os.path.join(bridge_dir, f"res_{req_id}.json")
+                                created_res.append(res_path)
+                                if mode == "symlink":
+                                    os.symlink(outside_res, res_path)
+                                else:
+                                    _write_file(
+                                        res_path,
+                                        json.dumps({"ok": True, "pad": "x" * (fastdl_security.MAX_BRIDGE_RESPONSE_BYTES + 64)}),
+                                    )
+                                return
+                        time.sleep(0.01)
+
+                t = threading.Thread(target=responder, daemon=True)
+                t.start()
+                try:
+                    status, raw = self._req(
+                        port,
+                        "POST",
+                        "/api/rpg/action",
+                        body=json.dumps({"token": VALID_TOKEN, "action": "refresh"}),
+                        headers={"Content-Type": "application/json"},
+                    )
+                finally:
+                    stop.set()
+                    t.join(timeout=3)
+                self.assertEqual(status, 502)
+                self.assertEqual(json.loads(raw), {"ok": False, "reason": "invalid_bridge_response"})
+                self.assertEqual([n for n in os.listdir(bridge_dir) if n.startswith("req_")], [])
+                if mode == "oversized":
+                    self.assertTrue(created_res)
+                    self.assertFalse(os.path.exists(created_res[0]))
+                else:
+                    self.assertTrue(os.path.exists(outside_res))
+                    for rp in created_res:
+                        if os.path.islink(rp):
+                            os.unlink(rp)
+
+    def test_readyz_dangling_symlink_reports_snapshot_invalid(self):
+        _server, port = self._start_server(self.cstrike)
+        snap_path = os.path.join(self.cstrike, "addons", "reze", "data", "discord_server_state.json")
+        os.makedirs(os.path.dirname(snap_path), exist_ok=True)
+        os.symlink(os.path.join(self.tmp.name, "missing.json"), snap_path)
+        status, raw = self._req(port, "GET", "/readyz")
+        self.assertEqual(status, 503)
+        self.assertEqual(json.loads(raw)["reason"], "snapshot_invalid")
 
 
 class SecurityValidationChaosTests(unittest.TestCase):

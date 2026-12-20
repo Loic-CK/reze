@@ -11,6 +11,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Remediated security surface and test-honesty audit findings:
+  - **FastDL / RPG bridge & webhook hardening (`scripts/fastdl.py`,
+    `scripts/fastdl/fastdl_security.py`, `scripts/fastdl/fastdl_server.py`,
+    `scripts/fastdl/fastdl_http.py`, `scripts/fastdl/fastdl_webhooks.py`,
+    `scripts/web/rpg_tree.html`):** Moved `format_discord_payload` and JSON
+    serialization inside `_process_file`'s `try/except` so malformed outbox
+    events dead-letter instead of stranding `.inflight.*`; stripped backticks
+    in Discord report `auth_id`/`hwid` spans; consolidated canonical
+    `open_regular_file_nofollow`, `read_json_file_nofollow`,
+    `poll_bridge_response` (256 KiB cap), and `sweep_stale_bridge_files`
+    helpers in `fastdl_security.py` and applied `O_NOFOLLOW` + `fstat(S_ISREG)`
+    + size caps across `res_path`, `/rpg/assets/*`, `discord_server_state.json`,
+    `webhook.secret.json`, and outbox reads (bringing `fastdl_http.py` back
+    under 700 lines); swept stale orphaned `req_*.json(.tmp)`/`res_*.json` on
+    startup and periodically; looped `unquote_plus` to a fixed point (up to 5
+    rounds) to redact multi-encoded token query keys and removed dead
+    `_REDACT_TOKEN_RE`; tightened `/rpg` CSP with
+    `object-src 'none'; form-action 'self'` and updated `rpg_tree.html` to
+    document `rpg.web.allow_http_ip` accurately.
+  - **Security docs & test-honesty upgrades (`SECURITY.md`,
+    `tests/test_performance_regressions.py`, `tests/test_shop_menu_limits.py`):**
+    Replaced the stale hardcoded `3.0.0-beta.3` string in `SECURITY.md` with
+    the active beta line tracked in `VERSION`; replaced brittle exact-variable
+    source greps in `test_performance_regressions.py` with comment-stripped
+    structural invariants for `PumpFrame`/`AddTimer`, `html.parser` attribute
+    checks for deferred `/rpg/assets/*` scripts, and Node `vm` execution of
+    `rpg_tree.js`; and moved `kMaxMenuBodyBytes <= 500` enforcement into a
+    compiled C++ `static_assert` in `test_shop_menu_limits.py`.
 - Remediated SRE, operational readiness, supervision, IPC, backup, and CI/CD
   audit findings:
   - **Runtime daemons & FastDL (`start.sh`, `deploy/Caddyfile.example`,

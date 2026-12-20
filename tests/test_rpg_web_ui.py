@@ -235,6 +235,10 @@ class FastDLWebUITest(FastDLWebUITestBase):
             self.assertEqual(status, 200, path)
             self.assertIn("text/html", headers.get("Content-Type", ""))
             self.assertEqual(headers.get("Cache-Control"), "no-store")
+            csp = headers.get("Content-Security-Policy", "")
+            self.assertIn("object-src 'none'", csp)
+            self.assertIn("form-action 'self'", csp)
+            self.assertIn(b"rpg.web.allow_http_ip", data)
             self.assertIn(b"<svg", data)
             self.assertIn(b'viewBox="0 0 1000 1000"', data)
             # HTML owns the tabs; authored RPG modules own sector/node metadata.

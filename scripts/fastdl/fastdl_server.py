@@ -7,10 +7,11 @@ import secrets
 import socket
 import socketserver
 import threading
+import time
 import urllib.parse
 
 from fastdl_config import _detect_lan_ip, _rpg_bridge_dir, _secure_dir
-from fastdl_security import _TokenBucket, normalize_peer_ip
+from fastdl_security import _TokenBucket, normalize_peer_ip, sweep_stale_bridge_files
 
 
 class BoundedThreadingMixIn(socketserver.ThreadingMixIn):
@@ -200,6 +201,8 @@ class FastDLServer(BoundedThreadingMixIn, http.server.HTTPServer):
         self._session_inflight = {}  # session token -> in-flight count
         self._max_session_inflight = max(1, 16 // 4)
         self._last_web_base_url = None
+        self._sweep_lock = threading.Lock()
+        self._last_bridge_sweep = 0.0
         # A bind host containing ":" is an IPv6 literal (e.g. "::" or "::1"),
         # so the listening socket must be created with AF_INET6.
         bind_host = str(server_address[0] or "")
@@ -207,6 +210,7 @@ class FastDLServer(BoundedThreadingMixIn, http.server.HTTPServer):
             self.address_family = socket.AF_INET6
         super().__init__(server_address, handler_class)
         self.refresh_web_base_url()
+        self.maybe_sweep_stale_bridge_files(force=True)
 
     @staticmethod
     def _normalize_rate_key(key: str) -> str:
@@ -275,6 +279,15 @@ class FastDLServer(BoundedThreadingMixIn, http.server.HTTPServer):
                 self._session_inflight.pop(token, None)
             else:
                 self._session_inflight[token] = n - 1
+
+    def maybe_sweep_stale_bridge_files(self, force: bool = False, interval_sec: float = 30.0) -> int:
+        """Sweep orphaned stale req_/res_ bridge files at startup or throttled intervals."""
+        now = time.monotonic()
+        with self._sweep_lock:
+            if not force and (now - self._last_bridge_sweep) < interval_sec:
+                return 0
+            self._last_bridge_sweep = now
+        return sweep_stale_bridge_files(_rpg_bridge_dir(self.cstrike_dir))
 
     def refresh_web_base_url(self) -> str:
         """Publish the configured RPG origin, or the loopback development origin."""

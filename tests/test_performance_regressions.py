@@ -1,6 +1,8 @@
+from html.parser import HTMLParser
 import http.client
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -35,17 +37,136 @@ def _run_node(script: str) -> subprocess.CompletedProcess:
     )
 
 
+def _strip_cpp_comments(source: str) -> str:
+    """Strip C/C++ line and block comments while preserving string literals."""
+    pattern = re.compile(
+        r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*.*?\*/',
+        re.DOTALL,
+    )
+    return pattern.sub(lambda m: m.group(0) if m.group(0)[0] in ('"', "'") else " ", source)
+
+
+def _extract_cpp_function(source: str, name_pattern: str) -> str:
+    """Extract a C++ function body matching name_pattern using brace balancing."""
+    match = re.search(name_pattern, source)
+    if not match:
+        raise AssertionError(f"function matching {name_pattern!r} not found")
+    brace = source.find("{", match.end() - 1)
+    if brace < 0:
+        raise AssertionError(f"opening brace not found for {name_pattern!r}")
+    depth = 0
+    for i in range(brace, len(source)):
+        ch = source[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return source[match.start() : i + 1]
+    raise AssertionError(f"unbalanced braces for {name_pattern!r}")
+
+
+class _RpgScriptParser(HTMLParser):
+    """Collect <script> tags in document order with src/defer/async metadata."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.scripts: list[dict] = []
+        self._current: dict | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "script":
+            return
+        attr_map = {k.lower(): v for k, v in attrs}
+        self._current = {
+            "src": attr_map.get("src"),
+            "defer": "defer" in attr_map,
+            "async": "async" in attr_map,
+            "inline": "",
+        }
+
+    def handle_data(self, data: str) -> None:
+        if self._current is not None:
+            self._current["inline"] += data
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "script" and self._current is not None:
+            self.scripts.append(self._current)
+            self._current = None
+
+
 class PerformanceRegressionTests(unittest.TestCase):
     def test_timer_pump_avoids_repeated_scans_and_shift_compaction(self):
-        pump = (ROOT / "native/src/js_host.cpp").read_text(encoding="utf-8")
-        dispatch = (ROOT / "native/src/js/dispatch.cpp").read_text(encoding="utf-8")
-        self.assertIn("std::vector<size_t> dueIndices;", pump)
-        self.assertIn("for (const size_t index : dueIndices)", pump)
-        self.assertNotIn("for (uint32_t tid : dueIds)", pump)
-        self.assertNotIn("it = vec.erase(it)", pump)
-        self.assertIn("vec[liveCount] = vec[i];", pump)
-        self.assertIn("const double nowSec = js_host::NowMonotonicSec();", dispatch)
-        self.assertNotIn("LastFrameTime()", dispatch)
+        pump_src = _strip_cpp_comments(
+            (ROOT / "native/src/js_host.cpp").read_text(encoding="utf-8")
+        )
+        dispatch_src = _strip_cpp_comments(
+            (ROOT / "native/src/js/dispatch.cpp").read_text(encoding="utf-8")
+        )
+        pump_fn = _extract_cpp_function(pump_src, r"\bvoid\s+PumpFrame\s*\([^)]*\)\s*\{")
+        add_timer_fn = _extract_cpp_function(dispatch_src, r"\buint32_t\s+AddTimer\s*\([^)]*\)\s*\{")
+
+        # 1. Due timers must be collected as vector<size_t> indices and dispatched
+        #    directly by index — never by ID lookup with a nested scan loop.
+        due_vec = re.search(r"std::vector<\s*(?:std::)?size_t\s*>\s+(\w+)\s*;", pump_fn)
+        self.assertIsNotNone(
+            due_vec,
+            "PumpFrame must collect due timers into a std::vector<size_t> index buffer",
+        )
+        due_var = re.escape(due_vec.group(1))
+        dispatch_loop = re.search(
+            rf"for\s*\([^:(){{}}]+:\s*{due_var}\s*\)\s*\{{",
+            pump_fn,
+        )
+        self.assertIsNotNone(
+            dispatch_loop,
+            "PumpFrame must iterate over the collected due-timer index buffer",
+        )
+        dispatch_body = _extract_cpp_function(pump_fn[dispatch_loop.start() :], r"for\s*\(")
+        dispatch_inner = dispatch_body[dispatch_body.find("{") + 1 : -1]
+        self.assertRegex(
+            dispatch_inner,
+            r"timers\s*\[\s*\w+\s*\]",
+            "PumpFrame dispatch loop must index directly into timers[]",
+        )
+        self.assertNotRegex(
+            dispatch_inner,
+            r"\bfor\s*\([^)]*\)\s*\{[^}]*\.id\s*==",
+            "PumpFrame dispatch loop must not linearly re-scan timers by id",
+        )
+
+        # 2. Pruning cancelled timers must be O(n) in-place compaction (write-cursor
+        #    + resize, or std::remove_if/std::erase_if), never single-element erase().
+        self.assertNotRegex(
+            pump_fn,
+            r"\b\w+\s*=\s*\w+\.erase\s*\(\s*\w+\s*\)",
+            "PumpFrame must not compact timers with O(n^2) single-element erase() in a loop",
+        )
+        has_in_place_compaction = bool(
+            re.search(
+                r"\b(\w+)\s*=\s*0\s*;.*?\b(\w+)\s*\[\s*\1\s*\]\s*=\s*(?:std::move\s*\(\s*)?\2\s*\[\s*\w+\s*\].*?\b\2\.resize\s*\(\s*\1\s*\)",
+                pump_fn,
+                re.DOTALL,
+            )
+            or re.search(r"\bstd::(?:erase_if|remove_if)\s*\(", pump_fn)
+        )
+        self.assertTrue(
+            has_in_place_compaction,
+            "PumpFrame must prune cancelled timers with O(n) in-place compaction + resize (or remove_if/erase_if)",
+        )
+
+        # 3. Timer scheduling and firing must use the monotonic clock, never LastFrameTime().
+        for label, fn_body in (("PumpFrame", pump_fn), ("AddTimer", add_timer_fn)):
+            self.assertRegex(
+                fn_body,
+                r"\bNowMonotonicSec\s*\(",
+                f"{label} must read the monotonic clock via NowMonotonicSec()",
+            )
+            self.assertNotRegex(
+                fn_body,
+                r"\bLastFrameTime\s*\(",
+                f"{label} must not use LastFrameTime() (causes timer drift)",
+            )
 
     def test_leaderboard_query_cache(self):
         node = shutil.which("node")
@@ -296,9 +417,68 @@ assert.equal(pollCalls, 3);
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
         html = (ROOT / "scripts/web/rpg_tree.html").read_text(encoding="utf-8")
-        entrypoint = (ROOT / "scripts/web/rpg_tree.js").read_text(encoding="utf-8")
-        self.assertIn('<script defer src="/rpg/assets/core.js"></script>', html)
-        self.assertIn('window.addEventListener("load", function () { init(); })', entrypoint)
+        parser = _RpgScriptParser()
+        parser.feed(html)
+        asset_indices = [
+            i for i, s in enumerate(parser.scripts)
+            if (s["src"] or "").startswith("/rpg/assets/")
+        ]
+        self.assertTrue(asset_indices, "rpg_tree.html must load /rpg/assets/* scripts")
+        self.assertEqual(
+            parser.scripts[asset_indices[0]]["src"],
+            "/rpg/assets/core.js",
+            "core.js must be the first deferred /rpg/assets/* script",
+        )
+        for idx in asset_indices:
+            tag = parser.scripts[idx]
+            self.assertTrue(
+                tag["defer"],
+                f"asset script must use defer to avoid blocking render: {tag['src']}",
+            )
+            self.assertFalse(
+                tag["async"],
+                f"asset script must not use async (breaks ordered load): {tag['src']}",
+            )
+        inline_indices = [
+            i for i, s in enumerate(parser.scripts)
+            if not s["src"] and "__INLINE_JS__" in s["inline"]
+        ]
+        self.assertEqual(len(inline_indices), 1, "expected single inline entrypoint script")
+        self.assertGreater(
+            inline_indices[0],
+            asset_indices[-1],
+            "inline entrypoint must appear after all deferred /rpg/assets/* scripts",
+        )
+
+        bootstrap_check = r"""
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+
+const listeners = new Map();
+let initCalls = 0;
+const sandbox = {
+  window: {
+    addEventListener(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+  },
+  init() { initCalls += 1; },
+};
+vm.createContext(sandbox);
+const src = fs.readFileSync("scripts/web/rpg_tree.js", "utf8");
+vm.runInContext(src, sandbox, { filename: "rpg_tree.js" });
+
+assert.ok(sandbox.window.STAT_META && typeof sandbox.window.STAT_META === "object");
+assert.equal(initCalls, 0, "init() must not execute synchronously before window load");
+const loadHandlers = listeners.get("load") || [];
+assert.ok(loadHandlers.length >= 1, "entrypoint must register a window load handler");
+for (const fn of loadHandlers) fn();
+assert.equal(initCalls, 1, "window load must invoke init() exactly once");
+"""
+        boot_result = _run_node(bootstrap_check)
+        self.assertEqual(boot_result.returncode, 0, boot_result.stdout + boot_result.stderr)
 
     def test_analyze_stress_handles_large_event_stream_deterministically(self):
         with tempfile.TemporaryDirectory(prefix="reze-stress-scale-") as tmpdir:

@@ -462,6 +462,9 @@ class FastDLAccessAndSecurityTest(unittest.TestCase):
             f"GET /rpg?T={secret} HTTP/1.1",
             f"GET /rpg?TOKEN={secret} HTTP/1.1",
             f"GET /rpg?%2574={secret} HTTP/1.1",
+            f"GET /rpg?%2574oken={secret}&view=tree HTTP/1.1",
+            f"GET /rpg?%252574={secret} HTTP/1.1",
+            f"GET /rpg?%252574oken={secret}&view=tree HTTP/1.1",
             f"GET /rpg?a=1;%74={secret} HTTP/1.1",
             f"GET http://[bad/rpg?t={secret} HTTP/1.1",
         )
@@ -474,6 +477,8 @@ class FastDLAccessAndSecurityTest(unittest.TestCase):
             fastdl_security.redact_request_line("GET /rpg?view=tree HTTP/1.1"),
             "GET /rpg?view=tree HTTP/1.1",
         )
+        self.assertFalse(hasattr(fastdl_security, "_REDACT_TOKEN_RE"))
+        self.assertFalse(hasattr(fastdl, "_REDACT_TOKEN_RE"))
 
     def test_load_valid_session_rejects_symlink_and_oversized(self):
         real = os.path.join(self.tmp.name, "real_sess.json")
