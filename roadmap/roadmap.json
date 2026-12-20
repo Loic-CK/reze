@@ -240,13 +240,13 @@
     },
     {
       "id": "rc-feature-freeze-audit",
-      "title": "Native x86_64 RC certification, Docker upgrade & clean-install verification",
+      "title": "v3.0.0-rc.1 feature freeze, Docker :beta-to-:rc upgrade test & RC release cut",
       "milestone": "v3.0.0-rc.1",
       "horizon": "present-proof",
       "area": "ops",
-      "status": "planned",
-      "summary": "Freeze 3.0.0 feature scope and certify all native x86_64 scenarios, release tarballs, Docker :rc upgrades, and glibc/ABI gates.",
-      "spec_path": null,
+      "status": "spec-ready",
+      "summary": "Freeze 3.0.0 feature scope, verify volume-preserving Docker upgrades from v3.0.0-beta.4 to :rc (server.cfg, users.ini, *.local.json, profiles), and cut v3.0.0-rc.1 through the already-hardened glibc/ABI/SBOM/Trivy release pipeline.",
+      "spec_path": "roadmap/specs/rc-feature-freeze-audit.md",
       "depends_on": [
         "pre-rc-32slot-soak"
       ],
@@ -260,9 +260,9 @@
       "milestone": "v3.0.0-rc.1",
       "horizon": "present-proof",
       "area": "ops",
-      "status": "planned",
-      "summary": "Collect real-server playtest feedback on v3.0.0-rc.1 across Steam, Non-Steam/ReUnion, and NextClient lobbies and resolve all release blockers.",
-      "spec_path": null,
+      "status": "spec-ready",
+      "summary": "Run structured v3.0.0-rc.1 playtest sign-off across Steam, Non-Steam/ReUnion + ReVoice, and NextClient lobbies (verifying fresh install, admin/users.ini, /lang, RPG overrides, and EZ migration) and resolve any release blockers before GA.",
+      "spec_path": "roadmap/specs/rc-community-playtest.md",
       "depends_on": [
         "rc-feature-freeze-audit"
       ],

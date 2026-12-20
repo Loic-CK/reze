@@ -6,7 +6,7 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 ## Snapshot
 
-- **Tracked items:** 18 (7 done · 0 active · 0 spec-ready · 11 planned)
+- **Tracked items:** 18 (7 done · 0 active · 2 spec-ready · 9 planned)
 - **Horizon mix:** 12 Present-Proof (2026 adoption) · 6 Future-Proof (2027+ resilience)
 - **Milestone discipline:** Beta milestones are capped at 3–5 feature-sized items. Only the active/next milestone carries full AI execution specs (`roadmap/specs/<id>.md`) to prevent spec rot.
 - **Delivery flow:** Feature branch (`feat/<id>`) → GitLab MR (`Closes #<iid>`) → Cloud Build verification → maintainer review & playtest sign-off.
@@ -55,8 +55,8 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`rc-feature-freeze-audit`** — Native x86_64 RC certification, Docker upgrade & clean-install verification *(depends on: `pre-rc-32slot-soak`)* | `ops` | `present-proof` | Planned | [#8](https://gitlab.com/reze-cs/reze/-/issues/8) |
-| **`rc-community-playtest`** — Community server operator playtest sign-off & blocker resolution *(depends on: `rc-feature-freeze-audit`)* · *Playtest gate* | `ops` | `present-proof` | Planned | [#9](https://gitlab.com/reze-cs/reze/-/issues/9) |
+| **`rc-feature-freeze-audit`** — v3.0.0-rc.1 feature freeze, Docker :beta-to-:rc upgrade test & RC release cut *(depends on: `pre-rc-32slot-soak`)* | `ops` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/rc-feature-freeze-audit.md) · [#8](https://gitlab.com/reze-cs/reze/-/issues/8) |
+| **`rc-community-playtest`** — Community server operator playtest sign-off & blocker resolution *(depends on: `rc-feature-freeze-audit`)* · *Playtest gate* | `ops` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/rc-community-playtest.md) · [#9](https://gitlab.com/reze-cs/reze/-/issues/9) |
 
 ---
 
