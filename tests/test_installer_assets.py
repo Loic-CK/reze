@@ -302,13 +302,16 @@ class InstallerAssetsTest(unittest.TestCase):
                 "--cstrike-dir", os.path.join(tmp, "cstrike"),
                 "--cache-dir", os.path.join(tmp, "cache"),
                 "--assets-archive", archive,
+                "--no-yapb",
             ]
-            with mock.patch.object(ia, "assets_already_installed", return_value=False), \
+            with mock.patch.object(ia, "download_file") as download, \
+                 mock.patch.object(ia, "assets_already_installed", return_value=False), \
                  mock.patch.object(ia, "core_assets_installed", return_value=True), \
                  mock.patch.object(ia, "install_assets_from_tarball"), \
                  mock.patch.object(ia, "find_rar_extractor", return_value=None):
                 with self.assertRaisesRegex(RuntimeError, "missing required ZE maps"):
                     ia.main(args)
+                download.assert_not_called()
 
     def test_pack_and_collect_ez_extra_item_assets(self):
         with tempfile.TemporaryDirectory() as tmp:

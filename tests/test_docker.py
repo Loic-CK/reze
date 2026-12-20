@@ -575,6 +575,8 @@ class DockerTest(unittest.TestCase):
                     f'DATA_DIR="{data}"\nSEED_DIR="{seed}"\n'
                     f'HLDS_DIR="{data}/hlds"\nCSTRIKE_DIR="{data}/hlds/cstrike"\n'
                     f'HOME="{data}/home"\nMARKER="{marker}"\nVERSION="3.0.0-test"\n'
+                    # First seed only copies an empty tree. The lint image lacks rsync.
+                    'rsync() { [[ "$#" == 3 && "$1" == -a ]] && cp -a "$2." "$3"; }\n'
                     "seed_reze() {"
                     + fn_src.replace(
                         "/opt/reze/scripts/install_assets.py configure-cstrike \"${cfg_args[@]}\"",
@@ -585,7 +587,7 @@ class DockerTest(unittest.TestCase):
                 return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
 
             failed = run_seed(1)
-            self.assertNotEqual(failed.returncode, 0)
+            self.assertEqual(failed.returncode, 1, failed.stderr)
             self.assertFalse(marker.exists(), "marker must not be written when configure-cstrike fails")
 
             succeeded = run_seed(0)

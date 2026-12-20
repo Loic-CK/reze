@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Restored allocation-free listener lookup on Bullseye and made the seed marker
+  test work in the CI image without rsync.
+
 - Migrated the last 4 raw `open()` calls in `scripts/fastdl/fastdl_http.py` and
   `scripts/fastdl/fastdl_server.py` to `read_text_file_nofollow()` /
   `read_json_file_nofollow()` in `scripts/fastdl/fastdl_security.py` so

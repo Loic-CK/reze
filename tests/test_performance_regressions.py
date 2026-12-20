@@ -96,6 +96,30 @@ class _RpgScriptParser(HTMLParser):
 
 
 class PerformanceRegressionTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("g++"), "requires g++")
+    def test_listener_lookup_accepts_non_terminated_views(self):
+        source = """
+#include "js/listener_map.h"
+int main() {
+    reze::js_host::ListenerMap<int> listeners;
+    listeners[std::string("player_spawn")] = 42;
+    const auto& registered = listeners;
+    auto it = registered.find(std::string_view("player_spawn_extra", 12));
+    return it == registered.end() || it->second != 42 ||
+           registered.find(std::string_view("player")) != registered.end();
+}
+"""
+        # C++17 exercises the fallback even on newer libstdc++ installations.
+        for standard in ("c++17", "c++20"):
+            with self.subTest(standard=standard), tempfile.TemporaryDirectory() as tmp:
+                exe = Path(tmp) / "listeners"
+                subprocess.run(
+                    ["g++", f"-std={standard}", "-I", ROOT / "native/src",
+                     "-x", "c++", "-", "-o", exe],
+                    input=source, text=True, check=True,
+                )
+                subprocess.run([exe], check=True)
+
     def test_timer_pump_avoids_repeated_scans_and_shift_compaction(self):
         pump_src = _strip_cpp_comments(
             (ROOT / "native/src/js_host.cpp").read_text(encoding="utf-8")

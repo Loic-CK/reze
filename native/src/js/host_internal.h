@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine_api.h"
+#include "listener_map.h"
 #include "quickjs.h"
 
 #include <cstddef>
@@ -113,27 +114,12 @@ struct PendingJsOutput {
     std::string message;
 };
 
-struct TransparentStringHash {
-    using is_transparent = void;
-
-    size_t operator()(std::string_view sv) const noexcept {
-        return std::hash<std::string_view>{}(sv);
-    }
-    size_t operator()(const std::string& s) const noexcept {
-        return std::hash<std::string_view>{}(s);
-    }
-    size_t operator()(const char* s) const noexcept {
-        return std::hash<std::string_view>{}(s ? std::string_view(s) : std::string_view{});
-    }
-};
-
 struct VmContextState {
     JSContext* ctx = nullptr;
     uint64_t generation = 0;
     uint64_t nextListenerId = 1;
     uint32_t nextTimerId = 1;
-    std::unordered_map<std::string, std::vector<EventListener>,
-                       TransparentStringHash, std::equal_to<>> listeners;
+    ListenerMap<std::vector<EventListener>> listeners;
     std::unordered_map<std::string, JSValue> serverCommands;
     std::vector<TimerEntry> timers;
     std::unordered_map<int, JSValue> menuCallbacks;
