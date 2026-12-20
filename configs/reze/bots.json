@@ -17,7 +17,7 @@
     "walking_allowed": false,
     "team_semiclip": true,
     "think_fps": 60,
-    "human_speed_multiplier": 1.15,
+    "human_speed_multiplier": 1.05,
     "press_escape_buttons": true,
     "button_use_radius": 128.0,
     "chat_mode": "manual",
@@ -45,6 +45,6 @@
     "boss_combat": true,
     "boss_burst_damage": 22,
     "laser_dodge": true,
-    "laser_dodge_chance": 0.85
+    "laser_dodge_chance": 0.65
   }
 }

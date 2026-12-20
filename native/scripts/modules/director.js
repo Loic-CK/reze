@@ -688,6 +688,7 @@ export function initDirector() {
     defendController.tick(gameTime);
 
     if (lateJoinQueue.size > 0) {
+      const isActive = core.getState() === core.State.ACTIVE;
       for (const [pid, entry] of lateJoinQueue.entries()) {
         if (!entry || gameTime < entry.dueAt) continue;
         const p = reze.players.byId(pid);
@@ -695,7 +696,7 @@ export function initDirector() {
           lateJoinQueue.delete(pid);
           continue;
         }
-        if (core.getState() !== core.State.ACTIVE) continue;
+        if (!isActive) continue;
         // AMXX ProcessLateJoinRespawn (reze_director.sma:866-890): T/CT check,
         // zombie respawn, non-bot chat message. While the player is still
         // Unassigned to a CS team, retry until the bounded timeout expires.
@@ -724,21 +725,28 @@ export function initDirector() {
 
     if (!afkEnabled || core.getState() !== core.State.ACTIVE) return;
 
-    for (const p of reze.players.alive()) {
+    const maxSlots = Math.min(32, reze.server.maxPlayers || 32);
+    for (let id = 1; id <= maxSlots; id++) {
+      // Bail on non-humans via O(1) JS team lookup before crossing into C++ players.byId().
+      if (!core.isHuman(id)) continue;
+      const p = reze.players.byId(id);
+      if (!p || !p.connected || !p.alive) continue;
       if (afkIgnoreBots && p.bot) continue;
-      if (!core.isHuman(p.id)) continue;
 
       const curOrg = p.origin;
       const curAng = p.viewAngles;
-      const prev = afkState.get(p.id);
+      const prev = afkState.get(id);
 
       if (!prev) {
-        afkState.set(p.id, { seconds: 0, warned: false, origin: curOrg, angles: curAng });
+        afkState.set(id, { seconds: 0, warned: false, origin: curOrg, angles: curAng });
         continue;
       }
 
       // AMXX thresholds (reze_director.sma:790-800): dist > 2 (squared > 4) or |pitch|+|yaw| > 0.5
-      const distSq = reze.vec.distance(curOrg, prev.origin) ** 2;
+      const dx = curOrg.x - prev.origin.x;
+      const dy = curOrg.y - prev.origin.y;
+      const dz = curOrg.z - prev.origin.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
       const moved =
         distSq > 4.0 ||
         Math.abs(curAng.x - prev.angles.x) + Math.abs(curAng.y - prev.angles.y) > 0.5;
@@ -756,18 +764,18 @@ export function initDirector() {
       // AMXX warn timing: |remaining - warn_seconds| < 0.5 (reze_director.sma:806-810)
       if (!prev.warned && Math.abs(remain - afkWarnSeconds) < 0.5) {
         prev.warned = true;
-        p.chat(i18n.t(p.id, "director.afk_warning", { seconds: Math.ceil(remain) }));
+        p.chat(i18n.t(id, "director.afk_warning", { seconds: Math.ceil(remain) }));
       } else if (prev.seconds >= afkSeconds) {
-        afkState.delete(p.id);
+        afkState.delete(id);
         if (afkAction === "spec") {
           // AMXX action "spec": silentkill + clear logical team + spectator + broadcast
-          reze.semiclip.setPlayerTeam(p.id, 0);
-          if (p.id === leaderId) clearLeaderWithReason("afk");
+          reze.semiclip.setPlayerTeam(id, 0);
+          if (id === leaderId) clearLeaderWithReason("afk");
           i18n.broadcastChat("director.afk_spec", { name: p.name });
-          core.setSpectator(p.id, true);
+          core.setSpectator(id, true);
         } else {
           i18n.broadcastChat("director.afk_infected", { name: p.name });
-          core.infect(p.id, 0, core.InfectReason.AFK, false);
+          core.infect(id, 0, core.InfectReason.AFK, false);
         }
       }
     }

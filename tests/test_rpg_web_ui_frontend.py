@@ -327,14 +327,49 @@ console.log(JSON.stringify({
         self.assertIn("DIRTY_TREE.zombie = true;", js_src)
         self.assertIn("if (KEYS[i] === ACTIVE_TAB) {", js_src)
 
-        # --- 2. renderInspector branches on zombie colors ---
+        # --- 2. renderInspector branches on Sticker Drop human/zombie colors ---
         self.assertIn('var isZ = key === "zombie";', js_src)
-        self.assertIn('st === "allocated" ? (isZ ? "#d63830" : "#f0b443")', js_src)
-        self.assertIn('st === "allocated" ? (isZ ? "#ff7266" : "#ffe9ad")', js_src)
-        self.assertIn('st === "allocatable" ? (isZ ? "#9be64c" : "#d99b3c")', js_src)
-        self.assertIn('fill: isZ ? (st === "allocated" ? "#2b1110" : "#180b0c")', js_src)
+        self.assertIn('st === "allocated" ? (isZ ? "#ff208b" : "#c7ff38")', js_src)
+        self.assertIn('st === "allocated" ? (isZ ? "#ff8dc4" : "#f6f3e8")', js_src)
+        self.assertIn('st === "allocatable" ? (isZ ? "#c7ff38" : "#27cce5")', js_src)
+        self.assertIn('fill: isZ ? (st === "allocated" ? "#291338" : "#160c24")', js_src)
         self.assertIn('drawEmblem(inspEmblem, emblemKeyFor(n, key), isZ, st === "locked" || st === "featlocked");',
                       js_src)
+        for legacy_hex in (
+            "#f0b443", "#d99b3c", "#8a6a2f", "#4a3818", "#ffe9ad", "#e8d9b8",
+            "#1a120a", "#16110d", "#0e0a07", "#6b5230", "#5c4527", "#752825",
+            "#4d1b19", "#3a2d18", "#110c08",
+        ):
+            self.assertNotIn(legacy_hex, js_src.lower(), f"legacy hex {legacy_hex} remained in RPG JS")
+
+        # --- 2b. DESIGN-03 ARIA & semantics ---
+        for marker in (
+            'class="skip-link" href="#main-content"',
+            'id="main-content" tabindex="-1"',
+            'id="toast" class="toast" role="status" aria-live="polite"',
+            'id="fatal" class="fatal" role="alert"',
+            'role="tabpanel" aria-labelledby="tabbtn-human"',
+            'role="tabpanel" aria-labelledby="tabbtn-zombie"',
+            'role="tabpanel" aria-labelledby="tabbtn-feats"',
+            'role="tabpanel" aria-labelledby="tabbtn-lb"',
+            'role="tabpanel" aria-labelledby="tabbtn-account"',
+            'id="svg-human" class="tree-svg" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid meet" role="img"',
+            'id="svg-zombie" class="tree-svg" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid meet" role="img"',
+            'class="lg-shape" viewBox="0 0 20 20" aria-hidden="true"',
+            'data-target="reg-pass" aria-controls="reg-pass" aria-pressed="false"',
+            'data-target="log-pass" aria-controls="log-pass" aria-pressed="false"',
+            'id="h-account" aria-label="',
+        ):
+            self.assertIn(marker, html, marker)
+        self.assertIn('b.setAttribute("aria-pressed", showing ? "true" : "false");', js_src)
+
+        # --- 2c. TRYHARD-04 CEF1-safe i18n (en, es, pt, tr, ro, fr) ---
+        self.assertIn('id="lang-select"', html)
+        self.assertIn('var LANGS = ["en", "es", "pt", "tr", "ro", "fr"];', js_src)
+        self.assertIn("document.documentElement.lang = LANG;", js_src)
+        self.assertIn("STAT_LABELS_I18N", js_src)
+        for code in ("en", "es", "pt", "tr", "ro", "fr"):
+            self.assertIn(f'<option value="{code}">', html)
 
         # --- 3. CEF1 perf: diff-cached hover FX + rAF-coalesced wheel zoom ---
         self.assertIn("lastCls", js_src)

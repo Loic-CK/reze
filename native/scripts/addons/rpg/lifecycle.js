@@ -293,19 +293,21 @@ export function registerRpgGameplayListeners() {
       const tok = reze.perf.begin("rpg.tick_1hz");
       try {
         const now = reze.server.gameTime;
-        // Iterate slots directly (no players.alive() array alloc) and bail fast
-        // on non-zombies before touching profiles/computeTreeBonuses.
+        // Bail via O(1) JS team/combat/HP guards before crossing into C++
+        // players.byId(), profiles.getProfile(), or computeTreeBonuses().
         const maxPlayers = Math.min(reze.server.maxPlayers, 32);
         for (let id = 1; id <= maxPlayers; id++) {
+          if (!core.isZombie(id)) continue;
+          if (now - num(lastDamageTakenAt.get(id), -1000) < 4.0) continue;
           const p = reze.players.byId(id);
-          if (!p || !p.connected || !p.alive || !core.isZombie(p.id)) continue;
-          const profile = profiles.getProfile(p.id);
+          if (!p || !p.connected || !p.alive || p.bot || p.hltv) continue;
+          if (p.health >= p.maxHealth) continue;
+          const profile = profiles.getProfile(id);
           if (!profile) continue;
           // Zombie-only stat: regen_hps never bleeds in from the human tree.
           const { stats } = computeTreeBonuses(profile, "zombie");
           const regen = num(stats.regen_hps, 0);
           if (regen <= 0) continue;
-          if (now - num(lastDamageTakenAt.get(p.id), -1000) < 4.0) continue;
           p.health = Math.min(p.maxHealth, p.health + regen);
         }
       } finally {

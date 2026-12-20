@@ -252,11 +252,23 @@ if [[ "$HAS_AMXX" -eq 1 ]]; then
             if [[ "$DRY_RUN" -eq 1 ]]; then
                 echo "[deploy][dry-run] Would compile reze_ez_xvars.sma via $AMXXPC_BIN"
                 EZ_XVARS_STATUS="dry-run"
-            elif LD_LIBRARY_PATH="$AMXXPC_DIR:${LD_LIBRARY_PATH:-}" "$AMXXPC_BIN" \
-                -i"$DEPLOY_SCRIPTING_DIR/include" \
-                "$DEPLOY_SCRIPTING_DIR/reze_ez_xvars.sma" \
-                -o"$DEPLOY_PLUGINS_DIR/reze_ez_xvars.amxx" >/dev/null 2>&1; then
-                EZ_XVARS_STATUS="compiled"
+            else
+                AMXXPC_LOG="$(mktemp)"
+                if LD_LIBRARY_PATH="$AMXXPC_DIR:${LD_LIBRARY_PATH:-}" "$AMXXPC_BIN" \
+                    -i"$DEPLOY_SCRIPTING_DIR/include" \
+                    "$DEPLOY_SCRIPTING_DIR/reze_ez_xvars.sma" \
+                    -o"$DEPLOY_PLUGINS_DIR/reze_ez_xvars.amxx" >"$AMXXPC_LOG" 2>&1; then
+                    EZ_XVARS_STATUS="compiled"
+                else
+                    EZ_XVARS_STATUS="compile-failed"
+                    echo "[deploy] WARNING: Failed to compile reze_ez_xvars.sma via $AMXXPC_BIN:" >&2
+                    if [[ -s "$AMXXPC_LOG" ]]; then
+                        cat "$AMXXPC_LOG" >&2
+                    else
+                        echo "[deploy] WARNING: amxxpc exited non-zero with no output." >&2
+                    fi
+                fi
+                rm -f "$AMXXPC_LOG"
             fi
         fi
     fi

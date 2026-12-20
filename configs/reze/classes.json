@@ -2,6 +2,7 @@
   "_legacy": {
     "classes.default_human (core.json)": "Empty string = no default human class; this file's \"humans\": [] reflects that no human classes ship — kept for compat"
   },
+  "_doc_hp_scaling": "Zombie HP values (e.g. zm_classic 18000, zm_mother 26000, zm_nemesis 35000) are tuned for full 32-slot human firepower and are not auto-scaled by player count. On low-pop servers (4-12 players), override class health values (and core.default_zombie_hp / core.default_first_zombie_hp) in classes.local.json / core.local.json.",
   "model_batch_per_tick": 3,
   "humans": [],
   "zombies": [

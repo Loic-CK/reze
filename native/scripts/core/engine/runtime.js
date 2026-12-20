@@ -502,9 +502,17 @@ export function initCore() {
   // Consolidated 10Hz & 1Hz ticks
   reze.on("tick_10hz", (now) => {
     const perfTok = reze.perf.begin("core.tick_10hz");
-    // O(1) guard: skip the full 32-slot sweep when no pending work exists.
+    const maxSlots = Math.min(32, reze.server.maxPlayers || 32);
+    // O(1) guard: skip the slot sweep when no pending work exists.
     if (live.pendingAutoJoinCount > 0 || live.firstZmFreezeCount > 0 || live.respawnCount > 0) {
-      for (let id = 1; id <= 32; id++) {
+      for (let id = 1; id <= maxSlots; id++) {
+        if (
+          live.pendingAutoJoinCount === 0 &&
+          live.firstZmFreezeCount === 0 &&
+          live.respawnCount === 0
+        ) {
+          break;
+        }
         // AMXX Task_CoreTick pending auto-join (reze_core.sma:769-783): force-join CT
         if (live.pendingAutoJoin[id]) {
           setPendingAutoJoin(id, 0);
@@ -553,7 +561,7 @@ export function initCore() {
 
     if (isCountdownHold()) {
       // Slot-indexed loop instead of a players.alive() array allocation.
-      for (let id = 1; id <= 32; id++) {
+      for (let id = 1; id <= maxSlots; id++) {
         const p = reze.players.byId(id);
         if (p && p.connected && p.alive) applyCountdownHoldPlayer(p, false);
       }

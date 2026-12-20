@@ -12,7 +12,7 @@
  *    the legacy ReZE .amxx manifest stays retired so the engines never double-run.
  */
 import * as reze from "reze";
-import { fmtVec3, stripQuotes } from "./core/utils.js";
+import { fmtVec3, stripQuotes, tokenizeArgs } from "./core/utils.js";
 import { createLifecycleRegistry } from "./core/lifecycle.js";
 import * as cfg from "./core/config.js";
 import * as commands from "./core/commands.js";
@@ -111,6 +111,105 @@ function getBootState() {
   return { bootCount, reloadCount };
 }
 
+const CONFIG_DIRS = [
+  "addons/amxmodx/configs/reze",
+  "addons/reze/configs",
+];
+const LOCAL_CONFIG_DOMAINS = [
+  "classes",
+  "weapons",
+  "items",
+  "rpg",
+  "bots",
+  "precache",
+  "stripper",
+  "retention",
+  "nextclient",
+];
+const USERS_INI_PATHS = [
+  "addons/amxmodx/configs/users.ini",
+  "addons/reze/configs/users.ini",
+];
+const SAFE_LOCAL_CUSTOM_RE = /^[a-zA-Z0-9_-]+\.local\.json$/;
+
+function collectActiveLocalOverlays(mapName, defaultLang) {
+  if (typeof reze.server?.fileExists !== "function") return [];
+  const active = new Set();
+  const check = (relPath, label) => {
+    if (reze.server.fileExists(relPath)) active.add(label);
+  };
+  const mapKey = String(mapName || "").trim().toLowerCase();
+  const langKey = String(defaultLang || "").trim().toLowerCase();
+
+  for (const dir of CONFIG_DIRS) {
+    check(`${dir}/core.local.json`, "core.local.json");
+    for (const domain of LOCAL_CONFIG_DOMAINS) {
+      check(`${dir}/${domain}.local.json`, `${domain}.local.json`);
+    }
+    if (typeof reze.server?.listDir === "function") {
+      for (const fileName of reze.server.listDir(`${dir}/custom`) || []) {
+        if (typeof fileName === "string" && SAFE_LOCAL_CUSTOM_RE.test(fileName)) {
+          active.add(`custom/${fileName}`);
+        }
+      }
+    }
+    if (mapKey) {
+      check(`${dir}/maps/${mapKey}.local.json`, `maps/${mapKey}.local.json`);
+    }
+    if (langKey) {
+      check(`${dir}/lang/${langKey}.local.json`, `lang/${langKey}.local.json`);
+    }
+  }
+  return [...active].sort();
+}
+
+function countConfiguredAdmins() {
+  const identities = new Set();
+  const list = cfg.get("admin.steamids", cfg.get("admin.admins", []));
+  if (Array.isArray(list)) {
+    for (const entry of list) {
+      const id = String(entry || "").trim().toUpperCase();
+      if (id) identities.add(`steam:${id}`);
+    }
+  }
+
+  const allowNameNoPassword = cfg.get("admin.allow_name_no_password", false) === true;
+  if (typeof reze.server?.fileExists === "function" && typeof reze.server?.readFile === "function") {
+    for (const relPath of USERS_INI_PATHS) {
+      if (!reze.server.fileExists(relPath)) continue;
+      const raw = reze.server.readFile(relPath);
+      if (!raw) continue;
+      for (const rawLine of String(raw).split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith(";") || line.startsWith("//") || line.startsWith("#")) {
+          continue;
+        }
+        const fields = tokenizeArgs(line);
+        if (fields.length < 3) continue;
+        const identity = String(fields[0] || "").trim();
+        const accessFlags = String(fields[2] || "").trim().toLowerCase();
+        const connFlags = String(fields[3] || "").trim().toLowerCase();
+        if (!identity || !accessFlags || accessFlags === "z") continue;
+
+        if (connFlags.includes("c") || /^STEAM_|^VALVE_|^BOT$/i.test(identity)) {
+          identities.add(`steam:${identity.toUpperCase()}`);
+        } else if (connFlags.includes("d") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(identity)) {
+          identities.add(`ip:${identity.toLowerCase()}`);
+        } else if (!connFlags.includes("e") || allowNameNoPassword) {
+          identities.add(`name:${identity.toLowerCase()}`);
+        }
+      }
+    }
+  }
+  return identities.size;
+}
+
+function getEffectiveBotsTarget() {
+  const raw = Number(cfg.get("bots.target_total", 15));
+  if (!Number.isFinite(raw)) return 15;
+  return Math.trunc(Math.max(0, Math.min(32, raw)));
+}
+
 function logStartupSummary(reason) {
   const mapName = reze.server.mapName || "(none)";
   const api = reze.server.apiVersions;
@@ -130,9 +229,20 @@ function logStartupSummary(reason) {
       `[ReZE-JS] ========================================================`
   );
 
-  // Profile summary is standalone-only: coexistence mode never loads the ReZE
-  // config/BSP profiling stack, so skip ensureProfile() there.
+  // Profile and effective-config summary are standalone-only: coexistence mode
+  // never loads the ReZE config/i18n/admin/BSP profiling stack.
   if (runtimeMode.standalone) {
+    const lang = i18n.getDefaultLang();
+    const adminCount = countConfiguredAdmins();
+    const botsTarget = getEffectiveBotsTarget();
+    const overlays = collectActiveLocalOverlays(
+      mapName === "(none)" ? "" : mapName,
+      lang
+    );
+    reze.server.print(
+      `[ReZE] Config: lang=${lang} admins=${adminCount} bots_target=${botsTarget} overlays=${overlays.length > 0 ? overlays.join(",") : "none"}`
+    );
+
     const prof = mapprofile.ensureProfile();
     if (prof && prof.valid) {
       const balance = prof.balance || mapprofile.getBalance(prof) || {};
@@ -604,7 +714,7 @@ reze.on("map_start", (mapName) => {
 reze.on("after_reload", (reloadCount) => {
   reze.state.set("reze.reloadCount", reloadCount);
   reze.server.print(
-    `[ReZE-JS] Atomic hot-reload #${reloadCount} complete (bootCount=${reze.state.get("reze.bootCount")}, mode=${modeLabel}).`
+    `[ReZE-JS] Atomic hot-reload #${reloadCount} complete (bootCount=${reze.state.get("reze.bootCount")}, mode=${modeLabel}). Note: active C++ boss/laser actors were cleared during reload and will respawn on the next trigger/round.`
   );
 });
 

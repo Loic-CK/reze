@@ -83,7 +83,8 @@ function initControls(key) {
   if (lb) {
     on(lb, "click", function () {
       ui.lblMode = ui.lblMode === "auto" ? "all" : ui.lblMode === "all" ? "min" : "auto";
-      setText(lb, "Labels: " + capFirst(ui.lblMode));
+      var mkKey = ui.lblMode === "all" ? "lblAll" : (ui.lblMode === "min" ? "lblMin" : "lblAuto");
+      setText(lb, i18n("labelsPrefix") + i18n(mkKey));
       updateLabels(key);
     });
   }
@@ -234,6 +235,10 @@ function renderAll() {
 
 /* ---------- Init ---------- */
 function init() {
+  LANG = detectLang();
+  applyLangDom();
+  var langSel = $("lang-select");
+  if (langSel) on(langSel, "change", function () { setLang(langSel.value); });
   var btns = document.getElementsByTagName("button");
   for (var i = 0; i < btns.length; i++) {
     (function (b) {
