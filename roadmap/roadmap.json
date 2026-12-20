@@ -84,7 +84,7 @@
       "id": "v3.0.0-beta.4",
       "title": "v3.0.0-beta.4 \u2014 Governance, Retention & Pre-RC Soak",
       "description": "Add Discord-linked governance (/report grief bundles, /linkdiscord Free-VIP), clean tracker-friendly bot presets, and 32-slot soak validation.",
-      "state": "active",
+      "state": "closed",
       "horizon": "present-proof",
       "target_kind": "beta",
       "max_items": 5,
