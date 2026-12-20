@@ -31,8 +31,10 @@ Validates ReZE repository hygiene and GitOps invariants:
   5c. Roadmap schema, JIT spec contract, and docs/ROADMAP.md parity (scripts/generate_roadmap.py --check)
   5d. Generated ReZE API docs & config JSON schema parity
       (scripts/generate_reze_api.py --check, scripts/generate_config_schemas.py --check)
-  5e. Agent docs markdown relative links & SKILL.md YAML frontmatter (scripts/check_agent_docs.py)
+  5e. Agent docs markdown relative links, AGENTS.md budget & SKILL.md frontmatter
+      (scripts/check_agent_docs.py)
   5f. C++20 fuzz harness syntax check (tests/fuzz/*.cpp via g++ -fsyntax-only when installed)
+  5g. Architecture fitness functions (scripts/check_arch_invariants.py)
   6. Stable or beta/rc SemVer validation on VERSION file
   7. Clean build: scripts/build-native.sh (ReZE Native C++20 / QuickJS-ng, when SDK is present)
 
@@ -72,6 +74,14 @@ pass() { echo "[PASS] $*"; }
 fail() { echo "[FAIL] $*" >&2; FAILURES=$((FAILURES + 1)); }
 warn() { echo "[WARN] $*"; }
 info() { echo "[INFO] $*"; }
+STRICT_LINT="${GITOPS_STRICT_LINT:-0}"
+advisory_or_fail() {
+    if [[ "$STRICT_LINT" == "1" ]]; then
+        fail "$*"
+    else
+        warn "$* (advisory; set GITOPS_STRICT_LINT=1 to enforce)"
+    fi
+}
 
 # ------------------------------------------------------------------------------
 # 1. No tracked/staged binaries, forbidden paths, or oversized files
@@ -156,6 +166,9 @@ fi
 if [[ -f "$ROOT_DIR/jsconfig.json" ]]; then
     JSON_FILES+=("$ROOT_DIR/jsconfig.json")
 fi
+for aj in "$ROOT_DIR/.agents/hooks.json" "$ROOT_DIR/.claude/settings.json"; do
+    [[ -f "$aj" ]] && JSON_FILES+=("$aj")
+done
 
 if [[ ${#JSON_FILES[@]} -eq 0 ]]; then
     pass "JSON validation (no .json files found)"
@@ -221,7 +234,7 @@ if [[ ${#YAML_FILES[@]} -gt 0 ]]; then
         if yamllint -c "$ROOT_DIR/.yamllint.yml" "${YAML_FILES[@]}"; then
             pass "yamllint (${#YAML_FILES[@]} file(s))"
         else
-            warn "yamllint reported issues (advisory; see output above)"
+            advisory_or_fail "yamllint reported issues"
         fi
     else
         info "yamllint not installed; skipped YAML style lint (${#YAML_FILES[@]} file(s))"
@@ -273,7 +286,7 @@ if command -v shfmt >/dev/null 2>&1; then
         if shfmt -d "${SHELL_SCRIPTS[@]}"; then
             pass "shfmt formatting check (${#SHELL_SCRIPTS[@]} script(s))"
         else
-            warn "shfmt reported formatting diffs (advisory; see output above)"
+            advisory_or_fail "shfmt reported formatting diffs"
         fi
     fi
 else
@@ -292,7 +305,7 @@ if [[ ${#DOCKERFILES[@]} -gt 0 ]]; then
         if hadolint --config "$ROOT_DIR/.hadolint.yaml" "${DOCKERFILES[@]}"; then
             pass "hadolint (${#DOCKERFILES[@]} Dockerfile(s))"
         else
-            warn "hadolint reported issues (advisory; see output above)"
+            advisory_or_fail "hadolint reported issues"
         fi
     else
         info "hadolint not installed; skipped Dockerfile lint (${#DOCKERFILES[@]} file(s))"
@@ -433,7 +446,7 @@ if [[ ${#PY_FILES[@]} -gt 0 ]]; then
         if ruff check --config "$ROOT_DIR/pyproject.toml" "${PY_FILES[@]}"; then
             pass "ruff lint (${#PY_FILES[@]} file(s))"
         else
-            warn "ruff reported issues (advisory; see output above)"
+            advisory_or_fail "ruff reported issues"
         fi
     else
         info "ruff not installed; skipped Python lint (${#PY_FILES[@]} file(s))"
@@ -442,7 +455,7 @@ if [[ ${#PY_FILES[@]} -gt 0 ]]; then
         if mypy --config-file "$ROOT_DIR/pyproject.toml"; then
             pass "mypy type check (scripts/)"
         else
-            warn "mypy reported issues (advisory; see output above)"
+            advisory_or_fail "mypy reported issues"
         fi
     else
         info "mypy not installed; skipped Python type check (scripts/)"
@@ -533,6 +546,27 @@ if [[ ${#FUZZ_FILES[@]} -gt 0 ]]; then
         fi
     else
         info "g++ not installed; skipped tests/fuzz/ syntax check (${#FUZZ_FILES[@]} file(s))"
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 5g. Architecture fitness functions (0-token AST / ratchet guardrails)
+# ------------------------------------------------------------------------------
+if [[ -f "$ROOT_DIR/scripts/check_arch_invariants.py" ]]; then
+    if [[ "$STAGED_ONLY" -eq 1 ]]; then
+        if [[ ${#FILES_TO_AUDIT[@]} -eq 0 ]]; then
+            pass "Architecture invariants (no staged files)"
+        elif python3 -B "$ROOT_DIR/scripts/check_arch_invariants.py" --root "$ROOT_DIR" --files "${FILES_TO_AUDIT[@]}"; then
+            pass "Architecture invariants (${#FILES_TO_AUDIT[@]} staged file(s))"
+        else
+            fail "Architecture invariants failed (see [FAIL] lines above)"
+        fi
+    else
+        if python3 -B "$ROOT_DIR/scripts/check_arch_invariants.py" --root "$ROOT_DIR"; then
+            pass "Architecture invariants"
+        else
+            fail "Architecture invariants failed (see [FAIL] lines above)"
+        fi
     fi
 fi
 

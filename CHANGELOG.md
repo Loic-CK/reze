@@ -9,7 +9,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Wired **ReZE Agent Harness v2** for long-term code quality across Claude Code,
+  OpenCode, Antigravity, and Codex:
+  - **Lean routing `AGENTS.md` + `CLAUDE.md` + 4 scoped skills:** Shrank
+    `AGENTS.md` from 9.9 KB to under 3.5 KB (enforced in
+    `scripts/check_agent_docs.py`), added root `CLAUDE.md` (`@AGENTS.md`), and
+    created `.agents/skills/{reze-native-cpp,reze-js-addon,reze-ops-security,reze-diff-critic}/SKILL.md`
+    plus the 4-question pre-edit micro-contract and 1-shot diff critic workflow.
+  - **Deterministic architecture fitness functions
+    (`scripts/check_arch_invariants.py`, wired as Step `5g` in
+    `scripts/gitops-check.sh`):** Added 0-token checks for C++
+    reproducibility/blocking calls, zero-exception `scripts/fastdl/` safe IO,
+    JS `stackLifecycle` symmetry and `cleanup` ratchet, new raw
+    `client_command` addon handlers, and `cloudbuild.release.yaml` artifact
+    upload liveness, with `tests/test_arch_invariants.py`.
+  - **Edit-time sensors & structural rules (`.ast-grep/`, `.agents/hooks.json`,
+    `.claude/settings.json`, `scripts/agent-post-edit-check.sh`,
+    `scripts/agent-pre-cmd-guard.sh`):** Dual-protocol `PostToolUse` edit
+    checks (syntax, hygiene, invariants, `ruff`, `ast-grep`) and `PreToolUse`
+    guards blocking `--no-verify` git mutations and live port `27015` ops.
+  - **Local lint & ratchet docs (`justfile`, `scripts/gitops-check.sh`,
+    `docs/GITOPS.md`):** Added `just arch-check`, `just diff-review`, and
+    `just setup-lint`; added opt-in `GITOPS_STRICT_LINT=1` mode; documented the
+    shrinking-allowlist ratchet policy.
+
 ### Fixed
+
+- Migrated the last 4 raw `open()` calls in `scripts/fastdl/fastdl_http.py` and
+  `scripts/fastdl/fastdl_server.py` to `read_text_file_nofollow()` /
+  `read_json_file_nofollow()` in `scripts/fastdl/fastdl_security.py` so
+  `py-fastdl-safe-io` has zero exceptions.
 
 - Completed Bar Raiser P1 follow-ups:
   - **Async PBKDF2 worker (`native/src/js/pbkdf2_worker.cpp`,

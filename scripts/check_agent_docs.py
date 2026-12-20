@@ -34,6 +34,7 @@ RE_MD_LINK = re.compile(r"!?\[[^\]]*\]\(([^)\n]+)\)")
 RE_EXTERNAL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 RE_FM_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(.*)$")
 BLOCK_SCALARS = frozenset({">", ">-", ">+", "|", "|-", "|+"})
+MAX_AGENTS_MD_BYTES = 3500
 
 
 def _strip_inline_code(line: str) -> str:
@@ -204,11 +205,12 @@ def check_relative_links(path: Path, rel: str, text: str) -> list[str]:
 
 
 def discover_agent_docs(root: Path, only_files: list[str] | None) -> list[Path]:
-    """Return sorted AGENTS.md and .agents/skills/*/SKILL.md paths to check."""
+    """Return sorted AGENTS.md, CLAUDE.md, and .agents/skills/*/SKILL.md paths to check."""
     candidates: list[Path] = []
-    agents_md = root / "AGENTS.md"
-    if agents_md.is_file():
-        candidates.append(agents_md)
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        doc = root / name
+        if doc.is_file():
+            candidates.append(doc)
     skills_dir = root / ".agents" / "skills"
     if skills_dir.is_dir():
         candidates.extend(sorted(skills_dir.glob("*/SKILL.md")))
@@ -218,6 +220,16 @@ def discover_agent_docs(root: Path, only_files: list[str] | None) -> list[Path]:
 
     allowed = {Path(p).as_posix() for p in only_files}
     return [p for p in candidates if p.relative_to(root).as_posix() in allowed]
+
+
+def check_agents_md_budget(rel: str, raw_bytes: int) -> list[str]:
+    """Keep root AGENTS.md a lean routing table (prevent prompt accretion)."""
+    if rel == "AGENTS.md" and raw_bytes > MAX_AGENTS_MD_BYTES:
+        return [
+            f"{rel}:1: exceeds {MAX_AGENTS_MD_BYTES}-byte lean routing budget "
+            f"({raw_bytes} bytes). Move domain details into .agents/skills/<name>/SKILL.md or docs/."
+        ]
+    return []
 
 
 def main() -> int:
@@ -245,10 +257,12 @@ def main() -> int:
     for path in docs:
         rel = path.relative_to(root).as_posix()
         try:
-            text = path.read_text(encoding="utf-8")
+            raw_bytes = path.read_bytes()
+            text = raw_bytes.decode("utf-8")
         except Exception as exc:
             errors.append(f"{rel}: failed to read file: {exc}")
             continue
+        errors.extend(check_agents_md_budget(rel, len(raw_bytes)))
         if path.name == "SKILL.md" and ".agents/skills/" in rel:
             errors.extend(check_skill_frontmatter(path, rel, text))
         errors.extend(check_relative_links(path, rel, text))

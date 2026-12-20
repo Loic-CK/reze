@@ -138,15 +138,20 @@ def open_regular_file_nofollow(path: str, max_bytes=None):
         raise
 
 
-def read_json_file_nofollow(path: str, max_bytes: int):
-    """Read and parse a regular non-symlink JSON file bounded by ``max_bytes``."""
+def read_text_file_nofollow(path: str, max_bytes: int) -> str:
+    """Read a regular non-symlink UTF-8 text file bounded by ``max_bytes``."""
     fd, _st = open_regular_file_nofollow(path, max_bytes=max_bytes)
     with os.fdopen(fd, "rb") as fh:
         # Read max_bytes + 1 in case the file grew between fstat() and read().
         raw = fh.read(max_bytes + 1)
     if len(raw) > max_bytes:
         raise ValueError(f"exceeds {max_bytes}-byte cap")
-    return json.loads(raw.decode("utf-8"))
+    return raw.decode("utf-8")
+
+
+def read_json_file_nofollow(path: str, max_bytes: int):
+    """Read and parse a regular non-symlink JSON file bounded by ``max_bytes``."""
+    return json.loads(read_text_file_nofollow(path, max_bytes=max_bytes))
 
 
 def _is_sweepable_bridge_file(name: str) -> bool:

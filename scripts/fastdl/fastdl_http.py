@@ -34,6 +34,7 @@ from fastdl_security import (
     open_regular_file_nofollow,
     poll_bridge_response,
     read_json_file_nofollow,
+    read_text_file_nofollow,
     redact_request_line,
     resolve_case_insensitive,
     RPG_ACTIONS,
@@ -216,17 +217,17 @@ class FastDLRequestHandler(http.server.BaseHTTPRequestHandler):
         )
 
     def _handle_rpg_page(self):
+        max_web_bytes = 2 * 1024 * 1024
         try:
-            with open(web_html_path, "r", encoding="utf-8") as fh:
-                html = fh.read()
+            html = read_text_file_nofollow(web_html_path, max_bytes=max_web_bytes)
             if "/* __INLINE_CSS__ */" in html and os.path.isfile(web_css_path):
-                with open(web_css_path, "r", encoding="utf-8") as fh:
-                    html = html.replace("/* __INLINE_CSS__ */", fh.read(), 1)
+                css = read_text_file_nofollow(web_css_path, max_bytes=max_web_bytes)
+                html = html.replace("/* __INLINE_CSS__ */", css, 1)
             if "/* __INLINE_JS__ */" in html and os.path.isfile(web_js_path):
-                with open(web_js_path, "r", encoding="utf-8") as fh:
-                    html = html.replace("/* __INLINE_JS__ */", fh.read(), 1)
+                js = read_text_file_nofollow(web_js_path, max_bytes=max_web_bytes)
+                html = html.replace("/* __INLINE_JS__ */", js, 1)
             body = html.encode("utf-8")
-        except OSError:
+        except (OSError, ValueError):
             self._send_empty(404, b"404 Not Found\n")
             return
         # 'unsafe-inline' remains required for the inlined legacy UI blocks.

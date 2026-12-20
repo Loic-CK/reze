@@ -1,0 +1,11 @@
+id: cpp-nondeterministic-macro
+language: cpp
+severity: error
+message: "Avoid __DATE__ / __TIME__ in native C++ (breaks reproducible builds). Use a deterministic constant string."
+files:
+  - "native/src/**/*.{cpp,cc,c,h,hpp}"
+  - "native/ez_compat/**/*.{cpp,cc,c,h,hpp}"
+rule:
+  any:
+    - kind: identifier
+      regex: "^(__DATE__|__TIME__)$"
