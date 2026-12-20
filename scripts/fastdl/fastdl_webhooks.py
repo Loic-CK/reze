@@ -19,6 +19,7 @@ if _SCRIPTS_LIB_DIR not in sys.path:
 
 from fastdl_config import _secure_dir, _webhook_bridge_dir
 from fastdl_process import _LOG
+from fastdl_security import MAX_WEBHOOK_SECRET_BYTES, read_json_file_nofollow
 from ipc_stats import count_dead_letter_files  # noqa: E402
 
 ALLOWED_DISCORD_HOSTS = frozenset({
@@ -99,12 +100,10 @@ def resolve_webhook_url(bridge_dir: str) -> str:
         return env_url
 
     secret_path = os.path.join(bridge_dir, "webhook.secret.json")
-    if not os.path.isfile(secret_path) or os.path.islink(secret_path):
-        return ""
-
     try:
-        with open(secret_path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
+        data = read_json_file_nofollow(secret_path, MAX_WEBHOOK_SECRET_BYTES)
+    except FileNotFoundError:
+        return ""
     except (OSError, ValueError) as exc:
         _emit_log(
             logging.WARNING,
@@ -160,9 +159,9 @@ def _build_player_report_fields(meta: dict) -> list[dict]:
     reporter = str(meta.get("reporterName") or "Server Console").strip() or "Server Console"
     map_name = str(meta.get("mapName") or "unknown").strip() or "unknown"
     round_num = meta.get("round") or 1
-    auth_id = str(meta.get("suspectAuthId") or "unknown").strip() or "unknown"
+    auth_id = (str(meta.get("suspectAuthId") or "unknown").strip() or "unknown").replace("`", "")
     verified = "verified" if meta.get("suspectVerified") else "unverified"
-    hwid = str(meta.get("suspectHwid") or "").strip() or "(none)"
+    hwid = (str(meta.get("suspectHwid") or "").strip() or "(none)").replace("`", "")
     reason = str(meta.get("reason") or "-").strip() or "-"
     history = meta.get("history") if isinstance(meta.get("history"), list) else []
     timeline_lines = []
@@ -516,11 +515,8 @@ class WebhookBridgeWorker:
             return False, False
 
         try:
-            # Bound json.load() input before parsing.
-            if os.path.getsize(inflight_path) > MAX_OUTBOX_FILE_BYTES:
-                raise ValueError(f"exceeds {MAX_OUTBOX_FILE_BYTES}-byte cap")
-            with open(inflight_path, "r", encoding="utf-8") as fh:
-                event_dict = json.load(fh)
+            # Atomic O_NOFOLLOW + S_ISREG + MAX_OUTBOX_FILE_BYTES read.
+            event_dict = read_json_file_nofollow(inflight_path, MAX_OUTBOX_FILE_BYTES)
         except FileNotFoundError:
             return False, False
         except (OSError, ValueError) as exc:
@@ -542,8 +538,19 @@ class WebhookBridgeWorker:
             self._move_to_dead_letter(inflight_path, filename)
             return False, False
 
-        payload = format_discord_payload(event_dict)
-        body_bytes = json.dumps(payload).encode("utf-8")
+        try:
+            payload = format_discord_payload(event_dict)
+            body_bytes = json.dumps(payload, allow_nan=False).encode("utf-8")
+        except Exception as exc:
+            _emit_log(
+                logging.WARNING,
+                f"[fastdl] Moving unformattable outbox file {filename} to dead_letter: {exc}",
+            )
+            try:
+                self._move_to_dead_letter(inflight_path, filename)
+            except OSError:
+                pass
+            return False, False
         headers = {
             "Content-Type": "application/json; charset=utf-8",
             "User-Agent": USER_AGENT,

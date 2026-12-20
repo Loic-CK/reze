@@ -241,6 +241,53 @@ class FastDLWebUIBridgeTest(FastDLWebUITestBase):
             srv.server_close()
             thread.join(timeout=5)
 
+    def test_stale_orphaned_bridge_files_swept_on_startup_and_periodically(self):
+        old_ts = time.time() - 120.0
+        stale_names = ("req_deadbeef01.json", "req_deadbeef02.json.tmp", "res_deadbeef03.json")
+        for name in stale_names:
+            path = os.path.join(self.bridge, name)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write('{"password":"secret"}')
+            os.utime(path, (old_ts, old_ts))
+
+        fresh_req = os.path.join(self.bridge, "req_fresh0001.json")
+        with open(fresh_req, "w", encoding="utf-8") as fh:
+            fh.write("{}")
+        dot_file = os.path.join(self.bridge, ".req_hidden.json")
+        with open(dot_file, "w", encoding="utf-8") as fh:
+            fh.write("{}")
+        os.utime(dot_file, (old_ts, old_ts))
+        ext_target = os.path.join(self.tmp.name, "ext.json")
+        with open(ext_target, "w", encoding="utf-8") as fh:
+            fh.write("{}")
+        os.utime(ext_target, (old_ts, old_ts))
+        sym_req = os.path.join(self.bridge, "req_symlink.json")
+        os.symlink(ext_target, sym_req)
+
+        # Startup sweep removes stale regular req_/res_ files only.
+        srv = fastdl.FastDLServer(("127.0.0.1", 0), fastdl.FastDLRequestHandler, self.cstrike)
+        try:
+            for name in stale_names:
+                self.assertFalse(os.path.exists(os.path.join(self.bridge, name)), name)
+            self.assertTrue(os.path.exists(fresh_req))
+            self.assertTrue(os.path.exists(dot_file))
+            self.assertTrue(os.path.islink(sym_req))
+            self.assertTrue(os.path.exists(ext_target))
+            self.assertTrue(os.path.exists(os.path.join(self.bridge, "web_base_url.txt")))
+
+            # Periodic sweep is throttled, then removes newly expired files when elapsed.
+            late_req = os.path.join(self.bridge, "req_late0001.json")
+            with open(late_req, "w", encoding="utf-8") as fh:
+                fh.write("{}")
+            os.utime(late_req, (old_ts, old_ts))
+            self.assertEqual(srv.maybe_sweep_stale_bridge_files(interval_sec=30.0), 0)
+            self.assertTrue(os.path.exists(late_req))
+            srv._last_bridge_sweep = time.monotonic() - 31.0
+            self.assertEqual(srv.maybe_sweep_stale_bridge_files(interval_sec=30.0), 1)
+            self.assertFalse(os.path.exists(late_req))
+        finally:
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
