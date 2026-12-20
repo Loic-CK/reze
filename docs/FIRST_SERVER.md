@@ -117,6 +117,9 @@ docker exec reze sh -c '\
 
 *(If you installed without Docker via `./scripts/install.sh`, pass `--admin-steamid STEAM_0:1:12345678` or edit `hlds/cstrike/addons/reze/configs/users.ini`.)*
 
+> [!NOTE]
+> **Admin flag sets (`abcdefghijklm` vs `abcdefghijklmnopqrstu`):** `abcdefghijklm` grants core admin flags (`e` admin gate, `h` config, and `l` RCON super-flag) without custom/VIP flags `n`–`u`. `./scripts/install.sh --admin-steamid` writes `abcdefghijklmnopqrstu`, which adds custom flags `n`–`u` including `t` (VIP). Keep `abcdefghijklm` if you want to test or sell `t` separately, or add `t` if you want owner VIP perks too.
+
 Run `rcon reze_reload` from CS 1.6 (or `docker restart reze`) to unlock `/zeadmin`, `/bossedit`, `/laseredit`, `/materiaedit`, and `/zones` in-game.
 
 ### Tune YaPB bot count (`bots.local.json`)
@@ -146,7 +149,17 @@ docker exec reze sh -c '\
 ```
 
 > [!NOTE]
-> In-game menus, HUD banners, and chat messages are translated across all 6 languages; the optional `/rpg` web UI and Discord companion bot are currently English-only.
+> In-game menus, HUD banners, and chat messages are translated across all 6 languages; the optional `/rpg` web UI supports `?lang=` / the language selector, and the Discord companion bot is currently English-only.
+
+### Happy Hour Timezone (`retention.local.json`)
+
+Happy Hour windows (Free-VIP + XP/AP boosts) default to **UTC (`timezone_offset_hours: 0`)**. To align them with your players' local time (for example, `UTC-3` for Brazil or `UTC+3` for Turkey), create `/data/hlds/cstrike/addons/reze/configs/retention.local.json`:
+
+```bash
+docker exec reze sh -c '\
+  printf "{\n  \"happy_hour\": { \"timezone_offset_hours\": -3 }\n}\n" \
+    > /data/hlds/cstrike/addons/reze/configs/retention.local.json'
+```
 
 ---
 

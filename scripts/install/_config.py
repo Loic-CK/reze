@@ -64,6 +64,11 @@ def patch_liblist_gam(liblist_path: str) -> None:
         fh.write("\n".join(out) + "\n")
 
 
+def _is_docker_runtime() -> bool:
+    """Return True when running inside a Docker container."""
+    return os.path.exists("/.dockerenv") or os.environ.get("REZE_DOCKER") == "1"
+
+
 def ensure_admin_steamid(users_ini: str, steamid: str, steamid_re) -> None:
     """Append a fully privileged admin entry unless the validated SteamID already exists."""
     sid = steamid.strip()
@@ -87,6 +92,9 @@ def ensure_admin_steamid(users_ini: str, steamid: str, steamid_re) -> None:
     with os.fdopen(fd, "a", encoding="utf-8") as fh:
         if existing and not existing.endswith("\n"):
             fh.write("\n")
+        # Grants core admin flags a-m (including 'e' gate, 'h' config, 'l' RCON super-flag)
+        # plus custom/VIP flags n-u (including 't' VIP); docs/FIRST_SERVER.md shows
+        # 'abcdefghijklm' when keeping custom/VIP flags separate.
         fh.write(f'"{sid}" "" "abcdefghijklmnopqrstu" "ce"\n')
     os.chmod(users_ini, 0o600)
 
@@ -104,11 +112,16 @@ def write_server_cfg(cfg_path: str, public_ip: str, fastdl_port: int) -> None:
             "1 and 65535"
         )
     rcon_pw = secrets.token_urlsafe(18)
+    fastdl_comment = (
+        "// Leave sv_downloadurl commented until you configure a FastDL URL (or FASTDL_URL):\n"
+        if _is_docker_runtime()
+        else "// Leave sv_downloadurl commented so start.sh auto-detects the current host IP (or honors FASTDL_URL):\n"
+    )
     fastdl_line = (
         f'sv_downloadurl "http://{public_ip}:{fastdl_port}/cstrike/"\n\n'
         if public_ip
         else (
-            "// Leave sv_downloadurl commented so start.sh auto-detects the current host IP (or honors FASTDL_URL):\n"
+            f"{fastdl_comment}"
             f'// sv_downloadurl "http://YOUR_PUBLIC_IP_OR_HOSTNAME:{fastdl_port}/cstrike/"\n\n'
         )
     )
@@ -295,6 +308,10 @@ def cmd_configure_cstrike(args: argparse.Namespace, api: ModuleType) -> int:
             api.log(
                 f"Generated server.cfg (FastDL=http://{public_ip}:"
                 f"{args.fastdl_port}/cstrike/, chmod 0600)"
+            )
+        elif _is_docker_runtime():
+            api.log(
+                "Generated server.cfg (chmod 0600; configure sv_downloadurl for FastDL)"
             )
         else:
             api.log(

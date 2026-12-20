@@ -90,23 +90,23 @@ function renderTree(key) {
 
   var labels = SECTOR_LABELS[key] || [];
   var isZombieTree = key === "zombie";
-  // Opaque solid-stone wedges: translucent fills force CEF1 alpha blending
+  // Opaque Sticker Drop wedges: translucent fills force CEF1 alpha blending
   // over the whole 1000x1000 canvas on every repaint.
   for (i = 0; i < labels.length; i++) {
     svgEl("path", {
       d: wedgePath(i), "class": "sector-wedge",
-      fill: isZombieTree ? (i % 2 ? "#180b0c" : "#1f0e10") : (i % 2 ? "#120e0b" : "#16110d")
+      fill: isZombieTree ? (i % 2 ? "#140b20" : "#1a0e29") : (i % 2 ? "#0b0e24" : "#11152f")
     }, vp);
   }
-  // Carved 8-sided central altar dais behind the hub at (500, 500).
-  svgEl("polygon", { points: polyPoints(500, 500, 46, 8, Math.PI / 8), "class": "altar-dais", fill: isZombieTree ? "#1d0c0d" : "#0e0a07", stroke: isZombieTree ? "#7d2c28" : "#6b5230", "stroke-width": 1.5 }, vp);
-  // Concentric carved stone altar bands: wide opaque dark track + etched ring.
+  // 8-sided central dais behind the hub at (500, 500).
+  svgEl("polygon", { points: polyPoints(500, 500, 46, 8, Math.PI / 8), "class": "altar-dais", fill: isZombieTree ? "#1a0d26" : "#11152f", stroke: isZombieTree ? "#ff208b" : "#27cce5", "stroke-width": 1.5 }, vp);
+  // Concentric radar rings: wide opaque dark track + etched neon/slate ring.
   var rings = [130, 245, 360, 468];
   for (i = 0; i < rings.length; i++) {
     var rr = rings[i];
     var dashed = rr === 245 || rr === 468;
-    svgEl("circle", { cx: 500, cy: 500, r: rr, "class": "altar-band", fill: "none", stroke: isZombieTree ? "#120708" : "#0c0907", "stroke-width": 6 }, vp);
-    var ringAttrs = { cx: 500, cy: 500, r: rr, "class": dashed ? "altar-ring-dashed" : "altar-ring", fill: "none", stroke: isZombieTree ? "#752825" : "#5c4527", "stroke-width": 1.6 };
+    svgEl("circle", { cx: 500, cy: 500, r: rr, "class": "altar-band", fill: "none", stroke: isZombieTree ? "#110a1f" : "#080a1a", "stroke-width": 6 }, vp);
+    var ringAttrs = { cx: 500, cy: 500, r: rr, "class": dashed ? "altar-ring-dashed" : "altar-ring", fill: "none", stroke: isZombieTree ? (dashed ? "#801f50" : "#541d46") : (dashed ? "#2c3566" : "#252d59"), "stroke-width": 1.6 };
     if (dashed) ringAttrs["stroke-dasharray"] = "7 5";
     svgEl("circle", ringAttrs, vp);
   }
@@ -116,7 +116,7 @@ function renderTree(key) {
     svgEl("line", {
       x1: (500 + 456 * Math.cos(ta)).toFixed(1), y1: (500 + 456 * Math.sin(ta)).toFixed(1),
       x2: (500 + 472 * Math.cos(ta)).toFixed(1), y2: (500 + 472 * Math.sin(ta)).toFixed(1),
-      "class": "altar-tick", stroke: isZombieTree ? "#7d2c28" : "#8a6a2f", "stroke-width": i % 3 === 0 ? 2.4 : 1.2
+      "class": "altar-tick", stroke: isZombieTree ? "#7d2354" : "#2c3566", "stroke-width": i % 3 === 0 ? 2.4 : 1.2
     }, vp);
   }
   // Single clean spoke lines with one diamond stud per spoke at r = 245.
@@ -125,11 +125,11 @@ function renderTree(key) {
     svgEl("line", {
       x1: (500 + 40 * Math.cos(sa)).toFixed(1), y1: (500 + 40 * Math.sin(sa)).toFixed(1),
       x2: (500 + 470 * Math.cos(sa)).toFixed(1), y2: (500 + 470 * Math.sin(sa)).toFixed(1),
-      "class": "spoke", stroke: isZombieTree ? "#4d1b19" : "#3a2d18", "stroke-width": 1
+      "class": "spoke", stroke: isZombieTree ? "#541d46" : "#252d59", "stroke-width": 1
     }, vp);
     svgEl("polygon", {
       points: diamondPoints(500 + 245 * Math.cos(sa), 500 + 245 * Math.sin(sa), 3.6),
-      "class": "altar-stud", fill: isZombieTree ? "#a33832" : "#8a6a2f", stroke: isZombieTree ? "#4d1917" : "#4a3818", "stroke-width": 0.8
+      "class": "altar-stud", fill: isZombieTree ? "#ff208b" : "#27cce5", stroke: isZombieTree ? "#291338" : "#11152f", "stroke-width": 0.8
     }, vp);
   }
   for (i = 0; i < labels.length; i++) {
@@ -155,8 +155,8 @@ function renderTree(key) {
       var t1 = svgEl("text", { x: x.toFixed(0), y: y.toFixed(0), "text-anchor": "middle", "class": "sector-label" }, vp);
       t1.appendChild(document.createTextNode("\u2014 " + lbl + " \u2014"));
       t1.style.cursor = "pointer";
-      var t2 = svgEl("text", { x: x.toFixed(0), y: (y + 22).toFixed(0), "text-anchor": "middle", "class": "sector-sub", fill: isZombieTree ? "#7d3935" : "#5e4c36", "font-size": "11" }, vp);
-      t2.appendChild(document.createTextNode(a + " / " + c + " allocated"));
+      var t2 = svgEl("text", { x: x.toFixed(0), y: (y + 22).toFixed(0), "text-anchor": "middle", "class": "sector-sub", fill: isZombieTree ? "#80325d" : "#4e5b96", "font-size": "11" }, vp);
+      t2.appendChild(document.createTextNode(i18n("allocatedCount", { a: a, c: c })));
       t2.style.cursor = "pointer";
       on(t1, "click", function () { focusSector(key, lbl); });
       on(t2, "click", function () { focusSector(key, lbl); });
@@ -175,7 +175,7 @@ function renderTree(key) {
       if (!byId[b]) continue;
       // Lean opaque conduits: one dark groove + one CSS-styled core line;
       // the translucent rail overlay is gone (extra alpha layer).
-      var groove = svgEl("line", { x1: n.x, y1: n.y, x2: byId[b].x, y2: byId[b].y, "class": "edge-groove", stroke: "#070504", "stroke-width": 5 }, vp);
+      var groove = svgEl("line", { x1: n.x, y1: n.y, x2: byId[b].x, y2: byId[b].y, "class": "edge-groove", stroke: isZombieTree ? "#0c0617" : "#060814", "stroke-width": 5 }, vp);
       var glow = svgEl("line", { x1: n.x, y1: n.y, x2: byId[b].x, y2: byId[b].y, "class": "edge-glow", display: "none" }, vp);
       var line = svgEl("line", { x1: n.x, y1: n.y, x2: byId[b].x, y2: byId[b].y, "class": "edge" }, vp);
       EDGEREFS[key].push({ a: a, b: b, line: line, glow: glow, groove: groove, lastCls: "", lastGrooveCls: "", lastGlow: "none" });
@@ -200,34 +200,34 @@ function renderNode(vpGroup, key, n) {
   if (st === "allocated" || kind === "keystone") {
     // Flat translucent halo — zero SVG gradient shader evaluations per node.
     var haloColor;
-    if (st === "allocated") haloColor = key === "zombie" ? "#e04a3f" : "#f0b443";
-    else haloColor = key === "zombie" ? "#9be64c" : "#d99b3c";
+    if (st === "allocated") haloColor = key === "zombie" ? "#ff208b" : "#c7ff38";
+    else haloColor = key === "zombie" ? "#c7ff38" : "#27cce5";
     svgEl("circle", { r: kind === "keystone" ? 40 : 24, "class": "halo", fill: haloColor, "fill-opacity": "0.14", "pointer-events": "none" }, g);
   }
-  // Recessed stone well + outer bezel ring of the forged socket.
-  svgEl("circle", { r: rOut + 4, "class": "socket-well", fill: "#0a0705", stroke: "#241a0e", "stroke-width": 1.5 }, g);
+  // Recessed well + outer bezel ring of the Sticker Drop socket.
+  svgEl("circle", { r: rOut + 4, "class": "socket-well", fill: key === "zombie" ? "#0c0617" : "#060814", stroke: key === "zombie" ? "#291338" : "#1a2046", "stroke-width": 1.5 }, g);
   svgEl("circle", { r: rOut + 6, "class": "outer-ring", fill: "none" }, g);
-  // Tiered forged housing + inner bezel ring.
+  // Tiered housing + inner bezel ring.
   var shape;
   if (kind === "hub") shape = svgEl("polygon", { points: polyPoints(0, 0, 29, 8, Math.PI / 8), "class": "shape" }, g);
   else if (kind === "keystone") shape = svgEl("polygon", { points: starPoints(0, 0, 32, 22, 8), "class": "shape" }, g);
   else if (kind === "notable") shape = svgEl("polygon", { points: polyPoints(0, 0, 20, 8, Math.PI / 8), "class": "shape" }, g);
   else shape = svgEl("circle", { r: 14, "class": "shape" }, g);
   var innerR = kind === "hub" ? 22 : kind === "keystone" ? 21 : kind === "notable" ? 15 : 11;
-  svgEl("circle", { r: innerR, "class": "bezel-inner", fill: key === "zombie" ? "#180b0c" : "#14100b", stroke: key === "zombie" ? "#8c2f28" : "#8a6a2f", "stroke-width": 1.2 }, g);
+  svgEl("circle", { r: innerR, "class": "bezel-inner", fill: key === "zombie" ? "#160c24" : "#11152f", stroke: key === "zombie" ? "#541d46" : "#2c3566", "stroke-width": 1.2 }, g);
   // Specular bevel highlight arc (opaque stroke — no alpha compositing).
-  svgEl("path", { d: bevelArc(rOut - 1), "class": "bevel-hi", fill: "none", stroke: key === "zombie" ? "#9e4842" : "#a68a58", "stroke-width": 1.2, "stroke-linecap": "round" }, g);
+  svgEl("path", { d: bevelArc(rOut - 1), "class": "bevel-hi", fill: "none", stroke: key === "zombie" ? "#b04178" : "#4e5b96", "stroke-width": 1.2, "stroke-linecap": "round" }, g);
   // Multi-tone layered RPG emblem in the socket; locked nodes get a muted
   // palette instead of a group opacity saveLayer.
   var escale = kind === "hub" ? 1.25 : kind === "keystone" ? 1.2 : kind === "notable" ? 0.95 : 0.72;
   var emblemGrp = svgEl("g", { "class": "emblem-grp", transform: "scale(" + escale + ")" }, g);
   drawEmblem(emblemGrp, emblemKeyFor(n, key), key === "zombie", st === "locked" || st === "featlocked");
-  // Engraved stone nameplate.
+  // Sticker Drop nameplate.
   var lg = svgEl("g", { "class": "node-label-group", display: "none", transform: "translate(0," + (rOut + 9) + ")" }, g);
   var nm = String(n.name || n.id);
   var tw = nm.length * 6.3 + 12;
-  svgEl("rect", { x: (-tw / 2).toFixed(1), y: 0, width: tw.toFixed(1), height: 15, rx: 1, "class": "node-label-bg", fill: "#110c08", "fill-opacity": "0.94", stroke: "#6b5230" }, lg);
-  var tx = svgEl("text", { x: 0, y: 11, "text-anchor": "middle", "class": "node-label-text", fill: "#e8d9b8", "font-size": "10.5" }, lg);
+  svgEl("rect", { x: (-tw / 2).toFixed(1), y: 0, width: tw.toFixed(1), height: 15, rx: 1, "class": "node-label-bg", fill: key === "zombie" ? "#160c24" : "#11152f", "fill-opacity": "0.94", stroke: key === "zombie" ? "#b01760" : "#2c3566" }, lg);
+  var tx = svgEl("text", { x: 0, y: 11, "text-anchor": "middle", "class": "node-label-text", fill: "#f6f3e8", "font-size": "10.5" }, lg);
   tx.appendChild(document.createTextNode(nm));
   var title = svgEl("title", {}, g);
   title.appendChild(document.createTextNode(nm + " [" + kind + "] " + st));

@@ -53,7 +53,7 @@ docker run -d --name reze --restart unless-stopped --platform linux/amd64 \
 docker logs -f reze
 ```
 
-First boot downloads Valve HLDS AppID `90` via SteamCMD into `/data`. `:beta` tracks the active `3.0.0` beta channel (`:latest` is stable-only); pin a release tag (e.g. `:v3.0.0-beta.2`) for reproducible servers. For an isolated test container on port `27099`, run `./scripts/update-test-server.sh --tag beta`.
+First boot downloads Valve HLDS AppID `90` via SteamCMD into `/data`. `:beta` tracks the active `3.0.0` beta channel (`:latest` is stable-only); pin a release tag (e.g. `:v3.0.0-beta.4`) for reproducible servers. For an isolated test container on port `27099`, run `./scripts/update-test-server.sh --tag beta`.
 
 ### Native Linux VPS (`install.sh`)
 

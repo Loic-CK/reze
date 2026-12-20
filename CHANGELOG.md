@@ -11,6 +11,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Resolved medium-severity audit findings across onboarding, migration tooling,
+  runtime logs/perf, gameplay defaults, docs, and the `/rpg` web UI:
+  - **TRUTH-01:** Updated pinned Docker release tag example in `README.md` from
+    `:v3.0.0-beta.2` to `:v3.0.0-beta.4`.
+  - **ROOKIE-03:** Reconciled and documented admin flag sets (`abcdefghijklm`
+    vs `abcdefghijklmnopqrstu` including `t` VIP) in `docs/FIRST_SERVER.md` §5
+    and `scripts/install/_config.py`.
+  - **ROOKIE-04:** Added a concise operator startup summary line logging
+    effective `lang`, admin count, `bots_target`, and active `*.local.json`
+    overlays.
+  - **ROOKIE-06:** Updated `scripts/install/_config.py` to emit Docker-accurate
+    `chmod 0600` / FastDL output instead of `start.sh` hints when running in
+    Docker.
+  - **AMXX-06:** Captured `amxxpc` output in `scripts/deploy.sh` and emitted a
+    visible `[deploy] WARNING:` with compiler diagnostics when
+    `reze_ez_xvars.sma` fails to compile.
+  - **AMXX-07:** Clarified tarball (`hlds/cstrike/`) vs Git checkout root copy
+    paths in `configs/plugins-metamod-coexistence.ini`.
+  - **MODDER-02:** Fixed Recipe 7 (`bounty_tracker`) in
+    `docs/MODDING_COOKBOOK.md` to coerce `cur.infectionsSurvived` with
+    `Number(...)` for clean `tsc --allowJs --checkJs --noEmit` checking.
+  - **TRYHARD-04:** Added CEF1-safe ES5 multi-language UI chrome and stat-label
+    support (`en`, `es`, `pt`, `tr`, `ro`, `fr`) to the bundled `/rpg` web UI
+    via `?lang=` / language selector.
+  - **TRYHARD-05:** Tuned default bot balance in `configs/reze/bots.json`
+    (`human_speed_multiplier` `1.15` → `1.05`, `laser_dodge_chance` `0.85` →
+    `0.65`) and added `_doc_hp_scaling` in `configs/reze/classes.json`.
+  - **TRYHARD-06:** Documented Happy Hour overlapping-window semantics
+    (`Math.max` multipliers, unioned `free_vip_flags`) via `_doc_overlap` in
+    `configs/reze/retention.json` and `timezone_offset_hours` in
+    `docs/FIRST_SERVER.md`.
+  - **SYS-02:** Trimmed avoidable per-tick overhead in `core.tick_10hz` and
+    `core.tick_1hz` runtime listeners.
+  - **SYS-03:** Clarified in `docs/NATIVE_ARCHITECTURE.md` and `after_reload`
+    runtime logging that mid-round `reze_js_reload` clears live C++ boss/laser
+    actors until the next trigger or round start.
+  - **DESIGN-03:** Improved `/rpg` web UI ARIA/semantic accessibility (skip
+    link, `tabpanel` roles, `status`/`alert` live regions, SVG roles/labels,
+    and `.pw-toggle` `aria-pressed` state).
+  - Completed the Sticker Drop inline SVG reskin across the `/rpg` web UI JS
+    modules (`tree-emblems.js`, `tree-inspector.js`, `tree-render.js`).
 - Resolved high-severity audit findings across migration docs, defaults,
   onboarding, RPG config overlays, and `/rpg` UI theming:
   - **AMXX-01:** Added `_doc_vip_flag_collision` annotations in

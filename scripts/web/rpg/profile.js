@@ -9,7 +9,7 @@ function renderHeader() {
     if (mn) { mapEl.style.display = ""; setText(mapEl, mn); }
     else mapEl.style.display = "none";
   }
-  setText("h-name", p.lastName || p.name || p.profileId || "Player");
+  setText("h-name", p.lastName || p.name || p.profileId || i18n("player"));
   var lvl = Number(e.level || 1);
   setText("h-level", lvl);
   var xp = Number(e.xp || 0);
@@ -31,13 +31,14 @@ function renderHeader() {
   var locked = !!(p.accountLocked || uname);
   var hb = $("h-account");
   if (hb) {
-    setText(hb, locked ? "Locked: " + uname : "Guest");
+    setText(hb, locked ? i18n("lockedPrefix") + uname : i18n("guest"));
+    hb.setAttribute("aria-label", locked ? i18n("accountAriaLocked", { user: uname }) : i18n("accountAriaGuest"));
     hb.className = "pill account " + (locked ? "locked" : "guest");
   }
   var as = $("acct-status");
   if (as) {
     as.className = "acct-banner " + (locked ? "locked" : "guest");
-    setText(as, locked ? "This profile is locked to account '" + uname + "'." : "Guest profile - register an account to lock it.");
+    setText(as, locked ? i18n("acctBannerLocked", { user: uname }) : i18n("acctBannerGuest"));
   }
 }
 
@@ -72,8 +73,10 @@ function wireAccount() {
           }
         }
         if (inp) {
-          inp.type = inp.type === "password" ? "text" : "password";
-          setText(b, inp.type === "password" ? "Show" : "Hide");
+          var showing = inp.type === "password";
+          inp.type = showing ? "text" : "password";
+          b.setAttribute("aria-pressed", showing ? "true" : "false");
+          setText(b, showing ? i18n("hide") : i18n("show"));
         }
       });
     })(toggles[m]);

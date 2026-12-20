@@ -76,6 +76,7 @@
   "happy_hour": {
     "enabled": true,
     "timezone_offset_hours": 0,
+    "_doc_overlap": "When multiple windows match (e.g. night_free_vip + weekend_boost), xp_mult and ap_mult take Math.max (they do not stack/multiply), while free_vip_flags are unioned and filtered to SAFE_DYNAMIC_VIP_FLAGS (bopqrst). timezone_offset_hours shifts UTC (default 0).",
     "announce": true,
     "windows": [
       {

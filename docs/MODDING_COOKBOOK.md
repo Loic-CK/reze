@@ -318,7 +318,7 @@ export default definePlugin({
         if (!core.isHuman(p.id)) continue;
         profiles.updateExtension(p.id, "bounty_tracker", (cur) => ({
           ...cur,
-          infectionsSurvived: (cur.infectionsSurvived || 0) + 1,
+          infectionsSurvived: Number(cur.infectionsSurvived || 0) + 1,
         }));
       }
     });

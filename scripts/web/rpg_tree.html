@@ -12,7 +12,8 @@
 <link rel="stylesheet" href="/rpg/assets/responsive.css">
 </head>
 <body class="mode-human">
-<div id="toast" class="toast"></div>
+<a class="skip-link" href="#main-content" data-i18n="skipToMain">Skip to main content</a>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <header class="topbar">
   <div class="brand-wrap">
@@ -25,43 +26,51 @@
     <div class="lvl-line">Lv. <b id="h-level">1</b><span class="xp-text" id="h-xp-text">0 / 100 XP</span></div>
     <div class="xpbar"><div id="h-xp"></div></div>
   </div>
-  <div class="hdr-pills"><span class="pill">AP <b id="h-ap">0</b></span><span class="pill sp-human">Human SP <b id="h-sph">0</b></span><span class="pill sp-zombie">Zombie SP <b id="h-spz">0</b></span></div>
-  <button type="button" class="pill account guest" id="h-account">Guest</button>
-  <button type="button" class="btn-refresh" id="btn-refresh">Refresh</button>
+  <div class="hdr-pills"><span class="pill">AP <b id="h-ap">0</b></span><span class="pill sp-human"><span data-i18n="humanSp">Human SP </span><b id="h-sph">0</b></span><span class="pill sp-zombie"><span data-i18n="zombieSp">Zombie SP </span><b id="h-spz">0</b></span></div>
+  <button type="button" class="pill account guest" id="h-account" aria-label="Account status: Guest. Open Account tab">Guest</button>
+  <select id="lang-select" class="lang-select" aria-label="Language" data-i18n-aria-label="langLabel">
+    <option value="en">EN</option>
+    <option value="es">ES</option>
+    <option value="pt">PT</option>
+    <option value="tr">TR</option>
+    <option value="ro">RO</option>
+    <option value="fr">FR</option>
+  </select>
+  <button type="button" class="btn-refresh" id="btn-refresh" data-i18n="refresh">Refresh</button>
   <span class="rivet tl"></span><span class="rivet tr"></span><span class="rivet bl"></span><span class="rivet br"></span>
 </header>
 
 <nav class="tabs" role="tablist" aria-label="RPG sections">
-  <button type="button" class="tab active" role="tab" aria-selected="true" aria-controls="tab-human" data-tab="human">Human Tree <span class="tab-badge" id="tb-human">0</span></button>
-  <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-zombie" data-tab="zombie">Zombie Tree <span class="tab-badge" id="tb-zombie">0</span></button>
-  <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-feats" data-tab="feats">Feats &amp; Career <span class="tab-badge" id="tb-feats">0/0</span></button>
-  <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-lb" data-tab="lb">Leaderboard</button>
-  <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-account" data-tab="account">Account</button>
+  <button type="button" id="tabbtn-human" class="tab active" role="tab" aria-selected="true" aria-controls="tab-human" data-tab="human"><span data-i18n="tabHuman">Human Tree</span> <span class="tab-badge" id="tb-human">0</span></button>
+  <button type="button" id="tabbtn-zombie" class="tab" role="tab" aria-selected="false" aria-controls="tab-zombie" data-tab="zombie"><span data-i18n="tabZombie">Zombie Tree</span> <span class="tab-badge" id="tb-zombie">0</span></button>
+  <button type="button" id="tabbtn-feats" class="tab" role="tab" aria-selected="false" aria-controls="tab-feats" data-tab="feats"><span data-i18n="tabFeats">Feats &amp; Career</span> <span class="tab-badge" id="tb-feats">0/0</span></button>
+  <button type="button" id="tabbtn-lb" class="tab" role="tab" aria-selected="false" aria-controls="tab-lb" data-tab="lb" data-i18n="tabLb">Leaderboard</button>
+  <button type="button" id="tabbtn-account" class="tab" role="tab" aria-selected="false" aria-controls="tab-account" data-tab="account" data-i18n="tabAccount">Account</button>
 </nav>
 
-<main>
-  <div id="fatal" class="fatal"></div>
+<main id="main-content" tabindex="-1">
+  <div id="fatal" class="fatal" role="alert"></div>
 
-  <section id="tab-human" class="tabpane active theme-human">
+  <section id="tab-human" class="tabpane active theme-human" role="tabpanel" aria-labelledby="tabbtn-human">
     <div class="tree-workspace">
       <div class="canvas-stage">
         <span class="rivet tl"></span><span class="rivet tr"></span><span class="rivet bl"></span><span class="rivet br"></span>
         <div class="canvas-top-bar">
-          <div class="search-box"><input type="text" class="tree-search" id="search-human" data-key="human" placeholder="Search nodes, stats, perks..." aria-label="Search human tree nodes, stats, and perks"><button type="button" class="search-clear" id="search-clear-human" data-key="human" aria-label="Clear search">&times;</button></div>
-          <div class="filter-chips" id="filters-human"><button type="button" class="chip active" data-key="human" data-filter="all">All</button><button type="button" class="chip" data-key="human" data-filter="allocatable">Allocatable</button><button type="button" class="chip" data-key="human" data-filter="allocated">Allocated</button><button type="button" class="chip" data-key="human" data-filter="keystone">Keystones</button><button type="button" class="chip" data-key="human" data-filter="feat">Feats</button></div>
+          <div class="search-box"><input type="text" class="tree-search" id="search-human" data-key="human" placeholder="Search nodes, stats, perks..." aria-label="Search human tree nodes, stats, and perks" data-i18n-placeholder="searchPh"><button type="button" class="search-clear" id="search-clear-human" data-key="human" aria-label="Clear search" data-i18n-aria-label="searchClearAria">&times;</button></div>
+          <div class="filter-chips" id="filters-human"><button type="button" class="chip active" data-key="human" data-filter="all" data-i18n="filterAll">All</button><button type="button" class="chip" data-key="human" data-filter="allocatable" data-i18n="filterAllocatable">Allocatable</button><button type="button" class="chip" data-key="human" data-filter="allocated" data-i18n="filterAllocated">Allocated</button><button type="button" class="chip" data-key="human" data-filter="keystone" data-i18n="filterKeystone">Keystones</button><button type="button" class="chip" data-key="human" data-filter="feat" data-i18n="filterFeat">Feats</button></div>
           <div class="sector-jumps" id="sectors-human"></div>
         </div>
-        <svg id="svg-human" class="tree-svg" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid meet"></svg>
+        <svg id="svg-human" class="tree-svg" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Human skill tree graph" data-i18n-aria-label="svgHumanAria"></svg>
         <div id="tooltip-human" class="tree-tooltip"></div>
         <div class="canvas-legend">
-          <span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20"><polygon points="10,1 18.5,6 18.5,14 10,19 1.5,14 1.5,6"/></svg>Hub</span><span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/></svg>Core</span><span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20"><polygon points="10,1 19,10 10,19 1,10"/></svg>Notable</span><span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20"><polygon points="10,1 12.2,7 19,7.5 13.6,11.6 15.4,18.5 10,14.6 4.6,18.5 6.4,11.6 1,7.5 7.8,7"/></svg>Keystone</span>
+          <span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20" aria-hidden="true"><polygon points="10,1 18.5,6 18.5,14 10,19 1.5,14 1.5,6"/></svg><span data-i18n="lgHub">Hub</span></span><span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/></svg><span data-i18n="lgCore">Core</span></span><span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20" aria-hidden="true"><polygon points="10,1 19,10 10,19 1,10"/></svg><span data-i18n="lgNotable">Notable</span></span><span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20" aria-hidden="true"><polygon points="10,1 12.2,7 19,7.5 13.6,11.6 15.4,18.5 10,14.6 4.6,18.5 6.4,11.6 1,7.5 7.8,7"/></svg><span data-i18n="lgKeystone">Keystone</span></span>
           <span class="lg-sep"></span>
-          <span class="lg-item"><i class="lg-dot gold"></i>Allocated</span><span class="lg-item"><i class="lg-dot cyan"></i>Allocatable</span><span class="lg-item"><i class="lg-dot red"></i>Feat-Locked</span><span class="lg-item"><i class="lg-dot slate"></i>Locked</span>
+          <span class="lg-item"><i class="lg-dot gold"></i><span data-i18n="lgAllocated">Allocated</span></span><span class="lg-item"><i class="lg-dot cyan"></i><span data-i18n="lgAllocatable">Allocatable</span></span><span class="lg-item"><i class="lg-dot red"></i><span data-i18n="lgFeatLocked">Feat-Locked</span></span><span class="lg-item"><i class="lg-dot slate"></i><span data-i18n="lgLocked">Locked</span></span>
         </div>
         <div class="canvas-controls">
-          <button type="button" class="ctrl-btn zoom" data-key="human" data-zoom="in" aria-label="Zoom in">+</button>
-          <button type="button" class="ctrl-btn zoom" data-key="human" data-zoom="out" aria-label="Zoom out">&minus;</button>
-          <button type="button" class="ctrl-btn zoom" data-key="human" data-zoom="reset" aria-label="Reset zoom">Reset</button>
+          <button type="button" class="ctrl-btn zoom" data-key="human" data-zoom="in" aria-label="Zoom in" data-i18n-aria-label="zoomInAria">+</button>
+          <button type="button" class="ctrl-btn zoom" data-key="human" data-zoom="out" aria-label="Zoom out" data-i18n-aria-label="zoomOutAria">&minus;</button>
+          <button type="button" class="ctrl-btn zoom" data-key="human" data-zoom="reset" aria-label="Reset zoom" data-i18n="reset">Reset</button>
           <button type="button" class="ctrl-btn lbl-toggle" id="lbl-human" data-key="human">Labels: Auto</button>
         </div>
       </div>
@@ -69,26 +78,26 @@
     </div>
   </section>
 
-  <section id="tab-zombie" class="tabpane theme-zombie">
+  <section id="tab-zombie" class="tabpane theme-zombie" role="tabpanel" aria-labelledby="tabbtn-zombie">
     <div class="tree-workspace">
       <div class="canvas-stage">
         <span class="rivet tl"></span><span class="rivet tr"></span><span class="rivet bl"></span><span class="rivet br"></span>
         <div class="canvas-top-bar">
-          <div class="search-box"><input type="text" class="tree-search" id="search-zombie" data-key="zombie" placeholder="Search nodes, stats, perks..." aria-label="Search zombie tree nodes, stats, and perks"><button type="button" class="search-clear" id="search-clear-zombie" data-key="zombie" aria-label="Clear search">&times;</button></div>
-          <div class="filter-chips" id="filters-zombie"><button type="button" class="chip active" data-key="zombie" data-filter="all">All</button><button type="button" class="chip" data-key="zombie" data-filter="allocatable">Allocatable</button><button type="button" class="chip" data-key="zombie" data-filter="allocated">Allocated</button><button type="button" class="chip" data-key="zombie" data-filter="keystone">Keystones</button><button type="button" class="chip" data-key="zombie" data-filter="feat">Feats</button></div>
+          <div class="search-box"><input type="text" class="tree-search" id="search-zombie" data-key="zombie" placeholder="Search nodes, stats, perks..." aria-label="Search zombie tree nodes, stats, and perks" data-i18n-placeholder="searchPh"><button type="button" class="search-clear" id="search-clear-zombie" data-key="zombie" aria-label="Clear search" data-i18n-aria-label="searchClearAria">&times;</button></div>
+          <div class="filter-chips" id="filters-zombie"><button type="button" class="chip active" data-key="zombie" data-filter="all" data-i18n="filterAll">All</button><button type="button" class="chip" data-key="zombie" data-filter="allocatable" data-i18n="filterAllocatable">Allocatable</button><button type="button" class="chip" data-key="zombie" data-filter="allocated" data-i18n="filterAllocated">Allocated</button><button type="button" class="chip" data-key="zombie" data-filter="keystone" data-i18n="filterKeystone">Keystones</button><button type="button" class="chip" data-key="zombie" data-filter="feat" data-i18n="filterFeat">Feats</button></div>
           <div class="sector-jumps" id="sectors-zombie"></div>
         </div>
-        <svg id="svg-zombie" class="tree-svg" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid meet"></svg>
+        <svg id="svg-zombie" class="tree-svg" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Zombie skill tree graph" data-i18n-aria-label="svgZombieAria"></svg>
         <div id="tooltip-zombie" class="tree-tooltip"></div>
         <div class="canvas-legend">
-          <span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20"><polygon points="10,1 18.5,6 18.5,14 10,19 1.5,14 1.5,6"/></svg>Hub</span><span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/></svg>Core</span><span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20"><polygon points="10,1 19,10 10,19 1,10"/></svg>Notable</span><span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20"><polygon points="10,1 12.2,7 19,7.5 13.6,11.6 15.4,18.5 10,14.6 4.6,18.5 6.4,11.6 1,7.5 7.8,7"/></svg>Keystone</span>
+          <span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20" aria-hidden="true"><polygon points="10,1 18.5,6 18.5,14 10,19 1.5,14 1.5,6"/></svg><span data-i18n="lgHub">Hub</span></span><span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/></svg><span data-i18n="lgCore">Core</span></span><span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20" aria-hidden="true"><polygon points="10,1 19,10 10,19 1,10"/></svg><span data-i18n="lgNotable">Notable</span></span><span class="lg-item"><svg class="lg-shape" viewBox="0 0 20 20" aria-hidden="true"><polygon points="10,1 12.2,7 19,7.5 13.6,11.6 15.4,18.5 10,14.6 4.6,18.5 6.4,11.6 1,7.5 7.8,7"/></svg><span data-i18n="lgKeystone">Keystone</span></span>
           <span class="lg-sep"></span>
-          <span class="lg-item"><i class="lg-dot crimson"></i>Allocated</span><span class="lg-item"><i class="lg-dot venom"></i>Allocatable</span><span class="lg-item"><i class="lg-dot red"></i>Feat-Locked</span><span class="lg-item"><i class="lg-dot slate"></i>Locked</span>
+          <span class="lg-item"><i class="lg-dot crimson"></i><span data-i18n="lgAllocated">Allocated</span></span><span class="lg-item"><i class="lg-dot venom"></i><span data-i18n="lgAllocatable">Allocatable</span></span><span class="lg-item"><i class="lg-dot red"></i><span data-i18n="lgFeatLocked">Feat-Locked</span></span><span class="lg-item"><i class="lg-dot slate"></i><span data-i18n="lgLocked">Locked</span></span>
         </div>
         <div class="canvas-controls">
-          <button type="button" class="ctrl-btn zoom" data-key="zombie" data-zoom="in" aria-label="Zoom in">+</button>
-          <button type="button" class="ctrl-btn zoom" data-key="zombie" data-zoom="out" aria-label="Zoom out">&minus;</button>
-          <button type="button" class="ctrl-btn zoom" data-key="zombie" data-zoom="reset" aria-label="Reset zoom">Reset</button>
+          <button type="button" class="ctrl-btn zoom" data-key="zombie" data-zoom="in" aria-label="Zoom in" data-i18n-aria-label="zoomInAria">+</button>
+          <button type="button" class="ctrl-btn zoom" data-key="zombie" data-zoom="out" aria-label="Zoom out" data-i18n-aria-label="zoomOutAria">&minus;</button>
+          <button type="button" class="ctrl-btn zoom" data-key="zombie" data-zoom="reset" aria-label="Reset zoom" data-i18n="reset">Reset</button>
           <button type="button" class="ctrl-btn lbl-toggle" id="lbl-zombie" data-key="zombie">Labels: Auto</button>
         </div>
       </div>
@@ -96,52 +105,52 @@
     </div>
   </section>
 
-  <section id="tab-feats" class="tabpane">
-    <h2>Career Highlights</h2>
+  <section id="tab-feats" class="tabpane" role="tabpanel" aria-labelledby="tabbtn-feats">
+    <h2 data-i18n="careerHighlights">Career Highlights</h2>
     <div class="tiles" id="career-tiles"></div>
     <div class="card preset-card" id="preset-tile" style="display:none">
-      <strong class="preset-label">Boss Kills by Preset</strong> <span id="preset-list"></span>
+      <strong class="preset-label" data-i18n="bossKillsByPreset">Boss Kills by Preset</strong> <span id="preset-list"></span>
     </div>
     <div class="feats-header">
-      <h2>Feats</h2>
+      <h2 data-i18n="featsHeading">Feats</h2>
       <div class="filter-chips" id="feat-filters"></div>
     </div>
     <div class="feat-grid" id="feat-list"></div>
   </section>
 
-  <section id="tab-lb" class="tabpane">
-    <h2>Leaderboard</h2>
+  <section id="tab-lb" class="tabpane" role="tabpanel" aria-labelledby="tabbtn-lb">
+    <h2 data-i18n="lbHeading">Leaderboard</h2>
     <div class="lb-toggle" id="lb-toggle"></div>
     <div id="lb-table"></div>
   </section>
 
-  <section id="tab-account" class="tabpane">
-    <h2>Account Security</h2>
+  <section id="tab-account" class="tabpane" role="tabpanel" aria-labelledby="tabbtn-account">
+    <h2 data-i18n="acctSecurity">Account Security</h2>
     <div id="acct-status" class="acct-banner guest"></div>
     <div class="acct-cols">
       <div class="acct-col">
         <div class="card">
-          <h3>Register / Lock Account</h3>
+          <h3 data-i18n="regHeading">Register / Lock Account</h3>
           <p class="acct-note">Bind this profile to a username + password (ReUnion-compatible). Only a salted hash is stored server-side, but note that the form below POSTs your password to this server's /api/rpg/action endpoint — the password does transit that connection. On a WAN-exposed server, put the FastDL sidecar behind an HTTPS reverse proxy and set rpg.web.base_url in configs/reze/rpg.json to its public HTTPS URL; plain HTTP is only accepted for loopback players (the machine the game server runs on), so any remote access — including other machines on your LAN — must go through HTTPS. After login only the session token (in this page's URL) is used.</p>
           <form id="form-register" class="acct-form">
-            <label for="reg-user">Username</label>
+            <label for="reg-user" data-i18n="username">Username</label>
             <input type="text" id="reg-user" autocomplete="username">
-            <label for="reg-pass">Password</label>
-            <div class="pw-wrap"><input type="password" id="reg-pass" autocomplete="new-password"><button type="button" class="pw-toggle" data-target="reg-pass">Show</button></div>
-            <button type="submit" class="btn-primary">Register / Lock</button>
+            <label for="reg-pass" data-i18n="password">Password</label>
+            <div class="pw-wrap"><input type="password" id="reg-pass" autocomplete="new-password"><button type="button" class="pw-toggle" data-target="reg-pass" aria-controls="reg-pass" aria-pressed="false">Show</button></div>
+            <button type="submit" class="btn-primary" data-i18n="regBtn">Register / Lock</button>
           </form>
         </div>
       </div>
       <div class="acct-col">
         <div class="card">
-          <h3>Login to Account</h3>
+          <h3 data-i18n="loginHeading">Login to Account</h3>
           <p class="acct-note">Already registered? Log in to bind this game slot to your account. A fresh session token is minted server-side and this page keeps working without your password.</p>
           <form id="form-login" class="acct-form">
-            <label for="log-user">Username</label>
+            <label for="log-user" data-i18n="username">Username</label>
             <input type="text" id="log-user" autocomplete="username">
-            <label for="log-pass">Password</label>
-            <div class="pw-wrap"><input type="password" id="log-pass" autocomplete="current-password"><button type="button" class="pw-toggle" data-target="log-pass">Show</button></div>
-            <button type="submit" class="btn-primary">Login</button>
+            <label for="log-pass" data-i18n="password">Password</label>
+            <div class="pw-wrap"><input type="password" id="log-pass" autocomplete="current-password"><button type="button" class="pw-toggle" data-target="log-pass" aria-controls="log-pass" aria-pressed="false">Show</button></div>
+            <button type="submit" class="btn-primary" data-i18n="loginBtn">Login</button>
           </form>
         </div>
       </div>

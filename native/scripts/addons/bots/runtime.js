@@ -25,11 +25,28 @@ let baselineOrigins = new Map();
 let retiringBots = new Set();
 let followTicks = new Map();
 let warnedMissingGraph = false;
+let cachedConfig = null;
+let cachedConfigRev = -1;
 let progression = null;
 let tactics = null;
 let vehicles = null;
 let navigation = null;
 let hazards = null;
+
+function invalidateConfigCache() {
+  cachedConfig = null;
+  cachedConfigRev = -1;
+}
+
+function getCachedConfig() {
+  const rev = typeof cfg.getRevision === "function" ? cfg.getRevision() : -1;
+  if (cachedConfig && (rev === -1 || rev === cachedConfigRev)) {
+    return cachedConfig;
+  }
+  cachedConfig = readConfig();
+  cachedConfigRev = rev;
+  return cachedConfig;
+}
 
 function isMovementHeld() {
   return Boolean(core.isCountdownHold?.());
@@ -38,7 +55,7 @@ function isMovementHeld() {
 function checkAvailable() {
   try {
     available = Boolean(
-      readConfig().backend === "yapb" &&
+      getCachedConfig().backend === "yapb" &&
       reze.bots &&
       typeof reze.bots.available === "function" &&
       reze.bots.available()
@@ -56,7 +73,7 @@ function realPlayers() {
 }
 
 function desiredQuota() {
-  const config = readConfig();
+  const config = getCachedConfig();
   const humans = realPlayers();
   const maximum = Math.max(
     0,
@@ -88,8 +105,8 @@ function clearBotState(id) {
   tactics?.onBotCleared(id);
 }
 
-function reconcileQuota() {
-  if (!checkAvailable()) {
+function reconcileQuota(isAvailable = checkAvailable()) {
+  if (!isAvailable) {
     logUnavailable();
     return false;
   }
@@ -105,12 +122,12 @@ function reconcileQuota() {
   return true;
 }
 
-function runSyncBehavior({ checkGraph = true } = {}) {
-  if (!checkAvailable()) return false;
+function runSyncBehavior({ checkGraph = true, isAvailable = checkAvailable() } = {}) {
+  if (!isAvailable) return false;
   const shouldWarnGraph =
     checkGraph &&
     (Number(reze.bots.count?.() ?? 0) > 0 || Number(reze.server?.gameTime ?? 0) > 1);
-  return syncBehavior(readConfig(), {
+  return syncBehavior(getCachedConfig(), {
     getDesiredPersonality: (id, def) => tactics?.getDesiredPersonality(id, def) ?? def,
     breakableHealthLimitOverride: hazards?.getBreakableBossLimit?.() ?? 0,
     ignoreEnemiesOverride: hazards?.shouldIgnoreEnemies?.() ?? false,
@@ -124,8 +141,8 @@ function runSyncBehavior({ checkGraph = true } = {}) {
   });
 }
 
-function retireFollowingBots() {
-  if (!checkAvailable() || typeof reze.bots.getState !== "function") return 0;
+function retireFollowingBots(isAvailable = checkAvailable()) {
+  if (!isAvailable || typeof reze.bots.getState !== "function") return 0;
   const alive = new Set(reze.bots.list?.() || []);
   for (const id of retiringBots) {
     if (!alive.has(id)) retiringBots.delete(id);
@@ -160,12 +177,13 @@ function retireFollowingBots() {
   return retired;
 }
 
-function updateMovementMetrics() {
-  if (!checkAvailable()) return;
+function updateMovementMetrics(isAvailable = checkAvailable()) {
+  if (!isAvailable) return;
   for (const id of reze.bots.list?.() || []) {
+    if (baselineOrigins.has(id)) continue;
     const state = reze.bots.getState?.(id);
     if (!state?.alive || !state.origin) continue;
-    if (!baselineOrigins.has(id)) baselineOrigins.set(id, { ...state.origin });
+    baselineOrigins.set(id, { ...state.origin });
   }
 }
 
@@ -215,7 +233,7 @@ export function getStatus() {
   const nodeCount = available && typeof reze.bots.nodeCount === "function"
     ? Number(reze.bots.nodeCount() ?? 0)
     : 0;
-  const config = readConfig();
+  const config = getCachedConfig();
   const seeding = config.seeding;
   const readCvar = available && typeof reze.server.getCvarFloat === "function"
     ? (name, fallback) => {
@@ -310,8 +328,8 @@ function commandQuota(args = []) {
   reconcileQuota();
 }
 
-function runTacticalTicks() {
-  if (!checkAvailable()) return;
+function runTacticalTicks(isAvailable = checkAvailable()) {
+  if (!isAvailable) return;
   tactics.tickHumans(roundKey, false);
   tactics.tickZombies(roundKey);
 }
@@ -330,21 +348,22 @@ export function initBots() {
   followTicks = new Map();
   retiringBots = new Set();
   warnedMissingGraph = false;
+  invalidateConfigCache();
   roundKey += 1;
 
-  progression = createProgression({ reze, cfg, core, director, isMovementHeld, getConfig: readConfig });
-  tactics = createTactics({ reze, core, director, weapons, progression, isMovementHeld, getConfig: readConfig });
-  vehicles = createVehicles({ reze, core, progression, tactics, isMovementHeld, getConfig: readConfig });
+  progression = createProgression({ reze, cfg, core, director, isMovementHeld, getConfig: getCachedConfig });
+  tactics = createTactics({ reze, core, director, weapons, progression, isMovementHeld, getConfig: getCachedConfig });
+  vehicles = createVehicles({ reze, core, progression, tactics, isMovementHeld, getConfig: getCachedConfig });
   navigation = createNavigation({
     reze,
     core,
     progression,
     tactics,
     isMovementHeld,
-    getConfig: readConfig,
+    getConfig: getCachedConfig,
     getActiveBossEnt: () => hazards?.getActiveBossEnt?.() ?? 0,
     getBreakableLimit: () =>
-      Math.max(readConfig().behavior.breakableHealthLimit, hazards?.getBreakableBossLimit?.() ?? 0),
+      Math.max(getCachedConfig().behavior.breakableHealthLimit, hazards?.getBreakableBossLimit?.() ?? 0),
   });
   hazards = createHazards({
     reze,
@@ -357,7 +376,7 @@ export function initBots() {
     isStaging: (id) => typeof vehicles.isStaging === "function" && vehicles.isStaging(id),
     isBarrierTargeted: (ent) => navigation?.isBarrierTargeted?.(ent) ?? false,
     isMovementHeld,
-    getConfig: readConfig,
+    getConfig: getCachedConfig,
   });
   checkAvailable();
 
@@ -366,11 +385,13 @@ export function initBots() {
   reze.registerCommand("reze_bot_quota", commandQuota);
 
   cfg.onReload?.(() => {
+    invalidateConfigCache();
     progression.invalidateBspCache();
     runSyncBehavior({ checkGraph: false });
     reconcileQuota();
   });
   reze.on?.("map_start", () => {
+    invalidateConfigCache();
     warnedMissingGraph = false;
     progression.resetRound();
     hazards.onRoundStartPre();
@@ -478,17 +499,20 @@ export function initBots() {
     progression.pressActiveButton(roundKey);
   });
   core.on("tick_1hz", () => {
-    if (checkAvailable()) {
-      vehicles.tick1Hz(roundKey);
-      hazards.tick1Hz(roundKey);
-      navigation.tick1Hz(roundKey);
+    const isAvail = checkAvailable();
+    if (!isAvail) {
+      reconcileQuota(false);
+      return;
     }
-    retireFollowingBots();
-    runTacticalTicks();
-    runSyncBehavior();
-    reconcileQuota();
-    if (checkAvailable()) hazards.tickStuckRecovery(roundKey);
-    updateMovementMetrics();
+    vehicles.tick1Hz(roundKey);
+    hazards.tick1Hz(roundKey);
+    navigation.tick1Hz(roundKey);
+    retireFollowingBots(true);
+    runTacticalTicks(true);
+    runSyncBehavior({ isAvailable: true });
+    reconcileQuota(true);
+    hazards.tickStuckRecovery(roundKey);
+    updateMovementMetrics(true);
   });
   reze.on?.("prepare_reload", () => {
     reze.state?.set?.(QUOTA_OVERRIDE_STATE, quotaOverride);
