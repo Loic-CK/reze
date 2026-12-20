@@ -11,6 +11,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Remediated JS platform, hot-reload lifecycle, and addon consistency audit
+  findings:
+  - **Bootstrap & core lifecycle (`main.js`, `core/startup_diagnostics.js`,
+    `core/config.js`, `core/engine/runtime.js`, `modules/director.js`,
+    `modules/profiles.js`):** Extracted startup diagnostics and console status
+    helpers from `main.js` (949 → 604 lines), exported canonical `CONFIG_DIRS`,
+    `DOMAINS`, and custom-config regexes from `core/config.js`, consolidated
+    duplicate `reze.on("after_reload")` listeners into one, added `cleanupCore`,
+    `snapshotDirector`/`cleanupDirector`, and
+    `snapshotProfiles`/`restoreProfiles`/`cleanupProfiles`, and strengthened
+    `tests/test_js_lifecycle_contract.py`.
+  - **Test-boss reward isolation & bosses/RPG cleanup (`addons/bosses/`,
+    `addons/rpg/`):** Prevented `boss.testMode` bosses from emitting
+    `boss_damage_post` or `boss_defeated_participants`, incrementing RPG career
+    counters, or awarding AP/XP bonuses (regression test in
+    `tests/boss_test_mode_test.mjs` / `tests/test_boss_test_mode.py`); reused
+    canonical `makeCancellable` from `core/utils.js`; refactored sprawling flat
+    boss factory bags into grouped objects; wired `cleanupBosses` and
+    `cleanupRpg` (clearing `resSeenAt`, polling timestamps, and
+    `tick_10hz`/`player_disconnect` listeners in `addons/rpg/web.js`).
+  - **Addon hot-reload & command unification (`addons/ez_compat/`,
+    `addons/lasers/`, `addons/bots/`):** Added validated
+    `snapshotEzCompat`/`restoreEzCompat`/`cleanupEzCompat` for all 21 JS-side
+    per-player fields (updating `docs/ESCAPERS_ZONE_COMPAT.md` and adding
+    `tests/ez_compat_lifecycle_test.mjs`); added `cleanupLasers` and migrated
+    all 5 laser commands to unified `commands.registerCommand`
+    (`tests/lasers_lifecycle_test.mjs`); replaced raw reload hooks in `bots`
+    with `snapshotBots`/`restoreBots`/`cleanupBots`.
 - Remediated native C++ / QuickJS-ng / crypto systems audit findings:
   - **Reload & job-drain safety (`js_host.cpp`):** Drained live `g_active` jobs
     before booting reload candidates and drained only `candidate->ctx` jobs
