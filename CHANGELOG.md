@@ -17,14 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `AGENTS.md` from 9.9 KB to under 3.5 KB (enforced in
     `scripts/check_agent_docs.py`), added root `CLAUDE.md` (`@AGENTS.md`), and
     created `.agents/skills/{reze-native-cpp,reze-js-addon,reze-ops-security,reze-diff-critic}/SKILL.md`
-    plus the 4-question pre-edit micro-contract and 1-shot diff critic workflow.
+    plus the 4-question pre-edit micro-contract and automatic 1-shot diff
+    critic finish loop (no user prompt needed).
   - **Deterministic architecture fitness functions
     (`scripts/check_arch_invariants.py`, wired as Step `5g` in
     `scripts/gitops-check.sh`):** Added 0-token checks for C++
     reproducibility/blocking calls, zero-exception `scripts/fastdl/` safe IO,
     JS `stackLifecycle` symmetry and `cleanup` ratchet, new raw
     `client_command` addon handlers, and `cloudbuild.release.yaml` artifact
-    upload liveness, with `tests/test_arch_invariants.py`.
+    upload liveness (with self-tightening allowlist failures), plus
+    `tests/test_arch_invariants.py`.
   - **Edit-time sensors & structural rules (`.ast-grep/`, `.agents/hooks.json`,
     `.claude/settings.json`, `scripts/agent-post-edit-check.sh`,
     `scripts/agent-pre-cmd-guard.sh`):** Dual-protocol `PostToolUse` edit

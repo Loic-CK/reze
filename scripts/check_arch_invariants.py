@@ -211,17 +211,21 @@ def _check_js_lifecycle(root: Path, full_mode: bool) -> tuple[list[str], list[st
             f"(ratchet ceiling is {MAX_LIFECYCLE_MISSING_CLEANUP}: {', '.join(missing_cleanup)}) "
             "(Fix: export cleanup() unsubscribing listeners/timers matching addons/retention.js)"
         )
-    elif full_mode and len(missing_cleanup) < MAX_LIFECYCLE_MISSING_CLEANUP:
-        warnings.append(
-            f"[INFO] [js-lifecycle-symmetry] {len(missing_cleanup)} module(s) lack cleanup "
-            f"(below ceiling {MAX_LIFECYCLE_MISSING_CLEANUP}; tighten MAX_LIFECYCLE_MISSING_CLEANUP)"
+    elif full_mode and len(modules) >= 20 and len(missing_cleanup) < MAX_LIFECYCLE_MISSING_CLEANUP:
+        errors.append(
+            f"[FAIL] [js-lifecycle-symmetry] {rel}: only {len(missing_cleanup)} module(s) lack cleanup "
+            f"(below ceiling {MAX_LIFECYCLE_MISSING_CLEANUP}) "
+            f"(Fix: lower MAX_LIFECYCLE_MISSING_CLEANUP to {len(missing_cleanup)} in scripts/check_arch_invariants.py so the ratchet tightens automatically)"
         )
 
     if full_mode:
-        for legacy in sorted(LIFECYCLE_ASYMMETRY_ALLOWLIST - asymmetric_seen):
-            warnings.append(
-                f"[INFO] [js-lifecycle-symmetry] allowlist entry '{legacy}' is now symmetric; remove it"
-            )
+        seen_ids = {mod_id for mod_id, _, _ in modules}
+        for legacy in sorted(LIFECYCLE_ASYMMETRY_ALLOWLIST):
+            if legacy in seen_ids and legacy not in asymmetric_seen:
+                errors.append(
+                    f"[FAIL] [js-lifecycle-symmetry] {rel}: allowlist entry '{legacy}' is now symmetric "
+                    f"(Fix: remove '{legacy}' from LIFECYCLE_ASYMMETRY_ALLOWLIST in scripts/check_arch_invariants.py so the ratchet tightens automatically)"
+                )
     return errors, warnings
 
 
@@ -326,9 +330,11 @@ def check_arch_invariants(
 
     if full_mode:
         for stale in sorted(RAW_CLIENT_COMMAND_ALLOWLIST - seen_raw_cmd_allowlist):
-            warnings.append(
-                f"[INFO] [js-no-new-raw-client-command] allowlist entry '{stale}' no longer uses raw client_command; remove it"
-            )
+            if (root / stale).is_file():
+                errors.append(
+                    f"[FAIL] [js-no-new-raw-client-command] {stale}: allowlisted file no longer uses raw reze.on(\"client_command\") "
+                    f"(Fix: remove '{stale}' from RAW_CLIENT_COMMAND_ALLOWLIST in scripts/check_arch_invariants.py so the ratchet tightens automatically)"
+                )
 
     return errors, warnings, checked
 

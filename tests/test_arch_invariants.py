@@ -92,6 +92,25 @@ class ArchInvariantsTests(unittest.TestCase):
         self.assertIn("module 'beta' has snapshot without restore", errors[0])
         self.assertIn("js-lifecycle-symmetry", errors[0])
 
+    def test_js_lifecycle_ratchet_auto_tightens_when_debt_fixed(self):
+        # Asymmetric allowlist entry 'economy' becoming symmetric must FAIL so AI removes it.
+        entries = "\n".join(
+            f'  {{ id: "m{i}", initialize: fn{i}, cleanup: c{i} }},'
+            for i in range(20)
+        )
+        self._write(
+            "native/scripts/main.js",
+            (
+                "const lifecycleModules = [\n"
+                '  { id: "economy", initialize: e, snapshot: se, restore: re, cleanup: ce },\n'
+                f"{entries}\n"
+                "];\n"
+            ),
+        )
+        errors, _, _ = arch.check_arch_invariants(self.root)
+        self.assertTrue(any("lower MAX_LIFECYCLE_MISSING_CLEANUP to 0" in e for e in errors), errors)
+        self.assertTrue(any("remove 'economy' from LIFECYCLE_ASYMMETRY_ALLOWLIST" in e for e in errors), errors)
+
     def test_js_lifecycle_cleanup_ratchet_fails_above_ceiling(self):
         entries = "\n".join(
             f'  {{ id: "m{i}", initialize: fn{i} }},'
@@ -112,8 +131,15 @@ class ArchInvariantsTests(unittest.TestCase):
         )
         errors, warnings, _ = arch.check_arch_invariants(self.root)
         self.assertEqual(errors, [])
-        self.assertTrue(any("no longer uses raw client_command" in w for w in warnings))
+        self.assertEqual(warnings, [])
 
+        # Cleaning up an allowlisted file must FAIL so the AI removes it from the allowlist.
+        self._write("native/scripts/addons/items.js", "export const migrated = true;\n")
+        errors, _, _ = arch.check_arch_invariants(self.root)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("remove 'native/scripts/addons/items.js' from RAW_CLIENT_COMMAND_ALLOWLIST", errors[0])
+
+        self._write("native/scripts/addons/items.js", 'reze.on("client_command", () => {});\n')
         self._write(
             "native/scripts/addons/new_addon.js",
             'reze.on("client_command", (ev) => {});\n',
