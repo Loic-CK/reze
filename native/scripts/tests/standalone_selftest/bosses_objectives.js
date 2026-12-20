@@ -90,10 +90,24 @@ export function runBossObjectivesTests(runner) {
         assert(bosses.isEscapeLockedByBoss() === false, "isEscapeLockedByBoss() still true after boss death");
         assert(defeatEvent && defeatEvent.entId === boss.entId, "boss_defeated event missing or wrong entId");
 
+        // Test-mode boss must NOT emit boss_defeated on death
+        defeatEvent = null;
+        const testBoss = bosses.spawnBoss({
+          ...reloaded,
+          baseHp: 1000,
+          hpPerHuman: 0,
+          autoWinOnKill: false,
+          testMode: true,
+        });
+        assert(testBoss && testBoss.entId > 0 && testBoss.testMode === true, "spawnBoss(testMode) returned invalid boss");
+        assert(bosses.isEscapeLockedByBoss() === false, "isEscapeLockedByBoss() true for a testMode boss");
+        bosses.damageBoss(testBoss.entId, hb.id, 1000);
+        assert(defeatEvent === null, "boss_defeated event must not fire for a testMode boss");
+
         bosses.despawnAllBosses();
         return (
           `zone=${reloaded.id} patrol=${reloaded.patrolMode} wps=${reloaded.waypoints.length} ` +
-          `gate=h${reloaded.gate.height} lock=ON->released-on-kill boss_defeated=ok`
+          `gate=h${reloaded.gate.height} lock=ON->released-on-kill boss_defeated=ok testMode_suppressed=ok`
         );
       } finally {
         bosses.despawnAllBosses();
