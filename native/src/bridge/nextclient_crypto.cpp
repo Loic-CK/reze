@@ -234,9 +234,24 @@ bool DecodePemBody(std::string_view pem, std::vector<uint8_t>& derOut, bool& isS
     const std::string_view body = pem.substr(beginPos, endPos - beginPos);
     uint32_t accum = 0u;
     int bits = 0;
+    int padCount = 0;
     for (char c : body) {
         if (std::isspace(static_cast<unsigned char>(c))) continue;
-        if (c == '=') break;
+        if (c == '=') {
+            if (padCount == 0) {
+                if (bits == 2) {
+                    if ((accum & 0x03u) != 0u) return false;
+                } else if (bits == 4) {
+                    if ((accum & 0x0Fu) != 0u) return false;
+                } else {
+                    return false;
+                }
+            }
+            ++padCount;
+            if (padCount > 2) return false;
+            continue;
+        }
+        if (padCount > 0) return false;
         const int v = Base64Value(c);
         if (v < 0) return false;
         accum = (accum << 6u) | static_cast<uint32_t>(v);
@@ -246,6 +261,9 @@ bool DecodePemBody(std::string_view pem, std::vector<uint8_t>& derOut, bool& isS
             derOut.push_back(static_cast<uint8_t>((accum >> bits) & 0xFFu));
         }
     }
+    if (padCount == 0 && bits != 0) return false;
+    if (padCount == 1 && bits != 2) return false;
+    if (padCount == 2 && bits != 4) return false;
     return !derOut.empty();
 }
 
@@ -261,11 +279,13 @@ struct DerReader {
         size_t len = data[pos++];
         if (len & 0x80u) {
             const size_t numOctets = len & 0x7Fu;
-            if (numOctets == 0u || numOctets > 4u || pos + numOctets > size) return false;
+            if (numOctets == 0u || numOctets > 4u || numOctets > size - pos) return false;
+            if (data[pos] == 0x00u) return false; // non-minimal long-form length (X.690 §10.1)
             len = 0u;
             for (size_t i = 0; i < numOctets; ++i) {
                 len = (len << 8u) | static_cast<size_t>(data[pos++]);
             }
+            if (len < 128u) return false; // must use short form for lengths < 128
         }
         if (len > size - pos) return false;
         childOut = DerReader{data + pos, len, 0u};
@@ -274,27 +294,34 @@ struct DerReader {
     }
 };
 
+// Validates a canonical positive DER INTEGER (X.690 §8.3.2 & §10.1) and
+// strips the mandatory leading 0x00 sign byte when the magnitude MSB is set.
+bool ReadCanonicalPositiveDerInt(const DerReader& r, const uint8_t*& outPtr, size_t& outLen) {
+    if (r.size == 0u || (r.data[0] & 0x80u) != 0u) return false;
+    outPtr = r.data;
+    outLen = r.size;
+    if (outPtr[0] == 0x00u) {
+        if (outLen < 2u || (outPtr[1] & 0x80u) == 0u) return false;
+        ++outPtr;
+        --outLen;
+    }
+    return true;
+}
+
 bool ParsePkcs1RsaKey(DerReader seq, Rsa2048PublicKey& outKey) {
     DerReader modInt{}, expInt{};
     if (!seq.ReadTlv(0x02u, modInt) || !seq.ReadTlv(0x02u, expInt) || seq.pos != seq.size) {
         return false;
     }
-    // Strip optional single leading 0x00 sign byte on positive ASN.1 INTEGERs.
-    const uint8_t* modPtr = modInt.data;
-    size_t modLen = modInt.size;
-    if (modLen > 0u && modPtr[0] == 0x00u) {
-        ++modPtr;
-        --modLen;
-    }
+    const uint8_t* modPtr = nullptr;
+    size_t modLen = 0u;
+    if (!ReadCanonicalPositiveDerInt(modInt, modPtr, modLen)) return false;
     if (modLen != kRsaKeyBytes) return false;
     if ((modPtr[0] & 0x80u) == 0u || (modPtr[kRsaKeyBytes - 1u] & 1u) == 0u) return false;
 
-    const uint8_t* expPtr = expInt.data;
-    size_t expLen = expInt.size;
-    if (expLen > 0u && expPtr[0] == 0x00u) {
-        ++expPtr;
-        --expLen;
-    }
+    const uint8_t* expPtr = nullptr;
+    size_t expLen = 0u;
+    if (!ReadCanonicalPositiveDerInt(expInt, expPtr, expLen)) return false;
     if (expLen == 0u || expLen > 4u) return false;
     uint32_t expVal = 0u;
     for (size_t i = 0; i < expLen; ++i) {
@@ -381,11 +408,13 @@ bool ParseRsaPublicKeyPem(std::string_view pem, Rsa2048PublicKey& outKey) {
         outerSeq.pos != outerSeq.size) {
         return false;
     }
-    // Check rsaEncryption OID (1.2.840.113549.1.1.1) inside AlgorithmIdentifier.
+    // Check rsaEncryption OID (1.2.840.113549.1.1.1) and required NULL parameters (RFC 3279 §2.3.1).
     static constexpr uint8_t kRsaOid[] = {0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x01u};
-    DerReader oid{};
+    DerReader oid{}, algParams{};
     if (!algSeq.ReadTlv(0x06u, oid) || oid.size != sizeof(kRsaOid) ||
-        std::memcmp(oid.data, kRsaOid, sizeof(kRsaOid)) != 0) {
+        std::memcmp(oid.data, kRsaOid, sizeof(kRsaOid)) != 0 ||
+        !algSeq.ReadTlv(0x05u, algParams) || algParams.size != 0u ||
+        algSeq.pos != algSeq.size) {
         return false;
     }
     if (bitStr.size < 2u || bitStr.data[0] != 0x00u) return false;
@@ -470,7 +499,10 @@ bool RecoverHwidFromSignature(
     uint8_t em[kRsaKeyBytes]{};
     if (!Rsa2048PublicOp(key, signature, em)) return false;
 
-    // Strict PKCS#1 v1.5 block type 1 unpadding: 0x00 || 0x01 || 0xFF{>=8} || 0x00 || T (96 bytes)
+    // Strict PKCS#1 v1.5 block type 1 unpadding for NextClient's raw
+    // RSA_private_encrypt HWID payload (NOT RFC 8017 §8.2.2 DigestInfo):
+    // 0x00 || 0x01 || 0xFF{>=8} || 0x00 || hwid_hex[64] || SHA-256(nonce)[32].
+    // Fixed kHwidSignedMsgBytes (96) forces exactly 157 0xFF bytes and zero slack.
     if (em[0] != 0x00u || em[1] != 0x01u) return false;
     size_t sep = 2u;
     while (sep < kRsaKeyBytes && em[sep] == 0xFFu) {
