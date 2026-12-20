@@ -7,6 +7,8 @@
 #   - ci-lint   (node:22-bookworm-slim): gitops-check, Python/Node/C++ unit tests, package smoke
 #   - ci-native (debian:bullseye-slim):  glibc 2.31 32-bit i386 C++20 native builds + pre-fetched SDKs
 
+FROM sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84 AS scanner
+
 FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS ci-lint
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -26,6 +28,10 @@ RUN apt-get update -qq \
         shellcheck \
     && rm -rf /var/lib/apt/lists/*
 
+COPY --from=scanner /opt/sonar-scanner/bin/ /opt/sonar-scanner/bin/
+COPY --from=scanner /opt/sonar-scanner/conf/ /opt/sonar-scanner/conf/
+COPY --from=scanner /opt/sonar-scanner/lib/ /opt/sonar-scanner/lib/
+RUN /opt/sonar-scanner/bin/sonar-scanner --version
 
 FROM debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd AS ci-native
 

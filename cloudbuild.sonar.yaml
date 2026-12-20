@@ -3,10 +3,7 @@
 # Runs on Always Free e2-standard-2 with CLOUD_LOGGING_ONLY, keeping
 # cloudbuild.yaml completely secretless for external MR triggers.
 #
-# The pinned sonar-scanner-cli JAR/scripts are staged from the official image
-# and executed inside ci-lint:bookworm (which already bundles g++-multilib,
-# gcc-multilib, Node 22, Python 3, and git) so CFamily can probe /usr/bin/c++
-# -m32 and /usr/bin/cc -m32 against /workspace/sdk natively.
+# The pinned scanner runs inside ci-lint:bookworm for native -m32 compiler probes.
 #
 # Prerequisites:
 #   - Secret Manager secret `${_SONAR_TOKEN_SECRET}` containing your
@@ -45,22 +42,7 @@ steps:
           echo "[sonar] Register via: ./scripts/gcp-ci-setup.sh --enable-sonar --sonar-org <ORG> --sonar-project-key <KEY>" >&2
           exit 1
         fi
-        # sonarsource/sonar-scanner-cli runs as uid 1000 while /workspace is root-owned.
-        mkdir -p .sonar-scanner
-        chown 1000:1000 .sonar-scanner
-        chmod 0755 .sonar-scanner
         echo "[sonar] Configured for org=${_SONAR_ORG} projectKey=${_SONAR_PROJECT_KEY}"
-
-  - id: 'stage-sonar-scanner'
-    name: 'sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84'
-    waitFor: ['check-sonar-config']
-    entrypoint: 'sh'
-    args:
-      - '-c'
-      - |
-        set -eu
-        cp -r /opt/sonar-scanner/bin /opt/sonar-scanner/conf /opt/sonar-scanner/lib /workspace/.sonar-scanner/
-        echo "[sonar] Staged sonar-scanner-cli into /workspace/.sonar-scanner"
 
   - id: 'export-compile-commands'
     name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
@@ -105,23 +87,16 @@ steps:
         test -s build/coverage/lcov.info
         echo "[sonar] Generated Python and JS coverage reports under build/coverage/"
 
-  - id: 'sonar-scan'
+  - id: 'fetch-history'
     name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
-    waitFor: ['export-compile-commands', 'stage-sonar-scanner', 'run-coverage']
+    waitFor: ['check-sonar-config']
     env:
       - 'BRANCH_NAME=$BRANCH_NAME'
-    secretEnv: ['SONAR_TOKEN']
     entrypoint: 'bash'
     args:
       - '-c'
       - |
         set -euo pipefail
-        # Fallback only for older ci-lint:bookworm images; current ci-builder.Dockerfile pre-bakes default-jre-headless.
-        if ! command -v java >/dev/null 2>&1; then
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends default-jre-headless
-        fi
         if [[ -d .git ]] \
           && [[ "$$(git -c safe.directory='*' rev-parse --is-shallow-repository 2>/dev/null || echo false)" == "true" ]]; then
           TARGET_BRANCH="$${BRANCH_NAME:-main}"
@@ -136,7 +111,36 @@ steps:
           COMMIT_COUNT="$$(git -c safe.directory='*' rev-list --count HEAD 2>/dev/null || echo unknown)"
           echo "[sonar] Git history ready (shallow=$${SHALLOW_STATE}, commits=$${COMMIT_COUNT})"
         fi
-        /workspace/.sonar-scanner/bin/sonar-scanner \
+
+  - id: 'sonar-scan'
+    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    waitFor: ['export-compile-commands', 'run-coverage', 'fetch-history']
+    secretEnv: ['SONAR_TOKEN']
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        # Fallback only for older ci-lint:bookworm images; current ci-builder.Dockerfile pre-bakes default-jre-headless.
+        if ! command -v java >/dev/null 2>&1; then
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends default-jre-headless
+        fi
+        scanner=/opt/sonar-scanner/bin/sonar-scanner
+        # The main-branch scan can start before the new ci-lint image is published.
+        if [[ ! -x "$$scanner" ]]; then
+          version=8.5.0.16571
+          tmp="$$(mktemp -d)"
+          trap 'rm -rf "$$tmp"' EXIT
+          curl -fsSL --retry 2 -o "$$tmp/cli.zip" \
+            "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-$$version.zip"
+          echo "4d0e8b2631974c90427a4085dd6ca8be7e3587de2055a69a96d020941e3a629e  $$tmp/cli.zip" | sha256sum -c -
+          python3 -m zipfile -e "$$tmp/cli.zip" "$$tmp"
+          scanner="$$tmp/sonar-scanner-$$version/bin/sonar-scanner"
+          chmod +x "$$scanner"
+        fi
+        "$$scanner" \
           -Dsonar.organization="${_SONAR_ORG}" \
           -Dsonar.projectKey="${_SONAR_PROJECT_KEY}" \
           -Dsonar.qualitygate.wait="${_SONAR_WAIT_GATE}" \

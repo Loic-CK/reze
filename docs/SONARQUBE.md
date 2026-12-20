@@ -84,17 +84,15 @@ docker run --rm \
   fallbacks for older published `ci-lint:bookworm` tags only; `ci-lint` keeps
   these packages minimal (headless JRE only, no full JDK) to stay fast on
   Always Free `e2-standard-2` workers.
-- `check-sonar-config` creates `/workspace/.sonar-scanner` with least-privilege
-  ownership (`chown 1000:1000` and `chmod 0755`, matching the uid 1000 runtime
-  user of `sonarsource/sonar-scanner-cli`) instead of world-writable `0777`.
-- [`cloudbuild.sonar.yaml`](../cloudbuild.sonar.yaml) stages the pinned
-  `sonarsource/sonar-scanner-cli` binaries into `/workspace/.sonar-scanner` and
-  runs them inside `ci-lint:bookworm`.
+- The `ci-lint:bookworm` image bundles the digest-pinned SonarScanner CLI.
+  If the image refresh is still running, the previous image downloads the
+  same CLI release and verifies its SHA-256 before extraction. Update both
+  pins together when upgrading the scanner.
   Because `ci-lint:bookworm` already bundles `g++-multilib`, `gcc-multilib`,
   Node 22, Python 3, and `git` — and `export-compile-commands` ensures
   `/workspace/sdk` exists — CFamily probes `/usr/bin/c++ -m32` and
   `/usr/bin/cc -m32` natively without needing a custom scanner image.
-- Before invoking `sonar-scanner`, the `sonar-scan` step automatically
+- In parallel with coverage and CMake, the token-free `fetch-history` step
   unshallows Cloud Build's shallow clone (falling back to `_GIT_REPO_URL` when
   needed) so SonarQube receives full Git SCM blame and auto-assignment history.
 - Keep `_SONAR_WAIT_GATE` set to `'false'` until:
@@ -107,3 +105,12 @@ docker run --rm \
   Once those exit criteria pass, enable blocking Quality Gate waits by setting
   `_SONAR_WAIT_GATE: 'true'` in `cloudbuild.sonar.yaml` (or overriding the
   trigger substitution `_SONAR_WAIT_GATE=true`).
+
+## 5. Verify C++ incremental analysis
+
+Run `./scripts/ci/sonar-cache-stats.sh PROJECT_ID` with Cloud Logging read access.
+It labels each result with its build ID in newest-first log order. Compare the
+`Analysis cache` hits across builds with similar C++ inputs. The symbolic
+execution summary counts targets separately. A cold scan or a shared header
+change can reduce reuse, so hit rates are diagnostic only. Missing summaries
+return a nonzero status and do not imply zero hits.
