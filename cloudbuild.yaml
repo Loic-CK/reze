@@ -19,8 +19,8 @@ substitutions:
   _REGISTRY_IMAGE: 'registry.gitlab.com/reze-cs/reze'
   # Pinned by tag + immutable manifest digest from registry.gitlab.com/reze-cs/reze.
   # Refresh after reze-ci-images runs (see docs/GCP_CI.md).
-  _CI_LINT_IMAGE_REF: 'ci-lint:bookworm@sha256:922cec9c169dc78d0d3da8238257263ce5e80d6b4e3234a8e63a890c35029bc1'
-  _CI_NATIVE_IMAGE_REF: 'ci-native:bullseye@sha256:f8423ea7fb4f40e8c7d41c5bec78fe8051e65a194f0d1e11bcec66854e62cbc2'
+  _CI_LINT_IMAGE_REF: 'ci-lint:bookworm@sha256:d0948c7118975dbf990e4f859219c217715d597e3df419a73d155b39cfba94d8'
+  _CI_NATIVE_IMAGE_REF: 'ci-native:bullseye@sha256:c0d205f34bac6e53a301d2b7136efa31042f0104408ad0c8dd678ba6a6b9cef7'
   _GITLAB_PROJECT_ENCODED: 'reze-cs%2Freze'
   # Populated automatically on Cloud Build MR triggers; empty on push triggers.
   _BASE_BRANCH: ''
