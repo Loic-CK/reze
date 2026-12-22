@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0-rc.1] - 2026-12-22
+
 ### Changed
 
 - Bundle SonarScanner in the lint image to skip a separate image pull per scan.
@@ -43,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     shrinking-allowlist ratchet policy.
 
 ### Fixed
+
+- Refreshed pinned `ci-lint:bookworm` and `ci-native:bullseye` manifest digests
+  in `cloudbuild.yaml` and updated `tests/test_docker.py` to skip multi-stage
+  `COPY --from` instructions in the `.dockerignore` coverage check.
 
 - Switched `STACK_ARTIFACTS["yapb"]` in `scripts/install_assets.py` to use the
   immutable GitLab Generic Package mirror (`DEFAULT_YAPB_MIRROR_URL`) as its
