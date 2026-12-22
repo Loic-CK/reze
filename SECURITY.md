@@ -2,14 +2,14 @@
 
 ## Supported Versions
 
-ReZE is currently in **beta**. Only the active beta release line tracked in [`VERSION`](VERSION) receives security fixes.
+ReZE is currently in **prerelease** (`beta` / `rc`). Only the active release line tracked in [`VERSION`](VERSION) receives security fixes.
 
 | Version Line | Supported |
 | --- | --- |
-| Active beta (latest release tracked in [`VERSION`](VERSION)) | Yes |
+| Active release line (latest release tracked in [`VERSION`](VERSION)) | Yes |
 | Earlier beta/RC tags and historical `1.x` / `2.x` tags | No |
 
-Security fixes are backported only to the active line. Upgrade to the latest published release on [GitLab Releases](https://gitlab.com/reze-cs/reze/-/releases) or the matching container tag (`:beta` for beta releases).
+Security fixes are backported only to the active line. Upgrade to the latest published release on [GitLab Releases](https://gitlab.com/reze-cs/reze/-/releases) or the matching container tag (`:beta`, `:rc`, or `:latest` for stable releases).
 
 ## Reporting a Vulnerability
 

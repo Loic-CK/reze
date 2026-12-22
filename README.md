@@ -53,7 +53,7 @@ docker run -d --name reze --restart unless-stopped --platform linux/amd64 \
 docker logs -f reze
 ```
 
-First boot downloads Valve HLDS AppID `90` via SteamCMD into `/data`. `:beta` tracks the active `3.0.0` beta channel (`:latest` is stable-only); pin a release tag (e.g. `:v3.0.0-beta.4`) for reproducible servers. For an isolated test container on port `27099`, run `./scripts/update-test-server.sh --tag beta`.
+First boot downloads Valve HLDS AppID `90` via SteamCMD into `/data`. `:beta` tracks the active `3.0.0` beta channel (and `:rc` tracks release candidates once published; `:latest` is stable-only); pin a release tag (e.g. `:v3.0.0-beta.4`) for reproducible servers. For an isolated test container on port `27099`, run `./scripts/update-test-server.sh --tag beta`.
 
 ### Native Linux VPS (`install.sh`)
 
@@ -159,7 +159,7 @@ Full list in [Command Reference](docs/MODDING_GUIDE.md#command-reference) and th
 - [Native Architecture](docs/NATIVE_ARCHITECTURE.md) — C++20 Metamod-R host, hooks, QuickJS-ng VM, BSP parser, and 60 Hz subsystems
 - [AMXX Migration Guide](docs/MIGRATION_AMXX.md) — SFTP/Pterodactyl drop-in, ReUnion 47/48, zero-wipe profile migration (nVault/SQLite/MySQL/CSV), admin flags, knockback, and 512 precache tips
 - [Optional Legacy EZ AMXX Bridge](docs/ESCAPERS_ZONE_COMPAT.md) — Optional migration bridge for Classic ZE 1.x & Rebuild 1.x `.amxx` plugins
-- [Roadmap](docs/ROADMAP.md) — SemVer milestones (`v3.0.0-beta.4` → `v3.0.0` GA → `v3.2.0`), synced to GitLab & [reze.lolocloud.xyz/roadmap](https://reze.lolocloud.xyz/roadmap)
+- [Roadmap](docs/ROADMAP.md) — SemVer milestones (`v3.0.0-rc.1` → `v3.0.0` GA → `v3.2.0`), synced to GitLab & [reze.lolocloud.xyz/roadmap](https://reze.lolocloud.xyz/roadmap)
 - [GitOps & Releases](docs/GITOPS.md) — Repository boundary, SemVer `VERSION`, hooks, build/deploy loop, and releases
 - [GCP Cloud Build CI/CD](docs/GCP_CI.md) — Cloud Build verification and release pipelines
 - [Apple Silicon Notes](docs/APPLE_SILICON.md) — Lima Hybrid Hypervisor workflow and native `x86_64` authority boundary

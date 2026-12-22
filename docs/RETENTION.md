@@ -49,7 +49,7 @@ Signing is **opt-in** and intentionally not hardcoded in
 key backend (no placeholder KMS keys or OIDC identities are committed).
 
 Always sign and verify by **immutable digest** (`@sha256:...`), not mutable
-tags like `:latest` or `:beta`.
+tags like `:latest`, `:rc`, or `:beta`.
 
 ### Option A — Keyless (Sigstore Fulcio + Rekor OIDC)
 
