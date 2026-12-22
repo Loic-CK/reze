@@ -52,7 +52,7 @@ class TestSonarQubeSetup(unittest.TestCase):
             builder,
             r"FROM sonarsource/sonar-scanner-cli:[0-9][^\s@]+@sha256:[0-9a-f]{64} AS scanner",
         )
-        self.assertTrue(steps["sonar-scan"]["name"].endswith("/ci-lint:bookworm"))
+        self.assertTrue(steps["sonar-scan"]["name"].endswith("/ci-lint:trixie"))
         scan_script = " ".join(steps["sonar-scan"]["args"])
         self.assertIn("/opt/sonar-scanner/bin/sonar-scanner", scan_script)
         self.assertLess(scan_script.index("sha256sum -c"), scan_script.index("zipfile -e"))

@@ -46,7 +46,7 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn("REZE_REQUIRE_SDK_TESTS=1", text)
         self.assertIn("REZE_SDK_ROOT=/opt/reze-sdk", text)
         self.assertIn("test_cpp_train_unblock_cabin_nudge_and_semiclip", text)
-        self.assertRegex(text, r"_CI_LINT_IMAGE_REF:\s*'ci-lint:bookworm@sha256:[0-9a-f]{64}'")
+        self.assertRegex(text, r"_CI_LINT_IMAGE_REF:\s*'ci-lint:trixie@sha256:[0-9a-f]{64}'")
         self.assertRegex(text, r"_CI_NATIVE_IMAGE_REF:\s*'ci-native:bullseye@sha256:[0-9a-f]{64}'")
         self.assertIn("${_REGISTRY_IMAGE}/${_CI_LINT_IMAGE_REF}", text)
         self.assertIn("${_REGISTRY_IMAGE}/${_CI_NATIVE_IMAGE_REF}", text)

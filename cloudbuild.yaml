@@ -19,7 +19,7 @@ substitutions:
   _REGISTRY_IMAGE: 'registry.gitlab.com/reze-cs/reze'
   # Pinned by tag + immutable manifest digest from registry.gitlab.com/reze-cs/reze.
   # Refresh after reze-ci-images runs (see docs/GCP_CI.md).
-  _CI_LINT_IMAGE_REF: 'ci-lint:bookworm@sha256:d0948c7118975dbf990e4f859219c217715d597e3df419a73d155b39cfba94d8'
+  _CI_LINT_IMAGE_REF: 'ci-lint:trixie@sha256:7c5fd773c3488daa9b2d417bac8c0e0b4b74665bc12ad04713976587def1bf24'
   _CI_NATIVE_IMAGE_REF: 'ci-native:bullseye@sha256:c0d205f34bac6e53a301d2b7136efa31042f0104408ad0c8dd678ba6a6b9cef7'
   _GITLAB_PROJECT_ENCODED: 'reze-cs%2Freze'
   # Populated automatically on Cloud Build MR triggers; empty on push triggers.
@@ -120,7 +120,7 @@ steps:
           exit 0
         fi
         # ci-native has /opt/reze-sdk + g++ -m32 + python3 (no node); the JS test
-        # in test_bot_vehicles.py runs in hygiene-and-tests (ci-lint:bookworm).
+        # in test_bot_vehicles.py runs in hygiene-and-tests (ci-lint:trixie).
         if [[ ! -d sdk && -d /opt/reze-sdk ]]; then
           export REZE_SDK_ROOT=/opt/reze-sdk
         fi

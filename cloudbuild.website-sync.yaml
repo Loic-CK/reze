@@ -15,7 +15,7 @@ availableSecrets:
 
 steps:
   - id: 'trigger-website-build'
-    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    name: '${_REGISTRY_IMAGE}/ci-lint:trixie'
     entrypoint: 'bash'
     secretEnv: ['CF_WEBSITE_DEPLOY_HOOK']
     args:

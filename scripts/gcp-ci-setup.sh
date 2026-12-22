@@ -6,7 +6,7 @@ set -euo pipefail
 # Configures:
 #   1. Required GCP APIs (cloudbuild.googleapis.com, secretmanager.googleapis.com)
 #   2. Secret Manager secret for the GitLab Project Access Token + IAM binding
-#   3. Initial build & push of pre-baked CI images (ci-lint:bookworm, ci-native:bullseye)
+#   3. Initial build & push of pre-baked CI images (ci-lint:trixie, ci-native:bullseye)
 #   4. 2nd-gen GitLab Cloud Build triggers:
 #        - reze-ci-main     (^main$ -> cloudbuild.yaml)
 #        - reze-ci-mr       (MR targeting ^main$ -> cloudbuild.yaml)
@@ -408,7 +408,7 @@ if [[ "$ENABLE_SONAR" -eq 1 ]]; then
 fi
 
 if [[ "$SKIP_IMAGE_BUILD" -eq 0 ]]; then
-    echo "==> 3. Building and pushing pre-baked CI images (ci-lint:bookworm, ci-native:bullseye)"
+    echo "==> 3. Building and pushing pre-baked CI images (ci-lint:trixie, ci-native:bullseye)"
     run_cmd gcloud builds submit \
         --project="$PROJECT_ID" \
         --region="$REGION" \

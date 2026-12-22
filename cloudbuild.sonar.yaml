@@ -3,7 +3,7 @@
 # Runs on Always Free e2-standard-2 with CLOUD_LOGGING_ONLY, keeping
 # cloudbuild.yaml completely secretless for external MR triggers.
 #
-# The pinned scanner runs inside ci-lint:bookworm for native -m32 compiler probes.
+# The pinned scanner runs inside ci-lint:trixie for native -m32 compiler probes.
 #
 # Prerequisites:
 #   - Secret Manager secret `${_SONAR_TOKEN_SECRET}` containing your
@@ -30,7 +30,7 @@ availableSecrets:
 
 steps:
   - id: 'check-sonar-config'
-    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    name: '${_REGISTRY_IMAGE}/ci-lint:trixie'
     waitFor: ['-']
     entrypoint: 'bash'
     args:
@@ -69,14 +69,14 @@ steps:
         echo "[sonar] Generated build/native/compile_commands.json (SDK=$$PWD/sdk)"
 
   - id: 'run-coverage'
-    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    name: '${_REGISTRY_IMAGE}/ci-lint:trixie'
     waitFor: ['check-sonar-config']
     entrypoint: 'bash'
     args:
       - '-c'
       - |
         set -euo pipefail
-        # Fallback only for older ci-lint:bookworm images; current ci-builder.Dockerfile pre-bakes python3-coverage.
+        # Fallback only for older ci-lint:trixie images; current ci-builder.Dockerfile pre-bakes python3-coverage.
         if ! python3 -m coverage --version >/dev/null 2>&1; then
           export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq
@@ -88,7 +88,7 @@ steps:
         echo "[sonar] Generated Python and JS coverage reports under build/coverage/"
 
   - id: 'fetch-history'
-    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    name: '${_REGISTRY_IMAGE}/ci-lint:trixie'
     waitFor: ['check-sonar-config']
     env:
       - 'BRANCH_NAME=$BRANCH_NAME'
@@ -113,7 +113,7 @@ steps:
         fi
 
   - id: 'sonar-scan'
-    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    name: '${_REGISTRY_IMAGE}/ci-lint:trixie'
     waitFor: ['export-compile-commands', 'run-coverage', 'fetch-history']
     secretEnv: ['SONAR_TOKEN']
     entrypoint: 'bash'
@@ -121,7 +121,7 @@ steps:
       - '-c'
       - |
         set -euo pipefail
-        # Fallback only for older ci-lint:bookworm images; current ci-builder.Dockerfile pre-bakes default-jre-headless.
+        # Fallback only for older ci-lint:trixie images; current ci-builder.Dockerfile pre-bakes default-jre-headless.
         if ! command -v java >/dev/null 2>&1; then
           export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq

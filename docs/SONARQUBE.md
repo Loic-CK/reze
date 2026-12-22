@@ -76,20 +76,20 @@ docker run --rm \
   [`sonar-project.properties`](../sonar-project.properties); non-instrumented
   shell, Dockerfile, and CI helper paths are listed in
   `sonar.coverage.exclusions`.
-- `ci-lint:bookworm` ([`scripts/docker/ci-builder.Dockerfile`](../scripts/docker/ci-builder.Dockerfile))
+- `ci-lint:trixie` ([`scripts/docker/ci-builder.Dockerfile`](../scripts/docker/ci-builder.Dockerfile))
   pre-bakes `default-jre-headless` and `python3-coverage` so `run-coverage` and
   `sonar-scan` avoid runtime `apt-get` installs once `reze-ci-images` rebuilds
   and publishes the updated image. The conditional `apt-get install` blocks in
   [`cloudbuild.sonar.yaml`](../cloudbuild.sonar.yaml) are compatibility
-  fallbacks for older published `ci-lint:bookworm` tags only; `ci-lint` keeps
+  fallbacks for older published `ci-lint:trixie` tags only; `ci-lint` keeps
   these packages minimal (headless JRE only, no full JDK) to stay fast on
   Always Free `e2-standard-2` workers.
-- The `ci-lint:bookworm` image bundles the digest-pinned SonarScanner CLI.
+- The `ci-lint:trixie` image bundles the digest-pinned SonarScanner CLI.
   If the image refresh is still running, the previous image downloads the
   same CLI release and verifies its SHA-256 before extraction. Update both
   pins together when upgrading the scanner.
-  Because `ci-lint:bookworm` already bundles `g++-multilib`, `gcc-multilib`,
-  Node 22, Python 3, and `git` — and `export-compile-commands` ensures
+  Because `ci-lint:trixie` already bundles `g++-multilib`, `gcc-multilib`,
+  Node 24, Python 3, and `git` — and `export-compile-commands` ensures
   `/workspace/sdk` exists — CFamily probes `/usr/bin/c++ -m32` and
   `/usr/bin/cc -m32` natively without needing a custom scanner image.
 - In parallel with coverage and CMake, the token-free `fetch-history` step

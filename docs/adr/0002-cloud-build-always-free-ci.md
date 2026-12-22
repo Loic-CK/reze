@@ -14,7 +14,7 @@ GitLab shared runners impose tight free-tier minute quotas (and credit-card veri
 Run CI/CD on **Google Cloud Build (2nd gen)** within the **Always Free** quota (`e2-standard-2`, **2,500 build-minutes/month**) and disable GitLab shared runners in [`.gitlab-ci.yml`](../../.gitlab-ci.yml) (`workflow: rules: - when: never`). Details live in [GCP_CI.md](../GCP_CI.md).
 
 Implementation choices:
-- **Pre-baked CI images ([`cloudbuild.ci-builder.yaml`](../../cloudbuild.ci-builder.yaml)):** Build and cache two dedicated images in GitLab Container Registry: `ci-lint:bookworm` and `ci-native:bullseye` (with pre-baked `/opt/reze-sdk`, `g++ -m32`, and `python3`). Rebuilt only when `ci-builder.Dockerfile`, `scripts/fetch-sdk.sh`, or `scripts/lib/paths.sh` changes on `main`.
+- **Pre-baked CI images ([`cloudbuild.ci-builder.yaml`](../../cloudbuild.ci-builder.yaml)):** Build and cache two dedicated images in GitLab Container Registry: `ci-lint:trixie` and `ci-native:bullseye` (with pre-baked `/opt/reze-sdk`, `g++ -m32`, and `python3`). Rebuilt only when `ci-builder.Dockerfile`, `scripts/fetch-sdk.sh`, or `scripts/lib/paths.sh` changes on `main`.
 - **Pipeline split:**
   - [`cloudbuild.yaml`](../../cloudbuild.yaml) — secretless PR/MR and `main` verification (skips native steps on docs/CI-only diffs via `scripts/ci/should-skip-branch-build.sh`, failing open on shallow push clones).
   - [`cloudbuild.release.yaml`](../../cloudbuild.release.yaml) — tag-triggered (`vX.Y.Z`, `-beta.N`, `-rc.N`) release build, `GLIBC <= 2.31` gate, Generic Package upload, image push, and GitLab Release.

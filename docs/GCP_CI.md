@@ -10,7 +10,7 @@ ReZE runs CI/CD on **Google Cloud Build** (2,500 Always Free build-minutes/month
 | --- | --- | --- |
 | [`cloudbuild.yaml`](../cloudbuild.yaml) | Push to `^main$` (`reze-ci-main`) & MRs targeting `^main$` (`reze-ci-mr`, `/gcbrun` required for external contributors) | Secretless verification: `secret-scan` (`gitleaks`), `gitops-check.sh --skip-build`, `unittest`, i386 build, `native-abi-contract` (`REZE_REQUIRE_NATIVE_BINARIES=1`), `native-sdk-tests` (`REZE_REQUIRE_SDK_TESTS=1` C++ `train_unblock_host_test.cpp`), tarball smoke test (skips native steps on docs/CI-only diffs) |
 | [`cloudbuild.release.yaml`](../cloudbuild.release.yaml) | `vX.Y.Z`, `-beta.N`, `-rc.N` tags (`reze-release-tag`) | Wave-1 `check-changelog` + full check + i386 glibc-2.31 build + `native-abi-contract` gate + asset fetch + GitLab Generic Package upload + container boot smoke test + Trivy scan + Syft CycloneDX SBOM + `.sha256` generation + `server:<tag>` & channel (`:latest`/`:beta`/`:rc`) push + `upload-sbom` (`reze-server-sbom` Generic Package) + GitLab Release (linking packages, SBOM, and checksums) |
-| [`cloudbuild.ci-builder.yaml`](../cloudbuild.ci-builder.yaml) | Changes to `ci-builder.Dockerfile`, `fetch-sdk.sh`, or `scripts/lib/paths.sh` on `main` (`reze-ci-images`) | Rebuilds `ci-lint:bookworm` (with `python3-yaml`) and `ci-native:bullseye` with pre-baked `/opt/reze-sdk` |
+| [`cloudbuild.ci-builder.yaml`](../cloudbuild.ci-builder.yaml) | Changes to `ci-builder.Dockerfile`, `fetch-sdk.sh`, or `scripts/lib/paths.sh` on `main` (`reze-ci-images`) | Rebuilds `ci-lint:trixie` (with `python3-yaml`) and `ci-native:bullseye` with pre-baked `/opt/reze-sdk` |
 | [`cloudbuild.website-sync.yaml`](../cloudbuild.website-sync.yaml) | Changes to `README.md`, `docs/**`, `CHANGELOG.md`, `rpg.json`, or `reze.d.ts` on `main` (`reze-website-sync`) | Fires the Cloudflare Workers Deploy Hook (`cf-website-deploy-hook`) to rebuild `reze.lolocloud.xyz` |
 | [`cloudbuild.sonar.yaml`](../cloudbuild.sonar.yaml) | Push to `^main$` matching `native/**`, `scripts/**`, `configs/reze/**`, `tests/**`, or Sonar config (`reze-sonar-main`, optional) | Secret-isolated SonarQube Cloud scan (exports `compile_commands.json` + pinned `sonar-scanner-cli`); see [`docs/SONARQUBE.md`](SONARQUBE.md) |
 
@@ -92,18 +92,18 @@ Rotate the GitLab Project Access Token (`api`, `read_registry`, `write_registry`
 
 ### Automated Dependency Updates (Mend-Hosted Renovate App)
 
-ReZE keeps GitLab shared runners disabled ([`.gitlab-ci.yml`](../.gitlab-ci.yml)) and uses the **Mend-hosted Renovate GitLab.com OAuth app**, consuming **0 Cloud Build minutes** and **0 GitLab CI minutes**. It reads [`renovate.json`](../renovate.json), which schedules grouped CI/container/scanner updates **monthly** (`prHourlyLimit: 1`, `prConcurrentLimit: 2`), locks `bullseye-slim` (`GLIBC <= 2.31`) and `bookworm-slim` base lines, and requires `dependencyDashboardApproval: true` before opening MRs for manual-SHA SDK/stack bumps (`scripts/fetch-sdk.sh`, `scripts/install_assets.py`).
+ReZE keeps GitLab shared runners disabled ([`.gitlab-ci.yml`](../.gitlab-ci.yml)) and uses the **Mend-hosted Renovate GitLab.com OAuth app**, consuming **0 Cloud Build minutes** and **0 GitLab CI minutes**. It reads [`renovate.json`](../renovate.json), which schedules grouped CI/container/scanner updates **monthly** (`prHourlyLimit: 1`, `prConcurrentLimit: 2`), locks `bullseye-slim` (`GLIBC <= 2.31`) and `trixie-slim` base lines, and requires `dependencyDashboardApproval: true` before opening MRs for manual-SHA SDK/stack bumps (`scripts/fetch-sdk.sh`, `scripts/install_assets.py`).
 
 ### Builder Image Pinning (`_CI_LINT_IMAGE_REF` / `_CI_NATIVE_IMAGE_REF`)
 
-[`cloudbuild.yaml`](../cloudbuild.yaml) pins `_CI_LINT_IMAGE_REF` (`ci-lint:bookworm@sha256:...`) and `_CI_NATIVE_IMAGE_REF` (`ci-native:bullseye@sha256:...`) to immutable manifest digests published by `reze-ci-images` ([`cloudbuild.ci-builder.yaml`](../cloudbuild.ci-builder.yaml)). To refresh the pinned digests after `reze-ci-images` pushes new images:
+[`cloudbuild.yaml`](../cloudbuild.yaml) pins `_CI_LINT_IMAGE_REF` (`ci-lint:trixie@sha256:...`) and `_CI_NATIVE_IMAGE_REF` (`ci-native:bullseye@sha256:...`) to immutable manifest digests published by `reze-ci-images` ([`cloudbuild.ci-builder.yaml`](../cloudbuild.ci-builder.yaml)). To refresh the pinned digests after `reze-ci-images` pushes new images:
 
 1. Inspect the published manifest digests:
    ```bash
-   docker buildx imagetools inspect registry.gitlab.com/reze-cs/reze/ci-lint:bookworm
+   docker buildx imagetools inspect registry.gitlab.com/reze-cs/reze/ci-lint:trixie
    docker buildx imagetools inspect registry.gitlab.com/reze-cs/reze/ci-native:bullseye
    ```
-2. Update `_CI_LINT_IMAGE_REF='ci-lint:bookworm@sha256:<digest>'` and `_CI_NATIVE_IMAGE_REF='ci-native:bullseye@sha256:<digest>'` in `cloudbuild.yaml` and commit (or override on the Cloud Build trigger for a one-off test).
+2. Update `_CI_LINT_IMAGE_REF='ci-lint:trixie@sha256:<digest>'` and `_CI_NATIVE_IMAGE_REF='ci-native:bullseye@sha256:<digest>'` in `cloudbuild.yaml` and commit (or override on the Cloud Build trigger for a one-off test).
 
 ### Why Full HLDS E2E Scenarios Do Not Run in Cloud Build
 

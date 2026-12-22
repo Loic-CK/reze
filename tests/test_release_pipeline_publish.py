@@ -297,8 +297,8 @@ class TestReleasePipelinePublish(unittest.TestCase):
             "REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v",
             steps["native-abi-contract"],
         )
-        self.assertIn("ci-lint:bookworm", steps["native-abi-contract"])
-        self.assertIn("ci-lint:bookworm", steps["check-changelog"])
+        self.assertIn("ci-lint:trixie", steps["native-abi-contract"])
+        self.assertIn("ci-lint:trixie", steps["check-changelog"])
         self.assertIn("check-changelog", steps["check-changelog"])
         self.assertIn("upload-packages", wait_for("publish-server-image"))
         self.assertIn("native-abi-contract", wait_for("publish-server-image"))
@@ -399,7 +399,12 @@ class TestReleasePipelinePublish(unittest.TestCase):
         bullseye_rx = re.compile(bullseye_rule["allowedVersions"].strip("/"))
         self.assertRegex("bullseye-slim", bullseye_rx)
         self.assertRegex("22-bullseye-slim", bullseye_rx)
-        self.assertNotRegex("bookworm-slim", bullseye_rx)
+        self.assertNotRegex("trixie-slim", bullseye_rx)
+        trixie_rule = next(r for r in rules if r.get("matchCurrentValue") == "/trixie/")
+        trixie_rx = re.compile(trixie_rule["allowedVersions"].strip("/"))
+        self.assertRegex("trixie-slim", trixie_rx)
+        self.assertRegex("24-trixie-slim", trixie_rx)
+        self.assertNotRegex("bookworm-slim", trixie_rx)
         for target in ("scripts/fetch-sdk.sh", "scripts/install_assets.py"):
             rule = next(r for r in rules if target in r.get("matchFileNames", ()))
             self.assertIs(rule.get("dependencyDashboardApproval"), True)

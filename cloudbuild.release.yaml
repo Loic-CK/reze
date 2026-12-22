@@ -27,7 +27,7 @@ steps:
   # downloading reze-assets-1.0.0.tar.gz, verifying the release tag, and
   # failing fast when CHANGELOG.md lacks a non-empty section for TAG_NAME.
   - id: 'hygiene-and-tests'
-    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    name: '${_REGISTRY_IMAGE}/ci-lint:trixie'
     waitFor: ['-']
     entrypoint: 'bash'
     args:
@@ -74,7 +74,7 @@ steps:
       - '$TAG_NAME'
 
   - id: 'check-changelog'
-    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    name: '${_REGISTRY_IMAGE}/ci-lint:trixie'
     waitFor: ['-']
     entrypoint: 'bash'
     env:
@@ -87,14 +87,14 @@ steps:
   # Wave 2 (parallel): smoke-test the staged tarball and enforce the native ABI
   # contract against the freshly built .so binaries before publishing anything.
   - id: 'package-smoke'
-    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    name: '${_REGISTRY_IMAGE}/ci-lint:trixie'
     waitFor: ['build-native']
     entrypoint: 'bash'
     args:
       - 'scripts/ci/package-smoke.sh'
 
   - id: 'native-abi-contract'
-    name: '${_REGISTRY_IMAGE}/ci-lint:bookworm'
+    name: '${_REGISTRY_IMAGE}/ci-lint:trixie'
     waitFor: ['build-native']
     entrypoint: 'bash'
     args:
