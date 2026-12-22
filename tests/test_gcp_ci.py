@@ -115,7 +115,7 @@ class TestGcpCiConfig(unittest.TestCase):
 
     def test_ci_builder_dockerfile_preserves_glibc_231_and_prebakes_sdk(self):
         text = (ROOT / "scripts/docker/ci-builder.Dockerfile").read_text(encoding="utf-8")
-        self.assertRegex(text, r"FROM node:22-bookworm-slim@sha256:[0-9a-f]{64} AS ci-lint")
+        self.assertRegex(text, r"FROM node:24-trixie-slim@sha256:[0-9a-f]{64} AS ci-lint")
         self.assertRegex(text, r"FROM debian:bullseye-slim@sha256:[0-9a-f]{64} AS ci-native")
         self.assertIn("REZE_SDK_ROOT=/opt/reze-sdk", text)
         self.assertIn(".fetch-sdk.sha256", text)

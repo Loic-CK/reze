@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Upgraded production runtime images (`scripts/docker/production.Dockerfile`,
+  `scripts/docker/Dockerfile` `server-base`, and `scripts/backup.sh`) to Debian
+  13 (`trixie-slim`, 13.8 — 0 Trivy CRITICAL/HIGH CVEs) and upgraded the
+  `ci-lint` builder stage to `node:24-trixie-slim` (Node 24 LTS / Python 3.13)
+  while keeping native build stages on `bullseye-slim` (`GLIBC <= 2.31`).
+
 ## [3.0.0-rc.1] - 2026-12-22
 
 ### Changed

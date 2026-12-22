@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 
-BACKUP_IMAGE="${REZE_BACKUP_IMAGE:-debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e}"
+BACKUP_IMAGE="${REZE_BACKUP_IMAGE:-debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979}"
 TMP_STATUS=""
 
 cleanup() {

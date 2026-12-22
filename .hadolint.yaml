@@ -3,5 +3,5 @@
 # ADD --checksum; only genuinely intentional patterns are ignored below.
 ignored:
   # Debian apt package patch versions are intentionally unpinned so builds
-  # keep working against archive.debian.org (bullseye) and bookworm updates.
+  # keep working against archive.debian.org (bullseye) and trixie updates.
   - DL3008

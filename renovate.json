@@ -152,13 +152,13 @@
       "allowedVersions": "/(^|-)bullseye-slim$/"
     },
     {
-      "description": "Lock bookworm-slim runtime and lint stages so Debian 12 -> 13 stays manual",
+      "description": "Lock trixie-slim runtime and lint stages so Debian 13 -> 14 stays manual",
       "matchPackageNames": [
         "debian",
         "node"
       ],
-      "matchCurrentValue": "/bookworm/",
-      "allowedVersions": "/(^|-)bookworm-slim$/"
+      "matchCurrentValue": "/trixie/",
+      "allowedVersions": "/(^|-)trixie-slim$/"
     },
     {
       "description": "Group minor, patch, and digest updates for CI tooling, actions, and containers",

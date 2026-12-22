@@ -3,7 +3,7 @@
 # Triggered only when scripts/docker/ci-builder.Dockerfile or scripts/fetch-sdk.sh
 # changes (or run manually via `gcloud builds submit --config cloudbuild.ci-builder.yaml`).
 # Publishes:
-#   - registry.gitlab.com/reze-cs/reze/ci-lint:bookworm
+#   - registry.gitlab.com/reze-cs/reze/ci-lint:trixie
 #   - registry.gitlab.com/reze-cs/reze/ci-native:bullseye
 
 substitutions:
@@ -36,11 +36,11 @@ steps:
           --platform linux/amd64 \
           --target ci-lint \
           --build-arg BUILDKIT_INLINE_CACHE=1 \
-          --cache-from "$${REGISTRY_IMAGE}/ci-lint:bookworm" \
+          --cache-from "$${REGISTRY_IMAGE}/ci-lint:trixie" \
           -f scripts/docker/ci-builder.Dockerfile \
-          -t "$${REGISTRY_IMAGE}/ci-lint:bookworm" \
+          -t "$${REGISTRY_IMAGE}/ci-lint:trixie" \
           .
-        docker push "$${REGISTRY_IMAGE}/ci-lint:bookworm"
+        docker push "$${REGISTRY_IMAGE}/ci-lint:trixie"
 
         docker build \
           --platform linux/amd64 \

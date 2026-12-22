@@ -4,12 +4,12 @@
 # Eliminates repeated apt-get installs and GitHub SDK clones on every build.
 #
 # Targets:
-#   - ci-lint   (node:22-bookworm-slim): gitops-check, Python/Node/C++ unit tests, package smoke
+#   - ci-lint   (node:24-trixie-slim): gitops-check, Python/Node/C++ unit tests, package smoke
 #   - ci-native (debian:bullseye-slim):  glibc 2.31 32-bit i386 C++20 native builds + pre-fetched SDKs
 
 FROM sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84 AS scanner
 
-FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS ci-lint
+FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS ci-lint
 
 ENV DEBIAN_FRONTEND=noninteractive
 

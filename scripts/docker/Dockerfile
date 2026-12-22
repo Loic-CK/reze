@@ -66,12 +66,12 @@ ENV HOME=/workspace/state/home \
 ENTRYPOINT ["/usr/local/bin/reze-container"]
 CMD ["cross-build"]
 
-# Network-facing runtime on Debian 12 (bookworm). ReHLDS and Steam are i386 and
+# Network-facing runtime on Debian 13 (trixie). ReHLDS and Steam are i386 and
 # run natively on an x86_64 Docker engine. ARM emulation is rejected because
 # Steam's filesystem module currently exits during interface initialization.
 # Build stages (node/dev/cross) remain on bullseye-slim for the GLIBC <= 2.31
 # compile baseline.
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS server-base
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS server-base
 
 RUN dpkg --add-architecture i386 \
     && apt-get update -qq \
