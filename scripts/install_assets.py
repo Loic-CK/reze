@@ -74,8 +74,8 @@ STACK_ARTIFACTS = {
     "yapb": {
         "version": "4.8.1439",
         "filename": "yapb-4.8.1439-linux.tar.xz",
-        "url": "https://github.com/yapb/yapb/releases/download/continuous/yapb-4.8.1439-linux.tar.xz",
-        "fallback_urls": [DEFAULT_YAPB_MIRROR_URL],
+        "url": DEFAULT_YAPB_MIRROR_URL,
+        "fallback_urls": [],
         "sha256": "6d025bbeb5e714c17a92c8f8c4e088a8904da674a9e0a98acd82d977503f77ba",
         "source_commit": "405709f38268043955c8cba8e22348e10adb0274",
     },
@@ -310,8 +310,9 @@ def download_file(
 
     Supports ordered multi-URL fallback via a URL sequence or
     ``fallback_urls`` (requiring ``expected_sha256`` so every mirror is
-    verified). For the pinned YaPB upstream URL, configured mirror fallbacks
-    are automatically appended unless ``fallback_urls`` is explicitly supplied.
+    verified). For the pinned YaPB artifact, ``REZE_YAPB_MIRROR_URL`` and any
+    configured fallbacks are automatically applied unless ``fallback_urls`` is
+    explicitly supplied.
     """
     resolved_fallbacks = fallback_urls
     if resolved_fallbacks is None and isinstance(url, str):

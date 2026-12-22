@@ -321,10 +321,10 @@ class InstallerConfigTest(unittest.TestCase):
 
     def test_yapb_and_graph_sources_are_immutable_and_licensed(self):
         self.assertEqual(ia.STACK_ARTIFACTS["yapb"]["version"], "4.8.1439")
-        self.assertEqual(
+        self.assertEqual(ia.STACK_ARTIFACTS["yapb"]["url"], ia.DEFAULT_YAPB_MIRROR_URL)
+        self.assertNotIn(
+            "/releases/download/continuous/",
             ia.STACK_ARTIFACTS["yapb"]["url"],
-            "https://github.com/yapb/yapb/releases/download/continuous/"
-            "yapb-4.8.1439-linux.tar.xz",
         )
         self.assertEqual(
             ia.STACK_ARTIFACTS["yapb"]["sha256"],

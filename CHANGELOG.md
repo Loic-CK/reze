@@ -44,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Switched `STACK_ARTIFACTS["yapb"]` in `scripts/install_assets.py` to use the
+  immutable GitLab Generic Package mirror (`DEFAULT_YAPB_MIRROR_URL`) as its
+  primary URL instead of GitHub's rolling `continuous` prerelease tag,
+  eliminating recurring HTTP 404 warnings while keeping `REZE_YAPB_MIRROR_URL`
+  override support and pinned SHA-256 verification.
+
 - Restored allocation-free listener lookup on Bullseye and made the seed marker
   test work in the CI image without rsync.
 

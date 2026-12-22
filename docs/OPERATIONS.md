@@ -38,7 +38,7 @@ Porting assets offline:
 | YaPB | `4.8.1439` (`6d025bbeb5...`) | `hlds/cstrike/addons/yapb/bin/yapb.so` |
 | AMX Mod X / ReAPI | `1.10.0-git5488` / `5.29.0.358` | Optional (`hlds/cstrike/addons/amxmodx/`) |
 
-**YaPB mirror fallback:** Upstream YaPB publishes `yapb-4.8.1439-linux.tar.xz` under the mutable GitHub `continuous` tag. The installer verifies SHA-256 `6d025bbeb5e714c17a92c8f8c4e088a8904da674a9e0a98acd82d977503f77ba` on every source and automatically falls back to `DEFAULT_YAPB_MIRROR_URL` (`https://gitlab.com/api/v4/projects/89494150/packages/generic/yapb/4.8.1439/yapb-4.8.1439-linux.tar.xz`), or tries `REZE_YAPB_MIRROR_URL` first when set. To seed the default GitLab Generic Package mirror once (using a token with `api` scope):
+**YaPB primary mirror:** Upstream YaPB publishes `4.8.x` builds under the mutable GitHub `continuous` tag (which deletes older tarballs when new builds land), so the installer downloads `yapb-4.8.1439-linux.tar.xz` directly from the immutable GitLab Generic Package mirror `DEFAULT_YAPB_MIRROR_URL` (`https://gitlab.com/api/v4/projects/89494150/packages/generic/yapb/4.8.1439/yapb-4.8.1439-linux.tar.xz`), or tries `REZE_YAPB_MIRROR_URL` first when set, verifying SHA-256 `6d025bbeb5e714c17a92c8f8c4e088a8904da674a9e0a98acd82d977503f77ba` on every source. To seed or verify the GitLab Generic Package mirror when bumping YaPB (using a token with `api` scope):
 
 ```bash
 curl -fsSI "https://gitlab.com/api/v4/projects/89494150/packages/generic/yapb/4.8.1439/yapb-4.8.1439-linux.tar.xz"   # verify mirror is seeded

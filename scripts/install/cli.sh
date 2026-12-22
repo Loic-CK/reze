@@ -49,7 +49,7 @@ System & Execution Control:
   -h, --help                     Show this help message
 
 Mirror Environment Overrides:
-  REZE_YAPB_MIRROR_URL           Custom YaPB tarball URL tried before upstream/default mirror
+  REZE_YAPB_MIRROR_URL           Custom YaPB tarball URL tried before the default GitLab mirror
   REZE_ASSETS_URL                Override pre-packed custom assets bundle URL
   REZE_ASSETS_SHA256             Required SHA-256 when REZE_ASSETS_URL overrides the default
 EOF

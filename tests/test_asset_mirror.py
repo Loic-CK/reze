@@ -160,21 +160,26 @@ class TestYapbMirrorConfig(unittest.TestCase):
             yapb["sha256"],
             "6d025bbeb5e714c17a92c8f8c4e088a8904da674a9e0a98acd82d977503f77ba",
         )
-        self.assertIn(ia.DEFAULT_YAPB_MIRROR_URL, yapb["fallback_urls"])
+        self.assertEqual(yapb["url"], ia.DEFAULT_YAPB_MIRROR_URL)
+        self.assertEqual(yapb["fallback_urls"], [])
         self.assertIn("yapb/4.8.1439/yapb-4.8.1439-linux.tar.xz", ia.DEFAULT_YAPB_MIRROR_URL)
 
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("REZE_YAPB_MIRROR_URL", None)
-            self.assertEqual(
-                ia.get_yapb_urls(),
-                [yapb["url"], ia.DEFAULT_YAPB_MIRROR_URL],
+            urls = ia.get_yapb_urls()
+            self.assertEqual(urls, [ia.DEFAULT_YAPB_MIRROR_URL])
+            self.assertFalse(
+                any("/releases/download/continuous/" in u for u in urls),
+                f"Mutable GitHub continuous URL must not be used: {urls}",
             )
 
         custom = "https://mirror.example.invalid/yapb-4.8.1439-linux.tar.xz"
         with mock.patch.dict(os.environ, {"REZE_YAPB_MIRROR_URL": custom}):
-            self.assertEqual(
-                ia.get_yapb_urls(),
-                [custom, yapb["url"], ia.DEFAULT_YAPB_MIRROR_URL],
+            urls = ia.get_yapb_urls()
+            self.assertEqual(urls, [custom, ia.DEFAULT_YAPB_MIRROR_URL])
+            self.assertFalse(
+                any("/releases/download/continuous/" in u for u in urls),
+                f"Mutable GitHub continuous URL must not be used: {urls}",
             )
 
     def test_download_file_facade_wires_yapb_mirror_fallback(self):
