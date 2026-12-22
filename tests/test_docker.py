@@ -348,23 +348,14 @@ class DockerTest(unittest.TestCase):
 
         self.assertFalse(is_ignored("build/docker"), "build/docker must be traversable")
         for df_name in ("production.Dockerfile", "ci-builder.Dockerfile"):
-            logical_lines: list[str] = []
-            buf = ""
-            for raw in (ROOT / "scripts/docker" / df_name).read_text(encoding="utf-8").splitlines():
-                stripped = raw.rstrip()
-                if stripped.endswith("\\"):
-                    buf += stripped[:-1] + " "
-                    continue
-                logical_lines.append((buf + stripped).strip())
-                buf = ""
-            copy_sources: list[str] = []
-            for line in logical_lines:
-                if not line.startswith("COPY "):
-                    continue
-                tokens = [t for t in shlex.split(line[5:]) if not t.startswith("--")]
-                copy_sources.extend(tokens[:-1])
+            df_text = (ROOT / "scripts/docker" / df_name).read_text(encoding="utf-8")
+            copy_sources = self._extract_build_context_copy_sources(df_text)
             self.assertTrue(copy_sources, df_name)
             for src in copy_sources:
+                self.assertFalse(
+                    src.startswith("/opt/sonar-scanner"),
+                    f"{df_name} multi-stage COPY source leaked into context check: {src}",
+                )
                 rel = src.rstrip("/")
                 self.assertFalse(is_ignored(rel), f"{df_name} COPY source ignored: {src}")
                 disk_path = ROOT / rel
@@ -376,6 +367,45 @@ class DockerTest(unittest.TestCase):
                                 is_ignored(child_rel),
                                 f"{df_name} directory child ignored: {child_rel}",
                             )
+
+    @staticmethod
+    def _extract_build_context_copy_sources(dockerfile_text: str) -> list[str]:
+        logical_lines: list[str] = []
+        buf = ""
+        for raw in dockerfile_text.splitlines():
+            stripped = raw.rstrip()
+            if stripped.endswith("\\"):
+                buf += stripped[:-1] + " "
+                continue
+            logical_lines.append((buf + stripped).strip())
+            buf = ""
+        copy_sources: list[str] = []
+        for line in logical_lines:
+            if not line.startswith("COPY "):
+                continue
+            raw_tokens = shlex.split(line[5:])
+            if any(t == "--from" or t.startswith("--from=") for t in raw_tokens):
+                continue
+            tokens = [t for t in raw_tokens if not t.startswith("--")]
+            copy_sources.extend(tokens[:-1])
+        return copy_sources
+
+    def test_extract_build_context_copy_sources_skips_multistage_from(self):
+        with tempfile.TemporaryDirectory() as external_dir:
+            df_text = "\n".join([
+                "FROM alpine AS stage",
+                f"COPY --from=stage {external_dir}/ /opt/dest/",
+                f"COPY --from stage {external_dir}/file /opt/file",
+                "COPY --chown=reze:reze scripts/fetch-sdk.sh /tmp/fetch-sdk.sh",
+                "COPY start.sh VERSION /opt/reze/",
+            ])
+            self.assertEqual(
+                self._extract_build_context_copy_sources(df_text),
+                ["scripts/fetch-sdk.sh", "start.sh", "VERSION"],
+            )
+        ci_df = (ROOT / "scripts/docker/ci-builder.Dockerfile").read_text(encoding="utf-8")
+        ci_sources = self._extract_build_context_copy_sources(ci_df)
+        self.assertEqual(ci_sources, ["scripts/fetch-sdk.sh", "scripts/lib/paths.sh"])
 
     @unittest.skipUnless(shutil.which("rsync"), "rsync not installed")
     def test_production_entrypoint_configs_rsync_preserves_operator_files(self):
