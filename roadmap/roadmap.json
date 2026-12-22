@@ -244,7 +244,7 @@
       "milestone": "v3.0.0-rc.1",
       "horizon": "present-proof",
       "area": "ops",
-      "status": "spec-ready",
+      "status": "in-progress",
       "summary": "Freeze 3.0.0 feature scope, verify volume-preserving Docker upgrades from v3.0.0-beta.4 to :rc (server.cfg, users.ini, *.local.json, profiles), and cut v3.0.0-rc.1 through the already-hardened glibc/ABI/SBOM/Trivy release pipeline.",
       "spec_path": "roadmap/specs/rc-feature-freeze-audit.md",
       "depends_on": [
