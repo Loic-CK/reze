@@ -26,6 +26,7 @@ include(CheckCXXCompilerFlag)
 option(REZE_SANITIZE "Enable ASan and UBSan" OFF)
 option(REZE_WERROR "Treat compiler warnings as errors" OFF)
 option(REZE_EXTRA_WARNINGS "Enable -Wshadow -Wconversion" OFF)
+option(REZE_BUILD_TOOLS "Build offline host tools (reze_navbake)" OFF)
 option(REZE_BUILD_HOST_TESTS "Build C++ host test binaries with CTest" OFF)
 
 # Reproducible builds: strip checkout root from __FILE__ and debug info.
@@ -92,7 +93,14 @@ target_compile_options(quickjs_ng PRIVATE
 # ---------------------------------------------------------------------------
 # ReZE Native Metamod-R Shared Library (reze_mm_i386.so)
 # ---------------------------------------------------------------------------
+set(REZE_BOT_BRAIN_SOURCES
+    src/bots/brain/nav_io.cpp
+    src/bots/brain/nav_flow.cpp
+    src/bots/brain/steering.cpp
+)
+
 add_library(reze_mm_i386 SHARED
+    ${REZE_BOT_BRAIN_SOURCES}
     src/plugin.cpp
     src/bridge/plugin_host_state.cpp
     src/bridge/plugin_callbacks.cpp
@@ -329,6 +337,23 @@ target_link_libraries(reze_ez_amxx_i386 PRIVATE
 # ---------------------------------------------------------------------------
 # Optional C++ host unit tests (registered with CTest)
 # ---------------------------------------------------------------------------
+set(REZE_NAVBAKE_SOURCES
+    src/bots/brain/bsp_geometry.cpp
+    src/bots/brain/nav_baker.cpp
+    src/bots/brain/nav_baker_links.cpp
+    src/bots/brain/nav_io.cpp
+    src/bots/brain/steering.cpp
+)
+if(REZE_BUILD_TOOLS)
+    add_executable(reze_navbake tools/navbake_main.cpp ${REZE_NAVBAKE_SOURCES})
+    set_target_properties(reze_navbake PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+    )
+    target_include_directories(reze_navbake PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_options(reze_navbake PRIVATE -Wall -Wextra -O2 ${REZE_EXTRA_CXX_OPTIONS})
+    target_link_options(reze_navbake PRIVATE ${REZE_EXTRA_LINK_OPTIONS})
+endif()
+
 enable_testing()
 if(REZE_BUILD_HOST_TESTS)
     set(REZE_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tests")
@@ -390,6 +415,31 @@ if(REZE_BUILD_HOST_TESTS)
         ${REZE_EXTRA_LINK_OPTIONS}
     )
     add_test(NAME native_world_host_test COMMAND native_world_host_test)
+
+    add_executable(bot_brain_host_test
+        "${REZE_TESTS_DIR}/bot_brain_host_test.cpp"
+        ${REZE_BOT_BRAIN_SOURCES}
+    )
+    set_target_properties(bot_brain_host_test PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+    )
+    target_include_directories(bot_brain_host_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_options(bot_brain_host_test PRIVATE -m32 -Wall -Wextra ${REZE_EXTRA_CXX_OPTIONS})
+    target_link_options(bot_brain_host_test PRIVATE -m32 ${REZE_EXTRA_LINK_OPTIONS})
+    add_test(NAME bot_brain_host_test COMMAND bot_brain_host_test)
+
+    add_executable(nav_baker_host_test
+        "${REZE_TESTS_DIR}/nav_baker_host_test.cpp"
+        src/bots/brain/nav_flow.cpp
+        ${REZE_NAVBAKE_SOURCES}
+    )
+    set_target_properties(nav_baker_host_test PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+    )
+    target_include_directories(nav_baker_host_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_options(nav_baker_host_test PRIVATE -Wall -Wextra ${REZE_EXTRA_CXX_OPTIONS})
+    target_link_options(nav_baker_host_test PRIVATE ${REZE_EXTRA_LINK_OPTIONS})
+    add_test(NAME nav_baker_host_test COMMAND nav_baker_host_test)
 
     add_executable(train_unblock_host_test
         "${REZE_TESTS_DIR}/train_unblock_host_test.cpp"

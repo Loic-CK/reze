@@ -1,0 +1,452 @@
+#include "bots/brain/nav_flow.h"
+#include "bots/brain/nav_io.h"
+#include "bots/brain/steering.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <limits>
+#include <memory>
+#include <numbers>
+#include <random>
+
+using namespace reze::bot_brain;
+using reze::Vec3;
+
+#define CHECK(expr) do { if (!(expr)) { \
+    std::fprintf(stderr, "line %d failed: %s\n", __LINE__, #expr); std::exit(1); \
+} } while (false)
+
+namespace {
+bool Near(float x, float y, float tol = 0.001f) { return std::abs(x-y) < tol; }
+
+NavMeshData Grid(int cols, int rows, float w = 100, float h = 100) {
+    NavMeshData n;
+    n.worldMaxs = {float(cols)*w,float(rows)*h,0};
+    for (int y = 0; y < rows; ++y) {
+        for (int x = 0; x < cols; ++x) {
+            NavPoly p;
+            p.center = {(float(x)+0.5f)*w,(float(y)+0.5f)*h,0};
+            p.vertCount = 4;
+            p.flags = Passable;
+            int i = n.polyCount++;
+            p.neighbors[0] = y ? uint16_t(i-cols) : kBorderWall;
+            p.neighbors[1] = x+1 < cols ? uint16_t(i+1) : kBorderWall;
+            p.neighbors[2] = y+1 < rows ? uint16_t(i+cols) : kBorderWall;
+            p.neighbors[3] = x ? uint16_t(i-1) : kBorderWall;
+            for (int e = 0; e < 4; ++e) {
+                p.verts[e] = n.vertCount++;
+                p.portalWidth[e] = e%2 ? h : w;
+                n.verts.emplace_back(float(x+(e==1 || e==2))*w,float(y+(e>=2))*h,0);
+            }
+            n.polys.push_back(p);
+        }
+    }
+    BuildSpatialGrid(n);
+    return n;
+}
+
+void Codec() {
+    auto n = Grid(2,1);
+    n.bspChecksum = 0x12345678;
+    n.offMeshCount = n.vehicleCount = 1;
+    auto& link = n.offMeshLinks.emplace_back();
+    link.startPoly = 0;
+    link.endPoly = 1;
+    link.vehicleIdx = 0;
+    auto& v = n.vehicles.emplace_back();
+    v.bspModelIndex = 5;
+    v.polyCount = 1;
+    v.vertCount = 4;
+    v.dockWorldPoly = 1;
+    v.deckLocalPoly = 0;
+    v.polys[0] = n.polys[0];
+    v.polys[0].neighbors[1] = kBorderDropoff;
+    std::copy_n(n.verts.begin(),4,v.verts.begin());
+    NavMeshData parsed;
+    std::vector<uint8_t> bytes, again;
+    std::string err;
+    CHECK(SerializeNavMesh(n,bytes));
+    CHECK(bytes[0]=='R' && bytes[3]=='V' && bytes[8]==0x78 && bytes[11]==0x12);
+    CHECK(DeserializeNavMesh(bytes.data(),bytes.size(),parsed));
+    CHECK(parsed.spatialGrid.entryCount && parsed.vehicles[0].bspModelIndex == 5);
+    CHECK(LocatePoly(parsed,{150,50,0}) == 1);
+    CHECK(SerializeNavMesh(parsed,again) && again == bytes);
+    CHECK(!DeserializeNavMesh(nullptr,0,parsed));
+    CHECK(!DeserializeNavMesh(bytes.data(),16777217,parsed));
+    for (size_t size = 0; size < bytes.size(); ++size)
+        CHECK(!DeserializeNavMesh(bytes.data(),size,parsed));
+    again.push_back(0);
+    CHECK(!DeserializeNavMesh(again.data(),again.size(),parsed));
+    auto corrupt = [&](size_t offset, uint8_t value) {
+        auto bad = bytes;
+        bad.at(offset) = value;
+        CHECK(!DeserializeNavMesh(bad.data(),bad.size(),parsed,&err) && !err.empty());
+        CHECK(parsed.bspChecksum == n.bspChecksum);
+    };
+    constexpr size_t poly = 43+8*12, off = poly+2*52, vehicle = off+42;
+    corrupt(0,0);
+    corrupt(4,2);
+    for (int i : {13,15,17,18}) corrupt(i,255);
+    again = bytes;
+    again[45] = 0xc0;
+    again[46] = 0x7f; // quiet NaN in vertex 0
+    CHECK(!DeserializeNavMesh(again.data(),again.size(),parsed));
+    corrupt(poly,2);
+    corrupt(poly,7);
+    corrupt(poly+20,8);
+    corrupt(poly+22,2);
+    corrupt(poly+27,0xc2); // negative width
+    corrupt(poly+7,0xbf);
+    corrupt(off+24,2);
+    corrupt(off+26,2);
+    corrupt(off+40,1);
+    corrupt(vehicle+4,65);
+    corrupt(vehicle+7,2);
+    corrupt(vehicle+44,2);
+    corrupt(vehicle+46,1);
+    corrupt(vehicle+48+48+20,4);
+    corrupt(vehicle+48+48+22,1);
+    link.vehicleIdx = -2;
+    CHECK(!SerializeNavMesh(n,again));
+    link.vehicleIdx = 0;
+
+    namespace fs = std::filesystem;
+    auto dir = fs::temp_directory_path()/("reze-brain-"+std::to_string(std::random_device{}()));
+    CHECK(fs::create_directory(dir));
+    auto file = dir/"test.rezenav";
+    CHECK(SaveNavMeshFile(file.string(),n));
+    CHECK(LoadNavMeshFile(file.string(),parsed));
+    CHECK(SerializeNavMesh(parsed,again) && again == bytes);
+    auto symlink = dir/"link.rezenav";
+    fs::create_symlink(file,symlink);
+    CHECK(!LoadNavMeshFile(symlink.string(),parsed));
+    CHECK(!SaveNavMeshFile(symlink.string(),n));
+    fs::remove(symlink);
+    fs::create_symlink(file,file.string()+".tmp");
+    CHECK(!SaveNavMeshFile(file.string(),n));
+    fs::remove(file.string()+".tmp");
+    CHECK(LoadNavMeshFile(file.string(),parsed));
+    fs::resize_file(file,16777217);
+    CHECK(!LoadNavMeshFile(file.string(),parsed));
+    fs::remove(file);
+    fs::remove(dir);
+    std::reverse(n.polys[0].verts,n.polys[0].verts+4);
+    CHECK(IsPointInPoly2D(n,0,50,50) && !IsPointInPoly2D(n,0,150,50));
+    CHECK(LocatePoly(n,{-5,50,0}) == 0 && LocatePoly(n,{-50,50,0}) == kInvalidPoly);
+    CHECK(LocatePoly(n,{50,50,100}) == kInvalidPoly);
+    for (int i = 4; i < 8; ++i) n.verts[i] = n.verts[i-4]+Vec3(0,0,60);
+    n.polys[1].center = {50,50,60};
+    BuildSpatialGrid(n);
+    CHECK(LocatePoly(n,{50,50,45}) == 1);
+}
+
+void Drain(const NavMeshData& n, NavMeshFlowSoA& f) {
+    CHECK(UpdateFlowIncremental(n,f,0) == 0);
+    int steps = 0;
+    while (f.dirtyCount) {
+        CHECK(UpdateFlowIncremental(n,f,1) == 1);
+        CHECK(++steps < 1000);
+    }
+    CHECK(UpdateFlowIncremental(n,f) == 0);
+}
+
+void Capacity() {
+    auto n = Grid(64,64);
+    CHECK(n.polyCount == kMaxPolys && n.vertCount == kMaxVerts);
+    CHECK(n.spatialGrid.entryCount > 8192 && n.spatialGrid.entryCount <= kSpatialGridMaxEntries);
+    n.offMeshCount = kMaxOffMeshLinks;
+    n.offMeshLinks.resize(n.offMeshCount);
+    for (uint16_t i = 0; i < n.offMeshCount; ++i) {
+        auto& link = n.offMeshLinks[i];
+        link.startPoly = i;
+        link.endPoly = uint16_t(n.polyCount-1-i);
+        link.bidirectional = 1;
+    }
+    std::vector<uint8_t> bytes;
+    CHECK(SerializeNavMesh(n,bytes));
+    CHECK(DeserializeNavMesh(bytes.data(),bytes.size(),n));
+    auto flow = std::make_unique<NavMeshFlowSoA>();
+    InitFlowState(n,*flow);
+    uint16_t goal = kMaxPolys-1;
+    RebuildFlowField(n,*flow,&goal,1);
+    CHECK(std::isfinite(flow->flowDist[0]) && flow->nextPoly[0] == goal);
+}
+
+void Doors() {
+    auto n = Grid(5,1);
+    auto fState = std::make_unique<NavMeshFlowSoA>();
+    auto& f = *fState;
+    n.polys[2].flags = BlockedDoor;
+    InitFlowState(n,f);
+    uint16_t goal = 4;
+    RebuildFlowField(n,f,&goal,1);
+    CHECK(Near(f.flowDist[0],1400));
+    SetPolyDynamicCost(f,2,70);
+    SetPolyDynamicCost(f,2,80);
+    CHECK(f.dirtyCount == 1);
+    Drain(n,f);
+    CHECK(Near(f.flowDist[0],480));
+    SetPolyFlags(f,2,Passable);
+    SetPolyDynamicCost(f,2,NAN);
+    CHECK(UpdateFlowIncremental(n,f,1) == 1 && f.dirtyCount);
+    Drain(n,f);
+    CHECK(Near(f.flowDist[0],400));
+    SetPolyFlags(f,2,BlockedDoor);
+    Drain(n,f);
+    CHECK(Near(f.flowDist[0],1400) && f.nextPoly[2] == 3);
+    SetPolyFlags(f,2,Passable|LethalHazard);
+    Drain(n,f);
+    CHECK(std::isinf(f.flowDist[0]) && f.nextPoly[1] == kInvalidPoly);
+    SetPolyFlags(f,2,Passable);
+    Drain(n,f);
+    CHECK(Near(f.flowDist[0],400));
+
+    n.polys[2].flags = 0;
+    n.offMeshCount = 1;
+    auto& l = n.offMeshLinks.emplace_back();
+    l.startPoly = 1;
+    l.endPoly = 3;
+    l.start = n.polys[1].center;
+    l.end = n.polys[3].center;
+    InitFlowState(n,f);
+    RebuildFlowField(n,f,&goal,1);
+    CHECK(f.nextPoly[1] == 3 && Near(f.flowDist[0],432));
+    SetPolyDynamicCost(f,3,20);
+    Drain(n,f);
+    CHECK(Near(f.flowDist[0],452));
+    uint16_t path[5];
+    CHECK(FindPathCrossingPoint(n,f,l.start,l.end,Passable,path,5) == 2);
+    CHECK(!FindPathCrossingPoint(n,f,l.end,l.start,Passable,path,5));
+    goal = 0;
+    RebuildFlowField(n,f,&goal,1);
+    CHECK(std::isinf(f.flowDist[4]));
+    l.bidirectional = 1;
+    InitFlowState(n,f);
+    RebuildFlowField(n,f,&goal,1);
+    CHECK(f.nextPoly[3] == 1);
+}
+
+void CompareRepairs() {
+    auto n = Grid(8,6);
+    uint16_t goals[]{7,47,kInvalidPoly};
+    auto fState = std::make_unique<NavMeshFlowSoA>();
+    auto& f = *fState;
+    auto referenceState = std::make_unique<NavMeshFlowSoA>();
+    auto& reference = *referenceState;
+    InitFlowState(n,f);
+    InitFlowState(n,reference);
+    RebuildFlowField(n,f,goals,3);
+    std::mt19937 rng(37);
+    constexpr uint16_t flags[]{Passable,BlockedDoor,0,BlockedBreakable,Passable|LethalHazard};
+    for (int round = 0; round < 200; ++round) {
+        for (int j = 0; j < 5; ++j) {
+            uint16_t p = uint16_t(rng()%n.polyCount);
+            SetPolyFlags(f,p,flags[rng()%5]);
+            SetPolyDynamicCost(f,p,float(rng()%4)*60);
+        }
+        Drain(n,f);
+        reference.polyFlags = f.polyFlags;
+        reference.dynamicCost = f.dynamicCost;
+        RebuildFlowField(n,reference,goals,3);
+        for (int i = 0; i < n.polyCount; ++i) {
+            CHECK(f.flowDist[i] == reference.flowDist[i]);
+            if (f.nextPoly[i] != kInvalidPoly)
+                CHECK(f.flowDist[f.nextPoly[i]] < f.flowDist[i]);
+        }
+    }
+}
+
+void Congestion() {
+    auto n = Grid(3,2);
+    auto fState = std::make_unique<NavMeshFlowSoA>();
+    auto& f = *fState;
+    InitFlowState(n,f);
+    uint16_t goal = 2;
+    RebuildFlowField(n,f,&goal,1);
+    CHECK(f.nextPoly[0] == 1);
+    BotAgentView bots[4]{};
+    for (auto& bot : bots) bot.polyRef = 1;
+    UpdateCongestion(n,f,bots,4);
+    Drain(n,f);
+    CHECK(Near(f.aggDensity[1],1) && Near(f.congestion[1],250));
+    CHECK(f.nextPoly[0] == 3 && Near(f.flowDist[0],400));
+    for (auto& bot : bots) bot.vel.x = 250;
+    UpdateCongestion(n,f,bots,4,1);
+    Drain(n,f);
+    CHECK(f.nextPoly[0] == 1 && Near(f.congestion[1],0));
+}
+
+void CrossingPath() {
+    constexpr int cols = 51;
+    auto n = Grid(cols,3,20,40);
+    for (int x = 20; x <= 30; ++x) n.polys[cols+x].flags = 0;
+    auto fState = std::make_unique<NavMeshFlowSoA>();
+    auto& f = *fState;
+    InitFlowState(n,f);
+    f.astar.generation = UINT32_MAX;
+    f.astar.closedGen.fill(1);
+    f.astar.openGen.fill(1);
+    Vec3 a{10,65,0}, b{1010,65,0};
+    uint16_t path[180];
+    auto length = [&](Vec3 from, Vec3 to) {
+        size_t len = FindPathCrossingPoint(n,f,from,to,Passable,path,180);
+        CHECK(len >= cols+2 && path[0] == LocatePoly(n,from) && path[len-1] == LocatePoly(n,to));
+        float distance = 0;
+        for (size_t i = 1; i < len; ++i) {
+            Vec3 l,r;
+            float width;
+            CHECK(GetSharedPortal(n,path[i-1],path[i],l,r,width));
+            Vec3 p = f.astar.entryPoint[path[i]];
+            CHECK(Near(l.distTo(p)+p.distTo(r),width));
+            CHECK(n.polys[path[i]].flags & Passable);
+            distance += from.distTo(p);
+            from = p;
+        }
+        return distance + from.distTo(to);
+    };
+    float forward = length(a,b), back = length(b,a);
+    float optimum = 220+2*std::hypot(390.f,15.f);
+    CHECK(forward >= optimum-0.01f && forward < 1.01f*optimum && Near(forward,back,0.01f));
+    CHECK(!FindPathCrossingPoint(n,f,a,b,Passable,path,3));
+    uint16_t tail[4]{0,1,2};
+    CHECK(AdvanceCorridor(n,tail,3,n.polys[1].center) == 2 && tail[0] == 1);
+    CHECK(FuseCorridorTail(n,tail,2,4,3) == 3 && tail[2] == 3);
+    CHECK(FuseCorridorTail(n,tail,3,4,1) == 1);
+}
+
+void Peak() {
+    constexpr float rad = std::numbers::pi_v<float>/180;
+    float maxError = 0, discrete = 0;
+    for (int deg = 0; deg < 360; ++deg) {
+        float scores[kSteeringSectors], theta = float(deg)*rad;
+        for (int i = 0; i < kSteeringSectors; ++i) scores[i] = std::cos(theta-float(i)*22.5f*rad);
+        int best = int(std::max_element(scores,scores+kSteeringSectors)-scores);
+        float angle;
+        FitParabolicPeakAngle(scores,best,angle);
+        maxError = std::max(maxError,std::abs(std::remainder(angle/rad-float(deg),360.f)));
+        discrete = std::max(discrete,std::abs(std::remainder(float(best)*22.5f-float(deg),360.f)));
+    }
+    CHECK(maxError < 0.1f && discrete > 10);
+}
+
+void Context() {
+    auto n = Grid(1,1,400,400);
+    n.polys[0].neighbors[0] = kBorderDropoff;
+    float interest[16], danger[16];
+    SteeringOutput out;
+    CHECK(EvaluateContextSteering(n,0,{200,45,0},{},{0,-1,0},false,nullptr,0,1,interest,danger,out));
+    CHECK(danger[12] == 1 && interest[12] == 0 && danger[out.bestSector] == 0);
+    Vec3 pos{200,200,0}, vel{100,0,0};
+    BotAgentView other{2,{300,200,0},{-100,0,0}};
+    auto steer = [&](bool beam) {
+        CHECK(EvaluateContextSteering(n,0,pos,vel,vel,beam,&other,1,1,interest,danger,out));
+    };
+    steer(false);
+    CHECK(Near(danger[0],1-0.34f/1.5f) && interest[0] == 0 && out.bestSector != 0);
+    steer(true);
+    CHECK(danger[0] == 0 && out.bestSector == 0);
+    other.pos = {300,100,0};
+    other.vel = {0,100,0};
+    steer(false);
+    CHECK(danger[14] > 0.4f && danger[0] > 0 && danger[6] == 0);
+    other.vel = {0,-100,0};
+    steer(false);
+    CHECK(danger[14] == 0);
+}
+
+void Funnel() {
+    auto n = Grid(3,1,100,30);
+    uint16_t path[]{0,1,2};
+    FunnelResult out;
+    CHECK(ComputeFunnelTarget(n,path,3,{50,22,0},{250,22,0},16,out));
+    CHECK(out.inBeamMode && Near(out.minPortalWidth,30) && Near(out.crossTrackError,7));
+    CHECK(Near(out.target.x,100) && Near(out.target.y,15) && out.tangent.y < -0.14f);
+    CHECK(ComputeFunnelTarget(n,path,3,{50,8,0},{250,8,0},16,out) && out.tangent.y > 0);
+    auto wide = Grid(2,1);
+    wide.polys[0].neighbors[0] = kBorderDropoff;
+    CHECK(ComputeFunnelTarget(wide,path,2,{50,2,0},{150,2,0},16,out));
+    CHECK(Near(out.target.y,16) && !out.inBeamMode);
+    CHECK(ComputeFunnelTarget(wide,path,1,{50,50,0},{51,50,0},16,out) && out.reachedGoal);
+}
+
+void Jump() {
+    auto jump = [](float z, float boost = 0) {
+        return EvaluateJumpKinematics({},{80,0,z},800,250,boost);
+    };
+    CHECK(jump(45).feasible && !jump(45).needsCrouch && Near(jump(45).airTimeSec,0.33541f));
+    CHECK(jump(46).feasible && jump(46).needsCrouch);
+    CHECK(jump(63).feasible && jump(63).needsCrouch);
+    CHECK(!jump(70).feasible);
+    CHECK(jump(70,268.328f).feasible && jump(70,268.328f).needsDoubleJump);
+    CHECK(!EvaluateJumpKinematics({},{199,0,0}).needsCrouch);
+    CHECK(EvaluateJumpKinematics({},{200,0,0}).needsCrouch);
+    CHECK(!EvaluateJumpKinematics({},{230,0,0}).feasible);
+}
+
+void Vehicle() {
+    VehicleFrame frame{{10,20,30},{17,65,-32},{5,0,0},{0,0,2}};
+    Vec3 local{5,17,-6};
+    CHECK(WorldToVehicleLocal(VehicleLocalToWorld(local,frame),frame).distTo(local) < 0.001f);
+    Vec3 deck = frame.origin+Vec3(10,0,0);
+    CHECK(IsBoardingPortalOpen(frame.origin,deck,frame));
+    CHECK(!IsBoardingPortalOpen(frame.origin,deck,frame,5));
+    CHECK(!IsBoardingPortalOpen(frame.origin,deck,frame,48,20));
+    frame.angles = {0,90,0};
+    CHECK(ComputePlatformInheritedVelocity(deck,{1,0,0},frame).distTo({5,21,0}) < 0.001f);
+}
+
+void Lasers() {
+    LaserObstacle l{{100,-60,24},{100,60,24},{-200,0,0}};
+    auto decide = [&]() { return EvaluateLaserAvoidance({},{},&l,1); };
+    auto d = decide();
+    CHECK(d.action == LaserAction::CrouchJump && Near(d.tEnter,0.42f) && Near(d.tExit,0.58f));
+    CHECK(d.tJumpMin >= 0 && d.tJumpMin < d.tJumpMax);
+    float jump = (d.tJumpMin+d.tJumpMax)/2;
+    for (float time : {d.tEnter-jump,d.tExit-jump})
+        CHECK(kDuckLift + std::sqrt(72000.f)*time-400*time*time > 24);
+    l.start.z = l.end.z = 52;
+    CHECK(decide().action == LaserAction::CrouchSafe);
+    l.start.z = l.end.z = 80;
+    CHECK(decide().action == LaserAction::StandSafe);
+    l.start.z = 0;
+    CHECK(decide().action == LaserAction::EvadeLateral && Near(std::abs(decide().evadeDir.y),1));
+    l.velocity.x = 200;
+    CHECK(decide().action == LaserAction::None);
+    l.velocity.x = -200;
+    l.start.y = 20;
+    CHECK(decide().action == LaserAction::None);
+    l.start.y = 12;
+    CHECK(decide().tEnter > 0.42f && decide().tEnter < 0.5f);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    CHECK(!EvaluateJumpKinematics({0,0,nan},{10,0,0}).feasible);
+    CHECK(!EvaluateJumpKinematics({0,0,0},{10,0,0},inf).feasible);
+    LaserObstacle badLaser = l;
+    badLaser.velocity.x = nan;
+    CHECK(EvaluateLaserAvoidance({0,0,0},{0,0,0},&badLaser,1).action == LaserAction::None);
+    CHECK(EvaluateLaserAvoidance({0,0,0},{0,0,0},&l,1,kDefaultGravity,inf).action == LaserAction::None);
+    auto n = Grid(1,1);
+    float interest[kSteeringSectors]{}, danger[kSteeringSectors]{};
+    SteeringOutput steerOut;
+    CHECK(!EvaluateContextSteering(n,0,{0,0,0},{0,0,0},{inf,0,0},false,nullptr,0,0,interest,danger,steerOut));
+}
+} // namespace
+
+int main() {
+    Codec();
+    Capacity();
+    Doors();
+    CompareRepairs();
+    Congestion();
+    CrossingPath();
+    Peak();
+    Context();
+    Funnel();
+    Jump();
+    Vehicle();
+    Lasers();
+    std::puts("ALL PASS");
+}

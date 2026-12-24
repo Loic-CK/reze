@@ -1,0 +1,325 @@
+#include "nav_flow.h"
+#include "nav_io.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace reze::bot_brain {
+namespace {
+constexpr float kInf = std::numeric_limits<float>::infinity();
+constexpr float kCongestionScale = 250;
+constexpr float kLinkPenalty = 32;
+
+float Penalty(const NavMeshFlowSoA& f, uint16_t u) {
+    auto flags = f.polyFlags[u];
+    bool barrier = flags & (BlockedDoor | BlockedBreakable);
+    if ((flags & LethalHazard) || (!(flags & Passable) && !barrier)) return kInf;
+    float cost = f.dynamicCost[u];
+    if (!std::isfinite(cost) || cost < 0) return kInf;
+    if (barrier && cost == 0) cost = 1000;
+    return cost + f.congestion[u];
+}
+
+float Step(const NavMeshData& n, const NavMeshFlowSoA& f, uint16_t u, uint16_t v, uint16_t link) {
+    float distance = n.polys[u].center.distTo(n.polys[v].center);
+    return Penalty(f,u) + (link == kInvalidPoly
+        ? distance * GetTerrainMultiplier(n.polys[u].area) : distance + kLinkPenalty);
+}
+
+void Begin(AStarScratch& s) {
+    s.openCount = 0;
+    if (++s.generation == 0) {
+        s.openGen.fill(0);
+        s.closedGen.fill(0);
+        s.generation = 1;
+    }
+}
+
+void Push(AStarScratch& s, uint16_t i, float score) {
+    s.fScore[i] = score;
+    if (s.openGen[i] != s.generation) {
+        s.openGen[i] = s.generation;
+        s.openList[s.openCount++] = i;
+    }
+}
+
+uint16_t Pop(AStarScratch& s) {
+    int best = 0;
+    for (int j = 1; j < s.openCount; ++j)
+        if (s.fScore[s.openList[j]] < s.fScore[s.openList[best]]) best = j;
+    auto i = s.openList[best];
+    s.openList[best] = s.openList[--s.openCount];
+    s.closedGen[i] = s.generation;
+    return i;
+}
+
+void Outgoing(const NavMeshData& n, uint16_t u, auto visit) {
+    const auto& p = n.polys[u];
+    for (int e = 0; e < p.vertCount; ++e)
+        if (p.neighbors[e] < n.polyCount) visit(p.neighbors[e], kInvalidPoly);
+    for (uint16_t j = 0; j < n.offMeshCount; ++j) {
+        const auto& l = n.offMeshLinks[j];
+        if (l.startPoly == u) visit(l.endPoly, j);
+        else if (l.bidirectional && l.endPoly == u) visit(l.startPoly, j);
+    }
+}
+
+void MarkIncoming(NavMeshFlowSoA& f, uint16_t v) {
+    for (auto j = f.firstIncoming[v]; j != kInvalidPoly; j = f.incoming[j].next)
+        EnqueueDirtyPoly(f, f.incoming[j].from);
+}
+
+// A replacement route must reach a goal independently of the node being
+// repaired. This also rejects stale branches cut off by an earlier invalidation.
+bool Independent(const NavMeshFlowSoA& f, uint16_t u, uint16_t v) {
+    for (int i = 0; i < f.polyCount && v < f.polyCount && v != u; ++i) {
+        if (!std::isfinite(f.flowDist[v])) return false;
+        if (f.isGoal[v]) return true;
+        v = f.nextPoly[v];
+    }
+    return false;
+}
+
+float Cross(Vec3 a, Vec3 b) { return a.x*b.y - a.y*b.x; }
+
+Vec3 Crossing(Vec3 from, Vec3 goal, Vec3 l, Vec3 r) {
+    Vec3 d = goal-from, edge = r-l;
+    float determinant = Cross(d, edge);
+    float t = std::abs(determinant) > 1e-6f ? Cross(l-from,d)/determinant
+        : ((goal-l).lengthSq() < (goal-r).lengthSq() ? 0.f : 1.f);
+    return l + edge * std::clamp(t,0.f,1.f);
+}
+} // namespace
+
+float GetTerrainMultiplier(uint8_t area) {
+    switch (PolyArea(area)) {
+        case PolyArea::Hazard: return 100;
+        case PolyArea::Water: return 1.35f;
+        case PolyArea::Beam: return 1.15f;
+        default: return 1;
+    }
+}
+
+void InitFlowState(const NavMeshData& n, NavMeshFlowSoA& f) {
+    f.polyCount = n.polyCount;
+    f.flowDist.fill(kInf);
+    f.nextPoly.fill(kInvalidPoly);
+    f.polyFlags.fill(0);
+    f.dynamicCost.fill(0);
+    f.congestion.fill(0);
+    f.aggDensity.fill(0);
+    f.aggVel.fill({});
+    f.isGoal.fill(0);
+    f.firstIncoming.fill(kInvalidPoly);
+    f.dirtyHead = f.dirtyTail = f.dirtyCount = 0;
+    f.dirtyGen = 1;
+    f.queuedGen.fill(0);
+    uint16_t index = 0;
+    for (uint16_t u = 0; u < n.polyCount; ++u) {
+        f.polyFlags[u] = n.polys[u].flags;
+        Outgoing(n,u,[&](uint16_t v, uint16_t link) {
+            f.incoming[index] = {u,link,f.firstIncoming[v]};
+            f.firstIncoming[v] = index++;
+        });
+    }
+}
+
+void RebuildFlowField(const NavMeshData& n, NavMeshFlowSoA& f, const uint16_t* goals, size_t count) {
+    f.flowDist.fill(kInf);
+    f.nextPoly.fill(kInvalidPoly);
+    f.isGoal.fill(0);
+    f.dirtyHead = f.dirtyTail = f.dirtyCount = 0;
+    if (++f.dirtyGen == 0) {
+        f.queuedGen.fill(0);
+        f.dirtyGen = 1;
+    }
+    auto& s = f.astar;
+    Begin(s);
+    for (size_t i = 0; goals && i < count; ++i) {
+        auto g = goals[i];
+        if (g >= n.polyCount) continue;
+        f.isGoal[g] = 1;
+        if (!std::isfinite(Penalty(f,g))) continue;
+        f.flowDist[g] = 0;
+        Push(s,g,0);
+    }
+    while (s.openCount) {
+        auto v = Pop(s);
+        for (auto j = f.firstIncoming[v]; j != kInvalidPoly; j = f.incoming[j].next) {
+            const auto& edge = f.incoming[j];
+            auto u = edge.from;
+            if (s.closedGen[u] == s.generation) continue;
+            float cost = f.flowDist[v] + Step(n,f,u,v,edge.link);
+            if (cost < f.flowDist[u]) {
+                f.flowDist[u] = cost;
+                f.nextPoly[u] = v;
+                Push(s,u,cost);
+            }
+        }
+    }
+}
+
+void EnqueueDirtyPoly(NavMeshFlowSoA& f, uint16_t i) {
+    if (i >= f.polyCount || f.queuedGen[i] == f.dirtyGen) return;
+    f.queuedGen[i] = f.dirtyGen;
+    f.dirtyQueue[f.dirtyTail] = i;
+    f.dirtyTail = uint16_t((f.dirtyTail+1) % kMaxPolys);
+    ++f.dirtyCount;
+}
+
+void SetPolyFlags(NavMeshFlowSoA& f, uint16_t i, uint16_t flags) {
+    if (i >= f.polyCount || flags == f.polyFlags[i]) return;
+    f.polyFlags[i] = flags;
+    EnqueueDirtyPoly(f,i);
+    MarkIncoming(f,i);
+}
+
+void SetPolyDynamicCost(NavMeshFlowSoA& f, uint16_t i, float cost) {
+    if (std::isnan(cost) || cost < 0) cost = 0;
+    if (i >= f.polyCount || cost == f.dynamicCost[i]) return;
+    f.dynamicCost[i] = cost;
+    EnqueueDirtyPoly(f,i);
+}
+
+size_t UpdateFlowIncremental(const NavMeshData& n, NavMeshFlowSoA& f, size_t budget) {
+    size_t done = 0;
+    while (done < budget && f.dirtyCount) {
+        auto u = f.dirtyQueue[f.dirtyHead];
+        f.dirtyHead = uint16_t((f.dirtyHead+1) % kMaxPolys);
+        --f.dirtyCount;
+        f.queuedGen[u] = 0;
+        ++done;
+        float best = kInf;
+        uint16_t next = kInvalidPoly;
+        if (std::isfinite(Penalty(f,u))) {
+            if (f.isGoal[u]) best = 0;
+            else Outgoing(n,u,[&](uint16_t v, uint16_t link) {
+                float cost = f.flowDist[v] + Step(n,f,u,v,link);
+                if (cost < best && Independent(f,u,v)) {
+                    next = v;
+                    best = cost;
+                }
+            });
+        }
+        float old = f.flowDist[u];
+        if (best == old && next == f.nextPoly[u]) continue;
+        f.flowDist[u] = best;
+        f.nextPoly[u] = next;
+        MarkIncoming(f,u);
+    }
+    return done;
+}
+
+void UpdateCongestion(const NavMeshData& n, NavMeshFlowSoA& f,
+                      const BotAgentView* bots, size_t count, float alpha) {
+    alpha = std::clamp(alpha,0.f,1.f);
+    auto& totals = f.astar.entryPoint;
+    auto& density = f.astar.gScore;
+    std::fill_n(totals.begin(),n.polyCount,Vec3{});
+    std::fill_n(density.begin(),n.polyCount,0.f);
+    for (size_t i = 0; bots && i < count; ++i) {
+        auto p = bots[i].polyRef;
+        if (p >= n.polyCount) continue;
+        ++density[p];
+        totals[p] = totals[p] + bots[i].vel;
+    }
+    for (uint16_t p = 0; p < n.polyCount; ++p) {
+        float old = f.aggDensity[p]*(1-alpha);
+        float rho = old + density[p]*alpha;
+        f.aggDensity[p] = rho;
+        f.aggVel[p] = rho > 1e-6f ? (f.aggVel[p]*old + totals[p]*alpha)*(1/rho) : Vec3{};
+        auto v = f.nextPoly[p];
+        float cost = 0;
+        if (v < n.polyCount) {
+            Vec3 ideal = (n.polys[v].center-n.polys[p].center).normalized()*kDefaultRunSpeed;
+            float proj = ideal.dot(f.aggVel[p]) / std::max(ideal.lengthSq(),1e-6f);
+            cost = std::max(0.f,1-proj)*rho*kCongestionScale;
+        }
+        if (std::abs(cost-f.congestion[p]) > 0.001f || (cost == 0 && f.congestion[p] != 0)) {
+            f.congestion[p] = cost;
+            EnqueueDirtyPoly(f,p);
+        }
+    }
+}
+
+size_t FindPathCrossingPoint(const NavMeshData& n, NavMeshFlowSoA& f, const Vec3& start,
+                             const Vec3& end, uint16_t required, uint16_t* out,
+                             size_t capacity, float weight) {
+    auto src = LocatePoly(n,start), dst = LocatePoly(n,end);
+    auto allowed = [&](uint16_t u) {
+        return u < n.polyCount && (f.polyFlags[u] & required) == required && std::isfinite(Penalty(f,u));
+    };
+    if (!out || !capacity || !allowed(src) || !allowed(dst)) return 0;
+    auto& s = f.astar;
+    Begin(s);
+    s.parent[src] = kInvalidPoly;
+    s.entryPoint[src] = start;
+    s.gScore[src] = 0;
+    Push(s,src,0);
+    while (s.openCount) {
+        auto u = Pop(s);
+        if (u == dst) {
+            size_t len = 0;
+            for (auto v = dst; v != kInvalidPoly; v = s.parent[v]) {
+                if (len == capacity) return 0;
+                out[len++] = v;
+            }
+            std::reverse(out,out+len);
+            return len;
+        }
+        Outgoing(n,u,[&](uint16_t v, uint16_t link) {
+            if (v == s.parent[u] || s.closedGen[v] == s.generation || !allowed(v)) return;
+            Vec3 from = s.entryPoint[u], point;
+            float g = s.gScore[u] + Penalty(f,u);
+            float terrain = GetTerrainMultiplier(n.polys[u].area);
+            if (link == kInvalidPoly) {
+                Vec3 l,r;
+                float width;
+                if (!GetSharedPortal(n,u,v,l,r,width)) return;
+                point = Crossing(from,end,l,r);
+                g += terrain * from.distTo(point);
+            } else {
+                const auto& l = n.offMeshLinks[link];
+                bool forward = l.startPoly == u;
+                Vec3 takeoff = forward ? l.start : l.end;
+                point = forward ? l.end : l.start;
+                g += terrain * from.distTo(takeoff) + takeoff.distTo(point) + kLinkPenalty;
+            }
+            if (s.openGen[v] == s.generation && g >= s.gScore[v]) return;
+            s.parent[v] = u;
+            s.gScore[v] = g;
+            s.entryPoint[v] = point;
+            Push(s,v,g + weight*point.distTo(end));
+        });
+    }
+    return 0;
+}
+
+size_t AdvanceCorridor(const NavMeshData& n, uint16_t* c, size_t len, const Vec3& pos) {
+    if (!c || !len) return 0;
+    auto p = LocatePoly(n,pos);
+    for (size_t i = len; i > 0; --i) {
+        if (c[i-1] != p || p == kInvalidPoly) continue;
+        if (i > 1) std::move(c+i-1,c+len,c);
+        return len-i+1;
+    }
+    return len;
+}
+
+size_t FuseCorridorTail(const NavMeshData& n, uint16_t* c, size_t len, size_t cap, uint16_t target) {
+    if (!c || len > cap || target >= n.polyCount) return 0;
+    for (size_t i = 0; i < len; ++i) {
+        if (c[i] == target) return i+1;
+        if (c[i] >= n.polyCount) return 0;
+        bool adjacent = false;
+        Outgoing(n,c[i],[&](uint16_t v, uint16_t) { adjacent |= v == target; });
+        if (adjacent && i+1 < cap) {
+            c[i+1] = target;
+            return i+2;
+        }
+    }
+    return 0;
+}
+
+} // namespace reze::bot_brain

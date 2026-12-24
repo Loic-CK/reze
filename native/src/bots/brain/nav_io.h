@@ -1,0 +1,20 @@
+#pragma once
+
+#include "nav_types.h"
+#include <string>
+
+namespace reze::bot_brain {
+
+bool SerializeNavMesh(const NavMeshData& nav, std::vector<uint8_t>& out, std::string* err = nullptr);
+bool DeserializeNavMesh(const uint8_t* data, size_t size, NavMeshData& out, std::string* err = nullptr);
+// Blocking, cold-path operations. Paths must come from the trusted map loader.
+bool SaveNavMeshFile(const std::string& path, const NavMeshData& nav, std::string* err = nullptr);
+bool LoadNavMeshFile(const std::string& path, NavMeshData& out, std::string* err = nullptr);
+void BuildSpatialGrid(NavMeshData& nav);
+float PolyHeightAt(const NavMeshData& nav, const NavPoly& poly, Vec3 point);
+uint16_t LocatePoly(const NavMeshData& nav, const Vec3& pos, float maxZDelta = 96);
+bool GetSharedPortal(const NavMeshData& nav, uint16_t polyA, uint16_t polyB,
+                     Vec3& outLeft, Vec3& outRight, float& outWidth);
+bool IsPointInPoly2D(const NavMeshData& nav, uint16_t polyIdx, float x, float y, float eps = 0.05f);
+
+} // namespace reze::bot_brain

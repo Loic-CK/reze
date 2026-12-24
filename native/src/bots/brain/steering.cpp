@@ -1,0 +1,342 @@
+#include "steering.h"
+#include "nav_io.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numbers>
+
+namespace reze::bot_brain {
+namespace {
+constexpr float kPi = std::numbers::pi_v<float>;
+constexpr float kSector = 2*kPi/kSteeringSectors;
+constexpr float kHorizon = 1.5f;
+constexpr float kLookAhead = kDefaultRunSpeed * 0.14f;
+constexpr float a = 0.92387953f, b = 0.38268343f, c = 0.70710678f;
+constexpr Vec3 kDirs[kSteeringSectors] = {
+    {1,0,0},{a,b,0},{c,c,0},{b,a,0},{0,1,0},{-b,a,0},{-c,c,0},{-a,b,0},
+    {-1,0,0},{-a,-b,0},{-c,-c,0},{-b,-a,0},{0,-1,0},{b,-a,0},{c,-c,0},{a,-b,0}
+};
+
+Vec3 XY(Vec3 v) { return {v.x,v.y,0}; }
+float Cross(Vec3 u, Vec3 v) { return u.x*v.y - u.y*v.x; }
+float Area(Vec3 p, Vec3 q, Vec3 r) { return Cross(q-p,r-p); }
+Vec3 Perp(Vec3 v) { return {-v.y,v.x,0}; }
+
+bool Drop(const NavPoly& p) {
+    return std::find(p.neighbors,p.neighbors+p.vertCount,kBorderDropoff) != p.neighbors+p.vertCount;
+}
+
+void MaskBorders(const NavMeshData& n, const NavPoly& p, Vec3 pos, float* danger) {
+    for (int e = 0; e < p.vertCount; ++e) {
+        auto border = p.neighbors[e];
+        if (border != kBorderWall && border != kBorderDropoff) continue;
+        Vec3 start = n.verts[p.verts[e]];
+        Vec3 edge = XY(n.verts[p.verts[(e+1)%p.vertCount]]-start);
+        float len = edge.length();
+        if (len < 1e-6f) continue;
+        Vec3 along = edge*(1/len);
+        Vec3 inward = Perp(along);
+        if (inward.dot(p.center-start) < 0) inward = inward*(-1);
+        float gap = inward.dot(pos-start);
+        float buffer = border == kBorderDropoff ? kPlayerRadius : 0;
+        for (int i = 0; i < kSteeringSectors; ++i) {
+            float approach = -inward.dot(kDirs[i]);
+            if (approach <= 0 || gap - kLookAhead*approach > buffer) continue;
+            float t = std::max(0.f,(gap-buffer)/approach);
+            float s = along.dot(pos + kDirs[i]*t - start);
+            if (s >= -buffer && s <= len+buffer) danger[i] = 1;
+        }
+    }
+}
+
+void AvoidAgent(Vec3 pos, Vec3 vel, const BotAgentView& other, float* danger) {
+    if (std::abs(other.pos.z-pos.z) >= kStandHeight) return;
+    Vec3 w = XY(other.pos-pos), v = XY(vel-other.vel);
+    float aa = v.dot(v), bb = w.dot(v), cc = w.dot(w)-4*kPlayerRadius*kPlayerRadius;
+    float tau = 0;
+    if (cc > 0) {
+        float disc = bb*bb-aa*cc;
+        if (aa < 1e-6f || bb <= 0 || disc < 0) return;
+        tau = cc/(bb+std::sqrt(disc)); // equivalent smaller root without cancellation
+        if (tau > kHorizon) return;
+    }
+    Vec3 axis = (w-v*tau).normalized();
+    if (axis.lengthSq() == 0) axis = v.normalized();
+    for (int i = 0; i < kSteeringSectors; ++i) {
+        float cone = std::max(0.f,axis.dot(kDirs[i]));
+        danger[i] = std::max(danger[i],cone*(1-tau/kHorizon));
+    }
+}
+} // namespace
+
+bool ComputeFunnelTarget(const NavMeshData& n, const uint16_t* path, size_t len,
+                         const Vec3& pos, const Vec3& goal, float radius, FunnelResult& out) {
+    out = {};
+    if (!path || !len || path[0] >= n.polyCount || radius < 0) return false;
+    const auto& current = n.polys[path[0]];
+    Vec3 left = pos, right = pos, axisEnd = goal;
+    bool corner = false;
+    out.target = goal;
+    out.minPortalWidth = std::numeric_limits<float>::infinity();
+    // Only the first corner is needed. Keep scanning for width and validity after it.
+    for (size_t i = 1; i <= len; ++i) {
+        Vec3 l = goal, r = goal;
+        if (i < len) {
+            float width;
+            if (!GetSharedPortal(n,path[i-1],path[i],l,r,width)) return false;
+            const auto& prev = n.polys[path[i-1]];
+            const auto& next = n.polys[path[i]];
+            if (Area(prev.center,next.center,l) < Area(prev.center,next.center,r)) std::swap(l,r);
+            if (i == 1) axisEnd = (l+r)*0.5f;
+            out.minPortalWidth = std::min(out.minPortalWidth,width);
+            if (width < kBeamWidthThreshold || Drop(prev) || Drop(next)) {
+                Vec3 inset = (r-l)*(width > 0 ? std::min(0.5f,radius/width) : 0.5f);
+                l = l+inset;
+                r = r-inset;
+            }
+        }
+        if (corner) continue;
+        if (Area(pos,right,r) >= 0) {
+            if ((right-pos).length2D() < 1e-5f || Area(pos,left,r) <= 0) right = r;
+            else {
+                out.target = left;
+                corner = true;
+                continue;
+            }
+        }
+        if (Area(pos,left,l) <= 0) {
+            if ((left-pos).length2D() < 1e-5f || Area(pos,right,l) >= 0) left = l;
+            else {
+                out.target = right;
+                corner = true;
+            }
+        }
+    }
+    out.inBeamMode = out.minPortalWidth < kBeamWidthThreshold || (current.flags & BeamEdge)
+        || current.area == uint8_t(PolyArea::Beam)
+        || (current.minClearance > 0 && current.minClearance < kBeamWidthThreshold);
+    out.reachedGoal = len == 1 && pos.distTo(goal) <= std::max(radius,1.f);
+    out.tangent = XY(out.target-pos).normalized();
+    if (out.inBeamMode) {
+        Vec3 axis = XY(axisEnd-current.center).normalized();
+        out.crossTrackError = Cross(axis,pos-current.center);
+        float phi = -std::atan(4.f*out.crossTrackError/kDefaultRunSpeed);
+        out.tangent = out.tangent*std::cos(phi) + Perp(out.tangent)*std::sin(phi);
+    }
+    return true;
+}
+
+float FitParabolicPeakAngle(const float (&scores)[kSteeringSectors], int best, float& angle) {
+    best = (best%kSteeringSectors + kSteeringSectors)%kSteeringSectors;
+    float prev = scores[(best+kSteeringSectors-1)%kSteeringSectors];
+    float next = scores[(best+1)%kSteeringSectors];
+    float curvature = 2*scores[best]-prev-next;
+    float delta = curvature > 1e-6f ? std::clamp((next-prev)/(2*curvature),-0.5f,0.5f) : 0;
+    angle = (float(best)+delta)*kSector;
+    return delta;
+}
+
+bool FiniteVec(Vec3 v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
+                             const Vec3& vel, const Vec3& target, bool beamMode,
+                             const BotAgentView* bots, size_t count, int self,
+                             float (&interest)[kSteeringSectors], float (&danger)[kSteeringSectors],
+                             SteeringOutput& out) {
+    out = {};
+    if (p >= n.polyCount || (!bots && count) || !FiniteVec(pos) || !FiniteVec(vel) || !FiniteVec(target))
+        return false;
+    Vec3 g = XY(target).normalized(), v = XY(vel).normalized();
+    for (int i = 0; i < kSteeringSectors; ++i) {
+        interest[i] = std::max(0.f,g.dot(kDirs[i])) + 0.25f*std::max(0.f,v.dot(kDirs[i]));
+        danger[i] = 0;
+    }
+    MaskBorders(n,n.polys[p],pos,danger);
+    const BotAgentView* me = nullptr;
+    for (size_t j = 0; j < count; ++j)
+        if (bots[j].id == self) me = &bots[j];
+    for (size_t j = 0; j < count; ++j) {
+        if (!FiniteVec(bots[j].pos) || !FiniteVec(bots[j].vel)) continue;
+        if (bots[j].id == self || (beamMode && (!me || me->team == bots[j].team))) continue;
+        AvoidAgent(pos,vel,bots[j],danger);
+    }
+    out.minDanger = *std::min_element(danger,danger+kSteeringSectors);
+    out.allBlocked = out.minDanger >= 0.999f;
+    auto safe = [&](int i) { return danger[i] <= out.minDanger+0.001f; };
+    int best = -1;
+    for (int i = 0; i < kSteeringSectors; ++i) {
+        if (!safe(i)) interest[i] = 0;
+        else if (best < 0 || interest[i] > interest[best]) best = i;
+    }
+    out.bestSector = best;
+    out.peakInterest = interest[best];
+    out.angleRad = float(best)*kSector;
+    if (safe((best+kSteeringSectors-1)%kSteeringSectors) && safe((best+1)%kSteeringSectors))
+        FitParabolicPeakAngle(interest,best,out.angleRad);
+    if (!out.allBlocked) out.direction = {std::cos(out.angleRad),std::sin(out.angleRad),0};
+    return true;
+}
+
+JumpPlan EvaluateJumpKinematics(const Vec3& from, const Vec3& to, float gravity,
+                                float speed, float boost) {
+    JumpPlan plan;
+    if (!FiniteVec(from) || !FiniteVec(to) || !std::isfinite(gravity) || !std::isfinite(speed)
+        || !std::isfinite(boost) || gravity <= 0 || speed < 0) return plan;
+    plan.deltaZ = to.z-from.z;
+    plan.horizontalDist = (to-from).length2D();
+    float initial = std::sqrt(2*gravity*kGoldSrcJumpApex);
+    // Edge-to-edge gap: each hull may overhang its supporting edge by one radius.
+    float travel = std::max(0.f,plan.horizontalDist-2*kPlayerRadius);
+    for (bool twice : {false,true}) {
+        if (twice && !(boost > 0)) continue;
+        float apex = kGoldSrcJumpApex + (twice ? boost*boost/(2*gravity) : 0);
+        float rise = (initial + (twice ? boost : 0))/gravity;
+        for (bool duck : {false,true}) {
+            float drop = apex + (duck ? kDuckLift : 0) - plan.deltaZ;
+            if (drop < 0) continue;
+            float time = rise + std::sqrt(2*drop/gravity);
+            if (travel > speed*time) continue;
+            plan.feasible = true;
+            plan.needsCrouch = duck;
+            plan.needsDoubleJump = twice;
+            plan.airTimeSec = time;
+            plan.requiredHorizSpeed = travel/time;
+            return plan;
+        }
+    }
+    return plan;
+}
+
+namespace {
+// Columns of Rz(yaw) Ry(pitch) Rx(roll).
+struct Basis {
+    Vec3 x,y,z;
+    explicit Basis(Vec3 degrees) {
+        Vec3 r = degrees*(kPi/180);
+        float cp = std::cos(r.x), sp = std::sin(r.x);
+        float cy = std::cos(r.y), sy = std::sin(r.y);
+        float cr = std::cos(r.z), sr = std::sin(r.z);
+        x = {cy*cp,sy*cp,-sp};
+        y = {cy*sp*sr-sy*cr,sy*sp*sr+cy*cr,cp*sr};
+        z = {cy*sp*cr+sy*sr,sy*sp*cr-cy*sr,cp*cr};
+    }
+    Vec3 rotate(Vec3 v) const { return x*v.x+y*v.y+z*v.z; }
+};
+} // namespace
+
+Vec3 WorldToVehicleLocal(const Vec3& world, const VehicleFrame& frame) {
+    Basis basis(frame.angles);
+    Vec3 p = world-frame.origin;
+    return {basis.x.dot(p),basis.y.dot(p),basis.z.dot(p)};
+}
+
+Vec3 VehicleLocalToWorld(const Vec3& local, const VehicleFrame& frame) {
+    return frame.origin+Basis(frame.angles).rotate(local);
+}
+
+Vec3 ComputePlatformInheritedVelocity(const Vec3& world, const Vec3& localVel, const VehicleFrame& frame) {
+    Vec3 w = frame.angularVelocity, r = world-frame.origin;
+    Vec3 tangent{w.y*r.z-w.z*r.y,w.z*r.x-w.x*r.z,w.x*r.y-w.y*r.x};
+    return frame.linearVelocity + tangent + Basis(frame.angles).rotate(localVel);
+}
+
+bool IsBoardingPortalOpen(const Vec3& dock, const Vec3& deck, const VehicleFrame& frame,
+                          float maxDist, float maxSpeed) {
+    return dock.distTo(deck) <= maxDist && ComputePlatformInheritedVelocity(deck,{},frame).length() <= maxSpeed;
+}
+
+namespace {
+// Intersect the relative XY trajectory with a segment expanded by the hull.
+// The rectangle and the two circular caps form one convex time interval.
+bool Sweep(Vec3 pos, Vec3 vel, const LaserObstacle& laser, float horizon, float& enter, float& exit) {
+    Vec3 p = XY(pos-laser.start), v = XY(vel-laser.velocity);
+    Vec3 edge = XY(laser.end-laser.start);
+    float radius = kPlayerRadius + laser.radius;
+    enter = std::numeric_limits<float>::infinity();
+    exit = 0;
+    auto merge = [&](float lo, float hi) {
+        if (hi < 0 || hi < lo) return;
+        enter = std::min(enter,std::max(0.f,lo));
+        exit = std::max(exit,hi);
+    };
+    float speedSq = v.lengthSq();
+    for (Vec3 w : {p,p-edge}) {
+        float offset = w.lengthSq()-radius*radius;
+        if (speedSq < 1e-8f) {
+            if (offset <= 0) merge(0,std::numeric_limits<float>::infinity());
+            continue;
+        }
+        float dot = w.dot(v), disc = dot*dot-speedSq*offset;
+        if (disc < 0) continue;
+        float root = std::sqrt(disc);
+        merge((-dot-root)/speedSq,(-dot+root)/speedSq);
+    }
+    if (edge.lengthSq() > 1e-8f) {
+        Vec3 axis = edge.normalized();
+        float lo = 0, hi = std::numeric_limits<float>::infinity();
+        auto clip = [&](Vec3 dir, float low, float high) {
+            float x = p.dot(dir), speed = v.dot(dir);
+            if (std::abs(speed) < 1e-7f) return x >= low && x <= high;
+            float t0 = (low-x)/speed, t1 = (high-x)/speed;
+            lo = std::max(lo,std::min(t0,t1));
+            hi = std::min(hi,std::max(t0,t1));
+            return lo <= hi;
+        };
+        if (clip(axis,0,edge.length()) && clip(Perp(axis),-radius,radius)) merge(lo,hi);
+    }
+    // Preserve full dwell for a moving obstacle entering near the horizon.
+    if (!std::isfinite(exit)) exit = horizon;
+    return enter <= horizon;
+}
+} // namespace
+
+LaserDecision EvaluateLaserAvoidance(const Vec3& pos, const Vec3& vel,
+                                     const LaserObstacle* lasers, size_t count,
+                                     float gravity, float horizon) {
+    LaserDecision best;
+    if (!lasers || !FiniteVec(pos) || !FiniteVec(vel) || !std::isfinite(gravity)
+        || !std::isfinite(horizon) || gravity <= 0 || horizon <= 0) return best;
+    for (size_t i = 0; i < count; ++i) {
+        const auto& l = lasers[i];
+        if (!FiniteVec(l.start) || !FiniteVec(l.end) || !FiniteVec(l.velocity)
+            || !std::isfinite(l.radius) || !std::isfinite(l.halfHeight)) continue;
+        LaserDecision d;
+        if (!Sweep(pos,vel,l,horizon,d.tEnter,d.tExit)) continue;
+        d.laserIdx = static_cast<int>(i);
+        float vz = l.velocity.z-vel.z;
+        float z0 = vz*d.tEnter-pos.z, z1 = vz*d.tExit-pos.z;
+        float extent = l.radius+l.halfHeight;
+        float bottom = std::min(l.start.z,l.end.z)+std::min(z0,z1)-extent;
+        float top = std::max(l.start.z,l.end.z)+std::max(z0,z1)+extent;
+        if (bottom > kStandHeight || top < 0) d.action = LaserAction::StandSafe;
+        else if (bottom > kCrouchHeight) d.action = LaserAction::CrouchSafe;
+        else {
+            d.action = LaserAction::EvadeLateral;
+            float drop = kGoldSrcJumpApex+kDuckLift-top;
+            if (drop > 0) {
+                float rise = std::sqrt(2*kGoldSrcJumpApex/gravity);
+                float half = std::sqrt(2*drop/gravity);
+                float first = std::max(0.f,rise-half), last = rise+half;
+                d.tJumpMin = std::max(0.f,d.tExit-last);
+                d.tJumpMax = d.tEnter-first;
+                if (d.tJumpMax > d.tJumpMin) d.action = LaserAction::CrouchJump;
+            }
+            if (d.action == LaserAction::EvadeLateral) {
+                Vec3 lateral = Perp(XY(vel-l.velocity)).normalized();
+                if (lateral.lengthSq() == 0) lateral = XY(l.end-l.start).normalized();
+                if (lateral.lengthSq() == 0) lateral = {1,0,0};
+                d.evadeDir = lateral.dot(pos-(l.start+l.end)*0.5f) < 0 ? lateral*(-1) : lateral;
+            }
+        }
+        // A harmless overhead beam must not hide a later collision.
+        if (best.laserIdx < 0 || (best.action == LaserAction::StandSafe && d.action != best.action)
+            || ((best.action == LaserAction::StandSafe) == (d.action == LaserAction::StandSafe)
+                && d.tEnter < best.tEnter)) best = d;
+    }
+    return best;
+}
+
+} // namespace reze::bot_brain

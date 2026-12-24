@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added Phase 1 of the pure C++20 native bot brain (`native/src/bots/brain/`):
+  `.rezenav` v1 binary I/O with spatial grid lookup, L2-resident reverse-Dijkstra
+  escape flow field with incremental dirty-set updates and Pentheny congestion,
+  Crossing-Point A*, medial-axis narrow-beam funnel and 16-sector Context
+  Steering (3-point parabolic peak fit, Guy/Karamouzas TTC, CS 1.6 ballistic
+  jumps, local-space vehicle frames, swept-TTC laser arbiter), offline GoldSrc
+  BSP v30 NavMesh baker (`reze_navbake`, gated by `REZE_BUILD_TOOLS`), and
+  `-m32`/host unit suites (`test_bot_brain_cpp.py`, `test_nav_baker_cpp.py`).
 - Cloud Build reuses native ccache entries through GCS without pulling extra images. Only main builds refresh the cache.
 - Added a parallel Python test runner with configurable workers, slow modules first, and combined coverage reports.
 - Added behavioral tests for startup diagnostics, boss zones and commands,
