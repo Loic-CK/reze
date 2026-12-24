@@ -69,6 +69,38 @@ void Room() {
     CHECK(r.reachableSpawns == 1);
 }
 
+void SpawnRoom() {
+    BspGeometry geom;
+    Plane(geom, 0);
+    Plane(geom, 1024);
+    geom.spawnPoints = {{96,96,36}};
+    auto nav = Bake(geom);
+    auto r = VerifyNavMesh(geom, nav);
+    CHECK(r.passed && r.islandCount == 2 && nav.polys.at(r.goalPoly).center.x < 192);
+    CHECK(r.reachableSpawns == 1 && r.disconnectedSpawns == 0);
+
+    auto& trigger = geom.teleports.emplace_back();
+    trigger.classname = "trigger_teleport";
+    trigger.target = "exit";
+    trigger.mins = {64,64,0};
+    trigger.maxs = {128,128,72};
+    auto& dst = geom.teleportTargets.emplace_back();
+    dst.classname = "info_teleport_destination";
+    dst.targetname = "exit";
+    dst.origin = {1120,96,36};
+    geom.teleportTargets.push_back(dst);
+    nav = Bake(geom);
+    CHECK(nav.offMeshCount == 1);
+    const auto& link = nav.offMeshLinks.at(0);
+    CHECK(link.type == uint8_t(OffMeshType::Teleport) && !link.bidirectional);
+    r = VerifyNavMesh(geom, nav);
+    CHECK(r.passed && r.islandCount == 1 && nav.polys.at(r.goalPoly).center.x > 1024);
+    CHECK(r.reachableSpawns == 1 && r.disconnectedSpawns == 0);
+    geom.spawnPoints = {{1120,96,36}};
+    r = VerifyNavMesh(geom, nav);
+    CHECK(r.passed && nav.polys.at(r.goalPoly).center.x > 1024);
+}
+
 void Islands() {
     BspGeometry geom;
     Plane(geom, 0);
@@ -101,5 +133,6 @@ void Islands() {
 
 int main() {
     Room();
+    SpawnRoom();
     Islands();
 }

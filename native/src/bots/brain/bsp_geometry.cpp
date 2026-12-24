@@ -186,6 +186,7 @@ bool Entities(Bytes bytes, BspGeometry& g, size_t& remaining) {
         while (scan.Peek() != '}') {
             if (!scan.Quoted(key) || !scan.Quoted(value)) return false;
             if (key == "classname") e.classname = value;
+            if (key == "target") e.target = value;
             if (key == "targetname") e.targetname = value;
             if (key == "model") model = value;
             if (key == "solid") solid = value != "0";
@@ -200,6 +201,7 @@ bool Entities(Bytes bytes, BspGeometry& g, size_t& remaining) {
         const auto& name = e.classname;
         if (name == "info_player_start" || name == "info_player_counterterrorist"
             || name == "info_player_deathmatch") g.spawnPoints.push_back(e.origin);
+        if (name == "info_teleport_destination") g.teleportTargets.push_back(e);
         if (!model.starts_with('*')) continue;
         const char* end = model.data()+model.size();
         auto result = std::from_chars(model.data()+1, end, e.modelIndex);
@@ -210,6 +212,7 @@ bool Entities(Bytes bytes, BspGeometry& g, size_t& remaining) {
         e.mins = sub.mins+e.origin;
         e.maxs = sub.maxs+e.origin;
         if (!Finite(e.mins) || !Finite(e.maxs)) return false;
+        if (name == "trigger_teleport") g.teleports.push_back(e);
         if (name == "func_ladder") g.ladders.push_back(e);
         if (name == "func_train" || name == "func_tracktrain" || name == "func_plat")
             g.vehicles.push_back(e);

@@ -92,6 +92,64 @@ Vec3 Crossing(Vec3 from, Vec3 goal, Vec3 l, Vec3 r) {
 }
 } // namespace
 
+size_t SelectReachableGoals(const NavMeshData& nav, const Vec3* spawnPoints, size_t spawnCount,
+                            const uint16_t* preferredGoals, size_t preferredCount,
+                            uint16_t* outGoals, size_t maxGoals) {
+    if (!nav.polyCount || nav.polyCount > kMaxPolys || !outGoals || !maxGoals) return 0;
+    auto safe = [&](uint16_t p) {
+        return p < nav.polyCount && (nav.polys[p].flags & Passable)
+            && !(nav.polys[p].flags & LethalHazard);
+    };
+
+    // Multi-source Dijkstra using the same fixed-capacity frontier as the flow field.
+    AStarScratch search;
+    Begin(search);
+    auto& dist = search.fScore;
+    dist.fill(kInf);
+    Vec3 avg{};
+    for (size_t i = 0; spawnPoints && i < spawnCount; ++i) {
+        avg = avg + spawnPoints[i];
+        auto p = LocatePoly(nav, spawnPoints[i], 96.f);
+        if (safe(p) && dist[p] != 0) Push(search, p, 0);
+    }
+    avg = spawnPoints && spawnCount ? avg * (1.f / float(spawnCount)) : nav.polys[0].center;
+    const bool seeded = search.openCount != 0;
+    while (search.openCount) {
+        auto u = Pop(search);
+        Outgoing(nav, u, [&](uint16_t v, uint16_t) {
+            if (!safe(v)) return;
+            float cost = dist[u] + nav.polys[u].center.distTo(nav.polys[v].center);
+            if (cost < dist[v]) Push(search, v, cost);
+        });
+    }
+
+    size_t count = 0;
+    std::array<bool, kMaxPolys> selected{};
+    for (size_t i = 0; preferredGoals && i < preferredCount && count < maxGoals; ++i) {
+        auto p = preferredGoals[i];
+        if (!safe(p) || (seeded && !std::isfinite(dist[p])) || selected[p]) continue;
+        selected[p] = true;
+        outGoals[count++] = p;
+    }
+    if (count) return count;
+
+    float best = -1, bestRange = -1;
+    uint16_t goal = kInvalidPoly;
+    for (uint16_t i = 0; i < nav.polyCount; ++i) {
+        if (!safe(i) || (seeded && !std::isfinite(dist[i]))) continue;
+        float range = (nav.polys[i].center - avg).lengthSq();
+        float score = seeded ? dist[i] : range;
+        if (score > best || (score == best && range > bestRange)) {
+            best = score;
+            bestRange = range;
+            goal = i;
+        }
+    }
+    if (goal == kInvalidPoly) return 0;
+    outGoals[0] = goal;
+    return 1;
+}
+
 float GetTerrainMultiplier(uint8_t area) {
     switch (PolyArea(area)) {
         case PolyArea::Hazard: return 100;

@@ -50,6 +50,16 @@ NavMeshData Grid(int cols, int rows, float w = 100, float h = 100) {
     return n;
 }
 
+void ReachableGoals() {
+    auto n = Grid(5,1);
+    n.polys[3].flags |= LethalHazard;
+    Vec3 spawn = n.polys[0].center;
+    uint16_t preferred[]{4,3,1,1}, goals[2]{};
+    CHECK(SelectReachableGoals(n,&spawn,1,preferred,4,goals,2) == 1 && goals[0] == 1);
+    CHECK(SelectReachableGoals(n,&spawn,1,preferred,2,goals,2) == 1 && goals[0] == 2);
+    CHECK(SelectReachableGoals(n,nullptr,0,preferred,4,goals,2) == 2 && goals[0] == 4 && goals[1] == 1);
+}
+
 void Codec() {
     auto n = Grid(2,1);
     n.bspChecksum = 0x12345678;
@@ -89,28 +99,16 @@ void Codec() {
         CHECK(parsed.bspChecksum == n.bspChecksum);
     };
     constexpr size_t poly = 43+8*12, off = poly+2*52, vehicle = off+42;
-    corrupt(0,0);
-    corrupt(4,2);
     for (int i : {13,15,17,18}) corrupt(i,255);
     again = bytes;
     again[45] = 0xc0;
     again[46] = 0x7f; // quiet NaN in vertex 0
     CHECK(!DeserializeNavMesh(again.data(),again.size(),parsed));
-    corrupt(poly,2);
-    corrupt(poly,7);
-    corrupt(poly+20,8);
-    corrupt(poly+22,2);
-    corrupt(poly+27,0xc2); // negative width
-    corrupt(poly+7,0xbf);
-    corrupt(off+24,2);
-    corrupt(off+26,2);
-    corrupt(off+40,1);
-    corrupt(vehicle+4,65);
-    corrupt(vehicle+7,2);
-    corrupt(vehicle+44,2);
-    corrupt(vehicle+46,1);
-    corrupt(vehicle+48+48+20,4);
-    corrupt(vehicle+48+48+22,1);
+    for (auto [offset, value] : std::initializer_list<std::pair<size_t,uint8_t>>{
+        {0,0}, {4,2}, {poly,2}, {poly,7}, {poly+20,8}, {poly+22,2}, {poly+27,0xc2}, {poly+7,0xbf},
+        {off+24,2}, {off+26,2}, {off+40,1}, {vehicle+4,65}, {vehicle+7,2},
+        {vehicle+44,2}, {vehicle+46,1}, {vehicle+48+48+20,4}, {vehicle+48+48+22,1}})
+        corrupt(offset,value);
     link.vehicleIdx = -2;
     CHECK(!SerializeNavMesh(n,again));
     link.vehicleIdx = 0;
@@ -602,7 +600,8 @@ void Runtime() {
     ghost.nodeCount = 2;
     ghost.nodes[0].polyRef = 0;
     ghost.nodes[1].polyRef = 1;
-    ghost.nodes[0].edgeCount = ghost.edgeCount = ghost.edges[0].toNode = 1;
+    ghost.nodes[0].edgeCount = 1;
+    ghost.edgeCount = ghost.edges[0].toNode = 1;
     ghost.edges[0].actionProbQ8[uint8_t(ActionPrimitive::CrouchJump)] = 200;
     ghost.bspChecksum = 5;
     auto ghostPath = (nav/"ze-1.X.rezeghost").string();
@@ -683,6 +682,7 @@ void Runtime() {
 
 int main() {
     Runtime();
+    ReachableGoals();
     Codec();
     Capacity();
     Doors();

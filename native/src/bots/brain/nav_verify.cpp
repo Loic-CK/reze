@@ -22,8 +22,10 @@ bool Finite(Vec3 v) {
 
 bool ValidLink(const OffMeshLink& link, uint16_t count) {
     if (link.startPoly >= count || link.endPoly >= count || !Finite(link.start)
-        || !Finite(link.end) || link.start.distTo(link.end) <= 1.f) return false;
+        || !Finite(link.end)) return false;
     auto type = OffMeshType(link.type);
+    if (type == OffMeshType::Teleport) return link.startPoly != link.endPoly;
+    if (link.start.distTo(link.end) <= 1.f) return false;
     return (type != OffMeshType::Jump && type != OffMeshType::CrouchJump)
         || EvaluateJumpKinematics(link.start, link.end).feasible;
 }
@@ -37,7 +39,8 @@ void IndexIslands(const NavMeshData& nav, NavVerifyReport& r) {
     }
     for (const auto& link : nav.offMeshLinks) {
         edges[link.startPoly].push_back(link.endPoly);
-        if (link.bidirectional) edges[link.endPoly].push_back(link.startPoly);
+        // Islands measure weak connectivity. The flow field checks travel direction.
+        edges[link.endPoly].push_back(link.startPoly);
     }
     r.polyIsland.assign(nav.polyCount, kInvalidPoly);
     std::vector<uint16_t> queue;
@@ -53,24 +56,6 @@ void IndexIslands(const NavMeshData& nav, NavVerifyReport& r) {
             }
         }
     }
-}
-
-uint16_t SelectGoal(const BspGeometry& geom, const NavMeshData& nav) {
-    if (!nav.polyCount) return kInvalidPoly;
-    Vec3 origin{};
-    for (auto sp : geom.spawnPoints) origin = origin + sp;
-    origin = geom.spawnPoints.empty() ? nav.polys[0].center : origin * (1.f / float(geom.spawnPoints.size()));
-    float best = -1;
-    uint16_t goal = kInvalidPoly;
-    for (uint16_t i = 0; i < nav.polyCount; ++i) {
-        const auto& p = nav.polys[i];
-        float d = (p.center - origin).lengthSq();
-        if ((p.flags & Passable) && !(p.flags & LethalHazard) && d > best) {
-            best = d;
-            goal = i;
-        }
-    }
-    return goal;
 }
 
 void CheckCoverage(const BspGeometry& geom, const NavMeshData& nav, const BakeConfig& cfg, NavVerifyReport& r) {
@@ -165,7 +150,7 @@ NavVerifyReport VerifyNavMesh(const BspGeometry& geom, const NavMeshData& input,
     }
     nav.offMeshCount = uint16_t(nav.offMeshLinks.size());
     IndexIslands(nav, r);
-    r.goalPoly = SelectGoal(geom, nav);
+    SelectReachableGoals(nav, geom.spawnPoints.data(), geom.spawnPoints.size(), nullptr, 0, &r.goalPoly, 1);
     if (r.goalPoly != kInvalidPoly) r.mainGoalIsland = r.polyIsland[r.goalPoly];
     NavMeshFlowSoA flow;
     InitFlowState(nav, flow);

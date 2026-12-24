@@ -4,6 +4,9 @@
 
 namespace reze::bot_brain {
 
+size_t SelectReachableGoals(const NavMeshData& nav, const Vec3* spawnPoints, size_t spawnCount,
+                            const uint16_t* preferredGoals, size_t preferredCount,
+                            uint16_t* outGoals, size_t maxGoals);
 void InitFlowState(const NavMeshData& nav, NavMeshFlowSoA& flow);
 float GetTerrainMultiplier(uint8_t area);
 void RebuildFlowField(const NavMeshData& nav, NavMeshFlowSoA& flow,

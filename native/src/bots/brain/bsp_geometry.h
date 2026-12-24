@@ -22,6 +22,7 @@ struct BspEntityVolume {
     std::string classname, targetname;
     int32_t modelIndex = -1;
     Vec3 origin{}, mins{}, maxs{};
+    std::string target{};
 };
 
 struct BspGeometry {
@@ -33,6 +34,7 @@ struct BspGeometry {
     std::vector<Vec3> spawnPoints;
     std::vector<BspEntityVolume> ladders, vehicles;
     std::vector<BspEntityVolume> objectives;
+    std::vector<BspEntityVolume> teleports, teleportTargets;
 };
 
 bool LoadBspGeometry(const std::string& bspPath, BspGeometry& out, std::string* err = nullptr);

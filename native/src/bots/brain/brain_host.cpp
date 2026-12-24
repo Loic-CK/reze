@@ -15,6 +15,7 @@
 #include <limits>
 #include <memory>
 #include <string_view>
+#include <vector>
 
 namespace reze::bot_brain {
 namespace {
@@ -66,39 +67,21 @@ bool g_DisableCombatOverride = false, g_BypassDoorsOverride = false;
 IausProfile persistentProfile{};
 
 void SelectGoals(HostState& h, const BspMapData& map) {
-    bool selected[kMaxPolys]{};
-    auto add = [&](uint16_t p) {
-        if (p < h.nav.polyCount && !selected[p]) {
-            selected[p] = true;
-            h.goals[h.goalCount++] = p;
-        }
-    };
-    for (const auto& obj : map.objectives)
-        if (obj.isEscape) add(LocatePoly(h.nav, obj.position));
-    if (!h.goalCount)
-        for (const auto& vehicle : h.nav.vehicles) add(vehicle.dockWorldPoly);
-    if (h.goalCount) return;
-
-    Vec3 spawn{};
-    int count = 0;
+    std::vector<Vec3> spawns;
     for (const auto& e : map.entities) {
-        if (e.classname == "info_player_start" || e.classname == "info_player_deathmatch") {
-            spawn = spawn + e.origin;
-            ++count;
-        }
+        if (e.classname == "info_player_start" || e.classname == "info_player_counterterrorist"
+            || e.classname == "info_player_deathmatch") spawns.push_back(e.origin);
     }
-    spawn = count ? spawn * (1.f / static_cast<float>(count)) : h.nav.polys[0].center;
-    uint16_t farthest = 0;
-    float best = -1;
-    for (uint16_t i = 0; i < h.nav.polyCount; ++i) {
-        const auto& p = h.nav.polys[i];
-        const float d = (p.center - spawn).lengthSq();
-        if ((p.flags & Passable) && !(p.flags & LethalHazard) && d > best) {
-            best = d;
-            farthest = i;
-        }
+    std::vector<uint16_t> preferred;
+    for (const auto& obj : map.objectives) {
+        if (!obj.isEscape) continue;
+        auto p = LocatePoly(h.nav, obj.position);
+        if (p < h.nav.polyCount) preferred.push_back(p);
     }
-    add(farthest);
+    if (preferred.empty())
+        for (const auto& vehicle : h.nav.vehicles) preferred.push_back(vehicle.dockWorldPoly);
+    h.goalCount = SelectReachableGoals(h.nav, spawns.data(), spawns.size(),
+                                       preferred.data(), preferred.size(), h.goals, kMaxPolys);
 }
 
 // BSP lump indices are provisional. Match brush models to live edicts on the cold path.
@@ -565,8 +548,10 @@ TraceStatus GetTraceStatus() {
 }
 
 void SetTestOverrides(bool disableCombat, bool bypassDoors) {
+    const bool doorsChanged = g_BypassDoorsOverride != bypassDoors;
     g_DisableCombatOverride = disableCombat;
     g_BypassDoorsOverride = bypassDoors;
+    if (doorsChanged && host) ResetRound();
 }
 
 bool IsCombatDisabled() { return g_DisableCombatOverride; }

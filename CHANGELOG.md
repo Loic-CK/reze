@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added Track 2 of the automated bot QA backbone: hardened `.rezetrace` binary
+  decoder (`scripts/bot_qa/trace_reader.py`), tick-level LTL invariants and
+  deterministic 5-layer root-cause classifier (`scripts/bot_qa/invariants.py`),
+  self-contained HTML/SVG diagnostic reports (`scripts/bot_qa/report_html.py`),
+  staged curriculum runner `Stages -1..3` (`scripts/bot_qa/curriculum.py`,
+  `scripts/bot_train.py curriculum`), Stage 0/1 overrides
+  (`reze.bots.setTestOverrides`, `reze_bot_testmode`), map-agnostic
+  spawn-reachable goal selection (`SelectReachableGoals` shared by
+  `brain_host.cpp` and `nav_verify.cpp`), and GoldSrc
+  `trigger_teleport` → `info_teleport_destination` off-mesh link synthesis.
+
 - Added Track 1 of the automated bot QA backbone: Stage -1 offline static
   NavMesh verifier (`nav_verify.{h,cpp}` + `reze_navbake --verify`,
   `--verify-json`, `--strict-verify`) checking island reachability from all

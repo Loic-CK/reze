@@ -122,6 +122,27 @@ void Links(const BspGeometry& geom, Grid& grid, const BakeConfig& cfg, NavMeshDa
         nav.offMeshLinks.push_back(l);
         ++stats.ladderLinks;
     }
+    for (const auto& tp : geom.teleports) {
+        if (nav.offMeshLinks.size() == kMaxOffMeshLinks) break;
+        if (tp.target.empty()) continue;
+        OffMeshLink l;
+        l.start = (tp.mins + tp.maxs) * 0.5f;
+        l.startPoly = Nearest(nav, l.start, 128.f);
+        if (l.startPoly == kInvalidPoly) continue;
+        l.type = uint8_t(OffMeshType::Teleport);
+        l.bidirectional = 0;
+        for (const auto& dst : geom.teleportTargets) {
+            if (nav.offMeshLinks.size() == kMaxOffMeshLinks) break;
+            if (tp.target != dst.targetname) continue;
+            l.end = dst.origin;
+            l.endPoly = Nearest(nav, l.end, 128.f);
+            if (l.endPoly == kInvalidPoly || l.startPoly == l.endPoly) continue;
+            if (std::any_of(nav.offMeshLinks.begin(), nav.offMeshLinks.end(), [&](const auto& existing) {
+                return existing.startPoly == l.startPoly && existing.endPoly == l.endPoly;
+            })) continue;
+            nav.offMeshLinks.push_back(l);
+        }
+    }
     std::vector<uint16_t> comp(nav.polyCount,kInvalidPoly), queue;
     std::vector<Bounds> boxes;
     for (uint16_t i = 0; i < nav.polyCount; ++i) {
@@ -151,7 +172,7 @@ void Links(const BspGeometry& geom, Grid& grid, const BakeConfig& cfg, NavMeshDa
             if (p.neighbors[e] < nav.polyCount) skip[p.neighbors[e]] = i;
         for (const auto& l : nav.offMeshLinks) {
             if (l.startPoly == i) skip[l.endPoly] = i;
-            if (l.endPoly == i) skip[l.startPoly] = i;
+            if (l.bidirectional && l.endPoly == i) skip[l.startPoly] = i;
         }
         for (uint16_t j = 0; j < nav.polyCount; ++j) {
             if (skip[j] == i) continue;
