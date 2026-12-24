@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added behavioral tests for profile authentication and commands, RPG menus and
+  gameplay listeners, and EZ compatibility event forwarding and ambience timers.
+
 ### Changed
 
 - Upgraded production runtime images (`scripts/docker/production.Dockerfile`,
