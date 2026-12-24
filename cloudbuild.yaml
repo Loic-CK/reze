@@ -44,6 +44,7 @@ steps:
         fi
 
   - id: 'check-release-line'
+    waitFor: ['-']
     name: '${_REGISTRY_IMAGE}/${_CI_LINT_IMAGE_REF}'
     entrypoint: 'bash'
     env:
@@ -72,7 +73,7 @@ steps:
       - '-c'
       - |
         ./scripts/gitops-check.sh --skip-build
-        python3 -m unittest discover -s tests -p "test_*.py" -v
+        python3 scripts/ci/run_tests_parallel.py --exclude test_release_pipeline_publish.py --exclude test_ez_compat.py
 
   - id: 'build-native'
     name: '${_REGISTRY_IMAGE}/${_CI_NATIVE_IMAGE_REF}'
@@ -80,6 +81,9 @@ steps:
     entrypoint: 'bash'
     env:
       - 'SHORT_SHA=$SHORT_SHA'
+      - 'PROJECT_ID=$PROJECT_ID'
+      - 'BRANCH_NAME=$BRANCH_NAME'
+      - 'BASE_BRANCH=$_BASE_BRANCH'
     args:
       - '-euo'
       - 'pipefail'
@@ -89,7 +93,14 @@ steps:
           echo "[cloudbuild] Skipping build-native."
           exit 0
         fi
+        export CCACHE_DIR=/workspace/.ccache CCACHE_MAXSIZE=250M
+        python3 scripts/ci/gcs_cache.py restore --bucket "$${PROJECT_ID}_cloudbuild" --object reze-cache/ccache-bullseye.tar.gz --dir "$$CCACHE_DIR" || true
         ./scripts/ci/build-and-package.sh "$$SHORT_SHA"
+        ccache -s || true
+        if [[ "$$BRANCH_NAME" == "main" && -z "$$BASE_BRANCH" ]]; then
+          ccache -c || true
+          python3 scripts/ci/gcs_cache.py save --bucket "$${PROJECT_ID}_cloudbuild" --object reze-cache/ccache-bullseye.tar.gz --dir "$$CCACHE_DIR" || true
+        fi
 
   - id: 'native-abi-contract'
     name: '${_REGISTRY_IMAGE}/${_CI_LINT_IMAGE_REF}'
@@ -101,9 +112,11 @@ steps:
       - '-c'
       - |
         if [[ -f .ci-skip-native ]]; then
-          echo "[cloudbuild] Skipping native-abi-contract."
+          echo "[cloudbuild] Skipping native-abi-contract; running deferred release/ez_compat tests."
+          python3 -m unittest tests/test_release_pipeline_publish.py tests/test_ez_compat.py -v
           exit 0
         fi
+        python3 -m unittest tests/test_release_pipeline_publish.py -v
         REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v
 
   - id: 'native-sdk-tests'

@@ -14,6 +14,8 @@ import tempfile
 import threading
 import unittest
 
+import yaml
+
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -51,19 +53,51 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn("${_REGISTRY_IMAGE}/${_CI_LINT_IMAGE_REF}", text)
         self.assertIn("${_REGISTRY_IMAGE}/${_CI_NATIVE_IMAGE_REF}", text)
         self.assertIn("scripts/run-nightly-e2e.sh", text)
-        # Wave 1 secret-scan starts immediately; hygiene and native build run concurrently after check-skip.
-        self.assertEqual(text.count("waitFor: ['-']"), 1)
+        # Wave 1 starts both independent checks; hygiene and native build run concurrently after check-skip.
+        self.assertEqual(text.count("waitFor: ['-']"), 2)
+        self.assertIn("./scripts/gitops-check.sh --skip-build\n        python3 scripts/ci/run_tests_parallel.py", text)
+        self.assertIn("CCACHE_DIR=/workspace/.ccache", text)
         self.assertEqual(text.count("waitFor: ['check-skip']"), 2)
         self.assertNotIn(".ci-skip-all", text)
         self.assertNotIn(".ci-release-tag", text)
         self.assertNotRegex(text, r"(?<!\$)\$REF_NAME\b")
 
+    def test_native_cache_only_saved_for_main_push(self):
+        steps = yaml.safe_load((ROOT / "cloudbuild.yaml").read_text())["steps"]
+        step = next(step for step in steps if step["id"] == "build-native")
+        for entry in ("PROJECT_ID=$PROJECT_ID", "BRANCH_NAME=$BRANCH_NAME",
+                      "BASE_BRANCH=$_BASE_BRANCH", "SHORT_SHA=$SHORT_SHA"):
+            self.assertIn(entry, step["env"])
+        script = step["args"][-1]
+        cache = ('--bucket "$${PROJECT_ID}_cloudbuild" --object reze-cache/ccache-bullseye.tar.gz '
+                 '--dir "$$CCACHE_DIR" || true')
+        self.assertIn("export CCACHE_DIR=/workspace/.ccache CCACHE_MAXSIZE=250M", script)
+        self.assertIn(f"python3 scripts/ci/gcs_cache.py restore {cache}", script)
+        self.assertIn(f"python3 scripts/ci/gcs_cache.py save {cache}", script)
+        # Execute the actual guard with stub tools and no workspace writes.
+        stubs = """
+        python3() { echo "$2"; }
+        ccache() { echo "$1"; }
+        build() { echo build; }
+        """
+        script = script.replace("$$", "$").replace("./scripts/ci/build-and-package.sh", "build")
+        with tempfile.TemporaryDirectory() as tmp:
+            for branch, base in (("main", ""), ("main", "main"), ("feature", ""), ("feature", "main")):
+                env = dict(os.environ, PROJECT_ID="project", SHORT_SHA="abc", BRANCH_NAME=branch, BASE_BRANCH=base)
+                result = subprocess.check_output(["bash", "-euc", stubs + script], cwd=tmp, env=env, text=True)
+                expected = ["restore", "build", "-s"]
+                if branch == "main" and not base:
+                    expected.extend(["-c", "save"])
+                self.assertEqual(result.splitlines(), expected)
+
     def test_cloudbuild_inline_scripts_escape_shell_variables(self):
-        builtin_subs = ("REF_NAME", "BRANCH_NAME", "TAG_NAME", "SHORT_SHA", "COMMIT_SHA")
+        builtin_subs = ("REF_NAME", "BRANCH_NAME", "TAG_NAME", "SHORT_SHA", "COMMIT_SHA",
+                        "PROJECT_ID", "BASE_BRANCH", "CCACHE_DIR")
         block_re = re.compile(r"(?m)^(?P<indent>\s*)-\s*\|\s*\n(?P<body>(?:(?P=indent)\s+.*\n|\s*\n)*)")
         assign_re = re.compile(r"(?m)^\s*([A-Za-z_][A-Za-z0-9_]*)=")
         for name in (
             "cloudbuild.yaml",
+            "cloudbuild.sonar.yaml",
             "cloudbuild.release.yaml",
             "cloudbuild.ci-builder.yaml",
             "cloudbuild.website-sync.yaml",

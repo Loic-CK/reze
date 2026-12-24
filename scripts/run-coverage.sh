@@ -44,8 +44,7 @@ done
 echo "[run-coverage.sh] Output directory: $OUT_DIR"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
-    echo "[DRY-RUN] Python: python3 -m coverage run --source=scripts --omit='tests/*' --data-file \"$OUT_DIR/.coverage\" -m unittest discover -s tests -p \"test_*.py\""
-    echo "[DRY-RUN] Python: python3 -m coverage xml --data-file \"$OUT_DIR/.coverage\" -o \"$OUT_DIR/python-coverage.xml\""
+    echo "[DRY-RUN] Python: python3 scripts/ci/run_tests_parallel.py --coverage-dir \"$OUT_DIR\""
     echo "[DRY-RUN] Node:   node --experimental-vm-modules --test --experimental-test-coverage --test-reporter=lcov --test-coverage-exclude='tests/**' tests/*_test.mjs > \"$OUT_DIR/lcov.info\""
     if [[ "$SKIP_CPP" -eq 1 ]]; then
         echo "[DRY-RUN] C++:    skipped (--ci / --no-cpp)"
@@ -55,53 +54,59 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     exit 0
 fi
 
-mkdir -p "$OUT_DIR"
+mkdir -p "$OUT_DIR" || exit 1
+OUT_DIR="$(cd "$OUT_DIR" && pwd -P)" || exit 1
 OVERALL_RC=0
 
-# 1. Python coverage (optional: requires `coverage` package)
-if python3 -m coverage --version >/dev/null 2>&1; then
-    echo "[run-coverage.sh] Running Python unittest under coverage.py..."
-    if (
-        cd "$ROOT_DIR" &&
-        python3 -m coverage run --source=scripts --omit='tests/*' --data-file "$OUT_DIR/.coverage" -m unittest discover -s tests -p "test_*.py" &&
-        python3 -m coverage xml --data-file "$OUT_DIR/.coverage" -o "$OUT_DIR/python-coverage.xml" &&
-        python3 -m coverage report --data-file "$OUT_DIR/.coverage" > "$OUT_DIR/python-coverage.txt"
-    ); then
+# Keep each job's diagnostics together, even when both fail.
+(
+    if ! python3 -m coverage --version >/dev/null 2>&1; then
+        echo "[INFO] Python 'coverage' module not installed; skipping Python coverage (install with: pip install coverage)."
+        exit 0
+    fi
+    if python3 "$ROOT_DIR/scripts/ci/run_tests_parallel.py" --coverage-dir "$OUT_DIR"; then
         echo "[run-coverage.sh] [PASS] Python coverage written to $OUT_DIR/python-coverage.xml"
     else
         echo "[run-coverage.sh] [FAIL] Python coverage run failed" >&2
-        OVERALL_RC=1
+        exit 1
     fi
-else
-    echo "[INFO] Python 'coverage' module not installed; skipping Python coverage (install with: pip install coverage)."
-fi
+) > "$OUT_DIR/python.log" 2>&1 &
+python_pid=$!
 
-# 2. Node LCOV coverage across standalone tests/*_test.mjs
-if command -v node >/dev/null 2>&1; then
-    mapfile -t MJS_TESTS < <(find "$ROOT_DIR/tests" -maxdepth 1 -type f -name '*_test.mjs' | LC_ALL=C sort)
-    if [[ "${#MJS_TESTS[@]}" -gt 0 ]]; then
-        LCOV_FILE="$OUT_DIR/lcov.info"
-        echo "[run-coverage.sh] Running Node LCOV coverage across ${#MJS_TESTS[@]} test file(s)..."
-        if (
-            cd "$ROOT_DIR" &&
-            node --experimental-vm-modules --test --experimental-test-coverage \
-                --test-reporter=lcov --test-coverage-exclude='tests/**' \
-                "${MJS_TESTS[@]}" > "$LCOV_FILE.tmp" &&
-            [[ -s "$LCOV_FILE.tmp" ]] &&
-            mv "$LCOV_FILE.tmp" "$LCOV_FILE"
-        ); then
-            echo "[run-coverage.sh] [PASS] Node LCOV coverage written to $LCOV_FILE"
+(
+    # 2. Node LCOV coverage across standalone tests/*_test.mjs
+    if command -v node >/dev/null 2>&1; then
+        shopt -s nullglob
+        MJS_TESTS=("$ROOT_DIR"/tests/*_test.mjs)
+        if [[ "${#MJS_TESTS[@]}" -gt 0 ]]; then
+            LCOV_FILE="$OUT_DIR/lcov.info"
+            echo "[run-coverage.sh] Running Node LCOV coverage across ${#MJS_TESTS[@]} test file(s)..."
+            if (
+                cd "$ROOT_DIR" &&
+                node --experimental-vm-modules --test --experimental-test-coverage \
+                    --test-reporter=lcov --test-coverage-exclude='tests/**' \
+                    "${MJS_TESTS[@]}" > "$LCOV_FILE.tmp" &&
+                [[ -s "$LCOV_FILE.tmp" ]] &&
+                mv "$LCOV_FILE.tmp" "$LCOV_FILE"
+            ); then
+                echo "[run-coverage.sh] [PASS] Node LCOV coverage written to $LCOV_FILE"
+            else
+                rm -f "$LCOV_FILE.tmp"
+                echo "[run-coverage.sh] [FAIL] Node LCOV coverage run failed" >&2
+                exit 1
+            fi
         else
-            rm -f "$LCOV_FILE.tmp"
-            echo "[run-coverage.sh] [FAIL] Node LCOV coverage run failed" >&2
-            OVERALL_RC=1
+            echo "[INFO] No tests/*_test.mjs files found; skipping Node LCOV coverage."
         fi
     else
-        echo "[INFO] No tests/*_test.mjs files found; skipping Node LCOV coverage."
+        echo "[INFO] node not installed; skipping Node LCOV coverage."
     fi
-else
-    echo "[INFO] node not installed; skipping Node LCOV coverage."
-fi
+) > "$OUT_DIR/node.log" 2>&1 &
+node_pid=$!
+
+wait "$python_pid" || OVERALL_RC=1
+wait "$node_pid" || OVERALL_RC=1
+cat "$OUT_DIR/python.log" "$OUT_DIR/node.log" || OVERALL_RC=1
 
 # 3. C++ gcov (optional: only when not skipped and build/native contains .gcno artifacts)
 if [[ "$SKIP_CPP" -eq 1 ]]; then

@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Cloud Build reuses native ccache entries and Sonar plugins through GCS without pulling extra images. Only main builds refresh the caches.
+- Added a parallel Python test runner with configurable workers, slow modules first, and combined coverage reports.
 - Added behavioral tests for startup diagnostics, boss zones and commands,
   RPG web sessions and authentication, and director round and reload state.
 - Added v3.1.0 roadmap specs for starter human classes, special rounds and seasonal overlays, NextClient weapon assets, and cosmetic VIP transparency (#11–#14).
@@ -19,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Run Python and Node coverage concurrently, start independent Cloud Build checks together, and reuse the CI image’s Java and available Node runtimes for Sonar scans.
 - Excluded HLDS-dependent C++ host and bridge code from Sonar coverage while
   retaining full CFamily static and taint analysis.
 - Upgraded production runtime images (`scripts/docker/production.Dockerfile`,
