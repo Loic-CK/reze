@@ -11,11 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added a parallel Python test runner with configurable workers, slow modules first, and combined coverage reports.
+
 - Added v3.1.0 roadmap specs for starter human classes, special rounds and seasonal overlays, NextClient weapon assets, and cosmetic VIP transparency (#11–#14).
 - Added behavioral tests for profile authentication and commands, RPG menus and
   gameplay listeners, and EZ compatibility event forwarding and ambience timers.
 
 ### Changed
+
+- Run Python and Node coverage concurrently, start independent Cloud Build checks together, and reuse the CI image’s Java and available Node runtimes for Sonar scans.
 
 - Upgraded production runtime images (`scripts/docker/production.Dockerfile`,
   `scripts/docker/Dockerfile` `server-base`, and `scripts/backup.sh`) to Debian

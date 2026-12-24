@@ -51,8 +51,10 @@ class TestGcpCiConfig(unittest.TestCase):
         self.assertIn("${_REGISTRY_IMAGE}/${_CI_LINT_IMAGE_REF}", text)
         self.assertIn("${_REGISTRY_IMAGE}/${_CI_NATIVE_IMAGE_REF}", text)
         self.assertIn("scripts/run-nightly-e2e.sh", text)
-        # Wave 1 secret-scan starts immediately; hygiene and native build run concurrently after check-skip.
-        self.assertEqual(text.count("waitFor: ['-']"), 1)
+        # Wave 1 starts both independent checks; hygiene and native build run concurrently after check-skip.
+        self.assertEqual(text.count("waitFor: ['-']"), 2)
+        self.assertIn("./scripts/gitops-check.sh --skip-build\n        python3 scripts/ci/run_tests_parallel.py", text)
+        self.assertIn("CCACHE_DIR=/workspace/.ccache", text)
         self.assertEqual(text.count("waitFor: ['check-skip']"), 2)
         self.assertNotIn(".ci-skip-all", text)
         self.assertNotIn(".ci-release-tag", text)

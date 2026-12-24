@@ -46,7 +46,7 @@ steps:
 
   - id: 'export-compile-commands'
     name: '${_REGISTRY_IMAGE}/ci-native:bullseye'
-    waitFor: ['check-sonar-config']
+    waitFor: ['-']
     entrypoint: 'bash'
     args:
       - '-c'
@@ -70,7 +70,10 @@ steps:
 
   - id: 'run-coverage'
     name: '${_REGISTRY_IMAGE}/ci-lint:trixie'
-    waitFor: ['check-sonar-config']
+    waitFor: ['-']
+    env:
+      # Avoid racing export-compile-commands while it replaces ./sdk.
+      - 'REZE_SDK_ROOT=/nonexistent'
     entrypoint: 'bash'
     args:
       - '-c'
@@ -89,7 +92,7 @@ steps:
 
   - id: 'fetch-history'
     name: '${_REGISTRY_IMAGE}/ci-lint:trixie'
-    waitFor: ['check-sonar-config']
+    waitFor: ['-']
     env:
       - 'BRANCH_NAME=$BRANCH_NAME'
     entrypoint: 'bash'
@@ -114,7 +117,7 @@ steps:
 
   - id: 'sonar-scan'
     name: '${_REGISTRY_IMAGE}/ci-lint:trixie'
-    waitFor: ['export-compile-commands', 'run-coverage', 'fetch-history']
+    waitFor: ['check-sonar-config', 'export-compile-commands', 'run-coverage', 'fetch-history']
     secretEnv: ['SONAR_TOKEN']
     entrypoint: 'bash'
     args:
@@ -140,7 +143,13 @@ steps:
           scanner="$$tmp/sonar-scanner-$$version/bin/sonar-scanner"
           chmod +x "$$scanner"
         fi
+        NODE_ARG=()
+        if command -v node >/dev/null 2>&1; then
+          NODE_ARG=("-Dsonar.nodejs.executable=$$(command -v node)")
+        fi
         "$$scanner" \
+          -Dsonar.scanner.skipJreProvisioning=true \
+          "$${NODE_ARG[@]}" \
           -Dsonar.organization="${_SONAR_ORG}" \
           -Dsonar.projectKey="${_SONAR_PROJECT_KEY}" \
           -Dsonar.qualitygate.wait="${_SONAR_WAIT_GATE}" \
