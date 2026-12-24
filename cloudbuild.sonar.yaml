@@ -118,9 +118,6 @@ steps:
   - id: 'sonar-scan'
     name: '${_REGISTRY_IMAGE}/ci-lint:trixie'
     waitFor: ['check-sonar-config', 'export-compile-commands', 'run-coverage', 'fetch-history']
-    env:
-      - 'PROJECT_ID=$PROJECT_ID'
-      - 'BRANCH_NAME=$BRANCH_NAME'
     secretEnv: ['SONAR_TOKEN']
     entrypoint: 'bash'
     args:
@@ -150,19 +147,13 @@ steps:
         if command -v node >/dev/null 2>&1; then
           NODE_ARG=("-Dsonar.nodejs.executable=$$(command -v node)")
         fi
-        mkdir -p /workspace/.sonar-cache/cache
-        python3 scripts/ci/gcs_cache.py restore --bucket "$${PROJECT_ID}_cloudbuild" --object reze-cache/sonar-cache.tar.gz --dir /workspace/.sonar-cache/cache || true
         "$$scanner" \
-          -Dsonar.userHome=/workspace/.sonar-cache \
           -Dsonar.scanner.skipJreProvisioning=true \
           "$${NODE_ARG[@]}" \
           -Dsonar.organization="${_SONAR_ORG}" \
           -Dsonar.projectKey="${_SONAR_PROJECT_KEY}" \
           -Dsonar.qualitygate.wait="${_SONAR_WAIT_GATE}" \
           -Dsonar.working.directory=/tmp/.scannerwork
-        if [[ "$$BRANCH_NAME" == "main" ]]; then
-          python3 scripts/ci/gcs_cache.py save --bucket "$${PROJECT_ID}_cloudbuild" --object reze-cache/sonar-cache.tar.gz --dir /workspace/.sonar-cache/cache || true
-        fi
 
 timeout: '1200s'
 
