@@ -510,7 +510,7 @@ export const rootConfigSchema = object({
   }),
   bots: object({
     brain: object({ enabled: boolean() }),
-    backend: string(),
+    backend: string({ oneOf: ["yapb", "native"] }),
     target_total: integer({ min: 0, max: 32 }),
     seeding: object({
       preset: string({ oneOf: ["transparent_dead_hour", "human_triggered", "off"] }),

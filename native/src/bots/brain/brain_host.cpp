@@ -524,6 +524,20 @@ bool SetProfile(const BrainProfile& p) {
     return true;
 }
 
+int FindNearestNavPoly(const Vec3& origin, float maxDistance) {
+    if (!host || !std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z)) return -1;
+    const int poly = LocatePoly(host->nav, origin);
+    Vec3 center;
+    if (!GetNavPolyOrigin(poly, center) || (maxDistance > 0 && origin.distTo(center) > maxDistance)) return -1;
+    return poly;
+}
+
+bool GetNavPolyOrigin(int poly, Vec3& out) {
+    if (!host || poly < 0 || poly >= host->nav.polyCount) return false;
+    out = host->nav.polys[poly].center;
+    return true;
+}
+
 BrainStatus GetStatus() {
     if (!host) return {enabled};
     const auto& n = host->nav;

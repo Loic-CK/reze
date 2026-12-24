@@ -6,7 +6,7 @@ import { clamp } from "../../core/utils.js";
 import * as director from "../../modules/director.js";
 import * as bosses from "../bosses.js";
 import * as weapons from "../weapons.js";
-import { MAX_BOTS, TASK_FOLLOW_USER, TASK_NAMES, readConfig, syncBehavior } from "./config.js";
+import { MAX_BOTS, TASK_FOLLOW_USER, TASK_NAMES, readConfig, resolveTransparentStatus, syncBehavior } from "./config.js";
 import { createHazards } from "./hazards.js";
 import { createNavigation } from "./navigation.js";
 import { createProgression } from "./progression.js";
@@ -16,6 +16,8 @@ import { createVehicles } from "./vehicles.js";
 const UNAVAILABLE_LOG_INTERVAL_SEC = 30;
 const QUOTA_OVERRIDE_STATE = "bots.yapb.quota_override";
 
+const BACKEND_OVERRIDE_STATE = "bots.backend_override";
+let backendOverride = null;
 let available = false;
 let initialized = false;
 let quotaOverride = null;
@@ -64,7 +66,12 @@ function isMovementHeld() {
   return Boolean(core.isCountdownHold?.());
 }
 
+function activeBackend() {
+  return backendOverride ?? getCachedConfig().backend;
+}
+
 function syncBrain() {
+  reze.bots?.setBackend?.(activeBackend());
   const wasActive = isNativeBrainActive();
   const config = getCachedConfig();
   reze.bots?.setBrainEnabled?.(config.brain.enabled);
@@ -79,7 +86,7 @@ function isNativeBrainActive() {
 function checkAvailable() {
   try {
     available = Boolean(
-      getCachedConfig().backend === "yapb" &&
+      (activeBackend() === "yapb" || activeBackend() === "native") &&
       reze.bots &&
       typeof reze.bots.available === "function" &&
       reze.bots.available()
@@ -116,7 +123,9 @@ function logUnavailable() {
   const now = Number(reze.server.realTime) || 0;
   if (now - lastUnavailableLog < UNAVAILABLE_LOG_INTERVAL_SEC) return;
   lastUnavailableLog = now;
-  reze.server.error("[ReZE YaPB] YaPB backend unavailable; bot quota/director control disabled.");
+  reze.server.error(activeBackend() === "native"
+    ? "[ReZE Bots] Native backend unavailable."
+    : "[ReZE YaPB] YaPB backend unavailable; bot quota/director control disabled.");
 }
 
 function clearBotState(id) {
@@ -151,7 +160,7 @@ function runSyncBehavior({ checkGraph = true, isAvailable = checkAvailable() } =
   const shouldWarnGraph =
     checkGraph &&
     (Number(reze.bots.count?.() ?? 0) > 0 || Number(reze.server?.gameTime ?? 0) > 1);
-  return syncBehavior(getCachedConfig(), {
+  return syncBehavior({ ...getCachedConfig(), backend: activeBackend() }, {
     getDesiredPersonality: (id, def) => tactics?.getDesiredPersonality(id, def) ?? def,
     breakableHealthLimitOverride: hazards?.getBreakableBossLimit?.() ?? 0,
     ignoreEnemiesOverride: hazards?.shouldIgnoreEnemies?.() ?? false,
@@ -159,7 +168,9 @@ function runSyncBehavior({ checkGraph = true, isAvailable = checkAvailable() } =
       ? () => {
           if (warnedMissingGraph) return;
           warnedMissingGraph = true;
-          reze.server.print?.("[ReZE YaPB] Warning: no navigation graph (.graph) loaded for this map.");
+          reze.server.print?.(activeBackend() === "native"
+            ? "[ReZE Bots] Warning: no navigation mesh loaded for this map."
+            : "[ReZE YaPB] Warning: no navigation graph (.graph) loaded for this map.");
         }
       : undefined,
   });
@@ -265,18 +276,9 @@ export function getStatus() {
         return Number.isFinite(value) ? value : fallback;
       }
     : (_name, fallback) => fallback;
-  const showLatency = Math.trunc(readCvar("yb_show_latency", seeding.transparentBotTag ? 1 : 0));
-  const showAvatars = Math.trunc(readCvar("yb_show_avatars", 0));
-  const joinAfterPlayer = Math.trunc(
-    readCvar("yb_join_after_player", seeding.preset === "human_triggered" || seeding.joinAfterPlayer ? 1 : 0)
-  );
-  const transparent =
-    showLatency === 1 &&
-    showAvatars === 0 &&
-    (!seeding.forbidFakePing || showLatency !== 2);
   return {
     available,
-    backend: config.backend,
+    backend: activeBackend(),
     brain: reze.bots?.brainStatus?.() ?? { enabled: false, active: false, navLoaded: false },
     version,
     quota: available ? Number(reze.bots.quota?.() ?? 0) : 0,
@@ -284,10 +286,7 @@ export function getStatus() {
     targetTotal: config.targetTotal,
     desiredQuota: desiredQuota(),
     seedingPreset: seeding.preset,
-    transparent,
-    showLatency,
-    showAvatars,
-    joinAfterPlayer: joinAfterPlayer === 1,
+    ...resolveTransparentStatus(activeBackend(), seeding, readCvar),
     forbidFakePing: seeding.forbidFakePing,
     moved: metrics.moved,
     travelMax: Math.round(metrics.maxTravel),
@@ -305,7 +304,7 @@ function commandStatus() {
   const target = progression?.getActiveTarget?.(roundKey);
   const brain = status.brain.active
     ? `native(polys=${status.brain.polyCount},objs=${status.brain.objectCount})`
-    : "yapb";
+    : status.backend === "native" ? "fallback" : "yapb";
   const ghost = status.brain.ghostLoaded
     ? ` ghost=1(nodes=${status.brain.ghostNodes},links=${status.brain.ghostLinks})`
     : "";
@@ -313,7 +312,7 @@ function commandStatus() {
     ? target.targetname || target.target || target.model || (target.bspIndex ? `#${target.bspIndex}` : "-")
     : "-";
   reze.server.print(
-    `[ReZE YaPB] backend=${status.backend} available=${status.available} version=${status.version} ` +
+    `[ReZE ${status.backend === "native" ? "Bots" : "YaPB"}] backend=${status.backend} available=${status.available} version=${status.version} ` +
     `bots=${status.bots} quota=${status.quota}/${status.desiredQuota} ` +
     `target_total=${status.targetTotal} moved=${status.moved} ` +
     `travel_max=${status.travelMax} stuck=${status.stuck} following=${status.following} ` +
@@ -362,6 +361,21 @@ function commandDiagnostic() {
   }
 }
 
+function commandBackend(args = []) {
+  if (args.length) {
+    const mode = args[0];
+    if (args.length !== 1 || !["yapb", "native", "reset"].includes(mode)) {
+      reze.server.print("[ReZE Bots] Usage: reze_bot_backend [yapb|native|reset]");
+      return;
+    }
+    backendOverride = mode === "reset" ? null : mode;
+    syncBrain();
+    runSyncBehavior({ checkGraph: false });
+    reconcileQuota();
+  }
+  reze.server.print(`[ReZE Bots] backend=${activeBackend()} available=${checkAvailable()}`);
+}
+
 function commandQuota(args = []) {
   if (args.length === 0) {
     reze.server.print(`[ReZE YaPB] quota=${getStatus().quota} desired=${getStatus().desiredQuota}`);
@@ -382,7 +396,14 @@ function runTacticalTicks(isAvailable = checkAvailable()) {
   tactics.tickZombies(roundKey);
 }
 
+function savedBackend() {
+  const mode = reze.state?.get?.(BACKEND_OVERRIDE_STATE);
+  return mode === "native" || mode === "yapb" ? mode : null;
+}
+
 export function snapshotBots() {
+  if (backendOverride === null) reze.state?.del?.(BACKEND_OVERRIDE_STATE);
+  else reze.state?.set?.(BACKEND_OVERRIDE_STATE, backendOverride);
   if (quotaOverride === null) {
     reze.state?.del?.(QUOTA_OVERRIDE_STATE);
     return;
@@ -391,11 +412,17 @@ export function snapshotBots() {
 }
 
 export function restoreBots() {
+  backendOverride = savedBackend();
+  reze.state?.del?.(BACKEND_OVERRIDE_STATE);
   const savedOverride = reze.state?.get?.(QUOTA_OVERRIDE_STATE);
   reze.state?.del?.(QUOTA_OVERRIDE_STATE);
   if (Number.isInteger(savedOverride) && savedOverride >= 0) {
     quotaOverride = savedOverride;
-    if (initialized) reconcileQuota();
+  }
+  if (initialized) {
+    syncBrain();
+    runSyncBehavior({ checkGraph: false });
+    reconcileQuota();
   }
 }
 
@@ -411,6 +438,7 @@ export function cleanupBots() {
   navigation = null;
   hazards = null;
   available = false;
+  backendOverride = null;
   quotaOverride = null;
   lastUnavailableLog = -Infinity;
   baselineOrigins.clear();
@@ -422,6 +450,7 @@ export function cleanupBots() {
 }
 
 export function initBots() {
+  if (!initialized) backendOverride = savedBackend();
   const pendingOverride = reze.state?.get?.(QUOTA_OVERRIDE_STATE);
   quotaOverride = Number.isInteger(pendingOverride) && pendingOverride >= 0 ? pendingOverride : null;
   if (initialized) {
@@ -467,6 +496,7 @@ export function initBots() {
   syncBrain();
   checkAvailable();
 
+  if (reze.bots?.setBackend) reze.registerCommand("reze_bot_backend", commandBackend);
   reze.registerCommand("reze_bot_status", commandStatus);
   reze.registerCommand("reze_bot_diagnostic", commandDiagnostic);
   reze.registerCommand("reze_bot_quota", commandQuota);

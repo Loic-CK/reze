@@ -1488,7 +1488,11 @@
           "additionalProperties": true
         },
         "backend": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "yapb",
+            "native"
+          ]
         },
         "target_total": {
           "type": "integer",

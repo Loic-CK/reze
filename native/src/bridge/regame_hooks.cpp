@@ -1,13 +1,12 @@
 #include "bridge/regame_internal.h"
+#include "bridge/native_bots.h"
 #include "bridge/ez_compat_host.h"
 
 namespace reze::regame_bridge {
 
 std::array<bool, reze::kMaxPlayers + 1> g_PrevAttack2Pressed{};
 
-// ============================================================================
 // ReGameDLL 5.30 Hookchain Handlers
-// ============================================================================
 
 void Hook_CSGameRules_RestartRound(IReGameHook_CSGameRules_RestartRound* chain) {
     bool completeReset = false;
@@ -79,6 +78,7 @@ void Hook_CBasePlayer_Spawn(IReGameHook_CBasePlayer_Spawn* chain, CBasePlayer* p
     chain->callNext(pPlayer);
     if (!pPlayer || !pPlayer->pev) return;
     const int id = IndexOfEnt(pPlayer);
+    if (reze::native_bots::IsBot(id)) pPlayer->pev->flags |= FL_FAKECLIENT;
     if (id >= 1 && id <= MaxClientsSafe() && pPlayer->pev->deadflag == DEAD_NO && pPlayer->pev->health > 0.0f) {
         if (pPlayer->m_iTeam == CT || pPlayer->m_iTeam == TERRORIST) {
             g_AirJumpsUsed[id] = 0;
@@ -106,11 +106,19 @@ void Hook_CBasePlayer_Killed(IReGameHook_CBasePlayer_Killed* chain, CBasePlayer*
     }
 }
 
+static bool BotFriendlyFire(int victim, int attacker) {
+    if (victim < 1 || victim > MaxClientsSafe() || attacker < 1 || attacker > MaxClientsSafe() ||
+        victim == attacker || !reze::engine::IsPlayerBot(attacker)) return false;
+    const auto team = reze::engine::GetPlayerTeam(victim);
+    return (team == reze::CsTeam::CT || team == reze::CsTeam::Terrorist) && team == reze::engine::GetPlayerTeam(attacker);
+}
+
 void Hook_CBasePlayer_TraceAttack(IReGameHook_CBasePlayer_TraceAttack* chain, CBasePlayer* pPlayer,
                                   entvars_t* pevAttacker, float flDamage, Vector& vecDir,
                                   TraceResult* ptr, int bitsDamageType) {
     const int victim = IndexOfEnt(pPlayer);
     const int attacker = (pevAttacker && pevAttacker->pContainingEntity) ? IndexOf(pevAttacker->pContainingEntity) : 0;
+    if (BotFriendlyFire(victim, attacker)) return;
     const int hitgroup = ptr ? ptr->iHitgroup : 0;
     if (victim >= 1 && victim <= MaxClientsSafe()) {
         reze::Vec3 dir = ToVec3(vecDir);
@@ -129,6 +137,7 @@ BOOL Hook_CBasePlayer_TakeDamage(IReGameHook_CBasePlayer_TakeDamage* chain, CBas
     const int victim = IndexOfEnt(pPlayer);
     const int inflictor = (pevInflictor && pevInflictor->pContainingEntity) ? IndexOf(pevInflictor->pContainingEntity) : 0;
     const int attacker = (pevAttacker && pevAttacker->pContainingEntity) ? IndexOf(pevAttacker->pContainingEntity) : 0;
+    if (BotFriendlyFire(victim, attacker)) return FALSE;
     const int hitgroup = pPlayer ? pPlayer->m_LastHitGroup : 0;
     if (victim >= 1 && victim <= MaxClientsSafe()) {
         const auto res = reze::events::OnPlayerTakeDamage(victim, inflictor, attacker, flDamage, bitsDamageType, hitgroup);
@@ -332,7 +341,7 @@ void Hook_PM_Move(IReGameHook_PM_Move* chain, playermove_t* pm, int server) {
             if (e) e->v.button = pm->cmd.buttons;
         }
 
-        if (!ov.active) ApplyBotMotorCommand(id, pm);
+        if (!ov.active && !reze::native_bots::IsBot(id)) ApplyBotMotorCommand(id, pm);
 
         const bool aliveNow = !pm->dead && !pm->spectator && reze::engine::IsPlayerAlive(id);
         const bool attack2Now = aliveNow && ((pm->cmd.buttons & IN_ATTACK2) != 0);

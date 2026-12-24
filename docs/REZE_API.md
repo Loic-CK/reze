@@ -68,11 +68,13 @@ reze.on("player_take_damage", (event) => {
 
 ### `reze.bots`
 
-Native bot brain and external YaPB adapter.
+Bot brain with selectable GoldSrc fakeclient or YaPB backend.
 
 | Kind | Member | Description |
 |---|---|---|
-| method | `backend(): "yapb" | "unavailable"` |  |
+| method | `backend(): "yapb" | "native" | "unavailable"` |  |
+| method | `setBackend(backend: "yapb" | "native"): boolean` |  |
+| method | `setNativeConfig(difficulty: number, personality: number, thinkFps: number, namePrefix: string): void` |  |
 | method | `available(): boolean` |  |
 | method | `version(): string` |  |
 | method | `list(): number[]` |  |

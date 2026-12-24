@@ -2,6 +2,7 @@
 #include "bridge/ez_compat_host.h"
 #include "bridge/nextclient.h"
 #include "bots/yapb_backend.h"
+#include "bridge/native_bots.h"
 #include "world/stripper.h"
 #include "world/unprecacher.h"
 
@@ -34,6 +35,7 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
     reze::internal::OnBridgeMapStart();
     reze::nextclient::OnServerActivate();
     reze::yapb::Load(g_CstrikeDir);
+    reze::native_bots::OnMapStart();
 
     g_LastTick10Hz = gpGlobals ? static_cast<double>(gpGlobals->time) : 0.0;
     g_Tick10HzCounter = 0;
@@ -53,6 +55,7 @@ void MM_ServerDeactivate() {
     reze::bot_brain::OnMapEnd();
     reze::nextclient::OnServerDeactivate();
     reze::ez_compat::OnMapEnd();
+    reze::native_bots::OnMapEnd();
     reze::yapb::Shutdown();
     reze::internal::OnBridgeMapEnd();
     reze::lasers::ClearAll();
@@ -93,6 +96,7 @@ void MM_StartFrame() {
     const auto lasersT0 = std::chrono::steady_clock::now();
     reze::lasers::Tick(now);
     reze::bot_brain::Tick(now);
+    reze::native_bots::Tick(now);
     reze::world_ui::Tick(now);
     reze::boss_motor::Tick(now);
     const double lasersMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lasersT0).count();
@@ -168,6 +172,7 @@ void MM_ClientDisconnect(edict_t* pEntity) {
             g_HideMask[h] &= ~PlayerBit(id);
         }
         reze::lasers::OnPlayerDisconnect(id);
+        reze::native_bots::OnClientDisconnect(id);
         reze::bot_brain::OnPlayerDisconnect(id);
         reze::world_ui::OnPlayerDisconnect(id);
         reze::engine::SetBotCombatOverride(id, nullptr);

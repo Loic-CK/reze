@@ -111,6 +111,7 @@ add_library(reze_mm_i386 SHARED
     src/plugin.cpp
     src/bridge/plugin_host_state.cpp
     src/bridge/plugin_callbacks.cpp
+    src/bridge/native_bots.cpp
     src/bridge/train_unblock.cpp
     src/bridge/plugin_rehlds_bridge.cpp
     src/bridge/plugin_exports.cpp
@@ -140,6 +141,7 @@ add_library(reze_mm_i386 SHARED
     src/boss_motor.cpp
     src/world/boss_motion.cpp
     src/bots/yapb_backend.cpp
+    src/bots/bot_backend.cpp
     src/js_host.cpp
     src/js/state.cpp
     src/js/modules.cpp
@@ -184,6 +186,7 @@ set_source_files_properties(
     src/plugin.cpp
     src/bridge/plugin_host_state.cpp
     src/bridge/plugin_callbacks.cpp
+    src/bridge/native_bots.cpp
     src/bridge/train_unblock.cpp
     src/bridge/plugin_rehlds_bridge.cpp
     src/bridge/plugin_exports.cpp

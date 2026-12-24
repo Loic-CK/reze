@@ -720,6 +720,7 @@ struct BotMotorCommand {
     double expiresAt = 0.0;
 };
 bool SetBotMotorCommand(int id, const BotMotorCommand* cmd);
+bool GetBotMotorCommand(int id, BotMotorCommand& out);
 void ClearAllBotMotorCommands();
 
 void ExecuteRadiusDamage(const Vec3& origin, int inflictor, int attacker, float damage, float radius, int damageBits);
@@ -1053,6 +1054,8 @@ void Tick(double gameTime);
 void SetEnabled(bool enabled);
 void SetHold(bool hold);
 BrainStatus GetStatus();
+int FindNearestNavPoly(const Vec3& origin, float maxDistance = 0.0f);
+bool GetNavPolyOrigin(int poly, Vec3& out);
 
 } // namespace bot_brain
 

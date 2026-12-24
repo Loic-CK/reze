@@ -332,6 +332,8 @@ JSValue BossMotor_clear(JSContext* /*ctx*/, JSValueConst /*tv*/, int /*argc*/, J
 JSValue BossMotor_setCommand(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue BossMotor_getState(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue BossMotor_pushNearby(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue Bots_setBackend(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
+JSValue Bots_setNativeConfig(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_getBackend(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_getAvailable(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_getVersion(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);

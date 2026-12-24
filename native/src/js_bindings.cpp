@@ -387,6 +387,8 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
 
     // bots
     JSValue botsObj = JS_NewObject(ctx);
+    SetMethod(ctx, botsObj, "setBackend", Bots_setBackend, 1);
+    SetMethod(ctx, botsObj, "setNativeConfig", Bots_setNativeConfig, 4);
     SetMethod(ctx, botsObj, "backend", Bots_getBackend, 0);
     SetMethod(ctx, botsObj, "available", Bots_getAvailable, 0);
     SetMethod(ctx, botsObj, "version", Bots_getVersion, 0);

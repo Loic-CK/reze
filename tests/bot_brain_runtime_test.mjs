@@ -4,12 +4,23 @@ import vm from "node:vm";
 
 const context = vm.createContext({});
 const domain = {};
+const state = new Map(), cvars = [], settings = [];
+let backend;
+const cvar = name => { cvars.push(name); return 0; };
 const handlers = new Map(), commands = new Map(), calls = [], prints = [], switches = [];
 const on = (name, fn) => handlers.set(name, fn);
 const emit = (name, payload = {}) => handlers.get(name)(payload);
 let enabled, hold, countdown = false, navLoaded = true, quota = 0, x = 0;
 let ghostLoaded = false, recording = false, target;
 const bots = {
+  setBackend(mode) { backend = mode; return true; },
+  setNativeConfig: (...args) => settings.push(["native", ...args]),
+  setDifficulty: (...args) => settings.push(["difficulty", ...args]),
+  setPersonality: (...args) => settings.push(["personality", ...args]),
+  getChatMode: () => "off",
+  setChatMode: (...args) => settings.push(["chat", ...args]),
+  hasGraph: () => false,
+  count: () => 1,
   startRecording(id) {
     target = id;
     if (recording || id > 32) return false;
@@ -41,7 +52,11 @@ const bots = {
 const mocks = {
   reze: {
     bots, on, players: { all: () => [] },
-    server: { print: line => prints.push(line) },
+    state: { set: (k, v) => state.set(k, v), get: k => state.get(k), del: k => state.delete(k) },
+    server: {
+      print: line => prints.push(line), getCvarFloat: cvar, getCvarString: cvar,
+      setCvarFloat: cvar, setCvarString: cvar,
+    },
     registerCommand: (key, fn) => commands.set(key, fn),
   },
   "../../core/config.js": {
@@ -55,6 +70,7 @@ const mocks = {
 const chat = [], resets = [];
 for (const name of ["Hazards", "Vehicles", "Navigation", "Tactics", "Progression"]) {
   const sub = {
+    getDesiredPersonality: (_, fallback) => fallback,
     getRecoveryCount: () => 0, getPhase: () => "RUSH",
     onDefendStart: (_, only) => chat.push(["start", only]),
     onDefendEnd: (_, only) => chat.push(["end", only]),
@@ -167,6 +183,55 @@ domain.brain.enabled = true;
 navLoaded = false;
 runEvents();
 assert.deepEqual(calls, fallback);
+const select = commands.get("reze_bot_backend");
+assert.equal(backend, "yapb");
+assert.ok(cvars.includes("yb_show_latency"));
+navLoaded = true;
+domain.backend = "native";
+domain.seeding = { name_prefix: "[ZE] " };
+domain.behavior = { difficulty: 4, think_fps: 45 };
+settings.length = cvars.length = 0;
+emit("reload");
+assert.equal(backend, "native");
+assert.deepEqual(settings, [
+  ["native", 4, 1, 45, "[ZE] "], ["difficulty", 1, 4], ["personality", 1, 1], ["chat", 1, "manual"],
+]);
+assert.equal(api.getStatus().transparent, true);
+select();
+assert.equal(prints.at(-1), "[ReZE Bots] backend=native available=true");
+assert.deepEqual(cvars, []);
+select(["invalid"]);
+assert.match(prints.at(-1), /Usage/);
+assert.equal(backend, "native");
+select(["yapb"]);
+assert.equal(backend, "yapb");
+assert.ok(cvars.includes("yb_show_latency"));
+api.snapshotBots();
+assert.equal(state.get("bots.backend_override"), "yapb");
+api.cleanupBots();
+api.initBots();
+assert.equal(backend, "yapb");
+api.restoreBots();
+assert.equal(api.getStatus().backend, "yapb");
+assert.equal(state.has("bots.backend_override"), false);
+select(["reset"]);
+assert.equal(backend, "native");
+api.snapshotBots();
+assert.equal(state.has("bots.backend_override"), false);
+domain.backend = "unknown";
+emit("reload");
+assert.equal(backend, "yapb");
+cvars.length = 0;
+select(["native"]);
+emit("reload");
+assert.equal(api.getStatus().backend, "native");
+prints.length = 0;
+emit("tick_1hz");
+assert.deepEqual(cvars, []);
+assert.ok(!prints.some(line => line.includes("Warning")));
+select(["reset"]);
+assert.equal(backend, "yapb");
+navLoaded = false;
 delete bots.setBrainEnabled;
 delete bots.setBrainHold;
 delete bots.brainStatus;

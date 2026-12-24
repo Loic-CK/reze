@@ -1,6 +1,6 @@
 #include "js_bindings/internal.h"
 
-#include "bots/yapb_backend.h"
+#include "bots/bot_backend.h"
 
 namespace reze::vm_internal {
 namespace {
@@ -30,20 +30,20 @@ bool RequireInteger(JSContext* ctx, JSValueConst val, const char* errMsg, int& o
 }
 
 JSValue GetBackend(JSContext* ctx) {
-    return JS_NewString(ctx, yapb::Available() ? "yapb" : "unavailable");
+    return JS_NewString(ctx, bots_backend::Available() ? bots_backend::BackendName().c_str() : "unavailable");
 }
 
 JSValue GetAvailable(JSContext* ctx) {
-    return JS_NewBool(ctx, yapb::Available());
+    return JS_NewBool(ctx, bots_backend::Available());
 }
 
 JSValue GetVersion(JSContext* ctx) {
-    const std::string version = yapb::Version();
+    const std::string version = bots_backend::Version();
     return JS_NewString(ctx, version.c_str());
 }
 
 JSValue GetList(JSContext* ctx) {
-    const auto bots = yapb::List();
+    const auto bots = bots_backend::List();
     JSValue result = JS_NewArray(ctx);
     for (size_t i = 0; i < bots.size(); ++i) {
         JS_SetPropertyUint32(ctx, result, static_cast<uint32_t>(i), JS_NewInt32(ctx, bots[i]));
@@ -52,13 +52,13 @@ JSValue GetList(JSContext* ctx) {
 }
 
 JSValue GetCount(JSContext* ctx) {
-    return JS_NewInt32(ctx, static_cast<int>(yapb::List().size()));
+    return JS_NewInt32(ctx, static_cast<int>(bots_backend::List().size()));
 }
 
 JSValue IsBot(JSContext* ctx, int argc, JSValueConst* argv) {
     int entity = 0;
     if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
-    return JS_NewBool(ctx, yapb::IsBot(entity));
+    return JS_NewBool(ctx, bots_backend::IsBot(entity));
 }
 
 JSValue Add(JSContext* ctx, int argc, JSValueConst* argv) {
@@ -67,7 +67,7 @@ JSValue Add(JSContext* ctx, int argc, JSValueConst* argv) {
         if (!JS_IsBool(argv[0])) return JS_ThrowTypeError(ctx, "queue must be a boolean");
         queue = JS_ToBool(ctx, argv[0]) > 0;
     }
-    return JS_NewBool(ctx, yapb::AddBot(queue));
+    return JS_NewBool(ctx, bots_backend::AddBot(queue));
 }
 
 JSValue Kick(JSContext* ctx, int argc, JSValueConst* argv) {
@@ -79,11 +79,11 @@ JSValue Kick(JSContext* ctx, int argc, JSValueConst* argv) {
         silent = GetPropBool(ctx, argv[1], "silent", false);
         reduceQuota = GetPropBool(ctx, argv[1], "reduceQuota", true);
     }
-    return JS_NewBool(ctx, yapb::Kick(entity, silent, reduceQuota));
+    return JS_NewBool(ctx, bots_backend::Kick(entity, silent, reduceQuota));
 }
 
 JSValue GetQuota(JSContext* ctx) {
-    return JS_NewInt32(ctx, yapb::GetQuota());
+    return JS_NewInt32(ctx, bots_backend::GetQuota());
 }
 
 JSValue SetQuota(JSContext* ctx, int argc, JSValueConst* argv) {
@@ -94,7 +94,7 @@ JSValue SetQuota(JSContext* ctx, int argc, JSValueConst* argv) {
         return JS_ThrowRangeError(ctx, "quota must be an integer from 0 to 32");
     }
     const int quota = static_cast<int>(numeric);
-    return JS_NewBool(ctx, yapb::SetQuota(quota));
+    return JS_NewBool(ctx, bots_backend::SetQuota(quota));
 }
 
 JSValue SetGoal(JSContext* ctx, int argc, JSValueConst* argv) {
@@ -107,14 +107,14 @@ JSValue SetGoal(JSContext* ctx, int argc, JSValueConst* argv) {
     if (!ReadStrictVec3Object(ctx, argv[1], goal)) {
         return JS_ThrowTypeError(ctx, "goal must contain numeric x, y, and z");
     }
-    return JS_NewBool(ctx, yapb::SetGoal(entity, goal));
+    return JS_NewBool(ctx, bots_backend::SetGoal(entity, goal));
 }
 
 JSValue GetState(JSContext* ctx, int argc, JSValueConst* argv) {
     int entity = 0;
     if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
     yapb::BotState state{};
-    if (!yapb::GetState(entity, state)) return JS_NULL;
+    if (!bots_backend::GetState(entity, state)) return JS_NULL;
 
     JSValue result = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, result, "available", JS_NewBool(ctx, state.available));
@@ -142,22 +142,22 @@ JSValue SetDifficulty(JSContext* ctx, int argc, JSValueConst* argv) {
     int entity = 0;
     if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
     const int difficulty = argc >= 2 ? ToInt32(ctx, argv[1], -1) : -1;
-    return JS_NewBool(ctx, yapb::SetDifficulty(entity, difficulty));
+    return JS_NewBool(ctx, bots_backend::SetDifficulty(entity, difficulty));
 }
 
 JSValue SetPersonality(JSContext* ctx, int argc, JSValueConst* argv) {
     int entity = 0;
     if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
     const int personality = argc >= 2 ? ToInt32(ctx, argv[1], -1) : -1;
-    return JS_NewBool(ctx, yapb::SetPersonality(entity, personality));
+    return JS_NewBool(ctx, bots_backend::SetPersonality(entity, personality));
 }
 
 JSValue HasGraph(JSContext* ctx) {
-    return JS_NewBool(ctx, yapb::HasGraph());
+    return JS_NewBool(ctx, bots_backend::HasGraph());
 }
 
 JSValue NodeCount(JSContext* ctx) {
-    return JS_NewInt32(ctx, yapb::GetNodeCount());
+    return JS_NewInt32(ctx, bots_backend::GetNodeCount());
 }
 
 JSValue FindNearestNode(JSContext* ctx, int argc, JSValueConst* argv) {
@@ -176,7 +176,7 @@ JSValue FindNearestNode(JSContext* ctx, int argc, JSValueConst* argv) {
         }
         maxDistance = static_cast<float>(d);
     }
-    return JS_NewInt32(ctx, yapb::FindNearestNode(origin, maxDistance));
+    return JS_NewInt32(ctx, bots_backend::FindNearestNode(origin, maxDistance));
 }
 
 JSValue GetNodeOrigin(JSContext* ctx, int argc, JSValueConst* argv) {
@@ -186,7 +186,7 @@ JSValue GetNodeOrigin(JSContext* ctx, int argc, JSValueConst* argv) {
         return JS_EXCEPTION;
     }
     Vec3 origin{};
-    if (!yapb::GetNodeOrigin(node, origin)) return JS_NULL;
+    if (!bots_backend::GetNodeOrigin(node, origin)) return JS_NULL;
     return MakeVec3Object(ctx, origin);
 }
 
@@ -196,7 +196,7 @@ JSValue GetNodeFlags(JSContext* ctx, int argc, JSValueConst* argv) {
     if (!RequireInteger(ctx, argv[0], "node must be an integer", node)) {
         return JS_EXCEPTION;
     }
-    return JS_NewInt32(ctx, yapb::GetNodeFlags(node));
+    return JS_NewInt32(ctx, bots_backend::GetNodeFlags(node));
 }
 
 JSValue IsNodeReachable(JSContext* ctx, int argc, JSValueConst* argv) {
@@ -207,7 +207,7 @@ JSValue IsNodeReachable(JSContext* ctx, int argc, JSValueConst* argv) {
         !RequireInteger(ctx, argv[1], "destNode must be an integer", dest)) {
         return JS_EXCEPTION;
     }
-    return JS_NewBool(ctx, yapb::IsNodeReachable(src, dest));
+    return JS_NewBool(ctx, bots_backend::IsNodeReachable(src, dest));
 }
 
 JSValue GetNodeDistance(JSContext* ctx, int argc, JSValueConst* argv) {
@@ -218,7 +218,7 @@ JSValue GetNodeDistance(JSContext* ctx, int argc, JSValueConst* argv) {
         !RequireInteger(ctx, argv[1], "destNode must be an integer", dest)) {
         return JS_EXCEPTION;
     }
-    return JS_NewFloat64(ctx, yapb::GetNodeDistance(src, dest));
+    return JS_NewFloat64(ctx, bots_backend::GetNodeDistance(src, dest));
 }
 
 JSValue SetGoalNode(JSContext* ctx, int argc, JSValueConst* argv) {
@@ -229,7 +229,7 @@ JSValue SetGoalNode(JSContext* ctx, int argc, JSValueConst* argv) {
     if (!RequireInteger(ctx, argv[1], "node must be an integer", node)) {
         return JS_EXCEPTION;
     }
-    return JS_NewBool(ctx, yapb::SetGoalNode(entity, node));
+    return JS_NewBool(ctx, bots_backend::SetGoalNode(entity, node));
 }
 
 JSValue SetMovement(JSContext* ctx, int argc, JSValueConst* argv) {
@@ -238,14 +238,14 @@ JSValue SetMovement(JSContext* ctx, int argc, JSValueConst* argv) {
     if (argc < 2 || !JS_IsBool(argv[1])) {
         return JS_ThrowTypeError(ctx, "enabled must be a boolean");
     }
-    return JS_NewBool(ctx, yapb::SetMovement(entity, JS_ToBool(ctx, argv[1]) > 0));
+    return JS_NewBool(ctx, bots_backend::SetMovement(entity, JS_ToBool(ctx, argv[1]) > 0));
 }
 
 JSValue SetLookAt(JSContext* ctx, int argc, JSValueConst* argv) {
     int entity = 0;
     if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
     if (argc < 2 || JS_IsNull(argv[1]) || JS_IsUndefined(argv[1])) {
-        return JS_NewBool(ctx, yapb::SetLookAt(entity, nullptr));
+        return JS_NewBool(ctx, bots_backend::SetLookAt(entity, nullptr));
     }
     if (!JS_IsObject(argv[1])) {
         return JS_ThrowTypeError(ctx, "origin must be a vector object or null");
@@ -254,7 +254,7 @@ JSValue SetLookAt(JSContext* ctx, int argc, JSValueConst* argv) {
     if (!ReadStrictVec3Object(ctx, argv[1], origin)) {
         return JS_ThrowTypeError(ctx, "origin must contain numeric x, y, and z");
     }
-    return JS_NewBool(ctx, yapb::SetLookAt(entity, &origin));
+    return JS_NewBool(ctx, bots_backend::SetLookAt(entity, &origin));
 }
 
 JSValue GetPathNode(JSContext* ctx, int argc, JSValueConst* argv) {
@@ -265,7 +265,7 @@ JSValue GetPathNode(JSContext* ctx, int argc, JSValueConst* argv) {
     if (!RequireInteger(ctx, argv[1], "offset must be an integer", offset)) {
         return JS_EXCEPTION;
     }
-    return JS_NewInt32(ctx, yapb::GetPathNode(entity, offset));
+    return JS_NewInt32(ctx, bots_backend::GetPathNode(entity, offset));
 }
 
 JSValue SetChatMode(JSContext* ctx, int argc, JSValueConst* argv) {
@@ -275,13 +275,13 @@ JSValue SetChatMode(JSContext* ctx, int argc, JSValueConst* argv) {
         return JS_ThrowTypeError(ctx, "mode must be a string ('auto', 'manual', or 'off')");
     }
     const std::string mode = ToStdString(ctx, argv[1]);
-    return JS_NewBool(ctx, yapb::SetChatMode(entity, mode));
+    return JS_NewBool(ctx, bots_backend::SetChatMode(entity, mode));
 }
 
 JSValue GetChatMode(JSContext* ctx, int argc, JSValueConst* argv) {
     int entity = 0;
     if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;
-    const std::string mode = yapb::GetChatMode(entity);
+    const std::string mode = bots_backend::GetChatMode(entity);
     return JS_NewString(ctx, mode.c_str());
 }
 
@@ -294,13 +294,28 @@ JSValue SendChat(JSContext* ctx, int argc, JSValueConst* argv) {
     const std::string message = ToStdString(ctx, argv[1]);
     const bool teamOnly = argc >= 3 ? ToBool(ctx, argv[2], false) : false;
     const bool force = argc >= 4 ? ToBool(ctx, argv[3], false) : false;
-    return JS_NewBool(ctx, yapb::SendChat(entity, message, teamOnly, force));
+    return JS_NewBool(ctx, bots_backend::SendChat(entity, message, teamOnly, force));
 }
 
 } // namespace
 
 JSValue Bots_getBackend(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     return GetBackend(ctx);
+}
+
+JSValue Bots_setBackend(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsString(argv[0])) return JS_ThrowTypeError(ctx, "backend must be a string");
+    return JS_NewBool(ctx, bots_backend::SetBackend(ToStdString(ctx, argv[0])));
+}
+
+JSValue Bots_setNativeConfig(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 4 || !JS_IsString(argv[3])) return JS_ThrowTypeError(ctx, "expected difficulty, personality, fps, prefix");
+    int difficulty, personality, fps;
+    if (!RequireInteger(ctx, argv[0], "invalid difficulty", difficulty) ||
+        !RequireInteger(ctx, argv[1], "invalid personality", personality) ||
+        !RequireInteger(ctx, argv[2], "invalid fps", fps)) return JS_EXCEPTION;
+    bots_backend::SetNativeConfig(difficulty, personality, fps, ToStdString(ctx, argv[3]));
+    return JS_UNDEFINED;
 }
 
 JSValue Bots_getAvailable(JSContext* ctx, JSValueConst, int, JSValueConst*) {

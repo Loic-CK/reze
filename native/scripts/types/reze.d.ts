@@ -1283,9 +1283,11 @@ declare module "reze" {
     lastTickUs: number;
   }
 
-  /** Native bot brain and external YaPB adapter. */
+  /** Bot brain with selectable GoldSrc fakeclient or YaPB backend. */
   export const bots: {
-    backend(): "yapb" | "unavailable";
+    backend(): "yapb" | "native" | "unavailable";
+    setBackend(backend: "yapb" | "native"): boolean;
+    setNativeConfig(difficulty: number, personality: number, thinkFps: number, namePrefix: string): void;
     available(): boolean;
     version(): string;
     list(): number[];

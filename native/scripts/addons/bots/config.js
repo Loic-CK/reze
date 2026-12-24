@@ -36,6 +36,21 @@ export function personalityId(name) {
   }
 }
 
+function normalizeBackend(raw) {
+  return String(raw).toLowerCase() === "native" ? "native" : "yapb";
+}
+
+export function resolveTransparentStatus(backend, seeding, readCvar) {
+  const join = seeding.preset === "human_triggered" || seeding.joinAfterPlayer;
+  if (backend === "native") {
+    return { transparent: true, showLatency: 1, showAvatars: 0, joinAfterPlayer: join };
+  }
+  const showLatency = Math.trunc(readCvar("yb_show_latency", seeding.transparentBotTag ? 1 : 0));
+  const showAvatars = Math.trunc(readCvar("yb_show_avatars", 0));
+  const joinAfterPlayer = Math.trunc(readCvar("yb_join_after_player", join ? 1 : 0)) === 1;
+  return { transparent: showLatency === 1 && showAvatars === 0, showLatency, showAvatars, joinAfterPlayer };
+}
+
 function normalizeChatMode(raw) {
   const mode = String(raw || "manual").toLowerCase();
   return mode === "auto" || mode === "manual" || mode === "off" ? mode : "manual";
@@ -71,7 +86,7 @@ export function readConfig() {
 
   return {
     brain: { enabled: boolOpt("brain", "enabled", domain.brain ?? {}, true) },
-    backend: String(cfg.get("bots.backend", domain.backend ?? "yapb")).toLowerCase(),
+    backend: normalizeBackend(cfg.get("bots.backend", domain.backend)),
     targetTotal: Number.isFinite(target) ? Math.trunc(clamp(target, 0, 32)) : 15,
     seeding: {
       preset: normalizeSeedingPreset(
@@ -143,6 +158,41 @@ export function syncBehavior(
     forbidFakePing: true,
     namePrefix: "",
   };
+  const native = cfgSnapshot.backend === "native";
+  if (!native && !syncYapbCvars(behavior, seeding, breakableHealthLimitOverride, ignoreEnemiesOverride)) return false;
+  const defaultPersonality = personalityId(behavior.personality);
+  if (native) {
+    reze.bots.setNativeConfig?.(behavior.difficulty, defaultPersonality, behavior.thinkFps, seeding.namePrefix);
+  }
+  const hasChatApi =
+    typeof reze.bots.getChatMode === "function" &&
+    typeof reze.bots.setChatMode === "function";
+
+  for (const id of reze.bots.list?.() || []) {
+    const state = reze.bots.getState?.(id);
+    if (!state) continue;
+    if (Number(state.difficulty) !== behavior.difficulty) {
+      reze.bots.setDifficulty?.(id, behavior.difficulty);
+    }
+    const desiredPersonality = getDesiredPersonality
+      ? getDesiredPersonality(id, defaultPersonality)
+      : defaultPersonality;
+    if (desiredPersonality >= 0 && Number(state.personality) !== desiredPersonality) {
+      reze.bots.setPersonality?.(id, desiredPersonality);
+    }
+    if (hasChatApi && reze.bots.getChatMode(id) !== behavior.chatMode) {
+      reze.bots.setChatMode(id, behavior.chatMode);
+    }
+  }
+
+  if (typeof reze.bots.hasGraph === "function" && !reze.bots.hasGraph() &&
+      !(native && reze.bots.brainStatus?.()?.navLoaded)) {
+    onMissingGraph?.();
+  }
+  return true;
+}
+
+function syncYapbCvars(behavior, seeding, breakableHealthLimitOverride, ignoreEnemiesOverride) {
   const effectiveBreakableLimit = Math.max(
     behavior.breakableHealthLimit,
     Number(breakableHealthLimitOverride) || 0
@@ -190,32 +240,6 @@ export function syncBehavior(
   }
   if (stringValue("yb_name_prefix") !== seeding.namePrefix) {
     setString("yb_name_prefix", seeding.namePrefix);
-  }
-
-  const defaultPersonality = personalityId(behavior.personality);
-  const hasChatApi =
-    typeof reze.bots.getChatMode === "function" &&
-    typeof reze.bots.setChatMode === "function";
-
-  for (const id of reze.bots.list?.() || []) {
-    const state = reze.bots.getState?.(id);
-    if (!state) continue;
-    if (Number(state.difficulty) !== behavior.difficulty) {
-      reze.bots.setDifficulty?.(id, behavior.difficulty);
-    }
-    const desiredPersonality = getDesiredPersonality
-      ? getDesiredPersonality(id, defaultPersonality)
-      : defaultPersonality;
-    if (desiredPersonality >= 0 && Number(state.personality) !== desiredPersonality) {
-      reze.bots.setPersonality?.(id, desiredPersonality);
-    }
-    if (hasChatApi && reze.bots.getChatMode(id) !== behavior.chatMode) {
-      reze.bots.setChatMode(id, behavior.chatMode);
-    }
-  }
-
-  if (typeof reze.bots.hasGraph === "function" && !reze.bots.hasGraph()) {
-    onMissingGraph?.();
   }
   return true;
 }

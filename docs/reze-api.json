@@ -311,7 +311,7 @@
       },
       {
         "name": "bots",
-        "description": "Native bot brain and external YaPB adapter.",
+        "description": "Bot brain with selectable GoldSrc fakeclient or YaPB backend.",
         "members": [
           {
             "kind": "method",
@@ -319,7 +319,57 @@
             "description": "",
             "optional": false,
             "parameters": [],
-            "returns": "\"yapb\" | \"unavailable\"",
+            "returns": "\"yapb\" | \"native\" | \"unavailable\"",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "setBackend",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "backend",
+                "type": "\"yapb\" | \"native\"",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "setNativeConfig",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "difficulty",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "personality",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "thinkFps",
+                "type": "number",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "namePrefix",
+                "type": "string",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "void",
             "typeParameters": null
           },
           {

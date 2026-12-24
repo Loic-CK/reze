@@ -240,14 +240,15 @@ export function runAsyncRuntimeTests(runner) {
     }
   }
 
-  // Contract checks run only when the external backend is actually installed.
+  // Keep the existing YaPB scenario name when that adapter is selected.
   if (reze.bots.available() === true) {
+    const backend = reze.bots.backend();
     record(
-      runSync("bots_yapb_backend_contract", () => {
-        assert(reze.bots.backend() === "yapb", `unexpected backend=${reze.bots.backend()}`);
+      runSync(backend === "native" ? "bots_native_backend_contract" : "bots_yapb_backend_contract", () => {
+        assert(backend === "native" || backend === "yapb", `unexpected backend=${backend}`);
         assert(typeof reze.bots.version() === "string", "version() must return a string");
         for (const name of [
-          "list", "count", "isBot", "add", "kick", "quota", "setQuota",
+          "setBackend", "setNativeConfig", "list", "count", "isBot", "add", "kick", "quota", "setQuota",
           "setGoal", "setGoalNode", "setMovement", "setLookAt", "getPathNode",
           "setDifficulty", "setPersonality", "getState", "hasGraph", "nodeCount",
           "findNearestNode", "getNodeOrigin", "getNodeFlags", "isNodeReachable",
@@ -271,7 +272,7 @@ export function runAsyncRuntimeTests(runner) {
           assert(typeof st.clip === "number", `getState(${id}).clip must be number`);
           assert(typeof reze.bots.getChatMode(id) === "string", `getChatMode(${id}) must return string`);
         }
-        return `backend=yapb count=${count} quota=${reze.bots.quota()} graph=${reze.bots.hasGraph()}`;
+        return `backend=${backend} count=${count} quota=${reze.bots.quota()} graph=${reze.bots.hasGraph()}`;
       })
     );
   }

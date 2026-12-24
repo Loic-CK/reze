@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Select native GoldSrc bots without YaPB via `"backend": "native"` in `configs/reze/bots.json` or
+  `reze_bot_backend native`. Use `yapb` for the default adapter or `reset` to follow configuration.
+  Bot attacks no longer damage teammates on either backend.
+
 - Added Phase 3 of the native bot brain: hardened `.rezedemo` (`RZDM` v1) /
   `.rezeghost` (`RZGH` v1) codecs, 4-stage offline human-demo miner
   (`reze_navmine`: 3D RDP clustering, off-mesh jump/teleport/ladder discovery,

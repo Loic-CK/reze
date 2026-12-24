@@ -1,5 +1,5 @@
 #include "bridge/regame_internal.h"
-#include "bots/yapb_backend.h"
+#include "bots/bot_backend.h"
 
 using namespace reze::regame_bridge;
 
@@ -161,7 +161,7 @@ bool IsPlayerBot(int id) {
         g_PlayerIsBot[id] = true;
         return true;
     }
-    if (g_PlayerIsBot[id] || reze::yapb::IsBot(id)) {
+    if (g_PlayerIsBot[id] || reze::bots_backend::IsBot(id)) {
         g_PlayerIsBot[id] = true;
         return true;
     }
@@ -554,6 +554,14 @@ bool SetBotMotorCommand(int id, const BotMotorCommand* cmd) {
         return false;
     }
     slot = *cmd;
+    return true;
+}
+
+bool GetBotMotorCommand(int id, BotMotorCommand& out) {
+    if (id < 1 || id > MaxClientsSafe() || id > kMaxPlayers) return false;
+    const auto& slot = g_BotMotorCommands[id];
+    if (!slot.active || (gpGlobals && gpGlobals->time > slot.expiresAt)) return false;
+    out = slot;
     return true;
 }
 
