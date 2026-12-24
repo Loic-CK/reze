@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Consolidated 14 Python wrappers (338 lines) into `tests/test_node_suites.py`,
+  registered the lasers suite and removed a duplicate vehicle test run (263 fewer test lines).
 - Run Python and Node coverage concurrently, start independent Cloud Build checks together, and reuse the CI image’s Java and available Node runtimes for Sonar scans.
 - Excluded HLDS-dependent C++ host and bridge code from Sonar coverage while
   retaining full CFamily static and taint analysis.
