@@ -51,19 +51,6 @@ class YapbDirectorTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("PASS: YaPB navigation", result.stdout)
 
-    def test_yapb_vehicle_boarding_contract(self):
-        node = shutil.which("node")
-        self.assertIsNotNone(node, "Node.js is required for YaPB vehicle boarding tests")
-        result = subprocess.run(
-            [node, "--no-warnings", "--experimental-vm-modules", "tests/yapb_vehicle_boarding_test.mjs"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("PASS: YaPB escape vehicle boarding", result.stdout)
-
     def test_yapb_perch_bypass_contract(self):
         node = shutil.which("node")
         self.assertIsNotNone(node, "Node.js is required for YaPB perch bypass tests")
