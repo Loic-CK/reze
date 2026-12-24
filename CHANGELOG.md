@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added Phase 3 of the native bot brain: hardened `.rezedemo` (`RZDM` v1) /
+  `.rezeghost` (`RZGH` v1) codecs, 4-stage offline human-demo miner
+  (`reze_navmine`: 3D RDP clustering, off-mesh jump/teleport/ladder discovery,
+  edge-conditioned action primitives + value iteration, hold affinity & hidden
+  causality mining), preallocated 20 Hz ring-buffer demo recorder
+  (`reze_bot_record`), automatic `.rezeghost` loading and `IausProfile` tuning
+  in `BrainHost`, JS bindings (`startRecording`, `stopRecording`,
+  `setBrainProfile`), and the stdlib-only local bake/mine/QA/optimizer harness
+  (`scripts/bot_train.py`).
 - Added Phase 2 of the native bot brain: pure C++20 Smart Objects & Smart Zones
   synthesized from `BspCausalGraph`, L2-resident NavMesh influence maps with
   raycast-free `LineOfFire`, IAUS Utility AI with Stage Manager slot stealing,
