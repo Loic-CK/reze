@@ -12,9 +12,10 @@ const on = (name, fn) => handlers.set(name, fn);
 const emit = (name, payload = {}) => handlers.get(name)(payload);
 let enabled, hold, countdown = false, navLoaded = true, quota = 0, x = 0;
 let ghostLoaded = false, recording = false, target;
-let traceSeed;
+let traceSeed, testOverrides;
 const traceStats = { written: 77, dropped: 2, path: "ze_test.rezetrace" };
 const bots = {
+  setTestOverrides(spec) { testOverrides = spec && { ...spec }; return true; },
   startTrace(seed) { traceSeed = seed; return true; },
   traceStatus() { return { ...traceStats, active: traceSeed !== undefined }; },
   stopTrace() {
@@ -60,7 +61,7 @@ const bots = {
 };
 const mocks = {
   reze: {
-    bots, on, players: { all: () => [] },
+    bots, on, CsTeam: { CT: 2, Terrorist: 1 }, players: { all: () => [] },
     state: { set: (k, v) => state.set(k, v), get: k => state.get(k), del: k => state.delete(k) },
     server: {
       print: line => prints.push(line), getCvarFloat: cvar, getCvarString: cvar,
@@ -102,7 +103,7 @@ function source(name) {
   return new vm.SourceTextModule(fs.readFileSync(url, "utf8"), { context, identifier: url.href });
 }
 const runtime = source("runtime.js");
-await runtime.link(key => {
+function linkModule(key) {
   if (!modules.has(key)) {
     const mock = mocks[key] ?? {};
     modules.set(key, key === "./config.js" ? source(key) :
@@ -111,7 +112,8 @@ await runtime.link(key => {
       }, { context }));
   }
   return modules.get(key);
-});
+}
+await runtime.link(linkModule);
 await runtime.evaluate();
 const api = runtime.namespace;
 api.initBots();
@@ -124,6 +126,52 @@ ghostLoaded = true;
 commands.get("reze_bot_status")();
 assert.match(prints.at(-1), /ghost=1\(nodes=9,links=3\)$/);
 ghostLoaded = false;
+// Exercise countdown and activation against the real core state and gameplay modules.
+const players = [];
+mocks.reze.players.all = mocks.reze.players.alive = () => players;
+mocks["../constants.js"] = { FL_DUCKING: 2, FL_FROZEN: 32 };
+mocks["../utils.js"] = { makeCancellable: x => x };
+mocks["../i18n.js"] = { broadcastChat() {} };
+const engineState = source("../../core/engine/state.js");
+modules.set("./state.js", engineState);
+const gameplay = source("../../core/engine/gameplay.js");
+await gameplay.link(linkModule);
+await gameplay.evaluate();
+const { live, State, Team } = engineState.namespace;
+const testMode = commands.get("reze_bot_testmode");
+for (const mode of ["stage0", "stage1"]) {
+  testMode([mode]);
+  const count = mode === "stage0" ? 1 : 4;
+  while (players.length < count) {
+    const id = players.length + 1;
+    players.push({ id, alive: true, team: 2, resetMaxSpeed() { this.released = true; } });
+    live.playerTeam[id] = Team.HUMAN;
+  }
+  Object.assign(live, { gameState: State.COUNTDOWN, countdownHold: true, stateEndTime: 15 });
+  Object.assign(live.settings, { minPlayers: 2, freezeUntilSeconds: 10 });
+  gameplay.namespace.updateStateMachine1Hz(0);
+  assert.equal(live.countdownHold, false);
+  assert.ok(players.every(p => p.released));
+  gameplay.namespace.beginActiveRound();
+  assert.equal(live.gameState, State.ACTIVE);
+  assert.equal(live.countsCache.aliveHumans, count);
+  assert.equal(live.roundEnded, false);
+  assert.deepEqual(testOverrides, { disableCombat: true, bypassDoors: mode === "stage0" });
+  assert.equal(state.get("bots.test_no_infect"), true);
+  assert.equal(prints.at(-1), `[ReZE Brain] testmode=${mode}`);
+}
+for (const args of [[], ["stage2"], ["reset", "extra"]]) {
+  testMode(args);
+  assert.match(prints.at(-1), /Usage: reze_bot_testmode stage0\|stage1\|reset/);
+  assert.equal(state.get("bots.test_no_infect"), true);
+  assert.equal(testOverrides.bypassDoors, false);
+}
+testMode(["reset"]);
+players.length = 0;
+assert.equal(testOverrides, null);
+assert.equal(state.has("bots.test_no_infect"), false);
+assert.equal(prints.at(-1), "[ReZE Brain] testmode=reset");
+
 const trace = commands.get("reze_bot_trace");
 for (const args of [["start"], ["start", "42"], ["start", "4294967295"]]) {
   trace(args);

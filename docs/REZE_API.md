@@ -89,6 +89,7 @@ Bot brain with selectable GoldSrc fakeclient or YaPB backend.
 | method | `setMovement(playerId: number, enabled: boolean): boolean` |  |
 | method | `setLookAt(playerId: number, origin: Vec3 | null): boolean` |  |
 | method | `brainStatus(): BotBrainStatus` | Native navigation and motor state for the current map. |
+| method | `setTestOverrides(spec: { disableCombat?: boolean; bypassDoors?: boolean } | null): boolean` | Overrides native combat and door handling for this map. Pass null to reset both. |
 | method | `startTrace(seed?: number): boolean` | Starts a .rezetrace on the loaded map. The optional uint32 seed defaults to zero. |
 | method | `stopTrace(): { stopped: boolean; path: string; written: number; dropped: number }` | Drains pending records and returns final record counts. |
 | method | `traceStatus(): BotTraceStatus` |  |

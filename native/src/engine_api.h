@@ -1048,6 +1048,7 @@ bool StartTrace(uint32_t seed = 0);
 bool StopTrace(std::string* outPath = nullptr, uint64_t* outWritten = nullptr, uint64_t* outDropped = nullptr);
 TraceStatus GetTraceStatus();
 void SetTestOverrides(bool disableCombat, bool bypassDoors);
+bool IsCombatDisabled();
 bool StartRecording(int playerId = 0);
 bool StopRecording(bool save, std::string* outPath = nullptr, uint32_t* outSamples = nullptr);
 bool SetProfile(const BrainProfile& profile);

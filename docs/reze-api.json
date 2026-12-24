@@ -586,6 +586,22 @@
           },
           {
             "kind": "method",
+            "name": "setTestOverrides",
+            "description": "Overrides native combat and door handling for this map. Pass null to reset both.",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "spec",
+                "type": "{ disableCombat?: boolean; bypassDoors?: boolean } | null",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
             "name": "startTrace",
             "description": "Starts a .rezetrace on the loaded map. The optional uint32 seed defaults to zero.",
             "optional": false,

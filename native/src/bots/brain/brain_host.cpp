@@ -498,7 +498,8 @@ void OnMapStart(const std::string& cstrikeDir, const std::string& mapName) {
 
 void OnMapEnd() {
     trace_ring::Stop();
-    g_DisableCombatOverride = g_BypassDoorsOverride = false;
+    g_DisableCombatOverride = false;
+    g_BypassDoorsOverride = false;
     demo_recorder::Reset();
     engine::ClearAllBotMotorCommands();
     host.reset();
@@ -567,6 +568,8 @@ void SetTestOverrides(bool disableCombat, bool bypassDoors) {
     g_DisableCombatOverride = disableCombat;
     g_BypassDoorsOverride = bypassDoors;
 }
+
+bool IsCombatDisabled() { return g_DisableCombatOverride; }
 
 bool StartRecording(int playerId) {
     return host && demo_recorder::Start(host->cstrikeDir, host->mapName, host->nav.bspChecksum, playerId);

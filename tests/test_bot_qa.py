@@ -1,11 +1,18 @@
 """Pack by native byte offsets independently of the reader's format strings."""
 
+import io
+import json
 import math
 import os
 import struct
+import subprocess
+import tempfile
 import unittest
+from unittest.mock import Mock, patch
 from pathlib import Path
 
+from scripts import bot_train
+from scripts.bot_qa import curriculum
 from scripts.bot_qa import trace_reader as reader
 from scripts.bot_qa.invariants import TraceKpis, attribute_failure, compute_kpis
 from scripts.bot_qa.report_html import generate_html_report, write_html_report
@@ -201,6 +208,115 @@ class InvariantTests(unittest.TestCase):
         self.assertNotIn(xss, out)
         self.assertGreaterEqual(out.count("&lt;script&gt;alert(1)&lt;/script&gt;"), 3)
         self.assertEqual(out.count("FlowDisconnect"), 25)
+
+
+class CurriculumTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.trace = self.root / "ze_test.rezetrace"
+        self.trace.write_bytes(header() + state())
+
+    def test_guards_before_dispatch(self):
+        runner = Mock()
+        for opts in ({"port_base": 27098}, {"port_base": 28000}, {"port_base": True},
+                     {"port_base": 27999, "workers": 2}, {"workers": 0}, {"stages": [4]},
+                     {"stage_sec": math.nan}, {"seed": "1\nCMD quit"}):
+            with self.subTest(opts=opts), self.assertRaises(ValueError):
+                curriculum.run_curriculum(["ze_test"], stage_runner=runner, **opts)
+        for name in ("../ze_test", "/test", "-map", "a.bsp", "a\n", "a;quit"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                curriculum.run_curriculum([name], stage_runner=runner)
+        runner.assert_not_called()
+
+    def test_injected_reports(self):
+        verify = {"passed": False, "disconnectedSpawns": 1}
+
+        def runner(stage, name, port, seed, previous):
+            self.assertEqual((name, port, seed), ("ze_test", 27099, 123))
+            if stage == -1:
+                self.assertIsNone(previous)
+                return verify, None, 0
+            self.assertEqual(previous, verify)
+            return None, self.trace, 0
+
+        out = self.root / "reports"
+        summary = curriculum.run_curriculum(["ze_test"], seed=123, stage_runner=runner, out_dir=out)
+        self.assertEqual(json.loads((out / "summary.json").read_text()), summary)
+        self.assertFalse(summary["passed"])
+        self.assertEqual([r["stage"] for r in summary["results"]], [-1, 0, 1, 2])
+        for row in summary["results"]:
+            self.assertEqual(row["layer"], "NAVMESH_TOPOLOGY")
+            base = f"ze_test_stage{row['stage']}"
+            self.assertIn("NAVMESH_TOPOLOGY", (out / f"{base}.html").read_text())
+            report = json.loads((out / f"{base}.json").read_text())
+            self.assertEqual(report["verify_report"], verify)
+            self.assertEqual(report["kpis"]["state_count"], int(row["stage"] >= 0))
+
+    def test_offline_verification(self):
+        bsp = self.root / "ze_test.bsp"
+        bsp.touch()
+        nav = self.root / "nav"
+        with patch.object(subprocess, "run") as run:
+            for payload, layer in [('{"passed":true}', "CLEAN"),
+                                   ('{"passed":false}', "NAVMESH_TOPOLOGY"),
+                                   ('invalid', "RUNNER_ERROR")]:
+                run.return_value = subprocess.CompletedProcess([], 0, payload, "")
+                result = curriculum.run_curriculum(["ze_test"], [-1], self.root, nav)
+                self.assertEqual(run.call_args.args[0], ["reze_navbake", str(bsp),
+                                                         str(nav / "ze_test.rezenav"), "--verify-json"])
+                self.assertEqual(result["results"][0]["layer"], layer)
+
+    def test_worker_assignment(self):
+        def runner(stage, name, port, seed, previous):
+            return {"passed": True}, None, 0
+
+        summary = curriculum.run_curriculum(["a", "b", "c"], [-1], port_base=27998,
+                                            workers=2, stage_runner=runner)
+        self.assertEqual([r["port"] for r in summary["results"]], [27998, 27999, 27998])
+        self.assertTrue(summary["passed"])
+
+    def test_native_scenarios(self):
+        scenarios = []
+
+        def harness(argv, env, **kwargs):
+            self.assertEqual(env["FASTDL"], "0")
+            self.assertEqual(argv[1:6], ["--port", "27099", "--map", "ze_test", "--log-dir"])
+            scenarios.append(Path(argv[-1]).read_text().splitlines())
+            (Path(argv[6]) / "stdout.log").write_text(
+                f"[ReZE Brain] stopped=1 written=1 dropped=0 path={self.trace}\n")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with patch.object(subprocess, "run", harness):
+            result = curriculum.run_curriculum(["ze_test"], [0, 1, 2, 3], seed=123)
+            self.assertTrue(result["passed"])
+            curriculum.run_curriculum(["ze_test"], [3], fast_sim=False, stage_sec=2, seed=123)
+        slow = scenarios.pop()
+        self.assertIn("SLEEP 2", slow)
+        self.assertFalse(any("host_framerate" in line for line in slow))
+        for lines, quota, mode, duration in zip(scenarios, [1, 4, 8, 16],
+                                               ["stage0", "stage1", "reset", "reset"], [25, 30, 35, 40]):
+            self.assertIn("METAMOD_REPLACE", lines)
+            self.assertEqual([s for s in lines if s.startswith("LOAD_METAMOD")],
+                             ["LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so"])
+            order = [lines.index(s) for s in ["CMD host_framerate 0.001", f"CMD reze_bot_testmode {mode}",
+                                              f"CMD reze_bot_quota {quota}", "CMD reze_bot_backend native",
+                                              "CMD reze_bot_trace start 123", "WAIT_FOR entered the game 20",
+                                              f"SLEEP {duration}", "CMD reze_bot_trace stop",
+                                              "CMD host_framerate 0", "CMD quit"]]
+            self.assertEqual(order, sorted(order))
+
+    def test_dispatch_and_status(self):
+        with patch.object(curriculum, "run_curriculum", return_value={"passed": True}) as run, \
+                patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(bot_train.main(["curriculum", "ze_test", "--stages", "-1", "3",
+                                             "--no-fast-sim", "--stage-sec", "2"]), 0)
+            self.assertEqual(run.call_args.kwargs["stages"], [-1, 3])
+            self.assertFalse(run.call_args.kwargs["fast_sim"])
+        for prefix in ("YaPB", "Bots"):
+            log = f"[ReZE {prefix}] bots=4 quota=4/4 moved=3 travel_max=120 stuck=1"
+            self.assertEqual(bot_train.parse_qa_log(log)["moved"], 3)
 
 
 if __name__ == "__main__":

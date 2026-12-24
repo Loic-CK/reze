@@ -210,7 +210,8 @@ void Pump(int id, NativeBotSlot& slot, double now) {
     engine::BotMotorCommand mc{};
     const bool hasMc = engine::GetBotMotorCommand(id, mc);
     Nearby near;
-    Scan(id, team, eye, near);
+    const bool disabled = bot_brain::IsCombatDisabled();
+    if (!disabled) Scan(id, team, eye, near);
     Vec3 wish{};
     if (hasMc) wish = mc.wishVelocity;
     else if (slot.hasGoal) wish = (slot.goal - pos).normalized() * engine::GetPlayerMaxSpeed(id);
@@ -222,11 +223,21 @@ void Pump(int id, NativeBotSlot& slot, double now) {
     }
     slot.stuckTime = static_cast<float>(now - slot.lastMoveTime);
 
-    const auto decision = EvaluateCombat(eye, wish, zombie, slot.difficulty, Weapon(id), near.enemies,
-        near.enemyCount, near.allies, near.allyCount, dt, now, id, slot.combat);
-    angles[0] = decision.aimPitch;
-    angles[1] = decision.aimYaw;
     constexpr float rad = std::numbers::pi_v<float> / 180.f;
+    CombatDecision decision{};
+    if (disabled) {
+        auto& view = slot.combat;
+        if (wish.length2D() > 0)
+            view.currentYaw = ApproachAngleDeg(view.currentYaw, std::atan2(wish.y, wish.x) / rad, 300.f * dt);
+        view.currentPitch = ApproachAngleDeg(view.currentPitch, 0.f, 180.f * dt);
+        angles[0] = view.currentPitch;
+        angles[1] = view.currentYaw;
+    } else {
+        decision = EvaluateCombat(eye, wish, zombie, slot.difficulty, Weapon(id), near.enemies,
+            near.enemyCount, near.allies, near.allyCount, dt, now, id, slot.combat);
+        angles[0] = decision.aimPitch;
+        angles[1] = decision.aimYaw;
+    }
     const bool aimOverride = (hasMc && mc.hasAimPos) || slot.hasLookAt;
     const bool combatAllowed = !aimOverride && (!hasMc || mc.allowCombatAim);
     if (aimOverride) {

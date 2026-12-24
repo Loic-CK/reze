@@ -404,6 +404,7 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, botsObj, "setMovement", Bots_setMovement, 2);
     SetMethod(ctx, botsObj, "setLookAt", Bots_setLookAt, 2);
     SetMethod(ctx, botsObj, "brainStatus", Bots_brainStatus, 0);
+    SetMethod(ctx, botsObj, "setTestOverrides", Bots_setTestOverrides, 1);
     SetMethod(ctx, botsObj, "startTrace", Bots_startTrace, 1);
     SetMethod(ctx, botsObj, "stopTrace", Bots_stopTrace, 0);
     SetMethod(ctx, botsObj, "traceStatus", Bots_traceStatus, 0);

@@ -1310,6 +1310,8 @@ declare module "reze" {
     setLookAt(playerId: number, origin: Vec3 | null): boolean;
     /** Native navigation and motor state for the current map. */
     brainStatus(): BotBrainStatus;
+    /** Overrides native combat and door handling for this map. Pass null to reset both. */
+    setTestOverrides(spec: { disableCombat?: boolean; bypassDoors?: boolean } | null): boolean;
     /** Starts a .rezetrace on the loaded map. The optional uint32 seed defaults to zero. */
     startTrace(seed?: number): boolean;
     /** Drains pending records and returns final record counts. */

@@ -146,12 +146,15 @@ export function selectClassicFirstZombies() {
   }
 }
 
+const isNoInfectTest = () => reze.state?.get?.("bots.test_no_infect") === true;
+
 export function beginActiveRound() {
   live.stateEndTime = 0;
   live.lastCountdownSec = 0;
   setGameState(State.ACTIVE);
 
-  const chosen = selectRoundMode();
+  const noInfect = isNoInfectTest();
+  const chosen = noInfect ? -1 : selectRoundMode();
   live.currentModeId = chosen;
 
   if (chosen !== -1) {
@@ -167,6 +170,7 @@ export function beginActiveRound() {
   }
 
   recalcCounts();
+  if (noInfect) return;
   if (live.countsCache.aliveZombies === 0 && live.countsCache.aliveHumans >= live.settings.minPlayers && !live.roundEnded) {
     selectClassicFirstZombies();
   }
@@ -236,7 +240,7 @@ export function updateStateMachine1Hz(now) {
       if (live.countdownHold) {
         // freezeUntilSeconds defaults to 10: hold movement from 15s down to 10s,
         // and release (resetMaxSpeed) when secsLeft <= freezeUntilSeconds (10s left).
-        if (secsLeft <= live.settings.freezeUntilSeconds) {
+        if (isNoInfectTest() || secsLeft <= live.settings.freezeUntilSeconds) {
           live.countdownHold = false;
           releaseCountdownHoldAll();
           i18n.broadcastChat("core.countdown_go", { seconds: Math.max(0, secsLeft) });

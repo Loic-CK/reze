@@ -260,6 +260,22 @@ export function runRecordCommand(args, bots, print) {
   }
 }
 
+export function runTestModeCommand(args, bots, state, print) {
+  const [mode] = args;
+  if (args.length !== 1 || !["stage0", "stage1", "reset"].includes(mode)) {
+    print("Usage: reze_bot_testmode stage0|stage1|reset");
+    return;
+  }
+  if (mode === "reset") {
+    bots.setTestOverrides?.(null);
+    state?.del?.("bots.test_no_infect");
+  } else {
+    bots.setTestOverrides?.({ disableCombat: true, bypassDoors: mode === "stage0" });
+    state?.set?.("bots.test_no_infect", true);
+  }
+  print(`testmode=${mode}`);
+}
+
 export function runTraceCommand(args, bots, print) {
   const [action, seed = "0"] = args;
   if (action === "start" && args.length <= 2 && /^\d+$/.test(seed) && Number(seed) <= 0xffffffff) {

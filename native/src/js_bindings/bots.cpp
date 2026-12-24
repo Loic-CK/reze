@@ -391,6 +391,18 @@ JSValue Bots_brainStatus(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     return result;
 }
 
+JSValue Bots_setTestOverrides(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1 || JS_IsNull(argv[0]) || JS_IsUndefined(argv[0])) {
+        bot_brain::SetTestOverrides(false, false);
+        return JS_TRUE;
+    }
+    if (!JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "expected a bot test overrides object");
+    const bool disableCombat = GetPropBool(ctx, argv[0], "disableCombat", false);
+    const bool bypassDoors = GetPropBool(ctx, argv[0], "bypassDoors", false);
+    bot_brain::SetTestOverrides(disableCombat, bypassDoors);
+    return JS_TRUE;
+}
+
 JSValue Bots_startTrace(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     double seed = 0;
     if (argc && !JS_IsUndefined(argv[0]) &&

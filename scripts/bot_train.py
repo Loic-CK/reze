@@ -73,7 +73,7 @@ def _report(data, out_path):
 _BRAIN = re.compile(
     r"\[ReZE Brain\] loaded (\S+)\.rezenav polys=(\d+) links=(\d+) objs=(\d+) "
     r"zones=(\d+) vehicles=(\d+)(?: ghost=1\(nodes=(\d+),links=(\d+),causals=(\d+)\))?")
-_BOTS = re.compile(r"\[ReZE YaPB\].*?\bbots=(\d+).*?\bmoved=(\d+) travel_max=(\d+) stuck=(\d+)")
+_BOTS = re.compile(r"\[ReZE (?:YaPB|Bots)\].*?\bbots=(\d+).*?\bmoved=(\d+) travel_max=(\d+) stuck=(\d+)")
 _FRAME = re.compile(
     r"(?:\bamx_perflog_ms\b\]?\s*(?:spike\b\s*)?[:=]?\s*(?:max_frame_ms=)?|executed more than )(\d+(?:\.\d+)?)")
 
@@ -240,6 +240,18 @@ def main(argv=None) -> int:
     qa.add_argument("maps", nargs="+")
     qa.add_argument("--port-base", type=int, default=27099)
     qa.add_argument("--workers", type=int, default=1)
+    curriculum = commands.add_parser("curriculum", help="verify meshes and run staged native bot QA")
+    curriculum.add_argument("maps", nargs="+")
+    curriculum.add_argument("--stages", nargs="+", type=int, default=argparse.SUPPRESS)
+    curriculum.add_argument("--maps-dir", default=argparse.SUPPRESS)
+    curriculum.add_argument("--nav-dir", default=argparse.SUPPRESS)
+    curriculum.add_argument("--navbake", default="reze_navbake")
+    curriculum.add_argument("--workers", type=int, default=1)
+    curriculum.add_argument("--port-base", type=int, default=27099)
+    curriculum.add_argument("--seed", type=int, default=42)
+    curriculum.add_argument("--fast-sim", action=argparse.BooleanOptionalAction, default=True)
+    curriculum.add_argument("--stage-sec", type=float)
+    curriculum.add_argument("--out-dir", "--out")
     opt = commands.add_parser("optimize", help="search profiles offline")
     opt.add_argument("--iterations", type=int, default=20)
     opt.add_argument("--seed", type=int, default=42)
@@ -250,6 +262,14 @@ def main(argv=None) -> int:
     args = vars(parser.parse_args(argv))
     command = args.pop("command")
     try:
+        if command == "curriculum":
+            if __package__:
+                from .bot_qa.curriculum import run_curriculum
+            else:
+                from bot_qa.curriculum import run_curriculum
+            summary = run_curriculum(**args)
+            _report(summary, None)
+            return int(not summary["passed"])
         if command == "optimize":
             out = args.pop("out_path")
             args.pop("dry_run")

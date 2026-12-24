@@ -8,7 +8,7 @@ import * as bosses from "../bosses.js";
 import * as weapons from "../weapons.js";
 import {
   MAX_BOTS, TASK_FOLLOW_USER, TASK_NAMES, readConfig, resolveTransparentStatus,
-  runRecordCommand, runTraceCommand, syncBehavior,
+  runRecordCommand, runTestModeCommand, runTraceCommand, syncBehavior,
 } from "./config.js";
 import { createHazards } from "./hazards.js";
 import { createNavigation } from "./navigation.js";
@@ -489,6 +489,9 @@ export function initBots() {
   const printBrain = message => reze.server.print(`[ReZE Brain] ${message}`);
   if (reze.bots?.startRecording)
     reze.registerCommand("reze_bot_record", (args = []) => runRecordCommand(args, reze.bots, printBrain));
+  if (reze.bots?.setTestOverrides)
+    reze.registerCommand("reze_bot_testmode", (args = []) =>
+      runTestModeCommand(args, reze.bots, reze.state, printBrain));
   if (reze.bots?.startTrace)
     reze.registerCommand("reze_bot_trace", (args = []) => runTraceCommand(args, reze.bots, printBrain));
 
@@ -503,6 +506,7 @@ export function initBots() {
   );
   track(
     reze.on?.("map_start", () => {
+      reze.state?.del?.("bots.test_no_infect");
       invalidateConfigCache();
       syncBrain();
       warnedMissingGraph = false;
