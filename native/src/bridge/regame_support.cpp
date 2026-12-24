@@ -113,6 +113,9 @@ void RestorePageProtections(uintptr_t pageStart, size_t len, const int* savedPro
 }
 
 float AimBotAt(playermove_t* pm, edict_t* e, const reze::Vec3& target) {
+    if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z)) {
+        return 0.0f;
+    }
     const float dx = target.x - (pm->origin[0] + pm->view_ofs[0]);
     const float dy = target.y - (pm->origin[1] + pm->view_ofs[1]);
     const float dz = target.z - (pm->origin[2] + pm->view_ofs[2]);
@@ -135,8 +138,13 @@ void ApplyBotMotorCommand(int id, playermove_t* pm) {
     if (mc.active && gpGlobals && gpGlobals->time > mc.expiresAt) mc = {};
     if (!mc.active || pm->dead || (pm->movetype != MOVETYPE_WALK && pm->movetype != MOVETYPE_FLY) ||
         !reze::engine::IsPlayerBot(id)) return;
+    if (!std::isfinite(mc.wishVelocity.x) || !std::isfinite(mc.wishVelocity.y) ||
+        !std::isfinite(mc.wishVelocity.z)) return;
     auto* e = EdictOf(id);
-    if (mc.hasAimPos) AimBotAt(pm, e, mc.aimPos);
+    if (mc.hasAimPos) {
+        if (!std::isfinite(mc.aimPos.x) || !std::isfinite(mc.aimPos.y) || !std::isfinite(mc.aimPos.z)) return;
+        AimBotAt(pm, e, mc.aimPos);
+    }
     auto& cmd = pm->cmd;
     const float yaw = cmd.viewangles[1] * 0.0174532925f;
     const float c = std::cos(yaw), s = std::sin(yaw);
@@ -151,8 +159,7 @@ void ApplyBotMotorCommand(int id, playermove_t* pm) {
     if (mc.jump) cmd.buttons |= IN_JUMP;
     if (mc.crouch) cmd.buttons |= IN_DUCK;
     if (mc.use) cmd.buttons |= IN_USE;
-    cmd.buttons &= ~IN_ATTACK;
-    if (!mc.allowCombatAim || mc.hasAimPos) cmd.buttons &= ~IN_ATTACK2;
+    if (!mc.allowCombatAim || mc.hasAimPos) cmd.buttons &= ~(IN_ATTACK | IN_ATTACK2);
     if (mc.fire) cmd.buttons |= IN_ATTACK;
     if (e) e->v.button = cmd.buttons;
 }

@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added Phase 2 of the native bot brain: pure C++20 Smart Objects & Smart Zones
+  synthesized from `BspCausalGraph`, L2-resident NavMesh influence maps with
+  raycast-free `LineOfFire`, IAUS Utility AI with Stage Manager slot stealing,
+  staggered `BrainHost` wired through `lasers::CopyActiveSnapshots` and
+  `BotMotorCommand` in `Hook_PM_Move`, JS controls (`reze.bots.brainStatus`,
+  `setBrainEnabled`, `setBrainHold`), `bots.brain.enabled` config/schema support,
+  and graceful YaPB fallback when no `.rezenav` is present.
 - Added Phase 1 of the pure C++20 native bot brain (`native/src/bots/brain/`):
   `.rezenav` v1 binary I/O with spatial grid lookup, L2-resident reverse-Dijkstra
   escape flow field with incremental dirty-set updates and Pentheny congestion,

@@ -313,7 +313,7 @@ void OnBridgePlayerPutInServer(int id) {
         g_PrevAttack2Pressed[id] = false;
         g_PlayerIsBot[id] = false;
         g_BotCombatOverrides[id] = {};
-        reze::engine::ClearAllBotMotorCommands();
+        g_BotMotorCommands[id] = {};
         (void)reze::engine::IsPlayerBot(id);
     }
 }
@@ -324,7 +324,7 @@ void OnBridgePlayerDisconnect(int id) {
         g_PrevAttack2Pressed[id] = false;
         g_PlayerIsBot[id] = false;
         g_BotCombatOverrides[id] = {};
-        reze::engine::ClearAllBotMotorCommands();
+        g_BotMotorCommands[id] = {};
         CloseMenuSlotSilent(id);
     }
 }
