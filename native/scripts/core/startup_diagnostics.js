@@ -56,7 +56,7 @@ export function collectActiveLocalOverlays(mapName, defaultLang) {
       check(`${dir}/lang/${langKey}.local.json`, `lang/${langKey}.local.json`);
     }
   }
-  return [...active].sort();
+  return [...active].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /**
