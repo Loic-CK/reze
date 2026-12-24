@@ -243,3 +243,32 @@ function syncYapbCvars(behavior, seeding, breakableHealthLimitOverride, ignoreEn
   }
   return true;
 }
+
+export function runRecordCommand(args, bots, print) {
+  const [action, option] = args;
+  if (action === "status" && args.length === 1) {
+    const { recording, recordedSamples } = bots.brainStatus();
+    print(`recording=${recording ? 1 : 0} samples=${recordedSamples}`);
+  } else if (action === "start" && args.length <= 2 && /^\d+$/.test(option ?? "0")) {
+    const started = bots.startRecording(Number(option ?? 0));
+    print(started ? "Recording started" : "Recording start failed");
+  } else if (action === "stop" && args.length <= 2 && (option === undefined || option === "nosave")) {
+    const { stopped, saved, path, samples } = bots.stopRecording(option !== "nosave");
+    print(`stopped=${Number(stopped)} saved=${Number(saved)} samples=${samples} path=${path}`);
+  } else {
+    print("Usage: reze_bot_record start [playerId] | stop [nosave] | status");
+  }
+}
+
+export function runTraceCommand(args, bots, print) {
+  const [action, seed = "0"] = args;
+  if (action === "start" && args.length <= 2 && /^\d+$/.test(seed) && Number(seed) <= 0xffffffff) {
+    print(bots.startTrace(Number(seed)) ? "Trace started" : "Trace start failed");
+  } else if (args.length === 1 && (action === "status" || action === "stop")) {
+    const status = action === "stop" ? bots.stopTrace() : bots.traceStatus();
+    const key = action === "stop" ? "stopped" : "active";
+    print(`${key}=${Number(status[key])} written=${status.written} dropped=${status.dropped} path=${status.path}`);
+  } else {
+    print("Usage: reze_bot_trace start [seed] | stop | status");
+  }
+}

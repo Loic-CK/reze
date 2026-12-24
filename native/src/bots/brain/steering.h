@@ -18,6 +18,8 @@ struct SteeringOutput {
     float angleRad = 0, minDanger = 0, peakInterest = 0;
     int bestSector = 0;
     bool allBlocked = false;
+    float maxDanger = 0, steerDivDeg = 0;
+    uint8_t unmaskedSectors = kSteeringSectors;
 };
 
 // Returns the fractional sector offset from bestIdx.
@@ -27,7 +29,7 @@ bool EvaluateContextSteering(const NavMeshData& nav, uint16_t curPoly, const Vec
                              const Vec3& vel, const Vec3& targetDir, bool beamMode,
                              const BotAgentView* neighbors, size_t neighborCount, int selfId,
                              float (&interest)[kSteeringSectors], float (&danger)[kSteeringSectors],
-                             SteeringOutput& out);
+                             SteeringOutput& out, bool diagnostics = true);
 
 struct JumpPlan {
     bool feasible = false, needsCrouch = false, needsDoubleJump = false;

@@ -1265,6 +1265,13 @@ declare module "reze" {
     congestionWeight?: number;
   }
 
+  export interface BotTraceStatus {
+    active: boolean;
+    written: number;
+    dropped: number;
+    path: string;
+  }
+
   export interface BotBrainStatus {
     ghostLoaded: boolean;
     ghostNodes: number;
@@ -1303,6 +1310,11 @@ declare module "reze" {
     setLookAt(playerId: number, origin: Vec3 | null): boolean;
     /** Native navigation and motor state for the current map. */
     brainStatus(): BotBrainStatus;
+    /** Starts a .rezetrace on the loaded map. The optional uint32 seed defaults to zero. */
+    startTrace(seed?: number): boolean;
+    /** Drains pending records and returns final record counts. */
+    stopTrace(): { stopped: boolean; path: string; written: number; dropped: number };
+    traceStatus(): BotTraceStatus;
     /** Zero or omitted selects the first living human on a map with loaded navigation. */
     startRecording(playerId?: number): boolean;
     /** Saves by default. A stopped recording can be unsaved if empty or if writing failed. */

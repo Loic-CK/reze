@@ -391,6 +391,35 @@ JSValue Bots_brainStatus(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     return result;
 }
 
+JSValue Bots_startTrace(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    double seed = 0;
+    if (argc && !JS_IsUndefined(argv[0]) &&
+        (!JS_IsNumber(argv[0]) || JS_ToFloat64(ctx, &seed, argv[0]) < 0 ||
+         !(seed >= 0 && seed <= UINT32_MAX) || seed != std::trunc(seed)))
+        return JS_NewBool(ctx, false);
+    return JS_NewBool(ctx, bot_brain::StartTrace(static_cast<uint32_t>(seed)));
+}
+
+static JSValue TraceResult(JSContext* ctx, const bot_brain::TraceStatus& status, const char* key, bool value) {
+    JSValue result = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, result, key, JS_NewBool(ctx, value));
+    JS_SetPropertyStr(ctx, result, "path", JS_NewString(ctx, status.path.c_str()));
+    JS_SetPropertyStr(ctx, result, "written", JS_NewFloat64(ctx, static_cast<double>(status.written)));
+    JS_SetPropertyStr(ctx, result, "dropped", JS_NewFloat64(ctx, static_cast<double>(status.dropped)));
+    return result;
+}
+
+JSValue Bots_stopTrace(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    bot_brain::TraceStatus status;
+    const bool stopped = bot_brain::StopTrace(&status.path, &status.written, &status.dropped);
+    return TraceResult(ctx, status, "stopped", stopped);
+}
+
+JSValue Bots_traceStatus(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    const auto status = bot_brain::GetTraceStatus();
+    return TraceResult(ctx, status, "active", status.active);
+}
+
 JSValue Bots_startRecording(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     double id = 0;
     if (argc && !JS_IsUndefined(argv[0]) &&

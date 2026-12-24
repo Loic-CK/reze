@@ -6,7 +6,10 @@ import { clamp } from "../../core/utils.js";
 import * as director from "../../modules/director.js";
 import * as bosses from "../bosses.js";
 import * as weapons from "../weapons.js";
-import { MAX_BOTS, TASK_FOLLOW_USER, TASK_NAMES, readConfig, resolveTransparentStatus, syncBehavior } from "./config.js";
+import {
+  MAX_BOTS, TASK_FOLLOW_USER, TASK_NAMES, readConfig, resolveTransparentStatus,
+  runRecordCommand, runTraceCommand, syncBehavior,
+} from "./config.js";
 import { createHazards } from "./hazards.js";
 import { createNavigation } from "./navigation.js";
 import { createProgression } from "./progression.js";
@@ -322,23 +325,6 @@ function commandStatus() {
   );
 }
 
-function commandRecord(args = []) {
-  const [action, option] = args;
-  const print = message => reze.server.print(`[ReZE Brain] ${message}`);
-  if (action === "status" && args.length === 1) {
-    const { recording, recordedSamples } = reze.bots.brainStatus();
-    print(`recording=${recording ? 1 : 0} samples=${recordedSamples}`);
-  } else if (action === "start" && args.length <= 2 && /^\d+$/.test(option ?? "0")) {
-    const started = reze.bots.startRecording(Number(option ?? 0));
-    print(started ? "Recording started" : "Recording start failed");
-  } else if (action === "stop" && args.length <= 2 && (option === undefined || option === "nosave")) {
-    const { stopped, saved, path, samples } = reze.bots.stopRecording(option !== "nosave");
-    print(`stopped=${Number(stopped)} saved=${Number(saved)} samples=${samples} path=${path}`);
-  } else {
-    print("Usage: reze_bot_record start [playerId] | stop [nosave] | status");
-  }
-}
-
 function commandDiagnostic() {
   commandStatus();
   if (!checkAvailable()) return;
@@ -500,7 +486,11 @@ export function initBots() {
   reze.registerCommand("reze_bot_status", commandStatus);
   reze.registerCommand("reze_bot_diagnostic", commandDiagnostic);
   reze.registerCommand("reze_bot_quota", commandQuota);
-  if (reze.bots?.startRecording) reze.registerCommand("reze_bot_record", commandRecord);
+  const printBrain = message => reze.server.print(`[ReZE Brain] ${message}`);
+  if (reze.bots?.startRecording)
+    reze.registerCommand("reze_bot_record", (args = []) => runRecordCommand(args, reze.bots, printBrain));
+  if (reze.bots?.startTrace)
+    reze.registerCommand("reze_bot_trace", (args = []) => runTraceCommand(args, reze.bots, printBrain));
 
   track(
     cfg.onReload?.(() => {

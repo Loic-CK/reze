@@ -7,6 +7,7 @@
 #include "nav_io.h"
 #include "smart_objects.h"
 #include "steering.h"
+#include "trace_capture.h"
 
 #include <algorithm>
 #include <chrono>
@@ -34,6 +35,7 @@ struct MotorState {
     Vec3 landing{};
     double landingUntil = -1;
     int team = 0;
+    TraceMotor trace{};
 };
 
 struct HostState {
@@ -52,11 +54,14 @@ struct HostState {
     size_t count = 0;
     double lastTick = -1, lastSlowTick = -1, lastTickUs = 0;
     int bucket = 0;
+    uint32_t tickCount = 0;
+    std::unique_ptr<TraceBatch> batch;
     uint8_t controlled = 0;
 };
 
 std::unique_ptr<HostState> host;
 bool enabled = true, hold = false;
+bool g_DisableCombatOverride = false, g_BypassDoorsOverride = false;
 
 IausProfile persistentProfile{};
 
@@ -82,7 +87,7 @@ void SelectGoals(HostState& h, const BspMapData& map) {
             ++count;
         }
     }
-    spawn = count ? spawn * (1.f / count) : h.nav.polys[0].center;
+    spawn = count ? spawn * (1.f / static_cast<float>(count)) : h.nav.polys[0].center;
     uint16_t farthest = 0;
     float best = -1;
     for (uint16_t i = 0; i < h.nav.polyCount; ++i) {
@@ -150,6 +155,14 @@ void ResetRound() {
     SynthesizeSmartObjects(map.causal, h.nav, h.flow, h.reg);
     BindObjects(h.reg, map);
     if (h.ghostLoaded) ApplyGhostToNavAndInfluence(h.ghost, h.nav, h.influence, h.reg);
+    if (g_BypassDoorsOverride) {
+        constexpr uint16_t blocked = BlockedDoor | BlockedBreakable;
+        for (uint16_t p = 0; p < h.nav.polyCount; ++p) {
+            if (!(h.flow.polyFlags[p] & blocked)) continue;
+            SetPolyFlags(h.flow, p, static_cast<uint16_t>(h.flow.polyFlags[p] & ~blocked));
+            SetPolyDynamicCost(h.flow, p, 0);
+        }
+    }
     RebuildFlowField(h.nav, h.flow, h.goals, h.goalCount);
 }
 
@@ -260,6 +273,10 @@ Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now) {
 }
 
 Vec3 Steer(HostState& h, MotorState& m, const BotAgentView& bot, double now, bool inAir, bool& jump) {
+    if (h.batch) {
+        m.trace.lastSteerDivDeg = m.trace.lastMaxDanger = m.trace.lastPeakInterest = 0;
+        m.trace.lastUnmasked = 0;
+    }
     if (bot.polyRef >= h.nav.polyCount) return {};
     Vec3 target = Plan(h, m, bot.pos, bot.polyRef, now);
     size_t len = m.len;
@@ -297,7 +314,13 @@ Vec3 Steer(HostState& h, MotorState& m, const BotAgentView& bot, double now, boo
     SteeringOutput steer;
     float interest[kSteeringSectors], danger[kSteeringSectors];
     EvaluateContextSteering(h.nav, bot.polyRef, bot.pos, bot.vel, funnel.tangent, funnel.inBeamMode,
-                            h.agents, h.count, bot.id, interest, danger, steer);
+                            h.agents, h.count, bot.id, interest, danger, steer, h.batch != nullptr);
+    if (h.batch) {
+        m.trace.lastSteerDivDeg = steer.steerDivDeg;
+        m.trace.lastMaxDanger = steer.maxDanger;
+        m.trace.lastPeakInterest = steer.peakInterest;
+        m.trace.lastUnmasked = steer.unmaskedSectors;
+    }
     return funnel.reachedGoal ? Vec3{} : steer.direction;
 }
 
@@ -360,6 +383,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     const float speed = std::isfinite(rawSpeed) ? std::max(0.f, rawSpeed) : 0.f;
     engine::BotMotorCommand cmd;
     cmd.active = true;
+    if (g_DisableCombatOverride) cmd.allowCombatAim = false;
     cmd.expiresAt = now + .15;
     if (!inAir) m.jumpNeedsCrouch = false;
     Vec3 dir = Steer(h, m, bot, now, inAir, cmd.jump);
@@ -424,6 +448,11 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     if (accepted && !m.controlled) ++h.controlled;
     if (!accepted && m.controlled) --h.controlled;
     m.controlled = accepted;
+    if (h.batch) {
+        const float dist = bot.polyRef < h.nav.polyCount ? h.flow.flowDist[bot.polyRef] :
+            std::numeric_limits<float>::infinity();
+        h.batch->Capture(m.trace, h.tickCount, now, bot, d, m.stuckSec, dist, !inAir, cmd.wishVelocity, laser);
+    }
 }
 
 void RecordEntity(int ent, DemoEventType type, std::string_view name) {
@@ -468,6 +497,8 @@ void OnMapStart(const std::string& cstrikeDir, const std::string& mapName) {
 }
 
 void OnMapEnd() {
+    trace_ring::Stop();
+    g_DisableCombatOverride = g_BypassDoorsOverride = false;
     demo_recorder::Reset();
     engine::ClearAllBotMotorCommands();
     host.reset();
@@ -505,6 +536,36 @@ void SetEnabled(bool value) {
 void SetHold(bool value) {
     if (!hold && value) ResetMotors();
     hold = value;
+}
+
+bool StartTrace(uint32_t seed) {
+    if (!host || trace_ring::IsActive()) return false;
+    auto batch = std::make_unique<TraceBatch>();
+    auto& h = *host;
+    if (!trace_ring::Start(h.cstrikeDir, h.mapName, h.nav.bspChecksum, seed)) return false;
+    h.batch = std::move(batch);
+    h.tickCount = 0;
+    for (auto& m : h.motors) {
+        m.trace = {};
+        m.trace.prevAction = m.decision.activeAction;
+        m.trace.prevStuck = m.stuckSec >= .4f;
+    }
+    return true;
+}
+
+bool StopTrace(std::string* path, uint64_t* written, uint64_t* dropped) {
+    if (host) host->batch.reset();
+    return trace_ring::Stop(path, written, dropped);
+}
+
+TraceStatus GetTraceStatus() {
+    auto s = trace_ring::GetStats();
+    return {s.active, s.written, s.dropped, std::move(s.path)};
+}
+
+void SetTestOverrides(bool disableCombat, bool bypassDoors) {
+    g_DisableCombatOverride = disableCombat;
+    g_BypassDoorsOverride = bypassDoors;
 }
 
 bool StartRecording(int playerId) {
@@ -561,6 +622,7 @@ void Tick(double now) {
     if (now < h.lastSlowTick || now < h.lastTick) ResetMotors();
     const auto start = std::chrono::steady_clock::now();
     h.lastTick = now;
+    if (h.batch) ++h.tickCount;
     UpdateFlowIncremental(h.nav, h.flow, kDirtyBudgetPerTick);
     if (h.lastSlowTick < 0 || now - h.lastSlowTick >= kSlowInterval) {
         Think(h, h.lastSlowTick < 0 ? 0.f : static_cast<float>(now - h.lastSlowTick));
@@ -573,9 +635,11 @@ void Tick(double now) {
         const auto& l = snapshots[i];
         obstacles[i] = {l.start, l.end, l.velocity, l.radius, l.halfHeight};
     }
-    for (int i = 1; i <= 4; ++i) Drive(h, h.bucket * 4 + i, now, obstacles, count);
+    for (int i = 1; i <= TraceBatch::kBucketSize; ++i)
+        Drive(h, h.bucket * TraceBatch::kBucketSize + i, now, obstacles, count);
     h.bucket = (h.bucket + 1) % 8;
     h.lastTickUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
+    if (h.batch) h.batch->Flush(h.tickCount, h.lastTickUs);
 }
 
 } // namespace reze::bot_brain

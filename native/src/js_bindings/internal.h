@@ -349,6 +349,9 @@ JSValue Bots_setGoalNode(JSContext* ctx, JSValueConst tv, int argc, JSValueConst
 JSValue Bots_setMovement(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_setLookAt(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_brainStatus(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
+JSValue Bots_startTrace(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
+JSValue Bots_stopTrace(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
+JSValue Bots_traceStatus(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_startRecording(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_stopRecording(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_setBrainProfile(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);

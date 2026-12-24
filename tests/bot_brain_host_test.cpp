@@ -341,6 +341,7 @@ void Context() {
     SteeringOutput out;
     CHECK(EvaluateContextSteering(n,0,{200,45,0},{},{0,-1,0},false,nullptr,0,1,interest,danger,out));
     CHECK(danger[12] == 1 && interest[12] == 0 && danger[out.bestSector] == 0);
+    CHECK(out.maxDanger == 1 && out.unmaskedSectors < 16 && out.steerDivDeg > 0);
     Vec3 pos{200,200,0}, vel{100,0,0};
     BotAgentView other{2,{300,200,0},{-100,0,0}};
     auto steer = [&](bool beam) {
@@ -544,11 +545,16 @@ void Runtime() {
     tick(12);
     CHECK(!commands[1].active && !GetStatus().enabled && GetStatus().navLoaded);
     SetEnabled(true);
+    CHECK(StartTrace(42) && GetTraceStatus().active);
+    SetTestOverrides(true, true);
     beam = crouched = true;
     tick(13);
     CHECK(commands[1].crouch);
+    CHECK(!commands[1].allowCombatAim);
+    SetTestOverrides(false, false);
     beam = crouched = false;
     tick(0);
+    uint64_t written = 0; CHECK(StopTrace(nullptr, &written) && written >= 3);
     CHECK(!commands[1].crouch && commands[1].expiresAt < .16);
     for (int i = 1; i <= 8400; ++i) {
         tick(i*.001);
@@ -651,8 +657,9 @@ void Runtime() {
     CHECK(!SetProfile({.commitBonus=NAN}) && !SetProfile({.vehicleBias=4.1f}));
     CHECK(!SetProfile({.triggerBias=0}) && SetProfile({.defendBias=.1f,.congestionWeight=4}));
     CHECK(StartRecording());
+    CHECK(StartTrace(7) && GetTraceStatus().active);
     OnMapEnd();
-    CHECK(!GetStatus().recording && !StopRecording(false));
+    CHECK(!GetStatus().recording && !StopRecording(false) && !GetTraceStatus().active);
     mesh.polys[0].neighbors[1] = mesh.polys[1].neighbors[3] = kBorderDropoff;
     mesh.offMeshCount = 1;
     auto& link = mesh.offMeshLinks.emplace_back();

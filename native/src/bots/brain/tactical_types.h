@@ -78,6 +78,10 @@ struct BotDecisionState {
     float cooldown[kMaxActions]{};
     uint16_t goalPoly = kInvalidPoly;
     Vec3 goalPos{};
+    BotActionId runnerUpAction = BotActionId::RetreatFlow;
+    float runnerUpScore = 0;
+    uint8_t zeroConsId = 0;
+    bool hysteresisActive = false;
 };
 
 struct BotTacticalContext {

@@ -145,7 +145,7 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
                              const Vec3& vel, const Vec3& target, bool beamMode,
                              const BotAgentView* bots, size_t count, int self,
                              float (&interest)[kSteeringSectors], float (&danger)[kSteeringSectors],
-                             SteeringOutput& out) {
+                             SteeringOutput& out, bool diagnostics) {
     out = {};
     if (p >= n.polyCount || (!bots && count) || !FiniteVec(pos) || !FiniteVec(vel) || !FiniteVec(target))
         return false;
@@ -168,6 +168,10 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
     auto safe = [&](int i) { return danger[i] <= out.minDanger+0.001f; };
     int best = -1;
     for (int i = 0; i < kSteeringSectors; ++i) {
+        if (diagnostics) {
+            out.maxDanger = std::max(out.maxDanger, danger[i]);
+            if (danger[i] >= .99f || !safe(i)) --out.unmaskedSectors;
+        }
         if (!safe(i)) interest[i] = 0;
         else if (best < 0 || interest[i] > interest[best]) best = i;
     }
@@ -177,6 +181,8 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
     if (safe((best+kSteeringSectors-1)%kSteeringSectors) && safe((best+1)%kSteeringSectors))
         FitParabolicPeakAngle(interest,best,out.angleRad);
     if (!out.allBlocked) out.direction = {std::cos(out.angleRad),std::sin(out.angleRad),0};
+    if (diagnostics && !out.allBlocked && g.lengthSq() > 0)
+        out.steerDivDeg = std::acos(std::clamp(g.dot(out.direction), -1.f, 1.f)) * (180.f/kPi);
     return true;
 }
 

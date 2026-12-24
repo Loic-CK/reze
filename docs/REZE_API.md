@@ -39,7 +39,7 @@ reze.on("player_take_damage", (event) => {
 - Namespaces: 22
 - Enumerations: 5
 - Events: 44 (44 typed, 0 source-only)
-- Interfaces and records: 83
+- Interfaces and records: 84
 
 ## Top-level functions
 
@@ -89,6 +89,9 @@ Bot brain with selectable GoldSrc fakeclient or YaPB backend.
 | method | `setMovement(playerId: number, enabled: boolean): boolean` |  |
 | method | `setLookAt(playerId: number, origin: Vec3 | null): boolean` |  |
 | method | `brainStatus(): BotBrainStatus` | Native navigation and motor state for the current map. |
+| method | `startTrace(seed?: number): boolean` | Starts a .rezetrace on the loaded map. The optional uint32 seed defaults to zero. |
+| method | `stopTrace(): { stopped: boolean; path: string; written: number; dropped: number }` | Drains pending records and returns final record counts. |
+| method | `traceStatus(): BotTraceStatus` |  |
 | method | `startRecording(playerId?: number): boolean` | Zero or omitted selects the first living human on a map with loaded navigation. |
 | method | `stopRecording(save?: boolean): { stopped: boolean; saved: boolean; path: string; samples: number }` | Saves by default. A stopped recording can be unsaved if empty or if writing failed. |
 | method | `setBrainProfile(profile: BotBrainProfile): boolean` | Values must be in [0.1, 4]. Omitted fields reset to defaults. Persists across maps. |
@@ -1100,6 +1103,15 @@ Cancellable: **no**. Native mutable fields: none.
 | property | `moving: boolean` |
 | property | `enemyReachable: boolean` |
 | property | `stuckTime: number` |
+
+### `BotTraceStatus`
+
+| Kind | Member |
+|---|---|
+| property | `active: boolean` |
+| property | `written: number` |
+| property | `dropped: number` |
+| property | `path: string` |
 
 ### `BspActivatorLink`
 

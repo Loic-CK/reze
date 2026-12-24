@@ -91,6 +91,7 @@ target_compile_options(quickjs_ng PRIVATE
 # ReZE Native Metamod-R Shared Library (reze_mm_i386.so)
 set(REZE_BOT_BRAIN_SOURCES
     src/bots/brain/demo_recorder.cpp
+    src/bots/brain/trace_ring.cpp
     src/bots/brain/ghost_io.cpp
     src/bots/brain/nav_io.cpp
     src/bots/brain/nav_flow.cpp
@@ -379,6 +380,9 @@ if(REZE_BUILD_HOST_TESTS)
     reze_host_test(nav_verify_host_test host ${REZE_NAVBAKE_SOURCES})
     reze_host_test(ghost_miner_host_test host ${REZE_NAVMINE_SOURCES})
     reze_host_test(bot_brain_host_test i386 ${REZE_BOT_BRAIN_SOURCES})
+    target_link_libraries(bot_brain_host_test PRIVATE pthread)
+    reze_host_test(bot_trace_host_test host src/bots/brain/trace_ring.cpp)
+    target_link_libraries(bot_trace_host_test PRIVATE pthread)
     reze_host_test(bot_combat_host_test i386 src/bots/brain/combat.cpp)
     reze_host_test(bot_tactics_host_test i386 src/bots/brain/nav_io.cpp src/bots/brain/nav_flow.cpp
         src/bots/brain/smart_objects.cpp src/bots/brain/influence.cpp src/bots/brain/iaus.cpp)

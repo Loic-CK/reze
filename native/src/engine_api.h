@@ -1039,6 +1039,15 @@ struct BrainProfile {
     float retreatBias = 1.f, defendBias = 1.f, triggerBias = 1.f, barrierBias = 1.f;
     float vehicleBias = 1.f, commitBonus = 1.15f, congestionWeight = 1.f;
 };
+struct TraceStatus {
+    bool active = false;
+    uint64_t written = 0, dropped = 0;
+    std::string path;
+};
+bool StartTrace(uint32_t seed = 0);
+bool StopTrace(std::string* outPath = nullptr, uint64_t* outWritten = nullptr, uint64_t* outDropped = nullptr);
+TraceStatus GetTraceStatus();
+void SetTestOverrides(bool disableCombat, bool bypassDoors);
 bool StartRecording(int playerId = 0);
 bool StopRecording(bool save, std::string* outPath = nullptr, uint32_t* outSamples = nullptr);
 bool SetProfile(const BrainProfile& profile);

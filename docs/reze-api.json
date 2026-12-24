@@ -586,6 +586,40 @@
           },
           {
             "kind": "method",
+            "name": "startTrace",
+            "description": "Starts a .rezetrace on the loaded map. The optional uint32 seed defaults to zero.",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "seed",
+                "type": "number",
+                "optional": true,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "stopTrace",
+            "description": "Drains pending records and returns final record counts.",
+            "optional": false,
+            "parameters": [],
+            "returns": "{ stopped: boolean; path: string; written: number; dropped: number }",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "traceStatus",
+            "description": "",
+            "optional": false,
+            "parameters": [],
+            "returns": "BotTraceStatus",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
             "name": "startRecording",
             "description": "Zero or omitted selects the first living human on a map with loaded navigation.",
             "optional": false,
@@ -5655,6 +5689,45 @@
             "readonly": false,
             "optional": false,
             "type": "number"
+          }
+        ]
+      },
+      {
+        "name": "BotTraceStatus",
+        "description": "",
+        "extends": [],
+        "members": [
+          {
+            "kind": "property",
+            "name": "active",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "written",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "dropped",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "path",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "string"
           }
         ]
       },

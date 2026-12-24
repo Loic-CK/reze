@@ -1,0 +1,114 @@
+#pragma once
+
+#include "steering.h"
+#include "tactical_types.h"
+#include "trace_ring.h"
+
+#include <numbers>
+
+namespace reze::bot_brain {
+
+struct TraceMotor {
+    BotActionId prevAction = BotActionId::RetreatFlow;
+    float lastSteerDivDeg = 0, lastMaxDanger = 0, lastPeakInterest = 0, lastMoveYaw = 0;
+    uint8_t lastUnmasked = 0;
+    bool prevStuck = false;
+    double nextSample = -1;
+};
+
+// One motor bucket per tick. Stamp samples after Drive so CPU time matches the record tick.
+struct TraceBatch {
+    static constexpr int kBucketSize = 4;
+    BotStateFrame64 frames[kBucketSize];
+    size_t count = 0;
+
+    static int16_t Velocity(float v) {
+        return static_cast<int16_t>(std::round(std::clamp(v, -32768.f, 32767.f)));
+    }
+
+    void Capture(TraceMotor& m, uint32_t tick, double now, const BotAgentView& bot,
+                 const BotDecisionState& d, float stuckSec, float flowDist, bool onGround,
+                 const Vec3& move, const LaserDecision& laser) {
+        const auto id = static_cast<uint8_t>(bot.id);
+        const bool stuck = stuckSec >= .4f;
+        auto emit = [&](TraceEventType type, uint16_t detail, uint32_t entity = 0) {
+            BotEventRecord64 e{};
+            e.tick = tick;
+            e.botId = id;
+            e.eventType = static_cast<uint8_t>(type);
+            e.pos[0] = bot.pos.x;
+            e.pos[1] = bot.pos.y;
+            e.pos[2] = bot.pos.z;
+            e.actionOld = static_cast<uint8_t>(m.prevAction);
+            e.actionNew = static_cast<uint8_t>(d.activeAction);
+            e.score0Q16 = QuantizeU16(d.actionScore, 4);
+            e.score1Q16 = QuantizeU16(d.runnerUpScore, 4);
+            e.detail0 = detail;
+            e.entityOrLinkId = entity;
+            trace_ring::PushEvent(e);
+        };
+        if (m.prevAction != d.activeAction) emit(TraceEventType::IausSwitch, d.zeroConsId);
+        if (m.prevStuck != stuck) emit(TraceEventType::StuckTransition, stuck);
+        if (laser.action != LaserAction::None)
+            emit(TraceEventType::LaserDodge, static_cast<uint16_t>(laser.action), static_cast<uint32_t>(laser.laserIdx));
+        m.prevStuck = stuck;
+        m.prevAction = d.activeAction;
+
+        // Preserve the phase across bucket jitter, skipping missed intervals.
+        if (m.nextSample < 0) m.nextSample = now + (id - 1) * (.05 / kMaxPlayers);
+        if (now < m.nextSample) return;
+        m.nextSample += .05;
+        if (m.nextSample <= now) m.nextSample = now + .05;
+        if (bot.polyRef != kInvalidPoly && !std::isfinite(flowDist))
+            emit(TraceEventType::FlowDisconnect, bot.polyRef);
+
+        auto& f = frames[count++];
+        f = BotStateFrame64{};
+        f.tick = tick;
+        f.botId = id;
+        f.teamFlags = static_cast<uint8_t>(bot.team | (onGround ? 0x80 : 0));
+        f.pos[0] = bot.pos.x;
+        f.pos[1] = bot.pos.y;
+        f.pos[2] = bot.pos.z;
+        f.vel[0] = Velocity(bot.vel.x);
+        f.vel[1] = Velocity(bot.vel.y);
+        f.vel[2] = Velocity(bot.vel.z);
+        f.flowDist = flowDist;
+        f.navPolyId = bot.polyRef;
+        f.targetSoId = static_cast<uint16_t>(d.assignedObjectIdx);
+        f.activeLinkId = f.groundEntId = UINT16_MAX; // Unknown in the engine snapshot.
+        f.viewYawQ = QuantizeAngleDegQ(std::remainder(engine::GetPlayerViewAngles(id).y, 360.f));
+        if (move.x || move.y) m.lastMoveYaw = std::atan2(move.y, move.x) * (180.f / std::numbers::pi_v<float>);
+        f.moveYawQ = QuantizeAngleDegQ(m.lastMoveYaw);
+        f.iausWinId = static_cast<uint8_t>(d.activeAction);
+        f.iausRunupId = static_cast<uint8_t>(d.runnerUpAction);
+        // Profile biases span [0.1,4], steering interest spans [0,1.25].
+        f.winScoreQ16 = QuantizeU16(d.actionScore, 4);
+        f.runupScoreQ16 = QuantizeU16(d.runnerUpScore, 4);
+        f.zeroConsId = d.zeroConsId;
+        f.holdStateFlags = static_cast<uint8_t>(d.hysteresisActive | (d.activeAction == BotActionId::DefendChoke ? 2 : 0));
+        f.steerDivDegQ8 = static_cast<uint16_t>(std::round(m.lastSteerDivDeg * 256.f));
+        f.stallMs = QuantizeU16(stuckSec * 1000, 65535);
+        f.dangerMaxQ8 = static_cast<uint8_t>(QuantizeU16(m.lastMaxDanger, 1) >> 8);
+        f.interestMaxQ8 = static_cast<uint8_t>(QuantizeU16(m.lastPeakInterest, 1.25f) >> 8);
+        f.unmaskedSectors = m.lastUnmasked;
+    }
+
+    void Flush(uint32_t tick, double us) {
+        const auto cpu = QuantizeU16(static_cast<float>(us), 65535);
+        for (size_t i = 0; i < count; ++i) {
+            frames[i].tickCpuUs = cpu;
+            trace_ring::PushState(frames[i]);
+        }
+        count = 0;
+        if (us > 700) {
+            BotEventRecord64 e{};
+            e.tick = tick;
+            e.eventType = static_cast<uint8_t>(TraceEventType::TickBudgetSpike);
+            e.detail0 = cpu;
+            trace_ring::PushEvent(e);
+        }
+    }
+};
+
+} // namespace reze::bot_brain

@@ -250,6 +250,9 @@ void Auction() {
     bots[0].nearestZombieFlowDelta = 5;
     run(2);
     CHECK(s[0].activeAction == A::RetreatFlow && s[1].activeAction == A::DefendChoke);
+    bots[0].nearestZombieFlowDelta = -1;
+    run(2);
+    CHECK(s[0].zeroConsId == 1);
     bots[0].nearestZombieFlowDelta = 10000;
     run(2,.6f);
     CHECK(s[0].activeAction == A::DefendChoke);
@@ -269,7 +272,9 @@ void Auction() {
     vehicle.pos = bots[0].pos;
     run(1);
     CHECK(s[0].activeAction == A::PressTrigger);
+    CHECK(s[0].hysteresisActive && s[0].runnerUpAction == A::BoardVehicle && Near(s[0].runnerUpScore,1));
     tuned({.commitBonus=.1f});
+    CHECK(!s[0].hysteresisActive && s[0].runnerUpAction == A::RetreatFlow);
     CHECK(s[0].activeAction == A::BoardVehicle);
     tuned({.vehicleBias=2});
     CHECK(Near(s[0].actionScore,2));

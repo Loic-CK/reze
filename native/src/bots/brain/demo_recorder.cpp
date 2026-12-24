@@ -75,14 +75,6 @@ bool Save(const State& s, std::string* out) {
 }
 } // namespace
 
-bool IsSafeMapName(std::string_view name) {
-    return !name.empty() && name.size() <= 128 && name.find("..") == name.npos &&
-        std::all_of(name.begin(), name.end(), [](char c) {
-            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-                   (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
-        });
-}
-
 bool Start(const std::string& dir, const std::string& map, uint32_t checksum, int id) {
     if (IsRecording() || !IsSafeMapName(map) || dir.empty() || dir.find('\0') != dir.npos ||
         id < 0 || id > kMaxPlayers) return false;

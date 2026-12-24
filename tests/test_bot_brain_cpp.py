@@ -21,13 +21,13 @@ class BotBrainCppTest(unittest.TestCase):
     def test_bot_brain_compile_and_pass(self):
         if not shutil.which("g++"):
             self.skipTest("g++ not available")
-        flags = ["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror"]
+        flags = ["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread"]
         if m32_supported():
             flags.append("-m32")
         sources = [TESTS / "bot_brain_host_test.cpp"]
         sources.extend(BRAIN / name for name in (
             "nav_io.cpp", "nav_flow.cpp", "steering.cpp", "smart_objects.cpp",
-            "influence.cpp", "iaus.cpp", "ghost_io.cpp", "demo_recorder.cpp", "brain_host.cpp",
+            "influence.cpp", "iaus.cpp", "ghost_io.cpp", "demo_recorder.cpp", "trace_ring.cpp", "brain_host.cpp",
         ))
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "bot_brain_host_test"

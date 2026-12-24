@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added Track 1 of the automated bot QA backbone: Stage -1 offline static
+  NavMesh verifier (`nav_verify.{h,cpp}` + `reze_navbake --verify`,
+  `--verify-json`, `--strict-verify`) checking island reachability from all
+  spawns and BSP objectives, voxel-vs-NavMesh geometry discrepancy, and
+  off-mesh link validity; plus 64-byte cache-line lock-free SPSC `.rezetrace`
+  telemetry (`trace_types.h`, `trace_ring.{h,cpp}`, `reze_bot_trace`,
+  `reze.bots.{startTrace,stopTrace,traceStatus}`) with real IAUS/steering
+  diagnostic margins and Stage 0 test overrides.
+
 - Added Phase 4 of the native bot brain: pure C++20 zero-SDK-header combat
   controller and L4D human-trust rules (`combat.{h,cpp}`: smooth difficulty-scaled
   aim tracking, reaction delays, human-ally rescue priority, target hysteresis,

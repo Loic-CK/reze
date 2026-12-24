@@ -12,7 +12,16 @@ const on = (name, fn) => handlers.set(name, fn);
 const emit = (name, payload = {}) => handlers.get(name)(payload);
 let enabled, hold, countdown = false, navLoaded = true, quota = 0, x = 0;
 let ghostLoaded = false, recording = false, target;
+let traceSeed;
+const traceStats = { written: 77, dropped: 2, path: "ze_test.rezetrace" };
 const bots = {
+  startTrace(seed) { traceSeed = seed; return true; },
+  traceStatus() { return { ...traceStats, active: traceSeed !== undefined }; },
+  stopTrace() {
+    const stopped = traceSeed !== undefined;
+    traceSeed = undefined;
+    return { ...traceStats, stopped };
+  },
   setBackend(mode) { backend = mode; return true; },
   setNativeConfig: (...args) => settings.push(["native", ...args]),
   setDifficulty: (...args) => settings.push(["difficulty", ...args]),
@@ -115,6 +124,23 @@ ghostLoaded = true;
 commands.get("reze_bot_status")();
 assert.match(prints.at(-1), /ghost=1\(nodes=9,links=3\)$/);
 ghostLoaded = false;
+const trace = commands.get("reze_bot_trace");
+for (const args of [["start"], ["start", "42"], ["start", "4294967295"]]) {
+  trace(args);
+  assert.equal(traceSeed, Number(args[1] ?? 0));
+  assert.match(prints.at(-1), /Trace started/);
+  trace(["status"]);
+  assert.match(prints.at(-1), /active=1 written=77 dropped=2 path=ze_test.rezetrace/);
+  trace(["stop"]);
+  assert.match(prints.at(-1), /stopped=1 written=77 dropped=2/);
+}
+for (const args of [[], ["bad"], ["stop", "1"], ["status", "1"], ["start", "1", "2"],
+  ["start", "-1"], ["start", "4294967296"], ["start", "1.5"], ["start", "NaN"]]) {
+  trace(args);
+  assert.match(prints.at(-1), /Usage: reze_bot_trace/);
+  assert.equal(traceSeed, undefined);
+}
+
 const record = commands.get("reze_bot_record");
 record();
 assert.match(prints.at(-1), /Usage/);

@@ -61,11 +61,6 @@ struct Bid {
     Vec3 pos{};
 };
 
-float Score(float a, float b) {
-    const float scores[]{a,b};
-    return CombineConsiderations(scores, 2);
-}
-
 bool Usable(const SmartObject& o) {
     return (o.flags & Active) && !(o.flags & Completed) && FinitePosition(o.pos) &&
            (!(o.requiredRoleMask & Zombie) || (o.requiredRoleMask & Human));
@@ -187,23 +182,41 @@ float LineProximity(const NavMeshData& nav, const NavMeshFlowSoA& flow,
 }
 
 Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObjectRegistry& reg,
-             const Holds& holds, const BotTacticalContext& bot, const BotDecisionState& state,
+             const Holds& holds, const BotTacticalContext& bot, BotDecisionState& state,
              const IausProfile& profile) {
     Bid best;
-    float rank = 0;
+    // Retain the first failed input of the most recently vetoed bid.
+    auto score = [&](float a, float b) {
+        if (a <= 0) state.zeroConsId = 1;
+        else if (b <= 0) state.zeroConsId = 2;
+        const float inputs[]{a, b};
+        return CombineConsiderations(inputs, 2);
+    };
+    float rank = 0, secondRank = 0;
+    auto runner = [&](const Bid& bid, float priority) {
+        if (priority <= secondRank) return;
+        secondRank = priority;
+        state.runnerUpAction = bid.action;
+        state.runnerUpScore = bid.score;
+    };
     float urgency = .12f;
     const float runtime = EvaluateCurve({CurveType::Polynomial,-1,6,0,1}, state.commitTimerSec/kCommit);
     auto consider = [&](Bid bid) {
         const bool current = Current(state, bid);
-        if (!current && bid.action != Action::RetreatFlow) bid.score *= Transition(state, bid.action);
+        if (!current && bid.action != Action::RetreatFlow && bid.score > 0) {
+            bid.score *= Transition(state, bid.action);
+            if (bid.score <= 0) state.zeroConsId = 3; // Cooldown after both utility inputs.
+        }
         if (bid.score <= 0) return;
         if (bid.object >= 0 && FindClaimableSlot(reg.objects[bid.object], static_cast<int8_t>(bot.id),
                                                  bid.score, true) < 0) return;
         const float priority = bid.score * (current ? profile.commitBonus * (.9f + .1f * runtime) : 1.f);
         if (priority > rank || (priority == rank && current && rank > 0)) {
+            runner(best, rank);
             rank = priority;
             best = bid;
-        }
+            state.hysteresisActive = current;
+        } else runner(bid, priority);
     };
 
     for (int i = 0; i < reg.objectCount && i < kMaxSmartObjects; ++i) {
@@ -214,17 +227,17 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
         Bid bid{Action::PressTrigger, i, 0, o.linkedPoly, o.pos};
         switch (o.activityTag) {
         case PressTrigger:
-            bid.score = std::max(0.f, profile.triggerBias) * Score(proximity, 1);
+            bid.score = std::max(0.f, profile.triggerBias) * score(proximity, 1);
             break;
         case ShootBarrier:
             if (FiniteOrZero(o.health) <= 0) continue;
             bid.action = Action::ShootBarrier;
-            bid.score = std::max(0.f, profile.barrierBias) * Score(proximity, LineProximity(nav,flow,bot,o.pos));
+            bid.score = std::max(0.f, profile.barrierBias) * score(proximity, LineProximity(nav,flow,bot,o.pos));
             break;
         case BoardVehicle:
             if (!(o.flags & VehicleBoardingOpen)) continue;
             bid.action = Action::BoardVehicle;
-            bid.score = std::max(0.f, profile.vehicleBias) * Score(proximity, 1);
+            bid.score = std::max(0.f, profile.vehicleBias) * score(proximity, 1);
             break;
         case DefendChoke: {
             const auto& h = holds[i];
@@ -233,11 +246,14 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
             const float margin = ComputeRetreatMargin(std::min(o.holdRemainingSec, h.zone->syncTimeRemainingSec),
                                                        travel, bot.nearestZombieFlowDelta);
             urgency = std::max(urgency, EvaluateCurve({CurveType::Logistic,-6,1,.6f,0}, margin));
-            if (margin <= 0) continue;
+            if (margin <= 0) {
+                state.zeroConsId = 1;
+                continue;
+            }
             bid.action = Action::DefendChoke;
             bid.poly = h.goal;
             bid.pos = nav.polys[h.goal].center;
-            bid.score = std::max(0.f, profile.defendBias) * Score(EvaluateCurve({CurveType::Logistic,6,1,.6f,0}, margin),
+            bid.score = std::max(0.f, profile.defendBias) * score(EvaluateCurve({CurveType::Logistic,6,1,.6f,0}, margin),
                               .85f + .15f * h.quality);
             break;
         }
@@ -246,8 +262,12 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
         consider(bid);
     }
     auto retreat = Retreat(nav, flow, bot);
-    retreat.score = std::max(0.f, profile.retreatBias) * Score(rank > 0 ? urgency : 1.f, 1);
-    if (urgency > .8f) return retreat;
+    retreat.score = std::max(0.f, profile.retreatBias) * score(rank > 0 ? urgency : 1.f, 1);
+    if (urgency > .8f) {
+        runner(best, rank);
+        state.hysteresisActive = false;
+        return retreat;
+    }
     consider(retreat);
     return rank > 0 ? best : retreat;
 }
@@ -281,6 +301,10 @@ void RunSlotAuction(const NavMeshData& nav, const NavMeshFlowSoA& flow, const Na
     for (size_t i = 0; i < count; ++i) {
         const auto& bot = bots[i];
         auto& state = states[i];
+        state.runnerUpAction = Action::RetreatFlow;
+        state.runnerUpScore = 0;
+        state.zeroConsId = 0;
+        state.hysteresisActive = false;
         for (float& cd : state.cooldown) cd = std::max(0.f, FiniteOrZero(cd)-dt);
         state.commitTimerSec = std::clamp(FiniteOrZero(state.commitTimerSec)+dt, 0.f, kCommit);
         const bool valid = bot.id >= 0 && bot.id <= std::numeric_limits<int8_t>::max();
@@ -299,6 +323,9 @@ void RunSlotAuction(const NavMeshData& nav, const NavMeshFlowSoA& flow, const Na
         if (s.assignedObjectIdx < 0) continue;
         const auto& o = reg.objects[s.assignedObjectIdx];
         if (s.assignedSlot < 0 || o.slotOwner[s.assignedSlot] != bots[i].id) {
+            s.runnerUpAction = s.activeAction;
+            s.runnerUpScore = s.actionScore;
+            s.hysteresisActive = false;
             Assign(reg, static_cast<int8_t>(bots[i].id), Retreat(nav, flow, bots[i]), s);
             s.actionScore = std::max(0.f, tuning.retreatBias);
         }
