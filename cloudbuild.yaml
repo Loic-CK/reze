@@ -80,8 +80,10 @@ steps:
     waitFor: ['check-skip']
     entrypoint: 'bash'
     env:
-      - 'CCACHE_DIR=/workspace/.ccache'
       - 'SHORT_SHA=$SHORT_SHA'
+      - 'PROJECT_ID=$PROJECT_ID'
+      - 'BRANCH_NAME=$BRANCH_NAME'
+      - 'BASE_BRANCH=$_BASE_BRANCH'
     args:
       - '-euo'
       - 'pipefail'
@@ -91,7 +93,14 @@ steps:
           echo "[cloudbuild] Skipping build-native."
           exit 0
         fi
+        export CCACHE_DIR=/workspace/.ccache CCACHE_MAXSIZE=250M
+        python3 scripts/ci/gcs_cache.py restore --bucket "$${PROJECT_ID}_cloudbuild" --object reze-cache/ccache-bullseye.tar.gz --dir "$$CCACHE_DIR" || true
         ./scripts/ci/build-and-package.sh "$$SHORT_SHA"
+        ccache -s || true
+        if [[ "$$BRANCH_NAME" == "main" && -z "$$BASE_BRANCH" ]]; then
+          ccache -c || true
+          python3 scripts/ci/gcs_cache.py save --bucket "$${PROJECT_ID}_cloudbuild" --object reze-cache/ccache-bullseye.tar.gz --dir "$$CCACHE_DIR" || true
+        fi
 
   - id: 'native-abi-contract'
     name: '${_REGISTRY_IMAGE}/${_CI_LINT_IMAGE_REF}'

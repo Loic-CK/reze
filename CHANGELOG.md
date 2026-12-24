@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Cloud Build reuses native ccache entries and Sonar plugins through GCS without pulling extra images. Only main builds refresh the caches.
 - Added a parallel Python test runner with configurable workers, slow modules first, and combined coverage reports.
 - Added behavioral tests for startup diagnostics, boss zones and commands,
   RPG web sessions and authentication, and director round and reload state.
