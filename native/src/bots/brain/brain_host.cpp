@@ -1,0 +1,475 @@
+#include "engine_api.h"
+#include "iaus.h"
+#include "influence.h"
+#include "nav_flow.h"
+#include "nav_io.h"
+#include "smart_objects.h"
+#include "steering.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <string_view>
+
+namespace reze::bot_brain {
+namespace {
+
+constexpr int kDucking = 1 << 14, kOnGround = 1 << 9;
+constexpr double kSlowInterval = 0.125;
+constexpr int kZombieTeam = static_cast<int>(CsTeam::Terrorist);
+
+struct MotorState {
+    BotDecisionState decision{};
+    uint16_t corridor[kCorridorCap]{};
+    size_t len = 0;
+    uint16_t destination = kInvalidPoly;
+    double lastUpdate = -1, nextSearch = 0;
+    float stuckSec = 0;
+    bool controlled = false, jumpNeedsCrouch = false, searched = false;
+    Vec3 landing{};
+    double landingUntil = -1;
+    int team = 0;
+};
+
+struct HostState {
+    NavMeshData nav;
+    NavMeshFlowSoA flow;
+    NavInfluenceSoA influence;
+    SmartObjectRegistry reg;
+    uint16_t goals[kMaxPolys]{}, route[kMaxPolys]{};
+    size_t goalCount = 0;
+    MotorState motors[kMaxPlayers + 1]{};
+    BotAgentView agents[kMaxPlayers]{};
+    size_t count = 0;
+    double lastTick = -1, lastSlowTick = -1, lastTickUs = 0;
+    int bucket = 0;
+    uint8_t controlled = 0;
+};
+
+std::unique_ptr<HostState> host;
+bool enabled = true, hold = false;
+
+bool IsSafeMapName(std::string_view name) {
+    return !name.empty() && name.size() <= 128 && name.find("..") == name.npos &&
+        std::all_of(name.begin(), name.end(), [](char c) {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                   (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        });
+}
+
+void SelectGoals(HostState& h, const BspMapData& map) {
+    bool selected[kMaxPolys]{};
+    auto add = [&](uint16_t p) {
+        if (p < h.nav.polyCount && !selected[p]) {
+            selected[p] = true;
+            h.goals[h.goalCount++] = p;
+        }
+    };
+    for (const auto& obj : map.objectives)
+        if (obj.isEscape) add(LocatePoly(h.nav, obj.position));
+    if (!h.goalCount)
+        for (const auto& vehicle : h.nav.vehicles) add(vehicle.dockWorldPoly);
+    if (h.goalCount) return;
+
+    Vec3 spawn{};
+    int count = 0;
+    for (const auto& e : map.entities) {
+        if (e.classname == "info_player_start" || e.classname == "info_player_deathmatch") {
+            spawn = spawn + e.origin;
+            ++count;
+        }
+    }
+    spawn = count ? spawn * (1.f / count) : h.nav.polys[0].center;
+    uint16_t farthest = 0;
+    float best = -1;
+    for (uint16_t i = 0; i < h.nav.polyCount; ++i) {
+        const auto& p = h.nav.polys[i];
+        const float d = (p.center - spawn).lengthSq();
+        if ((p.flags & Passable) && !(p.flags & LethalHazard) && d > best) {
+            best = d;
+            farthest = i;
+        }
+    }
+    add(farthest);
+}
+
+// BSP lump indices are provisional. Match brush models to live edicts on the cold path.
+void BindObjects(SmartObjectRegistry& reg, const BspMapData& map) {
+    for (int i = 0; i < reg.objectCount; ++i) {
+        auto& obj = reg.objects[i];
+        if (obj.activityTag != PressTrigger && obj.activityTag != ShootBarrier) continue;
+        for (const auto& e : map.entities) {
+            if (e.bspIndex != obj.bspIndex || e.model.empty()) continue;
+            obj.entityId = -1;
+            for (int id : engine::FindEntitiesByClass(e.classname.c_str())) {
+                if (engine::GetEntityModel(id) == e.model) {
+                    obj.entityId = id;
+                    break;
+                }
+            }
+            break;
+        }
+    }
+}
+
+void ClearMotor(HostState& h, int id) {
+    auto& m = h.motors[id];
+    if (m.controlled) --h.controlled;
+    ReleaseBotSlots(h.reg, static_cast<int8_t>(id));
+    m = {};
+    engine::SetBotMotorCommand(id, nullptr);
+}
+
+void ResetMotors() {
+    engine::ClearAllBotMotorCommands();
+    if (!host) return;
+    auto& h = *host;
+    for (int id = 1; id <= kMaxPlayers; ++id) {
+        ReleaseBotSlots(h.reg, static_cast<int8_t>(id));
+        h.motors[id] = {};
+    }
+    h.count = 0;
+    h.controlled = 0;
+    h.bucket = 0;
+    h.lastTick = h.lastSlowTick = -1;
+    h.lastTickUs = 0;
+}
+
+void ResetRound() {
+    ResetMotors();
+    if (!host) return;
+    auto& h = *host;
+    InitFlowState(h.nav, h.flow);
+    // Door synthesis needs upstream distances before it introduces dynamic costs.
+    RebuildFlowField(h.nav, h.flow, h.goals, h.goalCount);
+    const auto& map = bsp::GetCurrent();
+    SynthesizeSmartObjects(map.causal, h.nav, h.flow, h.reg);
+    BindObjects(h.reg, map);
+    RebuildFlowField(h.nav, h.flow, h.goals, h.goalCount);
+}
+
+float CenterHeight(int flags) {
+    return (flags & kDucking) ? kCrouchHeight / 2 : kStandHeight / 2;
+}
+
+Vec3 Feet(int id, int flags) {
+    return engine::GetPlayerOrigin(id) - Vec3{0, 0, CenterHeight(flags)};
+}
+
+bool Alive(int id) {
+    return engine::IsPlayerConnected(id) && engine::IsPlayerAlive(id);
+}
+
+void Think(HostState& h, float dt) {
+    BotTacticalContext contexts[kMaxPlayers]{};
+    BotDecisionState states[kMaxPlayers]{};
+    h.count = 0;
+    for (int id = 1; id <= kMaxPlayers; ++id) {
+        if (!Alive(id)) continue;
+        const Vec3 pos = Feet(id, engine::GetPlayerFlags(id));
+        const Vec3 vel = engine::GetPlayerVelocity(id);
+        if (!FinitePosition(pos) || !FinitePosition(vel)) continue;
+        const auto p = LocatePoly(h.nav, pos, 96.f);
+        const int team = static_cast<int>(engine::GetPlayerTeam(id));
+        const size_t i = h.count++;
+        h.agents[i] = {id, pos, vel, p, team};
+        // Negative IDs supply chase targets without bidding for slots.
+        auto& ctx = contexts[i];
+        ctx = {engine::IsPlayerBot(id) ? id : -1, team == kZombieTeam, pos, vel, p};
+        ctx.flowDist = p < h.nav.polyCount ? h.flow.flowDist[p] : std::numeric_limits<float>::infinity();
+        if (ctx.id < 0) continue;
+        auto& m = h.motors[id];
+        if (m.team != team) ClearMotor(h, id);
+        m.team = team;
+        states[i] = m.decision;
+    }
+    for (size_t i = 0; i < h.count; ++i) {
+        auto& ctx = contexts[i];
+        if (ctx.id < 0 || ctx.isZombie) continue;
+        for (size_t j = 0; j < h.count; ++j)
+            if (contexts[j].isZombie)
+                ctx.nearestZombieFlowDelta = std::min(ctx.nearestZombieFlowDelta,
+                                                       contexts[j].flowDist - ctx.flowDist);
+    }
+    UpdateCongestion(h.nav, h.flow, h.agents, h.count);
+    TickSmartZones(h.reg, h.flow, dt);
+    UpdateInfluenceMaps(h.nav, h.flow, h.agents, h.count, kZombieTeam, h.influence);
+    for (int i = 0; i < h.reg.zoneCount; ++i) {
+        const auto& z = h.reg.zones[i];
+        if (z.active && !z.released) {
+            ComputeHoldDesirability(h.nav, h.flow, z.flowMin, z.flowMax, h.influence);
+            break;
+        }
+    }
+    RunSlotAuction(h.nav, h.flow, h.influence, h.reg, contexts, h.count, dt, states);
+    for (size_t i = 0; i < h.count; ++i)
+        if (contexts[i].id > 0) h.motors[contexts[i].id].decision = states[i];
+}
+
+Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now) {
+    const auto& d = m.decision;
+    const bool directed = d.activeAction != BotActionId::RetreatFlow && d.goalPoly < h.nav.polyCount;
+    const auto goal = directed ? d.goalPoly : h.goals[0];
+    const Vec3 target = directed ? d.goalPos : h.nav.polys[goal].center;
+    auto* path = m.corridor;
+    m.len = AdvanceCorridor(h.nav, path, m.len, pos);
+    if (!m.len || path[0] != p || goal != m.destination) {
+        m.len = 0;
+        m.nextSearch = 0;
+        m.destination = goal;
+    }
+    const bool stuck = m.stuckSec >= 1.2f;
+    if (m.len && m.searched && now < m.nextSearch) {
+        const auto tail = path[m.len-1];
+        if (tail == goal) return target;
+        if (m.len > 1) return h.nav.polys[tail].center;
+    }
+    m.searched = false;
+    path[0] = p;
+    m.len = 1;
+    while (m.len <= 16 && (!directed || path[m.len-1] != goal)) {
+        const auto next = h.flow.nextPoly[path[m.len-1]];
+        if (next >= h.nav.polyCount || next == path[m.len-1]) break;
+        path[m.len++] = next;
+    }
+    const auto tail = path[m.len-1];
+    if ((stuck || (directed ? tail != goal : m.len == 1 && !h.flow.isGoal[p])) && now >= m.nextSearch) {
+        m.nextSearch = now + .5;
+        const auto len = FindPathCrossingPoint(h.nav, h.flow, pos, h.nav.polys[goal].center,
+                                               Passable, h.route, kMaxPolys);
+        if (len) {
+            m.searched = true;
+            m.len = std::min<size_t>(len, kCorridorCap);
+            std::copy_n(h.route, m.len, path);
+            return len == m.len ? target : h.nav.polys[path[m.len-1]].center;
+        }
+    }
+    return directed && tail == goal ? target : h.nav.polys[tail].center;
+}
+
+Vec3 Steer(HostState& h, MotorState& m, const BotAgentView& bot, double now, bool inAir, bool& jump) {
+    if (bot.polyRef >= h.nav.polyCount) return {};
+    Vec3 target = Plan(h, m, bot.pos, bot.polyRef, now);
+    size_t len = m.len;
+    // A funnel ends at the first discontinuity. Steer to takeoff, then across the gap.
+    for (size_t i = 1; i < len; ++i) {
+        const auto a = m.corridor[i-1], b = m.corridor[i];
+        const auto& poly = h.nav.polys[a];
+        if (std::find(poly.neighbors, poly.neighbors + poly.vertCount, b) != poly.neighbors + poly.vertCount)
+            continue;
+        len = i;
+        for (const auto& link : h.nav.offMeshLinks) {
+            const bool forward = link.startPoly == a && link.endPoly == b;
+            if (!forward && !(link.bidirectional && link.startPoly == b && link.endPoly == a)) continue;
+            target = forward ? link.start : link.end;
+            const auto type = static_cast<OffMeshType>(link.type);
+            if (!inAir && i == 1 && bot.pos.distTo(target) <= std::max(kPlayerRadius, link.radius) &&
+                (type == OffMeshType::Jump || type == OffMeshType::CrouchJump)) {
+                jump = true;
+                m.jumpNeedsCrouch = type == OffMeshType::CrouchJump;
+                m.landing = forward ? link.end : link.start;
+                m.landingUntil = now + 1;
+            }
+            break;
+        }
+    }
+    FunnelResult funnel;
+    if (!ComputeFunnelTarget(h.nav, m.corridor, len, bot.pos, target, kPlayerRadius, funnel)) return {};
+    SteeringOutput steer;
+    float interest[kSteeringSectors], danger[kSteeringSectors];
+    EvaluateContextSteering(h.nav, bot.polyRef, bot.pos, bot.vel, funnel.tangent, funnel.inBeamMode,
+                            h.agents, h.count, bot.id, interest, danger, steer);
+    return funnel.reachedGoal ? Vec3{} : steer.direction;
+}
+
+void TryWarp(const HostState& h, const BotAgentView& bot, int flags) {
+    const auto center = engine::GetPlayerOrigin(bot.id);
+    float best = std::numeric_limits<float>::infinity();
+    uint16_t dest = kInvalidPoly;
+    for (int id = 1; id <= kMaxPlayers; ++id) {
+        if (id == bot.id || !Alive(id)) continue;
+        const auto origin = engine::GetPlayerOrigin(id);
+        if (!engine::IsPlayerBot(id)) {
+            const auto eye = origin + engine::GetPlayerViewOfs(id);
+            const Vec3 offset{0, 0, CenterHeight(flags) - 2};
+            for (const auto point : {center, center + offset, center - offset}) {
+                const auto tr = engine::TraceLine(eye, point, id, true);
+                if (!(tr.fraction < 1) || tr.hitEnt == bot.id || tr.startSolid || tr.allSolid) return;
+            }
+        }
+        if (static_cast<int>(engine::GetPlayerTeam(id)) != bot.team) continue;
+        const auto p = LocatePoly(h.nav, Feet(id, engine::GetPlayerFlags(id)));
+        const float d = (center - origin).lengthSq();
+        if (p < h.nav.polyCount && d < best && (h.flow.polyFlags[p] & Passable) &&
+            !(h.flow.polyFlags[p] & (LethalHazard | BlockedDoor | BlockedBreakable))) {
+            dest = p;
+            best = d;
+        }
+    }
+    if (dest < h.nav.polyCount) {
+        const auto goal = h.nav.polys[dest].center + Vec3{0, 0, CenterHeight(flags)};
+        if (engine::IsHullVacant(goal, (flags & kDucking) != 0, bot.id)) engine::SetPlayerOrigin(bot.id, goal);
+    }
+}
+
+void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, size_t count) {
+    auto& m = h.motors[id];
+    if (!Alive(id) || !engine::IsPlayerBot(id)) {
+        if (m.controlled || m.team) ClearMotor(h, id);
+        return;
+    }
+    const int flags = engine::GetPlayerFlags(id);
+    const auto pos = Feet(id, flags);
+    const auto vel = engine::GetPlayerVelocity(id);
+    const int team = static_cast<int>(engine::GetPlayerTeam(id));
+    if (!FinitePosition(pos) || !FinitePosition(vel) || team != m.team) {
+        ClearMotor(h, id);
+        return;
+    }
+    const BotAgentView bot{id, pos, vel, LocatePoly(h.nav, pos, 96.f), team};
+    const bool inAir = !(flags & kOnGround);
+    const float speed = std::max(0.f, engine::GetPlayerMaxSpeed(id));
+    engine::BotMotorCommand cmd;
+    cmd.active = true;
+    cmd.expiresAt = now + .15;
+    if (!inAir) m.jumpNeedsCrouch = false;
+    Vec3 dir = Steer(h, m, bot, now, inAir, cmd.jump);
+    if ((cmd.jump || inAir) && now < m.landingUntil) {
+        dir = m.landing - pos;
+        dir.z = 0;
+        dir = dir.normalized();
+    } else if (!inAir) m.landingUntil = -1;
+    const auto laser = EvaluateLaserAvoidance(pos, vel, obstacles, count);
+    if (laser.action == LaserAction::EvadeLateral) dir = laser.evadeDir;
+    if (laser.action == LaserAction::CrouchJump && laser.tJumpMin <= .05f && laser.tJumpMax >= -.05f) {
+        cmd.jump = true;
+        m.jumpNeedsCrouch = true;
+    }
+    cmd.crouch = laser.action == LaserAction::CrouchSafe || (inAir && m.jumpNeedsCrouch);
+    cmd.wishVelocity = dir * speed;
+    const auto& d = m.decision;
+    if (d.assignedObjectIdx >= 0 && d.assignedObjectIdx < h.reg.objectCount &&
+        (d.activeAction == BotActionId::PressTrigger || d.activeAction == BotActionId::ShootBarrier)) {
+        const auto& obj = h.reg.objects[d.assignedObjectIdx];
+        if (obj.flags & Active) {
+            cmd.hasAimPos = true;
+            cmd.allowCombatAim = false;
+            cmd.aimPos = obj.pos;
+            const auto dist = engine::GetPlayerOrigin(id).distTo(obj.pos);
+            cmd.use = d.activeAction == BotActionId::PressTrigger && dist <= 128;
+            cmd.fire = d.activeAction == BotActionId::ShootBarrier && dist <= 900;
+        }
+    }
+    // A bot outside the baked mesh can still use YaPB to get back on it.
+    if (bot.polyRef >= h.nav.polyCount && now >= m.landingUntil && !cmd.hasAimPos &&
+        !cmd.jump && !cmd.crouch && laser.action != LaserAction::EvadeLateral) {
+        if (m.controlled) ClearMotor(h, id);
+        return;
+    }
+    const float dt = m.lastUpdate < 0 ? 0.f : static_cast<float>(now - m.lastUpdate);
+    m.lastUpdate = now;
+    const float previousStuck = m.stuckSec;
+    m.stuckSec = cmd.wishVelocity.length2D() > 80 && vel.length2D() < 15 ? m.stuckSec + dt : 0;
+    if (previousStuck < 1.2f && m.stuckSec >= 1.2f) m.nextSearch = now;
+    if (m.stuckSec >= 4) {
+        TryWarp(h, bot, flags);
+        m.stuckSec = 0;
+        m.len = 0;
+    } else if (m.stuckSec >= .4f) {
+        cmd.wishVelocity = Vec3{-dir.y, dir.x, 0} * speed;
+        cmd.jump = cmd.crouch = true;
+    }
+    const bool accepted = engine::SetBotMotorCommand(id, &cmd);
+    if (accepted && !m.controlled) ++h.controlled;
+    if (!accepted && m.controlled) --h.controlled;
+    m.controlled = accepted;
+}
+
+} // namespace
+
+void OnMapStart(const std::string& cstrikeDir, const std::string& mapName) {
+    OnMapEnd();
+    if (!IsSafeMapName(mapName)) return;
+    auto h = std::make_unique<HostState>();
+    if (!LoadNavMeshFile(cstrikeDir + "/addons/reze/nav/" + mapName + ".rezenav", h->nav) ||
+        !h->nav.polyCount) return;
+    SelectGoals(*h, bsp::GetCurrent());
+    BuildStaticInfluence(h->nav, h->influence);
+    host = std::move(h);
+    ResetRound();
+    const auto s = GetStatus();
+    engine::LogInfo(("[ReZE Brain] loaded " + mapName + ".rezenav polys=" + std::to_string(s.polyCount) +
+        " links=" + std::to_string(s.offMeshCount) + " objs=" + std::to_string(s.objectCount) +
+        " zones=" + std::to_string(s.zoneCount) + " vehicles=" + std::to_string(s.vehicleCount)).c_str());
+}
+
+void OnMapEnd() {
+    engine::ClearAllBotMotorCommands();
+    host.reset();
+    hold = false;
+}
+
+void OnRoundStartPre() { ResetRound(); }
+void OnRoundStart() { ResetRound(); }
+
+void OnPlayerDisconnect(int id) {
+    if (id < 1 || id > kMaxPlayers) return;
+    if (host) ClearMotor(*host, id);
+    else engine::SetBotMotorCommand(id, nullptr);
+}
+
+void OnEntityUse(int ent, const char* targetname) {
+    if (host && enabled) OnTriggerActivated(host->reg, host->flow, ent, targetname ? targetname : "");
+}
+
+void OnEntityBreakableDamage(int ent, float remainingHp) {
+    if (host && enabled) OnBreakableDamaged(host->reg, host->flow, ent, remainingHp);
+}
+
+void OnEntityBreakableKilled(int ent) {
+    if (host && enabled) OnBreakableKilled(host->reg, host->flow, ent);
+}
+
+void SetEnabled(bool value) {
+    if (enabled && !value) ResetMotors();
+    enabled = value;
+}
+
+void SetHold(bool value) {
+    if (!hold && value) ResetMotors();
+    hold = value;
+}
+
+BrainStatus GetStatus() {
+    if (!host) return {enabled};
+    const auto& n = host->nav;
+    return {enabled, enabled && !hold, true, n.polyCount, n.offMeshCount, host->reg.objectCount,
+            host->reg.zoneCount, n.vehicleCount, host->controlled, host->lastTickUs};
+}
+
+void Tick(double now) {
+    if (!enabled || !host || hold || !std::isfinite(now)) return;
+    auto& h = *host;
+    if (now < h.lastSlowTick || now < h.lastTick) ResetMotors();
+    const auto start = std::chrono::steady_clock::now();
+    h.lastTick = now;
+    UpdateFlowIncremental(h.nav, h.flow, kDirtyBudgetPerTick);
+    if (h.lastSlowTick < 0 || now - h.lastSlowTick >= kSlowInterval) {
+        Think(h, h.lastSlowTick < 0 ? 0.f : static_cast<float>(now - h.lastSlowTick));
+        h.lastSlowTick = now;
+    }
+    lasers::ActiveLaserSnapshot snapshots[16];
+    LaserObstacle obstacles[16];
+    const auto count = lasers::CopyActiveSnapshots(snapshots, std::size(snapshots));
+    for (size_t i = 0; i < count; ++i) {
+        const auto& l = snapshots[i];
+        obstacles[i] = {l.start, l.end, l.velocity, l.radius, l.halfHeight};
+    }
+    for (int i = 1; i <= 4; ++i) Drive(h, h.bucket * 4 + i, now, obstacles, count);
+    h.bucket = (h.bucket + 1) % 8;
+    h.lastTickUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
+}
+
+} // namespace reze::bot_brain

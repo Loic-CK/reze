@@ -24,8 +24,10 @@ void Hook_CSGameRules_RestartRound(IReGameHook_CSGameRules_RestartRound* chain) 
             reze::engine::ClosePlayerMenu(id);
         }
     }
+    reze::bot_brain::OnRoundStartPre();
     reze::events::OnRoundStartPre(completeReset);
     chain->callNext();
+    reze::bot_brain::OnRoundStart();
     reze::events::OnRoundStart(completeReset);
 }
 
@@ -96,6 +98,7 @@ void Hook_CBasePlayer_Killed(IReGameHook_CBasePlayer_Killed* chain, CBasePlayer*
         g_AirJumpsUsed[victim] = 0;
         g_PrevAttack2Pressed[victim] = false;
         g_BotCombatOverrides[victim] = {};
+        g_BotMotorCommands[victim] = {};
         if (g_PlayerMenus[victim].active) {
             reze::engine::ClosePlayerMenu(victim);
         }
@@ -241,28 +244,9 @@ void Hook_PM_Move(IReGameHook_PM_Move* chain, playermove_t* pm, int server) {
         if (ov.active && !pm->dead && (pm->movetype == MOVETYPE_WALK || pm->movetype == MOVETYPE_FLY) &&
             reze::engine::IsPlayerBot(id)) {
             edict_t* e = EdictOf(id);
-            const float eyeX = pm->origin[0] + pm->view_ofs[0];
-            const float eyeY = pm->origin[1] + pm->view_ofs[1];
-            const float eyeZ = pm->origin[2] + pm->view_ofs[2];
-            const float dx = ov.aimPos.x - eyeX;
-            const float dy = ov.aimPos.y - eyeY;
-            const float dz = ov.aimPos.z - eyeZ;
-            const float horiz = std::hypot(dx, dy);
-            constexpr float kRad2Deg = 57.2957795f;
+            const float dist3 = AimBotAt(pm, e, ov.aimPos);
+            const float yaw = pm->cmd.viewangles[1];
             constexpr float kDeg2Rad = 0.0174532925f;
-            const float yaw = std::atan2(dy, dx) * kRad2Deg;
-            const float pitch = std::clamp(-std::atan2(dz, std::max(1.0f, horiz)) * kRad2Deg, -85.0f, 85.0f);
-
-            pm->angles[0] = pitch;
-            pm->angles[1] = yaw;
-            pm->angles[2] = 0.0f;
-            pm->cmd.viewangles[0] = pitch;
-            pm->cmd.viewangles[1] = yaw;
-            pm->cmd.viewangles[2] = 0.0f;
-            if (e) {
-                e->v.v_angle = Vector(pitch, yaw, 0.0f);
-                e->v.angles = Vector(-pitch / 3.0f, yaw, 0.0f);
-            }
 
             pm->cmd.forwardmove = 0.0f;
             pm->cmd.sidemove = 0.0f;
@@ -340,7 +324,6 @@ void Hook_PM_Move(IReGameHook_PM_Move* chain, playermove_t* pm, int server) {
                         if (triggerDown) pm->cmd.buttons |= IN_ATTACK;
                     }
                 } else if (active && active->m_iId == WEAPON_KNIFE) {
-                    const float dist3 = std::hypot(horiz, dz);
                     if (dist3 <= 96.0f && std::fmod(t + id * 0.11, 0.50) < 0.35) {
                         pm->cmd.buttons |= IN_ATTACK;
                     }
@@ -348,6 +331,8 @@ void Hook_PM_Move(IReGameHook_PM_Move* chain, playermove_t* pm, int server) {
             }
             if (e) e->v.button = pm->cmd.buttons;
         }
+
+        if (!ov.active) ApplyBotMotorCommand(id, pm);
 
         const bool aliveNow = !pm->dead && !pm->spectator && reze::engine::IsPlayerAlive(id);
         const bool attack2Now = aliveNow && ((pm->cmd.buttons & IN_ATTACK2) != 0);
@@ -491,8 +476,10 @@ void EmitExplosionBreakableEvents(const std::vector<PendingBreakableDamage>& sna
         }
         if (postHp >= item.preHp) continue;
         float damage = item.preHp - postHp;
+        reze::bot_brain::OnEntityBreakableDamage(item.entIdx, postHp);
         reze::events::OnEntityBreakableDamage(item.entIdx, inflictor, attacker, damage, damageBits);
         if (postHp <= 0.0f) {
+            reze::bot_brain::OnEntityBreakableKilled(item.entIdx);
             reze::events::OnEntityBreakableKilled(item.entIdx, attacker);
         }
     }
@@ -612,8 +599,12 @@ void Hook_ApplyMultiDamage(IReGameHook_ApplyMultiDamage* chain, entvars_t* pevIn
             continue;
         }
         edict_t* postE = EdictOf(batch[i].entIdx);
-        if (!postE || postE->v.health <= 0.0f || postE->v.deadflag != DEAD_NO || (postE->v.flags & FL_KILLME) != 0) {
+        if (!postE || postE->free || postE->v.health <= 0.0f || postE->v.deadflag != DEAD_NO || (postE->v.flags & FL_KILLME) != 0) {
+            reze::bot_brain::OnEntityBreakableDamage(batch[i].entIdx, 0.0f);
+            reze::bot_brain::OnEntityBreakableKilled(batch[i].entIdx);
             reze::events::OnEntityBreakableKilled(batch[i].entIdx, attacker);
+        } else if (postE->v.health < preHpAfterScale[i]) {
+            reze::bot_brain::OnEntityBreakableDamage(batch[i].entIdx, postE->v.health);
         }
     }
 }

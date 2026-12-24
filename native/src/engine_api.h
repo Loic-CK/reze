@@ -707,6 +707,21 @@ struct BotCombatOverride {
 bool SetBotCombatOverride(int id, const BotCombatOverride* spec);
 void ClearAllBotCombatOverrides();
 
+struct BotMotorCommand {
+    bool active = false;
+    Vec3 wishVelocity{};
+    bool hasAimPos = false;
+    Vec3 aimPos{};
+    bool allowCombatAim = true;
+    bool fire = false;
+    bool jump = false;
+    bool crouch = false;
+    bool use = false;
+    double expiresAt = 0.0;
+};
+bool SetBotMotorCommand(int id, const BotMotorCommand* cmd);
+void ClearAllBotMotorCommands();
+
 void ExecuteRadiusDamage(const Vec3& origin, int inflictor, int attacker, float damage, float radius, int damageBits);
 void ApplyPlayerKnockback(int victim, int attacker, const Vec3& deltaVel, float maxSpeed = 900.0f, float maxZ = 450.0f);
 
@@ -1001,7 +1016,45 @@ NextClientStats GetNextClientStats();
 // pumped every server frame from `plugin.cpp` MM_StartFrame)
 // ============================================================================
 
+namespace bot_brain {
+
+struct BrainStatus {
+    bool enabled = true;
+    bool active = false;
+    bool navLoaded = false;
+    uint16_t polyCount = 0;
+    uint16_t offMeshCount = 0;
+    uint8_t objectCount = 0;
+    uint8_t zoneCount = 0;
+    uint8_t vehicleCount = 0;
+    uint8_t controlledBots = 0;
+    double lastTickUs = 0.0;
+};
+void OnMapStart(const std::string& cstrikeDir, const std::string& mapName);
+void OnMapEnd();
+void OnRoundStartPre();
+void OnRoundStart();
+void OnPlayerDisconnect(int id);
+void OnEntityUse(int ent, const char* targetname);
+void OnEntityBreakableDamage(int ent, float remainingHp);
+void OnEntityBreakableKilled(int ent);
+void Tick(double gameTime);
+void SetEnabled(bool enabled);
+void SetHold(bool hold);
+BrainStatus GetStatus();
+
+} // namespace bot_brain
+
 namespace lasers {
+
+struct ActiveLaserSnapshot {
+    Vec3 start{};
+    Vec3 end{};
+    Vec3 velocity{};
+    float radius = 0.0f;
+    float halfHeight = 0.0f;
+};
+size_t CopyActiveSnapshots(ActiveLaserSnapshot* out, size_t maxOut);
 
 int Spawn(const LaserBeamSpec& spec);
 bool Remove(int laserId);

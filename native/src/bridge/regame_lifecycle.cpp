@@ -264,6 +264,7 @@ void OnBridgeMapStart() {
     g_PrevAttack2Pressed.fill(false);
     g_PlayerIsBot.fill(false);
     reze::engine::ClearAllBotCombatOverrides();
+    reze::engine::ClearAllBotMotorCommands();
     g_BridgeServerActive = true;
     g_PrecacheOpen = true;
     g_PrecachedModels.clear();
@@ -292,6 +293,7 @@ void OnBridgeMapEnd() {
     g_PrevAttack2Pressed.fill(false);
     g_PlayerIsBot.fill(false);
     reze::engine::ClearAllBotCombatOverrides();
+    reze::engine::ClearAllBotMotorCommands();
     g_BridgeServerActive = false;
     g_PrecacheOpen = false;
     g_PrecachedModels.clear();
@@ -311,6 +313,7 @@ void OnBridgePlayerPutInServer(int id) {
         g_PrevAttack2Pressed[id] = false;
         g_PlayerIsBot[id] = false;
         g_BotCombatOverrides[id] = {};
+        reze::engine::ClearAllBotMotorCommands();
         (void)reze::engine::IsPlayerBot(id);
     }
 }
@@ -321,6 +324,7 @@ void OnBridgePlayerDisconnect(int id) {
         g_PrevAttack2Pressed[id] = false;
         g_PlayerIsBot[id] = false;
         g_BotCombatOverrides[id] = {};
+        reze::engine::ClearAllBotMotorCommands();
         CloseMenuSlotSilent(id);
     }
 }

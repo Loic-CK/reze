@@ -25,7 +25,10 @@ class BotBrainCppTest(unittest.TestCase):
         if m32_supported():
             flags.append("-m32")
         sources = [TESTS / "bot_brain_host_test.cpp"]
-        sources.extend(BRAIN / name for name in ("nav_io.cpp", "nav_flow.cpp", "steering.cpp"))
+        sources.extend(BRAIN / name for name in (
+            "nav_io.cpp", "nav_flow.cpp", "steering.cpp", "smart_objects.cpp",
+            "influence.cpp", "iaus.cpp", "brain_host.cpp",
+        ))
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "bot_brain_host_test"
             cmd = flags + ["-I", SRC, *sources, "-o", exe]

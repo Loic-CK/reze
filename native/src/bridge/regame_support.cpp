@@ -22,6 +22,7 @@ int g_DoubleJumpMaxAir = 1;
 std::array<int, reze::kMaxPlayers + 1> g_AirJumpsUsed{};
 std::array<bool, reze::kMaxPlayers + 1> g_PlayerIsBot{};
 std::array<reze::engine::BotCombatOverride, reze::kMaxPlayers + 1> g_BotCombatOverrides{};
+std::array<reze::engine::BotMotorCommand, reze::kMaxPlayers + 1> g_BotMotorCommands{};
 
 // Native GoldSrc menu state per player
 std::array<ActivePlayerMenu, reze::kMaxPlayers + 1> g_PlayerMenus{};
@@ -111,6 +112,51 @@ void RestorePageProtections(uintptr_t pageStart, size_t len, const int* savedPro
     }
 }
 
+float AimBotAt(playermove_t* pm, edict_t* e, const reze::Vec3& target) {
+    const float dx = target.x - (pm->origin[0] + pm->view_ofs[0]);
+    const float dy = target.y - (pm->origin[1] + pm->view_ofs[1]);
+    const float dz = target.z - (pm->origin[2] + pm->view_ofs[2]);
+    const float horiz = std::hypot(dx, dy);
+    constexpr float kRad2Deg = 57.2957795f;
+    const float yaw = std::atan2(dy, dx) * kRad2Deg;
+    const float pitch = std::clamp(-std::atan2(dz, std::max(1.0f, horiz)) * kRad2Deg, -85.0f, 85.0f);
+    pm->angles[0] = pm->cmd.viewangles[0] = pitch;
+    pm->angles[1] = pm->cmd.viewangles[1] = yaw;
+    pm->angles[2] = pm->cmd.viewangles[2] = 0.0f;
+    if (e) {
+        e->v.v_angle = Vector(pitch, yaw, 0.0f);
+        e->v.angles = Vector(-pitch / 3.0f, yaw, 0.0f);
+    }
+    return std::hypot(horiz, dz);
+}
+
+void ApplyBotMotorCommand(int id, playermove_t* pm) {
+    auto& mc = g_BotMotorCommands[id];
+    if (mc.active && gpGlobals && gpGlobals->time > mc.expiresAt) mc = {};
+    if (!mc.active || pm->dead || (pm->movetype != MOVETYPE_WALK && pm->movetype != MOVETYPE_FLY) ||
+        !reze::engine::IsPlayerBot(id)) return;
+    auto* e = EdictOf(id);
+    if (mc.hasAimPos) AimBotAt(pm, e, mc.aimPos);
+    auto& cmd = pm->cmd;
+    const float yaw = cmd.viewangles[1] * 0.0174532925f;
+    const float c = std::cos(yaw), s = std::sin(yaw);
+    cmd.forwardmove = mc.wishVelocity.x * c + mc.wishVelocity.y * s;
+    cmd.sidemove = mc.wishVelocity.x * s - mc.wishVelocity.y * c;
+    cmd.upmove = mc.wishVelocity.z;
+    cmd.buttons &= ~(IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_JUMP | IN_DUCK | IN_USE);
+    if (cmd.forwardmove > 0.01f) cmd.buttons |= IN_FORWARD;
+    if (cmd.forwardmove < -0.01f) cmd.buttons |= IN_BACK;
+    if (cmd.sidemove > 0.01f) cmd.buttons |= IN_MOVERIGHT;
+    if (cmd.sidemove < -0.01f) cmd.buttons |= IN_MOVELEFT;
+    if (mc.jump) cmd.buttons |= IN_JUMP;
+    if (mc.crouch) cmd.buttons |= IN_DUCK;
+    if (mc.use) cmd.buttons |= IN_USE;
+    cmd.buttons &= ~IN_ATTACK;
+    if (!mc.allowCombatAim || mc.hasAimPos) cmd.buttons &= ~IN_ATTACK2;
+    if (mc.fire) cmd.buttons |= IN_ATTACK;
+    if (e) e->v.button = cmd.buttons;
+}
+
 void Hook_CBaseEntity_Use(CBaseEntity* self, CBaseEntity* pActivator, CBaseEntity* pCaller, USE_TYPE useType, float value) {
     void** vt = self ? *reinterpret_cast<void***>(self) : nullptr;
     void* orig = nullptr;
@@ -140,6 +186,9 @@ void Hook_CBaseEntity_Use(CBaseEntity* self, CBaseEntity* pActivator, CBaseEntit
         return; // JS cancelled the use — never call the original function
     }
     if (orig) {
+        if (e && !e->free) {
+            reze::bot_brain::OnEntityUse(entIdx, e->v.targetname.IsNull() ? "" : STRING(e->v.targetname));
+        }
         VoidToFn<OrigUseFn>(orig)(self, pActivator, pCaller, useType, value);
     }
 }

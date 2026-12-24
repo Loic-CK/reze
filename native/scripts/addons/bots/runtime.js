@@ -64,6 +64,18 @@ function isMovementHeld() {
   return Boolean(core.isCountdownHold?.());
 }
 
+function syncBrain() {
+  const wasActive = isNativeBrainActive();
+  const config = getCachedConfig();
+  reze.bots?.setBrainEnabled?.(config.brain.enabled);
+  reze.bots?.setBrainHold?.(isMovementHeld());
+  if (!wasActive && isNativeBrainActive()) resetSubmodules();
+}
+
+function isNativeBrainActive() {
+  return Boolean(reze.bots?.brainStatus?.()?.active);
+}
+
 function checkAvailable() {
   try {
     available = Boolean(
@@ -265,6 +277,7 @@ export function getStatus() {
   return {
     available,
     backend: config.backend,
+    brain: reze.bots?.brainStatus?.() ?? { enabled: false, active: false, navLoaded: false },
     version,
     quota: available ? Number(reze.bots.quota?.() ?? 0) : 0,
     bots: available ? Number(reze.bots.count?.() ?? reze.bots.list?.()?.length ?? 0) : 0,
@@ -290,6 +303,9 @@ export function getStatus() {
 function commandStatus() {
   const status = getStatus();
   const target = progression?.getActiveTarget?.(roundKey);
+  const brain = status.brain.active
+    ? `native(polys=${status.brain.polyCount},objs=${status.brain.objectCount})`
+    : "yapb";
   const tgtLabel = target
     ? target.targetname || target.target || target.model || (target.bspIndex ? `#${target.bspIndex}` : "-")
     : "-";
@@ -300,7 +316,7 @@ function commandStatus() {
     `travel_max=${status.travelMax} stuck=${status.stuck} following=${status.following} ` +
     `graph=${status.hasGraph ? 1 : 0}(${status.nodeCount}) phase=${status.phase} rec=${status.recoveries} ` +
     `tgt=${tgtLabel} seeding=${status.seedingPreset} transparent=${status.transparent ? 1 : 0} ` +
-    `latency=${status.showLatency} join_after=${status.joinAfterPlayer ? 1 : 0}`
+    `latency=${status.showLatency} join_after=${status.joinAfterPlayer ? 1 : 0} brain=${brain}`
   );
 }
 
@@ -428,6 +444,7 @@ export function initBots() {
     isMovementHeld,
     getConfig: getCachedConfig,
   });
+  syncBrain();
   checkAvailable();
 
   reze.registerCommand("reze_bot_status", commandStatus);
@@ -437,6 +454,7 @@ export function initBots() {
   track(
     cfg.onReload?.(() => {
       invalidateConfigCache();
+      syncBrain();
       progression.invalidateBspCache();
       runSyncBehavior({ checkGraph: false });
       reconcileQuota();
@@ -445,6 +463,7 @@ export function initBots() {
   track(
     reze.on?.("map_start", () => {
       invalidateConfigCache();
+      syncBrain();
       warnedMissingGraph = false;
       progression.resetRound();
       resetSubmodules();
@@ -492,22 +511,25 @@ export function initBots() {
   );
   track(
     core.on("round_start", () => {
+      syncBrain();
       runSyncBehavior();
-      retireFollowingBots();
+      const native = isNativeBrainActive();
+      if (!native) retireFollowingBots();
       reconcileQuota();
-      runTacticalTicks();
+      if (!native) runTacticalTicks();
       updateMovementMetrics();
     })
   );
   track(
     core.on("countdown_tick", () => {
-      if (!isMovementHeld()) tactics.tickHumans(roundKey, false);
+      syncBrain();
+      if (!isNativeBrainActive() && !isMovementHeld()) tactics.tickHumans(roundKey, false);
     })
   );
   track(
     core.on("stage_changed", () => {
       progression.invalidateTargetCache();
-      if (checkAvailable()) tactics.tickHumans(roundKey, true);
+      if (checkAvailable() && !isNativeBrainActive()) tactics.tickHumans(roundKey, true);
     })
   );
   track(
@@ -516,28 +538,28 @@ export function initBots() {
         targetname: ev?.targetname,
         entityId: ev?.entityId,
       });
-      if (checkAvailable()) tactics.tickHumans(roundKey, true);
+      if (checkAvailable() && !isNativeBrainActive()) tactics.tickHumans(roundKey, true);
     })
   );
   track(
     core.on("defend_start", () => {
-      if (checkAvailable()) tactics.onDefendStart(roundKey);
+      if (checkAvailable()) tactics.onDefendStart(roundKey, isNativeBrainActive());
     })
   );
   track(
     core.on("defend_end", () => {
-      if (checkAvailable()) tactics.onDefendEnd(roundKey);
+      if (checkAvailable()) tactics.onDefendEnd(roundKey, isNativeBrainActive());
     })
   );
   track(
     core.on("leader_marker", (ev) => {
-      if (checkAvailable()) tactics.onLeaderMarker(ev, roundKey);
+      if (checkAvailable() && !isNativeBrainActive()) tactics.onLeaderMarker(ev, roundKey);
     })
   );
   track(
     core.on("leader_marker_cleared", () => {
       tactics.onLeaderMarkerCleared();
-      if (checkAvailable()) tactics.tickHumans(roundKey, true);
+      if (checkAvailable() && !isNativeBrainActive()) tactics.tickHumans(roundKey, true);
     })
   );
   track(
@@ -551,7 +573,7 @@ export function initBots() {
       const id = ev?.id ?? ev?.playerId ?? 0;
       if (id > 0) {
         clearBotState(id);
-        if (checkAvailable()) tactics.tickHumans(roundKey, false);
+        if (checkAvailable() && !isNativeBrainActive()) tactics.tickHumans(roundKey, false);
       }
     })
   );
@@ -563,7 +585,7 @@ export function initBots() {
   );
   const onBossLifecycleChange = () => {
     if (!checkAvailable()) return;
-    hazards.tick1Hz(roundKey);
+    if (!isNativeBrainActive()) hazards.tick1Hz(roundKey);
     runSyncBehavior();
   };
   track(core.on("boss_spawned", onBossLifecycleChange));
@@ -572,7 +594,8 @@ export function initBots() {
   track(core.on("boss_killed", onBossLifecycleChange));
   track(
     core.on("tick_10hz", () => {
-      if (!checkAvailable()) return;
+      syncBrain();
+      if (!checkAvailable() || isNativeBrainActive()) return;
       hazards.tick10Hz();
       vehicles.tick10Hz();
       navigation.tick10Hz(roundKey);
@@ -587,14 +610,17 @@ export function initBots() {
         reconcileQuota(false);
         return;
       }
-      vehicles.tick1Hz(roundKey);
-      hazards.tick1Hz(roundKey);
-      navigation.tick1Hz(roundKey);
-      retireFollowingBots(true);
-      runTacticalTicks(true);
+      const native = isNativeBrainActive();
+      if (!native) {
+        vehicles.tick1Hz(roundKey);
+        hazards.tick1Hz(roundKey);
+        navigation.tick1Hz(roundKey);
+        retireFollowingBots(true);
+        runTacticalTicks(true);
+      }
       runSyncBehavior({ isAvailable: true });
       reconcileQuota(true);
-      hazards.tickStuckRecovery(roundKey);
+      if (!native) hazards.tickStuckRecovery(roundKey);
       updateMovementMetrics(true);
     })
   );

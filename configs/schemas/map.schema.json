@@ -1416,6 +1416,15 @@
     "bots": {
       "type": "object",
       "properties": {
+        "brain": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": true
+        },
         "backend": {
           "type": "string"
         },

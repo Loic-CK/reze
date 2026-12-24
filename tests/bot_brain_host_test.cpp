@@ -435,7 +435,176 @@ void Lasers() {
 }
 } // namespace
 
+namespace {
+bool ticking = false, visible = true, beam = false, crouched = false, airborne = false;
+int warps = 0, logs = 0, traces = 0;
+std::array<reze::engine::BotMotorCommand, reze::kMaxPlayers+1> commands;
+reze::BspMapData mapData;
+}
+
+void* operator new(size_t size) {
+    CHECK(!ticking);
+    if (void* p = std::malloc(size ? size : 1)) return p;
+    throw std::bad_alloc();
+}
+void* operator new[](size_t size) { return ::operator new(size); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, size_t) noexcept { std::free(p); }
+void operator delete[](void* p, size_t) noexcept { std::free(p); }
+
+namespace reze::bsp {
+const BspMapData& GetCurrent() { return mapData; }
+}
+namespace reze::lasers {
+size_t CopyActiveSnapshots(ActiveLaserSnapshot* out, size_t capacity) {
+    if (!beam || !capacity) return 0;
+    out[0] = {{150,0,52},{150,100,52},{-200,0,0}};
+    return 1;
+}
+}
+namespace reze::engine {
+void LogInfo(const char*) { ++logs; }
+bool IsPlayerConnected(int id) { return id == 1 || id == 2 || id == 32; }
+bool IsPlayerAlive(int id) { return IsPlayerConnected(id); }
+bool IsPlayerBot(int id) { return id != 2; }
+CsTeam GetPlayerTeam(int) { return CsTeam::CT; }
+Vec3 GetPlayerOrigin(int id) { return {id == 1 ? 50.f : 250.f, 50, crouched ? 18.f : 36.f}; }
+Vec3 GetPlayerViewOfs(int) { return {0,0,17}; }
+Vec3 GetPlayerVelocity(int) { return {}; }
+int GetPlayerFlags(int) { return (airborne ? 0 : 1 << 9) | (crouched ? 1 << 14 : 0); }
+float GetPlayerMaxSpeed(int) { return 250; }
+std::vector<int> FindEntitiesByClass(const char*) { return {100}; }
+std::string GetEntityModel(int) { return "*3"; }
+bool SetBotMotorCommand(int id, const BotMotorCommand* cmd) {
+    CHECK(!cmd || IsPlayerBot(id));
+    commands[id] = cmd ? *cmd : BotMotorCommand{};
+    return true;
+}
+void ClearAllBotMotorCommands() { commands.fill({}); }
+TraceLineResult TraceLine(const Vec3&, const Vec3&, int id, bool) {
+    CHECK(id == 2);
+    ++traces;
+    TraceLineResult tr;
+    tr.fraction = visible ? 1 : .25f;
+    return tr;
+}
+bool IsHullVacant(const Vec3&, bool, int) { return true; }
+void SetPlayerOrigin(int id, const Vec3& pos) {
+    CHECK(id == 1 && pos.x == 250 && pos.z == 36);
+    ++warps;
+}
+}
+
+namespace {
+void Runtime() {
+    namespace fs = std::filesystem;
+    auto dir = fs::temp_directory_path()/("reze-host-"+std::to_string(std::random_device{}()));
+    CHECK(fs::create_directory(dir));
+    auto nav = dir/"addons/reze/nav";
+    CHECK(fs::create_directories(nav));
+    auto mesh = Grid(3,1);
+    for (const std::string name : {"a..b", "bad name", "bad\\name", ""}) {
+        CHECK(SaveNavMeshFile((nav/(name+".rezenav")).string(),mesh));
+        OnMapStart(dir.string(),name);
+        CHECK(!GetStatus().navLoaded);
+    }
+    OnMapStart(dir.string(),"missing");
+    CHECK(!GetStatus().active && logs == 0);
+    CHECK(SaveNavMeshFile((nav/"ze-1.X.rezenav").string(),mesh));
+    OnMapStart(dir.string(),"ze-1.X");
+    CHECK(GetStatus().active && GetStatus().polyCount == 3 && logs == 1);
+    auto tick = [](double t) {
+        ticking = true;
+        Tick(t);
+        ticking = false;
+    };
+    tick(10);
+    CHECK(commands[1].active && commands[1].wishVelocity.x > 240 && commands[1].allowCombatAim);
+    CHECK(std::abs(commands[1].expiresAt - 10.15) < .001 && !commands[32].active);
+    for (int i = 1; i < 8; ++i) tick(10+i*.001);
+    CHECK(commands[32].active && GetStatus().controlledBots == 2);
+    OnPlayerDisconnect(32);
+    CHECK(!commands[32].active && GetStatus().controlledBots == 1);
+    SetHold(true);
+    tick(11);
+    CHECK(!GetStatus().active && !commands[1].active && GetStatus().controlledBots == 0);
+    SetHold(false);
+    SetEnabled(false);
+    tick(12);
+    CHECK(!commands[1].active && !GetStatus().enabled && GetStatus().navLoaded);
+    SetEnabled(true);
+    beam = crouched = true;
+    tick(13);
+    CHECK(commands[1].crouch);
+    beam = crouched = false;
+    tick(0);
+    CHECK(!commands[1].crouch && commands[1].expiresAt < .16);
+    for (int i = 1; i <= 8400; ++i) {
+        tick(i*.001);
+        if (i == 500) CHECK(commands[1].jump && commands[1].crouch && commands[1].wishVelocity.y > 240);
+        if (i == 4200) {
+            CHECK(traces && !warps);
+            visible = false;
+        }
+    }
+    CHECK(warps == 1);
+    auto& entity = mapData.entities.emplace_back();
+    entity.bspIndex = 5;
+    entity.model = "*3";
+    entity.classname = "func_breakable";
+    auto& barrier = mapData.causal.breakables.emplace_back();
+    barrier.bspIndex = 5;
+    barrier.health = 100;
+    barrier.centroid = {150,50,36};
+    OnRoundStartPre();
+    CHECK(!commands[1].active && GetStatus().objectCount == 1);
+    tick(14);
+    CHECK(commands[1].fire && commands[1].hasAimPos && !commands[1].allowCombatAim);
+    OnEntityBreakableDamage(100, 25);
+    OnEntityBreakableKilled(100);
+    for (int i = 1; i <= 8; ++i) tick(14+i*.001);
+    CHECK(!commands[1].fire);
+    OnRoundStart();
+    tick(15);
+    CHECK(commands[1].fire);
+    mapData = {};
+    auto& door = mapData.causal.doors.emplace_back();
+    door.centroid = {150,50,0};
+    auto& button = door.activators.emplace_back();
+    button.activatorBspIndex = 7;
+    button.activatorTargetname = "open";
+    button.activatorPos = {75,50,36};
+    OnRoundStart();
+    tick(16);
+    CHECK(GetStatus().zoneCount == 1 && commands[1].use && commands[1].hasAimPos);
+    OnEntityUse(99, "open");
+    for (int i = 1; i <= 8; ++i) tick(16+i*.001);
+    CHECK(!commands[1].use);
+    mapData = {};
+    mesh.polys[0].neighbors[1] = mesh.polys[1].neighbors[3] = kBorderDropoff;
+    mesh.offMeshCount = 1;
+    auto& link = mesh.offMeshLinks.emplace_back();
+    link.type = static_cast<uint8_t>(OffMeshType::CrouchJump);
+    link.startPoly = 0;
+    link.endPoly = 1;
+    link.start = mesh.polys[0].center;
+    link.end = mesh.polys[1].center;
+    CHECK(SaveNavMeshFile((nav/"jump.rezenav").string(),mesh));
+    OnMapStart(dir.string(),"jump");
+    tick(17);
+    CHECK(commands[1].jump && commands[1].wishVelocity.x > 240);
+    airborne = true;
+    for (int i = 1; i <= 8; ++i) tick(17+i*.001);
+    CHECK(commands[1].crouch && !commands[1].jump);
+    OnMapEnd();
+    CHECK(!GetStatus().navLoaded && !commands[1].active);
+    fs::remove_all(dir);
+}
+} // namespace
+
 int main() {
+    Runtime();
     Codec();
     Capacity();
     Doors();

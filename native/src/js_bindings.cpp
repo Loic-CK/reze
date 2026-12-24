@@ -401,6 +401,9 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, botsObj, "setGoalNode", Bots_setGoalNode, 2);
     SetMethod(ctx, botsObj, "setMovement", Bots_setMovement, 2);
     SetMethod(ctx, botsObj, "setLookAt", Bots_setLookAt, 2);
+    SetMethod(ctx, botsObj, "brainStatus", Bots_brainStatus, 0);
+    SetMethod(ctx, botsObj, "setBrainEnabled", Bots_setBrainEnabled, 1);
+    SetMethod(ctx, botsObj, "setBrainHold", Bots_setBrainHold, 1);
     SetMethod(ctx, botsObj, "setCombatOverride", Bots_setCombatOverride, 2);
     SetMethod(ctx, botsObj, "getPathNode", Bots_getPathNode, 2);
     SetMethod(ctx, botsObj, "setDifficulty", Bots_setDifficulty, 2);

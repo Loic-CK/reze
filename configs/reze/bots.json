@@ -1,5 +1,6 @@
 {
   "backend": "yapb",
+  "brain": { "enabled": true },
   "target_total": 15,
   "seeding": {
     "preset": "transparent_dead_hour",

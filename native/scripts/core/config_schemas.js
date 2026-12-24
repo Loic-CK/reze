@@ -509,6 +509,7 @@ export const rootConfigSchema = object({
     })),
   }),
   bots: object({
+    brain: object({ enabled: boolean() }),
     backend: string(),
     target_total: integer({ min: 0, max: 32 }),
     seeding: object({

@@ -541,20 +541,20 @@ export function createTactics({
     return defaultPersonality;
   }
 
-  function onDefendStart(roundKey) {
+  function onDefendStart(roundKey, chatOnly = false) {
     fallbackAnnouncedForDefend = false;
-    tickHumans(roundKey, true);
+    if (!chatOnly) tickHumans(roundKey, true);
     for (const id of reze.bots.list?.() || []) {
-      if (!core.isZombie?.(id) && botModes.get(id) === "DEFEND") {
+      if (!core.isZombie?.(id) && (chatOnly || botModes.get(id) === "DEFEND")) {
         sendTeamCallout(id, "Hold here! Defending the choke!");
         break;
       }
     }
   }
 
-  function onDefendEnd(roundKey) {
+  function onDefendEnd(roundKey, chatOnly = false) {
     fallbackAnnouncedForDefend = false;
-    tickHumans(roundKey, true);
+    if (!chatOnly) tickHumans(roundKey, true);
     for (const id of reze.bots.list?.() || []) {
       if (!core.isZombie?.(id)) {
         sendTeamCallout(id, "Move! Fall back to the next point!");

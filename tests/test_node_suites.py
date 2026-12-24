@@ -6,6 +6,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 NODE_SUITES = {
+    "bot_brain_runtime_test.mjs": "PASS: bot brain runtime",
     "boss_ai_targeting_test.mjs": "PASS: Boss AI targeting",
     "boss_test_mode_test.mjs": "PASS: boss testMode isolation",
     "bosses_zones_runtime_test.mjs": "PASS: bosses_zones_runtime",

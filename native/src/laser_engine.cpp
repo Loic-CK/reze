@@ -187,6 +187,18 @@ int Count() {
     return static_cast<int>(g_lasers.size());
 }
 
+size_t CopyActiveSnapshots(ActiveLaserSnapshot* out, size_t maxOut) {
+    if (!out) return 0;
+    size_t count = 0;
+    for (const auto& laser : g_lasers) {
+        if (count == maxOut) break;
+        if (!SpecFieldsSane(laser.spec) || !FiniteVec(laser.curA) || !FiniteVec(laser.curB) ||
+            laser.elapsedSec >= laser.spec.telegraphSec + laser.spec.durationSec) continue;
+        out[count++] = {laser.curA, laser.curB, laser.spec.velocity, laser.spec.radius, 0.0f};
+    }
+    return count;
+}
+
 std::vector<LaserBeamInfo> List() {
     std::vector<LaserBeamInfo> out;
     out.reserve(g_lasers.size());

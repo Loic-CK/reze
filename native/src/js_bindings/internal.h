@@ -346,6 +346,9 @@ JSValue Bots_setGoal(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* ar
 JSValue Bots_setGoalNode(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_setMovement(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_setLookAt(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
+JSValue Bots_brainStatus(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
+JSValue Bots_setBrainEnabled(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
+JSValue Bots_setBrainHold(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_setCombatOverride(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_getPathNode(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);
 JSValue Bots_setDifficulty(JSContext* ctx, JSValueConst tv, int argc, JSValueConst* argv);

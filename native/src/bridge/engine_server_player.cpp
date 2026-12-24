@@ -542,6 +542,25 @@ void ClientCommand(int id, const char* cmd) {
     }
 }
 
+bool SetBotMotorCommand(int id, const BotMotorCommand* cmd) {
+    if (id < 1 || id > kMaxPlayers) return false;
+    auto& slot = g_BotMotorCommands[id];
+    if (!cmd || !cmd->active) {
+        slot = {};
+        return true;
+    }
+    if (id > MaxClientsSafe() || !IsPlayerConnected(id) || !IsPlayerBot(id) || !IsPlayerAlive(id)) {
+        slot = {};
+        return false;
+    }
+    slot = *cmd;
+    return true;
+}
+
+void ClearAllBotMotorCommands() {
+    g_BotMotorCommands.fill({});
+}
+
 void ClearAllBotCombatOverrides() {
     g_BotCombatOverrides.fill({});
 }

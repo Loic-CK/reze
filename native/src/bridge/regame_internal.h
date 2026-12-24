@@ -78,6 +78,9 @@ extern std::array<int, reze::kMaxPlayers + 1> g_AirJumpsUsed;
 extern std::array<bool, reze::kMaxPlayers + 1> g_PrevAttack2Pressed;
 extern std::array<bool, reze::kMaxPlayers + 1> g_PlayerIsBot;
 extern std::array<reze::engine::BotCombatOverride, reze::kMaxPlayers + 1> g_BotCombatOverrides;
+float AimBotAt(playermove_t* pm, edict_t* e, const reze::Vec3& target);
+void ApplyBotMotorCommand(int id, playermove_t* pm);
+extern std::array<reze::engine::BotMotorCommand, reze::kMaxPlayers + 1> g_BotMotorCommands;
 
 struct ActivePlayerMenu {
     bool active = false;

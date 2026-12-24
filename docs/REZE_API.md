@@ -39,7 +39,7 @@ reze.on("player_take_damage", (event) => {
 - Namespaces: 22
 - Enumerations: 5
 - Events: 44 (44 typed, 0 source-only)
-- Interfaces and records: 81
+- Interfaces and records: 82
 
 ## Top-level functions
 
@@ -68,39 +68,42 @@ reze.on("player_take_damage", (event) => {
 
 ### `reze.bots`
 
-Thin interface to the external YaPB adapter.
+Native bot brain and external YaPB adapter.
 
-| Kind | Member |
-|---|---|
-| method | `backend(): "yapb" | "unavailable"` |
-| method | `available(): boolean` |
-| method | `version(): string` |
-| method | `list(): number[]` |
-| method | `count(): number` |
-| method | `isBot(playerId: number): boolean` |
-| method | `add(queue?: boolean): boolean` |
-| method | `kick(playerId: number, reasonOrOptions?: string | BotKickOptions): boolean` |
-| method | `quota(): number` |
-| method | `setQuota(count: number): boolean | void` |
-| method | `setGoal(playerId: number, origin: Vec3): boolean | void` |
-| method | `setGoalNode(playerId: number, node: number): boolean` |
-| method | `setMovement(playerId: number, enabled: boolean): boolean` |
-| method | `setLookAt(playerId: number, origin: Vec3 | null): boolean` |
-| method | `setCombatOverride(playerId: number, spec: { aimPos: Vec3; moveGoal?: Vec3; fire?: boolean; ttlSec?: number } | null): boolean` |
-| method | `getPathNode(playerId: number, offset: number): number` |
-| method | `setDifficulty(playerId: number, difficulty: number): boolean` |
-| method | `setPersonality(playerId: number, personality: number): boolean` |
-| method | `getState(playerId: number): BotState | null` |
-| method | `hasGraph(): boolean` |
-| method | `nodeCount(): number` |
-| method | `findNearestNode(origin: Vec3, maxDistance?: number): number` |
-| method | `getNodeOrigin(node: number): Vec3 | null` |
-| method | `getNodeFlags(node: number): number` |
-| method | `isNodeReachable(srcNode: number, destNode: number): boolean` |
-| method | `getNodeDistance(srcNode: number, destNode: number): number` |
-| method | `setChatMode(playerId: number, mode: Exclude<BotChatMode, "invalid">): boolean` |
-| method | `getChatMode(playerId: number): BotChatMode` |
-| method | `sendChat(playerId: number, message: string, teamOnly?: boolean, force?: boolean): boolean` |
+| Kind | Member | Description |
+|---|---|---|
+| method | `backend(): "yapb" | "unavailable"` |  |
+| method | `available(): boolean` |  |
+| method | `version(): string` |  |
+| method | `list(): number[]` |  |
+| method | `count(): number` |  |
+| method | `isBot(playerId: number): boolean` |  |
+| method | `add(queue?: boolean): boolean` |  |
+| method | `kick(playerId: number, reasonOrOptions?: string | BotKickOptions): boolean` |  |
+| method | `quota(): number` |  |
+| method | `setQuota(count: number): boolean | void` |  |
+| method | `setGoal(playerId: number, origin: Vec3): boolean | void` |  |
+| method | `setGoalNode(playerId: number, node: number): boolean` |  |
+| method | `setMovement(playerId: number, enabled: boolean): boolean` |  |
+| method | `setLookAt(playerId: number, origin: Vec3 | null): boolean` |  |
+| method | `brainStatus(): BotBrainStatus` | Native navigation and motor state for the current map. |
+| method | `setBrainEnabled(enabled: boolean): boolean` |  |
+| method | `setBrainHold(hold: boolean): boolean` |  |
+| method | `setCombatOverride(playerId: number, spec: { aimPos: Vec3; moveGoal?: Vec3; fire?: boolean; ttlSec?: number } | null): boolean` |  |
+| method | `getPathNode(playerId: number, offset: number): number` |  |
+| method | `setDifficulty(playerId: number, difficulty: number): boolean` |  |
+| method | `setPersonality(playerId: number, personality: number): boolean` |  |
+| method | `getState(playerId: number): BotState | null` |  |
+| method | `hasGraph(): boolean` |  |
+| method | `nodeCount(): number` |  |
+| method | `findNearestNode(origin: Vec3, maxDistance?: number): number` |  |
+| method | `getNodeOrigin(node: number): Vec3 | null` |  |
+| method | `getNodeFlags(node: number): number` |  |
+| method | `isNodeReachable(srcNode: number, destNode: number): boolean` |  |
+| method | `getNodeDistance(srcNode: number, destNode: number): number` |  |
+| method | `setChatMode(playerId: number, mode: Exclude<BotChatMode, "invalid">): boolean` |  |
+| method | `getChatMode(playerId: number): BotChatMode` |  |
+| method | `sendChat(playerId: number, message: string, teamOnly?: boolean, force?: boolean): boolean` |  |
 
 ### `reze.bsp`
 
@@ -1030,6 +1033,21 @@ Cancellable: **no**. Native mutable fields: none.
 | property | `wallHit: boolean` |
 | property | `wallNormal: Vec3` |
 | property | `stuckTime: number` |
+
+### `BotBrainStatus`
+
+| Kind | Member |
+|---|---|
+| property | `enabled: boolean` |
+| property | `active: boolean` |
+| property | `navLoaded: boolean` |
+| property | `polyCount: number` |
+| property | `offMeshCount: number` |
+| property | `objectCount: number` |
+| property | `zoneCount: number` |
+| property | `vehicleCount: number` |
+| property | `controlledBots: number` |
+| property | `lastTickUs: number` |
 
 ### `BotKickOptions`
 

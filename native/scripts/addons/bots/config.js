@@ -70,6 +70,7 @@ export function readConfig() {
     String(cfg.get(`bots.${section}.${key}`, obj[key] ?? fallback));
 
   return {
+    brain: { enabled: boolOpt("brain", "enabled", domain.brain ?? {}, true) },
     backend: String(cfg.get("bots.backend", domain.backend ?? "yapb")).toLowerCase(),
     targetTotal: Number.isFinite(target) ? Math.trunc(clamp(target, 0, 32)) : 15,
     seeding: {

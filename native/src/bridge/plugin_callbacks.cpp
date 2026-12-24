@@ -30,6 +30,7 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
     reze::unprecacher::EnsureLoaded(g_CstrikeDir, mapName);
     reze::stripper::EnsureLoaded(g_CstrikeDir, mapName);
     reze::bsp::LoadForCurrentMap(g_CstrikeDir, mapName);
+    reze::bot_brain::OnMapStart(g_CstrikeDir, mapName);
     reze::internal::OnBridgeMapStart();
     reze::nextclient::OnServerActivate();
     reze::yapb::Load(g_CstrikeDir);
@@ -49,6 +50,7 @@ void MM_ServerActivate_Post(edict_t* pEdictList, int edictCount, int clientMax) 
 void MM_ServerDeactivate() {
     CrashHandlerSetContext("unknown", "server_deactivate");
     reze::events::OnMapEnd();
+    reze::bot_brain::OnMapEnd();
     reze::nextclient::OnServerDeactivate();
     reze::ez_compat::OnMapEnd();
     reze::yapb::Shutdown();
@@ -90,6 +92,7 @@ void MM_StartFrame() {
 
     const auto lasersT0 = std::chrono::steady_clock::now();
     reze::lasers::Tick(now);
+    reze::bot_brain::Tick(now);
     reze::world_ui::Tick(now);
     reze::boss_motor::Tick(now);
     const double lasersMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lasersT0).count();
@@ -165,6 +168,7 @@ void MM_ClientDisconnect(edict_t* pEntity) {
             g_HideMask[h] &= ~PlayerBit(id);
         }
         reze::lasers::OnPlayerDisconnect(id);
+        reze::bot_brain::OnPlayerDisconnect(id);
         reze::world_ui::OnPlayerDisconnect(id);
         reze::engine::SetBotCombatOverride(id, nullptr);
         reze::ez_compat::OnPlayerDisconnect(id);

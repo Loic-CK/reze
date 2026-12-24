@@ -1255,7 +1255,20 @@ declare module "reze" {
     stuckTime: number;
   }
 
-  /** Thin interface to the external YaPB adapter. */
+  export interface BotBrainStatus {
+    enabled: boolean;
+    active: boolean;
+    navLoaded: boolean;
+    polyCount: number;
+    offMeshCount: number;
+    objectCount: number;
+    zoneCount: number;
+    vehicleCount: number;
+    controlledBots: number;
+    lastTickUs: number;
+  }
+
+  /** Native bot brain and external YaPB adapter. */
   export const bots: {
     backend(): "yapb" | "unavailable";
     available(): boolean;
@@ -1271,6 +1284,10 @@ declare module "reze" {
     setGoalNode(playerId: number, node: number): boolean;
     setMovement(playerId: number, enabled: boolean): boolean;
     setLookAt(playerId: number, origin: Vec3 | null): boolean;
+    /** Native navigation and motor state for the current map. */
+    brainStatus(): BotBrainStatus;
+    setBrainEnabled(enabled: boolean): boolean;
+    setBrainHold(hold: boolean): boolean;
     setCombatOverride(playerId: number, spec: { aimPos: Vec3; moveGoal?: Vec3; fire?: boolean; ttlSec?: number } | null): boolean;
     getPathNode(playerId: number, offset: number): number;
     setDifficulty(playerId: number, difficulty: number): boolean;

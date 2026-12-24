@@ -355,6 +355,36 @@ JSValue Bots_setLookAt(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     return SetLookAt(ctx, argc, argv);
 }
 
+JSValue Bots_brainStatus(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    const auto status = bot_brain::GetStatus();
+    JSValue result = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, result, "enabled", JS_NewBool(ctx, status.enabled));
+    JS_SetPropertyStr(ctx, result, "active", JS_NewBool(ctx, status.active));
+    JS_SetPropertyStr(ctx, result, "navLoaded", JS_NewBool(ctx, status.navLoaded));
+    JS_SetPropertyStr(ctx, result, "polyCount", JS_NewInt32(ctx, status.polyCount));
+    JS_SetPropertyStr(ctx, result, "offMeshCount", JS_NewInt32(ctx, status.offMeshCount));
+    JS_SetPropertyStr(ctx, result, "objectCount", JS_NewInt32(ctx, status.objectCount));
+    JS_SetPropertyStr(ctx, result, "zoneCount", JS_NewInt32(ctx, status.zoneCount));
+    JS_SetPropertyStr(ctx, result, "vehicleCount", JS_NewInt32(ctx, status.vehicleCount));
+    JS_SetPropertyStr(ctx, result, "controlledBots", JS_NewInt32(ctx, status.controlledBots));
+    JS_SetPropertyStr(ctx, result, "lastTickUs", JS_NewFloat64(ctx, status.lastTickUs));
+    return result;
+}
+
+JSValue Bots_setBrainEnabled(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsBool(argv[0])) return JS_ThrowTypeError(ctx, "expected a boolean");
+    const bool value = JS_ToBool(ctx, argv[0]) != 0;
+    bot_brain::SetEnabled(value);
+    return JS_NewBool(ctx, value);
+}
+
+JSValue Bots_setBrainHold(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsBool(argv[0])) return JS_ThrowTypeError(ctx, "expected a boolean");
+    const bool value = JS_ToBool(ctx, argv[0]) != 0;
+    bot_brain::SetHold(value);
+    return JS_NewBool(ctx, value);
+}
+
 JSValue Bots_setCombatOverride(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     int entity = 0;
     if (!RequireEntity(ctx, argc, argv, entity)) return JS_EXCEPTION;

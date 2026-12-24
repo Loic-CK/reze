@@ -97,13 +97,14 @@ set(REZE_BOT_BRAIN_SOURCES
     src/bots/brain/nav_io.cpp
     src/bots/brain/nav_flow.cpp
     src/bots/brain/steering.cpp
+    src/bots/brain/brain_host.cpp
+    src/bots/brain/smart_objects.cpp
+    src/bots/brain/influence.cpp
+    src/bots/brain/iaus.cpp
 )
 
 add_library(reze_mm_i386 SHARED
     ${REZE_BOT_BRAIN_SOURCES}
-    src/bots/brain/smart_objects.cpp
-    src/bots/brain/influence.cpp
-    src/bots/brain/iaus.cpp
     src/plugin.cpp
     src/bridge/plugin_host_state.cpp
     src/bridge/plugin_callbacks.cpp

@@ -311,7 +311,7 @@
       },
       {
         "name": "bots",
-        "description": "Thin interface to the external YaPB adapter.",
+        "description": "Native bot brain and external YaPB adapter.",
         "members": [
           {
             "kind": "method",
@@ -518,6 +518,47 @@
               {
                 "name": "origin",
                 "type": "Vec3 | null",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "brainStatus",
+            "description": "Native navigation and motor state for the current map.",
+            "optional": false,
+            "parameters": [],
+            "returns": "BotBrainStatus",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "setBrainEnabled",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "enabled",
+                "type": "boolean",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "setBrainHold",
+            "description": "",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "hold",
+                "type": "boolean",
                 "optional": false,
                 "rest": false
               }
@@ -5148,6 +5189,93 @@
           {
             "kind": "property",
             "name": "stuckTime",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          }
+        ]
+      },
+      {
+        "name": "BotBrainStatus",
+        "description": "",
+        "extends": [],
+        "members": [
+          {
+            "kind": "property",
+            "name": "enabled",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "active",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "navLoaded",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "polyCount",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "offMeshCount",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "objectCount",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "zoneCount",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "vehicleCount",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "controlledBots",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "lastTickUs",
             "description": "",
             "readonly": false,
             "optional": false,
