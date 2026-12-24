@@ -84,7 +84,8 @@ uint64_t g_nextJobId = 1;
 std::unordered_map<uint64_t, PendingPromise> g_pendingPromises;
 
 void WipeString(std::string& s) noexcept {
-    volatile char* p = s.empty() ? nullptr : &s[0];
+    if (s.empty()) return;
+    volatile char* p = &s[0];
     for (size_t i = 0; i < s.size(); ++i) {
         p[i] = '\0';
     }
@@ -138,7 +139,7 @@ void WorkerLoop() {
             g_worker.inFlight = false;
             if (!g_worker.stop) {
                 g_worker.completed.push_back(std::move(done));
-                g_hasCompleted.store(true, std::memory_order_release);
+                g_hasCompleted.store(true);
             }
         }
         g_worker.cv.notify_all();
@@ -248,22 +249,22 @@ void CancelContextJobs(VmContextState* state) {
                                     return job.owner == state && job.ownerGeneration == gen;
                                 });
     g_worker.completed.erase(endIt, g_worker.completed.end());
-    g_hasCompleted.store(!g_worker.completed.empty(), std::memory_order_release);
+    g_hasCompleted.store(!g_worker.completed.empty());
 }
 
 void DrainCompleted(VmContextState* state) {
     if (!state || !state->ctx) return;
-    if (!g_hasCompleted.load(std::memory_order_acquire)) return;
+    if (!g_hasCompleted.load()) return;
 
     std::vector<CompletedJob> done;
     {
         std::lock_guard<std::mutex> lock(g_worker.mutex);
         if (g_worker.completed.empty()) {
-            g_hasCompleted.store(false, std::memory_order_release);
+            g_hasCompleted.store(false);
             return;
         }
         done.swap(g_worker.completed);
-        g_hasCompleted.store(false, std::memory_order_release);
+        g_hasCompleted.store(false);
     }
 
     JsDispatchGuard dispatchGuard;
@@ -310,7 +311,7 @@ void DrainCompleted(VmContextState* state) {
         for (size_t i = idx; i < done.size(); ++i) {
             g_worker.completed.push_back(std::move(done[i]));
         }
-        g_hasCompleted.store(!g_worker.completed.empty(), std::memory_order_release);
+        g_hasCompleted.store(!g_worker.completed.empty());
     }
 
     if (ActiveContextState() == state && state->ctx == ctx && !wd.Tripped()) {
@@ -328,7 +329,7 @@ void ShutdownWorker() {
         }
         g_worker.queue.clear();
         g_worker.completed.clear();
-        g_hasCompleted.store(false, std::memory_order_release);
+        g_hasCompleted.store(false);
         g_worker.cv.notify_all();
         if (g_worker.thread.joinable()) {
             toJoin = std::move(g_worker.thread);

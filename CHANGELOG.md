@@ -9,11 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- Restored economy balances after profile rebinding and added cleanup hooks
-  to 12 modules. `check_arch_invariants.py` now requires snapshot/restore
-  symmetry for every module and allows only six missing cleanup hooks.
+- Added behavioral tests for profile authentication and commands, RPG menus and
+  gameplay listeners, and EZ compatibility event forwarding and ambience timers.
 
 ### Changed
 
@@ -22,6 +21,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   13 (`trixie-slim`, 13.8 — 0 Trivy CRITICAL/HIGH CVEs) and upgraded the
   `ci-lint` builder stage to `node:24-trixie-slim` (Node 24 LTS / Python 3.13)
   while keeping native build stages on `bullseye-slim` (`GLIBC <= 2.31`).
+
+### Fixed
+
+- Restored economy balances after profile rebinding and added cleanup hooks
+  to 12 modules. `check_arch_invariants.py` now requires snapshot/restore
+  symmetry for every module and allows only six missing cleanup hooks.
+- Addressed SonarQube findings with an empty-string guard in PBKDF2 `WipeString`,
+  `seq_cst` completion atomics, and an explicit code-unit comparator and regression
+  tests for `startup_diagnostics.js`. Excluded `shell:S5332` only in `scripts/fastdl.sh`
+  because GoldSrc FastDL requires plain HTTP.
 
 ## [3.0.0-rc.1] - 2026-12-22
 
