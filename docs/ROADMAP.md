@@ -6,7 +6,7 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 ## Snapshot
 
-- **Tracked items:** 18 (7 done · 1 active · 1 spec-ready · 9 planned)
+- **Tracked items:** 18 (7 done · 1 active · 5 spec-ready · 5 planned)
 - **Horizon mix:** 12 Present-Proof (2026 adoption) · 6 Future-Proof (2027+ resilience)
 - **Milestone discipline:** Beta milestones are capped at 3–5 feature-sized items. Only the active/next milestone carries full AI execution specs (`roadmap/specs/<id>.md`) to prevent spec rot.
 - **Delivery flow:** Feature branch (`feat/<id>`) → GitLab MR (`Closes #<iid>`) → Cloud Build verification → maintainer review & playtest sign-off.
@@ -76,10 +76,10 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`starter-human-classes`** — Starter balanced Human Classes preset in configs/reze/classes.json *(depends on: `ga-stable-promotion`, `i18n-core`)* · *Playtest gate* | `js` | `present-proof` | Planned | [#11](https://gitlab.com/reze-cs/reze/-/issues/11) |
-| **`special-modes-seasonal`** — Swarm, Armageddon, Multi-Boss round modes & seasonal event overlays *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `js` | `present-proof` | Planned | [#12](https://gitlab.com/reze-cs/reze/-/issues/12) |
-| **`cso-pack-private-offload`** — Starter CSO-style custom weapon pack with NextClient private-asset offload *(depends on: `nextclient-rsa-hwid`, `ga-stable-promotion`)* · *Playtest gate* | `js` | `future-proof` | Planned | [#13](https://gitlab.com/reze-cs/reze/-/issues/13) |
-| **`cosmetic-vip-eu-toolkit`** — Transparent cosmetic non-P2W VIP toolkit (EU Digital Fairness Act safe) *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `js` | `future-proof` | Planned | [#14](https://gitlab.com/reze-cs/reze/-/issues/14) |
+| **`starter-human-classes`** — Starter balanced Human Classes preset in configs/reze/classes.json *(depends on: `ga-stable-promotion`, `i18n-core`)* · *Playtest gate* | `js` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/starter-human-classes.md) · [#11](https://gitlab.com/reze-cs/reze/-/issues/11) |
+| **`special-modes-seasonal`** — Swarm, Armageddon, Multi-Boss round modes & seasonal event overlays *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `js` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/special-modes-seasonal.md) · [#12](https://gitlab.com/reze-cs/reze/-/issues/12) |
+| **`cso-pack-private-offload`** — Starter CSO-style custom weapon pack with NextClient private-asset offload *(depends on: `nextclient-rsa-hwid`, `ga-stable-promotion`)* · *Playtest gate* | `js` | `future-proof` | Spec Ready | [Spec](../roadmap/specs/cso-pack-private-offload.md) · [#13](https://gitlab.com/reze-cs/reze/-/issues/13) |
+| **`cosmetic-vip-eu-toolkit`** — Transparent cosmetic non-P2W VIP toolkit (EU Digital Fairness Act safe) *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `js` | `future-proof` | Spec Ready | [Spec](../roadmap/specs/cosmetic-vip-eu-toolkit.md) · [#14](https://gitlab.com/reze-cs/reze/-/issues/14) |
 
 ---
 
