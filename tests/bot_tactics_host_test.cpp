@@ -1,0 +1,300 @@
+#include "bots/brain/iaus.h"
+#include "bots/brain/influence.h"
+#include "bots/brain/smart_objects.h"
+#include "bots/brain/nav_flow.h"
+#include "bots/brain/nav_io.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+
+using namespace reze;
+using namespace reze::bot_brain;
+using reze::Vec3;
+
+#define CHECK(expr) do { if (!(expr)) { \
+    std::fprintf(stderr, "line %d failed: %s\n", __LINE__, #expr); std::exit(1); \
+} } while (false)
+
+namespace {
+bool Near(float x, float y, float tol = 0.001f) { return std::abs(x-y) < tol; }
+
+NavMeshData Grid(int cols, int rows, float w = 100, float h = 100) {
+    NavMeshData n;
+    n.worldMaxs = {float(cols)*w,float(rows)*h,0};
+    for (int y = 0; y < rows; ++y) {
+        for (int x = 0; x < cols; ++x) {
+            NavPoly p;
+            p.center = {(float(x)+0.5f)*w,(float(y)+0.5f)*h,0};
+            p.vertCount = 4;
+            p.flags = Passable;
+            int i = n.polyCount++;
+            p.neighbors[0] = y ? uint16_t(i-cols) : kBorderWall;
+            p.neighbors[1] = x+1 < cols ? uint16_t(i+1) : kBorderWall;
+            p.neighbors[2] = y+1 < rows ? uint16_t(i+cols) : kBorderWall;
+            p.neighbors[3] = x ? uint16_t(i-1) : kBorderWall;
+            for (int e = 0; e < 4; ++e) {
+                p.verts[e] = n.vertCount++;
+                p.portalWidth[e] = e%2 ? h : w;
+                n.verts.emplace_back(float(x+(e==1 || e==2))*w,float(y+(e>=2))*h,0);
+            }
+            n.polys.push_back(p);
+        }
+    }
+    BuildSpatialGrid(n);
+    return n;
+}
+
+constexpr float nanValue = std::numeric_limits<float>::quiet_NaN();
+constexpr float infinity = std::numeric_limits<float>::infinity();
+
+void Curves() {
+    CHECK(Near(EvaluateCurve({CurveType::Linear,2,1,.2f,.1f},.4f),.5f));
+    CHECK(Near(EvaluateCurve({CurveType::Polynomial,-1,6,0,1},.5f),.984375f));
+    CHECK(Near(EvaluateCurve({CurveType::Logistic,10,1,.3f},.3f),.5f));
+    CHECK(Near(EvaluateCurve({CurveType::Logit,.5f,1},.25f),.5f*std::log(3.f)));
+    CHECK(EvaluateCurve({CurveType::Logit,1,0},.2f) == 0);
+    for (auto type : {CurveType::Linear,CurveType::Polynomial,CurveType::Logistic,CurveType::Logit}) {
+        CHECK(EvaluateCurve({type},nanValue) == 0);
+        CHECK(EvaluateCurve({type},infinity) == 0);
+        CHECK(EvaluateCurve({type,infinity},.5f) == 0);
+    }
+    float good[]{.8f,.8f,.8f,.8f};
+    float bad[]{.9f,.9f,.9f,.1f};
+    CHECK(CombineConsiderations(nullptr,4) == 0 && CombineConsiderations(good,0) == 0);
+    CHECK(CombineConsiderations(good,4) > .8f*.8f*.8f*.8f);
+    CHECK(CombineConsiderations(bad,4) < .5f*std::pow(.0729f,.25f));
+    for (float veto : {0.f,-1.f,infinity,nanValue}) {
+        bad[2] = veto;
+        CHECK(CombineConsiderations(bad,4) == 0);
+    }
+    CHECK(Near(ComputeRetreatMargin(5,1,500),2));
+    CHECK(Near(ComputeRetreatMargin(2,3,500),-1));
+    CHECK(ComputeRetreatMargin(3,1,nanValue) == 0);
+}
+
+BspCausalGraph Scene(const NavMeshData& n) {
+    BspCausalGraph graph;
+    auto& d = graph.doors.emplace_back();
+    d.bspIndex = 42;
+    d.centroid = n.polys[2].center;
+    d.activators.emplace_back().method = BspActivationMethod::Trigger;
+    auto& a = d.activators.emplace_back();
+    a.activatorBspIndex = 10;
+    a.activatorTargetname = "Switch";
+    a.activatorPos = n.polys[1].center;
+    a.totalDelaySec = 5;
+    auto& b = graph.breakables.emplace_back();
+    b.bspIndex = 11;
+    b.centroid = n.polys[3].center;
+    b.health = 500;
+    b.targetname.assign(128,'b');
+    auto& v = graph.vehicles.emplace_back();
+    v.bspIndex = 12;
+    v.boardingOrigin = n.polys[4].center;
+    return graph;
+}
+
+void Objects() {
+    auto n = Grid(6,1);
+    auto& dock = n.vehicles.emplace_back();
+    dock.bspModelIndex = 12;
+    dock.dockWorldPoly = 5;
+    n.vehicleCount = 1;
+    auto graph = Scene(n);
+    NavMeshFlowSoA f;
+    InitFlowState(n,f);
+    uint16_t goal = 5;
+    RebuildFlowField(n,f,&goal,1);
+    SmartObjectRegistry r;
+    SynthesizeSmartObjects(graph,n,f,r);
+    auto& z = r.zones[0];
+    CHECK(r.objectCount == 4 && r.zoneCount == 1 && !z.active && !z.released);
+    CHECK(z.flowMin == f.flowDist[2] && z.flowMax == z.flowMin + 600);
+    CHECK((f.polyFlags[2]&BlockedDoor) && Near(f.dynamicCost[2],1350));
+    CHECK((f.polyFlags[3]&BlockedBreakable) && Near(f.dynamicCost[3],500));
+    auto& a = r.objects[0];
+    CHECK(a.activityTag == PressTrigger && (a.flags&RequiresUse) && a.slotOwner[0] == -1);
+    CHECK(r.objects[1].activityTag == DefendChoke && r.objects[1].linkedPoly == 1);
+    CHECK(r.objects[2].activityTag == ShootBarrier && std::strlen(r.objects[2].targetname) == 63);
+    CHECK(r.objects[3].activityTag == BoardVehicle && (r.objects[3].flags&VehicleBoardingOpen));
+    CHECK(r.objects[3].linkedPoly == 5 && r.objects[3].vehicleIdx == 0);
+    CHECK(ClaimSlot(r,-1,1,1) < 0 && ClaimSlot(r,0,-1,1) < 0 && ClaimSlot(r,0,1,nanValue) < 0);
+    CHECK(ClaimSlot(r,0,1,.3f) == 0 && a.claimedMask == 1 && !a.occupiedMask);
+    CHECK(ClaimSlot(r,0,1,.5f) == 0 && a.slotScore[0] == .5f);
+    CHECK(ClaimSlot(r,0,2,.56f) < 0 && ClaimSlot(r,0,2,1,false) < 0);
+    a.flags |= Locked;
+    CHECK(ClaimSlot(r,0,2,1) < 0);
+    a.flags ^= Locked;
+    CHECK(ClaimSlot(r,0,2,.6f) == 0 && a.slotOwner[0] == 2);
+    CHECK(!OccupySlot(r,0,1) && OccupySlot(r,0,2) && a.occupiedMask == 1);
+    CHECK(ClaimSlot(r,0,3,1) < 0);
+    CHECK(ClaimSlot(r,1,2,1) == 0 && a.slotOwner[0] == 2);
+    ReleaseBotSlots(r,2);
+    CHECK(!a.claimedMask && !a.occupiedMask && a.slotOwner[0] == -1 && !r.objects[1].claimedMask);
+    OnTriggerActivated(r,f,-1,"");
+    CHECK(!z.active);
+    OnTriggerActivated(r,f,-1,"sWITCH");
+    CHECK(z.active && (a.flags&Completed) && ClaimSlot(r,0,1,1) < 0);
+    CHECK(ClaimSlot(r,1,4,1) == 0 && OccupySlot(r,1,4) && ClaimSlot(r,1,5,1) == 1);
+    TickSmartZones(r,f,3);
+    OnTriggerActivated(r,f,10,"");
+    TickSmartZones(r,f,nanValue);
+    CHECK(z.syncTimeRemainingSec == 2 && (f.polyFlags[2]&BlockedDoor));
+    CHECK(r.objects[1].holdRemainingSec == 2 && r.objects[1].claimedMask == 3);
+    TickSmartZones(r,f,2);
+    CHECK(z.released && !z.active && !(f.polyFlags[2]&BlockedDoor) && !f.dynamicCost[2]);
+    CHECK(!r.objects[1].claimedMask && !r.objects[1].occupiedMask && (r.objects[1].flags&Completed));
+    OnBreakableDamaged(r,f,11,125);
+    OnBreakableDamaged(r,f,11,infinity);
+    CHECK(r.objects[2].health == 125 && Near(f.dynamicCost[3],125));
+    OnBreakableKilled(r,f,11);
+    CHECK(!(f.polyFlags[3]&BlockedBreakable) && !f.dynamicCost[3] && (r.objects[2].flags&Completed));
+    graph.doors[0].activators[1].totalDelaySec = 0;
+    SynthesizeSmartObjects(graph,n,f,r);
+    OnTriggerActivated(r,f,10,"");
+    CHECK(z.released && !(f.polyFlags[2]&BlockedDoor));
+    auto& link = graph.doors[0].activators[1];
+    link.totalDelaySec = 2;
+    link.method = BspActivationMethod::Shoot;
+    link.activatorBspIndex = 11;
+    link.activatorPos = graph.breakables[0].centroid;
+    SynthesizeSmartObjects(graph,n,f,r);
+    CHECK(r.objectCount == 3 && a.activityTag == ShootBarrier && a.health == 500);
+    OnBreakableDamaged(r,f,11,45);
+    CHECK(Near(f.dynamicCost[3],45) && f.dynamicCost[2] > 45);
+    OnBreakableKilled(r,f,11);
+    CHECK(z.active && !(f.polyFlags[3]&BlockedBreakable) && (f.polyFlags[2]&BlockedDoor));
+    TickSmartZones(r,f,2);
+    CHECK(z.released && !(f.polyFlags[2]&BlockedDoor));
+    graph.doors.resize(40,graph.doors[0]);
+    graph.vehicles.resize(80,graph.vehicles[0]);
+    SynthesizeSmartObjects(graph,n,f,r);
+    CHECK(r.zoneCount == kMaxSmartZones && r.objectCount == kMaxSmartObjects);
+}
+
+void Influence() {
+    auto n = Grid(5,2);
+    NavMeshFlowSoA f;
+    InitFlowState(n,f);
+    NavInfluenceSoA inf;
+    n.polys[1].portalWidth[1] = 48;
+    BuildStaticInfluence(n,inf);
+    CHECK(Near(inf.chokeIndex[0],.64f) && Near(inf.chokeIndex[1],1));
+    BotAgentView bots[]{{1,{}, {},0,2},{2,{}, {},4,1}};
+    inf.gen = UINT32_MAX;
+    UpdateInfluenceMaps(n,f,bots,2,2,inf);
+    CHECK(inf.zombieThreat[0] == 1 && Near(inf.zombieThreat[2],1-4.f/81));
+    CHECK(inf.allyDensity[4] == 1 && Near(inf.allyDensity[3],1-100.f/576));
+    CHECK(inf.allyDensity[1] == 0 && inf.lineOfFire[4] > .6f);
+    n.polys[1].neighbors[1] = n.polys[2].neighbors[3] = kBorderWall;
+    UpdateInfluenceMaps(n,f,bots,2,2,inf);
+    CHECK(inf.lineOfFire[4] == 0 && inf.lineOfFire[1] > .9f);
+    CHECK(Near(inf.zombieThreat[2],1-16.f/81));
+    f.flowDist[0] = 50;
+    f.flowDist[1] = 150;
+    inf.holdAffinity[1] = 1;
+    ComputeHoldDesirability(n,f,100,150,inf);
+    CHECK(inf.holdDesirability[0] == 0);
+    CHECK(Near(inf.holdDesirability[1],.35f*inf.lineOfFire[1]+.5f-.35f*inf.zombieThreat[1]));
+    ComputeHoldDesirability(n,f,nanValue,200,inf);
+    CHECK(inf.holdDesirability[1] == 0);
+}
+
+void Auction() {
+    using A = BotActionId;
+    auto n = Grid(6,2);
+    NavMeshFlowSoA f;
+    InitFlowState(n,f);
+    uint16_t goal = 5;
+    RebuildFlowField(n,f,&goal,1);
+    SmartObjectRegistry r;
+    NavInfluenceSoA inf;
+    auto graph = Scene(n);
+    graph.breakables.clear();
+    graph.vehicles.clear();
+    SynthesizeSmartObjects(graph,n,f,r);
+    BotTacticalContext bots[3]{};
+    BotDecisionState s[3]{};
+    for (int i = 0; i < 3; ++i) {
+        bots[i].id = i;
+        bots[i].polyRef = 0;
+        bots[i].pos = n.polys[0].center;
+    }
+    auto run = [&](size_t count, float dt = .01f) { RunSlotAuction(n,f,inf,r,bots,count,dt,s); };
+    run(2);
+    CHECK(s[0].activeAction == A::PressTrigger && s[1].activeAction == A::RetreatFlow);
+    bots[0].pos.x = -700;
+    run(2);
+    CHECK(s[0].assignedSlot == -1 && s[1].assignedSlot == 0 && r.objects[0].slotOwner[0] == 1);
+    bots[0].pos = n.polys[0].center;
+    OnTriggerActivated(r,f,10,"");
+    inf.holdDesirability[6] = .7f;
+    run(2);
+    for (int i = 0; i < 2; ++i)
+        CHECK(s[i].activeAction == A::DefendChoke && s[i].goalPoly == 6);
+    CHECK(r.objects[1].claimedMask == 3);
+    bots[0].nearestZombieFlowDelta = 5;
+    run(2);
+    CHECK(s[0].activeAction == A::RetreatFlow && s[1].activeAction == A::DefendChoke);
+    bots[0].nearestZombieFlowDelta = 10000;
+    run(2,.6f);
+    CHECK(s[0].activeAction == A::DefendChoke);
+    TickSmartZones(r,f,4.5f);
+    run(2);
+    CHECK(s[0].activeAction == A::RetreatFlow && s[1].activeAction == A::RetreatFlow);
+    CHECK(!r.objects[1].claimedMask);
+
+    graph = Scene(n);
+    graph.breakables.clear();
+    SynthesizeSmartObjects(graph,n,f,r);
+    s[0] = {};
+    auto& button = r.objects[0];
+    auto& vehicle = r.objects[2];
+    run(1);
+    CHECK(s[0].activeAction == A::PressTrigger);
+    vehicle.pos = bots[0].pos;
+    run(1);
+    CHECK(s[0].activeAction == A::PressTrigger);
+    button.pos.x += 650;
+    run(1);
+    CHECK(s[0].activeAction == A::BoardVehicle && !button.claimedMask && vehicle.claimedMask);
+    bots[0].nearestLaserThreat = .81f;
+    run(1);
+    CHECK(s[0].activeAction == A::RetreatFlow && s[0].goalPoly == 1 && !vehicle.claimedMask);
+    bots[0].nearestLaserThreat = 0;
+    graph.doors.clear();
+    graph.vehicles.clear();
+    graph.breakables = Scene(n).breakables;
+    SynthesizeSmartObjects(graph,n,f,r);
+    run(1);
+    CHECK(s[0].activeAction == A::ShootBarrier);
+    OnBreakableDamaged(r,f,11,0);
+    CHECK(!r.objects[0].claimedMask && !f.dynamicCost[3]);
+
+    bots[0].isZombie = true;
+    bots[1].polyRef = 4;
+    bots[1].flowDist = 300;
+    bots[2].polyRef = 3;
+    bots[2].flowDist = 100;
+    bots[2].pos = n.polys[3].center;
+    run(3);
+    CHECK(s[0].activeAction == A::ChaseOrFlank && s[0].goalPoly == 3);
+    f.congestion[1] = 500;
+    run(3);
+    CHECK(s[0].goalPoly == 6 && s[0].goalPos.y == n.polys[6].center.y);
+    bots[0].pos.x = nanValue;
+    run(3,infinity);
+    CHECK(FinitePosition(s[0].goalPos) && std::isfinite(s[0].commitTimerSec));
+}
+} // namespace
+
+int main() {
+    Curves();
+    Objects();
+    Influence();
+    Auction();
+    std::puts("ALL PASS");
+}

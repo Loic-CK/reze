@@ -1,0 +1,303 @@
+#include "iaus.h"
+#include "smart_objects.h"
+
+#include <algorithm>
+#include <limits>
+
+namespace reze::bot_brain {
+
+float EvaluateCurve(const ResponseCurve& curve, float x) {
+    const auto [type,m,k,c,b] = curve;
+    if (!std::isfinite(x) || !std::isfinite(m) || !std::isfinite(k) ||
+        !std::isfinite(c) || !std::isfinite(b)) return 0;
+    const double d = double(x) - c;
+    double y = 0;
+    switch (type) {
+    case CurveType::Linear: y = m*d + b; break;
+    case CurveType::Polynomial:
+        if (d <= 0 && k < 0) return 0;
+        y = m * std::pow(std::max(0., d), k) + b;
+        break;
+    case CurveType::Logistic: y = k / (1 + std::exp(-m*d)) + b; break;
+    case CurveType::Logit: {
+        if (k == 0) return 0;
+        const double u = std::clamp(d/k + .5, .0001, .9999);
+        y = m * std::log(u/(1-u)) + b;
+        break;
+    }
+    }
+    return std::isnan(y) ? 0.f : static_cast<float>(std::clamp(y, 0., 1.));
+}
+
+float CombineConsiderations(const float* scores, size_t count) {
+    if (!scores || !count) return 0;
+    const float mu = 1.f - 1.f / static_cast<float>(count);
+    float product = 1;
+    for (size_t i = 0; i < count; ++i) {
+        if (!(scores[i] > 0) || !std::isfinite(scores[i])) return 0;
+        const float s = std::min(scores[i], 1.f);
+        product *= s + (1-s) * mu * s;
+    }
+    return std::clamp(product, 0.f, 1.f);
+}
+
+float ComputeRetreatMargin(float holdRemainingSec, float travelToDoorSec, float zombieFlowBuffer,
+                           float zombieSpeed) {
+    if (!std::isfinite(holdRemainingSec) || !std::isfinite(travelToDoorSec) ||
+        !std::isfinite(zombieFlowBuffer) || !std::isfinite(zombieSpeed)) return 0;
+    return FiniteOrZero(std::min(holdRemainingSec - travelToDoorSec,
+                                 zombieFlowBuffer / std::max(zombieSpeed, 1.f)));
+}
+
+namespace {
+using Action = BotActionId;
+constexpr float kCooldown = .5f, kCommit = 2.f;
+
+struct Bid {
+    Action action = Action::RetreatFlow;
+    int object = -1;
+    float score = 0;
+    uint16_t poly = kInvalidPoly;
+    Vec3 pos{};
+};
+
+float Score(float a, float b) {
+    const float scores[]{a,b};
+    return CombineConsiderations(scores, 2);
+}
+
+bool Usable(const SmartObject& o) {
+    return (o.flags & Active) && !(o.flags & Completed) && FinitePosition(o.pos) &&
+           (!(o.requiredRoleMask & Zombie) || (o.requiredRoleMask & Human));
+}
+
+bool Safe(const NavMeshData& nav, const NavMeshFlowSoA& flow, uint16_t p) {
+    return p < nav.polyCount && FinitePosition(nav.polys[p].center) &&
+           !(flow.polyFlags[p] & (LethalHazard | BlockedDoor | BlockedBreakable));
+}
+
+Bid Retreat(const NavMeshData& nav, const NavMeshFlowSoA& flow, const BotTacticalContext& bot) {
+    auto p = bot.polyRef;
+    if (p >= nav.polyCount) return {Action::RetreatFlow, -1, 1, kInvalidPoly,
+                                    FinitePosition(bot.pos) ? bot.pos : Vec3{}};
+    const auto next = flow.nextPoly[p];
+    if (flow.isGoal[p] && Safe(nav,flow,p) && bot.nearestLaserThreat <= .8f)
+        return {Action::RetreatFlow, -1, 1, p, nav.polys[p].center};
+    if (Safe(nav, flow, next) && next != p) p = next;
+    else {
+        const auto& poly = nav.polys[p];
+        float best = std::numeric_limits<float>::max();
+        for (int e = 0; e < poly.vertCount; ++e) {
+            const auto q = poly.neighbors[e];
+            if (Safe(nav,flow,q) && std::isfinite(flow.flowDist[q]) && flow.flowDist[q] < best) {
+                best = flow.flowDist[q];
+                p = q;
+            }
+        }
+    }
+    return {Action::RetreatFlow, -1, 1, p, FinitePosition(nav.polys[p].center) ? nav.polys[p].center : Vec3{}};
+}
+
+Bid Chase(const NavMeshData& nav, const NavMeshFlowSoA& flow, const BotTacticalContext& bot,
+          const BotTacticalContext* bots, size_t count) {
+    Bid bid = Retreat(nav,flow,bot);
+    bid.action = Action::ChaseOrFlank;
+    float lowest = std::numeric_limits<float>::max();
+    for (size_t i = 0; i < count; ++i) {
+        const auto& human = bots[i];
+        if (human.isZombie || human.polyRef >= nav.polyCount || !FinitePosition(human.pos) ||
+            !std::isfinite(human.flowDist) || human.flowDist >= lowest) continue;
+        lowest = human.flowDist;
+        bid.poly = human.polyRef;
+        bid.pos = human.pos;
+    }
+    if (bot.polyRef >= nav.polyCount || bot.polyRef == bid.poly) return bid;
+    const auto& poly = nav.polys[bot.polyRef];
+    auto main = flow.nextPoly[bot.polyRef];
+    for (int e = 0; e < poly.vertCount; ++e)
+        if (poly.neighbors[e] == bid.poly) main = bid.poly;
+    if (main >= nav.polyCount) return bid;
+    const float jam = FiniteOrZero(flow.congestion[main]);
+    if (jam <= 0) return bid;
+    const Vec3 target = bid.pos;
+    float best = std::numeric_limits<float>::max();
+    for (int e = 0; e < poly.vertCount; ++e) {
+        const auto q = poly.neighbors[e];
+        if (!Safe(nav,flow,q) || !(flow.congestion[q] < jam) || !std::isfinite(flow.congestion[q])) continue;
+        const float cost = nav.polys[q].center.distTo(target) + flow.congestion[q];
+        if (cost < best) {
+            best = cost;
+            bid.poly = q;
+            bid.pos = nav.polys[q].center;
+        }
+    }
+    return bid;
+}
+
+struct Hold {
+    const SmartZone* zone = nullptr;
+    uint16_t goal = kInvalidPoly;
+    float quality = 0;
+};
+using Holds = std::array<Hold, kMaxSmartObjects>;
+
+Holds PlanHolds(const NavMeshData& nav, const NavMeshFlowSoA& flow, const NavInfluenceSoA& inf,
+                const SmartObjectRegistry& reg) {
+    Holds holds{};
+    for (int i = 0; i < reg.zoneCount && i < kMaxSmartZones; ++i) {
+        const auto& z = reg.zones[i];
+        const int idx = z.defendObjectIdx;
+        if (!z.active || z.released || idx < 0 || idx >= reg.objectCount || idx >= kMaxSmartObjects ||
+            z.doorPoly >= nav.polyCount || !Usable(reg.objects[idx])) continue;
+        auto& hold = holds[idx];
+        hold.zone = &z;
+        hold.goal = reg.objects[idx].linkedPoly;
+        for (uint16_t p = 0; p < nav.polyCount; ++p) {
+            if (!(flow.flowDist[p] >= z.flowMin && flow.flowDist[p] <= z.flowMax) ||
+                !Safe(nav, flow, p)) continue;
+            const float quality = FiniteOrZero(inf.holdDesirability[p]);
+            if (quality > hold.quality) {
+                hold.quality = quality;
+                hold.goal = p;
+            }
+        }
+    }
+    return holds;
+}
+
+bool Current(const BotDecisionState& state, const Bid& bid) {
+    return state.activeAction == bid.action && state.assignedObjectIdx == bid.object;
+}
+
+float Transition(const BotDecisionState& state, Action action) {
+    const float remaining = state.cooldown[static_cast<size_t>(action)];
+    return EvaluateCurve({CurveType::Polynomial,1,5}, 1 - remaining/kCooldown);
+}
+
+// Prefer targets near the current corridor centerline.
+float LineProximity(const NavMeshData& nav, const NavMeshFlowSoA& flow,
+                    const BotTacticalContext& bot, Vec3 target) {
+    if (bot.polyRef >= nav.polyCount) return 1;
+    const auto next = flow.nextPoly[bot.polyRef];
+    if (next >= nav.polyCount) return 1;
+    const Vec3 direction = (nav.polys[next].center - bot.pos).normalized();
+    const Vec3 delta = target - bot.pos;
+    const float lateral = (delta - direction * std::max(0.f, delta.dot(direction))).length();
+    return EvaluateCurve({CurveType::Linear,-1.f/2400,1,0,1}, lateral);
+}
+
+Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObjectRegistry& reg,
+             const Holds& holds, const BotTacticalContext& bot, const BotDecisionState& state) {
+    Bid best;
+    float rank = 0;
+    float urgency = .12f;
+    const float runtime = EvaluateCurve({CurveType::Polynomial,-1,6,0,1}, state.commitTimerSec/kCommit);
+    auto consider = [&](Bid bid) {
+        const bool current = Current(state, bid);
+        if (!current && bid.action != Action::RetreatFlow) bid.score *= Transition(state, bid.action);
+        if (bid.score <= 0) return;
+        if (bid.object >= 0 && FindClaimableSlot(reg.objects[bid.object], static_cast<int8_t>(bot.id),
+                                                 bid.score, true) < 0) return;
+        // Retain a 15% advantage while committed, then gradually reduce it.
+        const float priority = bid.score * (current ? 1.15f * (.9f + .1f * runtime) : 1.f);
+        if (priority > rank || (priority == rank && current && rank > 0)) {
+            rank = priority;
+            best = bid;
+        }
+    };
+
+    for (int i = 0; i < reg.objectCount && i < kMaxSmartObjects; ++i) {
+        const auto& o = reg.objects[i];
+        if (!Usable(o) || o.linkedPoly >= nav.polyCount) continue;
+        const float distance = bot.pos.distTo(o.pos);
+        const float proximity = EvaluateCurve({CurveType::Linear,-1.f/2000,1,0,1}, distance);
+        Bid bid{Action::PressTrigger, i, 0, o.linkedPoly, o.pos};
+        switch (o.activityTag) {
+        case PressTrigger:
+            bid.score = Score(proximity, 1);
+            break;
+        case ShootBarrier:
+            if (FiniteOrZero(o.health) <= 0) continue;
+            bid.action = Action::ShootBarrier;
+            bid.score = Score(proximity, LineProximity(nav,flow,bot,o.pos));
+            break;
+        case BoardVehicle:
+            if (!(o.flags & VehicleBoardingOpen)) continue;
+            bid.action = Action::BoardVehicle;
+            bid.score = Score(proximity, 1);
+            break;
+        case DefendChoke: {
+            const auto& h = holds[i];
+            if (!h.zone || h.goal >= nav.polyCount) continue;
+            const float travel = bot.pos.distTo(nav.polys[h.zone->doorPoly].center) / kDefaultRunSpeed;
+            const float margin = ComputeRetreatMargin(std::min(o.holdRemainingSec, h.zone->syncTimeRemainingSec),
+                                                       travel, bot.nearestZombieFlowDelta);
+            urgency = std::max(urgency, EvaluateCurve({CurveType::Logistic,-6,1,.6f,0}, margin));
+            if (margin <= 0) continue;
+            bid.action = Action::DefendChoke;
+            bid.poly = h.goal;
+            bid.pos = nav.polys[h.goal].center;
+            bid.score = Score(EvaluateCurve({CurveType::Logistic,6,1,.6f,0}, margin),
+                              .85f + .15f * h.quality);
+            break;
+        }
+        default: continue;
+        }
+        consider(bid);
+    }
+    auto retreat = Retreat(nav, flow, bot);
+    retreat.score = Score(rank > 0 ? urgency : 1.f, 1);
+    if (urgency > .8f) return retreat;
+    consider(retreat);
+    return rank > 0 ? best : retreat;
+}
+
+void Assign(SmartObjectRegistry& reg, int8_t id, const Bid& bid, BotDecisionState& state) {
+    if (!Current(state,bid)) {
+        const auto old = static_cast<size_t>(state.activeAction);
+        if (old < kMaxActions && state.activeAction != bid.action) state.cooldown[old] = kCooldown;
+        state.commitTimerSec = 0;
+        if (state.assignedObjectIdx >= 0) ReleaseBotSlots(reg,id);
+    }
+    state.activeAction = bid.action;
+    state.assignedObjectIdx = static_cast<int8_t>(bid.object);
+    state.assignedSlot = bid.object < 0 ? -1 :
+        static_cast<int8_t>(ClaimSlot(reg, bid.object, id, bid.score, true));
+    state.actionScore = bid.score;
+    state.goalPoly = bid.poly;
+    state.goalPos = FinitePosition(bid.pos) ? bid.pos : Vec3{};
+}
+
+} // namespace
+
+void RunSlotAuction(const NavMeshData& nav, const NavMeshFlowSoA& flow, const NavInfluenceSoA& inf,
+                    SmartObjectRegistry& reg, const BotTacticalContext* bots, size_t botCount,
+                    float dtSec, BotDecisionState* states) {
+    if (!bots || !states) return;
+    const auto count = std::min<size_t>(botCount, kMaxBots);
+    const auto holds = PlanHolds(nav, flow, inf, reg);
+    const float dt = std::max(0.f, FiniteOrZero(dtSec));
+    for (size_t i = 0; i < count; ++i) {
+        const auto& bot = bots[i];
+        auto& state = states[i];
+        for (float& cd : state.cooldown) cd = std::max(0.f, FiniteOrZero(cd)-dt);
+        state.commitTimerSec = std::clamp(FiniteOrZero(state.commitTimerSec)+dt, 0.f, kCommit);
+        const bool valid = bot.id >= 0 && bot.id <= std::numeric_limits<int8_t>::max();
+        Bid bid;
+        if (!valid || !FinitePosition(bot.pos) || !std::isfinite(bot.nearestLaserThreat) ||
+            bot.nearestLaserThreat > .8f) bid = Retreat(nav, flow, bot);
+        else if (bot.isZombie) bid = Chase(nav, flow, bot, bots, count);
+        else bid = HumanBid(nav, flow, reg, holds, bot, state);
+        Assign(reg, valid ? static_cast<int8_t>(bot.id) : int8_t{-1}, bid, state);
+    }
+    // A later bid may have displaced an earlier winner.
+    for (size_t i = 0; i < count; ++i) {
+        auto& s = states[i];
+        if (s.assignedObjectIdx < 0) continue;
+        const auto& o = reg.objects[s.assignedObjectIdx];
+        if (s.assignedSlot < 0 || o.slotOwner[s.assignedSlot] != bots[i].id)
+            Assign(reg, static_cast<int8_t>(bots[i].id), Retreat(nav, flow, bots[i]), s);
+    }
+}
+
+} // namespace reze::bot_brain
