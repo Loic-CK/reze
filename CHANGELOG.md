@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Excluded local CI CLI scripts (`scripts/ci/**`) from `pythonsecurity:S8707`
+  in `sonar-project.properties` to clear false-positive CLI path-traversal
+  alerts on `scripts/ci/gcs_cache.py`.
 - Restored economy balances after profile rebinding and added cleanup hooks
   to 12 modules. `check_arch_invariants.py` now requires snapshot/restore
   symmetry for every module and allows only six missing cleanup hooks.
