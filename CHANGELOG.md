@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added v3.1.0 roadmap specs for starter human classes, special rounds and seasonal overlays, NextClient weapon assets, and cosmetic VIP transparency (#11–#14).
+
 ### Changed
 
 - Upgraded production runtime images (`scripts/docker/production.Dockerfile`,

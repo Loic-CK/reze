@@ -292,9 +292,9 @@
       "milestone": "v3.1.0",
       "horizon": "present-proof",
       "area": "js",
-      "status": "planned",
+      "status": "spec-ready",
       "summary": "Populate optional starter human classes (e.g., Runner, Defender, Engineer, Medic) with clean balance defaults and schema validation.",
-      "spec_path": null,
+      "spec_path": "roadmap/specs/starter-human-classes.md",
       "depends_on": [
         "ga-stable-promotion",
         "i18n-core"
@@ -309,9 +309,9 @@
       "milestone": "v3.1.0",
       "horizon": "present-proof",
       "area": "js",
-      "status": "planned",
+      "status": "spec-ready",
       "summary": "Expand core.json special modes beyond multi/nemesis/lowgrav and add toggleable Halloween/Winter seasonal config overlays for recurring concurrency spikes.",
-      "spec_path": null,
+      "spec_path": "roadmap/specs/special-modes-seasonal.md",
       "depends_on": [
         "ga-stable-promotion"
       ],
@@ -325,9 +325,9 @@
       "milestone": "v3.1.0",
       "horizon": "future-proof",
       "area": "js",
-      "status": "planned",
+      "status": "spec-ready",
       "summary": "Pair custom weapons & skins with automated NextClient private_assets precache offloading and sub-model packing docs so servers stay well below the 512 ceiling.",
-      "spec_path": null,
+      "spec_path": "roadmap/specs/cso-pack-private-offload.md",
       "depends_on": [
         "nextclient-rsa-hwid",
         "ga-stable-promotion"
@@ -342,9 +342,9 @@
       "milestone": "v3.1.0",
       "horizon": "future-proof",
       "area": "js",
-      "status": "planned",
+      "status": "spec-ready",
       "summary": "Ship non-P2W VIP perks (chat tags, trails, cosmetic skins, reserved slots) with an EU-compliant transparent monetization guide that avoids lootboxes and dark patterns.",
-      "spec_path": null,
+      "spec_path": "roadmap/specs/cosmetic-vip-eu-toolkit.md",
       "depends_on": [
         "ga-stable-promotion"
       ],
