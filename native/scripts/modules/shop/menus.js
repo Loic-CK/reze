@@ -53,7 +53,11 @@ export function createShopMenus({
   }
 
   function registerMainMenuAction(actionKey, handler) {
-    state.menuActionHandlers.set(String(actionKey), handler);
+    const key = String(actionKey);
+    state.menuActionHandlers.set(key, handler);
+    return () => {
+      if (state.menuActionHandlers.get(key) === handler) state.menuActionHandlers.delete(key);
+    };
   }
 
   function registerCustomMenuItem(targetList, spec) {

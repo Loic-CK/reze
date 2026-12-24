@@ -416,6 +416,7 @@ if (runtimeMode.standalone) {
       initialize: classes.initClasses,
       snapshot: classes.snapshotClasses,
       restore: classes.restoreClasses,
+      cleanup: classes.cleanupClasses,
     },
     {
       id: "combat",
@@ -423,8 +424,14 @@ if (runtimeMode.standalone) {
       initialize: combat.initCombat,
       snapshot: combat.snapshotCombatLifecycle,
       restore: combat.restoreCombatLifecycle,
+      cleanup: combat.cleanupCombat,
     },
-    { id: "mapprofile", dependencies: ["core"], initialize: mapprofile.initMapProfiler },
+    {
+      id: "mapprofile",
+      dependencies: ["core"],
+      initialize: mapprofile.initMapProfiler,
+      cleanup: mapprofile.cleanupMapProfiler,
+    },
     {
       id: "director",
       dependencies: ["core", "mapprofile"],
@@ -454,6 +461,8 @@ if (runtimeMode.standalone) {
       dependencies: ["core", "profiles"],
       initialize: economy.initEconomy,
       snapshot: economy.saveAllPlayers,
+      restore: economy.restoreEconomy,
+      cleanup: economy.cleanupEconomy,
     },
     {
       id: "shop",
@@ -461,15 +470,22 @@ if (runtimeMode.standalone) {
       initialize: shop.initShop,
       snapshot: shop.snapshotShopLifecycle,
       restore: shop.restoreShopLifecycle,
+      cleanup: shop.cleanupShop,
     },
     { id: "hud", dependencies: ["core"], initialize: hud.initHud },
     {
       id: "stagehud",
       dependencies: ["core", "director"],
       initialize: stagehud.initStageHud,
+      cleanup: stagehud.cleanupStageHud,
     },
     { id: "admin", dependencies: ["core"], initialize: admin.initAdmin },
-    { id: "rounds", dependencies: ["core"], initialize: rounds.initRounds },
+    {
+      id: "rounds",
+      dependencies: ["core"],
+      initialize: rounds.initRounds,
+      cleanup: rounds.cleanupRounds,
+    },
     {
       id: "grenades",
       dependencies: ["combat", "shop"],
@@ -479,6 +495,7 @@ if (runtimeMode.standalone) {
       id: "weapons",
       dependencies: ["classes", "combat", "shop"],
       initialize: weapons.initWeapons,
+      cleanup: weapons.cleanupWeapons,
     },
     {
       id: "customWeapons",
@@ -501,12 +518,23 @@ if (runtimeMode.standalone) {
       restore: customWeapons.restoreCustomWeaponsLifecycle,
       cleanup: customWeapons.cleanupCustomWeapons,
     },
-    { id: "items", dependencies: ["shop"], initialize: items.initItems },
-    { id: "leader", dependencies: ["core", "shop"], initialize: leader.initLeader },
+    {
+      id: "items",
+      dependencies: ["shop"],
+      initialize: items.initItems,
+      cleanup: items.cleanupItems,
+    },
+    {
+      id: "leader",
+      dependencies: ["core", "shop"],
+      initialize: leader.initLeader,
+      cleanup: leader.cleanupLeader,
+    },
     {
       id: "zone-editor",
       dependencies: ["core", "mapprofile"],
       initialize: zoneEditor.initZoneEditor,
+      cleanup: zoneEditor.cleanupZoneEditor,
     },
     {
       id: "lasers",
@@ -537,7 +565,12 @@ if (runtimeMode.standalone) {
       dependencies: ["core"],
       initialize: radarPings.initRadarPings,
     },
-    { id: "mapvote", dependencies: ["core"], initialize: mapvote.initMapVote },
+    {
+      id: "mapvote",
+      dependencies: ["core"],
+      initialize: mapvote.initMapVote,
+      cleanup: mapvote.cleanupMapVote,
+    },
     {
       id: "bots",
       dependencies: ["core", "director", "weapons", "bosses"],

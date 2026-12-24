@@ -1,3 +1,4 @@
+import { createSubscriptions } from "../../core/lifecycle.js";
 import * as reze from "reze";
 import * as core from "../../core/engine.js";
 import * as hud from "../hud.js";
@@ -37,31 +38,41 @@ function clearAllSessions() {
 // Initialization
 // ============================================================================
 
+const { track, drain } = createSubscriptions();
+
+export function cleanupZoneEditor() {
+  drain();
+  zoneEditorState.initialized = false;
+  clearAllSessions();
+  zoneEditorState.tickCounter = 0;
+}
+
 export function initZoneEditor() {
   if (zoneEditorState.initialized) return;
+  drain();
   zoneEditorState.initialized = true;
 
-  hud.registerZoneEditorCheck(isEditing);
+  track(hud.registerZoneEditorCheck(isEditing));
 
   zoneEditorState.sprWireframe = reze.server.precacheModel(SPR_WIREFRAME);
-  reze.on("map_start", () => {
+  track(reze.on("map_start", () => {
     zoneEditorState.sprWireframe = reze.server.precacheModel(SPR_WIREFRAME);
-  });
+  }));
 
   // Editor protection: no damage, no infection, noclip survives respawns
-  reze.on("player_take_damage", (ev) => {
+  track(reze.on("player_take_damage", (ev) => {
     if (ev && ev.victim && isEditing(ev.victim.id)) {
       ev.cancel();
     }
-  });
-  core.on("infect_pre", (ev) => {
+  }));
+  track(core.on("infect_pre", (ev) => {
     if (!ev) return;
     const vid = ev.victim ?? ev.id ?? 0;
     if (vid && isEditing(vid)) {
       ev.cancel();
     }
-  });
-  reze.on("player_spawn", (p) => {
+  }));
+  track(reze.on("player_spawn", (p) => {
     if (!p || !isEditing(p.id)) return;
     const session = zoneEditorState.sessions.get(p.id);
     if (!session || !session.noclip) return;
@@ -69,15 +80,15 @@ export function initZoneEditor() {
     if (ent && ent.valid) {
       ent.moveType = MOVETYPE_NOCLIP;
     }
-  });
-  reze.on("player_disconnect", (ev) => {
+  }));
+  track(reze.on("player_disconnect", (ev) => {
     if (ev && ev.playerId >= 1) exitEditor(ev.playerId);
-  });
-  reze.on("map_end", clearAllSessions);
-  reze.on("before_reload", clearAllSessions);
+  }));
+  track(reze.on("map_end", clearAllSessions));
+  track(reze.on("before_reload", clearAllSessions));
 
   // Live 10 Hz private wireframe (time-sliced beam budget) + HUD
-  reze.on("tick_10hz", onRenderTick);
+  track(reze.on("tick_10hz", onRenderTick));
 
   // Server console: print the zone exports
   reze.registerCommand("reze_laser_export", () => {
@@ -94,5 +105,5 @@ export function initZoneEditor() {
   });
 
   // In-game client commands + chat (admin-gated)
-  reze.on("client_command", onClientCommand);
+  track(reze.on("client_command", onClientCommand));
 }

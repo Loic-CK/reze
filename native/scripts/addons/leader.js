@@ -12,6 +12,7 @@
  * - Integrated with `director.getLeader()` / `director.setLeader(id)` + leader_changed announcements
  */
 
+import { createSubscriptions } from "../core/lifecycle.js";
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
@@ -361,12 +362,25 @@ function cmdSetLeader(actorId, args) {
   reze.server.print(`[ReZE Leader] Assigned ${target.name} (#${target.id}) as Human Leader.`);
 }
 
+const { track, drain } = createSubscriptions();
+
+export function cleanupLeader() {
+  drain();
+  initialized = false;
+  resetVotes();
+  marker.active = false;
+  marker.pos = null;
+  lastMarkerTime = 0;
+  lastDefendCalloutSec = -1;
+}
+
 /**
  * Load leader configuration and register voting, marker, glow, defend, command,
  * and lifecycle handlers. Repeated calls are no-ops.
  */
 export function initLeader() {
   if (initialized) return;
+  drain();
   initialized = true;
 
   // Map changes reset gameTime: clear the marker cooldown, stale votes, and any
@@ -380,14 +394,14 @@ export function initLeader() {
 
   precacheAssets();
   loadConfig();
-  reze.on("map_start", onMapStart);
-  cfg.onReload(loadConfig);
+  track(reze.on("map_start", onMapStart));
+  track(cfg.onReload(loadConfig));
 
-  core.on("open_leader_menu", (ev) => {
+  track(core.on("open_leader_menu", (ev) => {
     if (ev && ev.playerId) openLeaderOrVoteMenu(ev.playerId);
-  });
+  }));
 
-  reze.on("player_disconnect", (ev) => {
+  track(reze.on("player_disconnect", (ev) => {
     const id = ev.playerId;
     votes[id] = 0;
     // Clear votes cast FOR the disconnecting player (AMXX client_disconnected:102-116)
@@ -396,9 +410,9 @@ export function initLeader() {
     }
     // Leader clearing on disconnect is handled by director.js, which emits
     // "leader_lost" (see core.on("leader_lost") below).
-  });
+  }));
 
-  core.on("round_start", () => {
+  track(core.on("round_start", () => {
     resetVotes();
     clearActiveMarker();
     lastDefendCalloutSec = -1;
@@ -412,26 +426,26 @@ export function initLeader() {
         applyLeaderGlow(cur);
       }
     }
-  });
+  }));
 
-  core.on("player_spawn_post", (ev) => {
+  track(core.on("player_spawn_post", (ev) => {
     // AMXX reze_fw_player_spawn_post (reze_addon_leader.sma:183-189): re-apply leader glow on spawn
     if (ev.id === director.getLeader() && ev.team === core.Team.HUMAN && glowEnabled && ev.player?.alive) {
       applyLeaderGlow(ev.id);
     }
-  });
+  }));
 
   // director.js clears leaderId and emits "leader_lost" on infect/kill/disconnect
-  core.on("leader_lost", (ev) => {
+  track(core.on("leader_lost", (ev) => {
     clearActiveMarker();
     if (ev && ev.reason === "infected") {
       i18n.broadcastChat("leader.lost_infected", { name: ev.name || "?" });
     } else {
       i18n.broadcastChat("leader.slot_open");
     }
-  });
+  }));
 
-  core.on("leader_changed", (ev) => {
+  track(core.on("leader_changed", (ev) => {
     // AMXX reze_fw_leader_changed (reze_addon_leader.sma:203-227)
     if (ev.oldLeader > 0) clearLeaderGlow(ev.oldLeader);
     if (ev.newLeader > 0) {
@@ -442,10 +456,10 @@ export function initLeader() {
       resetVotes();
       i18n.broadcastChat("leader.elected", { name: np ? np.name : "?" });
     }
-  });
+  }));
 
   // Defend callouts (AMXX reze_fw_defend_start / reze_fw_defend_end:229-268)
-  core.on("defend_start", (ev) => {
+  track(core.on("defend_start", (ev) => {
     lastDefendCalloutSec = -1;
     const lid = director.getLeader();
     if (lid > 0) {
@@ -458,9 +472,9 @@ export function initLeader() {
         });
       }
     }
-  });
+  }));
 
-  core.on("defend_end", (ev) => {
+  track(core.on("defend_end", (ev) => {
     lastDefendCalloutSec = -1;
     const lid = director.getLeader();
     if (lid > 0) {
@@ -469,10 +483,10 @@ export function initLeader() {
         i18n.broadcastChat("leader.defend_end", { leader: lp.name, label: ev.label });
       }
     }
-  });
+  }));
 
   // 1Hz: leader beacon ring + persistent marker re-render + defend countdown milestones
-  core.on("tick_1hz", (ev) => {
+  track(core.on("tick_1hz", (ev) => {
     const now = ev.gameTime ?? reze.server.gameTime;
 
     // 1. Leader beacon ring (AMXX :283-291): ring radius 72 at origin z-28
@@ -528,12 +542,12 @@ export function initLeader() {
         }
       }
     }
-  });
+  }));
 
   // Server console command (actorId 0 = server, always allowed)
   reze.registerCommand("reze_setleader", (args) => cmdSetLeader(0, args));
 
-  reze.on("client_command", (ev) => {
+  track(reze.on("client_command", (ev) => {
     const cmd = String(ev.command || "").toLowerCase();
     const id = ev.player.id;
 
@@ -597,7 +611,7 @@ export function initLeader() {
         placeMarker(id, kind, true); // AMXX /mark places at aim point
       }
     }
-  });
+  }));
 }
 
 function handleLeaderInfo(id) {

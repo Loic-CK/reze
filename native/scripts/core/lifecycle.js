@@ -1,3 +1,15 @@
+// Each module owns its unsubscribe stack, including partial initialization.
+export function createSubscriptions() {
+  const unsubs = [];
+  function track(unsub) {
+    if (typeof unsub === "function") unsubs.push(unsub);
+  }
+  function drain() {
+    while (unsubs.length) unsubs.pop()();
+  }
+  return { track, drain };
+}
+
 function describeError(error) {
   return error instanceof Error ? error.message : String(error);
 }

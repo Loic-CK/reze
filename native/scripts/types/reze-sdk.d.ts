@@ -380,7 +380,7 @@ declare module "reze/sdk" {
     getPlayerPurchases(playerId: number, keyOrItem: string | Record<string, unknown>, perMap?: boolean): number;
     registerMainMenuItem(spec: MenuItemSpec): Unsubscribe;
     registerMoreMenuItem(spec: MenuItemSpec): Unsubscribe;
-    registerMainMenuAction(actionKey: string, handler: (playerId: number) => void): void;
+    registerMainMenuAction(actionKey: string, handler: (playerId: number) => void): () => void;
     openMenu(id: number, category?: string): boolean;
     openMainMenu(id: number): boolean;
     openShopMenu(id: number, page?: number): boolean;

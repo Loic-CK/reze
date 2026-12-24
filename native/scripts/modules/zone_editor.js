@@ -13,7 +13,7 @@ export {
   matchesBspSource,
   resolveBspSourceInfo,
 } from "./zone_editor/bsp.js";
-export { initZoneEditor } from "./zone_editor/lifecycle.js";
+export { cleanupZoneEditor, initZoneEditor } from "./zone_editor/lifecycle.js";
 export { getRegisteredZoneTypes, registerZoneType } from "./zone_editor/state.js";
 export { scheduleWireframeSlice } from "./zone_editor/rendering.js";
 export {

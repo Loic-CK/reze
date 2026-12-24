@@ -112,6 +112,18 @@ const combat = { setPlayerGrenade: () => {} };
 const shop = { setCanChooseGunsProvider: () => {}, registerMainMenuAction: () => {} };
 const clearCustomWeaponSlot = () => {};
 const getPlayerMateria = () => null;
+const createSubscriptions = () => {
+  const unsubs = [];
+  return {
+    track(fn) {
+      if (typeof fn === "function") unsubs.push(fn);
+      return fn;
+    },
+    drain() {
+      while (unsubs.length > 0) unsubs.pop()();
+    },
+  };
+};
 """
 
 NODE_TEST_BODY = r"""

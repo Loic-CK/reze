@@ -10,6 +10,7 @@
  * - `ClearPlayerEffects` on round_start / spawn / infect / humanize / kill / disconnect
  */
 
+import { createSubscriptions } from "../core/lifecycle.js";
 import * as reze from "reze";
 import * as core from "../core/engine.js";
 import * as i18n from "../core/i18n.js";
@@ -307,37 +308,46 @@ export function pickDropSkill(pid) {
   return null;
 }
 
+const { track, drain } = createSubscriptions();
+
+export function cleanupItems() {
+  drain();
+  initialized = false;
+  madnessActive.fill(0);
+}
+
 /**
  * Precache item assets, register the shop catalog, and install item lifecycle,
  * status, and drop-key handlers. Repeated calls are no-ops.
  */
 export function initItems() {
   if (initialized) return;
+  drain();
   initialized = true;
 
   precacheSounds();
   registerShopCatalog();
 
-  reze.on("map_start", precacheSounds);
-  reze.on("player_disconnect", (ev) => {
+  track(reze.on("map_start", precacheSounds));
+  track(reze.on("player_disconnect", (ev) => {
     // AMXX client_disconnected (reze_addon_items.sma:83-86)
     clearPlayerEffects(ev.playerId, false);
-  });
+  }));
 
   // AMXX ClearPlayerEffects hooks (reze_addon_items.sma:169-198, HC_PlayerKilled_Post)
-  core.on("round_start", () => {
+  track(core.on("round_start", () => {
     for (let id = 1; id <= 32; id++) {
       const p = reze.players.byId(id);
       clearPlayerEffects(id, !!(p && p.connected));
     }
-  });
-  core.on("player_spawn_post", (ev) => clearPlayerEffects(ev.id, true));
-  core.on("infect_post", (ev) => clearPlayerEffects(ev.victim, true));
-  core.on("humanize_post", (ev) => clearPlayerEffects(ev.id, true));
-  core.on("player_killed_post", (ev) => clearPlayerEffects(ev.victim, true));
+  }));
+  track(core.on("player_spawn_post", (ev) => clearPlayerEffects(ev.id, true)));
+  track(core.on("infect_post", (ev) => clearPlayerEffects(ev.victim, true)));
+  track(core.on("humanize_post", (ev) => clearPlayerEffects(ev.id, true)));
+  track(core.on("player_killed_post", (ev) => clearPlayerEffects(ev.victim, true)));
 
   // AMXX reze_fw_modifier_expired (reze_addon_items.sma:203-220): madness worn-off chat
-  core.on("modifier_expired", (ev) => {
+  track(core.on("modifier_expired", (ev) => {
     if (ev.sourceKey !== MOD_MADNESS) return;
     if (!madnessActive[ev.id]) return;
     clearMadness(ev.id, true);
@@ -345,9 +355,9 @@ export function initItems() {
     if (p && p.alive && !p.bot) {
       p.chat(i18n.t(ev.id, "items.madness_expired"));
     }
-  });
+  }));
 
-  reze.on("client_command", (ev) => {
+  track(reze.on("client_command", (ev) => {
     const cmd = String(ev.command || "").toLowerCase();
     if (cmd === "drop") {
       // Gun-drop key (G): zombies fire their active skill instead of dropping
@@ -358,5 +368,5 @@ export function initItems() {
       const key = pickDropSkill(pid);
       if (key) shop.buyItem(pid, key, false);
     }
-  });
+  }));
 }

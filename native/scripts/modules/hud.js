@@ -259,6 +259,10 @@ export function registerStatusEffectProvider(fn) {
 export function registerZoneEditorCheck(fn) {
   if (typeof fn === "function" && !hudRuntime.zoneEditorChecks.includes(fn)) {
     hudRuntime.zoneEditorChecks.push(fn);
+    return () => {
+      const idx = hudRuntime.zoneEditorChecks.indexOf(fn);
+      if (idx >= 0) hudRuntime.zoneEditorChecks.splice(idx, 1);
+    };
   }
 }
 
