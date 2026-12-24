@@ -49,7 +49,7 @@ class TestSonarQubeSetup(unittest.TestCase):
         self.assertEqual(data["substitutions"]["_SONAR_WAIT_GATE"], "false")
         self.assertEqual(steps["fetch-history"]["env"], ["BRANCH_NAME=$BRANCH_NAME"])
         self.assertIn("REZE_SDK_ROOT=/nonexistent", steps["run-coverage"]["env"])
-        self.assertEqual(steps["sonar-scan"]["env"], ["PROJECT_ID=$PROJECT_ID", "BRANCH_NAME=$BRANCH_NAME"])
+        self.assertNotIn("env", steps["sonar-scan"])
         self.assertEqual(steps["sonar-scan"]["secretEnv"], ["SONAR_TOKEN"])
         builder = (ROOT / "scripts/docker/ci-builder.Dockerfile").read_text()
         self.assertRegex(
@@ -58,16 +58,9 @@ class TestSonarQubeSetup(unittest.TestCase):
         )
         self.assertTrue(steps["sonar-scan"]["name"].endswith("/ci-lint:trixie"))
         scan_script = " ".join(steps["sonar-scan"]["args"])
-        cache = ('--bucket "$${PROJECT_ID}_cloudbuild" --object reze-cache/sonar-cache.tar.gz '
-                 '--dir /workspace/.sonar-cache/cache || true')
-        restore = f"python3 scripts/ci/gcs_cache.py restore {cache}"
-        save = f"python3 scripts/ci/gcs_cache.py save {cache}"
-        self.assertEqual(scan_script.count("gcs_cache.py"), 2)
+        self.assertNotIn("gcs_cache.py", scan_script)
+        self.assertNotIn("sonar.userHome", scan_script)
         self.assertNotIn("SONAR_TOKEN", scan_script)
-        self.assertLess(scan_script.index("mkdir -p /workspace/.sonar-cache/cache"), scan_script.index(restore))
-        self.assertLess(scan_script.index(restore), scan_script.index('-Dsonar.userHome=/workspace/.sonar-cache'))
-        self.assertTrue(scan_script.rstrip().endswith(
-            f'if [[ "$$BRANCH_NAME" == "main" ]]; then\n  {save}\nfi'))
         self.assertIn("/opt/sonar-scanner/bin/sonar-scanner", scan_script)
         self.assertIn("-Dsonar.scanner.skipJreProvisioning=true", scan_script)
         self.assertIn("-Dsonar.nodejs.executable=$$(command -v node)", scan_script)

@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Cloud Build reuses native ccache entries and Sonar plugins through GCS without pulling extra images. Only main builds refresh the caches.
+- Cloud Build reuses native ccache entries through GCS without pulling extra images. Only main builds refresh the cache.
 - Added a parallel Python test runner with configurable workers, slow modules first, and combined coverage reports.
 - Added behavioral tests for startup diagnostics, boss zones and commands,
   RPG web sessions and authentication, and director round and reload state.
@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Removed the oversized (>300 MiB) Sonar plugin GCS cache save/restore from `cloudbuild.sonar.yaml` (plugin downloads take ~7.6s total) while keeping native `ccache` caching in `cloudbuild.yaml`.
 - Consolidated 14 Python wrappers (338 lines) into `tests/test_node_suites.py`,
   registered the lasers suite and removed a duplicate vehicle test run (263 fewer test lines).
 - Run Python and Node coverage concurrently, start independent Cloud Build checks together, and reuse the CI image’s Java and available Node runtimes for Sonar scans.
