@@ -213,6 +213,9 @@ bool Entities(Bytes bytes, BspGeometry& g, size_t& remaining) {
         if (name == "func_ladder") g.ladders.push_back(e);
         if (name == "func_train" || name == "func_tracktrain" || name == "func_plat")
             g.vehicles.push_back(e);
+        if (name == "func_button" || name == "func_breakable" || name == "trigger_multiple"
+            || name == "func_tracktrain" || name == "func_train" || name == "func_vehicle"
+            || name == "func_plat") g.objectives.push_back(e);
         if (name == "func_wall" && solid) {
             if (sub.triangles.size() > remaining) return false;
             remaining -= sub.triangles.size();

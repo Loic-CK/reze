@@ -66,9 +66,7 @@ set(METAMOD_DIR "${REZE_SDK_DIR}/metamod-r")
 set(REHLDS_DIR "${REZE_SDK_DIR}/rehlds")
 set(REGAME_DIR "${REZE_SDK_DIR}/regamedll")
 
-# ---------------------------------------------------------------------------
 # Static 32-bit C11 QuickJS-ng library
-# ---------------------------------------------------------------------------
 add_library(quickjs_ng STATIC
     "${QJS_DIR}/dtoa.c"
     "${QJS_DIR}/libregexp.c"
@@ -90,9 +88,7 @@ target_compile_options(quickjs_ng PRIVATE
     ${REZE_PREFIX_MAP_C_FLAG}
 )
 
-# ---------------------------------------------------------------------------
 # ReZE Native Metamod-R Shared Library (reze_mm_i386.so)
-# ---------------------------------------------------------------------------
 set(REZE_BOT_BRAIN_SOURCES
     src/bots/brain/demo_recorder.cpp
     src/bots/brain/ghost_io.cpp
@@ -106,8 +102,7 @@ set(REZE_BOT_BRAIN_SOURCES
     src/bots/brain/combat.cpp
 )
 
-add_library(reze_mm_i386 SHARED
-    ${REZE_BOT_BRAIN_SOURCES}
+set(REZE_REHLDS_SOURCES
     src/plugin.cpp
     src/bridge/plugin_host_state.cpp
     src/bridge/plugin_callbacks.cpp
@@ -119,6 +114,8 @@ add_library(reze_mm_i386 SHARED
     src/bridge/nextclient.cpp
     src/bridge/nextclient_ui.cpp
     src/bridge/nextclient_crypto.cpp
+)
+set(REZE_REGAME_SOURCES
     src/reapi_bridge.cpp
     src/bridge/regame_support.cpp
     src/bridge/regame_hooks.cpp
@@ -129,6 +126,12 @@ add_library(reze_mm_i386 SHARED
     src/bridge/engine_network.cpp
     src/bridge/engine_entities.cpp
     src/bridge/engine_movement.cpp
+)
+
+add_library(reze_mm_i386 SHARED
+    ${REZE_BOT_BRAIN_SOURCES}
+    ${REZE_REHLDS_SOURCES}
+    ${REZE_REGAME_SOURCES}
     src/bridge/ez_compat_host.cpp
     src/bsp_parser.cpp
     src/world/bsp_entity_parser.cpp
@@ -183,33 +186,14 @@ target_include_directories(reze_mm_i386 PRIVATE
 # because both SDKs ship distinct hookchains.h templates. Use -isystem for
 # third-party SDK dirs so external headers don't pollute -Wall -Wextra.
 set_source_files_properties(
-    src/plugin.cpp
-    src/bridge/plugin_host_state.cpp
-    src/bridge/plugin_callbacks.cpp
-    src/bridge/native_bots.cpp
-    src/bridge/train_unblock.cpp
-    src/bridge/plugin_rehlds_bridge.cpp
-    src/bridge/plugin_exports.cpp
-    src/bridge/crash_handler.cpp
-    src/bridge/nextclient.cpp
-    src/bridge/nextclient_ui.cpp
-    src/bridge/nextclient_crypto.cpp
+    ${REZE_REHLDS_SOURCES}
     PROPERTIES
     COMPILE_OPTIONS
         "-isystem;${METAMOD_DIR};-isystem;${REHLDS_DIR}/common;-isystem;${REHLDS_DIR}/dlls;-isystem;${REHLDS_DIR}/engine;-isystem;${REHLDS_DIR}/pm_shared;-isystem;${REHLDS_DIR}/public/rehlds;-isystem;${REHLDS_DIR}/public"
 )
 
 set_source_files_properties(
-    src/reapi_bridge.cpp
-    src/bridge/regame_support.cpp
-    src/bridge/regame_hooks.cpp
-    src/bridge/regame_weapons.cpp
-    src/bridge/regame_lifecycle.cpp
-    src/bridge/engine_server_player.cpp
-    src/bridge/engine_items.cpp
-    src/bridge/engine_network.cpp
-    src/bridge/engine_entities.cpp
-    src/bridge/engine_movement.cpp
+    ${REZE_REGAME_SOURCES}
     PROPERTIES
     COMPILE_OPTIONS
         "-isystem;${METAMOD_DIR};-isystem;${REGAME_DIR};-isystem;${REGAME_DIR}/public/regamedll;-isystem;${REGAME_DIR}/public;-isystem;${REGAME_DIR}/common;-isystem;${REGAME_DIR}/dlls;-isystem;${REGAME_DIR}/engine;-isystem;${REGAME_DIR}/pm_shared;-isystem;${REGAME_DIR}/game_shared"
@@ -283,11 +267,9 @@ target_link_libraries(reze_mm_i386 PRIVATE
     pthread
 )
 
-# ---------------------------------------------------------------------------
 # ReZE Escapers-Zone AMX Mod X Compatibility Module (reze_ez_amxx_i386.so)
 # Loaded by AMX Mod X in coexistence mode to bridge Escapers-Zone extra items
 # and extra gameplay plugins synchronously to reze_mm_i386.so.
-# ---------------------------------------------------------------------------
 add_library(reze_ez_amxx_i386 SHARED
     ez_compat/module_main.cpp
     ez_compat/forwards.cpp
@@ -344,13 +326,13 @@ target_link_libraries(reze_ez_amxx_i386 PRIVATE
     dl
 )
 
-# ---------------------------------------------------------------------------
 # Optional C++ host unit tests (registered with CTest)
-# ---------------------------------------------------------------------------
 set(REZE_NAVBAKE_SOURCES
     src/bots/brain/bsp_geometry.cpp
     src/bots/brain/nav_baker.cpp
     src/bots/brain/nav_baker_links.cpp
+    src/bots/brain/nav_flow.cpp
+    src/bots/brain/nav_verify.cpp
     src/bots/brain/nav_io.cpp
     src/bots/brain/steering.cpp
 )
@@ -361,183 +343,56 @@ set(REZE_NAVMINE_SOURCES
     src/bots/brain/smart_objects.cpp
     src/bots/brain/nav_flow.cpp
 )
-if(REZE_BUILD_TOOLS)
-    add_executable(reze_navmine tools/navmine_main.cpp ${REZE_NAVMINE_SOURCES})
-    set_target_properties(reze_navmine PROPERTIES
-        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
-    )
-    target_include_directories(reze_navmine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_compile_options(reze_navmine PRIVATE -Wall -Wextra -O2 ${REZE_EXTRA_CXX_OPTIONS})
-    target_link_options(reze_navmine PRIVATE ${REZE_EXTRA_LINK_OPTIONS})
 
-    add_executable(reze_navbake tools/navbake_main.cpp ${REZE_NAVBAKE_SOURCES})
-    set_target_properties(reze_navbake PROPERTIES
-        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
-    )
-    target_include_directories(reze_navbake PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_compile_options(reze_navbake PRIVATE -Wall -Wextra -O2 ${REZE_EXTRA_CXX_OPTIONS})
-    target_link_options(reze_navbake PRIVATE ${REZE_EXTRA_LINK_OPTIONS})
+function(reze_host_target target)
+    add_executable(${target} ${ARGN})
+    set_target_properties(${target} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_options(${target} PRIVATE -Wall -Wextra ${REZE_EXTRA_CXX_OPTIONS})
+    target_link_options(${target} PRIVATE ${REZE_EXTRA_LINK_OPTIONS})
+endfunction()
+
+if(REZE_BUILD_TOOLS)
+    reze_host_target(reze_navmine tools/navmine_main.cpp ${REZE_NAVMINE_SOURCES})
+    reze_host_target(reze_navbake tools/navbake_main.cpp ${REZE_NAVBAKE_SOURCES})
+    target_compile_options(reze_navmine PRIVATE -O2)
+    target_compile_options(reze_navbake PRIVATE -O2)
 endif()
 
 enable_testing()
 if(REZE_BUILD_HOST_TESTS)
     set(REZE_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tests")
+    function(reze_host_test target abi)
+        reze_host_target(${target} "${REZE_TESTS_DIR}/${target}.cpp" ${ARGN})
+        if(abi STREQUAL "i386")
+            target_compile_options(${target} PRIVATE -m32)
+            target_link_options(${target} PRIVATE -m32)
+        endif()
+        if(target STREQUAL "ez_compat_host_test")
+            add_test(NAME ${target} COMMAND ${target} "$<TARGET_FILE:reze_ez_amxx_i386>")
+        else()
+            add_test(NAME ${target} COMMAND ${target})
+        endif()
+    endfunction()
 
-    add_executable(ez_compat_host_test
-        "${REZE_TESTS_DIR}/ez_compat_host_test.cpp"
-        src/bridge/ez_compat_host.cpp
-    )
-    set_target_properties(ez_compat_host_test PROPERTIES
-        CXX_STANDARD 20
-        CXX_STANDARD_REQUIRED ON
-        CXX_EXTENSIONS OFF
-    )
-    target_include_directories(ez_compat_host_test PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src"
-        "${CMAKE_CURRENT_SOURCE_DIR}"
-    )
-    target_compile_options(ez_compat_host_test PRIVATE
-        -m32
-        -Wall
-        -Wextra
-        ${REZE_EXTRA_CXX_OPTIONS}
-    )
-    target_link_options(ez_compat_host_test PRIVATE
-        -m32
-        -rdynamic
-        ${REZE_EXTRA_LINK_OPTIONS}
-    )
+    reze_host_test(nav_baker_host_test host ${REZE_NAVBAKE_SOURCES})
+    reze_host_test(nav_verify_host_test host ${REZE_NAVBAKE_SOURCES})
+    reze_host_test(ghost_miner_host_test host ${REZE_NAVMINE_SOURCES})
+    reze_host_test(bot_brain_host_test i386 ${REZE_BOT_BRAIN_SOURCES})
+    reze_host_test(bot_combat_host_test i386 src/bots/brain/combat.cpp)
+    reze_host_test(bot_tactics_host_test i386 src/bots/brain/nav_io.cpp src/bots/brain/nav_flow.cpp
+        src/bots/brain/smart_objects.cpp src/bots/brain/influence.cpp src/bots/brain/iaus.cpp)
+    reze_host_test(native_world_host_test i386 src/world/mini_json.cpp src/world/bsp_entity_parser.cpp
+        src/world/bsp_causal.cpp src/world/stripper.cpp src/world/unprecacher.cpp)
+
+    reze_host_test(ez_compat_host_test i386 src/bridge/ez_compat_host.cpp)
+    target_include_directories(ez_compat_host_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_options(ez_compat_host_test PRIVATE -rdynamic)
     target_link_libraries(ez_compat_host_test PRIVATE dl)
-    add_test(
-        NAME ez_compat_host_test
-        COMMAND ez_compat_host_test "$<TARGET_FILE:reze_ez_amxx_i386>"
-    )
 
-    add_executable(native_world_host_test
-        "${REZE_TESTS_DIR}/native_world_host_test.cpp"
-        src/world/mini_json.cpp
-        src/world/bsp_entity_parser.cpp
-        src/world/bsp_causal.cpp
-        src/world/stripper.cpp
-        src/world/unprecacher.cpp
-    )
-    set_target_properties(native_world_host_test PROPERTIES
-        CXX_STANDARD 20
-        CXX_STANDARD_REQUIRED ON
-        CXX_EXTENSIONS OFF
-    )
-    target_include_directories(native_world_host_test PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    )
-    target_compile_options(native_world_host_test PRIVATE
-        -m32
-        -Wall
-        -Wextra
-        ${REZE_EXTRA_CXX_OPTIONS}
-    )
-    target_link_options(native_world_host_test PRIVATE
-        -m32
-        ${REZE_EXTRA_LINK_OPTIONS}
-    )
-    add_test(NAME native_world_host_test COMMAND native_world_host_test)
-
-    add_executable(bot_brain_host_test
-        "${REZE_TESTS_DIR}/bot_brain_host_test.cpp"
-        ${REZE_BOT_BRAIN_SOURCES}
-    )
-    set_target_properties(bot_brain_host_test PROPERTIES
-        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
-    )
-    target_include_directories(bot_brain_host_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_compile_options(bot_brain_host_test PRIVATE -m32 -Wall -Wextra ${REZE_EXTRA_CXX_OPTIONS})
-    target_link_options(bot_brain_host_test PRIVATE -m32 ${REZE_EXTRA_LINK_OPTIONS})
-    add_test(NAME bot_brain_host_test COMMAND bot_brain_host_test)
-
-    add_executable(bot_tactics_host_test
-        "${REZE_TESTS_DIR}/bot_tactics_host_test.cpp"
-        src/bots/brain/nav_io.cpp
-        src/bots/brain/nav_flow.cpp
-        src/bots/brain/smart_objects.cpp
-        src/bots/brain/influence.cpp
-        src/bots/brain/iaus.cpp
-    )
-    set_target_properties(bot_tactics_host_test PROPERTIES
-        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
-    )
-    target_include_directories(bot_tactics_host_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_compile_options(bot_tactics_host_test PRIVATE -m32 -Wall -Wextra ${REZE_EXTRA_CXX_OPTIONS})
-    target_link_options(bot_tactics_host_test PRIVATE -m32 ${REZE_EXTRA_LINK_OPTIONS})
-    add_test(NAME bot_tactics_host_test COMMAND bot_tactics_host_test)
-
-    add_executable(bot_combat_host_test
-        "${REZE_TESTS_DIR}/bot_combat_host_test.cpp"
-        src/bots/brain/combat.cpp
-    )
-    set_target_properties(bot_combat_host_test PROPERTIES
-        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
-    )
-    target_include_directories(bot_combat_host_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_compile_options(bot_combat_host_test PRIVATE -m32 -Wall -Wextra ${REZE_EXTRA_CXX_OPTIONS})
-    target_link_options(bot_combat_host_test PRIVATE -m32 ${REZE_EXTRA_LINK_OPTIONS})
-    add_test(NAME bot_combat_host_test COMMAND bot_combat_host_test)
-
-    add_executable(nav_baker_host_test
-        "${REZE_TESTS_DIR}/nav_baker_host_test.cpp"
-        src/bots/brain/nav_flow.cpp
-        ${REZE_NAVBAKE_SOURCES}
-    )
-    set_target_properties(nav_baker_host_test PROPERTIES
-        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
-    )
-    target_include_directories(nav_baker_host_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_compile_options(nav_baker_host_test PRIVATE -Wall -Wextra ${REZE_EXTRA_CXX_OPTIONS})
-    target_link_options(nav_baker_host_test PRIVATE ${REZE_EXTRA_LINK_OPTIONS})
-    add_test(NAME nav_baker_host_test COMMAND nav_baker_host_test)
-
-    add_executable(ghost_miner_host_test
-        "${REZE_TESTS_DIR}/ghost_miner_host_test.cpp"
-        ${REZE_NAVMINE_SOURCES}
-    )
-    set_target_properties(ghost_miner_host_test PROPERTIES
-        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
-    )
-    target_include_directories(ghost_miner_host_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_compile_options(ghost_miner_host_test PRIVATE -Wall -Wextra ${REZE_EXTRA_CXX_OPTIONS})
-    target_link_options(ghost_miner_host_test PRIVATE ${REZE_EXTRA_LINK_OPTIONS})
-    add_test(NAME ghost_miner_host_test COMMAND ghost_miner_host_test)
-
-    add_executable(train_unblock_host_test
-        "${REZE_TESTS_DIR}/train_unblock_host_test.cpp"
-        src/bridge/train_unblock.cpp
-    )
-    set_target_properties(train_unblock_host_test PROPERTIES
-        CXX_STANDARD 20
-        CXX_STANDARD_REQUIRED ON
-        CXX_EXTENSIONS OFF
-    )
-    target_include_directories(train_unblock_host_test PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    )
-    target_include_directories(train_unblock_host_test SYSTEM PRIVATE
-        "${METAMOD_DIR}"
-        "${REHLDS_DIR}/common"
-        "${REHLDS_DIR}/dlls"
-        "${REHLDS_DIR}/engine"
-        "${REHLDS_DIR}/pm_shared"
-        "${REHLDS_DIR}/public/rehlds"
-        "${REHLDS_DIR}/public"
-    )
-    target_compile_options(train_unblock_host_test PRIVATE
-        -m32
-        -Wall
-        -Wextra
-        -Wno-unknown-pragmas
-        -Wno-unused-parameter
-        ${REZE_EXTRA_CXX_OPTIONS}
-    )
-    target_link_options(train_unblock_host_test PRIVATE
-        -m32
-        ${REZE_EXTRA_LINK_OPTIONS}
-    )
-    add_test(NAME train_unblock_host_test COMMAND train_unblock_host_test)
+    reze_host_test(train_unblock_host_test i386 src/bridge/train_unblock.cpp)
+    target_compile_options(train_unblock_host_test PRIVATE -Wno-unknown-pragmas -Wno-unused-parameter)
+    target_include_directories(train_unblock_host_test SYSTEM PRIVATE "${METAMOD_DIR}"
+        "${REHLDS_DIR}/common" "${REHLDS_DIR}/dlls" "${REHLDS_DIR}/engine"
+        "${REHLDS_DIR}/pm_shared" "${REHLDS_DIR}/public/rehlds" "${REHLDS_DIR}/public")
 endif()

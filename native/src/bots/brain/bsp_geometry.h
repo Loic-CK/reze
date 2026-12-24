@@ -32,6 +32,7 @@ struct BspGeometry {
     std::vector<BspSubModel> subModels;
     std::vector<Vec3> spawnPoints;
     std::vector<BspEntityVolume> ladders, vehicles;
+    std::vector<BspEntityVolume> objectives;
 };
 
 bool LoadBspGeometry(const std::string& bspPath, BspGeometry& out, std::string* err = nullptr);
