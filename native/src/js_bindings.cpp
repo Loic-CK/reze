@@ -402,6 +402,9 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, botsObj, "setMovement", Bots_setMovement, 2);
     SetMethod(ctx, botsObj, "setLookAt", Bots_setLookAt, 2);
     SetMethod(ctx, botsObj, "brainStatus", Bots_brainStatus, 0);
+    SetMethod(ctx, botsObj, "startRecording", Bots_startRecording, 1);
+    SetMethod(ctx, botsObj, "stopRecording", Bots_stopRecording, 1);
+    SetMethod(ctx, botsObj, "setBrainProfile", Bots_setBrainProfile, 1);
     SetMethod(ctx, botsObj, "setBrainEnabled", Bots_setBrainEnabled, 1);
     SetMethod(ctx, botsObj, "setBrainHold", Bots_setBrainHold, 1);
     SetMethod(ctx, botsObj, "setCombatOverride", Bots_setCombatOverride, 2);

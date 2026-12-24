@@ -94,6 +94,7 @@ target_compile_options(quickjs_ng PRIVATE
 # ReZE Native Metamod-R Shared Library (reze_mm_i386.so)
 # ---------------------------------------------------------------------------
 set(REZE_BOT_BRAIN_SOURCES
+    src/bots/brain/demo_recorder.cpp
     src/bots/brain/ghost_io.cpp
     src/bots/brain/nav_io.cpp
     src/bots/brain/nav_flow.cpp

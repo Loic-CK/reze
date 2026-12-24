@@ -99,7 +99,7 @@ Bid Retreat(const NavMeshData& nav, const NavMeshFlowSoA& flow, const BotTactica
 }
 
 Bid Chase(const NavMeshData& nav, const NavMeshFlowSoA& flow, const BotTacticalContext& bot,
-          const BotTacticalContext* bots, size_t count) {
+          const BotTacticalContext* bots, size_t count, float weight) {
     Bid bid = Retreat(nav,flow,bot);
     bid.action = Action::ChaseOrFlank;
     float lowest = std::numeric_limits<float>::max();
@@ -124,7 +124,7 @@ Bid Chase(const NavMeshData& nav, const NavMeshFlowSoA& flow, const BotTacticalC
     for (int e = 0; e < poly.vertCount; ++e) {
         const auto q = poly.neighbors[e];
         if (!Safe(nav,flow,q) || !(flow.congestion[q] < jam) || !std::isfinite(flow.congestion[q])) continue;
-        const float cost = nav.polys[q].center.distTo(target) + flow.congestion[q];
+        const float cost = nav.polys[q].center.distTo(target) + weight * flow.congestion[q];
         if (cost < best) {
             best = cost;
             bid.poly = q;
@@ -187,7 +187,8 @@ float LineProximity(const NavMeshData& nav, const NavMeshFlowSoA& flow,
 }
 
 Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObjectRegistry& reg,
-             const Holds& holds, const BotTacticalContext& bot, const BotDecisionState& state) {
+             const Holds& holds, const BotTacticalContext& bot, const BotDecisionState& state,
+             const IausProfile& profile) {
     Bid best;
     float rank = 0;
     float urgency = .12f;
@@ -198,8 +199,7 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
         if (bid.score <= 0) return;
         if (bid.object >= 0 && FindClaimableSlot(reg.objects[bid.object], static_cast<int8_t>(bot.id),
                                                  bid.score, true) < 0) return;
-        // Retain a 15% advantage while committed, then gradually reduce it.
-        const float priority = bid.score * (current ? 1.15f * (.9f + .1f * runtime) : 1.f);
+        const float priority = bid.score * (current ? profile.commitBonus * (.9f + .1f * runtime) : 1.f);
         if (priority > rank || (priority == rank && current && rank > 0)) {
             rank = priority;
             best = bid;
@@ -214,17 +214,17 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
         Bid bid{Action::PressTrigger, i, 0, o.linkedPoly, o.pos};
         switch (o.activityTag) {
         case PressTrigger:
-            bid.score = Score(proximity, 1);
+            bid.score = std::max(0.f, profile.triggerBias) * Score(proximity, 1);
             break;
         case ShootBarrier:
             if (FiniteOrZero(o.health) <= 0) continue;
             bid.action = Action::ShootBarrier;
-            bid.score = Score(proximity, LineProximity(nav,flow,bot,o.pos));
+            bid.score = std::max(0.f, profile.barrierBias) * Score(proximity, LineProximity(nav,flow,bot,o.pos));
             break;
         case BoardVehicle:
             if (!(o.flags & VehicleBoardingOpen)) continue;
             bid.action = Action::BoardVehicle;
-            bid.score = Score(proximity, 1);
+            bid.score = std::max(0.f, profile.vehicleBias) * Score(proximity, 1);
             break;
         case DefendChoke: {
             const auto& h = holds[i];
@@ -237,7 +237,7 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
             bid.action = Action::DefendChoke;
             bid.poly = h.goal;
             bid.pos = nav.polys[h.goal].center;
-            bid.score = Score(EvaluateCurve({CurveType::Logistic,6,1,.6f,0}, margin),
+            bid.score = std::max(0.f, profile.defendBias) * Score(EvaluateCurve({CurveType::Logistic,6,1,.6f,0}, margin),
                               .85f + .15f * h.quality);
             break;
         }
@@ -246,7 +246,7 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
         consider(bid);
     }
     auto retreat = Retreat(nav, flow, bot);
-    retreat.score = Score(rank > 0 ? urgency : 1.f, 1);
+    retreat.score = std::max(0.f, profile.retreatBias) * Score(rank > 0 ? urgency : 1.f, 1);
     if (urgency > .8f) return retreat;
     consider(retreat);
     return rank > 0 ? best : retreat;
@@ -272,7 +272,8 @@ void Assign(SmartObjectRegistry& reg, int8_t id, const Bid& bid, BotDecisionStat
 
 void RunSlotAuction(const NavMeshData& nav, const NavMeshFlowSoA& flow, const NavInfluenceSoA& inf,
                     SmartObjectRegistry& reg, const BotTacticalContext* bots, size_t botCount,
-                    float dtSec, BotDecisionState* states) {
+                    float dtSec, BotDecisionState* states, const IausProfile* profile) {
+    const auto tuning = profile ? *profile : IausProfile{};
     if (!bots || !states) return;
     const auto count = std::min<size_t>(botCount, kMaxBots);
     const auto holds = PlanHolds(nav, flow, inf, reg);
@@ -285,9 +286,11 @@ void RunSlotAuction(const NavMeshData& nav, const NavMeshFlowSoA& flow, const Na
         const bool valid = bot.id >= 0 && bot.id <= std::numeric_limits<int8_t>::max();
         Bid bid;
         if (!valid || !FinitePosition(bot.pos) || !std::isfinite(bot.nearestLaserThreat) ||
-            bot.nearestLaserThreat > .8f) bid = Retreat(nav, flow, bot);
-        else if (bot.isZombie) bid = Chase(nav, flow, bot, bots, count);
-        else bid = HumanBid(nav, flow, reg, holds, bot, state);
+            bot.nearestLaserThreat > .8f) {
+            bid = Retreat(nav, flow, bot);
+            bid.score = std::max(0.f, tuning.retreatBias);
+        } else if (bot.isZombie) bid = Chase(nav, flow, bot, bots, count, tuning.congestionWeight);
+        else bid = HumanBid(nav, flow, reg, holds, bot, state, tuning);
         Assign(reg, valid ? static_cast<int8_t>(bot.id) : int8_t{-1}, bid, state);
     }
     // A later bid may have displaced an earlier winner.
@@ -295,8 +298,10 @@ void RunSlotAuction(const NavMeshData& nav, const NavMeshFlowSoA& flow, const Na
         auto& s = states[i];
         if (s.assignedObjectIdx < 0) continue;
         const auto& o = reg.objects[s.assignedObjectIdx];
-        if (s.assignedSlot < 0 || o.slotOwner[s.assignedSlot] != bots[i].id)
+        if (s.assignedSlot < 0 || o.slotOwner[s.assignedSlot] != bots[i].id) {
             Assign(reg, static_cast<int8_t>(bots[i].id), Retreat(nav, flow, bots[i]), s);
+            s.actionScore = std::max(0.f, tuning.retreatBias);
+        }
     }
 }
 

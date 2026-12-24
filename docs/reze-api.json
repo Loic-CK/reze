@@ -536,6 +536,54 @@
           },
           {
             "kind": "method",
+            "name": "startRecording",
+            "description": "Zero or omitted selects the first living human on a map with loaded navigation.",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "playerId",
+                "type": "number",
+                "optional": true,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "stopRecording",
+            "description": "Saves by default. A stopped recording can be unsaved if empty or if writing failed.",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "save",
+                "type": "boolean",
+                "optional": true,
+                "rest": false
+              }
+            ],
+            "returns": "{ stopped: boolean; saved: boolean; path: string; samples: number }",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "setBrainProfile",
+            "description": "Values must be in [0.1, 4]. Omitted fields reset to defaults. Persists across maps.",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "profile",
+                "type": "BotBrainProfile",
+                "optional": false,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
             "name": "setBrainEnabled",
             "description": "",
             "optional": false,
@@ -5197,10 +5245,113 @@
         ]
       },
       {
+        "name": "BotBrainProfile",
+        "description": "",
+        "extends": [],
+        "members": [
+          {
+            "kind": "property",
+            "name": "retreatBias",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "defendBias",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "triggerBias",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "barrierBias",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "vehicleBias",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "commitBonus",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "congestionWeight",
+            "description": "",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          }
+        ]
+      },
+      {
         "name": "BotBrainStatus",
         "description": "",
         "extends": [],
         "members": [
+          {
+            "kind": "property",
+            "name": "ghostLoaded",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "ghostNodes",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "ghostLinks",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "recording",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "boolean"
+          },
+          {
+            "kind": "property",
+            "name": "recordedSamples",
+            "description": "",
+            "readonly": false,
+            "optional": false,
+            "type": "number"
+          },
           {
             "kind": "property",
             "name": "enabled",

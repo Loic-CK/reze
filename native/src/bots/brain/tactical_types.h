@@ -61,6 +61,11 @@ struct NavInfluenceSoA {
     uint32_t gen = 0;
 };
 
+struct IausProfile {
+    float retreatBias = 1.f, defendBias = 1.f, triggerBias = 1.f, barrierBias = 1.f;
+    float vehicleBias = 1.f, commitBonus = 1.15f, congestionWeight = 1.f;
+};
+
 struct ResponseCurve {
     CurveType type = CurveType::Linear;
     float m = 1, k = 1, c = 0, b = 0;

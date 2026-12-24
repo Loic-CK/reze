@@ -39,7 +39,7 @@ reze.on("player_take_damage", (event) => {
 - Namespaces: 22
 - Enumerations: 5
 - Events: 44 (44 typed, 0 source-only)
-- Interfaces and records: 82
+- Interfaces and records: 83
 
 ## Top-level functions
 
@@ -87,6 +87,9 @@ Native bot brain and external YaPB adapter.
 | method | `setMovement(playerId: number, enabled: boolean): boolean` |  |
 | method | `setLookAt(playerId: number, origin: Vec3 | null): boolean` |  |
 | method | `brainStatus(): BotBrainStatus` | Native navigation and motor state for the current map. |
+| method | `startRecording(playerId?: number): boolean` | Zero or omitted selects the first living human on a map with loaded navigation. |
+| method | `stopRecording(save?: boolean): { stopped: boolean; saved: boolean; path: string; samples: number }` | Saves by default. A stopped recording can be unsaved if empty or if writing failed. |
+| method | `setBrainProfile(profile: BotBrainProfile): boolean` | Values must be in [0.1, 4]. Omitted fields reset to defaults. Persists across maps. |
 | method | `setBrainEnabled(enabled: boolean): boolean` |  |
 | method | `setBrainHold(hold: boolean): boolean` |  |
 | method | `setCombatOverride(playerId: number, spec: { aimPos: Vec3; moveGoal?: Vec3; fire?: boolean; ttlSec?: number } | null): boolean` |  |
@@ -1034,10 +1037,27 @@ Cancellable: **no**. Native mutable fields: none.
 | property | `wallNormal: Vec3` |
 | property | `stuckTime: number` |
 
+### `BotBrainProfile`
+
+| Kind | Member |
+|---|---|
+| property | `retreatBias?: number` |
+| property | `defendBias?: number` |
+| property | `triggerBias?: number` |
+| property | `barrierBias?: number` |
+| property | `vehicleBias?: number` |
+| property | `commitBonus?: number` |
+| property | `congestionWeight?: number` |
+
 ### `BotBrainStatus`
 
 | Kind | Member |
 |---|---|
+| property | `ghostLoaded: boolean` |
+| property | `ghostNodes: number` |
+| property | `ghostLinks: number` |
+| property | `recording: boolean` |
+| property | `recordedSamples: number` |
 | property | `enabled: boolean` |
 | property | `active: boolean` |
 | property | `navLoaded: boolean` |

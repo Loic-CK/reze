@@ -10,6 +10,6 @@ float ComputeRetreatMargin(float holdRemainingSec, float travelToDoorSec, float 
                            float zombieSpeed = kDefaultRunSpeed);
 void RunSlotAuction(const NavMeshData& nav, const NavMeshFlowSoA& flow, const NavInfluenceSoA& inf,
                     SmartObjectRegistry& reg, const BotTacticalContext* bots, size_t botCount,
-                    float dtSec, BotDecisionState* states);
+                    float dtSec, BotDecisionState* states, const IausProfile* profile = nullptr);
 
 } // namespace reze::bot_brain

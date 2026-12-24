@@ -1,3 +1,5 @@
+#include "bots/brain/demo_recorder.h"
+#include "bots/brain/ghost_io.h"
 #include "bots/brain/nav_flow.h"
 #include "bots/brain/nav_io.h"
 #include "bots/brain/steering.h"
@@ -437,6 +439,7 @@ void Lasers() {
 
 namespace {
 bool ticking = false, visible = true, beam = false, crouched = false, airborne = false;
+int humanUser = 42;
 int warps = 0, logs = 0, traces = 0;
 std::array<reze::engine::BotMotorCommand, reze::kMaxPlayers+1> commands;
 reze::BspMapData mapData;
@@ -467,6 +470,13 @@ namespace reze::engine {
 void LogInfo(const char*) { ++logs; }
 bool IsPlayerConnected(int id) { return id == 1 || id == 2 || id == 32; }
 bool IsPlayerAlive(int id) { return IsPlayerConnected(id); }
+int GetPlayerUserId(int id) { return id == 2 ? humanUser : id; }
+Vec3 GetPlayerViewAngles(int) { return {12,34,0}; }
+int GetPlayerMoveType(int) { return 5; }
+int GetPlayerButtons(int) { return (1<<1) | (1<<5) | (1<<10); }
+Vec3 GetEntityAbsMin(int) { return {140,40,0}; }
+Vec3 GetEntityAbsMax(int) { return {160,60,30}; }
+double GetGameTime() { return 20.1; }
 bool IsPlayerBot(int id) { return id != 2; }
 CsTeam GetPlayerTeam(int) { return CsTeam::CT; }
 Vec3 GetPlayerOrigin(int id) { return {id == 1 ? 50.f : 250.f, 50, crouched ? 18.f : 36.f}; }
@@ -582,6 +592,67 @@ void Runtime() {
     for (int i = 1; i <= 8; ++i) tick(16+i*.001);
     CHECK(!commands[1].use);
     mapData = {};
+    GhostGraphData ghost;
+    ghost.nodeCount = 2;
+    ghost.nodes[0].polyRef = 0;
+    ghost.nodes[1].polyRef = 1;
+    ghost.nodes[0].edgeCount = ghost.edgeCount = ghost.edges[0].toNode = 1;
+    ghost.edges[0].actionProbQ8[uint8_t(ActionPrimitive::CrouchJump)] = 200;
+    ghost.bspChecksum = 5;
+    auto ghostPath = (nav/"ze-1.X.rezeghost").string();
+    CHECK(SaveGhostFile(ghostPath,ghost));
+    OnMapStart(dir.string(),"ze-1.X");
+    CHECK(!GetStatus().ghostLoaded);
+    ghost.bspChecksum = 0;
+    CHECK(SaveGhostFile(ghostPath,ghost));
+    OnMapStart(dir.string(),"ze-1.X");
+    CHECK(GetStatus().ghostLoaded && GetStatus().ghostNodes == 2);
+    OnRoundStart();
+    CHECK(StartRecording() && !StartRecording());
+    demo_recorder::RecordEvent(19.9,DemoEventType::EntityUse,1,0,{},"early");
+    tick(20);
+    CHECK(commands[1].jump && GetStatus().recording);
+    airborne = true;
+    for (int i = 1; i <= 8; ++i) tick(20+i*.001);
+    CHECK(commands[1].crouch && !commands[1].jump);
+    airborne = false;
+    ++humanUser;
+    tick(20.05);
+    CHECK(GetStatus().recordedSamples == 1);
+    --humanUser;
+    tick(20.1);
+    OnEntityUse(77,"open");
+    OnEntityBreakableKilled(99);
+    std::string path;
+    uint32_t count;
+    CHECK(StopRecording(true,&path,&count) && count == 2);
+    DemoRecording demo;
+    CHECK(LoadDemoFile(path,demo) && demo.samples.size() == 2 && demo.events.size() == 3);
+    const auto& first = demo.samples.front();
+    CHECK(first.polyRef == 2 && first.feetPos.z == 0 && first.yawDeg == 34 && first.pitchDeg == 12);
+    CHECK(first.flags == (FlagOnGround|FlagOnLadder) && first.buttons == (BtnJump|BtnUse|BtnRight));
+    CHECK(demo.events[1].polyRef == 1 && std::string(demo.events[1].targetname) == "open");
+    CHECK(demo.events[2].entityId == 99 && demo.events[2].type == uint8_t(DemoEventType::BreakableKilled));
+    CHECK(StartRecording(2));
+    ticking = true;
+    for (int i = 0; i <= kMaxDemoSamples; ++i) demo_recorder::Sample(i*.05,nullptr);
+    for (int i = 0; i <= kMaxDemoEvents; ++i)
+        demo_recorder::RecordEvent(1200,DemoEventType::EntityUse,i,0,{},"x");
+    ticking = false;
+    CHECK(StopRecording(true,&path,&count) && count == kMaxDemoSamples);
+    CHECK(LoadDemoFile(path,demo) && Near(demo.samples.front().timeSec,.05f));
+    CHECK(demo.events.size() == kMaxDemoEvents && demo.events.front().entityId == 1);
+    fs::rename(dir/"addons/reze/demos",dir/"saved");
+    fs::create_directory_symlink(dir/"saved",dir/"addons/reze/demos");
+    CHECK(StartRecording());
+    tick(21);
+    CHECK(!StopRecording(true,&path) && path.empty() && !GetStatus().recording);
+    CHECK(StartRecording() && StopRecording(false));
+    CHECK(!SetProfile({.commitBonus=NAN}) && !SetProfile({.vehicleBias=4.1f}));
+    CHECK(!SetProfile({.triggerBias=0}) && SetProfile({.defendBias=.1f,.congestionWeight=4}));
+    CHECK(StartRecording());
+    OnMapEnd();
+    CHECK(!GetStatus().recording && !StopRecording(false));
     mesh.polys[0].neighbors[1] = mesh.polys[1].neighbors[3] = kBorderDropoff;
     mesh.offMeshCount = 1;
     auto& link = mesh.offMeshLinks.emplace_back();

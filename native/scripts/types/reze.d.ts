@@ -1255,7 +1255,22 @@ declare module "reze" {
     stuckTime: number;
   }
 
+  export interface BotBrainProfile {
+    retreatBias?: number;
+    defendBias?: number;
+    triggerBias?: number;
+    barrierBias?: number;
+    vehicleBias?: number;
+    commitBonus?: number;
+    congestionWeight?: number;
+  }
+
   export interface BotBrainStatus {
+    ghostLoaded: boolean;
+    ghostNodes: number;
+    ghostLinks: number;
+    recording: boolean;
+    recordedSamples: number;
     enabled: boolean;
     active: boolean;
     navLoaded: boolean;
@@ -1286,6 +1301,12 @@ declare module "reze" {
     setLookAt(playerId: number, origin: Vec3 | null): boolean;
     /** Native navigation and motor state for the current map. */
     brainStatus(): BotBrainStatus;
+    /** Zero or omitted selects the first living human on a map with loaded navigation. */
+    startRecording(playerId?: number): boolean;
+    /** Saves by default. A stopped recording can be unsaved if empty or if writing failed. */
+    stopRecording(save?: boolean): { stopped: boolean; saved: boolean; path: string; samples: number };
+    /** Values must be in [0.1, 4]. Omitted fields reset to defaults. Persists across maps. */
+    setBrainProfile(profile: BotBrainProfile): boolean;
     setBrainEnabled(enabled: boolean): boolean;
     setBrainHold(hold: boolean): boolean;
     setCombatOverride(playerId: number, spec: { aimPos: Vec3; moveGoal?: Vec3; fire?: boolean; ttlSec?: number } | null): boolean;

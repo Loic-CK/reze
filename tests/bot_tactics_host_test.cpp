@@ -224,6 +224,14 @@ void Auction() {
         bots[i].pos = n.polys[0].center;
     }
     auto run = [&](size_t count, float dt = .01f) { RunSlotAuction(n,f,inf,r,bots,count,dt,s); };
+    auto tuned = [&](IausProfile profile) { RunSlotAuction(n,f,inf,r,bots,1,.01f,s,&profile); };
+    tuned({});
+    const float triggerScore = s[0].actionScore;
+    tuned({.triggerBias=2});
+    CHECK(Near(s[0].actionScore,2*triggerScore));
+    tuned({.retreatBias=4,.triggerBias=.1f});
+    CHECK(s[0].activeAction == A::RetreatFlow);
+    s[0] = {};
     run(2);
     CHECK(s[0].activeAction == A::PressTrigger && s[1].activeAction == A::RetreatFlow);
     bots[0].pos.x = -700;
@@ -236,6 +244,9 @@ void Auction() {
     for (int i = 0; i < 2; ++i)
         CHECK(s[i].activeAction == A::DefendChoke && s[i].goalPoly == 6);
     CHECK(r.objects[1].claimedMask == 3);
+    const float defendScore = s[0].actionScore;
+    tuned({.defendBias=2});
+    CHECK(Near(s[0].actionScore,2*defendScore));
     bots[0].nearestZombieFlowDelta = 5;
     run(2);
     CHECK(s[0].activeAction == A::RetreatFlow && s[1].activeAction == A::DefendChoke);
@@ -258,6 +269,12 @@ void Auction() {
     vehicle.pos = bots[0].pos;
     run(1);
     CHECK(s[0].activeAction == A::PressTrigger);
+    tuned({.commitBonus=.1f});
+    CHECK(s[0].activeAction == A::BoardVehicle);
+    tuned({.vehicleBias=2});
+    CHECK(Near(s[0].actionScore,2));
+    s[0] = {};
+    ReleaseBotSlots(r,0);
     button.pos.x += 650;
     run(1);
     CHECK(s[0].activeAction == A::BoardVehicle && !button.claimedMask && vehicle.claimedMask);
@@ -271,6 +288,9 @@ void Auction() {
     SynthesizeSmartObjects(graph,n,f,r);
     run(1);
     CHECK(s[0].activeAction == A::ShootBarrier);
+    const float barrierScore = s[0].actionScore;
+    tuned({.barrierBias=2});
+    CHECK(Near(s[0].actionScore,2*barrierScore));
     OnBreakableDamaged(r,f,11,0);
     CHECK(!r.objects[0].claimedMask && !f.dynamicCost[3]);
 
@@ -285,6 +305,14 @@ void Auction() {
     f.congestion[1] = 500;
     run(3);
     CHECK(s[0].goalPoly == 6 && s[0].goalPos.y == n.polys[6].center.y);
+    bots[0].polyRef = 1;
+    f.congestion[2] = 500;
+    f.congestion[7] = 50;
+    run(3);
+    CHECK(s[0].goalPoly == 7);
+    IausProfile avoid{.congestionWeight=4};
+    RunSlotAuction(n,f,inf,r,bots,3,.01f,s,&avoid);
+    CHECK(s[0].goalPoly == 0);
     bots[0].pos.x = nanValue;
     run(3,infinity);
     CHECK(FinitePosition(s[0].goalPos) && std::isfinite(s[0].commitTimerSec));

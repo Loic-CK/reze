@@ -1029,7 +1029,18 @@ struct BrainStatus {
     uint8_t vehicleCount = 0;
     uint8_t controlledBots = 0;
     double lastTickUs = 0.0;
+    bool ghostLoaded = false;
+    uint16_t ghostNodes = 0, ghostLinks = 0;
+    bool recording = false;
+    uint32_t recordedSamples = 0;
 };
+struct BrainProfile {
+    float retreatBias = 1.f, defendBias = 1.f, triggerBias = 1.f, barrierBias = 1.f;
+    float vehicleBias = 1.f, commitBonus = 1.15f, congestionWeight = 1.f;
+};
+bool StartRecording(int playerId = 0);
+bool StopRecording(bool save, std::string* outPath = nullptr, uint32_t* outSamples = nullptr);
+bool SetProfile(const BrainProfile& profile);
 void OnMapStart(const std::string& cstrikeDir, const std::string& mapName);
 void OnMapEnd();
 void OnRoundStartPre();

@@ -1,4 +1,6 @@
 #include "engine_api.h"
+#include "demo_recorder.h"
+#include "ghost_io.h"
 #include "iaus.h"
 #include "influence.h"
 #include "nav_flow.h"
@@ -21,6 +23,7 @@ constexpr double kSlowInterval = 0.125;
 constexpr int kZombieTeam = static_cast<int>(CsTeam::Terrorist);
 
 struct MotorState {
+    ActionPrimitive lastAction = ActionPrimitive::Run;
     BotDecisionState decision{};
     uint16_t corridor[kCorridorCap]{};
     size_t len = 0;
@@ -34,6 +37,10 @@ struct MotorState {
 };
 
 struct HostState {
+    std::string cstrikeDir, mapName;
+    GhostGraphData ghost;
+    bool ghostLoaded = false;
+    IausProfile profile{};
     NavMeshData nav;
     NavMeshFlowSoA flow;
     NavInfluenceSoA influence;
@@ -51,13 +58,7 @@ struct HostState {
 std::unique_ptr<HostState> host;
 bool enabled = true, hold = false;
 
-bool IsSafeMapName(std::string_view name) {
-    return !name.empty() && name.size() <= 128 && name.find("..") == name.npos &&
-        std::all_of(name.begin(), name.end(), [](char c) {
-            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-                   (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
-        });
-}
+IausProfile persistentProfile{};
 
 void SelectGoals(HostState& h, const BspMapData& map) {
     bool selected[kMaxPolys]{};
@@ -148,6 +149,7 @@ void ResetRound() {
     const auto& map = bsp::GetCurrent();
     SynthesizeSmartObjects(map.causal, h.nav, h.flow, h.reg);
     BindObjects(h.reg, map);
+    if (h.ghostLoaded) ApplyGhostToNavAndInfluence(h.ghost, h.nav, h.influence, h.reg);
     RebuildFlowField(h.nav, h.flow, h.goals, h.goalCount);
 }
 
@@ -211,7 +213,7 @@ void Think(HostState& h, float dt) {
     if (hasZone) {
         ComputeHoldDesirability(h.nav, h.flow, zoneMin, zoneMax, h.influence);
     }
-    RunSlotAuction(h.nav, h.flow, h.influence, h.reg, contexts, h.count, dt, states);
+    RunSlotAuction(h.nav, h.flow, h.influence, h.reg, contexts, h.count, dt, states, &h.profile);
     for (size_t i = 0; i < h.count; ++i)
         if (contexts[i].id > 0) h.motors[contexts[i].id].decision = states[i];
 }
@@ -387,6 +389,18 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
             cmd.fire = d.activeAction == BotActionId::ShootBarrier && dist <= 900;
         }
     }
+    if (h.ghostLoaded && m.len > 1 && bot.polyRef < h.nav.polyCount) {
+        float confidence = 0;
+        const auto hint = QueryGhostEdgeAction(h.ghost, bot.polyRef, m.corridor[1], m.lastAction, &confidence);
+        if (confidence >= .65f) {
+            m.lastAction = hint;
+            if (hint == ActionPrimitive::Use && !cmd.fire) cmd.use = true;
+            if (!inAir && laser.action == LaserAction::None) {
+                if (hint == ActionPrimitive::Jump || hint == ActionPrimitive::CrouchJump) cmd.jump = true;
+                if (hint == ActionPrimitive::CrouchJump) m.jumpNeedsCrouch = true;
+            }
+        }
+    }
     // A bot outside the baked mesh can still use YaPB to get back on it.
     if (bot.polyRef >= h.nav.polyCount && now >= m.landingUntil && !cmd.hasAimPos &&
         !cmd.jump && !cmd.crouch && laser.action != LaserAction::EvadeLateral) {
@@ -412,25 +426,49 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     m.controlled = accepted;
 }
 
+void RecordEntity(int ent, DemoEventType type, std::string_view name) {
+    if (!host || !demo_recorder::IsRecording()) return;
+    // A killed brush may already have lost its live bounds.
+    for (int i = 0; i < host->reg.objectCount; ++i) {
+        const auto& obj = host->reg.objects[i];
+        if (ent <= 0 || obj.entityId != ent) continue;
+        demo_recorder::RecordEvent(engine::GetGameTime(), type, ent, obj.linkedPoly, obj.pos,
+                                   name.empty() ? std::string_view(obj.targetname) : name);
+        return;
+    }
+    const auto pos = (engine::GetEntityAbsMin(ent) + engine::GetEntityAbsMax(ent)) * .5f;
+    demo_recorder::RecordEvent(engine::GetGameTime(), type, ent, LocatePoly(host->nav, pos), pos, name);
+}
 } // namespace
 
 void OnMapStart(const std::string& cstrikeDir, const std::string& mapName) {
     OnMapEnd();
-    if (!IsSafeMapName(mapName)) return;
+    if (!demo_recorder::IsSafeMapName(mapName)) return;
     auto h = std::make_unique<HostState>();
     if (!LoadNavMeshFile(cstrikeDir + "/addons/reze/nav/" + mapName + ".rezenav", h->nav) ||
         !h->nav.polyCount) return;
+    h->cstrikeDir = cstrikeDir;
+    h->mapName = mapName;
+    h->profile = persistentProfile;
+    h->ghostLoaded = LoadGhostFile(cstrikeDir + "/addons/reze/nav/" + mapName + ".rezeghost", h->ghost) &&
+                     (!h->ghost.bspChecksum || h->ghost.bspChecksum == h->nav.bspChecksum);
     SelectGoals(*h, bsp::GetCurrent());
     BuildStaticInfluence(h->nav, h->influence);
+    // Include discovered links in the incoming edge index built by InitFlowState.
+    if (h->ghostLoaded) ApplyGhostToNavAndInfluence(h->ghost, h->nav, h->influence, h->reg);
     host = std::move(h);
     ResetRound();
     const auto s = GetStatus();
     engine::LogInfo(("[ReZE Brain] loaded " + mapName + ".rezenav polys=" + std::to_string(s.polyCount) +
         " links=" + std::to_string(s.offMeshCount) + " objs=" + std::to_string(s.objectCount) +
-        " zones=" + std::to_string(s.zoneCount) + " vehicles=" + std::to_string(s.vehicleCount)).c_str());
+        " zones=" + std::to_string(s.zoneCount) + " vehicles=" + std::to_string(s.vehicleCount) +
+        (s.ghostLoaded ? " ghost=1(nodes=" + std::to_string(s.ghostNodes) +
+         ",links=" + std::to_string(s.ghostLinks) + ",causals=" +
+         std::to_string(host->ghost.causalCount) + ")" : "")).c_str());
 }
 
 void OnMapEnd() {
+    demo_recorder::Reset();
     engine::ClearAllBotMotorCommands();
     host.reset();
     hold = false;
@@ -446,6 +484,7 @@ void OnPlayerDisconnect(int id) {
 }
 
 void OnEntityUse(int ent, const char* targetname) {
+    RecordEntity(ent, DemoEventType::EntityUse, targetname ? targetname : "");
     if (host && enabled) OnTriggerActivated(host->reg, host->flow, ent, targetname ? targetname : "");
 }
 
@@ -454,6 +493,7 @@ void OnEntityBreakableDamage(int ent, float remainingHp) {
 }
 
 void OnEntityBreakableKilled(int ent) {
+    RecordEntity(ent, DemoEventType::BreakableKilled, "");
     if (host && enabled) OnBreakableKilled(host->reg, host->flow, ent);
 }
 
@@ -467,15 +507,42 @@ void SetHold(bool value) {
     hold = value;
 }
 
+bool StartRecording(int playerId) {
+    return host && demo_recorder::Start(host->cstrikeDir, host->mapName, host->nav.bspChecksum, playerId);
+}
+
+bool StopRecording(bool save, std::string* path, uint32_t* samples) {
+    return demo_recorder::Stop(save, path, samples);
+}
+
+bool SetProfile(const BrainProfile& p) {
+    const auto& [retreat, defend, trigger, barrier, vehicle, commit, congestion] = p;
+    for (float value : {retreat, defend, trigger, barrier, vehicle, commit, congestion})
+        if (!std::isfinite(value) || value < .1f || value > 4.f) return false;
+    persistentProfile = {retreat, defend, trigger, barrier, vehicle, commit, congestion};
+    if (host) host->profile = persistentProfile;
+    return true;
+}
+
 BrainStatus GetStatus() {
     if (!host) return {enabled};
     const auto& n = host->nav;
-    return {enabled, enabled && !hold, true, n.polyCount, n.offMeshCount, host->reg.objectCount,
+    BrainStatus status{enabled, enabled && !hold, true, n.polyCount, n.offMeshCount, host->reg.objectCount,
             host->reg.zoneCount, n.vehicleCount, host->controlled, host->lastTickUs};
+    if (host->ghostLoaded) {
+        status.ghostLoaded = true;
+        status.ghostNodes = host->ghost.nodeCount;
+        status.ghostLinks = host->ghost.linkCount;
+    }
+    status.recording = demo_recorder::IsRecording();
+    status.recordedSamples = demo_recorder::SampleCount();
+    return status;
 }
 
 void Tick(double now) {
-    if (!enabled || !host || hold || !std::isfinite(now)) return;
+    if (!host || !std::isfinite(now)) return;
+    if (demo_recorder::IsRecording()) demo_recorder::Sample(now, &host->nav);
+    if (!enabled || hold) return;
     auto& h = *host;
     if (now < h.lastSlowTick || now < h.lastTick) ResetMotors();
     const auto start = std::chrono::steady_clock::now();

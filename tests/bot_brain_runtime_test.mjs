@@ -8,7 +8,18 @@ const handlers = new Map(), commands = new Map(), calls = [], prints = [], switc
 const on = (name, fn) => handlers.set(name, fn);
 const emit = (name, payload = {}) => handlers.get(name)(payload);
 let enabled, hold, countdown = false, navLoaded = true, quota = 0, x = 0;
+let ghostLoaded = false, recording = false, target;
 const bots = {
+  startRecording(id) {
+    target = id;
+    if (recording || id > 32) return false;
+    return recording = true;
+  },
+  stopRecording(save) {
+    const stopped = recording;
+    recording = false;
+    return { stopped, saved: stopped && save, path: stopped && save ? "map_1.rezedemo" : "", samples: stopped ? 12 : 0 };
+  },
   available: () => true,
   list: () => [1],
   quota: () => quota,
@@ -23,6 +34,7 @@ const bots = {
     return hold = value;
   },
   brainStatus: () => ({
+    ghostLoaded, ghostNodes: 9, ghostLinks: 3, recording, recordedSamples: recording ? 12 : 0,
     enabled, navLoaded, active: enabled && !hold && navLoaded, polyCount: 123, objectCount: 7,
   }),
 };
@@ -82,6 +94,35 @@ assert.deepEqual(switches, [["enabled", true], ["hold", false]]);
 assert.equal(api.getStatus().brain.active, true);
 commands.get("reze_bot_status")();
 assert.match(prints.at(-1), /brain=native\(polys=123,objs=7\)$/);
+
+ghostLoaded = true;
+commands.get("reze_bot_status")();
+assert.match(prints.at(-1), /ghost=1\(nodes=9,links=3\)$/);
+ghostLoaded = false;
+const record = commands.get("reze_bot_record");
+record();
+assert.match(prints.at(-1), /Usage/);
+record(["start"]);
+assert.equal(target, 0);
+assert.match(prints.at(-1), /Recording started/);
+record(["status"]);
+assert.match(prints.at(-1), /recording=1 samples=12/);
+record(["start", "33"]);
+assert.match(prints.at(-1), /start failed/);
+for (const args of [["start", "-1"], ["stop", "bad"], ["stop", "nosave", "extra"]]) {
+  record(args);
+  assert.match(prints.at(-1), /Usage/);
+}
+record(["stop"]);
+assert.match(prints.at(-1), /stopped=1 saved=1 samples=12 path=map_1\.rezedemo$/);
+record(["start", "7"]);
+assert.equal(target, 7);
+record(["stop", "nosave"]);
+assert.match(prints.at(-1), /stopped=1 saved=0 samples=12 path=$/);
+record(["status"]);
+assert.match(prints.at(-1), /recording=0 samples=0/);
+record(["stop"]);
+assert.match(prints.at(-1), /stopped=0 saved=0 samples=0/);
 
 function runEvents() {
   calls.length = 0;

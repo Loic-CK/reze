@@ -368,7 +368,60 @@ JSValue Bots_brainStatus(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     JS_SetPropertyStr(ctx, result, "vehicleCount", JS_NewInt32(ctx, status.vehicleCount));
     JS_SetPropertyStr(ctx, result, "controlledBots", JS_NewInt32(ctx, status.controlledBots));
     JS_SetPropertyStr(ctx, result, "lastTickUs", JS_NewFloat64(ctx, status.lastTickUs));
+    JS_SetPropertyStr(ctx, result, "ghostLoaded", JS_NewBool(ctx, status.ghostLoaded));
+    JS_SetPropertyStr(ctx, result, "ghostNodes", JS_NewInt32(ctx, status.ghostNodes));
+    JS_SetPropertyStr(ctx, result, "ghostLinks", JS_NewInt32(ctx, status.ghostLinks));
+    JS_SetPropertyStr(ctx, result, "recording", JS_NewBool(ctx, status.recording));
+    JS_SetPropertyStr(ctx, result, "recordedSamples", JS_NewUint32(ctx, status.recordedSamples));
     return result;
+}
+
+JSValue Bots_startRecording(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    double id = 0;
+    if (argc && !JS_IsUndefined(argv[0]) &&
+        (!JS_IsNumber(argv[0]) || JS_ToFloat64(ctx, &id, argv[0]) < 0 ||
+         !(id >= 0 && id <= kMaxPlayers) || id != std::trunc(id))) return JS_NewBool(ctx, false);
+    return JS_NewBool(ctx, bot_brain::StartRecording(static_cast<int>(id)));
+}
+
+JSValue Bots_stopRecording(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc && !JS_IsUndefined(argv[0]) && !JS_IsBool(argv[0]))
+        return JS_ThrowTypeError(ctx, "expected a boolean");
+    const bool save = !argc || JS_IsUndefined(argv[0]) || JS_ToBool(ctx, argv[0]);
+    std::string path;
+    uint32_t samples = 0;
+    const bool recording = bot_brain::GetStatus().recording;
+    const bool ok = bot_brain::StopRecording(save, &path, &samples);
+    JSValue result = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, result, "stopped", JS_NewBool(ctx, recording));
+    JS_SetPropertyStr(ctx, result, "saved", JS_NewBool(ctx, ok && !path.empty()));
+    JS_SetPropertyStr(ctx, result, "path", JS_NewString(ctx, path.c_str()));
+    JS_SetPropertyStr(ctx, result, "samples", JS_NewUint32(ctx, samples));
+    return result;
+}
+
+JSValue Bots_setBrainProfile(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (!argc || !JS_IsObject(argv[0])) return JS_NewBool(ctx, false);
+    bot_brain::BrainProfile p;
+    struct Field { const char* name; float& value; };
+    const Field fields[] = {
+        {"retreatBias", p.retreatBias}, {"defendBias", p.defendBias}, {"triggerBias", p.triggerBias},
+        {"barrierBias", p.barrierBias}, {"vehicleBias", p.vehicleBias}, {"commitBonus", p.commitBonus},
+        {"congestionWeight", p.congestionWeight}
+    };
+    for (const auto& field : fields) {
+        JSValue v = JS_GetPropertyStr(ctx, argv[0], field.name);
+        if (JS_IsException(v)) return JS_EXCEPTION;
+        double number = 0;
+        const bool missing = JS_IsUndefined(v);
+        const bool valid = JS_IsNumber(v) && JS_ToFloat64(ctx, &number, v) == 0 &&
+                           number >= .1 && number <= 4;
+        JS_FreeValue(ctx, v);
+        if (missing) continue;
+        if (!valid) return JS_NewBool(ctx, false);
+        field.value = static_cast<float>(number);
+    }
+    return JS_NewBool(ctx, bot_brain::SetProfile(p));
 }
 
 JSValue Bots_setBrainEnabled(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {

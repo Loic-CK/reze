@@ -306,6 +306,9 @@ function commandStatus() {
   const brain = status.brain.active
     ? `native(polys=${status.brain.polyCount},objs=${status.brain.objectCount})`
     : "yapb";
+  const ghost = status.brain.ghostLoaded
+    ? ` ghost=1(nodes=${status.brain.ghostNodes},links=${status.brain.ghostLinks})`
+    : "";
   const tgtLabel = target
     ? target.targetname || target.target || target.model || (target.bspIndex ? `#${target.bspIndex}` : "-")
     : "-";
@@ -316,8 +319,25 @@ function commandStatus() {
     `travel_max=${status.travelMax} stuck=${status.stuck} following=${status.following} ` +
     `graph=${status.hasGraph ? 1 : 0}(${status.nodeCount}) phase=${status.phase} rec=${status.recoveries} ` +
     `tgt=${tgtLabel} seeding=${status.seedingPreset} transparent=${status.transparent ? 1 : 0} ` +
-    `latency=${status.showLatency} join_after=${status.joinAfterPlayer ? 1 : 0} brain=${brain}`
+    `latency=${status.showLatency} join_after=${status.joinAfterPlayer ? 1 : 0} brain=${brain}${ghost}`
   );
+}
+
+function commandRecord(args = []) {
+  const [action, option] = args;
+  const print = message => reze.server.print(`[ReZE Brain] ${message}`);
+  if (action === "status" && args.length === 1) {
+    const { recording, recordedSamples } = reze.bots.brainStatus();
+    print(`recording=${recording ? 1 : 0} samples=${recordedSamples}`);
+  } else if (action === "start" && args.length <= 2 && /^\d+$/.test(option ?? "0")) {
+    const started = reze.bots.startRecording(Number(option ?? 0));
+    print(started ? "Recording started" : "Recording start failed");
+  } else if (action === "stop" && args.length <= 2 && (option === undefined || option === "nosave")) {
+    const { stopped, saved, path, samples } = reze.bots.stopRecording(option !== "nosave");
+    print(`stopped=${Number(stopped)} saved=${Number(saved)} samples=${samples} path=${path}`);
+  } else {
+    print("Usage: reze_bot_record start [playerId] | stop [nosave] | status");
+  }
 }
 
 function commandDiagnostic() {
@@ -450,6 +470,7 @@ export function initBots() {
   reze.registerCommand("reze_bot_status", commandStatus);
   reze.registerCommand("reze_bot_diagnostic", commandDiagnostic);
   reze.registerCommand("reze_bot_quota", commandQuota);
+  if (reze.bots?.startRecording) reze.registerCommand("reze_bot_record", commandRecord);
 
   track(
     cfg.onReload?.(() => {
