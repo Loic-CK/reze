@@ -11,9 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Select native GoldSrc bots without YaPB via `"backend": "native"` in `configs/reze/bots.json` or
-  `reze_bot_backend native`. Use `yapb` for the default adapter or `reset` to follow configuration.
-  Bot attacks no longer damage teammates on either backend.
+- Added Phase 4 of the native bot brain: pure C++20 zero-SDK-header combat
+  controller and L4D human-trust rules (`combat.{h,cpp}`: smooth difficulty-scaled
+  aim tracking, reaction delays, human-ally rescue priority, target hysteresis,
+  teammate-line trigger suppression, grief-weapon suppression, and weapon-aware
+  burst/reload/melee discipline), native GoldSrc fakeclient engine bridge
+  (`native_bots.{h,cpp}`) with staggered `pfnRunPlayerMove` pumping, unified
+  backend router (`bot_backend.{h,cpp}`) supporting `"backend": "native"` with
+  zero YaPB dependency (keeping `"yapb"` as default) via `configs/reze/bots.json`,
+  `reze.bots.setBackend`, or `reze_bot_backend [yapb|native|reset]`, zero bot
+  friendly-fire enforcement in `TraceAttack`/`TakeDamage` on both backends, and
+  isolated zero-YaPB verification (`tests/reze_native_bots_only.scenario`).
 
 - Added Phase 3 of the native bot brain: hardened `.rezedemo` (`RZDM` v1) /
   `.rezeghost` (`RZGH` v1) codecs, 4-stage offline human-demo miner

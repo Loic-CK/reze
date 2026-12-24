@@ -81,7 +81,7 @@ bool SetLookAt(int entity, const Vec3* origin) {
 }
 
 int GetPathNode(int entity, int offset) {
-    return IsNativeActive() ? 0 : yapb::GetPathNode(entity, offset);
+    return IsNativeActive() ? -1 : yapb::GetPathNode(entity, offset);
 }
 
 bool SetDifficulty(int entity, int difficulty) {
@@ -109,11 +109,13 @@ bool GetNodeOrigin(int node, Vec3& out) {
 }
 
 int GetNodeFlags(int node) {
-    return IsNativeActive() ? -1 : yapb::GetNodeFlags(node);
+    return IsNativeActive() ? 0 : yapb::GetNodeFlags(node);
 }
 
 bool IsNodeReachable(int srcNode, int destNode) {
-    return IsNativeActive() ? HasGraph() && srcNode >= 0 && destNode >= 0 : yapb::IsNodeReachable(srcNode, destNode);
+    if (!IsNativeActive()) return yapb::IsNodeReachable(srcNode, destNode);
+    const int count = GetNodeCount();
+    return HasGraph() && srcNode >= 0 && destNode >= 0 && srcNode < count && destNode < count;
 }
 
 float GetNodeDistance(int srcNode, int destNode) {

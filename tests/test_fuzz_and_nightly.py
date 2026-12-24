@@ -190,7 +190,7 @@ class FuzzAndNightlyTest(unittest.TestCase):
         self.assertTrue(os.access(NIGHTLY_SH, os.X_OK), f"{NIGHTLY_SH} must be executable")
 
         expected = sorted(p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "tests").glob("*.scenario"))
-        self.assertEqual(len(expected), 10, f"expected 10 scenarios, found {len(expected)}: {expected}")
+        self.assertEqual(len(expected), 11, f"expected 11 scenarios, found {len(expected)}: {expected}")
 
         res = subprocess.run([str(NIGHTLY_SH), "--list"], capture_output=True, text=True, timeout=15)
         self.assertEqual(res.returncode, 0, res.stderr)

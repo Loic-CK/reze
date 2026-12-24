@@ -114,22 +114,23 @@ bool SpawnOneNativeBot() {
         DropClientById(id);
         return false;
     }
-    MDLL_ClientPutInServer(ent);
-    ent->v.flags |= FL_FAKECLIENT;
     auto& slot = slots[id];
     slot = {};
     slot.owned = true;
     slot.difficulty = g_Difficulty;
     slot.personality = g_Personality;
     slot.combat.currentYaw = ent->v.v_angle.y;
+    MDLL_ClientPutInServer(ent);
+    ent->v.flags |= FL_FAKECLIENT;
     engine::ForceJoinPlayerTeam(id, CsTeam::CT, true);
     return slot.owned;
 }
 
 // Mirror dlls/weapontype.h here to keep ReGameDLL out of this ReHLDS translation unit.
 enum WeaponId {
-    P228 = 1, Scout = 3, Xm1014 = 5, Smoke = 9, Elite = 10, FiveSeven = 11, Sg550 = 13,
-    Usp = 16, Glock18 = 17, Awp = 18, M3 = 21, G3sg1 = 24, Flash = 25, Deagle = 26, Knife = 29
+    P228 = 1, Scout = 3, HeGrenade = 4, Xm1014 = 5, C4 = 6, Smoke = 9, Elite = 10, FiveSeven = 11,
+    Sg550 = 13, Usp = 16, Glock18 = 17, Awp = 18, M3 = 21, G3sg1 = 24, Flash = 25, Deagle = 26,
+    Knife = 29
 };
 
 CombatWeaponInfo Weapon(int id) {
@@ -142,7 +143,7 @@ CombatWeaponInfo Weapon(int id) {
         case Glock18: case Usp: case P228: case Deagle: case Elite: case FiveSeven: w.isPistol = true; break;
         case M3: case Xm1014: w.isShotgun = true; break;
         case Scout: case Awp: case G3sg1: case Sg550: w.isSniper = true; break;
-        case Flash: case Smoke: w.isGriefWeapon = true; break;
+        case HeGrenade: case C4: case Flash: case Smoke: w.isGriefWeapon = true; break;
     }
     return w;
 }
@@ -190,7 +191,7 @@ void Scan(int id, CsTeam team, const Vec3& eye, Nearby& near) {
 void Pump(int id, NativeBotSlot& slot, double now) {
     auto* ent = g_engfuncs.pfnPEntityOfEntIndex(id);
     if (!ent || ent->free || !(ent->v.flags & FL_FAKECLIENT) || !g_engfuncs.pfnRunPlayerMove) return;
-    const float dt = slot.accumSec;
+    const float dt = std::min(slot.accumSec, .05f);
     const auto msec = static_cast<byte>(std::clamp(std::lround(dt * 1000), 1L, 50L));
     slot.accumSec = 0;
     float angles[] = {ent->v.v_angle.x, ent->v.v_angle.y, 0};
@@ -226,7 +227,9 @@ void Pump(int id, NativeBotSlot& slot, double now) {
     angles[0] = decision.aimPitch;
     angles[1] = decision.aimYaw;
     constexpr float rad = std::numbers::pi_v<float> / 180.f;
-    if ((hasMc && mc.hasAimPos) || slot.hasLookAt) {
+    const bool aimOverride = (hasMc && mc.hasAimPos) || slot.hasLookAt;
+    const bool combatAllowed = !aimOverride && (!hasMc || mc.allowCombatAim);
+    if (aimOverride) {
         const auto delta = (hasMc && mc.hasAimPos ? mc.aimPos : slot.lookAt) - eye;
         angles[0] = slot.combat.currentPitch = std::clamp(-std::atan2(delta.z, delta.length2D()) / rad, -89.f, 89.f);
         angles[1] = slot.combat.currentYaw = std::atan2(delta.y, delta.x) / rad;
@@ -241,9 +244,9 @@ void Pump(int id, NativeBotSlot& slot, double now) {
     if (hasMc && mc.jump) buttons |= IN_JUMP;
     if (hasMc && mc.crouch) buttons |= IN_DUCK;
     if (hasMc && mc.use) buttons |= IN_USE;
-    if ((hasMc && mc.fire) || decision.fire) buttons |= IN_ATTACK;
-    if (decision.altFire) buttons |= IN_ATTACK2;
-    if (decision.reload) buttons |= IN_RELOAD;
+    if ((hasMc && mc.fire) || (combatAllowed && decision.fire)) buttons |= IN_ATTACK;
+    if (combatAllowed && decision.altFire) buttons |= IN_ATTACK2;
+    if (combatAllowed && decision.reload) buttons |= IN_RELOAD;
     g_engfuncs.pfnRunPlayerMove(ent, angles, forward, side, wish.z, buttons, 0, msec);
 }
 } // namespace

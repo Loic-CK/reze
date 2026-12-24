@@ -1,0 +1,53 @@
+# ReZE Native — Zero-YaPB Native Bot Backend Verification Scenario (de_dust2)
+# Runs ReZE Native alone (ZERO YaPB, ZERO AMX Mod X) via
+# METAMOD_REPLACE +localinfo mm_pluginsfile (production metamod/plugins.ini untouched).
+
+MAP de_dust2
+TIMEOUT 90
+PERFLOG_MAX_MS 1.0
+METAMOD_REPLACE
+LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+
+# Wait for ReHLDS + ReZE Native boot (server.cfg executes `log on`)
+WAIT_FOR Log file started 25
+SLEEP 1
+
+# Verify ONLY ReZE Native is loaded (no YaPB, no AMXX)
+CMD meta list
+SLEEP 1
+
+# Switch to the built-in native fakeclient backend and spawn 4 bots
+CMD reze_bot_backend native
+CMD reze_bot_quota 4
+WAIT_FOR entered the game 20
+SLEEP 12
+CMD status
+CMD reze_bot_status
+CMD reze_bot_diagnostic
+
+# Verify native bots survive a live QuickJS-ng hot-reload
+CMD reze_js_reload
+SLEEP 2
+CMD reze_bot_status
+
+# Verify clean drop to 0 bots without crashes
+CMD reze_bot_quota 0
+SLEEP 3
+CMD reze_bot_status
+CMD quit
+
+# Zero-YaPB Metamod isolation assertions
+EXPECT \[META\] ini: .*plugins-reze-test-[0-9]+\.ini
+EXPECT ReZE Native[[:space:]]+RUN
+EXPECT 1 plugins, 1 running
+EXPECT_NOT YaPB[[:space:]]+RUN
+EXPECT_NOT AMX Mod X[[:space:]]+RUN
+EXPECT map[[:space:]]*:[[:space:]]*de_dust2
+
+# Native backend join, status, hot-reload persistence, and clean drop assertions
+EXPECT \[ReZE Bots\] backend=native available=true
+EXPECT players :[[:space:]]+4 active
+EXPECT #[[:space:]]*[0-9]+ ".*" [0-9]+ BOT
+EXPECT \[ReZE Bots\] backend=native available=true .*bots=4 quota=4/
+EXPECT #[1-4] [A-Za-z]+ .*team=2 alive=1 role=
+EXPECT \[ReZE Bots\] backend=native available=true .*bots=0 quota=0/
