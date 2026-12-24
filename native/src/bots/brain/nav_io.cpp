@@ -157,46 +157,55 @@ bool DeserializeNavMesh(const uint8_t* data, size_t size, NavMeshData& out, std:
 bool SaveNavMeshFile(const std::string& path, const NavMeshData& nav, std::string* err) {
     std::vector<uint8_t> bytes;
     if (!SerializeNavMesh(nav, bytes, err)) return false;
-    if (!RegularPath(path, true)) return Fail(err, "Invalid mesh destination");
+    return nav_file::Save(path, bytes, err);
+}
+
+bool LoadNavMeshFile(const std::string& path, NavMeshData& out, std::string* err) {
+    std::vector<uint8_t> bytes;
+    if (!nav_file::Load(path, kFileCap, bytes, err)) return false;
+    return DeserializeNavMesh(bytes.data(), bytes.size(), out, err);
+}
+
+bool nav_file::Save(const std::string& path, const std::vector<uint8_t>& bytes, std::string* err) {
+    if (!RegularPath(path, true)) return Fail(err, "Invalid destination");
     // Exclusive creation avoids following a pre-existing staging symlink.
     // Replace the directory entry only after a complete write and close.
     const std::string staging = path + ".tmp";
     std::FILE* file = std::fopen(staging.c_str(), "wbx");
-    if (!file) return Fail(err, "Cannot create staging mesh");
+    if (!file) return Fail(err, "Cannot create staging file");
     bool written = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
     if (std::fclose(file) == 0 && written && std::rename(staging.c_str(), path.c_str()) == 0)
         return true;
-    if (std::remove(staging.c_str()) != 0) return Fail(err, "Cannot remove failed staging mesh");
-    return Fail(err, "Cannot write or replace mesh");
+    if (std::remove(staging.c_str()) != 0) return Fail(err, "Cannot remove failed staging file");
+    return Fail(err, "Cannot write or replace file");
 }
 
-bool LoadNavMeshFile(const std::string& path, NavMeshData& out, std::string* err) {
-    if (path.empty() || path.find('\0') != path.npos) return Fail(err, "Invalid mesh path");
+bool nav_file::Load(const std::string& path, size_t cap, std::vector<uint8_t>& bytes, std::string* err) {
+    if (path.empty() || path.find('\0') != path.npos) return Fail(err, "Invalid path");
     const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) return Fail(err, "Expected regular mesh file");
+    if (fd < 0) return Fail(err, "Expected regular file");
     struct ScopedFd {
         int id;
         ~ScopedFd() { ::close(id); }
     } guard{fd};
     struct stat st{};
     if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0
-        || static_cast<uint64_t>(st.st_size) > kFileCap)
-        return Fail(err, "Invalid mesh file size or type");
+        || static_cast<uint64_t>(st.st_size) > cap)
+        return Fail(err, "Invalid file size or type");
     const size_t expected = static_cast<size_t>(st.st_size);
-    std::vector<uint8_t> bytes(expected);
+    bytes.resize(expected);
     size_t total = 0;
     while (total < expected) {
         const ssize_t n = ::read(fd, bytes.data() + total, expected - total);
         if (n < 0) {
             if (errno == EINTR) continue;
-            return Fail(err, "Cannot read mesh file");
+            return Fail(err, "Cannot read file");
         }
-        if (n == 0) return Fail(err, "Mesh file size changed during read");
+        if (n == 0) return Fail(err, "File size changed during read");
         total += static_cast<size_t>(n);
     }
     uint8_t extra = 0;
-    if (::read(fd, &extra, 1) > 0) return Fail(err, "Mesh file grew during read");
-    return DeserializeNavMesh(bytes.data(), bytes.size(), out, err);
+    return ::read(fd, &extra, 1) == 0 || Fail(err, "Cannot verify end of file");
 }
 
 void BuildSpatialGrid(NavMeshData& nav) {

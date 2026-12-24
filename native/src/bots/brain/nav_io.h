@@ -5,6 +5,12 @@
 
 namespace reze::bot_brain {
 
+// Shared cold-path I/O for navigation assets in trusted directories.
+namespace nav_file {
+bool Save(const std::string& path, const std::vector<uint8_t>& bytes, std::string* err);
+bool Load(const std::string& path, size_t cap, std::vector<uint8_t>& bytes, std::string* err);
+} // namespace nav_file
+
 bool SerializeNavMesh(const NavMeshData& nav, std::vector<uint8_t>& out, std::string* err = nullptr);
 bool DeserializeNavMesh(const uint8_t* data, size_t size, NavMeshData& out, std::string* err = nullptr);
 // Blocking, cold-path operations. Paths must come from the trusted map loader.

@@ -26,7 +26,7 @@ include(CheckCXXCompilerFlag)
 option(REZE_SANITIZE "Enable ASan and UBSan" OFF)
 option(REZE_WERROR "Treat compiler warnings as errors" OFF)
 option(REZE_EXTRA_WARNINGS "Enable -Wshadow -Wconversion" OFF)
-option(REZE_BUILD_TOOLS "Build offline host tools (reze_navbake)" OFF)
+option(REZE_BUILD_TOOLS "Build offline host tools (reze_navbake, reze_navmine)" OFF)
 option(REZE_BUILD_HOST_TESTS "Build C++ host test binaries with CTest" OFF)
 
 # Reproducible builds: strip checkout root from __FILE__ and debug info.
@@ -94,6 +94,7 @@ target_compile_options(quickjs_ng PRIVATE
 # ReZE Native Metamod-R Shared Library (reze_mm_i386.so)
 # ---------------------------------------------------------------------------
 set(REZE_BOT_BRAIN_SOURCES
+    src/bots/brain/ghost_io.cpp
     src/bots/brain/nav_io.cpp
     src/bots/brain/nav_flow.cpp
     src/bots/brain/steering.cpp
@@ -348,7 +349,22 @@ set(REZE_NAVBAKE_SOURCES
     src/bots/brain/nav_io.cpp
     src/bots/brain/steering.cpp
 )
+set(REZE_NAVMINE_SOURCES
+    src/bots/brain/ghost_miner.cpp
+    src/bots/brain/ghost_io.cpp
+    src/bots/brain/nav_io.cpp
+    src/bots/brain/smart_objects.cpp
+    src/bots/brain/nav_flow.cpp
+)
 if(REZE_BUILD_TOOLS)
+    add_executable(reze_navmine tools/navmine_main.cpp ${REZE_NAVMINE_SOURCES})
+    set_target_properties(reze_navmine PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+    )
+    target_include_directories(reze_navmine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_options(reze_navmine PRIVATE -Wall -Wextra -O2 ${REZE_EXTRA_CXX_OPTIONS})
+    target_link_options(reze_navmine PRIVATE ${REZE_EXTRA_LINK_OPTIONS})
+
     add_executable(reze_navbake tools/navbake_main.cpp ${REZE_NAVBAKE_SOURCES})
     set_target_properties(reze_navbake PROPERTIES
         CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
@@ -460,6 +476,18 @@ if(REZE_BUILD_HOST_TESTS)
     target_compile_options(nav_baker_host_test PRIVATE -Wall -Wextra ${REZE_EXTRA_CXX_OPTIONS})
     target_link_options(nav_baker_host_test PRIVATE ${REZE_EXTRA_LINK_OPTIONS})
     add_test(NAME nav_baker_host_test COMMAND nav_baker_host_test)
+
+    add_executable(ghost_miner_host_test
+        "${REZE_TESTS_DIR}/ghost_miner_host_test.cpp"
+        ${REZE_NAVMINE_SOURCES}
+    )
+    set_target_properties(ghost_miner_host_test PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+    )
+    target_include_directories(ghost_miner_host_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_options(ghost_miner_host_test PRIVATE -Wall -Wextra ${REZE_EXTRA_CXX_OPTIONS})
+    target_link_options(ghost_miner_host_test PRIVATE ${REZE_EXTRA_LINK_OPTIONS})
+    add_test(NAME ghost_miner_host_test COMMAND ghost_miner_host_test)
 
     add_executable(train_unblock_host_test
         "${REZE_TESTS_DIR}/train_unblock_host_test.cpp"
