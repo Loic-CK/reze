@@ -103,6 +103,7 @@ set(REZE_BOT_BRAIN_SOURCES
     src/bots/brain/smart_objects.cpp
     src/bots/brain/influence.cpp
     src/bots/brain/iaus.cpp
+    src/bots/brain/combat.cpp
 )
 
 add_library(reze_mm_i386 SHARED
@@ -464,6 +465,18 @@ if(REZE_BUILD_HOST_TESTS)
     target_compile_options(bot_tactics_host_test PRIVATE -m32 -Wall -Wextra ${REZE_EXTRA_CXX_OPTIONS})
     target_link_options(bot_tactics_host_test PRIVATE -m32 ${REZE_EXTRA_LINK_OPTIONS})
     add_test(NAME bot_tactics_host_test COMMAND bot_tactics_host_test)
+
+    add_executable(bot_combat_host_test
+        "${REZE_TESTS_DIR}/bot_combat_host_test.cpp"
+        src/bots/brain/combat.cpp
+    )
+    set_target_properties(bot_combat_host_test PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+    )
+    target_include_directories(bot_combat_host_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_options(bot_combat_host_test PRIVATE -m32 -Wall -Wextra ${REZE_EXTRA_CXX_OPTIONS})
+    target_link_options(bot_combat_host_test PRIVATE -m32 ${REZE_EXTRA_LINK_OPTIONS})
+    add_test(NAME bot_combat_host_test COMMAND bot_combat_host_test)
 
     add_executable(nav_baker_host_test
         "${REZE_TESTS_DIR}/nav_baker_host_test.cpp"
