@@ -17,6 +17,7 @@
  *   `open_mapvote_menu` core event; `reze_maps` server command prints the pool.
  */
 
+import { createSubscriptions } from "../core/lifecycle.js";
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
@@ -593,48 +594,61 @@ function printMapInfo(playerId) {
 // Initialization
 // ============================================================================
 
+const { track, drain } = createSubscriptions();
+
+export function cleanupMapVote() {
+  drain();
+  initialized = false;
+  resetVoteState();
+}
+
+function resetVoteState() {
+  rtvVotes.clear();
+  nominations.length = 0;
+  playerNomination.clear();
+  ballots.clear();
+  voteOptions = [];
+  voteActive = false;
+  voteEndAt = 0;
+  changingMap = false;
+  if (voteEndTimer) {
+    reze.clearTimer(voteEndTimer);
+    voteEndTimer = 0;
+  }
+  if (changeMapTimer) {
+    reze.clearTimer(changeMapTimer);
+    changeMapTimer = 0;
+  }
+}
+
 /**
  * Load map-vote configuration and register map, player, menu, command, and chat
  * lifecycle handlers. Repeated calls are no-ops.
  */
 export function initMapVote() {
   if (initialized) return;
+  drain();
   initialized = true;
 
   loadConfig();
-  cfg.onReload(loadConfig);
+  track(cfg.onReload(loadConfig));
   mapStartTime = reze.server.gameTime;
 
-  reze.on("map_start", () => {
+  track(reze.on("map_start", () => {
     mapStartTime = reze.server.gameTime;
-    rtvVotes.clear();
-    nominations.length = 0;
-    playerNomination.clear();
-    ballots.clear();
-    voteOptions = [];
-    voteActive = false;
-    voteEndAt = 0;
-    changingMap = false;
-    if (voteEndTimer) {
-      reze.clearTimer(voteEndTimer);
-      voteEndTimer = 0;
-    }
-    if (changeMapTimer) {
-      reze.clearTimer(changeMapTimer);
-      changeMapTimer = 0;
-    }
+    resetVoteState();
     reze.state.set("mapvote.nextMap", "");
-  });
+  }));
 
-  reze.on("before_reload", () => {
+  track(reze.on("before_reload", () => {
     if (changeMapTimer) {
       reze.clearTimer(changeMapTimer);
       changeMapTimer = 0;
     }
     changingMap = false;
-  });
+  }));
 
-  reze.on("player_disconnect", (ev) => {
+  track(reze.on("player_disconnect", (ev) => {
     const id = ev.playerId;
     rtvVotes.delete(id);
     ballots.delete(id);
@@ -649,13 +663,13 @@ export function initMapVote() {
     if (rtvVotes.size >= getRtvStatus().needed) {
       startMapVote(false);
     }
-  });
+  }));
 
   // Hub entry point emitted by other menus (e.g. main menu "Map Vote" entry)
-  core.on("open_mapvote_menu", (ev) => {
+  track(core.on("open_mapvote_menu", (ev) => {
     const id = ev ? ev.playerId ?? ev.id : 0;
     if (id) openMapVoteHub(Number(id));
-  });
+  }));
 
   reze.registerCommand("reze_maps", () => {
     const pool = getAvailableMaps();
@@ -670,7 +684,7 @@ export function initMapVote() {
     );
   });
 
-  reze.on("client_command", (ev) => {
+  track(reze.on("client_command", (ev) => {
     const p = ev.player;
     if (!p || !p.connected || p.bot) return;
     const id = p.id;
@@ -716,7 +730,7 @@ export function initMapVote() {
         printMapInfo(id);
       }
     }
-  });
+  }));
 
   reze.server.log("[ReZE MapVote] RTV / Nominate / map info initialized.");
 }

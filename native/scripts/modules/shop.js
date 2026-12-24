@@ -4,6 +4,7 @@
  * Public facade for the shop registry, purchase engine, menus, and runtime
  * listeners. All importers continue to consume this module.
  */
+import { createSubscriptions } from "../core/lifecycle.js";
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
@@ -272,6 +273,16 @@ export function openSkillsMenu(id, page = 0) {
   return context.openSkillsMenu(id, page);
 }
 
+const { track, drain } = createSubscriptions();
+
+export function cleanupShop() {
+  drain();
+  state.initialized = false;
+  core.setOpenMainMenuHandler?.(null);
+  runtime.onMapStart();
+  state.menuActionHandlers.clear();
+}
+
 /**
  * Load shop configuration and register config, menu, round, and command
  * listeners. Repeated calls are no-ops. Lifecycle state restoration is
@@ -279,24 +290,25 @@ export function openSkillsMenu(id, page = 0) {
  */
 export function initShop() {
   if (state.initialized) return;
+  drain();
   state.initialized = true;
 
   context.loadShopConfigAndOverrides();
 
-  cfg.onReload(() => {
+  track(cfg.onReload(() => {
     context.loadShopConfigAndOverrides();
-  });
+  }));
 
-  core.on("round_start", runtime.onRoundStart);
+  track(core.on("round_start", runtime.onRoundStart));
 
-  reze.on("map_start", runtime.onMapStart);
+  track(reze.on("map_start", runtime.onMapStart));
 
   if (typeof core.setOpenMainMenuHandler === "function") {
     core.setOpenMainMenuHandler((id) => context.openMainMenu(id));
   }
-  core.on("open_main_menu", runtime.onOpenMainMenu);
+  track(core.on("open_main_menu", runtime.onOpenMainMenu));
 
-  reze.on("player_disconnect", runtime.onPlayerDisconnect);
+  track(reze.on("player_disconnect", runtime.onPlayerDisconnect));
 
-  reze.on("client_command", runtime.onClientCommand);
+  track(reze.on("client_command", runtime.onClientCommand));
 }

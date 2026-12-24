@@ -14383,6 +14383,7 @@
       "path": "native/scripts/addons/items.js",
       "import": "import * as items from \"./addons/items.js\";",
       "exports": [
+        "cleanupItems",
         "initItems",
         "isMadnessActive",
         "pickDropSkill"
@@ -14422,6 +14423,7 @@
       "path": "native/scripts/addons/leader.js",
       "import": "import * as leader from \"./addons/leader.js\";",
       "exports": [
+        "cleanupLeader",
         "initLeader",
         "openLeaderOrVoteMenu"
       ],
@@ -14433,6 +14435,7 @@
       "import": "import * as mapvote from \"./addons/mapvote.js\";",
       "exports": [
         "castRtv",
+        "cleanupMapVote",
         "getAvailableMaps",
         "getNextMap",
         "getRtvStatus",
@@ -14546,6 +14549,7 @@
       "path": "native/scripts/addons/rounds.js",
       "import": "import * as rounds from \"./addons/rounds.js\";",
       "exports": [
+        "cleanupRounds",
         "initRounds"
       ],
       "description": "ReZE Native — Round Modes Addon (`addons/rounds.js`) Native implementation: - Registers 4 Round Modes via `core.registerMode()`: 1. `classic` (weight 100, default Classic Escape — first-zombie selection by core) 2. `multi` (Multi-Infection — ceil ratio, min/max clamps, farthest-spread + fresh-candidate selection) 3. `nemesis` (Nemesis Chase — 1 boss zombie, config-driven HP/mods, red glow, 9999 kill-on-hit) 4. `lowgrav` (Low-Gravity Escape — global composable gravity/speed modifiers incl. on infect) - Strictly respects `modes.special_enabled` (default `false` -> Classic-only unless enabled) - Config keys match AMXX exactly: modes.multi.first_zombie_ratio/min_first/max_first, modes.nemesis.{base_hp,hp_per_human,speed_mul,gravity_mul,kb_mul}, modes.lowgrav.{gravity_scale,speed_mul}"
@@ -14609,6 +14613,7 @@
       "import": "import * as weapons from \"./addons/weapons.js\";",
       "exports": [
         "canChooseGuns",
+        "cleanupWeapons",
         "equipBotLoadout",
         "initWeapons",
         "isAutoRebuyEnabled",
@@ -14799,6 +14804,7 @@
         "addModifier",
         "applyClass",
         "canPlayerUseClass",
+        "cleanupClasses",
         "clearModifiers",
         "enqueueModelReset",
         "enqueueModelSet",
@@ -14829,6 +14835,7 @@
       "import": "import * as combat from \"./modules/combat.js\";",
       "exports": [
         "applyKnockback",
+        "cleanupCombat",
         "findGrenade",
         "getAssister",
         "getDamageTo",
@@ -14893,6 +14900,7 @@
         "addCredits",
         "addXp",
         "canAfford",
+        "cleanupEconomy",
         "getCredits",
         "getCurrencyName",
         "getLevel",
@@ -14901,6 +14909,7 @@
         "initEconomy",
         "isLoaded",
         "reloadPlayerFromStorage",
+        "restoreEconomy",
         "saveAllPlayers",
         "savePlayer",
         "setCredits",
@@ -14954,6 +14963,7 @@
         "SCHEMA_VERSION",
         "STORAGE_NAMESPACE",
         "buildProfile",
+        "cleanupMapProfiler",
         "ensureProfile",
         "getBalance",
         "getProfile",
@@ -15018,6 +15028,7 @@
       "import": "import * as shop from \"./modules/shop.js\";",
       "exports": [
         "buyItem",
+        "cleanupShop",
         "findItem",
         "getCooldownLeft",
         "getItemCost",
@@ -15055,6 +15066,7 @@
       "path": "native/scripts/modules/stagehud.js",
       "import": "import * as stagehud from \"./modules/stagehud.js\";",
       "exports": [
+        "cleanupStageHud",
         "formatNextStage",
         "formatProgressBar",
         "formatStageLine",
@@ -15070,6 +15082,7 @@
       "import": "import * as zoneEditor from \"./modules/zone_editor.js\";",
       "exports": [
         "bindAimedBspSource",
+        "cleanupZoneEditor",
         "clearZones",
         "deleteZone",
         "encodeBspSource",

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -88,10 +89,12 @@ class ArchInvariantsTests(unittest.TestCase):
             ),
         )
         errors, _, _ = arch.check_arch_invariants(self.root)
-        self.assertEqual(len(errors), 1)
+        self.assertEqual(len(errors), 2)
+        self.assertIn("module 'economy' has snapshot without restore", errors[1])
         self.assertIn("module 'beta' has snapshot without restore", errors[0])
         self.assertIn("js-lifecycle-symmetry", errors[0])
 
+    @patch.object(arch, "LIFECYCLE_ASYMMETRY_ALLOWLIST", frozenset({"economy"}))
     def test_js_lifecycle_ratchet_auto_tightens_when_debt_fixed(self):
         # Asymmetric allowlist entry 'economy' becoming symmetric must FAIL so AI removes it.
         entries = "\n".join(

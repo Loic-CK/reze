@@ -10,6 +10,7 @@
  *   right after choosing guns (manual pick, previous loadout, auto-rebuy, or bot auto-equip)
  */
 
+import { createSubscriptions } from "../core/lifecycle.js";
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
@@ -442,35 +443,48 @@ export function openGunsMenu(id, skipChecks = false) {
   return true;
 }
 
+const { track, drain } = createSubscriptions();
+
+export function cleanupWeapons() {
+  drain();
+  initialized = false;
+  for (let id = 1; id < spawnMenuTimers.length; id++) {
+    cancelSpawnMenuTimer(id);
+    resetPlayer(id);
+  }
+  shop.setCanChooseGunsProvider(null);
+}
+
 /**
  * Load weapon catalogs and register shop, spawn, reload, humanize, and command
  * handlers. Repeated calls are no-ops.
  */
 export function initWeapons() {
   if (initialized) return;
+  drain();
   initialized = true;
 
   loadWeaponsConfig();
-  cfg.onReload(loadWeaponsConfig);
+  track(cfg.onReload(loadWeaponsConfig));
 
   shop.setCanChooseGunsProvider(canChooseGuns);
-  shop.registerMainMenuAction("guns", openGunsMenu);
-  core.on("open_guns_menu", (ev) => openGunsMenu(ev.playerId));
+  track(shop.registerMainMenuAction("guns", openGunsMenu));
+  track(core.on("open_guns_menu", (ev) => openGunsMenu(ev.playerId)));
 
-  reze.on("player_putinserver", (p) => resetPlayer(p.id));
-  reze.on("player_disconnect", (ev) => {
+  track(reze.on("player_putinserver", (p) => resetPlayer(p.id)));
+  track(reze.on("player_disconnect", (ev) => {
     cancelSpawnMenuTimer(ev.playerId);
     resetPlayer(ev.playerId);
-  });
+  }));
 
-  core.on("round_start_pre", () => {
+  track(core.on("round_start_pre", () => {
     equippedThisRound.fill(0);
     for (let i = 1; i <= 32; i++) cancelSpawnMenuTimer(i);
-  });
+  }));
 
   // Infection dismisses any open /guns menu (and pending spawn menu) so the
   // client ShowMenu keys cannot stay latched and block 1-5 weapon switching.
-  core.on("infect_post", (ev) => {
+  track(core.on("infect_post", (ev) => {
     const victim = ev.victim ?? ev.victimId ?? 0;
     if (victim < 1 || victim > 32) return;
     cancelSpawnMenuTimer(victim);
@@ -478,9 +492,9 @@ export function initWeapons() {
     if (p && p.connected && !p.bot) {
       p.closeMenu?.();
     }
-  });
+  }));
 
-  core.on("player_spawn_post", (ev) => {
+  track(core.on("player_spawn_post", (ev) => {
     const { id, player: p, team } = ev;
     equippedThisRound[id] = 0;
 
@@ -512,10 +526,10 @@ export function initWeapons() {
         if (canChooseGuns(id)) openGunsMenu(id);
       }, 200);
     }
-  });
+  }));
 
   // Reload-only infinite reserve backpack ammo (never bottomless clip unless infiniteClip is explicitly true)
-  reze.on("weapon_reload", (ev) => {
+  track(reze.on("weapon_reload", (ev) => {
     if (!infiniteBpAmmo && !infiniteClip) return;
     const p = ev.player;
     if (!p || !p.alive || !core.isHuman(p.id)) return;
@@ -537,11 +551,11 @@ export function initWeapons() {
         p.setBpAmmo(ev.weaponId, maxBp);
       }
     }
-  });
+  }));
 
   // AMXX Ev_CurWeapon (reze_addon_weapons.sma:181-219): on weapon SWITCH, refill clip (infinite_clip)
   // and backpack ammo (infinite_bpammo) for alive humans — weapon_deploy is the native switch event
-  reze.on("weapon_deploy", (ev) => {
+  track(reze.on("weapon_deploy", (ev) => {
     if (!infiniteBpAmmo && !infiniteClip) return;
     const p = ev.player;
     if (!p || !p.alive || !core.isHuman(p.id)) return;
@@ -564,10 +578,10 @@ export function initWeapons() {
         p.setBpAmmo(wid, maxBp);
       }
     }
-  });
+  }));
 
   // AMXX reze_fw_humanize_post (reze_addon_weapons.sma:185-197): reopen gun menu after antidote/admin humanize
-  core.on("humanize_post", (ev) => {
+  track(core.on("humanize_post", (ev) => {
     const id = ev.id ?? ev.playerId ?? 0;
     if (id <= 0) return;
     const reason = ev.reason ?? 0;
@@ -580,9 +594,9 @@ export function initWeapons() {
     } else {
       openGunsMenu(id);
     }
-  });
+  }));
 
-  reze.on("client_command", (ev) => {
+  track(reze.on("client_command", (ev) => {
     const cmd = String(ev.command || "").toLowerCase();
 
     if (cmd === "reze_guns" || cmd === "guns") {
@@ -598,5 +612,5 @@ export function initWeapons() {
         openGunsMenu(ev.player.id);
       }
     }
-  });
+  }));
 }

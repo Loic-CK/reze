@@ -30,6 +30,7 @@ export {
   isImpactGrenadeTracked,
 } from "./combat/grenades.js";
 export {
+  cleanupCombat,
   initCombat,
   snapshotCombatLifecycle,
   restoreCombatLifecycle,

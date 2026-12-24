@@ -2,6 +2,7 @@ import * as i18n from "../../core/i18n.js";
 import { stripQuotes } from "./model.js";
 
 export function registerEconomyListeners({
+  track,
   reze,
   cfg,
   core,
@@ -37,33 +38,33 @@ export function registerEconomyListeners({
     );
   }
 
-  cfg.onReload(() => {
+  track(cfg.onReload(() => {
     loadEconomyConfig();
-  });
+  }));
 
-  reze.on("player_putinserver", (player) => {
+  track(reze.on("player_putinserver", (player) => {
     records.delete(player.id);
     ensureRecord(player.id);
-  });
+  }));
 
-  reze.on("player_disconnect", (ev) => {
+  track(reze.on("player_disconnect", (ev) => {
     savePlayer(ev.playerId);
     records.delete(ev.playerId);
-  });
+  }));
 
-  reze.on("map_end", () => {
+  track(reze.on("map_end", () => {
     saveAllPlayers();
-  });
+  }));
 
-  core.on("round_start", () => {
+  track(core.on("round_start", () => {
     for (const rec of records.values()) {
       rec.dmgPool = 0;
       rec.xpDmgPool = 0;
       rec.lastTriggerReward = 0;
     }
-  });
+  }));
 
-  core.on("damage_dealt", (ev) => {
+  track(core.on("damage_dealt", (ev) => {
     const attackerId = resolveSlotId(ev.attackerId, ev.attacker);
     const damage = Number(ev.damage || 0);
     if (!isValidSlotId(attackerId) || damage <= 0) return;
@@ -88,16 +89,16 @@ export function registerEconomyListeners({
         addXp(attackerId, xpSteps * config.xpDamage, "damage");
       }
     }
-  });
+  }));
 
-  core.on("assist", (ev) => {
+  track(core.on("assist", (ev) => {
     const assisterId = resolveSlotId(ev.assisterId, ev.assister);
     if (!isValidSlotId(assisterId)) return;
     const { rewardAssist } = getConfig();
     if (rewardAssist > 0) addCredits(assisterId, rewardAssist, "assist", true);
-  });
+  }));
 
-  core.on("infect_post", (ev) => {
+  track(core.on("infect_post", (ev) => {
     const reason = ev.reason ?? 0;
     if (reason !== core.InfectReason.CLAW && reason !== core.InfectReason.GRENADE) return;
     const attackerId = resolveSlotId(ev.attackerId, ev.attacker);
@@ -106,9 +107,9 @@ export function registerEconomyListeners({
     const { rewardInfect, xpInfect } = getConfig();
     if (rewardInfect > 0) addCredits(attackerId, rewardInfect, "infect", true);
     if (xpInfect > 0) addXp(attackerId, xpInfect, "infect");
-  });
+  }));
 
-  core.on("player_killed_post", (ev) => {
+  track(core.on("player_killed_post", (ev) => {
     if (core.getState() !== core.State.ACTIVE) return;
     const attackerId = resolveSlotId(ev.attackerId, ev.attacker);
     const victimId = resolveSlotId(ev.victimId, ev.victim);
@@ -119,9 +120,9 @@ export function registerEconomyListeners({
     const { rewardKill, xpKill } = getConfig();
     if (rewardKill > 0) addCredits(attackerId, rewardKill, "kill", true);
     if (xpKill > 0) addXp(attackerId, xpKill, "kill");
-  });
+  }));
 
-  core.on("trigger_activated", (ev) => {
+  track(core.on("trigger_activated", (ev) => {
     const { rewardTrigger, xpTrigger } = getConfig();
     if (rewardTrigger <= 0 && xpTrigger <= 0) return;
     if (!(ev.entityId > 0)) return;
@@ -140,18 +141,18 @@ export function registerEconomyListeners({
     const cr = rewardTrigger + ruleReward;
     if (cr > 0) addCredits(activatorId, cr, "trigger", true);
     if (xpTrigger > 0) addXp(activatorId, xpTrigger, "trigger");
-  });
+  }));
 
-  core.on("boss_killed", (ev) => {
+  track(core.on("boss_killed", (ev) => {
     const killerId = resolveSlotId(ev.killerId, ev.killer);
     if (isValidSlotId(killerId)) {
       const { rewardBossKill, xpBossKill } = getConfig();
       if (rewardBossKill > 0) addCredits(killerId, rewardBossKill, "boss_kill", true);
       if (xpBossKill > 0) addXp(killerId, xpBossKill, "boss_kill");
     }
-  });
+  }));
 
-  core.on("round_end", (ev) => {
+  track(core.on("round_end", (ev) => {
     const reason = ev.reason;
     const isEscape = reason === core.WinReason.HUMANS_ESCAPED || reason === "humans_escaped";
     const isSurvive = reason === core.WinReason.HUMANS_SURVIVED || reason === "humans_survived";
@@ -171,9 +172,9 @@ export function registerEconomyListeners({
     }
 
     saveAllPlayers();
-  });
+  }));
 
-  reze.on("client_command", (ev) => {
+  track(reze.on("client_command", (ev) => {
     const cmd = (ev.command || "").toLowerCase();
     if (cmd === "reze_credits") {
       showBalanceChat(ev.player);
@@ -205,5 +206,5 @@ export function registerEconomyListeners({
         ev.cancel();
       }
     }
-  });
+  }));
 }

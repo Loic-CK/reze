@@ -9,6 +9,7 @@
  *  - Emits `credits_change_pre`, `credits_changed`, and `econ_level_up`
  *  - Chat commands: `/credits`, `/ammo`, `/ap`, `/xp`, `/level`, `/lvl`, `/bal`, `reze_credits`
  */
+import { createSubscriptions } from "../core/lifecycle.js";
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
@@ -587,6 +588,25 @@ export function setLevel(id, targetLevel, reason = "admin") {
   return { ok: true, level: rec.level, xp: rec.xp };
 }
 
+const { track, drain } = createSubscriptions();
+
+export function cleanupEconomy() {
+  drain();
+  initialized = false;
+  saveAllPlayers();
+  records.clear();
+}
+
+// Profile bindings are restored after init has already hydrated connected slots.
+export function restoreEconomy() {
+  if (!saveEnabled) return;
+  for (const p of reze.players.all()) {
+    if (p.connected && !p.bot && !p.hltv && !records.get(p.id)?.dirty) {
+      reloadPlayerFromStorage(p.id);
+    }
+  }
+}
+
 /**
  * Load config, hydrate connected slots, and register all economy event and
  * command listeners. The lifecycle dependency on profiles is owned by main.
@@ -594,6 +614,7 @@ export function setLevel(id, targetLevel, reason = "admin") {
  */
 export function initEconomy() {
   if (initialized) return;
+  drain();
   initialized = true;
 
   loadEconomyConfig();
@@ -604,6 +625,7 @@ export function initEconomy() {
   }
 
   registerEconomyListeners({
+    track,
     reze,
     cfg,
     core,

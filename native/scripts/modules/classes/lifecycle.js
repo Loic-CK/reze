@@ -1,3 +1,4 @@
+import { createSubscriptions } from "../../core/lifecycle.js";
 import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
@@ -45,8 +46,23 @@ function resetPlayerState(id, resetPrefs = true) {
   state.effectiveStats[id] = makeDefaultEffectiveStats();
 }
 
+const { track, drain } = createSubscriptions();
+
+export function cleanupClasses() {
+  drain();
+  state.initialized = false;
+  for (let id = 1; id < MAX_SLOTS; id++) {
+    cancelBotModelTimers(id);
+    resetPlayerState(id);
+  }
+  state.modelQueueCursor = 1;
+  state.cvarCheckTick = 0;
+  state.precachedModels.clear();
+}
+
 export function initClasses() {
   if (state.initialized) return;
+  drain();
   state.initialized = true;
 
   state.canPrecache = true;
@@ -55,7 +71,7 @@ export function initClasses() {
   ensureFallbackClasses();
   state.canPrecache = false;
 
-  cfg.onReload(() => {
+  track(cfg.onReload(() => {
     refreshConfigSettings();
     loadClassesFromConfig();
     ensureFallbackClasses();
@@ -66,9 +82,9 @@ export function initClasses() {
         recomputeStats(id, true);
       }
     }
-  });
+  }));
 
-  reze.on("map_start", () => {
+  track(reze.on("map_start", () => {
     for (let id = 1; id < MAX_SLOTS; id++) {
       cancelBotModelTimers(id);
     }
@@ -78,30 +94,30 @@ export function initClasses() {
     loadClassesFromConfig();
     ensureFallbackClasses();
     state.canPrecache = false;
-  });
+  }));
 
-  reze.on("player_putinserver", (p) => {
+  track(reze.on("player_putinserver", (p) => {
     if (!p) return;
     resetPlayerState(p.id, true);
     syncDoubleJumpMask();
-  });
+  }));
 
-  reze.on("player_disconnect", (ev) => {
+  track(reze.on("player_disconnect", (ev) => {
     cancelBotModelTimers(ev.playerId);
     resetPlayerState(ev.playerId, true);
     syncDoubleJumpMask();
-  });
+  }));
 
-  core.on("round_start_pre", () => {
+  track(core.on("round_start_pre", () => {
     const maxPlayers = Math.min(reze.server.maxPlayers, MAX_SLOTS - 1);
     for (let id = 1; id <= maxPlayers; id++) {
       cancelBotModelTimers(id);
       state.switchedThisRound[id] = 0;
       clearModifiers(id, null, false);
     }
-  });
+  }));
 
-  core.on("round_start", () => {
+  track(core.on("round_start", () => {
     applyMovementPolicy();
     const maxPlayers = Math.min(reze.server.maxPlayers, MAX_SLOTS - 1);
     for (let id = 1; id <= maxPlayers; id++) {
@@ -116,37 +132,37 @@ export function initClasses() {
       }
     }
     syncDoubleJumpMask();
-  });
+  }));
 
-  core.on("state_changed", () => {
+  track(core.on("state_changed", () => {
     syncDoubleJumpMask();
-  });
+  }));
 
-  core.on("countdown_tick", () => {
+  track(core.on("countdown_tick", () => {
     syncDoubleJumpMask();
-  });
+  }));
 
-  core.on("player_spawn_post", ({ id, team, role }) => {
+  track(core.on("player_spawn_post", ({ id, team, role }) => {
     if (!isValidPlayerId(id)) return;
     assignAndApplyClassForRole(id, team, role ?? core.getRole(id));
     syncDoubleJumpMask();
-  });
+  }));
 
-  core.on("infect_post", ({ victim }) => {
+  track(core.on("infect_post", ({ victim }) => {
     if (!isValidPlayerId(victim)) return;
     clearModifiers(victim, null, false);
     assignAndApplyClassForRole(victim, core.Team.ZOMBIE, core.getRole(victim));
     syncDoubleJumpMask();
-  });
+  }));
 
-  core.on("humanize_post", ({ id }) => {
+  track(core.on("humanize_post", ({ id }) => {
     if (!isValidPlayerId(id)) return;
     clearModifiers(id, null, false);
     assignAndApplyClassForRole(id, core.Team.HUMAN, core.getRole(id));
     syncDoubleJumpMask();
-  });
+  }));
 
-  core.on("player_killed_post", (ev) => {
+  track(core.on("player_killed_post", (ev) => {
     const victimId =
       typeof ev?.victim === "number" ? ev.victim : ev?.victim?.id ?? ev?.victimId ?? 0;
     // Modifiers must not survive death: clear them so the next spawn starts
@@ -155,9 +171,9 @@ export function initClasses() {
       clearModifiers(victimId, null, false);
     }
     syncDoubleJumpMask();
-  });
+  }));
 
-  core.on("tick_10hz", ({ gameTime }) => {
+  track(core.on("tick_10hz", ({ gameTime }) => {
     state.cvarCheckTick = (state.cvarCheckTick + 1) % 10;
     if (
       state.cvarCheckTick === 0 &&
@@ -167,9 +183,9 @@ export function initClasses() {
     }
     drainModelQueue();
     expireTimedModifiers(gameTime);
-  });
+  }));
 
-  reze.on("player_reset_maxspeed", (ev) => {
+  track(reze.on("player_reset_maxspeed", (ev) => {
     const p = ev.player;
     if (!p || !p.alive || reze.server.freezePeriod) return;
     if (core.isCountdownHold()) return;
@@ -181,9 +197,9 @@ export function initClasses() {
       : 1.0;
     ev.maxSpeed = Math.min(900.0, speed * botMultiplier);
     p.gravity = state.effectiveStats[p.id].gravity;
-  });
+  }));
 
-  reze.on("weapon_deploy", (ev) => {
+  track(reze.on("weapon_deploy", (ev) => {
     const p = ev.player;
     if (!p || !p.alive) return;
 
@@ -201,19 +217,19 @@ export function initClasses() {
         }
       }
     }
-  });
+  }));
 
-  reze.on("has_restrict_item", (ev) => {
+  track(reze.on("has_restrict_item", (ev) => {
     const p = ev.player;
     if (!p || !core.isZombie(p.id)) return;
     if (ZOMBIE_ALLOWED_ITEMS.has(ev.itemId)) return;
     ev.restricted = true;
     ev.cancel();
-  });
+  }));
 
-  reze.on("can_have_player_item", onCanHavePlayerItem);
+  track(reze.on("can_have_player_item", onCanHavePlayerItem));
 
-  reze.on("player_jump_pre", (ev) => {
+  track(reze.on("player_jump_pre", (ev) => {
     if (
       !state.cfgFastBhop ||
       state.cfgBhopMaxSpeed <= 0.0 ||
@@ -230,9 +246,9 @@ export function initClasses() {
       const scale = cap / cur2D;
       ev.velocity = { x: vx * scale, y: vy * scale, z: ev.velocity.z };
     }
-  });
+  }));
 
-  reze.on("client_command", (ev) => {
+  track(reze.on("client_command", (ev) => {
     const p = ev.player;
     if (!p || !p.connected) return;
     const cmd = String(ev.command || "").toLowerCase();
@@ -266,7 +282,7 @@ export function initClasses() {
         ev.cancel();
       }
     }
-  });
+  }));
 }
 
 // ============================================================================

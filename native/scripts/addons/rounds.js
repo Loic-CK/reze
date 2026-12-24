@@ -13,6 +13,7 @@
  *   modes.lowgrav.{gravity_scale,speed_mul}
  */
 
+import { createSubscriptions } from "../core/lifecycle.js";
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
@@ -197,37 +198,48 @@ function registerAllModes() {
   });
 }
 
+const { track, drain } = createSubscriptions();
+
+export function cleanupRounds() {
+  drain();
+  initialized = false;
+  lastFirstRound.fill(0);
+  nemesisId = 0;
+  specialEnabled = false;
+}
+
 /**
  * Register the classic and optional special round modes and their lifecycle
  * handlers. Repeated calls are no-ops.
  */
 export function initRounds() {
   if (initialized) return;
+  drain();
   initialized = true;
 
   registerAllModes();
-  cfg.onReload(registerAllModes);
+  track(cfg.onReload(registerAllModes));
 
-  core.on("round_start", () => {
+  track(core.on("round_start", () => {
     clearNemesis(nemesisId);
     for (let id = 1; id <= 32; id++) {
       classes.clearModifiers(id, MOD_LOWGRAV);
     }
-  });
+  }));
 
   // Anti-repeat first-zombie history persists across rounds; reset only on map change
-  reze.on("map_start", () => { lastFirstRound.fill(0); });
+  track(reze.on("map_start", () => { lastFirstRound.fill(0); }));
 
   // AMXX cleans mode modifiers on round_end too (reze_addon_rounds.sma:141-160)
-  core.on("round_end", () => {
+  track(core.on("round_end", () => {
     clearNemesis(nemesisId);
     for (let id = 1; id <= 32; id++) {
       classes.clearModifiers(id, MOD_NEMESIS);
       classes.clearModifiers(id, MOD_LOWGRAV);
     }
-  });
+  }));
 
-  core.on("mode_start", (ev) => {
+  track(core.on("mode_start", (ev) => {
     const key = ev.mode?.key;
     if (key === "multi") {
       startMultiInfection();
@@ -237,11 +249,11 @@ export function initRounds() {
       startLowGravityEscape();
     }
     // "classic" lets core's built-in Classic First-Zombie selection pick First Zombies cleanly
-  });
+  }));
 
   // Nemesis 9999 kill-on-hit is applied strictly in damage_pre, before
   // combat.js scales/tracks damage; a cancelled event is never overridden.
-  core.on("damage_pre", (ev) => {
+  track(core.on("damage_pre", (ev) => {
     if (nemesisId <= 0) return;
     if (!ev || ev.cancelled) return;
     const mode = core.getCurrentMode();
@@ -250,49 +262,49 @@ export function initRounds() {
     if (!core.isHuman(ev.victimId)) return;
     ev.damage = 9999.0;
     ev.rawOverride = true;
-  });
+  }));
 
   // Nemesis humanized (antidote / admin) loses boss state (AMXX ClearNemesis)
-  core.on("humanize_post", (ev) => {
+  track(core.on("humanize_post", (ev) => {
     if (nemesisId > 0 && ev && ev.id === nemesisId) {
       clearNemesis(nemesisId);
     }
-  });
+  }));
 
   // Low-gravity modifiers also apply to newly infected zombies (AMXX reze_fw_infect_post:237-244)
-  core.on("infect_post", (ev) => {
+  track(core.on("infect_post", (ev) => {
     const mode = core.getCurrentMode();
     if (mode && mode.key === "lowgrav") {
       applyLowGravModifiers(ev.victim ?? ev.victimId ?? 0);
     }
-  });
+  }));
 
   // Re-apply lowgrav on respawn too
-  core.on("player_spawn_post", (ev) => {
+  track(core.on("player_spawn_post", (ev) => {
     const cur = core.getCurrentMode();
     if (cur && cur.key === "lowgrav") {
       applyLowGravModifiers(ev.id);
     }
-  });
+  }));
 
   // Nemesis claw infect is superceded by the 9999 kill-on-hit (AMXX :276-284)
-  core.on("infect_pre", (ev) => {
+  track(core.on("infect_pre", (ev) => {
     if (nemesisId > 0 && ev.attacker === nemesisId && ev.reason === core.InfectReason.CLAW) {
       ev.cancel();
     }
-  });
+  }));
 
-  core.on("player_killed_post", (ev) => {
+  track(core.on("player_killed_post", (ev) => {
     if (nemesisId > 0 && ev.victim === nemesisId) {
       clearNemesis(nemesisId);
     }
-  });
+  }));
 
   // Nemesis disconnect cleanup (AMXX :77-83)
-  reze.on("player_disconnect", (ev) => {
+  track(reze.on("player_disconnect", (ev) => {
     if (nemesisId > 0 && ev.playerId === nemesisId) {
       clearNemesis(nemesisId);
     }
     lastFirstRound[ev.playerId] = 0;
-  });
+  }));
 }

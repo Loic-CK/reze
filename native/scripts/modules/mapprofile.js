@@ -25,6 +25,7 @@
  *   initMapProfiler()           -> void                (registers map_start /
  *                                                        after_reload handlers)
  */
+import { createSubscriptions } from "../core/lifecycle.js";
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 
@@ -379,18 +380,27 @@ export function getBalance(profile) {
   return profile && profile.balance ? profile.balance : null;
 }
 
+const { track, drain } = createSubscriptions();
+
+export function cleanupMapProfiler() {
+  drain();
+  initialized = false;
+  cachedProfile = null;
+}
+
 /** Registers map_start / after_reload handlers that (re)profile the map. */
 export function initMapProfiler() {
   if (initialized) return;
+  drain();
   initialized = true;
-  reze.on("map_start", () => {
+  track(reze.on("map_start", () => {
     // force=true: rebuild from the live BSP graph instead of reusing a stale
     // cached reze.state/reze.storage profile (updated BSPs / Stripper patches).
     if (isEnabled()) profileCurrentMap(true);
-  });
-  reze.on("after_reload", () => {
+  }));
+  track(reze.on("after_reload", () => {
     if (isEnabled()) profileCurrentMap();
-  });
+  }));
 }
 
 export { SCHEMA_VERSION, STORAGE_NAMESPACE };

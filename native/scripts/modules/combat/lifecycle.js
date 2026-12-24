@@ -1,3 +1,4 @@
+import { createSubscriptions } from "../../core/lifecycle.js";
 import * as reze from "reze";
 import * as cfg from "../../core/config.js";
 import * as core from "../../core/engine.js";
@@ -47,46 +48,56 @@ export function restoreCombatLifecycle() {
   reze.state.del("combat.playerGrenadeBinds");
 }
 
+const { track, drain } = createSubscriptions();
+
+export function cleanupCombat() {
+  drain();
+  state.initialized = false;
+  state.impactGrenadeEnts.clear();
+  for (let id = 1; id < MAX_SLOTS; id++) resetPlayerCombatState(id);
+}
+
 export function initCombat() {
   if (state.initialized) return;
+  drain();
   state.initialized = true;
 
   loadCombatConfig();
   precacheCombatAssets();
 
-  cfg.onReload(() => {
+  track(cfg.onReload(() => {
     loadCombatConfig();
-  });
+  }));
 
-  reze.on("map_start", () => {
+  track(reze.on("map_start", () => {
     state.impactGrenadeEnts.clear();
     loadCombatConfig();
     precacheCombatAssets();
-  });
+  }));
 
-  reze.on("player_putinserver", (p) => {
+  track(reze.on("player_putinserver", (p) => {
     if (p) resetPlayerCombatState(p.id, true);
-  });
+  }));
 
-  reze.on("player_disconnect", (ev) => {
+  track(reze.on("player_disconnect", (ev) => {
     const id = ev.playerId;
     resetPlayerCombatState(id, true);
     for (let i = 1; i < MAX_SLOTS; i++) {
       state.damageTo[i][id] = 0.0;
     }
-  });
+  }));
 
   // player_spawn_post fires BEFORE round_start (the engine respawns players
   // during callNext() between the pre and post events), and addon loadouts
   // (napalm/frost/etc.) bind grenades on spawn. Clear bindings here, BEFORE
   // spawns, so round_start never wipes freshly-bound loadouts.
-  core.on("round_start_pre", () => {
+  track(core.on("round_start_pre", () => {
     for (let id = 1; id < MAX_SLOTS; id++) {
       clearPlayerGrenades(id);
     }
-  });
+  }));
 
-  core.on("round_start", () => {
+  track(core.on("round_start", () => {
     state.impactGrenadeEnts.clear();
     for (let id = 1; id < MAX_SLOTS; id++) {
       // shouldClearGrenades=false: bindings were cleared on round_start_pre
@@ -94,20 +105,20 @@ export function initCombat() {
       // player_spawn_post. Death clears happen in damage.js player_killed_post.
       resetPlayerCombatState(id, false);
     }
-  });
+  }));
 
-  core.on("player_spawn_post", handlePlayerSpawnPost);
-  core.on("infect_pre", handleInfectPre);
-  core.on("infect_post", handleInfectPost);
-  core.on("humanize_post", handleHumanizePost);
-  core.on("player_killed_post", handlePlayerKilledPost);
+  track(core.on("player_spawn_post", handlePlayerSpawnPost));
+  track(core.on("infect_pre", handleInfectPre));
+  track(core.on("infect_post", handleInfectPost));
+  track(core.on("humanize_post", handleHumanizePost));
+  track(core.on("player_killed_post", handlePlayerKilledPost));
 
-  reze.on("player_trace_attack", handlePlayerTraceAttack);
-  reze.on("player_take_damage_impulse", handlePlayerTakeDamageImpulse);
-  reze.on("player_take_damage", handlePlayerTakeDamage);
-  reze.on("player_blind", onPlayerBlind);
+  track(reze.on("player_trace_attack", handlePlayerTraceAttack));
+  track(reze.on("player_take_damage_impulse", handlePlayerTakeDamageImpulse));
+  track(reze.on("player_take_damage", handlePlayerTakeDamage));
+  track(reze.on("player_blind", onPlayerBlind));
 
-  reze.on("grenade_throw", handleGrenadeThrow);
-  reze.on("entity_touch", handleGrenadeTouch);
-  reze.on("grenade_explode", handleGrenadeExplode);
+  track(reze.on("grenade_throw", handleGrenadeThrow));
+  track(reze.on("entity_touch", handleGrenadeTouch));
+  track(reze.on("grenade_explode", handleGrenadeExplode));
 }

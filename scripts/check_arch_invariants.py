@@ -8,7 +8,7 @@ Checks:
   3. py-fastdl-safe-io: ban builtin open() and .read_text()/.read_bytes() in
      scripts/fastdl/*.py (must use fastdl_security.py nofollow helpers).
   4. js-lifecycle-symmetry: every stackLifecycle module in main.js must pair
-     snapshot with restore (except allowlisted legacy entry) and modules missing
+     snapshot with restore and modules missing
      cleanup are ratcheted at <= MAX_LIFECYCLE_MISSING_CLEANUP.
   5. js-no-new-raw-client-command: ban new reze.on("client_command", ...) in
      native/scripts/addons/**/*.js outside shrinking legacy allowlist.
@@ -40,8 +40,8 @@ CPP_BLOCKING_ALLOWLIST = frozenset({
     "native/src/js_bindings/internal.h",
 })
 
-LIFECYCLE_ASYMMETRY_ALLOWLIST = frozenset({"economy"})
-MAX_LIFECYCLE_MISSING_CLEANUP = 18
+LIFECYCLE_ASYMMETRY_ALLOWLIST = frozenset()
+MAX_LIFECYCLE_MISSING_CLEANUP = 6
 
 RAW_CLIENT_COMMAND_ALLOWLIST = frozenset({
     "native/scripts/addons/bosses/runtime.js",

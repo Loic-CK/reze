@@ -15,6 +15,7 @@
  *   getStageHudState(): { enabled, stage, total, stageName, defendActive,
  *                         defendRemaining, defendTotal, nextLabel }
  */
+import { createSubscriptions } from "../core/lifecycle.js";
 import * as reze from "reze";
 import * as cfg from "../core/config.js";
 import * as core from "../core/engine.js";
@@ -142,15 +143,23 @@ function broadcastStageBanner(ev) {
 // Init
 // ============================================================================
 
+const { track, drain } = createSubscriptions();
+
+export function cleanupStageHud() {
+  drain();
+  initialized = false;
+}
+
 /**
  * Register the centralized stage-change banner listener. Repeated calls are no-ops.
  */
 export function initStageHud() {
   if (initialized) return;
+  drain();
   initialized = true;
 
-  core.on("stage_changed", (ev) => {
+  track(core.on("stage_changed", (ev) => {
     if (!isEnabled() || !showBannerEnabled()) return;
     broadcastStageBanner(ev);
-  });
+  }));
 }
