@@ -726,8 +726,11 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         }
     }
     if (m.stuckSec >= .4f && !(shootingBlockingBreakable && m.stuckSec < 2.5f)) {
-        cmd.wishVelocity = RecoveryDirection(h.nav, bot, cmd.wishVelocity.normalized(), m.stuckSec,
-                                             now, m.unstuckSide, m.lastUnstuckFlip) * speed;
+        const bool onBeam = bot.polyRef < h.nav.polyCount &&
+            ((h.nav.polys[bot.polyRef].flags & BeamEdge) || h.nav.polys[bot.polyRef].area == uint8_t(PolyArea::Beam));
+        if (!onBeam || m.stuckSec >= 1.2f || cmd.wishVelocity.length2D() <= 10.f)
+            cmd.wishVelocity = RecoveryDirection(h.nav, bot, cmd.wishVelocity.normalized(), m.stuckSec,
+                                                 now, m.unstuckSide, m.lastUnstuckFlip) * speed;
         cmd.jump = cmd.crouch = true;
     }
     const bool accepted = engine::SetBotMotorCommand(id, &cmd);

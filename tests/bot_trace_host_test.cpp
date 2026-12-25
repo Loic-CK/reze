@@ -181,15 +181,15 @@ void TestLiveEvents(const fs::path& dir) {
     so.Assign(4, 1);
     batch.SoInteract(3, bot, so, 1.5, true);
     so.Assign(4, 6);
-    batch.SoInteract(4, bot, so, 7, true); // Exactly six seconds, still the same assignment.
-    batch.SoInteract(5, bot, so, 7.01, true);
-    batch.SoInteract(6, bot, so, 8, true);
-    so.Assign(-1, 9);
-    batch.SoInteract(7, bot, so, 9, true);
-    so.Assign(4, 10);
-    batch.SoInteract(8, bot, so, 10, true);
-    so.Assign(0, 11);
-    batch.SoInteract(9, bot, so, 18, false); // Timeout even if never in range.
+    batch.SoInteract(4, bot, so, 7.01, true); // Post-interact timeout is 12s; no timeout yet.
+    batch.SoInteract(5, bot, so, 13.01, true);
+    batch.SoInteract(6, bot, so, 14, true);
+    so.Assign(-1, 15);
+    batch.SoInteract(7, bot, so, 15, true);
+    so.Assign(4, 16);
+    batch.SoInteract(8, bot, so, 16, true);
+    so.Assign(0, 17);
+    batch.SoInteract(9, bot, so, 24, false); // Pre-interact timeout (6s) even if never in range.
     batch.StageTriggerFired(10, 90, false);
     batch.StageTriggerFired(11, 91, true);
     batch.InfectionOrDeath(12, bot.id, true);

@@ -40,6 +40,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed flat water-to-water swim link classification, cliff cornering, narrow
+  beam unstuck recovery, and stale trace timeout tests:
+  - Scoped `TraversalState::inWaterExit` in `traversal_fsm.h` to upward links
+    (`end.z > start.z + 8.f`) so flat water-to-water links swim directly
+    without jumping or timing out (dropping `ze_potc_fabi` link failures from
+    `99` to `6`), with `static_assert` test `FlatWaterStartInWaterDoesNotJump`.
+  - Suppressed velocity/previous-direction inertia on sharp dropoff turns and
+    added dropoff-edge counter-braking in `steering.cpp`.
+  - Kept initial unstuck crouch-jumps aimed forward (`stuckSec < 1.2s`) on
+    `BeamEdge` polygons in `brain_host.cpp`.
+  - Updated `tests/bot_trace_host_test.cpp` timestamps to match the `12s`
+    post-interact `SoInteract` timeout and split steering/kinematics tests
+    into `tests/bot_brain_steering_tests.h`.
 - Hardened ReZE Native water-to-water swimming, directional jump takeoffs,
   forward breakable probing, and cliff-safe `allBlocked` steering:
   - Added flat/downward swimming fast path, directional `BuildSpeed` velocity

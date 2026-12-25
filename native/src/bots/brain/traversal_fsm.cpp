@@ -52,6 +52,29 @@ constexpr bool FlatWaterToWaterSwim() {
 }
 static_assert(FlatWaterToWaterSwim());
 
+constexpr bool FlatWaterStartInWaterDoesNotJump() {
+    constexpr OffMeshLink swim{.start={0,0,382}, .end={0,120,382}, .startPoly=1, .endPoly=2,
+                              .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(swim, 8, 1, 2), /*inWater=*/true);
+    if (!s.active || s.inWaterExit || s.phase != TraversalPhase::Align) return false;
+    const auto steer = StepTraversalFsm(s, {
+        .pos={0,10,480}, .vel={}, .curPoly=1, .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f,
+    });
+    if (!steer.active || steer.jump || steer.wishVelocity.y <= 0.f || steer.succeeded || steer.failed) return false;
+    TraversalState sPoly = s;
+    const auto doneByPoly = StepTraversalFsm(sPoly, {
+        .pos={0,50,480}, .vel={}, .curPoly=2, .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f,
+    });
+    if (!doneByPoly.succeeded || doneByPoly.failed || sPoly.active) return false;
+    TraversalState sDist = s;
+    const auto doneByDist = StepTraversalFsm(sDist, {
+        .pos={0,90,480}, .vel={}, .curPoly=1, .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f,
+    });
+    return doneByDist.succeeded && !doneByDist.failed && !sDist.active;
+}
+static_assert(FlatWaterStartInWaterDoesNotJump());
+
 constexpr bool SidewaysVelocityStaysInBuildSpeed() {
     constexpr OffMeshLink jump{.start={0,0,0}, .end={0,96,0}, .startPoly=1, .endPoly=2,
                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};

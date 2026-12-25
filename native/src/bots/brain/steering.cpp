@@ -155,9 +155,13 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
     Vec3 g = XY(target).normalized(), v = XY(vel).normalized();
     const bool hasPrev = FiniteVec(prevDir) && XY(prevDir).lengthSq() > 1e-6f;
     if (hasPrev) prevDir = XY(prevDir).normalized();
+    const bool sharpDropTurn = Drop(n.polys[p]) && v.lengthSq() > 1e-6f && g.dot(v) < 0.6f;
     for (int i = 0; i < kSteeringSectors; ++i) {
-        interest[i] = std::max(0.f,g.dot(kDirs[i])) + 0.25f*std::max(0.f,v.dot(kDirs[i]));
-        if (hasPrev) interest[i] += 0.15f*std::max(0.f,prevDir.dot(kDirs[i]));
+        interest[i] = std::max(0.f,g.dot(kDirs[i]));
+        if (!sharpDropTurn) {
+            interest[i] += 0.25f*std::max(0.f,v.dot(kDirs[i]));
+            if (hasPrev) interest[i] += 0.15f*std::max(0.f,prevDir.dot(kDirs[i]));
+        }
         danger[i] = 0;
     }
     MaskBorders(n,n.polys[p],pos,danger);
@@ -215,6 +219,33 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
                 fb = fb - inward * inward.dot(fb);
         }
         out.direction = fb.lengthSq() > 1e-6f ? fb.normalized() : g;
+    }
+    if (out.direction.lengthSq() > 0 && XY(vel).length() > 60.f) {
+        Vec3 brakeDir = out.direction;
+        bool braked = false;
+        auto brakePoly = [&](const NavPoly& poly) {
+            for (int e = 0; e < poly.vertCount; ++e) {
+                if (poly.neighbors[e] != kBorderDropoff) continue;
+                Vec3 start = n.verts[poly.verts[e]];
+                Vec3 edge = XY(n.verts[poly.verts[(e+1)%poly.vertCount]] - start);
+                float len = edge.length();
+                if (len < 1e-6f) continue;
+                Vec3 along = edge * (1.f / len);
+                Vec3 inward = Perp(along);
+                if (inward.dot(poly.center - start) < 0) inward = inward * -1.f;
+                const float gap = inward.dot(pos - start);
+                const float outwardSpeed = -inward.dot(XY(vel));
+                const float s = along.dot(pos - start);
+                if (gap < 48.f && outwardSpeed > 40.f && s >= -kPlayerRadius && s <= len + kPlayerRadius) {
+                    brakeDir = brakeDir + inward * std::clamp(outwardSpeed / 120.f, 0.5f, 2.0f);
+                    braked = true;
+                }
+            }
+        };
+        brakePoly(n.polys[p]);
+        if (corridor && corridorLen > 1 && corridor[1] < n.polyCount && corridor[1] != p)
+            brakePoly(n.polys[corridor[1]]);
+        if (braked && brakeDir.lengthSq() > 1e-6f) out.direction = brakeDir.normalized();
     }
     if (diagnostics && !out.allBlocked && g.lengthSq() > 0)
         out.steerDivDeg = std::acos(std::clamp(g.dot(out.direction), -1.f, 1.f)) * (180.f/kPi);

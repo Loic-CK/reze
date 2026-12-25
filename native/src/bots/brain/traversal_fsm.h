@@ -113,11 +113,12 @@ inline UpcomingLink FindUpcomingTraversalLink(const NavMeshData& nav, const uint
 constexpr void StartTraversal(TraversalState& s, const UpcomingLink& link, bool inWater) {
     s = {};
     s.active = true;
+    const bool waterExit = inWater && link.end.z > link.start.z + 8.f;
     if (link.type == OffMeshType::Ladder) {
         s.phase = TraversalPhase::LadderClimb;
         s.needsCrouch = false;
     } else {
-        s.phase = inWater ? TraversalPhase::BuildSpeed : TraversalPhase::Align;
+        s.phase = waterExit ? TraversalPhase::BuildSpeed : TraversalPhase::Align;
         s.needsCrouch = link.type == OffMeshType::CrouchJump;
     }
     s.linkId = link.linkId;
@@ -126,7 +127,7 @@ constexpr void StartTraversal(TraversalState& s, const UpcomingLink& link, bool 
     s.start = link.start;
     s.end = link.end;
     s.type = link.type;
-    s.inWaterExit = inWater;
+    s.inWaterExit = waterExit;
     s.requiredSpeed = link.takeoffSpeed;
 }
 
