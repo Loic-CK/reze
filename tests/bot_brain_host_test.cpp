@@ -4,7 +4,6 @@
 #include "bots/brain/nav_io.h"
 #include "bots/brain/trace_types.h"
 #include "bots/brain/traversal_fsm.h"
-
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -15,17 +14,13 @@
 #include <memory>
 #include <numbers>
 #include <random>
-
 using namespace reze::bot_brain;
 using reze::Vec3;
-
 #define CHECK(expr) do { if (!(expr)) { \
     std::fprintf(stderr, "line %d failed: %s\n", __LINE__, #expr); std::exit(1); \
 } } while (false)
-
 namespace {
 bool Near(float x, float y, float tol = 0.001f) { return std::abs(x-y) < tol; }
-
 NavMeshData Grid(int cols, int rows, float w = 100, float h = 100) {
     NavMeshData n;
     n.worldMaxs = {float(cols)*w,float(rows)*h,0};
@@ -51,7 +46,6 @@ NavMeshData Grid(int cols, int rows, float w = 100, float h = 100) {
     BuildSpatialGrid(n);
     return n;
 }
-
 void ReachableGoals() {
     auto n = Grid(5,1);
     n.polys[3].flags |= LethalHazard;
@@ -61,7 +55,6 @@ void ReachableGoals() {
     CHECK(SelectReachableGoals(n,&spawn,1,preferred,2,goals,2) == 1 && goals[0] == 2);
     CHECK(SelectReachableGoals(n,nullptr,0,preferred,4,goals,2) == 2 && goals[0] == 4 && goals[1] == 1);
 }
-
 void Codec() {
     auto n = Grid(2,1);
     n.bspChecksum = 0x12345678;
@@ -136,7 +129,6 @@ void Codec() {
     link.vehicleIdx = -2;
     CHECK(!SerializeNavMesh(n,again));
     link.vehicleIdx = 0;
-
     namespace fs = std::filesystem;
     auto dir = fs::temp_directory_path()/("reze-brain-"+std::to_string(std::random_device{}()));
     CHECK(fs::create_directory(dir));
@@ -166,7 +158,6 @@ void Codec() {
     BuildSpatialGrid(n);
     CHECK(LocatePoly(n,{50,50,45}) == 1);
 }
-
 void Drain(const NavMeshData& n, NavMeshFlowSoA& f) {
     CHECK(UpdateFlowIncremental(n,f,0) == 0);
     int steps = 0;
@@ -176,7 +167,6 @@ void Drain(const NavMeshData& n, NavMeshFlowSoA& f) {
     }
     CHECK(UpdateFlowIncremental(n,f) == 0);
 }
-
 void Capacity() {
     auto n = Grid(64,64);
     CHECK(n.polyCount == kMaxPolys && n.vertCount == kMaxVerts);
@@ -198,7 +188,6 @@ void Capacity() {
     RebuildFlowField(n,*flow,&goal,1);
     CHECK(std::isfinite(flow->flowDist[0]) && flow->nextPoly[0] == goal);
 }
-
 void Doors() {
     auto n = Grid(5,1);
     auto fState = std::make_unique<NavMeshFlowSoA>();
@@ -232,7 +221,6 @@ void Doors() {
     SetPolyFlags(f,2,Passable);
     Drain(n,f);
     CHECK(Near(f.flowDist[0],400));
-
     n.polys[2].flags = 0;
     n.offMeshCount = 1;
     auto& l = n.offMeshLinks.emplace_back(n.polys[1].center,n.polys[3].center,1,3);
@@ -257,7 +245,6 @@ void Doors() {
     RebuildFlowField(n,f,&goal,1);
     CHECK(f.nextPoly[3] == 1);
 }
-
 void CompareRepairs() {
     auto n = Grid(8,6);
     uint16_t goals[]{7,47,kInvalidPoly};
@@ -287,7 +274,6 @@ void CompareRepairs() {
         }
     }
 }
-
 void Congestion() {
     auto n = Grid(3,2);
     auto fState = std::make_unique<NavMeshFlowSoA>();
@@ -307,7 +293,6 @@ void Congestion() {
     Drain(n,f);
     CHECK(f.nextPoly[0] == 1 && Near(f.congestion[1],0));
 }
-
 void CrossingPath() {
     constexpr int cols = 51;
     auto n = Grid(cols,3,20,40);
@@ -345,7 +330,6 @@ void CrossingPath() {
     CHECK(FuseCorridorTail(n,tail,2,4,3) == 3 && tail[2] == 3);
     CHECK(FuseCorridorTail(n,tail,3,4,1) == 1);
 }
-
 void Peak() {
     constexpr float rad = std::numbers::pi_v<float>/180;
     float maxError = 0, discrete = 0;
@@ -360,7 +344,6 @@ void Peak() {
     }
     CHECK(maxError < 0.1f && discrete > 10);
 }
-
 void Context() {
     auto n = Grid(1,1,400,400);
     n.polys[0].neighbors[0] = kBorderDropoff;
@@ -401,7 +384,6 @@ void Context() {
     // East wall at x=64, lookahead 35. Only the downstream polygon owns that wall.
     CHECK(east(25,1) == 0 && east(24,2) == 0 && east(25,2) == 1);
 }
-
 void Funnel() {
     auto n = Grid(3,1,100,30);
     uint16_t path[]{0,1,2};
@@ -424,7 +406,6 @@ void Funnel() {
     CHECK(Near(out.target.y,16) && !out.inBeamMode);
     CHECK(ComputeFunnelTarget(wide,path,1,{50,50,0},{51,50,0},16,out) && out.reachedGoal);
 }
-
 void Jump() {
     auto jump = [](float z, float boost = 0) {
         return EvaluateJumpKinematics({},{80,0,z},800,250,boost);
@@ -438,7 +419,6 @@ void Jump() {
     CHECK(EvaluateJumpKinematics({},{200,0,0}).needsCrouch);
     CHECK(!EvaluateJumpKinematics({},{230,0,0}).feasible);
 }
-
 void Landing() {
     Vec3 pos{}, vel{180,-30,268.33f}, bank{75,25,16};
     constexpr float dt = 1.f/60;
@@ -456,7 +436,6 @@ void Landing() {
     }
     CHECK(vel.z < 0 && pos.z <= bank.z && (pos-bank).length2D() < 10 && vel.length2D() < 30);
 }
-
 void Traversal() {
     using enum TraversalPhase;
     auto n = Grid(3,1);
@@ -502,7 +481,6 @@ void Traversal() {
         else CHECK(result.failed && !s.active && s.phase == Idle);
     }
 }
-
 void Vehicle() {
     VehicleFrame frame{{10,20,30},{17,65,-32},{5,0,0},{0,0,2}};
     Vec3 local{5,17,-6};
@@ -514,7 +492,6 @@ void Vehicle() {
     frame.angles = {0,90,0};
     CHECK(ComputePlatformInheritedVelocity(deck,{1,0,0},frame).distTo({5,21,0}) < 0.001f);
 }
-
 void Lasers() {
     LaserObstacle l{{100,-60,24},{100,60,24},{-200,0,0}};
     auto decide = [&]() { return EvaluateLaserAvoidance({},{},&l,1); };
@@ -551,7 +528,6 @@ void Lasers() {
     CHECK(!EvaluateContextSteering(n,0,{0,0,0},{0,0,0},{inf,0,0},false,nullptr,0,0,interest,danger,steerOut));
 }
 } // namespace
-
 namespace {
 bool ticking = false, visible = true, crouched = false, airborne = false, zombieBehind = false;
 float mockMaxSpeed = 250, mockHp = 100.f, beamHeight = 0;
@@ -561,7 +537,6 @@ std::array<reze::engine::BotMotorCommand, reze::kMaxPlayers+1> commands;
 std::array<reze::engine::BotMotorAck, reze::kMaxPlayers+1> acks;
 reze::BspMapData mapData;
 }
-
 void* operator new(size_t size) {
     CHECK(!ticking);
     if (void* p = std::malloc(size ? size : 1)) return p;
@@ -572,7 +547,6 @@ void operator delete(void* p) noexcept { std::free(p); }
 void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, size_t) noexcept { std::free(p); }
 void operator delete[](void* p, size_t) noexcept { std::free(p); }
-
 namespace reze::bsp {
 const BspMapData& GetCurrent() { return mapData; }
 }
@@ -594,7 +568,8 @@ int GetPlayerMoveType(int) { return 5; }
 int GetPlayerButtons(int) { return (1<<1) | (1<<5) | (1<<10); }
 Vec3 GetEntityAbsMin(int) { return {140,40,0}; }
 Vec3 GetEntityAbsMax(int) { return {160,60,30}; }
-double GetGameTime() { return 20.1; }
+double gameTime = 20.1;
+double GetGameTime() { return gameTime; }
 bool IsPlayerBot(int id) { return id != 2; }
 CsTeam GetPlayerTeam(int id) { return zombieBehind && id == 2 ? CsTeam::Terrorist : CsTeam::CT; }
 Vec3 GetPlayerOrigin(int id) {
@@ -618,7 +593,15 @@ bool SetBotMotorCommand(int id, const BotMotorCommand* cmd) {
 void RecordBotMotorAck(int id, const BotMotorAck& ack) { acks[id] = ack; }
 bool GetBotMotorAck(int id, BotMotorAck& out) { out = acks[id]; return out.msec != 0; }
 void ClearAllBotMotorCommands() { commands.fill({}); acks.fill({}); }
-TraceLineResult TraceLine(const Vec3&, const Vec3&, int id, bool) {
+int barrierHit = -1;
+TraceLineResult TraceLine(const Vec3& eye, const Vec3&, int id, bool ignoreMonsters) {
+    if (id == 1 || id == 32) {
+        CHECK(ignoreMonsters && eye.z == 53);
+        TraceLineResult tr;
+        tr.hitEnt = barrierHit;
+        tr.fraction = barrierHit < 0 ? 1.f : .25f;
+        return tr;
+    }
     CHECK(id == 2);
     ++traces;
     TraceLineResult tr;
@@ -690,6 +673,9 @@ void Runtime() {
     SetEnabled(true);
     CHECK(StartTrace(42) && GetTraceStatus().active);
     OnEntityUse(99, "open");
+    reze::engine::gameTime += .05;
+    OnEntityUse(98, "open");
+    reze::engine::gameTime = 20.1;
     SetTestOverrides(true, true);
     beamHeight = 52; crouched = true;
     tick(13);
@@ -705,6 +691,8 @@ void Runtime() {
     CHECK(trace.read(reinterpret_cast<char*>(&header), sizeof(header)) && header.navHash == 0x3d9856ddu && // Grid(3,1)
           trace.read(reinterpret_cast<char*>(&trigger), sizeof(trigger)) && trigger.entityOrLinkId == 99 &&
           trigger.eventType == static_cast<uint8_t>(TraceEventType::StageTriggerFired));
+    CHECK(trigger.tick == 0 && trace.read(reinterpret_cast<char*>(&trigger), sizeof(trigger)) &&
+          trigger.entityOrLinkId == 98 && trigger.tick == 50);
     CHECK(!commands[1].crouch && commands[1].expiresAt < .16);
     for (int i = 1; i <= 8400; ++i) {
         tick(i*.001);
@@ -728,9 +716,14 @@ void Runtime() {
     CHECK(!commands[1].active && GetStatus().objectCount == 1);
     tick(14);
     CHECK(commands[1].fire && commands[1].hasAimPos && !commands[1].allowCombatAim);
+    reze::engine::barrierHit = 0; tickAll(14.1);
+    CHECK(!commands[1].fire && commands[1].hasAimPos && !commands[1].allowCombatAim);
+    reze::engine::barrierHit = 100; tickAll(14.2);
+    CHECK(commands[1].fire);
+    reze::engine::barrierHit = -1;
     OnEntityBreakableDamage(100, 25);
     OnEntityBreakableKilled(100);
-    for (int i = 1; i <= 8; ++i) tick(14+i*.001);
+    for (int i = 1; i <= 8; ++i) tick(14.2+i*.001);
     CHECK(!commands[1].fire);
     OnRoundStart(); tick(15);
     CHECK(commands[1].fire);
@@ -746,12 +739,21 @@ void Runtime() {
     button.method = reze::BspActivationMethod::Touch;
     OnRoundStart(); tick(15.5);
     CHECK(commands[1].wishVelocity.y > 240 && !commands[1].use && !commands[1].fire);
+    OnEntityTouch(99, "OPEN"); tickAll(15.56);
+    CHECK(commands[1].wishVelocity.y > 240);
+    OnEntityTouch(100, "OPEN"); tickAll(15.62);
+    CHECK(commands[1].wishVelocity.y < 240);
     button.method = reze::BspActivationMethod::Shoot;
     OnRoundStart(); tick(15.75);
     CHECK(commands[1].hasAimPos && commands[1].fire);
     beamHeight = 24; tickAll(15.9);
     CHECK(!commands[1].fire && !commands[1].hasAimPos); // Imminent beam preempts shooting.
     beamHeight = 0; button.method = reze::BspActivationMethod::Use;
+    button.activatorPos = {150,50,36}; OnRoundStart(); tick(15.93);
+    CHECK(commands[1].hasAimPos && !commands[1].use);
+    button.activatorPos = {122,50,36}; OnRoundStart(); tick(15.96);
+    CHECK(commands[1].use);
+    button.activatorPos = {50,75,36};
     OnRoundStart(); CHECK(StartRecording()); tick(16);
     CHECK(GetStatus().zoneCount == 1 && commands[1].use && commands[1].hasAimPos);
     CHECK(SetProfile({.combatSprintSuppress=1}));

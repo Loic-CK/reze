@@ -430,17 +430,18 @@ class CurriculumTests(unittest.TestCase):
             curriculum.run_curriculum(["ze_test"], [3], fast_sim=False, stage_sec=2, seed=123)
         slow = scenarios.pop()
         self.assertIn("SLEEP 2", slow)
+        self.assertFalse(any("sys_timescale" in line for line in slow))
         self.assertFalse(any("host_framerate" in line for line in slow))
         for lines, quota, mode, duration in zip(scenarios, [1, 4, 8, 16],
                                                ["stage0", "stage1", "reset", "reset"], [25, 30, 35, 40]):
             self.assertIn("METAMOD_REPLACE", lines)
             self.assertEqual([s for s in lines if s.startswith("LOAD_METAMOD")],
                              ["LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so"])
-            order = [lines.index(s) for s in ["CMD host_framerate 0.001", f"CMD reze_bot_testmode {mode}",
+            order = [lines.index(s) for s in ["CMD sys_timescale 8", f"CMD reze_bot_testmode {mode}",
                                               f"CMD reze_bot_quota {quota}", "CMD reze_bot_backend native",
                                               "CMD reze_bot_trace start 123", "WAIT_FOR entered the game 20",
                                               f"SLEEP {duration}", "CMD reze_bot_trace stop",
-                                              "CMD host_framerate 0", "CMD quit"]]
+                                              "CMD sys_timescale 1", "CMD quit"]]
             self.assertEqual(order, sorted(order))
 
     def test_dispatch_and_status(self):

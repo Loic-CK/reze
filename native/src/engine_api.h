@@ -1081,6 +1081,7 @@ void OnRoundStartPre();
 void OnRoundStart();
 void OnPlayerDisconnect(int id);
 void OnEntityUse(int ent, const char* targetname);
+void OnEntityTouch(int ent, const char* targetname);
 void OnEntityBreakableDamage(int ent, float remainingHp);
 void OnEntityBreakableKilled(int ent);
 void Tick(double gameTime);

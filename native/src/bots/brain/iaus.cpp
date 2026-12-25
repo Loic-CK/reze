@@ -211,8 +211,13 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
     const float runtime = EvaluateCurve({CurveType::Polynomial,-1,6,0,1},
                                         std::min(state.commitTimerSec / kCommit, 1.f));
     const float bonus = 1.f + (std::max(1.f, profile.commitBonus) - 1.f) * runtime;
-    const bool timedOut = state.activeAction == Action::PressTrigger && state.commitTimerSec >= 8.f;
-    if (timedOut) state.cooldown[static_cast<size_t>(Action::PressTrigger)] = kCooldown;
+    const bool timedOut = (state.activeAction == Action::PressTrigger ||
+                           state.activeAction == Action::ShootBarrier) && state.commitTimerSec >= 8.f;
+    if (timedOut) {
+        state.ignoredObjectIdx = state.assignedObjectIdx;
+        state.ignoredObjectTimerSec = 12.f;
+        state.cooldown[static_cast<size_t>(state.activeAction)] = kCooldown;
+    }
     auto consider = [&](Bid bid) {
         const bool current = !timedOut && Current(state, bid);
         if (!current && bid.action != Action::RetreatFlow && bid.score > 0) {
@@ -232,6 +237,7 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
     };
 
     for (int i = 0; i < reg.objectCount && i < kMaxSmartObjects; ++i) {
+        if (i == state.ignoredObjectIdx && state.ignoredObjectTimerSec > 0.f) continue;
         const auto& o = reg.objects[i];
         if (!Usable(o) || o.linkedPoly >= nav.polyCount) continue;
         const float distance = bot.pos.distTo(o.pos);
@@ -340,6 +346,8 @@ void RunSlotAuction(const NavMeshData& nav, const NavMeshFlowSoA& flow, const Na
         state.zeroConsId = 0;
         state.hysteresisActive = false;
         for (float& cd : state.cooldown) cd = std::max(0.f, FiniteOrZero(cd)-dt);
+        state.ignoredObjectTimerSec = std::max(0.f, state.ignoredObjectTimerSec - dt);
+        if (!state.ignoredObjectTimerSec) state.ignoredObjectIdx = -1;
         state.commitTimerSec = std::clamp(FiniteOrZero(state.commitTimerSec)+dt, 0.f, 10.f);
         const bool valid = bot.id >= 0 && bot.id <= std::numeric_limits<int8_t>::max();
         Bid bid;

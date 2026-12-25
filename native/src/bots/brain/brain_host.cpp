@@ -14,6 +14,7 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -71,7 +72,8 @@ struct HostState {
     size_t count = 0;
     double lastTick = -1, lastSlowTick = -1, lastTickUs = 0;
     int bucket = 0;
-    uint32_t tickCount = 0;
+    double traceStartTime = -1.0;
+    uint32_t lastTraceTickMs = 0;
     std::unique_ptr<TraceBatch> batch;
     uint32_t controlledMask = 0;
 };
@@ -156,10 +158,17 @@ void BindObjects(SmartObjectRegistry& reg, const BspMapData& map) {
     }
 }
 
+uint32_t TraceTickMs(HostState& h, double now) {
+    const double start = h.traceStartTime >= 0.0 ? h.traceStartTime : now;
+    const auto ms = std::clamp((now - start) * 1000.0, 0.0, double(UINT32_MAX));
+    h.lastTraceTickMs = std::max(h.lastTraceTickMs, static_cast<uint32_t>(std::llround(ms)));
+    return h.lastTraceTickMs;
+}
+
 void ClearMotor(HostState& h, int id, int team = 0) {
     auto& m = h.motors[id];
     if (h.batch && m.team != 0 && m.team != team && team == kZombieTeam)
-        h.batch->InfectionOrDeath(h.tickCount, id, true);
+        h.batch->InfectionOrDeath(TraceTickMs(h, engine::GetGameTime()), id, true);
     h.controlledMask &= ~(1u << (id - 1));
     ReleaseBotSlots(h.reg, static_cast<int8_t>(id));
     m = {};
@@ -472,7 +481,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     auto& m = h.motors[id];
     const bool alive = Alive(id);
     if (!alive || !engine::IsPlayerBot(id)) {
-        if (h.batch && !alive && m.controlled) h.batch->InfectionOrDeath(h.tickCount, id, false);
+        if (h.batch && !alive && m.controlled) h.batch->InfectionOrDeath(TraceTickMs(h, now), id, false);
         if (m.controlled || m.team) ClearMotor(h, id);
         return;
     }
@@ -542,7 +551,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
             m.nextSearch = now;
         }
         if (step.failed || step.succeeded) {
-            if (h.batch) h.batch->LinkTraverse(h.tickCount, bot, linkId, step.failed);
+            if (h.batch) h.batch->LinkTraverse(TraceTickMs(h, now), bot, linkId, step.failed);
             m.ClearPath();
         }
     }
@@ -589,12 +598,18 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
                 cmd.hasAimPos = true;
                 cmd.allowCombatAim = false;
                 cmd.aimPos = obj.pos;
-                const auto dist = engine::GetPlayerOrigin(id).distTo(obj.pos);
+                const auto origin = engine::GetPlayerOrigin(id);
+                const auto dist = origin.distTo(obj.pos);
                 const bool shoot = (obj.flags & RequiresShoot) || d.activeAction == BotActionId::ShootBarrier;
                 const bool use = (obj.flags & RequiresUse) ||
                                  (!(obj.flags & RequiresTouch) && d.activeAction == BotActionId::PressTrigger);
-                cmd.fire = shoot && dist <= 900;
-                cmd.use = use && dist <= 128;
+                if (shoot && dist <= 900) {
+                    const auto eye = origin + engine::GetPlayerViewOfs(id);
+                    const auto tr = engine::TraceLine(eye, obj.pos, id, true);
+                    cmd.fire = !tr.startSolid && !tr.allSolid &&
+                               (tr.hitEnt == obj.entityId || tr.fraction >= .99f);
+                }
+                cmd.use = use && dist <= 72;
             }
         }
     }
@@ -666,8 +681,9 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         const bool interactive = d.activeAction == BotActionId::PressTrigger ||
                                  d.activeAction == BotActionId::ShootBarrier;
         if (interactive && idx >= 0 && idx < h.reg.objectCount && (h.reg.objects[idx].flags & Active))
-            h.batch->SoInteract(h.tickCount, bot, m.assignment, now, accepted && (cmd.use || cmd.fire));
-        h.batch->Capture(m.trace, h.tickCount, now, bot, d, m.stuckSec, dist, !inAir, cmd.wishVelocity,
+            h.batch->SoInteract(TraceTickMs(h, now), bot, m.assignment, now,
+                accepted && (cmd.use || cmd.fire || (touchOnly && (h.reg.objects[idx].pos - pos).length() <= 64.f)));
+        h.batch->Capture(m.trace, TraceTickMs(h, now), now, bot, d, m.stuckSec, dist, !inAir, cmd.wishVelocity,
                          laser, traversal.active ? traversal.linkId : kInvalidLink, &ack, inWater);
     }
 }
@@ -733,8 +749,33 @@ void OnPlayerDisconnect(int id) {
     else engine::SetBotMotorCommand(id, nullptr);
 }
 
+static bool MatchName(const SmartObject& o, std::string_view name) {
+    if (name.empty() || name.size() >= sizeof(o.targetname) || o.targetname[name.size()]) return false;
+    for (size_t i = 0; i < name.size(); ++i)
+        if (!o.targetname[i] || std::tolower(static_cast<unsigned char>(name[i])) !=
+            std::tolower(static_cast<unsigned char>(o.targetname[i]))) return false;
+    return true;
+}
+
+void OnEntityTouch(int ent, const char* targetname) {
+    if (!host || !enabled) return;
+    const std::string_view name = targetname ? targetname : "";
+    for (int i = 0; i < host->reg.objectCount; ++i) {
+        const auto& obj = host->reg.objects[i];
+        if (obj.activityTag != PressTrigger || !(obj.flags & Active) || !(obj.flags & RequiresTouch)) continue;
+        const bool matched = obj.entityId >= 0 ? ent == obj.entityId : MatchName(obj, name);
+        if (!matched) continue;
+        if (host->batch) host->batch->StageTriggerFired(TraceTickMs(*host, engine::GetGameTime()), ent, false);
+        RecordEntity(ent, DemoEventType::EntityUse, name);
+        const auto prevReleasedMask = ReleasedZoneMask(*host);
+        OnTriggerActivated(host->reg, host->flow, ent, obj.entityId >= 0 ? "" : name);
+        EmitReleasedZones(*host, prevReleasedMask);
+        return;
+    }
+}
+
 void OnEntityUse(int ent, const char* targetname) {
-    if (host && host->batch) host->batch->StageTriggerFired(host->tickCount, ent, false);
+    if (host && host->batch) host->batch->StageTriggerFired(TraceTickMs(*host, engine::GetGameTime()), ent, false);
     RecordEntity(ent, DemoEventType::EntityUse, targetname ? targetname : "");
     if (!host || !enabled) return;
     const auto prevReleasedMask = ReleasedZoneMask(*host);
@@ -751,7 +792,7 @@ void OnEntityBreakableDamage(int ent, float remainingHp) {
 }
 
 void OnEntityBreakableKilled(int ent) {
-    if (host && host->batch) host->batch->StageTriggerFired(host->tickCount, ent, true);
+    if (host && host->batch) host->batch->StageTriggerFired(TraceTickMs(*host, engine::GetGameTime()), ent, true);
     RecordEntity(ent, DemoEventType::BreakableKilled, "");
     if (!host || !enabled) return;
     const auto prevReleasedMask = ReleasedZoneMask(*host);
@@ -775,7 +816,8 @@ bool StartTrace(uint32_t seed) {
     auto& h = *host;
     if (!trace_ring::Start(h.cstrikeDir, h.mapName, h.nav.bspChecksum, seed, nullptr, h.navHash)) return false;
     h.batch = std::move(batch);
-    h.tickCount = 0;
+    h.traceStartTime = engine::GetGameTime();
+    h.lastTraceTickMs = 0;
     for (auto& m : h.motors) {
         m.trace = {};
         m.assignment = {};
@@ -869,7 +911,6 @@ void Tick(double now) {
     if (now < h.lastSlowTick || now < h.lastTick) ResetMotors();
     const auto start = std::chrono::steady_clock::now();
     h.lastTick = now;
-    if (h.batch) ++h.tickCount;
     UpdateFlowIncremental(h.nav, h.flow, kDirtyBudgetPerTick);
     LaserObstacle obstacles[16];
     const auto count = Think(h, now, obstacles);
@@ -877,7 +918,7 @@ void Tick(double now) {
         Drive(h, h.bucket * TraceBatch::kBucketSize + i, now, obstacles, count);
     h.bucket = (h.bucket + 1) % 8;
     h.lastTickUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
-    if (h.batch) h.batch->Flush(h.tickCount, h.lastTickUs);
+    if (h.batch) h.batch->Flush(TraceTickMs(h, now), h.lastTickUs);
 }
 
 } // namespace reze::bot_brain

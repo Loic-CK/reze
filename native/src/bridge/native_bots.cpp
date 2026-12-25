@@ -25,6 +25,8 @@ struct NativeBotSlot {
     int chatMode = 1;
     float accumSec = 0;
     bool lastJumpButton = false;
+    bool lastAttackButton = false;
+    bool lastUseButton = false;
     Vec3 lastOrigin{};
     double lastMoveTime = -1;
     float stuckTime = 0;
@@ -199,7 +201,7 @@ void Pump(int id, NativeBotSlot& slot, double now) {
     slot.accumSec = std::clamp(slot.accumSec - dt, 0.f, 0.05f);
     float angles[] = {ent->v.v_angle.x, ent->v.v_angle.y, 0};
     if (!engine::IsPlayerAlive(id)) {
-        slot.lastJumpButton = false;
+        slot.lastJumpButton = slot.lastAttackButton = slot.lastUseButton = false;
         engine::SetBotMotorCommand(id, nullptr);
         slot.lastMoveTime = -1;
         slot.stuckTime = 0;
@@ -230,6 +232,7 @@ void Pump(int id, NativeBotSlot& slot, double now) {
     slot.stuckTime = static_cast<float>(now - slot.lastMoveTime);
 
     constexpr float rad = std::numbers::pi_v<float> / 180.f;
+    const auto w = Weapon(id);
     CombatDecision decision{};
     if (disabled) {
         auto& view = slot.combat;
@@ -239,7 +242,7 @@ void Pump(int id, NativeBotSlot& slot, double now) {
         angles[0] = view.currentPitch;
         angles[1] = view.currentYaw;
     } else {
-        decision = EvaluateCombat(eye, wish, zombie, slot.difficulty, Weapon(id), near.enemies,
+        decision = EvaluateCombat(eye, wish, zombie, slot.difficulty, w, near.enemies,
             near.enemyCount, near.allies, near.allyCount, dt, now, id, slot.combat);
         angles[0] = decision.aimPitch;
         angles[1] = decision.aimYaw;
@@ -266,12 +269,24 @@ void Pump(int id, NativeBotSlot& slot, double now) {
     if (combatAllowed && decision.reload) buttons |= IN_RELOAD;
     const unsigned short requestedButtons = buttons;
     const auto oldButtons = static_cast<uint16_t>(ent->v.oldbuttons);
+    if (hasMc && mc.fire) {
+        if (!w.isMelee && !w.isGriefWeapon && w.clip == 0) {
+            buttons |= IN_RELOAD;
+            buttons &= ~IN_ATTACK;
+        } else if (w.isGriefWeapon || ((w.isPistol || w.isShotgun || w.isSniper) &&
+                                      ((oldButtons & IN_ATTACK) || slot.lastAttackButton))) {
+            buttons &= ~IN_ATTACK;
+        }
+    }
+    if ((buttons & IN_USE) && ((oldButtons & IN_USE) || slot.lastUseButton)) buttons &= ~IN_USE;
     // PM_Jump needs a release on land, while swimming uses held jump.
     if ((buttons & IN_JUMP) && (ent->v.flags & FL_ONGROUND) && ent->v.waterlevel < 2 &&
         ((oldButtons & IN_JUMP) || slot.lastJumpButton)) {
         buttons &= ~IN_JUMP;
     }
     slot.lastJumpButton = (buttons & IN_JUMP) != 0;
+    slot.lastAttackButton = (buttons & IN_ATTACK) != 0;
+    slot.lastUseButton = (buttons & IN_USE) != 0;
     g_engfuncs.pfnRunPlayerMove(ent, angles, forward, side, wish.z, buttons, 0, msec);
     if (!slot.owned) return; // A movement callback may have disconnected the bot.
 

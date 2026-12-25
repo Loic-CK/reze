@@ -22,6 +22,7 @@ HLDS = Path(os.environ.get("REZE_HLDS_ROOT", ROOT)) / "hlds"
 MAPS_DIR = HLDS / "cstrike/maps"
 NAV_DIR = Path("nav")
 DEFAULT_STAGES = (-1, 0, 1, 2)
+FAST_SIM_TIMESCALE = 8
 _STOPPED = re.compile(r"\[ReZE Brain\] stopped=1\b[^\r\n]*? path=([^\r\n]+?\.rezetrace)(?=\s|$)")
 
 
@@ -62,8 +63,9 @@ def _verify(name, maps_dir, nav_dir, navbake):
     return report, None, proc.returncode
 
 
+# ReHLDS dedicated servers skip host_framerate in Host_FilterTime. Live tests with
+# sys_timescale 8 showed ~5.5x wall-clock speedup with ~17-18 ms pm_msec physics.
 def _scenario(spec, seed, fast_sim, wall_sec, *, profile: dict[str, float] | None = None):
-    # At 1000 Hz a fixed 1 ms frame does not guarantee any wall-clock speedup.
     lines = [
         f"TIMEOUT {90 + math.ceil(wall_sec)}",
         "METAMOD_REPLACE",
@@ -72,7 +74,7 @@ def _scenario(spec, seed, fast_sim, wall_sec, *, profile: dict[str, float] | Non
         "SLEEP 1",
     ]
     if fast_sim:
-        lines.append("CMD host_framerate 0.001")
+        lines.append(f"CMD sys_timescale {FAST_SIM_TIMESCALE}")
     # Set quota before switching backends so reconciliation never seeds the default roster.
     lines.append(f"CMD reze_bot_testmode {spec.testmode}")
     if profile is not None:
@@ -94,7 +96,7 @@ def _scenario(spec, seed, fast_sim, wall_sec, *, profile: dict[str, float] | Non
         r"WAIT_FOR \[ReZE Brain\] stopped=1 10",
     ])
     if fast_sim:
-        lines.append("CMD host_framerate 0")
+        lines.append("CMD sys_timescale 1")
     lines.extend([
         "CMD quit",
         rf"EXPECT \[ReZE Brain\] testmode={spec.testmode}",

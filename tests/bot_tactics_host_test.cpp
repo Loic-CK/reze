@@ -343,8 +343,18 @@ void TriggerCommitment() {
     run(0);
     CHECK(state.activeAction == A::ShootBarrier && !state.hysteresisActive);
     CHECK(state.runnerUpAction == A::PressTrigger && Near(state.runnerUpScore,inlineScore));
-    run(12);
-    CHECK(state.commitTimerSec == 10 && !state.hysteresisActive);
+    button.entityId = -1;
+    run(7.75f);
+    CHECK(state.activeAction == A::ShootBarrier && Near(state.commitTimerSec,7.75f));
+    run(.25f);
+    CHECK(state.activeAction == A::RetreatFlow && !barrier.claimedMask);
+    CHECK(state.ignoredObjectIdx == 2 && state.ignoredObjectTimerSec == 12.f);
+    CHECK(state.cooldown[static_cast<size_t>(A::ShootBarrier)] > 0);
+    run(11.75f);
+    CHECK(state.activeAction == A::RetreatFlow && Near(state.ignoredObjectTimerSec,.25f));
+    run(.25f);
+    CHECK(state.activeAction == A::ShootBarrier && state.ignoredObjectIdx == -1);
+    button.entityId = 10;
     barrier.entityId = -1;
     run(0);
     CHECK(state.activeAction == A::PressTrigger && state.commitTimerSec == 0);
@@ -356,6 +366,8 @@ void TriggerCommitment() {
     run(0);
     CHECK(state.activeAction == A::RetreatFlow);
     run(.5f);
+    CHECK(state.activeAction == A::RetreatFlow && state.ignoredObjectIdx == 0);
+    run(11.5f);
     CHECK(state.activeAction == A::PressTrigger);
 }
 

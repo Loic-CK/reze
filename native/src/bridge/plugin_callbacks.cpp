@@ -369,6 +369,10 @@ void MM_Touch(edict_t* pentTouched, edict_t* pentOther) {
         if (res == reze::HookResult::Supercede) {
             RETURN_META(MRES_SUPERCEDE);
         }
+        if (isPlayerTouch && pentTouched && !pentTouched->free) {
+            reze::bot_brain::OnEntityTouch(entIdx, pentTouched->v.targetname == 0 ? "" :
+                                                   STRING(pentTouched->v.targetname));
+        }
     }
 
     RETURN_META(MRES_IGNORED);

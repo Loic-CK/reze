@@ -38,6 +38,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     unique bridge jumps when replacing redundant links at `kMaxOffMeshLinks`
     (`ghost_io.cpp`).
 
+### Fixed
+
+- Fixed ReZE Native smart-object interaction deadlocks across real ZE maps:
+  - Added rising-edge pulses for semi-auto/shotgun/sniper `IN_ATTACK` and
+    `IN_USE`, plus empty-magazine `IN_RELOAD` and grief-weapon suppression
+    during `ShootBarrier` (`native/src/bridge/native_bots.cpp`).
+  - Forwarded non-player `OnEntityTouch` contacts to
+    `reze::bot_brain::OnEntityTouch` for `RequiresTouch` triggers with strict
+    live `entityId` matching (`engine_api.h`, `plugin_callbacks.cpp`,
+    `brain_host.cpp`).
+  - Added 8-second interaction timeouts with 12-second per-object backoff for
+    both `PressTrigger` and `ShootBarrier` (`tactical_types.h`, `iaus.cpp`),
+    LOS-gated `ShootBarrier` firing (`!startSolid && !allSolid` and
+    `hitEnt == obj.entityId || fraction >= 0.99`), aligned `IN_USE` range with
+    GoldSrc `MAX_PLAYER_USE_RADIUS` (`72u`), checked 3D proximity for touch
+    `SoInteract` telemetry, and switched trace `tick` to monotonic game-time ms
+    (`TraceTickMs`).
+  - Switched `scripts/bot_qa/curriculum.py` fast-sim from no-op
+    `host_framerate 0.001` to ReHLDS `sys_timescale 8` (~5.2×–5.7× real
+    wall-clock speedup with ~17–19 ms `pm_msec` physics), resetting to `1`
+    before exit.
+
 - Implemented ReZE Native bot brain Phase 3 (complete telemetry, live event
   emitters, stage-specific checkpoints, fault-injection suite & strict
   optimizer/SPRT gates):

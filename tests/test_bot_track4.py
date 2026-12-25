@@ -298,7 +298,7 @@ METAMOD_REPLACE
 LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
 WAIT_FOR Log file started 25
 SLEEP 1
-CMD host_framerate 0.001
+CMD sys_timescale 8
 CMD reze_bot_testmode reset
 CMD reze_bot_quota 8
 CMD reze_bot_backend native
@@ -308,7 +308,7 @@ SLEEP 20
 CMD reze_bot_status
 CMD reze_bot_trace stop
 WAIT_FOR \[ReZE Brain\] stopped=1 10
-CMD host_framerate 0
+CMD sys_timescale 1
 CMD quit
 EXPECT \[ReZE Brain\] testmode=reset
 EXPECT \[ReZE Brain\] Trace started

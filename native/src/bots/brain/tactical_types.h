@@ -82,6 +82,8 @@ struct ResponseCurve {
 struct BotDecisionState {
     BotActionId activeAction = BotActionId::RetreatFlow;
     int8_t assignedObjectIdx = -1, assignedSlot = -1;
+    int8_t ignoredObjectIdx = -1;
+    float ignoredObjectTimerSec = 0.f;
     float commitTimerSec = 0, actionScore = 0;
     float cooldown[kMaxActions]{};
     uint16_t goalPoly = kInvalidPoly;
