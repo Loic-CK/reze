@@ -234,6 +234,13 @@ EXPECT \[ReZE Bots\] backend=native available=true .*bots=8 quota=
         self.assertIn("testmode reset\nCMD reze_bot_profile defendBias=2 combatSprintSuppress=0.000001\n",
                       scenario)
         self.assertIn(r"EXPECT \[ReZE Brain\] profile=ok", scenario)
+        packed = curriculum._scenario(*args, profile=optimize.DEFAULT_BRAIN_PROFILE)
+        self.assertIn('testmode reset\nCMD reze_bot_profile pack "1,1,1,1,1,1.15,1,0.6,5,2000,1.5,1.5,40,0"\n',
+                      packed)
+        self.assertTrue(all(len(line) <= 200 for line in packed.splitlines()))
+        worst = dict.fromkeys(optimize.PROFILE_SPECS, 1.23456)
+        worst.update(triggerRadius=2123.45, stuckDecayPerSec=123.456, combatSprintSuppress=0.123456)
+        self.assertTrue(all(len(line) <= 200 for line in curriculum._scenario(*args, profile=worst).splitlines()))
 
     def test_stage_rows(self):
         with patch.object(curriculum, "_server", return_value=(None, None, 1)) as server:

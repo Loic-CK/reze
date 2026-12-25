@@ -244,16 +244,28 @@ function syncYapbCvars(behavior, seeding, breakableHealthLimitOverride, ignoreEn
   return true;
 }
 
-const PROFILE_KEYS = new Set([
+const PROFILE_KEY_LIST = [
   "retreatBias", "defendBias", "triggerBias", "barrierBias", "vehicleBias", "commitBonus",
   "congestionWeight", "bailoutMarginSec", "cooldownExponent", "triggerRadius",
   "steerDangerHorizon", "laserHorizonSec", "stuckDecayPerSec", "combatSprintSuppress",
-]);
+];
+const PROFILE_KEYS = new Set(PROFILE_KEY_LIST);
+const DECIMAL_RE = /^-?\d+(?:\.\d+)?$/;
 
 export function runProfileCommand(args, bots, print) {
-  if (!args.length) return print("Usage: reze_bot_profile reset | key=value ...");
+  if (!args.length) return print("Usage: reze_bot_profile reset | pack v1,...,v14 | key=value ...");
   const profile = {};
-  if (!(args.length === 1 && args[0] === "reset")) {
+  if (args[0] === "pack") {
+    if (args.length !== 2) return print("profile=invalid");
+    const parts = args[1].split(",");
+    if (parts.length !== PROFILE_KEY_LIST.length) return print("profile=invalid");
+    for (let i = 0; i < parts.length; ++i) {
+      if (!DECIMAL_RE.test(parts[i])) return print("profile=invalid");
+      const value = Number(parts[i]);
+      if (!Number.isFinite(value)) return print("profile=invalid");
+      profile[PROFILE_KEY_LIST[i]] = value;
+    }
+  } else if (!(args.length === 1 && args[0] === "reset")) {
     for (const arg of args) {
       const match = /^([a-zA-Z][a-zA-Z0-9]*)=(-?\d+(?:\.\d+)?)$/.exec(arg);
       if (!match || !PROFILE_KEYS.has(match[1]) || match[1] in profile) return print("profile=invalid");

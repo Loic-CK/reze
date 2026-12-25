@@ -7,7 +7,6 @@ import re
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from decimal import Decimal
 from pathlib import Path
 from typing import NamedTuple
 
@@ -76,12 +75,11 @@ def _scenario(spec, seed, fast_sim, wall_sec, *, profile: dict[str, float] | Non
     if profile is not None:
         from . import optimize
         args = optimize.profile_to_cli_args(profile)
-        # The native console parser accepts decimal literals without exponents.
-        for i, arg in enumerate(args):
-            key, value = arg.split("=")
-            if "e" in value:
-                args[i] = f"{key}={Decimal(value):f}"
-        lines.append("CMD reze_bot_profile " + (" ".join(args) or "reset"))
+        cmd = "CMD reze_bot_profile " + (" ".join(args) or "reset")
+        if len(cmd) > 200:
+            # Quote so GoldSrc COM_Parse keeps commas inside a single argv token.
+            cmd = f'CMD reze_bot_profile pack "{optimize.profile_to_pack_arg(profile)}"'
+        lines.append(cmd)
     lines.extend([
         f"CMD reze_bot_quota {spec.quota}",
         "CMD reze_bot_backend native",

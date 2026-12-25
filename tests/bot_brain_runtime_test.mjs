@@ -126,19 +126,33 @@ assert.match(prints.at(-1), /brain=native\(polys=123,objs=7\)$/);
 
 const profile = commands.get("reze_bot_profile");
 profile();
-assert.match(prints.at(-1), /Usage: reze_bot_profile reset \| key=value \.\.\.$/);
+assert.match(prints.at(-1), /Usage: reze_bot_profile reset \| pack v1,\.\.\.,v14 \| key=value \.\.\.$/);
 profile(["reset"]);
 assert.match(prints.at(-1), /profile=ok$/);
 profile(["triggerRadius=400", "combatSprintSuppress=0.75", "defendBias=1"]);
 assert.match(prints.at(-1), /profile=ok$/);
+profile(["pack", "1.1,1.2,1.3,1.4,1.5,1.6,1.7,0.8,6,1800,1.4,1.6,55,0.25"]);
+assert.match(prints.at(-1), /profile=ok$/);
 for (const args of [["nope=1"], ["triggerRadius=500", "triggerRadius=600"], ["reset", "triggerBias=1"],
+                    ["pack"], ["pack", "1,2,3"], ["pack", "1,1,1,1,1,1,1,1,1,1,1,1,1,bad"],
+                    ["pack", "1,1,1,1,1,1,1,1,1,1,1,1,1,1e0"], ["pack", "1,1,1,1,1,1,1,1,1,1,1,1,1,1", "extra"],
                     ["triggerBias"], ["triggerBias=.5"], ["triggerBias=2e0"], ["triggerBias=" + "9".repeat(400)]]) {
   profile(args);
   assert.match(prints.at(-1), /profile=invalid$/);
 }
 profile(["triggerRadius=399"]);
 assert.match(prints.at(-1), /profile=invalid$/);
-assert.deepEqual(profiles, [{}, { triggerRadius: 400, combatSprintSuppress: 0.75, defendBias: 1 }, { triggerRadius: 399 }]);
+assert.deepEqual(profiles, [
+  {},
+  { triggerRadius: 400, combatSprintSuppress: 0.75, defendBias: 1 },
+  {
+    retreatBias: 1.1, defendBias: 1.2, triggerBias: 1.3, barrierBias: 1.4, vehicleBias: 1.5,
+    commitBonus: 1.6, congestionWeight: 1.7, bailoutMarginSec: 0.8, cooldownExponent: 6,
+    triggerRadius: 1800, steerDangerHorizon: 1.4, laserHorizonSec: 1.6, stuckDecayPerSec: 55,
+    combatSprintSuppress: 0.25,
+  },
+  { triggerRadius: 399 },
+]);
 
 ghostLoaded = true;
 commands.get("reze_bot_status")();

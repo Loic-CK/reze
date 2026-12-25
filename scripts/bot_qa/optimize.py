@@ -3,6 +3,7 @@
 import math
 import random
 import re
+from decimal import Decimal
 from statistics import fmean
 
 from . import curriculum, sprt
@@ -48,8 +49,18 @@ def clip_profile(profile: dict) -> dict[str, float]:
     return _profile(profile, True, True)
 
 
+def _fmt_decimal(value: float) -> str:
+    text = f"{value:.6g}"
+    return f"{Decimal(text):f}" if "e" in text else text
+
+
 def profile_to_cli_args(profile: dict) -> list[str]:
-    return [f"{k}={v:.6g}" for k, v in validate_profile(profile).items()]
+    return [f"{k}={_fmt_decimal(v)}" for k, v in validate_profile(profile).items()]
+
+
+def profile_to_pack_arg(profile: dict) -> str:
+    full = validate_profile(profile, fill_defaults=True)
+    return ",".join(_fmt_decimal(full[k]) for k in PROFILE_SPECS)
 
 
 def partition_maps(maps, *, train_maps=None, val_maps=None, holdout_maps=None, seed=42):
