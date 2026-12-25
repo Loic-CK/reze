@@ -22,11 +22,13 @@ struct Span {
 };
 
 using Column = std::vector<Span>;
+struct Barrier { int x, y, dir; float low, high; };
 struct Grid {
     Vec3 origin;
     float size;
     int width, height;
     std::vector<Column> columns;
+    std::vector<Barrier> barriers;
 
     const Column& at(int x, int y) const { return columns[size_t(y*width+x)]; }
     Column& at(int x, int y) { return columns[size_t(y*width+x)]; }

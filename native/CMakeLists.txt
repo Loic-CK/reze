@@ -330,6 +330,7 @@ target_link_libraries(reze_ez_amxx_i386 PRIVATE
 # Optional C++ host unit tests (registered with CTest)
 set(REZE_NAVBAKE_SOURCES
     src/bots/brain/bsp_geometry.cpp
+    src/bots/brain/bsp_collision.cpp
     src/bots/brain/nav_baker.cpp
     src/bots/brain/nav_baker_links.cpp
     src/bots/brain/nav_flow.cpp
@@ -376,6 +377,7 @@ if(REZE_BUILD_HOST_TESTS)
         endif()
     endfunction()
 
+    reze_host_test(bsp_collision_host_test host src/bots/brain/bsp_geometry.cpp src/bots/brain/bsp_collision.cpp)
     reze_host_test(nav_baker_host_test host ${REZE_NAVBAKE_SOURCES})
     reze_host_test(nav_verify_host_test host ${REZE_NAVBAKE_SOURCES})
     reze_host_test(ghost_miner_host_test host ${REZE_NAVMINE_SOURCES})

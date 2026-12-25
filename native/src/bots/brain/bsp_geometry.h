@@ -1,6 +1,6 @@
 #pragma once
 
-#include "nav_types.h"
+#include "bsp_collision.h"
 #include <string>
 
 namespace reze::bot_brain {
@@ -35,6 +35,7 @@ struct BspGeometry {
     std::vector<BspEntityVolume> ladders, vehicles;
     std::vector<BspEntityVolume> objectives;
     std::vector<BspEntityVolume> teleports, teleportTargets;
+    BspCollisionData collision;
 };
 
 bool LoadBspGeometry(const std::string& bspPath, BspGeometry& out, std::string* err = nullptr);

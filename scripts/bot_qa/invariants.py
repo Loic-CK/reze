@@ -88,7 +88,13 @@ def _motion(frames):
             arc = 0.0
             continue
         if window:
-            arc += math.dist(window[-1][0].pos, f.pos)
+            step = math.dist(window[-1][0].pos, f.pos)
+            if step > 80.0:
+                # A respawn or teleport starts a new path at this frame.
+                window.clear()
+                arc = 0.0
+            else:
+                arc += step
         window.append((f, arc))
         while f.tick - window[0][0].tick > 4000:
             window.popleft()
@@ -157,7 +163,10 @@ def compute_kpis(trace: TraceData) -> TraceKpis:
     n = len(states)
     k.flow_disconnect_ratio = sum(map(disconnected, states)) / n
     k.stall_ratio = sum(map(stalled, states)) / n
-    k.unmasked_zero_ratio = sum(f.unmasked_sectors == 0 for f in states) / n
+    k.unmasked_zero_ratio = sum(
+        f.unmasked_sectors == 0 and (f.danger_max_q8 > 0 or f.interest_max_q8 > 0)
+        for f in states
+    ) / n
     k.mean_steer_div_deg = sum(f.steer_div_deg for f in states) / n
     k.zero_cons_ratio = sum(f.zero_cons_id != 0 for f in states) / n
     colr = [f.colr_pct for f in states if not (f.hold_state_flags & HOLD_DEFEND_BIT)]
@@ -169,10 +178,10 @@ def compute_kpis(trace: TraceData) -> TraceKpis:
     return k
 
 
-def attribute_failure(kpis: TraceKpis, verify_report: dict | None = None) -> Attribution:
-    k = kpis
-    if not k.state_count:
-        return Attribution(0, "NO_DATA", False, ["No state frames"])
+def attribute_failure(kpis: TraceKpis | dict, verify_report: dict | None = None) -> Attribution:
+    k = TraceKpis(**kpis) if isinstance(kpis, dict) else kpis
+    if k.state_count < 10:
+        return Attribution(0, "INSUFFICIENT_EVIDENCE", False, ["Insufficient telemetry frames (<10)"])
     if k.p99_tick_cpu_us >= 650:
         return Attribution(0, "PERF_BUDGET", False, [f"p99 CPU {k.p99_tick_cpu_us} µs ≥ 650 µs"])
 
@@ -204,6 +213,8 @@ def attribute_failure(kpis: TraceKpis, verify_report: dict | None = None) -> Att
         reasons.append("Mean steering divergence exceeded 75°")
     if k.tortuosity_livelock:
         reasons.append("Path tortuosity exceeded 3×")
+    if k.spawn_dwell_sec > 12.0 and k.flow_progress_pct < 5.0:
+        reasons.append("Spawn dwell >12s with negligible progress")
     if reasons:
         return Attribution(4, "LOCOMOTION_STEERING", False, reasons)
     if k.colr_pct > 25 and k.flow_progress_pct < 25:

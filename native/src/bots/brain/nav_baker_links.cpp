@@ -7,7 +7,6 @@
 #include <queue>
 #include <tuple>
 #include <unordered_map>
-#include <unordered_set>
 
 namespace reze::bot_brain::baker {
 namespace {
@@ -68,12 +67,13 @@ float WaterTopOf(const Grid& g, const NavMeshData& nav, const NavPoly& p, Vec3 s
     return sample.z;
 }
 
-bool ClearArc(const Grid& g, Vec3 a, Vec3 b, const JumpPlan& plan, const BakeConfig& cfg, bool swimExit) {
+bool ClearArc(const BspCollisionData& collision, const Grid& g, Vec3 a, Vec3 b, const JumpPlan& plan,
+              const BakeConfig& cfg, bool swimExit) {
     float rise = std::sqrt(2*kGoldSrcJumpApex/kDefaultGravity);
     float height = plan.needsCrouch ? kCrouchHeight : cfg.agentHeight;
     const float apex = a.z + kGoldSrcJumpApex + (plan.needsCrouch ? kDuckLift : 0.f);
     const bool upward = b.z > a.z + cfg.stepHeight;
-    if (upward) {
+    if (!collision.hasClipnodes && upward) {
         // Rise vertically at takeoff, but allow entering a CrouchOnly ledge at b.z + height.
         for (int end = 0; end < 2; ++end) {
             const Vec3 point = end ? b : a;
@@ -87,25 +87,29 @@ bool ClearArc(const Grid& g, Vec3 a, Vec3 b, const JumpPlan& plan, const BakeCon
     int samples = std::max({4, int(std::ceil(2*plan.horizontalDist/g.size)),
                             int(std::ceil(2*fallSpeed*plan.airTimeSec/std::max(1.f,height)))});
     const bool adjacent = plan.horizontalDist <= std::max(g.size,2*kPlayerRadius);
-    bool crossedGap = swimExit || ((adjacent || plan.deltaZ < -kDryDrop) && std::abs(plan.deltaZ) > cfg.stepHeight);
+    // Level shortcuts still need a gap. With clipnodes the raster is only
+    // a support test, never a substitute for a full swept-hull check.
+    bool crossedGap = swimExit || ((collision.hasClipnodes || adjacent || plan.deltaZ < -kDryDrop)
+                                   && std::abs(plan.deltaZ) > cfg.stepHeight);
     for (int i = 1; i < samples; ++i) {
+        if (collision.hasClipnodes && crossedGap) break;
         float f = float(i)/float(samples);
         Vec3 p = a+(b-a)*f;
         int x = g.cell(p.x,g.origin.x,g.width), y = g.cell(p.y,g.origin.y,g.height);
         if (!g.inside(x,y)) return false;
         float dt = f*plan.airTimeSec-rise;
         float feet = apex-0.5f*kDefaultGravity*dt*dt;
-        if (upward) feet = std::max(feet,b.z);
         auto& col = g.at(x,y);
         bool support = false;
         for (const auto& s : col) {
             if (s.walk && std::abs(s.z-a.z) <= cfg.stepHeight) support = true;
-            if (s.low >= feet+height || s.z <= feet) continue;
+            if (collision.hasClipnodes || s.low >= feet+height || s.z <= feet) continue;
             if (upward || !s.walk || s.z > feet+cfg.stepHeight) return false;
         }
         crossedGap |= !support;
     }
-    return crossedGap;
+    return crossedGap && CheckSweptJumpArc(collision,a,b,plan.needsCrouch,plan.airTimeSec,
+                                            kDefaultGravity,swimExit);
 }
 
 bool WithinJumpLimits(Vec3 a, Vec3 b, bool waterLanding) {
@@ -126,63 +130,33 @@ bool ClearBank(const Grid& g, const BakeConfig& cfg, const NavPoly& from, const 
     return true;
 }
 
-void TryMakeBidirectional(const Grid& grid, const NavMeshData& nav, const BakeConfig& cfg, OffMeshLink& link) {
+void TryMakeBidirectional(const BspCollisionData& collision, const Grid& grid, const NavMeshData& nav,
+                          const BakeConfig& cfg, OffMeshLink& link) {
     const auto& from = nav.polys[link.endPoly];
     const auto& to = nav.polys[link.startPoly];
     Vec3 revA = link.end, revB = link.start;
-    if (Water(from)) revA.z = std::max(revA.z,WaterTopOf(grid,nav,from,revA));
-    const bool revSwimExit = revA.z > link.end.z && revB.z > link.end.z+cfg.stepHeight;
-    if (!WithinJumpLimits(revA,revB,Water(to))) return;
-    const auto revPlan = EvaluateJumpKinematics(revA,revB);
-    if (!revPlan.feasible || (revSwimExit && !ClearBank(grid,cfg,from,to,revA,revB))
-        || !ClearArc(grid,revA,revB,revPlan,cfg,revSwimExit)) return;
-    link.bidirectional = 1;
-    if (revPlan.needsCrouch) link.type = uint8_t(OffMeshType::CrouchJump);
-}
-
-// Project onto facing edges, centering the launch in their common interval.
-bool Endpoints(const Grid& g, const NavMeshData& nav, const NavPoly& from, int edge, const NavPoly& to,
-               Bounds target, const BakeConfig& cfg, Vec3& a, Vec3& b, bool& swimExit) {
-    Vec3 first = nav.verts[from.verts[edge]], last = nav.verts[from.verts[(edge+1)%from.vertCount]];
-    bool vertical = first.x == last.x;
-    bool positive = vertical ? last.y > first.y : last.x < first.x;
-    auto [left,right] = target;
-    float Vec3::*axis = vertical ? &Vec3::x : &Vec3::y;
-    float Vec3::*side = vertical ? &Vec3::y : &Vec3::x;
-    a = first;
-    b = positive ? left : right;
-    float gap = (b.*axis-a.*axis)*(positive ? 1.f : -1.f);
-    const float maxGap = Water(to) ? kWaterGap : kDryGap;
-    if (gap < -.5f || gap > maxGap) return false;
-    auto [lo,hi] = std::minmax(first.*side,last.*side);
-    float mid = (std::max(lo,left.*side)+std::min(hi,right.*side))*0.5f;
-    a.*side = std::clamp(mid,lo,hi);
-    b.*side = std::clamp(mid,left.*side,right.*side);
-    if (std::abs(a.*side-b.*side) > maxGap) return false;
-    a.z = PolyHeightAt(nav,from,a);
-    b.z = PolyHeightAt(nav,to,b);
-    float floorZ = a.z;
-    a.z = std::max(a.z,WaterTopOf(g,nav,from,a));
-    swimExit = a.z > floorZ && b.z > floorZ+cfg.stepHeight;
-    if (gap < cfg.stepHeight && !swimExit && std::abs(b.z-a.z) <= cfg.stepHeight
-        && std::abs(to.center.z-from.center.z) <= cfg.stepHeight) return false;
-    if (gap <= .5f) {
-        // Give touching edges a real landing inside the bank, even for a level swim exit.
-        const float sign = positive ? 1.f : -1.f;
-        b.*axis += sign*std::min(kPlayerRadius,(right.*axis-left.*axis)*.5f);
-        b.z = PolyHeightAt(nav,to,b);
-        if (b.z > a.z) {
-            a.*axis -= sign*std::min(kPlayerRadius,std::abs(from.center.*axis-a.*axis));
-            a.z = std::max(PolyHeightAt(nav,from,a),WaterTopOf(g,nav,from,a));
+    if (Water(from)) {
+        // A stored dive ends at the pool floor. Reconstruct the swim exit
+        // from the actual water volume containing that endpoint.
+        if (!collision.hasClipnodes) revA.z = WaterTopOf(grid,nav,from,revA);
+        else if (PointContentsHull(collision,link.end,PlayerHull::Stand) == kContentsWater) {
+            for (const auto& m : collision.waterModels) {
+                Vec3 local = link.end-m.origin;
+                if (local.x >= m.mins.x && local.x <= m.maxs.x && local.y >= m.mins.y
+                    && local.y <= m.maxs.y && local.z+kStandHeight*.5f >= m.mins.z)
+                    revA.z = std::max(revA.z,m.maxs.z+m.origin.z);
+            }
         }
     }
-    if (gap <= .5f && std::abs(b.z-a.z) <= cfg.stepHeight
-        && std::abs(to.center.z-from.center.z) > cfg.stepHeight) {
-        // Sloped ledges can meet below stepHeight on the edge while rejecting a walk portal.
-        a.z = std::max(a.z, from.center.z);
-        b.z = std::max(b.z, to.center.z);
-    }
-    return WithinJumpLimits(a,b,Water(to)) && (!swimExit || ClearBank(g,cfg,from,to,a,b));
+    const bool revSwimExit = revA.z > link.end.z && revB.z > link.end.z+cfg.stepHeight;
+    if (!WithinJumpLimits(revA,revB,Water(to))) return;
+    auto revPlan = EvaluateJumpKinematics(revA,revB);
+    const bool crouch = revPlan.needsCrouch || (from.flags & CrouchOnly) || (to.flags & CrouchOnly);
+    revPlan.needsCrouch = crouch;
+    if (!revPlan.feasible || (revSwimExit && !ClearBank(grid,cfg,from,to,revA,revB))
+        || !ClearArc(collision,grid,revA,revB,revPlan,cfg,revSwimExit)) return;
+    link.bidirectional = 1;
+    if (crouch) link.type = uint8_t(OffMeshType::CrouchJump);
 }
 
 struct Components {
@@ -210,12 +184,105 @@ struct Components {
 
 struct Candidate {
     OffMeshLink link;
-    float distance;
+    float cost = 0;
     bool operator<(const Candidate& other) const {
-        return std::tie(distance,link.startPoly,link.endPoly)
-             < std::tie(other.distance,other.link.startPoly,other.link.endPoly);
+        return std::tie(cost,link.startPoly,link.endPoly,link.start.x,link.start.y)
+             < std::tie(other.cost,other.link.startPoly,other.link.endPoly,other.link.start.x,other.link.start.y);
     }
 };
+
+// A bevel may provide a real foothold just below a top that exceeds the
+// jump apex. Only use support reached by the hull, never clamp the flight.
+void BevelFooting(const BspCollisionData& col, Vec3& high) {
+    Vec3 normal;
+    float z;
+    if (TraceWalkableSupport(col,high,high.z+2,high.z-kStepHeight,PlayerHull::Crouch,z,normal)
+        && z < high.z && normal.z < .999f) high.z = z;
+}
+
+float SideClearance(const BspCollisionData& col, Vec3 a, Vec3 b, float Vec3::*side, PlayerHull hull) {
+    float clearance = 64.f;
+    if (col.hasClipnodes) for (Vec3 point : {a,b}) for (float sign : {-1.f,1.f}) {
+        Vec3 end = point;
+        end.*side += sign*clearance;
+        clearance *= TraceHullSegment(col,point,end,hull).fraction;
+    }
+    return clearance;
+}
+
+// Project a border onto the facing side of a target rectangle. Try the
+// midpoint first, then sample the common interval on either side.
+void SampleEdge(const BspCollisionData& col, const Grid& g, const NavMeshData& nav, const BakeConfig& cfg,
+                uint16_t i, int edge, uint16_t j, Bounds target, auto accept) {
+    const auto& from = nav.polys[i];
+    const auto& to = nav.polys[j];
+    Vec3 first = nav.verts[from.verts[edge]], last = nav.verts[from.verts[(edge+1)%from.vertCount]];
+    bool vertical = first.x == last.x;
+    bool positive = vertical ? last.y > first.y : last.x < first.x;
+    float sign = positive ? 1.f : -1.f;
+    auto [left,right] = target;
+    float Vec3::*axis = vertical ? &Vec3::x : &Vec3::y;
+    float Vec3::*side = vertical ? &Vec3::y : &Vec3::x;
+    Vec3 dest = positive ? left : right;
+    float gap = (dest.*axis-first.*axis)*sign;
+    float limit = Water(to) ? kWaterGap : kDryGap;
+    auto [lo,hi] = std::minmax(first.*side,last.*side);
+    float begin = std::max(lo,left.*side), end = std::min(hi,right.*side);
+    float width = end-begin, mid = (begin+end)*.5f;
+    if (gap < -.5f || gap > limit || width < -limit) return;
+    float back = std::min(kPlayerRadius,std::abs(from.center.*axis-first.*axis));
+    float into = std::min(kPlayerRadius,(right.*axis-left.*axis)*.5f);
+    bool found = false;
+    const float outer = width >= 2*(128+kPlayerRadius) ? std::max(128.f,width*.375f) : width*.375f;
+    for (float offset : {0.f,width*.25f,-width*.25f,outer,-outer}) {
+        if (offset && (width <= 0 || (found && width < 128.f))) break;
+        Vec3 start = first, finish = dest;
+        start.*side = std::clamp(mid+offset,lo,hi);
+        finish.*side = std::clamp(mid+offset,left.*side,right.*side);
+        start.z = PolyHeightAt(nav,from,start);
+        finish.z = PolyHeightAt(nav,to,finish);
+        float floor = start.z;
+        start.z = std::max(floor,WaterTopOf(g,nav,from,start));
+        bool swim = start.z > floor && finish.z > floor+cfg.stepHeight;
+        if (gap < cfg.stepHeight && !swim && std::abs(finish.z-start.z) <= cfg.stepHeight
+            && std::abs(to.center.z-from.center.z) <= cfg.stepHeight) continue;
+        if (finish.z-start.z > kGoldSrcJumpApex+kDuckLift+2*kStepHeight
+            || start.z-finish.z > (Water(to) ? kWaterDrop : kDryDrop)+2*kStepHeight) continue;
+        bool up = finish.z > start.z;
+        // A short run-up away from the face gives the hull time to rise.
+        const bool ledge = gap <= 2*kPlayerRadius && std::abs(finish.z-start.z) > cfg.stepHeight;
+        for (int attempt = 0; attempt < (col.hasClipnodes ? 5 : 1); ++attempt) {
+            Vec3 a = start, b = finish;
+            if (col.hasClipnodes) {
+                constexpr float inset[][2] = {{1,1},{1,.5f},{1,0},{0,1},{0,0}};
+                int k = ledge ? attempt : 4-attempt;
+                if (!Water(from)) a.*axis -= sign*back*inset[k][up ? 0 : 1];
+                if (!Water(to)) b.*axis += sign*into*inset[k][up ? 1 : 0];
+            } else if (gap <= .5f) {
+                b.*axis += sign*into;
+                if (up) a.*axis -= sign*back;
+            }
+            if (a.*axis != start.*axis) a.z = Water(from) ? start.z : PolyHeightAt(nav,from,a);
+            if (b.*axis != finish.*axis) b.z = PolyHeightAt(nav,to,b);
+            if (col.hasClipnodes && std::abs(b.z-a.z) > kGoldSrcJumpApex+kDuckLift
+                && std::abs(b.z-a.z) <= kGoldSrcJumpApex+kDuckLift+kStepHeight)
+                BevelFooting(col,up ? b : a);
+            if (!WithinJumpLimits(a,b,Water(to)) || (swim && !ClearBank(g,cfg,from,to,a,b))) continue;
+            auto plan = EvaluateJumpKinematics(a,b);
+            if ((from.flags & CrouchOnly) || (to.flags & CrouchOnly)) plan.needsCrouch = true;
+            if (!plan.feasible || !ClearArc(col,g,a,b,plan,cfg,swim)) continue;
+            auto hull = plan.needsCrouch ? PlayerHull::Crouch : PlayerHull::Stand;
+            float clear = SideClearance(col,a,b,side,hull);
+            float cost = plan.horizontalDist + std::abs(offset)*.25f - std::max(0.f,width)*.5f - clear;
+            Candidate candidate{{a,b,i,j},cost};
+            candidate.link.type = uint8_t(plan.needsCrouch ? OffMeshType::CrouchJump : OffMeshType::Jump);
+            accept(candidate,width);
+            found = true;
+            break;
+        }
+        if (width <= 0) break;
+    }
+}
 
 void KeepBest(std::vector<Candidate>& heap, Candidate c, size_t limit) {
     if (heap.size() == limit) {
@@ -235,8 +302,8 @@ uint64_t DirectedKey(uint16_t a, uint16_t b) {
     return (uint64_t(a) << 32) | b;
 }
 
-// Tier 1A. Bridge indices are ordered by distance, with polygon IDs breaking ties.
-void SpawnBridges(const std::vector<Vec3>& spawns, const Grid& grid, const BakeConfig& cfg,
+// Tier 1A. Frontier indices follow the quality ranking of directed bridges.
+void SpawnBridges(const BspGeometry& geom, const Grid& grid, const BakeConfig& cfg,
                   const NavMeshData& nav, const std::vector<uint16_t>& comp,
                   const std::vector<const Candidate*>& sorted, std::vector<bool>& reached, auto emit) {
     std::vector<uint16_t> pending;
@@ -245,13 +312,20 @@ void SpawnBridges(const std::vector<Vec3>& spawns, const Grid& grid, const BakeC
         reached[c] = true;
         pending.push_back(c);
     };
-    for (Vec3 point : spawns) {
+    for (Vec3 point : geom.spawnPoints) {
         const auto poly = Nearest(nav,point,96.f);
         if (poly != kInvalidPoly) visit(comp[poly]);
     }
     if (pending.empty()) return;
 
     std::vector<std::vector<uint16_t>> existing(nav.polyCount);
+    for (uint16_t i = 0; i < nav.polyCount; ++i) {
+        const auto& p = nav.polys[i];
+        for (int e = 0; e < p.vertCount; ++e) {
+            auto j = p.neighbors[e];
+            if (j < nav.polyCount && comp[i] != comp[j]) existing[comp[i]].push_back(comp[j]);
+        }
+    }
     for (const auto& link : nav.offMeshLinks) {
         auto a = comp[link.startPoly], b = comp[link.endPoly];
         if (a == b) continue;
@@ -294,7 +368,7 @@ void SpawnBridges(const std::vector<Vec3>& spawns, const Grid& grid, const BakeC
             revFrontier.pop();
             auto src = comp[link.startPoly];
             if (reached[src]) continue;
-            TryMakeBidirectional(grid,nav,cfg,link);
+            TryMakeBidirectional(geom.collision,grid,nav,cfg,link);
             if (!link.bidirectional) continue;
             emit(link);
             visit(src);
@@ -305,7 +379,7 @@ void SpawnBridges(const std::vector<Vec3>& spawns, const Grid& grid, const BakeC
     }
 }
 
-void JumpLinks(const std::vector<Vec3>& spawns, const Grid& grid, const BakeConfig& cfg,
+void JumpLinks(const BspGeometry& geom, const Grid& grid, const BakeConfig& cfg,
                NavMeshData& nav, BakeStats& stats) {
     size_t slots = kMaxOffMeshLinks-nav.offMeshLinks.size();
     if (!slots) return;
@@ -315,8 +389,12 @@ void JumpLinks(const std::vector<Vec3>& spawns, const Grid& grid, const BakeConf
     float maxWidth = 0;
     for (uint16_t i = 0; i < nav.polyCount; ++i) {
         auto& p = nav.polys[i];
-        for (int e = 0; e < p.vertCount; ++e)
-            if (p.neighbors[e] < nav.polyCount) dsu.unite(i,p.neighbors[e]);
+        for (int e = 0; e < p.vertCount; ++e) {
+            auto j = p.neighbors[e];
+            if (j >= nav.polyCount) continue;
+            const auto& q = nav.polys[j];
+            if (std::find(q.neighbors,q.neighbors+q.vertCount,i) != q.neighbors+q.vertCount) dsu.unite(i,j);
+        }
         auto box = Box(nav,p);
         boxes.push_back(box);
         maxWidth = std::max(maxWidth,box.hi.x-box.lo.x);
@@ -353,28 +431,31 @@ void JumpLinks(const std::vector<Vec3>& spawns, const Grid& grid, const BakeConf
             if (left.x > hi.x+limit || right.x < lo.x-limit ||
                 left.y > hi.y+limit || right.y < lo.y-limit) continue;
             Candidate best{};
+            std::vector<Candidate> extras;
             for (int e = 0; e < p.vertCount; ++e) {
                 if (!LaunchEdge(p.neighbors[e])) continue;
-                Vec3 a, b;
-                bool swimExit;
-                if (!Endpoints(grid,nav,p,e,to,boxes[j],cfg,a,b,swimExit)) continue;
-                auto plan = EvaluateJumpKinematics(a,b);
-                if (!plan.feasible || (best.link.startPoly != kInvalidPoly && plan.horizontalDist >= best.distance))
-                    continue;
-                if (!ClearArc(grid,a,b,plan,cfg,swimExit)) continue;
-                best = {{a,b,i,j},plan.horizontalDist};
-                best.link.type = uint8_t(plan.needsCrouch ? OffMeshType::CrouchJump : OffMeshType::Jump);
+                SampleEdge(geom.collision,grid,nav,cfg,i,e,j,boxes[j],[&](Candidate c,float width) {
+                    if (best.link.startPoly == kInvalidPoly || c < best) best = c;
+                    if (width >= 192.f) extras.push_back(c);
+                });
             }
             if (best.link.startPoly == kInvalidPoly) continue;
             auto a = comp[i], b = comp[j];
-            if (a == b) {
-                KeepBest(shortcuts,best,2*slots);
-                continue;
+            if (a != b) {
+                auto [entry,added] = bridges.try_emplace(DirectedKey(a,b),best);
+                if (!added && best < entry->second) entry->second = best;
             }
-            auto [entry,added] = bridges.try_emplace(DirectedKey(a,b),best);
-            if (!added && best < entry->second) entry->second = best;
-            // A single bidirectional slot can consume two directed candidates.
-            KeepBest(lanes,best,2*slots);
+            auto& heap = a == b ? shortcuts : lanes;
+            KeepBest(heap,best,4*slots);
+            std::sort(extras.begin(),extras.end());
+            const Candidate* second = nullptr;
+            for (const auto& c : extras) {
+                if ((c.link.start-best.link.start).length2D() < 128
+                    || (second && (c.link.start-second->link.start).length2D() < 128)) continue;
+                KeepBest(heap,c,4*slots);
+                if (second) break;
+                second = &c;
+            }
         }
     }
 
@@ -383,21 +464,28 @@ void JumpLinks(const std::vector<Vec3>& spawns, const Grid& grid, const BakeConf
     for (const auto& entry : bridges) sorted.push_back(&entry.second);
     std::sort(sorted.begin(),sorted.end(),[](auto a, auto b) { return *a < *b; });
 
-    std::unordered_set<uint64_t> emitted, connected;
-    auto record = [&](uint16_t a, uint16_t b) {
-        emitted.insert(DirectedKey(a,b));
-        connected.insert(DirectedKey(comp[a],comp[b]));
+    std::unordered_map<uint64_t,std::vector<Vec3>> emitted, connected;
+    auto record = [&](uint16_t a, uint16_t b, Vec3 start) {
+        emitted[DirectedKey(a,b)].push_back(start);
+        connected[DirectedKey(comp[a],comp[b])].push_back(start);
     };
     auto track = [&](const OffMeshLink& link) {
         dsu.unite(link.startPoly,link.endPoly);
-        record(link.startPoly,link.endPoly);
-        if (link.bidirectional) record(link.endPoly,link.startPoly);
+        record(link.startPoly,link.endPoly,link.start);
+        if (link.bidirectional) record(link.endPoly,link.startPoly,link.end);
     };
     for (const auto& link : nav.offMeshLinks) track(link);
+    auto spaced = [](const std::vector<Vec3>& points, Vec3 p, float spacing) {
+        return std::none_of(points.begin(),points.end(),[&](Vec3 q) { return (p-q).length2D() < spacing; });
+    };
+    auto available = [&](uint16_t a, uint16_t b, Vec3 start) {
+        auto it = emitted.find(DirectedKey(a,b));
+        return it == emitted.end() || (it->second.size() < 3 && spaced(it->second,start,128.f));
+    };
     auto emit = [&](OffMeshLink link) {
-        if (emitted.contains(DirectedKey(link.startPoly,link.endPoly))) return;
-        if (!emitted.contains(DirectedKey(link.endPoly,link.startPoly)))
-            TryMakeBidirectional(grid,nav,cfg,link);
+        if (!available(link.startPoly,link.endPoly,link.start)) return;
+        if (!link.bidirectional && available(link.endPoly,link.startPoly,link.end))
+            TryMakeBidirectional(geom.collision,grid,nav,cfg,link);
         track(link);
         nav.offMeshLinks.push_back(link);
         if (link.type == uint8_t(OffMeshType::Jump)) ++stats.jumpLinks;
@@ -405,7 +493,7 @@ void JumpLinks(const std::vector<Vec3>& spawns, const Grid& grid, const BakeConf
         --slots;
     };
     std::vector<bool> reached(nav.polyCount);
-    SpawnBridges(spawns,grid,cfg,nav,comp,sorted,reached,emit);
+    SpawnBridges(geom,grid,cfg,nav,comp,sorted,reached,emit);
 
     // Tier 1B. Complete the weak spanning forest, then cover missing return paths.
     for (auto c : sorted) {
@@ -419,13 +507,22 @@ void JumpLinks(const std::vector<Vec3>& spawns, const Grid& grid, const BakeConf
         auto a = comp[l.startPoly], b = comp[l.endPoly];
         if (connected.contains(DirectedKey(b,a)) && !connected.contains(DirectedKey(a,b))) emit(l);
     }
-    // Tier 2. Prefer parallel crossings to shortcuts within a walkable component.
-    for (auto* heap : {&lanes,&shortcuts}) {
-        std::sort_heap(heap->begin(),heap->end());
-        for (const auto& c : *heap) {
-            if (!slots) return;
-            emit(c.link);
-        }
+    // Give spawn-reachable single-lane crossings a second lane before
+    // widening any of them to three. Count directions independently.
+    std::sort_heap(lanes.begin(),lanes.end());
+    std::sort_heap(shortcuts.begin(),shortcuts.end());
+    for (size_t count : {1u,2u}) for (const auto& c : lanes) {
+        if (!slots) return;
+        const auto& l = c.link;
+        auto a = comp[l.startPoly], b = comp[l.endPoly];
+        if (!reached[a]) continue;
+        auto it = connected.find(DirectedKey(a,b));
+        if (it != connected.end() && it->second.size() == count && spaced(it->second,l.start,96.f))
+            emit(l);
+    }
+    for (auto* heap : {&lanes,&shortcuts}) for (const auto& c : *heap) {
+        if (!slots) return;
+        emit(c.link);
     }
 }
 
@@ -468,7 +565,7 @@ void Links(const BspGeometry& geom, Grid& grid, const BakeConfig& cfg, NavMeshDa
             nav.offMeshLinks.push_back(l);
         }
     }
-    JumpLinks(geom.spawnPoints,grid,cfg,nav,stats);
+    JumpLinks(geom,grid,cfg,nav,stats);
     nav.offMeshCount = uint16_t(nav.offMeshLinks.size());
 }
 

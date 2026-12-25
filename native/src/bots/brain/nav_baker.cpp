@@ -35,14 +35,14 @@ struct Polygon {
 };
 
 bool Rasterize(Grid& grid, const std::vector<BspTriangle>& triangles, const BakeConfig& cfg,
-               BakeStats& stats) {
+               bool synthetic, BakeStats& stats) {
     // Limit both skinny triangle bounding-box work and coincident surface expansion.
     size_t budget = 32000000;
     for (const auto& t : triangles) {
         if (t.kind == SurfaceKind::Sky || t.kind == SurfaceKind::NonSolid) continue;
         auto bounds = [&](float Vec3::*axis, float base, int dim) {
             auto [lo, hi] = std::minmax({t.a.*axis, t.b.*axis, t.c.*axis});
-            return std::pair{std::max(0, grid.cell(lo, base, dim)),
+            return std::pair{std::clamp(grid.cell(lo, base, dim),0,dim-1),
                              std::min(dim-1, grid.cell(hi, base, dim))};
         };
         auto [x0, x1] = bounds(&Vec3::x, grid.origin.x, grid.width);
@@ -70,8 +70,18 @@ bool Rasterize(Grid& grid, const std::vector<BspTriangle>& triangles, const Bake
                             if (std::abs(p.v[i].*axis-bound) > 0.5f) return false;
                         return true;
                     };
-                    if (onEdge(&Vec3::x,grid.X(x)) || onEdge(&Vec3::x,grid.X(x+1))
-                        || onEdge(&Vec3::y,grid.Y(y)) || onEdge(&Vec3::y,grid.Y(y+1))) continue;
+                    int dir = onEdge(&Vec3::x,grid.X(x)) ? West : onEdge(&Vec3::x,grid.X(x+1)) ? East
+                            : onEdge(&Vec3::y,grid.Y(y)) ? South : onEdge(&Vec3::y,grid.Y(y+1)) ? North : -1;
+                    if (dir >= 0) {
+                        // A clipped triangle touching only the grid corner
+                        // has no length along either face.
+                        if (onEdge(&Vec3::x,p.v[0].x) && onEdge(&Vec3::y,p.v[0].y)) continue;
+                        if (synthetic && t.kind != SurfaceKind::Water) {
+                            if (++stats.rawSpans > 2000000) return false;
+                            grid.barriers.push_back({x,y,dir,lo,hi});
+                        }
+                        continue;
+                    }
                 }
                 auto& col = grid.at(x,y);
                 if (++stats.rawSpans > 2000000 || col.size() >= 512) return false;
@@ -119,8 +129,65 @@ bool Blocks(const Column& col, float bottom, float top) {
     return false;
 }
 
-void Connect(Grid& g, const BakeConfig& cfg, BakeStats& stats) {
+// Recover small differences between triangle heights and the expanded clip hull.
+bool FitFeet(const BspCollisionData& col, Vec3& feet, bool& crouch) {
+    auto vacant = [&](Vec3 p) {
+        bool stand = IsFeetVacant(col,p,PlayerHull::Stand);
+        bool duck = IsFeetVacant(col,p,PlayerHull::Crouch);
+        if (!stand && !duck) return false;
+        crouch |= !stand;
+        feet = p;
+        return true;
+    };
+    if (vacant(feet) || vacant(feet+Vec3{0,0,2})) return true;
+    for (auto hull : {PlayerHull::Stand,PlayerHull::Crouch}) {
+        float z;
+        Vec3 normal;
+        if (TraceWalkableSupport(col,feet,feet.z+12,feet.z-12,hull,z,normal)
+            && vacant({feet.x,feet.y,z})) return true;
+    }
+    return false;
+}
+
+bool Narrow(const Span& s, float size) {
+    if ((2*float(s.distDrop)+1)*size >= kBeamWidthThreshold) return false;
+    // A single exposed side of a broad platform does not make it a beam.
+    for (int axis : {South,East}) {
+        float width = size;
+        for (int d : {axis,axis+2}) {
+            auto* p = &s;
+            while (p->next[d] && width < kBeamWidthThreshold) {
+                width += size;
+                p = p->next[d];
+            }
+            if (p->wall[d]) width = kBeamWidthThreshold;
+        }
+        if (width < kBeamWidthThreshold) return true;
+    }
+    return false;
+}
+
+void Connect(Grid& g, const BakeConfig& cfg, const BspCollisionData* clip, BakeStats& stats) {
     for (auto& col : g.columns) Filter(col,cfg);
+    // Validate the entire layer before building any pointers into it.
+    if (clip) {
+        for (int y = 0; y < g.height; ++y) for (int x = 0; x < g.width; ++x) {
+            for (auto& s : g.at(x,y)) if (s.walk) {
+                Vec3 feet{g.X(x)+g.size*.5f,g.Y(y)+g.size*.5f,s.z};
+                s.walk = FitFeet(*clip,feet,s.crouchOnly);
+                s.z = feet.z;
+            }
+        }
+    }
+    for (auto [x,y,d,low,high] : g.barriers) {
+        for (int side = 0; side < 2; ++side) {
+            if (g.inside(x,y)) for (auto& s : g.at(x,y))
+                if (high > s.z+cfg.stepHeight && low < s.z+kCrouchHeight) s.wall[d] = true;
+            x += dx[d];
+            y += dy[d];
+            d = (d+2)%4;
+        }
+    }
     const float maxSlopeTan = std::sqrt(std::max(0.f,1.f-cfg.walkableSlopeCos*cfg.walkableSlopeCos))
                             / std::max(0.1f,cfg.walkableSlopeCos);
     const float maxRise = std::max(cfg.stepHeight,g.size*maxSlopeTan+cfg.cellHeight);
@@ -130,7 +197,7 @@ void Connect(Grid& g, const BakeConfig& cfg, BakeStats& stats) {
             if (!s.walk) continue;
             for (int d = 0; d < 4; ++d) {
                 int u = x+dx[d], v = y+dy[d];
-                if (g.inside(u,v)) {
+                if (!s.wall[d] && g.inside(u,v)) {
                     auto& col = g.at(u,v);
                     for (auto& other : col) {
                         float top = std::max(s.z,other.z);
@@ -149,10 +216,41 @@ void Connect(Grid& g, const BakeConfig& cfg, BakeStats& stats) {
                         if (other.walk && other.z < s.z && s.z-other.z <= cfg.dropoffThreshold)
                             s.wall[d] = true;
                     }
-                    if (s.next[d]) continue;
-                    const float wallH = s.crouchOnly ? kCrouchHeight : cfg.agentHeight;
-                    s.wall[d] |= Blocks(col,s.z+cfg.stepHeight,s.z+wallH);
+                    if (!s.next[d]) {
+                        const float wallH = s.crouchOnly ? kCrouchHeight : cfg.agentHeight;
+                        s.wall[d] |= Blocks(col,s.z+cfg.stepHeight,s.z+wallH);
+                    }
                 }
+                if (clip) {
+                    if (auto* other = s.next[d]) {
+                        const auto hull = (s.crouchOnly || other->crouchOnly) ? PlayerHull::Crouch : PlayerHull::Stand;
+                        const Vec3 a{g.X(x)+g.size*.5f, g.Y(y)+g.size*.5f, s.z};
+                        const Vec3 b{g.X(u)+g.size*.5f, g.Y(v)+g.size*.5f, other->z};
+                        auto clear = [](const HullTraceResult& h) {
+                            return !h.startSolid && (h.fraction >= 1.f || h.normal.z >= .7f);
+                        };
+                        bool passable = clear(TraceHullSegment(*clip, a, b, hull));
+                        if (!passable) {
+                            const float stepZ = std::max(s.z, other->z) + (std::abs(s.z - other->z) <= 0.5f ? cfg.stepHeight : 0.f);
+                            const Vec3 ua{a.x, a.y, stepZ}, ub{b.x, b.y, stepZ};
+                            passable = clear(TraceHullSegment(*clip, a, ua, hull))
+                                && clear(TraceHullSegment(*clip, ua, ub, hull))
+                                && clear(TraceHullSegment(*clip, ub, b, hull));
+                        }
+                        if (!passable) {
+                            s.wall[d] = true;
+                            s.next[d] = nullptr;
+                        }
+                    } else {
+                        const auto hull = s.crouchOnly ? PlayerHull::Crouch : PlayerHull::Stand;
+                        Vec3 a{g.X(x)+g.size*.5f, g.Y(y)+g.size*.5f, s.crouchOnly ? s.z : s.z + cfg.stepHeight};
+                        if (!s.crouchOnly && !IsFeetVacant(*clip, a, hull)) a.z = s.z;
+                        Vec3 b{g.X(u)+g.size*.5f, g.Y(v)+g.size*.5f, a.z};
+                        auto hit = TraceHullSegment(*clip, a, b, hull);
+                        s.wall[d] |= hit.fraction < 1.f && hit.normal.z < .7f;
+                    }
+                }
+                if (s.next[d]) continue;
                 if (s.wall[d]) s.distWall = 0;
                 else s.distDrop = 0;
             }
@@ -172,12 +270,12 @@ void Connect(Grid& g, const BakeConfig& cfg, BakeStats& stats) {
     };
     propagate(walls,&Span::distWall);
     propagate(drops,&Span::distDrop);
-    float erosion = std::floor(cfg.agentRadius/g.size-0.5f);
+    const float erosion = clip ? 0.f : std::ceil(cfg.agentRadius/g.size);
     for (auto& col : g.columns) for (auto& s : col) if (s.walk) {
         if (float(s.distWall) < erosion) s.walk = false;
         else {
             ++stats.walkableSpans;
-            if (2*float(s.distDrop)*g.size < kBeamWidthThreshold && s.area != PolyArea::Water)
+            if (s.area != PolyArea::Water && Narrow(s,g.size))
                 s.area = PolyArea::Beam;
         }
     }
@@ -186,9 +284,12 @@ void Connect(Grid& g, const BakeConfig& cfg, BakeStats& stats) {
     for (auto& col : g.columns) for (auto& s : col)
         for (int d = 0; d < 4; ++d) {
             auto* p = s.next[d];
-            if (!p || (p->walk && p->next[(d+2)%4] == &s)) continue;
-            s.next[d] = nullptr;
-            s.wall[d] = true;
+            if (!p) continue;
+            if (!s.walk || !p->walk || s.wall[d] || p->wall[(d+2)%4]
+                || p->next[(d+2)%4] != &s) {
+                s.next[d] = nullptr;
+                s.wall[d] = true;
+            }
         }
 }
 
@@ -210,7 +311,7 @@ struct Rect {
     }
 };
 
-std::vector<Rect> Regions(Grid& g, float step) {
+std::vector<Rect> Regions(Grid& g, float step, bool synthetic) {
     std::vector<Rect> rects;
     for (int y = 0; y < g.height; ++y) for (int x = 0; x < g.width; ++x) {
         for (auto& s : g.at(x,y)) {
@@ -225,6 +326,9 @@ std::vector<Rect> Regions(Grid& g, float step) {
             float east = rise(East), north = rise(North);
             auto fits = [&](Span* p, int i, int j) {
                 if (!p || p->region >= 0 || p->area != s.area || p->crouchOnly != s.crouchOnly) return false;
+                // Keep exposed rims separate for steering on triangle-only meshes.
+                if (synthetic && (2*float(s.distDrop)*g.size < kBeamWidthThreshold)
+                              != (2*float(p->distDrop)*g.size < kBeamWidthThreshold)) return false;
                 float expected = height(&s)+float(i)*east+float(j)*north;
                 return std::abs(height(p)-expected) <= step*0.5f+0.01f;
             };
@@ -362,9 +466,9 @@ struct Hash {
     }
 };
 
-// Average the connected cells touching this corner in a fixed order, so
-// reciprocal portals share a vertex even at a step or a T-junction.
-int CornerHeight(Span* start, int corner) {
+// Use the same touching cells from both sides of a portal. A bevel must
+// not pull a flat floor under its supporting surface.
+int CornerHeight(Span* start, int corner, float cellHeight) {
     Span* cells[4]{};
     auto collect = [&](auto& self, Span* p, int i) -> void {
         if (!p || cells[i]) return;
@@ -374,15 +478,21 @@ int CornerHeight(Span* start, int corner) {
     };
     collect(collect,start,corner);
     double sum = 0;
+    float flat = -1e9f, top = -1e9f, bottom = 1e9f;
     int count = 0;
     for (auto* p : cells) if (p) {
+        top = std::max(top,p->z);
+        bottom = std::min(bottom,p->z);
+        if (p->z-p->low <= cellHeight) flat = std::max(flat,p->z);
         sum += (double(p->low)+p->z)*0.5;
         ++count;
     }
-    return int(std::round(sum*32/count));
+    if (top-bottom <= cellHeight) flat = top;
+    return int(std::round((flat > -1e9f ? flat : sum/count)*32));
 }
 
-void Emit(const std::vector<Rect>& rects, const Grid& g, bool deck, NavMeshData& nav, BakeStats& stats) {
+void Emit(const std::vector<Rect>& rects, const Grid& g, float cellHeight, bool deck,
+          const BspCollisionData* clip, NavMeshData& nav, BakeStats& stats) {
     std::unordered_map<Corner,uint16_t,Hash> vertices;
     for (auto& r : rects) {
         NavPoly poly;
@@ -397,7 +507,7 @@ void Emit(const std::vector<Rect>& rects, const Grid& g, bool deck, NavMeshData&
         Boundary(r,[&](int d, int i, int neighbor, Span* p) {
             int x = r.x+((d == East || d == North) ? r.w : 0)+i*dx[(d+1)%4];
             int y = r.y+((d == North || d == West) ? r.h : 0)+i*dy[(d+1)%4];
-            int z = CornerHeight(p,d);
+            int z = CornerHeight(p,d,cellHeight);
             auto [it, added] = vertices.emplace(Corner{x,y,z},uint16_t(nav.verts.size()));
             if (added) nav.verts.emplace_back(g.X(x),g.Y(y),float(z)/32);
             int e = poly.vertCount++;
@@ -405,8 +515,18 @@ void Emit(const std::vector<Rect>& rects, const Grid& g, bool deck, NavMeshData&
             if (!i) poly.center = poly.center+nav.verts[it->second]*0.25f;
             poly.neighbors[e] = neighbor >= 0 ? uint16_t(neighbor)
                               : neighbor == -1 ? kBorderWall : kBorderDropoff;
-            if (neighbor == -2 && poly.minClearance < kBeamWidthThreshold) poly.flags |= BeamEdge;
         });
+        if (clip) {
+            // The fan center can fall between cells or below a convex ramp.
+            bool crouch = r.base->crouchOnly;
+            if (!FitFeet(*clip,poly.center,crouch)) {
+                Span* mid = r.base;
+                for (int i = 0; i < r.w/2; ++i) mid = mid->next[East];
+                for (int i = 0; i < r.h/2; ++i) mid = mid->next[North];
+                poly.center = {g.X(r.x+r.w/2)+g.size*.5f,g.Y(r.y+r.h/2)+g.size*.5f,mid->z};
+            }
+            if (crouch) poly.flags |= CrouchOnly;
+        }
         for (int e = 0; e < poly.vertCount; ++e) if (poly.neighbors[e] < rects.size()) {
             auto a = nav.verts[poly.verts[e]], b = nav.verts[poly.verts[(e+1)%poly.vertCount]];
             poly.portalWidth[e] = (b-a).length2D();
@@ -419,6 +539,51 @@ void Emit(const std::vector<Rect>& rects, const Grid& g, bool deck, NavMeshData&
     }
     nav.polyCount = uint16_t(nav.polys.size());
     nav.vertCount = uint16_t(nav.verts.size());
+}
+
+// A low lintel can allow walking off a short ledge but no ballistic arc.
+// Require continuous crouch clearance and support across the entire exit.
+// The lower floor cannot walk back up, so this is a directed portal.
+void CrouchDrops(const BspCollisionData& col, const Grid& g, const BakeConfig& cfg, NavMeshData& nav) {
+    if (g.size > kPlayerRadius) return;
+    constexpr auto hull = PlayerHull::Crouch;
+    for (auto& p : nav.polys) {
+        if (!(p.flags & CrouchOnly)) continue;
+        for (int e = 0; e < p.vertCount; ++e) {
+            if (p.neighbors[e] != kBorderDropoff) continue;
+            Vec3 a = nav.verts[p.verts[e]], b = nav.verts[p.verts[(e+1)%p.vertCount]];
+            float width = (b-a).length2D();
+            if (width < g.size - 0.5f || width <= 1e-4f || a.z != b.z) continue;
+            Vec3 outward{(b.y-a.y)/width,(a.x-b.x)/width,0};
+            int count = int(std::round(width/g.size));
+            uint16_t dest = kInvalidPoly;
+            int i = 0;
+            for (; i < count; ++i) {
+                Vec3 edge = a+(b-a)*((float(i)+.5f)/float(count));
+                Vec3 start = edge-outward*(.5f*g.size), end = edge+outward*(1.5f*g.size);
+                auto hit = TraceHullSegment(col,start,end,hull);
+                if (hit.startSolid || hit.fraction < 1.f) break;
+                Vec3 normal;
+                float z;
+                if (!TraceWalkableSupport(col,edge+outward*(.5f*g.size),a.z+1,a.z-cfg.stepHeight,hull,z,normal)
+                    || !TraceWalkableSupport(col,end,a.z+1,a.z-cfg.dropoffThreshold,hull,z,normal)
+                    || a.z-z <= cfg.stepHeight) break;
+                int x = g.cell(end.x,g.origin.x,g.width), y = g.cell(end.y,g.origin.y,g.height);
+                if (!g.inside(x,y)) break;
+                uint16_t target = kInvalidPoly;
+                for (const auto& s : g.at(x,y)) {
+                    if (s.walk && std::abs(s.z-z) <= cfg.cellHeight && s.region >= 0 && s.region < nav.polyCount
+                        && IsPointInPoly2D(nav,uint16_t(s.region),end.x,end.y)) target = uint16_t(s.region);
+                }
+                if (target == kInvalidPoly || (i && target != dest)) break;
+                dest = target;
+            }
+            if (i == count && std::find(p.neighbors,p.neighbors+p.vertCount,dest) == p.neighbors+p.vertCount) {
+                p.neighbors[e] = dest;
+                p.portalWidth[e] = width;
+            }
+        }
+    }
 }
 
 bool Valid(Vec3 p) {
@@ -447,13 +612,14 @@ bool BakeSurface(const std::vector<BspTriangle>& triangles, Vec3 mins, Vec3 maxs
     for (int attempt = 0; attempt <= 7; ++attempt, size *= 1.3f) {
         auto dim = [&](float v) { return std::max(1,int(std::ceil(v/size))); };
         while (int64_t(dim(extent.x))*dim(extent.y) > kCells) size *= 1.1f;
-        Grid grid{mins,size,dim(extent.x),dim(extent.y),{}};
+        Grid grid{mins,size,dim(extent.x),dim(extent.y),{}, {}};
         grid.columns.resize(size_t(grid.width*grid.height));
         stats = {};
         stats.usedCellSize = size;
-        if (!Rasterize(grid,triangles,cfg,stats)) continue;
-        Connect(grid,cfg,stats);
-        auto rects = Regions(grid,cfg.stepHeight);
+        auto* clip = world && world->collision.hasClipnodes ? &world->collision : nullptr;
+        if (!Rasterize(grid,triangles,cfg,!clip,stats)) continue;
+        Connect(grid,cfg,clip,stats);
+        auto rects = Regions(grid,cfg.stepHeight,!clip);
         if (rects.empty()) continue;
         const size_t limit = world ? kMaxPolys : kMaxVehiclePolys;
         const bool prune = world && !world->spawnPoints.empty();
@@ -463,12 +629,13 @@ bool BakeSurface(const std::vector<BspTriangle>& triangles, Vec3 mins, Vec3 maxs
         if (rects.size() > limit) continue;
         nav.worldMins = mins;
         nav.worldMaxs = maxs;
-        Emit(rects,grid,!world,nav,stats);
+        Emit(rects,grid,cfg.cellHeight,!world,clip,nav,stats);
         if (nav.vertCount > (world ? kMaxVerts : kMaxVehicleVerts)) {
             nav.polys.clear();
             nav.verts.clear();
             continue;
         }
+        if (clip) CrouchDrops(*clip,grid,cfg,nav);
         if (world) Links(*world,grid,cfg,nav,stats);
         return true;
     }

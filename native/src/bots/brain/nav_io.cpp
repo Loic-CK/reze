@@ -287,9 +287,15 @@ uint16_t LocatePoly(const NavMeshData& nav, const Vec3& pos, float maxZDelta) {
     const auto& g = nav.spatialGrid;
     uint16_t best = kInvalidPoly;
     float dz = maxZDelta;
+    // A feet position below a ledge must not snap through its solid underside.
+    auto inRange = [&](float floor) {
+        return floor-pos.z <= kStepHeight && std::abs(floor-pos.z) <= maxZDelta;
+    };
     auto check = [&](uint16_t i) {
-        float z = std::abs(PolyHeightAt(nav,nav.polys[i],pos)-pos.z);
-        if (z <= dz && IsPointInPoly2D(nav, i, pos.x, pos.y)) {
+        float floor = PolyHeightAt(nav,nav.polys[i],pos);
+        float z = std::abs(floor-pos.z);
+        if (inRange(floor) && (best == kInvalidPoly || z < dz - 1e-3f)
+            && IsPointInPoly2D(nav, i, pos.x, pos.y)) {
             best = i;
             dz = z;
         }
@@ -306,17 +312,15 @@ uint16_t LocatePoly(const NavMeshData& nav, const Vec3& pos, float maxZDelta) {
     float nearest = std::numeric_limits<float>::infinity();
     auto checkEdge = [&](uint16_t i) {
         const auto& p = nav.polys[i];
-        float d = (p.center-pos).lengthSq();
-        if (d >= nearest) return;
         for (int e = 0; e < p.vertCount; ++e) {
             Vec3 a = nav.verts[p.verts[e]], edge = nav.verts[p.verts[(e+1)%p.vertCount]]-a;
             edge.z = 0;
             float t = std::clamp((pos-a).dot(edge)/std::max(edge.lengthSq(),1e-8f),0.f,1.f);
-            if ((pos-a-edge*t).length2D() <= kPlayerRadius
-                && std::abs(PolyHeightAt(nav,p,a+edge*t)-pos.z) <= maxZDelta) {
+            Vec3 closest = a+edge*t, delta = pos-closest;
+            float d = delta.x*delta.x + delta.y*delta.y;
+            if (d < nearest && d <= kPlayerRadius*kPlayerRadius && inRange(PolyHeightAt(nav,p,closest))) {
                 best = i;
                 nearest = d;
-                break;
             }
         }
     };

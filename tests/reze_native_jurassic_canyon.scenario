@@ -1,0 +1,35 @@
+# ReZE Native — four-bot stage 1 canyon trace
+MAP ze_jurassicpark4
+TIMEOUT 110
+PERFLOG_MAX_MS 1.0
+METAMOD_REPLACE
+LOAD_METAMOD addons/reze/dlls/reze_mm_i386.so
+
+WAIT_FOR Log file started 25
+SLEEP 1
+CMD meta list
+SLEEP 1
+CMD reze_bot_testmode stage1
+CMD reze_bot_quota 4
+CMD reze_bot_backend native
+WAIT_FOR entered the game 25
+SLEEP 2
+CMD reze_bot_trace start 42
+SLEEP 35
+CMD reze_bot_trace stop
+WAIT_FOR \[ReZE Brain\] stopped=1 10
+CMD reze_bot_status
+CMD status
+SLEEP 1
+CMD quit
+
+EXPECT ReZE Native[[:space:]]+RUN
+EXPECT 1 plugins, 1 running
+EXPECT_NOT YaPB[[:space:]]+RUN
+EXPECT_NOT AMX Mod X[[:space:]]+RUN
+EXPECT map[[:space:]]*:[[:space:]]*ze_jurassicpark4
+EXPECT \[ReZE Bots\] backend=native available=true
+EXPECT brain=native\(polys=
+EXPECT \[ReZE Brain\] testmode=stage1
+EXPECT \[ReZE Brain\] Trace started
+EXPECT \[ReZE Brain\] stopped=1 written=[1-9][0-9]* dropped=[0-9]+ path=.+\.rezetrace

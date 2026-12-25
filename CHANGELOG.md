@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Rebuilt ReZE Native bot brain Phase 1 (Configuration-Space NavMesh & strict
+  Stage `-1` QA gate):
+  - Added exact GoldSrc `LUMP_CLIPNODES = 9` collision oracle
+    (`native/src/bots/brain/bsp_collision.{h,cpp}` + host/unit tests in
+    `tests/bsp_collision_host_test.cpp` and `tests/test_bsp_collision_cpp.py`)
+    with `PlayerHull::Stand`/`Crouch` `SV_RecursiveHullCheck` sweeps, bevel
+    steps, and 3-segment crate climbs.
+  - Updated `bsp_geometry.{h,cpp}` to decode `LUMP_CLIPNODES` and bake open-pose
+    falling-pillar `func_door_rotating` drawbridges; rebuilt `nav_baker*.cpp`
+    with hull-aware span culling, crouch-vent drop portals, swept forward/reverse
+    jump arcs, wide multi-lane obstacle crossings, `kMaxOffMeshLinks = 1024`,
+    and strict height/2D edge ranking in `LocatePoly` (`nav_io.{h,cpp}`).
+  - Hardened `nav_verify.{h,cpp}` Stage `-1` verification with BSP-hull polygon
+    center, forward/reverse link, crouch/swim-exit, and `<= 10%` voxel
+    discrepancy gates; tightened `scripts/bot_qa/invariants.py` (min 10 frames
+    → `INSUFFICIENT_EVIDENCE`, stationary spawn-dwell check without `colr_pct`,
+    skipped-steering exclusion, jump-segmented `path_tortuosity`); and added
+    pure-native `tests/reze_native_jurassic_canyon.scenario`.
+
 ### Fixed
 
 - Fixed NavMesh baking, verification, motor control, and QA invariants so

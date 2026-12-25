@@ -26,7 +26,7 @@ class NavBakerCppTest(unittest.TestCase):
             flags.append("-m32")
         sources = [TESTS / "nav_baker_host_test.cpp"]
         sources.extend(BRAIN / name for name in (
-            "nav_io.cpp", "nav_flow.cpp", "steering.cpp", "bsp_geometry.cpp",
+            "nav_io.cpp", "nav_flow.cpp", "steering.cpp", "bsp_geometry.cpp", "bsp_collision.cpp",
             "nav_baker.cpp", "nav_baker_links.cpp",
         ))
         with tempfile.TemporaryDirectory() as tmp:

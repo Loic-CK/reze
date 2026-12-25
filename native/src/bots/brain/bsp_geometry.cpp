@@ -19,11 +19,11 @@ namespace {
 
 enum LumpId {
     LUMP_ENTITIES = 0, LUMP_PLANES = 1, LUMP_TEXTURES = 2, LUMP_VERTICES = 3,
-    LUMP_TEXINFO = 6, LUMP_FACES = 7, LUMP_EDGES = 12, LUMP_SURFEDGES = 13, LUMP_MODELS = 14
+    LUMP_TEXINFO = 6, LUMP_FACES = 7, LUMP_CLIPNODES = 9, LUMP_EDGES = 12,
+    LUMP_SURFEDGES = 13, LUMP_MODELS = 14
 };
 struct Lump { int32_t offset, length; };
 struct Header { int32_t version; Lump lumps[15]; };
-struct Plane { Vec3 normal; float distance; int32_t type; };
 struct TexInfo { float axes[8]; int32_t miptex, flags; };
 struct Face {
     uint16_t plane;
@@ -37,7 +37,7 @@ struct Edge { uint16_t v[2]; };
 using SurfEdge = int32_t;
 struct Model { Vec3 mins, maxs, origin; int32_t nodes[4], leaves, first, count; };
 static_assert(std::endian::native == std::endian::little);
-static_assert(sizeof(Header) == 124 && sizeof(Plane) == 20 && sizeof(Vec3) == 12);
+static_assert(sizeof(Header) == 124 && sizeof(BspClipPlane) == 20 && sizeof(Vec3) == 12);
 static_assert(sizeof(TexInfo) == 40 && sizeof(Face) == 20 && sizeof(Edge) == 4);
 static_assert(sizeof(SurfEdge) == 4 && sizeof(Model) == 64);
 
@@ -88,8 +88,15 @@ SurfaceKind Classify(Bytes textures, int32_t index) {
     return SurfaceKind::Solid;
 }
 
+BspHullModel HullModel(const Model& m, int32_t index, Vec3 origin, bool water) {
+    BspHullModel hull{index, m.mins, m.maxs, origin};
+    std::copy_n(m.nodes, 4, hull.headnode);
+    hull.solid = !water;
+    hull.water = water;
+    return hull;
+}
+
 struct Map {
-    std::vector<Plane> planes;
     std::vector<Vec3> verts;
     std::vector<TexInfo> info;
     std::vector<Face> faces;
@@ -98,14 +105,22 @@ struct Map {
     std::vector<Model> models;
     size_t remaining = kTriangleLimit;
 
-    bool Read(const Bytes (&data)[15]) {
-        if (!Decode(data[LUMP_PLANES], planes) || !Decode(data[LUMP_VERTICES], verts)
+    bool Read(const Bytes (&data)[15], BspCollisionData& col) {
+        auto& planes = col.planes;
+        if (!Decode(data[LUMP_PLANES], planes) || !Decode(data[LUMP_CLIPNODES], col.clipnodes)
+            || !Decode(data[LUMP_VERTICES], verts)
             || !Decode(data[LUMP_TEXINFO], info) || !Decode(data[LUMP_FACES], faces)
             || !Decode(data[LUMP_EDGES], edges) || !Decode(data[LUMP_SURFEDGES], winding)
             || !Decode(data[LUMP_MODELS], models) || models.empty() || models.size() > 65536)
             return false;
         for (auto& p : planes)
-            if (!Finite(p.normal) || !std::isfinite(p.distance)) return false;
+            if (!Finite(p.normal) || !std::isfinite(p.dist)) return false;
+        auto validNode = [&](int32_t node) {
+            return node < 0 || size_t(node) < col.clipnodes.size();
+        };
+        for (const auto& node : col.clipnodes)
+            if (node.planenum < 0 || size_t(node.planenum) >= planes.size()
+                || !validNode(node.children[0]) || !validNode(node.children[1])) return false;
         for (auto v : verts) if (!Finite(v)) return false;
         for (auto& t : info)
             for (float x : t.axes) if (!std::isfinite(x)) return false;
@@ -117,9 +132,16 @@ struct Map {
             if (f.plane >= planes.size() || (f.side != 0 && f.side != 1)
                 || !Range(f.texture, 1, info.size()) || f.count < 3
                 || !Range(f.first, f.count, winding.size())) return false;
-        for (auto& m : models)
+        for (auto& m : models) {
             if (!Finite(m.mins) || !Finite(m.maxs) || !Finite(m.origin)
                 || !Range(m.first, m.count, faces.size())) return false;
+            for (int hull : {1, 3}) {
+                // Geometry-only fixtures have no clip lump and zero-filled heads.
+                if (col.clipnodes.empty() && m.nodes[hull] == 0) m.nodes[hull] = kContentsEmpty;
+                if (!validNode(m.nodes[hull])) return false;
+            }
+        }
+        col.solidModels.push_back(HullModel(models.front(), 0, {}, false));
         return true;
     }
 
@@ -141,7 +163,7 @@ struct Map {
                     const auto w = winding[size_t(f.first+k)];
                     return verts[edges[size_t(std::abs(w))].v[w < 0]];
                 };
-                Vec3 n = planes[f.plane].normal.normalized() * (f.side ? -1.f : 1.f);
+                Vec3 n = g.collision.planes[f.plane].normal.normalized() * (f.side ? -1.f : 1.f);
                 if (!Finite(n) || n.lengthSq() < 0.9f) return false;
                 for (int k = 2; k < f.count; ++k)
                     dst.push_back({point(0), point(k-1), point(k), n, kind});
@@ -173,7 +195,7 @@ struct Scanner {
     }
 };
 
-bool Entities(Bytes bytes, BspGeometry& g, size_t& remaining) {
+bool Entities(Bytes bytes, BspGeometry& g, Map& map) {
     if (bytes.empty()) return true;
     Scanner scan{{reinterpret_cast<const char*>(bytes.data()), bytes.size()}};
     size_t count = 0;
@@ -183,6 +205,9 @@ bool Entities(Bytes bytes, BspGeometry& g, size_t& remaining) {
         BspEntityVolume e;
         std::string_view key, value, model;
         bool hasOrigin = false, solid = true, waterSkin = false;
+        int32_t spawnflags = 0;
+        float distance = 0.f;
+        Vec3 angles{};
         while (scan.Peek() != '}') {
             if (!scan.Quoted(key) || !scan.Quoted(value)) return false;
             if (key == "classname") e.classname = value;
@@ -191,6 +216,19 @@ bool Entities(Bytes bytes, BspGeometry& g, size_t& remaining) {
             if (key == "model") model = value;
             if (key == "skin") waterSkin = value == "-3";
             if (key == "solid") solid = value != "0";
+            if (key == "spawnflags") {
+                const char* sfEnd = value.data() + value.size();
+                auto sfRes = std::from_chars(value.data(), sfEnd, spawnflags);
+                if (sfRes.ec != std::errc{} || sfRes.ptr != sfEnd) spawnflags = 0;
+            }
+            if (key == "distance") {
+                std::istringstream input{std::string(value)};
+                if (!(input >> distance) || !std::isfinite(distance)) distance = 0.f;
+            }
+            if (key == "angles") {
+                std::istringstream input{std::string(value)};
+                if (!(input >> angles.x >> angles.y >> angles.z) || !Finite(angles)) angles = {};
+            }
             if (key == "origin") {
                 std::istringstream input{std::string(value)};
                 if (!(input >> e.origin.x >> e.origin.y >> e.origin.z) || !Finite(e.origin))
@@ -225,8 +263,10 @@ bool Entities(Bytes bytes, BspGeometry& g, size_t& remaining) {
         const bool walkableSlab = solid && dz <= 48.f && std::min(dx, dy) >= 48.f && dz < std::min(dx, dy);
         if (water || (solid && (name == "func_wall" || name == "func_conveyor"))
             || (name == "func_breakable" && walkableSlab)) {
-            if (sub.triangles.size() > remaining) return false;
-            remaining -= sub.triangles.size();
+            auto& hulls = water ? g.collision.waterModels : g.collision.solidModels;
+            hulls.push_back(HullModel(map.models[size_t(e.modelIndex)], e.modelIndex, e.origin, water));
+            if (sub.triangles.size() > map.remaining) return false;
+            map.remaining -= sub.triangles.size();
             for (auto t : sub.triangles) {
                 if (water) t.kind = SurfaceKind::Water;
                 else if (name != "func_wall") t.kind = SurfaceKind::Solid;
@@ -234,6 +274,32 @@ bool Entities(Bytes bytes, BspGeometry& g, size_t& remaining) {
                 t.b = t.b+e.origin;
                 t.c = t.c+e.origin;
                 if (!Finite(t.a) || !Finite(t.b) || !Finite(t.c)) return false;
+                g.worldTriangles.push_back(t);
+            }
+        } else if (solid && name == "func_door_rotating" && (spawnflags & (64 | 128)) != 0
+                   && std::abs(distance) >= 60.f && (sub.maxs.z - sub.mins.z) >= 96.f) {
+            // Model falling-pillar drawbridges in their rotated open pose without
+            // adding the closed vertical clip hull to collision.solidModels.
+            const Vec3 movedir = (spawnflags & 64) ? Vec3{0.f, 0.f, 1.f} : Vec3{1.f, 0.f, 0.f};
+            const float sign = (spawnflags & 2) ? -1.f : 1.f;
+            const Vec3 openAng = angles + movedir * (distance * sign);
+            constexpr float kDegToRad = 3.14159265358979323846f / 180.f;
+            const float sp = std::sin(openAng.x * kDegToRad), cp = std::cos(openAng.x * kDegToRad);
+            const float sy = std::sin(openAng.y * kDegToRad), cy = std::cos(openAng.y * kDegToRad);
+            const float sr = std::sin(openAng.z * kDegToRad), cr = std::cos(openAng.z * kDegToRad);
+            const Vec3 fwd{cp * cy, cp * sy, -sp};
+            const Vec3 left{sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, sr * cp};
+            const Vec3 up{cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp};
+            auto rot = [&](Vec3 v) { return fwd * v.x + left * v.y + up * v.z; };
+            if (sub.triangles.size() > map.remaining) return false;
+            map.remaining -= sub.triangles.size();
+            for (auto t : sub.triangles) {
+                t.kind = SurfaceKind::Solid;
+                t.a = e.origin + rot(t.a);
+                t.b = e.origin + rot(t.b);
+                t.c = e.origin + rot(t.c);
+                t.normal = rot(t.normal).normalized();
+                if (!Finite(t.a) || !Finite(t.b) || !Finite(t.c) || !Finite(t.normal)) return false;
                 g.worldTriangles.push_back(t);
             }
         }
@@ -292,9 +358,10 @@ bool LoadBspGeometry(const std::string& path, BspGeometry& out, std::string* err
     }
     Map map;
     BspGeometry g;
-    if (!map.Read(data) || !map.Triangulate(data[LUMP_TEXTURES], g))
+    if (!map.Read(data, g.collision) || !map.Triangulate(data[LUMP_TEXTURES], g))
         return fail("Invalid BSP geometry or excessive triangle count");
-    if (!Entities(data[LUMP_ENTITIES], g, map.remaining)) return fail("Invalid BSP entity data");
+    if (!Entities(data[LUMP_ENTITIES], g, map)) return fail("Invalid BSP entity data");
+    g.collision.hasClipnodes = !g.collision.clipnodes.empty() && !g.collision.solidModels.empty();
     g.mapName = std::filesystem::path(path).stem().string();
     g.checksum = 2166136261u;
     for (auto byte : bytes) g.checksum = (g.checksum ^ byte)*16777619u;

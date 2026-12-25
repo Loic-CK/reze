@@ -16,6 +16,9 @@ struct NavVerifyReport {
     uint32_t voxelWalkableCells = 0, voxelCoveredCells = 0, voxelDiscrepancyCells = 0;
     float voxelDiscrepancyPct = 0.0f;
     uint32_t offMeshTotal = 0, offMeshInvalid = 0;
+    uint32_t solidPolyCenters = 0;
+    uint32_t invalidReverseLinks = 0;
+    bool linkBudgetSaturated = false;
     std::vector<uint16_t> polyIsland;
     std::vector<std::string> warnings;
     bool passed = false;

@@ -1,4 +1,5 @@
 #include "nav_verify.h"
+#include "bsp_collision.h"
 #include "nav_flow.h"
 #include "nav_io.h"
 #include "steering.h"
@@ -22,14 +23,59 @@ bool Finite(Vec3 v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 
-bool ValidLink(const OffMeshLink& link, uint16_t count) {
-    if (link.startPoly >= count || link.endPoly >= count || !Finite(link.start)
+bool PolyCenterVacant(const BspCollisionData& col, const NavPoly& p) {
+    const auto hull = (p.flags & CrouchOnly) ? PlayerHull::Crouch : PlayerHull::Stand;
+    if (IsFeetVacant(col, p.center, hull)) return true;
+    // Interpolated ramp centers can lie just below the hull's support plane.
+    float floorZ;
+    Vec3 normal;
+    return TraceWalkableSupport(col, p.center, p.center.z + 12.f, p.center.z - 12.f, hull, floorZ, normal)
+        && std::abs(floorZ - p.center.z) <= 10.f
+        && IsFeetVacant(col, {p.center.x, p.center.y, floorZ}, hull);
+}
+
+Vec3 SwimExitStart(const BspCollisionData& col, Vec3 feet) {
+    if (PointContentsHull(col, feet, PlayerHull::Stand) != kContentsWater) return feet;
+    Vec3 start = feet;
+    for (const auto& model : col.waterModels) {
+        const Vec3 local = feet - model.origin;
+        // Ignore separate pools overhead, even when they share the same footprint.
+        if (local.x < model.mins.x || local.x > model.maxs.x
+            || local.y < model.mins.y || local.y > model.maxs.y
+            || local.z + kStandHeight * .5f < model.mins.z) continue;
+        start.z = std::max(start.z, model.origin.z + model.maxs.z);
+    }
+    return start;
+}
+
+bool ValidJump(const BspCollisionData& col, Vec3 start, Vec3 end, bool fromWater, bool forceCrouch) {
+    const auto plan = EvaluateJumpKinematics(start, end);
+    const bool crouch = plan.needsCrouch || forceCrouch;
+    return plan.feasible && CheckSweptJumpArc(col, start, end, crouch,
+                                              plan.airTimeSec, kDefaultGravity, fromWater);
+}
+
+bool ValidLink(const OffMeshLink& link, const NavMeshData& nav, const BspCollisionData& col,
+               NavVerifyReport& r) {
+    if (link.startPoly >= nav.polyCount || link.endPoly >= nav.polyCount || !Finite(link.start)
         || !Finite(link.end)) return false;
     auto type = OffMeshType(link.type);
     if (type == OffMeshType::Teleport) return link.startPoly != link.endPoly;
     if (link.start.distTo(link.end) <= 1.f) return false;
-    return (type != OffMeshType::Jump && type != OffMeshType::CrouchJump)
-        || EvaluateJumpKinematics(link.start, link.end).feasible;
+    if (type != OffMeshType::Jump && type != OffMeshType::CrouchJump) return true;
+    if (!col.hasClipnodes) return EvaluateJumpKinematics(link.start, link.end).feasible;
+
+    const bool forceCrouch = type == OffMeshType::CrouchJump
+        || (nav.polys[link.startPoly].flags & CrouchOnly)
+        || (nav.polys[link.endPoly].flags & CrouchOnly);
+    const bool startWater = nav.polys[link.startPoly].area == uint8_t(PolyArea::Water);
+    const bool forwardOk = ValidJump(col, link.start, link.end, startWater, forceCrouch);
+    if (!link.bidirectional) return forwardOk;
+    const bool endWater = nav.polys[link.endPoly].area == uint8_t(PolyArea::Water);
+    const Vec3 revStart = endWater ? SwimExitStart(col, link.end) : link.end;
+    const bool reverseOk = ValidJump(col, revStart, link.start, endWater, forceCrouch);
+    if (!reverseOk) ++r.invalidReverseLinks;
+    return forwardOk && reverseOk;
 }
 
 std::vector<bool> IndexReachability(const NavMeshData& nav, const BspGeometry& geom, NavVerifyReport& r) {
@@ -126,9 +172,10 @@ void CheckCoverage(const BspGeometry& geom, const NavMeshData& nav, const BakeCo
         if (key == previous) continue;
         auto it = std::upper_bound(ceilings.begin(), ceilings.end(), Hit{xy, z+18.f});
         if (it != ceilings.end() && it->first == xy && it->second < z+cfg.agentHeight) continue;
+        Vec3 point{xAt(xy % width), yAt(xy / width), z};
+        if (geom.collision.hasClipnodes && !IsFeetVacant(geom.collision, point, PlayerHull::Crouch)) continue;
         previous = key;
         ++r.voxelWalkableCells;
-        Vec3 point{xAt(xy % width), yAt(xy / width), z};
         if (LocatePoly(nav, point, std::max(40.f, cell * 1.75f)) != kInvalidPoly) ++r.voxelCoveredCells;
     }
     r.voxelDiscrepancyCells = r.voxelWalkableCells - r.voxelCoveredCells;
@@ -161,7 +208,7 @@ NavVerifyReport VerifyNavMesh(const BspGeometry& geom, const NavMeshData& input,
     nav.offMeshLinks.clear();
     std::vector<uint32_t> invalidLinks;
     for (const auto& link : input.offMeshLinks) {
-        if (ValidLink(link, nav.polyCount)) nav.offMeshLinks.push_back(link);
+        if (ValidLink(link, nav, geom.collision, r)) nav.offMeshLinks.push_back(link);
         else {
             ++r.offMeshInvalid;
             if (invalidLinks.size() < kMaxWarnings) invalidLinks.push_back(r.offMeshTotal);
@@ -169,6 +216,8 @@ NavVerifyReport VerifyNavMesh(const BspGeometry& geom, const NavMeshData& input,
         ++r.offMeshTotal;
     }
     nav.offMeshCount = uint16_t(nav.offMeshLinks.size());
+    r.linkBudgetSaturated = r.offMeshTotal >= uint32_t(kMaxOffMeshLinks);
+    if (r.linkBudgetSaturated) Warn(r, "Off-mesh link budget saturated");
     const auto reached = IndexReachability(nav, geom, r);
     auto accessible = [&](uint16_t p) { return p < nav.polyCount && reached[p]; };
     std::vector<uint16_t> preferred;
@@ -200,6 +249,14 @@ NavVerifyReport VerifyNavMesh(const BspGeometry& geom, const NavMeshData& input,
     }
     const bool objectiveOk = !r.totalObjectives || r.reachableObjectives;
     if (!objectiveOk) Warn(r, "No objective reachable from spawns");
+    if (geom.collision.hasClipnodes) {
+        for (uint16_t i = 0; i < nav.polyCount; ++i) {
+            const auto& p = nav.polys[i];
+            if (!(p.flags & Passable) || PolyCenterVacant(geom.collision, p)) continue;
+            ++r.solidPolyCenters;
+            if (r.warnings.size() < kMaxWarnings) Warn(r, "Solid-interior polygon " + std::to_string(i));
+        }
+    }
     for (auto i : invalidLinks) Warn(r, "Invalid off-mesh link " + std::to_string(i));
     for (auto i : disconnected)
         Warn(r, "Disconnected objective " + std::to_string(i) + " " + geom.objectives[i].classname);
@@ -224,9 +281,13 @@ NavVerifyReport VerifyNavMesh(const BspGeometry& geom, const NavMeshData& input,
         ++r.totalSpawns;
     }
     CheckCoverage(geom, nav, cfg, r);
+    const bool voxelOk = geom.worldTriangles.empty() || r.voxelDiscrepancyPct <= 10.f;
+    if (!voxelOk) Warn(r, "Voxel coverage discrepancy > 10%");
+    else if (r.voxelDiscrepancyPct > 1.f) Warn(r, "Voxel coverage discrepancy > 1%");
     r.passed = nav.polyCount > 0 && r.goalPoly != kInvalidPoly
         && r.disconnectedSpawns == 0 && r.offMeshInvalid == 0
-        && r.preferredGoalReached && objectiveOk && coverageOk;
+        && r.solidPolyCenters == 0 && r.preferredGoalReached
+        && objectiveOk && coverageOk && voxelOk;
     return r;
 }
 
@@ -252,7 +313,10 @@ std::string FormatVerifyJson(const std::string& mapName, const NavVerifyReport& 
         << ",\"voxelDiscrepancyCells\":" << r.voxelDiscrepancyCells
         << ",\"voxelDiscrepancyPct\":" << r.voxelDiscrepancyPct
         << ",\"offMeshTotal\":" << r.offMeshTotal
-        << ",\"offMeshInvalid\":" << r.offMeshInvalid << ",\"warnings\":[";
+        << ",\"offMeshInvalid\":" << r.offMeshInvalid
+        << ",\"solidPolyCenters\":" << r.solidPolyCenters
+        << ",\"invalidReverseLinks\":" << r.invalidReverseLinks
+        << ",\"linkBudgetSaturated\":" << r.linkBudgetSaturated << ",\"warnings\":[";
     for (size_t i = 0; i < r.warnings.size(); ++i)
         out << (i ? "," : "") << Quote(r.warnings[i]);
     return out.str() + "]}";

@@ -13,7 +13,7 @@ inline constexpr float kPlayerRadius = 16, kStandHeight = 72, kCrouchHeight = 36
 inline constexpr float kStepHeight = 18, kDuckLift = 18, kDefaultGravity = 800;
 inline constexpr float kDefaultRunSpeed = 250, kGoldSrcJumpApex = 45, kBeamWidthThreshold = 48;
 inline constexpr int kMaxPolys = 4096, kMaxVerts = 16384, kMaxVertsPerPoly = 6;
-inline constexpr int kMaxOffMeshLinks = 512, kMaxVehicles = 16;
+inline constexpr int kMaxOffMeshLinks = 1024, kMaxVehicles = 16;
 inline constexpr int kMaxVehiclePolys = 64, kMaxVehicleVerts = 256;
 inline constexpr int kMaxBots = 32, kSteeringSectors = 16, kCorridorCap = 32;
 inline constexpr int kDirtyBudgetPerTick = 128, kSpatialGridDim = 64;

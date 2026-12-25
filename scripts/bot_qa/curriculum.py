@@ -150,7 +150,7 @@ def _attribution(stage, kpis, verify, code, error):
         return invariants.Attribution(0, "RUNNER_ERROR", False, [error or f"exit status {code}"])
     if stage != -1:
         return invariants.attribute_failure(kpis, verify)
-    # Verification has no trace frames. Apply the topology checks without a NO_DATA failure.
+    # Verification has no trace frames. Apply the topology checks without an INSUFFICIENT_EVIDENCE failure.
     reasons = [f"{key} = {verify[key]}" for key in ("disconnectedSpawns", "offMeshInvalid")
                if verify.get(key, 0) > 0]
     if verify.get("passed") is False:

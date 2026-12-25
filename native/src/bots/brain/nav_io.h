@@ -18,6 +18,7 @@ bool SaveNavMeshFile(const std::string& path, const NavMeshData& nav, std::strin
 bool LoadNavMeshFile(const std::string& path, NavMeshData& out, std::string* err = nullptr);
 void BuildSpatialGrid(NavMeshData& nav);
 float PolyHeightAt(const NavMeshData& nav, const NavPoly& poly, Vec3 point);
+// Accept floors up to one step above the query, or maxZDelta below it.
 uint16_t LocatePoly(const NavMeshData& nav, const Vec3& pos, float maxZDelta = 96);
 bool GetSharedPortal(const NavMeshData& nav, uint16_t polyA, uint16_t polyB,
                      Vec3& outLeft, Vec3& outRight, float& outWidth);

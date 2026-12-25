@@ -55,7 +55,8 @@ void Room() {
     Plane(geom, 0, 160);
     r = VerifyNavMesh(geom, nav);
     CHECK(r.voxelWalkableCells == 64 && r.voxelDiscrepancyCells == 64);
-    CHECK(r.voxelDiscrepancyPct == 100.f);
+    CHECK(r.voxelDiscrepancyPct == 100.f && !r.passed);
+    CHECK(r.warnings.back() == "Voxel coverage discrepancy > 10%");
 
     OffMeshLink link;
     link.startPoly = 0;
@@ -70,6 +71,152 @@ void Room() {
     r = VerifyNavMesh(geom, nav);
     CHECK(!r.passed && r.offMeshTotal == 2 && r.offMeshInvalid == 2);
     CHECK(r.reachableSpawns == 1);
+}
+
+void HullCoverage() {
+    BspGeometry geom;
+    Plane(geom, 0);
+    geom.spawnPoints = {{48,96,36}};
+    auto nav = Bake(geom);
+    auto& col = geom.collision;
+    col.hasClipnodes = true;
+    auto& world = col.solidModels.emplace_back();
+    col.planes.push_back({{1,0,0}, 96, 0});
+    col.clipnodes.push_back({0, {kContentsSolid, kContentsEmpty}});
+    auto r = VerifyNavMesh(geom, nav);
+    CHECK(!r.passed && r.solidPolyCenters > 0 && r.solidPolyCenters < nav.polyCount);
+    CHECK(r.warnings.front().starts_with("Solid-interior polygon "));
+    CHECK(r.voxelWalkableCells == 32 && r.voxelCoveredCells == 32);
+
+    // Let crouching players through the obstruction, then test ramp interpolation.
+    world.headnode[size_t(PlayerHull::Crouch)] = kContentsEmpty;
+    for (auto& p : nav.polys) p.flags |= CrouchOnly;
+    r = VerifyNavMesh(geom, nav);
+    CHECK(r.passed && r.solidPolyCenters == 0 && r.voxelWalkableCells == 64);
+    for (auto& p : nav.polys) p.flags = Passable;
+    col.planes[0] = {{0,0,1}, kStandHeight * .5f + 8.f, 2};
+    col.clipnodes[0] = {0, {kContentsEmpty, kContentsSolid}};
+    CHECK(VerifyNavMesh(geom, nav).passed);
+    col.planes[0].dist += 3.f;
+    r = VerifyNavMesh(geom, nav);
+    CHECK(!r.passed && r.solidPolyCenters == nav.polyCount);
+}
+
+void JumpArcs() {
+    BspGeometry geom;
+    Plane(geom, 0);
+    Plane(geom, 256, 32);
+    geom.spawnPoints = {{96,96,36}};
+    auto nav = Bake(geom);
+    nav.offMeshLinks.assign(1, {});
+    nav.offMeshCount = 1;
+    auto& link = nav.offMeshLinks.front();
+    link.type = uint8_t(OffMeshType::Jump);
+    link.start = {156,96,0};
+    link.end = {292,96,32};
+    link.startPoly = LocatePoly(nav, link.start);
+    link.endPoly = LocatePoly(nav, link.end);
+    CHECK(link.startPoly < nav.polyCount && link.endPoly < nav.polyCount);
+
+    // The standing hull's feet may rise to 60. Forward peaks at 45, reverse at 77.
+    auto& col = geom.collision;
+    col.hasClipnodes = true;
+    col.solidModels.emplace_back();
+    col.planes.push_back({{0,0,1}, kStandHeight * .5f + 60.f, 2});
+    col.clipnodes.push_back({0, {kContentsSolid, kContentsEmpty}});
+    CHECK(VerifyNavMesh(geom, nav).passed);
+    link.bidirectional = 1;
+    auto r = VerifyNavMesh(geom, nav);
+    CHECK(!r.passed && r.invalidReverseLinks == 1 && r.offMeshInvalid == 1);
+    col.planes[0].dist -= 20.f;
+    r = VerifyNavMesh(geom, nav);
+    CHECK(!r.passed && r.invalidReverseLinks == 1 && r.offMeshInvalid == 1);
+    link.bidirectional = 0;
+    r = VerifyNavMesh(geom, nav);
+    CHECK(!r.passed && r.invalidReverseLinks == 0 && r.offMeshInvalid == 1);
+}
+
+void CrouchVentDrop() {
+    BspGeometry geom;
+    Plane(geom, 0, 30);
+    Plane(geom, 256, 0);
+    geom.spawnPoints = {{96,96,66}};
+    auto nav = Bake(geom);
+    nav.offMeshLinks.assign(1, {});
+    nav.offMeshCount = 1;
+    auto& link = nav.offMeshLinks.front();
+    link.type = uint8_t(OffMeshType::Jump);
+    link.start = {156,96,30};
+    link.end = {292,96,0};
+    link.startPoly = LocatePoly(nav, link.start);
+    link.endPoly = LocatePoly(nav, link.end);
+    CHECK(link.startPoly < nav.polyCount && link.endPoly < nav.polyCount);
+    for (auto& p : nav.polys)
+        if (p.center.x < 164.f) p.flags |= CrouchOnly;
+    auto& col = geom.collision;
+    col.hasClipnodes = true;
+    col.solidModels.emplace_back();
+    col.planes.push_back({{1,0,0}, 164.f, 0});
+    col.planes.push_back({{0,0,1}, 30 + kCrouchHeight, 2});
+    col.clipnodes.push_back({0, {kContentsEmpty, 1}});
+    col.clipnodes.push_back({1, {kContentsSolid, kContentsEmpty}});
+    // Standing hull collides with the low vent ceiling; CrouchOnly forces the crouch hull.
+    CHECK(VerifyNavMesh(geom, nav).passed);
+}
+
+void SwimExit() {
+    BspGeometry geom;
+    Plane(geom, 0, 96);
+    Plane(geom, 256);
+    geom.spawnPoints = {{96,96,132}};
+    auto nav = Bake(geom);
+    nav.offMeshLinks.assign(1, {});
+    nav.offMeshCount = 1;
+    auto& link = nav.offMeshLinks.front();
+    link.type = uint8_t(OffMeshType::CrouchJump);
+    link.bidirectional = 1;
+    link.start = {156,96,96};
+    link.end = {292,96,0};
+    link.startPoly = LocatePoly(nav, link.start);
+    link.endPoly = LocatePoly(nav, link.end);
+    nav.polys.at(link.endPoly).area = uint8_t(PolyArea::Water);
+
+    auto& col = geom.collision;
+    col.hasClipnodes = true;
+    col.solidModels.emplace_back();
+    col.planes.push_back({{0,0,1}, -128, 2});
+    col.clipnodes.push_back({0, {kContentsEmpty, kContentsSolid}});
+    auto& pool = col.waterModels.emplace_back();
+    pool.origin = {256,0,48};
+    pool.mins = {0,0,-64};
+    pool.maxs = {192,192,16};
+    pool.water = true;
+    pool.solid = false;
+    // The area and bounds alone cannot turn the 96-unit climb into a valid jump.
+    auto r = VerifyNavMesh(geom, nav);
+    CHECK(!r.passed && r.invalidReverseLinks == 1);
+    pool.headnode[size_t(PlayerHull::Stand)] = kContentsWater;
+    r = VerifyNavMesh(geom, nav);
+    CHECK(r.passed && r.invalidReverseLinks == 0 && r.offMeshInvalid == 0);
+}
+
+void LinkBudget() {
+    BspGeometry geom;
+    Plane(geom, 0);
+    geom.spawnPoints = {{96,96,36}};
+    auto nav = Bake(geom);
+    OffMeshLink link;
+    link.type = uint8_t(OffMeshType::Teleport);
+    link.startPoly = 0;
+    link.endPoly = 1;
+    nav.offMeshLinks.assign(kMaxOffMeshLinks - 1, link);
+    nav.offMeshCount = kMaxOffMeshLinks - 1;
+    CHECK(!VerifyNavMesh(geom, nav).linkBudgetSaturated);
+    nav.offMeshLinks.push_back(link);
+    ++nav.offMeshCount;
+    const auto r = VerifyNavMesh(geom, nav);
+    CHECK(r.passed && r.linkBudgetSaturated && r.offMeshTotal == kMaxOffMeshLinks);
+    CHECK(r.warnings.at(0) == "Off-mesh link budget saturated");
 }
 
 void SpawnRoom() {
@@ -170,6 +317,11 @@ void Islands() {
 
 int main() {
     Room();
+    HullCoverage();
+    JumpArcs();
+    CrouchVentDrop();
+    SwimExit();
+    LinkBudget();
     SpawnRoom();
     SpawnCage();
     Islands();

@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <set>
 #include <vector>
@@ -91,16 +92,18 @@ Words Binary(bool brushes = false, Vec3 slab = {}) {
     return file;
 }
 
+bool LoadFixture(const Words& data, BspGeometry& geom) {
+    std::ofstream out("scene.bsp",std::ios::binary);
+    CHECK(out.write(reinterpret_cast<const char*>(data.data()),std::streamsize(data.size()*4)));
+    out.close();
+    return LoadBspGeometry("scene.bsp",geom);
+}
+
 void Reader() {
     auto original = Binary();
     auto offset = [&](int id) { return size_t(original[size_t(1+2*id)]/4); };
     BspGeometry geom;
-    auto load = [&](const Words& file) {
-        std::ofstream out("scene.bsp",std::ios::binary);
-        CHECK(out.write(reinterpret_cast<const char*>(file.data()),std::streamsize(file.size()*4)));
-        out.close();
-        return LoadBspGeometry("scene.bsp",geom);
-    };
+    auto load = [&](const Words& file) { return LoadFixture(file,geom); };
     CHECK(load(original));
     CHECK(geom.mapName == "scene" && geom.checksum);
     auto hash = geom.checksum;
@@ -115,18 +118,10 @@ void Reader() {
         bad[i] = value;
         CHECK(!load(bad));
     };
-    reject(0,29);
-    reject(3,INT32_MAX);
-    reject(4,INT32_MAX);
-    reject(3,-1);
-    reject(4,19);
-    reject(7,original[3]);
-    reject(offset(7),1);
-    reject(offset(7)+2,65540);
-    reject(offset(7)+1,INT32_MAX);
-    reject(offset(12),5);
-    reject(offset(13),INT32_MIN);
-    reject(offset(14)+14,INT32_MAX);
+    for (auto [index,value] : std::initializer_list<std::pair<size_t,int32_t>>{
+        {0,29},{3,INT32_MAX},{4,INT32_MAX},{3,-1},{4,19},{7,original[3]},
+        {offset(7),1},{offset(7)+2,65540},{offset(7)+1,INT32_MAX},{offset(12),5},
+        {offset(13),INT32_MIN},{offset(14)+14,INT32_MAX}}) reject(index,value);
     for (int id : {1,3,6,14}) reject(offset(id),F(std::numeric_limits<float>::quiet_NaN()));
     Words shortFile = original;
     shortFile.pop_back();
@@ -194,12 +189,8 @@ NavMeshData Bake(const BspGeometry& geom, BakeStats* stats = nullptr, BakeConfig
 }
 
 void Brushes() {
-    auto file = Binary(true);
-    std::ofstream out("brushes.bsp",std::ios::binary);
-    CHECK(out.write(reinterpret_cast<const char*>(file.data()),std::streamsize(file.size()*4)));
-    out.close();
     BspGeometry geom;
-    CHECK(LoadBspGeometry("brushes.bsp",geom));
+    CHECK(LoadFixture(Binary(true),geom));
     CHECK(geom.worldTriangles.size() == 10 && geom.objectives.size() == 2);
     // A solid deck above the pool must stay dry.
     Floor(geom.worldTriangles,0,0,128,64,320);
@@ -212,21 +203,14 @@ void Brushes() {
     CHECK(LocatePoly(nav,{448,32,0}) == kInvalidPoly);
 
     auto slabFloor = [&](Vec3 size, bool walkable) {
-        auto data = Binary(false,size);
-        std::ofstream bsp("slab.bsp",std::ios::binary);
-        CHECK(bsp.write(reinterpret_cast<const char*>(data.data()),std::streamsize(data.size()*4)));
-        bsp.close();
-        CHECK(LoadBspGeometry("slab.bsp",geom) && geom.objectives.size() == 1);
+        CHECK(LoadFixture(Binary(false,size),geom) && geom.objectives.size() == 1);
         CHECK(geom.worldTriangles.size() == (walkable ? 4u : 2u));
         nav = Bake(geom);
         const auto poly = LocatePoly(nav,{256+size.x/2,size.y/2,0},1);
         CHECK((poly != kInvalidPoly) == walkable);
     };
-    slabFloor({2,108,62},false);
-    slabFloor({32,128,16},false);
-    slabFloor({48,128,48},false);
-    slabFloor({128,256,16},true);
-    slabFloor({256,1920,32},true);
+    for (Vec3 size : {Vec3{2,108,62},Vec3{32,128,16},Vec3{48,128,48}}) slabFloor(size,false);
+    for (Vec3 size : {Vec3{128,256,16},Vec3{256,1920,32}}) slabFloor(size,true);
 }
 
 void Bridge() {
@@ -256,16 +240,15 @@ void Bridge() {
     nav.offMeshCount = 0;
     auto start = LocatePoly(nav,{64,64,0}), goal = LocatePoly(nav,{640,64,0});
     CHECK(start < nav.polyCount && goal < nav.polyCount);
-    auto flowState = std::make_unique<NavMeshFlowSoA>();
-    auto& flow = *flowState;
-    InitFlowState(nav,flow);
-    RebuildFlowField(nav,flow,&goal,1);
-    CHECK(std::isfinite(flow.flowDist[start]));
+    auto flow = std::make_unique<NavMeshFlowSoA>();
+    InitFlowState(nav,*flow);
+    RebuildFlowField(nav,*flow,&goal,1);
+    CHECK(std::isfinite(flow->flowDist[start]));
     bool crossed = false;
     for (int i = 0; i < nav.polyCount && start != goal; ++i) {
         crossed |= nav.polys[start].area == uint8_t(PolyArea::Beam)
                 && IsPointInPoly2D(nav,start,400,nav.polys[start].center.y);
-        start = flow.nextPoly[start];
+        start = flow->nextPoly[start];
         CHECK(start < nav.polyCount);
     }
     CHECK(crossed && start == goal);
@@ -277,8 +260,7 @@ void Jumps() {
     Floor(t,0,0,96,96,0);
     Floor(t,136,0,232,96,0);
     Floor(t,272,0,368,96,56);
-    BakeConfig cfg;
-    cfg.cellSize = 8;
+    BakeConfig cfg{.cellSize = 8};
     BakeStats stats;
     auto nav = Bake(geom,&stats,cfg);
     CHECK(stats.jumpLinks && stats.crouchJumpLinks);
@@ -360,12 +342,9 @@ void CrouchLedge() {
     auto& t = geom.worldTriangles;
     geom.spawnPoints = {{48,16,36}};
     Floor(t,0,0,96,32,0);
-    Floor(t,144,0,240,32,56);
-    // The solid front lip reaches the landing height before the sampled arc does.
-    Vec3 a{113,0,0}, b{113,32,0}, c{113,32,56}, d{113,0,56}, n{-1,0,0};
-    t.push_back({a,b,c,n});
-    t.push_back({a,c,d,n});
-    Floor(t,113,0,144,32,56,SurfaceKind::Clip);
+    Floor(t,192,0,288,32,56);
+    // The lip starts past the ascent, where the crouch arc clears it.
+    Floor(t,160,0,192,32,56,SurfaceKind::Clip);
     auto nav = Bake(geom);
     CHECK(nav.offMeshCount == 1);
     const auto& up = nav.offMeshLinks.front();
@@ -373,19 +352,14 @@ void CrouchLedge() {
     CHECK(up.type == uint8_t(OffMeshType::CrouchJump));
     CHECK(EvaluateJumpKinematics(up.start,up.end).needsCrouch);
 
-    // The same climb fails under a low launch ceiling or behind a taller lip.
-    for (auto [x,z] : {std::pair{96.f,96.f},{112.f,64.f}}) {
+    // Low launch ceiling, tall lip, or a lip before the arc rises high enough.
+    for (auto [x,z] : {std::pair{96.f,96.f},{160.f,64.f},{112.f,56.f}}) {
         Floor(t,x,0,x+16,32,z,SurfaceKind::Clip);
         nav = Bake(geom);
         for (const auto& l : nav.offMeshLinks) CHECK(l.start.z > l.end.z && !l.bidirectional);
         t.resize(t.size()-2);
     }
-
-    // With no spawn the shorter drop wins Kruskal, but must also support the climb.
-    t.clear();
-    geom.spawnPoints.clear();
-    Floor(t,0,0,96,32,0);
-    Floor(t,96,0,192,32,56);
+    geom.spawnPoints = {{240,16,92}};
     nav = Bake(geom);
     CHECK(nav.offMeshCount == 1);
     const auto& drop = nav.offMeshLinks.front();
@@ -407,7 +381,7 @@ void SpawnClimb() {
     geom.teleports.push_back({"trigger_teleport","",1,{}, {688,0,56},{752,32,96},"back"});
     geom.teleportTargets.push_back({"info_teleport_destination","back",-1,{48,16,196}});
     // More cheap, disconnected bridges than the entire link budget.
-    for (int i = 0; i < 23; ++i) for (int j = 0; j < 23; ++j) {
+    for (int i = 0; i < 33; ++i) for (int j = 0; j < 33; ++j) {
         float x = 1536+64*float(i), y = 64*float(j);
         Floor(t,x,y,x+32,y+32,0);
     }
@@ -472,11 +446,10 @@ void Ramp() {
     auto nav = Bake(geom);
     auto start = LocatePoly(nav,{8,48,12},18), goal = LocatePoly(nav,{248,48,192},18);
     CHECK(start < nav.polyCount && goal < nav.polyCount);
-    auto flowState = std::make_unique<NavMeshFlowSoA>();
-    auto& flow = *flowState;
-    InitFlowState(nav,flow);
-    RebuildFlowField(nav,flow,&goal,1);
-    CHECK(std::isfinite(flow.flowDist[start]));
+    auto flow = std::make_unique<NavMeshFlowSoA>();
+    InitFlowState(nav,*flow);
+    RebuildFlowField(nav,*flow,&goal,1);
+    CHECK(std::isfinite(flow->flowDist[start]));
 }
 
 void CoarseRamp() {
@@ -488,12 +461,11 @@ void CoarseRamp() {
     Floor(t,0,0,96,192,0);
     Floor(t,576,0,672,192,rise);
     Floor(t,672,0,768,192,rise+48);
-    BakeConfig cfg;
-    cfg.cellSize = 48;
+    BakeConfig cfg{.cellSize = 48};
     BakeStats stats;
     auto nav = Bake(geom,&stats,cfg);
     CHECK(stats.usedCellSize == 48);
-    auto bottom = LocatePoly(nav,{24,72,0},18), top = LocatePoly(nav,{648,72,rise},18);
+    auto bottom = LocatePoly(nav,{24,72,0},18), top = LocatePoly(nav,{600,72,rise},18);
     auto cliff = LocatePoly(nav,{744,72,rise+48},18);
     CHECK(bottom < nav.polyCount && top < nav.polyCount && cliff < nav.polyCount && bottom != top);
     auto ramp = LocatePoly(nav,{216,72,rise*0.25f},18);
@@ -517,9 +489,11 @@ void Doorway() {
     }
     BakeStats stats;
     auto nav = Bake(geom,&stats);
-    CHECK(stats.usedCellSize == 16 && stats.walkableSpans == 48);
-    auto door = LocatePoly(nav,{88,8,0});
-    CHECK(IsPointInPoly2D(nav,door,88,8));
+    CHECK(stats.usedCellSize == 16 && stats.walkableSpans == 40);
+    auto door = LocatePoly(nav,{88,32,0});
+    CHECK(door < nav.polyCount && nav.polys[door].area == uint8_t(PolyArea::Walkable));
+    for (uint16_t i = 0; i < nav.polyCount; ++i)
+        for (float y : {8.f,56.f}) CHECK(!IsPointInPoly2D(nav,i,88,y));
 
     // A low lintel blocks just the middle of a shared step. The two
     // openings must have distinct polygon pairs for GetSharedPortal.
@@ -534,7 +508,7 @@ void Doorway() {
 
 void SpanningForest() {
     BspGeometry geom;
-    // 29 gaps with 12 lanes in each direction can fill all slots before the last, wider gap.
+    // 29 gaps with up to 36 bidirectional lanes each can fill all slots before the last, wider gap.
     for (int i = 0; i < 30; ++i) {
         float x = float(i)*96;
         Floor(geom.worldTriangles,x,0,x+64,6144,0);
@@ -542,18 +516,23 @@ void SpanningForest() {
     Floor(geom.worldTriangles,2992,0,3056,6144,0);
     auto nav = Bake(geom);
     CHECK(nav.offMeshCount == kMaxOffMeshLinks);
-    std::set<std::pair<uint16_t,uint16_t>> pairs;
+    std::map<std::pair<uint16_t,uint16_t>,std::vector<Vec3>> pairs;
     std::vector<std::vector<uint16_t>> edges(nav.polyCount);
     for (uint16_t i = 0; i < nav.polyCount; ++i) {
         const auto& p = nav.polys[i];
         for (int e = 0; e < p.vertCount; ++e)
             if (p.neighbors[e] < nav.polyCount) edges[i].push_back(p.neighbors[e]);
     }
+    auto add = [&](uint16_t a, uint16_t b, Vec3 point) {
+        auto& lanes = pairs[{a,b}];
+        CHECK(lanes.size() < 3);
+        for (auto other : lanes) CHECK((point-other).length2D() >= 128);
+        lanes.push_back(point);
+        edges[a].push_back(b);
+    };
     for (const auto& l : nav.offMeshLinks) {
-        CHECK(pairs.emplace(l.startPoly,l.endPoly).second);
-        if (l.bidirectional) CHECK(pairs.emplace(l.endPoly,l.startPoly).second);
-        edges[l.startPoly].push_back(l.endPoly);
-        edges[l.endPoly].push_back(l.startPoly);
+        add(l.startPoly,l.endPoly,l.start);
+        if (l.bidirectional) add(l.endPoly,l.startPoly,l.end);
     }
     std::set<uint16_t> visited{0};
     std::vector<uint16_t> todo{0};
@@ -646,29 +625,131 @@ void Clearance() {
     CHECK(nav.polys.at(LocatePoly(nav,{32,64,0})).flags & CrouchOnly);
     CHECK(!(nav.polys.at(LocatePoly(nav,{96,64,0})).flags & CrouchOnly));
     CHECK(nav.polys.at(LocatePoly(nav,{96,64,0})).area == uint8_t(PolyArea::Water));
-    BakeConfig cfg;
-    cfg.cellSize = std::numeric_limits<float>::infinity();
-    CHECK(!BakeNavMesh(geom,cfg,nav));
+    CHECK(!BakeNavMesh(geom,{.cellSize = std::numeric_limits<float>::infinity()},nav));
+}
+
+void HullBake() {
+    BspGeometry geom;
+    Floor(geom.worldTriangles,0,0,384,192,0);
+    Floor(geom.worldTriangles,160,0,256,192,48);
+    auto& col = geom.collision;
+    col.hasClipnodes = true;
+    col.planes = {{{1,0,0},64,0},{{1,0,0},144,0},{{1,0,0},272,0},
+                  {{0,0,1},84,2},{{0,0,1},66,2}};
+    constexpr auto air = kContentsEmpty, solid = kContentsSolid;
+    col.clipnodes = {{0,{air,solid}},{1,{2,air}},{2,{air,3}},{3,{air,solid}},
+                     {1,{5,air}},{2,{air,6}},{4,{air,solid}}};
+    col.solidModels.emplace_back();
+    col.solidModels.push_back({1,{160,0,0},{256,192,48},{},{0,1,0,4}});
+    auto nav = Bake(geom);
+    CHECK(LocatePoly(nav,{32,96,0}) == kInvalidPoly);
+    CHECK(LocatePoly(nav,{208,96,0}) == kInvalidPoly);
+    CHECK(nav.polys.at(LocatePoly(nav,{208,96,48})).center.z == 48);
+    auto& floor = nav.polys.at(LocatePoly(nav,{72,96,0}));
+    CHECK(floor.neighbors[3] == kBorderWall && floor.area == uint8_t(PolyArea::Walkable));
+    for (auto& p : nav.polys) CHECK(IsFeetVacant(col,p.center,PlayerHull::Stand));
+
+    // A low exit with a supported lip permits a crouching drop and crouching return jump.
+    geom.worldTriangles.clear();
+    Floor(geom.worldTriangles,0,0,96,96,32);
+    Floor(geom.worldTriangles,0,112,96,192,0);
+    col.planes = {{{0,1,0},112,1},{{0,0,1},50,2},{{0,0,1},18,2}};
+    col.clipnodes = {{0,{air,solid}},{0,{3,2}},{1,{air,solid}},{2,{air,solid}}};
+    col.solidModels.resize(1);
+    col.solidModels.front().headnode[3] = 1;
+    CHECK(BakeNavMesh(geom,{},nav) && nav.polyCount == 2 && nav.offMeshCount == 1);
+    CHECK(nav.offMeshLinks[0].type == uint8_t(OffMeshType::CrouchJump)
+          && nav.offMeshLinks[0].startPoly == 1 && nav.offMeshLinks[0].endPoly == 0
+          && nav.offMeshLinks[0].bidirectional);
+    CHECK((nav.polys[0].flags & CrouchOnly) && nav.polys[0].neighbors[2] == 1);
+    CHECK(nav.polys[1].neighbors[0] == kBorderWall);
+
+    // A 16u-wide hull-eroded CrouchOnly vent with a 49u-tall ceiling (< 36+18)
+    // must keep its drop-off open and emit a directed CrouchDrops portal.
+    geom.worldTriangles.clear();
+    Floor(geom.worldTriangles,0,0,16,96,30);
+    Floor(geom.worldTriangles,0,112,96,192,0);
+    col.planes = {{{0,1,0},112,1},{{0,0,1},43,2},{{0,0,1},61,2},{{0,0,1},48,2},{{0,0,1},18,2}};
+    col.clipnodes = {
+        {0,{4,1}}, // [0] stand: y<112 -> ceiling z=43; y>=112 -> open
+        {1,{solid,3}}, // [1] stand vent: z>=43 solid, else floor z=48
+        {0,{4,3}}, // [2] crouch: y<112 -> vent; y>=112 -> open
+        {2,{solid,5}}, // [3] crouch vent: z>=61 solid (49u ceiling), else floor
+        {4,{air,solid}}, // [4] open room floor z=0
+        {3,{air,solid}}, // [5] vent floor z=30
+    };
+    col.solidModels.resize(1);
+    col.solidModels.front().headnode[1] = 0;
+    col.solidModels.front().headnode[3] = 2;
+    CHECK(BakeNavMesh(geom,{},nav));
+    uint16_t ventPoly = LocatePoly(nav,{8,48,30});
+    uint16_t dropPoly = LocatePoly(nav,{48,152,0});
+    CHECK(ventPoly != kInvalidPoly && dropPoly != kInvalidPoly && ventPoly != dropPoly);
+    CHECK(nav.polys[ventPoly].flags & CrouchOnly);
+    bool foundDrop = false;
+    for (int e = 0; e < nav.polys[ventPoly].vertCount; ++e)
+        if (nav.polys[ventPoly].neighbors[e] == dropPoly) foundDrop = true;
+    CHECK(foundDrop);
+
+    // (a) Thin clip-only wall at x=48 severs walk adjacency between cell centers 40 and 56.
+    geom.worldTriangles.clear();
+    Floor(geom.worldTriangles,0,0,96,96,0);
+    col.planes = {{{1,0,0},46,0},{{1,0,0},50,0}};
+    col.clipnodes = {{0,{1,air}},{1,{air,solid}}};
+    col.solidModels.resize(1);
+    col.solidModels[0].headnode[1] = col.solidModels[0].headnode[3] = air;
+    col.solidModels.push_back({1,{46,0,-64},{50,96,128},{},{0,0,0,0}});
+    CHECK(BakeNavMesh(geom,{},nav));
+    uint16_t west = LocatePoly(nav,{32,48,0}), east = LocatePoly(nav,{64,48,0});
+    CHECK(west != kInvalidPoly && east != kInvalidPoly && west != east);
+    for (int e = 0; e < nav.polys[west].vertCount; ++e) CHECK(nav.polys[west].neighbors[e] != east);
+
+    // (b) 80u standing doorway (lintel solid at feet+18) stays walk-connected at feet z=0.
+    col.solidModels.resize(1);
+    col.planes = {{{1,0,0},48,0},{{0,0,1},44,2}};
+    col.clipnodes = {{0,{1,air}},{1,{solid,air}}};
+    col.solidModels[0].headnode[1] = 0;
+    col.solidModels[0].headnode[3] = air;
+    CHECK(BakeNavMesh(geom,{},nav));
+    west = LocatePoly(nav,{32,48,0});
+    east = LocatePoly(nav,{64,48,0});
+    CHECK(west != kInvalidPoly && east != kInvalidPoly);
+    bool connected = west == east;
+    for (int e = 0; e < nav.polys[west].vertCount && !connected; ++e)
+        connected = nav.polys[west].neighbors[e] == east;
+    CHECK(connected);
+}
+
+void WideLanes() {
+    BspGeometry geom;
+    Floor(geom.worldTriangles,0,0,544,96,0);
+    Floor(geom.worldTriangles,0,160,544,256,32);
+    geom.spawnPoints = {{256,48,36}};
+    auto& col = geom.collision;
+    col.hasClipnodes = true;
+    col.planes = {{{0,0,1},96,2}};
+    col.clipnodes = {{0,{kContentsSolid,kContentsEmpty}}};
+    col.solidModels.emplace_back();
+    auto nav = Bake(geom);
+    // Forward peak 45 fits, reverse peak 77 hits the 60-unit ceiling.
+    CHECK(nav.offMeshCount >= 3 && nav.offMeshLinks.front().start.x == 256);
+    std::set<float> lanes;
+    for (const auto& l : nav.offMeshLinks) {
+        CHECK(!l.bidirectional && l.start.z == 0 && l.end.z == 32);
+        if (l.startPoly == 0 && l.endPoly == nav.offMeshLinks.front().endPoly) lanes.insert(l.start.x);
+    }
+    CHECK(lanes == std::set<float>({128,256,384}));
+    CHECK(LocatePoly(nav,{512,48,0}) == 0);
+    Floor(geom.worldTriangles,560,0,576,96,0);
+    nav = Bake(geom);
+    CHECK(LocatePoly(nav,{549,48,0}) == LocatePoly(nav,{536,48,0}));
 }
 } // namespace
 
 int main() {
-    Reader();
-    Brushes();
-    Ledges();
-    CrouchLedge();
-    SpawnClimb();
-    SpanningForest();
-    Bridge();
-    Jumps();
-    LadderBoat();
-    Clearance();
-    CrouchPassage();
-    Islands();
-    Ramp();
-    CoarseRamp();
-    Doorway();
-    LinkPriority();
-    Density();
+    Reader(); Brushes(); HullBake(); WideLanes();
+    Ledges(); CrouchLedge(); SpawnClimb(); SpanningForest(); LinkPriority();
+    Bridge(); Jumps(); LadderBoat(); Clearance(); CrouchPassage(); Doorway();
+    Islands(); Ramp(); CoarseRamp(); Density();
     std::cout << "ALL PASS\n";
 }

@@ -23,12 +23,13 @@ def header(magic=b"RZTR", version=1, size=64, name=b"ze_test"):
 
 
 def state(tick=0, bot=1, x=0, flow=100, poly=9, speed=0, cpu=100,
-          stall=0, hold=0, colr=0, sectors=4, zero=0, steer=0):
+          stall=0, hold=0, colr=0, sectors=4, zero=0, steer=0,
+          y=20, danger=211, interest=210):
     b = bytearray(64)
-    struct.pack_into("<I4f", b, 0, tick, x, 20, -8, flow)
+    struct.pack_into("<I4f", b, 0, tick, x, y, -8, flow)
     struct.pack_into("<5h", b, 20, speed, -1, 2, -18000, 17500)
     struct.pack_into("<9H", b, 30, poly, 12, 65535, 32768, steer, stall, 13, 14, cpu)
-    struct.pack_into("<12B", b, 48, bot, 129, 2, 3, colr, 211, 210, sectors, zero, hold, 8, 1)
+    struct.pack_into("<12B", b, 48, bot, 129, 2, 3, colr, danger, interest, sectors, zero, hold, 8, 1)
     b[60:] = b"tail"
     return bytes(b)
 
@@ -43,6 +44,10 @@ def event(kind, tick=0, bot=1, flags=0, detail=0):
 
 def trace(*records):
     return reader.parse_trace_bytes(header() + b"".join(records))
+
+
+def frames(count=10, **kwargs):
+    return [state(i * 50, **kwargs) for i in range(count)]
 
 
 class GhostGateTests(unittest.TestCase):
@@ -200,16 +205,49 @@ class FileTests(unittest.TestCase):
 
 
 class InvariantTests(unittest.TestCase):
+    def test_insufficient_evidence(self):
+        self.assertEqual(attribute_failure({}).layer_name, "INSUFFICIENT_EVIDENCE")
+        for count in (0, 1, 9):
+            with self.subTest(count=count):
+                result = attribute_failure(compute_kpis(trace(*frames(count))))
+                self.assertEqual(result.to_dict(), dict(
+                    layer_num=0, layer_name="INSUFFICIENT_EVIDENCE", passed=False,
+                    reasons=["Insufficient telemetry frames (<10)"]))
+
+    def test_stationary_spawn_without_combat(self):
+        k = compute_kpis(trace(*frames(600, hold=0, colr=0)))
+        self.assertEqual((k.spawn_dwell_sec, k.flow_progress_pct, k.colr_pct), (30, 0, 0))
+        result = attribute_failure(k)
+        self.assertFalse(result.passed)
+        self.assertEqual(result.layer_name, "LOCOMOTION_STEERING")
+        self.assertEqual(result.reasons, ["Spawn dwell >12s with negligible progress"])
+
+    def test_skipped_steering_is_not_saturation(self):
+        skipped = frames(sectors=0, danger=0, interest=0)
+        k = compute_kpis(trace(*skipped))
+        self.assertEqual(k.unmasked_zero_ratio, 0.0)
+        self.assertTrue(attribute_failure(k).passed)
+        mixed = trace(*skipped, state(500, sectors=0, danger=1, interest=0),
+                      state(550, sectors=0, danger=0, interest=1))
+        self.assertEqual(compute_kpis(mixed).unmasked_zero_ratio, 2 / 12)
+
+    def test_tortuosity_resets_on_respawn_but_detects_orbits(self):
+        runs = [state(i * 50, x=10 * (i % 13)) for i in range(26)]
+        self.assertLessEqual(compute_kpis(trace(*runs)).path_tortuosity, 1.5)
+        orbit = [state(i * 50, x=32 * math.cos(i * math.pi / 8),
+                       y=32 * math.sin(i * math.pi / 8)) for i in range(16)]
+        self.assertGreater(compute_kpis(trace(*orbit)).path_tortuosity, 3.0)
+
     def test_gate_and_layers(self):
         cases = [
-            ("NO_DATA", trace(event(5))),
-            ("PERF_BUDGET", trace(state(cpu=650, poly=65535))),
-            ("NAVMESH_TOPOLOGY", trace(state(flow=math.inf), event(2, flags=1))),
-            ("SMARTOBJECT_BSP_BINDING", trace(state(zero=1), event(2, detail=1))),
-            ("IAUS_TACTICAL_ARBITER", trace(state(zero=1, sectors=0))),
-            ("LOCOMOTION_STEERING", trace(state(stall=400, colr=55))),
-            ("COMBAT_OVERRIDE", trace(state(colr=26))),
-            ("CLEAN", trace(state(cpu=649))),
+            ("INSUFFICIENT_EVIDENCE", trace(event(5))),
+            ("PERF_BUDGET", trace(*frames(cpu=650, poly=65535))),
+            ("NAVMESH_TOPOLOGY", trace(*frames(flow=math.inf), event(2, flags=1))),
+            ("SMARTOBJECT_BSP_BINDING", trace(*frames(zero=1), event(2, detail=1))),
+            ("IAUS_TACTICAL_ARBITER", trace(*frames(zero=1, sectors=0))),
+            ("LOCOMOTION_STEERING", trace(*frames(stall=400, colr=55))),
+            ("COMBAT_OVERRIDE", trace(*frames(colr=26))),
+            ("CLEAN", trace(*frames(cpu=649))),
         ]
         for number, (name, data) in enumerate(cases):
             with self.subTest(name=name):
@@ -220,13 +258,16 @@ class InvariantTests(unittest.TestCase):
                 self.assertEqual(bool(a.reasons), not a.passed)
 
     def test_thresholds(self):
-        k = TraceKpis(state_count=1, flow_disconnect_ratio=.05, action_thrashing_hz=2.5,
+        k = TraceKpis(state_count=10, flow_disconnect_ratio=.05, action_thrashing_hz=2.5,
                       zero_cons_ratio=.30, stall_ratio=.04, unmasked_zero_ratio=.05,
                       mean_steer_div_deg=75, colr_pct=25, spawn_dwell_sec=12)
         self.assertTrue(attribute_failure(k, {"passed": True}).passed)
+        self.assertEqual(attribute_failure(k.to_dict()), attribute_failure(k))
         for report in [{"passed": False}, {"offMeshInvalid": 1}, {"disconnectedSpawns": 1}]:
             self.assertEqual(attribute_failure(k, report).layer_num, 1)
         k.spawn_dwell_sec += .01
+        self.assertEqual(attribute_failure(k).layer_num, 4)
+        k.flow_progress_pct = 5
         self.assertEqual(attribute_failure(k).layer_num, 5)
         k.mean_steer_div_deg += .01
         self.assertEqual(attribute_failure(k).layer_num, 4)
@@ -263,11 +304,11 @@ class InvariantTests(unittest.TestCase):
 
     def test_rolling_windows(self):
         switches = [event(1, i * 375) for i in range(9)]
-        k = compute_kpis(trace(state(), *switches, event(1, 100, 2)))
+        k = compute_kpis(trace(*frames(), *switches, event(1, 100, 2)))
         self.assertAlmostEqual(k.action_thrashing_hz, 8 / 3)
         self.assertEqual(attribute_failure(k).layer_num, 3)
-        for tick, expected in [(4000, 19), (4001, 0)]:
-            k = compute_kpis(trace(state(), state(2000, x=100), state(tick, x=10)))
+        for tick, expected in [(4000, 15), (4001, 0)]:
+            k = compute_kpis(trace(state(), state(2000, x=80), state(tick, x=10)))
             self.assertEqual(k.path_tortuosity, expected)
             self.assertEqual(k.tortuosity_livelock, bool(expected))
 
@@ -279,8 +320,8 @@ class InvariantTests(unittest.TestCase):
 
     def test_report(self):
         xss = "<script>alert(1)</script>"
-        data = reader.parse_trace_bytes(header(name=xss.encode()) + state(stall=500)
-                                        + state(50, x=100) + event(5) * 30)
+        data = reader.parse_trace_bytes(header(name=xss.encode()) + b"".join(frames(stall=500))
+                                        + state(500, x=50) + event(5) * 30)
         k = compute_kpis(data)
         out = generate_html_report(data, k, attribute_failure(k), {"warnings": [xss]})
         self.assertTrue(out.lower().startswith("<!doctype html>"))
@@ -297,7 +338,8 @@ class CurriculumTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.trace = self.root / "ze_test.rezetrace"
-        self.trace.write_bytes(header() + state())
+        run = [state(i * 50, x=8 * i, y=6 * i, flow=200 - 10 * i, speed=160) for i in range(12)]
+        self.trace.write_bytes(header() + b"".join(run))
 
     def test_guards_before_dispatch(self):
         runner = Mock()
@@ -333,7 +375,7 @@ class CurriculumTests(unittest.TestCase):
             self.assertIn("NAVMESH_TOPOLOGY", (out / f"{base}.html").read_text())
             report = json.loads((out / f"{base}.json").read_text())
             self.assertEqual(report["verify_report"], verify)
-            self.assertEqual(report["kpis"]["state_count"], int(row["stage"] >= 0))
+            self.assertEqual(report["kpis"]["state_count"], 12 if row["stage"] >= 0 else 0)
 
     def test_offline_verification(self):
         bsp = self.root / "ze_test.bsp"
@@ -366,12 +408,14 @@ class CurriculumTests(unittest.TestCase):
             self.assertEqual(argv[1:6], ["--port", "27099", "--map", "ze_test", "--log-dir"])
             scenarios.append(Path(argv[-1]).read_text().splitlines())
             (Path(argv[6]) / "stdout.log").write_text(
-                f"[ReZE Brain] stopped=1 written=1 dropped=0 path={self.trace}\n")
+                f"[ReZE Brain] stopped=1 written=12 dropped=0 path={self.trace}\n")
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         with patch.object(subprocess, "run", harness):
             result = curriculum.run_curriculum(["ze_test"], [0, 1, 2, 3], seed=123)
             self.assertTrue(result["passed"])
+            for row in result["results"]:
+                self.assertEqual(row["kpis"]["flow_progress_pct"], 55)
             curriculum.run_curriculum(["ze_test"], [3], fast_sim=False, stage_sec=2, seed=123)
         slow = scenarios.pop()
         self.assertIn("SLEEP 2", slow)
@@ -427,7 +471,7 @@ class TriageTests(unittest.TestCase):
         for layer, index in (("NAVMESH_TOPOLOGY", 0), ("SMARTOBJECT_BSP_BINDING", 1),
                              ("IAUS_TACTICAL_ARBITER", 3), ("LOCOMOTION_STEERING", 3),
                              ("COMBAT_OVERRIDE", 3), ("PERF_BUDGET", 2), ("CLEAN", 2),
-                             ("NO_DATA", 2), ("UNKNOWN", 2)):
+                             ("NO_DATA", 2), ("INSUFFICIENT_EVIDENCE", 2), ("UNKNOWN", 2)):
             result = triage.classify_deterministic({"attribution": {"layer_name": layer}})
             self.assertEqual(result["source"], "deterministic")
             self.assertEqual(triage.validate_triage_response(result)["bucket"], triage.TRIAGE_BUCKETS[index])
@@ -486,7 +530,7 @@ class TriageTests(unittest.TestCase):
     def test_triage_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "stage.rezetrace"
-            path.write_bytes(header() + state(cpu=700) + event(9))
+            path.write_bytes(header() + b"".join(frames(cpu=700)) + event(9))
             out = path.with_suffix(".json")
             self.assertEqual(bot_train.main(["triage", str(path), "--stage", "2", "--out", str(out)]), 0)
             report = json.loads(out.read_text())

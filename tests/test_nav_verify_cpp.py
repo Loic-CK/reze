@@ -16,7 +16,7 @@ class NavVerifyCppTest(unittest.TestCase):
     def test_nav_verify(self):
         flags = ["g++", "-std=c++20", "-Wall", "-Wextra", "-Wshadow", "-Wconversion", "-Werror"]
         sources = [BRAIN / name for name in (
-            "nav_io.cpp", "nav_flow.cpp", "steering.cpp", "bsp_geometry.cpp",
+            "nav_io.cpp", "nav_flow.cpp", "steering.cpp", "bsp_geometry.cpp", "bsp_collision.cpp",
             "nav_baker.cpp", "nav_baker_links.cpp", "nav_verify.cpp",
         )]
         with tempfile.TemporaryDirectory() as tmp:
