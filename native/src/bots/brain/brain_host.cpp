@@ -31,7 +31,9 @@ struct MotorState {
     uint16_t corridor[kCorridorCap]{};
     size_t len = 0;
     uint16_t destination = kInvalidPoly;
-    double lastUpdate = -1, nextSearch = 0;
+    double nextSearch = 0;
+    Vec3 progressPos{};
+    double progressTime = -1;
     float stuckSec = 0;
     float lastZombieDelta = 10000.f;
     bool controlled = false, jumpNeedsCrouch = false, searched = false;
@@ -295,18 +297,26 @@ Vec3 Steer(HostState& h, MotorState& m, const BotAgentView& bot, double now, boo
             target = forward ? link.start : link.end;
             const auto dest = forward ? link.end : link.start;
             const auto type = static_cast<OffMeshType>(link.type);
-            if (i == 1 && bot.pos.distTo(target) <= std::max(kPlayerRadius, link.radius)) {
-                if (type == OffMeshType::Jump || type == OffMeshType::CrouchJump) {
-                    if (!inAir) {
-                        jump = true;
-                        m.jumpNeedsCrouch = type == OffMeshType::CrouchJump;
-                        m.landing = dest;
-                        m.landingUntil = now + 1;
-                    }
-                } else {
-                    // Cross non-jump off-mesh links toward their exit endpoint.
-                    target = dest;
+            if (i == 1 && (type == OffMeshType::Jump || type == OffMeshType::CrouchJump)) {
+                const bool inWater = poly.area == uint8_t(PolyArea::Water);
+                const float triggerRad = std::max(kPlayerRadius * 1.5f, link.radius + 8.f);
+                const float range = (bot.pos - target).length2D();
+                const bool waterExit = inWater && dest.z >= bot.pos.z - kStepHeight && range <= 48.f;
+                if ((!inAir || inWater) && (bot.pos.distTo(target) <= triggerRad || waterExit)) {
+                    jump = true;
+                    m.jumpNeedsCrouch = type == OffMeshType::CrouchJump;
+                    m.landing = dest;
+                    const float drop = std::max(0.f, bot.pos.z - dest.z);
+                    m.landingUntil = now + std::clamp(.75f + std::sqrt(2.f * drop / kDefaultGravity), 1.f, 3.5f);
                 }
+                // Only a committed transition may approach through the border mask.
+                if (range <= std::max(kPlayerRadius * 3.5f, link.radius + 32.f)) {
+                    Vec3 dir = (jump ? dest : target) - bot.pos;
+                    dir.z = 0;
+                    return dir.normalized();
+                }
+            } else if (i == 1 && bot.pos.distTo(target) <= std::max(kPlayerRadius, link.radius)) {
+                target = dest;
             }
             break;
         }
@@ -396,19 +406,60 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         cmd.allowCombatAim = false;
     cmd.expiresAt = now + .15;
     if (!inAir) m.jumpNeedsCrouch = false;
-    Vec3 dir = Steer(h, m, bot, now, inAir, cmd.jump);
-    if ((cmd.jump || inAir) && now < m.landingUntil) {
+    const bool midAirJump = inAir && now < m.landingUntil;
+    Vec3 dir{};
+    if (midAirJump) {
+        if (h.batch) {
+            m.trace.lastSteerDivDeg = m.trace.lastMaxDanger = m.trace.lastPeakInterest = 0;
+            m.trace.lastUnmasked = 0;
+        }
         dir = m.landing - pos;
         dir.z = 0;
         dir = dir.normalized();
-    } else if (!inAir) m.landingUntil = -1;
+    } else {
+        dir = Steer(h, m, bot, now, inAir, cmd.jump);
+    }
+    // A swimmer can rise beyond LocatePoly's floor tolerance during a bank exit.
+    auto source = bot.polyRef;
+    if (source >= h.nav.polyCount && now < m.landingUntil && m.len &&
+        IsPointInPoly2D(h.nav, m.corridor[0], pos.x, pos.y)) source = m.corridor[0];
+    if (source < h.nav.polyCount && h.nav.polys[source].area == uint8_t(PolyArea::Water)) {
+        const float nextZ = now < m.landingUntil ? m.landing.z :
+                            (m.len > 1 ? h.nav.polys[m.corridor[1]].center.z : pos.z);
+        if (nextZ > pos.z + 8.f) cmd.jump = true;
+    }
+    if (!midAirJump) {
+        if (cmd.jump && now < m.landingUntil) {
+            dir = m.landing - pos;
+            dir.z = 0;
+            dir = dir.normalized();
+        } else if (!inAir) m.landingUntil = -1;
+    }
     const auto laser = EvaluateLaserAvoidance(pos, vel, obstacles, count, kDefaultGravity, h.profile.laserHorizonSec);
     if (laser.action == LaserAction::EvadeLateral) dir = laser.evadeDir;
     if (laser.action == LaserAction::CrouchJump && laser.tJumpMin <= .05f && laser.tJumpMax >= -.05f) {
         cmd.jump = true;
         m.jumpNeedsCrouch = true;
     }
-    cmd.crouch = laser.action == LaserAction::CrouchSafe || (inAir && m.jumpNeedsCrouch);
+    bool approachingLow = false;
+    if (m.len > 1 && m.corridor[1] < h.nav.polyCount && (h.nav.polys[m.corridor[1]].flags & CrouchOnly)) {
+        const auto nextPoly = m.corridor[1];
+        if (bot.polyRef >= h.nav.polyCount) {
+            approachingLow = midAirJump;
+        } else {
+            Vec3 left{}, right{}; float width = 0.f;
+            if (GetSharedPortal(h.nav, bot.polyRef, nextPoly, left, right, width)) {
+                Vec3 edge = right - left; edge.z = 0;
+                const float t = std::clamp((pos - left).dot(edge) / std::max(edge.lengthSq(), 1e-8f), 0.f, 1.f);
+                approachingLow = (pos - left - edge * t).length2D() <= kPlayerRadius * 4.f;
+            } else {
+                approachingLow = (pos - h.nav.polys[nextPoly].center).length2D() <= kPlayerRadius * 4.f;
+            }
+        }
+    }
+    const bool lowPassage = (bot.polyRef < h.nav.polyCount && (h.nav.polys[bot.polyRef].flags & CrouchOnly)) ||
+        approachingLow;
+    cmd.crouch = lowPassage || laser.action == LaserAction::CrouchSafe || (inAir && m.jumpNeedsCrouch);
     cmd.wishVelocity = dir * speed;
     const auto& d = m.decision;
     if (d.assignedObjectIdx >= 0 && d.assignedObjectIdx < h.reg.objectCount &&
@@ -441,10 +492,19 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         if (m.controlled) ClearMotor(h, id);
         return;
     }
-    const float dt = m.lastUpdate < 0 ? 0.f : static_cast<float>(now - m.lastUpdate);
-    m.lastUpdate = now;
     const float previousStuck = m.stuckSec;
-    m.stuckSec = cmd.wishVelocity.length2D() > 80 && vel.length2D() < 15 ? m.stuckSec + dt : 0;
+    const float moveScale = ((flags & kDucking) || cmd.crouch) ? 0.333f : 1.f;
+    const float progressThresh = std::clamp(cmd.wishVelocity.length2D() * moveScale * 0.2f, 12.f, 32.f);
+    if (midAirJump || cmd.wishVelocity.length2D() <= 80) {
+        m.progressTime = -1;
+        m.stuckSec = 0;
+    } else if (m.progressTime < 0 || (pos - m.progressPos).length2D() >= progressThresh) {
+        m.progressPos = pos;
+        m.progressTime = now;
+        m.stuckSec = 0;
+    } else {
+        m.stuckSec = static_cast<float>(now - m.progressTime);
+    }
     if (previousStuck < 1.2f && m.stuckSec >= 1.2f) {
         m.nextSearch = now;
         auto penalize = [&](uint16_t p) {
@@ -459,6 +519,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     if (m.stuckSec >= 4) {
         TryWarp(h, bot, flags);
         m.stuckSec = 0;
+        m.progressTime = -1;
         m.len = 0;
     } else if (m.stuckSec >= .4f) {
         cmd.wishVelocity = Vec3{-dir.y, dir.x, 0} * speed;

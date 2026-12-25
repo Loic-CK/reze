@@ -14,7 +14,7 @@ from pathlib import Path
 from scripts import bot_train
 from scripts.bot_qa import curriculum, ghost_gate, triage
 from scripts.bot_qa import trace_reader as reader
-from scripts.bot_qa.invariants import TraceKpis, attribute_failure, compute_kpis
+from scripts.bot_qa.invariants import TraceKpis, attribute_failure, compute_kpis, stalled
 from scripts.bot_qa.report_html import generate_html_report, write_html_report
 
 
@@ -241,6 +241,15 @@ class InvariantTests(unittest.TestCase):
         self.assertAlmostEqual(k.flow_disconnect_ratio, 1 / 3)
         self.assertEqual((k.so_interact_timeouts, k.link_failures, k.flow_disconnect_events,
                           k.stuck_transitions, k.laser_dodges), (0, 1, 1, 1, 1))
+
+    def test_hysteresis_is_not_defense(self):
+        for flags in (1, 2, 3):
+            with self.subTest(flags=flags):
+                data = trace(*(state(i * 50, hold=flags, stall=500, colr=80) for i in range(10)))
+                self.assertEqual(stalled(data.states[0]), flags == 1)
+                k = compute_kpis(data)
+                self.assertEqual((k.spawn_dwell_sec, k.colr_pct, k.stall_ratio),
+                                 (.5, 80, 1) if flags == 1 else (0, 0, 0))
 
     def test_hold_gating(self):
         held = [state(i * 50, hold=2, stall=500, colr=98) for i in range(300)]

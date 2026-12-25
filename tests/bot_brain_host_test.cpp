@@ -85,6 +85,28 @@ void Codec() {
     CHECK(DeserializeNavMesh(bytes.data(),bytes.size(),parsed));
     CHECK(parsed.spatialGrid.entryCount && parsed.vehicles[0].bspModelIndex == 5);
     CHECK(LocatePoly(parsed,{150,50,0}) == 1);
+    {
+        NavMeshData span;
+        span.worldMaxs = {2064,64,0};
+        for (int idx = 0; idx < 2; ++idx) {
+            const float x0 = idx ? 2000.f : 0.f;
+            NavPoly p;
+            p.center = {x0+32,32,0};
+            p.vertCount = 4;
+            p.flags = Passable;
+            std::fill_n(p.neighbors,4,kBorderWall);
+            for (int e = 0; e < 4; ++e) {
+                p.verts[e] = span.vertCount++;
+                span.verts.emplace_back(x0+(e==1 || e==2 ? 64.f : 0.f),e>=2 ? 64.f : 0.f,0);
+            }
+            span.polys.push_back(p);
+            ++span.polyCount;
+        }
+        BuildSpatialGrid(span);
+        CHECK(LocatePoly(span,{64+kPlayerRadius-2.f,32,0}) == 0);
+        CHECK(LocatePoly(span,{64+kPlayerRadius+2.f,32,0}) == kInvalidPoly);
+        CHECK(LocatePoly(span,{32,32,120},96.f) == kInvalidPoly);
+    }
     CHECK(SerializeNavMesh(parsed,again) && again == bytes);
     CHECK(!DeserializeNavMesh(nullptr,0,parsed));
     CHECK(!DeserializeNavMesh(bytes.data(),16777217,parsed));
@@ -446,6 +468,7 @@ void Lasers() {
 namespace {
 bool ticking = false, visible = true, beam = false, crouched = false, airborne = false;
 bool zombieBehind = false;
+Vec3 botOffset{}, botVel{};
 int humanUser = 42;
 int warps = 0, logs = 0, traces = 0;
 std::array<reze::engine::BotMotorCommand, reze::kMaxPlayers+1> commands;
@@ -487,9 +510,12 @@ Vec3 GetEntityAbsMax(int) { return {160,60,30}; }
 double GetGameTime() { return 20.1; }
 bool IsPlayerBot(int id) { return id != 2; }
 CsTeam GetPlayerTeam(int id) { return zombieBehind && id == 2 ? CsTeam::Terrorist : CsTeam::CT; }
-Vec3 GetPlayerOrigin(int id) { return {id == 1 || (id == 2 && zombieBehind) ? 50.f : 250.f, 50, crouched ? 18.f : 36.f}; }
+Vec3 GetPlayerOrigin(int id) {
+    Vec3 pos{id == 1 || (id == 2 && zombieBehind) ? 50.f : 250.f, 50, crouched ? 18.f : 36.f};
+    return id == 1 ? pos + botOffset : pos;
+}
 Vec3 GetPlayerViewOfs(int) { return {0,0,17}; }
-Vec3 GetPlayerVelocity(int) { return {}; }
+Vec3 GetPlayerVelocity(int id) { return id == 1 ? botVel : Vec3{}; }
 int GetPlayerFlags(int) { return (airborne ? 0 : 1 << 9) | (crouched ? 1 << 14 : 0); }
 float GetPlayerMaxSpeed(int) { return 250; }
 std::vector<int> FindEntitiesByClass(const char*) { return {100}; }
@@ -716,6 +742,145 @@ void Runtime() {
     CHECK(commands[1].crouch && !commands[1].jump);
     OnMapEnd();
     CHECK(!GetStatus().navLoaded && !commands[1].active);
+
+    auto setBankHeight = [&](float z) {
+        mesh.worldMins.z = std::min(z,0.f);
+        mesh.worldMaxs.z = std::max(z,0.f);
+        for (int i : {1,2}) {
+            mesh.polys[i].center.z = z;
+            for (int e = 0; e < 4; ++e) mesh.verts[mesh.polys[i].verts[e]].z = z;
+        }
+    };
+    airborne = false;
+    link.start = {100,50,0};
+    link.end.z = -512;
+    link.type = uint8_t(OffMeshType::Jump);
+    mesh.polys[1].area = uint8_t(PolyArea::Water);
+    setBankHeight(-512);
+    CHECK(SaveNavMeshFile((nav/"cliff.rezenav").string(),mesh));
+    OnMapStart(dir.string(),"cliff");
+    tickAll(22);
+    CHECK(!commands[1].jump && commands[1].wishVelocity.x > 240); // 50 units from the drop.
+    botOffset.x = 28;
+    tickAll(22.1);
+    CHECK(commands[1].jump && commands[1].wishVelocity.x > 240);
+    airborne = true;
+    botOffset.z = -300;
+    tickAll(23.3); // Outside LocatePoly range, still committed after 1.2 seconds.
+    CHECK(commands[1].active && commands[1].wishVelocity.x > 240);
+    tickAll(24.1);
+    CHECK(!commands[1].active);
+    OnMapEnd();
+
+    mesh = Grid(3,1);
+    mesh.polys[0].area = uint8_t(PolyArea::Water);
+    setBankHeight(16);
+    botOffset = {};
+    CHECK(SaveNavMeshFile((nav/"swim.rezenav").string(),mesh));
+    OnMapStart(dir.string(),"swim");
+    tickAll(25);
+    CHECK(commands[1].active && commands[1].jump);
+    OnMapEnd();
+
+    mesh.polys[0].neighbors[1] = mesh.polys[1].neighbors[3] = kBorderWall;
+    setBankHeight(208);
+    mesh.offMeshCount = 1;
+    mesh.offMeshLinks.push_back({{84,50,192},{116,50,208},0,1});
+    CHECK(SaveNavMeshFile((nav/"bank.rezenav").string(),mesh));
+    OnMapStart(dir.string(),"bank");
+    tickAll(26);
+    CHECK(commands[1].jump && commands[1].wishVelocity.x > 240);
+    botOffset.z = 120;
+    tickAll(26.5);
+    CHECK(commands[1].jump && commands[1].wishVelocity.x > 240);
+    OnMapEnd();
+    mesh = Grid(3,1);
+    mesh.polys[1].flags |= CrouchOnly;
+    CHECK(SaveNavMeshFile((nav/"vent.rezenav").string(),mesh));
+    OnMapStart(dir.string(),"vent");
+    botOffset = {};
+    airborne = false;
+    tickAll(27);
+    CHECK(commands[1].active && commands[1].crouch);
+    crouched = true;
+    botOffset.x = 100;
+    tickAll(27.1);
+    CHECK(commands[1].active && commands[1].crouch);
+    botOffset.x = 170;
+    tickAll(27.2);
+    CHECK(commands[1].active && !commands[1].crouch);
+    OnMapEnd();
+
+    mesh = Grid(3,1);
+    CHECK(SaveNavMeshFile((nav/"osc.rezenav").string(),mesh));
+    OnMapStart(dir.string(),"osc");
+    botOffset = {};
+    botVel = {0,30,0};
+    airborne = crouched = visible = false;
+    tickAll(28.0);
+    CHECK(commands[1].active && !commands[1].jump && commands[1].wishVelocity.x > 240);
+    for (int step = 1; step <= 10; ++step) {
+        botOffset.x = (step % 2) ? 4.f : -4.f;
+        botVel = {0,(step % 2) ? 30.f : -30.f,0};
+        tickAll(28.0 + step * .05);
+    }
+    CHECK(commands[1].active && commands[1].jump && commands[1].crouch &&
+          std::abs(commands[1].wishVelocity.y) > 240);
+    botOffset = botVel = {};
+    OnMapEnd();
+
+    // Reverse traversal of a bidirectional deep-water dive link to a low bank exits cleanly.
+    mesh = Grid(3,1);
+    mesh.polys[0].neighbors[1] = mesh.polys[1].neighbors[3] = kBorderDropoff;
+    mesh.polys[0].area = uint8_t(PolyArea::Water);
+    mesh.polys[0].center.z = -64;
+    for (int e = 0; e < 4; ++e) mesh.verts[mesh.polys[0].verts[e]].z = -64;
+    mesh.worldMins.z = -64;
+    mesh.offMeshCount = 1;
+    mesh.offMeshLinks.push_back({
+        .start={116,50,0}, .end={84,50,-64}, .startPoly=1, .endPoly=0,
+        .radius=kPlayerRadius, .type=uint8_t(OffMeshType::Jump), .bidirectional=1
+    });
+    CHECK(SaveNavMeshFile((nav/"diverev.rezenav").string(),mesh));
+    OnMapStart(dir.string(),"diverev");
+    botOffset = {20,0,-2}; // Near surface (z=-2), bank is only +2u above feet (<= kStepHeight).
+    airborne = true;
+    tickAll(29.0);
+    CHECK(commands[1].active && commands[1].jump && commands[1].wishVelocity.x > 240);
+    OnMapEnd();
+
+    // Steady crouched movement inside a CrouchOnly tunnel must not falsely trigger unstuck.
+    mesh = Grid(3,1);
+    mesh.polys[0].flags |= CrouchOnly;
+    CHECK(SaveNavMeshFile((nav/"crouchmove.rezenav").string(),mesh));
+    OnMapStart(dir.string(),"crouchmove");
+    botOffset = {};
+    botVel = {70,0,0};
+    airborne = false;
+    crouched = true;
+    for (int step = 0; step <= 8; ++step) {
+        botOffset.x = step * 4.2f; // 70 u/s * 0.06s = 4.2u/step (< 32u after 0.42s, > progressThresh).
+        tickAll(30.0 + step * .06);
+        CHECK(commands[1].active && commands[1].crouch && !commands[1].jump && commands[1].wishVelocity.x > 240);
+    }
+    botOffset = botVel = {};
+    crouched = false;
+    OnMapEnd();
+
+    // Bots on a large room polygon stay standing until close to a CrouchOnly portal.
+    mesh = Grid(3,1,200,100);
+    mesh.polys[1].flags |= CrouchOnly;
+    CHECK(SaveNavMeshFile((nav/"farvent.rezenav").string(),mesh));
+    OnMapStart(dir.string(),"farvent");
+    botOffset = {};
+    airborne = crouched = false;
+    tickAll(31.0); // Feet at x=50, 150u from portal at x=200.
+    CHECK(commands[1].active && !commands[1].crouch);
+    botOffset.x = 100; // Feet at x=150, 50u from portal at x=200.
+    tickAll(31.1);
+    CHECK(commands[1].active && commands[1].crouch);
+    botOffset = {};
+    OnMapEnd();
     fs::remove_all(dir);
 }
 } // namespace

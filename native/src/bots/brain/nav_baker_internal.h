@@ -13,9 +13,11 @@ constexpr int dx[] = {0, 1, 0, -1}, dy[] = {-1, 0, 1, 0};
 struct Span {
     float low, z;
     bool walk, water;
+    bool crouchOnly = false;
     Span* next[4]{};
     bool wall[4]{};
     int distWall = kFar, distDrop = kFar, region = -1;
+    float waterTop = -1e9f;
     PolyArea area = PolyArea::Walkable;
 };
 
@@ -26,6 +28,7 @@ struct Grid {
     int width, height;
     std::vector<Column> columns;
 
+    const Column& at(int x, int y) const { return columns[size_t(y*width+x)]; }
     Column& at(int x, int y) { return columns[size_t(y*width+x)]; }
     bool inside(int x, int y) const { return x >= 0 && x < width && y >= 0 && y < height; }
     float X(int x) const { return origin.x+float(x)*size; }

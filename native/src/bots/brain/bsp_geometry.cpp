@@ -182,13 +182,14 @@ bool Entities(Bytes bytes, BspGeometry& g, size_t& remaining) {
         scan.text.remove_prefix(1);
         BspEntityVolume e;
         std::string_view key, value, model;
-        bool hasOrigin = false, solid = true;
+        bool hasOrigin = false, solid = true, waterSkin = false;
         while (scan.Peek() != '}') {
             if (!scan.Quoted(key) || !scan.Quoted(value)) return false;
             if (key == "classname") e.classname = value;
             if (key == "target") e.target = value;
             if (key == "targetname") e.targetname = value;
             if (key == "model") model = value;
+            if (key == "skin") waterSkin = value == "-3";
             if (key == "solid") solid = value != "0";
             if (key == "origin") {
                 std::istringstream input{std::string(value)};
@@ -219,10 +220,16 @@ bool Entities(Bytes bytes, BspGeometry& g, size_t& remaining) {
         if (name == "func_button" || name == "func_breakable" || name == "trigger_multiple"
             || name == "func_tracktrain" || name == "func_train" || name == "func_vehicle"
             || name == "func_plat") g.objectives.push_back(e);
-        if (name == "func_wall" && solid) {
+        const bool water = name == "func_water" || (name == "func_illusionary" && waterSkin);
+        const float dx = e.maxs.x - e.mins.x, dy = e.maxs.y - e.mins.y, dz = e.maxs.z - e.mins.z;
+        const bool walkableSlab = solid && dz <= 48.f && std::min(dx, dy) >= 48.f && dz < std::min(dx, dy);
+        if (water || (solid && (name == "func_wall" || name == "func_conveyor"))
+            || (name == "func_breakable" && walkableSlab)) {
             if (sub.triangles.size() > remaining) return false;
             remaining -= sub.triangles.size();
             for (auto t : sub.triangles) {
+                if (water) t.kind = SurfaceKind::Water;
+                else if (name != "func_wall") t.kind = SurfaceKind::Solid;
                 t.a = t.a+e.origin;
                 t.b = t.b+e.origin;
                 t.c = t.c+e.origin;

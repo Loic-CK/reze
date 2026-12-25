@@ -304,10 +304,10 @@ uint16_t LocatePoly(const NavMeshData& nav, const Vec3& pos, float maxZDelta) {
 
     // Allow one hull radius beyond a real edge, never snap across large gaps.
     float nearest = std::numeric_limits<float>::infinity();
-    for (uint16_t i = 0; i < nav.polyCount; ++i) {
+    auto checkEdge = [&](uint16_t i) {
         const auto& p = nav.polys[i];
         float d = (p.center-pos).lengthSq();
-        if (d >= nearest) continue;
+        if (d >= nearest) return;
         for (int e = 0; e < p.vertCount; ++e) {
             Vec3 a = nav.verts[p.verts[e]], edge = nav.verts[p.verts[(e+1)%p.vertCount]]-a;
             edge.z = 0;
@@ -319,6 +319,21 @@ uint16_t LocatePoly(const NavMeshData& nav, const Vec3& pos, float maxZDelta) {
                 break;
             }
         }
+    };
+    if (g.entryCount) {
+        const int rx = std::max(1, static_cast<int>(std::ceil(kPlayerRadius * g.invCellX)));
+        const int ry = std::max(1, static_cast<int>(std::ceil(kPlayerRadius * g.invCellY)));
+        const int cx = Cell(pos.x, g.mins.x, g.invCellX);
+        const int cy = Cell(pos.y, g.mins.y, g.invCellY);
+        const int x0 = std::max(0, cx - rx), x1 = std::min(kSpatialGridDim - 1, cx + rx);
+        const int y0 = std::max(0, cy - ry), y1 = std::min(kSpatialGridDim - 1, cy + ry);
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x) {
+                const int c = y * kSpatialGridDim + x;
+                for (unsigned j = 0; j < g.cellCount[c]; ++j) checkEdge(g.entries[g.cellStart[c]+j]);
+            }
+    } else {
+        for (uint16_t i = 0; i < nav.polyCount; ++i) checkEdge(i);
     }
     return best;
 }

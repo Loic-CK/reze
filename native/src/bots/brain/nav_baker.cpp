@@ -84,12 +84,20 @@ bool Rasterize(Grid& grid, const std::vector<BspTriangle>& triangles, const Bake
 
 void Filter(Column& col, const BakeConfig& cfg) {
     std::sort(col.begin(), col.end(), [](const Span& a, const Span& b) {
-        return std::tie(a.low,a.z,a.water) < std::tie(b.low,b.z,b.water);
+        // Merge solids first, then sweep water surfaces upward over the finished floors.
+        if (a.water != b.water) return !a.water;
+        if (a.water) return a.z < b.z;
+        return std::tie(a.low,a.z) < std::tie(b.low,b.z);
     });
-    size_t n = 0;
+    size_t n = 0, below = 0;
     for (const Span& s : col) {
         if (s.water) {
-            if (n && s.z-col[n-1].z <= cfg.agentHeight) col[n-1].area = PolyArea::Water;
+            while (below < n && col[below].z < s.z) ++below;
+            if (below && s.low <= col[below-1].z + 1024.f) {
+                auto& floor = col[below-1];
+                floor.area = PolyArea::Water;
+                floor.waterTop = std::max(floor.waterTop,s.z);
+            }
         } else if (n && s.low <= col[n-1].z+cfg.cellHeight) {
             auto& prev = col[n-1];
             if (s.z > prev.z && (s.walk || s.z > prev.z+cfg.stepHeight)) prev.walk = s.walk;
@@ -98,8 +106,11 @@ void Filter(Column& col, const BakeConfig& cfg) {
         } else col[n++] = s;
     }
     col.resize(n);
-    for (size_t i = 1; i < n; ++i)
-        if (col[i].low-col[i-1].z < cfg.agentHeight) col[i-1].walk = false;
+    for (size_t i = 1; i < n; ++i) {
+        const float clearance = col[i].low-col[i-1].z;
+        if (clearance < kCrouchHeight) col[i-1].walk = false;
+        else if (clearance < cfg.agentHeight) col[i-1].crouchOnly = true;
+    }
 }
 
 bool Blocks(const Column& col, float bottom, float top) {
@@ -124,18 +135,23 @@ void Connect(Grid& g, const BakeConfig& cfg, BakeStats& stats) {
                     for (auto& other : col) {
                         float top = std::max(s.z,other.z);
                         if (other.walk && other.low <= s.z+cfg.stepHeight && s.low <= other.z+cfg.stepHeight
-                            && std::abs(other.z-s.z) <= maxRise
-                            && !Blocks(col,top+cfg.cellHeight,top+cfg.agentHeight)
-                            && !Blocks(g.at(x,y),top+cfg.cellHeight,top+cfg.agentHeight)) {
-                            s.wall[d] = false;
-                            s.next[d] = &other;
-                            break;
+                            && std::abs(other.z-s.z) <= maxRise) {
+                            const bool standClear = !Blocks(col,top+cfg.cellHeight,top+cfg.agentHeight)
+                                && !Blocks(g.at(x,y),top+cfg.cellHeight,top+cfg.agentHeight);
+                            const bool crouchClear = !Blocks(col,top+cfg.cellHeight,top+kCrouchHeight)
+                                && !Blocks(g.at(x,y),top+cfg.cellHeight,top+kCrouchHeight);
+                            if (standClear || crouchClear) {
+                                s.wall[d] = false;
+                                s.next[d] = &other;
+                                break;
+                            }
                         }
                         if (other.walk && other.z < s.z && s.z-other.z <= cfg.dropoffThreshold)
                             s.wall[d] = true;
                     }
                     if (s.next[d]) continue;
-                    s.wall[d] |= Blocks(col,s.z+cfg.stepHeight,s.z+cfg.agentHeight);
+                    const float wallH = s.crouchOnly ? kCrouchHeight : cfg.agentHeight;
+                    s.wall[d] |= Blocks(col,s.z+cfg.stepHeight,s.z+wallH);
                 }
                 if (s.wall[d]) s.distWall = 0;
                 else s.distDrop = 0;
@@ -208,7 +224,7 @@ std::vector<Rect> Regions(Grid& g, float step) {
             };
             float east = rise(East), north = rise(North);
             auto fits = [&](Span* p, int i, int j) {
-                if (!p || p->region >= 0 || p->area != s.area) return false;
+                if (!p || p->region >= 0 || p->area != s.area || p->crouchOnly != s.crouchOnly) return false;
                 float expected = height(&s)+float(i)*east+float(j)*north;
                 return std::abs(height(p)-expected) <= step*0.5f+0.01f;
             };
@@ -371,6 +387,7 @@ void Emit(const std::vector<Rect>& rects, const Grid& g, bool deck, NavMeshData&
     for (auto& r : rects) {
         NavPoly poly;
         poly.flags = Passable;
+        if (r.base->crouchOnly) poly.flags |= CrouchOnly;
         poly.area = uint8_t(deck ? PolyArea::VehicleDeck : r.base->area);
         int clearance = kFar;
         r.each([&](Span& s) {

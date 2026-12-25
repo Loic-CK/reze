@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass
 
 from .trace_reader import EventRecord, StateFrame, TraceData
 
+HOLD_DEFEND_BIT = 2  # Bit 0 records hysteresis, independent of DefendChoke.
+
 
 @dataclass
 class TraceKpis:
@@ -54,7 +56,7 @@ def disconnected(f: StateFrame) -> bool:
 
 
 def stalled(f: StateFrame) -> bool:
-    return not f.hold_state_flags and f.stall_ms >= 400 and math.hypot(*f.vel) < 20
+    return not (f.hold_state_flags & HOLD_DEFEND_BIT) and f.stall_ms >= 400 and math.hypot(*f.vel) < 20
 
 
 def interaction_failed(e: EventRecord) -> bool:
@@ -79,7 +81,7 @@ def _motion(frames):
     for f in frames:
         delta = f.tick - previous.tick
         previous = f
-        if not f.hold_state_flags and math.dist(spawn, f.pos) <= 512:
+        if not (f.hold_state_flags & HOLD_DEFEND_BIT) and math.dist(spawn, f.pos) <= 512:
             dwell_ms += delta if 0 < delta <= 500 else 50
         if not all(map(math.isfinite, f.pos)):
             window.clear()
@@ -158,7 +160,7 @@ def compute_kpis(trace: TraceData) -> TraceKpis:
     k.unmasked_zero_ratio = sum(f.unmasked_sectors == 0 for f in states) / n
     k.mean_steer_div_deg = sum(f.steer_div_deg for f in states) / n
     k.zero_cons_ratio = sum(f.zero_cons_id != 0 for f in states) / n
-    colr = [f.colr_pct for f in states if not f.hold_state_flags]
+    colr = [f.colr_pct for f in states if not (f.hold_state_flags & HOLD_DEFEND_BIT)]
     k.colr_pct = sum(colr) / max(1, len(colr))
     k.colr_p95_pct = _percentile(colr, .95)
     cpu = [f.tick_cpu_us for f in states]

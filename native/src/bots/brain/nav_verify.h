@@ -9,6 +9,9 @@ struct NavVerifyReport {
     uint16_t mainGoalIsland = 0xffff;
     uint16_t goalPoly = kInvalidPoly;
     uint32_t totalSpawns = 0, reachableSpawns = 0, disconnectedSpawns = 0;
+    uint32_t reachablePolys = 0;
+    float spawnCoveragePct = 0.0f;
+    bool preferredGoalReached = true;
     uint32_t totalObjectives = 0, reachableObjectives = 0, disconnectedObjectives = 0;
     uint32_t voxelWalkableCells = 0, voxelCoveredCells = 0, voxelDiscrepancyCells = 0;
     float voxelDiscrepancyPct = 0.0f;

@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed NavMesh baking, verification, motor control, and QA invariants so
+  GoldSrc spawn cages no longer trap bots or mask failures:
+  - Ingested `func_water`, `func_illusionary` water brushes, `func_conveyor`,
+    and walkable horizontal `func_breakable` slabs (excluding thin vertical
+    barriers) in `bsp_geometry.cpp`.
+  - Added deep-water tagging, `PolyFlags::CrouchOnly` (`36u..71u` passages,
+    compatible with `RZNV v1`), safe deep-water cliff drops, upward jump arc
+    physics, sloped-edge endpoints, bidirectional jump symmetry, and directed
+    Tier 1A/1B bridge connectivity in `nav_baker*.cpp`.
+  - Enforced strict Stage `-1` spawn coverage, objective, and escape-vehicle
+    checks in `nav_verify.{h,cpp}`, and masked `HOLD_DEFEND_BIT` in
+    `scripts/bot_qa/invariants.py` (with `.ast-grep/rules/py-bot-qa-hold-mask.yml`).
+  - Added automatic crouch, swim-up, and cliff-dropoff steering in
+    `brain_host.cpp`, bounded `LocatePoly` edge fallback to the spatial-grid
+    neighborhood in `nav_io.cpp` (eliminating `2.1 ms` mid-air spikes on
+    `ze_jurassicpark4`), skipped `Steer()` during committed mid-air jumps, and
+    switched stuck detection to net `32u` 2D displacement tracking so
+    oscillation triggers reroute/unstuck.
+
 ### Added
 
 - Added map-based bot profile optimization, validation and paired SPRT promotion

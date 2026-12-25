@@ -12,8 +12,10 @@
 namespace reze::bot_brain {
 namespace {
 
+constexpr size_t kMaxWarnings = 32;
+
 void Warn(NavVerifyReport& r, std::string message) {
-    if (r.warnings.size() < 32) r.warnings.push_back(std::move(message));
+    if (r.warnings.size() < kMaxWarnings) r.warnings.push_back(std::move(message));
 }
 
 bool Finite(Vec3 v) {
@@ -30,7 +32,7 @@ bool ValidLink(const OffMeshLink& link, uint16_t count) {
         || EvaluateJumpKinematics(link.start, link.end).feasible;
 }
 
-void IndexIslands(const NavMeshData& nav, NavVerifyReport& r) {
+std::vector<bool> IndexReachability(const NavMeshData& nav, const BspGeometry& geom, NavVerifyReport& r) {
     std::vector<std::vector<uint16_t>> edges(nav.polyCount);
     for (uint16_t i = 0; i < nav.polyCount; ++i) {
         const auto& p = nav.polys[i];
@@ -39,11 +41,27 @@ void IndexIslands(const NavMeshData& nav, NavVerifyReport& r) {
     }
     for (const auto& link : nav.offMeshLinks) {
         edges[link.startPoly].push_back(link.endPoly);
-        // Islands measure weak connectivity. The flow field checks travel direction.
-        edges[link.endPoly].push_back(link.startPoly);
+        if (link.bidirectional) edges[link.endPoly].push_back(link.startPoly);
     }
-    r.polyIsland.assign(nav.polyCount, kInvalidPoly);
+    std::vector<bool> reached(nav.polyCount);
     std::vector<uint16_t> queue;
+    auto visit = [&](uint16_t p) {
+        if (p >= nav.polyCount || reached[p]) return;
+        auto flags = nav.polys[p].flags;
+        if (!(flags & Passable) || (flags & LethalHazard)) return;
+        reached[p] = true;
+        queue.push_back(p);
+    };
+    for (Vec3 spawn : geom.spawnPoints) visit(LocatePoly(nav,spawn,96.f));
+    for (size_t head = 0; head < queue.size(); ++head)
+        for (auto v : edges[queue[head]]) visit(v);
+    r.reachablePolys = uint32_t(queue.size());
+    r.spawnCoveragePct = nav.polyCount ? 100.f * float(r.reachablePolys) / float(nav.polyCount) : 0.f;
+
+    // Only the diagnostic island labels ignore link direction.
+    for (const auto& link : nav.offMeshLinks)
+        if (!link.bidirectional) edges[link.endPoly].push_back(link.startPoly);
+    r.polyIsland.assign(nav.polyCount, kInvalidPoly);
     for (uint16_t i = 0; i < nav.polyCount; ++i) {
         if (r.polyIsland[i] != kInvalidPoly) continue;
         r.polyIsland[i] = uint16_t(r.islandCount++);
@@ -56,6 +74,7 @@ void IndexIslands(const NavMeshData& nav, NavVerifyReport& r) {
             }
         }
     }
+    return reached;
 }
 
 void CheckCoverage(const BspGeometry& geom, const NavMeshData& nav, const BakeConfig& cfg, NavVerifyReport& r) {
@@ -140,47 +159,74 @@ NavVerifyReport VerifyNavMesh(const BspGeometry& geom, const NavMeshData& input,
     // InitFlowState indexes both endpoints directly. Never expose a malformed link to it.
     NavMeshData nav = input;
     nav.offMeshLinks.clear();
+    std::vector<uint32_t> invalidLinks;
     for (const auto& link : input.offMeshLinks) {
         if (ValidLink(link, nav.polyCount)) nav.offMeshLinks.push_back(link);
         else {
             ++r.offMeshInvalid;
-            Warn(r, "Invalid off-mesh link " + std::to_string(r.offMeshTotal));
+            if (invalidLinks.size() < kMaxWarnings) invalidLinks.push_back(r.offMeshTotal);
         }
         ++r.offMeshTotal;
     }
     nav.offMeshCount = uint16_t(nav.offMeshLinks.size());
-    IndexIslands(nav, r);
-    SelectReachableGoals(nav, geom.spawnPoints.data(), geom.spawnPoints.size(), nullptr, 0, &r.goalPoly, 1);
+    const auto reached = IndexReachability(nav, geom, r);
+    auto accessible = [&](uint16_t p) { return p < nav.polyCount && reached[p]; };
+    std::vector<uint16_t> preferred;
+    for (const auto& vehicle : nav.vehicles) preferred.push_back(vehicle.dockWorldPoly);
+    r.preferredGoalReached = preferred.empty() || std::any_of(preferred.begin(),preferred.end(),accessible);
+    if (!r.preferredGoalReached) Warn(r, "No vehicle dock reachable from spawns");
+    const bool coverageOk = geom.spawnPoints.empty() || nav.polyCount < 64 || r.spawnCoveragePct >= 25.f;
+    if (!coverageOk) Warn(r, "Spawn island covers < 25% of navmesh");
+
+    Vec3 origin{};
+    for (Vec3 spawn : geom.spawnPoints) origin = origin + spawn;
+    if (!geom.spawnPoints.empty()) origin = origin * (1.f / float(geom.spawnPoints.size()));
+    std::vector<uint32_t> disconnected;
+    for (const auto& obj : geom.objectives) {
+        bool box = obj.mins.lengthSq() > 0 || obj.maxs.lengthSq() > 0;
+        Vec3 center = box ? (obj.mins + obj.maxs) * .5f : obj.origin;
+        auto p = LocatePoly(nav, center, 128.f);
+        if (box && !accessible(p)) {
+            auto base = LocatePoly(nav, {center.x,center.y,obj.mins.z}, 128.f);
+            if (accessible(base) || p == kInvalidPoly) p = base;
+        }
+        if (nav.vehicles.empty() && p < nav.polyCount) preferred.push_back(p);
+        if (accessible(p)) ++r.reachableObjectives;
+        else {
+            ++r.disconnectedObjectives;
+            if (disconnected.size() < kMaxWarnings) disconnected.push_back(r.totalObjectives);
+        }
+        ++r.totalObjectives;
+    }
+    const bool objectiveOk = !r.totalObjectives || r.reachableObjectives;
+    if (!objectiveOk) Warn(r, "No objective reachable from spawns");
+    for (auto i : invalidLinks) Warn(r, "Invalid off-mesh link " + std::to_string(i));
+    for (auto i : disconnected)
+        Warn(r, "Disconnected objective " + std::to_string(i) + " " + geom.objectives[i].classname);
+    if (nav.vehicles.empty()) {
+        auto range = [&](uint16_t p) { return (nav.polys[p].center-origin).lengthSq(); };
+        std::stable_sort(preferred.begin(), preferred.end(), [&](auto a, auto b) { return range(a) > range(b); });
+    }
+    SelectReachableGoals(nav, geom.spawnPoints.data(), geom.spawnPoints.size(),
+                         preferred.data(), preferred.size(), &r.goalPoly, 1);
     if (r.goalPoly != kInvalidPoly) r.mainGoalIsland = r.polyIsland[r.goalPoly];
+    else Warn(r, "No passable goal polygon");
     NavMeshFlowSoA flow;
     InitFlowState(nav, flow);
     RebuildFlowField(nav, flow, &r.goalPoly, 1);
-    auto reachable = [&](Vec3 pos, float dz) {
-        auto p = LocatePoly(nav, pos, dz);
-        return p < nav.polyCount && std::isfinite(flow.flowDist[p]);
-    };
     for (auto sp : geom.spawnPoints) {
-        if (reachable(sp, 96.f)) ++r.reachableSpawns;
+        auto p = LocatePoly(nav, sp, 96.f);
+        if (accessible(p) && std::isfinite(flow.flowDist[p])) ++r.reachableSpawns;
         else {
             ++r.disconnectedSpawns;
             Warn(r, "Disconnected spawn " + std::to_string(r.totalSpawns));
         }
         ++r.totalSpawns;
     }
-    for (const auto& obj : geom.objectives) {
-        bool hasBox = obj.mins.lengthSq() > 0 || obj.maxs.lengthSq() > 0;
-        Vec3 center = hasBox ? (obj.mins + obj.maxs) * .5f : obj.origin;
-        if (reachable(center, 128.f) || (hasBox && reachable({center.x,center.y,obj.mins.z}, 128.f)))
-            ++r.reachableObjectives;
-        else {
-            ++r.disconnectedObjectives;
-            Warn(r, "Disconnected objective " + std::to_string(r.totalObjectives) + " " + obj.classname);
-        }
-        ++r.totalObjectives;
-    }
     CheckCoverage(geom, nav, cfg, r);
     r.passed = nav.polyCount > 0 && r.goalPoly != kInvalidPoly
-        && r.disconnectedSpawns == 0 && r.offMeshInvalid == 0;
+        && r.disconnectedSpawns == 0 && r.offMeshInvalid == 0
+        && r.preferredGoalReached && objectiveOk && coverageOk;
     return r;
 }
 
@@ -195,6 +241,9 @@ std::string FormatVerifyJson(const std::string& mapName, const NavVerifyReport& 
         << ",\"totalSpawns\":" << r.totalSpawns
         << ",\"reachableSpawns\":" << r.reachableSpawns
         << ",\"disconnectedSpawns\":" << r.disconnectedSpawns
+        << ",\"reachablePolys\":" << r.reachablePolys
+        << ",\"spawnCoveragePct\":" << r.spawnCoveragePct
+        << ",\"preferredGoalReached\":" << r.preferredGoalReached
         << ",\"totalObjectives\":" << r.totalObjectives
         << ",\"reachableObjectives\":" << r.reachableObjectives
         << ",\"disconnectedObjectives\":" << r.disconnectedObjectives

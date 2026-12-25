@@ -1,0 +1,10 @@
+id: py-bot-qa-hold-mask
+language: python
+severity: error
+message: "Mask the intended hold bit. Hysteresis alone does not imply DefendChoke."
+files:
+  - "scripts/bot_qa/*.py"
+rule:
+  any:
+    - pattern: not $FRAME.hold_state_flags
+    - pattern: bool($FRAME.hold_state_flags)

@@ -26,7 +26,8 @@ enum class PolyArea : uint8_t {
 };
 enum PolyFlags : uint16_t {
     Passable = 1u << 0, BlockedDoor = 1u << 1, BlockedBreakable = 1u << 2,
-    LethalHazard = 1u << 3, BeamEdge = 1u << 4, PortalConditional = 1u << 5
+    LethalHazard = 1u << 3, BeamEdge = 1u << 4, PortalConditional = 1u << 5,
+    CrouchOnly = 1u << 6
 };
 enum class OffMeshType : uint8_t { Jump = 0, CrouchJump, Ladder, Teleport, VehicleBoard };
 enum class LaserAction : uint8_t { None = 0, StandSafe, CrouchSafe, CrouchJump, EvadeLateral };

@@ -1,4 +1,5 @@
 #include "bots/brain/nav_verify.h"
+#include "bots/brain/nav_io.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -29,6 +30,7 @@ void Room() {
     auto r = VerifyNavMesh(geom, nav);
     CHECK(r.passed && r.islandCount == 1 && r.mainGoalIsland == 0);
     CHECK(r.reachableSpawns == 1 && r.disconnectedSpawns == 0);
+    CHECK(r.reachablePolys == nav.polyCount && r.spawnCoveragePct == 100 && r.preferredGoalReached);
     CHECK(r.voxelWalkableCells == 64 && r.voxelDiscrepancyPct < 10.f);
     std::cout << FormatVerifyJson("room", r) << '\n';
 
@@ -45,6 +47,7 @@ void Room() {
     geom.objectives.push_back(point);
     r = VerifyNavMesh(geom, nav);
     CHECK(r.passed && r.reachableObjectives == 2 && r.disconnectedObjectives == 1);
+    CHECK(r.goalPoly == LocatePoly(nav, geom.objectives[1].origin));
     std::cout << FormatVerifyJson("map\"\\\n", r) << '\n';
 
     Plane(geom, 0, 48, -1);
@@ -96,9 +99,43 @@ void SpawnRoom() {
     r = VerifyNavMesh(geom, nav);
     CHECK(r.passed && r.islandCount == 1 && nav.polys.at(r.goalPoly).center.x > 1024);
     CHECK(r.reachableSpawns == 1 && r.disconnectedSpawns == 0);
+    auto& vehicle = nav.vehicles.emplace_back();
+    vehicle.dockWorldPoly = link.endPoly;
+    nav.vehicleCount = 1;
+    geom.objectives.emplace_back().origin = geom.teleportTargets.front().origin;
+    r = VerifyNavMesh(geom, nav);
+    CHECK(r.passed && r.goalPoly == link.endPoly && r.reachableObjectives == 1 && r.preferredGoalReached);
+    nav.polys[link.endPoly].flags |= LethalHazard;
+    r = VerifyNavMesh(geom, nav);
+    CHECK(!r.passed && !r.preferredGoalReached);
+    nav.polys[link.endPoly].flags = Passable;
     geom.spawnPoints = {{1120,96,36}};
     r = VerifyNavMesh(geom, nav);
     CHECK(r.passed && nav.polys.at(r.goalPoly).center.x > 1024);
+    vehicle.dockWorldPoly = link.startPoly;
+    r = VerifyNavMesh(geom, nav);
+    CHECK(!r.passed && !r.preferredGoalReached && r.islandCount == 1 && r.disconnectedSpawns == 0);
+    CHECK(r.warnings.at(0) == "No vehicle dock reachable from spawns");
+    nav.vehicles.clear();
+    nav.vehicleCount = 0;
+    geom.objectives.front().origin = {96,96,36};
+    r = VerifyNavMesh(geom, nav);
+    CHECK(!r.passed && r.preferredGoalReached && r.reachableObjectives == 0);
+    CHECK(r.warnings.at(0) == "No objective reachable from spawns");
+}
+
+void SpawnCage() {
+    BspGeometry geom;
+    for (int i = 0; i < 16; ++i) Plane(geom, 512.f * float(i));
+    geom.spawnPoints = {{96,96,36}};
+    auto nav = Bake(geom);
+    auto r = VerifyNavMesh(geom, nav);
+    CHECK(nav.polyCount >= 64 && !r.passed && r.spawnCoveragePct < 25.f);
+    CHECK(r.reachablePolys * 16 == nav.polyCount && r.disconnectedSpawns == 0);
+    CHECK(r.warnings.at(0) == "Spawn island covers < 25% of navmesh");
+    nav.offMeshLinks.resize(32);
+    r = VerifyNavMesh(geom, nav);
+    CHECK(r.warnings.size() == 32 && r.warnings.at(0) == "Spawn island covers < 25% of navmesh");
 }
 
 void Islands() {
@@ -134,5 +171,6 @@ void Islands() {
 int main() {
     Room();
     SpawnRoom();
+    SpawnCage();
     Islands();
 }
