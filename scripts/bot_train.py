@@ -222,6 +222,29 @@ def optimize_profile(evaluate_fn, iterations=20, seed=42, step_size=0.25, initia
     return {"best_profile": best, "best_score": score, "history": history}
 
 
+def cmd_triage(input_path, stage, llm_url, model, out_path):
+    if __package__:
+        from .bot_qa import invariants, trace_reader, triage
+    else:
+        from bot_qa import invariants, trace_reader, triage
+    path = validate_input_path(input_path)
+    if out_path is not None and _output(out_path).resolve() == path.resolve():
+        raise ValueError("report would overwrite the triage input")
+    if path.suffix.lower() == ".rezetrace":
+        trace = trace_reader.load_trace_file(path)
+        kpis = invariants.compute_kpis(trace)
+        bundle = triage.build_triage_bundle(trace, kpis, invariants.attribute_failure(kpis), stage=stage)
+    else:
+        row = json.loads(_read_log(path))
+        if not isinstance(row, dict):
+            raise ValueError("expected a curriculum stage object")
+        bundle = triage.build_triage_bundle(row, row.get("kpis"), row.get("attribution"),
+                                            stage=stage, verify_report=row.get("verify_report"))
+    result = triage.run_llm_triage(bundle, llm_url=llm_url, model=model)
+    _report(dict(bundle=bundle, bundle_bytes=triage.bundle_bytes(bundle), triage=result), out_path)
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -264,7 +287,12 @@ def main(argv=None) -> int:
     opt.add_argument("--seed", type=int, default=42)
     opt.add_argument("--step-size", type=float, default=0.25)
     opt.add_argument("--dry-run", action="store_true", help="use the built-in benchmark (default)")
-    for sub in (qa, opt, gate):
+    triage = commands.add_parser("triage", help="diagnose a trace or curriculum stage JSON")
+    triage.add_argument("input_path")
+    triage.add_argument("--stage", type=int, default=0)
+    triage.add_argument("--llm-url", help="optional loopback Ollama endpoint")
+    triage.add_argument("--model", default="qwen2.5-coder:32b")
+    for sub in (qa, opt, gate, triage):
         sub.add_argument("--out", "--output", dest="out_path", help="JSON file (default stdout)")
     args = vars(parser.parse_args(argv))
     command = args.pop("command")
@@ -294,7 +322,7 @@ def main(argv=None) -> int:
             args.pop("dry_run")
             _report(optimize_profile(default_benchmark_score, **args), out)
             return 0
-        return {"bake": cmd_bake, "mine": cmd_mine, "qa": cmd_qa}[command](**args)
+        return {"bake": cmd_bake, "mine": cmd_mine, "qa": cmd_qa, "triage": cmd_triage}[command](**args)
     except (OSError, ValueError) as exc:
         print(f"{command}: {exc}", file=sys.stderr)
         return 1

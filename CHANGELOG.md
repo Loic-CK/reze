@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added Track 3 of the automated bot QA backbone: eliminated IAUS
+  out-of-range `zeroConsId` false positives (`iaus.cpp`), added semiclip-aware
+  allied context steering (`steering.{h,cpp}`) and capped decaying stuck
+  polygon blacklisting (`brain_host.cpp`), added bounded `[0.75, 1.0]` T-graph
+  human heuristic biasing (`nav_flow.cpp`, `ghost_io.{h,cpp}`), hardened
+  `RZGH` v1 `5/5` Stage 0 ghost link admission gate
+  (`scripts/bot_qa/ghost_gate.py`, `bot_train.py ghost-gate`), and offline
+  4 KiB structured triage bundles with SSRF-safe loopback-only Ollama client
+  and SCBT schema/replay/margin admission gates (`scripts/bot_qa/triage.py`,
+  `bot_train.py triage`).
+
 - Added Track 2 of the automated bot QA backbone: hardened `.rezetrace` binary
   decoder (`scripts/bot_qa/trace_reader.py`), tick-level LTL invariants and
   deterministic 5-layer root-cause classifier (`scripts/bot_qa/invariants.py`),

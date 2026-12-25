@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 from pathlib import Path
 
 from scripts import bot_train
-from scripts.bot_qa import curriculum, ghost_gate
+from scripts.bot_qa import curriculum, ghost_gate, triage
 from scripts.bot_qa import trace_reader as reader
 from scripts.bot_qa.invariants import TraceKpis, attribute_failure, compute_kpis
 from scripts.bot_qa.report_html import generate_html_report, write_html_report
@@ -389,6 +389,109 @@ class CurriculumTests(unittest.TestCase):
         for prefix in ("YaPB", "Bots"):
             log = f"[ReZE {prefix}] bots=4 quota=4/4 moved=3 travel_max=120 stuck=1"
             self.assertEqual(bot_train.parse_qa_log(log)["moved"], 3)
+
+
+class TriageTests(unittest.TestCase):
+    def setUp(self):
+        self.bundle = triage.build_triage_bundle(trace(), TraceKpis(), attribute_failure(TraceKpis()))
+        self.valid = dict(bucket="CPP_LOGIC_BUG", confidence=.75, summary="Check CPU",
+                          suspected_files=[], proposed_checks=["Replay"])
+
+    def test_bundle_budget(self):
+        data = trace(event(1), *(event(5, tick=i) for i in range(2000)))
+        kpis = compute_kpis(data)
+        attr = attribute_failure(kpis)
+        for char in ("x", "🚧"):
+            report = dict(warnings=[char * 300] * 32, passed=False)
+            bundle = triage.build_triage_bundle(data, kpis, attr, verify_report=report)
+            self.assertLessEqual(len(json.dumps(bundle, separators=(",", ":")).encode("utf-8")), 4096)
+            self.assertEqual(bundle["kpis"]["event_count"], 2001)
+            self.assertFalse(bundle["verify_summary"]["passed"])
+            self.assertLessEqual(len(bundle["top_events"]), 5)
+            self.assertEqual(bundle["top_events"][0]["event_type"], 5)
+            self.assertEqual(len(report["warnings"]), 32)
+        huge = "🚧" * 10000
+        bundle = triage.build_triage_bundle({"map": huge}, {}, dict(layer_name=huge, reasons=[huge] * 20))
+        self.assertLessEqual(len(json.dumps(bundle, separators=(",", ":")).encode()), 4096)
+
+    def test_layers(self):
+        for layer, index in (("NAVMESH_TOPOLOGY", 0), ("SMARTOBJECT_BSP_BINDING", 1),
+                             ("IAUS_TACTICAL_ARBITER", 3), ("LOCOMOTION_STEERING", 3),
+                             ("COMBAT_OVERRIDE", 3), ("PERF_BUDGET", 2), ("CLEAN", 2),
+                             ("NO_DATA", 2), ("UNKNOWN", 2)):
+            result = triage.classify_deterministic({"attribution": {"layer_name": layer}})
+            self.assertEqual(result["source"], "deterministic")
+            self.assertEqual(triage.validate_triage_response(result)["bucket"], triage.TRIAGE_BUCKETS[index])
+
+    def test_schema(self):
+        for key in self.valid:
+            with self.assertRaises(ValueError):
+                triage.validate_triage_response({k: v for k, v in self.valid.items() if k != key})
+        for change in (dict(bucket="unknown"), dict(confidence=math.nan), dict(confidence=-.1),
+                       dict(confidence=1.1), dict(confidence=True), dict(summary=" "),
+                       dict(proposed_checks=[""]), dict(suspected_files=["a"] * 17)):
+            with self.assertRaises(ValueError):
+                triage.validate_triage_response({**self.valid, **change})
+
+    def test_loopback(self):
+        for url in ("http://127.0.0.1:11434/api/generate", "http://localhost:8080/v1",
+                    "http://[::1]:11434/api/generate", "https://localhost/"):
+            self.assertEqual(triage.validate_loopback_url(url), url)
+        for url in ("http://169.254.169.254/", "https://evil.example/", "file:///etc/passwd",
+                    "http://user:pass@127.0.0.1/", "http://localhost/#fragment", "ftp://localhost/",
+                    "http://[::1].evil.example/", "http://localhost:99999/"):
+            with self.assertRaises(ValueError):
+                triage.validate_loopback_url(url)
+
+    def test_ollama(self):
+        url = "http://localhost:11434/api/generate"
+        for payload in (self.valid, {"response": json.dumps(self.valid)}):
+            opener = Mock(return_value=io.BytesIO(json.dumps(payload).encode()))
+            result = triage.run_llm_triage(self.bundle, llm_url=url, opener=opener)
+            self.assertEqual(result, dict(self.valid, source="llm"))
+            request, = opener.call_args.args
+            self.assertEqual(request.get_method(), "POST")
+            body = json.loads(request.data)
+            self.assertEqual((body["format"], body["stream"], body["model"]), ("json", False, "qwen2.5-coder:32b"))
+        with self.assertRaises(ValueError):
+            triage.run_llm_triage(self.bundle, llm_url=url, opener=Mock(return_value=io.BytesIO(b'{"response":"{}"}')))
+
+    def test_redirect_blocked(self):
+        reply = io.BytesIO()
+        reply.code, reply.msg = 302, "Found"
+        reply.info = lambda: {"location": "https://evil.example/"}
+        with patch("urllib.request.HTTPHandler.http_open", return_value=reply) as send:
+            with self.assertRaisesRegex(ValueError, "redirect"):
+                triage.run_llm_triage(self.bundle, llm_url="http://localhost:11434/api/generate")
+            send.assert_called_once()
+
+    def test_admission(self):
+        for candidate, replay, delta, expected in (
+                (self.valid, True, 0, (True, True, True)), ({}, True, 1, (False, True, True)),
+                (self.valid, False, 1, (True, False, True)), (self.valid, True, -.01, (True, True, False)),
+                (self.valid, True, math.inf, (True, True, False)), (self.valid, True, math.nan, (True, True, False))):
+            gate = triage.check_scbt_admission_gate(candidate, replay_passed=replay, margin_delta=delta)
+            self.assertEqual(gate, dict(admitted=all(expected), schema_ok=expected[0],
+                                        replay_ok=expected[1], margin_ok=expected[2]))
+
+    def test_triage_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "stage.rezetrace"
+            path.write_bytes(header() + state(cpu=700) + event(9))
+            out = path.with_suffix(".json")
+            self.assertEqual(bot_train.main(["triage", str(path), "--stage", "2", "--out", str(out)]), 0)
+            report = json.loads(out.read_text())
+            bundle = report["bundle"]
+            self.assertEqual((bundle["map"], bundle["stage"]), ("ze_test", 2))
+            self.assertEqual(report["bundle_bytes"], len(json.dumps(bundle, separators=(",", ":")).encode()))
+            self.assertEqual(report["triage"]["source"], "deterministic")
+            self.assertEqual(bundle["attribution"]["layer_name"], "PERF_BUDGET")
+            out.write_text(json.dumps(dict(bundle, verify_report={"warnings": ["blocked"]})))
+            with patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                self.assertEqual(bot_train.main(["triage", str(out)]), 0)
+            stage = json.loads(stdout.getvalue())["bundle"]
+            self.assertEqual(stage["verify_summary"]["warnings"], ["blocked"])
+            self.assertEqual(stage["kpis"], bundle["kpis"])
 
 
 if __name__ == "__main__":
