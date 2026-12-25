@@ -780,6 +780,14 @@ void Runtime() {
     tickAll(39.0); tickAll(39.5);
     CHECK(commands[1].jump && commands[1].crouch && commands[1].wishVelocity.x > 200);
     OnMapEnd();
+    // Deep-water LocatePoly(1024.f) keeps swimming bots localized 200u above the submerged floor.
+    mesh = Grid(3,1); mesh.polys[0].area = uint8_t(PolyArea::Water); loadMesh("deepwater");
+    botOffset = {0,0,200}; airborne = true;
+    tickAll(40.0);
+    reze::engine::RecordBotMotorAck(1,{.msec=8,.waterLevel=2,.timestamp=40.0});
+    tickAll(40.01);
+    CHECK(commands[1].active && commands[1].wishVelocity.x > 200);
+    botOffset = {}; airborne = false; OnMapEnd();
     TraversalState ws{.phase=TraversalPhase::AirControl,.startPoly=0,.endPoly=1,.start={0,0,-20},.end={64,0,0},.active=true,.inWaterExit=true};
     auto wo = StepTraversalFsm(ws,{.pos={32,0,-10},.vel={200,0,0},.onGround=false,.inWater=true,.maxSpeed=250,.dt=.02f});
     CHECK(wo.active && Near(wo.wishVelocity.x,250,.1f) && wo.jump && wo.crouch);

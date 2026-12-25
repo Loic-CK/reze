@@ -526,7 +526,8 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     const bool confirmed = engine::GetBotMotorAck(id, ack) && ack.timestamp != 0;
     const bool inAir = confirmed ? !ack.onGround : !(flags & kOnGround);
     const bool onLadder = engine::GetEntityMoveType(id) == 5;
-    const auto support = LocatePoly(h.nav, pos, 96.f);
+    const bool rawInWater = (confirmed && ack.waterLevel >= 1) || (flags & kInWater);
+    const auto support = LocatePoly(h.nav, pos, rawInWater ? 1024.f : 96.f);
     const bool polyWater = support < h.nav.polyCount && h.nav.polys[support].area == uint8_t(PolyArea::Water);
     const bool inWater = (confirmed && ack.waterLevel >= 2) || (flags & kInWater) ||
                          (polyWater && (!confirmed || ack.waterLevel >= 1));

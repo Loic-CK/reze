@@ -184,12 +184,15 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         if (csqrt(lenSq(delta)) > 12.f) out.wishVelocity = norm(delta) * in.maxSpeed;
         break;
     case BuildSpeed: {
-        const float range = csqrt(lenSq(delta));
-        const float trigger = s.inWaterExit ? 48.f : std::max(kPlayerRadius*1.5f, 24.f);
+        const bool longJump = !s.inWaterExit && s.type != OffMeshType::Ladder &&
+                              len2D(s.end - s.start) >= 112.f && s.end.z >= s.start.z - 64.f;
+        const float range = len2D(delta);
+        const float trigger = s.inWaterExit ? 48.f : (longJump ? 14.f : std::max(kPlayerRadius*1.5f, 24.f));
+        const float minWait = longJump ? .65f : .35f;
         if (range > 12.f) out.wishVelocity = norm(delta) * in.maxSpeed;
         out.jump = s.inWaterExit && s.end.z > in.pos.z + 8.f;
         if (s.stateTimeSec >= .85f || (range <= trigger &&
-            (s.inWaterExit || dot(xy(in.vel), dir) >= .7f*s.requiredSpeed || s.stateTimeSec >= .35f)))
+            (s.inWaterExit || dot(xy(in.vel), dir) >= .7f*s.requiredSpeed || s.stateTimeSec >= minWait)))
             enter(ArmJump);
         break;
     }
@@ -240,8 +243,11 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool approaching = !in.onLadder && cabs(in.pos.z - s.end.z) > 24.f &&
                                  len2D(in.pos - s.start) > 20.f;
         const Vec3 steerVec = xy(approaching ? s.start - in.pos : s.end - in.pos);
-        out.wishVelocity = (lenSq(steerVec) > 1e-4f ? norm(steerVec) : dir) * in.maxSpeed;
-        if (climbingUp && in.pos.z < s.end.z - 12.f) {
+        const float approachSpeed = approaching ? std::clamp(len2D(steerVec) * 3.f, std::min(90.f, in.maxSpeed), in.maxSpeed) : in.maxSpeed;
+        out.wishVelocity = (lenSq(steerVec) > 1e-4f ? norm(steerVec) : dir) * approachSpeed;
+        if (!in.onLadder) {
+            out.aimPos = {s.end.x, s.end.y, in.pos.z + 16.f};
+        } else if (climbingUp && in.pos.z < s.end.z - 12.f) {
             out.aimPos = {s.end.x, s.end.y, in.pos.z + 180.f};
         } else if (!climbingUp && in.pos.z > s.end.z + 12.f) {
             out.aimPos = {s.end.x, s.end.y, in.pos.z - 180.f};

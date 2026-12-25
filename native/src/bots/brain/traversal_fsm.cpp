@@ -88,5 +88,26 @@ constexpr bool SidewaysVelocityStaysInBuildSpeed() {
     return out.active && !out.jump && s.phase == TraversalPhase::BuildSpeed;
 }
 static_assert(SidewaysVelocityStaysInBuildSpeed());
+
+constexpr bool LadderMountAimAndSpeed() {
+    constexpr OffMeshLink ladder{.start={0,0,0}, .end={0,0,192}, .startPoly=3, .endPoly=4,
+                                 .takeoffSpeed=200, .type=uint8_t(OffMeshType::Ladder), .bidirectional=1};
+    TraversalState sApproach;
+    StartTraversal(sApproach, OrientLink(ladder, 10, 3, 4), false);
+    const auto approach = StepTraversalFsm(sApproach, {
+        .pos={0,-40,0}, .vel={}, .curPoly=3, .onGround=true, .inWater=false,
+        .maxSpeed=250.f, .dt=.01f, .nextSeq=1, .onLadder=false,
+    });
+    if (!approach.active || !approach.hasAimPos || approach.aimPos.z != 16.f) return false;
+    if (approach.wishVelocity.y <= 0.f || approach.wishVelocity.y >= 250.f) return false;
+    TraversalState sClimb;
+    StartTraversal(sClimb, OrientLink(ladder, 10, 3, 4), false);
+    const auto climb = StepTraversalFsm(sClimb, {
+        .pos={0,0,10}, .vel={}, .curPoly=3, .onGround=false, .inWater=false,
+        .maxSpeed=250.f, .dt=.01f, .nextSeq=2, .onLadder=true,
+    });
+    return climb.active && climb.hasAimPos && climb.aimPos.z == 190.f;
+}
+static_assert(LadderMountAimAndSpeed());
 } // namespace
 } // namespace reze::bot_brain

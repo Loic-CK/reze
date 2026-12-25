@@ -40,6 +40,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed deep-water nav localization, long-jump/ladder-mount traversal, and
+  narrow-corridor/water cliff counter-braking:
+  - Expanded `LocatePoly` vertical search depth to `1024u` when in water in
+    `brain_host.cpp` so swimming bots stay localized on deep pools.
+  - Scoped `BuildSpeed` tighter lip timing to geometry-based long jumps
+    (`len2D >= 112 && end.z >= start.z - 64`), aimed horizontally and scaled
+    approach speed while approaching ladders (clamping lower bound to
+    `min(90, maxSpeed)`), and added `LadderMountAimAndSpeed` `static_assert`
+    in `traversal_fsm.{h,cpp}`.
+  - Exempted `PolyArea::Water` polygons from `brakePoly`, tightened trigger to
+    `gap < 24 && outwardSpeed > 80` with `inward.dot(g) >= -0.25` in
+    `steering.cpp` (dropping `ze_jurassicpark4` Stage 1 tortuosity to
+    `3.1×` and Stage 2 to `32.3×`), and added regression tests in
+    `tests/bot_brain_steering_tests.h` and `tests/bot_brain_host_test.cpp`.
 - Fixed flat water-to-water swim link classification, cliff cornering, narrow
   beam unstuck recovery, and stale trace timeout tests:
   - Scoped `TraversalState::inWaterExit` in `traversal_fsm.h` to upward links

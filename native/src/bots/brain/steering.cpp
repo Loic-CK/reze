@@ -220,10 +220,11 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
         }
         out.direction = fb.lengthSq() > 1e-6f ? fb.normalized() : g;
     }
-    if (out.direction.lengthSq() > 0 && XY(vel).length() > 60.f) {
+    if (out.direction.lengthSq() > 0 && XY(vel).length() > 60.f && n.polys[p].area != uint8_t(PolyArea::Water)) {
         Vec3 brakeDir = out.direction;
         bool braked = false;
         auto brakePoly = [&](const NavPoly& poly) {
+            if (poly.area == uint8_t(PolyArea::Water)) return;
             for (int e = 0; e < poly.vertCount; ++e) {
                 if (poly.neighbors[e] != kBorderDropoff) continue;
                 Vec3 start = n.verts[poly.verts[e]];
@@ -236,7 +237,7 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
                 const float gap = inward.dot(pos - start);
                 const float outwardSpeed = -inward.dot(XY(vel));
                 const float s = along.dot(pos - start);
-                if (gap < 48.f && outwardSpeed > 40.f && s >= -kPlayerRadius && s <= len + kPlayerRadius) {
+                if (gap < 24.f && outwardSpeed > 80.f && s >= -kPlayerRadius && s <= len + kPlayerRadius && inward.dot(g) >= -0.25f) {
                     brakeDir = brakeDir + inward * std::clamp(outwardSpeed / 120.f, 0.5f, 2.0f);
                     braked = true;
                 }

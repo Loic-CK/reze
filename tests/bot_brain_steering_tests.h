@@ -68,6 +68,16 @@ void Context() {
     cliff.polys[0].neighbors[1] = kBorderDropoff;
     CHECK(EvaluateContextSteering(cliff,0,{30,50,0},{200,0,0},{0,1,0},false,nullptr,0,1,interest,danger,out,false,false,1.5f));
     CHECK(out.direction.x < -0.3f);
+    // Water polys are exempt from cliff counter-braking.
+    auto waterCliff = cliff;
+    waterCliff.polys[0].area = uint8_t(PolyArea::Water);
+    CHECK(EvaluateContextSteering(waterCliff,0,{30,50,0},{200,0,0},{0,1,0},false,nullptr,0,1,interest,danger,out,false,false,1.5f));
+    CHECK(out.direction.x >= -0.05f);
+    // Wide non-water corridor with gap >= 24 must not trigger cliff counter-braking.
+    auto wideCliff = Grid(1,1,100,100);
+    wideCliff.polys[0].neighbors[1] = kBorderDropoff;
+    CHECK(EvaluateContextSteering(wideCliff,0,{68,50,0},{200,0,0},{0,1,0},false,nullptr,0,1,interest,danger,out,false,false,1.5f));
+    CHECK(out.direction.x >= -0.05f);
 }
 void Funnel() {
     auto n = Grid(3,1,100,30);
