@@ -89,7 +89,9 @@ struct NavMeshData {
 
 struct AStarScratch {
     std::array<float, kMaxPolys> gScore{}, fScore{};
-    std::array<uint16_t, kMaxPolys> parent{}, openList{};
+    std::array<uint16_t, kMaxPolys> parent{}, openList{}, openPos{};
+    // Mirror the original unordered frontier's swap-with-last order for equal scores.
+    std::array<uint16_t, kMaxPolys> tieSlot{}, slotNode{};
     std::array<uint32_t, kMaxPolys> closedGen{}, openGen{};
     std::array<Vec3, kMaxPolys> entryPoint{};
     uint16_t openCount = 0;
@@ -111,6 +113,11 @@ struct NavMeshFlowSoA {
     struct Incoming { uint16_t from, link, next; };
     std::array<uint16_t, kMaxPolys> firstIncoming{};
     std::array<Incoming, kMaxPolys * kMaxVertsPerPoly + 2 * kMaxOffMeshLinks> incoming{};
+    // Forward off-mesh adjacency (including bidirectional reverse edges) for O(deg) A* expansion.
+    struct OutLink { uint16_t to, link, next; };
+    std::array<uint16_t, kMaxPolys> firstOutLink{};
+    std::array<OutLink, 2 * kMaxOffMeshLinks> outLinks{};
+    uint16_t outLinkCount = 0;
     uint16_t polyCount = 0;
     std::array<uint16_t, kMaxPolys> nextLink{};
 };

@@ -37,28 +37,85 @@ void Begin(AStarScratch& s) {
     }
 }
 
+bool Earlier(const AStarScratch& s, uint16_t a, uint16_t b) {
+    return s.fScore[a] < s.fScore[b] ||
+        (s.fScore[a] == s.fScore[b] && s.tieSlot[a] < s.tieSlot[b]);
+}
+
+void Place(AStarScratch& s, uint16_t pos, uint16_t node) {
+    s.openList[pos] = node;
+    s.openPos[node] = pos;
+}
+
+void SiftUp(AStarScratch& s, uint16_t pos, uint16_t node) {
+    while (pos) {
+        uint16_t parent = static_cast<uint16_t>((pos - 1) / 2);
+        if (!Earlier(s, node, s.openList[parent])) break;
+        Place(s, pos, s.openList[parent]);
+        pos = parent;
+    }
+    Place(s, pos, node);
+}
+
+void SiftDown(AStarScratch& s, uint16_t pos, uint16_t node) {
+    while (2 * pos + 1 < s.openCount) {
+        uint16_t child = static_cast<uint16_t>(2 * pos + 1);
+        if (child + 1 < s.openCount && Earlier(s, s.openList[child+1], s.openList[child]))
+            ++child;
+        if (!Earlier(s, s.openList[child], node)) break;
+        Place(s, pos, s.openList[child]);
+        pos = child;
+    }
+    Place(s, pos, node);
+}
+
 void Push(AStarScratch& s, uint16_t i, float score) {
-    s.fScore[i] = score;
     if (s.openGen[i] != s.generation) {
         s.openGen[i] = s.generation;
-        s.openList[s.openCount++] = i;
+        s.fScore[i] = score;
+        s.tieSlot[i] = s.openCount;
+        s.slotNode[s.openCount] = i;
+        SiftUp(s, s.openCount++, i);
+        return;
     }
+    // A cheaper crossing can still increase the heuristic at the new entry point.
+    float old = s.fScore[i];
+    s.fScore[i] = score;
+    if (score < old) SiftUp(s, s.openPos[i], i);
+    else if (score > old) SiftDown(s, s.openPos[i], i);
 }
 
 uint16_t Pop(AStarScratch& s) {
-    int best = 0;
-    for (int j = 1; j < s.openCount; ++j)
-        if (s.fScore[s.openList[j]] < s.fScore[s.openList[best]]) best = j;
-    auto i = s.openList[best];
-    s.openList[best] = s.openList[--s.openCount];
+    auto i = s.openList[0];
     s.closedGen[i] = s.generation;
+    s.openGen[i] = 0;
+    if (--s.openCount) {
+        SiftDown(s, 0, s.openList[s.openCount]);
+        // The last node in scan order inherits the vacant slot, improving its tie rank.
+        auto last = s.slotNode[s.openCount];
+        if (last != i) {
+            s.slotNode[s.tieSlot[i]] = last;
+            s.tieSlot[last] = s.tieSlot[i];
+            SiftUp(s, s.openPos[last], last);
+        }
+    }
     return i;
 }
 
-void Outgoing(const NavMeshData& n, uint16_t u, auto visit) {
+void VisitNeighbors(const NavMeshData& n, uint16_t u, auto visit) {
     const auto& p = n.polys[u];
     for (int e = 0; e < p.vertCount; ++e)
         if (p.neighbors[e] < n.polyCount) visit(p.neighbors[e], kInvalidLink);
+}
+
+void OutgoingIndexed(const NavMeshData& n, const NavMeshFlowSoA& f, uint16_t u, auto visit) {
+    VisitNeighbors(n, u, visit);
+    for (auto j = f.firstOutLink[u]; j != kInvalidPoly; j = f.outLinks[j].next)
+        visit(f.outLinks[j].to, f.outLinks[j].link);
+}
+
+void Outgoing(const NavMeshData& n, uint16_t u, auto visit) {
+    VisitNeighbors(n, u, visit);
     for (uint16_t j = 0; j < n.offMeshCount; ++j) {
         const auto& l = n.offMeshLinks[j];
         if (l.startPoly == u) visit(l.endPoly, j);
@@ -176,10 +233,26 @@ void InitFlowState(const NavMeshData& n, NavMeshFlowSoA& f) {
     f.dirtyHead = f.dirtyTail = f.dirtyCount = 0;
     f.dirtyGen = 1;
     f.queuedGen.fill(0);
+    f.firstOutLink.fill(kInvalidPoly);
+    f.outLinkCount = 0;
+    auto addLink = [&](uint16_t from, uint16_t to, uint16_t link) {
+        if (f.outLinkCount >= f.outLinks.size()) return;
+        f.outLinks[f.outLinkCount] = {to, link, f.firstOutLink[from]};
+        f.firstOutLink[from] = f.outLinkCount++;
+    };
+    // Prepend in reverse so equal-cost links still resolve in mesh order.
+    size_t count = std::min<size_t>({n.offMeshCount, kMaxOffMeshLinks, n.offMeshLinks.size()});
+    while (count) {
+        uint16_t j = static_cast<uint16_t>(--count);
+        const auto& l = n.offMeshLinks[j];
+        if (l.startPoly >= n.polyCount || l.endPoly >= n.polyCount) continue;
+        addLink(l.startPoly, l.endPoly, j);
+        if (l.bidirectional && l.startPoly != l.endPoly) addLink(l.endPoly, l.startPoly, j);
+    }
     uint16_t index = 0;
     for (uint16_t u = 0; u < n.polyCount; ++u) {
         f.polyFlags[u] = n.polys[u].flags;
-        Outgoing(n,u,[&](uint16_t v, uint16_t link) {
+        OutgoingIndexed(n,f,u,[&](uint16_t v, uint16_t link) {
             f.incoming[index] = {u,link,f.firstIncoming[v]};
             f.firstIncoming[v] = index++;
         });
@@ -257,7 +330,7 @@ size_t UpdateFlowIncremental(const NavMeshData& n, NavMeshFlowSoA& f, size_t bud
         uint16_t next = kInvalidPoly, nextLink = kInvalidLink;
         if (std::isfinite(Penalty(f,u))) {
             if (f.isGoal[u]) best = 0;
-            else Outgoing(n,u,[&](uint16_t v, uint16_t link) {
+            else OutgoingIndexed(n,f,u,[&](uint16_t v, uint16_t link) {
                 float cost = f.flowDist[v] + Step(n,f,u,v,link);
                 if (cost < best && Independent(f,u,v)) {
                     next = v;
@@ -338,7 +411,7 @@ size_t FindPathCrossingPoint(const NavMeshData& n, NavMeshFlowSoA& f, const Vec3
             }
             return len;
         }
-        Outgoing(n,u,[&](uint16_t v, uint16_t link) {
+        OutgoingIndexed(n,f,u,[&](uint16_t v, uint16_t link) {
             if (v == s.parent[u] || s.closedGen[v] == s.generation || !allowed(v)) return;
             Vec3 from = s.entryPoint[u], point;
             float g = s.gScore[u] + Penalty(f,u);

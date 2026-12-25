@@ -71,6 +71,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     tick with `1.0–1.5s` cooldown, skipped redundant A* when the 16-poly flow
     rollout monotonically approaches an escape goal, and retained cached A*
     corridors while waiting on tick budget (`brain_host.cpp`).
+  - Eliminated A* `p99` CPU spikes (`1,069–1,092 µs` → `142–373 µs`, `0` spikes
+    across all 3 ZE maps at `sys_timescale 8`) by adding a fixed-size
+    `O(deg)` outgoing off-mesh adjacency list (`firstOutLink`/`outLinks`) and
+    an `O(log V)` binary min-heap with decrease-key (`nav_types.h`,
+    `nav_flow.cpp`).
 
 - Implemented ReZE Native bot brain Phase 3 (complete telemetry, live event
   emitters, stage-specific checkpoints, fault-injection suite & strict
