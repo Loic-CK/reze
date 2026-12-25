@@ -39,7 +39,7 @@ void MaskBorders(const NavMeshData& n, const NavPoly& p, Vec3 pos, float* danger
         Vec3 inward = Perp(along);
         if (inward.dot(p.center-start) < 0) inward = inward*(-1);
         float gap = inward.dot(pos-start);
-        float buffer = border == kBorderDropoff ? kPlayerRadius : 0;
+        float buffer = border == kBorderDropoff ? kPlayerRadius : 4.f;
         for (int i = 0; i < kSteeringSectors; ++i) {
             float approach = -inward.dot(kDirs[i]);
             if (approach <= 0 || gap - kLookAhead*approach > buffer) continue;
@@ -113,9 +113,7 @@ bool ComputeFunnelTarget(const NavMeshData& n, const uint16_t* path, size_t len,
             }
         }
     }
-    out.inBeamMode = out.minPortalWidth < kBeamWidthThreshold || (current.flags & BeamEdge)
-        || current.area == uint8_t(PolyArea::Beam)
-        || (current.minClearance > 0 && current.minClearance < kBeamWidthThreshold);
+    out.inBeamMode = (current.flags & BeamEdge) || current.area == uint8_t(PolyArea::Beam);
     out.reachedGoal = len == 1 && pos.distTo(goal) <= std::max(radius,1.f);
     out.tangent = XY(out.target-pos).normalized();
     if (out.inBeamMode) {
@@ -145,16 +143,30 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
                              const Vec3& vel, const Vec3& target, bool beamMode,
                              const BotAgentView* bots, size_t count, int self,
                              float (&interest)[kSteeringSectors], float (&danger)[kSteeringSectors],
-                             SteeringOutput& out, bool diagnostics, bool ignoreSameTeam, float dangerHorizonSec) {
+                             SteeringOutput& out, bool diagnostics, bool ignoreSameTeam, float dangerHorizonSec,
+                             Vec3 prevDir, const uint16_t* corridor, size_t corridorLen) {
     out = {};
     if (p >= n.polyCount || (!bots && count) || !FiniteVec(pos) || !FiniteVec(vel) || !FiniteVec(target))
         return false;
     Vec3 g = XY(target).normalized(), v = XY(vel).normalized();
+    const bool hasPrev = FiniteVec(prevDir) && XY(prevDir).lengthSq() > 1e-6f;
+    if (hasPrev) prevDir = XY(prevDir).normalized();
     for (int i = 0; i < kSteeringSectors; ++i) {
         interest[i] = std::max(0.f,g.dot(kDirs[i])) + 0.25f*std::max(0.f,v.dot(kDirs[i]));
+        if (hasPrev) interest[i] += 0.15f*std::max(0.f,prevDir.dot(kDirs[i]));
         danger[i] = 0;
     }
     MaskBorders(n,n.polys[p],pos,danger);
+    if (corridor && corridorLen > 1) {
+        const auto next = corridor[1];
+        if (next < n.polyCount && next != p) MaskBorders(n,n.polys[next],pos,danger);
+        if (corridorLen > 2) {
+            const auto third = corridor[2];
+            if (third < n.polyCount && third != p && third != next
+                && pos.distTo(n.polys[third].center) <= kLookAhead*2.f)
+                MaskBorders(n,n.polys[third],pos,danger);
+        }
+    }
     const float horizon = std::isfinite(dangerHorizonSec) && dangerHorizonSec > 0.f ? dangerHorizonSec : kHorizon;
     const BotAgentView* me = nullptr;
     if (beamMode || ignoreSameTeam) {
@@ -187,6 +199,30 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
     if (diagnostics && !out.allBlocked && g.lengthSq() > 0)
         out.steerDivDeg = std::acos(std::clamp(g.dot(out.direction), -1.f, 1.f)) * (180.f/kPi);
     return true;
+}
+
+Vec3 ComputeAirControlWishVelocity(const Vec3& pos, const Vec3& vel, const Vec3& landing,
+                                   float maxSpeed, float gravity) {
+    if (!FiniteVec(pos) || !FiniteVec(vel) || !FiniteVec(landing) || !std::isfinite(maxSpeed)
+        || !std::isfinite(gravity) || maxSpeed <= 0 || gravity <= 0) return {};
+
+    const Vec3 d = XY(landing-pos);
+    const float dist = d.length();
+    if (!std::isfinite(dist)) return {};
+    Vec3 vDes{};
+    if (dist > 8.f) {
+        const float drop = std::max(0.f,pos.z-landing.z);
+        const float disc = std::max(0.f,vel.z*vel.z + 2.f*gravity*drop);
+        const float tRem = std::clamp((vel.z+std::sqrt(disc))/std::max(1.f,gravity),0.08f,1.5f);
+        float reqSpd = std::min(maxSpeed,dist/tRem);
+        if (dist < 24.f) reqSpd = std::min(reqSpd,maxSpeed*(dist/24.f));
+        vDes = d*(reqSpd/dist);
+    }
+    // Inside the landing radius, brake any remaining horizontal drift.
+    const Vec3 vErr = vDes-XY(vel);
+    const float error = vErr.length();
+    if (!std::isfinite(error) || error < 8.f) return {};
+    return vErr.normalized()*std::min(maxSpeed,error*2.f);
 }
 
 JumpPlan EvaluateJumpKinematics(const Vec3& from, const Vec3& to, float gravity,

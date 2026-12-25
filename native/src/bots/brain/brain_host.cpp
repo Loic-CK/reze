@@ -8,6 +8,7 @@
 #include "smart_objects.h"
 #include "steering.h"
 #include "trace_capture.h"
+#include "traversal_fsm.h"
 
 #include <algorithm>
 #include <array>
@@ -21,7 +22,7 @@
 namespace reze::bot_brain {
 namespace {
 
-constexpr int kDucking = 1 << 14, kOnGround = 1 << 9;
+constexpr int kInWater = 1 << 4, kDucking = 1 << 14, kOnGround = 1 << 9;
 constexpr double kSlowInterval = 0.125;
 constexpr int kZombieTeam = static_cast<int>(CsTeam::Terrorist);
 
@@ -29,6 +30,12 @@ struct MotorState {
     ActionPrimitive lastAction = ActionPrimitive::Run;
     BotDecisionState decision{};
     uint16_t corridor[kCorridorCap]{};
+    uint16_t corridorLinks[kCorridorCap]{};
+    TraversalState traversal{};
+    Vec3 prevSteerDir{};
+    int8_t unstuckSide = 1;
+    double lastUnstuckFlip = -1, lastDriveTime = -1;
+    uint32_t motorSeq = 0;
     size_t len = 0;
     uint16_t destination = kInvalidPoly;
     double nextSearch = 0;
@@ -37,10 +44,11 @@ struct MotorState {
     float stuckSec = 0;
     float lastZombieDelta = 10000.f;
     bool controlled = false, jumpNeedsCrouch = false, searched = false;
-    Vec3 landing{};
-    double landingUntil = -1;
     int team = 0;
     TraceMotor trace{};
+
+    MotorState() { ClearPath(); }
+    void ClearPath() { len = 0; std::fill_n(corridorLinks, kCorridorCap, kInvalidLink); }
 };
 
 struct HostState {
@@ -53,7 +61,7 @@ struct HostState {
     std::array<float, kMaxPolys> stuckPenalty{};
     NavInfluenceSoA influence;
     SmartObjectRegistry reg;
-    uint16_t goals[kMaxPolys]{}, route[kMaxPolys]{};
+    uint16_t goals[kMaxPolys]{}, route[kMaxPolys]{}, routeLinks[kMaxPolys]{};
     size_t goalCount = 0;
     MotorState motors[kMaxPlayers + 1]{};
     BotAgentView agents[kMaxPlayers]{};
@@ -175,6 +183,12 @@ void SyncStuckPenalty(HostState& h, uint16_t p) {
         SetPolyDynamicCost(h.flow, p, cost);
 }
 
+void Penalize(HostState& h, uint16_t p, float amount) {
+    if (p >= h.nav.polyCount) return;
+    h.stuckPenalty[p] = std::min(h.stuckPenalty[p] + amount, 600.f);
+    SyncStuckPenalty(h, p);
+}
+
 void Think(HostState& h, float dt) {
     for (uint16_t p = 0; p < h.nav.polyCount; ++p) {
         auto& cost = h.stuckPenalty[p];
@@ -241,9 +255,9 @@ Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now) {
     const auto goal = directed ? d.goalPoly : h.goals[0];
     const Vec3 target = directed ? d.goalPos : h.nav.polys[goal].center;
     auto* path = m.corridor;
-    m.len = AdvanceCorridor(h.nav, path, m.len, pos);
+    m.len = AdvanceCorridor(h.nav, path, m.len, pos, m.corridorLinks);
     if (!m.len || path[0] != p || goal != m.destination) {
-        m.len = 0;
+        m.ClearPath();
         m.nextSearch = 0;
         m.destination = goal;
     }
@@ -259,67 +273,41 @@ Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now) {
     while (m.len <= 16 && (!directed || path[m.len-1] != goal)) {
         const auto next = h.flow.nextPoly[path[m.len-1]];
         if (next >= h.nav.polyCount || next == path[m.len-1]) break;
+        m.corridorLinks[m.len-1] = h.flow.nextLink[path[m.len-1]];
         path[m.len++] = next;
     }
+    m.corridorLinks[m.len-1] = kInvalidLink;
     const auto tail = path[m.len-1];
     if ((stuck || (directed ? tail != goal : m.len == 1 && !h.flow.isGoal[p])) && now >= m.nextSearch) {
         m.nextSearch = now + .5;
+        // A* writes a link for every polygon, even when the motor keeps just a prefix.
+        auto* links = h.nav.polyCount <= kCorridorCap ? m.corridorLinks : h.routeLinks;
         const auto len = FindPathCrossingPoint(h.nav, h.flow, pos, h.nav.polys[goal].center,
-                                               Passable, h.route, kMaxPolys);
+                                               Passable, h.route, h.nav.polyCount, 1.05f, links);
         if (len) {
             m.searched = true;
             m.len = std::min<size_t>(len, kCorridorCap);
             std::copy_n(h.route, m.len, path);
+            if (links != m.corridorLinks) std::copy_n(links, m.len-1, m.corridorLinks);
+            m.corridorLinks[m.len-1] = kInvalidLink;
             return len == m.len ? target : h.nav.polys[path[m.len-1]].center;
         }
     }
     return directed && tail == goal ? target : h.nav.polys[tail].center;
 }
 
-Vec3 Steer(HostState& h, MotorState& m, const BotAgentView& bot, double now, bool inAir, bool& jump) {
-    if (h.batch) {
-        m.trace.lastSteerDivDeg = m.trace.lastMaxDanger = m.trace.lastPeakInterest = 0;
-        m.trace.lastUnmasked = 0;
-    }
-    if (bot.polyRef >= h.nav.polyCount) return {};
-    Vec3 target = Plan(h, m, bot.pos, bot.polyRef, now);
+Vec3 Steer(HostState& h, MotorState& m, const BotAgentView& bot, Vec3 target, bool& reachedGoal) {
     size_t len = m.len;
-    // A funnel ends at the first discontinuity. Steer to takeoff, then across the gap.
     for (size_t i = 1; i < len; ++i) {
-        const auto a = m.corridor[i-1], b = m.corridor[i];
-        const auto& poly = h.nav.polys[a];
-        if (std::find(poly.neighbors, poly.neighbors + poly.vertCount, b) != poly.neighbors + poly.vertCount)
+        const auto a = m.corridor[i-1], b = m.corridor[i], id = m.corridorLinks[i-1];
+        const auto& p = h.nav.polys[a];
+        if (id == kInvalidLink && std::find(p.neighbors, p.neighbors+p.vertCount, b) != p.neighbors+p.vertCount)
             continue;
+        const auto link = CorridorLink(h.nav, a, b, id);
+        if (!link.valid) return {};
         len = i;
-        for (const auto& link : h.nav.offMeshLinks) {
-            const bool forward = link.startPoly == a && link.endPoly == b;
-            if (!forward && !(link.bidirectional && link.startPoly == b && link.endPoly == a)) continue;
-            target = forward ? link.start : link.end;
-            const auto dest = forward ? link.end : link.start;
-            const auto type = static_cast<OffMeshType>(link.type);
-            if (i == 1 && (type == OffMeshType::Jump || type == OffMeshType::CrouchJump)) {
-                const bool inWater = poly.area == uint8_t(PolyArea::Water);
-                const float triggerRad = std::max(kPlayerRadius * 1.5f, link.radius + 8.f);
-                const float range = (bot.pos - target).length2D();
-                const bool waterExit = inWater && dest.z >= bot.pos.z - kStepHeight && range <= 48.f;
-                if ((!inAir || inWater) && (bot.pos.distTo(target) <= triggerRad || waterExit)) {
-                    jump = true;
-                    m.jumpNeedsCrouch = type == OffMeshType::CrouchJump;
-                    m.landing = dest;
-                    const float drop = std::max(0.f, bot.pos.z - dest.z);
-                    m.landingUntil = now + std::clamp(.75f + std::sqrt(2.f * drop / kDefaultGravity), 1.f, 3.5f);
-                }
-                // Only a committed transition may approach through the border mask.
-                if (range <= std::max(kPlayerRadius * 3.5f, link.radius + 32.f)) {
-                    Vec3 dir = (jump ? dest : target) - bot.pos;
-                    dir.z = 0;
-                    return dir.normalized();
-                }
-            } else if (i == 1 && bot.pos.distTo(target) <= std::max(kPlayerRadius, link.radius)) {
-                target = dest;
-            }
-            break;
-        }
+        target = i == 1 && bot.pos.distTo(link.start) <= std::max(kPlayerRadius, link.radius)
+                 ? link.end : link.start;
     }
     FunnelResult funnel;
     if (!ComputeFunnelTarget(h.nav, m.corridor, len, bot.pos, target, kPlayerRadius, funnel)) return {};
@@ -330,7 +318,9 @@ Vec3 Steer(HostState& h, MotorState& m, const BotAgentView& bot, double now, boo
                               (sc == SemiclipMode::HumansOnly && bot.team != kZombieTeam);
     EvaluateContextSteering(h.nav, bot.polyRef, bot.pos, bot.vel, funnel.tangent, funnel.inBeamMode,
                             h.agents, h.count, bot.id, interest, danger, steer, h.batch != nullptr, ignoreAllies,
-                            h.profile.steerDangerHorizon);
+                            h.profile.steerDangerHorizon, m.prevSteerDir, m.corridor, len);
+    if (steer.direction.lengthSq() > 0) m.prevSteerDir = steer.direction;
+    reachedGoal = funnel.reachedGoal;
     if (h.batch) {
         m.trace.lastSteerDivDeg = steer.steerDivDeg;
         m.trace.lastMaxDanger = steer.maxDanger;
@@ -340,7 +330,7 @@ Vec3 Steer(HostState& h, MotorState& m, const BotAgentView& bot, double now, boo
     return funnel.reachedGoal ? Vec3{} : steer.direction;
 }
 
-void TryWarp(const HostState& h, const BotAgentView& bot, int flags) {
+bool TryWarp(const HostState& h, const BotAgentView& bot, int flags) {
     const auto center = engine::GetPlayerOrigin(bot.id);
     float best = std::numeric_limits<float>::infinity();
     uint16_t dest = kInvalidPoly;
@@ -352,7 +342,7 @@ void TryWarp(const HostState& h, const BotAgentView& bot, int flags) {
             const Vec3 offset{0, 0, CenterHeight(flags) - 2};
             for (const auto point : {center, center + offset, center - offset}) {
                 const auto tr = engine::TraceLine(eye, point, id, true);
-                if (!(tr.fraction < 1) || tr.hitEnt == bot.id || tr.startSolid || tr.allSolid) return;
+                if (!(tr.fraction < 1) || tr.hitEnt == bot.id || tr.startSolid || tr.allSolid) return false;
             }
         }
         if (static_cast<int>(engine::GetPlayerTeam(id)) != bot.team) continue;
@@ -372,11 +362,14 @@ void TryWarp(const HostState& h, const BotAgentView& bot, int flags) {
             const auto eye = engine::GetPlayerOrigin(id) + engine::GetPlayerViewOfs(id);
             for (const auto point : {goal, goal + offset, goal - offset}) {
                 const auto tr = engine::TraceLine(eye, point, id, true);
-                if (!(tr.fraction < 1) || tr.startSolid || tr.allSolid) return;
+                if (!(tr.fraction < 1) || tr.startSolid || tr.allSolid) return false;
             }
         }
-        if (engine::IsHullVacant(goal, (flags & kDucking) != 0, bot.id)) engine::SetPlayerOrigin(bot.id, goal);
+        if (!engine::IsHullVacant(goal, (flags & kDucking) != 0, bot.id)) return false;
+        engine::SetPlayerOrigin(bot.id, goal);
+        return true;
     }
+    return false;
 }
 
 void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, size_t count) {
@@ -393,8 +386,23 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         ClearMotor(h, id);
         return;
     }
-    const BotAgentView bot{id, pos, vel, LocatePoly(h.nav, pos, 96.f), team};
-    const bool inAir = !(flags & kOnGround);
+    const float dt = m.lastDriveTime < 0 ? 0.f : float(std::clamp(now - m.lastDriveTime, 0., .1));
+    m.lastDriveTime = now;
+    engine::BotMotorAck ack;
+    const bool confirmed = engine::GetBotMotorAck(id, ack) && ack.timestamp != 0;
+    const bool inAir = confirmed ? !ack.onGround : !(flags & kOnGround);
+    const auto support = LocatePoly(h.nav, pos, 96.f);
+    const bool polyWater = support < h.nav.polyCount && h.nav.polys[support].area == uint8_t(PolyArea::Water);
+    const bool inWater = (confirmed && ack.waterLevel >= 2) || (flags & kInWater) ||
+                         (polyWater && (!confirmed || ack.waterLevel >= 1));
+    BotAgentView bot{id, pos, vel, support, team};
+    auto& traversal = m.traversal;
+    if (inAir && support == kInvalidPoly) {
+        if (traversal.active)
+            bot.polyRef = (pos-traversal.end).length2D() < (pos-traversal.start).length2D()
+                          ? traversal.endPoly : traversal.startPoly;
+        else if (vel.z < -100.f) bot.polyRef = LocatePoly(h.nav, pos, 768.f);
+    }
     const float rawSpeed = engine::GetPlayerMaxSpeed(id);
     const float speed = std::isfinite(rawSpeed) ? std::max(0.f, rawSpeed) : 0.f;
     engine::BotMotorCommand cmd;
@@ -406,37 +414,39 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         cmd.allowCombatAim = false;
     cmd.expiresAt = now + .15;
     if (!inAir) m.jumpNeedsCrouch = false;
-    const bool midAirJump = inAir && now < m.landingUntil;
-    Vec3 dir{};
-    if (midAirJump) {
-        if (h.batch) {
-            m.trace.lastSteerDivDeg = m.trace.lastMaxDanger = m.trace.lastPeakInterest = 0;
-            m.trace.lastUnmasked = 0;
+    if (h.batch) {
+        m.trace.lastSteerDivDeg = m.trace.lastMaxDanger = m.trace.lastPeakInterest = 0;
+        m.trace.lastUnmasked = 0;
+    }
+    bool reachedGoal = false;
+    if (!traversal.active && bot.polyRef < h.nav.polyCount) {
+        const Vec3 target = Plan(h, m, pos, bot.polyRef, now);
+        const auto up = FindUpcomingJumpLink(h.nav, m.corridor, m.corridorLinks, m.len, pos);
+        if (support != kInvalidPoly && up.InRange(pos)) StartTraversal(traversal, up, inWater);
+        else {
+            cmd.wishVelocity = Steer(h, m, bot, target, reachedGoal) * speed;
+            cmd.jump = inWater && m.len > 1 && h.nav.polys[m.corridor[1]].center.z > pos.z + 8.f;
         }
-        dir = m.landing - pos;
-        dir.z = 0;
-        dir = dir.normalized();
-    } else {
-        dir = Steer(h, m, bot, now, inAir, cmd.jump);
     }
-    // A swimmer can rise beyond LocatePoly's floor tolerance during a bank exit.
-    auto source = bot.polyRef;
-    if (source >= h.nav.polyCount && now < m.landingUntil && m.len &&
-        IsPointInPoly2D(h.nav, m.corridor[0], pos.x, pos.y)) source = m.corridor[0];
-    if (source < h.nav.polyCount && h.nav.polys[source].area == uint8_t(PolyArea::Water)) {
-        const float nextZ = now < m.landingUntil ? m.landing.z :
-                            (m.len > 1 ? h.nav.polys[m.corridor[1]].center.z : pos.z);
-        if (nextZ > pos.z + 8.f) cmd.jump = true;
-    }
-    if (!midAirJump) {
-        if (cmd.jump && now < m.landingUntil) {
-            dir = m.landing - pos;
-            dir.z = 0;
-            dir = dir.normalized();
-        } else if (!inAir) m.landingUntil = -1;
+    if (traversal.active) {
+        const auto start = traversal.startPoly, end = traversal.endPoly;
+        // A projected airborne poly is useful for tracking but cannot certify support.
+        const auto step = StepTraversalFsm(traversal, {pos, vel, support, !inAir, inWater,
+                                                       speed, dt, m.motorSeq + 1});
+        if (step.hasSeq) m.motorSeq = step.seq;
+        cmd.seq = traversal.armSeq;
+        cmd.wishVelocity = step.wishVelocity;
+        cmd.jump = step.jump;
+        cmd.crouch = step.crouch;
+        if (step.failed) {
+            Penalize(h, start, 150);
+            Penalize(h, end, 150);
+            m.nextSearch = now;
+        }
+        if (step.failed || step.succeeded) m.ClearPath();
     }
     const auto laser = EvaluateLaserAvoidance(pos, vel, obstacles, count, kDefaultGravity, h.profile.laserHorizonSec);
-    if (laser.action == LaserAction::EvadeLateral) dir = laser.evadeDir;
+    if (laser.action == LaserAction::EvadeLateral) cmd.wishVelocity = laser.evadeDir * speed;
     if (laser.action == LaserAction::CrouchJump && laser.tJumpMin <= .05f && laser.tJumpMax >= -.05f) {
         cmd.jump = true;
         m.jumpNeedsCrouch = true;
@@ -445,7 +455,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     if (m.len > 1 && m.corridor[1] < h.nav.polyCount && (h.nav.polys[m.corridor[1]].flags & CrouchOnly)) {
         const auto nextPoly = m.corridor[1];
         if (bot.polyRef >= h.nav.polyCount) {
-            approachingLow = midAirJump;
+            approachingLow = traversal.active && inAir;
         } else {
             Vec3 left{}, right{}; float width = 0.f;
             if (GetSharedPortal(h.nav, bot.polyRef, nextPoly, left, right, width)) {
@@ -459,8 +469,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     }
     const bool lowPassage = (bot.polyRef < h.nav.polyCount && (h.nav.polys[bot.polyRef].flags & CrouchOnly)) ||
         approachingLow;
-    cmd.crouch = lowPassage || laser.action == LaserAction::CrouchSafe || (inAir && m.jumpNeedsCrouch);
-    cmd.wishVelocity = dir * speed;
+    cmd.crouch |= lowPassage || laser.action == LaserAction::CrouchSafe || (inAir && m.jumpNeedsCrouch);
     const auto& d = m.decision;
     if (d.assignedObjectIdx >= 0 && d.assignedObjectIdx < h.reg.objectCount &&
         (d.activeAction == BotActionId::PressTrigger || d.activeAction == BotActionId::ShootBarrier)) {
@@ -480,14 +489,14 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         if (confidence >= .65f) {
             m.lastAction = hint;
             if (hint == ActionPrimitive::Use && !cmd.fire) cmd.use = true;
-            if (!inAir && laser.action == LaserAction::None) {
+            if (!traversal.active && !inAir && laser.action == LaserAction::None) {
                 if (hint == ActionPrimitive::Jump || hint == ActionPrimitive::CrouchJump) cmd.jump = true;
                 if (hint == ActionPrimitive::CrouchJump) m.jumpNeedsCrouch = true;
             }
         }
     }
     // A bot outside the baked mesh can still use YaPB to get back on it.
-    if (bot.polyRef >= h.nav.polyCount && now >= m.landingUntil && !cmd.hasAimPos &&
+    if (bot.polyRef >= h.nav.polyCount && !traversal.active && !cmd.hasAimPos &&
         !cmd.jump && !cmd.crouch && laser.action != LaserAction::EvadeLateral) {
         if (m.controlled) ClearMotor(h, id);
         return;
@@ -495,7 +504,8 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     const float previousStuck = m.stuckSec;
     const float moveScale = ((flags & kDucking) || cmd.crouch) ? 0.333f : 1.f;
     const float progressThresh = std::clamp(cmd.wishVelocity.length2D() * moveScale * 0.2f, 12.f, 32.f);
-    if (midAirJump || cmd.wishVelocity.length2D() <= 80) {
+    if (speed <= 10.f || traversal.phase == TraversalPhase::AirControl || traversal.phase == TraversalPhase::ConfirmTakeoff ||
+        ((d.activeAction == BotActionId::DefendChoke || reachedGoal) && cmd.wishVelocity.length2D() <= 80)) {
         m.progressTime = -1;
         m.stuckSec = 0;
     } else if (m.progressTime < 0 || (pos - m.progressPos).length2D() >= progressThresh) {
@@ -507,22 +517,26 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     }
     if (previousStuck < 1.2f && m.stuckSec >= 1.2f) {
         m.nextSearch = now;
-        auto penalize = [&](uint16_t p) {
-            if (p >= h.nav.polyCount) return;
-            auto& cost = h.stuckPenalty[p];
-            cost = std::clamp(cost + 200.f, 0.f, 600.f);
-            SyncStuckPenalty(h, p);
-        };
-        penalize(bot.polyRef);
-        if (m.len > 1) penalize(m.corridor[1]);
+        Penalize(h, bot.polyRef, 200);
+        if (m.len > 1) Penalize(h, m.corridor[1], 200);
     }
-    if (m.stuckSec >= 4) {
-        TryWarp(h, bot, flags);
-        m.stuckSec = 0;
-        m.progressTime = -1;
-        m.len = 0;
-    } else if (m.stuckSec >= .4f) {
-        cmd.wishVelocity = Vec3{-dir.y, dir.x, 0} * speed;
+    if (m.stuckSec < .4f) m.lastUnstuckFlip = -1;
+    // Rate-limit visibility traces and retries after a refused warp to the side-change cadence.
+    if (m.stuckSec >= 4 && (previousStuck < 4 || now - m.lastUnstuckFlip >= .6)) {
+        m.ClearPath();
+        if (TryWarp(h, bot, flags)) {
+            traversal = {};
+            m.stuckSec = 0;
+            m.progressTime = m.lastUnstuckFlip = -1;
+        } else {
+            m.unstuckSide = -m.unstuckSide;
+            m.lastUnstuckFlip = m.nextSearch = now;
+            Penalize(h, bot.polyRef, 200);
+        }
+    }
+    if (m.stuckSec >= .4f) {
+        cmd.wishVelocity = RecoveryDirection(h.nav, bot, cmd.wishVelocity.normalized(), m.stuckSec,
+                                             now, m.unstuckSide, m.lastUnstuckFlip) * speed;
         cmd.jump = cmd.crouch = true;
     }
     const bool accepted = engine::SetBotMotorCommand(id, &cmd);

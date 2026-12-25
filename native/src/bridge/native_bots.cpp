@@ -24,6 +24,7 @@ struct NativeBotSlot {
     int personality = 1;
     int chatMode = 1;
     float accumSec = 0;
+    bool lastJumpButton = false;
     Vec3 lastOrigin{};
     double lastMoveTime = -1;
     float stuckTime = 0;
@@ -191,11 +192,14 @@ void Scan(int id, CsTeam team, const Vec3& eye, Nearby& near) {
 void Pump(int id, NativeBotSlot& slot, double now) {
     auto* ent = g_engfuncs.pfnPEntityOfEntIndex(id);
     if (!ent || ent->free || !(ent->v.flags & FL_FAKECLIENT) || !g_engfuncs.pfnRunPlayerMove) return;
-    const float dt = std::min(slot.accumSec, .05f);
-    const auto msec = static_cast<byte>(std::clamp(std::lround(dt * 1000), 1L, 50L));
-    slot.accumSec = 0;
+    const long msecLong = std::clamp(static_cast<long>(std::floor(slot.accumSec * 1000.f)), 1L, 50L);
+    const auto msec = static_cast<byte>(msecLong);
+    const float dt = static_cast<float>(msecLong) * 0.001f;
+    slot.accumSec = std::clamp(slot.accumSec - dt, 0.f, 0.05f);
     float angles[] = {ent->v.v_angle.x, ent->v.v_angle.y, 0};
     if (!engine::IsPlayerAlive(id)) {
+        slot.lastJumpButton = false;
+        engine::SetBotMotorCommand(id, nullptr);
         slot.lastMoveTime = -1;
         slot.stuckTime = 0;
         slot.combat = {};
@@ -258,7 +262,29 @@ void Pump(int id, NativeBotSlot& slot, double now) {
     if ((hasMc && mc.fire) || (combatAllowed && decision.fire)) buttons |= IN_ATTACK;
     if (combatAllowed && decision.altFire) buttons |= IN_ATTACK2;
     if (combatAllowed && decision.reload) buttons |= IN_RELOAD;
+    const unsigned short requestedButtons = buttons;
+    const auto oldButtons = static_cast<uint16_t>(ent->v.oldbuttons);
+    // PM_Jump needs a release on land, while swimming uses held jump.
+    if ((buttons & IN_JUMP) && (ent->v.flags & FL_ONGROUND) && ent->v.waterlevel < 2 &&
+        ((oldButtons & IN_JUMP) || slot.lastJumpButton)) {
+        buttons &= ~IN_JUMP;
+    }
+    slot.lastJumpButton = (buttons & IN_JUMP) != 0;
     g_engfuncs.pfnRunPlayerMove(ent, angles, forward, side, wish.z, buttons, 0, msec);
+    if (!slot.owned) return; // A movement callback may have disconnected the bot.
+
+    engine::BotMotorAck ack{};
+    ack.lastSeq = hasMc ? mc.seq : 0;
+    ack.requestedButtons = requestedButtons;
+    ack.consumedButtons = buttons;
+    ack.oldButtons = oldButtons;
+    ack.msec = msec;
+    ack.waterLevel = static_cast<uint8_t>(std::clamp(ent->v.waterlevel, 0, 255));
+    ack.groundEnt = ent->v.groundentity ? static_cast<int16_t>(GetEdictIndexSafe(ent->v.groundentity)) : int16_t{-1};
+    ack.onGround = (ent->v.flags & FL_ONGROUND) != 0;
+    ack.postVel = {ent->v.velocity.x, ent->v.velocity.y, ent->v.velocity.z};
+    ack.timestamp = now;
+    engine::RecordBotMotorAck(id, ack);
 }
 } // namespace
 

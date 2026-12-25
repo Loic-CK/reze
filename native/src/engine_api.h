@@ -718,7 +718,24 @@ struct BotMotorCommand {
     bool crouch = false;
     bool use = false;
     double expiresAt = 0.0;
+    uint32_t seq = 0;
 };
+
+struct BotMotorAck {
+    uint32_t lastSeq = 0;
+    uint16_t requestedButtons = 0;
+    uint16_t consumedButtons = 0;
+    uint16_t oldButtons = 0;
+    uint8_t msec = 0;
+    uint8_t waterLevel = 0;
+    int16_t groundEnt = -1;
+    bool onGround = false;
+    Vec3 postVel{};
+    double timestamp = 0.0;
+};
+void RecordBotMotorAck(int id, const BotMotorAck& ack);
+bool GetBotMotorAck(int id, BotMotorAck& out);
+
 bool SetBotMotorCommand(int id, const BotMotorCommand* cmd);
 bool GetBotMotorCommand(int id, BotMotorCommand& out);
 void ClearAllBotMotorCommands();

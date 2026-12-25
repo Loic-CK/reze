@@ -26,7 +26,7 @@ class BotBrainCppTest(unittest.TestCase):
             flags.append("-m32")
         sources = [TESTS / "bot_brain_host_test.cpp"]
         sources.extend(BRAIN / name for name in (
-            "nav_io.cpp", "nav_flow.cpp", "steering.cpp", "smart_objects.cpp",
+            "nav_io.cpp", "nav_flow.cpp", "steering.cpp", "traversal_fsm.cpp", "smart_objects.cpp",
             "influence.cpp", "iaus.cpp", "ghost_io.cpp", "demo_recorder.cpp", "trace_ring.cpp", "brain_host.cpp",
         ))
         with tempfile.TemporaryDirectory() as tmp:

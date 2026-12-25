@@ -2,7 +2,7 @@
 #include "bots/brain/ghost_io.h"
 #include "bots/brain/nav_flow.h"
 #include "bots/brain/nav_io.h"
-#include "bots/brain/steering.h"
+#include "bots/brain/traversal_fsm.h"
 
 #include <algorithm>
 #include <cmath>
@@ -233,18 +233,18 @@ void Doors() {
 
     n.polys[2].flags = 0;
     n.offMeshCount = 1;
-    auto& l = n.offMeshLinks.emplace_back();
-    l.startPoly = 1;
-    l.endPoly = 3;
-    l.start = n.polys[1].center;
-    l.end = n.polys[3].center;
+    auto& l = n.offMeshLinks.emplace_back(n.polys[1].center,n.polys[3].center,1,3);
     InitFlowState(n,f);
     RebuildFlowField(n,f,&goal,1);
-    CHECK(f.nextPoly[1] == 3 && Near(f.flowDist[0],432));
+    CHECK(f.nextPoly[1] == 3 && f.nextLink[1] == 0 && Near(f.flowDist[0],432));
     SetPolyDynamicCost(f,3,20);
     Drain(n,f);
     CHECK(Near(f.flowDist[0],452));
-    uint16_t path[5];
+    uint16_t path[5], ids[5];
+    CHECK(f.nextLink[0] == kInvalidLink && f.nextLink[1] == 0);
+    CHECK(FindPathCrossingPoint(n,f,n.polys[0].center,l.end,Passable,path,5,1.05f,ids) == 3);
+    CHECK(ids[0] == kInvalidLink && ids[1] == 0 && ids[2] == kInvalidLink);
+    CHECK(AdvanceCorridor(n,path,3,l.start,ids) == 2 && path[0] == 1 && ids[0] == 0 && ids[1] == kInvalidLink);
     CHECK(FindPathCrossingPoint(n,f,l.start,l.end,Passable,path,5) == 2);
     CHECK(!FindPathCrossingPoint(n,f,l.end,l.start,Passable,path,5));
     goal = 0;
@@ -375,6 +375,10 @@ void Context() {
     };
     steer(false); CHECK(Near(danger[0],1-0.34f/1.5f) && interest[0] == 0 && out.bestSector != 0);
     steer(true); CHECK(danger[0] == 0 && out.bestSector == 0);
+    for (float side : {-1.f,1.f}) {
+        CHECK(EvaluateContextSteering(n,0,pos,vel,vel,false,agents,1,1,interest,danger,out,true,false,1.5f,{0,side,0}));
+        CHECK(out.direction.y*side > .9f);
+    }
     other.pos = {300,100,0};
     other.vel = {0,100,0};
     steer(false); CHECK(danger[14] > 0.4f && danger[0] > 0 && danger[6] == 0);
@@ -385,6 +389,15 @@ void Context() {
     steer(false,true,2); CHECK(out.steerDivDeg < 15.f);
     other.team = 1;
     steer(false,true,2); CHECK(out.steerDivDeg > 15.f);
+    auto strip = Grid(2,1,32,100);
+    uint16_t path[]{0,1};
+    auto east = [&](float x, size_t len) {
+        CHECK(EvaluateContextSteering(strip,0,{x,50,0},{},{1,0,0},false,nullptr,0,1,interest,danger,out,
+                                      false,false,1.5f,{},path,len));
+        return danger[0];
+    };
+    // East wall at x=64, lookahead 35. Only the downstream polygon owns that wall.
+    CHECK(east(25,1) == 0 && east(24,2) == 0 && east(25,2) == 1);
 }
 
 void Funnel() {
@@ -392,10 +405,18 @@ void Funnel() {
     uint16_t path[]{0,1,2};
     FunnelResult out;
     CHECK(ComputeFunnelTarget(n,path,3,{50,22,0},{250,22,0},16,out));
+    CHECK(!out.inBeamMode && Near(out.minPortalWidth,30));
+    n.polys[0].flags |= BeamEdge;
+    CHECK(ComputeFunnelTarget(n,path,3,{50,22,0},{250,22,0},16,out));
     CHECK(out.inBeamMode && Near(out.minPortalWidth,30) && Near(out.crossTrackError,7));
     CHECK(Near(out.target.x,100) && Near(out.target.y,15) && out.tangent.y < -0.14f);
-    CHECK(ComputeFunnelTarget(n,path,3,{50,8,0},{250,8,0},16,out) && out.tangent.y > 0);
+    n.polys[0].flags = Passable;
+    n.polys[0].area = uint8_t(PolyArea::Beam);
+    CHECK(ComputeFunnelTarget(n,path,3,{50,8,0},{250,8,0},16,out) && out.inBeamMode && out.tangent.y > 0);
     auto wide = Grid(2,1);
+    wide.verts[2].y = 30;
+    CHECK(ComputeFunnelTarget(wide,path,2,{50,50,0},{150,50,0},16,out) && !out.inBeamMode && out.minPortalWidth == 30);
+    wide.verts[2].y = 100;
     wide.polys[0].neighbors[0] = kBorderDropoff;
     CHECK(ComputeFunnelTarget(wide,path,2,{50,2,0},{150,2,0},16,out));
     CHECK(Near(out.target.y,16) && !out.inBeamMode);
@@ -414,6 +435,70 @@ void Jump() {
     CHECK(!EvaluateJumpKinematics({},{199,0,0}).needsCrouch);
     CHECK(EvaluateJumpKinematics({},{200,0,0}).needsCrouch);
     CHECK(!EvaluateJumpKinematics({},{230,0,0}).feasible);
+}
+
+void Landing() {
+    Vec3 pos{}, vel{180,-30,268.33f}, bank{75,25,16};
+    constexpr float dt = 1.f/60;
+    for (int i = 0; i < 60; ++i) {
+        const float range = (pos-bank).length2D();
+        const auto wish = ComputeAirControlWishVelocity(pos,vel,bank,250);
+        const auto dir = wish.normalized();
+        const float w = wish.length(), add = std::min(w,30.f) - vel.dot(dir);
+        if (add > 0) vel = vel + dir*std::min(add,10.f*w*dt);
+        vel.z -= kDefaultGravity*dt/2;
+        pos = pos + vel*dt;
+        vel.z -= kDefaultGravity*dt/2;
+        CHECK((pos-bank).length2D() < range);
+        if (vel.z < 0 && pos.z <= bank.z) break;
+    }
+    CHECK(vel.z < 0 && pos.z <= bank.z && (pos-bank).length2D() < 10 && vel.length2D() < 30);
+}
+
+void Traversal() {
+    using enum TraversalPhase;
+    auto n = Grid(3,1);
+    n.offMeshLinks = {{{100,50,0},{250,50,0},1,2}, {{250,50,0},{110,50,0},2,1,16,200,0,
+                       uint8_t(OffMeshType::CrouchJump),1}};
+    n.offMeshCount = 2;
+    uint16_t path[]{0,1,2}, ids[]{kInvalidLink,1,kInvalidLink};
+    CHECK(!FindUpcomingJumpLink(n,path,ids,3,{50,50,0}).valid);
+    auto up = FindUpcomingJumpLink(n,path,ids,3,{90,50,0});
+    CHECK(up.valid && up.linkId == 1 && up.start.x == 110 && up.end.x == 250 && up.startPoly == 1);
+    n.offMeshLinks[1].type = uint8_t(OffMeshType::Ladder);
+    CHECK(!FindUpcomingJumpLink(n,path,ids,3,up.start).valid);
+    ids[1] = 9;
+    CHECK(!FindUpcomingJumpLink(n,path,ids,3,up.start).valid);
+    ids[1] = kInvalidLink;
+    CHECK(FindUpcomingJumpLink(n,path,ids,3,up.start).linkId == 0);
+    TraversalState s;
+    TraversalStepInput in{.pos={90,75,0}, .dt=.1f, .nextSeq=3};
+    auto step = [&] { return StepTraversalFsm(s,in); };
+    StartTraversal(s,up,false);
+    CHECK(step().wishVelocity.y < 0 && s.phase == Align);
+    in.pos = up.start;
+    CHECK(step().wishVelocity.x == 250 && s.phase == BuildSpeed);
+    in.vel.x = 150;
+    CHECK(!step().jump && s.phase == ArmJump);
+    auto arm = step();
+    CHECK(arm.jump && arm.hasSeq && arm.seq == 3 && arm.crouch && s.armSeq == 3 && s.phase == ConfirmTakeoff);
+    in.onGround = false;
+    CHECK(!step().jump && s.phase == AirControl);
+    in.pos = up.end;
+    in.onGround = true;
+    CHECK(step().crouch && s.phase == ConfirmSupport);
+    CHECK(step().succeeded && !s.active && s.phase == Idle);
+    StartTraversal(s,up,true);
+    in.pos = up.start;
+    CHECK(s.phase == BuildSpeed && step().active && s.phase == ArmJump);
+    for (int attempt = 0; attempt <= 3; ++attempt) {
+        ++in.nextSeq;
+        CHECK(step().seq == in.nextSeq && s.phase == ConfirmTakeoff);
+        CHECK(step().jump && step().jump);
+        auto result = step();
+        if (attempt < 3) CHECK(s.phase == ArmJump && s.takeoffAttempts == attempt+1);
+        else CHECK(result.failed && !s.active && s.phase == Idle);
+    }
 }
 
 void Vehicle() {
@@ -468,10 +553,12 @@ void Lasers() {
 namespace {
 bool ticking = false, visible = true, beam = false, crouched = false, airborne = false;
 bool zombieBehind = false;
+float mockMaxSpeed = 250;
 Vec3 botOffset{}, botVel{};
 int humanUser = 42;
 int warps = 0, logs = 0, traces = 0;
 std::array<reze::engine::BotMotorCommand, reze::kMaxPlayers+1> commands;
+std::array<reze::engine::BotMotorAck, reze::kMaxPlayers+1> acks;
 reze::BspMapData mapData;
 }
 
@@ -517,15 +604,18 @@ Vec3 GetPlayerOrigin(int id) {
 Vec3 GetPlayerViewOfs(int) { return {0,0,17}; }
 Vec3 GetPlayerVelocity(int id) { return id == 1 ? botVel : Vec3{}; }
 int GetPlayerFlags(int) { return (airborne ? 0 : 1 << 9) | (crouched ? 1 << 14 : 0); }
-float GetPlayerMaxSpeed(int) { return 250; }
+float GetPlayerMaxSpeed(int) { return mockMaxSpeed; }
 std::vector<int> FindEntitiesByClass(const char*) { return {100}; }
 std::string GetEntityModel(int) { return "*3"; }
 bool SetBotMotorCommand(int id, const BotMotorCommand* cmd) {
     CHECK(!cmd || IsPlayerBot(id));
+    if (!cmd) acks[id] = {};
     commands[id] = cmd ? *cmd : BotMotorCommand{};
     return true;
 }
-void ClearAllBotMotorCommands() { commands.fill({}); }
+void RecordBotMotorAck(int id, const BotMotorAck& ack) { acks[id] = ack; }
+bool GetBotMotorAck(int id, BotMotorAck& out) { out = acks[id]; return out.msec != 0; }
+void ClearAllBotMotorCommands() { commands.fill({}); acks.fill({}); }
 TraceLineResult TraceLine(const Vec3&, const Vec3&, int id, bool) {
     CHECK(id == 2);
     ++traces;
@@ -548,15 +638,17 @@ void Runtime() {
     auto nav = dir/"addons/reze/nav";
     CHECK(fs::create_directories(nav));
     auto mesh = Grid(3,1);
-    for (const std::string name : {"a..b", "bad name", "bad\\name", ""}) {
+    auto loadMesh = [&](const std::string& name) {
         CHECK(SaveNavMeshFile((nav/(name+".rezenav")).string(),mesh));
         OnMapStart(dir.string(),name);
+    };
+    for (const std::string name : {"a..b", "bad name", "bad\\name", ""}) {
+        loadMesh(name);
         CHECK(!GetStatus().navLoaded);
     }
     OnMapStart(dir.string(),"missing");
     CHECK(!GetStatus().active && logs == 0);
-    CHECK(SaveNavMeshFile((nav/"ze-1.X.rezenav").string(),mesh));
-    OnMapStart(dir.string(),"ze-1.X");
+    loadMesh("ze-1.X");
     CHECK(GetStatus().active && GetStatus().polyCount == 3 && logs == 1);
     auto tick = [](double t) {
         ticking = true;
@@ -616,8 +708,9 @@ void Runtime() {
     for (int i = 1; i <= 8400; ++i) {
         tick(i*.001);
         if (i == 500) CHECK(commands[1].jump && commands[1].crouch && commands[1].wishVelocity.y > 240);
+        if (i == 1150) CHECK(commands[1].wishVelocity.y < -240);
         if (i == 4200) {
-            CHECK(traces && !warps);
+            CHECK(traces && !warps && commands[1].jump && commands[1].crouch);
             visible = false;
         }
     }
@@ -727,18 +820,15 @@ void Runtime() {
     CHECK(!GetStatus().recording && !StopRecording(false) && !GetTraceStatus().active);
     mesh.polys[0].neighbors[1] = mesh.polys[1].neighbors[3] = kBorderDropoff;
     mesh.offMeshCount = 1;
-    auto& link = mesh.offMeshLinks.emplace_back();
-    link.type = static_cast<uint8_t>(OffMeshType::CrouchJump);
-    link.startPoly = 0;
-    link.endPoly = 1;
-    link.start = mesh.polys[0].center;
-    link.end = mesh.polys[1].center;
-    CHECK(SaveNavMeshFile((nav/"jump.rezenav").string(),mesh));
-    OnMapStart(dir.string(),"jump");
-    tick(17);
-    CHECK(commands[1].jump && commands[1].wishVelocity.x > 240);
-    airborne = true;
-    for (int i = 1; i <= 8; ++i) tick(17+i*.001);
+    auto& link = mesh.offMeshLinks.emplace_back(mesh.polys[0].center,mesh.polys[1].center,0,1);
+    link.type = uint8_t(OffMeshType::CrouchJump);
+    loadMesh("jump");
+    tickAll(17);
+    CHECK(!commands[1].jump && commands[1].wishVelocity.x > 240);
+    for (int i = 1; i <= 5; ++i) tickAll(17+i*.1);
+    CHECK(commands[1].jump && commands[1].seq == 1 && commands[1].crouch);
+    reze::engine::RecordBotMotorAck(1,{.lastSeq=1,.msec=8,.onGround=false,.timestamp=17.5});
+    tickAll(17.51);
     CHECK(commands[1].crouch && !commands[1].jump);
     OnMapEnd();
     CHECK(!GetStatus().navLoaded && !commands[1].active);
@@ -757,18 +847,21 @@ void Runtime() {
     link.type = uint8_t(OffMeshType::Jump);
     mesh.polys[1].area = uint8_t(PolyArea::Water);
     setBankHeight(-512);
-    CHECK(SaveNavMeshFile((nav/"cliff.rezenav").string(),mesh));
-    OnMapStart(dir.string(),"cliff");
+    loadMesh("cliff");
     tickAll(22);
     CHECK(!commands[1].jump && commands[1].wishVelocity.x > 240); // 50 units from the drop.
     botOffset.x = 28;
+    botVel.x = 200;
     tickAll(22.1);
+    tickAll(22.11);
+    botVel = {};
     CHECK(commands[1].jump && commands[1].wishVelocity.x > 240);
     airborne = true;
     botOffset.z = -300;
-    tickAll(23.3); // Outside LocatePoly range, still committed after 1.2 seconds.
-    CHECK(commands[1].active && commands[1].wishVelocity.x > 240);
-    tickAll(24.1);
+    for (int i = 1; i <= 13; ++i) tickAll(22.11+i*.1);
+    CHECK(commands[1].active && Near(commands[1].wishVelocity.x,
+          ComputeAirControlWishVelocity({78,50,-300},{},link.end,250).x));
+    for (int i = 14; i <= 24; ++i) tickAll(22.11+i*.1);
     CHECK(!commands[1].active);
     OnMapEnd();
 
@@ -776,8 +869,7 @@ void Runtime() {
     mesh.polys[0].area = uint8_t(PolyArea::Water);
     setBankHeight(16);
     botOffset = {};
-    CHECK(SaveNavMeshFile((nav/"swim.rezenav").string(),mesh));
-    OnMapStart(dir.string(),"swim");
+    loadMesh("swim");
     tickAll(25);
     CHECK(commands[1].active && commands[1].jump);
     OnMapEnd();
@@ -786,8 +878,7 @@ void Runtime() {
     setBankHeight(208);
     mesh.offMeshCount = 1;
     mesh.offMeshLinks.push_back({{84,50,192},{116,50,208},0,1});
-    CHECK(SaveNavMeshFile((nav/"bank.rezenav").string(),mesh));
-    OnMapStart(dir.string(),"bank");
+    loadMesh("bank");
     tickAll(26);
     CHECK(commands[1].jump && commands[1].wishVelocity.x > 240);
     botOffset.z = 120;
@@ -796,8 +887,7 @@ void Runtime() {
     OnMapEnd();
     mesh = Grid(3,1);
     mesh.polys[1].flags |= CrouchOnly;
-    CHECK(SaveNavMeshFile((nav/"vent.rezenav").string(),mesh));
-    OnMapStart(dir.string(),"vent");
+    loadMesh("vent");
     botOffset = {};
     airborne = false;
     tickAll(27);
@@ -812,8 +902,7 @@ void Runtime() {
     OnMapEnd();
 
     mesh = Grid(3,1);
-    CHECK(SaveNavMeshFile((nav/"osc.rezenav").string(),mesh));
-    OnMapStart(dir.string(),"osc");
+    loadMesh("osc");
     botOffset = {};
     botVel = {0,30,0};
     airborne = crouched = visible = false;
@@ -837,56 +926,58 @@ void Runtime() {
     for (int e = 0; e < 4; ++e) mesh.verts[mesh.polys[0].verts[e]].z = -64;
     mesh.worldMins.z = -64;
     mesh.offMeshCount = 1;
-    mesh.offMeshLinks.push_back({
-        .start={116,50,0}, .end={84,50,-64}, .startPoly=1, .endPoly=0,
-        .radius=kPlayerRadius, .type=uint8_t(OffMeshType::Jump), .bidirectional=1
-    });
-    CHECK(SaveNavMeshFile((nav/"diverev.rezenav").string(),mesh));
-    OnMapStart(dir.string(),"diverev");
-    botOffset = {20,0,-2}; // Near surface (z=-2), bank is only +2u above feet (<= kStepHeight).
-    airborne = true;
-    tickAll(29.0);
+    mesh.offMeshLinks.push_back({.start={116,50,0}, .end={84,50,-64}, .startPoly=1, .endPoly=0, .bidirectional=1});
+    loadMesh("diverev");
+    botOffset = {20,0,-2}; airborne = true;
+    reze::engine::RecordBotMotorAck(1,{.msec=8,.waterLevel=2,.timestamp=28.99});
+    tickAll(29.0); tickAll(29.01);
     CHECK(commands[1].active && commands[1].jump && commands[1].wishVelocity.x > 240);
     OnMapEnd();
-
     // Steady crouched movement inside a CrouchOnly tunnel must not falsely trigger unstuck.
-    mesh = Grid(3,1);
-    mesh.polys[0].flags |= CrouchOnly;
-    CHECK(SaveNavMeshFile((nav/"crouchmove.rezenav").string(),mesh));
-    OnMapStart(dir.string(),"crouchmove");
-    botOffset = {};
-    botVel = {70,0,0};
-    airborne = false;
-    crouched = true;
+    mesh = Grid(3,1); mesh.polys[0].flags |= CrouchOnly;
+    loadMesh("crouchmove");
+    botOffset = {}; botVel = {70,0,0}; airborne = false; crouched = true;
     for (int step = 0; step <= 8; ++step) {
         botOffset.x = step * 4.2f; // 70 u/s * 0.06s = 4.2u/step (< 32u after 0.42s, > progressThresh).
         tickAll(30.0 + step * .06);
         CHECK(commands[1].active && commands[1].crouch && !commands[1].jump && commands[1].wishVelocity.x > 240);
     }
-    botOffset = botVel = {};
-    crouched = false;
-    OnMapEnd();
-
+    botOffset = botVel = {}; crouched = false; OnMapEnd();
     // Bots on a large room polygon stay standing until close to a CrouchOnly portal.
-    mesh = Grid(3,1,200,100);
-    mesh.polys[1].flags |= CrouchOnly;
-    CHECK(SaveNavMeshFile((nav/"farvent.rezenav").string(),mesh));
-    OnMapStart(dir.string(),"farvent");
-    botOffset = {};
-    airborne = crouched = false;
-    tickAll(31.0); // Feet at x=50, 150u from portal at x=200.
-    CHECK(commands[1].active && !commands[1].crouch);
-    botOffset.x = 100; // Feet at x=150, 50u from portal at x=200.
-    tickAll(31.1);
-    CHECK(commands[1].active && commands[1].crouch);
-    botOffset = {};
-    OnMapEnd();
+    mesh = Grid(3,1,200,100); mesh.polys[1].flags |= CrouchOnly;
+    loadMesh("farvent");
+    botOffset = {}; airborne = crouched = false;
+    tickAll(31.0); CHECK(commands[1].active && !commands[1].crouch); // 150u from portal at x=200.
+    botOffset.x = 100; tickAll(31.1); CHECK(commands[1].active && commands[1].crouch); // 50u from portal.
+    botOffset = {0,0,180}; botVel.z = -150; airborne = true;
+    tickAll(31.2); CHECK(commands[1].active);
+    airborne = false; tickAll(31.3); CHECK(!commands[1].active);
+    botVel = {}; OnMapEnd();
+    // Tiny, fully masked room. A teleport beyond the walls gives a non-holding goal.
+    mesh = Grid(3,1,48,48);
+    mesh.polys[0].neighbors[1] = kBorderWall;
+    mesh.offMeshCount = 1;
+    mesh.offMeshLinks.push_back({.start={24,24,0},.end={120,24,0},.startPoly=0,.endPoly=2,.type=uint8_t(OffMeshType::Teleport)});
+    loadMesh("blocked");
+    botOffset = {-26,-26,0};
+    tickAll(32); CHECK(commands[1].active && !commands[1].wishVelocity.lengthSq());
+    tickAll(32.41); CHECK(commands[1].jump && commands[1].crouch && commands[1].wishVelocity.x > 240);
+    tickAll(33.02); CHECK(commands[1].wishVelocity.x < -240);
+    // Frozen bot (maxSpeed = 1) must not accumulate stuckSec or jump in place.
+    botOffset = {}; mockMaxSpeed = 1;
+    tickAll(34); tickAll(34.5); CHECK(!commands[1].jump && !commands[1].crouch);
+    mockMaxSpeed = 250; OnMapEnd();
+    // Water-exit AirControl drives at full maxSpeed toward s.end even when vel matches vDes.
+    TraversalState ws{.phase=TraversalPhase::AirControl,.startPoly=0,.endPoly=1,.start={0,0,-20},
+                      .end={64,0,0},.active=true,.inWaterExit=true};
+    auto wo = StepTraversalFsm(ws,{.pos={32,0,-10},.vel={200,0,0},.onGround=false,.inWater=true,.maxSpeed=250,.dt=.02f});
+    CHECK(wo.active && Near(wo.wishVelocity.x,250,.1f) && wo.jump && wo.crouch);
     fs::remove_all(dir);
 }
 } // namespace
 
 int main() {
-    Runtime(); ReachableGoals(); Codec(); Capacity();
+    Traversal(); Landing(); Runtime(); ReachableGoals(); Codec(); Capacity();
     Doors(); CompareRepairs(); Congestion(); CrossingPath();
     Peak(); Context(); Funnel(); Jump(); Vehicle(); Lasers();
     std::puts("ALL PASS");

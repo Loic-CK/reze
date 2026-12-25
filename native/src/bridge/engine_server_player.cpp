@@ -542,15 +542,30 @@ void ClientCommand(int id, const char* cmd) {
     }
 }
 
+static std::array<BotMotorAck, kMaxPlayers + 1> g_BotMotorAcks{};
+
+void RecordBotMotorAck(int id, const BotMotorAck& ack) {
+    if (id < 1 || id > kMaxPlayers) return;
+    g_BotMotorAcks[id] = ack;
+}
+
+bool GetBotMotorAck(int id, BotMotorAck& out) {
+    if (id < 1 || id > kMaxPlayers) return false;
+    out = g_BotMotorAcks[id];
+    return out.msec != 0; // Every PM step consumes at least 1 ms, even without a command.
+}
+
 bool SetBotMotorCommand(int id, const BotMotorCommand* cmd) {
     if (id < 1 || id > kMaxPlayers) return false;
     auto& slot = g_BotMotorCommands[id];
     if (!cmd || !cmd->active) {
         slot = {};
+        g_BotMotorAcks[id] = {};
         return true;
     }
     if (id > MaxClientsSafe() || !IsPlayerConnected(id) || !IsPlayerBot(id) || !IsPlayerAlive(id)) {
         slot = {};
+        g_BotMotorAcks[id] = {};
         return false;
     }
     slot = *cmd;
@@ -567,6 +582,7 @@ bool GetBotMotorCommand(int id, BotMotorCommand& out) {
 
 void ClearAllBotMotorCommands() {
     g_BotMotorCommands.fill({});
+    g_BotMotorAcks.fill({});
 }
 
 void ClearAllBotCombatOverrides() {

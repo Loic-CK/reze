@@ -96,6 +96,7 @@ set(REZE_BOT_BRAIN_SOURCES
     src/bots/brain/nav_io.cpp
     src/bots/brain/nav_flow.cpp
     src/bots/brain/steering.cpp
+    src/bots/brain/traversal_fsm.cpp
     src/bots/brain/brain_host.cpp
     src/bots/brain/smart_objects.cpp
     src/bots/brain/influence.cpp

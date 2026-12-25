@@ -20,6 +20,7 @@ inline constexpr int kDirtyBudgetPerTick = 128, kSpatialGridDim = 64;
 inline constexpr int kSpatialGridCells = kSpatialGridDim * kSpatialGridDim;
 inline constexpr int kSpatialGridMaxEntries = 16384;
 inline constexpr uint16_t kInvalidPoly = 0xffff, kBorderWall = 0xffff, kBorderDropoff = 0xfffe;
+inline constexpr uint16_t kInvalidLink = 0xffff;
 
 enum class PolyArea : uint8_t {
     Walkable = 0, Beam, Water, Hazard, Door, Breakable, VehicleDeck
@@ -111,6 +112,7 @@ struct NavMeshFlowSoA {
     std::array<uint16_t, kMaxPolys> firstIncoming{};
     std::array<Incoming, kMaxPolys * kMaxVertsPerPoly + 2 * kMaxOffMeshLinks> incoming{};
     uint16_t polyCount = 0;
+    std::array<uint16_t, kMaxPolys> nextLink{};
 };
 
 struct BotMotorOutput {

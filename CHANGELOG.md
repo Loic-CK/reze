@@ -11,6 +11,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Implemented ReZE Native bot brain Phase 2 (traversal FSM, GoldSrc air/PM
+  control & corridor steering):
+  - Added confirmed traversal FSM (`native/src/bots/brain/traversal_fsm.{h,cpp}`)
+    with `Align → BuildSpeed → ArmJump → ConfirmTakeoff → AirControl → ConfirmSupport`,
+    water-exit and upward-climb full-speed control, `i == 2` trigger resilience,
+    and failed-traversal poly penalization.
+  - Preserved corridor off-mesh link IDs across `RebuildFlowField`,
+    `UpdateFlowIncremental`, `FindPathCrossingPoint`, and `AdvanceCorridor`
+    (`nav_types.h`, `nav_flow.{h,cpp}`).
+  - Added `BotMotorCommand::seq`, `BotMotorAck`, fractional `msec` residual
+    preservation, and grounded `IN_JUMP` release-edge shaping while keeping held
+    jump underwater (`engine_api.h`, `engine_server_player.cpp`,
+    `native_bots.cpp`).
+  - Refined `steering.{h,cpp}` to restrict beam mode to explicit
+    `BeamEdge`/`PolyArea::Beam`, add a `4u` wall buffer, downstream corridor
+    border masking, `prevDir` passing-side hysteresis, and GoldSrc air-accel
+    reachable-velocity control (`ComputeAirControlWishVelocity`).
+  - Updated `brain_host.cpp` with honest airborne poly fallback, `speed <= 10`
+    freeze-time guard, waist-deep `PolyArea::Water` handling, zero-vector
+    deadlock accumulation, verified `TryWarp` resets, and flipping two-tangent
+    unstuck recovery; updated `tests/bot_brain_host_test.cpp` and
+    `tests/test_bot_brain_cpp.py`.
+
 - Rebuilt ReZE Native bot brain Phase 1 (Configuration-Space NavMesh & strict
   Stage `-1` QA gate):
   - Added exact GoldSrc `LUMP_CLIPNODES = 9` collision oracle
