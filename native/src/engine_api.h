@@ -753,6 +753,7 @@ bool RemoveItemsBySlot(int id, int slot, bool removeAmmo = true);
 int DropItem(int id, const char* classname);
 bool HasItemByName(int id, const char* classname);
 int GetWeaponBpAmmo(int id, int weaponId);
+bool SelectBestFirearm(int id);
 void SetWeaponBpAmmo(int id, int weaponId, int amount);
 int GetWeaponClip(int weaponEnt);
 void SetWeaponClip(int weaponEnt, int clip);

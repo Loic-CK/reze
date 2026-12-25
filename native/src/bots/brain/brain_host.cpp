@@ -258,6 +258,8 @@ void EmitReleasedZones(const HostState& h, uint32_t prevReleasedMask) {
     }
 }
 
+void RecordEntity(int ent, DemoEventType type, std::string_view name);
+
 // Publish one laser snapshot to the motor bucket even between tactical auctions.
 size_t Think(HostState& h, double now, LaserObstacle (&obs)[16], bool& ranSlowThink) {
     ranSlowThink = false;
@@ -291,12 +293,13 @@ size_t Think(HostState& h, double now, LaserObstacle (&obs)[16], bool& ranSlowTh
         h.agents[i] = {id, pos, vel, p, team};
         // Negative IDs supply chase targets without bidding for slots.
         auto& ctx = contexts[i];
-        ctx = {engine::IsPlayerBot(id) ? id : -1, team == kZombieTeam, pos, vel, p};
+        ctx = {engine::IsPlayerBot(id) ? id : -1, team == kZombieTeam, false, pos, vel, p};
         ctx.flowDist = p < h.nav.polyCount ? h.flow.flowDist[p] : std::numeric_limits<float>::infinity();
         if (ctx.id < 0) continue;
         const float hp = engine::GetPlayerHealth(id);
         const float maxHp = std::max(1.f, engine::GetPlayerMaxHealth(id));
         ctx.healthFrac = std::isfinite(hp) ? std::clamp(hp / maxHp, 0.f, 1.f) : 1.f;
+        ctx.isFrozen = engine::GetPlayerMaxSpeed(id) <= 10.f;
         const auto ld = EvaluateLaserAvoidance(pos, vel, obs, lCount, kDefaultGravity, h.profile.laserHorizonSec);
         if (ld.action == LaserAction::CrouchSafe) ctx.nearestLaserThreat = .5f;
         else if (ld.action != LaserAction::None && ld.action != LaserAction::StandSafe)
@@ -317,6 +320,20 @@ size_t Think(HostState& h, double now, LaserObstacle (&obs)[16], bool& ranSlowTh
     }
     UpdateCongestion(h.nav, h.flow, h.agents, h.count);
     const auto prevReleasedMask = ReleasedZoneMask(h);
+    for (int i = 0; i < h.reg.objectCount; ++i) {
+        const auto& obj = h.reg.objects[i];
+        if (obj.activityTag != ShootBarrier || !(obj.flags & Active) || obj.entityId <= 0) continue;
+        const float hp = engine::GetEntityHealth(obj.entityId);
+        const int solid = engine::GetEntitySolid(obj.entityId);
+        if (hp <= 0.f || solid == 0) {
+            if (h.batch) h.batch->StageTriggerFired(TraceTickMs(h, now), obj.entityId, true);
+            RecordEntity(obj.entityId, DemoEventType::BreakableKilled, "");
+            OnBreakableKilled(h.reg, h.flow, obj.entityId);
+            EmitReleasedZones(h, prevReleasedMask);
+        } else if (hp < obj.health) {
+            OnBreakableDamaged(h.reg, h.flow, obj.entityId, hp);
+        }
+    }
     TickSmartZones(h.reg, h.flow, dt);
     EmitReleasedZones(h, prevReleasedMask);
     UpdateInfluenceMaps(h.nav, h.flow, h.agents, h.count, kZombieTeam, h.influence);
@@ -616,7 +633,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
                     const auto eye = origin + engine::GetPlayerViewOfs(id);
                     const auto tr = engine::TraceLine(eye, obj.pos, id, true);
                     cmd.fire = !tr.startSolid && !tr.allSolid &&
-                               (tr.hitEnt == obj.entityId || tr.fraction >= .99f);
+                               (obj.entityId >= 0 ? tr.hitEnt == obj.entityId : tr.fraction >= .99f);
                 }
                 cmd.use = use && dist <= 72;
             }
@@ -692,7 +709,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         if (interactive && idx >= 0 && idx < h.reg.objectCount && (h.reg.objects[idx].flags & Active))
             h.batch->SoInteract(TraceTickMs(h, now), bot, m.assignment, now,
                 accepted && (cmd.use || cmd.fire || (touchOnly && pos.distTo(h.reg.objects[idx].pos) <= 64.f)),
-                pos.distTo(h.reg.objects[idx].pos));
+                pos.distTo(h.reg.objects[idx].pos), speed <= 10.f);
         h.batch->Capture(m.trace, TraceTickMs(h, now), now, bot, d, m.stuckSec, dist, !inAir, cmd.wishVelocity,
                          laser, traversal.active ? traversal.linkId : kInvalidLink, &ack, inWater);
     }

@@ -530,7 +530,8 @@ void Lasers() {
 } // namespace
 namespace {
 bool ticking = false, visible = true, crouched = false, airborne = false, zombieBehind = false;
-float mockMaxSpeed = 250, mockHp = 100.f, beamHeight = 0;
+float mockMaxSpeed = 250, mockHp = 100.f, beamHeight = 0, mockEntHp = 100.f;
+int mockEntSolid = 4;
 Vec3 botOffset{}, botVel{};
 int humanUser = 42, warps = 0, logs = 0, traces = 0;
 std::array<reze::engine::BotMotorCommand, reze::kMaxPlayers+1> commands;
@@ -582,6 +583,8 @@ int GetPlayerFlags(int) { return (airborne ? 0 : 1 << 9) | (crouched ? 1 << 14 :
 float GetPlayerHealth(int) { return mockHp; }
 float GetPlayerMaxHealth(int) { return 100.f; }
 float GetPlayerMaxSpeed(int) { return mockMaxSpeed; }
+float GetEntityHealth(int) { return mockEntHp; }
+int GetEntitySolid(int) { return mockEntSolid; }
 std::vector<int> FindEntitiesByClass(const char*) { return {100}; }
 std::string GetEntityModel(int) { return "*3"; }
 bool SetBotMotorCommand(int id, const BotMotorCommand* cmd) {
@@ -714,18 +717,23 @@ void Runtime() {
     OnRoundStartPre();
     CHECK(!commands[1].active && GetStatus().objectCount == 1);
     tick(14);
-    CHECK(commands[1].fire && commands[1].hasAimPos && !commands[1].allowCombatAim);
+    CHECK(!commands[1].fire && commands[1].hasAimPos && !commands[1].allowCombatAim); // empty air
     reze::engine::barrierHit = 0; tickAll(14.1);
-    CHECK(!commands[1].fire && commands[1].hasAimPos && !commands[1].allowCombatAim);
+    CHECK(!commands[1].fire && commands[1].hasAimPos && !commands[1].allowCombatAim); // wall
     reze::engine::barrierHit = 100; tickAll(14.2);
     CHECK(commands[1].fire);
-    reze::engine::barrierHit = -1;
-    OnEntityBreakableDamage(100, 25);
-    OnEntityBreakableKilled(100);
-    for (int i = 1; i <= 8; ++i) tick(14.2+i*.001);
+    mockEntSolid = 0; tickAll(14.35);
+    CHECK(!commands[1].fire); // live poll cleared non-solid breakable
+    mockEntSolid = 4; mockEntHp = 0; OnRoundStart(); tickAll(14.5);
+    CHECK(!commands[1].fire); // live poll cleared 0-hp breakable
+    mockEntHp = 100; reze::engine::barrierHit = -1; OnRoundStart(); tick(15);
     CHECK(!commands[1].fire);
-    OnRoundStart(); tick(15);
+    reze::engine::barrierHit = 100; tickAll(15.05);
     CHECK(commands[1].fire);
+    OnEntityBreakableDamage(100, 25); OnEntityBreakableKilled(100);
+    for (int i = 1; i <= 8; ++i) tick(15.05+i*.001);
+    CHECK(!commands[1].fire);
+    reze::engine::barrierHit = -1;
     mapData.causal = {};
     entity.classname = "func_button";
     auto& door = mapData.causal.doors.emplace_back();
@@ -742,12 +750,12 @@ void Runtime() {
     CHECK(commands[1].wishVelocity.y > 240);
     OnEntityTouch(100, "OPEN"); tickAll(15.62);
     CHECK(commands[1].wishVelocity.y < 240);
-    button.method = reze::BspActivationMethod::Shoot;
+    button.method = reze::BspActivationMethod::Shoot; reze::engine::barrierHit = 100;
     OnRoundStart(); tick(15.75);
     CHECK(commands[1].hasAimPos && commands[1].fire);
     beamHeight = 24; tickAll(15.9);
     CHECK(!commands[1].fire && !commands[1].hasAimPos); // Imminent beam preempts shooting.
-    beamHeight = 0; button.method = reze::BspActivationMethod::Use;
+    reze::engine::barrierHit = -1; beamHeight = 0; button.method = reze::BspActivationMethod::Use;
     button.activatorPos = {150,50,36}; OnRoundStart(); tick(15.93);
     CHECK(commands[1].hasAimPos && !commands[1].use);
     button.activatorPos = {122,50,36}; OnRoundStart(); tick(15.96);
@@ -771,21 +779,16 @@ void Runtime() {
     CHECK(demo.events[1].type == uint8_t(DemoEventType::DoorUnblocked) && demo.events[1].polyRef == 1);
     CHECK(SetProfile({}));
     mapData = {};
-    GhostGraphData ghost;
-    ghost.nodeCount = 2;
-    ghost.nodes[0].polyRef = 0;
-    ghost.nodes[1].polyRef = 1;
-    ghost.nodes[0].edgeCount = 1;
-    ghost.edgeCount = ghost.edges[0].toNode = 1;
+    GhostGraphData ghost; ghost.nodeCount = 2;
+    ghost.nodes[0].polyRef = 0; ghost.nodes[1].polyRef = 1;
+    ghost.nodes[0].edgeCount = 1; ghost.edgeCount = ghost.edges[0].toNode = 1;
     ghost.edges[0].actionProbQ8[uint8_t(ActionPrimitive::CrouchJump)] = 200;
     ghost.bspChecksum = 5;
     auto ghostPath = (nav/"ze-1.X.rezeghost").string();
-    CHECK(SaveGhostFile(ghostPath,ghost));
-    OnMapStart(dir.string(),"ze-1.X");
+    CHECK(SaveGhostFile(ghostPath,ghost)); OnMapStart(dir.string(),"ze-1.X");
     CHECK(!GetStatus().ghostLoaded);
     ghost.bspChecksum = 0;
-    CHECK(SaveGhostFile(ghostPath,ghost));
-    OnMapStart(dir.string(),"ze-1.X");
+    CHECK(SaveGhostFile(ghostPath,ghost)); OnMapStart(dir.string(),"ze-1.X");
     CHECK(GetStatus().ghostLoaded && GetStatus().ghostNodes == 2);
     OnRoundStart();
     CHECK(StartRecording() && !StartRecording());
@@ -820,17 +823,13 @@ void Runtime() {
     CHECK(StopRecording(true,&path,&count) && count == kMaxDemoSamples);
     CHECK(LoadDemoFile(path,demo) && Near(demo.samples.front().timeSec,.05f));
     CHECK(demo.events.size() == kMaxDemoEvents && demo.events.front().entityId == 1);
-    fs::rename(dir/"addons/reze/demos",dir/"saved");
-    fs::create_directory_symlink(dir/"saved",dir/"addons/reze/demos");
-    CHECK(StartRecording()); tick(21);
-    CHECK(!StopRecording(true,&path) && path.empty() && !GetStatus().recording);
+    fs::rename(dir/"addons/reze/demos",dir/"saved"); fs::create_directory_symlink(dir/"saved",dir/"addons/reze/demos");
+    CHECK(StartRecording()); tick(21); CHECK(!StopRecording(true,&path) && path.empty() && !GetStatus().recording);
     CHECK(StartRecording() && StopRecording(false));
     CHECK(!SetProfile({.commitBonus=NAN}) && !SetProfile({.vehicleBias=4.1f}));
     CHECK(!SetProfile({.triggerBias=0}) && SetProfile({.defendBias=.1f,.congestionWeight=4}));
-    CHECK(StartRecording());
-    CHECK(StartTrace(7) && GetTraceStatus().active);
-    OnMapEnd();
-    CHECK(!GetStatus().recording && !StopRecording(false) && !GetTraceStatus().active);
+    CHECK(StartRecording()); CHECK(StartTrace(7) && GetTraceStatus().active);
+    OnMapEnd(); CHECK(!GetStatus().recording && !StopRecording(false) && !GetTraceStatus().active);
     mesh.polys[0].neighbors[1] = mesh.polys[1].neighbors[3] = kBorderDropoff;
     mesh.offMeshCount = 1;
     auto& link = mesh.offMeshLinks.emplace_back(mesh.polys[0].center,mesh.polys[1].center,0,1);
@@ -982,12 +981,14 @@ void Runtime() {
 } // namespace
 int main() {
     TraceBatch batch{}; TraceAssignment so; so.Assign(0, 0);
+    batch.SoInteract(10000, {}, so, 10, false, 300.f, true);
+    CHECK(!so.soEmittedTimeout && so.soAssignTime == 10);
+    so.Assign(0, 0);
     for (int t = 0; t <= 8; t += 4) {
         batch.SoInteract(t*1000, {}, so, t, false, 300.f - 10.f*t);
         CHECK(!so.soEmittedTimeout);
     }
-    batch.SoInteract(15000, {}, so, 15, false, 220.f);
-    CHECK(so.soEmittedTimeout);
+    batch.SoInteract(15000, {}, so, 15, false, 220.f); CHECK(so.soEmittedTimeout);
     Traversal(); Landing(); Runtime(); ReachableGoals(); Codec(); Capacity();
     Doors(); CompareRepairs(); Congestion(); CrossingPath();
     Peak(); Context(); Funnel(); Jump(); Vehicle(); Lasers();

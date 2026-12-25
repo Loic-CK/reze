@@ -83,6 +83,29 @@ int GetWeaponBpAmmo(int id, int weaponId) {
     return pl->m_rgAmmo[info->ammoType];
 }
 
+bool SelectBestFirearm(int id) {
+    CBasePlayer* pl = GetBasePlayerSafe(id);
+    if (!pl || !pl->CSPlayer() || !pl->pev || pl->pev->deadflag != DEAD_NO || pl->pev->health <= 0.0f) {
+        return false;
+    }
+    const int firearmSlots[2] = {PRIMARY_WEAPON_SLOT, PISTOL_SLOT};
+    for (int slot : firearmSlots) {
+        for (CBasePlayerItem* cur = pl->m_rgpPlayerItems[slot]; cur; cur = cur->m_pNext) {
+            const auto* wpn = static_cast<CBasePlayerWeapon*>(cur);
+            if (wpn->m_iClip > 0 || GetWeaponBpAmmo(id, wpn->m_iId) > 0) {
+                return pl->CSPlayer()->SwitchWeapon(cur);
+            }
+        }
+    }
+    for (CBasePlayerItem* cur = pl->m_rgpPlayerItems[KNIFE_SLOT]; cur; cur = cur->m_pNext) {
+        const char* cls = (cur->pev && !cur->pev->classname.IsNull()) ? STRING(cur->pev->classname) : nullptr;
+        if (cls && std::strcmp(cls, "weapon_knife") == 0) {
+            return pl->CSPlayer()->SwitchWeapon(cur);
+        }
+    }
+    return false;
+}
+
 void SetWeaponBpAmmo(int id, int weaponId, int amount) {
     CBasePlayer* pl = GetBasePlayerSafe(id);
     if (!pl || !g_ReGameApi) return;

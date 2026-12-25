@@ -385,7 +385,7 @@ void RunSlotAuction(const NavMeshData& nav, const NavMeshFlowSoA& flow, const Na
                 state.ignoredObjectIdx[k] = -1;
             }
         }
-        if (TracksProgress(state.activeAction) && state.assignedObjectIdx >= 0 &&
+        if (!bot.isFrozen && TracksProgress(state.activeAction) && state.assignedObjectIdx >= 0 &&
             state.assignedObjectIdx < reg.objectCount) {
             const float curDist = bot.pos.distTo(reg.objects[state.assignedObjectIdx].pos);
             if (std::isfinite(curDist) && curDist > 128.f && curDist < state.objectBestDist - 32.f) {

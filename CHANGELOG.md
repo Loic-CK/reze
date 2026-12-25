@@ -76,6 +76,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `O(deg)` outgoing off-mesh adjacency list (`firstOutLink`/`outLinks`) and
     an `O(log V)` binary min-heap with decrease-key (`nav_types.h`,
     `nav_flow.cpp`).
+  - Eliminated stale/false Layer 2 smart-object timeouts across all 3 ZE maps
+    (`ze_jurassicpark4` Stage 1: `100.0%` med, `C0..C7=100%`, `so_to=0`;
+    Stage 2: `99.2%` med, `so_to=1`; `ze_potc_fabi`: `so_to=0`;
+    `ze_parkour_fabi`: `so_to=70 → 7`): filtered overhead non-blocking
+    standalone breakables (`mins.z > floorZ + kStandHeight + 4`), suppressed
+    stall/`SoInteract` timeouts during `mp_freezetime` and extended active
+    interaction timeout to `12s`, polled live `ShootBarrier` health/solidity
+    in `Think()`, required exact `hitEnt` match for bound breakables, and
+    added `SelectBestFirearm` auto-switching off grief/dry weapons
+    (`engine_api.h`, `engine_items.cpp`, `native_bots.cpp`, `tactical_types.h`,
+    `smart_objects.cpp`, `iaus.cpp`, `trace_capture.h`, `brain_host.cpp`).
 
 - Implemented ReZE Native bot brain Phase 3 (complete telemetry, live event
   emitters, stage-specific checkpoints, fault-injection suite & strict

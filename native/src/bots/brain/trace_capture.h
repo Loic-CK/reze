@@ -58,8 +58,12 @@ struct TraceBatch {
     }
 
     void SoInteract(uint32_t tick, const BotAgentView& bot, TraceAssignment& so, double now, bool issued,
-                    float distToObj = 0.f) {
+                    float distToObj = 0.f, bool frozen = false) {
         if (so.lastSoIdx < 0) return;
+        if (frozen) {
+            so.soAssignTime = now;
+            return;
+        }
         const bool interact = issued && !so.soEmittedInteract;
         if (std::isfinite(distToObj)) {
             if (!std::isfinite(so.bestDist)) so.bestDist = distToObj;
@@ -68,7 +72,8 @@ struct TraceBatch {
                 so.soAssignTime = now;
             }
         }
-        const bool timeout = !so.soEmittedTimeout && now - so.soAssignTime > 6.0;
+        const double limit = so.soEmittedInteract ? 12.0 : 6.0;
+        const bool timeout = !so.soEmittedTimeout && now - so.soAssignTime > limit;
         if (!interact && !timeout) return;
         auto e = Event(tick, TraceEventType::SoInteract, bot.id, static_cast<uint32_t>(so.lastSoIdx), bot.pos);
         if (interact) {

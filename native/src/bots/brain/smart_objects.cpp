@@ -240,6 +240,8 @@ void SynthesizeSmartObjects(const BspCausalGraph& causal, const NavMeshData& nav
             const float horiz = std::max(sz.x, sz.y);
             if (hasBounds && sz.z <= 16.f && horiz >= 48.f && horiz >= 4.f * std::max(sz.z, 1.f))
                 continue;
+            if (hasBounds && b.mins.z > nav.polys[p].center.z + kStandHeight + 4.f)
+                continue;
         }
         Block(flow, p, BlockedBreakable, kDefaultRunSpeed * (b.health / 250.f));
         if (existing < 0 && reg.objectCount >= kMaxSmartObjects) continue;

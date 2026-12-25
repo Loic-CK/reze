@@ -113,10 +113,28 @@ void BreakableShapes() {
         b.mins = b.centroid - sizes[i] * .5f;
         b.maxs = b.mins + sizes[i];
     }
+    // Overhead non-blocking breakable (mins.z = floorZ + 84, maxs.z = floorZ + 112).
+    auto& overhead = graph.breakables.emplace_back();
+    overhead.bspIndex = 13;
+    overhead.health = 100;
+    const float floorZ3 = n.polys[3].center.z;
+    overhead.mins = {n.polys[3].center.x - 24.f, n.polys[3].center.y - 24.f, floorZ3 + 84.f};
+    overhead.maxs = {n.polys[3].center.x + 24.f, n.polys[3].center.y + 24.f, floorZ3 + 112.f};
+    overhead.centroid = (overhead.mins + overhead.maxs) * .5f;
+    // Standing-height barricade (mins.z = floorZ + 20, maxs.z = floorZ + 74).
+    auto& barricade = graph.breakables.emplace_back();
+    barricade.bspIndex = 14;
+    barricade.health = 100;
+    const float floorZ4 = n.polys[4].center.z;
+    barricade.mins = {n.polys[4].center.x - 24.f, n.polys[4].center.y - 24.f, floorZ4 + 20.f};
+    barricade.maxs = {n.polys[4].center.x + 24.f, n.polys[4].center.y + 24.f, floorZ4 + 74.f};
+    barricade.centroid = (barricade.mins + barricade.maxs) * .5f;
     SynthesizeSmartObjects(graph,n,f,r);
-    CHECK(r.objectCount == 2 && !(f.polyFlags[0] & BlockedBreakable));
+    CHECK(r.objectCount == 3 && !(f.polyFlags[0] & BlockedBreakable) && !(f.polyFlags[3] & BlockedBreakable));
     CHECK(r.objects[0].activityTag == ShootBarrier && r.objects[0].linkedPoly == 1);
     CHECK(r.objects[1].activityTag == ShootBarrier && r.objects[1].linkedPoly == 2);
+    CHECK(r.objects[2].activityTag == ShootBarrier && r.objects[2].linkedPoly == 4);
+    CHECK(f.polyFlags[4] & BlockedBreakable);
 }
 
 void Objects() {
@@ -417,6 +435,34 @@ void TriggerCommitment() {
     CHECK(state.activeAction == A::RetreatFlow && BackoffRemaining(state,0) == .25f);
     run(.25f);
     CHECK(state.activeAction == A::PressTrigger && BackoffRemaining(state,2) == 8.f);
+
+    // Freeze-time stall suppression for PressTrigger and ShootBarrier.
+    state = {};
+    ReleaseBotSlots(r,1);
+    bot.pos = n.polys[0].center;
+    bot.isFrozen = true;
+    barrier.entityId = -1;
+    button.entityId = 10;
+    run(0);
+    CHECK(state.activeAction == A::PressTrigger);
+    run(10);
+    CHECK(state.activeAction == A::PressTrigger && state.objectStallSec == 0.f);
+    bot.isFrozen = false;
+    run(8);
+    CHECK(state.activeAction == A::RetreatFlow && BackoffRemaining(state,0) == 12.f);
+
+    state = {};
+    ReleaseBotSlots(r,1);
+    bot.isFrozen = true;
+    button.entityId = -1;
+    barrier.entityId = 11;
+    run(0);
+    CHECK(state.activeAction == A::ShootBarrier);
+    run(10);
+    CHECK(state.activeAction == A::ShootBarrier && state.objectStallSec == 0.f);
+    bot.isFrozen = false;
+    run(8);
+    CHECK(state.activeAction == A::RetreatFlow && BackoffRemaining(state,2) == 12.f);
 }
 
 void Influence() {

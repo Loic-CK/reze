@@ -101,6 +101,7 @@ struct BotDecisionState {
 struct BotTacticalContext {
     int id = -1;
     bool isZombie = false;
+    bool isFrozen = false;
     Vec3 pos{}, vel{};
     uint16_t polyRef = kInvalidPoly;
     float healthFrac = 1, flowDist = 0, nearestZombieFlowDelta = 10000, nearestLaserThreat = 0;

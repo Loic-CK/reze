@@ -27,6 +27,7 @@ struct NativeBotSlot {
     bool lastJumpButton = false;
     bool lastAttackButton = false;
     bool lastUseButton = false;
+    double nextWeaponSwitchTime = 0.0;
     Vec3 lastOrigin{};
     double lastMoveTime = -1;
     float stuckTime = 0;
@@ -202,6 +203,7 @@ void Pump(int id, NativeBotSlot& slot, double now) {
     float angles[] = {ent->v.v_angle.x, ent->v.v_angle.y, 0};
     if (!engine::IsPlayerAlive(id)) {
         slot.lastJumpButton = slot.lastAttackButton = slot.lastUseButton = false;
+        slot.nextWeaponSwitchTime = 0.0;
         engine::SetBotMotorCommand(id, nullptr);
         slot.lastMoveTime = -1;
         slot.stuckTime = 0;
@@ -270,11 +272,18 @@ void Pump(int id, NativeBotSlot& slot, double now) {
     const unsigned short requestedButtons = buttons;
     const auto oldButtons = static_cast<uint16_t>(ent->v.oldbuttons);
     if (hasMc && mc.fire) {
-        if (!w.isMelee && !w.isGriefWeapon && w.clip == 0) {
+        const int bpAmmo = (!w.isMelee && !w.isGriefWeapon) ? engine::GetWeaponBpAmmo(id, w.weaponId) : 0;
+        if (w.isGriefWeapon || (!w.isMelee && w.clip == 0 && bpAmmo <= 0)) {
+            buttons &= ~IN_ATTACK;
+            if (now >= slot.nextWeaponSwitchTime) {
+                engine::SelectBestFirearm(id);
+                slot.nextWeaponSwitchTime = now + 0.5;
+            }
+        } else if (!w.isMelee && w.clip == 0) {
             buttons |= IN_RELOAD;
             buttons &= ~IN_ATTACK;
-        } else if (w.isGriefWeapon || ((w.isPistol || w.isShotgun || w.isSniper) &&
-                                      ((oldButtons & IN_ATTACK) || slot.lastAttackButton))) {
+        } else if ((w.isPistol || w.isShotgun || w.isSniper) &&
+                   ((oldButtons & IN_ATTACK) || slot.lastAttackButton)) {
             buttons &= ~IN_ATTACK;
         }
     }
