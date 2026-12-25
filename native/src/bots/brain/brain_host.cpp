@@ -73,7 +73,7 @@ struct HostState {
     int bucket = 0;
     uint32_t tickCount = 0;
     std::unique_ptr<TraceBatch> batch;
-    uint8_t controlled = 0;
+    uint32_t controlledMask = 0;
 };
 
 std::unique_ptr<HostState> host;
@@ -160,7 +160,7 @@ void ClearMotor(HostState& h, int id, int team = 0) {
     auto& m = h.motors[id];
     if (h.batch && m.team != 0 && m.team != team && team == kZombieTeam)
         h.batch->InfectionOrDeath(h.tickCount, id, true);
-    if (m.controlled) --h.controlled;
+    h.controlledMask &= ~(1u << (id - 1));
     ReleaseBotSlots(h.reg, static_cast<int8_t>(id));
     m = {};
     engine::SetBotMotorCommand(id, nullptr);
@@ -175,7 +175,7 @@ void ResetMotors() {
         h.motors[id] = {};
     }
     h.count = 0;
-    h.controlled = 0;
+    h.controlledMask = 0;
     h.bucket = 0;
     h.lastTick = h.lastSlowTick = -1;
     h.lastTickUs = 0;
@@ -230,7 +230,36 @@ void Penalize(HostState& h, uint16_t p, float amount) {
     SyncStuckPenalty(h, p);
 }
 
-void Think(HostState& h, float dt) {
+uint32_t ReleasedZoneMask(const HostState& h) {
+    static_assert(kMaxSmartZones <= 32);
+    if (!demo_recorder::IsRecording()) return 0;
+    uint32_t mask = 0;
+    for (int i = 0; i < h.reg.zoneCount; ++i)
+        if (h.reg.zones[i].released) mask |= 1u << i;
+    return mask;
+}
+
+void EmitReleasedZones(const HostState& h, uint32_t prevReleasedMask) {
+    if (!demo_recorder::IsRecording()) return;
+    for (int i = 0; i < h.reg.zoneCount; ++i) {
+        const auto& z = h.reg.zones[i];
+        if (!z.released || (prevReleasedMask & (1u << i)) || z.doorPoly >= h.nav.polyCount) continue;
+        demo_recorder::RecordEvent(engine::GetGameTime(), DemoEventType::DoorUnblocked, 0,
+                                   z.doorPoly, h.nav.polys[z.doorPoly].center, {});
+    }
+}
+
+// Publish one laser snapshot to the motor bucket even between tactical auctions.
+size_t Think(HostState& h, double now, LaserObstacle (&obs)[16]) {
+    lasers::ActiveLaserSnapshot snaps[16];
+    const auto lCount = lasers::CopyActiveSnapshots(snaps, std::size(snaps));
+    for (size_t i = 0; i < lCount; ++i) {
+        const auto& l = snaps[i];
+        obs[i] = {l.start, l.end, l.velocity, l.radius, l.halfHeight};
+    }
+    if (h.lastSlowTick >= 0 && now - h.lastSlowTick < kSlowInterval) return lCount;
+    const float dt = h.lastSlowTick < 0 ? 0.f : static_cast<float>(now - h.lastSlowTick);
+    h.lastSlowTick = now;
     for (uint16_t p = 0; p < h.nav.polyCount; ++p) {
         auto& cost = h.stuckPenalty[p];
         if (cost <= 0) continue;
@@ -254,6 +283,13 @@ void Think(HostState& h, float dt) {
         ctx = {engine::IsPlayerBot(id) ? id : -1, team == kZombieTeam, pos, vel, p};
         ctx.flowDist = p < h.nav.polyCount ? h.flow.flowDist[p] : std::numeric_limits<float>::infinity();
         if (ctx.id < 0) continue;
+        const float hp = engine::GetPlayerHealth(id);
+        const float maxHp = std::max(1.f, engine::GetPlayerMaxHealth(id));
+        ctx.healthFrac = std::isfinite(hp) ? std::clamp(hp / maxHp, 0.f, 1.f) : 1.f;
+        const auto ld = EvaluateLaserAvoidance(pos, vel, obs, lCount, kDefaultGravity, h.profile.laserHorizonSec);
+        if (ld.action == LaserAction::CrouchSafe) ctx.nearestLaserThreat = .5f;
+        else if (ld.action != LaserAction::None && ld.action != LaserAction::StandSafe)
+            ctx.nearestLaserThreat = std::clamp(1.f - ld.tEnter / std::max(.1f, h.profile.laserHorizonSec), .25f, 1.f);
         auto& m = h.motors[id];
         if (m.team != team) ClearMotor(h, id, team);
         m.team = team;
@@ -269,7 +305,9 @@ void Think(HostState& h, float dt) {
         h.motors[ctx.id].lastZombieDelta = ctx.nearestZombieFlowDelta;
     }
     UpdateCongestion(h.nav, h.flow, h.agents, h.count);
+    const auto prevReleasedMask = ReleasedZoneMask(h);
     TickSmartZones(h.reg, h.flow, dt);
+    EmitReleasedZones(h, prevReleasedMask);
     UpdateInfluenceMaps(h.nav, h.flow, h.agents, h.count, kZombieTeam, h.influence);
     bool hasZone = false;
     float zoneMin = std::numeric_limits<float>::infinity();
@@ -292,11 +330,18 @@ void Think(HostState& h, float dt) {
         m.decision = states[i];
         m.assignment.Assign(m.decision.assignedObjectIdx, h.lastTick);
     }
+    return lCount;
 }
 
 Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now) {
     const auto& d = m.decision;
     const bool directed = d.activeAction != BotActionId::RetreatFlow && d.goalPoly < h.nav.polyCount;
+    const auto& curPoly = h.nav.polys[p];
+    const bool isNeighbor = d.goalPoly < h.nav.polyCount &&
+        (std::find(curPoly.neighbors, curPoly.neighbors + curPoly.vertCount, d.goalPoly) !=
+         curPoly.neighbors + curPoly.vertCount);
+    const bool detour = d.activeAction == BotActionId::RetreatFlow && d.goalPoly < h.nav.polyCount &&
+                        d.goalPoly != p && h.flow.nextPoly[p] != d.goalPoly && isNeighbor;
     const auto goal = directed ? d.goalPoly : h.goals[0];
     const Vec3 target = directed ? d.goalPos : h.nav.polys[goal].center;
     auto* path = m.corridor;
@@ -307,7 +352,7 @@ Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now) {
         m.destination = goal;
     }
     const bool stuck = m.stuckSec >= 1.2f;
-    if (m.len && m.searched && now < m.nextSearch) {
+    if (!detour && m.len && m.searched && now < m.nextSearch) {
         const auto tail = path[m.len-1];
         if (tail == goal) return target;
         if (m.len > 1) return h.nav.polys[tail].center;
@@ -315,15 +360,21 @@ Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now) {
     m.searched = false;
     path[0] = p;
     m.len = 1;
+    if (detour) {
+        // IAUS picked a safe neighbor instead of the flow's blocked first edge.
+        m.corridorLinks[0] = kInvalidLink;
+        path[m.len++] = d.goalPoly;
+    }
     while (m.len <= 16 && (!directed || path[m.len-1] != goal)) {
         const auto next = h.flow.nextPoly[path[m.len-1]];
-        if (next >= h.nav.polyCount || next == path[m.len-1]) break;
+        if (next >= h.nav.polyCount || next == path[m.len-1] || (detour && next == p)) break;
         m.corridorLinks[m.len-1] = h.flow.nextLink[path[m.len-1]];
         path[m.len++] = next;
     }
     m.corridorLinks[m.len-1] = kInvalidLink;
     const auto tail = path[m.len-1];
-    if ((stuck || (directed ? tail != goal : m.len == 1 && !h.flow.isGoal[p])) && now >= m.nextSearch) {
+    const bool incomplete = directed ? tail != goal : m.len == 1 && !h.flow.isGoal[p];
+    if (!detour && (stuck || incomplete) && now >= m.nextSearch) {
         m.nextSearch = now + .5;
         // A* writes a link for every polygon, even when the motor keeps just a prefix.
         auto* links = h.nav.polyCount <= kCorridorCap ? m.corridorLinks : h.routeLinks;
@@ -521,16 +572,30 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         approachingLow;
     cmd.crouch |= lowPassage || laser.action == LaserAction::CrouchSafe || (inAir && m.jumpNeedsCrouch);
     const auto& d = m.decision;
+    bool touchOnly = false;
     if (d.assignedObjectIdx >= 0 && d.assignedObjectIdx < h.reg.objectCount &&
         (d.activeAction == BotActionId::PressTrigger || d.activeAction == BotActionId::ShootBarrier)) {
         const auto& obj = h.reg.objects[d.assignedObjectIdx];
         if ((obj.flags & Active) && FinitePosition(obj.pos)) {
-            cmd.hasAimPos = true;
-            cmd.allowCombatAim = false;
-            cmd.aimPos = obj.pos;
-            const auto dist = engine::GetPlayerOrigin(id).distTo(obj.pos);
-            cmd.use = d.activeAction == BotActionId::PressTrigger && dist <= 128;
-            cmd.fire = d.activeAction == BotActionId::ShootBarrier && dist <= 900;
+            touchOnly = (obj.flags & RequiresTouch) && !(obj.flags & (RequiresUse | RequiresShoot));
+            if (touchOnly) {
+                if (!traversal.active && laser.action != LaserAction::EvadeLateral &&
+                    (obj.pos - pos).length2D() <= 96.f) {
+                    Vec3 toward = obj.pos - pos;
+                    toward.z = 0;
+                    cmd.wishVelocity = toward.normalized() * speed;
+                }
+            } else {
+                cmd.hasAimPos = true;
+                cmd.allowCombatAim = false;
+                cmd.aimPos = obj.pos;
+                const auto dist = engine::GetPlayerOrigin(id).distTo(obj.pos);
+                const bool shoot = (obj.flags & RequiresShoot) || d.activeAction == BotActionId::ShootBarrier;
+                const bool use = (obj.flags & RequiresUse) ||
+                                 (!(obj.flags & RequiresTouch) && d.activeAction == BotActionId::PressTrigger);
+                cmd.fire = shoot && dist <= 900;
+                cmd.use = use && dist <= 128;
+            }
         }
     }
     if (h.ghostLoaded && m.len > 1 && bot.polyRef < h.nav.polyCount) {
@@ -538,7 +603,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         const auto hint = QueryGhostEdgeAction(h.ghost, bot.polyRef, m.corridor[1], m.lastAction, &confidence);
         if (confidence >= .65f) {
             m.lastAction = hint;
-            if (hint == ActionPrimitive::Use && !cmd.fire) cmd.use = true;
+            if (hint == ActionPrimitive::Use && !touchOnly && !cmd.hasAimPos) cmd.use = true;
             if (!traversal.active && !inAir && laser.action == LaserAction::None) {
                 if (hint == ActionPrimitive::Jump || hint == ActionPrimitive::CrouchJump) cmd.jump = true;
                 if (hint == ActionPrimitive::CrouchJump) m.jumpNeedsCrouch = true;
@@ -590,8 +655,9 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         cmd.jump = cmd.crouch = true;
     }
     const bool accepted = engine::SetBotMotorCommand(id, &cmd);
-    if (accepted && !m.controlled) ++h.controlled;
-    if (!accepted && m.controlled) --h.controlled;
+    const uint32_t bit = 1u << (id - 1);
+    if (accepted) h.controlledMask |= bit;
+    else h.controlledMask &= ~bit;
     m.controlled = accepted;
     if (h.batch) {
         const float dist = bot.polyRef < h.nav.polyCount ? h.flow.flowDist[bot.polyRef] :
@@ -653,7 +719,7 @@ void OnMapEnd() {
     g_DisableCombatOverride = false;
     g_BypassDoorsOverride = false;
     demo_recorder::Reset();
-    engine::ClearAllBotMotorCommands();
+    ResetMotors();
     host.reset();
     hold = false;
 }
@@ -670,17 +736,27 @@ void OnPlayerDisconnect(int id) {
 void OnEntityUse(int ent, const char* targetname) {
     if (host && host->batch) host->batch->StageTriggerFired(host->tickCount, ent, false);
     RecordEntity(ent, DemoEventType::EntityUse, targetname ? targetname : "");
-    if (host && enabled) OnTriggerActivated(host->reg, host->flow, ent, targetname ? targetname : "");
+    if (!host || !enabled) return;
+    const auto prevReleasedMask = ReleasedZoneMask(*host);
+    OnTriggerActivated(host->reg, host->flow, ent, targetname ? targetname : "");
+    EmitReleasedZones(*host, prevReleasedMask);
 }
 
 void OnEntityBreakableDamage(int ent, float remainingHp) {
-    if (host && enabled) OnBreakableDamaged(host->reg, host->flow, ent, remainingHp);
+    if (!host || !enabled) return;
+    // Lethal damage can release the zone before the killed callback arrives.
+    const auto prevReleasedMask = ReleasedZoneMask(*host);
+    OnBreakableDamaged(host->reg, host->flow, ent, remainingHp);
+    EmitReleasedZones(*host, prevReleasedMask);
 }
 
 void OnEntityBreakableKilled(int ent) {
     if (host && host->batch) host->batch->StageTriggerFired(host->tickCount, ent, true);
     RecordEntity(ent, DemoEventType::BreakableKilled, "");
-    if (host && enabled) OnBreakableKilled(host->reg, host->flow, ent);
+    if (!host || !enabled) return;
+    const auto prevReleasedMask = ReleasedZoneMask(*host);
+    OnBreakableKilled(host->reg, host->flow, ent);
+    EmitReleasedZones(*host, prevReleasedMask);
 }
 
 void SetEnabled(bool value) {
@@ -773,7 +849,8 @@ BrainStatus GetStatus() {
     if (!host) return {enabled};
     const auto& n = host->nav;
     BrainStatus status{enabled, enabled && !hold, true, n.polyCount, n.offMeshCount, host->reg.objectCount,
-            host->reg.zoneCount, n.vehicleCount, host->controlled, host->lastTickUs};
+            host->reg.zoneCount, n.vehicleCount, static_cast<uint8_t>(std::popcount(host->controlledMask)),
+            host->controlledMask, host->lastTickUs};
     if (host->ghostLoaded) {
         status.ghostLoaded = true;
         status.ghostNodes = host->ghost.nodeCount;
@@ -794,17 +871,8 @@ void Tick(double now) {
     h.lastTick = now;
     if (h.batch) ++h.tickCount;
     UpdateFlowIncremental(h.nav, h.flow, kDirtyBudgetPerTick);
-    if (h.lastSlowTick < 0 || now - h.lastSlowTick >= kSlowInterval) {
-        Think(h, h.lastSlowTick < 0 ? 0.f : static_cast<float>(now - h.lastSlowTick));
-        h.lastSlowTick = now;
-    }
-    lasers::ActiveLaserSnapshot snapshots[16];
     LaserObstacle obstacles[16];
-    const auto count = lasers::CopyActiveSnapshots(snapshots, std::size(snapshots));
-    for (size_t i = 0; i < count; ++i) {
-        const auto& l = snapshots[i];
-        obstacles[i] = {l.start, l.end, l.velocity, l.radius, l.halfHeight};
-    }
+    const auto count = Think(h, now, obstacles);
     for (int i = 1; i <= TraceBatch::kBucketSize; ++i)
         Drive(h, h.bucket * TraceBatch::kBucketSize + i, now, obstacles, count);
     h.bucket = (h.bucket + 1) % 8;

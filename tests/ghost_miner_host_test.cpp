@@ -38,6 +38,13 @@ DemoRecording Demo(std::initializer_list<DemoSample> samples) {
     return d;
 }
 
+void Win(DemoRecording& d, uint16_t poly) {
+    DemoEvent win;
+    win.type = uint8_t(DemoEventType::RoundWin);
+    win.polyRef = poly;
+    d.events.push_back(win);
+}
+
 void Pair(DemoRecording& d, float delay) {
     DemoEvent use, door;
     use.type = uint8_t(DemoEventType::EntityUse);
@@ -142,6 +149,7 @@ void Paths(NavMeshData& nav) {
     auto path = Demo({Sample(0,0), Sample(1,80), Sample(2,160), Sample(3,160,100),
                       Sample(4,160,200)});
     DemoRecording demos[]{path, path};
+    Win(demos[0], 4);
     demos[1].samples[0].feetPos.x = 2;
     GhostGraphData g;
     MineStats stats;
@@ -149,16 +157,54 @@ void Paths(NavMeshData& nav) {
     CHECK(stats.simplifiedPts == 6 && stats.inputSamples == 10);
     CHECK(g.nodeCount == 3 && g.edgeCount == 2 && g.nodes[1].polyRef == 2);
     CHECK(g.edges[0].traversals == 2);
-    CHECK(g.nodes[2].utility == 1 && g.nodes[1].utility > g.nodes[0].utility);
-    CHECK(g.nodes[0].utility > 0);
-    DemoEvent win;
-    win.type = uint8_t(DemoEventType::RoundWin);
-    win.polyRef = 1;
-    path.events.push_back(win);
+    const float gamma = MineConfig{}.gamma;
+    CHECK(g.nodes[2].utility == 1.f && g.nodes[1].utility == gamma);
+    CHECK(std::abs(g.nodes[0].utility - gamma*gamma) < 1e-6f);
+    Win(path, 1);
     CHECK(MineGhostGraph(nav, &path, 1, {}, g));
     CHECK(g.polyToNode[1] < g.nodeCount && g.nodes[g.polyToNode[1]].utility == 1);
     path.bspChecksum = 99;
     CHECK(!MineGhostGraph(nav, &path, 1, {}, g));
+}
+
+void Outcomes(NavMeshData nav) {
+    GhostGraphData g;
+    // Neither vertical travel nor a long detour counts as net horizontal progress.
+    auto failed = Demo({Sample(0,0), Sample(1,800), Sample(2,511,0,500)});
+    CHECK(MineGhostGraph(nav, &failed, 1, {}, g));
+    CHECK(g.nodeCount == 3);
+    for (int i = 0; i < g.nodeCount; ++i) CHECK(g.nodes[i].utility == 0.f);
+
+    auto partial = Demo({Sample(kInvalidPoly,0,-10), Sample(0,0), Sample(2,0,512),
+                         Sample(kInvalidPoly,0,522)});
+    MineConfig cfg;
+    cfg.gamma = .8f;
+    CHECK(MineGhostGraph(nav, &partial, 1, cfg, g));
+    CHECK(g.nodeCount == 2 && g.nodes[1].polyRef == 2 && std::abs(g.nodes[1].utility - .35f) < 1e-6f);
+    CHECK(std::abs(g.nodes[0].utility - .35f*cfg.gamma) < 1e-6f);
+    nav.polys[2].flags = Passable | LethalHazard;
+    CHECK(MineGhostGraph(nav, &partial, 1, cfg, g));
+    CHECK(g.nodes[1].utility == 0.f && g.nodes[0].utility == 0.f);
+    nav.polys[2].flags = Passable;
+
+    DemoRecording demos[]{Demo({Sample(2,0,512), Sample(3,100,512)}), partial};
+    Win(demos[0], 3);
+    CHECK(MineGhostGraph(nav, demos, 2, cfg, g));
+    CHECK(g.nodes[0].utility == cfg.gamma); // A path to a win beats a partial goal.
+    Win(demos[0], 2);
+    CHECK(MineGhostGraph(nav, demos, 2, cfg, g));
+    CHECK(g.nodes[0].utility == 1.f); // A later partial goal cannot downgrade a win.
+}
+
+void StationaryFire(const NavMeshData& nav) {
+    auto firing = Demo({Sample(0,0,0,0,BtnAttack), Sample(0,63,0,100)});
+    GhostGraphData g;
+    MineStats stats;
+    CHECK(MineGhostGraph(nav, &firing, 1, {}, g, &stats));
+    CHECK(stats.holdPolys == 0 && g.polyHoldAffinity[0] == 0.f && g.nodes[0].holdAffinity == 0.f);
+    firing.samples.back().feetPos.x = 64;
+    CHECK(MineGhostGraph(nav, &firing, 1, {}, g, &stats));
+    CHECK(stats.holdPolys == 1 && g.polyHoldAffinity[0] == 1.f);
 }
 
 void Junction(NavMeshData& nav) {
@@ -233,6 +279,53 @@ void Evidence(NavMeshData& nav) {
     CHECK(g.linkCount == 3 && g.causals[0].observations == 2 && g.causals[0].observedDelaySec == 4.5f);
 }
 
+void FullLinkTable(NavMeshData nav) {
+    auto link = [](OffMeshType type, uint16_t from, uint16_t to) {
+        OffMeshLink l;
+        l.type = uint8_t(type);
+        l.startPoly = from;
+        l.endPoly = to;
+        return l;
+    };
+    using enum OffMeshType;
+    auto& links = nav.offMeshLinks;
+    links.assign(kMaxOffMeshLinks, link(Ladder, 0, 1));
+    nav.offMeshCount = kMaxOffMeshLinks;
+    nav.polys[1].vertCount = 1;
+    nav.polys[1].neighbors[0] = 2;
+    nav.polys[3].vertCount = 1;
+    nav.polys[3].neighbors[0] = 4;
+    links[10] = link(Jump, 1, 2); // Redundant walk neighbor, safe to replace.
+    links[20] = link(Jump, 2, 3); // Unique bridge jump, must never be evicted.
+    links[30] = link(CrouchJump, 3, 4); // Redundant walk neighbor, safe to replace.
+    links[40] = link(Jump, 4, 5);
+    links.back() = link(Teleport, 5, 0);
+    GhostGraphData g;
+    g.discoveredLinks[0] = link(Jump, 0, 3);
+    g.discoveredLinks[1] = link(CrouchJump, 0, 4);
+    g.discoveredLinks[2] = links[40];
+    g.linkCount = 3;
+    NavInfluenceSoA inf;
+    SmartObjectRegistry reg;
+    for (int i = 0; i < 2; ++i) {
+        ApplyGhostToNavAndInfluence(g, nav, inf, reg);
+        CHECK(links.size() == kMaxOffMeshLinks && nav.offMeshCount == links.size());
+        CHECK(links[10].startPoly == 0 && links[10].endPoly == 4 && links[10].type == uint8_t(CrouchJump));
+        CHECK(links[20].startPoly == 2 && links[20].endPoly == 3);
+        CHECK(links[30].startPoly == 0 && links[30].endPoly == 3 && links[30].type == uint8_t(Jump));
+        CHECK(links[40].startPoly == 4 && links[40].endPoly == 5);
+        CHECK(links.back().type == uint8_t(Teleport) && links[links.size()-2].type == uint8_t(Ladder));
+    }
+
+    // With only protected jumps and non-jump links left, skip further imports.
+    links[20] = link(VehicleBoard, 2, 3);
+    g.discoveredLinks[g.linkCount++] = link(Jump, 0, 5);
+    ApplyGhostToNavAndInfluence(g, nav, inf, reg);
+    CHECK(links.size() == kMaxOffMeshLinks && nav.offMeshCount == links.size());
+    CHECK(links[20].type == uint8_t(VehicleBoard));
+    CHECK(std::ranges::none_of(links, [](const auto& l) { return l.startPoly == 0 && l.endPoly == 5; }));
+}
+
 void GhostBias() {
     NavMeshData nav;
     nav.polyCount = 2;
@@ -291,6 +384,7 @@ void Capacity() {
     DemoRecording route;
     for (uint16_t i = 0; i <= 100; ++i)
         route.samples.push_back(Sample(i, 100.f*i, 0, (i%2)*100.f));
+    Win(route, 100);
     CHECK(MineGhostGraph(nav, &route, 1, {}, g));
     CHECK(g.nodeCount == 101 && g.edgeCount == 100);
     CHECK(std::abs(g.nodes[0].utility-std::pow(.95f, 100)) < 1e-6);
@@ -304,6 +398,9 @@ int main() {
     nav.bspChecksum = 123;
     Formats();
     Paths(nav);
+    Outcomes(nav);
+    StationaryFire(nav);
+    FullLinkTable(nav);
     Junction(nav);
     Evidence(nav);
     GhostBias();

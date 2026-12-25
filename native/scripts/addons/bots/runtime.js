@@ -86,6 +86,24 @@ function isNativeBrainActive() {
   return Boolean(reze.bots?.brainStatus?.()?.active);
 }
 
+function isBotNativeControlled(id, status = reze.bots?.brainStatus?.()) {
+  if (!status?.active) return false;
+  if (typeof status.controlledMask !== "number") return true;
+  return ((status.controlledMask >>> 0) & (1 << (id - 1))) !== 0;
+}
+
+function hazardBotIds() {
+  const ids = reze.bots?.list?.() ?? [];
+  const status = reze.bots?.brainStatus?.();
+  if (!status?.active) return ids;
+  return ids.filter(id => !isBotNativeControlled(id, status) &&
+    (typeof reze.players?.byId !== "function" || reze.players.byId(id)?.alive));
+}
+
+function hasUncontrolledBots() {
+  return hazardBotIds().length > 0;
+}
+
 function checkAvailable() {
   try {
     available = Boolean(
@@ -282,7 +300,7 @@ export function getStatus() {
   return {
     available,
     backend: activeBackend(),
-    brain: reze.bots?.brainStatus?.() ?? { enabled: false, active: false, navLoaded: false },
+    brain: reze.bots?.brainStatus?.() ?? { enabled: false, active: false, navLoaded: false, controlledMask: 0 },
     version,
     quota: available ? Number(reze.bots.quota?.() ?? 0) : 0,
     bots: available ? Number(reze.bots.count?.() ?? reze.bots.list?.()?.length ?? 0) : 0,
@@ -467,7 +485,8 @@ export function initBots() {
       Math.max(getCachedConfig().behavior.breakableHealthLimit, hazards?.getBreakableBossLimit?.() ?? 0),
   });
   hazards = createHazards({
-    reze,
+    // Recovery enumerates bots internally. Scope its list without changing the shared API.
+    reze: { __proto__: reze, bots: { __proto__: reze.bots, list: hazardBotIds } },
     core,
     director,
     bosses,
@@ -667,7 +686,7 @@ export function initBots() {
       }
       runSyncBehavior({ isAvailable: true });
       reconcileQuota(true);
-      if (!native) hazards.tickStuckRecovery(roundKey);
+      if (!native || hasUncontrolledBots()) hazards.tickStuckRecovery(roundKey);
       updateMovementMetrics(true);
     })
   );

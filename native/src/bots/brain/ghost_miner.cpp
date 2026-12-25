@@ -168,23 +168,24 @@ void Compact(GhostGraphData& g, const Adjacency& rows) {
     }
 }
 
-// Unit reward is paid once, represented by a fixed terminal value.
 void Propagate(GhostGraphData& g, float gamma) {
-    // In-place Bellman updates in increasing distance from all goals. With a
-    // uniform discount, the first update is optimal even on paths over 64 hops.
+    // A longer route to a win can improve a shorter route to a partial goal.
     std::array<std::vector<uint16_t>, kMaxGhostNodes> incoming;
     std::vector<uint16_t> queue;
     for (uint16_t i = 0; i < g.nodeCount; ++i) {
         const auto& n = g.nodes[i];
-        if (n.utility == 1) queue.push_back(i);
+        if (n.utility > 0.f) queue.push_back(i);
         for (int j = 0; j < n.edgeCount; ++j)
             incoming[g.edges[n.firstEdge+j].toNode].push_back(i);
     }
+    std::ranges::sort(queue, [&](uint16_t a, uint16_t b) {
+        return g.nodes[a].utility > g.nodes[b].utility;
+    });
     for (size_t head = 0; head < queue.size(); ++head) {
         const auto to = queue[head];
         const float candidate = gamma*g.nodes[to].utility;
         for (auto from : incoming[to]) {
-            if (candidate <= g.nodes[from].utility) continue;
+            if (candidate <= g.nodes[from].utility + 1e-6f) continue;
             g.nodes[from].utility = candidate;
             queue.push_back(from);
         }
@@ -194,10 +195,9 @@ void Propagate(GhostGraphData& g, float gamma) {
 using Delays = std::array<std::vector<float>, kMaxGhostCausals>;
 
 void Events(const DemoRecording& demo, const MineConfig& cfg, uint16_t polys,
-            GhostGraphData& g, Delays& delays, std::array<bool, kMaxPolys>& wins) {
+            GhostGraphData& g, Delays& delays) {
     for (const auto& door : demo.events) {
         if (door.polyRef >= polys) continue;
-        if (door.type == uint8_t(DemoEventType::RoundWin)) wins[door.polyRef] = true;
         if (door.type != uint8_t(DemoEventType::DoorUnblocked)) continue;
         for (const auto& use : demo.events) {
             if (use.type != uint8_t(DemoEventType::EntityUse) || !use.targetname[0]) continue;
@@ -220,20 +220,36 @@ void Events(const DemoRecording& demo, const MineConfig& cfg, uint16_t polys,
 
 using Holds = std::array<double, kMaxPolys>;
 
-void Trace(const Samples& samples, const MineConfig& cfg, const std::array<bool, kMaxPolys>& wins,
+void Trace(const NavMeshData& nav, const DemoRecording& demo, const MineConfig& cfg,
            GhostGraphData& g, Adjacency& rows, Holds& holds, MineStats& stats) {
+    const auto& samples = demo.samples;
+    auto valid = [](const DemoSample& s) { return s.polyRef != kInvalidPoly; };
+    const auto first = std::ranges::find_if(samples, valid);
+    if (first == samples.end()) return;
+    const auto last = std::find_if(samples.rbegin(), samples.rend(), valid);
+    const float displacement = (last->feetPos - first->feetPos).length2D();
+    std::array<bool, kMaxPolys> wins{};
+    bool won = false;
+    for (const auto& event : demo.events) {
+        if (event.type != uint8_t(DemoEventType::RoundWin)) continue;
+        won = true;
+        if (event.polyRef < nav.polyCount) wins[event.polyRef] = true;
+    }
+
     auto keep = Simplify(samples, cfg.rdpEpsilon);
+    // Off-mesh samples can extend beyond either end of the usable path.
+    keep[first - samples.begin()] = keep[last.base() - samples.begin() - 1] = true;
     std::array<bool, kMaxPolys> anchored{};
     uint16_t from = kInvalidPoly;
     size_t begin = 0;
-    bool won = false;
     for (size_t i = 0; i < samples.size(); ++i) {
         const auto& s = samples[i];
         if (keep[i]) ++stats.simplifiedPts;
         const auto p = s.polyRef;
         if (p == kInvalidPoly) continue;
         const bool firing = (s.buttons & BtnAttack) && s.vel.length2D() < 0.2f*kDefaultRunSpeed;
-        if (firing && i+1 < samples.size()) holds[p] += double(samples[i+1].timeSec)-s.timeSec;
+        if (displacement >= 64.f && firing && i+1 < samples.size())
+            holds[p] += double(samples[i+1].timeSec)-s.timeSec;
         // Preserve stationary evidence and explicit goals even on straight paths.
         if (!keep[i] && (anchored[p] || (!firing && !wins[p]))) continue;
         anchored[p] = true;
@@ -242,16 +258,15 @@ void Trace(const Samples& samples, const MineConfig& cfg, const std::array<bool,
             from = kInvalidPoly;
             continue;
         }
-        if (wins[p]) {
-            g.nodes[to].utility = 1;
-            won = true;
-        }
+        if (wins[p]) g.nodes[to].utility = 1.f;
         if (to == from) continue;
         if (from != kInvalidPoly) Observe(rows[from], to, samples, begin, i, g.edgeCount);
         from = to;
         begin = i;
     }
-    if (!won && from != kInvalidPoly) g.nodes[from].utility = 1;
+    if (!won && from != kInvalidPoly && displacement >= 512.f
+        && !(nav.polys[last->polyRef].flags & LethalHazard))
+        g.nodes[from].utility = std::max(g.nodes[from].utility, 0.35f);
 }
 
 void Summarize(GhostGraphData& g, Delays& delays, const Holds& holds, MineStats& stats) {
@@ -315,9 +330,8 @@ bool MineGhostGraph(const NavMeshData& nav, const DemoRecording* demos, size_t d
         }
         ++counts.inputDemos;
         counts.inputSamples += static_cast<uint32_t>(d.samples.size());
-        std::array<bool, kMaxPolys> wins{};
-        Events(d, cfg, nav.polyCount, graph, delays, wins);
-        Trace(d.samples, cfg, wins, graph, rows, holds, counts);
+        Events(d, cfg, nav.polyCount, graph, delays);
+        Trace(nav, d, cfg, graph, rows, holds, counts);
         Discover(nav, graph, d.samples);
     }
     Compact(graph, rows);

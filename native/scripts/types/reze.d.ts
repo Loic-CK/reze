@@ -1308,6 +1308,8 @@ declare module "reze" {
     zoneCount: number;
     vehicleCount: number;
     controlledBots: number;
+    /** Bit (id - 1) is set while the native brain controls this bot. */
+    controlledMask?: number;
     lastTickUs: number;
   }
 

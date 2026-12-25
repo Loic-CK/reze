@@ -4,10 +4,32 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstring>
 #include <limits>
+#include <numbers>
 
 namespace reze::bot_brain {
+
+Vec3 RadialSlotPosition(const NavMeshData& nav, uint16_t anchor, int slot, int count) {
+    const auto& poly = nav.polys[anchor];
+    if (!slot) return poly.center;
+    const float angle = 2.f * std::numbers::pi_v<float> * float(slot) / float(count);
+    const Vec3 direction{std::cos(angle), std::sin(angle), 0};
+    float radius = 44.f;
+    // Clip the ray to the convex polygon itself, including diagonal edges inside its AABB.
+    for (int e = 0; e < poly.vertCount; ++e) {
+        const Vec3 a = nav.verts[poly.verts[e]];
+        const Vec3 edge = nav.verts[poly.verts[(e+1)%poly.vertCount]] - a;
+        const Vec3 toEdge = a - poly.center;
+        const float cross = edge.x * direction.y - edge.y * direction.x;
+        if (std::abs(cross) < 1e-6f) continue;
+        const float distance = (edge.x * toEdge.y - edge.y * toEdge.x) / cross;
+        if (distance > 0) radius = std::min(radius, .9f * distance);
+    }
+    return poly.center + direction * radius;
+}
+
 namespace {
 
 bool Valid(const SmartObjectRegistry& reg, int idx) {
@@ -54,10 +76,52 @@ int ExistingBarrier(const SmartObjectRegistry& reg, int bsp) {
     return -1;
 }
 
+uint16_t LocateBase(const NavMeshData& nav, Vec3 pos, Vec3 mins, Vec3 maxs) {
+    auto p = LocatePoly(nav, pos, 160.f);
+    if (p < nav.polyCount) return p;
+    p = LocatePoly(nav, {pos.x, pos.y, mins.z}, 256.f);
+    if (p < nav.polyCount) return p;
+    const Vec3 base{.5f*(mins.x+maxs.x), .5f*(mins.y+maxs.y), mins.z};
+    if (base.x == pos.x && base.y == pos.y) return kInvalidPoly;
+    return LocatePoly(nav, base, 256.f);
+}
+
+void AssignSpatialSlots(const NavMeshData& nav, const NavMeshFlowSoA& flow, SmartObject& obj,
+                        float flowMin = -1.f, float flowMax = -1.f) {
+    const int count = std::min<int>(obj.maxSlots, kMaxSmartObjectSlots);
+    const auto& anchor = nav.polys[obj.linkedPoly];
+    obj.slotPos[0] = obj.activityTag == DefendChoke ? anchor.center : obj.pos;
+    obj.slotPoly[0] = obj.linkedPoly;
+    int s = 1;
+    auto addNeighbors = [&](bool inZoneOnly) {
+        for (int e = 0; e < anchor.vertCount && s < count; ++e) {
+            const auto q = anchor.neighbors[e];
+            if (q >= nav.polyCount || !(flow.polyFlags[q] & Passable) ||
+                (flow.polyFlags[q] & (LethalHazard | BlockedDoor | BlockedBreakable)) ||
+                !FinitePosition(nav.polys[q].center)) continue;
+            if (inZoneOnly && !(flow.flowDist[q] >= flowMin && flow.flowDist[q] <= flowMax))
+                continue;
+            if (std::find(obj.slotPoly, obj.slotPoly+s, q) != obj.slotPoly+s) continue;
+            // A boarding origin can already occupy the neighboring dock's center.
+            if ((nav.polys[q].center - obj.slotPos[0]).lengthSq() < 1.f) continue;
+            obj.slotPoly[s] = q;
+            obj.slotPos[s++] = nav.polys[q].center;
+        }
+    };
+    if (flowMin >= 0 && flowMax >= flowMin && std::isfinite(flowMax)) addNeighbors(true);
+    addNeighbors(false);
+    for (; s < count; ++s) {
+        obj.slotPoly[s] = obj.linkedPoly;
+        obj.slotPos[s] = RadialSlotPosition(nav, obj.linkedPoly, s, count);
+        if ((obj.slotPos[s] - obj.slotPos[0]).lengthSq() < 1.f)
+            obj.slotPos[s] = (obj.slotPos[s] + anchor.center) * .5f;
+    }
+}
+
 void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshData& nav,
           NavMeshFlowSoA& flow, SmartObjectRegistry& reg) {
     if (door.startOpen || door.passable) return;
-    const auto p = LocatePoly(nav, door.centroid, 160);
+    const auto p = LocateBase(nav, door.centroid, door.mins, door.maxs);
     if (p >= nav.polyCount) return;
     const BspActivatorLink* act = nullptr;
     uint16_t source = kInvalidPoly;
@@ -66,7 +130,7 @@ void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshDat
             a.method != BspActivationMethod::Touch) continue;
         const auto* b = Barrier(graph, a);
         if (b && (b->triggerOnly || FiniteOrZero(b->health) <= 0)) continue;
-        source = LocatePoly(nav, a.activatorPos, 160);
+        source = LocateBase(nav, a.activatorPos, a.activatorPos, a.activatorPos);
         if (source < nav.polyCount) {
             act = &a;
             break;
@@ -183,13 +247,23 @@ void SynthesizeSmartObjects(const BspCausalGraph& causal, const NavMeshData& nav
     for (const auto& v : causal.vehicles) {
         if (reg.objectCount >= kMaxSmartObjects) break;
         if (!FinitePosition(v.boardingOrigin)) continue;
+        int modelIdx = -1;
+        if (!v.model.empty() && v.model[0] == '*') {
+            const auto end = v.model.data() + v.model.size();
+            const auto [ptr, ec] = std::from_chars(v.model.data()+1, end, modelIdx);
+            if (ec != std::errc{} || ptr != end) modelIdx = -1;
+        }
+        const int expected = modelIdx >= 0 ? modelIdx : v.bspIndex;
         int16_t idx = -1;
         uint16_t p = kInvalidPoly;
+        float nearest = 64.f;
         for (size_t j = 0; j < nav.vehicles.size() && j < kMaxVehicles; ++j) {
             const auto& mesh = nav.vehicles[j];
             if (mesh.dockWorldPoly >= nav.polyCount) continue;
-            const bool match = v.bspIndex >= 0 && mesh.bspModelIndex == v.bspIndex;
-            if (!match && !(mesh.dockWorldPos.distTo(v.boardingOrigin) <= 1.f)) continue;
+            const bool match = expected >= 0 && mesh.bspModelIndex == expected;
+            const float distance = mesh.dockWorldPos.distTo(v.boardingOrigin);
+            if (!match && !(distance <= nearest)) continue;
+            nearest = distance;
             idx = static_cast<int16_t>(j);
             p = mesh.dockWorldPoly;
             if (match) break;
@@ -200,6 +274,16 @@ void SynthesizeSmartObjects(const BspCausalGraph& causal, const NavMeshData& nav
         o.vehicleIdx = idx;
         o.boundsMin = v.mins;
         o.boundsMax = v.maxs;
+    }
+    // Wait until every door and breakable has marked its blocked polygon.
+    for (int i = 0; i < reg.zoneCount; ++i) {
+        const auto& z = reg.zones[i];
+        AssignSpatialSlots(nav, flow, reg.objects[z.defendObjectIdx], z.flowMin, z.flowMax);
+    }
+    for (int i = 0; i < reg.objectCount; ++i) {
+        auto& o = reg.objects[i];
+        if (o.activityTag == ShootBarrier || o.activityTag == BoardVehicle)
+            AssignSpatialSlots(nav, flow, o);
     }
 }
 

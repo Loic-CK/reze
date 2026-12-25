@@ -5582,6 +5582,14 @@
           },
           {
             "kind": "property",
+            "name": "controlledMask",
+            "description": "Bit (id - 1) is set while the native brain controls this bot.",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
             "name": "lastTickUs",
             "description": "",
             "readonly": false,

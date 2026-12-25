@@ -122,6 +122,9 @@ void Objects() {
     CHECK(r.objects[2].activityTag == ShootBarrier && std::strlen(r.objects[2].targetname) == 63);
     CHECK(r.objects[3].activityTag == BoardVehicle && (r.objects[3].flags&VehicleBoardingOpen));
     CHECK(r.objects[3].linkedPoly == 5 && r.objects[3].vehicleIdx == 0);
+    CHECK(r.objects[2].slotPoly[0] == 3 && r.objects[2].slotPoly[1] == 4);
+    CHECK(r.objects[3].slotPoly[0] == 5 && r.objects[3].slotPos[0].distTo(graph.vehicles[0].boardingOrigin) == 0);
+    CHECK(r.objects[3].slotPos[1].distTo(r.objects[3].slotPos[0]) > 1);
     CHECK(ClaimSlot(r,-1,1,1) < 0 && ClaimSlot(r,0,-1,1) < 0 && ClaimSlot(r,0,1,nanValue) < 0);
     CHECK(ClaimSlot(r,0,1,.3f) == 0 && a.claimedMask == 1 && !a.occupiedMask);
     CHECK(ClaimSlot(r,0,1,.5f) == 0 && a.slotScore[0] == .5f);
@@ -174,6 +177,186 @@ void Objects() {
     graph.vehicles.resize(80,graph.vehicles[0]);
     SynthesizeSmartObjects(graph,n,f,r);
     CHECK(r.zoneCount == kMaxSmartZones && r.objectCount == kMaxSmartObjects);
+}
+
+void DoorBaseAndVehicleModel() {
+    auto n = Grid(6,1);
+    auto graph = Scene(n);
+    graph.breakables.clear();
+    auto& d = graph.doors[0];
+    d.centroid.z = 400;
+    d.mins = {210,10,0};
+    d.maxs = {290,90,800};
+    d.activators[1].activatorPos.z = 220;
+    CHECK(LocatePoly(n,d.centroid,256) == kInvalidPoly);
+    auto& v = graph.vehicles[0];
+    v.bspIndex = 131;
+    v.model = "*39";
+    n.vehicleCount = 2;
+    n.vehicles.resize(2);
+    n.vehicles[0].bspModelIndex = 131;
+    n.vehicles[0].dockWorldPoly = 3;
+    n.vehicles[1].bspModelIndex = 39;
+    n.vehicles[1].dockWorldPoly = 5;
+    NavMeshFlowSoA f;
+    SmartObjectRegistry r;
+    auto synthesize = [&] {
+        InitFlowState(n,f);
+        SynthesizeSmartObjects(graph,n,f,r);
+        CHECK(r.zoneCount == 1 && r.zones[0].doorPoly == 2 && (f.polyFlags[2]&BlockedDoor));
+        CHECK(r.objects[0].activityTag == PressTrigger && r.objects[0].linkedPoly == 1);
+        CHECK(r.objects[2].activityTag == BoardVehicle);
+    };
+    synthesize();
+    CHECK(r.objects[2].vehicleIdx == 1 && r.objects[2].linkedPoly == 5);
+    d.centroid.x = -100; // Only the center of the base bounds is on the mesh.
+    for (const char* model : {"*39extra", "*99999999999999999999", "*"}) {
+        v.model = model;
+        synthesize();
+        CHECK(r.objects[2].vehicleIdx == 0);
+    }
+    v.model = "*40";
+    n.vehicles[1].dockWorldPos = v.boardingOrigin + Vec3{64,0,0};
+    synthesize();
+    CHECK(r.objects[2].vehicleIdx == 1);
+    n.vehicles[1].dockWorldPos.x += 1;
+    synthesize();
+    CHECK(r.objects[2].vehicleIdx == -1 && r.objects[2].linkedPoly == 4);
+}
+
+void BarrierAndVehicleSlots() {
+    auto n = Grid(6,1);
+    auto graph = Scene(n);
+    NavMeshFlowSoA f;
+    InitFlowState(n,f);
+    SmartObjectRegistry r;
+    NavInfluenceSoA inf;
+    SynthesizeSmartObjects(graph,n,f,r);
+    r.objects[0].entityId = -1;
+    BotTacticalContext bots[2]{};
+    BotDecisionState states[2]{};
+    for (int i = 0; i < 2; ++i) {
+        bots[i].id = i;
+        bots[i].polyRef = 3;
+        bots[i].pos = n.polys[3].center;
+    }
+    auto checkSlots = [&](BotActionId action, int anchor) {
+        RunSlotAuction(n,f,inf,r,bots,2,0,states);
+        for (int i = 0; i < 2; ++i) {
+            CHECK(states[i].activeAction == action && states[i].assignedSlot == i);
+            CHECK(states[i].goalPoly == anchor + i);
+            CHECK(states[i].goalPos.distTo(n.polys[anchor+i].center) == 0);
+        }
+    };
+    checkSlots(BotActionId::ShootBarrier,3);
+    OnBreakableKilled(r,f,11);
+    checkSlots(BotActionId::BoardVehicle,4);
+}
+
+void Defenders() {
+    using A = BotActionId;
+    auto n = Grid(6,2);
+    NavMeshFlowSoA f;
+    InitFlowState(n,f);
+    uint16_t goal = 5;
+    RebuildFlowField(n,f,&goal,1);
+    auto graph = Scene(n);
+    graph.breakables.clear();
+    graph.vehicles.clear();
+    SmartObjectRegistry r;
+    NavInfluenceSoA inf;
+    // Keep the hold on the first row and test preference over earlier out-of-zone neighbors.
+    f.flowDist[7] = f.flowDist[8] = f.flowDist[2] + 700;
+    SynthesizeSmartObjects(graph,n,f,r);
+    OnTriggerActivated(r,f,10,"");
+    const auto& hold = r.objects[1];
+    CHECK(hold.slotPoly[0] == 1 && hold.slotPoly[1] == 0 && hold.slotPoly[2] == 7);
+    BotTacticalContext bots[8]{};
+    BotDecisionState states[8]{};
+    for (int i = 0; i < 8; ++i) {
+        bots[i].id = i;
+        bots[i].polyRef = 0;
+        bots[i].pos = n.polys[0].center;
+    }
+    auto checkSpread = [&](bool relocated) {
+        RunSlotAuction(n,f,inf,r,bots,8,0,states);
+        CHECK(hold.claimedMask == 0xff);
+        for (int i = 0; i < 8; ++i) {
+            const auto& s = states[i];
+            CHECK(s.activeAction == A::DefendChoke && s.assignedSlot == i);
+            CHECK(s.goalPoly == (relocated ? 6 : hold.slotPoly[i]));
+            if (!relocated) CHECK(s.goalPos.distTo(hold.slotPos[i]) == 0);
+            CHECK(IsPointInPoly2D(n,s.goalPoly,s.goalPos.x,s.goalPos.y));
+            for (int j = 0; j < i; ++j) CHECK(s.goalPos.distTo(states[j].goalPos) > 1);
+        }
+    };
+    checkSpread(false);
+    inf.holdDesirability[6] = 1;
+    checkSpread(true);
+    const float healthyDefend = states[0].actionScore;
+    const float healthyRetreat = states[0].runnerUpScore;
+    CHECK(states[0].runnerUpAction == A::RetreatFlow);
+    bots[0].healthFrac = .175f;
+    RunSlotAuction(n,f,inf,r,bots,1,2,states);
+    CHECK(states[0].activeAction == A::RetreatFlow && states[0].actionScore > healthyRetreat);
+    CHECK(states[0].runnerUpAction == A::DefendChoke && Near(states[0].runnerUpScore,.5f*healthyDefend));
+}
+
+void TriggerCommitment() {
+    using A = BotActionId;
+    auto n = Grid(6,1);
+    NavMeshFlowSoA f;
+    InitFlowState(n,f);
+    uint16_t goal = 5;
+    RebuildFlowField(n,f,&goal,1);
+    SmartObjectRegistry r;
+    NavInfluenceSoA inf;
+    auto graph = Scene(n);
+    graph.vehicles.clear();
+    SynthesizeSmartObjects(graph,n,f,r);
+    auto& button = r.objects[0];
+    auto& barrier = r.objects[2];
+    BotTacticalContext bot{.id=1,.pos=n.polys[0].center,.polyRef=0};
+    BotDecisionState state;
+    auto run = [&](float dt) { RunSlotAuction(n,f,inf,r,&bot,1,dt,&state); };
+    button.entityId = barrier.entityId = -1;
+    run(0);
+    CHECK(state.activeAction == A::RetreatFlow && !button.claimedMask && !barrier.claimedMask);
+    button.entityId = 10;
+    run(0);
+    CHECK(state.activeAction == A::PressTrigger);
+    const float inlineScore = state.actionScore;
+    button.pos = bot.pos + Vec3{0,100,0};
+    run(0);
+    CHECK(state.activeAction == A::PressTrigger && state.actionScore < inlineScore);
+    button.pos = n.polys[1].center;
+    barrier.entityId = 11;
+    barrier.pos = bot.pos; // Slightly better raw score than the committed trigger.
+    run(1);
+    CHECK(state.activeAction == A::PressTrigger && state.hysteresisActive);
+    CHECK(state.runnerUpAction == A::ShootBarrier && state.runnerUpScore > state.actionScore);
+    barrier.pos = button.pos; // At two seconds a tie still favors the current action.
+    run(1);
+    CHECK(state.activeAction == A::PressTrigger && !state.hysteresisActive);
+    CHECK(Near(state.runnerUpScore,state.actionScore));
+    barrier.pos = bot.pos;
+    run(0);
+    CHECK(state.activeAction == A::ShootBarrier && !state.hysteresisActive);
+    CHECK(state.runnerUpAction == A::PressTrigger && Near(state.runnerUpScore,inlineScore));
+    run(12);
+    CHECK(state.commitTimerSec == 10 && !state.hysteresisActive);
+    barrier.entityId = -1;
+    run(0);
+    CHECK(state.activeAction == A::PressTrigger && state.commitTimerSec == 0);
+    run(7.75f);
+    CHECK(state.activeAction == A::PressTrigger && Near(state.commitTimerSec,7.75f));
+    run(.25f);
+    CHECK(state.activeAction == A::RetreatFlow && !button.claimedMask && !state.hysteresisActive);
+    CHECK(state.cooldown[static_cast<size_t>(A::PressTrigger)] > 0 && state.commitTimerSec == 0);
+    run(0);
+    CHECK(state.activeAction == A::RetreatFlow);
+    run(.5f);
+    CHECK(state.activeAction == A::PressTrigger);
 }
 
 void Influence() {
@@ -317,7 +500,7 @@ void Auction() {
     CHECK(s[0].activeAction == A::PressTrigger);
     CHECK(s[0].hysteresisActive && s[0].runnerUpAction == A::BoardVehicle && Near(s[0].runnerUpScore,1));
     tuned({.commitBonus=.1f});
-    CHECK(!s[0].hysteresisActive && s[0].runnerUpAction == A::RetreatFlow);
+    CHECK(!s[0].hysteresisActive && s[0].runnerUpAction == A::PressTrigger);
     CHECK(s[0].activeAction == A::BoardVehicle);
     tuned({.vehicleBias=2});
     CHECK(Near(s[0].actionScore,2));
@@ -370,6 +553,10 @@ void Auction() {
 int main() {
     Curves();
     Objects();
+    DoorBaseAndVehicleModel();
+    BarrierAndVehicleSlots();
+    Defenders();
+    TriggerCommitment();
     Influence();
     DangerHorizon();
     Auction();

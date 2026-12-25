@@ -11,6 +11,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Implemented ReZE Native bot brain Phase 4 (per-bot JS/C++ authority,
+  multi-point spatial slots, smart-object/IAUS fixes & outcome-aware ghost
+  mining):
+  - Added per-bot `controlledMask` across `BrainStatus` (`engine_api.h`,
+    `brain_host.cpp`), `Bots_brainStatus` (`native/src/js_bindings/bots.cpp`),
+    `BotBrainStatus` (`native/scripts/types/reze.d.ts`, regenerated
+    `docs/REZE_API.md` & `docs/reze-api.json`), and
+    `native/scripts/addons/bots/runtime.js` so JS stuck recovery only runs for
+    uncontrolled bots without overriding C++-owned motors.
+  - Added tall-door base-poly centroid fallback (`LocateBase`), vehicle
+    `model="*N"` → `bspModelIndex` matching, and multi-point spatial slot
+    allocation (`slotPos`/`slotPoly`) for `DefendChoke`, `ShootBarrier`, and
+    `BoardVehicle` (`tactical_types.h`, `smart_objects.cpp`, `iaus.cpp`).
+  - Rejected unbound BSP interactive smart objects while preserving ghost
+    triggers, replaced constant `PressTrigger` secondary consideration with
+    `LineProximity`, integrated live `healthFrac` and `nearestLaserThreat`
+    IAUS inputs, decayed commitment bonuses cleanly to `1.0` with an `8s`
+    `PressTrigger` timeout, fixed `RetreatFlow` respecting adjacent
+    `d.goalPoly` detours, dispatched `RequiresTouch` (close approach only) /
+    `RequiresShoot` / `RequiresUse`, and emitted `DoorUnblocked` causality
+    events (`brain_host.cpp`).
+  - Made ghost mining outcome-aware (`ghost_miner.cpp`: removed blind
+    last-node `utility = 1.0`, capped partial progress at `0.35`, gated
+    stationary-firing `holdAffinity` on `>= 64u` displacement) and protected
+    unique bridge jumps when replacing redundant links at `kMaxOffMeshLinks`
+    (`ghost_io.cpp`).
+
 - Implemented ReZE Native bot brain Phase 3 (complete telemetry, live event
   emitters, stage-specific checkpoints, fault-injection suite & strict
   optimizer/SPRT gates):

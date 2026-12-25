@@ -1064,23 +1064,24 @@ Cancellable: **no**. Native mutable fields: none.
 
 ### `BotBrainStatus`
 
-| Kind | Member |
-|---|---|
-| property | `ghostLoaded: boolean` |
-| property | `ghostNodes: number` |
-| property | `ghostLinks: number` |
-| property | `recording: boolean` |
-| property | `recordedSamples: number` |
-| property | `enabled: boolean` |
-| property | `active: boolean` |
-| property | `navLoaded: boolean` |
-| property | `polyCount: number` |
-| property | `offMeshCount: number` |
-| property | `objectCount: number` |
-| property | `zoneCount: number` |
-| property | `vehicleCount: number` |
-| property | `controlledBots: number` |
-| property | `lastTickUs: number` |
+| Kind | Member | Description |
+|---|---|---|
+| property | `ghostLoaded: boolean` |  |
+| property | `ghostNodes: number` |  |
+| property | `ghostLinks: number` |  |
+| property | `recording: boolean` |  |
+| property | `recordedSamples: number` |  |
+| property | `enabled: boolean` |  |
+| property | `active: boolean` |  |
+| property | `navLoaded: boolean` |  |
+| property | `polyCount: number` |  |
+| property | `offMeshCount: number` |  |
+| property | `objectCount: number` |  |
+| property | `zoneCount: number` |  |
+| property | `vehicleCount: number` |  |
+| property | `controlledBots: number` |  |
+| property | `controlledMask?: number` | Bit (id - 1) is set while the native brain controls this bot. |
+| property | `lastTickUs: number` |  |
 
 ### `BotKickOptions`
 

@@ -12,6 +12,33 @@ import install_assets as ia  # noqa: E402
 
 
 class YapbDirectorTest(unittest.TestCase):
+    def test_native_mask_limits_stuck_recovery(self):
+        # Expose the fixture's bot API in memory so the real hazards loop sees changing ownership.
+        fixture = (ROOT / "tests/yapb_director_fixture.mjs").read_text(encoding="utf-8")
+        script = fixture.replace("    source,", "    source, bots,", 1) + """
+            import assert from "node:assert/strict";
+            const f = await fixture({stateOverrides: {1: {stuckTime: 9}, 2: {stuckTime: 9}}});
+            const brain = {active: true};
+            f.bots.brainStatus = () => brain;
+            f.emit("tick_1hz"); // Legacy hosts control every bot.
+            brain.controlledMask = 3;
+            f.emit("tick_1hz");
+            assert.deepEqual(f.unstucks, []);
+            brain.controlledMask = 1;
+            f.players[1].alive = false;
+            f.emit("tick_1hz");
+            assert.deepEqual(f.unstucks, []);
+            f.players[1].alive = true;
+            f.emit("tick_1hz");
+            assert.deepEqual(f.unstucks, [2]);
+            assert.equal(f.source.namespace.getStatus().brain.controlledMask, 1);
+        """
+        result = subprocess.run(
+            ["node", "--experimental-vm-modules", "--input-type=module"], input=script,
+            cwd=ROOT / "tests", capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_yapb_director_contract(self):
         node = shutil.which("node")
         self.assertIsNotNone(node, "Node.js is required for YaPB director tests")

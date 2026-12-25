@@ -1048,6 +1048,7 @@ struct BrainStatus {
     uint8_t zoneCount = 0;
     uint8_t vehicleCount = 0;
     uint8_t controlledBots = 0;
+    uint32_t controlledMask = 0; // Bit (id - 1) owns the motor for that player slot.
     double lastTickUs = 0.0;
     bool ghostLoaded = false;
     uint16_t ghostNodes = 0, ghostLinks = 0;

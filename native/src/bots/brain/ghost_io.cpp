@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <span>
 #include <type_traits>
 #include <utility>
 
@@ -66,6 +67,57 @@ bool Name(auto& io, auto& name) {
 }
 
 bool Poly(uint16_t p) { return p < kMaxPolys || p == kInvalidPoly; }
+
+bool SameLink(const OffMeshLink& a, const OffMeshLink& b) {
+    return a.type == b.type && a.startPoly == b.startPoly && a.endPoly == b.endPoly;
+}
+
+bool WalkNeighbor(const NavMeshData& nav, const OffMeshLink& link) {
+    if (link.startPoly >= nav.polys.size() || link.endPoly >= nav.polyCount) return false;
+    const auto& p = nav.polys[link.startPoly];
+    for (int i = 0; i < p.vertCount && i < kMaxVertsPerPoly; ++i)
+        if (p.neighbors[i] == link.endPoly) return true;
+    return false;
+}
+
+void ImportLinks(const GhostGraphData& g, NavMeshData& nav) {
+    auto& links = nav.offMeshLinks;
+    if (links.size() > kMaxOffMeshLinks) return;
+    const auto discovered = std::span(g.discoveredLinks).first(std::min<int>(g.linkCount, kMaxGhostLinks));
+    std::array<bool, kMaxOffMeshLinks> protectedSlots{};
+    bool indexed = false;
+    for (const auto& link : discovered) {
+        if (link.startPoly >= nav.polyCount || link.endPoly >= nav.polyCount || link.vehicleIdx >= nav.vehicleCount)
+            continue;
+        if (std::ranges::any_of(links, [&](const auto& other) { return SameLink(link, other); })) continue;
+        if (links.size() < kMaxOffMeshLinks) {
+            links.push_back(link);
+            continue;
+        }
+
+        // Protect existing human links even if they occur later in this recording.
+        if (!indexed) {
+            for (size_t i = 0; i < links.size(); ++i)
+                protectedSlots[i] = std::ranges::any_of(discovered, [&](const auto& other) {
+                    return SameLink(links[i], other);
+                });
+            indexed = true;
+        }
+        size_t slot = links.size();
+        for (size_t i = links.size(); i-- > 0;) {
+            const auto type = OffMeshType(links[i].type);
+            if (protectedSlots[i] || (type != OffMeshType::Jump && type != OffMeshType::CrouchJump)) continue;
+            if (WalkNeighbor(nav, links[i])) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot == links.size()) break;
+        links[slot] = link;
+        protectedSlots[slot] = true;
+    }
+    nav.offMeshCount = static_cast<uint16_t>(links.size());
+}
 
 bool Demo(auto& io, auto& demo) {
     uint32_t magic = 0x4d445a52; // RZDM
@@ -220,17 +272,7 @@ void ApplyGhostToNavAndInfluence(const GhostGraphData& g, NavMeshData& nav,
     for (int p = 0; p < nav.polyCount; ++p)
         inf.holdAffinity[p] = std::clamp(std::max(FiniteOrZero(inf.holdAffinity[p]),
                                                   FiniteOrZero(g.polyHoldAffinity[p])), 0.f, 1.f);
-    for (int i = 0; i < g.linkCount && i < kMaxGhostLinks; ++i) {
-        if (nav.offMeshCount >= kMaxOffMeshLinks || nav.offMeshLinks.size() != nav.offMeshCount) break;
-        const auto& l = g.discoveredLinks[i];
-        if (l.startPoly >= nav.polyCount || l.endPoly >= nav.polyCount || l.vehicleIdx >= nav.vehicleCount)
-            continue;
-        if (std::ranges::any_of(nav.offMeshLinks, [&](const auto& other) {
-            return other.type == l.type && other.startPoly == l.startPoly && other.endPoly == l.endPoly;
-        })) continue;
-        nav.offMeshLinks.push_back(l);
-        ++nav.offMeshCount;
-    }
+    ImportLinks(g, nav);
     for (int i = 0; i < g.causalCount && i < kMaxGhostCausals; ++i) {
         if (reg.objectCount >= kMaxSmartObjects || reg.zoneCount >= kMaxSmartZones) break;
         const auto& c = g.causals[i];

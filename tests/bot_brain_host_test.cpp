@@ -553,12 +553,10 @@ void Lasers() {
 } // namespace
 
 namespace {
-bool ticking = false, visible = true, beam = false, crouched = false, airborne = false;
-bool zombieBehind = false;
-float mockMaxSpeed = 250;
+bool ticking = false, visible = true, crouched = false, airborne = false, zombieBehind = false;
+float mockMaxSpeed = 250, mockHp = 100.f, beamHeight = 0;
 Vec3 botOffset{}, botVel{};
-int humanUser = 42;
-int warps = 0, logs = 0, traces = 0;
+int humanUser = 42, warps = 0, logs = 0, traces = 0;
 std::array<reze::engine::BotMotorCommand, reze::kMaxPlayers+1> commands;
 std::array<reze::engine::BotMotorAck, reze::kMaxPlayers+1> acks;
 reze::BspMapData mapData;
@@ -580,8 +578,8 @@ const BspMapData& GetCurrent() { return mapData; }
 }
 namespace reze::lasers {
 size_t CopyActiveSnapshots(ActiveLaserSnapshot* out, size_t capacity) {
-    if (!beam || !capacity) return 0;
-    out[0] = {{150,0,52},{150,100,52},{-200,0,0}};
+    if (!beamHeight || !capacity) return 0;
+    out[0] = {{100,0,beamHeight},{100,100,beamHeight},{-200,0,0}};
     return 1;
 }
 }
@@ -606,6 +604,8 @@ Vec3 GetPlayerOrigin(int id) {
 Vec3 GetPlayerViewOfs(int) { return {0,0,17}; }
 Vec3 GetPlayerVelocity(int id) { return id == 1 ? botVel : Vec3{}; }
 int GetPlayerFlags(int) { return (airborne ? 0 : 1 << 9) | (crouched ? 1 << 14 : 0); }
+float GetPlayerHealth(int) { return mockHp; }
+float GetPlayerMaxHealth(int) { return 100.f; }
 float GetPlayerMaxSpeed(int) { return mockMaxSpeed; }
 std::vector<int> FindEntitiesByClass(const char*) { return {100}; }
 std::string GetEntityModel(int) { return "*3"; }
@@ -652,11 +652,7 @@ void Runtime() {
     CHECK(!GetStatus().active && logs == 0);
     loadMesh("ze-1.X");
     CHECK(GetStatus().active && GetStatus().polyCount == 3 && logs == 1);
-    auto tick = [](double t) {
-        ticking = true;
-        Tick(t);
-        ticking = false;
-    };
+    auto tick = [](double t) { ticking = true; Tick(t); ticking = false; };
     auto tickAll = [&](double t) {
         for (int bucket = 0; bucket < 8; ++bucket) tick(t + bucket*.001);
     };
@@ -680,31 +676,26 @@ void Runtime() {
     CHECK(!aimAfterStall(5) && aimAfterStall(200));
     zombieBehind = false;
     CHECK(SetProfile({}));
-    OnRoundStart();
-    tick(10);
+    OnRoundStart(); tick(10);
     CHECK(commands[1].active && commands[1].wishVelocity.x > 240 && commands[1].allowCombatAim);
     CHECK(std::abs(commands[1].expiresAt - 10.15) < .001 && !commands[32].active);
     for (int i = 1; i < 8; ++i) tick(10+i*.001);
-    CHECK(commands[32].active && GetStatus().controlledBots == 2);
+    CHECK(commands[32].active && GetStatus().controlledBots == 2 && GetStatus().controlledMask == 0x80000001u);
     OnPlayerDisconnect(32);
-    CHECK(!commands[32].active && GetStatus().controlledBots == 1);
-    SetHold(true);
-    tick(11);
-    CHECK(!GetStatus().active && !commands[1].active && GetStatus().controlledBots == 0);
-    SetHold(false);
-    SetEnabled(false);
-    tick(12);
+    CHECK(!commands[32].active && GetStatus().controlledBots == 1 && GetStatus().controlledMask == 1);
+    SetHold(true); tick(11);
+    CHECK(!GetStatus().active && !commands[1].active && GetStatus().controlledBots == 0 && !GetStatus().controlledMask);
+    SetHold(false); SetEnabled(false); tick(12);
     CHECK(!commands[1].active && !GetStatus().enabled && GetStatus().navLoaded);
     SetEnabled(true);
     CHECK(StartTrace(42) && GetTraceStatus().active);
     OnEntityUse(99, "open");
     SetTestOverrides(true, true);
-    beam = crouched = true;
+    beamHeight = 52; crouched = true;
     tick(13);
-    CHECK(commands[1].crouch);
-    CHECK(!commands[1].allowCombatAim);
+    CHECK(commands[1].crouch && !commands[1].allowCombatAim);
     SetTestOverrides(false, false);
-    beam = crouched = false;
+    beamHeight = 0; crouched = false;
     tick(0);
     std::string tracePath;
     uint64_t written = 0; CHECK(StopTrace(&tracePath, &written) && written >= 4);
@@ -741,19 +732,27 @@ void Runtime() {
     OnEntityBreakableKilled(100);
     for (int i = 1; i <= 8; ++i) tick(14+i*.001);
     CHECK(!commands[1].fire);
-    OnRoundStart();
-    tick(15);
+    OnRoundStart(); tick(15);
     CHECK(commands[1].fire);
-    mapData = {};
+    mapData.causal = {};
+    entity.classname = "func_button";
     auto& door = mapData.causal.doors.emplace_back();
     door.centroid = {150,50,0};
     auto& button = door.activators.emplace_back();
     button.totalDelaySec = 2;
-    button.activatorBspIndex = 7;
+    button.activatorBspIndex = entity.bspIndex;
     button.activatorTargetname = "open";
-    button.activatorPos = {75,50,36};
-    OnRoundStart();
-    tick(16);
+    button.activatorPos = {50,75,36};
+    button.method = reze::BspActivationMethod::Touch;
+    OnRoundStart(); tick(15.5);
+    CHECK(commands[1].wishVelocity.y > 240 && !commands[1].use && !commands[1].fire);
+    button.method = reze::BspActivationMethod::Shoot;
+    OnRoundStart(); tick(15.75);
+    CHECK(commands[1].hasAimPos && commands[1].fire);
+    beamHeight = 24; tickAll(15.9);
+    CHECK(!commands[1].fire && !commands[1].hasAimPos); // Imminent beam preempts shooting.
+    beamHeight = 0; button.method = reze::BspActivationMethod::Use;
+    OnRoundStart(); CHECK(StartRecording()); tick(16);
     CHECK(GetStatus().zoneCount == 1 && commands[1].use && commands[1].hasAimPos);
     CHECK(SetProfile({.combatSprintSuppress=1}));
     OnEntityUse(99, "open");
@@ -761,8 +760,14 @@ void Runtime() {
     CHECK(!commands[1].use);
     tickAll(16.25);
     CHECK(commands[1].active && !commands[1].use && commands[1].allowCombatAim); // DefendChoke
-    tickAll(18.25);
+    mockHp = 1; tickAll(16.5);
+    CHECK(commands[1].active && !commands[1].allowCombatAim); // Low HP ends the hold early.
+    mockHp = 100; tickAll(18.25);
     CHECK(commands[1].active && !commands[1].allowCombatAim); // RetreatFlow after release
+    std::string path; DemoRecording demo;
+    tickAll(18.5);
+    CHECK(StopRecording(true,&path) && LoadDemoFile(path,demo) && demo.events.size() == 2);
+    CHECK(demo.events[1].type == uint8_t(DemoEventType::DoorUnblocked) && demo.events[1].polyRef == 1);
     CHECK(SetProfile({}));
     mapData = {};
     GhostGraphData ghost;
@@ -797,10 +802,8 @@ void Runtime() {
     tick(20.1);
     OnEntityUse(77,"open");
     OnEntityBreakableKilled(99);
-    std::string path;
     uint32_t count;
     CHECK(StopRecording(true,&path,&count) && count == 2);
-    DemoRecording demo;
     CHECK(LoadDemoFile(path,demo) && demo.samples.size() == 2 && demo.events.size() == 3);
     const auto& first = demo.samples.front();
     CHECK(first.polyRef == 2 && first.feetPos.z == 0 && first.yawDeg == 34 && first.pitchDeg == 12);
@@ -818,8 +821,7 @@ void Runtime() {
     CHECK(demo.events.size() == kMaxDemoEvents && demo.events.front().entityId == 1);
     fs::rename(dir/"addons/reze/demos",dir/"saved");
     fs::create_directory_symlink(dir/"saved",dir/"addons/reze/demos");
-    CHECK(StartRecording());
-    tick(21);
+    CHECK(StartRecording()); tick(21);
     CHECK(!StopRecording(true,&path) && path.empty() && !GetStatus().recording);
     CHECK(StartRecording() && StopRecording(false));
     CHECK(!SetProfile({.commitBonus=NAN}) && !SetProfile({.vehicleBias=4.1f}));
@@ -832,8 +834,7 @@ void Runtime() {
     mesh.offMeshCount = 1;
     auto& link = mesh.offMeshLinks.emplace_back(mesh.polys[0].center,mesh.polys[1].center,0,1);
     link.type = uint8_t(OffMeshType::CrouchJump);
-    loadMesh("jump");
-    tickAll(17);
+    loadMesh("jump"); tickAll(17);
     CHECK(!commands[1].jump && commands[1].wishVelocity.x > 240);
     for (int i = 1; i <= 5; ++i) tickAll(17+i*.1);
     CHECK(commands[1].jump && commands[1].seq == 1 && commands[1].crouch);
@@ -841,7 +842,7 @@ void Runtime() {
     tickAll(17.51);
     CHECK(commands[1].crouch && !commands[1].jump);
     OnMapEnd();
-    CHECK(!GetStatus().navLoaded && !commands[1].active);
+    CHECK(!GetStatus().navLoaded && !commands[1].active && !GetStatus().controlledMask);
 
     auto setBankHeight = [&](float z) {
         mesh.worldMins.z = std::min(z,0.f);
@@ -857,13 +858,11 @@ void Runtime() {
     link.type = uint8_t(OffMeshType::Jump);
     mesh.polys[1].area = uint8_t(PolyArea::Water);
     setBankHeight(-512);
-    loadMesh("cliff");
-    tickAll(22);
+    loadMesh("cliff"); tickAll(22);
     CHECK(!commands[1].jump && commands[1].wishVelocity.x > 240); // 50 units from the drop.
     botOffset.x = 28;
     botVel.x = 200;
-    tickAll(22.1);
-    tickAll(22.11);
+    tickAll(22.1); tickAll(22.11);
     botVel = {};
     CHECK(commands[1].jump && commands[1].wishVelocity.x > 240);
     airborne = true;
@@ -879,8 +878,7 @@ void Runtime() {
     mesh.polys[0].area = uint8_t(PolyArea::Water);
     setBankHeight(16);
     botOffset = {};
-    loadMesh("swim");
-    tickAll(25);
+    loadMesh("swim"); tickAll(25);
     CHECK(commands[1].active && commands[1].jump);
     OnMapEnd();
 
@@ -888,8 +886,7 @@ void Runtime() {
     setBankHeight(208);
     mesh.offMeshCount = 1;
     mesh.offMeshLinks.push_back({{84,50,192},{116,50,208},0,1});
-    loadMesh("bank");
-    tickAll(26);
+    loadMesh("bank"); tickAll(26);
     CHECK(commands[1].jump && commands[1].wishVelocity.x > 240);
     botOffset.z = 120;
     tickAll(26.5);
@@ -903,18 +900,15 @@ void Runtime() {
     tickAll(27);
     CHECK(commands[1].active && commands[1].crouch);
     crouched = true;
-    botOffset.x = 100;
-    tickAll(27.1);
+    botOffset.x = 100; tickAll(27.1);
     CHECK(commands[1].active && commands[1].crouch);
-    botOffset.x = 170;
-    tickAll(27.2);
+    botOffset.x = 170; tickAll(27.2);
     CHECK(commands[1].active && !commands[1].crouch);
     OnMapEnd();
 
     mesh = Grid(3,1);
     loadMesh("osc");
-    botOffset = {};
-    botVel = {0,30,0};
+    botOffset = {}; botVel = {0,30,0};
     airborne = crouched = visible = false;
     tickAll(28.0);
     CHECK(commands[1].active && !commands[1].jump && commands[1].wishVelocity.x > 240);
@@ -977,6 +971,11 @@ void Runtime() {
     botOffset = {}; mockMaxSpeed = 1;
     tickAll(34); tickAll(34.5); CHECK(!commands[1].jump && !commands[1].crouch);
     mockMaxSpeed = 250; OnMapEnd();
+    // From poly 1 the flow goes east through a blocked door. IAUS chooses safe poly 0.
+    mesh = Grid(4,1); mesh.polys[2].flags |= BlockedDoor;
+    botOffset.x = 100; loadMesh("retreat"); tickAll(35);
+    CHECK(commands[1].active && commands[1].wishVelocity.x < -240);
+    botOffset = {}; OnMapEnd();
     // Water-exit AirControl drives at full maxSpeed toward s.end even when vel matches vDes.
     TraversalState ws{.phase=TraversalPhase::AirControl,.startPoly=0,.endPoly=1,.start={0,0,-20},
                       .end={64,0,0},.active=true,.inWaterExit=true};

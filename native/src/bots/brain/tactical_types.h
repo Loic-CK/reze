@@ -36,8 +36,13 @@ struct SmartObject {
     uint8_t maxSlots = 1, claimedMask = 0, occupiedMask = 0;
     int8_t slotOwner[kMaxSmartObjectSlots]{-1,-1,-1,-1,-1,-1,-1,-1};
     float slotScore[kMaxSmartObjectSlots]{};
+    Vec3 slotPos[kMaxSmartObjectSlots]{};
+    uint16_t slotPoly[kMaxSmartObjectSlots]{kInvalidPoly,kInvalidPoly,kInvalidPoly,kInvalidPoly,
+                                            kInvalidPoly,kInvalidPoly,kInvalidPoly,kInvalidPoly};
     char targetname[64]{};
 };
+
+Vec3 RadialSlotPosition(const NavMeshData& nav, uint16_t anchor, int slot, int count);
 
 struct SmartZone {
     int8_t primaryObjectIdx = -1, defendObjectIdx = -1;

@@ -382,6 +382,7 @@ JSValue Bots_brainStatus(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     JS_SetPropertyStr(ctx, result, "zoneCount", JS_NewInt32(ctx, status.zoneCount));
     JS_SetPropertyStr(ctx, result, "vehicleCount", JS_NewInt32(ctx, status.vehicleCount));
     JS_SetPropertyStr(ctx, result, "controlledBots", JS_NewInt32(ctx, status.controlledBots));
+    JS_SetPropertyStr(ctx, result, "controlledMask", JS_NewUint32(ctx, status.controlledMask));
     JS_SetPropertyStr(ctx, result, "lastTickUs", JS_NewFloat64(ctx, status.lastTickUs));
     JS_SetPropertyStr(ctx, result, "ghostLoaded", JS_NewBool(ctx, status.ghostLoaded));
     JS_SetPropertyStr(ctx, result, "ghostNodes", JS_NewInt32(ctx, status.ghostNodes));
