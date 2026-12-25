@@ -140,7 +140,7 @@ void ResetRound() {
     const auto& map = bsp::GetCurrent();
     SynthesizeSmartObjects(map.causal, h.nav, h.flow, h.reg);
     BindObjects(h.reg, map);
-    if (h.ghostLoaded) ApplyGhostToNavAndInfluence(h.ghost, h.nav, h.influence, h.reg);
+    if (h.ghostLoaded) ApplyGhostToNavAndInfluence(h.ghost, h.nav, h.influence, h.reg, &h.flow);
     if (g_BypassDoorsOverride) {
         constexpr uint16_t blocked = BlockedDoor | BlockedBreakable;
         for (uint16_t p = 0; p < h.nav.polyCount; ++p) {
@@ -497,7 +497,7 @@ void OnMapStart(const std::string& cstrikeDir, const std::string& mapName) {
     SelectGoals(*h, bsp::GetCurrent());
     BuildStaticInfluence(h->nav, h->influence);
     // Include discovered links in the incoming edge index built by InitFlowState.
-    if (h->ghostLoaded) ApplyGhostToNavAndInfluence(h->ghost, h->nav, h->influence, h->reg);
+    if (h->ghostLoaded) ApplyGhostToNavAndInfluence(h->ghost, h->nav, h->influence, h->reg, &h->flow);
     host = std::move(h);
     ResetRound();
     const auto s = GetStatus();

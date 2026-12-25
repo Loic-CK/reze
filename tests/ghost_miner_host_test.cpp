@@ -1,5 +1,6 @@
 #include "bots/brain/ghost_io.h"
 #include "bots/brain/ghost_miner.h"
+#include "bots/brain/nav_flow.h"
 #include "bots/brain/nav_io.h"
 #include "bots/brain/smart_objects.h"
 
@@ -232,6 +233,47 @@ void Evidence(NavMeshData& nav) {
     CHECK(g.linkCount == 3 && g.causals[0].observations == 2 && g.causals[0].observedDelaySec == 4.5f);
 }
 
+void GhostBias() {
+    NavMeshData nav;
+    nav.polyCount = 2;
+    nav.polys.resize(2);
+    nav.polys[0].flags = nav.polys[1].flags = Passable;
+    nav.polys[0].vertCount = 1;
+    nav.polys[0].neighbors[0] = 1;
+    nav.polys[1].center.x = 80;
+    NavMeshFlowSoA flow;
+    InitFlowState(nav, flow);
+    const uint16_t goal = 1;
+    flow.dynamicCost[0] = 10;
+    auto distance = [&] {
+        RebuildFlowField(nav, flow, &goal, 1);
+        return flow.flowDist[0];
+    };
+    const float baseline = distance();
+    CHECK(flow.ghostBias[0] == 1 && baseline == 90);
+    GhostGraphData g;
+    NavInfluenceSoA inf;
+    SmartObjectRegistry reg;
+    g.nodeCount = 3;
+    g.nodes[0].polyRef = g.nodes[1].polyRef = 0;
+    g.nodes[0].utility = .5f;
+    g.nodes[1].utility = .25f;
+    g.nodes[2].polyRef = 1;
+    g.nodes[2].utility = std::numeric_limits<float>::infinity();
+    ApplyGhostToNavAndInfluence(g, nav, inf, reg, &flow);
+    CHECK(flow.ghostBias[0] == .875f && flow.ghostBias[1] == 1);
+    CHECK(distance() == baseline - 10);
+    g.nodes[0].utility = 999.f;
+    ApplyGhostToNavAndInfluence(g, nav, inf, reg, &flow);
+    CHECK(flow.ghostBias[0] == .75f && distance() == 70);
+    flow.ghostBias[0] = -1;
+    CHECK(distance() == 70);
+    flow.ghostBias[0] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(distance() == baseline);
+    InitFlowState(nav, flow);
+    CHECK(flow.ghostBias[0] == 1);
+}
+
 void Capacity() {
     NavMeshData nav;
     nav.polyCount = kMaxGhostNodes+2;
@@ -264,6 +306,7 @@ int main() {
     Paths(nav);
     Junction(nav);
     Evidence(nav);
+    GhostBias();
     Capacity();
     std::puts("ALL PASS");
 }

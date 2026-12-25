@@ -23,7 +23,8 @@ float Penalty(const NavMeshFlowSoA& f, uint16_t u) {
 
 float Step(const NavMeshData& n, const NavMeshFlowSoA& f, uint16_t u, uint16_t v, uint16_t link) {
     float distance = n.polys[u].center.distTo(n.polys[v].center);
-    return Penalty(f,u) + (link == kInvalidPoly
+    const float bias = std::isfinite(f.ghostBias[u]) ? std::clamp(f.ghostBias[u], 0.75f, 1.0f) : 1.0f;
+    return Penalty(f, u) + bias * (link == kInvalidPoly
         ? distance * GetTerrainMultiplier(n.polys[u].area) : distance + kLinkPenalty);
 }
 
@@ -161,6 +162,7 @@ float GetTerrainMultiplier(uint8_t area) {
 
 void InitFlowState(const NavMeshData& n, NavMeshFlowSoA& f) {
     f.polyCount = n.polyCount;
+    f.ghostBias.fill(1.0f);
     f.flowDist.fill(kInf);
     f.nextPoly.fill(kInvalidPoly);
     f.polyFlags.fill(0);

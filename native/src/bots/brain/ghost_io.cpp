@@ -205,9 +205,18 @@ void RebuildGhostIndex(GhostGraphData& g) {
 }
 
 void ApplyGhostToNavAndInfluence(const GhostGraphData& g, NavMeshData& nav,
-                                 NavInfluenceSoA& inf, SmartObjectRegistry& reg) {
+                                 NavInfluenceSoA& inf, SmartObjectRegistry& reg,
+                                 NavMeshFlowSoA* flow) {
     if (nav.polyCount > kMaxPolys || (g.bspChecksum && nav.bspChecksum && g.bspChecksum != nav.bspChecksum))
         return;
+    if (flow) {
+        for (int i = 0; i < g.nodeCount && i < kMaxGhostNodes; ++i) {
+            const auto& n = g.nodes[i];
+            if (n.polyRef >= nav.polyCount || !std::isfinite(n.utility) || n.utility <= 0) continue;
+            const float discount = std::clamp(1.0f - 0.25f * std::clamp(n.utility, 0.f, 1.f), 0.75f, 1.0f);
+            flow->ghostBias[n.polyRef] = std::min(flow->ghostBias[n.polyRef], discount);
+        }
+    }
     for (int p = 0; p < nav.polyCount; ++p)
         inf.holdAffinity[p] = std::clamp(std::max(FiniteOrZero(inf.holdAffinity[p]),
                                                   FiniteOrZero(g.polyHoldAffinity[p])), 0.f, 1.f);

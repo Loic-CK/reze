@@ -236,6 +236,13 @@ def main(argv=None) -> int:
     mine.add_argument("out_path")
     mine.add_argument("demos", nargs="+")
     mine.add_argument("--navmine", default="reze_navmine")
+    gate = commands.add_parser("ghost-gate", help="inspect Stage 0 ghost candidates offline")
+    gate.add_argument("ghost_path")
+    gate.add_argument("--map", dest="map_name", required=True)
+    gate.add_argument("--trials", type=int, default=5)
+    gate.add_argument("--timeout", dest="timeout_sec", type=float, default=3.0)
+    gate.add_argument("--port-base", type=int, default=27099)
+    gate.add_argument("--dry-run", action="store_true", help="skip solo checks and quarantine all links")
     qa = commands.add_parser("qa", help="launch isolated YaPB server tests")
     qa.add_argument("maps", nargs="+")
     qa.add_argument("--port-base", type=int, default=27099)
@@ -257,11 +264,23 @@ def main(argv=None) -> int:
     opt.add_argument("--seed", type=int, default=42)
     opt.add_argument("--step-size", type=float, default=0.25)
     opt.add_argument("--dry-run", action="store_true", help="use the built-in benchmark (default)")
-    for sub in (qa, opt):
+    for sub in (qa, opt, gate):
         sub.add_argument("--out", "--output", dest="out_path", help="JSON file (default stdout)")
     args = vars(parser.parse_args(argv))
     command = args.pop("command")
     try:
+        if command == "ghost-gate":
+            if __package__:
+                from .bot_qa import ghost_gate
+            else:
+                from bot_qa import ghost_gate
+            path = validate_input_path(args.pop("ghost_path"))
+            out = args.pop("out_path")
+            if out is not None and path.resolve() == Path(out).resolve():
+                raise ValueError("report would overwrite the ghost file")
+            links = ghost_gate.load_ghost_links(path)
+            _report(ghost_gate.evaluate_candidate_links(links, **args), out)
+            return 0
         if command == "curriculum":
             if __package__:
                 from .bot_qa.curriculum import run_curriculum

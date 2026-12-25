@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 from pathlib import Path
 
 from scripts import bot_train
-from scripts.bot_qa import curriculum
+from scripts.bot_qa import curriculum, ghost_gate
 from scripts.bot_qa import trace_reader as reader
 from scripts.bot_qa.invariants import TraceKpis, attribute_failure, compute_kpis
 from scripts.bot_qa.report_html import generate_html_report, write_html_report
@@ -43,6 +43,78 @@ def event(kind, tick=0, bot=1, flags=0, detail=0):
 
 def trace(*records):
     return reader.parse_trace_bytes(header() + b"".join(records))
+
+
+class GhostGateTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "route.rezeghost"
+        data = bytearray(20 + 25 + 13 + 42 + 84)
+        struct.pack_into("<4sII4H", data, 0, b"RZGH", 1, 123, 1, 1, 1, 1)
+        struct.pack_into("<HffHB", data, 32, 7, .5, .25, 0, 1)
+        struct.pack_into("<HB", data, 45, 0, 2)
+        struct.pack_into("<6f", data, 58, 1, 2, 3, 4, 5, 6)
+        struct.pack_into("<HHff", data, 82, 7, 9, 16, 250)
+        struct.pack_into("<HBBh", data, 94, 513, 1, 0, -1)
+        struct.pack_into("<64s", data, 100, b"lever")
+        struct.pack_into("<HfH", data, 176, 9, 1.5, 2)
+        self.path.write_bytes(data)
+
+    def test_links(self):
+        self.assertEqual(ghost_gate.load_ghost_links(self.path), [
+            dict(start=[1, 2, 3], end=[4, 5, 6], start_poly=7, end_poly=9,
+                 radius=16, takeoff_speed=250, flags=513, type=1, bidirectional=False,
+                 vehicle_idx=-1)])
+        alias = self.path.with_suffix(".link")
+        alias.symlink_to(self.path)
+        with self.assertRaises(OSError):
+            ghost_gate.load_ghost_links(alias)
+        data = self.path.read_bytes()
+        for bad in (data[:-1], data + b"x", data[:90] + struct.pack("<f", math.nan) + data[94:]):
+            self.path.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                ghost_gate.load_ghost_links(self.path)
+
+    def test_solo_trials(self):
+        calls = []
+
+        def trial(link, index, port):
+            calls.append((link, index, port))
+            return link != 1 or index != 2, 3.5 if link and index == 2 else 3.0
+
+        result = ghost_gate.evaluate_candidate_links(range(3), map_name="ze_test", trial_runner=trial)
+        self.assertEqual(calls, [(link, i, 27099) for link in range(3) for i in range(5)])
+        self.assertEqual(result["admitted"], 1)
+        self.assertEqual(result["admitted_links"][0]["link"], 0)
+        self.assertEqual(result["quarantined"], 2)
+        self.assertEqual([(row["successes"], row["reason"]) for row in result["quarantined_links"]],
+                         [(4, "REQUIRES_BOOST"), (5, "TIMEOUT")])
+
+    def test_invalid_gate(self):
+        for opts in (dict(port_base=27098), dict(port_base=28000), dict(map_name="../route"),
+                     dict(trials=0), dict(timeout_sec=math.nan), dict(timeout_sec=0)):
+            with self.assertRaises(ValueError):
+                ghost_gate.evaluate_candidate_links([], dry_run=True, **{"map_name": "route", **opts})
+        with self.assertRaises(ValueError):
+            ghost_gate.evaluate_candidate_links([{}], map_name="route")
+        with self.assertRaises(ValueError):
+            ghost_gate.evaluate_candidate_links([{}], map_name="route",
+                                                trial_runner=lambda *_: (True, math.nan))
+
+    def test_gate_cli(self):
+        out = self.path.with_suffix(".json")
+        args = ["ghost-gate", str(self.path), "--map", "route", "--out", str(out),
+                "--trials", "6", "--timeout", "2.5", "--port-base", "27099"]
+        with patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(bot_train.main(args), 1)
+            self.assertEqual(bot_train.main(args + ["--dry-run", "--out", str(self.path)]), 1)
+        self.assertFalse(out.exists())
+        self.assertEqual(bot_train.main(args + ["--dry-run"]), 0)
+        report = json.loads(out.read_text())
+        self.assertEqual((report["trials"], report["timeout_sec"]), (6, 2.5))
+        self.assertEqual((report["admitted"], report["quarantined"]), (0, 1))
+        self.assertEqual(report["quarantined_links"][0]["reason"], "DRY_RUN_SKIPPED")
 
 
 class BinaryTests(unittest.TestCase):

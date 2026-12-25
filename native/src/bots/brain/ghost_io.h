@@ -17,7 +17,8 @@ bool SaveGhostFile(const std::string& path, const GhostGraphData& ghost, std::st
 bool LoadGhostFile(const std::string& path, GhostGraphData& out, std::string* err = nullptr);
 void RebuildGhostIndex(GhostGraphData& ghost);
 void ApplyGhostToNavAndInfluence(const GhostGraphData& ghost, NavMeshData& nav,
-                                 NavInfluenceSoA& inf, SmartObjectRegistry& reg);
+                                 NavInfluenceSoA& inf, SmartObjectRegistry& reg,
+                                 NavMeshFlowSoA* flow = nullptr);
 ActionPrimitive QueryGhostEdgeAction(const GhostGraphData& ghost, uint16_t fromPoly, uint16_t toPoly,
                                      ActionPrimitive prevAction, float* outConfidence = nullptr);
 

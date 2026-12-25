@@ -96,6 +96,7 @@ struct AStarScratch {
 
 struct NavMeshFlowSoA {
     std::array<float, kMaxPolys> flowDist{}, dynamicCost{}, congestion{}, aggDensity{};
+    std::array<float, kMaxPolys> ghostBias{};
     std::array<uint16_t, kMaxPolys> nextPoly{}, polyFlags{}, dirtyQueue{};
     std::array<uint8_t, kMaxPolys> isGoal{};
     std::array<Vec3, kMaxPolys> aggVel{};
