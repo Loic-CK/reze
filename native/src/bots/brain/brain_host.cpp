@@ -609,10 +609,25 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
             }
         }
     }
+    const bool standingRunup = traversal.active && !traversal.needsCrouch && !inAir &&
+                               traversal.type != OffMeshType::Ladder;
     const bool lowPassage = (bot.polyRef < h.nav.polyCount && (h.nav.polys[bot.polyRef].flags & CrouchOnly)) ||
-        approachingLow;
+        (approachingLow && !standingRunup);
     cmd.crouch |= lowPassage || laser.action == LaserAction::CrouchSafe || (inAir && m.jumpNeedsCrouch);
     const bool ladderActive = traversal.active && traversal.type == OffMeshType::Ladder;
+    bool shootingLadderHatch = false;
+    if (ladderActive && traversal.end.z > traversal.start.z &&
+        pos.z < traversal.end.z - 24.f && std::abs(vel.z) < 20.f) {
+        const auto eye = engine::GetPlayerOrigin(id) + engine::GetPlayerViewOfs(id);
+        const auto tr = engine::TraceLine(eye, {eye.x, eye.y, eye.z + 96.f}, id, true);
+        if (!tr.startSolid && !tr.allSolid && tr.hitEnt > 0 && engine::GetEntityHealth(tr.hitEnt) > 0.f) {
+            cmd.hasAimPos = true;
+            cmd.allowCombatAim = false;
+            cmd.aimPos = tr.endPos;
+            cmd.fire = true;
+            shootingLadderHatch = true;
+        }
+    }
     const auto& d = m.decision;
     bool touchOnly = false;
     if (!ladderActive && d.assignedObjectIdx >= 0 && d.assignedObjectIdx < h.reg.objectCount &&
@@ -675,7 +690,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     const float moveScale = ((flags & kDucking) || cmd.crouch) ? 0.333f : 1.f;
     const float progressThresh = std::clamp(cmd.wishVelocity.length2D() * moveScale * 0.2f, 12.f, 32.f);
     if (speed <= 10.f || traversal.phase == TraversalPhase::AirControl || traversal.phase == TraversalPhase::ConfirmTakeoff ||
-        (traversal.phase == TraversalPhase::LadderClimb && std::abs(vel.z) >= 20.f) ||
+        (traversal.phase == TraversalPhase::LadderClimb && std::abs(vel.z) >= 20.f) || shootingLadderHatch ||
         ((d.activeAction == BotActionId::DefendChoke || reachedGoal) && cmd.wishVelocity.length2D() <= 80)) {
         m.progressTime = -1;
         m.stuckSec = 0;

@@ -518,12 +518,15 @@ void Emit(const std::vector<Rect>& rects, const Grid& g, float cellHeight, bool 
         });
         if (clip) {
             // The fan center can fall between cells or below a convex ramp.
+            Span* mid = r.base;
+            for (int i = 0; i < r.w/2; ++i) mid = mid->next[East];
+            for (int i = 0; i < r.h/2; ++i) mid = mid->next[North];
+            const Vec3 midPos{g.X(r.x+r.w/2)+g.size*.5f,g.Y(r.y+r.h/2)+g.size*.5f,mid->z};
+            if (std::abs(poly.center.z - mid->z) > cellHeight) poly.center.z = mid->z;
             bool crouch = r.base->crouchOnly;
-            if (!FitFeet(*clip,poly.center,crouch)) {
-                Span* mid = r.base;
-                for (int i = 0; i < r.w/2; ++i) mid = mid->next[East];
-                for (int i = 0; i < r.h/2; ++i) mid = mid->next[North];
-                poly.center = {g.X(r.x+r.w/2)+g.size*.5f,g.Y(r.y+r.h/2)+g.size*.5f,mid->z};
+            if (!FitFeet(*clip,poly.center,crouch) || (!r.base->crouchOnly && crouch)) {
+                poly.center = midPos;
+                crouch = r.base->crouchOnly;
             }
             if (crouch) poly.flags |= CrouchOnly;
         }

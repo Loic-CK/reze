@@ -40,12 +40,16 @@ void MaskBorders(const NavMeshData& n, const NavPoly& p, Vec3 pos, float* danger
         if (inward.dot(p.center-start) < 0) inward = inward*(-1);
         float gap = inward.dot(pos-start);
         float buffer = border == kBorderDropoff ? kPlayerRadius : 4.f;
+        const auto prevNb = p.neighbors[(e + p.vertCount - 1) % p.vertCount];
+        const auto nextNb = p.neighbors[(e + 1) % p.vertCount];
+        const float padStart = prevNb < n.polyCount ? 0.f : buffer;
+        const float padEnd = nextNb < n.polyCount ? 0.f : buffer;
         for (int i = 0; i < kSteeringSectors; ++i) {
             float approach = -inward.dot(kDirs[i]);
             if (approach <= 0 || gap - kLookAhead*approach > buffer) continue;
             float t = std::max(0.f,(gap-buffer)/approach);
             float s = along.dot(pos + kDirs[i]*t - start);
-            if (s >= -buffer && s <= len+buffer) danger[i] = 1;
+            if (s >= -padStart && s <= len+padEnd) danger[i] = 1;
         }
     }
 }
@@ -196,6 +200,7 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
     if (safe((best+kSteeringSectors-1)%kSteeringSectors) && safe((best+1)%kSteeringSectors))
         FitParabolicPeakAngle(interest,best,out.angleRad);
     if (!out.allBlocked) out.direction = {std::cos(out.angleRad),std::sin(out.angleRad),0};
+    else if (g.lengthSq() > 0) out.direction = g;
     if (diagnostics && !out.allBlocked && g.lengthSq() > 0)
         out.steerDivDeg = std::acos(std::clamp(g.dot(out.direction), -1.f, 1.f)) * (180.f/kPi);
     return true;

@@ -383,6 +383,14 @@ void Context() {
     };
     // East wall at x=64, lookahead 35. Only the downstream polygon owns that wall.
     CHECK(east(25,1) == 0 && east(24,2) == 0 && east(25,2) == 1);
+    auto wk = Grid(2,1,100,40); wk.polys[0].neighbors[0] = wk.polys[0].neighbors[2] = kBorderDropoff;
+    wk.polys[1].neighbors[0] = wk.polys[1].neighbors[2] = kBorderDropoff;
+    CHECK(EvaluateContextSteering(wk,0,{80,20,0},{},{1,0,0},false,nullptr,0,1,interest,danger,out,false,false,1.5f,{},path,2));
+    CHECK(danger[0] < 1.f && !out.allBlocked);
+    auto wk2 = Grid(1,1,40,40);
+    for (int e = 0; e < 4; ++e) wk2.polys[0].neighbors[e] = kBorderDropoff;
+    CHECK(EvaluateContextSteering(wk2,0,{20,20,0},{},{3,4,0},false,nullptr,0,1,interest,danger,out,false,false,1.5f));
+    CHECK(out.allBlocked && out.steerDivDeg == 0 && Near(out.direction.x,.6f) && Near(out.direction.y,.8f));
 }
 void Funnel() {
     auto n = Grid(3,1,100,30);
@@ -598,12 +606,13 @@ void RecordBotMotorAck(int id, const BotMotorAck& ack) { acks[id] = ack; }
 bool GetBotMotorAck(int id, BotMotorAck& out) { out = acks[id]; return out.msec != 0; }
 void ClearAllBotMotorCommands() { commands.fill({}); acks.fill({}); }
 int barrierHit = -1;
-TraceLineResult TraceLine(const Vec3& eye, const Vec3&, int id, bool ignoreMonsters) {
+TraceLineResult TraceLine(const Vec3& eye, const Vec3& end, int id, bool ignoreMonsters) {
     if (id == 1 || id == 32) {
         CHECK(ignoreMonsters && eye.z == 53);
         TraceLineResult tr;
         tr.hitEnt = barrierHit;
         tr.fraction = barrierHit < 0 ? 1.f : .25f;
+        tr.endPos = eye + (end - eye) * tr.fraction;
         return tr;
     }
     CHECK(id == 2);
@@ -920,9 +929,10 @@ void Runtime() {
     mesh.offMeshLinks.push_back({.start={24,24,0},.end={120,24,0},.startPoly=0,.endPoly=2,.type=uint8_t(OffMeshType::Teleport)});
     loadMesh("blocked");
     botOffset = {-26,-26,0};
-    tickAll(32); CHECK(commands[1].active && !commands[1].wishVelocity.lengthSq());
-    tickAll(32.41); CHECK(commands[1].jump && commands[1].crouch && commands[1].wishVelocity.x > 240);
-    tickAll(33.02); CHECK(commands[1].wishVelocity.x < -240);
+    tickAll(32); CHECK(commands[1].active && commands[1].wishVelocity.lengthSq() > 0 && !commands[1].jump);
+    tickAll(32.41); const Vec3 rec0 = commands[1].wishVelocity;
+    CHECK(commands[1].jump && commands[1].crouch && rec0.length2D() > 240);
+    tickAll(33.02); CHECK(commands[1].wishVelocity.dot(rec0) < 0);
     // Frozen bot (maxSpeed = 1) must not accumulate stuckSec or jump in place.
     botOffset = {}; mockMaxSpeed = 1;
     tickAll(34); tickAll(34.5); CHECK(!commands[1].jump && !commands[1].crouch);
@@ -947,9 +957,20 @@ void Runtime() {
     tickAll(37.0); tickAll(37.5);
     CHECK(commands[1].active && commands[1].hasAimPos && !commands[1].allowCombatAim &&
           commands[1].aimPos.z > 64.f && !commands[1].jump && !commands[1].crouch);
+    botVel = {}; reze::engine::barrierHit = 55; mockEntHp = 60;
+    tickAll(37.55); tickAll(38.1);
+    CHECK(commands[1].fire && commands[1].hasAimPos && Near(commands[1].aimPos.z, 77.f) && !commands[1].jump);
+    reze::engine::barrierHit = -1; mockEntHp = 100.f;
     botOffset = {70,0,160}; botVel = {}; mockMoveType = 3;
-    tickAll(37.6); CHECK(commands[1].active && !commands[1].hasAimPos && !commands[1].jump && !commands[1].crouch);
+    tickAll(38.2); CHECK(commands[1].active && !commands[1].hasAimPos && !commands[1].jump && !commands[1].crouch);
     botOffset = {}; OnMapEnd();
+    // Standing jump runup toward a CrouchOnly landing poly must not pre-crouch on the ground.
+    mesh = Grid(3,1); mesh.polys[1].flags |= CrouchOnly;
+    mesh.offMeshCount = 1;
+    mesh.offMeshLinks.push_back({.start={95,50,0},.end={120,50,0},.startPoly=0,.endPoly=1,.type=uint8_t(OffMeshType::Jump)});
+    loadMesh("standjump"); botOffset = {30,0,0}; botVel = {180,0,0}; airborne = crouched = false;
+    tickAll(39.0); CHECK(commands[1].active && !commands[1].crouch);
+    botOffset = botVel = {}; OnMapEnd();
     TraversalState ws{.phase=TraversalPhase::AirControl,.startPoly=0,.endPoly=1,.start={0,0,-20},.end={64,0,0},.active=true,.inWaterExit=true};
     auto wo = StepTraversalFsm(ws,{.pos={32,0,-10},.vel={200,0,0},.onGround=false,.inWater=true,.maxSpeed=250,.dt=.02f});
     CHECK(wo.active && Near(wo.wishVelocity.x,250,.1f) && wo.jump && wo.crouch);

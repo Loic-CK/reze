@@ -452,6 +452,40 @@ void Ramp() {
     CHECK(std::isfinite(flow->flowDist[start]));
 }
 
+void RampCenterNotCrouch() {
+    // Convex arch ramp: rises 0->64 over [0,128] and descends 64->0 over [128,256].
+    // All four corners sit at z=0, so the averaged center starts at z=0 while mid->z is ~64.
+    // Underneath (stand center z < 92, i.e. feet z < 56), stand hull is solid and crouch hull
+    // is empty, so an unguarded FitFeet(poly.center) would strand center.z under the arch
+    // and falsely mark the standing ramp polygon CrouchOnly.
+    BspGeometry geom;
+    auto& t = geom.worldTriangles;
+    const Vec3 nUp{-0.4472136f,0,0.8944272f};
+    const Vec3 nDown{0.4472136f,0,0.8944272f};
+    t.push_back({{0,0,0},{128,0,64},{128,64,64},nUp});
+    t.push_back({{0,0,0},{128,64,64},{0,64,0},nUp});
+    t.push_back({{128,0,64},{256,0,0},{256,64,0},nDown});
+    t.push_back({{128,0,64},{256,64,0},{128,64,64},nDown});
+    auto& col = geom.collision;
+    col.hasClipnodes = true;
+    constexpr auto air = kContentsEmpty, solid = kContentsSolid;
+    // Stand hull: solid for x in [112,144] when stand center z < 92 (feet z < 56).
+    col.planes = {{{1,0,0},112,0},{{1,0,0},144,0},{{0,0,1},92,2}};
+    col.clipnodes = {{0,{1,air}},{1,{air,2}},{2,{air,solid}}};
+    col.solidModels.emplace_back();
+    col.solidModels[0].headnode[1] = 0;
+    col.solidModels[0].headnode[3] = air;
+    auto nav = Bake(geom);
+    uint16_t ramp = LocatePoly(nav,{128,32,64},18);
+    CHECK(ramp < nav.polyCount);
+    for (uint16_t i = 0; i < nav.polyCount; ++i) {
+        const auto& p = nav.polys[i];
+        CHECK(!(p.flags & CrouchOnly));
+        const float surfaceZ = 64.f - std::abs(p.center.x - 128.f) * 0.5f;
+        CHECK(std::abs(p.center.z - surfaceZ) <= 16.f);
+    }
+}
+
 void CoarseRamp() {
     BspGeometry geom;
     auto& t = geom.worldTriangles;
@@ -750,6 +784,6 @@ int main() {
     Reader(); Brushes(); HullBake(); WideLanes();
     Ledges(); CrouchLedge(); SpawnClimb(); SpanningForest(); LinkPriority();
     Bridge(); Jumps(); LadderBoat(); Clearance(); CrouchPassage(); Doorway();
-    Islands(); Ramp(); CoarseRamp(); Density();
+    Islands(); Ramp(); RampCenterNotCrouch(); CoarseRamp(); Density();
     std::cout << "ALL PASS\n";
 }

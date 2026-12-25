@@ -40,6 +40,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed ReZE Native ramp `CrouchOnly` baking, dropoff portal masking, and
+  overhead breakable ladder hatches:
+  - Anchored sloped ramp `poly.center.z` to the rectangle midpoint span in
+    `nav_baker.cpp` `Emit()` so open-air ramps are not spuriously flagged
+    `CrouchOnly` (with regression test `RampCenterNotCrouch` in
+    `tests/nav_baker_host_test.cpp`).
+  - Clamped `MaskBorders()` endpoint padding to `0` next to walkable portals
+    and added a funnel-tangent fallback when `allBlocked` in `steering.cpp`.
+  - Added upward breakable hatch detection/shooting during `LadderClimb` and
+    guarded standing jump runups against premature `approachingLow` crouching
+    in `brain_host.cpp` (with regression tests in
+    `tests/bot_brain_host_test.cpp`).
 - Fixed ReZE Native smart-object interaction deadlocks across real ZE maps:
   - Added rising-edge pulses for semi-auto/shotgun/sniper `IN_ATTACK` and
     `IN_USE`, plus empty-magazine `IN_RELOAD` and grief-weapon suppression
