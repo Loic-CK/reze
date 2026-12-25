@@ -2,6 +2,7 @@
 #include "bots/brain/ghost_io.h"
 #include "bots/brain/nav_flow.h"
 #include "bots/brain/nav_io.h"
+#include "bots/brain/trace_types.h"
 #include "bots/brain/traversal_fsm.h"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -695,6 +697,7 @@ void Runtime() {
     CHECK(!commands[1].active && !GetStatus().enabled && GetStatus().navLoaded);
     SetEnabled(true);
     CHECK(StartTrace(42) && GetTraceStatus().active);
+    OnEntityUse(99, "open");
     SetTestOverrides(true, true);
     beam = crouched = true;
     tick(13);
@@ -703,7 +706,14 @@ void Runtime() {
     SetTestOverrides(false, false);
     beam = crouched = false;
     tick(0);
-    uint64_t written = 0; CHECK(StopTrace(nullptr, &written) && written >= 3);
+    std::string tracePath;
+    uint64_t written = 0; CHECK(StopTrace(&tracePath, &written) && written >= 4);
+    std::ifstream trace(tracePath, std::ios::binary);
+    BotTraceFileHeader header{};
+    BotEventRecord64 trigger{};
+    CHECK(trace.read(reinterpret_cast<char*>(&header), sizeof(header)) && header.navHash == 0x3d9856ddu && // Grid(3,1)
+          trace.read(reinterpret_cast<char*>(&trigger), sizeof(trigger)) && trigger.entityOrLinkId == 99 &&
+          trigger.eventType == static_cast<uint8_t>(TraceEventType::StageTriggerFired));
     CHECK(!commands[1].crouch && commands[1].expiresAt < .16);
     for (int i = 1; i <= 8400; ++i) {
         tick(i*.001);

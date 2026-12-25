@@ -9,11 +9,26 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts import bot_train as train
-from scripts.bot_qa import curriculum, optimize, sprt
+from scripts.bot_qa import _botorch, curriculum, optimize, sprt
 
 
 def row(progress, passed=True, **metrics):
-    return dict(kpis=dict(flow_progress_pct=progress, **metrics), passed=passed, layer="CLEAN")
+    kpis = dict(flow_progress_pct=progress, stall_ratio=0.0, action_thrashing_hz=0.0,
+                colr_pct=0.0, p99_tick_cpu_us=100)
+    kpis.update(metrics)
+    return dict(kpis=kpis, passed=passed, layer="CLEAN")
+
+
+def invalid_rows(keys):
+    yield {"kpis": row(50)["kpis"]}
+    yield row(50, passed=1)
+    yield {"kpis": [], "passed": True}
+    for key in keys:
+        missing = row(50)
+        del missing["kpis"][key]
+        yield missing
+        for value in (None, "0", False, math.nan, math.inf):
+            yield row(50, **{key: value})
 
 
 class PairedTests(unittest.TestCase):
@@ -34,6 +49,33 @@ class PairedTests(unittest.TestCase):
         result = sprt.evaluate_sprt(wins + [sprt.PairedSample("b", 17, 0, 0)], mode="bernoulli")
         self.assertTrue(result.promoted)
         self.assertAlmostEqual(result.llr, 15 * math.log(0.55 / 0.45))
+
+    def test_paired_telemetry_required_on_both_arms(self):
+        keys = ("flow_progress_pct", "p99_tick_cpu_us", "stall_ratio", "colr_pct")
+        for bad in invalid_rows(keys):
+            for base, cand in ((bad, row(100)), (row(0), bad)):
+                with self.subTest(base=base, candidate=cand), self.assertRaises(ValueError):
+                    sprt.run_paired_sprt(["a"], base, cand, lambda profile, maps, seed: {"a": profile},
+                                         max_pairs=1)
+
+    def test_accept_requires_map_coverage(self):
+        def evaluate(progress, maps, seed):
+            return {maps[0]: row(progress)}
+
+        result, _ = sprt.run_paired_sprt(["a", "b"], 0, 100, evaluate, max_pairs=1)
+        self.assertGreater(result.llr, result.upper_bound)
+        self.assertEqual(result.decision, "INCONCLUSIVE")
+        self.assertFalse(result.promoted)
+
+    def test_bernoulli_budget_must_allow_accept(self):
+        def evaluate(progress, maps, seed):
+            return {maps[0]: row(progress)}
+
+        kwargs = dict(mode="bernoulli", p0=0.45, p1=0.55)
+        with self.assertRaisesRegex(ValueError, "max_pairs too small to reach Bernoulli ACCEPT bound"):
+            sprt.run_paired_sprt(["a"], 0, 100, evaluate, max_pairs=12, **kwargs)
+        result, _ = sprt.run_paired_sprt(["a"], 0, 100, evaluate, max_pairs=16, **kwargs)
+        self.assertEqual((result.decision, result.pairs), ("ACCEPT", 15))
 
     def test_vetoes_override_positive_evidence(self):
         wins = [sprt.PairedSample("a", i, 0, 90) for i in range(2)]
@@ -128,6 +170,35 @@ class SearchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             optimize.partition_maps([], train_maps=["a"], val_maps=["b"], holdout_maps=["b"])
 
+    def test_aggregate_requires_complete_telemetry_and_status(self):
+        for bad in (None, {"kpis": {}}, *invalid_rows(row(50)["kpis"])):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                optimize.aggregate_objectives([bad])
+
+    def test_state_count_and_archive_descriptors(self):
+        for count in (9, 10.0, True, None):
+            with self.subTest(count=count):
+                metrics = optimize.aggregate_objectives([row(80, state_count=count)])
+                self.assertFalse(metrics["all_clean"])
+                self.assertFalse(metrics["feasible"])
+        a = row(80, stall_ratio=0.04, colr_pct=20, hold_duty_cycle=0.2, state_count=10)
+        b = row(40)
+        metrics = optimize.aggregate_objectives([a, b])
+        self.assertTrue(metrics["feasible"])
+        self.assertAlmostEqual(metrics["hold_duty_cycle"], 0.9)
+        self.assertAlmostEqual(metrics["escape_speed"], 0.6 * 0.98)
+        b["kpis"]["hold_duty_cycle"] = 0.6
+        self.assertAlmostEqual(optimize.aggregate_objectives([a, b])["hold_duty_cycle"], 0.4)
+        b["kpis"]["hold_duty_cycle"] = 2
+        self.assertEqual(optimize.aggregate_objectives([a, b])["hold_duty_cycle"], 1.0)
+
+    def test_botorch_skips_constant_objectives(self):
+        a = dict(objectives=(50, 30, -0.5))
+        b = dict(objectives=(60, 30, -0.1))
+        self.assertEqual(_botorch._varying_objectives([]), [])
+        self.assertEqual(_botorch._varying_objectives([a, a]), [])
+        self.assertEqual(_botorch._varying_objectives([a, b]), [0, 2])
+
     def test_tail_and_feasibility(self):
         self.assertEqual(optimize.compute_cvar([50, 10, 80, 20, 90]), 15)
         for values, alpha in (([], 1), ([1], 0), ([1], 1.1)):
@@ -187,6 +258,21 @@ class SearchTests(unittest.TestCase):
                                            backend="sobol_pareto")
         self.assertEqual(len(report["pareto_front"]), 2)
         self.assertEqual(report["best_trial"]["trial"], 1)
+
+    def test_infeasible_finalist_never_runs_sprt(self):
+        def evaluate(profile, maps, seed):
+            return {name: row(90, passed=name != failed_pool) for name in maps}
+
+        upper, lower = sprt.wald_bounds(alpha=0.02, beta=0.15)
+        for failed_pool in ("train", "val"):
+            with self.subTest(failed_pool=failed_pool), patch.object(sprt, "run_paired_sprt") as paired:
+                report = optimize.run_optimization(
+                    ["train"], evaluate, val_maps=["val"], holdout_maps=["sealed"], budget=1,
+                    backend="sobol_pareto", run_sprt=True, sprt_kwargs=dict(alpha=0.02, beta=0.15, max_pairs=1))
+                paired.assert_not_called()
+                self.assertEqual(report["sprt"], dict(
+                    decision="REJECT", promoted=False, llr=0.0, upper_bound=upper, lower_bound=lower,
+                    pairs=0, mean_diff=0.0, per_map_diffs={}, vetoes=["candidate infeasible before SPRT"]))
 
     def test_gate_after_search(self):
         calls = []
@@ -251,8 +337,8 @@ EXPECT \[ReZE Bots\] backend=native available=true .*bots=8 quota=
             self.assertIn("stall_ratio", result["kpis"])
             self.assertFalse(result["passed"])
         mixed = {"results": [
-            {"map": "a", "stage": 0, "passed": False, "kpis": {"stall_ratio": 0.0}},
-            {"map": "a", "stage": 2, "passed": True, "kpis": {"stall_ratio": 0.0}},
+            dict(row(0, False), map="a", stage=0),
+            dict(row(50), map="a", stage=2),
         ]}
         with patch.object(curriculum, "run_curriculum", return_value=mixed):
             result = optimize.make_curriculum_evaluator(stages=[0, 2])({}, ["a"], 7)["a"]

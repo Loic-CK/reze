@@ -49,9 +49,9 @@ struct Stats {
     std::string path;
 };
 bool Start(const std::string& cstrikeDir, const std::string& mapName, uint32_t bspChecksum,
-           uint32_t seed = 0, std::string* err = nullptr);
+           uint32_t seed = 0, std::string* err = nullptr, uint32_t navHash = 0);
 bool StartFile(const std::string& path, const std::string& mapName, uint32_t bspChecksum,
-               uint32_t seed, std::string* err = nullptr);
+               uint32_t seed, std::string* err = nullptr, uint32_t navHash = 0);
 bool Stop(std::string* path = nullptr, uint64_t* written = nullptr, uint64_t* dropped = nullptr);
 bool IsActive() noexcept;
 bool PushState(const BotStateFrame64& frame) noexcept;

@@ -11,6 +11,20 @@ def _finite(*values):
         raise ValueError("expected finite numbers")
 
 
+def kpi_value(kpis, key):
+    """Read a required numeric KPI without coercing booleans or strings."""
+    value = kpis.get(key)
+    if type(value) not in (int, float):
+        raise ValueError(f"missing or invalid KPI: {key}")
+    try:
+        value = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"out-of-range KPI: {key}") from exc
+    if not math.isfinite(value):
+        raise ValueError(f"nonfinite KPI: {key}")
+    return value
+
+
 def wald_bounds(alpha=0.05, beta=0.10) -> tuple[float, float]:
     """Return the upper (promotion) and lower (rejection) log boundaries."""
     _finite(alpha, beta)
@@ -66,7 +80,7 @@ def _hard_vetoes(sample, *, max_p99_cpu_us=650.0, max_stall_ratio=0.04, max_colr
 def evaluate_sprt(samples, *, mode="normal", mu0=0.0, mu1=5.0, sigma=10.0,
                   p0=0.45, p1=0.55, alpha=0.05, beta=0.10, max_map_regression=10.0,
                   max_p99_cpu_us=650.0, max_stall_ratio=0.04, max_colr_pct=20.0,
-                  enforce_constraints=True) -> SprtDecision:
+                  enforce_constraints=True, required_maps=None) -> SprtDecision:
     """Evaluate the entire prefix, applying hard vetoes before Wald boundaries."""
     upper, lower = wald_bounds(alpha, beta)
     _finite(mu0, mu1, sigma, p0, p1, max_map_regression, max_p99_cpu_us,
@@ -107,7 +121,7 @@ def evaluate_sprt(samples, *, mode="normal", mu0=0.0, mu1=5.0, sigma=10.0,
     llr = math.fsum(increments)
     if vetoes:
         decision = "REJECT"
-    elif increments and llr >= upper:
+    elif increments and llr >= upper and (required_maps is None or means.keys() >= set(required_maps)):
         decision = "ACCEPT"
     elif increments and llr <= lower:
         decision = "REJECT"
@@ -125,15 +139,12 @@ def _measure(evaluator, profile, name, seed):
         raise ValueError(f"missing result for {name}")
     row = rows[name]
     kpis = row.get("kpis")
-    if not isinstance(kpis, dict) or type(row.get("passed", True)) is not bool:
+    if not isinstance(kpis, dict) or type(row.get("passed")) is not bool:
         raise ValueError(f"invalid result for {name}")
+    if "state_count" in kpis and (type(kpis["state_count"]) is not int or kpis["state_count"] < 10):
+        raise ValueError(f"insufficient state_count for {name}")
     keys = ("flow_progress_pct", "p99_tick_cpu_us", "stall_ratio", "colr_pct")
-    try:
-        values = tuple(float(kpis.get(key, 0.0)) for key in keys)
-    except (TypeError, OverflowError) as exc:
-        raise ValueError(f"invalid metrics for {name}") from exc
-    _finite(*values)
-    return row, values
+    return row, tuple(kpi_value(kpis, key) for key in keys)
 
 
 def run_paired_sprt(maps, base_profile, cand_profile, evaluator, *, seeds=None,
@@ -144,6 +155,11 @@ def run_paired_sprt(maps, base_profile, cand_profile, evaluator, *, seeds=None,
     maps = tuple(maps)
     if not maps or type(max_pairs) is not int or max_pairs < 1:
         raise ValueError("expected maps and a positive pair budget")
+    decision = evaluate_sprt([], required_maps=maps, **sprt_kwargs)
+    if sprt_kwargs.get("mode") == "bernoulli":
+        p0, p1 = sprt_kwargs.get("p0", 0.45), sprt_kwargs.get("p1", 0.55)
+        if max_pairs * math.log(p1 / p0) < decision.upper_bound:
+            raise ValueError("max_pairs too small to reach Bernoulli ACCEPT bound")
     if seeds is None:
         seeds = tuple(1000 + i for i in range(max_pairs))
     else:
@@ -153,7 +169,6 @@ def run_paired_sprt(maps, base_profile, cand_profile, evaluator, *, seeds=None,
     for seed in seeds[:max_pairs]:
         if type(seed) is not int or not 0 <= seed <= 0xffffffff:
             raise ValueError("expected uint32 seeds")
-    decision = evaluate_sprt([], **sprt_kwargs)
     samples = []
     for i in range(max_pairs):
         name, seed = maps[i % len(maps)], seeds[i]
@@ -161,9 +176,9 @@ def run_paired_sprt(maps, base_profile, cand_profile, evaluator, *, seeds=None,
         if base_row.get("layer") == "RUNNER_ERROR":
             raise ValueError(f"baseline runner failed on {name}")
         row, candidate = _measure(evaluator, cand_profile, name, seed)
-        sample = PairedSample(name, seed, base[0], *candidate, row.get("passed", True))
+        sample = PairedSample(name, seed, base[0], *candidate, row["passed"])
         samples.append(sample)
-        decision = evaluate_sprt(samples, **sprt_kwargs)
+        decision = evaluate_sprt(samples, required_maps=maps, **sprt_kwargs)
         # Regression means can recover. A per-sample SLA failure cannot.
         if _hard_vetoes(sample, **sprt_kwargs):
             break

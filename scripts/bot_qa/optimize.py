@@ -101,23 +101,35 @@ def aggregate_objectives(per_map_rows) -> dict:
     if not rows:
         raise ValueError("missing map results")
 
+    clean = True
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("kpis"), dict):
+            raise ValueError("expected a map result with a KPI dictionary")
+        if type(row.get("passed")) is not bool:
+            raise ValueError("expected a boolean passed status")
+        if not row["passed"]:
+            clean = False
+        if "state_count" in row["kpis"]:
+            sc = row["kpis"]["state_count"]
+            if type(sc) is not int or sc < 10:
+                clean = False
+
     def metric(key):
-        values = [float(row["kpis"].get(key, 0.0)) for row in rows]
-        if not all(map(math.isfinite, values)):
-            raise ValueError(f"nonfinite {key}")
-        return values
+        return [sprt.kpi_value(row["kpis"], key) for row in rows]
 
     progress = metric("flow_progress_pct")
     stalls, colr = metric("stall_ratio"), metric("colr_pct")
     cpu = max(metric("p99_tick_cpu_us"))
-    pathology = fmean(stalls) + fmean(metric("action_thrashing_hz")) / 10 + fmean(colr) / 100
+    mean_stall, mean_colr = fmean(stalls), fmean(colr)
+    pathology = mean_stall + fmean(metric("action_thrashing_hz")) / 10 + mean_colr / 100
     mean, tail = fmean(progress), compute_cvar(progress)
-    clean = all(row.get("passed", True) is True for row in rows)
+    hold = (fmean(metric("hold_duty_cycle")) if all("hold_duty_cycle" in row["kpis"] for row in rows)
+            else 1.0 - mean_colr / 100.0)
     return dict(mean_progress=mean, cvar25_progress=tail, pathology=pathology,
                 objectives=(mean, tail, -pathology), max_stall_ratio=max(stalls),
                 max_colr_pct=max(colr), max_p99_cpu_us=cpu, all_clean=clean,
                 feasible=clean and max(stalls) <= 0.04 and max(colr) <= 20 and cpu < 650,
-                hold_duty_cycle=_unit(1 - fmean(colr) / 100), escape_speed=_unit(mean / 100))
+                hold_duty_cycle=_unit(hold), escape_speed=_unit((mean / 100.0) * max(0.0, 1.0 - mean_stall)))
 
 
 def pareto_front(trials) -> list[dict]:
@@ -297,6 +309,12 @@ def run_optimization(train_maps, evaluator, *, val_maps=(), holdout_maps=(), bud
     if archive:
         result["archive"] = archive.to_dict()
     if run_sprt:
+        if not best["feasible"] or (pools["val"] and not best.get("validation", {}).get("feasible", False)):
+            upper, lower = sprt.wald_bounds(**{k: v for k, v in (sprt_kwargs or {}).items() if k in ("alpha", "beta")})
+            result["sprt"] = dict(decision="REJECT", promoted=False, llr=0.0, upper_bound=upper,
+                                  lower_bound=lower, pairs=0, mean_diff=0.0, per_map_diffs={},
+                                  vetoes=["candidate infeasible before SPRT"])
+            return result
         gate = pools["val"] + pools["holdout"] or pools["train"]
         decision, _ = sprt.run_paired_sprt(gate, baseline, best["profile"], evaluator, **(sprt_kwargs or {}))
         result["sprt"] = decision.to_dict()
@@ -341,6 +359,6 @@ def synthetic_map_evaluator(profile, maps, seed):
         progress = 100 * _unit(1.05 - 1.4 * loss + noise.uniform(-0.02, 0.02))
         kpis = dict(flow_progress_pct=progress, stall_ratio=0.07 * loss,
                     action_thrashing_hz=2 * loss, colr_pct=38 * loss,
-                    p99_tick_cpu_us=300 + 650 * loss)
+                    p99_tick_cpu_us=300 + 650 * loss, state_count=100)
         rows[name] = dict(kpis=kpis, passed=True, layer="CLEAN")
     return rows

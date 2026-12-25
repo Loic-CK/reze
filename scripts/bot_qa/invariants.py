@@ -3,10 +3,47 @@
 import math
 from collections import Counter, defaultdict, deque
 from dataclasses import asdict, dataclass
+from statistics import median
 
 from .trace_reader import EventRecord, StateFrame, TraceData
 
 HOLD_DEFEND_BIT = 2  # Bit 0 records hysteresis, independent of DefendChoke.
+VERIFY_COUNTS = ("disconnectedSpawns", "offMeshInvalid", "solidPolyCenters", "invalidReverseLinks")
+
+MAP_CHECKPOINTS = {
+    "ze_jurassicpark4": (
+        lambda pos: pos[1] >= -3450,
+        lambda pos: pos[1] >= -2850 and pos[2] <= -500,
+        lambda pos: pos[1] >= -2280 and pos[2] >= -590,
+        lambda pos: pos[1] >= -1936,  # C3: crossed Log 1
+        lambda pos: pos[1] >= -992,   # C4: crossed Log 2
+        lambda pos: pos[1] >= -450,
+        lambda pos: pos[1] >= 400,
+        lambda pos: pos[1] >= 1600,
+    ),
+}
+
+
+def evaluate_checkpoints(trace: TraceData) -> dict:
+    """Track independent hits across all frames, with -1 for bots that never reach C0."""
+    predicates = MAP_CHECKPOINTS.get(trace.header.map_name)
+    if not predicates:
+        return dict(has_checkpoints=False, bot_count=0, highest_by_bot={}, median_checkpoint=0,
+                    checkpoint_rates={}, c3_rate=0.0, c4_rate=0.0)
+
+    reached = defaultdict(set)
+    for frame in trace.states:
+        hits = reached[frame.bot_id]
+        for index, predicate in enumerate(predicates):
+            if index not in hits and predicate(frame.pos):
+                hits.add(index)
+
+    highest = {bot: max(hits, default=-1) for bot, hits in reached.items()}
+    counts = Counter(index for hits in reached.values() for index in hits)
+    rates = {f"C{i}": counts[i] / max(1, len(reached)) for i in range(len(predicates))}
+    return dict(has_checkpoints=True, bot_count=len(reached), highest_by_bot=highest,
+                median_checkpoint=int(median(highest.values())) if highest else 0,
+                checkpoint_rates=rates, c3_rate=rates["C3"], c4_rate=rates["C4"])
 
 
 @dataclass
@@ -35,6 +72,9 @@ class TraceKpis:
     flow_disconnect_events: int = 0
     stuck_transitions: int = 0
     laser_dodges: int = 0
+    nav_hash: int = 0
+    stage_triggers_fired: int = 0
+    infections_or_deaths: int = 0
 
     def to_dict(self):
         return asdict(self)
@@ -60,8 +100,7 @@ def stalled(f: StateFrame) -> bool:
 
 
 def interaction_failed(e: EventRecord) -> bool:
-    # V1 reserves these events without an emitter. Interpret flag bit 0
-    # or a nonzero detail status as timeout (SO) / failure (link).
+    # Interpret flag bit 0 or a nonzero detail status as timeout (SO) / failure (link).
     return e.event_type in (2, 3) and bool(e.flags & 1 or e.detail0)
 
 
@@ -125,11 +164,12 @@ def _switch_rate(events):
 
 def compute_kpis(trace: TraceData) -> TraceKpis:
     states, events = trace.states, trace.events
-    k = TraceKpis(state_count=len(states), event_count=len(events))
+    k = TraceKpis(state_count=len(states), event_count=len(events), nav_hash=trace.header.nav_hash)
     counts = Counter(e.event_type for e in events)
     failures = Counter(e.event_type for e in events if interaction_failed(e))
     k.so_interact_timeouts, k.link_failures = failures[2], failures[3]
     k.stuck_transitions, k.flow_disconnect_events, k.laser_dodges = counts[4], counts[5], counts[6]
+    k.stage_triggers_fired, k.infections_or_deaths = counts[7], counts[8]
     k.action_thrashing_hz = _switch_rate(events)
 
     bots = defaultdict(list)
@@ -178,20 +218,46 @@ def compute_kpis(trace: TraceData) -> TraceKpis:
     return k
 
 
-def attribute_failure(kpis: TraceKpis | dict, verify_report: dict | None = None) -> Attribution:
+def verification_failures(verify: dict) -> list[str]:
+    reasons = [f"{key} = {verify[key]}" for key in VERIFY_COUNTS if verify.get(key, 0) > 0]
+    if verify.get("voxelDiscrepancyPct", 0) > 10.0:
+        reasons.append(f"voxelDiscrepancyPct = {verify['voxelDiscrepancyPct']} exceeds 10%")
+    if verify.get("passed") is False:
+        reasons.append("Stage -1 verification failed")
+    return reasons
+
+
+def _stage_failures(k, stage, checkpoint_report):
+    reasons = []
+    min_bots = (1, 2, 4, 4)[stage]
+    if k.bot_count < min_bots:
+        reasons.append(f"Stage {stage} bot_count {k.bot_count} < {min_bots}")
+    if stage == 0:
+        if k.flow_progress_pct < 15:
+            reasons.append(f"Stage 0 flow_progress_pct {k.flow_progress_pct:g} < 15%")
+        if k.link_failures > 2:
+            reasons.append(f"Stage 0 link_failures {k.link_failures} > 2")
+    else:
+        minimum = 15 if stage == 1 else 10
+        if k.median_flow_progress_pct < minimum:
+            reasons.append(f"Stage {stage} median_flow_progress_pct {k.median_flow_progress_pct:g} < {minimum}%")
+    if stage in (0, 1) and checkpoint_report and checkpoint_report.get("has_checkpoints"):
+        rate = checkpoint_report.get("c3_rate", 0.0)
+        required = 1.0 if stage == 0 else 0.5
+        if rate < required:
+            reasons.append(f"Stage {stage} C3 (Log 1) c3_rate {rate:g} < {required:g}")
+    return reasons
+
+
+def attribute_failure(kpis: TraceKpis | dict, verify_report: dict | None = None, *,
+                      stage: int | None = None, checkpoint_report: dict | None = None) -> Attribution:
     k = TraceKpis(**kpis) if isinstance(kpis, dict) else kpis
     if k.state_count < 10:
         return Attribution(0, "INSUFFICIENT_EVIDENCE", False, ["Insufficient telemetry frames (<10)"])
     if k.p99_tick_cpu_us >= 650:
         return Attribution(0, "PERF_BUDGET", False, [f"p99 CPU {k.p99_tick_cpu_us} µs ≥ 650 µs"])
 
-    verify = verify_report or {}
-    reasons = []
-    for key in ("disconnectedSpawns", "offMeshInvalid"):
-        if verify.get(key, 0) > 0:
-            reasons.append(f"{key} = {verify[key]}")
-    if verify.get("passed") is False:
-        reasons.append("Stage -1 verification failed")
+    reasons = verification_failures(verify_report or {})
     if k.flow_disconnect_ratio > .05:
         reasons.append("Flow disconnected on >5% of frames")
     if reasons:
@@ -215,6 +281,8 @@ def attribute_failure(kpis: TraceKpis | dict, verify_report: dict | None = None)
         reasons.append("Path tortuosity exceeded 3×")
     if k.spawn_dwell_sec > 12.0 and k.flow_progress_pct < 5.0:
         reasons.append("Spawn dwell >12s with negligible progress")
+    if stage in (0, 1, 2, 3):
+        reasons.extend(_stage_failures(k, stage, checkpoint_report))
     if reasons:
         return Attribution(4, "LOCOMOTION_STEERING", False, reasons)
     if k.colr_pct > 25 and k.flow_progress_pct < 25:

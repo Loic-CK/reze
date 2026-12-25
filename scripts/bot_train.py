@@ -233,7 +233,9 @@ def cmd_triage(input_path, stage, llm_url, model, out_path):
     if path.suffix.lower() == ".rezetrace":
         trace = trace_reader.load_trace_file(path)
         kpis = invariants.compute_kpis(trace)
-        bundle = triage.build_triage_bundle(trace, kpis, invariants.attribute_failure(kpis), stage=stage)
+        checkpoints = invariants.evaluate_checkpoints(trace)
+        attr = invariants.attribute_failure(kpis, stage=stage, checkpoint_report=checkpoints)
+        bundle = triage.build_triage_bundle(trace, kpis, attr, stage=stage)
     else:
         row = json.loads(_read_log(path))
         if not isinstance(row, dict):

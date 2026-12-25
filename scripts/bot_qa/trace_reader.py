@@ -29,6 +29,10 @@ class TraceHeader:
     reserved: int
     map_name: str
 
+    @property
+    def nav_hash(self) -> int:
+        return self.reserved
+
 
 @dataclass(slots=True)
 class StateFrame:
@@ -60,6 +64,14 @@ class StateFrame:
     combat_target_id: int
     record_kind: int
     reserved: bytes
+
+    @property
+    def pm_msec(self) -> int:
+        return self.reserved[0]
+
+    @property
+    def pm_flags(self) -> int:
+        return self.reserved[1]
 
     @property
     def steer_div_deg(self):

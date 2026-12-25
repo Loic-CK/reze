@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -46,6 +47,7 @@ struct MotorState {
     bool controlled = false, jumpNeedsCrouch = false, searched = false;
     int team = 0;
     TraceMotor trace{};
+    TraceAssignment assignment{};
 
     MotorState() { ClearPath(); }
     void ClearPath() { len = 0; std::fill_n(corridorLinks, kCorridorCap, kInvalidLink); }
@@ -57,6 +59,7 @@ struct HostState {
     bool ghostLoaded = false;
     IausProfile profile{};
     NavMeshData nav;
+    uint32_t navHash = 0;
     NavMeshFlowSoA flow;
     std::array<float, kMaxPolys> stuckPenalty{};
     NavInfluenceSoA influence;
@@ -78,6 +81,42 @@ bool enabled = true, hold = false;
 bool g_DisableCombatOverride = false, g_BypassDoorsOverride = false;
 
 IausProfile persistentProfile{};
+
+// FNV-1a over little-endian mesh fields at their serialized widths, before ghost augmentation.
+uint32_t NavHash(const NavMeshData& nav) {
+    uint32_t hash = 2166136261u;
+    auto mix = [&](auto value) {
+        for (size_t i = 0; i < sizeof(value); ++i) {
+            hash = (hash ^ (value & 0xffu)) * 16777619u;
+            value >>= 8;
+        }
+    };
+    auto point = [&](Vec3 p) {
+        mix(std::bit_cast<uint32_t>(p.x));
+        mix(std::bit_cast<uint32_t>(p.y));
+        mix(std::bit_cast<uint32_t>(p.z));
+    };
+    mix(nav.bspChecksum);
+    mix(nav.polyCount);
+    mix(nav.vertCount);
+    mix(nav.offMeshCount);
+    for (const auto& poly : nav.polys) {
+        point(poly.center);
+        mix(poly.flags);
+        mix(poly.area);
+        mix(poly.vertCount);
+        for (int e = 0; e < poly.vertCount && e < kMaxVertsPerPoly; ++e) mix(poly.neighbors[e]);
+    }
+    for (const auto& link : nav.offMeshLinks) {
+        point(link.start);
+        point(link.end);
+        mix(link.startPoly);
+        mix(link.endPoly);
+        mix(link.type);
+        mix(link.bidirectional);
+    }
+    return hash;
+}
 
 void SelectGoals(HostState& h, const BspMapData& map) {
     std::vector<Vec3> spawns;
@@ -117,8 +156,10 @@ void BindObjects(SmartObjectRegistry& reg, const BspMapData& map) {
     }
 }
 
-void ClearMotor(HostState& h, int id) {
+void ClearMotor(HostState& h, int id, int team = 0) {
     auto& m = h.motors[id];
+    if (h.batch && m.team != 0 && m.team != team && team == kZombieTeam)
+        h.batch->InfectionOrDeath(h.tickCount, id, true);
     if (m.controlled) --h.controlled;
     ReleaseBotSlots(h.reg, static_cast<int8_t>(id));
     m = {};
@@ -214,7 +255,7 @@ void Think(HostState& h, float dt) {
         ctx.flowDist = p < h.nav.polyCount ? h.flow.flowDist[p] : std::numeric_limits<float>::infinity();
         if (ctx.id < 0) continue;
         auto& m = h.motors[id];
-        if (m.team != team) ClearMotor(h, id);
+        if (m.team != team) ClearMotor(h, id, team);
         m.team = team;
         states[i] = m.decision;
     }
@@ -245,8 +286,12 @@ void Think(HostState& h, float dt) {
         ComputeHoldDesirability(h.nav, h.flow, zoneMin, zoneMax, h.influence);
     }
     RunSlotAuction(h.nav, h.flow, h.influence, h.reg, contexts, h.count, dt, states, &h.profile);
-    for (size_t i = 0; i < h.count; ++i)
-        if (contexts[i].id > 0) h.motors[contexts[i].id].decision = states[i];
+    for (size_t i = 0; i < h.count; ++i) {
+        if (contexts[i].id <= 0) continue;
+        auto& m = h.motors[contexts[i].id];
+        m.decision = states[i];
+        m.assignment.Assign(m.decision.assignedObjectIdx, h.lastTick);
+    }
 }
 
 Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now) {
@@ -374,7 +419,9 @@ bool TryWarp(const HostState& h, const BotAgentView& bot, int flags) {
 
 void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, size_t count) {
     auto& m = h.motors[id];
-    if (!Alive(id) || !engine::IsPlayerBot(id)) {
+    const bool alive = Alive(id);
+    if (!alive || !engine::IsPlayerBot(id)) {
+        if (h.batch && !alive && m.controlled) h.batch->InfectionOrDeath(h.tickCount, id, false);
         if (m.controlled || m.team) ClearMotor(h, id);
         return;
     }
@@ -383,7 +430,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     const auto vel = engine::GetPlayerVelocity(id);
     const int team = static_cast<int>(engine::GetPlayerTeam(id));
     if (!FinitePosition(pos) || !FinitePosition(vel) || team != m.team) {
-        ClearMotor(h, id);
+        ClearMotor(h, id, team);
         return;
     }
     const float dt = m.lastDriveTime < 0 ? 0.f : float(std::clamp(now - m.lastDriveTime, 0., .1));
@@ -429,7 +476,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         }
     }
     if (traversal.active) {
-        const auto start = traversal.startPoly, end = traversal.endPoly;
+        const auto start = traversal.startPoly, end = traversal.endPoly, linkId = traversal.linkId;
         // A projected airborne poly is useful for tracking but cannot certify support.
         const auto step = StepTraversalFsm(traversal, {pos, vel, support, !inAir, inWater,
                                                        speed, dt, m.motorSeq + 1});
@@ -443,7 +490,10 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
             Penalize(h, end, 150);
             m.nextSearch = now;
         }
-        if (step.failed || step.succeeded) m.ClearPath();
+        if (step.failed || step.succeeded) {
+            if (h.batch) h.batch->LinkTraverse(h.tickCount, bot, linkId, step.failed);
+            m.ClearPath();
+        }
     }
     const auto laser = EvaluateLaserAvoidance(pos, vel, obstacles, count, kDefaultGravity, h.profile.laserHorizonSec);
     if (laser.action == LaserAction::EvadeLateral) cmd.wishVelocity = laser.evadeDir * speed;
@@ -546,7 +596,13 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     if (h.batch) {
         const float dist = bot.polyRef < h.nav.polyCount ? h.flow.flowDist[bot.polyRef] :
             std::numeric_limits<float>::infinity();
-        h.batch->Capture(m.trace, h.tickCount, now, bot, d, m.stuckSec, dist, !inAir, cmd.wishVelocity, laser);
+        const auto idx = d.assignedObjectIdx;
+        const bool interactive = d.activeAction == BotActionId::PressTrigger ||
+                                 d.activeAction == BotActionId::ShootBarrier;
+        if (interactive && idx >= 0 && idx < h.reg.objectCount && (h.reg.objects[idx].flags & Active))
+            h.batch->SoInteract(h.tickCount, bot, m.assignment, now, accepted && (cmd.use || cmd.fire));
+        h.batch->Capture(m.trace, h.tickCount, now, bot, d, m.stuckSec, dist, !inAir, cmd.wishVelocity,
+                         laser, traversal.active ? traversal.linkId : kInvalidLink, &ack, inWater);
     }
 }
 
@@ -571,6 +627,7 @@ void OnMapStart(const std::string& cstrikeDir, const std::string& mapName) {
     auto h = std::make_unique<HostState>();
     if (!LoadNavMeshFile(cstrikeDir + "/addons/reze/nav/" + mapName + ".rezenav", h->nav) ||
         !h->nav.polyCount) return;
+    h->navHash = NavHash(h->nav);
     h->cstrikeDir = cstrikeDir;
     h->mapName = mapName;
     h->profile = persistentProfile;
@@ -611,6 +668,7 @@ void OnPlayerDisconnect(int id) {
 }
 
 void OnEntityUse(int ent, const char* targetname) {
+    if (host && host->batch) host->batch->StageTriggerFired(host->tickCount, ent, false);
     RecordEntity(ent, DemoEventType::EntityUse, targetname ? targetname : "");
     if (host && enabled) OnTriggerActivated(host->reg, host->flow, ent, targetname ? targetname : "");
 }
@@ -620,6 +678,7 @@ void OnEntityBreakableDamage(int ent, float remainingHp) {
 }
 
 void OnEntityBreakableKilled(int ent) {
+    if (host && host->batch) host->batch->StageTriggerFired(host->tickCount, ent, true);
     RecordEntity(ent, DemoEventType::BreakableKilled, "");
     if (host && enabled) OnBreakableKilled(host->reg, host->flow, ent);
 }
@@ -638,11 +697,12 @@ bool StartTrace(uint32_t seed) {
     if (!host || trace_ring::IsActive()) return false;
     auto batch = std::make_unique<TraceBatch>();
     auto& h = *host;
-    if (!trace_ring::Start(h.cstrikeDir, h.mapName, h.nav.bspChecksum, seed)) return false;
+    if (!trace_ring::Start(h.cstrikeDir, h.mapName, h.nav.bspChecksum, seed, nullptr, h.navHash)) return false;
     h.batch = std::move(batch);
     h.tickCount = 0;
     for (auto& m : h.motors) {
         m.trace = {};
+        m.assignment = {};
         m.trace.prevAction = m.decision.activeAction;
         m.trace.prevStuck = m.stuckSec >= .4f;
     }

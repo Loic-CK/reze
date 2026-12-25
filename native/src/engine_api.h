@@ -732,6 +732,8 @@ struct BotMotorAck {
     bool onGround = false;
     Vec3 postVel{};
     double timestamp = 0.0;
+    uint8_t combatTargetId = 0;
+    uint8_t colrPct = 0;
 };
 void RecordBotMotorAck(int id, const BotMotorAck& ack);
 bool GetBotMotorAck(int id, BotMotorAck& out);

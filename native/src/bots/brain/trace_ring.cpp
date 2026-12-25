@@ -89,7 +89,7 @@ bool Fail(std::string* err, const char* message) {
 }
 
 bool OpenTrace(int dir, const std::string& name, const std::string& path, const std::string& map,
-               uint32_t checksum, uint32_t seed, bool exclusive, std::string* err) {
+               uint32_t checksum, uint32_t seed, bool exclusive, std::string* err, uint32_t navHash) {
     if (writer || !demo_recorder::IsSafeMapName(map) || path.find('\0') != path.npos)
         return Fail(err, "invalid trace path, map or session");
     auto state = std::make_unique_for_overwrite<WriterState>();
@@ -102,6 +102,7 @@ bool OpenTrace(int dir, const std::string& name, const std::string& path, const 
     BotTraceFileHeader header;
     header.bspChecksum = checksum;
     header.seed = seed;
+    header.navHash = navHash;
     map.copy(header.mapName, sizeof(header.mapName) - 1);
     if (WriteBytes(state->fd.value, &header, sizeof(header)) != sizeof(header))
         return Fail(err, "cannot write trace header");
@@ -125,7 +126,7 @@ bool Push(const Record& record) noexcept {
 } // namespace
 
 bool Start(const std::string& root, const std::string& map, uint32_t checksum,
-           uint32_t seed, std::string* err) {
+           uint32_t seed, std::string* err, uint32_t navHash) {
     if (writer || root.empty() || root.find('\0') != root.npos || !demo_recorder::IsSafeMapName(map))
         return Fail(err, "invalid trace root, map or session");
     constexpr int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
@@ -145,12 +146,12 @@ bool Start(const std::string& root, const std::string& map, uint32_t checksum,
     }
     const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
     const auto name = map + "_" + std::to_string(stamp) + ".rezetrace";
-    return OpenTrace(dir.value, name, path + "/" + name, map, checksum, seed, true, err);
+    return OpenTrace(dir.value, name, path + "/" + name, map, checksum, seed, true, err, navHash);
 }
 
 bool StartFile(const std::string& path, const std::string& map, uint32_t checksum,
-               uint32_t seed, std::string* err) {
-    return OpenTrace(AT_FDCWD, path, path, map, checksum, seed, false, err);
+               uint32_t seed, std::string* err, uint32_t navHash) {
+    return OpenTrace(AT_FDCWD, path, path, map, checksum, seed, false, err, navHash);
 }
 
 bool Stop(std::string* path, uint64_t* written, uint64_t* dropped) {

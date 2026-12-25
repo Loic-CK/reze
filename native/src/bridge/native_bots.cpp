@@ -29,6 +29,7 @@ struct NativeBotSlot {
     double lastMoveTime = -1;
     float stuckTime = 0;
     CombatState combat{};
+    float colrEma = 0.f;
 };
 
 std::array<NativeBotSlot, kMaxPlayers + 1> slots{};
@@ -203,6 +204,7 @@ void Pump(int id, NativeBotSlot& slot, double now) {
         slot.lastMoveTime = -1;
         slot.stuckTime = 0;
         slot.combat = {};
+        slot.colrEma = 0.f;
         slot.combat.currentYaw = angles[1];
         g_engfuncs.pfnRunPlayerMove(ent, angles, 0, 0, 0, 0, 0, msec);
         return;
@@ -274,6 +276,10 @@ void Pump(int id, NativeBotSlot& slot, double now) {
     if (!slot.owned) return; // A movement callback may have disconnected the bot.
 
     engine::BotMotorAck ack{};
+    const bool combatActive = !disabled && combatAllowed && (decision.fire || slot.combat.targetId > 0);
+    slot.colrEma = slot.colrEma * 0.92f + (combatActive ? 0.08f : 0.f);
+    ack.combatTargetId = static_cast<uint8_t>(std::clamp(slot.combat.targetId, 0, 255));
+    ack.colrPct = static_cast<uint8_t>(std::round(std::clamp(slot.colrEma, 0.f, 1.f) * 100.f));
     ack.lastSeq = hasMc ? mc.seq : 0;
     ack.requestedButtons = requestedButtons;
     ack.consumedButtons = buttons;

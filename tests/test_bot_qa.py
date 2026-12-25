@@ -14,7 +14,7 @@ from pathlib import Path
 from scripts import bot_train
 from scripts.bot_qa import curriculum, ghost_gate, triage
 from scripts.bot_qa import trace_reader as reader
-from scripts.bot_qa.invariants import TraceKpis, attribute_failure, compute_kpis, stalled
+from scripts.bot_qa.invariants import TraceKpis, attribute_failure, compute_kpis, evaluate_checkpoints, stalled
 from scripts.bot_qa.report_html import generate_html_report, write_html_report
 
 
@@ -24,9 +24,9 @@ def header(magic=b"RZTR", version=1, size=64, name=b"ze_test"):
 
 def state(tick=0, bot=1, x=0, flow=100, poly=9, speed=0, cpu=100,
           stall=0, hold=0, colr=0, sectors=4, zero=0, steer=0,
-          y=20, danger=211, interest=210):
+          y=20, danger=211, interest=210, z=-8):
     b = bytearray(64)
-    struct.pack_into("<I4f", b, 0, tick, x, y, -8, flow)
+    struct.pack_into("<I4f", b, 0, tick, x, y, z, flow)
     struct.pack_into("<5h", b, 20, speed, -1, 2, -18000, 17500)
     struct.pack_into("<9H", b, 30, poly, 12, 65535, 32768, steer, stall, 13, 14, cpu)
     struct.pack_into("<12B", b, 48, bot, 129, 2, 3, colr, danger, interest, sectors, zero, hold, 8, 1)
@@ -48,6 +48,11 @@ def trace(*records):
 
 def frames(count=10, **kwargs):
     return [state(i * 50, **kwargs) for i in range(count)]
+
+
+def moving_frames(bots=1):
+    return [state(i * 50, bot=bot, x=10 * i, y=48 * bot, flow=200 - 10 * i, speed=200)
+            for i in range(12) for bot in range(1, bots + 1)]
 
 
 class GhostGateTests(unittest.TestCase):
@@ -338,8 +343,7 @@ class CurriculumTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.trace = self.root / "ze_test.rezetrace"
-        run = [state(i * 50, x=8 * i, y=6 * i, flow=200 - 10 * i, speed=160) for i in range(12)]
-        self.trace.write_bytes(header() + b"".join(run))
+        self.trace.write_bytes(header() + b"".join(moving_frames()))
 
     def test_guards_before_dispatch(self):
         runner = Mock()
@@ -384,6 +388,8 @@ class CurriculumTests(unittest.TestCase):
         with patch.object(subprocess, "run") as run:
             for payload, layer in [('{"passed":true}', "CLEAN"),
                                    ('{"passed":false}', "NAVMESH_TOPOLOGY"),
+                                   ('{"passed":true,"invalidReverseLinks":"1"}', "RUNNER_ERROR"),
+                                   ('{"passed":true,"voxelDiscrepancyPct":NaN}', "RUNNER_ERROR"),
                                    ('invalid', "RUNNER_ERROR")]:
                 run.return_value = subprocess.CompletedProcess([], 0, payload, "")
                 result = curriculum.run_curriculum(["ze_test"], [-1], self.root, nav)
@@ -407,8 +413,11 @@ class CurriculumTests(unittest.TestCase):
             self.assertEqual(env["FASTDL"], "0")
             self.assertEqual(argv[1:6], ["--port", "27099", "--map", "ze_test", "--log-dir"])
             scenarios.append(Path(argv[-1]).read_text().splitlines())
+            quota = next(int(line.split()[-1]) for line in scenarios[-1] if line.startswith("CMD reze_bot_quota "))
+            run = moving_frames(quota)
+            self.trace.write_bytes(header() + b"".join(run))
             (Path(argv[6]) / "stdout.log").write_text(
-                f"[ReZE Brain] stopped=1 written=12 dropped=0 path={self.trace}\n")
+                f"[ReZE Brain] stopped=1 written={len(run)} dropped=0 path={self.trace}\n")
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         with patch.object(subprocess, "run", harness):
@@ -416,6 +425,8 @@ class CurriculumTests(unittest.TestCase):
             self.assertTrue(result["passed"])
             for row in result["results"]:
                 self.assertEqual(row["kpis"]["flow_progress_pct"], 55)
+                self.assertEqual(row["nav_hash"], 42)
+                self.assertFalse(row["checkpoints"]["has_checkpoints"])
             curriculum.run_curriculum(["ze_test"], [3], fast_sim=False, stage_sec=2, seed=123)
         slow = scenarios.pop()
         self.assertIn("SLEEP 2", slow)
@@ -442,6 +453,119 @@ class CurriculumTests(unittest.TestCase):
         for prefix in ("YaPB", "Bots"):
             log = f"[ReZE {prefix}] bots=4 quota=4/4 moved=3 travel_max=120 stuck=1"
             self.assertEqual(bot_train.parse_qa_log(log)["moved"], 3)
+
+
+class FaultInjectionTests(unittest.TestCase):
+    def run_stages(self, stages, records, name="ze_test", verify=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.rezetrace"
+            path.write_bytes(header(name=name.encode()) + b"".join(records))
+
+            def runner(stage, *_):
+                return (verify, None, 0) if stage == -1 else (None, path, 0)
+
+            return curriculum.run_curriculum([name], stages, stage_runner=runner)["results"]
+
+    def test_one_frame_fails_all_stages(self):
+        for row in self.run_stages([0, 1, 2, 3], [state()]):
+            with self.subTest(stage=row["stage"]):
+                self.assertFalse(row["passed"])
+                self.assertEqual(row["layer"], "INSUFFICIENT_EVIDENCE")
+
+    def test_stationary_spawn_without_combat(self):
+        row, = self.run_stages([0], frames(600, colr=0))
+        self.assertEqual((row["kpis"]["spawn_dwell_sec"], row["kpis"]["colr_pct"]), (30, 0))
+        self.assertFalse(row["passed"])
+        self.assertEqual(row["layer"], "LOCOMOTION_STEERING")
+        self.assertIn("Spawn dwell >12s with negligible progress", row["attribution"]["reasons"])
+
+    def test_stuck_before_log_one(self):
+        records = [state(i * 50, bot=bot, x=bot * 48, y=min(-2448 + i * 10, -2048),
+                         z=-550, flow=2000 - min(i, 40) * 10)
+                   for i in range(61) for bot in (1, 2)]
+        row, = self.run_stages([1], records, "ze_jurassicpark4")
+        self.assertEqual(row["kpis"]["median_flow_progress_pct"], 20)
+        self.assertEqual(row["checkpoints"]["highest_by_bot"], {1: 2, 2: 2})
+        self.assertEqual(row["checkpoints"]["c3_rate"], 0.0)
+        self.assertFalse(row["passed"])
+        self.assertEqual(row["layer"], "LOCOMOTION_STEERING")
+        reason, = row["attribution"]["reasons"]
+        self.assertIn("C3", reason)
+
+    def test_link_failure_limit(self):
+        run = moving_frames() + [event(3, flags=1), event(3, detail=1), event(3)]
+        clean, = self.run_stages([0], run)
+        self.assertTrue(clean["passed"])
+        row, = self.run_stages([0], run + [event(3, flags=1)])
+        self.assertEqual(row["kpis"]["link_failures"], 3)
+        self.assertFalse(row["passed"])
+        self.assertEqual(row["layer"], "LOCOMOTION_STEERING")
+        self.assertIn("link_failures", row["attribution"]["reasons"][0])
+
+    def test_verification_failures_carry_forward(self):
+        for key, value in (("solidPolyCenters", 1), ("invalidReverseLinks", 1),
+                           ("voxelDiscrepancyPct", 10.01)):
+            rows = self.run_stages([-1, 0], moving_frames(), verify={"passed": True, key: value})
+            for row in rows:
+                with self.subTest(field=key, stage=row["stage"]):
+                    self.assertFalse(row["passed"])
+                    self.assertEqual(row["layer"], "NAVMESH_TOPOLOGY")
+                    self.assertIn(key, row["attribution"]["reasons"][0])
+        rows = self.run_stages([-1, 0], moving_frames(), verify={"passed": True, "voxelDiscrepancyPct": 10})
+        self.assertTrue(all(row["passed"] for row in rows))
+
+    def test_trace_metadata_and_events(self):
+        data = trace(state()[:60] + b"\x05\x81\x00\x00", event(7), event(8), event(7))
+        frame, = data.states
+        self.assertEqual((data.header.nav_hash, data.header.reserved), (42, 42))
+        self.assertEqual((frame.pm_msec, frame.pm_flags, frame.reserved), (5, 129, b"\x05\x81\x00\x00"))
+        k = compute_kpis(data)
+        self.assertEqual((k.nav_hash, k.stage_triggers_fired, k.infections_or_deaths), (42, 2, 1))
+
+    def test_checkpoint_hits_are_independent_and_persistent(self):
+        records = [state(bot=1, y=-3451), state(bot=2, y=-2850, z=-500),
+                   state(bot=2, y=-1936, z=-600), state(bot=3, y=1600, z=-590),
+                   state(50, bot=3, y=1600, z=-490), state(100, bot=3, y=-3500)]
+        data = reader.parse_trace_bytes(header(name=b"ze_jurassicpark4") + b"".join(records))
+        report = evaluate_checkpoints(data)
+        self.assertEqual(report["bot_count"], 3)
+        self.assertEqual(report["highest_by_bot"], {1: -1, 2: 3, 3: 7})
+        self.assertEqual(report["median_checkpoint"], 3)
+        self.assertEqual(report["checkpoint_rates"], dict(C0=2/3, C1=2/3, C2=1/3, C3=2/3,
+                                                          C4=1/3, C5=1/3, C6=1/3, C7=1/3))
+        self.assertEqual((report["c3_rate"], report["c4_rate"]), (2/3, 1/3))
+
+    def test_checkpoint_boundaries(self):
+        prefix = header(name=b"ze_jurassicpark4")
+        for index, y in enumerate((-3450, -2850, -2280, -1936, -992, -450, 400, 1600)):
+            with self.subTest(checkpoint=index):
+                data = reader.parse_trace_bytes(prefix + state(bot=1, y=y - 1, z=-550)
+                                                + state(bot=2, y=y, z=-550))
+                report = evaluate_checkpoints(data)
+                self.assertEqual(report["highest_by_bot"], {1: index - 1, 2: index})
+                self.assertEqual(report["checkpoint_rates"][f"C{index}"], .5)
+        data = reader.parse_trace_bytes(prefix + state(bot=1, y=-2850, z=-499)
+                                        + state(bot=2, y=-2280, z=-591))
+        self.assertEqual(evaluate_checkpoints(data)["highest_by_bot"], {1: 0, 2: 1})
+
+    def test_stage_thresholds(self):
+        for stage, bots, progress in ((0, 1, 15), (1, 2, 15), (2, 4, 10), (3, 4, 10)):
+            with self.subTest(stage=stage):
+                k = TraceKpis(state_count=20, bot_count=bots, flow_progress_pct=progress if stage == 0 else 90,
+                              median_flow_progress_pct=progress if stage else 0)
+                checkpoints = dict(has_checkpoints=True, c3_rate=(1, .5, 0, 0)[stage])
+                self.assertTrue(attribute_failure(k, stage=stage, checkpoint_report=checkpoints).passed)
+                if stage < 2:
+                    checkpoints["c3_rate"] -= .01
+                    self.assertEqual(attribute_failure(k, stage=stage, checkpoint_report=checkpoints).layer_num, 4)
+                k.bot_count -= 1
+                self.assertEqual(attribute_failure(k, stage=stage).layer_num, 4)
+                k.bot_count += 1
+                if stage == 0:
+                    k.flow_progress_pct -= .01
+                else:
+                    k.median_flow_progress_pct -= .01
+                self.assertEqual(attribute_failure(k, stage=stage).layer_num, 4)
 
 
 class TriageTests(unittest.TestCase):

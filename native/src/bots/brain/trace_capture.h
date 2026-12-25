@@ -16,6 +16,16 @@ struct TraceMotor {
     double nextSample = -1;
 };
 
+struct TraceAssignment {
+    int8_t lastSoIdx = -1;
+    double soAssignTime = 0;
+    bool soEmittedInteract = false, soEmittedTimeout = false;
+
+    void Assign(int8_t idx, double now) {
+        if (idx != lastSoIdx) *this = {idx, now};
+    }
+};
+
 // One motor bucket per tick. Stamp samples after Drive so CPU time matches the record tick.
 struct TraceBatch {
     static constexpr int kBucketSize = 4;
@@ -26,25 +36,66 @@ struct TraceBatch {
         return static_cast<int16_t>(std::round(std::clamp(v, -32768.f, 32767.f)));
     }
 
+    static BotEventRecord64 Event(uint32_t tick, TraceEventType type, int botId, uint32_t entity, Vec3 pos = {}) {
+        BotEventRecord64 e{};
+        e.tick = tick;
+        e.botId = static_cast<uint8_t>(botId);
+        e.eventType = static_cast<uint8_t>(type);
+        e.entityOrLinkId = entity;
+        e.pos[0] = pos.x;
+        e.pos[1] = pos.y;
+        e.pos[2] = pos.z;
+        return e;
+    }
+
+    void LinkTraverse(uint32_t tick, const BotAgentView& bot, uint16_t linkId, bool failed) {
+        auto e = Event(tick, TraceEventType::LinkTraverse, bot.id, linkId, bot.pos);
+        e.flags = e.detail0 = failed;
+        trace_ring::PushEvent(e);
+    }
+
+    void SoInteract(uint32_t tick, const BotAgentView& bot, TraceAssignment& so, double now, bool issued) {
+        if (so.lastSoIdx < 0) return;
+        const bool interact = issued && !so.soEmittedInteract;
+        const bool timeout = !so.soEmittedTimeout && now - so.soAssignTime > 6.0;
+        if (!interact && !timeout) return;
+        auto e = Event(tick, TraceEventType::SoInteract, bot.id, static_cast<uint32_t>(so.lastSoIdx), bot.pos);
+        if (interact) {
+            trace_ring::PushEvent(e);
+            so.soEmittedInteract = true;
+        }
+        if (timeout) {
+            e.flags = e.detail0 = 1;
+            trace_ring::PushEvent(e);
+            so.soEmittedTimeout = true;
+        }
+    }
+
+    void StageTriggerFired(uint32_t tick, int ent, bool breakableKilled) {
+        auto e = Event(tick, TraceEventType::StageTriggerFired, 0, static_cast<uint32_t>(ent));
+        e.detail0 = breakableKilled;
+        trace_ring::PushEvent(e);
+    }
+
+    void InfectionOrDeath(uint32_t tick, int botId, bool infected) {
+        auto e = Event(tick, TraceEventType::InfectionOrDeath, botId, 0);
+        e.detail0 = infected;
+        trace_ring::PushEvent(e);
+    }
+
     void Capture(TraceMotor& m, uint32_t tick, double now, const BotAgentView& bot,
                  const BotDecisionState& d, float stuckSec, float flowDist, bool onGround,
-                 const Vec3& move, const LaserDecision& laser) {
+                 const Vec3& move, const LaserDecision& laser, uint16_t activeLinkId = kInvalidLink,
+                 const engine::BotMotorAck* ack = nullptr, bool inWater = false) {
         const auto id = static_cast<uint8_t>(bot.id);
         const bool stuck = stuckSec >= .4f;
         auto emit = [&](TraceEventType type, uint16_t detail, uint32_t entity = 0) {
-            BotEventRecord64 e{};
-            e.tick = tick;
-            e.botId = id;
-            e.eventType = static_cast<uint8_t>(type);
-            e.pos[0] = bot.pos.x;
-            e.pos[1] = bot.pos.y;
-            e.pos[2] = bot.pos.z;
+            auto e = Event(tick, type, id, entity, bot.pos);
             e.actionOld = static_cast<uint8_t>(m.prevAction);
             e.actionNew = static_cast<uint8_t>(d.activeAction);
             e.score0Q16 = QuantizeU16(d.actionScore, 4);
             e.score1Q16 = QuantizeU16(d.runnerUpScore, 4);
             e.detail0 = detail;
-            e.entityOrLinkId = entity;
             trace_ring::PushEvent(e);
         };
         if (m.prevAction != d.activeAction) emit(TraceEventType::IausSwitch, d.zeroConsId);
@@ -76,7 +127,17 @@ struct TraceBatch {
         f.flowDist = flowDist;
         f.navPolyId = bot.polyRef;
         f.targetSoId = static_cast<uint16_t>(d.assignedObjectIdx);
-        f.activeLinkId = f.groundEntId = UINT16_MAX; // Unknown in the engine snapshot.
+        f.activeLinkId = activeLinkId;
+        const bool confirmed = ack && ack->timestamp != 0;
+        f.groundEntId = confirmed && ack->groundEnt >= 0 ? static_cast<uint16_t>(ack->groundEnt) : UINT16_MAX;
+        f.colrPct = confirmed ? ack->colrPct : 0;
+        f.combatTargetId = confirmed ? ack->combatTargetId : 0;
+        f.reserved[0] = confirmed ? ack->msec : 0;
+        constexpr unsigned kInJump = 1u << 1;
+        f.reserved[1] = static_cast<uint8_t>(
+            (ack && (ack->requestedButtons & kInJump) ? 1 : 0) |
+            (ack && (ack->consumedButtons & kInJump) ? 2 : 0) |
+            (ack && (ack->oldButtons & kInJump) ? 4 : 0) | (inWater ? 8 : 0));
         f.viewYawQ = QuantizeAngleDegQ(std::remainder(engine::GetPlayerViewAngles(id).y, 360.f));
         if (move.x || move.y) m.lastMoveYaw = std::atan2(move.y, move.x) * (180.f / std::numbers::pi_v<float>);
         f.moveYawQ = QuantizeAngleDegQ(m.lastMoveYaw);

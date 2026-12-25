@@ -53,9 +53,12 @@ def _verify(name, maps_dir, nav_dir, navbake):
         raise ValueError("invalid navbake verification")
     if report.get("mapName", name) != name:
         raise ValueError("navbake map mismatch")
-    for field in ("offMeshInvalid", "disconnectedSpawns"):
+    for field in invariants.VERIFY_COUNTS:
         if type(report.get(field, 0)) is not int:
             raise ValueError(f"invalid verification field {field}")
+    discrepancy = report.get("voxelDiscrepancyPct", 0)
+    if type(discrepancy) is not int and (type(discrepancy) is not float or not math.isfinite(discrepancy)):
+        raise ValueError("invalid verification field voxelDiscrepancyPct")
     return report, None, proc.returncode
 
 
@@ -145,16 +148,13 @@ def _validate(maps, stages, port_base, workers, seed, stage_sec):
         raise ValueError("stage duration must be finite and positive")
 
 
-def _attribution(stage, kpis, verify, code, error):
+def _attribution(stage, kpis, verify, code, error, checkpoints=None):
     if error or code:
         return invariants.Attribution(0, "RUNNER_ERROR", False, [error or f"exit status {code}"])
     if stage != -1:
-        return invariants.attribute_failure(kpis, verify)
+        return invariants.attribute_failure(kpis, verify, stage=stage, checkpoint_report=checkpoints)
     # Verification has no trace frames. Apply the topology checks without an INSUFFICIENT_EVIDENCE failure.
-    reasons = [f"{key} = {verify[key]}" for key in ("disconnectedSpawns", "offMeshInvalid")
-               if verify.get(key, 0) > 0]
-    if verify.get("passed") is False:
-        reasons.append("Stage -1 verification failed")
+    reasons = invariants.verification_failures(verify)
     if reasons:
         return invariants.Attribution(1, "NAVMESH_TOPOLOGY", False, reasons)
     return invariants.Attribution(0, "CLEAN", True, [])
@@ -204,9 +204,11 @@ def run_curriculum(maps, stages=DEFAULT_STAGES, maps_dir=MAPS_DIR, nav_dir=NAV_D
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 code, error = code or 1, str(exc)
             kpis = invariants.compute_kpis(trace)
-            attr = _attribution(stage, kpis, verify, code, error)
+            checkpoints = invariants.evaluate_checkpoints(trace) if stage != -1 else None
+            attr = _attribution(stage, kpis, verify, code, error, checkpoints)
             row = dict(map=name, stage=stage, port=port, seed=seed, returncode=code,
                        trace_path=str(path) if path else None, passed=attr.passed,
+                       checkpoints=checkpoints, nav_hash=trace.header.nav_hash,
                        layer=attr.layer_name, attribution=attr.to_dict(), kpis=kpis.to_dict())
             rows.append(row)
             if out_dir is not None:

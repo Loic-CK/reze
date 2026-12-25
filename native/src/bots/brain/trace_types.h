@@ -9,10 +9,12 @@ namespace reze::bot_brain {
 
 struct BotTraceFileHeader {
     char magic[4]{'R','Z','T','R'};
-    uint32_t version = 1, bspChecksum = 0, seed = 0, recordSize = 64, reserved = 0;
+    uint32_t version = 1, bspChecksum = 0, seed = 0, recordSize = 64;
+    uint32_t navHash = 0;
     char mapName[64]{};
 };
 static_assert(sizeof(BotTraceFileHeader) == 88);
+static_assert(offsetof(BotTraceFileHeader, navHash) == 20);
 
 enum class TraceRecordKind : uint8_t { StateFrame = 1, Event = 2 };
 enum class TraceEventType : uint8_t {
@@ -35,6 +37,8 @@ struct alignas(64) BotStateFrame64 {
     uint8_t colrPct = 0, dangerMaxQ8 = 0, interestMaxQ8 = 0, unmaskedSectors = 0;
     uint8_t zeroConsId = 0, holdStateFlags = 0, combatTargetId = 0;
     uint8_t recordKind = static_cast<uint8_t>(TraceRecordKind::StateFrame);
+    // reserved[0] = pmMsec, reserved[1] = pmFlags
+    // bit0=jumpRequested, bit1=jumpConsumed, bit2=oldJump, bit3=inWater.
     uint8_t reserved[4]{};
 };
 static_assert(sizeof(BotStateFrame64) == 64 && alignof(BotStateFrame64) == 64);

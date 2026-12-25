@@ -11,6 +11,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Implemented ReZE Native bot brain Phase 3 (complete telemetry, live event
+  emitters, stage-specific checkpoints, fault-injection suite & strict
+  optimizer/SPRT gates):
+  - Enriched `BotMotorAck` with `combatTargetId` and `colrPct` EMA
+    (`engine_api.h`, `native_bots.cpp`), added deterministic topology-aware
+    FNV-1a `navHash` to binary-compatible `RZTR v1` headers (`trace_types.h`,
+    `trace_ring.{h,cpp}`), populated `groundEntId`, `activeLinkId`, `pmMsec`,
+    and `pmFlags` in `BotStateFrame64`, and wired live `LinkTraverse`,
+    `SoInteract` (deduplicated + timeout-gated for interactive actions only),
+    `StageTriggerFired`, and `InfectionOrDeath` emitters (`trace_capture.h`,
+    `brain_host.cpp`).
+  - Added `nav_hash`/`pm_msec`/`pm_flags` accessors in
+    `scripts/bot_qa/trace_reader.py`, world-coordinate `C0..C7` checkpoint
+    cohort evaluation (`evaluate_checkpoints`) for `ze_jurassicpark4` and
+    stage-specific gates in `scripts/bot_qa/invariants.py` and
+    `scripts/bot_qa/curriculum.py`, full stage/checkpoint attribution in
+    `scripts/bot_train.py`, and 6-case fault-injection tests in
+    `tests/test_bot_qa.py`.
+  - Hardened `scripts/bot_qa/optimize.py`, `scripts/bot_qa/sprt.py`, and
+    `scripts/bot_qa/_botorch.py` to fail closed on missing/incomplete KPIs,
+    missing `passed` booleans, insufficient `state_count`, incomplete map
+    coverage before `ACCEPT`, infeasible candidates before SPRT, unreachable
+    Bernoulli budgets, and degenerate zero-variance objectives, with
+    fault-injection tests in `tests/test_bot_track4.py`.
+
 - Implemented ReZE Native bot brain Phase 2 (traversal FSM, GoldSrc air/PM
   control & corridor steering):
   - Added confirmed traversal FSM (`native/src/bots/brain/traversal_fsm.{h,cpp}`)
