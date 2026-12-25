@@ -250,6 +250,14 @@ EXPECT \[ReZE Bots\] backend=native available=true .*bots=8 quota=
             self.assertEqual(result["stage"], 2)
             self.assertIn("stall_ratio", result["kpis"])
             self.assertFalse(result["passed"])
+        mixed = {"results": [
+            {"map": "a", "stage": 0, "passed": False, "kpis": {"stall_ratio": 0.0}},
+            {"map": "a", "stage": 2, "passed": True, "kpis": {"stall_ratio": 0.0}},
+        ]}
+        with patch.object(curriculum, "run_curriculum", return_value=mixed):
+            result = optimize.make_curriculum_evaluator(stages=[0, 2])({}, ["a"], 7)["a"]
+            self.assertEqual(result["stage"], 2)
+            self.assertFalse(result["passed"])
 
     def test_stage_lists(self):
         with patch.object(curriculum, "run_curriculum", return_value={"passed": True}) as run, \
@@ -265,6 +273,9 @@ EXPECT \[ReZE Bots\] backend=native available=true .*bots=8 quota=
                                         "--init-samples 3 --archive --sprt".split()), 0)
         report = json.loads(stdout.getvalue())
         self.assertEqual(len(report["trials"]), 6)
+        for bad in (["--sprt"], ["--archive"], ["--budget", "5"], ["--val-maps", "ze_b"], ["--stages", "2"]):
+            with self.subTest(bad=bad), patch("sys.stderr", new_callable=io.StringIO):
+                self.assertEqual(train.main(["optimize", *bad]), 1)
         self.assertIn("archive", report)
         self.assertIn("sprt", report)
 

@@ -13,6 +13,8 @@ def load_proposer():
     def propose(trials, specs, seed):
         space = {key: FloatDistribution(lo, hi) for key, (_, lo, hi) in specs.items()}
         observations = [t for t in trials if t["feasible"]] or trials
+        if len(observations) < 2:
+            return None
         x = torch.tensor([[(t["profile"][k] - d.low) / (d.high - d.low) for k, d in space.items()]
                           for t in observations], dtype=torch.double)
         y = torch.tensor([t["objectives"] for t in observations], dtype=torch.double)

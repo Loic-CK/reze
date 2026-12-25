@@ -267,7 +267,8 @@ def run_optimization(train_maps, evaluator, *, val_maps=(), holdout_maps=(), bud
         elif i < init_samples:
             profile = _initial(seed + i)
         elif backend == "botorch":
-            profile = clip_profile(propose(trials, PROFILE_SPECS, seed + i))
+            proposal = propose(trials, PROFILE_SPECS, seed + i)
+            profile = clip_profile(proposal) if proposal is not None else _perturb(rng.choice(front)["profile"], rng)
         else:
             profile = _perturb(rng.choice(front)["profile"], rng)
         metrics = measure(profile, pools["train"], (seed + i) % (2**32))
@@ -316,7 +317,13 @@ def make_curriculum_evaluator(*, stages=(2,), port_base=27099, workers=1, fast_s
             fast_sim=fast_sim, stage_sec=stage_sec, navbake=navbake, profile=profile,
             maps_dir=curriculum.MAPS_DIR if maps_dir is None else maps_dir,
             nav_dir=curriculum.NAV_DIR if nav_dir is None else nav_dir)
-        return {row["map"]: row for row in summary["results"]}
+        merged = {}
+        for row in summary["results"]:
+            name = row["map"]
+            prev = merged.get(name)
+            passed = bool(row.get("passed", False)) and (True if prev is None else bool(prev.get("passed", False)))
+            merged[name] = dict(row, passed=passed)
+        return merged
 
     return evaluate
 

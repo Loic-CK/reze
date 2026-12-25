@@ -348,25 +348,25 @@ def main(argv=None) -> int:
     opt.add_argument("--iterations", type=int, default=20)
     opt.add_argument("--seed", type=int, default=42)
     opt.add_argument("--step-size", type=float, default=0.25)
-    opt.add_argument("--val-maps", nargs="+")
-    opt.add_argument("--holdout-maps", nargs="+")
-    opt.add_argument("--stages", nargs="+", type=int, default=[2])
-    opt.add_argument("--budget", type=int, default=24)
-    opt.add_argument("--init-samples", type=int, default=8)
-    opt.add_argument("--backend", choices=("auto", "sobol_pareto", "botorch"), default="auto")
-    opt.add_argument("--archive", dest="enable_archive", action="store_true")
-    opt.add_argument("--sprt", dest="run_sprt", action="store_true")
-    opt.add_argument("--patience", type=int, default=15)
+    opt.add_argument("--val-maps", nargs="+", default=argparse.SUPPRESS)
+    opt.add_argument("--holdout-maps", nargs="+", default=argparse.SUPPRESS)
+    opt.add_argument("--stages", nargs="+", type=int, default=argparse.SUPPRESS)
+    opt.add_argument("--budget", type=int, default=argparse.SUPPRESS)
+    opt.add_argument("--init-samples", type=int, default=argparse.SUPPRESS)
+    opt.add_argument("--backend", choices=("auto", "sobol_pareto", "botorch"), default=argparse.SUPPRESS)
+    opt.add_argument("--archive", dest="enable_archive", action="store_true", default=argparse.SUPPRESS)
+    opt.add_argument("--sprt", dest="run_sprt", action="store_true", default=argparse.SUPPRESS)
+    opt.add_argument("--patience", type=int, default=argparse.SUPPRESS)
     paired = commands.add_parser("sprt", help="compare two profiles on paired seeds")
     paired.add_argument("candidate_json")
     paired.add_argument("--stage", type=int, default=2)
     paired.add_argument("--max-pairs", type=int, default=6)
     for sub in (opt, paired):
         sub.add_argument("--maps", nargs="+", required=sub is paired)
-        sub.add_argument("--baseline")
-        sub.add_argument("--port-base", type=int, default=27099)
-        sub.add_argument("--workers", type=int, default=1)
-        sub.add_argument("--stage-sec", type=float, default=20.0)
+        sub.add_argument("--baseline", default=argparse.SUPPRESS if sub is opt else None)
+        sub.add_argument("--port-base", type=int, default=argparse.SUPPRESS if sub is opt else 27099)
+        sub.add_argument("--workers", type=int, default=argparse.SUPPRESS if sub is opt else 1)
+        sub.add_argument("--stage-sec", type=float, default=argparse.SUPPRESS if sub is opt else 20.0)
         sub.add_argument("--dry-run", action="store_true", help="use synthetic scores offline")
     triage = commands.add_parser("triage", help="diagnose a trace or curriculum stage JSON")
     triage.add_argument("input_path")
@@ -403,9 +403,14 @@ def main(argv=None) -> int:
         if command == "optimize":
             legacy = {key: args.pop(key) for key in ("iterations", "step_size")}
             if args["maps"]:
-                return _search(command, args)
-            if args["baseline"] is not None:
-                raise ValueError("--baseline requires --maps")
+                defaults = dict(val_maps=None, holdout_maps=None, stages=[2], budget=24, init_samples=8,
+                                backend="auto", enable_archive=False, run_sprt=False, patience=15,
+                                baseline=None, port_base=27099, workers=1, stage_sec=20.0)
+                return _search(command, {**defaults, **args})
+            extra = sorted(k for k in args if k not in ("maps", "seed", "dry_run", "out_path"))
+            if extra:
+                flag = {"run_sprt": "sprt", "enable_archive": "archive"}.get(extra[0], extra[0].replace("_", "-"))
+                raise ValueError(f"--{flag} requires --maps")
             _report(optimize_profile(default_benchmark_score, seed=args["seed"], **legacy), args["out_path"])
             return 0
         return {"bake": cmd_bake, "mine": cmd_mine, "qa": cmd_qa, "triage": cmd_triage}[command](**args)
