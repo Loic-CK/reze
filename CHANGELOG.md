@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added map-based bot profile optimization, validation and paired SPRT promotion
+  checks to `bot_train.py`. Use `--dry-run` for synthetic offline trials.
+
 - Expanded bot brain profiles to 14 validated settings for tactics, steering,
   laser avoidance, stuck recovery and combat aim. Use `reze_bot_profile key=value ...`
   or `reze_bot_profile reset` to restore defaults.

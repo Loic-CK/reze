@@ -7,6 +7,7 @@ import re
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from pathlib import Path
 from typing import NamedTuple
 
@@ -59,7 +60,7 @@ def _verify(name, maps_dir, nav_dir, navbake):
     return report, None, proc.returncode
 
 
-def _scenario(spec, seed, fast_sim, wall_sec):
+def _scenario(spec, seed, fast_sim, wall_sec, *, profile: dict[str, float] | None = None):
     # At 1000 Hz a fixed 1 ms frame does not guarantee any wall-clock speedup.
     lines = [
         f"TIMEOUT {90 + math.ceil(wall_sec)}",
@@ -71,8 +72,17 @@ def _scenario(spec, seed, fast_sim, wall_sec):
     if fast_sim:
         lines.append("CMD host_framerate 0.001")
     # Set quota before switching backends so reconciliation never seeds the default roster.
+    lines.append(f"CMD reze_bot_testmode {spec.testmode}")
+    if profile is not None:
+        from . import optimize
+        args = optimize.profile_to_cli_args(profile)
+        # The native console parser accepts decimal literals without exponents.
+        for i, arg in enumerate(args):
+            key, value = arg.split("=")
+            if "e" in value:
+                args[i] = f"{key}={Decimal(value):f}"
+        lines.append("CMD reze_bot_profile " + (" ".join(args) or "reset"))
     lines.extend([
-        f"CMD reze_bot_testmode {spec.testmode}",
         f"CMD reze_bot_quota {spec.quota}",
         "CMD reze_bot_backend native",
         f"CMD reze_bot_trace start {seed}",
@@ -90,14 +100,19 @@ def _scenario(spec, seed, fast_sim, wall_sec):
         r"EXPECT \[ReZE Brain\] Trace started",
         rf"EXPECT \[ReZE Bots\] backend=native available=true .*bots={spec.quota} quota=",
     ])
+    if profile is not None:
+        lines.append(r"EXPECT \[ReZE Brain\] profile=ok")
     return "\n".join(lines) + "\n"
 
 
-def _server(stage, name, port, seed, fast_sim, stage_sec):
+def _server(stage, name, port, seed, fast_sim, stage_sec, *, profile: dict[str, float] | None = None):
     spec = STAGES[stage]
     with tempfile.TemporaryDirectory() as logs:
-        scenario = Path(logs) / "curriculum.scenario"
-        scenario.write_text(_scenario(spec, seed, fast_sim, stage_sec or spec.sim_sec))
+        scenario = train._output(Path(logs) / "curriculum.scenario")
+        content = _scenario(spec, seed, fast_sim, stage_sec or spec.sim_sec, profile=profile)
+        with os.fdopen(os.open(scenario, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600),
+                       "w") as stream:
+            stream.write(content)
         args = [str(ROOT / "tests/run_server_test.sh"), "--port", str(train.validate_test_port(port)),
                 "--map", name, "--log-dir", logs, str(scenario)]
         proc = subprocess.run(args, env=dict(os.environ, FASTDL="0", PORT=str(port)),
@@ -149,10 +164,14 @@ def _attribution(stage, kpis, verify, code, error):
 
 def run_curriculum(maps, stages=DEFAULT_STAGES, maps_dir=MAPS_DIR, nav_dir=NAV_DIR,
                    port_base=27099, workers=1, seed=42, fast_sim=True, stage_sec=None,
-                   out_dir=None, navbake="reze_navbake", stage_runner=None) -> dict:
+                   out_dir=None, navbake="reze_navbake", stage_runner=None,
+                   profile: dict[str, float] | None = None) -> dict:
     """Keep each map on one port and carry its verification through all later stages."""
     maps, stages = tuple(maps), tuple(stages)
     _validate(maps, stages, port_base, workers, seed, stage_sec)
+    if profile is not None:
+        from . import optimize
+        profile = optimize.validate_profile(profile)
     if out_dir is not None:
         out_dir = train._safe_path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -170,7 +189,7 @@ def run_curriculum(maps, stages=DEFAULT_STAGES, maps_dir=MAPS_DIR, nav_dir=NAV_D
                 elif stage == -1:
                     report, path, code = _verify(name, maps_dir, nav_dir, navbake)
                 else:
-                    report, path, code = _server(stage, name, port, seed, fast_sim, stage_sec)
+                    report, path, code = _server(stage, name, port, seed, fast_sim, stage_sec, profile=profile)
                 if stage == -1:
                     if report is None:
                         raise ValueError("missing verification report")
@@ -190,11 +209,11 @@ def run_curriculum(maps, stages=DEFAULT_STAGES, maps_dir=MAPS_DIR, nav_dir=NAV_D
             attr = _attribution(stage, kpis, verify, code, error)
             row = dict(map=name, stage=stage, port=port, seed=seed, returncode=code,
                        trace_path=str(path) if path else None, passed=attr.passed,
-                       layer=attr.layer_name, attribution=attr.to_dict())
+                       layer=attr.layer_name, attribution=attr.to_dict(), kpis=kpis.to_dict())
             rows.append(row)
             if out_dir is not None:
                 base = f"{name}_stage{stage}"
-                train._report(dict(row, kpis=kpis.to_dict(), verify_report=verify), out_dir / f"{base}.json")
+                train._report(dict(row, verify_report=verify), out_dir / f"{base}.json")
                 html = report_html.generate_html_report(trace, kpis, attr, verify)
                 report_html.write_html_report(out_dir / f"{base}.html", html)
         return rows

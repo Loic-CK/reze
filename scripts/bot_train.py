@@ -245,6 +245,68 @@ def cmd_triage(input_path, stage, llm_url, model, out_path):
     return 0
 
 
+def _parse_stages(argv):
+    """Expand comma lists before argparse classifies a leading minus as an option."""
+    result = []
+    for arg in argv:
+        if arg.startswith("--stages="):
+            result.extend(["--stages", *arg.partition("=")[2].split(",")])
+        elif result and result[-1] == "--stages" and "," in arg:
+            result.extend(arg.split(","))
+        else:
+            result.append(arg)
+    return result
+
+
+def _search(command, args):
+    if __package__:
+        from .bot_qa import optimize, sprt
+    else:
+        from bot_qa import optimize, sprt
+    out = args.pop("out_path")
+    dest = _output(out) if out is not None else None
+
+    def load_profile(value):
+        path = validate_input_path(value)
+        if dest is not None and dest.exists() and dest.samefile(path):
+            raise ValueError("report would overwrite an input profile")
+        data = json.loads(_read_log(path))
+        if isinstance(data, dict) and "best_profile" in data and "trials" in data:
+            data = data["best_profile"]
+        return optimize.validate_profile(data, fill_defaults=True)
+
+    baseline = args.pop("baseline")
+    base = load_profile(baseline) if baseline is not None else optimize.DEFAULT_BRAIN_PROFILE
+    maps = args.pop("maps")
+    port, workers = validate_test_port(args.pop("port_base")), args.pop("workers")
+    stages = args.pop("stages") if command == "optimize" else [args.pop("stage")]
+    if any(s not in range(-1, 4) for s in stages) or len(set(stages)) != len(stages):
+        raise ValueError("expected distinct stages in -1..3")
+    duration = args.pop("stage_sec")
+    if workers < 1 or not math.isfinite(duration) or duration <= 0:
+        raise ValueError("expected positive worker count and stage duration")
+    validate_test_port(port + workers - 1)
+    if args.pop("dry_run"):
+        evaluator = optimize.synthetic_map_evaluator
+    else:
+        evaluator = optimize.make_curriculum_evaluator(stages=stages, port_base=port,
+                                                       workers=workers, stage_sec=duration)
+    if command == "sprt":
+        candidate = load_profile(args.pop("candidate_json"))
+        pools = optimize.partition_maps((), train_maps=maps)
+        decision, _ = sprt.run_paired_sprt(pools["train"], base, candidate, evaluator, **args)
+        _report(decision.to_dict(), dest)
+        return {"ACCEPT": 0, "REJECT": 1, "INCONCLUSIVE": 2}[decision.decision]
+
+    val, holdout = args.pop("val_maps"), args.pop("holdout_maps")
+    pools = optimize.partition_maps(maps, train_maps=maps if val or holdout else None,
+                                    val_maps=val, holdout_maps=holdout, seed=args["seed"])
+    result = optimize.run_optimization(pools["train"], evaluator, val_maps=pools["val"],
+                                       holdout_maps=pools["holdout"], baseline_profile=base, **args)
+    _report(result, dest)
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -282,19 +344,38 @@ def main(argv=None) -> int:
     curriculum.add_argument("--fast-sim", action=argparse.BooleanOptionalAction, default=True)
     curriculum.add_argument("--stage-sec", type=float)
     curriculum.add_argument("--out-dir", "--out")
-    opt = commands.add_parser("optimize", help="search profiles offline")
+    opt = commands.add_parser("optimize", help="search bot profiles")
     opt.add_argument("--iterations", type=int, default=20)
     opt.add_argument("--seed", type=int, default=42)
     opt.add_argument("--step-size", type=float, default=0.25)
-    opt.add_argument("--dry-run", action="store_true", help="use the built-in benchmark (default)")
+    opt.add_argument("--val-maps", nargs="+")
+    opt.add_argument("--holdout-maps", nargs="+")
+    opt.add_argument("--stages", nargs="+", type=int, default=[2])
+    opt.add_argument("--budget", type=int, default=24)
+    opt.add_argument("--init-samples", type=int, default=8)
+    opt.add_argument("--backend", choices=("auto", "sobol_pareto", "botorch"), default="auto")
+    opt.add_argument("--archive", dest="enable_archive", action="store_true")
+    opt.add_argument("--sprt", dest="run_sprt", action="store_true")
+    opt.add_argument("--patience", type=int, default=15)
+    paired = commands.add_parser("sprt", help="compare two profiles on paired seeds")
+    paired.add_argument("candidate_json")
+    paired.add_argument("--stage", type=int, default=2)
+    paired.add_argument("--max-pairs", type=int, default=6)
+    for sub in (opt, paired):
+        sub.add_argument("--maps", nargs="+", required=sub is paired)
+        sub.add_argument("--baseline")
+        sub.add_argument("--port-base", type=int, default=27099)
+        sub.add_argument("--workers", type=int, default=1)
+        sub.add_argument("--stage-sec", type=float, default=20.0)
+        sub.add_argument("--dry-run", action="store_true", help="use synthetic scores offline")
     triage = commands.add_parser("triage", help="diagnose a trace or curriculum stage JSON")
     triage.add_argument("input_path")
     triage.add_argument("--stage", type=int, default=0)
     triage.add_argument("--llm-url", help="optional loopback Ollama endpoint")
     triage.add_argument("--model", default="qwen2.5-coder:32b")
-    for sub in (qa, opt, gate, triage):
+    for sub in (qa, opt, paired, gate, triage):
         sub.add_argument("--out", "--output", dest="out_path", help="JSON file (default stdout)")
-    args = vars(parser.parse_args(argv))
+    args = vars(parser.parse_args(_parse_stages(sys.argv[1:] if argv is None else argv)))
     command = args.pop("command")
     try:
         if command == "ghost-gate":
@@ -317,10 +398,15 @@ def main(argv=None) -> int:
             summary = run_curriculum(**args)
             _report(summary, None)
             return int(not summary["passed"])
+        if command == "sprt":
+            return _search(command, args)
         if command == "optimize":
-            out = args.pop("out_path")
-            args.pop("dry_run")
-            _report(optimize_profile(default_benchmark_score, **args), out)
+            legacy = {key: args.pop(key) for key in ("iterations", "step_size")}
+            if args["maps"]:
+                return _search(command, args)
+            if args["baseline"] is not None:
+                raise ValueError("--baseline requires --maps")
+            _report(optimize_profile(default_benchmark_score, seed=args["seed"], **legacy), args["out_path"])
             return 0
         return {"bake": cmd_bake, "mine": cmd_mine, "qa": cmd_qa, "triage": cmd_triage}[command](**args)
     except (OSError, ValueError) as exc:
