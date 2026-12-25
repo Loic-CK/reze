@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Expanded bot brain profiles to 14 validated settings for tactics, steering,
+  laser avoidance, stuck recovery and combat aim. Use `reze_bot_profile key=value ...`
+  or `reze_bot_profile reset` to restore defaults.
+
 - Added Track 3 of the automated bot QA backbone: eliminated IAUS
   out-of-range `zeroConsId` false positives (`iaus.cpp`), added semiclip-aware
   allied context steering (`steering.{h,cpp}`) and capped decaying stuck

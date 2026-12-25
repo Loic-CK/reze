@@ -8,7 +8,7 @@ import * as bosses from "../bosses.js";
 import * as weapons from "../weapons.js";
 import {
   MAX_BOTS, TASK_FOLLOW_USER, TASK_NAMES, readConfig, resolveTransparentStatus,
-  runRecordCommand, runTestModeCommand, runTraceCommand, syncBehavior,
+  runProfileCommand, runRecordCommand, runTestModeCommand, runTraceCommand, syncBehavior,
 } from "./config.js";
 import { createHazards } from "./hazards.js";
 import { createNavigation } from "./navigation.js";
@@ -487,6 +487,8 @@ export function initBots() {
   reze.registerCommand("reze_bot_diagnostic", commandDiagnostic);
   reze.registerCommand("reze_bot_quota", commandQuota);
   const printBrain = message => reze.server.print(`[ReZE Brain] ${message}`);
+  if (reze.bots?.setBrainProfile)
+    reze.registerCommand("reze_bot_profile", (args = []) => runProfileCommand(args, reze.bots, printBrain));
   if (reze.bots?.startRecording)
     reze.registerCommand("reze_bot_record", (args = []) => runRecordCommand(args, reze.bots, printBrain));
   if (reze.bots?.setTestOverrides)

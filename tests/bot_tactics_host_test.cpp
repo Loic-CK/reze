@@ -1,3 +1,4 @@
+#include "bots/brain/steering.h"
 #include "bots/brain/iaus.h"
 #include "bots/brain/influence.h"
 #include "bots/brain/smart_objects.h"
@@ -203,6 +204,20 @@ void Influence() {
     CHECK(inf.holdDesirability[1] == 0);
 }
 
+void DangerHorizon() {
+    auto n = Grid(1,1,600,600);
+    BotAgentView other{2,{432,300,0},{},0,2}; // Contact in one second.
+    float interest[kSteeringSectors], danger[kSteeringSectors];
+    SteeringOutput out;
+    auto ahead = [&](float horizon) {
+        CHECK(EvaluateContextSteering(n,0,{300,300,0},{100,0,0},{1,0,0},false,&other,1,1,
+                                      interest,danger,out,true,false,horizon));
+        return danger[0];
+    };
+    CHECK(ahead(.5f) == 0 && Near(ahead(2),.5f));
+    CHECK(Near(ahead(nanValue),1.f/3) && Near(ahead(0),1.f/3));
+}
+
 void Auction() {
     using A = BotActionId;
     auto n = Grid(6,2);
@@ -229,10 +244,21 @@ void Auction() {
     r.objects[0].pos = bots[0].pos + Vec3{3500,0,0};
     run(1);
     CHECK(s[0].activeAction == A::RetreatFlow && s[0].zeroConsId == 0);
+    tuned({.triggerBias=2});
+    CHECK(s[0].activeAction == A::RetreatFlow);
+    tuned({.triggerBias=2,.triggerRadius=4000});
+    CHECK(s[0].activeAction == A::PressTrigger);
+    ReleaseBotSlots(r,0);
+    s[0] = {};
     r.objects[0].pos = triggerPos;
     s[0].cooldown[static_cast<size_t>(A::PressTrigger)] = .5f;
     run(1,0);
     CHECK(s[0].activeAction == A::RetreatFlow && s[0].zeroConsId == 3);
+    run(1,.24f);
+    CHECK(s[0].activeAction == A::RetreatFlow);
+    tuned({.cooldownExponent=1});
+    CHECK(s[0].activeAction == A::PressTrigger);
+    ReleaseBotSlots(r,0);
     s[0] = {};
     tuned({});
     const float triggerScore = s[0].actionScore;
@@ -256,6 +282,11 @@ void Auction() {
     const float defendScore = s[0].actionScore;
     tuned({.defendBias=2});
     CHECK(Near(s[0].actionScore,2*defendScore));
+    bots[0].nearestZombieFlowDelta = kDefaultRunSpeed;
+    tuned({});
+    CHECK(s[0].activeAction == A::DefendChoke);
+    tuned({.bailoutMarginSec=2});
+    CHECK(s[0].activeAction == A::RetreatFlow);
     bots[0].nearestZombieFlowDelta = 5;
     run(2);
     CHECK(s[0].activeAction == A::RetreatFlow && s[1].activeAction == A::DefendChoke);
@@ -340,6 +371,7 @@ int main() {
     Curves();
     Objects();
     Influence();
+    DangerHorizon();
     Auction();
     std::puts("ALL PASS");
 }

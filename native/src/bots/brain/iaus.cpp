@@ -164,9 +164,10 @@ bool Current(const BotDecisionState& state, const Bid& bid) {
     return state.activeAction == bid.action && state.assignedObjectIdx == bid.object;
 }
 
-float Transition(const BotDecisionState& state, Action action) {
+float Transition(const BotDecisionState& state, Action action, float cooldownExponent) {
     const float remaining = state.cooldown[static_cast<size_t>(action)];
-    return EvaluateCurve({CurveType::Polynomial,1,5}, 1 - remaining/kCooldown);
+    const float exponent = std::isfinite(cooldownExponent) ? std::max(1.f, cooldownExponent) : 5.f;
+    return EvaluateCurve({CurveType::Polynomial,1,exponent}, 1 - remaining/kCooldown);
 }
 
 // Prefer targets near the current corridor centerline.
@@ -199,12 +200,16 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
         state.runnerUpAction = bid.action;
         state.runnerUpScore = bid.score;
     };
+    const float radius = std::isfinite(profile.triggerRadius) && profile.triggerRadius > 0.f
+        ? std::max(1.f, profile.triggerRadius) : 2000.f;
+    const float bailout = std::isfinite(profile.bailoutMarginSec) && profile.bailoutMarginSec >= 0.f
+        ? profile.bailoutMarginSec : .6f;
     float urgency = .12f;
     const float runtime = EvaluateCurve({CurveType::Polynomial,-1,6,0,1}, state.commitTimerSec/kCommit);
     auto consider = [&](Bid bid) {
         const bool current = Current(state, bid);
         if (!current && bid.action != Action::RetreatFlow && bid.score > 0) {
-            bid.score *= Transition(state, bid.action);
+            bid.score *= Transition(state, bid.action, profile.cooldownExponent);
             if (bid.score <= 0) vetoedCons = 3; // Cooldown after both utility inputs.
         }
         if (bid.score <= 0) return;
@@ -223,7 +228,7 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
         const auto& o = reg.objects[i];
         if (!Usable(o) || o.linkedPoly >= nav.polyCount) continue;
         const float distance = bot.pos.distTo(o.pos);
-        const float proximity = EvaluateCurve({CurveType::Linear,-1.f/2000,1,0,1}, distance);
+        const float proximity = EvaluateCurve({CurveType::Linear,-1.f / radius,1,0,1}, distance);
         if (o.activityTag != DefendChoke && proximity <= 0) continue;
         Bid bid{Action::PressTrigger, i, 0, o.linkedPoly, o.pos};
         switch (o.activityTag) {
@@ -246,7 +251,7 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
             const float travel = bot.pos.distTo(nav.polys[h.zone->doorPoly].center) / kDefaultRunSpeed;
             const float margin = ComputeRetreatMargin(std::min(o.holdRemainingSec, h.zone->syncTimeRemainingSec),
                                                        travel, bot.nearestZombieFlowDelta);
-            urgency = std::max(urgency, EvaluateCurve({CurveType::Logistic,-6,1,.6f,0}, margin));
+            urgency = std::max(urgency, EvaluateCurve({CurveType::Logistic,-6,1,bailout,0}, margin));
             if (margin <= 0) {
                 vetoedCons = 1;
                 continue;
@@ -254,7 +259,7 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
             bid.action = Action::DefendChoke;
             bid.poly = h.goal;
             bid.pos = nav.polys[h.goal].center;
-            bid.score = std::max(0.f, profile.defendBias) * score(EvaluateCurve({CurveType::Logistic,6,1,.6f,0}, margin),
+            bid.score = std::max(0.f, profile.defendBias) * score(EvaluateCurve({CurveType::Logistic,6,1,bailout,0}, margin),
                               .85f + .15f * h.quality);
             break;
         }

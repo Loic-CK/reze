@@ -669,7 +669,7 @@
           {
             "kind": "method",
             "name": "setBrainProfile",
-            "description": "Values must be in [0.1, 4]. Omitted fields reset to defaults. Persists across maps.",
+            "description": "Each value must be finite and within its BotBrainProfile field range. Invalid profiles leave settings unchanged. Omitted fields reset to defaults. Persists across maps.",
             "optional": false,
             "parameters": [
               {
@@ -5352,7 +5352,7 @@
           {
             "kind": "property",
             "name": "retreatBias",
-            "description": "",
+            "description": "Retreat utility. Range [0.1, 4], default 1.",
             "readonly": false,
             "optional": true,
             "type": "number"
@@ -5360,7 +5360,7 @@
           {
             "kind": "property",
             "name": "defendBias",
-            "description": "",
+            "description": "Choke defense utility. Range [0.1, 4], default 1.",
             "readonly": false,
             "optional": true,
             "type": "number"
@@ -5368,7 +5368,7 @@
           {
             "kind": "property",
             "name": "triggerBias",
-            "description": "",
+            "description": "Trigger utility. Range [0.1, 4], default 1.",
             "readonly": false,
             "optional": true,
             "type": "number"
@@ -5376,7 +5376,7 @@
           {
             "kind": "property",
             "name": "barrierBias",
-            "description": "",
+            "description": "Barrier utility. Range [0.1, 4], default 1.",
             "readonly": false,
             "optional": true,
             "type": "number"
@@ -5384,7 +5384,7 @@
           {
             "kind": "property",
             "name": "vehicleBias",
-            "description": "",
+            "description": "Vehicle utility. Range [0.1, 4], default 1.",
             "readonly": false,
             "optional": true,
             "type": "number"
@@ -5392,7 +5392,7 @@
           {
             "kind": "property",
             "name": "commitBonus",
-            "description": "",
+            "description": "Current action multiplier. Range [0.1, 4], default 1.15.",
             "readonly": false,
             "optional": true,
             "type": "number"
@@ -5400,7 +5400,63 @@
           {
             "kind": "property",
             "name": "congestionWeight",
-            "description": "",
+            "description": "Chase congestion weight. Range [0.1, 4], default 1.",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "bailoutMarginSec",
+            "description": "Retreat safety margin in seconds. Range [0, 4], default 0.6.",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "cooldownExponent",
+            "description": "Action cooldown recovery exponent. Range [1, 12], default 5.",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "triggerRadius",
+            "description": "Interaction radius in map units. Range [400, 4000], default 2000.",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "steerDangerHorizon",
+            "description": "Agent collision lookahead in seconds. Range [0.4, 3.5], default 1.5.",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "laserHorizonSec",
+            "description": "Laser lookahead in seconds. Range [0.5, 3.5], default 1.5.",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "stuckDecayPerSec",
+            "description": "Stuck penalty removed per second. Range [5, 200], default 40.",
+            "readonly": false,
+            "optional": true,
+            "type": "number"
+          },
+          {
+            "kind": "property",
+            "name": "combatSprintSuppress",
+            "description": "Retreat aim suppression strength (0 disables). Range [0, 1], default 0.",
             "readonly": false,
             "optional": true,
             "type": "number"

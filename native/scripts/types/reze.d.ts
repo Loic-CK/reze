@@ -1256,13 +1256,34 @@ declare module "reze" {
   }
 
   export interface BotBrainProfile {
+    /** Retreat utility. Range [0.1, 4], default 1. */
     retreatBias?: number;
+    /** Choke defense utility. Range [0.1, 4], default 1. */
     defendBias?: number;
+    /** Trigger utility. Range [0.1, 4], default 1. */
     triggerBias?: number;
+    /** Barrier utility. Range [0.1, 4], default 1. */
     barrierBias?: number;
+    /** Vehicle utility. Range [0.1, 4], default 1. */
     vehicleBias?: number;
+    /** Current action multiplier. Range [0.1, 4], default 1.15. */
     commitBonus?: number;
+    /** Chase congestion weight. Range [0.1, 4], default 1. */
     congestionWeight?: number;
+    /** Retreat safety margin in seconds. Range [0, 4], default 0.6. */
+    bailoutMarginSec?: number;
+    /** Action cooldown recovery exponent. Range [1, 12], default 5. */
+    cooldownExponent?: number;
+    /** Interaction radius in map units. Range [400, 4000], default 2000. */
+    triggerRadius?: number;
+    /** Agent collision lookahead in seconds. Range [0.4, 3.5], default 1.5. */
+    steerDangerHorizon?: number;
+    /** Laser lookahead in seconds. Range [0.5, 3.5], default 1.5. */
+    laserHorizonSec?: number;
+    /** Stuck penalty removed per second. Range [5, 200], default 40. */
+    stuckDecayPerSec?: number;
+    /** Retreat aim suppression strength (0 disables). Range [0, 1], default 0. */
+    combatSprintSuppress?: number;
   }
 
   export interface BotTraceStatus {
@@ -1321,7 +1342,7 @@ declare module "reze" {
     startRecording(playerId?: number): boolean;
     /** Saves by default. A stopped recording can be unsaved if empty or if writing failed. */
     stopRecording(save?: boolean): { stopped: boolean; saved: boolean; path: string; samples: number };
-    /** Values must be in [0.1, 4]. Omitted fields reset to defaults. Persists across maps. */
+    /** Each value must be finite and within its BotBrainProfile field range. Invalid profiles leave settings unchanged. Omitted fields reset to defaults. Persists across maps. */
     setBrainProfile(profile: BotBrainProfile): boolean;
     setBrainEnabled(enabled: boolean): boolean;
     setBrainHold(hold: boolean): boolean;

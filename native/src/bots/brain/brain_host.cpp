@@ -33,6 +33,7 @@ struct MotorState {
     uint16_t destination = kInvalidPoly;
     double lastUpdate = -1, nextSearch = 0;
     float stuckSec = 0;
+    float lastZombieDelta = 10000.f;
     bool controlled = false, jumpNeedsCrouch = false, searched = false;
     Vec3 landing{};
     double landingUntil = -1;
@@ -176,7 +177,7 @@ void Think(HostState& h, float dt) {
     for (uint16_t p = 0; p < h.nav.polyCount; ++p) {
         auto& cost = h.stuckPenalty[p];
         if (cost <= 0) continue;
-        cost = std::max(0.f, cost - dt * 40.f);
+        cost = std::max(0.f, cost - dt * h.profile.stuckDecayPerSec);
         SyncStuckPenalty(h, p);
     }
     BotTacticalContext contexts[kMaxPlayers]{};
@@ -203,11 +204,12 @@ void Think(HostState& h, float dt) {
     }
     for (size_t i = 0; i < h.count; ++i) {
         auto& ctx = contexts[i];
-        if (ctx.id < 0 || ctx.isZombie) continue;
-        for (size_t j = 0; j < h.count; ++j)
+        if (ctx.id < 0) continue;
+        for (size_t j = 0; !ctx.isZombie && j < h.count; ++j)
             if (contexts[j].isZombie)
                 ctx.nearestZombieFlowDelta = std::min(ctx.nearestZombieFlowDelta,
                                                        contexts[j].flowDist - ctx.flowDist);
+        h.motors[ctx.id].lastZombieDelta = ctx.nearestZombieFlowDelta;
     }
     UpdateCongestion(h.nav, h.flow, h.agents, h.count);
     TickSmartZones(h.reg, h.flow, dt);
@@ -317,7 +319,8 @@ Vec3 Steer(HostState& h, MotorState& m, const BotAgentView& bot, double now, boo
     const bool ignoreAllies = sc == SemiclipMode::AllTeammates ||
                               (sc == SemiclipMode::HumansOnly && bot.team != kZombieTeam);
     EvaluateContextSteering(h.nav, bot.polyRef, bot.pos, bot.vel, funnel.tangent, funnel.inBeamMode,
-                            h.agents, h.count, bot.id, interest, danger, steer, h.batch != nullptr, ignoreAllies);
+                            h.agents, h.count, bot.id, interest, danger, steer, h.batch != nullptr, ignoreAllies,
+                            h.profile.steerDangerHorizon);
     if (h.batch) {
         m.trace.lastSteerDivDeg = steer.steerDivDeg;
         m.trace.lastMaxDanger = steer.maxDanger;
@@ -387,6 +390,10 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     engine::BotMotorCommand cmd;
     cmd.active = true;
     if (g_DisableCombatOverride) cmd.allowCombatAim = false;
+    const float suppress = h.profile.combatSprintSuppress;
+    if (team != kZombieTeam && m.decision.activeAction == BotActionId::RetreatFlow &&
+        suppress > 0.f && m.lastZombieDelta > 128.f + (1.f - suppress) * 900.f)
+        cmd.allowCombatAim = false;
     cmd.expiresAt = now + .15;
     if (!inAir) m.jumpNeedsCrouch = false;
     Vec3 dir = Steer(h, m, bot, now, inAir, cmd.jump);
@@ -395,7 +402,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         dir.z = 0;
         dir = dir.normalized();
     } else if (!inAir) m.landingUntil = -1;
-    const auto laser = EvaluateLaserAvoidance(pos, vel, obstacles, count);
+    const auto laser = EvaluateLaserAvoidance(pos, vel, obstacles, count, kDefaultGravity, h.profile.laserHorizonSec);
     if (laser.action == LaserAction::EvadeLateral) dir = laser.evadeDir;
     if (laser.action == LaserAction::CrouchJump && laser.tJumpMin <= .05f && laser.tJumpMax >= -.05f) {
         cmd.jump = true;
@@ -595,10 +602,20 @@ bool StopRecording(bool save, std::string* path, uint32_t* samples) {
 }
 
 bool SetProfile(const BrainProfile& p) {
-    const auto& [retreat, defend, trigger, barrier, vehicle, commit, congestion] = p;
-    for (float value : {retreat, defend, trigger, barrier, vehicle, commit, congestion})
-        if (!std::isfinite(value) || value < .1f || value > 4.f) return false;
-    persistentProfile = {retreat, defend, trigger, barrier, vehicle, commit, congestion};
+    struct Field { float value, min, max; };
+    const Field fields[] = {
+        {p.retreatBias, .1f, 4}, {p.defendBias, .1f, 4}, {p.triggerBias, .1f, 4},
+        {p.barrierBias, .1f, 4}, {p.vehicleBias, .1f, 4}, {p.commitBonus, .1f, 4},
+        {p.congestionWeight, .1f, 4}, {p.bailoutMarginSec, 0, 4}, {p.cooldownExponent, 1, 12},
+        {p.triggerRadius, 400, 4000}, {p.steerDangerHorizon, .4f, 3.5f}, {p.laserHorizonSec, .5f, 3.5f},
+        {p.stuckDecayPerSec, 5, 200}, {p.combatSprintSuppress, 0, 1}
+    };
+    for (const auto& [value, min, max] : fields)
+        if (!std::isfinite(value) || value < min || value > max) return false;
+    persistentProfile = {p.retreatBias, p.defendBias, p.triggerBias, p.barrierBias, p.vehicleBias,
+                         p.commitBonus, p.congestionWeight, p.bailoutMarginSec, p.cooldownExponent,
+                         p.triggerRadius, p.steerDangerHorizon, p.laserHorizonSec, p.stuckDecayPerSec,
+                         p.combatSprintSuppress};
     if (host) host->profile = persistentProfile;
     return true;
 }

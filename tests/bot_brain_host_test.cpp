@@ -445,6 +445,7 @@ void Lasers() {
 
 namespace {
 bool ticking = false, visible = true, beam = false, crouched = false, airborne = false;
+bool zombieBehind = false;
 int humanUser = 42;
 int warps = 0, logs = 0, traces = 0;
 std::array<reze::engine::BotMotorCommand, reze::kMaxPlayers+1> commands;
@@ -485,8 +486,8 @@ Vec3 GetEntityAbsMin(int) { return {140,40,0}; }
 Vec3 GetEntityAbsMax(int) { return {160,60,30}; }
 double GetGameTime() { return 20.1; }
 bool IsPlayerBot(int id) { return id != 2; }
-CsTeam GetPlayerTeam(int) { return CsTeam::CT; }
-Vec3 GetPlayerOrigin(int id) { return {id == 1 ? 50.f : 250.f, 50, crouched ? 18.f : 36.f}; }
+CsTeam GetPlayerTeam(int id) { return zombieBehind && id == 2 ? CsTeam::Terrorist : CsTeam::CT; }
+Vec3 GetPlayerOrigin(int id) { return {id == 1 || (id == 2 && zombieBehind) ? 50.f : 250.f, 50, crouched ? 18.f : 36.f}; }
 Vec3 GetPlayerViewOfs(int) { return {0,0,17}; }
 Vec3 GetPlayerVelocity(int) { return {}; }
 int GetPlayerFlags(int) { return (airborne ? 0 : 1 << 9) | (crouched ? 1 << 14 : 0); }
@@ -536,6 +537,30 @@ void Runtime() {
         Tick(t);
         ticking = false;
     };
+    auto tickAll = [&](double t) {
+        for (int bucket = 0; bucket < 8; ++bucket) tick(t + bucket*.001);
+    };
+    zombieBehind = true;
+    CHECK(SetProfile({.1f,4,2,3,1,1.15f,4,0,12,400,.4f,3.5f,5,1}));
+    CHECK(!SetProfile({.bailoutMarginSec=-.1f}) && !SetProfile({.cooldownExponent=13}));
+    CHECK(!SetProfile({.triggerRadius=399}) && !SetProfile({.steerDangerHorizon=.39f}));
+    CHECK(!SetProfile({.laserHorizonSec=4}) && !SetProfile({.stuckDecayPerSec=201}));
+    CHECK(!SetProfile({.combatSprintSuppress=-1}));
+    tickAll(0);
+    CHECK(commands[1].active && commands[1].allowCombatAim); // Same poly as zombie.
+    CHECK(commands[32].active && !commands[32].allowCombatAim); // 200 units ahead, profile intact.
+    auto aimAfterStall = [&](float decay) {
+        OnRoundStart();
+        CHECK(SetProfile({.stuckDecayPerSec=decay,.combatSprintSuppress=.2f}));
+        // Bot 1 stalls on the zombie's route. Only slow decay keeps the gap above 848.
+        for (int i = 0; i <= 20; ++i) tickAll(i*.125);
+        CHECK(commands[32].active);
+        return commands[32].allowCombatAim;
+    };
+    CHECK(!aimAfterStall(5) && aimAfterStall(200));
+    zombieBehind = false;
+    CHECK(SetProfile({}));
+    OnRoundStart();
     tick(10);
     CHECK(commands[1].active && commands[1].wishVelocity.x > 240 && commands[1].allowCombatAim);
     CHECK(std::abs(commands[1].expiresAt - 10.15) < .001 && !commands[32].active);
@@ -594,15 +619,22 @@ void Runtime() {
     auto& door = mapData.causal.doors.emplace_back();
     door.centroid = {150,50,0};
     auto& button = door.activators.emplace_back();
+    button.totalDelaySec = 2;
     button.activatorBspIndex = 7;
     button.activatorTargetname = "open";
     button.activatorPos = {75,50,36};
     OnRoundStart();
     tick(16);
     CHECK(GetStatus().zoneCount == 1 && commands[1].use && commands[1].hasAimPos);
+    CHECK(SetProfile({.combatSprintSuppress=1}));
     OnEntityUse(99, "open");
     for (int i = 1; i <= 8; ++i) tick(16+i*.001);
     CHECK(!commands[1].use);
+    tickAll(16.25);
+    CHECK(commands[1].active && !commands[1].use && commands[1].allowCombatAim); // DefendChoke
+    tickAll(18.25);
+    CHECK(commands[1].active && !commands[1].allowCombatAim); // RetreatFlow after release
+    CHECK(SetProfile({}));
     mapData = {};
     GhostGraphData ghost;
     ghost.nodeCount = 2;

@@ -95,7 +95,7 @@ Bot brain with selectable GoldSrc fakeclient or YaPB backend.
 | method | `traceStatus(): BotTraceStatus` |  |
 | method | `startRecording(playerId?: number): boolean` | Zero or omitted selects the first living human on a map with loaded navigation. |
 | method | `stopRecording(save?: boolean): { stopped: boolean; saved: boolean; path: string; samples: number }` | Saves by default. A stopped recording can be unsaved if empty or if writing failed. |
-| method | `setBrainProfile(profile: BotBrainProfile): boolean` | Values must be in [0.1, 4]. Omitted fields reset to defaults. Persists across maps. |
+| method | `setBrainProfile(profile: BotBrainProfile): boolean` | Each value must be finite and within its BotBrainProfile field range. Invalid profiles leave settings unchanged. Omitted fields reset to defaults. Persists across maps. |
 | method | `setBrainEnabled(enabled: boolean): boolean` |  |
 | method | `setBrainHold(hold: boolean): boolean` |  |
 | method | `setCombatOverride(playerId: number, spec: { aimPos: Vec3; moveGoal?: Vec3; fire?: boolean; ttlSec?: number } | null): boolean` |  |
@@ -1045,15 +1045,22 @@ Cancellable: **no**. Native mutable fields: none.
 
 ### `BotBrainProfile`
 
-| Kind | Member |
-|---|---|
-| property | `retreatBias?: number` |
-| property | `defendBias?: number` |
-| property | `triggerBias?: number` |
-| property | `barrierBias?: number` |
-| property | `vehicleBias?: number` |
-| property | `commitBonus?: number` |
-| property | `congestionWeight?: number` |
+| Kind | Member | Description |
+|---|---|---|
+| property | `retreatBias?: number` | Retreat utility. Range [0.1, 4], default 1. |
+| property | `defendBias?: number` | Choke defense utility. Range [0.1, 4], default 1. |
+| property | `triggerBias?: number` | Trigger utility. Range [0.1, 4], default 1. |
+| property | `barrierBias?: number` | Barrier utility. Range [0.1, 4], default 1. |
+| property | `vehicleBias?: number` | Vehicle utility. Range [0.1, 4], default 1. |
+| property | `commitBonus?: number` | Current action multiplier. Range [0.1, 4], default 1.15. |
+| property | `congestionWeight?: number` | Chase congestion weight. Range [0.1, 4], default 1. |
+| property | `bailoutMarginSec?: number` | Retreat safety margin in seconds. Range [0, 4], default 0.6. |
+| property | `cooldownExponent?: number` | Action cooldown recovery exponent. Range [1, 12], default 5. |
+| property | `triggerRadius?: number` | Interaction radius in map units. Range [400, 4000], default 2000. |
+| property | `steerDangerHorizon?: number` | Agent collision lookahead in seconds. Range [0.4, 3.5], default 1.5. |
+| property | `laserHorizonSec?: number` | Laser lookahead in seconds. Range [0.5, 3.5], default 1.5. |
+| property | `stuckDecayPerSec?: number` | Stuck penalty removed per second. Range [5, 200], default 40. |
+| property | `combatSprintSuppress?: number` | Retreat aim suppression strength (0 disables). Range [0, 1], default 0. |
 
 ### `BotBrainStatus`
 

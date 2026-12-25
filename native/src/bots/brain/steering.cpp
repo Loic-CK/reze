@@ -50,7 +50,7 @@ void MaskBorders(const NavMeshData& n, const NavPoly& p, Vec3 pos, float* danger
     }
 }
 
-void AvoidAgent(Vec3 pos, Vec3 vel, const BotAgentView& other, float* danger) {
+void AvoidAgent(Vec3 pos, Vec3 vel, const BotAgentView& other, float* danger, float horizon) {
     if (std::abs(other.pos.z-pos.z) >= kStandHeight) return;
     Vec3 w = XY(other.pos-pos), v = XY(vel-other.vel);
     float aa = v.dot(v), bb = w.dot(v), cc = w.dot(w)-4*kPlayerRadius*kPlayerRadius;
@@ -59,13 +59,13 @@ void AvoidAgent(Vec3 pos, Vec3 vel, const BotAgentView& other, float* danger) {
         float disc = bb*bb-aa*cc;
         if (aa < 1e-6f || bb <= 0 || disc < 0) return;
         tau = cc/(bb+std::sqrt(disc)); // equivalent smaller root without cancellation
-        if (tau > kHorizon) return;
+        if (tau > horizon) return;
     }
     Vec3 axis = (w-v*tau).normalized();
     if (axis.lengthSq() == 0) axis = v.normalized();
     for (int i = 0; i < kSteeringSectors; ++i) {
         float cone = std::max(0.f,axis.dot(kDirs[i]));
-        danger[i] = std::max(danger[i],cone*(1-tau/kHorizon));
+        danger[i] = std::max(danger[i],cone*(1-tau/horizon));
     }
 }
 } // namespace
@@ -145,7 +145,7 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
                              const Vec3& vel, const Vec3& target, bool beamMode,
                              const BotAgentView* bots, size_t count, int self,
                              float (&interest)[kSteeringSectors], float (&danger)[kSteeringSectors],
-                             SteeringOutput& out, bool diagnostics, bool ignoreSameTeam) {
+                             SteeringOutput& out, bool diagnostics, bool ignoreSameTeam, float dangerHorizonSec) {
     out = {};
     if (p >= n.polyCount || (!bots && count) || !FiniteVec(pos) || !FiniteVec(vel) || !FiniteVec(target))
         return false;
@@ -155,6 +155,7 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
         danger[i] = 0;
     }
     MaskBorders(n,n.polys[p],pos,danger);
+    const float horizon = std::isfinite(dangerHorizonSec) && dangerHorizonSec > 0.f ? dangerHorizonSec : kHorizon;
     const BotAgentView* me = nullptr;
     if (beamMode || ignoreSameTeam) {
         for (size_t j = 0; j < count && !me; ++j)
@@ -163,7 +164,7 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
     for (size_t j = 0; j < count; ++j) {
         if (!FiniteVec(bots[j].pos) || !FiniteVec(bots[j].vel)) continue;
         if (bots[j].id == self || ((beamMode || ignoreSameTeam) && (!me || me->team == bots[j].team))) continue;
-        AvoidAgent(pos,vel,bots[j],danger);
+        AvoidAgent(pos,vel,bots[j],danger,horizon);
     }
     out.minDanger = *std::min_element(danger,danger+kSteeringSectors);
     out.allBlocked = out.minDanger >= 0.999f;

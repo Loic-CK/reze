@@ -459,21 +459,35 @@ JSValue Bots_stopRecording(JSContext* ctx, JSValueConst, int argc, JSValueConst*
 JSValue Bots_setBrainProfile(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (!argc || !JS_IsObject(argv[0])) return JS_NewBool(ctx, false);
     bot_brain::BrainProfile p;
-    struct Field { const char* name; float& value; };
+    struct Field { const char* name; float& value; double min, max; };
     const Field fields[] = {
-        {"retreatBias", p.retreatBias}, {"defendBias", p.defendBias}, {"triggerBias", p.triggerBias},
-        {"barrierBias", p.barrierBias}, {"vehicleBias", p.vehicleBias}, {"commitBonus", p.commitBonus},
-        {"congestionWeight", p.congestionWeight}
+        {"retreatBias", p.retreatBias, 0.1, 4},
+        {"defendBias", p.defendBias, 0.1, 4},
+        {"triggerBias", p.triggerBias, 0.1, 4},
+        {"barrierBias", p.barrierBias, 0.1, 4},
+        {"vehicleBias", p.vehicleBias, 0.1, 4},
+        {"commitBonus", p.commitBonus, 0.1, 4},
+        {"congestionWeight", p.congestionWeight, 0.1, 4},
+        {"bailoutMarginSec", p.bailoutMarginSec, 0, 4},
+        {"cooldownExponent", p.cooldownExponent, 1, 12},
+        {"triggerRadius", p.triggerRadius, 400, 4000},
+        {"steerDangerHorizon", p.steerDangerHorizon, 0.4, 3.5},
+        {"laserHorizonSec", p.laserHorizonSec, 0.5, 3.5},
+        {"stuckDecayPerSec", p.stuckDecayPerSec, 5, 200},
+        {"combatSprintSuppress", p.combatSprintSuppress, 0, 1},
     };
     for (const auto& field : fields) {
-        JSValue v = JS_GetPropertyStr(ctx, argv[0], field.name);
-        if (JS_IsException(v)) return JS_EXCEPTION;
+        JSAtom key = JS_NewAtom(ctx, field.name);
+        if (key == JS_ATOM_NULL) return JS_EXCEPTION;
+        const int present = JS_HasProperty(ctx, argv[0], key);
+        JSValue v = present > 0 ? JS_GetProperty(ctx, argv[0], key) : JS_UNDEFINED;
+        JS_FreeAtom(ctx, key);
+        if (present < 0 || JS_IsException(v)) return JS_EXCEPTION;
+        if (!present) continue;
         double number = 0;
-        const bool missing = JS_IsUndefined(v);
         const bool valid = JS_IsNumber(v) && JS_ToFloat64(ctx, &number, v) == 0 &&
-                           number >= .1 && number <= 4;
+                           std::isfinite(number) && number >= field.min && number <= field.max;
         JS_FreeValue(ctx, v);
-        if (missing) continue;
         if (!valid) return JS_NewBool(ctx, false);
         field.value = static_cast<float>(number);
     }

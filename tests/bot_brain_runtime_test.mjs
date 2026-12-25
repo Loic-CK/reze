@@ -14,7 +14,9 @@ let enabled, hold, countdown = false, navLoaded = true, quota = 0, x = 0;
 let ghostLoaded = false, recording = false, target;
 let traceSeed, testOverrides;
 const traceStats = { written: 77, dropped: 2, path: "ze_test.rezetrace" };
+const profiles = [];
 const bots = {
+  setBrainProfile(p) { profiles.push({ ...p }); return p.triggerRadius !== 399; },
   setTestOverrides(spec) { testOverrides = spec && { ...spec }; return true; },
   startTrace(seed) { traceSeed = seed; return true; },
   traceStatus() { return { ...traceStats, active: traceSeed !== undefined }; },
@@ -121,6 +123,22 @@ assert.deepEqual(switches, [["enabled", true], ["hold", false]]);
 assert.equal(api.getStatus().brain.active, true);
 commands.get("reze_bot_status")();
 assert.match(prints.at(-1), /brain=native\(polys=123,objs=7\)$/);
+
+const profile = commands.get("reze_bot_profile");
+profile();
+assert.match(prints.at(-1), /Usage: reze_bot_profile reset \| key=value \.\.\.$/);
+profile(["reset"]);
+assert.match(prints.at(-1), /profile=ok$/);
+profile(["triggerRadius=400", "combatSprintSuppress=0.75", "defendBias=1"]);
+assert.match(prints.at(-1), /profile=ok$/);
+for (const args of [["nope=1"], ["triggerRadius=500", "triggerRadius=600"], ["reset", "triggerBias=1"],
+                    ["triggerBias"], ["triggerBias=.5"], ["triggerBias=2e0"], ["triggerBias=" + "9".repeat(400)]]) {
+  profile(args);
+  assert.match(prints.at(-1), /profile=invalid$/);
+}
+profile(["triggerRadius=399"]);
+assert.match(prints.at(-1), /profile=invalid$/);
+assert.deepEqual(profiles, [{}, { triggerRadius: 400, combatSprintSuppress: 0.75, defendBias: 1 }, { triggerRadius: 399 }]);
 
 ghostLoaded = true;
 commands.get("reze_bot_status")();

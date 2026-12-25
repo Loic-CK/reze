@@ -64,6 +64,9 @@ struct NavInfluenceSoA {
 struct IausProfile {
     float retreatBias = 1.f, defendBias = 1.f, triggerBias = 1.f, barrierBias = 1.f;
     float vehicleBias = 1.f, commitBonus = 1.15f, congestionWeight = 1.f;
+    float bailoutMarginSec = .6f, cooldownExponent = 5.f, triggerRadius = 2000.f;
+    float steerDangerHorizon = 1.5f, laserHorizonSec = 1.5f;
+    float stuckDecayPerSec = 40.f, combatSprintSuppress = 0.f;
 };
 
 struct ResponseCurve {

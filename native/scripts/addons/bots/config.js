@@ -244,6 +244,27 @@ function syncYapbCvars(behavior, seeding, breakableHealthLimitOverride, ignoreEn
   return true;
 }
 
+const PROFILE_KEYS = new Set([
+  "retreatBias", "defendBias", "triggerBias", "barrierBias", "vehicleBias", "commitBonus",
+  "congestionWeight", "bailoutMarginSec", "cooldownExponent", "triggerRadius",
+  "steerDangerHorizon", "laserHorizonSec", "stuckDecayPerSec", "combatSprintSuppress",
+]);
+
+export function runProfileCommand(args, bots, print) {
+  if (!args.length) return print("Usage: reze_bot_profile reset | key=value ...");
+  const profile = {};
+  if (!(args.length === 1 && args[0] === "reset")) {
+    for (const arg of args) {
+      const match = /^([a-zA-Z][a-zA-Z0-9]*)=(-?\d+(?:\.\d+)?)$/.exec(arg);
+      if (!match || !PROFILE_KEYS.has(match[1]) || match[1] in profile) return print("profile=invalid");
+      const value = Number(match[2]);
+      if (!Number.isFinite(value)) return print("profile=invalid");
+      profile[match[1]] = value;
+    }
+  }
+  print(bots.setBrainProfile(profile) ? "profile=ok" : "profile=invalid");
+}
+
 export function runRecordCommand(args, bots, print) {
   const [action, option] = args;
   if (action === "status" && args.length === 1) {

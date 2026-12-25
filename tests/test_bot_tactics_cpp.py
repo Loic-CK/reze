@@ -25,7 +25,7 @@ class BotTacticsCppTest(unittest.TestCase):
         sources = [TESTS / "bot_tactics_host_test.cpp"]
         sources.extend(BRAIN / name for name in (
             "nav_io.cpp", "nav_flow.cpp", "smart_objects.cpp", "influence.cpp",
-            "iaus.cpp",
+            "iaus.cpp", "steering.cpp",
         ))
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "bot_tactics_host_test"
