@@ -18,5 +18,16 @@ constexpr bool ReverseWaterExit() {
            s.linkId == 7 && s.requiredSpeed == 180;
 }
 static_assert(ReverseWaterExit());
+
+constexpr bool StartLadderTraversal() {
+    constexpr OffMeshLink ladder{.start={0,0,0}, .end={0,0,192}, .startPoly=3, .endPoly=4,
+                                 .takeoffSpeed=200, .type=uint8_t(OffMeshType::Ladder), .bidirectional=1};
+    TraversalState s;
+    StartTraversal(s, OrientLink(ladder, 9, 3, 4), false);
+    return s.active && s.phase == TraversalPhase::LadderClimb && !s.needsCrouch &&
+           s.type == OffMeshType::Ladder && s.startPoly == 3 && s.endPoly == 4 &&
+           s.start.z == 0 && s.end.z == 192 && s.linkId == 9;
+}
+static_assert(StartLadderTraversal());
 } // namespace
 } // namespace reze::bot_brain

@@ -97,6 +97,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `ze_jurassicpark4` Stage 2 hit `100.0%` med / `so_to=0` / `trig=2` /
     `0` spikes; `ze_parkour_fabi` reached `34.8%` (`5×` baseline);
     `ze_potc_fabi` doubled to `27.3%` (`trig=4`).
+  - Added GoldSrc `OffMeshType::Ladder` climbing support
+    (`TraversalPhase::LadderClimb`, `FindUpcomingTraversalLink`, `onLadder`
+    via `MOVETYPE_FLY`, `PM_LadderMove` pitch aim, smart-object/ghost override
+    suppression while climbing, vertical progress `stuckSec` reset) across
+    `traversal_fsm.{h,cpp}`, `brain_host.cpp`, and `bot_brain_host_test.cpp`.
+    Live `sys_timescale 8`: `ze_parkour_fabi` jumped to `40.0%` (`med 38.9%`,
+    `trig=6`); `ze_potc_fabi` bots climbed to `z=1128` (`so_to=43 → 22`);
+    `ze_jurassicpark4` Stage 1 hit `100.0%` med / `C0..C7=100%` / `so_to=0` /
+    `tort=221.2×`, Stage 2 `99.7%` med / `C6..C7=87.5%` / `so_to=0`.
 
 - Implemented ReZE Native bot brain Phase 3 (complete telemetry, live event
   emitters, stage-specific checkpoints, fault-injection suite & strict

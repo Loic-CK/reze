@@ -7,7 +7,7 @@
 
 namespace reze::bot_brain {
 
-enum class TraversalPhase { Idle, Align, BuildSpeed, ArmJump, ConfirmTakeoff, AirControl, ConfirmSupport };
+enum class TraversalPhase { Idle, Align, BuildSpeed, ArmJump, ConfirmTakeoff, AirControl, ConfirmSupport, LadderClimb };
 
 struct TraversalState {
     TraversalPhase phase = TraversalPhase::Idle;
@@ -28,12 +28,15 @@ struct TraversalStepInput {
     bool onGround = true, inWater = false;
     float maxSpeed = kDefaultRunSpeed, dt = 0.f;
     uint32_t nextSeq = 0;
+    bool onLadder = false;
 };
 
 struct TraversalStepOutput {
     Vec3 wishVelocity{};
     bool active = false, jump = false, crouch = false, hasSeq = false, succeeded = false, failed = false;
     uint32_t seq = 0;
+    bool hasAimPos = false;
+    Vec3 aimPos{};
 };
 
 struct UpcomingLink {
@@ -45,7 +48,8 @@ struct UpcomingLink {
     bool valid = false;
 
     bool InRange(Vec3 pos) const {
-        return valid && (pos-start).length2D() <= std::max(kPlayerRadius*3.5f, radius+32.f);
+        if (!valid || (pos-start).length2D() > std::max(kPlayerRadius*3.5f, radius+32.f)) return false;
+        return type != OffMeshType::Ladder || std::abs(pos.z - start.z) <= 64.f;
     }
 };
 
@@ -57,11 +61,15 @@ constexpr UpcomingLink OrientLink(const OffMeshLink& link, uint16_t id, uint16_t
 }
 
 inline UpcomingLink CorridorLink(const NavMeshData& nav, uint16_t a, uint16_t b, uint16_t id,
-                                 bool jumpsOnly = false) {
+                                 bool jumpsOnly = false, bool includeLadders = false) {
     const auto& links = nav.offMeshLinks;
     auto match = [&](uint16_t i) -> UpcomingLink {
         auto up = OrientLink(links[i], i, a, b);
-        if (jumpsOnly && up.type != OffMeshType::Jump && up.type != OffMeshType::CrouchJump) return {};
+        if (jumpsOnly) {
+            const bool isJump = up.type == OffMeshType::Jump || up.type == OffMeshType::CrouchJump;
+            const bool isLadder = includeLadders && up.type == OffMeshType::Ladder;
+            if (!isJump && !isLadder) return {};
+        }
         return up;
     };
     if (id != kInvalidLink) return id < links.size() ? match(id) : UpcomingLink{};
@@ -86,17 +94,37 @@ inline UpcomingLink FindUpcomingJumpLink(const NavMeshData& nav, const uint16_t*
     return up;
 }
 
+inline UpcomingLink FindUpcomingTraversalLink(const NavMeshData& nav, const uint16_t* corridor,
+                                              const uint16_t* corridorLinks, size_t len, const Vec3& pos) {
+    if (!corridor || len < 2) return {};
+    auto link = [&](size_t i) {
+        return CorridorLink(nav, corridor[i], corridor[i+1],
+                            corridorLinks ? corridorLinks[i] : kInvalidLink, true, true);
+    };
+    auto up = link(0);
+    if (len > 2 && !up.InRange(pos)) {
+        auto next = link(1);
+        if (next.InRange(pos)) return next;
+    }
+    return up;
+}
+
 constexpr void StartTraversal(TraversalState& s, const UpcomingLink& link, bool inWater) {
     s = {};
     s.active = true;
-    s.phase = inWater ? TraversalPhase::BuildSpeed : TraversalPhase::Align;
+    if (link.type == OffMeshType::Ladder) {
+        s.phase = TraversalPhase::LadderClimb;
+        s.needsCrouch = false;
+    } else {
+        s.phase = inWater ? TraversalPhase::BuildSpeed : TraversalPhase::Align;
+        s.needsCrouch = link.type == OffMeshType::CrouchJump;
+    }
     s.linkId = link.linkId;
     s.startPoly = link.startPoly;
     s.endPoly = link.endPoly;
     s.start = link.start;
     s.end = link.end;
     s.type = link.type;
-    s.needsCrouch = link.type == OffMeshType::CrouchJump;
     s.inWaterExit = inWater;
     s.requiredSpeed = link.takeoffSpeed;
 }
@@ -112,7 +140,10 @@ inline TraversalStepOutput StepTraversalFsm(TraversalState& s, const TraversalSt
     const float dt = std::clamp(in.dt, 0.f, .1f);
     s.stateTimeSec += dt;
     s.totalTimeSec += dt;
-    if (s.totalTimeSec > 5.f) return finish(false);
+    const float maxTotalTime = s.type == OffMeshType::Ladder
+        ? std::clamp(std::abs(s.end.z - s.start.z) / 90.f + 4.f, 5.f, 12.f)
+        : 5.f;
+    if (s.totalTimeSec > maxTotalTime) return finish(false);
 
     auto xy = [](Vec3 v) { return Vec3{v.x, v.y, 0}; };
     const Vec3 delta = xy(s.start - in.pos);
@@ -174,6 +205,28 @@ inline TraversalStepOutput StepTraversalFsm(TraversalState& s, const TraversalSt
     case ConfirmSupport:
         return finish(in.curPoly == s.endPoly ||
                       ((in.pos - s.end).length2D() <= 48.f && std::abs(in.pos.z - s.end.z) <= 24.f));
+    case LadderClimb: {
+        const bool climbingUp = s.end.z > s.start.z;
+        if ((in.curPoly == s.endPoly && std::abs(in.pos.z - s.end.z) <= 32.f) ||
+            ((in.pos - s.end).length2D() <= 36.f && std::abs(in.pos.z - s.end.z) <= 24.f)) {
+            return finish(true);
+        }
+        const bool approaching = !in.onLadder && std::abs(in.pos.z - s.end.z) > 24.f &&
+                                 (in.pos - s.start).length2D() > 20.f;
+        const Vec3 steerVec = xy(approaching ? s.start - in.pos : s.end - in.pos);
+        out.wishVelocity = (steerVec.lengthSq() > 1e-4f ? steerVec.normalized() : dir) * in.maxSpeed;
+        if (climbingUp && in.pos.z < s.end.z - 12.f) {
+            out.aimPos = {s.end.x, s.end.y, in.pos.z + 180.f};
+        } else if (!climbingUp && in.pos.z > s.end.z + 12.f) {
+            out.aimPos = {s.end.x, s.end.y, in.pos.z - 180.f};
+        } else {
+            out.aimPos = {s.end.x, s.end.y, s.end.z + 16.f};
+        }
+        out.hasAimPos = true;
+        out.jump = false;
+        out.crouch = false;
+        break;
+    }
     }
     return out;
 }

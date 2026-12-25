@@ -524,6 +524,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     engine::BotMotorAck ack;
     const bool confirmed = engine::GetBotMotorAck(id, ack) && ack.timestamp != 0;
     const bool inAir = confirmed ? !ack.onGround : !(flags & kOnGround);
+    const bool onLadder = engine::GetEntityMoveType(id) == 5;
     const auto support = LocatePoly(h.nav, pos, 96.f);
     const bool polyWater = support < h.nav.polyCount && h.nav.polys[support].area == uint8_t(PolyArea::Water);
     const bool inWater = (confirmed && ack.waterLevel >= 2) || (flags & kInWater) ||
@@ -554,8 +555,8 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     bool reachedGoal = false;
     if (!traversal.active && bot.polyRef < h.nav.polyCount) {
         const Vec3 target = Plan(h, m, pos, bot.polyRef, now, astarBudget);
-        const auto up = FindUpcomingJumpLink(h.nav, m.corridor, m.corridorLinks, m.len, pos);
-        if (support != kInvalidPoly && up.InRange(pos)) StartTraversal(traversal, up, inWater);
+        const auto up = FindUpcomingTraversalLink(h.nav, m.corridor, m.corridorLinks, m.len, pos);
+        if ((support != kInvalidPoly || onLadder) && up.InRange(pos)) StartTraversal(traversal, up, inWater);
         else {
             cmd.wishVelocity = Steer(h, m, bot, target, reachedGoal) * speed;
             cmd.jump = inWater && m.len > 1 && h.nav.polys[m.corridor[1]].center.z > pos.z + 8.f;
@@ -565,12 +566,17 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         const auto start = traversal.startPoly, end = traversal.endPoly, linkId = traversal.linkId;
         // A projected airborne poly is useful for tracking but cannot certify support.
         const auto step = StepTraversalFsm(traversal, {pos, vel, support, !inAir, inWater,
-                                                       speed, dt, m.motorSeq + 1});
+                                                       speed, dt, m.motorSeq + 1, onLadder});
         if (step.hasSeq) m.motorSeq = step.seq;
         cmd.seq = traversal.armSeq;
         cmd.wishVelocity = step.wishVelocity;
         cmd.jump = step.jump;
         cmd.crouch = step.crouch;
+        if (step.hasAimPos) {
+            cmd.hasAimPos = true;
+            cmd.allowCombatAim = false;
+            cmd.aimPos = step.aimPos;
+        }
         if (step.failed) {
             Penalize(h, start, 150);
             Penalize(h, end, 150);
@@ -606,9 +612,10 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     const bool lowPassage = (bot.polyRef < h.nav.polyCount && (h.nav.polys[bot.polyRef].flags & CrouchOnly)) ||
         approachingLow;
     cmd.crouch |= lowPassage || laser.action == LaserAction::CrouchSafe || (inAir && m.jumpNeedsCrouch);
+    const bool ladderActive = traversal.active && traversal.type == OffMeshType::Ladder;
     const auto& d = m.decision;
     bool touchOnly = false;
-    if (d.assignedObjectIdx >= 0 && d.assignedObjectIdx < h.reg.objectCount &&
+    if (!ladderActive && d.assignedObjectIdx >= 0 && d.assignedObjectIdx < h.reg.objectCount &&
         (d.activeAction == BotActionId::PressTrigger || d.activeAction == BotActionId::ShootBarrier)) {
         const auto& obj = h.reg.objects[d.assignedObjectIdx];
         if ((obj.flags & Active) && FinitePosition(obj.pos)) {
@@ -639,7 +646,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
             }
         }
     }
-    if (h.ghostLoaded && m.len > 1 && bot.polyRef < h.nav.polyCount) {
+    if (!ladderActive && h.ghostLoaded && m.len > 1 && bot.polyRef < h.nav.polyCount) {
         float confidence = 0;
         const auto hint = QueryGhostEdgeAction(h.ghost, bot.polyRef, m.corridor[1], m.lastAction, &confidence);
         if (confidence >= .65f) {
@@ -668,6 +675,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     const float moveScale = ((flags & kDucking) || cmd.crouch) ? 0.333f : 1.f;
     const float progressThresh = std::clamp(cmd.wishVelocity.length2D() * moveScale * 0.2f, 12.f, 32.f);
     if (speed <= 10.f || traversal.phase == TraversalPhase::AirControl || traversal.phase == TraversalPhase::ConfirmTakeoff ||
+        (traversal.phase == TraversalPhase::LadderClimb && std::abs(vel.z) >= 20.f) ||
         ((d.activeAction == BotActionId::DefendChoke || reachedGoal) && cmd.wishVelocity.length2D() <= 80)) {
         m.progressTime = -1;
         m.stuckSec = 0;
