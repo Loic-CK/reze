@@ -971,6 +971,10 @@ void Runtime() {
     botOffset.x = 100; loadMesh("retreat"); tickAll(35);
     CHECK(commands[1].active && commands[1].wishVelocity.x < -240);
     botOffset = {}; OnMapEnd();
+    mapData = {}; mapData.causal.vehicles.emplace_back().boardingOrigin = {70,50,0};
+    mesh = Grid(3,1); loadMesh("board"); tickAll(36);
+    CHECK(commands[1].active && commands[1].wishVelocity.lengthSq() == 0);
+    mapData = {}; OnMapEnd();
     // Water-exit AirControl drives at full maxSpeed toward s.end even when vel matches vDes.
     TraversalState ws{.phase=TraversalPhase::AirControl,.startPoly=0,.endPoly=1,.start={0,0,-20},
                       .end={64,0,0},.active=true,.inWaterExit=true};
@@ -984,13 +988,9 @@ int main() {
     batch.SoInteract(10000, {}, so, 10, false, 300.f, true);
     CHECK(!so.soEmittedTimeout && so.soAssignTime == 10);
     so.Assign(0, 0);
-    for (int t = 0; t <= 8; t += 4) {
-        batch.SoInteract(t*1000, {}, so, t, false, 300.f - 10.f*t);
-        CHECK(!so.soEmittedTimeout);
-    }
+    for (int t = 0; t <= 8; t += 4) { batch.SoInteract(t*1000, {}, so, t, false, 300.f - 10.f*t); CHECK(!so.soEmittedTimeout); }
     batch.SoInteract(15000, {}, so, 15, false, 220.f); CHECK(so.soEmittedTimeout);
     Traversal(); Landing(); Runtime(); ReachableGoals(); Codec(); Capacity();
-    Doors(); CompareRepairs(); Congestion(); CrossingPath();
-    Peak(); Context(); Funnel(); Jump(); Vehicle(); Lasers();
+    Doors(); CompareRepairs(); Congestion(); CrossingPath(); Peak(); Context(); Funnel(); Jump(); Vehicle(); Lasers();
     std::puts("ALL PASS");
 }

@@ -24,12 +24,12 @@ def header(magic=b"RZTR", version=1, size=64, name=b"ze_test"):
 
 def state(tick=0, bot=1, x=0, flow=100, poly=9, speed=0, cpu=100,
           stall=0, hold=0, colr=0, sectors=4, zero=0, steer=0,
-          y=20, danger=211, interest=210, z=-8):
+          y=20, danger=211, interest=210, z=-8, iaus=2):
     b = bytearray(64)
     struct.pack_into("<I4f", b, 0, tick, x, y, z, flow)
     struct.pack_into("<5h", b, 20, speed, -1, 2, -18000, 17500)
     struct.pack_into("<9H", b, 30, poly, 12, 65535, 32768, steer, stall, 13, 14, cpu)
-    struct.pack_into("<12B", b, 48, bot, 129, 2, 3, colr, danger, interest, sectors, zero, hold, 8, 1)
+    struct.pack_into("<12B", b, 48, bot, 129, iaus, 3, colr, danger, interest, sectors, zero, hold, 8, 1)
     b[60:] = b"tail"
     return bytes(b)
 
@@ -242,6 +242,25 @@ class InvariantTests(unittest.TestCase):
         orbit = [state(i * 50, x=32 * math.cos(i * math.pi / 8),
                        y=32 * math.sin(i * math.pi / 8)) for i in range(16)]
         self.assertGreater(compute_kpis(trace(*orbit)).path_tortuosity, 3.0)
+
+    def test_tortuosity_excludes_defend_arrival_and_board_vehicle(self):
+        def orbit(**kwargs):
+            return [state(i * 50, x=32 * math.cos(i * math.pi / 8),
+                          y=32 * math.sin(i * math.pi / 8), **kwargs) for i in range(16)]
+
+        for label, kwargs in (
+            ("hold_defend", dict(hold=2, flow=5000, iaus=0)),
+            ("arrival_wait", dict(flow=64, iaus=0)),
+            ("board_vehicle_near", dict(flow=512, iaus=4)),
+        ):
+            with self.subTest(case=label):
+                k = compute_kpis(trace(*orbit(**kwargs)))
+                self.assertFalse(k.tortuosity_livelock)
+                self.assertEqual(k.path_tortuosity, 0.0)
+
+        mid_track = compute_kpis(trace(*orbit(flow=5000, iaus=0)))
+        self.assertTrue(mid_track.tortuosity_livelock)
+        self.assertGreater(mid_track.path_tortuosity, 3.0)
 
     def test_gate_and_layers(self):
         cases = [

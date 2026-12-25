@@ -8,6 +8,7 @@ from statistics import median
 from .trace_reader import EventRecord, StateFrame, TraceData
 
 HOLD_DEFEND_BIT = 2  # Bit 0 records hysteresis, independent of DefendChoke.
+BOARD_VEHICLE_ACTION = 4  # Matches BotActionId::BoardVehicle.
 VERIFY_COUNTS = ("disconnectedSpawns", "offMeshInvalid", "solidPolyCenters", "invalidReverseLinks")
 
 MAP_CHECKPOINTS = {
@@ -122,6 +123,14 @@ def _motion(frames):
         previous = f
         if not (f.hold_state_flags & HOLD_DEFEND_BIT) and math.dist(spawn, f.pos) <= 512:
             dwell_ms += delta if 0 < delta <= 500 else 50
+        if (
+            (f.hold_state_flags & HOLD_DEFEND_BIT)
+            or (math.isfinite(f.flow_dist) and f.flow_dist <= 64.0)
+            or (f.iaus_win_id == BOARD_VEHICLE_ACTION and math.isfinite(f.flow_dist) and f.flow_dist <= 512.0)
+        ):
+            window.clear()
+            arc = 0.0
+            continue
         if not all(map(math.isfinite, f.pos)):
             window.clear()
             arc = 0.0

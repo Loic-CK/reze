@@ -273,7 +273,8 @@ void Pump(int id, NativeBotSlot& slot, double now) {
     const auto oldButtons = static_cast<uint16_t>(ent->v.oldbuttons);
     if (hasMc && mc.fire) {
         const int bpAmmo = (!w.isMelee && !w.isGriefWeapon) ? engine::GetWeaponBpAmmo(id, w.weaponId) : 0;
-        if (w.isGriefWeapon || (!w.isMelee && w.clip == 0 && bpAmmo <= 0)) {
+        if (w.isGriefWeapon || (!w.isMelee && w.clip == 0 && bpAmmo <= 0) ||
+            (w.isMelee && mc.hasAimPos && (mc.aimPos - eye).length() > 64.f)) {
             buttons &= ~IN_ATTACK;
             if (now >= slot.nextWeaponSwitchTime) {
                 engine::SelectBestFirearm(id);
@@ -296,6 +297,14 @@ void Pump(int id, NativeBotSlot& slot, double now) {
     slot.lastJumpButton = (buttons & IN_JUMP) != 0;
     slot.lastAttackButton = (buttons & IN_ATTACK) != 0;
     slot.lastUseButton = (buttons & IN_USE) != 0;
+    angles[0] = std::clamp(angles[0], -89.f, 89.f);
+    angles[1] = std::remainder(angles[1], 360.f);
+    ent->v.v_angle.x = angles[0];
+    ent->v.v_angle.y = angles[1];
+    ent->v.v_angle.z = 0.0f;
+    ent->v.angles.x = -angles[0] / 3.0f;
+    ent->v.angles.y = angles[1];
+    ent->v.angles.z = 0.0f;
     g_engfuncs.pfnRunPlayerMove(ent, angles, forward, side, wish.z, buttons, 0, msec);
     if (!slot.owned) return; // A movement callback may have disconnected the bot.
 

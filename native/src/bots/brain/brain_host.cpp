@@ -657,6 +657,13 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         if (m.controlled) ClearMotor(h, id);
         return;
     }
+    if (!traversal.active && laser.action == LaserAction::None &&
+        ((d.activeAction == BotActionId::BoardVehicle && FinitePosition(d.goalPos) && (d.goalPos - pos).length2D() <= 48.f) ||
+         (d.activeAction == BotActionId::RetreatFlow && bot.polyRef < h.nav.polyCount && h.flow.isGoal[bot.polyRef]))) {
+        cmd.wishVelocity = {};
+        cmd.jump = false;
+        reachedGoal = true;
+    }
     const float previousStuck = m.stuckSec;
     const float moveScale = ((flags & kDucking) || cmd.crouch) ? 0.333f : 1.f;
     const float progressThresh = std::clamp(cmd.wishVelocity.length2D() * moveScale * 0.2f, 12.f, 32.f);

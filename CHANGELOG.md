@@ -87,6 +87,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     added `SelectBestFirearm` auto-switching off grief/dry weapons
     (`engine_api.h`, `engine_items.cpp`, `native_bots.cpp`, `tactical_types.h`,
     `smart_objects.cpp`, `iaus.cpp`, `trace_capture.h`, `brain_host.cpp`).
+  - Fixed fake-client aiming so `native_bots.cpp` writes clamped/normalized
+    `angles` to `ent->v.v_angle` and `ent->v.angles` before
+    `pfnRunPlayerMove` (without `fixangle = 1`; previously bots aimed due East
+    at `0°`), switched off knife beyond `64u` melee reach, added arrival hold
+    hysteresis at `BoardVehicle`/escape goals (`brain_host.cpp`), and excluded
+    defend/arrival/`BoardVehicle` holds from the 4s tortuosity livelock
+    window (`invariants.py`). Live `sys_timescale 8` results:
+    `ze_jurassicpark4` Stage 2 hit `100.0%` med / `so_to=0` / `trig=2` /
+    `0` spikes; `ze_parkour_fabi` reached `34.8%` (`5×` baseline);
+    `ze_potc_fabi` doubled to `27.3%` (`trig=4`).
 
 - Implemented ReZE Native bot brain Phase 3 (complete telemetry, live event
   emitters, stage-specific checkpoints, fault-injection suite & strict
