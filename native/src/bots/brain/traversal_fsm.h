@@ -236,8 +236,11 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                         (in.inWater && !s.inWaterExit && s.end.z <= in.pos.z + 16.f))));
     case LadderClimb: {
         const bool climbingUp = s.end.z > s.start.z;
-        if ((in.curPoly == s.endPoly && cabs(in.pos.z - s.end.z) <= 32.f) ||
-            (len2D(in.pos - s.end) <= 36.f && cabs(in.pos.z - s.end.z) <= 24.f)) {
+        const bool reachedHeight = climbingUp
+            ? (in.pos.z >= s.end.z - 2.f && in.pos.z <= s.end.z + 48.f)
+            : (cabs(in.pos.z - s.end.z) <= 24.f);
+        const bool offTopOrClose = !climbingUp || !in.onLadder || len2D(in.pos - s.end) <= 20.f;
+        if (reachedHeight && offTopOrClose && (in.curPoly == s.endPoly || len2D(in.pos - s.end) <= 36.f)) {
             return finish(true);
         }
         const bool approaching = !in.onLadder && cabs(in.pos.z - s.end.z) > 24.f &&
@@ -247,7 +250,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         out.wishVelocity = (lenSq(steerVec) > 1e-4f ? norm(steerVec) : dir) * approachSpeed;
         if (!in.onLadder) {
             out.aimPos = {s.end.x, s.end.y, in.pos.z + 16.f};
-        } else if (climbingUp && in.pos.z < s.end.z - 12.f) {
+        } else if (climbingUp && in.pos.z < s.end.z + 2.f) {
             out.aimPos = {s.end.x, s.end.y, in.pos.z + 180.f};
         } else if (!climbingUp && in.pos.z > s.end.z + 12.f) {
             out.aimPos = {s.end.x, s.end.y, in.pos.z - 180.f};

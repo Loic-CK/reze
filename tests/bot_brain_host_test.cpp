@@ -404,7 +404,7 @@ void ClearAllBotMotorCommands() { commands.fill({}); acks.fill({}); }
 int barrierHit = -1;
 TraceLineResult TraceLine(const Vec3& eye, const Vec3& end, int id, bool ignoreMonsters) {
     if (id == 1 || id == 32) {
-        CHECK(ignoreMonsters && eye.z == 53);
+        CHECK(ignoreMonsters && Near(eye.z, 53.f + (id == 1 ? botOffset.z : 0.f)));
         TraceLineResult tr;
         tr.hitEnt = barrierHit;
         tr.fraction = barrierHit < 0 ? 1.f : .25f;
@@ -780,13 +780,20 @@ void Runtime() {
     tickAll(39.0); tickAll(39.5);
     CHECK(commands[1].jump && commands[1].crouch && commands[1].wishVelocity.x > 200);
     OnMapEnd();
-    // Deep-water LocatePoly(1024.f) keeps swimming bots localized 200u above the submerged floor.
+    // Deep-water LocatePoly(512.f) keeps swimming bots localized 200u above the submerged floor.
     mesh = Grid(3,1); mesh.polys[0].area = uint8_t(PolyArea::Water); loadMesh("deepwater");
     botOffset = {0,0,200}; airborne = true;
     tickAll(40.0);
     reze::engine::RecordBotMotorAck(1,{.msec=8,.waterLevel=2,.timestamp=40.0});
     tickAll(40.01);
     CHECK(commands[1].active && commands[1].wishVelocity.x > 200);
+    botOffset = {}; airborne = false; OnMapEnd();
+    // Stuck recovery in water swims horizontally without IN_JUMP/IN_DUCK paralysis.
+    mesh = Grid(3,1); mesh.polys[0].area = uint8_t(PolyArea::Water); loadMesh("waterstuck");
+    botOffset = {0,0,40}; airborne = true; tickAll(41.0);
+    reze::engine::RecordBotMotorAck(1,{.msec=8,.waterLevel=2,.timestamp=41.0});
+    tickAll(41.01); tickAll(41.5);
+    CHECK(commands[1].active && !commands[1].jump && !commands[1].crouch && commands[1].wishVelocity.length2D() > 200);
     botOffset = {}; airborne = false; OnMapEnd();
     TraversalState ws{.phase=TraversalPhase::AirControl,.startPoly=0,.endPoly=1,.start={0,0,-20},.end={64,0,0},.active=true,.inWaterExit=true};
     auto wo = StepTraversalFsm(ws,{.pos={32,0,-10},.vel={200,0,0},.onGround=false,.inWater=true,.maxSpeed=250,.dt=.02f});

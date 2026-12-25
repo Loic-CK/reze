@@ -527,7 +527,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     const bool inAir = confirmed ? !ack.onGround : !(flags & kOnGround);
     const bool onLadder = engine::GetEntityMoveType(id) == 5;
     const bool rawInWater = (confirmed && ack.waterLevel >= 1) || (flags & kInWater);
-    const auto support = LocatePoly(h.nav, pos, rawInWater ? 1024.f : 96.f);
+    const auto support = LocatePoly(h.nav, pos, rawInWater ? 512.f : 96.f);
     const bool polyWater = support < h.nav.polyCount && h.nav.polys[support].area == uint8_t(PolyArea::Water);
     const bool inWater = (confirmed && ack.waterLevel >= 2) || (flags & kInWater) ||
                          (polyWater && (!confirmed || ack.waterLevel >= 1));
@@ -732,7 +732,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         if (!onBeam || m.stuckSec >= 1.2f || cmd.wishVelocity.length2D() <= 10.f)
             cmd.wishVelocity = RecoveryDirection(h.nav, bot, cmd.wishVelocity.normalized(), m.stuckSec,
                                                  now, m.unstuckSide, m.lastUnstuckFlip) * speed;
-        cmd.jump = cmd.crouch = true;
+        if (!inWater) cmd.jump = cmd.crouch = true;
     }
     const bool accepted = engine::SetBotMotorCommand(id, &cmd);
     const uint32_t bit = 1u << (id - 1);

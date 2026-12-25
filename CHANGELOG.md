@@ -40,6 +40,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed premature upward ladder exits and water stuck-recovery paralysis:
+  - Updated `LadderClimb` in `traversal_fsm.{h,cpp}` to keep pitching upward
+    past `end.z + 2.f` and only finish climbing up once feet reach
+    `[end.z - 2, end.z + 48]` and the bot is off the ladder or within `20u`
+    XY (pushing `ze_parkour_fabi` to `63.2%` flow with `0` ladder failures
+    and `19.4×` tortuosity), with `static_assert` test
+    `LadderUpDoesNotExitBelowTopLedge`.
+  - Tightened water `LocatePoly` vertical depth to `512u` and skipped
+    `IN_JUMP`/`IN_DUCK` during water stuck recovery in `brain_host.cpp`
+    (lifting `ze_potc_fabi` median flow to `82.3%` and cutting link failures
+    to `2`), with the `waterstuck` regression test in
+    `tests/bot_brain_host_test.cpp`.
 - Fixed deep-water nav localization, long-jump/ladder-mount traversal, and
   narrow-corridor/water cliff counter-braking:
   - Expanded `LocatePoly` vertical search depth to `1024u` when in water in

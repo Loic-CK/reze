@@ -109,5 +109,24 @@ constexpr bool LadderMountAimAndSpeed() {
     return climb.active && climb.hasAimPos && climb.aimPos.z == 190.f;
 }
 static_assert(LadderMountAimAndSpeed());
+
+constexpr bool LadderUpDoesNotExitBelowTopLedge() {
+    constexpr OffMeshLink ladder{.start={0,0,215}, .end={0,0,362}, .startPoly=3, .endPoly=4,
+                                 .takeoffSpeed=200, .type=uint8_t(OffMeshType::Ladder), .bidirectional=1};
+    TraversalState s;
+    StartTraversal(s, OrientLink(ladder, 11, 3, 4), false);
+    const auto below = StepTraversalFsm(s, {
+        .pos={0,0,350}, .vel={}, .curPoly=4, .onGround=false, .inWater=false,
+        .maxSpeed=250.f, .dt=.01f, .nextSeq=1, .onLadder=true,
+    });
+    if (!below.active || below.succeeded || below.failed || !s.active) return false;
+    if (!below.hasAimPos || below.aimPos.z != 350.f + 180.f) return false;
+    const auto top = StepTraversalFsm(s, {
+        .pos={0,0,364}, .vel={}, .curPoly=4, .onGround=true, .inWater=false,
+        .maxSpeed=250.f, .dt=.01f, .nextSeq=2, .onLadder=false,
+    });
+    return top.succeeded && !top.failed && !top.active && !s.active;
+}
+static_assert(LadderUpDoesNotExitBelowTopLedge());
 } // namespace
 } // namespace reze::bot_brain
