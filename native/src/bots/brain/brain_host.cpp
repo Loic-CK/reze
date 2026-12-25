@@ -1,4 +1,5 @@
 #include "engine_api.h"
+#include "breakable_probe.h"
 #include "demo_recorder.h"
 #include "ghost_io.h"
 #include "iaus.h"
@@ -618,14 +619,10 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     bool shootingLadderHatch = false;
     if (ladderActive && traversal.end.z > traversal.start.z &&
         pos.z < traversal.end.z - 24.f && std::abs(vel.z) < 20.f) {
-        const auto eye = engine::GetPlayerOrigin(id) + engine::GetPlayerViewOfs(id);
-        const auto tr = engine::TraceLine(eye, {eye.x, eye.y, eye.z + 96.f}, id, true);
-        if (!tr.startSolid && !tr.allSolid && tr.hitEnt > 0 && engine::GetEntityHealth(tr.hitEnt) > 0.f) {
-            cmd.hasAimPos = true;
-            cmd.allowCombatAim = false;
-            cmd.aimPos = tr.endPos;
-            cmd.fire = true;
-            shootingLadderHatch = true;
+        Vec3 hatchAim{};
+        if (ProbeOverheadLadderBreakable(id, hatchAim)) {
+            cmd.hasAimPos = true; cmd.allowCombatAim = false; cmd.aimPos = hatchAim;
+            cmd.fire = shootingLadderHatch = true;
         }
     }
     const auto& d = m.decision;
@@ -720,7 +717,15 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
             Penalize(h, bot.polyRef, 200);
         }
     }
-    if (m.stuckSec >= .4f) {
+    bool shootingBlockingBreakable = false;
+    if (!ladderActive && !cmd.fire && m.stuckSec >= .2f && cmd.wishVelocity.length2D() > 10.f) {
+        Vec3 blockAim{};
+        if (ProbeForwardBlockingBreakable(id, cmd.wishVelocity, blockAim)) {
+            cmd.hasAimPos = true; cmd.allowCombatAim = false; cmd.aimPos = blockAim;
+            cmd.fire = shootingBlockingBreakable = true;
+        }
+    }
+    if (m.stuckSec >= .4f && !(shootingBlockingBreakable && m.stuckSec < 2.5f)) {
         cmd.wishVelocity = RecoveryDirection(h.nav, bot, cmd.wishVelocity.normalized(), m.stuckSec,
                                              now, m.unstuckSide, m.lastUnstuckFlip) * speed;
         cmd.jump = cmd.crouch = true;

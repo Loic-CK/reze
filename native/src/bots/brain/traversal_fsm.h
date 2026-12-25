@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <type_traits>
 
 namespace reze::bot_brain {
 
@@ -129,7 +130,7 @@ constexpr void StartTraversal(TraversalState& s, const UpcomingLink& link, bool 
     s.requiredSpeed = link.takeoffSpeed;
 }
 
-inline TraversalStepOutput StepTraversalFsm(TraversalState& s, const TraversalStepInput& in) {
+constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const TraversalStepInput& in) {
     using enum TraversalPhase;
     if (!s.active) return {};
     auto enter = [&](TraversalPhase phase) { s.phase = phase; s.stateTimeSec = 0; };
@@ -140,33 +141,54 @@ inline TraversalStepOutput StepTraversalFsm(TraversalState& s, const TraversalSt
     const float dt = std::clamp(in.dt, 0.f, .1f);
     s.stateTimeSec += dt;
     s.totalTimeSec += dt;
+    auto cabs = [](float v) { return v < 0.f ? -v : v; };
+    auto csqrt = [](float x) {
+        if (!std::is_constant_evaluated()) return std::sqrt(x);
+        if (x <= 0.f) return 0.f;
+        float g = x > 1.f ? x : 1.f;
+        for (int i = 0; i < 16; ++i) g = 0.5f * (g + x / g);
+        return g;
+    };
+    auto xy = [](Vec3 v) { return Vec3{v.x, v.y, 0}; };
+    auto dot = [](Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+    auto lenSq = [](Vec3 v) { return v.x * v.x + v.y * v.y + v.z * v.z; };
+    auto len2D = [&](Vec3 v) { return csqrt(v.x * v.x + v.y * v.y); };
+    auto norm = [&](Vec3 v) {
+        const float l = csqrt(lenSq(v));
+        return l > 1e-6f ? Vec3{v.x / l, v.y / l, v.z / l} : Vec3{};
+    };
     const float maxTotalTime = s.type == OffMeshType::Ladder
-        ? std::clamp(std::abs(s.end.z - s.start.z) / 90.f + 4.f, 5.f, 12.f)
+        ? std::clamp(cabs(s.end.z - s.start.z) / 90.f + 4.f, 5.f, 12.f)
         : 5.f;
     if (s.totalTimeSec > maxTotalTime) return finish(false);
 
-    auto xy = [](Vec3 v) { return Vec3{v.x, v.y, 0}; };
     const Vec3 delta = xy(s.start - in.pos);
-    Vec3 dir = xy(s.end - s.start).normalized();
-    if (!dir.lengthSq()) dir = delta.normalized();
+    Vec3 dir = norm(xy(s.end - s.start));
+    if (!lenSq(dir)) dir = norm(delta);
     TraversalStepOutput out{.wishVelocity = dir * in.maxSpeed, .active = true};
+    if (in.inWater && !s.inWaterExit && s.type != OffMeshType::Ladder && s.end.z <= s.start.z + 8.f) {
+        if (in.curPoly == s.endPoly || len2D(in.pos - s.end) <= 36.f) return finish(true);
+        const Vec3 toEnd = xy(s.end - in.pos);
+        out.wishVelocity = (lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir) * in.maxSpeed;
+        return out;
+    }
     switch (s.phase) {
     case Idle: return {};
     case Align:
-        if (!s.inWaterExit && delta.dot(dir) > 12.f && std::abs(delta.x*dir.y - delta.y*dir.x) > 14.f && s.stateTimeSec < .4f) {
-            out.wishVelocity = (delta - dir*24.f).normalized() * in.maxSpeed;
+        if (!s.inWaterExit && dot(delta, dir) > 12.f && cabs(delta.x*dir.y - delta.y*dir.x) > 14.f && s.stateTimeSec < .4f) {
+            out.wishVelocity = norm(delta - dir*24.f) * in.maxSpeed;
             break;
         }
         enter(BuildSpeed);
-        if (delta.length() > 12.f) out.wishVelocity = delta.normalized() * in.maxSpeed;
+        if (csqrt(lenSq(delta)) > 12.f) out.wishVelocity = norm(delta) * in.maxSpeed;
         break;
     case BuildSpeed: {
-        const float range = delta.length();
+        const float range = csqrt(lenSq(delta));
         const float trigger = s.inWaterExit ? 48.f : std::max(kPlayerRadius*1.5f, 24.f);
-        if (range > 12.f) out.wishVelocity = delta.normalized() * in.maxSpeed;
+        if (range > 12.f) out.wishVelocity = norm(delta) * in.maxSpeed;
         out.jump = s.inWaterExit && s.end.z > in.pos.z + 8.f;
         if (s.stateTimeSec >= .85f || (range <= trigger &&
-            (s.inWaterExit || in.vel.length2D() >= .7f*s.requiredSpeed || s.stateTimeSec >= .35f)))
+            (s.inWaterExit || dot(xy(in.vel), dir) >= .7f*s.requiredSpeed || s.stateTimeSec >= .35f)))
             enter(ArmJump);
         break;
     }
@@ -189,32 +211,35 @@ inline TraversalStepOutput StepTraversalFsm(TraversalState& s, const TraversalSt
         }
         break;
     case AirControl: {
+        if (in.inWater && !s.inWaterExit && in.curPoly == s.endPoly && s.end.z <= in.pos.z + 16.f) return finish(true);
         if (s.inWaterExit || in.inWater || (s.end.z > s.start.z + 4.f && in.pos.z < s.end.z + 8.f)) {
             const Vec3 toEnd = xy(s.end - in.pos);
-            out.wishVelocity = (toEnd.lengthSq() > 1e-4f ? toEnd.normalized() : dir) * in.maxSpeed;
+            out.wishVelocity = (lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir) * in.maxSpeed;
         } else {
             out.wishVelocity = ComputeAirControlWishVelocity(in.pos, in.vel, s.end, in.maxSpeed);
         }
         out.crouch = s.needsCrouch || (s.inWaterExit && in.pos.z >= s.end.z - kStepHeight);
         out.jump = s.inWaterExit && in.pos.z < s.end.z + 8.f;
         const float drop = std::max(0.f, s.start.z - s.end.z);
-        const float timeout = std::clamp(.75f + std::sqrt(2.f*drop/kDefaultGravity), 1.2f, 3.8f);
+        const float timeout = std::clamp(.75f + csqrt(2.f*drop/kDefaultGravity), 1.2f, 3.8f);
         if ((in.onGround && s.stateTimeSec >= .06f) || s.stateTimeSec >= timeout) enter(ConfirmSupport);
         break;
     }
     case ConfirmSupport:
         return finish(in.curPoly == s.endPoly ||
-                      ((in.pos - s.end).length2D() <= 48.f && std::abs(in.pos.z - s.end.z) <= 24.f));
+                      (len2D(in.pos - s.end) <= 48.f &&
+                       (cabs(in.pos.z - s.end.z) <= 24.f ||
+                        (in.inWater && !s.inWaterExit && s.end.z <= in.pos.z + 16.f))));
     case LadderClimb: {
         const bool climbingUp = s.end.z > s.start.z;
-        if ((in.curPoly == s.endPoly && std::abs(in.pos.z - s.end.z) <= 32.f) ||
-            ((in.pos - s.end).length2D() <= 36.f && std::abs(in.pos.z - s.end.z) <= 24.f)) {
+        if ((in.curPoly == s.endPoly && cabs(in.pos.z - s.end.z) <= 32.f) ||
+            (len2D(in.pos - s.end) <= 36.f && cabs(in.pos.z - s.end.z) <= 24.f)) {
             return finish(true);
         }
-        const bool approaching = !in.onLadder && std::abs(in.pos.z - s.end.z) > 24.f &&
-                                 (in.pos - s.start).length2D() > 20.f;
+        const bool approaching = !in.onLadder && cabs(in.pos.z - s.end.z) > 24.f &&
+                                 len2D(in.pos - s.start) > 20.f;
         const Vec3 steerVec = xy(approaching ? s.start - in.pos : s.end - in.pos);
-        out.wishVelocity = (steerVec.lengthSq() > 1e-4f ? steerVec.normalized() : dir) * in.maxSpeed;
+        out.wishVelocity = (lenSq(steerVec) > 1e-4f ? norm(steerVec) : dir) * in.maxSpeed;
         if (climbingUp && in.pos.z < s.end.z - 12.f) {
             out.aimPos = {s.end.x, s.end.y, in.pos.z + 180.f};
         } else if (!climbingUp && in.pos.z > s.end.z + 12.f) {

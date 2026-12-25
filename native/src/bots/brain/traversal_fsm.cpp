@@ -29,5 +29,41 @@ constexpr bool StartLadderTraversal() {
            s.start.z == 0 && s.end.z == 192 && s.linkId == 9;
 }
 static_assert(StartLadderTraversal());
+
+constexpr bool FlatWaterToWaterSwim() {
+    constexpr OffMeshLink swim{.start={0,0,0}, .end={0,120,0}, .startPoly=1, .endPoly=2,
+                              .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(swim, 5, 1, 2), false);
+    const auto steer = StepTraversalFsm(s, {
+        .pos={0,10,100}, .vel={}, .curPoly=1, .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f,
+    });
+    if (!steer.active || steer.jump || steer.wishVelocity.y <= 0.f || steer.succeeded || steer.failed) return false;
+    TraversalState sPoly = s;
+    const auto doneByPoly = StepTraversalFsm(sPoly, {
+        .pos={0,50,100}, .vel={}, .curPoly=2, .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f,
+    });
+    if (!doneByPoly.succeeded || doneByPoly.failed || sPoly.active) return false;
+    TraversalState sDist = s;
+    const auto doneByDist = StepTraversalFsm(sDist, {
+        .pos={0,90,100}, .vel={}, .curPoly=1, .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f,
+    });
+    return doneByDist.succeeded && !doneByDist.failed && !sDist.active;
+}
+static_assert(FlatWaterToWaterSwim());
+
+constexpr bool SidewaysVelocityStaysInBuildSpeed() {
+    constexpr OffMeshLink jump{.start={0,0,0}, .end={0,96,0}, .startPoly=1, .endPoly=2,
+                              .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(jump, 6, 1, 2), false);
+    s.phase = TraversalPhase::BuildSpeed;
+    s.stateTimeSec = 0.05f;
+    const auto out = StepTraversalFsm(s, {
+        .pos={0,-10,0}, .vel={250,0,0}, .curPoly=1, .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return out.active && !out.jump && s.phase == TraversalPhase::BuildSpeed;
+}
+static_assert(SidewaysVelocityStaysInBuildSpeed());
 } // namespace
 } // namespace reze::bot_brain

@@ -391,6 +391,8 @@ void Context() {
     for (int e = 0; e < 4; ++e) wk2.polys[0].neighbors[e] = kBorderDropoff;
     CHECK(EvaluateContextSteering(wk2,0,{20,20,0},{},{3,4,0},false,nullptr,0,1,interest,danger,out,false,false,1.5f));
     CHECK(out.allBlocked && out.steerDivDeg == 0 && Near(out.direction.x,.6f) && Near(out.direction.y,.8f));
+    CHECK(EvaluateContextSteering(wk2,0,{8,20,0},{},{-1,1,0},false,nullptr,0,1,interest,danger,out,false,false,1.5f));
+    CHECK(out.allBlocked && out.direction.x >= -1e-4f && out.direction.y > 0.9f);
 }
 void Funnel() {
     auto n = Grid(3,1,100,30);
@@ -957,13 +959,20 @@ void Runtime() {
     tickAll(37.0); tickAll(37.5);
     CHECK(commands[1].active && commands[1].hasAimPos && !commands[1].allowCombatAim &&
           commands[1].aimPos.z > 64.f && !commands[1].jump && !commands[1].crouch);
-    botVel = {}; reze::engine::barrierHit = 55; mockEntHp = 60;
-    tickAll(37.55); tickAll(38.1);
+    botVel = {}; reze::engine::barrierHit = 2; mockEntHp = 60;
+    tickAll(37.55); tickAll(37.85); CHECK(!commands[1].fire);
+    reze::engine::barrierHit = 55; tickAll(38.1);
     CHECK(commands[1].fire && commands[1].hasAimPos && Near(commands[1].aimPos.z, 77.f) && !commands[1].jump);
     reze::engine::barrierHit = -1; mockEntHp = 100.f;
     botOffset = {70,0,160}; botVel = {}; mockMoveType = 3;
     tickAll(38.2); CHECK(commands[1].active && !commands[1].hasAimPos && !commands[1].jump && !commands[1].crouch);
     botOffset = {}; OnMapEnd();
+    // Forward blocking breakable: stuck >= 0.45s fires at it and suppresses panic jump.
+    mesh = Grid(3,1); loadMesh("fwdbreak");
+    botOffset = {20,0,0}; botVel = {}; reze::engine::barrierHit = 60; mockEntHp = 30;
+    tickAll(38.3); tickAll(38.8);
+    CHECK(commands[1].fire && commands[1].hasAimPos && !commands[1].jump);
+    reze::engine::barrierHit = -1; mockEntHp = 100.f; botOffset = {}; OnMapEnd();
     // Standing jump runup toward a CrouchOnly landing poly must not pre-crouch on the ground.
     mesh = Grid(3,1); mesh.polys[1].flags |= CrouchOnly;
     mesh.offMeshCount = 1;

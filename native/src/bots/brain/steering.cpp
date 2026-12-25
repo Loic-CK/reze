@@ -200,7 +200,22 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
     if (safe((best+kSteeringSectors-1)%kSteeringSectors) && safe((best+1)%kSteeringSectors))
         FitParabolicPeakAngle(interest,best,out.angleRad);
     if (!out.allBlocked) out.direction = {std::cos(out.angleRad),std::sin(out.angleRad),0};
-    else if (g.lengthSq() > 0) out.direction = g;
+    else if (g.lengthSq() > 0) {
+        Vec3 fb = g;
+        const auto& poly = n.polys[p];
+        for (int e = 0; e < poly.vertCount; ++e) {
+            if (poly.neighbors[e] != kBorderDropoff) continue;
+            Vec3 start = n.verts[poly.verts[e]];
+            Vec3 edge = XY(n.verts[poly.verts[(e+1)%poly.vertCount]] - start);
+            float len = edge.length();
+            if (len < 1e-6f) continue;
+            Vec3 inward = Perp(edge * (1.f / len));
+            if (inward.dot(poly.center - start) < 0) inward = inward * -1.f;
+            if (inward.dot(pos - start) < kPlayerRadius && inward.dot(fb) < 0)
+                fb = fb - inward * inward.dot(fb);
+        }
+        out.direction = fb.lengthSq() > 1e-6f ? fb.normalized() : g;
+    }
     if (diagnostics && !out.allBlocked && g.lengthSq() > 0)
         out.steerDivDeg = std::acos(std::clamp(g.dot(out.direction), -1.f, 1.f)) * (180.f/kPi);
     return true;

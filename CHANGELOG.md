@@ -40,6 +40,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hardened ReZE Native water-to-water swimming, directional jump takeoffs,
+  forward breakable probing, and cliff-safe `allBlocked` steering:
+  - Added flat/downward swimming fast path, directional `BuildSpeed` velocity
+    projection, diving `AirControl` early completion, and water-surface
+    `ConfirmSupport` checks in `traversal_fsm.{h,cpp}` (with `static_assert`
+    tests).
+  - Extracted `native/src/bots/brain/breakable_probe.h` enforcing
+    `hitEnt > kMaxPlayers && GetEntitySolid > 0 && GetEntityHealth > 0`, wired
+    forward blocking breakable shooting while stuck (suppressing panic jumps
+    for `< 2.5s`) in `brain_host.cpp`.
+  - Clamped `allBlocked` steering fallbacks away from nearby `kBorderDropoff`
+    edges in `steering.cpp` (with regression tests in
+    `tests/bot_brain_host_test.cpp`).
 - Fixed ReZE Native ramp `CrouchOnly` baking, dropoff portal masking, and
   overhead breakable ladder hatches:
   - Anchored sloped ramp `poly.center.z` to the rectangle midpoint span in
