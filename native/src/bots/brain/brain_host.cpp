@@ -259,7 +259,8 @@ void EmitReleasedZones(const HostState& h, uint32_t prevReleasedMask) {
 }
 
 // Publish one laser snapshot to the motor bucket even between tactical auctions.
-size_t Think(HostState& h, double now, LaserObstacle (&obs)[16]) {
+size_t Think(HostState& h, double now, LaserObstacle (&obs)[16], bool& ranSlowThink) {
+    ranSlowThink = false;
     lasers::ActiveLaserSnapshot snaps[16];
     const auto lCount = lasers::CopyActiveSnapshots(snaps, std::size(snaps));
     for (size_t i = 0; i < lCount; ++i) {
@@ -267,6 +268,7 @@ size_t Think(HostState& h, double now, LaserObstacle (&obs)[16]) {
         obs[i] = {l.start, l.end, l.velocity, l.radius, l.halfHeight};
     }
     if (h.lastSlowTick >= 0 && now - h.lastSlowTick < kSlowInterval) return lCount;
+    ranSlowThink = true;
     const float dt = h.lastSlowTick < 0 ? 0.f : static_cast<float>(now - h.lastSlowTick);
     h.lastSlowTick = now;
     for (uint16_t p = 0; p < h.nav.polyCount; ++p) {
@@ -342,7 +344,7 @@ size_t Think(HostState& h, double now, LaserObstacle (&obs)[16]) {
     return lCount;
 }
 
-Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now) {
+Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now, bool& astarBudget) {
     const auto& d = m.decision;
     const bool directed = d.activeAction != BotActionId::RetreatFlow && d.goalPoly < h.nav.polyCount;
     const auto& curPoly = h.nav.polys[p];
@@ -361,7 +363,7 @@ Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now) {
         m.destination = goal;
     }
     const bool stuck = m.stuckSec >= 1.2f;
-    if (!detour && m.len && m.searched && now < m.nextSearch) {
+    if (!detour && m.len && m.searched && (now < m.nextSearch || !astarBudget)) {
         const auto tail = path[m.len-1];
         if (tail == goal) return target;
         if (m.len > 1) return h.nav.polys[tail].center;
@@ -382,13 +384,20 @@ Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now) {
     }
     m.corridorLinks[m.len-1] = kInvalidLink;
     const auto tail = path[m.len-1];
-    const bool incomplete = directed ? tail != goal : m.len == 1 && !h.flow.isGoal[p];
-    if (!detour && (stuck || incomplete) && now >= m.nextSearch) {
-        m.nextSearch = now + .5;
+    const bool flowAdvancing = m.len > 16 && h.flow.isGoal[goal] &&
+        std::isfinite(h.flow.flowDist[p]) && std::isfinite(h.flow.flowDist[tail]) &&
+        std::isfinite(h.flow.flowDist[goal]) &&
+        h.flow.flowDist[tail] < h.flow.flowDist[p] &&
+        h.flow.flowDist[goal] <= h.flow.flowDist[tail];
+    const bool incomplete = directed ? (tail != goal && !flowAdvancing)
+                                     : (m.len == 1 && !h.flow.isGoal[p]);
+    if (!detour && (stuck || incomplete) && now >= m.nextSearch && astarBudget) {
+        astarBudget = false;
         // A* writes a link for every polygon, even when the motor keeps just a prefix.
         auto* links = h.nav.polyCount <= kCorridorCap ? m.corridorLinks : h.routeLinks;
         const auto len = FindPathCrossingPoint(h.nav, h.flow, pos, h.nav.polys[goal].center,
                                                Passable, h.route, h.nav.polyCount, 1.05f, links);
+        m.nextSearch = now + (len ? 1.0 : 1.5);
         if (len) {
             m.searched = true;
             m.len = std::min<size_t>(len, kCorridorCap);
@@ -477,7 +486,7 @@ bool TryWarp(const HostState& h, const BotAgentView& bot, int flags) {
     return false;
 }
 
-void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, size_t count) {
+void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, size_t count, bool& astarBudget) {
     auto& m = h.motors[id];
     const bool alive = Alive(id);
     if (!alive || !engine::IsPlayerBot(id)) {
@@ -527,7 +536,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     }
     bool reachedGoal = false;
     if (!traversal.active && bot.polyRef < h.nav.polyCount) {
-        const Vec3 target = Plan(h, m, pos, bot.polyRef, now);
+        const Vec3 target = Plan(h, m, pos, bot.polyRef, now, astarBudget);
         const auto up = FindUpcomingJumpLink(h.nav, m.corridor, m.corridorLinks, m.len, pos);
         if (support != kInvalidPoly && up.InRange(pos)) StartTraversal(traversal, up, inWater);
         else {
@@ -682,7 +691,8 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
                                  d.activeAction == BotActionId::ShootBarrier;
         if (interactive && idx >= 0 && idx < h.reg.objectCount && (h.reg.objects[idx].flags & Active))
             h.batch->SoInteract(TraceTickMs(h, now), bot, m.assignment, now,
-                accepted && (cmd.use || cmd.fire || (touchOnly && (h.reg.objects[idx].pos - pos).length() <= 64.f)));
+                accepted && (cmd.use || cmd.fire || (touchOnly && pos.distTo(h.reg.objects[idx].pos) <= 64.f)),
+                pos.distTo(h.reg.objects[idx].pos));
         h.batch->Capture(m.trace, TraceTickMs(h, now), now, bot, d, m.stuckSec, dist, !inAir, cmd.wishVelocity,
                          laser, traversal.active ? traversal.linkId : kInvalidLink, &ack, inWater);
     }
@@ -913,9 +923,11 @@ void Tick(double now) {
     h.lastTick = now;
     UpdateFlowIncremental(h.nav, h.flow, kDirtyBudgetPerTick);
     LaserObstacle obstacles[16];
-    const auto count = Think(h, now, obstacles);
+    bool ranSlowThink = false;
+    const auto count = Think(h, now, obstacles, ranSlowThink);
+    bool astarBudget = !ranSlowThink;
     for (int i = 1; i <= TraceBatch::kBucketSize; ++i)
-        Drive(h, h.bucket * TraceBatch::kBucketSize + i, now, obstacles, count);
+        Drive(h, h.bucket * TraceBatch::kBucketSize + i, now, obstacles, count, astarBudget);
     h.bucket = (h.bucket + 1) % 8;
     h.lastTickUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
     if (h.batch) h.batch->Flush(TraceTickMs(h, now), h.lastTickUs);

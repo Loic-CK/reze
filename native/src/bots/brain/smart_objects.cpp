@@ -232,8 +232,16 @@ void SynthesizeSmartObjects(const BspCausalGraph& causal, const NavMeshData& nav
         if (b.triggerOnly || FiniteOrZero(b.health) <= 0) continue;
         const auto p = LocatePoly(nav, b.centroid, 160);
         if (p >= nav.polyCount) continue;
-        Block(flow, p, BlockedBreakable, kDefaultRunSpeed * (b.health / 250.f));
         const int existing = ExistingBarrier(reg, b.bspIndex);
+        if (existing < 0) {
+            const Vec3 sz = b.maxs - b.mins;
+            const bool hasBounds = std::isfinite(sz.x) && std::isfinite(sz.y) && std::isfinite(sz.z) &&
+                                   sz.x > 0.f && sz.y > 0.f && sz.z > 0.f;
+            const float horiz = std::max(sz.x, sz.y);
+            if (hasBounds && sz.z <= 16.f && horiz >= 48.f && horiz >= 4.f * std::max(sz.z, 1.f))
+                continue;
+        }
+        Block(flow, p, BlockedBreakable, kDefaultRunSpeed * (b.health / 250.f));
         if (existing < 0 && reg.objectCount >= kMaxSmartObjects) continue;
         auto& o = existing >= 0 ? reg.objects[existing] :
             Add(reg, ShootBarrier, b.bspIndex, b.targetname, b.centroid, p, 6, RequiresShoot);

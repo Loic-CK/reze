@@ -59,6 +59,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `host_framerate 0.001` to ReHLDS `sys_timescale 8` (~5.2×–5.7× real
     wall-clock speedup with ~17–19 ms `pm_msec` physics), resetting to `1`
     before exit.
+  - Filtered standalone flat horizontal walkable `func_breakable` platforms
+    (`sz.z <= 16 && horiz >= 48 && horiz >= 4*sz.z`) out of `ShootBarrier`
+    synthesis while keeping vertical barricades, crates, and causal door
+    activators (`smart_objects.cpp`).
+  - Upgraded IAUS per-object timeout backoff to a 4-slot table and made both
+    the 8s IAUS abort (`tactical_types.h`, `iaus.cpp`) and 6s `SoInteract`
+    telemetry timeout (`trace_capture.h`) progress-aware while closing
+    `> 32u` outside `128u`.
+  - Capped `FindPathCrossingPoint` A* to at most one search per non-slow-think
+    tick with `1.0–1.5s` cooldown, skipped redundant A* when the 16-poly flow
+    rollout monotonically approaches an escape goal, and retained cached A*
+    corridors while waiting on tick budget (`brain_host.cpp`).
 
 - Implemented ReZE Native bot brain Phase 3 (complete telemetry, live event
   emitters, stage-specific checkpoints, fault-injection suite & strict

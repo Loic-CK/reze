@@ -3,6 +3,7 @@
 #include "nav_types.h"
 
 #include <cmath>
+#include <limits>
 
 namespace reze::bot_brain {
 
@@ -82,8 +83,11 @@ struct ResponseCurve {
 struct BotDecisionState {
     BotActionId activeAction = BotActionId::RetreatFlow;
     int8_t assignedObjectIdx = -1, assignedSlot = -1;
-    int8_t ignoredObjectIdx = -1;
-    float ignoredObjectTimerSec = 0.f;
+    static constexpr int kMaxIgnoredObjects = 4;
+    int8_t ignoredObjectIdx[kMaxIgnoredObjects]{-1, -1, -1, -1};
+    float ignoredObjectTimerSec[kMaxIgnoredObjects]{};
+    float objectBestDist = std::numeric_limits<float>::infinity();
+    float objectStallSec = 0.f;
     float commitTimerSec = 0, actionScore = 0;
     float cooldown[kMaxActions]{};
     uint16_t goalPoly = kInvalidPoly;

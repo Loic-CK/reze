@@ -4,6 +4,8 @@
 #include "tactical_types.h"
 #include "trace_ring.h"
 
+#include <cmath>
+#include <limits>
 #include <numbers>
 
 namespace reze::bot_brain {
@@ -19,6 +21,7 @@ struct TraceMotor {
 struct TraceAssignment {
     int8_t lastSoIdx = -1;
     double soAssignTime = 0;
+    float bestDist = std::numeric_limits<float>::infinity();
     bool soEmittedInteract = false, soEmittedTimeout = false;
 
     void Assign(int8_t idx, double now) {
@@ -54,9 +57,17 @@ struct TraceBatch {
         trace_ring::PushEvent(e);
     }
 
-    void SoInteract(uint32_t tick, const BotAgentView& bot, TraceAssignment& so, double now, bool issued) {
+    void SoInteract(uint32_t tick, const BotAgentView& bot, TraceAssignment& so, double now, bool issued,
+                    float distToObj = 0.f) {
         if (so.lastSoIdx < 0) return;
         const bool interact = issued && !so.soEmittedInteract;
+        if (std::isfinite(distToObj)) {
+            if (!std::isfinite(so.bestDist)) so.bestDist = distToObj;
+            else if (distToObj > 128.f && distToObj < so.bestDist - 32.f) {
+                so.bestDist = distToObj;
+                so.soAssignTime = now;
+            }
+        }
         const bool timeout = !so.soEmittedTimeout && now - so.soAssignTime > 6.0;
         if (!interact && !timeout) return;
         auto e = Event(tick, TraceEventType::SoInteract, bot.id, static_cast<uint32_t>(so.lastSoIdx), bot.pos);

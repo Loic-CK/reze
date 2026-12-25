@@ -53,6 +53,33 @@ namespace {
 using Action = BotActionId;
 constexpr float kCooldown = .5f, kCommit = 2.f;
 
+bool IsObjectIgnored(const BotDecisionState& state, int idx) {
+    for (int k = 0; k < BotDecisionState::kMaxIgnoredObjects; ++k)
+        if (state.ignoredObjectIdx[k] == idx && state.ignoredObjectTimerSec[k] > 0.f) return true;
+    return false;
+}
+
+void IgnoreObject(BotDecisionState& state, int idx, float sec) {
+    if (idx < 0 || idx > 127) return;
+    int slot = -1, shortest = 0;
+    for (int k = 0; k < BotDecisionState::kMaxIgnoredObjects; ++k) {
+        if (state.ignoredObjectIdx[k] == idx) {
+            slot = k;
+            break;
+        }
+        if (slot < 0 && (state.ignoredObjectIdx[k] < 0 || state.ignoredObjectTimerSec[k] <= 0.f))
+            slot = k;
+        if (state.ignoredObjectTimerSec[k] < state.ignoredObjectTimerSec[shortest]) shortest = k;
+    }
+    if (slot < 0) slot = shortest;
+    state.ignoredObjectIdx[slot] = static_cast<int8_t>(idx);
+    state.ignoredObjectTimerSec[slot] = sec;
+}
+
+bool TracksProgress(Action action) {
+    return action == Action::PressTrigger || action == Action::ShootBarrier;
+}
+
 struct Bid {
     Action action = Action::RetreatFlow;
     int object = -1;
@@ -211,12 +238,12 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
     const float runtime = EvaluateCurve({CurveType::Polynomial,-1,6,0,1},
                                         std::min(state.commitTimerSec / kCommit, 1.f));
     const float bonus = 1.f + (std::max(1.f, profile.commitBonus) - 1.f) * runtime;
-    const bool timedOut = (state.activeAction == Action::PressTrigger ||
-                           state.activeAction == Action::ShootBarrier) && state.commitTimerSec >= 8.f;
+    const bool timedOut = TracksProgress(state.activeAction) && state.objectStallSec >= 8.f;
     if (timedOut) {
-        state.ignoredObjectIdx = state.assignedObjectIdx;
-        state.ignoredObjectTimerSec = 12.f;
+        IgnoreObject(state, state.assignedObjectIdx, 12.f);
         state.cooldown[static_cast<size_t>(state.activeAction)] = kCooldown;
+        state.objectBestDist = std::numeric_limits<float>::infinity();
+        state.objectStallSec = 0.f;
     }
     auto consider = [&](Bid bid) {
         const bool current = !timedOut && Current(state, bid);
@@ -237,7 +264,7 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
     };
 
     for (int i = 0; i < reg.objectCount && i < kMaxSmartObjects; ++i) {
-        if (i == state.ignoredObjectIdx && state.ignoredObjectTimerSec > 0.f) continue;
+        if (IsObjectIgnored(state, i)) continue;
         const auto& o = reg.objects[i];
         if (!Usable(o) || o.linkedPoly >= nav.polyCount) continue;
         const float distance = bot.pos.distTo(o.pos);
@@ -301,7 +328,12 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
 }
 
 void Assign(const NavMeshData& nav, SmartObjectRegistry& reg, int8_t id, const Bid& bid,
-            BotDecisionState& state) {
+            BotDecisionState& state, const Vec3& pos) {
+    if (!TracksProgress(bid.action) || !Current(state,bid)) {
+        state.objectBestDist = TracksProgress(bid.action) && bid.object >= 0 && bid.object < reg.objectCount
+            ? pos.distTo(reg.objects[bid.object].pos) : std::numeric_limits<float>::infinity();
+        state.objectStallSec = 0.f;
+    }
     if (!Current(state,bid)) {
         const auto old = static_cast<size_t>(state.activeAction);
         if (old < kMaxActions && state.activeAction != bid.action) state.cooldown[old] = kCooldown;
@@ -346,8 +378,23 @@ void RunSlotAuction(const NavMeshData& nav, const NavMeshFlowSoA& flow, const Na
         state.zeroConsId = 0;
         state.hysteresisActive = false;
         for (float& cd : state.cooldown) cd = std::max(0.f, FiniteOrZero(cd)-dt);
-        state.ignoredObjectTimerSec = std::max(0.f, state.ignoredObjectTimerSec - dt);
-        if (!state.ignoredObjectTimerSec) state.ignoredObjectIdx = -1;
+        for (int k = 0; k < BotDecisionState::kMaxIgnoredObjects; ++k) {
+            state.ignoredObjectTimerSec[k] -= dt;
+            if (state.ignoredObjectTimerSec[k] <= 0.f) {
+                state.ignoredObjectTimerSec[k] = 0.f;
+                state.ignoredObjectIdx[k] = -1;
+            }
+        }
+        if (TracksProgress(state.activeAction) && state.assignedObjectIdx >= 0 &&
+            state.assignedObjectIdx < reg.objectCount) {
+            const float curDist = bot.pos.distTo(reg.objects[state.assignedObjectIdx].pos);
+            if (std::isfinite(curDist) && curDist > 128.f && curDist < state.objectBestDist - 32.f) {
+                state.objectBestDist = curDist;
+                state.objectStallSec = 0.f;
+            } else {
+                state.objectStallSec += dt;
+            }
+        }
         state.commitTimerSec = std::clamp(FiniteOrZero(state.commitTimerSec)+dt, 0.f, 10.f);
         const bool valid = bot.id >= 0 && bot.id <= std::numeric_limits<int8_t>::max();
         Bid bid;
@@ -357,7 +404,7 @@ void RunSlotAuction(const NavMeshData& nav, const NavMeshFlowSoA& flow, const Na
             bid.score = std::max(0.f, tuning.retreatBias);
         } else if (bot.isZombie) bid = Chase(nav, flow, bot, bots, count, tuning.congestionWeight);
         else bid = HumanBid(nav, flow, reg, holds, bot, state, tuning);
-        Assign(nav, reg, valid ? static_cast<int8_t>(bot.id) : int8_t{-1}, bid, state);
+        Assign(nav, reg, valid ? static_cast<int8_t>(bot.id) : int8_t{-1}, bid, state, bot.pos);
     }
     // A later bid may have displaced an earlier winner.
     for (size_t i = 0; i < count; ++i) {
@@ -368,7 +415,7 @@ void RunSlotAuction(const NavMeshData& nav, const NavMeshFlowSoA& flow, const Na
             s.runnerUpAction = s.activeAction;
             s.runnerUpScore = s.actionScore;
             s.hysteresisActive = false;
-            Assign(nav, reg, static_cast<int8_t>(bots[i].id), Retreat(nav, flow, bots[i]), s);
+            Assign(nav, reg, static_cast<int8_t>(bots[i].id), Retreat(nav, flow, bots[i]), s, bots[i].pos);
             s.actionScore = std::max(0.f, tuning.retreatBias);
         }
     }

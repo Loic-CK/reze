@@ -2,7 +2,7 @@
 #include "bots/brain/ghost_io.h"
 #include "bots/brain/nav_flow.h"
 #include "bots/brain/nav_io.h"
-#include "bots/brain/trace_types.h"
+#include "bots/brain/trace_capture.h"
 #include "bots/brain/traversal_fsm.h"
 #include <algorithm>
 #include <cmath>
@@ -614,7 +614,6 @@ void SetPlayerOrigin(int id, const Vec3& pos) {
     ++warps;
 }
 }
-
 namespace {
 void Runtime() {
     namespace fs = std::filesystem;
@@ -845,7 +844,6 @@ void Runtime() {
     CHECK(commands[1].crouch && !commands[1].jump);
     OnMapEnd();
     CHECK(!GetStatus().navLoaded && !commands[1].active && !GetStatus().controlledMask);
-
     auto setBankHeight = [&](float z) {
         mesh.worldMins.z = std::min(z,0.f);
         mesh.worldMaxs.z = std::max(z,0.f);
@@ -875,7 +873,6 @@ void Runtime() {
     for (int i = 14; i <= 24; ++i) tickAll(22.11+i*.1);
     CHECK(!commands[1].active);
     OnMapEnd();
-
     mesh = Grid(3,1);
     mesh.polys[0].area = uint8_t(PolyArea::Water);
     setBankHeight(16);
@@ -883,7 +880,6 @@ void Runtime() {
     loadMesh("swim"); tickAll(25);
     CHECK(commands[1].active && commands[1].jump);
     OnMapEnd();
-
     mesh.polys[0].neighbors[1] = mesh.polys[1].neighbors[3] = kBorderWall;
     setBankHeight(208);
     mesh.offMeshCount = 1;
@@ -907,7 +903,6 @@ void Runtime() {
     botOffset.x = 170; tickAll(27.2);
     CHECK(commands[1].active && !commands[1].crouch);
     OnMapEnd();
-
     mesh = Grid(3,1);
     loadMesh("osc");
     botOffset = {}; botVel = {0,30,0};
@@ -923,7 +918,6 @@ void Runtime() {
           std::abs(commands[1].wishVelocity.y) > 240);
     botOffset = botVel = {};
     OnMapEnd();
-
     // Reverse traversal of a bidirectional deep-water dive link to a low bank exits cleanly.
     mesh = Grid(3,1);
     mesh.polys[0].neighbors[1] = mesh.polys[1].neighbors[3] = kBorderDropoff;
@@ -986,8 +980,14 @@ void Runtime() {
     fs::remove_all(dir);
 }
 } // namespace
-
 int main() {
+    TraceBatch batch{}; TraceAssignment so; so.Assign(0, 0);
+    for (int t = 0; t <= 8; t += 4) {
+        batch.SoInteract(t*1000, {}, so, t, false, 300.f - 10.f*t);
+        CHECK(!so.soEmittedTimeout);
+    }
+    batch.SoInteract(15000, {}, so, 15, false, 220.f);
+    CHECK(so.soEmittedTimeout);
     Traversal(); Landing(); Runtime(); ReachableGoals(); Codec(); Capacity();
     Doors(); CompareRepairs(); Congestion(); CrossingPath();
     Peak(); Context(); Funnel(); Jump(); Vehicle(); Lasers();

@@ -98,6 +98,27 @@ BspCausalGraph Scene(const NavMeshData& n) {
     return graph;
 }
 
+void BreakableShapes() {
+    auto n = Grid(6,1);
+    NavMeshFlowSoA f;
+    InitFlowState(n,f);
+    SmartObjectRegistry r;
+    BspCausalGraph graph;
+    const Vec3 sizes[] = {{172,172,4}, {2,110,54}, {48,48,48}};
+    for (int i = 0; i < 3; ++i) {
+        auto& b = graph.breakables.emplace_back();
+        b.bspIndex = 10 + i;
+        b.health = 100;
+        b.centroid = n.polys[i].center;
+        b.mins = b.centroid - sizes[i] * .5f;
+        b.maxs = b.mins + sizes[i];
+    }
+    SynthesizeSmartObjects(graph,n,f,r);
+    CHECK(r.objectCount == 2 && !(f.polyFlags[0] & BlockedBreakable));
+    CHECK(r.objects[0].activityTag == ShootBarrier && r.objects[0].linkedPoly == 1);
+    CHECK(r.objects[1].activityTag == ShootBarrier && r.objects[1].linkedPoly == 2);
+}
+
 void Objects() {
     auto n = Grid(6,1);
     auto& dock = n.vehicles.emplace_back();
@@ -165,6 +186,7 @@ void Objects() {
     link.method = BspActivationMethod::Shoot;
     link.activatorBspIndex = 11;
     link.activatorPos = graph.breakables[0].centroid;
+    graph.breakables[0].maxs = graph.breakables[0].mins + Vec3{172,172,4};
     SynthesizeSmartObjects(graph,n,f,r);
     CHECK(r.objectCount == 3 && a.activityTag == ShootBarrier && a.health == 500);
     OnBreakableDamaged(r,f,11,45);
@@ -302,6 +324,12 @@ void Defenders() {
     CHECK(states[0].runnerUpAction == A::DefendChoke && Near(states[0].runnerUpScore,.5f*healthyDefend));
 }
 
+float BackoffRemaining(const BotDecisionState& state, int idx) {
+    for (int k = 0; k < BotDecisionState::kMaxIgnoredObjects; ++k)
+        if (state.ignoredObjectIdx[k] == idx) return state.ignoredObjectTimerSec[k];
+    return 0.f;
+}
+
 void TriggerCommitment() {
     using A = BotActionId;
     auto n = Grid(6,1);
@@ -348,12 +376,12 @@ void TriggerCommitment() {
     CHECK(state.activeAction == A::ShootBarrier && Near(state.commitTimerSec,7.75f));
     run(.25f);
     CHECK(state.activeAction == A::RetreatFlow && !barrier.claimedMask);
-    CHECK(state.ignoredObjectIdx == 2 && state.ignoredObjectTimerSec == 12.f);
+    CHECK(BackoffRemaining(state,2) == 12.f);
     CHECK(state.cooldown[static_cast<size_t>(A::ShootBarrier)] > 0);
     run(11.75f);
-    CHECK(state.activeAction == A::RetreatFlow && Near(state.ignoredObjectTimerSec,.25f));
+    CHECK(state.activeAction == A::RetreatFlow && Near(BackoffRemaining(state,2),.25f));
     run(.25f);
-    CHECK(state.activeAction == A::ShootBarrier && state.ignoredObjectIdx == -1);
+    CHECK(state.activeAction == A::ShootBarrier && BackoffRemaining(state,2) == 0.f);
     button.entityId = 10;
     barrier.entityId = -1;
     run(0);
@@ -366,9 +394,29 @@ void TriggerCommitment() {
     run(0);
     CHECK(state.activeAction == A::RetreatFlow);
     run(.5f);
-    CHECK(state.activeAction == A::RetreatFlow && state.ignoredObjectIdx == 0);
+    CHECK(state.activeAction == A::RetreatFlow && Near(BackoffRemaining(state,0),11.5f));
+    bot.pos = button.pos - Vec3{1000,0,0};
     run(11.5f);
+    CHECK(state.activeAction == A::PressTrigger && Near(state.objectBestDist,1000));
+    for (int step = 0; step < 10; ++step) {
+        bot.pos = bot.pos + Vec3{80,0,0};
+        run(1);
+        CHECK(state.activeAction == A::PressTrigger && state.objectStallSec == 0.f);
+    }
+    CHECK(Near(state.objectBestDist,200));
+    run(7.75f);
     CHECK(state.activeAction == A::PressTrigger);
+    barrier.entityId = 11;
+    barrier.pos = bot.pos;
+    run(.25f);
+    CHECK(state.activeAction == A::ShootBarrier && BackoffRemaining(state,0) == 12.f);
+    run(8);
+    CHECK(state.activeAction == A::RetreatFlow && BackoffRemaining(state,2) == 12.f);
+    CHECK(BackoffRemaining(state,0) == 4.f);
+    run(3.75f);
+    CHECK(state.activeAction == A::RetreatFlow && BackoffRemaining(state,0) == .25f);
+    run(.25f);
+    CHECK(state.activeAction == A::PressTrigger && BackoffRemaining(state,2) == 8.f);
 }
 
 void Influence() {
@@ -564,6 +612,7 @@ void Auction() {
 
 int main() {
     Curves();
+    BreakableShapes();
     Objects();
     DoorBaseAndVehicleModel();
     BarrierAndVehicleSlots();
