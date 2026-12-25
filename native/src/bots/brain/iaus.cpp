@@ -185,10 +185,10 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
              const Holds& holds, const BotTacticalContext& bot, BotDecisionState& state,
              const IausProfile& profile) {
     Bid best;
-    // Retain the first failed input of the most recently vetoed bid.
+    uint8_t vetoedCons = 0;
     auto score = [&](float a, float b) {
-        if (a <= 0) state.zeroConsId = 1;
-        else if (b <= 0) state.zeroConsId = 2;
+        if (a <= 0) vetoedCons = 1;
+        else if (b <= 0) vetoedCons = 2;
         const float inputs[]{a, b};
         return CombineConsiderations(inputs, 2);
     };
@@ -205,7 +205,7 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
         const bool current = Current(state, bid);
         if (!current && bid.action != Action::RetreatFlow && bid.score > 0) {
             bid.score *= Transition(state, bid.action);
-            if (bid.score <= 0) state.zeroConsId = 3; // Cooldown after both utility inputs.
+            if (bid.score <= 0) vetoedCons = 3; // Cooldown after both utility inputs.
         }
         if (bid.score <= 0) return;
         if (bid.object >= 0 && FindClaimableSlot(reg.objects[bid.object], static_cast<int8_t>(bot.id),
@@ -224,6 +224,7 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
         if (!Usable(o) || o.linkedPoly >= nav.polyCount) continue;
         const float distance = bot.pos.distTo(o.pos);
         const float proximity = EvaluateCurve({CurveType::Linear,-1.f/2000,1,0,1}, distance);
+        if (o.activityTag != DefendChoke && proximity <= 0) continue;
         Bid bid{Action::PressTrigger, i, 0, o.linkedPoly, o.pos};
         switch (o.activityTag) {
         case PressTrigger:
@@ -247,7 +248,7 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
                                                        travel, bot.nearestZombieFlowDelta);
             urgency = std::max(urgency, EvaluateCurve({CurveType::Logistic,-6,1,.6f,0}, margin));
             if (margin <= 0) {
-                state.zeroConsId = 1;
+                vetoedCons = 1;
                 continue;
             }
             bid.action = Action::DefendChoke;
@@ -266,10 +267,14 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
     if (urgency > .8f) {
         runner(best, rank);
         state.hysteresisActive = false;
-        return retreat;
+        best = retreat;
+    } else {
+        consider(retreat);
+        if (rank <= 0) best = retreat;
     }
-    consider(retreat);
-    return rank > 0 ? best : retreat;
+    if (best.score <= 0) state.zeroConsId = vetoedCons ? vetoedCons : 1;
+    else state.zeroConsId = best.action == Action::RetreatFlow ? vetoedCons : 0;
+    return best;
 }
 
 void Assign(SmartObjectRegistry& reg, int8_t id, const Bid& bid, BotDecisionState& state) {

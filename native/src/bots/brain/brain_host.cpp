@@ -10,6 +10,7 @@
 #include "trace_capture.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -46,6 +47,7 @@ struct HostState {
     IausProfile profile{};
     NavMeshData nav;
     NavMeshFlowSoA flow;
+    std::array<float, kMaxPolys> stuckPenalty{};
     NavInfluenceSoA influence;
     SmartObjectRegistry reg;
     uint16_t goals[kMaxPolys]{}, route[kMaxPolys]{};
@@ -131,6 +133,7 @@ void ResetRound() {
     ResetMotors();
     if (!host) return;
     auto& h = *host;
+    h.stuckPenalty.fill(0.f);
     InitFlowState(h.nav, h.flow);
     // Door synthesis needs upstream distances before it introduces dynamic costs.
     RebuildFlowField(h.nav, h.flow, h.goals, h.goalCount);
@@ -161,7 +164,21 @@ bool Alive(int id) {
     return engine::IsPlayerConnected(id) && engine::IsPlayerAlive(id);
 }
 
+void SyncStuckPenalty(HostState& h, uint16_t p) {
+    // Active barriers own dynamicCost until their release clears it.
+    if (h.flow.polyFlags[p] & (BlockedDoor | BlockedBreakable)) return;
+    const float cost = h.stuckPenalty[p];
+    if (cost == 0 || cost > h.flow.dynamicCost[p] || h.flow.dynamicCost[p] - cost >= 10.f)
+        SetPolyDynamicCost(h.flow, p, cost);
+}
+
 void Think(HostState& h, float dt) {
+    for (uint16_t p = 0; p < h.nav.polyCount; ++p) {
+        auto& cost = h.stuckPenalty[p];
+        if (cost <= 0) continue;
+        cost = std::max(0.f, cost - dt * 40.f);
+        SyncStuckPenalty(h, p);
+    }
     BotTacticalContext contexts[kMaxPlayers]{};
     BotDecisionState states[kMaxPlayers]{};
     h.count = 0;
@@ -296,8 +313,11 @@ Vec3 Steer(HostState& h, MotorState& m, const BotAgentView& bot, double now, boo
     if (!ComputeFunnelTarget(h.nav, m.corridor, len, bot.pos, target, kPlayerRadius, funnel)) return {};
     SteeringOutput steer;
     float interest[kSteeringSectors], danger[kSteeringSectors];
+    const auto sc = engine::GetSemiclipMode();
+    const bool ignoreAllies = sc == SemiclipMode::AllTeammates ||
+                              (sc == SemiclipMode::HumansOnly && bot.team != kZombieTeam);
     EvaluateContextSteering(h.nav, bot.polyRef, bot.pos, bot.vel, funnel.tangent, funnel.inBeamMode,
-                            h.agents, h.count, bot.id, interest, danger, steer, h.batch != nullptr);
+                            h.agents, h.count, bot.id, interest, danger, steer, h.batch != nullptr, ignoreAllies);
     if (h.batch) {
         m.trace.lastSteerDivDeg = steer.steerDivDeg;
         m.trace.lastMaxDanger = steer.maxDanger;
@@ -418,7 +438,17 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     m.lastUpdate = now;
     const float previousStuck = m.stuckSec;
     m.stuckSec = cmd.wishVelocity.length2D() > 80 && vel.length2D() < 15 ? m.stuckSec + dt : 0;
-    if (previousStuck < 1.2f && m.stuckSec >= 1.2f) m.nextSearch = now;
+    if (previousStuck < 1.2f && m.stuckSec >= 1.2f) {
+        m.nextSearch = now;
+        auto penalize = [&](uint16_t p) {
+            if (p >= h.nav.polyCount) return;
+            auto& cost = h.stuckPenalty[p];
+            cost = std::clamp(cost + 200.f, 0.f, 600.f);
+            SyncStuckPenalty(h, p);
+        };
+        penalize(bot.polyRef);
+        if (m.len > 1) penalize(m.corridor[1]);
+    }
     if (m.stuckSec >= 4) {
         TryWarp(h, bot, flags);
         m.stuckSec = 0;

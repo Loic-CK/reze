@@ -29,7 +29,7 @@ bool EvaluateContextSteering(const NavMeshData& nav, uint16_t curPoly, const Vec
                              const Vec3& vel, const Vec3& targetDir, bool beamMode,
                              const BotAgentView* neighbors, size_t neighborCount, int selfId,
                              float (&interest)[kSteeringSectors], float (&danger)[kSteeringSectors],
-                             SteeringOutput& out, bool diagnostics = true);
+                             SteeringOutput& out, bool diagnostics = false, bool ignoreSameTeam = false);
 
 struct JumpPlan {
     bool feasible = false, needsCrouch = false, needsDoubleJump = false;

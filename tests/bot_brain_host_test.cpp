@@ -194,6 +194,11 @@ void Doors() {
     CHECK(UpdateFlowIncremental(n,f,1) == 1 && f.dirtyCount);
     Drain(n,f);
     CHECK(Near(f.flowDist[0],400));
+    for (float cost : {200.f, 160.f, 0.f}) {
+        SetPolyDynamicCost(f,2,cost);
+        Drain(n,f);
+        CHECK(Near(f.flowDist[0],400+cost));
+    }
     SetPolyFlags(f,2,BlockedDoor);
     Drain(n,f);
     CHECK(Near(f.flowDist[0],1400) && f.nextPoly[2] == 3);
@@ -337,25 +342,27 @@ void Context() {
     n.polys[0].neighbors[0] = kBorderDropoff;
     float interest[16], danger[16];
     SteeringOutput out;
-    CHECK(EvaluateContextSteering(n,0,{200,45,0},{},{0,-1,0},false,nullptr,0,1,interest,danger,out));
+    CHECK(EvaluateContextSteering(n,0,{200,45,0},{},{0,-1,0},false,nullptr,0,1,interest,danger,out,true));
     CHECK(danger[12] == 1 && interest[12] == 0 && danger[out.bestSector] == 0);
     CHECK(out.maxDanger == 1 && out.unmaskedSectors < 16 && out.steerDivDeg > 0);
     Vec3 pos{200,200,0}, vel{100,0,0};
-    BotAgentView other{2,{300,200,0},{-100,0,0}};
-    auto steer = [&](bool beam) {
-        CHECK(EvaluateContextSteering(n,0,pos,vel,vel,beam,&other,1,1,interest,danger,out));
+    BotAgentView agents[]{{2,{300,200,0},{-100,0,0},0,2},{1,pos,vel,0,2}};
+    auto& other = agents[0];
+    auto steer = [&](bool beam, bool ignore = false, size_t count = 1) {
+        CHECK(EvaluateContextSteering(n,0,pos,vel,vel,beam,agents,count,1,interest,danger,out,true,ignore));
     };
-    steer(false);
-    CHECK(Near(danger[0],1-0.34f/1.5f) && interest[0] == 0 && out.bestSector != 0);
-    steer(true);
-    CHECK(danger[0] == 0 && out.bestSector == 0);
+    steer(false); CHECK(Near(danger[0],1-0.34f/1.5f) && interest[0] == 0 && out.bestSector != 0);
+    steer(true); CHECK(danger[0] == 0 && out.bestSector == 0);
     other.pos = {300,100,0};
     other.vel = {0,100,0};
-    steer(false);
-    CHECK(danger[14] > 0.4f && danger[0] > 0 && danger[6] == 0);
+    steer(false); CHECK(danger[14] > 0.4f && danger[0] > 0 && danger[6] == 0);
     other.vel = {0,-100,0};
-    steer(false);
-    CHECK(danger[14] == 0);
+    steer(false); CHECK(danger[14] == 0);
+    other.pos = {216,200,0};
+    steer(false,false,2); CHECK(out.steerDivDeg > 15.f);
+    steer(false,true,2); CHECK(out.steerDivDeg < 15.f);
+    other.team = 1;
+    steer(false,true,2); CHECK(out.steerDivDeg > 15.f);
 }
 
 void Funnel() {
@@ -466,6 +473,7 @@ size_t CopyActiveSnapshots(ActiveLaserSnapshot* out, size_t capacity) {
 }
 }
 namespace reze::engine {
+SemiclipMode GetSemiclipMode() { return SemiclipMode::Off; }
 void LogInfo(const char*) { ++logs; }
 bool IsPlayerConnected(int id) { return id == 1 || id == 2 || id == 32; }
 bool IsPlayerAlive(int id) { return IsPlayerConnected(id); }
@@ -681,19 +689,8 @@ void Runtime() {
 } // namespace
 
 int main() {
-    Runtime();
-    ReachableGoals();
-    Codec();
-    Capacity();
-    Doors();
-    CompareRepairs();
-    Congestion();
-    CrossingPath();
-    Peak();
-    Context();
-    Funnel();
-    Jump();
-    Vehicle();
-    Lasers();
+    Runtime(); ReachableGoals(); Codec(); Capacity();
+    Doors(); CompareRepairs(); Congestion(); CrossingPath();
+    Peak(); Context(); Funnel(); Jump(); Vehicle(); Lasers();
     std::puts("ALL PASS");
 }

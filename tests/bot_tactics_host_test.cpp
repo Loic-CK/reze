@@ -225,6 +225,15 @@ void Auction() {
     }
     auto run = [&](size_t count, float dt = .01f) { RunSlotAuction(n,f,inf,r,bots,count,dt,s); };
     auto tuned = [&](IausProfile profile) { RunSlotAuction(n,f,inf,r,bots,1,.01f,s,&profile); };
+    const Vec3 triggerPos = r.objects[0].pos;
+    r.objects[0].pos = bots[0].pos + Vec3{3500,0,0};
+    run(1);
+    CHECK(s[0].activeAction == A::RetreatFlow && s[0].zeroConsId == 0);
+    r.objects[0].pos = triggerPos;
+    s[0].cooldown[static_cast<size_t>(A::PressTrigger)] = .5f;
+    run(1,0);
+    CHECK(s[0].activeAction == A::RetreatFlow && s[0].zeroConsId == 3);
+    s[0] = {};
     tuned({});
     const float triggerScore = s[0].actionScore;
     tuned({.triggerBias=2});
@@ -270,7 +279,10 @@ void Auction() {
     run(1);
     CHECK(s[0].activeAction == A::PressTrigger);
     vehicle.pos = bots[0].pos;
-    run(1);
+    s[0].cooldown[static_cast<size_t>(A::BoardVehicle)] = .5f;
+    run(1,0);
+    CHECK(s[0].activeAction == A::PressTrigger && s[0].zeroConsId == 0);
+    run(1,.5f);
     CHECK(s[0].activeAction == A::PressTrigger);
     CHECK(s[0].hysteresisActive && s[0].runnerUpAction == A::BoardVehicle && Near(s[0].runnerUpScore,1));
     tuned({.commitBonus=.1f});

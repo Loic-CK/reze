@@ -145,7 +145,7 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
                              const Vec3& vel, const Vec3& target, bool beamMode,
                              const BotAgentView* bots, size_t count, int self,
                              float (&interest)[kSteeringSectors], float (&danger)[kSteeringSectors],
-                             SteeringOutput& out, bool diagnostics) {
+                             SteeringOutput& out, bool diagnostics, bool ignoreSameTeam) {
     out = {};
     if (p >= n.polyCount || (!bots && count) || !FiniteVec(pos) || !FiniteVec(vel) || !FiniteVec(target))
         return false;
@@ -156,11 +156,13 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
     }
     MaskBorders(n,n.polys[p],pos,danger);
     const BotAgentView* me = nullptr;
-    for (size_t j = 0; j < count; ++j)
-        if (bots[j].id == self) me = &bots[j];
+    if (beamMode || ignoreSameTeam) {
+        for (size_t j = 0; j < count && !me; ++j)
+            if (bots[j].id == self) me = &bots[j];
+    }
     for (size_t j = 0; j < count; ++j) {
         if (!FiniteVec(bots[j].pos) || !FiniteVec(bots[j].vel)) continue;
-        if (bots[j].id == self || (beamMode && (!me || me->team == bots[j].team))) continue;
+        if (bots[j].id == self || ((beamMode || ignoreSameTeam) && (!me || me->team == bots[j].team))) continue;
         AvoidAgent(pos,vel,bots[j],danger);
     }
     out.minDanger = *std::min_element(danger,danger+kSteeringSectors);
