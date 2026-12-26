@@ -276,5 +276,24 @@ constexpr bool WaterLadderApproachSurfacesToMount() {
     return dryOut.active && !dryOut.jump;
 }
 static_assert(WaterLadderApproachSurfacesToMount());
+constexpr bool BuildSpeedAirborneFarBeforeStartStaysInBuildSpeed() {
+    constexpr OffMeshLink jump{.start={0,0,0}, .end={0,-48,46}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(jump, 20, 1, 2), false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto farOut = StepTraversalFsm(s, {
+        .pos={0.f,50.f,20.f}, .vel={0.f,-100.f,0.f}, .curPoly=1,
+        .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    if (!farOut.active || s.phase != TraversalPhase::BuildSpeed) return false;
+    const auto lipOut = StepTraversalFsm(s, {
+        .pos={0.f,4.f,0.f}, .vel={0.f,-100.f,0.f}, .curPoly=1,
+        .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return lipOut.active && s.phase == TraversalPhase::AirControl;
+}
+static_assert(BuildSpeedAirborneFarBeforeStartStaysInBuildSpeed());
+
 } // namespace
 } // namespace reze::bot_brain

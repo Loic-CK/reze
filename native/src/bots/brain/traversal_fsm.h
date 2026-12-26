@@ -189,7 +189,9 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         if (csqrt(lenSq(delta)) > 12.f) out.wishVelocity = norm(delta) * in.maxSpeed;
         break;
     case BuildSpeed: {
-        if (!s.inWaterExit && !in.onGround) {
+        const float along = dot(delta, dir);
+        const float range = len2D(delta);
+        if (!s.inWaterExit && !in.onGround && along <= 12.f && range <= 48.f) {
             enter(AirControl);
             break;
         }
@@ -197,8 +199,6 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                               len2D(s.end - s.start) >= 112.f && s.end.z >= s.start.z - 64.f;
         const bool tightUpCrouch = s.crouchStart && !s.inWaterExit && !longJump && s.needsCrouch &&
                                    s.end.z > s.start.z + kStepHeight;
-        const float along = dot(delta, dir);
-        const float range = len2D(delta);
         const float fwdVel = dot(xy(in.vel), dir);
         const float trigger = s.inWaterExit ? 48.f : (longJump ? 30.f : (tightUpCrouch ? 12.f : std::max(kPlayerRadius * 1.5f, 24.f)));
         const float minWait = longJump ? .65f : .35f;

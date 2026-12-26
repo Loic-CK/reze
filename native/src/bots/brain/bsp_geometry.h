@@ -35,6 +35,7 @@ struct BspGeometry {
     std::vector<BspEntityVolume> ladders, vehicles;
     std::vector<BspEntityVolume> objectives;
     std::vector<BspEntityVolume> teleports, teleportTargets;
+    std::vector<BspEntityVolume> lethalHazards;
     BspCollisionData collision;
 };
 

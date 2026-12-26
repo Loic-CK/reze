@@ -40,6 +40,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Added `SF_DOOR_USE_ONLY` lever activators, always-active lethal
+  `trigger_hurt` nav carving, and `BuildSpeed` early-airborne protection:
+  - Added `IsUseDoorLever()` in `native/src/world/bsp_causal.cpp` so
+    `func_door`/`func_door_rotating` entities with `SF_DOOR_USE_ONLY` (`256`)
+    and non-empty outputs classify as `BspActivationMethod::Use` activators
+    rather than blocking obstacles on their own approach polygon (detecting
+    and engaging `ze_potc_fabi` lever `*19` `wajcha` in live Stage 1 runs).
+  - Parsed finite `"dmg"` in `native/src/bots/brain/bsp_geometry.cpp`,
+    collected always-active lethal `trigger_hurt` volumes
+    (`(spawnflags & 2) == 0 && dmg >= 100.f`) in `BspGeometry::lethalHazards`
+    (`bsp_geometry.h`), and carved intersecting walkable spans inside
+    `Connect()` (`native/src/bots/brain/nav_baker.cpp`), clearing both
+    `ze_potc_fabi` fire hazards (`*46`, `*47`) with zero lost objectives
+    (`22/24`, `pass=1`, `links_bad=0/1024`).
+  - Guarded `BuildSpeed`'s `!in.onGround` transition to `AirControl` in
+    `native/src/bots/brain/traversal_fsm.h` with `along <= 12.f && range <= 48.f`
+    so bots dropping onto a takeoff polygon far before `s.start` finish
+    approaching before taking off (cutting `ze_parkour_fabi` Stage 1 deaths
+    `4 → 1` and `p86` link failures `12 → 4`, and dropping
+    `ze_jurassicpark4` Stage 1 link failures to a new low of **`5`**).
+  - Added regression tests `TestBspUseDoorLever`
+    (`tests/native_world_host_test.cpp`), `AlwaysActiveLethalHurtCarvedOut`
+    (`tests/nav_baker_extra_tests.h`), and
+    `BuildSpeedAirborneFarBeforeStartStaysInBuildSpeed`
+    (`native/src/bots/brain/traversal_fsm.cpp`).
 - Fixed deep-pool water-base ladder attachment, water-exit jump speed/gap
   caps, vertical overhang upward-jump rejection, cliff-dive budget penalties,
   and `CrouchOnly` upward takeoff timing:

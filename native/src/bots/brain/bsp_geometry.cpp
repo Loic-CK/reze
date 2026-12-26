@@ -206,7 +206,7 @@ bool Entities(Bytes bytes, BspGeometry& g, Map& map) {
         std::string_view key, value, model;
         bool hasOrigin = false, solid = true, waterSkin = false;
         int32_t spawnflags = 0;
-        float distance = 0.f;
+        float distance = 0.f, dmg = 0.f;
         Vec3 angles{};
         while (scan.Peek() != '}') {
             if (!scan.Quoted(key) || !scan.Quoted(value)) return false;
@@ -224,6 +224,10 @@ bool Entities(Bytes bytes, BspGeometry& g, Map& map) {
             if (key == "distance") {
                 std::istringstream input{std::string(value)};
                 if (!(input >> distance) || !std::isfinite(distance)) distance = 0.f;
+            }
+            if (key == "dmg") {
+                std::istringstream input{std::string(value)};
+                if (!(input >> dmg) || !std::isfinite(dmg)) dmg = 0.f;
             }
             if (key == "angles") {
                 std::istringstream input{std::string(value)};
@@ -252,6 +256,8 @@ bool Entities(Bytes bytes, BspGeometry& g, Map& map) {
         e.maxs = sub.maxs+e.origin;
         if (!Finite(e.mins) || !Finite(e.maxs)) return false;
         if (name == "trigger_teleport") g.teleports.push_back(e);
+        if (name == "trigger_hurt" && (spawnflags & 2) == 0 && dmg >= 100.f)
+            g.lethalHazards.push_back(e);
         if (name == "func_ladder") g.ladders.push_back(e);
         if (name == "func_train" || name == "func_tracktrain" || name == "func_plat")
             g.vehicles.push_back(e);

@@ -58,7 +58,15 @@ bool ContainsAnyKeyword(const std::string& text, const std::initializer_list<con
     return false;
 }
 
+bool IsUseDoorLever(const BspEntityInfo& ent, const std::string& lowerCls) {
+    return (lowerCls == "func_door" || lowerCls == "func_door_rotating") &&
+           (ent.spawnflags & 256) != 0 && !ent.outputs.empty();
+}
+
 BspActivationMethod ClassifyActivationMethod(const BspEntityInfo& ent, const std::string& lowerCls) {
+    if (IsUseDoorLever(ent, lowerCls)) {
+        return BspActivationMethod::Use;
+    }
     if (lowerCls == "trigger_once" || lowerCls == "trigger_multiple") {
         return BspActivationMethod::Touch;
     }
@@ -79,6 +87,9 @@ BspActivationMethod ClassifyActivationMethod(const BspEntityInfo& ent, const std
 }
 
 bool IsActionableActivatorClass(const BspEntityInfo& ent, const std::string& lowerCls) {
+    if (IsUseDoorLever(ent, lowerCls)) {
+        return true;
+    }
     if (lowerCls == "func_button" || lowerCls == "func_rot_button" ||
         lowerCls == "trigger_once" || lowerCls == "trigger_multiple") {
         return true;
@@ -216,6 +227,9 @@ void ExtractCausalGraph(std::vector<BspEntityInfo>& entities, BspCausalGraph& ou
             continue; // SF_DOOR_ACTUALLY_WATER
         }
         if (cls != "func_door" && cls != "func_door_rotating" && cls != "func_wall_toggle") {
+            continue;
+        }
+        if (IsUseDoorLever(ent, cls) && ent.reverseActivators.empty()) {
             continue;
         }
         BspDoorInfo door{};

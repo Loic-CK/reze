@@ -202,7 +202,8 @@ bool Narrow(const Span& s, float size) {
     return false;
 }
 
-void Connect(Grid& g, const BakeConfig& cfg, const BspCollisionData* clip, BakeStats& stats) {
+void Connect(Grid& g, const BakeConfig& cfg, const BspCollisionData* clip,
+             const std::vector<BspEntityVolume>* lethalHazards, BakeStats& stats) {
     for (auto& col : g.columns) Filter(col,cfg);
     // Validate the entire layer before building any pointers into it.
     const float maxSlopeTan = std::sqrt(std::max(0.f,1.f-cfg.walkableSlopeCos*cfg.walkableSlopeCos))
@@ -214,6 +215,21 @@ void Connect(Grid& g, const BakeConfig& cfg, const BspCollisionData* clip, BakeS
                 Vec3 feet{g.X(x)+g.size*.5f,g.Y(y)+g.size*.5f,s.z};
                 s.walk = FitFeet(*clip,feet,s.crouchOnly);
                 s.z = feet.z;
+            }
+        }
+    }
+    if (lethalHazards && !lethalHazards->empty()) {
+        for (int y = 0; y < g.height; ++y) for (int x = 0; x < g.width; ++x) {
+            const float cx = g.X(x)+g.size*.5f, cy = g.Y(y)+g.size*.5f;
+            for (auto& s : g.at(x,y)) if (s.walk) {
+                for (const auto& hz : *lethalHazards) {
+                    if (cx+8.f >= hz.mins.x && cx-8.f <= hz.maxs.x
+                        && cy+8.f >= hz.mins.y && cy-8.f <= hz.maxs.y
+                        && s.z+kCrouchHeight > hz.mins.z && s.z < hz.maxs.z) {
+                        s.walk = false;
+                        break;
+                    }
+                }
             }
         }
     }
@@ -659,7 +675,7 @@ bool BakeSurface(const std::vector<BspTriangle>& triangles, Vec3 mins, Vec3 maxs
         stats.usedCellSize = size;
         auto* clip = world && world->collision.hasClipnodes ? &world->collision : nullptr;
         if (!Rasterize(grid,triangles,cfg,!clip,stats)) continue;
-        Connect(grid,cfg,clip,stats);
+        Connect(grid,cfg,clip,world ? &world->lethalHazards : nullptr,stats);
         auto rects = Regions(grid,cfg.stepHeight,!clip);
         if (rects.empty()) continue;
         const size_t limit = world ? kMaxPolys : kMaxVehiclePolys;

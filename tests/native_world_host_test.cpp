@@ -264,6 +264,45 @@ void TestBspCausalGraph() {
     }
 }
 
+void TestBspUseDoorLever() {
+    const std::string lump =
+        "{ \"classname\" \"func_door_rotating\" \"target\" \"wrota\" "
+        "\"spawnflags\" \"402\" \"origin\" \"0 0 0\" }\n"
+        "{ \"classname\" \"func_door_rotating\" \"targetname\" \"wrota\" "
+        "\"spawnflags\" \"0\" \"origin\" \"128 0 0\" }\n"
+        "{ \"classname\" \"func_door\" \"targetname\" \"door_plain_use\" "
+        "\"spawnflags\" \"288\" \"origin\" \"256 0 0\" }\n";
+
+    std::vector<reze::BspEntityInfo> ents;
+    std::vector<reze::BspModelBounds> models(1);
+    reze::bsp::detail::ParseEntityLump(lump, models, ents);
+    CHECK(ents.size() == 3);
+
+    reze::BspCausalGraph causal;
+    reze::bsp::detail::ExtractCausalGraph(ents, causal);
+
+    // Pure +use lever (spawnflags & 256, outputs non-empty, no reverseActivators)
+    // is NOT emitted into causal.doors; both "wrota" and "door_plain_use" remain.
+    CHECK(causal.doors.size() == 2);
+    const reze::BspDoorInfo* wrota = nullptr;
+    bool hasPlainUseDoor = false;
+    for (const auto& d : causal.doors) {
+        CHECK(d.bspIndex != 0);
+        if (d.targetname == "wrota") wrota = &d;
+        if (d.targetname == "door_plain_use") hasPlainUseDoor = true;
+    }
+    CHECK(wrota != nullptr);
+    CHECK(hasPlainUseDoor);
+    if (wrota != nullptr) {
+        CHECK(wrota->activators.size() == 1);
+        if (wrota->activators.size() == 1) {
+            CHECK(wrota->activators[0].activatorBspIndex == 0);
+            CHECK(wrota->activators[0].activatorClassname == "func_door_rotating");
+            CHECK(wrota->activators[0].method == reze::BspActivationMethod::Use);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // stripper: filter/modify/add cascading rules, worldspawn+player protection,
 // wildcard matching, and the no-mutation -> nullptr contract.
@@ -438,6 +477,7 @@ int main() {
     TestMiniJson();
     TestBspEntityParsing();
     TestBspCausalGraph();
+    TestBspUseDoorLever();
     TestStripperRules();
     TestUnprecacherRules();
 

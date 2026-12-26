@@ -125,10 +125,37 @@ inline void CliffDiveDoesNotStarveHorizontalJump() {
     if (diveIdx >= 0) CHECK(levelJumpIdx < diveIdx);
 }
 
+inline void AlwaysActiveLethalHurtCarvedOut() {
+    BspGeometry geom;
+    Floor(geom.worldTriangles, 0, 0, 256, 128, 0);
+    geom.lethalHazards.push_back({"trigger_hurt", "", 1, {}, {112, 48, 0}, {144, 80, 64}});
+    auto nav = Bake(geom);
+    for (uint16_t i = 0; i < nav.polyCount; ++i)
+        CHECK(!IsPointInPoly2D(nav, i, 128.f, 64.f));
+    uint16_t west = LocatePoly(nav, {32, 64, 0});
+    uint16_t east = LocatePoly(nav, {224, 64, 0});
+    CHECK(west != kInvalidPoly && east != kInvalidPoly);
+    std::vector<bool> seen(nav.polyCount, false);
+    std::vector<uint16_t> q{west};
+    seen[west] = true;
+    for (size_t i = 0; i < q.size(); ++i) {
+        const auto& p = nav.polys[q[i]];
+        for (int e = 0; e < p.vertCount; ++e) {
+            uint16_t n = p.neighbors[e];
+            if (n < nav.polyCount && !seen[n]) {
+                seen[n] = true;
+                q.push_back(n);
+            }
+        }
+    }
+    CHECK(seen[east]);
+}
+
 inline void RunExtraNavBakerTests() {
     WaterBaseLadderConnectsDeepPool();
     DeepWaterExitNotBidirectional();
     WorldspawnDeepWaterExitNotBidirectional();
     VerticalOverhangJumpRejected();
     CliffDiveDoesNotStarveHorizontalJump();
+    AlwaysActiveLethalHurtCarvedOut();
 }
