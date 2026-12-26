@@ -12,6 +12,7 @@ namespace reze::bot_brain::baker {
 namespace {
 
 constexpr float kDryGap = 240.f, kWaterGap = 480.f;
+constexpr float kWaterExitGap = 80.f, kWaterExitSpeed = 160.f;
 constexpr float kDryDrop = 256.f, kWaterDrop = 2048.f;
 
 struct Bounds { Vec3 lo, hi; };
@@ -67,6 +68,23 @@ float WaterTopOf(const Grid& g, const NavMeshData& nav, const NavPoly& p, Vec3 s
     return sample.z;
 }
 
+uint16_t NearestLadderBase(const Grid& g, const NavMeshData& nav, Vec3& point, float limit) {
+    uint16_t result = kInvalidPoly;
+    Vec3 best = point;
+    for (uint16_t i = 0; i < nav.polyCount; ++i) {
+        auto q = Closest(nav,nav.polys[i],point);
+        if (Water(nav.polys[i])) q.z = std::max(q.z,WaterTopOf(g,nav,nav.polys[i],q));
+        float dist = q.distTo(point);
+        if (dist < limit) {
+            limit = dist;
+            result = i;
+            best = q;
+        }
+    }
+    point = best;
+    return result;
+}
+
 bool ClearArc(const BspCollisionData& collision, const Grid& g, Vec3 a, Vec3 b, const JumpPlan& plan,
               const BakeConfig& cfg, bool swimExit) {
     float rise = std::sqrt(2*kGoldSrcJumpApex/kDefaultGravity);
@@ -115,6 +133,7 @@ bool ClearArc(const BspCollisionData& collision, const Grid& g, Vec3 a, Vec3 b, 
 bool WithinJumpLimits(Vec3 a, Vec3 b, bool waterLanding) {
     const float drop = a.z-b.z;
     if (drop < -(kGoldSrcJumpApex+kDuckLift) || drop > (waterLanding ? kWaterDrop : kDryDrop)) return false;
+    if (drop < -kStepHeight && (a - b).length2D() < 8.f) return false;
     const float limit = waterLanding ? std::clamp(kDefaultRunSpeed *
         std::sqrt(2.f*std::max(0.f,drop)/kDefaultGravity),kDryGap,kWaterGap) : kDryGap;
     return (a-b).length2D() <= limit && (a-b).lengthSq() > 1.f;
@@ -136,15 +155,14 @@ void TryMakeBidirectional(const BspCollisionData& collision, const Grid& grid, c
     const auto& to = nav.polys[link.startPoly];
     Vec3 revA = link.end, revB = link.start;
     if (Water(from)) {
-        // A stored dive ends at the pool floor. Reconstruct the swim exit
-        // from the actual water volume containing that endpoint.
-        if (!collision.hasClipnodes) revA.z = WaterTopOf(grid,nav,from,revA);
-        else if (PointContentsHull(collision,link.end,PlayerHull::Stand) == kContentsWater) {
+        // Reconstruct the swim exit start strictly matching nav_verify.cpp::SwimExitStart.
+        if (!collision.hasClipnodes) revA.z = WaterTopOf(grid, nav, from, revA);
+        else if (PointContentsHull(collision, link.end, PlayerHull::Stand) == kContentsWater) {
             for (const auto& m : collision.waterModels) {
-                Vec3 local = link.end-m.origin;
+                Vec3 local = link.end - m.origin;
                 if (local.x >= m.mins.x && local.x <= m.maxs.x && local.y >= m.mins.y
-                    && local.y <= m.maxs.y && local.z+kStandHeight*.5f >= m.mins.z)
-                    revA.z = std::max(revA.z,m.maxs.z+m.origin.z);
+                    && local.y <= m.maxs.y && local.z + kStandHeight * .5f >= m.mins.z)
+                    revA.z = std::max(revA.z, m.maxs.z + m.origin.z);
             }
         }
         if (revA.z > link.end.z + cfg.stepHeight && collision.hasClipnodes) {
@@ -155,6 +173,8 @@ void TryMakeBidirectional(const BspCollisionData& collision, const Grid& grid, c
     const bool revSwimExit = revA.z > link.end.z && revB.z > link.end.z+cfg.stepHeight;
     if (!WithinJumpLimits(revA,revB,Water(to))) return;
     auto revPlan = EvaluateJumpKinematics(revA,revB);
+    const bool revWaterClimb = Water(from) && !Water(to) && revB.z > link.end.z + cfg.stepHeight;
+    if (revWaterClimb && ((revA - revB).length2D() > kWaterExitGap || revPlan.requiredHorizSpeed > kWaterExitSpeed)) return;
     const bool crouch = revPlan.needsCrouch || (from.flags & CrouchOnly) || (to.flags & CrouchOnly);
     revPlan.needsCrouch = crouch;
     if (!revPlan.feasible || (revSwimExit && !ClearBank(grid,cfg,from,to,revA,revB))
@@ -304,11 +324,13 @@ void SampleEdge(const BspCollisionData& col, const Grid& g, const NavMeshData& n
                 BevelFooting(col,up ? b : a);
             if (!WithinJumpLimits(a,b,Water(to)) || (swim && !ClearBank(g,cfg,from,to,a,b))) continue;
             auto plan = EvaluateJumpKinematics(a,b);
+            const bool waterClimb = Water(from) && !Water(to) && b.z > floor + cfg.stepHeight;
+            if (waterClimb && ((a - b).length2D() > kWaterExitGap || plan.requiredHorizSpeed > kWaterExitSpeed)) continue;
             if ((from.flags & CrouchOnly) || (to.flags & CrouchOnly)) plan.needsCrouch = true;
             if (!plan.feasible || !ClearArc(col,g,a,b,plan,cfg,swim)) continue;
             auto hull = plan.needsCrouch ? PlayerHull::Crouch : PlayerHull::Stand;
             float clear = SideClearance(col,a,b,side,hull);
-            float cost = plan.horizontalDist + std::abs(offset)*.25f - std::max(0.f,width)*.5f - clear;
+            float cost = plan.horizontalDist + std::max(0.f, a.z - b.z) * 0.25f + std::abs(offset) * .25f - std::max(0.f, width) * .5f - clear;
             Candidate candidate{{a,b,i,j},cost};
             candidate.link.type = uint8_t(plan.needsCrouch ? OffMeshType::CrouchJump : OffMeshType::Jump);
             accept(candidate,width);
@@ -570,7 +592,7 @@ void Links(const BspGeometry& geom, Grid& grid, const BakeConfig& cfg, NavMeshDa
         l.start = l.end = (ladder.mins+ladder.maxs)*0.5f;
         l.start.z = ladder.mins.z;
         l.end.z = ladder.maxs.z;
-        l.startPoly = Nearest(nav,l.start,128.f);
+        l.startPoly = NearestLadderBase(grid, nav, l.start, 128.f);
         l.endPoly = Nearest(nav,l.end,128.f);
         if (l.startPoly == kInvalidPoly || l.endPoly == kInvalidPoly || l.startPoly == l.endPoly)
             continue;

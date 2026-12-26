@@ -963,6 +963,7 @@ void SlopedCliffSnapFloor() {
     });
     CHECK(linked);
 }
+#include "nav_baker_extra_tests.h"
 } // namespace
 
 int main() {
@@ -975,5 +976,6 @@ int main() {
     StepHeightSillRecovery(); SlopedCliffSnapFloor();
     LadderBoat(); Clearance(); CrouchPassage(); Doorway();
     Islands(); Ramp(); RampCenterNotCrouch(); CoarseRamp(); Density();
+    RunExtraNavBakerTests();
     std::cout << "ALL PASS\n";
 }

@@ -40,6 +40,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed deep-pool water-base ladder attachment, water-exit jump speed/gap
+  caps, vertical overhang upward-jump rejection, cliff-dive budget penalties,
+  and `CrouchOnly` upward takeoff timing:
+  - Added `NearestLadderBase()` in `native/src/bots/brain/nav_baker_links.cpp`
+    so `func_ladder` entries standing above deep water pools snap to the
+    water surface (`WaterTopOf`) instead of failing 3D distance against the
+    pool floor (re-attaching `ze_potc_fabi` `func_ladder *34` and dropping
+    `FlowDisconnect` events from `1,876` (`24.5%`) to **`0` (`0.0%`)** with
+    `lk_fail=0` and `57.4%` flow / `49.7%` median flow).
+  - Added `kWaterExitGap = 80u`, `kWaterExitSpeed = 160 u/s` caps for all
+    `Water(from) -> !Water(to)` upward exits (preserving strict
+    `nav_verify.cpp::SwimExitStart` agreement in `TryMakeBidirectional`),
+    rejected zero-2D upward jumps (`d2 < 8u, rise > kStepHeight`) in
+    `WithinJumpLimits()`, and penalized extreme plunges (`+0.25 * drop`) in
+    `SampleEdge()` (cutting `ze_potc_fabi` lake-dive slots `757 → 355`,
+    eliminating all `5` long bidirectional water links on `ze_jurassicpark4`,
+    and cutting `ze_jurassicpark4` tortuosity `76.8× → 9.6×` S1 and
+    `154.5× → 80.3×` S2 with `C0..C7=1.0` across all 4/4 and 8/8 bots).
+  - Added `crouchStart` to `UpcomingLink` / `TraversalState` in
+    `native/src/bots/brain/traversal_fsm.h` to scope tight upward crouch
+    takeoffs (`trigger=12u`, `steerCut=4u`, crouch-walk speed guard)
+    strictly to `CrouchOnly` takeoff polys, and surfaced to mount upward
+    ladders from water (`in.inWater && !in.onLadder`).
+  - Split new baker regression tests into `tests/nav_baker_extra_tests.h`
+    (`WaterBaseLadderConnectsDeepPool`, `DeepWaterExitNotBidirectional`,
+    `WorldspawnDeepWaterExitNotBidirectional`, `VerticalOverhangJumpRejected`,
+    `CliffDiveDoesNotStarveHorizontalJump`) and added
+    `UpwardCrouchJumpWaitsForClearTakeoff`,
+    `OpenSkyUpwardCrouchJumpKeepsNormalTrigger`, and
+    `WaterLadderApproachSurfacesToMount` in
+    `native/src/bots/brain/traversal_fsm.cpp`.
 - Fixed solid-ceiling water flooding, non-solid `func_conveyor` overlays,
   step-height clipnode sill recovery, sloped jump floor snapping, and early
   long-jump takeoff arming:

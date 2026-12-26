@@ -217,5 +217,64 @@ constexpr bool LongJumpArmsBeforeLip() {
     return out.active && s.phase == TraversalPhase::ArmJump;
 }
 static_assert(LongJumpArmsBeforeLip());
+
+constexpr bool UpwardCrouchJumpWaitsForClearTakeoff() {
+    constexpr OffMeshLink jump{.start={0,0,0}, .end={0,-48,46}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=0};
+    auto link = OrientLink(jump, 17, 1, 2);
+    link.crouchStart = true;
+    TraversalState s;
+    StartTraversal(s, link, false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto farOut = StepTraversalFsm(s, {
+        .pos={0.f,15.f,0.f}, .vel={0.f,-80.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    if (!farOut.active || s.phase != TraversalPhase::BuildSpeed) return false;
+    const auto nearOut = StepTraversalFsm(s, {
+        .pos={0.f,8.f,0.f}, .vel={0.f,-80.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return nearOut.active && s.phase == TraversalPhase::ArmJump;
+}
+static_assert(UpwardCrouchJumpWaitsForClearTakeoff());
+
+constexpr bool OpenSkyUpwardCrouchJumpKeepsNormalTrigger() {
+    constexpr OffMeshLink jump{.start={0,0,0}, .end={0,-48,46}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=0};
+    auto link = OrientLink(jump, 19, 1, 2);
+    link.crouchStart = false;
+    TraversalState s;
+    StartTraversal(s, link, false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {
+        .pos={0.f,18.f,0.f}, .vel={0.f,-200.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return out.active && s.phase == TraversalPhase::ArmJump;
+}
+static_assert(OpenSkyUpwardCrouchJumpKeepsNormalTrigger());
+
+constexpr bool WaterLadderApproachSurfacesToMount() {
+    constexpr OffMeshLink ladder{.start={0,0,527}, .end={0,0,1674}, .startPoly=3, .endPoly=4,
+                                 .takeoffSpeed=200, .type=uint8_t(OffMeshType::Ladder), .bidirectional=0};
+    TraversalState sWet;
+    StartTraversal(sWet, OrientLink(ladder, 18, 3, 4), true);
+    const auto wetOut = StepTraversalFsm(sWet, {
+        .pos={0.f,-30.f,480.f}, .vel={}, .curPoly=3,
+        .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f,
+        .nextSeq=1, .onLadder=false, .submerged=false,
+    });
+    if (!wetOut.active || !wetOut.jump) return false;
+    TraversalState sDry;
+    StartTraversal(sDry, OrientLink(ladder, 18, 3, 4), false);
+    const auto dryOut = StepTraversalFsm(sDry, {
+        .pos={0.f,-30.f,480.f}, .vel={}, .curPoly=3,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+        .nextSeq=1, .onLadder=false, .submerged=false,
+    });
+    return dryOut.active && !dryOut.jump;
+}
+static_assert(WaterLadderApproachSurfacesToMount());
 } // namespace
 } // namespace reze::bot_brain
