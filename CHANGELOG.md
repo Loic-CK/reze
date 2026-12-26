@@ -40,6 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Offset flush wall/pillar-mounted `func_ladder` link starts outward to the
+  open front face via `FindLadderFrontNormal()` (`nav_baker_links.cpp`),
+  widened `BuildSpeed` `edgeCross` lip margin to `max(14u, fwdVel * 0.08s)`,
+  and tightened `LadderClimb` `approachTol` to `10u` for offset ladders
+  (`traversal_fsm.h`): `ze_jurassicpark4` S1 returned `CLEAN` and S2 hit an
+  all-time low `lk_fail=4` (`C0..C7=1.0`, `stall=0.0%`), `ze_potc_fabi` hit
+  `100.0%` flow with `0` deaths across 55s, and `ze_parkour_fabi` climbed the
+  `*20` pole ladder to `y=1758` (`47.0%` flow, `0` deaths).
 - Kept `DefendChoke` anchors/slots and `PlanHolds` candidates at least `72u`
   away from `PressTrigger` levers (`smart_objects.cpp`, `iaus.cpp`) and added
   a bounded `10s` `doorWaitGraceSec` window until rotating drawbridge `Use`

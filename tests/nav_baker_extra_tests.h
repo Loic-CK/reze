@@ -200,6 +200,65 @@ inline void RotatingDrawbridgeHullSink() {
     CHECK(std::abs(maxZ - 1670.f) <= 0.5f);
 }
 
+inline void FlushWallLadderOffsetsStartToOpenFace() {
+    BspGeometry geom;
+    auto& t = geom.worldTriangles;
+    // Lower floor slab at z=215, upper balcony at y in [597,733], z=362.
+    Floor(t, 128, 460, 256, 594, 215);
+    Floor(t, 128, 597, 256, 733, 362);
+    // Flush wall/pillar-mounted func_ladder on the -Y face of a 3u-wide pillar.
+    geom.ladders.push_back({"func_ladder", "", 1, {}, {194, 591, 215}, {197, 594, 362}});
+
+    auto& col = geom.collision;
+    col.hasClipnodes = true;
+    auto addPlane = [&](Vec3 n, float d, int32_t type) -> int32_t {
+        col.planes.push_back({n, d, type});
+        return int32_t(col.planes.size() - 1);
+    };
+    auto addNode = [&](int32_t plane, int16_t front, int16_t back) -> int32_t {
+        col.clipnodes.push_back({plane, {front, back}});
+        return int32_t(col.clipnodes.size() - 1);
+    };
+    auto addBoxTree = [&](Vec3 lo, Vec3 hi) -> int32_t {
+        const int32_t zHi = addNode(addPlane({0, 0, 1}, hi.z, 2), kContentsEmpty, kContentsSolid);
+        const int32_t zLo = addNode(addPlane({0, 0, 1}, lo.z, 2), int16_t(zHi), kContentsEmpty);
+        const int32_t yHi = addNode(addPlane({0, 1, 0}, hi.y, 1), kContentsEmpty, int16_t(zLo));
+        const int32_t yLo = addNode(addPlane({0, 1, 0}, lo.y, 1), int16_t(yHi), kContentsEmpty);
+        const int32_t xHi = addNode(addPlane({1, 0, 0}, hi.x, 0), kContentsEmpty, int16_t(yLo));
+        return addNode(addPlane({1, 0, 0}, lo.x, 0), int16_t(xHi), kContentsEmpty);
+    };
+
+    auto& world = col.solidModels.emplace_back();
+    world.headnode[size_t(PlayerHull::Stand)] = addNode(
+        addPlane({0, 0, 1}, 215.f + kStandHeight * 0.5f, 2), kContentsEmpty, kContentsSolid);
+    world.headnode[size_t(PlayerHull::Crouch)] = addNode(
+        addPlane({0, 0, 1}, 215.f + kCrouchHeight * 0.5f, 2), kContentsEmpty, kContentsSolid);
+
+    // Solid backing pillar at x in [194,197], y in [594,597], z in [215,362].
+    auto& pillar = col.solidModels.emplace_back();
+    pillar.modelIndex = 1;
+    pillar.mins = {194.f, 594.f, 215.f};
+    pillar.maxs = {197.f, 597.f, 362.f};
+    pillar.solid = true;
+    pillar.headnode[size_t(PlayerHull::Stand)] = addBoxTree(
+        {194.f - kPlayerRadius, 594.f - kPlayerRadius, 215.f - kStandHeight * 0.5f},
+        {197.f + kPlayerRadius, 597.f + kPlayerRadius, 362.f + kStandHeight * 0.5f});
+    pillar.headnode[size_t(PlayerHull::Crouch)] = addBoxTree(
+        {194.f - kPlayerRadius, 594.f - kPlayerRadius, 215.f - kCrouchHeight * 0.5f},
+        {197.f + kPlayerRadius, 597.f + kPlayerRadius, 362.f + kCrouchHeight * 0.5f});
+
+    auto nav = Bake(geom);
+    bool found = false;
+    for (const auto& l : nav.offMeshLinks) {
+        if (l.type != uint8_t(OffMeshType::Ladder)) continue;
+        if (l.start.y <= 576.f && std::abs(l.start.x - 195.5f) <= 1.f && l.end.z >= 360.f) {
+            found = true;
+            break;
+        }
+    }
+    CHECK(found);
+}
+
 inline void RunExtraNavBakerTests() {
     WaterBaseLadderConnectsDeepPool();
     DeepWaterExitNotBidirectional();
@@ -208,4 +267,5 @@ inline void RunExtraNavBakerTests() {
     CliffDiveDoesNotStarveHorizontalJump();
     AlwaysActiveLethalHurtCarvedOut();
     RotatingDrawbridgeHullSink();
+    FlushWallLadderOffsetsStartToOpenFace();
 }

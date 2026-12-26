@@ -350,5 +350,32 @@ constexpr bool LadderShaftClimbPreventsLateralFlip() {
 }
 static_assert(LadderShaftClimbPreventsLateralFlip());
 
+constexpr bool LongJumpEdgeCrossArmsBeforeTickStepOff() {
+    constexpr OffMeshLink jump{.start={215,-175,-66}, .end={215,17,-111}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(jump, 24, 1, 2), false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {
+        .pos={222.f,-183.f,-66.f}, .vel={-170.f,161.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return out.active && s.phase == TraversalPhase::ArmJump;
+}
+static_assert(LongJumpEdgeCrossArmsBeforeTickStepOff());
+
+constexpr bool OffsetLadderApproachesFrontMountWithinTenUnits() {
+    constexpr OffMeshLink ladder{.start={195.5f,575.f,215.f}, .end={195.5f,592.5f,362.f}, .startPoly=3, .endPoly=4,
+                                 .takeoffSpeed=200, .type=uint8_t(OffMeshType::Ladder), .bidirectional=1};
+    TraversalState s;
+    StartTraversal(s, OrientLink(ladder, 25, 3, 4), false);
+    const auto out = StepTraversalFsm(s, {
+        .pos={206.f,584.f,215.f}, .vel={}, .curPoly=3, .onGround=true, .inWater=false,
+        .maxSpeed=250.f, .dt=.01f, .nextSeq=1, .onLadder=false,
+    });
+    return out.active && out.wishVelocity.y < 0.f;
+}
+static_assert(OffsetLadderApproachesFrontMountWithinTenUnits());
+
 } // namespace
 } // namespace reze::bot_brain

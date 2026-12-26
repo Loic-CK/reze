@@ -85,6 +85,49 @@ uint16_t NearestLadderBase(const Grid& g, const NavMeshData& nav, Vec3& point, f
     return result;
 }
 
+Vec3 FindLadderFrontNormal(const BspCollisionData& col, const Grid& grid, const NavMeshData& nav,
+                           const BspEntityVolume& ladder, float stepHeight, uint16_t endPoly) {
+    if (!col.hasClipnodes) return {0.f, 0.f, 0.f};
+    const Vec3 center = (ladder.mins + ladder.maxs) * 0.5f;
+    const float halfX = 0.5f * (ladder.maxs.x - ladder.mins.x);
+    const float halfY = 0.5f * (ladder.maxs.y - ladder.mins.y);
+    const float midZ = center.z;
+    const float lowZ = std::min(ladder.mins.z + stepHeight, midZ);
+    constexpr Vec3 dirs[4] = {{1.f, 0.f, 0.f}, {-1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, -1.f, 0.f}};
+    Vec3 bestNormal{};
+    float bestScore = -1e9f;
+    bool found = false;
+    for (const Vec3& n : dirs) {
+        const float faceOff = (n.x != 0.f) ? halfX : halfY;
+        const Vec3 touchProbe{center.x + n.x * (faceOff + kPlayerRadius - 0.5f),
+                              center.y + n.y * (faceOff + kPlayerRadius - 0.5f), midZ};
+        if (!IsFeetVacant(col, touchProbe, PlayerHull::Stand)) continue;
+        const Vec3 approachProbe{center.x + n.x * (faceOff + kPlayerRadius + 4.f),
+                                 center.y + n.y * (faceOff + kPlayerRadius + 4.f), midZ};
+        if (!IsFeetVacant(col, approachProbe, PlayerHull::Stand)) continue;
+        float score = 0.f;
+        if (IsFeetVacant(col, {touchProbe.x, touchProbe.y, lowZ}, PlayerHull::Stand)) score += 1000.f;
+        if ((n.x != 0.f && halfX < halfY - 1.f) || (n.y != 0.f && halfY < halfX - 1.f)) score += 100.f;
+        const Vec3 origMount{center.x + n.x * (faceOff + kPlayerRadius),
+                             center.y + n.y * (faceOff + kPlayerRadius), ladder.mins.z};
+        Vec3 mountPos = origMount;
+        const uint16_t basePoly = NearestLadderBase(grid, nav, mountPos, 128.f);
+        if (basePoly < nav.polyCount)
+            score += 50.f - std::min(50.f, (nav.polys[basePoly].center - origMount).length2D() * 0.25f);
+        if (endPoly < nav.polyCount) {
+            Vec3 toTop = nav.polys[endPoly].center - center;
+            toTop.z = 0.f;
+            if (toTop.lengthSq() > 1.f) score += 20.f * (n * -1.f).dot(toTop.normalized());
+        }
+        if (!found || score > bestScore) {
+            found = true;
+            bestScore = score;
+            bestNormal = n;
+        }
+    }
+    return bestNormal;
+}
+
 bool ClearArc(const BspCollisionData& collision, const Grid& g, Vec3 a, Vec3 b, const JumpPlan& plan,
               const BakeConfig& cfg, bool swimExit) {
     float rise = std::sqrt(2*kGoldSrcJumpApex/kDefaultGravity);
@@ -589,11 +632,29 @@ void Links(const BspGeometry& geom, Grid& grid, const BakeConfig& cfg, NavMeshDa
     for (const auto& ladder : geom.ladders) {
         if (nav.offMeshLinks.size() == kMaxOffMeshLinks) break;
         OffMeshLink l;
-        l.start = l.end = (ladder.mins+ladder.maxs)*0.5f;
-        l.start.z = ladder.mins.z;
-        l.end.z = ladder.maxs.z;
-        l.startPoly = NearestLadderBase(grid, nav, l.start, 128.f);
-        l.endPoly = Nearest(nav,l.end,128.f);
+        const Vec3 center = (ladder.mins + ladder.maxs) * 0.5f;
+        l.end = {center.x, center.y, ladder.maxs.z};
+        l.endPoly = Nearest(nav, l.end, 128.f);
+        const Vec3 frontN = FindLadderFrontNormal(geom.collision, grid, nav, ladder, cfg.stepHeight, l.endPoly);
+        if (frontN.lengthSq() > 0.5f) {
+            const float faceOff = (frontN.x != 0.f)
+                ? 0.5f * (ladder.maxs.x - ladder.mins.x)
+                : 0.5f * (ladder.maxs.y - ladder.mins.y);
+            Vec3 offsetStart{center.x + frontN.x * (faceOff + kPlayerRadius),
+                             center.y + frontN.y * (faceOff + kPlayerRadius),
+                             ladder.mins.z};
+            const uint16_t offsetPoly = NearestLadderBase(grid, nav, offsetStart, 128.f);
+            if (offsetPoly != kInvalidPoly) {
+                l.start = offsetStart;
+                l.startPoly = offsetPoly;
+            } else {
+                l.start = {center.x, center.y, ladder.mins.z};
+                l.startPoly = NearestLadderBase(grid, nav, l.start, 128.f);
+            }
+        } else {
+            l.start = {center.x, center.y, ladder.mins.z};
+            l.startPoly = NearestLadderBase(grid, nav, l.start, 128.f);
+        }
         if (l.startPoly == kInvalidPoly || l.endPoly == kInvalidPoly || l.startPoly == l.endPoly)
             continue;
         l.type = uint8_t(OffMeshType::Ladder);
