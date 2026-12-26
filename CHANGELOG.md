@@ -40,6 +40,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed navbaker surface Z spikes, floating 3D water stamping, narrow/overhang
+  off-mesh drops, and cliff counter-braking:
+  - Added `Span::surfLow` across `native/src/bots/brain/nav_baker_internal.h`
+    and `native/src/bots/brain/nav_baker.cpp` (`Rasterize`, `Filter`,
+    `Connect`, `Regions`, `CornerHeight`) so non-walkable wall undersides
+    never pull roof/ledge polygon vertices downward (cutting `dZ > 64u`
+    polygons from `22/80/172` down sharply, slashing `ze_parkour_fabi`
+    `vox_diff` `0.22% → 0%` and `max_dZ` `1272.7 → 175.4`, and shrinking all
+    3 `.rezenav` polygon counts by `13–22%`).
+  - Grouped consecutive water spans per floor cavity in `nav_baker.cpp`
+    `Filter()` so multi-face 3D `func_water` volumes floating above dry
+    tunnels no longer stamp `PolyArea::Water` on dry floors while preserving
+    worldspawn flat water pools.
+  - Lowered `SampleEdge()`'s level gap skip threshold from `cfg.stepHeight`
+    to `0.5f`, allowed overhanging downward cliff drops (`overhang > 0`), and
+    inset water landings away from cliff walls in
+    `native/src/bots/brain/nav_baker_links.cpp`.
+  - Removed the `inward.dot(g) >= -0.25f` bypass from `brakePoly` and added
+    `corridor[2]` lookahead in `native/src/bots/brain/steering.cpp` (eliminating
+    the `ze_parkour_fabi` `p156` dropoff death, cutting `stall` from `18.5%`
+    to `1.04%`, lifting `ze_potc_fabi` median flow to `84.1%` and dropping
+    `tortuosity` `118×`, and reaching `C0..C7=1.0` on both `ze_jurassicpark4`
+    Stage 1 and Stage 2).
+  - Added regression tests `TallTowerFlatRoof`, `NarrowGapJumpBridge`,
+    `FloatingWaterLeavesDryTunnelDry`, and `OverhangingCliffDiveIntoWater` in
+    `tests/nav_baker_host_test.cpp` and cross-cliff counter-braking in
+    `tests/bot_brain_steering_tests.h`.
 - Guarded high-altitude air control, inset non-ledge gap landings, and probed
   stuck overhead breakables inside `CrouchOnly` passages:
   - Added a high-altitude approach early return in

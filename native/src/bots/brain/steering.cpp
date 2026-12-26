@@ -237,7 +237,7 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
                 const float gap = inward.dot(pos - start);
                 const float outwardSpeed = -inward.dot(XY(vel));
                 const float s = along.dot(pos - start);
-                if (gap < 24.f && outwardSpeed > 80.f && s >= -kPlayerRadius && s <= len + kPlayerRadius && inward.dot(g) >= -0.25f) {
+                if (gap < 24.f && outwardSpeed > 80.f && s >= -kPlayerRadius && s <= len + kPlayerRadius) {
                     brakeDir = brakeDir + inward * std::clamp(outwardSpeed / 120.f, 0.5f, 2.0f);
                     braked = true;
                 }
@@ -246,6 +246,10 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
         brakePoly(n.polys[p]);
         if (corridor && corridorLen > 1 && corridor[1] < n.polyCount && corridor[1] != p)
             brakePoly(n.polys[corridor[1]]);
+        if (corridor && corridorLen > 2 && corridor[2] < n.polyCount
+            && corridor[2] != p && corridor[2] != corridor[1]
+            && pos.distTo(n.polys[corridor[2]].center) <= kLookAhead * 2.f)
+            brakePoly(n.polys[corridor[2]]);
         if (braked && brakeDir.lengthSq() > 1e-6f) out.direction = brakeDir.normalized();
     }
     if (diagnostics && !out.allBlocked && g.lengthSq() > 0)

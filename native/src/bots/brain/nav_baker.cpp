@@ -85,7 +85,9 @@ bool Rasterize(Grid& grid, const std::vector<BspTriangle>& triangles, const Bake
                 }
                 auto& col = grid.at(x,y);
                 if (++stats.rawSpans > 2000000 || col.size() >= 512) return false;
-                col.push_back({lo,hi,walk,t.kind == SurfaceKind::Water});
+                Span sp{lo,hi,walk,t.kind == SurfaceKind::Water};
+                sp.surfLow = lo;
+                col.push_back(sp);
             }
         }
     }
@@ -99,21 +101,54 @@ void Filter(Column& col, const BakeConfig& cfg) {
         if (a.water) return a.z < b.z;
         return std::tie(a.low,a.z) < std::tie(b.low,b.z);
     });
-    size_t n = 0, below = 0;
-    for (const Span& s : col) {
-        if (s.water) {
-            while (below < n && col[below].z < s.z) ++below;
-            if (below && s.low <= col[below-1].z + 1024.f) {
+    size_t n = 0, firstWater = 0;
+    while (firstWater < col.size() && !col[firstWater].water) {
+        const Span s = col[firstWater++];
+        if (n && s.low <= col[n-1].z+cfg.cellHeight) {
+            auto& prev = col[n-1];
+            if (s.z > prev.z) {
+                if (s.walk) {
+                    prev.surfLow = (prev.walk && s.low <= prev.z) ? std::min(prev.surfLow, s.low) : s.low;
+                    prev.walk = true;
+                } else if (s.z > prev.z+cfg.stepHeight) {
+                    prev.walk = false;
+                    prev.surfLow = s.z;
+                }
+                prev.z = s.z;
+            } else if (s.z == prev.z && s.walk) {
+                prev.surfLow = prev.walk ? std::min(prev.surfLow, s.low) : s.low;
+                prev.walk = true;
+            }
+        } else {
+            col[n++] = s;
+            col[n-1].surfLow = s.walk ? s.low : s.z;
+        }
+    }
+    size_t below = 0;
+    for (size_t i = firstWater; i < col.size(); ) {
+        while (below < n && col[below].z < col[i].z) ++below;
+        size_t j = i + 1;
+        while (j < col.size()) {
+            size_t k = below;
+            while (k < n && col[k].z < col[j].z) ++k;
+            if (k != below) break;
+            ++j;
+        }
+        if (below > 0) {
+            float wMin = col[i].low, wMax = col[i].z;
+            for (size_t m = i + 1; m < j; ++m) {
+                wMin = std::min(wMin, col[m].low);
+                wMax = std::max(wMax, col[m].z);
+            }
+            const bool multi = (wMax - wMin > cfg.cellHeight);
+            const float maxGap = multi ? cfg.agentHeight : 512.f;
+            if (wMin <= col[below-1].z + maxGap) {
                 auto& floor = col[below-1];
                 floor.area = PolyArea::Water;
-                floor.waterTop = std::max(floor.waterTop,s.z);
+                floor.waterTop = std::max(floor.waterTop, wMax);
             }
-        } else if (n && s.low <= col[n-1].z+cfg.cellHeight) {
-            auto& prev = col[n-1];
-            if (s.z > prev.z && (s.walk || s.z > prev.z+cfg.stepHeight)) prev.walk = s.walk;
-            else if (s.z == prev.z) prev.walk |= s.walk;
-            prev.z = std::max(prev.z,s.z);
-        } else col[n++] = s;
+        }
+        i = j;
     }
     col.resize(n);
     for (size_t i = 1; i < n; ++i) {
@@ -170,6 +205,9 @@ bool Narrow(const Span& s, float size) {
 void Connect(Grid& g, const BakeConfig& cfg, const BspCollisionData* clip, BakeStats& stats) {
     for (auto& col : g.columns) Filter(col,cfg);
     // Validate the entire layer before building any pointers into it.
+    const float maxSlopeTan = std::sqrt(std::max(0.f,1.f-cfg.walkableSlopeCos*cfg.walkableSlopeCos))
+                            / std::max(0.1f,cfg.walkableSlopeCos);
+    const float maxRise = std::max(cfg.stepHeight,g.size*maxSlopeTan+cfg.cellHeight);
     if (clip) {
         for (int y = 0; y < g.height; ++y) for (int x = 0; x < g.width; ++x) {
             for (auto& s : g.at(x,y)) if (s.walk) {
@@ -178,6 +216,9 @@ void Connect(Grid& g, const BakeConfig& cfg, const BspCollisionData* clip, BakeS
                 s.z = feet.z;
             }
         }
+    }
+    for (auto& col : g.columns) for (auto& s : col) if (s.walk) {
+        s.surfLow = std::clamp(s.surfLow, s.z - maxRise, s.z);
     }
     for (auto [x,y,d,low,high] : g.barriers) {
         for (int side = 0; side < 2; ++side) {
@@ -188,9 +229,6 @@ void Connect(Grid& g, const BakeConfig& cfg, const BspCollisionData* clip, BakeS
             d = (d+2)%4;
         }
     }
-    const float maxSlopeTan = std::sqrt(std::max(0.f,1.f-cfg.walkableSlopeCos*cfg.walkableSlopeCos))
-                            / std::max(0.1f,cfg.walkableSlopeCos);
-    const float maxRise = std::max(cfg.stepHeight,g.size*maxSlopeTan+cfg.cellHeight);
     std::deque<Span*> walls, drops;
     for (int y = 0; y < g.height; ++y) for (int x = 0; x < g.width; ++x) {
         for (auto& s : g.at(x,y)) {
@@ -319,7 +357,7 @@ std::vector<Rect> Regions(Grid& g, float step, bool synthetic) {
             Rect r{x,y,1,1,&s};
             // Fit a plane to connected spans. Limit deviation from that plane,
             // not total elevation gain across a continuous ramp.
-            auto height = [](Span* p) { return (p->low+p->z)*0.5f; };
+            auto height = [](Span* p) { return (p->surfLow+p->z)*0.5f; };
             auto rise = [&](int d) {
                 return s.next[d] ? height(s.next[d])-height(&s) : 0.f;
             };
@@ -483,8 +521,8 @@ int CornerHeight(Span* start, int corner, float cellHeight) {
     for (auto* p : cells) if (p) {
         top = std::max(top,p->z);
         bottom = std::min(bottom,p->z);
-        if (p->z-p->low <= cellHeight) flat = std::max(flat,p->z);
-        sum += (double(p->low)+p->z)*0.5;
+        if (p->z-p->surfLow <= cellHeight) flat = std::max(flat,p->z);
+        sum += (double(p->surfLow)+p->z)*0.5;
         ++count;
     }
     if (top-bottom <= cellHeight) flat = top;

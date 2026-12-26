@@ -18,6 +18,7 @@ struct Span {
     bool wall[4]{};
     int distWall = kFar, distDrop = kFar, region = -1;
     float waterTop = -1e9f;
+    float surfLow = 0;
     PolyArea area = PolyArea::Walkable;
 };
 

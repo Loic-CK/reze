@@ -225,13 +225,22 @@ void SampleEdge(const BspCollisionData& col, const Grid& g, const NavMeshData& n
     float Vec3::*side = vertical ? &Vec3::y : &Vec3::x;
     Vec3 dest = positive ? left : right;
     float gap = (dest.*axis-first.*axis)*sign;
+    float into = std::min(kPlayerRadius,(right.*axis-left.*axis)*.5f);
+    if (gap < -.5f && to.center.z < from.center.z - cfg.stepHeight) {
+        Vec3 far = positive ? right : left;
+        float overhang = (far.*axis-first.*axis)*sign;
+        if (overhang > 0.f) {
+            dest.*axis = first.*axis;
+            gap = 0.f;
+            into = std::min(kPlayerRadius, overhang*.5f);
+        }
+    }
     float limit = Water(to) ? kWaterGap : kDryGap;
     auto [lo,hi] = std::minmax(first.*side,last.*side);
     float begin = std::max(lo,left.*side), end = std::min(hi,right.*side);
     float width = end-begin, mid = (begin+end)*.5f;
     if (gap < -.5f || gap > limit || width < -limit) return;
     float back = std::min(kPlayerRadius,std::abs(from.center.*axis-first.*axis));
-    float into = std::min(kPlayerRadius,(right.*axis-left.*axis)*.5f);
     bool found = false;
     const float outer = width >= 2*(128+kPlayerRadius) ? std::max(128.f,width*.375f) : width*.375f;
     for (float offset : {0.f,width*.25f,-width*.25f,outer,-outer}) {
@@ -244,7 +253,7 @@ void SampleEdge(const BspCollisionData& col, const Grid& g, const NavMeshData& n
         float floor = start.z;
         start.z = std::max(floor,WaterTopOf(g,nav,from,start));
         bool swim = start.z > floor && finish.z > floor+cfg.stepHeight;
-        if (gap < cfg.stepHeight && !swim && std::abs(finish.z-start.z) <= cfg.stepHeight
+        if (gap <= 0.5f && !swim && std::abs(finish.z-start.z) <= cfg.stepHeight
             && std::abs(to.center.z-from.center.z) <= cfg.stepHeight) continue;
         if (finish.z-start.z > kGoldSrcJumpApex+kDuckLift+2*kStepHeight
             || start.z-finish.z > (Water(to) ? kWaterDrop : kDryDrop)+2*kStepHeight) continue;
@@ -259,7 +268,7 @@ void SampleEdge(const BspCollisionData& col, const Grid& g, const NavMeshData& n
                 const float aInset = ledge ? ledgeInset[attempt][up ? 0 : 1] : gapInset[attempt][0];
                 const float bInset = ledge ? ledgeInset[attempt][up ? 1 : 0] : gapInset[attempt][1];
                 if (!Water(from)) a.*axis -= sign*back*aInset;
-                if (!Water(to)) b.*axis += sign*into*bInset;
+                b.*axis += sign*into*bInset;
             } else if (gap <= .5f) {
                 b.*axis += sign*into;
                 if (up) a.*axis -= sign*back;

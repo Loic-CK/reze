@@ -803,12 +803,100 @@ void GapJumpLandsInsideTarget() {
     }
     CHECK(landedInside);
 }
+
+void TallTowerFlatRoof() {
+    BspGeometry geom;
+    auto& t = geom.worldTriangles;
+    Floor(t,0,0,128,64,1000);
+    Floor(t,128,0,192,64,992);
+    // Non-walkable tall side walls from z=-500..1000 merging along the roof edge.
+    t.push_back({{0,0,-500},{0,64,-500},{0,64,1000},{-1,0,0}});
+    t.push_back({{0,0,-500},{0,64,1000},{0,0,1000},{-1,0,0}});
+    t.push_back({{0,0,-500},{128,0,-500},{128,0,1000},{0,-1,0}});
+    t.push_back({{0,0,-500},{128,0,1000},{0,0,1000},{0,-1,0}});
+    auto nav = Bake(geom);
+    CHECK(LocatePoly(nav,{64,32,1000}) != kInvalidPoly);
+    float minZ = std::numeric_limits<float>::infinity();
+    float maxZ = -minZ;
+    for (uint16_t i = 0; i < nav.polyCount; ++i) {
+        const auto& p = nav.polys[i];
+        for (int e = 0; e < p.vertCount; ++e) {
+            float z = nav.verts[p.verts[e]].z;
+            CHECK(z >= 980.f);
+            minZ = std::min(minZ,z);
+            maxZ = std::max(maxZ,z);
+        }
+    }
+    CHECK(maxZ - minZ <= 32.f);
+}
+
+void NarrowGapJumpBridge() {
+    BspGeometry geom;
+    auto& t = geom.worldTriangles;
+    Floor(t,0,0,128,64,0);
+    Floor(t,144,0,256,64,15);
+    auto& col = geom.collision;
+    col.hasClipnodes = true;
+    col.solidModels.emplace_back();
+    col.solidModels[0].headnode[1] = col.solidModels[0].headnode[3] = kContentsEmpty;
+    auto nav = Bake(geom);
+    bool bridged = false;
+    for (const auto& l : nav.offMeshLinks) {
+        if (l.type != uint8_t(OffMeshType::Jump) && l.type != uint8_t(OffMeshType::CrouchJump))
+            continue;
+        if ((l.start.x <= 128.f && l.end.x >= 144.f) || (l.end.x <= 128.f && l.start.x >= 144.f))
+            bridged = true;
+    }
+    CHECK(bridged);
+}
+
+void FloatingWaterLeavesDryTunnelDry() {
+    BspGeometry geom;
+    auto& t = geom.worldTriangles;
+    Floor(t,0,0,128,64,0);
+    // 3D water box floating 200u above the dry floor (low=200..z=264).
+    Floor(t,0,0,128,64,264,SurfaceKind::Water);
+    t.push_back({{0,0,200},{128,64,200},{128,0,200},{0,0,-1},SurfaceKind::Water});
+    t.push_back({{0,0,200},{0,64,200},{128,64,200},{0,0,-1},SurfaceKind::Water});
+    t.push_back({{0,0,200},{128,0,200},{128,0,264},{0,-1,0},SurfaceKind::Water});
+    t.push_back({{0,0,200},{128,0,264},{0,0,264},{0,-1,0},SurfaceKind::Water});
+    t.push_back({{0,64,200},{128,64,264},{128,64,200},{0,1,0},SurfaceKind::Water});
+    t.push_back({{0,64,200},{0,64,264},{128,64,264},{0,1,0},SurfaceKind::Water});
+    t.push_back({{0,0,200},{0,64,264},{0,64,200},{-1,0,0},SurfaceKind::Water});
+    t.push_back({{0,0,200},{0,0,264},{0,64,264},{-1,0,0},SurfaceKind::Water});
+    t.push_back({{128,0,200},{128,64,200},{128,64,264},{1,0,0},SurfaceKind::Water});
+    t.push_back({{128,0,200},{128,64,264},{128,0,264},{1,0,0},SurfaceKind::Water});
+    auto nav = Bake(geom);
+    uint16_t dry = LocatePoly(nav,{64,32,0});
+    CHECK(dry != kInvalidPoly);
+    CHECK(nav.polys.at(dry).area != uint8_t(PolyArea::Water));
+}
+
+void OverhangingCliffDiveIntoWater() {
+    BspGeometry geom;
+    auto& t = geom.worldTriangles;
+    Floor(t,192,0,256,96,500);
+    Floor(t,128,0,224,96,0);
+    Floor(t,128,0,224,96,64,SurfaceKind::Water);
+    auto nav = Bake(geom);
+    bool dived = false;
+    for (const auto& l : nav.offMeshLinks) {
+        if (l.type != uint8_t(OffMeshType::Jump) && l.type != uint8_t(OffMeshType::CrouchJump))
+            continue;
+        if (l.start.x >= 192.f && l.end.x < 192.f && std::abs(l.end.z) < 0.1f)
+            dived = true;
+    }
+    CHECK(dived);
+}
 } // namespace
 
 int main() {
     Reader(); Brushes(); HullBake(); WideLanes();
     Ledges(); CrouchLedge(); SpawnClimb(); SpanningForest(); LinkPriority();
-    Bridge(); Jumps(); GapJumpLandsInsideTarget(); LadderBoat(); Clearance(); CrouchPassage(); Doorway();
+    Bridge(); Jumps(); GapJumpLandsInsideTarget(); NarrowGapJumpBridge();
+    TallTowerFlatRoof(); FloatingWaterLeavesDryTunnelDry();
+    OverhangingCliffDiveIntoWater();
+    LadderBoat(); Clearance(); CrouchPassage(); Doorway();
     Islands(); Ramp(); RampCenterNotCrouch(); CoarseRamp(); Density();
     std::cout << "ALL PASS\n";
 }

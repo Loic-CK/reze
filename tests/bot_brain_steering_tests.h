@@ -68,6 +68,9 @@ void Context() {
     cliff.polys[0].neighbors[1] = kBorderDropoff;
     CHECK(EvaluateContextSteering(cliff,0,{30,50,0},{200,0,0},{0,1,0},false,nullptr,0,1,interest,danger,out,false,false,1.5f));
     CHECK(out.direction.x < -0.3f);
+    // Moving toward East cliff while goal points across it must still counter-brake West.
+    CHECK(EvaluateContextSteering(cliff,0,{30,50,0},{140,200,0},{1,0.5f,0},false,nullptr,0,1,interest,danger,out,false,false,1.5f));
+    CHECK(out.direction.x < 0.f);
     // Water polys are exempt from cliff counter-braking.
     auto waterCliff = cliff;
     waterCliff.polys[0].area = uint8_t(PolyArea::Water);
