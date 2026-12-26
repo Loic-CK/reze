@@ -271,12 +271,28 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         }
         const bool approaching = !in.onLadder && cabs(in.pos.z - s.end.z) > 24.f &&
                                  len2D(in.pos - s.start) > 20.f;
-        const Vec3 steerVec = xy(approaching ? s.start - in.pos : s.end - in.pos);
-        const float approachSpeed = approaching ? std::clamp(len2D(steerVec) * 3.f, std::min(90.f, in.maxSpeed), in.maxSpeed) : in.maxSpeed;
-        out.wishVelocity = (lenSq(steerVec) > 1e-4f ? norm(steerVec) : dir) * approachSpeed;
+        const bool shaftClimb = in.onLadder &&
+            ((climbingUp && in.pos.z < s.end.z - 4.f) || (!climbingUp && in.pos.z > s.end.z + 12.f));
+        const Vec3 toEnd = xy(s.end - in.pos);
+        Vec3 moveDir = dir;
+        float moveSpeed = in.maxSpeed;
+        if (approaching) {
+            const Vec3 toStart = xy(s.start - in.pos);
+            moveDir = lenSq(toStart) > 1e-4f ? norm(toStart) : dir;
+            moveSpeed = std::clamp(len2D(toStart) * 3.f, std::min(90.f, in.maxSpeed), in.maxSpeed);
+        } else if (shaftClimb) {
+            const Vec3 blended = len2D(toEnd) > 24.f ? toEnd : (dir * 24.f + toEnd * 0.5f);
+            moveDir = lenSq(blended) > 1e-4f ? norm(blended) : dir;
+        } else {
+            moveDir = lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir;
+        }
+        out.wishVelocity = moveDir * moveSpeed;
         const bool closeToLadder = len2D(in.pos - s.end) <= 28.f;
         if (!in.onLadder && !closeToLadder) {
             out.aimPos = {s.end.x, s.end.y, in.pos.z + 53.f};
+        } else if (shaftClimb) {
+            out.aimPos = {in.pos.x + moveDir.x * 64.f, in.pos.y + moveDir.y * 64.f,
+                          in.pos.z + (climbingUp ? 180.f : -180.f)};
         } else if (climbingUp && in.pos.z < s.end.z + 2.f) {
             out.aimPos = {s.end.x, s.end.y, in.pos.z + 180.f};
         } else if (!climbingUp && in.pos.z > s.end.z + 12.f) {

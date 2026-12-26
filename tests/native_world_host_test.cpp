@@ -304,27 +304,38 @@ void TestBspUseDoorLever() {
 }
 
 void TestDrawbridgeOpenDurationAndSpan() {
-    std::vector<reze::BspModelBounds> models(2);
+    std::vector<reze::BspModelBounds> models(3);
     models[1].mins = {-10.0f, -111.0f, -6.0f};
     models[1].maxs = {10.0f, 110.0f, 340.0f};
+    models[2].mins = {-10.0f, -40.0f, 0.0f};
+    models[2].maxs = {10.0f, 40.0f, 64.0f};
 
     const std::string lump =
         "{ \"classname\" \"func_door_rotating\" \"targetname\" \"drawbridge\" "
         "\"model\" \"*1\" \"origin\" \"1213 -479 1680\" "
-        "\"distance\" \"90\" \"speed\" \"5\" \"spawnflags\" \"146\" }\n";
+        "\"distance\" \"90\" \"speed\" \"5\" \"spawnflags\" \"146\" }\n"
+        "{ \"classname\" \"func_door_rotating\" \"targetname\" \"small_rot_door\" "
+        "\"model\" \"*2\" \"origin\" \"0 0 0\" "
+        "\"distance\" \"90\" \"speed\" \"30\" \"spawnflags\" \"0\" }\n";
 
     std::vector<reze::BspEntityInfo> ents;
     reze::bsp::detail::ParseEntityLump(lump, models, ents);
-    CHECK(ents.size() == 1);
+    CHECK(ents.size() == 2);
 
     reze::BspCausalGraph causal;
     reze::bsp::detail::ExtractCausalGraph(ents, causal);
-    CHECK(causal.doors.size() == 1);
-    if (causal.doors.size() == 1) {
+    CHECK(causal.doors.size() == 2);
+    if (causal.doors.size() == 2) {
         const auto& d = causal.doors[0];
-        CHECK(Near(d.openDurationSec, 18.0f));
+        CHECK(std::fabs(d.openDurationSec - 21.2f) <= 0.01f);
         CHECK(d.hasOpenSpan);
         CHECK(d.openMins.x < 900.0f && d.openMaxs.x > 1200.0f);
+        CHECK(Near(d.openMins.z, 1650.0f));
+        CHECK(Near(d.openMaxs.z, 1670.0f));
+
+        const auto& small = causal.doors[1];
+        CHECK(!small.hasOpenSpan);
+        CHECK(std::fabs(small.openDurationSec - 3.0f) <= 0.01f);
     }
 }
 
@@ -354,7 +365,10 @@ void TestUseDoorLeverTravelDelay() {
         if (door.activators.size() == 1) {
             CHECK(std::fabs(door.activators[0].totalDelaySec - 2.5f) <= 0.01f);
         }
-        CHECK(std::fabs(door.openDurationSec - 18.0f) <= 0.01f);
+        CHECK(std::fabs(door.openDurationSec - 21.2f) <= 0.01f);
+        CHECK(door.hasOpenSpan);
+        CHECK(Near(door.openMins.z, 1650.0f));
+        CHECK(Near(door.openMaxs.z, 1670.0f));
     }
 }
 

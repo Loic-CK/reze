@@ -349,7 +349,8 @@ void JurassicPark(const std::filesystem::path& root) {
     CHECK(Near(hit.y, -2024.349f, 0.002f) && Near(hit.z, -514.388f, 0.002f));
     CHECK(hit.z + kStepHeight >= end.z);
 
-    // Drawbridge test: falling func_door_rotating pillars bridge the chasm in open pose.
+    // Drawbridge test: falling func_door_rotating pillars bridge the chasm in open pose
+    // (lowered by the 20u GoldSrc hull[1] rotation sink: 1432 -> 1412).
     const auto parkourPath = root / "hlds/cstrike/maps/ze_parkour_fabi.bsp";
     if (std::filesystem::exists(parkourPath)) {
         BspGeometry pk;
@@ -359,7 +360,7 @@ void JurassicPark(const std::filesystem::path& root) {
             if (t.kind != SurfaceKind::Solid || t.normal.z < 0.9f) continue;
             const float cy = (t.a.y + t.b.y + t.c.y) / 3.f;
             const float cz = (t.a.z + t.b.z + t.c.z) / 3.f;
-            if (cy >= 1800.f && cy <= 2250.f && cz >= 1420.f && cz <= 1440.f) ++bridgeTris;
+            if (cy >= 1800.f && cy <= 2250.f && cz >= 1400.f && cz <= 1420.f) ++bridgeTris;
         }
         CHECK(bridgeTris > 0);
     }

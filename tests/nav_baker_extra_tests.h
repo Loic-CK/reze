@@ -153,6 +153,53 @@ inline void AlwaysActiveLethalHurtCarvedOut() {
     CHECK(seen[east]);
 }
 
+inline void RotatingDrawbridgeHullSink() {
+    Words file(31);
+    file[0] = 30;
+    auto lump = [&](int id, const Words& data) {
+        file[size_t(1 + 2 * id)] = int32_t(file.size() * 4);
+        file[size_t(2 + 2 * id)] = int32_t(data.size() * 4);
+        file.insert(file.end(), data.begin(), data.end());
+    };
+    const char* entities = R"(
+        { "classname" "func_door_rotating" "model" "*1" "origin" "0 0 1680" "spawnflags" "146" "distance" "90" }
+    )";
+    Words text((std::strlen(entities) + 4) / 4);
+    std::memcpy(text.data(), entities, std::strlen(entities) + 1);
+    lump(0, text);
+    lump(1, {F(1), 0, 0, 0, 0});
+    Words tex(12);
+    tex[0] = 1;
+    tex[1] = 8;
+    lump(2, tex);
+    lump(3, {F(10), F(-32), F(-6), F(10), F(32), F(-6),
+             F(10), F(32), F(340), F(10), F(-32), F(340)});
+    lump(6, Words(10));
+    lump(7, {0, 0, 4, 0, -1});
+    lump(12, {65536, 131073, 196610, 3});
+    lump(13, {0, 1, 2, 3});
+    Words models(32);
+    for (size_t i : {size_t(0), size_t(16)}) {
+        models[i + 0] = F(-10);
+        models[i + 1] = F(-32);
+        models[i + 2] = F(-6);
+        models[i + 3] = F(10);
+        models[i + 4] = F(32);
+        models[i + 5] = F(340);
+    }
+    models[16 + 15] = 1;
+    lump(14, models);
+
+    BspGeometry geom;
+    CHECK(LoadFixture(file, geom));
+    CHECK(!geom.worldTriangles.empty());
+    float maxZ = -std::numeric_limits<float>::infinity();
+    for (const auto& tri : geom.worldTriangles) {
+        maxZ = std::max({maxZ, tri.a.z, tri.b.z, tri.c.z});
+    }
+    CHECK(std::abs(maxZ - 1670.f) <= 0.5f);
+}
+
 inline void RunExtraNavBakerTests() {
     WaterBaseLadderConnectsDeepPool();
     DeepWaterExitNotBidirectional();
@@ -160,4 +207,5 @@ inline void RunExtraNavBakerTests() {
     VerticalOverhangJumpRejected();
     CliffDiveDoesNotStarveHorizontalJump();
     AlwaysActiveLethalHurtCarvedOut();
+    RotatingDrawbridgeHullSink();
 }

@@ -298,13 +298,18 @@ bool Entities(Bytes bytes, BspGeometry& g, Map& map) {
             const Vec3 left{sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, sr * cp};
             const Vec3 up{cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp};
             auto rot = [&](Vec3 v) { return fwd * v.x + left * v.y + up * v.z; };
+            // GoldSrc SV_ClipMoveToEntity uses hull[1] pre-expanded by kPlayerRadius
+            // along local X/Y instead of kStandHeight * 0.5f, sinking feet when rotated.
+            const float sinkZ = (kStandHeight * 0.5f - kPlayerRadius)
+                * std::abs(std::sin(distance * kDegToRad));
+            const Vec3 sink{0.f, 0.f, sinkZ};
             if (sub.triangles.size() > map.remaining) return false;
             map.remaining -= sub.triangles.size();
             for (auto t : sub.triangles) {
                 t.kind = SurfaceKind::Solid;
-                t.a = e.origin + rot(t.a);
-                t.b = e.origin + rot(t.b);
-                t.c = e.origin + rot(t.c);
+                t.a = e.origin + rot(t.a) - sink;
+                t.b = e.origin + rot(t.b) - sink;
+                t.c = e.origin + rot(t.c) - sink;
                 t.normal = rot(t.normal).normalized();
                 if (!Finite(t.a) || !Finite(t.b) || !Finite(t.c) || !Finite(t.normal)) return false;
                 g.worldTriangles.push_back(t);

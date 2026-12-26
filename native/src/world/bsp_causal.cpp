@@ -315,9 +315,16 @@ void ExtractCausalGraph(std::vector<BspEntityInfo>& entities, BspCausalGraph& ou
                     }
                 }
                 if (allFinite && !first && IsFiniteVec3(oMin) && IsFiniteVec3(oMax)) {
+                    // GoldSrc hull[1] rotation sink: (kStandHeight*0.5f - kPlayerRadius) == 20u,
+                    // matching native/src/bots/brain/bsp_geometry.cpp.
+                    const float sinkZ = 20.0f * std::abs(std::sin(dist * kDegToRad));
+                    oMin.z -= sinkZ;
+                    oMax.z -= sinkZ;
                     door.openMins = oMin;
                     door.openMaxs = oMax;
                     door.hasOpenSpan = true;
+                    // Pusher settling margin for SV_Physics_Pusher / ltime quantization.
+                    door.openDurationSec = std::clamp(door.openDurationSec * 1.15f + 0.5f, 0.0f, 30.0f);
                 }
             }
         }

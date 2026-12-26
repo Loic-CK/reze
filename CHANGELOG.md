@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Applied the GoldSrc `hull[1]` rotating-drawbridge foot sink (`20u` at `90°`)
+  to baked drawbridge triangles and causal `openMins`/`openMaxs`, added the
+  pusher settling margin (`* 1.15 + 0.5s`) for rotating drawbridges, and
+  stabilized `LadderClimb` shaft steering to prevent lateral bang-bang flips:
+  eliminated `ze_parkour_fabi` `lk#0` (`13 → 0`) and `lk#7` deaths (`2 → 0`),
+  hit `C0..C7=1.0` across all 8 bots on `ze_jurassicpark4` S2 (`lk_fail 17 → 9`),
+  and pushed `ze_potc_fabi` to `88.9%` flow (`35` triggers, breaking `ent=61`).
 - Added `func_door_rotating` activator lever travel time (`|distance|/speed`)
   to `BspActivatorLink::totalDelaySec`, resynced active `SmartZone` hold
   timers to `openDurationSec` when the target door `Use` fires, switched

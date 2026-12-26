@@ -335,5 +335,20 @@ constexpr bool ShortRunwayUpwardJumpArmsAtLip() {
 }
 static_assert(ShortRunwayUpwardJumpArmsAtLip());
 
+constexpr bool LadderShaftClimbPreventsLateralFlip() {
+    constexpr OffMeshLink ladder{.start={0,0,0}, .end={24,0,200}, .startPoly=3, .endPoly=4,
+                                 .takeoffSpeed=200, .type=uint8_t(OffMeshType::Ladder), .bidirectional=1};
+    constexpr float maxSpeed = 250.f;
+    auto cabs = [](float v) { return v < 0.f ? -v : v; };
+    TraversalState s;
+    StartTraversal(s, OrientLink(ladder, 23, 3, 4), false);
+    const auto out = StepTraversalFsm(s, {
+        .pos={24.f,5.f,100.f}, .vel={}, .curPoly=3, .onGround=false, .inWater=false,
+        .maxSpeed=maxSpeed, .dt=.01f, .nextSeq=1, .onLadder=true,
+    });
+    return out.active && out.wishVelocity.x > 0.8f * maxSpeed && cabs(out.wishVelocity.y) < 0.25f * maxSpeed;
+}
+static_assert(LadderShaftClimbPreventsLateralFlip());
+
 } // namespace
 } // namespace reze::bot_brain
