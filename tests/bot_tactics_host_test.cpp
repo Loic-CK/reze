@@ -310,7 +310,8 @@ void Defenders() {
     SynthesizeSmartObjects(graph,n,f,r);
     OnTriggerActivated(r,f,10,"");
     const auto& hold = r.objects[1];
-    CHECK(hold.slotPoly[0] == 1 && hold.slotPoly[1] == 0 && hold.slotPoly[2] == 7);
+    // Slot 0 avoids the PressTrigger lever at poly 1 (< 72u), picking safe neighbor 0, then 7, then radial slot on 0.
+    CHECK(hold.slotPoly[0] == 0 && hold.slotPoly[1] == 7 && hold.slotPoly[2] == 0);
     BotTacticalContext bots[8]{};
     BotDecisionState states[8]{};
     for (int i = 0; i < 8; ++i) {
@@ -695,8 +696,9 @@ void DrawbridgeSpanBlocking() {
     // DefendChoke must avoid open-air span neighbor 2 and fall back to solid lever poly 0.
     CHECK(r.objects[z.defendObjectIdx].linkedPoly == 0);
 
-    // Activating the lever keeps the zone active for openDurationSec (18s), not released immediately.
+    // Activating the lever + firing the target door keeps the zone active for openDurationSec (18s).
     OnTriggerActivated(r, f, 78, "lever");
+    OnTriggerActivated(r, f, -1, "drawbridge");
     CHECK(z.active && !z.released);
     CHECK(Near(z.syncTimeRemainingSec, 18.f));
     CHECK((f.polyFlags[1] & BlockedDoor) && (f.polyFlags[2] & BlockedDoor) &&
@@ -862,7 +864,7 @@ void LiveDoorFlowGatesDownstreamBarrierAndAnchorsHold() {
 }
 
 void DoorUseResyncsActiveZoneAndLockedSpanQuery() {
-    auto n = Grid(6, 1, 100.f, 100.f);
+    auto n = Grid(6, 2, 100.f, 100.f);
     NavMeshFlowSoA f;
     InitFlowState(n, f);
     uint16_t goal = 5;
@@ -889,25 +891,54 @@ void DoorUseResyncsActiveZoneAndLockedSpanQuery() {
     SmartObjectRegistry r;
     SynthesizeSmartObjects(graph, n, f, r);
     CHECK(r.zoneCount == 1);
-    const auto& z = r.zones[0];
+    auto& z = r.zones[0];
     CHECK(z.blockedPolyCount > 0);
     const uint16_t spanPoly = z.blockedPolys[0];
     CHECK(IsLockedZoneSpan(r, spanPoly));
+    // DefendChoke slot 0 must avoid < 72u of the PressTrigger activator when a safe neighbor exists.
+    CHECK(r.objects[z.defendObjectIdx].slotPos[0].distTo(a.activatorPos) >= 72.f);
 
     OnTriggerActivated(r, f, -1, "wrota");
     CHECK(!z.active);
 
     OnTriggerActivated(r, f, -1, "lever");
-    CHECK(z.active && std::abs(z.syncTimeRemainingSec - 20.5f) < 0.01f);
+    CHECK(z.active && !z.doorTriggered && std::abs(z.syncTimeRemainingSec - 20.5f) < 0.01f);
 
-    TickSmartZones(r, f, 5.0f);
-    CHECK(std::abs(z.syncTimeRemainingSec - 15.5f) < 0.01f);
+    // PlanHolds (via RunSlotAuction) picks a lower-desirability poly >= 72u from the PressTrigger.
+    NavInfluenceSoA inf;
+    inf.holdDesirability[0] = 0.99f;
+    inf.holdDesirability[6] = 0.50f;
+    BotTacticalContext bot{};
+    bot.id = 1;
+    bot.polyRef = 6;
+    bot.pos = n.polys[6].center;
+    bot.flowDist = f.flowDist[6];
+    BotDecisionState state{};
+    RunSlotAuction(n, f, inf, r, &bot, 1, 0.f, &state);
+    CHECK(state.activeAction == BotActionId::DefendChoke);
+    CHECK(n.polys[state.goalPoly].center.distTo(a.activatorPos) >= 72.f);
+
+    for (int i = 0; i < 20; ++i) TickSmartZones(r, f, 1.0f);
+    TickSmartZones(r, f, 0.5f);
+    CHECK(!z.released && z.doorWaitGraceSec > 0.f);
 
     OnTriggerActivated(r, f, -1, "wrota");
-    CHECK(std::abs(z.syncTimeRemainingSec - 18.0f) < 0.01f);
+    CHECK(z.doorTriggered && std::abs(z.syncTimeRemainingSec - 18.0f) < 0.01f);
     CHECK(std::abs(r.objects[z.defendObjectIdx].holdRemainingSec - 18.0f) < 0.01f);
 
     TickSmartZones(r, f, 18.1f);
+    CHECK(z.released && !IsLockedZoneSpan(r, spanPoly));
+
+    // Fresh activation where "wrota" never fires: draining 20.5s + grace (>10s) still releases.
+    auto& trig = r.objects[z.primaryObjectIdx];
+    trig.flags = static_cast<uint16_t>((trig.flags & ~Completed) | Active);
+    r.objects[z.defendObjectIdx].flags = static_cast<uint16_t>((r.objects[z.defendObjectIdx].flags & ~Completed) | Active);
+    z.released = false;
+    OnTriggerActivated(r, f, -1, "lever");
+    for (int i = 0; i < 20; ++i) TickSmartZones(r, f, 1.0f);
+    TickSmartZones(r, f, 0.5f);
+    CHECK(!z.released);
+    for (int i = 0; i < 11; ++i) TickSmartZones(r, f, 1.0f);
     CHECK(z.released && !IsLockedZoneSpan(r, spanPoly));
 }
 } // namespace

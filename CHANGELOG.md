@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Kept `DefendChoke` anchors/slots and `PlanHolds` candidates at least `72u`
+  away from `PressTrigger` levers (`smart_objects.cpp`, `iaus.cpp`) and added
+  a bounded `10s` `doorWaitGraceSec` window until rotating drawbridge `Use`
+  fires (`tactical_types.h`, `smart_objects.cpp`), reaching `100.0%` escape
+  flow (`median 87.5%`, `0` drawbridge deaths) on `ze_potc_fabi` and `0`
+  deaths on `ze_parkour_fabi`.
 - Applied the GoldSrc `hull[1]` rotating-drawbridge foot sink (`20u` at `90°`)
   to baked drawbridge triangles and causal `openMins`/`openMaxs`, added the
   pusher settling margin (`* 1.15 + 0.5s`) for rotating drawbridges, and

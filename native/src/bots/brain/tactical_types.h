@@ -47,12 +47,12 @@ Vec3 RadialSlotPosition(const NavMeshData& nav, uint16_t anchor, int slot, int c
 
 struct SmartZone {
     int8_t primaryObjectIdx = -1, defendObjectIdx = -1;
-    float syncTimeRemainingSec = 0, openDurationSec = 0, flowMin = 0, flowMax = 0;
+    float syncTimeRemainingSec = 0, openDurationSec = 0, doorWaitGraceSec = 0, flowMin = 0, flowMax = 0;
     uint16_t doorPoly = kInvalidPoly;
     static constexpr int kMaxZonePolys = 16;
     uint16_t blockedPolys[kMaxZonePolys]{};
     uint8_t blockedPolyCount = 0;
-    bool active = false, released = false;
+    bool active = false, released = false, doorTriggered = false;
 };
 
 struct SmartObjectRegistry {

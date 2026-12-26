@@ -184,9 +184,14 @@ Holds PlanHolds(const NavMeshData& nav, const NavMeshFlowSoA& flow, const NavInf
         hold.goal = reg.objects[idx].linkedPoly;
         const float baseFlow = LiveDoorFlow(nav, flow, z);
         const float span = std::max(0.f, z.flowMax - z.flowMin);
+        const bool avoidLever = z.primaryObjectIdx >= 0 && z.primaryObjectIdx < reg.objectCount &&
+                                reg.objects[z.primaryObjectIdx].activityTag == PressTrigger &&
+                                FinitePosition(reg.objects[z.primaryObjectIdx].pos);
+        const Vec3 leverPos = avoidLever ? reg.objects[z.primaryObjectIdx].pos : Vec3{};
         for (uint16_t p = 0; p < nav.polyCount; ++p) {
             if (!(flow.flowDist[p] >= baseFlow && flow.flowDist[p] <= baseFlow + span) ||
                 !Safe(nav, flow, p)) continue;
+            if (avoidLever && nav.polys[p].center.distTo(leverPos) < 72.f) continue;
             const float quality = FiniteOrZero(inf.holdDesirability[p]);
             if (quality > hold.quality) {
                 hold.quality = quality;

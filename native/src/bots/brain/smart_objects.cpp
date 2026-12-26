@@ -87,11 +87,34 @@ uint16_t LocateBase(const NavMeshData& nav, Vec3 pos, Vec3 mins, Vec3 maxs) {
 }
 
 void AssignSpatialSlots(const NavMeshData& nav, const NavMeshFlowSoA& flow, SmartObject& obj,
-                        float flowMin = -1.f, float flowMax = -1.f) {
+                        float flowMin = -1.f, float flowMax = -1.f,
+                        Vec3 avoidPos = {}, float avoidRadius = 0.f) {
     const int count = std::min<int>(obj.maxSlots, kMaxSmartObjectSlots);
     const auto& anchor = nav.polys[obj.linkedPoly];
+    const auto clearOfAvoid = [&](Vec3 p) {
+        return avoidRadius <= 0.f || p.distTo(avoidPos) >= avoidRadius;
+    };
     obj.slotPos[0] = obj.activityTag == DefendChoke ? anchor.center : obj.pos;
     obj.slotPoly[0] = obj.linkedPoly;
+    if (avoidRadius > 0.f && !clearOfAvoid(obj.slotPos[0])) {
+        auto pickSafeSlot0 = [&](bool inZoneOnly) {
+            for (int e = 0; e < anchor.vertCount; ++e) {
+                const auto q = anchor.neighbors[e];
+                if (q >= nav.polyCount || !(flow.polyFlags[q] & Passable) ||
+                    (flow.polyFlags[q] & (LethalHazard | BlockedDoor | BlockedBreakable)) ||
+                    !FinitePosition(nav.polys[q].center)) continue;
+                if (inZoneOnly && !(flow.flowDist[q] >= flowMin && flow.flowDist[q] <= flowMax))
+                    continue;
+                if (!clearOfAvoid(nav.polys[q].center)) continue;
+                obj.slotPoly[0] = q;
+                obj.slotPos[0] = nav.polys[q].center;
+                return true;
+            }
+            return false;
+        };
+        if (!(flowMin >= 0 && flowMax >= flowMin && std::isfinite(flowMax) && pickSafeSlot0(true)))
+            pickSafeSlot0(false);
+    }
     int s = 1;
     auto addNeighbors = [&](bool inZoneOnly) {
         for (int e = 0; e < anchor.vertCount && s < count; ++e) {
@@ -99,6 +122,7 @@ void AssignSpatialSlots(const NavMeshData& nav, const NavMeshFlowSoA& flow, Smar
             if (q >= nav.polyCount || !(flow.polyFlags[q] & Passable) ||
                 (flow.polyFlags[q] & (LethalHazard | BlockedDoor | BlockedBreakable)) ||
                 !FinitePosition(nav.polys[q].center)) continue;
+            if (!clearOfAvoid(nav.polys[q].center)) continue;
             if (inZoneOnly && !(flow.flowDist[q] >= flowMin && flow.flowDist[q] <= flowMax))
                 continue;
             if (std::find(obj.slotPoly, obj.slotPoly+s, q) != obj.slotPoly+s) continue;
@@ -110,11 +134,13 @@ void AssignSpatialSlots(const NavMeshData& nav, const NavMeshFlowSoA& flow, Smar
     };
     if (flowMin >= 0 && flowMax >= flowMin && std::isfinite(flowMax)) addNeighbors(true);
     addNeighbors(false);
+    const uint16_t fallbackPoly = obj.slotPoly[0] < nav.polyCount ? obj.slotPoly[0] : obj.linkedPoly;
+    const auto& fallbackAnchor = nav.polys[fallbackPoly];
     for (; s < count; ++s) {
-        obj.slotPoly[s] = obj.linkedPoly;
-        obj.slotPos[s] = RadialSlotPosition(nav, obj.linkedPoly, s, count);
+        obj.slotPoly[s] = fallbackPoly;
+        obj.slotPos[s] = RadialSlotPosition(nav, fallbackPoly, s, count);
         if ((obj.slotPos[s] - obj.slotPos[0]).lengthSq() < 1.f)
-            obj.slotPos[s] = (obj.slotPos[s] + anchor.center) * .5f;
+            obj.slotPos[s] = (obj.slotPos[s] + fallbackAnchor.center) * .5f;
     }
 }
 
@@ -185,6 +211,7 @@ void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshDat
     }
 
     uint16_t upstream = source;
+    uint16_t fallbackUpstream = kInvalidPoly;
     const auto& poly = nav.polys[p];
     for (int e = 0; e < poly.vertCount; ++e) {
         const auto q = poly.neighbors[e];
@@ -197,10 +224,15 @@ void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshDat
         }
         if (onSpan) continue;
         if (q < nav.polyCount && flow.flowDist[q] > z.flowMin && flow.flowDist[q] <= z.flowMax) {
-            upstream = q;
-            break;
+            if (nav.polys[q].center.distTo(act->activatorPos) >= 72.f) {
+                upstream = q;
+                fallbackUpstream = kInvalidPoly;
+                break;
+            }
+            if (fallbackUpstream == kInvalidPoly) fallbackUpstream = q;
         }
     }
+    if (fallbackUpstream != kInvalidPoly) upstream = fallbackUpstream;
     z.defendObjectIdx = static_cast<int8_t>(reg.objectCount);
     auto& defend = Add(reg, DefendChoke, door.bspIndex, door.targetname,
                        nav.polys[upstream].center, upstream, 8, 0);
@@ -220,6 +252,8 @@ void ReleaseZone(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, SmartZone& z) {
     z.active = false;
     z.released = true;
     z.syncTimeRemainingSec = 0;
+    z.doorTriggered = false;
+    z.doorWaitGraceSec = 0.f;
     Open(flow, z.doorPoly, BlockedDoor);
     for (uint8_t i = 0; i < z.blockedPolyCount && i < SmartZone::kMaxZonePolys; ++i)
         Open(flow, z.blockedPolys[i], BlockedDoor);
@@ -239,6 +273,8 @@ void Activate(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, int i) {
         if (z.syncTimeRemainingSec <= 0) ReleaseZone(reg, flow, z);
         else {
             z.active = true;
+            z.doorTriggered = false;
+            z.doorWaitGraceSec = (z.openDurationSec > 0.f && z.blockedPolyCount > 0) ? 10.f : 0.f;
             if (Valid(reg, z.defendObjectIdx))
                 reg.objects[z.defendObjectIdx].holdRemainingSec = z.syncTimeRemainingSec;
         }
@@ -321,7 +357,13 @@ void SynthesizeSmartObjects(const BspCausalGraph& causal, const NavMeshData& nav
     // Wait until every door and breakable has marked its blocked polygon.
     for (int i = 0; i < reg.zoneCount; ++i) {
         const auto& z = reg.zones[i];
-        AssignSpatialSlots(nav, flow, reg.objects[z.defendObjectIdx], z.flowMin, z.flowMax);
+        Vec3 avoidPos{};
+        float avoidRadius = 0.f;
+        if (Valid(reg, z.primaryObjectIdx) && reg.objects[z.primaryObjectIdx].activityTag == PressTrigger) {
+            avoidPos = reg.objects[z.primaryObjectIdx].pos;
+            avoidRadius = 72.f;
+        }
+        AssignSpatialSlots(nav, flow, reg.objects[z.defendObjectIdx], z.flowMin, z.flowMax, avoidPos, avoidRadius);
     }
     for (int i = 0; i < reg.objectCount; ++i) {
         auto& o = reg.objects[i];
@@ -404,6 +446,8 @@ void OnTriggerActivated(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, int32_t 
         if (!z.active || z.released || z.openDurationSec <= 0.f || !Valid(reg, z.defendObjectIdx)) continue;
         const auto& d = reg.objects[z.defendObjectIdx];
         if ((id >= 0 && id == d.entityId) || MatchName(d, name)) {
+            z.doorTriggered = true;
+            z.doorWaitGraceSec = 0.f;
             z.syncTimeRemainingSec = std::max(FiniteOrZero(z.syncTimeRemainingSec), z.openDurationSec);
             reg.objects[z.defendObjectIdx].holdRemainingSec = z.syncTimeRemainingSec;
         }
@@ -438,9 +482,23 @@ void TickSmartZones(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, float dtSec)
         auto& z = reg.zones[i];
         if (!z.active) continue;
         z.syncTimeRemainingSec = FiniteOrZero(z.syncTimeRemainingSec) - dt;
-        if (z.syncTimeRemainingSec <= 0) ReleaseZone(reg, flow, z);
-        else if (Valid(reg, z.defendObjectIdx))
+        if (z.syncTimeRemainingSec <= 0) {
+            if (z.openDurationSec > 0.f && z.blockedPolyCount > 0 &&
+                !z.doorTriggered && z.doorWaitGraceSec > 0.f) {
+                z.doorWaitGraceSec = std::max(0.f, z.doorWaitGraceSec - dt);
+                if (z.doorWaitGraceSec <= 0.f) {
+                    ReleaseZone(reg, flow, z);
+                } else {
+                    z.syncTimeRemainingSec = std::min(1.f, z.doorWaitGraceSec);
+                    if (Valid(reg, z.defendObjectIdx))
+                        reg.objects[z.defendObjectIdx].holdRemainingSec = z.syncTimeRemainingSec;
+                }
+            } else {
+                ReleaseZone(reg, flow, z);
+            }
+        } else if (Valid(reg, z.defendObjectIdx)) {
             reg.objects[z.defendObjectIdx].holdRemainingSec = z.syncTimeRemainingSec;
+        }
     }
 }
 
