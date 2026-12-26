@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Skipped non-zone-key `ShootBarrier` targets that are upstream of the bot
+  (`> bot.flowDist + 96u`) or on another floor (`|dZ| > 192u && dist > 300u`)
+  in `iaus.cpp`, and added a `4u` lateral deadband to `LadderClimb`
+  `shaftClimb` steering (`traversal_fsm.h`): `ze_potc_fabi` (55s) hit
+  `100.0%` flow (`median 99.2%`, `deaths=0`, `so_to=3`) and
+  `ze_parkour_fabi` (20s) hit `so_to=0` (`lk_fail 228 → 95`, `fd=0.02%`).
 - Offset flush wall/pillar-mounted `func_ladder` link starts outward to the
   open front face via `FindLadderFrontNormal()` (`nav_baker_links.cpp`),
   widened `BuildSpeed` `edgeCross` lip margin to `max(14u, fwdVel * 0.08s)`,

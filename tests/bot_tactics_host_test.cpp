@@ -318,6 +318,7 @@ void Defenders() {
         bots[i].id = i;
         bots[i].polyRef = 0;
         bots[i].pos = n.polys[0].center;
+        bots[i].flowDist = f.flowDist[0];
     }
     auto checkSpread = [&](bool relocated) {
         RunSlotAuction(n,f,inf,r,bots,8,0,states);
@@ -363,7 +364,8 @@ void TriggerCommitment() {
     SynthesizeSmartObjects(graph,n,f,r);
     auto& button = r.objects[0];
     auto& barrier = r.objects[2];
-    BotTacticalContext bot{.id=1,.pos=n.polys[0].center,.polyRef=0};
+    barrier.linkedPoly = 1; // Keep barrier on the bot's side of the locked door at poly 2.
+    BotTacticalContext bot{.id=1,.pos=n.polys[0].center,.polyRef=0,.flowDist=f.flowDist[0]};
     BotDecisionState state;
     auto run = [&](float dt) { RunSlotAuction(n,f,inf,r,&bot,1,dt,&state); };
     button.entityId = barrier.entityId = -1;
@@ -527,6 +529,7 @@ void Auction() {
         bots[i].id = i;
         bots[i].polyRef = 0;
         bots[i].pos = n.polys[0].center;
+        bots[i].flowDist = f.flowDist[0];
     }
     auto run = [&](size_t count, float dt = .01f) { RunSlotAuction(n,f,inf,r,bots,count,dt,s); };
     auto tuned = [&](IausProfile profile) { RunSlotAuction(n,f,inf,r,bots,1,.01f,s,&profile); };
@@ -942,6 +945,7 @@ void DoorUseResyncsActiveZoneAndLockedSpanQuery() {
     CHECK(z.released && !IsLockedZoneSpan(r, spanPoly));
 }
 } // namespace
+#include "bot_tactics_extra_tests.h"
 
 int main() {
     Curves();
@@ -958,5 +962,6 @@ int main() {
     BarrierBehindLockedDoorIgnored();
     LiveDoorFlowGatesDownstreamBarrierAndAnchorsHold();
     DoorUseResyncsActiveZoneAndLockedSpanQuery();
+    RunExtraBotTacticsTests();
     std::puts("ALL PASS");
 }

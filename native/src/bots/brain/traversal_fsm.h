@@ -282,7 +282,11 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             moveDir = lenSq(toStart) > 1e-4f ? norm(toStart) : dir;
             moveSpeed = std::clamp(len2D(toStart) * 3.f, std::min(90.f, in.maxSpeed), in.maxSpeed);
         } else if (shaftClimb) {
-            const Vec3 blended = len2D(toEnd) > 24.f ? toEnd : (dir * 24.f + toEnd * 0.5f);
+            const float lat = toEnd.x * (-dir.y) + toEnd.y * dir.x;
+            const float corr = cabs(lat) > 4.f ? lat * 0.25f : 0.f;
+            const Vec3 blended = len2D(toEnd) > 24.f
+                ? toEnd
+                : (dir * 24.f + Vec3{-dir.y * corr, dir.x * corr, 0.f});
             moveDir = lenSq(blended) > 1e-4f ? norm(blended) : dir;
         } else {
             moveDir = lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir;

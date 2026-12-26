@@ -377,5 +377,20 @@ constexpr bool OffsetLadderApproachesFrontMountWithinTenUnits() {
 }
 static_assert(OffsetLadderApproachesFrontMountWithinTenUnits());
 
+constexpr bool LadderShaftDeadbandSuppressesMicroLateralDrift() {
+    constexpr OffMeshLink ladder{.start={0,0,0}, .end={24,0,200}, .startPoly=3, .endPoly=4,
+                                 .takeoffSpeed=200, .type=uint8_t(OffMeshType::Ladder), .bidirectional=1};
+    constexpr float maxSpeed = 250.f;
+    auto cabs = [](float v) { return v < 0.f ? -v : v; };
+    TraversalState s;
+    StartTraversal(s, OrientLink(ladder, 26, 3, 4), false);
+    const auto out = StepTraversalFsm(s, {
+        .pos={20.f,3.f,100.f}, .vel={}, .curPoly=3, .onGround=false, .inWater=false,
+        .maxSpeed=maxSpeed, .dt=.01f, .nextSeq=1, .onLadder=true,
+    });
+    return out.active && cabs(out.wishVelocity.y) < 1e-3f && out.wishVelocity.x > 0.99f * maxSpeed;
+}
+static_assert(LadderShaftDeadbandSuppressesMicroLateralDrift());
+
 } // namespace
 } // namespace reze::bot_brain

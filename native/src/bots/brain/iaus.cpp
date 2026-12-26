@@ -307,11 +307,25 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
             bid.score = std::max(0.f, profile.triggerBias) *
                         score(proximity, std::max(.25f, LineProximity(nav, flow, bot, o.pos)));
             break;
-        case ShootBarrier:
+        case ShootBarrier: {
             if (FiniteOrZero(o.health) <= 0) continue;
+            bool isZoneKey = false;
+            for (int zi = 0; zi < reg.zoneCount && zi < kMaxSmartZones; ++zi) {
+                if (!reg.zones[zi].released && reg.zones[zi].primaryObjectIdx == i) {
+                    isZoneKey = true;
+                    break;
+                }
+            }
+            if (!isZoneKey) {
+                const bool upstream = std::isfinite(bot.flowDist) && std::isfinite(flow.flowDist[o.linkedPoly]) &&
+                                      flow.flowDist[o.linkedPoly] > bot.flowDist + 96.f;
+                const bool otherFloor = std::abs(o.pos.z - bot.pos.z) > 192.f && distance > 300.f;
+                if (upstream || otherFloor) continue;
+            }
             bid.action = Action::ShootBarrier;
             bid.score = std::max(0.f, profile.barrierBias) * score(proximity, LineProximity(nav,flow,bot,o.pos));
             break;
+        }
         case BoardVehicle:
             if (!(o.flags & VehicleBoardingOpen)) continue;
             bid.action = Action::BoardVehicle;
