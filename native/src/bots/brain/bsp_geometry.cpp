@@ -259,9 +259,10 @@ bool Entities(Bytes bytes, BspGeometry& g, Map& map) {
             || name == "func_tracktrain" || name == "func_train" || name == "func_vehicle"
             || name == "func_plat") g.objectives.push_back(e);
         const bool water = name == "func_water" || (name == "func_illusionary" && waterSkin);
+        const bool solidConveyor = name == "func_conveyor" && (spawnflags & 2) == 0;
         const float dx = e.maxs.x - e.mins.x, dy = e.maxs.y - e.mins.y, dz = e.maxs.z - e.mins.z;
         const bool walkableSlab = solid && dz <= 48.f && std::min(dx, dy) >= 48.f && dz < std::min(dx, dy);
-        if (water || (solid && (name == "func_wall" || name == "func_conveyor"))
+        if (water || (solid && (name == "func_wall" || solidConveyor))
             || (name == "func_breakable" && walkableSlab)) {
             auto& hulls = water ? g.collision.waterModels : g.collision.solidModels;
             hulls.push_back(HullModel(map.models[size_t(e.modelIndex)], e.modelIndex, e.origin, water));

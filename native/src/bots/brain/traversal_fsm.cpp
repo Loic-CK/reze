@@ -203,5 +203,19 @@ constexpr bool SubmergedWaterSwimSurfaces() {
     return out.active && out.jump && out.wishVelocity.y > 0.f;
 }
 static_assert(SubmergedWaterSwimSurfaces());
+
+constexpr bool LongJumpArmsBeforeLip() {
+    constexpr OffMeshLink jump{.start={215,-175,-66}, .end={215,17,-111}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(jump, 16, 1, 2), false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {
+        .pos={215.f,-200.f,-66.f}, .vel={0.f,234.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return out.active && s.phase == TraversalPhase::ArmJump;
+}
+static_assert(LongJumpArmsBeforeLip());
 } // namespace
 } // namespace reze::bot_brain

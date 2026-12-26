@@ -137,7 +137,7 @@ void Filter(Column& col, const BakeConfig& cfg) {
             wMax = std::max(wMax, col[j].z);
             ++j;
         }
-        if (below > 0) {
+        if (below > 0 && !(below < n && col[below].low < wMax)) {
             const bool multi = (wMax - wMin > cfg.cellHeight);
             const float maxGap = multi ? cfg.agentHeight : 512.f;
             if (wMin <= col[below-1].z + maxGap) {
@@ -173,11 +173,13 @@ bool FitFeet(const BspCollisionData& col, Vec3& feet, bool& crouch) {
         return true;
     };
     if (vacant(feet) || vacant(feet+Vec3{0,0,2})) return true;
-    for (auto hull : {PlayerHull::Stand,PlayerHull::Crouch}) {
-        float z;
-        Vec3 normal;
-        if (TraceWalkableSupport(col,feet,feet.z+12,feet.z-12,hull,z,normal)
-            && vacant({feet.x,feet.y,z})) return true;
+    for (float lift : {12.f, kStepHeight}) {
+        for (auto hull : {PlayerHull::Stand, PlayerHull::Crouch}) {
+            float z;
+            Vec3 normal;
+            if (TraceWalkableSupport(col, feet, feet.z + lift, feet.z - 12.f, hull, z, normal)
+                && vacant({feet.x, feet.y, z})) return true;
+        }
     }
     return false;
 }

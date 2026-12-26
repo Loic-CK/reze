@@ -147,6 +147,10 @@ void TryMakeBidirectional(const BspCollisionData& collision, const Grid& grid, c
                     revA.z = std::max(revA.z,m.maxs.z+m.origin.z);
             }
         }
+        if (revA.z > link.end.z + cfg.stepHeight && collision.hasClipnodes) {
+            const auto rise = TraceHullSegment(collision, link.end, revA, PlayerHull::Crouch);
+            if (rise.startSolid || rise.fraction < 1.f) revA.z = link.end.z;
+        }
     }
     const bool revSwimExit = revA.z > link.end.z && revB.z > link.end.z+cfg.stepHeight;
     if (!WithinJumpLimits(revA,revB,Water(to))) return;
@@ -198,6 +202,14 @@ void BevelFooting(const BspCollisionData& col, Vec3& high) {
     float z;
     if (TraceWalkableSupport(col,high,high.z+2,high.z-kStepHeight,PlayerHull::Crouch,z,normal)
         && z < high.z && normal.z < .999f) high.z = z;
+}
+
+void SnapFloor(const BspCollisionData& col, Vec3& pt, PlayerHull hull, float maxLift) {
+    if (IsFeetVacant(col, pt, hull)) return;
+    Vec3 normal;
+    float z;
+    if (TraceWalkableSupport(col, pt, pt.z + maxLift, pt.z - 2.f, hull, z, normal)
+        && z >= pt.z && z <= pt.z + maxLift) pt.z = z;
 }
 
 float SideClearance(const BspCollisionData& col, Vec3 a, Vec3 b, float Vec3::*side, PlayerHull hull) {
@@ -253,6 +265,13 @@ void SampleEdge(const BspCollisionData& col, const Grid& g, const NavMeshData& n
         float floor = start.z;
         start.z = std::max(floor,WaterTopOf(g,nav,from,start));
         bool swim = start.z > floor && finish.z > floor+cfg.stepHeight;
+        if (start.z > floor + cfg.stepHeight && col.hasClipnodes) {
+            const auto rise = TraceHullSegment(col, {start.x, start.y, floor}, start, PlayerHull::Crouch);
+            if (rise.startSolid || rise.fraction < 1.f) {
+                start.z = floor;
+                swim = false;
+            }
+        }
         if (gap <= 0.5f && !swim && std::abs(finish.z-start.z) <= cfg.stepHeight
             && std::abs(to.center.z-from.center.z) <= cfg.stepHeight) continue;
         if (finish.z-start.z > kGoldSrcJumpApex+kDuckLift+2*kStepHeight
@@ -275,6 +294,11 @@ void SampleEdge(const BspCollisionData& col, const Grid& g, const NavMeshData& n
             }
             if (a.*axis != start.*axis) a.z = Water(from) ? start.z : PolyHeightAt(nav,from,a);
             if (b.*axis != finish.*axis) b.z = PolyHeightAt(nav,to,b);
+            if (col.hasClipnodes) {
+                const auto snapHull = ((from.flags | to.flags) & CrouchOnly) ? PlayerHull::Crouch : PlayerHull::Stand;
+                if (!Water(from)) SnapFloor(col, a, snapHull, cfg.stepHeight);
+                if (!Water(to)) SnapFloor(col, b, snapHull, cfg.stepHeight);
+            }
             if (col.hasClipnodes && std::abs(b.z-a.z) > kGoldSrcJumpApex+kDuckLift
                 && std::abs(b.z-a.z) <= kGoldSrcJumpApex+kDuckLift+kStepHeight)
                 BevelFooting(col,up ? b : a);

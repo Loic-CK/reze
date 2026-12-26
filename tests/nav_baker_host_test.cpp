@@ -908,6 +908,61 @@ void StackedWaterLayersStaySeparate() {
               !(l.bidirectional && l.end.z < -1000.f && l.start.z > 0.f));
     }
 }
+
+void SolidCeilingBlocksWaterAboveTunnel() {
+    BspGeometry geom;
+    auto& t = geom.worldTriangles;
+    Floor(t,0,0,128,64,-100);
+    Floor(t,0,0,128,64,378);
+    Floor(t,0,0,128,64,380);
+    Floor(t,0,0,128,64,380,SurfaceKind::Water);
+    auto nav = Bake(geom);
+    uint16_t tunnel = LocatePoly(nav,{64,32,-100});
+    CHECK(tunnel != kInvalidPoly);
+    CHECK(nav.polys.at(tunnel).area != uint8_t(PolyArea::Water));
+}
+void StepHeightSillRecovery() {
+    BspGeometry geom;
+    Floor(geom.worldTriangles,0,0,128,64,0);
+    auto& col = geom.collision;
+    col.hasClipnodes = true;
+    constexpr auto air = kContentsEmpty, solid = kContentsSolid;
+    // Crouch center = feet + 18: floor at z=15 (center=33), ceiling at z=65 (center=47, 50u < 72u).
+    col.planes = {{{0,0,1},33,2},{{0,0,1},47,2}};
+    col.clipnodes = {{0,{1,solid}},{1,{solid,air}}};
+    col.solidModels.emplace_back();
+    col.solidModels[0].headnode[1] = solid;
+    col.solidModels[0].headnode[3] = 0;
+    auto nav = Bake(geom);
+    uint16_t poly = LocatePoly(nav,{64,32,15},18);
+    CHECK(poly != kInvalidPoly && (nav.polys[poly].flags & CrouchOnly));
+    CHECK(std::abs(nav.polys[poly].center.z - 15.f) < 0.5f);
+}
+
+void SlopedCliffSnapFloor() {
+    BspGeometry geom;
+    Floor(geom.worldTriangles,0,0,128,64,200);
+    Floor(geom.worldTriangles,128,0,256,64,0);
+    auto& col = geom.collision;
+    col.hasClipnodes = true;
+    constexpr auto air = kContentsEmpty, solid = kContentsSolid;
+    // High ledge z=200 (x<128), lower clipnode floor z=6 (x>=128) above raw raster z=0.
+    col.planes = {{{1,0,0},128,0},{{0,0,1},236,2},{{0,0,1},42,2},{{0,0,1},218,2},{{0,0,1},24,2}};
+    col.clipnodes = {{0,{2,1}},{1,{air,solid}},{2,{air,solid}},
+                     {0,{5,4}},{3,{air,solid}},{4,{air,solid}}};
+    col.solidModels.emplace_back();
+    col.solidModels[0].headnode[1] = 0;
+    col.solidModels[0].headnode[3] = 3;
+    auto nav = Bake(geom);
+    uint16_t high = LocatePoly(nav,{64,32,200},18);
+    uint16_t low = LocatePoly(nav,{192,32,6},18);
+    CHECK(high != kInvalidPoly && low != kInvalidPoly && high != low);
+    bool linked = std::any_of(nav.offMeshLinks.begin(),nav.offMeshLinks.end(),[&](const auto& l) {
+        return l.startPoly == high && l.endPoly == low
+            && l.start.z >= 199.f && l.end.z >= 5.f && l.end.z <= 7.f;
+    });
+    CHECK(linked);
+}
 } // namespace
 
 int main() {
@@ -916,6 +971,8 @@ int main() {
     Bridge(); Jumps(); GapJumpLandsInsideTarget(); NarrowGapJumpBridge();
     TallTowerFlatRoof(); FloatingWaterLeavesDryTunnelDry();
     OverhangingCliffDiveIntoWater(); StackedWaterLayersStaySeparate();
+    SolidCeilingBlocksWaterAboveTunnel();
+    StepHeightSillRecovery(); SlopedCliffSnapFloor();
     LadderBoat(); Clearance(); CrouchPassage(); Doorway();
     Islands(); Ramp(); RampCenterNotCrouch(); CoarseRamp(); Density();
     std::cout << "ALL PASS\n";

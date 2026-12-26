@@ -195,7 +195,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const float along = dot(delta, dir);
         const float range = len2D(delta);
         const float fwdVel = dot(xy(in.vel), dir);
-        const float trigger = s.inWaterExit ? 48.f : (longJump ? 14.f : std::max(kPlayerRadius*1.5f, 24.f));
+        const float trigger = s.inWaterExit ? 48.f : (longJump ? 30.f : std::max(kPlayerRadius*1.5f, 24.f));
         const float minWait = longJump ? .65f : .35f;
         if (along > 8.f && range > 12.f) out.wishVelocity = norm(delta) * in.maxSpeed;
         else if (along <= 8.f) {

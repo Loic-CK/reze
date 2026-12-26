@@ -40,6 +40,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed solid-ceiling water flooding, non-solid `func_conveyor` overlays,
+  step-height clipnode sill recovery, sloped jump floor snapping, and early
+  long-jump takeoff arming:
+  - Guarded water flooding in `native/src/bots/brain/nav_baker.cpp` `Filter()`
+    whenever a solid slab lies below the water top (`col[below].low < wMax`),
+    and added a vertical crouch-hull `TraceHullSegment` clearance check for
+    swim-up launches in `native/src/bots/brain/nav_baker_links.cpp`
+    (`TryMakeBidirectional`, `SampleEdge`), eliminating all `35` fake
+    bedrock-water shortcuts on `ze_potc_fabi` (`0` remaining).
+  - Honored GoldSrc `SF_CONVEYOR_NOTSOLID` (`spawnflags & 2`) in
+    `native/src/bots/brain/bsp_geometry.cpp` so non-solid waterfall scrolling
+    overlays are no longer inserted into `collision.solidModels` or
+    `worldTriangles`.
+  - Extended `FitFeet()` in `nav_baker.cpp` with a `kStepHeight` (`18u`)
+    recovery trace so expanded clipnode sills at crouch-tunnel entrances are
+    preserved, added `SnapFloor()` in `nav_baker_links.cpp` to snap submerged
+    jump endpoints on merged sloped polygons up to the true clipnode surface,
+    and raised `BuildSpeed` long-jump trigger distance from `14u` to `30u` in
+    `native/src/bots/brain/traversal_fsm.h` (restoring `--strict-verify`
+    `pass=1`, `links_bad=0/1024` across all 3 maps, lifting `ze_potc_fabi`
+    objectives `16/24 → 22/24`, and lifting `ze_parkour_fabi` Stage 1 flow
+    to `71.8%` with `so_to=0` and `ze_jurassicpark4` Stage 2 to `C0..C7=1.0`
+    across all 8 bots).
+  - Added regression tests `ConveyorNotSolidFlag`
+    (`tests/bsp_collision_host_test.cpp`), `SolidCeilingBlocksWaterAboveTunnel`,
+    `StepHeightSillRecovery`, `SlopedCliffSnapFloor`
+    (`tests/nav_baker_host_test.cpp`), and `LongJumpArmsBeforeLip`
+    (`native/src/bots/brain/traversal_fsm.cpp`).
 - Fixed stacked water-layer grouping, `BuildSpeed` lip overshoots, and
   head-submerged anti-drowning surfacing:
   - Broke consecutive water groups in `native/src/bots/brain/nav_baker.cpp`

@@ -194,6 +194,65 @@ void Reader(const std::filesystem::path& path) {
     invalid(sub+12, 1);
 }
 
+void ConveyorNotSolidFlag() {
+    // Minimal synthetic BSP with one triangle on submodel *1.
+    // SF_CONVEYOR_NOTSOLID (2) must exclude the entity from solidModels and worldTriangles.
+    constexpr std::string_view entities = R"(
+        { "classname" "func_conveyor" "model" "*1" "spawnflags" "2" "origin" "100 0 0" }
+        { "classname" "func_conveyor" "model" "*1" "spawnflags" "0" "origin" "200 0 0" }
+    )";
+    constexpr size_t plane = 31, verts = plane + 5, texinfo = verts + 9, faces = texinfo + 10;
+    constexpr size_t node = faces + 5, edges = node + 2, surfedges = edges + 3;
+    constexpr size_t models = surfedges + 3, sub = models + 16;
+    std::vector<int32_t> words(sub + 16);
+    words[0] = 30;
+    auto lump = [&](size_t id, size_t offset, size_t bytes) {
+        words[1 + 2*id] = int32_t(offset * 4);
+        words[2 + 2*id] = int32_t(bytes);
+    };
+    lump(0, words.size(), entities.size());
+    lump(1, plane, 20);
+    lump(3, verts, 36);
+    lump(6, texinfo, 40);
+    lump(7, faces, 20);
+    lump(9, node, 8);
+    lump(12, edges, 12);
+    lump(13, surfedges, 12);
+    lump(14, models, 128);
+    words[plane + 2] = std::bit_cast<int32_t>(1.f); // normal {0, 0, 1}
+    words[verts + 3] = std::bit_cast<int32_t>(32.f); // v1 = {32, 0, 0}
+    words[verts + 7] = std::bit_cast<int32_t>(32.f); // v2 = {0, 32, 0}
+    words[faces + 2] = 3; // count=3, texture=0
+    words[node + 1] = std::bit_cast<int32_t>(0xfffffffeu); // front solid, back empty
+    words[edges + 0] = 0 | (1 << 16);
+    words[edges + 1] = 1 | (2 << 16);
+    words[edges + 2] = 2 | (0 << 16);
+    words[surfedges + 0] = 0;
+    words[surfedges + 1] = 1;
+    words[surfedges + 2] = 2;
+    words[models + 10] = words[models + 12] = empty;
+    words[sub + 3] = words[sub + 4] = std::bit_cast<int32_t>(32.f);
+    words[sub + 15] = 1; // face count = 1
+
+    const auto path = std::filesystem::temp_directory_path() / "reze_conveyor_notsolid_test.bsp";
+    {
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(words.data()), std::streamsize(words.size() * 4));
+        out << entities;
+        out.close();
+        CHECK(out.good());
+    }
+    BspGeometry g;
+    const bool loaded = LoadBspGeometry(path.string(), g);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    CHECK(loaded);
+    CHECK(g.collision.solidModels.size() == 2);
+    CHECK(Near(g.collision.solidModels[1].origin.x, 200.f));
+    CHECK(g.worldTriangles.size() == 1);
+    CHECK(Near(g.worldTriangles[0].a.x, 200.f));
+}
+
 void Bevel() {
     // At x=16 the ramp starts 32 units above takeoff, rising to 64 at x=48.
     auto col = World({{1, 0, 0}, 16, 0}, 1, empty);
@@ -313,6 +372,7 @@ int main(int argc, char** argv) {
     Brushes();
     Guards();
     Bevel();
+    ConveyorNotSolidFlag();
     if (argc > 2) Reader(argv[2]);
     JurassicPark(argc > 1 ? argv[1] : ".");
     std::cout << "ALL PASS\n";
