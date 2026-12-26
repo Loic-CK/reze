@@ -165,6 +165,12 @@ struct Hold {
 };
 using Holds = std::array<Hold, kMaxSmartObjects>;
 
+float LiveDoorFlow(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartZone& z) {
+    if (z.doorPoly < nav.polyCount && std::isfinite(flow.flowDist[z.doorPoly]))
+        return flow.flowDist[z.doorPoly];
+    return z.flowMin;
+}
+
 Holds PlanHolds(const NavMeshData& nav, const NavMeshFlowSoA& flow, const NavInfluenceSoA& inf,
                 const SmartObjectRegistry& reg) {
     Holds holds{};
@@ -176,8 +182,10 @@ Holds PlanHolds(const NavMeshData& nav, const NavMeshFlowSoA& flow, const NavInf
         auto& hold = holds[idx];
         hold.zone = &z;
         hold.goal = reg.objects[idx].linkedPoly;
+        const float baseFlow = LiveDoorFlow(nav, flow, z);
+        const float span = std::max(0.f, z.flowMax - z.flowMin);
         for (uint16_t p = 0; p < nav.polyCount; ++p) {
-            if (!(flow.flowDist[p] >= z.flowMin && flow.flowDist[p] <= z.flowMax) ||
+            if (!(flow.flowDist[p] >= baseFlow && flow.flowDist[p] <= baseFlow + span) ||
                 !Safe(nav, flow, p)) continue;
             const float quality = FiniteOrZero(inf.holdDesirability[p]);
             if (quality > hold.quality) {
@@ -277,8 +285,11 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
                 const auto& z = reg.zones[zi];
                 if (z.released || z.doorPoly >= nav.polyCount || z.primaryObjectIdx == i) continue;
                 const bool onLockedDoor = (flow.polyFlags[o.linkedPoly] & BlockedDoor) != 0;
+                const float doorFlow = LiveDoorFlow(nav, flow, z);
                 const bool downstream = std::isfinite(bot.flowDist) && std::isfinite(flow.flowDist[o.linkedPoly]) &&
-                                        bot.flowDist >= z.flowMin && flow.flowDist[o.linkedPoly] < z.flowMin - 16.f;
+                                        std::isfinite(doorFlow) &&
+                                        bot.flowDist >= doorFlow &&
+                                        flow.flowDist[o.linkedPoly] < doorFlow - 16.f;
                 if (onLockedDoor || downstream) {
                     behindLockedZone = true;
                     break;

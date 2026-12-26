@@ -774,6 +774,92 @@ void BarrierBehindLockedDoorIgnored() {
     RunSlotAuction(n, f, inf, r, &bot, 1, 0.f, &state);
     CHECK(state.activeAction == A::ShootBarrier);
 }
+
+void LiveDoorFlowGatesDownstreamBarrierAndAnchorsHold() {
+    using A = BotActionId;
+    auto n = Grid(6, 1, 100.f, 100.f);
+    NavMeshFlowSoA f;
+    InitFlowState(n, f);
+    uint16_t goal = 5;
+    RebuildFlowField(n, f, &goal, 1);
+
+    BspCausalGraph graph;
+    auto& d = graph.doors.emplace_back();
+    d.bspIndex = 80;
+    d.targetname = "gate";
+    d.centroid = n.polys[2].center;
+    d.mins = {200.f, 0.f, 0.f};
+    d.maxs = {300.f, 100.f, 100.f};
+    auto& a = d.activators.emplace_back();
+    a.activatorBspIndex = 81;
+    a.activatorTargetname = "switch";
+    a.activatorPos = n.polys[1].center;
+    a.method = BspActivationMethod::Use;
+    a.totalDelaySec = 10.f;
+    auto& b = graph.breakables.emplace_back();
+    b.bspIndex = 82;
+    b.health = 100.f;
+    b.centroid = n.polys[4].center;
+    b.mins = {426.f, 26.f, 0.f};
+    b.maxs = {474.f, 74.f, 48.f};
+
+    SmartObjectRegistry r;
+    NavInfluenceSoA inf;
+    SynthesizeSmartObjects(graph, n, f, r);
+    CHECK(r.zoneCount == 1);
+    auto& z = r.zones[0];
+    CHECK(z.doorPoly == 2);
+
+    int barrierIdx = -1;
+    for (int i = 0; i < r.objectCount; ++i) {
+        if (r.objects[i].activityTag == ShootBarrier) barrierIdx = i;
+        else if (r.objects[i].activityTag == PressTrigger) r.objects[i].entityId = -1;
+    }
+    CHECK(barrierIdx >= 0);
+    r.objects[barrierIdx].entityId = 82;
+    CHECK(r.objects[barrierIdx].linkedPoly == 4);
+    CHECK(!(f.polyFlags[4] & BlockedDoor));
+
+    // Simulate stale z.flowMin/z.flowMax recorded before RebuildFlowField raised live doorPoly flow.
+    z.flowMin = 15000.f;
+    z.flowMax = 15600.f;
+    f.flowDist[0] = 32000.f;
+    f.flowDist[1] = 15300.f; // Inside stale [15000, 15600] band.
+    f.flowDist[2] = 22000.f; // Live doorFlow.
+    f.flowDist[3] = 22300.f; // Inside live [22000, 22600] band.
+    f.flowDist[4] = 17000.f; // Downstream ShootBarrier between stale z.flowMin and live doorFlow.
+    f.flowDist[5] = 0.f;
+    inf.holdDesirability[1] = 0.99f;
+    inf.holdDesirability[3] = 0.80f;
+
+    BotTacticalContext bot{};
+    bot.id = 1;
+    bot.polyRef = 0;
+    bot.pos = n.polys[0].center;
+    bot.flowDist = 32000.f;
+    bot.nearestZombieFlowDelta = 10000.f;
+    BotDecisionState state{};
+
+    // Unreleased zone gates downstream barrier using live doorFlow (22000), not stale z.flowMin (15000).
+    RunSlotAuction(n, f, inf, r, &bot, 1, 0.f, &state);
+    CHECK(state.activeAction != A::ShootBarrier);
+    CHECK(state.activeAction == A::RetreatFlow);
+
+    // Active unreleased zone anchors DefendChoke to live band [22000, 22600] (poly 3), not stale [15000, 15600] (poly 1).
+    z.active = true;
+    z.released = false;
+    z.syncTimeRemainingSec = 10.f;
+    r.objects[z.defendObjectIdx].holdRemainingSec = 10.f;
+    RunSlotAuction(n, f, inf, r, &bot, 1, 0.f, &state);
+    CHECK(state.activeAction == A::DefendChoke);
+    CHECK(state.goalPoly == 3);
+
+    // Once released, the downstream barrier is no longer gated.
+    z.active = false;
+    z.released = true;
+    RunSlotAuction(n, f, inf, r, &bot, 1, 0.f, &state);
+    CHECK(state.activeAction == A::ShootBarrier);
+}
 } // namespace
 
 int main() {
@@ -789,5 +875,6 @@ int main() {
     Auction();
     DrawbridgeSpanBlocking();
     BarrierBehindLockedDoorIgnored();
+    LiveDoorFlowGatesDownstreamBarrierAndAnchorsHold();
     std::puts("ALL PASS");
 }

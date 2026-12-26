@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hooked `func_door` and `func_door_rotating` `CBaseEntity::Use` vtable
+  entries in `InstallEntityUseHooks()` so `SF_DOOR_USE_ONLY` levers fire
+  `bot_brain::OnEntityUse()` and JS `entity_use` events, and replaced stale
+  `SmartZone::flowMin` comparisons with live `flow.flowDist[z.doorPoly]` in
+  `iaus.cpp` (`PlanHolds` and `HumanBid`), unlocking `ze_potc_fabi` drawbridge
+  progression from `52.0%` to `69.8%` flow with half the deaths.
 - Honored rotating drawbridge travel times and open-span blocking, padded
   lethal hazard carving by full player radius, pulsed `IN_USE`, gated
   downstream barriers behind unreleased zones, extended water-exit air

@@ -138,6 +138,7 @@ void InstallEntityUseHooks() {
     // Interactive / map-trigger classes whose Use must reach JS `entity_use`.
     static const char* kUseClasses[] = {
         "func_button", "func_rot_button", "momentary_rot_button", "button_target",
+        "func_door", "func_door_rotating",
         "game_text", "multi_manager", "trigger_relay", "trigger_once",
         "trigger_multiple", "trigger_changetarget",
     };
