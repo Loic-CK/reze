@@ -802,6 +802,13 @@ void Runtime() {
     tickAll(41.01); tickAll(41.5);
     CHECK(commands[1].active && !commands[1].jump && !commands[1].crouch && commands[1].wishVelocity.length2D() > 200);
     botOffset = {}; airborne = false; OnMapEnd();
+    // Head-submerged swimmers hold IN_JUMP to surface and avoid drowning.
+    mesh = Grid(3,1); mesh.polys[0].area = uint8_t(PolyArea::Water); loadMesh("submerged");
+    botOffset = {0,0,40}; airborne = true; tickAll(41.6);
+    reze::engine::RecordBotMotorAck(1,{.msec=8,.waterLevel=3,.timestamp=41.6});
+    tickAll(41.61);
+    CHECK(commands[1].active && commands[1].jump && commands[1].wishVelocity.x > 200);
+    botOffset = {}; airborne = false; OnMapEnd();
     // Overhead breakable inside a CrouchOnly passage is probed and fired at when stuck.
     mesh = Grid(3,1); mesh.polys[0].flags |= CrouchOnly; loadMesh("crouchoverhead");
     botOffset = {}; botVel = {}; airborne = false; crouched = true;

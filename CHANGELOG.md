@@ -40,6 +40,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed stacked water-layer grouping, `BuildSpeed` lip overshoots, and
+  head-submerged anti-drowning surfacing:
+  - Broke consecutive water groups in `native/src/bots/brain/nav_baker.cpp`
+    `Filter()` whenever an air gap exceeds `cfg.agentHeight`, eliminating the
+    fake `1,800u` `ze_potc_fabi` deep-to-upper water shortcut (`p357 <-> p422`)
+    and cutting `ze_potc_fabi` link failures to **`0`** (`deaths = 0`).
+  - Wired `submerged = confirmed && ack.waterLevel >= 3` through
+    `native/src/bots/brain/brain_host.cpp` and
+    `native/src/bots/brain/traversal_fsm.h` so head-submerged swimmers hold
+    `IN_JUMP` to surface safely without altering waist-deep swimming.
+  - Updated `BuildSpeed` in `traversal_fsm.h` to enter `AirControl` when
+    airborne, steer toward `s.end` once past the takeoff lip (`along <= 8u`),
+    and trigger `edgeCross` jumps on long gaps (`len2D >= 112u`), achieving
+    **`CLEAN` (`passed=True`, `100.0%` flow, `1.0×` tortuosity, `C0..C7=1.0`,
+    `0` deaths)** on `ze_jurassicpark4` Stage 1 and dropping `ze_parkour_fabi`
+    link failures from `68` to `21` (`p546` hub `17 → 0`, `stall = 0.09%`).
+  - Added `StackedWaterLayersStaySeparate` (`tests/nav_baker_host_test.cpp`),
+    `BuildSpeedJumpsAtEdgeCross`, `BuildSpeedPastLipSteersForward`, and
+    `SubmergedWaterSwimSurfaces` (`traversal_fsm.cpp`), and `submerged`
+    (`tests/bot_brain_host_test.cpp`).
 - Fixed floor-level ladder mounting, high upward jump clearance, and deep
   cliff-dive air-control reverse braking:
   - Updated `LadderClimb` in `native/src/bots/brain/traversal_fsm.h` to aim at

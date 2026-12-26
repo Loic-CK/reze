@@ -127,19 +127,17 @@ void Filter(Column& col, const BakeConfig& cfg) {
     size_t below = 0;
     for (size_t i = firstWater; i < col.size(); ) {
         while (below < n && col[below].z < col[i].z) ++below;
+        float wMin = col[i].low, wMax = col[i].z;
         size_t j = i + 1;
         while (j < col.size()) {
             size_t k = below;
             while (k < n && col[k].z < col[j].z) ++k;
-            if (k != below) break;
+            if (k != below || col[j].low > wMax + cfg.agentHeight) break;
+            wMin = std::min(wMin, col[j].low);
+            wMax = std::max(wMax, col[j].z);
             ++j;
         }
         if (below > 0) {
-            float wMin = col[i].low, wMax = col[i].z;
-            for (size_t m = i + 1; m < j; ++m) {
-                wMin = std::min(wMin, col[m].low);
-                wMax = std::max(wMax, col[m].z);
-            }
             const bool multi = (wMax - wMin > cfg.cellHeight);
             const float maxGap = multi ? cfg.agentHeight : 512.f;
             if (wMin <= col[below-1].z + maxGap) {

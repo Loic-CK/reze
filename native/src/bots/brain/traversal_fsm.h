@@ -30,6 +30,7 @@ struct TraversalStepInput {
     float maxSpeed = kDefaultRunSpeed, dt = 0.f;
     uint32_t nextSeq = 0;
     bool onLadder = false;
+    bool submerged = false;
 };
 
 struct TraversalStepOutput {
@@ -171,6 +172,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         if (in.curPoly == s.endPoly || len2D(in.pos - s.end) <= 36.f) return finish(true);
         const Vec3 toEnd = xy(s.end - in.pos);
         out.wishVelocity = (lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir) * in.maxSpeed;
+        out.jump = in.submerged;
         return out;
     }
     switch (s.phase) {
@@ -184,15 +186,26 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         if (csqrt(lenSq(delta)) > 12.f) out.wishVelocity = norm(delta) * in.maxSpeed;
         break;
     case BuildSpeed: {
+        if (!s.inWaterExit && !in.onGround) {
+            enter(AirControl);
+            break;
+        }
         const bool longJump = !s.inWaterExit && s.type != OffMeshType::Ladder &&
                               len2D(s.end - s.start) >= 112.f && s.end.z >= s.start.z - 64.f;
+        const float along = dot(delta, dir);
         const float range = len2D(delta);
+        const float fwdVel = dot(xy(in.vel), dir);
         const float trigger = s.inWaterExit ? 48.f : (longJump ? 14.f : std::max(kPlayerRadius*1.5f, 24.f));
         const float minWait = longJump ? .65f : .35f;
-        if (range > 12.f) out.wishVelocity = norm(delta) * in.maxSpeed;
+        if (along > 8.f && range > 12.f) out.wishVelocity = norm(delta) * in.maxSpeed;
+        else if (along <= 8.f) {
+            const Vec3 toEnd = xy(s.end - in.pos);
+            if (lenSq(toEnd) > 1e-4f) out.wishVelocity = norm(toEnd) * in.maxSpeed;
+        }
         out.jump = s.inWaterExit && s.end.z > in.pos.z + 8.f;
-        if (s.stateTimeSec >= .85f || (range <= trigger &&
-            (s.inWaterExit || dot(xy(in.vel), dir) >= .7f*s.requiredSpeed || s.stateTimeSec >= minWait)))
+        const bool edgeCross = !s.inWaterExit && len2D(s.end - s.start) >= 112.f && along <= 6.f && range <= 40.f && fwdVel >= .45f * s.requiredSpeed;
+        if (s.stateTimeSec >= .85f || edgeCross || (range <= trigger &&
+            (s.inWaterExit || fwdVel >= .7f*s.requiredSpeed || s.stateTimeSec >= minWait)))
             enter(ArmJump);
         break;
     }

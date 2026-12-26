@@ -155,5 +155,53 @@ constexpr bool HighUpwardJumpCrouchesInAir() {
     return above.active && !above.crouch;
 }
 static_assert(HighUpwardJumpCrouchesInAir());
+
+constexpr bool BuildSpeedJumpsAtEdgeCross() {
+    constexpr OffMeshLink jump{.start={415,1841,362}, .end={415,2049,167}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState sEdge;
+    StartTraversal(sEdge, OrientLink(jump, 13, 1, 2), false);
+    sEdge.phase = TraversalPhase::BuildSpeed;
+    TraversalState sAir = sEdge;
+    const auto edgeOut = StepTraversalFsm(sEdge, {
+        .pos={408.5f,1842.f,362.f}, .vel={177.f,140.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    if (!edgeOut.active || sEdge.phase != TraversalPhase::ArmJump) return false;
+    const auto airOut = StepTraversalFsm(sAir, {
+        .pos={415.f,1852.f,361.f}, .vel={0.f,140.f,-20.f}, .curPoly=1,
+        .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return airOut.active && sAir.phase == TraversalPhase::AirControl;
+}
+static_assert(BuildSpeedJumpsAtEdgeCross());
+
+constexpr bool BuildSpeedPastLipSteersForward() {
+    constexpr OffMeshLink jump{.start={0,0,0}, .end={0,160,0}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(jump, 14, 1, 2), false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {
+        .pos={0,20,0}, .vel={0,50,0}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return out.active && out.wishVelocity.y > 0.f;
+}
+static_assert(BuildSpeedPastLipSteersForward());
+
+constexpr bool SubmergedWaterSwimSurfaces() {
+    constexpr OffMeshLink swim{.start={0,0,382}, .end={0,120,382}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(swim, 15, 1, 2), true);
+    const auto out = StepTraversalFsm(s, {
+        .pos={0,10,382}, .vel={}, .curPoly=1,
+        .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f,
+        .nextSeq=0, .onLadder=false, .submerged=true,
+    });
+    return out.active && out.jump && out.wishVelocity.y > 0.f;
+}
+static_assert(SubmergedWaterSwimSurfaces());
 } // namespace
 } // namespace reze::bot_brain

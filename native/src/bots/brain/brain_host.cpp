@@ -531,6 +531,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     const bool polyWater = support < h.nav.polyCount && h.nav.polys[support].area == uint8_t(PolyArea::Water);
     const bool inWater = (confirmed && ack.waterLevel >= 2) || (flags & kInWater) ||
                          (polyWater && (!confirmed || ack.waterLevel >= 1));
+    const bool submerged = confirmed && ack.waterLevel >= 3;
     BotAgentView bot{id, pos, vel, support, team};
     auto& traversal = m.traversal;
     if (inAir && support == kInvalidPoly) {
@@ -561,14 +562,14 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         if ((support != kInvalidPoly || onLadder) && up.InRange(pos)) StartTraversal(traversal, up, inWater);
         else {
             cmd.wishVelocity = Steer(h, m, bot, target, reachedGoal) * speed;
-            cmd.jump = inWater && m.len > 1 && h.nav.polys[m.corridor[1]].center.z > pos.z + 8.f;
+            cmd.jump = inWater && (submerged || (m.len > 1 && h.nav.polys[m.corridor[1]].center.z > pos.z + 8.f));
         }
     }
     if (traversal.active) {
         const auto start = traversal.startPoly, end = traversal.endPoly, linkId = traversal.linkId;
         // A projected airborne poly is useful for tracking but cannot certify support.
         const auto step = StepTraversalFsm(traversal, {pos, vel, support, !inAir, inWater,
-                                                       speed, dt, m.motorSeq + 1, onLadder});
+                                                       speed, dt, m.motorSeq + 1, onLadder, submerged});
         if (step.hasSeq) m.motorSeq = step.seq;
         cmd.seq = traversal.armSeq;
         cmd.wishVelocity = step.wishVelocity;

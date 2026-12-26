@@ -888,6 +888,26 @@ void OverhangingCliffDiveIntoWater() {
     }
     CHECK(dived);
 }
+
+void StackedWaterLayersStaySeparate() {
+    BspGeometry geom;
+    auto& t = geom.worldTriangles;
+    Floor(t,0,0,128,64,-1400);
+    Floor(t,0,0,128,64,-1400,SurfaceKind::Water);
+    Floor(t,0,0,128,64,-1350,SurfaceKind::Water);
+    Floor(t,0,0,128,64,380,SurfaceKind::Water);
+    Floor(t,0,0,128,64,520,SurfaceKind::Water);
+    Floor(t,128,0,256,64,380);
+    Floor(t,128,0,256,64,520,SurfaceKind::Water);
+    auto nav = Bake(geom);
+    uint16_t cave = LocatePoly(nav,{64,32,-1400});
+    CHECK(cave != kInvalidPoly);
+    CHECK(nav.polys.at(cave).area == uint8_t(PolyArea::Water));
+    for (const auto& l : nav.offMeshLinks) {
+        CHECK(!(l.start.z < -1000.f && l.end.z > 0.f) &&
+              !(l.bidirectional && l.end.z < -1000.f && l.start.z > 0.f));
+    }
+}
 } // namespace
 
 int main() {
@@ -895,7 +915,7 @@ int main() {
     Ledges(); CrouchLedge(); SpawnClimb(); SpanningForest(); LinkPriority();
     Bridge(); Jumps(); GapJumpLandsInsideTarget(); NarrowGapJumpBridge();
     TallTowerFlatRoof(); FloatingWaterLeavesDryTunnelDry();
-    OverhangingCliffDiveIntoWater();
+    OverhangingCliffDiveIntoWater(); StackedWaterLayersStaySeparate();
     LadderBoat(); Clearance(); CrouchPassage(); Doorway();
     Islands(); Ramp(); RampCenterNotCrouch(); CoarseRamp(); Density();
     std::cout << "ALL PASS\n";
