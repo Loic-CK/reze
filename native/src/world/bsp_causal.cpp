@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
 #include <queue>
@@ -27,6 +29,20 @@ float GetPropFloat(const BspEntityInfo& ent, const char* key, float fallback = 0
     const std::string val = GetPropLower(ent, key);
     if (val.empty()) return fallback;
     return std::strtof(val.c_str(), nullptr);
+}
+
+Vec3 GetPropVec3(const BspEntityInfo& ent, const char* key, Vec3 fallback = {}) {
+    const std::string val = GetPropLower(ent, key);
+    if (val.empty()) return fallback;
+    Vec3 out = fallback;
+    if (std::sscanf(val.c_str(), "%f %f %f", &out.x, &out.y, &out.z) != 3) {
+        return fallback;
+    }
+    return out;
+}
+
+bool IsFiniteVec3(const Vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 
 void GetEntityWorldBounds(const BspEntityInfo& ent, Vec3& outMin, Vec3& outMax) {
@@ -244,6 +260,59 @@ void ExtractCausalGraph(std::vector<BspEntityInfo>& entities, BspCausalGraph& ou
         door.toggleable = (cls == "func_wall_toggle") || ((ent.spawnflags & 32) != 0) || (ent.wait < 0.0f);
         door.useOnly = (cls != "func_wall_toggle") && ((ent.spawnflags & 256) != 0);
         door.waitSec = ent.wait;
+        const float speed = GetPropFloat(ent, "speed", 0.0f);
+        const float dist = GetPropFloat(ent, "distance", 0.0f);
+        if (cls == "func_door_rotating" && speed > 0.0f && std::abs(dist) > 0.0f) {
+            door.openDurationSec = std::clamp(std::abs(dist) / speed, 0.0f, 30.0f);
+            if (ent.hasBrushBounds && (ent.spawnflags & (64 | 128)) != 0 &&
+                std::abs(dist) >= 60.0f && (ent.maxs.z - ent.mins.z) >= 96.0f) {
+                const Vec3 angles = GetPropVec3(ent, "angles", {});
+                const Vec3 movedir = (ent.spawnflags & 64) ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{1.0f, 0.0f, 0.0f};
+                const float sign = (ent.spawnflags & 2) ? -1.0f : 1.0f;
+                const Vec3 openAng = angles + movedir * (dist * sign);
+                constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+                const float sp = std::sin(openAng.x * kDegToRad), cp = std::cos(openAng.x * kDegToRad);
+                const float sy = std::sin(openAng.y * kDegToRad), cy = std::cos(openAng.y * kDegToRad);
+                const float sr = std::sin(openAng.z * kDegToRad), cr = std::cos(openAng.z * kDegToRad);
+                const Vec3 fwd{cp * cy, cp * sy, -sp};
+                const Vec3 left{sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, sr * cp};
+                const Vec3 up{cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp};
+                auto rot = [&](Vec3 v) { return fwd * v.x + left * v.y + up * v.z; };
+                const float xs[2] = {ent.mins.x, ent.maxs.x};
+                const float ys[2] = {ent.mins.y, ent.maxs.y};
+                const float zs[2] = {ent.mins.z, ent.maxs.z};
+                Vec3 oMin{}, oMax{};
+                bool first = true;
+                bool allFinite = true;
+                for (float cx : xs) {
+                    for (float cyVal : ys) {
+                        for (float cz : zs) {
+                            const Vec3 wp = ent.origin + rot(Vec3{cx, cyVal, cz});
+                            if (!IsFiniteVec3(wp)) {
+                                allFinite = false;
+                                break;
+                            }
+                            if (first) {
+                                oMin = oMax = wp;
+                                first = false;
+                            } else {
+                                oMin.x = std::min(oMin.x, wp.x);
+                                oMin.y = std::min(oMin.y, wp.y);
+                                oMin.z = std::min(oMin.z, wp.z);
+                                oMax.x = std::max(oMax.x, wp.x);
+                                oMax.y = std::max(oMax.y, wp.y);
+                                oMax.z = std::max(oMax.z, wp.z);
+                            }
+                        }
+                    }
+                }
+                if (allFinite && !first && IsFiniteVec3(oMin) && IsFiniteVec3(oMax)) {
+                    door.openMins = oMin;
+                    door.openMaxs = oMax;
+                    door.hasOpenSpan = true;
+                }
+            }
+        }
         door.activators = findActivators(i);
         causalTargetBspIndices.insert(door.bspIndex);
         outCausal.doors.push_back(std::move(door));

@@ -223,8 +223,8 @@ void Connect(Grid& g, const BakeConfig& cfg, const BspCollisionData* clip,
             const float cx = g.X(x)+g.size*.5f, cy = g.Y(y)+g.size*.5f;
             for (auto& s : g.at(x,y)) if (s.walk) {
                 for (const auto& hz : *lethalHazards) {
-                    if (cx+8.f >= hz.mins.x && cx-8.f <= hz.maxs.x
-                        && cy+8.f >= hz.mins.y && cy-8.f <= hz.maxs.y
+                    if (cx+kPlayerRadius >= hz.mins.x && cx-kPlayerRadius <= hz.maxs.x
+                        && cy+kPlayerRadius >= hz.mins.y && cy-kPlayerRadius <= hz.maxs.y
                         && s.z+kCrouchHeight > hz.mins.z && s.z < hz.maxs.z) {
                         s.walk = false;
                         break;

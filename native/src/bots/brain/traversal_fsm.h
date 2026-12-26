@@ -211,7 +211,10 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         out.jump = s.inWaterExit && s.end.z > in.pos.z + 8.f;
         const bool edgeCross = !s.inWaterExit && len2D(s.end - s.start) >= 112.f && along <= 6.f && range <= 40.f && fwdVel >= .45f * s.requiredSpeed;
         const bool tightReady = tightUpCrouch && range <= trigger && along <= 10.f && (fwdVel >= 40.f || s.stateTimeSec >= .15f);
-        if (s.stateTimeSec >= .85f || edgeCross || tightReady || (range <= trigger &&
+        const bool lipUp = !s.inWaterExit && !longJump && !tightUpCrouch &&
+                           s.end.z > s.start.z + kStepHeight &&
+                           along <= 2.f && range <= 24.f && (fwdVel >= 40.f || s.stateTimeSec >= .12f);
+        if (s.stateTimeSec >= .85f || edgeCross || tightReady || lipUp || (range <= trigger &&
             (s.inWaterExit || fwdVel >= .7f*s.requiredSpeed || s.stateTimeSec >= minWait)))
             enter(ArmJump);
         break;
@@ -247,7 +250,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                      || (s.inWaterExit && in.pos.z >= s.end.z - kStepHeight);
         out.jump = s.inWaterExit && in.pos.z < s.end.z + 8.f;
         const float drop = std::max(0.f, s.start.z - s.end.z);
-        const float timeout = std::clamp(.75f + csqrt(2.f*drop/kDefaultGravity), 1.2f, 3.8f);
+        const float minTimeout = s.inWaterExit ? 1.8f : 1.2f;
+        const float timeout = std::clamp(.75f + csqrt(2.f * drop / kDefaultGravity), minTimeout, 3.8f);
         if ((in.onGround && s.stateTimeSec >= .06f) || s.stateTimeSec >= timeout) enter(ConfirmSupport);
         break;
     }

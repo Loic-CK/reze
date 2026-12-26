@@ -654,6 +654,126 @@ void Auction() {
     run(3,infinity);
     CHECK(FinitePosition(s[0].goalPos) && std::isfinite(s[0].commitTimerSec));
 }
+
+void DrawbridgeSpanBlocking() {
+    auto n = Grid(6, 1, 100.f, 100.f);
+    NavMeshFlowSoA f;
+    InitFlowState(n, f);
+    uint16_t goal = 5;
+    RebuildFlowField(n, f, &goal, 1);
+
+    BspCausalGraph graph;
+    auto& d = graph.doors.emplace_back();
+    d.bspIndex = 77;
+    d.targetname = "drawbridge";
+    d.centroid = n.polys[1].center;
+    d.mins = {100.f, 0.f, -6.f};
+    d.maxs = {200.f, 100.f, 340.f};
+    d.openDurationSec = 18.f;
+    d.hasOpenSpan = true;
+    d.openMins = {150.f, 0.f, -10.f};
+    d.openMaxs = {490.f, 100.f, 10.f};
+    auto& a = d.activators.emplace_back();
+    a.activatorBspIndex = 78;
+    a.activatorTargetname = "lever";
+    a.activatorPos = n.polys[0].center;
+    a.method = BspActivationMethod::Use;
+    a.totalDelaySec = 0.f;
+
+    SmartObjectRegistry r;
+    SynthesizeSmartObjects(graph, n, f, r);
+    CHECK(r.zoneCount == 1);
+    const auto& z = r.zones[0];
+    CHECK(z.doorPoly == 1);
+    // Span covers polys 2, 3, 4 (centers at x=250, 350, 450); lever poly 0 is never blocked.
+    CHECK(!(f.polyFlags[0] & BlockedDoor));
+    CHECK(f.polyFlags[1] & BlockedDoor);
+    CHECK(f.polyFlags[2] & BlockedDoor);
+    CHECK(f.polyFlags[3] & BlockedDoor);
+    CHECK(f.polyFlags[4] & BlockedDoor);
+    CHECK(z.blockedPolyCount == 3);
+    // DefendChoke must avoid open-air span neighbor 2 and fall back to solid lever poly 0.
+    CHECK(r.objects[z.defendObjectIdx].linkedPoly == 0);
+
+    // Activating the lever keeps the zone active for openDurationSec (18s), not released immediately.
+    OnTriggerActivated(r, f, 78, "lever");
+    CHECK(z.active && !z.released);
+    CHECK(Near(z.syncTimeRemainingSec, 18.f));
+    CHECK((f.polyFlags[1] & BlockedDoor) && (f.polyFlags[2] & BlockedDoor) &&
+          (f.polyFlags[3] & BlockedDoor) && (f.polyFlags[4] & BlockedDoor));
+
+    TickSmartZones(r, f, 10.f);
+    CHECK(z.active && !z.released);
+    CHECK((f.polyFlags[2] & BlockedDoor) && (f.polyFlags[3] & BlockedDoor) && (f.polyFlags[4] & BlockedDoor));
+
+    TickSmartZones(r, f, 8.f);
+    CHECK(z.released && !z.active);
+    CHECK(!(f.polyFlags[1] & BlockedDoor) && !(f.polyFlags[2] & BlockedDoor) &&
+          !(f.polyFlags[3] & BlockedDoor) && !(f.polyFlags[4] & BlockedDoor));
+}
+
+void BarrierBehindLockedDoorIgnored() {
+    using A = BotActionId;
+    auto n = Grid(6, 1, 100.f, 100.f);
+    NavMeshFlowSoA f;
+    InitFlowState(n, f);
+    uint16_t goal = 5;
+    RebuildFlowField(n, f, &goal, 1);
+
+    BspCausalGraph graph;
+    auto& d = graph.doors.emplace_back();
+    d.bspIndex = 77;
+    d.targetname = "drawbridge";
+    d.centroid = n.polys[1].center;
+    d.mins = {100.f, 0.f, -6.f};
+    d.maxs = {200.f, 100.f, 340.f};
+    d.openDurationSec = 10.f;
+    d.hasOpenSpan = true;
+    d.openMins = {150.f, 0.f, -10.f};
+    d.openMaxs = {390.f, 100.f, 10.f};
+    auto& a = d.activators.emplace_back();
+    a.activatorBspIndex = 78;
+    a.activatorTargetname = "lever";
+    a.activatorPos = n.polys[0].center;
+    a.method = BspActivationMethod::Use;
+    a.totalDelaySec = 0.f;
+    auto& b = graph.breakables.emplace_back();
+    b.bspIndex = 79;
+    b.health = 100.f;
+    b.centroid = n.polys[4].center;
+    b.mins = {426.f, 26.f, 0.f};
+    b.maxs = {474.f, 74.f, 48.f};
+
+    SmartObjectRegistry r;
+    NavInfluenceSoA inf;
+    SynthesizeSmartObjects(graph, n, f, r);
+    CHECK(r.zoneCount == 1);
+    int barrierIdx = -1;
+    for (int i = 0; i < r.objectCount; ++i) {
+        if (r.objects[i].activityTag == ShootBarrier) barrierIdx = i;
+        else if (r.objects[i].activityTag == PressTrigger) r.objects[i].entityId = -1;
+    }
+    CHECK(barrierIdx >= 0);
+    r.objects[barrierIdx].entityId = 79;
+
+    BotTacticalContext bot{};
+    bot.id = 1;
+    bot.polyRef = 0;
+    bot.pos = n.polys[0].center;
+    bot.flowDist = f.flowDist[0];
+    BotDecisionState state{};
+
+    RunSlotAuction(n, f, inf, r, &bot, 1, 0.f, &state);
+    CHECK(state.activeAction != A::ShootBarrier);
+    CHECK(state.activeAction == A::RetreatFlow);
+
+    OnTriggerActivated(r, f, 78, "lever");
+    TickSmartZones(r, f, 10.f);
+    CHECK(r.zones[0].released);
+
+    RunSlotAuction(n, f, inf, r, &bot, 1, 0.f, &state);
+    CHECK(state.activeAction == A::ShootBarrier);
+}
 } // namespace
 
 int main() {
@@ -667,5 +787,7 @@ int main() {
     Influence();
     DangerHorizon();
     Auction();
+    DrawbridgeSpanBlocking();
+    BarrierBehindLockedDoorIgnored();
     std::puts("ALL PASS");
 }

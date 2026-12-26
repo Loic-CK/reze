@@ -136,9 +136,29 @@ void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshDat
             break;
         }
     }
-    const float delay = act ? std::max(0.f, FiniteOrZero(act->totalDelaySec)) : 0;
-    const float base = act ? door.centroid.distTo(act->activatorPos) : 0;
-    Block(flow, p, BlockedDoor, base + kDefaultRunSpeed * std::max(delay, 3.f));
+    const float delay = (act ? std::max(0.f, FiniteOrZero(act->totalDelaySec)) : 0.f) +
+                        std::max(0.f, FiniteOrZero(door.openDurationSec));
+    const float base = act ? door.centroid.distTo(act->activatorPos) : 0.f;
+    const float blockCost = base + kDefaultRunSpeed * std::max(delay, 3.f);
+    Block(flow, p, BlockedDoor, blockCost);
+
+    uint16_t spanPolys[SmartZone::kMaxZonePolys]{};
+    uint8_t spanCount = 0;
+    if (door.hasOpenSpan) {
+        const float minZ = door.openMins.z - 32.f;
+        const float maxZ = door.openMaxs.z + 32.f;
+        for (uint16_t q = 0; q < nav.polyCount && spanCount < SmartZone::kMaxZonePolys; ++q) {
+            if (q == p || q == source) continue;
+            if (!(flow.polyFlags[q] & Passable)) continue;
+            const Vec3 c = nav.polys[q].center;
+            if (c.x >= door.openMins.x && c.x <= door.openMaxs.x &&
+                c.y >= door.openMins.y && c.y <= door.openMaxs.y &&
+                c.z >= minZ && c.z <= maxZ) {
+                Block(flow, q, BlockedDoor, blockCost);
+                spanPolys[spanCount++] = q;
+            }
+        }
+    }
     if (!act || reg.zoneCount >= kMaxSmartZones || reg.objectCount + 2 > kMaxSmartObjects) return;
 
     const auto* b = Barrier(graph, *act);
@@ -146,6 +166,8 @@ void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshDat
                         act->method == BspActivationMethod::Touch ? RequiresTouch : RequiresUse;
     auto& z = reg.zones[reg.zoneCount++];
     z.doorPoly = p;
+    z.blockedPolyCount = spanCount;
+    for (uint8_t i = 0; i < spanCount; ++i) z.blockedPolys[i] = spanPolys[i];
     z.flowMin = FiniteOrZero(flow.flowDist[p]);
     z.flowMax = z.flowMin + 600;
     z.syncTimeRemainingSec = delay;
@@ -165,6 +187,14 @@ void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshDat
     const auto& poly = nav.polys[p];
     for (int e = 0; e < poly.vertCount; ++e) {
         const auto q = poly.neighbors[e];
+        bool onSpan = false;
+        for (uint8_t i = 0; i < z.blockedPolyCount; ++i) {
+            if (z.blockedPolys[i] == q) {
+                onSpan = true;
+                break;
+            }
+        }
+        if (onSpan) continue;
         if (q < nav.polyCount && flow.flowDist[q] > z.flowMin && flow.flowDist[q] <= z.flowMax) {
             upstream = q;
             break;
@@ -190,6 +220,8 @@ void ReleaseZone(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, SmartZone& z) {
     z.released = true;
     z.syncTimeRemainingSec = 0;
     Open(flow, z.doorPoly, BlockedDoor);
+    for (uint8_t i = 0; i < z.blockedPolyCount && i < SmartZone::kMaxZonePolys; ++i)
+        Open(flow, z.blockedPolys[i], BlockedDoor);
     InvalidateObject(reg, z.defendObjectIdx);
 }
 

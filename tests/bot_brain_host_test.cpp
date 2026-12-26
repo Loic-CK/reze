@@ -572,7 +572,8 @@ void Runtime() {
     button.activatorPos = {150,50,36}; OnRoundStart(); tick(15.93);
     CHECK(commands[1].hasAimPos && !commands[1].use);
     button.activatorPos = {122,50,36}; OnRoundStart(); tick(15.96);
-    CHECK(commands[1].use);
+    CHECK(!commands[1].use); // 10 Hz IN_USE pulse off half-cycle at 15.96s
+    tickAll(16.01); CHECK(commands[1].use); // rising-edge on half-cycle inside dist <= 72
     button.activatorPos = {50,75,36};
     OnRoundStart(); CHECK(StartRecording()); tick(16);
     CHECK(GetStatus().zoneCount == 1 && commands[1].use && commands[1].hasAimPos);

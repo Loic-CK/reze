@@ -40,6 +40,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Honored rotating drawbridge travel times and open-span blocking, padded
+  lethal hazard carving by full player radius, pulsed `IN_USE`, gated
+  downstream barriers behind unreleased zones, extended water-exit air
+  timeout, and armed short-runway lip upward jumps:
+  - Added `openDurationSec`, `openMins`, `openMaxs`, and `hasOpenSpan` to
+    `BspDoorInfo` (`native/src/engine_api.h`) and computed them from
+    `func_door_rotating` `distance`/`speed` and rotated brush bounds in
+    `native/src/world/bsp_causal.cpp`.
+  - Extended `SmartZone` (`native/src/bots/brain/tactical_types.h`) and
+    `smart_objects.cpp` to block all passable polygons on an unreleased
+    drawbridge open span, keep `DefendChoke` off the span, hold the zone for
+    `openDurationSec` after activation, and release every blocked polygon
+    symmetrically in `ReleaseZone()`.
+  - Skipped `ShootBarrier` and `PressTrigger` targets sitting on a
+    `BlockedDoor` or downstream of an unreleased `SmartZone` in
+    `native/src/bots/brain/iaus.cpp`, and pulsed `cmd.use` at `10 Hz` in
+    `native/src/bots/brain/brain_host.cpp` to emit GoldSrc `FCAP_IMPULSE_USE`
+    rising edges (eliminating `ze_potc_fabi_30s` `so#2` stall loops
+    `13.48% → 0.10%`, cutting `ze_potc_fabi` `20s` `so_to` `8 → 4`,
+    `tort` `738× → 51.2×`, and keeping `lk_fail=0`).
+  - Padded `lethalHazards` carving in `native/src/bots/brain/nav_baker.cpp`
+    by `kPlayerRadius` (`16u`), raised `inWaterExit` `AirControl` timeout
+    floor to `1.8s`, and added `lipUp` short-runway upward-jump arming in
+    `native/src/bots/brain/traversal_fsm.h` (driving `ze_jurassicpark4` S2
+    link failures to a new low of **`6`** and S1 to **`4`** with `stall`
+    `0.01–0.02%`, and slashing `ze_parkour_fabi` `lk#24`/`lk#112`/`lk#1006`
+    from `43/32/25` down to **`2/2/0`** with `deaths=0`).
+  - Added regression tests `TestDrawbridgeOpenDurationAndSpan`
+    (`tests/native_world_host_test.cpp`), `DrawbridgeSpanBlocking` and
+    `BarrierBehindLockedDoorIgnored` (`tests/bot_tactics_host_test.cpp`),
+    `WaterExitAirControlAllowsExtraTime` and
+    `ShortRunwayUpwardJumpArmsAtLip`
+    (`native/src/bots/brain/traversal_fsm.cpp`), updated
+    `AlwaysActiveLethalHurtCarvedOut` (`tests/nav_baker_extra_tests.h`),
+    and verified both half-cycles of the `10 Hz` `IN_USE` pulse in
+    `tests/bot_brain_host_test.cpp`.
 - Added `SF_DOOR_USE_ONLY` lever activators, always-active lethal
   `trigger_hurt` nav carving, and `BuildSpeed` early-airborne protection:
   - Added `IsUseDoorLever()` in `native/src/world/bsp_causal.cpp` so

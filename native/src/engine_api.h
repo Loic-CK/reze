@@ -342,6 +342,10 @@ struct BspDoorInfo {
     bool useOnly = false;
     bool passable = false;
     float waitSec = 0.0f;
+    float openDurationSec = 0.0f;
+    Vec3 openMins{};
+    Vec3 openMaxs{};
+    bool hasOpenSpan = false;
     std::vector<BspActivatorLink> activators;
 };
 

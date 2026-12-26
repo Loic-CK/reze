@@ -656,7 +656,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
                     cmd.fire = !tr.startSolid && !tr.allSolid &&
                                (obj.entityId >= 0 ? tr.hitEnt == obj.entityId : tr.fraction >= .99f);
                 }
-                cmd.use = use && dist <= 72;
+                cmd.use = use && dist <= 72 && (static_cast<int>(h.lastTick * 20.0) & 1) == 0;
             }
         }
     }

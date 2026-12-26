@@ -295,5 +295,45 @@ constexpr bool BuildSpeedAirborneFarBeforeStartStaysInBuildSpeed() {
 }
 static_assert(BuildSpeedAirborneFarBeforeStartStaysInBuildSpeed());
 
+constexpr bool WaterExitAirControlAllowsExtraTime() {
+    constexpr OffMeshLink exit{.start={0,0,0}, .end={0,64,48}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState sWet;
+    StartTraversal(sWet, OrientLink(exit, 21, 1, 2), /*inWater=*/true);
+    sWet.phase = TraversalPhase::AirControl;
+    sWet.stateTimeSec = 1.4f;
+    const auto wetOut = StepTraversalFsm(sWet, {
+        .pos={0.f,20.f,32.f}, .vel={0.f,120.f,80.f}, .curPoly=1,
+        .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f,
+    });
+    if (!wetOut.active || sWet.phase != TraversalPhase::AirControl) return false;
+    TraversalState sDry;
+    StartTraversal(sDry, OrientLink(exit, 21, 1, 2), /*inWater=*/false);
+    sDry.phase = TraversalPhase::AirControl;
+    sDry.stateTimeSec = 1.25f;
+    const auto dryOut = StepTraversalFsm(sDry, {
+        .pos={0.f,20.f,32.f}, .vel={0.f,120.f,80.f}, .curPoly=1,
+        .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return dryOut.active && sDry.phase == TraversalPhase::ConfirmSupport;
+}
+static_assert(WaterExitAirControlAllowsExtraTime());
+
+constexpr bool ShortRunwayUpwardJumpArmsAtLip() {
+    constexpr OffMeshLink jump{.start={1039,393,-111}, .end={991,393,-59}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    auto link = OrientLink(jump, 22, 1, 2);
+    link.crouchStart = false;
+    TraversalState s;
+    StartTraversal(s, link, false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {
+        .pos={1033.f,385.f,-111.f}, .vel={-67.f,0.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return out.active && s.phase == TraversalPhase::ArmJump;
+}
+static_assert(ShortRunwayUpwardJumpArmsAtLip());
+
 } // namespace
 } // namespace reze::bot_brain

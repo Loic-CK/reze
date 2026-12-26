@@ -271,6 +271,21 @@ Bid HumanBid(const NavMeshData& nav, const NavMeshFlowSoA& flow, const SmartObje
         const float proximity = EvaluateCurve({CurveType::Linear,-1.f / radius,1,0,1}, distance);
         if (o.activityTag != DefendChoke && proximity <= 0) continue;
         Bid bid{Action::PressTrigger, i, 0, o.linkedPoly, o.pos};
+        if (o.activityTag == ShootBarrier || o.activityTag == PressTrigger) {
+            bool behindLockedZone = false;
+            for (int zi = 0; zi < reg.zoneCount && zi < kMaxSmartZones; ++zi) {
+                const auto& z = reg.zones[zi];
+                if (z.released || z.doorPoly >= nav.polyCount || z.primaryObjectIdx == i) continue;
+                const bool onLockedDoor = (flow.polyFlags[o.linkedPoly] & BlockedDoor) != 0;
+                const bool downstream = std::isfinite(bot.flowDist) && std::isfinite(flow.flowDist[o.linkedPoly]) &&
+                                        bot.flowDist >= z.flowMin && flow.flowDist[o.linkedPoly] < z.flowMin - 16.f;
+                if (onLockedDoor || downstream) {
+                    behindLockedZone = true;
+                    break;
+                }
+            }
+            if (behindLockedZone) continue;
+        }
         switch (o.activityTag) {
         case PressTrigger:
             bid.score = std::max(0.f, profile.triggerBias) *

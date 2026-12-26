@@ -303,6 +303,31 @@ void TestBspUseDoorLever() {
     }
 }
 
+void TestDrawbridgeOpenDurationAndSpan() {
+    std::vector<reze::BspModelBounds> models(2);
+    models[1].mins = {-10.0f, -111.0f, -6.0f};
+    models[1].maxs = {10.0f, 110.0f, 340.0f};
+
+    const std::string lump =
+        "{ \"classname\" \"func_door_rotating\" \"targetname\" \"drawbridge\" "
+        "\"model\" \"*1\" \"origin\" \"1213 -479 1680\" "
+        "\"distance\" \"90\" \"speed\" \"5\" \"spawnflags\" \"146\" }\n";
+
+    std::vector<reze::BspEntityInfo> ents;
+    reze::bsp::detail::ParseEntityLump(lump, models, ents);
+    CHECK(ents.size() == 1);
+
+    reze::BspCausalGraph causal;
+    reze::bsp::detail::ExtractCausalGraph(ents, causal);
+    CHECK(causal.doors.size() == 1);
+    if (causal.doors.size() == 1) {
+        const auto& d = causal.doors[0];
+        CHECK(Near(d.openDurationSec, 18.0f));
+        CHECK(d.hasOpenSpan);
+        CHECK(d.openMins.x < 900.0f && d.openMaxs.x > 1200.0f);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // stripper: filter/modify/add cascading rules, worldspawn+player protection,
 // wildcard matching, and the no-mutation -> nullptr contract.
@@ -478,6 +503,7 @@ int main() {
     TestBspEntityParsing();
     TestBspCausalGraph();
     TestBspUseDoorLever();
+    TestDrawbridgeOpenDurationAndSpan();
     TestStripperRules();
     TestUnprecacherRules();
 
