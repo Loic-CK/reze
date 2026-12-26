@@ -130,6 +130,8 @@ void Landing() {
         if (vel.z < 0 && pos.z <= bank.z) break;
     }
     CHECK(vel.z < 0 && pos.z <= bank.z && (pos-bank).length2D() < 10 && vel.length2D() < 30);
+    const auto ledgeWish = ComputeAirControlWishVelocity({289,1854,392},{195,87,156},{311,1825,208},250);
+    CHECK(ledgeWish.x >= -10.f);
 }
 void Traversal() {
     using enum TraversalPhase;

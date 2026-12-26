@@ -721,7 +721,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     bool shootingBlockingBreakable = false;
     if (!ladderActive && !cmd.fire && m.stuckSec >= .2f && cmd.wishVelocity.length2D() > 10.f) {
         Vec3 blockAim{};
-        if (ProbeForwardBlockingBreakable(id, cmd.wishVelocity, blockAim)) {
+        if (ProbeStuckBreakable(id, cmd.wishVelocity, lowPassage, blockAim)) {
             cmd.hasAimPos = true; cmd.allowCombatAim = false; cmd.aimPos = blockAim;
             cmd.fire = shootingBlockingBreakable = true;
         }

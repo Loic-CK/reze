@@ -402,10 +402,17 @@ void RecordBotMotorAck(int id, const BotMotorAck& ack) { acks[id] = ack; }
 bool GetBotMotorAck(int id, BotMotorAck& out) { out = acks[id]; return out.msec != 0; }
 void ClearAllBotMotorCommands() { commands.fill({}); acks.fill({}); }
 int barrierHit = -1;
+bool overheadOnly = false;
 TraceLineResult TraceLine(const Vec3& eye, const Vec3& end, int id, bool ignoreMonsters) {
     if (id == 1 || id == 32) {
-        CHECK(ignoreMonsters && Near(eye.z, 53.f + (id == 1 ? botOffset.z : 0.f)));
+        CHECK(ignoreMonsters && Near(eye.z, (crouched ? 35.f : 53.f) + (id == 1 ? botOffset.z : 0.f)));
         TraceLineResult tr;
+        if (overheadOnly && end.z <= eye.z + 50.f) {
+            tr.hitEnt = -1;
+            tr.fraction = 1.f;
+            tr.endPos = end;
+            return tr;
+        }
         tr.hitEnt = barrierHit;
         tr.fraction = barrierHit < 0 ? 1.f : .25f;
         tr.endPos = eye + (end - eye) * tr.fraction;
@@ -795,6 +802,13 @@ void Runtime() {
     tickAll(41.01); tickAll(41.5);
     CHECK(commands[1].active && !commands[1].jump && !commands[1].crouch && commands[1].wishVelocity.length2D() > 200);
     botOffset = {}; airborne = false; OnMapEnd();
+    // Overhead breakable inside a CrouchOnly passage is probed and fired at when stuck.
+    mesh = Grid(3,1); mesh.polys[0].flags |= CrouchOnly; loadMesh("crouchoverhead");
+    botOffset = {}; botVel = {}; airborne = false; crouched = true;
+    reze::engine::barrierHit = 61; mockEntHp = 50; reze::engine::overheadOnly = true;
+    tickAll(42.0); tickAll(42.5);
+    CHECK(commands[1].fire && commands[1].hasAimPos && commands[1].aimPos.z > 50.f && !commands[1].jump);
+    reze::engine::overheadOnly = false; reze::engine::barrierHit = -1; mockEntHp = 100.f; crouched = false; OnMapEnd();
     TraversalState ws{.phase=TraversalPhase::AirControl,.startPoly=0,.endPoly=1,.start={0,0,-20},.end={64,0,0},.active=true,.inWaterExit=true};
     auto wo = StepTraversalFsm(ws,{.pos={32,0,-10},.vel={200,0,0},.onGround=false,.inWater=true,.maxSpeed=250,.dt=.02f});
     CHECK(wo.active && Near(wo.wishVelocity.x,250,.1f) && wo.jump && wo.crouch);

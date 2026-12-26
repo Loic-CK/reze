@@ -254,10 +254,12 @@ void SampleEdge(const BspCollisionData& col, const Grid& g, const NavMeshData& n
         for (int attempt = 0; attempt < (col.hasClipnodes ? 5 : 1); ++attempt) {
             Vec3 a = start, b = finish;
             if (col.hasClipnodes) {
-                constexpr float inset[][2] = {{1,1},{1,.5f},{1,0},{0,1},{0,0}};
-                int k = ledge ? attempt : 4-attempt;
-                if (!Water(from)) a.*axis -= sign*back*inset[k][up ? 0 : 1];
-                if (!Water(to)) b.*axis += sign*into*inset[k][up ? 1 : 0];
+                constexpr float ledgeInset[][2] = {{1,1},{1,.5f},{1,0},{0,1},{0,0}};
+                constexpr float gapInset[][2] = {{0,1},{0,.5f},{0,0},{1,1},{1,0}};
+                const float aInset = ledge ? ledgeInset[attempt][up ? 0 : 1] : gapInset[attempt][0];
+                const float bInset = ledge ? ledgeInset[attempt][up ? 1 : 0] : gapInset[attempt][1];
+                if (!Water(from)) a.*axis -= sign*back*aInset;
+                if (!Water(to)) b.*axis += sign*into*bInset;
             } else if (gap <= .5f) {
                 b.*axis += sign*into;
                 if (up) a.*axis -= sign*back;

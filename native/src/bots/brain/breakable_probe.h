@@ -37,4 +37,15 @@ inline bool ProbeForwardBlockingBreakable(int id, Vec3 wishDir, Vec3& outAimPos)
     return true;
 }
 
+inline bool ProbeStuckBreakable(int id, Vec3 wishDir, bool checkOverhead, Vec3& outAimPos) {
+    if (ProbeForwardBlockingBreakable(id, wishDir, outAimPos)) return true;
+    if (!checkOverhead) return false;
+    const Vec3 eye = engine::GetPlayerOrigin(id) + engine::GetPlayerViewOfs(id);
+    const Vec3 end{eye.x, eye.y, eye.z + 72.f};
+    const auto tr = engine::TraceLine(eye, end, id, true);
+    if (!IsBreakableHit(tr)) return false;
+    outAimPos = tr.endPos;
+    return true;
+}
+
 } // namespace reze::bot_brain

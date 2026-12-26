@@ -40,6 +40,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Guarded high-altitude air control, inset non-ledge gap landings, and probed
+  stuck overhead breakables inside `CrouchOnly` passages:
+  - Added a high-altitude approach early return in
+    `native/src/bots/brain/steering.cpp` (`ComputeAirControlWishVelocity`) so
+    bots high above a lower landing ledge (`pos.z > landing.z + 48u`) still
+    short of the edge steer forward instead of reverse-braking over the void.
+  - Switched non-ledge gap-jump sampling in
+    `native/src/bots/brain/nav_baker_links.cpp` (`SampleEdge`) to `gapInset`
+    so downward gap jumps land inside the target polygon rather than on its
+    outer lip.
+  - Added `ProbeStuckBreakable` in `native/src/bots/brain/breakable_probe.h`
+    and wired it in `native/src/bots/brain/brain_host.cpp` to shoot overhead
+    breakables when stuck inside `CrouchOnly` passages.
+  - Added regression tests in `tests/bot_brain_host_test.cpp`,
+    `tests/bot_brain_steering_tests.h`, and `tests/nav_baker_host_test.cpp`.
 - Fixed premature upward ladder exits and water stuck-recovery paralysis:
   - Updated `LadderClimb` in `traversal_fsm.{h,cpp}` to keep pitching upward
     past `end.z + 2.f` and only finish climbing up once feet reach

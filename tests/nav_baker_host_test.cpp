@@ -778,12 +778,37 @@ void WideLanes() {
     nav = Bake(geom);
     CHECK(LocatePoly(nav,{549,48,0}) == LocatePoly(nav,{536,48,0}));
 }
+
+void GapJumpLandsInsideTarget() {
+    // Two platforms separated by a 48u gap with clipnodes enabled:
+    // upper launch [0,128]x[0,64] at z=128, lower landing [176,256]x[0,64] at z=0.
+    // A downward gap jump (!ledge && !up) must land solidly inside the target platform.
+    BspGeometry geom;
+    auto& t = geom.worldTriangles;
+    Floor(t,0,0,128,64,128);
+    Floor(t,176,0,256,64,0);
+    auto& col = geom.collision;
+    col.hasClipnodes = true;
+    col.solidModels.emplace_back();
+    col.solidModels[0].headnode[1] = col.solidModels[0].headnode[3] = kContentsEmpty;
+    auto nav = Bake(geom);
+    bool landedInside = false;
+    for (const auto& l : nav.offMeshLinks) {
+        if (l.type != uint8_t(OffMeshType::Jump) && l.type != uint8_t(OffMeshType::CrouchJump))
+            continue;
+        if (l.start.x <= 128.f && l.end.x >= 176.f) {
+            CHECK(l.end.x >= 184.f);
+            landedInside = true;
+        }
+    }
+    CHECK(landedInside);
+}
 } // namespace
 
 int main() {
     Reader(); Brushes(); HullBake(); WideLanes();
     Ledges(); CrouchLedge(); SpawnClimb(); SpanningForest(); LinkPriority();
-    Bridge(); Jumps(); LadderBoat(); Clearance(); CrouchPassage(); Doorway();
+    Bridge(); Jumps(); GapJumpLandsInsideTarget(); LadderBoat(); Clearance(); CrouchPassage(); Doorway();
     Islands(); Ramp(); RampCenterNotCrouch(); CoarseRamp(); Density();
     std::cout << "ALL PASS\n";
 }

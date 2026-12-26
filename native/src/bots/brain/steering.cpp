@@ -261,6 +261,10 @@ Vec3 ComputeAirControlWishVelocity(const Vec3& pos, const Vec3& vel, const Vec3&
     const Vec3 d = XY(landing-pos);
     const float dist = d.length();
     if (!std::isfinite(dist)) return {};
+    // High above a lower landing ledge and still short of it: steer onto the platform
+    // instead of reverse-braking over the void.
+    if (dist > 12.f && pos.z > landing.z + 48.f && d.dot(XY(vel)) > 0.f)
+        return d * (maxSpeed / dist);
     Vec3 vDes{};
     if (dist > 8.f) {
         const float drop = std::max(0.f,pos.z-landing.z);
