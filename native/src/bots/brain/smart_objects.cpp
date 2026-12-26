@@ -171,6 +171,7 @@ void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshDat
     z.flowMin = FiniteOrZero(flow.flowDist[p]);
     z.flowMax = z.flowMin + 600;
     z.syncTimeRemainingSec = delay;
+    z.openDurationSec = std::max(0.f, FiniteOrZero(door.openDurationSec));
     const int existing = b ? ExistingBarrier(reg, b->bspIndex) : -1;
     if (existing >= 0) z.primaryObjectIdx = static_cast<int8_t>(existing);
     else {
@@ -398,6 +399,15 @@ void OnTriggerActivated(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, int32_t 
         if (o.activityTag == PressTrigger && (o.flags & Active) &&
             ((id >= 0 && id == o.entityId) || MatchName(o, name))) Activate(reg, flow, i);
     }
+    for (int j = 0; j < reg.zoneCount && j < kMaxSmartZones; ++j) {
+        auto& z = reg.zones[j];
+        if (!z.active || z.released || z.openDurationSec <= 0.f || !Valid(reg, z.defendObjectIdx)) continue;
+        const auto& d = reg.objects[z.defendObjectIdx];
+        if ((id >= 0 && id == d.entityId) || MatchName(d, name)) {
+            z.syncTimeRemainingSec = std::max(FiniteOrZero(z.syncTimeRemainingSec), z.openDurationSec);
+            reg.objects[z.defendObjectIdx].holdRemainingSec = z.syncTimeRemainingSec;
+        }
+    }
 }
 
 void OnBreakableDamaged(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, int32_t id, float hp) {
@@ -432,6 +442,16 @@ void TickSmartZones(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, float dtSec)
         else if (Valid(reg, z.defendObjectIdx))
             reg.objects[z.defendObjectIdx].holdRemainingSec = z.syncTimeRemainingSec;
     }
+}
+
+bool IsLockedZoneSpan(const SmartObjectRegistry& reg, uint16_t poly) {
+    for (int i = 0; i < reg.zoneCount && i < kMaxSmartZones; ++i) {
+        const auto& z = reg.zones[i];
+        if (z.released) continue;
+        for (uint8_t k = 0; k < z.blockedPolyCount && k < SmartZone::kMaxZonePolys; ++k)
+            if (z.blockedPolys[k] == poly) return true;
+    }
+    return false;
 }
 
 } // namespace reze::bot_brain

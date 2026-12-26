@@ -345,8 +345,9 @@ size_t Think(HostState& h, double now, LaserObstacle (&obs)[16], bool& ranSlowTh
         const auto& z = h.reg.zones[i];
         if (z.active && !z.released) {
             hasZone = true;
-            zoneMin = std::min(zoneMin, z.flowMin);
-            zoneMax = std::max(zoneMax, z.flowMax);
+            const float base = z.doorPoly < h.nav.polyCount && std::isfinite(h.flow.flowDist[z.doorPoly])
+                ? h.flow.flowDist[z.doorPoly] : z.flowMin;
+            zoneMin = std::min(zoneMin, base); zoneMax = std::max(zoneMax, base + std::max(0.f, z.flowMax - z.flowMin));
         }
     }
     if (hasZone) {
@@ -394,9 +395,11 @@ Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now, bool& a
         m.corridorLinks[0] = kInvalidLink;
         path[m.len++] = d.goalPoly;
     }
+    bool stoppedAtSpan = false;
     while (m.len <= 16 && (!directed || path[m.len-1] != goal)) {
         const auto next = h.flow.nextPoly[path[m.len-1]];
         if (next >= h.nav.polyCount || next == path[m.len-1] || (detour && next == p)) break;
+        if (IsLockedZoneSpan(h.reg, next) && !IsLockedZoneSpan(h.reg, p)) { stoppedAtSpan = true; break; }
         m.corridorLinks[m.len-1] = h.flow.nextLink[path[m.len-1]];
         path[m.len++] = next;
     }
@@ -409,7 +412,7 @@ Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now, bool& a
         h.flow.flowDist[goal] <= h.flow.flowDist[tail];
     const bool incomplete = directed ? (tail != goal && !flowAdvancing)
                                      : (m.len == 1 && !h.flow.isGoal[p]);
-    if (!detour && (stuck || incomplete) && now >= m.nextSearch && astarBudget) {
+    if (!detour && (stuck || incomplete) && now >= m.nextSearch && astarBudget && !(stoppedAtSpan && !directed)) {
         astarBudget = false;
         // A* writes a link for every polygon, even when the motor keeps just a prefix.
         auto* links = h.nav.polyCount <= kCorridorCap ? m.corridorLinks : h.routeLinks;

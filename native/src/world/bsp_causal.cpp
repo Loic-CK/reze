@@ -182,7 +182,15 @@ void ExtractCausalGraph(std::vector<BspEntityInfo>& entities, BspCausalGraph& ou
                     link.activatorTargetname = uEnt.targetname;
                     link.activatorPos = uEnt.centroid;
                     link.method = ClassifyActivationMethod(uEnt, uCls);
-                    link.totalDelaySec = totalDelay;
+                    float leverTravel = 0.0f;
+                    if (uCls == "func_door_rotating") {
+                        const float spd = GetPropFloat(uEnt, "speed", 0.0f);
+                        const float dst = GetPropFloat(uEnt, "distance", 0.0f);
+                        if (spd > 0.0f && std::abs(dst) > 0.0f) {
+                            leverTravel = std::clamp(std::abs(dst) / spd, 0.0f, 30.0f);
+                        }
+                    }
+                    link.totalDelaySec = totalDelay + leverTravel;
                     link.waitSec = uEnt.wait;
                     link.depth = std::max(1, nextDepth);
 

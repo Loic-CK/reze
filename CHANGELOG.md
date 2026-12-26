@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Added `func_door_rotating` activator lever travel time (`|distance|/speed`)
+  to `BspActivatorLink::totalDelaySec`, resynced active `SmartZone` hold
+  timers to `openDurationSec` when the target door `Use` fires, switched
+  `ComputeHoldDesirability` to live `flowDist[z.doorPoly]`, and guarded
+  `RetreatFlow` from walking onto unreleased drawbridge span polygons via
+  `IsLockedZoneSpan()`, cutting `ze_potc_fabi` deaths from `4–5` to `1` and
+  pushing flow to `71.1%` (median `70.5%`, breaking `*52 pirate3`).
 - Hooked `func_door` and `func_door_rotating` `CBaseEntity::Use` vtable
   entries in `InstallEntityUseHooks()` so `SF_DOOR_USE_ONLY` levers fire
   `bot_brain::OnEntityUse()` and JS `entity_use` events, and replaced stale

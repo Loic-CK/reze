@@ -860,6 +860,56 @@ void LiveDoorFlowGatesDownstreamBarrierAndAnchorsHold() {
     RunSlotAuction(n, f, inf, r, &bot, 1, 0.f, &state);
     CHECK(state.activeAction == A::ShootBarrier);
 }
+
+void DoorUseResyncsActiveZoneAndLockedSpanQuery() {
+    auto n = Grid(6, 1, 100.f, 100.f);
+    NavMeshFlowSoA f;
+    InitFlowState(n, f);
+    uint16_t goal = 5;
+    RebuildFlowField(n, f, &goal, 1);
+
+    BspCausalGraph graph;
+    auto& d = graph.doors.emplace_back();
+    d.bspIndex = 90;
+    d.targetname = "wrota";
+    d.centroid = n.polys[1].center;
+    d.mins = {100.f, 0.f, -6.f};
+    d.maxs = {200.f, 100.f, 340.f};
+    d.openDurationSec = 18.f;
+    d.hasOpenSpan = true;
+    d.openMins = {150.f, 0.f, -10.f};
+    d.openMaxs = {490.f, 100.f, 10.f};
+    auto& a = d.activators.emplace_back();
+    a.activatorBspIndex = 91;
+    a.activatorTargetname = "lever";
+    a.activatorPos = n.polys[0].center;
+    a.method = BspActivationMethod::Use;
+    a.totalDelaySec = 2.5f;
+
+    SmartObjectRegistry r;
+    SynthesizeSmartObjects(graph, n, f, r);
+    CHECK(r.zoneCount == 1);
+    const auto& z = r.zones[0];
+    CHECK(z.blockedPolyCount > 0);
+    const uint16_t spanPoly = z.blockedPolys[0];
+    CHECK(IsLockedZoneSpan(r, spanPoly));
+
+    OnTriggerActivated(r, f, -1, "wrota");
+    CHECK(!z.active);
+
+    OnTriggerActivated(r, f, -1, "lever");
+    CHECK(z.active && std::abs(z.syncTimeRemainingSec - 20.5f) < 0.01f);
+
+    TickSmartZones(r, f, 5.0f);
+    CHECK(std::abs(z.syncTimeRemainingSec - 15.5f) < 0.01f);
+
+    OnTriggerActivated(r, f, -1, "wrota");
+    CHECK(std::abs(z.syncTimeRemainingSec - 18.0f) < 0.01f);
+    CHECK(std::abs(r.objects[z.defendObjectIdx].holdRemainingSec - 18.0f) < 0.01f);
+
+    TickSmartZones(r, f, 18.1f);
+    CHECK(z.released && !IsLockedZoneSpan(r, spanPoly));
+}
 } // namespace
 
 int main() {
@@ -876,5 +926,6 @@ int main() {
     DrawbridgeSpanBlocking();
     BarrierBehindLockedDoorIgnored();
     LiveDoorFlowGatesDownstreamBarrierAndAnchorsHold();
+    DoorUseResyncsActiveZoneAndLockedSpanQuery();
     std::puts("ALL PASS");
 }

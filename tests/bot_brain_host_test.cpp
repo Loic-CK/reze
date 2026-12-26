@@ -820,6 +820,27 @@ void Runtime() {
     TraversalState ws{.phase=TraversalPhase::AirControl,.startPoly=0,.endPoly=1,.start={0,0,-20},.end={64,0,0},.active=true,.inWaterExit=true};
     auto wo = StepTraversalFsm(ws,{.pos={32,0,-10},.vel={200,0,0},.onGround=false,.inWater=true,.maxSpeed=250,.dt=.02f});
     CHECK(wo.active && Near(wo.wishVelocity.x,250,.1f) && wo.jump && wo.crouch);
+    // Drawbridge span: RetreatFlow stops upstream of an unreleased SmartZone span and resumes after release.
+    mapData = {};
+    auto& brEnt = mapData.entities.emplace_back();
+    brEnt.bspIndex = 5; brEnt.model = "*3"; brEnt.classname = "func_button";
+    auto& brDoor = mapData.causal.doors.emplace_back();
+    brDoor.centroid = {250,50,0}; brDoor.hasOpenSpan = true;
+    brDoor.openMins = {100,0,-10}; brDoor.openMaxs = {200,100,10};
+    auto& brAct = brDoor.activators.emplace_back();
+    brAct.totalDelaySec = 2; brAct.activatorBspIndex = brEnt.bspIndex;
+    brAct.activatorTargetname = "bridge"; brAct.activatorPos = {50,50,36};
+    brAct.method = reze::BspActivationMethod::Use;
+    mesh = Grid(4,1); botOffset = {}; botVel = {}; airborne = crouched = false;
+    loadMesh("drawbridge"); mockHp = 1;
+    CHECK(SetProfile({.combatSprintSuppress=1}));
+    tickAll(43.0);
+    OnEntityUse(99, "bridge");
+    tickAll(43.15);
+    CHECK(GetStatus().zoneCount == 1 && commands[1].active && commands[1].wishVelocity.x < 10.f);
+    mockHp = 100.f; tickAll(45.5);
+    CHECK(commands[1].active && commands[1].wishVelocity.x > 240.f);
+    CHECK(SetProfile({})); mapData = {}; OnMapEnd();
     fs::remove_all(dir);
 }
 } // namespace

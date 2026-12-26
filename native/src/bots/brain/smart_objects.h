@@ -18,5 +18,6 @@ void OnTriggerActivated(SmartObjectRegistry& reg, NavMeshFlowSoA& flow,
 void OnBreakableDamaged(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, int32_t entityId, float remainingHp);
 void OnBreakableKilled(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, int32_t entityId);
 void TickSmartZones(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, float dtSec);
+bool IsLockedZoneSpan(const SmartObjectRegistry& reg, uint16_t poly);
 
 } // namespace reze::bot_brain
