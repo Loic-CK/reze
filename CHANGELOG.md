@@ -40,6 +40,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed floor-level ladder mounting, high upward jump clearance, and deep
+  cliff-dive air-control reverse braking:
+  - Updated `LadderClimb` in `native/src/bots/brain/traversal_fsm.h` to aim at
+    eye level (`+53u`) on far approach and pre-pitch upward (`+180u`) within
+    `28u` of the ladder face so floor-level ladders lift off immediately on
+    contact (dropping `ze_parkour_fabi` `lk#0`/`lk#2` failures from `9` to
+    `0`, `stall` from `1.04%` to `0.08%`, `so_to` from `12` to `6`, and
+    lifting `trig` from `5` to `13`).
+  - Enabled in-air crouching for non-crouch high upward jumps
+    (`end.z > start.z + 32u`) while below `end.z + 8u` in `traversal_fsm.h`
+    (cutting `ze_parkour_fabi` `lk#30` failures from `9` to `4`).
+  - Added a deep-drop coast guard in `native/src/bots/brain/steering.cpp`
+    (`ComputeAirControlWishVelocity`) so bots high above a deep drop
+    (`pos.z > landing.z + 128u`, `vel.z > -100`) coast past the lip instead
+    of reverse-braking back onto the cliff (halving `ze_potc_fabi` tortuosity
+    `636.8× → 340.9×` with `85.1%` median flow and `3` link failures).
+  - Updated `LadderMountAimAndSpeed()`, added `HighUpwardJumpCrouchesInAir()`
+    in `native/src/bots/brain/traversal_fsm.cpp`, and added the `diveWish`
+    regression check in `tests/bot_brain_steering_tests.h`.
 - Fixed navbaker surface Z spikes, floating 3D water stamping, narrow/overhang
   off-mesh drops, and cliff counter-braking:
   - Added `Span::surfLow` across `native/src/bots/brain/nav_baker_internal.h`

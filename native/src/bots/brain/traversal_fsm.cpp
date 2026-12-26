@@ -98,13 +98,20 @@ constexpr bool LadderMountAimAndSpeed() {
         .pos={0,-40,0}, .vel={}, .curPoly=3, .onGround=true, .inWater=false,
         .maxSpeed=250.f, .dt=.01f, .nextSeq=1, .onLadder=false,
     });
-    if (!approach.active || !approach.hasAimPos || approach.aimPos.z != 16.f) return false;
+    if (!approach.active || !approach.hasAimPos || approach.aimPos.z != 53.f) return false;
     if (approach.wishVelocity.y <= 0.f || approach.wishVelocity.y >= 250.f) return false;
+    TraversalState sClose;
+    StartTraversal(sClose, OrientLink(ladder, 10, 3, 4), false);
+    const auto close = StepTraversalFsm(sClose, {
+        .pos={0,-20,0}, .vel={}, .curPoly=3, .onGround=true, .inWater=false,
+        .maxSpeed=250.f, .dt=.01f, .nextSeq=2, .onLadder=false,
+    });
+    if (!close.active || !close.hasAimPos || close.aimPos.z != 180.f) return false;
     TraversalState sClimb;
     StartTraversal(sClimb, OrientLink(ladder, 10, 3, 4), false);
     const auto climb = StepTraversalFsm(sClimb, {
         .pos={0,0,10}, .vel={}, .curPoly=3, .onGround=false, .inWater=false,
-        .maxSpeed=250.f, .dt=.01f, .nextSeq=2, .onLadder=true,
+        .maxSpeed=250.f, .dt=.01f, .nextSeq=3, .onLadder=true,
     });
     return climb.active && climb.hasAimPos && climb.aimPos.z == 190.f;
 }
@@ -128,5 +135,25 @@ constexpr bool LadderUpDoesNotExitBelowTopLedge() {
     return top.succeeded && !top.failed && !top.active && !s.active;
 }
 static_assert(LadderUpDoesNotExitBelowTopLedge());
+
+constexpr bool HighUpwardJumpCrouchesInAir() {
+    constexpr OffMeshLink jump{.start={0,0,-59}, .end={0,56,-16}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(jump, 12, 1, 2), false);
+    if (s.needsCrouch) return false;
+    s.phase = TraversalPhase::AirControl;
+    const auto rising = StepTraversalFsm(s, {
+        .pos={0,20,-20}, .vel={0,200,120}, .curPoly=1, .onGround=false, .inWater=false,
+        .maxSpeed=250.f, .dt=.01f,
+    });
+    if (!rising.active || !rising.crouch) return false;
+    const auto above = StepTraversalFsm(s, {
+        .pos={0,40,-5}, .vel={0,200,20}, .curPoly=1, .onGround=false, .inWater=false,
+        .maxSpeed=250.f, .dt=.01f,
+    });
+    return above.active && !above.crouch;
+}
+static_assert(HighUpwardJumpCrouchesInAir());
 } // namespace
 } // namespace reze::bot_brain

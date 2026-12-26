@@ -269,6 +269,10 @@ Vec3 ComputeAirControlWishVelocity(const Vec3& pos, const Vec3& vel, const Vec3&
     // instead of reverse-braking over the void.
     if (dist > 12.f && pos.z > landing.z + 48.f && d.dot(XY(vel)) > 0.f)
         return d * (maxSpeed / dist);
+    // High above a deep drop and still rising/clearing the takeoff lip: coast past the edge
+    // instead of reverse-braking back onto the cliff.
+    if (pos.z > landing.z + 128.f && vel.z > -100.f && d.dot(XY(vel)) <= 0.f)
+        return {};
     Vec3 vDes{};
     if (dist > 8.f) {
         const float drop = std::max(0.f,pos.z-landing.z);

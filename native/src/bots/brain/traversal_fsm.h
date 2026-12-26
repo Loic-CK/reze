@@ -219,10 +219,12 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         if (s.inWaterExit || in.inWater || (s.end.z > s.start.z + 4.f && in.pos.z < s.end.z + 8.f)) {
             const Vec3 toEnd = xy(s.end - in.pos);
             out.wishVelocity = (lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir) * in.maxSpeed;
-        } else {
+        } else if (!std::is_constant_evaluated()) {
             out.wishVelocity = ComputeAirControlWishVelocity(in.pos, in.vel, s.end, in.maxSpeed);
         }
-        out.crouch = s.needsCrouch || (s.inWaterExit && in.pos.z >= s.end.z - kStepHeight);
+        out.crouch = s.needsCrouch
+                     || (s.end.z > s.start.z + 32.f && in.pos.z < s.end.z + 8.f)
+                     || (s.inWaterExit && in.pos.z >= s.end.z - kStepHeight);
         out.jump = s.inWaterExit && in.pos.z < s.end.z + 8.f;
         const float drop = std::max(0.f, s.start.z - s.end.z);
         const float timeout = std::clamp(.75f + csqrt(2.f*drop/kDefaultGravity), 1.2f, 3.8f);
@@ -248,14 +250,15 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const Vec3 steerVec = xy(approaching ? s.start - in.pos : s.end - in.pos);
         const float approachSpeed = approaching ? std::clamp(len2D(steerVec) * 3.f, std::min(90.f, in.maxSpeed), in.maxSpeed) : in.maxSpeed;
         out.wishVelocity = (lenSq(steerVec) > 1e-4f ? norm(steerVec) : dir) * approachSpeed;
-        if (!in.onLadder) {
-            out.aimPos = {s.end.x, s.end.y, in.pos.z + 16.f};
+        const bool closeToLadder = len2D(in.pos - s.end) <= 28.f;
+        if (!in.onLadder && !closeToLadder) {
+            out.aimPos = {s.end.x, s.end.y, in.pos.z + 53.f};
         } else if (climbingUp && in.pos.z < s.end.z + 2.f) {
             out.aimPos = {s.end.x, s.end.y, in.pos.z + 180.f};
         } else if (!climbingUp && in.pos.z > s.end.z + 12.f) {
             out.aimPos = {s.end.x, s.end.y, in.pos.z - 180.f};
         } else {
-            out.aimPos = {s.end.x, s.end.y, s.end.z + 16.f};
+            out.aimPos = {s.end.x, s.end.y, s.end.z + 53.f};
         }
         out.hasAimPos = true;
         out.jump = false;
