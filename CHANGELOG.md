@@ -40,6 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Gated stuck-recovery `cmd.jump` on `!inAir` (`ApplyStuckJumpCrouch` in
+  `nav_io.h` / `brain_host.cpp`) so airborne bots no longer auto-trigger
+  human double-jump rockets into walls/door frames (`ze_parkour_fabi`
+  `p=540/541` max Z `264->131`, deaths `1->0`, `p=540` stuck `225–286->0`),
+  added `±20u` pitched center rays to `ProbeForwardBlockingBreakable` for
+  off-eye-level planks (`ze_potc_fabi` 55s `100.0/99.2%`, `lk=0`, `dth=0`),
+  and added `wallBlockedUp` in `BuildSpeed` so bots pressed flat against a
+  vertical step wall arm upward jumps at `0.25s` (`ze_jurassicpark4` s2
+  `lk=30` `4->0`, `p=890` stuck `41->0`).
 - Active swing-arc evacuation for rotating `RequiresUse` activators and earlier
   stuck back-out (`UseTriggerYieldWish`, `SelectHoldWish`, `sweepOrigin` /
   `sweepClearRadius`, 3-tier `RecoveryDirection`): propagated

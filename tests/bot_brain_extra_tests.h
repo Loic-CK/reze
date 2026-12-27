@@ -158,3 +158,17 @@ void TestSelectHoldWishPrioritizesTriggerYieldOverBridgeStop() {
     const Vec3 wBrake = SelectHoldWish(false, false, {-187.5f, 0.f, 0.f}, {120.f, 0.f, 0.f}, 250.f);
     CHECK(wBrake.x < -100.f);
 }
+
+void TestApplyStuckJumpCrouchGatesAirborneJump() {
+    bool j = false, c = false;
+    ApplyStuckJumpCrouch(false, false, j, c);
+    CHECK(j && c);
+
+    j = false; c = false;
+    ApplyStuckJumpCrouch(false, true, j, c);
+    CHECK(!j && c);
+
+    j = false; c = false;
+    ApplyStuckJumpCrouch(true, false, j, c);
+    CHECK(!j && !c);
+}

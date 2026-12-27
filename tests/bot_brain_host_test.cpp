@@ -950,11 +950,11 @@ void Runtime() {
     CHECK(commands[1].active && !commands[1].jump && !commands[1].crouch);
     botVel = {}; tickAll(49.6); tickAll(50.1);
     const Vec3 stuck0 = commands[1].wishVelocity;
-    CHECK(commands[1].active && commands[1].jump && commands[1].crouch);
+    CHECK(commands[1].active && !commands[1].jump && commands[1].crouch);
     botVel = {0,0,210.f}; tickAll(50.2);
-    CHECK(commands[1].active && commands[1].jump && commands[1].crouch);
+    CHECK(commands[1].active && !commands[1].jump && commands[1].crouch);
     tickAll(50.72);
-    CHECK(commands[1].active && commands[1].jump && commands[1].crouch && commands[1].wishVelocity.dot(stuck0) < 0);
+    CHECK(commands[1].active && !commands[1].jump && commands[1].crouch && commands[1].wishVelocity.dot(stuck0) < 0);
     reze::engine::barrierHit = -1; reze::engine::overheadOnly = false;
     reze::engine::overheadHullCornerOnly = false; reze::engine::overheadOccludeSouth = false;
     reze::engine::forwardLateralOnly = false;
@@ -986,5 +986,6 @@ int main() {
     TestComputeLadderHatchYield();
     TestRecoveryDirectionBacksOutWhenWedged();
     TestSelectHoldWishPrioritizesTriggerYieldOverBridgeStop();
+    TestApplyStuckJumpCrouchGatesAirborneJump();
     std::puts("ALL PASS");
 }

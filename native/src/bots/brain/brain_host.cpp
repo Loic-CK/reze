@@ -734,7 +734,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         if (!onBeam || m.stuckSec >= 1.2f || cmd.wishVelocity.length2D() <= 10.f)
             cmd.wishVelocity = RecoveryDirection(h.nav, bot, cmd.wishVelocity.normalized(), m.stuckSec,
                                                  now, m.unstuckSide, m.lastUnstuckFlip) * speed;
-        if (!inWater) cmd.jump = cmd.crouch = true;
+        ApplyStuckJumpCrouch(inWater, inAir, cmd.jump, cmd.crouch);
     }
     const bool accepted = engine::SetBotMotorCommand(id, &cmd);
     const uint32_t bit = 1u << (id - 1);

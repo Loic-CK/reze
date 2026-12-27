@@ -100,6 +100,24 @@ inline bool ProbeForwardBlockingBreakable(int id, Vec3 wishDir, Vec3& outAimPos)
             }
         }
     }
+    if (!hasFallback) {
+        constexpr float pitchOffsets[] = {-20.f, 20.f};
+        for (float dz : pitchOffsets) {
+            const Vec3 end = eye + wishDir * 72.f + Vec3{0.f, 0.f, dz};
+            const auto tr = engine::TraceLine(eye, end, id, false);
+            if (IsBreakableHit(tr)) {
+                outAimPos = tr.endPos;
+                return true;
+            }
+            if (!hasFallback && tr.hitEnt >= 1 && tr.hitEnt <= kMaxPlayers) {
+                const auto worldTr = engine::TraceLine(eye, end, id, true);
+                if (IsBreakableHit(worldTr)) {
+                    fallbackAim = worldTr.endPos;
+                    hasFallback = true;
+                }
+            }
+        }
+    }
     if (hasFallback) {
         outAimPos = fallbackAim;
         return true;

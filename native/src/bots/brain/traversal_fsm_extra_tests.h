@@ -314,3 +314,29 @@ constexpr bool ConfirmTakeoffIgnoresDownwardStairDropOnUpwardJump() {
     return s.phase == TraversalPhase::AirControl;
 }
 static_assert(ConfirmTakeoffIgnoresDownwardStairDropOnUpwardJump());
+
+constexpr bool WallBlockedUpwardJumpArmsPromptly() {
+    constexpr OffMeshLink jump{.start={2880.f,2464.f,-384.f}, .end={2880.f,2512.f,-352.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 49, 1, 2);
+    TraversalState sEarly, sBlocked, sLat;
+    StartTraversal(sEarly, link, false);
+    sEarly.phase = TraversalPhase::BuildSpeed;
+    sEarly.stateTimeSec = 0.09f; // +0.01f dt in StepTraversalFsm => 0.10f
+    const auto earlyOut = StepTraversalFsm(sEarly, {.pos={2880.f,2464.f,-384.f}, .vel={0.f,0.f,0.f}, .curPoly=1,
+                                                    .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!earlyOut.active || earlyOut.jump || sEarly.phase != TraversalPhase::BuildSpeed) return false;
+    StartTraversal(sBlocked, link, false);
+    sBlocked.phase = TraversalPhase::BuildSpeed;
+    sBlocked.stateTimeSec = 0.25f; // +0.01f dt in StepTraversalFsm => 0.26f
+    const auto blockedOut = StepTraversalFsm(sBlocked, {.pos={2880.f,2464.f,-384.f}, .vel={0.f,0.f,0.f}, .curPoly=1,
+                                                        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    if (!blockedOut.active || !blockedOut.jump || sBlocked.phase != TraversalPhase::ArmJump) return false;
+    StartTraversal(sLat, link, false);
+    sLat.phase = TraversalPhase::BuildSpeed;
+    sLat.stateTimeSec = 0.25f; // +0.01f dt in StepTraversalFsm => 0.26f
+    const auto latOut = StepTraversalFsm(sLat, {.pos={2880.f,2464.f,-384.f}, .vel={120.f,0.f,0.f}, .curPoly=1,
+                                                .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
+    return latOut.active && !latOut.jump && sLat.phase == TraversalPhase::BuildSpeed;
+}
+static_assert(WallBlockedUpwardJumpArmsPromptly());

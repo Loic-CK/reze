@@ -160,4 +160,10 @@ inline bool ShouldApplyStuckRecovery(float stuckSec, Vec3 vel, Vec3 wishVel) {
     return (vel.x * wishVel.x + vel.y * wishVel.y) / wishLen < 80.f;
 }
 
+inline void ApplyStuckJumpCrouch(bool inWater, bool inAir, bool& jump, bool& crouch) {
+    if (inWater) return;
+    if (!inAir) jump = true;
+    crouch = true;
+}
+
 } // namespace reze::bot_brain
