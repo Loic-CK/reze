@@ -95,7 +95,7 @@ inline UpcomingLink FindUpcomingJumpLink(const NavMeshData& nav, const uint16_t*
     auto up = jump(0);
     if (len > 2 && !up.InRange(pos)) {
         auto next = jump(1);
-        if (next.InRange(pos)) return next;
+        if (next.InRange(pos) && std::abs(pos.z - next.start.z) <= kStepHeight) return next;
     }
     return up;
 }
@@ -110,7 +110,7 @@ inline UpcomingLink FindUpcomingTraversalLink(const NavMeshData& nav, const uint
     auto up = link(0);
     if (len > 2 && !up.InRange(pos)) {
         auto next = link(1);
-        if (next.InRange(pos)) return next;
+        if (next.InRange(pos) && std::abs(pos.z - next.start.z) <= kStepHeight) return next;
     }
     return up;
 }
@@ -311,7 +311,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             const Vec3 v2 = xy(in.vel);
             const float vAlong = dot(v2, dir);
             const Vec3 vLat = v2 - dir * vAlong;
-            if (vAlong > 40.f) out.wishVelocity = norm(v2) * (-std::min(in.maxSpeed, std::min(30.f, (vAlong - 35.f) * 0.12f)));
+            if (vAlong > 20.f) out.wishVelocity = norm(v2) * (-std::min(in.maxSpeed, std::min(30.f, (vAlong - 15.f) * 0.12f)));
             else if (lenSq(vLat) > 1225.f) out.wishVelocity = norm(vLat) * (-std::min(in.maxSpeed, std::min(25.f, (len2D(vLat) - 25.f) * 0.12f)));
             else out.wishVelocity = {};
         } else if (s.inWaterExit || in.inWater || (s.end.z > s.start.z + 4.f && in.pos.z < s.end.z + 8.f)) {

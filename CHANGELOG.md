@@ -40,6 +40,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Gated `FindUpcomingJumpLink` and `FindUpcomingTraversalLink` `link(1)`
+  lookahead on `std::abs(pos.z - next.start.z) <= kStepHeight` so bots do not
+  arm upper-deck jump links across walls before climbing, and lowered the
+  `overUpwardLedge` air-brake deadband from `40/35` to `20/15` while keeping the
+  `30 u/s` wishspeed clamp to stop coasting overshoot onto narrow ledges
+  (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`). Across `seed=42`
+  `--fast-sim` runs, total link failures dropped `38->20` (-47%):
+  `ze_jurassicpark4` s1 hit `lk=0` (`stuck 26->16`, `C=8/8`, `dth=0`),
+  `ze_jurassicpark4` s2 dropped `lk 3->2` (`100.0/100.0%`, `C=8/8`),
+  `ze_parkour_fabi` 45s cut `lk 16->9` (`100.0/99.9%`, `tort 122.5->100.6`),
+  `ze_parkour_fabi` 20s cut `lk 13->9` (`dth 1->0`), `ze_potc_fabi` 20s hit
+  `lk=0` (`74.0/73.9%`), and `ze_potc_fabi` 55s hit `lk=0` (`100.0/99.2%`,
+  `tort 224.5->30.7`, `stuck 110->82`, `div 1.53°`, `dth=0`).
 - Enabled off-mesh `LocateNearestRecoverPoly` even when aiming/crouching
   (`ShootBarrier`) and preserved off-mesh recovery headings in
   `ShouldPreserveRecoveryHeading` (`nav_io.h`, `brain_host.cpp`) so bots no
