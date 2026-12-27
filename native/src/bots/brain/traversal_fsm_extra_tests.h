@@ -191,14 +191,15 @@ constexpr bool UpwardJumpPastEndOverEndPolyDoesNotReverseOffLedge() {
     TraversalState sCoast, sLatBrake, sBothBrake, sMedBrake;
     StartTraversal(sCoast, link, false);
     sCoast.phase = TraversalPhase::AirControl;
-    const auto coastOut = StepTraversalFsm(sCoast, {.pos={714.f,2255.f,1428.f}, .vel={30.f,10.f,93.f},
+    const auto coastOut = StepTraversalFsm(sCoast, {.pos={714.f,2255.f,1428.f}, .vel={30.f,30.f,93.f},
                                                     .curPoly=835, .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
     if (!(coastOut.wishVelocity.x == 0.f && coastOut.wishVelocity.y == 0.f)) return false;
     StartTraversal(sLatBrake, link, false);
     sLatBrake.phase = TraversalPhase::AirControl;
     const auto latOut = StepTraversalFsm(sLatBrake, {.pos={714.f,2255.f,1428.f}, .vel={30.f,109.f,93.f},
                                                      .curPoly=835, .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
-    if (!(latOut.wishVelocity.y < -200.f && latOut.wishVelocity.x > -1e-3f && latOut.wishVelocity.x < 1e-3f)) return false;
+    if (!(latOut.wishVelocity.y < -100.f && latOut.wishVelocity.y > -120.f &&
+          latOut.wishVelocity.x > -1e-3f && latOut.wishVelocity.x < 1e-3f)) return false;
     StartTraversal(sBothBrake, link, false);
     sBothBrake.phase = TraversalPhase::AirControl;
     const auto bothOut = StepTraversalFsm(sBothBrake, {.pos={714.f,2255.f,1428.f}, .vel={247.f,-94.f,152.f},
@@ -208,7 +209,8 @@ constexpr bool UpwardJumpPastEndOverEndPolyDoesNotReverseOffLedge() {
     sMedBrake.phase = TraversalPhase::AirControl;
     const auto medOut = StepTraversalFsm(sMedBrake, {.pos={714.f,2255.f,1428.f}, .vel={94.f,-45.f,208.f},
                                                      .curPoly=835, .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=4});
-    return medOut.wishVelocity.x < 0.f && medOut.wishVelocity.y > 0.f;
+    return medOut.wishVelocity.x < -85.f && medOut.wishVelocity.x > -100.f &&
+           medOut.wishVelocity.y > 40.f && medOut.wishVelocity.y < 50.f;
 }
 static_assert(UpwardJumpPastEndOverEndPolyDoesNotReverseOffLedge());
 
@@ -234,3 +236,37 @@ constexpr bool LadderClimbHoldsEdgeSnapExitAndSuppressesTenUnitDrift() {
     return groundedOut.succeeded && !groundedOut.active;
 }
 static_assert(LadderClimbHoldsEdgeSnapExitAndSuppressesTenUnitDrift());
+
+constexpr bool ConfirmTakeoffReleasesJumpBeforeRetry() {
+    constexpr OffMeshLink jump{.start={0.f,0.f,0.f}, .end={64.f,0.f,32.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 45, 1, 2);
+    TraversalState s;
+    StartTraversal(s, link, false);
+    s.phase = TraversalPhase::ConfirmTakeoff;
+    const auto holdOut = StepTraversalFsm(s, {.pos={0.f,0.f,0.f}, .vel={0.f,0.f,0.f}, .curPoly=1,
+                                              .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.05f, .nextSeq=1});
+    if (!holdOut.active || !holdOut.jump || s.phase != TraversalPhase::ConfirmTakeoff) return false;
+    const auto relOut = StepTraversalFsm(s, {.pos={0.f,0.f,0.f}, .vel={0.f,0.f,0.f}, .curPoly=1,
+                                             .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.08f, .nextSeq=2});
+    return relOut.active && !relOut.jump && s.phase == TraversalPhase::ConfirmTakeoff;
+}
+static_assert(ConfirmTakeoffReleasesJumpBeforeRetry());
+
+constexpr bool AirControlCrouchTucksOnThirtyTwoUnitUpwardJump() {
+    constexpr OffMeshLink jump{.start={0.f,0.f,-384.f}, .end={64.f,0.f,-352.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 46, 1, 2);
+    TraversalState sLow, sHigh;
+    StartTraversal(sLow, link, false);
+    sLow.phase = TraversalPhase::AirControl;
+    const auto lowOut = StepTraversalFsm(sLow, {.pos={32.f,0.f,-345.f}, .vel={100.f,0.f,100.f}, .curPoly=1,
+                                                .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!lowOut.active || !lowOut.crouch) return false;
+    StartTraversal(sHigh, link, false);
+    sHigh.phase = TraversalPhase::AirControl;
+    const auto highOut = StepTraversalFsm(sHigh, {.pos={32.f,0.f,-340.f}, .vel={100.f,0.f,100.f}, .curPoly=1,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return highOut.active && !highOut.crouch;
+}
+static_assert(AirControlCrouchTucksOnThirtyTwoUnitUpwardJump());

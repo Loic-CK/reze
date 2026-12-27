@@ -299,6 +299,10 @@ inline void UseTriggerStandoffHoldsInsideUseRangeUntilTimeout() {
     CHECK(!ShouldHoldForUseTrigger(true, 70.f, 0.f));
     CHECK(!ShouldHoldForUseTrigger(true, 60.f, 0.85f));
     CHECK(!ShouldHoldForUseTrigger(false, 40.f, 0.f));
+    CHECK(ShouldHoldAfterUseTrigger(true, true, false, true));
+    CHECK(!ShouldHoldAfterUseTrigger(false, true, false, true));
+    CHECK(!ShouldHoldAfterUseTrigger(true, true, true, true));
+    CHECK(!ShouldHoldAfterUseTrigger(true, true, false, false));
 
     const Vec3 stepAway = UseTriggerStandoffWish({840.f, -617.f, 1693.f}, {882.f, -617.f, 1705.f}, {}, 45.f, 250.f);
     CHECK(stepAway.x < -100.f);
@@ -306,6 +310,8 @@ inline void UseTriggerStandoffHoldsInsideUseRangeUntilTimeout() {
     CHECK(brake.x < -200.f);
     const Vec3 hold = UseTriggerStandoffWish({822.f, -617.f, 1693.f}, {882.f, -617.f, 1705.f}, {10.f, 0.f, 0.f}, 60.f, 250.f);
     CHECK(hold.lengthSq() == 0.f);
+    const Vec3 stepAwayElevated = UseTriggerStandoffWish({892.5f, -665.f, 1739.9f}, {882.f, -613.f, 1705.f}, {}, 63.5f, 250.f);
+    CHECK(stepAwayElevated.y < -100.f);
 }
 
 inline void StuckEscapeThresholdStopBrakeAndSafeFlowDetour() {

@@ -121,12 +121,16 @@ inline bool ShouldHoldForUseTrigger(bool use, float dist, float stuckSec) {
 }
 
 inline Vec3 UseTriggerStandoffWish(Vec3 pos, Vec3 objPos, Vec3 vel, float dist, float speed) {
-    if (dist < 52.f) {
-        Vec3 away = pos - objPos;
-        away.z = 0.f;
-        if (away.lengthSq() > 1e-4f) return away.normalized() * (speed * 0.6f);
-    }
+    (void)dist;
+    Vec3 away = pos - objPos;
+    away.z = 0.f;
+    const float d2 = away.lengthSq();
+    if (d2 < 58.f * 58.f && d2 > 1e-4f) return away.normalized() * (speed * 0.6f);
     return StopBrakeWish(vel, speed);
+}
+
+inline bool ShouldHoldAfterUseTrigger(bool completedUse, bool validPos, bool traversalActive, bool laserNone) {
+    return !traversalActive && laserNone && completedUse && validPos;
 }
 
 inline bool IsFlowAdvancingToTarget(size_t corridorLen, bool isMapGoal, bool isChase,
@@ -141,6 +145,14 @@ inline bool CanStartOffMeshLink(OffMeshType type, uint16_t supportPoly, bool onL
     return type == OffMeshType::Ladder
         ? (supportPoly != kInvalidPoly || onLadder)
         : (supportPoly != kInvalidPoly && (!inAir || inWater));
+}
+
+inline bool ShouldApplyStuckRecovery(float stuckSec, Vec3 vel, Vec3 wishVel) {
+    if (stuckSec < 0.4f) return false;
+    if (stuckSec >= 1.2f) return true;
+    const float wishLen = wishVel.length2D();
+    if (wishLen <= 10.f) return true;
+    return (vel.x * wishVel.x + vel.y * wishVel.y) / wishLen < 80.f;
 }
 
 } // namespace reze::bot_brain

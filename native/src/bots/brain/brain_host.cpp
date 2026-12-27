@@ -604,6 +604,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     }
     const auto& d = m.decision;
     bool touchOnly = false;
+    bool holdingForUse = false;
     if (!ladderActive && d.assignedObjectIdx >= 0 && d.assignedObjectIdx < h.reg.objectCount &&
         (d.activeAction == BotActionId::PressTrigger || d.activeAction == BotActionId::ShootBarrier)) {
         const auto& obj = h.reg.objects[d.assignedObjectIdx];
@@ -633,10 +634,14 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
                 }
                 cmd.use = use && dist <= 72 && (static_cast<int>(h.lastTick * 20.0) & 1) == 0;
                 if (!traversal.active && laser.action == LaserAction::None && ShouldHoldForUseTrigger(use, dist, m.stuckSec)) {
+                    holdingForUse = true;
                     cmd.wishVelocity = UseTriggerStandoffWish(pos, obj.pos, vel, dist, speed);
                     cmd.jump = false;
                 }
             }
+        } else if (ShouldHoldAfterUseTrigger((obj.flags & Completed) && (obj.flags & RequiresUse),
+                                             FinitePosition(obj.pos), traversal.active, laser.action == LaserAction::None)) {
+            holdingForUse = true; cmd.wishVelocity = UseTriggerStandoffWish(pos, obj.pos, vel, 0.f, speed); cmd.jump = false;
         }
     }
     if (!ladderActive && h.ghostLoaded && m.len > 1 && bot.polyRef < h.nav.polyCount) {
@@ -725,7 +730,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
             cmd.fire = shootingBlockingBreakable = true;
         }
     }
-    if (m.stuckSec >= .4f && !(shootingBlockingBreakable && m.stuckSec < 2.5f) && !(traversal.active && m.stuckSec < 1.2f)) {
+    if (!holdingForUse && ShouldApplyStuckRecovery(m.stuckSec, vel, cmd.wishVelocity) && !(shootingBlockingBreakable && m.stuckSec < 2.5f) && !(traversal.active && m.stuckSec < 1.2f)) {
         const bool onBeam = bot.polyRef < h.nav.polyCount &&
             ((h.nav.polys[bot.polyRef].flags & BeamEdge) || h.nav.polys[bot.polyRef].area == uint8_t(PolyArea::Beam));
         if (!onBeam || m.stuckSec >= 1.2f || cmd.wishVelocity.length2D() <= 10.f)

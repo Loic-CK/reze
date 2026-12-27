@@ -40,6 +40,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pulsed `ConfirmTakeoff` `IN_JUMP` release (`stateTimeSec < .11f`) so
+  GoldSrc `PM_Jump` clears `oldbuttons & IN_JUMP` before retries, replaced
+  bang-bang `overUpwardLedge` air-braking with proportional critical damping
+  (`-min(maxSpeed, |v2|)` / `-min(maxSpeed, |vLat|)` with `35 u/s` lateral
+  deadband), and included `dz == 32u` in upward mid-air crouch-tuck
+  (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`,
+  `tests/bot_brain_steering_tests.h`). Also gated `0.4s..1.2s` stuck recovery
+  on `velAlongWish < 80 u/s` (`ShouldApplyStuckRecovery`), switched
+  `UseTriggerStandoffWish` to 2D XY `58u` clearance, suppressed stuck jumps
+  while `holdingForUse`, and held post-press standoff via
+  `ShouldHoldAfterUseTrigger` between `OnEntityUse` (`Completed`) and IAUS
+  action switch (`nav_io.h`, `brain_host.cpp`, `tests/bot_brain_extra_tests.h`,
+  `tests/bot_brain_host_test.cpp`, `tests/bot_tactics_extra_tests.h`). Live
+  `--fast-sim` (`seed=42`): `PK_20` `lk 13->7`, `PC_20` `lk=0`
+  `div 3.83°->2.91°` `thrash 0.67Hz`, `PC_55` `100%/99.2%`, `JP_S1`
+  `100%/100% lk=2`, `JP_S2` `C0..C7 100%` (8/8).
 - Guarded upward-ledge air overshoot (`overUpwardLedge` braking `vAlong > 40`
   and `|vLat| > 25` without reversing off the entry edge), held ladder climb
   edge-snap exit until `in.onGround` with a widened `14u` shaft lateral

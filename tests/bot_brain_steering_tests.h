@@ -286,7 +286,7 @@ void Traversal() {
         ++in.nextSeq;
         auto confirm = step();
         CHECK(confirm.jump && (attempt == 0 ? s.armSeq == 3 : confirm.seq == in.nextSeq) && s.phase == ConfirmTakeoff);
-        CHECK(step().jump && step().jump);
+        CHECK(step().jump && !step().jump);
         auto result = step();
         if (attempt < 3) CHECK(s.phase == ArmJump && s.takeoffAttempts == attempt+1);
         else CHECK(result.failed && !s.active && s.phase == Idle);

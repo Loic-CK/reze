@@ -102,3 +102,11 @@ void CanStartOffMeshLinkGatesDryAirborneLinks() {
     CHECK(CanStartOffMeshLink(OffMeshType::Ladder, kInvalidPoly, true, true, false));
     CHECK(!CanStartOffMeshLink(OffMeshType::Jump, kInvalidPoly, false, false, false));
 }
+
+void TestShouldApplyStuckRecovery() {
+    CHECK(!ShouldApplyStuckRecovery(0.3f, {0.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
+    CHECK(!ShouldApplyStuckRecovery(0.5f, {165.f, 65.f, 0.f}, {230.f, 90.f, 0.f}));
+    CHECK(ShouldApplyStuckRecovery(0.5f, {10.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
+    CHECK(ShouldApplyStuckRecovery(0.5f, {0.f, 150.f, 0.f}, {250.f, 0.f, 0.f}));
+    CHECK(ShouldApplyStuckRecovery(1.25f, {180.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
+}

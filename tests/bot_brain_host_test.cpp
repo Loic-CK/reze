@@ -982,5 +982,6 @@ int main() {
     CongestionDecaysCleanlyToZero();
     FlowAdvancingCoversDownstreamChase();
     CanStartOffMeshLinkGatesDryAirborneLinks();
+    TestShouldApplyStuckRecovery();
     std::puts("ALL PASS");
 }

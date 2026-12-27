@@ -289,7 +289,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         if (!in.onGround || in.vel.z > 80.f || (s.inWaterExit && in.pos.z > s.start.z + 8.f)) {
             enter(AirControl);
         } else {
-            out.jump = true;
+            out.jump = s.stateTimeSec < .11f;
             if (s.stateTimeSec > .22f) {
                 if (++s.takeoffAttempts > 3) return finish(false);
                 enter(ArmJump);
@@ -304,8 +304,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             const Vec3 v2 = xy(in.vel);
             const float vAlong = dot(v2, dir);
             const Vec3 vLat = v2 - dir * vAlong;
-            if (vAlong > 40.f) out.wishVelocity = norm(v2) * (-in.maxSpeed);
-            else if (lenSq(vLat) > 625.f) out.wishVelocity = norm(vLat) * (-in.maxSpeed);
+            if (vAlong > 40.f) out.wishVelocity = norm(v2) * (-std::min(in.maxSpeed, len2D(v2)));
+            else if (lenSq(vLat) > 1225.f) out.wishVelocity = norm(vLat) * (-std::min(in.maxSpeed, len2D(vLat)));
             else out.wishVelocity = {};
         } else if (s.inWaterExit || in.inWater || (s.end.z > s.start.z + 4.f && in.pos.z < s.end.z + 8.f)) {
             const Vec3 toEnd = xy(s.end - in.pos);
@@ -315,7 +315,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             out.wishVelocity = ComputeAirControlWishVelocity(in.pos, in.vel, s.end, in.maxSpeed);
         }
         out.crouch = s.needsCrouch
-                     || (s.end.z > s.start.z + 32.f && in.pos.z < s.end.z + 8.f)
+                     || (s.end.z >= s.start.z + 32.f && in.pos.z < s.end.z + 8.f)
                      || (s.inWaterExit && in.pos.z >= s.end.z - kStepHeight)
                      || (longJump && !in.onGround && len2D(s.end - s.start) >= 160.f && in.vel.z < 120.f);
         out.jump = s.inWaterExit && in.pos.z < s.end.z + 8.f;
