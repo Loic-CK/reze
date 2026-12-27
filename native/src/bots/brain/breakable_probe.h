@@ -14,6 +14,13 @@ inline bool IsBreakableHit(const engine::TraceLineResult& tr) {
            engine::GetEntityHealth(tr.hitEnt) > 0.f;
 }
 
+inline bool VerifyOffsetBreakableLos(int id, Vec3 eye, Vec3 hitPos, Vec3 rayDir, Vec3& outAimPos) {
+    const auto los = engine::TraceLine(eye, hitPos + rayDir * 2.f, id, true);
+    if (!IsBreakableHit(los)) return false;
+    outAimPos = los.endPos;
+    return true;
+}
+
 inline bool ProbeOverheadLadderBreakable(int id, Vec3& outAimPos) {
     const Vec3 eye = engine::GetPlayerOrigin(id) + engine::GetPlayerViewOfs(id);
     constexpr float offsets[][2] = {
@@ -26,8 +33,11 @@ inline bool ProbeOverheadLadderBreakable(int id, Vec3& outAimPos) {
         const Vec3 end{eye.x + ox, eye.y + oy, eye.z + 96.f};
         const auto tr = engine::TraceLine(start, end, id, true);
         if (IsBreakableHit(tr)) {
-            outAimPos = tr.endPos;
-            return true;
+            if (ox == 0.f && oy == 0.f) {
+                outAimPos = tr.endPos;
+                return true;
+            }
+            if (VerifyOffsetBreakableLos(id, eye, tr.endPos, {0.f, 0.f, 1.f}, outAimPos)) return true;
         }
     }
     return false;
@@ -39,12 +49,27 @@ inline bool ProbeForwardBlockingBreakable(int id, Vec3 wishDir, Vec3& outAimPos)
     wishDir.x /= len2D;
     wishDir.y /= len2D;
     wishDir.z = 0.f;
+    const Vec3 perp{-wishDir.y, wishDir.x, 0.f};
     const Vec3 eye = engine::GetPlayerOrigin(id) + engine::GetPlayerViewOfs(id);
-    const Vec3 end = eye + wishDir * 72.f;
-    const auto tr = engine::TraceLine(eye, end, id, true);
-    if (!IsBreakableHit(tr)) return false;
-    outAimPos = tr.endPos;
-    return true;
+    constexpr float lateralOffsets[] = {0.f, 12.f, -12.f};
+    for (float lat : lateralOffsets) {
+        const Vec3 start = eye + perp * lat;
+        const Vec3 end = start + wishDir * 72.f;
+        const auto tr = engine::TraceLine(start, end, id, true);
+        if (IsBreakableHit(tr)) {
+            if (lat == 0.f) {
+                outAimPos = tr.endPos;
+                return true;
+            }
+            if (VerifyOffsetBreakableLos(id, eye, tr.endPos, wishDir, outAimPos)) return true;
+        }
+    }
+    return false;
+}
+
+inline bool ProbeLadderBlockingBreakable(int id, Vec3 wishDir, Vec3& outAimPos) {
+    return ProbeOverheadLadderBreakable(id, outAimPos) ||
+           ProbeForwardBlockingBreakable(id, wishDir, outAimPos);
 }
 
 inline bool ProbeStuckBreakable(int id, Vec3 wishDir, bool checkOverhead, Vec3& outAimPos) {

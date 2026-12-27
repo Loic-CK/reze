@@ -268,7 +268,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool reachedHeight = climbingUp
             ? (in.pos.z >= s.end.z - 2.f && in.pos.z <= s.end.z + 48.f)
             : (cabs(in.pos.z - s.end.z) <= 24.f);
-        const bool offTopOrClose = !climbingUp || !in.onLadder || len2D(in.pos - s.end) <= 20.f;
+        const bool offTopOrClose = !climbingUp || !in.onLadder ||
+                                   in.curPoly == s.endPoly || len2D(in.pos - s.end) <= 8.f;
         if (reachedHeight && offTopOrClose && (in.curPoly == s.endPoly || len2D(in.pos - s.end) <= 36.f)) {
             return finish(true);
         }

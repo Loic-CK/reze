@@ -405,20 +405,40 @@ void ClearAllBotMotorCommands() { commands.fill({}); acks.fill({}); }
 int barrierHit = -1;
 bool overheadOnly = false;
 bool overheadHullCornerOnly = false;
+bool overheadOccludeSouth = false;
+bool forwardLateralOnly = false;
 TraceLineResult TraceLine(const Vec3& eye, const Vec3& end, int id, bool ignoreMonsters) {
     if (id == 1 || id == 32) {
         CHECK(ignoreMonsters && Near(eye.z, (crouched ? 35.f : 53.f) + (id == 1 ? botOffset.z : 0.f)));
         TraceLineResult tr;
+        const bool isVert = (end.x == eye.x && end.y == eye.y);
         if (overheadOnly && end.z <= eye.z + 50.f) {
             tr.hitEnt = -1;
             tr.fraction = 1.f;
             tr.endPos = end;
             return tr;
         }
-        if (overheadHullCornerOnly &&
+        if (overheadHullCornerOnly && isVert &&
             (end.z <= eye.z + 50.f ||
              std::abs(eye.x - (50.f + botOffset.x)) < 13.f ||
              std::abs(eye.y - (50.f + botOffset.y)) < 13.f)) {
+            tr.hitEnt = -1;
+            tr.fraction = 1.f;
+            tr.endPos = end;
+            return tr;
+        }
+        if (overheadOccludeSouth) {
+            const float dx = eye.x - (50.f + botOffset.x);
+            const float dy = eye.y - (50.f + botOffset.y);
+            if (isVert && !((Near(dx, 0.f) && Near(dy, -14.f)) || (Near(dx, 14.f) && Near(dy, 14.f)))) {
+                tr.hitEnt = -1; tr.fraction = 1.f; tr.endPos = end; return tr;
+            }
+            if (!isVert && end.y < eye.y) {
+                tr.hitEnt = 0; tr.fraction = .5f; tr.endPos = eye + (end - eye) * .5f; return tr;
+            }
+        }
+        if (forwardLateralOnly &&
+            (end.z > eye.z + 1.f || (end.y == eye.y && std::abs(eye.y - (50.f + botOffset.y)) < 11.f))) {
             tr.hitEnt = -1;
             tr.fraction = 1.f;
             tr.endPos = end;
@@ -869,8 +889,14 @@ void Runtime() {
     reze::engine::overheadHullCornerOnly = true;
     Vec3 cornerAim{};
     CHECK(ProbeOverheadLadderBreakable(1, cornerAim));
-    CHECK(Near(cornerAim.x, 84.f) && Near(cornerAim.y, 64.f) && Near(cornerAim.z, 77.f));
+    CHECK(Near(cornerAim.x, 73.5f) && Near(cornerAim.y, 53.5f) && Near(cornerAim.z, 59.5f));
     reze::engine::overheadHullCornerOnly = false;
+    // Offset breakable occluded by worldspawn from eye is skipped in favor of an unobstructed offset.
+    reze::engine::overheadOccludeSouth = true;
+    Vec3 unoccludedAim{};
+    CHECK(ProbeOverheadLadderBreakable(1, unoccludedAim));
+    CHECK(Near(unoccludedAim.x, 73.5f) && Near(unoccludedAim.y, 53.5f) && Near(unoccludedAim.z, 59.5f));
+    reze::engine::overheadOccludeSouth = false;
     // Ladder timeout decelerates while actively firing at a live overhead breakable.
     mesh = Grid(3,1);
     mesh.polys[0].neighbors[1] = mesh.polys[1].neighbors[3] = kBorderWall;
@@ -885,10 +911,41 @@ void Runtime() {
     // Normal ladder maxTotalTime is 160/90 + 4 = 5.78s; 8.0s of active firing stays alive (~2.0s elapsed).
     for (int step = 0; step <= 80; ++step) tickAll(47.0 + step * .1);
     CHECK(commands[1].active && commands[1].fire && commands[1].hasAimPos &&
-          Near(commands[1].aimPos.x, 84.f) && Near(commands[1].aimPos.y, 64.f) &&
-          Near(commands[1].aimPos.z, 77.f));
+          Near(commands[1].aimPos.x, 73.5f) && Near(commands[1].aimPos.y, 53.5f) &&
+          Near(commands[1].aimPos.z, 59.5f));
     reze::engine::overheadHullCornerOnly = false; reze::engine::barrierHit = -1;
     mockEntHp = 100.f; mockMoveType = 3; botOffset = {}; OnMapEnd();
+    // Forward lateral breakable probe hits +/-12u offset rays when center ray misses.
+    botOffset = {20,0,0}; botVel = {}; airborne = crouched = false;
+    reze::engine::barrierHit = 55; mockEntHp = 60; mockEntSolid = 4;
+    reze::engine::forwardLateralOnly = true;
+    Vec3 fwdLatAim{};
+    CHECK(ProbeForwardBlockingBreakable(1, {1,0,0}, fwdLatAim));
+    CHECK(Near(fwdLatAim.x, 75.f) && Near(fwdLatAim.y, 53.f) && Near(fwdLatAim.z, 53.f));
+    // Drive fires at forward ladder-blocking breakable via ProbeLadderBlockingBreakable past maxTotalTime.
+    loadMesh("ladderfwdb");
+    mockMoveType = 5;
+    for (int step = 0; step <= 80; ++step) tickAll(48.0 + step * .1);
+    CHECK(commands[1].active && commands[1].fire && commands[1].hasAimPos &&
+          Near(commands[1].aimPos.x, 75.f) && Near(commands[1].aimPos.y, 53.f) &&
+          Near(commands[1].aimPos.z, 53.f));
+    reze::engine::forwardLateralOnly = false; reze::engine::overheadOnly = false;
+    reze::engine::overheadHullCornerOnly = false; reze::engine::overheadOccludeSouth = false;
+    reze::engine::barrierHit = -1;
+    mockEntHp = 100.f; mockEntSolid = 4; mockMoveType = 3; botOffset = {}; botVel = {};
+    airborne = crouched = false; OnMapEnd();
+    // Airborne with |vel.z| >= 20 resets stuckSec (no jump/crouch after 0.5s); wedged airborne vel.z == 0 triggers unstuck.
+    mesh = Grid(3,1); loadMesh("airstuck");
+    botOffset = {}; botVel = {0,0,-120.f}; airborne = true; crouched = false;
+    tickAll(49.0); tickAll(49.5);
+    CHECK(commands[1].active && !commands[1].jump && !commands[1].crouch);
+    botVel = {}; tickAll(49.6); tickAll(50.1);
+    CHECK(commands[1].active && commands[1].jump && commands[1].crouch);
+    reze::engine::barrierHit = -1; reze::engine::overheadOnly = false;
+    reze::engine::overheadHullCornerOnly = false; reze::engine::overheadOccludeSouth = false;
+    reze::engine::forwardLateralOnly = false;
+    mockMoveType = 3; mockEntHp = 100.f; mockEntSolid = 4;
+    botOffset = {}; botVel = {}; airborne = crouched = false; OnMapEnd();
     fs::remove_all(dir);
 }
 } // namespace

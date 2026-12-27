@@ -451,5 +451,23 @@ constexpr bool ShortRunwayUpwardJumpWaitsFarFromLip() {
 }
 static_assert(ShortRunwayUpwardJumpWaitsFarFromLip());
 
+constexpr bool LadderUpDoesNotExitAtStartOffsetBeforeReachingTopLedge() {
+    constexpr OffMeshLink ladder{.start={236.f,948.f,1744.f}, .end={236.f,929.f,1931.f}, .startPoly=3, .endPoly=4,
+                                 .takeoffSpeed=200, .type=uint8_t(OffMeshType::Ladder), .bidirectional=1};
+    TraversalState s;
+    StartTraversal(s, OrientLink(ladder, 31, 3, 4), false);
+    const auto back = StepTraversalFsm(s, {
+        .pos={234.f,947.f,1935.f}, .vel={}, .curPoly=3, .onGround=false, .inWater=false,
+        .maxSpeed=250.f, .dt=.01f, .nextSeq=1, .onLadder=true,
+    });
+    if (!back.active || back.succeeded || back.wishVelocity.y >= 0.f) return false;
+    const auto top = StepTraversalFsm(s, {
+        .pos={236.f,929.f,1935.f}, .vel={}, .curPoly=4, .onGround=false, .inWater=false,
+        .maxSpeed=250.f, .dt=.01f, .nextSeq=2, .onLadder=true,
+    });
+    return top.succeeded && !top.active;
+}
+static_assert(LadderUpDoesNotExitAtStartOffsetBeforeReachingTopLedge());
+
 } // namespace
 } // namespace reze::bot_brain

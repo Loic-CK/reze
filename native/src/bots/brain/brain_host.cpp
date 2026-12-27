@@ -625,7 +625,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     if (ladderActive && traversal.end.z > traversal.start.z &&
         pos.z < traversal.end.z - 24.f && std::abs(vel.z) < 20.f) {
         Vec3 hatchAim{};
-        if (ProbeOverheadLadderBreakable(id, hatchAim)) {
+        if (ProbeLadderBlockingBreakable(id, cmd.wishVelocity, hatchAim)) {
             cmd.hasAimPos = true; cmd.allowCombatAim = false; cmd.aimPos = hatchAim;
             cmd.fire = shootingLadderHatch = true;
             traversal.totalTimeSec = std::max(0.f, traversal.totalTimeSec - dt * 0.75f);
@@ -692,7 +692,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     const float previousStuck = m.stuckSec;
     const float moveScale = ((flags & kDucking) || cmd.crouch) ? 0.333f : 1.f;
     const float progressThresh = std::clamp(cmd.wishVelocity.length2D() * moveScale * 0.2f, 12.f, 32.f);
-    if (speed <= 10.f || traversal.phase == TraversalPhase::AirControl || traversal.phase == TraversalPhase::ConfirmTakeoff ||
+    if (speed <= 10.f || (inAir && std::abs(vel.z) >= 20.f) || traversal.phase == TraversalPhase::AirControl || traversal.phase == TraversalPhase::ConfirmTakeoff ||
         (traversal.phase == TraversalPhase::LadderClimb && std::abs(vel.z) >= 20.f) || shootingLadderHatch ||
         ((d.activeAction == BotActionId::DefendChoke || reachedGoal) && cmd.wishVelocity.length2D() <= 80)) {
         m.progressTime = -1;

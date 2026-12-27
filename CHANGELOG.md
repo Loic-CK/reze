@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Added lateral `±12u` hull rays to `ProbeForwardBlockingBreakable` and
+  composed `ProbeLadderBlockingBreakable` with diagonal bullet-LOS checks
+  (`VerifyOffsetBreakableLos`) so occluded offset hits are skipped while
+  clear overhead/forward breakables break cleanly on ladders
+  (`breakable_probe.h`, `brain_host.cpp`), paused `m.stuckSec` while actively
+  airborne (`inAir && |vel.z| >= 20`) to eliminate pogo-stick unstuck jumps
+  (`brain_host.cpp`), and tightened ascending ladder `offTopOrClose` so
+  offset ladders stay engaged until reaching `endPoly` or `<= 8u` from
+  `end` (`traversal_fsm.h`, `traversal_fsm.cpp`,
+  `tests/bot_brain_host_test.cpp`).
 - Upgraded `ProbeOverheadLadderBreakable` to trace the full `±14u` `32×32`
   GoldSrc player hull footprint (center, 4 cardinals, 4 corners) so narrow
   plank seams and thin overhead bars no longer evade detection on ladders
