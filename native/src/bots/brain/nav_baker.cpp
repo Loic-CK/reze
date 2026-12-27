@@ -219,13 +219,15 @@ void Connect(Grid& g, const BakeConfig& cfg, const BspCollisionData* clip,
         }
     }
     if (lethalHazards && !lethalHazards->empty()) {
+        const float hzPad = kPlayerRadius + g.size * 0.5f;
         for (int y = 0; y < g.height; ++y) for (int x = 0; x < g.width; ++x) {
             const float cx = g.X(x)+g.size*.5f, cy = g.Y(y)+g.size*.5f;
             for (auto& s : g.at(x,y)) if (s.walk) {
+                const float playerH = s.crouchOnly ? kCrouchHeight : kStandHeight;
                 for (const auto& hz : *lethalHazards) {
-                    if (cx+kPlayerRadius >= hz.mins.x && cx-kPlayerRadius <= hz.maxs.x
-                        && cy+kPlayerRadius >= hz.mins.y && cy-kPlayerRadius <= hz.maxs.y
-                        && s.z+kCrouchHeight > hz.mins.z && s.z < hz.maxs.z) {
+                    if (cx + hzPad >= hz.mins.x && cx - hzPad <= hz.maxs.x
+                        && cy + hzPad >= hz.mins.y && cy - hzPad <= hz.maxs.y
+                        && s.z + playerH > hz.mins.z && s.z < hz.maxs.z) {
                         s.walk = false;
                         break;
                     }

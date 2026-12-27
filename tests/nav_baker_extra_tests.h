@@ -259,6 +259,30 @@ inline void FlushWallLadderOffsetsStartToOpenFace() {
     CHECK(found);
 }
 
+inline void LethalHazardExcludesAdjacentVoxelEdgeWithinPlayerHull() {
+    BspGeometry geom;
+    Floor(geom.worldTriangles, 0, 0, 256, 128, 0);
+    // Hazard edge at x=140 falls inside voxel [112,128]x[64,80] (center 120,72)
+    // padded by kPlayerRadius + cellSize*0.5 = 24u (120+24=144 >= 140), while NOT
+    // overlapping center + kPlayerRadius alone (120+16=136 < 140).
+    const Vec3 hzMins{140.f, 68.f, 0.f};
+    const Vec3 hzMaxs{148.f, 76.f, 64.f};
+    geom.lethalHazards.push_back({"trigger_hurt", "", 1, {}, hzMins, hzMaxs});
+    BakeConfig cfg{};
+    const float hzPad = kPlayerRadius + cfg.cellSize * 0.5f;
+    auto nav = Bake(geom, nullptr, cfg);
+    for (uint16_t i = 0; i < nav.polyCount; ++i) {
+        CHECK(!IsPointInPoly2D(nav, i, 120.f, 72.f));
+        const auto& c = nav.polys[i].center;
+        const bool inPaddedHazard =
+            c.x + hzPad >= hzMins.x && c.x - hzPad <= hzMaxs.x &&
+            c.y + hzPad >= hzMins.y && c.y - hzPad <= hzMaxs.y;
+        CHECK(!inPaddedHazard);
+    }
+    CHECK(LocatePoly(nav, {32.f, 64.f, 0.f}) != kInvalidPoly);
+    CHECK(LocatePoly(nav, {224.f, 64.f, 0.f}) != kInvalidPoly);
+}
+
 inline void RunExtraNavBakerTests() {
     WaterBaseLadderConnectsDeepPool();
     DeepWaterExitNotBidirectional();
@@ -266,6 +290,7 @@ inline void RunExtraNavBakerTests() {
     VerticalOverhangJumpRejected();
     CliffDiveDoesNotStarveHorizontalJump();
     AlwaysActiveLethalHurtCarvedOut();
+    LethalHazardExcludesAdjacentVoxelEdgeWithinPlayerHull();
     RotatingDrawbridgeHullSink();
     FlushWallLadderOffsetsStartToOpenFace();
 }

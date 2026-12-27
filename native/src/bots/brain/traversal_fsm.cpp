@@ -518,5 +518,33 @@ constexpr bool BuildSpeedEmitsJumpOnSameTickAsArmJump() {
 }
 static_assert(BuildSpeedEmitsJumpOnSameTickAsArmJump());
 
+constexpr bool AlignFallsThroughToBuildSpeedAndJumpsImmediately() {
+    constexpr OffMeshLink jump{.start={215.f,-175.f,-66.f}, .end={215.f,17.f,-111.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(jump, 35, 1, 2), false);
+    if (s.phase != TraversalPhase::Align) return false;
+    const auto out = StepTraversalFsm(s, {
+        .pos={227.f,-190.f,-66.f}, .vel={-128.f,218.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=5,
+    });
+    return out.active && out.jump && out.hasSeq && out.seq == 5 && s.phase == TraversalPhase::ArmJump;
+}
+static_assert(AlignFallsThroughToBuildSpeedAndJumpsImmediately());
+
+constexpr bool ObliqueHighSpeedApproachWaitsToAlignBeforeEarlyJump() {
+    constexpr OffMeshLink jump{.start={2240.f,-3072.f,0.f}, .end={2208.f,-3024.f,32.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(jump, 36, 1, 2), false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {
+        .pos={2245.f,-3082.f,0.f}, .vel={-270.f,83.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return out.active && !out.jump && s.phase == TraversalPhase::BuildSpeed;
+}
+static_assert(ObliqueHighSpeedApproachWaitsToAlignBeforeEarlyJump());
+
 } // namespace
 } // namespace reze::bot_brain

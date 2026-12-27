@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Made lethal `trigger_hurt` culling in `nav_baker.cpp` voxel-conservative
+  over the full cell footprint plus GoldSrc hull radius (`hzPad =
+  kPlayerRadius + g.size * 0.5f`) and standing/crouch height
+  (`tests/nav_baker_extra_tests.h`), eliminated the 1-tick
+  `Align -> BuildSpeed` delay with `[[fallthrough]]`, and gated `lipUp` and
+  early high-speed jump triggers on `alignedTakeoff` (`along <= 6u || latVel
+  <= 0.55 * fwdVel`, `traversal_fsm.h`, `traversal_fsm.cpp`).
 - Eliminated the 1-tick jump-arming delay by emitting `jump`/`seq`/`crouch`
   on the same tick `BuildSpeed` enters `ArmJump` (preserving `inWaterExit`
   jump on `ArmJump -> AirControl`, `traversal_fsm.h`, `traversal_fsm.cpp`,

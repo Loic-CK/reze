@@ -186,8 +186,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             break;
         }
         enter(BuildSpeed);
-        if (csqrt(lenSq(delta)) > 12.f) out.wishVelocity = norm(delta) * in.maxSpeed;
-        break;
+        [[fallthrough]];
     case BuildSpeed: {
         const float along = dot(delta, dir);
         const float range = len2D(delta);
@@ -200,6 +199,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool tightUpCrouch = s.crouchStart && !s.inWaterExit && !longJump && s.needsCrouch &&
                                    s.end.z > s.start.z + kStepHeight;
         const float fwdVel = dot(xy(in.vel), dir);
+        const float latVel = cabs(in.vel.x * (-dir.y) + in.vel.y * dir.x);
         const float trigger = s.inWaterExit ? 48.f : (longJump ? 30.f : (tightUpCrouch ? 12.f : std::max(kPlayerRadius * 1.5f, 24.f)));
         const float minWait = longJump ? .65f : .35f;
         const float steerCut = longJump ? 24.f : (tightUpCrouch ? 4.f : 8.f);
@@ -213,12 +213,13 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             ((along <= std::max(14.f, fwdVel * 0.08f) && fwdVel >= .62f * s.requiredSpeed) ||
              (along <= 6.f && fwdVel >= .35f * s.requiredSpeed));
         const bool tightReady = tightUpCrouch && range <= trigger && along <= 10.f && (fwdVel >= 40.f || s.stateTimeSec >= .15f);
+        const bool alignedTakeoff = along <= 6.f || latVel <= .55f * fwdVel;
         const bool lipUp = !s.inWaterExit && !longJump && !tightUpCrouch &&
                            s.end.z > s.start.z + kStepHeight &&
                            along <= std::max(10.f, fwdVel * 0.08f) && range <= 24.f &&
-                           (fwdVel >= 40.f || s.stateTimeSec >= .12f);
+                           (fwdVel >= 40.f || s.stateTimeSec >= .12f) && alignedTakeoff;
         if (s.stateTimeSec >= .85f || edgeCross || tightReady || lipUp || (range <= trigger &&
-            (s.inWaterExit || fwdVel >= .7f*s.requiredSpeed || s.stateTimeSec >= minWait))) {
+            (s.inWaterExit || (fwdVel >= .7f*s.requiredSpeed && alignedTakeoff) || s.stateTimeSec >= minWait))) {
             enter(ArmJump);
             out.jump = out.hasSeq = true;
             out.seq = s.armSeq = in.nextSeq;
