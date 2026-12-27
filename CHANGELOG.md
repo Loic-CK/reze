@@ -40,6 +40,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Enabled off-mesh `LocateNearestRecoverPoly` even when aiming/crouching
+  (`ShootBarrier`) and preserved off-mesh recovery headings in
+  `ShouldPreserveRecoveryHeading` (`nav_io.h`, `brain_host.cpp`) so bots no
+  longer jump blindly off elevated bridges; widened `ConfirmSupport`
+  water-splashdown acceptance from `48u` to `72u` and guarded the water-swim
+  early return with `s.phase != ConfirmSupport` (`traversal_fsm.h`).
+  `ze_parkour_fabi` 45s recovered `100.0/99.9%` (`div 1.74°`, zero bridge
+  falls, `dth=0`), `ze_parkour_fabi` 20s hit `79.5/77.4%` (`stuck 85->51`,
+  `tort 1,091.6->147.4`), `ze_potc_fabi` 55s reached `100.0/99.6%` (`lk 4->1`,
+  `dth=0`), and `ze_jurassicpark4` s2 dropped `lk 10->3` (`lk=769` `3->0`,
+  `lk=336` `4->2`, `C=8/8`, `so_to=0`).
 - Split `resetProgress`/`resetAnchor` in `UpdateStuckProgress` (`nav_io.h`,
   `brain_host.cpp`) so airborne hops preserve `StuckAnchor` during yo-yo loops,
   and clamped `overUpwardLedge` air-braking `wishspeed` (`min(30, 0.12*(vAlong-35))`

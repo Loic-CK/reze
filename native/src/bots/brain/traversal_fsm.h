@@ -174,7 +174,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
     Vec3 dir = norm(xy(s.end - s.start));
     if (!lenSq(dir)) dir = norm(delta);
     TraversalStepOutput out{.wishVelocity = dir * in.maxSpeed, .active = true};
-    if (in.inWater && !s.inWaterExit && s.type != OffMeshType::Ladder && s.end.z <= s.start.z + 8.f) {
+    if (s.phase != ConfirmSupport && in.inWater && !s.inWaterExit && s.type != OffMeshType::Ladder && s.end.z <= s.start.z + 8.f) {
         if (in.curPoly == s.endPoly || len2D(in.pos - s.end) <= 36.f) return finish(true);
         const Vec3 toEnd = xy(s.end - in.pos);
         out.wishVelocity = (lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir) * in.maxSpeed;
@@ -342,8 +342,9 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool climbedStartOverlap = s.end.z > s.start.z + kStepHeight &&
             in.pos.z >= s.end.z - 8.f && in.pos.z <= s.end.z + 24.f &&
             len2D(in.pos - s.end) <= 32.f;
+        const float acceptRadius = (in.inWater && !s.inWaterExit) ? 72.f : 48.f;
         return finish(in.curPoly == s.endPoly || climbedStartOverlap ||
-                      (in.curPoly != s.startPoly && len2D(in.pos - s.end) <= 48.f && zOk));
+                      (in.curPoly != s.startPoly && len2D(in.pos - s.end) <= acceptRadius && zOk));
     }
     case LadderClimb: {
         const bool climbingUp = s.end.z > s.start.z;

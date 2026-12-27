@@ -654,15 +654,17 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         }
     }
     // A bot outside the baked mesh can still recover onto a nearby passable poly, or yield to YaPB.
-    if (bot.polyRef >= h.nav.polyCount && !traversal.active && !cmd.hasAimPos &&
-        !cmd.jump && !cmd.crouch && laser.action != LaserAction::EvadeLateral) {
+    if (bot.polyRef >= h.nav.polyCount && !traversal.active && !holdingForUse &&
+        laser.action != LaserAction::EvadeLateral) {
         const auto rec = LocateNearestRecoverPoly(h.nav, h.flow.polyFlags.data(), pos);
         if (rec < h.nav.polyCount) {
-            Vec3 toward = h.nav.polys[rec].center - pos;
-            toward.z = 0;
-            cmd.wishVelocity = (toward.lengthSq() > 1e-4f ? toward.normalized() : Vec3{}) * speed;
-            if (!inAir && h.nav.polys[rec].center.z > pos.z + kStepHeight) cmd.jump = cmd.crouch = true;
-        } else {
+            if (!cmd.jump && cmd.wishVelocity.length2D() <= 10.f) {
+                Vec3 toward = h.nav.polys[rec].center - pos;
+                toward.z = 0;
+                cmd.wishVelocity = (toward.lengthSq() > 1e-4f ? toward.normalized() : Vec3{}) * speed;
+                if (!inAir && h.nav.polys[rec].center.z > pos.z + kStepHeight) cmd.jump = cmd.crouch = true;
+            }
+        } else if (!cmd.hasAimPos && !cmd.jump && !cmd.crouch) {
             if (m.controlled) ClearMotor(h, id);
             return;
         }
@@ -721,9 +723,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         }
     }
     if (!holdingForUse && ShouldApplyStuckRecovery(m.stuckSec, vel, cmd.wishVelocity) && !(shootingBlockingBreakable && m.stuckSec < 2.5f) && !(traversal.active && m.stuckSec < 1.2f)) {
-        const bool onBeam = bot.polyRef < h.nav.polyCount &&
-            ((h.nav.polys[bot.polyRef].flags & BeamEdge) || h.nav.polys[bot.polyRef].area == uint8_t(PolyArea::Beam));
-        if (!onBeam || m.stuckSec >= 1.2f || cmd.wishVelocity.length2D() <= 10.f)
+        if (!ShouldPreserveRecoveryHeading(h.nav, bot.polyRef, m.stuckSec, cmd.wishVelocity.length2D()))
             cmd.wishVelocity = RecoveryDirection(h.nav, bot, cmd.wishVelocity.normalized(), m.stuckSec,
                                                  now, m.unstuckSide, m.lastUnstuckFlip) * speed;
         ApplyStuckJumpCrouch(inWater, inAir, cmd.jump, cmd.crouch);

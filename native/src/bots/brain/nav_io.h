@@ -200,4 +200,12 @@ inline void UpdateStuckProgress(Vec3 pos, double now, float progressThresh, bool
     }
 }
 
+inline bool ShouldPreserveRecoveryHeading(const NavMeshData& nav, uint16_t polyRef,
+                                          float stuckSec, float wishSpeed2D) {
+    if (stuckSec >= 1.2f || wishSpeed2D <= 10.f) return false;
+    if (polyRef >= nav.polyCount) return true;
+    return (nav.polys[polyRef].flags & BeamEdge) ||
+           nav.polys[polyRef].area == uint8_t(PolyArea::Beam);
+}
+
 } // namespace reze::bot_brain

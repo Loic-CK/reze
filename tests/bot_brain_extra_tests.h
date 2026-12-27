@@ -221,3 +221,24 @@ void TestUpdateStuckProgressEscalatesYoYoLivelock() {
     UpdateStuckProgress({50,0,0}, 4.6, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor);
     CHECK(stuckSec >= 4.f);
 }
+
+void TestShouldPreserveRecoveryHeading() {
+    auto navPtr = std::make_unique<NavMeshData>();
+    auto& nav = *navPtr;
+    nav.polyCount = 3;
+    nav.polys.resize(3);
+    nav.polys[0].flags = BeamEdge;
+    nav.polys[1].area = uint8_t(PolyArea::Beam);
+    nav.polys[2].flags = 0;
+    nav.polys[2].area = uint8_t(PolyArea::Walkable);
+
+    // Off-mesh preserves heading while stuck < 1.2s and moving.
+    CHECK(ShouldPreserveRecoveryHeading(nav, kInvalidPoly, 0.6f, 250.f));
+    CHECK(!ShouldPreserveRecoveryHeading(nav, kInvalidPoly, 1.2f, 250.f));
+    CHECK(!ShouldPreserveRecoveryHeading(nav, kInvalidPoly, 0.6f, 0.f));
+
+    // Beam poly (BeamEdge flag or PolyArea::Beam area) preserves heading; normal poly does not.
+    CHECK(ShouldPreserveRecoveryHeading(nav, 0, 0.6f, 250.f));
+    CHECK(ShouldPreserveRecoveryHeading(nav, 1, 0.6f, 250.f));
+    CHECK(!ShouldPreserveRecoveryHeading(nav, 2, 0.6f, 250.f));
+}

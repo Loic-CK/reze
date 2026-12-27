@@ -376,3 +376,26 @@ constexpr bool UpwardLedgeBrakeClampedAtHighSpeed() {
     return out.active && out.wishVelocity.x < -20.f && out.wishVelocity.x >= -30.f && out.wishVelocity.y == 0.f;
 }
 static_assert(UpwardLedgeBrakeClampedAtHighSpeed());
+
+constexpr bool ConfirmSupportAcceptsWaterSplashdownUpTo72() {
+    constexpr OffMeshLink jump{.start={0.f,0.f,-542.f}, .end={0.f,80.f,-608.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 60, 1, 2);
+    TraversalState sWaterOk, sWaterFar, sDry64;
+    StartTraversal(sWaterOk, link, false);
+    sWaterOk.phase = TraversalPhase::ConfirmSupport;
+    const auto okOut = StepTraversalFsm(sWaterOk, {.pos={0.f,144.f,-608.f}, .vel={0.f,0.f,0.f},
+                                                   .curPoly=3, .onGround=true, .inWater=true, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!okOut.succeeded || okOut.failed) return false;
+    StartTraversal(sWaterFar, link, false);
+    sWaterFar.phase = TraversalPhase::ConfirmSupport;
+    const auto farOut = StepTraversalFsm(sWaterFar, {.pos={0.f,160.f,-608.f}, .vel={0.f,0.f,0.f},
+                                                     .curPoly=3, .onGround=true, .inWater=true, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    if (!farOut.failed || farOut.succeeded) return false;
+    StartTraversal(sDry64, link, false);
+    sDry64.phase = TraversalPhase::ConfirmSupport;
+    const auto dryOut = StepTraversalFsm(sDry64, {.pos={0.f,144.f,-608.f}, .vel={0.f,0.f,0.f},
+                                                  .curPoly=3, .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
+    return dryOut.failed && !dryOut.succeeded;
+}
+static_assert(ConfirmSupportAcceptsWaterSplashdownUpTo72());
