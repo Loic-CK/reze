@@ -311,8 +311,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             const Vec3 v2 = xy(in.vel);
             const float vAlong = dot(v2, dir);
             const Vec3 vLat = v2 - dir * vAlong;
-            if (vAlong > 40.f) out.wishVelocity = norm(v2) * (-std::min(in.maxSpeed, (vAlong - 35.f) * 0.5f));
-            else if (lenSq(vLat) > 1225.f) out.wishVelocity = norm(vLat) * (-std::min(in.maxSpeed, (len2D(vLat) - 25.f) * 0.5f));
+            if (vAlong > 40.f) out.wishVelocity = norm(v2) * (-std::min(in.maxSpeed, std::min(30.f, (vAlong - 35.f) * 0.12f)));
+            else if (lenSq(vLat) > 1225.f) out.wishVelocity = norm(vLat) * (-std::min(in.maxSpeed, std::min(25.f, (len2D(vLat) - 25.f) * 0.12f)));
             else out.wishVelocity = {};
         } else if (s.inWaterExit || in.inWater || (s.end.z > s.start.z + 4.f && in.pos.z < s.end.z + 8.f)) {
             const Vec3 toEnd = xy(s.end - in.pos);

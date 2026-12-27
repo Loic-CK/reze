@@ -689,9 +689,10 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         m.progressTime = now; ResetStuckAnchor(m.stuckAnchor);
     }
     const float previousStuck = m.stuckSec;
-    const bool resetProgress = speed <= 10.f || (inAir && std::abs(vel.z) >= 20.f && m.stuckSec < .4f) || traversal.phase == TraversalPhase::AirControl || traversal.phase == TraversalPhase::ConfirmTakeoff || (traversal.phase == TraversalPhase::LadderClimb && std::abs(vel.z) >= 20.f) || shootingLadderHatch || ((d.activeAction == BotActionId::DefendChoke || reachedGoal) && cmd.wishVelocity.length2D() <= 80);
+    const bool resetAnchor = speed <= 10.f || traversal.phase == TraversalPhase::AirControl || traversal.phase == TraversalPhase::ConfirmTakeoff || (traversal.phase == TraversalPhase::LadderClimb && std::abs(vel.z) >= 20.f) || shootingLadderHatch || ((d.activeAction == BotActionId::DefendChoke || reachedGoal) && cmd.wishVelocity.length2D() <= 80);
+    const bool resetProgress = resetAnchor || (inAir && std::abs(vel.z) >= 20.f && m.stuckSec < .4f);
     const bool allowAnchorEscalate = !holdingForUse && !waitingForBridge && !holdingForShot && !yieldingForTrigger && !traversal.active;
-    UpdateStuckProgress(pos, now, StuckProgressThreshold(cmd.wishVelocity.length2D(), (flags & kDucking) || cmd.crouch, m.stuckSec, lowPassage), resetProgress, allowAnchorEscalate, m.progressPos, m.progressTime, m.stuckSec, m.stuckAnchor);
+    UpdateStuckProgress(pos, now, StuckProgressThreshold(cmd.wishVelocity.length2D(), (flags & kDucking) || cmd.crouch, m.stuckSec, lowPassage), resetProgress, resetAnchor, allowAnchorEscalate, m.progressPos, m.progressTime, m.stuckSec, m.stuckAnchor);
     if (previousStuck < 1.2f && m.stuckSec >= 1.2f) {
         m.nextSearch = now;
         Penalize(h, bot.polyRef, 200);

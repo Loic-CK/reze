@@ -40,6 +40,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Split `resetProgress`/`resetAnchor` in `UpdateStuckProgress` (`nav_io.h`,
+  `brain_host.cpp`) so airborne hops preserve `StuckAnchor` during yo-yo loops,
+  and clamped `overUpwardLedge` air-braking `wishspeed` (`min(30, 0.12*(vAlong-35))`
+  / `min(25, 0.12*(|vLat|-25))`, `traversal_fsm.h`) so `sv_airaccelerate=100`
+  cannot reverse bots past `0` across an ~80ms brain-command hold.
+  `ze_parkour_fabi` 45s dropped `p=541` stuck `757->28` (98.4% below R48's
+  `1,775`), `stuck 149->77`, `tort 874.6->104.6`, `dth=0`; `ze_parkour_fabi` 20s
+  dropped `lk=258` `6->0` (`lk 28->12`, `so_to=0`); `ze_potc_fabi` 20s reached
+  `79.7/78.8%` (`tort 194.8->84.4`, `lk=0`, `dth=0`); `ze_potc_fabi` 55s cut
+  `tort 549.7->203.3` (`100.0/99.2%`, `dth=0`); and `ze_jurassicpark4` s2
+  reached `100.0/100.0%` (`lk=449` `2->0`, `C=8/8`).
 - Added `StuckAnchor` / `UpdateStuckProgress` (`nav_io.h`, `brain_host.cpp`) to
   escalate yo-yo stuck-recovery livelocks inside a `96u` XY / `64u` Z
   neighborhood after `4.5s` (shrinking `brain_host.cpp` `995->986`), and

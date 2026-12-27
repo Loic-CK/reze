@@ -198,7 +198,7 @@ constexpr bool UpwardJumpPastEndOverEndPolyDoesNotReverseOffLedge() {
     sLatBrake.phase = TraversalPhase::AirControl;
     const auto latOut = StepTraversalFsm(sLatBrake, {.pos={714.f,2255.f,1428.f}, .vel={30.f,109.f,93.f},
                                                      .curPoly=835, .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
-    if (!(latOut.wishVelocity.y < -35.f && latOut.wishVelocity.y > -50.f &&
+    if (!(latOut.wishVelocity.y < -8.f && latOut.wishVelocity.y > -12.f &&
           latOut.wishVelocity.x > -1e-3f && latOut.wishVelocity.x < 1e-3f)) return false;
     StartTraversal(sBothBrake, link, false);
     sBothBrake.phase = TraversalPhase::AirControl;
@@ -209,8 +209,8 @@ constexpr bool UpwardJumpPastEndOverEndPolyDoesNotReverseOffLedge() {
     sMedBrake.phase = TraversalPhase::AirControl;
     const auto medOut = StepTraversalFsm(sMedBrake, {.pos={714.f,2255.f,1428.f}, .vel={94.f,-45.f,208.f},
                                                      .curPoly=835, .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=4});
-    if (!(medOut.wishVelocity.x < -20.f && medOut.wishVelocity.x > -35.f &&
-          medOut.wishVelocity.y > 8.f && medOut.wishVelocity.y < 20.f)) return false;
+    if (!(medOut.wishVelocity.x < -5.f && medOut.wishVelocity.x > -8.f &&
+          medOut.wishVelocity.y > 2.f && medOut.wishVelocity.y < 5.f)) return false;
     StartTraversal(sLip, link, false);
     sLip.phase = TraversalPhase::AirControl;
     const auto lipOut = StepTraversalFsm(sLip, {.pos={691.f,2273.f,1428.f}, .vel={240.f,0.f,100.f},
@@ -363,3 +363,16 @@ constexpr bool WallBlockedUpwardJumpArmsPromptly() {
     return latOut.active && !latOut.jump && sLat.phase == TraversalPhase::BuildSpeed;
 }
 static_assert(WallBlockedUpwardJumpArmsPromptly());
+
+constexpr bool UpwardLedgeBrakeClampedAtHighSpeed() {
+    constexpr OffMeshLink jump{.start={655.f,2273.f,1388.f}, .end={687.f,2273.f,1411.f}, .startPoly=847, .endPoly=835,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 58, 847, 835);
+    TraversalState s;
+    StartTraversal(s, link, false);
+    s.phase = TraversalPhase::AirControl;
+    const auto out = StepTraversalFsm(s, {.pos={714.f,2273.f,1428.f}, .vel={254.f,0.f,90.f},
+                                          .curPoly=835, .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    return out.active && out.wishVelocity.x < -20.f && out.wishVelocity.x >= -30.f && out.wishVelocity.y == 0.f;
+}
+static_assert(UpwardLedgeBrakeClampedAtHighSpeed());

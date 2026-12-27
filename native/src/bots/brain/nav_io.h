@@ -176,13 +176,13 @@ inline void ResetStuckAnchor(StuckAnchor& a) {
     a.time = -1.0;
 }
 
-inline void UpdateStuckProgress(Vec3 pos, double now, float progressThresh, bool reset,
-                                bool allowAnchorEscalate, Vec3& progressPos, double& progressTime,
-                                float& stuckSec, StuckAnchor& anchor) {
-    if (reset) {
+inline void UpdateStuckProgress(Vec3 pos, double now, float progressThresh, bool resetProgress,
+                                bool resetAnchor, bool allowAnchorEscalate, Vec3& progressPos,
+                                double& progressTime, float& stuckSec, StuckAnchor& anchor) {
+    if (resetProgress) {
         progressTime = -1.0;
         stuckSec = 0.f;
-        ResetStuckAnchor(anchor);
+        if (resetAnchor) ResetStuckAnchor(anchor);
         return;
     }
     if (progressTime < 0.0 || (pos - progressPos).length2D() >= progressThresh) {
