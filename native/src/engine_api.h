@@ -323,6 +323,8 @@ struct BspActivatorLink {
     std::string activatorClassname;
     std::string activatorTargetname;
     Vec3 activatorPos{};
+    Vec3 sweepOrigin{};
+    float sweepClearRadius = 0.0f;
     BspActivationMethod method = BspActivationMethod::Use;
     float totalDelaySec = 0.0f;
     float waitSec = 0.0f;

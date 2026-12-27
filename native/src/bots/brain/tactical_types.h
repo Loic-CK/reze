@@ -31,6 +31,8 @@ struct SmartObject {
     int32_t entityId = -1, bspIndex = -1;
     int16_t vehicleIdx = -1;
     Vec3 pos{}, boundsMin{}, boundsMax{};
+    Vec3 sweepOrigin{};
+    float sweepClearRadius = 0.f;
     float triggerDelaySec = 0, holdRemainingSec = 0, health = 0, maxHealth = 0;
     uint16_t linkedPoly = kInvalidPoly, causalTargetPoly = kInvalidPoly;
     uint16_t activityTag = 0, requiredRoleMask = 0, flags = 0;

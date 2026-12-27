@@ -675,12 +675,14 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         cmd.jump = false; if (h.batch) m.trace.lastSteerDivDeg = 0;
         reachedGoal = true;
     }
+    Vec3 yieldWish{};
+    const bool yieldingForTrigger = !traversal.active && laser.action != LaserAction::EvadeLateral &&
+        UseTriggerYieldWish(h.reg, d.activeAction, pos, vel, cmd.wishVelocity, speed, yieldWish);
     const bool waitingForBridge = !traversal.active && laser.action != LaserAction::EvadeLateral &&
-        (ApproachingPendingBridge(h.nav, h.flow.polyFlags.data(), bot.polyRef, m.corridor, m.len, pos, cmd.wishVelocity, vel) ||
-         ShouldYieldForUseTrigger(h.reg, d.activeAction, pos, vel, cmd.wishVelocity));
+        ApproachingPendingBridge(h.nav, h.flow.polyFlags.data(), bot.polyRef, m.corridor, m.len, pos, cmd.wishVelocity, vel);
     const bool holdingForShot = !traversal.active && laser.action == LaserAction::None && d.activeAction == BotActionId::ShootBarrier && cmd.fire;
-    if (waitingForBridge || holdingForShot) {
-        cmd.wishVelocity = StopBrakeWish(vel, speed);
+    if (waitingForBridge || holdingForShot || yieldingForTrigger) {
+        cmd.wishVelocity = SelectHoldWish(holdingForShot, yieldingForTrigger, yieldWish, vel, speed);
         cmd.jump = false; if (h.batch) m.trace.lastSteerDivDeg = 0;
         m.stuckSec = 0;
         m.progressTime = now;

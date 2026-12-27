@@ -423,7 +423,9 @@ inline Vec3 RecoveryDirection(const NavMeshData& nav, const BotAgentView& bot, V
         lastFlip = now;
     }
     tangent = tangent * side;
-    return stuckSec < 1.4f ? tangent : (dir * -.45f + tangent * .89f).normalized();
+    if (stuckSec < 1.0f) return tangent;
+    if (stuckSec < 1.8f) return (dir * -.6f + tangent * .8f).normalized();
+    return (dir * -.85f + tangent * .52f).normalized();
 }
 
 } // namespace reze::bot_brain

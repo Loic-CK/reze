@@ -429,31 +429,64 @@ inline void NonTriggerBotYieldsOutsideActiveUseTriggerArc() {
     z.released = false;
     z.doorTriggered = false;
 
+    Vec3 out{};
+    constexpr float kSpeed = 250.f;
     // 1. Unclaimed inactive trigger -> false.
-    CHECK(!ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {200.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
+    CHECK(!UseTriggerYieldWish(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {200.f, 0.f, 0.f}, {250.f, 0.f, 0.f}, kSpeed, out));
 
-    // 2. Claimed RequiresUse trigger with RetreatFlow bot at 75u heading toward -> true; away -> false.
+    // 2. Claimed RequiresUse trigger:
+    // stationary inside 68u (50u) steps away; already moving away evacuates unobstructed.
     o.claimedMask = 1;
-    CHECK(ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {25.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
-    CHECK(!ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {25.f, 0.f, 0.f}, {-200.f, 0.f, 0.f}, {-250.f, 0.f, 0.f}));
+    CHECK(UseTriggerYieldWish(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, kSpeed, out));
+    CHECK(out.x < -100.f);
+    CHECK(!UseTriggerYieldWish(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {-250.f, 0.f, 0.f}, kSpeed, out));
+    CHECK(!UseTriggerYieldWish(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {50.f, 0.f, 0.f}, {-250.f, 0.f, 0.f}, kSpeed, out));
 
-    // 3. Assigned PressTrigger bot at 40u -> false.
-    CHECK(!ShouldYieldForUseTrigger(r, BotActionId::PressTrigger, {60.f, 0.f, 0.f}, {200.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
+    // 3. Assigned PressTrigger bot inside 68u -> false.
+    CHECK(!UseTriggerYieldWish(r, BotActionId::PressTrigger, {60.f, 0.f, 0.f}, {200.f, 0.f, 0.f}, {250.f, 0.f, 0.f}, kSpeed, out));
 
-    // 4. Active swinging zone (claimedMask=0) with RetreatFlow bot at 50u:
-    // yield only when heading/coasting toward trigger; allow walking away or standing still.
+    // 4. Outer ring (75u) on claimed trigger: heading/coasting in brakes; stationary/away does not.
+    const Vec3 brakeCoast = StopBrakeWish({100.f, 0.f, 0.f}, kSpeed);
+    const Vec3 brakeStill = StopBrakeWish({0.f, 0.f, 0.f}, kSpeed);
+    CHECK(UseTriggerYieldWish(r, BotActionId::RetreatFlow, {25.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {250.f, 0.f, 0.f}, kSpeed, out));
+    CHECK(std::abs(out.x - brakeStill.x) < 1e-4f && std::abs(out.y - brakeStill.y) < 1e-4f && std::abs(out.z - brakeStill.z) < 1e-4f);
+    CHECK(UseTriggerYieldWish(r, BotActionId::RetreatFlow, {25.f, 0.f, 0.f}, {100.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, kSpeed, out));
+    CHECK(std::abs(out.x - brakeCoast.x) < 1e-4f && std::abs(out.y - brakeCoast.y) < 1e-4f && std::abs(out.z - brakeCoast.z) < 1e-4f);
+    CHECK(!UseTriggerYieldWish(r, BotActionId::RetreatFlow, {25.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, kSpeed, out));
+    CHECK(!UseTriggerYieldWish(r, BotActionId::RetreatFlow, {25.f, 0.f, 0.f}, {-200.f, 0.f, 0.f}, {-250.f, 0.f, 0.f}, kSpeed, out));
+
+    // 5. Active swinging zone (claimedMask=0): inner ring steps away; d2==0 falls back to StopBrakeWish.
     o.claimedMask = 0;
     z.active = true;
     z.doorTriggered = false;
-    CHECK(ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
-    CHECK(ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {100.f, 0.f, 0.f}, {0.f, 0.f, 0.f}));
-    CHECK(!ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {-250.f, 0.f, 0.f}));
-    CHECK(!ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {50.f, 0.f, 0.f}, {-250.f, 0.f, 0.f}));
-    CHECK(!ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}));
+    CHECK(UseTriggerYieldWish(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {250.f, 0.f, 0.f}, kSpeed, out));
+    CHECK(out.x < -100.f);
+    CHECK(UseTriggerYieldWish(r, BotActionId::RetreatFlow, {100.f, 0.f, 0.f}, {100.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, kSpeed, out));
+    CHECK(std::abs(out.x - brakeCoast.x) < 1e-4f && std::abs(out.y - brakeCoast.y) < 1e-4f && std::abs(out.z - brakeCoast.z) < 1e-4f);
+    CHECK(!UseTriggerYieldWish(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {-250.f, 0.f, 0.f}, kSpeed, out));
 
-    // 5. Once doorTriggered=true -> false.
+    // 6. Once doorTriggered=true -> false.
     z.doorTriggered = true;
-    CHECK(!ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {200.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
+    CHECK(!UseTriggerYieldWish(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {200.f, 0.f, 0.f}, {250.f, 0.f, 0.f}, kSpeed, out));
+
+    // 7. Rotating-activator sweep clearance (hinge differs from closed centroid).
+    z.released = false;
+    z.doorTriggered = false;
+    z.active = false;
+    o.flags = Active | RequiresUse;
+    o.claimedMask = 1;
+    o.pos = {125.f, 0.f, 0.f};
+    o.sweepOrigin = {100.f, 0.f, 0.f};
+    o.sweepClearRadius = 98.f;
+    // Stationary bot at {45,0,0} (80u from centroid, 55u from hinge) actively steps away.
+    out = {};
+    CHECK(UseTriggerYieldWish(r, BotActionId::RetreatFlow, {45.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, kSpeed, out));
+    CHECK(out.x < -100.f);
+    // Outer ring bot at {-5,0,0} (105u from hinge, in 98..114u): heading in brakes; stationary does not.
+    out = {};
+    CHECK(UseTriggerYieldWish(r, BotActionId::RetreatFlow, {-5.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {250.f, 0.f, 0.f}, kSpeed, out));
+    CHECK(std::abs(out.x - brakeStill.x) < 1e-4f && std::abs(out.y - brakeStill.y) < 1e-4f && std::abs(out.z - brakeStill.z) < 1e-4f);
+    CHECK(!UseTriggerYieldWish(r, BotActionId::RetreatFlow, {-5.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, kSpeed, out));
 }
 
 inline void RunExtraBotTacticsTests() {

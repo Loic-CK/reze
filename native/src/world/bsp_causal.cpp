@@ -189,6 +189,18 @@ void ExtractCausalGraph(std::vector<BspEntityInfo>& entities, BspCausalGraph& ou
                         if (spd > 0.0f && std::abs(dst) > 0.0f) {
                             leverTravel = std::clamp(std::abs(dst) / spd, 0.0f, 30.0f);
                         }
+                        if (uEnt.hasBrushBounds && IsFiniteVec3(uEnt.origin)) {
+                            const float rx = std::max(std::abs(uEnt.mins.x), std::abs(uEnt.maxs.x));
+                            const float ry = std::max(std::abs(uEnt.mins.y), std::abs(uEnt.maxs.y));
+                            const float rz = std::max(std::abs(uEnt.mins.z), std::abs(uEnt.maxs.z));
+                            const float arm = (uEnt.spawnflags & 128) ? std::hypot(rx, rz)
+                                            : (uEnt.spawnflags & 64)  ? std::hypot(ry, rz)
+                                                                      : std::hypot(rx, ry);
+                            if (std::isfinite(arm)) {
+                                link.sweepOrigin = uEnt.origin;
+                                link.sweepClearRadius = std::clamp(arm + 24.0f, 68.0f, 160.0f);
+                            }
+                        }
                     }
                     link.totalDelaySec = totalDelay + leverTravel;
                     link.waitSec = uEnt.wait;

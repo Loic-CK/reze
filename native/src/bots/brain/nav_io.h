@@ -93,6 +93,11 @@ inline Vec3 StopBrakeWish(Vec3 vel, float speed) {
     return v2.lengthSq() > 3600.f ? v2.normalized() * (-speed) : Vec3{};
 }
 
+inline Vec3 SelectHoldWish(bool holdingForShot, bool yieldingForTrigger,
+                           Vec3 yieldWish, Vec3 vel, float speed) {
+    return (!holdingForShot && yieldingForTrigger) ? yieldWish : StopBrakeWish(vel, speed);
+}
+
 inline float StuckProgressThreshold(float wishSpeed2D, bool crouching, float currentStuckSec, bool lowPassage) {
     const float moveScale = crouching ? 0.333f : 1.f;
     const float base = std::clamp(wishSpeed2D * moveScale * 0.2f, 12.f, 32.f);

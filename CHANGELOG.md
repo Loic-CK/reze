@@ -40,6 +40,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Active swing-arc evacuation for rotating `RequiresUse` activators and earlier
+  stuck back-out (`UseTriggerYieldWish`, `SelectHoldWish`, `sweepOrigin` /
+  `sweepClearRadius`, 3-tier `RecoveryDirection`): propagated
+  `func_door_rotating` hinge origin and swept clearance radius from
+  `bsp_causal.cpp` into `SmartObject` so non-trigger bots step clear of the
+  swept lever arc instead of braking motionless inside it (prioritizing trigger
+  evacuation over pending-bridge braking), and added earlier diagonal/strong
+  back-out tiers to `RecoveryDirection` to clear V-shaped double-door jams.
+  Eliminates the `ze_potc_fabi` `wajcha` deadlock across 3/3 seeds
+  (`100.0/99.2–99.6%`, `so_to=0`), clears the `ze_parkour_fabi` `p=556`
+  double-door jam across 9/9 runs (`71.8–81.5%`, `stuck 235->61–96`), and
+  brings `ze_jurassicpark4` stage 1 to `CLEAN` (`PASS`, `tort 1.1`, `lk=0`).
 - Required positive upward velocity (`in.vel.z > 40.f`) for upward-jump
   takeoffs (`dz > kStepHeight`, non-water-exit) in `ArmJump`/`ConfirmTakeoff`
   so downward stair-lip drops do not falsely enter `AirControl`, and tuned

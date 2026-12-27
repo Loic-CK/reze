@@ -219,12 +219,17 @@ void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshDat
                             act->activatorPos, source, b ? 4 : 1, method);
         trigger.causalTargetPoly = b ? source : p;
         trigger.triggerDelaySec = delay;
+        trigger.sweepOrigin = act->sweepOrigin;
+        trigger.sweepClearRadius = act->sweepClearRadius;
         if (b) trigger.health = trigger.maxHealth = b->health;
     }
 
     uint16_t upstream = source;
     uint16_t fallbackUpstream = kInvalidPoly;
     const auto& poly = nav.polys[p];
+    const Vec3 clearOrigin = (act->sweepClearRadius > 0.f && FinitePosition(act->sweepOrigin))
+                             ? act->sweepOrigin : act->activatorPos;
+    const float clearRadius = std::max(72.f, act->sweepClearRadius);
     for (int e = 0; e < poly.vertCount; ++e) {
         const auto q = poly.neighbors[e];
         bool onSpan = false;
@@ -236,7 +241,7 @@ void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshDat
         }
         if (onSpan) continue;
         if (q < nav.polyCount && flow.flowDist[q] > z.flowMin && flow.flowDist[q] <= z.flowMax) {
-            if (nav.polys[q].center.distTo(act->activatorPos) >= 72.f) {
+            if ((nav.polys[q].center - clearOrigin).length2D() >= clearRadius) {
                 upstream = q;
                 fallbackUpstream = kInvalidPoly;
                 break;
@@ -537,9 +542,9 @@ bool IsLockedZoneSpan(const SmartObjectRegistry& reg, uint16_t poly) {
     return false;
 }
 
-bool ShouldYieldForUseTrigger(const SmartObjectRegistry& reg, BotActionId action,
-                              Vec3 pos, Vec3 vel, Vec3 wishVel) {
-    if (action == BotActionId::PressTrigger) return false;
+bool UseTriggerYieldWish(const SmartObjectRegistry& reg, BotActionId action,
+                         Vec3 pos, Vec3 vel, Vec3 wishVel, float speed, Vec3& outWish) {
+    if (action == BotActionId::PressTrigger || !FinitePosition(pos)) return false;
     for (int i = 0; i < reg.zoneCount && i < kMaxSmartZones; ++i) {
         const auto& z = reg.zones[i];
         if (z.released || z.doorTriggered || !Valid(reg, z.primaryObjectIdx)) continue;
@@ -547,15 +552,26 @@ bool ShouldYieldForUseTrigger(const SmartObjectRegistry& reg, BotActionId action
         if (o.activityTag != PressTrigger || !(o.flags & RequiresUse) || !FinitePosition(o.pos)) continue;
         const bool busy = (z.active && !z.doorTriggered) || ((o.flags & Active) && o.claimedMask != 0);
         if (!busy) continue;
-        if (!FinitePosition(pos) || std::abs(pos.z - o.pos.z) > 96.f) continue;
-        Vec3 toTrig = o.pos - pos;
+        const Vec3 center = (o.sweepClearRadius > 0.f && FinitePosition(o.sweepOrigin)) ? o.sweepOrigin : o.pos;
+        const float innerR = o.sweepClearRadius > 0.f ? o.sweepClearRadius : 68.f;
+        const float outerR = innerR + 16.f;
+        if (std::abs(pos.z - center.z) > 96.f) continue;
+        Vec3 toTrig = center - pos;
         toTrig.z = 0.f;
         const float d2 = toTrig.lengthSq();
-        if (d2 > 80.f * 80.f) continue;
+        if (d2 > outerR * outerR) continue;
         const float dist = std::sqrt(d2);
         const float wishDot = wishVel.x * toTrig.x + wishVel.y * toTrig.y;
         const float velDot = vel.x * toTrig.x + vel.y * toTrig.y;
-        if (wishDot > 0.f || (wishDot >= 0.f && dist > 1e-3f && velDot > 20.f * dist)) return true;
+        if (d2 < innerR * innerR) {
+            if (wishDot < 0.f) continue;
+            outWish = dist > 1e-3f ? (toTrig * (-1.f / dist)) * (speed * 0.75f) : StopBrakeWish(vel, speed);
+            return true;
+        }
+        if (wishDot > 0.f || (wishDot >= 0.f && dist > 1e-3f && velDot > 20.f * dist)) {
+            outWish = StopBrakeWish(vel, speed);
+            return true;
+        }
     }
     return false;
 }

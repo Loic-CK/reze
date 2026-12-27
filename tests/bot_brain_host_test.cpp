@@ -544,7 +544,7 @@ void Runtime() {
     for (int i = 1; i <= 8400; ++i) {
         tick(i*.001);
         if (i == 500) CHECK(commands[1].jump && commands[1].crouch && commands[1].wishVelocity.y > 240);
-        if (i == 1150) CHECK(commands[1].wishVelocity.y < -240);
+        if (i == 1150) CHECK(commands[1].wishVelocity.x < -120 && commands[1].wishVelocity.y < -180);
         if (i == 4200) {
             CHECK(traces && !warps && commands[1].jump && commands[1].crouch);
             visible = false;
@@ -984,5 +984,7 @@ int main() {
     CanStartOffMeshLinkGatesDryAirborneLinks();
     TestShouldApplyStuckRecovery();
     TestComputeLadderHatchYield();
+    TestRecoveryDirectionBacksOutWhenWedged();
+    TestSelectHoldWishPrioritizesTriggerYieldOverBridgeStop();
     std::puts("ALL PASS");
 }

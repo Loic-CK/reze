@@ -129,3 +129,32 @@ void TestComputeLadderHatchYield() {
     ComputeLadderHatchYield({0.f, 0.f, 4.f}, start, end, true, speed, aim, wish);
     CHECK(wish.x < -200.f);
 }
+
+void TestRecoveryDirectionBacksOutWhenWedged() {
+    const NavMeshData nav{};
+    const BotAgentView bot{};
+    const Vec3 dir{1.f, 0.f, 0.f};
+    int8_t side = 1;
+    double lastFlip = -1.0;
+
+    const Vec3 r0 = RecoveryDirection(nav, bot, dir, 0.6f, 0.0, side, lastFlip);
+    CHECK(std::abs(r0.dot(dir)) < 1e-4f);
+
+    const Vec3 r1 = RecoveryDirection(nav, bot, dir, 1.2f, 0.1, side, lastFlip);
+    const float d1 = r1.dot(dir);
+    CHECK(d1 < -0.5f && d1 > -0.7f);
+
+    const Vec3 r2 = RecoveryDirection(nav, bot, dir, 2.0f, 0.2, side, lastFlip);
+    CHECK(r2.dot(dir) < -0.75f && std::abs(r2.length2D() - 1.f) < 1e-3f);
+}
+
+void TestSelectHoldWishPrioritizesTriggerYieldOverBridgeStop() {
+    const Vec3 wYield = SelectHoldWish(false, true, {-187.5f, 0.f, 0.f}, {0.f, 0.f, 0.f}, 250.f);
+    CHECK(wYield.x == -187.5f && wYield.y == 0.f);
+
+    const Vec3 wShot = SelectHoldWish(true, true, {-187.5f, 0.f, 0.f}, {0.f, 0.f, 0.f}, 250.f);
+    CHECK(wShot.lengthSq() == 0.f);
+
+    const Vec3 wBrake = SelectHoldWish(false, false, {-187.5f, 0.f, 0.f}, {120.f, 0.f, 0.f}, 250.f);
+    CHECK(wBrake.x < -100.f);
+}
