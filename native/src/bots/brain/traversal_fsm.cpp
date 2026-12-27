@@ -392,5 +392,35 @@ constexpr bool LadderShaftDeadbandSuppressesMicroLateralDrift() {
 }
 static_assert(LadderShaftDeadbandSuppressesMicroLateralDrift());
 
+constexpr bool WaterOffsetLadderUsesWiderApproachTolerance() {
+    constexpr OffMeshLink ladder{.start={-2892,-2206,527}, .end={-2892,-2224,1676}, .startPoly=3, .endPoly=4,
+                                 .takeoffSpeed=200, .type=uint8_t(OffMeshType::Ladder), .bidirectional=1};
+    constexpr float maxSpeed = 250.f;
+    TraversalState s;
+    StartTraversal(s, OrientLink(ladder, 27, 3, 4), true);
+    const auto out = StepTraversalFsm(s, {
+        .pos={-2887.f,-2195.f,498.f}, .vel={}, .curPoly=3, .onGround=false, .inWater=true,
+        .maxSpeed=maxSpeed, .dt=.01f, .nextSeq=1, .onLadder=false,
+    });
+    const float speedSq = out.wishVelocity.x * out.wishVelocity.x + out.wishVelocity.y * out.wishVelocity.y;
+    const float minSpeed = 0.95f * maxSpeed;
+    return out.active && out.wishVelocity.y < 0.f && speedSq > minSpeed * minSpeed;
+}
+static_assert(WaterOffsetLadderUsesWiderApproachTolerance());
+
+constexpr bool LongJumpSlowApproachWaitsPastFourteenUnits() {
+    constexpr OffMeshLink jump{.start={215,-175,-66}, .end={215,17,-111}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(jump, 28, 1, 2), false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {
+        .pos={215.f,-185.f,-66.f}, .vel={0.f,130.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return out.active && s.phase == TraversalPhase::BuildSpeed;
+}
+static_assert(LongJumpSlowApproachWaitsPastFourteenUnits());
+
 } // namespace
 } // namespace reze::bot_brain

@@ -841,6 +841,17 @@ void Runtime() {
     mockHp = 100.f; tickAll(45.5);
     CHECK(commands[1].active && commands[1].wishVelocity.x > 240.f);
     CHECK(SetProfile({})); mapData = {}; OnMapEnd();
+    // Active long-jump BuildSpeed before the takeoff lip must suppress premature unstuck jump/tangent (0.4s..1.2s).
+    mesh = Grid(3,1);
+    mesh.polys[0].neighbors[1] = mesh.polys[1].neighbors[3] = kBorderDropoff;
+    mesh.polys[1].neighbors[1] = mesh.polys[2].neighbors[3] = kBorderDropoff;
+    mesh.offMeshCount = 1;
+    mesh.offMeshLinks.push_back({.start={95,50,0}, .end={205,50,0}, .startPoly=0, .endPoly=2, .takeoffSpeed=200, .type=uint8_t(OffMeshType::CrouchJump)});
+    loadMesh("ljstuck");
+    botOffset = {}; botVel = {50,0,0}; airborne = crouched = false;
+    tickAll(46.0); CHECK(commands[1].active && !commands[1].jump && commands[1].wishVelocity.x > 240);
+    tickAll(46.5); CHECK(commands[1].active && !commands[1].jump && commands[1].wishVelocity.x > 240);
+    botOffset = botVel = {}; OnMapEnd();
     fs::remove_all(dir);
 }
 } // namespace

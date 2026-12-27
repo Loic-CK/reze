@@ -209,7 +209,9 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             if (lenSq(toEnd) > 1e-4f) out.wishVelocity = norm(toEnd) * in.maxSpeed;
         }
         out.jump = s.inWaterExit && s.end.z > in.pos.z + 8.f;
-        const bool edgeCross = !s.inWaterExit && len2D(s.end - s.start) >= 112.f && along <= std::max(14.f, fwdVel * 0.08f) && range <= 40.f && fwdVel >= .45f * s.requiredSpeed;
+        const bool edgeCross = !s.inWaterExit && len2D(s.end - s.start) >= 112.f && range <= 40.f &&
+            ((along <= std::max(14.f, fwdVel * 0.08f) && fwdVel >= .62f * s.requiredSpeed) ||
+             (along <= 4.f && fwdVel >= .45f * s.requiredSpeed));
         const bool tightReady = tightUpCrouch && range <= trigger && along <= 10.f && (fwdVel >= 40.f || s.stateTimeSec >= .15f);
         const bool lipUp = !s.inWaterExit && !longJump && !tightUpCrouch &&
                            s.end.z > s.start.z + kStepHeight &&
@@ -269,7 +271,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         if (reachedHeight && offTopOrClose && (in.curPoly == s.endPoly || len2D(in.pos - s.end) <= 36.f)) {
             return finish(true);
         }
-        const float approachTol = len2D(s.end - s.start) >= 12.f ? 10.f : 20.f;
+        const float approachTol = (!in.inWater && len2D(s.end - s.start) >= 12.f) ? 10.f : 20.f;
         const bool approaching = !in.onLadder && cabs(in.pos.z - s.end.z) > 24.f &&
                                  len2D(in.pos - s.start) > approachTol;
         const bool shaftClimb = in.onLadder &&

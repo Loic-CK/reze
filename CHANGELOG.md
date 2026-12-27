@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Protected active `traversal` runups (`m.stuckSec < 1.2f`) from premature
+  `0.4s` unstuck jumps (`brain_host.cpp`), tightened long-jump `edgeCross`
+  speed gating to `0.62 * requiredSpeed` (or `along <= 4u`), and exempted
+  water ladders from the tight `10u` dry-pillar `approachTol`
+  (`traversal_fsm.h`): `ze_parkour_fabi` (45s) surged from `47.0%` to
+  `86.8%` flow (`so_to=0`, `deaths=0`, `lk_fail=19`), and `ze_potc_fabi`
+  cut `lk#3` fails from `8` to `0` (`72.5%` in 20s, `100.0%` in 55s).
 - Skipped non-zone-key `ShootBarrier` targets that are upstream of the bot
   (`> bot.flowDist + 96u`) or on another floor (`|dZ| > 192u && dist > 300u`)
   in `iaus.cpp`, and added a `4u` lateral deadband to `LadderClimb`
