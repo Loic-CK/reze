@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Eliminated the 1-tick jump-arming delay by emitting `jump`/`seq`/`crouch`
+  on the same tick `BuildSpeed` enters `ArmJump` (preserving `inWaterExit`
+  jump on `ArmJump -> AirControl`, `traversal_fsm.h`, `traversal_fsm.cpp`,
+  `tests/bot_brain_steering_tests.h`), and preserved `m.stuckSec` during
+  vertical bounces once already in unstuck recovery (`m.stuckSec < .4f` in
+  `brain_host.cpp`, `tests/bot_brain_host_test.cpp`).
 - Extracted `ComputeNavHash` from `brain_host.cpp` to `nav_io.h/.cpp`
   (dropping `brain_host.cpp` to 969 lines), added
   `LocateNearestRecoverPoly` so bots stranded near a passable polygon edge

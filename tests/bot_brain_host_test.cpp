@@ -934,13 +934,18 @@ void Runtime() {
     reze::engine::barrierHit = -1;
     mockEntHp = 100.f; mockEntSolid = 4; mockMoveType = 3; botOffset = {}; botVel = {};
     airborne = crouched = false; OnMapEnd();
-    // Airborne with |vel.z| >= 20 resets stuckSec (no jump/crouch after 0.5s); wedged airborne vel.z == 0 triggers unstuck.
+    // Airborne with |vel.z| >= 20 keeps m.stuckSec == 0 when not stuck; once stuck (>= 0.4s), vertical bounce preserves unstuck & flip cadence.
     mesh = Grid(3,1); loadMesh("airstuck");
     botOffset = {}; botVel = {0,0,-120.f}; airborne = true; crouched = false;
     tickAll(49.0); tickAll(49.5);
     CHECK(commands[1].active && !commands[1].jump && !commands[1].crouch);
     botVel = {}; tickAll(49.6); tickAll(50.1);
+    const Vec3 stuck0 = commands[1].wishVelocity;
     CHECK(commands[1].active && commands[1].jump && commands[1].crouch);
+    botVel = {0,0,210.f}; tickAll(50.2);
+    CHECK(commands[1].active && commands[1].jump && commands[1].crouch);
+    tickAll(50.72);
+    CHECK(commands[1].active && commands[1].jump && commands[1].crouch && commands[1].wishVelocity.dot(stuck0) < 0);
     reze::engine::barrierHit = -1; reze::engine::overheadOnly = false;
     reze::engine::overheadHullCornerOnly = false; reze::engine::overheadOccludeSouth = false;
     reze::engine::forwardLateralOnly = false;

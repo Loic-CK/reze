@@ -664,7 +664,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     const float previousStuck = m.stuckSec;
     const float moveScale = ((flags & kDucking) || cmd.crouch) ? 0.333f : 1.f;
     const float progressThresh = std::clamp(cmd.wishVelocity.length2D() * moveScale * 0.2f, 12.f, 32.f);
-    if (speed <= 10.f || (inAir && std::abs(vel.z) >= 20.f) || traversal.phase == TraversalPhase::AirControl || traversal.phase == TraversalPhase::ConfirmTakeoff ||
+    if (speed <= 10.f || (inAir && std::abs(vel.z) >= 20.f && m.stuckSec < .4f) || traversal.phase == TraversalPhase::AirControl || traversal.phase == TraversalPhase::ConfirmTakeoff ||
         (traversal.phase == TraversalPhase::LadderClimb && std::abs(vel.z) >= 20.f) || shootingLadderHatch ||
         ((d.activeAction == BotActionId::DefendChoke || reachedGoal) && cmd.wishVelocity.length2D() <= 80)) {
         m.progressTime = -1;

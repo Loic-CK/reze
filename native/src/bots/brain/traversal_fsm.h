@@ -218,15 +218,27 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                            along <= std::max(10.f, fwdVel * 0.08f) && range <= 24.f &&
                            (fwdVel >= 40.f || s.stateTimeSec >= .12f);
         if (s.stateTimeSec >= .85f || edgeCross || tightReady || lipUp || (range <= trigger &&
-            (s.inWaterExit || fwdVel >= .7f*s.requiredSpeed || s.stateTimeSec >= minWait)))
+            (s.inWaterExit || fwdVel >= .7f*s.requiredSpeed || s.stateTimeSec >= minWait))) {
             enter(ArmJump);
+            out.jump = out.hasSeq = true;
+            out.seq = s.armSeq = in.nextSeq;
+            out.crouch = s.needsCrouch;
+        }
         break;
     }
     case ArmJump:
-        out.jump = out.hasSeq = true;
-        out.seq = s.armSeq = in.nextSeq;
         out.crouch = s.needsCrouch;
-        enter(ConfirmTakeoff);
+        if (!in.onGround || in.vel.z > 80.f || (s.inWaterExit && in.pos.z > s.start.z + 8.f)) {
+            out.jump = s.inWaterExit && in.pos.z < s.end.z + 8.f;
+            enter(AirControl);
+        } else {
+            out.jump = true;
+            if (!s.armSeq || s.takeoffAttempts > 0) {
+                out.hasSeq = true;
+                out.seq = s.armSeq = in.nextSeq;
+            }
+            enter(ConfirmTakeoff);
+        }
         break;
     case ConfirmTakeoff:
         out.crouch = s.needsCrouch;

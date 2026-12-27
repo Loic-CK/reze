@@ -162,9 +162,10 @@ void Traversal() {
     in.pos = up.start;
     CHECK(step().wishVelocity.x == 250 && s.phase == BuildSpeed);
     in.vel.x = 150;
-    CHECK(!step().jump && s.phase == ArmJump);
+    auto arm0 = step();
+    CHECK(arm0.jump && arm0.hasSeq && arm0.seq == 3 && arm0.crouch && s.armSeq == 3 && s.phase == ArmJump);
     auto arm = step();
-    CHECK(arm.jump && arm.hasSeq && arm.seq == 3 && arm.crouch && s.armSeq == 3 && s.phase == ConfirmTakeoff);
+    CHECK(arm.jump && !arm.hasSeq && arm.crouch && s.armSeq == 3 && s.phase == ConfirmTakeoff);
     in.onGround = false;
     CHECK(!step().jump && s.phase == AirControl);
     in.pos = up.end;
@@ -174,10 +175,11 @@ void Traversal() {
     up.end.z = 16;
     StartTraversal(s,up,true);
     in.pos = up.start;
-    CHECK(s.phase == BuildSpeed && step().active && s.phase == ArmJump);
+    CHECK(s.phase == BuildSpeed && step().jump && s.phase == ArmJump);
     for (int attempt = 0; attempt <= 3; ++attempt) {
         ++in.nextSeq;
-        CHECK(step().seq == in.nextSeq && s.phase == ConfirmTakeoff);
+        auto confirm = step();
+        CHECK(confirm.jump && (attempt == 0 ? s.armSeq == 3 : confirm.seq == in.nextSeq) && s.phase == ConfirmTakeoff);
         CHECK(step().jump && step().jump);
         auto result = step();
         if (attempt < 3) CHECK(s.phase == ArmJump && s.takeoffAttempts == attempt+1);

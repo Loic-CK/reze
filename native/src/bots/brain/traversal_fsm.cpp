@@ -497,5 +497,26 @@ constexpr bool LongJumpLastDitchLipArmsAtModerateForwardSpeed() {
 }
 static_assert(LongJumpLastDitchLipArmsAtModerateForwardSpeed());
 
+constexpr bool BuildSpeedEmitsJumpOnSameTickAsArmJump() {
+    constexpr OffMeshLink jump{.start={215.f,-175.f,-66.f}, .end={215.f,17.f,-111.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(jump, 34, 1, 2), false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto tick1 = StepTraversalFsm(s, {
+        .pos={225.f,-190.f,-66.f}, .vel={-151.f,216.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=7,
+    });
+    if (!tick1.active || !tick1.jump || !tick1.hasSeq || tick1.seq != 7 || s.phase != TraversalPhase::ArmJump) {
+        return false;
+    }
+    const auto tick2 = StepTraversalFsm(s, {
+        .pos={218.f,-175.f,-50.f}, .vel={-151.f,216.f,210.f}, .curPoly=1,
+        .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=8,
+    });
+    return tick2.active && !tick2.jump && s.phase == TraversalPhase::AirControl;
+}
+static_assert(BuildSpeedEmitsJumpOnSameTickAsArmJump());
+
 } // namespace
 } // namespace reze::bot_brain
