@@ -968,6 +968,7 @@ void Runtime() {
     botOffset = {}; airborne = false; OnMapEnd();
     fs::remove_all(dir);
 }
+#include "bot_brain_extra_tests.h"
 } // namespace
 int main() {
     TraceBatch batch{}; TraceAssignment so; so.Assign(0,0);
@@ -976,5 +977,6 @@ int main() {
     batch.SoInteract(15000,{},so,15,false,220.f); CHECK(so.soEmittedTimeout);
     Traversal(); Landing(); Runtime(); ReachableGoals(); Codec(); Capacity();
     Doors(); CompareRepairs(); Congestion(); CrossingPath(); Peak(); Context(); Funnel(); Jump(); Vehicle(); Lasers();
+    LadderHatchOverlappingTeammateYields();
     std::puts("ALL PASS");
 }

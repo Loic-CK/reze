@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Added lower-ID overlapping-teammate yield on ladder breakable hatches
+  (`breakable_probe.h`, `brain_host.cpp`, `tests/bot_brain_extra_tests.h`,
+  `tests/bot_brain_host_test.cpp`) with continuous descent while `vel.z < 20`,
+  active horizontal counter-braking while holding for `PendingBridge`
+  drawbridges, and upward-diverging / backward-`minWait` takeoff guards
+  (`traversal_fsm.h`, `traversal_fsm.cpp`). Achieved first-ever `CLEAN` on
+  `ze_jurassicpark4` S1 (`tort=1.03×`, `div=1.52°`, `deaths=0`), `100%` median
+  and `C0..C7=1.0` for all 8 bots on S2, `0` link failures on `ze_potc_fabi`
+  20s, and `0` deaths / `1` link failure / `99.1%` median / `stuck=100` on
+  `ze_potc_fabi` 55s (`so_to=0` across all 6 runs).
 - Added portal-aware tight-drift (`gap < 8u`, `outwardSpeed > 10`) and past-edge
   (`gap < 2u`) counter-braking on non-water `kBorderDropoff` edges (`steering.cpp`,
   `tests/bot_brain_steering_tests.h`), and tightened near-limit flat long-jump

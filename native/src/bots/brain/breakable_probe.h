@@ -123,4 +123,18 @@ inline bool ProbeStuckBreakable(int id, Vec3 wishDir, bool checkOverhead, Vec3& 
     return true;
 }
 
+inline bool HasLowerIdOverlappingTeammate(int id, int team, Vec3 feetPos) {
+    for (int other = 1; other < id && other <= kMaxPlayers; ++other) {
+        if (!engine::IsPlayerAlive(other)) continue;
+        if (static_cast<int>(engine::GetPlayerTeam(other)) != team) continue;
+        const Vec3 o = engine::GetPlayerOrigin(other);
+        if (!std::isfinite(o.x) || !std::isfinite(o.y) || !std::isfinite(o.z)) continue;
+        const float halfH = (engine::GetPlayerFlags(other) & (1 << 14)) ? (kCrouchHeight * 0.5f) : (kStandHeight * 0.5f);
+        const float oFeetZ = o.z - halfH;
+        const float dx = o.x - feetPos.x, dy = o.y - feetPos.y;
+        if (dx * dx + dy * dy < 34.f * 34.f && std::abs(oFeetZ - feetPos.z) < 76.f) return true;
+    }
+    return false;
+}
+
 } // namespace reze::bot_brain

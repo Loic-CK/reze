@@ -937,5 +937,43 @@ constexpr bool CrouchTunnelDoesNotBypassTightReadyAfterMinWait() {
 }
 static_assert(CrouchTunnelDoesNotBypassTightReadyAfterMinWait());
 
+constexpr bool UpwardJumpDivergingAtLipWaitsToAlign() {
+    constexpr OffMeshLink jump{.start={607.f,281.f,37.5f}, .end={543.f,281.f,95.6f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 53, 1, 2);
+    TraversalState sDiv, sConv;
+    StartTraversal(sDiv, link, false);
+    sDiv.phase = TraversalPhase::BuildSpeed;
+    const auto divOut = StepTraversalFsm(sDiv, {.pos={608.f,298.f,37.5f}, .vel={-178.f,133.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!divOut.active || divOut.jump || sDiv.phase != TraversalPhase::BuildSpeed) return false;
+    StartTraversal(sConv, link, false);
+    sConv.phase = TraversalPhase::BuildSpeed;
+    const auto convOut = StepTraversalFsm(sConv, {.pos={608.f,298.f,37.5f}, .vel={-200.f,-40.f,0.f}, .curPoly=1,
+                                                    .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return convOut.active && convOut.jump && sConv.phase == TraversalPhase::ArmJump;
+}
+static_assert(UpwardJumpDivergingAtLipWaitsToAlign());
+
+constexpr bool MinWaitDoesNotJumpWhileMovingBackward() {
+    constexpr OffMeshLink jump{.start={183.f,289.f,130.f}, .end={183.f,337.f,68.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 54, 1, 2);
+    TraversalState sBack, sFwd;
+    StartTraversal(sBack, link, false);
+    sBack.phase = TraversalPhase::BuildSpeed;
+    sBack.stateTimeSec = 0.4f;
+    const auto backOut = StepTraversalFsm(sBack, {.pos={183.f,280.f,130.f}, .vel={0.f,-120.f,0.f}, .curPoly=1,
+                                                    .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!backOut.active || backOut.jump || sBack.phase != TraversalPhase::BuildSpeed) return false;
+    StartTraversal(sFwd, link, false);
+    sFwd.phase = TraversalPhase::BuildSpeed;
+    sFwd.stateTimeSec = 0.4f;
+    const auto fwdOut = StepTraversalFsm(sFwd, {.pos={183.f,280.f,130.f}, .vel={0.f,20.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return fwdOut.active && fwdOut.jump && sFwd.phase == TraversalPhase::ArmJump;
+}
+static_assert(MinWaitDoesNotJumpWhileMovingBackward());
+
 } // namespace
 } // namespace reze::bot_brain

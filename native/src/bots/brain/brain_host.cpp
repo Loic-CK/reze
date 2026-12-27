@@ -587,12 +587,24 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     const bool ladderActive = traversal.active && traversal.type == OffMeshType::Ladder;
     bool shootingLadderHatch = false;
     if (ladderActive && traversal.end.z > traversal.start.z &&
-        pos.z < traversal.end.z - 24.f && std::abs(vel.z) < 20.f) {
+        pos.z < traversal.end.z - 24.f && vel.z < 20.f) {
         Vec3 hatchAim{};
         if (ProbeLadderBlockingBreakable(id, cmd.wishVelocity, hatchAim)) {
-            cmd.hasAimPos = true; cmd.allowCombatAim = false; cmd.aimPos = hatchAim;
-            cmd.fire = shootingLadderHatch = true;
-            traversal.totalTimeSec = std::max(0.f, traversal.totalTimeSec - dt * 0.75f);
+            if (HasLowerIdOverlappingTeammate(id, team, pos)) {
+                Vec3 ladderDir = traversal.end - traversal.start;
+                ladderDir.z = 0.f;
+                ladderDir = ladderDir.lengthSq() > 1e-4f ? ladderDir.normalized() : Vec3{1.f, 0.f, 0.f};
+                cmd.hasAimPos = true; cmd.allowCombatAim = false;
+                cmd.aimPos = {pos.x + ladderDir.x * 64.f, pos.y + ladderDir.y * 64.f, pos.z - 180.f};
+                cmd.wishVelocity = ladderDir * speed;
+                cmd.fire = false;
+                shootingLadderHatch = true;
+                traversal.totalTimeSec = std::max(0.f, traversal.totalTimeSec - dt * 0.9f);
+            } else {
+                cmd.hasAimPos = true; cmd.allowCombatAim = false; cmd.aimPos = hatchAim;
+                cmd.fire = shootingLadderHatch = true;
+                traversal.totalTimeSec = std::max(0.f, traversal.totalTimeSec - dt * 0.75f);
+            }
         }
     }
     const auto& d = m.decision;
@@ -666,7 +678,8 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     const bool waitingForBridge = !traversal.active && laser.action != LaserAction::EvadeLateral &&
         ApproachingPendingBridge(h.nav, h.flow.polyFlags.data(), bot.polyRef, m.corridor, m.len, pos, cmd.wishVelocity);
     if (waitingForBridge) {
-        cmd.wishVelocity = {};
+        const Vec3 v2{vel.x, vel.y, 0.f};
+        cmd.wishVelocity = v2.lengthSq() > 900.f ? v2.normalized() * (-speed) : Vec3{};
         cmd.jump = false;
         m.stuckSec = 0;
         m.progressTime = now;
