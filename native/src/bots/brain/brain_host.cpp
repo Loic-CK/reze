@@ -103,6 +103,21 @@ void SelectGoals(HostState& h, const BspMapData& map) {
                                        preferred.data(), preferred.size(), h.goals, kMaxPolys);
 }
 
+float CorridorPathDist(const NavMeshData& nav, const uint16_t* corridor, size_t len,
+                       Vec3 pos, uint16_t goalPoly, Vec3 goalPos) {
+    if (!len || goalPoly >= nav.polyCount || corridor[len - 1] != goalPoly)
+        return std::numeric_limits<float>::infinity();
+    float sum = 0.f;
+    Vec3 cur = pos;
+    for (size_t i = 1; i < len; ++i) {
+        if (corridor[i] >= nav.polyCount) return std::numeric_limits<float>::infinity();
+        const Vec3 next = nav.polys[corridor[i]].center;
+        sum += (next - cur).length2D();
+        cur = next;
+    }
+    return sum + (goalPos - cur).length2D();
+}
+
 // BSP lump indices are provisional. Match brush models to live edicts on the cold path.
 void BindObjects(SmartObjectRegistry& reg, const BspMapData& map) {
     for (int i = 0; i < reg.objectCount; ++i) {
@@ -725,7 +740,8 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         if (interactive && idx >= 0 && idx < h.reg.objectCount && (h.reg.objects[idx].flags & Active))
             h.batch->SoInteract(TraceTickMs(h, now), bot, m.assignment, now,
                 accepted && (cmd.use || cmd.fire || (touchOnly && pos.distTo(h.reg.objects[idx].pos) <= 64.f)),
-                pos.distTo(h.reg.objects[idx].pos), speed <= 10.f);
+                pos.distTo(h.reg.objects[idx].pos), speed <= 10.f,
+                CorridorPathDist(h.nav, m.corridor, m.len, pos, d.goalPoly, h.reg.objects[idx].pos));
         h.batch->Capture(m.trace, TraceTickMs(h, now), now, bot, d, m.stuckSec, dist, !inAir, cmd.wishVelocity,
                          laser, traversal.active ? traversal.linkId : kInvalidLink, &ack, inWater);
     }

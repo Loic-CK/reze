@@ -181,6 +181,15 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         out.jump = in.submerged;
         return out;
     }
+    const bool longJump = !s.inWaterExit && s.type != OffMeshType::Ladder &&
+                          len2D(s.end - s.start) >= 112.f && s.end.z >= s.start.z - 64.f;
+    if (!s.inWaterExit && s.type != OffMeshType::Ladder &&
+        (s.phase == Align || s.phase == BuildSpeed) &&
+        in.onGround && in.pos.z < s.start.z - 48.f) {
+        const bool landed = in.curPoly == s.endPoly ||
+            (len2D(in.pos - s.end) <= 48.f && cabs(in.pos.z - s.end.z) <= 24.f);
+        return finish(landed);
+    }
     switch (s.phase) {
     case Idle: return {};
     case Align:
@@ -197,12 +206,10 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool stepDrop = !s.inWaterExit && !s.waterLanding && s.type != OffMeshType::Ladder &&
                               s.end.z <= s.start.z - 96.f && len2D(s.end - s.start) <= 64.f;
         if (!s.inWaterExit && !in.onGround && (!upwardJump || in.vel.z >= 0.f) &&
-            ((stepDrop && along <= 16.f) || (along <= 12.f && range <= 48.f))) {
+            ((stepDrop && along <= 16.f && range <= 64.f) || (along <= 12.f && range <= 48.f))) {
             enter(AirControl);
             break;
         }
-        const bool longJump = !s.inWaterExit && s.type != OffMeshType::Ladder &&
-                              len2D(s.end - s.start) >= 112.f && s.end.z >= s.start.z - 64.f;
         const bool tightUpCrouch = s.crouchStart && !s.inWaterExit && !longJump && s.needsCrouch &&
                                    s.end.z > s.start.z + kStepHeight;
         const float fwdVel = dot(xy(in.vel), dir);
@@ -222,14 +229,14 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool edgeCross = !s.inWaterExit && len2D(s.end - s.start) >= 112.f && range <= 40.f &&
             ((!divergingLat && along <= std::max(14.f, fwdVel * 0.08f) && fwdVel >= .62f * s.requiredSpeed) ||
              (along <= 6.f && fwdVel >= .35f * s.requiredSpeed));
-        const bool tightReady = tightUpCrouch && range <= trigger && along <= 10.f && (fwdVel >= 40.f || s.stateTimeSec >= .15f);
+        const bool tightReady = tightUpCrouch && range <= trigger && along <= 5.f && (fwdVel >= 40.f || s.stateTimeSec >= .15f);
         const bool alignedTakeoff = along <= 6.f || latVel <= .55f * fwdVel;
         const bool lipUp = !s.inWaterExit && !longJump && !tightUpCrouch &&
                            s.end.z > s.start.z + kStepHeight &&
                            along <= std::max(10.f, fwdVel * 0.08f) && range <= 24.f &&
                            (fwdVel >= 40.f || s.stateTimeSec >= .12f) && alignedTakeoff;
         if (s.stateTimeSec >= .85f || (!stepDrop && (edgeCross || tightReady || lipUp || (range <= trigger &&
-            (s.inWaterExit || (fwdVel >= .7f*s.requiredSpeed && alignedTakeoff) || s.stateTimeSec >= minWait))))) {
+            (s.inWaterExit || (fwdVel >= (longJump ? .9f : .7f) * s.requiredSpeed && alignedTakeoff) || s.stateTimeSec >= minWait))))) {
             enter(ArmJump);
             out.jump = out.hasSeq = true;
             out.seq = s.armSeq = in.nextSeq;

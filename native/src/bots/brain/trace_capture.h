@@ -22,6 +22,7 @@ struct TraceAssignment {
     int8_t lastSoIdx = -1;
     double soAssignTime = 0;
     float bestDist = std::numeric_limits<float>::infinity();
+    float bestPathDist = std::numeric_limits<float>::infinity();
     bool soEmittedInteract = false, soEmittedTimeout = false;
 
     void Assign(int8_t idx, double now) {
@@ -58,7 +59,8 @@ struct TraceBatch {
     }
 
     void SoInteract(uint32_t tick, const BotAgentView& bot, TraceAssignment& so, double now, bool issued,
-                    float distToObj = 0.f, bool frozen = false) {
+                    float distToObj = 0.f, bool frozen = false,
+                    float pathDist = std::numeric_limits<float>::infinity()) {
         if (so.lastSoIdx < 0) return;
         if (frozen) {
             so.soAssignTime = now;
@@ -69,6 +71,13 @@ struct TraceBatch {
             if (!std::isfinite(so.bestDist)) so.bestDist = distToObj;
             else if (distToObj > 128.f && distToObj < so.bestDist - 32.f) {
                 so.bestDist = distToObj;
+                so.soAssignTime = now;
+            }
+        }
+        if (std::isfinite(pathDist)) {
+            if (!std::isfinite(so.bestPathDist)) so.bestPathDist = pathDist;
+            else if (distToObj > 128.f && pathDist < so.bestPathDist - 32.f) {
+                so.bestPathDist = pathDist;
                 so.soAssignTime = now;
             }
         }

@@ -14,8 +14,8 @@ inline bool IsBreakableHit(const engine::TraceLineResult& tr) {
            engine::GetEntityHealth(tr.hitEnt) > 0.f;
 }
 
-inline bool VerifyOffsetBreakableLos(int id, Vec3 eye, Vec3 hitPos, Vec3 rayDir, Vec3& outAimPos) {
-    const auto los = engine::TraceLine(eye, hitPos + rayDir * 2.f, id, true);
+inline bool VerifyOffsetBreakableLos(int id, Vec3 eye, Vec3 hitPos, Vec3 rayDir, bool ignoreMonsters, Vec3& outAimPos) {
+    const auto los = engine::TraceLine(eye, hitPos + rayDir * 2.f, id, ignoreMonsters);
     if (!IsBreakableHit(los)) return false;
     outAimPos = los.endPos;
     return true;
@@ -28,17 +28,37 @@ inline bool ProbeOverheadLadderBreakable(int id, Vec3& outAimPos) {
         {14.f, 0.f}, {-14.f, 0.f}, {0.f, 14.f}, {0.f, -14.f},
         {14.f, 14.f}, {14.f, -14.f}, {-14.f, 14.f}, {-14.f, -14.f},
     };
+    bool hasFallback = false;
+    Vec3 fallbackAim{};
     for (const auto& [ox, oy] : offsets) {
         const Vec3 start{eye.x + ox, eye.y + oy, eye.z};
         const Vec3 end{eye.x + ox, eye.y + oy, eye.z + 96.f};
-        const auto tr = engine::TraceLine(start, end, id, true);
-        if (IsBreakableHit(tr)) {
-            if (ox == 0.f && oy == 0.f) {
+        if (ox == 0.f && oy == 0.f) {
+            const auto tr = engine::TraceLine(start, end, id, false);
+            if (IsBreakableHit(tr)) {
                 outAimPos = tr.endPos;
                 return true;
             }
-            if (VerifyOffsetBreakableLos(id, eye, tr.endPos, {0.f, 0.f, 1.f}, outAimPos)) return true;
+            if (!hasFallback && tr.hitEnt >= 1 && tr.hitEnt <= kMaxPlayers) {
+                const auto worldTr = engine::TraceLine(start, end, id, true);
+                if (IsBreakableHit(worldTr)) {
+                    fallbackAim = worldTr.endPos;
+                    hasFallback = true;
+                }
+            }
+            continue;
         }
+        const auto tr = engine::TraceLine(start, end, id, true);
+        if (IsBreakableHit(tr)) {
+            if (VerifyOffsetBreakableLos(id, eye, tr.endPos, {0.f, 0.f, 1.f}, false, outAimPos)) return true;
+            if (!hasFallback && VerifyOffsetBreakableLos(id, eye, tr.endPos, {0.f, 0.f, 1.f}, true, fallbackAim)) {
+                hasFallback = true;
+            }
+        }
+    }
+    if (hasFallback) {
+        outAimPos = fallbackAim;
+        return true;
     }
     return false;
 }
@@ -52,17 +72,37 @@ inline bool ProbeForwardBlockingBreakable(int id, Vec3 wishDir, Vec3& outAimPos)
     const Vec3 perp{-wishDir.y, wishDir.x, 0.f};
     const Vec3 eye = engine::GetPlayerOrigin(id) + engine::GetPlayerViewOfs(id);
     constexpr float lateralOffsets[] = {0.f, 12.f, -12.f};
+    bool hasFallback = false;
+    Vec3 fallbackAim{};
     for (float lat : lateralOffsets) {
         const Vec3 start = eye + perp * lat;
         const Vec3 end = start + wishDir * 72.f;
-        const auto tr = engine::TraceLine(start, end, id, true);
-        if (IsBreakableHit(tr)) {
-            if (lat == 0.f) {
+        if (lat == 0.f) {
+            const auto tr = engine::TraceLine(start, end, id, false);
+            if (IsBreakableHit(tr)) {
                 outAimPos = tr.endPos;
                 return true;
             }
-            if (VerifyOffsetBreakableLos(id, eye, tr.endPos, wishDir, outAimPos)) return true;
+            if (!hasFallback && tr.hitEnt >= 1 && tr.hitEnt <= kMaxPlayers) {
+                const auto worldTr = engine::TraceLine(start, end, id, true);
+                if (IsBreakableHit(worldTr)) {
+                    fallbackAim = worldTr.endPos;
+                    hasFallback = true;
+                }
+            }
+            continue;
         }
+        const auto tr = engine::TraceLine(start, end, id, true);
+        if (IsBreakableHit(tr)) {
+            if (VerifyOffsetBreakableLos(id, eye, tr.endPos, wishDir, false, outAimPos)) return true;
+            if (!hasFallback && VerifyOffsetBreakableLos(id, eye, tr.endPos, wishDir, true, fallbackAim)) {
+                hasFallback = true;
+            }
+        }
+    }
+    if (hasFallback) {
+        outAimPos = fallbackAim;
+        return true;
     }
     return false;
 }

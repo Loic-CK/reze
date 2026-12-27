@@ -1,5 +1,39 @@
 #pragma once
 
+#include "bots/brain/trace_capture.h"
+
+namespace reze::bot_brain::trace_ring {
+inline bool PushEvent(const BotEventRecord64&) noexcept { return true; }
+inline bool PushState(const BotStateFrame64&) noexcept { return true; }
+} // namespace reze::bot_brain::trace_ring
+
+inline void SoInteractPathDistProgressAroundUTurn() {
+    TraceBatch batch;
+    BotAgentView bot{};
+    bot.id = 1;
+    TraceAssignment so{};
+    so.Assign(0, 0.0);
+
+    // U-turn: Euclidean distToObj grows 700 -> 1200 -> 800 while pathDist shrinks monotonically.
+    batch.SoInteract(0, bot, so, 0.0, false, 700.f, false, 1500.f);
+    batch.SoInteract(3000, bot, so, 3.0, false, 1200.f, false, 1200.f);
+    batch.SoInteract(6000, bot, so, 6.0, false, 1200.f, false, 900.f);
+    batch.SoInteract(9000, bot, so, 9.0, false, 800.f, false, 600.f);
+    CHECK(!so.soEmittedTimeout);
+
+    // Once pathDist stalls for > 6s, SoInteract times out.
+    batch.SoInteract(15100, bot, so, 15.1, false, 800.f, false, 600.f);
+    CHECK(so.soEmittedTimeout);
+
+    // Within 128u, shrinking pathDist does NOT reset the timeout timer.
+    so.Assign(1, 0.0);
+    batch.SoInteract(0, bot, so, 0.0, false, 100.f, false, 500.f);
+    batch.SoInteract(3000, bot, so, 3.0, false, 100.f, false, 400.f);
+    CHECK(!so.soEmittedTimeout);
+    batch.SoInteract(6100, bot, so, 6.1, false, 100.f, false, 300.f);
+    CHECK(so.soEmittedTimeout);
+}
+
 inline void NonKeyBarrierIgnoresUpstreamAndOtherFloor() {
     auto n = Grid(6, 1, 100.f, 100.f);
     NavMeshFlowSoA f;
@@ -75,4 +109,5 @@ inline void NonKeyBarrierIgnoresUpstreamAndOtherFloor() {
 
 inline void RunExtraBotTacticsTests() {
     NonKeyBarrierIgnoresUpstreamAndOtherFloor();
+    SoInteractPathDistProgressAroundUTurn();
 }

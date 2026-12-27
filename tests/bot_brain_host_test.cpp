@@ -406,10 +406,11 @@ int barrierHit = -1;
 bool overheadOnly = false;
 bool overheadHullCornerOnly = false;
 bool overheadOccludeSouth = false;
+bool overheadTeammateSouth = false;
 bool forwardLateralOnly = false;
 TraceLineResult TraceLine(const Vec3& eye, const Vec3& end, int id, bool ignoreMonsters) {
     if (id == 1 || id == 32) {
-        CHECK(ignoreMonsters && Near(eye.z, (crouched ? 35.f : 53.f) + (id == 1 ? botOffset.z : 0.f)));
+        CHECK(Near(eye.z, (crouched ? 35.f : 53.f) + (id == 1 ? botOffset.z : 0.f)));
         TraceLineResult tr;
         const bool isVert = (end.x == eye.x && end.y == eye.y);
         if (overheadOnly && end.z <= eye.z + 50.f) {
@@ -427,14 +428,14 @@ TraceLineResult TraceLine(const Vec3& eye, const Vec3& end, int id, bool ignoreM
             tr.endPos = end;
             return tr;
         }
-        if (overheadOccludeSouth) {
+        if (overheadOccludeSouth || overheadTeammateSouth) {
             const float dx = eye.x - (50.f + botOffset.x);
             const float dy = eye.y - (50.f + botOffset.y);
             if (isVert && !((Near(dx, 0.f) && Near(dy, -14.f)) || (Near(dx, 14.f) && Near(dy, 14.f)))) {
                 tr.hitEnt = -1; tr.fraction = 1.f; tr.endPos = end; return tr;
             }
-            if (!isVert && end.y < eye.y) {
-                tr.hitEnt = 0; tr.fraction = .5f; tr.endPos = eye + (end - eye) * .5f; return tr;
+            if (!isVert && end.y < eye.y && (overheadOccludeSouth || !ignoreMonsters)) {
+                tr.hitEnt = overheadOccludeSouth ? 0 : 2; tr.fraction = .5f; tr.endPos = eye + (end - eye) * .5f; return tr;
             }
         }
         if (forwardLateralOnly &&
@@ -897,6 +898,12 @@ void Runtime() {
     CHECK(ProbeOverheadLadderBreakable(1, unoccludedAim));
     CHECK(Near(unoccludedAim.x, 73.5f) && Near(unoccludedAim.y, 53.5f) && Near(unoccludedAim.z, 59.5f));
     reze::engine::overheadOccludeSouth = false;
+    // Offset breakable blocked by a teammate (hitEnt=2) when !ignoreMonsters yields to clear {14, 14}.
+    reze::engine::overheadTeammateSouth = true;
+    Vec3 tmClearAim{};
+    CHECK(ProbeOverheadLadderBreakable(1, tmClearAim));
+    CHECK(Near(tmClearAim.x, 73.5f) && Near(tmClearAim.y, 53.5f) && Near(tmClearAim.z, 59.5f));
+    reze::engine::overheadTeammateSouth = false;
     // Ladder timeout decelerates while actively firing at a live overhead breakable.
     mesh = Grid(3,1);
     mesh.polys[0].neighbors[1] = mesh.polys[1].neighbors[3] = kBorderWall;

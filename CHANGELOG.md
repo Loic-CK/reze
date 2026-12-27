@@ -40,6 +40,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Improved bot breakable probing, `SoInteract` progress tracking, and
+  `TraversalFsm` takeoff guards: added 2-pass teammate-clear
+  (`ignoreMonsters = false` first, world-clear fallback) center/offset rays in
+  `breakable_probe.h` (`tests/bot_brain_host_test.cpp`); added navmesh
+  `CorridorPathDist` progress tracking in `TraceBatch::SoInteract` to eliminate
+  U-turn false timeouts (`trace_capture.h`, `brain_host.cpp`,
+  `tests/bot_tactics_extra_tests.h`); and added fallen-below-takeoff
+  abort/landing checks, a `64u` `stepDrop` airborne range cap, a `0.9f`
+  early-takeoff speed guard for long jumps, and a tighter `along <= 5u`
+  `tightReady` margin (`native/src/bots/brain/traversal_fsm.h`,
+  `native/src/bots/brain/traversal_fsm.cpp`).
 - Guarded `TraversalFsm::BuildSpeed` against premature airborne shortcuts on
   upward jumps while falling, stepped dry short-horizontal deep drops off the
   lip instead of jumping upward (preserving water-landing dives via
