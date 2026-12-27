@@ -675,7 +675,8 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         reachedGoal = true;
     }
     const bool waitingForBridge = !traversal.active && laser.action != LaserAction::EvadeLateral &&
-        ApproachingPendingBridge(h.nav, h.flow.polyFlags.data(), bot.polyRef, m.corridor, m.len, pos, cmd.wishVelocity, vel);
+        (ApproachingPendingBridge(h.nav, h.flow.polyFlags.data(), bot.polyRef, m.corridor, m.len, pos, cmd.wishVelocity, vel) ||
+         ShouldYieldForUseTrigger(h.reg, d.activeAction, pos, vel, cmd.wishVelocity));
     const bool holdingForShot = !traversal.active && laser.action == LaserAction::None && d.activeAction == BotActionId::ShootBarrier && cmd.fire;
     if (waitingForBridge || holdingForShot) {
         cmd.wishVelocity = StopBrakeWish(vel, speed);

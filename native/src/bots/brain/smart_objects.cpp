@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <numbers>
@@ -532,6 +533,29 @@ bool IsLockedZoneSpan(const SmartObjectRegistry& reg, uint16_t poly) {
         if (z.released) continue;
         for (uint8_t k = 0; k < z.blockedPolyCount && k < SmartZone::kMaxZonePolys; ++k)
             if (z.blockedPolys[k] == poly) return true;
+    }
+    return false;
+}
+
+bool ShouldYieldForUseTrigger(const SmartObjectRegistry& reg, BotActionId action,
+                              Vec3 pos, Vec3 vel, Vec3 wishVel) {
+    if (action == BotActionId::PressTrigger) return false;
+    for (int i = 0; i < reg.zoneCount && i < kMaxSmartZones; ++i) {
+        const auto& z = reg.zones[i];
+        if (z.released || z.doorTriggered || !Valid(reg, z.primaryObjectIdx)) continue;
+        const auto& o = reg.objects[z.primaryObjectIdx];
+        if (o.activityTag != PressTrigger || !(o.flags & RequiresUse) || !FinitePosition(o.pos)) continue;
+        const bool busy = (z.active && !z.doorTriggered) || ((o.flags & Active) && o.claimedMask != 0);
+        if (!busy) continue;
+        if (!FinitePosition(pos) || std::abs(pos.z - o.pos.z) > 96.f) continue;
+        Vec3 toTrig = o.pos - pos;
+        toTrig.z = 0.f;
+        const float d2 = toTrig.lengthSq();
+        if (d2 > 80.f * 80.f) continue;
+        const float dist = std::sqrt(d2);
+        const float wishDot = wishVel.x * toTrig.x + wishVel.y * toTrig.y;
+        const float velDot = vel.x * toTrig.x + vel.y * toTrig.y;
+        if (wishDot > 0.f || (wishDot >= 0.f && dist > 1e-3f && velDot > 20.f * dist)) return true;
     }
     return false;
 }

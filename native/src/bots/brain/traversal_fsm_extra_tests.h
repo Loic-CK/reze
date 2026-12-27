@@ -183,3 +183,54 @@ constexpr bool ConfirmSupportRejectsStartPolyAndUnclimbedUpwardStep() {
     return endPolyOut.succeeded && !endPolyOut.failed;
 }
 static_assert(ConfirmSupportRejectsStartPolyAndUnclimbedUpwardStep());
+
+constexpr bool UpwardJumpPastEndOverEndPolyDoesNotReverseOffLedge() {
+    constexpr OffMeshLink jump{.start={655.f,2273.f,1388.f}, .end={687.f,2273.f,1411.f}, .startPoly=847, .endPoly=835,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 43, 847, 835);
+    TraversalState sCoast, sLatBrake, sBothBrake, sMedBrake;
+    StartTraversal(sCoast, link, false);
+    sCoast.phase = TraversalPhase::AirControl;
+    const auto coastOut = StepTraversalFsm(sCoast, {.pos={714.f,2255.f,1428.f}, .vel={30.f,10.f,93.f},
+                                                    .curPoly=835, .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!(coastOut.wishVelocity.x == 0.f && coastOut.wishVelocity.y == 0.f)) return false;
+    StartTraversal(sLatBrake, link, false);
+    sLatBrake.phase = TraversalPhase::AirControl;
+    const auto latOut = StepTraversalFsm(sLatBrake, {.pos={714.f,2255.f,1428.f}, .vel={30.f,109.f,93.f},
+                                                     .curPoly=835, .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    if (!(latOut.wishVelocity.y < -200.f && latOut.wishVelocity.x > -1e-3f && latOut.wishVelocity.x < 1e-3f)) return false;
+    StartTraversal(sBothBrake, link, false);
+    sBothBrake.phase = TraversalPhase::AirControl;
+    const auto bothOut = StepTraversalFsm(sBothBrake, {.pos={714.f,2255.f,1428.f}, .vel={247.f,-94.f,152.f},
+                                                       .curPoly=835, .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
+    if (!(bothOut.wishVelocity.x < 0.f && bothOut.wishVelocity.y > 0.f)) return false;
+    StartTraversal(sMedBrake, link, false);
+    sMedBrake.phase = TraversalPhase::AirControl;
+    const auto medOut = StepTraversalFsm(sMedBrake, {.pos={714.f,2255.f,1428.f}, .vel={94.f,-45.f,208.f},
+                                                     .curPoly=835, .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=4});
+    return medOut.wishVelocity.x < 0.f && medOut.wishVelocity.y > 0.f;
+}
+static_assert(UpwardJumpPastEndOverEndPolyDoesNotReverseOffLedge());
+
+constexpr bool LadderClimbHoldsEdgeSnapExitAndSuppressesTenUnitDrift() {
+    constexpr OffMeshLink ladder{.start={111.f,-447.5f,-480.f}, .end={129.f,-447.5f,-132.f}, .startPoly=397, .endPoly=409,
+                                 .takeoffSpeed=200, .type=uint8_t(OffMeshType::Ladder), .bidirectional=1};
+    const auto link = OrientLink(ladder, 44, 397, 409);
+    TraversalState sMid, sTop, sGrounded;
+    StartTraversal(sMid, link, false);
+    sMid.phase = TraversalPhase::LadderClimb;
+    const auto midOut = StepTraversalFsm(sMid, {.pos={112.3f,-441.3f,-213.5f}, .vel={0.f,0.f,0.f},
+                                                .curPoly=397, .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1, .onLadder=true});
+    if (!(midOut.wishVelocity.y > -1e-3f && midOut.wishVelocity.y < 1e-3f && midOut.wishVelocity.x > 0.99f * 250.f)) return false;
+    StartTraversal(sTop, link, false);
+    sTop.phase = TraversalPhase::LadderClimb;
+    const auto topOut = StepTraversalFsm(sTop, {.pos={112.3f,-441.3f,-133.5f}, .vel={0.f,0.f,0.f},
+                                                .curPoly=409, .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2, .onLadder=true});
+    if (!(topOut.active && !topOut.succeeded)) return false;
+    StartTraversal(sGrounded, link, false);
+    sGrounded.phase = TraversalPhase::LadderClimb;
+    const auto groundedOut = StepTraversalFsm(sGrounded, {.pos={128.f,-447.5f,-132.f}, .vel={0.f,0.f,0.f},
+                                                          .curPoly=409, .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3, .onLadder=false});
+    return groundedOut.succeeded && !groundedOut.active;
+}
+static_assert(LadderClimbHoldsEdgeSnapExitAndSuppressesTenUnitDrift());

@@ -408,6 +408,48 @@ inline void ZombieChaseIgnoresTrivialResidualCongestion() {
     CHECK(s2[0].activeAction == BotActionId::ChaseOrFlank && s2[0].goalPoly != 3 && s2[0].goalPoly != 1);
 }
 
+inline void NonTriggerBotYieldsOutsideActiveUseTriggerArc() {
+    SmartObjectRegistry r{};
+    r.objectCount = 1;
+    r.zoneCount = 1;
+    auto& o = r.objects[0];
+    o.activityTag = PressTrigger;
+    o.flags = Active | RequiresUse;
+    o.pos = {100.f, 0.f, 0.f};
+    o.claimedMask = 0;
+    auto& z = r.zones[0];
+    z.primaryObjectIdx = 0;
+    z.active = false;
+    z.released = false;
+    z.doorTriggered = false;
+
+    // 1. Unclaimed inactive trigger -> false.
+    CHECK(!ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {200.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
+
+    // 2. Claimed RequiresUse trigger with RetreatFlow bot at 75u heading toward -> true; away -> false.
+    o.claimedMask = 1;
+    CHECK(ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {25.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
+    CHECK(!ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {25.f, 0.f, 0.f}, {-200.f, 0.f, 0.f}, {-250.f, 0.f, 0.f}));
+
+    // 3. Assigned PressTrigger bot at 40u -> false.
+    CHECK(!ShouldYieldForUseTrigger(r, BotActionId::PressTrigger, {60.f, 0.f, 0.f}, {200.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
+
+    // 4. Active swinging zone (claimedMask=0) with RetreatFlow bot at 50u:
+    // yield only when heading/coasting toward trigger; allow walking away or standing still.
+    o.claimedMask = 0;
+    z.active = true;
+    z.doorTriggered = false;
+    CHECK(ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
+    CHECK(ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {100.f, 0.f, 0.f}, {0.f, 0.f, 0.f}));
+    CHECK(!ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {-250.f, 0.f, 0.f}));
+    CHECK(!ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {50.f, 0.f, 0.f}, {-250.f, 0.f, 0.f}));
+    CHECK(!ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}));
+
+    // 5. Once doorTriggered=true -> false.
+    z.doorTriggered = true;
+    CHECK(!ShouldYieldForUseTrigger(r, BotActionId::RetreatFlow, {50.f, 0.f, 0.f}, {200.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
+}
+
 inline void RunExtraBotTacticsTests() {
     NonKeyBarrierIgnoresUpstreamAndOtherFloor();
     SoInteractPathDistProgressAroundUTurn();
@@ -419,4 +461,5 @@ inline void RunExtraBotTacticsTests() {
     StuckEscapeThresholdStopBrakeAndSafeFlowDetour();
     UnnamedTouchOpenDoorDoesNotPermanentlyBlockFlow();
     ZombieChaseIgnoresTrivialResidualCongestion();
+    NonTriggerBotYieldsOutsideActiveUseTriggerArc();
 }

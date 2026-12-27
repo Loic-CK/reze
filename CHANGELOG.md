@@ -40,6 +40,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Guarded upward-ledge air overshoot (`overUpwardLedge` braking `vAlong > 40`
+  and `|vLat| > 25` without reversing off the entry edge), held ladder climb
+  edge-snap exit until `in.onGround` with a widened `14u` shaft lateral
+  deadzone (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`), and added
+  `ShouldYieldForUseTrigger` to pause non-trigger bots heading into busy
+  `RequiresUse` triggers without freezing retreating bots
+  (`smart_objects.h`, `smart_objects.cpp`, `brain_host.cpp`,
+  `tests/bot_tactics_extra_tests.h`). Live `--fast-sim` traces (`seed=42`):
+  `0` `so_to` across all 6 runs, `0` deaths on 5/6 runs (`PK_45` `100%/100%`,
+  `PC_55` `100%/99.2%` `stuck 109->88` `tort 1491.8->157.0`), `PC_20`
+  `lk 2->0` `stuck 89->49`, `PK_20` `flow 73.2%->80.7%` `tort 21488->58.0`,
+  `JP_S1` `lk 6->2`, `JP_S2` `med 99.7%->100%` `C0..C7 100%` (8/8).
 - Rejected unclimbed upward-step and `startPoly` false successes in
   `ConfirmSupport` (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`),
   suppressed reverse air-braking on fast-falling drop jumps without overshoot

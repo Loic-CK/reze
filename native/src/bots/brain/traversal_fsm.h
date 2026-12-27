@@ -298,7 +298,16 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         break;
     case AirControl: {
         if (in.inWater && !s.inWaterExit && in.curPoly == s.endPoly && s.end.z <= in.pos.z + 16.f) return finish(true);
-        if (s.inWaterExit || in.inWater || (s.end.z > s.start.z + 4.f && in.pos.z < s.end.z + 8.f)) {
+        const bool overUpwardLedge = s.end.z > s.start.z + 4.f && !s.inWaterExit && !in.inWater &&
+            in.curPoly == s.endPoly && dot(xy(in.pos - s.end), dir) > 0.f;
+        if (overUpwardLedge) {
+            const Vec3 v2 = xy(in.vel);
+            const float vAlong = dot(v2, dir);
+            const Vec3 vLat = v2 - dir * vAlong;
+            if (vAlong > 40.f) out.wishVelocity = norm(v2) * (-in.maxSpeed);
+            else if (lenSq(vLat) > 625.f) out.wishVelocity = norm(vLat) * (-in.maxSpeed);
+            else out.wishVelocity = {};
+        } else if (s.inWaterExit || in.inWater || (s.end.z > s.start.z + 4.f && in.pos.z < s.end.z + 8.f)) {
             const Vec3 toEnd = xy(s.end - in.pos);
             const Vec3 toEndDir = lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir;
             out.wishVelocity = (s.inWaterExit && dot(toEndDir, dir) < 0.7f ? dir : toEndDir) * in.maxSpeed;
@@ -331,8 +340,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool reachedHeight = climbingUp
             ? (in.pos.z >= s.end.z - 2.f && in.pos.z <= s.end.z + 48.f)
             : (cabs(in.pos.z - s.end.z) <= 24.f);
-        const bool offTopOrClose = !climbingUp || !in.onLadder ||
-                                   in.curPoly == s.endPoly || len2D(in.pos - s.end) <= 8.f;
+        const bool offTopOrClose = !climbingUp || !in.onLadder || in.onGround || len2D(in.pos - s.end) <= 8.f;
         if (reachedHeight && offTopOrClose && (in.curPoly == s.endPoly || len2D(in.pos - s.end) <= 36.f)) {
             return finish(true);
         }
@@ -350,7 +358,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             moveSpeed = std::clamp(len2D(toStart) * 3.f, std::min(90.f, in.maxSpeed), in.maxSpeed);
         } else if (shaftClimb) {
             const float lat = toEnd.x * (-dir.y) + toEnd.y * dir.x;
-            const float corr = cabs(lat) > 4.f ? lat * 0.25f : 0.f;
+            const float corr = cabs(lat) > 14.f ? lat * 0.25f : 0.f;
             const Vec3 blended = len2D(toEnd) > 24.f
                 ? toEnd
                 : (dir * 24.f + Vec3{-dir.y * corr, dir.x * corr, 0.f});
