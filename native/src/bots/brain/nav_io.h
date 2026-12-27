@@ -88,7 +88,17 @@ inline bool ApproachingPendingBridge(const NavMeshData& nav, const uint16_t* pol
 }
 
 inline bool ShouldHoldForUseTrigger(bool use, float dist, float stuckSec) {
-    return use && dist <= 56.f && stuckSec < 0.8f;
+    return use && dist <= 66.f && stuckSec < 0.8f;
+}
+
+inline Vec3 UseTriggerStandoffWish(Vec3 pos, Vec3 objPos, Vec3 vel, float dist, float speed) {
+    if (dist < 52.f) {
+        Vec3 away = pos - objPos;
+        away.z = 0.f;
+        if (away.lengthSq() > 1e-4f) return away.normalized() * (speed * 0.6f);
+    }
+    const Vec3 v2{vel.x, vel.y, 0.f};
+    return v2.lengthSq() > 900.f ? v2.normalized() * (-speed) : Vec3{};
 }
 
 } // namespace reze::bot_brain

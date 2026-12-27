@@ -249,10 +249,11 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                                 ((fwdVel >= 60.f && latVel <= .55f * fwdVel) || s.stateTimeSec >= .25f);
         const bool alignedTakeoff = (upwardJump ? (along <= 1.f && !divergingLat && !overshootingLat) : along <= 6.f) ||
                                     (!overshootingLat && latVel <= .55f * fwdVel);
+        const bool lipSpeedReady = span >= 44.f ? fwdVel >= 60.f : (fwdVel >= 40.f || s.stateTimeSec >= .12f);
         const bool lipUp = !s.inWaterExit && !longJump && !tightUpCrouch &&
                            s.end.z > s.start.z + kStepHeight &&
                            along <= std::max(10.f, fwdVel * 0.08f) && range <= 24.f &&
-                           (fwdVel >= 40.f || s.stateTimeSec >= .12f) && alignedTakeoff;
+                           lipSpeedReady && alignedTakeoff;
         const bool waterExitReady = s.inWaterExit &&
             (along <= 16.f || (fwdVel >= 40.f && latVel <= .75f * fwdVel) || s.stateTimeSec >= .35f);
         const bool timeoutJump = (s.stateTimeSec >= .85f && range <= 20.f && fwdVel >= 0.f) || s.stateTimeSec >= 1.6f;

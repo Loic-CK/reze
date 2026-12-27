@@ -40,6 +40,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Widened `ShouldHoldForUseTrigger` standoff to `66u` and added
+  `UseTriggerStandoffWish` step-back inside `52u` (`nav_io.h`,
+  `brain_host.cpp`, `tests/bot_tactics_extra_tests.h`) to prevent drifting onto
+  rotating levers; held position while actively shooting a `ShootBarrier`
+  (`holdingForShot` in `brain_host.cpp`) to eliminate `±200 u/s` slot-pacing
+  oscillation; and required `fwdVel >= 60 u/s` before `lipUp` on `span >= 44u`
+  upward gap jumps (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`). Achieved
+  zero deaths on 5/6 runs (`ze_jurassicpark4` S1 `CLEAN` / `lk=1` / `tort=0.0`
+  / `div=1.56°`, `ze_parkour_fabi` 45s `med=99.9%` / `lk=14` record with
+  `lk#34: 7 -> 0` and `lk#690: 6 -> 2` / `tort=537.7` / `div=2.08°`,
+  `ze_parkour_fabi` 20s `lk=11` record, `ze_potc_fabi` 20s `lk=0` / `so_to=0`,
+  and `ze_potc_fabi` 55s `flow=100.0%` / `med=99.2%` / `lk=1` / `deaths=0` /
+  `div=1.77°` record).
 - Pushed laterally-offset water-exit ledge climbs straight into the shoreline
   (`dir`) instead of sliding parallel along the wall (`traversal_fsm.h`,
   `traversal_fsm_extra_tests.h`), added predictive diagonal dropoff-edge

@@ -638,8 +638,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
                 }
                 cmd.use = use && dist <= 72 && (static_cast<int>(h.lastTick * 20.0) & 1) == 0;
                 if (!traversal.active && laser.action == LaserAction::None && ShouldHoldForUseTrigger(use, dist, m.stuckSec)) {
-                    const Vec3 v2{vel.x, vel.y, 0.f};
-                    cmd.wishVelocity = v2.lengthSq() > 900.f ? v2.normalized() * (-speed) : Vec3{};
+                    cmd.wishVelocity = UseTriggerStandoffWish(pos, obj.pos, vel, dist, speed);
                     cmd.jump = false;
                 }
             }
@@ -682,7 +681,8 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     }
     const bool waitingForBridge = !traversal.active && laser.action != LaserAction::EvadeLateral &&
         ApproachingPendingBridge(h.nav, h.flow.polyFlags.data(), bot.polyRef, m.corridor, m.len, pos, cmd.wishVelocity, vel);
-    if (waitingForBridge) {
+    const bool holdingForShot = !traversal.active && laser.action == LaserAction::None && d.activeAction == BotActionId::ShootBarrier && cmd.fire;
+    if (waitingForBridge || holdingForShot) {
         const Vec3 v2{vel.x, vel.y, 0.f};
         cmd.wishVelocity = v2.lengthSq() > 900.f ? v2.normalized() * (-speed) : Vec3{};
         cmd.jump = false; if (h.batch) m.trace.lastSteerDivDeg = 0;

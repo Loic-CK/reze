@@ -295,10 +295,17 @@ inline void PendingBridgeGraceCountsRealTimeAndRearmsUnopenedTrigger() {
 }
 
 inline void UseTriggerStandoffHoldsInsideUseRangeUntilTimeout() {
-    CHECK(ShouldHoldForUseTrigger(true, 50.f, 0.f));
-    CHECK(!ShouldHoldForUseTrigger(true, 60.f, 0.f));
-    CHECK(!ShouldHoldForUseTrigger(true, 50.f, 0.85f));
+    CHECK(ShouldHoldForUseTrigger(true, 60.f, 0.f));
+    CHECK(!ShouldHoldForUseTrigger(true, 70.f, 0.f));
+    CHECK(!ShouldHoldForUseTrigger(true, 60.f, 0.85f));
     CHECK(!ShouldHoldForUseTrigger(false, 40.f, 0.f));
+
+    const Vec3 stepAway = UseTriggerStandoffWish({840.f, -617.f, 1693.f}, {882.f, -617.f, 1705.f}, {}, 45.f, 250.f);
+    CHECK(stepAway.x < -100.f);
+    const Vec3 brake = UseTriggerStandoffWish({822.f, -617.f, 1693.f}, {882.f, -617.f, 1705.f}, {180.f, 0.f, 0.f}, 60.f, 250.f);
+    CHECK(brake.x < -200.f);
+    const Vec3 hold = UseTriggerStandoffWish({822.f, -617.f, 1693.f}, {882.f, -617.f, 1705.f}, {10.f, 0.f, 0.f}, 60.f, 250.f);
+    CHECK(hold.lengthSq() == 0.f);
 }
 
 inline void RunExtraBotTacticsTests() {
