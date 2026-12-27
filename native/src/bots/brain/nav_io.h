@@ -166,4 +166,38 @@ inline void ApplyStuckJumpCrouch(bool inWater, bool inAir, bool& jump, bool& cro
     crouch = true;
 }
 
+struct StuckAnchor {
+    Vec3 pos{};
+    double time = -1.0;
+};
+
+inline void ResetStuckAnchor(StuckAnchor& a) {
+    a.pos = {};
+    a.time = -1.0;
+}
+
+inline void UpdateStuckProgress(Vec3 pos, double now, float progressThresh, bool reset,
+                                bool allowAnchorEscalate, Vec3& progressPos, double& progressTime,
+                                float& stuckSec, StuckAnchor& anchor) {
+    if (reset) {
+        progressTime = -1.0;
+        stuckSec = 0.f;
+        ResetStuckAnchor(anchor);
+        return;
+    }
+    if (progressTime < 0.0 || (pos - progressPos).length2D() >= progressThresh) {
+        progressPos = pos;
+        progressTime = now;
+        stuckSec = 0.f;
+    } else {
+        stuckSec = static_cast<float>(now - progressTime);
+    }
+    if (anchor.time < 0.0 || (pos - anchor.pos).length2D() >= 96.f || std::abs(pos.z - anchor.pos.z) >= 64.f) {
+        anchor.pos = pos;
+        anchor.time = now;
+    } else if (allowAnchorEscalate && stuckSec >= 0.4f && (now - anchor.time) >= 4.5) {
+        stuckSec = std::max(stuckSec, 4.f);
+    }
+}
+
 } // namespace reze::bot_brain

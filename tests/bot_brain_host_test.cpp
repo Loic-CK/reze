@@ -987,5 +987,6 @@ int main() {
     TestRecoveryDirectionBacksOutWhenWedged();
     TestSelectHoldWishPrioritizesTriggerYieldOverBridgeStop();
     TestApplyStuckJumpCrouchGatesAirborneJump();
+    TestUpdateStuckProgressEscalatesYoYoLivelock();
     std::puts("ALL PASS");
 }

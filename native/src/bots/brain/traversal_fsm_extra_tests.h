@@ -293,11 +293,34 @@ constexpr bool ConfirmSupportAcceptsClimbedStartPolyOverlap() {
     if (!lowOut.failed || lowOut.succeeded) return false;
     StartTraversal(sFar, link, false);
     sFar.phase = TraversalPhase::ConfirmSupport;
-    const auto farOut = StepTraversalFsm(sFar, {.pos={310.4f,1190.0f,1418.0f}, .vel={0.f,0.f,0.f},
+    const auto farOut = StepTraversalFsm(sFar, {.pos={310.4f,1201.0f,1418.0f}, .vel={0.f,0.f,0.f},
                                                 .curPoly=736, .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
     return farOut.failed && !farOut.succeeded;
 }
 static_assert(ConfirmSupportAcceptsClimbedStartPolyOverlap());
+
+constexpr bool ConfirmSupportClimbedStartOverlapRadius32() {
+    constexpr OffMeshLink jump{.start={311.f,1185.f,1388.f}, .end={311.f,1161.f,1418.f}, .startPoly=736, .endPoly=734,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 50, 736, 734);
+    TraversalState sOk, sFar, sLow;
+    StartTraversal(sOk, link, false);
+    sOk.phase = TraversalPhase::ConfirmSupport;
+    const auto okOut = StepTraversalFsm(sOk, {.pos={311.f,1189.f,1414.f}, .vel={0.f,0.f,0.f},
+                                              .curPoly=736, .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!okOut.succeeded || okOut.failed) return false;
+    StartTraversal(sFar, link, false);
+    sFar.phase = TraversalPhase::ConfirmSupport;
+    const auto farOut = StepTraversalFsm(sFar, {.pos={311.f,1201.f,1414.f}, .vel={0.f,0.f,0.f},
+                                                .curPoly=736, .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    if (!farOut.failed || farOut.succeeded) return false;
+    StartTraversal(sLow, link, false);
+    sLow.phase = TraversalPhase::ConfirmSupport;
+    const auto lowOut = StepTraversalFsm(sLow, {.pos={311.f,1189.f,1402.f}, .vel={0.f,0.f,0.f},
+                                                .curPoly=736, .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
+    return lowOut.failed && !lowOut.succeeded;
+}
+static_assert(ConfirmSupportClimbedStartOverlapRadius32());
 
 constexpr bool ConfirmTakeoffIgnoresDownwardStairDropOnUpwardJump() {
     constexpr OffMeshLink jump{.start={-17.f,-2479.f,-438.f}, .end={-17.f,-2543.f,-392.f}, .startPoly=86, .endPoly=58,

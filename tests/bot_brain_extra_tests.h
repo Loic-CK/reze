@@ -172,3 +172,43 @@ void TestApplyStuckJumpCrouchGatesAirborneJump() {
     ApplyStuckJumpCrouch(true, false, j, c);
     CHECK(!j && !c);
 }
+
+void TestUpdateStuckProgressEscalatesYoYoLivelock() {
+    // 1. Yo-yo bouncing between {0,0,0} and {50,0,0} every 1.0s (progressThresh = 32.f) stays inside 96u anchor.
+    Vec3 progressPos{}; double progressTime = -1.0; float stuckSec = 0.f; StuckAnchor anchor{};
+    UpdateStuckProgress({50,0,0}, 0.0, 32.f, false, true, progressPos, progressTime, stuckSec, anchor);
+    UpdateStuckProgress({0,0,0}, 1.0, 32.f, false, true, progressPos, progressTime, stuckSec, anchor);
+    UpdateStuckProgress({50,0,0}, 2.0, 32.f, false, true, progressPos, progressTime, stuckSec, anchor);
+    UpdateStuckProgress({0,0,0}, 3.0, 32.f, false, true, progressPos, progressTime, stuckSec, anchor);
+    UpdateStuckProgress({50,0,0}, 4.0, 32.f, false, true, progressPos, progressTime, stuckSec, anchor);
+    // Stall at {50,0,0} for 0.6s (t=4.6s): stuckSec >= 0.4f and anchor age >= 4.5s -> escalate to >= 4.f.
+    UpdateStuckProgress({50,0,0}, 4.6, 32.f, false, true, progressPos, progressTime, stuckSec, anchor);
+    CHECK(stuckSec >= 4.f);
+
+    // 2. Moving >= 96u resets the anchor and does NOT escalate.
+    progressPos = {}; progressTime = -1.0; stuckSec = 0.f; ResetStuckAnchor(anchor);
+    UpdateStuckProgress({0,0,0}, 0.0, 32.f, false, true, progressPos, progressTime, stuckSec, anchor);
+    UpdateStuckProgress({100,0,0}, 4.0, 32.f, false, true, progressPos, progressTime, stuckSec, anchor);
+    CHECK(anchor.time == 4.0);
+    UpdateStuckProgress({100,0,0}, 4.6, 32.f, false, true, progressPos, progressTime, stuckSec, anchor);
+    CHECK(stuckSec < 4.f && Near(stuckSec, 0.6f));
+
+    // 3. Moving >= 64u in Z resets the anchor and does NOT escalate (2D move < 96u isolates the Z trigger).
+    progressPos = {}; progressTime = -1.0; stuckSec = 0.f; ResetStuckAnchor(anchor);
+    UpdateStuckProgress({0,0,0}, 0.0, 32.f, false, true, progressPos, progressTime, stuckSec, anchor);
+    UpdateStuckProgress({40,0,70}, 4.0, 32.f, false, true, progressPos, progressTime, stuckSec, anchor);
+    CHECK(anchor.time == 4.0);
+    UpdateStuckProgress({40,0,70}, 4.6, 32.f, false, true, progressPos, progressTime, stuckSec, anchor);
+    CHECK(stuckSec < 4.f && Near(stuckSec, 0.6f));
+
+    // 4. allowAnchorEscalate = false does NOT escalate (remains 0.6f, < 4.f).
+    progressPos = {}; progressTime = -1.0; stuckSec = 0.f; ResetStuckAnchor(anchor);
+    UpdateStuckProgress({0,0,0}, 0.0, 32.f, false, false, progressPos, progressTime, stuckSec, anchor);
+    UpdateStuckProgress({50,0,0}, 4.0, 32.f, false, false, progressPos, progressTime, stuckSec, anchor);
+    UpdateStuckProgress({50,0,0}, 4.6, 32.f, false, false, progressPos, progressTime, stuckSec, anchor);
+    CHECK(stuckSec < 4.f && Near(stuckSec, 0.6f));
+
+    // 5. reset = true clears stuckSec, progressTime, and anchor.time.
+    UpdateStuckProgress({50,0,0}, 5.0, 32.f, true, true, progressPos, progressTime, stuckSec, anchor);
+    CHECK(stuckSec == 0.f && progressTime == -1.0 && anchor.time == -1.0);
+}

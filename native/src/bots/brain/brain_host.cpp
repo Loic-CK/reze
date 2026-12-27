@@ -44,6 +44,7 @@ struct MotorState {
     double nextSearch = 0;
     Vec3 progressPos{};
     double progressTime = -1;
+    StuckAnchor stuckAnchor{};
     float stuckSec = 0;
     float lastZombieDelta = 10000.f;
     bool controlled = false, jumpNeedsCrouch = false, searched = false;
@@ -685,22 +686,12 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         cmd.wishVelocity = SelectHoldWish(holdingForShot, yieldingForTrigger, yieldWish, vel, speed);
         cmd.jump = false; if (h.batch) m.trace.lastSteerDivDeg = 0;
         m.stuckSec = 0;
-        m.progressTime = now;
+        m.progressTime = now; ResetStuckAnchor(m.stuckAnchor);
     }
     const float previousStuck = m.stuckSec;
-    const float progressThresh = StuckProgressThreshold(cmd.wishVelocity.length2D(), (flags & kDucking) || cmd.crouch, m.stuckSec, lowPassage);
-    if (speed <= 10.f || (inAir && std::abs(vel.z) >= 20.f && m.stuckSec < .4f) || traversal.phase == TraversalPhase::AirControl || traversal.phase == TraversalPhase::ConfirmTakeoff ||
-        (traversal.phase == TraversalPhase::LadderClimb && std::abs(vel.z) >= 20.f) || shootingLadderHatch ||
-        ((d.activeAction == BotActionId::DefendChoke || reachedGoal) && cmd.wishVelocity.length2D() <= 80)) {
-        m.progressTime = -1;
-        m.stuckSec = 0;
-    } else if (m.progressTime < 0 || (pos - m.progressPos).length2D() >= progressThresh) {
-        m.progressPos = pos;
-        m.progressTime = now;
-        m.stuckSec = 0;
-    } else {
-        m.stuckSec = static_cast<float>(now - m.progressTime);
-    }
+    const bool resetProgress = speed <= 10.f || (inAir && std::abs(vel.z) >= 20.f && m.stuckSec < .4f) || traversal.phase == TraversalPhase::AirControl || traversal.phase == TraversalPhase::ConfirmTakeoff || (traversal.phase == TraversalPhase::LadderClimb && std::abs(vel.z) >= 20.f) || shootingLadderHatch || ((d.activeAction == BotActionId::DefendChoke || reachedGoal) && cmd.wishVelocity.length2D() <= 80);
+    const bool allowAnchorEscalate = !holdingForUse && !waitingForBridge && !holdingForShot && !yieldingForTrigger && !traversal.active;
+    UpdateStuckProgress(pos, now, StuckProgressThreshold(cmd.wishVelocity.length2D(), (flags & kDucking) || cmd.crouch, m.stuckSec, lowPassage), resetProgress, allowAnchorEscalate, m.progressPos, m.progressTime, m.stuckSec, m.stuckAnchor);
     if (previousStuck < 1.2f && m.stuckSec >= 1.2f) {
         m.nextSearch = now;
         Penalize(h, bot.polyRef, 200);
@@ -713,7 +704,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         if (TryWarp(h, bot, flags)) {
             traversal = {};
             m.stuckSec = 0;
-            m.progressTime = m.lastUnstuckFlip = -1;
+            m.progressTime = m.lastUnstuckFlip = -1; ResetStuckAnchor(m.stuckAnchor);
         } else {
             m.unstuckSide = -m.unstuckSide;
             m.lastUnstuckFlip = m.nextSearch = now;

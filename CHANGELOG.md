@@ -40,6 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Added `StuckAnchor` / `UpdateStuckProgress` (`nav_io.h`, `brain_host.cpp`) to
+  escalate yo-yo stuck-recovery livelocks inside a `96u` XY / `64u` Z
+  neighborhood after `4.5s` (shrinking `brain_host.cpp` `995->986`), and
+  widened `climbedStartOverlap` in `ConfirmSupport` (`traversal_fsm.h`) from
+  `24u` to `32u` for overhanging upward ledges. `ze_parkour_fabi` 45s median
+  flow jumped `85.9%->99.9%` (`stuck 271->149`, `p=541` `1,775->757`, `dth=0`),
+  `ze_potc_fabi` 55s reached `100.0/99.2%` (`tort 3,019->549.7`, `p=999`
+  `129->0`, `dth=0`), and `ze_jurassicpark4` s2 dropped `lk=18` `2->0` (`lk 7->4`,
+  `C=8/8`).
 - Gated stuck-recovery `cmd.jump` on `!inAir` (`ApplyStuckJumpCrouch` in
   `nav_io.h` / `brain_host.cpp`) so airborne bots no longer auto-trigger
   human double-jump rockets into walls/door frames (`ze_parkour_fabi`

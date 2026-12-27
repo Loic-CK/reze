@@ -341,7 +341,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                (in.inWater && !s.inWaterExit && s.end.z <= in.pos.z + 16.f));
         const bool climbedStartOverlap = s.end.z > s.start.z + kStepHeight &&
             in.pos.z >= s.end.z - 8.f && in.pos.z <= s.end.z + 24.f &&
-            len2D(in.pos - s.end) <= 24.f;
+            len2D(in.pos - s.end) <= 32.f;
         return finish(in.curPoly == s.endPoly || climbedStartOverlap ||
                       (in.curPoly != s.startPoly && len2D(in.pos - s.end) <= 48.f && zOk));
     }
