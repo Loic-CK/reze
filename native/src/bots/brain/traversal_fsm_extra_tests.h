@@ -60,3 +60,34 @@ constexpr bool UphillLongJumpWaitsUntilNearLip() {
     return nearOut.active && nearOut.jump && sNear.phase == TraversalPhase::ArmJump;
 }
 static_assert(UphillLongJumpWaitsUntilNearLip());
+
+constexpr bool UpwardJumpBlocksHighLateralOvershootLaunch() {
+    constexpr OffMeshLink jump{.start={183.f,337.f,68.f}, .end={183.f,289.f,130.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=0};
+    const auto link = OrientLink(jump, 690, 1, 2);
+    TraversalState sOver, sAligned;
+    StartTraversal(sOver, link, false);
+    sOver.phase = TraversalPhase::BuildSpeed;
+    const auto overOut = StepTraversalFsm(sOver, {.pos={206.f,332.f,68.f}, .vel={-262.f,-27.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!overOut.active || overOut.jump || sOver.phase != TraversalPhase::BuildSpeed || !(overOut.wishVelocity.x > 0.f)) return false;
+    StartTraversal(sAligned, link, false);
+    sAligned.phase = TraversalPhase::BuildSpeed;
+    const auto alignedOut = StepTraversalFsm(sAligned, {.pos={185.f,332.f,68.f}, .vel={-40.f,-180.f,0.f}, .curPoly=1,
+                                                        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return alignedOut.active && alignedOut.jump && sAligned.phase == TraversalPhase::ArmJump;
+}
+static_assert(UpwardJumpBlocksHighLateralOvershootLaunch());
+
+constexpr bool UpwardJumpAngledForwardSprintDoesNotBrake() {
+    constexpr OffMeshLink jump{.start={927.f,393.f,-59.f}, .end={927.f,337.f,-16.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 25, 1, 2);
+    TraversalState s;
+    StartTraversal(s, link, false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {.pos={942.f,394.f,-59.f}, .vel={-180.f,-180.f,0.f}, .curPoly=1,
+                                          .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    return out.active && out.wishVelocity.y < 0.f;
+}
+static_assert(UpwardJumpAngledForwardSprintDoesNotBrake());

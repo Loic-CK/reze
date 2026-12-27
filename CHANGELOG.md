@@ -40,6 +40,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Added `ShouldHoldForUseTrigger` standoff braking inside `56u` while
+  `stuckSec < 0.8s` (`nav_io.h`, `brain_host.cpp`,
+  `tests/bot_tactics_extra_tests.h`) so bots press `+use` triggers without
+  stepping into and blocking rotating levers; fixed the 8x `doorWaitGraceSec`
+  timer dilation in `TickSmartZones` and added bounded 2x primary `PressTrigger`
+  re-arming before failsafe release (`tactical_types.h`, `smart_objects.cpp`,
+  `tests/bot_tactics_extra_tests.h`, `tests/bot_tactics_host_test.cpp`); and
+  added `overshootingLat` gating/counter-braking for perpendicular upward-jump
+  approaches (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`). Achieved
+  `ze_potc_fabi` 55s `flow=100.0%` / `med=99.1%` / `lk=0` / `stuck=96` (record)
+  / `deaths=1` (0 drawbridge deaths, first-try `wrota` open),
+  `ze_parkour_fabi` 45s `med=99.8%` / `lk=20` (record: `lk#25: 5 -> 0`,
+  `lk#690: 7 -> 4`, `lk#108: 1 -> 0`) / `stuck=130`, `ze_parkour_fabi` 20s
+  `flow=86.4%` / `med=85.7%` / `lk=16` (records) / `deaths=0`, and
+  `ze_jurassicpark4` S2 `lk=7` / `stuck=35` / `div=1.97°` (records).
 - Widened the fast-fall landing coast guard in `ComputeAirControlWishVelocity`
   from `12u` to `20u` (`steering.cpp`, `tests/bot_brain_steering_tests.h`) to
   prevent reverse-braking ejection off wall-backed narrow ledges, and included

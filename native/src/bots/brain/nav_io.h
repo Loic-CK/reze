@@ -87,4 +87,8 @@ inline bool ApproachingPendingBridge(const NavMeshData& nav, const uint16_t* pol
     return false;
 }
 
+inline bool ShouldHoldForUseTrigger(bool use, float dist, float stuckSec) {
+    return use && dist <= 56.f && stuckSec < 0.8f;
+}
+
 } // namespace reze::bot_brain

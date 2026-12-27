@@ -52,6 +52,7 @@ struct SmartZone {
     static constexpr int kMaxZonePolys = 16;
     uint16_t blockedPolys[kMaxZonePolys]{};
     uint8_t blockedPolyCount = 0;
+    uint8_t rearmCount = 0;
     bool active = false, released = false, doorTriggered = false;
 };
 

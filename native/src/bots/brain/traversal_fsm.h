@@ -226,6 +226,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const float signedLatVel = in.vel.x * (-dir.y) + in.vel.y * dir.x;
         const float latVel = cabs(signedLatVel);
         const bool divergingLat = signedLatErr * signedLatVel > 0.f && latVel > .25f * fwdVel;
+        const bool overshootingLat = upwardJump && !longJump && !s.inWaterExit &&
+                                     latVel > 160.f && latVel > 2.f * std::max(0.f, fwdVel);
         const float trigger = s.inWaterExit ? 48.f : (maxRangeJump ? 12.f : (longJump ? 30.f : (tightUpCrouch ? 12.f : std::max(kPlayerRadius * 1.5f, 24.f))));
         const float minWait = longJump ? .65f : .35f;
         const float steerCut = longJump ? 24.f : (tightUpCrouch ? 4.f : 8.f);
@@ -234,13 +236,18 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             const Vec3 toEnd = xy(s.end - in.pos);
             if (lenSq(toEnd) > 1e-4f) out.wishVelocity = norm(toEnd) * in.maxSpeed;
         }
+        if (overshootingLat && s.stateTimeSec < .45f) {
+            const Vec3 brakeVec{delta.x * 4.f - in.vel.x, delta.y * 4.f - in.vel.y, 0.f};
+            if (lenSq(brakeVec) > 1e-4f) out.wishVelocity = norm(brakeVec) * in.maxSpeed;
+        }
         out.jump = s.inWaterExit && s.end.z > in.pos.z + 8.f;
         const bool edgeCross = !s.inWaterExit && span >= 112.f && range <= 40.f &&
             ((!divergingLat && along <= (maxRangeJump ? std::max(10.f, fwdVel * 0.045f) : std::max(14.f, fwdVel * 0.08f)) && fwdVel >= .62f * s.requiredSpeed) ||
              (along <= 6.f && fwdVel >= .35f * s.requiredSpeed));
         const bool tightReady = tightUpCrouch && range <= trigger && along <= 5.f &&
                                 ((fwdVel >= 60.f && latVel <= .55f * fwdVel) || s.stateTimeSec >= .25f);
-        const bool alignedTakeoff = (upwardJump ? (along <= 1.f && !divergingLat) : along <= 6.f) || latVel <= .55f * fwdVel;
+        const bool alignedTakeoff = (upwardJump ? (along <= 1.f && !divergingLat && !overshootingLat) : along <= 6.f) ||
+                                    (!overshootingLat && latVel <= .55f * fwdVel);
         const bool lipUp = !s.inWaterExit && !longJump && !tightUpCrouch &&
                            s.end.z > s.start.z + kStepHeight &&
                            along <= std::max(10.f, fwdVel * 0.08f) && range <= 24.f &&

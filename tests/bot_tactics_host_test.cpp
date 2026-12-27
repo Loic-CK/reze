@@ -773,6 +773,7 @@ void BarrierBehindLockedDoorIgnored() {
     CHECK(state.activeAction == A::RetreatFlow);
 
     OnTriggerActivated(r, f, 78, "lever");
+    OnTriggerActivated(r, f, -1, "drawbridge");
     TickSmartZones(r, f, 10.f);
     CHECK(r.zones[0].released);
 
@@ -932,17 +933,24 @@ void DoorUseResyncsActiveZoneAndLockedSpanQuery() {
     TickSmartZones(r, f, 18.1f);
     CHECK(z.released && !IsLockedZoneSpan(r, spanPoly));
 
-    // Fresh activation where "wrota" never fires: draining 20.5s + grace (>10s) still releases.
+    // Fresh activation where "wrota" never fires: 6s grace + 2x re-arm, then 3rd releases.
     auto& trig = r.objects[z.primaryObjectIdx];
     trig.flags = static_cast<uint16_t>((trig.flags & ~Completed) | Active);
     r.objects[z.defendObjectIdx].flags = static_cast<uint16_t>((r.objects[z.defendObjectIdx].flags & ~Completed) | Active);
     z.released = false;
-    OnTriggerActivated(r, f, -1, "lever");
-    for (int i = 0; i < 20; ++i) TickSmartZones(r, f, 1.0f);
-    TickSmartZones(r, f, 0.5f);
-    CHECK(!z.released);
-    for (int i = 0; i < 11; ++i) TickSmartZones(r, f, 1.0f);
-    CHECK(z.released && !IsLockedZoneSpan(r, spanPoly));
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        OnTriggerActivated(r, f, -1, "lever");
+        for (int i = 0; i < 20; ++i) TickSmartZones(r, f, 1.0f);
+        TickSmartZones(r, f, 0.5f);
+        CHECK(!z.released);
+        for (int i = 0; i < 7; ++i) TickSmartZones(r, f, 1.0f);
+        if (attempt < 2) {
+            CHECK(!z.released && !z.active && z.rearmCount == attempt + 1 && (trig.flags & Active));
+            CHECK(IsLockedZoneSpan(r, spanPoly));
+        } else {
+            CHECK(z.released && !IsLockedZoneSpan(r, spanPoly));
+        }
+    }
 }
 } // namespace
 #include "bot_tactics_extra_tests.h"

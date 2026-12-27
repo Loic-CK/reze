@@ -198,10 +198,115 @@ inline void ApproachingPendingBridgeSpeedAndNeighborHold() {
     CHECK(!ApproachingPendingBridge(n2, f2.polyFlags.data(), 0, corridor1, 1, farNeighbor, {250.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
 }
 
+inline void PendingBridgeGraceCountsRealTimeAndRearmsUnopenedTrigger() {
+    auto makeScene = [](NavMeshData& n, NavMeshFlowSoA& f, SmartObjectRegistry& r) {
+        n = Grid(6, 1, 100.f, 100.f);
+        InitFlowState(n, f);
+        uint16_t goal = 5;
+        RebuildFlowField(n, f, &goal, 1);
+
+        BspCausalGraph graph;
+        auto& d = graph.doors.emplace_back();
+        d.bspIndex = 80;
+        d.targetname = "drawbridge";
+        d.centroid = n.polys[3].center;
+        d.mins = {300.f, 0.f, 0.f};
+        d.maxs = {400.f, 100.f, 32.f};
+        d.hasOpenSpan = true;
+        d.openMins = {190.f, 0.f, -16.f};
+        d.openMaxs = {310.f, 100.f, 32.f};
+        d.openDurationSec = 2.f;
+
+        auto& act = d.activators.emplace_back();
+        act.method = BspActivationMethod::Use;
+        act.activatorBspIndex = 81;
+        act.activatorTargetname = "bridge_btn";
+        act.activatorPos = n.polys[1].center;
+        act.totalDelaySec = 1.f;
+
+        SynthesizeSmartObjects(graph, n, f, r);
+        CHECK(r.zoneCount == 1 && r.zones[0].blockedPolyCount > 0);
+    };
+
+    // (a) Real-time 6s grace countdown in 0.1f ticks, (b) re-arm state, (c) re-activate + door trigger releases.
+    NavMeshData n;
+    NavMeshFlowSoA f;
+    SmartObjectRegistry r;
+    makeScene(n, f, r);
+    auto& z = r.zones[0];
+    const uint16_t spanPoly = z.blockedPolys[0];
+    auto& primary = r.objects[z.primaryObjectIdx];
+    CHECK((f.polyFlags[spanPoly] & PendingBridge) != 0);
+
+    OnTriggerActivated(r, f, -1, "bridge_btn");
+    CHECK(z.active && !z.released && !z.doorTriggered);
+    CHECK(Near(z.doorWaitGraceSec, 6.f));
+    CHECK((primary.flags & Completed) != 0 && (primary.flags & Active) == 0);
+
+    // Drain syncTimeRemainingSec (3.0s) in 0.1f ticks; stop at 2.9s to measure grace cleanly.
+    for (int i = 0; i < 29; ++i) TickSmartZones(r, f, 0.1f);
+    CHECK(z.active && Near(z.doorWaitGraceSec, 6.f));
+
+    // At 5.5s of grace elapsed (56 ticks of 0.1f from sync=0.1f), still locked and active.
+    for (int i = 0; i < 55; ++i) TickSmartZones(r, f, 0.1f);
+    CHECK(z.active && !z.released && z.rearmCount == 0);
+    CHECK(z.doorWaitGraceSec > 0.f);
+    CHECK((f.polyFlags[spanPoly] & PendingBridge) != 0);
+
+    // By 6.1s of grace, zone re-arms without releasing PendingBridge.
+    for (int i = 0; i < 7; ++i) TickSmartZones(r, f, 0.1f);
+    CHECK(!z.active && !z.released && z.rearmCount == 1);
+    CHECK((primary.flags & Active) != 0 && (primary.flags & Completed) == 0);
+    CHECK((f.polyFlags[spanPoly] & PendingBridge) != 0);
+    CHECK(Near(z.syncTimeRemainingSec, 0.f) && Near(z.doorWaitGraceSec, 0.f));
+
+    // Re-activating primary and firing the door trigger clears PendingBridge after openDurationSec.
+    OnTriggerActivated(r, f, -1, "bridge_btn");
+    CHECK(z.active && !z.doorTriggered);
+    OnTriggerActivated(r, f, -1, "drawbridge");
+    CHECK(z.doorTriggered);
+    TickSmartZones(r, f, 3.1f);
+    CHECK(z.released && z.rearmCount == 0);
+    CHECK((f.polyFlags[spanPoly] & (BlockedDoor | PendingBridge)) == 0);
+
+    // (d) Failsafe: after 2 re-arms with no doorTriggered, expiring grace releases PendingBridge.
+    NavMeshData n2;
+    NavMeshFlowSoA f2;
+    SmartObjectRegistry r2;
+    makeScene(n2, f2, r2);
+    auto& z2 = r2.zones[0];
+    const uint16_t spanPoly2 = z2.blockedPolys[0];
+
+    for (int attempt = 1; attempt <= 2; ++attempt) {
+        OnTriggerActivated(r2, f2, -1, "bridge_btn");
+        CHECK(z2.active && !z2.released);
+        for (int i = 0; i < 30; ++i) TickSmartZones(r2, f2, 0.1f);
+        for (int i = 0; i < 61; ++i) TickSmartZones(r2, f2, 0.1f);
+        CHECK(!z2.active && !z2.released && z2.rearmCount == attempt);
+        CHECK((f2.polyFlags[spanPoly2] & PendingBridge) != 0);
+    }
+
+    // 3rd attempt expires grace -> bounded failsafe releases PendingBridge.
+    OnTriggerActivated(r2, f2, -1, "bridge_btn");
+    for (int i = 0; i < 30; ++i) TickSmartZones(r2, f2, 0.1f);
+    for (int i = 0; i < 61; ++i) TickSmartZones(r2, f2, 0.1f);
+    CHECK(!z2.active && z2.released && z2.rearmCount == 0);
+    CHECK((f2.polyFlags[spanPoly2] & (BlockedDoor | PendingBridge)) == 0);
+}
+
+inline void UseTriggerStandoffHoldsInsideUseRangeUntilTimeout() {
+    CHECK(ShouldHoldForUseTrigger(true, 50.f, 0.f));
+    CHECK(!ShouldHoldForUseTrigger(true, 60.f, 0.f));
+    CHECK(!ShouldHoldForUseTrigger(true, 50.f, 0.85f));
+    CHECK(!ShouldHoldForUseTrigger(false, 40.f, 0.f));
+}
+
 inline void RunExtraBotTacticsTests() {
     NonKeyBarrierIgnoresUpstreamAndOtherFloor();
     SoInteractPathDistProgressAroundUTurn();
     PendingBridgeMarksClearsAndHolds();
     ApproachingPendingBridgeMultiHopNarrowPier();
     ApproachingPendingBridgeSpeedAndNeighborHold();
+    PendingBridgeGraceCountsRealTimeAndRearmsUnopenedTrigger();
+    UseTriggerStandoffHoldsInsideUseRangeUntilTimeout();
 }

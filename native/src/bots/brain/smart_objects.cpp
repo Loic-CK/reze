@@ -254,6 +254,7 @@ void ReleaseZone(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, SmartZone& z) {
     z.syncTimeRemainingSec = 0;
     z.doorTriggered = false;
     z.doorWaitGraceSec = 0.f;
+    z.rearmCount = 0;
     Open(flow, z.doorPoly, BlockedDoor);
     for (uint8_t i = 0; i < z.blockedPolyCount && i < SmartZone::kMaxZonePolys; ++i)
         Open(flow, z.blockedPolys[i], BlockedDoor | PendingBridge);
@@ -274,7 +275,7 @@ void Activate(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, int i) {
         else {
             z.active = true;
             z.doorTriggered = false;
-            z.doorWaitGraceSec = (z.openDurationSec > 0.f && z.blockedPolyCount > 0) ? 10.f : 0.f;
+            z.doorWaitGraceSec = (z.openDurationSec > 0.f && z.blockedPolyCount > 0) ? 6.f : 0.f;
             if (Valid(reg, z.defendObjectIdx))
                 reg.objects[z.defendObjectIdx].holdRemainingSec = z.syncTimeRemainingSec;
         }
@@ -483,15 +484,27 @@ void TickSmartZones(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, float dtSec)
         if (!z.active) continue;
         z.syncTimeRemainingSec = FiniteOrZero(z.syncTimeRemainingSec) - dt;
         if (z.syncTimeRemainingSec <= 0) {
-            if (z.openDurationSec > 0.f && z.blockedPolyCount > 0 &&
-                !z.doorTriggered && z.doorWaitGraceSec > 0.f) {
+            if (z.openDurationSec > 0.f && z.blockedPolyCount > 0 && !z.doorTriggered) {
+                z.syncTimeRemainingSec = 0.f;
                 z.doorWaitGraceSec = std::max(0.f, z.doorWaitGraceSec - dt);
-                if (z.doorWaitGraceSec <= 0.f) {
-                    ReleaseZone(reg, flow, z);
-                } else {
-                    z.syncTimeRemainingSec = std::min(1.f, z.doorWaitGraceSec);
+                if (z.doorWaitGraceSec > 0.f) {
                     if (Valid(reg, z.defendObjectIdx))
-                        reg.objects[z.defendObjectIdx].holdRemainingSec = z.syncTimeRemainingSec;
+                        reg.objects[z.defendObjectIdx].holdRemainingSec = z.doorWaitGraceSec;
+                } else if (z.rearmCount < 2 && Valid(reg, z.primaryObjectIdx) &&
+                           reg.objects[z.primaryObjectIdx].activityTag == PressTrigger) {
+                    auto& primary = reg.objects[z.primaryObjectIdx];
+                    primary.flags = static_cast<uint16_t>((primary.flags & ~Completed) | Active);
+                    primary.claimedMask = primary.occupiedMask = 0;
+                    std::fill_n(primary.slotOwner, kMaxSmartObjectSlots, int8_t{-1});
+                    std::fill_n(primary.slotScore, kMaxSmartObjectSlots, 0.f);
+                    ++z.rearmCount;
+                    z.active = false;
+                    z.syncTimeRemainingSec = 0.f;
+                    z.doorWaitGraceSec = 0.f;
+                    if (Valid(reg, z.defendObjectIdx))
+                        reg.objects[z.defendObjectIdx].holdRemainingSec = 0.f;
+                } else {
+                    ReleaseZone(reg, flow, z);
                 }
             } else {
                 ReleaseZone(reg, flow, z);
