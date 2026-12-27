@@ -188,7 +188,7 @@ constexpr bool UpwardJumpPastEndOverEndPolyDoesNotReverseOffLedge() {
     constexpr OffMeshLink jump{.start={655.f,2273.f,1388.f}, .end={687.f,2273.f,1411.f}, .startPoly=847, .endPoly=835,
                                .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
     const auto link = OrientLink(jump, 43, 847, 835);
-    TraversalState sCoast, sLatBrake, sBothBrake, sMedBrake;
+    TraversalState sCoast, sLatBrake, sBothBrake, sMedBrake, sLip;
     StartTraversal(sCoast, link, false);
     sCoast.phase = TraversalPhase::AirControl;
     const auto coastOut = StepTraversalFsm(sCoast, {.pos={714.f,2255.f,1428.f}, .vel={30.f,30.f,93.f},
@@ -198,7 +198,7 @@ constexpr bool UpwardJumpPastEndOverEndPolyDoesNotReverseOffLedge() {
     sLatBrake.phase = TraversalPhase::AirControl;
     const auto latOut = StepTraversalFsm(sLatBrake, {.pos={714.f,2255.f,1428.f}, .vel={30.f,109.f,93.f},
                                                      .curPoly=835, .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
-    if (!(latOut.wishVelocity.y < -100.f && latOut.wishVelocity.y > -120.f &&
+    if (!(latOut.wishVelocity.y < -35.f && latOut.wishVelocity.y > -50.f &&
           latOut.wishVelocity.x > -1e-3f && latOut.wishVelocity.x < 1e-3f)) return false;
     StartTraversal(sBothBrake, link, false);
     sBothBrake.phase = TraversalPhase::AirControl;
@@ -209,8 +209,13 @@ constexpr bool UpwardJumpPastEndOverEndPolyDoesNotReverseOffLedge() {
     sMedBrake.phase = TraversalPhase::AirControl;
     const auto medOut = StepTraversalFsm(sMedBrake, {.pos={714.f,2255.f,1428.f}, .vel={94.f,-45.f,208.f},
                                                      .curPoly=835, .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=4});
-    return medOut.wishVelocity.x < -85.f && medOut.wishVelocity.x > -100.f &&
-           medOut.wishVelocity.y > 40.f && medOut.wishVelocity.y < 50.f;
+    if (!(medOut.wishVelocity.x < -20.f && medOut.wishVelocity.x > -35.f &&
+          medOut.wishVelocity.y > 8.f && medOut.wishVelocity.y < 20.f)) return false;
+    StartTraversal(sLip, link, false);
+    sLip.phase = TraversalPhase::AirControl;
+    const auto lipOut = StepTraversalFsm(sLip, {.pos={691.f,2273.f,1428.f}, .vel={240.f,0.f,100.f},
+                                                .curPoly=835, .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=5});
+    return lipOut.wishVelocity.x >= 0.f;
 }
 static_assert(UpwardJumpPastEndOverEndPolyDoesNotReverseOffLedge());
 
@@ -293,3 +298,19 @@ constexpr bool ConfirmSupportAcceptsClimbedStartPolyOverlap() {
     return farOut.failed && !farOut.succeeded;
 }
 static_assert(ConfirmSupportAcceptsClimbedStartPolyOverlap());
+
+constexpr bool ConfirmTakeoffIgnoresDownwardStairDropOnUpwardJump() {
+    constexpr OffMeshLink jump{.start={-17.f,-2479.f,-438.f}, .end={-17.f,-2543.f,-392.f}, .startPoly=86, .endPoly=58,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=1};
+    const auto link = OrientLink(jump, 48, 86, 58);
+    TraversalState s;
+    StartTraversal(s, link, false);
+    s.phase = TraversalPhase::ConfirmTakeoff;
+    StepTraversalFsm(s, {.pos={-17.f,-2479.f,-438.f}, .vel={-12.f,-87.f,-35.f}, .curPoly=86,
+                         .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (s.phase != TraversalPhase::ConfirmTakeoff) return false;
+    StepTraversalFsm(s, {.pos={-17.f,-2479.f,-438.f}, .vel={-12.f,-87.f,210.f}, .curPoly=86,
+                         .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return s.phase == TraversalPhase::AirControl;
+}
+static_assert(ConfirmTakeoffIgnoresDownwardStairDropOnUpwardJump());

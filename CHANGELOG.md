@@ -40,6 +40,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Required positive upward velocity (`in.vel.z > 40.f`) for upward-jump
+  takeoffs (`dz > kStepHeight`, non-water-exit) in `ArmJump`/`ConfirmTakeoff`
+  so downward stair-lip drops do not falsely enter `AirControl`, and tuned
+  `overUpwardLedge` air-braking to an `sv_airaccelerate = 100`-safe
+  exponential damper (`0.5 * (vAlong - 35)` / `0.5 * (|vLat| - 25)`) with an
+  `8u` entry-lip margin (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`).
+  Live `--fast-sim` (`seed=42`): eliminated `lk#258` (`6->0` across
+  `PK_20`/`PK_45`) and `lk#810` (`3->0`), cut `PK_45` tortuosity
+  `460.8->77.5` (`100%/99.9%`, `0` deaths, `0` `so_to`), `PC_20` `lk=0`
+  `stuck 51->32`, `PC_55` `lk 1->0`, `JP_S1` `100%/100% lk=1`, `JP_S2`
+  `C0..C7 100%` (8/8).
 - Projected air-control velocity error perpendicular to current velocity when
   `dot(vel, vErr) >= 25 * |vErr|` so GoldSrc `PM_AirAccelerate` delivers
   full air-strafe authority (`steering.cpp`, `tests/bot_brain_steering_tests.h`),

@@ -190,6 +190,10 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             (len2D(in.pos - s.end) <= 48.f && cabs(in.pos.z - s.end.z) <= 24.f);
         return finish(landed);
     }
+    const bool upwardTakeoff = s.end.z > s.start.z + kStepHeight && !s.inWaterExit;
+    const bool tookOff = upwardTakeoff
+        ? (in.vel.z > 40.f)
+        : (!in.onGround || in.vel.z > 80.f || (s.inWaterExit && in.pos.z > s.start.z + 8.f));
     switch (s.phase) {
     case Idle: return {};
     case Align: {
@@ -272,7 +276,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
     }
     case ArmJump:
         out.crouch = s.needsCrouch;
-        if (!in.onGround || in.vel.z > 80.f || (s.inWaterExit && in.pos.z > s.start.z + 8.f)) {
+        if (tookOff) {
             out.jump = s.inWaterExit && in.pos.z < s.end.z + 8.f;
             enter(AirControl);
         } else {
@@ -286,7 +290,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         break;
     case ConfirmTakeoff:
         out.crouch = s.needsCrouch;
-        if (!in.onGround || in.vel.z > 80.f || (s.inWaterExit && in.pos.z > s.start.z + 8.f)) {
+        if (tookOff) {
             enter(AirControl);
         } else {
             out.jump = s.stateTimeSec < .11f;
@@ -299,13 +303,13 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
     case AirControl: {
         if (in.inWater && !s.inWaterExit && in.curPoly == s.endPoly && s.end.z <= in.pos.z + 16.f) return finish(true);
         const bool overUpwardLedge = s.end.z > s.start.z + 4.f && !s.inWaterExit && !in.inWater &&
-            in.curPoly == s.endPoly && dot(xy(in.pos - s.end), dir) > 0.f;
+            in.curPoly == s.endPoly && dot(xy(in.pos - s.end), dir) > 8.f;
         if (overUpwardLedge) {
             const Vec3 v2 = xy(in.vel);
             const float vAlong = dot(v2, dir);
             const Vec3 vLat = v2 - dir * vAlong;
-            if (vAlong > 40.f) out.wishVelocity = norm(v2) * (-std::min(in.maxSpeed, len2D(v2)));
-            else if (lenSq(vLat) > 1225.f) out.wishVelocity = norm(vLat) * (-std::min(in.maxSpeed, len2D(vLat)));
+            if (vAlong > 40.f) out.wishVelocity = norm(v2) * (-std::min(in.maxSpeed, (vAlong - 35.f) * 0.5f));
+            else if (lenSq(vLat) > 1225.f) out.wishVelocity = norm(vLat) * (-std::min(in.maxSpeed, (len2D(vLat) - 25.f) * 0.5f));
             else out.wishVelocity = {};
         } else if (s.inWaterExit || in.inWater || (s.end.z > s.start.z + 4.f && in.pos.z < s.end.z + 8.f)) {
             const Vec3 toEnd = xy(s.end - in.pos);
