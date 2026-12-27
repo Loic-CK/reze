@@ -40,6 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Extracted `ComputeNavHash` from `brain_host.cpp` to `nav_io.h/.cpp`
+  (dropping `brain_host.cpp` to 969 lines), added
+  `LocateNearestRecoverPoly` so bots stranded near a passable polygon edge
+  (e.g. steep non-walkable slopes) steer and crouch-jump back onto the mesh
+  instead of yielding or freezing (`nav_io.h`, `nav_io.cpp`,
+  `brain_host.cpp`, `tests/bot_brain_host_test.cpp`), widened long-jump
+  `steerCut` to `24u` to align straight toward `s.end`, and relaxed the
+  last-ditch lip jump threshold in `edgeCross` to `along <= 6u && fwdVel >=
+  0.35 * requiredSpeed` (`traversal_fsm.h`, `traversal_fsm.cpp`).
 - Added lateral `±12u` hull rays to `ProbeForwardBlockingBreakable` and
   composed `ProbeLadderBlockingBreakable` with diagonal bullet-LOS checks
   (`VerifyOffsetBreakableLos`) so occluded offset hits are skipped while

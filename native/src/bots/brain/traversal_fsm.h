@@ -202,7 +202,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const float fwdVel = dot(xy(in.vel), dir);
         const float trigger = s.inWaterExit ? 48.f : (longJump ? 30.f : (tightUpCrouch ? 12.f : std::max(kPlayerRadius * 1.5f, 24.f)));
         const float minWait = longJump ? .65f : .35f;
-        const float steerCut = tightUpCrouch ? 4.f : 8.f;
+        const float steerCut = longJump ? 24.f : (tightUpCrouch ? 4.f : 8.f);
         if (along > steerCut && range > 12.f) out.wishVelocity = norm(delta) * in.maxSpeed;
         else if (along <= steerCut) {
             const Vec3 toEnd = xy(s.end - in.pos);
@@ -211,7 +211,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         out.jump = s.inWaterExit && s.end.z > in.pos.z + 8.f;
         const bool edgeCross = !s.inWaterExit && len2D(s.end - s.start) >= 112.f && range <= 40.f &&
             ((along <= std::max(14.f, fwdVel * 0.08f) && fwdVel >= .62f * s.requiredSpeed) ||
-             (along <= 4.f && fwdVel >= .45f * s.requiredSpeed));
+             (along <= 6.f && fwdVel >= .35f * s.requiredSpeed));
         const bool tightReady = tightUpCrouch && range <= trigger && along <= 10.f && (fwdVel >= 40.f || s.stateTimeSec >= .15f);
         const bool lipUp = !s.inWaterExit && !longJump && !tightUpCrouch &&
                            s.end.z > s.start.z + kStepHeight &&

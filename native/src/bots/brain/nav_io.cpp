@@ -250,6 +250,42 @@ void BuildSpatialGrid(NavMeshData& nav) {
         visit(i, [&](int c) { g.entries[g.cellStart[c] + g.cellCount[c]++] = i; });
 }
 
+// FNV-1a over little-endian mesh fields at their serialized widths, before ghost augmentation.
+uint32_t ComputeNavHash(const NavMeshData& nav) {
+    uint32_t hash = 2166136261u;
+    auto mix = [&](auto value) {
+        for (size_t i = 0; i < sizeof(value); ++i) {
+            hash = (hash ^ (value & 0xffu)) * 16777619u;
+            value >>= 8;
+        }
+    };
+    auto point = [&](Vec3 p) {
+        mix(std::bit_cast<uint32_t>(p.x));
+        mix(std::bit_cast<uint32_t>(p.y));
+        mix(std::bit_cast<uint32_t>(p.z));
+    };
+    mix(nav.bspChecksum);
+    mix(nav.polyCount);
+    mix(nav.vertCount);
+    mix(nav.offMeshCount);
+    for (const auto& poly : nav.polys) {
+        point(poly.center);
+        mix(poly.flags);
+        mix(poly.area);
+        mix(poly.vertCount);
+        for (int e = 0; e < poly.vertCount && e < kMaxVertsPerPoly; ++e) mix(poly.neighbors[e]);
+    }
+    for (const auto& link : nav.offMeshLinks) {
+        point(link.start);
+        point(link.end);
+        mix(link.startPoly);
+        mix(link.endPoly);
+        mix(link.type);
+        mix(link.bidirectional);
+    }
+    return hash;
+}
+
 bool IsPointInPoly2D(const NavMeshData& nav, uint16_t idx, float x, float y, float eps) {
     if (idx >= nav.polyCount) return false;
     const auto& p = nav.polys[idx];
@@ -338,6 +374,54 @@ uint16_t LocatePoly(const NavMeshData& nav, const Vec3& pos, float maxZDelta) {
             }
     } else {
         for (uint16_t i = 0; i < nav.polyCount; ++i) checkEdge(i);
+    }
+    return best;
+}
+
+uint16_t LocateNearestRecoverPoly(const NavMeshData& nav, const uint16_t* polyFlags,
+                                  const Vec3& pos, float maxHoriz,
+                                  float maxBelow, float maxAbove) {
+    if (!polyFlags || !std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z))
+        return kInvalidPoly;
+    const auto& g = nav.spatialGrid;
+    const float maxHorizSq = maxHoriz * maxHoriz;
+    uint16_t best = kInvalidPoly;
+    float bestScore = std::numeric_limits<float>::infinity();
+    auto check = [&](uint16_t i) {
+        if (i >= nav.polyCount || !(polyFlags[i] & Passable) ||
+            (polyFlags[i] & (LethalHazard | BlockedDoor | BlockedBreakable))) return;
+        const auto& p = nav.polys[i];
+        const float dz = p.center.z - pos.z;
+        if (dz < -maxBelow || dz > maxAbove) return;
+        float d2 = 0.f;
+        if (!IsPointInPoly2D(nav, i, pos.x, pos.y)) {
+            d2 = std::numeric_limits<float>::infinity();
+            for (int e = 0; e < p.vertCount; ++e) {
+                Vec3 a = nav.verts[p.verts[e]], edge = nav.verts[p.verts[(e + 1) % p.vertCount]] - a;
+                edge.z = 0;
+                const float t = std::clamp((pos - a).dot(edge) / std::max(edge.lengthSq(), 1e-8f), 0.f, 1.f);
+                const Vec3 delta = pos - (a + edge * t);
+                d2 = std::min(d2, delta.x * delta.x + delta.y * delta.y);
+            }
+        }
+        if (d2 > maxHorizSq) return;
+        const float score = d2 + dz * dz;
+        if (score < bestScore) { bestScore = score; best = i; }
+    };
+    if (g.entryCount) {
+        const int rx = std::max(1, static_cast<int>(std::ceil(maxHoriz * g.invCellX)));
+        const int ry = std::max(1, static_cast<int>(std::ceil(maxHoriz * g.invCellY)));
+        const int cx = Cell(pos.x, g.mins.x, g.invCellX);
+        const int cy = Cell(pos.y, g.mins.y, g.invCellY);
+        const int x0 = std::max(0, cx - rx), x1 = std::min(kSpatialGridDim - 1, cx + rx);
+        const int y0 = std::max(0, cy - ry), y1 = std::min(kSpatialGridDim - 1, cy + ry);
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x) {
+                const int c = y * kSpatialGridDim + x;
+                for (unsigned j = 0; j < g.cellCount[c]; ++j) check(g.entries[g.cellStart[c] + j]);
+            }
+    } else {
+        for (uint16_t i = 0; i < nav.polyCount; ++i) check(i);
     }
     return best;
 }

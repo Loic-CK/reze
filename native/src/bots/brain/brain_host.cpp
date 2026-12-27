@@ -85,42 +85,6 @@ bool g_DisableCombatOverride = false, g_BypassDoorsOverride = false;
 
 IausProfile persistentProfile{};
 
-// FNV-1a over little-endian mesh fields at their serialized widths, before ghost augmentation.
-uint32_t NavHash(const NavMeshData& nav) {
-    uint32_t hash = 2166136261u;
-    auto mix = [&](auto value) {
-        for (size_t i = 0; i < sizeof(value); ++i) {
-            hash = (hash ^ (value & 0xffu)) * 16777619u;
-            value >>= 8;
-        }
-    };
-    auto point = [&](Vec3 p) {
-        mix(std::bit_cast<uint32_t>(p.x));
-        mix(std::bit_cast<uint32_t>(p.y));
-        mix(std::bit_cast<uint32_t>(p.z));
-    };
-    mix(nav.bspChecksum);
-    mix(nav.polyCount);
-    mix(nav.vertCount);
-    mix(nav.offMeshCount);
-    for (const auto& poly : nav.polys) {
-        point(poly.center);
-        mix(poly.flags);
-        mix(poly.area);
-        mix(poly.vertCount);
-        for (int e = 0; e < poly.vertCount && e < kMaxVertsPerPoly; ++e) mix(poly.neighbors[e]);
-    }
-    for (const auto& link : nav.offMeshLinks) {
-        point(link.start);
-        point(link.end);
-        mix(link.startPoly);
-        mix(link.endPoly);
-        mix(link.type);
-        mix(link.bidirectional);
-    }
-    return hash;
-}
-
 void SelectGoals(HostState& h, const BspMapData& map) {
     std::vector<Vec3> spawns;
     for (const auto& e : map.entities) {
@@ -676,11 +640,19 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
             }
         }
     }
-    // A bot outside the baked mesh can still use YaPB to get back on it.
+    // A bot outside the baked mesh can still recover onto a nearby passable poly, or yield to YaPB.
     if (bot.polyRef >= h.nav.polyCount && !traversal.active && !cmd.hasAimPos &&
         !cmd.jump && !cmd.crouch && laser.action != LaserAction::EvadeLateral) {
-        if (m.controlled) ClearMotor(h, id);
-        return;
+        const auto rec = LocateNearestRecoverPoly(h.nav, h.flow.polyFlags.data(), pos);
+        if (rec < h.nav.polyCount) {
+            Vec3 toward = h.nav.polys[rec].center - pos;
+            toward.z = 0;
+            cmd.wishVelocity = (toward.lengthSq() > 1e-4f ? toward.normalized() : Vec3{}) * speed;
+            if (!inAir && h.nav.polys[rec].center.z > pos.z + kStepHeight) cmd.jump = cmd.crouch = true;
+        } else {
+            if (m.controlled) ClearMotor(h, id);
+            return;
+        }
     }
     if (!traversal.active && laser.action == LaserAction::None &&
         ((d.activeAction == BotActionId::BoardVehicle && FinitePosition(d.goalPos) && (d.goalPos - pos).length2D() <= 48.f) ||
@@ -780,7 +752,7 @@ void OnMapStart(const std::string& cstrikeDir, const std::string& mapName) {
     auto h = std::make_unique<HostState>();
     if (!LoadNavMeshFile(cstrikeDir + "/addons/reze/nav/" + mapName + ".rezenav", h->nav) ||
         !h->nav.polyCount) return;
-    h->navHash = NavHash(h->nav);
+    h->navHash = ComputeNavHash(h->nav);
     h->cstrikeDir = cstrikeDir;
     h->mapName = mapName;
     h->profile = persistentProfile;

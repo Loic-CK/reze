@@ -17,9 +17,13 @@ bool DeserializeNavMesh(const uint8_t* data, size_t size, NavMeshData& out, std:
 bool SaveNavMeshFile(const std::string& path, const NavMeshData& nav, std::string* err = nullptr);
 bool LoadNavMeshFile(const std::string& path, NavMeshData& out, std::string* err = nullptr);
 void BuildSpatialGrid(NavMeshData& nav);
+uint32_t ComputeNavHash(const NavMeshData& nav);
 float PolyHeightAt(const NavMeshData& nav, const NavPoly& poly, Vec3 point);
 // Accept floors up to one step above the query, or maxZDelta below it.
 uint16_t LocatePoly(const NavMeshData& nav, const Vec3& pos, float maxZDelta = 96);
+uint16_t LocateNearestRecoverPoly(const NavMeshData& nav, const uint16_t* polyFlags,
+                                  const Vec3& pos, float maxHoriz = 128.f,
+                                  float maxBelow = 96.f, float maxAbove = 64.f);
 bool GetSharedPortal(const NavMeshData& nav, uint16_t polyA, uint16_t polyB,
                      Vec3& outLeft, Vec3& outRight, float& outWidth);
 bool IsPointInPoly2D(const NavMeshData& nav, uint16_t polyIdx, float x, float y, float eps = 0.05f);

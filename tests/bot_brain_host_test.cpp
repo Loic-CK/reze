@@ -946,6 +946,12 @@ void Runtime() {
     reze::engine::forwardLateralOnly = false;
     mockMoveType = 3; mockEntHp = 100.f; mockEntSolid = 4;
     botOffset = {}; botVel = {}; airborne = crouched = false; OnMapEnd();
+    // Off-mesh recovery steers toward a nearby passable poly and crouch-jumps up onto it.
+    mesh = Grid(3,1); loadMesh("recoverpoly");
+    botOffset = {-24,0,-48}; botVel = {}; airborne = crouched = false;
+    tickAll(50.5);
+    CHECK(commands[1].active && commands[1].wishVelocity.x > 200 && commands[1].jump && commands[1].crouch);
+    botOffset = {}; airborne = false; OnMapEnd();
     fs::remove_all(dir);
 }
 } // namespace
