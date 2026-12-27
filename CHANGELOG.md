@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Added fast-fall landing coast guard (`dist <= 12u`, `vel.z < -250`) in
+  `ComputeAirControlWishVelocity` (`steering.cpp`,
+  `tests/bot_brain_steering_tests.h`), named `kDuckingFlag` cleanup
+  (`breakable_probe.h`), and distance/direction-aware `BuildSpeed` timeout
+  (`0.85s` when `range <= 20u && fwdVel >= 0`, `1.6s` hard failsafe) plus
+  lateral-velocity-gated `minWaitReady` (`traversal_fsm.h`,
+  `traversal_fsm_extra_tests.h`, `traversal_fsm.cpp`). Achieved first-ever `0`
+  link failures on both `ze_potc_fabi` 20s and 55s, `CLEAN` on
+  `ze_jurassicpark4` S1 (`div=1.40°`, `stuck=16`), record `stuck=48` on S2, and
+  cut `ze_parkour_fabi` `lk#108` (`14 -> 5`, tortuosity `4,720× -> 309×`).
 - Added lower-ID overlapping-teammate yield on ladder breakable hatches
   (`breakable_probe.h`, `brain_host.cpp`, `tests/bot_brain_extra_tests.h`,
   `tests/bot_brain_host_test.cpp`) with continuous descent while `vel.z < 20`,

@@ -975,5 +975,7 @@ constexpr bool MinWaitDoesNotJumpWhileMovingBackward() {
 }
 static_assert(MinWaitDoesNotJumpWhileMovingBackward());
 
+#include "traversal_fsm_extra_tests.h"
+
 } // namespace
 } // namespace reze::bot_brain

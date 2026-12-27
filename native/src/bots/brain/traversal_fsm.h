@@ -246,8 +246,10 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                            (fwdVel >= 40.f || s.stateTimeSec >= .12f) && alignedTakeoff;
         const bool waterExitReady = s.inWaterExit &&
             (along <= 16.f || (fwdVel >= 40.f && latVel <= .75f * fwdVel) || s.stateTimeSec >= .35f);
-        if (s.stateTimeSec >= .85f || (!stepDrop && (edgeCross || tightReady || lipUp || (!tightUpCrouch && range <= trigger &&
-            (waterExitReady || (fwdVel >= (longJump ? .9f : .7f) * s.requiredSpeed && alignedTakeoff) || (s.stateTimeSec >= minWait && fwdVel >= 0.f)))))) {
+        const bool timeoutJump = (s.stateTimeSec >= .85f && range <= 20.f && fwdVel >= 0.f) || s.stateTimeSec >= 1.6f;
+        const bool minWaitReady = s.stateTimeSec >= minWait && fwdVel >= 0.f && !divergingLat && latVel <= std::max(80.f, 1.5f * fwdVel);
+        if (timeoutJump || (!stepDrop && (edgeCross || tightReady || lipUp || (!tightUpCrouch && range <= trigger &&
+            (waterExitReady || (fwdVel >= (longJump ? .9f : .7f) * s.requiredSpeed && alignedTakeoff) || minWaitReady))))) {
             enter(ArmJump);
             out.jump = out.hasSeq = true;
             out.seq = s.armSeq = in.nextSeq;
