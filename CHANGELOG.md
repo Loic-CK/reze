@@ -40,6 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Made `ApproachingPendingBridge` velocity-aware (corridor lookahead up to 5
+  hops, `stopDist = 48 + min(40, speedToward * 0.18)`) with a tighter
+  non-corridor direct-neighbor hold (`32 + min(24, speedToward * 0.15)`)
+  (`nav_io.h`, `brain_host.cpp`, `tests/bot_tactics_extra_tests.h`). Eliminated
+  `ze_potc_fabi` 55s drawbridge deaths (`3 -> 0`, `med: 56.6% -> 99.1%`,
+  `lk_fail=1`), kept `ze_potc_fabi` 20s at `lk_fail=0` (`deaths: 3 -> 1`,
+  `stuck=41`), kept `ze_jurassicpark4` S1 `CLEAN` (`tort=0.0`, `stuck=16`), hit
+  record `stuck=40` on S2, and lifted `ze_parkour_fabi` 20s/45s medians
+  (`36.9% -> 58.4%`, `42.6% -> 71.0%`) with `so_to=0` across all 6 runs.
 - Added fast-fall landing coast guard (`dist <= 12u`, `vel.z < -250`) in
   `ComputeAirControlWishVelocity` (`steering.cpp`,
   `tests/bot_brain_steering_tests.h`), named `kDuckingFlag` cleanup

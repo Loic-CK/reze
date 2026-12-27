@@ -46,17 +46,16 @@ inline float CorridorPathDist(const NavMeshData& nav, const uint16_t* corridor, 
 }
 
 inline bool ApproachingPendingBridge(const NavMeshData& nav, const uint16_t* polyFlags, uint16_t curPoly,
-                                     const uint16_t* corridor, size_t len, Vec3 pos, Vec3 wishVel) {
-    if (len < 2 || curPoly >= nav.polyCount || (polyFlags[curPoly] & PendingBridge) != 0) return false;
-    for (size_t i = 1; i < len && i <= 4; ++i) {
-        const uint16_t pb = corridor[i];
-        if (pb >= nav.polyCount) break;
-        if ((polyFlags[pb] & PendingBridge) == 0) continue;
+                                     const uint16_t* corridor, size_t len, Vec3 pos, Vec3 wishVel,
+                                     Vec3 vel = {}) {
+    if (curPoly >= nav.polyCount || (polyFlags[curPoly] & PendingBridge) != 0) return false;
+    auto checkPoly = [&](uint16_t prevPoly, uint16_t pb, bool onCorridor) -> bool {
+        if (pb >= nav.polyCount || (polyFlags[pb] & PendingBridge) == 0) return false;
         Vec3 targetPoint = nav.polys[pb].center;
         float dist = (pos - targetPoint).length2D();
-        if (corridor[i - 1] < nav.polyCount) {
+        if (prevPoly < nav.polyCount) {
             Vec3 left{}, right{}; float width = 0.f;
-            if (GetSharedPortal(nav, corridor[i - 1], pb, left, right, width)) {
+            if (GetSharedPortal(nav, prevPoly, pb, left, right, width)) {
                 Vec3 edge = right - left; edge.z = 0.f;
                 const float t = std::clamp((pos - left).dot(edge) / std::max(edge.lengthSq(), 1e-8f), 0.f, 1.f);
                 targetPoint = left + edge * t;
@@ -65,9 +64,25 @@ inline bool ApproachingPendingBridge(const NavMeshData& nav, const uint16_t* pol
         }
         Vec3 toPortal = targetPoint - pos; toPortal.z = 0.f;
         Vec3 toCenter = nav.polys[pb].center - pos; toCenter.z = 0.f;
+        const Vec3 dirP = toPortal.lengthSq() > 1e-4f ? toPortal.normalized()
+                        : (toCenter.lengthSq() > 1e-4f ? toCenter.normalized() : Vec3{});
+        const float speedToward = std::max(0.f, vel.x * dirP.x + vel.y * dirP.y);
         const bool toward = (wishVel.x * toPortal.x + wishVel.y * toPortal.y > 0.f) ||
-                            (wishVel.x * toCenter.x + wishVel.y * toCenter.y > 0.f);
-        return toward && dist <= kPlayerRadius * 3.f;
+                            (wishVel.x * toCenter.x + wishVel.y * toCenter.y > 0.f) ||
+                            speedToward > 20.f;
+        const float stopDist = onCorridor
+            ? (kPlayerRadius * 3.f + std::min(40.f, speedToward * 0.18f))
+            : (kPlayerRadius * 2.f + std::min(24.f, speedToward * 0.15f));
+        return toward && dist <= stopDist;
+    };
+    for (size_t i = 1; i < len && i <= 5; ++i) {
+        const uint16_t pb = corridor[i];
+        if (pb >= nav.polyCount) break;
+        if ((polyFlags[pb] & PendingBridge) != 0) return checkPoly(corridor[i - 1], pb, true);
+    }
+    const auto& cur = nav.polys[curPoly];
+    for (int e = 0; e < cur.vertCount; ++e) {
+        if (checkPoly(curPoly, cur.neighbors[e], false)) return true;
     }
     return false;
 }

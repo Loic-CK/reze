@@ -170,9 +170,38 @@ inline void ApproachingPendingBridgeMultiHopNarrowPier() {
     CHECK(!ApproachingPendingBridge(n, f.polyFlags.data(), 0, corridor, 4, {-1.f, 50.f, 0.f}, {250.f, 0.f, 0.f}));
 }
 
+inline void ApproachingPendingBridgeSpeedAndNeighborHold() {
+    // 1. High-speed approach on a 5-hop corridor.
+    auto n5 = Grid(6, 1, 20.f, 100.f);
+    NavMeshFlowSoA f5;
+    InitFlowState(n5, f5);
+    f5.polyFlags[5] |= PendingBridge;
+    const uint16_t corridor5[6] = {0, 1, 2, 3, 4, 5};
+    // Shared portal (p4, p5) lies at x = 100.f; pos at x = 20.f gives dist = 80u
+    // (<= 88u at vel={250,0,0}, > 48u at vel={0,0,0}).
+    const Vec3 fastPos = {20.f, 50.f, 0.f};
+    CHECK(ApproachingPendingBridge(n5, f5.polyFlags.data(), 0, corridor5, 6, fastPos, {250.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
+    CHECK(!ApproachingPendingBridge(n5, f5.polyFlags.data(), 0, corridor5, 6, fastPos, {250.f, 0.f, 0.f}, {0.f, 0.f, 0.f}));
+
+    // 2. Direct neighbor PendingBridge not present in corridor.
+    auto n2 = Grid(2, 1, 100.f, 100.f);
+    NavMeshFlowSoA f2;
+    InitFlowState(n2, f2);
+    f2.polyFlags[1] |= PendingBridge;
+    const uint16_t corridor1[1] = {0};
+    // Shared portal (p0, p1) lies at x = 100.f; pos at x = 80.f gives dist = 20u.
+    const Vec3 nearNeighbor = {80.f, 50.f, 0.f};
+    CHECK(ApproachingPendingBridge(n2, f2.polyFlags.data(), 0, corridor1, 1, nearNeighbor, {0.f, 0.f, 0.f}, {120.f, 0.f, 0.f}));
+    CHECK(!ApproachingPendingBridge(n2, f2.polyFlags.data(), 0, corridor1, 1, nearNeighbor, {-250.f, 0.f, 0.f}, {-120.f, 0.f, 0.f}));
+    // pos at x = 40.f gives dist = 60u (> 56u non-corridor cap at vel={250,0,0}).
+    const Vec3 farNeighbor = {40.f, 50.f, 0.f};
+    CHECK(!ApproachingPendingBridge(n2, f2.polyFlags.data(), 0, corridor1, 1, farNeighbor, {250.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
+}
+
 inline void RunExtraBotTacticsTests() {
     NonKeyBarrierIgnoresUpstreamAndOtherFloor();
     SoInteractPathDistProgressAroundUTurn();
     PendingBridgeMarksClearsAndHolds();
     ApproachingPendingBridgeMultiHopNarrowPier();
+    ApproachingPendingBridgeSpeedAndNeighborHold();
 }

@@ -676,7 +676,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         reachedGoal = true;
     }
     const bool waitingForBridge = !traversal.active && laser.action != LaserAction::EvadeLateral &&
-        ApproachingPendingBridge(h.nav, h.flow.polyFlags.data(), bot.polyRef, m.corridor, m.len, pos, cmd.wishVelocity);
+        ApproachingPendingBridge(h.nav, h.flow.polyFlags.data(), bot.polyRef, m.corridor, m.len, pos, cmd.wishVelocity, vel);
     if (waitingForBridge) {
         const Vec3 v2{vel.x, vel.y, 0.f};
         cmd.wishVelocity = v2.lengthSq() > 900.f ? v2.normalized() * (-speed) : Vec3{};
