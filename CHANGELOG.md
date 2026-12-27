@@ -40,6 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Snapped negligible `UpdateCongestion` residuals to zero (`rho < 1e-3f`,
+  `cost < 0.05f` in `nav_flow.cpp`) and raised the zombie flank jam floor in
+  `Chase()` to `25.f` (`iaus.cpp`), eliminating ghost-congestion spawn loops
+  (`tests/bot_brain_extra_tests.h`, `tests/bot_brain_host_test.cpp`,
+  `tests/bot_tactics_extra_tests.h`); required grounded/water state before
+  starting non-ladder off-mesh traversals (`brain_host.cpp`) and required
+  `fwdVel >= 60.f` on `minWaitReady` for upward gaps with `span >= 44u`
+  (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`).
 - Skipped unnamed touch-opening `func_door` / `func_door_rotating` entities
   with no activators (`smart_objects.cpp`, `tests/bot_tactics_extra_tests.h`),
   preventing permanent `BlockedDoor` marks on walk-through doors; hardened

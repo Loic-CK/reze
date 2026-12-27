@@ -142,7 +142,7 @@ Bid Chase(const NavMeshData& nav, const NavMeshFlowSoA& flow, const BotTacticalC
         if (poly.neighbors[e] == bid.poly) main = bid.poly;
     if (main >= nav.polyCount) return bid;
     const float jam = FiniteOrZero(flow.congestion[main]);
-    if (jam <= 0) return bid;
+    if (jam < 25.f) return bid;
     const Vec3 target = bid.pos;
     float best = std::numeric_limits<float>::max();
     for (int e = 0; e < poly.vertCount; ++e) {

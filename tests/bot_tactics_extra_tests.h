@@ -375,6 +375,39 @@ inline void UnnamedTouchOpenDoorDoesNotPermanentlyBlockFlow() {
     CHECK((e.polyFlags[2] & BlockedDoor) != 0);
 }
 
+inline void ZombieChaseIgnoresTrivialResidualCongestion() {
+    auto n = Grid(4, 2);
+    NavMeshFlowSoA f;
+    InitFlowState(n, f);
+    uint16_t goal = 3;
+    RebuildFlowField(n, f, &goal, 1);
+
+    SmartObjectRegistry r;
+    NavInfluenceSoA inf;
+    BotTacticalContext bots[2]{};
+    bots[0].isZombie = true;
+    bots[0].id = 1;
+    bots[0].polyRef = 0;
+    bots[0].pos = n.polys[0].center;
+    bots[0].flowDist = f.flowDist[0];
+
+    bots[1].isZombie = false;
+    bots[1].id = 2;
+    bots[1].polyRef = 3;
+    bots[1].pos = n.polys[3].center;
+    bots[1].flowDist = 0.f;
+
+    f.congestion[1] = 1.f;
+    BotDecisionState s[2]{};
+    RunSlotAuction(n, f, inf, r, bots, 2, 0.f, s);
+    CHECK(s[0].activeAction == BotActionId::ChaseOrFlank && s[0].goalPoly == 3);
+
+    f.congestion[1] = 100.f;
+    BotDecisionState s2[2]{};
+    RunSlotAuction(n, f, inf, r, bots, 2, 0.f, s2);
+    CHECK(s2[0].activeAction == BotActionId::ChaseOrFlank && s2[0].goalPoly != 3 && s2[0].goalPoly != 1);
+}
+
 inline void RunExtraBotTacticsTests() {
     NonKeyBarrierIgnoresUpstreamAndOtherFloor();
     SoInteractPathDistProgressAroundUTurn();
@@ -385,4 +418,5 @@ inline void RunExtraBotTacticsTests() {
     UseTriggerStandoffHoldsInsideUseRangeUntilTimeout();
     StuckEscapeThresholdStopBrakeAndSafeFlowDetour();
     UnnamedTouchOpenDoorDoesNotPermanentlyBlockFlow();
+    ZombieChaseIgnoresTrivialResidualCongestion();
 }

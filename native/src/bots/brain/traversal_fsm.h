@@ -257,7 +257,10 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool waterExitReady = s.inWaterExit &&
             (along <= 16.f || (fwdVel >= 40.f && latVel <= .75f * fwdVel) || s.stateTimeSec >= .35f);
         const bool timeoutJump = (s.stateTimeSec >= .85f && range <= 20.f && fwdVel >= 0.f) || s.stateTimeSec >= 1.6f;
-        const bool minWaitReady = s.stateTimeSec >= minWait && fwdVel >= 0.f && !divergingLat && latVel <= std::max(80.f, 1.5f * fwdVel);
+        const bool minWaitSpeedOk = (upwardJump && !s.inWaterExit && span >= 44.f)
+            ? (fwdVel >= 60.f && latVel <= std::max(60.f, .75f * fwdVel))
+            : (fwdVel >= 0.f && latVel <= std::max(80.f, 1.5f * fwdVel));
+        const bool minWaitReady = s.stateTimeSec >= minWait && !divergingLat && minWaitSpeedOk;
         if (timeoutJump || (!stepDrop && (edgeCross || tightReady || lipUp || (!tightUpCrouch && range <= trigger &&
             (waterExitReady || (fwdVel >= (longJump ? .9f : .7f) * s.requiredSpeed && alignedTakeoff) || minWaitReady))))) {
             enter(ArmJump);

@@ -69,6 +69,23 @@ void CongestionIgnoresSingleBotCapsAndCreditsCornerSpeed() {
     CHECK(f.congestion[1] <= 250.f + 0.001f);
 }
 
+void CongestionDecaysCleanlyToZero() {
+    auto n = Grid(3,2);
+    auto fState = std::make_unique<NavMeshFlowSoA>();
+    auto& f = *fState;
+    InitFlowState(n,f);
+    uint16_t goal = 2;
+    RebuildFlowField(n,f,&goal,1);
+
+    BotAgentView bots[4]{};
+    for (int i = 0; i < 4; ++i) bots[i].polyRef = 1;
+    UpdateCongestion(n,f,bots,4);
+    CHECK(f.aggDensity[1] > 0.f && f.congestion[1] > 0.f);
+
+    for (int i = 0; i < 60; ++i) UpdateCongestion(n,f,nullptr,0);
+    CHECK(f.aggDensity[1] == 0.f && f.congestion[1] == 0.f);
+}
+
 void FlowAdvancingCoversDownstreamChase() {
     CHECK(IsFlowAdvancingToTarget(17, true, false, 1000.f, 500.f, 0.f));
     CHECK(IsFlowAdvancingToTarget(17, false, true, 22000.f, 20000.f, 16000.f));

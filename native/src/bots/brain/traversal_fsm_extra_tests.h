@@ -135,3 +135,23 @@ constexpr bool UpwardGapJumpWaitsForForwardSpeedBeforeLipLaunch() {
     return fastOut.active && fastOut.jump && sFast.phase == TraversalPhase::ArmJump;
 }
 static_assert(UpwardGapJumpWaitsForForwardSpeedBeforeLipLaunch());
+
+constexpr bool UpwardGapMinWaitRequiresForwardSpeed() {
+    constexpr OffMeshLink jump{.start={927.f,393.f,-59.f}, .end={927.f,337.f,-16.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 35, 1, 2);
+    TraversalState sSlow, sFast;
+    StartTraversal(sSlow, link, false);
+    sSlow.phase = TraversalPhase::BuildSpeed;
+    sSlow.stateTimeSec = 0.40f;
+    const auto slowOut = StepTraversalFsm(sSlow, {.pos={930.f,395.f,-59.f}, .vel={-54.f,-12.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!slowOut.active || slowOut.jump || sSlow.phase != TraversalPhase::BuildSpeed) return false;
+    StartTraversal(sFast, link, false);
+    sFast.phase = TraversalPhase::BuildSpeed;
+    sFast.stateTimeSec = 0.40f;
+    const auto fastOut = StepTraversalFsm(sFast, {.pos={930.f,395.f,-59.f}, .vel={-20.f,-90.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return fastOut.active && fastOut.jump && sFast.phase == TraversalPhase::ArmJump;
+}
+static_assert(UpwardGapMinWaitRequiresForwardSpeed());

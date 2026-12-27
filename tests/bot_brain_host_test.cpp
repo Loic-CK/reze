@@ -979,6 +979,7 @@ int main() {
     Doors(); CompareRepairs(); Congestion(); CrossingPath(); Peak(); Context(); Funnel(); Jump(); Vehicle(); Lasers();
     LadderHatchOverlappingTeammateYields();
     CongestionIgnoresSingleBotCapsAndCreditsCornerSpeed();
+    CongestionDecaysCleanlyToZero();
     FlowAdvancingCoversDownstreamChase();
     std::puts("ALL PASS");
 }
