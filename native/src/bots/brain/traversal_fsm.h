@@ -218,7 +218,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool tightUpCrouch = s.crouchStart && !s.inWaterExit && !longJump && s.needsCrouch &&
                                    s.end.z > s.start.z + kStepHeight;
         const float span = len2D(s.end - s.start);
-        const bool maxRangeJump = longJump && span >= 185.f && s.end.z >= s.start.z - 16.f;
+        const float effectiveSpan = span + 2.f * std::max(0.f, s.end.z - s.start.z);
+        const bool maxRangeJump = longJump && effectiveSpan >= 185.f && s.end.z >= s.start.z - 16.f;
         const float fwdVel = dot(xy(in.vel), dir);
         const float latOff = cabs(delta.x * dir.y - delta.y * dir.x);
         const float signedLatErr = (in.pos.x - s.end.x) * (-dir.y) + (in.pos.y - s.end.y) * dir.x;

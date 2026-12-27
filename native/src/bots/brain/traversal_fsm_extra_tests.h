@@ -39,3 +39,24 @@ constexpr bool MinWaitWaitsWhenFlyingSidewaysOffLedge() {
     return fwdOut.active && fwdOut.jump && sFwd.phase == TraversalPhase::ArmJump;
 }
 static_assert(MinWaitWaitsWhenFlyingSidewaysOffLedge());
+
+constexpr bool UphillLongJumpWaitsUntilNearLip() {
+    constexpr Vec3 st{1039.f,241.f,-111.f}, en{991.f,385.f,-59.f};
+    constexpr OffMeshLink jump{.start=st, .end=en, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 57, 1, 2);
+    constexpr Vec3 dir{-0.31622777f, 0.9486833f, 0.f};
+    const Vec3 vel = dir * 250.f;
+    TraversalState sFar, sNear;
+    StartTraversal(sFar, link, false);
+    sFar.phase = TraversalPhase::BuildSpeed;
+    const auto farOut = StepTraversalFsm(sFar, {.pos=st - dir * 22.f, .vel=vel, .curPoly=1,
+                                                .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!farOut.active || farOut.jump || sFar.phase != TraversalPhase::BuildSpeed) return false;
+    StartTraversal(sNear, link, false);
+    sNear.phase = TraversalPhase::BuildSpeed;
+    const auto nearOut = StepTraversalFsm(sNear, {.pos=st - dir * 10.f, .vel=vel, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return nearOut.active && nearOut.jump && sNear.phase == TraversalPhase::ArmJump;
+}
+static_assert(UphillLongJumpWaitsUntilNearLip());

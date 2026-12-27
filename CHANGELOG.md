@@ -40,6 +40,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Widened the fast-fall landing coast guard in `ComputeAirControlWishVelocity`
+  from `12u` to `20u` (`steering.cpp`, `tests/bot_brain_steering_tests.h`) to
+  prevent reverse-braking ejection off wall-backed narrow ledges, and included
+  uphill elevation gain (`effectiveSpan = span + 2 * max(0, end.z - start.z)`)
+  in `maxRangeJump` lip timing (`traversal_fsm.h`,
+  `traversal_fsm_extra_tests.h`). On `ze_parkour_fabi` 45s this lifted median
+  progress `71.0% -> 99.9%`, cut link failures `58 -> 25` (`lk#25: 12 -> 5`,
+  `lk#690: 12 -> 7`, `lk#108: 9 -> 1`, `lk#109: 4 -> 2`), deaths `3 -> 1`,
+  tortuosity `1632.2x -> 81.8x`, and steer divergence `9.61° -> 4.25°`;
+  `ze_parkour_fabi` 20s stuck dropped `120 -> 65` (`tort: 151.7x -> 70.6x`);
+  `ze_jurassicpark4` S2 hit record `stuck=37` (`tort: 60.2x -> 31.0x`,
+  `deaths: 2 -> 1`, `lk: 9 -> 8`); and `ze_potc_fabi` 20s reached `deaths=0`.
 - Made `ApproachingPendingBridge` velocity-aware (corridor lookahead up to 5
   hops, `stopDist = 48 + min(40, speedToward * 0.18)`) with a tighter
   non-corridor direct-neighbor hold (`32 + min(24, speedToward * 0.15)`)

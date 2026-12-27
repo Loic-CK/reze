@@ -311,7 +311,7 @@ Vec3 ComputeAirControlWishVelocity(const Vec3& pos, const Vec3& vel, const Vec3&
         return {};
     // Already over the landing target while falling fast: coast straight down instead of
     // issuing full reverse braking that can eject the bot off a wall-backed narrow ledge.
-    if (dist <= 12.f && pos.z > landing.z + 8.f && vel.z < -250.f) return {};
+    if (dist <= 20.f && pos.z > landing.z + 8.f && vel.z < -250.f) return {};
     Vec3 vDes{};
     if (dist > 8.f) {
         const float drop = std::max(0.f,pos.z-landing.z);

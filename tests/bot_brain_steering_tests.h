@@ -194,6 +194,8 @@ void Landing() {
     CHECK(dropVel.z < 0 && dropPos.z <= dropLanding.z && (dropPos-dropLanding).length2D() <= 24.f);
     CHECK(ComputeAirControlWishVelocity({657,209,78},{-246,-3,-312},{655,209,44.9f},250).lengthSq() == 0.f);
     CHECK(ComputeAirControlWishVelocity({657,209,78},{-246,-3,-150},{655,209,44.9f},250).lengthSq() > 0.f);
+    CHECK(ComputeAirControlWishVelocity({668,210,77},{-238,15,-315},{655,209,44.9f},250).lengthSq() == 0.f);
+    CHECK(ComputeAirControlWishVelocity({680,210,77},{-238,15,-315},{655,209,44.9f},250).lengthSq() > 0.f);
 }
 void Traversal() {
     using enum TraversalPhase;
