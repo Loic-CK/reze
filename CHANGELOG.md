@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Added `PendingBridge` drawbridge-hold tracking so bots wait cleanly on the
+  solid pier until `func_door_rotating` drawbridge spans open (avoiding
+  lethal pits underneath un-lowered bridges), and tightened `alignedTakeoff`
+  on upward jumps (`along <= 1u`) plus crouch-tunnel `tightReady` alignment
+  (`native/src/bots/brain/nav_types.h`, `smart_objects.cpp`, `nav_io.h`,
+  `brain_host.cpp`, `traversal_fsm.h`, `traversal_fsm.cpp`,
+  `tests/bot_tactics_extra_tests.h`).
 - Improved bot breakable probing, `SoInteract` progress tracking, and
   `TraversalFsm` takeoff guards: added 2-pass teammate-clear
   (`ignoreMonsters = false` first, world-clear fallback) center/offset rays in

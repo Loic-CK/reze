@@ -229,8 +229,9 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool edgeCross = !s.inWaterExit && len2D(s.end - s.start) >= 112.f && range <= 40.f &&
             ((!divergingLat && along <= std::max(14.f, fwdVel * 0.08f) && fwdVel >= .62f * s.requiredSpeed) ||
              (along <= 6.f && fwdVel >= .35f * s.requiredSpeed));
-        const bool tightReady = tightUpCrouch && range <= trigger && along <= 5.f && (fwdVel >= 40.f || s.stateTimeSec >= .15f);
-        const bool alignedTakeoff = along <= 6.f || latVel <= .55f * fwdVel;
+        const bool tightReady = tightUpCrouch && range <= trigger && along <= 5.f &&
+                                ((fwdVel >= 60.f && latVel <= .55f * fwdVel) || s.stateTimeSec >= .25f);
+        const bool alignedTakeoff = (upwardJump ? along <= 1.f : along <= 6.f) || latVel <= .55f * fwdVel;
         const bool lipUp = !s.inWaterExit && !longJump && !tightUpCrouch &&
                            s.end.z > s.start.z + kStepHeight &&
                            along <= std::max(10.f, fwdVel * 0.08f) && range <= 24.f &&

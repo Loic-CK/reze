@@ -107,7 +107,57 @@ inline void NonKeyBarrierIgnoresUpstreamAndOtherFloor() {
     CHECK(state4.activeAction == BotActionId::ShootBarrier);
 }
 
+inline void PendingBridgeMarksClearsAndHolds() {
+    auto n = Grid(6, 1, 100.f, 100.f);
+    NavMeshFlowSoA f;
+    InitFlowState(n, f);
+    uint16_t goal = 5;
+    RebuildFlowField(n, f, &goal, 1);
+
+    BspCausalGraph graph;
+    auto& d = graph.doors.emplace_back();
+    d.bspIndex = 70;
+    d.targetname = "drawbridge";
+    d.centroid = n.polys[3].center;
+    d.mins = {300.f, 0.f, 0.f};
+    d.maxs = {400.f, 100.f, 32.f};
+    d.hasOpenSpan = true;
+    d.openMins = {190.f, 0.f, -16.f};
+    d.openMaxs = {310.f, 100.f, 32.f};
+    d.openDurationSec = 2.f;
+
+    auto& act = d.activators.emplace_back();
+    act.method = BspActivationMethod::Use;
+    act.activatorBspIndex = 71;
+    act.activatorTargetname = "bridge_btn";
+    act.activatorPos = n.polys[1].center;
+    act.totalDelaySec = 1.f;
+
+    SmartObjectRegistry r;
+    SynthesizeSmartObjects(graph, n, f, r);
+    CHECK(r.zoneCount == 1);
+    CHECK((f.polyFlags[2] & PendingBridge) != 0);
+    CHECK((f.polyFlags[2] & BlockedDoor) != 0);
+    CHECK((f.polyFlags[1] & PendingBridge) == 0);
+
+    const uint16_t corridor[2] = {1, 2};
+    const Vec3 nearPortal = {180.f, 50.f, 0.f};
+    CHECK(ApproachingPendingBridge(n, f.polyFlags.data(), 1, corridor, 2, nearPortal, {250.f, 0.f, 0.f}));
+    CHECK(!ApproachingPendingBridge(n, f.polyFlags.data(), 1, corridor, 2, nearPortal, {-250.f, 0.f, 0.f}));
+    CHECK(!ApproachingPendingBridge(n, f.polyFlags.data(), 1, corridor, 2, {120.f, 50.f, 0.f}, {250.f, 0.f, 0.f}));
+
+    OnTriggerActivated(r, f, -1, "bridge_btn");
+    CHECK(r.zones[0].active);
+    CHECK((f.polyFlags[2] & PendingBridge) != 0);
+    OnTriggerActivated(r, f, -1, "drawbridge");
+    TickSmartZones(r, f, 4.f);
+    CHECK(r.zones[0].released);
+    CHECK((f.polyFlags[2] & (BlockedDoor | PendingBridge)) == 0);
+    CHECK(!ApproachingPendingBridge(n, f.polyFlags.data(), 1, corridor, 2, nearPortal, {250.f, 0.f, 0.f}));
+}
+
 inline void RunExtraBotTacticsTests() {
     NonKeyBarrierIgnoresUpstreamAndOtherFloor();
     SoInteractPathDistProgressAroundUTurn();
+    PendingBridgeMarksClearsAndHolds();
 }

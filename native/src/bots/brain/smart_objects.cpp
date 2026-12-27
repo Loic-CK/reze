@@ -180,7 +180,7 @@ void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshDat
             if (c.x >= door.openMins.x && c.x <= door.openMaxs.x &&
                 c.y >= door.openMins.y && c.y <= door.openMaxs.y &&
                 c.z >= minZ && c.z <= maxZ) {
-                Block(flow, q, BlockedDoor, blockCost);
+                Block(flow, q, BlockedDoor | PendingBridge, blockCost);
                 spanPolys[spanCount++] = q;
             }
         }
@@ -256,7 +256,7 @@ void ReleaseZone(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, SmartZone& z) {
     z.doorWaitGraceSec = 0.f;
     Open(flow, z.doorPoly, BlockedDoor);
     for (uint8_t i = 0; i < z.blockedPolyCount && i < SmartZone::kMaxZonePolys; ++i)
-        Open(flow, z.blockedPolys[i], BlockedDoor);
+        Open(flow, z.blockedPolys[i], BlockedDoor | PendingBridge);
     InvalidateObject(reg, z.defendObjectIdx);
 }
 

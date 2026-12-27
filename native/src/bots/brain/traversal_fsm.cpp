@@ -746,5 +746,54 @@ constexpr bool LongJumpWaitsAtTwentyOneUnitsUntilNearFullSpeed() {
 }
 static_assert(LongJumpWaitsAtTwentyOneUnitsUntilNearFullSpeed());
 
+constexpr bool ObliqueUpwardJumpAtFiveUnitsWaitsToAlign() {
+    constexpr OffMeshLink jump{.start={2240.f,-3072.f,0.f}, .end={2208.f,-3024.f,32.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState sOblique;
+    StartTraversal(sOblique, OrientLink(jump, 45, 1, 2), false);
+    sOblique.phase = TraversalPhase::BuildSpeed;
+    const auto obliqueOut = StepTraversalFsm(sOblique, {
+        .pos={2234.f,-3082.f,0.f}, .vel={-264.f,92.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    if (!obliqueOut.active || obliqueOut.jump || sOblique.phase != TraversalPhase::BuildSpeed) return false;
+
+    TraversalState sAligned;
+    StartTraversal(sAligned, OrientLink(jump, 45, 1, 2), false);
+    sAligned.phase = TraversalPhase::BuildSpeed;
+    const auto alignedOut = StepTraversalFsm(sAligned, {
+        .pos={2234.f,-3082.f,0.f}, .vel={-111.f,166.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1,
+    });
+    return alignedOut.active && alignedOut.jump && sAligned.phase == TraversalPhase::ArmJump;
+}
+static_assert(ObliqueUpwardJumpAtFiveUnitsWaitsToAlign());
+
+constexpr bool CrouchTunnelUpwardJumpWaitsUntilAlignedForward() {
+    constexpr OffMeshLink jump{.start={1007.f,385.f,-144.f}, .end={1039.f,385.f,-111.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=0};
+    auto link = OrientLink(jump, 46, 1, 2);
+    link.crouchStart = true;
+
+    TraversalState sOblique;
+    StartTraversal(sOblique, link, false);
+    sOblique.phase = TraversalPhase::BuildSpeed;
+    const auto obliqueOut = StepTraversalFsm(sOblique, {
+        .pos={1003.f,380.f,-144.f}, .vel={54.f,51.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    if (!obliqueOut.active || obliqueOut.jump || sOblique.phase != TraversalPhase::BuildSpeed) return false;
+
+    TraversalState sAligned;
+    StartTraversal(sAligned, link, false);
+    sAligned.phase = TraversalPhase::BuildSpeed;
+    const auto alignedOut = StepTraversalFsm(sAligned, {
+        .pos={1003.f,380.f,-144.f}, .vel={82.f,5.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1,
+    });
+    return alignedOut.active && alignedOut.jump && sAligned.phase == TraversalPhase::ArmJump;
+}
+static_assert(CrouchTunnelUpwardJumpWaitsUntilAlignedForward());
+
 } // namespace
 } // namespace reze::bot_brain

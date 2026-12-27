@@ -103,21 +103,6 @@ void SelectGoals(HostState& h, const BspMapData& map) {
                                        preferred.data(), preferred.size(), h.goals, kMaxPolys);
 }
 
-float CorridorPathDist(const NavMeshData& nav, const uint16_t* corridor, size_t len,
-                       Vec3 pos, uint16_t goalPoly, Vec3 goalPos) {
-    if (!len || goalPoly >= nav.polyCount || corridor[len - 1] != goalPoly)
-        return std::numeric_limits<float>::infinity();
-    float sum = 0.f;
-    Vec3 cur = pos;
-    for (size_t i = 1; i < len; ++i) {
-        if (corridor[i] >= nav.polyCount) return std::numeric_limits<float>::infinity();
-        const Vec3 next = nav.polys[corridor[i]].center;
-        sum += (next - cur).length2D();
-        cur = next;
-    }
-    return sum + (goalPos - cur).length2D();
-}
-
 // BSP lump indices are provisional. Match brush models to live edicts on the cold path.
 void BindObjects(SmartObjectRegistry& reg, const BspMapData& map) {
     for (int i = 0; i < reg.objectCount; ++i) {
@@ -183,7 +168,7 @@ void ResetRound() {
     BindObjects(h.reg, map);
     if (h.ghostLoaded) ApplyGhostToNavAndInfluence(h.ghost, h.nav, h.influence, h.reg, &h.flow);
     if (g_BypassDoorsOverride) {
-        constexpr uint16_t blocked = BlockedDoor | BlockedBreakable;
+        constexpr uint16_t blocked = BlockedDoor | BlockedBreakable | PendingBridge;
         for (uint16_t p = 0; p < h.nav.polyCount; ++p) {
             if (!(h.flow.polyFlags[p] & blocked)) continue;
             SetPolyFlags(h.flow, p, static_cast<uint16_t>(h.flow.polyFlags[p] & ~blocked));
@@ -675,6 +660,14 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         cmd.wishVelocity = {};
         cmd.jump = false;
         reachedGoal = true;
+    }
+    const bool waitingForBridge = !traversal.active && laser.action != LaserAction::EvadeLateral &&
+        ApproachingPendingBridge(h.nav, h.flow.polyFlags.data(), bot.polyRef, m.corridor, m.len, pos, cmd.wishVelocity);
+    if (waitingForBridge) {
+        cmd.wishVelocity = {};
+        cmd.jump = false;
+        m.stuckSec = 0;
+        m.progressTime = now;
     }
     const float previousStuck = m.stuckSec;
     const float moveScale = ((flags & kDucking) || cmd.crouch) ? 0.333f : 1.f;
