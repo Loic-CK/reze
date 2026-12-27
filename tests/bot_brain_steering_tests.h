@@ -114,6 +114,14 @@ void Context() {
     CHECK(EvaluateContextSteering(ridge,0,{29,7,0},{},{0.4f,0.9f,0.f},false,nullptr,0,1,interest,danger,out,
                                   true,false,1.5f,{},ridgePath,2));
     CHECK(out.direction.y > 0.5f && out.steerDivDeg < 60.f);
+    // Tight-drift edge braking on North dropoff (neighbors[2] at y = 40):
+    // gap = 3u with modest outward drift triggers counter-brake South; gap = 12u does not.
+    auto northEdge = Grid(1,1,100,40);
+    northEdge.polys[0].neighbors[2] = kBorderDropoff;
+    CHECK(EvaluateContextSteering(northEdge,0,{50,37,0},{150,50,0},{1,0,0},false,nullptr,0,1,interest,danger,out,false,false,1.5f));
+    CHECK(out.direction.y < -0.25f);
+    CHECK(EvaluateContextSteering(northEdge,0,{50,28,0},{150,50,0},{1,0,0},false,nullptr,0,1,interest,danger,out,false,false,1.5f));
+    CHECK(out.direction.y >= -0.05f);
 }
 void Funnel() {
     auto n = Grid(3,1,100,30);

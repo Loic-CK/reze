@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Added portal-aware tight-drift (`gap < 8u`, `outwardSpeed > 10`) and past-edge
+  (`gap < 2u`) counter-braking on non-water `kBorderDropoff` edges (`steering.cpp`,
+  `tests/bot_brain_steering_tests.h`), and tightened near-limit flat long-jump
+  lip timing (`>= 185u`), lateral-offset upward-jump start steering, and
+  `tightUpCrouch` `minWait` gating (`traversal_fsm.h`, `traversal_fsm.cpp`).
+  Eliminated `ze_potc_fabi` `lk#419` (`4 -> 0`) and `ze_parkour_fabi`
+  `lk#984`/`lk#109`/`lk#34` failures (`10/7/6 -> 0/0/0`), setting new records on
+  `ze_jurassicpark4` S1 (`stuck: 32 -> 16`, `div: 1.6°`, `lk_fail: 1`), S2
+  (`lk_fail: 8 -> 5`, `fd_ratio: 0.0`), and `ze_parkour_fabi` 45s (`med: 99.95%`,
+  `stuck: 177 -> 102`, `tort: 503× -> 193×`).
 - Extended `ApproachingPendingBridge` to scan up to 4 corridor hops ahead
   (`nav_io.h`, `tests/bot_tactics_extra_tests.h`), eliminating multi-hop narrow-pier
   drawbridge deaths on `ze_potc_fabi`; added `borderForcedReverse` dropoff-tangent

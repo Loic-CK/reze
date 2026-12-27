@@ -249,8 +249,17 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
                 const float gap = inward.dot(pos - start);
                 const float outwardSpeed = -inward.dot(XY(vel));
                 const float s = along.dot(pos - start);
-                if (gap < 24.f && outwardSpeed > 80.f && s >= -kPlayerRadius && s <= len + kPlayerRadius) {
-                    brakeDir = brakeDir + inward * std::clamp(outwardSpeed / 120.f, 0.5f, 2.0f);
+                const auto prevNb = poly.neighbors[(e + poly.vertCount - 1) % poly.vertCount];
+                const auto nextNb = poly.neighbors[(e + 1) % poly.vertCount];
+                const float padStart = prevNb < n.polyCount ? 0.f : kPlayerRadius;
+                const float padEnd = nextNb < n.polyCount ? 0.f : kPlayerRadius;
+                const bool highSpeedEdge = gap < 24.f && outwardSpeed > 80.f;
+                const bool tightDriftEdge = gap < 8.f && outwardSpeed > 10.f;
+                const bool pastEdge = gap < 2.f;
+                if ((highSpeedEdge || tightDriftEdge || pastEdge) && s >= -padStart && s <= len + padEnd) {
+                    const float push = pastEdge ? std::max(1.2f, outwardSpeed / 100.f)
+                                                : std::clamp(outwardSpeed / 120.f, 0.5f, 2.0f);
+                    brakeDir = brakeDir + inward * push;
                     braked = true;
                 }
             }
