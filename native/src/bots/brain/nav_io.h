@@ -47,21 +47,29 @@ inline float CorridorPathDist(const NavMeshData& nav, const uint16_t* corridor, 
 
 inline bool ApproachingPendingBridge(const NavMeshData& nav, const uint16_t* polyFlags, uint16_t curPoly,
                                      const uint16_t* corridor, size_t len, Vec3 pos, Vec3 wishVel) {
-    if (len < 2 || curPoly >= nav.polyCount || corridor[1] >= nav.polyCount) return false;
-    if ((polyFlags[curPoly] & PendingBridge) != 0 || (polyFlags[corridor[1]] & PendingBridge) == 0) return false;
-    Vec3 toNext = nav.polys[corridor[1]].center - pos;
-    toNext.z = 0.f;
-    if (wishVel.x * toNext.x + wishVel.y * toNext.y <= 0.f) return false;
-    Vec3 left{}, right{}; float width = 0.f;
-    float dist = 0.f;
-    if (GetSharedPortal(nav, curPoly, corridor[1], left, right, width)) {
-        Vec3 edge = right - left; edge.z = 0.f;
-        const float t = std::clamp((pos - left).dot(edge) / std::max(edge.lengthSq(), 1e-8f), 0.f, 1.f);
-        dist = (pos - left - edge * t).length2D();
-    } else {
-        dist = (pos - nav.polys[corridor[1]].center).length2D();
+    if (len < 2 || curPoly >= nav.polyCount || (polyFlags[curPoly] & PendingBridge) != 0) return false;
+    for (size_t i = 1; i < len && i <= 4; ++i) {
+        const uint16_t pb = corridor[i];
+        if (pb >= nav.polyCount) break;
+        if ((polyFlags[pb] & PendingBridge) == 0) continue;
+        Vec3 targetPoint = nav.polys[pb].center;
+        float dist = (pos - targetPoint).length2D();
+        if (corridor[i - 1] < nav.polyCount) {
+            Vec3 left{}, right{}; float width = 0.f;
+            if (GetSharedPortal(nav, corridor[i - 1], pb, left, right, width)) {
+                Vec3 edge = right - left; edge.z = 0.f;
+                const float t = std::clamp((pos - left).dot(edge) / std::max(edge.lengthSq(), 1e-8f), 0.f, 1.f);
+                targetPoint = left + edge * t;
+                dist = (pos - targetPoint).length2D();
+            }
+        }
+        Vec3 toPortal = targetPoint - pos; toPortal.z = 0.f;
+        Vec3 toCenter = nav.polys[pb].center - pos; toCenter.z = 0.f;
+        const bool toward = (wishVel.x * toPortal.x + wishVel.y * toPortal.y > 0.f) ||
+                            (wishVel.x * toCenter.x + wishVel.y * toCenter.y > 0.f);
+        return toward && dist <= kPlayerRadius * 3.f;
     }
-    return dist <= kPlayerRadius * 2.5f;
+    return false;
 }
 
 } // namespace reze::bot_brain

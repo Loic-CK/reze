@@ -40,6 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Extended `ApproachingPendingBridge` to scan up to 4 corridor hops ahead
+  (`nav_io.h`, `tests/bot_tactics_extra_tests.h`), eliminating multi-hop narrow-pier
+  drawbridge deaths on `ze_potc_fabi`; added `borderForcedReverse` dropoff-tangent
+  fallback with segment-span clamping (`steering.cpp`,
+  `tests/bot_brain_steering_tests.h`), slashing `ze_jurassicpark4` S1 tortuosity
+  29× (`119× -> 4.1×`) and `ze_parkour_fabi` tortuosity 8.5×; and added a fast
+  off-axis `Align` fallthrough guard plus mid-air crouch on `>= 160u` long jumps
+  (`traversal_fsm.h`, `traversal_fsm.cpp`), halving `ze_potc_fabi` link failures
+  (`11 -> 6`).
 - Replaced ineffective straight-line high-drop air steering with real GoldSrc
   orthogonal `PM_AirAccelerate` air-strafing (`steering.cpp`,
   `tests/bot_brain_steering_tests.h`), held `BoardVehicle` bots stationary on

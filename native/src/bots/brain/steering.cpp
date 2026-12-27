@@ -175,6 +175,10 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
                 MaskBorders(n,n.polys[third],pos,danger);
         }
     }
+    bool borderBlocksForward = g.lengthSq() > 0.f;
+    for (int i = 0; i < kSteeringSectors && borderBlocksForward; ++i) {
+        if (g.dot(kDirs[i]) >= -0.05f && danger[i] < 0.999f) borderBlocksForward = false;
+    }
     const float horizon = std::isfinite(dangerHorizonSec) && dangerHorizonSec > 0.f ? dangerHorizonSec : kHorizon;
     const BotAgentView* me = nullptr;
     if (beamMode || ignoreSameTeam) {
@@ -203,7 +207,8 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
     out.angleRad = float(best)*kSector;
     if (safe((best+kSteeringSectors-1)%kSteeringSectors) && safe((best+1)%kSteeringSectors))
         FitParabolicPeakAngle(interest,best,out.angleRad);
-    if (!out.allBlocked) out.direction = {std::cos(out.angleRad),std::sin(out.angleRad),0};
+    const bool borderForcedReverse = !out.allBlocked && borderBlocksForward && g.dot(kDirs[best]) < -0.05f;
+    if (!out.allBlocked && !borderForcedReverse) out.direction = {std::cos(out.angleRad),std::sin(out.angleRad),0};
     else if (g.lengthSq() > 0) {
         Vec3 fb = g;
         const auto& poly = n.polys[p];
@@ -213,9 +218,16 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
             Vec3 edge = XY(n.verts[poly.verts[(e+1)%poly.vertCount]] - start);
             float len = edge.length();
             if (len < 1e-6f) continue;
-            Vec3 inward = Perp(edge * (1.f / len));
+            Vec3 along = edge * (1.f / len);
+            Vec3 inward = Perp(along);
             if (inward.dot(poly.center - start) < 0) inward = inward * -1.f;
-            if (inward.dot(pos - start) < kPlayerRadius && inward.dot(fb) < 0)
+            const auto prevNb = poly.neighbors[(e + poly.vertCount - 1) % poly.vertCount];
+            const auto nextNb = poly.neighbors[(e + 1) % poly.vertCount];
+            const float padStart = prevNb < n.polyCount ? 0.f : kPlayerRadius;
+            const float padEnd = nextNb < n.polyCount ? 0.f : kPlayerRadius;
+            const float s = along.dot(pos - start);
+            if (s >= -padStart && s <= len + padEnd &&
+                inward.dot(pos - start) < kPlayerRadius && inward.dot(fb) < 0)
                 fb = fb - inward * inward.dot(fb);
         }
         out.direction = fb.lengthSq() > 1e-6f ? fb.normalized() : g;

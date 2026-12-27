@@ -816,5 +816,50 @@ constexpr bool WaterExitWaitsToAlignBeforeLeapingSideways() {
 }
 static_assert(WaterExitWaitsToAlignBeforeLeapingSideways());
 
+constexpr bool DiagonalPlankAlignDoesNotTurnAwayFromJumpDir() {
+    constexpr OffMeshLink jump{.start={2266.f,166.f,1898.f}, .end={2122.f,278.f,1902.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(jump, 48, 1, 2), false);
+    const auto out = StepTraversalFsm(s, {
+        .pos={2304.f,164.f,1898.f}, .vel={-270.f,41.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return out.active && s.phase == TraversalPhase::BuildSpeed && out.wishVelocity.y >= 0.f;
+}
+static_assert(DiagonalPlankAlignDoesNotTurnAwayFromJumpDir());
+
+constexpr bool LongJumpMidAirCrouchesPastApex() {
+    constexpr OffMeshLink jump{.start={0.f,0.f,0.f}, .end={190.f,0.f,4.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState sPastApex;
+    StartTraversal(sPastApex, OrientLink(jump, 49, 1, 2), false);
+    sPastApex.phase = TraversalPhase::AirControl;
+    const auto pastApex = StepTraversalFsm(sPastApex, {
+        .pos={90.f,0.f,20.f}, .vel={250.f,0.f,80.f}, .curPoly=1,
+        .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    if (!pastApex.active || !pastApex.crouch) return false;
+
+    TraversalState sRising;
+    StartTraversal(sRising, OrientLink(jump, 49, 1, 2), false);
+    sRising.phase = TraversalPhase::AirControl;
+    const auto rising = StepTraversalFsm(sRising, {
+        .pos={30.f,0.f,10.f}, .vel={250.f,0.f,200.f}, .curPoly=1,
+        .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    if (!rising.active || rising.crouch) return false;
+
+    TraversalState sGrounded;
+    StartTraversal(sGrounded, OrientLink(jump, 49, 1, 2), false);
+    sGrounded.phase = TraversalPhase::AirControl;
+    const auto grounded = StepTraversalFsm(sGrounded, {
+        .pos={90.f,0.f,0.f}, .vel={250.f,0.f,80.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return grounded.active && !grounded.crouch;
+}
+static_assert(LongJumpMidAirCrouchesPastApex());
+
 } // namespace
 } // namespace reze::bot_brain

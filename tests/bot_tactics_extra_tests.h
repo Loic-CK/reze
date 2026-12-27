@@ -156,8 +156,23 @@ inline void PendingBridgeMarksClearsAndHolds() {
     CHECK(!ApproachingPendingBridge(n, f.polyFlags.data(), 1, corridor, 2, nearPortal, {250.f, 0.f, 0.f}));
 }
 
+inline void ApproachingPendingBridgeMultiHopNarrowPier() {
+    auto n = Grid(4, 1, 16.f, 100.f);
+    NavMeshFlowSoA f;
+    InitFlowState(n, f);
+    f.polyFlags[3] |= PendingBridge;
+
+    const uint16_t corridor[4] = {0, 1, 2, 3};
+    // Shared portal (p2, p3) lies at x = 48.f.
+    const Vec3 nearPortal = {18.f, 50.f, 0.f}; // 30u from (p2, p3) portal
+    CHECK(ApproachingPendingBridge(n, f.polyFlags.data(), 0, corridor, 4, nearPortal, {250.f, 0.f, 0.f}));
+    CHECK(!ApproachingPendingBridge(n, f.polyFlags.data(), 0, corridor, 4, nearPortal, {-250.f, 0.f, 0.f}));
+    CHECK(!ApproachingPendingBridge(n, f.polyFlags.data(), 0, corridor, 4, {-1.f, 50.f, 0.f}, {250.f, 0.f, 0.f}));
+}
+
 inline void RunExtraBotTacticsTests() {
     NonKeyBarrierIgnoresUpstreamAndOtherFloor();
     SoInteractPathDistProgressAroundUTurn();
     PendingBridgeMarksClearsAndHolds();
+    ApproachingPendingBridgeMultiHopNarrowPier();
 }

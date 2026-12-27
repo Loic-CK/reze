@@ -192,13 +192,18 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
     }
     switch (s.phase) {
     case Idle: return {};
-    case Align:
-        if (!s.inWaterExit && dot(delta, dir) > 12.f && cabs(delta.x*dir.y - delta.y*dir.x) > 14.f && s.stateTimeSec < .4f) {
-            out.wishVelocity = norm(delta - dir*24.f) * in.maxSpeed;
+    case Align: {
+        const Vec3 alignDir = norm(delta - dir * 24.f);
+        const bool badFastAlign = dot(xy(in.vel), dir) > 120.f && dot(alignDir, dir) < 0.5f;
+        if (!s.inWaterExit && dot(delta, dir) > 12.f &&
+            cabs(delta.x*dir.y - delta.y*dir.x) > 14.f &&
+            s.stateTimeSec < .4f && !badFastAlign) {
+            out.wishVelocity = alignDir * in.maxSpeed;
             break;
         }
         enter(BuildSpeed);
         [[fallthrough]];
+    }
     case BuildSpeed: {
         const float along = dot(delta, dir);
         const float range = len2D(delta);
@@ -283,7 +288,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         }
         out.crouch = s.needsCrouch
                      || (s.end.z > s.start.z + 32.f && in.pos.z < s.end.z + 8.f)
-                     || (s.inWaterExit && in.pos.z >= s.end.z - kStepHeight);
+                     || (s.inWaterExit && in.pos.z >= s.end.z - kStepHeight)
+                     || (longJump && !in.onGround && len2D(s.end - s.start) >= 160.f && in.vel.z < 120.f);
         out.jump = s.inWaterExit && in.pos.z < s.end.z + 8.f;
         const float drop = std::max(0.f, s.start.z - s.end.z);
         const float minTimeout = s.inWaterExit ? 1.8f : 1.2f;

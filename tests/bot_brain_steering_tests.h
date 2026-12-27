@@ -81,6 +81,39 @@ void Context() {
     wideCliff.polys[0].neighbors[1] = kBorderDropoff;
     CHECK(EvaluateContextSteering(wideCliff,0,{68,50,0},{200,0,0},{0,1,0},false,nullptr,0,1,interest,danger,out,false,false,1.5f));
     CHECK(out.direction.x >= -0.05f);
+    // Narrow stepped dropoff ridge: forward sectors masked by borders must fall back to
+    // dropoff-tangent-clamped goal direction instead of executing a ~172 deg U-turn backward.
+    NavMeshData ridge;
+    ridge.worldMaxs = {48,48,0};
+    ridge.verts = {{0,0,0},{48,0,0},{48,16,0},{16,16,0},{0,16,0},{48,48,0},{16,48,0}};
+    ridge.vertCount = uint32_t(ridge.verts.size());
+    NavPoly rp0, rp1;
+    rp0.center = {24,8,0};
+    rp0.vertCount = 5;
+    rp0.flags = Passable;
+    rp0.verts[0] = 0; rp0.verts[1] = 1; rp0.verts[2] = 2; rp0.verts[3] = 3; rp0.verts[4] = 4;
+    rp0.neighbors[0] = kBorderWall;
+    rp0.neighbors[1] = kBorderDropoff;
+    rp0.neighbors[2] = 1;
+    rp0.neighbors[3] = kBorderDropoff;
+    rp0.neighbors[4] = kBorderDropoff;
+    rp0.portalWidth[2] = 32;
+    rp1.center = {32,32,0};
+    rp1.vertCount = 4;
+    rp1.flags = Passable;
+    rp1.verts[0] = 3; rp1.verts[1] = 2; rp1.verts[2] = 5; rp1.verts[3] = 6;
+    rp1.neighbors[0] = 0;
+    rp1.neighbors[1] = kBorderDropoff;
+    rp1.neighbors[2] = kBorderWall;
+    rp1.neighbors[3] = kBorderDropoff;
+    rp1.portalWidth[0] = 32;
+    ridge.polys = {rp0, rp1};
+    ridge.polyCount = 2;
+    BuildSpatialGrid(ridge);
+    uint16_t ridgePath[]{0,1};
+    CHECK(EvaluateContextSteering(ridge,0,{29,7,0},{},{0.4f,0.9f,0.f},false,nullptr,0,1,interest,danger,out,
+                                  true,false,1.5f,{},ridgePath,2));
+    CHECK(out.direction.y > 0.5f && out.steerDivDeg < 60.f);
 }
 void Funnel() {
     auto n = Grid(3,1,100,30);
