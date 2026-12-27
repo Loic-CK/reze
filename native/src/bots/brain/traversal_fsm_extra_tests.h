@@ -155,3 +155,31 @@ constexpr bool UpwardGapMinWaitRequiresForwardSpeed() {
     return fastOut.active && fastOut.jump && sFast.phase == TraversalPhase::ArmJump;
 }
 static_assert(UpwardGapMinWaitRequiresForwardSpeed());
+
+constexpr bool ConfirmSupportRejectsStartPolyAndUnclimbedUpwardStep() {
+    constexpr OffMeshLink jump{.start={-113.f,2273.f,1388.f}, .end={-81.f,2273.f,1412.f}, .startPoly=841, .endPoly=829,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 42, 841, 829);
+    TraversalState sStartPoly, sUnclimbed, sClimbed, sEndPoly;
+    StartTraversal(sStartPoly, link, false);
+    sStartPoly.phase = TraversalPhase::ConfirmSupport;
+    const auto startPolyOut = StepTraversalFsm(sStartPoly, {.pos={-104.f,2273.f,1388.f}, .vel={0.f,0.f,0.f},
+                                                            .curPoly=841, .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!startPolyOut.failed || startPolyOut.succeeded) return false;
+    StartTraversal(sUnclimbed, link, false);
+    sUnclimbed.phase = TraversalPhase::ConfirmSupport;
+    const auto unclimbedOut = StepTraversalFsm(sUnclimbed, {.pos={-104.f,2273.f,1388.f}, .vel={0.f,0.f,0.f},
+                                                            .curPoly=kInvalidPoly, .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    if (!unclimbedOut.failed || unclimbedOut.succeeded) return false;
+    StartTraversal(sClimbed, link, false);
+    sClimbed.phase = TraversalPhase::ConfirmSupport;
+    const auto climbedOut = StepTraversalFsm(sClimbed, {.pos={-90.f,2273.f,1412.f}, .vel={0.f,0.f,0.f},
+                                                        .curPoly=kInvalidPoly, .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
+    if (!climbedOut.succeeded || climbedOut.failed) return false;
+    StartTraversal(sEndPoly, link, false);
+    sEndPoly.phase = TraversalPhase::ConfirmSupport;
+    const auto endPolyOut = StepTraversalFsm(sEndPoly, {.pos={-81.f,2273.f,1412.f}, .vel={0.f,0.f,0.f},
+                                                        .curPoly=829, .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=4});
+    return endPolyOut.succeeded && !endPolyOut.failed;
+}
+static_assert(ConfirmSupportRejectsStartPolyAndUnclimbedUpwardStep());

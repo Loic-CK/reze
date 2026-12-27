@@ -239,6 +239,10 @@ void Landing() {
     CHECK(ComputeAirControlWishVelocity({657,209,78},{-246,-3,-150},{655,209,44.9f},250).lengthSq() > 0.f);
     CHECK(ComputeAirControlWishVelocity({668,210,77},{-238,15,-315},{655,209,44.9f},250).lengthSq() == 0.f);
     CHECK(ComputeAirControlWishVelocity({680,210,77},{-238,15,-315},{655,209,44.9f},250).lengthSq() > 0.f);
+    const auto w2 = ComputeAirControlWishVelocity({680.7f,207.4f,86.4f}, {-230.f,32.f,-290.f}, {655.f,209.f,44.9f}, 250.f);
+    CHECK(w2.x <= 5.f);
+    const auto w3 = ComputeAirControlWishVelocity({676.f,208.f,86.7f}, {-234.f,27.f,-289.f}, {655.f,209.f,44.9f}, 250.f);
+    CHECK(w3.x <= 5.f);
 }
 void Traversal() {
     using enum TraversalPhase;

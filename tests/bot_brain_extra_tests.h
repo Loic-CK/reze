@@ -94,3 +94,11 @@ void FlowAdvancingCoversDownstreamChase() {
     CHECK(!IsFlowAdvancingToTarget(16, false, true, 22000.f, 20000.f, 16000.f));
     CHECK(!IsFlowAdvancingToTarget(17, false, false, 22000.f, 20000.f, 16000.f));
 }
+
+void CanStartOffMeshLinkGatesDryAirborneLinks() {
+    CHECK(!CanStartOffMeshLink(OffMeshType::Jump, 1, false, true, false));
+    CHECK(CanStartOffMeshLink(OffMeshType::Jump, 1, false, false, false));
+    CHECK(CanStartOffMeshLink(OffMeshType::Jump, 1, false, true, true));
+    CHECK(CanStartOffMeshLink(OffMeshType::Ladder, kInvalidPoly, true, true, false));
+    CHECK(!CanStartOffMeshLink(OffMeshType::Jump, kInvalidPoly, false, false, false));
+}

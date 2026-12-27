@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Rejected unclimbed upward-step and `startPoly` false successes in
+  `ConfirmSupport` (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`),
+  suppressed reverse air-braking on fast-falling drop jumps without overshoot
+  in `ComputeAirControlWishVelocity` (`steering.cpp`,
+  `tests/bot_brain_steering_tests.h`), and extracted `CanStartOffMeshLink`
+  with a direct unit test (`nav_io.h`, `brain_host.cpp`,
+  `tests/bot_brain_extra_tests.h`, `tests/bot_brain_host_test.cpp`).
 - Snapped negligible `UpdateCongestion` residuals to zero (`rho < 1e-3f`,
   `cost < 0.05f` in `nav_flow.cpp`) and raised the zombie flank jam floor in
   `Chase()` to `25.f` (`iaus.cpp`), eliminating ghost-congestion spawn loops

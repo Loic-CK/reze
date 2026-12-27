@@ -137,4 +137,10 @@ inline bool IsFlowAdvancingToTarget(size_t corridorLen, bool isMapGoal, bool isC
     return isMapGoal || (isChase && goalFlow <= tailFlow - 256.f);
 }
 
+inline bool CanStartOffMeshLink(OffMeshType type, uint16_t supportPoly, bool onLadder, bool inAir, bool inWater) {
+    return type == OffMeshType::Ladder
+        ? (supportPoly != kInvalidPoly || onLadder)
+        : (supportPoly != kInvalidPoly && (!inAir || inWater));
+}
+
 } // namespace reze::bot_brain

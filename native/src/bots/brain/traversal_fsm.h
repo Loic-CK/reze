@@ -318,11 +318,14 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         if ((in.onGround && s.stateTimeSec >= .06f) || slopeStalled || s.stateTimeSec >= timeout) enter(ConfirmSupport);
         break;
     }
-    case ConfirmSupport:
+    case ConfirmSupport: {
+        const bool zOk = s.end.z > s.start.z + kStepHeight
+            ? (in.pos.z >= s.end.z - kStepHeight && in.pos.z <= s.end.z + 24.f)
+            : (cabs(in.pos.z - s.end.z) <= 24.f ||
+               (in.inWater && !s.inWaterExit && s.end.z <= in.pos.z + 16.f));
         return finish(in.curPoly == s.endPoly ||
-                      (len2D(in.pos - s.end) <= 48.f &&
-                       (cabs(in.pos.z - s.end.z) <= 24.f ||
-                        (in.inWater && !s.inWaterExit && s.end.z <= in.pos.z + 16.f))));
+                      (in.curPoly != s.startPoly && len2D(in.pos - s.end) <= 48.f && zOk));
+    }
     case LadderClimb: {
         const bool climbingUp = s.end.z > s.start.z;
         const bool reachedHeight = climbingUp

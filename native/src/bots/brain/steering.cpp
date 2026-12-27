@@ -317,16 +317,23 @@ Vec3 ComputeAirControlWishVelocity(const Vec3& pos, const Vec3& vel, const Vec3&
     // issuing full reverse braking that can eject the bot off a wall-backed narrow ledge.
     if (dist <= 20.f && pos.z > landing.z + 8.f && vel.z < -250.f) return {};
     Vec3 vDes{};
+    float tRem = 0.f;
     if (dist > 8.f) {
         const float drop = std::max(0.f,pos.z-landing.z);
         const float disc = std::max(0.f,vel.z*vel.z + 2.f*gravity*drop);
-        const float tRem = std::clamp((vel.z+std::sqrt(disc))/std::max(1.f,gravity),0.08f,1.5f);
+        tRem = std::clamp((vel.z+std::sqrt(disc))/std::max(1.f,gravity),0.08f,1.5f);
         float reqSpd = std::min(maxSpeed,dist/tRem);
         if (dist < 24.f) reqSpd = std::min(reqSpd,maxSpeed*(dist/24.f));
         vDes = d*(reqSpd/dist);
     }
     // Inside the landing radius, brake any remaining horizontal drift.
-    const Vec3 vErr = vDes-XY(vel);
+    Vec3 vErr = vDes-XY(vel);
+    if (dist > 12.f && pos.z > landing.z + 8.f && vel.z < -220.f && d.dot(XY(vel)) > 0.f) {
+        const Vec3 dDir = d * (1.f / dist);
+        const float predOvershoot = XY(vel).dot(dDir) * tRem - dist;
+        const float alongErr = vErr.dot(dDir);
+        if (alongErr < 0.f && predOvershoot <= 16.f) vErr = vErr - dDir * alongErr;
+    }
     const float error = vErr.length();
     if (!std::isfinite(error) || error < 8.f) return {};
     return vErr.normalized()*std::min(maxSpeed,error*2.f);

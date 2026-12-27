@@ -981,5 +981,6 @@ int main() {
     CongestionIgnoresSingleBotCapsAndCreditsCornerSpeed();
     CongestionDecaysCleanlyToZero();
     FlowAdvancingCoversDownstreamChase();
+    CanStartOffMeshLinkGatesDryAirborneLinks();
     std::puts("ALL PASS");
 }

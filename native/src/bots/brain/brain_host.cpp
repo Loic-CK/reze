@@ -520,10 +520,8 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     if (!traversal.active && bot.polyRef < h.nav.polyCount) {
         const Vec3 target = Plan(h, m, pos, bot.polyRef, now, astarBudget);
         const auto up = FindUpcomingTraversalLink(h.nav, m.corridor, m.corridorLinks, m.len, pos);
-        const bool canStartLink = up.type == OffMeshType::Ladder
-            ? (support != kInvalidPoly || onLadder)
-            : (support != kInvalidPoly && (!inAir || inWater));
-        if (canStartLink && up.InRange(pos)) StartTraversal(traversal, up, inWater);
+        if (CanStartOffMeshLink(up.type, support, onLadder, inAir, inWater) && up.InRange(pos))
+            StartTraversal(traversal, up, inWater);
         else {
             cmd.wishVelocity = Steer(h, m, bot, target, reachedGoal) * speed;
             cmd.jump = inWater && (submerged || (m.len > 1 && h.nav.polys[m.corridor[1]].center.z > pos.z + 8.f));
