@@ -655,7 +655,9 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         }
     }
     if (!traversal.active && laser.action == LaserAction::None &&
-        ((d.activeAction == BotActionId::BoardVehicle && FinitePosition(d.goalPos) && (d.goalPos - pos).length2D() <= 48.f) ||
+        ((d.activeAction == BotActionId::BoardVehicle &&
+          ((FinitePosition(d.goalPos) && (d.goalPos - pos).length2D() <= 64.f) ||
+           (bot.polyRef < h.nav.polyCount && h.flow.isGoal[bot.polyRef]))) ||
          (d.activeAction == BotActionId::RetreatFlow && bot.polyRef < h.nav.polyCount && h.flow.isGoal[bot.polyRef]))) {
         cmd.wishVelocity = {};
         cmd.jump = false;

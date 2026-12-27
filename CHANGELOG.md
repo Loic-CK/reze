@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Replaced ineffective straight-line high-drop air steering with real GoldSrc
+  orthogonal `PM_AirAccelerate` air-strafing (`steering.cpp`,
+  `tests/bot_brain_steering_tests.h`), held `BoardVehicle` bots stationary on
+  `isGoal` polys (`brain_host.cpp`, `tests/bot_brain_host_test.cpp`), and
+  gated `inWaterExit` jump-arming on approach alignment
+  (`traversal_fsm.h`, `traversal_fsm.cpp`).
 - Added `PendingBridge` drawbridge-hold tracking so bots wait cleanly on the
   solid pier until `func_door_rotating` drawbridge spans open (avoiding
   lethal pits underneath un-lowered bridges), and tightened `alignedTakeoff`

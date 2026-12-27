@@ -795,5 +795,26 @@ constexpr bool CrouchTunnelUpwardJumpWaitsUntilAlignedForward() {
 }
 static_assert(CrouchTunnelUpwardJumpWaitsUntilAlignedForward());
 
+constexpr bool WaterExitWaitsToAlignBeforeLeapingSideways() {
+    constexpr OffMeshLink exit{.start={2840.f,-2376.f,-608.f}, .end={2840.f,-2304.f,-576.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState sOblique;
+    StartTraversal(sOblique, OrientLink(exit, 47, 1, 2), /*inWater=*/true);
+    const auto obliqueOut = StepTraversalFsm(sOblique, {
+        .pos={2851.f,-2400.f,-590.f}, .vel={114.f,33.f,0.f}, .curPoly=1,
+        .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f,
+    });
+    if (!obliqueOut.active || !obliqueOut.jump || sOblique.phase != TraversalPhase::BuildSpeed) return false;
+
+    TraversalState sAligned;
+    StartTraversal(sAligned, OrientLink(exit, 47, 1, 2), /*inWater=*/true);
+    const auto alignedOut = StepTraversalFsm(sAligned, {
+        .pos={2851.f,-2400.f,-590.f}, .vel={10.f,120.f,0.f}, .curPoly=1,
+        .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f, .nextSeq=1,
+    });
+    return alignedOut.active && alignedOut.jump && sAligned.phase == TraversalPhase::ArmJump;
+}
+static_assert(WaterExitWaitsToAlignBeforeLeapingSideways());
+
 } // namespace
 } // namespace reze::bot_brain

@@ -236,8 +236,10 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                            s.end.z > s.start.z + kStepHeight &&
                            along <= std::max(10.f, fwdVel * 0.08f) && range <= 24.f &&
                            (fwdVel >= 40.f || s.stateTimeSec >= .12f) && alignedTakeoff;
+        const bool waterExitReady = s.inWaterExit &&
+            (along <= 16.f || (fwdVel >= 40.f && latVel <= .75f * fwdVel) || s.stateTimeSec >= .35f);
         if (s.stateTimeSec >= .85f || (!stepDrop && (edgeCross || tightReady || lipUp || (range <= trigger &&
-            (s.inWaterExit || (fwdVel >= (longJump ? .9f : .7f) * s.requiredSpeed && alignedTakeoff) || s.stateTimeSec >= minWait))))) {
+            (waterExitReady || (fwdVel >= (longJump ? .9f : .7f) * s.requiredSpeed && alignedTakeoff) || s.stateTimeSec >= minWait))))) {
             enter(ArmJump);
             out.jump = out.hasSeq = true;
             out.seq = s.armSeq = in.nextSeq;

@@ -267,8 +267,23 @@ Vec3 ComputeAirControlWishVelocity(const Vec3& pos, const Vec3& vel, const Vec3&
     if (!std::isfinite(dist)) return {};
     // High above a lower landing ledge and still short of it: steer onto the platform
     // instead of reverse-braking over the void.
-    if (dist > 12.f && pos.z > landing.z + 48.f && d.dot(XY(vel)) > 0.f)
-        return d * (maxSpeed / dist);
+    if (dist > 12.f && pos.z > landing.z + 48.f && d.dot(XY(vel)) > 0.f) {
+        const Vec3 dDir = d * (1.f / dist);
+        const Vec3 v2 = XY(vel);
+        const float vSpd = v2.length();
+        if (vSpd > 30.f && v2.dot(dDir) > 25.f) {
+            const Vec3 vDir = v2 * (1.f / vSpd);
+            const float cross = vDir.x * dDir.y - vDir.y * dDir.x;
+            if (std::abs(cross) > 0.08f) {
+                // GoldSrc PM_AirAccelerate caps air wishspeed at 30 u/s; steering
+                // orthogonal to vel keeps dot(vel, wishdir) == 0 for full air-strafe
+                // turning without braking forward speed over the void.
+                const Vec3 perp = cross > 0.f ? Vec3{-vDir.y, vDir.x, 0.f} : Vec3{vDir.y, -vDir.x, 0.f};
+                return perp * maxSpeed;
+            }
+        }
+        return dDir * maxSpeed;
+    }
     // High above a deep drop and still rising/clearing the takeoff lip: coast past the edge
     // instead of reverse-braking back onto the cliff.
     if (pos.z > landing.z + 128.f && vel.z > -100.f && d.dot(XY(vel)) <= 0.f)

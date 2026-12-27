@@ -781,7 +781,9 @@ void Runtime() {
     mapData = {}; mapData.causal.vehicles.emplace_back().boardingOrigin = {70,50,0};
     mesh = Grid(3,1); loadMesh("board"); tickAll(36);
     CHECK(commands[1].active && commands[1].wishVelocity.lengthSq() == 0);
-    mapData = {}; OnMapEnd();
+    botOffset = {200,0,0}; tickAll(36.2);
+    CHECK(commands[1].active && commands[1].wishVelocity.lengthSq() == 0 && !commands[1].jump);
+    botOffset = {}; mapData = {}; OnMapEnd();
     mesh = Grid(3,1);
     mesh.polys[0].neighbors[1] = mesh.polys[1].neighbors[3] = kBorderWall;
     mesh.polys[1].center.z = mesh.polys[2].center.z = 160;

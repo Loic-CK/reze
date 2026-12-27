@@ -137,6 +137,20 @@ void Landing() {
     CHECK(ledgeWish.x >= -10.f);
     const auto diveWish = ComputeAirControlWishVelocity({-3126,-1167,1693},{-164,190,156},{-3126,-1194,382},250);
     CHECK(diveWish.lengthSq() == 0.f);
+    // 60 Hz GoldSrc PM_AirAccelerate angled drop jump: orthogonal air-strafe curves onto landing.
+    Vec3 dropPos{218,-174,-48}, dropVel{-127,219,208};
+    const Vec3 dropLanding{215,17,-111};
+    for (int i = 0; i < 60; ++i) {
+        const auto wish = ComputeAirControlWishVelocity(dropPos,dropVel,dropLanding,250);
+        const auto dir = wish.normalized();
+        const float w = wish.length(), add = std::min(w,30.f) - dropVel.dot(dir);
+        if (add > 0) dropVel = dropVel + dir*std::min(add,10.f*w*dt);
+        dropVel.z -= kDefaultGravity*dt/2;
+        dropPos = dropPos + dropVel*dt;
+        dropVel.z -= kDefaultGravity*dt/2;
+        if (dropVel.z < 0 && dropPos.z <= dropLanding.z) break;
+    }
+    CHECK(dropVel.z < 0 && dropPos.z <= dropLanding.z && (dropPos-dropLanding).length2D() <= 24.f);
 }
 void Traversal() {
     using enum TraversalPhase;
