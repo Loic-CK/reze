@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Guarded `TraversalFsm::BuildSpeed` against premature airborne shortcuts on
+  upward jumps while falling, stepped dry short-horizontal deep drops off the
+  lip instead of jumping upward (preserving water-landing dives via
+  `UpcomingLink::waterLanding`), gated early long-jump `edgeCross` arming on
+  non-diverging lateral velocity, and exited `AirControl` early when wedged on
+  steep GoldSrc slopes (`native/src/bots/brain/traversal_fsm.h`,
+  `native/src/bots/brain/traversal_fsm.cpp`).
 - Made lethal `trigger_hurt` culling in `nav_baker.cpp` voxel-conservative
   over the full cell footprint plus GoldSrc hull radius (`hzPad =
   kPlayerRadius + g.size * 0.5f`) and standing/crouch height
