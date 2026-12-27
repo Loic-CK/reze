@@ -215,7 +215,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool tightReady = tightUpCrouch && range <= trigger && along <= 10.f && (fwdVel >= 40.f || s.stateTimeSec >= .15f);
         const bool lipUp = !s.inWaterExit && !longJump && !tightUpCrouch &&
                            s.end.z > s.start.z + kStepHeight &&
-                           along <= 2.f && range <= 24.f && (fwdVel >= 40.f || s.stateTimeSec >= .12f);
+                           along <= std::max(10.f, fwdVel * 0.08f) && range <= 24.f &&
+                           (fwdVel >= 40.f || s.stateTimeSec >= .12f);
         if (s.stateTimeSec >= .85f || edgeCross || tightReady || lipUp || (range <= trigger &&
             (s.inWaterExit || fwdVel >= .7f*s.requiredSpeed || s.stateTimeSec >= minWait)))
             enter(ArmJump);

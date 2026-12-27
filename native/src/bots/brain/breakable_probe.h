@@ -16,11 +16,21 @@ inline bool IsBreakableHit(const engine::TraceLineResult& tr) {
 
 inline bool ProbeOverheadLadderBreakable(int id, Vec3& outAimPos) {
     const Vec3 eye = engine::GetPlayerOrigin(id) + engine::GetPlayerViewOfs(id);
-    const Vec3 end{eye.x, eye.y, eye.z + 96.f};
-    const auto tr = engine::TraceLine(eye, end, id, true);
-    if (!IsBreakableHit(tr)) return false;
-    outAimPos = tr.endPos;
-    return true;
+    constexpr float offsets[][2] = {
+        {0.f, 0.f},
+        {14.f, 0.f}, {-14.f, 0.f}, {0.f, 14.f}, {0.f, -14.f},
+        {14.f, 14.f}, {14.f, -14.f}, {-14.f, 14.f}, {-14.f, -14.f},
+    };
+    for (const auto& [ox, oy] : offsets) {
+        const Vec3 start{eye.x + ox, eye.y + oy, eye.z};
+        const Vec3 end{eye.x + ox, eye.y + oy, eye.z + 96.f};
+        const auto tr = engine::TraceLine(start, end, id, true);
+        if (IsBreakableHit(tr)) {
+            outAimPos = tr.endPos;
+            return true;
+        }
+    }
+    return false;
 }
 
 inline bool ProbeForwardBlockingBreakable(int id, Vec3 wishDir, Vec3& outAimPos) {

@@ -628,6 +628,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         if (ProbeOverheadLadderBreakable(id, hatchAim)) {
             cmd.hasAimPos = true; cmd.allowCombatAim = false; cmd.aimPos = hatchAim;
             cmd.fire = shootingLadderHatch = true;
+            traversal.totalTimeSec = std::max(0.f, traversal.totalTimeSec - dt * 0.75f);
         }
     }
     const auto& d = m.decision;

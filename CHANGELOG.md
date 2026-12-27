@@ -40,6 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Upgraded `ProbeOverheadLadderBreakable` to trace the full `±14u` `32×32`
+  GoldSrc player hull footprint (center, 4 cardinals, 4 corners) so narrow
+  plank seams and thin overhead bars no longer evade detection on ladders
+  (`breakable_probe.h`), decelerated `traversal.totalTimeSec` (`-0.75 * dt`)
+  while actively firing at live overhead breakables (`brain_host.cpp`), and
+  widened short-runway upward jump `lipUp` `along` tolerance from `2u` to
+  `max(10u, fwdVel * 0.08)` so `~72ms` ticks arm jumps before stepping off
+  ledges (`traversal_fsm.h`, `traversal_fsm.cpp`, `tests/bot_brain_host_test.cpp`).
 - Protected active `traversal` runups (`m.stuckSec < 1.2f`) from premature
   `0.4s` unstuck jumps (`brain_host.cpp`), tightened long-jump `edgeCross`
   speed gating to `0.62 * requiredSpeed` (or `along <= 4u`), and exempted

@@ -422,5 +422,34 @@ constexpr bool LongJumpSlowApproachWaitsPastFourteenUnits() {
 }
 static_assert(LongJumpSlowApproachWaitsPastFourteenUnits());
 
+constexpr bool ShortRunwayUpwardJumpArmsBeforeTickStepOff() {
+    constexpr OffMeshLink jump{.start={-217.f,641.f,1498.f}, .end={-217.f,561.f,1519.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(jump, 29, 1, 2), false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {
+        .pos={-202.f,644.f,1498.f}, .vel={41.f,-129.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return out.active && s.phase == TraversalPhase::ArmJump;
+}
+static_assert(ShortRunwayUpwardJumpArmsBeforeTickStepOff());
+
+constexpr bool ShortRunwayUpwardJumpWaitsFarFromLip() {
+    constexpr OffMeshLink jump{.start={-217.f,641.f,1498.f}, .end={-217.f,561.f,1519.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    TraversalState s;
+    StartTraversal(s, OrientLink(jump, 30, 1, 2), false);
+    s.phase = TraversalPhase::BuildSpeed;
+    s.stateTimeSec = 0.05f;
+    const auto out = StepTraversalFsm(s, {
+        .pos={-217.f,660.f,1498.f}, .vel={0.f,-129.f,0.f}, .curPoly=1,
+        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f,
+    });
+    return out.active && s.phase == TraversalPhase::BuildSpeed;
+}
+static_assert(ShortRunwayUpwardJumpWaitsFarFromLip());
+
 } // namespace
 } // namespace reze::bot_brain

@@ -1,3 +1,4 @@
+#include "bots/brain/breakable_probe.h"
 #include "bots/brain/demo_recorder.h"
 #include "bots/brain/ghost_io.h"
 #include "bots/brain/nav_flow.h"
@@ -403,11 +404,21 @@ bool GetBotMotorAck(int id, BotMotorAck& out) { out = acks[id]; return out.msec 
 void ClearAllBotMotorCommands() { commands.fill({}); acks.fill({}); }
 int barrierHit = -1;
 bool overheadOnly = false;
+bool overheadHullCornerOnly = false;
 TraceLineResult TraceLine(const Vec3& eye, const Vec3& end, int id, bool ignoreMonsters) {
     if (id == 1 || id == 32) {
         CHECK(ignoreMonsters && Near(eye.z, (crouched ? 35.f : 53.f) + (id == 1 ? botOffset.z : 0.f)));
         TraceLineResult tr;
         if (overheadOnly && end.z <= eye.z + 50.f) {
+            tr.hitEnt = -1;
+            tr.fraction = 1.f;
+            tr.endPos = end;
+            return tr;
+        }
+        if (overheadHullCornerOnly &&
+            (end.z <= eye.z + 50.f ||
+             std::abs(eye.x - (50.f + botOffset.x)) < 13.f ||
+             std::abs(eye.y - (50.f + botOffset.y)) < 13.f)) {
             tr.hitEnt = -1;
             tr.fraction = 1.f;
             tr.endPos = end;
@@ -852,6 +863,32 @@ void Runtime() {
     tickAll(46.0); CHECK(commands[1].active && !commands[1].jump && commands[1].wishVelocity.x > 240);
     tickAll(46.5); CHECK(commands[1].active && !commands[1].jump && commands[1].wishVelocity.x > 240);
     botOffset = botVel = {}; OnMapEnd();
+    // Overhead ladder breakable probe checks the ±14u player hull when center/cardinals miss through a gap.
+    botOffset = {20,0,0}; botVel = {}; airborne = crouched = false;
+    reze::engine::barrierHit = 55; mockEntHp = 60; mockEntSolid = 4;
+    reze::engine::overheadHullCornerOnly = true;
+    Vec3 cornerAim{};
+    CHECK(ProbeOverheadLadderBreakable(1, cornerAim));
+    CHECK(Near(cornerAim.x, 84.f) && Near(cornerAim.y, 64.f) && Near(cornerAim.z, 77.f));
+    reze::engine::overheadHullCornerOnly = false;
+    // Ladder timeout decelerates while actively firing at a live overhead breakable.
+    mesh = Grid(3,1);
+    mesh.polys[0].neighbors[1] = mesh.polys[1].neighbors[3] = kBorderWall;
+    mesh.polys[1].center.z = mesh.polys[2].center.z = 160;
+    for (int i : {1,2}) for (int e = 0; e < 4; ++e) mesh.verts[mesh.polys[i].verts[e]].z = 160;
+    mesh.worldMaxs.z = 160; mesh.offMeshCount = 1;
+    mesh.offMeshLinks.push_back({.start={80,50,0},.end={120,50,160},.startPoly=0,.endPoly=2,.type=uint8_t(OffMeshType::Ladder)});
+    loadMesh("laddertimeout");
+    botOffset = {20,0,0}; botVel = {}; airborne = false; mockMoveType = 5;
+    reze::engine::barrierHit = 55; mockEntHp = 60; mockEntSolid = 4;
+    reze::engine::overheadHullCornerOnly = true;
+    // Normal ladder maxTotalTime is 160/90 + 4 = 5.78s; 8.0s of active firing stays alive (~2.0s elapsed).
+    for (int step = 0; step <= 80; ++step) tickAll(47.0 + step * .1);
+    CHECK(commands[1].active && commands[1].fire && commands[1].hasAimPos &&
+          Near(commands[1].aimPos.x, 84.f) && Near(commands[1].aimPos.y, 64.f) &&
+          Near(commands[1].aimPos.z, 77.f));
+    reze::engine::overheadHullCornerOnly = false; reze::engine::barrierHit = -1;
+    mockEntHp = 100.f; mockMoveType = 3; botOffset = {}; OnMapEnd();
     fs::remove_all(dir);
 }
 } // namespace
