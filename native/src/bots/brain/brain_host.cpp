@@ -330,12 +330,8 @@ size_t Think(HostState& h, double now, LaserObstacle (&obs)[16], bool& ranSlowTh
 Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now, bool& astarBudget) {
     const auto& d = m.decision;
     const bool directed = d.activeAction != BotActionId::RetreatFlow && d.goalPoly < h.nav.polyCount;
-    const auto& curPoly = h.nav.polys[p];
-    const bool isNeighbor = d.goalPoly < h.nav.polyCount &&
-        (std::find(curPoly.neighbors, curPoly.neighbors + curPoly.vertCount, d.goalPoly) !=
-         curPoly.neighbors + curPoly.vertCount);
-    const bool detour = d.activeAction == BotActionId::RetreatFlow && d.goalPoly < h.nav.polyCount &&
-                        d.goalPoly != p && h.flow.nextPoly[p] != d.goalPoly && isNeighbor;
+    const bool detour = d.activeAction == BotActionId::RetreatFlow &&
+        ShouldUseRetreatDetour(h.nav, h.flow.polyFlags.data(), p, h.flow.nextPoly[p], d.goalPoly);
     const auto goal = directed ? d.goalPoly : h.goals[0];
     const Vec3 target = directed ? d.goalPos : h.nav.polys[goal].center;
     auto* path = m.corridor;
@@ -369,11 +365,9 @@ Vec3 Plan(HostState& h, MotorState& m, Vec3 pos, uint16_t p, double now, bool& a
     }
     m.corridorLinks[m.len-1] = kInvalidLink;
     const auto tail = path[m.len-1];
-    const bool flowAdvancing = m.len > 16 && h.flow.isGoal[goal] &&
-        std::isfinite(h.flow.flowDist[p]) && std::isfinite(h.flow.flowDist[tail]) &&
-        std::isfinite(h.flow.flowDist[goal]) &&
-        h.flow.flowDist[tail] < h.flow.flowDist[p] &&
-        h.flow.flowDist[goal] <= h.flow.flowDist[tail];
+    const bool flowAdvancing = IsFlowAdvancingToTarget(
+        m.len, h.flow.isGoal[goal] != 0, d.activeAction == BotActionId::ChaseOrFlank,
+        h.flow.flowDist[p], h.flow.flowDist[tail], h.flow.flowDist[goal]);
     const bool incomplete = directed ? (tail != goal && !flowAdvancing)
                                      : (m.len == 1 && !h.flow.isGoal[p]);
     if (!detour && (stuck || incomplete) && now >= m.nextSearch && astarBudget && !(stoppedAtSpan && !directed)) {
@@ -683,15 +677,13 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         ApproachingPendingBridge(h.nav, h.flow.polyFlags.data(), bot.polyRef, m.corridor, m.len, pos, cmd.wishVelocity, vel);
     const bool holdingForShot = !traversal.active && laser.action == LaserAction::None && d.activeAction == BotActionId::ShootBarrier && cmd.fire;
     if (waitingForBridge || holdingForShot) {
-        const Vec3 v2{vel.x, vel.y, 0.f};
-        cmd.wishVelocity = v2.lengthSq() > 900.f ? v2.normalized() * (-speed) : Vec3{};
+        cmd.wishVelocity = StopBrakeWish(vel, speed);
         cmd.jump = false; if (h.batch) m.trace.lastSteerDivDeg = 0;
         m.stuckSec = 0;
         m.progressTime = now;
     }
     const float previousStuck = m.stuckSec;
-    const float moveScale = ((flags & kDucking) || cmd.crouch) ? 0.333f : 1.f;
-    const float progressThresh = std::clamp(cmd.wishVelocity.length2D() * moveScale * 0.2f, 12.f, 32.f);
+    const float progressThresh = StuckProgressThreshold(cmd.wishVelocity.length2D(), (flags & kDucking) || cmd.crouch, m.stuckSec, lowPassage);
     if (speed <= 10.f || (inAir && std::abs(vel.z) >= 20.f && m.stuckSec < .4f) || traversal.phase == TraversalPhase::AirControl || traversal.phase == TraversalPhase::ConfirmTakeoff ||
         (traversal.phase == TraversalPhase::LadderClimb && std::abs(vel.z) >= 20.f) || shootingLadderHatch ||
         ((d.activeAction == BotActionId::DefendChoke || reachedGoal) && cmd.wishVelocity.length2D() <= 80)) {

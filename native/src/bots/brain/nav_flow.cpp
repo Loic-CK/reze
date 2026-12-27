@@ -363,16 +363,19 @@ void UpdateCongestion(const NavMeshData& n, NavMeshFlowSoA& f,
         totals[p] = totals[p] + bots[i].vel;
     }
     for (uint16_t p = 0; p < n.polyCount; ++p) {
-        float old = f.aggDensity[p]*(1-alpha);
-        float rho = old + density[p]*alpha;
+        const float crowd = density[p] > 1.f ? density[p] : 0.f;
+        float old = f.aggDensity[p] * (1 - alpha);
+        float rho = old + crowd * alpha;
         f.aggDensity[p] = rho;
-        f.aggVel[p] = rho > 1e-6f ? (f.aggVel[p]*old + totals[p]*alpha)*(1/rho) : Vec3{};
+        f.aggVel[p] = rho > 1e-6f ? (crowd > 0.f ? (f.aggVel[p] * old + totals[p] * alpha) * (1 / rho) : f.aggVel[p]) : Vec3{};
         auto v = f.nextPoly[p];
         float cost = 0;
         if (v < n.polyCount) {
             Vec3 ideal = (n.polys[v].center-n.polys[p].center).normalized()*kDefaultRunSpeed;
             float proj = ideal.dot(f.aggVel[p]) / std::max(ideal.lengthSq(),1e-6f);
-            cost = std::max(0.f,1-proj)*rho*kCongestionScale;
+            const float speedFrac = std::clamp(Vec3{f.aggVel[p].x, f.aggVel[p].y, 0.f}.length() / kDefaultRunSpeed, 0.f, 1.f);
+            const float flowFrac = std::max(std::clamp(proj, 0.f, 1.f), speedFrac * 0.85f);
+            cost = std::min(std::max(0.f, 1.f - flowFrac) * rho * kCongestionScale, kCongestionScale);
         }
         if (std::abs(cost-f.congestion[p]) > 0.001f || (cost == 0 && f.congestion[p] != 0)) {
             f.congestion[p] = cost;

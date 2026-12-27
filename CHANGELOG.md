@@ -40,6 +40,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Skipped unnamed touch-opening `func_door` / `func_door_rotating` entities
+  with no activators (`smart_objects.cpp`, `tests/bot_tactics_extra_tests.h`),
+  preventing permanent `BlockedDoor` marks on walk-through doors; hardened
+  `UpdateCongestion` to ignore single-bot self-congestion, credit cornering
+  speed, and cap cost at `kCongestionScale` (`nav_flow.cpp`,
+  `tests/bot_brain_extra_tests.h`, `tests/bot_brain_host_test.cpp`); added
+  `StopBrakeWish`, `StuckProgressThreshold`, `ShouldUseRetreatDetour`, and
+  `IsFlowAdvancingToTarget` (`nav_io.h`, `brain_host.cpp`,
+  `tests/bot_tactics_extra_tests.h`, `tests/bot_brain_extra_tests.h`) to
+  eliminate stop-brake jitter, crouch-hop stuck resets, stale safe-flow
+  detours, and long-range zombie chase A*/flow oscillation.
 - Widened `ShouldHoldForUseTrigger` standoff to `66u` and added
   `UseTriggerStandoffWish` step-back inside `52u` (`nav_io.h`,
   `brain_host.cpp`, `tests/bot_tactics_extra_tests.h`) to prevent drifting onto

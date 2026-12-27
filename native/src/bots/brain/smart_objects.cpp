@@ -144,9 +144,20 @@ void AssignSpatialSlots(const NavMeshData& nav, const NavMeshFlowSoA& flow, Smar
     }
 }
 
+bool EqualsAsciiCI(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (std::tolower(static_cast<unsigned char>(a[i])) !=
+            std::tolower(static_cast<unsigned char>(b[i]))) return false;
+    return true;
+}
+
 void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshData& nav,
           NavMeshFlowSoA& flow, SmartObjectRegistry& reg) {
     if (door.startOpen || door.passable) return;
+    const bool isTouchOpenDoor = door.targetname.empty() && !door.useOnly && door.activators.empty() &&
+        (EqualsAsciiCI(door.classname, "func_door") || EqualsAsciiCI(door.classname, "func_door_rotating"));
+    if (isTouchOpenDoor) return;
     const auto p = LocateBase(nav, door.centroid, door.mins, door.maxs);
     if (p >= nav.polyCount) return;
     const BspActivatorLink* act = nullptr;

@@ -30,3 +30,50 @@ void LadderHatchOverlappingTeammateYields() {
     crouched = savedCrouched;
     zombieBehind = savedZombieBehind;
 }
+
+void CongestionIgnoresSingleBotCapsAndCreditsCornerSpeed() {
+    auto n = Grid(3,2);
+    auto fState = std::make_unique<NavMeshFlowSoA>();
+    auto& f = *fState;
+    InitFlowState(n,f);
+    uint16_t goal = 2;
+    RebuildFlowField(n,f,&goal,1);
+    CHECK(f.nextPoly[0] == 1 && f.nextPoly[1] == 2);
+
+    // Single stationary bot on poly 1 does not accumulate congestion.
+    BotAgentView single[1]{};
+    single[0].polyRef = 1;
+    UpdateCongestion(n,f,single,1,1.f);
+    CHECK(Near(f.aggDensity[1],0.f) && Near(f.congestion[1],0.f));
+
+    // 4 bots sprinting perpendicular (cornering) get lateral-speed credit.
+    BotAgentView bots[8]{};
+    for (int i = 0; i < 4; ++i) {
+        bots[i].polyRef = 1;
+        bots[i].vel = {0.f, 250.f, 0.f};
+    }
+    UpdateCongestion(n,f,bots,4,1.f);
+    CHECK(f.congestion[1] <= 150.f + 0.001f);
+
+    // 4 bots moving backwards have proj clamped and cost capped at 250.f.
+    for (int i = 0; i < 4; ++i) bots[i].vel = {-250.f, 0.f, 0.f};
+    UpdateCongestion(n,f,bots,4,1.f);
+    CHECK(f.congestion[1] <= 250.f + 0.001f);
+
+    // 8 stationary bots are capped at kCongestionScale (250.f).
+    for (int i = 0; i < 8; ++i) {
+        bots[i].polyRef = 1;
+        bots[i].vel = {};
+    }
+    UpdateCongestion(n,f,bots,8,1.f);
+    CHECK(f.congestion[1] <= 250.f + 0.001f);
+}
+
+void FlowAdvancingCoversDownstreamChase() {
+    CHECK(IsFlowAdvancingToTarget(17, true, false, 1000.f, 500.f, 0.f));
+    CHECK(IsFlowAdvancingToTarget(17, false, true, 22000.f, 20000.f, 16000.f));
+    CHECK(!IsFlowAdvancingToTarget(17, false, true, 22000.f, 20000.f, 19900.f));
+    CHECK(!IsFlowAdvancingToTarget(17, false, true, 22000.f, 20000.f, 21000.f));
+    CHECK(!IsFlowAdvancingToTarget(16, false, true, 22000.f, 20000.f, 16000.f));
+    CHECK(!IsFlowAdvancingToTarget(17, false, false, 22000.f, 20000.f, 16000.f));
+}

@@ -308,6 +308,73 @@ inline void UseTriggerStandoffHoldsInsideUseRangeUntilTimeout() {
     CHECK(hold.lengthSq() == 0.f);
 }
 
+inline void StuckEscapeThresholdStopBrakeAndSafeFlowDetour() {
+    const float crouchBase = StuckProgressThreshold(250.f, true, 0.f, false);
+    CHECK(crouchBase >= 16.f && crouchBase <= 17.f);
+    CHECK(Near(StuckProgressThreshold(250.f, true, 0.5f, false), 48.f));
+    CHECK(Near(StuckProgressThreshold(250.f, true, 0.5f, true), 32.f));
+
+    CHECK(StopBrakeWish({50.f, 0.f, 0.f}, 250.f).lengthSq() == 0.f);
+    const Vec3 brake = StopBrakeWish({120.f, 0.f, 0.f}, 250.f);
+    CHECK(Near(brake.x, -250.f) && Near(brake.y, 0.f) && Near(brake.z, 0.f));
+
+    auto g = Grid(2, 2, 100.f, 100.f);
+    NavMeshFlowSoA gf;
+    InitFlowState(g, gf);
+    // poly 0 has neighbors 1 and 2 in a 2x2 grid.
+    gf.polyFlags[1] = Passable;
+    CHECK(!ShouldUseRetreatDetour(g, gf.polyFlags.data(), 0, 1, 2));
+    gf.polyFlags[1] = BlockedDoor;
+    CHECK(ShouldUseRetreatDetour(g, gf.polyFlags.data(), 0, 1, 2));
+    gf.polyFlags[1] = LethalHazard;
+    CHECK(ShouldUseRetreatDetour(g, gf.polyFlags.data(), 0, 1, 2));
+}
+
+inline void UnnamedTouchOpenDoorDoesNotPermanentlyBlockFlow() {
+    auto runCase = [](const char* classname, const char* targetname, bool useOnly) {
+        auto n = Grid(4, 1, 100.f, 100.f);
+        NavMeshFlowSoA f;
+        InitFlowState(n, f);
+        uint16_t goal = 3;
+        RebuildFlowField(n, f, &goal, 1);
+
+        BspCausalGraph graph;
+        auto& d = graph.doors.emplace_back();
+        d.bspIndex = 95;
+        d.classname = classname;
+        d.targetname = targetname;
+        d.useOnly = useOnly;
+        d.centroid = n.polys[2].center;
+        d.mins = {200.f, 0.f, 0.f};
+        d.maxs = {300.f, 100.f, 64.f};
+
+        SmartObjectRegistry r;
+        SynthesizeSmartObjects(graph, n, f, r);
+        return f;
+    };
+
+    // a) Unnamed func_door_rotating (useOnly=false, no activators) -> not blocked, no dynamic cost.
+    const auto a = runCase("func_door_rotating", "", false);
+    CHECK((a.polyFlags[2] & BlockedDoor) == 0);
+    CHECK(Near(a.dynamicCost[2], 0.f));
+
+    // b) Unnamed func_door (useOnly=false, no activators) -> not blocked.
+    const auto b = runCase("func_door", "", false);
+    CHECK((b.polyFlags[2] & BlockedDoor) == 0);
+
+    // c) Unnamed func_door_rotating with useOnly=true -> STILL blocked.
+    const auto c = runCase("func_door_rotating", "", true);
+    CHECK((c.polyFlags[2] & BlockedDoor) != 0);
+
+    // d) Named func_door_rotating (targetname="gate") -> STILL blocked.
+    const auto d = runCase("func_door_rotating", "gate", false);
+    CHECK((d.polyFlags[2] & BlockedDoor) != 0);
+
+    // e) Unnamed func_wall_toggle -> STILL blocked.
+    const auto e = runCase("func_wall_toggle", "", false);
+    CHECK((e.polyFlags[2] & BlockedDoor) != 0);
+}
+
 inline void RunExtraBotTacticsTests() {
     NonKeyBarrierIgnoresUpstreamAndOtherFloor();
     SoInteractPathDistProgressAroundUTurn();
@@ -316,4 +383,6 @@ inline void RunExtraBotTacticsTests() {
     ApproachingPendingBridgeSpeedAndNeighborHold();
     PendingBridgeGraceCountsRealTimeAndRearmsUnopenedTrigger();
     UseTriggerStandoffHoldsInsideUseRangeUntilTimeout();
+    StuckEscapeThresholdStopBrakeAndSafeFlowDetour();
+    UnnamedTouchOpenDoorDoesNotPermanentlyBlockFlow();
 }

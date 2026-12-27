@@ -978,5 +978,7 @@ int main() {
     Traversal(); Landing(); Runtime(); ReachableGoals(); Codec(); Capacity();
     Doors(); CompareRepairs(); Congestion(); CrossingPath(); Peak(); Context(); Funnel(); Jump(); Vehicle(); Lasers();
     LadderHatchOverlappingTeammateYields();
+    CongestionIgnoresSingleBotCapsAndCreditsCornerSpeed();
+    FlowAdvancingCoversDownstreamChase();
     std::puts("ALL PASS");
 }

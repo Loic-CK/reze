@@ -2,6 +2,7 @@
 
 #include "nav_types.h"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <string>
 
@@ -87,6 +88,34 @@ inline bool ApproachingPendingBridge(const NavMeshData& nav, const uint16_t* pol
     return false;
 }
 
+inline Vec3 StopBrakeWish(Vec3 vel, float speed) {
+    const Vec3 v2{vel.x, vel.y, 0.f};
+    return v2.lengthSq() > 3600.f ? v2.normalized() * (-speed) : Vec3{};
+}
+
+inline float StuckProgressThreshold(float wishSpeed2D, bool crouching, float currentStuckSec, bool lowPassage) {
+    const float moveScale = crouching ? 0.333f : 1.f;
+    const float base = std::clamp(wishSpeed2D * moveScale * 0.2f, 12.f, 32.f);
+    return currentStuckSec >= 0.4f ? std::max(base, lowPassage ? 32.f : 48.f) : base;
+}
+
+inline bool ShouldUseRetreatDetour(const NavMeshData& nav, const uint16_t* polyFlags,
+                                   uint16_t curPoly, uint16_t flowNext, uint16_t goalPoly) {
+    if (!polyFlags || curPoly >= nav.polyCount || goalPoly >= nav.polyCount ||
+        goalPoly == curPoly || flowNext == goalPoly) {
+        return false;
+    }
+    if (flowNext < nav.polyCount &&
+        (polyFlags[flowNext] & (LethalHazard | BlockedDoor | BlockedBreakable)) == 0) {
+        return false;
+    }
+    const auto& cur = nav.polys[curPoly];
+    for (int e = 0; e < cur.vertCount; ++e) {
+        if (cur.neighbors[e] == goalPoly) return true;
+    }
+    return false;
+}
+
 inline bool ShouldHoldForUseTrigger(bool use, float dist, float stuckSec) {
     return use && dist <= 66.f && stuckSec < 0.8f;
 }
@@ -97,8 +126,15 @@ inline Vec3 UseTriggerStandoffWish(Vec3 pos, Vec3 objPos, Vec3 vel, float dist, 
         away.z = 0.f;
         if (away.lengthSq() > 1e-4f) return away.normalized() * (speed * 0.6f);
     }
-    const Vec3 v2{vel.x, vel.y, 0.f};
-    return v2.lengthSq() > 900.f ? v2.normalized() * (-speed) : Vec3{};
+    return StopBrakeWish(vel, speed);
+}
+
+inline bool IsFlowAdvancingToTarget(size_t corridorLen, bool isMapGoal, bool isChase,
+                                    float curFlow, float tailFlow, float goalFlow) {
+    if (corridorLen <= 16 || !std::isfinite(curFlow) || !std::isfinite(tailFlow) || !std::isfinite(goalFlow))
+        return false;
+    if (!(tailFlow < curFlow) || !(goalFlow <= tailFlow)) return false;
+    return isMapGoal || (isChase && goalFlow <= tailFlow - 256.f);
 }
 
 } // namespace reze::bot_brain
