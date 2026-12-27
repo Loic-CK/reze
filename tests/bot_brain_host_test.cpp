@@ -983,5 +983,6 @@ int main() {
     FlowAdvancingCoversDownstreamChase();
     CanStartOffMeshLinkGatesDryAirborneLinks();
     TestShouldApplyStuckRecovery();
+    TestComputeLadderHatchYield();
     std::puts("ALL PASS");
 }

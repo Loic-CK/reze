@@ -110,3 +110,22 @@ void TestShouldApplyStuckRecovery() {
     CHECK(ShouldApplyStuckRecovery(0.5f, {0.f, 150.f, 0.f}, {250.f, 0.f, 0.f}));
     CHECK(ShouldApplyStuckRecovery(1.25f, {180.f, 0.f, 0.f}, {250.f, 0.f, 0.f}));
 }
+
+void TestComputeLadderHatchYield() {
+    const Vec3 start{0.f, 0.f, 0.f};
+    const Vec3 end{20.f, 0.f, 200.f};
+    constexpr float speed = 250.f;
+    Vec3 aim{}, wish{};
+
+    // Mid-shaft on ladder: look down and step forward to descend.
+    ComputeLadderHatchYield({0.f, 0.f, 40.f}, start, end, true, speed, aim, wish);
+    CHECK(aim.z < 40.f - 100.f && wish.x > 200.f);
+
+    // Bottom floor off ladder: step back away from the ladder shaft.
+    ComputeLadderHatchYield({0.f, 0.f, 4.f}, start, end, false, speed, aim, wish);
+    CHECK(wish.x < -200.f);
+
+    // Bottom floor even while onLadder (pos.z <= start.z + 16.f): step back.
+    ComputeLadderHatchYield({0.f, 0.f, 4.f}, start, end, true, speed, aim, wish);
+    CHECK(wish.x < -200.f);
+}

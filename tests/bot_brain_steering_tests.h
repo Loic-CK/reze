@@ -243,6 +243,27 @@ void Landing() {
     CHECK(w2.x <= 5.f);
     const auto w3 = ComputeAirControlWishVelocity({676.f,208.f,86.7f}, {-234.f,27.f,-289.f}, {655.f,209.f,44.9f}, 250.f);
     CHECK(w3.x <= 5.f);
+    // Project out forward velocity when dot(vel, vErr) >= 25 * |vErr| so PM_AirAccelerate preserves authority.
+    {
+        Vec3 p{-215.9f, 628.6f, 1528.7f}, v{-50.f, -114.f, 152.f};
+        const Vec3 landing{-217.f, 561.f, 1519.f};
+        const auto wish = ComputeAirControlWishVelocity(p, v, landing, 250.f);
+        CHECK(wish.lengthSq() > 0.f && wish.x > 50.f);
+        CHECK((Vec3{v.x, v.y, 0.f}.dot(wish.normalized())) < 10.f);
+        for (int i = 0; i < 35; ++i) {
+            const auto sw = ComputeAirControlWishVelocity(p, v, landing, 250.f);
+            if (sw.lengthSq() > 0.f) {
+                const auto dir = sw.normalized();
+                const float w = sw.length(), add = std::min(w, 30.f) - v.dot(dir);
+                if (add > 0.f) v = v + dir * std::min(add, 10.f * w * dt);
+            }
+            v.z -= kDefaultGravity * dt / 2;
+            p = p + v * dt;
+            v.z -= kDefaultGravity * dt / 2;
+            if (v.z < 0.f && p.z <= landing.z) break;
+        }
+        CHECK(v.z < 0.f && p.z <= landing.z && (p - landing).length2D() <= 16.f);
+    }
 }
 void Traversal() {
     using enum TraversalPhase;

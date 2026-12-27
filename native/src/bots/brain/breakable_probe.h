@@ -138,4 +138,18 @@ inline bool HasLowerIdOverlappingTeammate(int id, int team, Vec3 feetPos) {
     return false;
 }
 
+inline void ComputeLadderHatchYield(Vec3 pos, Vec3 start, Vec3 end, bool onLadder, float speed,
+                                    Vec3& outAimPos, Vec3& outWishVelocity) {
+    Vec3 ladderDir = end - start;
+    ladderDir.z = 0.f;
+    ladderDir = ladderDir.lengthSq() > 1e-4f ? ladderDir.normalized() : Vec3{1.f, 0.f, 0.f};
+    if (onLadder && pos.z > start.z + 16.f) {
+        outAimPos = {pos.x + ladderDir.x * 64.f, pos.y + ladderDir.y * 64.f, pos.z - 180.f};
+        outWishVelocity = ladderDir * speed;
+    } else {
+        outAimPos = {pos.x - ladderDir.x * 64.f, pos.y - ladderDir.y * 64.f, pos.z + 48.f};
+        outWishVelocity = ladderDir * (-speed);
+    }
+}
+
 } // namespace reze::bot_brain

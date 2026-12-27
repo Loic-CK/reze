@@ -270,3 +270,26 @@ constexpr bool AirControlCrouchTucksOnThirtyTwoUnitUpwardJump() {
     return highOut.active && !highOut.crouch;
 }
 static_assert(AirControlCrouchTucksOnThirtyTwoUnitUpwardJump());
+
+constexpr bool ConfirmSupportAcceptsClimbedStartPolyOverlap() {
+    constexpr OffMeshLink jump{.start={311.f,1185.f,1388.f}, .end={311.f,1161.f,1418.f}, .startPoly=736, .endPoly=734,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 47, 736, 734);
+    TraversalState sClimbed, sLow, sFar;
+    StartTraversal(sClimbed, link, false);
+    sClimbed.phase = TraversalPhase::ConfirmSupport;
+    const auto climbedOut = StepTraversalFsm(sClimbed, {.pos={310.4f,1172.1f,1418.0f}, .vel={0.f,0.f,0.f},
+                                                        .curPoly=736, .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!climbedOut.succeeded || climbedOut.failed) return false;
+    StartTraversal(sLow, link, false);
+    sLow.phase = TraversalPhase::ConfirmSupport;
+    const auto lowOut = StepTraversalFsm(sLow, {.pos={310.4f,1172.1f,1388.0f}, .vel={0.f,0.f,0.f},
+                                                .curPoly=736, .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    if (!lowOut.failed || lowOut.succeeded) return false;
+    StartTraversal(sFar, link, false);
+    sFar.phase = TraversalPhase::ConfirmSupport;
+    const auto farOut = StepTraversalFsm(sFar, {.pos={310.4f,1190.0f,1418.0f}, .vel={0.f,0.f,0.f},
+                                                .curPoly=736, .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
+    return farOut.failed && !farOut.succeeded;
+}
+static_assert(ConfirmSupportAcceptsClimbedStartPolyOverlap());

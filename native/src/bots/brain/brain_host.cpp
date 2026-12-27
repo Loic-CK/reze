@@ -586,12 +586,8 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         Vec3 hatchAim{};
         if (ProbeLadderBlockingBreakable(id, cmd.wishVelocity, hatchAim)) {
             if (HasLowerIdOverlappingTeammate(id, team, pos)) {
-                Vec3 ladderDir = traversal.end - traversal.start;
-                ladderDir.z = 0.f;
-                ladderDir = ladderDir.lengthSq() > 1e-4f ? ladderDir.normalized() : Vec3{1.f, 0.f, 0.f};
                 cmd.hasAimPos = true; cmd.allowCombatAim = false;
-                cmd.aimPos = {pos.x + ladderDir.x * 64.f, pos.y + ladderDir.y * 64.f, pos.z - 180.f};
-                cmd.wishVelocity = ladderDir * speed;
+                ComputeLadderHatchYield(pos, traversal.start, traversal.end, onLadder, speed, cmd.aimPos, cmd.wishVelocity);
                 cmd.fire = false;
                 shootingLadderHatch = true;
                 traversal.totalTimeSec = std::max(0.f, traversal.totalTimeSec - dt * 0.9f);

@@ -40,6 +40,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Projected air-control velocity error perpendicular to current velocity when
+  `dot(vel, vErr) >= 25 * |vErr|` so GoldSrc `PM_AirAccelerate` delivers
+  full air-strafe authority (`steering.cpp`, `tests/bot_brain_steering_tests.h`),
+  accepted climbed upward ledges in `ConfirmSupport` when `LocatePoly` snaps
+  to overhanging `startPoly` (`pos.z >= end.z - 8`, `len2D <= 24u`;
+  `traversal_fsm.h`, `traversal_fsm_extra_tests.h`), and extracted
+  `ComputeLadderHatchYield` so overlapping teammates at a closed ladder
+  hatch's bottom floor step away (`-ladderDir`) instead of deadlocking into
+  the wall (`breakable_probe.h`, `brain_host.cpp`,
+  `tests/bot_brain_extra_tests.h`, `tests/bot_brain_host_test.cpp`). Live
+  `--fast-sim` (`seed=42`): `0` `so_to` across all 6/6 runs, `0` deaths on
+  5/6 runs; `PC_55` `100%/99.2%` `lk 4->1` (`lk#2: 4->0`) `tort 837->162.6`
+  `div 2.58°->1.71°`, `PK_45` `100%/99.9%` `lk 13->10` (`lk#48/#58: 3->0`)
+  `stuck 87->73` `div 2.01°->1.53°`, `JP_S2` `lk 7->2` (`lk#336: 2->0`)
+  `stuck 45->22` `C0..C7 100%` (8/8), `JP_S1` `lk 2->1` `stuck 32->22`,
+  `PC_20` `lk=0`.
 - Pulsed `ConfirmTakeoff` `IN_JUMP` release (`stateTimeSec < .11f`) so
   GoldSrc `PM_Jump` clears `oldbuttons & IN_JUMP` before retries, replaced
   bang-bang `overUpwardLedge` air-braking with proportional critical damping

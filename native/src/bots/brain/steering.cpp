@@ -334,6 +334,14 @@ Vec3 ComputeAirControlWishVelocity(const Vec3& pos, const Vec3& vel, const Vec3&
         const float alongErr = vErr.dot(dDir);
         if (alongErr < 0.f && predOvershoot <= 16.f) vErr = vErr - dDir * alongErr;
     }
+    const Vec3 v2 = XY(vel);
+    const float v2LenSq = v2.lengthSq();
+    const float errLen = vErr.length();
+    if (v2LenSq > 900.f && errLen >= 8.f && v2.dot(vErr) >= 25.f * errLen) {
+        const Vec3 vDir = v2 * (1.f / std::sqrt(v2LenSq));
+        const Vec3 vPerp = vErr - vDir * vErr.dot(vDir);
+        if (vPerp.lengthSq() >= 64.f) vErr = vPerp;
+    }
     const float error = vErr.length();
     if (!std::isfinite(error) || error < 8.f) return {};
     return vErr.normalized()*std::min(maxSpeed,error*2.f);
