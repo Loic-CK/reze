@@ -231,10 +231,11 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const float trigger = s.inWaterExit ? 48.f : (maxRangeJump ? 12.f : (longJump ? 30.f : (tightUpCrouch ? 12.f : std::max(kPlayerRadius * 1.5f, 24.f))));
         const float minWait = longJump ? .65f : .35f;
         const float steerCut = longJump ? 24.f : (tightUpCrouch ? 4.f : 8.f);
-        if ((along > steerCut || (upwardJump && latOff > 20.f)) && range > 12.f) out.wishVelocity = norm(delta) * in.maxSpeed;
+        if ((along > steerCut || (!s.inWaterExit && upwardJump && latOff > 20.f)) && range > 12.f) out.wishVelocity = norm(delta) * in.maxSpeed;
         else if (along <= steerCut) {
             const Vec3 toEnd = xy(s.end - in.pos);
-            if (lenSq(toEnd) > 1e-4f) out.wishVelocity = norm(toEnd) * in.maxSpeed;
+            const Vec3 toEndDir = lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir;
+            out.wishVelocity = (s.inWaterExit && dot(toEndDir, dir) < 0.7f ? dir : toEndDir) * in.maxSpeed;
         }
         if (overshootingLat && s.stateTimeSec < .45f) {
             const Vec3 brakeVec{delta.x * 4.f - in.vel.x, delta.y * 4.f - in.vel.y, 0.f};
@@ -295,7 +296,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         if (in.inWater && !s.inWaterExit && in.curPoly == s.endPoly && s.end.z <= in.pos.z + 16.f) return finish(true);
         if (s.inWaterExit || in.inWater || (s.end.z > s.start.z + 4.f && in.pos.z < s.end.z + 8.f)) {
             const Vec3 toEnd = xy(s.end - in.pos);
-            out.wishVelocity = (lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir) * in.maxSpeed;
+            const Vec3 toEndDir = lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir;
+            out.wishVelocity = (s.inWaterExit && dot(toEndDir, dir) < 0.7f ? dir : toEndDir) * in.maxSpeed;
         } else if (!std::is_constant_evaluated()) {
             out.wishVelocity = ComputeAirControlWishVelocity(in.pos, in.vel, s.end, in.maxSpeed);
         }

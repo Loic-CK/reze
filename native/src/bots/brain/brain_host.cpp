@@ -677,7 +677,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
            (bot.polyRef < h.nav.polyCount && h.flow.isGoal[bot.polyRef]))) ||
          (d.activeAction == BotActionId::RetreatFlow && bot.polyRef < h.nav.polyCount && h.flow.isGoal[bot.polyRef]))) {
         cmd.wishVelocity = {};
-        cmd.jump = false;
+        cmd.jump = false; if (h.batch) m.trace.lastSteerDivDeg = 0;
         reachedGoal = true;
     }
     const bool waitingForBridge = !traversal.active && laser.action != LaserAction::EvadeLateral &&
@@ -685,7 +685,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     if (waitingForBridge) {
         const Vec3 v2{vel.x, vel.y, 0.f};
         cmd.wishVelocity = v2.lengthSq() > 900.f ? v2.normalized() * (-speed) : Vec3{};
-        cmd.jump = false;
+        cmd.jump = false; if (h.batch) m.trace.lastSteerDivDeg = 0;
         m.stuckSec = 0;
         m.progressTime = now;
     }

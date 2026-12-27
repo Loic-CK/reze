@@ -40,6 +40,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pushed laterally-offset water-exit ledge climbs straight into the shoreline
+  (`dir`) instead of sliding parallel along the wall (`traversal_fsm.h`,
+  `traversal_fsm_extra_tests.h`), added predictive diagonal dropoff-edge
+  crossing checks in `brakePoly` (`steering.cpp`,
+  `tests/bot_brain_steering_tests.h`), and zeroed stale `lastSteerDivDeg` when
+  holding on `reachedGoal` or `waitingForBridge` (`brain_host.cpp`).
+  Achieved `ze_jurassicpark4` S1 `CLEAN` (`lk=1`, `lk#336: 2 -> 0`,
+  `stuck=8` record, `tort=0.0`), `ze_jurassicpark4` S2 `lk=3` / `tort=27.0` /
+  `div=1.95°` (records, `lk#336: 3 -> 0`), `ze_parkour_fabi` 45s `med=99.9%` /
+  `deaths=0` / `stuck=99` / `div=2.17°` (`21.99° -> 2.17°`), `ze_potc_fabi`
+  20s `lk=0` / `deaths=0` / `tort=87.8` (record), and eliminated the `p=396`
+  `trigger_hurt` death on `ze_potc_fabi` 55s.
 - Added `ShouldHoldForUseTrigger` standoff braking inside `56u` while
   `stuckSec < 0.8s` (`nav_io.h`, `brain_host.cpp`,
   `tests/bot_tactics_extra_tests.h`) so bots press `+use` triggers without

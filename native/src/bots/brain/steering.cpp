@@ -256,7 +256,11 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
                 const bool highSpeedEdge = gap < 24.f && outwardSpeed > 80.f;
                 const bool tightDriftEdge = gap < 8.f && outwardSpeed > 10.f;
                 const bool pastEdge = gap < 2.f;
-                if ((highSpeedEdge || tightDriftEdge || pastEdge) && s >= -padStart && s <= len + padEnd) {
+                const float tHit = (highSpeedEdge && gap > 0.f) ? std::min(0.15f, gap / outwardSpeed) : 0.f;
+                const float sPred = along.dot((pos + XY(vel) * tHit) - start);
+                const bool onSpan = (s >= -padStart && s <= len + padEnd) ||
+                                    (highSpeedEdge && sPred >= -padStart && sPred <= len + padEnd);
+                if ((highSpeedEdge || tightDriftEdge || pastEdge) && onSpan) {
                     const float push = pastEdge ? std::max(1.2f, outwardSpeed / 100.f)
                                                 : std::clamp(outwardSpeed / 120.f, 0.5f, 2.0f);
                     brakeDir = brakeDir + inward * push;

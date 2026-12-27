@@ -91,3 +91,28 @@ constexpr bool UpwardJumpAngledForwardSprintDoesNotBrake() {
     return out.active && out.wishVelocity.y < 0.f;
 }
 static_assert(UpwardJumpAngledForwardSprintDoesNotBrake());
+
+constexpr bool WaterExitLaterallyOffsetPushesStraightIntoLedge() {
+    constexpr OffMeshLink jump{.start={2840.f,-2376.f,-608.f}, .end={2840.f,-2304.f,-576.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 336, 1, 2);
+    TraversalState sBuild, sAirOff, sAirAligned;
+    StartTraversal(sBuild, link, true);
+    sBuild.phase = TraversalPhase::BuildSpeed;
+    const auto buildOut = StepTraversalFsm(sBuild, {.pos={2925.f,-2320.f,-549.f}, .vel={-30.f,0.f,0.f}, .curPoly=1,
+                                                    .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!buildOut.active || !(buildOut.wishVelocity.y > 0.99f * 250.f) ||
+        !(buildOut.wishVelocity.x < 1.f && buildOut.wishVelocity.x > -1.f)) return false;
+    StartTraversal(sAirOff, link, true);
+    sAirOff.phase = TraversalPhase::AirControl;
+    const auto airOffOut = StepTraversalFsm(sAirOff, {.pos={2925.f,-2320.f,-549.f}, .vel={-30.f,0.f,0.f}, .curPoly=1,
+                                                      .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    if (!airOffOut.active || !(airOffOut.wishVelocity.y > 0.99f * 250.f) ||
+        !(airOffOut.wishVelocity.x < 1.f && airOffOut.wishVelocity.x > -1.f)) return false;
+    StartTraversal(sAirAligned, link, true);
+    sAirAligned.phase = TraversalPhase::AirControl;
+    const auto airAlignedOut = StepTraversalFsm(sAirAligned, {.pos={2845.f,-2340.f,-590.f}, .vel={0.f,100.f,0.f}, .curPoly=1,
+                                                              .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
+    return airAlignedOut.active && airAlignedOut.wishVelocity.x < 0.f && airAlignedOut.wishVelocity.y > 0.f;
+}
+static_assert(WaterExitLaterallyOffsetPushesStraightIntoLedge());

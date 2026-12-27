@@ -122,6 +122,49 @@ void Context() {
     CHECK(out.direction.y < -0.25f);
     CHECK(EvaluateContextSteering(northEdge,0,{50,28,0},{150,50,0},{1,0,0},false,nullptr,0,1,interest,danger,out,false,false,1.5f));
     CHECK(out.direction.y >= -0.05f);
+    // p=396 regression: predictive diagonal edge-crossing brake on dropoff adjacent to open portal.
+    NavMeshData p396;
+    p396.worldMins = {-700,-1300,1600};
+    p396.worldMaxs = {-560,-1090,1700};
+    p396.verts = {{-694,-1290,1674},{-566,-1290,1674},{-566,-1226,1674},{-598,-1226,1674},
+                  {-678,-1226,1674},{-694,-1226,1674},{-678,-1100,1674},{-694,-1100,1674}};
+    p396.vertCount = uint32_t(p396.verts.size());
+    NavPoly mp0, mp1;
+    mp0.center = {-630,-1258,1674};
+    mp0.vertCount = 6;
+    mp0.flags = Passable;
+    mp0.verts[0] = 0; mp0.verts[1] = 1; mp0.verts[2] = 2;
+    mp0.verts[3] = 3; mp0.verts[4] = 4; mp0.verts[5] = 5;
+    mp0.neighbors[0] = kBorderWall;
+    mp0.neighbors[1] = kBorderWall;
+    mp0.neighbors[2] = kBorderWall;
+    mp0.neighbors[3] = kBorderDropoff;
+    mp0.neighbors[4] = 1;
+    mp0.neighbors[5] = kBorderWall;
+    mp0.portalWidth[4] = 16;
+    mp1.center = {-686,-1163,1674};
+    mp1.vertCount = 4;
+    mp1.flags = Passable;
+    mp1.verts[0] = 5; mp1.verts[1] = 4; mp1.verts[2] = 6; mp1.verts[3] = 7;
+    mp1.neighbors[0] = 0;
+    mp1.neighbors[1] = kBorderWall;
+    mp1.neighbors[2] = kBorderWall;
+    mp1.neighbors[3] = kBorderWall;
+    mp1.portalWidth[0] = 16;
+    p396.polys = {mp0, mp1};
+    p396.polyCount = 2;
+    BuildSpatialGrid(p396);
+    uint16_t p396Path[]{0,1};
+    // Case A: diagonal NE toward dropoff -> must brake inward.
+    CHECK(EvaluateContextSteering(p396,0,{-680.6f,-1235.2f,1674.f},{172.f,180.f,0.f},
+                                  {0.70710678f,0.70710678f,0.f},false,nullptr,0,1,
+                                  interest,danger,out,false,false,1.5f,{},p396Path,2));
+    CHECK(out.direction.y < 0.65f);
+    // Case B: straight North through open portal -> must not brake.
+    CHECK(EvaluateContextSteering(p396,0,{-680.6f,-1235.2f,1674.f},{0.f,180.f,0.f},
+                                  {0.f,1.f,0.f},false,nullptr,0,1,
+                                  interest,danger,out,false,false,1.5f,{},p396Path,2));
+    CHECK(out.direction.y > 0.95f);
 }
 void Funnel() {
     auto n = Grid(3,1,100,30);
