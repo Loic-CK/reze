@@ -243,7 +243,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool overshootingLat = in.onGround && upwardJump && !longJump && !s.inWaterExit &&
                                      latVel > 160.f && latVel > 2.f * std::max(0.f, fwdVel);
         const bool needTakeoffHeight = upwardJump && !s.inWaterExit && in.onGround &&
-                                       in.pos.z < s.start.z - 12.f && range > 12.f;
+                                       in.pos.z < s.start.z - 12.f && range > 12.f &&
+                                       (along > 4.f || along < -12.f);
         const float trigger = s.inWaterExit ? 48.f : (maxRangeJump ? 12.f : (longJump ? 30.f : (tightUpCrouch ? 12.f : std::max(kPlayerRadius * 1.5f, 24.f))));
         const float minWait = longJump ? .65f : .35f;
         const float steerCut = longJump ? 24.f : (tightUpCrouch ? 4.f : 8.f);
@@ -262,7 +263,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const float dropLead = (s.end.z < s.start.z - 16.f && fwdVel >= .85f * s.requiredSpeed) ? 0.10f : 0.08f;
         const bool edgeCross = !s.inWaterExit && span >= 112.f && range <= 40.f &&
             ((!divergingLat && along <= (maxRangeJump ? std::max(10.f, fwdVel * 0.075f) : std::max(14.f, fwdVel * dropLead)) && fwdVel >= .62f * s.requiredSpeed) ||
-             (!maxRangeJump && along <= 6.f && fwdVel >= .35f * s.requiredSpeed));
+             (along <= 6.f && fwdVel >= (maxRangeJump ? .62f : .35f) * s.requiredSpeed));
         const bool tightReady = tightUpCrouch && range <= trigger && along <= 5.f &&
                                 ((fwdVel >= 60.f && latVel <= .55f * fwdVel) ||
                                  (s.stateTimeSec >= .25f && fwdVel >= 0.f && latVel <= 60.f));
@@ -340,7 +341,20 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                    (s.end.z > s.start.z + 4.f && in.pos.z < s.end.z + 24.f && dot(xy(s.end - in.pos), dir) > 0.f)) {
             const Vec3 toEnd = xy(s.end - in.pos);
             const Vec3 toEndDir = lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir;
-            out.wishVelocity = (s.inWaterExit && dot(toEndDir, dir) < 0.7f ? dir : toEndDir) * in.maxSpeed;
+            if (s.inWaterExit || in.inWater) {
+                out.wishVelocity = (s.inWaterExit && dot(toEndDir, dir) < 0.7f ? dir : toEndDir) * in.maxSpeed;
+            } else {
+                const Vec3 v2 = xy(in.vel);
+                const float vSpd = len2D(v2);
+                Vec3 steerDir = toEndDir;
+                if (len2D(s.end - s.start) >= 48.f && len2D(toEnd) > 20.f && vSpd > 30.f && dot(v2, toEndDir) > 25.f) {
+                    const Vec3 vDir{v2.x / vSpd, v2.y / vSpd, 0.f};
+                    const float cross = vDir.x * toEndDir.y - vDir.y * toEndDir.x;
+                    if (cabs(cross) > 0.08f)
+                        steerDir = cross > 0.f ? Vec3{-vDir.y, vDir.x, 0.f} : Vec3{vDir.y, -vDir.x, 0.f};
+                }
+                out.wishVelocity = steerDir * in.maxSpeed;
+            }
         } else if (!std::is_constant_evaluated()) {
             out.wishVelocity = ComputeAirControlWishVelocity(in.pos, in.vel, s.end, in.maxSpeed, kDefaultGravity, in.airAccel);
         } else {

@@ -40,6 +40,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Applied GoldSrc orthogonal air-strafe in `AirControl` for upward jumps with
+  real flight spans (`span >= 48u`, `len2D(toEnd) > 20u`), allowed
+  `maxRangeJump` last-tick `edgeCross` launch at `along <= 6.f` and
+  `fwdVel >= 0.62 * requiredSpeed` even when laterally diverging, and exempted
+  beveled cliff lips inside `[-12.f, 4.f]` along-axis from
+  `needTakeoffHeight` in `traversal_fsm.h` with `constexpr` regression tests in
+  `traversal_fsm_extra_tests.h` and `traversal_fsm_extra_tests2.h`
+  (`traversal_fsm.cpp` includes `traversal_fsm_extra_tests2.h` to stay under
+  the 1,000-line ceiling; `lk: 17 -> 15` all-time low, `off_gnd: 63 -> 60`,
+  `PK_20` `75.5/74.0% -> 82.1/81.6%` / `tort: 79.9 -> 25.8`, `PC_20`
+  `72.6/71.3% -> 75.5/75.4%`, `PK_45` `100.0/100.0%` / `lk=7`, `lk#112`,
+  `lk#58`, `lk#831`, `lk#1012`, `lk#982`, and `lk#108` all `0`, `so_to=0`).
 - Gated the downward long-gap `0.10f` `edgeCross` lead (`dropLead`) on
   `fwdVel >= 0.85 * requiredSpeed` and widened `longJump` `ConfirmSupport`
   `acceptRadius` from `48.f` to `64.f` in `traversal_fsm.h` with 2 `constexpr`

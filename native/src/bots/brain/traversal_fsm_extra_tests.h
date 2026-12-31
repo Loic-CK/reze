@@ -916,3 +916,31 @@ constexpr bool LongJumpConfirmSupportAcceptsAdjacentUpperDeckWithinSixtyFourUnit
     return farOut.failed;
 }
 static_assert(LongJumpConfirmSupportAcceptsAdjacentUpperDeckWithinSixtyFourUnits());
+
+constexpr bool AirControlUpwardJumpUsesOrthogonalAirStrafeWhenOffAxis() {
+    constexpr OffMeshLink jump{.start={-145.f,577.f,1519.f}, .end={-33.f,689.f,1558.2f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 621, 1, 2);
+    TraversalState sOff, sAlign, sSlow;
+    StartTraversal(sOff, link, false);
+    sOff.phase = TraversalPhase::AirControl;
+    const Vec3 vOff{115.f, 187.f, 208.f};
+    const auto offOut = StepTraversalFsm(sOff, {.pos={-141.f,587.f,1555.f}, .vel=vOff, .curPoly=1,
+                                                .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    const Vec3 wOff = offOut.wishVelocity;
+    const float vwOff = vOff.x * wOff.x + vOff.y * wOff.y;
+    if (vwOff <= -1.f || vwOff >= 1.f || !(wOff.x > 0.f && wOff.y < 0.f)) return false;
+
+    StartTraversal(sAlign, link, false);
+    sAlign.phase = TraversalPhase::AirControl;
+    const auto alignOut = StepTraversalFsm(sAlign, {.pos={-141.f,581.f,1555.f}, .vel={160.f,160.f,208.f}, .curPoly=1,
+                                                    .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    if (!(alignOut.wishVelocity.x > 0.f && alignOut.wishVelocity.y > 0.f)) return false;
+
+    StartTraversal(sSlow, link, false);
+    sSlow.phase = TraversalPhase::AirControl;
+    const auto slowOut = StepTraversalFsm(sSlow, {.pos={-141.f,587.f,1555.f}, .vel={10.f,15.f,208.f}, .curPoly=1,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
+    return slowOut.wishVelocity.x > 0.f && slowOut.wishVelocity.y > 0.f;
+}
+static_assert(AirControlUpwardJumpUsesOrthogonalAirStrafeWhenOffAxis());
