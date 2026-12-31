@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
-  "project": "reze-cs/reze",
-  "gitlab_url": "https://gitlab.com/reze-cs/reze",
+  "project": "Loic-CK/reze",
+  "github_url": "https://github.com/Loic-CK/reze",
   "labels": [
     {
       "name": "managed::roadmap",
       "color": "#F59E0B",
-      "description": "Issue synced one-way from roadmap/roadmap.json via scripts/sync_roadmap_gitlab.py"
+      "description": "Issue synced one-way from roadmap/roadmap.json via scripts/sync_roadmap_github.py"
     },
     {
       "name": "horizon::present-proof",
@@ -56,7 +56,7 @@
     {
       "name": "status::in-progress",
       "color": "#D97706",
-      "description": "Active feature branch and GitLab Merge Request underway"
+      "description": "Active feature branch and GitHub Pull Request underway"
     },
     {
       "name": "status::needs-playtest",
@@ -78,7 +78,7 @@
       "horizon": "present-proof",
       "target_kind": "beta",
       "max_items": 5,
-      "gitlab_id": 7815448
+      "github_milestone": null
     },
     {
       "id": "v3.0.0-beta.4",
@@ -88,7 +88,7 @@
       "horizon": "present-proof",
       "target_kind": "beta",
       "max_items": 5,
-      "gitlab_id": 7815449
+      "github_milestone": null
     },
     {
       "id": "v3.0.0-rc.1",
@@ -98,7 +98,7 @@
       "horizon": "present-proof",
       "target_kind": "rc",
       "max_items": 4,
-      "gitlab_id": 7815450
+      "github_milestone": null
     },
     {
       "id": "v3.0.0",
@@ -108,7 +108,7 @@
       "horizon": "present-proof",
       "target_kind": "stable",
       "max_items": 3,
-      "gitlab_id": 7815451
+      "github_milestone": null
     },
     {
       "id": "v3.1.0",
@@ -118,7 +118,7 @@
       "horizon": "mixed",
       "target_kind": "minor",
       "max_items": 5,
-      "gitlab_id": 7815452
+      "github_milestone": null
     },
     {
       "id": "v3.2.0",
@@ -128,7 +128,7 @@
       "horizon": "future-proof",
       "target_kind": "minor",
       "max_items": 5,
-      "gitlab_id": 7815453
+      "github_milestone": null
     }
   ],
   "items": [
@@ -143,8 +143,8 @@
       "spec_path": "roadmap/specs/ops-eol-positioning.md",
       "depends_on": [],
       "playtest_required": false,
-      "gitlab_iid": 1,
-      "mr_url": "https://gitlab.com/reze-cs/reze/-/merge_requests/1"
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "nextclient-rsa-hwid",
@@ -157,8 +157,8 @@
       "spec_path": "roadmap/specs/nextclient-rsa-hwid.md",
       "depends_on": [],
       "playtest_required": true,
-      "gitlab_iid": 2,
-      "mr_url": "https://gitlab.com/reze-cs/reze/-/merge_requests/2"
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "i18n-core",
@@ -171,8 +171,8 @@
       "spec_path": "roadmap/specs/i18n-core.md",
       "depends_on": [],
       "playtest_required": true,
-      "gitlab_iid": 3,
-      "mr_url": "https://gitlab.com/reze-cs/reze/-/merge_requests/3"
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "zero-wipe-ez-importer",
@@ -185,8 +185,8 @@
       "spec_path": "roadmap/specs/zero-wipe-ez-importer.md",
       "depends_on": [],
       "playtest_required": false,
-      "gitlab_iid": 4,
-      "mr_url": "https://gitlab.com/reze-cs/reze/-/merge_requests/4"
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "anti-grief-discord-loop",
@@ -201,8 +201,8 @@
         "nextclient-rsa-hwid"
       ],
       "playtest_required": true,
-      "gitlab_iid": 5,
-      "mr_url": "https://gitlab.com/reze-cs/reze/-/merge_requests/5"
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "transparent-bot-tracker-parity",
@@ -217,8 +217,8 @@
         "ops-eol-positioning"
       ],
       "playtest_required": false,
-      "gitlab_iid": 6,
-      "mr_url": "https://gitlab.com/reze-cs/reze/-/merge_requests/6"
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "pre-rc-32slot-soak",
@@ -235,8 +235,8 @@
         "zero-wipe-ez-importer"
       ],
       "playtest_required": true,
-      "gitlab_iid": 7,
-      "mr_url": "https://gitlab.com/reze-cs/reze/-/merge_requests/8"
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "rc-feature-freeze-audit",
@@ -251,8 +251,8 @@
         "pre-rc-32slot-soak"
       ],
       "playtest_required": false,
-      "gitlab_iid": 8,
-      "mr_url": null
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "rc-community-playtest",
@@ -267,8 +267,8 @@
         "rc-feature-freeze-audit"
       ],
       "playtest_required": true,
-      "gitlab_iid": 9,
-      "mr_url": null
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "ga-stable-promotion",
@@ -277,14 +277,14 @@
       "horizon": "present-proof",
       "area": "ops",
       "status": "planned",
-      "summary": "Cut annotated v3.0.0 tag from accepted RC, advance server:latest container channel, and publish GA release notes across GitLab and reze.lolocloud.xyz.",
+      "summary": "Cut annotated v3.0.0 tag from accepted RC, advance server:latest container channel, and publish GA release notes across GitHub and reze.lolocloud.xyz.",
       "spec_path": null,
       "depends_on": [
         "rc-community-playtest"
       ],
       "playtest_required": false,
-      "gitlab_iid": 10,
-      "mr_url": null
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "starter-human-classes",
@@ -300,8 +300,8 @@
         "i18n-core"
       ],
       "playtest_required": true,
-      "gitlab_iid": 11,
-      "mr_url": null
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "special-modes-seasonal",
@@ -316,8 +316,8 @@
         "ga-stable-promotion"
       ],
       "playtest_required": true,
-      "gitlab_iid": 12,
-      "mr_url": null
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "cso-pack-private-offload",
@@ -333,8 +333,8 @@
         "ga-stable-promotion"
       ],
       "playtest_required": true,
-      "gitlab_iid": 13,
-      "mr_url": null
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "cosmetic-vip-eu-toolkit",
@@ -349,8 +349,8 @@
         "ga-stable-promotion"
       ],
       "playtest_required": true,
-      "gitlab_iid": 14,
-      "mr_url": null
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "xash3d-wasm-cors",
@@ -365,8 +365,8 @@
         "ga-stable-promotion"
       ],
       "playtest_required": true,
-      "gitlab_iid": 15,
-      "mr_url": null
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "nextclient-hp-above-999",
@@ -381,8 +381,8 @@
         "nextclient-rsa-hwid"
       ],
       "playtest_required": true,
-      "gitlab_iid": 16,
-      "mr_url": null
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "browser-demo-and-directory",
@@ -397,8 +397,8 @@
         "xash3d-wasm-cors"
       ],
       "playtest_required": true,
-      "gitlab_iid": 17,
-      "mr_url": null
+      "github_issue": null,
+      "pr_url": null
     },
     {
       "id": "rehlds-25th-anniv-and-sql-sync",
@@ -414,8 +414,8 @@
         "ga-stable-promotion"
       ],
       "playtest_required": false,
-      "gitlab_iid": 18,
-      "mr_url": null
+      "github_issue": null,
+      "pr_url": null
     }
   ]
 }

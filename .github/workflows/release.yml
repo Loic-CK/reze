@@ -1,0 +1,197 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  GHCR_IMAGE_PREFIX: ghcr.io/loic-ck/reze
+  # Pin both refs to @sha256:<digest> from the first ci-builder.yml step summary after merge.
+  CI_LINT_IMAGE: ghcr.io/loic-ck/reze/ci-lint:trixie
+  CI_NATIVE_IMAGE: ghcr.io/loic-ck/reze/ci-native:bullseye
+
+jobs:
+  release:
+    name: Build, scan, push GHCR & publish GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout tag with full history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Verify annotated SemVer tag, changelog & immutability
+        id: gates
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ./scripts/ci/release-github.sh verify-release-tag "${TAG_NAME}"
+          ./scripts/ci/release-github.sh check-changelog "${TAG_NAME}"
+          ./scripts/ci/release-github.sh check-release-absent "${TAG_NAME}"
+          if [[ "${TAG_NAME}" == *-* ]]; then
+            CHANNEL_TAG="${TAG_NAME#*-}"
+            CHANNEL_TAG="${CHANNEL_TAG%%.*}"
+          else
+            CHANNEL_TAG="latest"
+          fi
+          echo "channel_tag=${CHANNEL_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure CI builder images are available
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! docker pull "${CI_LINT_IMAGE}"; then
+            docker build --platform linux/amd64 --target ci-lint \
+              -f scripts/docker/ci-builder.Dockerfile \
+              -t "${CI_LINT_IMAGE}" .
+          fi
+          if ! docker pull "${CI_NATIVE_IMAGE}"; then
+            docker build --platform linux/amd64 --target ci-native \
+              -f scripts/docker/ci-builder.Dockerfile \
+              -t "${CI_NATIVE_IMAGE}" .
+          fi
+
+      - name: Run full hygiene and unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "${PWD}:/workspace" \
+            -w /workspace \
+            "${CI_LINT_IMAGE}" \
+            bash -euo pipefail -c '
+              git config --global --add safe.directory /workspace
+              ./scripts/gitops-check.sh --skip-build
+              python3 -m unittest discover -s tests -p "test_*.py" -v
+            '
+
+      - name: Build native i386 release tarball
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "${PWD}:/workspace" \
+            -w /workspace \
+            -e TAG_NAME="${TAG_NAME}" \
+            "${CI_NATIVE_IMAGE}" \
+            bash -euo pipefail -c '
+              git config --global --add safe.directory /workspace
+              ./scripts/ci/build-and-package.sh "${TAG_NAME}"
+            '
+
+      - name: Run tarball smoke test and native ABI contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "${PWD}:/workspace" \
+            -w /workspace \
+            "${CI_LINT_IMAGE}" \
+            bash -euo pipefail -c '
+              ./scripts/ci/package-smoke.sh
+              REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v
+            '
+
+      - name: Download and verify pinned asset bundle
+        shell: bash
+        run: ./scripts/ci/release-github.sh fetch-assets
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build, boot-smoke, scan, SBOM & push server image
+        shell: bash
+        env:
+          DOCKER_BUILDKIT: '1'
+          TAG_NAME: ${{ github.ref_name }}
+          CHANNEL_TAG: ${{ steps.gates.outputs.channel_tag }}
+        run: |
+          set -euo pipefail
+          IMAGE="${GHCR_IMAGE_PREFIX}/server"
+          if docker manifest inspect "${IMAGE}:${TAG_NAME}" >/dev/null 2>&1; then
+            echo "ERROR: immutable release image tag already exists: ${TAG_NAME}" >&2
+            exit 1
+          fi
+          mkdir -p build/docker
+          cp "build/release/reze-native-${TAG_NAME}.tar.gz" build/docker/reze-native.tar.gz
+
+          docker build \
+            --platform linux/amd64 \
+            --build-arg "REZE_TAG=${TAG_NAME}" \
+            --build-arg BUILDKIT_INLINE_CACHE=1 \
+            --cache-from "${IMAGE}:${CHANNEL_TAG}" \
+            -f scripts/docker/production.Dockerfile \
+            -t "${IMAGE}:${TAG_NAME}" \
+            -t "${IMAGE}:${CHANNEL_TAG}" \
+            .
+
+          # Container boot smoke test (no HLDS start, no network/ports bound).
+          docker run --rm \
+            --entrypoint /bin/sh \
+            --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --network none \
+            "${IMAGE}:${TAG_NAME}" \
+            -ec '
+              test "$(id -u)" = "1000"
+              test -x /usr/local/bin/reze-entrypoint
+              bash -n /usr/local/bin/reze-entrypoint
+              test -f /opt/reze-seed/hlds/cstrike/addons/reze/dlls/reze_mm_i386.so
+              test -f /opt/reze-seed/hlds/cstrike/addons/amxmodx/modules/reze_ez_amxx_i386.so
+              test -d /opt/reze-seed/hlds/cstrike/addons/reze/scripts
+              test -d /opt/reze-seed/hlds/cstrike/addons/reze/configs
+              test -z "$(find /opt/reze-seed ! -readable)"
+              test ! -e /opt/reze-seed/hlds/cstrike/server.cfg
+            '
+
+          # Fail closed on fixable CRITICAL/HIGH vulnerabilities before pushing.
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            "ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36" \
+            image \
+            --no-progress \
+            --ignore-unfixed \
+            --severity CRITICAL,HIGH \
+            --exit-code 1 \
+            "${IMAGE}:${TAG_NAME}"
+
+          # Generate a CycloneDX JSON SBOM for the verified image before pushing.
+          mkdir -p build/release
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            "ghcr.io/anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03" \
+            "docker:${IMAGE}:${TAG_NAME}" \
+            -o cyclonedx-json \
+            > "build/release/reze-server-${TAG_NAME}.cdx.json"
+          test -s "build/release/reze-server-${TAG_NAME}.cdx.json"
+          (cd build/release && sha256sum "reze-server-${TAG_NAME}.cdx.json" > "reze-server-${TAG_NAME}.cdx.json.sha256")
+          test -s "build/release/reze-server-${TAG_NAME}.cdx.json.sha256"
+
+          docker push "${IMAGE}:${TAG_NAME}"
+          docker push "${IMAGE}:${CHANNEL_TAG}"
+
+      - name: Publish GitHub Release with verified assets and SBOM
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/ci/release-github.sh create-release "${TAG_NAME}"

@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Migrated canonical hosting, CI/CD, container registry, releases, immutable
+  binary mirrors (`assets-v1.0.0`, `vendor-mirrors`), governance templates,
+  and roadmap sync from GitLab + GCP Cloud Build to GitHub (`Loic-CK/reze`),
+  GitHub Actions (`.github/workflows/`), GHCR (`ghcr.io/loic-ck/reze/*`), and
+  GitHub Releases (ADR 0005).
 - Removed the oversized (>300 MiB) Sonar plugin GCS cache save/restore from `cloudbuild.sonar.yaml` (plugin downloads take ~7.6s total) while keeping native `ccache` caching in `cloudbuild.yaml`.
 - Consolidated 14 Python wrappers (338 lines) into `tests/test_node_suites.py`,
   registered the lasers suite and removed a duplicate vehicle test run (263 fewer test lines).

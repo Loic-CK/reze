@@ -13,7 +13,7 @@ Reference for installing, running, containerizing, configuring, and testing a Re
 1. **System packages:** 32-bit runtime (`libc6:i386`, `libstdc++6:i386`), extractors (`p7zip-full`, `unar`, `libarchive-tools`), and `g++-multilib` + `cmake` + `ninja-build` for source builds.
 2. **SteamCMD + Base HLDS:** Installs SteamCMD under `steamcmd/` and fetches AppID `90` (`-beta steam_legacy`). Skips if HLDS already exists (`--update-hlds`, `--skip-steamcmd`).
 3. **Engine stack (SHA-256 verified):** Installs ReHLDS, ReGameDLL_CS, Metamod-R, YaPB (default; `--no-yapb` opts out without purging), and optional AMX Mod X + ReAPI (`--no-amxx`). Adds `reze_native_standalone` to YaPB's `ZMDetectCvar`.
-4. **ReZE Native:** Builds from source (`--from-source`, default `--mode auto`) or fetches a verified GitLab Release binary (`--prebuilt`), deploys via `scripts/deploy.sh --clean`, and writes `liblist.gam`, `plugins.ini` (merged and deduplicated), `server.cfg` (`0600` with generated `rcon_password` and `sv_downloadurl` left commented so `start.sh` auto-detects the host IP unless `--public-ip` is passed), and `users.ini` (`--admin-steamid`). Existing `server.cfg`, `users.ini`, `yapb.cfg`, and custom Metamod/AMXX entries are preserved (`--force-configs` regenerates managed configs only).
+4. **ReZE Native:** Builds from source (`--from-source`, default `--mode auto`) or fetches a verified GitHub Release binary (`--prebuilt`), deploys via `scripts/deploy.sh --clean`, and writes `liblist.gam`, `plugins.ini` (merged and deduplicated), `server.cfg` (`0600` with generated `rcon_password` and `sv_downloadurl` left commented so `start.sh` auto-detects the host IP unless `--public-ip` is passed), and `users.ini` (`--admin-steamid`). Existing `server.cfg`, `users.ini`, `yapb.cfg`, and custom Metamod/AMXX entries are preserved (`--force-configs` regenerates managed configs only).
 5. **Assets & maps:** Installs `reze_zm_{classic,fast,tank,mother,nemesis}` models, `models/reze/v_claw_{classic,fast,mother}.mdl`, `ze_jurassicpark4`, `ze_parkour_fabi`, and `ze_potc_fabi` (validating `.mdl` `IDST` v10 and `.bsp` v30), bundled Escapers-Zone extra items when AMXX is enabled, and YaPB graphs (commit `43cc56c584e7678ad7e62c0d13e1697b26474397`, SHA-256 `c6cc16c9e062fe286faf52b7289b7f65f913f31a96494597f49c81047cca17df`, credit **Ark | Mysticpawn**, CC BY-SA 4.0).
 6. **Verify & start:** Runs port-`27099` smoke check (`--full-tests` runs all 3 core scenarios; `--no-verify` skips) and launches `./start.sh` if `--start` is set.
 
@@ -21,7 +21,7 @@ Porting assets offline:
 
 ```bash
 ./scripts/install.sh --pack-assets              # -> build/reze-assets-1.0.0.tar.gz (+ .sha256)
-./scripts/install.sh --publish-assets           # upload to GitLab Generic Packages (uses GITLAB_TOKEN)
+./scripts/install.sh --publish-assets           # upload to GitHub Releases assets-v1.0.0 (uses gh CLI)
 ./scripts/install.sh --assets-archive /path/to/reze-assets-1.0.0.tar.gz --start
 ```
 
@@ -38,26 +38,21 @@ Porting assets offline:
 | YaPB | `4.8.1439` (`6d025bbeb5...`) | `hlds/cstrike/addons/yapb/bin/yapb.so` |
 | AMX Mod X / ReAPI | `1.10.0-git5488` / `5.29.0.358` | Optional (`hlds/cstrike/addons/amxmodx/`) |
 
-**YaPB primary mirror:** Upstream YaPB publishes `4.8.x` builds under the mutable GitHub `continuous` tag (which deletes older tarballs when new builds land), so the installer downloads `yapb-4.8.1439-linux.tar.xz` directly from the immutable GitLab Generic Package mirror `DEFAULT_YAPB_MIRROR_URL` (`https://gitlab.com/api/v4/projects/89494150/packages/generic/yapb/4.8.1439/yapb-4.8.1439-linux.tar.xz`), or tries `REZE_YAPB_MIRROR_URL` first when set, verifying SHA-256 `6d025bbeb5e714c17a92c8f8c4e088a8904da674a9e0a98acd82d977503f77ba` on every source. To seed or verify the GitLab Generic Package mirror when bumping YaPB (using a token with `api` scope):
+**YaPB primary mirror:** Upstream YaPB publishes `4.8.x` builds under the mutable GitHub `continuous` tag (which deletes older tarballs when new builds land), so the installer downloads `yapb-4.8.1439-linux.tar.xz` directly from the immutable GitHub Release mirror `DEFAULT_YAPB_MIRROR_URL` (`https://github.com/Loic-CK/reze/releases/download/vendor-mirrors/yapb-4.8.1439-linux.tar.xz`), or tries `REZE_YAPB_MIRROR_URL` first when set, verifying SHA-256 `6d025bbeb5e714c17a92c8f8c4e088a8904da674a9e0a98acd82d977503f77ba` on every source. To seed or verify the mirror when bumping YaPB:
 
 ```bash
-curl -fsSI "https://gitlab.com/api/v4/projects/89494150/packages/generic/yapb/4.8.1439/yapb-4.8.1439-linux.tar.xz"   # verify mirror is seeded
+curl -fsSI -L "https://github.com/Loic-CK/reze/releases/download/vendor-mirrors/yapb-4.8.1439-linux.tar.xz"   # verify mirror is seeded
 sha256sum yapb-4.8.1439-linux.tar.xz   # must match 6d025bbeb5e714c17a92c8f8c4e088a8904da674a9e0a98acd82d977503f77ba
-curl --fail --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
-  --upload-file yapb-4.8.1439-linux.tar.xz \
-  "https://gitlab.com/api/v4/projects/89494150/packages/generic/yapb/4.8.1439/yapb-4.8.1439-linux.tar.xz"
+gh release upload vendor-mirrors yapb-4.8.1439-linux.tar.xz --repo Loic-CK/reze --clobber
 ```
 
-**AMX Mod X mirror fallback:** `amxx_base` and `amxx_cstrike` (`1.10.0-git5488`) automatically fall back to GitLab Generic Packages when `www.amxmodx.org/amxxdrop/1.10/` is unavailable, with SHA-256 verification on every source. To check or seed both mirrors once (using a token with `api` scope):
+**AMX Mod X mirror fallback:** `amxx_base` and `amxx_cstrike` (`1.10.0-git5488`) automatically fall back to the `vendor-mirrors` GitHub Release when `www.amxmodx.org/amxxdrop/1.10/` is unavailable, with SHA-256 verification on every source. To check or seed both mirrors once:
 
 ```bash
-curl -fsSI "https://gitlab.com/api/v4/projects/89494150/packages/generic/amxmodx/1.10.0-git5488/amxmodx-1.10.0-git5488-base-linux.tar.gz"
+curl -fsSI -L "https://github.com/Loic-CK/reze/releases/download/vendor-mirrors/amxmodx-1.10.0-git5488-base-linux.tar.gz"
 sha256sum amxmodx-1.10.0-git5488-base-linux.tar.gz     # must match b537f5c5972294afcd5b022e5ffc44627738dfb029ad1b2eab5dc482c8812391
 sha256sum amxmodx-1.10.0-git5488-cstrike-linux.tar.gz  # must match 8a8078da42220587c264c3bde03a76218edd70fcb62b52647256f5b5047c95ec
-for f in amxmodx-1.10.0-git5488-base-linux.tar.gz amxmodx-1.10.0-git5488-cstrike-linux.tar.gz; do
-  curl --fail --header "PRIVATE-TOKEN: $GITLAB_TOKEN" --upload-file "$f" \
-    "https://gitlab.com/api/v4/projects/89494150/packages/generic/amxmodx/1.10.0-git5488/$f"
-done
+gh release upload vendor-mirrors amxmodx-1.10.0-git5488-base-linux.tar.gz amxmodx-1.10.0-git5488-cstrike-linux.tar.gz --repo Loic-CK/reze --clobber
 ```
 
 ### Live server launcher (`./start.sh`)
@@ -81,7 +76,7 @@ Starts the FastDL sidecar (when `FASTDL=1`), sets `LD_LIBRARY_PATH` for `steamcl
 
 ## 2. Docker Operations
 
-### Production release image (`registry.gitlab.com/reze-cs/reze/server`)
+### Production release image (`ghcr.io/loic-ck/reze/server`)
 
 Tags: `vX.Y.Z` (moves `:latest`), `vX.Y.Z-beta.N` (moves `:beta`), `vX.Y.Z-rc.N` (moves `:rc`). Requires native Linux `x86_64` Docker (`linux/amd64`); ARM emulation crashes in Steam's 32-bit `steamclient.so`.
 
@@ -90,7 +85,7 @@ docker volume create reze-data
 docker run -d --name reze --restart unless-stopped --platform linux/amd64 \
   -p 27015:27099/udp -p 27015:27099/tcp \
   -v reze-data:/data \
-  registry.gitlab.com/reze-cs/reze/server:beta
+  ghcr.io/loic-ck/reze/server:beta
 ```
 
 - First boot fetches HLDS AppID `90` into `/data` via SteamCMD. Image upgrades keep `/data` owner configs intact.
@@ -135,7 +130,7 @@ Console checks: `meta list`, `reze_status`, `reze_native_status`, `reze_js_lifec
 
 ### Binary & Release Rollback
 
-- **Docker:** Stop and remove the running container, then recreate it with a pinned previous release tag (`registry.gitlab.com/reze-cs/reze/server:vX.Y.Z-beta.N`) reusing `-v reze-data:/data` so maps, configs, and player profiles stay intact.
+- **Docker:** Stop and remove the running container, then recreate it with a pinned previous release tag (`ghcr.io/loic-ck/reze/server:vX.Y.Z-beta.N`) reusing `-v reze-data:/data` so maps, configs, and player profiles stay intact.
 - **Tarball / bare-metal:** Before upgrading, keep the previous `reze-native-vX.Y.Z.tar.gz` alongside a backup of working `hlds/cstrike/addons/metamod/plugins.ini` and `hlds/cstrike/addons/reze/configs/`. To roll back, extract the previous tarball into `hlds/cstrike/`, restore any modified config files, restart `./start.sh`, and verify with `meta list` and `reze_status`. (For migrated player-data rollbacks, restore from `profiles_backups/pre_migrate_<timestamp>/`.)
 
 ---

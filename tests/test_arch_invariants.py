@@ -153,18 +153,18 @@ class ArchInvariantsTests(unittest.TestCase):
 
     def test_ci_release_artifact_liveness(self):
         self._write(
-            "cloudbuild.release.yaml",
-            'steps:\n  - args:\n      - > "build/release/orphan-bundle-${TAG_NAME}.tar.gz"\n',
+            ".github/workflows/release.yml",
+            'steps:\n  - run: |\n      echo ok > "build/release/orphan-bundle-${TAG_NAME}.tar.gz"\n',
         )
-        self._write("scripts/ci/release-gitlab.sh", "#!/usr/bin/env bash\necho ok\n")
+        self._write("scripts/ci/release-github.sh", "#!/usr/bin/env bash\necho ok\n")
         errors, _, _ = arch.check_arch_invariants(self.root)
         self.assertEqual(len(errors), 1)
         self.assertIn("ci-release-artifact-liveness", errors[0])
         self.assertIn("orphan-bundle-", errors[0])
 
         self._write(
-            "scripts/ci/release-gitlab.sh",
-            'curl --upload-file "build/release/orphan-bundle-${tag}.tar.gz" url\n',
+            "scripts/ci/release-github.sh",
+            'artifacts=("orphan-bundle-${tag}.tar.gz")\n',
         )
         errors, _, _ = arch.check_arch_invariants(self.root)
         self.assertEqual(errors, [])

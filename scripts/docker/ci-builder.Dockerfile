@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# Pre-baked CI images for GCP Cloud Build (Always Free e2-standard-2 workers).
+# Pre-baked CI images for GitHub Actions (published to GHCR).
 # Eliminates repeated apt-get installs and GitHub SDK clones on every build.
 #
 # Targets:

@@ -1,10 +1,4 @@
-"""Contract and behavior tests for the ReZE release pipeline (notes & tags).
-
-Covers CHANGELOG-gated release notes rendering, GitLab release-tag verification,
-and pre-push release-tag immutability. Package/SBOM upload, release creation,
-DAG, Renovate, packaging, and deploy hardening tests live in
-tests/test_release_pipeline_publish.py (AGENTS.md §6 file-size ceiling).
-"""
+"""Contract and behavior tests for the ReZE release pipeline (notes & tags)."""
 
 from __future__ import annotations
 
@@ -38,7 +32,7 @@ class TestReleasePipeline(unittest.TestCase):
             )
             subprocess.run(
                 [
-                    str(ROOT / "scripts/ci/release-gitlab.sh"),
+                    str(ROOT / "scripts/ci/release-github.sh"),
                     "render-notes",
                     "v2.0.8",
                     str(out_file),
@@ -52,7 +46,7 @@ class TestReleasePipeline(unittest.TestCase):
             rendered = out_file.read_text(encoding="utf-8")
             self.assertIn("Example fix entry.", rendered)
             self.assertNotIn("Older entry.", rendered)
-            self.assertIn("registry.gitlab.com/reze-cs/reze/server:v2.0.8", rendered)
+            self.assertIn("ghcr.io/loic-ck/reze/server:v2.0.8", rendered)
             self.assertIn("reze-native-v2.0.8.tar.gz", rendered)
             self.assertIn("or `:latest`", rendered)
 
@@ -70,7 +64,7 @@ class TestReleasePipeline(unittest.TestCase):
             )
             subprocess.run(
                 [
-                    str(ROOT / "scripts/ci/release-gitlab.sh"),
+                    str(ROOT / "scripts/ci/release-github.sh"),
                     "render-notes",
                     "v3.0.0-beta.1",
                     str(out_file),
@@ -87,11 +81,9 @@ class TestReleasePipeline(unittest.TestCase):
             self.assertIn("or `:beta`", rendered)
             self.assertNotIn("or `:latest`", rendered)
 
-            # beta.0 is a valid tag format, but without a matching CHANGELOG
-            # section the renderer must now fail (placeholder notes are banned).
             beta_zero = subprocess.run(
                 [
-                    str(ROOT / "scripts/ci/release-gitlab.sh"),
+                    str(ROOT / "scripts/ci/release-github.sh"),
                     "render-notes",
                     "v3.0.0-beta.0",
                     str(out_file),
@@ -107,7 +99,7 @@ class TestReleasePipeline(unittest.TestCase):
             for invalid in ("v3.0.0-beta.01", "v03.0.0-beta.1", "v3.0.0-beta."):
                 failed = subprocess.run(
                     [
-                        str(ROOT / "scripts/ci/release-gitlab.sh"),
+                        str(ROOT / "scripts/ci/release-github.sh"),
                         "render-notes",
                         invalid,
                         str(out_file),
@@ -128,9 +120,7 @@ class TestReleasePipeline(unittest.TestCase):
                 encoding="utf-8",
             )
             for tag, section in (
-                # No matching section at all.
                 ("v2.0.8", None),
-                # Matching header but empty body: placeholder notes are banned.
                 ("v2.0.9", "## [2.0.9]\n\n"),
             ):
                 if section is not None:
@@ -140,7 +130,7 @@ class TestReleasePipeline(unittest.TestCase):
                     )
                 failed = subprocess.run(
                     [
-                        str(ROOT / "scripts/ci/release-gitlab.sh"),
+                        str(ROOT / "scripts/ci/release-github.sh"),
                         "render-notes",
                         tag,
                         str(out_file),
@@ -154,14 +144,26 @@ class TestReleasePipeline(unittest.TestCase):
                 self.assertIn(f"no non-empty section for {tag}", failed.stderr)
                 self.assertFalse(out_file.exists())
 
-    def test_release_line_guard_requires_current_gitlab_tag(self):
-        class TagHandler(http.server.BaseHTTPRequestHandler):
-            status_code = 404
-            payload = b'{"message":"404 Tag Not Found"}'
+    def test_release_line_guard_requires_current_github_tag(self):
+        mode = {"state": "missing"}
+        version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        tag = f"v{version}"
 
+        class TagHandler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):  # noqa: N802
-                body = type(self).payload
-                self.send_response(type(self).status_code)
+                if mode["state"] == "missing":
+                    code, body = 404, b'{"message":"Not Found"}'
+                elif "/git/ref/tags/" in self.path:
+                    obj_type = "tag" if mode["state"] == "annotated" else "commit"
+                    code = 200
+                    body = (
+                        f'{{"ref":"refs/tags/{tag}","object":{{"type":"{obj_type}","sha":"abc123",'
+                        f'"url":"http://127.0.0.1:{server.server_address[1]}/repos/Loic-CK/reze/git/tags/abc123"}}}}'
+                    ).encode("utf-8")
+                else:
+                    code = 200
+                    body = f'{{"tag":"{tag}","message":"Release {tag}"}}'.encode("utf-8")
+                self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -175,48 +177,28 @@ class TestReleasePipeline(unittest.TestCase):
         thread.start()
         env = {
             **os.environ,
-            "GITLAB_API_URL": f"http://127.0.0.1:{server.server_address[1]}",
+            "GITHUB_API_URL": f"http://127.0.0.1:{server.server_address[1]}",
             "REZE_RELEASE_LINE_IGNORE_LOCAL": "1",
         }
         try:
-            version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-            tag = f"v{version}"
             missing = subprocess.run(
                 [str(ROOT / "scripts/ci/check-release-line.sh")],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
+                cwd=ROOT, env=env, capture_output=True, text=True,
             )
             self.assertNotEqual(missing.returncode, 0)
-            self.assertIn(f"GitLab tag {tag} was not pushed", missing.stderr)
+            self.assertIn(f"GitHub tag {tag} was not pushed", missing.stderr)
 
-            TagHandler.status_code = 200
-            TagHandler.payload = (
-                f'{{"name":"{tag}","target":"tag-object",'
-                f'"message":"Release {tag}",'
-                f'"commit":{{"id":"commit-object"}}}}'
-            ).encode("utf-8")
+            mode["state"] = "annotated"
             found = subprocess.run(
                 [str(ROOT / "scripts/ci/check-release-line.sh")],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=True,
+                cwd=ROOT, env=env, capture_output=True, text=True, check=True,
             )
-            self.assertIn(f"GitLab annotated release tag {tag} exists", found.stdout)
+            self.assertIn(f"GitHub annotated release tag {tag} exists", found.stdout)
 
-            TagHandler.payload = (
-                f'{{"name":"{tag}","target":"commit-object",'
-                f'"message":null,"commit":{{"id":"commit-object"}}}}'
-            ).encode("utf-8")
+            mode["state"] = "lightweight"
             lightweight = subprocess.run(
                 [str(ROOT / "scripts/ci/check-release-line.sh")],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
+                cwd=ROOT, env=env, capture_output=True, text=True,
             )
             self.assertNotEqual(lightweight.returncode, 0)
             self.assertIn("is not annotated", lightweight.stderr)
@@ -225,22 +207,19 @@ class TestReleasePipeline(unittest.TestCase):
             server.server_close()
             thread.join(timeout=2)
 
-    def test_release_pipeline_rejects_lightweight_gitlab_tag(self):
-        class TagHandler(http.server.BaseHTTPRequestHandler):
-            annotated = True
+    def test_release_pipeline_rejects_lightweight_github_tag(self):
+        state = {"annotated": True}
 
+        class TagHandler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):  # noqa: N802
-                if type(self).annotated:
+                if "/git/ref/tags/" in self.path:
+                    obj_type = "tag" if state["annotated"] else "commit"
                     body = (
-                        b'{"name":"v3.0.0-beta.1","target":"tag-object",'
-                        b'"message":"Release v3.0.0-beta.1",'
-                        b'"commit":{"id":"commit-object"}}'
-                    )
+                        f'{{"ref":"refs/tags/v3.0.0-beta.1","object":{{"type":"{obj_type}","sha":"abc123",'
+                        f'"url":"http://127.0.0.1:{server.server_address[1]}/repos/Loic-CK/reze/git/tags/abc123"}}}}'
+                    ).encode("utf-8")
                 else:
-                    body = (
-                        b'{"name":"v3.0.0-beta.1","target":"commit-object",'
-                        b'"message":null,"commit":{"id":"commit-object"}}'
-                    )
+                    body = b'{"tag":"v3.0.0-beta.1","message":"Release v3.0.0-beta.1"}'
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -255,35 +234,20 @@ class TestReleasePipeline(unittest.TestCase):
         thread.start()
         env = {
             **os.environ,
-            "GITLAB_API_URL": f"http://127.0.0.1:{server.server_address[1]}",
-            "GITLAB_TOKEN": "test-token",
+            "GITHUB_API_URL": f"http://127.0.0.1:{server.server_address[1]}",
+            "REZE_RELEASE_TAG_USE_API": "1",
         }
         try:
             valid = subprocess.run(
-                [
-                    str(ROOT / "scripts/ci/release-gitlab.sh"),
-                    "verify-release-tag",
-                    "v3.0.0-beta.1",
-                ],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=True,
+                [str(ROOT / "scripts/ci/release-github.sh"), "verify-release-tag", "v3.0.0-beta.1"],
+                cwd=ROOT, env=env, capture_output=True, text=True, check=True,
             )
-            self.assertIn("Verified annotated GitLab release tag", valid.stdout)
+            self.assertIn("Verified annotated GitHub release tag", valid.stdout)
 
-            TagHandler.annotated = False
+            state["annotated"] = False
             lightweight = subprocess.run(
-                [
-                    str(ROOT / "scripts/ci/release-gitlab.sh"),
-                    "verify-release-tag",
-                    "v3.0.0-beta.1",
-                ],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
+                [str(ROOT / "scripts/ci/release-github.sh"), "verify-release-tag", "v3.0.0-beta.1"],
+                cwd=ROOT, env=env, capture_output=True, text=True,
             )
             self.assertNotEqual(lightweight.returncode, 0)
             self.assertIn("is not annotated", lightweight.stderr)
@@ -326,27 +290,17 @@ class TestReleasePipeline(unittest.TestCase):
 
             missing = subprocess.run(
                 ["bash", ".githooks/pre-push"],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                input=(
-                    f"refs/heads/main {release} refs/heads/main {initial}\n"
-                ),
+                cwd=repo, env=env, capture_output=True, text=True,
+                input=f"refs/heads/main {release} refs/heads/main {initial}\n",
             )
             self.assertNotEqual(missing.returncode, 0)
             self.assertIn("without pushing v1.1.0", missing.stderr)
 
-            self.assertEqual(
-                git("tag", "-a", "v1.1.0", "-m", "Release v1.1.0").returncode, 0
-            )
+            self.assertEqual(git("tag", "-a", "v1.1.0", "-m", "Release v1.1.0").returncode, 0)
             tag_object = git("rev-parse", "refs/tags/v1.1.0").stdout.strip()
             valid = subprocess.run(
                 ["bash", ".githooks/pre-push"],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
+                cwd=repo, env=env, capture_output=True, text=True,
                 input=(
                     f"refs/heads/main {release} refs/heads/main {initial}\n"
                     f"refs/tags/v1.1.0 {tag_object} refs/tags/v1.1.0 {'0' * 40}\n"
@@ -356,70 +310,45 @@ class TestReleasePipeline(unittest.TestCase):
 
             alternate_ref = subprocess.run(
                 ["bash", ".githooks/pre-push"],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                input=(
-                    f"refs/heads/release {release} refs/heads/main {initial}\n"
-                ),
+                cwd=repo, env=env, capture_output=True, text=True,
+                input=f"refs/heads/release {release} refs/heads/main {initial}\n",
             )
             self.assertNotEqual(alternate_ref.returncode, 0)
             self.assertIn("without pushing v1.1.0", alternate_ref.stderr)
 
-            lightweight = git("tag", "v1.2.0").returncode
-            self.assertEqual(lightweight, 0)
+            self.assertEqual(git("tag", "v1.2.0").returncode, 0)
             lightweight_sha = git("rev-parse", "refs/tags/v1.2.0").stdout.strip()
             invalid = subprocess.run(
                 ["bash", ".githooks/pre-push"],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                input=(
-                    f"refs/tags/v1.2.0 {lightweight_sha} "
-                    f"refs/tags/v1.2.0 {'0' * 40}\n"
-                ),
+                cwd=repo, env=env, capture_output=True, text=True,
+                input=f"refs/tags/v1.2.0 {lightweight_sha} refs/tags/v1.2.0 {'0' * 40}\n",
             )
             self.assertNotEqual(invalid.returncode, 0)
             self.assertIn("must be annotated", invalid.stderr)
 
-            # Published SemVer release tags are immutable: deletions and
-            # replacements of existing remote tags must be refused.
             deleted = subprocess.run(
                 ["bash", ".githooks/pre-push"],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                input=(
-                    f"refs/tags/v1.1.0 {'0' * 40} "
-                    f"refs/tags/v1.1.0 {tag_object}\n"
-                ),
+                cwd=repo, env=env, capture_output=True, text=True,
+                input=f"refs/tags/v1.1.0 {'0' * 40} refs/tags/v1.1.0 {tag_object}\n",
             )
             self.assertNotEqual(deleted.returncode, 0)
             self.assertIn("refusing to delete release tag v1.1.0", deleted.stderr)
 
             replaced = subprocess.run(
                 ["bash", ".githooks/pre-push"],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                input=(
-                    f"refs/tags/v1.2.0 {lightweight_sha} "
-                    f"refs/tags/v1.2.0 {tag_object}\n"
-                ),
+                cwd=repo, env=env, capture_output=True, text=True,
+                input=f"refs/tags/v1.2.0 {lightweight_sha} refs/tags/v1.2.0 {tag_object}\n",
             )
             self.assertNotEqual(replaced.returncode, 0)
             self.assertIn("refusing to replace existing release tag v1.2.0", replaced.stderr)
 
-    def test_release_gitlab_usage_and_check_changelog(self):
-        script = str(ROOT / "scripts/ci/release-gitlab.sh")
+    def test_release_github_usage_and_check_changelog(self):
+        script = str(ROOT / "scripts/ci/release-github.sh")
         usage = subprocess.run([script, "bogus"], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(usage.returncode, 2)
         self.assertIn("verify-release-tag", usage.stderr)
         self.assertIn("check-changelog", usage.stderr)
+        self.assertIn("check-release-absent", usage.stderr)
 
         with tempfile.TemporaryDirectory() as tmp:
             changelog = Path(tmp) / "CHANGELOG.md"
@@ -433,18 +362,13 @@ class TestReleasePipeline(unittest.TestCase):
             for tag in ("v3.0.0-beta.1", "v3.0.0-beta.2"):
                 ok = subprocess.run(
                     [script, "check-changelog", tag, str(changelog)],
-                    cwd=ROOT,
-                    capture_output=True,
-                    text=True,
-                    check=True,
+                    cwd=ROOT, capture_output=True, text=True, check=True,
                 )
                 self.assertIn(f"Verified non-empty CHANGELOG.md section for {tag}", ok.stdout)
             for tag in ("v3.0.0-beta.3", "v9.9.9"):
                 bad = subprocess.run(
                     [script, "check-changelog", tag, str(changelog)],
-                    cwd=ROOT,
-                    capture_output=True,
-                    text=True,
+                    cwd=ROOT, capture_output=True, text=True,
                 )
                 self.assertNotEqual(bad.returncode, 0, tag)
                 self.assertIn(f"no non-empty section for {tag}", bad.stderr)

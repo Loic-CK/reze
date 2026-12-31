@@ -1,0 +1,204 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Pin both refs to @sha256:<digest> from the first ci-builder.yml step summary after merge.
+  CI_LINT_IMAGE: ghcr.io/loic-ck/reze/ci-lint:trixie
+  CI_NATIVE_IMAGE: ghcr.io/loic-ck/reze/ci-native:bullseye
+
+jobs:
+  secret-scan:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Scan workspace for leaked secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          CONFIG_ARG=()
+          if [[ -f .gitleaks.toml ]]; then
+            CONFIG_ARG=(--config /workspace/.gitleaks.toml)
+          fi
+          docker run --rm \
+            -v "${PWD}:/workspace:ro" \
+            -w /workspace \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            dir . "${CONFIG_ARG[@]}" --no-banner --redact --exit-code 1
+
+  check-changes:
+    name: Release line & path check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      skip_native: ${{ steps.skip.outputs.skip_native }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Verify VERSION matches an annotated release tag
+        shell: bash
+        run: ./scripts/ci/check-release-line.sh
+
+      - name: Detect docs/CI-only diffs
+        id: skip
+        shell: bash
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          ./scripts/ci/should-skip-branch-build.sh
+          if [[ -f .ci-skip-native ]]; then
+            echo "skip_native=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip_native=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  hygiene-and-tests:
+    name: Hygiene & unit tests
+    needs: [check-changes]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Ensure ci-lint image is available
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! docker pull "${CI_LINT_IMAGE}"; then
+            echo "[ci] ${CI_LINT_IMAGE} not yet published; building bootstrap target locally..."
+            docker build --platform linux/amd64 --target ci-lint \
+              -f scripts/docker/ci-builder.Dockerfile \
+              -t "${CI_LINT_IMAGE}" .
+          fi
+
+      - name: Run gitops-check and parallel unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "${PWD}:/workspace" \
+            -w /workspace \
+            "${CI_LINT_IMAGE}" \
+            bash -euo pipefail -c '
+              git config --global --add safe.directory /workspace
+              ./scripts/gitops-check.sh --skip-build
+              python3 scripts/ci/run_tests_parallel.py --exclude test_release_pipeline_publish.py --exclude test_ez_compat.py
+            '
+
+  build-and-verify-native:
+    name: Native i386 build, ABI & smoke
+    needs: [check-changes]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Ensure ci-lint image is available
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! docker pull "${CI_LINT_IMAGE}"; then
+            echo "[ci] ${CI_LINT_IMAGE} not yet published; building bootstrap target locally..."
+            docker build --platform linux/amd64 --target ci-lint \
+              -f scripts/docker/ci-builder.Dockerfile \
+              -t "${CI_LINT_IMAGE}" .
+          fi
+
+      - name: Run deferred tests when native build is skipped
+        if: needs.check-changes.outputs.skip_native == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "${PWD}:/workspace" \
+            -w /workspace \
+            "${CI_LINT_IMAGE}" \
+            bash -euo pipefail -c '
+              python3 -m unittest tests/test_release_pipeline_publish.py tests/test_ez_compat.py -v
+            '
+
+      - name: Restore ccache
+        if: needs.check-changes.outputs.skip_native != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-bullseye-${{ hashFiles('scripts/fetch-sdk.sh', 'scripts/lib/paths.sh', 'native/CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-bullseye-${{ hashFiles('scripts/fetch-sdk.sh', 'scripts/lib/paths.sh', 'native/CMakeLists.txt') }}-
+            ccache-bullseye-
+
+      - name: Ensure ci-native image is available
+        if: needs.check-changes.outputs.skip_native != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! docker pull "${CI_NATIVE_IMAGE}"; then
+            echo "[ci] ${CI_NATIVE_IMAGE} not yet published; building bootstrap target locally..."
+            docker build --platform linux/amd64 --target ci-native \
+              -f scripts/docker/ci-builder.Dockerfile \
+              -t "${CI_NATIVE_IMAGE}" .
+          fi
+
+      - name: Build native i386 binaries and run SDK host tests
+        if: needs.check-changes.outputs.skip_native != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::7}"
+          mkdir -p .ccache
+          docker run --rm \
+            -v "${PWD}:/workspace" \
+            -w /workspace \
+            -e CCACHE_DIR=/workspace/.ccache \
+            -e CCACHE_MAXSIZE=250M \
+            -e SHORT_SHA="${SHORT_SHA}" \
+            "${CI_NATIVE_IMAGE}" \
+            bash -euo pipefail -c '
+              git config --global --add safe.directory /workspace
+              ./scripts/ci/build-and-package.sh "${SHORT_SHA}"
+              ccache -s || true
+              if [[ ! -d sdk && -d /opt/reze-sdk ]]; then
+                export REZE_SDK_ROOT=/opt/reze-sdk
+              fi
+              REZE_REQUIRE_SDK_TESTS=1 python3 -m unittest tests.test_bot_vehicles.BotVehiclesTest.test_cpp_train_unblock_cabin_nudge_and_semiclip -v
+            '
+
+      - name: Run native ABI contract and release tarball smoke test
+        if: needs.check-changes.outputs.skip_native != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "${PWD}:/workspace" \
+            -w /workspace \
+            "${CI_LINT_IMAGE}" \
+            bash -euo pipefail -c '
+              python3 -m unittest tests/test_release_pipeline_publish.py -v
+              REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v
+              ./scripts/ci/package-smoke.sh
+            '

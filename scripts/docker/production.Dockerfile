@@ -4,7 +4,7 @@ FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a63
 
 LABEL org.opencontainers.image.title="ReZE dedicated server" \
       org.opencontainers.image.description="Portable x86_64 ReHLDS/ReZE server; Valve HLDS files bootstrap anonymously on first run" \
-      org.opencontainers.image.source="https://gitlab.com/reze-cs/reze"
+      org.opencontainers.image.source="https://github.com/Loic-CK/reze"
 
 RUN dpkg --add-architecture i386 \
     && apt-get update -qq \

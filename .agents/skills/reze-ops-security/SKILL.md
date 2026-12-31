@@ -2,7 +2,7 @@
 name: reze-ops-security
 description: >-
   ReZE FastDL, RPG web bridge, Discord IPC, backups, CI/CD, Docker, and remote SSH safety invariants.
-  Activate when editing scripts/, deploy/, cloudbuild*.yaml, start.sh, update.sh, or SECURITY.md.
+  Activate when editing scripts/, deploy/, .github/workflows/, start.sh, update.sh, or SECURITY.md.
 ---
 
 # ReZE Ops, CI & Security Invariants
@@ -19,7 +19,7 @@ Read this skill before modifying operational scripts, HTTP/IPC handlers, deploym
 ## 2. Health, Backups & CI/CD
 - `/readyz` fails closed (`503 snapshot_absent`) when `discord_server_state.json` is missing (`FASTDL_REQUIRE_SNAPSHOT=0` opt-out for static-only FastDL). `/healthz` returns `X-ReZE-Service: fastdl`.
 - Encrypted backups (`scripts/backup.sh --encrypt`) must use the authenticated `REZEENC1` Encrypt-then-MAC envelope (`PBKDF2-HMAC-SHA256`, `hmac.compare_digest` before decrypt, secrets via `fd`, concurrent stderr drain).
-- Every `build/release/*` artifact produced in `cloudbuild.release.yaml` must have a matching upload step (enforced by `ci-release-artifact-liveness`). Keep CI images digest-pinned (`@sha256:...`).
+- Every `build/release/*` artifact produced in `.github/workflows/release.yml` must have a matching upload step (enforced by `ci-release-artifact-liveness`). Keep CI images digest-pinned (`@sha256:...`).
 - `deploy/reze-fastdl.service` and `deploy/reze-discord.service` run foreground under systemd (`BindsTo`/`PartOf=reze.service`); keep `server.cfg` generated only via `scripts/install/_config.py`.
 - Reopen log fds on `SIGHUP` and `doRollover()` (`scripts/fastdl/fastdl_process.py`).
 

@@ -537,25 +537,16 @@ def collect_pack_files(
     ]
 
 
-def upload_gitlab_package_file(
-    url: str, file_path: str, token: str, user_agent: str
+def publish_github_release_assets(
+    repo: str, tag: str, files: list[str]
 ) -> None:
-    """Upload one file to a GitLab package URL, raising on a non-success HTTP status."""
-    with open(file_path, "rb") as fh:
-        data = fh.read()
-    req = urllib.request.Request(
-        url,
-        data=data,
-        method="PUT",
-        headers={
-            "PRIVATE-TOKEN": token,
-            "User-Agent": user_agent,
-            "Content-Type": "application/octet-stream",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        if resp.status not in (200, 201):
-            raise RuntimeError(f"Upload failed with HTTP {resp.status} for {url}")
+    """Upload asset files to a GitHub Release tag using the authenticated `gh` CLI."""
+    import subprocess
+
+    cmd = ["gh", "release", "upload", tag, "--repo", repo, "--clobber", *files]
+    proc = subprocess.run(cmd, check=False)
+    if proc.returncode != 0:
+        raise RuntimeError(f"gh release upload failed with exit code {proc.returncode}")
 
 
 def cmd_pack_assets(args: argparse.Namespace, api: ModuleType) -> int:
@@ -580,26 +571,16 @@ def cmd_pack_assets(args: argparse.Namespace, api: ModuleType) -> int:
     api.log(f"SHA256: {digest} (wrote {sha_path})")
 
     if args.publish:
-        pkg_base = os.environ.get(
-            "REZE_ASSETS_PACKAGE_URL", api.DEFAULT_ASSETS_PACKAGE_BASE
-        ).rstrip("/")
-        token = os.environ.get("GITLAB_TOKEN", "").strip()
-        tar_url = f"{pkg_base}/{os.path.basename(out_path)}"
-        sha_url = f"{pkg_base}/{os.path.basename(sha_path)}"
-        if token:
-            api.log(
-                f"Publishing {os.path.basename(out_path)} to GitLab "
-                "Generic Package Registry..."
-            )
-            api.upload_gitlab_package_file(tar_url, out_path, token)
-            api.upload_gitlab_package_file(sha_url, sha_path, token)
-            api.log(f"Published: {tar_url}")
+        repo = os.environ.get("REZE_GITHUB_REPO", api.DEFAULT_GITHUB_REPO).strip()
+        tag = os.environ.get("REZE_ASSETS_TAG", api.DEFAULT_ASSETS_TAG).strip()
+        if shutil.which("gh"):
+            api.log(f"Publishing {os.path.basename(out_path)} to GitHub Release {tag} ({repo})...")
+            api.publish_github_release_assets(repo, tag, [out_path, sha_path])
+            api.log(f"Published: https://github.com/{repo}/releases/tag/{tag}")
         else:
             print(
-                f"GITLAB_TOKEN is not set. Publish manually with:\n"
-                f'  curl --fail --header "PRIVATE-TOKEN: $GITLAB_TOKEN" '
-                f'--upload-file "{out_path}" "{tar_url}" && \\\n'
-                f'  curl --fail --header "PRIVATE-TOKEN: $GITLAB_TOKEN" '
-                f'--upload-file "{sha_path}" "{sha_url}"'
+                "gh CLI not found. Publish manually with:\n"
+                f'  gh release upload "{tag}" --repo "{repo}" --clobber '
+                f'"{out_path}" "{sha_path}"'
             )
     return 0

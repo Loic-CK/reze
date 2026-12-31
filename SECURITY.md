@@ -9,19 +9,16 @@ ReZE is currently in **prerelease** (`beta` / `rc`). Only the active release lin
 | Active release line (latest release tracked in [`VERSION`](VERSION)) | Yes |
 | Earlier beta/RC tags and historical `1.x` / `2.x` tags | No |
 
-Security fixes are backported only to the active line. Upgrade to the latest published release on [GitLab Releases](https://gitlab.com/reze-cs/reze/-/releases) or the matching container tag (`:beta`, `:rc`, or `:latest` for stable releases).
+Security fixes are backported only to the active line. Upgrade to the latest published release on [GitHub Releases](https://github.com/Loic-CK/reze/releases) or the matching container tag (`:beta`, `:rc`, or `:latest` for stable releases).
 
 ## Reporting a Vulnerability
 
 **Do not open a public issue or pull request for security vulnerabilities.**
 
-Report vulnerabilities privately using a **GitLab Confidential Issue**:
+Report vulnerabilities privately using **GitHub Private Vulnerability Reporting**:
 
-1. Open [New Issue on GitLab](https://gitlab.com/reze-cs/reze/-/issues/new).
-2. Check **This issue is confidential and should only be visible to team members with at least Reporter access**.
-3. Describe the affected component, impact, ReZE version (`VERSION` / `reze_status`), and minimal reproduction steps.
-
-Do not report security issues on GitHub — the GitHub repository is a read-only mirror with Issues disabled.
+1. Open [Security Advisories on GitHub](https://github.com/Loic-CK/reze/security/advisories/new).
+2. Describe the affected component, impact, ReZE version (`VERSION` / `reze_status`), and minimal reproduction steps.
 
 > **Never include real secrets** (RCON passwords, Discord bot tokens, webhook URLs, API keys, service-account credentials, or private keys) in reports, logs, or screenshots. Reproduce against an isolated staging port (`27099`) rather than a live server (`27015`).
 

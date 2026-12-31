@@ -1,10 +1,4 @@
-"""Contract and behavior tests for ReZE release publishing and hardening.
-
-Covers Generic Package and SBOM upload gates, release creation, Cloud Build
-release DAG, Renovate config, reproducible packaging, and deploy manifests.
-Split from tests/test_release_pipeline.py (AGENTS.md §6 file-size ceiling);
-discovery pattern test_*.py picks it up automatically.
-"""
+"""Contract and behavior tests for ReZE GitHub release publishing and hardening."""
 
 from __future__ import annotations
 
@@ -12,224 +6,82 @@ import http.server
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import threading
 import unittest
+from urllib.parse import parse_qs, urlparse
+
+import yaml
 
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 class TestReleasePipelinePublish(unittest.TestCase):
-    def test_upload_packages_gates_on_changelog_and_existing_package(self):
+    def test_create_release_gates_and_uploads_six_assets(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
         release_tag = f"v{version}"
-
-        class PackageHandler(http.server.BaseHTTPRequestHandler):
-            package_exists = True
-
-            def do_GET(self):  # noqa: N802
-                if "/packages" not in self.path:
-                    self.send_response(404)
-                    self.end_headers()
-                    return
-                packages = (
-                    [{
-                        "name": "reze-native",
-                        "version": release_tag,
-                        "package_type": "generic",
-                    }]
-                    if type(self).package_exists
-                    else []
-                )
-                body = json.dumps(packages).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def do_PUT(self):  # noqa: N802
-                self.send_response(404)
-                self.end_headers()
-
-            def log_message(self, format, *args):  # noqa: A002
-                pass
-
-        server = http.server.HTTPServer(("127.0.0.1", 0), PackageHandler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        env = {
-            **os.environ,
-            "GITLAB_API_URL": f"http://127.0.0.1:{server.server_address[1]}",
-            "GITLAB_TOKEN": "test-token",
-        }
-        try:
-            # 1. Tags without a real CHANGELOG.md section never upload.
-            missing = subprocess.run(
-                [
-                    str(ROOT / "scripts/ci/release-gitlab.sh"),
-                    "upload-packages",
-                    "v9.9.9",
-                ],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(missing.returncode, 0)
-            self.assertIn("no non-empty section for v9.9.9", missing.stderr)
-
-            # 2. Published Generic Package versions are immutable.
-            dupe = subprocess.run(
-                [
-                    str(ROOT / "scripts/ci/release-gitlab.sh"),
-                    "upload-packages",
-                    release_tag,
-                ],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(dupe.returncode, 0)
-            self.assertIn("already exists", dupe.stderr)
-
-            # 3. With no existing package the gate passes and the upload loop
-            # proceeds (it then fails on missing local artifacts, never on the
-            # gate checks).
-            PackageHandler.package_exists = False
-            advanced = subprocess.run(
-                [
-                    str(ROOT / "scripts/ci/release-gitlab.sh"),
-                    "upload-packages",
-                    release_tag,
-                ],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(advanced.returncode, 0)
-            self.assertNotIn("already exists", advanced.stderr)
-            self.assertNotIn("no non-empty section", advanced.stderr)
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=2)
-
-    def test_upload_packages_filters_and_paginates_immutability_check(self):
-        from urllib.parse import parse_qs, urlparse
-
-        version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        release_tag = f"v{version}"
-        requests: list[dict[str, list[str]]] = []
-        mode = {"name": "header_page2_hit"}
-
-        class PagedHandler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):  # noqa: N802
-                parsed = urlparse(self.path)
-                qs = parse_qs(parsed.query)
-                requests.append(qs)
-                page = int(qs.get("page", ["1"])[0])
-                hit = {"name": "reze-native", "version": release_tag, "package_type": "generic"}
-                filler = [{"name": f"other-{i}", "version": "v1.0.0"} for i in range(100)]
-                next_hdr = ""
-                send_next_hdr = True
-                if mode["name"] == "header_page2_hit":
-                    payload = filler if page == 1 else [hit]
-                    next_hdr = "2" if page == 1 else ""
-                elif mode["name"] == "header_page2_empty":
-                    payload = filler if page == 1 else []
-                    next_hdr = "2" if page == 1 else ""
-                else:  # fallback without X-Next-Page header
-                    send_next_hdr = False
-                    payload = filler if page == 1 else [hit]
-                body = json.dumps(payload).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                if send_next_hdr:
-                    self.send_header("X-Next-Page", next_hdr)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, format, *args):  # noqa: A002
-                pass
-
-        server = http.server.HTTPServer(("127.0.0.1", 0), PagedHandler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        env = {
-            **os.environ,
-            "GITLAB_API_URL": f"http://127.0.0.1:{server.server_address[1]}",
-            "GITLAB_TOKEN": "test-token",
-        }
-        script = str(ROOT / "scripts/ci/release-gitlab.sh")
-        try:
-            for case, expect_collision in (
-                ("header_page2_hit", True),
-                ("fallback_no_header_page2_hit", True),
-                ("header_page2_empty", False),
-            ):
-                requests.clear()
-                mode["name"] = case
-                proc = subprocess.run(
-                    [script, "upload-packages", release_tag],
-                    cwd=ROOT,
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertNotEqual(proc.returncode, 0, case)
-                self.assertEqual(len(requests), 2, f"{case}: {requests}")
-                for idx, qs in enumerate(requests, start=1):
-                    self.assertEqual(qs.get("package_type"), ["generic"])
-                    self.assertEqual(qs.get("package_name"), ["reze-native"])
-                    self.assertEqual(qs.get("package_version"), [release_tag])
-                    self.assertEqual(qs.get("page"), [str(idx)])
-                if expect_collision:
-                    self.assertIn("already exists", proc.stderr, case)
-                else:
-                    self.assertNotIn("already exists", proc.stderr, case)
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=2)
-
-    def test_create_release_put_uses_url_encode_helper(self):
-        version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        release_tag = f"v{version}"
-        script_text = (ROOT / "scripts/ci/release-gitlab.sh").read_text(encoding="utf-8")
-        self.assertIn('encoded_tag="$(url_encode "$tag")"', script_text)
-        self.assertIn('"${releases_url}/${encoded_tag}"', script_text)
-        self.assertNotIn('"${releases_url}/${tag}"', script_text)
-
-        # Verify url_encode itself percent-encodes reserved characters.
-        fn_block = script_text.split("url_encode() {", 1)[1].split("\n}\n", 1)[0]
-        encoded = subprocess.run(
-            ["bash", "-c", f"url_encode() {{{fn_block}\n}}\nurl_encode 'v1.0.0+rc/1 a'"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        self.assertEqual(encoded, "v1.0.0%2Brc%2F1%20a")
-
-        calls: list[tuple[str, str]] = []
-        post_bodies: list[dict] = []
+        state = {"exists": True, "fail_upload_idx": -1, "upload_count": 0}
+        created_bodies: list[dict] = []
+        patched_bodies: list[tuple[str, dict]] = []
+        deleted_paths: list[str] = []
+        uploaded_names: list[str] = []
 
         class ReleaseHandler(http.server.BaseHTTPRequestHandler):
-            def do_POST(self):  # noqa: N802
-                calls.append(("POST", self.path))
-                raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-                post_bodies.append(json.loads(raw.decode("utf-8")))
-                self.send_response(409)
+            def do_GET(self):  # noqa: N802
+                code = 200 if state["exists"] else 404
+                body = b'{"tag_name":"exists"}' if state["exists"] else b'{"message":"Not Found"}'
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
+                self.wfile.write(body)
 
-            def do_PUT(self):  # noqa: N802
-                calls.append(("PUT", self.path))
-                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            def do_POST(self):  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length)
+                parsed = urlparse(self.path)
+                if parsed.path.endswith("/releases"):
+                    created_bodies.append(json.loads(raw.decode("utf-8")))
+                    upload_url = f"http://127.0.0.1:{server.server_address[1]}/upload/assets{{?name,label}}"
+                    body = json.dumps({"id": 42, "upload_url": upload_url}).encode("utf-8")
+                    self.send_response(201)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif parsed.path == "/upload/assets":
+                    idx = state["upload_count"]
+                    state["upload_count"] += 1
+                    if idx == state["fail_upload_idx"]:
+                        self.send_response(500)
+                        self.send_header("Content-Length", "2")
+                        self.end_headers()
+                        self.wfile.write(b"{}")
+                        return
+                    qs = parse_qs(parsed.query)
+                    uploaded_names.extend(qs.get("name", []))
+                    self.send_response(201)
+                    self.send_header("Content-Length", "2")
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def do_PATCH(self):  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length)
+                patched_bodies.append((self.path, json.loads(raw.decode("utf-8"))))
                 self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def do_DELETE(self):  # noqa: N802
+                deleted_paths.append(self.path)
+                self.send_response(204)
                 self.end_headers()
 
             def log_message(self, format, *args):  # noqa: A002
@@ -238,78 +90,120 @@ class TestReleasePipelinePublish(unittest.TestCase):
         server = http.server.HTTPServer(("127.0.0.1", 0), ReleaseHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        desc_path = ROOT / "build/release/release_description.md"
-        existed = desc_path.exists()
-        prev_desc = desc_path.read_bytes() if existed else None
+        rel_dir = ROOT / "build/release"
+        rel_dir_existed = rel_dir.exists()
+        expected_files = [
+            f"reze-native-{release_tag}.tar.gz",
+            f"reze-native-{release_tag}.tar.gz.sha256",
+            "reze_mm_i386.so",
+            "SHA256SUMS.txt",
+            f"reze-server-{release_tag}.cdx.json",
+            f"reze-server-{release_tag}.cdx.json.sha256",
+        ]
+        created_tmp: list[Path] = []
         env = {
             **os.environ,
-            "GITLAB_API_URL": f"http://127.0.0.1:{server.server_address[1]}",
-            "GITLAB_TOKEN": "test-token",
+            "GITHUB_API_URL": f"http://127.0.0.1:{server.server_address[1]}",
+            "GITHUB_TOKEN": "test-token",
         }
+        script = str(ROOT / "scripts/ci/release-github.sh")
         try:
-            proc = subprocess.run(
-                [str(ROOT / "scripts/ci/release-gitlab.sh"), "create-release", release_tag],
+            # 1. Refuses tags without non-empty CHANGELOG section.
+            missing_cl = subprocess.run(
+                [script, "create-release", "v9.9.9"],
+                cwd=ROOT, env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(missing_cl.returncode, 0)
+            self.assertIn("no non-empty section for v9.9.9", missing_cl.stderr)
+
+            # 2. Refuses immutable existing release.
+            dupe = subprocess.run(
+                [script, "create-release", release_tag],
+                cwd=ROOT, env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(dupe.returncode, 0)
+            self.assertIn("already exists", dupe.stderr)
+
+            # 3. Fails when artifacts are missing.
+            state["exists"] = False
+            missing_art = subprocess.run(
+                [script, "create-release", release_tag],
+                cwd=ROOT, env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(missing_art.returncode, 0)
+            self.assertIn("missing or empty", missing_art.stderr)
+
+            # 4. Mid-upload failure deletes draft instead of publishing half-populated release.
+            rel_dir.mkdir(parents=True, exist_ok=True)
+            for fname in expected_files:
+                fp = rel_dir / fname
+                if not fp.exists():
+                    fp.write_text("fixture\n", encoding="utf-8")
+                    created_tmp.append(fp)
+            state["fail_upload_idx"] = 2
+            failed_upload = subprocess.run(
+                [script, "create-release", release_tag],
+                cwd=ROOT, env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(failed_upload.returncode, 0)
+            self.assertIn("removing draft 42", failed_upload.stderr)
+            self.assertTrue(created_bodies[0]["draft"])
+            self.assertEqual(patched_bodies, [])
+            self.assertEqual(deleted_paths, ["/repos/Loic-CK/reze/releases/42"])
+
+            # 5. Clean create posts draft, uploads all 6 assets, then PATCHes draft=False.
+            state["fail_upload_idx"] = -1
+            state["upload_count"] = 0
+            created_bodies.clear()
+            uploaded_names.clear()
+            deleted_paths.clear()
+            ok = subprocess.run(
+                [script, "create-release", release_tag],
                 cwd=ROOT, env=env, capture_output=True, text=True, check=True,
             )
-            self.assertIn(f"Updated GitLab Release {release_tag}", proc.stdout)
-            self.assertEqual(
-                calls,
-                [
-                    ("POST", "/projects/reze-cs%2Freze/releases"),
-                    ("PUT", f"/projects/reze-cs%2Freze/releases/{release_tag}"),
-                ],
-            )
-            link_urls = [item["url"] for item in post_bodies[0]["assets"]["links"]]
-            self.assertTrue(any(u.endswith(f"/reze-server-sbom/{release_tag}/reze-server-{release_tag}.cdx.json") for u in link_urls))
-            self.assertTrue(any(u.endswith(f"/reze-server-sbom/{release_tag}/reze-server-{release_tag}.cdx.json.sha256") for u in link_urls))
+            self.assertIn(f"Published GitHub Release {release_tag} with 6 verified assets", ok.stdout)
+            self.assertEqual(len(created_bodies), 1)
+            self.assertEqual(created_bodies[0]["tag_name"], release_tag)
+            self.assertTrue(created_bodies[0]["draft"])
+            self.assertEqual(created_bodies[0]["prerelease"], "-" in release_tag)
+            self.assertEqual(uploaded_names, expected_files)
+            self.assertEqual(len(patched_bodies), 1)
+            self.assertEqual(patched_bodies[0][0], "/repos/Loic-CK/reze/releases/42")
+            self.assertFalse(patched_bodies[0][1]["draft"])
+            self.assertEqual(deleted_paths, [])
         finally:
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
-            if existed and prev_desc is not None:
-                desc_path.write_bytes(prev_desc)
-            elif not existed and desc_path.exists():
-                desc_path.unlink()
+            for fp in created_tmp:
+                fp.unlink(missing_ok=True)
+            desc = rel_dir / "release_description.md"
+            if desc.exists() and not rel_dir_existed:
+                desc.unlink(missing_ok=True)
+            if not rel_dir_existed and rel_dir.exists() and not any(rel_dir.iterdir()):
+                rel_dir.rmdir()
 
-    def test_cloudbuild_release_dag_gates_abi_and_publish(self):
-        import ast
-        import re
+    def test_release_workflow_gates_abi_scan_sbom_and_publish(self):
+        wf_path = ROOT / ".github/workflows/release.yml"
+        text = wf_path.read_text(encoding="utf-8")
+        data = yaml.safe_load(text)
+        self.assertEqual(data["permissions"], {"contents": "write", "packages": "write"})
+        on_cfg = data.get("on", data.get(True))
+        self.assertEqual(on_cfg["push"]["tags"], ["v*"])
+        self.assertEqual(data["env"]["GHCR_IMAGE_PREFIX"], "ghcr.io/loic-ck/reze")
 
-        text = (ROOT / "cloudbuild.release.yaml").read_text(encoding="utf-8")
-        steps: dict[str, str] = {}
-        chunks = re.split(r"(?m)^  - id: '([^']+)'\s*$", text)
-        for i in range(1, len(chunks), 2):
-            steps[chunks[i]] = chunks[i + 1]
+        steps = data["jobs"]["release"]["steps"]
+        for step in steps:
+            uses = step.get("uses")
+            if uses and not uses.startswith("./"):
+                self.assertRegex(uses, r"@[0-9a-f]{40}$", f"Unpinned action: {uses}")
 
-        def wait_for(step_id: str) -> set[str]:
-            m = re.search(r"(?m)^\s*waitFor:\s*(\[.*\])\s*$", steps[step_id])
-            self.assertIsNotNone(m, f"Missing waitFor on {step_id}")
-            return set(ast.literal_eval(m.group(1)))
+        names = [s["name"] for s in steps]
+        self.assertLess(names.index("Verify annotated SemVer tag, changelog & immutability"), names.index("Build native i386 release tarball"))
+        self.assertLess(names.index("Run tarball smoke test and native ABI contract"), names.index("Build, boot-smoke, scan, SBOM & push server image"))
+        self.assertLess(names.index("Build, boot-smoke, scan, SBOM & push server image"), names.index("Publish GitHub Release with verified assets and SBOM"))
 
-        wave1 = {sid for sid in steps if wait_for(sid) == {"-"}}
-        self.assertEqual(
-            wave1,
-            {"hygiene-and-tests", "build-native", "fetch-assets", "verify-release-tag", "check-changelog"},
-        )
-        self.assertEqual(wait_for("package-smoke"), {"build-native"})
-        self.assertEqual(wait_for("native-abi-contract"), {"build-native"})
-        self.assertIn(
-            "REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v",
-            steps["native-abi-contract"],
-        )
-        self.assertIn("ci-lint:trixie", steps["native-abi-contract"])
-        self.assertIn("ci-lint:trixie", steps["check-changelog"])
-        self.assertIn("check-changelog", steps["check-changelog"])
-        self.assertIn("upload-packages", wait_for("publish-server-image"))
-        self.assertIn("native-abi-contract", wait_for("publish-server-image"))
-        self.assertIn("check-changelog", wait_for("publish-server-image"))
-        self.assertIn("native-abi-contract", wait_for("upload-packages"))
-        self.assertIn("check-changelog", wait_for("upload-packages"))
-        self.assertEqual(wait_for("upload-sbom"), {"publish-server-image"})
-        self.assertIn("upload-sbom", steps["upload-sbom"])
-        self.assertEqual(wait_for("release-gitlab"), {"upload-packages", "publish-server-image", "upload-sbom"})
-
-        publish = steps["publish-server-image"]
+        publish = next(s["run"] for s in steps if s["name"] == "Build, boot-smoke, scan, SBOM & push server image")
         build_idx = publish.index("docker build")
         smoke_idx = publish.index("--entrypoint /bin/sh")
         trivy_idx = publish.index("ghcr.io/aquasecurity/trivy:")
@@ -323,7 +217,7 @@ class TestReleasePipelinePublish(unittest.TestCase):
             "--cap-drop ALL",
             "--security-opt no-new-privileges",
             "--network none",
-            'test "$$(id -u)" = "1000"',
+            'test "$(id -u)" = "1000"',
             "test -x /usr/local/bin/reze-entrypoint",
             "bash -n /usr/local/bin/reze-entrypoint",
             "/opt/reze-seed/hlds/cstrike/addons/reze/dlls/reze_mm_i386.so",
@@ -337,9 +231,8 @@ class TestReleasePipelinePublish(unittest.TestCase):
             "--severity CRITICAL,HIGH",
             "--exit-code 1",
             "-o cyclonedx-json",
-            "build/release/reze-server-$${TAG_NAME}.cdx.json",
-            "build/release/reze-server-$${TAG_NAME}.cdx.json.sha256",
-            "sha256sum \"reze-server-$${TAG_NAME}.cdx.json\"",
+            "build/release/reze-server-${TAG_NAME}.cdx.json",
+            "build/release/reze-server-${TAG_NAME}.cdx.json.sha256",
         ):
             self.assertIn(token, publish)
         self.assertRegex(
@@ -350,13 +243,9 @@ class TestReleasePipelinePublish(unittest.TestCase):
             publish,
             r"ghcr\.io/anchore/syft:v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}",
         )
-        # Validate rendered shell syntax (Cloud Build unescapes $$ -> $).
-        script_body = publish.split("- |\n", 1)[1].replace("$$", "$")
-        subprocess.run(["bash", "-n"], input=script_body, text=True, check=True)
+        subprocess.run(["bash", "-n"], input=publish, text=True, check=True)
 
     def test_renovate_config_valid_and_matches_repo_pins(self):
-        import re
-
         cfg = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))
         self.assertEqual(cfg["$schema"], "https://docs.renovatebot.com/renovate-schema.json")
         self.assertIn("config:recommended", cfg["extends"])
@@ -371,9 +260,8 @@ class TestReleasePipelinePublish(unittest.TestCase):
         sample_files = {
             "scripts/fetch-sdk.sh": (ROOT / "scripts/fetch-sdk.sh").read_text(encoding="utf-8"),
             "scripts/install_assets.py": (ROOT / "scripts/install_assets.py").read_text(encoding="utf-8"),
-            "cloudbuild.yaml": (ROOT / "cloudbuild.yaml").read_text(encoding="utf-8"),
-            "cloudbuild.release.yaml": (ROOT / "cloudbuild.release.yaml").read_text(encoding="utf-8"),
-            "cloudbuild.sonar.yaml": (ROOT / "cloudbuild.sonar.yaml").read_text(encoding="utf-8"),
+            ".github/workflows/ci.yml": (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"),
+            ".github/workflows/release.yml": (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"),
         }
         matched_total = 0
         for mgr in cfg["customManagers"]:
@@ -437,8 +325,6 @@ class TestReleasePipelinePublish(unittest.TestCase):
             self.assertIn(token, build)
 
     def test_deploy_manifests_are_hardened(self):
-        import yaml
-
         compose = yaml.safe_load((ROOT / "deploy/compose.yaml").read_text(encoding="utf-8"))
         reze = compose["services"]["reze"]
         self.assertIs(reze["init"], True)
@@ -487,89 +373,6 @@ class TestReleasePipelinePublish(unittest.TestCase):
                 self.assertIn(line, companion, name)
             exec_line = next(line for line in companion.splitlines() if line.startswith("ExecStart="))
             self.assertNotIn("--daemon", exec_line, name)
-
-    def test_upload_sbom_checks_immutability_and_uploads_pair(self):
-        version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        release_tag = f"v{version}"
-        uploads: list[tuple[str, bytes]] = []
-        state = {"exists": True}
-
-        class SbomHandler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):  # noqa: N802
-                payload = (
-                    [{"name": "reze-server-sbom", "version": release_tag, "package_type": "generic"}]
-                    if state["exists"]
-                    else []
-                )
-                body = json.dumps(payload).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def do_PUT(self):  # noqa: N802
-                length = int(self.headers.get("Content-Length", "0"))
-                uploads.append((self.path, self.rfile.read(length)))
-                self.send_response(201)
-                self.end_headers()
-
-            def log_message(self, format, *args):  # noqa: A002
-                pass
-
-        server = http.server.HTTPServer(("127.0.0.1", 0), SbomHandler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        rel_dir = ROOT / "build/release"
-        rel_dir_existed = rel_dir.exists()
-        sbom = rel_dir / f"reze-server-{release_tag}.cdx.json"
-        sbom_sha = rel_dir / f"reze-server-{release_tag}.cdx.json.sha256"
-        env = {
-            **os.environ,
-            "GITLAB_API_URL": f"http://127.0.0.1:{server.server_address[1]}",
-            "GITLAB_TOKEN": "test-token",
-        }
-        script = str(ROOT / "scripts/ci/release-gitlab.sh")
-        try:
-            dupe = subprocess.run(
-                [script, "upload-sbom", release_tag],
-                cwd=ROOT, env=env, capture_output=True, text=True,
-            )
-            self.assertNotEqual(dupe.returncode, 0)
-            self.assertIn("reze-server-sbom", dupe.stderr)
-            self.assertIn("already exists", dupe.stderr)
-
-            state["exists"] = False
-            missing = subprocess.run(
-                [script, "upload-sbom", release_tag],
-                cwd=ROOT, env=env, capture_output=True, text=True,
-            )
-            self.assertNotEqual(missing.returncode, 0)
-            self.assertIn("missing or empty", missing.stderr)
-
-            rel_dir.mkdir(parents=True, exist_ok=True)
-            sbom.write_text('{"bomFormat":"CycloneDX"}\n', encoding="utf-8")
-            sbom_sha.write_text(f"{'0' * 64}  {sbom.name}\n", encoding="utf-8")
-            ok = subprocess.run(
-                [script, "upload-sbom", release_tag],
-                cwd=ROOT, env=env, capture_output=True, text=True, check=True,
-            )
-            self.assertIn(sbom.name, ok.stdout)
-            self.assertEqual(
-                [p for p, _ in uploads],
-                [
-                    f"/projects/reze-cs%2Freze/packages/generic/reze-server-sbom/{release_tag}/{sbom.name}",
-                    f"/projects/reze-cs%2Freze/packages/generic/reze-server-sbom/{release_tag}/{sbom_sha.name}",
-                ],
-            )
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=2)
-            sbom.unlink(missing_ok=True)
-            sbom_sha.unlink(missing_ok=True)
-            if not rel_dir_existed and rel_dir.exists() and not any(rel_dir.iterdir()):
-                rel_dir.rmdir()
 
 
 if __name__ == "__main__":

@@ -239,7 +239,7 @@ class DockerTest(unittest.TestCase):
     def test_production_image_is_release_driven_and_first_run_bootstraps_steam(self):
         dockerfile = (ROOT / "scripts/docker/production.Dockerfile").read_text()
         entrypoint = (ROOT / "scripts/docker/production-entrypoint.sh").read_text()
-        ci = (ROOT / "cloudbuild.release.yaml").read_text()
+        ci = (ROOT / ".github/workflows/release.yml").read_text()
         self.assertIn("build/docker/reze-native.tar.gz", dockerfile)
         self.assertIn("build/docker/reze-assets.tar.gz", dockerfile)
         self.assertIn("install-stack", dockerfile)
@@ -268,9 +268,9 @@ class DockerTest(unittest.TestCase):
         self.assertIn('--exclude="/cstrike/addons/reze/configs/custom/"', entrypoint)
         self.assertIn("rsync -a --delete", entrypoint)
         self.assertIn('--filter="protect /custom/**"', entrypoint)
-        self.assertIn('server:$${CHANNEL_TAG}', ci)
-        self.assertIn('CHANNEL_TAG=latest', ci)
-        self.assertIn("publish-server-image", ci)
+        self.assertIn('${IMAGE}:${CHANNEL_TAG}', ci)
+        self.assertIn('CHANNEL_TAG="latest"', ci)
+        self.assertIn("Build, boot-smoke, scan, SBOM & push server image", ci)
         # Stable install-stack/install-assets layer must precede volatile reze-native.tar.gz
         self.assertLess(
             dockerfile.index("install-assets"),
@@ -541,8 +541,8 @@ class DockerTest(unittest.TestCase):
             prod.index("configure-cstrike"),
         )
 
-        # cloudbuild.release.yaml must verify every file under /opt/reze-seed is readable as UID 1000
-        release_ci = (ROOT / "cloudbuild.release.yaml").read_text(encoding="utf-8")
+        # .github/workflows/release.yml must verify every file under /opt/reze-seed is readable as UID 1000
+        release_ci = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         self.assertIn('find /opt/reze-seed ! -readable', release_ci)
 
         # Dockerfile: server-base on digest-pinned trixie-slim; node/dev/cross stay on bullseye-slim

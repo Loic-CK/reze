@@ -30,8 +30,8 @@ Paths & Portability:
                                  (default: repo root, or REZE_HLDS_ROOT)
   --pack-assets [out.tar.gz]     Bundle local custom models/maps from hlds/cstrike/
                                  into a portable .tar.gz (+ .sha256) and exit
-  --publish-assets               Pack assets and upload to GitLab Generic Packages
-                                 (uses GITLAB_TOKEN if set, else prints curl cmd)
+  --publish-assets               Pack assets and upload to GitHub Releases
+                                 (uses authenticated gh CLI, else prints cmd)
 
 System & Execution Control:
   --install-deps                 Force installing OS packages (even if tools exist)
@@ -49,7 +49,7 @@ System & Execution Control:
   -h, --help                     Show this help message
 
 Mirror Environment Overrides:
-  REZE_YAPB_MIRROR_URL           Custom YaPB tarball URL tried before the default GitLab mirror
+  REZE_YAPB_MIRROR_URL           Custom YaPB tarball URL tried before the default GitHub mirror
   REZE_ASSETS_URL                Override pre-packed custom assets bundle URL
   REZE_ASSETS_SHA256             Required SHA-256 when REZE_ASSETS_URL overrides the default
 EOF

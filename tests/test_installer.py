@@ -43,7 +43,7 @@ class InstallerTest(unittest.TestCase):
                 fh.write("3.0.0-beta.1\n")
             cache_dir = os.path.join(tmp, "cache")
             api = mock.Mock()
-            api.DEFAULT_GITLAB_PROJECT_ID = "project"
+            api.DEFAULT_GITHUB_REPO = "Loic-CK/reze"
             api.download_file.return_value = False
 
             with self.assertRaisesRegex(
@@ -78,7 +78,7 @@ class InstallerTest(unittest.TestCase):
                 fh.write("3.0.0-beta.2\n")
             cache_dir = os.path.join(tmp, "cache")
             api = mock.Mock()
-            api.DEFAULT_GITLAB_PROJECT_ID = "project"
+            api.DEFAULT_GITHUB_REPO = "Loic-CK/reze"
 
             def fake_download(url, dest, **kwargs):
                 if url.endswith("SHA256SUMS.txt"):

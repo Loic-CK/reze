@@ -11,7 +11,7 @@ Docker Desktop on Apple Silicon cannot run 32-bit HLDS/Steam binaries. Use `scri
 | `./scripts/mac-dev.sh` (Lima `x86_64` + Hybrid Hypervisor) | **Supported (functional dev)** | Full `x86_64` guest kernel with `ia32` support; ARM64 cross-compiles C++ cleanly. |
 | Docker Desktop (Apple VZ + Rosetta or Docker VMM) | **Unsupported at runtime** | Rosetta translates `ELF64` (`x86_64`) only; `ELF32` (`i386`) falls back to `qemu-i386` and crashes in `steamclient.so`. |
 | Plain QEMU TCG (Colima/Lima/UTM) | **Too slow** | Emulation latency trips 25/80/500 ms watchdogs. |
-| Native Linux `x86_64` (host, Docker, or Cloud Build) | **Authoritative** | Required for timing budgets, performance checks, and releases. |
+| Native Linux `x86_64` (host, Docker, or GitHub Actions) | **Authoritative** | Required for timing budgets, performance checks, and releases. |
 
 ### Why Docker Desktop fails
 

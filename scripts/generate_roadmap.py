@@ -28,7 +28,7 @@ from typing import Any
 sys.dont_write_bytecode = True
 
 RE_PROJECT = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-RE_GITLAB_URL = re.compile(r"^https://gitlab\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+RE_GITHUB_URL = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 RE_LABEL = re.compile(r"^[a-z0-9_-]+::[a-z0-9_-]+$")
 RE_HEX_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 RE_MILESTONE_ID = re.compile(
@@ -36,7 +36,7 @@ RE_MILESTONE_ID = re.compile(
 )
 RE_ITEM_ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 RE_SPEC_PATH = re.compile(r"^roadmap/specs/[a-z0-9]+(-[a-z0-9]+)*\.md$")
-RE_MR_URL = re.compile(r"^https://gitlab\.com/.+/-/merge_requests/[0-9]+$")
+RE_PR_URL = re.compile(r"^https://github\.com/.+/pull/[0-9]+$")
 
 VALID_MILESTONE_STATES = frozenset({"active", "closed"})
 VALID_MILESTONE_HORIZONS = frozenset({"present-proof", "future-proof", "mixed"})
@@ -113,9 +113,9 @@ def validate_roadmap(data: dict[str, Any], root: Path) -> list[str]:
     if not isinstance(project, str) or not RE_PROJECT.match(project):
         errors.append(f"Invalid project slug: {project!r}")
 
-    gitlab_url = data.get("gitlab_url")
-    if not isinstance(gitlab_url, str) or not RE_GITLAB_URL.match(gitlab_url):
-        errors.append(f"Invalid gitlab_url: {gitlab_url!r}")
+    github_url = data.get("github_url")
+    if not isinstance(github_url, str) or not RE_GITHUB_URL.match(github_url):
+        errors.append(f"Invalid github_url: {github_url!r}")
 
     # Labels
     labels = data.get("labels")
@@ -178,9 +178,9 @@ def validate_roadmap(data: dict[str, Any], root: Path) -> list[str]:
             max_items = ms.get("max_items")
             if not isinstance(max_items, int) or isinstance(max_items, bool) or not (1 <= max_items <= 8):
                 errors.append(f"Milestone {ms_id}: max_items must be an int in 1..8")
-            gid = ms.get("gitlab_id")
-            if gid is not None and (not isinstance(gid, int) or isinstance(gid, bool) or gid < 1):
-                errors.append(f"Milestone {ms_id}: gitlab_id must be null or positive int")
+            gmid = ms.get("github_milestone")
+            if gmid is not None and (not isinstance(gmid, int) or isinstance(gmid, bool) or gmid < 1):
+                errors.append(f"Milestone {ms_id}: github_milestone must be null or positive int")
 
     # Items
     items = data.get("items")
@@ -227,13 +227,13 @@ def validate_roadmap(data: dict[str, Any], root: Path) -> list[str]:
             if not isinstance(item.get("playtest_required"), bool):
                 errors.append(f"Item {item_id}: playtest_required must be a boolean")
 
-            giid = item.get("gitlab_iid")
-            if giid is not None and (not isinstance(giid, int) or isinstance(giid, bool) or giid < 1):
-                errors.append(f"Item {item_id}: gitlab_iid must be null or positive int")
+            gissue = item.get("github_issue")
+            if gissue is not None and (not isinstance(gissue, int) or isinstance(gissue, bool) or gissue < 1):
+                errors.append(f"Item {item_id}: github_issue must be null or positive int")
 
-            mr_url = item.get("mr_url")
-            if mr_url is not None and (not isinstance(mr_url, str) or not RE_MR_URL.match(mr_url)):
-                errors.append(f"Item {item_id}: mr_url must be null or valid GitLab MR URL")
+            pr_url = item.get("pr_url")
+            if pr_url is not None and (not isinstance(pr_url, str) or not RE_PR_URL.match(pr_url)):
+                errors.append(f"Item {item_id}: pr_url must be null or valid GitHub PR URL")
 
             spec_path = item.get("spec_path")
             if status in SPEC_REQUIRED_STATUSES and not spec_path:
@@ -287,7 +287,7 @@ def _escape_md_cell(text: str) -> str:
 
 def render_roadmap_markdown(data: dict[str, Any]) -> str:
     """Render deterministic docs/ROADMAP.md from roadmap/roadmap.json."""
-    gitlab_url = data["gitlab_url"].rstrip("/")
+    github_url = data["github_url"].rstrip("/")
     milestones = data["milestones"]
     items = data["items"]
 
@@ -309,7 +309,7 @@ def render_roadmap_markdown(data: dict[str, Any]) -> str:
         "",
         "Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Future-Proof `v3.1+` / `v3.2+` resilience). "
         "Authored in Git (`roadmap/roadmap.json` + Just-in-Time AI specs under `roadmap/specs/`), synced one-way to "
-        f"[GitLab Milestones & Issues]({gitlab_url}/-/issues?label_name%5B%5D=managed%3A%3Aroadmap), and published at "
+        f"[GitHub Milestones & Issues]({github_url}/issues?q=label%3Amanaged%3A%3Aroadmap), and published at "
         "[reze.lolocloud.xyz/roadmap](https://reze.lolocloud.xyz/roadmap).",
         "",
         "## Snapshot",
@@ -317,7 +317,7 @@ def render_roadmap_markdown(data: dict[str, Any]) -> str:
         f"- **Tracked items:** {total} ({done} done · {in_prog} active · {spec_ready} spec-ready · {total - done - in_prog - spec_ready} planned)",
         f"- **Horizon mix:** {present_cnt} Present-Proof (2026 adoption) · {future_cnt} Future-Proof (2027+ resilience)",
         "- **Milestone discipline:** Beta milestones are capped at 3–5 feature-sized items. Only the active/next milestone carries full AI execution specs (`roadmap/specs/<id>.md`) to prevent spec rot.",
-        "- **Delivery flow:** Feature branch (`feat/<id>`) → GitLab MR (`Closes #<iid>`) → Cloud Build verification → maintainer review & playtest sign-off.",
+        "- **Delivery flow:** Feature branch (`feat/<id>`) → GitHub PR (`Closes #<issue>`) → GitHub Actions verification → maintainer review & playtest sign-off.",
         "",
         "## Milestones Overview",
         "",
@@ -352,10 +352,10 @@ def render_roadmap_markdown(data: dict[str, Any]) -> str:
             refs: list[str] = []
             if item["spec_path"]:
                 refs.append(f"[Spec](../{item['spec_path']})")
-            if item["gitlab_iid"]:
-                refs.append(f"[#{item['gitlab_iid']}]({gitlab_url}/-/issues/{item['gitlab_iid']})")
-            if item["mr_url"]:
-                refs.append(f"[MR]({item['mr_url']})")
+            if item["github_issue"]:
+                refs.append(f"[#{item['github_issue']}]({github_url}/issues/{item['github_issue']})")
+            if item["pr_url"]:
+                refs.append(f"[PR]({item['pr_url']})")
             ref_cell = " · ".join(refs) if refs else "Summary only (JIT)"
 
             deps_note = ""
@@ -376,8 +376,8 @@ def render_roadmap_markdown(data: dict[str, Any]) -> str:
         "",
         "1. **Edit `roadmap/roadmap.json`** (and add a Just-in-Time spec under `roadmap/specs/<id>.md` before setting an item to `spec-ready`).",
         "2. **Regenerate `docs/ROADMAP.md`:** `python3 -B scripts/generate_roadmap.py` (enforced automatically by `.githooks/pre-commit` and `scripts/gitops-check.sh`).",
-        "3. **Preview & sync to GitLab:** `python3 -B scripts/sync_roadmap_gitlab.py --dry-run`, then `--apply --write-ids` via authenticated `glab`.",
-        "4. **Community issues stay separate:** External bug reports and feature requests use `.gitlab/issue_templates/` without the `managed::roadmap` label, and graduate into `roadmap/roadmap.json` only after triage.",
+        "3. **Preview & sync to GitHub:** `python3 -B scripts/sync_roadmap_github.py --dry-run`, then `--apply --write-ids` via authenticated `gh`.",
+        "4. **Community issues stay separate:** External bug reports and feature requests use `.github/ISSUE_TEMPLATE/` without the `managed::roadmap` label, and graduate into `roadmap/roadmap.json` only after triage.",
         "",
     ])
     return "\n".join(lines)
@@ -466,7 +466,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ITEM_ID={item['id']}")
             print(f"TITLE={item['title']}")
             print(f"AREA={item['area']}")
-            print(f"GITLAB_IID={item['gitlab_iid'] or ''}")
+            print(f"GITHUB_ISSUE={item['github_issue'] or ''}")
             print(f"SPEC_PATH={item['spec_path']}")
             print(f"PLAYTEST_REQUIRED={'true' if item['playtest_required'] else 'false'}")
         elif action == "wait_in_flight":
