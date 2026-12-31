@@ -40,6 +40,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Extended `lipUp` anticipation lead from `0.08f` to `0.11f` for aligned fast
+  upward step approaches, added `lipFlat` (`along <= 6.f`, `range <= 24.f`,
+  `fwdVel >= 80.f`, `!divergingLat`) so flat short-gap hops launch before
+  walking off edges, and widened `ConfirmSupport` `climbedStartOverlap`
+  lateral tolerance from `24.f` to `32.f` (one player hull width) in
+  `traversal_fsm.h` with 3 `constexpr` regression tests in
+  `traversal_fsm_extra_tests2.h` (`lk: 15 -> 10` all-time low [-33%],
+  `off_f: 122 -> 69` [-43%], `off_gnd: 60 -> 59`, `st: 452 -> 425`,
+  `JP_S1` `PASS/CLEAN` [`tort=1.1`, `st=14`, `stall=0`], `PK_45`
+  `100.0/100.0%` / `lk=3` / `off_f=17` / `trg=24`, `PC_55` `lk=0` / `off_f=2`,
+  `lk#27`, `lk#748`, `lk#309`, `lk#689`, `lk#132`, `lk#14`, `lk#16` all `0`,
+  `so_to=0`).
 - Applied GoldSrc orthogonal air-strafe in `AirControl` for upward jumps with
   real flight spans (`span >= 48u`, `len2D(toEnd) > 20u`), allowed
   `maxRangeJump` last-tick `edgeCross` launch at `along <= 6.f` and

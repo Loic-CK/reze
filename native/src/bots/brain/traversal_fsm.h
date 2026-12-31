@@ -278,8 +278,10 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                                    latOff <= 16.f && fwdVel >= 75.f && latVel <= fwdVel;
         const bool lipUp = !s.inWaterExit && !longJump && !tightUpCrouch &&
                            s.end.z > s.start.z + kStepHeight &&
-                           along <= std::max(10.f, fwdVel * 0.08f) && range <= 24.f &&
+                           along <= std::max(10.f, fwdVel * 0.11f) && range <= 24.f &&
                            ((lipSpeedReady && alignedTakeoff) || lipEdgeUrgent);
+        const bool lipFlat = !s.inWaterExit && !longJump && !tightUpCrouch && !upwardJump && !stepDrop &&
+                             along <= 6.f && range <= 24.f && fwdVel >= 80.f && !divergingLat;
         const bool wallBlockedUp = upwardJump && !longJump && !s.inWaterExit && !tightUpCrouch &&
             span < 44.f && along <= 12.f && range <= 28.f && fwdVel >= -5.f && fwdVel <= 15.f &&
             latVel <= 50.f && s.stateTimeSec >= .25f;
@@ -291,7 +293,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             ? (fwdVel >= 60.f && latVel <= std::max(60.f, .75f * fwdVel))
             : (fwdVel >= 0.f && latVel <= std::max(80.f, 1.5f * fwdVel));
         const bool minWaitReady = s.stateTimeSec >= minWait && !divergingLat && minWaitSpeedOk;
-        if (timeoutJump || (!stepDrop && !needTakeoffHeight && (edgeCross || tightReady || lipUp || wallBlockedUp || (!tightUpCrouch && range <= trigger &&
+        if (timeoutJump || (!stepDrop && !needTakeoffHeight && (edgeCross || tightReady || lipUp || lipFlat || wallBlockedUp || (!tightUpCrouch && range <= trigger &&
             (waterExitReady || (fwdVel >= (longJump ? .9f : .7f) * s.requiredSpeed && alignedTakeoff) || minWaitReady))))) {
             enter(ArmJump);
             out.jump = out.hasSeq = true;
@@ -383,7 +385,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             in.pos.z >= s.end.z - 8.f && in.pos.z <= s.end.z + 24.f &&
             (len2D(in.pos - s.end) <= 32.f ||
              (in.pos.z >= s.end.z - 4.f && dot(xy(in.pos - s.start), dir) >= 0.f &&
-              dot(xy(s.end - in.pos), dir) >= 0.f && landLatErr <= 24.f &&
+              dot(xy(s.end - in.pos), dir) >= 0.f && landLatErr <= 32.f &&
               len2D(s.end - s.start) <= 80.f));
         const float acceptRadius = (in.inWater && !s.inWaterExit) ? 72.f : (longJump ? 64.f : 48.f);
         return finish(in.curPoly == s.endPoly || climbedStartOverlap ||
