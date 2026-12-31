@@ -216,7 +216,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool stepDrop = !s.inWaterExit && !s.waterLanding && s.type != OffMeshType::Ladder &&
                               s.end.z <= s.start.z - 96.f && len2D(s.end - s.start) <= 64.f;
         if (!s.inWaterExit && !in.onGround &&
-            (!upwardJump || in.vel.z >= 0.f || (along <= 0.f && in.vel.z < -10.f)) &&
+            (!upwardJump || in.vel.z >= 0.f || (along <= 0.f && in.pos.z <= s.start.z - 2.f && in.vel.z < -20.f)) &&
             ((stepDrop && along <= 16.f && range <= 64.f) || (along <= 12.f && range <= 48.f))) {
             enter(AirControl);
             break;

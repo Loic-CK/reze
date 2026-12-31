@@ -208,4 +208,10 @@ inline bool ShouldPreserveRecoveryHeading(const NavMeshData& nav, uint16_t polyR
            nav.polys[polyRef].area == uint8_t(PolyArea::Beam);
 }
 
+inline bool ShouldTryWarp(float stuckSec, bool offMesh, bool inAir, bool inWater, Vec3 vel) {
+    if (stuckSec >= 4.f) return true;
+    return stuckSec >= 2.f && offMesh && inAir && !inWater &&
+           vel.length2D() < 10.f && std::abs(vel.z) < 20.f;
+}
+
 } // namespace reze::bot_brain

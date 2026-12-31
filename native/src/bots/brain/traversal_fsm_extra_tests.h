@@ -456,3 +456,16 @@ constexpr bool AirborneBuildSpeedSkipsOvershootingLatBrake() {
     return out.active && s.phase == TraversalPhase::BuildSpeed && out.wishVelocity.x < 0.f;
 }
 static_assert(AirborneBuildSpeedSkipsOvershootingLatBrake());
+
+constexpr bool BuildSpeedSlopeBumpAboveStartStaysInBuildSpeed() {
+    constexpr OffMeshLink jump{.start={3248.f,-2064.f,-576.f}, .end={3248.f,-2024.f,-513.9f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=1};
+    const auto link = OrientLink(jump, 626, 1, 2);
+    TraversalState s;
+    StartTraversal(s, link, false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {.pos={3232.9f,-2051.8f,-543.5f}, .vel={147.f,-77.f,-36.f}, .curPoly=1,
+                                          .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    return out.active && s.phase == TraversalPhase::BuildSpeed;
+}
+static_assert(BuildSpeedSlopeBumpAboveStartStaysInBuildSpeed());

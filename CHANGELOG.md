@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Tightened `BuildSpeed -> AirControl` upward-jump drop guard
+  (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`) to require
+  `in.pos.z <= s.start.z - 2.f && in.vel.z < -20.f` so descending sloped banks
+  above `s.start.z` do not abort prematurely (`ze_jurassicpark4` s2 cleared
+  `lk#626/627/18` `4->0`); added `ShouldTryWarp` (`nav_io.h`,
+  `tests/bot_brain_extra_tests.h`) to rescue off-mesh bots wedged in steep
+  unwalkable air crevices after `2s` and added passable-neighbor fallback with
+  per-candidate vacancy and human-LOS validation in `TryWarp`
+  (`brain_host.cpp`), dropping `ze_parkour_fabi` 45s off-mesh stuck frames
+  `242->15` (-94%) and tortuosity `94.4->45.8` (-51%).
 - Parameterized `ComputeAirControlWishVelocity` on `airAccel` (`steering.h`,
   `steering.cpp`, `traversal_fsm.h`) with deadbeat damping inside `dist <= 8u`
   when `airAccel > 20` to prevent `sv_airaccelerate=100` limit-cycle

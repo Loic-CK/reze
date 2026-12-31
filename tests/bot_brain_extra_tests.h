@@ -241,4 +241,13 @@ void TestShouldPreserveRecoveryHeading() {
     CHECK(ShouldPreserveRecoveryHeading(nav, 0, 0.6f, 250.f));
     CHECK(ShouldPreserveRecoveryHeading(nav, 1, 0.6f, 250.f));
     CHECK(!ShouldPreserveRecoveryHeading(nav, 2, 0.6f, 250.f));
+
+    CHECK(ShouldTryWarp(4.f, false, false, false, {100,0,0}));
+    CHECK(ShouldTryWarp(2.f, true, true, false, {0,2,-8}));
+    CHECK(!ShouldTryWarp(1.9f, true, true, false, {0,2,-8}));
+    CHECK(!ShouldTryWarp(2.5f, false, true, false, {0,2,-8}));
+    CHECK(!ShouldTryWarp(2.5f, true, false, false, {0,2,0}));
+    CHECK(!ShouldTryWarp(2.5f, true, true, true, {0,2,-8}));
+    CHECK(!ShouldTryWarp(2.5f, true, true, false, {0,2,-100}));
+    CHECK(!ShouldTryWarp(2.5f, true, true, false, {40,0,-8}));
 }

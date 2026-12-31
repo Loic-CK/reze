@@ -426,44 +426,46 @@ Vec3 Steer(HostState& h, MotorState& m, const BotAgentView& bot, Vec3 target, bo
 
 bool TryWarp(const HostState& h, const BotAgentView& bot, int flags) {
     const auto center = engine::GetPlayerOrigin(bot.id);
-    float best = std::numeric_limits<float>::infinity();
-    uint16_t dest = kInvalidPoly;
-    for (int id = 1; id <= kMaxPlayers; ++id) {
-        if (id == bot.id || !Alive(id)) continue;
-        const auto origin = engine::GetPlayerOrigin(id);
-        if (!engine::IsPlayerBot(id)) {
-            const auto eye = origin + engine::GetPlayerViewOfs(id);
-            const Vec3 offset{0, 0, CenterHeight(flags) - 2};
-            for (const auto point : {center, center + offset, center - offset}) {
-                const auto tr = engine::TraceLine(eye, point, id, true);
-                if (!(tr.fraction < 1) || tr.hitEnt == bot.id || tr.startSolid || tr.allSolid) return false;
+    const Vec3 offset{0, 0, CenterHeight(flags) - 2};
+    const auto hiddenFromHumans = [&](Vec3 pt, bool ignoreBotHit) {
+        for (int hid = 1; hid <= kMaxPlayers; ++hid) {
+            if (hid == bot.id || !Alive(hid) || engine::IsPlayerBot(hid)) continue;
+            const auto eye = engine::GetPlayerOrigin(hid) + engine::GetPlayerViewOfs(hid);
+            for (const auto p : {pt, pt + offset, pt - offset}) {
+                const auto tr = engine::TraceLine(eye, p, hid, true);
+                if (!(tr.fraction < 1) || (ignoreBotHit && tr.hitEnt == bot.id) || tr.startSolid || tr.allSolid)
+                    return false;
             }
         }
-        if (static_cast<int>(engine::GetPlayerTeam(id)) != bot.team) continue;
+        return true;
+    };
+    if (!hiddenFromHumans(center, true)) return false;
+    float best = std::numeric_limits<float>::infinity();
+    Vec3 bestGoal{};
+    bool found = false;
+    const auto tryPoly = [&](uint16_t cp, float d) {
+        if (cp >= h.nav.polyCount || d >= best || !(h.flow.polyFlags[cp] & Passable) ||
+            (h.flow.polyFlags[cp] & (LethalHazard | BlockedDoor | BlockedBreakable))) return false;
+        const auto goal = h.nav.polys[cp].center + Vec3{0, 0, CenterHeight(flags)};
+        if (!engine::IsHullVacant(goal, (flags & kDucking) != 0, bot.id) || !hiddenFromHumans(goal, false))
+            return false;
+        best = d; bestGoal = goal; found = true;
+        return true;
+    };
+    for (int id = 1; id <= kMaxPlayers; ++id) {
+        if (id == bot.id || !Alive(id) || static_cast<int>(engine::GetPlayerTeam(id)) != bot.team) continue;
+        const auto origin = engine::GetPlayerOrigin(id);
         const auto p = LocatePoly(h.nav, Feet(id, engine::GetPlayerFlags(id)));
         const float d = (center - origin).lengthSq();
-        if (p < h.nav.polyCount && d < best && (h.flow.polyFlags[p] & Passable) &&
-            !(h.flow.polyFlags[p] & (LethalHazard | BlockedDoor | BlockedBreakable))) {
-            dest = p;
-            best = d;
+        if (p >= h.nav.polyCount || d >= best || tryPoly(p, d)) continue;
+        const auto& poly = h.nav.polys[p];
+        for (int e = 0; e < poly.vertCount; ++e) {
+            if (tryPoly(poly.neighbors[e], d)) break;
         }
     }
-    if (dest < h.nav.polyCount) {
-        const auto goal = h.nav.polys[dest].center + Vec3{0, 0, CenterHeight(flags)};
-        const Vec3 offset{0, 0, CenterHeight(flags) - 2};
-        for (int id = 1; id <= kMaxPlayers; ++id) {
-            if (id == bot.id || !Alive(id) || engine::IsPlayerBot(id)) continue;
-            const auto eye = engine::GetPlayerOrigin(id) + engine::GetPlayerViewOfs(id);
-            for (const auto point : {goal, goal + offset, goal - offset}) {
-                const auto tr = engine::TraceLine(eye, point, id, true);
-                if (!(tr.fraction < 1) || tr.startSolid || tr.allSolid) return false;
-            }
-        }
-        if (!engine::IsHullVacant(goal, (flags & kDucking) != 0, bot.id)) return false;
-        engine::SetPlayerOrigin(bot.id, goal);
-        return true;
-    }
-    return false;
+    if (!found) return false;
+    engine::SetPlayerOrigin(bot.id, bestGoal);
+    return true;
 }
 
 void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, size_t count, bool& astarBudget) {
@@ -702,7 +704,9 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     }
     if (m.stuckSec < .4f) m.lastUnstuckFlip = -1;
     // Rate-limit visibility traces and retries after a refused warp to the side-change cadence.
-    if (m.stuckSec >= 4 && (previousStuck < 4 || now - m.lastUnstuckFlip >= .6)) {
+    const bool offMesh = bot.polyRef >= h.nav.polyCount;
+    const bool wantWarp = ShouldTryWarp(m.stuckSec, offMesh, inAir, inWater, vel);
+    if (wantWarp && (!ShouldTryWarp(previousStuck, offMesh, inAir, inWater, vel) || now - m.lastUnstuckFlip >= .6)) {
         m.ClearPath();
         if (TryWarp(h, bot, flags)) {
             traversal = {};
