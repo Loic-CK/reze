@@ -112,3 +112,79 @@ constexpr bool ConfirmSupportAcceptsExactHeightUpperDeckAtThirtyTwoUnitLateralOf
     return farOut.failed;
 }
 static_assert(ConfirmSupportAcceptsExactHeightUpperDeckAtThirtyTwoUnitLateralOffset());
+
+constexpr bool FlatShortGapSpeedLeadLaunchesAtEightUnitsBeforeWalkingOff() {
+    constexpr OffMeshLink jump{.start={-321.f,753.f,1464.f}, .end={-289.f,729.f,1464.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 628, 1, 2);
+    TraversalState sFast, sSlow;
+    StartTraversal(sFast, link, false);
+    sFast.phase = TraversalPhase::BuildSpeed;
+    const auto fastOut = StepTraversalFsm(sFast, {.pos={-315.1f,774.7f,1464.f}, .vel={121.f,-113.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!fastOut.active || !fastOut.jump || sFast.phase != TraversalPhase::ArmJump) return false;
+
+    StartTraversal(sSlow, link, false);
+    sSlow.phase = TraversalPhase::BuildSpeed;
+    const auto slowOut = StepTraversalFsm(sSlow, {.pos={-315.1f,774.7f,1464.f}, .vel={70.f,-52.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return slowOut.active && !slowOut.jump && sSlow.phase == TraversalPhase::BuildSpeed;
+}
+static_assert(FlatShortGapSpeedLeadLaunchesAtEightUnitsBeforeWalkingOff());
+
+constexpr bool AirControlExtendsTimeoutDuringActiveFreeFallInLowGravity() {
+    constexpr OffMeshLink jump{.start={2208.f,-2974.f,32.f}, .end={2416.f,-2974.f,-640.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 629, 1, 2);
+    TraversalState sFall, sLow, sSlow;
+    StartTraversal(sFall, link, false);
+    sFall.phase = TraversalPhase::AirControl;
+    sFall.stateTimeSec = 2.20f;
+    const auto fallOut = StepTraversalFsm(sFall, {.pos={2432.f,-2967.f,-441.f}, .vel={-28.f,-11.f,-728.f}, .curPoly=1,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!fallOut.active || sFall.phase != TraversalPhase::AirControl) return false;
+
+    StartTraversal(sLow, link, false);
+    sLow.phase = TraversalPhase::AirControl;
+    sLow.stateTimeSec = 2.20f;
+    const auto lowOut = StepTraversalFsm(sLow, {.pos={2432.f,-2967.f,-630.f}, .vel={-28.f,-11.f,-728.f}, .curPoly=1,
+                                                .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    if (!lowOut.active || sLow.phase != TraversalPhase::ConfirmSupport) return false;
+
+    StartTraversal(sSlow, link, false);
+    sSlow.phase = TraversalPhase::AirControl;
+    sSlow.stateTimeSec = 2.20f;
+    const auto slowOut = StepTraversalFsm(sSlow, {.pos={2432.f,-2967.f,-441.f}, .vel={0.f,0.f,-20.f}, .curPoly=1,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
+    return slowOut.active && sSlow.phase == TraversalPhase::ConfirmSupport;
+}
+static_assert(AirControlExtendsTimeoutDuringActiveFreeFallInLowGravity());
+
+constexpr bool AirControlDownwardDropTopLipGrazeStaysInAirControlWhileMovingForward() {
+    constexpr OffMeshLink jump{.start={1328.f,3112.f,-384.f}, .end={1280.f,3136.f,-452.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 630, 1, 2);
+    TraversalState sMove, sStop, sLand;
+    StartTraversal(sMove, link, false);
+    sMove.phase = TraversalPhase::AirControl;
+    sMove.stateTimeSec = 0.45f;
+    const auto moveOut = StepTraversalFsm(sMove, {.pos={1315.7f,3126.2f,-384.f}, .vel={-63.f,22.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!moveOut.active || sMove.phase != TraversalPhase::AirControl ||
+        !(moveOut.wishVelocity.x < 0.f && moveOut.wishVelocity.y > 0.f)) return false;
+
+    StartTraversal(sStop, link, false);
+    sStop.phase = TraversalPhase::AirControl;
+    sStop.stateTimeSec = 0.45f;
+    const auto stopOut = StepTraversalFsm(sStop, {.pos={1315.7f,3126.2f,-384.f}, .vel={0.f,0.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    if (!stopOut.active || sStop.phase != TraversalPhase::ConfirmSupport) return false;
+
+    StartTraversal(sLand, link, false);
+    sLand.phase = TraversalPhase::AirControl;
+    sLand.stateTimeSec = 0.45f;
+    const auto landOut = StepTraversalFsm(sLand, {.pos={1280.f,3136.f,-452.f}, .vel={-63.f,22.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
+    return landOut.active && sLand.phase == TraversalPhase::ConfirmSupport;
+}
+static_assert(AirControlDownwardDropTopLipGrazeStaysInAirControlWhileMovingForward());

@@ -40,6 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Changed `lipFlat` to a speed-proportional lead (`max(6.f, fwdVel * 0.08f)`),
+  extended `AirControl` timeout up to `min(4.5f, 2x)` during active
+  low-gravity free-fall (`pos.z > end.z + 16.f && vel.z <= -100.f`), and
+  added `onDropTopLip` forward steering + ground-exit guard for downward drops
+  in `traversal_fsm.h` with 3 `constexpr` regression tests in
+  `traversal_fsm_extra_tests2.h` (`st: 425 -> 352` [-17%], `PK_20`
+  `78.0/77.3% -> 81.1/78.6%` / `lk: 3 -> 1`, `PC_20` `70.3/69.8% -> 77.6/77.6%`
+  / `st: 88 -> 46` / `off_f=0`, `JP_S2` `tort: 3245.2 -> 1.2`, `PC_55` `lk=0`,
+  all 10 Round 70 failing links eliminated, `so_to=0`).
 - Extended `lipUp` anticipation lead from `0.08f` to `0.11f` for aligned fast
   upward step approaches, added `lipFlat` (`along <= 6.f`, `range <= 24.f`,
   `fwdVel >= 80.f`, `!divergingLat`) so flat short-gap hops launch before

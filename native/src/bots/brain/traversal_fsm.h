@@ -281,7 +281,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                            along <= std::max(10.f, fwdVel * 0.11f) && range <= 24.f &&
                            ((lipSpeedReady && alignedTakeoff) || lipEdgeUrgent);
         const bool lipFlat = !s.inWaterExit && !longJump && !tightUpCrouch && !upwardJump && !stepDrop &&
-                             along <= 6.f && range <= 24.f && fwdVel >= 80.f && !divergingLat;
+                             along <= std::max(6.f, fwdVel * 0.08f) && range <= 24.f && fwdVel >= 80.f && !divergingLat;
         const bool wallBlockedUp = upwardJump && !longJump && !s.inWaterExit && !tightUpCrouch &&
             span < 44.f && along <= 12.f && range <= 28.f && fwdVel >= -5.f && fwdVel <= 15.f &&
             latVel <= 50.f && s.stateTimeSec >= .25f;
@@ -367,12 +367,23 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                      || (s.inWaterExit && in.pos.z >= s.end.z - kStepHeight)
                      || (longJump && !in.onGround && len2D(s.end - s.start) >= 160.f && in.vel.z < 120.f);
         out.jump = s.inWaterExit && in.pos.z < s.end.z + 8.f;
+        const bool onDropTopLip = in.onGround && !in.inWater && !s.inWaterExit &&
+                                  s.end.z <= s.start.z - 48.f && in.pos.z >= s.start.z - 8.f &&
+                                  dot(xy(s.end - in.pos), dir) > 8.f && dot(xy(in.vel), dir) > 20.f &&
+                                  s.stateTimeSec < 1.0f;
+        if (onDropTopLip) {
+            const Vec3 toEnd = xy(s.end - in.pos);
+            out.wishVelocity = (lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir) * in.maxSpeed;
+        }
         const float drop = std::max(0.f, s.start.z - s.end.z);
         const float minTimeout = s.inWaterExit ? 1.8f : 1.2f;
         const float timeout = std::clamp(.75f + csqrt(2.f * drop / kDefaultGravity), minTimeout, 3.8f);
         const bool slopeStalled = !in.onGround && !in.inWater && s.stateTimeSec >= .55f &&
                                   in.vel.z < -1.f && in.vel.z > -20.f && len2D(in.vel) < 15.f;
-        if ((in.onGround && s.stateTimeSec >= .06f) || slopeStalled || s.stateTimeSec >= timeout) enter(ConfirmSupport);
+        const bool activeFreeFall = !in.onGround && !in.inWater &&
+                                    in.pos.z > s.end.z + 16.f && in.vel.z <= -100.f;
+        const float effectiveTimeout = activeFreeFall ? std::min(4.5f, timeout * 2.f) : timeout;
+        if ((in.onGround && !onDropTopLip && s.stateTimeSec >= .06f) || slopeStalled || s.stateTimeSec >= effectiveTimeout) enter(ConfirmSupport);
         break;
     }
     case ConfirmSupport: {
