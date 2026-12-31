@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Switched [`.github/workflows/sonar.yml`](.github/workflows/sonar.yml) to
+  SonarQube Cloud secretless OIDC authentication
+  (`SonarSource/sonarqube-auth-action`, `id-token: write`, `export-env: 'false'`)
+  so no long-lived `SONAR_TOKEN`, `SONAR_ORG`, or `SONAR_PROJECT_KEY` secrets
+  or variables are required in GitHub Actions.
 - Replaced Mend Renovate (`renovate.json`) with native GitHub Dependabot
   (`.github/dependabot.yml`) for monthly grouped updates across GitHub Actions,
   `scripts/docker/*Dockerfile`, and `deploy/compose.yaml` while preserving

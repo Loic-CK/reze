@@ -15,23 +15,22 @@ preserves secretless execution for external Pull Request builds.
 4. Set the **Analysis Method** to **With GitHub Actions** (do *not* enable
    Automatic Analysis — C++20 requires CI-based analysis with
    `compile_commands.json`).
-5. Record:
-   - **Organization key** (`<ORG>`)
-   - **Project key** (`<PROJECT_KEY>`)
-6. Under **Administration → Analysis Method / Security**, generate a project
-   token (`SONAR_TOKEN`).
+5. Under **Administration → Analysis Method**, leave **Automatic Analysis**
+   **OFF** (C++20 requires CI-based analysis with `compile_commands.json`) and
+   enable **Secretless analysis for GitHub Actions** (OIDC).
 
-## 2. Configure GitHub Secrets & Variables
+## 2. OIDC Secretless Authentication (Zero Stored Secrets)
 
-In `Loic-CK/reze` → **Settings → Secrets and variables → Actions**:
+[`.github/workflows/sonar.yml`](../.github/workflows/sonar.yml) runs only on
+`main` pushes and manual `workflow_dispatch` (never on external PRs). It grants
+`id-token: write` and invokes `SonarSource/sonarqube-auth-action` (pinned to a
+40-character SHA with `export-env: 'false'`) immediately before scanning to:
 
-- **Secret:** `SONAR_TOKEN` = your SonarQube Cloud analysis token.
-- **Variable:** `SONAR_ORG` = `<ORG>`.
-- **Variable:** `SONAR_PROJECT_KEY` = `<PROJECT_KEY>`.
+- Mint a short-lived (30-minute), project-scoped `SONAR_TOKEN` via GitHub OIDC.
+- Retrieve `organization` and `project-key` dynamically from the bound project.
 
-Until all three values are configured, pushes to `main` skip the scan cleanly
-without failing CI; manual `workflow_dispatch` runs fail explicitly if any are
-missing.
+No static `SONAR_TOKEN`, `SONAR_ORG`, or `SONAR_PROJECT_KEY` GitHub secrets or
+repository variables are required.
 
 ## 3. Running a Scan Locally
 

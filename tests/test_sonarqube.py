@@ -25,9 +25,21 @@ class TestSonarQubeSetup(unittest.TestCase):
         self.assertNotIn("sonar.login", text)
 
     def test_sonar_workflow_pins_scanner_and_isolates_secret(self):
-        data = yaml.safe_load((ROOT / ".github/workflows/sonar.yml").read_text(encoding="utf-8"))
-        self.assertEqual(data["permissions"], {"contents": "read"})
+        raw = (ROOT / ".github/workflows/sonar.yml").read_text(encoding="utf-8")
+        data = yaml.safe_load(raw)
+        self.assertEqual(data["permissions"], {"contents": "read", "id-token": "write"})
         self.assertEqual(data["env"]["SONAR_WAIT_GATE"], "false")
+
+        triggers = data.get("on", data.get(True))
+        self.assertIn("push", triggers)
+        self.assertEqual(triggers["push"]["branches"], ["main"])
+        self.assertIn("workflow_dispatch", triggers)
+        self.assertNotIn("pull_request", triggers)
+        self.assertNotIn("pull_request_target", triggers)
+
+        self.assertNotIn("secrets.SONAR_TOKEN", raw)
+        self.assertNotIn("vars.SONAR_ORG", raw)
+        self.assertNotIn("vars.SONAR_PROJECT_KEY", raw)
 
         steps = data["jobs"]["sonar"]["steps"]
         for step in steps:
@@ -35,6 +47,7 @@ class TestSonarQubeSetup(unittest.TestCase):
             if uses and not uses.startswith("./"):
                 self.assertRegex(uses, r"@[0-9a-f]{40}$", f"Unpinned action: {uses}")
 
+        names = [s["name"] for s in steps]
         by_name = {s["name"]: s for s in steps}
         checkout = by_name["Checkout repository with full history"]
         self.assertEqual(checkout["with"]["fetch-depth"], 0)
@@ -42,8 +55,25 @@ class TestSonarQubeSetup(unittest.TestCase):
         self.assertIn("CMAKE_EXPORT_COMPILE_COMMANDS=ON", export)
         self.assertIn("scripts/lib/paths.sh", export)
 
+        auth = by_name["Authenticate with SonarQube Cloud (OIDC)"]
+        self.assertRegex(
+            auth["uses"],
+            r"^SonarSource/sonarqube-auth-action@[0-9a-f]{40}$",
+        )
+        self.assertEqual(str(auth["with"]["export-env"]).lower(), "false")
+        self.assertLess(
+            names.index("Export compile_commands.json"),
+            names.index("Authenticate with SonarQube Cloud (OIDC)"),
+        )
+        self.assertLess(
+            names.index("Authenticate with SonarQube Cloud (OIDC)"),
+            names.index("Run coverage and SonarQube scan"),
+        )
+
         scan = by_name["Run coverage and SonarQube scan"]
-        self.assertEqual(scan["env"]["SONAR_TOKEN"], "${{ secrets.SONAR_TOKEN }}")
+        self.assertEqual(scan["env"]["SONAR_TOKEN"], "${{ steps.sonar_auth.outputs.sonar-token }}")
+        self.assertEqual(scan["env"]["SONAR_ORG"], "${{ steps.sonar_auth.outputs.organization }}")
+        self.assertEqual(scan["env"]["SONAR_PROJECT_KEY"], "${{ steps.sonar_auth.outputs.project-key }}")
         self.assertIn("/opt/sonar-scanner/bin/sonar-scanner", scan["run"])
         self.assertIn("-Dsonar.scanner.skipJreProvisioning=true", scan["run"])
         self.assertIn("run-coverage.sh --ci --out build/coverage", scan["run"])
