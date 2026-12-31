@@ -40,6 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Guarded `BuildSpeed`'s upward-jump falling shortcut with `along >= -16.f`
+  for lower-ramp back-approaches, allowed non-`maxRangeJump` long jumps
+  already past `start` (`along <= -2.f`) to launch at `0.30 * requiredSpeed`,
+  and raised `overUpwardLedge` air-brake gain to `0.35f` while descending in
+  `traversal_fsm.h` with 3 `constexpr` regression tests in
+  `traversal_fsm_extra_tests2.h` (`JP_S1` `PASS/CLEAN` [`tort=1.05`, `lk=0`,
+  `trg=2`], `JP_S2` `100.0/100.0%` / `lk=0` [`4 -> 0`], `PK_45` `100.0/100.0%`
+  / `lk=1` [`6 -> 1`] / `trg=25` / `tort=70.7`, `lk#204`/`lk#1012`/`lk#131`
+  all `0`, `so_to=0`).
 - Changed `lipFlat` to a speed-proportional lead (`max(6.f, fwdVel * 0.08f)`),
   extended `AirControl` timeout up to `min(4.5f, 2x)` during active
   low-gravity free-fall (`pos.z > end.z + 16.f && vel.z <= -100.f`), and

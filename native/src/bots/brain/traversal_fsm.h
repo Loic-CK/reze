@@ -224,7 +224,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool stepDrop = !s.inWaterExit && !s.waterLanding && s.type != OffMeshType::Ladder &&
                               s.end.z <= s.start.z - 96.f && len2D(s.end - s.start) <= 64.f;
         if (!s.inWaterExit && !in.onGround &&
-            (!upwardJump || in.vel.z >= 0.f || (along <= 0.f && in.pos.z <= s.start.z - 2.f && in.vel.z < -20.f)) &&
+            (!upwardJump || in.vel.z >= 0.f || (along <= 0.f && along >= -16.f && in.pos.z <= s.start.z - 2.f && in.vel.z < -20.f)) &&
             ((stepDrop && along <= 16.f && range <= 64.f) || (along <= 12.f && range <= 48.f))) {
             enter(AirControl);
             break;
@@ -261,9 +261,10 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         out.jump = s.inWaterExit && s.end.z > in.pos.z + 8.f &&
                    (in.submerged || along <= 28.f || s.start.z > in.pos.z + 16.f);
         const float dropLead = (s.end.z < s.start.z - 16.f && fwdVel >= .85f * s.requiredSpeed) ? 0.10f : 0.08f;
+        const float emergencyFrac = maxRangeJump ? .62f : (along <= -2.f ? .30f : .35f);
         const bool edgeCross = !s.inWaterExit && span >= 112.f && range <= 40.f &&
             ((!divergingLat && along <= (maxRangeJump ? std::max(10.f, fwdVel * 0.075f) : std::max(14.f, fwdVel * dropLead)) && fwdVel >= .62f * s.requiredSpeed) ||
-             (along <= 6.f && fwdVel >= (maxRangeJump ? .62f : .35f) * s.requiredSpeed));
+             (along <= 6.f && fwdVel >= emergencyFrac * s.requiredSpeed));
         const bool tightReady = tightUpCrouch && range <= trigger && along <= 5.f &&
                                 ((fwdVel >= 60.f && latVel <= .55f * fwdVel) ||
                                  (s.stateTimeSec >= .25f && fwdVel >= 0.f && latVel <= 60.f));
@@ -336,7 +337,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             const Vec3 v2 = xy(in.vel);
             const float vAlong = dot(v2, dir);
             const Vec3 vLat = v2 - dir * vAlong;
-            if (vAlong > 20.f) out.wishVelocity = norm(v2) * (-std::min(in.maxSpeed, std::min(30.f, (vAlong - 15.f) * 0.12f)));
+            const float brakeGain = in.vel.z < 0.f ? 0.35f : 0.12f;
+            if (vAlong > 20.f) out.wishVelocity = norm(v2) * (-std::min(in.maxSpeed, std::min(30.f, (vAlong - 15.f) * brakeGain)));
             else if (lenSq(vLat) > 1225.f) out.wishVelocity = norm(vLat) * (-std::min(in.maxSpeed, std::min(25.f, (len2D(vLat) - 25.f) * 0.12f)));
             else out.wishVelocity = {};
         } else if (s.inWaterExit || in.inWater ||

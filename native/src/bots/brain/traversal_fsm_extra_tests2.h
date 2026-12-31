@@ -188,3 +188,60 @@ constexpr bool AirControlDownwardDropTopLipGrazeStaysInAirControlWhileMovingForw
     return landOut.active && sLand.phase == TraversalPhase::ConfirmSupport;
 }
 static_assert(AirControlDownwardDropTopLipGrazeStaysInAirControlWhileMovingForward());
+
+constexpr bool BuildSpeedUpwardJumpDoesNotShortcutToAirControlFarPastStartOnLowerRamp() {
+    constexpr OffMeshLink jump{.start={-33.f,-2471.f,-438.f}, .end={-33.f,-2447.f,-392.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 631, 1, 2);
+    TraversalState sFar, sNear;
+    StartTraversal(sFar, link, false);
+    sFar.phase = TraversalPhase::BuildSpeed;
+    const auto farOut = StepTraversalFsm(sFar, {.pos={-37.f,-2435.f,-449.f}, .vel={0.f,-87.f,-168.f}, .curPoly=1,
+                                                .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!farOut.active || sFar.phase != TraversalPhase::BuildSpeed) return false;
+
+    StartTraversal(sNear, link, false);
+    sNear.phase = TraversalPhase::BuildSpeed;
+    const auto nearOut = StepTraversalFsm(sNear, {.pos={-37.f,-2465.f,-442.f}, .vel={0.f,-87.f,-168.f}, .curPoly=1,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return nearOut.active && sNear.phase == TraversalPhase::AirControl;
+}
+static_assert(BuildSpeedUpwardJumpDoesNotShortcutToAirControlFarPastStartOnLowerRamp());
+
+constexpr bool LongJumpPastStartLaunchesAtThirtyPercentSpeedInsteadOfWalkingOff() {
+    constexpr OffMeshLink jump{.start={159.f,-471.f,-101.f}, .end={159.f,-335.f,-105.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 632, 1, 2);
+    TraversalState sPast, sBefore;
+    StartTraversal(sPast, link, false);
+    sPast.phase = TraversalPhase::BuildSpeed;
+    const auto pastOut = StepTraversalFsm(sPast, {.pos={145.4f,-466.7f,-101.f}, .vel={19.f,84.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!pastOut.active || !pastOut.jump || sPast.phase != TraversalPhase::ArmJump) return false;
+
+    StartTraversal(sBefore, link, false);
+    sBefore.phase = TraversalPhase::BuildSpeed;
+    const auto beforeOut = StepTraversalFsm(sBefore, {.pos={145.4f,-474.f,-101.f}, .vel={19.f,84.f,0.f}, .curPoly=1,
+                                                      .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return beforeOut.active && !beforeOut.jump && sBefore.phase == TraversalPhase::BuildSpeed;
+}
+static_assert(LongJumpPastStartLaunchesAtThirtyPercentSpeedInsteadOfWalkingOff());
+
+constexpr bool AirControlDescendingOverUpwardLedgeAppliesFullAirBrake() {
+    constexpr OffMeshLink jump{.start={2992.f,-1104.f,-576.f}, .end={2992.f,-1040.f,-528.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 633, 1, 2);
+    TraversalState sDesc, sRise;
+    StartTraversal(sDesc, link, false);
+    sDesc.phase = TraversalPhase::AirControl;
+    const auto descOut = StepTraversalFsm(sDesc, {.pos={2992.f,-1022.f,-499.f}, .vel={0.f,110.f,-21.f}, .curPoly=2,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!descOut.active || !(descOut.wishVelocity.y <= -29.f && descOut.wishVelocity.y >= -30.5f)) return false;
+
+    StartTraversal(sRise, link, false);
+    sRise.phase = TraversalPhase::AirControl;
+    const auto riseOut = StepTraversalFsm(sRise, {.pos={2992.f,-1022.f,-499.f}, .vel={0.f,110.f,80.f}, .curPoly=2,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return riseOut.active && riseOut.wishVelocity.y < -10.f && riseOut.wishVelocity.y > -13.f;
+}
+static_assert(AirControlDescendingOverUpwardLedgeAppliesFullAirBrake());
