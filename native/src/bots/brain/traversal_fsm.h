@@ -210,6 +210,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         [[fallthrough]];
     }
     case BuildSpeed: {
+        if (in.onGround && !in.inWater && in.curPoly == s.endPoly && s.endPoly != s.startPoly)
+            return finish(true);
         const float along = dot(delta, dir);
         const float range = len2D(delta);
         const bool upwardJump = s.end.z > s.start.z + kStepHeight;
@@ -247,7 +249,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             const Vec3 brakeVec{delta.x * 4.f - in.vel.x, delta.y * 4.f - in.vel.y, 0.f};
             if (lenSq(brakeVec) > 1e-4f) out.wishVelocity = norm(brakeVec) * in.maxSpeed;
         }
-        out.jump = s.inWaterExit && s.end.z > in.pos.z + 8.f;
+        out.jump = s.inWaterExit && s.end.z > in.pos.z + 8.f &&
+                   (in.submerged || along <= 28.f || s.start.z > in.pos.z + 16.f);
         const bool edgeCross = !s.inWaterExit && span >= 112.f && range <= 40.f &&
             ((!divergingLat && along <= (maxRangeJump ? std::max(10.f, fwdVel * 0.045f) : std::max(14.f, fwdVel * 0.08f)) && fwdVel >= .62f * s.requiredSpeed) ||
              (along <= 6.f && fwdVel >= .35f * s.requiredSpeed));

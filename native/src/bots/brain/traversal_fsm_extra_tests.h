@@ -507,16 +507,43 @@ constexpr bool WaterExitJumpWaitsUntilCloseToStart() {
     constexpr OffMeshLink jump{.start={2840.f,-2376.f,-608.f}, .end={2840.f,-2304.f,-576.f}, .startPoly=1, .endPoly=2,
                                .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
     const auto link = OrientLink(jump, 337, 1, 2);
-    TraversalState sFar, sNear;
-    StartTraversal(sFar, link, true);
-    sFar.phase = TraversalPhase::BuildSpeed;
-    const auto farOut = StepTraversalFsm(sFar, {.pos={2840.f,-2420.f,-595.f}, .vel={0.f,120.f,0.f},
-                                                .curPoly=1, .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
-    if (!farOut.active || !farOut.jump || sFar.phase != TraversalPhase::BuildSpeed) return false;
+    TraversalState sFarSurf, sFarSub, sFarDeep, sNear;
+    StartTraversal(sFarSurf, link, true);
+    sFarSurf.phase = TraversalPhase::BuildSpeed;
+    const auto farSurfOut = StepTraversalFsm(sFarSurf, {.pos={2840.f,-2420.f,-595.f}, .vel={0.f,120.f,0.f},
+                                                        .curPoly=1, .onGround=false, .inWater=true, .maxSpeed=250.f,
+                                                        .dt=.01f, .nextSeq=1, .submerged=false});
+    if (!farSurfOut.active || farSurfOut.jump || sFarSurf.phase != TraversalPhase::BuildSpeed) return false;
+    StartTraversal(sFarSub, link, true);
+    sFarSub.phase = TraversalPhase::BuildSpeed;
+    const auto farSubOut = StepTraversalFsm(sFarSub, {.pos={2840.f,-2420.f,-595.f}, .vel={0.f,120.f,0.f},
+                                                      .curPoly=1, .onGround=false, .inWater=true, .maxSpeed=250.f,
+                                                      .dt=.01f, .nextSeq=2, .submerged=true});
+    if (!farSubOut.active || !farSubOut.jump || sFarSub.phase != TraversalPhase::BuildSpeed) return false;
+    StartTraversal(sFarDeep, link, true);
+    sFarDeep.phase = TraversalPhase::BuildSpeed;
+    const auto farDeepOut = StepTraversalFsm(sFarDeep, {.pos={2840.f,-2420.f,-632.f}, .vel={0.f,120.f,0.f},
+                                                        .curPoly=1, .onGround=false, .inWater=true, .maxSpeed=250.f,
+                                                        .dt=.01f, .nextSeq=3, .submerged=false});
+    if (!farDeepOut.active || !farDeepOut.jump || sFarDeep.phase != TraversalPhase::BuildSpeed) return false;
     StartTraversal(sNear, link, true);
     sNear.phase = TraversalPhase::BuildSpeed;
     const auto nearOut = StepTraversalFsm(sNear, {.pos={2840.f,-2396.f,-595.f}, .vel={0.f,120.f,0.f},
-                                                  .curPoly=1, .onGround=false, .inWater=true, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+                                                  .curPoly=1, .onGround=false, .inWater=true, .maxSpeed=250.f,
+                                                  .dt=.01f, .nextSeq=4, .submerged=false});
     return nearOut.active && nearOut.jump && sNear.phase == TraversalPhase::ArmJump;
 }
 static_assert(WaterExitJumpWaitsUntilCloseToStart());
+
+constexpr bool BuildSpeedCompletesWhenAlreadyLandedOnEndPoly() {
+    constexpr OffMeshLink jump{.start={2840.f,-2376.f,-608.f}, .end={2840.f,-2304.f,-576.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 338, 1, 2);
+    TraversalState s;
+    StartTraversal(s, link, false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {.pos={2840.f,-2304.f,-576.f}, .vel={0.f,0.f,0.f},
+                                          .curPoly=2, .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    return out.succeeded && !out.active;
+}
+static_assert(BuildSpeedCompletesWhenAlreadyLandedOnEndPoly());

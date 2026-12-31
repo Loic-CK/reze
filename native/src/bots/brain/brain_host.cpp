@@ -726,12 +726,12 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
             cmd.fire = shootingBlockingBreakable = true;
         }
     }
-    if (!holdingForUse && ShouldApplyStuckRecovery(m.stuckSec, vel, cmd.wishVelocity) && !(shootingBlockingBreakable && m.stuckSec < 2.5f) && !(traversal.active && m.stuckSec < 1.2f)) {
+    if (!holdingForUse && ShouldApplyStuckRecovery(m.stuckSec, vel, cmd.wishVelocity) && !(shootingBlockingBreakable && m.stuckSec < 2.5f) && !ShouldSuppressTraversalStuckRecovery(traversal.active, traversal.phase == TraversalPhase::AirControl || traversal.phase == TraversalPhase::ConfirmTakeoff, traversal.totalTimeSec)) {
         const bool preserveHeading = ShouldPreserveRecoveryHeading(h.nav, bot.polyRef, m.stuckSec, cmd.wishVelocity.length2D());
         if (!preserveHeading)
             cmd.wishVelocity = RecoveryDirection(h.nav, bot, cmd.wishVelocity.normalized(), m.stuckSec,
                                                  now, m.unstuckSide, m.lastUnstuckFlip) * speed;
-        ApplyStuckJumpCrouch(inWater, inAir, cmd.jump, cmd.crouch, !preserveHeading && HasDropoffBorder(h.nav, bot.polyRef));
+        ApplyStuckJumpCrouch(inWater, inAir, cmd.jump, cmd.crouch, (!preserveHeading && HasDropoffBorder(h.nav, bot.polyRef)) || ladderActive);
     }
     const bool accepted = engine::SetBotMotorCommand(id, &cmd);
     const uint32_t bit = 1u << (id - 1);

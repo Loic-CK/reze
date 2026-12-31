@@ -233,4 +233,9 @@ inline bool ShouldTryWarp(float stuckSec, bool offMesh, bool inAir, bool inWater
            vel.length2D() < 10.f && std::abs(vel.z) < 20.f;
 }
 
+inline bool ShouldSuppressTraversalStuckRecovery(bool traversalActive, bool inFlight,
+                                                 float traversalTotalTimeSec) {
+    return traversalActive && (traversalTotalTimeSec < 1.2f || inFlight);
+}
+
 } // namespace reze::bot_brain

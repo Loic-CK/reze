@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Completed `BuildSpeed` immediately when already landed on `s.endPoly` and
+  gated `BuildSpeed` water-exit `out.jump` on
+  `in.submerged || along <= 28.f || s.start.z > in.pos.z + 16.f`
+  (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`) to prevent premature
+  water-surface hops and false water-exit failures; added
+  `ShouldSuppressTraversalStuckRecovery` (`nav_io.h`, `brain_host.cpp`,
+  `tests/bot_brain_extra_tests.h`) so carried-over `stuckSec` does not hijack
+  fresh traversals (`totalTimeSec < 1.2f`) or mid-air phases
+  (`AirControl`/`ConfirmTakeoff`), and suppressed stuck-recovery `IN_JUMP`
+  while climbing ladders (`ladderActive`).
 - Probed tall-door bases at `min(maxs.z, mins.z + kStandHeight)` in
   `LocateBase` and matched self-activated door edict IDs via `primary.bspIndex`
   in `OnTriggerActivated` (`smart_objects.cpp`, `tests/bot_tactics_extra_tests.h`)

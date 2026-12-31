@@ -311,4 +311,9 @@ void TestShouldPreserveRecoveryHeading() {
         CHECK(HasDropoffBorder(adj, 0));
         CHECK(!HasDropoffBorder(adj, 2));
     }
+
+    CHECK(ShouldSuppressTraversalStuckRecovery(true, false, 0.07f));
+    CHECK(ShouldSuppressTraversalStuckRecovery(true, true, 1.5f));
+    CHECK(!ShouldSuppressTraversalStuckRecovery(true, false, 1.5f));
+    CHECK(!ShouldSuppressTraversalStuckRecovery(false, false, 0.0f));
 }
