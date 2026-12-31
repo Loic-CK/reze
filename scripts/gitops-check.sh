@@ -13,7 +13,7 @@ Usage: scripts/gitops-check.sh [OPTIONS]
 Validates ReZE repository hygiene and GitOps invariants:
   1. No tracked (or staged) binary/runtime/oversized files
   2. Valid JSON syntax in configs/**/*.json, roadmap/**/*.json, and jsconfig.json
-  2b. Valid YAML syntax in .github/workflows/*.{yml,yaml}
+  2b. Valid YAML syntax in .github/workflows/*.{yml,yaml} and .github/dependabot.yml
       (when PyYAML is installed), plus advisory yamllint when installed
   3. Shell syntax check (bash -n, plus shellcheck if installed, plus advisory shfmt -d)
      across scripts/**/*.sh, tests/**/*.sh (including tests/lib/), .githooks/*, start.sh, update.sh
@@ -195,13 +195,14 @@ PY
 fi
 
 # ------------------------------------------------------------------------------
-# 2b. Validate YAML files (.github/workflows/*)
+# 2b. Validate YAML files (.github/workflows/*, .github/dependabot.yml)
 # ------------------------------------------------------------------------------
 shopt -s nullglob
 YAML_FILES=()
 for yf in "$ROOT_DIR"/.github/workflows/*.yml "$ROOT_DIR"/.github/workflows/*.yaml; do
     [[ -f "$yf" ]] && YAML_FILES+=("$yf")
 done
+[[ -f "$ROOT_DIR/.github/dependabot.yml" ]] && YAML_FILES+=("$ROOT_DIR/.github/dependabot.yml")
 
 if [[ ${#YAML_FILES[@]} -eq 0 ]]; then
     pass "YAML validation (no CI YAML files found)"

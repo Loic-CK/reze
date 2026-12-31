@@ -65,11 +65,15 @@ can pull without authentication.
   40-character commit SHA.
 - **Rapid-push cancellation:** `ci.yml` sets `cancel-in-progress: true` for
   pull requests and `false` for `main` / releases.
-- **Automated dependency updates (Renovate GitHub App):** Install the
-  Mend-hosted Renovate app on `Loic-CK/reze`. It reads [`renovate.json`](../renovate.json)
-  monthly, tracks Dockerfiles, GitHub Actions, pinned SDK commits, stack
-  artifacts, and scanner/SBOM images, and holds manual-SHA bumps behind
-  `dependencyDashboardApproval: true`.
+- **Automated dependency updates (GitHub Dependabot):** Native Dependabot
+  reads [`.github/dependabot.yml`](../.github/dependabot.yml) monthly and opens
+  grouped PRs for GitHub Actions, `scripts/docker/*Dockerfile` (ignoring major
+  `debian` and `node` bumps to preserve the `bullseye-slim` `GLIBC <= 2.31` and
+  `trixie-slim` baselines), and `deploy/compose.yaml` (ignoring the
+  parameterized self-published `ghcr.io/loic-ck/reze/server` image). Pinned SDK
+  commits (`scripts/fetch-sdk.sh`), server stack artifacts
+  (`scripts/install_assets.py`), and inline workflow scanner/SBOM images
+  (`gitleaks`, `trivy`, `syft`) are updated manually with SHA-256 verification.
 - **GitHub Actions 60-day cron pause:** GitHub disables scheduled workflows
   after 60 days without commits. Check **Actions → Nightly E2E & Stress →
   Enable workflow** if inactive.
