@@ -771,3 +771,64 @@ constexpr bool HighWideUpwardJumpWaitsForBallisticSpeed() {
     return fastOut.active && fastOut.jump && sFast.phase == TraversalPhase::ArmJump;
 }
 static_assert(HighWideUpwardJumpWaitsForBallisticSpeed());
+
+constexpr bool BeveledCliffLipDoesNotTriggerNeedTakeoffHeight() {
+    constexpr OffMeshLink jump{.start={591.f,361.f,34.6f}, .end={511.f,361.f,54.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 614, 1, 2);
+    TraversalState sLip, sDeep;
+    StartTraversal(sLip, link, false);
+    sLip.phase = TraversalPhase::BuildSpeed;
+    sLip.stateTimeSec = 0.10f;
+    const auto lipOut = StepTraversalFsm(sLip, {.pos={596.f,376.f,25.f}, .vel={-112.f,-96.f,0.f}, .curPoly=1,
+                                                .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!lipOut.active || !lipOut.jump || sLip.phase != TraversalPhase::ArmJump) return false;
+
+    StartTraversal(sDeep, link, false);
+    sDeep.phase = TraversalPhase::BuildSpeed;
+    sDeep.stateTimeSec = 0.10f;
+    const auto deepOut = StepTraversalFsm(sDeep, {.pos={596.f,376.f,20.f}, .vel={-112.f,-96.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return !deepOut.jump && sDeep.phase == TraversalPhase::BuildSpeed;
+}
+static_assert(BeveledCliffLipDoesNotTriggerNeedTakeoffHeight());
+
+constexpr bool MaxRangeJumpDoesNotFireSlowThirtyFivePercentEdgeCross() {
+    constexpr OffMeshLink jump{.start={2154.f,278.f,1898.f}, .end={2330.f,206.f,1898.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 615, 1, 2);
+    TraversalState sSlow, sFast;
+    StartTraversal(sSlow, link, false);
+    sSlow.phase = TraversalPhase::BuildSpeed;
+    sSlow.stateTimeSec = 0.10f;
+    const auto slowOut = StepTraversalFsm(sSlow, {.pos={2161.f,302.f,1898.f}, .vel={92.f,-54.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (slowOut.jump || sSlow.phase != TraversalPhase::BuildSpeed) return false;
+
+    StartTraversal(sFast, link, false);
+    sFast.phase = TraversalPhase::BuildSpeed;
+    sFast.stateTimeSec = 0.10f;
+    const auto fastOut = StepTraversalFsm(sFast, {.pos={2161.f,302.f,1898.f}, .vel={180.f,-74.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return fastOut.active && fastOut.jump && sFast.phase == TraversalPhase::ArmJump;
+}
+static_assert(MaxRangeJumpDoesNotFireSlowThirtyFivePercentEdgeCross());
+
+constexpr bool AirControlUpwardJumpKeepsPushingAboveLedgeUntilPastEnd() {
+    constexpr OffMeshLink jump{.start={-33.f,-2471.f,-438.f}, .end={-33.f,-2447.f,-392.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 616, 1, 2);
+    TraversalState sPush, sPast;
+    StartTraversal(sPush, link, false);
+    sPush.phase = TraversalPhase::AirControl;
+    const auto pushOut = StepTraversalFsm(sPush, {.pos={-46.f,-2450.f,-376.f}, .vel={52.f,9.f,44.f}, .curPoly=1,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!(pushOut.wishVelocity.y > 0.f)) return false;
+
+    StartTraversal(sPast, link, false);
+    sPast.phase = TraversalPhase::AirControl;
+    const auto pastOut = StepTraversalFsm(sPast, {.pos={-33.f,-2445.f,-376.f}, .vel={52.f,9.f,44.f}, .curPoly=1,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return pastOut.wishVelocity.y == 0.f;
+}
+static_assert(AirControlUpwardJumpKeepsPushingAboveLedgeUntilPastEnd());

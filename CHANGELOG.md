@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Widened `needTakeoffHeight` from `8.f` to `12.f` for beveled cliff lips,
+  gated the `0.35f` emergency `edgeCross` launch on `!maxRangeJump`, and raised
+  `AirControl`'s upward-jump forward-push ceiling from `end.z + 8.f` to
+  `end.z + 24.f` in `traversal_fsm.h` with 3 `constexpr` regression tests in
+  `traversal_fsm_extra_tests.h` (`lk#982: 3->0`, `PK_45 lk#1012: 2->0`,
+  `PC_55 lk#477/680: 2->0`, `PK_20` `86.7/75.7%`, `PK_45` `100.0/100.0%`,
+  `PC_55` `trg=18`, `off: 34->26`, `so_to=0`).
 - Added `RetreatFlow` flow-progress stagnation escalation (`bestFlow`/`flowTime`
   on `StuckAnchor`, escalating `stuckSec >= 4.f` after `12s` without `>= 64u`
   flow improvement) in `nav_io.h` and `brain_host.cpp` with regression tests in

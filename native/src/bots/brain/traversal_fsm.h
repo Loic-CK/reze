@@ -243,7 +243,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool overshootingLat = in.onGround && upwardJump && !longJump && !s.inWaterExit &&
                                      latVel > 160.f && latVel > 2.f * std::max(0.f, fwdVel);
         const bool needTakeoffHeight = upwardJump && !s.inWaterExit && in.onGround &&
-                                       in.pos.z < s.start.z - 8.f && range > 12.f;
+                                       in.pos.z < s.start.z - 12.f && range > 12.f;
         const float trigger = s.inWaterExit ? 48.f : (maxRangeJump ? 12.f : (longJump ? 30.f : (tightUpCrouch ? 12.f : std::max(kPlayerRadius * 1.5f, 24.f))));
         const float minWait = longJump ? .65f : .35f;
         const float steerCut = longJump ? 24.f : (tightUpCrouch ? 4.f : 8.f);
@@ -261,7 +261,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                    (in.submerged || along <= 28.f || s.start.z > in.pos.z + 16.f);
         const bool edgeCross = !s.inWaterExit && span >= 112.f && range <= 40.f &&
             ((!divergingLat && along <= (maxRangeJump ? std::max(10.f, fwdVel * 0.075f) : std::max(14.f, fwdVel * (s.end.z < s.start.z - 16.f ? 0.10f : 0.08f))) && fwdVel >= .62f * s.requiredSpeed) ||
-             (along <= 6.f && fwdVel >= .35f * s.requiredSpeed));
+             (!maxRangeJump && along <= 6.f && fwdVel >= .35f * s.requiredSpeed));
         const bool tightReady = tightUpCrouch && range <= trigger && along <= 5.f &&
                                 ((fwdVel >= 60.f && latVel <= .55f * fwdVel) ||
                                  (s.stateTimeSec >= .25f && fwdVel >= 0.f && latVel <= 60.f));
@@ -335,7 +335,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             else if (lenSq(vLat) > 1225.f) out.wishVelocity = norm(vLat) * (-std::min(in.maxSpeed, std::min(25.f, (len2D(vLat) - 25.f) * 0.12f)));
             else out.wishVelocity = {};
         } else if (s.inWaterExit || in.inWater ||
-                   (s.end.z > s.start.z + 4.f && in.pos.z < s.end.z + 8.f && dot(xy(s.end - in.pos), dir) > 0.f)) {
+                   (s.end.z > s.start.z + 4.f && in.pos.z < s.end.z + 24.f && dot(xy(s.end - in.pos), dir) > 0.f)) {
             const Vec3 toEnd = xy(s.end - in.pos);
             const Vec3 toEndDir = lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir;
             out.wishVelocity = (s.inWaterExit && dot(toEndDir, dir) < 0.7f ? dir : toEndDir) * in.maxSpeed;
