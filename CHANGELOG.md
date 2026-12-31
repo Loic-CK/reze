@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Scoped `wallBlockedUp` to adjacent walls (`span < 44.f`), guarded
+  `tightReady`'s `stateTimeSec >= 0.25f` fallback on
+  `fwdVel >= 0.f && latVel <= 60.f`, and gated `AirControl`'s upward-jump
+  full-throttle push on `dot(xy(s.end - in.pos), dir) > 0.f`
+  (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`) so bots past an upward
+  ledge fall through to PD air-braking instead of slingshotting across narrow
+  landings.
 - Added `needTakeoffHeight` in `BuildSpeed` so upward ramp jumps climb to
   `s.start.z` before launching, widened `edgeCross` lead time to `0.10f` for
   downward long gap jumps (`s.end.z < s.start.z - 16.f`), and clamped

@@ -257,7 +257,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             ((!divergingLat && along <= (maxRangeJump ? std::max(10.f, fwdVel * 0.045f) : std::max(14.f, fwdVel * (s.end.z < s.start.z - 16.f ? 0.10f : 0.08f))) && fwdVel >= .62f * s.requiredSpeed) ||
              (along <= 6.f && fwdVel >= .35f * s.requiredSpeed));
         const bool tightReady = tightUpCrouch && range <= trigger && along <= 5.f &&
-                                ((fwdVel >= 60.f && latVel <= .55f * fwdVel) || s.stateTimeSec >= .25f);
+                                ((fwdVel >= 60.f && latVel <= .55f * fwdVel) ||
+                                 (s.stateTimeSec >= .25f && fwdVel >= 0.f && latVel <= 60.f));
         const float upLipAlong = span >= 44.f ? std::max(1.f, std::min(12.f, fwdVel * 0.08f)) : 1.f;
         const bool alignedTakeoff = (upwardJump ? (along <= upLipAlong && !divergingLat && !overshootingLat) : along <= 6.f) ||
                                     (!overshootingLat && latVel <= .55f * fwdVel);
@@ -267,7 +268,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                            along <= std::max(10.f, fwdVel * 0.08f) && range <= 24.f &&
                            lipSpeedReady && alignedTakeoff;
         const bool wallBlockedUp = upwardJump && !longJump && !s.inWaterExit && !tightUpCrouch &&
-            along <= 12.f && range <= 28.f && fwdVel >= -5.f && fwdVel <= 15.f &&
+            span < 44.f && along <= 12.f && range <= 28.f && fwdVel >= -5.f && fwdVel <= 15.f &&
             latVel <= 50.f && s.stateTimeSec >= .25f;
         const bool waterExitReady = s.inWaterExit &&
             (along <= 16.f || (along <= 28.f && fwdVel >= 40.f && latVel <= .75f * fwdVel) ||
@@ -323,12 +324,15 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             if (vAlong > 20.f) out.wishVelocity = norm(v2) * (-std::min(in.maxSpeed, std::min(30.f, (vAlong - 15.f) * 0.12f)));
             else if (lenSq(vLat) > 1225.f) out.wishVelocity = norm(vLat) * (-std::min(in.maxSpeed, std::min(25.f, (len2D(vLat) - 25.f) * 0.12f)));
             else out.wishVelocity = {};
-        } else if (s.inWaterExit || in.inWater || (s.end.z > s.start.z + 4.f && in.pos.z < s.end.z + 8.f)) {
+        } else if (s.inWaterExit || in.inWater ||
+                   (s.end.z > s.start.z + 4.f && in.pos.z < s.end.z + 8.f && dot(xy(s.end - in.pos), dir) > 0.f)) {
             const Vec3 toEnd = xy(s.end - in.pos);
             const Vec3 toEndDir = lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir;
             out.wishVelocity = (s.inWaterExit && dot(toEndDir, dir) < 0.7f ? dir : toEndDir) * in.maxSpeed;
         } else if (!std::is_constant_evaluated()) {
             out.wishVelocity = ComputeAirControlWishVelocity(in.pos, in.vel, s.end, in.maxSpeed, kDefaultGravity, in.airAccel);
+        } else {
+            out.wishVelocity = {};
         }
         out.crouch = s.needsCrouch
                      || (s.end.z >= s.start.z + 32.f && in.pos.z < s.end.z + 8.f)

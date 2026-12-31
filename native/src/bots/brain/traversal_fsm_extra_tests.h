@@ -339,26 +339,26 @@ constexpr bool ConfirmTakeoffIgnoresDownwardStairDropOnUpwardJump() {
 static_assert(ConfirmTakeoffIgnoresDownwardStairDropOnUpwardJump());
 
 constexpr bool WallBlockedUpwardJumpArmsPromptly() {
-    constexpr OffMeshLink jump{.start={2880.f,2464.f,-384.f}, .end={2880.f,2512.f,-352.f}, .startPoly=1, .endPoly=2,
+    constexpr OffMeshLink jump{.start={2880.f,2464.f,-384.f}, .end={2880.f,2500.f,-352.f}, .startPoly=1, .endPoly=2,
                                .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
     const auto link = OrientLink(jump, 49, 1, 2);
     TraversalState sEarly, sBlocked, sLat;
     StartTraversal(sEarly, link, false);
     sEarly.phase = TraversalPhase::BuildSpeed;
     sEarly.stateTimeSec = 0.09f; // +0.01f dt in StepTraversalFsm => 0.10f
-    const auto earlyOut = StepTraversalFsm(sEarly, {.pos={2880.f,2464.f,-384.f}, .vel={0.f,0.f,0.f}, .curPoly=1,
+    const auto earlyOut = StepTraversalFsm(sEarly, {.pos={2880.f,2458.f,-384.f}, .vel={0.f,0.f,0.f}, .curPoly=1,
                                                     .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
     if (!earlyOut.active || earlyOut.jump || sEarly.phase != TraversalPhase::BuildSpeed) return false;
     StartTraversal(sBlocked, link, false);
     sBlocked.phase = TraversalPhase::BuildSpeed;
     sBlocked.stateTimeSec = 0.25f; // +0.01f dt in StepTraversalFsm => 0.26f
-    const auto blockedOut = StepTraversalFsm(sBlocked, {.pos={2880.f,2464.f,-384.f}, .vel={0.f,0.f,0.f}, .curPoly=1,
+    const auto blockedOut = StepTraversalFsm(sBlocked, {.pos={2880.f,2458.f,-384.f}, .vel={0.f,0.f,0.f}, .curPoly=1,
                                                         .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
     if (!blockedOut.active || !blockedOut.jump || sBlocked.phase != TraversalPhase::ArmJump) return false;
     StartTraversal(sLat, link, false);
     sLat.phase = TraversalPhase::BuildSpeed;
     sLat.stateTimeSec = 0.25f; // +0.01f dt in StepTraversalFsm => 0.26f
-    const auto latOut = StepTraversalFsm(sLat, {.pos={2880.f,2464.f,-384.f}, .vel={120.f,0.f,0.f}, .curPoly=1,
+    const auto latOut = StepTraversalFsm(sLat, {.pos={2880.f,2458.f,-384.f}, .vel={120.f,0.f,0.f}, .curPoly=1,
                                                 .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
     return latOut.active && !latOut.jump && sLat.phase == TraversalPhase::BuildSpeed;
 }
@@ -578,3 +578,67 @@ constexpr bool LongGapEdgeCrossJumpsOnLastGroundTick() {
     return out.active && out.jump && s.phase == TraversalPhase::ArmJump;
 }
 static_assert(LongGapEdgeCrossJumpsOnLastGroundTick());
+
+constexpr bool UpwardGapJumpDoesNotFireWallBlockedUpAtZeroForwardSpeed() {
+    constexpr OffMeshLink gapJump{.start={-305.f,393.f,-59.f}, .end={-305.f,337.f,-16.f}, .startPoly=1, .endPoly=2,
+                                  .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto gapLink = OrientLink(gapJump, 603, 1, 2);
+    TraversalState sGap;
+    StartTraversal(sGap, gapLink, false);
+    sGap.phase = TraversalPhase::BuildSpeed;
+    sGap.stateTimeSec = 0.30f;
+    const auto gapOut = StepTraversalFsm(sGap, {.pos={-308.f,394.f,-59.f}, .vel={45.f,1.f,0.f}, .curPoly=1,
+                                                .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!gapOut.active || gapOut.jump || sGap.phase != TraversalPhase::BuildSpeed) return false;
+    constexpr OffMeshLink wallJump{.start={-305.f,393.f,-59.f}, .end={-305.f,369.f,-16.f}, .startPoly=1, .endPoly=2,
+                                   .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto wallLink = OrientLink(wallJump, 604, 1, 2);
+    TraversalState sWall;
+    StartTraversal(sWall, wallLink, false);
+    sWall.phase = TraversalPhase::BuildSpeed;
+    sWall.stateTimeSec = 0.30f;
+    const auto wallOut = StepTraversalFsm(sWall, {.pos={-308.f,394.f,-59.f}, .vel={45.f,1.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return wallOut.active && wallOut.jump && sWall.phase == TraversalPhase::ArmJump;
+}
+static_assert(UpwardGapJumpDoesNotFireWallBlockedUpAtZeroForwardSpeed());
+
+constexpr bool TightUpCrouchDoesNotLaunchWhileMovingBackward() {
+    constexpr OffMeshLink jump{.start={-33.f,-2471.f,-438.f}, .end={-33.f,-2447.f,-392.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=0};
+    auto link = OrientLink(jump, 605, 1, 2);
+    link.crouchStart = true;
+    TraversalState sBack, sFwd;
+    StartTraversal(sBack, link, false);
+    sBack.phase = TraversalPhase::BuildSpeed;
+    sBack.stateTimeSec = 0.50f;
+    const auto backOut = StepTraversalFsm(sBack, {.pos={-31.f,-2468.f,-438.f}, .vel={-52.f,-36.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!backOut.active || backOut.jump || sBack.phase != TraversalPhase::BuildSpeed) return false;
+    StartTraversal(sFwd, link, false);
+    sFwd.phase = TraversalPhase::BuildSpeed;
+    sFwd.stateTimeSec = 0.50f;
+    const auto fwdOut = StepTraversalFsm(sFwd, {.pos={-31.f,-2468.f,-438.f}, .vel={10.f,10.f,0.f}, .curPoly=1,
+                                                .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return fwdOut.active && fwdOut.jump && sFwd.phase == TraversalPhase::ArmJump;
+}
+static_assert(TightUpCrouchDoesNotLaunchWhileMovingBackward());
+
+constexpr bool UpwardJumpPastEndDoesNotFullThrottleSlingshot() {
+    constexpr OffMeshLink jump{.start={1416.f,3072.f,-512.f}, .end={1416.f,3112.f,-450.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 606, 1, 2);
+    TraversalState sPast, sShort;
+    StartTraversal(sPast, link, false);
+    sPast.phase = TraversalPhase::AirControl;
+    const auto pastOut = StepTraversalFsm(sPast, {.pos={1437.f,3126.f,-455.f}, .vel={0.f,120.f,50.f}, .curPoly=99,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!pastOut.active || pastOut.wishVelocity.x != 0.f || pastOut.wishVelocity.y != 0.f || pastOut.wishVelocity.z != 0.f)
+        return false;
+    StartTraversal(sShort, link, false);
+    sShort.phase = TraversalPhase::AirControl;
+    const auto shortOut = StepTraversalFsm(sShort, {.pos={1416.f,3090.f,-470.f}, .vel={0.f,120.f,50.f}, .curPoly=99,
+                                                    .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return shortOut.active && shortOut.wishVelocity.y > 240.f;
+}
+static_assert(UpwardJumpPastEndDoesNotFullThrottleSlingshot());
