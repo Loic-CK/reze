@@ -30,10 +30,10 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`ops-eol-positioning`** — Ops hardening (sv_filterban, ReUnion/ReVoice, DDoS) & Rebuild-1.3-EOL positioning | `ops` | `present-proof` | Done | [Spec](../roadmap/specs/ops-eol-positioning.md) |
-| **`nextclient-rsa-hwid`** — Complete NextClient RSA verification, HWID tracking, verified Free-VIP & HWID bans · *Playtest gate* | `native` | `present-proof` | Done | [Spec](../roadmap/specs/nextclient-rsa-hwid.md) |
-| **`i18n-core`** — Multi-language JSON i18n core (EN/ES/PT/TR/RO/FR) & /lang command · *Playtest gate* | `js` | `present-proof` | Done | [Spec](../roadmap/specs/i18n-core.md) |
-| **`zero-wipe-ez-importer`** — Zero-wipe Escapers-Zone & Rebuild 1.3 profile importer (nVault / SQLite / MySQL) | `migration` | `present-proof` | Done | [Spec](../roadmap/specs/zero-wipe-ez-importer.md) |
+| **`ops-eol-positioning`** — Ops hardening (sv_filterban, ReUnion/ReVoice, DDoS) & Rebuild-1.3-EOL positioning | `ops` | `present-proof` | Done | [Spec](../roadmap/specs/ops-eol-positioning.md) · [#2](https://github.com/Loic-CK/reze/issues/2) |
+| **`nextclient-rsa-hwid`** — Complete NextClient RSA verification, HWID tracking, verified Free-VIP & HWID bans · *Playtest gate* | `native` | `present-proof` | Done | [Spec](../roadmap/specs/nextclient-rsa-hwid.md) · [#3](https://github.com/Loic-CK/reze/issues/3) |
+| **`i18n-core`** — Multi-language JSON i18n core (EN/ES/PT/TR/RO/FR) & /lang command · *Playtest gate* | `js` | `present-proof` | Done | [Spec](../roadmap/specs/i18n-core.md) · [#4](https://github.com/Loic-CK/reze/issues/4) |
+| **`zero-wipe-ez-importer`** — Zero-wipe Escapers-Zone & Rebuild 1.3 profile importer (nVault / SQLite / MySQL) | `migration` | `present-proof` | Done | [Spec](../roadmap/specs/zero-wipe-ez-importer.md) · [#5](https://github.com/Loic-CK/reze/issues/5) |
 
 ---
 
@@ -43,9 +43,9 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`anti-grief-discord-loop`** — Anti-grief /report telemetry bundles & /linkdiscord verified Free-VIP loop *(depends on: `nextclient-rsa-hwid`)* · *Playtest gate* | `js` | `present-proof` | Done | [Spec](../roadmap/specs/anti-grief-discord-loop.md) |
-| **`transparent-bot-tracker-parity`** — Transparent YaPB seeding presets & bot-filtered monitor parity (CSBorka / AACGUARD) *(depends on: `ops-eol-positioning`)* | `ops` | `present-proof` | Done | [Spec](../roadmap/specs/transparent-bot-tracker-parity.md) |
-| **`pre-rc-32slot-soak`** — Pre-RC 32-slot stress soak & legacy EZ AMXX bridge edge-case polish *(depends on: `nextclient-rsa-hwid`, `i18n-core`, `zero-wipe-ez-importer`)* · *Playtest gate* | `native` | `present-proof` | Done | [Spec](../roadmap/specs/pre-rc-32slot-soak.md) |
+| **`anti-grief-discord-loop`** — Anti-grief /report telemetry bundles & /linkdiscord verified Free-VIP loop *(depends on: `nextclient-rsa-hwid`)* · *Playtest gate* | `js` | `present-proof` | Done | [Spec](../roadmap/specs/anti-grief-discord-loop.md) · [#6](https://github.com/Loic-CK/reze/issues/6) |
+| **`transparent-bot-tracker-parity`** — Transparent YaPB seeding presets & bot-filtered monitor parity (CSBorka / AACGUARD) *(depends on: `ops-eol-positioning`)* | `ops` | `present-proof` | Done | [Spec](../roadmap/specs/transparent-bot-tracker-parity.md) · [#7](https://github.com/Loic-CK/reze/issues/7) |
+| **`pre-rc-32slot-soak`** — Pre-RC 32-slot stress soak & legacy EZ AMXX bridge edge-case polish *(depends on: `nextclient-rsa-hwid`, `i18n-core`, `zero-wipe-ez-importer`)* · *Playtest gate* | `native` | `present-proof` | Done | [Spec](../roadmap/specs/pre-rc-32slot-soak.md) · [#8](https://github.com/Loic-CK/reze/issues/8) |
 
 ---
 
@@ -55,8 +55,8 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`rc-feature-freeze-audit`** — v3.0.0-rc.1 feature freeze, Docker :beta-to-:rc upgrade test & RC release cut *(depends on: `pre-rc-32slot-soak`)* | `ops` | `present-proof` | In Progress | [Spec](../roadmap/specs/rc-feature-freeze-audit.md) |
-| **`rc-community-playtest`** — Community server operator playtest sign-off & blocker resolution *(depends on: `rc-feature-freeze-audit`)* · *Playtest gate* | `ops` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/rc-community-playtest.md) |
+| **`rc-feature-freeze-audit`** — v3.0.0-rc.1 feature freeze, Docker :beta-to-:rc upgrade test & RC release cut *(depends on: `pre-rc-32slot-soak`)* | `ops` | `present-proof` | In Progress | [Spec](../roadmap/specs/rc-feature-freeze-audit.md) · [#9](https://github.com/Loic-CK/reze/issues/9) |
+| **`rc-community-playtest`** — Community server operator playtest sign-off & blocker resolution *(depends on: `rc-feature-freeze-audit`)* · *Playtest gate* | `ops` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/rc-community-playtest.md) · [#10](https://github.com/Loic-CK/reze/issues/10) |
 
 ---
 
@@ -66,7 +66,7 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`ga-stable-promotion`** — Promote v3.0.0 Stable GA, :latest Docker image & launch announcement *(depends on: `rc-community-playtest`)* | `ops` | `present-proof` | Planned | Summary only (JIT) |
+| **`ga-stable-promotion`** — Promote v3.0.0 Stable GA, :latest Docker image & launch announcement *(depends on: `rc-community-playtest`)* | `ops` | `present-proof` | Planned | [#11](https://github.com/Loic-CK/reze/issues/11) |
 
 ---
 
@@ -76,10 +76,10 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`starter-human-classes`** — Starter balanced Human Classes preset in configs/reze/classes.json *(depends on: `ga-stable-promotion`, `i18n-core`)* · *Playtest gate* | `js` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/starter-human-classes.md) |
-| **`special-modes-seasonal`** — Swarm, Armageddon, Multi-Boss round modes & seasonal event overlays *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `js` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/special-modes-seasonal.md) |
-| **`cso-pack-private-offload`** — Starter CSO-style custom weapon pack with NextClient private-asset offload *(depends on: `nextclient-rsa-hwid`, `ga-stable-promotion`)* · *Playtest gate* | `js` | `future-proof` | Spec Ready | [Spec](../roadmap/specs/cso-pack-private-offload.md) |
-| **`cosmetic-vip-eu-toolkit`** — Transparent cosmetic non-P2W VIP toolkit (EU Digital Fairness Act safe) *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `js` | `future-proof` | Spec Ready | [Spec](../roadmap/specs/cosmetic-vip-eu-toolkit.md) |
+| **`starter-human-classes`** — Starter balanced Human Classes preset in configs/reze/classes.json *(depends on: `ga-stable-promotion`, `i18n-core`)* · *Playtest gate* | `js` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/starter-human-classes.md) · [#12](https://github.com/Loic-CK/reze/issues/12) |
+| **`special-modes-seasonal`** — Swarm, Armageddon, Multi-Boss round modes & seasonal event overlays *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `js` | `present-proof` | Spec Ready | [Spec](../roadmap/specs/special-modes-seasonal.md) · [#13](https://github.com/Loic-CK/reze/issues/13) |
+| **`cso-pack-private-offload`** — Starter CSO-style custom weapon pack with NextClient private-asset offload *(depends on: `nextclient-rsa-hwid`, `ga-stable-promotion`)* · *Playtest gate* | `js` | `future-proof` | Spec Ready | [Spec](../roadmap/specs/cso-pack-private-offload.md) · [#14](https://github.com/Loic-CK/reze/issues/14) |
+| **`cosmetic-vip-eu-toolkit`** — Transparent cosmetic non-P2W VIP toolkit (EU Digital Fairness Act safe) *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `js` | `future-proof` | Spec Ready | [Spec](../roadmap/specs/cosmetic-vip-eu-toolkit.md) · [#15](https://github.com/Loic-CK/reze/issues/15) |
 
 ---
 
@@ -89,10 +89,10 @@ Canonical release roadmap for **ReZE** (Present-Proof `v3.0.0` GA launch + Futur
 
 | Item | Area | Horizon | Status | Spec / Issue |
 | --- | --- | --- | --- | --- |
-| **`xash3d-wasm-cors`** — Xash3D FWGS WebAssembly browser/mobile certification & opt-in FastDL CORS *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `ops` | `future-proof` | Planned | Summary only (JIT) |
-| **`nextclient-hp-above-999`** — NextClient >999 HP extended health HUD for high-HP zombies *(depends on: `nextclient-rsa-hwid`)* · *Playtest gate* | `native` | `future-proof` | Planned | Summary only (JIT) |
-| **`browser-demo-and-directory`** — Try ReZE in Browser sandbox & verified Powered-by-ReZE server directory *(depends on: `xash3d-wasm-cors`)* · *Playtest gate* | `website` | `future-proof` | Planned | Summary only (JIT) |
-| **`rehlds-25th-anniv-and-sql-sync`** — ReHLDS 25th Anniversary compatibility hedge & optional external SQL leaderboard sync *(depends on: `zero-wipe-ez-importer`, `ga-stable-promotion`)* | `native` | `future-proof` | Planned | Summary only (JIT) |
+| **`xash3d-wasm-cors`** — Xash3D FWGS WebAssembly browser/mobile certification & opt-in FastDL CORS *(depends on: `ga-stable-promotion`)* · *Playtest gate* | `ops` | `future-proof` | Planned | [#16](https://github.com/Loic-CK/reze/issues/16) |
+| **`nextclient-hp-above-999`** — NextClient >999 HP extended health HUD for high-HP zombies *(depends on: `nextclient-rsa-hwid`)* · *Playtest gate* | `native` | `future-proof` | Planned | [#17](https://github.com/Loic-CK/reze/issues/17) |
+| **`browser-demo-and-directory`** — Try ReZE in Browser sandbox & verified Powered-by-ReZE server directory *(depends on: `xash3d-wasm-cors`)* · *Playtest gate* | `website` | `future-proof` | Planned | [#18](https://github.com/Loic-CK/reze/issues/18) |
+| **`rehlds-25th-anniv-and-sql-sync`** — ReHLDS 25th Anniversary compatibility hedge & optional external SQL leaderboard sync *(depends on: `zero-wipe-ez-importer`, `ga-stable-promotion`)* | `native` | `future-proof` | Planned | [#19](https://github.com/Loic-CK/reze/issues/19) |
 
 ---
 

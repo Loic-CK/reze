@@ -52,8 +52,14 @@ class TestGitHubCiConfig(unittest.TestCase):
         data = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
         self.assertEqual(data["permissions"], {"contents": "read"})
         self.assertIn("cancel-in-progress", data["concurrency"])
-        self.assertEqual(data["env"]["CI_LINT_IMAGE"], "ghcr.io/loic-ck/reze/ci-lint:trixie")
-        self.assertEqual(data["env"]["CI_NATIVE_IMAGE"], "ghcr.io/loic-ck/reze/ci-native:bullseye")
+        self.assertRegex(
+            data["env"]["CI_LINT_IMAGE"],
+            r"^ghcr\.io/loic-ck/reze/ci-lint:trixie@sha256:[0-9a-f]{64}$",
+        )
+        self.assertRegex(
+            data["env"]["CI_NATIVE_IMAGE"],
+            r"^ghcr\.io/loic-ck/reze/ci-native:bullseye@sha256:[0-9a-f]{64}$",
+        )
         _assert_all_actions_pinned(self, data, "ci.yml")
         raw = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         self.assertNotIn("secrets.", raw)

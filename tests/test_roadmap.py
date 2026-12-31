@@ -202,6 +202,11 @@ class TestRoadmapGitHubSync(unittest.TestCase):
 
     def test_apply_is_idempotent_and_preserves_community_issues_and_ignores_prs(self) -> None:
         data = copy.deepcopy(gen.load_roadmap(ROOT))
+        # Reset persisted IDs so the fake in-memory client assigns sequential IDs deterministically.
+        for ms in data["milestones"]:
+            ms["github_milestone"] = None
+        for item in data["items"]:
+            item["github_issue"] = None
         community_issue = {
             "number": 999,
             "title": "Community bug: crash on ze_custom_map",

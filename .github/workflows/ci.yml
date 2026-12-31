@@ -16,9 +16,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Pin both refs to @sha256:<digest> from the first ci-builder.yml step summary after merge.
-  CI_LINT_IMAGE: ghcr.io/loic-ck/reze/ci-lint:trixie
-  CI_NATIVE_IMAGE: ghcr.io/loic-ck/reze/ci-native:bullseye
+  CI_LINT_IMAGE: ghcr.io/loic-ck/reze/ci-lint:trixie@sha256:27bcdfbaf4270c1cf44fe9093672bf277eeec31c6918ecf4a5c8cee55a55b624
+  CI_NATIVE_IMAGE: ghcr.io/loic-ck/reze/ci-native:bullseye@sha256:fffa22cd4a9a872bc99705b2b131d15488d0f5cae60933a522fd42fdb6d9d108
 
 jobs:
   secret-scan:
