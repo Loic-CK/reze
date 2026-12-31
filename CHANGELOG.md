@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Extended `maxTotalTime` up to `2x` while actively climbing on a ladder
+  (`|vel.z| >= 40` in climb direction), required `fwdVel >= 110` on high wide
+  upward jumps (`span >= 60, dz >= 32`), and added an urgent cliff-lip upward
+  jump fallback (`lipEdgeUrgent`, guarded on `stateTimeSec >= 0.08s`) in
+  `traversal_fsm.h` with 3 `constexpr` regression tests in
+  `traversal_fsm_extra_tests.h` (`JP_S1` `PASS/CLEAN` with `tort=1.1`,
+  `PC_20` `lk=0`, `PC_55` `lk=0`, `PK_20` `78.0/76.5%`, total `lk=8`).
 - Lowered `ShouldTryWarp` off-mesh air-trapped V-wedge threshold from `2.f` to
   `1.f` (`nav_io.h`), released `lowPassage` ground crouch during `> 32u`
   upward jumps via `ShouldReleaseCrouchForUpwardJump` (`brain_host.cpp`), and

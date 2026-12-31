@@ -169,7 +169,9 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
     const float maxTotalTime = s.type == OffMeshType::Ladder
         ? std::clamp(cabs(s.end.z - s.start.z) / 90.f + 4.f, 5.f, 12.f)
         : 5.f;
-    if (s.totalTimeSec > maxTotalTime) return finish(false);
+    const bool climbingLadder = s.type == OffMeshType::Ladder && in.onLadder &&
+        ((s.end.z > s.start.z && in.vel.z >= 40.f) || (s.end.z < s.start.z && in.vel.z <= -40.f));
+    if (s.totalTimeSec > (climbingLadder ? maxTotalTime * 2.f : maxTotalTime)) return finish(false);
 
     const Vec3 delta = xy(s.start - in.pos);
     Vec3 dir = norm(xy(s.end - s.start));
@@ -266,11 +268,15 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const float upLipAlong = span >= 44.f ? std::max(1.f, std::min(12.f, fwdVel * 0.08f)) : 1.f;
         const bool alignedTakeoff = (upwardJump ? (along <= upLipAlong && !divergingLat && !overshootingLat) : along <= 6.f) ||
                                     (!overshootingLat && latVel <= .55f * fwdVel);
-        const bool lipSpeedReady = span >= 44.f ? fwdVel >= 60.f : (fwdVel >= 40.f || s.stateTimeSec >= .12f);
+        const bool highWideUp = span >= 60.f && s.end.z >= s.start.z + 32.f;
+        const bool lipSpeedReady = highWideUp ? fwdVel >= 110.f
+            : (span >= 44.f ? fwdVel >= 60.f : (fwdVel >= 40.f || s.stateTimeSec >= .12f));
+        const bool lipEdgeUrgent = s.stateTimeSec >= .08f && along <= std::max(4.f, fwdVel * 0.08f) &&
+                                   latOff <= 16.f && fwdVel >= 80.f && latVel <= fwdVel;
         const bool lipUp = !s.inWaterExit && !longJump && !tightUpCrouch &&
                            s.end.z > s.start.z + kStepHeight &&
                            along <= std::max(10.f, fwdVel * 0.08f) && range <= 24.f &&
-                           lipSpeedReady && alignedTakeoff;
+                           lipSpeedReady && (alignedTakeoff || lipEdgeUrgent);
         const bool wallBlockedUp = upwardJump && !longJump && !s.inWaterExit && !tightUpCrouch &&
             span < 44.f && along <= 12.f && range <= 28.f && fwdVel >= -5.f && fwdVel <= 15.f &&
             latVel <= 50.f && s.stateTimeSec >= .25f;

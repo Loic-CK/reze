@@ -706,3 +706,68 @@ constexpr bool UpwardVentJumpCompletesWhenAlreadyPastThinEndPoly() {
     return startOut.active && !startOut.succeeded;
 }
 static_assert(UpwardVentJumpCompletesWhenAlreadyPastThinEndPoly());
+
+constexpr bool ActiveLadderClimbExtendsTotalTimeout() {
+    constexpr OffMeshLink ladder{.start={984.f,-3231.f,945.f}, .end={984.f,-3249.f,1263.5f}, .startPoly=1, .endPoly=2,
+                                 .takeoffSpeed=200, .type=uint8_t(OffMeshType::Ladder), .bidirectional=0};
+    const auto link = OrientLink(ladder, 611, 1, 2);
+    auto run = [&](float totalTime, bool onLadder, Vec3 vel) {
+        TraversalState s;
+        StartTraversal(s, link, false);
+        s.phase = TraversalPhase::LadderClimb;
+        s.totalTimeSec = totalTime;
+        return StepTraversalFsm(s, {.pos={984.f,-3249.f,1100.f}, .vel=vel, .curPoly=1,
+                                    .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1, .onLadder=onLadder});
+    };
+    const auto climbing = run(8.0f, true, {0.f,0.f,200.f});
+    if (!climbing.active || climbing.failed) return false;
+    const auto stalled = run(8.0f, true, {0.f,0.f,0.f});
+    if (!stalled.failed) return false;
+    const auto offLadder = run(8.0f, false, {0.f,0.f,200.f});
+    if (!offLadder.failed) return false;
+    const auto overCap = run(16.0f, true, {0.f,0.f,200.f});
+    return overCap.failed;
+}
+static_assert(ActiveLadderClimbExtendsTotalTimeout());
+
+constexpr bool UpwardLipEdgeUrgentJumpsBeforeWalkingOffCliff() {
+    constexpr OffMeshLink jump{.start={47.f,361.f,33.f}, .end={127.f,361.f,54.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 612, 1, 2);
+    TraversalState sUrgent, sSideways;
+    StartTraversal(sUrgent, link, false);
+    sUrgent.phase = TraversalPhase::BuildSpeed;
+    sUrgent.stateTimeSec = 0.10f;
+    const auto urgentOut = StepTraversalFsm(sUrgent, {.pos={39.f,368.f,26.f}, .vel={103.f,88.f,0.f}, .curPoly=1,
+                                                      .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!urgentOut.active || !urgentOut.jump || sUrgent.phase != TraversalPhase::ArmJump) return false;
+
+    StartTraversal(sSideways, link, false);
+    sSideways.phase = TraversalPhase::BuildSpeed;
+    sSideways.stateTimeSec = 0.10f;
+    const auto sideOut = StepTraversalFsm(sSideways, {.pos={39.f,368.f,26.f}, .vel={40.f,180.f,0.f}, .curPoly=1,
+                                                      .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return sideOut.active && !sideOut.jump && sSideways.phase == TraversalPhase::BuildSpeed;
+}
+static_assert(UpwardLipEdgeUrgentJumpsBeforeWalkingOffCliff());
+
+constexpr bool HighWideUpwardJumpWaitsForBallisticSpeed() {
+    constexpr OffMeshLink jump{.start={-1.f,281.f,36.9f}, .end={63.f,281.f,80.6f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 613, 1, 2);
+    TraversalState sSlow, sFast;
+    StartTraversal(sSlow, link, false);
+    sSlow.phase = TraversalPhase::BuildSpeed;
+    sSlow.stateTimeSec = 0.10f;
+    const auto slowOut = StepTraversalFsm(sSlow, {.pos={5.f,276.f,37.f}, .vel={72.f,20.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!slowOut.active || slowOut.jump || sSlow.phase != TraversalPhase::BuildSpeed) return false;
+
+    StartTraversal(sFast, link, false);
+    sFast.phase = TraversalPhase::BuildSpeed;
+    sFast.stateTimeSec = 0.10f;
+    const auto fastOut = StepTraversalFsm(sFast, {.pos={5.f,276.f,37.f}, .vel={130.f,20.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return fastOut.active && fastOut.jump && sFast.phase == TraversalPhase::ArmJump;
+}
+static_assert(HighWideUpwardJumpWaitsForBallisticSpeed());
