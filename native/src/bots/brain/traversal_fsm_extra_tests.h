@@ -417,3 +417,42 @@ constexpr bool UpwardLedgeBrakesCoastingAt38() {
     return out18.active && out18.wishVelocity.x == 0.f && out18.wishVelocity.y == 0.f;
 }
 static_assert(UpwardLedgeBrakesCoastingAt38());
+
+constexpr bool UpwardGapJumpLaunchesWithinOneTickOfLip() {
+    constexpr OffMeshLink jump{.start={-217.f,641.f,1498.f}, .end={-217.f,561.f,1519.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 58, 1, 2);
+    TraversalState s;
+    StartTraversal(s, link, false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {.pos={-226.3f,644.2f,1498.f}, .vel={213.f,-151.f,0.f}, .curPoly=1,
+                                          .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    return out.active && out.jump && s.phase == TraversalPhase::ArmJump;
+}
+static_assert(UpwardGapJumpLaunchesWithinOneTickOfLip());
+
+constexpr bool BuildSpeedAirbornePastUpwardLipTransitionsToAirControl() {
+    constexpr OffMeshLink jump{.start={927.f,393.f,-59.f}, .end={927.f,337.f,-16.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 63, 1, 2);
+    TraversalState s;
+    StartTraversal(s, link, false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {.pos={927.f,388.f,-61.f}, .vel={200.f,-150.f,-25.f}, .curPoly=1,
+                                          .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    return out.active && !out.jump && s.phase == TraversalPhase::AirControl && out.wishVelocity.y < 0.f;
+}
+static_assert(BuildSpeedAirbornePastUpwardLipTransitionsToAirControl());
+
+constexpr bool AirborneBuildSpeedSkipsOvershootingLatBrake() {
+    constexpr OffMeshLink jump{.start={183.f,337.f,68.f}, .end={183.f,289.f,130.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=0};
+    const auto link = OrientLink(jump, 690, 1, 2);
+    TraversalState s;
+    StartTraversal(s, link, false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {.pos={206.f,332.f,68.f}, .vel={-262.f,-27.f,-5.f}, .curPoly=1,
+                                          .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    return out.active && s.phase == TraversalPhase::BuildSpeed && out.wishVelocity.x < 0.f;
+}
+static_assert(AirborneBuildSpeedSkipsOvershootingLatBrake());

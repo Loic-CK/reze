@@ -283,9 +283,10 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
 }
 
 Vec3 ComputeAirControlWishVelocity(const Vec3& pos, const Vec3& vel, const Vec3& landing,
-                                   float maxSpeed, float gravity) {
+                                   float maxSpeed, float gravity, float airAccel) {
     if (!FiniteVec(pos) || !FiniteVec(vel) || !FiniteVec(landing) || !std::isfinite(maxSpeed)
-        || !std::isfinite(gravity) || maxSpeed <= 0 || gravity <= 0) return {};
+        || !std::isfinite(gravity) || !std::isfinite(airAccel)
+        || maxSpeed <= 0 || gravity <= 0 || airAccel <= 0) return {};
 
     const Vec3 d = XY(landing-pos);
     const float dist = d.length();
@@ -344,7 +345,10 @@ Vec3 ComputeAirControlWishVelocity(const Vec3& pos, const Vec3& vel, const Vec3&
     }
     const float error = vErr.length();
     if (!std::isfinite(error) || error < 8.f) return {};
-    return vErr.normalized()*std::min(maxSpeed,error*2.f);
+    const float wishSpeed = (dist <= 8.f && airAccel > 20.f)
+        ? std::min(maxSpeed, std::min(30.f, error * (12.f / airAccel)))
+        : std::min(maxSpeed, error * 2.f);
+    return vErr.normalized() * wishSpeed;
 }
 
 JumpPlan EvaluateJumpKinematics(const Vec3& from, const Vec3& to, float gravity,

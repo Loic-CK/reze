@@ -264,6 +264,33 @@ void Landing() {
         }
         CHECK(v.z < 0.f && p.z <= landing.z && (p - landing).length2D() <= 16.f);
     }
+    // Deadbeat damping at close range (PK_20 lk#259): avoid limit-cycle sign flip under sv_airaccelerate=100.
+    {
+        const Vec3 vel{29.f, 7.f, -77.f};
+        const Vec3 velXY{vel.x, vel.y, 0.f};
+        const float subDt = 0.01f, airAccel = 100.f;
+        const auto wish = ComputeAirControlWishVelocity({6.f, 4.f, 18.f}, vel, {0.f, 0.f, 0.f}, 250.f, kDefaultGravity, airAccel);
+        CHECK(wish.length() > 0.f && wish.length() < 5.f);
+        CHECK(velXY.dot(wish) < 0.f);
+        Vec3 v = vel;
+        const auto dir = wish.normalized();
+        const float w = wish.length();
+        for (int i = 0; i < 8; ++i) {
+            const float add = std::min(w, 30.f) - v.dot(dir);
+            if (add > 0.f) v = v + dir * std::min(add, airAccel * w * subDt);
+            CHECK(velXY.dot(Vec3{v.x, v.y, 0.f}) > 0.f);
+        }
+        CHECK((Vec3{v.x, v.y, 0.f}).length() < 5.f);
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        const float inf = std::numeric_limits<float>::infinity();
+        CHECK(ComputeAirControlWishVelocity({6.f, 4.f, 18.f}, vel, {0.f, 0.f, 0.f}, 250.f, kDefaultGravity, 0.f).lengthSq() == 0.f);
+        CHECK(ComputeAirControlWishVelocity({6.f, 4.f, 18.f}, vel, {0.f, 0.f, 0.f}, 250.f, kDefaultGravity, -10.f).lengthSq() == 0.f);
+        CHECK(ComputeAirControlWishVelocity({6.f, 4.f, 18.f}, vel, {0.f, 0.f, 0.f}, 250.f, kDefaultGravity, nan).lengthSq() == 0.f);
+        CHECK(ComputeAirControlWishVelocity({6.f, 4.f, 18.f}, vel, {0.f, 0.f, 0.f}, 250.f, kDefaultGravity, inf).lengthSq() == 0.f);
+        // Outside dist <= 8.f (PK_45 lk#124), preserve full steering authority toward landing.
+        const auto approachWish = ComputeAirControlWishVelocity({15.f, 0.f, 18.f}, {0.f, -40.f, -10.f}, {0.f, 0.f, 0.f}, 250.f, kDefaultGravity, airAccel);
+        CHECK(approachWish.x < -100.f);
+    }
 }
 void Traversal() {
     using enum TraversalPhase;
@@ -281,6 +308,21 @@ void Traversal() {
     CHECK(!FindUpcomingJumpLink(n,path,ids,3,up.start).valid);
     ids[1] = kInvalidLink;
     CHECK(FindUpcomingJumpLink(n,path,ids,3,up.start).linkId == 0);
+    {
+        auto nz = Grid(3, 1);
+        nz.offMeshLinks = {{{110, 50, 0}, {250, 50, 0}, 1, 2, 16, 200, 0, uint8_t(OffMeshType::Jump), 0}};
+        nz.offMeshCount = 1;
+        uint16_t zp[]{0, 1, 2}, zids[]{kInvalidLink, 0, kInvalidLink};
+        CHECK(!FindUpcomingJumpLink(nz, zp, zids, 3, {110, 50, 32}).valid);
+        CHECK(FindUpcomingJumpLink(nz, zp, zids, 3, {110, 50, 12}).linkId == 0);
+        CHECK(!FindUpcomingTraversalLink(nz, zp, zids, 3, {110, 50, 32}).valid);
+        CHECK(FindUpcomingTraversalLink(nz, zp, zids, 3, {110, 50, 12}).linkId == 0);
+        nz.offMeshLinks[0].type = uint8_t(OffMeshType::Ladder);
+        CHECK(!FindUpcomingTraversalLink(nz, zp, zids, 3, {110, 50, 32}).valid);
+        CHECK(FindUpcomingTraversalLink(nz, zp, zids, 3, {110, 50, 12}).linkId == 0);
+        uint16_t zp0[]{1, 2}, zids0[]{0};
+        CHECK(FindUpcomingTraversalLink(nz, zp0, zids0, 2, {110, 50, 32}).linkId == 0);
+    }
     TraversalState s;
     TraversalStepInput in{.pos={90,75,0}, .dt=.1f, .nextSeq=3};
     auto step = [&] { return StepTraversalFsm(s,in); };

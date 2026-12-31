@@ -40,6 +40,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Parameterized `ComputeAirControlWishVelocity` on `airAccel` (`steering.h`,
+  `steering.cpp`, `traversal_fsm.h`) with deadbeat damping inside `dist <= 8u`
+  when `airAccel > 20` to prevent `sv_airaccelerate=100` limit-cycle
+  oscillations without weakening approach steering; gated `BuildSpeed`
+  `overshootingLat` on `in.onGround`; added `upLipAlong` 1-tick cliff lookahead
+  for `span >= 44u` upward gap jumps and airborne past-lip transition to
+  `AirControl` (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`,
+  `tests/bot_brain_steering_tests.h`). Across `seed=42` `--fast-sim` runs,
+  deaths dropped `9->2` (-78%), `ze_parkour_fabi` 45s cleared `lk#58` `4->0`
+  and `lk#258/259` `1/0->0/0` (`100.0/99.9%`, `div 1.80°`, `dth=0`),
+  `ze_parkour_fabi` 20s cleared `lk#259` `3->0` (`lk 9->7`, `stuck 79->59`,
+  `tort 168.9->51.8`), `ze_jurassicpark4` s1 hit `lk=0` (`stuck 16->10`,
+  `tort 150.8->14.7`, `dth=0`), `ze_jurassicpark4` s2 cleared `lk#336` `2->0`
+  (`stuck 47->34`, `div 2.41->1.77°`, `dth 7->1`), and `ze_potc_fabi` 55s
+  reached `100.0/99.6%` (`lk=0`, `dth=0`, `so_to=0` on 6/6 runs).
 - Gated `FindUpcomingJumpLink` and `FindUpcomingTraversalLink` `link(1)`
   lookahead on `std::abs(pos.z - next.start.z) <= kStepHeight` so bots do not
   arm upper-deck jump links across walls before climbing, and lowered the

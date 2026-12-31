@@ -34,7 +34,8 @@ bool EvaluateContextSteering(const NavMeshData& nav, uint16_t curPoly, const Vec
                              const uint16_t* corridor = nullptr, size_t corridorLen = 0);
 
 Vec3 ComputeAirControlWishVelocity(const Vec3& pos, const Vec3& vel, const Vec3& landing,
-                                   float maxSpeed, float gravity = kDefaultGravity);
+                                   float maxSpeed, float gravity = kDefaultGravity,
+                                   float airAccel = 10.f);
 
 struct JumpPlan {
     bool feasible = false, needsCrouch = false, needsDoubleJump = false;
