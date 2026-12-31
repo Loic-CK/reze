@@ -532,6 +532,63 @@ inline void DrawbridgeOpenSpanSourceSnapsOutsideAndDoorPolyClears() {
     CHECK((f.polyFlags[z.doorPoly] & (BlockedDoor | PendingBridge)) == 0);
 }
 
+inline void TouchOpenDrawbridgeSynthesizesTouchTriggerOutsideSpan() {
+    auto n = Grid(6, 1, 100.f, 100.f);
+    NavMeshFlowSoA f;
+    InitFlowState(n, f);
+    uint16_t goal = 5;
+    RebuildFlowField(n, f, &goal, 1);
+
+    BspCausalGraph graph;
+    auto& d = graph.doors.emplace_back();
+    d.bspIndex = 96;
+    d.classname = "func_door_rotating";
+    d.targetname = "";
+    d.centroid = n.polys[1].center;
+    d.mins = {100.f, 0.f, 0.f};
+    d.maxs = {200.f, 100.f, 32.f};
+    d.hasOpenSpan = true;
+    d.openMins = {190.f, 0.f, -16.f};
+    d.openMaxs = {410.f, 100.f, 32.f};
+    d.openDurationSec = 2.f;
+
+    auto& act = d.activators.emplace_back();
+    act.activatorBspIndex = d.bspIndex;
+    act.activatorClassname = d.classname;
+    act.activatorTargetname = "";
+    act.activatorPos = {d.centroid.x, d.centroid.y, d.mins.z + 32.f};
+    act.method = BspActivationMethod::Touch;
+    act.totalDelaySec = 0.f;
+    act.depth = 1;
+
+    SmartObjectRegistry r;
+    SynthesizeSmartObjects(graph, n, f, r);
+    CHECK(r.zoneCount == 1);
+    const auto& z = r.zones[0];
+    const auto& trig = r.objects[z.primaryObjectIdx];
+    CHECK(z.doorPoly == 2);
+    CHECK(trig.linkedPoly == 1);
+    CHECK(z.doorPoly != trig.linkedPoly);
+    CHECK((f.polyFlags[z.doorPoly] & (BlockedDoor | PendingBridge)) == (BlockedDoor | PendingBridge));
+    CHECK(z.blockedPolyCount > 0);
+    for (uint8_t i = 0; i < z.blockedPolyCount; ++i) {
+        CHECK((f.polyFlags[z.blockedPolys[i]] & (BlockedDoor | PendingBridge)) == (BlockedDoor | PendingBridge));
+    }
+    CHECK((f.polyFlags[trig.linkedPoly] & (BlockedDoor | PendingBridge)) == 0);
+    CHECK(trig.activityTag == PressTrigger);
+    CHECK((trig.flags & RequiresTouch) != 0);
+    CHECK((trig.flags & RequiresUse) == 0);
+
+    OnTriggerActivated(r, f, d.bspIndex, "");
+    CHECK(z.active && z.doorTriggered);
+    TickSmartZones(r, f, 2.5f);
+    CHECK(z.released);
+    CHECK((f.polyFlags[z.doorPoly] & (BlockedDoor | PendingBridge)) == 0);
+    for (uint8_t i = 0; i < z.blockedPolyCount; ++i) {
+        CHECK((f.polyFlags[z.blockedPolys[i]] & (BlockedDoor | PendingBridge)) == 0);
+    }
+}
+
 inline void RunExtraBotTacticsTests() {
     NonKeyBarrierIgnoresUpstreamAndOtherFloor();
     SoInteractPathDistProgressAroundUTurn();
@@ -545,4 +602,5 @@ inline void RunExtraBotTacticsTests() {
     ZombieChaseIgnoresTrivialResidualCongestion();
     NonTriggerBotYieldsOutsideActiveUseTriggerArc();
     DrawbridgeOpenSpanSourceSnapsOutsideAndDoorPolyClears();
+    TouchOpenDrawbridgeSynthesizesTouchTriggerOutsideSpan();
 }

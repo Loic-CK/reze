@@ -341,6 +341,31 @@ void ExtractCausalGraph(std::vector<BspEntityInfo>& entities, BspCausalGraph& ou
             }
         }
         door.activators = findActivators(i);
+        if (door.hasOpenSpan && !door.startOpen && !door.passable && !door.useOnly &&
+            door.targetname.empty() && door.activators.empty()) {
+            BspActivatorLink self{};
+            self.activatorBspIndex = door.bspIndex;
+            self.activatorClassname = door.classname;
+            self.activatorTargetname = door.targetname;
+            self.activatorPos = {door.centroid.x, door.centroid.y, door.mins.z + 32.0f};
+            self.method = BspActivationMethod::Touch;
+            self.totalDelaySec = 0.0f;
+            self.waitSec = door.waitSec;
+            self.depth = 1;
+            if (ent.hasBrushBounds && IsFiniteVec3(ent.origin)) {
+                const float rx = std::max(std::abs(ent.mins.x), std::abs(ent.maxs.x));
+                const float ry = std::max(std::abs(ent.mins.y), std::abs(ent.maxs.y));
+                const float rz = std::max(std::abs(ent.mins.z), std::abs(ent.maxs.z));
+                const float arm = (ent.spawnflags & 128) ? std::hypot(rx, rz)
+                                : (ent.spawnflags & 64)  ? std::hypot(ry, rz)
+                                                         : std::hypot(rx, ry);
+                if (std::isfinite(arm)) {
+                    self.sweepOrigin = ent.origin;
+                    self.sweepClearRadius = std::clamp(arm + 24.0f, 68.0f, 160.0f);
+                }
+            }
+            door.activators.push_back(std::move(self));
+        }
         causalTargetBspIndices.insert(door.bspIndex);
         outCausal.doors.push_back(std::move(door));
     }

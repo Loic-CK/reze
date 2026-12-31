@@ -164,9 +164,10 @@ void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshDat
           NavMeshFlowSoA& flow, SmartObjectRegistry& reg) {
     if (door.startOpen || door.passable) return;
     const bool isTouchOpenDoor = door.targetname.empty() && !door.useOnly && door.activators.empty() &&
+        !door.hasOpenSpan &&
         (EqualsAsciiCI(door.classname, "func_door") || EqualsAsciiCI(door.classname, "func_door_rotating"));
     if (isTouchOpenDoor) return;
-    const auto p = LocateBase(nav, door.centroid, door.mins, door.maxs);
+    uint16_t p = LocateBase(nav, door.centroid, door.mins, door.maxs);
     if (p >= nav.polyCount) return;
     const BspActivatorLink* act = nullptr;
     uint16_t source = kInvalidPoly;
@@ -199,6 +200,20 @@ void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshDat
             act = &a;
             break;
         }
+    }
+    if (door.hasOpenSpan && act && p == source) {
+        uint16_t bestSpan = kInvalidPoly;
+        float bestDistSq = std::numeric_limits<float>::infinity();
+        for (uint16_t q = 0; q < nav.polyCount; ++q) {
+            if (q == source || !(flow.polyFlags[q] & Passable)) continue;
+            if (!InOpenSpan(door, nav.polys[q].center)) continue;
+            const float d2 = (nav.polys[q].center - door.centroid).lengthSq();
+            if (d2 < bestDistSq) {
+                bestDistSq = d2;
+                bestSpan = q;
+            }
+        }
+        if (bestSpan < nav.polyCount) p = bestSpan;
     }
     const float delay = (act ? std::max(0.f, FiniteOrZero(act->totalDelaySec)) : 0.f) +
                         std::max(0.f, FiniteOrZero(door.openDurationSec));

@@ -270,4 +270,27 @@ void TestShouldPreserveRecoveryHeading() {
     j = false; c = false;
     ApplyStuckJumpCrouch(false, false, j, c, false);
     CHECK(j && c);
+
+    // BeamEdge + kBorderDropoff: forward lip-hop (stuckSec < 1.2f) allows jump;
+    // late recovery (stuckSec >= 1.2f) and non-beam dropoff suppress jump.
+    nav.polys[0].vertCount = 1;
+    nav.polys[0].neighbors[0] = kBorderDropoff;
+    CHECK(HasDropoffBorder(nav, 0));
+    const bool beamEarly = ShouldPreserveRecoveryHeading(nav, 0, 0.6f, 250.f);
+    CHECK(beamEarly);
+    j = false; c = false;
+    ApplyStuckJumpCrouch(false, false, j, c, !beamEarly && HasDropoffBorder(nav, 0));
+    CHECK(j && c);
+
+    const bool beamLate = ShouldPreserveRecoveryHeading(nav, 0, 1.2f, 250.f);
+    CHECK(!beamLate);
+    j = false; c = false;
+    ApplyStuckJumpCrouch(false, false, j, c, !beamLate && HasDropoffBorder(nav, 0));
+    CHECK(!j && c);
+
+    const bool nonBeamDropoff = ShouldPreserveRecoveryHeading(nav, 2, 0.6f, 250.f);
+    CHECK(!nonBeamDropoff);
+    j = false; c = false;
+    ApplyStuckJumpCrouch(false, false, j, c, !nonBeamDropoff && HasDropoffBorder(nav, 2));
+    CHECK(!j && c);
 }

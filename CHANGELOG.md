@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Synthesized self-`Touch` activator links for unnamed touch-open rotating
+  drawbridges (`func_door_rotating` with `hasOpenSpan`) in `bsp_causal.cpp`,
+  guarded `isTouchOpenDoor` with `!door.hasOpenSpan` and reassigned `doorPoly`
+  into `InOpenSpan` when `p == source` (`smart_objects.cpp`) so un-deployed
+  drawbridges stay marked `BlockedDoor | PendingBridge` without self-vetoing
+  `PressTrigger` (`tests/bot_tactics_extra_tests.h`); gated stuck-recovery
+  dropoff jump suppression on `!preserveHeading && HasDropoffBorder(...)`
+  (`brain_host.cpp`, `tests/bot_brain_extra_tests.h`) so forward crouch-jumps
+  over plank lips on `BeamEdge` bridges succeed while sideways/backward
+  recovery jumps near dropoffs remain suppressed.
 - Flagged un-deployed rotating drawbridge `doorPoly` entries with
   `BlockedDoor | PendingBridge`, snapped `trigger.linkedPoly` outside
   `openMins..openMaxs` (`InOpenSpan` in `smart_objects.cpp`,
