@@ -146,6 +146,37 @@ void TestRecoveryDirectionBacksOutWhenWedged() {
 
     const Vec3 r2 = RecoveryDirection(nav, bot, dir, 2.0f, 0.2, side, lastFlip);
     CHECK(r2.dot(dir) < -0.75f && std::abs(r2.length2D() - 1.f) < 1e-3f);
+
+    // West kBorderDropoff edge within 20u: never push outward (out.x < -1e-4f).
+    NavMeshData dnav;
+    dnav.verts = {{0.f, 0.f, 0.f}, {100.f, 0.f, 0.f}, {100.f, 100.f, 0.f}, {0.f, 100.f, 0.f}};
+    dnav.polyCount = 1;
+    dnav.polys.resize(1);
+    dnav.polys[0].vertCount = 4;
+    dnav.polys[0].verts[0] = 0;
+    dnav.polys[0].verts[1] = 1;
+    dnav.polys[0].verts[2] = 2;
+    dnav.polys[0].verts[3] = 3;
+    dnav.polys[0].neighbors[0] = kBorderWall;
+    dnav.polys[0].neighbors[1] = kBorderWall;
+    dnav.polys[0].neighbors[2] = kBorderWall;
+    dnav.polys[0].neighbors[3] = kBorderDropoff;
+    dnav.polys[0].center = {50.f, 50.f, 0.f};
+
+    BotAgentView dbot{};
+    dbot.polyRef = 0;
+    dbot.pos = {15.f, 50.f, 0.f};
+    int8_t dside = 1;
+    double dlastFlip = -1.0;
+
+    CHECK(RecoveryDirection(dnav, dbot, dir, 0.6f, 0.0, dside, dlastFlip).x >= -1e-4f);
+    CHECK(RecoveryDirection(dnav, dbot, dir, 1.2f, 0.1, dside, dlastFlip).x >= -1e-4f);
+    CHECK(RecoveryDirection(dnav, dbot, dir, 2.0f, 0.2, dside, dlastFlip).x >= -1e-4f);
+    const int8_t prevSide = dside;
+    CHECK(RecoveryDirection(dnav, dbot, dir, 0.6f, 0.7, dside, dlastFlip).x >= -1e-4f);
+    CHECK(dside == -prevSide);
+    CHECK(RecoveryDirection(dnav, dbot, dir, 1.2f, 0.8, dside, dlastFlip).x >= -1e-4f);
+    CHECK(RecoveryDirection(dnav, dbot, dir, 2.0f, 0.9, dside, dlastFlip).x >= -1e-4f);
 }
 
 void TestSelectHoldWishPrioritizesTriggerYieldOverBridgeStop() {

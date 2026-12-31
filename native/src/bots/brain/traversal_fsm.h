@@ -236,10 +236,12 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool divergingLat = signedLatErr * signedLatVel > 0.f && latVel > .25f * fwdVel;
         const bool overshootingLat = in.onGround && upwardJump && !longJump && !s.inWaterExit &&
                                      latVel > 160.f && latVel > 2.f * std::max(0.f, fwdVel);
+        const bool needTakeoffHeight = upwardJump && !s.inWaterExit && in.onGround &&
+                                       in.pos.z < s.start.z - 8.f && range > 12.f;
         const float trigger = s.inWaterExit ? 48.f : (maxRangeJump ? 12.f : (longJump ? 30.f : (tightUpCrouch ? 12.f : std::max(kPlayerRadius * 1.5f, 24.f))));
         const float minWait = longJump ? .65f : .35f;
         const float steerCut = longJump ? 24.f : (tightUpCrouch ? 4.f : 8.f);
-        if ((along > steerCut || (!s.inWaterExit && upwardJump && latOff > 20.f)) && range > 12.f) out.wishVelocity = norm(delta) * in.maxSpeed;
+        if ((along > steerCut || needTakeoffHeight || (!s.inWaterExit && upwardJump && latOff > 20.f)) && range > 12.f) out.wishVelocity = norm(delta) * in.maxSpeed;
         else if (along <= steerCut) {
             const Vec3 toEnd = xy(s.end - in.pos);
             const Vec3 toEndDir = lenSq(toEnd) > 1e-4f ? norm(toEnd) : dir;
@@ -252,7 +254,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         out.jump = s.inWaterExit && s.end.z > in.pos.z + 8.f &&
                    (in.submerged || along <= 28.f || s.start.z > in.pos.z + 16.f);
         const bool edgeCross = !s.inWaterExit && span >= 112.f && range <= 40.f &&
-            ((!divergingLat && along <= (maxRangeJump ? std::max(10.f, fwdVel * 0.045f) : std::max(14.f, fwdVel * 0.08f)) && fwdVel >= .62f * s.requiredSpeed) ||
+            ((!divergingLat && along <= (maxRangeJump ? std::max(10.f, fwdVel * 0.045f) : std::max(14.f, fwdVel * (s.end.z < s.start.z - 16.f ? 0.10f : 0.08f))) && fwdVel >= .62f * s.requiredSpeed) ||
              (along <= 6.f && fwdVel >= .35f * s.requiredSpeed));
         const bool tightReady = tightUpCrouch && range <= trigger && along <= 5.f &&
                                 ((fwdVel >= 60.f && latVel <= .55f * fwdVel) || s.stateTimeSec >= .25f);
@@ -275,7 +277,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             ? (fwdVel >= 60.f && latVel <= std::max(60.f, .75f * fwdVel))
             : (fwdVel >= 0.f && latVel <= std::max(80.f, 1.5f * fwdVel));
         const bool minWaitReady = s.stateTimeSec >= minWait && !divergingLat && minWaitSpeedOk;
-        if (timeoutJump || (!stepDrop && (edgeCross || tightReady || lipUp || wallBlockedUp || (!tightUpCrouch && range <= trigger &&
+        if (timeoutJump || (!stepDrop && !needTakeoffHeight && (edgeCross || tightReady || lipUp || wallBlockedUp || (!tightUpCrouch && range <= trigger &&
             (waterExitReady || (fwdVel >= (longJump ? .9f : .7f) * s.requiredSpeed && alignedTakeoff) || minWaitReady))))) {
             enter(ArmJump);
             out.jump = out.hasSeq = true;
@@ -435,9 +437,33 @@ inline Vec3 RecoveryDirection(const NavMeshData& nav, const BotAgentView& bot, V
         lastFlip = now;
     }
     tangent = tangent * side;
-    if (stuckSec < 1.0f) return tangent;
-    if (stuckSec < 1.8f) return (dir * -.6f + tangent * .8f).normalized();
-    return (dir * -.85f + tangent * .52f).normalized();
+    Vec3 out = stuckSec < 1.0f ? tangent
+        : (stuckSec < 1.8f ? (dir * -.6f + tangent * .8f).normalized()
+                           : (dir * -.85f + tangent * .52f).normalized());
+    out.z = 0.f;
+    for (int i = 0; poly && i < poly->vertCount; ++i) {
+        if (poly->neighbors[i] != kBorderDropoff) continue;
+        const Vec3 start = nav.verts[poly->verts[i]];
+        Vec3 edge = nav.verts[poly->verts[(i + 1) % poly->vertCount]] - start;
+        edge.z = 0.f;
+        const float len = edge.length();
+        if (len < 1e-6f) continue;
+        const Vec3 alongDir = edge * (1.f / len);
+        Vec3 inw{-alongDir.y, alongDir.x, 0.f};
+        if (inw.dot(poly->center - start) < 0.f) inw = inw * -1.f;
+        const uint16_t prevNb = poly->neighbors[(i + poly->vertCount - 1) % poly->vertCount];
+        const uint16_t nextNb = poly->neighbors[(i + 1) % poly->vertCount];
+        const float padStart = prevNb < nav.polyCount ? 0.f : kPlayerRadius;
+        const float padEnd = nextNb < nav.polyCount ? 0.f : kPlayerRadius;
+        const float sPos = alongDir.dot(bot.pos - start);
+        const float gap = inw.dot(bot.pos - start);
+        if (sPos >= -padStart && sPos <= len + padEnd && gap < kPlayerRadius * 2.f && out.dot(inw) < 0.f) {
+            out = out - inw * out.dot(inw);
+            if (out.lengthSq() < 1e-4f) out = inw;
+        }
+    }
+    out.z = 0.f;
+    return out.lengthSq() > 1e-6f ? out.normalized() : Vec3{};
 }
 
 } // namespace reze::bot_brain

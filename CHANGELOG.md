@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Added `needTakeoffHeight` in `BuildSpeed` so upward ramp jumps climb to
+  `s.start.z` before launching, widened `edgeCross` lead time to `0.10f` for
+  downward long gap jumps (`s.end.z < s.start.z - 16.f`), and clamped
+  `RecoveryDirection` against nearby `kBorderDropoff` edges
+  (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`,
+  `tests/bot_brain_extra_tests.h`).
 - Completed `BuildSpeed` immediately when already landed on `s.endPoly` and
   gated `BuildSpeed` water-exit `out.jump` on
   `in.submerged || along <= 28.f || s.start.z > in.pos.z + 16.f`

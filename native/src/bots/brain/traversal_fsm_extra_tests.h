@@ -547,3 +547,34 @@ constexpr bool BuildSpeedCompletesWhenAlreadyLandedOnEndPoly() {
     return out.succeeded && !out.active;
 }
 static_assert(BuildSpeedCompletesWhenAlreadyLandedOnEndPoly());
+
+constexpr bool UpwardRampJumpClimbsToStartHeightBeforeJumping() {
+    constexpr OffMeshLink jump{.start={-33.f,-2471.f,-438.f}, .end={-33.f,-2447.f,-392.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=0};
+    const auto link = OrientLink(jump, 601, 1, 2);
+    TraversalState sLow, sHigh;
+    StartTraversal(sLow, link, false);
+    sLow.phase = TraversalPhase::BuildSpeed;
+    const auto lowOut = StepTraversalFsm(sLow, {.pos={-27.f,-2446.f,-454.f}, .vel={0.f,0.f,0.f}, .curPoly=1,
+                                                .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!lowOut.active || lowOut.jump || sLow.phase != TraversalPhase::BuildSpeed || !(lowOut.wishVelocity.y < 0.f)) return false;
+    StartTraversal(sHigh, link, false);
+    sHigh.phase = TraversalPhase::BuildSpeed;
+    const auto highOut = StepTraversalFsm(sHigh, {.pos={-33.f,-2465.f,-440.f}, .vel={0.f,50.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return highOut.active && highOut.jump && sHigh.phase == TraversalPhase::ArmJump;
+}
+static_assert(UpwardRampJumpClimbsToStartHeightBeforeJumping());
+
+constexpr bool LongGapEdgeCrossJumpsOnLastGroundTick() {
+    constexpr OffMeshLink jump{.start={215.f,-175.f,-66.f}, .end={215.f,17.f,-111.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 602, 1, 2);
+    TraversalState s;
+    StartTraversal(s, link, false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {.pos={228.f,-195.f,-67.f}, .vel={-127.f,229.f,0.f}, .curPoly=1,
+                                          .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    return out.active && out.jump && s.phase == TraversalPhase::ArmJump;
+}
+static_assert(LongGapEdgeCrossJumpsOnLastGroundTick());
