@@ -589,6 +589,53 @@ inline void TouchOpenDrawbridgeSynthesizesTouchTriggerOutsideSpan() {
     }
 }
 
+inline void VerticalDrawbridgeLocateBaseAndSelfDoorEdictTrigger() {
+    auto n = Grid(6, 1, 100.f, 100.f);
+    NavMeshFlowSoA f;
+    InitFlowState(n, f);
+    uint16_t goal = 5;
+    RebuildFlowField(n, f, &goal, 1);
+
+    BspCausalGraph graph;
+    auto& d = graph.doors.emplace_back();
+    d.bspIndex = 40;
+    d.classname = "func_door_rotating";
+    d.targetname = "";
+    d.centroid = {250.f, 50.f, 296.f};
+    d.mins = {200.f, 0.f, -23.f};
+    d.maxs = {300.f, 100.f, 570.f};
+    d.hasOpenSpan = true;
+    d.openMins = {200.f, 0.f, -23.f};
+    d.openMaxs = {300.f, 100.f, 32.f};
+    d.openDurationSec = 2.f;
+
+    auto& act = d.activators.emplace_back();
+    act.activatorBspIndex = 40;
+    act.activatorClassname = d.classname;
+    act.activatorTargetname = "";
+    act.activatorPos = {d.centroid.x, d.centroid.y, d.mins.z + 32.f};
+    act.method = BspActivationMethod::Touch;
+    act.totalDelaySec = 0.f;
+    act.depth = 1;
+
+    SmartObjectRegistry r;
+    SynthesizeSmartObjects(graph, n, f, r);
+    CHECK(r.zoneCount == 1);
+    const auto& z = r.zones[0];
+    CHECK(z.doorPoly != kInvalidPoly);
+    CHECK((f.polyFlags[z.doorPoly] & (BlockedDoor | PendingBridge)) == (BlockedDoor | PendingBridge));
+
+    // Simulate BindObjects: live edict ID bound on PressTrigger, provisional bspIndex kept on DefendChoke.
+    r.objects[z.primaryObjectIdx].entityId = 140;
+    CHECK(r.objects[z.defendObjectIdx].entityId == 40);
+
+    OnTriggerActivated(r, f, 140, "");
+    CHECK(z.active && z.doorTriggered && Near(z.doorWaitGraceSec, 0.f));
+    TickSmartZones(r, f, 2.5f);
+    CHECK(z.released);
+    CHECK((f.polyFlags[z.doorPoly] & (BlockedDoor | PendingBridge)) == 0);
+}
+
 inline void RunExtraBotTacticsTests() {
     NonKeyBarrierIgnoresUpstreamAndOtherFloor();
     SoInteractPathDistProgressAroundUTurn();
@@ -603,4 +650,5 @@ inline void RunExtraBotTacticsTests() {
     NonTriggerBotYieldsOutsideActiveUseTriggerArc();
     DrawbridgeOpenSpanSourceSnapsOutsideAndDoorPolyClears();
     TouchOpenDrawbridgeSynthesizesTouchTriggerOutsideSpan();
+    VerticalDrawbridgeLocateBaseAndSelfDoorEdictTrigger();
 }

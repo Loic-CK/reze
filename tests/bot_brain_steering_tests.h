@@ -165,6 +165,41 @@ void Context() {
                                   {0.f,1.f,0.f},false,nullptr,0,1,
                                   interest,danger,out,false,false,1.5f,{},p396Path,2));
     CHECK(out.direction.y > 0.95f);
+    // 90-degree cliff corner: p=0 -> corner p=1 -> north p=2, dead-end east cliff lip p=3
+    // neighbor of p=1 NOT on corridor={0,1,2}. Sprinting East at 270 u/s (gap=25u to p=3's
+    // East kBorderDropoff) must actively counter-brake West.
+    {
+        NavMeshData corner;
+        corner.worldMins = {0,0,0};
+        corner.worldMaxs = {96,80,0};
+        corner.verts = {{0,0,0},{40,0,0},{40,40,0},{0,40,0},
+                        {80,0,0},{80,40,0},{80,80,0},{40,80,0},
+                        {96,0,0},{96,40,0}};
+        corner.vertCount = uint32_t(corner.verts.size());
+        auto makeQuad = [](uint16_t v0, uint16_t v1, uint16_t v2, uint16_t v3, Vec3 c,
+                           uint16_t n0, uint16_t n1, uint16_t n2, uint16_t n3) {
+            NavPoly q;
+            q.center = c;
+            q.vertCount = 4;
+            q.flags = Passable;
+            q.verts[0] = v0; q.verts[1] = v1; q.verts[2] = v2; q.verts[3] = v3;
+            q.neighbors[0] = n0; q.neighbors[1] = n1; q.neighbors[2] = n2; q.neighbors[3] = n3;
+            return q;
+        };
+        corner.polys = {
+            makeQuad(0,1,2,3,{20,20,0}, kBorderWall,1,kBorderWall,kBorderWall),
+            makeQuad(1,4,5,2,{60,20,0}, kBorderWall,3,2,0),
+            makeQuad(2,5,6,7,{60,60,0}, 1,kBorderWall,kBorderWall,kBorderWall),
+            makeQuad(4,8,9,5,{88,20,0}, kBorderWall,kBorderDropoff,kBorderWall,1),
+        };
+        corner.polyCount = 4;
+        BuildSpatialGrid(corner);
+        uint16_t cornerPath[]{0,1,2};
+        CHECK(EvaluateContextSteering(corner,1,{71.f,20.f,0.f},{270.f,0.f,0.f},
+                                      {0.f,1.f,0.f},false,nullptr,0,1,
+                                      interest,danger,out,false,false,1.5f,{},cornerPath,3));
+        CHECK(out.direction.x < -0.2f);
+    }
 }
 void Funnel() {
     auto n = Grid(3,1,100,30);

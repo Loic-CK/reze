@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Probed tall-door bases at `min(maxs.z, mins.z + kStandHeight)` in
+  `LocateBase` and matched self-activated door edict IDs via `primary.bspIndex`
+  in `OnTriggerActivated` (`smart_objects.cpp`, `tests/bot_tactics_extra_tests.h`)
+  so vertical rotating drawbridges resolve onto elevated decks and clear
+  immediately on touch; tightened `BuildSpeed` `waterExitReady` proximity
+  (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`); extended
+  `HasDropoffBorder` to 1-hop neighbors within `40u` (`nav_io.h`,
+  `tests/bot_brain_extra_tests.h`) and scaled context-steering cliff braking
+  above `200 u/s` across forward-half-space neighbor lips (`steering.cpp`,
+  `tests/bot_brain_steering_tests.h`).
 - Synthesized self-`Touch` activator links for unnamed touch-open rotating
   drawbridges (`func_door_rotating` with `hasOpenSpan`) in `bsp_causal.cpp`,
   guarded `isTouchOpenDoor` with `!door.hasOpenSpan` and reassigned `doorPoly`

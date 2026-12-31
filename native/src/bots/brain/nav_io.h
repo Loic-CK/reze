@@ -164,8 +164,18 @@ inline bool ShouldApplyStuckRecovery(float stuckSec, Vec3 vel, Vec3 wishVel) {
 inline bool HasDropoffBorder(const NavMeshData& nav, uint16_t polyRef) {
     if (polyRef >= nav.polyCount) return false;
     const auto& p = nav.polys[polyRef];
-    for (int e = 0; e < p.vertCount; ++e)
-        if (p.neighbors[e] == kBorderDropoff) return true;
+    auto hasDirect = [](const NavPoly& poly) {
+        for (int e = 0; e < poly.vertCount; ++e)
+            if (poly.neighbors[e] == kBorderDropoff) return true;
+        return false;
+    };
+    if (hasDirect(p)) return true;
+    for (int e = 0; e < p.vertCount; ++e) {
+        const uint16_t nb = p.neighbors[e];
+        if (nb < nav.polyCount && hasDirect(nav.polys[nb]) &&
+            (nav.polys[nb].center - p.center).length2D() <= 40.f)
+            return true;
+    }
     return false;
 }
 

@@ -253,10 +253,11 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
                 const auto nextNb = poly.neighbors[(e + 1) % poly.vertCount];
                 const float padStart = prevNb < n.polyCount ? 0.f : kPlayerRadius;
                 const float padEnd = nextNb < n.polyCount ? 0.f : kPlayerRadius;
-                const bool highSpeedEdge = gap < 24.f && outwardSpeed > 80.f;
+                const float brakeDist = 24.f + std::clamp((outwardSpeed - 200.f) * 0.25f, 0.f, 24.f);
+                const bool highSpeedEdge = gap < brakeDist && outwardSpeed > 80.f;
                 const bool tightDriftEdge = gap < 8.f && outwardSpeed > 10.f;
                 const bool pastEdge = gap < 2.f;
-                const float tHit = (highSpeedEdge && gap > 0.f) ? std::min(0.15f, gap / outwardSpeed) : 0.f;
+                const float tHit = (highSpeedEdge && gap > 0.f) ? std::min(0.25f, gap / outwardSpeed) : 0.f;
                 const float sPred = along.dot((pos + XY(vel) * tHit) - start);
                 const bool onSpan = (s >= -padStart && s <= len + padEnd) ||
                                     (highSpeedEdge && sPred >= -padStart && sPred <= len + padEnd);
@@ -268,13 +269,35 @@ bool EvaluateContextSteering(const NavMeshData& n, uint16_t p, const Vec3& pos,
                 }
             }
         };
-        brakePoly(n.polys[p]);
-        if (corridor && corridorLen > 1 && corridor[1] < n.polyCount && corridor[1] != p)
-            brakePoly(n.polys[corridor[1]]);
+        uint16_t checked[32]{};
+        int checkedCount = 0;
+        auto tryBrake = [&](uint16_t id) {
+            if (id >= n.polyCount) return;
+            for (int i = 0; i < checkedCount; ++i)
+                if (checked[i] == id) return;
+            if (checkedCount >= 32) return;
+            checked[checkedCount++] = id;
+            brakePoly(n.polys[id]);
+        };
+        tryBrake(p);
+        if (corridor && corridorLen > 1 && corridor[1] < n.polyCount)
+            tryBrake(corridor[1]);
         if (corridor && corridorLen > 2 && corridor[2] < n.polyCount
-            && corridor[2] != p && corridor[2] != corridor[1]
             && pos.distTo(n.polys[corridor[2]].center) <= kLookAhead * 2.f)
-            brakePoly(n.polys[corridor[2]]);
+            tryBrake(corridor[2]);
+        const Vec3 velXY = XY(vel);
+        auto tryBrakeNeighbors = [&](uint16_t baseId) {
+            const auto& base = n.polys[baseId];
+            for (int e = 0; e < base.vertCount; ++e) {
+                const uint16_t nb = base.neighbors[e];
+                if (nb < n.polyCount && XY(n.polys[nb].center - pos).dot(velXY) > 0.f)
+                    tryBrake(nb);
+            }
+        };
+        tryBrakeNeighbors(p);
+        if (corridor && corridorLen > 1 && corridor[1] < n.polyCount
+            && pos.distTo(n.polys[corridor[1]].center) <= kLookAhead)
+            tryBrakeNeighbors(corridor[1]);
         if (braked && brakeDir.lengthSq() > 1e-6f) out.direction = brakeDir.normalized();
     }
     if (diagnostics && !out.allBlocked && g.lengthSq() > 0)

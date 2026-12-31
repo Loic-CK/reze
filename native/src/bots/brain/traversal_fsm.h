@@ -265,7 +265,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             along <= 12.f && range <= 28.f && fwdVel >= -5.f && fwdVel <= 15.f &&
             latVel <= 50.f && s.stateTimeSec >= .25f;
         const bool waterExitReady = s.inWaterExit &&
-            (along <= 16.f || (fwdVel >= 40.f && latVel <= .75f * fwdVel) || s.stateTimeSec >= .35f);
+            (along <= 16.f || (along <= 28.f && fwdVel >= 40.f && latVel <= .75f * fwdVel) ||
+             (s.stateTimeSec >= .35f && along <= 32.f));
         const bool timeoutJump = (s.stateTimeSec >= .85f && range <= 20.f && fwdVel >= 0.f) || s.stateTimeSec >= 1.6f;
         const bool minWaitSpeedOk = (upwardJump && !s.inWaterExit && span >= 44.f)
             ? (fwdVel >= 60.f && latVel <= std::max(60.f, .75f * fwdVel))

@@ -293,4 +293,22 @@ void TestShouldPreserveRecoveryHeading() {
     j = false; c = false;
     ApplyStuckJumpCrouch(false, false, j, c, !nonBeamDropoff && HasDropoffBorder(nav, 2));
     CHECK(!j && c);
+
+    // Adjacent dropoff border: 16u neighbor tile triggers true; 64u tile returns false.
+    {
+        NavMeshData adj;
+        adj.polyCount = 3;
+        adj.polys.resize(3);
+        adj.polys[0].center = {8.f, 8.f, 0.f};
+        adj.polys[0].vertCount = 1;
+        adj.polys[0].neighbors[0] = 1;
+        adj.polys[1].center = {24.f, 8.f, 0.f};
+        adj.polys[1].vertCount = 1;
+        adj.polys[1].neighbors[0] = kBorderDropoff;
+        adj.polys[2].center = {-40.f, 8.f, 0.f};
+        adj.polys[2].vertCount = 1;
+        adj.polys[2].neighbors[0] = 1;
+        CHECK(HasDropoffBorder(adj, 0));
+        CHECK(!HasDropoffBorder(adj, 2));
+    }
 }

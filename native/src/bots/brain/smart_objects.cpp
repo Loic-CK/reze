@@ -80,9 +80,10 @@ int ExistingBarrier(const SmartObjectRegistry& reg, int bsp) {
 uint16_t LocateBase(const NavMeshData& nav, Vec3 pos, Vec3 mins, Vec3 maxs) {
     auto p = LocatePoly(nav, pos, 160.f);
     if (p < nav.polyCount) return p;
-    p = LocatePoly(nav, {pos.x, pos.y, mins.z}, 256.f);
+    const float baseZ = maxs.z >= mins.z ? std::min(maxs.z, mins.z + kStandHeight) : mins.z;
+    p = LocatePoly(nav, {pos.x, pos.y, baseZ}, 256.f);
     if (p < nav.polyCount) return p;
-    const Vec3 base{.5f*(mins.x+maxs.x), .5f*(mins.y+maxs.y), mins.z};
+    const Vec3 base{.5f*(mins.x+maxs.x), .5f*(mins.y+maxs.y), baseZ};
     if (base.x == pos.x && base.y == pos.y) return kInvalidPoly;
     return LocatePoly(nav, base, 256.f);
 }
@@ -500,7 +501,11 @@ void OnTriggerActivated(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, int32_t 
         auto& z = reg.zones[j];
         if (!z.active || z.released || z.openDurationSec <= 0.f || !Valid(reg, z.defendObjectIdx)) continue;
         const auto& d = reg.objects[z.defendObjectIdx];
-        if ((id >= 0 && id == d.entityId) || MatchName(d, name)) {
+        const bool selfDoor = Valid(reg, z.primaryObjectIdx) &&
+                              reg.objects[z.primaryObjectIdx].bspIndex >= 0 &&
+                              reg.objects[z.primaryObjectIdx].bspIndex == d.bspIndex &&
+                              id >= 0 && id == reg.objects[z.primaryObjectIdx].entityId;
+        if (selfDoor || (id >= 0 && id == d.entityId) || MatchName(d, name)) {
             z.doorTriggered = true;
             z.doorWaitGraceSec = 0.f;
             z.syncTimeRemainingSec = std::max(FiniteOrZero(z.syncTimeRemainingSec), z.openDurationSec);
