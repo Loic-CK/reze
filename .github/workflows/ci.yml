@@ -15,10 +15,6 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  CI_LINT_IMAGE: ghcr.io/loic-ck/reze/ci-lint:trixie@sha256:27bcdfbaf4270c1cf44fe9093672bf277eeec31c6918ecf4a5c8cee55a55b624
-  CI_NATIVE_IMAGE: ghcr.io/loic-ck/reze/ci-native:bullseye@sha256:fffa22cd4a9a872bc99705b2b131d15488d0f5cae60933a522fd42fdb6d9d108
-
 jobs:
   secret-scan:
     name: Secret scan (gitleaks)
@@ -85,14 +81,7 @@ jobs:
 
       - name: Ensure ci-lint image is available
         shell: bash
-        run: |
-          set -euo pipefail
-          if ! docker pull "${CI_LINT_IMAGE}"; then
-            echo "[ci] ${CI_LINT_IMAGE} not yet published; building bootstrap target locally..."
-            docker build --platform linux/amd64 --target ci-lint \
-              -f scripts/docker/ci-builder.Dockerfile \
-              -t "${CI_LINT_IMAGE}" .
-          fi
+        run: ./scripts/ci/ensure-ci-image.sh ci-lint
 
       - name: Run gitops-check and parallel unit tests
         shell: bash
@@ -105,7 +94,7 @@ jobs:
             bash -euo pipefail -c '
               git config --global --add safe.directory /workspace
               ./scripts/gitops-check.sh --skip-build
-              python3 scripts/ci/run_tests_parallel.py --exclude test_release_pipeline_publish.py --exclude test_ez_compat.py
+              python3 scripts/ci/run_tests_parallel.py
             '
 
   build-and-verify-native:
@@ -114,32 +103,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Ensure ci-lint image is available
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! docker pull "${CI_LINT_IMAGE}"; then
-            echo "[ci] ${CI_LINT_IMAGE} not yet published; building bootstrap target locally..."
-            docker build --platform linux/amd64 --target ci-lint \
-              -f scripts/docker/ci-builder.Dockerfile \
-              -t "${CI_LINT_IMAGE}" .
-          fi
-
-      - name: Run deferred tests when native build is skipped
+      - name: Skip native build on docs/CI-only diff
         if: needs.check-changes.outputs.skip_native == 'true'
         shell: bash
-        run: |
-          set -euo pipefail
-          docker run --rm \
-            -v "${PWD}:/workspace" \
-            -w /workspace \
-            "${CI_LINT_IMAGE}" \
-            bash -euo pipefail -c '
-              python3 -m unittest tests/test_release_pipeline_publish.py tests/test_ez_compat.py -v
-            '
+        run: echo "[ci] Native i386 build and smoke skipped on docs/CI-only diff (all Python/JS unit tests run in Hygiene & unit tests)."
+
+      - name: Checkout repository
+        if: needs.check-changes.outputs.skip_native != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Ensure CI builder images are available
+        if: needs.check-changes.outputs.skip_native != 'true'
+        shell: bash
+        run: ./scripts/ci/ensure-ci-image.sh ci-native ci-lint
 
       - name: Restore ccache
         if: needs.check-changes.outputs.skip_native != 'true'
@@ -150,18 +126,6 @@ jobs:
           restore-keys: |
             ccache-bullseye-${{ hashFiles('scripts/fetch-sdk.sh', 'scripts/lib/paths.sh', 'native/CMakeLists.txt') }}-
             ccache-bullseye-
-
-      - name: Ensure ci-native image is available
-        if: needs.check-changes.outputs.skip_native != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! docker pull "${CI_NATIVE_IMAGE}"; then
-            echo "[ci] ${CI_NATIVE_IMAGE} not yet published; building bootstrap target locally..."
-            docker build --platform linux/amd64 --target ci-native \
-              -f scripts/docker/ci-builder.Dockerfile \
-              -t "${CI_NATIVE_IMAGE}" .
-          fi
 
       - name: Build native i386 binaries and run SDK host tests
         if: needs.check-changes.outputs.skip_native != 'true'
@@ -197,7 +161,6 @@ jobs:
             -w /workspace \
             "${CI_LINT_IMAGE}" \
             bash -euo pipefail -c '
-              python3 -m unittest tests/test_release_pipeline_publish.py -v
               REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v
               ./scripts/ci/package-smoke.sh
             '

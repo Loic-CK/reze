@@ -22,8 +22,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  CI_LINT_IMAGE: ghcr.io/loic-ck/reze/ci-lint:trixie@sha256:27bcdfbaf4270c1cf44fe9093672bf277eeec31c6918ecf4a5c8cee55a55b624
-  CI_NATIVE_IMAGE: ghcr.io/loic-ck/reze/ci-native:bullseye@sha256:fffa22cd4a9a872bc99705b2b131d15488d0f5cae60933a522fd42fdb6d9d108
   SONAR_WAIT_GATE: 'false'
 
 jobs:
@@ -39,18 +37,7 @@ jobs:
 
       - name: Ensure CI builder images are available
         shell: bash
-        run: |
-          set -euo pipefail
-          if ! docker pull "${CI_NATIVE_IMAGE}"; then
-            docker build --platform linux/amd64 --target ci-native \
-              -f scripts/docker/ci-builder.Dockerfile \
-              -t "${CI_NATIVE_IMAGE}" .
-          fi
-          if ! docker pull "${CI_LINT_IMAGE}"; then
-            docker build --platform linux/amd64 --target ci-lint \
-              -f scripts/docker/ci-builder.Dockerfile \
-              -t "${CI_LINT_IMAGE}" .
-          fi
+        run: ./scripts/ci/ensure-ci-image.sh ci-native ci-lint
 
       - name: Export compile_commands.json
         shell: bash
@@ -102,38 +89,20 @@ jobs:
             "${CI_LINT_IMAGE}" \
             bash -euo pipefail -c '
               git config --global --add safe.directory /workspace
-              if ! python3 -m coverage --version >/dev/null 2>&1; then
-                export DEBIAN_FRONTEND=noninteractive
-                apt-get update -qq
-                apt-get install -y -qq --no-install-recommends python3-coverage
-              fi
+              python3 -m coverage --version >/dev/null
+              command -v java >/dev/null
+              test -x /opt/sonar-scanner/bin/sonar-scanner
               ./scripts/run-coverage.sh --ci --out build/coverage
               test -s build/coverage/python-coverage.xml
               test -s build/coverage/lcov.info
 
-              if ! command -v java >/dev/null 2>&1; then
-                export DEBIAN_FRONTEND=noninteractive
-                apt-get update -qq
-                apt-get install -y -qq --no-install-recommends default-jre-headless
-              fi
-              scanner=/opt/sonar-scanner/bin/sonar-scanner
-              if [[ ! -x "${scanner}" ]]; then
-                version=8.5.0.16571
-                tmp="$(mktemp -d)"
-                trap "rm -rf \"${tmp}\"" EXIT
-                curl -fsSL --retry 2 -o "${tmp}/cli.zip" \
-                  "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${version}.zip"
-                echo "4d0e8b2631974c90427a4085dd6ca8be7e3587de2055a69a96d020941e3a629e  ${tmp}/cli.zip" | sha256sum -c -
-                python3 -m zipfile -e "${tmp}/cli.zip" "${tmp}"
-                scanner="${tmp}/sonar-scanner-${version}/bin/sonar-scanner"
-                chmod +x "${scanner}"
-              fi
               NODE_ARG=()
               if command -v node >/dev/null 2>&1; then
                 NODE_ARG=("-Dsonar.nodejs.executable=$(command -v node)")
               fi
-              "${scanner}" \
+              /opt/sonar-scanner/bin/sonar-scanner \
                 -Dsonar.scanner.skipJreProvisioning=true \
+                -Dsonar.cfamily.threads="$(nproc)" \
                 "${NODE_ARG[@]}" \
                 -Dsonar.organization="${SONAR_ORG}" \
                 -Dsonar.projectKey="${SONAR_PROJECT_KEY}" \

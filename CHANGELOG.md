@@ -21,6 +21,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Deduplicated CI builder image digests into `scripts/ci/images.sh` and added
+  concurrent pull/bootstrap helper `scripts/ci/ensure-ci-image.sh` across
+  `ci.yml`, `release.yml`, and `sonar.yml`; moved all Python tests into
+  `hygiene-and-tests` (avoiding redundant `ci-lint` pulls on docs/CI-only PRs),
+  switched `release.yml` to `scripts/ci/run_tests_parallel.py`, passed
+  `-Dsonar.cfamily.threads="$(nproc)"` while removing the stale runtime
+  scanner download fallback in `sonar.yml`, fixed `GITHUB_REPOSITORY` fallback
+  in `scripts/ci/check-release-line.sh`, updated 4 roadmap spec issue headers
+  to GitHub IDs, and cleared the `DL4006` warning in
+  `scripts/docker/ci-builder.Dockerfile`.
 - Switched [`.github/workflows/sonar.yml`](.github/workflows/sonar.yml) to
   SonarQube Cloud secretless OIDC authentication
   (`SonarSource/sonarqube-auth-action`, `id-token: write`, `export-env: 'false'`)

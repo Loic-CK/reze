@@ -70,14 +70,16 @@ class TestSonarQubeSetup(unittest.TestCase):
             names.index("Run coverage and SonarQube scan"),
         )
 
+        self.assertIn("scripts/ci/ensure-ci-image.sh", raw)
         scan = by_name["Run coverage and SonarQube scan"]
         self.assertEqual(scan["env"]["SONAR_TOKEN"], "${{ steps.sonar_auth.outputs.sonar-token }}")
         self.assertEqual(scan["env"]["SONAR_ORG"], "${{ steps.sonar_auth.outputs.organization }}")
         self.assertEqual(scan["env"]["SONAR_PROJECT_KEY"], "${{ steps.sonar_auth.outputs.project-key }}")
-        self.assertIn("/opt/sonar-scanner/bin/sonar-scanner", scan["run"])
+        self.assertIn("test -x /opt/sonar-scanner/bin/sonar-scanner", scan["run"])
         self.assertIn("-Dsonar.scanner.skipJreProvisioning=true", scan["run"])
+        self.assertIn('-Dsonar.cfamily.threads="$(nproc)"', scan["run"])
         self.assertIn("run-coverage.sh --ci --out build/coverage", scan["run"])
-        self.assertLess(scan["run"].index("sha256sum -c"), scan["run"].index("zipfile -e"))
+        self.assertNotIn("sonar-scanner-cli-", scan["run"])
 
         builder = (ROOT / "scripts/docker/ci-builder.Dockerfile").read_text(encoding="utf-8")
         self.assertRegex(

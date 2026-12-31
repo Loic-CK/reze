@@ -3,7 +3,7 @@
 - **Milestone:** `v3.1.0`
 - **Horizon:** `present-proof`
 - **Area:** `js`
-- **GitLab:** #11
+- **GitHub:** #12
 - **Playtest Required:** Yes
 
 ---

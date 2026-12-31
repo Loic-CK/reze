@@ -52,17 +52,21 @@ class TestGitHubCiConfig(unittest.TestCase):
         data = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
         self.assertEqual(data["permissions"], {"contents": "read"})
         self.assertIn("cancel-in-progress", data["concurrency"])
+        images_sh = (ROOT / "scripts/ci/images.sh").read_text(encoding="utf-8")
         self.assertRegex(
-            data["env"]["CI_LINT_IMAGE"],
-            r"^ghcr\.io/loic-ck/reze/ci-lint:trixie@sha256:[0-9a-f]{64}$",
+            images_sh,
+            r'CI_LINT_IMAGE="\$\{CI_LINT_IMAGE:-ghcr\.io/loic-ck/reze/ci-lint:trixie@sha256:[0-9a-f]{64}\}"',
         )
         self.assertRegex(
-            data["env"]["CI_NATIVE_IMAGE"],
-            r"^ghcr\.io/loic-ck/reze/ci-native:bullseye@sha256:[0-9a-f]{64}$",
+            images_sh,
+            r'CI_NATIVE_IMAGE="\$\{CI_NATIVE_IMAGE:-ghcr\.io/loic-ck/reze/ci-native:bullseye@sha256:[0-9a-f]{64}\}"',
         )
         _assert_all_actions_pinned(self, data, "ci.yml")
         raw = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         self.assertNotIn("secrets.", raw)
+        self.assertIn("scripts/ci/ensure-ci-image.sh", raw)
+        self.assertNotIn("ghcr.io/loic-ck/reze/ci-lint:trixie@sha256:", raw)
+        self.assertNotIn("ghcr.io/loic-ck/reze/ci-native:bullseye@sha256:", raw)
         self.assertIn("ghcr.io/gitleaks/gitleaks:", raw)
         self.assertIn("check-release-line.sh", raw)
         self.assertIn("should-skip-branch-build.sh", raw)
@@ -70,6 +74,14 @@ class TestGitHubCiConfig(unittest.TestCase):
         self.assertIn("package-smoke.sh", raw)
         self.assertIn("REZE_REQUIRE_NATIVE_BINARIES=1", raw)
         self.assertIn("REZE_REQUIRE_SDK_TESTS=1", raw)
+
+        for wf_name in ("release.yml", "sonar.yml"):
+            wf_raw = (WORKFLOWS / wf_name).read_text(encoding="utf-8")
+            self.assertIn("scripts/ci/ensure-ci-image.sh", wf_raw, wf_name)
+            self.assertNotIn("ghcr.io/loic-ck/reze/ci-lint:trixie@sha256:", wf_raw, wf_name)
+            self.assertNotIn("ghcr.io/loic-ck/reze/ci-native:bullseye@sha256:", wf_raw, wf_name)
+        release_raw = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("scripts/ci/run_tests_parallel.py", release_raw)
 
     def test_ci_builder_and_website_sync_workflows_are_pinned(self):
         builder = yaml.safe_load((WORKFLOWS / "ci-builder.yml").read_text(encoding="utf-8"))
@@ -210,6 +222,69 @@ class TestGitHubCiConfig(unittest.TestCase):
     def test_pre_commit_runs_optional_gitleaks_when_available(self):
         hook = (ROOT / ".githooks/pre-commit").read_text(encoding="utf-8")
         self.assertIn("gitleaks", hook)
+
+    def test_ensure_ci_image_handles_pull_bootstrap_and_errors(self):
+        script = ROOT / "scripts/ci/ensure-ci-image.sh"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            bin_dir = tmp / "bin"
+            bin_dir.mkdir()
+            calls_log = tmp / "docker.log"
+            gh_env = tmp / "github_env"
+            docker_stub = bin_dir / "docker"
+            docker_stub.write_text(
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                f'echo "$*" >> "{calls_log}"\n'
+                'if [[ "${1:-}" == "pull" && "${FAIL_PULL:-0}" == "1" ]]; then exit 1; fi\n'
+                'if [[ "${1:-}" == "build" && "${FAIL_BUILD:-0}" == "1" ]]; then exit 1; fi\n'
+                'if [[ "${1:-}" == "build" ]]; then\n'
+                '  prev=""\n'
+                '  for arg in "$@"; do\n'
+                '    if [[ "$prev" == "-t" && "$arg" == *@* ]]; then echo "invalid digest tag: $arg" >&2; exit 1; fi\n'
+                '    prev="$arg"\n'
+                '  done\n'
+                'fi\n'
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            docker_stub.chmod(0o755)
+            base_env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GITHUB_ENV": str(gh_env)}
+
+            # 1. Unknown target fails with exit 2.
+            bad = subprocess.run(["bash", str(script), "unknown"], cwd=ROOT, env=base_env, capture_output=True, text=True)
+            self.assertEqual(bad.returncode, 2)
+
+            # 2. Successful parallel pull exports full digest-pinned refs.
+            gh_env.write_text("", encoding="utf-8")
+            calls_log.write_text("", encoding="utf-8")
+            subprocess.run(["bash", str(script), "ci-lint", "ci-native"], cwd=ROOT, env=base_env, check=True)
+            env_lines = dict(line.split("=", 1) for line in gh_env.read_text(encoding="utf-8").splitlines() if line)
+            self.assertIn("@sha256:", env_lines["CI_LINT_IMAGE"])
+            self.assertIn("@sha256:", env_lines["CI_NATIVE_IMAGE"])
+
+            # 3. Failed pull falls back to docker build with tag (no @sha256:) and exports that tag.
+            gh_env.write_text("", encoding="utf-8")
+            calls_log.write_text("", encoding="utf-8")
+            subprocess.run(
+                ["bash", str(script), "ci-lint"],
+                cwd=ROOT,
+                env={**base_env, "FAIL_PULL": "1"},
+                check=True,
+            )
+            env_lines = dict(line.split("=", 1) for line in gh_env.read_text(encoding="utf-8").splitlines() if line)
+            self.assertEqual(env_lines["CI_LINT_IMAGE"], "ghcr.io/loic-ck/reze/ci-lint:trixie")
+            self.assertIn("build --platform linux/amd64 --target ci-lint", calls_log.read_text(encoding="utf-8"))
+
+            # 4. Failed bootstrap build fails closed in parallel mode.
+            fail = subprocess.run(
+                ["bash", str(script), "ci-lint", "ci-native"],
+                cwd=ROOT,
+                env={**base_env, "FAIL_PULL": "1", "FAIL_BUILD": "1"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(fail.returncode, 0)
 
 
 if __name__ == "__main__":
