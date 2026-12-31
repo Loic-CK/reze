@@ -15,8 +15,6 @@ concurrency:
 
 env:
   GHCR_IMAGE_PREFIX: ghcr.io/loic-ck/reze
-  CI_LINT_IMAGE: ghcr.io/loic-ck/reze/ci-lint:trixie@sha256:27bcdfbaf4270c1cf44fe9093672bf277eeec31c6918ecf4a5c8cee55a55b624
-  CI_NATIVE_IMAGE: ghcr.io/loic-ck/reze/ci-native:bullseye@sha256:fffa22cd4a9a872bc99705b2b131d15488d0f5cae60933a522fd42fdb6d9d108
 
 jobs:
   release:
@@ -50,18 +48,7 @@ jobs:
 
       - name: Ensure CI builder images are available
         shell: bash
-        run: |
-          set -euo pipefail
-          if ! docker pull "${CI_LINT_IMAGE}"; then
-            docker build --platform linux/amd64 --target ci-lint \
-              -f scripts/docker/ci-builder.Dockerfile \
-              -t "${CI_LINT_IMAGE}" .
-          fi
-          if ! docker pull "${CI_NATIVE_IMAGE}"; then
-            docker build --platform linux/amd64 --target ci-native \
-              -f scripts/docker/ci-builder.Dockerfile \
-              -t "${CI_NATIVE_IMAGE}" .
-          fi
+        run: ./scripts/ci/ensure-ci-image.sh ci-lint ci-native
 
       - name: Run full hygiene and unit tests
         shell: bash
@@ -74,7 +61,7 @@ jobs:
             bash -euo pipefail -c '
               git config --global --add safe.directory /workspace
               ./scripts/gitops-check.sh --skip-build
-              python3 -m unittest discover -s tests -p "test_*.py" -v
+              python3 scripts/ci/run_tests_parallel.py
             '
 
       - name: Build native i386 release tarball

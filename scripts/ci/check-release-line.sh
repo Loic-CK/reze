@@ -7,7 +7,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
 GITHUB_API_URL="${GITHUB_API_URL:-https://api.github.com}"
-GITHUB_REPO="${GITHUB_REPO:-Loic-CK/reze}"
+GITHUB_REPO="${GITHUB_REPO:-${GITHUB_REPOSITORY:-Loic-CK/reze}}"
 VERSION_VALUE="$(tr -d '[:space:]' < VERSION)"
 
 if [[ ! "$VERSION_VALUE" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(beta|rc)\.(0|[1-9][0-9]*))?$ ]]; then
