@@ -188,16 +188,22 @@ inline void ApplyStuckJumpCrouch(bool inWater, bool inAir, bool& jump, bool& cro
 struct StuckAnchor {
     Vec3 pos{};
     double time = -1.0;
+    float bestFlow = std::numeric_limits<float>::infinity();
+    double flowTime = -1.0;
 };
 
 inline void ResetStuckAnchor(StuckAnchor& a) {
     a.pos = {};
     a.time = -1.0;
+    a.bestFlow = std::numeric_limits<float>::infinity();
+    a.flowTime = -1.0;
 }
 
 inline void UpdateStuckProgress(Vec3 pos, double now, float progressThresh, bool resetProgress,
                                 bool resetAnchor, bool allowAnchorEscalate, Vec3& progressPos,
-                                double& progressTime, float& stuckSec, StuckAnchor& anchor) {
+                                double& progressTime, float& stuckSec, StuckAnchor& anchor,
+                                float flowDist = std::numeric_limits<float>::infinity(),
+                                bool allowFlowEscalate = false) {
     if (resetProgress) {
         progressTime = -1.0;
         stuckSec = 0.f;
@@ -215,6 +221,15 @@ inline void UpdateStuckProgress(Vec3 pos, double now, float progressThresh, bool
         anchor.pos = pos;
         anchor.time = now;
     } else if (allowAnchorEscalate && stuckSec >= 0.4f && (now - anchor.time) >= 4.5) {
+        stuckSec = std::max(stuckSec, 4.f);
+    }
+    if (!allowFlowEscalate || !std::isfinite(flowDist)) {
+        anchor.bestFlow = std::numeric_limits<float>::infinity();
+        anchor.flowTime = -1.0;
+    } else if (!std::isfinite(anchor.bestFlow) || flowDist <= anchor.bestFlow - 64.f) {
+        anchor.bestFlow = flowDist;
+        anchor.flowTime = now;
+    } else if (allowAnchorEscalate && stuckSec >= 0.4f && anchor.flowTime >= 0.0 && (now - anchor.flowTime) >= 12.0) {
         stuckSec = std::max(stuckSec, 4.f);
     }
 }

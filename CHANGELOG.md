@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Added `RetreatFlow` flow-progress stagnation escalation (`bestFlow`/`flowTime`
+  on `StuckAnchor`, escalating `stuckSec >= 4.f` after `12s` without `>= 64u`
+  flow improvement) in `nav_io.h` and `brain_host.cpp` with regression tests in
+  `tests/bot_brain_extra_tests.h` (`PK_45` `p=1222` `3,095 -> 20` frames,
+  `med_flow` `84.5% -> 99.9%`, `tort` `17,472 -> 23.0`, `JP_S1`/`JP_S2`/`PC_20`
+  all `lk=0`, totals `lk=8`, `st: 660 -> 364`, `so_to=0`).
 - Extended `maxTotalTime` up to `2x` while actively climbing on a ladder
   (`|vel.z| >= 40` in climb direction), required `fwdVel >= 110` on high wide
   upward jumps (`span >= 60, dz >= 32`), and added an urgent cliff-lip upward

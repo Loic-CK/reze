@@ -697,7 +697,8 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     const bool resetAnchor = speed <= 10.f || traversal.phase == TraversalPhase::AirControl || traversal.phase == TraversalPhase::ConfirmTakeoff || shootingLadderHatch || ((d.activeAction == BotActionId::DefendChoke || reachedGoal) && cmd.wishVelocity.length2D() <= 80);
     const bool resetProgress = resetAnchor || (traversal.phase == TraversalPhase::LadderClimb && std::abs(vel.z) >= 20.f) || (inAir && std::abs(vel.z) >= 20.f && m.stuckSec < .4f);
     const bool allowAnchorEscalate = !holdingForUse && !waitingForBridge && !holdingForShot && !yieldingForTrigger && !traversal.active;
-    UpdateStuckProgress(pos, now, StuckProgressThreshold(cmd.wishVelocity.length2D(), (flags & kDucking) || cmd.crouch, m.stuckSec, lowPassage), resetProgress, resetAnchor, allowAnchorEscalate, m.progressPos, m.progressTime, m.stuckSec, m.stuckAnchor);
+    const float curFlow = bot.polyRef < h.nav.polyCount ? h.flow.flowDist[bot.polyRef] : std::numeric_limits<float>::infinity();
+    UpdateStuckProgress(pos, now, StuckProgressThreshold(cmd.wishVelocity.length2D(), (flags & kDucking) || cmd.crouch, m.stuckSec, lowPassage), resetProgress, resetAnchor, allowAnchorEscalate, m.progressPos, m.progressTime, m.stuckSec, m.stuckAnchor, curFlow, d.activeAction == BotActionId::RetreatFlow);
     if (previousStuck < 1.2f && m.stuckSec >= 1.2f) {
         m.nextSearch = now;
         Penalize(h, bot.polyRef, 200);

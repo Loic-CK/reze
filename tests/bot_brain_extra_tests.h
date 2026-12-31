@@ -251,6 +251,38 @@ void TestUpdateStuckProgressEscalatesYoYoLivelock() {
     UpdateStuckProgress({50,0,0}, 4.0, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor);
     UpdateStuckProgress({50,0,0}, 4.6, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor);
     CHECK(stuckSec >= 4.f);
+
+    // 7. Large 180u ramp ping-pong with stagnant flowDist escalates after 12.0s when allowFlowEscalate = true.
+    progressPos = {}; progressTime = -1.0; stuckSec = 0.f; ResetStuckAnchor(anchor);
+    UpdateStuckProgress({-139,0,1273}, 0.0, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 11002.f, true);
+    UpdateStuckProgress({43,0,1151}, 4.0, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 12280.f, true);
+    UpdateStuckProgress({-139,0,1273}, 8.0, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 11002.f, true);
+    UpdateStuckProgress({43,0,1151}, 11.6, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 12280.f, true);
+    UpdateStuckProgress({43,0,1151}, 12.1, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 12280.f, true);
+    CHECK(stuckSec >= 4.f);
+
+    // 8. Same large ping-pong with allowFlowEscalate = false does NOT escalate.
+    progressPos = {}; progressTime = -1.0; stuckSec = 0.f; ResetStuckAnchor(anchor);
+    UpdateStuckProgress({-139,0,1273}, 0.0, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 11002.f, false);
+    UpdateStuckProgress({43,0,1151}, 4.0, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 12280.f, false);
+    UpdateStuckProgress({-139,0,1273}, 8.0, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 11002.f, false);
+    UpdateStuckProgress({43,0,1151}, 11.6, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 12280.f, false);
+    UpdateStuckProgress({43,0,1151}, 12.1, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 12280.f, false);
+    CHECK(stuckSec < 4.f && Near(stuckSec, 0.5f));
+
+    // 9. Improving flowDist (>= 64u every 4s) resets flowTime and does NOT escalate even after 16s.
+    progressPos = {}; progressTime = -1.0; stuckSec = 0.f; ResetStuckAnchor(anchor);
+    UpdateStuckProgress({-139,0,1273}, 0.0, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 12000.f, true);
+    UpdateStuckProgress({43,0,1151}, 4.0, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 11900.f, true);
+    UpdateStuckProgress({-139,0,1273}, 8.0, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 11800.f, true);
+    UpdateStuckProgress({43,0,1151}, 12.0, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 11700.f, true);
+    UpdateStuckProgress({-139,0,1273}, 15.5, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 11700.f, true);
+    UpdateStuckProgress({-139,0,1273}, 16.0, 32.f, false, false, true, progressPos, progressTime, stuckSec, anchor, 11700.f, true);
+    CHECK(stuckSec < 4.f && Near(stuckSec, 0.5f) && Near(anchor.flowTime, 12.0));
+
+    // 10. resetProgress = true, resetAnchor = true clears bestFlow and flowTime.
+    UpdateStuckProgress({43,0,1151}, 16.5, 32.f, true, true, true, progressPos, progressTime, stuckSec, anchor, 11700.f, true);
+    CHECK(!std::isfinite(anchor.bestFlow) && anchor.flowTime == -1.0);
 }
 
 void TestShouldPreserveRecoveryHeading() {
