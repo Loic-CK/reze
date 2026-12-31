@@ -40,6 +40,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Released `IN_JUMP` in `LadderClimb` (`traversal_fsm.h`,
+  `traversal_fsm_extra_tests.h`) when at the water surface (`!in.submerged`)
+  within `28u` of a `func_ladder` whose base already overlaps standing hull
+  height (`s.start.z <= in.pos.z + 64.f`), preventing GoldSrc `PM_LadderMove`
+  from ejecting bots backward on contact, and moved `LadderClimb`
+  vertical-speed reset from `resetAnchor` to `resetProgress` (`brain_host.cpp`)
+  so `<64u` ladder-bob oscillations preserve `StuckAnchor`. Eliminated all
+  `ze_potc_fabi` `lk#3` failures (`5->0` on 55s, `2->0` on 20s), dropped
+  `p=276` stuck `369->0` (`stuck 233->70`, `tort 23,008->72.2`, `thr
+  2.67->1.33`), and drove `ze_jurassicpark4` s1 to `PASS/CLEAN` (`lk 3->0`,
+  `stuck 28->16`, `tort 79.7->1.08`).
 - Tightened `BuildSpeed -> AirControl` upward-jump drop guard
   (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`) to require
   `in.pos.z <= s.start.z - 2.f && in.vel.z < -20.f` so descending sloped banks

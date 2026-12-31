@@ -395,7 +395,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             out.aimPos = {s.end.x, s.end.y, s.end.z + 53.f};
         }
         out.hasAimPos = true;
-        out.jump = !in.onLadder && in.inWater && climbingUp && (in.submerged || s.start.z > in.pos.z + 16.f);
+        out.jump = !in.onLadder && in.inWater && climbingUp &&
+                   (in.submerged || (!closeToLadder && s.start.z > in.pos.z + 16.f) || s.start.z > in.pos.z + 64.f);
         out.crouch = false;
         break;
     }

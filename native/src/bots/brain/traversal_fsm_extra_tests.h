@@ -469,3 +469,36 @@ constexpr bool BuildSpeedSlopeBumpAboveStartStaysInBuildSpeed() {
     return out.active && s.phase == TraversalPhase::BuildSpeed;
 }
 static_assert(BuildSpeedSlopeBumpAboveStartStaysInBuildSpeed());
+
+constexpr bool WaterSurfaceAtLadderFaceDoesNotHoldJump() {
+    constexpr OffMeshLink ladder{.start={-2891.5f,-2206.f,527.f}, .end={-2891.5f,-2224.f,1675.8f},
+                                 .startPoly=1, .endPoly=2, .takeoffSpeed=200,
+                                 .type=uint8_t(OffMeshType::Ladder), .bidirectional=1};
+    const auto link = OrientLink(ladder, 3, 1, 2);
+    TraversalState sFace, sSub, sFar, sHigh;
+    StartTraversal(sFace, link, false);
+    sFace.phase = TraversalPhase::LadderClimb;
+    const auto faceOut = StepTraversalFsm(sFace, {.pos={-2891.5f,-2203.f,494.f}, .vel={0.f,0.f,0.f},
+                                                  .curPoly=1, .onGround=false, .inWater=true,
+                                                  .maxSpeed=250.f, .dt=.01f, .nextSeq=1, .onLadder=false, .submerged=false});
+    if (!(faceOut.active && !faceOut.jump && faceOut.wishVelocity.y < 0.f && faceOut.aimPos.z > 600.f)) return false;
+    StartTraversal(sSub, link, false);
+    sSub.phase = TraversalPhase::LadderClimb;
+    const auto subOut = StepTraversalFsm(sSub, {.pos={-2891.5f,-2203.f,494.f}, .vel={0.f,0.f,0.f},
+                                                .curPoly=1, .onGround=false, .inWater=true,
+                                                .maxSpeed=250.f, .dt=.01f, .nextSeq=2, .onLadder=false, .submerged=true});
+    if (!subOut.jump) return false;
+    StartTraversal(sFar, link, false);
+    sFar.phase = TraversalPhase::LadderClimb;
+    const auto farOut = StepTraversalFsm(sFar, {.pos={-2891.5f,-2180.f,494.f}, .vel={0.f,0.f,0.f},
+                                                .curPoly=1, .onGround=false, .inWater=true,
+                                                .maxSpeed=250.f, .dt=.01f, .nextSeq=3, .onLadder=false, .submerged=false});
+    if (!farOut.jump) return false;
+    StartTraversal(sHigh, link, false);
+    sHigh.phase = TraversalPhase::LadderClimb;
+    const auto highOut = StepTraversalFsm(sHigh, {.pos={-2891.5f,-2203.f,450.f}, .vel={0.f,0.f,0.f},
+                                                  .curPoly=1, .onGround=false, .inWater=true,
+                                                  .maxSpeed=250.f, .dt=.01f, .nextSeq=4, .onLadder=false, .submerged=false});
+    return highOut.jump;
+}
+static_assert(WaterSurfaceAtLadderFaceDoesNotHoldJump());
