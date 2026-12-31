@@ -40,6 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Allowed `lipEdgeUrgent` (`fwdVel >= 75`, `stateTimeSec >= 0.08s`) to bypass
+  `highWideUp`'s speed gate on the last ground tick of upward cliff edges, and
+  widened `ConfirmSupport` `climbedStartOverlap` to accept upper-platform
+  landings between `start` and `end` (`<= 80u` links, `landLatErr <= 24u`) in
+  `traversal_fsm.h` with 2 `constexpr` regression tests in
+  `traversal_fsm_extra_tests.h` (total `off: 34 -> 26 -> 4` [-88%], `PK_20`
+  `lk: 6 -> 3`/`off: 17 -> 3`, `JP_S1`/`PC_20`/`PC_55` all `lk=0`, `PK_45`
+  `100.0/100.0%`, `so_to=0`).
 - Widened `needTakeoffHeight` from `8.f` to `12.f` for beveled cliff lips,
   gated the `0.35f` emergency `edgeCross` launch on `!maxRangeJump`, and raised
   `AirControl`'s upward-jump forward-push ceiling from `end.z + 8.f` to

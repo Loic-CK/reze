@@ -832,3 +832,49 @@ constexpr bool AirControlUpwardJumpKeepsPushingAboveLedgeUntilPastEnd() {
     return pastOut.wishVelocity.y == 0.f;
 }
 static_assert(AirControlUpwardJumpKeepsPushingAboveLedgeUntilPastEnd());
+
+constexpr bool HighWideCliffEdgeUrgentJumpsBeforeWalkingOff() {
+    constexpr OffMeshLink jump{.start={607.f,281.f,37.5f}, .end={543.f,281.f,95.6f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 617, 1, 2);
+    TraversalState sEdge, sSlow;
+    StartTraversal(sEdge, link, false);
+    sEdge.phase = TraversalPhase::BuildSpeed;
+    sEdge.stateTimeSec = 0.10f;
+    const auto edgeOut = StepTraversalFsm(sEdge, {.pos={604.f,294.f,33.f}, .vel={-79.f,-57.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!edgeOut.active || !edgeOut.jump || sEdge.phase != TraversalPhase::ArmJump) return false;
+
+    StartTraversal(sSlow, link, false);
+    sSlow.phase = TraversalPhase::BuildSpeed;
+    sSlow.stateTimeSec = 0.10f;
+    const auto slowOut = StepTraversalFsm(sSlow, {.pos={604.f,294.f,33.f}, .vel={-50.f,-20.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return !slowOut.jump && sSlow.phase == TraversalPhase::BuildSpeed;
+}
+static_assert(HighWideCliffEdgeUrgentJumpsBeforeWalkingOff());
+
+constexpr bool ConfirmSupportAcceptsUpperPlatformLandingBetweenStartAndEnd() {
+    constexpr OffMeshLink jump{.start={335.f,2369.f,1388.f}, .end={335.f,2305.f,1411.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 618, 1, 2);
+    TraversalState sOk, sBehind, sLow;
+    StartTraversal(sOk, link, false);
+    sOk.phase = TraversalPhase::ConfirmSupport;
+    const auto okOut = StepTraversalFsm(sOk, {.pos={336.f,2362.f,1411.f}, .vel={0.f,0.f,0.f}, .curPoly=1,
+                                              .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!okOut.succeeded || okOut.failed) return false;
+
+    StartTraversal(sBehind, link, false);
+    sBehind.phase = TraversalPhase::ConfirmSupport;
+    const auto behindOut = StepTraversalFsm(sBehind, {.pos={336.f,2375.f,1411.f}, .vel={0.f,0.f,0.f}, .curPoly=1,
+                                                      .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    if (!behindOut.failed) return false;
+
+    StartTraversal(sLow, link, false);
+    sLow.phase = TraversalPhase::ConfirmSupport;
+    const auto lowOut = StepTraversalFsm(sLow, {.pos={336.f,2362.f,1404.f}, .vel={0.f,0.f,0.f}, .curPoly=1,
+                                                .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
+    return lowOut.failed;
+}
+static_assert(ConfirmSupportAcceptsUpperPlatformLandingBetweenStartAndEnd());

@@ -271,12 +271,13 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool highWideUp = span >= 60.f && s.end.z >= s.start.z + 32.f;
         const bool lipSpeedReady = highWideUp ? fwdVel >= 110.f
             : (span >= 44.f ? fwdVel >= 60.f : (fwdVel >= 40.f || s.stateTimeSec >= .12f));
-        const bool lipEdgeUrgent = s.stateTimeSec >= .08f && along <= std::max(4.f, fwdVel * 0.08f) &&
-                                   latOff <= 16.f && fwdVel >= 80.f && latVel <= fwdVel;
+        const bool lipEdgeUrgent = s.stateTimeSec >= .08f &&
+                                   along <= std::max(4.f, fwdVel * 0.08f) &&
+                                   latOff <= 16.f && fwdVel >= 75.f && latVel <= fwdVel;
         const bool lipUp = !s.inWaterExit && !longJump && !tightUpCrouch &&
                            s.end.z > s.start.z + kStepHeight &&
                            along <= std::max(10.f, fwdVel * 0.08f) && range <= 24.f &&
-                           lipSpeedReady && (alignedTakeoff || lipEdgeUrgent);
+                           ((lipSpeedReady && alignedTakeoff) || lipEdgeUrgent);
         const bool wallBlockedUp = upwardJump && !longJump && !s.inWaterExit && !tightUpCrouch &&
             span < 44.f && along <= 12.f && range <= 28.f && fwdVel >= -5.f && fwdVel <= 15.f &&
             latVel <= 50.f && s.stateTimeSec >= .25f;
@@ -362,9 +363,13 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             ? (in.pos.z >= s.end.z - kStepHeight && in.pos.z <= s.end.z + 24.f)
             : (cabs(in.pos.z - s.end.z) <= (longJump ? 32.f : 24.f) ||
                (in.inWater && !s.inWaterExit && s.end.z <= in.pos.z + 16.f));
+        const float landLatErr = cabs((in.pos.x - s.end.x) * (-dir.y) + (in.pos.y - s.end.y) * dir.x);
         const bool climbedStartOverlap = s.end.z > s.start.z + kStepHeight &&
             in.pos.z >= s.end.z - 8.f && in.pos.z <= s.end.z + 24.f &&
-            len2D(in.pos - s.end) <= 32.f;
+            (len2D(in.pos - s.end) <= 32.f ||
+             (in.pos.z >= s.end.z - 4.f && dot(xy(in.pos - s.start), dir) >= 0.f &&
+              dot(xy(s.end - in.pos), dir) >= 0.f && landLatErr <= 24.f &&
+              len2D(s.end - s.start) <= 80.f));
         const float acceptRadius = (in.inWater && !s.inWaterExit) ? 72.f : 48.f;
         return finish(in.curPoly == s.endPoly || climbedStartOverlap ||
                       (in.curPoly != s.startPoly && len2D(in.pos - s.end) <= acceptRadius && zOk));
