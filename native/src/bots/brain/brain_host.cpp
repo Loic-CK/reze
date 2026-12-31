@@ -523,7 +523,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     if (!traversal.active && bot.polyRef < h.nav.polyCount) {
         const Vec3 target = Plan(h, m, pos, bot.polyRef, now, astarBudget);
         const auto up = FindUpcomingTraversalLink(h.nav, m.corridor, m.corridorLinks, m.len, pos);
-        if (CanStartOffMeshLink(up.type, support, onLadder, inAir, inWater) && up.InRange(pos))
+        if (CanStartOffMeshLink(up.type, support, onLadder, inAir, inWater, up.endPoly < h.nav.polyCount && (h.flow.polyFlags[up.endPoly] & PendingBridge) != 0) && up.InRange(pos))
             StartTraversal(traversal, up, inWater);
         else {
             cmd.wishVelocity = Steer(h, m, bot, target, reachedGoal) * speed;
@@ -730,7 +730,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         if (!ShouldPreserveRecoveryHeading(h.nav, bot.polyRef, m.stuckSec, cmd.wishVelocity.length2D()))
             cmd.wishVelocity = RecoveryDirection(h.nav, bot, cmd.wishVelocity.normalized(), m.stuckSec,
                                                  now, m.unstuckSide, m.lastUnstuckFlip) * speed;
-        ApplyStuckJumpCrouch(inWater, inAir, cmd.jump, cmd.crouch);
+        ApplyStuckJumpCrouch(inWater, inAir, cmd.jump, cmd.crouch, HasDropoffBorder(h.nav, bot.polyRef));
     }
     const bool accepted = engine::SetBotMotorCommand(id, &cmd);
     const uint32_t bit = 1u << (id - 1);

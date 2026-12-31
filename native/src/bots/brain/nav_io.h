@@ -146,10 +146,11 @@ inline bool IsFlowAdvancingToTarget(size_t corridorLen, bool isMapGoal, bool isC
     return isMapGoal || (isChase && goalFlow <= tailFlow - 256.f);
 }
 
-inline bool CanStartOffMeshLink(OffMeshType type, uint16_t supportPoly, bool onLadder, bool inAir, bool inWater) {
+inline bool CanStartOffMeshLink(OffMeshType type, uint16_t supportPoly, bool onLadder, bool inAir,
+                                bool inWater, bool endPendingBridge = false) {
     return type == OffMeshType::Ladder
         ? (supportPoly != kInvalidPoly || onLadder)
-        : (supportPoly != kInvalidPoly && (!inAir || inWater));
+        : (supportPoly != kInvalidPoly && (!inAir || inWater) && !endPendingBridge);
 }
 
 inline bool ShouldApplyStuckRecovery(float stuckSec, Vec3 vel, Vec3 wishVel) {
@@ -160,9 +161,17 @@ inline bool ShouldApplyStuckRecovery(float stuckSec, Vec3 vel, Vec3 wishVel) {
     return (vel.x * wishVel.x + vel.y * wishVel.y) / wishLen < 80.f;
 }
 
-inline void ApplyStuckJumpCrouch(bool inWater, bool inAir, bool& jump, bool& crouch) {
+inline bool HasDropoffBorder(const NavMeshData& nav, uint16_t polyRef) {
+    if (polyRef >= nav.polyCount) return false;
+    const auto& p = nav.polys[polyRef];
+    for (int e = 0; e < p.vertCount; ++e)
+        if (p.neighbors[e] == kBorderDropoff) return true;
+    return false;
+}
+
+inline void ApplyStuckJumpCrouch(bool inWater, bool inAir, bool& jump, bool& crouch, bool nearDropoff = false) {
     if (inWater) return;
-    if (!inAir) jump = true;
+    if (!inAir && !nearDropoff) jump = true;
     crouch = true;
 }
 

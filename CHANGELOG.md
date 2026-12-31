@@ -40,6 +40,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Flagged un-deployed rotating drawbridge `doorPoly` entries with
+  `BlockedDoor | PendingBridge`, snapped `trigger.linkedPoly` outside
+  `openMins..openMaxs` (`InOpenSpan` in `smart_objects.cpp`,
+  `tests/bot_tactics_extra_tests.h`), and cleared `PendingBridge` on
+  `ReleaseZone`; blocked off-mesh jumps onto `PendingBridge` polys via
+  `CanStartOffMeshLink` and suppressed stuck-recovery jumps along
+  `kBorderDropoff` edges via `HasDropoffBorder` + `ApplyStuckJumpCrouch`
+  (`nav_io.h`, `brain_host.cpp`, `tests/bot_brain_extra_tests.h`). Across
+  `seed=42` `--fast-sim` runs, `ze_jurassicpark4` s1 hit `PASS/CLEAN`
+  (`100.0/100.0%`, `lk=0`, `stuck=12`, `tort=1.08`, `dth=0`),
+  `ze_jurassicpark4` s2 achieved its first `lk=0` (`100.0/99.7%`,
+  `stuck 42->35`, `tort 29.9->24.0`), `ze_parkour_fabi` 45s cut `lk 32->13`
+  (`lk#258/259` `23->3`, `off_st 113->8`, `so_to 1->0`, `100.0/99.9%`,
+  `dth=0`), and `ze_potc_fabi` 55s recovered `61.1%->99.2%` median flow
+  (`lk=0`, `div 1.62°`, `dth=0`).
 - Released `IN_JUMP` in `LadderClimb` (`traversal_fsm.h`,
   `traversal_fsm_extra_tests.h`) when at the water surface (`!in.submerged`)
   within `28u` of a `func_ladder` whose base already overlaps standing hull

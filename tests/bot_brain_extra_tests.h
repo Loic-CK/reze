@@ -250,4 +250,24 @@ void TestShouldPreserveRecoveryHeading() {
     CHECK(!ShouldTryWarp(2.5f, true, true, true, {0,2,-8}));
     CHECK(!ShouldTryWarp(2.5f, true, true, false, {0,2,-100}));
     CHECK(!ShouldTryWarp(2.5f, true, true, false, {40,0,-8}));
+
+    CHECK(!CanStartOffMeshLink(OffMeshType::Jump, 0, false, false, false, true));
+    CHECK(CanStartOffMeshLink(OffMeshType::Jump, 0, false, false, false, false));
+    CHECK(CanStartOffMeshLink(OffMeshType::Ladder, 0, false, false, false, true));
+
+    nav.polys[2].vertCount = 1;
+    nav.polys[2].neighbors[0] = kBorderWall;
+    CHECK(!HasDropoffBorder(nav, 0));
+    CHECK(!HasDropoffBorder(nav, 1));
+    CHECK(!HasDropoffBorder(nav, 2));
+    CHECK(!HasDropoffBorder(nav, kInvalidPoly));
+    nav.polys[2].neighbors[0] = kBorderDropoff;
+    CHECK(HasDropoffBorder(nav, 2));
+
+    bool j = false, c = false;
+    ApplyStuckJumpCrouch(false, false, j, c, true);
+    CHECK(!j && c);
+    j = false; c = false;
+    ApplyStuckJumpCrouch(false, false, j, c, false);
+    CHECK(j && c);
 }

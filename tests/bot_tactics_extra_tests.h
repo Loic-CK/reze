@@ -489,6 +489,49 @@ inline void NonTriggerBotYieldsOutsideActiveUseTriggerArc() {
     CHECK(!UseTriggerYieldWish(r, BotActionId::RetreatFlow, {-5.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, kSpeed, out));
 }
 
+inline void DrawbridgeOpenSpanSourceSnapsOutsideAndDoorPolyClears() {
+    auto n = Grid(6, 1, 100.f, 100.f);
+    NavMeshFlowSoA f;
+    InitFlowState(n, f);
+    uint16_t goal = 5;
+    RebuildFlowField(n, f, &goal, 1);
+
+    BspCausalGraph graph;
+    auto& d = graph.doors.emplace_back();
+    d.bspIndex = 91;
+    d.classname = "func_door_rotating";
+    d.targetname = "drawbridge2";
+    d.centroid = n.polys[2].center;
+    d.mins = {200.f, 0.f, 0.f};
+    d.maxs = {300.f, 100.f, 32.f};
+    d.hasOpenSpan = true;
+    d.openMins = {190.f, 0.f, -16.f};
+    d.openMaxs = {410.f, 100.f, 32.f};
+    d.openDurationSec = 2.f;
+
+    auto& act = d.activators.emplace_back();
+    act.method = BspActivationMethod::Use;
+    act.activatorBspIndex = 92;
+    act.activatorTargetname = "bridge_lever";
+    act.activatorPos = {220.f, 50.f, 16.f};
+    act.totalDelaySec = 1.f;
+
+    SmartObjectRegistry r;
+    SynthesizeSmartObjects(graph, n, f, r);
+    CHECK(r.zoneCount == 1);
+    const auto& z = r.zones[0];
+    CHECK(z.doorPoly == 2);
+    CHECK((f.polyFlags[z.doorPoly] & (BlockedDoor | PendingBridge)) == (BlockedDoor | PendingBridge));
+    CHECK(r.objects[z.primaryObjectIdx].linkedPoly == 1);
+    CHECK((f.polyFlags[1] & (BlockedDoor | PendingBridge)) == 0);
+
+    OnTriggerActivated(r, f, -1, "bridge_lever");
+    OnTriggerActivated(r, f, -1, "drawbridge2");
+    TickSmartZones(r, f, 4.f);
+    CHECK(z.released);
+    CHECK((f.polyFlags[z.doorPoly] & (BlockedDoor | PendingBridge)) == 0);
+}
+
 inline void RunExtraBotTacticsTests() {
     NonKeyBarrierIgnoresUpstreamAndOtherFloor();
     SoInteractPathDistProgressAroundUTurn();
@@ -501,4 +544,5 @@ inline void RunExtraBotTacticsTests() {
     UnnamedTouchOpenDoorDoesNotPermanentlyBlockFlow();
     ZombieChaseIgnoresTrivialResidualCongestion();
     NonTriggerBotYieldsOutsideActiveUseTriggerArc();
+    DrawbridgeOpenSpanSourceSnapsOutsideAndDoorPolyClears();
 }

@@ -153,6 +153,13 @@ bool EqualsAsciiCI(std::string_view a, std::string_view b) {
     return true;
 }
 
+bool InOpenSpan(const BspDoorInfo& door, Vec3 c) {
+    return door.hasOpenSpan &&
+           c.x >= door.openMins.x && c.x <= door.openMaxs.x &&
+           c.y >= door.openMins.y && c.y <= door.openMaxs.y &&
+           c.z >= door.openMins.z - 32.f && c.z <= door.openMaxs.z + 32.f;
+}
+
 void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshData& nav,
           NavMeshFlowSoA& flow, SmartObjectRegistry& reg) {
     if (door.startOpen || door.passable) return;
@@ -169,6 +176,25 @@ void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshDat
         const auto* b = Barrier(graph, a);
         if (b && (b->triggerOnly || FiniteOrZero(b->health) <= 0)) continue;
         source = LocateBase(nav, a.activatorPos, a.activatorPos, a.activatorPos);
+        if (source < nav.polyCount && InOpenSpan(door, nav.polys[source].center)) {
+            const Vec3 target{a.activatorPos.x, a.activatorPos.y,
+                              std::min(a.activatorPos.z, door.mins.z + 32.f)};
+            uint16_t bestOutside = kInvalidPoly;
+            float bestDistSq = std::numeric_limits<float>::infinity();
+            for (uint16_t q = 0; q < nav.polyCount; ++q) {
+                if (!(flow.polyFlags[q] & Passable)) continue;
+                const Vec3 c = nav.polys[q].center;
+                if (InOpenSpan(door, c)) continue;
+                if ((c - a.activatorPos).length2D() > 256.f) continue;
+                if (std::abs(c.z - door.mins.z) > 96.f) continue;
+                const float d2 = (c - target).lengthSq();
+                if (d2 < bestDistSq) {
+                    bestDistSq = d2;
+                    bestOutside = q;
+                }
+            }
+            if (bestOutside < nav.polyCount) source = bestOutside;
+        }
         if (source < nav.polyCount) {
             act = &a;
             break;
@@ -178,20 +204,16 @@ void Door(const BspCausalGraph& graph, const BspDoorInfo& door, const NavMeshDat
                         std::max(0.f, FiniteOrZero(door.openDurationSec));
     const float base = act ? door.centroid.distTo(act->activatorPos) : 0.f;
     const float blockCost = base + kDefaultRunSpeed * std::max(delay, 3.f);
-    Block(flow, p, BlockedDoor, blockCost);
+    Block(flow, p, InOpenSpan(door, nav.polys[p].center) ? (BlockedDoor | PendingBridge) : BlockedDoor, blockCost);
 
     uint16_t spanPolys[SmartZone::kMaxZonePolys]{};
     uint8_t spanCount = 0;
     if (door.hasOpenSpan) {
-        const float minZ = door.openMins.z - 32.f;
-        const float maxZ = door.openMaxs.z + 32.f;
         for (uint16_t q = 0; q < nav.polyCount && spanCount < SmartZone::kMaxZonePolys; ++q) {
             if (q == p || q == source) continue;
             if (!(flow.polyFlags[q] & Passable)) continue;
             const Vec3 c = nav.polys[q].center;
-            if (c.x >= door.openMins.x && c.x <= door.openMaxs.x &&
-                c.y >= door.openMins.y && c.y <= door.openMaxs.y &&
-                c.z >= minZ && c.z <= maxZ) {
+            if (InOpenSpan(door, c)) {
                 Block(flow, q, BlockedDoor | PendingBridge, blockCost);
                 spanPolys[spanCount++] = q;
             }
@@ -272,7 +294,7 @@ void ReleaseZone(SmartObjectRegistry& reg, NavMeshFlowSoA& flow, SmartZone& z) {
     z.doorTriggered = false;
     z.doorWaitGraceSec = 0.f;
     z.rearmCount = 0;
-    Open(flow, z.doorPoly, BlockedDoor);
+    Open(flow, z.doorPoly, BlockedDoor | PendingBridge);
     for (uint8_t i = 0; i < z.blockedPolyCount && i < SmartZone::kMaxZonePolys; ++i)
         Open(flow, z.blockedPolys[i], BlockedDoor | PendingBridge);
     InvalidateObject(reg, z.defendObjectIdx);
