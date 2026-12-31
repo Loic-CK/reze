@@ -52,6 +52,7 @@ class ArchInvariantsTests(unittest.TestCase):
 
     def test_cpp_hot_path_blocking_allowlist(self):
         self._write("native/src/js/storage.cpp", "void f(int fd) { ::fsync(fd); }\n")
+        self._write("native/src/js_bindings/file_writer.h", "void fw(int fd) { ::fsync(fd); }\n")
         self._write("native/src/js/pbkdf2_worker.cpp", "void g() { HashPasswordPbkdf2Hex(\"a\", \"b\", 1); }\n")
         errors, _, _ = arch.check_arch_invariants(self.root)
         self.assertEqual(errors, [])

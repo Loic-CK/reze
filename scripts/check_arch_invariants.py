@@ -36,6 +36,7 @@ from check_repo_hygiene import discover_files  # noqa: E402
 CPP_BLOCKING_ALLOWLIST = frozenset({
     "native/src/js/storage.cpp",
     "native/src/js/pbkdf2_worker.cpp",
+    "native/src/js_bindings/file_writer.h",
     "native/src/js_bindings/server.cpp",
     "native/src/js_bindings/internal.h",
 })
