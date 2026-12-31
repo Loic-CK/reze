@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Replaced Mend Renovate (`renovate.json`) with native GitHub Dependabot
+  (`.github/dependabot.yml`) for monthly grouped updates across GitHub Actions,
+  `scripts/docker/*Dockerfile`, and `deploy/compose.yaml` while preserving
+  `bullseye-slim`/`trixie-slim` major base-image guards.
 - Migrated canonical hosting, CI/CD, container registry, releases, immutable
   binary mirrors (`assets-v1.0.0`, `vendor-mirrors`), governance templates,
   and roadmap sync from GitLab + GCP Cloud Build to GitHub (`Loic-CK/reze`),

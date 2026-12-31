@@ -245,57 +245,34 @@ class TestReleasePipelinePublish(unittest.TestCase):
         )
         subprocess.run(["bash", "-n"], input=publish, text=True, check=True)
 
-    def test_renovate_config_valid_and_matches_repo_pins(self):
-        cfg = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))
-        self.assertEqual(cfg["$schema"], "https://docs.renovatebot.com/renovate-schema.json")
-        self.assertIn("config:recommended", cfg["extends"])
-        self.assertIs(cfg["automerge"], False)
-        self.assertIs(cfg["dependencyDashboard"]["enabled"], True)
-        self.assertTrue(cfg["schedule"])
-        self.assertEqual(cfg["prConcurrentLimit"], 2)
-        self.assertTrue(cfg["dockerfile"]["enabled"])
-        self.assertTrue(cfg["github-actions"]["enabled"])
-        self.assertTrue(cfg["customManagers"])
+    def test_dependabot_config_valid_and_guards_base_images(self):
+        self.assertFalse((ROOT / "renovate.json").exists())
+        cfg = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text(encoding="utf-8"))
+        self.assertEqual(cfg["version"], 2)
+        updates = cfg["updates"]
+        self.assertEqual(len(updates), 3)
 
-        sample_files = {
-            "scripts/fetch-sdk.sh": (ROOT / "scripts/fetch-sdk.sh").read_text(encoding="utf-8"),
-            "scripts/install_assets.py": (ROOT / "scripts/install_assets.py").read_text(encoding="utf-8"),
-            ".github/workflows/ci.yml": (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"),
-            ".github/workflows/release.yml": (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"),
-        }
-        matched_total = 0
-        for mgr in cfg["customManagers"]:
-            self.assertEqual(mgr["customType"], "regex")
-            if mgr.get("datasourceTemplate") == "git-refs":
-                pkg_url = mgr.get("packageNameTemplate", "")
-                self.assertTrue(pkg_url.startswith("https://github.com/"), pkg_url)
-                self.assertTrue(pkg_url.endswith(".git"), pkg_url)
-            for pattern in mgr["matchStrings"]:
-                py_pattern = re.sub(r"\(\?<([A-Za-z_][A-Za-z0-9_]*)>", r"(?P<\1>", pattern)
-                rx = re.compile(py_pattern)
-                hits = [
-                    rel for rel, content in sample_files.items()
-                    if any(re.search(fp.strip("/"), rel) for fp in mgr["managerFilePatterns"])
-                    and rx.search(content)
-                ]
-                self.assertTrue(hits, f"Renovate pattern matched no files: {pattern}")
-                matched_total += len(hits)
-        self.assertGreaterEqual(matched_total, 8)
+        by_key = {(entry["package-ecosystem"], entry["directory"]): entry for entry in updates}
+        self.assertIn(("github-actions", "/"), by_key)
+        self.assertIn(("docker", "/scripts/docker"), by_key)
+        self.assertIn(("docker-compose", "/deploy"), by_key)
 
-        rules = cfg["packageRules"]
-        bullseye_rule = next(r for r in rules if r.get("matchCurrentValue") == "/bullseye/")
-        bullseye_rx = re.compile(bullseye_rule["allowedVersions"].strip("/"))
-        self.assertRegex("bullseye-slim", bullseye_rx)
-        self.assertRegex("22-bullseye-slim", bullseye_rx)
-        self.assertNotRegex("trixie-slim", bullseye_rx)
-        trixie_rule = next(r for r in rules if r.get("matchCurrentValue") == "/trixie/")
-        trixie_rx = re.compile(trixie_rule["allowedVersions"].strip("/"))
-        self.assertRegex("trixie-slim", trixie_rx)
-        self.assertRegex("24-trixie-slim", trixie_rx)
-        self.assertNotRegex("bookworm-slim", trixie_rx)
-        for target in ("scripts/fetch-sdk.sh", "scripts/install_assets.py"):
-            rule = next(r for r in rules if target in r.get("matchFileNames", ()))
-            self.assertIs(rule.get("dependencyDashboardApproval"), True)
+        for entry in updates:
+            self.assertEqual(entry["schedule"]["interval"], "monthly")
+            self.assertLessEqual(entry["open-pull-requests-limit"], 2)
+            self.assertTrue(entry.get("groups"))
+
+        docker_ignores = by_key[("docker", "/scripts/docker")]["ignore"]
+        for base in ("debian", "node"):
+            matching = [r for r in docker_ignores if r.get("dependency-name") == base]
+            self.assertTrue(matching, f"Missing Dependabot major ignore rule for {base}")
+            self.assertIn("version-update:semver-major", matching[0].get("update-types", []))
+
+        compose_ignores = by_key[("docker-compose", "/deploy")]["ignore"]
+        self.assertTrue(
+            any(r.get("dependency-name") == "ghcr.io/loic-ck/reze/server" for r in compose_ignores),
+            "Missing Dependabot ignore rule for parameterized self-published server image",
+        )
 
     def test_reproducible_packaging_and_opt_in_ccache(self):
         pkg = (ROOT / "scripts/ci/build-and-package.sh").read_text(encoding="utf-8")
