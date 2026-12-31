@@ -195,6 +195,12 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
     const bool tookOff = upwardTakeoff
         ? (in.vel.z > 40.f)
         : (!in.onGround || in.vel.z > 80.f || (s.inWaterExit && in.pos.z > s.start.z + 8.f));
+    if ((s.phase == BuildSpeed || s.phase == ArmJump || s.phase == ConfirmTakeoff) &&
+        in.onGround && !in.inWater && in.curPoly != kInvalidPoly && in.curPoly != s.startPoly &&
+        (in.curPoly == s.endPoly ||
+         (upwardTakeoff && in.pos.z >= s.end.z - 4.f && in.pos.z <= s.end.z + 24.f &&
+          dot(xy(in.pos - s.end), dir) >= -12.f && len2D(in.pos - s.end) <= 96.f)))
+        return finish(true);
     switch (s.phase) {
     case Idle: return {};
     case Align: {
@@ -210,8 +216,6 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         [[fallthrough]];
     }
     case BuildSpeed: {
-        if (in.onGround && !in.inWater && in.curPoly == s.endPoly && s.endPoly != s.startPoly)
-            return finish(true);
         const float along = dot(delta, dir);
         const float range = len2D(delta);
         const bool upwardJump = s.end.z > s.start.z + kStepHeight;

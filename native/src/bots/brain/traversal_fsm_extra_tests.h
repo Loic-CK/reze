@@ -678,3 +678,31 @@ constexpr bool LongJumpConfirmSupportAcceptsBaseOfSlopedLandingRamp() {
     return shortOut.failed && !shortOut.succeeded;
 }
 static_assert(LongJumpConfirmSupportAcceptsBaseOfSlopedLandingRamp());
+
+constexpr bool UpwardVentJumpCompletesWhenAlreadyPastThinEndPoly() {
+    constexpr OffMeshLink jump{.start={311.f,1185.f,1388.f}, .end={311.f,1161.f,1418.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=0};
+    const auto link = OrientLink(jump, 610, 1, 2);
+    TraversalState sPast, sLow, sInvalid, sStart;
+    StartTraversal(sPast, link, false);
+    sPast.phase = TraversalPhase::ConfirmTakeoff;
+    const auto pastOut = StepTraversalFsm(sPast, {.pos={310.f,1130.f,1418.f}, .vel={0.f,0.f,0.f}, .curPoly=3,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!pastOut.succeeded || pastOut.active) return false;
+    StartTraversal(sLow, link, false);
+    sLow.phase = TraversalPhase::ConfirmTakeoff;
+    const auto lowOut = StepTraversalFsm(sLow, {.pos={310.f,1130.f,1388.f}, .vel={0.f,0.f,0.f}, .curPoly=3,
+                                                .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    if (!lowOut.active || lowOut.succeeded) return false;
+    StartTraversal(sInvalid, link, false);
+    sInvalid.phase = TraversalPhase::ConfirmTakeoff;
+    const auto invalidOut = StepTraversalFsm(sInvalid, {.pos={310.f,1130.f,1418.f}, .vel={0.f,0.f,0.f}, .curPoly=kInvalidPoly,
+                                                        .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
+    if (!invalidOut.active || invalidOut.succeeded) return false;
+    StartTraversal(sStart, link, false);
+    sStart.phase = TraversalPhase::ConfirmTakeoff;
+    const auto startOut = StepTraversalFsm(sStart, {.pos={310.f,1130.f,1418.f}, .vel={0.f,0.f,0.f}, .curPoly=1,
+                                                    .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=4});
+    return startOut.active && !startOut.succeeded;
+}
+static_assert(UpwardVentJumpCompletesWhenAlreadyPastThinEndPoly());

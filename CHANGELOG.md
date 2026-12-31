@@ -40,6 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Lowered `ShouldTryWarp` off-mesh air-trapped V-wedge threshold from `2.f` to
+  `1.f` (`nav_io.h`), released `lowPassage` ground crouch during `> 32u`
+  upward jumps via `ShouldReleaseCrouchForUpwardJump` (`brain_host.cpp`), and
+  completed pre-air `BuildSpeed`/`ArmJump`/`ConfirmTakeoff` states once
+  grounded past thin upward vent landing polys (`traversal_fsm.h`), with
+  regression tests in `tests/bot_brain_extra_tests.h` and
+  `traversal_fsm_extra_tests.h` (`PK_20` flow `55.7/53.8% -> 75.7/74.1%`,
+  `PK_45` `lk=1`/`off=0`/`trg=25`, `JP_S1` `lk=0`, `PC_55` `lk=0`/`off=0`,
+  totals `st: 338 -> 305`, `off: 52 -> 27`, `so_to: 0`).
 - Raised `maxRangeJump` `edgeCross` lead time from `0.045f` to `0.075f` so
   bots jump before stepping off max-range chasm cliffs in one brain tick, and
   widened `ConfirmSupport` `zOk` symmetric tolerance to `32.f` strictly for

@@ -229,13 +229,19 @@ inline bool ShouldPreserveRecoveryHeading(const NavMeshData& nav, uint16_t polyR
 
 inline bool ShouldTryWarp(float stuckSec, bool offMesh, bool inAir, bool inWater, Vec3 vel) {
     if (stuckSec >= 4.f) return true;
-    return stuckSec >= 2.f && offMesh && inAir && !inWater &&
+    return stuckSec >= 1.f && offMesh && inAir && !inWater &&
            vel.length2D() < 10.f && std::abs(vel.z) < 20.f;
 }
 
 inline bool ShouldSuppressTraversalStuckRecovery(bool traversalActive, bool inFlight,
                                                  float traversalTotalTimeSec) {
     return traversalActive && (traversalTotalTimeSec < 1.2f || inFlight);
+}
+
+inline bool ShouldReleaseCrouchForUpwardJump(bool traversalActive, OffMeshType type,
+                                             bool inAir, float startZ, float endZ) {
+    return traversalActive && !inAir && type != OffMeshType::Ladder &&
+           endZ > startZ + 32.f;
 }
 
 } // namespace reze::bot_brain

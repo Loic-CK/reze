@@ -579,8 +579,9 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     }
     const bool standingRunup = traversal.active && !traversal.needsCrouch && !inAir &&
                                traversal.type != OffMeshType::Ladder;
-    const bool lowPassage = (bot.polyRef < h.nav.polyCount && (h.nav.polys[bot.polyRef].flags & CrouchOnly)) ||
-        (approachingLow && !standingRunup);
+    const bool lowPassage = !ShouldReleaseCrouchForUpwardJump(traversal.active, traversal.type, inAir, traversal.start.z, traversal.end.z) &&
+        ((bot.polyRef < h.nav.polyCount && (h.nav.polys[bot.polyRef].flags & CrouchOnly)) ||
+         (approachingLow && !standingRunup));
     cmd.crouch |= lowPassage || laser.action == LaserAction::CrouchSafe || (inAir && m.jumpNeedsCrouch);
     const bool ladderActive = traversal.active && traversal.type == OffMeshType::Ladder;
     bool shootingLadderHatch = false;

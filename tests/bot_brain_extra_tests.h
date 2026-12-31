@@ -274,13 +274,13 @@ void TestShouldPreserveRecoveryHeading() {
     CHECK(!ShouldPreserveRecoveryHeading(nav, 2, 0.6f, 250.f));
 
     CHECK(ShouldTryWarp(4.f, false, false, false, {100,0,0}));
-    CHECK(ShouldTryWarp(2.f, true, true, false, {0,2,-8}));
-    CHECK(!ShouldTryWarp(1.9f, true, true, false, {0,2,-8}));
-    CHECK(!ShouldTryWarp(2.5f, false, true, false, {0,2,-8}));
-    CHECK(!ShouldTryWarp(2.5f, true, false, false, {0,2,0}));
-    CHECK(!ShouldTryWarp(2.5f, true, true, true, {0,2,-8}));
-    CHECK(!ShouldTryWarp(2.5f, true, true, false, {0,2,-100}));
-    CHECK(!ShouldTryWarp(2.5f, true, true, false, {40,0,-8}));
+    CHECK(ShouldTryWarp(1.f, true, true, false, {0,2,-8}));
+    CHECK(!ShouldTryWarp(0.9f, true, true, false, {0,2,-8}));
+    CHECK(!ShouldTryWarp(1.5f, false, true, false, {0,2,-8}));
+    CHECK(!ShouldTryWarp(1.5f, true, false, false, {0,2,0}));
+    CHECK(!ShouldTryWarp(1.5f, true, true, true, {0,2,-8}));
+    CHECK(!ShouldTryWarp(1.5f, true, true, false, {0,2,-100}));
+    CHECK(!ShouldTryWarp(1.5f, true, true, false, {40,0,-8}));
 
     CHECK(!CanStartOffMeshLink(OffMeshType::Jump, 0, false, false, false, true));
     CHECK(CanStartOffMeshLink(OffMeshType::Jump, 0, false, false, false, false));
@@ -347,4 +347,12 @@ void TestShouldPreserveRecoveryHeading() {
     CHECK(ShouldSuppressTraversalStuckRecovery(true, true, 1.5f));
     CHECK(!ShouldSuppressTraversalStuckRecovery(true, false, 1.5f));
     CHECK(!ShouldSuppressTraversalStuckRecovery(false, false, 0.0f));
+
+    CHECK(ShouldReleaseCrouchForUpwardJump(true, OffMeshType::CrouchJump, false, 0.f, 46.f));
+    CHECK(ShouldReleaseCrouchForUpwardJump(true, OffMeshType::Jump, false, 10.f, 56.f));
+    CHECK(!ShouldReleaseCrouchForUpwardJump(false, OffMeshType::CrouchJump, false, 0.f, 46.f));
+    CHECK(!ShouldReleaseCrouchForUpwardJump(true, OffMeshType::Ladder, false, 0.f, 46.f));
+    CHECK(!ShouldReleaseCrouchForUpwardJump(true, OffMeshType::CrouchJump, true, 0.f, 46.f));
+    CHECK(!ShouldReleaseCrouchForUpwardJump(true, OffMeshType::CrouchJump, false, 0.f, 32.f));
+    CHECK(!ShouldReleaseCrouchForUpwardJump(true, OffMeshType::Jump, false, 0.f, 20.f));
 }
