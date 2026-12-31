@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Gated the downward long-gap `0.10f` `edgeCross` lead (`dropLead`) on
+  `fwdVel >= 0.85 * requiredSpeed` and widened `longJump` `ConfirmSupport`
+  `acceptRadius` from `48.f` to `64.f` in `traversal_fsm.h` with 2 `constexpr`
+  regression tests in `traversal_fsm_extra_tests.h` (`PK_45 lk#110: 4 -> 0`,
+  `lk: 22 -> 17`, `st: 466 -> 388`, `off=4`, `JP_S2` `100.0/100.0%`/`st=24`,
+  `PC_55` `st: 128 -> 80`/`tort: 11.3M -> 430`, `so_to=0`).
 - Allowed `lipEdgeUrgent` (`fwdVel >= 75`, `stateTimeSec >= 0.08s`) to bypass
   `highWideUp`'s speed gate on the last ground tick of upward cliff edges, and
   widened `ConfirmSupport` `climbedStartOverlap` to accept upper-platform

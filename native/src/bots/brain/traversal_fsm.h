@@ -259,8 +259,9 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         }
         out.jump = s.inWaterExit && s.end.z > in.pos.z + 8.f &&
                    (in.submerged || along <= 28.f || s.start.z > in.pos.z + 16.f);
+        const float dropLead = (s.end.z < s.start.z - 16.f && fwdVel >= .85f * s.requiredSpeed) ? 0.10f : 0.08f;
         const bool edgeCross = !s.inWaterExit && span >= 112.f && range <= 40.f &&
-            ((!divergingLat && along <= (maxRangeJump ? std::max(10.f, fwdVel * 0.075f) : std::max(14.f, fwdVel * (s.end.z < s.start.z - 16.f ? 0.10f : 0.08f))) && fwdVel >= .62f * s.requiredSpeed) ||
+            ((!divergingLat && along <= (maxRangeJump ? std::max(10.f, fwdVel * 0.075f) : std::max(14.f, fwdVel * dropLead)) && fwdVel >= .62f * s.requiredSpeed) ||
              (!maxRangeJump && along <= 6.f && fwdVel >= .35f * s.requiredSpeed));
         const bool tightReady = tightUpCrouch && range <= trigger && along <= 5.f &&
                                 ((fwdVel >= 60.f && latVel <= .55f * fwdVel) ||
@@ -370,7 +371,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
              (in.pos.z >= s.end.z - 4.f && dot(xy(in.pos - s.start), dir) >= 0.f &&
               dot(xy(s.end - in.pos), dir) >= 0.f && landLatErr <= 24.f &&
               len2D(s.end - s.start) <= 80.f));
-        const float acceptRadius = (in.inWater && !s.inWaterExit) ? 72.f : 48.f;
+        const float acceptRadius = (in.inWater && !s.inWaterExit) ? 72.f : (longJump ? 64.f : 48.f);
         return finish(in.curPoly == s.endPoly || climbedStartOverlap ||
                       (in.curPoly != s.startPoly && len2D(in.pos - s.end) <= acceptRadius && zOk));
     }

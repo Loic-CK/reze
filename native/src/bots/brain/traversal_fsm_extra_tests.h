@@ -878,3 +878,41 @@ constexpr bool ConfirmSupportAcceptsUpperPlatformLandingBetweenStartAndEnd() {
     return lowOut.failed;
 }
 static_assert(ConfirmSupportAcceptsUpperPlatformLandingBetweenStartAndEnd());
+
+constexpr bool DownwardLongGapWaitsAtSixteenUnitsUntilNearSprintSpeed() {
+    constexpr OffMeshLink jump{.start={-185.f,225.f,76.f}, .end={-17.f,225.f,34.9f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 619, 1, 2);
+    TraversalState sSlow, sFast;
+    StartTraversal(sSlow, link, false);
+    sSlow.phase = TraversalPhase::BuildSpeed;
+    const auto slowOut = StepTraversalFsm(sSlow, {.pos={-201.f,196.f,76.f}, .vel={192.f,71.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (slowOut.jump || sSlow.phase != TraversalPhase::BuildSpeed) return false;
+
+    StartTraversal(sFast, link, false);
+    sFast.phase = TraversalPhase::BuildSpeed;
+    const auto fastOut = StepTraversalFsm(sFast, {.pos={-201.f,196.f,76.f}, .vel={230.f,40.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return fastOut.active && fastOut.jump && sFast.phase == TraversalPhase::ArmJump;
+}
+static_assert(DownwardLongGapWaitsAtSixteenUnitsUntilNearSprintSpeed());
+
+constexpr bool LongJumpConfirmSupportAcceptsAdjacentUpperDeckWithinSixtyFourUnits() {
+    constexpr OffMeshLink jump{.start={-145.f,577.f,1519.f}, .end={-33.f,689.f,1558.2f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 620, 1, 2);
+    TraversalState sOk, sFar;
+    StartTraversal(sOk, link, false);
+    sOk.phase = TraversalPhase::ConfirmSupport;
+    const auto okOut = StepTraversalFsm(sOk, {.pos={-1.f,648.f,1554.f}, .vel={0.f,0.f,0.f}, .curPoly=3,
+                                              .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!okOut.succeeded || okOut.failed) return false;
+
+    StartTraversal(sFar, link, false);
+    sFar.phase = TraversalPhase::ConfirmSupport;
+    const auto farOut = StepTraversalFsm(sFar, {.pos={20.f,640.f,1554.f}, .vel={0.f,0.f,0.f}, .curPoly=3,
+                                                .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return farOut.failed;
+}
+static_assert(LongJumpConfirmSupportAcceptsAdjacentUpperDeckWithinSixtyFourUnits());
