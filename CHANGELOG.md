@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Split [`.github/workflows/release.yml`](.github/workflows/release.yml) into a
+  three-job least-privilege pipeline with workflow-level `contents: read`:
+  `verify-and-build` (`contents: read`) runs all tests, native builds, Trivy
+  scans, and Syft SBOM generation before uploading verified artifacts;
+  `publish-image` (`packages: write`) verifies the image archive SHA-256, loads,
+  and pushes to GHCR; and `publish-release` (`contents: write`) verifies the
+  six release bundle assets and publishes the GitHub Release atomically.
 - Deduplicated CI builder image digests into `scripts/ci/images.sh` and added
   concurrent pull/bootstrap helper `scripts/ci/ensure-ci-image.sh` across
   `ci.yml`, `release.yml`, and `sonar.yml`; moved all Python tests into

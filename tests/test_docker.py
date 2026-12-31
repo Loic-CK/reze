@@ -270,7 +270,7 @@ class DockerTest(unittest.TestCase):
         self.assertIn('--filter="protect /custom/**"', entrypoint)
         self.assertIn('${IMAGE}:${CHANNEL_TAG}', ci)
         self.assertIn('CHANNEL_TAG="latest"', ci)
-        self.assertIn("Build, boot-smoke, scan, SBOM & push server image", ci)
+        self.assertIn("Build, boot-smoke, scan, SBOM & export server image", ci)
         # Stable install-stack/install-assets layer must precede volatile reze-native.tar.gz
         self.assertLess(
             dockerfile.index("install-assets"),

@@ -360,7 +360,7 @@ class TestReleaseWorkflow(unittest.TestCase):
         cls.data = yaml.safe_load(cls.text)
         cls.steps = {
             step["name"]: step
-            for step in cls.data["jobs"]["release"]["steps"]
+            for step in cls.data["jobs"]["verify-and-build"]["steps"]
         }
 
     def test_checkout_is_pinned_by_full_commit_sha(self):

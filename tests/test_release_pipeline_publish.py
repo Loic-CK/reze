@@ -187,33 +187,65 @@ class TestReleasePipelinePublish(unittest.TestCase):
         wf_path = ROOT / ".github/workflows/release.yml"
         text = wf_path.read_text(encoding="utf-8")
         data = yaml.safe_load(text)
-        self.assertEqual(data["permissions"], {"contents": "write", "packages": "write"})
+        self.assertEqual(data["permissions"], {"contents": "read"})
+        self.assertIs(data["concurrency"]["cancel-in-progress"], False)
         on_cfg = data.get("on", data.get(True))
         self.assertEqual(on_cfg["push"]["tags"], ["v*"])
         self.assertEqual(data["env"]["GHCR_IMAGE_PREFIX"], "ghcr.io/loic-ck/reze")
 
-        steps = data["jobs"]["release"]["steps"]
-        for step in steps:
-            uses = step.get("uses")
-            if uses and not uses.startswith("./"):
-                self.assertRegex(uses, r"@[0-9a-f]{40}$", f"Unpinned action: {uses}")
+        jobs = data["jobs"]
+        self.assertEqual(set(jobs.keys()), {"verify-and-build", "publish-image", "publish-release"})
 
-        names = [s["name"] for s in steps]
-        self.assertLess(names.index("Verify annotated SemVer tag, changelog & immutability"), names.index("Build native i386 release tarball"))
-        self.assertLess(names.index("Run tarball smoke test and native ABI contract"), names.index("Build, boot-smoke, scan, SBOM & push server image"))
-        self.assertLess(names.index("Build, boot-smoke, scan, SBOM & push server image"), names.index("Publish GitHub Release with verified assets and SBOM"))
+        for job_name, job in jobs.items():
+            for step in job["steps"]:
+                uses = step.get("uses")
+                if uses and not uses.startswith("./"):
+                    self.assertRegex(
+                        uses,
+                        r"@[0-9a-f]{40}$",
+                        f"Unpinned action in {job_name}: {uses}",
+                    )
+                run_cmd = step.get("run")
+                if run_cmd:
+                    subprocess.run(["bash", "-n"], input=run_cmd, text=True, check=True)
 
-        publish = next(s["run"] for s in steps if s["name"] == "Build, boot-smoke, scan, SBOM & push server image")
-        build_idx = publish.index("docker build")
-        smoke_idx = publish.index("--entrypoint /bin/sh")
-        trivy_idx = publish.index("ghcr.io/aquasecurity/trivy:")
-        syft_idx = publish.index("ghcr.io/anchore/syft:")
-        push_idx = publish.index("docker push")
+        # 1. verify-and-build: read-only, runs all gates/builds/scans/SBOM/exports, never pushes/releases.
+        build_job = jobs["verify-and-build"]
+        self.assertEqual(build_job["permissions"], {"contents": "read"})
+        self.assertNotIn("needs", build_job)
+        build_steps = build_job["steps"]
+        build_names = [s["name"] for s in build_steps]
+        self.assertLess(
+            build_names.index("Verify annotated SemVer tag, changelog & immutability"),
+            build_names.index("Build native i386 release tarball"),
+        )
+        self.assertLess(
+            build_names.index("Run tarball smoke test and native ABI contract"),
+            build_names.index("Build, boot-smoke, scan, SBOM & export server image"),
+        )
+        self.assertLess(
+            build_names.index("Build, boot-smoke, scan, SBOM & export server image"),
+            build_names.index("Upload verified server image archive"),
+        )
+        self.assertLess(
+            build_names.index("Build, boot-smoke, scan, SBOM & export server image"),
+            build_names.index("Upload verified release bundle"),
+        )
+
+        build_image = next(
+            s["run"] for s in build_steps if s["name"] == "Build, boot-smoke, scan, SBOM & export server image"
+        )
+        build_idx = build_image.index("docker build")
+        smoke_idx = build_image.index("--entrypoint /bin/sh")
+        trivy_idx = build_image.index("ghcr.io/aquasecurity/trivy:")
+        syft_idx = build_image.index("ghcr.io/anchore/syft:")
+        save_idx = build_image.index("docker save")
         self.assertLess(build_idx, smoke_idx)
         self.assertLess(smoke_idx, trivy_idx)
         self.assertLess(trivy_idx, syft_idx)
-        self.assertLess(syft_idx, push_idx)
+        self.assertLess(syft_idx, save_idx)
         for token in (
+            'docker manifest inspect "${IMAGE}:${TAG_NAME}"',
             "--cap-drop ALL",
             "--security-opt no-new-privileges",
             "--network none",
@@ -233,17 +265,59 @@ class TestReleasePipelinePublish(unittest.TestCase):
             "-o cyclonedx-json",
             "build/release/reze-server-${TAG_NAME}.cdx.json",
             "build/release/reze-server-${TAG_NAME}.cdx.json.sha256",
+            "build/docker/reze-server-image.tar",
+            "sha256sum reze-server-image.tar > reze-server-image.tar.sha256",
         ):
-            self.assertIn(token, publish)
+            self.assertIn(token, build_image)
         self.assertRegex(
-            publish,
+            build_image,
             r"ghcr\.io/aquasecurity/trivy:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}",
         )
         self.assertRegex(
-            publish,
+            build_image,
             r"ghcr\.io/anchore/syft:v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}",
         )
-        subprocess.run(["bash", "-n"], input=publish, text=True, check=True)
+        build_job_raw = yaml.safe_dump(build_job)
+        self.assertNotIn("docker push", build_job_raw)
+        self.assertNotIn("docker/login-action", build_job_raw)
+        self.assertNotIn("create-release", build_job_raw)
+
+        upload_steps = [s for s in build_steps if (s.get("uses") or "").startswith("actions/upload-artifact@")]
+        self.assertEqual(len(upload_steps), 2)
+        upload_names = {s["with"]["name"] for s in upload_steps}
+        self.assertEqual(len(upload_names), 2)
+
+        # 2. publish-image: depends on verify-and-build, packages: write only, verifies SHA-256 before load & push.
+        img_job = jobs["publish-image"]
+        self.assertEqual(img_job["needs"], ["verify-and-build"])
+        self.assertEqual(img_job["permissions"], {"packages": "write"})
+        img_steps = img_job["steps"]
+        img_uses = [s.get("uses", "") for s in img_steps]
+        self.assertTrue(any(u.startswith("actions/download-artifact@") for u in img_uses))
+        self.assertTrue(any(u.startswith("docker/login-action@") for u in img_uses))
+        load_step = next(s["run"] for s in img_steps if "docker load" in s.get("run", ""))
+        self.assertLess(load_step.index("sha256sum -c reze-server-image.tar.sha256"), load_step.index("docker load"))
+        push_step = next(s["run"] for s in img_steps if "docker push" in s.get("run", ""))
+        self.assertIn('docker manifest inspect "${IMAGE}:${TAG_NAME}"', push_step)
+        self.assertIn('docker push "${IMAGE}:${TAG_NAME}"', push_step)
+        self.assertIn('docker push "${IMAGE}:${CHANNEL_TAG}"', push_step)
+        self.assertNotIn("docker build", yaml.safe_dump(img_job))
+
+        # 3. publish-release: depends on verify-and-build & publish-image, contents: write only.
+        rel_job = jobs["publish-release"]
+        self.assertEqual(rel_job["needs"], ["verify-and-build", "publish-image"])
+        self.assertEqual(rel_job["permissions"], {"contents": "write"})
+        rel_steps = rel_job["steps"]
+        checkout_step = next(s for s in rel_steps if (s.get("uses") or "").startswith("actions/checkout@"))
+        sparse = checkout_step["with"]["sparse-checkout"]
+        self.assertIn("CHANGELOG.md", sparse)
+        self.assertIn("scripts/ci/release-github.sh", sparse)
+        self.assertTrue(any((s.get("uses") or "").startswith("actions/download-artifact@") for s in rel_steps))
+        verify_bundle = next(s["run"] for s in rel_steps if "sha256sum -c SHA256SUMS.txt" in s.get("run", ""))
+        self.assertIn('sha256sum -c "reze-native-${TAG_NAME}.tar.gz.sha256"', verify_bundle)
+        self.assertIn('sha256sum -c "reze-server-${TAG_NAME}.cdx.json.sha256"', verify_bundle)
+        publish_rel = next(s["run"] for s in rel_steps if "create-release" in s.get("run", ""))
+        self.assertIn('./scripts/ci/release-github.sh create-release "${TAG_NAME}"', publish_rel)
 
     def test_dependabot_config_valid_and_guards_base_images(self):
         self.assertFalse((ROOT / "renovate.json").exists())
