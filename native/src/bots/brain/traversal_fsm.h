@@ -254,7 +254,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         out.jump = s.inWaterExit && s.end.z > in.pos.z + 8.f &&
                    (in.submerged || along <= 28.f || s.start.z > in.pos.z + 16.f);
         const bool edgeCross = !s.inWaterExit && span >= 112.f && range <= 40.f &&
-            ((!divergingLat && along <= (maxRangeJump ? std::max(10.f, fwdVel * 0.045f) : std::max(14.f, fwdVel * (s.end.z < s.start.z - 16.f ? 0.10f : 0.08f))) && fwdVel >= .62f * s.requiredSpeed) ||
+            ((!divergingLat && along <= (maxRangeJump ? std::max(10.f, fwdVel * 0.075f) : std::max(14.f, fwdVel * (s.end.z < s.start.z - 16.f ? 0.10f : 0.08f))) && fwdVel >= .62f * s.requiredSpeed) ||
              (along <= 6.f && fwdVel >= .35f * s.requiredSpeed));
         const bool tightReady = tightUpCrouch && range <= trigger && along <= 5.f &&
                                 ((fwdVel >= 60.f && latVel <= .55f * fwdVel) ||
@@ -348,9 +348,9 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         break;
     }
     case ConfirmSupport: {
-        const bool zOk = s.end.z > s.start.z + kStepHeight
+        const bool zOk = (!longJump && s.end.z > s.start.z + kStepHeight)
             ? (in.pos.z >= s.end.z - kStepHeight && in.pos.z <= s.end.z + 24.f)
-            : (cabs(in.pos.z - s.end.z) <= 24.f ||
+            : (cabs(in.pos.z - s.end.z) <= (longJump ? 32.f : 24.f) ||
                (in.inWater && !s.inWaterExit && s.end.z <= in.pos.z + 16.f));
         const bool climbedStartOverlap = s.end.z > s.start.z + kStepHeight &&
             in.pos.z >= s.end.z - 8.f && in.pos.z <= s.end.z + 24.f &&

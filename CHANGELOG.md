@@ -40,6 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Raised `maxRangeJump` `edgeCross` lead time from `0.045f` to `0.075f` so
+  bots jump before stepping off max-range chasm cliffs in one brain tick, and
+  widened `ConfirmSupport` `zOk` symmetric tolerance to `32.f` strictly for
+  `longJump` landings beside sloped ramps while keeping short upward jumps
+  gated by `kStepHeight` (`traversal_fsm.h`, `traversal_fsm_extra_tests.h`).
 - Scoped `wallBlockedUp` to adjacent walls (`span < 44.f`), guarded
   `tightReady`'s `stateTimeSec >= 0.25f` fallback on
   `fwdVel >= 0.f && latVel <= 60.f`, and gated `AirControl`'s upward-jump

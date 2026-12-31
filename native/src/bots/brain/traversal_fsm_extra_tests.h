@@ -642,3 +642,39 @@ constexpr bool UpwardJumpPastEndDoesNotFullThrottleSlingshot() {
     return shortOut.active && shortOut.wishVelocity.y > 240.f;
 }
 static_assert(UpwardJumpPastEndDoesNotFullThrottleSlingshot());
+
+constexpr bool MaxRangeJumpEdgeCrossJumpsWithinOneBrainTick() {
+    constexpr OffMeshLink jump{.start={2266.f,166.f,1898.f}, .end={2122.f,278.f,1902.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 607, 1, 2);
+    TraversalState s;
+    StartTraversal(s, link, false);
+    s.phase = TraversalPhase::BuildSpeed;
+    const auto out = StepTraversalFsm(s, {.pos={2281.f,168.f,1898.f}, .vel={-273.f,7.f,0.f}, .curPoly=1,
+                                          .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    return out.active && out.jump && s.phase == TraversalPhase::ArmJump;
+}
+static_assert(MaxRangeJumpEdgeCrossJumpsWithinOneBrainTick());
+
+constexpr bool LongJumpConfirmSupportAcceptsBaseOfSlopedLandingRamp() {
+    constexpr OffMeshLink longLink{.start={2266.f,166.f,1898.f}, .end={2154.f,310.f,1922.9f}, .startPoly=1, .endPoly=2,
+                                   .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=0};
+    const auto link = OrientLink(longLink, 608, 1, 2);
+    TraversalState sLong;
+    StartTraversal(sLong, link, false);
+    sLong.phase = TraversalPhase::ConfirmSupport;
+    const auto longOut = StepTraversalFsm(sLong, {.pos={2150.f,290.f,1898.f}, .vel={0.f,0.f,0.f}, .curPoly=887,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!longOut.succeeded || longOut.failed) return false;
+
+    constexpr OffMeshLink shortLink{.start={0.f,0.f,0.f}, .end={32.f,0.f,25.f}, .startPoly=1, .endPoly=2,
+                                    .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto sLink = OrientLink(shortLink, 609, 1, 2);
+    TraversalState sShort;
+    StartTraversal(sShort, sLink, false);
+    sShort.phase = TraversalPhase::ConfirmSupport;
+    const auto shortOut = StepTraversalFsm(sShort, {.pos={32.f,0.f,0.f}, .vel={0.f,0.f,0.f}, .curPoly=887,
+                                                    .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return shortOut.failed && !shortOut.succeeded;
+}
+static_assert(LongJumpConfirmSupportAcceptsBaseOfSlopedLandingRamp());
