@@ -31,6 +31,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify annotated SemVer tag, changelog & immutability
         id: gates
@@ -212,7 +213,7 @@ jobs:
             build/release/SHA256SUMS.txt
             build/release/reze-server-${{ github.ref_name }}.cdx.json
             build/release/reze-server-${{ github.ref_name }}.cdx.json.sha256
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
 
   publish-image:
@@ -235,12 +236,15 @@ jobs:
           EXPECTED_IMAGE_SHA256: ${{ needs.verify-and-build.outputs.image_sha256 }}
         run: |
           set -euo pipefail
-          (cd build/docker && sha256sum -c reze-server-image.tar.sha256)
-          ACTUAL_IMAGE_SHA256="$(awk '{print $1}' build/docker/reze-server-image.tar.sha256)"
-          if [[ "${ACTUAL_IMAGE_SHA256}" != "${EXPECTED_IMAGE_SHA256}" ]]; then
-            echo "ERROR: image archive SHA-256 mismatch (expected ${EXPECTED_IMAGE_SHA256}, got ${ACTUAL_IMAGE_SHA256})" >&2
+          if [[ ! "${EXPECTED_IMAGE_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "ERROR: invalid expected image SHA-256: '${EXPECTED_IMAGE_SHA256}'" >&2
             exit 1
           fi
+          (
+            cd build/docker
+            printf '%s  reze-server-image.tar\n' "${EXPECTED_IMAGE_SHA256}" | sha256sum -c -
+            sha256sum -c reze-server-image.tar.sha256
+          )
           docker load -i build/docker/reze-server-image.tar
 
       - name: Log in to GitHub Container Registry
@@ -276,9 +280,10 @@ jobs:
       - name: Checkout changelog and release publisher script
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: |
-            CHANGELOG.md
-            scripts/ci/release-github.sh
+            /CHANGELOG.md
+            /scripts/ci/release-github.sh
           sparse-checkout-cone-mode: false
 
       - name: Download verified release bundle
@@ -294,6 +299,10 @@ jobs:
           EXPECTED_BUNDLE_SHA256: ${{ needs.verify-and-build.outputs.release_bundle_sha256 }}
         run: |
           set -euo pipefail
+          if [[ ! "${EXPECTED_BUNDLE_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "ERROR: invalid expected release bundle SHA-256: '${EXPECTED_BUNDLE_SHA256}'" >&2
+            exit 1
+          fi
           (
             cd build/release
             sha256sum -c SHA256SUMS.txt

@@ -213,7 +213,17 @@ class TestReleasePipelinePublish(unittest.TestCase):
         build_job = jobs["verify-and-build"]
         self.assertEqual(build_job["permissions"], {"contents": "read"})
         self.assertNotIn("needs", build_job)
+        self.assertEqual(
+            build_job["outputs"],
+            {
+                "channel_tag": "${{ steps.gates.outputs.channel_tag }}",
+                "image_sha256": "${{ steps.build_image.outputs.image_sha256 }}",
+                "release_bundle_sha256": "${{ steps.build_image.outputs.release_bundle_sha256 }}",
+            },
+        )
         build_steps = build_job["steps"]
+        build_checkout = next(s for s in build_steps if (s.get("uses") or "").startswith("actions/checkout@"))
+        self.assertIs(build_checkout["with"]["persist-credentials"], False)
         build_names = [s["name"] for s in build_steps]
         self.assertLess(
             build_names.index("Verify annotated SemVer tag, changelog & immutability"),
@@ -284,10 +294,26 @@ class TestReleasePipelinePublish(unittest.TestCase):
 
         upload_steps = [s for s in build_steps if (s.get("uses") or "").startswith("actions/upload-artifact@")]
         self.assertEqual(len(upload_steps), 2)
-        upload_names = {s["with"]["name"] for s in upload_steps}
-        self.assertEqual(len(upload_names), 2)
+        upload_by_step_name = {s["name"]: s for s in upload_steps}
+        img_upload = upload_by_step_name["Upload verified server image archive"]
+        bundle_upload = upload_by_step_name["Upload verified release bundle"]
+        self.assertNotEqual(img_upload["with"]["name"], bundle_upload["with"]["name"])
+        self.assertEqual(img_upload["with"]["retention-days"], 1)
+        self.assertEqual(bundle_upload["with"]["retention-days"], 7)
+        bundle_paths = {line.strip() for line in bundle_upload["with"]["path"].splitlines() if line.strip()}
+        self.assertEqual(
+            bundle_paths,
+            {
+                "build/release/reze-native-${{ github.ref_name }}.tar.gz",
+                "build/release/reze-native-${{ github.ref_name }}.tar.gz.sha256",
+                "build/release/reze_mm_i386.so",
+                "build/release/SHA256SUMS.txt",
+                "build/release/reze-server-${{ github.ref_name }}.cdx.json",
+                "build/release/reze-server-${{ github.ref_name }}.cdx.json.sha256",
+            },
+        )
 
-        # 2. publish-image: depends on verify-and-build, packages: write only, verifies SHA-256 before load & push.
+        # 2. publish-image: depends on verify-and-build, packages: write only, verifies SHA-256 directly before load & push.
         img_job = jobs["publish-image"]
         self.assertEqual(img_job["needs"], ["verify-and-build"])
         self.assertEqual(img_job["permissions"], {"packages": "write"})
@@ -295,9 +321,26 @@ class TestReleasePipelinePublish(unittest.TestCase):
         img_uses = [s.get("uses", "") for s in img_steps]
         self.assertTrue(any(u.startswith("actions/download-artifact@") for u in img_uses))
         self.assertTrue(any(u.startswith("docker/login-action@") for u in img_uses))
-        load_step = next(s["run"] for s in img_steps if "docker load" in s.get("run", ""))
+        img_dl = next(s for s in img_steps if (s.get("uses") or "").startswith("actions/download-artifact@"))
+        self.assertEqual(img_dl["with"]["name"], img_upload["with"]["name"])
+        load_step_obj = next(s for s in img_steps if "docker load" in s.get("run", ""))
+        self.assertEqual(
+            load_step_obj["env"]["EXPECTED_IMAGE_SHA256"],
+            "${{ needs.verify-and-build.outputs.image_sha256 }}",
+        )
+        load_step = load_step_obj["run"]
+        self.assertIn('[[ ! "${EXPECTED_IMAGE_SHA256}" =~ ^[0-9a-f]{64}$ ]]', load_step)
+        direct_img_check = 'printf \'%s  reze-server-image.tar\\n\' "${EXPECTED_IMAGE_SHA256}" | sha256sum -c -'
+        self.assertIn(direct_img_check, load_step)
+        self.assertLess(load_step.index(direct_img_check), load_step.index("docker load"))
         self.assertLess(load_step.index("sha256sum -c reze-server-image.tar.sha256"), load_step.index("docker load"))
-        push_step = next(s["run"] for s in img_steps if "docker push" in s.get("run", ""))
+        self.assertNotIn("ACTUAL_IMAGE_SHA256", load_step)
+        push_step_obj = next(s for s in img_steps if "docker push" in s.get("run", ""))
+        self.assertEqual(
+            push_step_obj["env"]["CHANNEL_TAG"],
+            "${{ needs.verify-and-build.outputs.channel_tag }}",
+        )
+        push_step = push_step_obj["run"]
         self.assertIn('docker manifest inspect "${IMAGE}:${TAG_NAME}"', push_step)
         self.assertIn('docker push "${IMAGE}:${TAG_NAME}"', push_step)
         self.assertIn('docker push "${IMAGE}:${CHANNEL_TAG}"', push_step)
@@ -309,13 +352,21 @@ class TestReleasePipelinePublish(unittest.TestCase):
         self.assertEqual(rel_job["permissions"], {"contents": "write"})
         rel_steps = rel_job["steps"]
         checkout_step = next(s for s in rel_steps if (s.get("uses") or "").startswith("actions/checkout@"))
-        sparse = checkout_step["with"]["sparse-checkout"]
-        self.assertIn("CHANGELOG.md", sparse)
-        self.assertIn("scripts/ci/release-github.sh", sparse)
-        self.assertTrue(any((s.get("uses") or "").startswith("actions/download-artifact@") for s in rel_steps))
-        verify_bundle = next(s["run"] for s in rel_steps if "sha256sum -c SHA256SUMS.txt" in s.get("run", ""))
+        self.assertIs(checkout_step["with"]["persist-credentials"], False)
+        sparse = {line.strip() for line in checkout_step["with"]["sparse-checkout"].splitlines() if line.strip()}
+        self.assertEqual(sparse, {"/CHANGELOG.md", "/scripts/ci/release-github.sh"})
+        rel_dl = next(s for s in rel_steps if (s.get("uses") or "").startswith("actions/download-artifact@"))
+        self.assertEqual(rel_dl["with"]["name"], bundle_upload["with"]["name"])
+        verify_bundle_obj = next(s for s in rel_steps if "sha256sum -c SHA256SUMS.txt" in s.get("run", ""))
+        self.assertEqual(
+            verify_bundle_obj["env"]["EXPECTED_BUNDLE_SHA256"],
+            "${{ needs.verify-and-build.outputs.release_bundle_sha256 }}",
+        )
+        verify_bundle = verify_bundle_obj["run"]
+        self.assertIn('[[ ! "${EXPECTED_BUNDLE_SHA256}" =~ ^[0-9a-f]{64}$ ]]', verify_bundle)
         self.assertIn('sha256sum -c "reze-native-${TAG_NAME}.tar.gz.sha256"', verify_bundle)
         self.assertIn('sha256sum -c "reze-server-${TAG_NAME}.cdx.json.sha256"', verify_bundle)
+        self.assertIn('if [[ "${ACTUAL_BUNDLE_SHA256}" != "${EXPECTED_BUNDLE_SHA256}" ]]; then', verify_bundle)
         publish_rel = next(s["run"] for s in rel_steps if "create-release" in s.get("run", ""))
         self.assertIn('./scripts/ci/release-github.sh create-release "${TAG_NAME}"', publish_rel)
 
