@@ -6,8 +6,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref_name }}
@@ -17,15 +16,22 @@ env:
   GHCR_IMAGE_PREFIX: ghcr.io/loic-ck/reze
 
 jobs:
-  release:
-    name: Build, scan, push GHCR & publish GitHub Release
+  verify-and-build:
+    name: Verify, build, scan & stage release artifacts
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      channel_tag: ${{ steps.gates.outputs.channel_tag }}
+      image_sha256: ${{ steps.build_image.outputs.image_sha256 }}
+      release_bundle_sha256: ${{ steps.build_image.outputs.release_bundle_sha256 }}
     steps:
       - name: Checkout tag with full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify annotated SemVer tag, changelog & immutability
         id: gates
@@ -97,14 +103,8 @@ jobs:
         shell: bash
         run: ./scripts/ci/release-github.sh fetch-assets
 
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build, boot-smoke, scan, SBOM & push server image
+      - name: Build, boot-smoke, scan, SBOM & export server image
+        id: build_image
         shell: bash
         env:
           DOCKER_BUILDKIT: '1'
@@ -149,7 +149,7 @@ jobs:
               test ! -e /opt/reze-seed/hlds/cstrike/server.cfg
             '
 
-          # Fail closed on fixable CRITICAL/HIGH vulnerabilities before pushing.
+          # Fail closed on fixable CRITICAL/HIGH vulnerabilities before exporting.
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             "ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36" \
@@ -160,7 +160,7 @@ jobs:
             --exit-code 1 \
             "${IMAGE}:${TAG_NAME}"
 
-          # Generate a CycloneDX JSON SBOM for the verified image before pushing.
+          # Generate a CycloneDX JSON SBOM for the verified image before exporting.
           mkdir -p build/release
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
@@ -172,8 +172,157 @@ jobs:
           (cd build/release && sha256sum "reze-server-${TAG_NAME}.cdx.json" > "reze-server-${TAG_NAME}.cdx.json.sha256")
           test -s "build/release/reze-server-${TAG_NAME}.cdx.json.sha256"
 
+          # Export the exact scanned image archive with a SHA-256 digest for publish-image.
+          docker save "${IMAGE}:${TAG_NAME}" "${IMAGE}:${CHANNEL_TAG}" -o build/docker/reze-server-image.tar
+          test -s build/docker/reze-server-image.tar
+          (cd build/docker && sha256sum reze-server-image.tar > reze-server-image.tar.sha256)
+          test -s build/docker/reze-server-image.tar.sha256
+          IMAGE_SHA256="$(awk '{print $1}' build/docker/reze-server-image.tar.sha256)"
+          echo "image_sha256=${IMAGE_SHA256}" >> "$GITHUB_OUTPUT"
+
+          BUNDLE_SHA256="$(
+            cd build/release && sha256sum \
+              "reze-native-${TAG_NAME}.tar.gz" \
+              "reze-native-${TAG_NAME}.tar.gz.sha256" \
+              "reze_mm_i386.so" \
+              "SHA256SUMS.txt" \
+              "reze-server-${TAG_NAME}.cdx.json" \
+              "reze-server-${TAG_NAME}.cdx.json.sha256" \
+            | sha256sum | awk '{print $1}'
+          )"
+          echo "release_bundle_sha256=${BUNDLE_SHA256}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload verified server image archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reze-server-image-${{ github.ref_name }}
+          path: |
+            build/docker/reze-server-image.tar
+            build/docker/reze-server-image.tar.sha256
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Upload verified release bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reze-release-bundle-${{ github.ref_name }}
+          path: |
+            build/release/reze-native-${{ github.ref_name }}.tar.gz
+            build/release/reze-native-${{ github.ref_name }}.tar.gz.sha256
+            build/release/reze_mm_i386.so
+            build/release/SHA256SUMS.txt
+            build/release/reze-server-${{ github.ref_name }}.cdx.json
+            build/release/reze-server-${{ github.ref_name }}.cdx.json.sha256
+          retention-days: 7
+          if-no-files-found: error
+
+  publish-image:
+    name: Push verified server image to GHCR
+    needs: [verify-and-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    steps:
+      - name: Download verified server image archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reze-server-image-${{ github.ref_name }}
+          path: build/docker
+
+      - name: Verify image archive digest and load into Docker
+        shell: bash
+        env:
+          EXPECTED_IMAGE_SHA256: ${{ needs.verify-and-build.outputs.image_sha256 }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${EXPECTED_IMAGE_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "ERROR: invalid expected image SHA-256: '${EXPECTED_IMAGE_SHA256}'" >&2
+            exit 1
+          fi
+          (
+            cd build/docker
+            printf '%s  reze-server-image.tar\n' "${EXPECTED_IMAGE_SHA256}" | sha256sum -c -
+            sha256sum -c reze-server-image.tar.sha256
+          )
+          docker load -i build/docker/reze-server-image.tar
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push verified server image to GHCR
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          CHANNEL_TAG: ${{ needs.verify-and-build.outputs.channel_tag }}
+        run: |
+          set -euo pipefail
+          IMAGE="${GHCR_IMAGE_PREFIX}/server"
+          if docker manifest inspect "${IMAGE}:${TAG_NAME}" >/dev/null 2>&1; then
+            echo "ERROR: immutable release image tag already exists: ${TAG_NAME}" >&2
+            exit 1
+          fi
           docker push "${IMAGE}:${TAG_NAME}"
           docker push "${IMAGE}:${CHANNEL_TAG}"
+
+  publish-release:
+    name: Publish GitHub Release with verified assets
+    needs: [verify-and-build, publish-image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout changelog and release publisher script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /CHANGELOG.md
+            /scripts/ci/release-github.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Download verified release bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reze-release-bundle-${{ github.ref_name }}
+          path: build/release
+
+      - name: Verify release bundle checksums
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          EXPECTED_BUNDLE_SHA256: ${{ needs.verify-and-build.outputs.release_bundle_sha256 }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${EXPECTED_BUNDLE_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "ERROR: invalid expected release bundle SHA-256: '${EXPECTED_BUNDLE_SHA256}'" >&2
+            exit 1
+          fi
+          (
+            cd build/release
+            sha256sum -c SHA256SUMS.txt
+            sha256sum -c "reze-native-${TAG_NAME}.tar.gz.sha256"
+            sha256sum -c "reze-server-${TAG_NAME}.cdx.json.sha256"
+            ACTUAL_BUNDLE_SHA256="$(
+              sha256sum \
+                "reze-native-${TAG_NAME}.tar.gz" \
+                "reze-native-${TAG_NAME}.tar.gz.sha256" \
+                "reze_mm_i386.so" \
+                "SHA256SUMS.txt" \
+                "reze-server-${TAG_NAME}.cdx.json" \
+                "reze-server-${TAG_NAME}.cdx.json.sha256" \
+              | sha256sum | awk '{print $1}'
+            )"
+            if [[ "${ACTUAL_BUNDLE_SHA256}" != "${EXPECTED_BUNDLE_SHA256}" ]]; then
+              echo "ERROR: release bundle SHA-256 mismatch (expected ${EXPECTED_BUNDLE_SHA256}, got ${ACTUAL_BUNDLE_SHA256})" >&2
+              exit 1
+            fi
+          )
 
       - name: Publish GitHub Release with verified assets and SBOM
         shell: bash
